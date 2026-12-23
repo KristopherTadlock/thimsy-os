@@ -114,7 +114,13 @@
   "NanoAppFiles.cpp": {
    "includes": [
     "nano:NanoAppFiles.h",
-    "nano:NanoBiosUtil.h"
+    "nano:NanoBiosUtil.h",
+    "nano:platform/seams/Folders.h"
+   ]
+  },
+  "NanoAppFiles.h": {
+   "includes": [
+    "nano:platform/seams/Folders.h"
    ]
   },
   "NanoAppRefresh.cpp": {
@@ -245,6 +251,7 @@
     "nano:NanoAppFiles.h",
     "nano:NanoBiosCatalog.h",
     "nano:NanoBiosUtil.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/private/android_filesystem_config.h"
    ]
@@ -255,6 +262,7 @@
     "nano:NanoBiosWorker.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -322,7 +330,8 @@
     "nano:NanoButtonLabels.h",
     "nano:NanoButtonMapArcade.h",
     "nano:NanoButtonMapReaders.h",
-    "nano:NanoJson.h"
+    "nano:NanoJson.h",
+    "nano:platform/seams/Folders.h"
    ]
   },
   "NanoButtonLabels.h": {
@@ -385,6 +394,7 @@
     "nano:NanoButtonMapReaders.h",
     "nano:NanoDigest.h",
     "nano:NanoJson.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -530,7 +540,8 @@
   },
   "NanoEmuSync.cpp": {
    "includes": [
-    "nano:NanoEmuSync.h"
+    "nano:NanoEmuSync.h",
+    "nano:platform/seams/Folders.h"
    ]
   },
   "NanoEsdeStore.cpp": {
@@ -589,6 +600,7 @@
    "includes": [
     "nano:NanoAppFiles.h",
     "nano:NanoHakuxSetup.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -697,6 +709,7 @@
     "nano:NanoBiosCatalog.h",
     "nano:NanoJson.h",
     "nano:NanoMaliSx2Upgrade.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -1021,6 +1034,7 @@
     "nano:NanoMenuUtils.h",
     "nano:NanoSdMove.h",
     "nano:NanoSystemsHeal.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h"
    ]
@@ -2026,7 +2040,8 @@
   "NanoRaConfig.cpp": {
    "includes": [
     "nano:NanoOwnedFiles.h",
-    "nano:NanoRaConfig.h"
+    "nano:NanoRaConfig.h",
+    "nano:platform/seams/Folders.h"
    ]
   },
   "NanoRaConfig.h": {
@@ -6584,7 +6599,8 @@
   "test/unit/NanoFolders_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
-    "nano:platform/seams/Folders.h"
+    "nano:platform/seams/Folders.h",
+    "nano:platform/seams/StorageNames.h"
    ]
   },
   "test/unit/NanoFrameFlag_test.cpp": {

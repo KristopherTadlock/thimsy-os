@@ -2281,7 +2281,7 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys, boo
 
     // 1. Internal storage (raw + FUSE) - for every folder-name alias
     for (const auto& a : aliases) {
-        scanPaths.push_back("/data/media/0/ROMs/" + a);
+        scanPaths.push_back(NANO_INTERNAL_RAW "/ROMs/" + a);
         scanPaths.push_back("/sdcard/ROMs/" + a);
         scanPaths.push_back("/storage/emulated/0/ROMs/" + a);
     }
@@ -2319,12 +2319,12 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys, boo
             }
             closedir(storageDir);
         }
-        DIR* mntDir = opendir("/mnt/media_rw");
+        DIR* mntDir = NANO_VOLUMES_APART ? opendir(NANO_VOLUMES_RAW) : nullptr;
         if (mntDir) {
             struct dirent* mEntry;
             while ((mEntry = readdir(mntDir)) != nullptr) {
                 if (mEntry->d_name[0] == '.') continue;
-                addExternalVolume(std::string("/mnt/media_rw/") + mEntry->d_name);
+                addExternalVolume(std::string(NANO_VOLUMES_RAW "/") + mEntry->d_name);
             }
             closedir(mntDir);
         }

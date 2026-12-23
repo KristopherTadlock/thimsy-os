@@ -53,7 +53,7 @@
 namespace nanoseam {
 
 namespace storage {
-const Names& names() { return androidNames(); }
+const Names& names() { return androidAppNames(); }
 }  // namespace storage
 
 namespace apps {

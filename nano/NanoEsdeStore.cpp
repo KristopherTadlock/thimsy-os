@@ -166,8 +166,8 @@ bool NanoMenu::esdeStoreMode() {
 
 // The path Nano can stat without the app storage layer (a card's raw mount; Nano runs as root).
 static std::string esdeRawPath(const std::string& p) {
-    if (p.compare(0, 20, "/storage/emulated/0/") == 0) return "/data/media/0/" + p.substr(20);
-    if (p.compare(0, 9, "/storage/") == 0 && p.compare(0, 14, "/storage/self/") != 0) return "/mnt/media_rw/" + p.substr(9);
+    if (p.compare(0, 20, "/storage/emulated/0/") == 0) return NANO_INTERNAL_RAW "/" + p.substr(20);
+    if (p.compare(0, 9, "/storage/") == 0 && p.compare(0, 14, "/storage/self/") != 0) return NANO_VOLUMES_RAW "/" + p.substr(9);
     return p;
 }
 

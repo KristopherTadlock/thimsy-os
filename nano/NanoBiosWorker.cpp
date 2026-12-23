@@ -25,6 +25,7 @@
 #include "NanoAppFiles.h"
 #include "NanoI18n.h"
 #include "NanoJson.h"
+#include "platform/seams/Folders.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -54,10 +55,10 @@ namespace {
 // Android's places; a platform's own come in Env::layout (NanoBiosWorker.h Layout, the
 // EmulatorPaths seam), and the folders Layout names win over these.
 const char kRaDefSystem[] = "/storage/emulated/0/RetroArch/system";
-const char kArmsx2Bios[] = "/data/media/0/Android/data/com.armsx2/files/bios";
-const char kDolphinGc[] = "/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/GC";
+const char kArmsx2Bios[] = NANO_INTERNAL_RAW "/Android/data/com.armsx2/files/bios";
+const char kDolphinGc[] = NANO_INTERNAL_RAW "/Android/data/org.dolphinemu.dolphinemu/files/GC";
 const char kDrasticNanoSys[] = "/data/system/drastic-nano/DraStic/system";
-const char kMupenFiles[] = "/data/media/0/Android/data/org.mupen64plusae.v3.fzurita/files";
+const char kMupenFiles[] = NANO_INTERNAL_RAW "/Android/data/org.mupen64plusae.v3.fzurita/files";
 const char kHakuxConsole[] = "/data/data/com.rfandango.haku_x/files/console";
 // hakuX's emulated hard disk is folders (HddStore.root = files/native/hdd, XboxHdd.folder: Partition<n>);
 // C: is Partition2, where its own dashboard install puts xboxdash.xbe (Dashboard.kt).
@@ -69,10 +70,10 @@ const char kSeedlessSys[] = "/data/data/com.seedlessds.app/files/SeedlessDS/syst
 // setting names (pref_bios_selected) once pref_bios_type is "file"; with the type unset it runs its
 // built-in BIOS, which cannot start most games.
 const char kYaba2Files[] = "/data/data/org.devmiyax.yabasanshioro2/files/bios";
-const char kMame4droidRoms[] = "/data/media/0/Android/data/com.seleuco.mame4d2024/files/roms";
+const char kMame4droidRoms[] = NANO_INTERNAL_RAW "/Android/data/com.seleuco.mame4d2024/files/roms";
 const char kVita3kPkg[] = "org.vita3k.emulator";
 const char kVita3kAppPrefs[] = "/data/data/org.vita3k.emulator/shared_prefs/vita3k_app.xml";
-const char kVita3kStage[] = "/data/media/0/Android/data/org.vita3k.emulator/files/nano-install";
+const char kVita3kStage[] = NANO_INTERNAL_RAW "/Android/data/org.vita3k.emulator/files/nano-install";
 const uint64_t kMaxFile = 1ull << 30;        // larger files are never looked at
 const uint64_t kSpare = 8ull << 20;          // left free on a drive after copying
 const int kUnknownNames = 5;                 // unrecognised files named in the report
@@ -282,7 +283,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
         if (it == drives->end()) {
             Drive dr;
             freeSpace(d, &dr.bsize, &dr.avail);
-            dr.name = under(canonical(d), R + "/mnt/media_rw") ? trDyn("microSD card") : trDyn("Internal storage");
+            dr.name = under(canonical(d), R + NANO_VOLUMES_RAW) ? trDyn("microSD card") : trDyn("Internal storage");
             drives->emplace(st.st_dev, dr);
         }
         return st.st_dev;
@@ -797,7 +798,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
         if (!b.empty()) {
             const std::string c = safePath(b) ? canonical(b) : std::string();
             const std::string pkg = slotPackage(kind);
-            const std::string media = R + "/data/media/0", card = R + "/mnt/media_rw";
+            const std::string media = R + NANO_INTERNAL_RAW, card = R + NANO_VOLUMES_RAW;
             const size_t vol = c.find('/', card.size() + 1);
             bool ok = !c.empty() && safePath(c)
                 && (under(c, media)
@@ -1191,9 +1192,9 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
         if (pref.empty()) pref = appdef::kVita3kDefPref;
         pref = at(pref);
         const std::string cpref = safePath(pref) ? canonical(pref) : std::string();
-        const size_t vol = cpref.find('/', R.size() + 14);
-        const bool prefOk = under(cpref, R + "/data/media/0")
-                            || (under(cpref, R + "/mnt/media_rw") && vol != std::string::npos && isDir(cpref.substr(0, vol)));
+        const size_t vol = cpref.find('/', R.size() + sizeof(NANO_VOLUMES_RAW "/") - 1);
+        const bool prefOk = under(cpref, R + NANO_INTERNAL_RAW)
+                            || (under(cpref, R + NANO_VOLUMES_RAW) && vol != std::string::npos && isDir(cpref.substr(0, vol)));
         if (!prefOk) { noFolder.insert("Vita3K"); for (size_t mi : pups) matches[mi].failed++; pups.clear(); }
         // A file every complete install has: the system software's shell (vs0:vsh/shell/shell.self, the
         // home screen every firmware boots into) and the font package's Latin font (sa0:data/font/pvf/ltn0.pvf).

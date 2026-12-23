@@ -1563,10 +1563,10 @@ index 00000000000..31564124188
 +}  // namespace nanoabxy
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppFiles.cpp b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.cpp
 new file mode 100644
-index 00000000000..20eab5552d4
+index 00000000000..b6b233bb78c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.cpp
-@@ -0,0 +1,694 @@
+@@ -0,0 +1,696 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -1585,6 +1585,7 @@ index 00000000000..20eab5552d4
 +
 +#include "NanoAppFiles.h"
 +#include "NanoBiosUtil.h"
++#include "platform/seams/Folders.h"
 +
 +#include <ctype.h>
 +#include <dirent.h>
@@ -1618,10 +1619,11 @@ index 00000000000..20eab5552d4
 +
 +bool sdTooBroad(const std::string& src, bool esdeItself) {
 +    const std::string c = sdCanon(src);
++    static constexpr size_t kCardLen = sizeof(NANO_VOLUMES_RAW "/") - 1;
 +    auto isRoot = [](const std::string& d) {
-+        return d == "/data/media/0" || (d.compare(0, 14, "/mnt/media_rw/") == 0 && d.find('/', 14) == std::string::npos);
++        return d == NANO_INTERNAL_RAW || (d.compare(0, kCardLen, NANO_VOLUMES_RAW "/") == 0 && d.find('/', kCardLen) == std::string::npos);
 +    };
-+    if (isRoot(c) || c == "/data/media" || c == "/mnt/media_rw" || c == "/" || c == "/data") return true;
++    if (isRoot(c) || c == "/data/media" || c == NANO_VOLUMES_RAW || c == "/" || c == "/data") return true;
 +    const size_t sl = c.find_last_of('/');
 +    const std::string parent = c.substr(0, sl);
 +    std::string base = c.substr(sl + 1);
@@ -1643,8 +1645,8 @@ index 00000000000..20eab5552d4
 +std::string sdSourceRoot(const std::string& src, const std::string& pkg, const std::string& root) {
 +    const std::string c = sdCanon(src);
 +    if (!nanobios::safePath(c)) return std::string();
-+    const std::string media = root + "/data/media/0", ext = media + "/Android/data", obb = media + "/Android/obb";
-+    const std::string card = root + "/mnt/media_rw", data = root + "/data/data";
++    const std::string media = root + NANO_INTERNAL_RAW, ext = media + "/Android/data", obb = media + "/Android/obb";
++    const std::string card = root + NANO_VOLUMES_RAW, data = root + "/data/data";
 +    if (under(c, ext)) {   // only the emulator's own
 +        const std::string own = ext + "/" + pkg;
 +        return !pkg.empty() && pkgAfter(c, ext) == pkg && under(c, own) ? own : std::string();
@@ -1685,8 +1687,8 @@ index 00000000000..20eab5552d4
 +        const std::string r = sdCanon(root);
 +        if (sdUnder(c, r)) c = c.size() == r.size() ? std::string("/") : c.substr(r.size());
 +    }
-+    if (sdUnder(c, "/data/media/0")) return "primary";
-+    static const char kCard[] = "/mnt/media_rw/";
++    if (sdUnder(c, NANO_INTERNAL_RAW)) return "primary";
++    static const char kCard[] = NANO_VOLUMES_RAW "/";
 +    if (c.compare(0, sizeof(kCard) - 1, kCard) != 0) return std::string();
 +    const std::string rest = c.substr(sizeof(kCard) - 1);
 +    return rest.substr(0, rest.find('/'));
@@ -2245,7 +2247,7 @@ index 00000000000..20eab5552d4
 +        if (stat((root + raw + "/PSP/SYSTEM/ppsspp.ini").c_str(), &st) == 0) return (long long)st.st_mtime;
 +        return access((root + raw + "/PSP").c_str(), F_OK) == 0 ? 0LL : -1LL;
 +    };
-+    const long long a = used("/data/media/0/Android/data/org.ppsspp.ppsspp/files"), r = used("/data/media/0");
++    const long long a = used(NANO_INTERNAL_RAW "/Android/data/org.ppsspp.ppsspp/files"), r = used(NANO_INTERNAL_RAW);
 +    return r > a ? std::string("/storage/emulated/0") : app;
 +}
 +
@@ -2263,10 +2265,10 @@ index 00000000000..20eab5552d4
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppFiles.h b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.h
 new file mode 100644
-index 00000000000..e7bfb8167c7
+index 00000000000..ddf63d8e95b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.h
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,163 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -2292,6 +2294,7 @@ index 00000000000..e7bfb8167c7
 +#include <string>
 +#include <utility>
 +#include <vector>
++#include "platform/seams/Folders.h"
 +
 +namespace android {
 +
@@ -2316,7 +2319,7 @@ index 00000000000..e7bfb8167c7
 +inline constexpr const char* kArmsx2DefDir = "/storage/emulated/0/Android/data/com.armsx2/files";
 +inline constexpr const char* kScummvmIni = "/data/data/org.scummvm.scummvm/files/scummvm.ini";
 +inline constexpr const char* kScummvmDefSaves = "/data/data/org.scummvm.scummvm/files/saves";
-+inline constexpr const char* kVita3kConfig = "/data/media/0/Android/data/org.vita3k.emulator/files/config.yml";
++inline constexpr const char* kVita3kConfig = NANO_INTERNAL_RAW "/Android/data/org.vita3k.emulator/files/config.yml";
 +inline constexpr const char* kVita3kDefPref = "/storage/emulated/0/Android/data/org.vita3k.emulator/files/vita";
 +inline constexpr const char* kAzaharPrefs = "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml";
 +inline constexpr const char* kYaba2Prefs = "/data/data/org.devmiyax.yabasanshioro2/shared_prefs/org.devmiyax.yabasanshioro2_preferences.xml";
@@ -9011,10 +9014,10 @@ index 00000000000..05805d0e492
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.cpp
 new file mode 100644
-index 00000000000..9873e4ce789
+index 00000000000..edd02149873
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosUtil.cpp
-@@ -0,0 +1,667 @@
+@@ -0,0 +1,668 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9036,6 +9039,7 @@ index 00000000000..9873e4ce789
 +#include "NanoBiosUtil.h"
 +#include "NanoAppFiles.h"
 +#include "NanoBiosCatalog.h"
++#include "platform/seams/Folders.h"
 +
 +#include <errno.h>
 +#include <fcntl.h>
@@ -9080,10 +9084,10 @@ index 00000000000..9873e4ce789
 +        return p.compare(0, n, pre) == 0 && (p.size() == n || p[n] == '/');
 +    };
 +    for (const char* pre : {"/storage/emulated/0", "/storage/self/primary", "/sdcard"})
-+        if (starts(pre)) return "/data/media/0" + p.substr(strlen(pre));
++        if (starts(pre)) return NANO_INTERNAL_RAW + p.substr(strlen(pre));
 +    if (starts("/storage/emulated")) return "/data/media" + p.substr(17);   // another user
 +    if (starts("/data/user/0")) return "/data/data" + p.substr(12);
-+    if (p.compare(0, 9, "/storage/") == 0 && !starts("/storage/self") && p.size() > 9) return "/mnt/media_rw/" + p.substr(9);
++    if (p.compare(0, 9, "/storage/") == 0 && !starts("/storage/self") && p.size() > 9) return NANO_VOLUMES_RAW "/" + p.substr(9);
 +    return p;
 +}
 +
@@ -9154,7 +9158,7 @@ index 00000000000..9873e4ce789
 +Owner ownerFor(const std::string& c, const std::string& pkg, const std::string& root) {
 +    Owner o;
 +    o.pkg = pkg;
-+    const std::string media = root + "/data/media/0", ext = media + "/Android/data", obb = media + "/Android/obb";
++    const std::string media = root + NANO_INTERNAL_RAW, ext = media + "/Android/data", obb = media + "/Android/obb";
 +    const std::string data = root + "/data/data", sys = root + "/data/system/drastic-nano";
 +    if (c == ext || c == obb || under(c, obb)) {
 +        o.kind = OWN_REFUSED;
@@ -9166,7 +9170,7 @@ index 00000000000..9873e4ce789
 +        o.kind = OWN_SHARED;
 +    } else if (c == sys || under(c, sys)) {
 +        o.kind = OWN_SYSTEM;
-+    } else if (under(c, root + "/mnt/media_rw")) {
++    } else if (under(c, root + NANO_VOLUMES_RAW)) {
 +        o.kind = OWN_NONE;
 +    } else if (underPlainRoot(c, root)) {
 +        o.kind = OWN_NONE;
@@ -9258,7 +9262,7 @@ index 00000000000..9873e4ce789
 +        int next = openat(fd, part.c_str(), O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 +        int err = next < 0 ? (errno ? errno : EIO) : 0;
 +        // A card that is not in, or the storage itself: never made here.
-+        if (err == ENOENT && pk && dirName(path) != root + "/mnt/media_rw" && path != root + "/data/media/0"
++        if (err == ENOENT && pk && dirName(path) != root + NANO_VOLUMES_RAW && path != root + NANO_INTERNAL_RAW
 +            && dirName(path) != root + "/data/data") {
 +            const Owner o = ownerFor(path, pkg, root);
 +            if (o.kind == OWN_REFUSED) {
@@ -9545,7 +9549,7 @@ index 00000000000..9873e4ce789
 +}
 +
 +int appOwnerUid(const std::string& path, const std::string& root) {
-+    for (const std::string& base : {root + "/data/data", root + "/data/media/0/Android/data"}) {
++    for (const std::string& base : {root + "/data/data", root + NANO_INTERNAL_RAW "/Android/data"}) {
 +        if (!under(path, base)) continue;
 +        const std::string pkg = pkgAfter(path, base);
 +        struct stat st;
@@ -9832,10 +9836,10 @@ index 00000000000..222dc5c1d6a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
 new file mode 100644
-index 00000000000..80e4d7e8639
+index 00000000000..2095acb5ee9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
-@@ -0,0 +1,1492 @@
+@@ -0,0 +1,1493 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9863,6 +9867,7 @@ index 00000000000..80e4d7e8639
 +#include "NanoAppFiles.h"
 +#include "NanoI18n.h"
 +#include "NanoJson.h"
++#include "platform/seams/Folders.h"
 +
 +#include <dirent.h>
 +#include <errno.h>
@@ -9892,10 +9897,10 @@ index 00000000000..80e4d7e8639
 +// Android's places; a platform's own come in Env::layout (NanoBiosWorker.h Layout, the
 +// EmulatorPaths seam), and the folders Layout names win over these.
 +const char kRaDefSystem[] = "/storage/emulated/0/RetroArch/system";
-+const char kArmsx2Bios[] = "/data/media/0/Android/data/com.armsx2/files/bios";
-+const char kDolphinGc[] = "/data/media/0/Android/data/org.dolphinemu.dolphinemu/files/GC";
++const char kArmsx2Bios[] = NANO_INTERNAL_RAW "/Android/data/com.armsx2/files/bios";
++const char kDolphinGc[] = NANO_INTERNAL_RAW "/Android/data/org.dolphinemu.dolphinemu/files/GC";
 +const char kDrasticNanoSys[] = "/data/system/drastic-nano/DraStic/system";
-+const char kMupenFiles[] = "/data/media/0/Android/data/org.mupen64plusae.v3.fzurita/files";
++const char kMupenFiles[] = NANO_INTERNAL_RAW "/Android/data/org.mupen64plusae.v3.fzurita/files";
 +const char kHakuxConsole[] = "/data/data/com.rfandango.haku_x/files/console";
 +// hakuX's emulated hard disk is folders (HddStore.root = files/native/hdd, XboxHdd.folder: Partition<n>);
 +// C: is Partition2, where its own dashboard install puts xboxdash.xbe (Dashboard.kt).
@@ -9907,10 +9912,10 @@ index 00000000000..80e4d7e8639
 +// setting names (pref_bios_selected) once pref_bios_type is "file"; with the type unset it runs its
 +// built-in BIOS, which cannot start most games.
 +const char kYaba2Files[] = "/data/data/org.devmiyax.yabasanshioro2/files/bios";
-+const char kMame4droidRoms[] = "/data/media/0/Android/data/com.seleuco.mame4d2024/files/roms";
++const char kMame4droidRoms[] = NANO_INTERNAL_RAW "/Android/data/com.seleuco.mame4d2024/files/roms";
 +const char kVita3kPkg[] = "org.vita3k.emulator";
 +const char kVita3kAppPrefs[] = "/data/data/org.vita3k.emulator/shared_prefs/vita3k_app.xml";
-+const char kVita3kStage[] = "/data/media/0/Android/data/org.vita3k.emulator/files/nano-install";
++const char kVita3kStage[] = NANO_INTERNAL_RAW "/Android/data/org.vita3k.emulator/files/nano-install";
 +const uint64_t kMaxFile = 1ull << 30;        // larger files are never looked at
 +const uint64_t kSpare = 8ull << 20;          // left free on a drive after copying
 +const int kUnknownNames = 5;                 // unrecognised files named in the report
@@ -10120,7 +10125,7 @@ index 00000000000..80e4d7e8639
 +        if (it == drives->end()) {
 +            Drive dr;
 +            freeSpace(d, &dr.bsize, &dr.avail);
-+            dr.name = under(canonical(d), R + "/mnt/media_rw") ? trDyn("microSD card") : trDyn("Internal storage");
++            dr.name = under(canonical(d), R + NANO_VOLUMES_RAW) ? trDyn("microSD card") : trDyn("Internal storage");
 +            drives->emplace(st.st_dev, dr);
 +        }
 +        return st.st_dev;
@@ -10635,7 +10640,7 @@ index 00000000000..80e4d7e8639
 +        if (!b.empty()) {
 +            const std::string c = safePath(b) ? canonical(b) : std::string();
 +            const std::string pkg = slotPackage(kind);
-+            const std::string media = R + "/data/media/0", card = R + "/mnt/media_rw";
++            const std::string media = R + NANO_INTERNAL_RAW, card = R + NANO_VOLUMES_RAW;
 +            const size_t vol = c.find('/', card.size() + 1);
 +            bool ok = !c.empty() && safePath(c)
 +                && (under(c, media)
@@ -11029,9 +11034,9 @@ index 00000000000..80e4d7e8639
 +        if (pref.empty()) pref = appdef::kVita3kDefPref;
 +        pref = at(pref);
 +        const std::string cpref = safePath(pref) ? canonical(pref) : std::string();
-+        const size_t vol = cpref.find('/', R.size() + 14);
-+        const bool prefOk = under(cpref, R + "/data/media/0")
-+                            || (under(cpref, R + "/mnt/media_rw") && vol != std::string::npos && isDir(cpref.substr(0, vol)));
++        const size_t vol = cpref.find('/', R.size() + sizeof(NANO_VOLUMES_RAW "/") - 1);
++        const bool prefOk = under(cpref, R + NANO_INTERNAL_RAW)
++                            || (under(cpref, R + NANO_VOLUMES_RAW) && vol != std::string::npos && isDir(cpref.substr(0, vol)));
 +        if (!prefOk) { noFolder.insert("Vita3K"); for (size_t mi : pups) matches[mi].failed++; pups.clear(); }
 +        // A file every complete install has: the system software's shell (vs0:vsh/shell/shell.self, the
 +        // home screen every firmware boots into) and the font package's Latin font (sa0:data/font/pvf/ltn0.pvf).
@@ -16012,10 +16017,10 @@ index 00000000000..3ceee483af3
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.cpp
 new file mode 100644
-index 00000000000..73a4e0aae0e
+index 00000000000..9f8e25839e2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.cpp
-@@ -0,0 +1,487 @@
+@@ -0,0 +1,488 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -16049,6 +16054,7 @@ index 00000000000..73a4e0aae0e
 +#include "NanoButtonMapArcade.h"
 +#include "NanoButtonMapReaders.h"
 +#include "NanoJson.h"
++#include "platform/seams/Folders.h"
 +
 +namespace android {
 +namespace bmap {
@@ -16272,9 +16278,9 @@ index 00000000000..73a4e0aae0e
 +    while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
 +    if (dir.size() <= 1 || dir[0] != '/') return kInternalPath;
 +    if (rawForRoot) {
-+        if (dir.compare(0, 20, "/storage/emulated/0/") == 0) dir = "/data/media/0/" + dir.substr(20);
++        if (dir.compare(0, 20, "/storage/emulated/0/") == 0) dir = NANO_INTERNAL_RAW "/" + dir.substr(20);
 +        else if (dir.compare(0, 9, "/storage/") == 0 && dir.compare(0, 14, "/storage/self/") != 0)
-+            dir = "/mnt/media_rw/" + dir.substr(9);
++            dir = NANO_VOLUMES_RAW "/" + dir.substr(9);
 +    }
 +    return dir + "/" + kEsdeRel;
 +}
@@ -22377,10 +22383,10 @@ index 00000000000..c3c6d7b44b2
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..d399362747e
+index 00000000000..f0ca8f70c19
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,4712 @@
+@@ -0,0 +1,4713 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -22429,6 +22435,7 @@ index 00000000000..d399362747e
 +#include "NanoButtonMapArcade.h"
 +#include "NanoBiosUtil.h"
 +#include "NanoJson.h"
++#include "platform/seams/Folders.h"
 +
 +namespace android {
 +namespace bmap {
@@ -22470,8 +22477,8 @@ index 00000000000..d399362747e
 +// rawStoragePath), /data/user/0 as /data/data. Any other /storage path gives "" (nothing read).
 +std::string rawPath(const std::string& p) {
 +    static const std::pair<const char*, const char*> kMap[] = {
-+        {"/storage/emulated/0", "/data/media/0"}, {"/sdcard", "/data/media/0"},
-+        {"/storage/self/primary", "/data/media/0"}, {"/data/user/0", "/data/data"}};
++        {"/storage/emulated/0", NANO_INTERNAL_RAW}, {"/sdcard", NANO_INTERNAL_RAW},
++        {"/storage/self/primary", NANO_INTERNAL_RAW}, {"/data/user/0", "/data/data"}};
 +    for (const auto& m : kMap) {
 +        const size_t n = strlen(m.first);
 +        if (p.compare(0, n, m.first) == 0 && (p.size() == n || p[n] == '/')) return m.second + p.substr(n);
@@ -22486,7 +22493,7 @@ index 00000000000..d399362747e
 +                      && std::all_of(vol.begin(), vol.end(), [](char c) {
 +                             return isalnum((unsigned char)c) || c == '-' || c == ':' || c == ',';
 +                         });
-+    return card ? "/mnt/media_rw/" + p.substr(kStorage.size()) : std::string();
++    return card ? NANO_VOLUMES_RAW "/" + p.substr(kStorage.size()) : std::string();
 +}
 +
 +// rawPath under the test root; "" (which no read accepts) for a path rawPath refuses. With plain
@@ -36579,10 +36586,10 @@ index 00000000000..00ee39e3340
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
 new file mode 100644
-index 00000000000..c5e04c22ded
+index 00000000000..09d59cb6291
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
-@@ -0,0 +1,668 @@
+@@ -0,0 +1,669 @@
 +// GammaOS Nano: emulator settings in app-private folders, kept in step with the microSD card.
 +//
 +// Move Emulator Files to microSD points each emulator at its folder on the card where it has a
@@ -36614,6 +36621,7 @@ index 00000000000..c5e04c22ded
 +#define LOG_TAG "GammaOSNano"
 +
 +#include "NanoEmuSync.h"
++#include "platform/seams/Folders.h"
 +
 +#include <algorithm>
 +#include <cctype>
@@ -36755,7 +36763,7 @@ index 00000000000..c5e04c22ded
 +}
 +
 +std::string appPath(const Item& it) {
-+    return it.media ? std::string("/data/media/0/Android/data/") + it.pkg + "/files/" + it.rel
++    return it.media ? std::string(NANO_INTERNAL_RAW "/Android/data/") + it.pkg + "/files/" + it.rel
 +                    : std::string("/data/data/") + it.pkg + "/" + it.rel;
 +}
 +
@@ -38466,7 +38474,7 @@ index 00000000000..1039fcc3b63
 +    "%EMULATOR_RETROARCH% %EXTRA_CONFIGFILE%=%EXTERNALDATA%/Android/data/%ANDROIDPACKAGE%/files/retroarch.cfg %EXTRA_LIBRETRO%=%INTERNALDATA%/%ANDROIDPACKAGE%/cores/{core}_libretro_android.so %EXTRA_ROM%=%ROM%";
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp b/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp
 new file mode 100644
-index 00000000000..c6e710bf79a
+index 00000000000..59c0c05bfe1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp
 @@ -0,0 +1,2207 @@
@@ -38638,8 +38646,8 @@ index 00000000000..c6e710bf79a
 +
 +// The path Nano can stat without the app storage layer (a card's raw mount; Nano runs as root).
 +static std::string esdeRawPath(const std::string& p) {
-+    if (p.compare(0, 20, "/storage/emulated/0/") == 0) return "/data/media/0/" + p.substr(20);
-+    if (p.compare(0, 9, "/storage/") == 0 && p.compare(0, 14, "/storage/self/") != 0) return "/mnt/media_rw/" + p.substr(9);
++    if (p.compare(0, 20, "/storage/emulated/0/") == 0) return NANO_INTERNAL_RAW "/" + p.substr(20);
++    if (p.compare(0, 9, "/storage/") == 0 && p.compare(0, 14, "/storage/self/") != 0) return NANO_VOLUMES_RAW "/" + p.substr(9);
 +    return p;
 +}
 +
@@ -44132,10 +44140,10 @@ index 00000000000..949271ecd4a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHakuxSetup.cpp b/frameworks/base/cmds/gammaos-nano/NanoHakuxSetup.cpp
 new file mode 100644
-index 00000000000..e7fa88b1460
+index 00000000000..6506ebdf3f0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHakuxSetup.cpp
-@@ -0,0 +1,374 @@
+@@ -0,0 +1,375 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -44157,6 +44165,7 @@ index 00000000000..e7fa88b1460
 +#include "NanoHakuxSetup.h"
 +
 +#include "NanoAppFiles.h"
++#include "platform/seams/Folders.h"
 +
 +#include <dirent.h>
 +#include <fcntl.h>
@@ -44461,7 +44470,7 @@ index 00000000000..e7fa88b1460
 +    for (const auto& f : folders) uris.push_back(folderUri(f));
 +    // A system folder made when missing, also once deleted after hakuX was given it.
 +    for (const auto& f : folders) {
-+        const std::string path = "/data/media/0/" + f.rel;
++        const std::string path = NANO_INTERNAL_RAW "/" + f.rel;
 +        if (f.volume != "primary" || !contains(settings.makeable, path) || env.exists(path)) continue;
 +        int fd;
 +        const int err = nanobios::openDir(env.root + path, &fd, &pk, std::string(), nullptr, env.root);
@@ -50526,10 +50535,10 @@ index 00000000000..bcc5cbb2ca7
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMaliSx2Upgrade.cpp b/frameworks/base/cmds/gammaos-nano/NanoMaliSx2Upgrade.cpp
 new file mode 100644
-index 00000000000..66ffa13ec5c
+index 00000000000..091906ab12c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMaliSx2Upgrade.cpp
-@@ -0,0 +1,301 @@
+@@ -0,0 +1,302 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -50561,6 +50570,7 @@ index 00000000000..66ffa13ec5c
 +
 +#include "NanoBiosCatalog.h"
 +#include "NanoJson.h"
++#include "platform/seams/Folders.h"
 +
 +namespace android {
 +namespace malisx2up {
@@ -50780,7 +50790,7 @@ index 00000000000..66ffa13ec5c
 +    };
 +
 +    // hakuX: its list of packages (first: the driver in use is moved only with the new zip in it).
-+    const std::string hakuxList = env.root + "/data/media/0/Android/data/" + kHakux + "/files/gpu_drivers";
++    const std::string hakuxList = env.root + NANO_INTERNAL_RAW "/Android/data/" + kHakux + "/files/gpu_drivers";
 +    zips(hakuxList, kHakux);
 +    // hakuX: the driver in use, when it came from an earlier release's package (also one this ran on
 +    // part way: meta.json moved, the marker not yet).
@@ -50820,7 +50830,7 @@ index 00000000000..66ffa13ec5c
 +        }
 +    }
 +    // The copy setup put in /sdcard/GPU Drivers on a fresh install (40-added-apps.sh).
-+    zips(env.root + "/data/media/0/GPU Drivers", "");
++    zips(env.root + NANO_INTERNAL_RAW "/GPU Drivers", "");
 +
 +    for (const auto& c : r.changed) ALOGI("malisx2: %s moved to %s", c.c_str(), np.version.c_str());
 +    for (const auto& n : r.notes) ALOGW("malisx2: %s", n.c_str());
@@ -51577,7 +51587,7 @@ index 00000000000..4e5660e3ae0
 +}  // namespace mediafetch
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
-index dcd7bbaf475..43096496e0a 100644
+index dcd7bbaf475..4b5c883c3c9 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 @@ -19,6 +19,7 @@
@@ -53770,6 +53780,15 @@ index dcd7bbaf475..43096496e0a 100644
                  }
              }
              // GammaOS Nano orientation: publish the foreground-aware orientation
+@@ -5354,7 +5604,7 @@ if (sRingPrimedCount >= 2) {
+             // When storage comes up, auto-load the active submenu's content
+             // so the user sees the entries as soon as they are available.
+             if (!mStorageReady) {
+-                if (access("/data/media/0", R_OK) == 0) {
++                if (access(NANO_INTERNAL_RAW, R_OK) == 0) {
+                     mStorageReady = true;
+                     mDisplayDirty = true;
+                     if (mMenuState == MENU_RECENT) loadRecentPlaylist();
 @@ -5362,6 +5612,14 @@ if (sRingPrimedCount >= 2) {
                      ALOGI("GammaOS Nano: storage is now accessible");
                  }

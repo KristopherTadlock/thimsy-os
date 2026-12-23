@@ -22,7 +22,11 @@
 namespace nanoseam {
 namespace storage {
 
+#if defined(NANO_FEATURES_ANDROID)
+const Names& names() { return androidAppNames(); }
+#else
 const Names& names() { return androidNames(); }
+#endif
 
 }  // namespace storage
 }  // namespace nanoseam

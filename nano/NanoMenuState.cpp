@@ -226,7 +226,7 @@ void NanoMenu::loadRecentPlaylist() {
     // /data/media/0 is the backing store for emulated storage — accessible
     // after CE unlock even before FUSE is mounted.
     const std::string raDir = retroarchDirRaw();
-    const std::string pathStr = (raDir.empty() ? std::string("/data/media/0/RetroArch") : raDir)
+    const std::string pathStr = (raDir.empty() ? std::string(NANO_INTERNAL_RAW "/RetroArch") : raDir)
                               + "/playlists/builtin/content_history.lpl";
     const char* path = pathStr.c_str();
     int fd = open(path, O_RDONLY);

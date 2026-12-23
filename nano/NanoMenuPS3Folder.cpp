@@ -576,10 +576,10 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
             const std::string p = std::string("/storage/") + e->d_name;
             addDir(p == card ? std::string(trDyn("microSD card")) : folderFmt(trDyn("SD: %s"), e->d_name), p);
         } closedir(d); }
-        d = opendir("/mnt/media_rw");
+        d = NANO_VOLUMES_APART ? opendir(NANO_VOLUMES_RAW) : nullptr;
         if (d) { struct dirent* e; while ((e = readdir(d)) != nullptr) {
             if (e->d_name[0] == '.') continue;
-            addDir(folderFmt(trDyn("Removable: %s"), e->d_name), std::string("/mnt/media_rw/") + e->d_name);
+            addDir(folderFmt(trDyn("Removable: %s"), e->d_name), std::string(NANO_VOLUMES_RAW "/") + e->d_name);
         } closedir(d); }
         // Mounted network shares, so a media folder can live on a NAS. Listing them here is what
         // puts them behind "Search for Media Servers" in Photos/Music/Video as well, since all of
@@ -991,7 +991,7 @@ static void raRepairDefaultConfigOnce() {
     static std::atomic<bool> done{false};
     if (done.load(std::memory_order_relaxed)) return;
     struct stat st;
-    if (stat("/data/media/0/Android", &st) != 0) return;   // not unlocked yet
+    if (stat(NANO_INTERNAL_RAW "/Android", &st) != 0) return;   // not unlocked yet
     if (done.exchange(true)) return;
     if (nanora::raRepairOwner(nanora::kRaDefCfgRaw)) ALOGI("ps3menu: RetroArch's config given back to RetroArch");
 }

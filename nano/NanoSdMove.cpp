@@ -148,7 +148,7 @@ static const char* const kVita3kPkg = "org.vita3k.emulator";
 static const char* const kVita3kConfig = appdef::kVita3kConfig;
 static const char* const kVita3kDefPref = appdef::kVita3kDefPref;
 static const char* const kDolphinPkg = "org.dolphinemu.dolphinemu";
-static const char* const kDolphinUserDir = "/data/media/0/Android/data/org.dolphinemu.dolphinemu/files";
+static const char* const kDolphinUserDir = NANO_INTERNAL_RAW "/Android/data/org.dolphinemu.dolphinemu/files";
 static const char* const kAzaharPkg = "org.azahar_emu.azahar";
 static const char* const kAzaharPrefs = appdef::kAzaharPrefs;
 static const char* const kHakuxPkg = "com.rfandango.haku_x";
@@ -1076,7 +1076,7 @@ void NanoMenu::esdeMoveStart() {
         // One on internal storage moves; one elsewhere (another card, a USB drive, a share) is copied.
         FileCopyPair p{m, card + "/downloaded_media"};
         const std::string cm = sdCanon(m), cardVol = sdCanon(sd);
-        p.move = sdUnder(cm, "/data/media/0") || sdUnder(cm, cardVol);
+        p.move = sdUnder(cm, NANO_INTERNAL_RAW) || sdUnder(cm, cardVol);
         p.backup = backup + "/downloaded_media";
         all.push_back(p);
     }
@@ -1767,7 +1767,7 @@ static bool sdPutCopyInPlace(const std::string& from, const std::string& dest, u
 static uint64_t sdInternalSpare() {
     struct statvfs sv;
     uint64_t spare = 1024ull * 1024 * 1024;
-    if (statvfs("/data/media/0", &sv) == 0) spare = std::max<uint64_t>(spare, (uint64_t)sv.f_blocks * sv.f_frsize / 20);
+    if (statvfs(NANO_INTERNAL_RAW, &sv) == 0) spare = std::max<uint64_t>(spare, (uint64_t)sv.f_blocks * sv.f_frsize / 20);
     return spare;
 }
 
@@ -2822,7 +2822,7 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
         if (!onlyPkg.empty() && onlyPkg != it.pkg) continue;
         if (launching && it.many) continue;   // the game waits for this: left to the home screen's syncs
         if (!installed(it.pkg)) continue;
-        const std::string appRoot = it.media ? std::string("/data/media/0/Android/data/") + it.pkg + "/files"
+        const std::string appRoot = it.media ? std::string(NANO_INTERNAL_RAW "/Android/data/") + it.pkg + "/files"
                                              : std::string("/data/data/") + it.pkg;
         struct stat rst;
         if (lstat(appRoot.c_str(), &rst) != 0 || !S_ISDIR(rst.st_mode)) continue;   // never started (media), or a link
@@ -3189,7 +3189,7 @@ static void emuCardLinks(const std::string& id,
                          const std::function<std::string(const std::string&, const std::string&, bool)>& to) {
     struct LinkDir { std::string appRoot, dir, pkg; };
     std::vector<std::pair<LinkDir, std::string>> links;   // folder, link name
-    const LinkDir dolphin{"/data/media/0/Android/data/org.dolphinemu.dolphinemu", kDolphinUserDir, kDolphinPkg};
+    const LinkDir dolphin{NANO_INTERNAL_RAW "/Android/data/org.dolphinemu.dolphinemu", kDolphinUserDir, kDolphinPkg};
     for (const char* part : {"Config", "GameSettings", "StateSaves", "GC", "Wii", "Load", "ResourcePacks", "ScreenShots", "GBA"})
         links.push_back({dolphin, part});
     // hakuX: the whole-folder link of an earlier build (until its hard disk is copied to internal

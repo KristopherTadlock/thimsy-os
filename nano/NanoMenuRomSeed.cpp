@@ -645,7 +645,7 @@ void NanoMenu::romSeedFollow() {
                         // The link names the card's raw mount, or /storage/<card> where that is not used
                         // (sdLinkTarget): both are edited through the raw mount.
                         const std::string r = nanora::raRawPath(real);
-                        if (r.compare(0, 14, "/mnt/media_rw/") != 0 || r.find("/emulator_config/") == std::string::npos)
+                        if (r.compare(0, sizeof(NANO_VOLUMES_RAW "/") - 1, NANO_VOLUMES_RAW "/") != 0 || r.find("/emulator_config/") == std::string::npos)
                             return false;   // not a link Nano made to a card's emulator_config
                         target = r + p.substr(slash);
                     }

@@ -5604,7 +5604,7 @@ if (sRingPrimedCount >= 2) {
             // When storage comes up, auto-load the active submenu's content
             // so the user sees the entries as soon as they are available.
             if (!mStorageReady) {
-                if (access("/data/media/0", R_OK) == 0) {
+                if (access(NANO_INTERNAL_RAW, R_OK) == 0) {
                     mStorageReady = true;
                     mDisplayDirty = true;
                     if (mMenuState == MENU_RECENT) loadRecentPlaylist();

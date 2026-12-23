@@ -23,6 +23,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "platform/seams/Folders.h"
 
 namespace android {
 
@@ -47,7 +48,7 @@ inline constexpr const char* kArmsx2Prefs = "/data/data/com.armsx2/shared_prefs/
 inline constexpr const char* kArmsx2DefDir = "/storage/emulated/0/Android/data/com.armsx2/files";
 inline constexpr const char* kScummvmIni = "/data/data/org.scummvm.scummvm/files/scummvm.ini";
 inline constexpr const char* kScummvmDefSaves = "/data/data/org.scummvm.scummvm/files/saves";
-inline constexpr const char* kVita3kConfig = "/data/media/0/Android/data/org.vita3k.emulator/files/config.yml";
+inline constexpr const char* kVita3kConfig = NANO_INTERNAL_RAW "/Android/data/org.vita3k.emulator/files/config.yml";
 inline constexpr const char* kVita3kDefPref = "/storage/emulated/0/Android/data/org.vita3k.emulator/files/vita";
 inline constexpr const char* kAzaharPrefs = "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml";
 inline constexpr const char* kYaba2Prefs = "/data/data/org.devmiyax.yabasanshioro2/shared_prefs/org.devmiyax.yabasanshioro2_preferences.xml";

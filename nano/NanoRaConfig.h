@@ -35,7 +35,7 @@ inline constexpr const char* kRaDefSd = "/storage/emulated/0/RetroArch";
 inline constexpr const char* kRaDefCfgDir = "/storage/emulated/0/Android/data/com.retroarch.aarch64/files";
 inline constexpr const char* kRaDefThumbs = "/storage/emulated/0/RetroArch/thumbnails";
 // The default config as root reaches it without FUSE.
-inline constexpr const char* kRaDefCfgRaw = "/data/media/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg";
+inline constexpr const char* kRaDefCfgRaw = NANO_INTERNAL_RAW "/Android/data/com.retroarch.aarch64/files/retroarch.cfg";
 
 // A part of RetroArch's folder at location `loc` ("" = its defaults); part "" = the folder itself.
 std::string raPart(const std::string& loc, const char* part);

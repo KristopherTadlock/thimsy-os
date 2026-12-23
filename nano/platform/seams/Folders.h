@@ -24,8 +24,12 @@
 //   NANO_ASSET("nano_xmb/x")     /system/etc/...         a file in <files>/assets, unpacked there
 //   NANO_INTERNAL_RAW            /data/media/0           /storage/emulated/0
 //   NANO_VOLUMES_RAW             /mnt/media_rw           /storage
+//   NANO_VOLUMES_APART           true                    false: the raw folder of the cards and drives
+//                                                        is /storage itself, not to be listed twice
 //
-// The names take a string literal and give a const char* that stays valid. A file kept for
+// The two raw folders are always literals, to be joined with more of the path or measured by sizeof.
+//
+// The other names take a string literal and give a const char* that stays valid. A file kept for
 // development over an asset is NANO_STATE of the same name on every platform.
 //
 // On the firmware and Linux each name is the literal it was before, put together by the compiler: no
@@ -50,6 +54,7 @@
 #define NANO_ASSET(name) "/system/etc/" name
 #define NANO_INTERNAL_RAW "/data/media/0"
 #define NANO_VOLUMES_RAW "/mnt/media_rw"
+#define NANO_VOLUMES_APART true
 
 #else
 
@@ -67,6 +72,7 @@
 #define NANO_ASSET(name) NANO_FOLDERS_ONCE(::nanoseam::folders::stateDir(), "/assets/" name)
 #define NANO_INTERNAL_RAW "/storage/emulated/0"
 #define NANO_VOLUMES_RAW "/storage"
+#define NANO_VOLUMES_APART false
 
 // The name is never freed: threads may still use it while the program ends.
 #define NANO_FOLDERS_ONCE(dir, rest)                                              \

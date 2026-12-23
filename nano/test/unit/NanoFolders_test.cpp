@@ -32,11 +32,14 @@
      NANO_CACHE("nano_xmb_cache"), NANO_SCRATCH("nano_shot.ppm"), NANO_ASSET("nano_xmb/icons/%s"),      \
      NANO_INTERNAL_RAW, NANO_INTERNAL_RAW "/ROMs/", NANO_VOLUMES_RAW, NANO_VOLUMES_RAW "/"}
 
+#include "platform/seams/StorageNames.h"
+
 #undef NANO_FEATURES_ANDROID
 #undef NANO_FEATURES_LINUX
 #include "platform/seams/Folders.h"
 // constexpr: put together by the compiler, so nothing is made or looked up when Nano runs.
 static constexpr const char* kFirmware[] = EVERY_NAME;
+static_assert(NANO_VOLUMES_APART, "the firmware lists /mnt/media_rw too");
 
 #undef NANO_SEAM_FOLDERS_H
 #undef NANO_STATE_DIR
@@ -46,9 +49,11 @@ static constexpr const char* kFirmware[] = EVERY_NAME;
 #undef NANO_ASSET
 #undef NANO_INTERNAL_RAW
 #undef NANO_VOLUMES_RAW
+#undef NANO_VOLUMES_APART
 #define NANO_FEATURES_LINUX
 #include "platform/seams/Folders.h"
 static constexpr const char* kLinux[] = EVERY_NAME;
+static_assert(NANO_VOLUMES_APART, "Linux lists /mnt/media_rw too");
 
 #undef NANO_SEAM_FOLDERS_H
 #undef NANO_STATE_DIR
@@ -58,9 +63,11 @@ static constexpr const char* kLinux[] = EVERY_NAME;
 #undef NANO_ASSET
 #undef NANO_INTERNAL_RAW
 #undef NANO_VOLUMES_RAW
+#undef NANO_VOLUMES_APART
 #undef NANO_FEATURES_LINUX
 #define NANO_FEATURES_ANDROID
 #include "platform/seams/Folders.h"
+static_assert(!NANO_VOLUMES_APART, "the app lists /storage once");
 
 namespace {
 
@@ -147,4 +154,25 @@ TEST(NanoFolders, withoutItsFolderTheAppEndsAndSaysWhy) {
     ASSERT_EQ(waitpid(child, &status, 0), child);
     EXPECT_TRUE(!WIFEXITED(status) || WEXITSTATUS(status) != 0);
     EXPECT_TRUE(n > 0 && strstr(text, "must be set before the library") != nullptr);
+}
+
+TEST(NanoFolders, theFirmwaresStorageNamesAreTheOldOnes) {
+    const nanoseam::storage::Names& n = nanoseam::storage::androidNames();
+    EXPECT_EQ(std::string(n.internalRaw), "/data/media/0/");
+    EXPECT_EQ(std::string(n.internalApp), "/sdcard/");
+    EXPECT_EQ(std::string(n.internalStorage), "/storage/emulated/0/");
+    EXPECT_EQ(std::string(n.volumes), "/storage/");
+    EXPECT_EQ(std::string(n.volumesRaw), "/mnt/media_rw/");
+}
+
+TEST(NanoFolders, theAppsStorageNamesHaveNoRawFolder) {
+    const nanoseam::storage::Names& n = nanoseam::storage::androidAppNames();
+    EXPECT_EQ(std::string(n.internalRaw), std::string(NANO_INTERNAL_RAW) + "/");
+    EXPECT_EQ(std::string(n.volumesRaw), std::string(NANO_VOLUMES_RAW) + "/");
+    EXPECT_EQ(std::string(n.internalApp), "/sdcard/");
+    EXPECT_EQ(std::string(n.internalStorage), "/storage/emulated/0/");
+    EXPECT_EQ(std::string(n.volumes), "/storage/");
+    // All of them are still known in a path that comes from a file.
+    EXPECT_EQ(std::vector<std::string>(n.internal.begin(), n.internal.end()),
+              (std::vector<std::string>{"/data/media/0/", "/sdcard/", "/storage/emulated/0/"}));
 }

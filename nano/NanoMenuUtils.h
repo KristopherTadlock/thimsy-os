@@ -272,7 +272,7 @@ inline bool isQrRomStorageReady() {
     if (slash == std::string::npos) return true;
     std::string uuid = rest.substr(0, slash);
     if (uuid == "emulated" || uuid == "self") return true;
-    std::string rawDir = "/mnt/media_rw/" + uuid;
+    std::string rawDir = NANO_VOLUMES_RAW "/" + uuid;
     if (stat(rawDir.c_str(), &st) != 0) return false;
     return S_ISDIR(st.st_mode);
 }

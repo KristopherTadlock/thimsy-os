@@ -9306,10 +9306,10 @@ index 00000000000..2e1ceabd287
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp
 new file mode 100644
-index 00000000000..0034b3e5139
+index 00000000000..6df66837dec
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp
-@@ -0,0 +1,725 @@
+@@ -0,0 +1,726 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9329,6 +9329,7 @@ index 00000000000..0034b3e5139
 +#include "NanoRaConfig.h"
 +
 +#include "NanoOwnedFiles.h"
++#include "platform/seams/Folders.h"
 +
 +#include <dirent.h>
 +#include <errno.h>
@@ -9849,8 +9850,8 @@ index 00000000000..0034b3e5139
 +
 +std::string raRawPath(const std::string& p) {
 +    const std::string emu = "/storage/emulated/0";
-+    if (p == emu || p.compare(0, emu.size() + 1, emu + "/") == 0) return "/data/media/0" + p.substr(emu.size());
-+    if (p.compare(0, 9, "/storage/") == 0 && p.compare(0, 14, "/storage/self/") != 0) return "/mnt/media_rw/" + p.substr(9);
++    if (p == emu || p.compare(0, emu.size() + 1, emu + "/") == 0) return NANO_INTERNAL_RAW + p.substr(emu.size());
++    if (p.compare(0, 9, "/storage/") == 0 && p.compare(0, 14, "/storage/self/") != 0) return NANO_VOLUMES_RAW "/" + p.substr(9);
 +    return p;
 +}
 +
@@ -10037,7 +10038,7 @@ index 00000000000..0034b3e5139
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h
 new file mode 100644
-index 00000000000..385acc8559c
+index 00000000000..759b1150dc6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h
 @@ -0,0 +1,194 @@
@@ -10078,7 +10079,7 @@ index 00000000000..385acc8559c
 +inline constexpr const char* kRaDefCfgDir = "/storage/emulated/0/Android/data/com.retroarch.aarch64/files";
 +inline constexpr const char* kRaDefThumbs = "/storage/emulated/0/RetroArch/thumbnails";
 +// The default config as root reaches it without FUSE.
-+inline constexpr const char* kRaDefCfgRaw = "/data/media/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg";
++inline constexpr const char* kRaDefCfgRaw = NANO_INTERNAL_RAW "/Android/data/com.retroarch.aarch64/files/retroarch.cfg";
 +
 +// A part of RetroArch's folder at location `loc` ("" = its defaults); part "" = the folder itself.
 +std::string raPart(const std::string& loc, const char* part);
@@ -18288,7 +18289,7 @@ index 00000000000..a57e0a10a3d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 new file mode 100644
-index 00000000000..620e0fdf9d4
+index 00000000000..a61572f55b0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSdMove.cpp
 @@ -0,0 +1,4405 @@
@@ -18442,7 +18443,7 @@ index 00000000000..620e0fdf9d4
 +static const char* const kVita3kConfig = appdef::kVita3kConfig;
 +static const char* const kVita3kDefPref = appdef::kVita3kDefPref;
 +static const char* const kDolphinPkg = "org.dolphinemu.dolphinemu";
-+static const char* const kDolphinUserDir = "/data/media/0/Android/data/org.dolphinemu.dolphinemu/files";
++static const char* const kDolphinUserDir = NANO_INTERNAL_RAW "/Android/data/org.dolphinemu.dolphinemu/files";
 +static const char* const kAzaharPkg = "org.azahar_emu.azahar";
 +static const char* const kAzaharPrefs = appdef::kAzaharPrefs;
 +static const char* const kHakuxPkg = "com.rfandango.haku_x";
@@ -19370,7 +19371,7 @@ index 00000000000..620e0fdf9d4
 +        // One on internal storage moves; one elsewhere (another card, a USB drive, a share) is copied.
 +        FileCopyPair p{m, card + "/downloaded_media"};
 +        const std::string cm = sdCanon(m), cardVol = sdCanon(sd);
-+        p.move = sdUnder(cm, "/data/media/0") || sdUnder(cm, cardVol);
++        p.move = sdUnder(cm, NANO_INTERNAL_RAW) || sdUnder(cm, cardVol);
 +        p.backup = backup + "/downloaded_media";
 +        all.push_back(p);
 +    }
@@ -20061,7 +20062,7 @@ index 00000000000..620e0fdf9d4
 +static uint64_t sdInternalSpare() {
 +    struct statvfs sv;
 +    uint64_t spare = 1024ull * 1024 * 1024;
-+    if (statvfs("/data/media/0", &sv) == 0) spare = std::max<uint64_t>(spare, (uint64_t)sv.f_blocks * sv.f_frsize / 20);
++    if (statvfs(NANO_INTERNAL_RAW, &sv) == 0) spare = std::max<uint64_t>(spare, (uint64_t)sv.f_blocks * sv.f_frsize / 20);
 +    return spare;
 +}
 +
@@ -21116,7 +21117,7 @@ index 00000000000..620e0fdf9d4
 +        if (!onlyPkg.empty() && onlyPkg != it.pkg) continue;
 +        if (launching && it.many) continue;   // the game waits for this: left to the home screen's syncs
 +        if (!installed(it.pkg)) continue;
-+        const std::string appRoot = it.media ? std::string("/data/media/0/Android/data/") + it.pkg + "/files"
++        const std::string appRoot = it.media ? std::string(NANO_INTERNAL_RAW "/Android/data/") + it.pkg + "/files"
 +                                             : std::string("/data/data/") + it.pkg;
 +        struct stat rst;
 +        if (lstat(appRoot.c_str(), &rst) != 0 || !S_ISDIR(rst.st_mode)) continue;   // never started (media), or a link
@@ -21483,7 +21484,7 @@ index 00000000000..620e0fdf9d4
 +                         const std::function<std::string(const std::string&, const std::string&, bool)>& to) {
 +    struct LinkDir { std::string appRoot, dir, pkg; };
 +    std::vector<std::pair<LinkDir, std::string>> links;   // folder, link name
-+    const LinkDir dolphin{"/data/media/0/Android/data/org.dolphinemu.dolphinemu", kDolphinUserDir, kDolphinPkg};
++    const LinkDir dolphin{NANO_INTERNAL_RAW "/Android/data/org.dolphinemu.dolphinemu", kDolphinUserDir, kDolphinPkg};
 +    for (const char* part : {"Config", "GameSettings", "StateSaves", "GC", "Wii", "Load", "ResourcePacks", "ScreenShots", "GBA"})
 +        links.push_back({dolphin, part});
 +    // hakuX: the whole-folder link of an earlier build (until its hard disk is copied to internal

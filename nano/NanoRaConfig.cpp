@@ -17,6 +17,7 @@
 #include "NanoRaConfig.h"
 
 #include "NanoOwnedFiles.h"
+#include "platform/seams/Folders.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -537,8 +538,8 @@ std::string raLaunchConfig(const std::string& dir, bool volumeMounted, bool cfgT
 
 std::string raRawPath(const std::string& p) {
     const std::string emu = "/storage/emulated/0";
-    if (p == emu || p.compare(0, emu.size() + 1, emu + "/") == 0) return "/data/media/0" + p.substr(emu.size());
-    if (p.compare(0, 9, "/storage/") == 0 && p.compare(0, 14, "/storage/self/") != 0) return "/mnt/media_rw/" + p.substr(9);
+    if (p == emu || p.compare(0, emu.size() + 1, emu + "/") == 0) return NANO_INTERNAL_RAW + p.substr(emu.size());
+    if (p.compare(0, 9, "/storage/") == 0 && p.compare(0, 14, "/storage/self/") != 0) return NANO_VOLUMES_RAW "/" + p.substr(9);
     return p;
 }
 
