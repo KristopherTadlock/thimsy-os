@@ -106,7 +106,6 @@ static void sdListFiles(const std::string& dir, const std::string& rel, std::vec
     }
     closedir(d);
 }
-static const char* const kBiosManifestPath = "/data/system/nano_bios/installed.json";   // NanoBiosInstall.cpp
 static const char* const kEmuSdProp = "persist.gammaos.nano.emu_sd";   // emulator files kept on the card: "1"
 static const char* const kEmuSdCardProp = "persist.gammaos.nano.emu_sd_card";   // the card adopted last (its id)
 static const char* const kEmuSdSkipProp = "sys.gammaos.nano.emu_sd_skip";   // a card left alone this boot (Not Now)
@@ -4304,7 +4303,7 @@ void NanoMenu::sdMoveFinish(int kind, bool cancelled, int failed) {
             }
         }
         // BIOS files installed before land where the emulators now look (only if any were installed).
-        if (access(kBiosManifestPath, F_OK) == 0) biosReinstallFromManifest();
+        biosReinstallFromManifest();
     }
     std::string problem;   // the move went through, but not all of it
     if (failed > 0) {

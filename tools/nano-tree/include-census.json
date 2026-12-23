@@ -243,6 +243,7 @@
   "NanoBiosWorker.cpp": {
    "includes": [
     "nano:NanoAppFiles.h",
+    "nano:NanoAtomicFile.h",
     "nano:NanoBiosWorker.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
