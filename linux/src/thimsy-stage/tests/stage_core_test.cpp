@@ -1762,3 +1762,28 @@ TEST(StageCore, AnOverlayResetStartsNoneForALaunchWithoutOne) {
     EXPECT_EQ(c.nextDeadline(), kNever);
     EXPECT_EQ(count(c.onTick(100), ActKind::StartOverlay), 0);
 }
+
+// ---- A sleep that meets a park ----------------------------------------------------------------------
+
+// Power pressed just as the player goes home: `freeze sleep` reaches the stage around its park, and the wake
+// finds no launch in front, so its thaw never comes. Started again, the game must run and its menu be watched.
+TEST(StageCore, AKeptGameThatSleptAsItWasParkedComesBackThawed) {
+    for (const bool sleepFirst : {true, false}) {
+        SCOPED_TRACE(sleepFirst);
+        Parkable p;
+        StageCore& c = p.r.core;
+        p.park(10);
+        if (sleepFirst) p.r.channel(20, "freeze sleep");
+        c.cgroupFrozen(30, true);
+        if (!sleepFirst) p.r.channel(40, "freeze sleep");
+        ASSERT_TRUE(c.parked());
+        c.overlayExited(100);
+        c.rescueExited(100);
+        EXPECT_EQ(count(p.unpark(60000), ActKind::CgroupFreeze, 0), 1);
+        EXPECT_FALSE(c.runState().frozen());
+        c.overlayStarted(60000, 51);
+        c.rescueStarted(60000, 71);
+        p.r.verb(61000, "heartbeat");
+        EXPECT_EQ(count(c.onTick(63000), ActKind::SignalOverlay, SIGKILL), 1);
+    }
+}

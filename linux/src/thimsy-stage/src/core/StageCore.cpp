@@ -662,7 +662,10 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
             a.acts.push_back(Act::serveSock(true));
             a.acts.push_back(Act::setKey(kKeyStageDisplay, setup_.display));
             if (drawn_) a.acts.push_back(Act::setKey(kKeyGameDrawn, setup_.launch.definition));
-            append(&a.acts, runState_.remove(now, kReasonPark));
+            // The sleep's hold too: a sleep that met the park left it here, and its thaw went to no launch (the
+            // session wakes the one in front only). The device is awake, or nobody could start the game.
+            append(&a.acts, runState_.remove(now, kReasonPark | kReasonSleep));
+            watchdog_.setAsleep(false, now);
             if (setup_.overlay && !overlay_.running() && !overlay_.isStarting() && !overlay_.gaveUp())
                 append(&a.acts, startOverlay(now));
             if (rescueOn() && !rescue_.running() && !rescue_.isStarting() && !rescue_.gaveUp())
