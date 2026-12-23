@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..431730ab6c5 100644
+index 727476b8ab2..6758678e4ad 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -1,4 +1,8 @@
@@ -397,7 +397,18 @@ index 727476b8ab2..431730ab6c5 100644
   "Cleaning": "クリーンアップ中",
   "Completion": "完了率",
   "Compression": "圧縮",
-@@ -1897,5 +1946,2208 @@
+@@ -1756,7 +1805,9 @@
+  "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "有効なデバイス ID ではありません。56 文字の英数字で、通常 7 文字ずつ区切って表示されます。",
+  "That is this device's own ID.": "それはこのデバイス自身の ID です。",
+  "The folder on this device. Cannot be changed once created.": "このデバイス上のフォルダー。作成後は変更できません。",
+- "The web interface needs a password of at least 4 characters when it is open to the network.": "Web インターフェースをネットワークに公開するには 4 文字以上のパスワードが必要です。",
++ "The web interface needs a password of at least 8 characters when it is open to the network.": "Web インターフェースをネットワークに公開するには 8 文字以上のパスワードが必要です。",
++ "A folder with that ID already exists.": "その ID のフォルダーはすでに存在します。",
++ "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "オンにすると、ネットワーク上の誰でもサインインページを開くことができ、接続は暗号化されません。信頼できるネットワークでのみ使用してください。",
+  "This Device": "このデバイス",
+  "This build does not include the Syncthing service.": "このビルドには Syncthing サービスが含まれていません。",
+  "Transferred": "転送量",
+@@ -1897,5 +1948,2208 @@
   "save states": "ステート",
   "file": "ファイル",
   "files": "ファイル",
@@ -2608,7 +2619,7 @@ index 727476b8ab2..431730ab6c5 100644
 + "%s Menu": "%sメニュー"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..5f659305104 100644
+index 88e9a1716f1..54172b488e2 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -1,4 +1,8 @@
@@ -3006,7 +3017,18 @@ index 88e9a1716f1..5f659305104 100644
   "Cleaning": "정리 중",
   "Completion": "완료율",
   "Compression": "압축",
-@@ -1897,5 +1946,2208 @@
+@@ -1756,7 +1805,9 @@
+  "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "올바른 기기 ID가 아닙니다. 56자의 영문과 숫자로 되어 있으며 보통 7자씩 묶어 표시됩니다.",
+  "That is this device's own ID.": "이 기기 자신의 ID입니다.",
+  "The folder on this device. Cannot be changed once created.": "이 기기의 폴더입니다. 만든 후에는 변경할 수 없습니다.",
+- "The web interface needs a password of at least 4 characters when it is open to the network.": "웹 인터페이스를 네트워크에 열려면 4자 이상의 비밀번호가 필요합니다.",
++ "The web interface needs a password of at least 8 characters when it is open to the network.": "웹 인터페이스를 네트워크에 열려면 8자 이상의 비밀번호가 필요합니다.",
++ "A folder with that ID already exists.": "같은 ID의 폴더가 이미 있습니다.",
++ "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "켜면 네트워크에 있는 누구나 로그인 페이지를 열 수 있고 연결은 암호화되지 않습니다. 신뢰하는 네트워크에서만 사용하세요.",
+  "This Device": "이 기기",
+  "This build does not include the Syncthing service.": "이 빌드에는 Syncthing 서비스가 포함되어 있지 않습니다.",
+  "Transferred": "전송량",
+@@ -1897,5 +1948,2208 @@
   "save states": "상태 저장",
   "file": "파일",
   "files": "파일",
@@ -5218,10 +5240,10 @@ index 88e9a1716f1..5f659305104 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..12b44219613
+index 00000000000..e6295917492
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,4153 @@
+@@ -0,0 +1,4155 @@
 +{
 + "Flycast's defaults for this pad": "Flycasts standard for denne kontrolleren",
 + "This game may use its own mapping": "Dette spillet kan bruke sitt eget oppsett",
@@ -7649,7 +7671,9 @@ index 00000000000..12b44219613
 + "The update server did not answer in time. Try again later.": "Oppdateringsserveren svarte ikke i tide. Prøv igjen senere.",
 + "The update server returned an error (HTTP %d). Try again later.": "Oppdateringsserveren returnerte en feil (HTTP %d). Prøv igjen senere.",
 + "The wallpaper has been set.": "Bakgrunnsbildet er satt.",
-+ "The web interface needs a password of at least 4 characters when it is open to the network.": "Nettgrensesnittet trenger et passord på minst 4 tegn når det er åpent mot nettverket.",
++ "The web interface needs a password of at least 8 characters when it is open to the network.": "Nettgrensesnittet trenger et passord på minst 8 tegn når det er åpent mot nettverket.",
++ "A folder with that ID already exists.": "Det finnes allerede en mappe med den ID-en.",
++ "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "Når det er på, kan alle på nettverket ditt åpne innloggingssiden, og tilkoblingen er ikke kryptert. Bruk det bare på et nettverk du stoler på.",
 + "TheGamesDB API Key": "TheGamesDB API-nøkkel",
 + "TheGamesDB images request failed": "TheGamesDB-bildeforespørselen mislyktes",
 + "TheGamesDB request failed": "TheGamesDB-forespørselen mislyktes",
@@ -9376,7 +9400,7 @@ index 00000000000..12b44219613
 + "%s Menu": "%s-meny"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..0f2d1e3272b 100644
+index 4b29a41811b..3ea38365749 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -1,4 +1,8 @@
@@ -9774,7 +9798,18 @@ index 4b29a41811b..0f2d1e3272b 100644
   "Cleaning": "Opruimen",
   "Completion": "Voortgang",
   "Compression": "Compressie",
-@@ -1897,5 +1946,2208 @@
+@@ -1756,7 +1805,9 @@
+  "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "Dat is geen geldige apparaat-ID. Die bestaat uit 56 letters en cijfers, meestal in groepen van 7.",
+  "That is this device's own ID.": "Dat is de ID van dit apparaat zelf.",
+  "The folder on this device. Cannot be changed once created.": "De map op dit apparaat. Kan na het aanmaken niet worden gewijzigd.",
+- "The web interface needs a password of at least 4 characters when it is open to the network.": "De webinterface heeft een wachtwoord van minstens 4 tekens nodig als die open staat voor het netwerk.",
++ "The web interface needs a password of at least 8 characters when it is open to the network.": "De webinterface heeft een wachtwoord van minstens 8 tekens nodig als die open staat voor het netwerk.",
++ "A folder with that ID already exists.": "Er bestaat al een map met die ID.",
++ "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "Als die aan staat, kan iedereen op je netwerk de aanmeldpagina openen, en de verbinding is niet versleuteld. Gebruik die alleen op een netwerk dat je vertrouwt.",
+  "This Device": "Dit apparaat",
+  "This build does not include the Syncthing service.": "Deze build bevat de Syncthing-service niet.",
+  "Transferred": "Overgedragen",
+@@ -1897,5 +1948,2208 @@
   "save states": "savestates",
   "file": "bestand",
   "files": "bestanden",
@@ -11985,7 +12020,7 @@ index 4b29a41811b..0f2d1e3272b 100644
 + "%s Menu": "%s-menu"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..3fc33613161 100644
+index 15afaff1086..04dd7724e1f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -1,4 +1,8 @@
@@ -12387,7 +12422,18 @@ index 15afaff1086..3fc33613161 100644
   "Cleaning": "Czyszczenie",
   "Completion": "Postęp",
   "Compression": "Kompresja",
-@@ -1897,5 +1946,2208 @@
+@@ -1756,7 +1805,9 @@
+  "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "To nie jest prawidłowe ID urządzenia. Składa się z 56 liter i cyfr, zwykle w grupach po 7.",
+  "That is this device's own ID.": "To jest ID tego urządzenia.",
+  "The folder on this device. Cannot be changed once created.": "Folder na tym urządzeniu. Nie można go zmienić po utworzeniu.",
+- "The web interface needs a password of at least 4 characters when it is open to the network.": "Interfejs WWW wymaga hasła o długości co najmniej 4 znaków, gdy jest dostępny w sieci.",
++ "The web interface needs a password of at least 8 characters when it is open to the network.": "Interfejs WWW wymaga hasła o długości co najmniej 8 znaków, gdy jest dostępny w sieci.",
++ "A folder with that ID already exists.": "Folder o tym ID już istnieje.",
++ "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "Gdy jest włączony, każdy w Twojej sieci może otworzyć stronę logowania, a połączenie nie jest szyfrowane. Używaj go tylko w sieci, której ufasz.",
+  "This Device": "To urządzenie",
+  "This build does not include the Syncthing service.": "Ta kompilacja nie zawiera usługi Syncthing.",
+  "Transferred": "Przesłano",
+@@ -1897,5 +1948,2208 @@
   "save states": "stanów gry",
   "file": "plik",
   "files": "plików",
@@ -14598,7 +14644,7 @@ index 15afaff1086..3fc33613161 100644
 + "%s Menu": "Menu %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..48e593b2069 100644
+index 319c4a507b1..4363e319211 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -1,4 +1,8 @@
@@ -14996,7 +15042,18 @@ index 319c4a507b1..48e593b2069 100644
   "Cleaning": "A limpar",
   "Completion": "Progresso",
   "Compression": "Compressão",
-@@ -1897,5 +1946,2208 @@
+@@ -1756,7 +1805,9 @@
+  "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "Esse ID de dispositivo não é válido. Tem 56 letras e dígitos, normalmente em grupos de 7.",
+  "That is this device's own ID.": "Esse é o ID deste próprio dispositivo.",
+  "The folder on this device. Cannot be changed once created.": "A pasta neste dispositivo. Não pode ser alterada depois de criada.",
+- "The web interface needs a password of at least 4 characters when it is open to the network.": "A interface web precisa de uma palavra-passe com pelo menos 4 caracteres quando está aberta à rede.",
++ "The web interface needs a password of at least 8 characters when it is open to the network.": "A interface web precisa de uma palavra-passe com pelo menos 8 caracteres quando está aberta à rede.",
++ "A folder with that ID already exists.": "Já existe uma pasta com esse ID.",
++ "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "Quando está ativada, qualquer pessoa na sua rede pode abrir a página de início de sessão, e a ligação não é encriptada. Use-a apenas numa rede em que confia.",
+  "This Device": "Este dispositivo",
+  "This build does not include the Syncthing service.": "Esta compilação não inclui o serviço Syncthing.",
+  "Transferred": "Transferido",
+@@ -1897,5 +1948,2208 @@
   "save states": "estados",
   "file": "arquivo",
   "files": "arquivos",
@@ -17207,7 +17264,7 @@ index 319c4a507b1..48e593b2069 100644
 + "%s Menu": "Menu do %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..40ba1c75ecd 100644
+index 82805fed7da..c6c65d2aa99 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -1,4 +1,8 @@
@@ -17605,7 +17662,18 @@ index 82805fed7da..40ba1c75ecd 100644
   "Cleaning": "Очистка",
   "Completion": "Готовность",
   "Compression": "Сжатие",
-@@ -1897,5 +1946,2208 @@
+@@ -1756,7 +1805,9 @@
+  "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "Это недопустимый ID устройства. Он состоит из 56 букв и цифр, обычно группами по 7.",
+  "That is this device's own ID.": "Это ID самого этого устройства.",
+  "The folder on this device. Cannot be changed once created.": "Папка на этом устройстве. Нельзя изменить после создания.",
+- "The web interface needs a password of at least 4 characters when it is open to the network.": "Веб-интерфейсу нужен пароль не короче 4 символов, если он открыт для сети.",
++ "The web interface needs a password of at least 8 characters when it is open to the network.": "Веб-интерфейсу нужен пароль не короче 8 символов, если он открыт для сети.",
++ "A folder with that ID already exists.": "Папка с таким ID уже есть.",
++ "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "Когда он включён, любой в вашей сети может открыть страницу входа, а соединение не зашифровано. Используйте его только в сети, которой доверяете.",
+  "This Device": "Это устройство",
+  "This build does not include the Syncthing service.": "Эта сборка не содержит службу Syncthing.",
+  "Transferred": "Передано",
+@@ -1897,5 +1948,2208 @@
   "save states": "состояний",
   "file": "файл",
   "files": "файлов",
@@ -19817,10 +19885,10 @@ index 82805fed7da..40ba1c75ecd 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..39967b7f77f
+index 00000000000..529c11202a1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,4153 @@
+@@ -0,0 +1,4155 @@
 +{
 + "Flycast's defaults for this pad": "Flycasts standardval för den här handkontrollen",
 + "This game may use its own mapping": "Spelet kan använda en egen mappning",
@@ -22248,7 +22316,9 @@ index 00000000000..39967b7f77f
 + "The update server did not answer in time. Try again later.": "Uppdateringsservern svarade inte i tid. Försök igen senare.",
 + "The update server returned an error (HTTP %d). Try again later.": "Uppdateringsservern returnerade ett fel (HTTP %d). Försök igen senare.",
 + "The wallpaper has been set.": "Bakgrunden har ställts in.",
-+ "The web interface needs a password of at least 4 characters when it is open to the network.": "Webbgränssnittet behöver ett lösenord på minst 4 tecken när det är öppet mot nätverket.",
++ "The web interface needs a password of at least 8 characters when it is open to the network.": "Webbgränssnittet behöver ett lösenord på minst 8 tecken när det är öppet mot nätverket.",
++ "A folder with that ID already exists.": "Det finns redan en mapp med det ID:t.",
++ "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "När det är på kan alla i ditt nätverk öppna inloggningssidan, och anslutningen är inte krypterad. Använd det bara i ett nätverk du litar på.",
 + "TheGamesDB API Key": "TheGamesDB API-nyckel",
 + "TheGamesDB images request failed": "TheGamesDB-bildbegäran misslyckades",
 + "TheGamesDB request failed": "TheGamesDB-begäran misslyckades",
@@ -23976,10 +24046,10 @@ index 00000000000..39967b7f77f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..d9c0ef01c54
+index 00000000000..aeeedbbcb5e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,4153 @@
+@@ -0,0 +1,4155 @@
 +{
 + "Flycast's defaults for this pad": "ค่าเริ่มต้นของ Flycast สำหรับคอนโทรลเลอร์นี้",
 + "This game may use its own mapping": "เกมนี้อาจใช้การจับคู่ปุ่มของตัวเอง",
@@ -26407,7 +26477,9 @@ index 00000000000..d9c0ef01c54
 + "The update server did not answer in time. Try again later.": "เซิร์ฟเวอร์อัปเดตตอบกลับไม่ทันเวลา ลองอีกครั้งภายหลัง",
 + "The update server returned an error (HTTP %d). Try again later.": "เซิร์ฟเวอร์อัปเดตส่งข้อผิดพลาดกลับมา (HTTP %d) ลองอีกครั้งภายหลัง",
 + "The wallpaper has been set.": "ตั้งวอลเปเปอร์แล้ว",
-+ "The web interface needs a password of at least 4 characters when it is open to the network.": "อินเทอร์เฟซเว็บต้องใช้รหัสผ่านอย่างน้อย 4 ตัวอักษรเมื่อเปิดให้เครือข่ายเข้าถึง",
++ "The web interface needs a password of at least 8 characters when it is open to the network.": "อินเทอร์เฟซเว็บต้องใช้รหัสผ่านอย่างน้อย 8 ตัวอักษรเมื่อเปิดให้เครือข่ายเข้าถึง",
++ "A folder with that ID already exists.": "มีโฟลเดอร์ที่ใช้ ID นี้อยู่แล้ว",
++ "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "เมื่อเปิดใช้งาน ทุกคนในเครือข่ายของคุณสามารถเปิดหน้าลงชื่อเข้าใช้ได้ และการเชื่อมต่อไม่ได้เข้ารหัส ใช้เฉพาะในเครือข่ายที่คุณเชื่อถือเท่านั้น",
 + "TheGamesDB API Key": "API key ของ TheGamesDB",
 + "TheGamesDB images request failed": "คำขอภาพจาก TheGamesDB ไม่สำเร็จ",
 + "TheGamesDB request failed": "คำขอ TheGamesDB ไม่สำเร็จ",
@@ -28134,7 +28206,7 @@ index 00000000000..d9c0ef01c54
 + "%s Menu": "เมนู %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..c46f3e7546f 100644
+index 858e735ad3e..7a7b0fa9f21 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -1,4 +1,8 @@
@@ -28532,7 +28604,18 @@ index 858e735ad3e..c46f3e7546f 100644
   "Cleaning": "Temizleniyor",
   "Completion": "Tamamlanma",
   "Compression": "Sıkıştırma",
-@@ -1897,5 +1946,2208 @@
+@@ -1756,7 +1805,9 @@
+  "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "Bu geçerli bir Cihaz Kimliği değil. 56 harf ve rakamdan oluşur, genellikle 7'li gruplar halinde gösterilir.",
+  "That is this device's own ID.": "Bu, bu cihazın kendi kimliği.",
+  "The folder on this device. Cannot be changed once created.": "Bu cihazdaki klasör. Oluşturulduktan sonra değiştirilemez.",
+- "The web interface needs a password of at least 4 characters when it is open to the network.": "Web arayüzü ağa açıkken en az 4 karakterlik bir parola gerekir.",
++ "The web interface needs a password of at least 8 characters when it is open to the network.": "Web arayüzü ağa açıkken en az 8 karakterlik bir parola gerekir.",
++ "A folder with that ID already exists.": "Bu kimliğe sahip bir klasör zaten var.",
++ "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "Açıkken ağınızdaki herkes oturum açma sayfasını açabilir ve bağlantı şifrelenmez. Yalnızca güvendiğiniz bir ağda kullanın.",
+  "This Device": "Bu Cihaz",
+  "This build does not include the Syncthing service.": "Bu derleme Syncthing hizmetini içermiyor.",
+  "Transferred": "Aktarılan",
+@@ -1897,5 +1948,2208 @@
   "save states": "durum kaydı",
   "file": "dosya",
   "files": "dosya",
@@ -30743,7 +30826,7 @@ index 858e735ad3e..c46f3e7546f 100644
 + "%s Menu": "%s Menüsü"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..d7dfe5b892d 100644
+index cfdda019e0b..b7cb253d343 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -1,4 +1,8 @@
@@ -31142,7 +31225,18 @@ index cfdda019e0b..d7dfe5b892d 100644
   "Cleaning": "清理中",
   "Completion": "完成度",
   "Compression": "压缩",
-@@ -1913,5 +1962,2192 @@
+@@ -1772,7 +1821,9 @@
+  "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "这不是有效的设备 ID。它由 56 个字母和数字组成，通常每 7 个一组显示。",
+  "That is this device's own ID.": "这是本设备自己的 ID。",
+  "The folder on this device. Cannot be changed once created.": "此设备上的文件夹。创建后无法更改。",
+- "The web interface needs a password of at least 4 characters when it is open to the network.": "网页界面向网络开放时需要至少 4 个字符的密码。",
++ "The web interface needs a password of at least 8 characters when it is open to the network.": "网页界面向网络开放时需要至少 8 个字符的密码。",
++ "A folder with that ID already exists.": "已存在使用该 ID 的文件夹。",
++ "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "开启后，网络中的任何人都可以打开登录页面，且连接未加密。请仅在您信任的网络中使用。",
+  "This Device": "本设备",
+  "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服务。",
+  "Transferred": "已传输",
+@@ -1913,5 +1964,2192 @@
   "save states": "个即时存档",
   "file": "个文件",
   "files": "个文件",
@@ -33337,7 +33431,7 @@ index cfdda019e0b..d7dfe5b892d 100644
 + "%s Menu": "%s 菜单"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..c8534d448fd 100644
+index dfca5685285..4a799ce672d 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -1,4 +1,8 @@
@@ -33736,7 +33830,18 @@ index dfca5685285..c8534d448fd 100644
   "Cleaning": "清理中",
   "Completion": "完成度",
   "Compression": "壓縮",
-@@ -1913,5 +1962,2192 @@
+@@ -1772,7 +1821,9 @@
+  "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "這不是有效的裝置 ID。它由 56 個字母和數字組成，通常每 7 個一組顯示。",
+  "That is this device's own ID.": "這是本裝置自己的 ID。",
+  "The folder on this device. Cannot be changed once created.": "此裝置上的資料夾。建立後無法變更。",
+- "The web interface needs a password of at least 4 characters when it is open to the network.": "網頁介面對網路開放時需要至少 4 個字元的密碼。",
++ "The web interface needs a password of at least 8 characters when it is open to the network.": "網頁介面對網路開放時需要至少 8 個字元的密碼。",
++ "A folder with that ID already exists.": "已有使用該 ID 的資料夾。",
++ "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "開啟後，網路中的任何人都可以開啟登入頁面，且連線未加密。請僅在您信任的網路中使用。",
+  "This Device": "本裝置",
+  "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服務。",
+  "Transferred": "已傳輸",
+@@ -1913,5 +1964,2192 @@
   "save states": "個即時存檔",
   "file": "個檔案",
   "files": "個檔案",

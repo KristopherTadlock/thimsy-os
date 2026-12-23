@@ -12045,6 +12045,279 @@ index 00000000000..80d336f988c
 +    EXPECT_EQ(0xFFu, pixel(px, 10, 5, 5) >> 24);
 +    EXPECT_EQ(0u, pixel(px, 10, 0, 5) >> 24);
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSyncthingRules_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSyncthingRules_test.cpp
+new file mode 100644
+index 00000000000..e15cebeb15a
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSyncthingRules_test.cpp
+@@ -0,0 +1,125 @@
++// SPDX-License-Identifier: Apache-2.0
++// Copyright (C) 2026 The Thimsy OS Project
++//
++// nano/NanoSyncthingRules.h: what the Syncthing screens send, and where their highlight stays.
++
++#include "NanoSyncthingRules.h"
++
++#include <string>
++#include <vector>
++
++#include <gtest/gtest.h>
++
++using namespace android;
++using namespace android::nanost;
++
++namespace {
++
++njson::Value parsed(const std::string& text) {
++    njson::Value v;
++    EXPECT_TRUE(njson::parse(text, &v)) << text;
++    return v;
++}
++std::string sent(const njson::Value& v) { return njson::serialize(v, false); }
++
++struct Row {
++    int action;
++    std::string id;
++};
++bool sameRow(const Row& a, const Row& b) { return a.action == b.action && a.id == b.id; }
++int kept(const std::vector<Row>& before, int was, const std::vector<Row>& now) { return keepRow(before, was, now, sameRow); }
++
++}  // namespace
++
++// A line break in an offered folder's ID would end the request line and start a header of its own.
++TEST(NanoSyncthingRules, AFolderIdStaysOnePartOfTheAddress) {
++    EXPECT_EQ("saves-1_a.b~c", urlPart("saves-1_a.b~c"));
++    EXPECT_EQ("a%2Fb%3Fc%26d%20e%25", urlPart("a/b?c&d e%"));
++    EXPECT_EQ("x%0D%0ADELETE%20%2F", urlPart("x\r\nDELETE /"));
++    EXPECT_EQ("%C3%A9", urlPart("\xC3\xA9"));
++}
++
++TEST(NanoSyncthingRules, ANameWithAPlaceholderInItIsShownAsItIs) {
++    EXPECT_EQ("{2} from 10.0.0.2", fillIn("{1} from {2}", "{2}", "10.0.0.2"));
++    EXPECT_EQ("10.0.0.2: {1}", fillIn("{2}: {1}", "{1}", "10.0.0.2"));
++}
++
++TEST(NanoSyncthingRules, OnlyThisDevicesOwnAddressesKeepTheWebInterfaceOffTheNetwork) {
++    EXPECT_FALSE(openToNetwork("127.0.0.1:8384"));
++    EXPECT_FALSE(openToNetwork("127.0.1.1:8384"));
++    EXPECT_FALSE(openToNetwork("localhost:8384"));
++    EXPECT_FALSE(openToNetwork("[::1]:8384"));
++    EXPECT_FALSE(openToNetwork(""));
++    EXPECT_TRUE(openToNetwork("0.0.0.0:8384"));
++    EXPECT_TRUE(openToNetwork(":8384"));
++    EXPECT_TRUE(openToNetwork("[::]:8384"));
++    EXPECT_TRUE(openToNetwork("192.168.1.5:8384"));
++    EXPECT_TRUE(openToNetwork("localhost.example:8384"));
++}
++
++// Two devices offer a folder named Saves: the second gets its own directory.
++TEST(NanoSyncthingRules, ANewFolderIsNotPutIntoAnotherOnesDirectory) {
++    EXPECT_EQ("/s/Saves", freePath("/s/Saves", {"/s/Roms"}));
++    EXPECT_EQ("/s/Saves 2", freePath("/s/Saves", {"/s/Saves"}));
++    EXPECT_EQ("/s/Saves 3", freePath("/s/Saves", {"/s/saves 2", "/s/SAVES"}));
++}
++
++// Sharing with one more device keeps the others' entries: without its password an untrusted device
++// would get the files unencrypted.
++TEST(NanoSyncthingRules, SharingKeepsTheOtherDevicesEntries) {
++    const njson::Value had = parsed(R"([{"deviceID":"A","encryptionPassword":"pw"},{"deviceID":"B","introducedBy":"A"}])");
++    EXPECT_EQ(R"([{"deviceID":"A","encryptionPassword":"pw"},{"deviceID":"B","introducedBy":"A"},{"deviceID":"C"}])",
++              sent(withDevice(&had, "C", true)));
++    EXPECT_EQ(R"([{"deviceID":"A","encryptionPassword":"pw"}])", sent(withDevice(&had, "B", false)));
++    EXPECT_EQ(sent(had), sent(withDevice(&had, "A", true)));
++    EXPECT_EQ(sent(had), sent(withDevice(&had, "C", false)));
++    EXPECT_EQ(R"([{"deviceID":"C"}])", sent(withDevice(nullptr, "C", true)));
++}
++
++TEST(NanoSyncthingRules, AVersioningSettingKeepsTheRestOfIt) {
++    const njson::Value had = parsed(R"({"type":"simple","params":{"keep":"5","cleanoutDays":"9"},"cleanupIntervalS":60,"fsPath":"/old"})");
++    EXPECT_EQ(R"({"type":"simple","params":{"keep":"8","cleanoutDays":"9"},"cleanupIntervalS":60,"fsPath":"/old"})",
++              sent(withVersioning(&had, "simple", "8")));
++    EXPECT_EQ(R"({"type":"simple","params":{"keep":"","cleanoutDays":"9"},"cleanupIntervalS":60,"fsPath":"/old"})",
++              sent(withVersioning(&had, "simple", "")));
++    // Another type: the old one's settings mean nothing to it.
++    EXPECT_EQ(R"({"type":"staggered","params":{},"cleanupIntervalS":60,"fsPath":"/old"})",
++              sent(withVersioning(&had, "staggered", "")));
++    EXPECT_EQ(R"({"type":"trashcan","params":{"cleanoutDays":"30"}})", sent(withVersioning(nullptr, "trashcan", "30")));
++}
++
++TEST(NanoSyncthingRules, AnIgnoreEditIsMadeInTheListAsItIsNow) {
++    using Lines = std::vector<std::string>;
++    Lines lines = {"new", "a", "b"};   // "new" came from elsewhere after "a" was shown as row 0
++    EXPECT_TRUE(editIgnores(lines, 0, "a", "a2"));
++    EXPECT_EQ((Lines{"new", "a2", "b"}), lines);
++    EXPECT_TRUE(editIgnores(lines, 2, "b", ""));
++    EXPECT_EQ((Lines{"new", "a2"}), lines);
++    EXPECT_TRUE(editIgnores(lines, -1, "", "c"));
++    EXPECT_EQ((Lines{"new", "a2", "c"}), lines);
++    EXPECT_FALSE(editIgnores(lines, 1, "a", "a3"));   // gone meanwhile: not added again
++    EXPECT_EQ((Lines{"new", "a2", "c"}), lines);
++}
++
++TEST(NanoSyncthingRules, OfTwoEqualPatternsTheChosenOneIsRemoved) {
++    std::vector<std::string> lines = {"x", "!y", "x"};
++    EXPECT_TRUE(editIgnores(lines, 2, "x", ""));
++    EXPECT_EQ((std::vector<std::string>{"x", "!y"}), lines);
++}
++
++// The folder screen: "Out of Sync" (1) comes and goes above "Rescan Now" (2) and "Override" (3).
++TEST(NanoSyncthingRules, TheHighlightStaysOnItsAction) {
++    const std::vector<Row> with = {{0, ""}, {1, ""}, {2, ""}, {3, ""}}, without = {{0, ""}, {2, ""}, {3, ""}};
++    EXPECT_EQ(1, kept(with, 2, without));
++    EXPECT_EQ(2, kept(without, 1, with));
++    EXPECT_EQ(3, kept(with, 3, with));
++}
++
++// Its own row went (another client removed the folder): the one above, or the first.
++TEST(NanoSyncthingRules, TheHighlightOfARowThatWentMovesUp) {
++    const std::vector<Row> had = {{5, "a"}, {5, "b"}, {5, "c"}, {6, ""}};
++    EXPECT_EQ(0, kept(had, 1, {{5, "a"}, {5, "c"}, {6, ""}}));
++    EXPECT_EQ(0, kept(had, 0, {{5, "b"}, {5, "c"}, {6, ""}}));
++    EXPECT_EQ(0, kept(had, 3, {}));
++    EXPECT_EQ(0, kept({}, 0, had));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSyncthingWorker_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSyncthingWorker_test.cpp
+new file mode 100644
+index 00000000000..12325d05f69
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSyncthingWorker_test.cpp
+@@ -0,0 +1,136 @@
++// SPDX-License-Identifier: Apache-2.0
++// Copyright (C) 2026 The Thimsy OS Project
++//
++// nano/NanoSyncthingWorker.h: the thread behind the Syncthing screens, with a daemon that is slow or
++// does not answer at all.
++
++#include "NanoSyncthingWorker.h"
++
++#include <atomic>
++#include <chrono>
++#include <functional>
++#include <memory>
++#include <string>
++#include <thread>
++
++#include <gtest/gtest.h>
++
++using android::nanost::Worker;
++
++namespace {
++
++// A daemon with one setting. `hold` keeps the next read waiting, as one that accepts and stalls.
++struct Daemon {
++    std::atomic<int> value{0}, reads{0}, changes{0};
++    std::atomic<bool> hold{false};
++};
++using Wanted = std::function<bool()>;
++
++bool within5s(const std::function<bool()>& done) {
++    for (int i = 0; i < 1000 && !done(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
++    return done();
++}
++
++Worker<int>::Fetch readsOf(const std::shared_ptr<Daemon>& d) {
++    return [d](int& out, const Wanted&) {
++        out = d->value;
++        d->reads++;
++        while (d->hold) std::this_thread::sleep_for(std::chrono::milliseconds(1));
++    };
++}
++Worker<int>::Change sets(const std::shared_ptr<Daemon>& d, int value) {
++    return [d, value](std::string&) {
++        d->value = value;
++        d->changes++;
++        return true;
++    };
++}
++
++constexpr std::chrono::milliseconds kOften{5}, kNever{std::chrono::hours(1)};
++
++}  // namespace
++
++TEST(NanoSyncthingWorker, ReadsAtOnceAndThenEveryPeriod) {
++    auto d = std::make_shared<Daemon>();
++    Worker<int> w(readsOf(d), kOften);
++    EXPECT_TRUE(within5s([&] { return d->reads >= 3; }));
++}
++
++TEST(NanoSyncthingWorker, TellsARefusedChangeOnTheCallersThread) {
++    auto d = std::make_shared<Daemon>();
++    Worker<int> w(readsOf(d), kNever);
++    std::string told;
++    std::thread::id where;
++    w.post([](std::string& err) { err = "folder path missing"; return false; },
++           [&](bool ok, const std::string& err) { told = (ok ? "made" : "refused: ") + err; where = std::this_thread::get_id(); });
++    EXPECT_FALSE(w.idle());
++    ASSERT_TRUE(within5s([&] { return w.deliver(); }));
++    EXPECT_EQ("refused: folder path missing", told);
++    EXPECT_EQ(std::this_thread::get_id(), where);
++    EXPECT_TRUE(w.idle());
++    EXPECT_FALSE(w.deliver());
++}
++
++// A toggle must not jump back: what was read before the change is never shown after it.
++TEST(NanoSyncthingWorker, WhatWasReadBeforeAChangeIsNotShown) {
++    auto d = std::make_shared<Daemon>();
++    d->hold = true;
++    Worker<int> w(readsOf(d), kNever);
++    ASSERT_TRUE(within5s([&] { return d->reads == 1; }));   // has read 0
++    w.post(sets(d, 1), nullptr);
++    d->hold = false;
++    int shown = -1;
++    ASSERT_TRUE(within5s([&] { return w.take(shown); }));
++    EXPECT_EQ(1, shown);
++}
++
++TEST(NanoSyncthingWorker, AReadNotYetShownGoesWithAChange) {
++    auto d = std::make_shared<Daemon>();
++    Worker<int> w(readsOf(d), kNever);
++    ASSERT_TRUE(within5s([&] { return w.fresh(); }));
++    d->hold = true;   // the read after the change waits, so only the old one could be shown
++    w.post(sets(d, 1), nullptr);
++    EXPECT_FALSE(w.fresh());
++    d->hold = false;
++    int shown = -1;
++    ASSERT_TRUE(within5s([&] { return w.take(shown); }));
++    EXPECT_EQ(1, shown);
++}
++
++// Leaving the screens, or Nano itself, with a daemon that does not answer.
++TEST(NanoSyncthingWorker, StoppingDoesNotWaitForTheDaemon) {
++    auto d = std::make_shared<Daemon>();
++    d->hold = true;
++    auto w = std::make_unique<Worker<int>>(readsOf(d), kNever);
++    ASSERT_TRUE(within5s([&] { return d->reads == 1; }));
++    w->stop();
++    EXPECT_FALSE(w->waitEnded(1));
++    w.reset();   // returns although the read has not
++    d->hold = false;
++}
++
++TEST(NanoSyncthingWorker, AChangeAskedForIsMadeAfterStop) {
++    auto d = std::make_shared<Daemon>();
++    d->hold = true;
++    Worker<int> w(readsOf(d), kNever);
++    ASSERT_TRUE(within5s([&] { return d->reads == 1; }));
++    w.post(sets(d, 1), nullptr);
++    w.post(sets(d, 2), nullptr);
++    w.stop();
++    d->hold = false;
++    EXPECT_TRUE(w.waitEnded(5000));
++    EXPECT_EQ(2, d->changes.load());
++    EXPECT_EQ(2, d->value.load());
++}
++
++// A read of many folders gives way: the change does not wait for the rest of them.
++TEST(NanoSyncthingWorker, AReadStopsForAChange) {
++    auto d = std::make_shared<Daemon>();
++    Worker<int> w([d](int&, const Wanted& wanted) {
++        d->reads++;
++        while (wanted()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
++    }, kNever);
++    ASSERT_TRUE(within5s([&] { return d->reads == 1; }));
++    w.post(sets(d, 1), nullptr);
++    EXPECT_TRUE(within5s([&] { return d->changes == 1; }));
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSysInfo_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSysInfo_test.cpp
 new file mode 100644
 index 00000000000..22d7bd863d9
