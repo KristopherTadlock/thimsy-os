@@ -26,7 +26,8 @@ pub struct BuildOptions {
     pub imports: Vec<PathBuf>,
     pub overrides: Vec<(String, String)>,
     pub host: Host,
-    /// Delete each download as soon as its last use is done.
+    /// Delete the downloads once the build is finished. A build that fails
+    /// keeps them, so the next try doesn't need the network.
     pub delete_downloads: bool,
 }
 
@@ -648,7 +649,9 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
             let what = describe_package(&paths, from, &[]);
             open(&paths, &what)
                 .and_then(|p| p.verify(&what, true, rep).map(|()| (p, what)))
-                .inspect_err(|_| cache.forget_package(pkg))
+                .inspect_err(|_| {
+                    let _ = cache.forget_package(pkg);
+                })
         }
     };
     let (package, what) = checked?;
@@ -697,11 +700,6 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
             assembling: false,
         };
         save_state(&dir, &state)?;
-        if opts.delete_downloads {
-            for (a, p) in src.parts.iter().zip(&parts) {
-                remove_download(&cache, a, p, rep);
-            }
-        }
     } else {
         rep.info("Firmware already unpacked");
     }
@@ -718,12 +716,6 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
         ));
         run_op(op, &working, &package, &opts.profile, &release, rep)
             .with_context(|| format!("build step {} ({})", i + 1, describe(op)))?;
-    }
-
-    // A downloaded package goes once it's used (a picked one never does).
-    if opts.delete_downloads && downloaded {
-        cache.forget_package(pkg);
-        rep.info(format!("Deleted {what} to save space"));
     }
 
     rep.stage("validate", "Checking the result");
@@ -755,15 +747,12 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
     rep.info("The image matches the reference build exactly");
 
     rep.stage("publish", "Finishing");
-    // Partitions unpacked from an earlier image must never be flashed with
-    // this one.
-    let flash_dir = dir.join("flash");
-    crate::flash::rescue_old_backups(&dir)?;
-    if flash_dir.exists() {
-        fs::remove_dir_all(&flash_dir)
-            .with_context(|| format!("removing {}", flash_dir.display()))?;
-    }
-    fs::rename(&working, &final_path)?;
+    // On the drive before anything says it's finished.
+    OpenOptions::new()
+        .write(true)
+        .open(&working)
+        .and_then(|f| f.sync_all())
+        .with_context(|| format!("writing {}", working.display()))?;
     let rec = JobRecord {
         engine: crate::VERSION.into(),
         catalog: cat.root.version.clone(),
@@ -778,10 +767,39 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
         release: m.release.clone(),
         entries,
     };
-    util::write_atomic(&dir.join("job.json"), &serde_json::to_vec_pretty(&rec)?)?;
-    fs::write(dir.join("plan.json"), serde_json::to_vec_pretty(&plan)?)?;
+    // Everything that still needs room or can be refused comes before the
+    // image is replaced: a failure leaves the last build ready to install.
+    // After that there are only two renames.
+    let new_record = dir.join("job.json.new");
+    util::write_atomic(&new_record, &serde_json::to_vec_pretty(&rec)?)?;
+    // Partitions unpacked from an earlier image must never be flashed with
+    // this one.
+    let flash_dir = dir.join("flash");
+    crate::flash::rescue_old_backups(&dir)?;
+    if flash_dir.exists() {
+        fs::remove_dir_all(&flash_dir)
+            .with_context(|| format!("removing {}", flash_dir.display()))?;
+    }
     save_state(&dir, &State::default())?;
+    fs::rename(&working, &final_path)
+        .with_context(|| format!("replacing {}", final_path.display()))?;
+    fs::rename(&new_record, dir.join("job.json"))?;
     let _ = fs::remove_dir(&work);
+
+    // The downloads this build used (the user's own files never go).
+    if opts.delete_downloads {
+        if unpacked.is_none() {
+            for a in &src.parts {
+                remove_download(&cache, a, rep);
+            }
+        }
+        if downloaded {
+            match cache.forget_package(pkg) {
+                Ok(()) => rep.info(format!("Deleted {what} to save space")),
+                Err(e) => rep.warn(format!("couldn't delete {what}: {e}")),
+            }
+        }
+    }
     Ok(rec)
 }
 
@@ -849,14 +867,17 @@ fn describe_package(paths: &[PathBuf], from: From, chosen: &[PathBuf]) -> String
     }
 }
 
-fn remove_download(cache: &Cache, a: &Artifact, p: &Path, rep: &Reporter) {
-    if fs::remove_file(p).is_ok() {
-        let _ = fs::remove_file(cache.dir.join(format!("{}.ok", a.file)));
-        rep.info(format!(
+/// Deletes `a` from the cache, if it's there. The build is finished by now:
+/// one that can't be deleted is only told.
+fn remove_download(cache: &Cache, a: &Artifact, rep: &Reporter) {
+    match cache.forget(&a.file) {
+        Ok(true) => rep.info(format!(
             "Deleted {} ({}) to save space",
             a.file,
             util::human_bytes(a.size)
-        ));
+        )),
+        Ok(false) => {}
+        Err(e) => rep.warn(format!("couldn't delete {}: {e}", a.file)),
     }
 }
 

@@ -342,6 +342,10 @@ Final:
 - The workspace drive is checked first (as `space` does): `not_enough_space`
   when it's too full; `bad_input` when it's FAT32 (no file over 4 GiB) or
   its free space can't be checked.
+- `--delete-downloads` deletes the downloads the build used once it's
+  finished, never files the user picked. A build that fails keeps them.
+- A build that fails, even in its last stage, leaves the job's last finished
+  image and `job.json` as they were.
 - `job.json` records the image's sha256 and each PAC entry's, the
   package's `reference_sha256` and its `release` (when it names one).
 - `--set` isn't supported by `build` yet (no build step applies settings):

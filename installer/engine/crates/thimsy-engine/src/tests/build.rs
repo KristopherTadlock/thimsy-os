@@ -601,6 +601,50 @@ fn a_download_damaged_after_its_check_is_replaced() {
     assert_eq!(rec.sha256, fx.expected_sha);
 }
 
+/// What can still fail once the new image is whole (here its record can't
+/// be written) leaves the last build as it was, ready to install.
+#[test]
+fn a_build_that_fails_while_finishing_leaves_the_last_one() {
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let dir = job::job_dir(&ws, "testdev", "heavy");
+    let (rep, _) = quiet();
+    let last = job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    // Told apart from the image the next build makes.
+    std::fs::write(&last.image, b"the last build").unwrap();
+    let record = std::fs::read(dir.join("job.json")).unwrap();
+    let in_the_way = dir.join("job.json.new");
+    std::fs::create_dir_all(in_the_way.join("x")).unwrap();
+    job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap_err();
+    assert_eq!(std::fs::read(&last.image).unwrap(), b"the last build");
+    assert_eq!(std::fs::read(dir.join("job.json")).unwrap(), record);
+    // With that out of the way, the next build finishes and replaces it.
+    std::fs::remove_dir_all(&in_the_way).unwrap();
+    let rec = job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    assert_eq!(
+        crate::util::sha256_file(&rec.image, |_, _| {}).unwrap(),
+        fx.expected_sha
+    );
+    assert!(!in_the_way.exists());
+}
+
+/// "Delete the downloads" means after a finished build: one that fails keeps
+/// them, so the next try needs no network.
+#[test]
+fn a_failed_build_keeps_the_downloads_it_was_told_to_delete() {
+    // Its package names a result the steps don't give: it fails at the end.
+    let fx = fixture(None);
+    let ws = fx.dir.path().join("ws");
+    let (rep, _) = quiet();
+    let err = job::build(&fx.catalog, &opts(&ws, true), &rep).unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::HashMismatch, "{err:#}");
+    for f in ["fw.7z.001", "fw.7z.002", "fw.7z.003", PACKAGE] {
+        for f in [f.to_string(), format!("{f}.ok")] {
+            assert!(ws.join("cache").join(&f).exists(), "{f} was deleted");
+        }
+    }
+}
+
 #[test]
 fn not_enough_space_is_reported_before_anything_is_written() {
     let fx = good_fixture();
