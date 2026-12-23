@@ -2178,7 +2178,7 @@ index bc837715d76..4ec8e1777aa 100644
  }
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSearch.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSearch.cpp
-index 6a4a89c92ff..c9ee4773c68 100644
+index 6a4a89c92ff..1ff12983be9 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSearch.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSearch.cpp
 @@ -6,12 +6,16 @@
@@ -2190,34 +2190,44 @@ index 6a4a89c92ff..c9ee4773c68 100644
  #include "NanoMenuUtils.h"   // setLaunchRomPath for the Applications launch
 +#include "NanoLaunchCommit.h"   // commitLaunch: the launch handshake's writes
 +#include "NanoDiscs.h"       // nanodiscs::pickerRowPitch: rows a fingertip tall
++#include "NanoSearchMatch.h" // which names match, the best of them, a row's place in a list made again
  
  #include <algorithm>
  #include <string.h>
- #include <strings.h>   // strcasestr
+-#include <strings.h>   // strcasestr
 +#include <linux/input.h>   // BTN_* for the touch button zones
  
  #include <cutils/properties.h>
  #include <utils/SystemClock.h>   // uptimeMillis (touch-launch fade stamp)
-@@ -19,46 +23,232 @@
+@@ -19,291 +23,568 @@
  namespace android {
  
  namespace {
 -const char* kSectionName[5] = { "Games", "Music", "Photos", "Videos", "IPTV" };
+-// case-insensitive substring match
+-bool ciContains(const std::string& hay, const std::string& needle) {
+-    if (needle.empty()) return false;
+-    return strcasestr(hay.c_str(), needle.c_str()) != nullptr;
+-}
+-// DSi-theme search list layout, in DS 256x192 units. Shared by renderGlobalSearch's DSi branch
+-// and gsearchTouch so the drawn rows and the tap hit-test stay in lockstep. The list always
+-// scrolls from kNdsListTop (whole-row scroll via mGSearchScrollRow); item rows are glossy
+-// buttons, section headers are thin labels between them.
 +// Sections 0-4 are the search results; 5 and 6 are the home view shown while the query is empty.
 +const char* kSectionName[7] = { "Games", "Music", "Photos", "Videos", "IPTV", "Recently Played", "Favorites" };
 +constexpr int kSecRecent = 5, kSecFavorite = 6;
 +// The kind of the "See more..." row (the sixth row of the home's Recently Played area): not a game, it
 +// opens the list of every recently played game. No PS3_* item kind is negative.
 +constexpr int kKindSeeMore = -7;
- // case-insensitive substring match
- bool ciContains(const std::string& hay, const std::string& needle) {
-     if (needle.empty()) return false;
-     return strcasestr(hay.c_str(), needle.c_str()) != nullptr;
- }
--// DSi-theme search list layout, in DS 256x192 units. Shared by renderGlobalSearch's DSi branch
--// and gsearchTouch so the drawn rows and the tap hit-test stay in lockstep. The list always
--// scrolls from kNdsListTop (whole-row scroll via mGSearchScrollRow); item rows are glossy
--// buttons, section headers are thin labels between them.
++// What a Recently Played row opens: the game's path, or the app of an entry that has none.
++template <class Entry>
++std::string recentOpens(const Entry& r) { return r.romPath.empty() ? "app:" + r.launchPkg : r.romPath; }
++// Where FILE is in a media list, -1 when it is not there.
++template <class List>
++int fileAt(const List& list, const std::string& file) {
++    for (size_t i = 0; i < list.size(); i++) if (list[i].file == file) return (int)i;
++    return -1;
++}
 +// DSi-theme search list layout, in DS 256x192 units. Shared by renderGlobalSearch's DSi branch,
 +// gsearchTouch and gsearchTouchScroll so the drawn rows and the tap hit-test stay in lockstep. The
 +// list always scrolls from kNdsListTop (whole-row scroll via mGSearchScrollRow); item rows are glossy
@@ -2250,6 +2260,7 @@ index 6a4a89c92ff..c9ee4773c68 100644
  void NanoMenu::gsearchOpen() {
 -    openOskForPassword("Search", [this](const std::string& v) { gsearchBuild(v); });
 +    if (minimaAppGridActive() && !ndsInModal()) { minimaAppGridOpenSearch(); return; }   // Minima Applications: its own search bar
++    if (mLaunchPending) cancelPendingLaunch();   // a launch that waits would press A in the search
 +    mGSearchQuery.clear();
 +    mGSearchBuiltQuery.clear();
 +    mGSearchOnBar = true;
@@ -2293,6 +2304,9 @@ index 6a4a89c92ff..c9ee4773c68 100644
 +    mGSearchHome = false;
 +    mGSearchMore = false;
 +    mGSearchOnBar = true;
++    mGSearchStale = false;
++    mGSearchQuery.clear();
++    mGSearchPendingQuery.clear();
 +    mGSearchBuiltQuery.clear();
      mGSearchResults.clear();
      mGSearchResults.shrink_to_fit();   // release the backing store (no idle cost)
@@ -2306,45 +2320,72 @@ index 6a4a89c92ff..c9ee4773c68 100644
 +
 +// Once a frame while the view is up (renderGlobalSearch calls it). While the search keyboard is open the
 +// results follow what is typed: the first character clears the home and shows the results, deleting back
-+// to nothing shows the home again. While the home is showing, it is rebuilt if the recents or the
-+// favorites changed under it (a game was just played, a favorite toggled, a rescan finished). Idle cost:
-+// a string compare, or the signature's few integer reads.
++// to nothing shows the home again. When what the list was made from changed under it (a scan found or lost
++// a game, a favorite toggled, the media or the channels read), it is made again. Idle cost: a string
++// compare, and the signature twice a second.
 +void NanoMenu::gsearchSync() {
 +    if (!mGSearchActive) return;
 +    const int64_t nowMs = (int64_t)uptimeMillis();
-+    if (mOskActive && !mOsk.closing && mOskPasswordPrompt == "Search") {
-+        if (mOskQuery != mGSearchBuiltQuery) {
-+            // Typing is debounced: the results are built once the text has sat still for 200 ms, so a
-+            // burst of keys costs one search, not one per key. Emptying the bar shows the home at once
-+            // (that is cheap and it is what the user expects to see).
-+            bool blank = true;
-+            for (char c : mOskQuery) if (c != ' ' && c != '	') { blank = false; break; }
-+            if (mOskQuery != mGSearchPendingQuery) { mGSearchPendingQuery = mOskQuery; mGSearchPendingAtMs = nowMs; }
-+            mGSearchQuery = mOskQuery;   // the bar shows the text right away
-+            if (blank || nowMs - mGSearchPendingAtMs >= 200) gsearchBuild(mOskQuery);
-+            else mDisplayDirty = true;   // come back in a frame to check the clock
-+        }
++    const bool typing = mOskActive && !mOsk.closing && mOskPasswordPrompt == "Search";
++    if (typing && mGSearchQuery != mOskQuery) mGSearchQuery = mOskQuery;   // the bar shows the text right away
++    if (typing && mOskQuery != mGSearchBuiltQuery) {
++        // Typing is debounced: the results are built once the text has sat still for 200 ms, so a
++        // burst of keys costs one search, not one per key. Emptying the bar shows the home at once
++        // (that is cheap and it is what the user expects to see).
++        bool blank = true;
++        for (char c : mOskQuery) if (c != ' ' && c != '	') { blank = false; break; }
++        if (mOskQuery != mGSearchPendingQuery) { mGSearchPendingQuery = mOskQuery; mGSearchPendingAtMs = nowMs; }
++        if (blank || nowMs - mGSearchPendingAtMs >= 200) gsearchBuild(mOskQuery);
++        else mDisplayDirty = true;   // come back in a frame to check the clock
 +        return;
 +    }
 +    // Text typed and closed with Back before the debounce built it (the keyboard's Back runs no callback):
 +    // the list follows the bar now, so what is on screen is what the bar says (review51).
-+    if (mGSearchQuery != mGSearchBuiltQuery) {
++    if (!typing && mGSearchQuery != mGSearchBuiltQuery) {
 +        gsearchBuild(mGSearchQuery);
 +        return;
 +    }
-+    // A stale home is refreshed at most twice a second, and it keeps the user's place (gsearchBuildHome(true)).
-+    if (mGSearchHome && nowMs - mGSearchHomeBuiltMs >= 500 && gsearchHomeSignature() != mGSearchHomeSig)
-+        gsearchBuildHome(true);
++    if (mStreamLists.load() != mGSearchStreamLists) mGSearchStale = true;
++    if (mGSearchStale) mDisplayDirty = true;   // drawn until it is made again
++    // At most twice a second, and not under a finger: the row it pressed is the one it opens.
++    if (mTouchDown || nowMs - mGSearchHomeBuiltMs < 500) return;
++    mGSearchHomeBuiltMs = nowMs;
++    if (mGSearchStale || gsearchHomeSignature() != mGSearchHomeSig) gsearchRefresh();
 +}
 +
-+// What the home is built from, as one number: the sizes, and the first recent and the last favorite
-+// (a played game goes to the front, a favorite is appended). Cheap enough for every frame.
++// What the lists are made from, as one number: the recents and the favorites in their order, and each
++// system's name, whether it is shown and how many games it has. A game that moved or was renamed is told by
++// gamesMoved, the media lists by gsearchLibraryChanged.
 +size_t NanoMenu::gsearchHomeSignature() const {
++    const std::hash<std::string> of{};
 +    size_t h = mXmbRecent.size() * 1000003u + mXmbFavorites.size();
-+    for (const auto& s : mXmbSystems) h = h * 31u + s.roms.size();
-+    if (!mXmbRecent.empty()) h = h * 31u + std::hash<std::string>()(mXmbRecent.front().romPath);
-+    if (!mXmbFavorites.empty()) h = h * 31u + std::hash<std::string>()(mXmbFavorites.back());
-+    return h;
++    for (const auto& r : mXmbRecent) h = (h * 31u + of(r.romPath)) * 31u + of(r.displayName);
++    for (const auto& f : mXmbFavorites) h = h * 31u + of(f);
++    for (const auto& s : mXmbSystems)
++        h = ((h * 31u + of(s.id)) * 31u + of(s.name)) * 31u + s.roms.size() * 2u + (s.enabled ? 1u : 0u);
++    return h * 31u + mAppEntries.size();
++}
++
++// The list on screen is being made from what there is now.
++void NanoMenu::gsearchMarkBuilt() {
++    mGSearchHomeBuiltMs = (int64_t)uptimeMillis();
++    mGSearchHomeSig = gsearchHomeSignature();
++    mGSearchStreamLists = mStreamLists.load();
++    mGSearchStale = false;
++}
++
++// The same list made again under the user's hands: the bar or the list keeps the focus, the highlight stays
++// on what its row opens (the nearest row when that is gone), and the scroll stays.
++void NanoMenu::gsearchRefresh() {
++    const int place = mGSearchSel, scroll = mGSearchScrollRow;
++    GSearchResult was;
++    const bool had = place >= 0 && place < (int)mGSearchResults.size();
++    if (had) was = mGSearchResults[place];
++    if (mGSearchHome) gsearchBuildHome();
++    else gsearchBuild(std::string(mGSearchBuiltQuery));
++    mGSearchScrollRow = scroll;   // the render clamps it to the new length
++    if (had) mGSearchSel = nanosearchmatch::samePlace(mGSearchResults, was, place);
++    if (mGSearchResults.empty()) mGSearchOnBar = true;
 +}
 +
 +// The home view (item searchhome): "Recently Played" = the games played most recently (five, newest
@@ -2354,20 +2395,12 @@ index 6a4a89c92ff..c9ee4773c68 100644
 +// (host-tested); this converts the lists and makes the rows. A recent opens as a PS3_RECENT row and a
 +// favorite as a PS3_ROM row, so gsearchActivate launches them exactly as it launches a search hit (the
 +// return-to-the-game's-list note, the disc picker for an m3u). The "See more..." row is kKindSeeMore.
-+void NanoMenu::gsearchBuildHome(bool keepPlace) {
-+    // keepPlace (a refresh under the user's hands): remember the selected row and the scroll so they stay.
-+    int keepSection = -1; std::string keepLabel, keepSub;
-+    const int keepScroll = mGSearchScrollRow;
-+    if (keepPlace && mGSearchHome && !mGSearchOnBar && mGSearchSel >= 0 && mGSearchSel < (int)mGSearchResults.size()) {
-+        const GSearchResult& g = mGSearchResults[mGSearchSel];
-+        keepSection = g.section; keepLabel = g.label; keepSub = g.sub;
-+    }
-+    mGSearchHomeBuiltMs = (int64_t)uptimeMillis();
++void NanoMenu::gsearchBuildHome() {
++    gsearchMarkBuilt();
 +    mGSearchResults.clear();
 +    mGSearchSel = 0;
 +    mGSearchScrollRow = 0;
 +    mGSearchHome = true;
-+    mGSearchHomeSig = gsearchHomeSignature();
 +
 +    std::vector<nanosearchhome::Recent> rec;
 +    rec.reserve(mXmbRecent.size());
@@ -2378,20 +2411,18 @@ index 6a4a89c92ff..c9ee4773c68 100644
 +        rec.push_back(std::move(x));
 +    }
 +    std::vector<nanosearchhome::Fav> fav;
-+    std::vector<std::pair<int, int>> favAt;   // where each favorite lives: system, game
 +    fav.reserve(mXmbFavorites.size());
-+    favAt.reserve(mXmbFavorites.size());
-+    for (const std::string& path : mXmbFavorites) {
-+        int s = -1, r = -1;
++    const std::vector<nanoreturnplace::Place> favAt = collectionResolveRoms(mXmbFavorites);   // as the Favorites page finds them
++    auto favName = [&](size_t i) {   // what the row shows, and what the section is sorted by
++        const std::vector<std::string>& names = mXmbSystems[favAt[i].sys].displayNames;
++        return favAt[i].game < (int)names.size() ? names[favAt[i].game] : mXmbFavorites[i];
++    };
++    for (size_t i = 0; i < mXmbFavorites.size(); i++) {
 +        nanosearchhome::Fav x;
-+        x.key = hiddenKey(path);
-+        x.resolved = collectionResolveRom(path, &s, &r);   // the same test the Favorites page uses
-+        if (x.resolved && s >= 0 && s < (int)mXmbSystems.size()) {   // the name the section is sorted by (what the row shows)
-+            const XmbSystem& fs = mXmbSystems[s];
-+            x.name = (r >= 0 && r < (int)fs.displayNames.size()) ? fs.displayNames[r] : path;
-+        }
++        x.key = hiddenKey(mXmbFavorites[i]);
++        x.resolved = favAt[i].kind != nanoreturnplace::Kind::None;
++        if (x.resolved) x.name = favName(i);
 +        fav.push_back(std::move(x));
-+        favAt.push_back({s, r});
 +    }
 +
 +    // The "See more..." list has no Favorites and no "See more..." row: a plain list of every recent game.
@@ -2404,28 +2435,18 @@ index 6a4a89c92ff..c9ee4773c68 100644
 +            gr.label = trDyn("See more...");   // no sub text: the row is an action, not a game
 +        } else if (row.section == nanosearchhome::Section::Recent) {
 +            const XmbRecentEntry& r = mXmbRecent[row.src];
-+            gr.section = kSecRecent; gr.label = r.displayName; gr.kind = PS3_RECENT; gr.a = (int)row.src;
++            gr.section = kSecRecent; gr.label = r.displayName; gr.kind = PS3_RECENT; gr.payload = recentOpens(r);
 +            gr.sub = r.systemName;
 +            for (const XmbSystem& sys : mXmbSystems) {   // the system's full name, as buildRecentSubmenu finds its icon
 +                if (sys.shortname == r.systemName || (!r.romDir.empty() && sys.romDir == r.romDir)) { gr.sub = sys.name; break; }
 +            }
 +        } else {
-+            const int s = favAt[row.src].first, r = favAt[row.src].second;
-+            const XmbSystem& sys = mXmbSystems[s];
-+            gr.section = kSecFavorite; gr.kind = PS3_ROM; gr.a = s; gr.b = r;
-+            gr.label = (r >= 0 && r < (int)sys.displayNames.size()) ? sys.displayNames[r] : mXmbFavorites[row.src];
++            const XmbSystem& sys = mXmbSystems[favAt[row.src].sys];
++            gr.section = kSecFavorite; gr.kind = PS3_ROM; gr.sysId = sys.id; gr.payload = sys.roms[favAt[row.src].game];
++            gr.label = favName(row.src);
 +            gr.sub = sys.name;
 +        }
 +        mGSearchResults.push_back(std::move(gr));
-+    }
-+    if (keepPlace) {
-+        mGSearchScrollRow = keepScroll;   // the render clamps it to the new length
-+        if (keepSection >= 0) {
-+            for (int i = 0; i < (int)mGSearchResults.size(); i++) {
-+                const GSearchResult& g = mGSearchResults[i];
-+                if (g.section == keepSection && g.label == keepLabel && g.sub == keepSub) { mGSearchSel = i; break; }
-+            }
-+        }
 +    }
 +    gsearchRebuildRows();
 +    mDisplayDirty = true;
@@ -2437,42 +2458,218 @@ index 6a4a89c92ff..c9ee4773c68 100644
 +// grouped by section and sorted ALPHABETICALLY by label within a section (owner, 2026-12-10: only the
 +// Recently Played lists are by time). The old "Recently Played" hits are plain games here: they sit among the
 +// others by name, never first. An empty query is not a search: it is the home (gsearchBuildHome).
++// Every match of a section is found first, and the best are kept (NanoSearchMatch.h): with a cap reached in
++// library order a common word filled it from the first systems, and the games of systems added later never
++// showed (reported 2026-09-29). Rows are made for those only: a letter matches most of a library.
  void NanoMenu::gsearchBuild(const std::string& q) {
++    const bool again = q == mGSearchBuiltQuery;   // the same list made again: its workers have been asked
      mGSearchQuery = q;
 +    mGSearchBuiltQuery = q;
      mGSearchResults.clear();
      mGSearchSel = 0;
      mGSearchScrollRow = 0;
-@@ -66,11 +256,17 @@ void NanoMenu::gsearchBuild(const std::string& q) {
-     // trim surrounding whitespace
-     while (!query.empty() && (query.front() == ' ' || query.front() == '\t')) query.erase(query.begin());
-     while (!query.empty() && (query.back() == ' ' || query.back() == '\t')) query.pop_back();
+-    std::string query = q;
+-    // trim surrounding whitespace
+-    while (!query.empty() && (query.front() == ' ' || query.front() == '\t')) query.erase(query.begin());
+-    while (!query.empty() && (query.back() == ' ' || query.back() == '\t')) query.pop_back();
 -    if (query.empty()) { mGSearchActive = false; return; }
+-
+-    const size_t kMaxPerSection = 80;   // bound the per-section result count
+-
+-    // --- Games: recents, then ROMs per system, then installed apps ---------
+-    // Every match is collected first and only then trimmed, ranked by how well it matches
+-    // (a label that STARTS with the query beats one that merely contains it). The old loop
+-    // stopped at the cap in system order, so with a large library a common word filled the
+-    // quota from the built-in systems and games from systems added later (the arcade cores
+-    // a user adds by hand sit at the end of the list) never showed up at all (reported
+-    // 2026-09-29). The cap is generous: the list scrolls.
+-    const size_t kMaxGames = 250;
+-    std::vector<GSearchResult> games;
+-    for (size_t i = 0; i < mXmbRecent.size(); i++) {
+-        const XmbRecentEntry& r = mXmbRecent[i];
+-        if (!ciContains(r.displayName, query)) continue;
+-        GSearchResult gr; gr.section = 0; gr.label = r.displayName;
+-        gr.sub = trDyn("Recently Played"); gr.kind = PS3_RECENT; gr.a = (int)i;
+-        games.push_back(gr);
++    nanosearchmatch::Query query(q);
 +    if (query.empty()) {
 +        gsearchBuildHome();
 +        if (!mGSearchActive) { mGSearchActive = true; mGSearchAnim = 0.0f; }
 +        return;
-+    }
+     }
 +    mGSearchHome = false;
 +    mGSearchMore = false;   // typing anything clears both home areas, the "See more..." list too
- 
-     const size_t kMaxPerSection = 80;   // bound the per-section result count
- 
--    // --- Games: recents, then ROMs per system, then installed apps ---------
++    mGSearchCut = false;
++    gsearchMarkBuilt();
++
++    const size_t kMaxPerSection = 80, kMaxGames = 250;   // the list scrolls
++    using nanosearchmatch::Hit;
++    std::vector<Hit> hits;
++    auto look = [&](const std::string& name, int list, size_t at) {
++        const nanosearchmatch::Rank rank = query.rank(name);
++        if (rank != nanosearchmatch::kNone) hits.push_back({rank, &name, list, (int)at});
++    };
++    auto best = [&](size_t cap) { if (nanosearchmatch::keepBest(&hits, cap)) mGSearchCut = true; };
++
 +    // --- Games: recents, ROMs per system, installed apps (collected in that order, shown alphabetically) ---
-     // Every match is collected first and only then trimmed, ranked by how well it matches
-     // (a label that STARTS with the query beats one that merely contains it). The old loop
-     // stopped at the cap in system order, so with a large library a common word filled the
-@@ -112,7 +308,7 @@ void NanoMenu::gsearchBuild(const std::string& q) {
-             [&](const GSearchResult& a, const GSearchResult& b) {
-                 const bool pa = startsWithQuery(a.label), pb = startsWithQuery(b.label);
-                 if (pa != pb) return pa;
--                return strcasecmp(a.label.c_str(), b.label.c_str()) < 0;
-+                return nanosearchhome::compareNames(a.label, b.label) < 0;
-             });
-         games.resize(kMaxGames);
++    constexpr int kRecents = -1, kApps = -2;
++    for (size_t i = 0; i < mXmbRecent.size(); i++) look(mXmbRecent[i].displayName, kRecents, i);
+     for (size_t s = 0; s < mXmbSystems.size(); s++) {
+         const XmbSystem& sys = mXmbSystems[s];
+         if (!sys.enabled) continue;
+-        for (size_t i = 0; i < sys.displayNames.size(); i++) {
+-            if (!ciContains(sys.displayNames[i], query)) continue;
+-            GSearchResult gr; gr.section = 0; gr.label = sys.displayNames[i];
+-            gr.sub = sys.name; gr.kind = PS3_ROM; gr.a = (int)s; gr.b = (int)i;
+-            games.push_back(gr);
+-        }
++        for (size_t i = 0; i < sys.displayNames.size() && i < sys.roms.size(); i++) look(sys.displayNames[i], (int)s, i);
      }
-@@ -184,126 +380,185 @@ void NanoMenu::gsearchBuild(const std::string& q) {
+-    for (size_t i = 0; i < mAppEntries.size(); i++) {
+-        const AppEntry& app = mAppEntries[i];
+-        if (!ciContains(app.label, query)) continue;
+-        GSearchResult gr; gr.section = 0; gr.label = app.label;
+-        gr.sub = trDyn("Application"); gr.kind = PS3_APP; gr.payload = app.packageName;
+-        games.push_back(gr);
+-    }
+-    if (games.size() > kMaxGames) {
+-        auto startsWithQuery = [&](const std::string& label) {
+-            return label.size() >= query.size()
+-                   && strncasecmp(label.c_str(), query.c_str(), query.size()) == 0;
+-        };
+-        std::stable_sort(games.begin(), games.end(),
+-            [&](const GSearchResult& a, const GSearchResult& b) {
+-                const bool pa = startsWithQuery(a.label), pb = startsWithQuery(b.label);
+-                if (pa != pb) return pa;
+-                return strcasecmp(a.label.c_str(), b.label.c_str()) < 0;
+-            });
+-        games.resize(kMaxGames);
++    for (size_t i = 0; i < mAppEntries.size(); i++) look(mAppEntries[i].label, kApps, i);
++    best(kMaxGames);
++    for (const Hit& h : hits) {
++        GSearchResult gr; gr.section = 0; gr.label = *h.name;
++        if (h.list == kRecents) {
++            gr.sub = trDyn("Recently Played"); gr.kind = PS3_RECENT; gr.payload = recentOpens(mXmbRecent[h.at]);
++        } else if (h.list == kApps) {
++            gr.sub = trDyn("Application"); gr.kind = PS3_APP; gr.payload = mAppEntries[h.at].packageName;
++        } else {
++            const XmbSystem& sys = mXmbSystems[h.list];
++            gr.sub = sys.name; gr.kind = PS3_ROM; gr.sysId = sys.id; gr.payload = sys.roms[h.at];
++        }
++        mGSearchResults.push_back(std::move(gr));
+     }
+-    for (auto& gr : games) mGSearchResults.push_back(std::move(gr));
+ 
+     // --- Music: tracks (title / artist / album) ----------------------------
+     musicEnsureLoaded();
+-    size_t mCount = 0;
+-    for (size_t i = 0; i < mMusicTracks.size() && mCount < kMaxPerSection; i++) {
++    hits.clear();
++    for (size_t i = 0; i < mMusicTracks.size(); i++) {
+         const MusicTrack& t = mMusicTracks[i];
+-        if (!ciContains(t.title, query) && !ciContains(t.artist, query) && !ciContains(t.album, query)) continue;
+-        GSearchResult gr; gr.section = 1; gr.label = t.title.empty() ? t.album : t.title;
++        const nanosearchmatch::Rank rank = query.rankAny({&t.title, &t.artist, &t.album});
++        if (rank != nanosearchmatch::kNone) hits.push_back({rank, t.title.empty() ? &t.album : &t.title, 0, (int)i});
++    }
++    best(kMaxPerSection);
++    for (const Hit& h : hits) {
++        const MusicTrack& t = mMusicTracks[h.at];
++        GSearchResult gr; gr.section = 1; gr.label = *h.name;
+         gr.sub = t.artist.empty() ? t.album : (t.artist + "  -  " + t.album);
+-        gr.kind = PS3_MUSIC_TRACK; gr.a = (int)i;
+-        mGSearchResults.push_back(gr); mCount++;
++        gr.kind = PS3_MUSIC_TRACK; gr.payload = t.file;
++        mGSearchResults.push_back(std::move(gr));
+     }
+ 
+     // --- Photos: by name ---------------------------------------------------
+     photoEnsureLoaded();
+-    size_t pCount = 0;
+-    for (size_t i = 0; i < mPhotos.size() && pCount < kMaxPerSection; i++) {
+-        if (!ciContains(mPhotos[i].name, query)) continue;
+-        GSearchResult gr; gr.section = 2; gr.label = mPhotos[i].name;
+-        gr.sub = mPhotos[i].date; gr.kind = PS3_PHOTO; gr.a = (int)i;
+-        mGSearchResults.push_back(gr); pCount++;
++    hits.clear();
++    for (size_t i = 0; i < mPhotos.size(); i++) look(mPhotos[i].name, 0, i);
++    best(kMaxPerSection);
++    for (const Hit& h : hits) {
++        GSearchResult gr; gr.section = 2; gr.label = *h.name;
++        gr.sub = mPhotos[h.at].date; gr.kind = PS3_PHOTO; gr.payload = mPhotos[h.at].file;
++        mGSearchResults.push_back(std::move(gr));
+     }
+ 
+     // --- Videos: by name ---------------------------------------------------
+     videoEnsureLoaded();
+-    size_t vCount = 0;
+-    for (size_t i = 0; i < mVideos.size() && vCount < kMaxPerSection; i++) {
+-        if (!ciContains(mVideos[i].name, query)) continue;
+-        GSearchResult gr; gr.section = 3; gr.label = mVideos[i].name;
++    hits.clear();
++    for (size_t i = 0; i < mVideos.size(); i++) look(mVideos[i].name, 0, i);
++    best(kMaxPerSection);
++    for (const Hit& h : hits) {
++        const VideoItem& v = mVideos[h.at];
++        GSearchResult gr; gr.section = 3; gr.label = v.name;
+         char sub[64];
+-        if (mVideos[i].w > 0 && mVideos[i].h > 0)
+-            snprintf(sub, sizeof(sub), "%s  %dx%d", mVideos[i].vcodec.c_str(), mVideos[i].w, mVideos[i].h);
+-        else snprintf(sub, sizeof(sub), "%s", mVideos[i].vcodec.c_str());
+-        gr.sub = sub; gr.kind = PS3_VIDEO_FILE; gr.a = (int)i;
+-        mGSearchResults.push_back(gr); vCount++;
++        if (v.w > 0 && v.h > 0)
++            snprintf(sub, sizeof(sub), "%s  %dx%d", v.vcodec.c_str(), v.w, v.h);
++        else snprintf(sub, sizeof(sub), "%s", v.vcodec.c_str());
++        gr.sub = sub; gr.kind = PS3_VIDEO_FILE; gr.payload = v.file;
++        mGSearchResults.push_back(std::move(gr));
+     }
+ 
+-    // --- IPTV: live channels by name (parse the cache inline on first search so it is
+-    // included even without first opening the IPTV browser) ---
++    // --- IPTV: live channels by name, and Internet Radio's stations (under the Music section). The first
++    // search has them read by a worker; the list is made again when they are there (mStreamLists) ---
+     if (property_get_bool("persist.gammaos.nano.iptv", true)) {
+-        iptvEnsureLoadedSync();
+-        size_t iCount = 0;
++        if (!again) iptvFetchAsync();
+         std::lock_guard<std::mutex> lk(mIptvMutex);
+-        for (size_t i = 0; i < mIptvChannels.size() && iCount < kMaxPerSection; i++) {
+-            if (!ciContains(mIptvChannels[i].name, query)) continue;
+-            GSearchResult gr; gr.section = 4; gr.label = mIptvChannels[i].name;
+-            gr.sub = trDyn("IPTV"); gr.kind = PS3_IPTV_CHANNEL; gr.a = (int)i;
+-            gr.payload = mIptvChannels[i].url;
+-            mGSearchResults.push_back(gr); iCount++;
++        hits.clear();
++        for (size_t i = 0; i < mIptvChannels.size(); i++) look(mIptvChannels[i].name, 0, i);
++        best(kMaxPerSection);
++        for (const Hit& h : hits) {
++            GSearchResult gr; gr.section = 4; gr.label = *h.name;
++            gr.sub = trDyn("IPTV"); gr.kind = PS3_IPTV_CHANNEL; gr.payload = mIptvChannels[h.at].url;
++            mGSearchResults.push_back(std::move(gr));
+         }
+     }
+-
+-    // --- Internet Radio: live stations by name (grouped under the Music section). Parse the
+-    // cache inline on first search so stations are included without opening the browser first. ---
+     if (property_get_bool("persist.gammaos.nano.radio", true)) {
+-        radioEnsureLoadedSync();
+-        size_t rCount = 0;
++        if (!again) radioFetchAsync();
+         std::lock_guard<std::mutex> lk(mRadioMutex);
+-        for (size_t i = 0; i < mRadioStations.size() && rCount < kMaxPerSection; i++) {
+-            if (!ciContains(mRadioStations[i].name, query)) continue;
+-            GSearchResult gr; gr.section = 1; gr.label = mRadioStations[i].name;
+-            gr.sub = trDyn("Internet Radio"); gr.kind = PS3_RADIO_STATION; gr.a = (int)i;
+-            gr.payload = mRadioStations[i].url;
+-            mGSearchResults.push_back(gr); rCount++;
++        hits.clear();
++        for (size_t i = 0; i < mRadioStations.size(); i++) look(mRadioStations[i].name, 0, i);
++        best(kMaxPerSection);
++        for (const Hit& h : hits) {
++            GSearchResult gr; gr.section = 1; gr.label = *h.name;
++            gr.sub = trDyn("Internet Radio"); gr.kind = PS3_RADIO_STATION; gr.payload = mRadioStations[h.at].url;
++            mGSearchResults.push_back(std::move(gr));
          }
      }
  
@@ -2497,21 +2694,11 @@ index 6a4a89c92ff..c9ee4773c68 100644
 -// Visual row of a result (each section is preceded by one header row).
 -int NanoMenu::gsearchVisRow(int resultIdx) const {
 -    int row = 0, prevSection = -1;
-+// The music, photo or video list was replaced under open results, which hold places in it: the same
-+// search again, with the chosen row and the scroll kept.
++// The games, or the music, photo or video list, changed: the open list is made again (gsearchSync).
 +void NanoMenu::gsearchLibraryChanged() {
-+    if (!mGSearchActive || mGSearchHome || mGSearchResults.empty()) return;
-+    GSearchResult was;
-+    const bool had = mGSearchSel >= 0 && mGSearchSel < (int)mGSearchResults.size();
-+    if (had) was = mGSearchResults[mGSearchSel];
-+    const int scroll = mGSearchScrollRow;
-+    gsearchBuild(std::string(mGSearchQuery));
-+    mGSearchScrollRow = scroll;   // the render clamps it to the new length
-+    for (int i = 0; had && i < (int)mGSearchResults.size(); i++) {
-+        const GSearchResult& g = mGSearchResults[i];
-+        if (g.section == was.section && g.label == was.label && g.sub == was.sub) { mGSearchSel = i; break; }
-+    }
-+    if (mGSearchResults.empty()) mGSearchOnBar = true;
++    if (!mGSearchActive) return;
++    mGSearchStale = true;
++    mDisplayDirty = true;
 +}
 +
 +// The visual rows, built once when the list is (not per frame): one header row before each section's
@@ -2621,7 +2808,8 @@ index 6a4a89c92ff..c9ee4773c68 100644
 +
  void NanoMenu::gsearchActivate() {
      if (mGSearchSel < 0 || mGSearchSel >= (int)mGSearchResults.size()) return;
-     GSearchResult r = mGSearchResults[mGSearchSel];   // copy: gsearchClose clears the vector
+-    GSearchResult r = mGSearchResults[mGSearchSel];   // copy: gsearchClose clears the vector
++    const GSearchResult r = mGSearchResults[mGSearchSel];   // copy: gsearchClose clears the vector
 +    if (r.kind == kKindSeeMore) {   // "See more..." (pad A / Select, a tap): the list of every recent game
 +        mGSearchMore = true;
 +        mGSearchOnBar = false;
@@ -2629,37 +2817,67 @@ index 6a4a89c92ff..c9ee4773c68 100644
 +        mDisplayDirty = true;
 +        return;
 +    }
++    gsearchStart(r);
++}
++
++// Starts or opens what a row names, looked up now: the lists may have changed since the row was made, or
++// while the launch waited. When it is not there any more nothing else is started: a message says so.
++void NanoMenu::gsearchStart(const GSearchResult& r) {
++    int sys = -1, at = 0;   // an app and a stream need no looking up
++    switch (r.kind) {
++        case PS3_RECENT:
++            at = -1;
++            for (size_t i = 0; i < mXmbRecent.size() && at < 0; i++) if (recentOpens(mXmbRecent[i]) == r.payload) at = (int)i;
++            break;
++        case PS3_ROM: {
++            const nanoreturnplace::Place p = nanoreturnplace::resolve(
++                    mXmbSystems, r.sysId, r.payload, [](const std::string& a, const std::string& b) { return sameFile(a, b); });
++            const bool there = p.kind == nanoreturnplace::Kind::Exact || p.kind == nanoreturnplace::Kind::SameFile;
++            sys = p.sys; at = there ? p.game : -1;
++            break;
++        }
++        case PS3_MUSIC_TRACK: at = fileAt(mMusicTracks, r.payload); break;
++        case PS3_VIDEO_FILE:  at = fileAt(mVideos, r.payload); break;
++        case PS3_PHOTO:       at = fileAt(mPhotos, r.payload); break;
++        default: break;
++    }
++    if (at < 0) {
++        gsearchLibraryChanged();
++        showRomMissingMsg(r.label);
++        return;
++    }
      switch (r.kind) {
          case PS3_RECENT: {
 -            gsearchClose();
-+            gsearchClose(); gsearchLeaveGameOptions();
-             mXmbSystemIndex = -1; mXmbGameIndex = r.a; mSearchActive = false;
+-            mXmbSystemIndex = -1; mXmbGameIndex = r.a; mSearchActive = false;
 -            if (mOverlayMode) { overlayLaunchGame(); return; }
 -            launchXmbGame();
++            gsearchClose(); gsearchLeaveGameOptions();
++            mXmbSystemIndex = -1; mXmbGameIndex = at; mSearchActive = false;
 +            // Item searchret: this launch came from the search, so the menu returns to the game's own list.
-+            mLaunchSearchRom = (r.a >= 0 && r.a < (int)mXmbRecent.size()) ? mXmbRecent[r.a].romPath : std::string();
++            mLaunchSearchRom = mXmbRecent[at].romPath;
 +            if (mOverlayMode) overlayLaunchGame(); else launchXmbGame();
 +            searchLaunchNoteSettle();
++            gsearchKeepWaiting(r);
              return;
          }
          case PS3_ROM: {
 -            gsearchClose();
-+            gsearchClose(); gsearchLeaveGameOptions();
-             mXmbSystemIndex = r.a; mXmbGameIndex = r.b; mSearchActive = false;
+-            mXmbSystemIndex = r.a; mXmbGameIndex = r.b; mSearchActive = false;
 -            if (mOverlayMode) { overlayLaunchGame(); return; }
 -            launchXmbGame();
-+            mLaunchSearchRom = (r.a >= 0 && r.a < (int)mXmbSystems.size() && r.b >= 0 && r.b < (int)mXmbSystems[r.a].roms.size())
-+                    ? mXmbSystems[r.a].roms[r.b] : std::string();
++            gsearchClose(); gsearchLeaveGameOptions();
++            mXmbSystemIndex = sys; mXmbGameIndex = at; mSearchActive = false;
++            mLaunchSearchRom = mXmbSystems[sys].roms[at];
 +            if (mOverlayMode) overlayLaunchGame(); else launchXmbGame();
 +            searchLaunchNoteSettle();
++            gsearchKeepWaiting(r);
              return;
          }
          case PS3_APP: {
              if (r.payload.empty()) return;
 -            gsearchClose();
-+            gsearchClose(); gsearchLeaveGameOptions();
-+            if (panelLaunch(r.payload)) return;   // dual screen: on the Cube's screen
-             if (mOverlayMode) { overlayLaunchPackage(r.payload); return; }
+-            if (mOverlayMode) { overlayLaunchPackage(r.payload); return; }
 -            if (!isLaunchReady()) { showLaunchBusyToast(); return; }
 -            property_set("sys.gammaos.nano.launch_app", r.payload.c_str());
 -            property_set("sys.gammaos.nano.launched_pkg", r.payload.c_str());
@@ -2671,14 +2889,19 @@ index 6a4a89c92ff..c9ee4773c68 100644
 -            armAppLaunchTrigger();
 -            property_set("sys.gammaos.nano.drop_input", "1");
 -            mWaitForRelease = true;
-+            launchInstalledApp(r.payload, true);   // as from Applications: an app in plainAppComponent (Flycast) by its component
++            gsearchClose(); gsearchLeaveGameOptions();
++            if (panelLaunch(r.payload)) {}   // dual screen: on the Cube's screen
++            else if (mOverlayMode) overlayLaunchPackage(r.payload);
++            else launchInstalledApp(r.payload, true);   // as from Applications: an app in plainAppComponent (Flycast) by its component
++            gsearchKeepWaiting(r);
              return;
          }
          case PS3_MUSIC_TRACK: {
 -            gsearchClose();
 +            gsearchClose(); gsearchLeaveGameOptions();
              std::vector<Ps3Item> list;
-             Ps3Item it; it.kind = PS3_MUSIC_TRACK; it.a = r.a; list.push_back(it);
+-            Ps3Item it; it.kind = PS3_MUSIC_TRACK; it.a = r.a; list.push_back(it);
++            Ps3Item it; it.kind = PS3_MUSIC_TRACK; it.a = at; list.push_back(it);
              openMusicPlayer(list, 0);
              return;
          }
@@ -2686,14 +2909,16 @@ index 6a4a89c92ff..c9ee4773c68 100644
 -            gsearchClose();
 +            gsearchClose(); gsearchLeaveGameOptions();
              std::vector<Ps3Item> list;
-             Ps3Item it; it.kind = PS3_VIDEO_FILE; it.a = r.a; list.push_back(it);
+-            Ps3Item it; it.kind = PS3_VIDEO_FILE; it.a = r.a; list.push_back(it);
++            Ps3Item it; it.kind = PS3_VIDEO_FILE; it.a = at; list.push_back(it);
              openVideoPlayer(list, 0);
              return;
          }
          case PS3_PHOTO: {
 -            gsearchClose();
+-            std::vector<int> list; list.push_back(r.a);
 +            gsearchClose(); gsearchLeaveGameOptions();
-             std::vector<int> list; list.push_back(r.a);
++            std::vector<int> list; list.push_back(at);
              openPhotoViewer(list, 0);
              return;
          }
@@ -2711,13 +2936,33 @@ index 6a4a89c92ff..c9ee4773c68 100644
              std::vector<Ps3Item> list;
              Ps3Item it; it.kind = PS3_RADIO_STATION; it.label = r.label; it.payloadStr = r.payload;
              list.push_back(it);
-@@ -314,10 +569,14 @@ void NanoMenu::gsearchActivate() {
+@@ -314,10 +595,34 @@ void NanoMenu::gsearchActivate() {
      }
  }
  
 -// Full-screen categorized results overlay. Models renderPhotoGrid: a dark scrim over
 -// the live wave, a title + query line, then section headers and result rows with the
 -// selected row highlighted, and a hint bar. Scrolls when the list overflows.
++// A launch that has to wait ("Your game will launch shortly") is run again by the main loop, which presses A
++// on the menu. The search is closed by then and the menu is on something else, so the row waits by itself.
++void NanoMenu::gsearchKeepWaiting(const GSearchResult& r) {
++    if (!mLaunchPending || !mDiscLaunch.rom.empty()) return;   // started, refused, or the disc chooser's answer waits
++    mGSearchWaiting = r;
++    mGSearchWaits = true;
++}
++
++void NanoMenu::gsearchStartWaiting() {
++    mGSearchWaits = false;
++    const GSearchResult r = mGSearchWaiting;   // a copy: it may have to wait again
++    gsearchStart(r);
++}
++
++// "12 results", "250+ results" when only the best are listed.
++std::string NanoMenu::gsearchCountText() const {
++    const size_t n = mGSearchResults.size();
++    return std::to_string(n) + (mGSearchCut ? "+ " : " ") + (n == 1 ? trDyn("result") : trDyn("results"));
++}
++
 +// Full-screen search view (item searchhome): a dark scrim over the live wave, the search bar at the top
 +// (highlighted while it has the focus), then the list below it: the home (Recently Played, then
 +// Favorites) while the query is empty, the categorized results once something is typed. The selected row
@@ -2725,11 +2970,11 @@ index 6a4a89c92ff..c9ee4773c68 100644
 +// (nanodiscs::pickerRowPitch, as the disc picker). Everything the list draws comes from the rows built
 +// once in gsearchBuild / gsearchBuildHome; nothing is rebuilt here.
  void NanoMenu::renderGlobalSearch() {
-+    gsearchSync();   // follow the keyboard's text; refresh a home whose recents or favorites changed
++    gsearchSync();   // follow the keyboard's text; make a list whose games or files changed again
      int W = mWidth, H = mHeight;
      float dt = mFrameDt; if (dt < 0.0f) dt = 0.0f; if (dt > 0.1f) dt = 0.1f;
      mGSearchAnim += (1.0f - mGSearchAnim) * (1.0f - expf(-13.0f * dt));
-@@ -325,64 +584,125 @@ void NanoMenu::renderGlobalSearch() {
+@@ -325,64 +630,126 @@ void NanoMenu::renderGlobalSearch() {
      float a = mGSearchAnim;
      float slide = (1.0f - a) * 24.0f;
      float ts = fmaxf(1.0f, (float)H / 768.0f);
@@ -2782,9 +3027,9 @@ index 6a4a89c92ff..c9ee4773c68 100644
 -        const float listTop = pad + rowH * 1.15f, listBot = rh - pad;
 +        float cntW = 0.0f;
 +        if (!mGSearchHome && !barPlaceholder) {
-+            char c[48]; snprintf(c, sizeof(c), "%d %s", nres, nres == 1 ? trDyn("result") : trDyn("results"));
-+            float cfs = (13.0f * sc) / kF; cntW = measureText(c, cfs);
-+            drawText(c, rw - pad - btnPad - cntW, barY + (barH - 13.0f * sc) * 0.5f, cfs, 0.6f, 0.6f, 0.65f, a);
++            const std::string c = gsearchCountText();
++            float cfs = (13.0f * sc) / kF; cntW = measureText(c.c_str(), cfs);
++            drawText(c.c_str(), rw - pad - btnPad - cntW, barY + (barH - 13.0f * sc) * 0.5f, cfs, 0.6f, 0.6f, 0.65f, a);
 +            cntW += 10.0f * sc;
 +        }
 +        { float fs = (18.0f * sc) / kF, tw = measureText(barText.c_str(), fs);
@@ -2799,10 +3044,10 @@ index 6a4a89c92ff..c9ee4773c68 100644
 -            if (mw > rw * 0.9f && mw > 1.0f) { fs *= rw * 0.9f / mw; mw = measureText(msg, fs); }
 -            drawText(msg, rw * 0.5f - mw * 0.5f, rh * 0.45f, fs, 0.6f, 0.6f, 0.6f, a);
 +            if (!mGSearchHome) {
-+                char msg[192]; snprintf(msg, sizeof(msg), "%s \"%s\"", trDyn("No results for"), mGSearchQuery.c_str());
-+                float fs = (15.0f * sc) / kF, mw = measureText(msg, fs);
-+                if (mw > rw * 0.9f && mw > 1.0f) { fs *= rw * 0.9f / mw; mw = measureText(msg, fs); }
-+                drawText(msg, rw * 0.5f - mw * 0.5f, rh * 0.5f, fs, 0.6f, 0.6f, 0.6f, a);
++                const std::string msg = std::string(trDyn("No results for")) + " \"" + mGSearchQuery + "\"";
++                float fs = (15.0f * sc) / kF, mw = measureText(msg.c_str(), fs);
++                if (mw > rw * 0.9f && mw > 1.0f) { fs *= rw * 0.9f / mw; mw = measureText(msg.c_str(), fs); }
++                drawText(msg.c_str(), rw * 0.5f - mw * 0.5f, rh * 0.5f, fs, 0.6f, 0.6f, 0.6f, a);
 +            }
          } else {
 +            // The home shows its section headers; ordinary results are as they always were here (rows only).
@@ -2849,11 +3094,15 @@ index 6a4a89c92ff..c9ee4773c68 100644
 +                                 : r.sub.empty() ? std::string(trDyn(kSectionName[(r.section >= 0 && r.section < 7) ? r.section : 0]))
                                                   : r.sub;
                  float subFs = fsR * 0.8f, subW = measureText(subv.c_str(), subFs);
-                 float lblMaxW = rw - 2.0f * pad - btnPad * 2.0f - subW - 14.0f * sc;
-                 std::string lbl = r.label;
+-                float lblMaxW = rw - 2.0f * pad - btnPad * 2.0f - subW - 14.0f * sc;
+-                std::string lbl = r.label;
++                const std::string& lbl = r.label;
                  float fs = fsR, tw = measureText(lbl.c_str(), fs);
-                 if (tw > lblMaxW && lblMaxW > 0.0f) { fs *= lblMaxW / tw; tw = measureText(lbl.c_str(), fs); }
+-                if (tw > lblMaxW && lblMaxW > 0.0f) { fs *= lblMaxW / tw; tw = measureText(lbl.c_str(), fs); }
 -                if (i == sel) {
++                const nanosearchmatch::Fit fit = nanosearchmatch::fitRow(rw - 2.0f * pad - btnPad * 2.0f, 14.0f * sc, tw, subW);
++                if (fit.sub < 1.0f) { subFs *= fit.sub; subW = measureText(subv.c_str(), subFs); }
++                if (fit.name < 1.0f) { fs *= fit.name; tw = measureText(lbl.c_str(), fs); }
 +                if (i == sel && !onBar) {
                      float pillH = rowH * 0.86f, pillW = fminf(tw + btnPad * 2.0f, rw - 2.0f * pad);
                      drawRoundedRect(pad + slide, rowY + rowH * 0.07f, pillW, pillH, pillH * 0.5f, 1.0f, 1.0f, 1.0f, a);
@@ -2878,7 +3127,7 @@ index 6a4a89c92ff..c9ee4773c68 100644
      // result is a glossy button (label left, section/subtitle right); section names are thin blue
      // dividers between them. Whole-row scroll via mGSearchScrollRow; tap handling is gsearchTouch.
      if (mNdsTheme) {
-@@ -390,67 +710,91 @@ void NanoMenu::renderGlobalSearch() {
+@@ -390,78 +757,103 @@ void NanoMenu::renderGlobalSearch() {
          const float kFontH = 16.0f;                                   // DS glyph cell height (FONT_CHAR_H)
          const bool ndsPrevFont = mNdsFontPref; mNdsFontPref = true;
          const int  ndsPrevOutline = mTextOutlineMode; mTextOutlineMode = 2;   // DSi text is flat
@@ -2912,13 +3161,13 @@ index 6a4a89c92ff..c9ee4773c68 100644
 +          drawRoundedRect(bx, by, bw, bh, S(4.0f), 0.118f, 0.118f, 0.118f, 1.0f);
 +          float cntW = 0.0f;
 +          if (!mGSearchHome && !barPlaceholder) {
-+              char c[48]; snprintf(c, sizeof(c), "%d %s", nres, nres == 1 ? trDyn("result") : trDyn("results"));
-+              float cfs = S(11.0f) / kFontH; cntW = measureText(c, cfs);
-+              drawText(c, X(246.0f) - cntW, Y(6.0f), cfs, 0.62f, 0.78f, 1.0f, 1.0f);
++              const std::string c = gsearchCountText();
++              float cfs = S(11.0f) / kFontH; cntW = measureText(c.c_str(), cfs);
++              drawText(c.c_str(), X(246.0f) - cntW, Y(6.0f), cfs, 0.62f, 0.78f, 1.0f, 1.0f);
 +              cntW += S(6.0f);
 +          }
 +          float fs = S(13.0f) / kFontH;
-+          const float qmaxW = bw - S(10.0f) - cntW, qw = measureText(barText.c_str(), fs);
++          const float qmaxW = fmaxf(bw * 0.25f, bw - S(10.0f) - cntW), qw = measureText(barText.c_str(), fs);
            if (qw > qmaxW && qw > 1.0f) fs *= qmaxW / qw;
 -          drawText(q, X(6.0f), Y(4.0f), fs, 0.984f, 0.984f, 0.984f, 1.0f);
 -          char c[48]; snprintf(c, sizeof(c), "%d %s", nres, nres == 1 ? trDyn("result") : trDyn("results"));
@@ -2942,10 +3191,10 @@ index 6a4a89c92ff..c9ee4773c68 100644
 -            if (mw > S(236.0f) && mw > 1.0f) fs *= S(236.0f) / mw, mw = measureText(msg, fs);
 -            drawText(msg, cx - mw * 0.5f, Y(92.0f), fs, 0.70f, 0.70f, 0.70f, 1.0f);
 +            if (!mGSearchHome) {
-+                char msg[160]; snprintf(msg, sizeof(msg), "%s \"%s\"", trDyn("No results for"), mGSearchQuery.c_str());
-+                float fs = S(13.0f) / kFontH, mw = measureText(msg, fs);
-+                if (mw > S(236.0f) && mw > 1.0f) fs *= S(236.0f) / mw, mw = measureText(msg, fs);
-+                drawText(msg, cx - mw * 0.5f, Y(92.0f), fs, 0.70f, 0.70f, 0.70f, 1.0f);
++                const std::string msg = std::string(trDyn("No results for")) + " \"" + mGSearchQuery + "\"";
++                float fs = S(13.0f) / kFontH, mw = measureText(msg.c_str(), fs);
++                if (mw > S(236.0f) && mw > 1.0f) fs *= S(236.0f) / mw, mw = measureText(msg.c_str(), fs);
++                drawText(msg.c_str(), cx - mw * 0.5f, Y(92.0f), fs, 0.70f, 0.70f, 0.70f, 1.0f);
 +            }
          } else {
 -            const int fitRows = kNdsFitRows();
@@ -2999,11 +3248,15 @@ index 6a4a89c92ff..c9ee4773c68 100644
                  float ic = sel ? 1.0f : 0.157f;                        // white on blue sel / #282828 idle
                  float subc = sel ? 0.85f : 0.42f;
                  float sfs = S(10.0f) / kFontH;
-@@ -459,9 +803,10 @@ void NanoMenu::renderGlobalSearch() {
-                 float labMaxW = S(kNdsBw - 16.0f) - (subw > 0.0f ? subw + S(10.0f) : 0.0f);
-                 float lw = measureText(g.label.c_str(), fs);
-                 if (lw > labMaxW && lw > 1.0f) fs *= labMaxW / lw;
+                 float subw = g.sub.empty() ? 0.0f : measureText(g.sub.c_str(), sfs);
+                 float fs = S(12.0f) / kFontH;
+-                float labMaxW = S(kNdsBw - 16.0f) - (subw > 0.0f ? subw + S(10.0f) : 0.0f);
+-                float lw = measureText(g.label.c_str(), fs);
+-                if (lw > labMaxW && lw > 1.0f) fs *= labMaxW / lw;
 -                drawText(g.label.c_str(), X(kNdsBx + 8.0f), Y(rowY + 5.0f), fs, ic, ic, ic, 1.0f);
++                const nanosearchmatch::Fit fit = nanosearchmatch::fitRow(S(kNdsBw - 16.0f), S(10.0f), measureText(g.label.c_str(), fs), subw);
++                fs *= fit.name;
++                if (fit.sub < 1.0f) { sfs *= fit.sub; subw = measureText(g.sub.c_str(), sfs); }
 +                const float textY = rowY + (btnH - 12.0f) * 0.5f;      // centred in the button
 +                drawText(g.label.c_str(), X(kNdsBx + 8.0f), Y(textY), fs, ic, ic, ic, 1.0f);
                  if (subw > 0.0f)
@@ -3012,7 +3265,7 @@ index 6a4a89c92ff..c9ee4773c68 100644
              }
              // right-edge scrollbar when the list overflows (DSi track + thumb)
              if (totalRows > fitRows) {
-@@ -473,15 +818,20 @@ void NanoMenu::renderGlobalSearch() {
+@@ -473,15 +865,20 @@ void NanoMenu::renderGlobalSearch() {
              }
          }
  
@@ -3036,7 +3289,7 @@ index 6a4a89c92ff..c9ee4773c68 100644
  
          mTextOutlineMode = ndsPrevOutline;
          mNdsFontPref = ndsPrevFont;
-@@ -489,120 +839,209 @@ void NanoMenu::renderGlobalSearch() {
+@@ -489,120 +886,215 @@ void NanoMenu::renderGlobalSearch() {
          return;
      }
  
@@ -3079,9 +3332,9 @@ index 6a4a89c92ff..c9ee4773c68 100644
 +        if (tz) mTouch.tap({margin, barY, barW, rowH}, [this]() { gsearchOpenKeyboard(); mDisplayDirty = true; });
 +        float cntW = 0.0f;
 +        if (!mGSearchHome && !barPlaceholder) {
-+            char c[48]; snprintf(c, sizeof(c), "%d %s", n, n == 1 ? trDyn("result") : trDyn("results"));
-+            cntW = measureText(c, 0.85f * ts);
-+            drawText(c, margin + barW - 14.0f * ts - cntW, barY + (rowH - 16.0f * 0.85f * ts) * 0.5f, 0.85f * ts, 0.62f, 0.72f, 0.82f, a);
++            const std::string c = gsearchCountText();
++            cntW = measureText(c.c_str(), 0.85f * ts);
++            drawText(c.c_str(), margin + barW - 14.0f * ts - cntW, barY + (rowH - 16.0f * 0.85f * ts) * 0.5f, 0.85f * ts, 0.62f, 0.72f, 0.82f, a);
 +            cntW += 16.0f * ts;
          }
 -        rows.push_back({ false, mGSearchResults[i].section, i });
@@ -3093,9 +3346,10 @@ index 6a4a89c92ff..c9ee4773c68 100644
 +        else drawText(barText.c_str(), margin + 14.0f * ts, tyb, fs, 0.75f, 0.85f, 0.95f, a);
 +    }
 +    if (n == 0 && !mGSearchHome) {
-+        char info[160];
-+        snprintf(info, sizeof(info), "%s \"%s\"", trDyn("No results for"), mGSearchQuery.c_str());
-+        drawText(info, margin, 66.0f * ts + rowH + 18.0f * ts + slide, 1.0f * ts, 0.75f, 0.85f, 0.95f, a);
++        const std::string info = std::string(trDyn("No results for")) + " \"" + mGSearchQuery + "\"";
++        const float iw = measureText(info.c_str(), 1.0f * ts), room = (float)W - 2.0f * margin;
++        drawText(info.c_str(), margin, 66.0f * ts + rowH + 18.0f * ts + slide, iw > room ? ts * room / iw : ts,
++                 0.75f, 0.85f, 0.95f, a);
      }
  
 -    float top = 132.0f * ts + slide;
@@ -3165,13 +3419,21 @@ index 6a4a89c92ff..c9ee4773c68 100644
          }
          float lr = sel ? 1.0f : 0.92f, lg = sel ? 1.0f : 0.92f, lb = sel ? 1.0f : 0.92f;
 -        drawText(g.label.c_str(), ix, y + rowH * 0.16f, 0.95f * ts, lr, lg, lb, a);
-+        drawText(g.label.c_str(), ix, y + (rowH - 16.0f * 0.95f * ts) * 0.5f, 0.95f * ts, lr, lg, lb, a);
-         if (!g.sub.empty()) {
-             float sw = measureText(g.sub.c_str(), 0.78f * ts);
+-        if (!g.sub.empty()) {
+-            float sw = measureText(g.sub.c_str(), 0.78f * ts);
 -            drawText(g.sub.c_str(), (float)W - margin - sw, y + rowH * 0.22f, 0.78f * ts,
-+            drawText(g.sub.c_str(), (float)W - margin - sw, y + (rowH - 16.0f * 0.78f * ts) * 0.5f, 0.78f * ts,
-                      0.62f, 0.70f, 0.80f, a);
+-                     0.62f, 0.70f, 0.80f, a);
++        float ls = 0.95f * ts, ss = 0.78f * ts, sw = g.sub.empty() ? 0.0f : measureText(g.sub.c_str(), ss);
++        const float room = (float)W - margin - ix, gap = 14.0f * ts;
++        // A name whose every byte were a glyph a cell and a half wide would fit: it need not be measured.
++        if ((float)g.label.size() * 24.0f * ls + gap + sw > room) {
++            const nanosearchmatch::Fit fit = nanosearchmatch::fitRow(room, gap, measureText(g.label.c_str(), ls), sw);
++            ls *= fit.name;
++            if (fit.sub < 1.0f) { ss *= fit.sub; sw = measureText(g.sub.c_str(), ss); }
          }
++        drawText(g.label.c_str(), ix, y + (rowH - 16.0f * ls) * 0.5f, ls, lr, lg, lb, a);
++        if (sw > 0.0f)
++            drawText(g.sub.c_str(), (float)W - margin - sw, y + (rowH - 16.0f * ss) * 0.5f, ss, 0.62f, 0.70f, 0.80f, a);
      }
  
 -    // hint bar
@@ -3297,7 +3559,7 @@ index 6a4a89c92ff..c9ee4773c68 100644
                      mGSearchSel = ridx;
                      gsearchActivate();   // select + launch/open (clears the search state itself)
                      // A touch tap has no select-key release, so stamp the launch fade here (as
-@@ -611,11 +1050,166 @@ void NanoMenu::gsearchTouch() {
+@@ -611,11 +1103,164 @@ void NanoMenu::gsearchTouch() {
                          mLaunchFadeStart = uptimeMillis();
                  }
              }
@@ -3327,11 +3589,11 @@ index 6a4a89c92ff..c9ee4773c68 100644
 +    if (sysIdx >= 0 && sysIdx < (int)mXmbSystems.size()) mReturnPlaceSys = mXmbSystems[sysIdx].id;
 +}
 +
-+// Right after the search handed a hit to the launch: unless the launch is still waiting on something
-+// (a disc chooser, "launching shortly") the note was either taken by noteLaunchPlace or the launch
-+// was refused, so it must not stay armed for a later launch of the same ROM from somewhere else.
++// Right after the search handed a hit to the launch: unless a disc chooser is open for it, the note was
++// either taken by noteLaunchPlace or the launch was refused or waits (it is noted again when it starts), so
++// it must not stay armed for a later launch of the same ROM from somewhere else.
 +void NanoMenu::searchLaunchNoteSettle() {
-+    if (mDiscLaunch.rom.empty() && !mLaunchPending) mLaunchSearchRom.clear();
++    if (mDiscLaunch.rom.empty()) mLaunchSearchRom.clear();
 +}
 +
 +// Move the menu onto the game: its system's list with it selected and in view. False when it cannot
@@ -3371,11 +3633,10 @@ index 6a4a89c92ff..c9ee4773c68 100644
 +    if (tile < 0) return false;
 +    Ps3Level lvl;
 +    buildRomSubmenu(sysIdx, lvl);
-+    int sel = 0;
-+    for (int i = 0; i < (int)lvl.items.size(); i++) {
-+        const Ps3Item& it = lvl.items[i];
-+        if (it.kind == PS3_ROM && it.b == gameIdx) { sel = i; break; }
-+    }
++    int sel = nRoms > 0 ? -1 : 0;   // a system with no games has only the row that says so
++    for (int i = 0; i < (int)lvl.items.size() && sel < 0; i++)
++        if (lvl.items[i].kind == PS3_ROM && lvl.items[i].b == gameIdx) sel = i;
++    if (sel < 0) return false;   // never another game
 +    lvl.sel = sel;
 +    mPs3CatIdx = game;
 +    mPs3ItemIdx = tile;
@@ -3433,6 +3694,7 @@ index 6a4a89c92ff..c9ee4773c68 100644
 +    if (mEsdeTheme || mNdsTheme) return;
 +    mReturnWant = v;
 +    mReturnWantMs = (int64_t)uptimeMillis();
++    mReturnWantNextMs = 0;
 +    mReturnWantSysDone = false;
 +}
 +
@@ -3445,6 +3707,8 @@ index 6a4a89c92ff..c9ee4773c68 100644
 +    std::string id, key;
 +    if (!nanoreturnplace::decode(mReturnWant, &id, &key)) { mReturnWant.clear(); return; }
 +    if (mXmbSystems.empty() || !mPs3MenuBuilt) return;
++    if (now < mReturnWantNextMs) return;
++    mReturnWantNextMs = now + 250;   // a system's keys are made four times a second at most, not every frame
 +    // The keys of one system's games, built only for the system the id names.
 +    int sysIdx = -1;
 +    for (size_t s = 0; s < mXmbSystems.size(); s++) if (mXmbSystems[s].id == id) { sysIdx = (int)s; break; }
@@ -3455,14 +3719,10 @@ index 6a4a89c92ff..c9ee4773c68 100644
 +        for (int r = 0; r < (int)roms.size(); r++)
 +            if (nanoscraper::cacheKey(roms[r]) == key) { game = r; break; }
 +    }
-+    if (game < 0) {
-+        // The system is there, the game not (yet): show the system's top once and keep looking.
-+        if (!mReturnWantSysDone && placeMenuOnGame(sysIdx, 0)) mReturnWantSysDone = true;
-+        if (key == "-") mReturnWant.clear();
-+        return;
-+    }
-+    placeMenuOnGame(sysIdx, game);
-+    mReturnWant.clear();
++    // The system is there, the game not (yet): show the system's top once and keep looking. A menu that
++    // is not ready for either is asked again.
++    if (game < 0 && !mReturnWantSysDone) mReturnWantSysDone = placeMenuOnGame(sysIdx, 0);
++    if (key == "-" ? mReturnWantSysDone : game >= 0 && placeMenuOnGame(sysIdx, game)) mReturnWant.clear();
 +}
 +
  }  // namespace android
@@ -9835,7 +10095,7 @@ index 00000000000..0ab6bffeeb9
 +}  // namespace menusys
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp
-index 2a527c2ab64..850c0e488aa 100644
+index 2a527c2ab64..698fec4886f 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp
 @@ -45,10 +45,14 @@
@@ -9995,7 +10255,7 @@ index 2a527c2ab64..850c0e488aa 100644
          renderThemedSliderHud(true, pct, slot);
          return;
      }
-@@ -409,6 +379,20 @@ bool NanoMenu::isLaunchReady() const {
+@@ -409,13 +379,68 @@ bool NanoMenu::isLaunchReady() const {
      struct stat st;
      if (stat("/storage/emulated/0/Android", &st) != 0 || !S_ISDIR(st.st_mode))
          return false;
@@ -10016,7 +10276,8 @@ index 2a527c2ab64..850c0e488aa 100644
      return true;
  }
  
-@@ -416,6 +400,46 @@ void NanoMenu::showLaunchBusyToast() {
+ void NanoMenu::showLaunchBusyToast() {
++    mGSearchWaits = false;   // the launch asked for now, not a search result's from before
      mBusyLine1.clear(); mBusyLine2.clear();   // fall back to the default "Booting up..." wording
      mShowLaunchBusy = true;
      mLaunchBusyTimer = 180; // ~3s at 60fps
@@ -10063,7 +10324,7 @@ index 2a527c2ab64..850c0e488aa 100644
      mLaunchPending = true;
  }
  
-@@ -433,7 +457,11 @@ void NanoMenu::showXmbMessage(const std::string& line1, const std::string& line2
+@@ -433,7 +458,12 @@ void NanoMenu::showXmbMessage(const std::string& line1, const std::string& line2
  }
  
  void NanoMenu::cancelPendingLaunch() {
@@ -10071,11 +10332,12 @@ index 2a527c2ab64..850c0e488aa 100644
 +    // stays (Circle stops the move there, and the launch then starts).
 +    if (!mEmuWaitShown) mLaunchQueued = QueuedLaunch();
      mLaunchPending = false;
++    mGSearchWaits = false;
 +    if (mDiscLaunch.chosen >= 0) { mDiscLaunch = DiscLaunch(); mLaunchSearchRom.clear(); }   // a disc chooser's answer waiting with it
      mShowLaunchBusy = false;
      mLaunchBusyTimer = 0;
  }
-@@ -485,118 +513,6 @@ void NanoMenu::renderLaunchBusyToast() {
+@@ -485,118 +515,6 @@ void NanoMenu::renderLaunchBusyToast() {
  // Battery indicator
  // ---------------------------------------------------------------------------
  
@@ -10194,7 +10456,7 @@ index 2a527c2ab64..850c0e488aa 100644
  // Read battery percentage and charging state. IHealth HAL is the primary
  // source (matches what BatteryService exposes to the rest of the system);
  // sysfs is the fallback if the HAL is not reachable (e.g. during early
-@@ -607,25 +523,7 @@ void NanoMenu::pollBattery() {
+@@ -607,25 +525,7 @@ void NanoMenu::pollBattery() {
      if (--mBatteryPollTicks > 0) return;
      mBatteryPollTicks = 60; // ~1s at 60fps
  
@@ -10221,7 +10483,7 @@ index 2a527c2ab64..850c0e488aa 100644
  }
  
  // Keep the DSi status-bar volume icon current with the REAL system volume. mVolume is only
-@@ -841,6 +739,7 @@ static bool procCmdlineContains(const char* needle) {
+@@ -841,6 +741,7 @@ static bool procCmdlineContains(const char* needle) {
  }
  
  void NanoMenu::prepareShutdown(const char* action) {
@@ -10229,7 +10491,7 @@ index 2a527c2ab64..850c0e488aa 100644
      // When invoked from the resident in-game overlay, DISMISS the overlay FIRST.
      // It sits over the running game as a non-focusable, input-GRABBING SF layer
      // (overlayShow set drop_input=1), so an injected ESC is never delivered to the
-@@ -849,11 +748,22 @@ void NanoMenu::prepareShutdown(const char* action) {
+@@ -849,11 +750,22 @@ void NanoMenu::prepareShutdown(const char* action) {
      // the app) gives the game focus so the graceful-exit ESC below actually lands.
      // Only after that do we send the exit commands, wait for the save+quit, and
      // finally fire the power action.
@@ -10253,7 +10515,7 @@ index 2a527c2ab64..850c0e488aa 100644
      }
  
      // Close RetroArch gracefully so it auto-saves state before the power action.
-@@ -869,15 +779,15 @@ void NanoMenu::prepareShutdown(const char* action) {
+@@ -869,15 +781,15 @@ void NanoMenu::prepareShutdown(const char* action) {
      //  3. Set shutting_down=1: RootWindowContainer clears qr_prepared when the
      //     foreground app exits unless this is set, which would wipe the Quick
      //     Resume prime the game's launch armed.
@@ -10277,7 +10539,7 @@ index 2a527c2ab64..850c0e488aa 100644
          property_set("sys.gammaos.nano.drop_input", "0");
          property_set("sys.gammaos.nano.overlay_esc", "1");
          for (int i = 0; i < 50 && isRetroArchRunning(); i++) {
-@@ -901,8 +811,8 @@ void NanoMenu::prepareShutdown(const char* action) {
+@@ -901,8 +813,8 @@ void NanoMenu::prepareShutdown(const char* action) {
      // current from launch, and drastic-nano is saving slot 9 right now).
      if (procCmdlineContains("drastic-nano")) {
          bool resumePower = (!strcmp(action, "reboot") || !strcmp(action, "shutdown"));
@@ -10288,7 +10550,7 @@ index 2a527c2ab64..850c0e488aa 100644
              // Point Quick Resume at the game actually running: nano_qr_rom.txt can
              // be stale if this DS game was launched with QR off and the user then
              // toggled it on mid-game via the overlay. nano_drastic_nano_rom.txt is
-@@ -953,8 +863,7 @@ void NanoMenu::prepareShutdown(const char* action) {
+@@ -953,8 +865,7 @@ void NanoMenu::prepareShutdown(const char* action) {
      // the user has exited RetroArch, so priming here would cause a stale
      // game to auto-launch on the next boot.
  
@@ -13022,7 +13284,7 @@ index 0fa4e98c671..b510d9f704e 100644
  
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
-index a0824b29e6e..9b655b2bc93 100644
+index a0824b29e6e..cfcc7e039f7 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 @@ -27,6 +27,7 @@
@@ -15838,14 +16100,14 @@ index a0824b29e6e..9b655b2bc93 100644
 -            + e.launchIntent + "\n" + e.displayName + "\n" + e.systemName + "\n"
 -            + e.romDir + "\n\n";
 -        write(fd, block.c_str(), block.size());
--    }
 +    fchmod(fd, 0644);
 +    const bool ok = write(fd, data.data(), data.size()) == (ssize_t)data.size();
-     close(fd);
++    close(fd);
 +    if (!ok || rename(tmp.c_str(), kXmbRecentFile) != 0) {
 +        ALOGW("NanoMenu: cannot write %s (errno %d)", kXmbRecentFile, errno);
 +        unlink(tmp.c_str());
-+    }
+     }
+-    close(fd);
  }
  
  // ---- User Collections (cross-system game groups) --------------------------------------------
@@ -15888,7 +16150,7 @@ index a0824b29e6e..9b655b2bc93 100644
      for (size_t s = 0; s < mXmbSystems.size(); s++) {
          const XmbSystem& sys = mXmbSystems[s];
          for (size_t r = 0; r < sys.roms.size(); r++) {
-@@ -2013,9 +2844,13 @@ bool NanoMenu::collectionResolveRom(const std::string& romPath, int* sysIdx, int
+@@ -2013,17 +2844,27 @@ bool NanoMenu::collectionResolveRom(const std::string& romPath, int* sysIdx, int
                  if (romIdx) *romIdx = (int)r;
                  return true;
              }
@@ -15900,10 +16162,41 @@ index a0824b29e6e..9b655b2bc93 100644
 +    if (sysIdx) *sysIdx = as;
 +    if (romIdx) *romIdx = ar;
 +    return true;
++}
++
++// collectionResolveRom for each of a list, in one pass over the library.
++std::vector<nanoreturnplace::Place> NanoMenu::collectionResolveRoms(const std::vector<std::string>& romPaths) {
++    return nanoreturnplace::resolveAll(mXmbSystems, romPaths,
++                                       [](const std::string& a, const std::string& b) { return sameFile(a, b); });
  }
  
  void NanoMenu::buildCollectionsSubmenu(Ps3Level& out) {
-@@ -2065,7 +2900,9 @@ void NanoMenu::buildCollectionSubmenu(int colIdx, Ps3Level& out) {
+     out.items.clear(); out.sel = 0; out.title = "Collections";
+     for (size_t i = 0; i < mXmbCollections.size(); i++) {
+         int cnt = 0;
+-        for (const auto& r : mXmbCollections[i].roms)
+-            if (collectionResolveRom(r, nullptr, nullptr)) cnt++;
++        for (const auto& p : collectionResolveRoms(mXmbCollections[i].roms))
++            if (p.kind != nanoreturnplace::Kind::None) cnt++;
+         Ps3Item it;
+         it.label = mXmbCollections[i].name;
+         it.kind = PS3_COLLECTION; it.a = (int)i;
+@@ -2043,9 +2884,11 @@ void NanoMenu::buildCollectionSubmenu(int colIdx, Ps3Level& out) {
+     if (colIdx < 0 || colIdx >= (int)mXmbCollections.size()) return;
+     const XmbCollection& c = mXmbCollections[colIdx];
+     out.title = c.name;
+-    for (const auto& romPath : c.roms) {
+-        int s = -1, r = -1;
+-        if (!collectionResolveRom(romPath, &s, &r)) continue;   // skip games whose system is gone/disabled
++    const std::vector<nanoreturnplace::Place> places = collectionResolveRoms(c.roms);
++    for (size_t i = 0; i < c.roms.size(); i++) {
++        const std::string& romPath = c.roms[i];
++        const int s = places[i].sys, r = places[i].game;
++        if (s < 0) continue;   // skip games whose system is gone/disabled
+         const XmbSystem& sys = mXmbSystems[s];
+         Ps3Item it;
+         it.label = (r >= 0 && r < (int)sys.displayNames.size()) ? sys.displayNames[r] : romPath;
+@@ -2065,7 +2908,9 @@ void NanoMenu::buildCollectionSubmenu(int colIdx, Ps3Level& out) {
  int NanoMenu::collectionCreate(const std::string& name) {
      if (name.empty()) return -1;
      for (size_t i = 0; i < mXmbCollections.size(); i++)
@@ -15914,7 +16207,7 @@ index a0824b29e6e..9b655b2bc93 100644
      XmbCollection c; c.name = name;
      mXmbCollections.push_back(c);
      saveCollections();
-@@ -2075,7 +2912,8 @@ int NanoMenu::collectionCreate(const std::string& name) {
+@@ -2075,7 +2920,8 @@ int NanoMenu::collectionCreate(const std::string& name) {
  void NanoMenu::collectionAddRom(int colIdx, const std::string& romPath) {
      if (colIdx < 0 || colIdx >= (int)mXmbCollections.size() || romPath.empty()) return;
      auto& roms = mXmbCollections[colIdx].roms;
@@ -15924,7 +16217,7 @@ index a0824b29e6e..9b655b2bc93 100644
      roms.push_back(romPath);
      saveCollections();
  }
-@@ -2083,50 +2921,98 @@ void NanoMenu::collectionAddRom(int colIdx, const std::string& romPath) {
+@@ -2083,50 +2929,98 @@ void NanoMenu::collectionAddRom(int colIdx, const std::string& romPath) {
  void NanoMenu::collectionRemoveRom(int colIdx, const std::string& romPath) {
      if (colIdx < 0 || colIdx >= (int)mXmbCollections.size()) return;
      auto& roms = mXmbCollections[colIdx].roms;
@@ -16042,7 +16335,22 @@ index a0824b29e6e..9b655b2bc93 100644
      saveFavorites();
  }
  
-@@ -2160,27 +3046,55 @@ static const char* kHiddenGamesFile = "/data/system/nano_hidden_games.txt";
+@@ -2135,9 +3029,11 @@ void NanoMenu::toggleFavorite(const std::string& romPath) {
+ // collection's game list. Games whose system is gone/disabled are skipped.
+ void NanoMenu::buildFavoritesSubmenu(Ps3Level& out) {
+     out.items.clear(); out.sel = 0; out.title = "Favorites";
+-    for (const auto& romPath : mXmbFavorites) {
+-        int s = -1, r = -1;
+-        if (!collectionResolveRom(romPath, &s, &r)) continue;
++    const std::vector<nanoreturnplace::Place> places = collectionResolveRoms(mXmbFavorites);
++    for (size_t i = 0; i < mXmbFavorites.size(); i++) {
++        const std::string& romPath = mXmbFavorites[i];
++        const int s = places[i].sys, r = places[i].game;
++        if (s < 0) continue;
+         const XmbSystem& sys = mXmbSystems[s];
+         Ps3Item it;
+         it.label = (r >= 0 && r < (int)sys.displayNames.size()) ? sys.displayNames[r] : romPath;
+@@ -2160,27 +3056,55 @@ static const char* kHiddenGamesFile = "/data/system/nano_hidden_games.txt";
  // One key per game whichever mount path it was reached through: the primary storage is seen as
  // /data/media/0, /storage/emulated/0 and /sdcard, and a card as /mnt/media_rw/X or /storage/X
  // (Recently Played stores the app-visible form, the scan the raw one).
@@ -16106,7 +16414,7 @@ index a0824b29e6e..9b655b2bc93 100644
          char line[4096];
          while (fgets(line, sizeof(line), f)) {
              size_t n = strlen(line);
-@@ -2196,6 +3110,10 @@ bool NanoMenu::loadHiddenGames() {
+@@ -2196,6 +3120,10 @@ bool NanoMenu::loadHiddenGames() {
  }
  
  void NanoMenu::saveHiddenGames() {
@@ -16117,7 +16425,7 @@ index a0824b29e6e..9b655b2bc93 100644
      // Written beside the real file and renamed over it, so a power cut mid-write can never leave
      // a truncated list that brings every hidden game back (or a half path that hides nothing).
      const std::string tmp = std::string(kHiddenGamesFile) + ".tmp";
-@@ -2232,22 +3150,15 @@ void NanoMenu::refreshListsAfterHide() {
+@@ -2232,22 +3160,15 @@ void NanoMenu::refreshListsAfterHide() {
      for (size_t s = 0; s < mXmbSystems.size(); s++) {
          XmbSystem& sys = mXmbSystems[s];
          const size_t before = sys.roms.size();
@@ -16147,7 +16455,7 @@ index a0824b29e6e..9b655b2bc93 100644
      mPs3CatsStale = true;   // per-system game counts, and a system whose last game was hidden
      mDisplayDirty = true;
  }
-@@ -2260,6 +3171,253 @@ void NanoMenu::hideGame(const std::string& romPath) {
+@@ -2260,6 +3181,253 @@ void NanoMenu::hideGame(const std::string& romPath) {
      refreshListsAfterHide();
  }
  
@@ -16401,7 +16709,7 @@ index a0824b29e6e..9b655b2bc93 100644
  void NanoMenu::unhideGame(const std::string& key) {
      if (!mHiddenGames.erase(key)) return;
      saveHiddenGames();
-@@ -2297,7 +3455,8 @@ void NanoMenu::buildHiddenGamesSubmenu(Ps3Level& out) {
+@@ -2297,7 +3465,8 @@ void NanoMenu::buildHiddenGamesSubmenu(Ps3Level& out) {
              }
              if (!mine) continue;
              it.value = sys.shortname;
@@ -16411,7 +16719,7 @@ index a0824b29e6e..9b655b2bc93 100644
              GLuint tex = 0, nmap = 0; resolveSystemIcon(sys.iconRef, &tex, &nmap);
              if (tex) { it.iconTex = tex; it.nmapTex = nmap; it.iconR = sys.iconR; it.iconG = sys.iconG; it.iconB = sys.iconB; }
              break;
-@@ -2382,54 +3541,42 @@ void NanoMenu::recentRemoveAt(int idx) {
+@@ -2382,54 +3551,42 @@ void NanoMenu::recentRemoveAt(int idx) {
  }
  
  // Tell the user why nothing launched. Kept in one place so every launch path says the same thing.
@@ -16494,7 +16802,7 @@ index a0824b29e6e..9b655b2bc93 100644
  }
  
  // Tell the user a game's emulator/core is not on the device, instead of launching into a black
-@@ -2437,18 +3584,29 @@ bool NanoMenu::packageInstalled(const std::string& pkg) {
+@@ -2437,18 +3594,29 @@ bool NanoMenu::packageInstalled(const std::string& pkg) {
  void NanoMenu::showEmuMissingMsg(const std::string& displayName, bool standalone) {
      ALOGW("NanoMenu: refusing to launch, emulator missing (%s, standalone=%d)",
            displayName.c_str(), standalone ? 1 : 0);
@@ -16530,7 +16838,7 @@ index a0824b29e6e..9b655b2bc93 100644
          else it = mXmbRecent.erase(it);
      }
      if (mXmbRecent.size() != before) {
-@@ -2472,13 +3630,13 @@ void NanoMenu::gamesRefresh() {
+@@ -2472,13 +3640,13 @@ void NanoMenu::gamesRefresh() {
      // "had to refresh twice" report). The running scan's results then prune without the guard.
      mRecentPrunePending = true;
      if (mBgScanThreadRunning) {
@@ -16546,7 +16854,7 @@ index a0824b29e6e..9b655b2bc93 100644
      mDisplayDirty = true;
  }
  
-@@ -2486,28 +3644,12 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
+@@ -2486,28 +3654,12 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
      const auto& sys = mXmbSystems[sysIdx];
      if (gameIdx < 0 || gameIdx >= (int)sys.roms.size()) return;
@@ -16578,7 +16886,7 @@ index a0824b29e6e..9b655b2bc93 100644
              mXmbRecent.erase(it);
              break;
          }
-@@ -2521,16 +3663,48 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
+@@ -2521,16 +3673,48 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
      saveXmbRecent();
  }
  
@@ -16629,7 +16937,7 @@ index a0824b29e6e..9b655b2bc93 100644
          return;
      }
      if (mMenuState == MENU_WIFI || mMenuState == MENU_BT) return;
-@@ -2542,6 +3716,7 @@ void NanoMenu::handleLeft() {
+@@ -2542,6 +3726,7 @@ void NanoMenu::handleLeft() {
          // the root, else the category/submenu cards). A modal (chooser/dialog) keeps XMB nav.
          // A settings LIST level: LEFT walks up to the parent (a vertical list has no horizontal move).
          if (mNdsTheme && mPs3Xmb && !ndsInModal()) { if (ndsCurLevelIsList()) ndsNavBack(); else ndsNavHoriz(-1); }
@@ -16637,7 +16945,7 @@ index a0824b29e6e..9b655b2bc93 100644
          else if (mMinimaTheme && mPs3Xmb && !ndsInModal()) ndsNavHoriz(-6);   // Minima: LEFT jumps up a page (clamped)
          else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuCycle(-1);  // ES-DE menu: cycle value / row
          else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeNav(-1, 0);       // ES-DE: previous system
-@@ -2564,11 +3739,21 @@ void NanoMenu::handleLeft() {
+@@ -2564,11 +3749,21 @@ void NanoMenu::handleLeft() {
  }
  
  void NanoMenu::handleRight() {
@@ -16661,7 +16969,7 @@ index a0824b29e6e..9b655b2bc93 100644
          return;
      }
      if (mMenuState == MENU_WIFI || mMenuState == MENU_BT) return;
-@@ -2581,6 +3766,7 @@ void NanoMenu::handleRight() {
+@@ -2581,6 +3776,7 @@ void NanoMenu::handleRight() {
          // (the ">" chevron rows); on a leaf (toggle / action) RIGHT does NOTHING, so a
          // drifting stick / temperamental d-pad diagonal cannot confirm it (confirm is X/A).
          if (mNdsTheme && mPs3Xmb && !ndsInModal()) { if (ndsCurLevelIsList()) { if (ps3FocusOpensSubmenu()) ndsNavSelect(false); } else ndsNavHoriz(+1); }
@@ -16669,7 +16977,7 @@ index a0824b29e6e..9b655b2bc93 100644
          else if (mMinimaTheme && mPs3Xmb && !ndsInModal()) ndsNavHoriz(+6);   // Minima: RIGHT jumps down a page (clamped)
          else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuCycle(+1);  // ES-DE menu: cycle value / row
          else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeNav(+1, 0);       // ES-DE: next system
-@@ -2602,6 +3788,544 @@ void NanoMenu::handleRight() {
+@@ -2602,6 +3798,546 @@ void NanoMenu::handleRight() {
      }
  }
  
@@ -16865,6 +17173,8 @@ index a0824b29e6e..9b655b2bc93 100644
 +        property_set("sys.gammaos.nano.xmb_return_game", buf);
 +        commitLaunch(LaunchTuple().returnRecent("0"));
 +    }
++    noteLaunchPlace(recent ? -1 : s, rom);   // a search hit: the menu returns to its system's list, as for any game
++    if (mOverlayMode) returnPlaceApply(false);
 +    mSearchActive = false; mOskActive = false;
 +    launchInstalledApp(pkg, false);
 +    if (!mOverlayMode) {
@@ -17214,7 +17524,7 @@ index a0824b29e6e..9b655b2bc93 100644
  void NanoMenu::launchXmbGame() {
      // Overlay: the home exit-to-launch handshake (set launch_* props + exit so the framework starts
      // the app) does not apply to the resident overlay - running it would make the overlay
-@@ -2613,6 +4337,7 @@ void NanoMenu::launchXmbGame() {
+@@ -2613,6 +4349,7 @@ void NanoMenu::launchXmbGame() {
      // first was a dead no-op: once an app is behind it the home runs as the resident overlay, so
      // launching from the overlay or after returning to the theme did nothing.
      if (mOverlayMode) { overlayLaunchGame(); return; }
@@ -17222,7 +17532,7 @@ index a0824b29e6e..9b655b2bc93 100644
      int sysIdx, gameIdx;
  
      // GammaOS Nano: gate the entire XMB launch path until the system
-@@ -2635,6 +4360,14 @@ void NanoMenu::launchXmbGame() {
+@@ -2635,6 +4372,14 @@ void NanoMenu::launchXmbGame() {
          if (mXmbGameIndex < 0 || mXmbGameIndex >= (int)mXmbRecent.size()) return;
          // Take a copy -- the vector reorder below invalidates references.
          XmbRecentEntry re = mXmbRecent[mXmbGameIndex];
@@ -17237,7 +17547,7 @@ index a0824b29e6e..9b655b2bc93 100644
  
          // A recent entry outlives the file it points at (game deleted, card removed). Refuse the
          // launch and drop the dead row rather than starting an emulator that cannot open it.
-@@ -2646,56 +4379,100 @@ void NanoMenu::launchXmbGame() {
+@@ -2646,56 +4391,100 @@ void NanoMenu::launchXmbGame() {
              return;
          }
  
@@ -17367,7 +17677,7 @@ index a0824b29e6e..9b655b2bc93 100644
                  if (mQuickResumeEnabled) {
                      setQrRomPath(re.romPath);
                      android::base::SetProperty(
-@@ -2746,20 +4523,26 @@ void NanoMenu::launchXmbGame() {
+@@ -2746,20 +4535,26 @@ void NanoMenu::launchXmbGame() {
              }
          } else {
              std::string corePath = "/data/data/com.retroarch.aarch64/cores/" + re.coreSo;
@@ -17401,7 +17711,7 @@ index a0824b29e6e..9b655b2bc93 100644
                  size_t dotPos = gameName.rfind('.');
                  if (dotPos != std::string::npos) gameName.erase(dotPos);
                  android::base::SetProperty(
-@@ -2776,10 +4559,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2776,10 +4571,10 @@ void NanoMenu::launchXmbGame() {
          mSearchActive = false; mOskActive = false;
          property_set("sys.gammaos.nano.xmb_return_sys", "-1");
          property_set("sys.gammaos.nano.xmb_return_game", "0");
@@ -17414,7 +17724,7 @@ index a0824b29e6e..9b655b2bc93 100644
          struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
          int64_t fenceNs = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
          char buf[32]; snprintf(buf, sizeof(buf), "%" PRId64, fenceNs);
-@@ -2789,9 +4572,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2789,9 +4584,10 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (mSearchActive) {
@@ -17427,7 +17737,7 @@ index a0824b29e6e..9b655b2bc93 100644
          sysIdx = mSearchResults[mSearchSelectedIndex].sysIdx;
          gameIdx = mSearchResults[mSearchSelectedIndex].gameIdx;
      } else {
-@@ -2800,16 +4584,30 @@ void NanoMenu::launchXmbGame() {
+@@ -2800,16 +4596,30 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
@@ -17466,7 +17776,7 @@ index a0824b29e6e..9b655b2bc93 100644
      // The library can be out of date (game deleted, or its card is not mounted). Check before
      // handing the path to an emulator, which would otherwise start and die on the missing file.
      if (!romLaunchExists(romPath)) {
-@@ -2822,71 +4620,60 @@ void NanoMenu::launchXmbGame() {
+@@ -2822,71 +4632,60 @@ void NanoMenu::launchXmbGame() {
      // fetched, or an uninstalled standalone app). Warn instead of launching into a black screen.
      if (sys.isStandalone()) {
          if (!packageInstalled(sys.launchPkg)) { showEmuMissingMsg(sys.name, true); return; }
@@ -17578,7 +17888,7 @@ index a0824b29e6e..9b655b2bc93 100644
              if (mQuickResumeEnabled) {
                  setQrRomPath(romPath);
                  android::base::SetProperty(
-@@ -2927,6 +4714,7 @@ void NanoMenu::launchXmbGame() {
+@@ -2927,6 +4726,7 @@ void NanoMenu::launchXmbGame() {
                  // Record in Recently Played, same as the normal launch tail (this
                  // intercept returns before that call), so drastic-nano games show
                  // up in the Recently Played row.
@@ -17586,7 +17896,7 @@ index a0824b29e6e..9b655b2bc93 100644
                  addXmbRecent(sysIdx, gameIdx);
                  mDrasticNanoPending = true;
                  mSearchActive = false;
-@@ -2943,22 +4731,28 @@ void NanoMenu::launchXmbGame() {
+@@ -2943,22 +4743,28 @@ void NanoMenu::launchXmbGame() {
      } else {
          // RetroArch core
          std::string corePath = "/data/data/com.retroarch.aarch64/cores/" + sys.coreSo;
@@ -17623,7 +17933,7 @@ index a0824b29e6e..9b655b2bc93 100644
              size_t dotPos = gameName.rfind('.');
              if (dotPos != std::string::npos) gameName.erase(dotPos);
              android::base::SetProperty(
-@@ -2972,20 +4766,18 @@ void NanoMenu::launchXmbGame() {
+@@ -2972,20 +4778,18 @@ void NanoMenu::launchXmbGame() {
      }
  
      // Record in recently played
@@ -17650,7 +17960,7 @@ index a0824b29e6e..9b655b2bc93 100644
              property_set("sys.gammaos.nano.xmb_return_sys", buf);
              snprintf(buf, sizeof(buf), "%d", gameIdx);
              property_set("sys.gammaos.nano.xmb_return_game", buf);
-@@ -2995,10 +4787,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2995,10 +4799,10 @@ void NanoMenu::launchXmbGame() {
          }
      }
  
@@ -17663,7 +17973,7 @@ index a0824b29e6e..9b655b2bc93 100644
  
      struct timespec ts;
      clock_gettime(CLOCK_MONOTONIC, &ts);
-@@ -3010,29 +4802,6 @@ void NanoMenu::launchXmbGame() {
+@@ -3010,29 +4814,6 @@ void NanoMenu::launchXmbGame() {
      mWaitForRelease = true;
  }
  
@@ -17693,7 +18003,7 @@ index a0824b29e6e..9b655b2bc93 100644
  // ---------------------------------------------------------------------------
  // XMB Rendering
  // ---------------------------------------------------------------------------
-@@ -3110,8 +4879,8 @@ void NanoMenu::renderXmb() {
+@@ -3110,8 +4891,8 @@ void NanoMenu::renderXmb() {
          float cb = isSel ? iconB : dimIconB;
          drawIcon(iconId, ix, iy, sz, cr, cg, cb, alpha);
          if (isSel) {
@@ -17704,7 +18014,7 @@ index a0824b29e6e..9b655b2bc93 100644
                               : (idx >= 0 && idx < numSys) ? mXmbSystems[idx].name.c_str()
                               : "";
              float nameY = iy + sz + 6.0f * sf;
-@@ -3244,10 +5013,10 @@ void NanoMenu::renderXmb() {
+@@ -3244,10 +5025,10 @@ void NanoMenu::renderXmb() {
          }
          glDisable(GL_SCISSOR_TEST);
      } else if (!mSearchActive) {
@@ -17717,7 +18027,7 @@ index a0824b29e6e..9b655b2bc93 100644
          float msgW = measureText(msg, textScale);
          drawText(msg, (mWidth - msgW) / 2.0f, iconBarY + 40.0f * sf,
                   textScale, 0.5f, 0.5f, 0.5f, 0.7f);
-@@ -3257,16 +5026,16 @@ void NanoMenu::renderXmb() {
+@@ -3257,16 +5038,16 @@ void NanoMenu::renderXmb() {
      float footH = FONT_CHAR_H * footScale;
      float footY = mHeight - footH - 8.0f * sf;
      const char* footer = mSearchActive
@@ -33818,10 +34128,10 @@ index 00000000000..3873f8a2a26
 +}  // namespace thimsyra
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoReturnPlace.h b/frameworks/base/cmds/gammaos-nano/NanoReturnPlace.h
 new file mode 100644
-index 00000000000..c3ba7c3b619
+index 00000000000..1a93d9522f6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoReturnPlace.h
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,134 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -33848,6 +34158,8 @@ index 00000000000..c3ba7c3b619
 +
 +#include <cstddef>
 +#include <string>
++#include <string_view>
++#include <unordered_map>
 +#include <vector>
 +
 +namespace nanoreturnplace {
@@ -33886,6 +34198,37 @@ index 00000000000..c3ba7c3b619
 +    }
 +    if (sameSys >= 0) { out.kind = Kind::SameFile; out.sys = sameSys; out.game = sameGame; return out; }
 +    if (onlySys >= 0 && !sysId.empty()) { out.kind = Kind::SystemOnly; out.sys = onlySys; out.game = 0; }
++    return out;
++}
++
++// resolve() with no system id for each of WANTED (the favorites, a collection's games), in one pass over the
++// library instead of one for each. SAME can only say yes to two paths that end in the same file name.
++template <class Systems, class Same>
++std::vector<Place> resolveAll(const Systems& systems, const std::vector<std::string>& wanted, Same same) {
++    auto fileName = [](const std::string& path) {
++        const size_t slash = path.rfind('/');
++        return std::string_view(path).substr(slash == std::string::npos ? 0 : slash + 1);
++    };
++    std::vector<Place> out(wanted.size());
++    std::unordered_map<std::string_view, std::vector<size_t>> byName;
++    for (size_t w = 0; w < wanted.size(); w++) byName[fileName(wanted[w])].push_back(w);
++    if (byName.empty()) return out;
++    for (int s = 0; s < (int)systems.size(); s++) {
++        const auto& roms = systems[s].roms;
++        for (int r = 0; r < (int)roms.size(); r++) {
++            const auto it = byName.find(fileName(roms[r]));
++            if (it == byName.end()) continue;
++            for (size_t w : it->second) {
++                Place& p = out[w];
++                if (p.kind == Kind::Exact) continue;
++                if (roms[r] == wanted[w]) p.kind = Kind::Exact;
++                else if (p.kind == Kind::None && same(roms[r], wanted[w])) p.kind = Kind::SameFile;
++                else continue;
++                p.sys = s;
++                p.game = r;
++            }
++        }
++    }
 +    return out;
 +}
 +
@@ -44697,6 +45040,192 @@ index 00000000000..63b639bc939
 +}
 +
 +}  // namespace nanosearchhome
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoSearchMatch.h b/frameworks/base/cmds/gammaos-nano/NanoSearchMatch.h
+new file mode 100644
+index 00000000000..2b9fe160e90
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoSearchMatch.h
+@@ -0,0 +1,180 @@
++// SPDX-License-Identifier: Apache-2.0
++// Copyright (C) 2026 The Thimsy OS Project
++//
++// How the search finds and ranks names, and how its list keeps its place (NanoMenuSearch.cpp). A name is
++// found when it holds every word typed, in any order, whatever the case and the accents ("pokemon" finds
++// the name with an accent on its e). The best hits are chosen before a row is made for any of them, so a long library costs one
++// pass over its names. Plain C++ only: Android's Nano and the Linux build share it, and the host tests
++// read it (test/unit/NanoSearchMatch_test.cpp).
++#pragma once
++
++#include <algorithm>
++#include <cstddef>
++#include <cstdint>
++#include <initializer_list>
++#include <string>
++#include <vector>
++
++#include "NanoSearchHome.h"   // compareNames
++
++namespace nanosearchmatch {
++
++// Each letter of U+00C0 to U+017F without its accent, in small letters; '.' is none of these.
++constexpr char kLatin[] =
++        "aaaaaa.ceeeeiiiidnooooo.ouuuuy.." "aaaaaa.ceeeeiiiidnooooo.ouuuuy.y"   // U+00C0, U+00E0
++        "aaaaaa" "cccccccc" "dddd" "eeeeeeeeee" "gggggggg" "hhhh" "iiiiiiiiii"  // U+0100 to U+0131
++        ".." "jj" "kkk" "llllllllll" "nnnnnnnnn" "oooooo" ".." "rrrrrr"         // U+0132 to U+0159
++        "ssssssss" "tttttt" "uuuuuuuuuuuu" "ww" "yyy" "zzzzzz" "s";             // U+015A to U+017F
++static_assert(sizeof(kLatin) == 0x180 - 0xC0 + 1, "one letter for each of U+00C0 to U+017F");
++
++// The two-byte character C (U+0080 to U+07FF) as it is compared; 0: it is left out (an accent of its own).
++inline uint32_t foldChar(uint32_t c) {
++    if (c == 0xDE) return 0xFE;   // thorn: no plain letter
++    if (c >= 0xC0 && c < 0x180) return kLatin[c - 0xC0] == '.' ? c : (uint32_t)(unsigned char)kLatin[c - 0xC0];
++    if (c >= 0x218 && c <= 0x21B) return c < 0x21A ? 's' : 't';   // Romanian
++    if (c >= 0x300 && c <= 0x36F) return 0;
++    switch (c) {   // Greek with its accent, and the s that ends a word
++        case 0x386: case 0x3AC: return 0x3B1;
++        case 0x388: case 0x3AD: return 0x3B5;
++        case 0x389: case 0x3AE: return 0x3B7;
++        case 0x38A: case 0x3AF: return 0x3B9;
++        case 0x38C: case 0x3CC: return 0x3BF;
++        case 0x38E: case 0x3CD: return 0x3C5;
++        case 0x38F: case 0x3CE: return 0x3C9;
++        case 0x3C2: return 0x3C3;
++        case 0x401: case 0x451: return 0x435;   // Cyrillic yo is typed as ye
++        default: break;
++    }
++    if (c >= 0x391 && c <= 0x3A9) return c + 0x20;
++    if (c >= 0x410 && c <= 0x42F) return c + 0x20;
++    if (c >= 0x400 && c <= 0x40F) return c + 0x50;
++    return c;
++}
++
++// NAME (UTF-8) as it is compared, into OUT, whose room is used again. Never longer than NAME.
++inline void fold(const std::string& name, std::string* out) {
++    out->resize(name.size());
++    size_t n = 0;
++    auto put = [&](char c) { (*out)[n++] = c; };
++    for (size_t i = 0; i < name.size(); i++) {
++        const unsigned char c = (unsigned char)name[i];
++        if (c < 0x80) {
++            put(c >= 'A' && c <= 'Z' ? (char)(c + 32) : c == '\t' ? ' ' : (char)c);
++            continue;
++        }
++        const unsigned char d = i + 1 < name.size() ? (unsigned char)name[i + 1] : 0;
++        if (c < 0xC2 || c > 0xDF || (d & 0xC0) != 0x80) { put((char)c); continue; }   // three bytes and more: as it is
++        i++;
++        const uint32_t u = ((uint32_t)(c & 0x1F) << 6) | (d & 0x3F), f = foldChar(u);
++        if (f == 0) continue;
++        if (u == 0xC6 || u == 0xE6) { put('a'); put('e'); }
++        else if (u == 0x152 || u == 0x153) { put('o'); put('e'); }
++        else if (u == 0xDF) { put('s'); put('s'); }
++        else if (f < 0x80) put((char)f);
++        else { put((char)(0xC0 | (f >> 6))); put((char)(0x80 | (f & 0x3F))); }
++    }
++    out->resize(n);
++}
++
++// How well a name matches, best first.
++enum Rank { kNone = -1, kStart = 0, kPhrase = 1, kWords = 2 };
++
++// What was typed. One is made for a search and asked about every name.
++class Query {
++public:
++    explicit Query(const std::string& typed) {
++        std::string f;
++        fold(typed, &f);
++        for (size_t i = 0; i < f.size();) {
++            if (f[i] == ' ') { i++; continue; }
++            size_t end = f.find(' ', i);
++            if (end == std::string::npos) end = f.size();
++            mWords.push_back(f.substr(i, end - i));
++            i = end;
++        }
++        for (const std::string& w : mWords) mPhrase += (mPhrase.empty() ? "" : " ") + w;
++    }
++    bool empty() const { return mWords.empty(); }
++
++    Rank rank(const std::string& name) { return rankAny({&name}); }
++    // A track: its title, artist and album. Each word is in one of them.
++    Rank rankAny(std::initializer_list<const std::string*> names) {
++        if (mWords.empty()) return kNone;
++        Rank best = kNone;
++        mFound.assign(mWords.size(), 0);
++        size_t left = mWords.size();
++        for (const std::string* name : names) {
++            fold(*name, &mName);
++            const size_t at = mName.find(mPhrase);
++            if (at == 0) return kStart;
++            if (at != std::string::npos) best = kPhrase;
++            for (size_t w = 0; w < mWords.size() && left > 0; w++)
++                if (!mFound[w] && mName.find(mWords[w]) != std::string::npos) { mFound[w] = 1; left--; }
++        }
++        return best != kNone ? best : left == 0 ? kWords : kNone;
++    }
++
++private:
++    std::vector<std::string> mWords;
++    std::string mPhrase;            // the words with one space between them
++    std::string mName;              // the name being looked at
++    std::vector<char> mFound;       // the words it holds
++};
++
++// A match before its row is made: NAME is what its section is sorted by, LIST and AT where it is.
++struct Hit {
++    Rank rank = kNone;
++    const std::string* name = nullptr;
++    int list = 0, at = 0;
++};
++
++// Leaves the CAP best of HITS: by rank, then by name, then as found. They keep the order they were found
++// in. True when some were left out.
++inline bool keepBest(std::vector<Hit>* hits, size_t cap) {
++    if (hits->size() <= cap) return false;
++    std::vector<size_t> order(hits->size());
++    for (size_t i = 0; i < order.size(); i++) order[i] = i;
++    std::nth_element(order.begin(), order.begin() + (std::ptrdiff_t)cap, order.end(), [&](size_t a, size_t b) {
++        const Hit &x = (*hits)[a], &y = (*hits)[b];
++        if (x.rank != y.rank) return x.rank < y.rank;
++        const int c = nanosearchhome::compareNames(*x.name, *y.name);
++        return c != 0 ? c < 0 : a < b;
++    });
++    order.resize(cap);
++    std::sort(order.begin(), order.end());
++    std::vector<Hit> best;
++    best.reserve(cap);
++    for (size_t i : order) best.push_back((*hits)[i]);
++    hits->swap(best);
++    return true;
++}
++
++// Where the highlight goes when the list was made again: the row that opens what WAS opened, in its
++// section, else the place it had (PLACE), or the last row. A row is its section, its kind, the system it is
++// in and what it opens (payload), never its place in a list.
++template <class Row>
++int samePlace(const std::vector<Row>& rows, const Row& was, int place) {
++    for (size_t i = 0; i < rows.size(); i++)
++        if (rows[i].section == was.section && rows[i].kind == was.kind && rows[i].payload == was.payload
++            && rows[i].sysId == was.sysId)
++            return (int)i;
++    return std::max(0, std::min(place, (int)rows.size() - 1));
++}
++
++// A row's name and the text on its right share WIDTH, GAP apart. When both do not fit, the text on the right
++// gets what the name leaves it, or half, and the name gets the rest; whichever is wider than its share is
++// drawn smaller. Never zero or less.
++struct Fit {
++    float name = 1.0f, sub = 1.0f;   // what each is scaled by
++};
++inline Fit fitRow(float width, float gap, float nameW, float subW) {
++    Fit f;
++    const float least = 0.2f;   // smaller than this nobody reads it
++    if (subW > 0.0f && nameW + gap + subW > width && subW > width * 0.5f)
++        f.sub = std::max(least, std::max(width - gap - nameW, width * 0.5f) / subW);
++    const float room = subW > 0.0f ? width - gap - subW * f.sub : width;
++    if (nameW > room && nameW > 0.0f) f.name = std::max(least, room / nameW);
++    return f;
++}
++
++}  // namespace nanosearchmatch
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h b/frameworks/base/cmds/gammaos-nano/NanoSettingRows.h
 new file mode 100644
 index 00000000000..6d29fb2ebd1

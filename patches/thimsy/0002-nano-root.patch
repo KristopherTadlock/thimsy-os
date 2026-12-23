@@ -41451,10 +41451,10 @@ index 00000000000..41da0c88435
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp b/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp
 new file mode 100644
-index 00000000000..bfcdc4352fd
+index 00000000000..f42620cf26a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp
-@@ -0,0 +1,2228 @@
+@@ -0,0 +1,2229 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -43292,7 +43292,8 @@ index 00000000000..bfcdc4352fd
 +        if ((s < 0 || r < 0) && mEsdeInGamelist && mPs3Stack.empty()) focusGone = true;
 +    }
 +    mLaunchPending = launchWaits;
-+    if (launchWaits && focusGone) cancelPendingLaunch();
++    if (launchWaits && focusGone && !gsearchLaunchWaits()) cancelPendingLaunch();
++    gsearchLibraryChanged();
 +    mPs3CatsStale = true;
 +    mDisplayDirty = true;
 +}
@@ -55002,7 +55003,7 @@ index 00000000000..4e5660e3ae0
 +}  // namespace mediafetch
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
-index dcd7bbaf475..08a9c70fb63 100644
+index dcd7bbaf475..b9a00d87485 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 @@ -19,6 +19,7 @@
@@ -57049,7 +57050,7 @@ index dcd7bbaf475..08a9c70fb63 100644
          checkInputHotplug();
          // Offer the "Run on primary screen" prompt when system_server has flagged a dual-screen
          // app. Self-guards to the home root with no other modal up and no app foreground.
-@@ -4863,8 +4975,19 @@ if (sRingPrimedCount >= 2) {
+@@ -4863,8 +4975,20 @@ if (sRingPrimedCount >= 2) {
              mLaunchPending = false;
              mShowLaunchBusy = false;
              mLaunchBusyTimer = 0;
@@ -57057,6 +57058,7 @@ index dcd7bbaf475..08a9c70fb63 100644
 +            // A multi-disc game's chooser was answered: that launch, on the chosen disc (not the
 +            // chooser again, and on DSi not a button select, which never launches).
 +            if (mDiscLaunch.chosen >= 0) discChosen(mDiscLaunch.chosen);
++            else if (mGSearchWaits) gsearchStartWaiting();   // a search result: the menu is on something else
 +            else handleSelect();
 +            // The A release came long ago, so stamp the launch effect here, unless A is still held
 +            // (its release then starts it, as for a normal press).
@@ -57070,7 +57072,7 @@ index dcd7bbaf475..08a9c70fb63 100644
  
          // Adaptive framerate:
          //   60fps for DRM, XMB, or procedural effects (vsync-locked, no usleep)
-@@ -4908,10 +5031,10 @@ if (sRingPrimedCount >= 2) {
+@@ -4908,10 +5032,10 @@ if (sRingPrimedCount >= 2) {
          bool ps3Settled = mPs3Xmb && !mPs3CatAnimActive
                         && mPs3ItemAnimStart < 0.0f && mPs3SubAnimStart < 0.0f
                         && mOverlayEnterStart < 0.0f
@@ -57083,7 +57085,7 @@ index dcd7bbaf475..08a9c70fb63 100644
                         && !pspClockActive
                         && !ps3bg::themeFading();
          int frameTimeUs;
-@@ -4944,6 +5067,13 @@ if (sRingPrimedCount >= 2) {
+@@ -4944,6 +5068,13 @@ if (sRingPrimedCount >= 2) {
          } else {
              frameTimeUs = 100000; // 10fps idle
          }
@@ -57097,7 +57099,7 @@ index dcd7bbaf475..08a9c70fb63 100644
          // Measure real frame delta for animations
          {
              struct timespec ts;
-@@ -5046,15 +5176,14 @@ if (sRingPrimedCount >= 2) {
+@@ -5046,15 +5177,14 @@ if (sRingPrimedCount >= 2) {
              // user's mode when it returns (the framework drives display standby for the
              // overlay, but not the CPU clocks). Also fully close the home audio: the DSi
              // menu_ambiance BGM must NOT keep playing behind a dark screen, and a merely
@@ -57117,7 +57119,7 @@ index dcd7bbaf475..08a9c70fb63 100644
              }
              else if (!screenOff && sOvlPwrSave) { property_set("sys.gammaos.nano.screenoff", "0"); nanoRestorePerfClock(); sOvlPwrSave = false; }
              // The framework drives suspend for the overlay; release the BT bluesleep
-@@ -5079,13 +5208,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5079,13 +5209,7 @@ if (sRingPrimedCount >= 2) {
                      if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
                      sOvlAudioWake = true;
                  }
@@ -57132,7 +57134,7 @@ index dcd7bbaf475..08a9c70fb63 100644
                  usleep(1000000);   // 1Hz while playing screen-off (catch end-of-track promptly)
                  continue;
              }
-@@ -5095,6 +5218,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5095,6 +5219,7 @@ if (sRingPrimedCount >= 2) {
                  sOvlAudioWake = false;
              }
              if (screenOff) {
@@ -57140,7 +57142,7 @@ index dcd7bbaf475..08a9c70fb63 100644
                  usleep(250000);   // 4Hz idle poll while the panel is off (no audio)
                  continue;
              }
-@@ -5119,17 +5243,14 @@ if (sRingPrimedCount >= 2) {
+@@ -5119,17 +5244,14 @@ if (sRingPrimedCount >= 2) {
              static bool sSfPwrSave = false;
              if (screenOff && !sSfPwrSave) {
                  // Fully close nano's home audio behind the dark panel. Stopping the
@@ -57162,7 +57164,7 @@ index dcd7bbaf475..08a9c70fb63 100644
              }
              else if (!screenOff && sSfPwrSave) { property_set("sys.gammaos.nano.screenoff", "0"); nanoRestorePerfClock(); sSfPwrSave = false; }
              // Release the BT bluesleep wakelock (BT off) on framework-driven screen-off
-@@ -5145,12 +5266,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5145,12 +5267,7 @@ if (sRingPrimedCount >= 2) {
                      if (wl >= 0) { ssize_t n = write(wl, "nano_music", 10); (void)n; close(wl); }
                      sSfAudioWake = true;
                  }
@@ -57176,7 +57178,7 @@ index dcd7bbaf475..08a9c70fb63 100644
                  usleep(1000000);   // 1Hz while playing screen-off (catch end-of-track)
                  continue;
              }
-@@ -5162,10 +5278,14 @@ if (sRingPrimedCount >= 2) {
+@@ -5162,10 +5279,14 @@ if (sRingPrimedCount >= 2) {
              if (screenOff) {
                  // The screen stays on during a system update: wake it again (see otaScreenOffTick).
                  if (mOtaFlowActive) otaScreenOffTick();
@@ -57191,7 +57193,7 @@ index dcd7bbaf475..08a9c70fb63 100644
  
          // GammaOS: DSi theme idle. The DSi home has no continuous animation once the
          // carousel has landed, yet the loop above paces it like the XMB wave (60 fps,
-@@ -5176,9 +5296,12 @@ if (sRingPrimedCount >= 2) {
+@@ -5176,9 +5297,12 @@ if (sRingPrimedCount >= 2) {
          // identical frames. When nothing on either panel is in motion and there has
          // been no input for 1.5 s, skip the render and the present (the scanout keeps
          // the last frame), wait on the input fds so a press wakes the loop at once,
@@ -57207,7 +57209,7 @@ index dcd7bbaf475..08a9c70fb63 100644
          bool ndsIdleSkip = false;
          {
              static int64_t sNdsLastDrawMs = 0;
-@@ -5204,53 +5327,113 @@ if (sRingPrimedCount >= 2) {
+@@ -5204,53 +5328,113 @@ if (sRingPrimedCount >= 2) {
              const bool esdeQuiet = mEsdeTheme && !mNdsTheme && !mMinimaTheme && !mEsdeWantsFastFrame
                  && !mPs3OptActive && !mPs3OptClosing;
              const bool ndsSettled = (ndsQuiet || minimaQuiet || esdeQuiet) && mPs3Xmb && !mOverlayMode && sNdsIdleRedrawMs > 0
@@ -57348,7 +57350,7 @@ index dcd7bbaf475..08a9c70fb63 100644
              ndsSfxPreload(NDS_SFX_LAUNCH);
          }
  
-@@ -5315,7 +5498,11 @@ if (sRingPrimedCount >= 2) {
+@@ -5315,7 +5499,11 @@ if (sRingPrimedCount >= 2) {
              int64_t frameStartUs = mLastFrameNs / 1000LL;
              int64_t elapsedUs = nowUs - frameStartUs;
              int64_t remainUs = (int64_t)frameTimeUs - elapsedUs;
@@ -57361,7 +57363,7 @@ index dcd7bbaf475..08a9c70fb63 100644
          }
  
          // Check every ~0.5s if an external trigger requested exit
-@@ -5324,13 +5511,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5324,13 +5512,13 @@ if (sRingPrimedCount >= 2) {
          if (++exitCheckCounter >= exitCheckInterval) {
              exitCheckCounter = 0;
              // Test hook: sys.gammaos.nano.direct_test=<wav> plays that file through the direct
@@ -57377,7 +57379,7 @@ index dcd7bbaf475..08a9c70fb63 100644
                  }
              }
              // GammaOS Nano orientation: publish the foreground-aware orientation
-@@ -5362,6 +5549,14 @@ if (sRingPrimedCount >= 2) {
+@@ -5362,6 +5550,14 @@ if (sRingPrimedCount >= 2) {
                      ALOGI("GammaOS Nano: storage is now accessible");
                  }
              }
@@ -57392,7 +57394,7 @@ index dcd7bbaf475..08a9c70fb63 100644
  
              // GammaOS Nano: the Display Settings brightness row writes nano's own backlight level
              // (persist.gammaos.nano.brightness), because nano drives the panel itself and only
-@@ -5406,7 +5601,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5406,7 +5602,7 @@ if (sRingPrimedCount >= 2) {
                      // skipped while the setup wizard runs (below), so applyBrightness ran here every
                      // tick for the whole wizard: each call forked a shell on the render thread that
                      // ran a Java `settings put` (measured 4 forks a second, 70 to 100 ms frames, the
@@ -57401,7 +57403,7 @@ index dcd7bbaf475..08a9c70fb63 100644
                      // already asserted by the first call; a changed value re-asserts through it.
                      static int sBootAssertedValue = -1;
                      if (sBootAssertedValue != mBrightness) {
-@@ -5424,10 +5619,15 @@ if (sRingPrimedCount >= 2) {
+@@ -5424,10 +5620,15 @@ if (sRingPrimedCount >= 2) {
                      // must not inherit FIFO 80 / nice -20 either), at most once every 2 s until confirmed.
                      static std::atomic<int> sBrtConfirm{INT_MIN};   // INT_MIN idle, -1 running, -2 no value, else value
                      static int64_t sBrtConfirmLastMs = 0;
@@ -57417,7 +57419,7 @@ index dcd7bbaf475..08a9c70fb63 100644
                              sBrtConfirm.store(INT_MIN);
                          }
                      }
-@@ -5523,9 +5723,14 @@ if (sRingPrimedCount >= 2) {
+@@ -5523,9 +5724,14 @@ if (sRingPrimedCount >= 2) {
                          // Rebuild the visible Applications level in place. If an app was just
                          // installed while this list is open, put the cursor on it so it scrolls
                          // into view; otherwise keep the cursor where it was.
@@ -57433,7 +57435,7 @@ index dcd7bbaf475..08a9c70fb63 100644
                              int n = (int)mPs3Stack.back().items.size();
                              int target = -1;
                              if (!newPkg.empty())
-@@ -5546,6 +5751,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5546,6 +5752,7 @@ if (sRingPrimedCount >= 2) {
                              else if (n <= 0) mPs3Stack.back().sel = 0;
                              else { if (keep < 0) keep = 0; if (keep > n - 1) keep = n - 1;
                                     mPs3Stack.back().sel = keep; }
@@ -57441,7 +57443,7 @@ index dcd7bbaf475..08a9c70fb63 100644
                          }
                          // Legacy (non-ps3xmb) Applications list: same jump-to-new-app, else clamp.
                          if (mMenuState == MENU_APPS) {
-@@ -5585,26 +5791,12 @@ if (sRingPrimedCount >= 2) {
+@@ -5585,26 +5792,12 @@ if (sRingPrimedCount >= 2) {
              if (sDrmActive && sDrmZeroCopy && drmSuspendCycleDetected()) {
                  ALOGW("NanoMenu DRM: resumed from suspend, re-committing the modeset");
                  drmResumeRecommit();
@@ -57473,7 +57475,7 @@ index dcd7bbaf475..08a9c70fb63 100644
              // GammaOS: Defensive recovery for the secondary (wallpaper-only)
              // displays. After exiting a DualStack app, DualStackController
              // tears down its forced tall size via clearForcedDisplaySize,
-@@ -5618,7 +5810,12 @@ if (sRingPrimedCount >= 2) {
+@@ -5618,7 +5811,12 @@ if (sRingPrimedCount >= 2) {
              // secondary display states each ~0.5s and re-apply ROTATION_0
              // whenever the rotation drifts. Cheap: bounded by the number of
              // secondary displays (typically one).
@@ -57487,7 +57489,7 @@ index dcd7bbaf475..08a9c70fb63 100644
                  const sp<IBinder>& token = mSecondaryDisplayTokens[i];
                  if (token == nullptr) continue;
                  ui::DisplayState state;
-@@ -5680,6 +5877,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5680,6 +5878,7 @@ if (sRingPrimedCount >= 2) {
                      property_get("sys.boot_completed", val, "0");
                      if (!strcmp(val, "1")) {
                          mXmbBootCompleted = true;
@@ -57495,7 +57497,7 @@ index dcd7bbaf475..08a9c70fb63 100644
                          // During the first-run setup wizard the device is under heavy memory
                          // pressure (RetroArch/ROM extraction). Defer the initial ROM scan, which
                          // reads and caches every share, until setup finishes. finishSetupWizard()
-@@ -5696,11 +5894,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5696,11 +5895,13 @@ if (sRingPrimedCount >= 2) {
                  if (mBgScanResultReady) {
                      std::lock_guard<std::mutex> lock(mBgScanMutex);
                      if (mBgScanResultReady) {
@@ -57509,7 +57511,7 @@ index dcd7bbaf475..08a9c70fb63 100644
                              // Guard: don't replace with fewer ROMs when storage
                              // is partially mounted. Two checks:
                              // 1. Path count: if fewer source dirs, storage not ready
-@@ -5758,25 +5958,15 @@ if (sRingPrimedCount >= 2) {
+@@ -5758,25 +5959,15 @@ if (sRingPrimedCount >= 2) {
                                  sys.activePaths = std::move(res.activePaths);
                                  sys.activePath = std::move(res.activePath);
                                  sys.pathExists = !sys.roms.empty();
@@ -57539,7 +57541,7 @@ index dcd7bbaf475..08a9c70fb63 100644
                                  }
                                  // Queue the cache write for the writer thread
                                  // below: the file I/O (mkdir/open/write/fsync
-@@ -5789,7 +5979,6 @@ if (sRingPrimedCount >= 2) {
+@@ -5789,7 +5980,6 @@ if (sRingPrimedCount >= 2) {
                                  if (romsChanged) pendingCacheWrites.emplace_back(sys.id, sys.roms);
                              }
                              sys.scanned = true;
@@ -57547,7 +57549,7 @@ index dcd7bbaf475..08a9c70fb63 100644
                          }
                          mBgScanResultReady = false;
                          mXmbRomScanDone = true;
-@@ -5810,16 +5999,22 @@ if (sRingPrimedCount >= 2) {
+@@ -5810,16 +6000,22 @@ if (sRingPrimedCount >= 2) {
                  // results that passed the accept guards above.
                  if (!pendingCacheWrites.empty()) {
                      std::thread([writes = std::move(pendingCacheWrites)]() {
@@ -57578,7 +57580,7 @@ index dcd7bbaf475..08a9c70fb63 100644
                          }
                      }).detach();
                      pendingCacheWrites.clear();
-@@ -5830,6 +6025,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5830,6 +6026,13 @@ if (sRingPrimedCount >= 2) {
                  // the media drains below) because a scrape runs while the user is
                  // deep in the Settings submenu with the progress modal up.
                  scraperDrainResults();
@@ -57592,7 +57594,7 @@ index dcd7bbaf475..08a9c70fb63 100644
  
                  // IPTV: rebuild the open channel-groups screen when the background fetch/
                  // parse finishes. Must run every frame (not only at the settled XMB root)
-@@ -5854,13 +6056,20 @@ if (sRingPrimedCount >= 2) {
+@@ -5854,13 +6057,20 @@ if (sRingPrimedCount >= 2) {
                      // !mSetupWizardActive: never walk the ROM tree during setup (competes with
                      // setup.sh extraction I/O). Already unreachable in setup because the initial
                      // scan is deferred (mXmbSystems empty), but gate explicitly to survive refactors.
@@ -57615,7 +57617,7 @@ index dcd7bbaf475..08a9c70fb63 100644
                  // Deferred Game-column refreshes, applied only at the settled
                  // XMB root (never mid-navigation, mid-animation or with UI on
                  // top, so the user's position is preserved):
-@@ -5890,7 +6099,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5890,7 +6100,7 @@ if (sRingPrimedCount >= 2) {
                  if (mPs3Xmb && mPs3Stack.empty()
                      && !mVidActive && !mMpActive && !mPvActive
                      && !mPs3DlgActive && !mOskActive && !mPs3WizActive
@@ -57624,7 +57626,7 @@ index dcd7bbaf475..08a9c70fb63 100644
                      && animSettledOrNonXmbTheme) {
                      // During the SetupWizard (esp. INSTALLING, while setup.sh extracts ~1.3GB of ROMs on a
                      // ~1GB device) do NOT drain scan results / rebuild the XMB columns / kick library scans:
-@@ -5899,20 +6108,17 @@ if (sRingPrimedCount >= 2) {
+@@ -5899,20 +6109,17 @@ if (sRingPrimedCount >= 2) {
                      // re-runs loadInstalledApps() + mPs3CatsStale + forceRescanAllSystems() when setup ends,
                      // so all content is discovered/loaded then instead of during the memory-critical window.
                      // The reload waits out a running scan thread (it reads
@@ -57654,7 +57656,7 @@ index dcd7bbaf475..08a9c70fb63 100644
                      }
                      // Home category order/visibility: reload nano_categories.json
                      // if the OTHER nano process (overlay vs DRM home) edited it, so
-@@ -5934,8 +6140,9 @@ if (sRingPrimedCount >= 2) {
+@@ -5934,8 +6141,9 @@ if (sRingPrimedCount >= 2) {
                      // Mouse mode must not survive an app's exit or crash into the home.
                      mouseModeHomeGuard();
                      // A scan deferred because external storage was not mounted yet
@@ -57666,7 +57668,7 @@ index dcd7bbaf475..08a9c70fb63 100644
                          musicScanAsync();
                      if (mMusicLoaded && !mMusicScanRunning
                          && musicConfigStamp() != mMusicCfgStamp) {
-@@ -5944,7 +6151,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5944,7 +6152,7 @@ if (sRingPrimedCount >= 2) {
                      }
                      // Photo library: same drain / pending-retry / external-reload as music.
                      photoDrainScanResults();
@@ -57675,7 +57677,7 @@ index dcd7bbaf475..08a9c70fb63 100644
                          photoScanAsync();
                      if (mPhotoLoaded && !mPhotoScanRunning
                          && photoConfigStamp() != mPhotoCfgStamp) {
-@@ -5953,7 +6160,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5953,7 +6161,7 @@ if (sRingPrimedCount >= 2) {
                      }
                      // Video library: same drain / pending-retry / external-reload as music.
                      videoDrainScanResults();
@@ -57684,7 +57686,7 @@ index dcd7bbaf475..08a9c70fb63 100644
                          videoScanAsync();
                      if (mVideoLoaded && !mVideoScanRunning
                          && videoConfigStamp() != mVideoCfgStamp) {
-@@ -5962,11 +6169,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5962,11 +6170,13 @@ if (sRingPrimedCount >= 2) {
                          mVideoCatsStale = true;
                      }
                      if (mPs3CatsStale || mMusicCatsStale || mPhotoCatsStale || mVideoCatsStale) {
@@ -57698,7 +57700,7 @@ index dcd7bbaf475..08a9c70fb63 100644
                      }
                  }
              }
-@@ -5991,11 +6200,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5991,11 +6201,13 @@ if (sRingPrimedCount >= 2) {
      // We only do this when mExitRequested is set -- that way the
      // bootanim.exit "die quietly" path at the start of threadLoop also
      // exits cleanly without disturbing DRM state.
@@ -57712,7 +57714,7 @@ index dcd7bbaf475..08a9c70fb63 100644
          drmStop();
          if (!mDrmBootPath) {
              setupSecondaryEglSurfaces();
-@@ -6004,13 +6215,12 @@ if (sRingPrimedCount >= 2) {
+@@ -6004,13 +6216,12 @@ if (sRingPrimedCount >= 2) {
  
      // Only re-apply performance clocks when launching an app (not on bootanim.exit)
      // Run in background — setclock_max.sh has a 20s retry loop that must not block exit.
@@ -57731,7 +57733,7 @@ index dcd7bbaf475..08a9c70fb63 100644
      }
  
      // Transition: grab input devices. drop_input was already set in handleSelect()
-@@ -6066,14 +6276,12 @@ if (sRingPrimedCount >= 2) {
+@@ -6066,14 +6277,12 @@ if (sRingPrimedCount >= 2) {
              char launched[PROPERTY_VALUE_MAX] = {};
              for (int wait = 0; wait < 600; wait++) {
                  for (int fd : mInputFds) {
@@ -57750,7 +57752,7 @@ index dcd7bbaf475..08a9c70fb63 100644
                  glClearColor(0.05f, 0.05f, 0.10f, 1.0f);
                  glClear(GL_COLOR_BUFFER_BIT);
                  glEnable(GL_BLEND);
-@@ -6102,6 +6310,11 @@ if (sRingPrimedCount >= 2) {
+@@ -6102,6 +6311,11 @@ if (sRingPrimedCount >= 2) {
          }
      }
  
@@ -57762,7 +57764,7 @@ index dcd7bbaf475..08a9c70fb63 100644
      // GammaOS: tear down secondary wallpaper EGL surfaces / SurfaceControls
      // BEFORE eglTerminate. The destructor (~NanoMenu) was previously doing
      // this cleanup, but by then eglTerminate had already invalidated the
-@@ -6118,6 +6331,7 @@ if (sRingPrimedCount >= 2) {
+@@ -6118,6 +6332,7 @@ if (sRingPrimedCount >= 2) {
      for (size_t i = 0; i < mSecondaryEglSurfaces.size(); i++) {
          eglDestroySurface(mDisplay, mSecondaryEglSurfaces[i]);
      }
@@ -57770,7 +57772,7 @@ index dcd7bbaf475..08a9c70fb63 100644
      mSecondaryEglSurfaces.clear();
      mSecondarySurfaces.clear();
      if (!mSecondaryWallpaperControls.empty()) {
-@@ -6150,6 +6364,9 @@ if (sRingPrimedCount >= 2) {
+@@ -6150,6 +6365,9 @@ if (sRingPrimedCount >= 2) {
      eglDestroySurface(mDisplay, mSurface);
      mFlingerSurface.clear();
      mFlingerSurfaceControl.clear();
@@ -57780,7 +57782,7 @@ index dcd7bbaf475..08a9c70fb63 100644
      eglTerminate(mDisplay);
      eglReleaseThread();
      // Ensure the PSP live-app capture worker is fully out of its binder call before
-@@ -6157,7 +6374,141 @@ if (sRingPrimedCount >= 2) {
+@@ -6157,7 +6375,141 @@ if (sRingPrimedCount >= 2) {
      // stopProcess() is the residual hazard). Bounded wait (listener wait is bounded);
      // worst case covers one callback+fence timeout. No-op if the worker never ran.
      pspClockStopCaptureWorker(1300);
