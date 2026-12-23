@@ -83,13 +83,15 @@ REPORT = bytes.fromhex(
     "050109391500250746003b016514750495018142" "750495018103"    # the hat, 0 to 7
     "0501093009310932093515002" "6ff004600006500" "750895048102"  # X, Y, Z, Rz, 0 to 255
     "c0")
+# The same as a Joystick: the kernel numbers its buttons from 0x120 (BTN_TRIGGER), so it has no gamepad button.
+JOYSTICK = REPORT[:3] + b"\x04" + REPORT[4:]
 
 
 class Pad:
     """A controller through uhid, with its own address."""
     count = 0
 
-    def __init__(self, number, bus=3):
+    def __init__(self, number, bus=3, report=REPORT):
         self.number = number
         self.name = "Test Pad %d" % number
         self.uniq = "02:00:00:00:00:%02x" % number
@@ -97,8 +99,8 @@ class Pad:
         self.buttons = 0
         self.stick = 128
         os.write(self.fd, struct.pack("<I128s64s64sHHIIII4096s", 11, self.name.encode(),
-                                      ("usb-test-%d/input0" % number).encode(), self.uniq.encode(), len(REPORT), bus,
-                                      0x2dc8, 0x6006, 0x0111, 0, REPORT))
+                                      ("usb-test-%d/input0" % number).encode(), self.uniq.encode(), len(report), bus,
+                                      0x2dc8, 0x6006, 0x0111, 0, report))
 
     def send(self):
         data = struct.pack("<HB4B", self.buttons, 0x0f, self.stick, 128, 128, 128)
@@ -363,6 +365,21 @@ def run(padd, made):
     check("on the home an empty player's device goes", until(lambda: "Thimsy Player 16" not in nodes(), 8))
     check("and its line in the session's list", until(lambda: gone not in padd.devices()), padd.devices())
     check("the others stay", "Thimsy Player 15" in nodes())
+
+    # Devices to Capture: a joystick padd leaves to games, taken while it is named there.
+    old = Pad(40, report=JOYSTICK)
+    made.append(old)
+    node = "/dev/input/%s" % until(lambda: nodes().get(old.name))
+    time.sleep(0.5)
+    check("a joystick with no gamepad button is left to games", old.uniq not in padd.slots() and os.path.exists(node), node)
+    padd.set("persist.gammaos.gamepad.devices", old.name)
+    check("named in Devices to Capture, it is taken",
+          until(lambda: old.uniq in padd.slots() and not os.path.exists(node)), padd.slots())
+    padd.set("persist.gammaos.gamepad.devices", "")
+    check("named no more, it is let go and its node is back",
+          until(lambda: old.uniq not in padd.slots() and os.path.exists(node)), padd.slots())
+    time.sleep(1.5)  # past the wait after which padd looks at the node again
+    check("and it stays a game's", old.uniq not in padd.slots() and os.path.exists(node), padd.slots())
     check("padd is still there", padd.proc.poll() is None)
 
 

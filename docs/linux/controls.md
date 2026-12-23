@@ -198,7 +198,7 @@ A node is taken as an external pad when all of these hold:
 
    A Bluetooth LE pad is real hardware. BlueZ makes it through uhid (HID over GATT), under `/devices/virtual/misc/uhid/<bus:vid:pid.n>/input/inputN`, with bus `BUS_BLUETOOTH`: the Xbox Wireless Controller (Series X|S, and One S on current firmware) and many 8BitDo BLE modes. So only `/devices/virtual/input/` counts as virtual, not all of `/devices/virtual` (`isUinputPath`, `PadClass.h`).
 3. **It is not a sensor or a pointer.** It does not have `INPUT_PROP_ACCELEROMETER`, `INPUT_PROP_POINTER` or `INPUT_PROP_BUTTONPAD`. Motion nodes and touchpads are left alone (4.5).
-4. **It is a gamepad.** It has `EV_KEY` with `BTN_GAMEPAD` (`BTN_SOUTH`), and `EV_ABS` with `ABS_X` and `ABS_Y` or `ABS_HAT0X` and `ABS_HAT0Y`. **Or** its name is in `persist.gammaos.gamepad.devices` (Devices to Capture), as on Android.
+4. **It is a gamepad.** It has `EV_KEY` with `BTN_GAMEPAD` (`BTN_SOUTH`), and `EV_ABS` with `ABS_X` and `ABS_Y` or `ABS_HAT0X` and `ABS_HAT0Y`. **Or** its name is in `persist.gammaos.gamepad.devices` (Devices to Capture), as on Android. One taken by its name alone is let go again when the name is taken off the list.
 
 What this leaves alone:
 
