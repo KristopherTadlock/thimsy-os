@@ -531,6 +531,19 @@ TEST_F(DisplayTest, PanelAskForANoticeIsKept) {
     EXPECT_EQ(propOr("sys.gammaos.display.panel_notice"), "<unset>");
 }
 
+// The home left with the ask standing (a game started from under the notice): the overlay's process,
+// another one, sees it and gives the panel back, as on Android.
+TEST_F(DisplayTest, TheOverlayGivesBackThePanelTheHomeAskedFor) {
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, true, nullptr);
+    EXPECT_FALSE(d->panelAskedForNotice());
+    property_set("sys.thimsy.display.panel_notice", "1");   // the home's
+    EXPECT_TRUE(d->panelAskedForNotice());
+    d->askPanelForNotice(false);
+    EXPECT_FALSE(d->panelAskedForNotice());
+    EXPECT_EQ(propOr("sys.thimsy.display.panel_notice", ""), "");
+}
+
 // --- The output (DISP-OUT) -------------------------------------------------------------------------
 
 TEST_F(DisplayTest, NoOutputNamedShowsOnThePanel) {

@@ -92,11 +92,10 @@ class Display {
     // The firmware's is the system property nanodisplay::kPanelNoticeProp, which system_server's
     // screen arrangement applies; the home and the overlay acting as the home read the same property
     // back, so neither undoes the other's ask, and an ask left by a Nano that stopped is seen and
-    // cleared. Linux's keeps the ask in the process and in sys.thimsy.display.panel_notice, which a
-    // Nano started again reads back: Nano draws one screen at a time there, so while the ask stands
-    // and the device is docked, thimsy-session starts Nano again on the panel, and on the monitor
-    // once it is given back (DECISIONS.md CU-DISP-OUT-8, -11). The host's keeps the ask and records
-    // each one.
+    // cleared. Linux's is sys.thimsy.display.panel_notice, read and written the same way: Nano draws
+    // one screen at a time there, so while the ask stands and the device is docked, thimsy-session
+    // names the panel as its screen, and the monitor once it is given back (DECISIONS.md
+    // CU-DISP-OUT-8, CU-W40-D7-3). The host's keeps the ask and records each one.
     virtual bool panelAskedForNotice() = 0;
     virtual void askPanelForNotice(bool want) = 0;
 };

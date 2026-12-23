@@ -53,9 +53,9 @@
 //   key Android's LogicalDisplayMapper writes and dockArrangeWaiting reads: "docked" on the monitor,
 //   "mirror" on the panel while the session is docked and the panel was asked for a dock notice,
 //   else "" (no monitor in Nano's arrangement).
-// - panelAskedForNotice, askPanelForNotice (the dock notices, W37-screen, D-10): the ask is kept in
-//   the process and in sys.thimsy.display.panel_notice ("1" or ""), so a Nano started again reads
-//   an ask an earlier one left. The session's DisplayRoute names the panel while the ask stands and
+// - panelAskedForNotice, askPanelForNotice (the dock notices, W37-screen, D-10): the ask is
+//   sys.thimsy.display.panel_notice ("1" or ""), read each time as Android's is, so an ask left by
+//   the home is seen, and given back, by the overlay's process or a Nano started again. The session's DisplayRoute names the panel while the ask stands and
 //   the monitor again once it is given back; Nano follows in place, as for any output change.
 // - The colour and the refresh lock (DISPLAY-2): "The colour" and "The refresh lock" below. The
 //   lock is read at startScanout and reacquire and handed to Kms before the splash.
