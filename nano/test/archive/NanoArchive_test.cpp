@@ -1040,4 +1040,29 @@ TEST_F(ArchiveTest, CompressRefusesFoldersWithoutEnd) {
     EXPECT_FALSE(exists(src + ".zip"));
 }
 
+// ---- what a damaged, odd or oversized archive does to the player's files ------------------------------
+
+TEST_F(ArchiveTest, ZipDamagedContentIsNotADone) {
+    // Stored, so neither its length nor the unpacking tells: only its checksum does.
+    const ZEntry game{"game.bin", std::string(3000, 'g'), false};
+    std::string z = buildZip({game});
+    z[z.find("gggg")] = 'h';
+    const std::string a = tmp + "/a.zip";
+    writeFile(a, z);
+    ExtractResult r = extractAll(a, tmp + "/out");
+    EXPECT_EQ(r.err, Err::Corrupt);
+    EXPECT_TRUE(r.rolledBack);
+    EXPECT_FALSE(exists(tmp + "/out"));
+
+    // Into a folder that was there: nothing half right is left, and what was in it stays.
+    const std::string dest = tmp + "/dest";
+    mkdir(dest.c_str(), 0755);
+    writeFile(dest + "/mine.txt", "mine");
+    r = extractAll(a, dest, /*newFolder=*/false);
+    EXPECT_EQ(r.err, Err::Corrupt);
+    EXPECT_FALSE(r.rolledBack);
+    EXPECT_EQ(countEntries(dest), 1);
+    EXPECT_EQ(readFile(dest + "/mine.txt"), "mine");
+}
+
 }  // namespace

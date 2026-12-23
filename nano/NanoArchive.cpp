@@ -248,8 +248,15 @@ class Source {
     size_t mNameBytes = 0;
 };
 
+// The SDK's CRC-32, which is zip's too: its table, made once.
+void needCrcTable() {
+    static std::once_flag once;
+    std::call_once(once, CrcGenerateTable);
+}
+
 // libziparchive keeps inflating until the deflate stream ends and checks the length only then, so
-// the cap has to be enforced here or a bomb would fill the disk first.
+// the cap has to be enforced here or a bomb would fill the disk first. Nor does it compare the CRC, so
+// that is summed here.
 class CappedFdWriter final : public zip_archive::Writer {
   public:
     CappedFdWriter(int fd, uint64_t cap, Progress& prog) : mFd(fd), mCap(cap), mProg(prog) {}
@@ -257,15 +264,18 @@ class CappedFdWriter final : public zip_archive::Writer {
         if (n > mCap - mWritten) return false;
         if (!writeAll(mFd, buf, n)) { sysErr = errno; return false; }
         mWritten += n;
+        mCrc = CrcUpdate(mCrc, buf, n);
         if (!step(mProg, n)) { cancelled = true; return false; }
         return true;
     }
+    uint32_t crc() const { return CRC_GET_DIGEST(mCrc); }
     int sysErr = 0;
     bool cancelled = false;
 
   private:
     int mFd;
     uint64_t mCap, mWritten = 0;
+    UInt32 mCrc = CRC_INIT_VAL;
     Progress& mProg;
 };
 
@@ -289,6 +299,7 @@ class ZipSource final : public Source {
     ~ZipSource() override { if (mHandle) CloseArchive(mHandle); }
 
     Err open(const std::string& path, Progress*) override {
+        needCrcTable();
         // The handle exists even when opening fails, and must still be closed.
         const int32_t r0 = OpenArchive(path.c_str(), &mHandle);
         if (r0 == -10) return Err::NameEncoding;   // kInvalidEntryName (zip_error.h, not exported)
@@ -318,7 +329,9 @@ class ZipSource final : public Source {
 
     Err write(const RawEntry& e, int fd, Progress& prog, int* sysErr) override {
         CappedFdWriter w(fd, e.size, prog);
-        if (ExtractToWriter(mHandle, &mZips[e.ref], &w) == 0) return Err::None;
+        // A damaged file, above all a stored one, can come out whole in length and wrong in content.
+        if (ExtractToWriter(mHandle, &mZips[e.ref], &w) == 0)
+            return w.crc() == mZips[e.ref].crc32 ? Err::None : Err::Corrupt;
         if (w.cancelled) return Err::Cancelled;
         if (w.sysErr) { *sysErr = w.sysErr; return writeErr(w.sysErr); }
         return Err::Corrupt;   // also an entry that inflated past its declared size
@@ -425,8 +438,7 @@ class SevenZSource final : public Source {
     }
 
     Err open(const std::string& path, Progress* prog) override {
-        static std::once_flag crcOnce;
-        std::call_once(crcOnce, CrcGenerateTable);
+        needCrcTable();
         File_Construct(&mFile.file);
         if (InFile_Open(&mFile.file, path.c_str()) != 0) return Err::Open;
         mFileOpen = true;
