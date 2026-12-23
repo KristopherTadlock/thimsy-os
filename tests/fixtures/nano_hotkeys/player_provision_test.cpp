@@ -491,7 +491,7 @@ TEST(LinuxPlayerProvision, RetroArchsSixteenPorts) {
     const std::string t = slurp(file);
     auto has = [&t](const std::string& line) { return t.find(line + "\n") != std::string::npos; };
     EXPECT_TRUE(has("input_player1_reserved_device = \"Thimsy Gamepad\"")) << t;
-    EXPECT_TRUE(has("input_player1_analog_dpad_mode = \"0\""));
+    EXPECT_TRUE(has("input_player1_analog_dpad_mode = \"1\""));
     EXPECT_TRUE(has("input_player2_reserved_device = \"Thimsy Player 2\""));
     EXPECT_TRUE(has("input_player2_device_reservation_type = \"1\""));
     EXPECT_TRUE(has("input_player2_analog_dpad_mode = \"1\""));
