@@ -278,7 +278,6 @@ NanoMenu::~NanoMenu() {
     // on a share whose server has stopped answering, which is exactly why the exemption above is
     // already in force by this point.
     mpStopArtWorker();
-    fbStopWorker();
     // The detached workers waiting on this object's condition variables: ended before those go, which
     // on Linux waits for the last waiter (NanoWorkerExit.h). Idle ones end at once; one in the middle
     // of a job is given 300 ms and ends with the process.
@@ -6496,7 +6495,7 @@ bool NanoMenu::frameTicksPending() {
     if (mFeOp || mBulkAddScanning.load() || mEsdeDlFetching.load() || mEsdeDlInstalling.load() || biosWorkerBusy()
         || sdAutoDeleting()) return true;
     if ((mVidThumbState != VT_IDLE || mVidThumbQIdx < mVidThumbQueue.size()) && !videoThumbContended()) return true;
-    { std::lock_guard<std::mutex> lk(mFbLock); if (!mFbPending.empty()) return true; }
+    if (fbWaiting()) return true;
     if (stScreenOpen()) return true;
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == EXT_DISPLAY) return true;   // externalDisplayTick
     if (mMonModeCall != MMC_NONE || mMonTrialOpen || mMonModeRevertDue) return true;     // monitorModeTick

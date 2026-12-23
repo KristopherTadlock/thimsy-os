@@ -39,6 +39,7 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include "NanoFolderLister.h"
 #include "NanoFrameFlag.h"
 #include "NanoHudPark.h"   // the volume/brightness bar over a game (parity-08)
 
@@ -6191,24 +6192,16 @@ private:
     // the watchdog kills nano at 8s. The listing now happens on a worker and the screen shows a
     // "Loading..." row until it lands. Only the roots screen stays synchronous: it reads /storage,
     // /mnt/media_rw and the mount table, none of which touch a server.
-    struct FbEntry  { std::string name; bool isDir = false; long long size = 0; };
-    struct FbResult { std::string path; std::vector<FbEntry> entries; bool ok = false; };
     void fbRequestListing(const std::string& path);
     void fbTick();                                         // render thread: swap in a finished listing
-    void fbStopWorker();
+    bool fbWaiting() const;
 
-    std::mutex               mFbLock;
-    std::condition_variable  mFbCv;
-    std::deque<std::string>  mFbQueue;      // guarded by mFbLock
-    std::vector<FbResult>    mFbDone;       // guarded by mFbLock
-    std::set<std::string>    mFbPending;    // guarded by mFbLock
-    std::thread              mFbThread;
-    std::atomic<bool>        mFbQuit{false};
-    bool                     mFbStarted = false;
+    FolderLister             mFbLister;
     // One-entry cache: the browser shows a single directory at a time, so this is all the memory
     // it needs to avoid re-requesting the listing on every rebuild of the same screen.
     std::string              mFbCachePath;
-    std::vector<FbEntry>     mFbCacheEntries;
+    std::vector<FolderEntry> mFbCacheEntries;
+    bool                     mFbCacheOk = false;      // it could be read
     bool                     mFbCacheValid = false;
     void mpStartArtWorker();
     void mpStopArtWorker();

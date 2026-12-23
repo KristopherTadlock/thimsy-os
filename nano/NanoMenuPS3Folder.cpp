@@ -549,6 +549,7 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
     if (path.empty()) {
         // Storage roots.
         out.title = "Storage";
+        mFbCacheValid = false;   // the folder opened from here is read anew: a card or a share may be back
         // #90 DraStic data-folder picker (target 5): offer a reset-to-default at the top of the roots,
         // since the roots pseudo-folder has no "Select This Folder". Selecting it clears the override.
         // Same for the Boxart Folder picker (target 7): "Use Default Folder" moves the art back to internal.
@@ -641,104 +642,69 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
     }
 }
 
-// Queue a directory listing for the folder browser. Render thread; never blocks.
+// Reads one folder for the folder browser and the File Explorer. On a thread of its own, so it uses
+// nothing of the menu.
+static void readFolder(const std::string& path, FolderListing* out) {
+    DIR* d = opendir(path.c_str());
+    if (!d) return;
+    while (struct dirent* e = readdir(d)) {
+        if (e->d_name[0] == '.') continue;
+        const std::string child = path + "/" + e->d_name;
+        struct stat st;
+        if (stat(child.c_str(), &st) != 0) continue;
+        FolderEntry fe;
+        fe.name = e->d_name;
+        fe.isDir = S_ISDIR(st.st_mode);
+        fe.size = (long long)st.st_size;
+        // Directories and regular files only: a socket or a device node in a share
+        // is not something either browser can do anything with.
+        if (fe.isDir || S_ISREG(st.st_mode)) out->entries.push_back(std::move(fe));
+    }
+    closedir(d);
+    out->ok = true;
+    // Directories first, then files, each case-insensitively by name - the order both
+    // browsers present.
+    std::sort(out->entries.begin(), out->entries.end(),
+              [](const FolderEntry& a, const FolderEntry& b) {
+                  if (a.isDir != b.isDir) return a.isDir;
+                  return strcasecmp(a.name.c_str(), b.name.c_str()) < 0;
+              });
+}
+
+// Ask for a directory listing for the folder browser. Render thread; never blocks (NanoFolderLister.h).
 void NanoMenu::fbRequestListing(const std::string& path) {
-    if (!mFbStarted) {
-        mFbStarted = true;
-        mFbThread = std::thread([this]() {
-            for (;;) {
-                std::string p;
-                {
-                    std::unique_lock<std::mutex> lk(mFbLock);
-                    mFbCv.wait(lk, [this]{
-                        return mFbQuit.load(std::memory_order_relaxed) || !mFbQueue.empty();
-                    });
-                    if (mFbQuit.load(std::memory_order_relaxed)) return;
-                    p = mFbQueue.front();
-                    mFbQueue.pop_front();
-                }
-                FbResult r;
-                r.path = p;
-                if (DIR* d = opendir(p.c_str())) {
-                    while (struct dirent* e = readdir(d)) {
-                        if (e->d_name[0] == '.') continue;
-                        const std::string child = p + "/" + e->d_name;
-                        struct stat st;
-                        if (stat(child.c_str(), &st) != 0) continue;
-                        FbEntry fe;
-                        fe.name = e->d_name;
-                        fe.isDir = S_ISDIR(st.st_mode);
-                        fe.size = (long long)st.st_size;
-                        // Directories and regular files only: a socket or a device node in a share
-                        // is not something either browser can do anything with.
-                        if (fe.isDir || S_ISREG(st.st_mode)) r.entries.push_back(std::move(fe));
-                    }
-                    closedir(d);
-                    r.ok = true;
-                }
-                // Directories first, then files, each case-insensitively by name - the order both
-                // browsers present.
-                std::sort(r.entries.begin(), r.entries.end(),
-                          [](const FbEntry& a, const FbEntry& b) {
-                              if (a.isDir != b.isDir) return a.isDir;
-                              return strcasecmp(a.name.c_str(), b.name.c_str()) < 0;
-                          });
-                {
-                    std::lock_guard<std::mutex> lk(mFbLock);
-                    mFbDone.push_back(std::move(r));
-                }
-                FrameFlag::wake();   // fbTick adopts it on the next frame
-            }
-        });
-    }
-    {
-        std::lock_guard<std::mutex> lk(mFbLock);
-        if (!mFbPending.insert(path).second) return;   // already queued or in flight
-        mFbQueue.push_back(path);
-    }
-    mFbCv.notify_one();
+    mFbLister.request(path, readFolder, [] { FrameFlag::wake(); });   // fbTick adopts it on the next frame
 }
 
 // Render thread: adopt a finished listing and rebuild the screen showing it.
 void NanoMenu::fbTick() {
-    std::vector<FbResult> done;
-    {
-        std::lock_guard<std::mutex> lk(mFbLock);
-        if (mFbDone.empty()) return;
-        done.swap(mFbDone);
-        for (const auto& r : done) mFbPending.erase(r.path);
-    }
-    for (auto& r : done) {
-        // Cache even a failed listing, so an unreachable folder shows as empty instead of
-        // re-requesting forever; leaving the screen and coming back retries it.
-        mFbCachePath = r.path;
-        mFbCacheEntries = std::move(r.entries);
-        mFbCacheValid = true;
-        // Only the screen currently showing this path needs rebuilding.
-        const int kind = mPs3Stack.empty() ? -1 : mPs3Stack.back().screenKind;
-        const bool isFolder = (kind == GS_FOLDERBROWSE && mGsFolderPath == r.path);
-        const bool isFile   = (kind == FE_BROWSE      && mFeBrowsePath  == r.path);
-        if (isFolder || isFile) {
-            int keep = mPs3Stack.back().sel;
-            if (isFolder) buildFolderBrowser(r.path, mPs3Stack.back());
-            else          buildFileBrowser(r.path, mPs3Stack.back());
-            int n = (int)mPs3Stack.back().items.size();
-            if (keep >= n) keep = n - 1;
-            mPs3Stack.back().sel = keep < 0 ? 0 : keep;
-            mDisplayDirty = true;
-        }
+    FolderListing r;
+    if (!mFbLister.take(&r)) return;
+    // Cache even a failed listing, so an unreachable folder shows as empty instead of
+    // re-requesting forever; going up and coming back retries it.
+    mFbCachePath = r.path;
+    mFbCacheEntries = std::move(r.entries);
+    mFbCacheOk = r.ok;
+    mFbCacheValid = true;
+    // Only the screen currently showing this path needs rebuilding.
+    const int kind = mPs3Stack.empty() ? -1 : mPs3Stack.back().screenKind;
+    const bool isFolder = (kind == GS_FOLDERBROWSE && mGsFolderPath == r.path);
+    const bool isFile   = (kind == FE_BROWSE      && mFeBrowsePath  == r.path);
+    if (isFolder || isFile) {
+        int keep = mPs3Stack.back().sel;
+        if (isFolder) buildFolderBrowser(r.path, mPs3Stack.back());
+        else          buildFileBrowser(r.path, mPs3Stack.back());
+        int n = (int)mPs3Stack.back().items.size();
+        if (keep >= n) keep = n - 1;
+        mPs3Stack.back().sel = keep < 0 ? 0 : keep;
+        mDisplayDirty = true;
     }
 }
 
-void NanoMenu::fbStopWorker() {
-    if (!mFbStarted) return;
-    {   // under the lock: set between the worker's look and its wait, it would sleep on
-        std::lock_guard<std::mutex> lk(mFbLock);
-        mFbQuit.store(true, std::memory_order_relaxed);
-    }
-    mFbCv.notify_all();
-    if (mFbThread.joinable()) mFbThread.join();
-    mFbStarted = false;
+// Whether a listing the screen on top waits for is on its way.
+bool NanoMenu::fbWaiting() const {
+    const int kind = ps3TopScreenKind();
+    return (kind == GS_FOLDERBROWSE || kind == FE_BROWSE || mBiosDlgActive) && mFbLister.pending();
 }
 
 // A folder chosen for the system: ask whether its subfolders are scanned too (case 61 adds it).
