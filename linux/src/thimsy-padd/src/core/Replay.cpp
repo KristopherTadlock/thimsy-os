@@ -4,6 +4,7 @@
 
 #include <linux/input.h>
 
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <istream>
@@ -31,6 +32,8 @@ namespace padd {
 namespace {
 
 constexpr int64_t kMs = 1000000;
+constexpr int64_t kMaxMs = INT64_MAX / kMs / 2;  // a line's time: with what is timed from it, still in ns
+constexpr int kMaxWakes = 10000;                 // timers that may run out between two lines
 
 // Splits on blanks; "double quotes" group words (also inside key="a b"); quotes are removed.
 std::vector<std::string> tokenize(const std::string& line) {
@@ -54,11 +57,12 @@ std::vector<std::string> tokenize(const std::string& line) {
     return out;
 }
 
-bool parseInt(const std::string& s, int64_t* v) {
+// A whole number from lo to hi. One that does not fit is refused: cut to its field it would be another one.
+bool parseInt(const std::string& s, int64_t* v, int64_t lo = INT32_MIN, int64_t hi = INT32_MAX) {
     if (s.empty()) return false;
     char* end = nullptr;
     long long x = std::strtoll(s.c_str(), &end, 0);
-    if (!end || *end) return false;
+    if (!end || *end || x < lo || x > hi) return false;
     *v = x;
     return true;
 }
@@ -150,8 +154,8 @@ class Replayer : public RouterHost {
     void print(int64_t ms, const std::vector<OutEvent>& evs);
     void printVib(int64_t ms, const std::vector<VibCommand>& cmds);
     void printPlayerVib(int64_t ms, int player, const std::vector<VibCommand>& cmds);
-    void drainRumble(int64_t uptoMs);
-    void drainChords(int64_t uptoMs);
+    // Runs the timers that run out until then, rumble's and the router's, the soonest first.
+    bool drain(int64_t uptoMs, std::string* err);
     // A store write to a watched key wakes the daemon's loop, which applies the settings again;
     // the replay does it once the router's call is over.
     void settle();
@@ -278,14 +282,13 @@ bool Replayer::line(const std::string& text, std::string* err) {
     std::vector<std::string> t = tokenize(text);
     if (t.empty() || t[0][0] == '#') return true;
     int64_t ms;
-    if (parseInt(t[0], &ms)) {
+    if (parseInt(t[0], &ms, 0, kMaxMs)) {
         if (!started_ && !start(err)) return false;
         if (ms < lastMs_) {
             *err = "time goes backwards";
             return false;
         }
-        drainRumble(ms);
-        drainChords(ms);
+        if (!drain(ms, err)) return false;
         lastMs_ = ms;
         curMs_ = ms;
         timed_ = true;
@@ -327,7 +330,7 @@ bool Replayer::header(const std::vector<std::string>& t, std::string* err) {
             } else if (k == "driver") {
                 n.driver = v;
             } else if ((k == "bus" || k == "vendor" || k == "product" || k == "version") &&
-                       parseInt(v, &num)) {
+                       parseInt(v, &num, 0, 0xffff)) {
                 (k == "bus" ? n.bus : k == "vendor" ? n.vendor : k == "product" ? n.product : n.version) =
                     static_cast<int>(num);
             } else if (k == "iface" && parseInt(v, &num)) {
@@ -345,6 +348,11 @@ bool Replayer::header(const std::vector<std::string>& t, std::string* err) {
         }
         if (!named) {
             *err = "node: name= is needed";
+            return false;
+        }
+        for (const auto& o : nodes_) {
+            if (o.first != t[1]) continue;
+            *err = "node: '" + t[1] + "' is there already";
             return false;
         }
         nodes_.push_back({t[1], n});
@@ -499,7 +507,7 @@ bool Replayer::classify(const std::string& label, const NodeInfo& info, const So
     if (!in.keys.empty()) in.ev.insert(EV_KEY);
     if (!in.abs.empty()) in.ev.insert(EV_ABS);
     in.props = sc.props;
-    Classified cls = classifyNode(in, {});
+    Classified cls = classifyNode(in, parseDeviceList(get(thimsy::padd::kDevicesKey)));
     if (cls.cls != NodeClass::External) {
         out_ << stamp() << "ignore " << label << ": " << why << "; " << cls.why << "\n";
         ignored_.insert(label);
@@ -597,9 +605,9 @@ void Replayer::printVib(int64_t ms, const std::vector<VibCommand>& cmds) {
     }
 }
 
-void Replayer::drainRumble(int64_t uptoMs) {
-    for (int guard = 0; guard < 10000; ++guard) {
-        // Thimsy Gamepad's (player 1) or another player's, the soonest first.
+bool Replayer::drain(int64_t uptoMs, std::string* err) {
+    for (int wakes = 0;; ++wakes) {
+        // Rumble on Thimsy Gamepad (player 1) or on another player's device, or the router.
         int player = 1;
         int64_t d = rumble_.nextDeadlineNs();
         for (const auto& r : playerRumble_) {
@@ -609,7 +617,21 @@ void Replayer::drainRumble(int64_t uptoMs) {
                 player = r.first;
             }
         }
-        if (d < 0 || d > uptoMs * kMs) return;
+        const int64_t routerAt = router_->nextDeadlineNs();
+        const bool router = routerAt >= 0 && (d < 0 || routerAt < d);
+        if (router) d = routerAt;
+        if (d < 0 || d > uptoMs * kMs) return true;
+        if (wakes == kMaxWakes) {
+            // On the device it would keep the loop awake.
+            *err = "the timers do not come to rest: one is never done, or a stick or an effect is left on";
+            return false;
+        }
+        if (router) {
+            curMs_ = d / kMs;
+            router_->tick(d);
+            settle();
+            continue;
+        }
         std::vector<VibCommand> cmds;
         if (player == 1) {
             rumble_.tick(d, &cmds);
@@ -621,21 +643,17 @@ void Replayer::drainRumble(int64_t uptoMs) {
     }
 }
 
-void Replayer::drainChords(int64_t uptoMs) {
-    for (int guard = 0; guard < 10000; ++guard) {
-        int64_t d = router_ ? router_->nextDeadlineNs() : -1;
-        if (d < 0 || d > uptoMs * kMs) return;
-        curMs_ = d / kMs;
-        router_->tick(d);
-        settle();
-    }
-}
-
 bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string* err) {
     if (t.empty()) {
         *err = "nothing after the time";
         return false;
     }
+    // A late node before its plug line, or after its gone line: nothing there to read.
+    const auto absent = [&](const std::string& label) {
+        if (!late_.count(label) || pads_.count(label) || bound_.count(label) || ignored_.count(label)) return false;
+        *err = "'" + label + "' has not been plugged in";
+        return true;
+    };
     if (t[0] == "assign" && t.size() == 3) {
         auto mi = pads_.find(t[1]);
         int64_t player = 0;
@@ -644,15 +662,15 @@ bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string*
             return false;
         }
         out_ << ms << " assign " << t[1] << " -> p" << player << "\n";
-        // What Nano's External Controllers sub-section writes, for the pad's handle (-1, no request,
-        // once it went); the store change wakes the daemon.
+        // What Nano's External Controllers sub-section writes, for the pad's handle; the store change
+        // wakes the daemon.
         store_[thimsy::padd::kAssignKey] = thimsy::padd::assignValue(
                 ++assignSeq_, router_->handleOf(mi->second.id), static_cast<int>(player));
         router_->applySettings(ms * kMs);
         return true;
     }
     if (t[0] == "plug" && t.size() == 2) {
-        if (!late_.count(t[1]) || pads_.count(t[1]) || ignored_.count(t[1])) {
+        if (!late_.count(t[1]) || pads_.count(t[1]) || bound_.count(t[1]) || ignored_.count(t[1])) {
             *err = "plug: '" + t[1] + "' is no late node, or it came already";
             return false;
         }
@@ -661,7 +679,16 @@ bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string*
             auto c = caps_.find(n.first);
             const SourceCaps sc = c == caps_.end() ? SourceCaps{} : c->second;
             out_ << ms << " plug " << t[1] << "\n";
-            if (classify(n.first, n.second, sc, "matches no source")) {
+            // One of the handheld's own nodes first, as the daemon's scan does.
+            std::string why;
+            const int s = pickSource(spec_, n.second, sc, taken_, &why);
+            if (s >= 0) {
+                taken_[s] = true;
+                bound_[n.first] = s;
+                out_ << ms << " bind " << n.first << " -> " << spec_.sources[s].id << "\n";
+                router_->attachSource(s, sc);
+                router_->syncSource(s, {}, {}, ms * kMs);
+            } else if (classify(n.first, n.second, sc, why)) {
                 const PadNode& m = pads_.at(n.first);
                 router_->padArrived(m.id, m.info, m.caps, ms * kMs);
             }
@@ -677,7 +704,7 @@ bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string*
     }
     if (t[0] == "tap" && t.size() >= 3) {
         int64_t client = 0;
-        if (!parseInt(t[1], &client) || client < 0) {
+        if (!parseInt(t[1], &client, 0)) {
             *err = "tap: '" + t[1] + "' is no client number";
             return false;
         }
@@ -709,6 +736,7 @@ bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string*
         return true;
     }
     if (t[0] == "sync" && t.size() >= 2) {
+        if (absent(t[1])) return false;
         std::set<uint16_t> keys;
         std::map<uint16_t, int32_t> abs;
         for (size_t i = 2; i < t.size(); ++i) {
@@ -742,6 +770,7 @@ bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string*
         return true;
     }
     if (t[0] == "gone" && t.size() == 2) {
+        if (absent(t[1])) return false;
         auto mi = pads_.find(t[1]);
         if (mi != pads_.end()) {
             // Its number is free. A late node may be plugged in again: a new arrival, as on the device.
@@ -773,7 +802,9 @@ bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string*
         std::vector<int64_t> n;
         for (size_t i = 1; i < w.size(); ++i) {
             int64_t v;
-            if (!parseInt(w[i], &v)) {
+            // Magnitudes, times and the gain are 16 bits wide in the kernel.
+            const bool word = form == "gain" || (form == "upload" && i > 1);
+            if (!(word ? parseInt(w[i], &v, 0, 0xffff) : parseInt(w[i], &v))) {
                 *err = "ff: bad number '" + w[i] + "'";
                 return false;
             }
@@ -830,10 +861,7 @@ bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string*
             if (router_->externalNeedsSync(mi->second.id)) out_ << ms << " needs-sync " << t[0] << "\n";
             return true;
         }
-        if (late_.count(t[0]) && !ignored_.count(t[0])) {
-            *err = "'" + t[0] + "' has not been plugged in";
-            return false;
-        }
+        if (absent(t[0])) return false;
         int s = sourceOf(t[0], ms);
         if (s >= 0) {
             e.source = s;
@@ -848,9 +876,7 @@ bool Replayer::timed(int64_t ms, const std::vector<std::string>& t, std::string*
 
 bool Replayer::finish(std::string* err) {
     if (!started_ && !start(err)) return false;
-    drainRumble(INT64_MAX / kMs);
-    drainChords(INT64_MAX / kMs);
-    return true;
+    return drain(INT64_MAX / kMs, err);
 }
 
 }  // namespace
