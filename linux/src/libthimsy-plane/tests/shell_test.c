@@ -22,6 +22,8 @@
  *                   its frame
  *   down_refused    the menu's plane will not go off: its buffers are removed, `hidden` is answered, and
  *                   the overlay gets new ones
+ *   modeset_vblank  a mode set while path (b) waits for its vblank: the plane is down before it, and the
+ *                   menu comes back after it
  *   flood           an overlay that never stops sending: the menu comes up all the same
  *   x_name          a process name starting with X: the atomic cap is refused, path (c)
  *   path_b          RK3326: the universal-planes cap and not the atomic cap; drmModeSetPlane on the
@@ -810,6 +812,33 @@ static void scenario_down_refused(void) {
     no_violations();
 }
 
+static void scenario_modeset_vblank(void) {
+    overlay o;
+    game g;
+    drmModeModeInfo mode;
+    uint32_t conn = 70;
+    int i, set, down;
+    dev_rk3326();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "buffers 0 3 ", 1000), "connected");
+    fk_crtc_refresh_mhz(CRTC, 1000); /* a vblank a second: the mode set comes before it */
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    for (i = 0; i < 200 && log_find("setplane", 0, "plane=37 crtc=40 ", NULL) < 0; i++) sleep_ms(2);
+    memset(&mode, 0, sizeof(mode));
+    mode.hdisplay = 800;
+    mode.vdisplay = 600;
+    mode.vrefresh = 60;
+    drmModeSetCrtc(g.fd, CRTC, g.fbs[0], 0, 0, &conn, 1, &mode);
+    down = log_find("setplane", 0, "plane=37 crtc=0 fb=0", NULL);
+    set = log_find("setcrtc", 0, "800x600", NULL);
+    CHECK(down >= 0 && set > down, "the plane goes down before the game's mode set:\n%s", fk_log());
+    CHECK(ov_expect(&o, "buffers 0 3 0x34325241 0x0 800 600 3200 ", 2000), "new buffers at the new size: '%s'", s_got);
+    ov_send(&o, "frame 0");
+    for (i = 0; i < 100 && fk_plane_fb(37) == 0; i++) sleep_ms(20);
+    CHECK(covers(37, 800, 600), "the menu is back at the new size:\n%s", fk_log());
+    no_violations();
+}
+
 static overlay* s_flood;
 static int s_flooding; /* atomic */
 
@@ -959,6 +988,8 @@ static void scenario_afbc(void) {
         fds[i] = memfd_create("nano-afbc", MFD_CLOEXEC);
         if (fds[i] >= 0 && ftruncate(fds[i], 4096) != 0) fprintf(stderr, "ftruncate: %s\n", strerror(errno));
     }
+    snprintf(line, sizeof(line), "buffers 0 3 0x34325241 0x%llx 320 240 1280 premult", (unsigned long long)FK_AFBC_MOD);
+    ov_send_fds(&o, line, fds, 3); /* an answer to an `alloc` before the last: not taken */
     snprintf(line, sizeof(line), "buffers 0 3 0x34325241 0x%llx 640 480 2560 premult", (unsigned long long)FK_AFBC_MOD);
     ov_send_fds(&o, line, fds, 3);
     for (i = 0; i < 3; i++) close(fds[i]);
@@ -4223,7 +4254,7 @@ static const scenario kScenarios[] = {
     {"rescue_no_memory", scenario_rescue_no_memory}, {"demotion_b", scenario_demotion_b},
     {"down_refused", scenario_down_refused},   {"primary_refused", scenario_primary_refused},
     {"game_refused", scenario_game_refused},
-    {"flood", scenario_flood},
+    {"modeset_vblank", scenario_modeset_vblank}, {"flood", scenario_flood},
     {"plane_rect", scenario_plane_rect}, {"no_float", scenario_no_float},
     {"output_filter", scenario_output_filter}, {"output_gone", scenario_output_gone},
     {"output_none", scenario_output_none},     {"colour", scenario_colour},

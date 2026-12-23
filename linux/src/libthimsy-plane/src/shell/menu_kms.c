@@ -311,6 +311,10 @@ static void take_nano_buffers(const tp_msg* m, const int* fds, int nfds) {
         tp_log("ignored a `buffers` line the hook did not ask for");
         return;
     }
+    if (m->w != s_set0_w || m->h != s_set0_h) {
+        tp_log("ignored buffers for the mode before this one"); /* the answer to the last `alloc` follows */
+        return;
+    }
     if (M->plane >= 0 && M->plane < TP_MENU_SET_SIZE) {
         tp_log("ignored new buffers while the old ones are on screen");
         return;
@@ -1420,8 +1424,17 @@ void tp_menu_game_commit_locked(int ok) {
 
 void tp_menu_before_modeset_locked(void) {
     tp_menu_plan p;
+    if (MK->vblank_pending) {
+        /* The hook's thread still waits to report what path (b) set: the core hears it now, or it would
+         * leave the plane up here and take the buffers for shown ones after the mode set. */
+        MK->vblank_pending = 0;
+        tp_menu_committed(M, &MK->vblank_plan, 1, 1, 0, tp_now_ns());
+    }
     tp_menu_plan_modeset(M, &p);
-    if (!p.touch) return;
+    if (!p.touch) {
+        tp_menu_drain_locked();
+        return;
+    }
     if (p.mech == TP_MECH_CURSOR) {
         if (cursor_commit(&p)) tp_menu_committed(M, &p, 1, 1, 0, tp_now_ns());
     } else {
@@ -1437,7 +1450,7 @@ void tp_menu_mode_changed_locked(void) {
 }
 
 void tp_menu_after_modeset_locked(void) {
-    if (!MK->set0_sent || !fd_ok()) return;
+    if (!fd_ok()) return;
     if (set0_outgrown()) {
         drop_set(TP_MENU_LINEAR_SET);
         drop_set(0);
