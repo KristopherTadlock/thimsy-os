@@ -254,10 +254,10 @@ index b7a812e4485..9c0389890ec 100644
 +liblog; `tools/esde-parsecheck` loads every theme in a folder across its full capability matrix.
 diff --git a/frameworks/base/cmds/gammaos-nano/test/archive/NanoArchive_test.cpp b/frameworks/base/cmds/gammaos-nano/test/archive/NanoArchive_test.cpp
 new file mode 100644
-index 00000000000..d56813c50a9
+index 00000000000..f04357583e1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/archive/NanoArchive_test.cpp
-@@ -0,0 +1,1025 @@
+@@ -0,0 +1,1043 @@
 +// Host tests for NanoArchive (zip via libziparchive, 7z via the LZMA SDK), and comic book manual pages
 +// read through it (NanoManual).
 +//
@@ -1216,6 +1216,24 @@ index 00000000000..d56813c50a9
 +    EXPECT_FALSE(r.rolledBack);
 +    EXPECT_EQ(readFile(outside + "/f0.txt"), "mine");   // both: libziparchive gives entries in its own order
 +    EXPECT_EQ(readFile(outside + "/f1.txt"), "mine");
++}
++
++TEST_F(ArchiveTest, AFolderSwappedForALinkIsNotFollowed) {
++    const std::string arc = zip("a.zip", {{"game.bin", "x"}});
++    for (const bool newFolder : {false, true}) {
++        const std::string dest = tmp + (newFolder ? "/b" : "/a"), other = dest + "-other";
++        ASSERT_EQ(mkdir(dest.c_str(), 0755), 0);
++        ASSERT_EQ(mkdir(other.c_str(), 0755), 0);
++        Progress p;
++        stepAt(p, 0, [&] {   // after the folder was checked, before anything is made in it
++            EXPECT_EQ(rename(dest.c_str(), (dest + ".old").c_str()), 0);
++            EXPECT_EQ(symlink(other.c_str(), dest.c_str()), 0);
++        });
++        const ExtractResult r = nanoarc::extract(arc, "", newFolder ? dest + "/game" : dest, newFolder, p);
++        EXPECT_EQ(r.err, Err::None) << r.detail;
++        EXPECT_EQ(countEntries(other), 0);
++        EXPECT_TRUE(exists(dest + ".old" + (newFolder ? "/game/game.bin" : "/game.bin")));
++    }
 +}
 +
 +TEST_F(ArchiveTest, CompressFailsWhenAFileChangesItsSize) {
