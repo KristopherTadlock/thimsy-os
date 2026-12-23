@@ -1271,12 +1271,12 @@ class HostTests(util.TestCase):
 
     def test_textwrap(self):
         """Descriptions in Chinese, Japanese and Thai break without spaces (kinsoku rules, never inside
-        a Thai cluster or next to a leading or following vowel), the "..." cut, and up to 6 lines on a
-        portrait screen with room for them."""
+        a Thai cluster or next to a leading or following vowel), the "..." cut, and as many lines as the
+        screen has room for (REFACTORING-124)."""
         proc = self.build_and_run("textwrap")
         for name in ("TextWrap.ChineseAndJapaneseBreakBetweenCharacters", "TextWrap.KinsokuRules",
                      "TextWrap.ThaiWiderThanALineBreaksOutsideClusters", "TextWrap.ClipCutsTheLastLineWithAnEllipsis",
-                     "TextWrap.DescriptionLinesOnPortraitScreens"):
+                     "TextWrap.DescriptionLinesWhileTheNextItemStaysOnTheScreen"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_screen_choice(self):
