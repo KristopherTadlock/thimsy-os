@@ -1412,10 +1412,15 @@ void NanoMenu::handleSettingsTreeSelect() {
 
 void NanoMenu::handleSettingsTreeBack() {
     if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::B); return; }
+    const int left = mSettingsNavStack.empty() ? -1 : mSettingsNavStack.back();
     if (!settingsTreePop()) {
         mMenuState = MENU_MAIN;
         mDisplayDirty = true;
+        return;
     }
+    // The cursor on the category just left (settingsTreePop puts a Player Number page's on its controller).
+    for (size_t i = 0; left < (int)mSettingsBuiltNodes && i < mSettingsTreeVisible.size(); i++)
+        if (mSettingsTreeVisible[i] == left) mSettingsTreeSelected = (int)i;
 }
 
 void NanoMenu::handleSettingsTreeUp() {
