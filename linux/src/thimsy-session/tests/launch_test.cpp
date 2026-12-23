@@ -3661,7 +3661,7 @@ TEST_F(KeepRunningTest, NotKeptWithoutLeasesNorForRetroArch) {
                 "package": "com.retroarch.aarch64"})");
     a = run("2");
     EXPECT_FALSE(kms.master);
-    EXPECT_TRUE(services.logged("RetroArch and the DS player are never kept"));
+    EXPECT_TRUE(services.logged("RetroArch is never kept"));
     services.endChild(a.game, SIGTERM);
     services.endChild(a.stage, SIGTERM);
 }

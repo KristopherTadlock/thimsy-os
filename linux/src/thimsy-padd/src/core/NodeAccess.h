@@ -3,8 +3,9 @@
 //
 // Who may open an external pad's /dev/input node once padd gives it back (docs/linux/controls.md 4.9).
 //
-// devtmpfs makes every node root:root 0600. The session's node policy then makes it root:input 0660
-// (/etc/mdev.d/nano.conf), which is how games, which are not root, open pads. padd is woken by the
+// devtmpfs makes every node root:root 0600. The session's node policy then makes it root:input 0640
+// (/etc/mdev.d/nano.conf), which is how games, which are not root, read pads (never write: that presses
+// the buttons for every reader, ROOT-ORDERS-5). padd is woken by the
 // node's creation and hides it at once, so for a pad plugged in later it mostly sees the kernel's own
 // rights; and a node padd makes again with mknod sends no uevent, so the policy never runs for it. A
 // node seen with the kernel's rights, or not seen at all (an earlier padd had hidden it), is therefore
@@ -16,7 +17,7 @@
 namespace padd {
 
 // nano.conf's line for input/event<N> (daemon_parts_test holds the two together).
-constexpr mode_t kInputNodeMode = 0660;
+constexpr mode_t kInputNodeMode = 0640;
 constexpr const char* kInputNodeGroup = "input";
 
 struct NodeAccess {

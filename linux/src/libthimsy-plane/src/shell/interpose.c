@@ -685,7 +685,7 @@ static int stack_resolve_locked(int fd) {
  * the fd would not say, the cap is refused, as it was before the stack was decided here. The hook's
  * own menu asks the real function. */
 TP_EXPORT int drmSetClientCap(int fd, uint64_t capability, uint64_t value) {
-    int stacked, r;
+    int stacked;
     tp_real_resolve();
     if (tp_real.drmSetClientCap == NULL) {
         errno = ENOSYS;

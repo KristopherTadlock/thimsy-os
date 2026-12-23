@@ -709,7 +709,12 @@ static GLuint fb_texture(int fd, tp_fb* fb) {
          * number may name another buffer by now: the card gives new ones. */
         drmModeFB2Ptr info = drmModeGetFB2(fd, fb->fb_id);
         if (info != NULL && info->handles[0] != 0) {
-            for (p = 0; p < 4 && fb->handles[p] != 0 && whole; p++) {
+            for (p = 0; p < 4; p++) fb->handles[p] = info->handles[p];
+            fb->own_handles = 1;
+        }
+        if (info != NULL) drmModeFreeFB2(info);
+    }
+    for (p = 0; p < 4 && fb->handles[p] != 0 && whole; p++) {
         for (q = 0; q < p; q++) { /* planes of one buffer share its fd */
             if (fb->handles[q] != fb->handles[p]) continue;
             fds[p] = dup(fds[q]);

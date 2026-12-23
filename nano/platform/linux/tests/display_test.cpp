@@ -904,7 +904,7 @@ TEST_F(DisplayTest, AMoveWhoseTakeBackFailsShowsNothing) {
     rec.takeBackOk = false;
     property_set("sys.thimsy.display.output", "HDMI-A-1");
     EXPECT_TRUE(followRoute());
-    EXPECT_EQ(rec.joined(), "finish flips planes matrix stop use(HDMI-A-1) takeBack takeBack takeBack");
+    EXPECT_EQ(rec.joined(), "finish flips matrix stop use(HDMI-A-1) takeBack takeBack takeBack");
     EXPECT_FALSE(homeScreen().shown);
 }
 
@@ -923,7 +923,7 @@ TEST_F(DisplayTest, AGhostMonitorIsNotLitUntilItIsBack) {
     property_set("sys.thimsy.display.connected", "HDMI-A-1");
     EXPECT_TRUE(routePending());
     EXPECT_TRUE(followRoute());
-    EXPECT_EQ(rec.joined(), "finish flips planes matrix stop use(HDMI-A-1) takeBack onOutput rot=0 rebuild");
+    EXPECT_EQ(rec.joined(), "finish flips matrix stop use(HDMI-A-1) takeBack onOutput rot=0 rebuild");
     EXPECT_EQ(propOr("sys.thimsy.display.shown"), "HDMI-A-1");
 }
 

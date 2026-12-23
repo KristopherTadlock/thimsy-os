@@ -75,7 +75,7 @@ TEST(ScanPlan, TheEarliestWaitIsNext) {
 TEST(NodeAccess, TheKernelsRightsBecomeThePolicys) {
     // A pad plugged in later: padd hid the node before the session's policy reached it.
     const NodeAccess a = givenBack({0600, 0, 0}, kInput);
-    EXPECT_EQ(a.mode, 0660u);
+    EXPECT_EQ(a.mode, 0640u);   // to read: a game must not press its buttons
     EXPECT_EQ(a.uid, 0u);
     EXPECT_EQ(a.gid, kInput);
     // A node an earlier padd had hidden was never seen: the same.
@@ -83,8 +83,8 @@ TEST(NodeAccess, TheKernelsRightsBecomeThePolicys) {
 }
 
 TEST(NodeAccess, RightsSomeoneSetAreKept) {
-    const NodeAccess policy = givenBack({0660, 0, kInput}, kInput);
-    EXPECT_EQ(policy.mode, 0660u);
+    const NodeAccess policy = givenBack({0640, 0, kInput}, kInput);
+    EXPECT_EQ(policy.mode, 0640u);
     EXPECT_EQ(policy.gid, kInput);
     const NodeAccess other = givenBack({0640, 5, 6}, kInput);
     EXPECT_EQ(other.mode, 0640u);

@@ -532,8 +532,8 @@ class StageE2E(unittest.TestCase):
         s.proc.send_signal(signal.SIGSTOP)
         wait_for(lambda: proc_state(s.proc.pid) == ["T"], what="the stage to stop")
         c = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-        c.settimeout(5)
         c.connect(s.sock)
+        c.setblocking(False)   # with a timeout Python waits for the kernel's "writable" first, which ends at a quarter of the buffer
         for verb in ["status"] * 80 + ["pause"]:
             c.send(verb.encode())
         c.close()
