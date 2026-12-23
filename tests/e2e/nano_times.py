@@ -5,12 +5,14 @@ build alternate, so what else the machine does falls on both.
   python3 -m tests.e2e.nano_times old=<nano-headless> new=<nano-headless> [--rounds 15] [--seconds 6]
 
 Each round starts Nano in its jail on the XMB home, takes the time from its first line to its first frame,
-then lets it draw without waiting for a display and counts the frames and the processor time they took. The
+then counts the frames it draws and the processor time of all its threads. Nano's own loop keeps to 60 frames
+a second, so the frame time shows only a frame that comes late; the processor time is what a frame costs. The
 GL is the stub, so this is Nano's own work, which is what a change to Nano can change.
 """
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import os
 import shutil
@@ -26,9 +28,15 @@ BOOT = {"boot": {"props": {"persist.gammaos.nano.ndstheme": "0", "persist.gammao
 
 
 def cpu_seconds(pid):
-    with open("/proc/%d/stat" % pid, encoding="utf-8") as f:
-        fields = f.read().rpartition(")")[2].split()
-    return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+    """What the threads have run, from the scheduler: in nanoseconds, where /proc/<pid>/stat has steps of 10 ms."""
+    total = 0
+    for task in glob.glob("/proc/%d/task/*/schedstat" % pid):
+        try:
+            with open(task, encoding="ascii") as f:
+                total += int(f.read().split()[0])
+        except (FileNotFoundError, ProcessLookupError):   # a thread that has just ended
+            pass
+    return total / 1e9
 
 
 def measure(binary, seconds, work):
