@@ -17,12 +17,11 @@
 // The host's nanoplat::GamePause (W28-android-pause). There is no game on the host: each call is told
 // to the runner as {"ev":"pause","op":"pause"|"resume"|"abandon"|"stopping"|"resume_kept"|
 // "recover",...}.
+// The `--overlay` scenarios read them (test/host/scenarios/overlay_*.jsonl).
 //
-// TODO(overlay.md O2/O5): nothing reads these events yet. nano-headless leaves out the --overlay
-// instance (main_headless.cpp), so no host scenario can summon the overlay, close it or run Close
-// Game. When O2 brings `--overlay` to the host (FakeOverlayLayer), add the scenario: summon, open the
-// map from the Quick Menu, close, then Close Game, expecting one pause, then one resume or one
-// abandon. The pause's logic is unit-tested meanwhile (test/unit/NanoOverlayPause_test.cpp).
+// Keep Running: unset, sys.thimsy.host.game_pause_park answers as the firmware does (parks() false).
+// "ok" or "fail" makes this a platform that keeps an app only by parking it (Linux): parks() is true and
+// park() froze the app, or could not.
 #pragma once
 
 #include <memory>

@@ -641,12 +641,12 @@ Round 2 (2026-12-14):
 - [ ] ARC panel 59.96 Hz: rows show, BFI halves shown rate, flicker as designed.
 - [ ] Docked 120 Hz: content/black alternating, no drops at 60 fps.
 - [ ] Live toggle/mode/black-floor mid-game.
-- [ ] Menu up stops BFI, close resumes.
+- [ ] The Quick Menu stops BFI, closing it resumes. A volume step, a toast and Show Touches over the game do not stop it: the flicker goes on evenly under them, and the bar goes by itself also while the game loads.
 - [ ] RetroArch/SDL event pacing; bypassing game fallback hold logged.
 - [ ] Shader on: shader once per shown frame, black replaces shaded copy.
 - [ ] Shader off, a fast-moving game at 60 fps on the 59.96 Hz panel: no torn or half-drawn shown frames (each shown frame is the hook's copy).
 
-## Keep Running in Background (parity item 19, KEEPRUN): written, uncompiled; the marker ships off
+## Keep Running in Background (parity item 19, KEEPRUN): host-tested, no device yet; the marker ships off
 
 Host tests are in `tests/run.sh cxx` and `linux` (capabilities, gamepause, launcher, emulators, run_state,
 protocol, stage_core, launch, router_lease, libthimsy config). Device checks, from
@@ -669,7 +669,21 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
 - [ ] **9. The home's menu sounds play while an app with sound is parked.**
 - [ ] **10. ARC-S: no Keep Running row in any app's options; Quick Menu > Home closes the app.**
 
-### Per-app Screen Orientation (parity item 20, ORIENT-APP): written, uncompiled, device checks owed
+### Web browser (parity item 18, CU-BROWSER): Nano's, padd's and the session's side host-tested; Cog and WPE WebKit not built; no device yet
+
+- [ ] The first Buildroot build of `features/web-browser.fragment` (`thimsy-wpewebkit`, `libwpe`, `wpebackend-fdo`, `cog` and their dependencies): it builds on every tier, and the package hashes match the downloads.
+- [ ] The four Cog patches (`linux/gpl/patches/thimsy-cog/0.18.5`) apply to the pinned Cog and compile, and the WPE input-method calls 0002 uses are the ones the pinned WebKit has.
+- [ ] The root's size with the browser, recorded in `docs/linux/firmware-sizes.md`, fits the 1 GiB EROFS slot. If it does not, the design's build without multimedia is used and recorded in PARITY.md.
+- [ ] The design's device checks 1 to 13 (`docs/linux/design/parity-18-web-browser.md`, "Testing"), on the ARC-D and the ARC-S.
+- [ ] WebKit's bubblewrap sandbox starts (no sandbox error in the launch's log, a page's process in its own namespaces).
+- [ ] The picture and touch are right for each panel turn (the design's guess about Cog's rotation parameter), and Screen Orientation turns the browser live.
+- [ ] Browser Mode moves and scrolls as on Android at the same settings: the pointer, the stick wheel, the held d-pad's speeding up; cursor mode is still on after the Quick Menu, and each change of it shows the banner (CU-GROUP-PARITY-B-5).
+- [ ] Nano's keyboard opens on the field's text and, for Ctrl+L, on the current address; empty and masked for a password.
+- [ ] Internet Browser, Internet Search and Go to URL over a running game replace it with the browser; Go to URL with the browser kept running opens that page (CU-GROUP-PARITY-B-2).
+- [ ] The memory pressure limits (300 and 450 MB) and the 200 MB MemAvailable floor are set from device check 6's numbers.
+- [ ] A download is refused with a message.
+
+### Per-app Screen Orientation (parity item 20, ORIENT-APP): host-tested; the RetroArch and SDL patches not built in CI; device checks owed
 
 - [ ] 1. PortMaster's GUI, options > Screen Orientation > Portrait: it opens on the panel unturned; `THIMSY_PANEL_ROTATION=0` in its environment.
 - [ ] 2. Over a running SNES game, Quick Menu > Display > Screen Orientation > Portrait: the game turns when the menu closes, without restarting; the next SNES game starts portrait; Default returns it to Nano's setting.
@@ -678,5 +692,5 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
 - [ ] 5. Over ScummVM, Quick Menu > Screen Orientation > Portrait: it turns at once, letterboxed; the next launch is full-screen portrait with no copy.
 - [ ] 6. GPU time per frame and frame time with and without the live turn on ScummVM and on a `hook` port, recorded for ORIENT-APP-3's cost.
 - [ ] 7. ARC-D: touch lands where the finger is in a turned SDL program.
-- [ ] A1 (Android, nano-144): over a RetroArch game and a PPSSPP game, the Quick Menu row turns the game when the menu closes, and the next game of that emulator starts turned.
-- [ ] Host test owed (libthimsy-plane `make check-shell`): a custom preset (a geometry-drawing global shader) on an atomic game that sets the plane's rectangle, then `turn 270` while the game is paused: the re-shade and the next frames shade the whole frame (no committed geometry) and the fitted copy places it (`plan_geometry_locked` checks `tp_turn_active()` first).
+- [ ] A1 (Android, nano-144, once 539ef555, 5e017304, 76dbdac9 and the group review's commit with `gameTurn` are cherry-picked there): over a RetroArch game and a PPSSPP game, the Quick Menu row turns the game when the menu closes, and the next game of that emulator starts turned.
+- [x] Host test (libthimsy-plane `make check-shell`, `turn_live_geometry` and `turn_live_scaled`): a custom preset on an atomic game that sets the plane's rectangle, then `turn 270` while the game is paused: the re-shade and the next frames shade the whole frame, and the fitted copy, the mode's size, is placed over the whole mode with a rectangle of its own; `turn 0` puts the game's back.

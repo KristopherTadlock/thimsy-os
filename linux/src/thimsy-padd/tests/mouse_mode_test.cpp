@@ -424,13 +424,34 @@ TEST(RouterMouseMode, TheBrowserKeepsTheSharedDeviceWhenMouseModeStepsAside) {
     a.key(BTN_EAST, 0, 12);
     a.key(BTN_SELECT, 0, 13);
     ASSERT_TRUE(a.router->browser().cursorMode());
+    EXPECT_EQ(a.host.store[pp::kSessionRequestKey], "browser-cursor:on");   // the session's banner
     a.key(BTN_DPAD_RIGHT, 1, 20);
     a.router->tick(20 * kMs);
-    EXPECT_TRUE(a.host.has("mouse REL_X 6"));
+    EXPECT_TRUE(a.host.has("mouse REL_X 2"));   // the slow start of the d-pad's pointer
     a.key(BTN_DPAD_RIGHT, 0, 21);
     // The browser closes: Browser Mode off, then Mouse Mode (still wanted) back on the same device.
     a.host.calls.clear();
     a.set(pp::kGameBrowserKey, "0", 30);
     EXPECT_FALSE(a.router->browser().active());
     EXPECT_TRUE(a.router->mouse().active());
+}
+
+TEST(RouterMouseMode, CursorModeOutlivesTheMenuOverTheBrowser) {
+    // The Quick Menu, the keyboard or another game takes the pad (the intercept, or the browser not in
+    // front): Browser Mode steps aside and comes back in cursor mode, as gammapad's.
+    Arc a;
+    a.set(pp::kStagePidKey, "4242", 1);
+    a.set(pp::kGameBrowserKey, "1", 2);
+    a.key(BTN_SELECT, 1, 10);
+    a.key(BTN_EAST, 1, 11);   // the ARC's bottom button
+    a.key(BTN_EAST, 0, 12);
+    a.key(BTN_SELECT, 0, 13);
+    ASSERT_TRUE(a.router->browser().cursorMode());
+    a.host.store[pp::kSessionRequestKey] = "";
+    a.set(pp::kGameBrowserKey, "0", 20);
+    EXPECT_FALSE(a.router->browser().active());
+    a.set(pp::kGameBrowserKey, "1", 30);
+    EXPECT_TRUE(a.router->browser().active());
+    EXPECT_TRUE(a.router->browser().cursorMode());
+    EXPECT_EQ(a.host.store[pp::kSessionRequestKey], "");   // nothing was switched: no banner
 }

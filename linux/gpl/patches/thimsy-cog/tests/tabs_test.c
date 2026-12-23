@@ -7,9 +7,118 @@
 #include <assert.h>
 #include <string.h>
 
+/* What a renderer does with a view's frames as the view goes (cog-drm-gles-renderer.c's
+ * exportable_gone): its flip and its own pointer forget them. */
+struct view {
+    CogBrowserFlip *flip;
+    int id;
+    int gone;
+};
+
+static void
+view_gone(void *data)
+{
+    struct view *view = data;
+    view->gone++;
+    cog_browser_flip_forget(view->flip, &view->id);
+}
+
+static void
+test_frames(void)
+{
+    CogBrowserFlip flip = {0};
+    struct view a = {&flip, 1, 0}, b = {&flip, 2, 0}, c = {&flip, 3, 0};
+    int back_a = 0, back_b = 0, back_c = 0;
+    assert(cog_browser_active_frames() == NULL); /* no view yet */
+    cog_browser_frames_add(&a.id, &back_a, view_gone, &a);
+    cog_browser_frames_add(&b.id, &back_b, view_gone, &b);
+    cog_browser_frames_add(&c.id, &back_c, view_gone, &c);
+    assert(cog_browser_active_frames() == NULL); /* none shown yet */
+    cog_browser_set_active_backend(&back_b);
+    assert(cog_browser_active_frames() == &b);
+
+    /* A frame shown to its end: its view is told, once. */
+    cog_browser_flip_start(&flip, &b.id);
+    assert(flip.pending);
+    assert(cog_browser_flip_done(&flip) == &b.id && !flip.pending);
+    assert(cog_browser_flip_done(&flip) == NULL);
+
+    /* A background view discarded: the shown one's flip and place stay. */
+    cog_browser_flip_start(&flip, &b.id);
+    cog_browser_frames_remove(&a.id);
+    assert(a.gone == 1 && cog_browser_active_frames() == &b && cog_browser_active_backend() == &back_b);
+    cog_browser_frames_remove(&a.id);
+    assert(a.gone == 1); /* once */
+
+    /* The shown one closed with its flip on the way: nobody is told, but the
+     * screen is still busy until the flip is done. */
+    cog_browser_frames_remove(&b.id);
+    assert(b.gone == 1 && cog_browser_active_backend() == NULL && cog_browser_active_frames() == NULL);
+    assert(flip.pending);
+    assert(cog_browser_flip_done(&flip) == NULL && !flip.pending);
+
+    /* The next one is shown. */
+    cog_browser_set_active_backend(&back_c);
+    assert(cog_browser_active_frames() == &c);
+    cog_browser_frames_remove(&c.id);
+    assert(cog_browser_active_backend() == NULL);
+}
+
+static void
+test_scroll(void)
+{
+    CogTabs *tabs = cog_tabs_new(FALSE);
+    cog_tabs_open(tabs, "https://a.example/", "A");
+    cog_tabs_open(tabs, "https://b.example/", "B");
+    CogTab *a = cog_tabs_at(tabs, 0), *b = cog_tabs_at(tabs, 1);
+    guint64 id = a->id;
+    assert(id != b->id && cog_tabs_by_id(tabs, id) == a);
+
+    /* The answer of the page as its tab is left, and back to it after a discard. */
+    cog_tab_scrolled(a, 1234.5);
+    char *json = cog_tabs_serialize(tabs);
+    assert(strstr(json, "\"scroll\":1234.5"));
+    g_free(json);
+    cog_tab_restore(a);
+    cog_tab_load_started(a);
+    cog_tab_scrolled(a, 0); /* left again before it was back: kept */
+    assert(cog_tab_load_finished(a) == 1234.5);
+    assert(cog_tab_load_finished(a) == 0); /* once: a later load is not moved */
+    assert(a->scroll_y == 1234.5);
+
+    /* Another page in the tab starts at its top. */
+    cog_tab_load_started(a);
+    assert(a->scroll_y == 0 && cog_tab_load_finished(a) == 0);
+
+    /* One opened before the kept page was back does not go to its place. */
+    cog_tab_scrolled(a, 800);
+    cog_tab_restore(a);
+    cog_tab_load_started(a);
+    cog_tab_load_started(a);
+    assert(cog_tab_load_finished(a) == 0);
+    cog_tab_scrolled(a, 800);
+    cog_tab_set_uri(a, "https://c.example/");
+    assert(strcmp(a->uri, "https://c.example/") == 0 && a->scroll_y == 0);
+
+    /* Nothing kept, nothing restored; what is no position is not taken. */
+    cog_tab_restore(b);
+    cog_tab_load_started(b);
+    assert(cog_tab_load_finished(b) == 0);
+    cog_tab_scrolled(b, -5);
+    assert(b->scroll_y == 0);
+
+    /* An answer that comes after the tab was closed. */
+    cog_tabs_close(tabs, 0);
+    assert(cog_tabs_by_id(tabs, id) == NULL);
+    cog_tabs_free(tabs);
+}
+
 int
 main(void)
 {
+    test_frames();
+    test_scroll();
+
     /* Low-memory rule and meminfo parsing. */
     assert(COG_BROWSER_LOW_MEM_KB == 1300000L);
     assert(cog_browser_meminfo_kb("MemTotal:       1300000 kB\nMemAvailable:  500000 kB\n", "MemTotal") == 1300000);
