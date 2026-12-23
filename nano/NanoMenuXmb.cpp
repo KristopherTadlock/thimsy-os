@@ -4861,29 +4861,6 @@ void NanoMenu::launchXmbGame() {
 }
 
 // ---------------------------------------------------------------------------
-// On-Screen Keyboard (Search)
-// ---------------------------------------------------------------------------
-
-// openOsk / closeOsk / oskType / oskBackspace / oskConfirm and renderOsk now
-// live in NanoOsk.cpp (the Leanback-derived multi-script keyboard). Only the
-// XMB-coupled search-result query stays here.
-
-void NanoMenu::updateSearchResults() {
-    mSearchResults.clear();
-    if (mOskQuery.empty()) return;
-    for (int s = 0; s < (int)mXmbSystems.size(); s++) {
-        const auto& sys = mXmbSystems[s];
-        for (int g = 0; g < (int)sys.displayNames.size(); g++) {
-            if (containsInsensitive(sys.displayNames[g], mOskQuery)) {
-                mSearchResults.push_back({s, g});
-                if (mSearchResults.size() >= 100) return; // cap results
-            }
-        }
-    }
-    mSearchActive = !mSearchResults.empty() || !mOskQuery.empty();
-}
-
-// ---------------------------------------------------------------------------
 // XMB Rendering
 // ---------------------------------------------------------------------------
 

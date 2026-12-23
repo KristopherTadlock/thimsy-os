@@ -613,6 +613,9 @@ def install(list_path: Path, src: Path, dest: Path, report: Optional[Path],
             shutil.copyfile(str(p), str(target))
             os.chmod(str(target), 0o644)
             installed.append(rel)
+    for rel in denied:   # an earlier build's copy, from before the list denied it
+        if (dest / rel).is_file():
+            (dest / rel).unlink()
     if replacements is not None:
         todo = [(rel, f) for rel, f in REPLACEMENTS if rel in denied]
         if todo:

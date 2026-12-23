@@ -23,7 +23,8 @@ way to a line that says when they were hashed; a file with some left keeps it,
 and the tool says so (its wording is then the editor's to fix).
 
 --check also hashes every file that already has a sha256 line and is found,
-and fails on a mismatch. -n prints what would change and writes nothing.
+and fails on a mismatch; it names those it did not find, which say nothing
+about their hashes. -n prints what would change and writes nothing.
 
 --placeholders prints every placeholder as "<package> <kind> <file>", kind
 "download" for a file name with an archive's suffix and no "/" (a file
@@ -77,6 +78,8 @@ def build_dirs(name: str, build: Path, names: Iterable[str] = ()) -> List[Path]:
 def locate(name: str, version: Optional[str], fname: str,
            dl: Path, build: Optional[Path], names: Iterable[str] = ()) -> Optional[Path]:
     """Where the first download put fname, or None. NAMES: every package's name (build_dirs)."""
+    if not lp.inside(fname):   # lint_packages.py reports it
+        return None
     if "/" not in fname:
         for p in (dl / name / fname, dl / fname):
             if p.is_file():
@@ -115,12 +118,14 @@ def drop_todo(lines: List[str], today: str) -> List[str]:
 
 def pin_file(path: Path, name: str, version: Optional[str], dl: Path, build: Optional[Path],
              check: bool, today: str,
-             names: Iterable[str] = ()) -> Tuple[List[str], List[str], List[str], str]:
-    """(pinned, left, mismatches, new text) for one hash file. NAMES: every package's name."""
+             names: Iterable[str] = ()) -> Tuple[List[str], List[str], List[str], List[str], str]:
+    """(pinned, left, mismatches, not found by the check, new text) for one hash file. NAMES: every
+    package's name."""
     text = path.read_text(encoding="utf-8")
     pinned: List[str] = []
     left: List[str] = []
     bad: List[str] = []
+    absent: List[str] = []
     lines = text.split("\n")
     for i, line in enumerate(lines):
         mo = lp.PLACEHOLDER_RE.match(line)
@@ -136,11 +141,13 @@ def pin_file(path: Path, name: str, version: Optional[str], dl: Path, build: Opt
         mo = PINNED_RE.match(line.strip())
         if check and mo:
             found = locate(name, version, mo.group(2), dl, build, names)
-            if found is not None and sha256(found) != mo.group(1):
+            if found is None:
+                absent.append(mo.group(2))
+            elif sha256(found) != mo.group(1):
                 bad.append(mo.group(2))
     if pinned and not left:
         lines = drop_todo(lines, today)
-    return pinned, left, bad, "\n".join(lines)
+    return pinned, left, bad, absent, "\n".join(lines)
 
 
 def enabled_packages(config: Path) -> set:
@@ -211,12 +218,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             continue
         for path in lp.hash_files(d, name):
             version = None if path.parent == d else path.parent.name
-            pinned, left, bad, new = pin_file(path, name, version, args.dl, args.build,
-                                               args.check, today, names)
+            pinned, left, bad, absent, new = pin_file(path, name, version, args.dl, args.build,
+                                                      args.check, today, names)
             rel = path.relative_to(args.linux).as_posix()
             for f in bad:
                 print("%s: %s does not match its pinned hash" % (rel, f), file=sys.stderr)
                 status = 1
+            if absent:
+                print("%s: not checked, no file here: %s" % (rel, ", ".join(absent)))
             if pinned:
                 print("%s: pinned %s%s" % (rel, ", ".join(pinned),
                                           "; still waiting: " + ", ".join(left) if left else ""))

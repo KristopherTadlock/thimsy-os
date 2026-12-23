@@ -1871,9 +1871,10 @@
     "nano:NanoOskInput.h",
     "nano:NanoOskLayouts.h",
     "nano:NanoOskLayoutsExtra.h",
+    "nano:NanoOskText.h",
     "nano:NanoUtf8Case.h",
-    "shim:compat/include/cutils/properties.h",
-    "shim:compat/include/utils/Log.h"
+    "nano:platform/seams/Keyboards.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "NanoOsk.h": {
@@ -1888,7 +1889,8 @@
     "nano:NanoOskHangul.h",
     "nano:NanoOskKana.h",
     "nano:NanoOskKanji.h",
-    "nano:NanoOskPinyin.h"
+    "nano:NanoOskPinyin.h",
+    "nano:NanoOskText.h"
    ]
   },
   "NanoOskLayouts.h": {
@@ -6691,6 +6693,12 @@
     "nano:NanoOrientToken.h"
    ]
   },
+  "test/unit/NanoOskText_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoOskText.h"
+   ]
+  },
   "test/unit/NanoOtaVersion_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10844,6 +10852,12 @@
    }
   },
   "test/unit/NanoOrientToken_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoOskText_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

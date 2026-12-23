@@ -4,14 +4,21 @@ tools/yabasanshiro2/build.sh pins the source distribution, its two submodules an
 (THIMSY_BUILD); YabaSanshiro 2's line in mods/added-apps.txt must be that build. These check the two
 agree, check the pins and the patch series, and that the image installs what the build uses."""
 import ast
+import json
 import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 
 from tests import util
 
 TOOL = os.path.join(util.ROOT, "tools", "yabasanshiro2")
 PATCHES = os.path.join(TOOL, "patches")
 PACKAGE = "org.devmiyax.yabasanshioro2"
+# By its full path: Windows finds its own bash.exe (WSL's) for the bare name, whatever PATH says.
+BASH = shutil.which("bash") or "bash"
 
 
 def read(*parts):
@@ -162,7 +169,6 @@ class YabaSanshiro2Hotkeys(util.TestCase):
     PATCH = "0005-thimsy-hotkeys.sh"
 
     def profile(self):
-        import json
         with open(os.path.join(util.MODS, "hotkeys", "yabasanshiro2.json"), encoding="utf-8") as f:
             return json.load(f)
 
@@ -222,7 +228,7 @@ class YabaSanshiro2Hotkeys(util.TestCase):
             with open(kt, "w", encoding="utf-8", newline="") as f:
                 f.write(src)
             script = os.path.join(PATCHES, self.PATCH)
-            r = subprocess.run(["bash", script, top], capture_output=True, text=True)
+            r = subprocess.run([BASH, script, top], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             out = util.slurp(kt, text=True)
             with open(kt, "rb") as f:
@@ -236,11 +242,11 @@ class YabaSanshiro2Hotkeys(util.TestCase):
             # Applying the game's frame limit again ends fast forward, at both places.
             self.assertEqual(raw.count(b"YabauseRunnable.setFrameLimitMode(frameLimitMode)\r\n        thimsyFastForward = false\r\n"), 2)
             # A second run refuses (already patched), and a file without the anchors is refused.
-            r = subprocess.run(["bash", script, top], capture_output=True, text=True)
+            r = subprocess.run([BASH, script, top], capture_output=True, text=True)
             self.assertNotEqual(r.returncode, 0)
             with open(kt, "w", encoding="utf-8", newline="") as f:
                 f.write("class Yabause {\r\n}\r\n")
-            r = subprocess.run(["bash", script, top], capture_output=True, text=True)
+            r = subprocess.run([BASH, script, top], capture_output=True, text=True)
             self.assertNotEqual(r.returncode, 0)
         finally:
             shutil.rmtree(top, ignore_errors=True)
@@ -301,7 +307,7 @@ class YabaSanshiro2Hotkeys(util.TestCase):
             with open(kt, "w", encoding="utf-8", newline="") as f:
                 f.write(src)
             script = os.path.join(PATCHES, "0012-players-follow-their-device.sh")
-            r = subprocess.run(["bash", script, top], capture_output=True, text=True)
+            r = subprocess.run([BASH, script, top], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             out = util.slurp(kt, text=True)
             with open(kt, "rb") as f:
@@ -327,11 +333,11 @@ class YabaSanshiro2Hotkeys(util.TestCase):
                             out.index("private var menuShowing = false"))
             # A second run refuses (already patched), and a file without
             # the anchors is refused.
-            r = subprocess.run(["bash", script, top], capture_output=True, text=True)
+            r = subprocess.run([BASH, script, top], capture_output=True, text=True)
             self.assertNotEqual(r.returncode, 0)
             with open(kt, "w", encoding="utf-8", newline="") as f:
                 f.write("class Yabause {\r\n}\r\n")
-            r = subprocess.run(["bash", script, top], capture_output=True, text=True)
+            r = subprocess.run([BASH, script, top], capture_output=True, text=True)
             self.assertNotEqual(r.returncode, 0)
         finally:
             shutil.rmtree(top, ignore_errors=True)
@@ -423,7 +429,7 @@ class YabaSanshiro2Hotkeys(util.TestCase):
             with open(kt, "w", encoding="utf-8", newline="") as f:
                 f.write(src)
             script = os.path.join(PATCHES, "0007-game-code-from-the-file.sh")
-            r = subprocess.run(["bash", script, top], capture_output=True, text=True)
+            r = subprocess.run([BASH, script, top], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             with open(kt, "rb") as f:
                 raw = f.read()
@@ -440,7 +446,7 @@ class YabaSanshiro2Hotkeys(util.TestCase):
             # frame limit of the settings that were read.
             self.assertIn('nameWithoutExtension.ifEmpty { "default" }', out)
             self.assertIn("val gamecode = thimsyPrefsKey ?: YabauseRunnable.getCurrentGameCode()", out)
-            r = subprocess.run(["bash", script, top], capture_output=True, text=True)
+            r = subprocess.run([BASH, script, top], capture_output=True, text=True)
             self.assertNotEqual(r.returncode, 0, "a second run refuses")
         finally:
             shutil.rmtree(top, ignore_errors=True)
@@ -753,14 +759,14 @@ class YabaSanshiro2FastForward(util.TestCase):
         try:
             write_standins(top)
             for name in ("0005-thimsy-hotkeys.sh", FF_PATCH):
-                r = subprocess.run(["bash", os.path.join(PATCHES, name), top], capture_output=True, text=True)
+                r = subprocess.run([BASH, os.path.join(PATCHES, name), top], capture_output=True, text=True)
                 assert r.returncode == 0, (name, r.stderr)
             cls.raw = {}
             for rel in FF_STANDINS:
                 with open(os.path.join(top, rel), "rb") as f:
                     cls.raw[rel] = f.read()
             cls.out = {rel: raw.decode().replace("\r\n", "\n") for rel, raw in cls.raw.items()}
-            cls.second = subprocess.run(["bash", os.path.join(PATCHES, FF_PATCH), top], capture_output=True, text=True)
+            cls.second = subprocess.run([BASH, os.path.join(PATCHES, FF_PATCH), top], capture_output=True, text=True)
         finally:
             shutil.rmtree(top, ignore_errors=True)
 
@@ -788,7 +794,7 @@ class YabaSanshiro2FastForward(util.TestCase):
         top = tempfile.mkdtemp(prefix="thimsy-yaba9b-")
         try:
             write_standins(top)
-            r = subprocess.run(["bash", os.path.join(PATCHES, "0005-thimsy-hotkeys.sh"), top], capture_output=True)
+            r = subprocess.run([BASH, os.path.join(PATCHES, "0005-thimsy-hotkeys.sh"), top], capture_output=True)
             self.assertEqual(r.returncode, 0)
             # Without 0005's F6 (an app built without it) and with an unknown limiter: refused.
             for rel, old in ((KT_DIR + "/Yabause.kt", b"    // Double speed (2 in entryValuesFrameLimit"),
@@ -801,7 +807,7 @@ class YabaSanshiro2FastForward(util.TestCase):
                 h = os.path.join(top, "yabause/src/vdp2.h")
                 with open(h, "rb") as f:
                     before = f.read()
-                r = subprocess.run(["bash", os.path.join(PATCHES, FF_PATCH), top], capture_output=True, text=True)
+                r = subprocess.run([BASH, os.path.join(PATCHES, FF_PATCH), top], capture_output=True, text=True)
                 self.assertNotEqual(r.returncode, 0, rel)
                 with open(h, "rb") as f:
                     self.assertEqual(f.read(), before, "nothing written when a file is refused")
@@ -1200,14 +1206,14 @@ class YabaSanshiro2CustomShader(util.TestCase):
             return
         cls.top = tempfile.mkdtemp(prefix="thimsy-yaba10-")
         write_shader_standins(cls.top)
-        r = subprocess.run(["bash", os.path.join(PATCHES, SHADER_PATCH), cls.top], capture_output=True, text=True)
+        r = subprocess.run([BASH, os.path.join(PATCHES, SHADER_PATCH), cls.top], capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
         cls.raw = {}
         for rel in list(SHADER_STANDINS) + SHADER_NEW:
             with open(os.path.join(cls.top, rel), "rb") as f:
                 cls.raw[rel] = f.read()
         cls.out = {rel: raw.decode().replace("\r\n", "\n") for rel, raw in cls.raw.items()}
-        cls.second = subprocess.run(["bash", os.path.join(PATCHES, SHADER_PATCH), cls.top], capture_output=True, text=True)
+        cls.second = subprocess.run([BASH, os.path.join(PATCHES, SHADER_PATCH), cls.top], capture_output=True, text=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -1248,7 +1254,7 @@ class YabaSanshiro2CustomShader(util.TestCase):
                 with open(path, "wb") as f:
                     f.write(keep.replace(old, b"something else"))
                 before = {r: open(os.path.join(top, r), "rb").read() for r in SHADER_STANDINS}
-                r = subprocess.run(["bash", os.path.join(PATCHES, SHADER_PATCH), top], capture_output=True, text=True)
+                r = subprocess.run([BASH, os.path.join(PATCHES, SHADER_PATCH), top], capture_output=True, text=True)
                 self.assertNotEqual(r.returncode, 0, rel)
                 self.assertIn("not the expected source", r.stderr, rel)
                 for other in SHADER_STANDINS:
@@ -1420,6 +1426,8 @@ class YabaSanshiro2CustomShader(util.TestCase):
         import subprocess
         gcc = shutil.which("gcc")
         if not gcc:
+            if os.environ.get("CI"):
+                self.fail("no gcc: nothing compiles the patches' C")
             self.skipTest("needs gcc")
         crt = os.path.join(self.top, SRC, "crt")
         exe = self.path("test_preset")
@@ -1432,7 +1440,8 @@ class YabaSanshiro2CustomShader(util.TestCase):
                 "-g", "-I", crt,
                 os.path.join(crt, "crt_preset.c"), driver, "-o", exe]
         r = subprocess.run(base[:1] + ["-fsanitize=address,undefined"] + base[1:], capture_output=True, text=True)
-        if r.returncode != 0 and any(w in r.stderr for w in ("sanitize", "libasan", "libubsan")):
+        if r.returncode != 0 and not os.environ.get("CI") and any(
+                w in r.stderr for w in ("sanitize", "libasan", "libubsan")):
             r = subprocess.run(base, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         return exe
@@ -2229,7 +2238,7 @@ def write_list_standins(top):
 
 def run_list_patch(top):
     import subprocess
-    return subprocess.run(["bash", os.path.join(LIST_DIR, LIST_PATCH), top], capture_output=True, text=True)
+    return subprocess.run([BASH, os.path.join(LIST_DIR, LIST_PATCH), top], capture_output=True, text=True)
 
 
 class YabaSanshiro2EveryGame(util.TestCase):
@@ -2391,3 +2400,337 @@ class YabaSanshiro2EveryGame(util.TestCase):
         self.assertIn("Chosen: `hasNoLimit` is true", entry)
         self.assertNotIn("Open owner question (review53), not decided: lift that limit", entry)
         self.assertNotIn("yabasanshiro2/held", entry)
+
+
+# The other files the series edits, and the two the stand-ins above each have a part of, whole: the
+# lines every patch anchors on, together, as the 1.20.55 source has them. The callers' and the loop's
+# shape is what 0006 asserts of yui.cpp.
+def _answered(name, message, after=()):
+    """A yui.cpp function that posts a request and waits for its answer."""
+    return [
+        f"extern \"C\" JNIEXPORT int JNICALL Java_org_uoyabause_android_YabauseRunnable_{name}(JNIEnv *env, jobject obj)",
+        "{",
+        "    pthread_mutex_lock(&g_mtxGlLock);",
+        f"    g_msg = {message};",
+        "    pthread_mutex_unlock(&g_mtxGlLock);",
+        "    pthread_mutex_lock(&g_mtxFuncSync);",
+        *after,
+        "    pthread_cond_wait(&g_cndFuncSync, &g_mtxFuncSync);",
+        "    pthread_mutex_unlock(&g_mtxFuncSync);",
+        "    return s_status;",
+        "}",
+        "",
+    ]
+
+
+ANSWERED = {"record": "MSG_RECORD", "play": "MSG_PLAY", "savestate_1compress": "MSG_SAVE_STATE_COMPRESS",
+            "loadstate_1compress": "MSG_LOAD_STATE_COMPRESS", "savestate": "MSG_SAVE_STATE",
+            "loadstate": "MSG_LOAD_STATE", "screenshot": "MSG_SCREENSHOT"}
+YUI = SRC + "android/jni/yui.cpp"
+YABAUSE_KT = KT_DIR + "/Yabause.kt"
+WHOLE = {
+    SRC + "android/app/build.gradle": LIST_STANDINS[GRADLE] + [
+        "repositories {",
+        "        google()",
+        "        jcenter()",
+        "        maven { url \"https://oss.sonatype.org/content/repositories/snapshots/\" }",
+        "}",
+    ],
+    SRC + "memory.c": [
+        "#if CACHE_ENABLE",
+        "void FASTCALL MappedMemoryWriteByte(u32 addr, u8 val, u32 * cycle){",
+        "\tcache_memory_write_b(cycle, addr, val);",
+        "}",
+        "#endif",
+    ],
+    "yabause/CMake/Packages/external_libpng.cmake": ["        -DPNG_NO_STDIO:BOOL=OFF", "    )"],
+    APP + "res/values/local_security.xml": [
+        "    <string name=\"ad_app_id\" translatable=\"false\" >REPLACE_WITH_YOUR_OWN_VALUE</string>",
+        "    <string name=\"banner_ad_unit_id\" translatable=\"false\" >REPLACE_WITH_YOUR_OWN_VALUE</string>",
+    ],
+    SRC + "vidogl.c": [
+        "            if (  (GlHeight * wrate) > GlWidth) {",
+        "              if (GlWidth > GlHeight) {",
+        "              }",
+        "            }",
+    ],
+    YUI: ["volatile int g_msg = MSG_NONE;"] + FF_STANDINS[YUI] + SHADER_STANDINS[YUI] + [
+        line for name, message in ANSWERED.items()
+        for line in _answered(name, message, ["    s_status = -1;"] if name == "screenshot" else [])
+    ] + [
+        "void renderLoop()",
+        "{",
+        "        pthread_mutex_lock(&g_mtxGlLock);",
+        "        // process incoming messages",
+        "        switch (g_msg)",
+        "        {",
+        *[line for message in ANSWERED.values() for line in (
+            f"            case {message}:",
+            "                pthread_mutex_lock(&g_mtxFuncSync);",
+            "                pthread_cond_signal(&g_cndFuncSync);",
+            "                pthread_mutex_unlock(&g_mtxFuncSync);",
+            "                break;")],
+        "        }",
+        "        g_msg = MSG_NONE;",
+        "        pthread_mutex_unlock(&g_mtxGlLock);",
+        "}",
+    ],
+    KT_DIR + "/YabauseRunnable.kt": FF_STANDINS[KT_DIR + "/YabauseRunnable.kt"]
+    + SHADER_STANDINS[KT_DIR + "/YabauseRunnable.kt"],
+    YABAUSE_KT: [
+        "class Yabause {",
+        "    fun onCreate() {",
+        "        testCase = intent.getStringExtra(\"TestCase\")",
+        "        if (gameCode != null) {",
+        "            setupGameContext(gameCode!!)",
+        "        }",
+        "    }",
+        "",
+        "    override fun onInputDeviceAdded(i: Int) {",
+        "        updateInputDevice()",
+        "    }",
+        "",
+        "    override fun onInputDeviceRemoved(i: Int) {",
+        "        updateInputDevice()",
+        "    }",
+        "",
+        "    override fun onInputDeviceChanged(i: Int) {}",
+        "",
+        "    override fun onGenericMotionEvent(event: MotionEvent): Boolean {",
+        "        return super.onGenericMotionEvent(event)",
+        "    }",
+        "",
+        "    override fun dispatchKeyEvent(event: KeyEvent): Boolean {",
+        "        val action = event.action",
+        "        val keyCode = event.keyCode",
+        "",
+        "        if (menuShowing) {",
+        "            return super.dispatchKeyEvent(event)",
+        "        }",
+        "",
+        "        return super.dispatchKeyEvent(event)",
+        "    }",
+        "",
+        "    private var menuShowing = false",
+        "",
+        "    fun settingsClosed() {",
+        "                    val filterSetting = gamePreference.getStringSafe(VideoFilter.KEY, VideoFilter.NONE).toInt()",
+        "                    YabauseRunnable.setFilter(filterSetting)",
+        "        YabauseRunnable.setFrameLimitMode(frameLimitMode)",
+        "    }",
+        "",
+        "    private fun readPreferences() {",
+        "        YabauseRunnable.setFilter(ifilter)",
+        "        YabauseRunnable.setFrameLimitMode(frameLimitMode)",
+        "    }",
+        "",
+        "    fun updateInputDevice() {",
+        "        if (padManager.getDeviceCount() > 0 && selInputdevice != \"-1\") {",
+        "            pad.show(false)",
+        "            Log.d(TAG, \"ScreenPad Disable\")",
+        "            padManager.setPlayer1InputDevice(selInputdevice)",
+        "            for (inputType in 0 until padManager.getDeviceCount()) {",
+        "                if (padManager.getId(inputType) == selInputdevice) {",
+        "                }",
+        "            }",
+        "        }",
+        "    }",
+        "}",
+    ],
+}
+for _standins in (FF_STANDINS, SHADER_STANDINS, LIST_STANDINS):
+    WHOLE = {**_standins, **WHOLE}
+
+
+class YabaSanshiro2WholeSeries(util.TestCase):
+    """The series as build.sh and the Linux package run it: every script, in order, on one tree, so a
+    patch that moves what a later one anchors on, or undoes it, fails here."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.out = None
+        if not shutil.which("python3") or not shutil.which("bash"):
+            return
+        cls.failed = None
+        top = tempfile.mkdtemp(prefix="thimsy-yaba-all-")
+        try:
+            for rel, ls in WHOLE.items():
+                path = os.path.join(top, rel)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "wb") as f:
+                    f.write("".join(l + "\r\n" for l in ls).encode())
+            for name, _ in series():
+                r = subprocess.run([BASH, os.path.join(PATCHES, name), top], capture_output=True, text=True, timeout=60)
+                if r.returncode != 0:
+                    cls.failed = f"{name}: {r.stderr}"
+                    break
+            cls.raw = {}
+            for rel in WHOLE:
+                with open(os.path.join(top, rel), "rb") as f:
+                    cls.raw[rel] = f.read()
+            cls.out = {rel: raw.decode().replace("\r\n", "\n") for rel, raw in cls.raw.items()}
+        finally:
+            shutil.rmtree(top, ignore_errors=True)
+
+    def setUp(self):
+        super().setUp()
+        if self.out is None:
+            self.skipTest("needs bash and python3")
+        self.assertIsNone(self.failed)
+
+    def test_every_file_is_changed_and_keeps_its_line_ends(self):
+        for rel, raw in self.raw.items():
+            self.assertNotIn(b"\n", raw.replace(b"\r\n", b""), rel)
+            self.assertNotEqual(raw.decode(), "".join(l + "\r\n" for l in WHOLE[rel]), rel)
+
+    def test_what_the_build_needs(self):
+        """0001-0004 and 0008, which no test of their own runs."""
+        gradle = self.out[SRC + "android/app/build.gradle"]
+        self.assertIn("        google()\n", gradle)
+        self.assertNotIn("jcenter", gradle)
+        self.assertNotIn("sonatype", gradle)
+        self.assertRegex(self.out[SRC + "memory.c"],
+                         r"#if !CACHE_ENABLE\n.*\nstatic void ww_check\(.*\n#endif\n#if CACHE_ENABLE\n")
+        self.assertIn("        -DPNG_NO_STDIO:BOOL=OFF\n        -DCMAKE_POLICY_DEFAULT_CMP0057:STRING=NEW\n",
+                      self.out["yabause/CMake/Packages/external_libpng.cmake"])
+        ids = self.out[APP + "res/values/local_security.xml"]
+        self.assertRegex(ids, r'name="ad_app_id" translatable="false" >ca-app-pub-\d{16}~\d{10}<')
+        self.assertEqual(ids.count("REPLACE_WITH_YOUR_OWN_VALUE"), 1, "the ad unit is left alone")
+        self.assertIn("> GlWidth) {\n              if (GlWidth >= GlHeight) {", self.out[SRC + "vidogl.c"])
+
+    def test_keys_reach_the_filter_then_the_menu_then_the_hotkeys(self):
+        """0012's filter comes before 0005's hotkeys in dispatchKeyEvent, and one press acts once."""
+        kt = self.out[YABAUSE_KT]
+        keys = kt[kt.index("override fun dispatchKeyEvent"):kt.index("private var menuShowing")]
+        order = [keys.index(s) for s in (
+            "!thimsyAllowInput(event.deviceId)) return true", "if (menuShowing) {",
+            "if (benchmarkDisc == 0 && event.deviceId == android.view.KeyCharacterMap.VIRTUAL_KEYBOARD &&",
+            "if (action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) thimsyHotkey(keyCode)",
+            "            return true\n        }\n\n        return super.dispatchKeyEvent(event)")]
+        self.assertEqual(order, sorted(order))
+        is_hotkey = kt[kt.index("private fun thimsyIsHotkey"):kt.index("private fun thimsyHotkey(")]
+        self.assertEqual(re.findall(r"KEYCODE_(F\d)", is_hotkey), ["F2", "F4", "F6", "F8"])
+
+    def test_the_last_fast_forward_is_the_one_left(self):
+        """0007 edits 0005's F6 and 0009 then replaces it: one function, on the core's state."""
+        kt = self.out[YABAUSE_KT]
+        self.assertEqual(kt.count("private fun thimsyToggleFastForward()"), 1)
+        ff = kt[kt.index("private fun thimsyToggleFastForward()"):kt.index("private fun thimsyExit()")]
+        self.assertIn("YabauseRunnable.thimsySetFastForward(", ff)
+        self.assertNotIn("setFrameLimitMode", ff)
+        self.assertNotRegex(kt, r"\bthimsyFastForward\b")
+
+    def test_the_shader_file_is_sent_before_each_filter(self):
+        lines = [l.strip() for l in self.out[YABAUSE_KT].splitlines()]
+        sent = [i for i, l in enumerate(lines) if l.startswith("YabauseRunnable.setCustomShader(")]
+        filters = [i for i, l in enumerate(lines) if l.startswith("YabauseRunnable.setFilter(")]
+        self.assertEqual((len(sent), len(filters)), (2, 2))
+        self.assertTrue(sent[0] < filters[0] < sent[1] < filters[1])
+
+    def body(self, name):
+        cpp = self.out[YUI]
+        start = cpp.index(f"YabauseRunnable_{name}(JNIEnv *env")
+        return cpp[start:cpp.index("\n}\n", start)]
+
+    def test_each_answered_request_waits_for_its_slot_and_its_own_answer(self):
+        """0006: posted under the lock once the slot is free, numbered, and waited for by that number."""
+        for name, message in ANSWERED.items():
+            with self.subTest(name):
+                self.assertEqual([l.strip() for l in self.body(name).splitlines()[2:-1]], [
+                    "pthread_mutex_lock(&g_mtxGlLock);",
+                    "while (s_req != MSG_NONE)",
+                    "pthread_cond_wait(&g_cndReqFree, &g_mtxGlLock);",
+                    f"s_req = {message};",
+                    "const unsigned long thimsyTicket = ++s_replyAsked;",
+                    *(["s_status = -1;"] if name == "screenshot" else []),
+                    "pthread_mutex_unlock(&g_mtxGlLock);",
+                    "pthread_mutex_lock(&g_mtxFuncSync);",
+                    "while (s_replyDone < thimsyTicket)",
+                    "pthread_cond_wait(&g_cndFuncSync, &g_mtxFuncSync);",
+                    "pthread_mutex_unlock(&g_mtxFuncSync);"])
+
+    def test_the_loop_answers_by_number_and_keeps_the_other_request(self):
+        cpp = self.out[YUI]
+        loop = cpp[cpp.index("void renderLoop()"):]
+        self.assertEqual(loop.count("pthread_mutex_lock(&g_mtxFuncSync);\n                s_replyDone++;\n"
+                                    "                pthread_cond_broadcast(&g_cndFuncSync);\n"
+                                    "                pthread_mutex_unlock(&g_mtxFuncSync);"), len(ANSWERED))
+        self.assertNotIn("pthread_cond_signal(&g_cndFuncSync)", cpp)
+        order = [loop.index(s) for s in (
+            "pthread_mutex_lock(&g_mtxGlLock);", "thimsyHeld = g_msg;", "g_msg = s_req;", "s_req = MSG_NONE;",
+            "switch (g_msg)", "g_msg = thimsyHeld;", "pthread_cond_broadcast(&g_cndReqFree);",
+            "        pthread_mutex_unlock(&g_mtxGlLock);")]
+        self.assertEqual(order, sorted(order))
+        # Pause and exit keep the old slot (0009 only ends fast forward before them).
+        self.assertIn('VDP2ThimsySetFastForward(0, "pause");\n    g_msg = MSG_PAUSE;', cpp)
+        self.assertIn('VDP2ThimsySetFastForward(0, "exit");\n        g_msg = MSG_RENDER_LOOP_EXIT;', cpp)
+
+
+class YabaSanshiro2Build(util.TestCase):
+    """build.sh's own steps that run without the image, and the pins it shares with other files."""
+
+    def read_series(self, text):
+        """build.sh's loop over patches/series, run on TEXT beside the real patches."""
+        loop = re.search(r'(?ms)^patches=\(\)\nwhile .*?^done < "\$HERE/patches/series"$', build_sh()).group(0)
+        here = self.path("here")
+        shutil.copytree(PATCHES, os.path.join(here, "patches"), dirs_exist_ok=True)
+        self.write("here/evil.sh", "exit 0\n")
+        self.write("here/patches/series", text)
+        script = self.write("loop.sh", 'set -euo pipefail\nHERE="$1"\n' + loop + '\nprintf "%s\\n" "${patches[@]}"\n')
+        return subprocess.run([BASH, script, here], capture_output=True, text=True, timeout=60)
+
+    def test_the_series_loop(self):
+        if not shutil.which("bash"):
+            self.skipTest("needs bash")
+        r = self.read_series(read("patches", "series"))
+        self.assertEqual((r.returncode, r.stdout.split()), (0, [name for name, _ in series()]), r.stderr)
+        for name in ("../evil.sh", "0001-../../evil.sh", "0001-x.py", "evil.sh"):
+            r = self.read_series(name + "  why\n")
+            self.assertNotEqual(r.returncode, 0, name)
+            self.assertIn("is not a patch name", r.stderr, name)
+        r = self.read_series("0099-not-there.sh  why\n")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("is missing", r.stderr)
+
+    def test_the_manifest(self):
+        """manifest.py on a source tree with the lines it reads: every patch and pin is in its output."""
+        app = "src/yabause/src/android/"
+        self.write(app + "app/build.gradle", "applicationId \"%s\"\nversionName '1.20.55'\nversionCode 372\n"
+                                             "compileSdkVersion 36\nbuildToolsVersion '36.0.0'\n" % PACKAGE)
+        self.write(app + "build.gradle", "classpath 'com.android.tools.build:gradle:8.13.0'\n"
+                                         "classpath \"org.jetbrains.kotlin:kotlin-gradle-plugin:2.1.0\"\n")
+        self.write(app + "gradle/wrapper/gradle-wrapper.properties", "distributionUrl=gradle-8.13-bin.zip\n")
+        self.write(app + "gradle/wrapper/gradle-wrapper.jar", "jar")
+        self.write("out/Y-source.tar.xz", "source")
+        out = self.path("m.json")
+        r = subprocess.run([sys.executable, "-B", os.path.join(TOOL, "manifest.py"), out, self.path("src"), TOOL,
+                            self.path("out"), var("YABA_URL"), var("YABA_SHA256"), var("THIMSY_BUILD"), "arm64-v8a", "24",
+                            "libs"] + [" ".join(s) for s in submodules()],
+                           env=dict(os.environ, YABA_NAME="Y"), capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(out, encoding="utf-8") as f:
+            m = json.load(f)
+        self.assertEqual([(p["file"], p["sha256"]) for p in m["patches"]],
+                         [(name, util.sha256_file(os.path.join(PATCHES, name))) for name, _ in series()])
+        self.assertEqual([s["commit"] for s in m["submodules"]], [s[2] for s in submodules()])
+        self.assertEqual((m["yabasanshiro2"]["applicationId"], m["yabasanshiro2"]["thimsy_build"]),
+                         (PACKAGE, int(var("THIMSY_BUILD"))))
+        self.assertEqual(list(m["outputs"]), ["Y-source.tar.xz"])
+
+    def test_the_pins_are_the_same_everywhere(self):
+        """The source, libchdr and libpng are pinned in more than one file: Android and Linux build
+        the same ones, and the mirror holds the source of what was built."""
+        linux = os.path.join(util.ROOT, "linux", "package", "yabasanshiro2")
+        mk = util.slurp(os.path.join(linux, "yabasanshiro2.mk"), text=True)
+        hashes = util.slurp(os.path.join(linux, "extra-downloads.hash"), text=True)
+        self.assertIn(f"\nYABASANSHIRO2_VERSION = {var('YABA_VERSION')}\n", mk)
+        self.assertIn(f"\nsha256  {var('YABA_SHA256')}  {var('YABA_URL').rsplit('/', 1)[1]}\n", hashes)
+        chdr, png = re.search(r'^DOWNLOADED_BY_CMAKE="libchdr (\S+ [0-9a-f]{40}); libpng (\S+ sha256 [0-9a-f]{64})"$',
+                              build_sh(), re.M).groups()
+        mirror = dict(re.findall(r"(?m)^([A-Z0-9_]+)=(\S+)$", read("mirror-cmake-deps.sh")))
+        self.assertEqual(f"{mirror['LIBCHDR_URL']} {mirror['LIBCHDR_REV']}", chdr)
+        self.assertEqual(f"{mirror['LIBPNG_URL']} sha256 {mirror['LIBPNG_SHA256']}", png)
+        self.assertIn(f"\nYABASANSHIRO2_LIBCHDR_VERSION = {mirror['LIBCHDR_REV']}\n", mk)
+        # The archive is named after the build it belongs to.
+        name = re.search(r'(?m)^name=.*$', read("mirror-cmake-deps.sh")).group(0)
+        self.assertNotRegex(name, r"thimsy\d")

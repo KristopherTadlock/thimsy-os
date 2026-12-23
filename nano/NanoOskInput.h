@@ -26,12 +26,16 @@
 #include <cstring>
 
 #include "NanoOsk.h"        // OskInputMethod, OskBuffer
+#include "NanoOskText.h"    // insertAtCaret
 #include "NanoOskHangul.h"  // hangul::Composer
 #include "NanoOskPinyin.h"  // kPySyl / kPyHanzi pinyin -> Hanzi table
 #include "NanoOskKana.h"    // kOskKana romaji -> hiragana table
 #include "NanoOskKanji.h"   // kKjEntry hiragana-reading -> kanji candidates
 
 namespace android {
+
+// The engines put text in as the keyboard does: at the caret, and never past the length limit.
+inline void insertAtCaret(OskBuffer& buf, const std::string& s) { nanoosk::insertAtCaret(*buf.text, *buf.caret, s); }
 
 // Korean Hangul (dubeolsik). Composes jamo into precomposed syllables via the
 // algorithmic automaton. Deterministic: no candidate list.
@@ -59,13 +63,6 @@ public:
     void reset() override { composer_.reset(); }
 
 private:
-    static void insertAtCaret(OskBuffer& buf, const std::string& s) {
-        int c = *buf.caret;
-        if (c < 0) c = 0;
-        if (c > (int)buf.text->size()) c = (int)buf.text->size();
-        buf.text->insert((size_t)c, s);
-        *buf.caret = c + (int)s.size();
-    }
     hangul::Composer composer_;
     std::vector<std::string> empty_;
 };
@@ -177,13 +174,6 @@ private:
         if (s) { insertAtCaret(buf, hanziUtf8(kPyHanzi[s->off])); composing_.erase(0, (size_t)used); }
         else   { insertAtCaret(buf, composing_); composing_.clear(); }
     }
-    static void insertAtCaret(OskBuffer& buf, const std::string& s) {
-        int c = *buf.caret;
-        if (c < 0) c = 0;
-        if (c > (int)buf.text->size()) c = (int)buf.text->size();
-        buf.text->insert((size_t)c, s);
-        *buf.caret = c + (int)s.size();
-    }
     std::string composing_;
     std::vector<std::string> candidates_;
 };
@@ -203,6 +193,7 @@ public:
     bool onCodepoint(uint32_t cp, OskBuffer& buf) override {
         if (cp >= 'A' && cp <= 'Z') cp += 32;
         if (cp >= 'a' && cp <= 'z') {
+            if (reading_.size() >= 128) return true;   // far past any phrase the table has
             if (pending_.size() < 16) pending_ += (char)cp;
             processKana();
             recompute();
@@ -345,13 +336,6 @@ private:
         int i = (int)s.size() - 1;
         while (i > 0 && ((unsigned char)s[i] & 0xC0) == 0x80) i--;
         if (i >= 0) s.erase((size_t)i);
-    }
-    static void insertAtCaret(OskBuffer& buf, const std::string& s) {
-        int c = *buf.caret;
-        if (c < 0) c = 0;
-        if (c > (int)buf.text->size()) c = (int)buf.text->size();
-        buf.text->insert((size_t)c, s);
-        *buf.caret = c + (int)s.size();
     }
     std::string reading_;     // confirmed hiragana (the reading being converted)
     std::string pending_;     // un-converted romaji tail

@@ -110,6 +110,7 @@ menu_a_remap_test	-	-
 menu_a_sys_test	-	-
 NanoSvg_test	-	-
 NanoOrientToken_test	NanoJson.cpp	-
+NanoOskText_test	-	-
 OverlayLayer_test	-	-
 NanoPadTransform_test	NanoJson.cpp	-
 NanoPhotoRules_test	NanoJson.cpp	-
