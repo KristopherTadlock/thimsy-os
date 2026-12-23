@@ -729,7 +729,7 @@ TEST(LaunchSpec, TheGamesEnvironment) {
     t.extra["rotation_mode"] = "sdl";
     Env ts;
     launch::overlayEnvironment(t, true, exists, &ts);
-    EXPECT_FALSE(ts.has("THIMSY_TURN_COPY"));
+    EXPECT_EQ(ts.get("THIMSY_TURN_COPY"), "auto");   // a port (CU-TURN-6, below)
     t.extra["rotation_mode"] = "hook";
     t.display = "wayland";
     Env tw;
