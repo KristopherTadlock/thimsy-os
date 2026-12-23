@@ -694,11 +694,12 @@ static const char* kGameEmusChosen = "chosenDuringImport";
 // the only ones it reads again (nanosys::LabelImport).
 static const char* kGameEmusRetry = "labelsRetry";
 
-// Games are keyed by the path apps open them with, the form Recently Played stores, so a recent
-// entry and the system list find the same choice. This file is the device's own game picks in store
+// Games are keyed as hidden games are, by one path whichever way their folder was reached, so a recent
+// entry and the system list find the same choice, also once the folder was added again by another path
+// (/storage/emulated/0 for /sdcard). This file is the device's own game picks in store
 // mode too (OA-46): ES-DE's labels are not read for them (OA-55 Q5, gameEmusImportLabels).
 std::string NanoMenu::gameEmuKey(const std::string& romPath) {
-    return nanolaunch::appVisiblePath(romPath);
+    return hiddenKey(romPath);
 }
 
 std::string NanoMenu::gameEmusLockPath() { return std::string(kGameEmusPath) + ".lock"; }
@@ -742,13 +743,13 @@ void NanoMenu::readGameEmulators() {
         std::string rom = it.getString("rom"), am = it.getString("am");
         if (rom.empty() || am.empty()) continue;
         nanolaunch::migrateYaba2Intent(&am);   // a YabaSanshiro 2 choice saved before build 52
-        mGameEmus[rom] = GameEmulator{it.getString("label"), am};
+        mGameEmus[gameEmuKey(rom)] = GameEmulator{it.getString("label"), am};
     }
     gameEmusImportDecide(root.getBool(kGameEmusImported));
     const njson::Value* chosen = mGameEmusImportPending ? root.find(kGameEmusChosen) : nullptr;
     if (chosen && chosen->isArray())
         for (const auto& c : chosen->arr)
-            if (!c.asString().empty()) mGameEmusChosenHere.insert(c.asString());
+            if (!c.asString().empty()) mGameEmusChosenHere.insert(gameEmuKey(c.asString()));
     const njson::Value* retry = mGameEmusImportPending ? root.find(kGameEmusRetry) : nullptr;
     if (retry && retry->isArray()) {
         mGameEmusImportPass.retryOnly = true;
