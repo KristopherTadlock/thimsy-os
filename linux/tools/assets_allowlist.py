@@ -76,8 +76,9 @@ Lines of the list: "keep<TAB>PATTERN<TAB>WHY", "deny<TAB>PATTERN<TAB>WHY" and
 /system/etc in which '*' stays inside one folder and "**/" stands for any
 number of folders. "install" copies a file only if a keep pattern matches it
 and no deny pattern does, or a keep-sha256 line names it with its sha256; it
-lists in --report every file it left out, and refuses a symlink or a path
-that leaves SRC.
+lists in --report every file it left out, and refuses a symlink, or a SRC that
+is missing or has no asset in it. Names that start with a dot at the top of SRC
+are Buildroot's and this tool's own and are skipped.
 
 Some replaced assets have a free replacement that Android installs under the
 same name (mods/50-nano.sh): Nano's two Akrobat files become Barlow Semi
@@ -577,8 +578,8 @@ def install(list_path: Path, src: Path, dest: Path, report: Optional[Path],
         for name in sorted(files) + [d for d in dirs if os.path.islink(os.path.join(dirpath, d))]:
             p = Path(dirpath) / name
             rel = p.relative_to(src).as_posix()
-            if rel.startswith(".thimsy-") or rel.startswith(".stamp_") or rel in (".files-list.txt",):
-                continue  # Buildroot's and this tool's own files in the build dir
+            if rel.startswith("."):
+                continue  # this tool's and Buildroot's own (.stamp_*, .files-list.before): no asset is named so here
             if p.is_symlink():
                 print("assets_allowlist: refusing the symlink %s" % rel, file=sys.stderr)
                 return 1
@@ -592,6 +593,9 @@ def install(list_path: Path, src: Path, dest: Path, report: Optional[Path],
             shutil.copyfile(str(p), str(target))
             os.chmod(str(target), 0o644)
             installed.append(rel)
+    if not installed and not denied:
+        print("assets_allowlist: no assets in %s" % src, file=sys.stderr)
+        return 1
     for rel in denied:   # an earlier build's copy, from before the list denied it
         if (dest / rel).is_file():
             (dest / rel).unlink()
