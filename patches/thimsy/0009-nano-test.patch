@@ -31740,7 +31740,7 @@ index 00000000000..8a639a37f10
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..944e4e15269
+index 00000000000..822446aaabf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 @@ -0,0 +1,5046 @@
@@ -36788,7 +36788,7 @@ index 00000000000..944e4e15269
 +    const Row* two = rowNamed(r, "btn-2");
 +    ASSERT_NE(nullptr, two);
 +    EXPECT_FALSE(two->dim);
-+    EXPECT_EQ("L1 + B", rowKeys(*two, pad));
++    EXPECT_EQ("B + L1", rowKeys(*two, pad));   // the first input written reads last (dolphinExpression)
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644

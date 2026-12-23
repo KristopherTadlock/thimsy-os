@@ -3748,7 +3748,7 @@ index 00000000000..9440d075de2
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/compat/src/imagedecoder.cpp b/frameworks/base/cmds/gammaos-nano/compat/src/imagedecoder.cpp
 new file mode 100644
-index 00000000000..c962c5bdc45
+index 00000000000..a0475c016fe
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/compat/src/imagedecoder.cpp
 @@ -0,0 +1,2573 @@
@@ -5127,7 +5127,7 @@ index 00000000000..c962c5bdc45
 +        }
 +    }
 +
-+    GifSource mSource{nullptr, 0, 0};
++    GifSource mSource{nullptr, 0, 0, false};
 +    GifFileType* mGif = nullptr;
 +    int mFrames = 0;
 +    int32_t mRepeat = 0;
