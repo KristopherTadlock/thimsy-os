@@ -26,8 +26,8 @@ import time
 import zipfile
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
-from tests.e2e.nano_jail import (HEADLESS_DIR, LOG_FILE, PERSIST_FILE, RUN_DIR, SYSTEM_ETC, Fifos, Jail, JailLayout,
-                                 read_persist)
+from tests.e2e.nano_jail import (HEADLESS_DIR, LOG_FILE, PERSIST_FILE, RUN_DIR, SETUP_FAILED, SYSTEM_ETC, Fifos, Jail,
+                                 JailLayout, read_persist)
 
 # Linux input codes (linux/input-event-codes.h) under the names scenarios use. The pad buttons are
 # the ones Nano's tables read (NanoMenuInput.cpp: a = BTN_SOUTH, b = BTN_EAST, x = BTN_WEST,
@@ -927,7 +927,12 @@ class HeadlessRun:
                                         name="nano-%d" % self.starts, stdout=log, stderr=subprocess.STDOUT)
         finally:
             log.close()
-        self.wait_for(lambda: self._started(), 10000 * self.time_scale, "nano-headless's start event")
+        try:
+            self.wait_for(lambda: self._started(), 10000 * self.time_scale, "nano-headless's start event")
+        except ScenarioFailure:
+            if any(SETUP_FAILED in ln for ln in self.output()):
+                raise ScenarioFailure("the jail could not be set up, so nano-headless never ran") from None
+            raise
         starts = [i for i, e in enumerate(self.events.all) if e.get("ev") == "start"]
         self.start_index = starts[-1] if starts else len(self.events.all)
         self.launch_from = max(self.launch_from, self.start_index)
@@ -938,6 +943,14 @@ class HeadlessRun:
 
     def running(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
+
+    def output(self) -> List[str]:
+        """The lines written so far by the jail's set-up and by every nano-headless of the scenario."""
+        try:
+            with open(self.log_path, "r", encoding="utf-8", errors="replace") as f:
+                return [ln.rstrip() for ln in f]
+        except OSError:
+            return []
 
     def _reap(self) -> None:
         """Records the current process's status once it has ended."""
@@ -957,11 +970,7 @@ class HeadlessRun:
             elif status != 0:
                 problems.append("nano-headless #%d exited with status %d" % (n, status))
         self.checked_exits = len(self.exits)
-        try:
-            with open(self.log_path, "r", encoding="utf-8", errors="replace") as f:
-                reports = [ln.rstrip() for ln in f if any(m in ln for m in SANITIZER_MARKERS)]
-        except OSError:
-            reports = []
+        reports = [ln for ln in self.output() if any(m in ln for m in SANITIZER_MARKERS)]
         if reports:
             problems.append("sanitizer reports in %s:\n    %s" % (self.log_path, "\n    ".join(reports[:10])))
         if problems:
@@ -1320,10 +1329,6 @@ class HeadlessRun:
         self.events.poll()
         # Without the frames and the stubs' notices, which push everything else out of the tail.
         tail = [e for e in self.events.all if e.get("ev") != "present"][-40:]
-        try:
-            with open(self.log_path, "r", encoding="utf-8", errors="replace") as f:
-                log = [ln.rstrip("\n") for ln in f if not any(m in ln for m in LOG_NOISE)]
-        except OSError:
-            log = []
+        log = [ln for ln in self.output() if not any(m in ln for m in LOG_NOISE)]
         return "last events (%d frames presented):\n  %s\nnano-headless output (tail):\n%s" % (
             self.presents(), "\n  ".join(json.dumps(e) for e in tail), "\n".join(log[-90:]))
