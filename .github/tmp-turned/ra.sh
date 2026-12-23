@@ -10,7 +10,7 @@ if [ ! -x ra/retroarch ]; then
   echo "$opts"; PKG_CONFIG_PATH=/opt/t/lib/pkgconfig CFLAGS='-O2 -I/opt/t/include' CXXFLAGS='-O2 -I/opt/t/include' LDFLAGS=-L/opt/t/lib ./configure $opts --disable-alsa --disable-opengl_core --disable-slang --disable-glslang --disable-spirv_cross > /tmp/conf.log 2>&1 || { tail -40 /tmp/conf.log; exit 1; }
   grep -E 'HAVE_(KMS|EGL|OPENGLES|STDIN_CMD|GFX_WIDGETS|OVERLAY|RGUI)\b' config.mk
   export CPATH=/opt/t/include LIBRARY_PATH=/opt/t/lib
-  make -j4 THIMSY_PLANE_LIBS="-L/opt/s -Wl,-rpath,/opt/s -Wl,--push-state,--no-as-needed -lthimsy-plane -Wl,--pop-state" > /tmp/make.log 2>&1 || { grep -B2 -A8 'error' /tmp/make.log | head -60; tail -20 /tmp/make.log; exit 1; }
+  make -j4 THIMSY_PLANE_LIBS="-Wl,-rpath-link,/opt/t/lib -L/opt/s -Wl,-rpath,/opt/s -Wl,--push-state,--no-as-needed -lthimsy-plane -Wl,--pop-state" > /tmp/make.log 2>&1 || { grep -B2 -A8 'error' /tmp/make.log | head -60; tail -20 /tmp/make.log; exit 1; }
   grep -A6 'warning' /tmp/make.log | grep -A6 'drm_common\|drm_ctx\|command\.c' | head -30 || true
   cd ..
 fi
