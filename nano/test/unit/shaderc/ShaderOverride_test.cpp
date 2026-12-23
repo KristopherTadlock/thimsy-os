@@ -8,6 +8,7 @@
 // deletes it), an id the preset no longer declares, and the one-time migration from
 // .shader_params. The file is the only place the user's choices live, and it sits in storage
 // other apps can write, so bad input must mean "no overrides", never a part of them or a crash.
+#include <clocale>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -307,4 +308,38 @@ TEST(ShaderParamMeta, NumbersFromAPresetAreBounded) {
     EXPECT_FLOAT_EQ(m.max, 1e9f);
     ASSERT_EQ(parse("A|Name|0|0|100|0.0000001", &m), 1);
     EXPECT_FLOAT_EQ(m.step, 0.01f);
+}
+
+// A process whose decimal point is a comma: what is saved must still read back, or every saved value
+// becomes 0 and the override file counts as none.
+TEST(ShaderOverride, ACommaLocaleDoesNotChangeWhatIsSaved) {
+    const std::string text = format(entries());
+    const char* loc = setlocale(LC_NUMERIC, "de_DE.UTF-8");
+    if (loc == nullptr) loc = setlocale(LC_NUMERIC, "fr_FR.UTF-8");
+    if (loc == nullptr) GTEST_SKIP() << "no locale with a decimal comma is installed";
+    char line[64];
+    const int n = gs_param_values_line("CURVATURE", -0.75f, 2, line, sizeof(line));
+    const std::string there = format(entries());
+    std::vector<gs_override_entry> back = entries();
+    back[1].value = back[1].initial;
+    const int applied = applyTo(there, &back);
+    setlocale(LC_NUMERIC, "C");
+    EXPECT_STREQ("CURVATURE=-0.75\n", line);
+    EXPECT_EQ(16, n);
+    EXPECT_EQ(text, there);
+    EXPECT_EQ(1, applied);
+    EXPECT_FLOAT_EQ(2.0f, back[1].value);
+}
+
+// A slider that runs from -0.5 in steps of 0.01 reaches 0 as a hair under it: that is the preset's own
+// 0, not a saved "-0.00".
+TEST(ShaderOverride, AHairUnderZeroIsZero) {
+    char buf[16];
+    EXPECT_EQ(4, gs_format_value(-1.1e-8f, 2, buf, sizeof(buf)));
+    EXPECT_STREQ("0.00", buf);
+    EXPECT_EQ(1, gs_format_value(-0.2f, 0, buf, sizeof(buf)));
+    EXPECT_STREQ("0", buf);
+    EXPECT_EQ(5, gs_format_value(-0.01f, 2, buf, sizeof(buf)));
+    EXPECT_STREQ("-0.01", buf);
+    EXPECT_FALSE(gs_override_differs(-1.1e-8f, 0.0f, 2));
 }

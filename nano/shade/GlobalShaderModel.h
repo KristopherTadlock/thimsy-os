@@ -276,12 +276,36 @@ static inline float gs_param_parse(const gs_param_row* r, const char* text) {
     return gs_clampf(v, r->lo, r->hi);
 }
 
-/* The text Nano stores for a value: printf's %.*f with the row's decimals (0 to 4). The return is
- * snprintf's. */
+/* Makes the decimal point of a number printf wrote '.': printf follows LC_NUMERIC as strtof does, and
+ * the readers of these files take a comma for the end of the number. Returns how many bytes shorter
+ * the text became (a locale's point can be more than one byte). */
+static inline size_t gs_point_(char* text) {
+    const struct lconv* lc = localeconv();
+    const char* dp = lc != NULL && lc->decimal_point != NULL ? lc->decimal_point : ".";
+    char* at;
+    size_t dn;
+    if (dp[0] == '\0' || strcmp(dp, ".") == 0 || (at = strstr(text, dp)) == NULL) return 0;
+    dn = strlen(dp);
+    *at = '.';
+    memmove(at + 1, at + dn, strlen(at + dn) + 1);
+    return dn - 1;
+}
+
+/* The text Nano stores for a value: printf's %.*f with the row's decimals (0 to 4), with a '.' in
+ * every locale, and "0.00" for a value a hair under 0 (a slider that crosses 0 lands there), not
+ * "-0.00", which would count as another value than the preset's own 0. The return is snprintf's. */
 static inline int gs_format_value(float v, int decimals, char* out, size_t out_len) {
+    int n;
     if (decimals < 0) decimals = 0;
     if (decimals > 4) decimals = 4;
-    return snprintf(out, out_len, "%.*f", decimals, (double)v);
+    n = snprintf(out, out_len, "%.*f", decimals, (double)v);
+    if (n < 0 || out == NULL || (size_t)n >= out_len) return n;
+    n -= (int)gs_point_(out);
+    if (out[0] == '-' && strspn(out + 1, "0.") == strlen(out + 1)) {
+        memmove(out, out + 1, strlen(out));
+        n--;
+    }
+    return n;
 }
 
 /* ---- Switches --------------------------------------------------------------------------------- */
