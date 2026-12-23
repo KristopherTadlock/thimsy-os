@@ -19267,7 +19267,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..73342ec7bd7 100644
+index 41460c4134e..ab58ba3cc8f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -1,4 +1,8 @@
@@ -19665,7 +19665,7 @@ index 41460c4134e..73342ec7bd7 100644
   "Cleaning": "جارٍ التنظيف",
   "Completion": "الإكمال",
   "Compression": "الضغط",
-@@ -1899,5 +1948,2204 @@
+@@ -1899,5 +1948,2206 @@
   "save states": "حالات حفظ",
   "file": "ملف",
   "files": "ملفات",
@@ -21259,6 +21259,8 @@ index 41460c4134e..73342ec7bd7 100644
 + "PS Vita font package installed in Vita3K": "تم تثبيت حزمة خطوط PS Vita في Vita3K",
 + "PS Vita system software installed in Vita3K": "تم تثبيت برنامج نظام PS Vita في Vita3K",
 + "The share settings could not be saved.": "تعذّر حفظ إعدادات المشاركة.",
++ "Another share already has this name.": "توجد مشاركة أخرى بهذا الاسم بالفعل.",
++ "Another share with this name is switched on. Rename one of them first.": "توجد مشاركة أخرى مفعّلة بهذا الاسم. أعد تسمية إحداهما أولاً.",
 + "The name is too long.": "الاسم طويل جدًا.",
 + "The server address is too long.": "عنوان الخادم طويل جدًا.",
 + "The path is too long.": "المسار طويل جدًا.",
@@ -21873,10 +21875,10 @@ index 41460c4134e..73342ec7bd7 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..54455fe175d
+index 00000000000..03452483c24
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,4151 @@
+@@ -0,0 +1,4153 @@
 +{
 + "Flycast's defaults for this pad": "Flycasts standarder for denne controller",
 + "This game may use its own mapping": "Dette spil bruger muligvis sin egen tildeling",
@@ -25416,6 +25418,8 @@ index 00000000000..54455fe175d
 + "PS Vita font package installed in Vita3K": "PS Vita-skrifttypepakke installeret i Vita3K",
 + "PS Vita system software installed in Vita3K": "PS Vita-systemsoftware installeret i Vita3K",
 + "The share settings could not be saved.": "Delingsindstillingerne kunne ikke gemmes.",
++ "Another share already has this name.": "En anden deling har allerede dette navn.",
++ "Another share with this name is switched on. Rename one of them first.": "En anden deling med dette navn er slået til. Omdøb først en af dem.",
 + "The name is too long.": "Navnet er for langt.",
 + "The server address is too long.": "Serveradressen er for lang.",
 + "The path is too long.": "Stien er for lang.",
@@ -26029,7 +26033,7 @@ index 00000000000..54455fe175d
 + "%s Menu": "%s-menu"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..a0253b3d030 100644
+index 807f860d69d..a904e3307c4 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -1,4 +1,8 @@
@@ -26427,7 +26431,7 @@ index 807f860d69d..a0253b3d030 100644
   "Cleaning": "Aufräumen",
   "Completion": "Fortschritt",
   "Compression": "Komprimierung",
-@@ -1897,5 +1946,2206 @@
+@@ -1897,5 +1946,2208 @@
   "save states": "Spielstände",
   "file": "Datei",
   "files": "Dateien",
@@ -28021,6 +28025,8 @@ index 807f860d69d..a0253b3d030 100644
 + "PS Vita font package installed in Vita3K": "PS Vita-Schriftpaket in Vita3K installiert",
 + "PS Vita system software installed in Vita3K": "PS Vita-Systemsoftware in Vita3K installiert",
 + "The share settings could not be saved.": "Die Freigabeeinstellungen konnten nicht gespeichert werden.",
++ "Another share already has this name.": "Eine andere Freigabe hat bereits diesen Namen.",
++ "Another share with this name is switched on. Rename one of them first.": "Eine andere Freigabe mit diesem Namen ist eingeschaltet. Benennen Sie zuerst eine von beiden um.",
 + "The name is too long.": "Der Name ist zu lang.",
 + "The server address is too long.": "Die Serveradresse ist zu lang.",
 + "The path is too long.": "Der Pfad ist zu lang.",
@@ -28637,10 +28643,10 @@ index 807f860d69d..a0253b3d030 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..15c13dfe592
+index 00000000000..e87da42acac
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,4151 @@
+@@ -0,0 +1,4153 @@
 +{
 + "Flycast's defaults for this pad": "Προεπιλογές του Flycast για αυτό το χειριστήριο",
 + "This game may use its own mapping": "Αυτό το παιχνίδι μπορεί να έχει δική του αντιστοίχιση",
@@ -32180,6 +32186,8 @@ index 00000000000..15c13dfe592
 + "PS Vita font package installed in Vita3K": "Το πακέτο γραμματοσειρών PS Vita εγκαταστάθηκε στο Vita3K",
 + "PS Vita system software installed in Vita3K": "Το λογισμικό συστήματος PS Vita εγκαταστάθηκε στο Vita3K",
 + "The share settings could not be saved.": "Δεν ήταν δυνατή η αποθήκευση των ρυθμίσεων κοινής χρήσης.",
++ "Another share already has this name.": "Ένας άλλος κοινόχρηστος φάκελος έχει ήδη αυτό το όνομα.",
++ "Another share with this name is switched on. Rename one of them first.": "Ένας άλλος κοινόχρηστος φάκελος με αυτό το όνομα είναι ενεργοποιημένος. Μετονομάστε πρώτα έναν από τους δύο.",
 + "The name is too long.": "Το όνομα είναι πολύ μεγάλο.",
 + "The server address is too long.": "Η διεύθυνση διακομιστή είναι πολύ μεγάλη.",
 + "The path is too long.": "Η διαδρομή είναι πολύ μεγάλη.",
@@ -32793,7 +32801,7 @@ index 00000000000..15c13dfe592
 + "%s Menu": "Μενού %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..b2c6c48cc3e 100644
+index 8735fdbe40f..1a7a38ce65d 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -1,4 +1,8 @@
@@ -33191,7 +33199,7 @@ index 8735fdbe40f..b2c6c48cc3e 100644
   "Cleaning": "Limpiando",
   "Completion": "Progreso",
   "Compression": "Compresión",
-@@ -1911,5 +1960,2192 @@
+@@ -1911,5 +1960,2194 @@
   "save states": "estados",
   "file": "archivo",
   "files": "archivos",
@@ -34771,6 +34779,8 @@ index 8735fdbe40f..b2c6c48cc3e 100644
 + "PS Vita font package installed in Vita3K": "Paquete de fuentes de PS Vita instalado en Vita3K",
 + "PS Vita system software installed in Vita3K": "Software del sistema de PS Vita instalado en Vita3K",
 + "The share settings could not be saved.": "No se pudo guardar la configuración del recurso compartido.",
++ "Another share already has this name.": "Otro recurso compartido ya tiene este nombre.",
++ "Another share with this name is switched on. Rename one of them first.": "Otro recurso compartido con este nombre está activado. Cambia primero el nombre de uno de ellos.",
 + "The name is too long.": "El nombre es demasiado largo.",
 + "The server address is too long.": "La dirección del servidor es demasiado larga.",
 + "The path is too long.": "La ruta es demasiado larga.",
@@ -35387,10 +35397,10 @@ index 8735fdbe40f..b2c6c48cc3e 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..186454126e9
+index 00000000000..e06e03590b5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,4151 @@
+@@ -0,0 +1,4153 @@
 +{
 + "Flycast's defaults for this pad": "Flycastin oletukset tälle ohjaimelle",
 + "This game may use its own mapping": "Tämä peli voi käyttää omaa näppäinasetteluaan",
@@ -38930,6 +38940,8 @@ index 00000000000..186454126e9
 + "PS Vita font package installed in Vita3K": "PS Vitan fonttipaketti asennettu Vita3K:hon",
 + "PS Vita system software installed in Vita3K": "PS Vitan järjestelmäohjelmisto asennettu Vita3K:hon",
 + "The share settings could not be saved.": "Jaon asetuksia ei voitu tallentaa.",
++ "Another share already has this name.": "Toisella jaolla on jo tämä nimi.",
++ "Another share with this name is switched on. Rename one of them first.": "Toinen samanniminen jako on käytössä. Nimeä ensin toinen niistä uudelleen.",
 + "The name is too long.": "Nimi on liian pitkä.",
 + "The server address is too long.": "Palvelimen osoite on liian pitkä.",
 + "The path is too long.": "Polku on liian pitkä.",
@@ -39543,7 +39555,7 @@ index 00000000000..186454126e9
 + "%s Menu": "%s-valikko"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..5c3df4e113c 100644
+index 0ced4d0cba7..3428e60c3b9 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -1,4 +1,8 @@
@@ -39943,7 +39955,7 @@ index 0ced4d0cba7..5c3df4e113c 100644
   "Cleaning": "Nettoyage",
   "Completion": "Progression",
   "Compression": "Compression",
-@@ -1897,5 +1946,2206 @@
+@@ -1897,5 +1946,2208 @@
   "save states": "états",
   "file": "fichier",
   "files": "fichiers",
@@ -41537,6 +41549,8 @@ index 0ced4d0cba7..5c3df4e113c 100644
 + "PS Vita font package installed in Vita3K": "Pack de polices PS Vita installé dans Vita3K",
 + "PS Vita system software installed in Vita3K": "Logiciel système PS Vita installé dans Vita3K",
 + "The share settings could not be saved.": "Impossible d'enregistrer les paramètres du partage.",
++ "Another share already has this name.": "Un autre partage porte déjà ce nom.",
++ "Another share with this name is switched on. Rename one of them first.": "Un autre partage portant ce nom est activé. Renommez d'abord l'un des deux.",
 + "The name is too long.": "Le nom est trop long.",
 + "The server address is too long.": "L'adresse du serveur est trop longue.",
 + "The path is too long.": "Le chemin est trop long.",
@@ -42153,10 +42167,10 @@ index 0ced4d0cba7..5c3df4e113c 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..0d575a82b0f
+index 00000000000..183bdc9d445
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,4151 @@
+@@ -0,0 +1,4153 @@
 +{
 + "Flycast's defaults for this pad": "ברירות המחדל של Flycast לבקר זה",
 + "This game may use its own mapping": "ייתכן שהמשחק משתמש במיפוי משלו",
@@ -45696,6 +45710,8 @@ index 00000000000..0d575a82b0f
 + "PS Vita font package installed in Vita3K": "חבילת הגופנים של PS Vita הותקנה ב-Vita3K",
 + "PS Vita system software installed in Vita3K": "תוכנת המערכת של PS Vita הותקנה ב-Vita3K",
 + "The share settings could not be saved.": "לא ניתן היה לשמור את הגדרות השיתוף.",
++ "Another share already has this name.": "לשיתוף אחר כבר יש את השם הזה.",
++ "Another share with this name is switched on. Rename one of them first.": "שיתוף אחר בשם הזה מופעל. יש לשנות קודם את השם של אחד מהם.",
 + "The name is too long.": "השם ארוך מדי.",
 + "The server address is too long.": "כתובת השרת ארוכה מדי.",
 + "The path is too long.": "הנתיב ארוך מדי.",
@@ -46309,7 +46325,7 @@ index 00000000000..0d575a82b0f
 + "%s Menu": "תפריט %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..4491c0b7580 100644
+index fabc43cd0d8..08bc3bb9323 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -1,4 +1,8 @@
@@ -46707,7 +46723,7 @@ index fabc43cd0d8..4491c0b7580 100644
   "Cleaning": "Pulizia",
   "Completion": "Avanzamento",
   "Compression": "Compressione",
-@@ -1904,5 +1953,2199 @@
+@@ -1904,5 +1953,2201 @@
   "save states": "stati",
   "file": "file",
   "files": "file",
@@ -48294,6 +48310,8 @@ index fabc43cd0d8..4491c0b7580 100644
 + "PS Vita font package installed in Vita3K": "Pacchetto di font PS Vita installato in Vita3K",
 + "PS Vita system software installed in Vita3K": "Software di sistema PS Vita installato in Vita3K",
 + "The share settings could not be saved.": "Impossibile salvare le impostazioni della condivisione.",
++ "Another share already has this name.": "Un'altra condivisione ha già questo nome.",
++ "Another share with this name is switched on. Rename one of them first.": "Un'altra condivisione con questo nome è attiva. Rinomina prima una delle due.",
 + "The name is too long.": "Il nome è troppo lungo.",
 + "The server address is too long.": "L'indirizzo del server è troppo lungo.",
 + "The path is too long.": "Il percorso è troppo lungo.",
