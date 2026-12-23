@@ -222,6 +222,7 @@ struct BiosMatch {
     std::string zipPrefix;   // a dashboard in a zip (src): the folder of its xboxdash.xbe in it
     bool inZip = false;
     bool font = false;       // PUP: the font package
+    uint64_t rank = 0;       // of several files found for one entry, the highest is the one installed
     std::vector<std::string> targets;   // where it is now (installed or already there)
     int installed = 0, already = 0, conflicts = 0, failed = 0;
 };
@@ -443,8 +444,11 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 }
             }
             if (m.file < 0 && lname.size() > 4 && lname.compare(lname.size() - 4, 4, ".zip") == 0) {
+                std::vector<ZipEntry> zdir;
+                const bool zip = zipDirectory(f.path, &zdir);
                 std::vector<std::string> members;
-                if (const ZipSet* zs = zipMatchSet(f.path, &members)) {
+                if (const ZipSet* zs = zip ? zipMatchSet(f.path, zdir, &members) : nullptr) {
+                    m.rank = members.size();   // the fuller of two sets
                     for (size_t i = 0; i < cat.size(); i++)
                         if (cat[i].match == MATCH_ZIPSET && zs->name == std::string(cat[i].name)) m.file = (int)i;
                     if (m.file >= 0) hashFile(f.path, &m.sha1, nullptr, true);
@@ -452,9 +456,8 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 // An Xbox dashboard in a zip: xboxdash.xbe with its data folder beside it, the tree
                 // under it going to C: as hakuX's own install takes a zip's. One with no data folder
                 // (hakuX's own install would take it) is said, as a folder's is.
-                std::vector<ZipEntry> zdir;
                 bool xbeOnly = false;
-                const bool dash = m.file < 0 && dashIdx >= 0 && zipDirectory(f.path, &zdir) && zipDashboard(zdir, &m.zipPrefix, &xbeOnly);
+                const bool dash = m.file < 0 && dashIdx >= 0 && zip && zipDashboard(zdir, &m.zipPrefix, &xbeOnly);
                 if (xbeOnly) {
                     dashFound = true;
                     lines.push_back(tfmt("%s: %s needs its xboxdashdata folder beside it; not installed", rowSystem(dashIdx).c_str(),
@@ -716,7 +719,9 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             if (!m.src.empty()) matches.push_back(std::move(m));
         }
     }
-    std::stable_sort(matches.begin(), matches.end(), [](const BiosMatch& a, const BiosMatch& b) { return a.file < b.file; });
+    std::stable_sort(matches.begin(), matches.end(), [](const BiosMatch& a, const BiosMatch& b) {
+        return a.file != b.file ? a.file < b.file : a.rank > b.rank;
+    });
 
     // ---- 2. where each goes ----
     std::string raSys, scummExtra;

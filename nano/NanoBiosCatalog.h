@@ -181,8 +181,12 @@ std::string zipMemberSha1(const std::string& path, const ZipEntry& e);
 // A member's contents, inflated (stored or deflated, at most 64 MiB): false on any error.
 bool zipMemberRead(const std::string& path, const ZipEntry& e, std::string* out);
 // The set a zip covers (members by name, size and CRC32 from the directory, then their SHA-1s
-// inflated): nullptr when none. *found gets the matched member names.
+// inflated): nullptr when none. *found gets the matched member names. A bad member beside a good one of
+// the same name does not count against the zip: MAME and FBNeo look a ROM up by its CRC32.
 const ZipSet* zipMatchSet(const std::string& path, std::vector<std::string>* found);
+// The same, with the zip's directory read already; sets: the catalogue's, or a test's own.
+const ZipSet* zipMatchSet(const std::string& path, const std::vector<ZipEntry>& dir, std::vector<std::string>* found,
+                          const std::vector<ZipSet>& sets = zipSets());
 
 // A PS2 BIOS image's ROMVER ("0230AC20080220"): "" when the file has no valid ROMDIR.
 std::string ps2Romver(const std::string& path);
