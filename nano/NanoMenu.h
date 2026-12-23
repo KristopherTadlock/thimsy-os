@@ -889,7 +889,7 @@ private:
     bool saveSetting(SettingSource source, const std::string& key, const std::string& val);
     void settingNotSaved(const std::string& val);   // that message, for a write made another way
     void settingsToggleValue(int nodeIdx);
-    void darkThemeApply(bool on);      // the running apps too, after the setting is stored
+    void darkThemeApply(const std::string& mode);   // the running apps too, after ui_night_mode is stored
     void airplaneModeApply(bool on);   // the radios, latest toggle wins (NanoSettingRows.h)
     void settingsCycleListValue(int nodeIdx, int direction);
     void settingsSetTextValue(int nodeIdx, const std::string& val);
@@ -7123,6 +7123,7 @@ private:
     std::unordered_map<int, unsigned> mSettingsValueWritten;
     unsigned mSettingsValueWrites = 0;
     std::unordered_map<int, std::string> mSettingsValueCache;
+    std::unordered_map<int, std::string> mSettingsUnlisted;   // a list row's value that is none of its choices
     size_t mSettingsBuiltNodes = 0;   // the builder's nodes; External Controllers' rows follow them
     int mSettingsExtPadsListSel = 0;  // the cursor in External Controllers when Player Number opened
 

@@ -1301,24 +1301,26 @@ void NanoMenu::settingsCycleListValue(int nodeIdx, int direction) {
     const auto& n = mSettingsNodes[nodeIdx];
     auto opts = parseListOptions(settingsListOptions(n));
     if (opts.empty()) return;
-    std::string cur = getSettingsCachedValue(nodeIdx);
-    int curIdx = -1;
-    for (int i = 0; i < (int)opts.size(); i++) {
-        if (opts[i].value == cur) { curIdx = i; break; }
-    }
-    int newIdx = curIdx + direction;
-    if (newIdx < 0) newIdx = (int)opts.size() - 1;
-    if (newIdx >= (int)opts.size()) newIdx = 0;
-    if (!saveSetting(n.source, n.key, opts[newIdx].value)) {
+    const std::string cur = getSettingsCachedValue(nodeIdx);
+    std::vector<std::string> values, every;
+    for (const SettingListOption& o : opts) values.push_back(o.value);
+    for (const SettingListOption& o : parseListOptions(n.options)) every.push_back(o.value);
+    // A value that is none of the row's choices stays one more choice (settingrows::steppedChoice), but
+    // not one this platform leaves out (settingsListOptions).
+    if (!cur.empty() && settingrows::choiceIndex(every, cur) < 0) mSettingsUnlisted[nodeIdx] = cur;
+    const auto kept = mSettingsUnlisted.find(nodeIdx);
+    const std::string newVal = settingrows::steppedChoice(
+        values, kept == mSettingsUnlisted.end() ? std::string() : kept->second, cur, direction);
+    if (!saveSetting(n.source, n.key, newVal)) {
         mDisplayDirty = true;
         return;
     }
-    settingsCacheSaved(nodeIdx, opts[newIdx].value);
+    settingsCacheSaved(nodeIdx, newVal);
     if (n.key == "persist.sys.locale") {
         nanoInitLocaleFromSystem();
         buildMenu();
     }
-    if (n.key == "ui_night_mode") darkThemeApply(opts[newIdx].value == "2");   // as the PS3 menus' row
+    if (n.key == "ui_night_mode") darkThemeApply(newVal);   // as the PS3 menus' row
     mDisplayDirty = true;
 }
 

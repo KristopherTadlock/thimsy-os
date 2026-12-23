@@ -13662,16 +13662,19 @@ void NanoMenu::screenCalSliderPreview() {
 }
 
 // Dark Theme, from either row (the PS3 menus' and the Settings tree's), after its write: the stored
-// Secure.ui_night_mode ("1" off, "2" on) does not by itself change the running apps or SystemUI.
-// The real day/night switch goes through UiModeManager (which also stores the setting), off the menu
-// thread, one at a time, the latest choice winning.
-void NanoMenu::darkThemeApply(bool on) {
+// Secure.ui_night_mode ("1" off, "2" on, "0" by the time of day) does not by itself change the
+// running apps or SystemUI. The real day/night switch goes through UiModeManager (which also stores
+// the setting), off the menu thread, one at a time, the latest choice winning.
+void NanoMenu::darkThemeApply(const std::string& mode) {
     static settingrows::LatestToggle latest;
     const unsigned gen = latest.next();
-    std::thread([on, gen] {
+    const char* cmd = mode == "2" ? "cmd uimode night yes 2>/dev/null"
+                    : mode == "1" ? "cmd uimode night no 2>/dev/null"
+                    : mode == "0" ? "cmd uimode night auto 2>/dev/null" : nullptr;
+    std::thread([cmd, gen] {
         static std::mutex order;
         std::lock_guard<std::mutex> lk(order);
-        if (latest.current(gen)) system(on ? "cmd uimode night yes 2>/dev/null" : "cmd uimode night no 2>/dev/null");
+        if (cmd && latest.current(gen)) system(cmd);
     }).detach();
 }
 
@@ -13939,7 +13942,7 @@ void NanoMenu::closePs3Dialog(bool apply) {
                     // toggling OFF simply stops wrapping - no GL work happens on this settings thread.
                     if (!strcmp(b->label, "Half Resolution: Wave"))  mPs3HalfResWave  = (v == "1" || v == "true");
                     if (!strcmp(b->label, "Half Resolution: Clock")) mPs3HalfResClock = (v == "1" || v == "true");
-                    if (!strcmp(b->label, "Dark Theme")) darkThemeApply(v == "2");
+                    if (!strcmp(b->label, "Dark Theme")) darkThemeApply(v);
                     // Bottom Clock on/off: apply live. mPs3BottomClock is cached once at startup
                     // (NanoMenu.cpp constructor) and every render/reveal gate reads the MEMBER, not the
                     // prop, so writeSettingValue alone would not take effect until reboot. Flip the member

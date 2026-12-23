@@ -177,10 +177,10 @@ void NanoMenu::renderSettingsTree() {
             case SettingNodeType::kList: {
                 std::string val = getSettingsCachedValue(nodeIdx);
                 auto opts = parseListOptions(settingsListOptions(node));   // CU-W40-C8-3
-                std::string display = val;
-                for (const auto& o : opts) {
-                    if (o.value == val) { display = trDyn(o.label.c_str()); break; }
-                }
+                std::vector<std::string> values;
+                for (const auto& o : opts) values.push_back(o.value);
+                const int at = settingrows::choiceIndex(values, val);   // "1.30" is the choice 1.3
+                std::string display = at >= 0 ? trDyn(opts[(size_t)at].label.c_str()) : val.c_str();
                 if (display.size() > 25) {
                     size_t cut = 22;
                     while (cut > 0 && ((unsigned char)display[cut] & 0xC0) == 0x80) cut--;   // UTF-8 boundary
