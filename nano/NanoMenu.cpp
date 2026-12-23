@@ -3387,7 +3387,7 @@ if (sRingPrimedCount >= 2) {
                     // Try native libretro launch from DE cache first.
                     // This runs the game directly in NanoMenu's EGL context,
                     // bypassing the Android framework entirely (~T+3.5s).
-                    std::string cacheDir = "/data/system/nano_cache";
+                    std::string cacheDir = NANO_CACHE("nano_cache");
                     std::string cachedCore = cacheDir + "/cores/";
                     std::string cachedRom = cacheDir + "/rom/";
                     std::string romFile, coreFile;
@@ -6068,8 +6068,8 @@ if (sRingPrimedCount >= 2) {
                 if (!pendingCacheWrites.empty()) {
                     std::thread([writes = std::move(pendingCacheWrites)]() {
                         for (const auto& wr : writes) {
-                            mkdir("/data/system/nano_xmb_cache", 0755);
-                            std::string cp = "/data/system/nano_xmb_cache/" + wr.first + ".list";
+                            mkdir(NANO_CACHE("nano_xmb_cache"), 0755);
+                            std::string cp = NANO_CACHE("nano_xmb_cache/") + wr.first + ".list";
                             int cfd = open(cp.c_str(), O_WRONLY|O_CREAT|O_TRUNC, 0644);
                             if (cfd < 0) continue;
                             for (const auto& r : wr.second) {

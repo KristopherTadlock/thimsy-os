@@ -612,11 +612,11 @@ void NanoMenu::startupPreloadStart() {
             pthread_setname_np(pthread_self(), "nano-prefetch");
             setpriority(PRIO_PROCESS, 0, ANDROID_PRIORITY_BACKGROUND);
             std::vector<std::string> files = {NANO_STATE("nano_systems.json")};
-            if (DIR* d = opendir("/data/system/nano_xmb_cache")) {
+            if (DIR* d = opendir(NANO_CACHE("nano_xmb_cache"))) {
                 while (struct dirent* e = readdir(d)) {
                     const size_t n = strlen(e->d_name);
                     if (n > 5 && strcmp(e->d_name + n - 5, ".list") == 0)
-                        files.push_back(std::string("/data/system/nano_xmb_cache/") + e->d_name);
+                        files.push_back(std::string(NANO_CACHE("nano_xmb_cache/")) + e->d_name);
                 }
                 closedir(d);
             }
@@ -6723,14 +6723,14 @@ static void nanoScreenshotProp(const prop_info*& pi, uint32_t& ser, bool& have,
 void maybeNanoScreenshotSecondary() {
     static const prop_info* pi = nullptr; static uint32_t ser = 0; static bool have = false;
     nanoScreenshotProp(pi, ser, have,
-                       "sys.gammaos.nano.shot2", "/data/local/tmp/nano_shot2.ppm",
+                       "sys.gammaos.nano.shot2", NANO_SCRATCH("nano_shot2.ppm"),
                        (sDrmActive && sDrmZeroCopy) ? sAhbTargetSecondary.scanFbo : 0);
 }
 
 void maybeNanoScreenshot() {
     static const prop_info* pi = nullptr; static uint32_t ser = 0; static bool have = false;
     nanoScreenshotProp(pi, ser, have,
-                       "sys.gammaos.nano.shot", "/data/local/tmp/nano_shot.ppm",
+                       "sys.gammaos.nano.shot", NANO_SCRATCH("nano_shot.ppm"),
                        (sDrmActive && sDrmZeroCopy) ? sAhbTarget.scanFbo : 0);
 }
 

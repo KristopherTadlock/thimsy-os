@@ -203,7 +203,7 @@ static GLuint uploadRGBATex(const uint8_t* px, int w, int h) {
 // that into a tiny RGB565 read + upload. Keyed by path+mtime+size so a changed
 // source auto-invalidates. RGB565 raw (not JPEG) so there is NO new dependency and
 // zero decode on load. (issue: album loading slow)
-static const char* kThumbCacheDir = "/data/system/nano_thumb_cache";
+static const char* const kThumbCacheDir = NANO_CACHE("nano_thumb_cache");
 static const int   kThumbCacheVer = 1;
 static bool sThumbCacheDirReady = false;
 static void ensureThumbCacheDir() {

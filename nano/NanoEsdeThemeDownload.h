@@ -63,7 +63,7 @@ const char* const kSystemThemeRoot = NANO_ASSET("nano_esde_themes");
 constexpr const char* kListUrlProp = "persist.gammaos.nano.esde.themes_url";
 constexpr const char* kDefaultListUrl = "https://gitlab.com/es-de/themes/themes-list/-/raw/master/themes.json";
 // The helpers' output and one line per failed step, for a failing install (as esdeRunProc's log).
-constexpr const char* kDiagLog = "/data/local/tmp/esde_dl.log";
+const char* const kDiagLog = NANO_SCRATCH("esde_dl.log");
 // A download counts when the file is bigger than this, whatever the helper's exit status (an error
 // page is smaller; gammaos-net's status was not reliable under Nano's process context).
 constexpr int64_t kMinZipBytes = 1000;

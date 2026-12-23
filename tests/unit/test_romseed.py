@@ -393,7 +393,7 @@ class RomSeedM64Library(util.TestCase):
         M64SaveFolder.TheSameFolderFromNanoAndFromTheAppsList) and the start takes the list's header name."""
         (xmb,) = shipped(self, "NanoMenuXmb.cpp")
         meta = function_body(xmb, "static bool mupenRomMeta(")
-        self.assertIn('"/data/system/nano_mupen_rom_cache2.txt"', meta)
+        self.assertIn('NANO_CACHE("nano_mupen_rom_cache2.txt")', meta)
         self.assertIn("headerName = android::nanom64::javaString(first.data() + 0x20, 20);", meta)
         start = function_body(xmb, "bool android::NanoMenu::mupenDirectIntent(")
         self.assertIn("hname = android::nanom64::launchHeaderName(cfg, md5, hname);", start)

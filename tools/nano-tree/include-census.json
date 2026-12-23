@@ -1065,6 +1065,7 @@
     "nano:NanoMediaFetch.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuPS3.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/android/log.h",
     "shim:compat/include/cutils/properties.h"
    ]
@@ -1192,6 +1193,7 @@
   "NanoMenuNdsBanner.cpp": {
    "includes": [
     "nano:NanoMenu.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -1543,6 +1545,7 @@
     "nano:NanoMediaFetch.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuPS3.h",
+    "nano:platform/seams/Folders.h",
     "shim:compat/include/android/log.h",
     "shim:compat/include/cutils/properties.h"
    ]

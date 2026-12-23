@@ -41332,7 +41332,7 @@ index 812afc70f7b..c31d15827c8 100644
  };
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdeThemeDownload.h b/frameworks/base/cmds/gammaos-nano/NanoEsdeThemeDownload.h
 new file mode 100644
-index 00000000000..e9eaacd1c97
+index 00000000000..8d11355a6cd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdeThemeDownload.h
 @@ -0,0 +1,299 @@
@@ -41401,7 +41401,7 @@ index 00000000000..e9eaacd1c97
 +constexpr const char* kListUrlProp = "persist.gammaos.nano.esde.themes_url";
 +constexpr const char* kDefaultListUrl = "https://gitlab.com/es-de/themes/themes-list/-/raw/master/themes.json";
 +// The helpers' output and one line per failed step, for a failing install (as esdeRunProc's log).
-+constexpr const char* kDiagLog = "/data/local/tmp/esde_dl.log";
++const char* const kDiagLog = NANO_SCRATCH("esde_dl.log");
 +// A download counts when the file is bigger than this, whatever the helper's exit status (an error
 +// page is smaller; gammaos-net's status was not reliable under Nano's process context).
 +constexpr int64_t kMinZipBytes = 1000;
@@ -51577,7 +51577,7 @@ index 00000000000..4e5660e3ae0
 +}  // namespace mediafetch
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
-index dcd7bbaf475..5d7a033681a 100644
+index dcd7bbaf475..43096496e0a 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 @@ -19,6 +19,7 @@
@@ -52863,7 +52863,13 @@ index dcd7bbaf475..5d7a033681a 100644
              } else if (!qrRom.empty() && !qrCore.empty()) {
                  // GammaOS: Ensure rotation uniforms are set for the QR screens.
                  // The QR path runs before render(), which uploads the matrix
-@@ -3348,8 +3392,10 @@ if (sRingPrimedCount >= 2) {
+@@ -3343,13 +3387,15 @@ if (sRingPrimedCount >= 2) {
+                     // Try native libretro launch from DE cache first.
+                     // This runs the game directly in NanoMenu's EGL context,
+                     // bypassing the Android framework entirely (~T+3.5s).
+-                    std::string cacheDir = "/data/system/nano_cache";
++                    std::string cacheDir = NANO_CACHE("nano_cache");
+                     std::string cachedCore = cacheDir + "/cores/";
                      std::string cachedRom = cacheDir + "/rom/";
                      std::string romFile, coreFile;
  
@@ -53871,6 +53877,17 @@ index dcd7bbaf475..5d7a033681a 100644
                              // Guard: don't replace with fewer ROMs when storage
                              // is partially mounted. Two checks:
                              // 1. Path count: if fewer source dirs, storage not ready
+@@ -5811,8 +6068,8 @@ if (sRingPrimedCount >= 2) {
+                 if (!pendingCacheWrites.empty()) {
+                     std::thread([writes = std::move(pendingCacheWrites)]() {
+                         for (const auto& wr : writes) {
+-                            mkdir("/data/system/nano_xmb_cache", 0755);
+-                            std::string cp = "/data/system/nano_xmb_cache/" + wr.first + ".list";
++                            mkdir(NANO_CACHE("nano_xmb_cache"), 0755);
++                            std::string cp = NANO_CACHE("nano_xmb_cache/") + wr.first + ".list";
+                             int cfd = open(cp.c_str(), O_WRONLY|O_CREAT|O_TRUNC, 0644);
+                             if (cfd < 0) continue;
+                             for (const auto& r : wr.second) {
 @@ -5830,6 +6087,13 @@ if (sRingPrimedCount >= 2) {
                  // the media drains below) because a scrape runs while the user is
                  // deep in the Settings submenu with the progress modal up.
@@ -54192,7 +54209,7 @@ index dcd7bbaf475..5d7a033681a 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..c1597e53ae0 100644
+index 88e7cae6699..73e53410a80 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,6 +20,7 @@
@@ -54512,7 +54529,7 @@ index 88e7cae6699..c1597e53ae0 100644
      int64_t catOrderConfigStamp() const;
      void loadCatOrder();
      void saveCatOrder();
-@@ -470,7 +586,13 @@ private:
+@@ -470,10 +586,16 @@ private:
      // Consolidated ROM scan candidate-path builder (replaces the duplicated
      // logic in scanRomPaths / scanOneSystemAsync / bgScanThreadFunc). Honors
      // scanSources when present, else reproduces the legacy default candidates.
@@ -54526,7 +54543,11 @@ index 88e7cae6699..c1597e53ae0 100644
 +    std::vector<std::string> romSeedCandidates(const XmbSystem& sys, const std::string& romsRoot);
      // DE cache path for a system's ROM list, keyed on the stable id.
      std::string xmbCachePath(const XmbSystem& sys) const {
-         return "/data/system/nano_xmb_cache/" + sys.id + ".list";
+-        return "/data/system/nano_xmb_cache/" + sys.id + ".list";
++        return NANO_CACHE("nano_xmb_cache/") + sys.id + ".list";
+     }
+     void scanRomPaths();
+     void forceRescanAllSystems();
 @@ -484,6 +606,15 @@ private:
      bool scanOneSystemAsync(int sysIdx);
      void renderXmb();

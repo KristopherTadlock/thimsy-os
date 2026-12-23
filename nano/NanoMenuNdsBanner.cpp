@@ -4,6 +4,7 @@
 #define LOG_TAG "GammaOSNano"
 
 #include "NanoMenu.h"
+#include "platform/seams/Folders.h"
 
 #include <cutils/properties.h>
 #include <fcntl.h>
@@ -16,7 +17,7 @@
 
 namespace android {
 
-static const char* const kNdsBannerCacheDir = "/data/system/nano_cache/nds_banner";
+static const char* const kNdsBannerCacheDir = NANO_CACHE("nano_cache/nds_banner");
 
 static uint64_t fnv1a64(const std::string& s) {
     uint64_t h = 1469598103934665603ULL;
@@ -169,7 +170,7 @@ void NanoMenu::ndsBannerLoad(const std::string& rom) {
             NdsBannerInfo info;
             const bool ok = ndsReadBanner(rom, info);
             if (ok) { title = info.title; rgba = std::move(info.rgba); }
-            mkdir("/data/system/nano_cache", 0755);
+            mkdir(NANO_CACHE("nano_cache"), 0755);
             mkdir(kNdsBannerCacheDir, 0755);
             writeBannerRecord(cp, ok, title, rgba);
             writeBannerRecord(pp, ok, title, rgba);

@@ -595,7 +595,7 @@ private:
     std::vector<std::string> romSeedCandidates(const XmbSystem& sys, const std::string& romsRoot);
     // DE cache path for a system's ROM list, keyed on the stable id.
     std::string xmbCachePath(const XmbSystem& sys) const {
-        return "/data/system/nano_xmb_cache/" + sys.id + ".list";
+        return NANO_CACHE("nano_xmb_cache/") + sys.id + ".list";
     }
     void scanRomPaths();
     void forceRescanAllSystems();

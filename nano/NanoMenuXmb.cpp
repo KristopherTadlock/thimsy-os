@@ -104,7 +104,7 @@ static bool mupenRomMeta(const std::string& romPath, std::string& md5Hex, std::s
     else { close(fd); return false; }
     // md5 cache: path|size|mtime|md5|crc|name (one ROM per line). The 2: the name is now read as the app's
     // Java reads it (review53 m64seed53), so the first file's raw names are not used again.
-    const char* cachePath = "/data/system/nano_mupen_rom_cache2.txt";
+    const char* cachePath = NANO_CACHE("nano_mupen_rom_cache2.txt");
     char key[640];
     snprintf(key, sizeof key, "%s|%lld|%lld|", romPath.c_str(), (long long)st.st_size, (long long)st.st_mtime);
     {
@@ -333,7 +333,7 @@ void NanoMenu::initXmbSystems() {
     // 0755 on the directory and 0644 on contents so subsequent boots
     // work regardless of capability set. No-op if already correct.
     {
-        const char* cacheDir = "/data/system/nano_xmb_cache";
+        const char* cacheDir = NANO_CACHE("nano_xmb_cache");
         struct stat dst;
         if (stat(cacheDir, &dst) == 0) {
             if (dst.st_uid != 0 || dst.st_gid != 0)
@@ -2719,7 +2719,7 @@ void NanoMenu::scanRomPaths() {
 
         // Save cache to DE storage -- each line is a full ROM path
         {
-            std::string cacheDir = "/data/system/nano_xmb_cache";
+            std::string cacheDir = NANO_CACHE("nano_xmb_cache");
             mkdir(cacheDir.c_str(), 0755);
             std::string cachePath = cacheDir + "/" + sys.id + ".list";
             int cfd = open(cachePath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -2845,7 +2845,7 @@ bool NanoMenu::scanOneSystemAsync(int sysIdx) {
 
         // Update cache file (xmbCachePath keys on the stable id, matching the
         // loader and the bg-scan writer; romDir is NOT the cache key)
-        mkdir("/data/system/nano_xmb_cache", 0755);
+        mkdir(NANO_CACHE("nano_xmb_cache"), 0755);
         std::string cachePath = xmbCachePath(sys);
         int cfd = open(cachePath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (cfd >= 0) {
