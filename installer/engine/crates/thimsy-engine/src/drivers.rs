@@ -1668,7 +1668,7 @@ pub(crate) mod tests {
         // Compiled in the folder only administrators can change.
         let temp = s.find("$env:TMP = $dir").unwrap();
         assert!(s.find("New-AdminFolder $dir $false").unwrap() < temp);
-        assert!(temp < s.find("Add-Type").unwrap());
+        assert!(temp < s.find("Add-Type -TypeDefinition").unwrap());
         // A here-string ends at the start of a line.
         assert!(s.contains("@'\nusing System;") && s.contains("}\n'@\n"));
         assert!(s.contains("-not $engine.HasExited"));

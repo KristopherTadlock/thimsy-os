@@ -937,6 +937,7 @@ fn every_partition_touched_must_be_checkable_on_the_device() {
         f.writes_full = vec!["splloader".into(), "boot_a".into()];
         f.erase_full.clear();
         f.never_write.clear();
+        f.read_back.clear();
         f.unchecked_partitions = unchecked.iter().map(|s| s.to_string()).collect();
     };
     let p = mk("normal", &[("boot_a", 1), ("userdata", pac::REST_OF_DISK)]);
