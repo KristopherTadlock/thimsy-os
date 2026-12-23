@@ -975,6 +975,37 @@ TEST(NanoFileLock, TwoProcessesLoseNoChange) {
     EXPECT_EQ(readCount(file), 2 * kEach);
 }
 
+TEST(ApplyImageDefault, ACoreDefaultClearsTheAppsFields) {
+    SeededLaunch l;
+    l.id = l.romDir = "nds";
+    l.libretro = false;
+    l.packageName = l.launchPkg = "com.example.ds";
+    l.launchIntent = "-n com.example.ds/.Main {file.uri}";
+    l.launchArgs = "--app-args";
+    applyImageDefault({"melondsds_libretro_android.so", "", ""}, &l);
+    EXPECT_EQ(l.id, "nds");
+    EXPECT_TRUE(l.libretro);
+    EXPECT_EQ(l.coreSo, "melondsds_libretro_android.so");
+    EXPECT_EQ(l.packageName, "");
+    EXPECT_EQ(l.launchPkg, "");
+    EXPECT_EQ(l.launchIntent, "");
+    EXPECT_EQ(l.launchArgs, "");
+}
+
+TEST(ApplyImageDefault, AnAppDefaultClearsTheCore) {
+    SeededLaunch l;
+    l.id = l.romDir = "psp";
+    l.coreSo = "ppsspp_libretro_android.so";
+    l.launchArgs = "--core-args";
+    applyImageDefault({"", "org.ppsspp.ppsspp", "-n org.ppsspp.ppsspp/.PpssppActivity"}, &l);
+    EXPECT_FALSE(l.libretro);
+    EXPECT_EQ(l.coreSo, "");
+    EXPECT_EQ(l.packageName, "org.ppsspp.ppsspp");
+    EXPECT_EQ(l.launchPkg, "org.ppsspp.ppsspp");
+    EXPECT_EQ(l.launchIntent, "-n org.ppsspp.ppsspp/.PpssppActivity");
+    EXPECT_EQ(l.launchArgs, "");
+}
+
 TEST(TakeImageDefaults, CoreDefaultReplacesTheSeedPlayer) {
     // parity-02: GBA seeds with Android's gpsp, Linux's default is mgba.
     SeededLaunch gba;

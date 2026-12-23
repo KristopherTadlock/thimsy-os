@@ -1,5 +1,5 @@
 # Linux: build the light profile's emulator set in release images, and default only to installed emulators
-> Implemented in this PR (written, uncompiled here; CI builds and runs the host tests). Part of the Linux parity plan of 2026-12-20 (plan item 3 of 21). Still owed: the device checks (Verification) and the G10 pins (CU-PARITY03-4).
+> Implemented in this PR (written, uncompiled here; CI builds and runs the host tests). Part of the Linux parity plan of 2026-12-20 (plan item 3 of 21). The pins are done (CU-PARITY03-6). Still owed: the device checks (Verification), the hashes, and the melonDS DS core's FetchContent parts as pinned `_EXTRA_DOWNLOADS`.
 
 > **Owner decisions, 2026-12-20.** Kristopher: "We are focusing on the light profile. Seedless will be the default." For arcade: "ship FB Neo core and the MAME 2003 core, but leave the up-to-dated MAME full core out." For the rest the trimmed set applies: no libretro core that only duplicates a standalone emulator already in the image. So this PR builds the light profile's set listed below, DraStic leaves the images, and the DS default becomes SeedlessDS once plan item 17 (SeedlessDS on Linux) lands. Until then melonDS DS is the interim DS default, so the DS pack-in game starts on the first image.
 
@@ -98,7 +98,7 @@ Stored defaults are written once (OA-38), so existing installs keep theirs; the 
 
 ### 4. Pins
 
-- `mupen64plus.mk`: pin `MUPEN64PLUS_GLIDEN64_VERSION` to a GLideN64 release tag at G10, chosen with the Mupen64Plus 2.6.0 parts it builds with.
+- `mupen64plus.mk`: `MUPEN64PLUS_GLIDEN64_VERSION` is pinned to a commit of GLideN64's master (BUILD-2; it has made no release since 4.0, 2020).
 - `libretro-melondsds.mk`: its pin cannot come from I10's lock (Android does not build it); pin an upstream release tag at G10, and record the exception to I10 in DECISIONS.
 - `tools/lint_packages.py` keeps reporting the new packages as pending, as it does for the alpha cores.
 
@@ -143,7 +143,7 @@ Stored defaults are written once (OA-38), so existing installs keep theirs; the 
 - [ ] `imageDefaultsFor` skips emulators that are not installed and orders candidates as described; tests cover each rule.
 - [ ] `mupen64plus.json` and `flycast.json` carry fallback defaults; `retroarch.json` names `melondsds` for nds until plan item 17.
 - [ ] DraStic is not selected in any tier, `linux/package/drastic` is gone and `drastic.json` is not shipped.
-- [ ] `mupen64plus.mk` no longer has `GLIDEN64_VERSION = TODO` after G10, and the pin-source exception is recorded.
+- [x] `mupen64plus.mk` no longer has `GLIDEN64_VERSION = TODO` (BUILD-2), and the pin-source exception is recorded (CU-PARITY03-4, -6).
 - [ ] Host suites pass in CI (`tests/run.sh cxx`, `tests/run.sh linux`).
 - [ ] Device checks 1 to 7 pass, with the root size recorded.
 

@@ -150,6 +150,12 @@ TEST_F(BootTest, FakeQuickResumeAnswersTheFirmwaresByDefault) {
     EXPECT_EQ(r.qrPreviewChecks, 1);
     EXPECT_EQ(r.qrAllowedChecks, 1);
     EXPECT_EQ(r.qrReadyChecks, 1);
+    // The firmware's launch needs no flag: RetroArch's own Auto Load State.
+    boot->quickResumeStarting();
+    EXPECT_EQ(bootRecord().qrStartings, 1);
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get("sys.thimsy.launch.resume", v, "<unset>");
+    EXPECT_STREQ(v, "<unset>");
 }
 
 TEST_F(BootTest, FakeQuickResumeAnswersLinuxsWhenAsked) {
@@ -161,6 +167,11 @@ TEST_F(BootTest, FakeQuickResumeAnswersLinuxsWhenAsked) {
     ASSERT_EQ(property_set("persist.thimsy.qr.closed", "graceful"), 0);
     EXPECT_TRUE(boot->quickResumeAllowed());
     EXPECT_TRUE(boot->quickResumeReady("/storage/1234-ABCD/ROMs/snes/a.sfc"));
+    boot->quickResumeStarting();
+    EXPECT_EQ(bootRecord().qrStartings, 1);
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get("sys.thimsy.launch.resume", v, "");
+    EXPECT_STREQ(v, "1");
 }
 
 TEST(HostConfigQuickResume, ParsesTheBootsAnswers) {

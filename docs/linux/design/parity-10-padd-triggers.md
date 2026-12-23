@@ -38,6 +38,8 @@ Every padd device behaves as gammapad's `TriggerGate` does: the L2/R2 hotkeys fi
 
 ### 1. `core/TriggerGate.{h,cpp}` (new, pure, MIT)
 
+*Since the group review of 2026-12-22 the rules below are one shared header, `nano/NanoTriggerGate.h` (Apache-2.0 OR MIT, written from the same documented rules), and this class is padd's thin adapter over it (CU-GROUP-PARITY-A-6).*
+
 Written from HOTKEYS.md item 7 and TriggerGate.h's documented rules, not copied (padd is MIT, as DECISIONS.md records for SESSION-POWER's battery rule). One instance per padd device, two triggers each (0 left, 1 right).
 
 ```
@@ -68,7 +70,7 @@ The output value on a mirror is in the pad's own range: the gate decides pass or
 
 True when padd acts over a game with the menu hidden and input not dropped (`game_ && !shown_`), Universal Hotkeys on, and either:
 
-- a function button is held and is the system's (`functionHeld()`, which already applies `fnToSystem`, Toolbox's switch), or
+- a function button is held and is the system's (`functionHeld()`, which already applies `fnToSystem`, Toolbox's switch), pressed over the game: a hold that began while the menu was up is the menu's until it is let go, as on Android, where such a press never starts a chord (CU-GROUP-PARITY-A-7), or
 - the hotkey combo is armed (`combo_.armed`, `hkcombo::step`, which already requires no other pad button held and the 200 ms window for stick clicks) and Controller Bindings is on.
 
 This is Android's gate exactly: `GamepadManager::triggerChordAllowed` (wt-android patch :296448-296467) sets `overApp` only with `show_overlay` and `drop_input` not 1, `fnAllowed = hotkeys && functionToSystem(...)` and `comboAllowed = hotkeys && bindings != "0"`, so Controller Bindings gates the combo's block and not the function button's.
@@ -97,7 +99,7 @@ After each `Chords` call (in `hookFor`, `Router.cpp:58-74`, and on its timers) c
 
 ### What stays shared with Android
 
-The rule text is shared through HOTKEYS.md item 7; the code is not, as gammapad lives in `frameworks/native`. `nano/test/fixtures/devkeys/cases.json` is unchanged. No `NanoPad*` header changes.
+The rules are shared as code since the group review of 2026-12-22: `nano/NanoTriggerGate.h` (the press and release points and the gate), tested by `nano/test/fixtures/triggergate/cases.json` in Nano's unit tests and in padd's. gammapad lives in `frameworks/native` and still has its own `TriggerGate.h`; it takes the header at the AOSP job (TODO.md). `nano/test/fixtures/devkeys/cases.json` is unchanged.
 
 ## Dependencies
 

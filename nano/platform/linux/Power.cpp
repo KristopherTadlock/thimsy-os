@@ -168,6 +168,9 @@ class LinuxPower : public nanoplat::Power {
         options_.sessionRequest(verb);
     }
 
+    // The session closes the game before the power goes (linux/docs/session.md, `poweroff`).
+    bool powerActionClosesGame() override { return true; }
+
     Supplies supplies() override { return readSupplies(options_.root).supplies; }
 
     bool usbOnline() override { return readSupplies(options_.root).supplies.usbOnline; }

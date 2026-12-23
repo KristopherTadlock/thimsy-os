@@ -611,24 +611,19 @@ int imageDefaultPlayer(const std::map<std::string, ImageDefault>& defaults, cons
     return -1;
 }
 
+void applyImageDefault(const ImageDefault& d, SeededLaunch* out) {
+    out->libretro = !d.coreSo.empty();
+    out->coreSo = d.coreSo;
+    out->packageName = out->launchPkg = out->libretro ? std::string() : d.package;
+    out->launchIntent = out->libretro ? std::string() : d.intent;
+    out->launchArgs.clear();
+}
+
 void takeImageDefaults(std::vector<SeededLaunch>* systems,
                        const std::map<std::string, ImageDefault>& defaults) {
     for (SeededLaunch& s : *systems) {
         const auto it = findImageDefault(defaults, s.romDir, s.id);
-        if (it == defaults.end()) continue;
-        if (!it->second.coreSo.empty()) {
-            s.libretro = true;
-            s.coreSo = it->second.coreSo;
-            s.packageName.clear();
-            s.launchPkg.clear();
-            s.launchIntent.clear();
-        } else {
-            s.libretro = false;
-            s.coreSo.clear();
-            s.packageName = s.launchPkg = it->second.package;
-            s.launchIntent = it->second.intent;
-        }
-        s.launchArgs.clear();   // the seed player's arguments belong to its emulator
+        if (it != defaults.end()) applyImageDefault(it->second, &s);
     }
 }
 
