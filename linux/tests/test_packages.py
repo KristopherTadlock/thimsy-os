@@ -742,7 +742,7 @@ class CommittedRecipes(unittest.TestCase):
         self.assertRegex((LINUX / "configs/fragments/userland.fragment").read_text(encoding="utf-8"),
                          r"(?m)^BR2_PACKAGE_LIBCURL_OPENSSL=y$")
         fonts = (LINUX / "package/thimsy-fonts/thimsy-fonts.mk").read_text(encoding="utf-8")
-        folder = re.search(r"(?m)^THIMSY_FONTS_DIR = (\S+)$", fonts).group(1)
+        folder = re.search(r"(?m)^THIMSY_FONTS_INSTALL_DIR = (\S+)$", fonts).group(1)
         self.assertIn(",NotoSansCJK-Regular.ttc)", fonts)
         self.assertIn("-DSEEDLESS_CJK_FONT=%s/NotoSansCJK-Regular.ttc" % folder, r["SEEDLESSDS_CONF_OPTS"].split())
         frag = (LINUX / "configs/fragments/features/seedlessds.fragment").read_text(encoding="utf-8")
