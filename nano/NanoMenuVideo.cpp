@@ -2353,8 +2353,10 @@ void NanoMenu::vidDvbSelect(const std::string& file, int pid) {
     mVidDvb = new NanoDvbSub();
     NanoDvbSub* dvb = mVidDvb;
     std::string path = file; int p = pid;
-    mVidDvbThread = std::thread([this, dvb, path, p]() {
-        dvb->open(path, p, &mVidDvbAbort);
+    // The subtitle times count from the same zero as the position they are compared with.
+    const NanoDvbSub::Zero zero = mVidTsMode ? NanoDvbSub::Zero::FirstVideo : NanoDvbSub::Zero::EarliestStream;
+    mVidDvbThread = std::thread([this, dvb, path, p, zero]() {
+        dvb->open(path, p, &mVidDvbAbort, zero);
         mVidDvbReady.store(true);
         mVidDvbLoading.store(false);
     });

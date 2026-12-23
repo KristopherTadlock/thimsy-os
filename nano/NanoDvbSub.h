@@ -3,7 +3,7 @@
 // NanoDvbSub - self-contained DVB subtitle decoder (ETSI EN 300 743) for the
 // GammaOS Nano video player.
 //
-// Reads a whole MPEG-TS file, runs a minimal TS demuxer (PAT -> PMT -> the DVB
+// Reads an MPEG-TS file in pieces with a minimal TS demuxer (PAT -> PMT -> the DVB
 // subtitle elementary stream), reassembles the PES packets on the subtitle PID,
 // decodes the DVB subtitle segments inside them and produces a timeline of
 // ready-to-blit RGBA8 regions, each with an on-screen position and a time range.
@@ -43,12 +43,20 @@ public:
     // full timeline is only decoded when the user actually selects the track.
     static bool probe(const std::string& path, int& outPid);
 
-    // Decode the whole file. If pid >= 0 it is used as the subtitle PID directly
-    // (auto-detect is skipped); otherwise the PAT/PMT are parsed to find the DVB
-    // subtitle stream. Returns false if no DVB subtitle track could be decoded.
+    // What the player's position 0 is. A broadcast's clock (PTS) starts anywhere (19300 s, say), and
+    // each player takes its own zero off; the regions' times are on the same scale.
+    enum class Zero {
+        FirstVideo,       // the first picture's time: NanoTsDemux
+        EarliestStream,   // the earliest first time of picture and sound: the system's extractor
+    };
+
+    // Decode the whole file. If pid >= 0 it is used as the subtitle PID directly;
+    // otherwise the PAT/PMT name the DVB subtitle stream. Returns false if no DVB
+    // subtitle track could be decoded.
     // If abort is non-null it is polled during the (potentially long) streaming
     // read of a large .ts; once set, the decode bails out early and returns false.
-    bool open(const std::string& path, int pid = -1, const std::atomic<bool>* abort = nullptr);
+    bool open(const std::string& path, int pid = -1, const std::atomic<bool>* abort = nullptr,
+              Zero zero = Zero::FirstVideo);
 
     // Release every buffer. After this the object holds no allocated memory.
     void close();

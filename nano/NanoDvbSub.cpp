@@ -5,10 +5,9 @@
 
 #include "NanoDvbSub.h"
 
+#include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <cstring>
-#include <map>
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -755,24 +754,72 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-// Minimal MPEG-TS demuxer: find the subtitle PID and reassemble its PES.
+// Minimal MPEG-TS reading: the program's streams, the player's zero, the subtitle PES.
 // ---------------------------------------------------------------------------
 
 constexpr int TS_PACKET = 188;
+constexpr int64_t kPtsWrap = int64_t(1) << 33;            // a PTS has 33 bits: it starts again after 26.5 hours
+constexpr int64_t kHeadBudget = 8 * 1024 * 1024;          // PAT, PMT and the first pictures are at the head
+constexpr size_t kMaxPes = 6 + 0xffff;                    // the largest PES whose length is given
 
-// Find the byte offset of the first TS sync byte (0x47) such that 0x47 recurs
-// every 188 bytes; handles files with a leading offset.
-long findTsAlignment(const std::vector<uint8_t>& d) {
-    for (long off = 0; off < TS_PACKET && off + 4 * TS_PACKET <= (long)d.size(); off++) {
-        bool ok = true;
-        for (int k = 0; k < 4; k++) {
-            if (d[off + (size_t)k * TS_PACKET] != 0x47) { ok = false; break; }
-        }
-        if (ok) return off;
+// Where 0x47 recurs every 188 bytes for four packets, or -1.
+long findTsAlignment(const uint8_t* d, size_t n) {
+    for (size_t off = 0; off + 4 * TS_PACKET <= n; off++) {
+        if (d[off] == 0x47 && d[off + TS_PACKET] == 0x47 && d[off + 2 * TS_PACKET] == 0x47 &&
+            d[off + 3 * TS_PACKET] == 0x47)
+            return (long)off;
     }
-    // Fallback: first 0x47.
-    for (size_t i = 0; i < d.size(); i++) if (d[i] == 0x47) return (long)i;
     return -1;
+}
+
+struct TsPacket {
+    int pid = 0;
+    bool start = false;               // a section or PES begins in it
+    int cc = 0;                       // continuity counter
+    const uint8_t* payload = nullptr;
+    int len = 0;
+};
+
+// Calls fn(packet) for the file's packets that carry a payload, until fn returns false, `budget` bytes
+// were read (-1: all) or `abort` is set. Reads in pieces: a recording can have gigabytes. A file that
+// does not start as a transport stream is left at once; where bytes are missing later on, the packets
+// are found again.
+template <typename Fn>
+void eachPacket(int fd, int64_t budget, const std::atomic<bool>* abort, Fn&& fn) {
+    std::vector<uint8_t> chunk((size_t)TS_PACKET * 512);
+    bool synced = false;
+    int64_t pos = 0;
+    while (budget < 0 || pos < budget) {
+        if (abort && abort->load()) return;
+        const ssize_t n = pread(fd, chunk.data(), chunk.size(), pos);
+        if (n < TS_PACKET) return;
+        if (!synced || chunk[0] != 0x47) {
+            const long at = findTsAlignment(chunk.data(), (size_t)n);
+            if (at < 0 && !synced) return;
+            synced = true;
+            if (at != 0) {
+                pos += at > 0 ? (int64_t)at : (int64_t)n;
+                continue;
+            }
+        }
+        const int nPkts = (int)(n / TS_PACKET);
+        pos += (int64_t)nPkts * TS_PACKET;
+        for (int i = 0; i < nPkts; i++) {
+            const uint8_t* pkt = chunk.data() + (size_t)i * TS_PACKET;
+            if (pkt[0] != 0x47 || (pkt[1] & 0x80)) continue;   // out of step, or received with errors
+            const int afc = (pkt[3] >> 4) & 0x03;
+            if (!(afc & 0x01)) continue;                       // no payload
+            const int off = afc == 0x03 ? 5 + pkt[4] : 4;
+            if (off >= TS_PACKET) continue;
+            TsPacket p;
+            p.pid = ((pkt[1] & 0x1f) << 8) | pkt[2];
+            p.start = (pkt[1] & 0x40) != 0;
+            p.cc = pkt[3] & 0x0f;
+            p.payload = pkt + off;
+            p.len = TS_PACKET - off;
+            if (!fn(p)) return;
+        }
+    }
 }
 
 // Section reassembler for PSI (PAT/PMT). Collects payload across TS packets
@@ -814,7 +861,7 @@ struct SectionAssembler {
 
 // Parse the PAT section, return the first program's PMT PID (-1 if none).
 int parsePat(const std::vector<uint8_t>& s) {
-    if (s.size() < 8) return -1;
+    if (s.size() < 8 || s[0] != 0x00 || !(s[5] & 0x01)) return -1;   // table_id, current_next
     int sectionLen = ((s[1] & 0x0f) << 8) | s[2];
     int end = 3 + sectionLen - 4;  // minus CRC32
     int i = 8;  // skip table_id, len, transport_stream_id(2), ver/cur(1), sec_num, last_sec_num
@@ -827,117 +874,170 @@ int parsePat(const std::vector<uint8_t>& s) {
     return -1;
 }
 
-// Parse a PMT section. Sets subtitlePid to the elementary PID whose stream_type
-// is 0x06 carrying a DVB subtitling_descriptor (tag 0x59). Returns true if found.
-bool parsePmt(const std::vector<uint8_t>& s, int& subtitlePid) {
-    if (s.size() < 12) return false;
+// What the PMT says of the program.
+struct Program {
+    int videoPid = -1;            // the one NanoTsDemux plays: the first
+    std::vector<int> audioPids;
+    int subPid = -1;
+};
+
+// Parse a PMT section. The subtitle PID is that of the stream (stream_type 0x06) with a DVB
+// subtitling_descriptor (tag 0x59); without one, that of the first such stream that no descriptor says
+// is something else. Returns whether the section was a PMT.
+bool parsePmt(const std::vector<uint8_t>& s, Program& prog) {
+    if (s.size() < 12 || s[0] != 0x02 || !(s[5] & 0x01)) return false;   // table_id, current_next
+    prog = Program();
     int sectionLen = ((s[1] & 0x0f) << 8) | s[2];
     int end = 3 + sectionLen - 4;  // minus CRC32
     if (end > (int)s.size()) end = (int)s.size();
     int programInfoLen = ((s[10] & 0x0f) << 8) | s[11];
     int i = 12 + programInfoLen;
 
-    int firstStreamType06 = -1;  // fallback: any private-data stream
+    int unnamed = -1;             // the first private stream that may be subtitles
     while (i + 5 <= end) {
         int streamType = s[i];
         int pid = ((s[i + 1] & 0x1f) << 8) | s[i + 2];
         int esInfoLen = ((s[i + 3] & 0x0f) << 8) | s[i + 4];
-        int descStart = i + 5;
-        int descEnd = descStart + esInfoLen;
+        int descEnd = i + 5 + esInfoLen;
         if (descEnd > end) descEnd = end;
 
-        if (streamType == 0x06) {
-            if (firstStreamType06 < 0) firstStreamType06 = pid;
-            // Scan descriptors for the DVB subtitling_descriptor (tag 0x59).
-            int d = descStart;
-            while (d + 2 <= descEnd) {
-                int tag = s[d];
-                int dlen = s[d + 1];
-                if (tag == 0x59) {
-                    subtitlePid = pid;
-                    return true;
-                }
-                d += 2 + dlen;
+        bool audio = streamType == 0x03 || streamType == 0x04 || streamType == 0x0f ||
+                     streamType == 0x11 || streamType == 0x81 || streamType == 0x87;
+        if (streamType == 0x01 || streamType == 0x02 || streamType == 0x1b || streamType == 0x24) {
+            if (prog.videoPid < 0) prog.videoPid = pid;
+        } else if (streamType == 0x06) {
+            bool subtitles = false, other = false;
+            for (int d = i + 5; d + 2 <= descEnd; d += 2 + s[d + 1]) {
+                const int tag = s[d];
+                if (tag == 0x59) subtitles = true;
+                else if (tag == 0x6a || tag == 0x7a || tag == 0x7b || tag == 0x7c) audio = true;  // AC-3, E-AC-3, DTS, AAC
+                else if (tag != 0x0a && tag != 0x52) other = true;   // teletext and others; not a language or a stream number
             }
+            if (subtitles) { if (prog.subPid < 0) prog.subPid = pid; }
+            else if (!audio && !other && unnamed < 0) unnamed = pid;
         }
+        if (audio) prog.audioPids.push_back(pid);
         i = descEnd;
     }
-    // No explicit subtitling_descriptor: fall back to the first 0x06 stream.
-    if (firstStreamType06 >= 0) { subtitlePid = firstStreamType06; return true; }
-    return false;
+    if (prog.subPid < 0) prog.subPid = unnamed;
+    return true;
 }
 
-// PES reassembler for the subtitle PID.
+// The first program's streams, from the file's head: read until its PMT names subtitles.
+void findProgram(int fd, const std::atomic<bool>* abort, Program& prog) {
+    int pmtPid = -1;
+    SectionAssembler patAsm, pmtAsm;
+    std::vector<uint8_t> section;
+    eachPacket(fd, kHeadBudget, abort, [&](const TsPacket& p) {
+        if (p.pid == 0) {
+            if (patAsm.feed(p.payload, p.len, p.start, section)) {
+                const int found = parsePat(section);
+                if (found >= 0 && found != pmtPid) { pmtPid = found; pmtAsm = SectionAssembler(); }
+            }
+        } else if (p.pid == pmtPid && pmtAsm.feed(p.payload, p.len, p.start, section)) {
+            parsePmt(section, prog);
+        }
+        return prog.subPid < 0;
+    });
+}
+
+// The PTS (90 kHz) of the PES that begins at `pes`; false when it is not one or has none.
+bool pesPts(const uint8_t* pes, size_t len, int64_t& pts) {
+    if (len < 14 || pes[0] != 0x00 || pes[1] != 0x00 || pes[2] != 0x01) return false;
+    if ((pes[6] & 0xc0) != 0x80 || !(pes[7] & 0x80) || pes[8] < 5) return false;
+    const uint8_t* p = pes + 9;
+    pts = ((int64_t)(p[0] & 0x0e) << 29) | ((int64_t)p[1] << 22) | ((int64_t)(p[2] & 0xfe) << 14) |
+          ((int64_t)p[3] << 7) | (int64_t)(p[4] >> 1);
+    return true;
+}
+
+// a - b for two PTS less than 13 hours apart, whichever side of the counter's wrap each is on.
+int64_t ptsDiff(int64_t a, int64_t b) {
+    int64_t d = (a - b) & (kPtsWrap - 1);
+    return d >= kPtsWrap / 2 ? d - kPtsWrap : d;
+}
+
+// The PTS the player calls 0 (NanoDvbSub::Zero). False when the head has none.
+bool findZero(int fd, const Program& prog, NanoDvbSub::Zero zero, const std::atomic<bool>* abort, int64_t& pts) {
+    std::vector<int> wait;                       // the streams whose first PTS is still to come
+    if (prog.videoPid >= 0) wait.push_back(prog.videoPid);
+    if (zero == NanoDvbSub::Zero::EarliestStream)
+        wait.insert(wait.end(), prog.audioPids.begin(), prog.audioPids.end());
+    if (wait.empty()) return false;
+    bool found = false;
+    eachPacket(fd, kHeadBudget, abort, [&](const TsPacket& p) {
+        if (!p.start) return true;
+        const auto it = std::find(wait.begin(), wait.end(), p.pid);
+        int64_t first = 0;
+        if (it == wait.end() || !pesPts(p.payload, (size_t)p.len, first)) return true;
+        if (!found || ptsDiff(first, pts) < 0) pts = first;
+        found = true;
+        wait.erase(it);
+        return !wait.empty();
+    });
+    return found;
+}
+
+// PES reassembler for the subtitle PID. A PES with a lost packet is left out: what comes after the gap
+// would be read as something else.
 struct PesAssembler {
     std::vector<uint8_t> buf;
     bool started = false;
     int lastCc = -1;
 
-    // Called with the accumulated PES at each start. Returns whether a complete
-    // PES was flushed (always emits the previous one when a new start arrives).
-    void feed(const uint8_t* payload, int len, bool pusi, int cc,
-              std::vector<std::vector<uint8_t>>& pesOut) {
-        // Continuity check (best-effort; the test file is clean).
-        if (started && lastCc >= 0) {
-            int expected = (lastCc + 1) & 0x0f;
-            if (cc != expected) {
-                // Discontinuity: keep going, the PES length still bounds us.
-            }
-        }
-        lastCc = cc;
-
-        if (pusi) {
-            if (started && !buf.empty()) {
-                pesOut.push_back(buf);
-            }
-            buf.clear();
-            buf.insert(buf.end(), payload, payload + len);
-            started = true;
-        } else if (started) {
-            buf.insert(buf.end(), payload, payload + len);
-        }
+    // The whole PES's size, or 0 when it does not say.
+    size_t length() const {
+        if (buf.size() < 6) return 0;
+        const size_t n = ((size_t)buf[4] << 8) | buf[5];
+        return n ? 6 + n : 0;
     }
 
-    void flush(std::vector<std::vector<uint8_t>>& pesOut) {
-        if (started && !buf.empty()) pesOut.push_back(buf);
+    void drop() {
         buf.clear();
         started = false;
     }
+
+    // Calls whole(pes) for each PES that is complete with this packet.
+    template <typename Fn>
+    void feed(const TsPacket& p, Fn&& whole) {
+        if (p.start) {
+            finish(whole);
+            buf.assign(p.payload, p.payload + p.len);
+            started = true;
+        } else {
+            if (!started || p.cc == lastCc) return;   // a packet may be sent twice
+            if (p.cc != ((lastCc + 1) & 0x0f) || buf.size() + (size_t)p.len > kMaxPes + TS_PACKET) {
+                drop();
+                return;
+            }
+            buf.insert(buf.end(), p.payload, p.payload + p.len);
+        }
+        lastCc = p.cc;
+        const size_t want = length();
+        if (want && buf.size() >= want) {
+            buf.resize(want);
+            whole(buf);
+            drop();
+        }
+    }
+
+    // The next PES begins, or the file ends: one that does not give its length ends here.
+    template <typename Fn>
+    void finish(Fn&& whole) {
+        if (started && !length()) whole(buf);
+        drop();
+    }
 };
 
-// Extract the 33-bit PTS (seconds) and the payload start from a PES packet.
-// Returns false if no valid PTS / not a private_stream_1 PES.
-bool parsePesHeader(const std::vector<uint8_t>& pes, double& ptsSec,
+// The payload of a private_stream_1 PES, and its PTS (90 kHz), -1 without one. False for anything else.
+bool parsePesHeader(const std::vector<uint8_t>& pes, int64_t& pts,
                     const uint8_t*& payload, size_t& payloadLen) {
     if (pes.size() < 9) return false;
-    if (!(pes[0] == 0x00 && pes[1] == 0x00 && pes[2] == 0x01)) return false;
-    // stream_id pes[3]; for DVB subtitles it is private_stream_1 (0xBD).
-    int pesPacketLen = (pes[4] << 8) | pes[5];
-    (void)pesPacketLen;
-
-    // Optional PES header present for stream ids other than padding/etc.
-    if ((pes[6] & 0xc0) != 0x80) {
-        // Not the expected '10' marker; bail.
-        return false;
-    }
-    int ptsDtsFlags = (pes[7] >> 6) & 0x03;
-    int headerDataLen = pes[8];
-    size_t headerEnd = 9 + (size_t)headerDataLen;
+    if (!(pes[0] == 0x00 && pes[1] == 0x00 && pes[2] == 0x01 && pes[3] == 0xbd)) return false;
+    if ((pes[6] & 0xc0) != 0x80) return false;   // not the expected '10' marker
+    const size_t headerEnd = 9 + (size_t)pes[8];
     if (headerEnd > pes.size()) return false;
-
-    if (ptsDtsFlags & 0x02) {
-        if (pes.size() < 14) return false;
-        const uint8_t* p = pes.data() + 9;
-        uint64_t pts =
-            ((uint64_t)(p[0] & 0x0e) << 29) |
-            ((uint64_t)(p[1]) << 22) |
-            ((uint64_t)(p[2] & 0xfe) << 14) |
-            ((uint64_t)(p[3]) << 7) |
-            ((uint64_t)(p[4] & 0xfe) >> 1);
-        ptsSec = (double)pts / 90000.0;
-    } else {
-        ptsSec = -1.0;  // no PTS
-    }
+    if (!pesPts(pes.data(), pes.size(), pts)) pts = -1;
 
     payload = pes.data() + headerEnd;
     payloadLen = pes.size() - headerEnd;
@@ -962,188 +1062,67 @@ void NanoDvbSub::close() {
 
 bool NanoDvbSub::probe(const std::string& path, int& outPid) {
     outPid = -1;
-    int fd = ::open(path.c_str(), O_RDONLY);
+    const int fd = ::open(path.c_str(), O_RDONLY);
     if (fd < 0) return false;
-    std::vector<uint8_t> head(64 * 1024);
-    ssize_t hn = ::read(fd, head.data(), head.size());
-    if (hn < 4 * TS_PACKET) { ::close(fd); return false; }
-    head.resize((size_t)hn);
-    long align = findTsAlignment(head);
-    if (align < 0) { ::close(fd); return false; }
-    head.clear(); head.shrink_to_fit();
-
-    int pmtPid = -1, subPid = -1;
-    SectionAssembler patAsm;
-    std::map<int, SectionAssembler> pmtAsm;
-    const int kChunkPkts = 512;
-    const int64_t kBudget = 8 * 1024 * 1024;        // PAT/PMT live at the head; cap the scan
-    std::vector<uint8_t> chunk((size_t)TS_PACKET * kChunkPkts);
-    int64_t pos = align;
-    while (subPid < 0 && pos - align < kBudget) {
-        ssize_t n = pread(fd, chunk.data(), chunk.size(), pos);
-        if (n < TS_PACKET) break;
-        int nPkts = (int)(n / TS_PACKET);
-        pos += (int64_t)nPkts * TS_PACKET;
-        for (int i = 0; i < nPkts && subPid < 0; i++) {
-            const uint8_t* pkt = chunk.data() + (size_t)i * TS_PACKET;
-            if (pkt[0] != 0x47) continue;
-            int p = ((pkt[1] & 0x1f) << 8) | pkt[2];
-            bool pusi = (pkt[1] & 0x40) != 0;
-            int afc = (pkt[3] >> 4) & 0x03;
-            int payloadOff = 4;
-            if (afc == 0x02) continue;
-            if (afc == 0x03) { int afLen = pkt[4]; payloadOff = 5 + afLen; }
-            if (payloadOff >= TS_PACKET) continue;
-            const uint8_t* payload = pkt + payloadOff;
-            int payloadLen = TS_PACKET - payloadOff;
-            if (p == 0x0000) {
-                std::vector<uint8_t> section;
-                if (patAsm.feed(payload, payloadLen, pusi, section)) {
-                    int found = parsePat(section);
-                    if (found >= 0) { pmtPid = found; pmtAsm.emplace(pmtPid, SectionAssembler()); }
-                }
-            } else if (pmtPid >= 0 && p == pmtPid) {
-                std::vector<uint8_t> section;
-                if (pmtAsm[pmtPid].feed(payload, payloadLen, pusi, section)) {
-                    int found = -1;
-                    if (parsePmt(section, found)) subPid = found;
-                }
-            }
-        }
-        if (n < (ssize_t)chunk.size()) break;
-    }
+    Program prog;
+    findProgram(fd, nullptr, prog);
     ::close(fd);
-    outPid = subPid;
-    return subPid >= 0;
+    outPid = prog.subPid;
+    return outPid >= 0;
 }
 
-bool NanoDvbSub::open(const std::string& path, int pid, const std::atomic<bool>* abort) {
+bool NanoDvbSub::open(const std::string& path, int pid, const std::atomic<bool>* abort, Zero zero) {
     close();
-
-    // Stream the file in TS-packet-aligned chunks (never load the whole file -
-    // real DVB .ts recordings can be gigabytes; only the small decoded subtitle
-    // timeline is kept). Single pass: discover PAT -> PMT -> the subtitle PID and
-    // reassemble that PID's PES along the way. The PMT sits at the very start of a
-    // well-formed stream, before any subtitle PES, so nothing is missed.
-    int fd = ::open(path.c_str(), O_RDONLY);
+    const int fd = ::open(path.c_str(), O_RDONLY);
     if (fd < 0) return false;
 
-    // Detect the sync alignment from a header chunk.
-    std::vector<uint8_t> head(64 * 1024);
-    ssize_t hn = ::read(fd, head.data(), head.size());
-    if (hn < 4 * TS_PACKET) { ::close(fd); return false; }
-    head.resize((size_t)hn);
-    long align = findTsAlignment(head);
-    if (align < 0) { ::close(fd); return false; }
-    head.clear(); head.shrink_to_fit();
+    Program prog;
+    findProgram(fd, abort, prog);
+    const int subPid = pid >= 0 ? pid : prog.subPid;
+    if (subPid < 0) { ::close(fd); return false; }
+    int64_t zeroPts = 0;
+    const bool haveZero = findZero(fd, prog, zero, abort, zeroPts);
 
-    int pmtPid = -1;
-    int subPid = pid;  // if >= 0, use directly (auto-detect skipped)
-    SectionAssembler patAsm;
-    std::map<int, SectionAssembler> pmtAsm;
-    PesAssembler pesAsm;
-    std::vector<std::vector<uint8_t>> pesList;
-
-    const int kChunkPkts = 512;                                  // ~94 KB per read
-    std::vector<uint8_t> chunk((size_t)TS_PACKET * kChunkPkts);
-    int64_t pos = align;
-    for (;;) {
-        if (abort && abort->load()) { ::close(fd); close(); return false; }   // cancelled (deselect/teardown)
-        ssize_t n = pread(fd, chunk.data(), chunk.size(), pos);
-        if (n < TS_PACKET) break;
-        int nPkts = (int)(n / TS_PACKET);
-        pos += (int64_t)nPkts * TS_PACKET;
-        for (int i = 0; i < nPkts; i++) {
-            const uint8_t* pkt = chunk.data() + (size_t)i * TS_PACKET;
-            if (pkt[0] != 0x47) continue;
-            int p = ((pkt[1] & 0x1f) << 8) | pkt[2];
-            bool pusi = (pkt[1] & 0x40) != 0;
-            int cc = pkt[3] & 0x0f;
-            int afc = (pkt[3] >> 4) & 0x03;
-            int payloadOff = 4;
-            if (afc == 0x02) continue;       // adaptation only, no payload
-            if (afc == 0x03) { int afLen = pkt[4]; payloadOff = 5 + afLen; }
-            if (payloadOff >= TS_PACKET) continue;
-            const uint8_t* payload = pkt + payloadOff;
-            int payloadLen = TS_PACKET - payloadOff;
-
-            if (subPid < 0) {
-                if (p == 0x0000) {
-                    std::vector<uint8_t> section;
-                    if (patAsm.feed(payload, payloadLen, pusi, section)) {
-                        int found = parsePat(section);
-                        if (found >= 0) { pmtPid = found; pmtAsm.emplace(pmtPid, SectionAssembler()); }
-                    }
-                } else if (pmtPid >= 0 && p == pmtPid) {
-                    std::vector<uint8_t> section;
-                    if (pmtAsm[pmtPid].feed(payload, payloadLen, pusi, section)) {
-                        int found = -1;
-                        if (parsePmt(section, found)) subPid = found;
-                    }
-                }
-            }
-            if (subPid >= 0 && p == subPid)
-                pesAsm.feed(payload, payloadLen, pusi, cc, pesList);
-        }
-        if (n < (ssize_t)chunk.size()) break;   // short read => EOF
-    }
-    ::close(fd);
-    pesAsm.flush(pesList);
-
-    if (pesList.empty()) return false;
-
-    // Decode each PES payload into display sets, carrying the PTS.
+    // Each PES is decoded as it is complete, so only the timeline stays in memory.
     DvbSubDecoder dec;
     std::vector<DvbSubDecoder::DisplaySet> sets;
+    PesAssembler pesAsm;
     double lastPts = 0;
     bool haveLastPts = false;
-
-    for (auto& pes : pesList) {
-        double ptsSec = -1.0;
+    auto whole = [&](const std::vector<uint8_t>& pes) {
+        int64_t pts = -1;
         const uint8_t* payload = nullptr;
         size_t payloadLen = 0;
-        if (!parsePesHeader(pes, ptsSec, payload, payloadLen)) continue;
-        if (ptsSec < 0) {
-            // Use the previous PTS for non-dated stuffing packets.
-            if (!haveLastPts) continue;
-            ptsSec = lastPts;
-        } else {
-            lastPts = ptsSec;
+        if (!parsePesHeader(pes, pts, payload, payloadLen)) return;
+        if (pts >= 0) {
+            lastPts = (double)(haveZero ? ptsDiff(pts, zeroPts) : pts) / 90000.0;
             haveLastPts = true;
         }
-        if (!payload || payloadLen < 2) continue;
-        dec.decode(payload, payloadLen, ptsSec, sets);
-    }
+        if (haveLastPts) dec.decode(payload, payloadLen, lastPts, sets);   // without a PTS: goes with the last
+    };
+    eachPacket(fd, -1, abort, [&](const TsPacket& p) {
+        if (p.pid == subPid) pesAsm.feed(p, whole);
+        return true;
+    });
+    ::close(fd);
+    if (abort && abort->load()) return false;   // cancelled (deselect/teardown)
+    pesAsm.finish(whole);
 
     mDisplayWidth = dec.displayWidth();
     mDisplayHeight = dec.displayHeight();
 
-    // Build the timeline. Each display set with regions becomes visible until
-    // the next display set for the same page; a clearing (empty) display set
-    // ends the currently visible regions.
-    //
-    // We track the index range of regions emitted by the last non-empty set so
-    // a subsequent set (clearing or new) can close their endSec.
+    // The timeline: a display set shows until the next one, which may be empty (it clears the screen).
     constexpr double kLastDuration = 8.0;
-    size_t firstOfCurrent = 0;
-    bool haveCurrent = false;
-
-    for (auto& ds : sets) {
-        // A new display set ends the previously open regions.
-        if (haveCurrent) {
-            for (size_t i = firstOfCurrent; i < mRegions.size(); i++) {
-                mRegions[i].endSec = ds.pts;
-            }
-            haveCurrent = false;
-        }
-
-        if (ds.regions.empty()) continue;  // clearing set: emit nothing new
-
-        firstOfCurrent = mRegions.size();
-        for (auto& r : ds.regions) {
+    std::stable_sort(sets.begin(), sets.end(),
+                     [](const DvbSubDecoder::DisplaySet& a, const DvbSubDecoder::DisplaySet& b) { return a.pts < b.pts; });
+    for (size_t i = 0; i < sets.size(); i++) {
+        const double start = sets[i].pts;
+        const double end = i + 1 < sets.size() ? sets[i + 1].pts : start + kLastDuration;
+        if (end <= start) continue;
+        for (auto& r : sets[i].regions) {
             Region out;
-            out.startSec = ds.pts;
-            out.endSec = ds.pts + kLastDuration;  // provisional; fixed by next set
+            out.startSec = start;
+            out.endSec = end;
             out.x = r.x;
             out.y = r.y;
             out.w = r.w;
@@ -1151,7 +1130,6 @@ bool NanoDvbSub::open(const std::string& path, int pid, const std::atomic<bool>*
             out.rgba = std::move(r.rgba);
             mRegions.push_back(std::move(out));
         }
-        haveCurrent = true;
     }
 
     mOpen = !mRegions.empty();

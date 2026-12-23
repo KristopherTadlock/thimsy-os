@@ -142,6 +142,7 @@ NanoTriggerKeys_test	-	-
 NanoTriggerPins_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp NanoTriggerPins.cpp	-
 NanoAppRefresh_test	NanoAppRefresh.cpp	-
 NanoTriggerGate_test	NanoJson.cpp	-
+NanoDvbSub_test	NanoDvbSub.cpp	-
 NanoFedQueue_test	-	-
 NanoLogUrl_test	-	-
 NanoVidContainer_test	-	-
