@@ -15,7 +15,8 @@
 #include "NanoMenu.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuPS3.h"   // ps3:: layout for the XMB Y prompt
-#include "NanoAppFiles.h"  // sdCanon, sdUnder
+#include "NanoAppFiles.h"  // sdCanon, sdUnder, sdOnShare
+#include "NanoBiosUtil.h"  // rawView, appView
 #include "NanoLaunch.h"    // shellQuote
 #include "NanoRaConfig.h"
 #include "platform/seams/Apps.h"            // the RetroArch stop and grant (CU-W40-C1)
@@ -381,15 +382,16 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
 
     // Normalise a path to one stable identity for de-duping AND display. /storage/emulated/0,
     // /data/media/0 and /sdcard are three separate mount VIEWS of the same internal storage
-    // (realpath does NOT collapse the two FUSE mounts), so fold them all to the familiar
-    // /storage/emulated/0 form users recognise; realpath first resolves the /sdcard symlink and
-    // any case variants of an existing dir.
-    auto norm = [](const std::string& p) -> std::string {
-        char rp[4096]; std::string q = realpath(p.c_str(), rp) ? std::string(rp) : p;
-        if (q.rfind("/data/media/0/", 0) == 0)      q = "/storage/emulated/0/" + q.substr(14);
-        else if (q.rfind("/sdcard/", 0) == 0)       q = "/storage/emulated/0/" + q.substr(8);
-        else if (q == "/data/media/0")              q = "/storage/emulated/0";
-        return q;
+    // (realpath does NOT collapse the two FUSE mounts), and /storage/<volume> and
+    // /mnt/media_rw/<volume> two of a card, so fold them all to the familiar /storage form users
+    // recognise; realpath first resolves the /sdcard symlink and any case variants of an existing
+    // dir. A folder on a network share is taken as it is written: this is the render thread, and a
+    // look at a share whose server is gone does not return.
+    const std::vector<std::string> shares = mountedShareNames();
+    auto norm = [&shares](const std::string& p) -> std::string {
+        char rp[4096];
+        const std::string q = !sdOnShare(p, shares) && realpath(p.c_str(), rp) ? std::string(rp) : p;
+        return nanobios::appView(nanobios::rawView(q));
     };
 
     // Read-only: the DEFAULT folders (built-in ROMs/<romDir> candidates across internal +
@@ -410,11 +412,15 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
         }
         activeCount.push_back({norm(ap), cnt});
     }
+    // Scanned whatever default folders are removed: this device's own folders for a card's system
+    // (OA-56) and the path set by property. They are shown, but Y has nothing to remove.
+    std::set<std::string> fixedPaths = {scanPathOverride(sys)};
+    for (const auto& src : sys.deviceSources) fixedPaths.insert(src.type == 0 ? src.value : src.rawHint);
     int defaultShown = 0;
     std::vector<std::string> cands = buildScanCandidates(sys);
     for (const auto& cp : cands) {
-        struct stat st;
-        if (stat(cp.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) continue;   // only real, existing dirs
+        struct stat st;   // only real, existing dirs; one on a share is not looked at (norm)
+        if (!sdOnShare(cp, shares) && (stat(cp.c_str(), &st) != 0 || !S_ISDIR(st.st_mode))) continue;
         std::string c = norm(cp);
         bool dup = false;
         for (const auto& s : shownNorm) if (s == c) { dup = true; break; }
@@ -422,7 +428,8 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
         shownNorm.push_back(c);
         int cnt = 0;
         for (const auto& ac : activeCount) if (ac.first == c) { cnt = ac.second; break; }
-        Ps3Item it; it.label = c; it.kind = PS3_GS_DEFFOLDER; it.a = -1;   // default folder; Y removes it
+        Ps3Item it; it.label = c; it.a = -1;   // default folder; Y removes it
+        it.kind = fixedPaths.count(cp) ? PS3_GS_FIELD : PS3_GS_DEFFOLDER;
         // Alias = last path component (ROMs/<alias> or /<alias>), lowercased -- the key stored in
         // disabledDefaultFolders so removing here drops that alias from every mount it maps to.
         { size_t sl = c.rfind('/'); std::string al = (sl == std::string::npos) ? c : c.substr(sl + 1);
@@ -776,8 +783,8 @@ bool NanoMenu::fbWaiting() const {
 void NanoMenu::gsFolderSelect(const std::string& path) {
     if (mGsEditIdx < 0 || mGsEditIdx >= (int)mXmbSystems.size() || path.empty()) return;
     const XmbSystem& s = mXmbSystems[mGsEditIdx];
-    // Skip duplicates.
-    for (const auto& src : s.scanSources) if (src.value == path) {
+    // Skip duplicates, however the folder is spelled (/storage/<card> and /mnt/media_rw/<card>).
+    for (const auto& src : s.scanSources) if (nanobios::rawView(src.value) == nanobios::rawView(path)) {
         if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDERBROWSE) mPs3Stack.pop_back();
         return;
     }

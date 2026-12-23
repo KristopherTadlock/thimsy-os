@@ -47,6 +47,13 @@ bool sdUnder(const std::string& a, const std::string& b) {
     return a == b || (a.size() > b.size() && a.compare(0, b.size(), b) == 0 && a[b.size()] == '/');
 }
 
+bool sdOnShare(const std::string& p, const std::vector<std::string>& shareNames) {
+    if (sdUnder(p, "/mnt/shares")) return true;
+    for (const auto& n : shareNames)
+        if (!n.empty() && sdUnder(p, "/storage/" + n)) return true;
+    return false;
+}
+
 bool sdTooBroad(const std::string& src, bool esdeItself) {
     const std::string c = sdCanon(src);
     auto isRoot = [](const std::string& d) {

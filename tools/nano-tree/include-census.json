@@ -1347,6 +1347,7 @@
   "NanoMenuPS3Folder.cpp": {
    "includes": [
     "nano:NanoAppFiles.h",
+    "nano:NanoBiosUtil.h",
     "nano:NanoI18n.h",
     "nano:NanoLaunch.h",
     "nano:NanoMenu.h",

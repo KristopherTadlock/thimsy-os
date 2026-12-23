@@ -2192,7 +2192,8 @@ void NanoMenu::gsAutoAddTick() {
                 }
             }
             bool dup = false;
-            for (const auto& src : s.scanSources) if (src.value == full) { dup = true; break; }
+            for (const auto& src : s.scanSources)   // the same folder, however it is spelled
+                if (nanobios::rawView(src.value) == nanobios::rawView(full)) { dup = true; break; }
             if (dup) continue;
             ScanSource src; src.type = 0; src.value = full; src.subfolders = 1; s.scanSources.push_back(src);
             invalidateSystemScan(s);
@@ -2252,6 +2253,14 @@ void NanoMenu::gsAutoAddTick() {
     }
     if (!next.empty()) gsAutoAddFromRoot(next);
     if (!nextQuiet.empty()) gsAutoAddFromRoot(nextQuiet, true);   // queued again if `next` started a scan
+}
+
+std::string NanoMenu::scanPathOverride(const XmbSystem& sys) {
+    char v[PROPERTY_VALUE_MAX] = {};
+    char propKey[160];
+    snprintf(propKey, sizeof(propKey), "persist.gammaos.nano.xmb.%s.path", sys.id.c_str());
+    property_get(propKey, v, "");
+    return v;
 }
 
 // Build the ordered, de-duplicated list of directories to scan for a system's
@@ -2353,11 +2362,8 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys, boo
     }
 
     // 3. Prop-overridden custom path (highest priority): prepend at front.
-    char customPath[PROPERTY_VALUE_MAX] = {};
-    char propKey[160];
-    snprintf(propKey, sizeof(propKey), "persist.gammaos.nano.xmb.%s.path", sys.id.c_str());
-    property_get(propKey, customPath, "");
-    if (customPath[0]) scanPaths.insert(scanPaths.begin(), std::string(customPath));
+    const std::string customPath = scanPathOverride(sys);
+    if (!customPath.empty()) scanPaths.insert(scanPaths.begin(), customPath);
 
     // Deduplicate candidate paths (preserve order; exact string match).
     {

@@ -615,3 +615,14 @@ TEST(AzaharMove, GameExtensions) {
   EXPECT_FALSE(has("drastic", "bin"));   // the BIOS files
   EXPECT_TRUE(sdGameExts("vita3k").empty());
 }
+
+TEST(ShareFolder, IsToldByItsSpelling) {
+  const std::vector<std::string> shares = {"nas", "My Music"};
+  EXPECT_TRUE(sdOnShare("/mnt/shares/nas/ROMs", shares));
+  EXPECT_TRUE(sdOnShare("/storage/nas", shares));
+  EXPECT_TRUE(sdOnShare("/storage/My Music/ROMs", shares));
+  EXPECT_FALSE(sdOnShare("/storage/nas2/ROMs", shares));   // another volume whose name starts the same
+  EXPECT_FALSE(sdOnShare("/storage/emulated/0/nas", shares));
+  EXPECT_FALSE(sdOnShare("/mnt/media_rw/1234-5678/ROMs", shares));
+  EXPECT_TRUE(sdOnShare("/mnt/shares/gone/ROMs", {}));   // not mounted: still a share's path
+}

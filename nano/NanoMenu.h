@@ -604,6 +604,7 @@ private:
     // withExternal false: only the folders it was given and its default folders on internal storage,
     // none found on the volumes mounted now (systemsView: an answer that does not hang on a mount).
     std::vector<std::string> buildScanCandidates(const XmbSystem& sys, bool withExternal = true);
+    static std::string scanPathOverride(const XmbSystem& sys);   // persist.gammaos.nano.xmb.<id>.path, "" when unset
     // buildScanCandidates plus <romsRoot>/<each folder name of the system> that exists there (ES-DE's
     // ROM folder; a system whose scan sources the user chose is left to them): what the emulators'
     // own ROM folders are seeded from (NanoMenuRomSeed.cpp).
