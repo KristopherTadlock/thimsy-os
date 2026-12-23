@@ -4,3 +4,7 @@
 platform/linux/Updater.cpp
 [host]
 platform/host/Updater.cpp
+# System Update's rules that need no device, header-only (NanoOtaRules.h): the browser's list, and when
+# Android's flasher counts as gone.
+[test-unit]
+test/unit/NanoOtaRules_test.cpp

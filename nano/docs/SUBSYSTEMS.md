@@ -97,7 +97,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 
 - `NanoMenuNet.cpp` — Wi-Fi/BT status + icons.
 - `NanoMenuShares.cpp` — network shares editor (delegates to gammaos-sharefs).
-- `NanoMenuOta.cpp`, `NanoOtaCheck.cpp` / `.h` — OTA check + update UI.
+- `NanoMenuOta.cpp`, `NanoOtaRules.h`, `NanoOtaCheck.cpp` / `.h` — OTA check + update UI.
 
 ## Settings
 

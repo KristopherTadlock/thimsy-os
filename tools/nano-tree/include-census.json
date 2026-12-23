@@ -1160,6 +1160,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoOtaCheck.h",
+    "nano:NanoOtaRules.h",
     "nano:platform/seams/DeviceInfo.h",
     "nano:platform/seams/Updater.h",
     "shim:compat/include/cutils/properties.h",
@@ -6490,6 +6491,12 @@
     "nano:NanoOskText.h"
    ]
   },
+  "test/unit/NanoOtaRules_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoOtaRules.h"
+   ]
+  },
   "test/unit/NanoOtaVersion_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10517,6 +10524,12 @@
    "needs": {}
   },
   "test/unit/NanoOskText_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoOtaRules_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
