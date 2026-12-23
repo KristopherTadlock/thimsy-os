@@ -1986,7 +1986,7 @@ index eff237a639f..00000000000
 -09-23 02:49:44.686 17897 17897 W GammaOSNano: NanoMenu AHB flip #38220 slot=1 sync=fence: wait=59us lock=1us blit+flip=42us unlock=0us total=102us displays=2 primary=1 sec=1
 -09-23 02:49:44.710 17897 17970 I DrasticNano: drastic-nano metrics: fps=59.7 mf=18 wk=7 fl=12 dr=0 full 1024x768->1024x768 rs1 rd=3 pb=1 emu=59.9 producer=38321
 diff --git a/frameworks/base/cmds/gammaos-nano/test/README.md b/frameworks/base/cmds/gammaos-nano/test/README.md
-index b7a812e4485..c1823b14cd6 100644
+index b7a812e4485..a4088a91f3c 100644
 --- a/frameworks/base/cmds/gammaos-nano/test/README.md
 +++ b/frameworks/base/cmds/gammaos-nano/test/README.md
 @@ -1,13 +1,202 @@
@@ -2008,7 +2008,7 @@ index b7a812e4485..c1823b14cd6 100644
 +| `gammaos_nano_archive_tests` | `test/archive/`: NanoArchive zip/7z round trips and hostile archives |
 +| `gammaos_nano_i18n_check` | `test/i18n_check.py`: every `ps3xmb/i18n/*.json` has every key, the same placeholders as the English key, no duplicate keys |
 +| `nano_bootlogo_golden_test` | `test/bootlogo/`: `nano-bootlogo` draws `bootscreen/thimsy.svg` with Roboto at 1280x720 and 640x480, with and without a status line, exactly as the checked-in `.sha256` files say |
-+| `gammaos_nano_buttonmap_tests` | `test/buttonmap/NanoButtonMapLayout_test.cpp`: the button map's layout at 11 screen sizes (panel rule, font floor, nothing clipped or overlapping, every row shown), and the navigation and touch state machine (NanoButtonMapNav) |
++| `gammaos_nano_buttonmap_tests` | `test/buttonmap/NanoButtonMapLayout_test.cpp`: the button map's layout at 12 screen sizes (panel rule, font floor, nothing clipped or overlapping, every row shown), every controller drawing's chips and lines at 7, and the navigation and touch state machine (NanoButtonMapNav). CMake builds it too, with the fonts of the Linux image, where `NANO_TEST_FONTS` names their folder (`scripts/ci_fonts.sh`; GitHub's host tests) |
 +| `nano_buttonmap_golden_test` | `test/buttonmap/`: `nano-buttonmap` draws each `scenes/*.json` with Roboto (Noto Sans Hebrew for the RTL scene) at 7 sizes, exactly as `goldens.sha256` says |
 +| `gammaos_sharecfg_tests` | share password round trip, `\040` mountinfo paths, property length limits |
 +| `gammaos_nano_*_fuzzer` | libFuzzer targets in `test/fuzz/`: JSON, NDS banner, BIOS zip matcher, ES-DE theme, archive |
@@ -3299,10 +3299,10 @@ index 00000000000..c3fb5034524
 +b1d0202d8fed536d2c68908386cd72780a0648579f3f0e753bc6777ad8c7e2ec
 diff --git a/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp b/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp
 new file mode 100644
-index 00000000000..29d2120394b
+index 00000000000..dcdc1cf1e16
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp
-@@ -0,0 +1,1328 @@
+@@ -0,0 +1,1383 @@
 +// The button map panel's layout at every screen size Thimsy meets (button_map_overlay_plan.md §9.2
 +// T5), and the navigation over it: the D-pad, the stick, L1/R1 pages and touch (§6.5). The scenes
 +// are the golden test's (test/buttonmap/scenes), laid out with the real font and art.
@@ -3373,8 +3373,14 @@ index 00000000000..29d2120394b
 +        EXPECT_TRUE(loadCatalogFrom(nanoDir() + "/ps3xmb/controllers", nanoDir() + "/ps3xmb/buttonmap", &cat));
 +        x.catalog = &cat;
 +        x.artDir = nanoDir() + "/ps3xmb/controllers";
-+        x.fontPath = firstFile({exeDir() + "/Roboto-Regular.ttf", top() + "/external/roboto-fonts/Roboto-Regular.ttf"});
-+        const std::string he = firstFile({exeDir() + "/notosanshebrew/NotoSansHebrew-Regular.ttf", exeDir() + "/NotoSansHebrew-Regular.ttf",
++        // NANO_TEST_FONTS: a folder with the image's fonts (nano/CMakeLists.txt sets it). The callouts'
++        // rules hold for those exact files: a font one hundredth wider moves chips and lines.
++        const char* dir = getenv("NANO_TEST_FONTS");
++        const std::string given = dir ? std::string(dir) + "/" : std::string();
++        x.fontPath = firstFile({given.empty() ? given : given + "Roboto-Regular.ttf", exeDir() + "/Roboto-Regular.ttf",
++                                top() + "/external/roboto-fonts/Roboto-Regular.ttf"});
++        const std::string he = firstFile({given.empty() ? given : given + "NotoSansHebrew-Regular.ttf",
++                                          exeDir() + "/notosanshebrew/NotoSansHebrew-Regular.ttf", exeDir() + "/NotoSansHebrew-Regular.ttf",
 +                                          top() + "/external/noto-fonts/notosanshebrew/NotoSansHebrew-Regular.ttf"});
 +        if (!he.empty()) x.fallbackFonts.push_back(he);
 +        return x;
@@ -3396,7 +3402,9 @@ index 00000000000..29d2120394b
 +    std::sort(names.begin(), names.end());
 +    for (const auto& n : names) {
 +        Scene s;
-+        if (sceneFromJson(slurp(dir + "/" + n), &s)) out.emplace_back(n.substr(0, n.size() - 5), s);
++        const bool parsed = sceneFromJson(slurp(dir + "/" + n), &s);
++        EXPECT_TRUE(parsed) << n << " does not parse";
++        if (parsed) out.emplace_back(n.substr(0, n.size() - 5), s);
 +    }
 +    return out;
 +}
@@ -3433,7 +3441,8 @@ index 00000000000..29d2120394b
 +
 +TEST(ButtonMapLayout, AssetsPresent) {
 +    ASSERT_FALSE(assets().fontPath.empty()) << "Roboto-Regular.ttf not found";
-+    ASSERT_GE(scenes().size(), 10u);
++    EXPECT_FALSE(assets().fallbackFonts.empty()) << "NotoSansHebrew-Regular.ttf not found";
++    ASSERT_GE(scenes().size(), 30u);
 +}
 +
 +TEST(ButtonMapLayout, FontSizeFormula) {
@@ -3603,6 +3612,7 @@ index 00000000000..29d2120394b
 +}
 +
 +TEST(ButtonMapNav, SectionsWithTheDpad) {
++    int checked = 0;
 +    for (const auto& sc : scenes()) {
 +        if (sc.second.hotkeys.empty()) continue;
 +        Layout L;
@@ -3611,20 +3621,27 @@ index 00000000000..29d2120394b
 +        nav.setModel(L.nav());
 +        ASSERT_EQ(2u, L.sections.size()) << sc.first;
 +        EXPECT_EQ(0, nav.section());
-+        const bool moved = nav.nextSection();
-+        if (moved) EXPECT_EQ(std::min((float)L.items[L.sections[1]].y, nav.maxScroll()), nav.scroll()) << sc.first;
-+        EXPECT_FALSE(nav.nextSection() && nav.nextSection()) << sc.first;
++        // To the hotkeys, or as far as the panel scrolls; there, or with all of it on one page, no further.
++        const float hotkeys = std::min((float)L.items[L.sections[1]].y, nav.maxScroll());
++        EXPECT_EQ(hotkeys > 0.5f, nav.nextSection()) << sc.first;
++        EXPECT_EQ(hotkeys, nav.scroll()) << sc.first;
++        EXPECT_FALSE(nav.nextSection()) << sc.first;
++        EXPECT_EQ(hotkeys, nav.scroll()) << sc.first;
 +        nav.prevSection();
 +        nav.prevSection();
 +        EXPECT_EQ(0.0f, nav.scroll()) << sc.first;
 +        EXPECT_FALSE(nav.prevSection());
++        checked++;
 +    }
++    EXPECT_GT(checked, 0);
 +}
 +
 +// ---- touch, on real layouts ----
 +
 +TEST(ButtonMapNav, TapOutsideClosesTapInsideDoesNothing) {
-+    Scene s = scenes().front().second;
++    const auto all = scenes();
++    ASSERT_FALSE(all.empty());
++    const Scene s = all.front().second;
 +    for (const Size sz : {Size{640, 480}, Size{1920, 1080}}) {
 +        Layout L;
 +        ASSERT_TRUE(layout(s, assets(), sz.w, sz.h, &L));
@@ -3684,7 +3701,8 @@ index 00000000000..29d2120394b
 +    EXPECT_EQ(1, small.pageCount());
 +    EXPECT_FALSE(small.lineDown());
 +    EXPECT_FALSE(small.pageDown());
-+    EXPECT_FALSE(small.nextSection() && small.scroll() > 0);
++    EXPECT_FALSE(small.nextSection());
++    EXPECT_EQ(0.0f, small.scroll());
 +}
 +
 +TEST(ButtonMapNav, DragFollowsTheFinger) {
@@ -3737,7 +3755,8 @@ index 00000000000..29d2120394b
 +    nav.touchMove(300, 300, 70010);
 +    nav.touchMove(300, 100, 70020);
 +    nav.touchUp(70025);
-+    ASSERT_TRUE(nav.flinging() || nav.scroll() == nav.maxScroll());
++    EXPECT_EQ(200.0f, nav.scroll());   // the drag's 200 px, short of the end
++    ASSERT_TRUE(nav.flinging());
 +    nav.touchDown(5, 5, 70030);
 +    EXPECT_FALSE(nav.flinging());
 +    EXPECT_EQ(NavAction::kNone, nav.touchUp(70040));
@@ -3785,6 +3804,8 @@ index 00000000000..29d2120394b
 +    const NavConfig c = navConfigFor(padModel(s, off));
 +    EXPECT_EQ(Phys::South, c.back);    // Nano's Back is BTN_EAST, the bottom button on the Cube
 +    EXPECT_EQ(Phys::West, c.toggle);
++    EXPECT_EQ(Phys::East, c.ok);       // BTN_SOUTH, the right button
++    EXPECT_EQ(Phys::North, c.edit);    // BTN_NORTH, the top one
 +    GamepadState swap;
 +    swap.running = swap.swap = true;
 +    // With gammapad running and ABXY Swap on, the bottom button still sends BTN_EAST to Nano (the swap
@@ -3991,6 +4012,7 @@ index 00000000000..29d2120394b
 +    Scene base;
 +    for (const auto& sc : scenes())
 +        if (sc.first == "wii_nunchuk") base = sc.second;
++    EXPECT_FALSE(base.rows.empty()) << "test/buttonmap/scenes/wii_nunchuk.json";
 +    base.table = table;
 +    static const char* const kLabels[] = {"Jump", "Shoot Star Bits", "Spin", "", "Abcdefghijklmnopqrstuvwx",
 +                                          "Star Pointer", "Tilt mode", "Camera"};
@@ -4069,6 +4091,7 @@ index 00000000000..29d2120394b
 +// Case 22: edit mode: one row a line, the selected row marked, "Default: ..." under the user's label.
 +TEST(ButtonMapLabelsLayout, EditModeHighlightAndDefault) {
 +    Scene s = labelledScene(true);
++    ASSERT_GE(s.rows.size(), 3u);
 +    s.editing = true;
 +    s.selRow = 2;
 +    s.rows[2].label = "Spin attack";
@@ -4195,7 +4218,7 @@ index 00000000000..29d2120394b
 +        for (const auto& it : L.items)
 +            for (const auto& t : it.texts)
 +                if (t.role == Role::kChip && t.text.find(" \xC2\xB7 ") != std::string::npos) labelledChip = true;
-+        EXPECT_TRUE(labelledChip || L.labelled == 0) << d;
++        EXPECT_TRUE(labelledChip) << d;
 +        for (const auto& it : L.items) {
 +            const Rect band{L.body.x, it.y, L.body.w, it.h};
 +            for (const auto& c : it.chips) EXPECT_TRUE(c.inside(band)) << d;
@@ -4292,18 +4315,23 @@ index 00000000000..29d2120394b
 +
 +struct Pt { float x, y; };
 +
++float segDist(Pt p, Pt q, Pt c) {
++    const float dx = q.x - p.x, dy = q.y - p.y, n = dx * dx + dy * dy;
++    const float t = n == 0 ? 0 : std::max(0.0f, std::min(1.0f, ((c.x - p.x) * dx + (c.y - p.y) * dy) / n));
++    return hypotf(p.x + t * dx - c.x, p.y + t * dy - c.y);
++}
++
 +bool cross(Pt p0, Pt p1, Pt q0, Pt q1) {
 +    auto orient = [](Pt a, Pt b, Pt c) {
 +        const float v = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
 +        return fabsf(v) < 1e-3f ? 0 : v > 0 ? 1 : -1;
 +    };
-+    return orient(p0, p1, q0) * orient(p0, p1, q1) < 0 && orient(q0, q1, p0) * orient(q0, q1, p1) < 0;
-+}
-+
-+float segDist(Pt p, Pt q, Pt c) {
-+    const float dx = q.x - p.x, dy = q.y - p.y, n = dx * dx + dy * dy;
-+    const float t = n == 0 ? 0 : std::max(0.0f, std::min(1.0f, ((c.x - p.x) * dx + (c.y - p.y) * dy) / n));
-+    return hypotf(p.x + t * dx - c.x, p.y + t * dy - c.y);
++    if (orient(p0, p1, q0) * orient(p0, p1, q1) >= 0 || orient(q0, q1, p0) * orient(q0, q1, p1) >= 0) return false;
++    // A line that ends within half a pixel of the other only touches it: the chips are set on whole pixels
++    // after the layout's own check, which moves a line's end by up to that much (the Switch's R and ZR,
++    // whose edges meet, overlap by less than a tenth of a pixel on two monitors).
++    const float end = std::min({segDist(p0, p1, q0), segDist(p0, p1, q1), segDist(q0, q1, p0), segDist(q0, q1, p1)});
++    return end >= 0.5f;
 +}
 +
 +// Leaders that may graze a control (pass its outer half, never its middle half), each looked at in a
@@ -4405,7 +4433,6 @@ index 00000000000..29d2120394b
 +    // With in-game labels the Cube's chips are wide; these lines pass a neighbour's middle (never
 +    // another line or chip).
 +    {"n3ds", 720, 720, Variant::kLabels, "%sbtn-x runs over btn-r"},
-+    {"wii_classic", 720, 720, Variant::kLabels, "%sbtn-l runs over btn-zl"},
 +    {"jaguar", 720, 720, Variant::kLabels, "%skey-2 runs over btn-pause"},
 +    {"jaguar", 2560, 1440, Variant::kLabels, "%skey-2 runs over btn-pause"},
 +    {"gamecube", 640, 480, Variant::kLabels, "%sbtn-start runs over btn-l"},
@@ -4450,32 +4477,41 @@ index 00000000000..29d2120394b
 +// Cases 28-30 and 33: every drawing's callouts at every size, in four scenes (keys; an in-game label on
 +// every chip; not mapped; eight hotkeys): no crossing leaders, no overlapping chips, no leader through a
 +// chip or over another control (kGrazes: the outer half of a listed control allowed), no chip in the
-+// strip where stripAllowed says so; kCalloutExceptions lists any other accepted problem.
-+// NANO_CALLOUTS_ALL=1 lists every problem (for tuning controllers.json).
++// strip where stripAllowed says so; kCalloutExceptions lists any other accepted problem. Every control
++// has one chip or a row in the strip. The keyboards are left out: they label only the keys a game uses.
 +TEST(ButtonMapLayout, CalloutsReadable) {
 +    const Catalog& cat = *assets().catalog;
-+    const bool all = getenv("NANO_CALLOUTS_ALL") != nullptr;
 +    int checked = 0;
++    std::set<std::string> keyboards;
 +    for (const auto& kv : cat.drawings) {
 +        const Drawing& dr = kv.second;
-+        if (dr.dynamicLabels || dr.anchors.empty()) continue;
++        if (dr.dynamicLabels) { keyboards.insert(kv.first); continue; }
++        EXPECT_FALSE(dr.anchors.empty()) << kv.first;
 +        for (const Variant v : {Variant::kKeys, Variant::kLabels, Variant::kNotMapped, Variant::kHotkeys})
 +            for (const Size sz : kCalloutSizes) {
 +                const std::string where = dr.id + " " + std::to_string(sz.w) + "x" + std::to_string(sz.h) + variantName(v);
 +                Layout L;
-+                ASSERT_TRUE(layout(calloutScene(dr, v), assets(), sz.w, sz.h, &L)) << where;
++                const Scene s = calloutScene(dr, v);
++                ASSERT_TRUE(layout(s, assets(), sz.w, sz.h, &L)) << where;
++                std::set<std::string> shown;
++                size_t chips = 0;
++                for (const auto& it : L.items) {
++                    shown.insert(it.anchors.begin(), it.anchors.end());
++                    chips += it.chips.size();
++                }
++                EXPECT_EQ(chips, shown.size()) << where << ": a control with two chips";
++                EXPECT_EQ(s.rows.size(), chips + (size_t)L.stripRows) << where;
 +                if (getenv("NANO_CALLOUTS_SCALE"))
 +                    for (const auto& it : L.items)
 +                        if (it.drawing) printf("SCALE %s: %.4f body %dx%d px %d strip %d\n", where.c_str(), it.drawScale, L.body.w, L.body.h, L.bodyPx, L.stripRows);
 +                for (const auto& p : calloutProblems(L, dr, v == Variant::kLabels, stripAllowed(sz, v))) {
-+                    if (excepted(dr.id, sz, v, p)) continue;
-+                    if (all) printf("CALLOUT %s: %s\n", where.c_str(), p.c_str());
-+                    else EXPECT_TRUE(false) << where << ": " << p;
++                    if (!excepted(dr.id, sz, v, p)) ADD_FAILURE() << where << ": " << p;
 +                }
 +                checked++;
 +            }
 +    }
-+    EXPECT_GE(checked, 50 * 4 * 7);
++    EXPECT_EQ((std::set<std::string>{"keyboard", "keyboard_mouse"}), keyboards);
++    EXPECT_GE(checked, 52 * 4 * 7);   // the drawings shipped now
 +}
 +
 +// Case 34: the checks themselves (review 2026-12-16): a leader that cuts the outer half of another
@@ -4516,6 +4552,25 @@ index 00000000000..29d2120394b
 +    L.items[0].chips = {Rect{340, 785, 60, 30}};
 +    p = calloutProblems(L, dr, false);
 +    for (const auto& q : p) EXPECT_EQ(std::string::npos, q.find("runs over")) << q;
++    // Two lines that cross are caught; one that ends a fifth of a pixel past the other is not a crossing,
++    // two pixels past it is.
++    EXPECT_TRUE(cross({0, 0}, {100, 100}, {0, 100}, {100, 0}));
++    EXPECT_FALSE(cross({0, 0}, {100, 0}, {50, 80}, {50, -0.2f}));
++    EXPECT_TRUE(cross({0, 0}, {100, 0}, {50, 80}, {50, -2}));
++}
++
++// The Classic Controller on the Cube with a label on every chip: the line of + ran across L. L's chip and
++// +'s trade places: neither line comes near another control's middle, and no chip is lost for it.
++TEST(ButtonMapLayout, ClassicControllerPlusKeepsOffL) {
++    const Drawing* dr = assets().catalog->drawing("wii_classic");
++    ASSERT_TRUE(dr != nullptr);
++    Layout L;
++    ASSERT_TRUE(layout(calloutScene(*dr, true), assets(), 720, 720, &L));
++    EXPECT_EQ(std::vector<std::string>(), calloutProblems(L, *dr, true)) << dump(L);
++    std::set<std::string> shown;
++    for (const auto& it : L.items) shown.insert(it.anchors.begin(), it.anchors.end());
++    EXPECT_EQ(1u, shown.count("btn-l")) << dump(L);
++    EXPECT_EQ(1u, shown.count("btn-plus")) << dump(L);
 +}
 +
 +// Case 31: the 3DS (the owner's report): nothing under the drawing, each side's chips in the order of
@@ -32478,10 +32533,10 @@ index 00000000000..ebe3d83ce7a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapNav_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapNav_test.cpp
 new file mode 100644
-index 00000000000..d0a6c90a941
+index 00000000000..7a617d1f3f7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapNav_test.cpp
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,211 @@
 +// The Button Map's held direction (NanoButtonMapNav.h, NavInput): a D-pad direction or the left stick
 +// repeats while it is held, and drop() ends the hold where what it moves changes under it: the edit mode's
 +// Reset all box and its keyboard, a pad that went (NanoMenu::bmapEditCommand, bmapInputLost). The repeat
@@ -32591,6 +32646,107 @@ index 00000000000..d0a6c90a941
 +    m.itemH = {60, 60, 60};
 +    nav.setModel(m);
 +    EXPECT_EQ(120.0f, nav.maxScroll());   // two pages of one item each after the first
++}
++
++namespace {
++
++// Ten rows of 30 in a body of 100, the panel at 20,20.
++NavModel tenRows() {
++    NavModel m;
++    for (int i = 0; i < 10; i++) { m.itemY.push_back(i * 30); m.itemH.push_back(30); }
++    m.sections = {0};
++    m.viewH = 100;
++    m.panel = {20, 20, 600, 440};
++    m.slop = 10;
++    m.swipeMin = 38;
++    return m;
++}
++
++}  // namespace
++
++// A body that gets shorter under a scrolled view (a game with fewer rows, the table for the drawing) is
++// shown from its last page, not blank.
++TEST(ButtonMapNavModel, AShorterBodyKeepsTheViewInside) {
++    Nav nav;
++    nav.setModel(tenRows());
++    nav.scrollTo(180);
++    EXPECT_EQ(180.0f, nav.scroll());
++    NavModel m = tenRows();
++    m.itemY = {0, 30, 60, 90};
++    m.itemH = {30, 30, 30, 30};
++    nav.setModel(m);
++    EXPECT_EQ(90.0f, nav.maxScroll());
++    EXPECT_EQ(90.0f, nav.scroll());
++    m.itemY = {0, 30};
++    m.itemH = {30, 30};
++    nav.setModel(m);
++    EXPECT_EQ(0.0f, nav.scroll());
++}
++
++// Each direction of the D-pad, the stick and L1/R1 moves its own way (bmapTick and the buttons go through
++// apply), and says whether it moved.
++TEST(ButtonMapNavModel, EachActionMovesItsWay) {
++    NavModel m = tenRows();
++    m.sections = {0, 5};
++    Nav nav;
++    nav.setModel(m);
++    EXPECT_FALSE(nav.apply(NavAction::kLineUp));
++    EXPECT_TRUE(nav.apply(NavAction::kLineDown));
++    EXPECT_EQ(30.0f, nav.scroll());
++    EXPECT_TRUE(nav.apply(NavAction::kPageDown));
++    EXPECT_EQ(120.0f, nav.scroll());   // row 4, the first not wholly shown
++    EXPECT_TRUE(nav.apply(NavAction::kPageUp));
++    EXPECT_EQ(30.0f, nav.scroll());
++    EXPECT_TRUE(nav.apply(NavAction::kNextSection));
++    EXPECT_EQ(150.0f, nav.scroll());
++    EXPECT_FALSE(nav.apply(NavAction::kNextSection));
++    EXPECT_TRUE(nav.apply(NavAction::kLineUp));
++    EXPECT_EQ(120.0f, nav.scroll());
++    EXPECT_TRUE(nav.apply(NavAction::kPrevSection));
++    EXPECT_EQ(0.0f, nav.scroll());
++    EXPECT_FALSE(nav.apply(NavAction::kClose));
++}
++
++// The edit mode selects the row a tap lands on: where the finger was, in the layout's pixels; a drag and a
++// tap outside select none.
++TEST(ButtonMapNavTouch, WhereATapLanded) {
++    Nav nav;
++    nav.setModel(tenRows());
++    nav.setTouchSpace(320, 240, 640, 480);   // the touch panel at half the layout's size
++    float x = 0, y = 0;
++    EXPECT_FALSE(nav.tapped(&x, &y));
++    nav.touchDown(100, 60, 0);
++    EXPECT_EQ(NavAction::kNone, nav.touchUp(40));
++    EXPECT_TRUE(nav.tapped(&x, &y));
++    EXPECT_EQ(200.0f, x);
++    EXPECT_EQ(120.0f, y);
++    nav.touchDown(100, 100, 100);
++    nav.touchMove(100, 80, 110);
++    nav.touchMove(100, 60, 1000);
++    EXPECT_EQ(NavAction::kNone, nav.touchUp(2000));
++    EXPECT_FALSE(nav.tapped(&x, &y));
++    nav.touchDown(2, 2, 3000);
++    EXPECT_EQ(NavAction::kClose, nav.touchUp(3040));
++    EXPECT_FALSE(nav.tapped(&x, &y));
++}
++
++// The touch stream taken away in the middle of a drag: the view stays, and the lift closes nothing.
++TEST(ButtonMapNavTouch, ACancelledDrag) {
++    Nav nav;
++    nav.setModel(tenRows());
++    nav.touchDown(300, 300, 0);
++    nav.touchMove(300, 280, 10);
++    nav.touchMove(300, 240, 20);
++    EXPECT_EQ(40.0f, nav.scroll());
++    nav.touchCancel();
++    EXPECT_FALSE(nav.dragging());
++    nav.touchMove(300, 100, 30);
++    EXPECT_EQ(40.0f, nav.scroll());
++    EXPECT_EQ(NavAction::kNone, nav.touchUp(40));
++    EXPECT_FALSE(nav.flinging());
++    nav.touchDown(5, 5, 50);   // outside the panel, and cancelled
++    nav.touchCancel();
++    EXPECT_EQ(NavAction::kNone, nav.touchUp(60));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
@@ -59414,166 +59570,4 @@ index 00000000000..fd2e1e1132d
 +    EXPECT_FALSE(scrimWave(false, false, false));
 +    EXPECT_FALSE(scrimWave(true, false, true));    // ps3bg::render would init it, unfrozen, for nothing
 +    EXPECT_FALSE(scrimWave(true, true, true));
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOwnedFiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOwnedFiles_test.cpp
-new file mode 100644
-index 00000000000..cb6fbbccc21
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOwnedFiles_test.cpp
-@@ -0,0 +1,156 @@
-+// The ownership sidecar's file records (NanoOwnedFiles, arcade_controls_plan.md §6.2): what Nano
-+// wrote whole, with its keys and SHA-256, so it changes or deletes a file only while it is still the
-+// text it wrote; and the self-contained SHA-256 that check uses.
-+
-+#include <gtest/gtest.h>
-+
-+#include <sys/stat.h>
-+#include <unistd.h>
-+
-+#include <fstream>
-+#include <sstream>
-+#include <string>
-+
-+#include "NanoOwnedFiles.h"
-+#include "nano_test_fs.h"
-+
-+using namespace android;
-+
-+namespace {
-+
-+std::string slurp(const std::string& path) {
-+    std::ifstream f(path, std::ios::binary);
-+    std::stringstream s;
-+    s << f.rdbuf();
-+    return s.str();
-+}
-+
-+nanoowned::FileRecord rec(const std::string& file, const std::string& text) {
-+    nanoowned::FileRecord r;
-+    r.file = file;
-+    r.owner = "arcade-remap";
-+    r.keys = {"input_libretro_device_p1"};
-+    r.sha256 = nanoowned::sha256Hex(text);
-+    return r;
-+}
-+
-+}  // namespace
-+
-+// FIPS 180-4's examples, and the lengths at the padding's edges (55, 56 and 64 bytes).
-+TEST(OwnedFiles, Sha256) {
-+    EXPECT_EQ("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", nanoowned::sha256Hex(""));
-+    EXPECT_EQ("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", nanoowned::sha256Hex("abc"));
-+    EXPECT_EQ("248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
-+              nanoowned::sha256Hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"));
-+    EXPECT_EQ("cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0",
-+              nanoowned::sha256Hex(std::string(1000000, 'a')));
-+    EXPECT_EQ("9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318", nanoowned::sha256Hex(std::string(55, 'a')));
-+    EXPECT_EQ("b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a", nanoowned::sha256Hex(std::string(56, 'a')));
-+    EXPECT_EQ("ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb", nanoowned::sha256Hex(std::string(64, 'a')));
-+}
-+
-+TEST(OwnedFiles, RecordReadForget) {
-+    nanotest::TempDir t("owned");
-+    const std::string side = t / "owned.json";
-+    const std::string f = "/storage/emulated/0/RetroArch/config/remaps/FinalBurn Neo/kof98.rmp";
-+    const std::string text = "input_libretro_device_p1 = \"517\"\n";
-+    nanoowned::FileRecord r;
-+    EXPECT_FALSE(nanoowned::fileRecord(side, f, &r));   // no sidecar yet
-+    EXPECT_FALSE(nanoowned::ownsText(side, f, text));
-+    ASSERT_TRUE(nanoowned::recordFile(side, rec(f, text)));
-+    ASSERT_TRUE(nanoowned::fileRecord(side, f, &r));
-+    EXPECT_EQ("arcade-remap", r.owner);
-+    EXPECT_EQ(std::vector<std::string>{"input_libretro_device_p1"}, r.keys);
-+    EXPECT_EQ(nanoowned::sha256Hex(text), r.sha256);
-+    EXPECT_TRUE(nanoowned::ownsText(side, f, text));
-+    // The player saved over it (RetroArch writes its own remap): the file is theirs.
-+    EXPECT_FALSE(nanoowned::ownsText(side, f, text + "input_player1_btn_b = \"8\"\n"));
-+    EXPECT_FALSE(nanoowned::ownsText(side, f + ".other", text));
-+    // Replaced, listed by owner, forgotten.
-+    ASSERT_TRUE(nanoowned::recordFile(side, rec(f, "x")));
-+    EXPECT_TRUE(nanoowned::ownsText(side, f, "x"));
-+    nanoowned::FileRecord other = rec("/b.rmp", "y");
-+    other.owner = "merge";
-+    ASSERT_TRUE(nanoowned::recordFile(side, other));
-+    EXPECT_EQ(2u, nanoowned::fileRecords(side).size());
-+    ASSERT_EQ(1u, nanoowned::fileRecords(side, "arcade-remap").size());
-+    EXPECT_EQ(f, nanoowned::fileRecords(side, "arcade-remap")[0].file);
-+    ASSERT_TRUE(nanoowned::forgetFile(side, f));
-+    EXPECT_FALSE(nanoowned::fileRecord(side, f, &r));
-+    EXPECT_TRUE(nanoowned::forgetFile(side, f));   // nothing to do
-+    EXPECT_EQ(1u, nanoowned::fileRecords(side).size());
-+    struct stat st;
-+    ASSERT_EQ(0, stat(side.c_str(), &st));
-+    EXPECT_EQ(0600u, st.st_mode & 0777);
-+}
-+
-+// The migrations and the members the sidecar does not know stay; a record without a valid hash is
-+// no record; a sidecar that does not parse holds none.
-+TEST(OwnedFiles, KeepsWhatItDoesNotKnow) {
-+    nanotest::TempDir t("owned");
-+    const std::string side = t / "owned.json";
-+    std::ofstream(side, std::ios::binary)
-+        << "{\"version\": 1, \"pads\": {\"x\": 1}, \"files\": {\"/bad.rmp\": {\"sha256\": \"12\"}}}";
-+    ASSERT_TRUE(nanoowned::recordMigration(side, nanoowned::kMameProfilesD1, {"/a/MAME.opt"}));
-+    ASSERT_TRUE(nanoowned::recordFile(side, rec("/x.rmp", "x")));
-+    const std::string text = slurp(side);
-+    EXPECT_NE(std::string::npos, text.find("\"pads\""));
-+    EXPECT_TRUE(nanoowned::migrationDone(side, nanoowned::kMameProfilesD1));
-+    nanoowned::FileRecord r;
-+    EXPECT_FALSE(nanoowned::fileRecord(side, "/bad.rmp", &r));
-+    EXPECT_EQ(1u, nanoowned::fileRecords(side).size());
-+    std::ofstream(side, std::ios::binary) << "not json";
-+    EXPECT_FALSE(nanoowned::ownsText(side, "/x.rmp", "x"));
-+    EXPECT_FALSE(nanoowned::recordFile(side, nanoowned::FileRecord()));   // no file, no hash
-+}
-+
-+// The values a record keeps (what each key was set to), for the remaps' check by meaning.
-+TEST(OwnedFiles, RecordKeepsValues) {
-+    nanotest::TempDir t("owned");
-+    const std::string side = t / "owned.json";
-+    nanoowned::FileRecord r = rec("/k.rmp", "x");
-+    r.keys = {"input_player1_btn_b", "input_player1_btn_y"};
-+    r.values = {{"input_player1_btn_b", "8"}, {"input_player1_btn_y", "0"}};
-+    ASSERT_TRUE(nanoowned::recordFile(side, r));
-+    nanoowned::FileRecord back;
-+    ASSERT_TRUE(nanoowned::fileRecord(side, "/k.rmp", &back));
-+    EXPECT_EQ(r.values, back.values);
-+    ASSERT_TRUE(nanoowned::recordFile(side, rec("/old.rmp", "y")));   // a record without values
-+    ASSERT_TRUE(nanoowned::fileRecord(side, "/old.rmp", &back));
-+    EXPECT_TRUE(back.values.empty());
-+}
-+
-+// A sidecar that is there but cannot be used (does not parse, too large, not a file) is never
-+// replaced: no record or migration is lost to a bad read, and none is added. Nor does a write make
-+// it larger than a read takes.
-+TEST(OwnedFiles, BadOrFullSidecarIsNeverReplaced) {
-+    nanotest::TempDir t("owned");
-+    const std::string side = t / "owned.json";
-+    std::ofstream(side, std::ios::binary) << "{\"migrations\": {\"" << nanoowned::kMameProfilesD1 << "\": {}}, ";
-+    EXPECT_FALSE(nanoowned::recordFile(side, rec("/x.rmp", "x")));
-+    EXPECT_FALSE(nanoowned::forgetFile(side, "/x.rmp"));
-+    EXPECT_FALSE(nanoowned::recordMigration(side, "m2", {}));
-+    EXPECT_TRUE(nanoowned::migrationDone(side, nanoowned::kMameProfilesD1));   // not run again on a guess
-+    EXPECT_EQ(std::string("{\"migrations\": {\"") + nanoowned::kMameProfilesD1 + "\": {}}, ", slurp(side));
-+    // Larger than kMaxSidecar: unread, unreplaced.
-+    const std::string big = "{\"migrations\": {\"" + std::string(nanoowned::kMameProfilesD1) + "\": {}}, \"pad\": \"" +
-+                            std::string(nanoowned::kMaxSidecar, 'p') + "\"}";
-+    std::ofstream(side, std::ios::binary | std::ios::trunc) << big;
-+    EXPECT_FALSE(nanoowned::recordFile(side, rec("/x.rmp", "x")));
-+    EXPECT_TRUE(nanoowned::migrationDone(side, nanoowned::kMameProfilesD1));
-+    EXPECT_EQ(big.size(), slurp(side).size());
-+    // Just under the cap: read, but a record that would take it past the cap is refused, and the
-+    // migrations it holds stay.
-+    const std::string near = "{\"migrations\": {\"" + std::string(nanoowned::kMameProfilesD1) + "\": {}}, \"pad\": \"" +
-+                             std::string(nanoowned::kMaxSidecar - 120, 'p') + "\"}";
-+    std::ofstream(side, std::ios::binary | std::ios::trunc) << near;
-+    EXPECT_FALSE(nanoowned::recordFile(side, rec("/x.rmp", "x")));
-+    EXPECT_EQ(near, slurp(side));
-+    EXPECT_TRUE(nanoowned::migrationDone(side, nanoowned::kMameProfilesD1));
-+    EXPECT_FALSE(nanoowned::migrationDone(side, "m2"));
-+    // A folder where the sidecar should be.
-+    const std::string dir = t / "dir.json";
-+    mkdir(dir.c_str(), 0755);
-+    EXPECT_FALSE(nanoowned::recordFile(dir, rec("/x.rmp", "x")));
-+    EXPECT_TRUE(nanoowned::migrationDone(dir, "m1"));
 +}
