@@ -50,6 +50,9 @@ for id in $DEVICES; do
 	if ! $PY "$TOOLS/gpt_check.py" "$card" --mode image --family "$FAMILY" --layout thimsy \
 		--info-mib "$info_mib" --release "$release" --device "$id" "$@"; then
 		failed="$failed $id"
+		# Not left to be taken: build.sh's next "card" run, for another device,
+		# copies everything in BINARIES_DIR.
+		rm -f "$card" "$card.bmap"
 	fi
 done
 [ -z "$failed" ] || card_die "the GPT check failed for:$failed"
