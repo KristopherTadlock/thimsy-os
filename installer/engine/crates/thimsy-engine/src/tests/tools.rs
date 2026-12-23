@@ -154,7 +154,9 @@ fn a_refused_answer_closes_stdin_and_returns_the_reason() {
             lines.push(l.to_string());
             Ok(())
         },
-        |_| Err(EngineError::new(Code::WrongDevice, "not this one").into()),
+        |_| -> anyhow::Result<()> {
+            Err(EngineError::new(Code::WrongDevice, "not this one").into())
+        },
     )
     .unwrap_err();
     assert_eq!(crate::error::code_of(&err).0, Code::WrongDevice);
