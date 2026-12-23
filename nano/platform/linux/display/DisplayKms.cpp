@@ -256,8 +256,8 @@ class DrmKms : public Kms {
             return false;
         }
         // The output named now (useOutput: the one found at the splash, or another the session named
-        // since, W40-D7c): looked up again on the card when it changed, as earlySplash does.
-        if (output_ != lookedUp_) {
+        // since, W40-D7c): looked up again on the card when it changed or was not found, as earlySplash does.
+        if (output_ != lookedUp_ || (!output_.empty() && android::sDrmOutputConnector == 0)) {
             const int fd = ::open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
             const uint32_t id = output_.empty() || fd < 0 ? 0 : findConnector(fd, output_, sysIoctl);
             if (fd >= 0) ::close(fd);

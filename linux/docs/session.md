@@ -422,10 +422,11 @@ when it changes while Nano runs at its home, the same Nano moves there in place,
 home (W40-D7c, CU-W40-D7-3): it stops its display, splashes on the new connector, rebuilds its
 picture's turn for that screen and lays the home out at the new size. Asleep
 (`sys.thimsy.power.state` `sleeping`), the move waits for the wake; during a game, the take-back after
-the game lights the new output. A monitor that does not light falls back to the panel and is not tried
-again until the route changes. The module asks for nothing: it no longer starts Nano again, so the
-route is published at once during the first-run setup, an OTA or sleep, and a dock notice's panel
-given back moves Nano to the monitor at its next frame.
+the game lights the new output. A monitor that does not light falls back to the panel and is tried
+once more after 2 s, then not again until the route or `.connected` changes. The module asks for
+nothing: it no longer starts Nano again, so the route is published at once during the first-run
+setup, an OTA or sleep, and a dock notice's panel given back moves Nano to the monitor at its next
+frame.
 
 ### Dual Screen (`DualScreen`, DUAL-1)
 

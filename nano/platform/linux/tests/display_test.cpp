@@ -140,6 +140,9 @@ class FakeKms : public Kms {
 
 bool alwaysSf() { return true; }
 
+int64_t gNowMs = 1000;  // the display's clock (Options::nowMs)
+int64_t fakeNowMs() { return gNowMs; }
+
 // The log sink is process-wide and holds references to the test's locals: put back however it ends.
 struct LogSinkGuard {
     ~LogSinkGuard() { nanocompat::setLogSink(nullptr); }
@@ -157,6 +160,7 @@ class DisplayTest : public compat_test::StoreTest {
         o.colourFile = dir_ / "colour";
         o.deviceJson = dir_ / "device.json";
         o.splashWaitMs = splashWaitMs;
+        o.nowMs = fakeNowMs;
         return create(std::unique_ptr<Kms>(new FakeKms(&rec)), o);
     }
     void writeFbcon(const char* text) {
@@ -673,9 +677,11 @@ TEST_F(DisplayTest, AutoReadsTheTurnAgainAtATakeBack) {
     EXPECT_EQ(propOr("sys.thimsy.display.home_turn"), "0");
     property_set("sys.thimsy.accel.turn", "270");   // turned while the child held the panel
     ASSERT_TRUE(d->releaseForChild());
+    rec.calls.clear();
     ASSERT_TRUE(d->reacquire());
     EXPECT_EQ(rec.homeTurn, 270);
     EXPECT_EQ(propOr("sys.thimsy.display.home_turn"), "270");
+    EXPECT_EQ(rec.joined(), "takeBack rot=0 turn=270 rebuild");  // drawn with the new turn too
 }
 
 TEST_F(DisplayTest, TheScreenOrientationKeepsItsTurnAfterAGame) {
@@ -844,17 +850,55 @@ TEST_F(DisplayTest, ADockDuringAGameIsLitAtTheTakeBack) {
     EXPECT_FALSE(followRoute());
 }
 
-TEST_F(DisplayTest, AMonitorThatDoesNotLightIsNotTriedAgain) {
+// A monitor that does not light is tried once more, 2 s later, with no frames kept coming until then.
+TEST_F(DisplayTest, AMonitorThatDoesNotLightIsTriedOnceMore) {
     rec.orientation = "Right Side Up";
     std::unique_ptr<nanoplat::Display> d = make();
     d->startScanout(-1, false, nullptr);
     rec.outputLights = false;
+    property_set("sys.thimsy.display.connected", "HDMI-A-1");
     property_set("sys.thimsy.display.output", "HDMI-A-1");
     EXPECT_TRUE(followRoute());
     EXPECT_EQ(propOr("sys.thimsy.display.shown"), "panel");
     rec.calls.clear();
-    EXPECT_FALSE(followRoute());  // until the session names another output
+    gNowMs += 1999;
+    EXPECT_FALSE(routePending());
+    EXPECT_FALSE(followRoute());
     EXPECT_EQ(rec.joined(), "");
+    gNowMs += 1;
+    EXPECT_TRUE(routePending());
+    EXPECT_TRUE(followRoute());
+    EXPECT_NE(rec.joined().find(" stop takeBack onOutput rot=90"), std::string::npos) << rec.joined();
+    // Still dark: left alone, however long.
+    rec.calls.clear();
+    gNowMs += 3600000;
+    EXPECT_FALSE(routePending());
+    EXPECT_FALSE(followRoute());
+    EXPECT_EQ(rec.joined(), "");
+    // Until the session has news of the connectors: a new try, and it lights.
+    rec.outputLights = true;
+    property_set("sys.thimsy.display.connected", "HDMI-A-1,DP-1");
+    EXPECT_TRUE(followRoute());
+    EXPECT_EQ(propOr("sys.thimsy.display.shown"), "HDMI-A-1");
+    gNowMs += 3600000;
+    EXPECT_FALSE(routePending());
+}
+
+// The same at the splash (docked when Nano starts); asleep, the try waits for the wake.
+TEST_F(DisplayTest, AMonitorDarkAtTheSplashIsLitByTheSecondTry) {
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    rec.outputLights = false;
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(propOr("sys.thimsy.display.shown"), "panel");
+    rec.outputLights = true;
+    gNowMs += 2000;
+    property_set("sys.thimsy.power.state", "sleeping");
+    EXPECT_FALSE(routePending());
+    EXPECT_FALSE(followRoute());
+    property_set("sys.thimsy.power.state", "awake");
+    EXPECT_TRUE(followRoute());
+    EXPECT_EQ(propOr("sys.thimsy.display.shown"), "HDMI-A-1");
 }
 
 // The screen given up for a move and not taken back: the caller is told, and that nothing shows
