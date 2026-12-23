@@ -24,7 +24,7 @@
 // header defines the value types those methods operate on: NanoOskState (all
 // runtime keyboard state) and the per-script OskInputMethod plugin interface.
 //
-// Layout DATA lives in the generated NanoOskLayouts.h (do not hand-edit).
+// Layout DATA lives in NanoOskLayouts.h and NanoOskLayoutsExtra.h.
 
 #ifndef GAMMAOS_NANO_OSK_H
 #define GAMMAOS_NANO_OSK_H
@@ -64,7 +64,7 @@ struct OskBox {
     float langX, langY, langW, langH; // language button rect, below the action button
     bool  actBelow;                 // action button stacked below grid (portrait)
     float previewX, previewY;       // top-left of the text-preview line
-    bool  promptLine;               // a field prompt is drawn on its own line above the preview
+    bool  promptLine;               // a line above the preview: the field's prompt, or the candidates
     float promptY;                  // top of that prompt line (== panel top pad when promptLine)
     float footerY;                  // baseline y for the help footer
     float panelX, panelY, panelW, panelH; // full translucent panel background
@@ -116,7 +116,7 @@ struct OskInputMethod {
 // ---------------------------------------------------------------------------
 // All runtime keyboard state. One instance lives on NanoMenu (mOsk). The
 // keep-stable external members (mOskActive, mOskQuery, mOskPasswordMode,
-// mOskPlaintext, mSearch*) stay as NanoMenu members so existing callers keep
+// mOskPlaintext) stay as NanoMenu members so existing callers keep
 // compiling; everything NEW lives here.
 // ---------------------------------------------------------------------------
 struct NanoOskState {
@@ -134,17 +134,10 @@ struct NanoOskState {
     float    rememberedX = -1.0f;            // remembered key center-x (pixels)
                                              // for vertical moves over the space bar
 
-    // --- Animated selector rectangle (pixels), lerps toward the focus rect ---
-    bool     selInit     = false;
-    float    selX = 0, selY = 0, selW = 0, selH = 0;
-    float    pressScale  = 1.0f;             // click squash 1.0 -> 0.88 -> 1.0
-    int64_t  pressStartMs = 0;
-
     // --- Accent / shift popup overlay ---
     bool     miniOpen    = false;
     int      miniPopupIndex = -1;            // index into kOskPopups[]
     int      miniOriginRow = 0, miniOriginCol = 0;
-    int      miniBaseCol = 0;                // grid column the popup run starts at
     int      miniFocus   = 0;                // focused cell within the popup
 
     // --- Long-press (popup trigger) timing ---
@@ -155,8 +148,10 @@ struct NanoOskState {
     // so the committed key MUST be the one under the cursor when A was pressed,
     // NOT wherever the cursor drifted to by release. Fast typing interleaves the
     // move-to-next-key d-pad event ahead of the current key's A-release, which
-    // otherwise commits the wrong (or a stray extra) letter. -1 = not latched.
+    // otherwise commits the wrong (or a stray extra) letter. -1 = not latched. The
+    // keyboard is latched too: the page or language may change while A is held.
     int      aPressRow   = -1, aPressCol = -1;
+    const OskKeyboard* aPressKb = nullptr;
 
     // --- Caret (byte offset into the committed buffer) ---
     int      caret       = 0;
@@ -170,6 +165,8 @@ struct NanoOskState {
     OskInputMethod*       im  = nullptr;     // active engine, or nullptr (direct)
     std::vector<std::string> candidates;     // mirror of im->candidates()
     int      candFocus       = -1;           // focused candidate index
+    int      candFirst       = 0;            // the first candidate drawn (the bar scrolls)
+    std::vector<float> candX;                // the drawn candidates' left edges, then the last one's right edge
     bool     inCandidateBar  = false;        // D-pad focus is on the candidate bar
     bool     inAction        = false;        // D-pad focus is on the Done/Search button
     bool     inLang          = false;        // D-pad focus is on the language button
@@ -178,6 +175,7 @@ struct NanoOskState {
     float    anim            = 0.0f;         // 0 = hidden, 1 = fully shown
     bool     closing         = false;        // fading out toward hide
     bool     touch           = false;        // the touch keyboard (opened by a touch), not the controller one
+    bool     inWizard        = false;        // typing in a setup wizard's field, which draws the text itself
 
     void resetForOpen() {
         page = PAGE_ABC;
@@ -185,13 +183,11 @@ struct NanoOskState {
         lastShiftClickMs = 0;
         focusRow = 0; focusCol = 0;
         rememberedX = -1.0f;
-        selInit = false;
-        pressScale = 1.0f; pressStartMs = 0;
         miniOpen = false; miniPopupIndex = -1; miniFocus = 0;
         aDownMs = 0; aLongFired = false;
-        aPressRow = -1; aPressCol = -1;
+        aPressRow = -1; aPressCol = -1; aPressKb = nullptr;
         caret = 0;
-        candidates.clear(); candFocus = -1; inCandidateBar = false;
+        candidates.clear(); candFocus = -1; candFirst = 0; candX.clear(); inCandidateBar = false;
         inAction = false; inLang = false;
         anim = 0.0f; closing = false;
     }

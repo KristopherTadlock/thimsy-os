@@ -59,5 +59,9 @@ void reset();
 // be read. The overlay's RetroArch launch passes it as the IME extra while it is non-empty.
 std::string defaultId();
 
+// Whether text copied in another program can be pasted with Nano's keyboard (NanoOsk.cpp): Android's
+// system clipboard, through the system server; Linux has none, so its keyboard offers no Paste.
+bool hasClipboard();
+
 }  // namespace keyboards
 }  // namespace nanoseam

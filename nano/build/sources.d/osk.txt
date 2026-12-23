@@ -1,0 +1,3 @@
+# The on-screen keyboard's text rules (NanoOskText.h, a header).
+[test-unit]
+test/unit/NanoOskText_test.cpp

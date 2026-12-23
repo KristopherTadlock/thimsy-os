@@ -80,5 +80,7 @@ std::string defaultId() {
     return out == "null" ? std::string() : out;
 }
 
+bool hasClipboard() { return true; }
+
 }  // namespace keyboards
 }  // namespace nanoseam

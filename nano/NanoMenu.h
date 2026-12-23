@@ -662,14 +662,12 @@ private:
 
     // On-screen keyboard. Native reimplementation of the Leanback IME keyboard
     // extended into a multi-script input method. Runtime state is mOsk
-    // (NanoOskState); layout data is the generated kOskKb[] / kOskPopups[].
+    // (NanoOskState); layout data is kOskKb[] / kOskPopups[].
     // Implementation lives in NanoOsk.cpp.
-    void openOsk();                 // search-mode OSK
     void closeOsk();                // dismiss (popup-aware)
     void oskType(char c);           // legacy thin ASCII insert, kept for callers
     void oskBackspace();            // delete one codepoint before the caret
-    void oskConfirm();              // submit (search -> results; password -> callback)
-    void updateSearchResults();
+    void oskConfirm();              // hand the typed text to the field's callback
     void renderOsk();
     // New OSK runtime (NanoOsk.cpp):
     void oskApplyLocale();          // choose layout from the active UI language
@@ -733,6 +731,13 @@ private:
     void oskCycleLanguage(int dir); // in-keyboard language switch
     void oskInsertCp(uint32_t cp);  // insert a codepoint at the caret (UTF-8)
     void oskInsertString(const std::string& s); // insert a UTF-8 string at the caret (paste)
+    bool oskMasked() const;         // the typed text is a password drawn as asterisks
+    void oskMaskedPlain();          // a masked field never gets an engine that shows its candidates
+    void oskCommitComposing();      // what is being composed goes into the text
+    void oskSetCandidates();        // the engine's candidates after a key
+    void oskChooseCandidate(int index);
+    void oskPageCandidates(int first);   // the candidate bar starts at this one, focused
+    void oskEndSession();           // confirmed or cancelled: forget the text, start the fade
     void oskPaste();                // Y: request the system clipboard, insert it on reply
     void oskCaretLeft();
     void oskCaretRight();
