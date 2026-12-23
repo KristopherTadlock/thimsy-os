@@ -223,7 +223,7 @@ void tp_menu_display_gone(tp_menu* m) {
     m->putback_fails = 0;
     m->shown_sent = 0;
     m->linear_asked = 0;
-    m->active_first = 0;
+    tp_menu_use(m, 0); /* Nano hears it: the next set made is set 0 */
     m->config_gen++;
     if (m->hide_pending) {
         m->hide_pending = 0;
@@ -258,7 +258,10 @@ void tp_menu_set_dropped(tp_menu* m, int first) {
     if (m->ready >= first && m->ready < first + TP_MENU_SET_SIZE) m->ready = -1;
     if (m->plane >= first && m->plane < first + TP_MENU_SET_SIZE) m->plane = -1;
     if (m->inflight_old >= first && m->inflight_old < first + TP_MENU_SET_SIZE) m->inflight_old = -1;
-    if (first == TP_MENU_LINEAR_SET) m->linear_asked = 0;
+    if (first == TP_MENU_LINEAR_SET) {
+        m->linear_asked = 0;
+        tp_menu_use(m, 0); /* and ensure_set asks for it again when set 0 is there */
+    }
     m->config_gen++;
 }
 

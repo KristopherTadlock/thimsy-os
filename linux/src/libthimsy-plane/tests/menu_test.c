@@ -885,6 +885,16 @@ static void test_linear_set_and_stale(void) {
     CHECK(strcmp(events(&m), "release:1") == 0, "a frame drawn into the old set goes straight back");
     tp_menu_frame(&m, 4, 1 * MS);
     CHECK(m.ready == 4, "the linear set's frame is ready");
+    /* A new mode drops both sets: the linear one is asked for again once set 0 is made. */
+    tp_menu_set_dropped(&m, TP_MENU_LINEAR_SET);
+    tp_menu_set_dropped(&m, 0);
+    CHECK(m.active_first == 0 && strcmp(events(&m), "use:0") == 0, "Nano is told the linear set is gone");
+    tp_menu_set_made(&m, 0, 3);
+    CHECK(strcmp(events(&m), "linear") == 0, "and it is made again");
+    tp_menu_set_made(&m, TP_MENU_LINEAR_SET, 3);
+    CHECK(m.active_first == TP_MENU_LINEAR_SET && strcmp(events(&m), "use:3") == 0, "and used");
+    tp_menu_display_gone(&m);
+    CHECK(m.active_first == 0 && strcmp(events(&m), "use:0 gate:0") == 0, "the display gone: set 0 again");
 }
 
 static void test_gate_needs_a_path(void) {
