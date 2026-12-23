@@ -29569,10 +29569,10 @@ index 00000000000..8a639a37f10
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..96b594456fd
+index 00000000000..5d530b53fdd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
-@@ -0,0 +1,4874 @@
+@@ -0,0 +1,5032 @@
 +// The button map's per-emulator readers on fixture trees laid out like the device (T1, T2), and
 +// build()'s rows through the pad model. Each fixture is an excerpt of a shipped config (RetroArch's
 +// payload) or written from the emulator's format at the shipped version (button_map_overlay_plan.md §3).
@@ -33034,6 +33034,7 @@ index 00000000000..96b594456fd
 +    p.m64Cfg = "/storage/.config/mupen64plus/mupen64plus.cfg";
 +    p.m64DataDir = "/usr/share/mupen64plus";
 +    p.seedlessData = "/storage/.config/seedlessds";
++    p.seedlessBoundTriggerIsNoShoulder = true;
 +    p.joey64Files = "/storage/.local/share/joey64/files";
 +    p.portsSystem = "ports";
 +    return p;
@@ -33350,6 +33351,163 @@ index 00000000000..96b594456fd
 +    ReaderEnv a = e;
 +    a.paths.seedlessData.clear();
 +    EXPECT_EQ(Source::kDefaults, readEmulator(a, c, cat()).source);
++}
++
++// SeedlessDS's triggers with _AnalogTriggers on (CU-SEEDLESS-LINUX-4). Linux's program: a trigger is
++// what key 104/105 is bound to, and L/R only while it is bound to nothing. The Android app: its axis
++// presses L/R whatever the key does (EmulatorActivity.onGenericMotionEvent, 1.0.1).
++namespace {
++
++struct SeedlessTriggers {
++    std::map<std::string, std::string> linuxRows;   // Thimsy Gamepad, Linux's paths
++    ReadResult android;                             // the same files in the Android app's folder
++};
++
++SeedlessTriggers seedlessTriggers(const std::string& keymap, const std::string& config) {
++    nanotest::TempDir t("bmapseedless");
++    const std::string r = realDir(t);
++    const std::string head = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n";
++    for (const char* data : {"/storage/.config/seedlessds", "/data/data/com.seedlessds.app"}) {
++        writeFile(r + data + "/shared_prefs/keymap.xml", head + keymap + "</map>\n");
++        if (!config.empty()) writeFile(r + data + "/shared_prefs/seedless_config.xml", head + config + "</map>\n");
++    }
++    const Context c = game("seedlessds", "nds");
++    const PadModel pad = thimsyPad();
++    SeedlessTriggers out;
++    out.linuxRows = rows(build(linuxEnvAt(r), c, pad, cat()), pad);
++    ReaderEnv a;
++    a.root = r;
++    a.dev = cubeDev();
++    out.android = readSeedlessDs(a, c);
++    return out;
++}
++
++std::string seedlessInt(const char* name, int value) {
++    return std::string("    <int name=\"") + name + "\" value=\"" + std::to_string(value) + "\" />\n";
++}
++const std::string kSeedlessVer = seedlessInt("_KeyMapVer", 2);
++const std::string kAnalogOn = "    <boolean name=\"_AnalogTriggers\" value=\"true\" />\n";
++const std::string kAnalogOff = "    <boolean name=\"_AnalogTriggers\" value=\"false\" />\n";
++const std::vector<Input> kAndroidL = {Input::key(102), Input::axis(aaxis::kLTrigger, 1)};
++const std::vector<Input> kAndroidR = {Input::key(103), Input::axis(aaxis::kRTrigger, 1)};
++
++}  // namespace
++
++// Two DS keys with one key code: both programs give it to the first of A, B, X, Y, L, R, Start, Select,
++// Up, Down, Left, Right (KeyMap.buttons; keymap_read), and the other has nothing. SeedlessDS's key map
++// screen writes such a file: DS Up on the top button removes DS Y's own entry, which is 100 by default.
++TEST(ButtonMapSeedlessDoubles, TheDPadOnAButtonsDefaultLeavesItToTheButton) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_0", 100), kAnalogOff);
++    EXPECT_EQ("Top", t.linuxRows["btn-y"]);
++    EXPECT_EQ(std::vector<Input>{Input::key(100)}, bind(t.android, "btn-y")->in);
++    // DS Up keeps what is fixed in the programs, the stick and the hat, and not the button.
++    const std::vector<Input> fixedUp = {Input::axis(aaxis::kY, -1), Input::axis(aaxis::kHatY, -1)};
++    EXPECT_EQ(fixedUp, bind(t.android, "dpad-up")->in);
++}
++
++TEST(ButtonMapSeedlessDoubles, TheDPadOnAMovedButtonIsTheDPads) {
++    // DS Y moved to the left stick's click: the top button is DS Up's alone.
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_0", 100) + seedlessInt("k_7", 106), kAnalogOff);
++    EXPECT_EQ("L3", t.linuxRows["btn-y"]);
++    EXPECT_EQ(std::vector<Input>{Input::key(106)}, bind(t.android, "btn-y")->in);
++    const std::vector<Input> up = {Input::key(100), Input::axis(aaxis::kY, -1), Input::axis(aaxis::kHatY, -1)};
++    EXPECT_EQ(up, bind(t.android, "dpad-up")->in);
++}
++
++TEST(ButtonMapSeedlessDoubles, OfTwoButtonsTheFirstInTheProgramsOrderHasIt) {
++    // DS Select on DS A's default: A is before it.
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_11", 96), kAnalogOff);
++    EXPECT_EQ("Bottom", t.linuxRows["btn-a"]);
++    EXPECT_EQ("\xE2\x80\x94", t.linuxRows["btn-select"]);
++    EXPECT_TRUE(bind(t.android, "btn-select")->in.empty());
++}
++
++TEST(ButtonMapSeedlessDoubles, OfTwoDPadKeysTheFirstHasIt) {
++    // DS Down on DS Up's default: Up is before it.
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_1", 19), kAnalogOff);
++    const std::vector<Input> up = {Input::key(19), Input::axis(aaxis::kY, -1), Input::axis(aaxis::kHatY, -1)};
++    const std::vector<Input> down = {Input::axis(aaxis::kY, 1), Input::axis(aaxis::kHatY, 1)};
++    EXPECT_EQ(up, bind(t.android, "dpad-up")->in);
++    EXPECT_EQ(down, bind(t.android, "dpad-down")->in);
++}
++
++TEST(ButtonMapSeedlessDoubles, TheRowsKeepTheirOrder) {
++    const SeedlessTriggers t = seedlessTriggers(kSeedlessVer, kAnalogOff);
++    std::vector<std::string> ids;
++    for (const auto& b : t.android.binds) ids.push_back(b.id);
++    EXPECT_EQ((std::vector<std::string>{"dpad-up", "dpad-down", "dpad-left", "dpad-right", "btn-a", "btn-b", "btn-x",
++                                        "btn-y", "btn-l", "btn-r", "btn-start", "btn-select"}), ids);
++}
++
++TEST(ButtonMapSeedlessTriggers, UnboundTheyAreLAndR) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer, kAnalogOn);
++    EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1 / R2", t.linuxRows["btn-r"]);
++    EXPECT_EQ(kAndroidL, bind(t.android, "btn-l")->in);
++    EXPECT_EQ(kAndroidR, bind(t.android, "btn-r")->in);
++}
++
++TEST(ButtonMapSeedlessTriggers, OneBoundToADsKeyIsThatKeyAlone) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_5", 104), kAnalogOn);   // DS B
++    EXPECT_EQ("L2", t.linuxRows["btn-b"]);
++    EXPECT_EQ("L1", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1 / R2", t.linuxRows["btn-r"]);   // the other trigger is still R
++    EXPECT_EQ(std::vector<Input>{Input::key(104)}, bind(t.android, "btn-b")->in);
++    EXPECT_EQ(kAndroidL, bind(t.android, "btn-l")->in);   // the app: B by the key, L by the axis
++}
++
++TEST(ButtonMapSeedlessTriggers, OneBoundToAFunctionIsNotR) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("s_4", 105), kAnalogOn);   // Swap screens
++    EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1", t.linuxRows["btn-r"]);
++    EXPECT_EQ(kAndroidR, bind(t.android, "btn-r")->in);
++}
++
++TEST(ButtonMapSeedlessTriggers, BoundToLAndRTheyAreShownOnce) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_8", 104) + seedlessInt("k_9", 105), kAnalogOn);
++    EXPECT_EQ("L2", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R2", t.linuxRows["btn-r"]);
++    EXPECT_EQ((std::vector<Input>{Input::key(104), Input::axis(aaxis::kLTrigger, 1)}), bind(t.android, "btn-l")->in);
++}
++
++TEST(ButtonMapSeedlessTriggers, CrossedTheyAreEachOthersShoulder) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_8", 105) + seedlessInt("k_9", 104), kAnalogOn);
++    EXPECT_EQ("R2", t.linuxRows["btn-l"]);
++    EXPECT_EQ("L2", t.linuxRows["btn-r"]);
++}
++
++TEST(ButtonMapSeedlessTriggers, OnlyTheProfileInUseBindsThem) {
++    // Profile 2 is in use: profile 1's binds do not count, profile 2's own do.
++    const std::string other = kSeedlessVer + seedlessInt("_KeyMapId", 1) + seedlessInt("k_5", 104) + seedlessInt("s_4", 105);
++    SeedlessTriggers t = seedlessTriggers(other, kAnalogOn);
++    EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1 / R2", t.linuxRows["btn-r"]);
++    t = seedlessTriggers(other + seedlessInt("p1_s_4", 104), kAnalogOn);
++    EXPECT_EQ("L1", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1 / R2", t.linuxRows["btn-r"]);
++}
++
++TEST(ButtonMapSeedlessTriggers, AnOldFilesDsKeysAreForgottenItsFunctionsAreNot) {
++    SeedlessTriggers t = seedlessTriggers(seedlessInt("_KeyMapVer", 1) + seedlessInt("k_5", 104) + seedlessInt("s_4", 105),
++                                          kAnalogOn);
++    EXPECT_EQ("Right", t.linuxRows["btn-b"]);
++    EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1", t.linuxRows["btn-r"]);
++}
++
++TEST(ButtonMapSeedlessTriggers, OffTheyAreOnlyTheirBinds) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_5", 104), kAnalogOff);
++    EXPECT_EQ("L2", t.linuxRows["btn-b"]);
++    EXPECT_EQ("L1", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1", t.linuxRows["btn-r"]);
++    EXPECT_EQ(std::vector<Input>{Input::key(102)}, bind(t.android, "btn-l")->in);
++}
++
++TEST(ButtonMapSeedlessTriggers, NoSettingsFileIsOn) {
++    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_5", 104), "");
++    EXPECT_EQ("L2", t.linuxRows["btn-b"]);
++    EXPECT_EQ("L1", t.linuxRows["btn-l"]);
++    EXPECT_EQ("R1 / R2", t.linuxRows["btn-r"]);
 +}
 +
 +// Joey64 (CU-JOEY64-LINUX-3): one reader for both builds. Its files carry Android key codes on Linux too
@@ -40398,10 +40556,10 @@ index 00000000000..0be91629c2a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp
 new file mode 100644
-index 00000000000..9f66ce64022
+index 00000000000..1a2e78010b5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp
-@@ -0,0 +1,2049 @@
+@@ -0,0 +1,2068 @@
 +// DS and 3DS screen profiles (NanoDsLayout.h, dslayout53): the geometry on every screen size
 +// GammaOS runs at, the choice file, each app's settings text, and the launch step's ownership rule.
 +#include "NanoDsLayout.h"
@@ -41950,6 +42108,25 @@ index 00000000000..9f66ce64022
 +    v.p.seedlessVersion = -1;    // no prefs-version: not set up
 +    EXPECT_EQ(run(v.p).ran, Ran::kNotSetUp);
 +    EXPECT_EQ(v.writes, 0);
++}
++
++// _RotationMode is the place's: 0 where the system turns the window (Linux), so the program never turns
++// the picture back out of the user's Screen Orientation. Nano's own 0 stays Nano's, a 1 from before is
++// brought to 0, and a rotation picked in SeedlessDS itself is the user's: nothing is written over it.
++TEST(DsLayoutRun, SeedlessDsRotationIsThePlaces) {
++    World w(kSeedlessPkg);
++    const std::string cfg = w.p.seedlessData + "/shared_prefs/seedless_config.xml";
++    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
++    EXPECT_EQ(w.pref(cfg, "_RotationMode"), "1");
++    w.p.seedlessRotation = 0;
++    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
++    EXPECT_EQ(w.pref(cfg, "_RotationMode"), "0");
++    EXPECT_EQ(run(w.p).ran, Ran::kUnchanged);
++    std::string t = slurp(cfg);
++    prefSet(&t, {{"_RotationMode", "int", "2"}});
++    spit(cfg, t);
++    EXPECT_EQ(run(w.p).ran, Ran::kKept);
++    EXPECT_EQ(w.pref(cfg, "_RotationMode"), "2");
 +}
 +
 +TEST(DsLayoutRun, AzaharWritesTheIniAndTheSwapPreference) {
@@ -62126,189 +62303,4 @@ index 00000000000..7e6cbb00a16
 +TEST(SetupTzLookup, TheCapLeavesRoomForALine) {
 +    EXPECT_GE(kCapBytes, 128);
 +    EXPECT_EQ(kMaxIdLength, 48u);
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoStorageUse_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoStorageUse_test.cpp
-new file mode 100644
-index 00000000000..48bbc871542
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoStorageUse_test.cpp
-@@ -0,0 +1,108 @@
-+#include <gtest/gtest.h>
-+
-+#include "NanoStorageUse.h"
-+
-+using namespace nanostorage;
-+
-+namespace {
-+
-+Attached dev(const std::string& id, int slot, uint64_t seq, bool settings = true) {
-+    Attached a;
-+    a.id = id;
-+    a.slot = slot;
-+    a.seq = seq;
-+    a.holdsSettings = settings;
-+    return a;
-+}
-+
-+}  // namespace
-+
-+TEST(StorageUse, TheRememberedValue) {
-+    EXPECT_EQ(parseRemembered("9602-C755"), "9602-C755");
-+    EXPECT_EQ(parseRemembered(" 9602-C755\n"), "9602-C755");
-+    EXPECT_EQ(parseRemembered("0b1c2d3e-0000-4000-8000-00000000abcd"), "0b1c2d3e-0000-4000-8000-00000000abcd");
-+    EXPECT_EQ(parseRemembered(""), "");
-+    EXPECT_EQ(parseRemembered("/storage/9602-C755"), "");  // a path, not an id
-+    EXPECT_EQ(parseRemembered("96 02"), "");
-+    EXPECT_EQ(parseRemembered(std::string(65, 'A')), "");
-+}
-+
-+// A2: the device last used is used at once after a reboot; no prompt.
-+TEST(StorageUse, AtStartTheRememberedDeviceIsUsedWithNoPrompt) {
-+    Decision d = atStart(true, "9602-C755", {dev("9602-C755", 2, 0)});
-+    EXPECT_EQ(d.act, Act::Use);
-+    EXPECT_EQ(d.id, "9602-C755");
-+    // Beside another that holds settings: still used at once, and the other is not asked about.
-+    d = atStart(true, "9602-C755", {dev("1234-ABCD", 1, 0), dev("9602-C755", 2, 0)});
-+    EXPECT_EQ(d.act, Act::Use);
-+    EXPECT_EQ(d.id, "9602-C755");
-+}
-+
-+TEST(StorageUse, AtStartANewDeviceIsAskedAboutAndSeveralAreListed) {
-+    Decision d = atStart(true, "9602-C755", {dev("1234-ABCD", 2, 0)});
-+    EXPECT_EQ(d.act, Act::Ask);
-+    EXPECT_EQ(d.id, "1234-ABCD");
-+    d = atStart(true, "", {dev("AAAA-0002", 3, 0), dev("AAAA-0001", 2, 0)});
-+    EXPECT_EQ(d.act, Act::List);
-+    EXPECT_EQ(d.ids, (std::vector<std::string>{"AAAA-0001", "AAAA-0002"}));  // slot order
-+    EXPECT_EQ(atStart(true, "9602-C755", {}).act, Act::None);
-+}
-+
-+// OA-60 Q32: not set up for external storage, no prompt and nothing used.
-+TEST(StorageUse, NotSetUpUsesAndAsksNothing) {
-+    EXPECT_EQ(atStart(false, "9602-C755", {dev("9602-C755", 2, 0)}).act, Act::None);
-+    EXPECT_EQ(onAttach(false, "9602-C755", "", dev("9602-C755", 2, 5)).act, Act::None);
-+}
-+
-+// A2: the same card removed and put back is used at once; a new card asks to switch.
-+TEST(StorageUse, TheSameCardPutBackIsUsedAtOnce) {
-+    Decision d = onAttach(true, "9602-C755", "", dev("9602-C755", 2, 7));
-+    EXPECT_EQ(d.act, Act::Use);
-+    EXPECT_EQ(d.id, "9602-C755");
-+}
-+
-+TEST(StorageUse, ANewCardAsksToSwitch) {
-+    Decision d = onAttach(true, "9602-C755", "9602-C755", dev("1234-ABCD", 3, 8));
-+    EXPECT_EQ(d.act, Act::Ask);
-+    EXPECT_EQ(d.id, "1234-ABCD");
-+    // With nothing in use, any new device is asked about, settings or not.
-+    d = onAttach(true, "9602-C755", "", dev("1234-ABCD", 3, 8, false));
-+    EXPECT_EQ(d.act, Act::Ask);
-+    // While one is in use, one with no settings is not (§4.4).
-+    EXPECT_EQ(onAttach(true, "9602-C755", "9602-C755", dev("1234-ABCD", 3, 8, false)).act, Act::None);
-+}
-+
-+TEST(StorageUse, YesIsRememberedAndNoIsNot) {
-+    EXPECT_EQ(rememberAfter("9602-C755", "1234-ABCD", true), "1234-ABCD");
-+    EXPECT_EQ(rememberAfter("9602-C755", "1234-ABCD", false), "9602-C755");
-+    EXPECT_EQ(rememberAfter("", "1234-ABCD", false), "");
-+    EXPECT_EQ(rememberAfter("9602-C755", "", true), "9602-C755");  // "None" in the list
-+    // After "No", the same device is asked about again at its next attachment.
-+    EXPECT_EQ(onAttach(true, "9602-C755", "", dev("1234-ABCD", 3, 9)).act, Act::Ask);
-+}
-+
-+// A54: clones are one card. Of clones attached at once, the one attached first is used, or at start
-+// the lower slot; a clone of the card in use is ignored.
-+TEST(StorageUse, ClonesAreOneCard) {
-+    std::vector<Attached> one = oneOfEach({dev("9602-C755", 3, 4), dev("9602-C755", 2, 6)});
-+    ASSERT_EQ(one.size(), 1u);
-+    EXPECT_EQ(one[0].slot, 3);  // attached first
-+    one = oneOfEach({dev("9602-C755", 3, 0), dev("9602-C755", 2, 0)});
-+    ASSERT_EQ(one.size(), 1u);
-+    EXPECT_EQ(one[0].slot, 2);  // both there at start: the lower slot
-+    // A clone of the remembered card is that card.
-+    Decision d = atStart(true, "9602-C755", {dev("9602-C755", 3, 0), dev("9602-C755", 2, 0)});
-+    EXPECT_EQ(d.act, Act::Use);
-+    // Two clones of a new card are asked about once, not listed as two.
-+    d = atStart(true, "", {dev("1234-ABCD", 3, 0), dev("1234-ABCD", 2, 0)});
-+    EXPECT_EQ(d.act, Act::Ask);
-+    EXPECT_EQ(onAttach(true, "9602-C755", "9602-C755", dev("9602-C755", 3, 9)).act, Act::None);
-+}
-+
-+// A6: the device in use left while others are still attached: they are asked about as at start; a
-+// clone of the one that left is that card, used at once.
-+TEST(StorageUse, TheDeviceInUseLeft) {
-+    EXPECT_EQ(onInUseLeft(true, "9602-C755", {dev("1234-ABCD", 3, 2)}).act, Act::Ask);
-+    EXPECT_EQ(onInUseLeft(true, "9602-C755", {dev("9602-C755", 3, 2)}).act, Act::Use);
-+    EXPECT_EQ(onInUseLeft(true, "9602-C755", {}).act, Act::None);
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSysInfo_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSysInfo_test.cpp
-new file mode 100644
-index 00000000000..22d7bd863d9
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSysInfo_test.cpp
-@@ -0,0 +1,65 @@
-+// System Information's System Software lines (NanoSysInfo.h): the Thimsy release, the Thimsy commit
-+// (ro.thimsy.commit) and the LineageOS version, moved there from Quick Menu > Device.
-+
-+#include <gtest/gtest.h>
-+
-+#include <string>
-+
-+#include "NanoSysInfo.h"
-+
-+using namespace android::nanosysinfo;
-+
-+namespace {
-+VersionProps thimsyBuild() {
-+    VersionProps p;
-+    p.thimsyVersion = "1.0a";
-+    p.thimsyRelease = "test 45";
-+    p.thimsyCommit = "4bf96ed";
-+    p.lineageBuildVersion = "21.0";
-+    return p;
-+}
-+}  // namespace
-+
-+TEST(SysInfo, ReleaseCommitAndLineageInThatOrder) {
-+    EXPECT_EQ(systemSoftwareLines(thimsyBuild(), "Commit %s"), "Thimsy 1.0a test 45\nCommit 4bf96ed\nLineageOS 21.0");
-+}
-+
-+TEST(SysInfo, TheCommitLineIsTranslatedAndKeepsADirtyMark) {
-+    VersionProps p = thimsyBuild();
-+    p.thimsyCommit = "4bf96ed-dirty";
-+    EXPECT_EQ(commitLine(p.thimsyCommit, "コミット %s"), "コミット 4bf96ed-dirty");
-+    EXPECT_EQ(systemSoftwareLines(p, "提交 %s"), "Thimsy 1.0a test 45\n提交 4bf96ed-dirty\nLineageOS 21.0");
-+    // A translation without its %s still names the commit.
-+    EXPECT_EQ(commitLine("4bf96ed", "Commit"), "Commit 4bf96ed");
-+}
-+
-+TEST(SysInfo, ABuildWithoutACommitOrReleaseLeavesThoseOut) {
-+    VersionProps p = thimsyBuild();
-+    p.thimsyCommit.clear();
-+    p.thimsyRelease.clear();
-+    EXPECT_EQ(systemSoftwareLines(p, "Commit %s"), "Thimsy 1.0a\nLineageOS 21.0");
-+    EXPECT_EQ(commitLine("", "Commit %s"), "");
-+}
-+
-+TEST(SysInfo, WithoutThimsyPropertiesTheGammaosVersionShows) {
-+    VersionProps p;
-+    p.gammaosVersion = "1.4.4";
-+    p.gammaosVariant = "Full";
-+    EXPECT_EQ(releaseName(p), "Thimsy 1.4.4 (Full)");
-+    p.gammaosVariant.clear();
-+    EXPECT_EQ(releaseName(p), "Thimsy 1.4.4");
-+    EXPECT_EQ(releaseName(VersionProps()), "");
-+    EXPECT_EQ(systemSoftwareLines(VersionProps(), "Commit %s"), "");
-+}
-+
-+TEST(SysInfo, LineageVersionFromAStockVersionOnly) {
-+    VersionProps p;
-+    p.lineageVersion = "21.0-20261002-UNOFFICIAL-arm64_bgN";
-+    EXPECT_EQ(lineageName(p), "LineageOS 21.0");
-+    // GammaOS and Thimsy rename ro.lineage.version: a name is not a version.
-+    p.lineageVersion = "GammaOS_Next_1.4.4";
-+    EXPECT_EQ(lineageName(p), "");
-+    // ro.lineage.build.version wins.
-+    p.lineageBuildVersion = "21.0";
-+    EXPECT_EQ(lineageName(p), "LineageOS 21.0");
 +}
