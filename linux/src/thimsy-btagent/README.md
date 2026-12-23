@@ -21,7 +21,8 @@ wizard already reads on Android:
   `/data/system/nano_media_meta.json` become what the remote shows, as NanoMediaBridge does on
   Android (`linux/docs/bluetooth.md`, Media buttons).
 - **After a wake**, `sys.thimsy.bt.resume` (thimsy-session's BtSleep module): the controllers are
-  powered on and the paired, trusted input devices are connected again, bounded.
+  powered on and the paired, trusted input devices, then the headphones that were connected at the
+  sleep, are connected again, bounded.
 
 `D35bluetooth` starts it after `bluetoothd` and stops it first; it waits for `org.bluez` on the bus
 and registers again when bluetoothd restarts. It runs as root, logs to

@@ -26,7 +26,8 @@
 //
 // After a wake, thimsy-session's BtSleep module writes sys.thimsy.bt.resume: the agent powers the
 // controllers on and connects the paired, trusted input devices that are not connected, one at a
-// time, at most kMaxReconnect; each bounded by kConnectTimeoutMs and all by kResumeMaxMs. A controller that is not
+// time, at most kMaxReconnect, then the headphones or speaker that were connected when the device
+// went to sleep; each bounded by kConnectTimeoutMs and all by kResumeMaxMs. A controller that is not
 // back yet (one that starts again after a suspend is gone for a moment) is asked again every
 // kPowerRetryMs, kPowerTries times in all.
 #pragma once
@@ -54,6 +55,7 @@ struct DeviceInfo {
     bool trusted = false;
     bool connected = false;
     bool input = false;   // a HID device: Class's major class 0x05, or an Icon of "input-*"
+    bool audio = false;   // headphones or a speaker: major class 0x04, or an Icon of "audio-*"
 };
 
 // The path of the device with that address among BlueZ's devices, for a pairing; "" for none. With
@@ -196,6 +198,7 @@ class Agent {
     void onInboundReply(const std::string& value);
     void onResume(const std::string& value);
     void onPowerState(const std::string& value);
+    void rememberSound();
     void nextConnect();
     void endResume(const std::string& why);
 
@@ -216,6 +219,7 @@ class Agent {
     Ms resumeDeadline_ = 0;
     int powerTries_ = 0;                        // failed ones of this wake
     Ms powerAgainAt_ = -1;                      // the next try, or -1
+    std::string soundAtSleep_;                  // address: the headphones or speaker connected at the last sleep
     std::deque<std::string> reconnect_;
     std::string connecting_;
 };

@@ -419,7 +419,23 @@ void Agent::onResume(const std::string& value) {
 }
 
 void Agent::onPowerState(const std::string& value) {
-    if (value == "sleeping" && resuming_) endResume("the device sleeps again");
+    if (value != "sleeping") return;
+    // Asleep again before the reconnect was through: what was connected before is still what counts.
+    if (resuming_) endResume("the device sleeps again");
+    else rememberSound();
+}
+
+// The session writes "sleeping" as its first step, well before BtSleep powers the controller off.
+void Agent::rememberSound() {
+    soundAtSleep_.clear();
+    std::vector<DeviceInfo> devices;
+    if (!bus_.listDevices(&devices)) return;
+    for (const DeviceInfo& d : devices) {
+        if (d.connected && d.paired && d.trusted && d.audio) {
+            soundAtSleep_ = d.mac;   // not its path: the controller may come back under another name
+            return;
+        }
+    }
 }
 
 void Agent::poweredDone(bool ok) {
@@ -432,10 +448,13 @@ void Agent::poweredDone(bool ok) {
         return;
     }
     reconnect_.clear();
+    std::string sound;
     for (const DeviceInfo& d : devices) {
         if (!d.known || !d.paired || !d.trusted || d.connected) continue;
         if (d.input && (int)reconnect_.size() < kMaxReconnect) reconnect_.push_back(d.path);
+        if (!d.input && d.mac == soundAtSleep_) sound = d.path;
     }
+    if (!sound.empty()) reconnect_.push_back(sound);   // after the pads: it may be switched off
     nextConnect();
 }
 
