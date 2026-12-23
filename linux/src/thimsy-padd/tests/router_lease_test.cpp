@@ -179,6 +179,22 @@ TEST(RouterLease, ASummonGivesTheLeaseBeforeItsRecord) {
     EXPECT_EQ(a.host.store[pp::kInterceptKey], "0");
 }
 
+// Two clients at a summon each hold a lease of their own (CU-PADD-ROUTER-8): one giving its lease back
+// leaves the other's menu its pad, and the other dying gives the pad to the game.
+TEST(RouterLease, ASummonLeasesEveryClientAndTheLastOneOutFreesThePad) {
+    Arc a({{pp::kOverlayPathKey, "a"}, {pp::kStagePidKey, "100"}});
+    a.router->tapConnected(7, 0);
+    a.router->tapConnected(8, 0);
+    a.fn(1, 100);
+    a.fn(0, 200);
+    EXPECT_EQ(a.router->leases(), 2u);
+    ASSERT_TRUE(a.router->tapRequest(8, pp::kTapLeaseOff, 300 * kMs));
+    EXPECT_TRUE(a.router->intercept());
+    a.router->tapGone(7, 400 * kMs);
+    EXPECT_FALSE(a.router->intercept());
+    EXPECT_EQ(a.host.store[pp::kInterceptKey], "0");
+}
+
 TEST(RouterLease, WithNoTapClientASummonLeavesThePadToTheGame) {
     // No overlay connected (it crashed): nothing could give the pad back, so intercept stays off.
     Arc a({{pp::kOverlayPathKey, "a"}, {pp::kStagePidKey, "100"}});
@@ -548,6 +564,23 @@ TEST(RouterBackHold, UnansweredItAsksAgainThenRecovers) {
     EXPECT_EQ(d.router->leases(), 0u);
     EXPECT_TRUE(d.host.called("stage overlay-reset"));
     EXPECT_NE(d.router->nextDeadlineNs(), 6000 * kMs);  // nothing more to check
+}
+
+// The game's quit ends it before the check: the home is in front, and a show_overlay asked for now would
+// keep it from drawing.
+TEST(RouterBackHold, NothingIsAskedAgainOnceTheGameHasEnded) {
+    BackDev d;
+    d.back(1, 0);
+    d.router->tick(3000 * kMs);
+    ASSERT_EQ(d.host.store[pp::kGoHomeKey], "1");
+    d.host.store[pp::kStagePidKey] = "";
+    d.router->applySettings(3500 * kMs);
+    d.host.calls.clear();
+    d.router->tick(4500 * kMs);
+    EXPECT_FALSE(d.host.called("set sys.gammaos.nano.show_overlay=1"));
+    EXPECT_EQ(d.host.store[pp::kGoHomeKey], "1");
+    EXPECT_FALSE(d.router->intercept());  // no lease is left behind either
+    EXPECT_FALSE(d.host.called("stage overlay-reset"));
 }
 
 TEST(RouterBackHold, WithNoNanoMenuOverTheGameQuittingItIsWhatBringsNanoBack) {

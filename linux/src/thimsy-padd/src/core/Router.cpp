@@ -1101,7 +1101,11 @@ void Router::checkGoHome() {
     if (goHomeCheckAt_ < 0 || now_ < goHomeCheckAt_) return;
     goHomeCheckAt_ = -1;
     if (backhold::nanoUp(goHomeSeq_, host_->get(pp::kHomeAckKey))) return;
-    switch (backhold::fallbackFor(++goHomeFails_)) {
+    // The game has ended meanwhile (its quit took a while): Nano's home comes back by itself and no
+    // overlay is left to answer. Asked again, the home would take show_overlay for a menu over it and
+    // draw nothing until it drops the key.
+    const bool ended = !chords_.gameRunning();
+    switch (ended ? backhold::Fallback::Recover : backhold::fallbackFor(++goHomeFails_)) {
         case backhold::Fallback::None: break;
         case backhold::Fallback::Reassert:
             host_->route("go-home: no answer from Nano's overlay, asking again");
