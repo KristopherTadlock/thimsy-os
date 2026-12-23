@@ -96,6 +96,33 @@ TEST(DualRule, BothScreensMustReadConnected) {
     EXPECT_EQ(chooseDualArrangement(f).secondOutput, "eDP-1");
 }
 
+// A game keeps the arrangement it started with (heldDualArrangement): one can go, no other can come.
+TEST(DualRule, WhatStandsWhileAGameRuns) {
+    const DualArrangement monitorMain = chooseDualArrangement(facts());
+    DualFacts f = facts();
+    f.main = "panel";
+    const DualArrangement panelMain = chooseDualArrangement(f);
+    f = facts();
+    f.connected["HDMI-A-1"] = false;
+    const DualArrangement unplugged = chooseDualArrangement(f);
+    ASSERT_FALSE(unplugged.active);
+    const std::map<std::string, bool> both = facts().connected;
+
+    // Started on one screen, a monitor plugged in since: one screen, the capability stays.
+    DualArrangement a = heldDualArrangement(monitorMain, unplugged, both);
+    EXPECT_FALSE(a.active);
+    EXPECT_TRUE(a.cap);
+    EXPECT_EQ(a.mainNow, "");
+    EXPECT_EQ(a.secondOutput, "");
+    // Started on two: they stay, go with the unplug, and are back with the plug.
+    EXPECT_TRUE(heldDualArrangement(monitorMain, monitorMain, both) == monitorMain);
+    EXPECT_FALSE(heldDualArrangement(unplugged, monitorMain, f.connected).active);
+    // The main screen chosen anew meanwhile is the next game's.
+    EXPECT_TRUE(heldDualArrangement(panelMain, monitorMain, both) == monitorMain);
+    // Another arrangement once the game's own screen has gone: neither.
+    EXPECT_FALSE(heldDualArrangement(panelMain, monitorMain, f.connected).active);
+}
+
 TEST(DualRule, PanelNames) {
     EXPECT_TRUE(isPanelConnectorName("DSI-1"));
     EXPECT_TRUE(isPanelConnectorName("eDP-1"));
@@ -209,10 +236,12 @@ class DualServices : public FakeServices {
     void launchEnded() override {
         ++ended;
         masterAtEnd = kms ? kms->master : false;
+        mainNowAtEnd = store().get(kKeyDisplayMainNow);
     }
     bool nano = false;
     int ended = 0;
     bool masterAtEnd = false;
+    std::string mainNowAtEnd;
     FakeKms* kms = nullptr;
 };
 
@@ -425,6 +454,69 @@ TEST_F(DualModuleTest, ALaunchLeasesBothScreensAndTheEndTakesThemBack) {
     EXPECT_TRUE(after.entries().empty());
 }
 
+// A TV plugged in beside a game that started on the built-in screen, in Dual Screen: the game stays where
+// it is and has no leases, so the monitor is not called the main screen (the Quick Menu would ignore the
+// touchscreen the game and the menu are on) before the game ends. Then it is, before Nano starts.
+TEST_F(DualModuleTest, AMonitorPluggedInDuringAGameWaitsForItsEnd) {
+    hdmi(false);
+    start();
+    set(kKeyDisplayMode, "dual");
+    launch();
+    EXPECT_TRUE(holder->fds.empty());
+    hdmi(true);
+    hotplug();   // the game has no pid yet
+    EXPECT_EQ(key(kKeyDisplayMainNow), "");
+    svc.gamePgidValue = 4242;
+    set("sys.thimsy.game.pid", "4242");
+    hotplug();
+    EXPECT_EQ(key(kKeyDisplayMainNow), "");
+    EXPECT_EQ(key(kKeyDisplaySecond), "");
+    EXPECT_EQ(key(kKeyDisplaySecondId), "-1");
+    EXPECT_EQ(key(kKeyDisplayDual), "1");
+    EXPECT_TRUE(svc.logged("held while the game runs: dual: HDMI-A-1 is the main screen"));
+    svc.gamePgidValue = 0;
+    set("sys.thimsy.game.pid", "");
+    EXPECT_EQ(key(kKeyDisplayMainNow), "");   // the launch still holds the screen
+    holder->end(*holder->ctx_);
+    EXPECT_EQ(svc.mainNowAtEnd, "monitor");
+    EXPECT_EQ(key(kKeyDisplaySecond), "DSI-1");
+}
+
+// The second screen pulled and plugged in again under a game: the overlay's lease of it stands.
+TEST_F(DualModuleTest, TheGamesSecondScreenComesBackWithThePlug) {
+    start();
+    set(kKeyDisplayMode, "dual");
+    set(kKeyDisplayMain, "panel");
+    launch();
+    ASSERT_EQ(holder->fds.size(), 2u);
+    svc.gamePgidValue = 4242;
+    hdmi(false);
+    hotplug();
+    EXPECT_EQ(key(kKeyDisplayMainNow), "");   // the Quick Menu goes to the game's screen
+    EXPECT_EQ(key(kKeyDisplaySecond), "");
+    EXPECT_EQ(key(kKeyDisplayLeased), "DSI-1 HDMI-A-1");
+    hdmi(true);
+    hotplug();
+    EXPECT_EQ(key(kKeyDisplayMainNow), "panel");
+    EXPECT_EQ(key(kKeyDisplaySecond), "HDMI-A-1");
+}
+
+// A kept app that comes back asks for no descriptors (Launch's resumeLaunch), so only its pid says so.
+TEST_F(DualModuleTest, AMonitorPluggedInDuringAKeptAppWaitsToo) {
+    hdmi(false);
+    start();
+    set(kKeyDisplayMode, "dual");
+    svc.gamePgidValue = 4242;
+    set("sys.thimsy.game.pid", "4242");
+    hdmi(true);
+    hotplug();
+    EXPECT_EQ(key(kKeyDisplayMainNow), "");
+    EXPECT_EQ(key(kKeyDisplaySecond), "");
+    svc.gamePgidValue = 0;
+    set("sys.thimsy.game.pid", "");
+    EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
+}
+
 // CU-TURN-11: the panel's plane that turned the game's picture is upright before Nano lights the panel.
 TEST_F(DualModuleTest, APlaneLeftTurnedIsUprightWhenTheLeasesEnd) {
     kms.rotation = {{50, DRM_MODE_ROTATE_0}, {57, DRM_MODE_ROTATE_90}};
@@ -623,6 +715,8 @@ TEST_F(DualMainTest, ATrialNotKeptGivesTheMonitorBack) {
     EXPECT_EQ(key(kKeyDisplaySecond), "HDMI-A-1");
     EXPECT_EQ(key(kKeyDisplayMain), "");   // not kept yet
     EXPECT_EQ(ask("try panel"), "error:trial");
+    // Nano's Keep This Main Screen? counts down its own 15 (MonitorModes.h, held by monitormodes_test).
+    EXPECT_EQ(kMainTrialSeconds, 15);
     advance(kMainTrialSeconds * 1000 - 1);
     EXPECT_EQ(key(kKeyDisplayMainNow), "panel");
     advance(1);
@@ -681,6 +775,17 @@ TEST_F(DualMainTest, ALaunchDuringTheTrialEndsItAndTheTimerChangesNothingUnderTh
     svc.gamePgidValue = 0;
     holder->end(*holder->ctx_);
     EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
+}
+
+// The same for a kept app that comes back during the trial: Nano's launcher takes it for the monitor's.
+TEST_F(DualMainTest, AKeptAppComingBackEndsTheTrialToo) {
+    EXPECT_EQ(ask("try panel"), "ok");
+    svc.gamePgidValue = 4242;
+    set("sys.thimsy.game.pid", "4242");
+    EXPECT_TRUE(svc.logged("trial was not kept before the launch"));
+    EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
+    EXPECT_EQ(ask("keep"), "error:trial");
+    EXPECT_EQ(key(kKeyDisplayMain), "");
 }
 
 TEST_F(DualMainTest, NotWhileAGameHoldsTheMainScreen) {
