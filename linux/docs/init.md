@@ -603,7 +603,7 @@ getty, so the password is in practice an SSH login only.
 
 ```
 thimsy-ssh-passwd            asks twice on the terminal, without echo
-thimsy-ssh-passwd --stdin    one line from stdin (for programs; never a command-line argument)
+thimsy-ssh-passwd --stdin    one line from stdin (for programs; never a command-line argument). A release image refuses "thimsy"
 thimsy-ssh-passwd --default  removes root.hash: back to thimsy in dev images, no password in release images
 ```
 

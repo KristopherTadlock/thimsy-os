@@ -84,6 +84,11 @@ else
 	trap - INT TERM HUP
 fi
 [ -n "$pw" ] || die "the password is empty; nothing changed"
+# Everybody knows the dev images' default: a release image never takes it (CU-FIRST-IMAGE-8).
+if [ "$pw" = thimsy ]; then
+	thimsy_build_prop ro.thimsy.build.type release
+	[ "$BUILD_PROP_OUT" = dev ] || die "that password is public; choose another; nothing changed"
+fi
 
 h=$(printf '%s\n' "$pw" | "$CRYPTPW" -m sha512) || die "cryptpw failed; nothing changed"
 pw=

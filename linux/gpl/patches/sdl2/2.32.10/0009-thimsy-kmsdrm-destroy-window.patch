@@ -1,0 +1,88 @@
+SPDX-License-Identifier: Zlib
+Thimsy-Provenance: written for Thimsy (Linux GPU drivers, 2026-12-22; docs/linux/DECISIONS.md CU-GPU-LINUX-6), after SDL 3's KMSDRM_DestroySurfaces; run on vkms on GitHub Actions, not yet on a device
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH 9/9] kmsdrm: destroy a window without touching freed memory
+
+A page flip's event carries a pointer into the window's data, and
+KMSDRM_DestroySurfaces has its wait for the last flip commented out
+(upstream's loop has no time limit). SDL keeps the card open between
+windows, so the event stayed queued and the next window's first wait
+wrote into the freed window (valgrind: KMSDRM_FlipHandler, invalid
+write). The last flip is waited for here, half a second at most.
+
+SDL 2.32.10 also gives the window's GBM buffers back after it destroyed
+the EGL surface. Mesa's DRM platform frees its part of the GBM surface in
+eglDestroySurface, so gbm_surface_release_buffer read and wrote freed
+memory for every OpenGL ES window. SDL 3 releases the buffers first; so
+does this. With both faults a program that made eleven OpenGL ES windows
+in turn crashed in 26 of 40 runs.
+
+Only the destruction of a window changes, never a frame.
+
+---
+diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvideo.c
+--- a/src/video/kmsdrm/SDL_kmsdrmvideo.c
++++ b/src/video/kmsdrm/SDL_kmsdrmvideo.c
+@@ -1239,6 +1239,30 @@ static void KMSDRM_GBMDeinit(_THIS, SDL_DisplayData *dispdata)
+     viddata->gbm_init = SDL_FALSE;
+ }
+ 
++#ifdef SDL_THIMSY
++/* Thimsy: the last flip's event points into the window's data, so it is read before that is freed; the
++   next window would read it else, on the same descriptor. Half a second at most (upstream's own wait
++   has no limit, and is commented out below). */
++static void KMSDRM_Thimsy_FinishFlip(SDL_VideoData *viddata, SDL_WindowData *windata)
++{
++    drmEventContext ev;
++    int i;
++
++    SDL_zero(ev);
++    ev.version = DRM_EVENT_CONTEXT_VERSION;
++    ev.page_flip_handler = KMSDRM_FlipHandler;
++    for (i = 0; windata->waiting_for_flip && viddata->drm_fd >= 0 && i < 10; i++) {
++        struct pollfd pfd;
++        pfd.fd = viddata->drm_fd;
++        pfd.events = POLLIN;
++        pfd.revents = 0;
++        if (poll(&pfd, 1, 50) > 0 && (pfd.revents & POLLIN)) {
++            KMSDRM_drmHandleEvent(viddata->drm_fd, &ev);
++        }
++    }
++}
++#endif
++
+ static void KMSDRM_DestroySurfaces(_THIS, SDL_Window *window)
+ {
+     SDL_VideoData *viddata = ((SDL_VideoData *)_this->driverdata);
+@@ -1250,6 +1274,9 @@ static void KMSDRM_DestroySurfaces(_THIS, SDL_Window *window)
+     /* Thimsy: the rotating plane off and copy (i)'s scanout surface gone first. */
+     KMSDRM_Thimsy_DestroySurfacesBegin(_this, window);
+ #endif
++#ifdef SDL_THIMSY
++    KMSDRM_Thimsy_FinishFlip(viddata, windata);
++#endif
+ 
+     /**********************************************/
+     /* Wait for last issued pageflip to complete. */
+@@ -1276,6 +1303,21 @@ static void KMSDRM_DestroySurfaces(_THIS, SDL_Window *window)
+         SDL_LogError(SDL_LOG_CATEGORY_VIDEO, "Could not restore CRTC");
+     }
+ 
++#ifdef SDL_THIMSY
++    /* Thimsy: the buffers go back while the EGL surface lives, as SDL 3 does it. Mesa frees its part of
++       the surface with the EGL one, and a release after that (below) writes to freed memory. */
++    if (windata->bo) {
++        if (windata->bo != windata->next_bo) {
++            KMSDRM_gbm_surface_release_buffer(windata->gs, windata->bo);
++        }
++        windata->bo = NULL;
++    }
++    if (windata->next_bo) {
++        KMSDRM_gbm_surface_release_buffer(windata->gs, windata->next_bo);
++        windata->next_bo = NULL;
++    }
++#endif
++
+     /***************************/
+     /* Destroy the EGL surface */
+     /***************************/
