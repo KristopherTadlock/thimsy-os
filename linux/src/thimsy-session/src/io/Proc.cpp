@@ -164,7 +164,14 @@ int runWait(const SpawnSpec& spec, int timeoutMs, std::string* err) {
         long ms = (now.tv_sec - start.tv_sec) * 1000 + (now.tv_nsec - start.tv_nsec) / 1000000;
         if (timeoutMs >= 0 && ms > timeoutMs) {
             kill(spec.newSession ? -pid : pid, SIGKILL);
-            waitpid(pid, &st, 0);
+            // A second for it to go: one stuck in the kernel (a drive that stopped answering) takes no
+            // signal until it comes out, and the session's loop must not wait with it. It is reaped
+            // as any child then.
+            for (int i = 0; i < 200; ++i) {
+                r = waitpid(pid, &st, WNOHANG);
+                if (r == pid || (r < 0 && errno != EINTR)) break;
+                poll(nullptr, 0, 5);
+            }
             if (err) *err = "timed out";
             return 128 + SIGKILL;
         }

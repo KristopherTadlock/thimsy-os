@@ -186,6 +186,25 @@ std::string baseName(const std::string& p) {
     return s == std::string::npos ? p : p.substr(s + 1);
 }
 
+// Whether a child has ended; reap() still collects it.
+bool childEnded(pid_t pid) {
+    siginfo_t si;
+    memset(&si, 0, sizeof si);
+    return waitid(P_PID, static_cast<id_t>(pid), &si, WEXITED | WNOHANG | WNOWAIT) != 0 || si.si_pid == pid;
+}
+
+// Ends a drive's check (its process group) and sees it gone, 2 s at most: the next step may check or
+// mount the same device again, never under a check that still writes to it.
+void stopCheck(pid_t pid) {
+    for (int sig : {SIGTERM, SIGKILL}) {
+        kill(-pid, sig);
+        for (int i = 0; i < 100; ++i) {
+            if (childEnded(pid)) return;
+            usleep(10000);
+        }
+    }
+}
+
 Ownership ownershipFor(NanoAccess a) {
     switch (a) {
         case NanoAccess::Owned: return Ownership::Nano;
@@ -276,7 +295,7 @@ class Session : public Services {
     void ownNanoLogs();
     void applyNodePolicy();
     bool applyNodePolicyTo(const std::string& devname, bool quiet);
-    void addFd(int fd, Tag t);
+    bool addFd(int fd, Tag t);
     void delFd(int fd);
     void registerEvdev();
     void adoptMounts();
@@ -900,7 +919,11 @@ void Session::killOrphanNano() {
     kill(-pid, SIGTERM);
     kill(pid, SIGTERM);
     for (int i = 0; i < 40 && alive(pid); ++i) usleep(50000);
-    if (alive(pid)) kill(-pid, SIGKILL);
+    if (alive(pid)) {
+        kill(-pid, SIGKILL);
+        kill(pid, SIGKILL);
+        for (int i = 0; i < 20 && alive(pid); ++i) usleep(50000);   // the card is free for the next one
+    }
 }
 
 // A check (fsck) started by an earlier session that died is still writing to its drive, and a
@@ -945,12 +968,12 @@ void Session::checkNanoJail() {
     runSup(sup_.restartNano(monoNow()));
 }
 
-void Session::addFd(int fd, Tag t) {
+bool Session::addFd(int fd, Tag t) {
     struct epoll_event e;
     memset(&e, 0, sizeof e);
     e.events = EPOLLIN;
     e.data.u64 = tag(t, fd);
-    epoll_ctl(epfd_, EPOLL_CTL_ADD, fd, &e);
+    return epoll_ctl(epfd_, EPOLL_CTL_ADD, fd, &e) == 0;
 }
 
 void Session::delFd(int fd) { epoll_ctl(epfd_, EPOLL_CTL_DEL, fd, nullptr); }
@@ -963,10 +986,9 @@ void Session::registerEvdev() {
         if (!nowSet.count(fd)) delFd(fd);
     }
     for (int fd : now) {
-        if (!evdevFds_.count(fd)) {
-            addFd(fd, kTagEvdev);
-            log("reading input " + evdev_.nameOf(fd));
-        }
+        // Every one is offered: the scan closes a node that has gone and may open a new one under the
+        // same number, which epoll does not have yet. The ones it has are refused (EEXIST).
+        if (addFd(fd, kTagEvdev)) log("reading input " + evdev_.nameOf(fd));
     }
     evdevFds_ = nowSet;
 }
@@ -1356,7 +1378,7 @@ void Session::runVol(const std::vector<VolAction>& acts) {
                 auto it = fsckPids_.find(a.job);
                 if (it != fsckPids_.end()) {
                     log("stopping the check of " + a.dev);
-                    kill(-it->second, SIGTERM);
+                    stopCheck(it->second);
                     fsckPids_.erase(it);
                     auto pf = fsckPidFiles_.find(a.job);
                     if (pf != fsckPidFiles_.end()) {
@@ -2173,6 +2195,7 @@ void Session::reap() {
             }
             case Role::Padd:
                 log("thimsy-padd exited (" + how + ")");
+                if (pid == paddPid_) paddPid_ = 0;
                 runSup(sup_.paddExited(now));
                 break;
             case Role::Scrape:
@@ -2340,6 +2363,9 @@ int Session::loop() {
                         delFd(fd);
                         evdevFds_.erase(fd);
                         evdev_.close(fd);
+                        // A device back under the same node name was passed over while the old one
+                        // was still open here.
+                        registerEvdev();
                     }
                     for (const KeyEvent& ev : list) {
                         KeyContext ctx;
@@ -2365,6 +2391,7 @@ int Session::loop() {
                     delFd(paddPidfd_);
                     close(paddPidfd_);
                     paddPidfd_ = -1;
+                    paddPid_ = 0;
                     log("thimsy-padd (started by S02padd) exited");
                     runSup(sup_.paddExited(monoNow()));
                     break;
