@@ -2453,10 +2453,10 @@ index 00000000000..96575e26573
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp
 new file mode 100644
-index 00000000000..0c09983c527
+index 00000000000..dfec9e7ffd2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp
-@@ -0,0 +1,648 @@
+@@ -0,0 +1,649 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -2699,7 +2699,8 @@ index 00000000000..0c09983c527
 +}
 +
 +void writeFile(const char* path, const std::string& text) {
-+    const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
++    unlink(path);   // made new: the shell can leave a link in this folder
++    const int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
 +    if (fd < 0) {
 +        ALOGW("pause: cannot write %s", path);
 +        return;
