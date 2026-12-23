@@ -1454,20 +1454,24 @@ class AssetAllowlist(unittest.TestCase):
 
     def test_source_tarball_carries_the_licence_texts(self):
         """gfix2: thimsy-data's source tarball, which legal-info saves, carries the repository's
-        ATTRIBUTION.md and NOTICE (at HEAD), and LICENSE_FILES names them there."""
+        ATTRIBUTION.md, NOTICE and the texts of mods/licenses (at HEAD), and LICENSE_FILES names them there."""
+        texts = ["ATTRIBUTION.md", "NOTICE"] + sorted(
+            "mods/licenses/" + p.name for p in (REPO / "mods/licenses").iterdir())
+        self.assertIn("mods/licenses/FontAwesome-OFL.txt", texts)
         build = (LINUX / "build.sh").read_text(encoding="utf-8")
         filt = build.index("assets_allowlist.py\" filter")
         pack = build.index('gzip -9n >"$SRC/nano-assets-$SHA.tar.gz"')
-        self.assertIn('for f in ATTRIBUTION.md NOTICE; do', build)
+        self.assertIn('for f in ATTRIBUTION.md NOTICE mods/licenses/', build)
         self.assertLess(build.index('git -C "$REPO" show "HEAD:$f"'), filt)
         call = build[filt:pack]
-        for f in ("ATTRIBUTION.md", "NOTICE"):
-            self.assertIn('--licence "$assets/licences/%s"' % f, call)
+        for f in texts:
+            self.assertIn(f, build)
+            self.assertIn('--licence "$assets/licences/%s"' % Path(f).name, call)
             self.assertTrue((REPO / f).is_file(), f)
         mk = lp.Recipe(LINUX / "package/thimsy-data/thimsy-data.mk").vars
         files = mk["THIMSY_DATA_LICENSE_FILES"].split()
-        for f in ("ATTRIBUTION.md", "NOTICE"):
-            self.assertIn(aa.LICENCES + "/" + f, files)
+        for f in texts:
+            self.assertIn(aa.LICENCES + "/" + Path(f).name, files)
 
         tmp = Path(tempfile.mkdtemp(prefix="thimsy-assets-"))
         self.addCleanup(shutil.rmtree, str(tmp), True)
@@ -1479,15 +1483,15 @@ class AssetAllowlist(unittest.TestCase):
                                      "nano_xmb/fonts/fontawesome-webfont.ttf"] + theme + arcade)
         lic = tmp / "licences"
         lic.mkdir()
-        for f in ("ATTRIBUTION.md", "NOTICE"):
-            (lic / f).write_bytes((REPO / f).read_bytes())
+        for f in texts:
+            (lic / Path(f).name).write_bytes((REPO / f).read_bytes())
         filtered = tmp / "filtered"
         code, _, err = quiet(aa.main, ["filter", "--list", str(self.list_path),
-                                       "--licence", str(lic / "ATTRIBUTION.md"),
-                                       "--licence", str(lic / "NOTICE"), str(src), str(filtered)])
+                                       *[a for f in texts for a in ("--licence", str(lic / Path(f).name))],
+                                       str(src), str(filtered)])
         self.assertEqual(code, 0, err)
-        for f in ("ATTRIBUTION.md", "NOTICE"):
-            self.assertEqual((filtered / aa.LICENCES / f).read_bytes(), (REPO / f).read_bytes())
+        for f in texts:
+            self.assertEqual((filtered / aa.LICENCES / Path(f).name).read_bytes(), (REPO / f).read_bytes())
         # Buildroot's legal-info copies each LICENSE_FILES entry from the extracted source.
         for f in files:
             if not f.startswith(".thimsy-barlow/"):   # copied in at post-extract

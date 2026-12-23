@@ -46,11 +46,13 @@ THIMSY_DATA_LICENSE = CC-BY-4.0 (RetroArch icons), CC-BY-NC-4.0 (controller draw
 # the export from mods/buttonmap-arcade, W37-arcade) carry FinalBurn Neo's
 # licence beside fbneo.tsv, as on Android (decision D4).
 # The export carries no licence texts except the controllers' LICENSE, so
-# build.sh adds the repository's ATTRIBUTION.md and NOTICE (at HEAD) to the
-# tarball under .thimsy-licences/ ("assets_allowlist.py filter --licence"),
+# build.sh adds the repository's ATTRIBUTION.md and NOTICE and the texts of
+# mods/licenses (at HEAD) to the tarball under .thimsy-licences/ ("assets_allowlist.py filter --licence"),
 # where legal-info finds them; the install skips .thimsy- files.
 THIMSY_DATA_LICENSE_FILES = nano_xmb/controllers/LICENSE .thimsy-barlow/OFL.txt \
 	.thimsy-licences/ATTRIBUTION.md .thimsy-licences/NOTICE \
+	.thimsy-licences/FontAwesome-OFL.txt .thimsy-licences/RoundedMplus-OFL.txt \
+	.thimsy-licences/ES-DE-MIT.txt .thimsy-licences/Daijishou-MIT.txt \
 	nano_esde_themes/colorful-simplified-es-de/README.md \
 	nano_esde_themes/colorful-simplified-es-de/_inc/fonts/Urbanist-OFL.txt \
 	nano_esde_themes/colorful-simplified-es-de/_inc/systems/THIMSY-PICTURES-LICENSE.txt \
