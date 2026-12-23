@@ -217,6 +217,11 @@ std::string catalogExts(const std::string& playerRegex, const std::string& platf
 // Whether two launches start the same emulator: the same core, or the same app (whatever its intent).
 bool sameEmulator(const SeededLaunch& a, const SeededLaunch& b);
 
+// The launch a Recently Played entry starts with: the game's own emulator (own) when it has one, else
+// its system's as it is now, else what was recorded when the game was played. system is null when the
+// entry's system is not known or has no emulator for it here; one that names no emulator counts as null.
+const SeededLaunch& recentLaunch(const SeededLaunch& recorded, const SeededLaunch* system, const SeededLaunch* own);
+
 // The one of rows (a platform's players in the picker, as launches) that own, a system's launch, uses:
 // the same emulator started the same way (DuckStation and DuckStation (Legacy) are one app with two
 // intents), else the first with the same emulator (an intent edited by hand); -1 when none is.

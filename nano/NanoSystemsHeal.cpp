@@ -483,6 +483,12 @@ bool sameEmulator(const SeededLaunch& a, const SeededLaunch& b) {
     return a.libretro == b.libretro && (a.libretro ? a.coreSo == b.coreSo : a.packageName == b.packageName);
 }
 
+const SeededLaunch& recentLaunch(const SeededLaunch& recorded, const SeededLaunch* system, const SeededLaunch* own) {
+    if (own) return *own;
+    if (system && !(system->launchPkg.empty() && system->coreSo.empty())) return *system;
+    return recorded;
+}
+
 int activeRow(const std::vector<SeededLaunch>& rows, const SeededLaunch& own) {
     int first = -1;
     for (size_t i = 0; i < rows.size(); i++) {

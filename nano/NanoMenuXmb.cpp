@@ -3685,6 +3685,37 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
     saveXmbRecent();
 }
 
+// An entry records the emulator its game was played with; the system's may have been changed since, and
+// the game's own (Game Options > Emulator) chosen. Every start from Recently Played asks here, so the
+// list itself needs no rewriting when a system changes.
+bool NanoMenu::recentTakeEmulator(XmbRecentEntry& re) {
+    if (re.romPath.empty()) return false;   // an app: it is what starts
+    const auto launchOf = [](const XmbSystem& s) {
+        nanosys::SeededLaunch l;
+        l.coreSo = s.coreSo; l.launchPkg = s.launchPkg; l.launchIntent = s.launchIntent;
+        return l;
+    };
+    nanosys::SeededLaunch recorded, system, own;
+    recorded.coreSo = re.coreSo; recorded.launchPkg = re.launchPkg; recorded.launchIntent = re.launchIntent;
+    const int si = recentSystemIndex(re);
+    bool haveSystem = false;
+    if (si >= 0) {
+        const XmbSystem& s = mXmbSystems[si];
+        // The ScummVM app plays the files of its own game list (scummvmListed) and the core the card's:
+        // an entry of the one kind cannot start with the other.
+        haveSystem = !s.noEmuHere && scummvmListed(s.romDir, s.launchPkg) == nanoscummvm::isMirrorPath(re.romPath);
+        system = launchOf(s);
+    }
+    XmbSystem g;
+    const bool gameEmu = applyGameEmulator(re.romPath, g);
+    if (gameEmu) own = launchOf(g);
+    const nanosys::SeededLaunch& l =
+        nanosys::recentLaunch(recorded, haveSystem ? &system : nullptr, gameEmu ? &own : nullptr);
+    re.coreSo = l.coreSo; re.launchPkg = l.launchPkg; re.launchIntent = l.launchIntent;
+    re.standalone = !re.launchPkg.empty();
+    return gameEmu;
+}
+
 // A system's game as Recently Played records it.
 NanoMenu::XmbRecentEntry NanoMenu::recentEntryFor(int sysIdx, int gameIdx) {
     const auto& sys = mXmbSystems[sysIdx];
@@ -4384,14 +4415,8 @@ void NanoMenu::launchXmbGame() {
         if (mXmbGameIndex < 0 || mXmbGameIndex >= (int)mXmbRecent.size()) return;
         // Take a copy -- the vector reorder below invalidates references.
         XmbRecentEntry re = mXmbRecent[mXmbGameIndex];
-        // The game's own emulator (Game Options > Emulator), which may have changed since it was played.
-        bool gameEmu = false;
-        { XmbSystem g;
-          if (applyGameEmulator(re.romPath, g)) {
-              re.coreSo = g.coreSo; re.launchPkg = g.launchPkg; re.launchIntent = g.launchIntent;
-              re.standalone = g.isStandalone();
-              gameEmu = true;
-          } }
+        // The game's own emulator or its system's, which may have changed since it was played.
+        bool gameEmu = recentTakeEmulator(re);
 
         // A recent entry outlives the file it points at (game deleted, card removed). Refuse the
         // launch and drop the dead row rather than starting an emulator that cannot open it.

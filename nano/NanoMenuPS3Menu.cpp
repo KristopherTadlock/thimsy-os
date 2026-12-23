@@ -15822,7 +15822,8 @@ void NanoMenu::xmbOptAction(const std::string& act) {
         } else if (mPs3OptCtxKind == PS3_RECENT
                    && mPs3OptCtxA >= 0 && mPs3OptCtxA < (int)mXmbRecent.size()) {
             // buildRecentSubmenu iterates mXmbRecent, so it.a (= mPs3OptCtxA) indexes it.
-            const XmbRecentEntry& r = mXmbRecent[mPs3OptCtxA];
+            XmbRecentEntry r = mXmbRecent[mPs3OptCtxA];
+            recentTakeEmulator(r);   // the one it starts with now
             romPath = r.romPath; name = r.displayName;
             isApp = r.standalone;
             core = isApp ? r.launchPkg : r.coreSo;

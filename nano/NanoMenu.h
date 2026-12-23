@@ -4511,6 +4511,8 @@ private:
     bool emuDefaultsStored();                 // the store exists (seeded), readable or not
     bool emuDefaultsSave(const std::map<std::string, EmuDefault>& defaults);
     int recentSystemIndex(const XmbRecentEntry& re) const;   // the system a recent entry belongs to, -1 if none
+    // Gives re the emulator it starts with now (nanosys::recentLaunch). True when it is the game's own pick.
+    bool recentTakeEmulator(XmbRecentEntry& re);
     void openGameEmulatorPicker(int sysIdx, const std::string& romPath);
     std::string mGameEmuRom;                    // the game the emulator picker is open for
     // Game Options (the ES-DE gamelist's Select): one game's settings as a menu level.

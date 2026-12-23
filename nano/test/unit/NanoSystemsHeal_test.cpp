@@ -473,6 +473,31 @@ TEST(NanoSystemsHeal, SameEmulatorIsTheSameCoreOrApp) {
     EXPECT_FALSE(sameEmulator(coreLaunch(""), appLaunch("", "")));
 }
 
+// Recently Played after the system's emulator was changed: the new one, an app or a core.
+TEST(NanoSystemsHeal, ARecentGameStartsWithItsSystemsEmulatorAsItIsNow) {
+    const SeededLaunch played = coreLaunch("snes9x.so");
+    const SeededLaunch core = coreLaunch("bsnes.so"), app = appLaunch("com.explusalpha.Snes9xPlus", "-d {file.uri}");
+    EXPECT_EQ(recentLaunch(played, &core, nullptr).coreSo, "bsnes.so");
+    EXPECT_EQ(recentLaunch(played, &app, nullptr).launchPkg, "com.explusalpha.Snes9xPlus");
+    EXPECT_EQ(recentLaunch(played, &app, nullptr).launchIntent, "-d {file.uri}");
+    EXPECT_EQ(recentLaunch(app, &core, nullptr).coreSo, "bsnes.so");
+    EXPECT_EQ(recentLaunch(app, &core, nullptr).launchPkg, "");
+}
+
+// A game with an emulator of its own keeps it, whatever its system's is now.
+TEST(NanoSystemsHeal, ARecentGameKeepsItsOwnEmulator) {
+    const SeededLaunch played = coreLaunch("snes9x.so"), system = coreLaunch("bsnes.so"), own = coreLaunch("mesen-s.so");
+    EXPECT_EQ(recentLaunch(played, &system, &own).coreSo, "mesen-s.so");
+    EXPECT_EQ(recentLaunch(played, nullptr, &own).coreSo, "mesen-s.so");
+}
+
+// A game whose system is gone, or has no emulator on this device, starts with what it was played with.
+TEST(NanoSystemsHeal, ARecentGameWithoutItsSystemStartsAsItWasPlayed) {
+    const SeededLaunch played = coreLaunch("snes9x.so"), none = coreLaunch("");
+    EXPECT_EQ(recentLaunch(played, nullptr, nullptr).coreSo, "snes9x.so");
+    EXPECT_EQ(recentLaunch(played, &none, nullptr).coreSo, "snes9x.so");
+}
+
 // One row of the picker is Active, also where the catalog starts one app in two ways.
 TEST(NanoSystemsHeal, ActiveRowIsTheOneThatWasPicked) {
     const std::string duck = "com.github.stenzek.duckstation";
