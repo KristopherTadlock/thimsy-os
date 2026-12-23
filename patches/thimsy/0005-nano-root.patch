@@ -31933,10 +31933,10 @@ index 00000000000..e626491ff55
 +}  // namespace nanotrig
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.cpp b/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.cpp
 new file mode 100644
-index 00000000000..3b08c02aaca
+index 00000000000..c472f02c2c4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.cpp
-@@ -0,0 +1,880 @@
+@@ -0,0 +1,881 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -32699,7 +32699,8 @@ index 00000000000..3b08c02aaca
 +    // Dolphin: the pad's settings and its saved profiles, a step for each Config folder: one that is on a
 +    // card that is out is done when it is back, whatever the other one has.
 +    const std::string pad = p.padName;
-+    const bool dolphinRunning = anyRunning(p, {"org.dolphinemu.dolphinemu"});
++    // MMJR shares the dolphin-emu folder (mods/hotkeys/dolphin.json names both).
++    const bool dolphinRunning = anyRunning(p, {"org.dolphinemu.dolphinemu", "org.dolphinemu.mmjr"});
 +    if (nanoowned::migrationDone(p.sidecar, kDolphinId)) {
 +        r.dolphin = Ran::kAlreadyDone;   // by a build that had one step for all the folders
 +    } else {

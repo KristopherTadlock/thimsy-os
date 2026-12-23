@@ -44418,10 +44418,10 @@ index 00000000000..da1f7646664
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDolphinWii_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDolphinWii_test.cpp
 new file mode 100644
-index 00000000000..01295c4a30e
+index 00000000000..e108278f3a9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDolphinWii_test.cpp
-@@ -0,0 +1,1463 @@
+@@ -0,0 +1,1467 @@
 +// Thimsy's Wii Remote layouts for Dolphin (NanoDolphinWii.h, wiictl53): the shipped profiles and the
 +// per-game table (test/fixtures/dolphinwii, the copy tools/dolphin-wii/wii_layouts.py writes of
 +// mods/dolphin-wii), each checked against the pad's input names and the position rule; then the run
@@ -45124,6 +45124,10 @@ index 00000000000..01295c4a30e
 +    EXPECT_TRUE(exists(gs(t, "SOU")));
 +    EXPECT_EQ(owner(), slurp(t / "files/Config/WiimoteNew.ini"));
 +    EXPECT_FALSE(nanoowned::migrationDone(t / "owned.json", std::string(dolwii::kFillId) + (t / "files/Config")));
++    // Dolphin MMJR writes the same folder.
++    p.running = {"org.dolphinemu.mmjr"};
++    EXPECT_TRUE(dolwii::run(p).ran == dolwii::Ran::kRunning);
++    EXPECT_EQ(owner(), slurp(t / "files/Config/WiimoteNew.ini"));
 +    p.running.clear();
 +    dolwii::run(p);
 +    EXPECT_TRUE(isNunchuk(slurp(t / "files/Config/WiimoteNew.ini")));

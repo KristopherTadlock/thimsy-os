@@ -53944,7 +53944,7 @@ index 00000000000..5c205a67a92
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.cpp b/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.cpp
 new file mode 100644
-index 00000000000..467d8c90964
+index 00000000000..8ebd31661f0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.cpp
 @@ -0,0 +1,1242 @@
@@ -55129,7 +55129,7 @@ index 00000000000..467d8c90964
 +    }
 +    // While Dolphin has a process (a cached one too) only the files it reads and never writes: the
 +    // profiles and the 3-letter game files.
-+    const bool running = p.running.count(kPackage) > 0;
++    const bool running = p.running.count(kPackage) + p.running.count(kPackageMmjr) > 0;
 +    if (running) r.ran = Ran::kRunning;
 +    Run run{p, r, p.padName, {}, {}, false};
 +    run.load();
@@ -55192,10 +55192,10 @@ index 00000000000..467d8c90964
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.h b/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.h
 new file mode 100644
-index 00000000000..a99ac75be03
+index 00000000000..a4190f8c7b0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.h
-@@ -0,0 +1,205 @@
+@@ -0,0 +1,206 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -55267,6 +55267,7 @@ index 00000000000..a99ac75be03
 +inline constexpr const char* kDataDir = "/system/etc/nano_dolphin_wii";
 +inline constexpr const char* kSwitchProp = "persist.gammaos.dolphin.wii_layouts";   // "0" off, else on
 +inline constexpr const char* kPackage = "org.dolphinemu.dolphinemu";
++inline constexpr const char* kPackageMmjr = "org.dolphinemu.mmjr";   // uses the same dolphin-emu folder
 +inline constexpr const char* kDefaultProfile = "Thimsy Nunchuk";
 +// The migration id of the Wii Remote 1 fill: this prefix and the Config folder.
 +inline constexpr const char* kFillId = "dolphin-wii-default-v1:";
