@@ -601,10 +601,8 @@ class LinuxDisplay : public nanoplat::Display {
     // showed at the first apply), held at the PWM floor while `on`, and the picture's dim for it.
     double dcDimming(bool on) {
         using namespace android::nanocolour;
-        if (!nodesRead_) {
-            nodesRead_ = true;
-            nodes_ = findBacklights(options_.backlightDir, options_.ledBacklightDir);
-        }
+        // Looked for again at the next change while there is none.
+        if (nodes_.empty()) nodes_ = findBacklights(options_.backlightDir, options_.ledBacklightDir);
         if (backlightChanged_.exchange(false)) {
             const double v = parseLevel(prop(kBacklightKey));
             if (v >= 0) level_ = v;
@@ -620,8 +618,9 @@ class LinuxDisplay : public nanoplat::Display {
         d.backlight = level_;
         if (on) d = dcDim(level_, pwmFloor());
         if (d.backlight > level_) {
-            // Every time: NanoBacklight.h has just written the level itself when it changed.
-            writeBacklight(d.backlight);
+            // Every time: NanoBacklight.h has just written the level itself when it changed. No
+            // backlight at the floor: the picture is not dimmed on top of the low level.
+            if (!writeBacklight(d.backlight)) return 1.0;
             raised_ = true;
         } else if (raised_) {
             writeBacklight(level_);  // the level asked for, as NanoBacklight.h would have set it
@@ -641,14 +640,20 @@ class LinuxDisplay : public nanoplat::Display {
     }
 
     // Every backlight node at `fraction` of its own maximum (above 0 never under 1, as
-    // nanoBacklightSet).
-    void writeBacklight(double fraction) {
+    // nanoBacklightSet). Whether any took it.
+    bool writeBacklight(double fraction) {
+        bool set = false;
         for (const BacklightNode& n : nodes_) {
             int v = (int)(fraction * n.max + 0.5);
             if (fraction > 0 && v < 1) v = 1;
             if (v > n.max) v = n.max;
-            if (!writeIntFile(n.dir + "/brightness", v)) ALOGW("colour: could not set %s/brightness", n.dir.c_str());
+            if (writeIntFile(n.dir + "/brightness", v)) {
+                set = true;
+            } else {
+                ALOGW("colour: could not set %s/brightness", n.dir.c_str());
+            }
         }
+        return set;
     }
 
     double pwmFloor() {
@@ -712,7 +717,6 @@ class LinuxDisplay : public nanoplat::Display {
     std::atomic<bool> backlightChanged_{false};  // Power wrote a new level (kBacklightKey)
     std::map<uint32_t, CrtcProps> props_;        // the lit CRTCs', read after each splash
     std::map<uint32_t, Applied> applied_;
-    bool nodesRead_ = false;
     std::vector<BacklightNode> nodes_;
     double level_ = -1;       // the backlight level asked for, a fraction; -1 not known yet
     bool raised_ = false;     // the backlight is held at the floor

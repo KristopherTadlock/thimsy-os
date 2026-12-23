@@ -1643,6 +1643,24 @@ TEST_F(ColourDisplayTest, DcDimmingWithoutAFloorUsesTheGuess) {
     EXPECT_EQ(brightness(), "51");  // a fifth of 255
 }
 
+// No backlight to hold at the floor: the picture is not dimmed on top of the low level. One that turns
+// up later is found at the next change.
+TEST_F(ColourDisplayTest, DcDimmingWithoutABacklightLeavesThePicture) {
+    put(dir_ / "device.json", "{\"panels\": {\"pwm_floor\": 0.25}}");
+    property_set("persist.gammaos.dcdimmingemulation", "1");
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    property_set("sys.thimsy.display.backlight", "10/255");
+    present();
+    EXPECT_EQ(card.values[102], 0u);
+    EXPECT_NE(compat_test::readFile(dir_ / "colour").find("\ndim 1.000000000\n"), std::string::npos);
+    backlight(1000, 35);
+    property_set("sys.thimsy.display.backlight", "9/255");
+    present();
+    EXPECT_EQ(brightness(), "250");
+    EXPECT_NE(card.values[102], 0u);
+}
+
 // Two built-in panels: each CRTC gets what its own properties take, the DC dim included.
 TEST_F(ColourDisplayTest, TwoPanelsEachByItsOwnProperties) {
     backlight(1000, 100);
