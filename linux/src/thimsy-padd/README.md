@@ -56,7 +56,7 @@ What it does (the menus, the hotkeys, ABXY Swap, Mouse Mode and Thimsy Keys are 
   change every device releases what it holds and centres its axes in one batch; player 1's events go
   to the tap, each batch led by a pad record. Keyboards are grabbed while it is on (their
   held keys let go for the game first) and their keys go to the tap too. The 10 s emergency drops
-  every lease and sends the stage `overlay-reset`. A tap client's `key <code>` is tapped on Thimsy
+  every lease, clears the summon keys and sends the stage `overlay-reset`. A tap client's `key <code>` is tapped on Thimsy
   Keys for the game, intercept on or off.
 - **Force feedback**: player 1's goes to the vibrator node, the pad pressed last or the Vibration
   Device; another player's rumble to every pad of that player. Rumble is left playing when intercept goes on, as on nano-144 (DECISIONS.md CU-W40-D17-1).

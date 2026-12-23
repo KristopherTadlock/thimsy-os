@@ -1359,8 +1359,12 @@ void Router::runActions() {
                 case ChordAction::Kind::Emergency:
                     // The 10 s hold: every lease dropped, so the pad goes back to the game whatever the
                     // menu does, and the stage resets the overlay as its watchdog would (overlay.md 5.3).
+                    // The summon goes too, before the reset: the keys stay set, and the overlay started
+                    // again would raise the menu on them at once and take the pad and the game back.
                     leases_.clear();
                     setIntercept(false);
+                    host_->set(pp::kSummonKey, "0");
+                    host_->set(pp::kShowOverlayKey, "0");
                     if (!host_->get(pp::kStagePidKey).empty() && !host_->stage("overlay-reset")) {
                         host_->route("overlay-reset: the stage did not answer");
                     }

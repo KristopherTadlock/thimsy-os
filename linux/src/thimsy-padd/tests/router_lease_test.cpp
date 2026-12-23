@@ -256,6 +256,25 @@ TEST(RouterLease, TheEmergencyDropsEveryLeaseAndResetsTheOverlay) {
     EXPECT_FALSE(a.host.called("stage close"));  // never a quit
 }
 
+// The summon keys stay set until someone clears them: left at 1, the overlay the stage starts again
+// raised the menu at once and took the pad back from the game.
+TEST(RouterLease, TheEmergencyLeavesNoSummonForTheNextOverlay) {
+    Arc a({{pp::kStagePidKey, "100"}, {pp::kOverlayPathKey, "a"}});
+    a.router->tapConnected(1, 0);
+    a.fn(1, 1000);
+    a.fn(0, 1100);  // a tap: the menu opens, and hangs
+    ASSERT_EQ(a.host.store[pp::kShowOverlayKey], "1");
+    ASSERT_TRUE(a.router->intercept());
+    a.fn(1, 2000);
+    a.host.calls.clear();
+    a.router->tick(12000 * kMs);
+    EXPECT_FALSE(a.router->intercept());
+    EXPECT_EQ(a.host.store[pp::kShowOverlayKey], "0");
+    EXPECT_EQ(a.host.store[pp::kSummonKey], "0");
+    ASSERT_TRUE(a.host.called("set sys.gammaos.nano.show_overlay=0"));
+    EXPECT_LT(a.host.at("set sys.gammaos.nano.show_overlay=0"), a.host.at("stage overlay-reset"));
+}
+
 TEST(RouterLease, TheOverlaysKeyRequestsTapThimsyKeys) {
     Arc a;
     // Intercept on or off: Thimsy Keys is padd's own output, never grabbed (overlay.md 5.5).
