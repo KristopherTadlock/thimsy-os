@@ -901,3 +901,23 @@ TEST(MergeRoom, AJoysticksButtonsAreInTheCommonOrder) {
     joy.keys.insert(BTN_SOUTH);
     EXPECT_EQ(mergedRoutes(joy, room.layout(), 4).buttons.size(), 1u);
 }
+
+// ---- Keep Running: a parked game coming back ----
+
+// The Router's tests hold one button of the device's own across a resume; here an external pad's analog R2
+// (a key on this layout) and its stick too. Every key is let go and the stick comes back where it is, so the
+// game neither keeps a button down nor loses a direction still held; R2 is no press until it is let go.
+TEST(MergeRoom, AResumeLetsKeysAndTriggersGoAndShowsTheStick) {
+    Merger m(spec(), caps(), true);
+    const int x = m.attachMember(xpadCaps(), 2);
+    feed(m, kKeys, {{EV_KEY, BTN_EAST, 1}});
+    feed(m, x, {{EV_ABS, ABS_X, 32767}, {EV_ABS, ABS_RZ, 255}});
+    std::vector<OutEvent> out;
+    m.releaseHeld(&out);
+    EXPECT_EQ(padd_test::fmt(out), (Strings{"pad BTN_SOUTH 0", "pad BTN_TR2 0", "pad ABS_X 0", "pad SYN_REPORT 0",
+                                            "pad ABS_X 32767", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 200}}), Strings{});  // still pulled
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 0}}), Strings{});
+    EXPECT_EQ(feed(m, kKeys, {{EV_KEY, BTN_EAST, 0}}), Strings{});
+    EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 255}}), (Strings{"pad BTN_TR2 1", "pad SYN_REPORT 0"}));
+}
