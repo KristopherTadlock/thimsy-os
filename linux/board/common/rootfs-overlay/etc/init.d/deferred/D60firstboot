@@ -130,11 +130,22 @@ setup_step() {
 
 # parse_entry LINE: one partition line of "sfdisk --dump".
 #   /dev/mmcblk1p4 : start=  1114112, size=  524288, type=933AC7E1-..., uuid=..., name="data"
+# attrs="..." may follow the name (Windows sets some). The name is all that is
+# between its quotes, commas too, and is taken out before the rest is split:
+# an entry named "games,old" is the user's, not "games" to be formatted. A
+# quote in a name is no end of it: sfdisk writes it as \x22.
 parse_entry() {
 	_node=${1%% : *}
 	_rest=${1#* : }
 	_n=${_node##*[!0-9]}
 	_start= _size= _type= _uuid= _name=
+	case $_rest in
+	*', name="'*)
+		_name=${_rest#*, name=\"}
+		_name=${_name%%\"*}
+		_rest=${_rest%%, name=\"*}
+		;;
+	esac
 	_oldifs=$IFS
 	IFS=,
 	set -f
@@ -150,11 +161,6 @@ parse_entry() {
 		size=*) _size=${_f#size=} ;;
 		type=*) _type=${_f#type=} ;;
 		uuid=*) _uuid=${_f#uuid=} ;;
-		name=*)
-			_name=${_f#name=}
-			_name=${_name#\"}
-			_name=${_name%\"}
-			;;
 		esac
 	done
 	set +f
