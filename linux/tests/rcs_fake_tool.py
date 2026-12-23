@@ -14,7 +14,7 @@ Disks. ``$THIMSY_ROOT/dev/<disk>`` is a JSON file holding a GPT:
     {"kind": "disk", "name", "sector_size", "size_sectors", "first_lba",
      "last_lba", "removable_type": "SD"|"MMC"|null, "major", "minor",
      "disk_id" (optional), "parts": {"<n>": {"start", "size", "type", "uuid",
-     "name", "fs"}}}
+     "name", "fs", "attrs" (optional, as sfdisk prints it)}}}
 and ``$THIMSY_ROOT/dev/<partition>`` is {"kind": "part", "disk", "n"}.
 ``sync_kernel_view`` writes the matching /sys/class/block tree, as the
 kernel does at boot and, through BLKPG, when sfdisk adds an entry.
@@ -330,6 +330,8 @@ def sfdisk(args: List[str]) -> int:
                     f"type={p['type']}, uuid={p['uuid'].upper()}")
             if p.get("name"):
                 line += f', name="{p["name"]}"'
+            if p.get("attrs"):
+                line += f', attrs="{p["attrs"]}"'
             out.append(line)
         # Bytes: a text stream would write CRLF on Windows.
         sys.stdout.buffer.write(("\n".join(out) + "\n").encode("utf-8"))

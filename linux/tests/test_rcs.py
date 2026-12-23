@@ -4027,8 +4027,10 @@ class TestD60FirstBoot(D60Case):
         self.assert_others_untouched()
 
     def test_entry6_not_ours_is_left_alone(self) -> None:
-        """...and info stays as it is (basic data), since games is not Thimsy's."""
-        for typ, name in ((BASICDATA, "mystuff"), (LINUX_DATA, "games"), (RESERVED, "other")):
+        """...and info stays as it is (basic data), since games is not Thimsy's. A name that only
+        begins with "games" and a comma is another name, and is not formatted."""
+        for typ, name in ((BASICDATA, "mystuff"), (LINUX_DATA, "games"), (RESERVED, "other"),
+                          (RESERVED, "games,backup")):
             with self.subTest(typ=typ, name=name):
                 d = self.w.disk("mmcblk1")
                 d["parts"]["6"] = {"start": IMAGE_END, "size": 512 * MIB, "type": typ,
@@ -4041,6 +4043,22 @@ class TestD60FirstBoot(D60Case):
                 self.w.run(self.D60, "start")
                 self.assertEqual(self.writes(), [])
                 self.assertEqual(self.w.disk_bytes("mmcblk1"), before)
+
+    def test_only_thimsys_info_is_retired(self) -> None:
+        """With games ready, entry 5 is retyped only when its whole name is info: "info,old" is
+        the user's own drive and stays one. Attributes after the name (Windows sets GUID:63 when
+        the drive letter is taken away) change nothing."""
+        self.w.run(self.D60, "start")
+        for name, want in (("info,old", []), ("info", ["retire"])):
+            with self.subTest(name=name):
+                d = self.w.disk("mmcblk1")
+                d["parts"]["5"].update(name=name, type=BASICDATA, attrs="GUID:63")
+                fake.save_disk(self.w.root, d)
+                self.w.clear_calls()
+                self.w.reboot()
+                self.w.run(self.D60, "start")
+                self.assertEqual(self.steps(), want)
+        self.assert_done()
 
     def test_no_room(self) -> None:
         d = self.w.disk("mmcblk1")
