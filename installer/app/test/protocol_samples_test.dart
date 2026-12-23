@@ -270,17 +270,114 @@ void main() {
     expect((s.events.last as ResultEvent).ok, isTrue);
   });
 
-  test('the fake engine installs through the same stages', () async {
-    // The app's tests run on the fake one: by these stages the app decides
-    // whether Stop asks first.
-    final events = await FakeEngine(step: Duration.zero)
-        .flash(job: '/ws/jobs/anbernic-rg-cube-medium')
-        .events
-        .toList();
-    expect(
-      events.whereType<StageEvent>().map((e) => e.stage),
-      sample('flash-full.jsonl').of<StageEvent>().map((e) => e.stage),
-    );
+  // The app's tests run on the fake engine, so what it plays is held to the
+  // real one's: by the stages, for example, the app decides whether Stop
+  // asks first.
+  group('the fake engine does as the real one', () {
+    const cube = 'anbernic-rg-cube';
+    const job = '/ws/jobs/$cube-medium';
+    final fake = FakeEngine(step: Duration.zero);
+
+    void same(List<EngineEvent> events, Sample s) {
+      expect(
+        events.whereType<StageEvent>().map((e) => e.stage),
+        s.of<StageEvent>().map((e) => e.stage),
+      );
+      expect(
+        events.whereType<PromptEvent>().map((e) => e.id),
+        s.of<PromptEvent>().map((e) => e.id),
+      );
+      expect(
+        events.whereType<ErrorEvent>().map((e) => e.code),
+        s.of<ErrorEvent>().map((e) => e.code),
+      );
+      final result = events.last as ResultEvent;
+      final real = s.events.last as ResultEvent;
+      expect(result.ok, real.ok);
+      expect(result.data.keys.toSet(), real.data.keys.toSet());
+    }
+
+    final runs = <String, EngineRun Function()>{
+      'build.jsonl': () =>
+          fake.build(device: cube, profile: 'medium', workspace: '/ws'),
+      'prepare.jsonl': () => fake.prepare(job: job),
+      'flash-dry-run.jsonl': () => fake.flash(job: job, dryRun: true),
+      'flash-full.jsonl': () => fake.flash(job: job),
+      'storage-dry-run.jsonl': () =>
+          fake.storage(root: '/media/card', dryRun: true),
+    };
+    for (final MapEntry(key: name, value: run) in runs.entries) {
+      test(name, () async {
+        same(await run().events.toList(), sample(name));
+      });
+    }
+
+    for (final name in [
+      'error-device-not-found.jsonl',
+      'error-wrong-device.jsonl',
+      'error-full-install-needed.jsonl',
+    ]) {
+      test(name, () async {
+        final s = sample(name);
+        fake.flashErrors.add(s.of<ErrorEvent>().single);
+        same(await fake.flash(job: job).events.toList(), s);
+      });
+    }
+
+    test('space.jsonl', () async {
+      final real = sample('space.jsonl').of<SpaceEvent>().single.space;
+      final info = await fake.space(
+        device: cube,
+        profile: 'medium',
+        workspace: '/ws',
+      );
+      expect(info.buildNeed, real.buildNeed);
+      expect(info.flashNeed, real.flashNeed);
+      expect(info.need, real.need);
+      expect(info.downloads, real.downloads);
+      expect(info.imported, real.imported);
+    });
+
+    test('a dry run goes on where this computer can\'t install', () async {
+      final mac = FakeEngine(step: Duration.zero, host: 'macos');
+      const other = '/ws/jobs/anbernic-rg557-medium';
+      final dry = await mac.flash(job: other, dryRun: true).events.toList();
+      expect((dry.last as ResultEvent).ok, isTrue);
+      final events = await mac.flash(job: other).events.toList();
+      expect(events.whereType<ErrorEvent>().single.code, 'unsupported_host');
+      expect(events.whereType<StageEvent>().single.stage, 'check');
+    });
+
+    test('a job of no known device is refused', () {
+      expect(() => fake.flash(job: '/ws/jobs/other'), throwsArgumentError);
+    });
+
+    test('a device that can\'t be built has no profile to choose', () async {
+      final plan = await fake.resolve(
+        device: 'anbernic-rg405m',
+        profile: 'medium',
+      );
+      expect(plan.available, isFalse);
+    });
+
+    test('clean removes nothing when a path isn\'t on its list', () async {
+      final engine = FakeEngine(step: Duration.zero);
+      final before = engine.cleanable.length;
+      await expectLater(
+        engine.clean(
+          workspace: '/ws',
+          paths: ['/ws/jobs/$cube-medium/work', '/ws/photos'],
+        ),
+        throwsA(
+          isA<EngineException>().having(
+            (e) => e.event.code,
+            'code',
+            'bad_input',
+          ),
+        ),
+      );
+      expect(engine.cleanable, hasLength(before));
+    });
   });
 
   test('detect: device lists', () {

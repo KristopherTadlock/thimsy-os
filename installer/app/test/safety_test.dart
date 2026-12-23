@@ -397,6 +397,20 @@ void main() {
       expect(s.canGoTo(WizardStep.profile), isTrue);
     });
 
+    test('a stopped build says so and can be started again', () async {
+      final s = await toBuild(ControlledEngine());
+      await s.startBuild();
+      expect(s.buildRun.running, isTrue);
+      await s.cancelBuild();
+      await until(() => !s.busy);
+      expect(s.buildRun.failed, isTrue);
+      expect(s.buildRun.error?.code, 'cancelled');
+      expect(s.canProceed(WizardStep.build), isFalse);
+      await s.startBuild();
+      await until(() => s.buildCurrent);
+      expect(s.buildRun.error, isNull);
+    });
+
     test('events from a replaced build are dropped', () async {
       final engine = ControlledEngine()..holdBuild = true;
       final s = await toBuild(engine);
@@ -691,22 +705,10 @@ void main() {
       ]);
     });
 
-    /// A dry run that stopped on not enough space (the dialog is up).
-    Future<(FakeEngine, AppState)> drySpaceFailure() async {
-      final engine = FakeEngine(step: Duration.zero, flashSpaceFailures: 1);
-      final s = AppState(engine, onAndroid: false, workspace: '/ws');
-      await s.loadCatalog();
-      await s.selectDevice(cube);
-      s.deviceNext();
-      await settle();
-      s.next();
-      s.selectJourney('first_time');
-      s.next();
-      await s.startBuild();
-      // Waits for the build (a fixed wait was too short on slow CI).
-      await until(() => s.job != null);
-      expect(s.job, isNotNull);
-      s.setDryRun(true);
+    /// An install that stopped on not enough space (the dialog is up).
+    Future<(FakeEngine, AppState)> spaceFailure() async {
+      final engine = ControlledEngine()..flashSpaceFailures = 1;
+      final s = await readyToInstall(engine);
       s.install();
       // Waits for the error (a fixed wait was too short on slow CI).
       await until(() => s.spaceProblem != null && !s.flashRun.running);
@@ -714,36 +716,53 @@ void main() {
       return (engine, s);
     }
 
-    test('Check again after a flash space error repeats the dry run', () async {
-      final (engine, s) = await drySpaceFailure();
+    test('Check again after a flash space error repeats the install', () async {
+      final (engine, s) = await spaceFailure();
       await s.recheckSpace();
       // Waits for the run to end (a fixed wait was too short on slow CI).
       await until(() => !s.flashRun.running && s.flashRun.result != null);
       expect(engine.calls.where((c) => c.startsWith('flash')), [
-        'flash full dry',
-        'flash full dry',
+        'flash full',
+        'flash full',
       ]);
       expect(s.flashRun.ok, isTrue);
-      expect(s.flashRunDry, isTrue);
+      expect(s.flashRunDry, isFalse);
     });
 
     test(
-      'Check again after dry run was switched off goes back to Review',
+      'Check again after dry run was switched on goes back to Review',
       () async {
-        final (engine, s) = await drySpaceFailure();
-        // Switched off afterwards: neither the dry run nor a real install
-        // (never confirmed) is started; Review asks again.
-        s.setDryRun(false);
+        final (engine, s) = await spaceFailure();
+        // Switched on afterwards: neither the install nor a dry run (never
+        // confirmed) is started; Review asks again.
+        s.setDryRun(true);
         expect(s.canRunAgain, isFalse);
         await s.recheckSpace();
         await settle();
         expect(engine.calls.where((c) => c.startsWith('flash')), [
-          'flash full dry',
+          'flash full',
         ]);
         expect(s.step, WizardStep.review);
         expect(s.flashRun.result, isNull);
       },
     );
+
+    test('a dry run meets no space or device problem', () async {
+      final engine = ControlledEngine()
+        ..flashSpaceFailures = 1
+        ..flashErrors.add(
+          const ErrorEvent(code: 'device_not_found', message: 'none'),
+        );
+      final s = await readyToInstall(engine);
+      s.setDryRun(true);
+      s.install();
+      await until(() => s.flashRun.result != null);
+      expect(s.flashRun.ok, isTrue);
+      expect(s.spaceProblem, isNull);
+      // They are still ahead of the real install.
+      expect(engine.flashSpaceFailures, 1);
+      expect(engine.flashErrors, hasLength(1));
+    });
 
     test('turning Dry run on clears a confirmed real install', () async {
       final engine = ControlledEngine();
@@ -1371,7 +1390,8 @@ void main() {
     final older = s.checkSpace();
     engine.spaceGate = null;
     s.setDeleteDownloads(true);
-    const need = FakeEngine.buildNeed - FakeEngine.downloadsBytes;
+    // An install's need without the downloads.
+    const need = 2 * FakeEngine.imageBytes + FakeEngine.imageBytes ~/ 20;
     await until(() => s.space?.need == need);
     expect(s.spaceChecking, isFalse);
     gate.complete();
