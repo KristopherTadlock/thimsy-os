@@ -653,6 +653,10 @@ static const char kF2Half[] = F2_VERTEX "uniform sampler2D Source;\n"
 /* Samples outside 0..1 near the edges: the wrap mode decides what comes back. */
 static const char kF2Outside[] = F2_VERTEX "uniform sampler2D Source;\n"
                                            "void main() { FragColor = texture(Source, vTex * 3.0 - 1.0); }\n#endif\n";
+/* The previous pass's smallest level, through both of its names: one picture, mipmaps made once. */
+static const char kF2Smallest[] = F2_VERTEX "uniform sampler2D Source;\nuniform sampler2D PassOutput0;\n"
+                                            "void main() { FragColor = 0.5 * textureLod(Source, vTex, 4.0) + "
+                                            "0.5 * textureLod(PassOutput0, vTex, 4.0); }\n#endif\n";
 /* A .glslp pass's vertex colour: RetroArch passes a constant white (CU-SHADERC-13). */
 static const char kF2Color[] = "#if defined(VERTEX)\n"
                                "layout(location = 0) in vec4 Position;\n"
@@ -904,6 +908,31 @@ static void test_f2_state(const ts_gl_caps* caps) {
             CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "feedback after a reset");
             fbo_pixel(&t, 8, 8, p);
             CHECK(p[0] > 118 && p[0] < 138, "a reset clears the feedback (%d)", p[0]);
+            fbo_free(&t);
+        }
+        if (c) ts_chain_destroy(c);
+        ts_bundle_free(b);
+    }
+    {
+        /* mipmap_input: the smaller levels are made again for every new picture (level 4 of 16 x 16). */
+        const char* text[2] = {kF2Copy, kF2Smallest};
+        ts_bundle* b = f2_bundle(
+            "pass 0 p0 scale=source:1,source:1 filter=nearest wrap=edge mipmap=0 format=rgba8 variants=es300\n"
+            "pass 1 p1 scale=viewport:1,viewport:1 filter=linear wrap=edge mipmap=1 format=rgba8 variants=es300\n"
+            "bind 0 MVP mvp\nbind 0 Source source\nbind 1 MVP mvp\nbind 1 Source source\n"
+            "bind 1 PassOutput0 pass-output:0\n",
+            text, 2);
+        ts_chain* c = f2_chain(b, caps, &st, err, sizeof(err));
+        CHECK(c != NULL, "mipmap chain: %s", err);
+        if (c && fbo_make(&t, 16, 16)) {
+            f = frame_for(red, 16, 16, 0, t.fbo, NULL);
+            CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "mipmap frame 1");
+            fbo_pixel(&t, 8, 8, p);
+            CHECK(p[0] > 250 && p[2] < 5, "the smallest level is red: %d %d %d", p[0], p[1], p[2]);
+            f.source_tex = blue;
+            CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "mipmap frame 2");
+            fbo_pixel(&t, 8, 8, p);
+            CHECK(p[2] > 250 && p[0] < 5, "the next picture's smallest level is blue: %d %d %d", p[0], p[1], p[2]);
             fbo_free(&t);
         }
         if (c) ts_chain_destroy(c);

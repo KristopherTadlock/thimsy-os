@@ -186,6 +186,7 @@ typedef struct {
     int two;
     sb_format format;
     int made;
+    unsigned char mips[2]; /* tex[i]'s smaller levels are of the picture it holds */
 } sgr_target_;
 
 struct sgr_chain {
@@ -756,50 +757,57 @@ typedef struct {
     scp_size sizes[SB_MAX_PASSES];
 } sgr_run_;
 
-/* The texture an input of pass p reads, its size and format. */
-static GLuint sgr_input_tex_(const sgr_chain* c, const sgr_run_* r, int p, sgr_in_ in, int index, int* w, int* h,
-                             sb_format* fmt, int* ours) {
-    *ours = 1;
+/* The texture an input of pass p reads, its size and format, and where it is kept whether the
+ * texture's mipmaps are made (NULL for one that gets none: the caller's picture, a LUT). */
+static GLuint sgr_input_tex_(sgr_chain* c, const sgr_run_* r, int p, sgr_in_ in, int index, int* w, int* h,
+                             sb_format* fmt, unsigned char** mips) {
+    *mips = NULL;
     *fmt = SB_FMT_RGBA8;
     switch (in) {
         case IN_SOURCE:
             if (p == 0) goto original; /* pass 0's Source is Original */
             {
-                const sgr_target_* t = &c->targets[p - 1];
+                sgr_target_* t = &c->targets[p - 1];
                 *w = t->w;
                 *h = t->h;
                 *fmt = t->format;
+                *mips = &t->mips[t->cur];
                 return t->tex[t->cur];
             }
         case IN_ORIGINAL:
         original:
             *w = r->ow;
             *h = r->oh;
-            *ours = !r->original_is_game;
+            if (!r->original_is_game) *mips = &c->original.mips[0];
             return r->original_tex;
         case IN_PASS_OUTPUT: {
-            const sgr_target_* t;
+            sgr_target_* t;
             if (index < 0 || index >= c->m->pass_count) goto original; /* format 2's parser keeps it causal */
             t = &c->targets[index];
             *w = t->w;
             *h = t->h;
             *fmt = t->format;
+            *mips = &t->mips[t->cur];
             return t->tex[t->cur];
         }
         case IN_PASS_FEEDBACK: {
-            const sgr_target_* t;
+            sgr_target_* t;
+            int before;
             if (index < 0 || index >= c->m->pass_count) goto original;
             t = &c->targets[index];
             *w = t->w;
             *h = t->h;
             *fmt = t->format;
-            return t->tex[t->two ? 1 - t->cur : t->cur];
+            before = t->two ? 1 - t->cur : t->cur;
+            *mips = &t->mips[before];
+            return t->tex[before];
         }
         case IN_HISTORY: {
             const int slot = scp_history_slot(&c->hist, index);
             if (slot < 0) goto original;
             *w = c->history[slot].w;
             *h = c->history[slot].h;
+            *mips = &c->history[slot].mips[0];
             return c->history[slot].tex[0];
         }
         case IN_LUT:
@@ -822,14 +830,17 @@ static GLint sgr_gl_wrap_(const sgr_chain* c, sb_wrap w) {
     }
 }
 
-/* The bound texture's sampling for pass p's input of format fmt (ours: the runner's own texture, which
- * may get mipmaps). */
-static void sgr_sample_(const sgr_chain* c, const scp_pass_load* pl, sb_format fmt, int ours) {
+/* The bound texture's sampling for pass p's input of format fmt. mips (sgr_input_tex_) says whether its
+ * mipmaps are made; they are made once per picture, however many samplers and passes read them. */
+static void sgr_sample_(const sgr_chain* c, const scp_pass_load* pl, sb_format fmt, unsigned char* mips) {
     const int linear = scp_input_linear(pl, fmt, &c->caps);
     GLint min_filter = linear ? GL_LINEAR : GL_NEAREST;
     const GLint wrap = sgr_gl_wrap_(c, pl->wrap);
-    if (ours && scp_input_mipmap(pl, fmt, &c->caps)) {
-        glGenerateMipmap(GL_TEXTURE_2D);
+    if (mips != NULL && scp_input_mipmap(pl, fmt, &c->caps)) {
+        if (!*mips) {
+            glGenerateMipmap(GL_TEXTURE_2D);
+            *mips = 1;
+        }
         min_filter = linear ? GL_LINEAR_MIPMAP_LINEAR : GL_NEAREST_MIPMAP_NEAREST;
     }
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, min_filter);
@@ -894,22 +905,23 @@ static float sgr_param_(const sgr_chain* c, const sgr_frame* f, int index) {
 }
 
 /* Binds pass p's sampler slot s. */
-static void sgr_bind_sampler_(const sgr_chain* c, const sgr_run_* r, int p, const sgr_slot_* s) {
-    int idx, w = 0, h = 0, ours = 1;
+static void sgr_bind_sampler_(sgr_chain* c, const sgr_run_* r, int p, const sgr_slot_* s) {
+    int idx, w = 0, h = 0;
+    unsigned char* mips = NULL;
     sb_format fmt;
     const sgr_in_ in = sgr_input_of_(s->kind, s->index, &idx);
-    const GLuint tex = sgr_input_tex_(c, r, p, in, idx, &w, &h, &fmt, &ours);
+    const GLuint tex = sgr_input_tex_(c, r, p, in, idx, &w, &h, &fmt, &mips);
     glActiveTexture(GL_TEXTURE0 + (GLenum)s->unit);
     glBindTexture(GL_TEXTURE_2D, tex);
     if (in == IN_LUT) sgr_sample_lut_(c, &c->m->luts[idx]);
-    else sgr_sample_(c, &c->load.passes[p], fmt, ours);
+    else sgr_sample_(c, &c->load.passes[p], fmt, mips);
 }
 
 /* The size of the input a size slot names (format 2's *-size kinds). */
-static void sgr_input_size_(const sgr_chain* c, const sgr_run_* r, int p, sgr_in_ in, int index, int* w, int* h) {
-    int ours;
+static void sgr_input_size_(sgr_chain* c, const sgr_run_* r, int p, sgr_in_ in, int index, int* w, int* h) {
+    unsigned char* mips;
     sb_format fmt;
-    (void)sgr_input_tex_(c, r, p, in, index, w, h, &fmt, &ours);
+    (void)sgr_input_tex_(c, r, p, in, index, w, h, &fmt, &mips);
 }
 
 /* Format 1's draw: one clip-space triangle, texture coordinates from target_to_logical. */
@@ -1152,6 +1164,7 @@ sgr_run_result sgr_chain_run(sgr_chain* c, const sgr_frame* f) {
         } else {
             sgr_copy_(c, f->source_tex, f->original_from_logical, c->original.fbo[0], r.ow, r.oh, to_logical, 0, 1.0f);
         }
+        c->original.mips[0] = 0;
         r.original_tex = c->original.tex[0];
         r.original_is_game = 0;
         r.original_xform = scp_affine_scale(1.0f / (float)r.ow, 1.0f / (float)r.oh);
@@ -1161,9 +1174,11 @@ sgr_run_result sgr_chain_run(sgr_chain* c, const sgr_frame* f) {
      * frame before it, on a replay too (7.5). */
     if (m->history > 0 && f->advance && !f->test_overlay) {
         const int slot = scp_history_next(&c->hist);
-        if (slot >= 0 && sgr_target_make_(c, &c->history[slot], r.ow, r.oh, 0, SB_FMT_RGBA8, -1)) {
+        if (slot >= 0) {
+            if (!sgr_target_make_(c, &c->history[slot], r.ow, r.oh, 0, SB_FMT_RGBA8, -1)) return SGR_RUN_GL_ERROR;
             sgr_copy_(c, r.original_tex, scp_affine_scale(1.0f / (float)r.ow, 1.0f / (float)r.oh), c->history[slot].fbo[0],
                       r.ow, r.oh, scp_affine_identity(), 0, 1.0f);
+            c->history[slot].mips[0] = 0;
             scp_history_push(&c->hist, slot);
         }
     }
@@ -1203,6 +1218,7 @@ sgr_run_result sgr_chain_run(sgr_chain* c, const sgr_frame* f) {
         else
             sgr_draw_f1_(c, &r, f, i, t->fbo[t->cur], t->w, t->h,
                          scp_affine_scale((float)r.lw / (float)t->w, (float)r.lh / (float)t->h));
+        t->mips[t->cur] = 0; /* a new picture in level 0 */
     }
     if (!direct_final) {
         const sgr_target_* t = &c->targets[last];
