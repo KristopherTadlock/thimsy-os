@@ -42,8 +42,6 @@ struct FakeEmulatorsConfig {
     std::vector<nanoplat::PlatformSystem> platformSystems;   // platformSystems(), as listed
     // catalogAppReady() beyond the package list (Linux's answer); false: the firmware's.
     bool catalogAppReadyBeyondList = false;
-    // autoAddTakesImageDefault() (Linux's answer); false: the firmware's.
-    bool autoAddImageDefault = false;
     // choicesReady(); false: no heal makes a choice, as on a host with none of the firmware's files.
     bool choicesReady = false;
 };

@@ -19936,7 +19936,7 @@ index 166225b4864..d78040d3aa4 100644
  };
  #endif
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3EmuCatalog.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3EmuCatalog.cpp
-index d1b72700c49..1b6ced8486c 100644
+index d1b72700c49..2508b8baac6 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3EmuCatalog.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3EmuCatalog.cpp
 @@ -15,16 +15,23 @@
@@ -19963,7 +19963,7 @@ index d1b72700c49..1b6ced8486c 100644
  #include <utils/Log.h>
  
  namespace android {
-@@ -156,43 +163,236 @@ void NanoMenu::loadEmuCatalog() {
+@@ -156,43 +163,231 @@ void NanoMenu::loadEmuCatalog() {
      ALOGI("emucatalog: loaded %zu players from %s", mEmuCatalog.size(), base.c_str());
  }
  
@@ -20041,16 +20041,13 @@ index d1b72700c49..1b6ced8486c 100644
 +    return out;
 +}
 +
-+// Which catalog entry a newly added system starts with. On Linux the image
-+// default's emulator when it can run here (CU-YABA2-LINUX-1: Saturn's default
-+// is the YabaSanshiro 2 standalone, and the libretro-first ready order would
-+// otherwise seed Beetle Saturn wherever it shows, making the default
-+// fallback-only); on Android the first ready entry, as before, so its auto-add
-+// pick does not change. Else the platform's first entry.
++// Which catalog entry a system Nano adds by itself starts with, the same on Android and Linux
++// (PARITY.md PA-313): of the platform's emulators that can run here (ready, emuPlatformChoices), the
++// image's default (CU-YABA2-LINUX-1: Saturn's on Linux is the YabaSanshiro 2 standalone, which the
++// cores-first order would pass over), else the first. fallback, the platform's first entry, when none
++// can. The image's own table is asked (autoAddDefaults), and only when there is a choice.
 +int NanoMenu::emuAutoAddPick(const std::string& uid, const std::vector<int>& ready, int fallback) {
-+    if (!nanoplat::get().emulators->autoAddTakesImageDefault())
-+        return ready.empty() ? fallback : ready[0];
-+    if (!mEmuDefaultsLoaded) loadEmuDefaults();
++    if (ready.size() < 2) return ready.empty() ? fallback : ready[0];
 +    std::vector<nanosys::Player> players;
 +    for (int ci : ready) {
 +        XmbSystem launch;
@@ -20061,9 +20058,7 @@ index d1b72700c49..1b6ced8486c 100644
 +        p.package = launch.packageName;
 +        players.push_back(std::move(p));
 +    }
-+    const int pick = nanosys::imageDefaultPlayer(mEmuDefaults, uid, players);
-+    if (pick >= 0) return ready[pick];
-+    return ready.empty() ? fallback : ready[0];
++    return ready[nanosys::autoAddPlayer(autoAddDefaults(), uid, players)];   // never -1: there are players
 +}
 +
 +// A platform's catalog players as they launch; *catIdx gets their mEmuCatalog indexes.
@@ -20218,7 +20213,7 @@ index d1b72700c49..1b6ced8486c 100644
      mPs3Stack.push_back(lvl);
  
      // Animate the editor collapsing into the breadcrumb + the picker sliding in
-@@ -217,20 +417,33 @@ void NanoMenu::gsOpenEmulatorPicker() {
+@@ -217,20 +412,33 @@ void NanoMenu::gsOpenEmulatorPicker() {
  static const struct { const char* uid; const char* icon; } kPlatformIconMap[] = {
      { "3do", "The_3DO_Company_-_3DO" },   // 3DO
      { "3ds", "Nintendo_-_Nintendo_3DS" },   // Nintendo 3DS
@@ -20252,7 +20247,7 @@ index d1b72700c49..1b6ced8486c 100644
      { "channelf", "Fairchild_-_Channel_F" },   // Fairchild Channel F
      { "chip8", "CHIP-8" },   // CHIP-8
      { "coleco", "Coleco_-_ColecoVision" },   // ColecoVision
-@@ -238,6 +451,7 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
+@@ -238,6 +446,7 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
      { "cps1", "Capcom_-_CP_System_I" },   // CP System I
      { "cps2", "Capcom_-_CP_System_II" },   // CP System II
      { "cps3", "Capcom_-_CP_System_III" },   // CP System III
@@ -20260,7 +20255,7 @@ index d1b72700c49..1b6ced8486c 100644
      { "doom", "DOOM" },   // DOOM Game Engine
      { "dos", "DOS" },   // DOS
      { "dreamcast", "Sega_-_Dreamcast" },   // Dreamcast
-@@ -246,7 +460,11 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
+@@ -246,7 +455,11 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
      { "fbneo", "FBNeo_-_Arcade_Games" },   // Arcade (FinalBurn Neo)
      { "fds", "Nintendo_-_Family_Computer_Disk_System" },   // Famicom Disk System
      { "flashback", "Flashback" },   // Flashback Game Engine
@@ -20272,7 +20267,7 @@ index d1b72700c49..1b6ced8486c 100644
      { "gamegear", "Sega_-_Game_Gear" },   // Sega Game Gear
      { "gb", "Nintendo_-_Game_Boy" },   // Nintendo - Game Boy
      { "gba", "Nintendo_-_Game_Boy_Advance" },   // Nintendo - Game Boy Advance
-@@ -254,22 +472,30 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
+@@ -254,22 +467,30 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
      { "gc", "Nintendo_-_GameCube" },   // Nintendo - GameCube
      { "genesis", "Sega_-_Mega_Drive_-_Genesis" },   // Sega Genesis
      { "genesismsu", "Sega_-_Mega_Drive_-_Genesis" },   // Sega Genesis - MSU
@@ -20304,7 +20299,7 @@ index d1b72700c49..1b6ced8486c 100644
      { "nds", "Nintendo_-_Nintendo_DS" },   // Nintendo DS
      { "ndsi", "Nintendo_-_Nintendo_DSi" },   // Nintendo DSi
      { "neogeo", "SNK_-_Neo_Geo" },   // Neo Geo
-@@ -279,6 +505,7 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
+@@ -279,6 +500,7 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
      { "ngp", "SNK_-_Neo_Geo_Pocket" },   // NeoGeo Pocket
      { "ngpc", "SNK_-_Neo_Geo_Pocket_Color" },   // NeoGeo Pocket Color
      { "odyssey2", "Magnavox_-_Odyssey2" },   // Magnavox Odyssey 2
@@ -20312,7 +20307,7 @@ index d1b72700c49..1b6ced8486c 100644
      { "palm", "Mobile_-_Palm_OS" },   // Palm OS
      { "pc88", "NEC_-_PC-8001_-_PC-8801" },   // NEC PC-88
      { "pc98", "NEC_-_PC-98" },   // NEC PC-98
-@@ -292,36 +519,52 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
+@@ -292,36 +514,52 @@ static const struct { const char* uid; const char* icon; } kPlatformIconMap[] =
      { "psp", "Sony_-_PlayStation_Portable" },   // PlayStation Portable
      { "pspminis", "Sony_-_PlayStation_Portable_PSN" },   // PlayStation Portable Minis
      { "psx", "Sony_-_PlayStation" },   // Sony PlayStation
@@ -20365,7 +20360,7 @@ index d1b72700c49..1b6ced8486c 100644
      { "ws", "Bandai_-_WonderSwan" },   // WonderSwan
      { "wsc", "Bandai_-_WonderSwan_Color" },   // WonderSwan Color
      { "x1", "Sharp_-_X1" },   // Sharp X1
-@@ -396,6 +639,7 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
+@@ -396,6 +634,7 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
      int idx;
      if (adding) {
          idx = nano_makeUniqueSystem(mXmbSystems, e.platform, e.platformId);
@@ -20373,7 +20368,7 @@ index d1b72700c49..1b6ced8486c 100644
          // Platform icon from the curated uniqueId map (the Daijishou display names do not match the
          // LibretroDB icon names); unmapped platforms fall back to a sanitized-name guess, then to the
          // generic cartridge inside resolveSystemIcon. Shared with the bulk auto-add path.
-@@ -407,14 +651,14 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
+@@ -407,14 +646,14 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
      }
      XmbSystem& s = mXmbSystems[idx];
      applyEmuEntryToSystem(s, e);
@@ -20391,7 +20386,7 @@ index d1b72700c49..1b6ced8486c 100644
      saveSystemsConfig();
  
      if (adding) {
-@@ -429,4 +673,393 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
+@@ -429,4 +668,393 @@ void NanoMenu::applyEmulatorChoice(int catIdx) {
      buildPs3Cats();
  }
  
@@ -48604,7 +48599,7 @@ index 0fa4e98c671..03d6f311940 100644
  
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
-index a0824b29e6e..bc953104d41 100644
+index a0824b29e6e..6ad1387f2cc 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 @@ -27,6 +27,7 @@
@@ -49234,42 +49229,53 @@ index a0824b29e6e..bc953104d41 100644
      mXmbSystems.clear();
      mXmbSystems.reserve(kNumXmbSystemDefs);
      for (int i = 0; i < kNumXmbSystemDefs; i++) {
-@@ -769,23 +989,202 @@ void NanoMenu::seedSystemsConfig() {
+@@ -769,23 +989,213 @@ void NanoMenu::seedSystemsConfig() {
      saveSystemsConfig();
  }
  
 -void NanoMenu::saveSystemsConfig() {
-+// OA-38: the image's default emulator for each system, written into the device's store
-+// (nano_emu_defaults.json, which emuApplyDefault reads) the first time Nano runs, as OA-35 stores the
-+// theme's defaults: a later release that changes a default reaches new installs only. They are the
-+// platform's own table when it has one (Linux's), else the build's systems, else Nano's built-in table.
-+void NanoMenu::seedEmuDefaults() {
-+    if (emuDefaultsStored()) return;
++std::map<std::string, NanoMenu::EmuDefault> NanoMenu::imageEmuDefaults(const char** from) {
 +    std::map<std::string, EmuDefault> defaults;
 +    for (const auto& e : nanoplat::get().emulators->imageDefaults())
 +        if (!e.system.empty() && e.coreSo.empty() != e.package.empty())
 +            defaults.emplace(e.system, EmuDefault{e.coreSo, e.package, e.intent});
-+    const char* from = "the platform's table";
-+    if (defaults.empty()) {
-+        std::vector<XmbSystem> image;
-+        if (loadBundledSystems(&image)) {
-+            from = nanosys::kBundledSystems;
-+            for (const auto& s : image) {
-+                const std::string key = s.romDir.empty() ? s.id : s.romDir;
-+                if (key.empty()) continue;
-+                if (s.isStandalone()) defaults.emplace(key, EmuDefault{std::string(), s.launchPkg, s.launchIntent});
-+                else if (s.launchType == XLT_LIBRETRO_CORE && !s.coreSo.empty())
-+                    defaults.emplace(key, EmuDefault{s.coreSo, std::string(), std::string()});
-+            }
-+        } else {
-+            from = "the built-in systems";
-+            for (int i = 0; i < kNumXmbSystemDefs; i++) {
-+                const SystemDef& d = kXmbSystemDefs[i];
-+                if (d.launchPkg[0]) defaults.emplace(d.romDir, EmuDefault{std::string(), d.launchPkg, d.launchIntent});
-+                else if (d.coreSo[0]) defaults.emplace(d.romDir, EmuDefault{d.coreSo, std::string(), std::string()});
-+            }
++    *from = "the platform's table";
++    if (!defaults.empty()) return defaults;
++    std::vector<nanosys::SeededLaunch> systems;
++    std::vector<XmbSystem> image;
++    if (loadBundledSystems(&image)) {
++        *from = nanosys::kBundledSystems;
++        for (const auto& s : image)
++            systems.push_back({s.id, s.romDir, s.launchType == XLT_LIBRETRO_CORE, s.coreSo, s.packageName,
++                               s.launchPkg, s.launchIntent, s.launchArgs});
++    } else {   // the image has none, or it cannot be read
++        *from = "the built-in systems";
++        for (int i = 0; i < kNumXmbSystemDefs; i++) {
++            const SystemDef& d = kXmbSystemDefs[i];
++            systems.push_back({d.romDir, d.romDir, !d.launchPkg[0], d.coreSo, d.launchPkg, d.launchPkg,
++                               d.launchIntent, std::string()});
 +        }
 +    }
++    return nanosys::imageDefaultsOf(systems);
++}
++
++const std::map<std::string, NanoMenu::EmuDefault>& NanoMenu::autoAddDefaults() {
++    if (!mAutoAddDefaultsRead) {
++        const char* from = "";
++        mAutoAddDefaults = imageEmuDefaults(&from);
++        mAutoAddDefaultsRead = true;
++        ALOGI("NanoMenu: the default emulators of added systems: %zu, from %s", mAutoAddDefaults.size(), from);
++    }
++    return mAutoAddDefaults;
++}
++
++// OA-38: the image's default emulator for each system, written into the device's store
++// (nano_emu_defaults.json, which emuApplyDefault reads) the first time Nano runs, as OA-35 stores the
++// theme's defaults: a later release that changes a default reaches new installs only.
++void NanoMenu::seedEmuDefaults() {
++    if (emuDefaultsStored()) return;
++    const char* from = "";
++    const std::map<std::string, EmuDefault> defaults = imageEmuDefaults(&from);
 +    if (emuDefaultsSave(defaults))
 +        ALOGI("NanoMenu: the image's default emulators stored (%zu systems, from %s)", defaults.size(), from);
 +}
@@ -49321,7 +49327,7 @@ index a0824b29e6e..bc953104d41 100644
 +}
 +
 +// On a first run, a system the image seeds that has no image default on this platform has no emulator
-+// here (OA-55 Q15): Linux's built-in PSP, whose PPSSPP is an Android app. Only for a platform with a
++// here (OA-55 Q15): one whose only emulator the device's definitions hide (OA-22). Only for a platform with a
 +// table of its own: the firmware's defaults are these systems, so none lacks one.
 +void NanoMenu::systemsWithoutEmuOff() {
 +    if (nanoplat::get().emulators->imageDefaults().empty()) return;
@@ -49443,7 +49449,7 @@ index a0824b29e6e..bc953104d41 100644
      }
      size_t off = 0;
      bool ok = true;
-@@ -796,29 +1195,775 @@ void NanoMenu::saveSystemsConfig() {
+@@ -796,29 +1206,775 @@ void NanoMenu::saveSystemsConfig() {
      }
      fsync(fd);
      close(fd);
@@ -49477,8 +49483,12 @@ index a0824b29e6e..bc953104d41 100644
 +    uint64_t h = 1469598103934665603ULL;
 +    for (unsigned char c : t) { h ^= c; h *= 1099511628211ULL; }
 +    return h;
-+}
-+
+ }
+ 
+-// Restore a built-in system's config to its factory defaults (from
+-// kXmbSystemDefs, matched by id), keeping its enabled/order/id. Reloads the ROM
+-// cache so the system reflects the restored extensions/core. Returns false for
+-// custom systems or unknown ids. Caller persists + rebuilds.
 +static uint64_t esdeSyncedHash() {
 +    char b[32] = {};
 +    FILE* f = fopen(kEsdeSystemsSync, "re");
@@ -49520,12 +49530,8 @@ index a0824b29e6e..bc953104d41 100644
 +    if (f && fclose(f) != 0) unlink(tmp.c_str());
 +    else if (!ok || rename(tmp.c_str(), kEsdeKeptSystems) != 0) unlink(tmp.c_str());
 +    mEsdeKeptLoaded = true;
- }
- 
--// Restore a built-in system's config to its factory defaults (from
--// kXmbSystemDefs, matched by id), keeping its enabled/order/id. Reloads the ROM
--// cache so the system reflects the restored extensions/core. Returns false for
--// custom systems or unknown ids. Caller persists + rebuilds.
++}
++
 +// OA-56: a system that is this device's own (deviceOnly, made while no card was in use) is never
 +// written here (Move ES-DE to microSD makes it the card's first, systemsToMovedCard, OA-60), whether
 +// the view shows it or a card's entry shows it (mXmbHeld, never in this list),
@@ -50230,7 +50236,7 @@ index a0824b29e6e..bc953104d41 100644
      int idx = -1;
      for (int i = 0; i < kNumXmbSystemDefs; i++) {
          if (sys.id == kXmbSystemDefs[i].romDir) { idx = i; break; }
-@@ -839,89 +1984,15 @@ bool NanoMenu::resetSystemToBuiltinDefaults(int sysIdx) {
+@@ -839,89 +1995,15 @@ bool NanoMenu::resetSystemToBuiltinDefaults(int sysIdx) {
      sys.scanSources.clear();
      sys.disabledDefaultFolders.clear();
      char ref[24]; snprintf(ref, sizeof(ref), "builtin:%d", idx); sys.iconRef = ref;
@@ -50324,7 +50330,7 @@ index a0824b29e6e..bc953104d41 100644
  }
  
  // ---- ES-DE-style bulk auto-add (scan a ROMs root, add every recognised system folder) ----
-@@ -935,57 +2006,6 @@ static std::string autoAddLower(const std::string& in) {
+@@ -935,57 +2017,6 @@ static std::string autoAddLower(const std::string& in) {
      return o;
  }
  
@@ -50382,7 +50388,7 @@ index a0824b29e6e..bc953104d41 100644
  // Broad ROM-extension set used only for the bulk-add "does this folder hold ROMs" gate on the worker
  // thread (where the specific system's exts are not yet known). Deliberately lenient: the alias match
  // already excludes non-system folders, so this only needs to reject a matched-but-empty folder.
-@@ -993,22 +2013,33 @@ static const char* kBulkAddGenericExts =
+@@ -993,22 +2024,33 @@ static const char* kBulkAddGenericExts =
      ".nes,.fds,.unf,.unif,.sfc,.smc,.fig,.swc,.bs,.gb,.gbc,.gba,.agb,.n64,.z64,.v64,.ndd,.nds,.dsi,"
      ".md,.gen,.smd,.bin,.sms,.sg,.gg,.pce,.sgx,.cue,.ccd,.chd,.iso,.cdi,.gdi,.mdf,.mds,.img,.pbp,"
      ".cso,.m3u,.a26,.a78,.lnx,.ws,.wsc,.ngp,.ngc,.npc,.col,.int,.vec,.d64,.t64,.prg,.crt,.adf,.dsk,"
@@ -50420,7 +50426,7 @@ index a0824b29e6e..bc953104d41 100644
  
      // Snapshot the catalog's (platformId -> first index) so the worker never races a catalog reload.
      std::vector<std::pair<std::string,int>> catIds;
-@@ -1019,6 +2050,8 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root) {
+@@ -1019,6 +2061,8 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root) {
  
      std::thread([this, root, catIds]() {
          std::vector<BulkAddCand> cands;
@@ -50429,7 +50435,7 @@ index a0824b29e6e..bc953104d41 100644
          DIR* d = opendir(root.c_str());
          if (d) {
              struct dirent* de;
-@@ -1031,19 +2064,11 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root) {
+@@ -1031,19 +2075,11 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root) {
                  struct stat st;
                  if (stat(full.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) continue;
  
@@ -50453,7 +50459,7 @@ index a0824b29e6e..bc953104d41 100644
  
                  BulkAddCand c; c.folder = full; c.catIdx = ci; cands.push_back(std::move(c));
              }
-@@ -1054,19 +2079,28 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root) {
+@@ -1054,19 +2090,28 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root) {
              mBulkAddResults = std::move(cands);
          }
          mBulkAddDone.store(true, std::memory_order_release);
@@ -50482,7 +50488,7 @@ index a0824b29e6e..bc953104d41 100644
  
      // Find an existing system that already represents a platform/folder (attach rather than duplicate).
      auto findExisting = [&](const std::string& folderLower, const std::string& platformIdLower) -> int {
-@@ -1081,6 +2115,13 @@ void NanoMenu::gsAutoAddTick() {
+@@ -1081,6 +2126,13 @@ void NanoMenu::gsAutoAddTick() {
      };
  
      int added = 0, linked = 0, needEmu = 0;
@@ -50496,7 +50502,7 @@ index a0824b29e6e..bc953104d41 100644
      for (const auto& c : cands) {
          if (c.catIdx < 0 || c.catIdx >= (int)mEmuCatalog.size()) continue;
          const std::string full = c.folder;
-@@ -1090,55 +2131,104 @@ void NanoMenu::gsAutoAddTick() {
+@@ -1090,55 +2142,104 @@ void NanoMenu::gsAutoAddTick() {
          std::string platformId = mEmuCatalog[c.catIdx].platformId;
          std::string platformIdLower = autoAddLower(platformId);
          int ex = findExisting(nameLower, platformIdLower);
@@ -50549,7 +50555,7 @@ index a0824b29e6e..bc953104d41 100644
 +            if (needsEmu(s)) needEmu++;
          } else {
 +            // The platform's first player may be one this device can't run (WonderSwan's is the
-+            // SwanEmu app): the first that can, when there is one.
++            // SwanEmu app): of those that can, the image's default, else the first (emuAutoAddPick).
 +            bool noneReady = true;
 +            const std::vector<int> ready = emuPlatformChoices(platformId, noneReady);
 +            const int ci = !noneReady ? emuAutoAddPick(platformId, ready, c.catIdx) : c.catIdx;
@@ -50621,7 +50627,7 @@ index a0824b29e6e..bc953104d41 100644
  }
  
  // Build the ordered, de-duplicated list of directories to scan for a system's
-@@ -1147,7 +2237,9 @@ void NanoMenu::gsAutoAddTick() {
+@@ -1147,7 +2248,9 @@ void NanoMenu::gsAutoAddTick() {
  // empty scanSources behave as before), expanded across the system's ES-DE /
  // libretro folder-name aliases minus any the user removed (disabledDefaultFolders).
  // A persist.gammaos.nano.xmb.<id>.path override is always prepended at the front.
@@ -50632,7 +50638,7 @@ index a0824b29e6e..bc953104d41 100644
      std::vector<std::string> scanPaths;
  
      // 0. User-chosen scan sources (highest priority). safuri sources scan via
-@@ -1158,6 +2250,14 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
+@@ -1158,6 +2261,14 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
          else if (src.type == 1 && !src.rawHint.empty())
              scanPaths.push_back(src.rawHint);
      }
@@ -50647,7 +50653,7 @@ index a0824b29e6e..bc953104d41 100644
  
      const std::string romDir = sys.romDir;
      // Default folder aliases to scan. scanSources are authoritative when set (documented contract):
-@@ -1200,7 +2300,7 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
+@@ -1200,7 +2311,7 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys) {
              if (!directDir.empty()) scanPaths.push_back(directDir);
          }
      };
@@ -50656,7 +50662,7 @@ index a0824b29e6e..bc953104d41 100644
          // A share is bind-mounted into /storage as well as /mnt/shares, so without this it gets
          // scanned twice for the same ROMs. Over a network that is slow rather than merely
          // redundant, and it produces duplicate entries; the share pass covers it once.
-@@ -1268,6 +2368,21 @@ static std::string findCaseInsensitive(const std::string& parent, const std::str
+@@ -1268,6 +2379,21 @@ static std::string findCaseInsensitive(const std::string& parent, const std::str
      return "";
  }
  
@@ -50678,7 +50684,7 @@ index a0824b29e6e..bc953104d41 100644
  // Lowercase a string in place (ASCII only) -- the scanners already do this inline
  // per site; the recursive helpers below reuse this single copy.
  static std::string romLower(const std::string& in) {
-@@ -1409,31 +2524,14 @@ static void scanSystemDir(const std::string& dir, int depth, int maxDepth,
+@@ -1409,31 +2535,14 @@ static void scanSystemDir(const std::string& dir, int depth, int maxDepth,
          scanSystemDir(s, depth + 1, maxDepth, exts, seenNames, outRoms, outM3u, cnt);
  }
  
@@ -50716,7 +50722,7 @@ index a0824b29e6e..bc953104d41 100644
  }
  
  // Fold multi-disc entries under their .m3u playlist. For every scanned .m3u, parse
-@@ -1493,102 +2591,58 @@ static int romScanMaxDepth() {
+@@ -1493,102 +2602,58 @@ static int romScanMaxDepth() {
      bool on = (buf[0] == '1' || strcasecmp(buf, "true") == 0);
      return on ? kRomScanMaxDepth : 0;
  }
@@ -50858,7 +50864,7 @@ index a0824b29e6e..bc953104d41 100644
  
          // Build extension set from comma-separated list
          std::set<std::string> exts;
-@@ -1626,7 +2680,9 @@ void NanoMenu::scanRomPaths() {
+@@ -1626,7 +2691,9 @@ void NanoMenu::scanRomPaths() {
          // Scan ALL candidate paths and merge results
          for (const auto& candidatePath : scanPaths) {
              int pathRomCount = 0;
@@ -50869,7 +50875,7 @@ index a0824b29e6e..bc953104d41 100644
                            sys.roms, m3uPaths, pathRomCount);
  
              if (pathRomCount > 0) {
-@@ -1691,7 +2747,9 @@ bool NanoMenu::scanOneSystemAsync(int sysIdx) {
+@@ -1691,7 +2758,9 @@ bool NanoMenu::scanOneSystemAsync(int sysIdx) {
      auto& sys = mXmbSystems[sysIdx];
      if (!sys.enabled) return false;   // disabled systems are never scanned
  
@@ -50879,7 +50885,7 @@ index a0824b29e6e..bc953104d41 100644
  
      // Build extension set
      std::set<std::string> exts;
-@@ -1723,7 +2781,9 @@ bool NanoMenu::scanOneSystemAsync(int sysIdx) {
+@@ -1723,7 +2792,9 @@ bool NanoMenu::scanOneSystemAsync(int sysIdx) {
  
      for (const auto& candidatePath : scanPaths) {
          int pathRomCount = 0;
@@ -50890,7 +50896,7 @@ index a0824b29e6e..bc953104d41 100644
                        newRoms, m3uPaths, pathRomCount);
  
          if (pathRomCount > 0) {
-@@ -1808,10 +2868,20 @@ bool NanoMenu::scanOneSystemAsync(int sysIdx) {
+@@ -1808,10 +2879,20 @@ bool NanoMenu::scanOneSystemAsync(int sysIdx) {
      return changed;
  }
  
@@ -50912,7 +50918,7 @@ index a0824b29e6e..bc953104d41 100644
      mBgScanThreadRunning = true;
      ALOGI("NanoMenu: launching background scan thread");
      std::thread(&NanoMenu::bgScanThreadFunc, this).detach();
-@@ -1824,10 +2894,7 @@ void NanoMenu::forceRescanAllSystems() {
+@@ -1824,10 +2905,7 @@ void NanoMenu::forceRescanAllSystems() {
  // the scanned flags so the fresh bg scan re-derives the library with the new
  // settings and republishes it to the render thread.
  void NanoMenu::romRescanFromSettings() {
@@ -50924,7 +50930,7 @@ index a0824b29e6e..bc953104d41 100644
      mXmbRomScanDone = false;
      forceRescanAllSystems();
  }
-@@ -1843,9 +2910,13 @@ void NanoMenu::bgScanThreadFunc() {
+@@ -1843,9 +2921,13 @@ void NanoMenu::bgScanThreadFunc() {
          const auto& sys = mXmbSystems[si];
          auto& res = results[si];
          res.valid = false;
@@ -50938,7 +50944,7 @@ index a0824b29e6e..bc953104d41 100644
  
          // Build extension set
          std::set<std::string> exts;
-@@ -1874,7 +2945,9 @@ void NanoMenu::bgScanThreadFunc() {
+@@ -1874,7 +2956,9 @@ void NanoMenu::bgScanThreadFunc() {
  
          for (const auto& cp : scanPaths) {
              int cnt = 0;
@@ -50949,7 +50955,7 @@ index a0824b29e6e..bc953104d41 100644
              if (cnt > 0) {
                  res.activePaths.push_back(cp);
                  res.valid = true;
-@@ -1921,30 +2994,17 @@ void NanoMenu::loadXmbRecent() {
+@@ -1921,30 +3005,17 @@ void NanoMenu::loadXmbRecent() {
      if (rd <= 0) return;
      content.resize(rd);
  
@@ -50989,7 +50995,7 @@ index a0824b29e6e..bc953104d41 100644
          mXmbRecent.push_back(std::move(e));
      }
      if (dropHiddenRecents()) saveXmbRecent();   // a game hidden by the other nano process
-@@ -1952,23 +3012,33 @@ void NanoMenu::loadXmbRecent() {
+@@ -1952,23 +3023,33 @@ void NanoMenu::loadXmbRecent() {
      ALOGD("NanoMenu: loaded %zu recent XMB entries", mXmbRecent.size());
  }
  
@@ -51031,7 +51037,7 @@ index a0824b29e6e..bc953104d41 100644
      mXmbCollections.clear();
      FILE* f = fopen(kCollectionsFile, "r");
      if (!f) return;
-@@ -1990,6 +3060,7 @@ void NanoMenu::loadCollections() {
+@@ -1990,6 +3071,7 @@ void NanoMenu::loadCollections() {
  }
  
  void NanoMenu::saveCollections() {
@@ -51039,7 +51045,7 @@ index a0824b29e6e..bc953104d41 100644
      int fd = open(kCollectionsFile, O_WRONLY | O_CREAT | O_TRUNC, 0644);
      if (fd < 0) return;
      chmod(kCollectionsFile, 0644);
-@@ -2005,6 +3076,8 @@ void NanoMenu::saveCollections() {
+@@ -2005,6 +3087,8 @@ void NanoMenu::saveCollections() {
  // Resolve a stored ROM path to a live (system, rom) index so a collection game reuses the normal
  // PS3_ROM launch/boxart/option-menu path. Returns false if the game's system is gone or disabled.
  bool NanoMenu::collectionResolveRom(const std::string& romPath, int* sysIdx, int* romIdx) {
@@ -51048,7 +51054,7 @@ index a0824b29e6e..bc953104d41 100644
      for (size_t s = 0; s < mXmbSystems.size(); s++) {
          const XmbSystem& sys = mXmbSystems[s];
          for (size_t r = 0; r < sys.roms.size(); r++) {
-@@ -2013,9 +3086,13 @@ bool NanoMenu::collectionResolveRom(const std::string& romPath, int* sysIdx, int
+@@ -2013,9 +3097,13 @@ bool NanoMenu::collectionResolveRom(const std::string& romPath, int* sysIdx, int
                  if (romIdx) *romIdx = (int)r;
                  return true;
              }
@@ -51063,7 +51069,7 @@ index a0824b29e6e..bc953104d41 100644
  }
  
  void NanoMenu::buildCollectionsSubmenu(Ps3Level& out) {
-@@ -2065,7 +3142,9 @@ void NanoMenu::buildCollectionSubmenu(int colIdx, Ps3Level& out) {
+@@ -2065,7 +3153,9 @@ void NanoMenu::buildCollectionSubmenu(int colIdx, Ps3Level& out) {
  int NanoMenu::collectionCreate(const std::string& name) {
      if (name.empty()) return -1;
      for (size_t i = 0; i < mXmbCollections.size(); i++)
@@ -51074,7 +51080,7 @@ index a0824b29e6e..bc953104d41 100644
      XmbCollection c; c.name = name;
      mXmbCollections.push_back(c);
      saveCollections();
-@@ -2075,7 +3154,8 @@ int NanoMenu::collectionCreate(const std::string& name) {
+@@ -2075,7 +3165,8 @@ int NanoMenu::collectionCreate(const std::string& name) {
  void NanoMenu::collectionAddRom(int colIdx, const std::string& romPath) {
      if (colIdx < 0 || colIdx >= (int)mXmbCollections.size() || romPath.empty()) return;
      auto& roms = mXmbCollections[colIdx].roms;
@@ -51084,7 +51090,7 @@ index a0824b29e6e..bc953104d41 100644
      roms.push_back(romPath);
      saveCollections();
  }
-@@ -2083,50 +3163,101 @@ void NanoMenu::collectionAddRom(int colIdx, const std::string& romPath) {
+@@ -2083,50 +3174,101 @@ void NanoMenu::collectionAddRom(int colIdx, const std::string& romPath) {
  void NanoMenu::collectionRemoveRom(int colIdx, const std::string& romPath) {
      if (colIdx < 0 || colIdx >= (int)mXmbCollections.size()) return;
      auto& roms = mXmbCollections[colIdx].roms;
@@ -51202,7 +51208,7 @@ index a0824b29e6e..bc953104d41 100644
      saveFavorites();
  }
  
-@@ -2160,27 +3291,55 @@ static const char* kHiddenGamesFile = "/data/system/nano_hidden_games.txt";
+@@ -2160,27 +3302,55 @@ static const char* kHiddenGamesFile = "/data/system/nano_hidden_games.txt";
  // One key per game whichever mount path it was reached through: the primary storage is seen as
  // /data/media/0, /storage/emulated/0 and /sdcard, and a card as /mnt/media_rw/X or /storage/X
  // (Recently Played stores the app-visible form, the scan the raw one).
@@ -51266,7 +51272,7 @@ index a0824b29e6e..bc953104d41 100644
          char line[4096];
          while (fgets(line, sizeof(line), f)) {
              size_t n = strlen(line);
-@@ -2196,6 +3355,10 @@ bool NanoMenu::loadHiddenGames() {
+@@ -2196,6 +3366,10 @@ bool NanoMenu::loadHiddenGames() {
  }
  
  void NanoMenu::saveHiddenGames() {
@@ -51277,7 +51283,7 @@ index a0824b29e6e..bc953104d41 100644
      // Written beside the real file and renamed over it, so a power cut mid-write can never leave
      // a truncated list that brings every hidden game back (or a half path that hides nothing).
      const std::string tmp = std::string(kHiddenGamesFile) + ".tmp";
-@@ -2260,6 +3423,247 @@ void NanoMenu::hideGame(const std::string& romPath) {
+@@ -2260,6 +3434,247 @@ void NanoMenu::hideGame(const std::string& romPath) {
      refreshListsAfterHide();
  }
  
@@ -51525,7 +51531,7 @@ index a0824b29e6e..bc953104d41 100644
  void NanoMenu::unhideGame(const std::string& key) {
      if (!mHiddenGames.erase(key)) return;
      saveHiddenGames();
-@@ -2297,7 +3701,8 @@ void NanoMenu::buildHiddenGamesSubmenu(Ps3Level& out) {
+@@ -2297,7 +3712,8 @@ void NanoMenu::buildHiddenGamesSubmenu(Ps3Level& out) {
              }
              if (!mine) continue;
              it.value = sys.shortname;
@@ -51535,7 +51541,7 @@ index a0824b29e6e..bc953104d41 100644
              GLuint tex = 0, nmap = 0; resolveSystemIcon(sys.iconRef, &tex, &nmap);
              if (tex) { it.iconTex = tex; it.nmapTex = nmap; it.iconR = sys.iconR; it.iconG = sys.iconG; it.iconB = sys.iconB; }
              break;
-@@ -2382,54 +3787,42 @@ void NanoMenu::recentRemoveAt(int idx) {
+@@ -2382,54 +3798,42 @@ void NanoMenu::recentRemoveAt(int idx) {
  }
  
  // Tell the user why nothing launched. Kept in one place so every launch path says the same thing.
@@ -51618,7 +51624,7 @@ index a0824b29e6e..bc953104d41 100644
  }
  
  // Tell the user a game's emulator/core is not on the device, instead of launching into a black
-@@ -2437,10 +3830,10 @@ bool NanoMenu::packageInstalled(const std::string& pkg) {
+@@ -2437,10 +3841,10 @@ bool NanoMenu::packageInstalled(const std::string& pkg) {
  void NanoMenu::showEmuMissingMsg(const std::string& displayName, bool standalone) {
      ALOGW("NanoMenu: refusing to launch, emulator missing (%s, standalone=%d)",
            displayName.c_str(), standalone ? 1 : 0);
@@ -51633,7 +51639,7 @@ index a0824b29e6e..bc953104d41 100644
  }
  
  // Drop Recently Played entries whose ROM file is gone, so a rescan (or a deleted game) does not
-@@ -2472,13 +3865,13 @@ void NanoMenu::gamesRefresh() {
+@@ -2472,13 +3876,13 @@ void NanoMenu::gamesRefresh() {
      // "had to refresh twice" report). The running scan's results then prune without the guard.
      mRecentPrunePending = true;
      if (mBgScanThreadRunning) {
@@ -51649,7 +51655,7 @@ index a0824b29e6e..bc953104d41 100644
      mDisplayDirty = true;
  }
  
-@@ -2486,24 +3879,8 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
+@@ -2486,24 +3890,8 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
      const auto& sys = mXmbSystems[sysIdx];
      if (gameIdx < 0 || gameIdx >= (int)sys.roms.size()) return;
@@ -51676,7 +51682,7 @@ index a0824b29e6e..bc953104d41 100644
  
      // Remove duplicate if already in list
      for (auto it = mXmbRecent.begin(); it != mXmbRecent.end(); ++it) {
-@@ -2521,16 +3898,48 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
+@@ -2521,16 +3909,48 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
      saveXmbRecent();
  }
  
@@ -51727,7 +51733,7 @@ index a0824b29e6e..bc953104d41 100644
          return;
      }
      if (mMenuState == MENU_WIFI || mMenuState == MENU_BT) return;
-@@ -2542,6 +3951,7 @@ void NanoMenu::handleLeft() {
+@@ -2542,6 +3962,7 @@ void NanoMenu::handleLeft() {
          // the root, else the category/submenu cards). A modal (chooser/dialog) keeps XMB nav.
          // A settings LIST level: LEFT walks up to the parent (a vertical list has no horizontal move).
          if (mNdsTheme && mPs3Xmb && !ndsInModal()) { if (ndsCurLevelIsList()) ndsNavBack(); else ndsNavHoriz(-1); }
@@ -51735,7 +51741,7 @@ index a0824b29e6e..bc953104d41 100644
          else if (mMinimaTheme && mPs3Xmb && !ndsInModal()) ndsNavHoriz(-6);   // Minima: LEFT jumps up a page (clamped)
          else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuCycle(-1);  // ES-DE menu: cycle value / row
          else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeNav(-1, 0);       // ES-DE: previous system
-@@ -2564,11 +3974,21 @@ void NanoMenu::handleLeft() {
+@@ -2564,11 +3985,21 @@ void NanoMenu::handleLeft() {
  }
  
  void NanoMenu::handleRight() {
@@ -51759,7 +51765,7 @@ index a0824b29e6e..bc953104d41 100644
          return;
      }
      if (mMenuState == MENU_WIFI || mMenuState == MENU_BT) return;
-@@ -2581,6 +4001,7 @@ void NanoMenu::handleRight() {
+@@ -2581,6 +4012,7 @@ void NanoMenu::handleRight() {
          // (the ">" chevron rows); on a leaf (toggle / action) RIGHT does NOTHING, so a
          // drifting stick / temperamental d-pad diagonal cannot confirm it (confirm is X/A).
          if (mNdsTheme && mPs3Xmb && !ndsInModal()) { if (ndsCurLevelIsList()) { if (ps3FocusOpensSubmenu()) ndsNavSelect(false); } else ndsNavHoriz(+1); }
@@ -51767,7 +51773,7 @@ index a0824b29e6e..bc953104d41 100644
          else if (mMinimaTheme && mPs3Xmb && !ndsInModal()) ndsNavHoriz(+6);   // Minima: RIGHT jumps down a page (clamped)
          else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuCycle(+1);  // ES-DE menu: cycle value / row
          else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeNav(+1, 0);       // ES-DE: next system
-@@ -2602,6 +4023,540 @@ void NanoMenu::handleRight() {
+@@ -2602,6 +4034,540 @@ void NanoMenu::handleRight() {
      }
  }
  
@@ -52308,7 +52314,7 @@ index a0824b29e6e..bc953104d41 100644
  void NanoMenu::launchXmbGame() {
      // Overlay: the home exit-to-launch handshake (set launch_* props + exit so the framework starts
      // the app) does not apply to the resident overlay - running it would make the overlay
-@@ -2613,6 +4568,7 @@ void NanoMenu::launchXmbGame() {
+@@ -2613,6 +4579,7 @@ void NanoMenu::launchXmbGame() {
      // first was a dead no-op: once an app is behind it the home runs as the resident overlay, so
      // launching from the overlay or after returning to the theme did nothing.
      if (mOverlayMode) { overlayLaunchGame(); return; }
@@ -52316,7 +52322,7 @@ index a0824b29e6e..bc953104d41 100644
      int sysIdx, gameIdx;
  
      // GammaOS Nano: gate the entire XMB launch path until the system
-@@ -2635,6 +4591,14 @@ void NanoMenu::launchXmbGame() {
+@@ -2635,6 +4602,14 @@ void NanoMenu::launchXmbGame() {
          if (mXmbGameIndex < 0 || mXmbGameIndex >= (int)mXmbRecent.size()) return;
          // Take a copy -- the vector reorder below invalidates references.
          XmbRecentEntry re = mXmbRecent[mXmbGameIndex];
@@ -52331,7 +52337,7 @@ index a0824b29e6e..bc953104d41 100644
  
          // A recent entry outlives the file it points at (game deleted, card removed). Refuse the
          // launch and drop the dead row rather than starting an emulator that cannot open it.
-@@ -2646,6 +4610,25 @@ void NanoMenu::launchXmbGame() {
+@@ -2646,6 +4621,25 @@ void NanoMenu::launchXmbGame() {
              return;
          }
  
@@ -52357,7 +52363,7 @@ index a0824b29e6e..bc953104d41 100644
          // The emulator that opens this game may not be on the device (a core was never installed, or
          // the standalone app was uninstalled). Warn instead of black-screening on launch.
          if (re.standalone) {
-@@ -2654,48 +4637,76 @@ void NanoMenu::launchXmbGame() {
+@@ -2654,48 +4648,76 @@ void NanoMenu::launchXmbGame() {
              showEmuMissingMsg(re.displayName, false); return;
          }
  
@@ -52459,7 +52465,7 @@ index a0824b29e6e..bc953104d41 100644
                  if (mQuickResumeEnabled) {
                      setQrRomPath(re.romPath);
                      android::base::SetProperty(
-@@ -2746,20 +4757,26 @@ void NanoMenu::launchXmbGame() {
+@@ -2746,20 +4768,26 @@ void NanoMenu::launchXmbGame() {
              }
          } else {
              std::string corePath = "/data/data/com.retroarch.aarch64/cores/" + re.coreSo;
@@ -52493,7 +52499,7 @@ index a0824b29e6e..bc953104d41 100644
                  size_t dotPos = gameName.rfind('.');
                  if (dotPos != std::string::npos) gameName.erase(dotPos);
                  android::base::SetProperty(
-@@ -2776,10 +4793,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2776,10 +4804,10 @@ void NanoMenu::launchXmbGame() {
          mSearchActive = false; mOskActive = false;
          property_set("sys.gammaos.nano.xmb_return_sys", "-1");
          property_set("sys.gammaos.nano.xmb_return_game", "0");
@@ -52506,7 +52512,7 @@ index a0824b29e6e..bc953104d41 100644
          struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
          int64_t fenceNs = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
          char buf[32]; snprintf(buf, sizeof(buf), "%" PRId64, fenceNs);
-@@ -2789,9 +4806,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2789,9 +4817,10 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (mSearchActive) {
@@ -52519,7 +52525,7 @@ index a0824b29e6e..bc953104d41 100644
          sysIdx = mSearchResults[mSearchSelectedIndex].sysIdx;
          gameIdx = mSearchResults[mSearchSelectedIndex].gameIdx;
      } else {
-@@ -2800,16 +4818,30 @@ void NanoMenu::launchXmbGame() {
+@@ -2800,16 +4829,30 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
@@ -52558,7 +52564,7 @@ index a0824b29e6e..bc953104d41 100644
      // The library can be out of date (game deleted, or its card is not mounted). Check before
      // handing the path to an emulator, which would otherwise start and die on the missing file.
      if (!romLaunchExists(romPath)) {
-@@ -2826,50 +4858,49 @@ void NanoMenu::launchXmbGame() {
+@@ -2826,50 +4869,49 @@ void NanoMenu::launchXmbGame() {
          showEmuMissingMsg(sys.name, false); return;
      }
  
@@ -52641,7 +52647,7 @@ index a0824b29e6e..bc953104d41 100644
          {
              const char* intentFile = "/data/system/nano_launch_intent.txt";
              int ifd = open(intentFile, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-@@ -2877,16 +4908,18 @@ void NanoMenu::launchXmbGame() {
+@@ -2877,16 +4919,18 @@ void NanoMenu::launchXmbGame() {
                  write(ifd, tabIntent.c_str(), tabIntent.size());
                  close(ifd);
                  chmod(intentFile, 0644);
@@ -52665,7 +52671,7 @@ index a0824b29e6e..bc953104d41 100644
              if (mQuickResumeEnabled) {
                  setQrRomPath(romPath);
                  android::base::SetProperty(
-@@ -2927,6 +4960,7 @@ void NanoMenu::launchXmbGame() {
+@@ -2927,6 +4971,7 @@ void NanoMenu::launchXmbGame() {
                  // Record in Recently Played, same as the normal launch tail (this
                  // intercept returns before that call), so drastic-nano games show
                  // up in the Recently Played row.
@@ -52673,7 +52679,7 @@ index a0824b29e6e..bc953104d41 100644
                  addXmbRecent(sysIdx, gameIdx);
                  mDrasticNanoPending = true;
                  mSearchActive = false;
-@@ -2943,22 +4977,28 @@ void NanoMenu::launchXmbGame() {
+@@ -2943,22 +4988,28 @@ void NanoMenu::launchXmbGame() {
      } else {
          // RetroArch core
          std::string corePath = "/data/data/com.retroarch.aarch64/cores/" + sys.coreSo;
@@ -52710,7 +52716,7 @@ index a0824b29e6e..bc953104d41 100644
              size_t dotPos = gameName.rfind('.');
              if (dotPos != std::string::npos) gameName.erase(dotPos);
              android::base::SetProperty(
-@@ -2972,20 +5012,18 @@ void NanoMenu::launchXmbGame() {
+@@ -2972,20 +5023,18 @@ void NanoMenu::launchXmbGame() {
      }
  
      // Record in recently played
@@ -52737,7 +52743,7 @@ index a0824b29e6e..bc953104d41 100644
              property_set("sys.gammaos.nano.xmb_return_sys", buf);
              snprintf(buf, sizeof(buf), "%d", gameIdx);
              property_set("sys.gammaos.nano.xmb_return_game", buf);
-@@ -2995,10 +5033,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2995,10 +5044,10 @@ void NanoMenu::launchXmbGame() {
          }
      }
  
@@ -52750,7 +52756,7 @@ index a0824b29e6e..bc953104d41 100644
  
      struct timespec ts;
      clock_gettime(CLOCK_MONOTONIC, &ts);
-@@ -3110,8 +5148,8 @@ void NanoMenu::renderXmb() {
+@@ -3110,8 +5159,8 @@ void NanoMenu::renderXmb() {
          float cb = isSel ? iconB : dimIconB;
          drawIcon(iconId, ix, iy, sz, cr, cg, cb, alpha);
          if (isSel) {
@@ -52761,7 +52767,7 @@ index a0824b29e6e..bc953104d41 100644
                               : (idx >= 0 && idx < numSys) ? mXmbSystems[idx].name.c_str()
                               : "";
              float nameY = iy + sz + 6.0f * sf;
-@@ -3244,10 +5282,10 @@ void NanoMenu::renderXmb() {
+@@ -3244,10 +5293,10 @@ void NanoMenu::renderXmb() {
          }
          glDisable(GL_SCISSOR_TEST);
      } else if (!mSearchActive) {
@@ -52774,7 +52780,7 @@ index a0824b29e6e..bc953104d41 100644
          float msgW = measureText(msg, textScale);
          drawText(msg, (mWidth - msgW) / 2.0f, iconBarY + 40.0f * sf,
                   textScale, 0.5f, 0.5f, 0.5f, 0.7f);
-@@ -3257,16 +5295,16 @@ void NanoMenu::renderXmb() {
+@@ -3257,16 +5306,16 @@ void NanoMenu::renderXmb() {
      float footH = FONT_CHAR_H * footScale;
      float footY = mHeight - footH - 8.0f * sf;
      const char* footer = mSearchActive

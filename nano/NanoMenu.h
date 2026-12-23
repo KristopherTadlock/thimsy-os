@@ -4385,7 +4385,7 @@ private:
     void gsOpenEmulatorPicker();               // open the emulator chooser for mGsEditIdx
     std::string emuPlatformFor(const XmbSystem& sys);   // the catalog platform a system plays ("" = none)
     std::vector<int> emuPlatformChoices(const std::string& uid, bool& noneReady);   // its runnable emulators
-    int emuAutoAddPick(const std::string& uid, const std::vector<int>& ready, int fallback);  // Linux: the image default's entry when ready; Android: ready[0]/fallback
+    int emuAutoAddPick(const std::string& uid, const std::vector<int>& ready, int fallback);  // the image default's entry when ready, else ready[0], else fallback
     std::vector<nanosys::Player> emuPlatformPlayers(const std::string& uid, std::vector<int>* catIdx);
     bool emuEntryUsable(const XmbSystem& launch, const std::set<std::string>& installed);
     std::string emuEntryLabel(int catIdx) const;   // a catalog emulator's picker name
@@ -4429,6 +4429,15 @@ private:
     std::map<std::string, EmuDefault> mEmuDefaults;
     bool mEmuDefaultsLoaded = false;
     void loadEmuDefaults();
+    // The image's default emulators, from the image itself: the platform's definitions (Linux's
+    // "defaults" lists, Emulators::imageDefaults), else the build's systems (nano_systems.json,
+    // Android's), else Nano's built-in table; *from says which. It seeds the store above, and a system
+    // Nano adds by itself takes its emulator from it (autoAddDefaults, PARITY.md PA-313), not from the
+    // store, which an older image may have written.
+    static std::map<std::string, EmuDefault> imageEmuDefaults(const char** from);
+    std::map<std::string, EmuDefault> mAutoAddDefaults;
+    bool mAutoAddDefaultsRead = false;
+    const std::map<std::string, EmuDefault>& autoAddDefaults();   // imageEmuDefaults, read once, at the first add
     bool emuCanRun(const XmbSystem& s);       // the launch guard's test: its core, or its app
     // The stored image default's launch fields for s's system into *d; the key it is stored by, "" = none.
     std::string emuDefaultFields(const XmbSystem& s, XmbSystem* d);

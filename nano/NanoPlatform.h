@@ -912,11 +912,6 @@ class Emulators {
     // read, which must not make every standalone look ready on Android. Linux has no package
     // list, so its runnable definitions answer instead (CU-YABA2-LINUX-1).
     virtual bool catalogAppReady(const std::string& package, bool inPackageList) = 0;
-    // Whether a system Nano adds by itself (a split-off folder, the auto-add heal) starts with
-    // the image's default emulator when that can run, rather than the first ready catalog entry.
-    // Linux: yes, its defaults are the definitions' (Saturn's is the YabaSanshiro 2 standalone,
-    // CU-YABA2-LINUX-1). The firmware: no, Android's auto-add pick is unchanged.
-    virtual bool autoAddTakesImageDefault() = 0;
     // What can run here is known now, so a choice made from coreInstalled and catalogAppReady is not
     // made too early (the split-off folders heal, once per config). The firmware: RetroArch's cores
     // folder and the package list can be read, which a cold boot has only after the unlock. Linux: the
@@ -925,7 +920,9 @@ class Emulators {
     // The image's default emulator for each system it has one for, which Nano writes into the
     // device's store of defaults on its first run (OA-38). Empty when the image's defaults are the
     // systems shared code already reads: the firmware's are the build's nano_systems.json, else
-    // Nano's built-in table.
+    // Nano's built-in table (NanoMenu::imageEmuDefaults has them all). A platform with a table here
+    // also marks a system without a default in it off (OA-55 Q15) and gives seeded systems its
+    // defaults (parity-02), so the firmware's stays empty.
     virtual std::vector<SystemEmulator> imageDefaults() = 0;
     // This platform's shipped builds kept the emulator picks in ES-DE's labels in store mode, so the
     // first start of a build with per-device picks imports them once (OA-55 Q5). False where no

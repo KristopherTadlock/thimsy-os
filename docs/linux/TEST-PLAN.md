@@ -577,6 +577,15 @@ Round 2 (2026-12-14):
 
 ## Android and Linux parity (OA-72)
 
+### The emulator of a system Nano adds itself (PARITY PA-313, CU-AUTOADD-DEFAULT): host-tested, device checks open
+
+A system of the image's list cannot be deleted in Game Systems, so the checks need a list without it, as an older build may have left: with Nano stopped, copy `/data/system/nano_systems.json` away, take the system's entry out of the file, start Nano, and put the copy back at the end.
+
+- [ ] 1. Android, on the Cube, once the commit is cherry-picked to nano-144 and built: take out SNES, then Game Systems > Auto-add Systems from Folder on the ROMs folder. SNES is back with `snes9x`, the image's default (before: `bsnes`, the first by name). The other systems keep their emulators.
+- [ ] 2. Android: pick another emulator for NES first, then run the auto-add again. NES keeps the pick.
+- [ ] 3. Android: after 1 and 2 no other system was turned off, hidden or given another emulator.
+- [ ] 4. ARC-D or ARC-S: the same with Saturn: it is back and its game starts in YabaSanshiro 2.
+
 ### SeedlessDS's own screens (parity item 21): the way in written, uncompiled; the screens not written yet
 
 - [ ] **Host, in CI:** `NanoQuickEmuMenu_test`, `NanoDsLayout_test`'s per-game names, `gamemenu_test`, thimsy-padd's `hotkey_router_test`, `router_lease_test`, `protocol_tables_test` and the `action-menu` replay golden (written by hand: check the first CI run's output), `test_hotkey_profiles.py`.

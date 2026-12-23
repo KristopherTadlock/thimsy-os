@@ -368,6 +368,8 @@ HL_TESTS += fake_settings_test
 HL_PLATFORM_SRCS += platform/host/FakeCapabilities.cpp platform/host/FakeSettings.cpp
 # The fake emulators (W8-EMU).
 HL_TESTS += fake_emulators_test
+HL_TESTS += firmware_emulators_test   # the firmware's, which has no table of defaults (PA-313)
+hl_extra_firmware_emulators_test := $(HL_O)/obj/platform/firmware/Emulators.o
 HL_PLATFORM_SRCS += platform/host/FakeEmulators.cpp
 # The fake game pause (W28-android-pause).
 HL_PLATFORM_SRCS += platform/host/FakeGamePause.cpp

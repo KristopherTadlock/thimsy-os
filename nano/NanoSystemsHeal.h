@@ -176,6 +176,11 @@ void applyImageDefault(const ImageDefault& d, SeededLaunch* out);
 void takeImageDefaults(std::vector<SeededLaunch>* systems,
                        const std::map<std::string, ImageDefault>& defaults);
 
+// The defaults an image's own systems give (its nano_systems.json, or Nano's built-in table): each
+// system's app with its intent, else its core, by its ROM folder, else its id. A system with neither
+// gives none; the first of two with one name counts.
+std::map<std::string, ImageDefault> imageDefaultsOf(const std::vector<SeededLaunch>& systems);
+
 // One of a platform's players in Nano's emulator catalog (ps3xmb/daijishou), as it launches.
 struct Player {
     std::string name;   // the catalog's player name ("RetroArch 64 - mednafen_wswan", "SwanEmu")
@@ -187,13 +192,18 @@ struct Player {
 // How the emulator picker shows a player: "RetroArch 64 - mgba" -> "mgba (RetroArch)".
 std::string playerLabel(const std::string& name);
 
-// The player of a catalog platform (`uid`, its id) that is its image default
-// (findImageDefault), as an index into players; -1 when there is no default or it is
-// not among them. What a system Nano adds by itself starts with where the image's
-// defaults are the platform's own (CU-YABA2-LINUX-1): NanoMenu::emuAutoAddPick asks
-// it of the players that run.
+// The player of a catalog platform (`uid`, its id) that is its image default, as an index into
+// players; -1 when there is no default or it is not among them. The default is findImageDefault's,
+// else that of a system whose ROM folder the auto-add makes this platform of (platformForFolder:
+// "arcade" is the catalog's "mame").
 int imageDefaultPlayer(const std::map<std::string, ImageDefault>& defaults, const std::string& uid,
                        const std::vector<Player>& players);
+
+// The player a system Nano adds by itself starts with, on every platform (PARITY.md PA-313, the
+// owner's decision of 2026-12-22): of the platform's players that can run here, in the picker's order
+// (playerChoices), its image default, else the first; -1 when none can run.
+int autoAddPlayer(const std::map<std::string, ImageDefault>& defaults, const std::string& uid,
+                  const std::vector<Player>& ready);
 
 // A platform's players in the emulator picker's order: those that run (all of them, *noneReady set,
 // when none does), RetroArch cores first, then by label (case-insensitive).

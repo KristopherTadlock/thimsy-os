@@ -84,7 +84,9 @@ bool romSeedInstalled(const std::string& /*package*/) { return false; }
 bool romSeedWriterOnPlatform(const std::string& /*package*/) { return true; }
 // Never ready: the firmware's test (Android's storage and bridge keys) never passed on a host either.
 bool romSeedReady() { return false; }
-bool romFoldersReady() { return false; }
+// The jail's drives are there from the start. The heal that asks waits for choicesReady() too, which
+// only a scenario that wants it turns on (FakeEmulators.h).
+bool romFoldersReady() { return true; }
 std::string romSeedSettingsFile(const std::string& /*package*/) { return std::string(); }
 bool romSeedPlainFolders(const std::string& /*package*/) { return false; }
 std::string romSeedVersionNoteFile(const std::string& /*package*/) { return std::string(); }

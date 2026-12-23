@@ -17,7 +17,7 @@
 // The firmware Emulators (docs/linux/IMPLEMENTATION.md B.6, W8-EMU): NanoMenuXmb.cpp's pre-launch
 // checks (NanoMenu::coreSoExists, NanoMenu::packageInstalled), moved here verbatim. The image's
 // default emulators are the systems shared code reads already (the build's nano_systems.json, else
-// Nano's built-in table), so imageDefaults() has none of its own.
+// Nano's built-in table: NanoMenu::imageEmuDefaults), so imageDefaults() has none of its own.
 
 #include "Emulators.h"
 
@@ -48,7 +48,6 @@ class FirmwareEmulators : public Emulators {
     bool catalogAppReady(const std::string& /*package*/, bool inPackageList) override {
         return inPackageList;
     }
-    bool autoAddTakesImageDefault() override { return false; }   // Android's pick is unchanged
     // NanoMenu::splitFoldersHealTick's test before the seam, unchanged: the cores are in
     // credential-encrypted storage.
     bool choicesReady() override {

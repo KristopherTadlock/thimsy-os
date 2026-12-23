@@ -6062,6 +6062,12 @@
     "nano:test/host/headless/tests/headless_test_util.h"
    ]
   },
+  "test/host/headless/tests/firmware_emulators_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/firmware/Emulators.h"
+   ]
+  },
   "test/host/headless/tests/firmware_menufeed_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",

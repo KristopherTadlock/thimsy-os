@@ -160,7 +160,7 @@ bool romSeedReady();
 // empty look means there are no games there, not that the storage is still coming. The split-off
 // folders heal (NanoMenuXmb.cpp splitFoldersHealTick), which runs once per config, waits for it.
 // The firmware's: its test before the seam (primary storage is served to apps and every drive under
-// /mnt/media_rw is served under /storage). Linux: romSeedReady's. The host: false. One look, no
+// /mnt/media_rw is served under /storage). Linux: romSeedReady's. The host: true. One look, no
 // wait; the render thread asks, at most every two seconds and only until the heal is done.
 bool romFoldersReady();
 
