@@ -1542,7 +1542,7 @@ int tp_flip_game_frame_locked(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t
         tp_g.last_shown_fb = out_fb ? out_fb : fb_id;
         stack_flip_below_locked(fd, crtc_id, tp_g.last_shown_fb, flags);
     }
-    if (tp_menu_live()) tp_menu_game_commit_locked(r == 0);
+    if (tp_menu_live() && tp_menu_on_crtc_locked(crtc_id)) tp_menu_game_commit_locked(r == 0);
     return r;
 }
 
@@ -1724,7 +1724,7 @@ static int set_crtc_once(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t 
     if (live) {
         if (modeset && r == 0)
             tp_menu_after_modeset_locked();
-        else
+        else if (tp_menu_on_crtc_locked(crtc_id))
             tp_menu_game_commit_locked(r == 0);
     }
     pthread_mutex_unlock(&tp_g.lock);
@@ -2029,7 +2029,7 @@ int tp_commit_game_req_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, v
     const uint32_t plane = sc->plane, fb_prop = sc->fb_prop, game_fb = sc->game_fb;
     const int modeset = (flags & DRM_MODE_ATOMIC_ALLOW_MODESET) != 0;
     uint32_t out_fb = 0;
-    int r, live;
+    int r, live, menus;
     int rect_put = -1;
     atomic_extras x;
     drmModeAtomicReqPtr use;
@@ -2041,8 +2041,9 @@ int tp_commit_game_req_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, v
     atomic_extras_make_locked(fd, req, flags, sc->mode_crtc, sc->mode_prop, sc->mode_blob, &x);
     use = x.req != NULL ? x.req : req;
     live = tp_menu_live();
+    menus = live && tp_menu_in_request_locked(sc); /* not a second screen's commit */
     if (live && modeset) tp_menu_before_modeset_locked();
-    if (live && !modeset) {
+    if (menus && !modeset) {
         int handled = 0;
         /* The menu's commit carries the same rectangle as the commits below (7.2): a copy of the
          * game's request with it added. A shaded buffer whose rectangle cannot go in is not shown. */
@@ -2107,7 +2108,7 @@ int tp_commit_game_req_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, v
     if (tp_menu_live()) {
         if (modeset && r == 0)
             tp_menu_after_modeset_locked();
-        else
+        else if (menus || !live)
             tp_menu_game_commit_locked(r == 0);
     }
     return r;
@@ -2145,6 +2146,9 @@ static int atomic_commit_once(int fd, drmModeAtomicReqPtr req, uint32_t flags, v
             sc.fence = 1;
             continue;
         }
+        if (kind == PROP_FB_ID && e->value != 0 &&
+            (e->object_id == tp_g.mk.primary || e->object_id == tp_g.mk.game_plane))
+            sc.menu_crtc = 1;
         if (!plane_is_primary(fd, e->object_id)) continue;
         if (kind == PROP_FB_ID && e->value != 0) {
             sc.plane = e->object_id;

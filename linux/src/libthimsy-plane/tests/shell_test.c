@@ -16,6 +16,18 @@
  *                   with no event; `pause off` lets the game go; the heartbeat watchdog lifts the
  *                   gate and takes the plane down 2 s after the last line
  *   demotion        three TEST_ONLY refusals demote to (c), whose quad is drawn at the swap
+ *   demotion_b      RK3326's cursor plane refused: (d) by the atomic cap set only then, not by mode sets
+ *   game_refused    an atomic game's own bad commits while a banner is up are not the menu plane's fault
+ *   primary_refused the primary will not take Nano's frame: the game goes on and the menu is drawn into
+ *                   its frame
+ *   down_refused    the menu's plane will not go off: its buffers are removed, `hidden` is answered, and
+ *                   the overlay gets new ones
+ *   two_screens, two_screens_atomic
+ *                   a game that flips on a second CRTC too: the menu stays on its own, in none of the
+ *                   other's commits
+ *   modeset_vblank  a mode set while path (b) waits for its vblank: the plane is down before it, and the
+ *                   menu comes back after it
+ *   flood           an overlay that never stops sending: the menu comes up all the same
  *   x_name          a process name starting with X: the atomic cap is refused, path (c)
  *   path_b          RK3326: the universal-planes cap and not the atomic cap; drmModeSetPlane on the
  *                   cursor plane; a vblank before `shown`
@@ -25,9 +37,18 @@
  *                   new buffers at the new size
  *   afbc            VOP2's Cluster0: `alloc`, Nano's AFBC buffers imported, the menu on Cluster0
  *                   above the primary with explicit zpos and the premultiplied blend
+ *   sets_again      no memory for the menu's buffers when the overlay connects, nor at the summon: they
+ *                   are made a second later, and the menu comes up
+ *   afbc_refused, afbc_silent
+ *                   Cluster0 with buffers of Nano's that cannot be added, or that never come: the
+ *                   hook's own linear buffers, and the menu over the paused game on the primary
+ *   rescue_no_memory  no memory for the CPU menu's buffers: its link starts again, and it gets them
  *   reinit          a global shader on, the game destroys its GBM device and terminates its EGL
  *                   display and starts again: nothing of the old device is used, and the new one is
  *                   shaded
+ *   reinit_paused   the same with the menu up and the gate closed: the game reaches its first flip on
+ *                   the new device, the overlay gets new buffers, the menu comes up and the gate holds
+ *                   again; and with an overlay that has gone silent, the game is let go for good
  *   fork            the game forks under the closed gate with the menu up: the child's swap and flip go
  *                   straight through, and the parent's menu and gate are as they were
  *   loader          a library opened with dlopen gets the hook's functions from dlsym, for the names it
@@ -439,6 +460,7 @@ static void dev_arc(void) {
     p.zpos_max = 3;
     p.zpos_value = 3;
     p.blend = 1;
+    p.rotation = DRM_MODE_ROTATE_90; /* as a turned game before this one left it */
     fk_add_plane(&p);
 }
 
@@ -751,6 +773,159 @@ static void scenario_demotion(void) {
     no_violations();
 }
 
+static void scenario_demotion_b(void) {
+    overlay o;
+    game g;
+    int mark;
+    dev_rk3326();
+    fk_refuse_plane(37, 1);
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "buffers 0 3 ", 1000), "connected");
+    ov_send(&o, "pause on");
+    CHECK(ov_expect(&o, "path b ", 1000), "path (b)");
+    mark = fk_log_lines();
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "path d ", 2000), "refused 3 times: (d)");
+    CHECK(ov_expect(&o, "shown", 1000) && covers(30, 640, 480), "shown on the primary:\n%s", fk_log());
+    CHECK(log_find("atomic", mark, "flags=0x0 ", "30.FB_ID=") >= 0 && fk_log_index("setcrtc", mark) < 0,
+          "by an atomic commit, not a mode set for each frame:\n%s", fk_log());
+    ov_send(&o, "hide");
+    CHECK(ov_expect(&o, "hidden", 1000), "hidden");
+    no_violations();
+}
+
+static void scenario_down_refused(void) {
+    overlay o;
+    game g;
+    dev_h700();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "buffers 0 3 ", 1000), "connected");
+    ov_send(&o, "pause on");
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000), "shown");
+    fk_refuse_off(31, 1);
+    ov_send(&o, "hide");
+    CHECK(ov_expect(&o, "hidden", 2000), "hidden, though every take-down is refused:\n%s", fk_log());
+    CHECK(ov_expect(&o, "buffers 0 3 0x34325241 0x0 640 480 2560 ", 1000), "new buffers: '%s'", s_got);
+    CHECK(fk_plane_fb(31) == 0, "the plane went off with the old ones");
+    fk_refuse_off(31, 0);
+    ov_send(&o, "pause on");
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000) && covers(31, 640, 480), "and the menu comes back");
+    no_violations();
+}
+
+/* Two lit CRTCs, each with its primary, and one overlay plane that either can have. */
+static void dev_two_screens(void) {
+    fk_plane p;
+    fk_reset("rockchip");
+    fk_add_crtc(CRTC, 640, 480, 60);
+    fk_add_crtc(VP1, 640, 480, 60);
+    p = plane(30, 1, 1, 1);
+    p.zpos = 1;
+    p.zpos_max = 3;
+    p.crtc_id = CRTC;
+    fk_add_plane(&p);
+    p = plane(41, 1, 1, 1);
+    p.possible_crtcs = 2u;
+    p.zpos = 1;
+    p.zpos_max = 3;
+    fk_add_plane(&p);
+    p = plane(31, 0, 1, 1);
+    p.possible_crtcs = 3u;
+    p.zpos = 1;
+    p.zpos_max = 3;
+    p.zpos_value = 1;
+    p.alpha = 1;
+    fk_add_plane(&p);
+}
+
+static void scenario_two_screens(void) {
+    overlay o;
+    game g;
+    drmModeModeInfo mode;
+    uint32_t conn = 71;
+    int i;
+    dev_two_screens();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "connected");
+    memset(&mode, 0, sizeof(mode));
+    mode.hdisplay = 640;
+    mode.vdisplay = 480;
+    mode.vrefresh = 60;
+    CHECK(drmModeSetCrtc(g.fd, VP1, g.fbs[1], 0, 0, &conn, 1, &mode) == 0, "the second screen is lit");
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    for (i = 0; i < 12; i++) {
+        CHECK(drmModePageFlip(g.fd, VP1, g.fbs[1], EVENT, UD) == 0, "a flip on the second screen");
+        CHECK(drmModePageFlip(g.fd, CRTC, g.fbs[0], EVENT, UD) == 0, "and one on the first");
+        sleep_ms(8);
+    }
+    CHECK(ov_expect(&o, "shown", 1000) && covers(31, 640, 480), "the menu is on the first screen:\n%s", fk_log());
+    CHECK(fk_plane_fb(30) == g.fbs[0] && fk_plane_fb(41) == g.fbs[1], "each screen shows its own frame");
+    no_violations();
+}
+
+static void scenario_modeset_vblank(void) {
+    overlay o;
+    game g;
+    drmModeModeInfo mode;
+    uint32_t conn = 70;
+    int i, set, down;
+    dev_rk3326();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "buffers 0 3 ", 1000), "connected");
+    fk_crtc_refresh_mhz(CRTC, 1000); /* a vblank a second: the mode set comes before it */
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    for (i = 0; i < 200 && log_find("setplane", 0, "plane=37 crtc=40 ", NULL) < 0; i++) sleep_ms(2);
+    memset(&mode, 0, sizeof(mode));
+    mode.hdisplay = 800;
+    mode.vdisplay = 600;
+    mode.vrefresh = 60;
+    drmModeSetCrtc(g.fd, CRTC, g.fbs[0], 0, 0, &conn, 1, &mode);
+    down = log_find("setplane", 0, "plane=37 crtc=0 fb=0", NULL);
+    set = log_find("setcrtc", 0, "800x600", NULL);
+    CHECK(down >= 0 && set > down, "the plane goes down before the game's mode set:\n%s", fk_log());
+    CHECK(ov_expect(&o, "buffers 0 3 0x34325241 0x0 800 600 3200 ", 2000), "new buffers at the new size: '%s'", s_got);
+    ov_send(&o, "frame 0");
+    for (i = 0; i < 100 && fk_plane_fb(37) == 0; i++) sleep_ms(20);
+    CHECK(covers(37, 800, 600), "the menu is back at the new size:\n%s", fk_log());
+    no_violations();
+}
+
+static overlay* s_flood;
+static int s_flooding; /* atomic */
+
+static void* flood_loop(void* arg) {
+    (void)arg;
+    while (__atomic_load_n(&s_flooding, __ATOMIC_ACQUIRE)) ov_send(s_flood, "heartbeat");
+    return NULL;
+}
+
+static void scenario_flood(void) {
+    overlay o;
+    game g;
+    pthread_t t[2];
+    int i;
+    dev_h700();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "connected");
+    s_flood = &o;
+    __atomic_store_n(&s_flooding, 1, __ATOMIC_RELEASE);
+    for (i = 0; i < 2; i++)
+        if (pthread_create(&t[i], NULL, flood_loop, NULL) != 0) {
+            CHECK(0, "no thread to send from");
+            exit(1);
+        }
+    sleep_ms(50);
+    ov_send(&o, "pause on");
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 3000), "shown, with lines still coming");
+    __atomic_store_n(&s_flooding, 0, __ATOMIC_RELEASE);
+    for (i = 0; i < 2; i++) pthread_join(t[i], NULL);
+    no_violations();
+}
+
 static void scenario_x_name(void) {
     overlay o;
     game g;
@@ -867,6 +1042,8 @@ static void scenario_afbc(void) {
         fds[i] = memfd_create("nano-afbc", MFD_CLOEXEC);
         if (fds[i] >= 0 && ftruncate(fds[i], 4096) != 0) fprintf(stderr, "ftruncate: %s\n", strerror(errno));
     }
+    snprintf(line, sizeof(line), "buffers 0 3 0x34325241 0x%llx 320 240 1280 premult", (unsigned long long)FK_AFBC_MOD);
+    ov_send_fds(&o, line, fds, 3); /* an answer to an `alloc` before the last: not taken */
     snprintf(line, sizeof(line), "buffers 0 3 0x34325241 0x%llx 640 480 2560 premult", (unsigned long long)FK_AFBC_MOD);
     ov_send_fds(&o, line, fds, 3);
     for (i = 0; i < 3; i++) close(fds[i]);
@@ -881,7 +1058,75 @@ static void scenario_afbc(void) {
     CHECK(atomic >= 0 && strstr(fk_log_line(atomic), "41.zpos=0") && strstr(fk_log_line(atomic), "51.pixel blend mode=1"),
           "on Cluster0 above Esmart0, premultiplied: '%s'", atomic >= 0 ? fk_log_line(atomic) : fk_log());
     CHECK(covers(51, 640, 480), "over the whole panel:\n%s", fk_log());
+    CHECK(fk_plane_prop(51, "rotation") == DRM_MODE_ROTATE_0, "upright, whatever the plane was left at");
+    ov_send(&o, "hide");
+    CHECK(ov_expect(&o, "hidden", 1000), "hidden");
+    CHECK(fk_plane_fb(51) == 0 && fk_plane_prop(41, "zpos") == 1, "the game's plane is back at its own zpos (%llu)",
+          (unsigned long long)fk_plane_prop(41, "zpos"));
     no_violations();
+}
+
+static void scenario_sets_again(void) {
+    overlay o;
+    game g;
+    dev_h700();
+    fk_refuse_dumb(2, 2); /* after the game's own two */
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "connected");
+    ov_send(&o, "pause on");
+    CHECK(ov_expect(&o, "buffers 0 3 0x34325241 0x0 640 480 2560 ", 3000) && s_got_nfds == 3,
+          "the buffers come without another summon: '%s'", s_got);
+    CHECK(fk_log_count("no-dumb") == 2, "after two refusals:\n%s", fk_log());
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000) && covers(31, 640, 480), "and the menu is up");
+    no_violations();
+}
+
+/* The menu on Cluster0's device without Nano's AFBC buffers. */
+static void linear_instead(overlay* o) {
+    int i;
+    CHECK(ov_expect(o, "buffers 0 3 0x34325241 0x0 640 480 2560 premult", 4000) && s_got_nfds == 3,
+          "the hook's own linear buffers: '%s'", s_got);
+    for (i = 0; i < 3; i++) ov_send(o, i == 0 ? "heartbeat" : i == 1 ? "frame 0" : "show");
+    CHECK(ov_expect(o, "shown", 1000) && covers(41, 640, 480), "the menu is on the primary:\n%s", fk_log());
+    CHECK(fk_plane_fb(51) == 0, "and not on the plane that takes only AFBC");
+    ov_send(o, "hide");
+    CHECK(ov_expect(o, "hidden", 1000), "hidden");
+    no_violations();
+}
+
+static void scenario_afbc_refused(void) {
+    overlay o;
+    game g;
+    int fds[3], i;
+    char line[256];
+    dev_arc();
+    fk_refuse_modifiers(1);
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "alloc 0 3 ", 1000), "connected, Nano asked");
+    ov_send(&o, "pause on");
+    for (i = 0; i < 3; i++) {
+        fds[i] = memfd_create("nano-afbc", MFD_CLOEXEC);
+        if (fds[i] >= 0 && ftruncate(fds[i], 4096) != 0) fprintf(stderr, "ftruncate: %s\n", strerror(errno));
+    }
+    snprintf(line, sizeof(line), "buffers 0 3 0x34325241 0x%llx 640 480 2560 premult", (unsigned long long)FK_AFBC_MOD);
+    ov_send_fds(&o, line, fds, 3);
+    for (i = 0; i < 3; i++) close(fds[i]);
+    linear_instead(&o);
+}
+
+static void scenario_afbc_silent(void) {
+    overlay o;
+    game g;
+    int i;
+    dev_arc();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "alloc 0 3 ", 1000), "connected, Nano asked");
+    ov_send(&o, "pause on");
+    for (i = 0; i < 4; i++) {
+        sleep_ms(500);
+        ov_send(&o, "heartbeat");
+    }
+    CHECK(log_find("dumb", 0, "handle=3 ", NULL) < 0, "2 s: Nano still has time:\n%s", fk_log());
+    linear_instead(&o);
 }
 
 static int shaded_flip_seen(const game* g, int from) {
@@ -924,6 +1169,61 @@ static void scenario_reinit(void) {
         CHECK(fk_gbm_live_bos() == 0, "round %d: the ring was freed before the device", round);
         no_violations();
     }
+}
+
+/* The game's video goes while the Quick Menu is up and holds it. */
+static void game_video_gone(game* g) {
+    game_stop(g);
+    drmModeRmFB(g->fd, g->fbs[0]);
+    drmModeRmFB(g->fd, g->fbs[1]);
+    gbm_device_destroy(g->gbm);
+    eglTerminate(fk_egl_display());
+}
+
+static void scenario_reinit_paused(void) {
+    overlay o;
+    game g;
+    int f;
+    dev_h700();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "buffers 0 3 ", 1000), "connected");
+    ov_send(&o, "pause on");
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000), "shown over the paused game");
+    game_video_gone(&g);
+    ov_send(&o, "heartbeat");
+    game_start(&g, 640, 480); /* its swap and its mode set pass, or the scenario ends here */
+    CHECK(ov_expect(&o, "buffers 0 3 0x34325241 0x0 640 480 2560 ", 1000), "new buffers: '%s'", s_got);
+    ov_send(&o, "frame 1");
+    CHECK(ov_expect(&o, "shown", 1000) && covers(31, 640, 480), "the menu is up again:\n%s", fk_log());
+    game_run(&g, EVENT);
+    sleep_ms(150);
+    CHECK(frames(&g) == 0, "and the gate holds (%d frames)", frames(&g));
+    ov_send(&o, "hide");
+    CHECK(ov_expect(&o, "hidden", 1000), "hidden");
+    sleep_ms(100);
+    CHECK(frames(&g) > 2, "the game goes on");
+
+    ov_send(&o, "pause on");
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000), "shown again");
+    ov_send(&o, "pause off"); /* the game's thread has to end */
+    sleep_ms(50);
+    game_stop(&g);
+    ov_send(&o, "pause on");
+    sleep_ms(50);
+    game_video_gone(&g);
+    sleep_ms(2300); /* the overlay says nothing more */
+    game_start(&g, 640, 480);
+    game_run(&g, EVENT);
+    sleep_ms(50);
+    f = frames(&g);
+    sleep_ms(150);
+    CHECK(frames(&g) > f + 2 && fk_plane_fb(31) == 0, "a silent overlay does not hold the new display (%d -> %d)", f,
+          frames(&g));
+    game_stop(&g);
+    no_violations();
 }
 
 /* The game forks (a helper program, a crash handler) with the menu up and the gate closed. The child
@@ -1240,6 +1540,95 @@ static int atomic_flip(game* g, int i, const uint32_t* rect) {
     r = drmModeAtomicCommit(g->fd, req, EVENT | DRM_MODE_ATOMIC_NONBLOCK, UD);
     drmModeAtomicFree(req);
     return r;
+}
+
+/* The overlay with an atomic game. */
+static int connect_atomic(overlay* o, game* g, uint32_t w, uint32_t h) {
+    ov_listen(o);
+    atomic_game_start(g, w, h);
+    atomic_flip(g, 1, NULL);
+    return ov_accept(o, 3000) && ov_expect(o, "hello 1 ", 1000);
+}
+
+static void scenario_two_screens_atomic(void) {
+    overlay o;
+    game g;
+    int i;
+    dev_two_screens();
+    CHECK(connect_atomic(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "connected");
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    for (i = 0; i < 24; i++) {
+        drmModeAtomicReqPtr req = drmModeAtomicAlloc();
+        if (i == 6 || i == 12 || i == 18) { /* a new frame just before the other screen's commit */
+            ov_send(&o, i == 12 ? "frame 0" : "frame 1");
+            sleep_ms(5);
+        }
+        drmModeAtomicAddProperty(req, 41, PROP_FB_ID, g.fbs[1]);
+        drmModeAtomicAddProperty(req, 41, PROP_CRTC_ID, VP1);
+        CHECK(drmModeAtomicCommit(g.fd, req, EVENT | DRM_MODE_ATOMIC_NONBLOCK, UD) == 0, "the second screen's commit");
+        drmModeAtomicFree(req);
+        atomic_flip(&g, 0, NULL);
+        sleep_ms(8);
+    }
+    CHECK(ov_expect(&o, "shown", 1000) && covers(31, 640, 480), "the menu is on the first screen:\n%s", fk_log());
+    CHECK(log_find("atomic", 0, "41.FB_ID=", "31.FB_ID=") < 0, "and in none of the second one's commits:\n%s", fk_log());
+    CHECK(log_find("atomic", 0, "30.FB_ID=", "31.FB_ID=") >= 0, "but in the first one's");
+    no_violations();
+}
+
+static void scenario_primary_refused(void) {
+    overlay o;
+    game g;
+    int i;
+    dev_s922x();
+    CHECK(connect_atomic(&o, &g, 480, 854) && ov_expect(&o, "path c ", 1000), "connected");
+    ov_send(&o, "pause on");
+    CHECK(ov_expect(&o, "path d ", 1000), "paused: (d)");
+    fk_refuse_plane(PRIMARY, 1);
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "path c ", 2000) && strstr(s_got, "not held"), "refused 3 times: (c): '%s'", s_got);
+    fk_refuse_plane(PRIMARY, 0);
+    for (i = 0; i < 5; i++) { /* the game is let go, or the scenario ends here */
+        atomic_flip(&g, i, NULL);
+        sleep_ms(16);
+    }
+    CHECK(ov_expect(&o, "shown", 1000) && fk_log_count("gl-draw") > 0, "the menu is drawn into its frames:\n%s", fk_log());
+    ov_send(&o, "hide");
+    sleep_ms(50);
+    atomic_flip(&g, 0, NULL);
+    CHECK(ov_expect(&o, "hidden", 1000), "hidden");
+    no_violations();
+}
+
+static void scenario_game_refused(void) {
+    overlay o;
+    game g;
+    uint32_t good;
+    int i, refused = 0, mark;
+    dev_h700();
+    CHECK(connect_atomic(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "connected");
+    ov_send(&o, "frame 0");
+    good = g.fbs[0];
+    atomic_flip(&g, 0, NULL); /* flipping, so the hook leaves the menu to the game's commits */
+    mark = fk_log_lines();
+    ov_send(&o, "show");
+    g.fbs[0] = 9999; /* no such framebuffer */
+    for (i = 0; i < 30; i++) {
+        refused += atomic_flip(&g, 0, NULL) != 0;
+        sleep_ms(5);
+    }
+    g.fbs[0] = good;
+    CHECK(refused == 30, "the game gets its own error (%d of 30)", refused);
+    CHECK(log_find("test", mark, "30.FB_ID=9999", "31.FB_ID=") >= 0, "also with the menu in its commit:\n%s", fk_log());
+    for (i = 0; i < 5; i++) {
+        atomic_flip(&g, i, NULL);
+        sleep_ms(16);
+    }
+    CHECK(ov_expect(&o, "shown", 1000) && covers(31, 640, 480) && strstr(s_skipped, "path c") == NULL,
+          "the menu's plane is still used: '%s'", s_skipped);
+    no_violations();
 }
 
 static int shows_game(const game* g) {
@@ -2737,6 +3126,27 @@ static void scenario_rescue_modeset(void) {
     no_violations();
 }
 
+static void scenario_rescue_no_memory(void) {
+    overlay r;
+    game g;
+    char line[128];
+    int fds[4], nfds, i, n = -1;
+    dev_h700();
+    fk_refuse_dumb(2, 1);
+    sock_listen(&r, "rescue.sock", "THIMSY_RESCUE_SOCK");
+    game_start(&g, 640, 480);
+    game_flip(&g, 1, EVENT);
+    CHECK(ov_accept(&r, 3000) && ov_expect(&r, "hello 640 480 0", 1000), "the rescue's link");
+    ov_send(&r, "alloc");
+    for (i = 0; i < 40 && (n = ov_recv(&r, line, sizeof(line), fds, &nfds, 50)) != 0; i++) {
+    }
+    CHECK(n == 0 && fk_log_count("no-dumb") == 1, "no memory: the hook starts the link again");
+    close(r.fd);
+    r.fd = -1;
+    CHECK(rescue_connect(&r, 640, 480), "and the buffers are made: '%s'", s_got);
+    no_violations();
+}
+
 /* A Vulkan game (atomic, no EGL display) gives its atomic cap back when its window goes, as SDL does
  * for it: the menu's buffers are freed, and over the OpenGL ES window made next the menu comes up
  * with a cap and buffers of its own. */
@@ -3925,6 +4335,13 @@ static const scenario kScenarios[] = {
     {"demotion", scenario_demotion}, {"x_name", scenario_x_name}, {"path_b", scenario_path_b},
     {"path_d", scenario_path_d},   {"modeset", scenario_modeset}, {"afbc", scenario_afbc},
     {"reinit", scenario_reinit},   {"gate_listener", scenario_gate_listener},
+    {"reinit_paused", scenario_reinit_paused}, {"sets_again", scenario_sets_again},
+    {"afbc_refused", scenario_afbc_refused},   {"afbc_silent", scenario_afbc_silent},
+    {"rescue_no_memory", scenario_rescue_no_memory}, {"demotion_b", scenario_demotion_b},
+    {"down_refused", scenario_down_refused},   {"primary_refused", scenario_primary_refused},
+    {"game_refused", scenario_game_refused},   {"two_screens", scenario_two_screens},
+    {"two_screens_atomic", scenario_two_screens_atomic},
+    {"modeset_vblank", scenario_modeset_vblank}, {"flood", scenario_flood},
     {"plane_rect", scenario_plane_rect}, {"no_float", scenario_no_float},
     {"output_filter", scenario_output_filter}, {"output_gone", scenario_output_gone},
     {"output_none", scenario_output_none},     {"colour", scenario_colour},

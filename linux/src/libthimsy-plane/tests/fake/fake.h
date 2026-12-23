@@ -36,6 +36,7 @@ typedef struct {
     uint64_t zpos_min, zpos_max, zpos_value;
     int alpha, blend;        /* has the "alpha" / "pixel blend mode" properties */
     uint32_t crtc_id;        /* the plane's state at the start */
+    uint64_t rotation;       /* "rotation" at the start (DRM_MODE_ROTATE_*); 0: no such property */
 } fk_plane;
 
 #define FK_AFBC_MOD 0x0800000000000071ull /* an AFBC modifier the fake offers */
@@ -45,9 +46,17 @@ void fk_add_crtc(uint32_t id, uint32_t w, uint32_t h, uint32_t vrefresh);
 void fk_add_plane(const fk_plane* p);
 /* Commits (TEST_ONLY or real) that put a framebuffer on this plane fail with EINVAL. */
 void fk_refuse_plane(uint32_t plane_id, int refuse);
+/* While on, commits (TEST_ONLY or real) and SetPlane that take the framebuffer off this plane fail with
+ * EINVAL. Removing the framebuffer still turns the plane off. */
+void fk_refuse_off(uint32_t plane_id, int refuse);
 /* A mode set, legacy or atomic, at this refresh (Hz) fails with EINVAL though the connector lists the
  * mode; 0, as fk_reset leaves it, refuses none. */
 void fk_refuse_refresh(uint32_t vrefresh);
+/* After the next `after` DRM_IOCTL_MODE_CREATE_DUMB calls, count of them fail with ENOMEM (logged
+ * "no-dumb"), as they do with no contiguous memory left. */
+void fk_refuse_dumb(int after, int count);
+/* While on, ADDFB2 with a modifier other than linear fails with EINVAL. */
+void fk_refuse_modifiers(int on);
 /* Sets a plane's framebuffer as if an earlier commit had (a game's start state). */
 void fk_set_plane_fb(uint32_t plane_id, uint32_t crtc_id, uint32_t fb_id);
 

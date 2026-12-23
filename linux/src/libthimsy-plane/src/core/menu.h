@@ -18,7 +18,7 @@
  * The CPU Quick Menu (RESCUE, overlay.md 8.1; W40-D13b). thimsy-rescue's two buffers are two more
  * slots beside the overlay's six, and its frames go through the same plans and commits. While it
  * is shown it owns the menu: its frames replace the overlay's on every path but (c) (the GPU may be
- * wedged, and (c) draws with it; under the gate (c) is never picked), the gate holds the game
+ * wedged, and (c) draws with it; under the gate (c) is the last resort), the gate holds the game
  * (nano-144's CPU menu always suspends the app), and the overlay's watchdog sleeps, since a stuck
  * overlay is why it is up. The overlay's `show`, `hide` and `pause` meanwhile are kept and applied
  * at the rescue's `hide`; its frames are released at once.
@@ -47,7 +47,7 @@ tp_menu_path tp_menu_forced_path(const char* env_value);
 #define TP_MENU_REFUSALS_MAX 3                       /* menu plane refusals before the demotion */
 #define TP_MENU_HEARTBEAT_NS (2LL * 1000 * 1000 * 1000) /* guard 2 */
 #define TP_MENU_SILENT_PERIODS 2                     /* game periods before the hook commits alone */
-#define TP_MENU_PUTBACK_TRIES 3                      /* (d)'s refused put-backs before it counts as done */
+#define TP_MENU_SOLO_TRIES 3                         /* a solo commit refused in a row: tp_menu_solo_failed */
 #define TP_MENU_REASON_MAX 128
 
 #define TP_MENU_RESCUE_FIRST TP_MENU_BUFS                 /* thimsy-rescue's buffers' first slot */
@@ -68,8 +68,9 @@ typedef struct {
     char plane_reason[96]; /* tp_plane_pick's reason */
 } tp_menu_facts;
 
-/* The path for these facts: (b) or (a) while not demoted; else, while the gate holds, (d), and with
- * the gate off (c). why gets the reason for the `path` line. */
+/* The path for these facts: (b) or (a) while not demoted; else, under a pause, (d), and without one
+ * (c). A pause (d) cannot serve gets (c) too, and does not hold the game (tp_menu_gate). why gets
+ * the reason for the `path` line. */
 tp_menu_path tp_menu_pick_path(const tp_menu_facts* f, int gated, int demoted, char* why, size_t cap);
 
 typedef enum {
@@ -140,9 +141,13 @@ typedef struct {
     int hide_pending;  /* `hide` arrived, `hidden` not answered yet */
     int pause_on;      /* the gate holds */
     int lift_wanted;   /* a lift waits for (d)'s put-back */
-    int putback_fails; /* (d)'s put-backs refused in a row */
-    int64_t putback_since_ns; /* the first of them */
+    int solo_fails;    /* the hook's own commits refused in a row, all of the same kind: */
+    int solo_fail_down;
+    tp_menu_mech solo_fail_mech;
+    int64_t solo_fail_since_ns; /* the first of them */
+    int primary_refused; /* (d) could not show this raise's menu: not offered again before the next */
     int gate_last;     /* tp_menu_gate as last reported (TP_EV_GATE) */
+    int display_gone;  /* torn down, and the game's next one not seen yet: nothing to hold it for */
 
     int connected;
     int64_t alive_ns;  /* the overlay's last line */
@@ -178,7 +183,8 @@ void tp_menu_pause(tp_menu* m, int on, int64_t now);
 void tp_menu_heartbeat(tp_menu* m, int64_t now);
 
 /* A set of buffers was made (the hook's, or Nano's answer to `alloc`) or dropped. Replace a set
- * only while none of its buffers is on screen. */
+ * only while none of its buffers is on screen; if one is all the same, its plane went off with it,
+ * and a `hide` or a lift that waited for that is answered. */
 void tp_menu_set_made(tp_menu* m, int first, int n);
 void tp_menu_set_dropped(tp_menu* m, int first);
 /* Nano draws into the set that starts at first from now on (queues a `use`). */
@@ -186,13 +192,17 @@ void tp_menu_use(tp_menu* m, int first);
 
 /* The game tore its display down (gbm_device_destroy or eglTerminate, its video reinit): the shell
  * freed every buffer and framebuffer of the menu, so nothing is on screen and no set exists. `show`
- * and the gate stay as the overlay asked; the shell re-sends the buffers at the game's next flip. */
+ * and the pause stay as the overlay asked, but the gate opens: the game has to run up to its first
+ * flip on the new display before the menu can come back over it. */
 void tp_menu_display_gone(tp_menu* m);
+/* That flip came: the gate holds again if the pause still stands, and (d) wants the frozen frame
+ * again. The shell sends the buffers again. Nothing when no display went. */
+void tp_menu_display_back(tp_menu* m);
 
 /* The game's mode set changed the picture's size or mode: a new configuration (TEST_ONLY again). */
 void tp_menu_new_config(tp_menu* m);
 
-/* 1 while the gate holds the game. */
+/* 1 while the gate holds the game. Never on (c), which draws at the game's own swap. */
 int tp_menu_gate(const tp_menu* m);
 
 /* 1 while the menu needs the flips looked at: shown, on screen, being taken down, or gated. While
@@ -221,14 +231,19 @@ void tp_menu_committed(tp_menu* m, const tp_menu_plan* p, int ok, int blocking, 
 
 /* The menu plane was refused: a TEST_ONLY of a new configuration, or a real commit putting the menu
  * up refused for a reason other than EBUSY or EINTR (never a take-down). After TP_MENU_REFUSALS_MAX
- * the launch is demoted to (c) or (d). */
+ * with the menu never up in between, the launch is demoted to (c) or (d), until the game makes its
+ * display again. */
 void tp_menu_refused(tp_menu* m);
 
-/* A solo commit of plan p was refused (the shell retries it a little later). Returns 1 when it was
- * (d)'s put-back and has now been refused TP_MENU_PUTBACK_TRIES times in a row, or for
- * TP_MENU_HEARTBEAT_NS: it then counts as done (as tp_menu_committed reports it), so the gate lifts
- * and the game's next flip replaces Nano's frame on the primary. A put-back that cannot be committed
- * must never hold the game (section 8 guard 2). Returns 0 otherwise. */
+/* A solo commit of plan p was refused (the shell retries it a little later). None is retried for
+ * ever, since the game may be held meanwhile (section 8 guard 2). Refused TP_MENU_SOLO_TRIES times in
+ * a row, or for TP_MENU_HEARTBEAT_NS:
+ *   (d)'s put-back, or a take-down, counts as done (as tp_menu_committed reports it), and this
+ *   returns 1: after a put-back the game's next flip replaces Nano's frame on the primary; after a
+ *   take-down the shell has to remove the buffer that was on screen, which turns its plane off;
+ *   (d) putting the menu up is not offered again for this raise.
+ * The menu plane is given up after TP_MENU_HEARTBEAT_NS alone: the refusals that are its own
+ * tp_menu_refused counts. Returns 0 in every other case. */
 int tp_menu_solo_failed(tp_menu* m, const tp_menu_plan* p, int64_t now);
 
 /* Path (c), at the game's swap: the buffer to draw (-1 for none), then what was drawn. */

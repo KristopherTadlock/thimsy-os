@@ -315,7 +315,7 @@ static void* thread_main(void* arg) {
             pthread_mutex_lock(&tp_g.lock);
             hang_up = tp_menu_rescue_wants_hang_up_locked();
             pthread_mutex_unlock(&tp_g.lock);
-            if (hang_up) tp_rescue_hang_up(now);
+            if (hang_up) tp_rescue_hang_up(now, hang_up == 2);
             rescue_connectable = 0;
             if (tp_rescue_fd() < 0 && tp_g.attached) {
                 pthread_mutex_lock(&tp_g.lock);

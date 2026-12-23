@@ -39,6 +39,7 @@ enum {
     P_TYPE,
     P_ALPHA,
     P_BLEND,
+    P_ROTATION,
     P_IN_FORMATS,
     P_ZPOS, /* a slot in plane values; the property ids are P_ZPOS_BASE + the plane's slot */
     P_COUNT
@@ -49,7 +50,8 @@ enum {
 
 static const char* const kNames[P_COUNT] = {"",       "FB_ID",  "CRTC_ID",          "SRC_X",      "SRC_Y",
                                             "SRC_W",  "SRC_H",  "CRTC_X",           "CRTC_Y",     "CRTC_W",
-                                            "CRTC_H", "type",   "alpha", "pixel blend mode", "IN_FORMATS", "zpos"};
+                                            "CRTC_H", "type",   "alpha", "pixel blend mode", "rotation",
+                                            "IN_FORMATS", "zpos"};
 
 #define MAX_PLANES 16
 #define MAX_CRTCS 4
@@ -59,7 +61,7 @@ static const char* const kNames[P_COUNT] = {"",       "FB_ID",  "CRTC_ID",      
 typedef struct {
     fk_plane d;
     uint64_t val[P_COUNT];
-    int refuse;
+    int refuse, refuse_off;
 } plane_t;
 
 #define MAX_GAMMA 4096
@@ -155,6 +157,8 @@ static fk_event s_events[MAX_EVENTS];
 static int s_nevents;
 static int s_strict; /* fk_strict_flips */
 static uint32_t s_refuse_hz; /* fk_refuse_refresh */
+static int s_dumb_after, s_dumb_fail; /* fk_refuse_dumb */
+static int s_refuse_mods; /* fk_refuse_modifiers */
 
 /* ---- The log and the violations --------------------------------------------------------------- */
 
@@ -296,6 +300,7 @@ void fk_reset(const char* driver) {
     s_nevents = 0;
     s_strict = 0;
     s_refuse_hz = 0;
+    s_dumb_after = s_dumb_fail = s_refuse_mods = 0;
     {
         struct timespec ts;
         clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -345,6 +350,7 @@ void fk_add_plane(const fk_plane* p) {
         pl->val[P_CRTC_ID] = p->crtc_id;
         pl->val[P_ZPOS] = p->zpos_value;
         pl->val[P_ALPHA] = 0xffff;
+        pl->val[P_ROTATION] = p->rotation;
     }
     pthread_mutex_unlock(&s_lock);
     if (!ok) fk_violation("plane %u not added: one too many, or there already", p->id);
@@ -398,6 +404,14 @@ void fk_refuse_plane(uint32_t plane_id, int refuse) {
     pthread_mutex_unlock(&s_lock);
 }
 
+void fk_refuse_off(uint32_t plane_id, int refuse) {
+    plane_t* p;
+    pthread_mutex_lock(&s_lock);
+    p = plane_by_id(plane_id);
+    if (p) p->refuse_off = refuse;
+    pthread_mutex_unlock(&s_lock);
+}
+
 void fk_set_plane_fb(uint32_t plane_id, uint32_t crtc_id, uint32_t fb_id) {
     plane_t* p;
     pthread_mutex_lock(&s_lock);
@@ -437,6 +451,19 @@ void fk_strict_flips(int on) {
 void fk_refuse_refresh(uint32_t vrefresh) {
     pthread_mutex_lock(&s_lock);
     s_refuse_hz = vrefresh;
+    pthread_mutex_unlock(&s_lock);
+}
+
+void fk_refuse_dumb(int after, int count) {
+    pthread_mutex_lock(&s_lock);
+    s_dumb_after = after;
+    s_dumb_fail = count;
+    pthread_mutex_unlock(&s_lock);
+}
+
+void fk_refuse_modifiers(int on) {
+    pthread_mutex_lock(&s_lock);
+    s_refuse_mods = on;
     pthread_mutex_unlock(&s_lock);
 }
 
@@ -896,9 +923,21 @@ int drmIoctl(int fd, unsigned long request, void* arg) {
     (void)fd;
     if (request == DRM_IOCTL_MODE_CREATE_DUMB) {
         struct drm_mode_create_dumb* cd = (struct drm_mode_create_dumb*)arg;
+        int refused = 0;
         pthread_mutex_lock(&s_lock);
-        cd->handle = new_handle();
+        if (s_dumb_after > 0) {
+            s_dumb_after--;
+        } else if (s_dumb_fail > 0) {
+            s_dumb_fail--;
+            refused = 1;
+        }
+        cd->handle = refused ? 0 : new_handle();
         pthread_mutex_unlock(&s_lock);
+        if (refused) {
+            fk_logf("no-dumb %ux%u", cd->width, cd->height);
+            errno = ENOMEM;
+            return -1;
+        }
         if (cd->handle == 0) return -1;
         cd->pitch = cd->width * ((cd->bpp + 7) / 8);
         cd->size = (uint64_t)cd->pitch * cd->height;
@@ -1259,6 +1298,7 @@ drmModeObjectPropertiesPtr drmModeObjectGetProperties(int fd, uint32_t object_id
             if (k <= P_CRTC_H && !caps_of(fd)->atomic) continue; /* DRM_MODE_PROP_ATOMIC: atomic clients only */
             if (k == P_ALPHA && !p->d.alpha) continue;
             if (k == P_BLEND && !p->d.blend) continue;
+            if (k == P_ROTATION && !p->d.rotation) continue;
             if (k == P_ZPOS && !p->d.zpos) continue;
             if (k == P_TYPE) v = (uint64_t)p->d.type;
             if (k == P_IN_FORMATS) v = BLOB_BASE + (uint64_t)slot;
@@ -1324,6 +1364,8 @@ drmModePropertyPtr drmModeGetProperty(int fd, uint32_t id) {
         p->flags = DRM_MODE_PROP_ENUM | DRM_MODE_PROP_IMMUTABLE;
     } else if (k == P_IN_FORMATS) {
         p->flags = DRM_MODE_PROP_BLOB | DRM_MODE_PROP_IMMUTABLE;
+    } else if (k == P_ROTATION) {
+        p->flags = DRM_MODE_PROP_BITMASK;
     } else if (k == P_ALPHA || k == P_ZPOS) {
         p->flags = DRM_MODE_PROP_RANGE;
         p->values = (uint64_t*)calloc(2, sizeof(uint64_t));
@@ -1553,8 +1595,13 @@ int drmModeAddFB2(int fd, uint32_t width, uint32_t height, uint32_t pixel_format
 int drmModeAddFB2WithModifiers(int fd, uint32_t width, uint32_t height, uint32_t pixel_format,
                                const uint32_t bo_handles[4], const uint32_t pitches[4], const uint32_t offsets[4],
                                const uint64_t modifier[4], uint32_t* buf_id, uint32_t flags) {
+    int refused;
     (void)fd;
     (void)offsets;
+    pthread_mutex_lock(&s_lock);
+    refused = s_refuse_mods && (flags & DRM_MODE_FB_MODIFIERS) && modifier[0] != DRM_FORMAT_MOD_LINEAR;
+    pthread_mutex_unlock(&s_lock);
+    if (refused) return -EINVAL;
     return add_fb(width, height, pixel_format, bo_handles[0], pitches[0],
                   (flags & DRM_MODE_FB_MODIFIERS) ? modifier[0] : DRM_FORMAT_MOD_LINEAR, buf_id);
 }
@@ -1707,7 +1754,7 @@ static const char* prop_name(uint32_t id) {
 static int prop_slot(uint32_t id) {
     if (id >= P_ZPOS_BASE && id < P_ZPOS_BASE + MAX_PLANES) return P_ZPOS;
     if (id >= 1 && id <= P_CRTC_H) return (int)id;
-    if (id == P_ALPHA || id == P_BLEND) return (int)id;
+    if (id == P_ALPHA || id == P_BLEND || id == P_ROTATION) return (int)id;
     return -1;
 }
 
@@ -1716,7 +1763,7 @@ static int prop_slot(uint32_t id) {
 static int plane_item_ok(const plane_t* p, uint32_t id, uint64_t v) {
     const int slot = prop_slot(id);
     switch (slot) {
-        case P_FB_ID: return v == 0 || (fb_live((uint32_t)v) && !p->refuse);
+        case P_FB_ID: return v == 0 ? !p->refuse_off : fb_live((uint32_t)v) && !p->refuse;
         case P_CRTC_ID: {
             const int ci = crtc_index((uint32_t)v);
             return v == 0 || (ci >= 0 && (p->d.possible_crtcs & (1u << ci)) != 0);
@@ -1727,6 +1774,7 @@ static int plane_item_ok(const plane_t* p, uint32_t id, uint64_t v) {
             return v >= p->d.zpos_min && v <= p->d.zpos_max;
         case P_ALPHA: return p->d.alpha && v <= 0xffff;
         case P_BLEND: return p->d.blend && v <= 2;
+        case P_ROTATION: return p->d.rotation != 0 && (v & DRM_MODE_ROTATE_MASK) != 0;
         default: return slot > 0; /* the rectangle; no other property can be set */
     }
 }
@@ -1892,7 +1940,8 @@ int drmModeSetPlane(int fd, uint32_t plane_id, uint32_t crtc_id, uint32_t fb_id,
             src_h >> 16);
     p = plane_by_id(plane_id);
     /* Without the universal-planes cap a cursor or primary plane cannot be named (2A.4 b). */
-    ok = p != NULL && (p->d.type == 0 || caps_of(fd)->universal) && (fb_id == 0 || fb_live(fb_id)) && !(fb_id && p->refuse);
+    ok = p != NULL && (p->d.type == 0 || caps_of(fd)->universal) && (fb_id == 0 || fb_live(fb_id)) &&
+         !(fb_id ? p->refuse : p->refuse_off);
     if (ok) {
         p->val[P_FB_ID] = fb_id;
         p->val[P_CRTC_ID] = fb_id ? crtc_id : 0;

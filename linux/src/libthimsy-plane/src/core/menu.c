@@ -60,6 +60,10 @@ tp_menu_path tp_menu_pick_path(const tp_menu_facts* f, int gated, int demoted, c
             snprintf(why, cap, "replace on the primary (%s)", because);
             return TP_MP_D;
         }
+        if (f->have_display) {
+            snprintf(why, cap, "drawn into the game's frame, the game not held (%s)", because);
+            return TP_MP_C;
+        }
         snprintf(why, cap, "nothing can show over the paused game (%s)", because);
         return TP_MP_NONE;
     }
@@ -101,7 +105,9 @@ static void release(tp_menu* m, int idx) {
 /* thimsy-rescue's buffer is still on screen after its hide or its loss: it comes down. */
 static int rescue_left(const tp_menu* m) { return !m->rescue && is_rescue_slot(m->plane); }
 
-int tp_menu_gate(const tp_menu* m) { return m->pause_on && m->path != TP_MP_NONE; }
+int tp_menu_gate(const tp_menu* m) {
+    return m->pause_on && m->path != TP_MP_NONE && m->path != TP_MP_C && !m->display_gone;
+}
 
 static void sync_gate(tp_menu* m) {
     const int g = tp_menu_gate(m);
@@ -166,7 +172,10 @@ static void ensure_set(tp_menu* m) {
 static void repick(tp_menu* m) {
     char why[TP_MENU_REASON_MAX];
     const tp_menu_path was = m->path;
-    const tp_menu_path p = tp_menu_pick_path(&m->facts, m->pause_on, m->demoted, why, sizeof(why));
+    tp_menu_facts f = m->facts;
+    tp_menu_path p;
+    if (m->primary_refused) f.primary_ok = 0;
+    p = tp_menu_pick_path(&f, m->pause_on, m->demoted, why, sizeof(why));
     if (p != was) {
         m->path = p;
         m->config_gen++;
@@ -215,14 +224,16 @@ void tp_menu_new_config(tp_menu* m) { m->config_gen++; }
 
 void tp_menu_display_gone(tp_menu* m) {
     int i;
+    m->display_gone = 1;
     for (i = 0; i < TP_MENU_SLOTS; i++) m->buf[i] = TP_BUF_ABSENT;
     m->ready = m->plane = m->inflight_old = m->rescue_ready = -1;
     m->inflight = 0;
     m->inflight_answer = 0;
-    m->putback_fails = 0;
+    m->solo_fails = m->primary_refused = 0;
+    m->refusals = m->demoted = 0; /* the next display's planes are read and tried anew */
     m->shown_sent = 0;
     m->linear_asked = 0;
-    m->active_first = 0;
+    tp_menu_use(m, 0); /* Nano hears it: the next set made is set 0 */
     m->config_gen++;
     if (m->hide_pending) {
         m->hide_pending = 0;
@@ -231,26 +242,50 @@ void tp_menu_display_gone(tp_menu* m) {
     sync_gate(m);
 }
 
+void tp_menu_display_back(tp_menu* m) {
+    if (!m->display_gone) return;
+    m->display_gone = 0;
+    tp_menu_frozen_changed(m);
+    sync_gate(m);
+}
+
+/* The n buffers from first on are gone. One that was on screen took its plane down with it, so what
+ * waited for that is answered: nothing else will, and the hook would stay busy with it for ever. */
+static void forget_bufs(tp_menu* m, int first, int n) {
+    int i;
+    for (i = first; i < first + n; i++) m->buf[i] = TP_BUF_ABSENT;
+    if (m->ready >= first && m->ready < first + n) m->ready = -1;
+    if (m->inflight_old >= first && m->inflight_old < first + n) m->inflight_old = -1;
+    if (m->plane < first || m->plane >= first + n) return;
+    m->plane = -1;
+    if (m->hide_pending) {
+        m->hide_pending = 0;
+        ev(m, TP_EV_HIDDEN, 0);
+    }
+    if (m->lift_wanted) {
+        m->lift_wanted = 0;
+        m->pause_on = 0;
+        repick(m);
+    }
+}
+
 void tp_menu_set_made(tp_menu* m, int first, int n) {
     int i;
     if (first != 0 && first != TP_MENU_LINEAR_SET) return;
-    for (i = first; i < first + TP_MENU_SET_SIZE; i++) m->buf[i] = i < first + n ? TP_BUF_FREE : TP_BUF_ABSENT;
-    if (m->ready >= first && m->ready < first + TP_MENU_SET_SIZE) m->ready = -1;
-    if (m->plane >= first && m->plane < first + TP_MENU_SET_SIZE) m->plane = -1;
-    if (m->inflight_old >= first && m->inflight_old < first + TP_MENU_SET_SIZE) m->inflight_old = -1;
+    forget_bufs(m, first, TP_MENU_SET_SIZE);
+    for (i = first; i < first + TP_MENU_SET_SIZE && i < first + n; i++) m->buf[i] = TP_BUF_FREE;
     if (first == TP_MENU_LINEAR_SET) m->linear_asked = 0;
     m->config_gen++;
     ensure_set(m);
 }
 
 void tp_menu_set_dropped(tp_menu* m, int first) {
-    int i;
     if (first != 0 && first != TP_MENU_LINEAR_SET) return;
-    for (i = first; i < first + TP_MENU_SET_SIZE; i++) m->buf[i] = TP_BUF_ABSENT;
-    if (m->ready >= first && m->ready < first + TP_MENU_SET_SIZE) m->ready = -1;
-    if (m->plane >= first && m->plane < first + TP_MENU_SET_SIZE) m->plane = -1;
-    if (m->inflight_old >= first && m->inflight_old < first + TP_MENU_SET_SIZE) m->inflight_old = -1;
-    if (first == TP_MENU_LINEAR_SET) m->linear_asked = 0;
+    forget_bufs(m, first, TP_MENU_SET_SIZE);
+    if (first == TP_MENU_LINEAR_SET) {
+        m->linear_asked = 0;
+        tp_menu_use(m, 0); /* and ensure_set asks for it again when set 0 is there */
+    }
     m->config_gen++;
 }
 
@@ -316,6 +351,11 @@ void tp_menu_frame(tp_menu* m, int idx, int64_t now) {
     m->ready = idx;
 }
 
+/* A raise from nothing: (d) is tried again. */
+static void raise_starts(tp_menu* m) {
+    if (!m->want_shown && !m->pause_on) m->primary_refused = 0;
+}
+
 void tp_menu_show(tp_menu* m, int64_t now) {
     m->alive_ns = now;
     if (!m->connected) return;
@@ -323,6 +363,7 @@ void tp_menu_show(tp_menu* m, int64_t now) {
         m->ov_shown = 1;
         return;
     }
+    raise_starts(m);
     m->want_shown = 1;
     m->shown_sent = 0;
     m->hide_pending = 0;
@@ -363,6 +404,7 @@ void tp_menu_pause(tp_menu* m, int on, int64_t now) {
         return;
     }
     if (on) {
+        raise_starts(m);
         m->lift_wanted = 0;
         if (!m->pause_on) {
             const tp_menu_path was = m->path;
@@ -392,12 +434,8 @@ void tp_menu_rescue_made(tp_menu* m) {
 }
 
 void tp_menu_rescue_dropped(tp_menu* m) {
-    int i;
-    for (i = TP_MENU_RESCUE_FIRST; i < TP_MENU_SLOTS; i++) m->buf[i] = TP_BUF_ABSENT;
     m->rescue_ready = -1;
-    if (is_rescue_slot(m->ready)) m->ready = -1;
-    if (is_rescue_slot(m->plane)) m->plane = -1;
-    if (is_rescue_slot(m->inflight_old)) m->inflight_old = -1;
+    forget_bufs(m, TP_MENU_RESCUE_FIRST, TP_RESCUE_BUFS);
 }
 
 int tp_menu_rescue_on_screen(const tp_menu* m) {
@@ -428,6 +466,7 @@ void tp_menu_rescue_frame(tp_menu* m, int idx) {
 void tp_menu_rescue_show(tp_menu* m, int64_t now) {
     (void)now;
     if (!m->rescue_connected || m->rescue) return;
+    m->primary_refused = 0; /* another buffer, and (c) never shows this menu */
     m->ov_shown = m->want_shown && m->connected;
     m->ov_pause = m->pause_on && !m->lift_wanted && m->connected;
     if (m->ready >= 0) release(m, m->ready); /* the overlay's frame not yet put out */
@@ -550,9 +589,10 @@ void tp_menu_committed(tp_menu* m, const tp_menu_plan* p, int ok, int blocking, 
     complete_inflight(m); /* the kernel took this commit, so the one before it is complete */
     if (game && m->pause_on && m->path == TP_MP_D && !m->rescue) ev(m, TP_EV_FROZEN, 0); /* a flip that beat the gate */
     if (p == NULL || !p->touch) return;
-    m->putback_fails = 0;
+    m->solo_fails = 0;
     old = m->plane;
     if (p->idx >= 0) {
+        if (p->mech != TP_MECH_PRIMARY) m->refusals = 0; /* the plane does take the menu */
         if (m->ready == p->idx) m->ready = -1;
         m->buf[p->idx] = TP_BUF_HELD;
         if (p->test_first) m->tested_gen = m->config_gen;
@@ -602,13 +642,29 @@ void tp_menu_refused(tp_menu* m) {
 }
 
 int tp_menu_solo_failed(tp_menu* m, const tp_menu_plan* p, int64_t now) {
-    if (p == NULL || !p->touch || !p->put_back || p->idx >= 0) return 0;
-    if (m->putback_fails == 0) m->putback_since_ns = now;
-    m->putback_fails++;
-    if (m->putback_fails < TP_MENU_PUTBACK_TRIES && now - m->putback_since_ns < TP_MENU_HEARTBEAT_NS) return 0;
-    /* As if it went through: the gate lifts, and the game's next flip covers Nano's frame. */
-    tp_menu_committed(m, p, 1, 1, 0, now);
-    return 1;
+    int down, late;
+    if (p == NULL || !p->touch) return 0;
+    down = p->idx < 0;
+    if (m->solo_fails == 0 || m->solo_fail_down != down || m->solo_fail_mech != p->mech) {
+        m->solo_fails = 0;
+        m->solo_fail_down = down;
+        m->solo_fail_mech = p->mech;
+        m->solo_fail_since_ns = now;
+    }
+    m->solo_fails++;
+    late = now - m->solo_fail_since_ns >= TP_MENU_HEARTBEAT_NS;
+    if (!late && (m->solo_fails < TP_MENU_SOLO_TRIES || (!down && p->mech != TP_MECH_PRIMARY))) return 0;
+    m->solo_fails = 0;
+    if (down) { /* as if it went through */
+        tp_menu_committed(m, p, 1, 1, 0, now);
+        return 1;
+    }
+    if (p->mech == TP_MECH_PRIMARY)
+        m->primary_refused = 1;
+    else
+        m->demoted = 1;
+    repick(m);
+    return 0;
 }
 
 /* ---- Path (c) --------------------------------------------------------------------------------- */

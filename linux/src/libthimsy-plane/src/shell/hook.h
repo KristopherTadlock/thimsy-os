@@ -153,7 +153,7 @@ typedef struct {
 
 /* A plane's property ids (0 where the plane lacks one, or before the atomic cap shows them). */
 typedef struct {
-    uint32_t fb_id, crtc_id, src_x, src_y, src_w, src_h, crtc_x, crtc_y, crtc_w, crtc_h, zpos, alpha, blend;
+    uint32_t fb_id, crtc_id, src_x, src_y, src_w, src_h, crtc_x, crtc_y, crtc_w, crtc_h, zpos, alpha, blend, rotation;
 } tp_plane_props;
 
 typedef struct {
@@ -162,12 +162,15 @@ typedef struct {
     int caps_universal;
     int game_atomic;       /* the game's own atomic commits succeed: the cap is its own */
     char driver[32];
+    uint32_t crtc;         /* the CRTC the planes below are of, and the menu is on; 0 not read yet. A
+                            * game may flip on a second one too: tp_g.crtc_id is the last it named */
     int crtc_index;
     uint32_t mode_w, mode_h;
     tp_plane_pick pick;
     uint32_t menu_plane, primary, game_plane; /* object ids; 0 for none */
     tp_plane_props menu_props, primary_props;
     uint32_t game_zpos_prop;
+    uint64_t game_zpos;    /* the game plane's zpos as the probe found it */
     int primary_ok;        /* the primary takes a linear XRGB8888 frame (path d) */
     uint64_t afbc_mods[TP_PLANE_MODS]; /* the menu plane's AFBC modifiers, for `alloc` */
     int afbc_count;
@@ -181,11 +184,18 @@ typedef struct {
     int set0_nano;         /* set 0 is Nano's (Cluster0's AFBC), asked for with `alloc` */
     int drop_nano_set;     /* the overlay went away: drop Nano's set once the menu is down */
     int set0_sent;         /* set 0 (or the `alloc`) went to this connection */
+    int linear_failed;     /* VOP2's linear set could not be made or sent */
+    int64_t sets_retry_ns; /* a set that could not be made or sent is not tried again before this */
+    int nano_failed;       /* this connection's Nano made no AFBC buffers this device takes */
+    int64_t nano_wait_ns;  /* since when a wanted menu waits for Nano's answer to `alloc`; 0: it does not */
     int vblank_pending;    /* path (b): the hook's thread waits one vblank, then reports */
     tp_menu_plan vblank_plan;
     int64_t solo_retry_ns; /* a refused solo commit is not retried before this */
+    int refusal_due;       /* the menu was refused in a commit that carried the game's frame too: its
+                            * own fault only if the game's own call then goes through */
     tp_menu_path forced;   /* THIMSY_MENU_PATH, read once */
-    int rescue_hang_up;    /* the mode changed or the display went: rescue.sock reconnects (a new hello) */
+    int rescue_hang_up;    /* rescue.sock reconnects (a new hello): 1 at once, the mode changed or the
+                            * display went; 2 a little later, its buffers could not be made */
     uint32_t rescue_w, rescue_h; /* the mode told in rescue.sock's `hello` */
 } tp_menu_kms;
 
@@ -199,8 +209,9 @@ typedef struct {
 
 /* What the atomic interposer read from a game's request (interpose.c): the primary plane's FB_ID
  * (plane 0 when the request sets none), the game's MODE_ID, the primary plane's rectangle the
- * request sets itself (bit i of req_rect: property i of plane_rect), and whether it sets a fence
- * (IN_FENCE_FD or OUT_FENCE_PTR: a commit that must go when the game makes it, never held). */
+ * request sets itself (bit i of req_rect: property i of plane_rect), whether it sets a fence
+ * (IN_FENCE_FD or OUT_FENCE_PTR: a commit that must go when the game makes it, never held), and
+ * whether it puts a frame on the game's plane of the menu's own CRTC. */
 typedef struct {
     uint32_t plane, fb_prop, game_fb;
     uint32_t mode_crtc, mode_prop;
@@ -208,6 +219,7 @@ typedef struct {
     uint32_t req_rect_plane;
     unsigned req_rect;
     int fence;
+    int menu_crtc;
 } tp_atomic_scan;
 
 /* A game flip Black Frame Insertion holds for its next content refresh (bfi_kms.c). */
@@ -538,6 +550,9 @@ int tp_overlay_try_connect(int64_t now);
 /* The hook's thread, when the socket is readable or hung up: every queued message goes to
  * tp_menu_on_message_locked (tp_g.lock taken per message); a close goes to tp_menu_on_lost_locked. */
 void tp_overlay_read(int64_t now);
+/* Lines either link reads in one pass of the hook's thread. The rest wait for the next pass, so a peer
+ * that never stops sending keeps the thread neither from its commits nor from its watchdogs. */
+#define TP_READ_MAX 64
 
 /* The next time tp_overlay_try_connect wants to run (1 for now), or 0 (connected, or no overlay). */
 int64_t tp_overlay_next_try(void);
@@ -601,7 +616,7 @@ int tp_rescue_try_connect(int64_t now);
 void tp_rescue_read(int64_t now);
 
 /* The hook's thread: closes the link (tp_menu_rescue_on_lost_locked follows) so it reconnects. */
-void tp_rescue_hang_up(int64_t now);
+void tp_rescue_hang_up(int64_t now, int later);
 
 /* ---- The menu plane (menu_kms.c) --------------------------------------------------------------- */
 
@@ -654,6 +669,10 @@ int tp_menu_atomic_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, void*
 int tp_menu_bfi_repeat_locked(uint32_t crtc_id, uint32_t fb, uint32_t ev, void* user_data);
 uint32_t tp_menu_flip_flags(uint32_t flags); /* DRM_MODE_PAGE_FLIP_ASYNC dropped while the menu is up */
 void tp_menu_game_commit_locked(int ok);
+/* 1 when the menu is on this CRTC, or this atomic request is not known to be for another one alone. A
+ * game's commit for another screen neither carries the menu nor says anything about its buffers. */
+int tp_menu_on_crtc_locked(uint32_t crtc_id);
+int tp_menu_in_request_locked(const tp_atomic_scan* sc);
 void tp_menu_before_modeset_locked(void);
 void tp_menu_after_modeset_locked(void);
 /* The game set a new mode (set-CRTC, or a new MODE_ID), the menu up or not: rescue.sock, if

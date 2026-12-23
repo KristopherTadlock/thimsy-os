@@ -487,7 +487,8 @@ static void test_pick_path(void) {
     CHECK(tp_menu_pick_path(&f, 1, 1, why, sizeof(why)) == TP_MP_D, "demoted, gated: (d)");
     f.atomic_ok = 0; /* a process name starting with X */
     CHECK(tp_menu_pick_path(&f, 0, 0, why, sizeof(why)) == TP_MP_C && strstr(why, "atomic"), "no atomic cap: (c): %s", why);
-    CHECK(tp_menu_pick_path(&f, 1, 0, why, sizeof(why)) == TP_MP_NONE, "no atomic cap and no mode set kept: none");
+    CHECK(tp_menu_pick_path(&f, 1, 0, why, sizeof(why)) == TP_MP_C && strstr(why, "not held"),
+          "no atomic cap and no mode set kept: (c), and the game goes on");
     f.legacy_solo = 1;
     CHECK(tp_menu_pick_path(&f, 1, 0, why, sizeof(why)) == TP_MP_D, "no atomic cap, gated: (d) by the mode set");
     f = facts_plane();
@@ -616,6 +617,27 @@ static void test_demotion(void) {
     CHECK(strcmp(events(&m), "path frozen gate:1") == 0, "the paused frame goes to Nano");
     tp_menu_refused(&m);
     CHECK(m.path == TP_MP_D, "never back up");
+    tp_menu_display_gone(&m);
+    tp_menu_set_facts(&m, &f);
+    CHECK(m.path == TP_MP_A, "but on the next display");
+}
+
+/* Refusals far apart, with the menu up in between, say nothing about the plane. */
+static void test_refusals_in_a_row(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    int i;
+    start(&m, &f, 0);
+    tp_menu_show(&m, 0);
+    for (i = 0; i < 6; i++) {
+        tp_menu_refused(&m);
+        tp_menu_refused(&m);
+        tp_menu_frame(&m, i & 1, i * 40 * MS);
+        game_commit(&m, i * 40 * MS, &p);
+        game_commit(&m, i * 40 * MS + 16 * MS, &p);
+    }
+    CHECK(m.path == TP_MP_A && !m.demoted, "two at a time never demote");
 }
 
 static void test_solo_and_gate(void) {
@@ -737,6 +759,89 @@ static void test_path_d_put_back_refused(void) {
     CHECK(!tp_menu_gate(&m) && !tp_menu_busy(&m), "the gate lifts with no overlay left");
     tp_menu_plan_solo(&m, t + 3003 * MS, &p);
     CHECK(!p.touch, "nothing more is tried");
+}
+
+/* Every other commit of the hook's own that keeps failing ends too: the game may be held for it. */
+static void test_solo_refused(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    int i;
+
+    /* (d) cannot show the menu: (c), with the game let go so it swaps, until the next raise. */
+    f.menu_plane = 0;
+    start(&m, &f, 0);
+    tp_menu_pause(&m, 1, 0);
+    tp_menu_frame(&m, 0, 0);
+    tp_menu_show(&m, 0);
+    events(&m);
+    for (i = 0; i < 3; i++) {
+        CHECK(m.path == TP_MP_D && tp_menu_gate(&m), "tried %d times: still (d)", i);
+        tp_menu_plan_solo(&m, i * 100 * MS, &p);
+        CHECK(p.touch && p.idx == 0 && !tp_menu_solo_failed(&m, &p, i * 100 * MS), "Nano's frame");
+    }
+    CHECK(m.path == TP_MP_C && strcmp(events(&m), "path gate:0") == 0, "refused 3 times: (c)");
+    CHECK(tp_menu_quad_idx(&m) == 0, "the frame that is waiting is drawn at the game's swap");
+    tp_menu_quad_drawn(&m, 0);
+    CHECK(strcmp(events(&m), "shown") == 0, "shown");
+    tp_menu_hide(&m, 400 * MS);
+    tp_menu_quad_drawn(&m, tp_menu_quad_idx(&m));
+    CHECK(strcmp(events(&m), "path release:0 hidden") == 0 && !tp_menu_busy(&m), "and hidden");
+    tp_menu_pause(&m, 1, 500 * MS);
+    CHECK(m.path == TP_MP_D && strcmp(events(&m), "path frozen gate:1") == 0, "the next raise tries (d) again");
+
+    /* A take-down of the menu's plane. */
+    f = facts_plane();
+    start(&m, &f, 0);
+    tp_menu_pause(&m, 1, 0);
+    tp_menu_frame(&m, 0, 0);
+    tp_menu_show(&m, 0);
+    tp_menu_plan_solo(&m, 0, &p);
+    tp_menu_committed(&m, &p, 1, 1, 0, 0);
+    tp_menu_hide(&m, 10 * MS);
+    events(&m);
+    for (i = 0; i < 3; i++) {
+        tp_menu_plan_solo(&m, (10 + i * 100) * MS, &p);
+        CHECK(p.touch && p.idx == -1 && !p.put_back, "down");
+        CHECK(tp_menu_solo_failed(&m, &p, (10 + i * 100) * MS) == (i == 2), "refused %d times", i + 1);
+    }
+    CHECK(strcmp(events(&m), "release:0 hidden") == 0 && !tp_menu_busy(&m), "counts as done");
+
+    /* The menu's plane, for reasons that are no refusal of it. */
+    start(&m, &f, 0);
+    tp_menu_pause(&m, 1, 0);
+    tp_menu_frame(&m, 0, 0);
+    tp_menu_show(&m, 0);
+    events(&m);
+    for (i = 0; i < 20; i++) {
+        tp_menu_plan_solo(&m, i * 100 * MS, &p);
+        tp_menu_solo_failed(&m, &p, i * 100 * MS);
+    }
+    CHECK(m.path == TP_MP_A, "1.9 s: the plane is still tried");
+    tp_menu_solo_failed(&m, &p, 2000 * MS);
+    CHECK(m.path == TP_MP_D && strcmp(events(&m), "path frozen") == 0, "2 s: another way");
+}
+
+/* A set that goes with a buffer on screen takes the plane down: a hide or a lift is not left waiting. */
+static void test_set_gone_on_screen(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    int d;
+    for (d = 0; d < 2; d++) {
+        f.menu_plane = !d;
+        start(&m, &f, 0);
+        tp_menu_pause(&m, 1, 0);
+        tp_menu_frame(&m, 0, 0);
+        tp_menu_show(&m, 0);
+        tp_menu_plan_solo(&m, 0, &p);
+        tp_menu_committed(&m, &p, 1, 1, 0, 0);
+        tp_menu_hide(&m, 10 * MS);
+        events(&m);
+        tp_menu_set_dropped(&m, 0);
+        CHECK(strcmp(events(&m), d ? "hidden path gate:0" : "hidden") == 0 && !tp_menu_busy(&m) && !tp_menu_gate(&m),
+              "answered on (%s)", d ? "d" : "a");
+    }
 }
 
 static void test_watchdog_and_loss(void) {
@@ -885,6 +990,16 @@ static void test_linear_set_and_stale(void) {
     CHECK(strcmp(events(&m), "release:1") == 0, "a frame drawn into the old set goes straight back");
     tp_menu_frame(&m, 4, 1 * MS);
     CHECK(m.ready == 4, "the linear set's frame is ready");
+    /* A new mode drops both sets: the linear one is asked for again once set 0 is made. */
+    tp_menu_set_dropped(&m, TP_MENU_LINEAR_SET);
+    tp_menu_set_dropped(&m, 0);
+    CHECK(m.active_first == 0 && strcmp(events(&m), "use:0") == 0, "Nano is told the linear set is gone");
+    tp_menu_set_made(&m, 0, 3);
+    CHECK(strcmp(events(&m), "linear") == 0, "and it is made again");
+    tp_menu_set_made(&m, TP_MENU_LINEAR_SET, 3);
+    CHECK(m.active_first == TP_MENU_LINEAR_SET && strcmp(events(&m), "use:3") == 0, "and used");
+    tp_menu_display_gone(&m);
+    CHECK(m.active_first == 0 && strcmp(events(&m), "use:0 gate:0") == 0, "the display gone: set 0 again");
 }
 
 static void test_gate_needs_a_path(void) {
@@ -893,6 +1008,10 @@ static void test_gate_needs_a_path(void) {
     f.menu_plane = 0;
     f.primary_ok = 0;
     f.legacy_solo = 0;
+    start(&m, &f, 0);
+    tp_menu_pause(&m, 1, 0);
+    CHECK(m.path == TP_MP_C && !tp_menu_gate(&m), "drawn at the game's swap: a held game makes none");
+    f.have_display = 0;
     start(&m, &f, 0);
     tp_menu_pause(&m, 1, 0);
     CHECK(m.path == TP_MP_NONE && !tp_menu_gate(&m), "nothing can show over a paused game: it is never held");
@@ -937,6 +1056,51 @@ static void test_display_gone(void) {
     CHECK(p.touch && p.idx == 1 && p.test_first, "the new set goes up, tested");
     game_commit(&m, 56 * MS, &p);
     CHECK(strcmp(events(&m), "shown") == 0, "shown again for the new device");
+}
+
+/* The same with the game paused: the gate opens, or the game could never reach the first flip that
+ * brings the menu back, and closes again at that flip. The watchdog runs in between. */
+static void test_display_gone_paused(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    int64_t next;
+    start(&m, &f, 0);
+    tp_menu_display_back(&m);
+    CHECK(strcmp(events(&m), "") == 0, "no display went: nothing");
+    tp_menu_pause(&m, 1, 0);
+    tp_menu_frame(&m, 0, 0);
+    tp_menu_show(&m, 0);
+    tp_menu_plan_solo(&m, 0, &p);
+    tp_menu_committed(&m, &p, 1, 1, 0, 0);
+    events(&m);
+    tp_menu_display_gone(&m);
+    CHECK(!tp_menu_gate(&m) && m.pause_on && m.want_shown && strcmp(events(&m), "gate:0") == 0,
+          "the game may run, the pause and the show are kept");
+    tp_menu_pause(&m, 1, 10 * MS);
+    CHECK(!tp_menu_gate(&m), "no pause holds a game without a display");
+    tp_menu_display_back(&m);
+    CHECK(tp_menu_gate(&m) && strcmp(events(&m), "gate:1") == 0, "held again at its first flip");
+    tp_menu_set_made(&m, 0, 3);
+    tp_menu_frame(&m, 1, 20 * MS);
+    tp_menu_plan_solo(&m, 20 * MS, &p);
+    tp_menu_committed(&m, &p, 1, 1, 0, 21 * MS);
+    CHECK(strcmp(events(&m), "shown") == 0, "and the menu is up");
+
+    tp_menu_display_gone(&m);
+    CHECK(tp_menu_tick(&m, 2020 * MS, &next) && !m.want_shown && !m.pause_on, "a silent overlay is given up");
+    events(&m);
+    tp_menu_display_back(&m);
+    CHECK(!tp_menu_gate(&m) && strcmp(events(&m), "") == 0, "and the new display is not held");
+
+    f.menu_plane = 0;
+    start(&m, &f, 0);
+    tp_menu_pause(&m, 1, 0);
+    events(&m);
+    tp_menu_display_gone(&m);
+    events(&m);
+    tp_menu_display_back(&m);
+    CHECK(strcmp(events(&m), "frozen gate:1") == 0, "(d): Nano gets the new display's frame");
 }
 
 /* ---- The CPU Quick Menu (W40-D13b) -------------------------------------------------------------- */
@@ -1096,9 +1260,12 @@ int main(void) {
     test_pick_path();
     test_hidden_and_path_a();
     test_demotion();
+    test_refusals_in_a_row();
     test_solo_and_gate();
     test_path_d_put_back();
     test_path_d_put_back_refused();
+    test_solo_refused();
+    test_set_gone_on_screen();
     test_watchdog_and_loss();
     test_modeset();
     test_what_stops_bfi();
@@ -1107,6 +1274,7 @@ int main(void) {
     test_gate_needs_a_path();
     test_inflight_settles();
     test_display_gone();
+    test_display_gone_paused();
     test_rescue_over_overlay();
     test_rescue_alone_and_lost();
     test_rescue_path_d();
