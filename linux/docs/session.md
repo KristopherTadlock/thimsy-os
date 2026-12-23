@@ -146,7 +146,7 @@ listed under System modules.
 | `init.svc.gammaos-nano-scrape` | session | The scraper's state as Android init keeps it: `running` from its start, `stopped` at its exit and when the session starts. Nano reads it to follow a scrape, to notice a scraper that died, and to wait for the last scraper to exit before it starts the next (W37-docs). |
 | `sys.thimsy.volumes.serial` | session | Bumped after each write of `volumes.json`. |
 | `sys.thimsy.usb.supported` | session (`Usb` module) | `1` when `device.json` has a `usb.gadget` block, its UDC exists and the gadget could be made; `0` otherwise. A missing UDC or a failed make is looked at again (a udc/extcon uevent, Nano's first frame, the wake, a `usb:transfer:on`, and every 5 s for a minute after the start and after each of those), so it can turn `1` without a session restart (USB file transfer, below). |
-| `sys.thimsy.net.wifi` | session (`Wlan` module) | `1` when the device has Wi-Fi: a `wlan*` interface (built in or a USB stick), or a chip on the SDIO bus whose driver is not up. `0` only when neither was there 10 s after the session's start, and again 10 s after a stick plugged in since then is pulled. Unset until then, which Nano reads as `1` (`Cap::Wifi`). |
+| `sys.thimsy.net.wifi` | session (`Wlan` module) | `1` when the device has Wi-Fi: a `wlan*` interface (built in or a USB stick), or a chip on the SDIO bus whose driver is not up. `0` only when neither was there 10 s after the session's start, and again 10 s after a stick plugged in since then is pulled. Unset until then, which Nano reads as `1` (`Cap::Wifi`). The module also loads a stick's driver and keeps Wi-Fi on the interface that is there (USB Wi-Fi sticks, below). |
 | `sys.thimsy.boot.deferred_done` | session | `1` once rcD has finished and the session has read the uevents that were waiting when it did; a session respawned while an earlier session's rcD still runs scans the drives itself but keeps it `0` until rcD's `deferred-done` breadcrumb lands and its waiting uevents are read (giving up 300 s after `deferred-start`'s stamp, as Nano does: counted on CLOCK_BOOTTIME, so a suspend during the wait does not move it later, clamped to 300 s for a stamp in the future, and 300 s from the respawn when the stamp is empty or does not parse; `core/DeferredWatch.h`); `0` from the session's start until then. The boot's first drive scan is in the list then (`/run/thimsy/volumes.json`, above). |
 | `sys.thimsy.usb.state` | session (`Usb` module) | `unplugged`, `charger`, `connecting`, `connected` or `failed:<bind\|responder\|start>`; empty when unsupported. |
 | `sys.thimsy.usb.responder` | session (`Usb` module) | The running `umtprd`'s pid, empty when none runs. Nano's transfer watch reads its `io_thread`'s byte count while `state` reads `connected` (W40-D8e, OA-81). |
@@ -555,7 +555,9 @@ In order: `sys.thimsy.power.state=sleeping`; SIGSTOP to the game's process group
 every backlight to 0; `sync`; the family hook's `sleep-pre`; `/sys/power/mem_sleep` (`device.json`'s
 `power.mem_sleep`, default `deep`, if the kernel offers it, else `s2idle`); `mem` (else `freeze`)
 into `/sys/power/state`, which returns when the device wakes. Then the reverse: the hook's
-`sleep-post`; the backlights back; SIGCONT to the game; `D30net start`; `sys.thimsy.power.state=awake`.
+`sleep-post`; the backlights back; SIGCONT to the game; `D30net follow`; `sys.thimsy.power.state=awake`.
+(`follow`, not `start`, which waits up to 5 s for an interface: a USB Wi-Fi stick is off the bus for a
+moment after a wake, and the Wlan module asks again when it is back.)
 The family hook is run as `sh /usr/share/thimsy/family/<family>/hook sleep-pre`.
 
 The backlights are every device under `/sys/class/backlight` (`Sysfs::backlights`): a two-panel
@@ -1171,8 +1173,20 @@ factory reset, clock) and the settings rows (`settings.d/session-sys.inc`, SEAM-
 | `sync-time` | Clock | One NTP exchange: `D40time sync` (`ntpd -n -q`, 20 s at most), then the RTC from the clock. Answered when it ends; requests during a run share its answer. | `ok`; `error:no time server answered`; `error:D40time sync exited <n>` |
 | `reboot:safe` | SafeMode | `persist.thimsy.safe_mode_next=1`, then the reboot. | `ok`; `error:cannot write ...` |
 | `wifi:on`, `wifi:off` | Radios | `D30net start` or `stop` (W40-D14b, CU-W40-D14-7). Radios' jobs run one at a time in the order asked, output to `/run/thimsy/log/session-tools.log`; each is killed after 30 s. | `ok` when the script exits 0; `error:exit N`; `error:timed out`; `error:could not run` |
+| `wifi:follow` | Radios | `D30net follow`: what runs brought in line with the wlan interfaces there now. The Wlan module asks for it (USB Wi-Fi sticks, below); Nano does not. | as above |
 | `wifi:apply:<iface>:<hex id>` | Radios | `wpa-action <iface> APPLY <id>`: the saved network's address, routes and DNS (NET-WIFI, CU-NET-WIFI-10). The interface is 1 to 15 of `[A-Za-z0-9_.-]` and must have `/sys/class/net/<iface>/wireless`; the id is 1 to 64 lower-case hex digits. | as above; `error:not a wireless interface`; `error:bad interface name`, `error:bad network id` at once |
 | `bt:on`, `bt:off` | Radios | `D35bluetooth start` or `stop` (D-Bus, bluetoothd, the agent). Nano then runs `bluetoothctl` itself; the bus lets group `nano`, and not a game, an app or Syncthing (ROOT-ORDERS-11), call `org.bluez` (`/etc/dbus-1/system.d/thimsy-nano.conf`, in the Bluetooth pack). | as above; `error:none` when the device has no Bluetooth (the script's 3) or the image no D35bluetooth (`bt:off` is then `ok`) |
+
+**USB Wi-Fi sticks (Wlan).** Nothing else in the image loads a module for a device that is plugged in.
+The Wlan module does it for USB Wi-Fi sticks alone: for each USB interface that is there at the start
+and has no driver, and for each one plugged in later, it looks for the interface's modalias in the
+kernel's `modules.alias`, and runs `modprobe <module>` only when the line names a driver of a fixed
+list (`core/UsbWifi.cpp`; those whose firmware the `usb-adapters` pack has, and two that need none).
+A USB device can claim to be anything, so no other module can be brought in, and nothing it sends
+reaches a program. When a `wlan*` interface comes or goes while `persist.thimsy.wifi.enabled` is `1`,
+the module asks for `wifi:follow` 0.5 s later; what comes or goes before `sys.thimsy.boot.deferred_done`
+is `1` is asked for then, since D30net's own start runs in the boot. The script chooses the
+interface: the built-in one while there is one, else the stick (`init.md`, `D30net`).
 
 **Keys they watch.**
 

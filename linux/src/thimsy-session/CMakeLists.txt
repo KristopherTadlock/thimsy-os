@@ -105,6 +105,8 @@ list(APPEND _core_sources src/core/LaunchViews.cpp src/io/LaunchViews.cpp)
 list(APPEND _core_sources src/core/InputNodes.cpp)
 # W40-D8c: USB file transfer's rules and its system calls (core/UsbGadget.h, io/UsbIo.h).
 list(APPEND _core_sources src/core/UsbGadget.cpp src/io/UsbIo.cpp)
+# The drivers a plugged-in USB Wi-Fi stick may load (core/UsbWifi.h).
+list(APPEND _core_sources src/core/UsbWifi.cpp)
 
 # A static library: Session.cpp's makeModules() call pulls ModuleList.o, which pulls every module.
 add_library(thimsy_session_core STATIC ${_core_sources})

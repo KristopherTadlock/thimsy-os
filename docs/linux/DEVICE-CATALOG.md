@@ -100,8 +100,9 @@ library), OA-56.
   them together.
 - G8-2: each device's root gets the hardware pack's `usr/lib/firmware`
   (the files that passed D24).
-- The image has no uevent module loading: `S03modules` loads device.json's
-  `modules` after `S00base`.
+- The image has no uevent module loading but for USB Wi-Fi sticks, whose
+  drivers thimsy-session loads (`linux/docs/session.md`, "USB Wi-Fi
+  sticks"): `S03modules` loads device.json's `modules` after `S00base`.
 
 ## 3. What ROCKNIX does (tag 20261101)
 
