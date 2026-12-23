@@ -3352,6 +3352,7 @@
  "Moving Files to the microSD Card": "Dosyalar microSD karta taşınıyor",
  "Moving ES-DE...": "ES-DE taşınıyor...",
  "Moving emulator files...": "Emülatör dosyaları taşınıyor...",
+ "Moving the emulator files was cancelled.": "Emülatör dosyalarının taşınması iptal edildi.",
  "There were no files to move.": "Taşınacak dosya yoktu.",
  "Thimsy now uses the ES-DE folder on the microSD card.": "Thimsy artık microSD karttaki ES-DE klasörünü kullanıyor.",
  "Cross: Select": "Cross: Seç",

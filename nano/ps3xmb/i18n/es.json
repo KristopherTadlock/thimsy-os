@@ -3352,6 +3352,7 @@
  "Moving Files to the microSD Card": "Moviendo archivos a la tarjeta microSD",
  "Moving ES-DE...": "Moviendo ES-DE...",
  "Moving emulator files...": "Moviendo archivos de emuladores...",
+ "Moving the emulator files was cancelled.": "Se canceló el movimiento de los archivos de emuladores.",
  "There were no files to move.": "No había archivos que mover.",
  "Thimsy now uses the ES-DE folder on the microSD card.": "Thimsy ahora usa la carpeta ES-DE de la tarjeta microSD.",
  "Cross: Select": "Cross: Seleccionar",

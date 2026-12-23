@@ -3354,6 +3354,7 @@
  "Moving Files to the microSD Card": "نقل الملفات إلى بطاقة microSD",
  "Moving ES-DE...": "جارٍ نقل ES-DE...",
  "Moving emulator files...": "جارٍ نقل ملفات المحاكيات...",
+ "Moving the emulator files was cancelled.": "تم إلغاء نقل ملفات المحاكيات.",
  "There were no files to move.": "لم تكن هناك ملفات لنقلها.",
  "Thimsy now uses the ES-DE folder on the microSD card.": "يستخدم Thimsy الآن مجلد ES-DE الموجود على بطاقة microSD.",
  "Cross: Select": "Cross: اختيار",

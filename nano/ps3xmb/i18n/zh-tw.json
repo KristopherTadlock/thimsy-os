@@ -3352,6 +3352,7 @@
  "Moving Files to the microSD Card": "正在將檔案移至 microSD 卡",
  "Moving ES-DE...": "正在移動 ES-DE...",
  "Moving emulator files...": "正在移動模擬器檔案...",
+ "Moving the emulator files was cancelled.": "已取消移動模擬器檔案。",
  "There were no files to move.": "沒有需要移動的檔案。",
  "Thimsy now uses the ES-DE folder on the microSD card.": "Thimsy 現在使用 microSD 卡上的 ES-DE 資料夾。",
  "Cross: Select": "Cross: 選擇",

@@ -130,3 +130,26 @@ TEST(NanoSetupRules, OnlyTheNewestLinesAreKept) {
     EXPECT_EQ(lines.front(), "3");
     EXPECT_EQ(lines.back(), std::to_string(setuprules::kMaxLines + 2));
 }
+
+// The moves' page: B cancels while every original is still in its place.
+TEST(NanoSetupRules, AMoveThatCopiesCanBeCancelledOnce) {
+    for (int step : {setuprules::kMoveEsde, setuprules::kMoveEmulators}) {
+        EXPECT_TRUE(setuprules::mayCancelMove(step, false, false)) << step;
+        EXPECT_FALSE(setuprules::mayCancelMove(step, false, true)) << step;   // asked already
+    }
+}
+
+TEST(NanoSetupRules, AMovePastItsCopyOnlyFinishes) {
+    EXPECT_FALSE(setuprules::mayCancelMove(setuprules::kMoveEsde, true, false));
+    EXPECT_FALSE(setuprules::mayCancelMove(setuprules::kMoveEmulators, true, false));
+}
+
+TEST(NanoSetupRules, WhatComesAfterEsDesFinishedMoveCanBeCancelled) {
+    EXPECT_TRUE(setuprules::mayCancelMove(setuprules::kMoveNext, true, false));       // committed: ES-DE's
+    EXPECT_TRUE(setuprules::mayCancelMove(setuprules::kMoveSettings, true, false));
+}
+
+TEST(NanoSetupRules, APageThatHasNotStartedOrIsDoneHasNothingToCancel) {
+    EXPECT_FALSE(setuprules::mayCancelMove(setuprules::kMoveStart, false, false));
+    EXPECT_FALSE(setuprules::mayCancelMove(setuprules::kMoveDone, false, false));
+}

@@ -3352,6 +3352,7 @@
  "Moving Files to the microSD Card": "ファイルを microSD カードに移動中",
  "Moving ES-DE...": "ES-DE を移動中...",
  "Moving emulator files...": "エミュレーターのファイルを移動中...",
+ "Moving the emulator files was cancelled.": "エミュレーターのファイルの移動をキャンセルしました。",
  "There were no files to move.": "移動するファイルはありませんでした。",
  "Thimsy now uses the ES-DE folder on the microSD card.": "Thimsy は microSD カードの ES-DE フォルダを使うようになりました。",
  "Cross: Select": "Cross: 選択",

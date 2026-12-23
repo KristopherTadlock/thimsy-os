@@ -7619,6 +7619,7 @@ private:
     int  mSetupSdSel = 0;                   // 0 ES-DE, 1 emulator files (A and Start continue)
     int  mSetupMovePhase = 0;               // 0 ES-DE, 1 its job, 2 emulators, 3 their job, 4 done
     int64_t mSetupMoveDoneMs = 0;
+    bool mSetupMoveCancel = false;          // B: what is left of the moves is not done (setupSdMoveCancel)
     void renderSetupSdCard();
     void renderSetupSdMove();
     // The setup pages' footer (NanoBiosUi.cpp): one or two button hints on the footer line, in
@@ -7630,6 +7631,7 @@ private:
                          float alpha);
     void setupSdCardSelect();
     void setupSdMoveTick();
+    void setupSdMoveCancel();
     // The setup page has slid and faded in: the pages with options take no press before it, so a
     // second press meant for the page before cannot skip or change a choice unseen.
     bool setupPageSettled() const { return !mSetupTransitioning && mSetupTransitionAlpha >= 1.0f; }
@@ -7658,6 +7660,7 @@ private:
     int mEsdeSdLockFd = -1;         // held while esdeSdTick adopts and while a move of ES-DE runs (one Nano process does)
     int64_t mEsdeSdCheckMs = 0;
     bool emuMoveAuto();
+    static void emuSyncAskStop();   // a settings sync that runs ends after the file it is at
     // Emulator files kept on the card (NanoSdMove.cpp, NanoEmuSync.cpp).
     bool emuSdMode();
     int emuSettingsSync(const std::string& card, const std::string& onlyPkg, bool launching, bool appWins,

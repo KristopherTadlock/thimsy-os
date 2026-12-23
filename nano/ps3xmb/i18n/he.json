@@ -3354,6 +3354,7 @@
  "Moving Files to the microSD Card": "מעביר קבצים לכרטיס microSD",
  "Moving ES-DE...": "מעביר את ES-DE...",
  "Moving emulator files...": "מעביר את קובצי האמולטורים...",
+ "Moving the emulator files was cancelled.": "העברת קובצי האמולטורים בוטלה.",
  "There were no files to move.": "לא היו קבצים להעברה.",
  "Thimsy now uses the ES-DE folder on the microSD card.": "Thimsy משתמש עכשיו בתיקיית ES-DE שבכרטיס microSD.",
  "Cross: Select": "Cross: בחירה",

@@ -3354,6 +3354,7 @@
  "Moving Files to the microSD Card": "Siirretään tiedostoja microSD-kortille",
  "Moving ES-DE...": "Siirretään ES-DE:tä...",
  "Moving emulator files...": "Siirretään emulaattoritiedostoja...",
+ "Moving the emulator files was cancelled.": "Emulaattoritiedostojen siirto peruutettiin.",
  "There were no files to move.": "Siirrettäviä tiedostoja ei ollut.",
  "Thimsy now uses the ES-DE folder on the microSD card.": "Thimsy käyttää nyt microSD-kortin ES-DE-kansiota.",
  "Cross: Select": "Cross: Valitse",

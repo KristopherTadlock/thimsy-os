@@ -37,6 +37,7 @@
 #include "NanoMenuPS3.h"
 #include "NanoMenuShaders.h"
 #include "NanoMenuStrings.h"
+#include "NanoSetupRules.h"   // when the moves can be cancelled
 
 #include <cutils/properties.h>
 #include <linux/input.h>
@@ -1164,11 +1165,17 @@ void NanoMenu::setupSdCardSelect() {
 }
 
 // SETUP_SDMOVE: ES-DE first, then the emulator files, one job at a time, then on to the BIOS step.
+// Cancelled, what is left of the moves is as if its option were Off (the settings have the same moves).
 void NanoMenu::setupSdMoveTick() {
     if (mSetupTransitioning || mSetupStep != SETUP_SDMOVE || mSetupTransitionAlpha < 1.0f) return;
     fileJobTick();   // a finished job's end (sdMoveFinish) before the next starts
-    bool running;
-    { std::lock_guard<std::mutex> lk(mScrapeMutex); running = mScrapeRunning; }
+    bool running, committed;
+    { std::lock_guard<std::mutex> lk(mScrapeMutex); running = mScrapeRunning; committed = mFileJobCommitted; }
+    const bool undone = mSetupMoveCancel && !committed;   // the job cancelled here: nothing was changed
+    auto emuOff = [this]() {
+        property_set("persist.gammaos.nano.emu_sd", "0");
+        mSetupMovePhase = 4;
+    };
     // A job, or the deletion of the internal copies the last one left, still going.
     const bool idle = mFileJobKind == 0 && !running && !sdAutoDeleting();
     switch (mSetupMovePhase) {
@@ -1179,22 +1186,32 @@ void NanoMenu::setupSdMoveTick() {
         break;
     case 1:
         if (!idle) break;
+        if (undone) { esdeSdWant(std::string()); emuOff(); break; }   // sdMoveFinish said it
         esdeSetupAfterMove();
         mSetupMovePhase = 2;
         break;
     case 2:   // the card's emulator settings first (a reinstall gets its own back), then the move
         if (!idle) break;
-        if (!mSetupSdEmu) { property_set("persist.gammaos.nano.emu_sd", "0"); mSetupMovePhase = 4; break; }
+        if (!mSetupSdEmu) { emuOff(); break; }
+        if (mSetupMoveCancel) { sdMoveNotice(trDyn("Moving the emulator files was cancelled.")); emuOff(); break; }
         if (emuSdSlotCard().empty()) { mSetupMovePhase = 4; break; }   // emulator files go on the microSD card only
         mEmuSyncRestored = 0;
         emuSettingsSyncAsync(emuSdSlotCard(), false, true);
         mSetupMovePhase = 5;
         break;
     case 5:
-        if (mEmuSyncRunning.load() > 0) break;
+        if (mEmuSyncRunning.load() > 0) {
+            if (mSetupMoveCancel) emuSyncAskStop();
+            break;
+        }
+        if (mSetupMoveCancel) { sdMoveNotice(trDyn("Moving the emulator files was cancelled.")); emuOff(); break; }
         mSetupMovePhase = emuMoveAuto() ? 3 : 4;
         break;
-    case 3: if (idle) mSetupMovePhase = 4; break;
+    case 3:
+        if (!idle) break;
+        if (undone) emuOff();
+        mSetupMovePhase = 4;
+        break;
     case 4: {
         mSdMoveAuto = false;
         const int64_t now = elapsedRealtime();
@@ -1216,6 +1233,18 @@ void NanoMenu::setupSdMoveTick() {
     mDisplayDirty = true;
 }
 
+// B on the moves' page: a slow card or many files must not hold the user here. The copy stops after the
+// files it is at; the page goes on once it has put the card back as it was (sdMoveFinish).
+void NanoMenu::setupSdMoveCancel() {
+    bool committed;
+    { std::lock_guard<std::mutex> lk(mScrapeMutex); committed = mFileJobCommitted; }
+    if (!setupPageSettled() || !setuprules::mayCancelMove(mSetupMovePhase, committed, mSetupMoveCancel)) return;
+    ALOGI("sdmove: setup: cancelled at step %d", mSetupMovePhase);
+    mSetupMoveCancel = true;
+    if (mSetupMovePhase == setuprules::kMoveEsde || mSetupMovePhase == setuprules::kMoveEmulators) scraperCancel();
+    mDisplayDirty = true;
+}
+
 void NanoMenu::renderSetupSdMove() {
     setupSdMoveTick();
     const float alpha = mSetupTransitionAlpha;
@@ -1232,8 +1261,11 @@ void NanoMenu::renderSetupSdMove() {
 
     const bool done = mSetupMovePhase == 4;   // 5: the settings sync before the emulator move
     if (!done) {
-        int d, t; std::string status;
-        { std::lock_guard<std::mutex> lk(mScrapeMutex); d = mScrapeDone; t = mScrapeTotal; status = mScrapeStatus; }
+        int d, t; std::string status; bool committed;
+        {
+            std::lock_guard<std::mutex> lk(mScrapeMutex);
+            d = mScrapeDone; t = mScrapeTotal; status = mScrapeStatus; committed = mFileJobCommitted;
+        }
         const char* what = mSetupMovePhase <= 1 ? "Moving ES-DE..." : "Moving emulator files...";
         if (mSetupMovePhase == 2 || mSetupMovePhase == 5) {   // the settings sync: no file job's counts yet
             what = "Getting emulator settings from the microSD card...";
@@ -1258,7 +1290,13 @@ void NanoMenu::renderSetupSdMove() {
         while (status.size() > 4 && measureText(status.c_str(), cfs) > barW * 1.6f) biosDropFirstCp(status);
         drawText(status.c_str(), fr.XC(VW * 0.5f) - measureText(status.c_str(), cfs) * 0.5f, fr.Y(560.0f), cfs,
                  0.75f, 0.78f, 0.82f, alpha);
-        ps3DlgText(tr(STR_SETUP_INSTALL_WAIT), fr.XC(VW * 0.5f), fr.Y(916.0f), fr.FS(20.0f), 0.9f, 0.9f, 0.95f, 0.9f * alpha, 1);
+        if (setuprules::mayCancelMove(mSetupMovePhase, committed, mSetupMoveCancel)) {
+            drawSetupFooter({{1, "Cancel"}}, fr.S, fr.offX, fr.offY, alpha);
+            ps3DlgText(tr(STR_SETUP_INSTALL_WAIT), fr.XC(VW * 0.5f), fr.Y(946.0f), fr.FS(18.0f), 0.9f, 0.9f, 0.95f, 0.75f * alpha, 1);
+        } else {
+            ps3DlgText(mSetupMoveCancel ? "Cancelling..." : tr(STR_SETUP_INSTALL_WAIT), fr.XC(VW * 0.5f), fr.Y(916.0f),
+                       fr.FS(20.0f), 0.9f, 0.9f, 0.95f, 0.9f * alpha, 1);
+        }
     } else {
         // What the moves said (or that there was nothing to move), then on by itself.
         std::string text = mSdMoveAutoNote.empty() ? std::string(trDyn("There were no files to move.")) : mSdMoveAutoNote;
