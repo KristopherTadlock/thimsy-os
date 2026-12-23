@@ -509,10 +509,14 @@ class Wiring(util.TestCase):
         """Its two keys go at once, before init starts it again: drop_input unless the overlay is up, and
         rescue_active, which keeps the function button and the overlay from raising anything."""
         rc = self.shipped(RC)
-        pads = rc.index("on property:init.svc.nano-rescue=restarting && property:sys.gammaos.nano.rescue_active=1 && "
-                        "property:sys.gammaos.nano.show_overlay=0\n    setprop sys.gammaos.nano.drop_input 0\n")
-        self.assertLess(pads, rc.index("on property:init.svc.nano-rescue=restarting\n"
-                                       "    setprop sys.gammaos.nano.rescue_active 0\n"))
+        died = "on property:init.svc.nano-rescue=restarting"
+        shown = died + " && property:sys.gammaos.nano.rescue_active=1"
+        # In this order: show_overlay may be unset, so no trigger can ask for an overlay that is not up.
+        at = [rc.index(shown + "\n    setprop sys.gammaos.nano.drop_input 0\n"),
+              rc.index(shown + " && property:sys.gammaos.nano.show_overlay=1\n"
+                       "    setprop sys.gammaos.nano.drop_input 1\n"),
+              rc.index(died + "\n    setprop sys.gammaos.nano.rescue_active 0\n")]
+        self.assertEqual(at, sorted(at))
 
     def test_the_overlay_writes_the_heartbeat_and_hands_raises_over(self):
         overlay = self.shipped(OVERLAY)

@@ -329,9 +329,13 @@ on property:sys.boot_completed=1 && property:sys.gammaos.minimal_boot=1 && prope
 
 # One that dies with its menu up leaves the two keys it set: the game would get no controller, and the
 # function button and the overlay would go on leaving the Quick Menu to it. The pads stay Nano's when
-# the overlay is up (or asked for: it takes the raise now). What it froze, system_server lets go.
-on property:init.svc.nano-rescue=restarting && property:sys.gammaos.nano.rescue_active=1 && property:sys.gammaos.nano.show_overlay=0
+# the overlay is up (or asked for: it takes the raise now): given back first and then taken again, as
+# show_overlay is unset, not 0, until the overlay is first up. What it froze, system_server lets go.
+on property:init.svc.nano-rescue=restarting && property:sys.gammaos.nano.rescue_active=1
     setprop sys.gammaos.nano.drop_input 0
+
+on property:init.svc.nano-rescue=restarting && property:sys.gammaos.nano.rescue_active=1 && property:sys.gammaos.nano.show_overlay=1
+    setprop sys.gammaos.nano.drop_input 1
 
 on property:init.svc.nano-rescue=restarting
     setprop sys.gammaos.nano.rescue_active 0
