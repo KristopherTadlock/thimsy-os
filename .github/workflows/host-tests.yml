@@ -97,12 +97,18 @@ jobs:
             exit 1
           fi
 
+      # The image's own Roboto and Noto Sans Hebrew: the button map's layout test holds for those files.
+      - name: Fetch the image's fonts for the button map's layout test
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        run: bash scripts/ci_fonts.sh work/test-fonts
+
       - name: Nano's Linux program (CMake, the image's switches but zip/7z)
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         run: |
           cmake -S nano -B build/nano -DCMAKE_BUILD_TYPE=RelWithDebInfo -DNANO_PLATFORM=linux \
             -DNANO_WITH_MEDIA=ON -DNANO_WITH_PDF=ON -DNANO_WITH_AIRPLANE=ON -DNANO_WITH_RESET_RADIOS=ON \
-            -DNANO_REQUIRE_IMAGE_LIBS=ON -DNANO_BUILD_TESTS=ON -DNANO_DATA="$PWD/work/nano-composed"
+            -DNANO_REQUIRE_IMAGE_LIBS=ON -DNANO_BUILD_TESTS=ON -DNANO_DATA="$PWD/work/nano-composed" \
+            -DNANO_TEST_FONTS="$PWD/work/test-fonts"
           cmake --build build/nano -j"$(nproc)" -- -k
           ctest --test-dir build/nano --output-on-failure -j"$(nproc)"
 

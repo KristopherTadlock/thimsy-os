@@ -108,3 +108,104 @@ TEST(ButtonMapNavTall, ALastItemTallerThanTheBody) {
     nav.setModel(m);
     EXPECT_EQ(120.0f, nav.maxScroll());   // two pages of one item each after the first
 }
+
+namespace {
+
+// Ten rows of 30 in a body of 100, the panel at 20,20.
+NavModel tenRows() {
+    NavModel m;
+    for (int i = 0; i < 10; i++) { m.itemY.push_back(i * 30); m.itemH.push_back(30); }
+    m.sections = {0};
+    m.viewH = 100;
+    m.panel = {20, 20, 600, 440};
+    m.slop = 10;
+    m.swipeMin = 38;
+    return m;
+}
+
+}  // namespace
+
+// A body that gets shorter under a scrolled view (a game with fewer rows, the table for the drawing) is
+// shown from its last page, not blank.
+TEST(ButtonMapNavModel, AShorterBodyKeepsTheViewInside) {
+    Nav nav;
+    nav.setModel(tenRows());
+    nav.scrollTo(180);
+    EXPECT_EQ(180.0f, nav.scroll());
+    NavModel m = tenRows();
+    m.itemY = {0, 30, 60, 90};
+    m.itemH = {30, 30, 30, 30};
+    nav.setModel(m);
+    EXPECT_EQ(90.0f, nav.maxScroll());
+    EXPECT_EQ(90.0f, nav.scroll());
+    m.itemY = {0, 30};
+    m.itemH = {30, 30};
+    nav.setModel(m);
+    EXPECT_EQ(0.0f, nav.scroll());
+}
+
+// Each direction of the D-pad, the stick and L1/R1 moves its own way (bmapTick and the buttons go through
+// apply), and says whether it moved.
+TEST(ButtonMapNavModel, EachActionMovesItsWay) {
+    NavModel m = tenRows();
+    m.sections = {0, 5};
+    Nav nav;
+    nav.setModel(m);
+    EXPECT_FALSE(nav.apply(NavAction::kLineUp));
+    EXPECT_TRUE(nav.apply(NavAction::kLineDown));
+    EXPECT_EQ(30.0f, nav.scroll());
+    EXPECT_TRUE(nav.apply(NavAction::kPageDown));
+    EXPECT_EQ(120.0f, nav.scroll());   // row 4, the first not wholly shown
+    EXPECT_TRUE(nav.apply(NavAction::kPageUp));
+    EXPECT_EQ(30.0f, nav.scroll());
+    EXPECT_TRUE(nav.apply(NavAction::kNextSection));
+    EXPECT_EQ(150.0f, nav.scroll());
+    EXPECT_FALSE(nav.apply(NavAction::kNextSection));
+    EXPECT_TRUE(nav.apply(NavAction::kLineUp));
+    EXPECT_EQ(120.0f, nav.scroll());
+    EXPECT_TRUE(nav.apply(NavAction::kPrevSection));
+    EXPECT_EQ(0.0f, nav.scroll());
+    EXPECT_FALSE(nav.apply(NavAction::kClose));
+}
+
+// The edit mode selects the row a tap lands on: where the finger was, in the layout's pixels; a drag and a
+// tap outside select none.
+TEST(ButtonMapNavTouch, WhereATapLanded) {
+    Nav nav;
+    nav.setModel(tenRows());
+    nav.setTouchSpace(320, 240, 640, 480);   // the touch panel at half the layout's size
+    float x = 0, y = 0;
+    EXPECT_FALSE(nav.tapped(&x, &y));
+    nav.touchDown(100, 60, 0);
+    EXPECT_EQ(NavAction::kNone, nav.touchUp(40));
+    EXPECT_TRUE(nav.tapped(&x, &y));
+    EXPECT_EQ(200.0f, x);
+    EXPECT_EQ(120.0f, y);
+    nav.touchDown(100, 100, 100);
+    nav.touchMove(100, 80, 110);
+    nav.touchMove(100, 60, 1000);
+    EXPECT_EQ(NavAction::kNone, nav.touchUp(2000));
+    EXPECT_FALSE(nav.tapped(&x, &y));
+    nav.touchDown(2, 2, 3000);
+    EXPECT_EQ(NavAction::kClose, nav.touchUp(3040));
+    EXPECT_FALSE(nav.tapped(&x, &y));
+}
+
+// The touch stream taken away in the middle of a drag: the view stays, and the lift closes nothing.
+TEST(ButtonMapNavTouch, ACancelledDrag) {
+    Nav nav;
+    nav.setModel(tenRows());
+    nav.touchDown(300, 300, 0);
+    nav.touchMove(300, 280, 10);
+    nav.touchMove(300, 240, 20);
+    EXPECT_EQ(40.0f, nav.scroll());
+    nav.touchCancel();
+    EXPECT_FALSE(nav.dragging());
+    nav.touchMove(300, 100, 30);
+    EXPECT_EQ(40.0f, nav.scroll());
+    EXPECT_EQ(NavAction::kNone, nav.touchUp(40));
+    EXPECT_FALSE(nav.flinging());
+    nav.touchDown(5, 5, 50);   // outside the panel, and cancelled
+    nav.touchCancel();
+    EXPECT_EQ(NavAction::kNone, nav.touchUp(60));
+}

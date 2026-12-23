@@ -707,14 +707,14 @@ void uncross(std::vector<Lab*>& g, bool vertical, const bmap::Drawing& dr, float
 // the radius let a face button's line cut its neighbour). A control that overlaps the chip's own is
 // part of it (a D-pad's arrows) and a touch screen is a surface. A number keypad's middle keys are
 // reached only over a neighbour: the checks allow one key under a key's line, but it still counts here
-// so the layout keeps to the fewest.
+// so the layout keeps to the fewest. middle: only the leaders through a control's middle half.
 // Two arrows of one D-pad or stick (dpad-up, dpad-left): one control, its chips' lines may cross it.
 bool sameControl(const bmap::Anchor& a, const bmap::Anchor& b) {
     if (a.kind != "dpad-dir" || b.kind != "dpad-dir") return false;
     return a.id.substr(0, a.id.find('-')) == b.id.substr(0, b.id.find('-'));
 }
 
-int oversOf(const Lab& l, const bmap::Drawing& dr, float s) {
+int oversOf(const Lab& l, const bmap::Drawing& dr, float s, bool middle = false) {
     float sx, sy, ex, ey;
     leaderOf(l, dr, s, &sx, &sy, &ex, &ey);
     const float ax = (l.a->x - dr.vb[0]) * s, ay = (l.a->y - dr.vb[1]) * s;
@@ -725,7 +725,7 @@ int oversOf(const Lab& l, const bmap::Drawing& dr, float s) {
         const float bx = (b.x - dr.vb[0]) * s, by = (b.y - dr.vb[1]) * s, br = b.r * s;
         if (hypotf(bx - ax, by - ay) < br + l.a->r * s) continue;
         const float t = vv > 0 ? std::clamp(((bx - ex) * vx + (by - ey) * vy) / vv, 0.0f, 1.0f) : 0.0f;
-        if (hypotf(ex + t * vx - bx, ey + t * vy - by) < br + kLeaderOverPx) n++;
+        if (hypotf(ex + t * vx - bx, ey + t * vy - by) < (middle ? br * 0.5f : br + kLeaderOverPx)) n++;
     }
     return n;
 }
@@ -757,8 +757,10 @@ int crossingsWith(Lab* l, const std::vector<Lab*>& all, const bmap::Drawing& dr,
 // Leaders kept off each other and off the other controls (the owner's 3DS map: a face button's line
 // ran across its neighbour): two neighbouring chips of a column trade places when that helps, then
 // each chip slides within the room its neighbours leave it (at most two chip heights) to where its
-// leader crosses the fewest leaders of any side, then runs over the fewest controls. Once at layout,
-// never per frame.
+// leader crosses the fewest leaders of any side, then runs over the fewest controls. A row (chips above
+// or below) keeps its order unless a leader still goes through a control's middle (the Classic
+// Controller's + through L on the Cube, with labels): two neighbours then trade places where that leaves
+// fewer such leaders and fewer over any part of a control. Once at layout, never per frame.
 void unobstruct(std::vector<Lab*>& g, const std::vector<Lab*>& all, bool vertical, const bmap::Drawing& dr, float s,
                 int gap) {
     const size_t n = g.size();
@@ -778,28 +780,63 @@ void unobstruct(std::vector<Lab*>& g, const std::vector<Lab*>& all, bool vertica
             else std::swap(a->y, b->y);
         }
     const float extent = (vertical ? dr.vb[3] : dr.vb[2]) * s;
-    for (size_t i = 0; i < n; i++) {
-        Lab* l = g[i];
-        const float cur = pos(l);
-        int best = cost(l);
-        if (best == 0) continue;   // nothing of its own to mend
-        const float reach = 2 * size(l);
-        float lo = i > 0 ? pos(g[i - 1]) + size(g[i - 1]) + gap : std::min(cur, 0.0f);
-        float hi = i + 1 < n ? pos(g[i + 1]) - gap - size(l) : std::max(cur, extent - size(l));
-        lo = std::max(lo, cur - reach);
-        hi = std::min(hi, cur + reach);
-        float bestPos = cur;
-        const int steps = 16;
-        for (int k = 0; k <= steps && lo <= hi; k++) {
-            const float p = lo + (hi - lo) * k / steps;
-            pos(l) = p;
-            const int c = cost(l);
-            if (c < best || (c == best && fabsf(p - cur) < fabsf(bestPos - cur))) {
-                best = c;
-                bestPos = p;
+    auto slide = [&] {
+        for (size_t i = 0; i < n; i++) {
+            Lab* l = g[i];
+            const float cur = pos(l);
+            int best = cost(l);
+            if (best == 0) continue;   // nothing of its own to mend
+            const float reach = 2 * size(l);
+            float lo = i > 0 ? pos(g[i - 1]) + size(g[i - 1]) + gap : std::min(cur, 0.0f);
+            float hi = i + 1 < n ? pos(g[i + 1]) - gap - size(l) : std::max(cur, extent - size(l));
+            lo = std::max(lo, cur - reach);
+            hi = std::min(hi, cur + reach);
+            float bestPos = cur;
+            const int steps = 16;
+            for (int k = 0; k <= steps && lo <= hi; k++) {
+                const float p = lo + (hi - lo) * k / steps;
+                pos(l) = p;
+                const int c = cost(l);
+                if (c < best || (c == best && fabsf(p - cur) < fabsf(bestPos - cur))) {
+                    best = c;
+                    bestPos = p;
+                }
             }
+            pos(l) = bestPos;
         }
-        pos(l) = bestPos;
+    };
+    slide();
+    if (vertical) return;
+    auto throughMiddle = [&] {
+        int c = 0;
+        for (const Lab* l : g) c += oversOf(*l, dr, s, true);
+        return c;
+    };
+    auto total = [&] {
+        int c = 0;
+        for (Lab* l : g) c += cost(l);
+        return c;
+    };
+    int through = throughMiddle(), sum = total();
+    for (size_t i = 0; i + 1 < n && through > 0; i++) {
+        const std::vector<Lab*> order = g;
+        std::vector<float> at;
+        for (const Lab* l : g) at.push_back(l->x);
+        Lab* a = g[i];
+        Lab* b = g[i + 1];
+        const float left = a->x;
+        a->x = b->x + b->cw - a->cw;   // the two keep the room they had, and the gap between them
+        b->x = left;
+        std::swap(g[i], g[i + 1]);
+        slide();
+        const int nowThrough = throughMiddle(), nowSum = total();
+        if (nowThrough < through && nowSum < sum) {
+            through = nowThrough;
+            sum = nowSum;
+            continue;
+        }
+        g = order;
+        for (size_t k = 0; k < n; k++) g[k]->x = at[k];
     }
 }
 

@@ -295,8 +295,8 @@ def clamp(g, vertical, lo, hi):
         setattr(l, k, getattr(l, k) + shift)
 
 
-def overs_of(l, d, s):
-    """How many other controls a chip's leader runs over (oversOf)."""
+def overs_of(l, d, s, middle=False):
+    """How many other controls a chip's leader runs over, or only through the MIDDLE half of (oversOf)."""
     vb = d["viewBox"]
     (sx, sy), (ex, ey) = leader(l, vb, s)
     ax, ay = centre(l.a, vb, s)
@@ -308,7 +308,7 @@ def overs_of(l, d, s):
         br = b.get("r", 0) * s
         if math.hypot(bx - ax, by - ay) < br + l.a.get("r", 0) * s:
             continue
-        if seg_dist((ex, ey), (sx, sy), (bx, by)) < br + OVER_PX:
+        if seg_dist((ex, ey), (sx, sy), (bx, by)) < (br * 0.5 if middle else br + OVER_PX):
             n += 1
     return n
 
@@ -329,8 +329,9 @@ def crossings_with(l, everyone, vb, s):
 
 
 def unobstruct(g, everyone, vertical, d, s, gap):
-    """Leaders kept off each other and off the other controls: neighbours trade places when that
-    helps, then each chip slides within its room to the fewest crossings, then controls (unobstruct)."""
+    """Leaders kept off each other and off the other controls: a column's neighbours trade places when
+    that helps, then each chip slides within its room to the fewest crossings, then controls; a row's
+    neighbours trade places only to take a leader out of a control's middle (unobstruct)."""
     if not g:
         return
     vb = d["viewBox"]
@@ -348,7 +349,35 @@ def unobstruct(g, everyone, vertical, d, s, gap):
                 g[i], g[i + 1] = b, a
             else:
                 a.y, b.y = b.y, a.y
-    extent = (vb[3] if vertical else vb[2]) * s
+    slide(g, cost, k, size, (vb[3] if vertical else vb[2]) * s, gap)
+    if vertical:
+        return
+
+    def through():
+        return sum(overs_of(l, d, s, True) for l in g)
+
+    def total():
+        return sum(cost(l) for l in g)
+    best = (through(), total())
+    for i in range(len(g) - 1):
+        if best[0] == 0:
+            break
+        order, at = list(g), [l.x for l in g]
+        a, b = g[i], g[i + 1]
+        a.x, b.x = b.x + b.cw - a.cw, a.x
+        g[i], g[i + 1] = b, a
+        slide(g, cost, k, size, vb[2] * s, gap)
+        now = (through(), total())
+        if now[0] < best[0] and now[1] < best[1]:
+            best = now
+            continue
+        g[:] = order
+        for l, x in zip(g, at):
+            l.x = x
+
+
+def slide(g, cost, k, size, extent, gap):
+    """Each chip of G slid within the room its neighbours leave it to where its COST is least."""
     for i, l in enumerate(g):
         cur = getattr(l, k)
         best = cost(l)
