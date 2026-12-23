@@ -385,6 +385,57 @@ TEST_F(ShellGateTest, RoutesAreRecognised) {
     EXPECT_EQ(classifyCommand("svc power").verdict, Verdict::Refuse);
 }
 
+// A pad button's Run Shell Command is text a player typed: what sh or the Android tool would not carry
+// out as it stands is refused, above all when it would turn the device off.
+TEST_F(ShellGateTest, RoutesTakeOnlyTheToolsOwnArguments) {
+    for (const char* c : {
+             "reboot --help", "reboot -x", "reboot foo bar", "reboot foo -p", "reboot -p -p", "reboot \"\"",
+             "svc power reboot recovery now", "svc power shutdown -x", "setprop sys.a", "setprop sys.a b c",
+             "setprop -h x", "getprop sys.a b c", "getprop -T sys.a"}) {
+        EXPECT_EQ(classifyCommand(c).verdict, Verdict::Refuse) << c;
+        EXPECT_EQ(WEXITSTATUS(system(c)), 127) << c;
+    }
+    EXPECT_TRUE(sets.empty());
+    // Taken: an empty value and one that starts with '-' are values.
+    for (const char* c : {"setprop sys.a ''", "setprop sys.a -1", "getprop sys.a b", "reboot -p", "reboot recovery",
+                          "reboot -p userrequested", "svc power reboot recovery"})
+        EXPECT_EQ(classifyCommand(c).verdict, Verdict::Route) << c;
+    system("reboot -p userrequested");
+    EXPECT_EQ(props["sys.powerctl"], std::string("shutdown,userrequested"));
+}
+
+// sh runs nothing of a string it cannot read.
+TEST_F(ShellGateTest, HalfACommandRunsNothing) {
+    for (const char* c : {
+             "&& reboot", "|| reboot", "; reboot", "reboot &&", "reboot ||\n", "setprop sys.a 1; ; reboot",
+             "setprop sys.a 1 && && reboot", "setprop sys.a 1\n; reboot", "reboot ;;", "setprop sys.a \"1; reboot",
+             "setprop sys.a '1; reboot", "reboot \"x"}) {
+        EXPECT_EQ(classifyCommand(c).verdict, Verdict::Refuse) << c;
+        EXPECT_EQ(WEXITSTATUS(system(c)), 127) << c;
+    }
+    EXPECT_TRUE(sets.empty());
+    EXPECT_EQ(classifyCommand("&& reboot").shape, std::string("reboot (not a whole command)"));
+    // Whole: a list may end in ; or a newline, start with one and go on after one.
+    for (const char* c : {"reboot;", "reboot\n", "\n\nreboot", "setprop sys.a 1;\nreboot",
+                          "setprop sys.a 1 &&\n\nreboot", "setprop sys.a 'it is; \"fine'"})
+        EXPECT_EQ(classifyCommand(c).verdict, Verdict::Route) << c;
+}
+
+// The gate expands nothing, so a value sh would have replaced is refused, not stored as it stands.
+TEST_F(ShellGateTest, ARouteWithAnExpansionIsRefused) {
+    for (const char* c : {"setprop sys.a $HOME", "setprop sys.a \"$HOME\"", "setprop sys.a \"$(getprop sys.b)\"",
+                          "setprop sys.a \"`date`\"", "setprop sys.a x${B}", "setprop $K 1", "reboot $R"}) {
+        EXPECT_EQ(WEXITSTATUS(system(c)), 127) << c;
+    }
+    EXPECT_TRUE(sets.empty());
+    EXPECT_EQ(WEXITSTATUS(system("setprop sys.a '$HOME'")), 0);
+    EXPECT_EQ(props["sys.a"], std::string("$HOME"));
+    EXPECT_EQ(WEXITSTATUS(system("setprop sys.a \\$HOME")), 0);
+    EXPECT_EQ(WEXITSTATUS(system("setprop sys.a \"\\$HOME\"")), 0);
+    EXPECT_EQ(sets.size(), 3u);
+    EXPECT_EQ(props["sys.a"], std::string("$HOME"));
+}
+
 // ------------------------------------------------------------------------------ system and popen
 
 TEST_F(ShellGateTest, SystemRunsTheAllowListedShape) {
@@ -591,12 +642,12 @@ TEST_F(ShellGateTest, ExecRefusalsInChildrenAreLoggedByTheParentOncePerShape) {
                   _exit(WEXITSTATUS(system("logcat -d 2>/dev/null")));
               }),
               127);
-    // The parent's next gate call logs them; its own refusal logs with the command.
+    // The parent's next gate call logs them; its own refusal is logged at once.
     EXPECT_EQ(WEXITSTATUS(system("sync")), 127);
     EXPECT_EQ(log.count("/system/bin/am force-stop (an exec"), 1u);
     EXPECT_EQ(log.count("/system/bin/pidof (an exec"), 1u);
     EXPECT_EQ(log.count("logcat (an exec"), 1u);
-    EXPECT_EQ(log.count("sync: sync"), 1u);
+    EXPECT_EQ(log.count("): sync"), 1u);
     // Again: counted, not logged again.
     EXPECT_EQ(refuseExecQuietly(forceStop), 42);
     EXPECT_EQ(WEXITSTATUS(system("sync")), 127);
@@ -606,6 +657,18 @@ TEST_F(ShellGateTest, ExecRefusalsInChildrenAreLoggedByTheParentOncePerShape) {
     EXPECT_EQ(log.lines.size(), 4u);
 }
 
+// A command may hold a password.
+TEST_F(ShellGateTest, TheLogHasTheShapeOnly) {
+    LogCapture log;
+    system("curl -s -H 'Authorization: Bearer s3cret' 'https://user:s3cret@h/x'");
+    pclose(popen("gammaos-net wifi configure Home wpa2 s3cret", "r"));
+    system("setprop sys.a s3cret");
+    EXPECT_EQ(log.count("): curl"), 1u);
+    EXPECT_EQ(log.count("): gammaos-net wifi"), 1u);
+    EXPECT_EQ(log.count("): setprop sys.a"), 1u);
+    EXPECT_EQ(log.count("s3cret"), 0u);
+}
+
 TEST_F(ShellGateTest, AFullShapeTableIsLoggedOnceNotOnEveryRefusal) {
     LogCapture log;
     for (int round = 0; round < 2; round++)
@@ -613,8 +676,8 @@ TEST_F(ShellGateTest, AFullShapeTableIsLoggedOnceNotOnEveryRefusal) {
     EXPECT_EQ(refusedShapes().size(), 128u);
     EXPECT_EQ(refusalCount(), 280u);
     EXPECT_EQ(log.count("table is full"), 1u);
-    EXPECT_EQ(log.count("tool0: tool0"), 1u);
-    EXPECT_EQ(log.count("tool127: tool127"), 1u);
+    EXPECT_EQ(log.count("): tool0"), 1u);
+    EXPECT_EQ(log.count("): tool127"), 1u);
     EXPECT_EQ(log.count("tool128"), 0u);
     EXPECT_EQ(log.lines.size(), 129u);
 }
@@ -631,7 +694,20 @@ TEST_F(ShellGateTest, ALockLeftByADeadProcessIsBroken) {
     EXPECT_EQ(WEXITSTATUS(system("am start x")), 127);
     std::vector<std::string> want = {"am start"};
     EXPECT_EQ(refusedShapes(), want);
-    EXPECT_EQ(log.count("am start: am start x"), 1u);
+    EXPECT_EQ(log.count("): am start"), 1u);
+}
+
+// The dead holder's pid may be another program's by then (process 1 stands for it: it never ends). The
+// first refusal waits a moment and takes the lock over; before, every one waited and recorded nothing.
+TEST_F(ShellGateTest, ALockWhosePidIsAnotherProgramsIsTakenOver) {
+    setRegistryLockHolderForTests(1);
+    LogCapture log;
+    EXPECT_EQ(WEXITSTATUS(system("am start x")), 127);
+    EXPECT_EQ(WEXITSTATUS(system("cmd wifi status")), 127);
+    std::vector<std::string> want = {"am start", "cmd wifi"};
+    EXPECT_EQ(refusedShapes(), want);
+    EXPECT_EQ(log.count("): am start"), 1u);
+    EXPECT_EQ(log.count("): cmd wifi"), 1u);
 }
 
 TEST_F(ShellGateTest, ThePlatformsOwnExecRuns) {
