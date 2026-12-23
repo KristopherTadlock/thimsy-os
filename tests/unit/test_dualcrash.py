@@ -64,7 +64,7 @@ class HoldTheGame(dual.Sections):
         self.assertNotIn("if (!game.empty()) swapFreezeGame();", chosen)
         self.assertLess(chosen.index("swapFreezeGame();"), chosen.index("mainScreenCall(MSC_TRY"))
         self.assertIn("if (!mainScreenCall(MSC_TRY, nanoscreen::mainTryArgs(panel, game))) swapRefused();", chosen)
-        # A refused DS player and an unnamed ROM game never reach it.
+        # An unnamed ROM game never reaches it.
         self.assertLess(chosen.index("Close the game to change the main screen"), chosen.index("swapFreezeGame();"))
         freeze = dual.function(self.left(OVERLAY), "void NanoMenu::swapFreezeGame() {")
         self.assertIn("if (!mOverlayMode || mOverlayWallpaper || !mRaiseFocus.any()) return;", freeze)
