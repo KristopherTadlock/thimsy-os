@@ -542,3 +542,62 @@ run, implementation behaviour read at base rather than observed.
 Dedupe by prior report text. Tip delta from the local remote ref;
 the three methods added at tip were checked for pattern only, not
 audited against their implementations.
+
+## Addendum: call-site audit
+
+A second pass over the shared call sites and tests adds:
+
+- **Medium: `GamePause::waitSent`'s result is ignored at its only
+  shared call site.** The header says it blocks until pause
+  requests are carried out "before a main screen revert swaps the
+  screens under a game that was just suspended" (`:1018-1021`),
+  returning false on timeout. The caller discards it and reverts
+  unconditionally (`nano/NanoMenuMonitorMode.cpp:520`), so on
+  timeout the swap proceeds under a not-yet-frozen game — exactly
+  the case the method exists to prevent, compounded by finding
+  1's always-true Linux answer. Contrast `letRun`, checked and
+  logged at all three sites (`NanoMenuOverlay.cpp:869,1165,1180`).
+- **Dead surface is wider than finding 18:** `Launcher::requestChildQuit`
+  (`:168`) also has no production caller, and
+  `Display::releaseForChild`/`reacquire` plus
+  `Launcher::launch`/`childRunning`/`pollChild` are called only
+  inside `platform/linux`, never by shared code — Linux-internal
+  plumbing wearing a cross-platform virtual interface, with
+  firmware/host stubs maintained for a contract shared code never
+  uses. The header's "only Linux's launch test switch uses it"
+  (`:75-78`) is stale: `MonitorModesSeam::renderTick` reuses
+  release/reacquire for monitor-mode re-splash in production.
+- **The Cap registry is largely write-only:** 32 of 68 `Cap` values
+  are never queried in shared code; at least 15 appear nowhere
+  outside the three capability tables, their features actually
+  gated through `Settings::supports`. Partly by design (the
+  catch-up wave, `:668-670`), but each still forces a firmware
+  switch case, a Linux rule row and a host name, with no consumer
+  to catch a wrong answer.
+- **No cross-platform conformance suite:** `install`/`get` are well
+  covered (`nano/test/host/headless/tests/seam_test.cpp:45-76`)
+  and host caps are checked exhaustively against firmware caps,
+  but firmware `createPlatform()` has no test at all, Linux and
+  host have separate "has every service" tests with slightly
+  different member sets rather than one shared assertion list, and
+  `wifiConnectedSsidNow`, `wifiRefusesKey` and `waitSent` have
+  zero direct test references. Host `GamePause::turnLive` returns
+  true where the firmware takes the default false, so host
+  scenarios exercise a path the firmware never takes.
+- Firmware `main()` does `install(createPlatform(...))` unchecked
+  (`nano/main.cpp:985`), so a null return aborts in `install`
+  rather than "main() then exits with an error" as `:1120-1123`
+  promises; Linux/headless mains check. Firmware
+  `startScanout` dereferences `forceSfPath` unchecked
+  (`platform/firmware/Display.cpp:62`) while Linux/host tests
+  pass `nullptr` — an unstated precondition, a conformance trap
+  rather than a live bug.
+- Cleared on this pass: threading/blocking discipline is
+  documented per method and callers honour it (blocking GamePause
+  exits dispatched off-render, Network/SystemActions on workers,
+  `savedBrightness` helper-threaded, `takePowerHold` one consumer
+  per mode); `Capabilities::has` any-thread/never-blocks holds on
+  all three platforms; most error returns are checked at call
+  sites (`Audio::open` null, `Settings::write` false,
+  `ExternalPads::assign`, `park` failure fallback, optional
+  returns tested before deref).
