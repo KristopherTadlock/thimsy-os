@@ -688,7 +688,10 @@ on-device confirmation). For `guided` devices it returns
   `/usr/local/lib`, `/usr/lib` and `/lib` (a file hides those of the same
   name in later folders) matches each ID and gives this user access: the
   `uaccess` tag (in a file before `73-seat-late.rules`, with a login
-  manager running), a mode for everyone, or a group the user is in. A
+  manager running), a mode for everyone, or a group the user is in. The tag
+  gives access to whoever sits at the computer. A remote session (SSH) gets
+  none from it, and the installer sets nothing up for one: install at the
+  computer the device is plugged into. A
   connected device the user can't open is `missing` whatever the rules
   say, and so is a rule whose conditions the engine doesn't know.
   `--install` writes `/etc/udev/rules.d/70-thimsy-installer.rules`

@@ -3,8 +3,9 @@
 //! Diag", sprdvcom; unlocking needs it too) or WinUSB. When neither is
 //! installed, the bundled Unisoc driver package is, behind one UAC prompt.
 //! Another maker's driver for it is replaced only when the user says so.
-//! Linux needs a udev rule that lets the logged-in user open the device,
-//! written once through `pkexec`. macOS needs nothing.
+//! Linux needs a udev rule that lets the user at the computer open the
+//! device, written once through `pkexec`; nothing is set up for a remote
+//! session. macOS needs nothing.
 
 use crate::catalog::{Device, UsbId};
 use crate::error::{Code, EngineError};
