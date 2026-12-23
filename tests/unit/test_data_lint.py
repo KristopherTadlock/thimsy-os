@@ -121,7 +121,8 @@ class Lists(util.TestCase):
         """50-nano.sh installs Nano's notices and license texts from the repository, the GPL's among them."""
         mod = util.slurp(f"{M}/50-nano.sh", text=True)
         pairs = dict(re.findall(r'"(\S+) (\S+)"', mod.split('lic_dir="$ETC/thimsy-licenses"', 1)[1].split("; do", 1)[0]))
-        self.assertEqual({"NOTICE", "ATTRIBUTION.md", "nano/NOTICE", "nano/LICENSE", "nano/liba52/COPYING"}, set(pairs))
+        self.assertEqual({"NOTICE", "ATTRIBUTION.md", "nano/NOTICE", "nano/LICENSE", "nano/liba52/COPYING"} |
+                         {"mods/licenses/" + f for f in os.listdir(f"{M}/licenses")}, set(pairs))
         for path in pairs:
             self.assertTrue(os.path.isfile(os.path.join(util.ROOT, path)), path)
 

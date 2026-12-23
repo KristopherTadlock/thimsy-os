@@ -468,13 +468,17 @@ if [ "$dry" = 0 ]; then
     die 1 "the game systems list could not be written (scripts/nano_systems.py --linux)"
   rm -rf "$assets/systems-src" "$assets/systems-src.tar"
   # The licence texts legal-info saves with the package (thimsy-data.mk's
-  # LICENSE_FILES), at HEAD like the rest: ATTRIBUTION.md and NOTICE.
+  # LICENSE_FILES), at HEAD like the rest: ATTRIBUTION.md, NOTICE and the
+  # texts of mods/licenses, which Android's image has too.
   mkdir -p "$assets/licences"
-  for f in ATTRIBUTION.md NOTICE; do
-    git -C "$REPO" show "HEAD:$f" >"$assets/licences/$f" || die 1 "$f is not in HEAD"
+  for f in ATTRIBUTION.md NOTICE mods/licenses/FontAwesome-OFL.txt mods/licenses/RoundedMplus-OFL.txt \
+    mods/licenses/ES-DE-MIT.txt mods/licenses/Daijishou-MIT.txt; do
+    git -C "$REPO" show "HEAD:$f" >"$assets/licences/${f##*/}" || die 1 "$f is not in HEAD"
   done
   "$PY" "$HERE/tools/assets_allowlist.py" filter --list "$HERE/package/thimsy-data/assets.list" \
     --licence "$assets/licences/ATTRIBUTION.md" --licence "$assets/licences/NOTICE" \
+    --licence "$assets/licences/FontAwesome-OFL.txt" --licence "$assets/licences/RoundedMplus-OFL.txt" \
+    --licence "$assets/licences/ES-DE-MIT.txt" --licence "$assets/licences/Daijishou-MIT.txt" \
     "$assets/export" "$assets/nano-assets-$SHA"
   # Nano's theme settings, the lines Android's build.prop gets (OA-1), at HEAD:
   # thimsy-data installs them as /usr/share/thimsy/persist-defaults.props.
