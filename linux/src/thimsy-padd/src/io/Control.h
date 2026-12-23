@@ -4,7 +4,7 @@
 // padd's control plane:
 //   - sys.thimsy.padd.intercept: padd's mirror of its intercept state ("1" or "0"). Since
 //     PADD-ROUTER intercept is a lease held by tap connections (core/Router.h; overlay.md section 8,
-//     guard 3), so writing the key changes nothing; intercept() still reads it, for the tests.
+//     guard 3), so writing the key changes nothing.
 //   - sys.thimsy.padd.ready, set to "1" once the pad exists and cleared on exit.
 //   - the intercept tap: a SOCK_SEQPACKET socket (default /run/thimsy/padd-tap.sock) on which
 //     every client gets, while intercept is on, one packet per batch of the pad's events, each
@@ -77,13 +77,9 @@ class Control {
     int fd() const { return eventFd_; }
     // Clears fd()'s readiness; call when it is readable.
     void drain();
-    bool intercept() const;
     void setReady(bool ready);
-    // ABXY Swap (persist.gammaos.gamepad.abxy_swap, Android's boolean values).
-    bool swap() const;
-    // A game's stage runs (sys.thimsy.stage.pid is set): the hotkey layer acts.
-    bool gameRunning() const;
-    // Any key: the hotkey layer's settings, and the keys padd publishes.
+    // Any key: the settings the Router reads (ABXY Swap, the hotkeys, the stage's pid), and the keys
+    // padd publishes.
     std::string get(std::string_view key, std::string_view def = {}) const { return store_->get(key, def); }
     bool set(std::string_view key, std::string_view value) { return store_->set(key, value); }
 

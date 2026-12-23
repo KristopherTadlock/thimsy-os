@@ -57,16 +57,7 @@ void Control::drain() {
     }
 }
 
-bool Control::intercept() const { return store_->get(kInterceptKey) == "1"; }
-
 void Control::setReady(bool ready) { store_->set(kReadyKey, ready ? "1" : ""); }
-
-bool Control::swap() const {
-    std::string v = store_->get(kSwapKey);
-    return v == "1" || v == "y" || v == "yes" || v == "true" || v == "on";
-}
-
-bool Control::gameRunning() const { return !store_->get(thimsy::padd::kStagePidKey).empty(); }
 
 std::unique_ptr<TapServer> TapServer::create(const std::string& path, std::string* err, gid_t group,
                                              std::string* warn) {

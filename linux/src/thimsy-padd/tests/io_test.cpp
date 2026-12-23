@@ -503,7 +503,7 @@ TEST(Io, TheUsbInterfaceOfANode) {
     EXPECT_EQ(usbInterfaceOf(d, "event9"), -1);
 }
 
-TEST(Io, ControlFollowsSwapAndTheStage) {
+TEST(Io, ControlWakesForTheSettingsItFollows) {
     std::string d = scratch();
     thimsy::ConfigStore::Roots roots;
     roots.persistFile = d + "/persist.props";
@@ -511,8 +511,6 @@ TEST(Io, ControlFollowsSwapAndTheStage) {
     std::string err;
     std::unique_ptr<Control> c = Control::create(roots, nullptr, &err);
     ASSERT_NE(c, nullptr) << err;
-    EXPECT_FALSE(c->swap());
-    EXPECT_FALSE(c->gameRunning());
     std::unique_ptr<thimsy::ConfigStore> other = thimsy::ConfigStore::open(roots, &err);
     ASSERT_NE(other, nullptr) << err;
     pollfd p = {c->fd(), POLLIN, 0};
@@ -522,8 +520,8 @@ TEST(Io, ControlFollowsSwapAndTheStage) {
         ASSERT_EQ(poll(&p, 1, 5000), 1);  // each wakes the loop
         c->drain();
     }
-    EXPECT_TRUE(c->swap());
-    EXPECT_TRUE(c->gameRunning());
+    EXPECT_EQ(c->get(kSwapKey), "1");
+    EXPECT_EQ(c->get("sys.thimsy.stage.pid"), "1234");
     EXPECT_EQ(c->get("persist.gammaos.hotkeys.save"), "1234");
     EXPECT_TRUE(c->set("sys.thimsy.padd.player.2", "event9 045e:028e pad"));
     EXPECT_EQ(other->get("sys.thimsy.padd.player.2"), "event9 045e:028e pad");
@@ -543,7 +541,7 @@ TEST(Io, ControlSeesAnotherWritersIntercept) {
     std::string err;
     std::unique_ptr<Control> c = Control::create(roots, nullptr, &err);
     ASSERT_NE(c, nullptr) << err;
-    EXPECT_FALSE(c->intercept());
+    EXPECT_EQ(c->get(kInterceptKey), "");
     c->setReady(true);
     std::unique_ptr<thimsy::ConfigStore> other = thimsy::ConfigStore::open(roots, &err);
     ASSERT_NE(other, nullptr) << err;
@@ -552,12 +550,12 @@ TEST(Io, ControlSeesAnotherWritersIntercept) {
     pollfd p = {c->fd(), POLLIN, 0};
     ASSERT_EQ(poll(&p, 1, 5000), 1);  // the watcher thread woke the loop
     c->drain();
-    EXPECT_TRUE(c->intercept());
+    EXPECT_EQ(c->get(kInterceptKey), "1");
     EXPECT_EQ(poll(&p, 1, 0), 0);  // drained
     ASSERT_TRUE(other->set(kInterceptKey, "0"));
     ASSERT_EQ(poll(&p, 1, 5000), 1);
     c->drain();
-    EXPECT_FALSE(c->intercept());
+    EXPECT_EQ(c->get(kInterceptKey), "0");
     c->setReady(false);
     EXPECT_EQ(other->get(kReadyKey), "");
     c.reset();
