@@ -152,3 +152,12 @@ jobs:
           name: logs-${{ matrix.set }}
           path: /home/runner/report
           retention-days: 14
+      - if: always()
+        run: sudo tar -I 'zstd -T0 -1' -cf /home/runner/ccache.tar.zst -C /home/runner/work-thimsy/build ccache && sudo chown "$(id -u)" /home/runner/ccache.tar.zst
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ccache-${{ matrix.set }}
+          path: /home/runner/ccache.tar.zst
+          compression-level: 0
+          retention-days: 3
