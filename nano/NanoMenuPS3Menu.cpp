@@ -13657,13 +13657,11 @@ void NanoMenu::screenCalSliderPreview() {
 void NanoMenu::darkThemeApply(const std::string& mode) {
     static settingrows::LatestToggle latest;
     const unsigned gen = latest.next();
-    const char* cmd = mode == "2" ? "cmd uimode night yes 2>/dev/null"
-                    : mode == "1" ? "cmd uimode night no 2>/dev/null"
-                    : mode == "0" ? "cmd uimode night auto 2>/dev/null" : nullptr;
-    std::thread([cmd, gen] {
+    const char* night = mode == "2" ? "yes" : mode == "1" ? "no" : mode == "0" ? "auto" : nullptr;
+    std::thread([night, gen] {
         static std::mutex order;
         std::lock_guard<std::mutex> lk(order);
-        if (cmd && latest.current(gen)) system(cmd);
+        if (night && latest.current(gen)) system(("cmd uimode night " + std::string(night) + " 2>/dev/null").c_str());
     }).detach();
 }
 
