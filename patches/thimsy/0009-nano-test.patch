@@ -57138,6 +57138,120 @@ index 00000000000..e4da78617d8
 +    EXPECT_EQ(padxform::intValue("", -1), -1);
 +    EXPECT_EQ(padxform::calAxisKey(3), std::string(padxform::kCalAxisPrefix) + "3");
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPhotoRules_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPhotoRules_test.cpp
+new file mode 100644
+index 00000000000..c985c606886
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPhotoRules_test.cpp
+@@ -0,0 +1,108 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include <gtest/gtest.h>
++
++#include "NanoPhotoRules.h"
++
++namespace nanophoto = android::nanophoto;
++namespace njson = android::njson;
++
++TEST(NanoPhotoRules, AgesAndDeadlinesHoldAcrossTheClocksWrap) {
++    EXPECT_FLOAT_EQ(nanophoto::sinceS(12.0f, 10.0f), 2.0f);
++    EXPECT_FLOAT_EQ(nanophoto::sinceS(1.0f, 499.5f), 1.5f);
++    EXPECT_FLOAT_EQ(nanophoto::untilS(10.0f, 14.0f), 4.0f);
++    EXPECT_FLOAT_EQ(nanophoto::untilS(14.0f, 10.0f), -4.0f);
++    // A slide due at 502 s: 4 s away at 498, 1 s away at 1 (the clock went back), past at 3.
++    EXPECT_FLOAT_EQ(nanophoto::untilS(498.0f, 502.0f), 4.0f);
++    EXPECT_FLOAT_EQ(nanophoto::untilS(1.0f, 502.0f), 1.0f);
++    EXPECT_FLOAT_EQ(nanophoto::untilS(3.0f, 502.0f), -1.0f);
++    // One due just before the clock goes back, looked at just after.
++    EXPECT_FLOAT_EQ(nanophoto::untilS(1.0f, 499.0f), -2.0f);
++}
++
++TEST(NanoPhotoRules, APictureCoversTheSquare) {
++    int64_t w = 0, h = 0;
++    nanophoto::coverSize(4000, 3000, 150, &w, &h);
++    EXPECT_EQ(w, 200);
++    EXPECT_EQ(h, 150);
++    nanophoto::coverSize(3000, 4000, 150, &w, &h);
++    EXPECT_EQ(w, 150);
++    EXPECT_EQ(h, 200);
++    // A strip one pixel high asks for gigabytes: the numbers stay right, for the size limit to refuse.
++    nanophoto::coverSize(65535, 1, 2048, &w, &h);
++    EXPECT_EQ(w, 65535LL * 2048);
++    EXPECT_EQ(h, 2048);
++}
++
++TEST(NanoPhotoRules, ResizingAveragesAndRepeats) {
++    const std::vector<uint8_t> px = {0, 0, 0, 255, 100, 0, 0, 255, 200, 0, 0, 255, 100, 40, 0, 255};
++    std::vector<uint8_t> out;
++    nanophoto::resizeRgba(px.data(), 2, 2, 1, 1, &out);
++    EXPECT_EQ(out, (std::vector<uint8_t>{100, 10, 0, 255}));
++    nanophoto::resizeRgba(px.data(), 2, 2, 2, 2, &out);
++    EXPECT_EQ(out, px);
++    nanophoto::resizeRgba(px.data(), 1, 1, 2, 1, &out);
++    EXPECT_EQ(out, (std::vector<uint8_t>{0, 0, 0, 255, 0, 0, 0, 255}));
++}
++
++TEST(NanoPhotoRules, AFilesTimeKeepsEveryNanosecondInJson) {
++    const int64_t ns = 1766440000123456789LL;
++    njson::Value root = njson::Value::makeObject();
++    root.set("mtime") = nanophoto::stampValue(ns);
++    njson::Value back;
++    ASSERT_TRUE(njson::parse(njson::serialize(root, true), &back));
++    EXPECT_EQ(nanophoto::stampOf(back.find("mtime")), ns);
++    EXPECT_EQ(nanophoto::stampOf(back.find("other")), 0);
++    ASSERT_TRUE(njson::parse("{\"mtime\": 1.76644e+18, \"bad\": 1e300}", &back));   // an older version's
++    EXPECT_EQ(nanophoto::stampOf(back.find("mtime")), 1766440000000000000LL);
++    EXPECT_EQ(nanophoto::stampOf(back.find("bad")), 0);
++}
++
++TEST(NanoPhotoRules, AFolderHoldsOnlyItsOwnFiles) {
++    EXPECT_TRUE(nanophoto::inFolder("/s/photos/a.jpg", "/s/photos"));
++    EXPECT_TRUE(nanophoto::inFolder("/s/photos/2024/a.jpg", "/s/photos/"));
++    EXPECT_FALSE(nanophoto::inFolder("/s/photos2/a.jpg", "/s/photos"));
++    EXPECT_FALSE(nanophoto::inFolder("/s/photos", "/s/photos"));
++}
++
++TEST(NanoPhotoRules, FoldersOfOneNameShowTheOneAbove) {
++    EXPECT_EQ(nanophoto::folderLabels({"/s/a/2024", "/s/b/2024", "/s/Camera", "/2024", ""}),
++              (std::vector<std::string>{"a/2024", "b/2024", "Camera", "/2024", "/"}));
++}
++
++TEST(NanoPhotoRules, TheChosenRowStaysInView) {
++    EXPECT_EQ(nanophoto::firstRow(5, 8, 4), 0);
++    EXPECT_EQ(nanophoto::firstRow(20, 8, 0), 0);
++    EXPECT_EQ(nanophoto::firstRow(20, 8, 10), 6);
++    EXPECT_EQ(nanophoto::firstRow(20, 8, 19), 12);
++}
++
++TEST(NanoPhotoRules, TextIsCutAtWholeCharacters) {
++    const std::string s = "\xC3\xA9" "a\xE6\x97\xA5";   // é a 日
++    EXPECT_EQ(nanophoto::rotateChars(s, 0), s);
++    EXPECT_EQ(nanophoto::rotateChars(s, 1), "a\xE6\x97\xA5\xC3\xA9");
++    EXPECT_EQ(nanophoto::rotateChars(s, 5), "\xE6\x97\xA5\xC3\xA9" "a");
++    EXPECT_EQ(nanophoto::rotateChars("", 3), "");
++    std::string t = s;
++    nanophoto::dropLastChar(&t);
++    EXPECT_EQ(t, "\xC3\xA9" "a");
++    nanophoto::dropLastChar(&t);
++    nanophoto::dropLastChar(&t);
++    EXPECT_EQ(t, "");
++    nanophoto::dropLastChar(&t);
++    EXPECT_EQ(t, "");
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPowerHold_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPowerHold_test.cpp
 new file mode 100644
 index 00000000000..6f57bcac48e
@@ -59256,233 +59370,4 @@ index 00000000000..9a2235a054d
 +  EXPECT_EQ((std::vector<std::string>{linuxCfg, card}), ruleFiles(linuxCfg, card, linuxCfg));
 +  EXPECT_EQ(std::vector<std::string>{linuxCfg}, ruleFiles(linuxCfg, linuxCfg, linuxCfg));
 +  EXPECT_EQ(std::vector<std::string>{linuxCfg}, ruleFiles(linuxCfg, card));   // not Android's default
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp
-new file mode 100644
-index 00000000000..4f0cbde279e
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp
-@@ -0,0 +1,223 @@
-+// nano-rescue's controller input (NanoRescueInput.h, PLAN.md section 4.6): every way a handheld's
-+// pad reports the D-pad and the face buttons reaches the CPU Quick Menu, and the function button's
-+// hold is timed for the no-summon take-over.
-+
-+#include <gtest/gtest.h>
-+
-+#include "NanoRescueInput.h"
-+
-+using namespace android::nanorescueinput;
-+using android::nanoconfirm::Key;
-+
-+namespace {
-+constexpr int kFn = 0x44;     // KEY_F10, the RG Cube's function button from its pad
-+constexpr int kMode = 0x13c;  // BTN_MODE
-+
-+Decoder decoder() {
-+    return Decoder([](int c) { return c == kFn || c == kMode; }, [](int c) { return c == kKeyBack; });
-+}
-+
-+bool is(std::optional<Key> k, Key want) { return k.has_value() && *k == want; }
-+}  // namespace
-+
-+TEST(RescueInput, DpadButtonsArrowsAndFaceButtons) {
-+    Decoder d = decoder();
-+    EXPECT_TRUE(is(d.feed(3, kEvKey, kBtnDpadUp, 1, 0), Key::Up));
-+    EXPECT_TRUE(is(d.feed(3, kEvKey, kBtnDpadDown, 1, 0), Key::Down));
-+    EXPECT_TRUE(is(d.feed(3, kEvKey, kBtnDpadLeft, 1, 0), Key::Left));
-+    EXPECT_TRUE(is(d.feed(3, kEvKey, kBtnDpadRight, 1, 0), Key::Right));
-+    EXPECT_TRUE(is(d.feed(4, kEvKey, kKeyUp, 1, 0), Key::Up));
-+    EXPECT_TRUE(is(d.feed(4, kEvKey, kKeyRight, 1, 0), Key::Right));
-+    EXPECT_TRUE(is(d.feed(3, kEvKey, kBtnA, 1, 0), Key::A));
-+    EXPECT_TRUE(is(d.feed(3, kEvKey, kBtnB, 1, 0), Key::B));
-+    EXPECT_TRUE(is(d.feed(4, kEvKey, kKeyEnter, 1, 0), Key::A));
-+    EXPECT_TRUE(is(d.feed(4, kEvKey, kKeyEsc, 1, 0), Key::B));
-+    EXPECT_TRUE(is(d.feed(5, kEvKey, kKeyBack, 1, 0), Key::B));
-+}
-+
-+TEST(RescueInput, ReleasesDoNothing) {
-+    Decoder d = decoder();
-+    for (int code : {kBtnA, kBtnB, kBtnDpadUp, kKeyEnter, kKeyBack})
-+        EXPECT_FALSE(d.feed(3, kEvKey, code, 0, 0).has_value()) << code;
-+}
-+
-+TEST(RescueInput, AutoRepeatMovesButNeverChooses) {
-+    // A held A must not walk through the confirm dialog (A opens it, a repeat would answer it).
-+    Decoder d = decoder();
-+    EXPECT_TRUE(is(d.feed(3, kEvKey, kBtnDpadDown, 2, 0), Key::Down));
-+    EXPECT_FALSE(d.feed(3, kEvKey, kBtnA, 2, 0).has_value());
-+    EXPECT_FALSE(d.feed(3, kEvKey, kBtnB, 2, 0).has_value());
-+    EXPECT_FALSE(d.feed(3, kEvKey, kFn, 2, 0).has_value());
-+}
-+
-+TEST(RescueInput, TheHatGivesOneKeyPerPush) {
-+    Decoder d = decoder();
-+    EXPECT_TRUE(is(d.feed(3, kEvAbs, kAbsHat0Y, 1, 0), Key::Down));
-+    EXPECT_FALSE(d.feed(3, kEvAbs, kAbsHat0Y, 1, 0).has_value());   // still held
-+    EXPECT_FALSE(d.feed(3, kEvAbs, kAbsHat0Y, 0, 0).has_value());   // back to the centre
-+    EXPECT_TRUE(is(d.feed(3, kEvAbs, kAbsHat0Y, -1, 0), Key::Up));
-+    EXPECT_TRUE(is(d.feed(3, kEvAbs, kAbsHat0Y, 1, 0), Key::Down));   // straight across
-+    EXPECT_TRUE(is(d.feed(3, kEvAbs, kAbsHat0X, -1, 0), Key::Left));
-+    EXPECT_TRUE(is(d.feed(3, kEvAbs, kAbsHat0X, 1, 0), Key::Right));
-+}
-+
-+TEST(RescueInput, TheStickPastHalfWayWithHysteresis) {
-+    Decoder d = decoder();
-+    d.setRange(3, kAbsY, {0, 255});   // a centre of 127, half way at +-63
-+    EXPECT_FALSE(d.feed(3, kEvAbs, kAbsY, 160, 0).has_value());
-+    EXPECT_TRUE(is(d.feed(3, kEvAbs, kAbsY, 200, 0), Key::Down));
-+    // Wobbling between a quarter and half way neither repeats nor releases.
-+    EXPECT_FALSE(d.feed(3, kEvAbs, kAbsY, 170, 0).has_value());
-+    EXPECT_FALSE(d.feed(3, kEvAbs, kAbsY, 200, 0).has_value());
-+    // Back near the centre, then down again: a second key.
-+    EXPECT_FALSE(d.feed(3, kEvAbs, kAbsY, 130, 0).has_value());
-+    EXPECT_TRUE(is(d.feed(3, kEvAbs, kAbsY, 220, 0), Key::Down));
-+    EXPECT_FALSE(d.feed(3, kEvAbs, kAbsY, 127, 0).has_value());
-+    EXPECT_TRUE(is(d.feed(3, kEvAbs, kAbsY, 10, 0), Key::Up));
-+    // The default range (a signed 16-bit stick) on another device.
-+    EXPECT_TRUE(is(d.feed(4, kEvAbs, kAbsX, 30000, 0), Key::Right));
-+    EXPECT_TRUE(is(d.feed(4, kEvAbs, kAbsX, -30000, 0), Key::Left));
-+}
-+
-+TEST(RescueInput, OtherAxesAndKeysAreIgnored) {
-+    Decoder d = decoder();
-+    EXPECT_FALSE(d.feed(3, kEvAbs, 0x02 /* ABS_Z, a trigger */, 255, 0).has_value());
-+    EXPECT_FALSE(d.feed(3, kEvKey, 0x133 /* BTN_X */, 1, 0).has_value());
-+    EXPECT_FALSE(d.feed(3, 0x04 /* EV_MSC */, 0x00, 1, 0).has_value());
-+}
-+
-+TEST(RescueInput, TheFunctionButtonIsTimed) {
-+    Decoder d = decoder();
-+    EXPECT_FALSE(d.functionHeld());
-+    EXPECT_FALSE(d.feed(3, kEvKey, kFn, 1, 1000).has_value());   // nothing on the press
-+    EXPECT_TRUE(d.functionHeld());
-+    EXPECT_EQ(d.functionHeldMs(1000), 0);
-+    EXPECT_EQ(d.functionHeldMs(3000), 2000);
-+    // A second press report (another device's copy of the key) keeps the first press's time.
-+    d.feed(4, kEvKey, kMode, 1, 2500);
-+    EXPECT_EQ(d.functionHeldMs(3000), 2000);
-+    EXPECT_TRUE(is(d.feed(4, kEvKey, kMode, 0, 3100), Key::Function));   // the release acts
-+    EXPECT_FALSE(d.functionHeld());
-+    // A second device's release of the same press does nothing more.
-+    EXPECT_FALSE(d.feed(3, kEvKey, kFn, 0, 3110).has_value());
-+    EXPECT_EQ(d.functionHeldMs(4000), 0);
-+}
-+
-+TEST(RescueInput, TheFunctionButtonActsWhenLetGo) {
-+    // PhoneWindowManager arms the Quick Menu at the press, so the CPU Quick Menu must still be up
-+    // then: closing it on the press would let the release raise a menu again.
-+    Decoder d = decoder();
-+    EXPECT_FALSE(d.feed(3, kEvKey, kFn, 1, 0).has_value());
-+    EXPECT_FALSE(d.feed(3, kEvKey, kFn, 2, 500).has_value());   // auto-repeat
-+    EXPECT_TRUE(is(d.feed(3, kEvKey, kFn, 0, 900), Key::Function));
-+    // A release with no press seen (pressed before nano-rescue opened the device) is nothing.
-+    Decoder d2 = decoder();
-+    EXPECT_FALSE(d2.feed(3, kEvKey, kFn, 0, 0).has_value());
-+}
-+
-+TEST(RescueInput, ADeviceGoingAwayEndsItsHold) {
-+    Decoder d = decoder();
-+    d.feed(7, kEvKey, kFn, 1, 0);
-+    d.feed(7, kEvAbs, kAbsHat0Y, 1, 0);
-+    d.forget(7);
-+    EXPECT_FALSE(d.functionHeld());
-+    // The hat's state went with it: a new device with the same fd number pushing down is a key.
-+    EXPECT_TRUE(is(d.feed(7, kEvAbs, kAbsHat0Y, 1, 0), Key::Down));
-+    d.feed(7, kEvKey, kFn, 1, 0);
-+    d.clearHold();
-+    EXPECT_FALSE(d.functionHeld());
-+}
-+
-+TEST(RescueInput, ASummonDuringTheHoldIsSeen) {
-+    HoldWatch w;
-+    w.update(true, false);
-+    EXPECT_FALSE(w.summonDuringHold());
-+    w.update(true, true);   // PhoneWindowManager raised the overlay
-+    EXPECT_TRUE(w.summonDuringHold());
-+    w.update(true, false);
-+    EXPECT_TRUE(w.summonDuringHold());   // it stays seen for the rest of the hold
-+    w.update(false, false);
-+    EXPECT_FALSE(w.summonDuringHold());
-+}
-+
-+TEST(RescueInput, AnOverlayAlreadyUpAtThePressIsNotASummon) {
-+    HoldWatch w;
-+    w.update(true, true);
-+    w.update(true, true);
-+    EXPECT_FALSE(w.summonDuringHold());
-+    // It goes down and comes back during the hold: that is a summon.
-+    w.update(true, false);
-+    w.update(true, true);
-+    EXPECT_TRUE(w.summonDuringHold());
-+}
-+
-+TEST(RescueInput, TheHoldThatOpenedTheMenuDoesNotCloseItOnRelease) {
-+    // D5: system_server stuck, the button held 2 s opens the menu with it still down. Its release
-+    // (Key::Function, Resume in the menu) is not for the menu; a press made after it opened is.
-+    Decoder d = decoder();
-+    d.feed(3, kEvKey, kFn, 1, 1000);
-+    const int64_t opened = 3000;
-+    auto k = d.feed(3, kEvKey, kFn, 0, 3300);
-+    ASSERT_TRUE(is(k, Key::Function));
-+    EXPECT_EQ(d.releasedPressMs(), 1000);
-+    EXPECT_FALSE(forMenu(*k, 3300, d.releasedPressMs(), opened));
-+    d.feed(3, kEvKey, kFn, 1, 4000);
-+    k = d.feed(3, kEvKey, kFn, 0, 4100);
-+    ASSERT_TRUE(is(k, Key::Function));
-+    EXPECT_TRUE(forMenu(*k, 4100, d.releasedPressMs(), opened));
-+    // Other keys only need to come after the open.
-+    EXPECT_TRUE(forMenu(Key::A, 3300, -1, opened));
-+    EXPECT_FALSE(forMenu(Key::A, 2999, -1, opened));
-+}
-+
-+TEST(RescueInput, DroppedEventsForgetTheHoldAndTheStick) {
-+    Decoder d = decoder();
-+    d.feed(3, kEvKey, kFn, 1, 0);
-+    EXPECT_TRUE(is(d.feed(3, kEvAbs, kAbsHat0X, 1, 0), Key::Right));
-+    // SYN_DROPPED from another device changes nothing here.
-+    d.feed(4, kEvSyn, kSynDropped, 0, 10);
-+    EXPECT_TRUE(d.functionHeld());
-+    // From this one: the release may be lost, so the hold and the hat's direction are forgotten.
-+    d.feed(3, kEvSyn, kSynDropped, 0, 20);
-+    EXPECT_FALSE(d.functionHeld());
-+    EXPECT_EQ(d.functionHeldMs(5000), 0);
-+    EXPECT_TRUE(is(d.feed(3, kEvAbs, kAbsHat0X, 1, 30), Key::Right));
-+}
-+
-+TEST(RescueInput, MenuKeyFeedsEveryEventAndPassesOnlyTheMenusKeys) {
-+    // The composition both rescues' loops use: the decoder sees every event, shown or not, and only
-+    // a key forMenu accepts comes out.
-+    Decoder d = decoder();
-+    const int64_t opened = 3000;
-+    // Nothing is up: no key, but the press is still timed.
-+    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 1, 1000, 1000, false, -1).has_value());
-+    EXPECT_TRUE(d.functionHeld());
-+    EXPECT_FALSE(menuKey(d, 3, kEvKey, kBtnA, 1, 1100, 1100, false, -1).has_value());
-+    // The menu opened at 3000 with the button down: its release is the opening hold's, refused.
-+    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 0, 3300, 3300, true, opened).has_value());
-+    EXPECT_FALSE(d.functionHeld());
-+    // Read after the open but stamped before it (the summon's own pass): refused.
-+    EXPECT_FALSE(menuKey(d, 3, kEvKey, kBtnA, 1, 3010, 2990, true, opened).has_value());
-+    // Stamped after the open: passed, whatever the read time.
-+    EXPECT_TRUE(is(menuKey(d, 3, kEvKey, kBtnA, 1, 3400, 3350, true, opened), Key::A));
-+    // A press and release made inside the menu: Resume by the function button.
-+    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 1, 4000, 4000, true, opened).has_value());
-+    EXPECT_TRUE(is(menuKey(d, 3, kEvKey, kFn, 0, 4100, 4100, true, opened), Key::Function));
-+    // Releases and other events are never keys.
-+    EXPECT_FALSE(menuKey(d, 3, kEvKey, kBtnA, 0, 4200, 4200, true, opened).has_value());
-+}
-+
-+TEST(RescueInput, ForgettingTheDeviceEndsAHoldAndADirectionItsReaderMissed) {
-+    // A reader that stops reading (Linux's tap between leases) misses releases: forget(fd) at the
-+    // next start drops the stale press and direction, so the next ones count afresh.
-+    Decoder d = decoder();
-+    d.feed(0, kEvKey, kFn, 1, 1000);
-+    EXPECT_TRUE(is(d.feed(0, kEvAbs, kAbsHat0X, 1, 1000), Key::Right));
-+    d.forget(0);
-+    EXPECT_FALSE(d.functionHeld());
-+    const int64_t opened = 5000;
-+    EXPECT_TRUE(is(menuKey(d, 0, kEvAbs, kAbsHat0X, 1, 5100, 5100, true, opened), Key::Right));
-+    EXPECT_FALSE(menuKey(d, 0, kEvKey, kFn, 1, 5200, 5200, true, opened).has_value());
-+    EXPECT_TRUE(is(menuKey(d, 0, kEvKey, kFn, 0, 5300, 5300, true, opened), Key::Function));
-+    EXPECT_EQ(d.releasedPressMs(), 5200);
 +}
