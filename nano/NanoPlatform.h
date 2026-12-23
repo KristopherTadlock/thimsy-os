@@ -793,8 +793,8 @@ enum class Cap {
     // Per-app Screen Orientation (Quick Menu > Display over a game, and an app's options): the
     // system turns an app's output to the orientation Nano picks for it (appOrientSet's file and
     // sys.gammaos.nano.force_orientation). The firmware: WindowManagerService reads the key.
-    // Linux: the app-orientation marker, installed by the package that turns the output (parity
-    // plan item 20); until then the rows would store a choice nothing applies, so they hide.
+    // Linux: the app-orientation marker, which thimsy-nano installs (parity plan item 20: Nano's
+    // Launcher and overlay turn the output); without it the rows hide, since nothing would apply it.
     AppOrientation,
     WirelessDebugging,   // Wireless Debugging (Android: adb over Wi-Fi; Linux: SSH, parity-14)
     Count                // not a capability: how many there are

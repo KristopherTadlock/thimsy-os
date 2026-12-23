@@ -3216,7 +3216,12 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
                 if (mLaunchGen.load() == launchGen) {
                     clearLaunchSignals();
                     property_set("persist.gammaos.nano.qr_prepared", "0");
-                    // A kept app was not parked: it is still under the menu, with its record.
+                    // A kept app was not parked: it is still under the menu, with its record, and
+                    // still the app that runs.
+                    if (parkOld) {
+                        commitLaunch(LaunchTuple().app(old.c_str()));
+                        property_set("sys.gammaos.nano.app_launched", "1");
+                    }
                     if (parkOld && keys.record != LaunchKeys::Record::None) restoreLaunchRecord(oldRecord);
                     property_set("sys.gammaos.nano.killing", "0");
                 }

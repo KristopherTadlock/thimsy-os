@@ -2274,6 +2274,12 @@ TEST(LauncherPlan, UrlLaunchFillsTheUrlArgument) {
     EXPECT_EQ(plan.env, (std::vector<EnvVar>{{"HOME", "/storage"},
                                              {"THIMSY_SEARCH_URL", "https://duckduckgo.com/?q=%s"},
                                              {"THIMSY_HOME_URL", "https://duckduckgo.com"}}));
+    // The setting never touched: Google, as Nano's row shows it.
+    c.searchEngine.clear();
+    ASSERT_TRUE(nanolinux::launcher::planFor(r, defs, c, &plan, &err)) << err;
+    EXPECT_EQ(plan.env, (std::vector<EnvVar>{{"HOME", "/storage"},
+                                             {"THIMSY_SEARCH_URL", "https://www.google.com/search?q=%s"},
+                                             {"THIMSY_HOME_URL", "https://www.google.com"}}));
 }
 
 TEST(LauncherPlan, ThePageOpenedOverAGameReachesTheBrowser) {

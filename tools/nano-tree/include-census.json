@@ -3098,7 +3098,8 @@
   "platform/host/FakeGamePause.cpp": {
    "includes": [
     "nano:platform/host/FakeGamePause.h",
-    "nano:platform/host/HostControl.h"
+    "nano:platform/host/HostControl.h",
+    "shim:compat/include/android-base/properties.h"
    ]
   },
   "platform/host/FakeGamePause.h": {
@@ -6829,6 +6830,12 @@
     "nano:NanoJson.h",
     "nano:NanoSdAdopt.h",
     "nano:test/unit/nano_test_fs.h"
+   ]
+  },
+  "test/unit/NanoSearchEngines_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoSearchEngines.h"
    ]
   },
   "test/unit/NanoSearchHome_test.cpp": {
@@ -10908,6 +10915,12 @@
    "needs": {}
   },
   "test/unit/NanoSdAdopt_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoSearchEngines_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
