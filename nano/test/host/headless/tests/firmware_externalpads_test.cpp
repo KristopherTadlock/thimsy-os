@@ -28,6 +28,7 @@
 #include <gtest/gtest.h>
 #include <nanocompat/nanocompat.h>
 
+#include "NanoExtPads.h"
 #include "NanoSlots.h"
 #include "headless_test_util.h"
 #include "platform/firmware/ExternalPads.h"

@@ -6098,6 +6098,7 @@
   "test/host/headless/tests/firmware_externalpads_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
+    "nano:NanoExtPads.h",
     "nano:NanoSlots.h",
     "nano:platform/firmware/ExternalPads.h",
     "nano:test/host/headless/tests/headless_test_util.h",
