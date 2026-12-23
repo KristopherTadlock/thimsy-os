@@ -295,6 +295,33 @@ TEST(IsobmffHeader, TheItemNotTheBrandDecidesTheFormat) {
     EXPECT_STREQ(nanocompat::img::mimeType(h.format), "image/avif");
 }
 
+// A writer may put a brand of its own first: the picture brands behind it are enough. A video has none.
+TEST(IsobmffHeader, AnyOfItsBrandsMakesItAPicture) {
+    Spec s;
+    s.major = "abcd";
+    s.compatible = {"miaf", "heic"};
+    s.props = {ispe(64, 48), box("hvcC", Bytes(23, 0))};
+    s.items = {Item{1, "hvc1", {1, 2}, Bytes{0}, false}};
+    Header h;
+    ASSERT_TRUE(header(build(s), &h) == HeaderResult::Ok);
+    EXPECT_TRUE(h.format == Format::Heif);
+    EXPECT_EQ(h.width, 64);
+    s.major = "isom";
+    s.compatible = {"isom", "iso2", "mp41"};
+    const Bytes video = build(s);
+    EXPECT_TRUE(nanocompat::img::sniff(video.data(), video.size()) == Format::Unknown);
+}
+
+// What a phone appends to a photo need not be boxes: the picture still opens.
+TEST(IsobmffHeader, DataAfterThePictureIsNotRead) {
+    Bytes f = avifStill(40, 30, {irot(1)});
+    putBytes(&f, Bytes{0, 0, 0, 3, 'S', 'E', 'F', 'T', 1, 2});  // as a box, shorter than its own header
+    Header h;
+    ASSERT_TRUE(header(f, &h) == HeaderResult::Ok);
+    EXPECT_EQ(h.width, 30);
+    EXPECT_EQ(h.height, 40);
+}
+
 TEST(IsobmffHeader, HeicStillAndGrid) {
     Spec s;
     s.props = {ispe(64, 48), box("hvcC", Bytes(23, 0))};

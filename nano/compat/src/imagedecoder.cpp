@@ -818,11 +818,12 @@ HeaderResult readIsobmff(const uint8_t* d, size_t n, Header* h) {
     for (;;) {
         const BoxRead r = nextBox(d, n, &pos, &b);
         if (r == BoxRead::End) break;
-        if (r == BoxRead::Bad) return HeaderResult::Invalid;
-        if (r == BoxRead::Truncated) {
-            // Data cut short after the meta box is the decoder's to report (INCOMPLETE).
+        if (r != BoxRead::Ok) {
+            // The meta box says all there is to say about a still. Data cut short after it is the
+            // decoder's to report (INCOMPLETE), and what follows the boxes (phones append data of their
+            // own to a photo) is no reason to refuse the picture.
             if (haveMeta) break;
-            return HeaderResult::Incomplete;
+            return r == BoxRead::Bad ? HeaderResult::Invalid : HeaderResult::Incomplete;
         }
         if (b.type == fourcc('f', 't', 'y', 'p')) {
             for (size_t p = 0; p + 4 <= b.size; p += 4) {
@@ -981,17 +982,26 @@ Format sniff(const uint8_t* d, size_t n) {
     if (n >= 12 && memcmp(d, "RIFF", 4) == 0 && memcmp(d + 8, "WEBP", 4) == 0) return Format::Webp;
     if (n >= 2 && d[0] == 'B' && d[1] == 'M') return Format::Bmp;
     if (n >= 12 && memcmp(d + 4, "ftyp", 4) == 0) {
-        const uint8_t* brand = d + 8;
-        if (memcmp(brand, "avif", 4) == 0 || memcmp(brand, "avis", 4) == 0) return Format::Avif;
-        // mif1 and msf1 are shared by HEIF and AVIF: the compatible brands tell them apart.
+        auto isHeif = [](const uint8_t* brand) {
+            static const char* const kHeif[] = {"heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1"};
+            for (const char* b : kHeif) {
+                if (memcmp(brand, b, 4) == 0) return true;
+            }
+            return false;
+        };
+        auto isAvif = [](const uint8_t* brand) {
+            return memcmp(brand, "avif", 4) == 0 || memcmp(brand, "avis", 4) == 0;
+        };
+        if (isAvif(d + 8)) return Format::Avif;
+        // mif1 and msf1 are shared by HEIF and AVIF: the compatible brands tell them apart. And they
+        // alone may say that the file is a picture: a writer is free to put a brand of its own first.
+        bool heif = isHeif(d + 8);
         const size_t boxEnd = std::min<size_t>(n, be32(d));
         for (size_t p = 16; p + 4 <= boxEnd; p += 4) {
-            if (memcmp(d + p, "avif", 4) == 0 || memcmp(d + p, "avis", 4) == 0) return Format::Avif;
+            if (isAvif(d + p)) return Format::Avif;
+            heif = heif || isHeif(d + p);
         }
-        static const char* const kHeif[] = {"heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1"};
-        for (const char* b : kHeif) {
-            if (memcmp(brand, b, 4) == 0) return Format::Heif;
-        }
+        if (heif) return Format::Heif;
     }
     return Format::Unknown;
 }
