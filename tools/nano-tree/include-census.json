@@ -2904,6 +2904,7 @@
   },
   "platform/firmware/Power.cpp": {
    "includes": [
+    "nano:NanoIdlePolicy.h",
     "nano:NanoMenu.h",
     "nano:NanoPlatform.h",
     "nano:platform/firmware/Power.h",
