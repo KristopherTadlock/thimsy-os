@@ -25,12 +25,18 @@ def java_sources():
 
 
 def android_jar():
-    """ANDROID_JAR, THIMSY_ANDROID_JAR, or the AOSP tree's API 34 public android.jar; None if none."""
-    for jar in (os.environ.get("ANDROID_JAR"), os.environ.get("THIMSY_ANDROID_JAR"),
-                os.path.join(util.AOSP, "prebuilts/sdk/34/public/android.jar")):
-        if jar and os.path.isfile(jar):
-            return jar
-    return None
+    """ANDROID_JAR, THIMSY_ANDROID_JAR, the AOSP tree's API 34 public android.jar, or the oldest one from
+    API 34 on in the Android SDK (ANDROID_HOME, as on GitHub's runners); None if none."""
+    jars = [os.environ.get("ANDROID_JAR"), os.environ.get("THIMSY_ANDROID_JAR"),
+            os.path.join(util.AOSP, "prebuilts/sdk/34/public/android.jar")]
+    platforms = os.path.join(os.environ.get("ANDROID_HOME") or os.devnull, "platforms")
+    found = []
+    for name in os.listdir(platforms) if os.path.isdir(platforms) else ():
+        m = re.fullmatch(r"android-(\d+)(?:\.\d+)?", name)
+        if m and int(m.group(1)) >= 34:
+            found.append((int(m.group(1)), name))
+    jars += [os.path.join(platforms, name, "android.jar") for _, name in sorted(found)]
+    return next((jar for jar in jars if jar and os.path.isfile(jar)), None)
 
 
 class Sources(util.TestCase):
@@ -96,6 +102,43 @@ class Sources(util.TestCase):
         readme = util.slurp(os.path.join(APP, "README.md"), text=True)
         self.assertIn("choose Start", readme)
         self.assertIn("choose Start on the device", util.slurp(SCRIPT, text=True))
+
+    def test_the_sources_compile(self):
+        """The whole APK is only built by hand; a type error shows here (javac and an android.jar alone)."""
+        javac, _ = util.java_tools()
+        jar = android_jar()
+        if not javac:
+            self.skipTest("no javac on PATH, in JAVA_HOME or in the AOSP tree's prebuilts")
+        if not jar:
+            if os.environ.get("THIMSY_NEED_JAVA") == "1":
+                self.fail("THIMSY_NEED_JAVA=1, but no android.jar of API 34 or later in ANDROID_HOME")
+            self.skipTest("set ANDROID_JAR to an android.jar of API 34 or later")
+        classes = self.path("classes")
+        os.makedirs(classes)
+        src = os.path.join(APP, "src")
+        self.assertOk(util.run([javac, "-source", "11", "-target", "11", "-nowarn", "-encoding", "UTF-8",
+                                "-classpath", jar, "-d", classes]
+                               + [os.path.join(src, name) for name in sorted(java_sources())], timeout=300))
+
+    def test_a_verdict_is_about_its_own_draw(self):
+        """The probe's clock starts after the earlier draws have ended, on a context that still lives; a
+        stall on a lost context goes back for a new one; each choice of a mode starts it."""
+        java = java_sources()[os.path.join("org", "thimsy", "gpulocktest", "GpuRenderer.java")]
+
+        def body(signature):
+            b = java[java.index(signature):]
+            return b[:b.index("\n    }\n")]
+
+        def in_order(text, *parts):
+            at = [text.index(p) for p in parts]
+            self.assertEqual(at, sorted(at), parts)
+
+        in_order(body("private void probe(long now) {"), "waitForEarlierDraws()", "checkErrors(now);",
+                 "if (lossReported) {", "long t0 = System.nanoTime();", "draw(n);")
+        in_order(body("private void stallForever() {"), "draw(HANG_ITERATIONS);", "int reset = resetStatus();",
+                 "contextLost(", "if (lossReported) {\n                return;")
+        in_order(body("public void onDrawFrame("), "if (want != requestSeen) {", "enter(want[0]);",
+                 "if (lossReported) {", "switch (mode) {")
 
     def test_build_script(self):
         script = util.slurp(SCRIPT, text=True)

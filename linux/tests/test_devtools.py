@@ -174,6 +174,16 @@ class AndroidParityTest(unittest.TestCase):
         linux_modes = re.findall(r'"([a-z-]+)"', core[core.index("kNames"):core.index("};", core.index("kNames"))])
         self.assertEqual(android_modes, linux_modes[1:], "the same modes, keys 1 to 5 in the same order")
 
+    def test_the_loop_counter_is_highp(self):
+        """ES 3's fragment integers are mediump unless told otherwise, and may then be 16 bits: a bound of
+        2^31 - 1 would end after 32767 steps, or none, and hang and probe would measure nothing."""
+        for path, bound in ((GLT / "src" / "gpu_lock_test.c", "uniform int uSteps;"),
+                            (ANDROID_GLT, "uniform int uIters;")):
+            if path == ANDROID_GLT and not path.is_file():
+                continue
+            src = path.read_text(encoding="utf-8")
+            self.assertIn('"precision highp int;\\n"', src[:src.index(bound)], path.name)
+
     def test_lose_context_on_reset(self):
         """CU-TOOLS-OVZ-7: SDL2's EGL code never passes a reset strategy, so the tool asks EGL itself,
         with the Android tool's attributes (the strategy only, no robust access)."""

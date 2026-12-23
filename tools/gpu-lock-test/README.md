@@ -11,9 +11,9 @@ test unit.
 |---|---|
 | `hog` | Every frame draws a full-screen quad whose fragment shader loops N times. N is tuned up (doubled, timed with `glFinish`) until one draw takes about 300 ms; after that it submits back to back without waiting, so the GPU queue stays full. |
 | `hang` | Every frame draws with a loop bound of 2^31 - 1 and a data-dependent exit the compiler can't remove, so the job runs until the driver hard-stops or resets the GPU. On a lost context it makes a new one, rebuilds the program and does it again. |
-| `stall` | One `hang` draw, then the GL thread waits on its fence with `glClientWaitSync(…, GL_TIMEOUT_IGNORED)`, and the UI thread waits on the GL thread (`queueEvent` and a latch, no timeout). The app never answers. |
+| `stall` | One `hang` draw, then the GL thread waits on its fence with `glClientWaitSync(…, GL_TIMEOUT_IGNORED)`, and the UI thread waits on the GL thread (`queueEvent` and a latch, no timeout). The app never answers. If a reset costs it the context, it stalls again on the next one. |
 | `ui-freeze` | The UI thread sleeps forever. No GPU work. The baseline unresponsive app. |
-| `probe` | Measures what the driver does with long draws, instead of assuming it. Offscreen (64x64), one draw per frame with a loop bound that doubles from 1024 to 2^31 - 1. Each draw is waited on and read back: how long it took and how many of its pixels it wrote. The smaller draws give the GPU's rate; a draw that writes fewer of its pixels, or the context reports a reset, was cut short: the probe ends there and says so (`probe: the draw of N=… stopped after … ms with … of … pixels written`). A complete draw that is only quicker than predicted is noted, not taken as a stop (the GPU clock may have risen). A draw still running after 30 s is a real lock (`probe: … still running: a real lock`); the GL thread keeps waiting on it. |
+| `probe` | Measures what the driver does with long draws, instead of assuming it. Offscreen (64x64), one draw per frame with a loop bound that doubles from 1024 to 2^31 - 1. Each draw is waited on and read back: how long it took and how many of its pixels it wrote. The smaller draws give the GPU's rate; a draw that writes fewer of its pixels, or the context reports a reset, was cut short: the probe ends there and says so (`probe: the draw of N=… stopped after … ms with … of … pixels written`). A complete draw that is only quicker than predicted is noted, not taken as a stop (the GPU clock may have risen). Missing pixels with a GL error and no reset are `no answer`, not a stop. The clock starts when the draws submitted before (another mode's, or one a pause left) have ended. A draw still running after 30 s is a real lock (`probe: … still running: a real lock`); the GL thread keeps waiting on it. |
 
 `hang` also puts a fence after every draw and logs, about every second, how soon the last draw
 was seen finished and how many are pending; the status line shows the age of the oldest pending
@@ -21,8 +21,12 @@ draw. A fence signals when its job ends for any reason, so an "endless" draw see
 milliseconds had its job ended early (by the driver, or a fault), not run to its end. `stall` logs,
 when its fence wait returns, whether its draw wrote the centre pixel. Every draw writes its own tag
 in blue, so a pixel an earlier draw left is never counted as this draw's. On the RG Cube (test 47)
-`hang` and `stall` draws ended within milliseconds and the Quick Menu opened normally over them;
-run `probe` to see where a draw stops.
+`hang` and `stall` draws ended within milliseconds and the Quick Menu opened normally over them.
+That app left the shader's integers at `mediump`, which a driver may make 16 bits wide, so its loop
+may never have been longer than 32767 steps. The result says nothing about the driver: measure again
+with a build whose shader has `precision highp int;` (`probe` says where a draw stops).
+
+Choosing the mode that is running starts it afresh: a finished `probe` runs again, `hog` tunes again.
 
 While it can still draw it shows the mode, the frame counter, the last per-draw time, N, and the
 context count and losses. It logs under the tag `GpuLockTest` (the mode, the tuned N, the per-draw
