@@ -38291,10 +38291,20 @@ index 00000000000..3406fa6c45e
 +}  // namespace nanodsl
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDvbSub.cpp b/frameworks/base/cmds/gammaos-nano/NanoDvbSub.cpp
-index d5af64276f0..98e13e526de 100644
+index d5af64276f0..c185323b623 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoDvbSub.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDvbSub.cpp
-@@ -5,10 +5,9 @@
+@@ -2,13 +2,19 @@
+ //
+ // Faithful translation of VLC's modules/codec/dvbsub.c (ETSI EN 300 743) plus a
+ // minimal MPEG-TS demuxer good enough to find and reassemble the subtitle PES.
++//
++// Translated in part from VLC's modules/codec/dvbsub.c:
++//   Copyright (C) 2003 ANEVIA
++//   Copyright (C) 2003-2009 VLC authors and VideoLAN
++//   Authors: Gildas Bazin, Damien Lucas, Laurent Aimar, Jean-Paul Saman, Derk-Jan Hartman, Simon Hailes
++// That file, and so this one, is under the GNU Lesser General Public License, version 2.1 or (at your
++// option) any later version. It comes without any warranty; see the license for details.
  
  #include "NanoDvbSub.h"
  
@@ -38306,21 +38316,21 @@ index d5af64276f0..98e13e526de 100644
  
  #include <fcntl.h>
  #include <unistd.h>
-@@ -21,17 +20,13 @@ namespace {
+@@ -21,17 +27,13 @@ namespace {
  class BitReader {
  public:
      BitReader(const uint8_t* data, size_t len)
 -        : mStart(data), mEnd(data + len), mLen(len) {}
-+        : mStart(data), mLen(len) {}
- 
+-
 -    // Total bytes in the buffer.
 -    size_t bytes() const { return mLen; }
-+    // Whole bytes not yet read.
-+    size_t left() const { return mLen - std::min(mLen, (mBitPos + 7) / 8); }
++        : mStart(data), mLen(len) {}
  
 -    // Current bit position from the start (in bits).
 -    size_t pos() const { return mBitPos; }
--
++    // Whole bytes not yet read.
++    size_t left() const { return mLen - std::min(mLen, (mBitPos + 7) / 8); }
+ 
 -    // Pointer to the start of the buffer (for object-data field slicing).
 -    const uint8_t* start() const { return mStart; }
 -    const uint8_t* end() const { return mEnd; }
@@ -38329,7 +38339,7 @@ index d5af64276f0..98e13e526de 100644
  
      bool eof() const { return (mBitPos >> 3) >= mLen; }
  
-@@ -63,7 +58,6 @@ public:
+@@ -63,7 +65,6 @@ public:
  
  private:
      const uint8_t* mStart;
@@ -38337,7 +38347,7 @@ index d5af64276f0..98e13e526de 100644
      size_t mLen;
      size_t mBitPos = 0;
  };
-@@ -72,16 +66,14 @@ private:
+@@ -72,16 +73,14 @@ private:
  // DVB subtitle decoder state model (mirrors VLC's decoder_sys_t).
  // ---------------------------------------------------------------------------
  
@@ -38358,7 +38368,7 @@ index d5af64276f0..98e13e526de 100644
  };
  
  struct ObjectDef {
-@@ -91,6 +83,12 @@ struct ObjectDef {
+@@ -91,6 +90,12 @@ struct ObjectDef {
      int y = 0;
  };
  
@@ -38371,7 +38381,7 @@ index d5af64276f0..98e13e526de 100644
  struct Region {
      int id = 0;
      int version = -1;
-@@ -119,8 +117,7 @@ struct Display {
+@@ -119,8 +124,7 @@ struct Display {
      int version = 0xff;
      int widthMinus1 = 720 - 1;
      int heightMinus1 = 576 - 1;
@@ -38381,7 +38391,7 @@ index d5af64276f0..98e13e526de 100644
  };
  
  // Segment types (EN 300-743 table 2).
-@@ -147,109 +144,100 @@ enum {
+@@ -147,109 +151,100 @@ enum {
  class DvbSubDecoder {
  public:
      // Output produced for one completed display set.
@@ -38562,7 +38572,7 @@ index d5af64276f0..98e13e526de 100644
      }
  
      void freeAll() {
-@@ -269,25 +257,31 @@ private:
+@@ -269,25 +264,31 @@ private:
      }
  
      // ----- segment dispatch -------------------------------------------------
@@ -38608,7 +38618,7 @@ index d5af64276f0..98e13e526de 100644
          int timeout = (int)bs.read(8);
          int version = (int)bs.read(4);
          int state = (int)bs.read(2);
-@@ -298,41 +292,35 @@ private:
+@@ -298,41 +299,35 @@ private:
              freeAll();
          }
  
@@ -38660,7 +38670,7 @@ index d5af64276f0..98e13e526de 100644
          if (!region) {
              mRegions.emplace_back();
              region = &mRegions.back();
-@@ -357,10 +345,17 @@ private:
+@@ -357,10 +352,17 @@ private:
  
          region->objects.clear();
  
@@ -38679,7 +38689,7 @@ index d5af64276f0..98e13e526de 100644
              fill = !region->pixbuf.empty();
              // depth is implicitly reset to be re-set below
          }
-@@ -377,8 +372,7 @@ private:
+@@ -377,8 +379,7 @@ private:
          region->clut = clut;
  
          // Object definitions follow (6 or 8 bytes each).
@@ -38689,7 +38699,7 @@ index d5af64276f0..98e13e526de 100644
              ObjectDef o;
              o.id = (int)bs.read(16);
              o.type = (int)bs.read(2);
-@@ -386,25 +380,19 @@ private:
+@@ -386,25 +387,19 @@ private:
              o.x = (int)bs.read(12);
              bs.skip(4);  // reserved
              o.y = (int)bs.read(12);
@@ -38720,7 +38730,7 @@ index d5af64276f0..98e13e526de 100644
          if (!clut) {
              mCluts.emplace_back();
              clut = &mCluts.back();
-@@ -412,136 +400,98 @@ private:
+@@ -412,136 +407,98 @@ private:
  
          // Initialise to the default CLUT, then apply the entries (VLC resets
          // the CLUT to the default before parsing a new version).
@@ -38912,7 +38922,7 @@ index d5af64276f0..98e13e526de 100644
          int offset = 0;
          uint8_t* rowBase = region.pixbuf.data() + (size_t)y * region.width;
  
-@@ -558,12 +508,11 @@ private:
+@@ -558,12 +515,11 @@ private:
                  case 0x12:
                      pdata8bpp(bs, rowBase + x, region.width - x, offset);
                      break;
@@ -38930,7 +38940,7 @@ index d5af64276f0..98e13e526de 100644
                  case 0xf0:  // end of line
                      rowBase += 2 * region.width;
                      offset = 0;
-@@ -675,30 +624,44 @@ private:
+@@ -675,30 +631,44 @@ private:
          s.align();
      }
  
@@ -38993,7 +39003,7 @@ index d5af64276f0..98e13e526de 100644
          for (auto& rd : mPage.regionDefs) {
              Region* region = findRegion(rd.id);
              if (!region || region->pixbuf.empty()) continue;
-@@ -707,45 +670,34 @@ private:
+@@ -707,45 +677,34 @@ private:
  
              // Resolve the palette for this region depth, falling back to the
              // default CLUTs when the referenced CLUT is missing (per spec).
@@ -39056,7 +39066,7 @@ index d5af64276f0..98e13e526de 100644
  
      Page mPage;
      Display mDisplay;
-@@ -755,24 +707,72 @@ private:
+@@ -755,24 +714,72 @@ private:
  };
  
  // ---------------------------------------------------------------------------
@@ -39141,7 +39151,7 @@ index d5af64276f0..98e13e526de 100644
  }
  
  // Section reassembler for PSI (PAT/PMT). Collects payload across TS packets
-@@ -814,7 +814,7 @@ struct SectionAssembler {
+@@ -814,7 +821,7 @@ struct SectionAssembler {
  
  // Parse the PAT section, return the first program's PMT PID (-1 if none).
  int parsePat(const std::vector<uint8_t>& s) {
@@ -39150,7 +39160,7 @@ index d5af64276f0..98e13e526de 100644
      int sectionLen = ((s[1] & 0x0f) << 8) | s[2];
      int end = 3 + sectionLen - 4;  // minus CRC32
      int i = 8;  // skip table_id, len, transport_stream_id(2), ver/cur(1), sec_num, last_sec_num
-@@ -827,117 +827,192 @@ int parsePat(const std::vector<uint8_t>& s) {
+@@ -827,117 +834,192 @@ int parsePat(const std::vector<uint8_t>& s) {
      return -1;
  }
  
@@ -39418,7 +39428,7 @@ index d5af64276f0..98e13e526de 100644
  
      payload = pes.data() + headerEnd;
      payloadLen = pes.size() - headerEnd;
-@@ -952,206 +1027,99 @@ bool parsePesHeader(const std::vector<uint8_t>& pes, double& ptsSec,
+@@ -952,206 +1034,99 @@ bool parsePesHeader(const std::vector<uint8_t>& pes, double& ptsSec,
  
  NanoDvbSub::~NanoDvbSub() { close(); }
  
@@ -39693,10 +39703,10 @@ index d5af64276f0..98e13e526de 100644
  
      mOpen = !mRegions.empty();
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDvbSub.h b/frameworks/base/cmds/gammaos-nano/NanoDvbSub.h
-index 31b0558b74b..36ff9c08a88 100644
+index 31b0558b74b..b1948ad7af2 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoDvbSub.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDvbSub.h
-@@ -3,18 +3,21 @@
+@@ -3,18 +3,28 @@
  // NanoDvbSub - self-contained DVB subtitle decoder (ETSI EN 300 743) for the
  // GammaOS Nano video player.
  //
@@ -39718,12 +39728,19 @@ index 31b0558b74b..36ff9c08a88 100644
 +// modules/codec/dvbsub.c. The default CLUTs, the page's time-out and the canvas
 +// that holds between sets follow the standard instead; the CLUT YCbCr->RGB
 +// conversion uses BT.601 video levels.
++//
++// Translated in part from VLC's modules/codec/dvbsub.c:
++//   Copyright (C) 2003 ANEVIA
++//   Copyright (C) 2003-2009 VLC authors and VideoLAN
++//   Authors: Gildas Bazin, Damien Lucas, Laurent Aimar, Jean-Paul Saman, Derk-Jan Hartman, Simon Hailes
++// That file, and so this one, is under the GNU Lesser General Public License, version 2.1 or (at your
++// option) any later version. It comes without any warranty; see the license for details.
  
 +#include <array>
  #include <atomic>
  #include <cstdint>
  #include <string>
-@@ -22,13 +25,20 @@
+@@ -22,13 +32,20 @@
  
  class NanoDvbSub {
  public:
@@ -39748,7 +39765,7 @@ index 31b0558b74b..36ff9c08a88 100644
      };
  
      NanoDvbSub() = default;
-@@ -43,27 +53,30 @@ public:
+@@ -43,27 +60,30 @@ public:
      // full timeline is only decoded when the user actually selects the track.
      static bool probe(const std::string& path, int& outPid);
  
