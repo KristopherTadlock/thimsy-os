@@ -34,6 +34,8 @@
 //   bgN/bvN/bvS build suffix). If either prop is empty the check is skipped, matching Java.
 
 #include "NanoOtaCheck.h"
+#include "NanoLogUrl.h"
+#include "NanoOtaRules.h"
 
 #include <android-base/properties.h>
 #include <android/log.h>
@@ -55,6 +57,7 @@
 #include <string>
 #include <vector>
 
+#include <zlib.h>
 #include <ziparchive/zip_archive.h>
 
 #define NOC_TAG "GammaOSNano"
@@ -82,11 +85,6 @@ static const char* kOtaDir      = "/data/gammaos_ota";
 static const char* kPackageDir  = "/data/gammaos_ota/package";
 const char* const kOtaPackageDir = kPackageDir;
 
-// -----------------------------------------------------------------------------
-// Tiny hand-rolled JSON scanning. The manifest is small and flat; we only need
-// the first object's string/number fields inside "response".
-// -----------------------------------------------------------------------------
-
 // Replace every occurrence of `from` in `s` with `to`.
 static void replaceAll(std::string& s, const std::string& from, const std::string& to) {
     if (from.empty()) return;
@@ -95,80 +93,6 @@ static void replaceAll(std::string& s, const std::string& from, const std::strin
         s.replace(pos, from.size(), to);
         pos += to.size();
     }
-}
-
-// Find the byte offset just past the first "response" array's opening '['.
-// Returns std::string::npos if not present.
-static size_t findResponseArrayStart(const std::string& j) {
-    size_t k = j.find("\"response\"");
-    if (k == std::string::npos) return std::string::npos;
-    size_t br = j.find('[', k);
-    if (br == std::string::npos) return std::string::npos;
-    return br + 1;
-}
-
-// Extract a JSON string value for `key` starting the search at `from`. Handles the
-// common escapes we expect in URLs/filenames (\/ \\ \"). Returns true and fills out
-// on success; leaves *nextPos at the byte after the closing quote.
-static bool scanStringField(const std::string& j, size_t from, const char* key,
-                            std::string* out, size_t* nextPos) {
-    std::string needle = std::string("\"") + key + "\"";
-    size_t k = j.find(needle, from);
-    if (k == std::string::npos) return false;
-    size_t colon = j.find(':', k + needle.size());
-    if (colon == std::string::npos) return false;
-    // Skip whitespace to the opening quote.
-    size_t p = colon + 1;
-    while (p < j.size() && std::isspace(static_cast<unsigned char>(j[p]))) p++;
-    if (p >= j.size() || j[p] != '"') return false;
-    p++;  // past opening quote
-    std::string val;
-    while (p < j.size()) {
-        char c = j[p];
-        if (c == '\\' && p + 1 < j.size()) {
-            char n = j[p + 1];
-            switch (n) {
-                case '/':  val.push_back('/');  break;
-                case '\\': val.push_back('\\'); break;
-                case '"':  val.push_back('"');  break;
-                case 'n':  val.push_back('\n'); break;
-                case 't':  val.push_back('\t'); break;
-                case 'r':  val.push_back('\r'); break;
-                default:   val.push_back(n);    break;
-            }
-            p += 2;
-            continue;
-        }
-        if (c == '"') { p++; break; }
-        val.push_back(c);
-        p++;
-    }
-    *out = val;
-    if (nextPos) *nextPos = p;
-    return true;
-}
-
-// Extract a JSON numeric value for `key` starting the search at `from`.
-static bool scanNumberField(const std::string& j, size_t from, const char* key,
-                            std::string* out) {
-    std::string needle = std::string("\"") + key + "\"";
-    size_t k = j.find(needle, from);
-    if (k == std::string::npos) return false;
-    size_t colon = j.find(':', k + needle.size());
-    if (colon == std::string::npos) return false;
-    size_t p = colon + 1;
-    while (p < j.size() && std::isspace(static_cast<unsigned char>(j[p]))) p++;
-    std::string val;
-    // Accept leading sign, digits, and a decimal point (sizes/datetimes are integers,
-    // but be tolerant).
-    if (p < j.size() && (j[p] == '-' || j[p] == '+')) { val.push_back(j[p]); p++; }
-    while (p < j.size() && (std::isdigit(static_cast<unsigned char>(j[p])) || j[p] == '.')) {
-        val.push_back(j[p]);
-        p++;
-    }
-    if (val.empty() || val == "-" || val == "+") return false;
-    *out = val;
-    return true;
 }
 
 // -----------------------------------------------------------------------------
@@ -210,7 +134,7 @@ static int runProcess(const std::vector<std::string>& argv) {
     return -1;
 }
 
-// Read an entire small file into a string. Returns false on error.
+// Read an entire small file into a string. Returns false on error, and for more than an answer may have.
 static bool readFileToString(const std::string& path, std::string* out) {
     FILE* f = fopen(path.c_str(), "rb");
     if (!f) return false;
@@ -219,8 +143,9 @@ static bool readFileToString(const std::string& path, std::string* out) {
     size_t n;
     while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
         out->append(buf, n);
+        if (out->size() > nanoota::kMaxAnswerBytes) break;
     }
-    bool ok = (ferror(f) == 0);
+    bool ok = (ferror(f) == 0) && out->size() <= nanoota::kMaxAnswerBytes;
     fclose(f);
     return ok;
 }
@@ -287,6 +212,21 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
         return false;
     }
 
+    // What the server's builds are compared with. Without one of these every build, or none, would do.
+    nanoota::InstalledBuild now;
+    now.version = cmpVersion;
+    now.releaseType = android::base::GetProperty(kPropReleaseType, "");
+    now.date = atoll(android::base::GetProperty(kPropBuildDateUtc, "0").c_str());
+    now.allowDowngrade = android::base::GetBoolProperty(kPropAllowDowngrade, false);
+    const char* missing = now.version.empty() ? kPropBuildVersion
+            : now.releaseType.empty() ? kPropReleaseType
+            : now.date <= 0 ? kPropBuildDateUtc : nullptr;
+    if (missing) {
+        info.error = std::string(missing) + " is not set";
+        NOC_W("ota: %s, skipping check", info.error.c_str());
+        return false;
+    }
+
     // Build the manifest URL from the template (optionally overridden by the prop).
     std::string tmpl = android::base::GetProperty(kPropUpdaterUri, "");
     // trim
@@ -307,10 +247,10 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
         replaceAll(url, "{incr}", android::base::GetProperty(kPropBuildVerIncr, ""));
     }
 
-    NOC_I("ota: checking %s", url.c_str());
+    NOC_I("ota: checking %s", logUrl(url).c_str());
 
-    // Fetch to a temp file with curl. -sfL: silent, fail on HTTP error, follow redirects.
-    // A unique temp path keyed on pid avoids collision with a concurrent caller.
+    // Fetch to a temp file with curl. -sL: silent, follow redirects. One check runs at a time in a
+    // process (its screen cannot be left), so the pid keeps two callers' files apart.
     std::string tmpFile = std::string(kOtaDir) + "/manifest_check_" +
                           std::to_string(static_cast<long>(getpid())) + ".json";
     mkdirs(kOtaDir);
@@ -323,14 +263,9 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
     // into curl exit code 22, which users saw verbatim in the dialog.)
     std::string hdrFile = tmpFile + ".hdr";
     unlink(hdrFile.c_str());
-    std::vector<std::string> curlArgv = {
-        "/system/bin/curl",
-        "-sL",
-        "--max-time", "20",
-        "-D", hdrFile,
-        "-o", tmpFile,
-        url,
-    };
+    std::vector<std::string> curlArgv = nanoota::fetchArgs({"-sL", "--max-time", "20", "-D", hdrFile},
+                                                           nanoota::kMaxAnswerBytes, tmpFile, url);
+    curlArgv.insert(curlArgv.begin(), "/system/bin/curl");
     int rc = runProcess(curlArgv);
     int httpCode = 0;
     {
@@ -358,7 +293,7 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
         case 127: info.error = "The download tool is missing from this system image."; break;
         default: info.error = "The update server could not be reached (network error " + std::to_string(rc) + ")."; break;
         }
-        NOC_W("ota: curl rc %d for %s: %s", rc, url.c_str(), info.error.c_str());
+        NOC_W("ota: curl rc %d for %s: %s", rc, logUrl(url).c_str(), info.error.c_str());
         return false;
     }
     if (httpCode == 404) {
@@ -371,7 +306,7 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
     if (httpCode >= 400) {
         unlink(tmpFile.c_str());
         info.error = "The update server returned an error (HTTP " + std::to_string(httpCode) + "). Try again later.";
-        NOC_W("ota: %s for %s", info.error.c_str(), url.c_str());
+        NOC_W("ota: %s for %s", info.error.c_str(), logUrl(url).c_str());
         return false;
     }
 
@@ -384,105 +319,23 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
     }
     unlink(tmpFile.c_str());
 
-    // Locate the response array. An empty array means "no build published".
-    size_t respStart = findResponseArrayStart(body);
-    if (respStart == std::string::npos) {
-        info.error = "malformed manifest (no response array)";
+    // An empty list, or none of its builds for this system: the check succeeded, there is no update.
+    nanoota::PublishedBuild best;
+    const nanoota::Answer answer = nanoota::newestBuild(body, now, &best);
+    if (answer == nanoota::Answer::Unreadable) {
+        info.error = "empty or unreadable manifest response";
         NOC_W("ota: %s", info.error.c_str());
         return false;
     }
-    // If the array is empty ("response":[]) -> successful query, no update.
-    {
-        size_t p = respStart;
-        while (p < body.size() && std::isspace(static_cast<unsigned char>(body[p]))) p++;
-        if (p < body.size() && body[p] == ']') {
-            NOC_I("ota: server has no build for %s/%s", device.c_str(), variant.c_str());
-            info.available = false;
-            return true;  // query succeeded
-        }
-    }
-
-    // Current build reference values.
-    long long curDate = 0;
-    {
-        std::string d = android::base::GetProperty(kPropBuildDateUtc, "0");
-        curDate = atoll(d.c_str());
-    }
-    bool allowDowngrade = android::base::GetBoolProperty(kPropAllowDowngrade, false);
-    std::string curReleaseType = android::base::GetProperty(kPropReleaseType, "");
-
-    // Iterate the entries. Track the newest compatible build (highest datetime).
-    // Entries are flat JSON objects separated by "},{"; scan each object's fields.
-    // We find object boundaries by braces to keep field scans within one entry.
-    bool foundAny = false;
-    long long bestDate = curDate;  // must beat the current build (unless allowDowngrade)
-
-    size_t pos = respStart;
-    while (pos < body.size()) {
-        size_t objStart = body.find('{', pos);
-        if (objStart == std::string::npos) break;
-        // find matching close brace (entries are flat: no nested objects expected,
-        // but handle nesting defensively).
-        int depth = 0;
-        size_t objEnd = std::string::npos;
-        for (size_t q = objStart; q < body.size(); ++q) {
-            char c = body[q];
-            if (c == '{') depth++;
-            else if (c == '}') {
-                depth--;
-                if (depth == 0) { objEnd = q; break; }
-            }
-        }
-        if (objEnd == std::string::npos) break;
-
-        std::string obj = body.substr(objStart, objEnd - objStart + 1);
-        pos = objEnd + 1;
-
-        std::string sVersion, sFilename, sUrl, sRomtype;
-        std::string sDatetime, sSize;
-        scanStringField(obj, 0, "version",  &sVersion,  nullptr);
-        scanStringField(obj, 0, "filename", &sFilename, nullptr);
-        scanStringField(obj, 0, "url",      &sUrl,      nullptr);
-        scanStringField(obj, 0, "romtype",  &sRomtype,  nullptr);
-        scanNumberField(obj, 0, "datetime", &sDatetime);
-        scanNumberField(obj, 0, "size",     &sSize);
-
-        long long entryDate = atoll(sDatetime.c_str());
-        uint64_t  entrySize = static_cast<uint64_t>(strtoull(sSize.c_str(), nullptr, 10));
-
-        // --- Compatibility (port of Utils.canInstall + the romtype check) ---
-        // 1) timestamp: newer than current, unless downgrading is allowed.
-        bool tsOk = allowDowngrade || (entryDate > curDate);
-        // 2) version: entry version must NOT be older than the current version
-        //    (numerically per dotted part, so 1.10 is not older than 1.9). This is the
-        //    GammaOS-relaxed rule.
-        bool verOk = otaCompareVersions(sVersion, cmpVersion) >= 0;
-        // 3) romtype must match the current release type, case-insensitive.
-        bool typeOk = !curReleaseType.empty() &&
-                      (strcasecmp(sRomtype.c_str(), curReleaseType.c_str()) == 0);
-
-        if (!(tsOk && verOk && typeOk)) {
-            NOC_I("ota: skip entry %s (ts=%d ver=%d type=%d, datetime=%lld cur=%lld)",
-                  sFilename.c_str(), tsOk, verOk, typeOk, entryDate, curDate);
-            continue;
-        }
-
-        // Newest wins.
-        if (!foundAny || entryDate > bestDate) {
-            foundAny         = true;
-            bestDate         = entryDate;
-            info.available   = true;
-            info.version     = sVersion;
-            info.filename    = sFilename;
-            info.url         = sUrl;
-            info.size        = entrySize;
-        }
-    }
-
-    if (info.available) {
+    if (answer == nanoota::Answer::Update) {
+        info.available = true;
+        info.version = best.version;
+        info.filename = best.filename;
+        info.url = best.url;
+        info.size = best.size;
         NOC_I("ota: update available %s (%s) size=%llu url=%s",
               info.version.c_str(), info.filename.c_str(),
-              (unsigned long long)info.size, info.url.c_str());
+              (unsigned long long)info.size, logUrl(info.url).c_str());
     } else {
         NOC_I("ota: no compatible update for %s/%s (current %s)",
               device.c_str(), variant.c_str(), curVersion.c_str());
@@ -502,8 +355,8 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
         return false;
     }
 
-    if (info.url.empty() || info.filename.empty()) {
-        NOC_E("ota: download requested with empty url/filename");
+    if (info.url.empty() || info.filename.empty() || info.size == 0) {
+        NOC_E("ota: download requested without url, filename or size");
         report(0, "Invalid update");
         return false;
     }
@@ -518,7 +371,9 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
 
     mkdirs(kOtaDir);
 
-    std::string zipPath = std::string(kOtaDir) + "/" + info.filename;
+    // A name of its own, not the server's: a package the user copied here stays, and the storage-media
+    // list does not show a download.
+    std::string zipPath = std::string(kOtaDir) + "/download.part";
     // Start from a clean slate for this download.
     unlink(zipPath.c_str());
 
@@ -527,13 +382,12 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
     // Spawn curl in the background so the caller thread can poll the growing file
     // size against info.size and report download progress (0..90). We do NOT rely
     // on curl's own progress meter (it goes to a /dev/null'd stderr).
-    std::vector<std::string> curlArgv = {
-        "/system/bin/curl",
-        "-fL",                  // fail on HTTP error, follow redirects
-        "--connect-timeout", "30",
-        "-o", zipPath,
-        info.url,
-    };
+    // -fL: fail on HTTP error, follow redirects. A big package may take hours; one minute with next to
+    // nothing arriving ends it.
+    std::vector<std::string> curlArgv = nanoota::fetchArgs(
+            {"-fL", "--connect-timeout", "30", "--speed-limit", "1024", "--speed-time", "60"},
+            info.size, zipPath, info.url);
+    curlArgv.insert(curlArgv.begin(), "/system/bin/curl");
 
     // Build argv for a manual fork (we want the pid to poll + waitpid).
     std::vector<char*> cargv;
@@ -560,39 +414,34 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
 
     // Parent: poll while curl runs.
     int status = 0;
+    bool ended = false;   // its exit status is known
     for (;;) {
         pid_t w = waitpid(pid, &status, WNOHANG);
-        if (w == pid) break;               // curl exited
+        if (w == pid) { ended = true; break; }   // curl exited
         if (w < 0) {
             if (errno == EINTR) continue;
             NOC_E("ota: waitpid(curl) failed: %s", strerror(errno));
             break;
         }
-        // Still running: report growing-file progress mapped to 0..90.
-        if (info.size > 0) {
-            uint64_t have = fileSizeBytes(zipPath);
-            if (have > info.size) have = info.size;
-            int pct = static_cast<int>((have * 90ULL) / info.size);
-            if (pct < 0) pct = 0;
-            if (pct > 90) pct = 90;
-            report(pct, "Downloading");
-        } else {
-            report(0, "Downloading");
-        }
+        // Still running: report growing-file progress mapped to 0..90. More than was announced is
+        // not the package (an older curl minds --max-filesize only when the server names a length).
+        const uint64_t have = fileSizeBytes(zipPath);
+        if (have > info.size) kill(pid, SIGKILL);
+        report(nanoota::percentOf(have, info.size) * 90 / 100, "Downloading");
         // Poll ~4x/sec.
         struct timespec ts { 0, 250L * 1000L * 1000L };
         nanosleep(&ts, nullptr);
     }
 
-    int curlRc = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    int curlRc = ended && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     if (curlRc != 0) {
-        NOC_E("ota: download failed (curl rc %d) url=%s", curlRc, info.url.c_str());
+        NOC_E("ota: download failed (curl rc %d) url=%s", curlRc, logUrl(info.url).c_str());
         unlink(zipPath.c_str());  // clean up partial
         report(0, "Download failed");
         return false;
     }
 
-    // Sanity: the downloaded size should match the manifest if it was provided.
+    // Sanity: the downloaded size must match the manifest.
     uint64_t got = fileSizeBytes(zipPath);
     if (got == 0) {
         NOC_E("ota: download produced an empty file");
@@ -600,7 +449,7 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
         report(0, "Download failed");
         return false;
     }
-    if (info.size > 0 && got != info.size) {
+    if (got != info.size) {
         NOC_W("ota: size mismatch (got %llu, expected %llu) for %s",
               (unsigned long long)got, (unsigned long long)info.size,
               info.filename.c_str());
@@ -612,36 +461,12 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
     NOC_I("ota: downloaded %s (%llu bytes)", zipPath.c_str(), (unsigned long long)got);
     report(90, "Extracting");
 
-    // Fresh package dir.
-    removeTree(kPackageDir);
-    mkdirs(kPackageDir);
-
-    // Extract with unzip -o <zip> -d <packageDir>.
-    std::vector<std::string> unzipArgv = {
-        "/system/bin/unzip",
-        "-o",
-        zipPath,
-        "-d", kPackageDir,
-    };
-    int unzipRc = runProcess(unzipArgv);
-    if (unzipRc != 0) {
-        NOC_E("ota: unzip failed (rc %d) for %s", unzipRc, zipPath.c_str());
-        removeTree(kPackageDir);
-        // Leave the (verified) zip in place so a retry can re-extract without
-        // re-downloading; but a failed extract usually means a corrupt zip, so
-        // drop it to force a clean re-download.
-        unlink(zipPath.c_str());
-        report(90, "Extract failed");
-        return false;
-    }
-
-    // Verify the staged package.
-    std::string manifest = std::string(kPackageDir) + "/manifest.json";
-    if (!fileExists(manifest)) {
-        NOC_E("ota: no manifest.json in staged package %s", kPackageDir);
-        removeTree(kPackageDir);
-        unlink(zipPath.c_str());
-        report(90, "Invalid package");
+    // Unpacked and checked as a package from storage media is.
+    const OtaUnpackStatus st = otaUnpackPackage(zipPath, std::function<bool()>(),
+                                                [&](int p) { report(90 + p / 10, "Extracting"); });
+    unlink(zipPath.c_str());
+    if (st.result != OtaUnpackResult::Ok) {
+        report(90, st.result == OtaUnpackResult::Invalid ? "Invalid package" : "Extract failed");
         return false;
     }
 
@@ -652,21 +477,6 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
 
 // ---- Storage-media package: unpacked to the private folder before it is confirmed --------
 
-// A zip member name that stays inside the package folder.
-static bool safeMemberName(const std::string& n) {
-    if (n.empty() || n[0] == '/' || n.find('\\') != std::string::npos || n.find('\0') != std::string::npos)
-        return false;
-    size_t i = 0;
-    while (i <= n.size()) {
-        size_t e = n.find('/', i);
-        if (e == std::string::npos) e = n.size();
-        const std::string seg = n.substr(i, e - i);
-        if (seg == "..") return false;
-        i = e + 1;
-    }
-    return true;
-}
-
 namespace {
 struct UnpackSink {
     int fd;
@@ -675,12 +485,16 @@ struct UnpackSink {
     const std::function<void(int)>* progress;
     int lastPct;
     bool stopped;
+    nanoota::MemberCheck file;   // the one being written
+    uLong crc;
 };
 }  // namespace
 
 static bool unpackWrite(const uint8_t* buf, size_t len, void* cookie) {
     UnpackSink& s = *static_cast<UnpackSink*>(cookie);
     if (*s.cancelled && (*s.cancelled)()) { s.stopped = true; return false; }
+    if (!s.file.take(len)) return false;
+    s.crc = crc32(s.crc, buf, (uInt)len);
     size_t off = 0;
     while (off < len) {
         const ssize_t n = write(s.fd, buf + off, len - off);
@@ -689,7 +503,7 @@ static bool unpackWrite(const uint8_t* buf, size_t len, void* cookie) {
         off += (size_t)n;
     }
     s.done += len;
-    const int pct = s.total ? (int)(s.done * 100 / s.total) : 100;
+    const int pct = nanoota::percentOf(s.done, s.total);
     if (pct != s.lastPct && *s.progress) { s.lastPct = pct; (*s.progress)(pct); }
     return true;
 }
@@ -715,9 +529,9 @@ OtaUnpackStatus otaUnpackPackage(const std::string& zip, const std::function<boo
         int32_t r;
         while ((r = Next(cookie, &m.e, &m.name)) == 0) {
             if (!m.name.empty() && m.name.back() == '/') continue;   // folders are made as needed
-            if (!safeMemberName(m.name)) { bad = true; break; }
+            if (!nanoota::safeMemberName(m.name)) { bad = true; break; }
             if (m.name == "manifest.json") manifest = true;
-            total += m.e.uncompressed_length;
+            total = nanoota::addSizes(total, m.e.uncompressed_length);
             members.push_back(m);
         }
         if (r < -1) bad = true;
@@ -735,23 +549,33 @@ OtaUnpackStatus otaUnpackPackage(const std::string& zip, const std::function<boo
     otaRemovePackage();
     mkdir(kOtaDir, 0700);
     chmod(kOtaDir, 0700);
-    mkdir(kPackageDir, 0700);
+    // Made here, so it is new, empty and Nano's own. One that is still there could not be removed, and what
+    // is left in it would go to the flasher with the new package.
+    if (mkdir(kPackageDir, 0700) != 0) {
+        NOC_E("ota: could not make %s anew: %s", kPackageDir, strerror(errno));
+        CloseArchive(za);
+        return st;   // Failed
+    }
     struct statvfs vfs{};
     const uint64_t margin = 64ull << 20;   // room for the flasher's log and staging files
     if (statvfs(kOtaDir, &vfs) == 0) {
         const uint64_t avail = (uint64_t)vfs.f_bavail * vfs.f_frsize;
-        if (total + margin > avail) {
+        const uint64_t need = nanoota::addSizes(total, margin);
+        if (need > avail) {
             CloseArchive(za);
             st.result = OtaUnpackResult::NoSpace;
-            st.needBytes = total + margin;
+            st.needBytes = need;
             st.freeBytes = avail;
             return st;
         }
     }
 
-    UnpackSink sink{-1, 0, total, &cancelled, &progress, -1, false};
+    UnpackSink sink{-1, 0, total, &cancelled, &progress, -1, false, nanoota::MemberCheck(0, 0), 0};
     bool ok = true;
     for (const Member& m : members) {
+        if (cancelled && cancelled()) { sink.stopped = true; ok = false; break; }   // an empty file writes nothing
+        sink.file = nanoota::MemberCheck(m.e.uncompressed_length, m.e.crc32);
+        sink.crc = crc32(0L, Z_NULL, 0);
         const std::string out = std::string(kPackageDir) + "/" + m.name;
         for (size_t sl = out.find('/', strlen(kPackageDir) + 1); sl != std::string::npos; sl = out.find('/', sl + 1))
             mkdir(out.substr(0, sl).c_str(), 0700);
@@ -759,7 +583,7 @@ OtaUnpackStatus otaUnpackPackage(const std::string& zip, const std::function<boo
         if (sink.fd < 0) { ok = false; break; }
         const int32_t r = ProcessZipEntryContents(za, &m.e, unpackWrite, &sink);
         const bool closed = close(sink.fd) == 0;
-        if (r != 0 || !closed) { ok = false; break; }
+        if (r != 0 || !closed || !sink.file.whole((uint32_t)sink.crc)) { ok = false; break; }
     }
     CloseArchive(za);
     if (ok) sync();
@@ -779,7 +603,8 @@ void otaRemovePackage() {
 }
 
 void otaDropStalePackage() {
-    if (android::base::GetProperty("init.svc.gammaos-ota", "") == "running") return;
+    if (nanoota::flasherHasPackage(android::base::GetProperty("init.svc.gammaos-ota", ""),
+                                   android::base::GetProperty("sys.gammaos.ota.prestage", ""))) return;
     if (fileExists(kPackageDir)) removeTree(kPackageDir);
 }
 

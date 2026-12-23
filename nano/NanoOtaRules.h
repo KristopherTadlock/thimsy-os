@@ -14,9 +14,13 @@
  * limitations under the License.
  */
 
-// System Update's rules that need no device (NanoMenuOta.cpp, platform/firmware/Updater.cpp): which
-// files its browser lists, and when Android's flasher counts as gone.
+// System Update's rules that need no device (NanoMenuOta.cpp, NanoOtaCheck.cpp,
+// platform/firmware/Updater.cpp): which files its browser lists, when Android's flasher counts as gone, what
+// an Android package's files are held to while they are unpacked, and what the online check takes from its
+// server's answer.
 #pragma once
+
+#include <strings.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -24,6 +28,9 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "NanoJson.h"
+#include "NanoOtaCheck.h"   // otaCompareVersions
 
 namespace nanoota {
 
@@ -82,5 +89,125 @@ class FlasherWatch {
     int mPercent = 0;
     bool mSeen = false;
 };
+
+// ---- Android's package, unpacked before it is confirmed (NanoOtaCheck.cpp, otaUnpackPackage) ----
+
+// Whether an unpacked package belongs to the flasher and must be left alone by a Nano that starts: its
+// service runs, or Nano has asked init to start it (the key is empty again after a restart of the device).
+inline bool flasherHasPackage(const std::string& service, const std::string& prestage) {
+    return service == "running" || prestage == "1";
+}
+
+// A zip member's name that stays inside the package folder.
+inline bool safeMemberName(const std::string& n) {
+    if (n.empty() || n[0] == '/' || n.find('\\') != std::string::npos || n.find('\0') != std::string::npos)
+        return false;
+    size_t i = 0;
+    while (i <= n.size()) {
+        size_t e = n.find('/', i);
+        if (e == std::string::npos) e = n.size();
+        const std::string seg = n.substr(i, e - i);
+        if (seg == "..") return false;
+        i = e + 1;
+    }
+    return true;
+}
+
+// The sizes are the zip's own word: a sum of them stops at the top instead of starting again at 0.
+inline uint64_t addSizes(uint64_t a, uint64_t b) { return a > UINT64_MAX - b ? UINT64_MAX : a + b; }
+
+inline int percentOf(uint64_t done, uint64_t total) {
+    if (done >= total) return 100;
+    return total > UINT64_MAX / 100 ? (int)(done / (total / 100)) : (int)(done * 100 / total);
+}
+
+// One file while it is unpacked, held to what the zip says of it. libziparchive looks at the length only
+// after the last byte, and never at the checksum.
+class MemberCheck {
+ public:
+    MemberCheck(uint64_t size, uint32_t crc) : mSize(size), mCrc(crc) {}
+    // The next n bytes may be written: the file is not longer than the space check counted.
+    bool take(uint64_t n) {
+        if (n > mSize - mDone) return false;
+        mDone += n;
+        return true;
+    }
+    // All of it came out, and it is what was packed.
+    bool whole(uint32_t crc) const { return mDone == mSize && crc == mCrc; }
+
+ private:
+    uint64_t mSize, mDone = 0;
+    uint32_t mCrc;
+};
+
+// ---- The online check and download (off: nano::kOnlineOtaEnabled) ----
+
+constexpr uint64_t kMaxAnswerBytes = 1u << 20;   // the server's list of builds is a few KB
+
+// curl's arguments for one address: options, then HTTPS only (redirects too), no more than maxBytes, and the
+// address behind "--", so that no address is read as an option.
+inline std::vector<std::string> fetchArgs(std::vector<std::string> options, uint64_t maxBytes,
+                                          const std::string& out, const std::string& url) {
+    for (const std::string& a : {std::string("--proto"), std::string("=https"), std::string("--proto-redir"),
+                                 std::string("=https"), std::string("--max-filesize"),
+                                 std::to_string(maxBytes), std::string("-o"), out, std::string("--"), url})
+        options.push_back(a);
+    return options;
+}
+
+// The installed system, as the server's entries are compared with it.
+struct InstalledBuild {
+    std::string version, releaseType;
+    int64_t date = 0;               // seconds, UTC
+    bool allowDowngrade = false;
+};
+
+struct PublishedBuild {
+    std::string version, filename, url;
+    uint64_t size = 0;
+    int64_t date = 0;
+};
+
+// A whole number above 0 that a double holds exactly; 0 for anything else.
+inline int64_t positiveWhole(const android::njson::Value* v) {
+    if (!v || !v->isNumber() || android::njson::nonFinite(v->num)) return 0;
+    if (v->num < 1.0 || v->num > 9007199254740992.0) return 0;
+    const int64_t n = (int64_t)v->num;
+    return (double)n == v->num ? n : 0;
+}
+
+// Unreadable: not the server's format, or nothing to offer while an entry is broken (that is no "up to date").
+enum class Answer { Unreadable, NoUpdate, Update };
+
+// The newest entry of {"response":[...]} that this device may install: of the same release type, not an older
+// version, and built later than the installed system (unless downgrading is allowed).
+inline Answer newestBuild(const std::string& body, const InstalledBuild& now, PublishedBuild* out) {
+    android::njson::Value root;
+    if (body.size() > kMaxAnswerBytes || !android::njson::parse(body, &root, 65536)) return Answer::Unreadable;
+    const android::njson::Value* list = root.find("response");
+    if (!list || !list->isArray()) return Answer::Unreadable;
+    bool found = false, broken = false;
+    for (const android::njson::Value& e : list->arr) {
+        PublishedBuild b;
+        b.version = e.getString("version");
+        b.filename = e.getString("filename");
+        b.url = e.getString("url");
+        b.size = (uint64_t)positiveWhole(e.find("size"));
+        b.date = positiveWhole(e.find("datetime"));
+        const std::string type = e.getString("romtype");
+        if (b.version.empty() || b.filename.empty() || b.size == 0 || b.date == 0 || type.empty() ||
+            strncasecmp(b.url.c_str(), "https://", 8) != 0) {
+            broken = true;
+            continue;
+        }
+        if (strcasecmp(type.c_str(), now.releaseType.c_str()) != 0) continue;
+        if (nano::otaCompareVersions(b.version, now.version) < 0) continue;
+        if (!now.allowDowngrade && b.date <= now.date) continue;
+        if (found && b.date <= out->date) continue;
+        found = true;
+        *out = std::move(b);
+    }
+    return found ? Answer::Update : broken ? Answer::Unreadable : Answer::NoUpdate;
+}
 
 }  // namespace nanoota

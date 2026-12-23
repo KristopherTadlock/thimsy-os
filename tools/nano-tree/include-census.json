@@ -1896,9 +1896,18 @@
   "NanoOtaCheck.cpp": {
    "includes": [
     "lib:libziparchive:ziparchive/zip_archive.h",
+    "lib:zlib:zlib.h",
+    "nano:NanoLogUrl.h",
     "nano:NanoOtaCheck.h",
+    "nano:NanoOtaRules.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/android/log.h"
+   ]
+  },
+  "NanoOtaRules.h": {
+   "includes": [
+    "nano:NanoJson.h",
+    "nano:NanoOtaCheck.h"
    ]
   },
   "NanoOverlayPause.h": {
@@ -9104,6 +9113,9 @@
    "needs": {
     "lib:libziparchive": [
      "ziparchive/zip_archive.h"
+    ],
+    "lib:zlib": [
+     "zlib.h"
     ]
    }
   },
