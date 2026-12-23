@@ -309131,7 +309131,7 @@ index 22c715c..c0f0e75 100644
      std::unordered_map<int, VirtualEffect> mEffects;
  };
 diff --git a/frameworks/native/services/gammapad/GamepadManager.cpp b/frameworks/native/services/gammapad/GamepadManager.cpp
-index 77d0b8b..89ad65e 100644
+index 77d0b8b..a8cb691 100644
 --- a/frameworks/native/services/gammapad/GamepadManager.cpp
 +++ b/frameworks/native/services/gammapad/GamepadManager.cpp
 @@ -1,6 +1,9 @@
@@ -310656,7 +310656,7 @@ index 77d0b8b..89ad65e 100644
      return true;
  }
  
-@@ -1715,4 +2167,1286 @@ void GamepadManager::recoverHiddenNodes() {
+@@ -1715,4 +2167,1287 @@ void GamepadManager::recoverHiddenNodes() {
      unlink(HIDDEN_NODES_FILE);
  }
  
@@ -311388,6 +311388,7 @@ index 77d0b8b..89ad65e 100644
 +bool GamepadManager::slotWrite(int slot, int memberId, const struct input_event& ev,
 +                               bool sourceNintendo) {
 +    if (slot < 1) return false;  // waiting: grabbed and silent
++    if (android::padslots::outputEcho(ev.type)) return false;
 +    VirtualGamepad* pad = slotPad(slot);
 +    if (!pad) return false;
 +    android::padslots::SlotOutput& out = mSlotOut[slot];
@@ -337124,10 +337125,10 @@ index 0000000..56fce3c
 +}
 diff --git a/frameworks/native/services/gammapad/PadSlots.h b/frameworks/native/services/gammapad/PadSlots.h
 new file mode 100644
-index 0000000..99c34db
+index 0000000..c7cb209
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/PadSlots.h
-@@ -0,0 +1,1435 @@
+@@ -0,0 +1,1443 @@
 +// Player slots core logic (padmerge56, player_slots_plan.md §6, §7.4, §7.5, §7.8).
 +// Header-only, no Android dependency: gammapad includes it, host tests run it.
 +#pragma once
@@ -338268,6 +338269,14 @@ index 0000000..99c34db
 +    int64_t mSeq = 0;
 +};
 +
++// What the pad is told, not what it says: a vibration or light command written to a node comes back on
++// it as an event (seen on the Cube's kernel 5.4). Passed on to the slot's device, a vibration went
++// uinput -> gammapad -> the pad and round again: the pad vibrated without end (test 57, player 2).
++inline bool outputEcho(int type) {
++    return type == 0x15 || type == 0x17 ||   // EV_FF, EV_FF_STATUS
++           type == 0x11 || type == 0x12;     // EV_LED, EV_SND
++}
++
 +// ---- §7.7 Vibrate decision (T-G22..T-G25) ----
 +inline constexpr int kVibrateEffectKey = -2;
 +inline constexpr int kVibrateMagnitude = 0xB333;  // 70%
@@ -338565,10 +338574,10 @@ index 0000000..99c34db
 +}  // namespace android::padslots
 diff --git a/frameworks/native/services/gammapad/test/PadSlots_test.cpp b/frameworks/native/services/gammapad/test/PadSlots_test.cpp
 new file mode 100644
-index 0000000..c12c0f7
+index 0000000..ab6017f
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/test/PadSlots_test.cpp
-@@ -0,0 +1,879 @@
+@@ -0,0 +1,884 @@
 +// PadSlots core (PadSlots.h): identity, gate, merger and the players.txt
 +// grammar, in gammapad_unit_tests (test/*_test.cpp glob; GoogleTest main).
 +#include <gtest/gtest.h>
@@ -339447,6 +339456,11 @@ index 0000000..c12c0f7
 +    EXPECT_EQ(8, placeNode({{8, "s", true, false}}, "s", 3, true, true).id);
 +    // A key-only node joins the pad on its own USB device.
 +    EXPECT_EQ(9, placeNode({{8, "s", true, true, false}, {9, "s#2", true, true, true}}, "s", 0, false, true).id);
++}
++
++TEST(PadSlots, AVibrationCommandIsNotInput) {
++    for (int type : {0x15, 0x17, 0x11, 0x12}) EXPECT_TRUE(outputEcho(type)) << type;   // FF, FF_STATUS, LED, SND
++    for (int type : {0, 1, 2, 3, 4, 5}) EXPECT_FALSE(outputEcho(type)) << type;   // SYN, KEY, REL, ABS, MSC, SW
 +}
 diff --git a/system/sepolicy/private/gammapad.te b/system/sepolicy/private/gammapad.te
 index 6255a82..ff208c4 100644
