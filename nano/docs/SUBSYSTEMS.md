@@ -65,6 +65,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 ## Audio + video engines
 
 - `NanoAudio.cpp` / `.h` — standalone audio decode (AMediaCodec worker + AAudio, FFT).
+- `NanoAudioCore.h` — its plain parts: sample ring, position clock, callback gate, menu sound voices, WAV (host-tested).
 - `NanoVideo.cpp` / `.h` — hardware video decode (AMediaCodec -> GLConsumer surface).
 
 ## Demuxers + codecs

@@ -99,6 +99,7 @@ NanoWifiResult_test	-	-
 NanoWriteBuffer_test	NanoWriteBuffer.cpp	-
 ShadeCompile_test	-	-
 NanoAtomicFile_test	-	-
+NanoAudioCore_test	-	-
 NanoLowMem_test	-	-
 NanoSearchEngines_test	-	-
 NanoControlCenterRules_test	-	-
