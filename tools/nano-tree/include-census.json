@@ -6545,6 +6545,13 @@
     "nano:test/unit/nano_test_util.h"
    ]
   },
+  "test/unit/NanoDvbSub_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoDvbSub.h",
+    "nano:test/unit/nano_test_fs.h"
+   ]
+  },
   "test/unit/NanoEmuDefs_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -7928,7 +7935,8 @@
   },
   "NanoDvbSub.cpp": {
    "modules": [
-    "gammaos-nano"
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
    ],
    "needs": {}
   },
@@ -10813,6 +10821,12 @@
    "needs": {}
   },
   "test/unit/NanoDsLayout_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoDvbSub_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

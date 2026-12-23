@@ -6027,8 +6027,7 @@ private:
     std::atomic<bool> mVidDvbAbort{false};      // cancel a long decode on deselect/teardown
     std::string       mVidDvbPath;              // .ts being decoded
     int               mVidDvbPid = -1;          // subtitle PID (from probe)
-    GLuint            mVidDvbTex = 0;            // currently uploaded region bitmap
-    int               mVidDvbTexRegion = -1;    // which region index mVidDvbTex holds
+    std::vector<std::pair<int, GLuint>> mVidDvbTexs;   // the regions on screen: index and picture
     void vidDvbSelect(const std::string& file, int pid);   // start the background decode
     void vidDvbFree();                                     // join the worker + free all
 

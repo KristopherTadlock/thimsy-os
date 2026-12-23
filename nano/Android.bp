@@ -903,6 +903,7 @@ cc_test_host {
         "NanoHakuxSetup.cpp",
         "NanoMaliSx2Upgrade.cpp",
         "NanoAppRefresh.cpp",
+        "NanoDvbSub.cpp",
         "NanoRomSeed.cpp",
         "NanoM64Library.cpp",
         "NanoScummvmList.cpp",

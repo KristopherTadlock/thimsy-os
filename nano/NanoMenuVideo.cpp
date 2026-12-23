@@ -2353,8 +2353,10 @@ void NanoMenu::vidDvbSelect(const std::string& file, int pid) {
     mVidDvb = new NanoDvbSub();
     NanoDvbSub* dvb = mVidDvb;
     std::string path = file; int p = pid;
-    mVidDvbThread = std::thread([this, dvb, path, p]() {
-        dvb->open(path, p, &mVidDvbAbort);
+    // The subtitle times count from the same zero as the position they are compared with.
+    const NanoDvbSub::Zero zero = mVidTsMode ? NanoDvbSub::Zero::FirstVideo : NanoDvbSub::Zero::EarliestStream;
+    mVidDvbThread = std::thread([this, dvb, path, p, zero]() {
+        dvb->open(path, p, &mVidDvbAbort, zero);
         mVidDvbReady.store(true);
         mVidDvbLoading.store(false);
     });
@@ -2365,8 +2367,8 @@ void NanoMenu::vidDvbFree() {
     mVidDvbAbort.store(true);                   // unblock a long streaming decode
     if (mVidDvbThread.joinable()) mVidDvbThread.join();
     if (mVidDvb) { mVidDvb->close(); delete mVidDvb; mVidDvb = nullptr; }
-    if (mVidDvbTex) { glDeleteTextures(1, &mVidDvbTex); mVidDvbTex = 0; }
-    mVidDvbTexRegion = -1;
+    for (auto& t : mVidDvbTexs) glDeleteTextures(1, &t.second);
+    mVidDvbTexs.clear();
     mVidDvbReady.store(false); mVidDvbLoading.store(false);
     mVidDvbPath.clear(); mVidDvbPid = -1;
 }
@@ -4116,32 +4118,35 @@ bool NanoMenu::renderVideoPlayer() {
     }
 
     // Layer 1b (DVB): bitmap subtitle regions (NanoDvbSub), scaled from the DVB
-    // display canvas to the screen. Decoded off-thread; drawn only once ready. The
-    // region bitmap is cached in mVidDvbTex and only re-uploaded when it changes.
+    // display canvas to the screen. Decoded off-thread; drawn only once ready. Each
+    // region on screen has its own texture (two lines are often two regions), made
+    // once when the region comes on.
     if (mVidSubCur >= 0 && mVidSubCur < (int)mVidSubTracks.size() &&
         mVidSubTracks[mVidSubCur].dvb && mVidDvb && mVidDvbReady.load()) {
         double tc = mVideoTest->position();
         const std::vector<NanoDvbSub::Region>& regions = mVidDvb->regions();
-        int dw = mVidDvb->displayWidth(), dh = mVidDvb->displayHeight();
-        if (dw < 1) dw = 720;
-        if (dh < 1) dh = 576;
-        float sx = (float)W / (float)dw, sy = (float)H / (float)dh;
+        size_t shown = 0;
         for (int ri = 0; ri < (int)regions.size(); ri++) {
             const NanoDvbSub::Region& r = regions[ri];
-            if (tc < r.startSec || tc >= r.endSec) continue;
-            if (r.w <= 0 || r.h <= 0 || (int)r.rgba.size() < r.w * r.h * 4) continue;
-            if (mVidDvbTexRegion != ri || !mVidDvbTex) {
-                if (!mVidDvbTex) glGenTextures(1, &mVidDvbTex);
-                glBindTexture(GL_TEXTURE_2D, mVidDvbTex);
+            if (tc < r.startSec) break;                    // sorted by their start
+            if (tc >= r.endSec) continue;
+            if (shown == mVidDvbTexs.size()) mVidDvbTexs.emplace_back(-1, 0u);
+            auto& slot = mVidDvbTexs[shown++];
+            if (slot.first != ri) {
+                std::vector<uint8_t> rgba;
+                r.paint(rgba);
+                if (!slot.second) glGenTextures(1, &slot.second);
+                glBindTexture(GL_TEXTURE_2D, slot.second);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
                 glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, r.w, r.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, r.rgba.data());
-                mVidDvbTexRegion = ri;
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, r.w, r.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+                slot.first = ri;
             }
-            drawIconTex(mVidDvbTex, r.x * sx, r.y * sy, r.w * sx, r.h * sy, 1.0f, 1.0f, 1.0f, et);
+            const float sx = (float)W / (float)r.canvasW, sy = (float)H / (float)r.canvasH;
+            drawIconTex(slot.second, r.x * sx, r.y * sy, r.w * sx, r.h * sy, 1.0f, 1.0f, 1.0f, et);
         }
     }
 
