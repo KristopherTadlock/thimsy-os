@@ -1143,3 +1143,61 @@ TEST(DolphinWiiData, UserProfileCopyChangesOnlyTheDeviceLine) {
     EXPECT_EQ("My Kart", dolwii::gameProfile1("[Core]\nA = 1\n[Controls]\nWiimoteProfile1 = My Kart\n"));
     EXPECT_EQ("", dolwii::gameProfile1("[Controls]\nWiimoteProfile2 = X\n"));
 }
+
+// One bind the user adds to the Wii Remote 1 Thimsy filled makes it theirs: a later version of the layout
+// does not take the bind away.
+TEST(DolphinWiiRun, ABindAddedToThimsysLayoutIsKept) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    dolwii::Places p = places(t);
+    dolwii::run(p);
+    std::string mine = slurp(t / "files/Config/WiimoteNew.ini");
+    mine.insert(mine.find("[Wiimote2]"), "Swing/Forward = `Button Y`\n");
+    put(t / "files/Config/WiimoteNew.ini", mine);
+    for (auto& pr : p.data.profiles)   // the next version of the layout
+        if (pr.name == "Thimsy Nunchuk") pr.text += "IR/Total Yaw = 20\n";
+    dolwii::run(p);
+    EXPECT_EQ(mine, slurp(t / "files/Config/WiimoteNew.ini"));
+}
+
+// Dolphin adds "Source = 1" (an emulated remote) to Wii Remote 1 when it saves the file: no change of the
+// user's, so a game's layout saved with it is still put back, and the line stays.
+TEST(DolphinWiiRun, ALeakSavedWithTheRemotesSourceIsPutBack) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    dolwii::Places launch = places(t);
+    launch.launchId3 = "SOU";
+    dolwii::run(launch);
+    std::string leaked = leakedSkyward();
+    leaked.insert(leaked.find("[Wiimote2]"), "Source = 1\r\n");
+    put(t / "files/Config/WiimoteNew.ini", leaked);
+    dolwii::run(places(t));
+    const std::string fixed = slurp(t / "files/Config/WiimoteNew.ini");
+    EXPECT_TRUE(isNunchuk(fixed));
+    EXPECT_EQ("1", value(dolwii::sectionLines(fixed, "Wiimote1"), "Source"));
+}
+
+// A second game launched while Dolphin's process is still there (cached): its layout is the one watched
+// for, so it is put back too. A leak of the first game that still waits keeps the first game's watch.
+TEST(DolphinWiiRun, ALaunchIntoACachedDolphinIsWatched) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    dolwii::Places first = places(t);
+    first.launchId3 = "RMG";
+    dolwii::run(first);
+    dolwii::Places second = places(t);
+    second.launchId3 = "SOU";
+    second.running.insert("org.dolphinemu.dolphinemu");
+    const std::string before = slurp(t / "files/Config/WiimoteNew.ini");
+    dolwii::run(second);
+    EXPECT_EQ(before, slurp(t / "files/Config/WiimoteNew.ini"));
+    put(t / "files/Config/WiimoteNew.ini", leakedSkyward());
+    // Another launch before Dolphin is gone: Skyward Sword's leak is still there, and still known.
+    dolwii::Places third = places(t);
+    third.launchId3 = "RMG";
+    third.running.insert("org.dolphinemu.dolphinemu");
+    dolwii::run(third);
+    EXPECT_EQ(leakedSkyward(), slurp(t / "files/Config/WiimoteNew.ini"));
+    dolwii::run(places(t));
+    EXPECT_TRUE(isNunchuk(slurp(t / "files/Config/WiimoteNew.ini")));
+}

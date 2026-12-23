@@ -1031,6 +1031,25 @@ struct Run {
         const std::string next = launchProfile();
         if (t != text || next != watched) remember(key, sectionLines(t, "Wiimote1"), "written", next);
     }
+
+    // A launch while Dolphin still has a process (cached after the last game): WiimoteNew.ini waits, but
+    // the watch is Thimsy's own record and moves to this game, or a leak during it would read as the
+    // user's choice for good. Not while Wii Remote 1 holds anything but Thimsy's layout: that may be the
+    // earlier game's leak, still to be put back.
+    void watchLaunch(const std::string& config) {
+        const std::string next = launchProfile();
+        const Profile* nunchuk = p.data.profile(kDefaultProfile);
+        if (next.empty() || !nunchuk) return;
+        const std::string path = config + "/WiimoteNew.ini";
+        const std::string key = path + "#Wiimote1";
+        nanoowned::FileRecord rec;
+        std::string text;
+        if (!own(key, &rec) || stateOf(rec) != "written" || kindOf(path) != 1 || !readText(path, &text)) return;
+        const Lines now = sectionLines(text, "Wiimote1");
+        auto lw = rec.values.find("launch");
+        if (sameBinds(now, profileLines(*nunchuk, pad)) && (lw == rec.values.end() || lw->second != next))
+            remember(key, now, "written", next);
+    }
 };
 
 }  // namespace
@@ -1095,7 +1114,8 @@ Result run(const Places& p) {
             }
         }
         if (!running) run.slots56(root);
-        if (!running) run.wiimote1(root.config, fresh);
+        if (running) run.watchLaunch(root.config);
+        else run.wiimote1(root.config, fresh);
     }
     return r;
 }
