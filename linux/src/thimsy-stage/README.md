@@ -26,7 +26,9 @@ What it does:
   (`/sys/fs/cgroup/thimsy/launch-<n>/game`, found as the sibling of the stage's own cgroup):
   `cgroup.events` is watched with inotify, `cgroup.freeze` and `cgroup.kill` are written. When the
   game's main process ends, `cgroup.kill` sweeps up its helpers (gptokeyb, scripts, anything that
-  called `setsid`). When the cgroup is empty, the overlay and `thimsy-rescue` get SIGTERM (SIGKILL
+  called `setsid`). A game counts as ended by an empty cgroup only once it has been in it: the
+  session sends `spawned` right after the fork, and the child joins after its jail is set up. When the
+  cgroup is empty, the overlay and `thimsy-rescue` get SIGTERM (SIGKILL
   after 1 s) and the stage exits 0.
 - **Closes the game.** `close` runs the ladder: QUIT on RetroArch's stdin, or SIGTERM to the
   game's process group; 3 s later (launch.json's `close_grace_ms` when it has one: Joey64's 15 s)

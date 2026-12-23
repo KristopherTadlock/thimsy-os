@@ -26,13 +26,14 @@ StageSetup setupFor(bool retroarch, bool overlay = true) {
     return s;
 }
 
-// A stage at t=0 whose overlay runs as pid 50 and whose game runs as pid 100.
+// A stage at t=0 whose overlay runs as pid 50 and whose game runs as pid 100 in its cgroup.
 struct Running {
     explicit Running(bool retroarch, StageSetup setup = StageSetup(), bool useSetup = false)
         : core(StageConfig(), useSetup ? setup : setupFor(retroarch)) {
         core.start(0);
         core.overlayStarted(0, 50);
         core.gameSpawned(0, 100);
+        core.cgroupPopulated(0);
     }
     Acts verb(Ms now, const std::string& packet) { return core.verb(now, parseVerb(packet), false).acts; }
     std::string reply(Ms now, const std::string& packet) { return core.verb(now, parseVerb(packet), false).reply; }
@@ -242,6 +243,55 @@ TEST(StageCore, TheGameEndingEndsTheLaunch) {
     EXPECT_EQ(count(a, ActKind::Exit, kExitDone), 1);
     EXPECT_EQ(count(a, ActKind::SetKey, kKeyStageDisplay), 1);
     EXPECT_TRUE(r.core.done());
+}
+
+// The session tells the stage the game's pid right after the fork; the child joins its cgroup only once its
+// jail is set up. The empty cgroup read in between is not the game's end.
+TEST(StageCore, AGameThatHasNotJoinedItsCgroupYetHasNotEnded) {
+    StageCore c(StageConfig(), setupFor(false, false));
+    c.start(0);
+    c.gameSpawned(10, 100);
+    EXPECT_TRUE(c.cgroupEmptied(10).empty());
+    EXPECT_EQ(c.state(), StageCore::GameState::Running);
+    c.cgroupPopulated(40);
+    EXPECT_EQ(count(c.cgroupEmptied(5000), ActKind::Exit, kExitDone), 1);
+
+    // One that joined before `spawned` was read, and one that ended without ever joining.
+    StageCore early(StageConfig(), setupFor(false, false));
+    early.start(0);
+    early.cgroupPopulated(5);
+    early.gameSpawned(10, 100);
+    EXPECT_EQ(count(early.cgroupEmptied(20), ActKind::Exit, kExitDone), 1);
+    StageCore never(StageConfig(), setupFor(false, false));
+    never.start(0);
+    never.gameSpawned(10, 100);
+    never.gameExited(20);
+    EXPECT_EQ(count(never.cgroupEmptied(20), ActKind::Exit, kExitDone), 1);
+}
+
+TEST(StageCore, ASwitchsNextGameMayJoinLateToo) {
+    Running r(false);
+    r.verb(0, "close keep");
+    r.core.gameExited(100);
+    r.core.cgroupEmptied(100);
+    LaunchInfo info;
+    info.definition = "ppsspp";
+    info.kind = "standalone";
+    r.core.nextGame(200, info, 0);
+    r.core.gameSpawned(210, 200);
+    EXPECT_TRUE(r.core.cgroupEmptied(210).empty());
+    EXPECT_EQ(r.core.state(), StageCore::GameState::Running);
+}
+
+// Close Game before the game is in its cgroup: that cgroup.kill met nobody, so it is written again.
+TEST(StageCore, AGameThatJoinsAfterTheKillIsKilledToo) {
+    StageCore c(StageConfig(), setupFor(false));
+    c.start(0);
+    c.overlayStarted(0, 50);
+    c.gameSpawned(10, 100);
+    EXPECT_EQ(count(c.verb(20, parseVerb("close now"), false).acts, ActKind::CgroupKill), 1);
+    EXPECT_EQ(count(c.cgroupPopulated(40), ActKind::CgroupKill), 1);
+    EXPECT_TRUE(c.cgroupPopulated(41).empty());
 }
 
 TEST(StageCore, AnOverlayThatIgnoresSigtermIsKilledAndTheStageStillExits) {
@@ -687,6 +737,7 @@ TEST(StageCore, ARescueForkThatEndsAfterTheLaunchIsStopped) {
     c.start(0);
     c.overlayStarted(0, 50);
     c.gameSpawned(0, 100);
+    c.cgroupPopulated(5);
     Acts a = c.cgroupEmptied(10);                       // the rescue's fork result is still to come
     EXPECT_EQ(count(a, ActKind::SignalRescue), 0);
     EXPECT_EQ(count(a, ActKind::Exit), 0);

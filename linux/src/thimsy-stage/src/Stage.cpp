@@ -792,6 +792,7 @@ void Stage::checkCgroup() {
     if (exit_ || !cgroup_ || !cgroup_->present()) return;
     bool populated = true, frozen = false;
     if (!cgroup_->events(&populated, &frozen)) return;
+    if (populated) execute(core_->cgroupPopulated(monotonicMs()));
     if (frozen) execute(core_->cgroupFrozen(monotonicMs(), true));   // a park's wait
     if (!exit_ && !populated) execute(core_->cgroupEmptied(monotonicMs()));
 }

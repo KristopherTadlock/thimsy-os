@@ -294,10 +294,19 @@ Acts StageCore::gameExited(Ms now) {
     return ladder_.mainExited(now);
 }
 
+Acts StageCore::cgroupPopulated(Ms) {
+    // In Starting too: the game may be in before the session's `spawned` is read.
+    if (done_ || inCgroup_) return {};
+    inCgroup_ = true;
+    if (state_ == GameState::Gone || ladder_.step() != Ladder::Step::Killed) return {};
+    return {Act::log("the game joined its cgroup after the kill: cgroup.kill again"), Act::cgroupKill()};
+}
+
 Acts StageCore::cgroupEmptied(Ms now) {
     if (done_ || state_ == GameState::Starting || state_ == GameState::Gone ||
         state_ == GameState::Between)
         return {};
+    if (!inCgroup_ && !mainExited_) return {};   // the game has not joined yet
     Acts out{Act::log("the game's cgroup is empty")};
     if (keepOverlay_) {
         append(&out, enterBetween(now));
@@ -343,6 +352,7 @@ Acts StageCore::nextGame(Ms, const LaunchInfo& info, long long bootMs) {
     state_ = GameState::Starting;
     gamePid_ = 0;
     mainExited_ = false;
+    inCgroup_ = false;
     drawn_ = false;
     path_ = "unknown";
     pathWhy_.clear();

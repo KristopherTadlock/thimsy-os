@@ -120,7 +120,11 @@ class StageCore {
     Acts spawnFailed(Ms now, const std::string& why);
     // The main process ended (its pidfd, or the session's `exited`; the second report is ignored).
     Acts gameExited(Ms now);
-    // cgroup.events says populated 0.
+    // cgroup.events says populated 1: the game has joined its cgroup. The session tells the stage the
+    // game's pid right after the fork, and the child joins only after its own set-up (the jail's mounts).
+    Acts cgroupPopulated(Ms now);
+    // cgroup.events says populated 0. Before cgroupPopulated and with the game's main process alive
+    // that is a game still on its way in, not one that ended.
     Acts cgroupEmptied(Ms now);
     // The session's `next` in Between, with launch.json re-read by the shell (bootMs: its start
     // time for kKeyGameStartMs, 0 to leave it). Refuses only a different display mode.
@@ -206,6 +210,7 @@ class StageCore {
     Pending pending_ = Pending::None;
     int gamePid_ = 0;
     bool mainExited_ = false;
+    bool inCgroup_ = false;         // the game has been seen in its cgroup (cgroupPopulated)
     bool killPending_ = false;      // the stage killed the overlay to restart it
     bool rescueActive_ = false;     // thimsy-rescue said its menu is up
     bool rescueSvcRunning_ = false; // kKeyRescueSvc reads "running"
