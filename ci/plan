@@ -1,6 +1,6 @@
 base=no
 base_run=51121387432
-gfx=no
-gfx_run=51121387432
+gfx=yes
+gfx_run=
 early=[]
-late=["browser3"]
+late=["m-ra","m-emu","m-emu2","m-nano"]

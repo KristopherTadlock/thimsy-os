@@ -1,5 +1,5 @@
 base|toolchain
-gfx|mesa3d thimsy-sdl2 thimsy-sdl3 libcurl zlib freetype
+gfx|mesa3d vulkan-loader thimsy-sdl2 thimsy-sdl3 libcurl zlib freetype
 three-cores|libretro-fbneo libretro-mgba libretro-bsnes
 cores-a|libretro-snes9x libretro-genesis-plus-gx libretro-picodrive libretro-sameboy libretro-mesen libretro-fceumm libretro-pcsx-rearmed libretro-gpsp libretro-doublecherrygb libretro-mednafen-saturn
 cores-b|libretro-mame2003-plus libretro-stella libretro-prosystem libretro-a5200 libretro-mednafen-lynx libretro-gearcoleco libretro-bluemsx libretro-mednafen-vb libretro-mednafen-ngp libretro-mednafen-pce-fast libretro-mednafen-wswan libretro-fake08 libretro-opera
@@ -23,3 +23,7 @@ nano3|thimsy-nano thimsy-session thimsy-stage thimsy-padd thimsy-shaderc thimsy-
 browser2|thimsy-gst1-libav thimsy-wpewebkit thimsy-cog
 nano4|thimsy-gptokeyb2 thimsy-nano thimsy-session thimsy-stage thimsy-padd thimsy-shaderc thimsy-ffmpeg spirv-cross thimsy-sharefs thimsy-pdf-render thimsy-update thimsy-eq thimsy-btagent thimsy-charge p7zip umtprd libthimsy libthimsy-plane libthimsy-shade libthimsy-audioroute thimsy-ziparchive ldacbt thimsy-sdl2 thimsy-sdl3 thimsy-sdl3-ttf thimsy-sdl2-image thimsy-sdl2-mixer thimsy-sdl2-ttf syncthing bluez-alsa
 browser3|glib-networking thimsy-gst1-libav thimsy-wpewebkit thimsy-cog
+m-ra|retroarch libretro-fbneo libretro-mgba libretro-bsnes libretro-swanstation libretro-mednafen-psx-hw libretro-melondsds
+m-emu|ppsspp flycast yabasanshiro2 seedlessds
+m-emu2|scummvm mupen64plus joey64 thimsy-gptokeyb thimsy-gptokeyb2
+m-nano|libthimsy libthimsy-plane libthimsy-shade libthimsy-audioroute thimsy-nano thimsy-session thimsy-stage thimsy-padd thimsy-devtools thimsy-gpu-pack thimsy-emulators thimsy-sdl2 thimsy-sdl3 thimsy-sdl2-image thimsy-sdl2-mixer thimsy-sdl2-ttf thimsy-sdl3-ttf
