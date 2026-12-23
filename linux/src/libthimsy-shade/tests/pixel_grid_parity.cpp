@@ -593,7 +593,7 @@ TEST(PixelGridParity, NoGrid) {
     }
     now += kFrameNs;
     pair.push(blank(720, 720), now, "empty");
-    // The rows end on 299 of 1.8, not 240 of 2.25: WrongGrids has the case at length.
+    // The rows end on 299 of 1.8, not 240 of 2.25: MenuDuringTheLock has the case at length.
     if (!pair.diverged) expectGrid(pair.c->x.lock, 320, 2.25, 0.0, "empty x");
     // Noise and a full-screen menu from the first frame (PhotosAndNoiseNeverLock, FullScreenMenuDoesNotLock).
     for (bool menu : {false, true}) {
@@ -1032,7 +1032,6 @@ TEST(PixelGridParity, TrueTwos) {
 // reached when this was written, and why:
 //  - 384 across 720 with a smoothstep ramp locks 336 of 2.1429, the alias of its 1.875.
 //  - 160x144 and 240x160 prescaled twice lock rows of 1.3636 and 1.4211, the aliases of 3.75 and 3.375.
-//  - a menu that is up while a bilinear game locks gives 1.8, the alias of 2.25, which then outlasts it.
 TEST(PixelGridParity, WrongGrids) {
     struct Case {
         const char* label;
@@ -1063,26 +1062,35 @@ TEST(PixelGridParity, WrongGrids) {
                       std::string("wrong grid? ") + name(m) + " " + c.label);
         }
     }
+}
 
-    // A full-screen menu, then a 320x240 bilinear game with a small menu over it, then the game alone.
-    const Game g = game(320, 240, Scale::Bilinear);
-    std::vector<Frame> under, alone;
-    for (int i = 0; i < kinds; i++) {
-        under.push_back(g.frame(9870 + i));
-        drawMenu(under.back(), 9890 + i, 200, 300, 240, 96);
-        alone.push_back(g.frame(9920 + i));
+// A full-screen menu, then a 320x240 bilinear game with a small menu over it, then the game alone. The
+// menu hides the game's 2.25, so its alias 1.8 locks; that lock is checked again when the menu closes, as
+// its coherence jumps, and the second clear frame puts the game's own grid in its place. A game whose own
+// grid is 1.8 keeps it.
+TEST(PixelGridParity, MenuDuringTheLock) {
+    for (int nw : {320, 400}) {
+        const int nh = nw * 3 / 4;
+        const Game g = game(nw, nh, Scale::Bilinear);
+        Pair pair;
+        int64_t now = 0;
+        const std::string label = "menu during the lock, " + std::to_string(nw) + "x" + std::to_string(nh) + ", ";
+        const auto menu = [](int i) {
+            Frame f = blank(720, 720);
+            drawMenu(f, 9860 + i, 0, 0, 720, 720);
+            return f;
+        };
+        const auto under = [&](int i) {
+            Frame f = g.frame(9870 + i);
+            drawMenu(f, 9890 + i, 200, 300, 240, 96);
+            return f;
+        };
+        if (!runFrames(pair, menu, 4, &now, label + "full screen")) continue;
+        if (!runFrames(pair, under, 12, &now, label + "over the game")) continue;
+        if (!runFrames(pair, [&](int i) { return g.frame(9920 + i); }, 3, &now, label + "closed")) continue;
+        expectGrid(pair.c->x.lock, nw, 720.0 / nw, 0.0, label + "x");
+        expectGrid(pair.c->y.lock, nh, 540.0 / nh, 90.0, label + "y");
     }
-    Pair pair;
-    int64_t now = 0;
-    const auto menu = [](int i) {
-        Frame f = blank(720, 720);
-        drawMenu(f, 9860 + i, 0, 0, 720, 720);
-        return f;
-    };
-    if (!runFrames(pair, menu, 4, &now, "wrong grid? full-screen menu")) return;
-    if (!runFrames(pair, [&](int i) { return under[i % kinds]; }, 20, &now, "wrong grid? game under a menu")) return;
-    runFrames(pair, [&](int i) { return alone[i % kinds]; }, 60, &now,
-              "wrong grid? game after a menu, true grid 320x240 of 2.25 at 0 and 90");
 }
 
 // A picture doubled with nearest, then bilinear (Android's DoubledThenBilinearLocksTheArtOrTheInternal

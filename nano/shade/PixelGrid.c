@@ -2362,6 +2362,7 @@ void pg_axis_tracker_init(pg_axis_tracker* a, int vertical, const pg_tuning* tun
     a->verify = 0;
     a->verify_frames = 0;
     a->verify_grid = grid_default();
+    a->lock_rho = -1.0;
 }
 
 void pg_axis_tracker_reset(pg_axis_tracker* a) {
@@ -2384,6 +2385,7 @@ static void lock_to(pg_axis_tracker* a, pg_grid g) {
     a->moved_fits = 0;
     a->shrink_since = -1;
     a->verify_frames = 0;
+    a->lock_rho = -1.0;
 }
 
 static void unlock_axis(pg_axis_tracker* a) {
@@ -2405,6 +2407,11 @@ static void push_phase(pg_axis_tracker* a, pg_grid g) {
     }
     a->phases[a->phase_count++] = g;
 }
+
+/* How much more coherent than when it was last checked a bilinear lock under 2 texels per pixel must
+ * become to be checked again (kClearerRho). An alias of 2.25 went from 1.0 to 1.9 as the menu over it
+ * closed; the same grid's own frames differ by 0.1. */
+static const double kClearerRho = 0.25;
 
 /* linesGrid(): grids only the raw lines confirm, and that are checked on them: under exact_below, and
  * sharp ones. */
@@ -2500,6 +2507,16 @@ static int evaluate_lock(pg_axis_tracker* a, const pg_profile* p, pg_span span, 
     if (c.rho < a->t.rho_hold || fabs(c.phase_error) > phase_tolerance) {
         a->refine_factor = 0;
         return 0;
+    }
+    /* A lock under 2 made while something covered the picture may be the alias of the coarser grid the
+     * cover hid. Its coherence jumps when the cover goes: the lock is checked again then, not before. */
+    if (g.type == PG_BILINEAR && g.s < 2.0 - 1e-3) {
+        if (a->lock_rho < 0.0) {
+            a->lock_rho = c.rho;
+        } else if (c.rho > a->lock_rho + kClearerRho) {
+            a->lock_rho = c.rho;
+            a->verify = a->t.verify_frames;
+        }
     }
     /* The measured phase, for the bob detector. */
     measured = g;

@@ -106,7 +106,9 @@ typedef struct {
      * in a bar comes or goes, and when the other axis's lock changes while this one is suspect (made
      * while the other axis had no lock, or with a notification up): a coarser grid that a fresh
      * estimate finds decisively on lock_frames of them replaces it; one that finds the lock's own grid
-     * ends the check, not the suspicion. */
+     * ends the check, not the suspicion. Also when a bilinear lock under 2 texels per pixel becomes
+     * much more coherent than the frames it was made on: a menu that hid the grid it is the alias of
+     * has closed. */
     int verify_frames;
 } pg_tuning;
 
@@ -388,6 +390,9 @@ typedef struct {
     int verify;        /* distinct frames left to check the lock on */
     int verify_frames; /* frames a coarser decisive grid was found on, in a row */
     pg_grid verify_grid;
+    /* A bilinear lock from exact_below to 2 texels per pixel: the coherence it was last checked at (its
+     * first frame's, then that of each check), or -1. */
+    double lock_rho;
 
     /* Grids under exact_below: after PG_FINE_TRIES_BEFORE_SPACING tries that found none, a try waits
      * PG_FINE_EVERY - 1 distinct frames with candidates, and after PG_FINE_TRIES_BEFORE_BACKOFF,
