@@ -1,5 +1,6 @@
 #include "NanoProvisionFile.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -9,6 +10,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
+#include <iterator>
 #include <map>
 #include <set>
 
@@ -253,7 +256,7 @@ void stickRecord(const RuleState& st, const std::string& path, const std::map<st
 static constexpr const char* kOnceOwner = "settings-once";
 static std::string onceRecordKey(const std::string& path) { return path + "#once"; }
 
-static std::set<std::string> onceDone(const RuleState& st, const std::string& path) {
+std::set<std::string> onceDone(const RuleState& st, const std::string& path) {
     std::set<std::string> out;
     nanoowned::FileRecord r;
     if (!st.sidecar.empty() && nanoowned::fileRecord(st.sidecar, onceRecordKey(path), &r) && r.owner == kOnceOwner)
@@ -298,21 +301,290 @@ static bool onceRecordAll(const RuleState& st, const std::string& path, const st
 
 // A write that failed after its record (the app changed the file meanwhile, an I/O error): the record as it
 // was, so the next run tries again.
-static void onceRestore(const RuleState& st, const std::string& path, const std::set<std::string>& done) {
+void onceRestore(const RuleState& st, const std::string& path, const std::set<std::string>& done) {
     if (done.empty()) nanoowned::forgetFile(st.sidecar, onceRecordKey(path));
     else onceRecord(st, path, done);
 }
 
-// Every key of a "once" rule (or the file of an "onceFile" one) set once already: the rule has nothing left to do.
-static bool onceSettled(const RuleState& st, const std::string& path, const njson::Value& rule) {
-    if (st.sidecar.empty()) return false;
-    const std::set<std::string> done = onceDone(st, path);
-    if (rule.getBool("onceFile")) return done.count("@file") > 0;
-    const njson::Value* values = rule.find("values");
-    if (!values || !values->isObject() || values->obj.empty()) return false;
-    for (const auto& kv : values->obj)
-        if (!done.count(rule.getString("format") == "xml_prefs" ? xmlEscape(kv.first) : kv.first)) return false;
+bool knownPathVars(const std::string& p) {
+    for (size_t at = p.find("${"); at != std::string::npos; at = p.find("${", at + 2)) {
+        const size_t close = p.find('}', at + 2);
+        if (close == std::string::npos) return false;
+        const std::string var = p.substr(at, close - at + 1);
+        if (var != "${sdcard}" && var != "${azahar}" && var != "${flycast}" &&
+            var != "${ra_autoconfig}")
+            return false;
+    }
     return true;
+}
+
+// The sidecar key a rule's value is recorded under. Plain "once" keeps its
+// historical bare key (XML-escaped for xml_prefs), so records already on a
+// device still count. "onceIfDefault" and the section/player/slot formats
+// namespace theirs by format and section: Dolphin's GCPad1..4 sections in
+// one file all write a "Device" key, and bare keys would collide and settle
+// each other (padmerge56 review).
+static std::string recordKeyFor(const njson::Value& rule, const std::string& key) {
+    const std::string format = rule.getString("format", "ini");
+    const std::string mode = rule.getString("mode", "add");
+    if (mode != "onceIfDefault" && format != "ini_section" && format != "json_players" &&
+        format != "json_slots")
+        return format == "xml_prefs" ? xmlEscape(key) : key;
+    std::string out = format + "|";
+    if (format == "ini" || format == "ini_section") out += rule.getString("section") + "|";
+    return out + (format == "xml_prefs" ? xmlEscape(key) : key);
+}
+
+// Every record key a rule will settle, in rule order (empty when the rule
+// records nothing). onceSettled and the appliers share this, so they cannot
+// disagree about what "done" means.
+static std::vector<std::string> ruleRecordKeys(const njson::Value& rule) {
+    std::vector<std::string> out;
+    const std::string format = rule.getString("format", "ini");
+    if (rule.getBool("onceFile")) {
+        out.push_back("@file");
+        return out;
+    }
+    if (format == "ini_section") {
+        out.push_back(recordKeyFor(rule, "@section"));
+        return out;
+    }
+    if (format == "json_players") {
+        const njson::Value* players = rule.find("players");
+        if (players && players->isArray())
+            for (size_t i = 0; i < players->arr.size(); ++i)
+                out.push_back(recordKeyFor(rule, "player" + std::to_string(i + 1)));
+        return out;
+    }
+    if (format == "json_slots") {
+        const njson::Value* slots = rule.find("slots");
+        if (slots && slots->isArray())
+            for (size_t i = 0; i < slots->arr.size(); ++i)
+                out.push_back(recordKeyFor(rule, "slot" + std::to_string(i + 1)));
+        return out;
+    }
+    const njson::Value* values = rule.find("values");
+    if (values && values->isObject())
+        for (const auto& kv : values->obj) out.push_back(recordKeyFor(rule, kv.first));
+    return out;
+}
+
+// Whether this rule records its work in the #once sidecar at all.
+static bool ruleRecordsOnce(const njson::Value& rule) {
+    const std::string mode = rule.getString("mode", "add");
+    return mode == "once" || mode == "onceIfDefault" || rule.getBool("onceFile");
+}
+
+// The descriptors Android gives the slot devices "Thimsy Player 1" to "Thimsy Player 16" (section 6.2):
+// what every player rule on a settings file writes. The host test computes them from EventHub's formula.
+static const char* const kSlotDescriptors[] = {
+    "13295b2d080291d8e751f037f844c0226cd17f35", "63a73400230e9f5a500c46059b938258c80a3140",
+    "ebaf89b91a42c95a85e2ae083dfe15080a16ed49", "70f9eb3877ee4ad33378289473a93ebe27780933",
+    "88882a4173241e5d01a4c24d05e68d94a8ed0d76", "f3eb4ca48921c091cbd8a982f766884e4050b445",
+    "8476319db368efedb66818de40440dd68ded1d15", "8bde232fb1da0b8b9c087033d36f4f1ec246196a",
+    "5d7de25a1edacc66d9dce7def04aa2d2791e7954", "451ac7d44f2341a9760d7beec231d86f3ab38374",
+    "912b995a688c1aff7a6a168c0b27438b639d52ec", "c95066383fc7d40b21dd318dcab1ac587d680fec",
+    "a97885464dc99a4c1ed6aa1ddfdfedc82ad3eaff", "e96e086b49d297a9c3f55ea04f1daccfe6fde3a0",
+    "69df08d33687b3b5ae8bc14548641f6390f9d6ce", "5ce6775943e63058ab871d3e36db917ec0aad75c",
+};
+bool namesSlot(const std::string& text) {
+    if (text.find("Thimsy Player ") != std::string::npos) return true;
+    return std::any_of(std::begin(kSlotDescriptors), std::end(kSlotDescriptors),
+                       [&](const char* d) { return text.find(d) != std::string::npos; });
+}
+
+// The record keys (recordKeyFor) that are not a player binding's: Joey64's "ask" (a setting whose default
+// the user may have picked) and the bare keys of plain "once" rules stay recorded for good.
+std::set<std::string> withoutPlayerKeys(const std::set<std::string>& done) {
+    std::set<std::string> out;
+    for (const std::string& k : done)
+        if (k.compare(0, 10, "xml_prefs|") != 0 && k.compare(0, 13, "json_players|") != 0 &&
+            k.compare(0, 11, "json_slots|") != 0)
+            out.insert(k);
+    return out;
+}
+
+// Every key of a "once"/"onceIfDefault" rule (or the file of an "onceFile"
+// one) recorded already: the rule has nothing left to do.
+static bool onceSettled(const RuleState& st, const std::string& path, const njson::Value& rule) {
+    if (st.sidecar.empty() || !ruleRecordsOnce(rule)) return false;
+    const std::set<std::string> done = onceDone(st, path);
+    const std::vector<std::string> keys = ruleRecordKeys(rule);
+    if (keys.empty()) return false;
+    for (const std::string& k : keys)
+        if (!done.count(k)) return false;
+    return true;
+}
+
+// "hhhh:hhhh <name>", a pad by its USB ids and name (kPadIdsDefault).
+static bool namesPadByIds(const std::string& v) {
+    if (v.size() < 11 || v[4] != ':' || v[9] != ' ') return false;
+    for (size_t i = 0; i < 9; ++i)
+        if (i != 4 && !isxdigit((unsigned char)v[i])) return false;
+    return true;
+}
+
+// The decision for one key of a "onceIfDefault" rule (player bindings,
+// padmerge56 section 15): recorded either way, written only where the key
+// is missing, empty, or still one of the rule's listed defaults for it, so
+// a value the user set is never replaced and a recorded key is never
+// written again. False to leave it (recorded before, no sidecar, or the
+// user's value stands); the key still joins *newly in the last case.
+static bool onceIfDefaultValue(const RuleState& st, const std::set<std::string>& done,
+                        const njson::Value& rule, const std::string& key, bool present,
+                        const std::string& cur, const std::string& want,
+                        std::set<std::string>* newly, std::string* out) {
+    const std::string rec = recordKeyFor(rule, key);
+    if (st.sidecar.empty() || done.count(rec)) return false;
+    newly->insert(rec);
+    if (present && cur == want) return false;
+    if (!present || cur.empty()) {
+        *out = want;
+        return true;
+    }
+    const njson::Value* defaults = rule.find("defaults");
+    const njson::Value* listed = defaults && defaults->isObject() ? defaults->find(key) : nullptr;
+    if (listed && listed->isArray()) {
+        for (const auto& d : listed->arr) {
+            const std::string dv = valueText(d);
+            // XML values are compared as they sit in the file (escaped) and
+            // as the rule lists them (raw): either spelling is the default.
+            if (cur == dv || cur == xmlEscape(dv) || (dv == kPadIdsDefault && namesPadByIds(cur))) {
+                *out = want;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// Fail closed on a rule Nano does not understand (padmerge56 review): an
+// unknown mode, format or path variable, or a malformed values / defaults /
+// players / slots / template / mkdir, refuses the whole rule before any
+// folder or template file is made and before anything is recorded, instead
+// of falling through to add-mode behaviour in a literal ${...} folder.
+bool validRule(const njson::Value& rule) {
+    if (!rule.isObject()) return false;
+    static const char* const kKeys[] = {"file", "format", "mode", "values", "defaults",
+                                        "section", "type", "template", "mkdir", "always",
+                                        "onceFile", "requires", "binds", "separator", "assign",
+                                        "freeKey", "stickClicks", "unique", "players", "slots"};
+    for (const auto& kv : rule.obj) {
+        bool known = false;
+        for (const char* k : kKeys) known = known || kv.first == k;
+        if (!known) return false;
+    }
+    const std::string file = rule.getString("file");
+    if (file.empty() || (file[0] != '/' && file.compare(0, 2, "${") != 0) ||
+        !knownPathVars(file))
+        return false;
+    const std::string format = rule.getString("format", "ini");
+    const std::string mode = rule.getString("mode", "add");
+    auto oneOf = [](const std::string& v, std::initializer_list<const char*> list) {
+        for (const char* x : list)
+            if (v == x) return true;
+        return false;
+    };
+    if (!oneOf(format, {"ini", "retroarch_cfg", "flycast_mapping", "xml_prefs",
+                        "melonds_mapper", "json_keys", "ini_section", "json_players",
+                        "json_slots"}))
+        return false;
+    if (!oneOf(mode, {"add", "append", "ifUnset", "set", "once", "onceIfDefault"})) return false;
+    // Format/mode combinations that mean something; anything else is a
+    // profile bug and is refused rather than guessed at.
+    if (format == "ini_section" || format == "json_players" || format == "json_slots") {
+        if (mode != "onceIfDefault") return false;
+    } else if (format == "json_keys") {
+        if (mode != "once" && mode != "onceIfDefault") return false;
+    } else if (format == "flycast_mapping" || format == "melonds_mapper") {
+        if (mode != "add") return false;
+    }
+    if (const njson::Value* v = rule.find("values")) {
+        if (!v->isObject()) return false;
+        for (const auto& kv : v->obj)
+            if (!kv.second.isString() && !kv.second.isNumber() && !kv.second.isBool()) return false;
+    } else if (format != "flycast_mapping" && format != "melonds_mapper" &&
+               format != "json_players" && format != "json_slots" && !rule.getBool("onceFile")) {
+        return false;
+    }
+    if (mode == "onceIfDefault" && format != "ini_section" && format != "json_players" &&
+        format != "json_slots") {
+        const njson::Value* defaults = rule.find("defaults");
+        const njson::Value* values = rule.find("values");
+        if (!defaults || !defaults->isObject() || !values) return false;
+        for (const auto& kv : values->obj) {
+            const njson::Value* listed = defaults->find(kv.first);
+            if (!listed || !listed->isArray()) return false;
+            for (const auto& d : listed->arr)
+                if (!d.isString() && !d.isNumber() && !d.isBool()) return false;
+        }
+        for (const auto& kv : defaults->obj)
+            if (!values->find(kv.first)) return false;
+    }
+    if (format == "ini_section") {
+        if (rule.getString("section").empty()) return false;
+        const njson::Value* values = rule.find("values");
+        if (!values || !values->isObject() || values->obj.empty()) return false;
+    }
+    if (format == "json_players") {
+        const njson::Value* players = rule.find("players");
+        if (!players || !players->isArray() || players->arr.empty() || players->arr.size() > 16)
+            return false;
+        for (const auto& pl : players->arr) {
+            if (!pl.isObject() || pl.getString("descriptor").empty() || pl.getString("name").empty())
+                return false;
+            for (const auto& kv : pl.obj)
+                if (kv.first != "descriptor" && kv.first != "name" && kv.first != "buttons" &&
+                    kv.first != "stick")
+                    return false;
+            if (const njson::Value* buttons = pl.find("buttons")) {
+                if (!buttons->isObject() || buttons->obj.empty()) return false;
+                for (const auto& kv : buttons->obj)
+                    if (!kv.second.isString() || kv.second.str.empty()) return false;
+            }
+            if (pl.find("stick") && pl.getString("stick").empty()) return false;
+        }
+        // No template: a controls file Nano invented would lack Joey64's
+        // button defaults (the first-run hook writes the complete file;
+        // this rule only migrates a file Joey64 or the hook already made).
+        if (!rule.getString("template").empty() || rule.find("mkdir")) return false;
+    }
+    if (format == "json_slots") {
+        const njson::Value* slots = rule.find("slots");
+        if (!slots || !slots->isArray() || slots->arr.empty() || slots->arr.size() > 16)
+            return false;
+        for (const auto& sl : slots->arr)
+            if (!sl.isObject() || sl.getString("mode").empty() || sl.getString("key").empty() ||
+                sl.getString("name").empty())
+                return false;
+    }
+    if (const njson::Value* t = rule.find("template"))
+        if (!t->isString()) return false;
+    if (const njson::Value* m = rule.find("mkdir")) {
+        if (!m->isBool() && !m->isNumber()) return false;
+        if (rule.getString("template").empty()) return false;  // folders only for a file
+    }
+    if (const njson::Value* r = rule.find("requires")) {
+        if (!r->isObject() || !knownPathVars(r->getString("file"))) return false;
+    }
+    return true;
+}
+
+// A player-binding rule (padmerge56 section 15): the onceIfDefault rules and
+// the section/player/slot formats, plus YabaSanshiro 2's player-1 descriptor
+// (mode "once": it overrides the app's arbitrary first-run pick once, then a
+// re-pick stands) and M64Plus FZ's player map ("once" too: the map an earlier
+// build wrote, replaced by this one's). scripts/check_player_provisioning.py's is_player_rule is
+// the same set; keep the two in step. With Controller Enable off these write
+// and record nothing (ProvisionState::controllerEnable).
+bool playerRule(const njson::Value& rule) {
+    const std::string format = rule.getString("format", "ini");
+    if (rule.getString("mode", "add") == "onceIfDefault" || format == "ini_section" ||
+        format == "json_players" || format == "json_slots")
+        return true;
+    const njson::Value* values = rule.find("values");
+    return format == "xml_prefs" && values && values->isObject() &&
+           (values->find("pref_player1_inputdevice") != nullptr || values->find("playerMap") != nullptr);
 }
 
 std::string bindCode(const std::string& v) {
@@ -354,7 +626,7 @@ static bool applyLines(Target& t, const njson::Value& rule, const RuleState& st)
     if (!values || !values->isObject()) return false;
     const bool sticks = rule.getBool("stickClicks");
     const bool freeKey = rule.getBool("freeKey");
-    const bool once = mode == "once";
+    const bool once = mode == "once" || mode == "onceIfDefault";
     const std::set<std::string> done = once ? onceDone(st, t.path) : std::set<std::string>();
     std::set<std::string> newly;
     std::map<std::string, std::string> owned = sticks ? stickOwned(st, t.path) : std::map<std::string, std::string>();
@@ -437,9 +709,13 @@ static bool applyLines(Target& t, const njson::Value& rule, const RuleState& st)
             }
         }
         std::string v;
-        if (once ? !onceValue(st, done, kv.first, present, cur, want, &newly, &v)
-                 : !wantValue(mode, sep, present, cur, want, &v))
-            continue;
+        const bool decided =
+            mode == "onceIfDefault"
+                ? onceIfDefaultValue(st, done, rule, kv.first, present, cur, want, &newly, &v)
+                : once ? onceValue(st, done, recordKeyFor(rule, kv.first), present, cur, want,
+                                   &newly, &v)
+                       : wantValue(mode, sep, present, cur, want, &v);
+        if (!decided) continue;
         if (sticks) owned[kv.first] = v;
         const std::string line = kv.first + assign + (quoted ? "\"" + v + "\"" : v);
         if (present) {
@@ -515,7 +791,7 @@ static bool applyXmlPrefs(Target& t, const njson::Value& rule, const RuleState& 
     if (!readTarget(t, &text)) return false;
     const std::string type = rule.getString("type", "string");
     const std::string mode = rule.getString("mode", "add");
-    const bool once = mode == "once" && type != "set";
+    const bool once = (mode == "once" || mode == "onceIfDefault") && type != "set";
     const std::set<std::string> done = once ? onceDone(st, t.path) : std::set<std::string>();
     std::set<std::string> newly;
     const njson::Value* values = rule.find("values");
@@ -548,13 +824,18 @@ static bool applyXmlPrefs(Target& t, const njson::Value& rule, const RuleState& 
         if (type == "set") {
             if (present) continue;
             v = want;
-        } else if (once ? !onceValue(st, done, xmlEscape(kv.first), present, cur, want, &newly, &v)
-                        : !wantValue(mode, ",", present, cur, want, &v)) {
+        } else if (mode == "onceIfDefault"
+                       ? !onceIfDefaultValue(st, done, rule, kv.first, present, cur, want,
+                                             &newly, &v)
+                       : once ? !onceValue(st, done, recordKeyFor(rule, kv.first), present, cur,
+                                           want, &newly, &v)
+                              : !wantValue(mode, ",", present, cur, want, &v)) {
             continue;
         }
         if (valueTakenElsewhere(lines, unique, xmlEscape(kv.first), v)) {
             ALOGI("hotkeys: %s: %s left unset, its key %s is already bound to something else", t.path.c_str(),
                   kv.first.c_str(), v.c_str());
+            newly.erase(recordKeyFor(rule, kv.first));  // not written: not recorded, tried again
             continue;
         }
         const std::string line = type == "string" ? "    <string " + nameAttr + ">" + v + "</string>"
@@ -576,12 +857,18 @@ static bool applyXmlPrefs(Target& t, const njson::Value& rule, const RuleState& 
     return ok;
 }
 
-// owner54-6: a JSON object's top-level string keys ("format": "json_keys"), only as "once" (Joey64's
-// files/video/all.json "shader"). A file that is not a JSON object is left alone; the rest of it is kept.
+// A JSON object's top-level string keys ("format": "json_keys"): "once"
+// (Joey64's files/video/all.json "shader") or "onceIfDefault" (its
+// connecting.json "ask": Never only where it still says Every, or is
+// missing/empty). A file that is not a JSON object is left alone and
+// nothing is recorded, so a file the app later writes properly is still
+// done; the rest of it is kept. A non-string value is the user's: recorded,
+// never replaced.
 static bool applyJsonKeys(Target& t, const njson::Value& rule, const RuleState& st) {
     std::string text;
     njson::Value root;
-    if (rule.getString("mode") != "once") return false;
+    const std::string mode = rule.getString("mode");
+    if (mode != "once" && mode != "onceIfDefault") return false;
     if (!readTarget(t, &text) || !njson::parse(text, &root) || !root.isObject()) return false;
     const njson::Value* values = rule.find("values");
     if (!values || !values->isObject()) return false;
@@ -593,7 +880,14 @@ static bool applyJsonKeys(Target& t, const njson::Value& rule, const RuleState& 
         const njson::Value* cur = root.find(kv.first);
         const bool present = cur && cur->isString();
         std::string v;
-        if (!onceValue(st, done, kv.first, present, present ? cur->str : std::string(), want, &newly, &v)) continue;
+        const bool decided =
+            mode == "onceIfDefault"
+                ? onceIfDefaultValue(st, done, rule, kv.first, present,
+                                     present ? cur->str : std::string(), want, &newly, &v)
+                : onceValue(st, done, recordKeyFor(rule, kv.first), present,
+                            present ? cur->str : std::string(), want, &newly, &v);
+        if (!decided) continue;
+        if (cur && !cur->isString()) continue;  // recorded above, value stands
         root.set(kv.first) = njson::Value::makeString(v);
         changed = true;
     }
@@ -603,6 +897,212 @@ static bool applyJsonKeys(Target& t, const njson::Value& rule, const RuleState& 
     return ok;
 }
 
+// A whole ini section ("format": "ini_section", mode "onceIfDefault":
+// Dolphin's [GCPadN] / [WiimoteN], padmerge56 section 15.3). Written once,
+// and only where the section is missing, already equals the wanted section,
+// or is Dolphin's own default section: nothing but Device/Source/Rumble
+// lines, with Source still None (0) or the wanted value and Rumble/Motor
+// still Dolphin's LoadDefaults value (the Device Sensors motor, as a used
+// install's [GCPad1] is saved) or the wanted value. Anything else -- bind
+// keys, a Real Wii Remote Source, a rumble the user chose -- is the user's:
+// recorded and left exactly as it is, in particular only its Device line
+// is NOT migrated here (that is the slots56 migration's job). Other
+// sections are kept.
+static bool applyIniSection(Target& t, const njson::Value& rule, const RuleState& st) {
+    std::string text;
+    if (!readTarget(t, &text)) return false;
+    const std::string section = rule.getString("section");
+    const njson::Value* values = rule.find("values");
+    if (section.empty() || !values || !values->isObject() || values->obj.empty()) return false;
+    const std::set<std::string> done = onceDone(st, t.path);
+    const std::string rec = recordKeyFor(rule, "@section");
+    if (st.sidecar.empty() || done.count(rec)) return true;   // nothing to do, as for every "once" rule
+    const bool bom = text.compare(0, 3, kBom) == 0;
+    std::vector<std::string> lines = toLines(bom ? text.substr(3) : text);
+    size_t begin = lines.size(), end = lines.size();
+    for (size_t i = 0; i < lines.size(); i++) {
+        const std::string tr = trim(lines[i]);
+        if (tr.size() < 2 || tr.front() != '[' || tr.back() != ']') continue;
+        if (begin != lines.size()) { end = i; break; }
+        if (tr.substr(1, tr.size() - 2) == section) begin = i;
+    }
+    bool write = begin == lines.size();  // missing section
+    if (!write) {
+        write = true;
+        std::map<std::string, std::string> have;
+        for (size_t i = begin + 1; i < end; i++) {
+            const std::string tr = trim(lines[i]);
+            if (tr.empty() || tr[0] == ';' || tr[0] == '#') continue;
+            const size_t eq = tr.find('=');
+            if (eq == std::string::npos) { write = false; break; }
+            have[trim(tr.substr(0, eq))] = trim(tr.substr(eq + 1));
+        }
+        if (write) {
+            bool defaultSection = true;
+            bool equals = have.size() == values->obj.size();
+            for (const auto& kv : have) {
+                const njson::Value* want = values->find(kv.first);
+                const std::string wantText = want ? valueText(*want) : std::string();
+                if (!want || wantText != kv.second) equals = false;
+                if (kv.first == "Device") continue;
+                if (kv.first == "Source" && (kv.second == "0" || kv.second == wantText)) continue;
+                if (kv.first == "Rumble/Motor" &&
+                    (kv.second == "`Android/0/Device Sensors:Motor 0`" || kv.second == wantText))
+                    continue;
+                defaultSection = false;
+            }
+            write = defaultSection && !equals;
+            if (equals) write = false;  // already ours: record, no rewrite
+        }
+    }
+    std::set<std::string> newly{rec};
+    if (!onceRecordAll(st, t.path, done, newly)) return false;
+    if (!write) return true;
+    std::vector<std::string> sectionLines;
+    sectionLines.push_back("[" + section + "]");
+    for (const auto& kv : values->obj)
+        sectionLines.push_back(kv.first + " = " + valueText(kv.second));
+    std::vector<std::string> out;
+    if (begin == lines.size()) {
+        out = lines;
+        if (!out.empty() && !trim(out.back()).empty()) out.push_back("");
+        out.insert(out.end(), sectionLines.begin(), sectionLines.end());
+    } else {
+        out.insert(out.end(), lines.begin(), lines.begin() + begin);
+        out.insert(out.end(), sectionLines.begin(), sectionLines.end());
+        out.insert(out.end(), lines.begin() + end, lines.end());
+    }
+    if (bom) {
+        if (out.empty()) out.push_back("");
+        out[0] = kBom + out[0];
+    }
+    const bool ok = writeLines(t, out);
+    if (!ok) onceRestore(st, t.path, done);
+    return ok;
+}
+
+// Joey64's files/controls/all.json ("format": "json_players", mode
+// "onceIfDefault", padmerge56 section 15.7): each player still on the
+// built-in pad (player 1) or on none (players 2-4), or missing from the
+// list, is bound to its Thimsy Player slot by descriptor; a player the
+// user set to another pad keeps it. A bound player also gets the rule's
+// full button map and stick for whatever it does not already name, so an
+// appended player is complete in the file itself and does not rest on
+// Joey64 filling its defaults in (it does today, ControlsModel.fromJson's
+// fallback, but the file should not need it; PR #145 review, thread 25).
+// Buttons the file names -- a cleared one ("") included -- the stick it
+// names and unknown fields are preserved. Recorded per player either
+// way. A missing or unparsable file is left alone and nothing recorded
+// (no template: see validRule).
+static bool applyJsonPlayers(Target& t, const njson::Value& rule, const RuleState& st) {
+    std::string text;
+    njson::Value root;
+    if (!readTarget(t, &text) || !njson::parse(text, &root) || !root.isObject()) return false;
+    const njson::Value* players = rule.find("players");
+    if (!players || !players->isArray()) return false;
+    njson::Value* list = nullptr;
+    for (auto& kv : root.obj)
+        if (kv.first == "players") list = &kv.second;
+    if (!list) {
+        root.set("players") = njson::Value::makeArray();
+        for (auto& kv : root.obj)
+            if (kv.first == "players") list = &kv.second;
+    }
+    if (!list || !list->isArray()) return false;
+    const std::set<std::string> done = onceDone(st, t.path);
+    std::set<std::string> newly;
+    bool changed = false;
+    for (size_t i = 0; i < players->arr.size(); ++i) {
+        const std::string rec = recordKeyFor(rule, "player" + std::to_string(i + 1));
+        if (st.sidecar.empty() || done.count(rec)) continue;
+        newly.insert(rec);
+        while (list->arr.size() <= i) list->arr.push_back(njson::Value::makeObject());
+        njson::Value& entry = list->arr[i];
+        if (!entry.isObject()) continue;  // recorded, left as the user/app made it
+        const njson::Value* dev = entry.find("device");
+        std::string kind, descriptor;
+        if (dev && dev->isObject()) {
+            kind = dev->getString("kind");
+            descriptor = dev->getString("descriptor");
+        } else if (dev && dev->isString()) {
+            kind = dev->str;
+        }
+        const bool fillable = !dev || dev->isNull() || kind == "none" ||
+                              (i == 0 && kind == "builtin") ||
+                              (kind == "pad" && descriptor.empty());
+        if (!fillable) continue;
+        njson::Value device = njson::Value::makeObject();
+        device.set("kind") = njson::Value::makeString("pad");
+        device.set("descriptor") = njson::Value::makeString(players->arr[i].getString("descriptor"));
+        device.set("name") = njson::Value::makeString(players->arr[i].getString("name"));
+        entry.set("device") = device;
+        if (const njson::Value* want = players->arr[i].find("buttons")) {
+            njson::Value* buttons = nullptr;
+            for (auto& kv : entry.obj)
+                if (kv.first == "buttons") buttons = &kv.second;
+            if (!buttons || !buttons->isObject()) {
+                entry.set("buttons") = njson::Value::makeObject();
+                for (auto& kv : entry.obj)
+                    if (kv.first == "buttons") buttons = &kv.second;
+            }
+            for (const auto& kv : want->obj)
+                if (!buttons->find(kv.first)) buttons->set(kv.first) = kv.second;
+        }
+        const std::string stick = players->arr[i].getString("stick");
+        if (!stick.empty() && !entry.find("stick"))
+            entry.set("stick") = njson::Value::makeString(stick);
+        changed = true;
+    }
+    if (!newly.empty() && !onceRecordAll(st, t.path, done, newly)) return false;
+    const bool ok = !changed || writeLines(t, {njson::serialize(root, true)});
+    if (!newly.empty() && !ok) onceRestore(st, t.path, done);
+    return ok;
+}
+
+// hakuX's files/controllers.json ("format": "json_slots", mode
+// "onceIfDefault", padmerge56 section 15.8): each slot still in "auto"
+// mode (or missing) is bound to its Thimsy Player slot; "device" and
+// "off" slots, and unknown fields, stay. The rule's template is the
+// complete four-slot file, made by provisionFile when the file is missing;
+// an existing unparsable file is left alone and nothing recorded.
+// Recorded per slot either way.
+static bool applyJsonSlots(Target& t, const njson::Value& rule, const RuleState& st) {
+    std::string text;
+    njson::Value root;
+    if (!readTarget(t, &text) || !njson::parse(text, &root) || !root.isObject()) return false;
+    const njson::Value* slots = rule.find("slots");
+    if (!slots || !slots->isArray()) return false;
+    njson::Value* list = nullptr;
+    for (auto& kv : root.obj)
+        if (kv.first == "slots") list = &kv.second;
+    if (!list) {
+        root.set("slots") = njson::Value::makeArray();
+        for (auto& kv : root.obj)
+            if (kv.first == "slots") list = &kv.second;
+    }
+    if (!list || !list->isArray()) return false;
+    const std::set<std::string> done = onceDone(st, t.path);
+    std::set<std::string> newly;
+    bool changed = false;
+    for (size_t i = 0; i < slots->arr.size(); ++i) {
+        const std::string rec = recordKeyFor(rule, "slot" + std::to_string(i + 1));
+        if (st.sidecar.empty() || done.count(rec)) continue;
+        newly.insert(rec);
+        while (list->arr.size() <= i) list->arr.push_back(njson::Value::makeObject());
+        njson::Value& entry = list->arr[i];
+        if (!entry.isObject()) continue;
+        const std::string mode = entry.getString("mode");
+        if (!mode.empty() && mode != "auto") continue;  // device/off: the user's
+        entry.set("mode") = njson::Value::makeString(slots->arr[i].getString("mode"));
+        entry.set("key") = njson::Value::makeString(slots->arr[i].getString("key"));
+        entry.set("name") = njson::Value::makeString(slots->arr[i].getString("name"));
+        changed = true;
+    }
+    if (!newly.empty() && !onceRecordAll(st, t.path, done, newly)) return false;
+    const bool ok = !changed || writeLines(t, {njson::serialize(root, true)});
+    if (!newly.empty() && !ok) onceRestore(st, t.path, done);
+    return ok;
+}
 
 // melonDS for Android (WatermelonDS) controller_config.json: {"inputMapper": [{"input": NAME,
 // "assignment": {...}}]}. Each wanted input with no assignment gets its key, unless the key is
@@ -781,11 +1281,15 @@ bool requirementMet(const njson::Value& rule, const RuleState& st) {
 }
 
 bool provisionFile(const std::string& path, const njson::Value& rule, const RuleState& st) {
-    const bool onceRule = rule.getString("mode") == "once" || rule.getBool("onceFile");
+    // No slot devices with Controller Enable off: a player rule neither writes nor records, so it
+    // provisions when the setting goes on.
+    if (!st.controllerEnable && playerRule(rule)) return true;
+    const bool onceRule = ruleRecordsOnce(rule);
     // Done already: not even its "requires" file is read again (shared storage, at every launch). The record is
     // never cleared by a missing file (review round 3: at boot app data and storage are not mounted yet, and a
     // card can be out, so "missing" would re-force the setting over the user's pick): after a Clear Data or a
-    // reinstall the app keeps its own default.
+    // reinstall the app keeps its own default. The microSD settings sync putting an old copy in the file's
+    // place is the one exception (nanohotkeys::restoreSettings).
     if (onceRule && onceSettled(st, path, rule)) return true;
     if (!requirementMet(rule, st)) return true;   // not yet: a later run applies it
     Target t;
@@ -812,21 +1316,37 @@ bool provisionFile(const std::string& path, const njson::Value& rule, const Rule
         if (!onceRecord(st, path, all)) return false;
     }
     struct stat stt;
+    bool madeNow = false;
     if (fstatat(t.dfd, t.name.c_str(), &stt, AT_SYMLINK_NOFOLLOW) != 0) {
         const std::string tmpl = rule.getString("template");
         const bool missing = errno == ENOENT;
+        // A player rule's template (Dolphin's GCPadNew.ini, "[GCPadN]") is only the section header that
+        // the rule then fills: with no sidecar to record it in, the fill would not happen and the file
+        // would be left holding an empty player section, so nothing is made (padmerge56 review 3, PE-3).
+        if (!tmpl.empty() && missing && playerRule(rule) && st.sidecar.empty()) return true;
         if (tmpl.empty() || !missing || !writeLines(t, toLines(tmpl), true)) {
             if (onceFile) onceRestore(st, path, doneBefore);   // not made: tried again next run
             return false;
         }
+        madeNow = true;
     }
     if (onceFile) return true;
     const std::string format = rule.getString("format", "ini");
     if (format == "ini" || format == "retroarch_cfg") return applyLines(t, rule, st);
+    if (format == "ini_section") {
+        // A file made from the template a moment ago that the section could not be written to (the
+        // record or the write failed) is taken away again: Dolphin must not find an empty player
+        // section, which it reads as an unplugged pad; the next run makes it again.
+        if (applyIniSection(t, rule, st)) return true;
+        if (madeNow) unlinkat(t.dfd, t.name.c_str(), 0);
+        return false;
+    }
     if (format == "flycast_mapping") return applyFlycast(t, rule);
     if (format == "xml_prefs") return applyXmlPrefs(t, rule, st);
     if (format == "melonds_mapper") return applyMelonds(t, rule, st);
     if (format == "json_keys") return applyJsonKeys(t, rule, st);
+    if (format == "json_players") return applyJsonPlayers(t, rule, st);
+    if (format == "json_slots") return applyJsonSlots(t, rule, st);
     ALOGW("provision: %s: unknown provision format %s", path.c_str(), format.c_str());
     return false;
 }

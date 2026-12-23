@@ -11,7 +11,8 @@
  *   2. export each framebuffer the hook recorded (the game's, by its GEM handles) as a dma-buf while the
  *      old file still holds them; let the shader and the menu plane forget what they made on it;
  *   3. put the new lease at the old descriptor's number (dup3), so every copy of the number the game,
- *      its EGL and its GBM keep now names the new file, and set the game's client caps on it;
+ *      its EGL and its GBM keep now names the new file, and set the client caps it had there again (they
+ *      belong to the open file: without them an atomic program's every commit is refused);
  *   4. import the dma-bufs there, make the framebuffers again, and make the game's mode blobs again;
  *      the game's old ids map to the new ones in every interposer from then on;
  *   5. light the screen once with the game's last mode and framebuffer (its last SetCrtc, or its last
@@ -121,28 +122,6 @@ void tp_retarget_note_mode(uint32_t blob_id, const drmModeModeInfo* mode) {
     pthread_mutex_unlock(&tp_g.lock);
 }
 
-/* The client caps the game set (drmSetClientCap): they are the open file's, so a new lease has none of
- * them, and without its atomic cap the kernel refuses every commit of an atomic game. */
-#define CAPS 8
-static struct {
-    uint64_t cap, value;
-} s_caps[CAPS];
-static int s_ncaps;
-
-void tp_retarget_note_cap(uint64_t cap, uint64_t value) {
-    int i;
-    if (tp_g.forked) return;
-    pthread_mutex_lock(&tp_g.lock);
-    for (i = 0; i < s_ncaps && s_caps[i].cap != cap; i++) {
-    }
-    if (i < CAPS) {
-        s_caps[i].cap = cap;
-        s_caps[i].value = value;
-        if (i == s_ncaps) s_ncaps++;
-    }
-    pthread_mutex_unlock(&tp_g.lock);
-}
-
 void tp_retarget_note_screen(int fd) {
     drmModeResPtr res;
     if (tp_g.forked || !tp_retarget_possible() || tp_real.drmModeGetResources == NULL) return;
@@ -242,7 +221,9 @@ typedef struct {
     uint32_t conns[8];
     int conn_count;
     drmModeModeInfo mode;
-    uint32_t pic_w, pic_h; /* the size its plane showed its frame at (atomic); 0: not known */
+    uint32_t plane;        /* its frames' plane (atomic); 0: not known */
+    int plane_turn;        /* and the turn that plane made, clockwise */
+    uint32_t pic_w, pic_h; /* the size it showed the frame at; 0: not known */
 } last_state;
 
 static last_state s_home; /* the game's own screen, kept while it is on another */
@@ -269,6 +250,8 @@ static int light(int fd, const last_state* st, uint32_t fb) {
         if (res != NULL) drmModeFreeResources(res);
     }
     if (count == 0) return 0;
+    if (tp_turn_owns_locked(fd)) /* an atomic program's image may have another size than the mode */
+        return tp_turned_set_crtc_locked(fd, st->crtc, fb, 0, 0, conns, count, &mode, !st->have_setcrtc) == 0;
     return tp_real.drmModeSetCrtc(fd, st->crtc, fb, 0, 0, conns, count, &mode) == 0;
 }
 
@@ -329,10 +312,11 @@ static int other_screen(int fd, const last_state* st) {
  * (counter-clockwise). The picture in the game's frames keeps the turn it had: the launch's, the hook's
  * own copy's undone, or the one its SDL last made by itself, which it no longer changes (launch.json's
  * sdl_program is 0 after a move); on another screen the plane's rotation, which went with the old plane, is
- * the copy's to make too. */
-static void turn_for_screen(int rotation, int moved) {
+ * the copy's to make too. A program whose turn the hook owns takes it there (turn_kms.c). */
+static void turn_for_screen(int rotation, int moved, int plane_turn) {
+    if (tp_turn_live_locked(rotation, 0)) return;
     tp_retarget_turn(tp_panel_rotation(getenv("THIMSY_PANEL_ROTATION")), tp_g.panel_rotation,
-                     moved ? tp_g.plane_rotation : 0, tp_turn_clockwise(rotation), &tp_g.turn_base,
+                     moved ? plane_turn : 0, tp_turn_clockwise(rotation), &tp_g.turn_base,
                      &tp_g.live_turn_delta);
     tp_g.turn_frames = 0; /* log the copy's new angle once */
 }
@@ -365,7 +349,8 @@ int tp_retarget(int fd, int err) {
     last_state st;
     tp_idmap old_fbs;       /* the game's ids before this re-target (none before the first) */
     uint32_t last_fb = 0;   /* the framebuffer last shown, on the new lease */
-    int n = 0, made = 0, i, k, flags, lease, lit, rotation, moved, refused;
+    struct stat old_file;   /* the old lease's */
+    int n = 0, made = 0, i, k, flags, lease, lit, have_old, rotation, moved, refused, own;
     int64_t now;
     if (fd < 0 || tp_g.forked || !tp_retarget_lost(err)) return 0;
     if (!tp_retarget_possible()) return 0;   /* not a kept game on a lease */
@@ -395,10 +380,13 @@ int tp_retarget(int fd, int err) {
         st.conn_count = tp_g.setcrtc_conn_count > 8 ? 8 : tp_g.setcrtc_conn_count;
         for (i = 0; i < st.conn_count; i++) st.conns[i] = tp_g.setcrtc_conn[i];
         st.mode = tp_g.setcrtc_mode;
+        st.plane = tp_turn_registered_locked(fd) ? tp_turn_prog_plane_locked() : 0;
+        if (st.plane == 0) st.plane = tp_g.show_plane;
+        st.plane_turn = tp_g.plane_rotation;
         if ((tp_g.plane_rect_mask & 0xffu) == 0xffu && tp_g.plane_rect[6] <= 0xffffu && tp_g.plane_rect[7] <= 0xffffu &&
             tp_g.plane_rect[7] != 0) {
             /* The frame's shape, before a turn the plane made. */
-            const int swaps = tp_turn_swaps(tp_g.plane_rotation);
+            const int swaps = tp_turn_swaps(st.plane_turn);
             st.pic_w = (uint32_t)tp_g.plane_rect[swaps ? 7 : 6];
             st.pic_h = (uint32_t)tp_g.plane_rect[swaps ? 6 : 7];
         }
@@ -425,11 +413,13 @@ int tp_retarget(int fd, int err) {
     /* The old file is still open here, though its lease is gone: what the hook made on it is freed first.
      * BFI holds nothing over it (its next flip goes to the kernel as asked, bfi_kms.c). */
     tp_bfi_teardown_locked();
+    if (tp_turn_any()) tp_turn_forget_locked(); /* the registration stays: the number does */
     tp_display_forget_locked();
     tp_menu_teardown_locked("the display lease was re-targeted");
     tp_shade_teardown_locked("the display lease was re-targeted");
 
     /* Step 3. */
+    have_old = fstat(fd, &old_file) == 0;
     flags = fcntl(fd, F_GETFD);
     if (dup3(lease, fd, (flags >= 0 && (flags & FD_CLOEXEC)) ? O_CLOEXEC : 0) < 0) {
         const int e = errno;
@@ -441,10 +431,12 @@ int tp_retarget(int fd, int err) {
         tp_log("re-target: dup3 onto descriptor %d failed: %s", fd, strerror(e));
         return 0;
     }
+    /* The new file has none of the old one's client caps, and without them an atomic program's commits are
+     * refused, and the hook's own for a turned program. The other numbers of the old lease that a program
+     * registered (turn_kms.c) go to the new one too. */
+    if (!tp_real_caps_again(fd)) tp_log("re-target: the new lease refused a client cap");
+    if (tp_turn_any() && have_old) tp_turn_moved_locked(&old_file, lease);
     close(lease);
-    for (i = 0; i < s_ncaps; i++)
-        if (s_caps[i].value != 0 && tp_real_set_client_cap(fd, s_caps[i].cap, s_caps[i].value) != 0)
-            tp_log("re-target: the new lease refused client cap %llu", (unsigned long long)s_caps[i].cap);
 
     /* Step 4. */
     __atomic_store_n(&s_mapped, 0, __ATOMIC_RELEASE);
@@ -505,18 +497,26 @@ int tp_retarget(int fd, int err) {
 
     /* Step 5. */
     moved = other_screen(fd, &st);
+    own = tp_turn_any() && tp_turn_registered_locked(fd);
     if (tp_g.moved.on && !moved) { /* on its own screen again */
         memcpy(tp_g.setcrtc_conn, st.conns, sizeof(tp_g.setcrtc_conn));
         tp_g.setcrtc_conn_count = st.conn_count;
         tp_g.setcrtc_mode = st.mode;
         note_refresh(&st.mode);
         tp_display_moved_locked(fd, 0);
+        if (own) tp_g.turn_deg = tp_g.live_turn_delta = 0; /* set again with each turned commit */
+        else tp_shade_own_end_locked(); /* allowed for the other screen */
     }
-    if (rotation >= 0) turn_for_screen(rotation, moved);
+    if (rotation >= 0) turn_for_screen(rotation, moved, st.plane_turn);
     __atomic_store_n(&tp_g.moved.on, moved, __ATOMIC_RELEASE);
     refused = 0;
     if (moved) {
         s_home = st;
+        tp_g.moved.game_plane = st.plane;
+        tp_g.turn_fence = -1;
+        tp_g.plane_rotation = own ? 0 : st.plane_turn; /* the picture is drawn for it still (the shader) */
+        tp_shade_own_allow_locked(); /* a Vulkan game has no display, and no game's GBM device serves here */
+        if (tp_turn_any()) tp_turn_select_locked(fd);
         tp_g.moved.rotation = rotation >= 0 ? tp_turn_clockwise(rotation) : tp_g.panel_rotation;
         tp_g.moved.pic_w = st.pic_w;
         tp_g.moved.pic_h = st.pic_h;

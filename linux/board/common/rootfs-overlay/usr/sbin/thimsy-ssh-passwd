@@ -4,7 +4,9 @@
 #
 #   thimsy-ssh-passwd            asks twice on the terminal, without echo
 #   thimsy-ssh-passwd --stdin    reads one line from stdin (for programs)
-#   thimsy-ssh-passwd --default  back to the default password, "thimsy"
+#   thimsy-ssh-passwd --default  forgets it: "thimsy" again in dev images; in
+#                                release images no password at all: only a key
+#                                logs in (D50ssh)
 #
 # Only the hash is kept: BusyBox "cryptpw -m sha512" (the password goes to
 # it on a pipe, never on a command line), written 0600 to
@@ -56,13 +58,21 @@ esac
 	exit 2
 }
 
-if [ "$mode" = default ]; then
+# forget: no password of the user's own.
+forget() {
 	rm -f "$HASH_FILE" || die "could not remove $HASH_FILE"
 	"$SYNC"
 	apply
-	echo "SSH password: back to the default"
+	if [ "$BUILD_PROP_OUT" = dev ]; then
+		echo "SSH password: back to the default"
+	else
+		echo "SSH password removed: only a key logs in"
+	fi
 	exit 0
-fi
+}
+
+thimsy_build_prop ro.thimsy.build.type release
+[ "$mode" != default ] || forget
 
 if [ "$mode" = stdin ]; then
 	pw=
@@ -77,6 +87,32 @@ else
 	trap - INT TERM HUP
 fi
 [ -n "$pw" ] || die "the password is empty; nothing changed"
+# Everybody knows the dev images' default. A release image never takes it, and a dev image keeps no
+# hash for it: under a new salt no later release image could tell it from a password of the user's own,
+# and updates keep the hash (CU-FIRST-IMAGE-8). Known by its hash in D50ssh ($6$<salt>$...), so its text
+# is not here either.
+public=
+while IFS= read -r line; do
+	case $line in
+	DEFAULT_HASH=*)
+		public=${line#*=\'}
+		public=${public%\'}
+		break
+		;;
+	esac
+done < "$D50"
+case $public in
+\$6\$?*\$?*) ;;
+*) die "D50ssh names no public password to compare with; nothing changed" ;;
+esac
+salt=${public#\$6\$}
+salt=${salt%%\$*}
+h=$(printf '%s\n' "$pw" | "$CRYPTPW" -m sha512 -S "$salt") || die "cryptpw failed; nothing changed"
+if [ "$h" = "$public" ]; then
+	[ "$BUILD_PROP_OUT" = dev ] || die "that password is public: choose another; nothing changed"
+	pw=
+	forget
+fi
 
 h=$(printf '%s\n' "$pw" | "$CRYPTPW" -m sha512) || die "cryptpw failed; nothing changed"
 pw=

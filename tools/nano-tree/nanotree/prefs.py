@@ -137,11 +137,10 @@ PACKED_OTHER = re.compile(r"(%s)[^A-Za-z0-9_.\-%%\s|]" % _KEYCHARS)
 GET_DEFAULT_ARG = {
     "property_get": 2, "property_get_bool": 1, "property_get_int32": 1, "property_get_int64": 1,
     "GetProperty": 1, "GetBoolProperty": 1, "GetIntProperty": 1, "GetUintProperty": 1,
-    "drastic_settings::get": 2, "drastic_settings::getInt": 1, "drastic_settings::getBool": 1,
     "propF": 1, "propFloat": 1, "propInt": 1, "propBool": 1, "rf": 1, "rd": 2, "num": 1,
     "__system_property_find": None, "prop": 1, "propEq": None,
 }
-SET_CALLS = ("property_set", "SetProperty", "drastic_settings::set")
+SET_CALLS = ("property_set", "SetProperty")
 
 # Calls that write a settings row's key: SettingSource::kX, "key", "the value written".
 ROW_WRITES = ("writeSettingValue", "saveSetting")

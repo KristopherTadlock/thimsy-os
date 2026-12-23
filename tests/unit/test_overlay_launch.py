@@ -68,8 +68,6 @@ class SharedSequence(util.TestCase):
         self.assertLess(w.rindex("if (mGoHomeCount.load() != goHomeAtStart) {"), prime)
         self.assertLess(prime, w.index("nanoseam::overlaylaunch::start("))
         game = body(self.overlay, "void NanoMenu::overlayLaunchGame(")
-        # drastic-nano's intercept hands off at once, closing nothing: its own prime is set there.
-        game = game.replace('property_set("persist.gammaos.nano.qr_core", "drastic");', "")
         for text in (game, w[:prime]):
             self.assertNotIn("setQrRomPath(", text)
             self.assertNotIn('"persist.gammaos.nano.qr_core"', text)

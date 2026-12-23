@@ -112,15 +112,11 @@ class RowGates(util.TestCase):
         self.assertIn('mQuickResumeEnabled = menurows::quickResumeOn(v == "1" || v == "true", mRowCaps);',
                       self.menu)
         system = read(SYSTEM)
-        # RetroArch's re-affirm (powerhold::shutdownExit's rearm) and drastic-nano's.
+        # RetroArch's re-affirm (powerhold::shutdownExit's rearm), the only one.
         self.assertIn('            menurows::quickResumeOn(property_get_bool("persist.gammaos.nano.quick_resume", true), '
                       'mRowCaps));\n', system)
         self.assertIn('if (closing.rearm) property_set("persist.gammaos.nano.qr_prepared", "1");', system)
-        self.assertEqual(system.count('if (resumePower && menurows::quickResumeOn(\n'
-                                      '                property_get_bool("persist.gammaos.nano.quick_resume", true), '
-                                      'mRowCaps)) {'), 1)
-        self.assertNotIn('resumePower &&\n            property_get_bool("persist.gammaos.nano.quick_resume"',
-                         system)
+        self.assertEqual(system.count('"persist.gammaos.nano.quick_resume"'), 1)
 
     def test_the_linux_launcher_asks_the_same_rule(self):
         """RetroArch's auto save on Linux follows the switch through quickResumeOn too: with no

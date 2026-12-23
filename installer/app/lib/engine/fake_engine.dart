@@ -23,6 +23,10 @@ class FakeEngine extends Engine {
   /// The `--import` paths of the last build.
   List<String> lastImports = const [];
 
+  /// The `newer_package` question a downloading `build` ends with until it's
+  /// told which package to use; null: the server has no newer one.
+  ErrorEvent? newerPackage;
+
   /// Free bytes the fake `space` reports (tests change it to "free up").
   int freeBytes;
 
@@ -750,10 +754,26 @@ class FakeEngine extends Engine {
     required String workspace,
     List<String> imports = const [],
     bool deleteDownloads = false,
+    PackageChoice package = PackageChoice.ask,
   }) {
-    calls.add('build $device $profile${deleteDownloads ? ' delete' : ''}');
+    final asks = package == PackageChoice.ask;
+    calls.add(
+      'build $device $profile${deleteDownloads ? ' delete' : ''}'
+      '${asks ? '' : ' ${package.name}'}',
+    );
     lastImports = imports;
     final job = '$workspace/jobs/$device-$profile';
+    final question = asks && imports.isEmpty ? newerPackage : null;
+    if (question != null) {
+      return _script(
+        () => [
+          const StageEvent('plan', 'Planning'),
+          question,
+          const ResultEvent(false, {'type': 'result', 'ok': false}),
+        ],
+        log: _logPath('build', '$device-$profile', workspace: workspace),
+      );
+    }
     return _script(
       () => [
         const StageEvent('plan', 'Planning'),

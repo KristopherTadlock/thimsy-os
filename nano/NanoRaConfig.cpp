@@ -16,6 +16,7 @@
 
 #include "NanoRaConfig.h"
 
+#include "NanoJson.h"
 #include "NanoOwnedFiles.h"
 
 #include <dirent.h>
@@ -28,8 +29,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <time.h>
+
 #include <algorithm>
+#include <atomic>
 #include <initializer_list>
+#include <map>
+#include <mutex>
 #include <set>
 
 namespace android {
@@ -152,7 +158,10 @@ int readAt(int dfd, const std::string& name, std::string* text, struct stat* st)
 // Root runs this in folders RetroArch (and the cores it downloads) can write: nothing in dfd is
 // followed through a link, a FIFO cannot stall it, and the old file stays until the new one is
 // complete on disk. A missing file is made (`create`) with the folder's owner.
-int editAt(int dfd, const std::string& name, const std::function<bool(std::string*)>& edit, bool create) {
+// durable false: no fsync of the file (a batch of files is flushed once by the caller, as the multitap
+// writer does); the rename still replaces the old text only with a complete new file.
+int editAt(int dfd, const std::string& name, const std::function<bool(std::string*)>& edit, bool create,
+           bool durable = true) {
     std::string text;
     struct stat old;
     int err = readAt(dfd, name, &text, &old);
@@ -172,7 +181,7 @@ int editAt(int dfd, const std::string& name, const std::function<bool(std::strin
     unlinkat(dfd, tmp.c_str(), 0);
     const int fd = openat(dfd, tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) return errno;
-    bool ok = writeAll(fd, text) && fsync(fd) == 0;
+    bool ok = writeAll(fd, text) && (!durable || fsync(fd) == 0);
     // Root's new file (umask 077) would lock RetroArch out of the config in its own folder: it would
     // start with its defaults and fail to save. Only what differs is set: on a card every file has
     // the same owner and mode, which cannot be changed.
@@ -334,6 +343,29 @@ RaConfigLock::RaConfigLock() {
     }
 }
 
+bool raLockWithin(int fd, int waitMs) {
+    struct timespec t0;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    for (;;) {
+        if (flock(fd, LOCK_EX | LOCK_NB) == 0) return true;
+        if (errno != EWOULDBLOCK && errno != EINTR) return false;
+        struct timespec t1;
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        const long ms = (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
+        if (ms >= waitMs) return false;
+        usleep(20000);
+    }
+}
+
+RaConfigLock::RaConfigLock(int waitMs, const char* path) {
+    mFd = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (mFd >= 0 && !raLockWithin(mFd, waitMs)) {
+        close(mFd);
+        mFd = -1;
+        mBusy = true;
+    }
+}
+
 RaConfigLock::~RaConfigLock() {
     if (mFd >= 0) close(mFd);   // releases the lock
 }
@@ -348,7 +380,7 @@ int raEditFile(const std::string& path, const std::function<bool(std::string*)>&
 }
 
 int raReplaceFile(const std::string& path, const std::string& text,
-                  const std::function<bool(bool exists, const std::string& current)>& may) {
+                  const std::function<bool(bool exists, const std::string& current)>& may, bool durable) {
     std::string name, cur;
     const int dfd = openParent(path, &name);
     if (dfd < 0) return errno;
@@ -366,7 +398,7 @@ int raReplaceFile(const std::string& path, const std::string& text,
         if (*t == text) return false;
         *t = text;
         return true;
-    }, true);
+    }, true, durable);
     close(dfd);
     return err;
 }
@@ -720,6 +752,425 @@ MameMigrated migrateMameProfiles(const MameMigration& m, std::vector<std::string
     if (!nanoowned::recordMigration(m.sidecar, nanoowned::kMameProfilesD1, written)) return MameMigrated::kFailed;
     return MameMigrated::kDone;
 }
+
+
+namespace {
+
+// A table name that may become a file or folder name: no separator, no parent, no control.
+bool multitapSafeName(const std::string& s) {
+    if (s.empty() || s == "." || s == ".." || s.front() == '.') return false;
+    for (char c : s)
+        if (c == '/' || c == '\\' || (unsigned char)c < 0x20) return false;
+    return true;
+}
+bool multitapSafeKey(const std::string& s) {
+    if (s.empty()) return false;
+    for (char c : s)
+        if (!isalnum((unsigned char)c) && c != '_') return false;
+    return true;
+}
+bool multitapSafeValue(const std::string& s) {
+    for (char c : s)
+        if (c == '"' || c == '\n' || c == '\r') return false;
+    return true;
+}
+// retroarch.cfg's value for key (the last line), "" when absent. Quoted
+// (RetroArch's own writing) and unquoted (a hand edit) both read.
+std::string cfgValue(const std::string& cfgText, const char* want) {
+    std::string out;
+    for (size_t pos = 0; pos < cfgText.size();) {
+        size_t eol = cfgText.find('\n', pos);
+        if (eol == std::string::npos) eol = cfgText.size();
+        std::string l = cfgText.substr(pos, eol - pos);
+        pos = eol + 1;
+        while (!l.empty() && l.back() == '\r') l.pop_back();
+        std::string key;
+        size_t q1 = 0, q2 = 0;
+        if (cfgLine(l, &key, &q1, &q2)) {
+            if (key == want) out = l.substr(q1 + 1, q2 - q1 - 1);
+            continue;
+        }
+        const size_t eq = l.find('=');
+        if (eq == std::string::npos) continue;
+        auto trim = [](std::string s) {
+            const size_t a = s.find_first_not_of(" \t");
+            if (a == std::string::npos) return std::string();
+            return s.substr(a, s.find_last_not_of(" \t") - a + 1);
+        };
+        if (trim(l.substr(0, eq)) == want) out = trim(l.substr(eq + 1));
+    }
+    return out;
+}
+std::string trimSlash(std::string s) {
+    while (s.size() > 1 && s.back() == '/') s.pop_back();
+    return s;
+}
+// The game file's text: the adapter keys, merged over the keys the user
+// already has at core level (`inherited`, the <core>.opt/.rmp beside it).
+// RetroArch reads only the most specific file, so a game file holding
+// only the adapter key would shadow every core-level option/remap for
+// that game (review M5); copying those keys in (adapter wins on a clash,
+// every other line kept as written) keeps them in effect. A folder-level
+// file cannot be found from the table (its name is the content folder,
+// which the table does not know), so it is still shadowed: a known limit
+// (player_slots_plan.md 15.1.3).
+std::string multitapText(const njson::Value& kv, const std::string& inherited) {
+    std::string out = "# Thimsy: this game supports 3+ players; the multitap adapter, written once\n"
+                      "# (player_slots_plan.md 15.1.3). Edit or delete freely: it is not rewritten.\n";
+    std::set<std::string> adapterKeys;
+    for (const auto& e : kv.obj) adapterKeys.insert(e.first);
+    for (size_t pos = 0; pos < inherited.size();) {
+        size_t eol = inherited.find('\n', pos);
+        if (eol == std::string::npos) eol = inherited.size();
+        std::string l = inherited.substr(pos, eol - pos);
+        pos = eol + 1;
+        while (!l.empty() && l.back() == '\r') l.pop_back();
+        std::string key;
+        size_t q1 = 0, q2 = 0;
+        if (cfgLine(l, &key, &q1, &q2)) {
+            const size_t a = key.find_first_not_of(" \t");
+            key = a == std::string::npos ? "" : key.substr(a);
+            if (adapterKeys.count(key)) continue;   // the adapter value below wins
+        }
+        if (!l.empty()) out += l + "\n";
+    }
+    std::vector<std::pair<std::string, std::string>> rows;
+    for (const auto& e : kv.obj) rows.emplace_back(e.first, e.second.str);
+    std::sort(rows.begin(), rows.end());
+    for (const auto& e : rows) out += e.first + " = \"" + e.second + "\"\n";
+    return out;
+}
+// The core-level file beside the game file ("" when there is none, or the
+// game file would be the core file itself).
+std::string multitapInherited(const std::string& folder, const std::string& core,
+                              const std::string& game, const char* ext) {
+    if (game == core) return "";
+    std::string text, name;
+    struct stat st;
+    const int dfd = openParent(folder + "/" + core + ext, &name);
+    if (dfd < 0) return "";
+    const int err = readAt(dfd, name, &text, &st);
+    close(dfd);
+    return err ? "" : text;
+}
+
+// What a failed write means for the batch (review NR-3). One row that cannot be written must not stop
+// the rest, and a name the folder's file system cannot hold (the shipped table has "You Don't Know
+// Jack: Mock 2 (USA)" on a FAT or exFAT card, EINVAL) or a link or folder in a game file's place is not
+// worth another try at every home start.
+enum class RowFate : uint8_t {
+    kForever,   // this folder can never hold the file: skipped, and the run is recorded without it
+    kRetry,     // may pass later (a permission): skipped, the run is not recorded and is tried again
+    kFatal,     // the folder or volume fails every row (no space, read-only, I/O): the run stops
+};
+RowFate rowFateOf(int err) {
+    switch (err) {
+        case EINVAL: case ENAMETOOLONG: case ELOOP: case EISDIR: case ENOTDIR: case EFBIG: case EEXIST:
+        case EILSEQ:
+            return RowFate::kForever;
+        case EACCES: case EPERM: case EBUSY: case ETXTBSY:
+            return RowFate::kRetry;
+        default:
+            return RowFate::kFatal;
+    }
+}
+
+// The folder identity of a multitap record id "ra-multitap-<table hash>-<folder hash>[-part]": the
+// second hash, "" for an id that does not have one. Files are recorded as the relative paths
+// cfg/<core>/<game>.opt and remap/<core>/<game>.rmp, which say nothing of the folders: whose folders
+// they are is the record's (review NR-2).
+std::string multitapRecordFolder(const std::string& id) {
+    std::vector<std::string> part;
+    size_t pos = 0;
+    for (;;) {
+        const size_t dash = id.find('-', pos);
+        part.push_back(id.substr(pos, dash == std::string::npos ? std::string::npos : dash - pos));
+        if (dash == std::string::npos) break;
+        pos = dash + 1;
+    }
+    return part.size() >= 4 && part[0] == "ra" && part[1] == "multitap" ? part[3] : std::string();
+}
+
+// ---- the "already done" memo ----
+// Provisioning runs on every launch and the table is some 376 KB: reading and SHA-256ing it only to
+// find the run recorded is wasted work each time. The answer "this table, this retroarch.cfg and this
+// sidecar: recorded" is kept in memory (never on disk), keyed by what the three files look like to
+// stat (device, inode, size, mtime and ctime in nanoseconds, or absent) and the paths and the default
+// folder. Any change to one of them, a replaced table (an update), a deleted or rewritten sidecar, an
+// edited config, makes the key differ and the full check runs again, so a memo can never skip a write
+// that a changed input needs. Taken before the files are read, so a change in between only costs one
+// more full check. A file touched less than Multitap::memoQuietSeconds ago is not trusted (its
+// timestamps may not move again for a change made in the same clock tick): no memo is kept for it.
+std::atomic<uint64_t> gTableReads{0};
+std::mutex gMemoMutex;
+std::string gMemoKey;   // the one key the last full check found recorded; "" none
+
+// One file's look as text. False (*ok) when it is neither there nor absent (an error stat cannot
+// explain: nothing is memoised) or too recently touched.
+std::string fileLook(const std::string& rawPath, const time_t now, const int quiet, bool* ok) {
+    std::string name;
+    const int dfd = openParent(rawPath, &name);
+    if (dfd < 0) {
+        if (errno != ENOENT && errno != ENOTDIR) *ok = false;
+        return "absent-dir";
+    }
+    struct stat st;
+    const int rc = fstatat(dfd, name.c_str(), &st, AT_SYMLINK_NOFOLLOW);
+    const int err = errno;
+    close(dfd);
+    if (rc != 0) {
+        if (err != ENOENT) *ok = false;
+        return "absent";
+    }
+    if (!S_ISREG(st.st_mode)) *ok = false;
+    if (now - st.st_mtim.tv_sec < quiet || now - st.st_ctim.tv_sec < quiet) *ok = false;
+    char buf[160];
+    snprintf(buf, sizeof(buf), "%llu:%llu:%lld:%lld.%09ld:%lld.%09ld", (unsigned long long)st.st_dev,
+             (unsigned long long)st.st_ino, (long long)st.st_size, (long long)st.st_mtim.tv_sec,
+             (long)st.st_mtim.tv_nsec, (long long)st.st_ctim.tv_sec, (long)st.st_ctim.tv_nsec);
+    return buf;
+}
+
+// Where Nano reads and writes a path of RetroArch's settings (Multitap::raw).
+std::string rawPath(const Multitap& m, const std::string& p) { return m.raw ? m.raw(p) : raRawPath(p); }
+
+// The memo key for `m`; "" when one cannot be trusted.
+std::string multitapMemoKey(const Multitap& m) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return "";
+    bool ok = true;
+    const int q = m.memoQuietSeconds;
+    std::string key = m.table + "|" + fileLook(rawPath(m, m.table), ts.tv_sec, q, &ok) + "|" + m.raConfig + "|";
+    if (!m.raConfig.empty()) key += fileLook(rawPath(m, m.raConfig), ts.tv_sec, q, &ok);
+    key += "|" + m.defaultCfgDir + "|" + m.sidecar + "|" + fileLook(m.sidecar, ts.tv_sec, q, &ok);
+    return ok ? key : std::string();
+}
+
+bool multitapMemoHit(const std::string& key) {
+    if (key.empty()) return false;
+    std::lock_guard<std::mutex> lock(gMemoMutex);
+    return key == gMemoKey;
+}
+
+void multitapMemoSet(const std::string& key) {
+    std::lock_guard<std::mutex> lock(gMemoMutex);
+    gMemoKey = key;
+}
+
+}  // namespace
+
+uint64_t multitapTableReads() { return gTableReads.load(); }
+
+MultitapRan writeMultitapOnce(const Multitap& m, int* written, std::string* why) {
+    if (written) *written = 0;
+    auto say = [&](const std::string& s) { if (why) *why = s; };
+    if (m.retroarchRunning) return MultitapRan::kRunning;
+    // Recorded as of these files' state before: nothing to read or hash (the memo above).
+    const std::string memoKey = multitapMemoKey(m);
+    if (multitapMemoHit(memoKey)) return MultitapRan::kAlreadyDone;
+    std::string table;
+    {
+        gTableReads++;
+        std::string name;
+        struct stat st;
+        const int dfd = openParent(rawPath(m, m.table), &name);
+        const int err = dfd < 0 ? errno : readAt(dfd, name, &table, &st);
+        if (dfd >= 0) close(dfd);
+        if (err || table.size() > (4u << 20)) {
+            say(m.table + ": not readable");
+            return MultitapRan::kNoTable;
+        }
+    }
+    std::string cfgText;
+    if (!m.raConfig.empty()) {
+        std::string name;
+        struct stat st;
+        // The launch config as root reads it (the card's or the app's folder, not through FUSE), as
+        // the hotkey and trigger-pin steps open it; opened as it is, a card's config reads as absent
+        // and the files would land in the defaults' folders with the user's switches ignored.
+        const int dfd = openParent(rawPath(m, m.raConfig), &name);
+        if (dfd >= 0) {
+            readAt(dfd, name, &cfgText, &st);   // absent: RetroArch's defaults
+            close(dfd);
+        }
+    }
+    if (cfgValue(cfgText, "auto_remaps_enable") == "false" ||
+        cfgValue(cfgText, "game_specific_options") == "false") {
+        say("RetroArch's per-game remap/options files are off");
+        return MultitapRan::kRemapsOff;
+    }
+    std::string cfgDir = cfgValue(cfgText, "rgui_config_directory");
+    if (cfgDir.empty() || cfgDir == "default") cfgDir = m.defaultCfgDir;
+    std::string remapDir = cfgValue(cfgText, "input_remapping_directory");
+    if (remapDir.empty() || remapDir == "default") remapDir = trimSlash(cfgDir) + "/remaps";
+    cfgDir = trimSlash(cfgDir);
+    remapDir = trimSlash(remapDir);
+    // "~/..." names the folder it opens: RetroArch on Linux saves its default folders so.
+    if (cfgDir[0] == '~') cfgDir = rawPath(m, cfgDir);
+    if (remapDir[0] == '~') remapDir = rawPath(m, remapDir);
+    const std::string folderHash = nanoowned::sha256Hex(cfgDir + "|" + remapDir).substr(0, 16);
+    const std::string id = "ra-multitap-" + nanoowned::sha256Hex(table).substr(0, 16) + "-" + folderHash;
+    bool sidecarUsable = true;
+    if (nanoowned::migrationDone(m.sidecar, id, &sidecarUsable)) {
+        // Remembered only when the sidecar really records it, not when it merely cannot be read.
+        if (sidecarUsable && !memoKey.empty()) multitapMemoSet(memoKey);
+        return MultitapRan::kAlreadyDone;
+    }
+    njson::Value v;
+    const njson::Value* games = nullptr;
+    if (!njson::parse(table, &v) || !v.isObject() || !(games = v.find("games")) || !games->isArray()) {
+        say(m.table + ": not the multitap table");
+        return MultitapRan::kNoTable;
+    }
+    int made = 0;
+    int unsafe = 0;
+    std::set<std::string> folders;
+    // Files an earlier table wrote into THIS config folder: deleted ones stay deleted (the header in
+    // each file promises it). Recorded relative to the two folders, so which folders is the record's:
+    // its id's second hash. A run against another folder (RetroArch's folder moved, or on a card that
+    // was not mounted yet when the home first provisioned: the launch config then names the default
+    // folders) is a different set of files, and must write its own (review NR-2). Records of an older
+    // build hold bare relative paths too: the id attributes them the same way, no migration needed.
+    std::set<std::string> earlier;
+    // This folder's records: the one written now lists all their files, so they go with that write
+    // (each holds some 90 KB of the 1 MiB sidecar, which every other Nano record shares).
+    std::vector<std::string> superseded;
+    {
+        // Fails closed: a sidecar that cannot be read now (it was a moment ago, or an earlier
+        // table's record is damaged) must not read as "nothing written before", or the files the
+        // user deleted would come back. Nothing is written; the next pass looks again.
+        std::vector<nanoowned::MigrationRecord> before;
+        if (!nanoowned::migrationRecords(m.sidecar, "ra-multitap-", &before)) {
+            say(m.sidecar + ": cannot be read, no multitap file written");
+            return MultitapRan::kFailed;
+        }
+        for (const auto& rec : before) {
+            if (multitapRecordFolder(rec.id) != folderHash) continue;
+            earlier.insert(rec.files.begin(), rec.files.end());
+            superseded.push_back(rec.id);
+        }
+    }
+    std::vector<std::string> recorded(earlier.begin(), earlier.end());
+    int skippedForever = 0, skippedRetry = 0;
+    std::string firstSkipped;
+    int fatalErr = 0;
+    std::string fatalPath;
+    bool more = false;   // stopped at m.maxFiles or m.maxMs with rows left
+    struct timespec begun = {};
+    clock_gettime(CLOCK_MONOTONIC, &begun);
+    // Asked only once a file was written, so every call gets further.
+    auto timeUp = [&]() {
+        struct timespec now = {};
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        return (now.tv_sec - begun.tv_sec) * 1000LL + (now.tv_nsec - begun.tv_nsec) / 1000000 >= m.maxMs;
+    };
+    std::map<std::string, RowFate> badFolders;   // a folder that cannot be made: its rows are skipped, not tried one by one
+    for (const auto& g : games->arr) {
+        if (!g.isObject()) { unsafe++; continue; }
+        const std::string core = g.getString("core"), game = g.getString("game");
+        if (!multitapSafeName(core) || !multitapSafeName(game)) { unsafe++; continue; }
+        for (int kind = 0; kind < 2; kind++) {
+            const njson::Value* kv = g.find(kind ? "options" : "remap");
+            if (!kv || !kv->isObject() || kv->obj.empty()) continue;
+            bool safe = true;
+            for (const auto& e : kv->obj)
+                safe = safe && multitapSafeKey(e.first) && e.second.isString() &&
+                       multitapSafeValue(e.second.str);
+            if (!safe) { unsafe++; continue; }
+            const std::string rel = (kind ? "cfg/" : "remap/") + core + "/" + game +
+                                    (kind ? ".opt" : ".rmp");
+            if (earlier.count(rel)) continue;   // written once; deleted stays deleted
+            if ((m.maxFiles > 0 && made >= m.maxFiles) || (m.maxMs > 0 && made > 0 && timeUp())) { more = true; break; }
+            const std::string folder = rawPath(m, (kind ? cfgDir : remapDir) + "/" + core);
+            const std::string parent = rawPath(m, kind ? cfgDir : remapDir);
+            const std::string path = folder + "/" + game + (kind ? ".opt" : ".rmp");
+            // A folder that failed for an earlier row of this core fails for the rest of it.
+            auto bad = badFolders.find(folder);
+            if (bad == badFolders.end()) bad = badFolders.find(parent);
+            if (bad != badFolders.end()) {
+                (bad->second == RowFate::kForever ? skippedForever : skippedRetry)++;
+                continue;
+            }
+            int err = 0;
+            std::string failed = path;   // what err is about
+            if (!folders.count(parent)) {
+                err = raMakeDirLike(parent);
+                if (!err) folders.insert(parent);
+                else failed = parent;
+            }
+            if (!err && !folders.count(folder)) {
+                err = raMakeDirLike(folder);
+                if (!err) folders.insert(folder);
+                else failed = folder;
+            }
+            // Only where there is no file. A zero-length one counts as none: a file written here
+            // whose data a power loss dropped (the batch is flushed once, below, not per file)
+            // would otherwise shadow the user's core-level options and remaps with nothing.
+            if (!err)
+                err = raReplaceFile(
+                        path,
+                        multitapText(*kv, multitapInherited(folder, core, game,
+                                                            kind ? ".opt" : ".rmp")),
+                        [](bool exists, const std::string& current) { return !exists || current.empty(); },
+                        false);
+            if (err == ECANCELED) continue;   // the user's file (or Thimsy's from an earlier run)
+            if (err) {
+                const RowFate fate = rowFateOf(err);
+                if (fate == RowFate::kFatal) {
+                    fatalErr = err;
+                    fatalPath = failed;
+                    break;
+                }
+                if (failed != path) badFolders[failed] = fate;
+                (fate == RowFate::kForever ? skippedForever : skippedRetry)++;
+                if (firstSkipped.empty()) firstSkipped = failed + " (" + std::to_string(err) + ")";
+                continue;
+            }
+            made++;
+            recorded.push_back(rel);
+        }
+        if (fatalErr || more) break;
+    }
+    if (written) *written = made;
+    // The batch's one flush, before it is recorded: a record of files a power loss then took would
+    // never be looked at again. A folder that cannot be flushed is not an error (the files are whole;
+    // only their data may be late), and syncfs flushes the whole volume the folder is on.
+    for (const std::string& parent : folders) {
+        const int fd = open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (fd < 0) continue;
+        syncfs(fd);
+        close(fd);
+    }
+    // A run that stopped or skipped a row it may be able to write later is not recorded as done: what it
+    // did write is recorded as a partial record of this folder (so a file the user deletes before the
+    // next pass stays deleted: `earlier` takes it), and the next pass writes what is left (existing
+    // files are skipped). A shipped table with rows the writer cannot write at all (unsafe) is a build
+    // bug: also not recorded, so it is retried and reported rather than silently dropped forever.
+    // Each pass writes files the record then holds, so passes end; one that cannot record stops them.
+    if (more) {
+        if (nanoowned::recordMigration(m.sidecar, id + "-part", recorded, superseded)) return MultitapRan::kPart;
+        say("the multitap run could not be recorded");
+        return MultitapRan::kFailed;
+    }
+    if (fatalErr || unsafe > 0 || skippedRetry > 0) {
+        if (made > 0) nanoowned::recordMigration(m.sidecar, id + "-part", recorded, superseded);
+        if (fatalErr) say(fatalPath + ": could not be written (" + std::to_string(fatalErr) + ")");
+        else if (unsafe > 0) say(m.table + ": " + std::to_string(unsafe) + " unsafe multitap rows");
+        else say(std::to_string(skippedRetry) + " multitap file(s) could not be written yet, first " + firstSkipped);
+        return MultitapRan::kFailed;
+    }
+    if (!nanoowned::recordMigration(m.sidecar, id, recorded, superseded)) {
+        say("the multitap run could not be recorded");
+        return MultitapRan::kFailed;
+    }
+    // Rows this folder can never hold (a FAT or exFAT card does not take "You Don't Know Jack: Mock 2
+    // (USA)"): left out, the run recorded, so it is not tried again at every home start.
+    if (skippedForever > 0)
+        say(std::to_string(skippedForever) + " multitap file(s) this folder cannot hold were left out, first " +
+            firstSkipped);
+    return MultitapRan::kDone;
+}
+
 
 }  // namespace nanora
 }  // namespace android

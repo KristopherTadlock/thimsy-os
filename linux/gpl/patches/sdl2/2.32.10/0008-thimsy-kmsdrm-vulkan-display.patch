@@ -26,11 +26,15 @@ VK_EXT_direct_mode_display and VK_EXT_acquire_drm_display:
   the driver keeps the card until SDL needs it: without DRM master Mesa
   waits for ever.
 
-The driver's display surface has the identity transform only. On a turned
-panel (THIMSY_PANEL_ROTATION, or the plane hook's turned copy) loading
-Vulkan therefore fails with SDL's error set, before a window is made, and
-a program that has an OpenGL ES path takes it. A program that turns its
-own picture runs with THIMSY_SDL_ROTATE=0 and is not refused.
+The driver's display surface has the identity transform only, so on a
+turned panel (THIMSY_PANEL_ROTATION) the plane hook turns the picture: both
+descriptors are registered with its thimsy_plane_turn_fd before the driver
+reads the connector's modes, the driver finds a landscape panel, and a
+display plane or a copy turns each frame (docs/linux/DECISIONS.md
+CU-TURN-1). Loading Vulkan fails with SDL's error set, before a window is
+made, only where the hook is missing, is older, or can do neither: a
+program that has an OpenGL ES path then takes it. A program that turns its
+own picture runs with THIMSY_SDL_ROTATE=0 and is left alone.
 
 Without the two extensions upstream's path is taken unchanged. Nothing
 here runs for an OpenGL ES window but a few comparisons when it is made
@@ -41,7 +45,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy_vulkan.c b/src/video/kmsdrm/SDL_
 new file mode 100644
 --- /dev/null
 +++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy_vulkan.c
-@@ -0,0 +1,492 @@
+@@ -0,0 +1,565 @@
 +/*
 +  Thimsy OS changes to Simple DirectMedia Layer
 +  Copyright (C) 2026 Thimsy OS contributors
@@ -109,6 +113,7 @@ new file mode 100644
 +    uint32_t crtc;
 +    struct SDL_Window *window; /* the last surface's; NULL when it is gone */
 +    int busy;                  /* it went while a swapchain was alive: the driver kept the card */
++    int copy;                  /* the driver's descriptor, which the driver closes; -1 once the turn is taken back */
 +} s_vk;
 +
 +/* The calls, from the program's instance (NULL where the extension is not enabled). */
@@ -152,19 +157,56 @@ new file mode 100644
 +           vk->GetPhysicalDeviceProperties;
 +}
 +
-+int KMSDRM_Thimsy_VulkanRefused(void)
++/* The panel's clockwise turn that the plane hook does for a Vulkan window, 0 on an output that is not turned
++   (a live Screen Orientation may still turn it); -1 when the program turns its own picture: SDL's turn is off
++   and the session did not ask the hook for its. */
++static int hook_turn(void)
 +{
-+    const int turned = KMSDRM_Thimsy_Rotation();
++    const int turned = THIMSY_PanelRotation(SDL_getenv("THIMSY_PANEL_ROTATION"));
 +    const char *copy = SDL_getenv("THIMSY_TURN_COPY");
-+    if (turned != 0) {
-+        SDL_SetError("Thimsy: no Vulkan surface on a panel turned by %d degrees", turned);
++    if (!THIMSY_ParseBool(SDL_getenv("THIMSY_SDL_ROTATE"), 1) &&
++        !(copy && (SDL_strcmp(copy, "1") == 0 || SDL_strcmp(copy, "auto") == 0))) {
++        return -1;
++    }
++    return turned > 0 ? turned : 0;
++}
++
++/* The hook gets the turn of the pictures shown on SDL's descriptor and on the driver's, before the driver
++   reads the output's modes: from here on both see a landscape panel. 0 when it must turn them and does not. */
++static int turn_on(int fd, int copy)
++{
++    const int turned = hook_turn();
++    if (turned < 0) {
 +        return 1;
 +    }
-+    /* The plane hook turns a program's frames with OpenGL ES, on the program's EGL display: a Vulkan
-+       program has none, and would be shown a landscape panel nothing turns. */
-+    if (copy && SDL_strcmp(copy, "1") == 0 && THIMSY_PanelRotation(SDL_getenv("THIMSY_PANEL_ROTATION")) > 0) {
-+        SDL_SetError("Thimsy: no Vulkan surface under the plane hook's turned copy");
-+        return 1;
++    /* Both are asked, whatever the first answers: on an output that is not turned no answer matters. */
++    fd = KMSDRM_Thimsy_TurnFd(fd, THIMSY_TURN_ON);
++    copy = KMSDRM_Thimsy_TurnFd(copy, THIMSY_TURN_ON);
++    return turned == 0 || (fd == 1 && copy == 1);
++}
++
++/* The driver's first: the hook then still has a descriptor that is open to take its plane off with. While
++   SDL's is DRM master. */
++static void turn_off(void)
++{
++    if (s_vk.open) {
++        KMSDRM_Thimsy_TurnFd(s_vk.copy, THIMSY_TURN_OFF);
++        KMSDRM_Thimsy_TurnFd(s_vk.fd, THIMSY_TURN_OFF);
++        s_vk.copy = -1; /* its number may be another file's by the next time */
++    }
++}
++
++int KMSDRM_Thimsy_VulkanRefused(SDL_VideoDevice *_this)
++{
++    static int turns; /* the hook said once that it can: the display hardware does not change */
++    const int turned = hook_turn();
++    if (turned > 0 && !turns) {
++        turns = KMSDRM_Thimsy_CardTurns(_this) == 1;
++        if (!turns) {
++            SDL_SetError("Thimsy: no Vulkan surface on a panel turned by %d degrees: the plane hook cannot turn it",
++                         turned);
++            return 1;
++        }
 +    }
 +    return 0;
 +}
@@ -238,13 +280,23 @@ new file mode 100644
 +
 +/* The mode: the window's size as upstream asks for it, at the rate SDL chose for the output when that
 +   mode has this size and at the highest one otherwise; without such a mode, the output's own current
-+   mode (the driver makes no new modes, and a buffer smaller than the mode is refused). */
++   mode (the driver makes no new modes, and a buffer smaller than the mode is refused). SDL keeps a turned
++   panel's modes as the kernel lists them; the hook shows them to the driver turned. */
++static void mode_size(const drmModeModeInfo *mode, uint32_t *w, uint32_t *h)
++{
++    const int turned = THIMSY_ParseBool(SDL_getenv("THIMSY_SDL_ROTATE"), 1) ? hook_turn() : 0;
++    int lw = 0, lh = 0;
++    THIMSY_LogicalSize(turned, mode->hdisplay, mode->vdisplay, &lw, &lh);
++    *w = (uint32_t)lw;
++    *h = (uint32_t)lh;
++}
++
 +static int pick_mode(const THIMSY_VkFns *vk, VkPhysicalDevice gpu, VkDisplayKHR display, SDL_Window *window,
 +                     const SDL_DisplayData *dispdata, VkDisplayModePropertiesKHR *out)
 +{
 +    VkDisplayModePropertiesKHR *modes;
 +    uint32_t n = 0, i;
-+    uint32_t sizes[2][2];
++    uint32_t sizes[2][2], full[2];
 +    int found = 0, k;
 +    if (vk->GetDisplayModeProperties(gpu, display, &n, NULL) != VK_SUCCESS || n == 0) {
 +        return 0;
@@ -258,16 +310,14 @@ new file mode 100644
 +    }
 +    sizes[0][0] = (uint32_t)window->w;
 +    sizes[0][1] = (uint32_t)window->h;
-+    sizes[1][0] = dispdata->original_mode.hdisplay;
-+    sizes[1][1] = dispdata->original_mode.vdisplay;
++    mode_size(&dispdata->original_mode, &sizes[1][0], &sizes[1][1]);
++    mode_size(&dispdata->fullscreen_mode, &full[0], &full[1]);
 +    for (k = 0; k < 2 && !found; k++) {
 +        const drmModeModeInfo *chosen = NULL;
 +        Sint64 best = 0;
-+        if ((window->flags & SDL_WINDOW_FULLSCREEN) && dispdata->fullscreen_mode.hdisplay == sizes[k][0] &&
-+            dispdata->fullscreen_mode.vdisplay == sizes[k][1]) {
++        if ((window->flags & SDL_WINDOW_FULLSCREEN) && full[0] == sizes[k][0] && full[1] == sizes[k][1]) {
 +            chosen = &dispdata->fullscreen_mode;
-+        } else if (dispdata->original_mode.hdisplay == sizes[k][0] &&
-+                   dispdata->original_mode.vdisplay == sizes[k][1]) {
++        } else if (sizes[1][0] == sizes[k][0] && sizes[1][1] == sizes[k][1]) {
 +            chosen = &dispdata->original_mode;
 +        }
 +        for (i = 0; i < n; i++) {
@@ -363,6 +413,7 @@ new file mode 100644
 +static void close_card(void)
 +{
 +    if (s_vk.open) {
++        turn_off();
 +        KMSDRM_Thimsy_LeaveVulkanCard(s_vk.fd);
 +        close(s_vk.fd);
 +    }
@@ -381,12 +432,12 @@ new file mode 100644
 +    VkResult result = VK_SUCCESS;
 +    THIMSY_VkFns vk;
 +    uint32_t plane = 0, stack = 0;
-+    int fd, copy, taken = 0, acquired = 0;
++    int fd, copy = -1, taken = 0, acquired = 0;
 +
 +    if (!_this->vulkan_config.loader_handle || !vk_fns(_this, instance, &vk)) {
 +        return -1;
 +    }
-+    if (KMSDRM_Thimsy_VulkanRefused()) {
++    if (KMSDRM_Thimsy_VulkanRefused(_this)) {
 +        return 0;
 +    }
 +    if (s_vk.open) {
@@ -396,6 +447,20 @@ new file mode 100644
 +    if (fd < 0) {
 +        goto fail;
 +    }
++    /* The driver owns the descriptor it acquires with, and vkReleaseDisplayEXT closes it: a copy. */
++    copy = fcntl(fd, F_DUPFD_CLOEXEC, 3);
++    if (copy < 0) {
++        SDL_SetError("Thimsy: cannot copy the card's descriptor: %s", strerror(errno));
++        goto fail;
++    }
++    KMSDRM_Thimsy_TurnFd(copy, THIMSY_TURN_OFF); /* a number the driver closed may be this one again */
++    if (s_vk.open && s_vk.copy == copy) {
++        s_vk.copy = -1;
++    }
++    if (!turn_on(fd, copy)) {
++        SDL_SetError("Thimsy: the plane hook does not turn a Vulkan picture on this panel");
++        goto fail;
++    }
 +    gpu = pick_gpu(&vk, instance, fd, connector, &display, &result);
 +    if (gpu == VK_NULL_HANDLE) {
 +        SDL_SetError("Thimsy: no Vulkan device can show a picture on connector %u: %s", (unsigned)connector,
@@ -403,12 +468,6 @@ new file mode 100644
 +        goto fail;
 +    }
 +
-+    /* The driver owns the descriptor it acquires with, and vkReleaseDisplayEXT closes it: a copy. */
-+    copy = fcntl(fd, F_DUPFD_CLOEXEC, 3);
-+    if (copy < 0) {
-+        SDL_SetError("Thimsy: cannot copy the card's descriptor: %s", strerror(errno));
-+        goto fail;
-+    }
 +    result = vk.AcquireDrmDisplay(gpu, copy, display);
 +    if (result != VK_SUCCESS && s_vk.open && s_vk.instance == instance && s_vk.gpu == gpu &&
 +        s_vk.connector == connector && !swapchain_alive()) {
@@ -430,15 +489,20 @@ new file mode 100644
 +        close_card();
 +        s_vk.open = 1;
 +        s_vk.fd = fd;
++        s_vk.copy = copy;
++        copy = -1;
 +        KMSDRM_Thimsy_TakeVulkanCard(fd); /* closing an earlier copy of a lease gave this one's up too */
 +    } else {
 +        const int again = s_vk.open && s_vk.instance == instance && s_vk.gpu == gpu && s_vk.connector == connector;
++        KMSDRM_Thimsy_TurnFd(copy, THIMSY_TURN_OFF);
 +        close(copy);
++        copy = -1;
 +        if (!again) {
 +            SDL_SetError("Thimsy: vkAcquireDrmDisplayEXT failed: %s", SDL_Vulkan_GetResultString(result));
 +            goto fail;
 +        }
 +        /* The earlier surface's swapchain still shows a picture: its descriptor is used again. */
++        KMSDRM_Thimsy_TurnFd(fd, THIMSY_TURN_OFF);
 +        close(fd);
 +        fd = s_vk.fd;
 +        if (!KMSDRM_Thimsy_TakeVulkanCard(fd)) {
@@ -447,6 +511,12 @@ new file mode 100644
 +        }
 +    }
 +    taken = 1;
++    /* The hook must have shown the driver the modes: one that reached the kernel past the hook would be shown
++       a portrait panel, and its picture would lie on its side. */
++    if (hook_turn() > 0 && (s_vk.copy < 0 || KMSDRM_Thimsy_TurnFd(fd, THIMSY_TURN_ON) != 1)) {
++        SDL_SetError("Thimsy: the Vulkan driver does not go through the plane hook, which would turn its picture");
++        goto fail;
++    }
 +
 +    SDL_zero(mode);
 +    if (!pick_mode(&vk, gpu, display, window, dispdata, &mode)) {
@@ -487,10 +557,15 @@ new file mode 100644
 +    return 1;
 +
 +fail:
++    if (copy >= 0) {
++        KMSDRM_Thimsy_TurnFd(copy, THIMSY_TURN_OFF);
++        close(copy);
++    }
 +    if (acquired) {
 +        vk.ReleaseDisplay(gpu, display);
 +        close_card();
 +    } else if (fd >= 0 && !taken && (!s_vk.open || fd != s_vk.fd)) {
++        KMSDRM_Thimsy_TurnFd(fd, THIMSY_TURN_OFF);
 +        KMSDRM_Thimsy_LeaveVulkanCard(fd);
 +        close(fd);
 +    }
@@ -514,6 +589,7 @@ new file mode 100644
 +        s_vk.busy = swapchain_alive();
 +        s_vk.window = NULL;
 +        if (!s_vk.busy) {
++            turn_off();
 +            KMSDRM_Thimsy_LeaveVulkanCard(s_vk.fd);
 +        }
 +    }
@@ -522,6 +598,7 @@ new file mode 100644
 +void KMSDRM_Thimsy_VulkanLetGo(void)
 +{
 +    if (s_vk.open && s_vk.busy) {
++        turn_off();
 +        KMSDRM_Thimsy_LeaveVulkanCard(s_vk.fd);
 +    }
 +}
@@ -538,7 +615,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrm_thimsy_vulkan.h b/src/video/kmsdrm/SDL_
 new file mode 100644
 --- /dev/null
 +++ b/src/video/kmsdrm/SDL_kmsdrm_thimsy_vulkan.h
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,88 @@
 +/*
 +  Thimsy OS changes to Simple DirectMedia Layer
 +  Copyright (C) 2026 Thimsy OS contributors
@@ -568,8 +645,9 @@ new file mode 100644
 +   Built only with SDL_THIMSY.
 +
 +   The environment it reads:
-+     THIMSY_TURN_COPY      1 when the plane hook turns this program's frames (the session sets it)
-+     THIMSY_PANEL_ROTATION as SDL_kmsdrm_thimsy.h has it */
++     THIMSY_PANEL_ROTATION as SDL_kmsdrm_thimsy.h has it: the plane hook turns the picture
++     THIMSY_SDL_ROTATE     0 when the program turns its own picture: the hook then does not
++     THIMSY_TURN_COPY      1 or auto when the hook turns this program's frames all the same (the session) */
 +
 +#ifndef SDL_kmsdrm_thimsy_vulkan_h_
 +#define SDL_kmsdrm_thimsy_vulkan_h_
@@ -592,10 +670,14 @@ new file mode 100644
 +extern void KMSDRM_Thimsy_LeaveVulkanCard(int fd);
 +extern int KMSDRM_Thimsy_TakeVulkanCard(int fd);
 +
++/* 1 when the plane hook can turn the pictures shown on this card, asked on a descriptor of its own. */
++extern int KMSDRM_Thimsy_CardTurns(struct SDL_VideoDevice *_this);
++
 +/* 1, with SDL's error set, when a Vulkan picture could not be shown the right way up: the driver's
-+   display surface only does the identity transform, so a turned panel is refused here, before a
++   display surface only does the identity transform, so on a turned panel the plane hook turns the picture
++   (Thimsy OS docs/linux/DECISIONS.md CU-TURN-1). Without a hook that can, Vulkan is refused here, before a
 +   program makes a window, and the program takes its OpenGL ES path. */
-+extern int KMSDRM_Thimsy_VulkanRefused(void);
++extern int KMSDRM_Thimsy_VulkanRefused(struct SDL_VideoDevice *_this);
 +
 +/* KMSDRM_Vulkan_LoadLibrary: whether these instance extensions hold the two the surface needs. */
 +extern void KMSDRM_Thimsy_VulkanNoteExtensions(const VkExtensionProperties *extensions, Uint32 count);
@@ -635,7 +717,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvid
  #ifdef SDL_THIMSY
  #include <dlfcn.h>
  #include <fcntl.h>
-@@ -186,6 +189,9 @@ static int get_driindex(void)
+@@ -193,6 +196,9 @@ static int get_driindex(void)
                                              SDL_TRUE)) {
                                          /* Skip this device if we can't obtain
                                           * DRM master */
@@ -645,7 +727,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvid
                                          KMSDRM_drmSetMaster(drm_fd);
                                          if (KMSDRM_drmAuthMagic(drm_fd, 0) == -EACCES) {
                                              access_denied = SDL_TRUE;
-@@ -593,6 +599,79 @@ static SDL_bool KMSDRM_DropMaster(_THIS)
+@@ -600,6 +606,97 @@ static SDL_bool KMSDRM_DropMaster(_THIS)
      return KMSDRM_drmDropMaster(viddata->drm_fd) < 0 ? SDL_FALSE : SDL_TRUE;
  }
  
@@ -683,6 +765,23 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvid
 +    return KMSDRM_drmAuthMagic(fd, 0) != -EACCES && KMSDRM_drmSetClientCap(fd, DRM_CLIENT_CAP_ATOMIC, 1) == 0;
 +}
 +
++int KMSDRM_Thimsy_CardTurns(SDL_VideoDevice *_this)
++{
++    SDL_VideoData *viddata = (SDL_VideoData *)_this->driverdata;
++    /* Not SDL's descriptor: asking takes the atomic capability. */
++    const int fd = KMSDRM_Thimsy_OpenCard(viddata->devpath, O_RDWR | O_CLOEXEC);
++    int turns;
++
++    if (fd < 0) {
++        return 0;
++    }
++    KMSDRM_Thimsy_TurnFd(fd, THIMSY_TURN_OFF); /* THIMSY_TURN_COPY=auto has it as SDL's own */
++    turns = KMSDRM_Thimsy_TurnFd(fd, THIMSY_TURN_ON);
++    KMSDRM_Thimsy_TurnFd(fd, THIMSY_TURN_OFF);
++    close(fd);
++    return turns;
++}
++
 +int KMSDRM_Thimsy_OpenVulkanCard(SDL_VideoDevice *_this)
 +{
 +    SDL_VideoData *viddata = (SDL_VideoData *)_this->driverdata;
@@ -696,6 +795,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvid
 +        SDL_SetError("Could not open %s for Vulkan", viddata->devpath);
 +        return -1;
 +    }
++    KMSDRM_Thimsy_TurnFd(fd, THIMSY_TURN_OFF); /* not SDL's to turn, nor an earlier number's registration */
 +    KMSDRM_drmSetMaster(fd);
 +    if (KMSDRM_drmAuthMagic(fd, 0) == -EACCES) {
 +        SDL_SetError("Thimsy: %s is not ours to show a picture on", viddata->devpath);
@@ -725,7 +825,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvid
  /* Deinitializes the driverdata of the SDL Displays in the SDL display list. */
  static void KMSDRM_DeinitDisplays(_THIS)
  {
-@@ -1108,6 +1187,10 @@ static int KMSDRM_GBMInit(_THIS, SDL_DisplayData *dispdata)
+@@ -1115,6 +1212,10 @@ static int KMSDRM_GBMInit(_THIS, SDL_DisplayData *dispdata)
      SDL_VideoData *viddata = (SDL_VideoData *)_this->driverdata;
      int ret = 0;
  
@@ -736,7 +836,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvid
      /* Reopen the FD if we weren't able to drop master on the original one */
      if (viddata->drm_fd < 0) {
  #ifdef SDL_THIMSY
-@@ -1454,6 +1537,9 @@ void KMSDRM_VideoQuit(_THIS)
+@@ -1461,6 +1562,9 @@ void KMSDRM_VideoQuit(_THIS)
  #ifdef SDL_THIMSY
      KMSDRM_Thimsy_OskQuit(_this);
  #endif
@@ -746,7 +846,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvid
  
      KMSDRM_DeinitDisplays(_this);
  
-@@ -1603,6 +1689,9 @@ void KMSDRM_DestroyWindow(_THIS, SDL_Window *window)
+@@ -1610,6 +1714,9 @@ void KMSDRM_DestroyWindow(_THIS, SDL_Window *window)
  #ifdef SDL_THIMSY
      KMSDRM_Thimsy_WindowGone(window);
  #endif
@@ -774,7 +874,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvulkan.c b/src/video/kmsdrm/SDL_kmsdrmvu
          return SDL_SetError("Vulkan already loaded");
      }
 +#ifdef SDL_THIMSY
-+    if (KMSDRM_Thimsy_VulkanRefused()) {
++    if (KMSDRM_Thimsy_VulkanRefused(_this)) {
 +        return -1;
 +    }
 +#endif

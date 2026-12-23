@@ -43,6 +43,7 @@ pub enum Command {
         import: Vec<PathBuf>,
         set: Vec<(String, String)>,
         delete_downloads: bool,
+        package: job::PackageChoice,
     },
     Space {
         device: String,
@@ -291,6 +292,7 @@ fn dispatch(
             import,
             set,
             delete_downloads,
+            package,
         } => {
             let opts = job::BuildOptions {
                 device,
@@ -300,6 +302,7 @@ fn dispatch(
                 overrides: set,
                 host,
                 delete_downloads,
+                package,
             };
             let rec = job::build(&cat, &opts, rep)?;
             let dir = job::job_dir(&opts.workspace, &rec.device, &rec.profile);

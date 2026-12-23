@@ -18,6 +18,15 @@
         "61:btn_jump_state",
         "63:btn_fforward"
       ]
+    },
+    {
+      "file": "/storage/.config/flycast/emu.cfg",
+      "format": "ini",
+      "section": "input",
+      "mode": "onceIfDefault",
+      "always": true,
+      "defaults": {"device2": ["10"], "device3": ["10"], "device4": ["10"]},
+      "values": {"device2": "0", "device3": "0", "device4": "0"}
     }
   ]
 }

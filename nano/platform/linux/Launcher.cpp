@@ -88,7 +88,6 @@ const char kSdlRotateVar[] = "THIMSY_SDL_ROTATE";
 const char kQuickResumeKey[] = "persist.gammaos.nano.quick_resume";
 const char kQrClosedKey[] = "persist.thimsy.qr.closed";
 const char kLaunchAutosaveKey[] = "sys.thimsy.launch.autosave";
-const char kRetroarchTurnedKey[] = "persist.thimsy.retroarch.turned";
 const char kRetroarchAutoStateKey[] = "persist.thimsy.retroarch.autostate";
 const char kLaunchNextKindKey[] = "sys.thimsy.launch.next_kind";
 // padd reads the same key (PADD-ROUTER, padd_settings.d/router.inc): one spelling (wave 3 merge).
@@ -223,7 +222,10 @@ std::string fileStamp(const std::string& path) {
 bool writeFileAtomic(const std::string& path, const std::string& text, std::string* error) {
     if (!makeDirs(dirName(path), error)) return false;
     const std::string tmp = path + ".tmp";
-    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    // A new file always, never one through a link under this name. No launch can write in these folders
+    // (/run/thimsy is root:nano); this holds should one ever become a game's (ROOT-ORDERS-8).
+    unlink(tmp.c_str());
+    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
     if (fd < 0) return fail(error, tmp + ": " + strerror(errno));
     size_t done = 0;
     while (done < text.size()) {
@@ -372,15 +374,6 @@ long eventNumber(const std::string& playerValue) {
         n = n * 10 + (node[i] - '0');
     }
     return n;
-}
-
-bool isHex4(const std::string& s, size_t at) {
-    if (at + 4 > s.size()) return false;
-    for (size_t i = at; i < at + 4; i++) {
-        const char c = s[i];
-        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
-    }
-    return true;
 }
 
 // A value for RetroArch's config: no '"' (it ends the value) and no control character.
@@ -567,6 +560,18 @@ class LinuxLauncherImpl : public LinuxLauncher {
         return ok;
     }
 
+    void settleParked() override {
+        LaunchPlan plan;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            if (!queued_ || queued_->filesFree || start_ == Start::Fork) return;
+            plan = queued_->plan;
+        }
+        const bool free = endParkedCopy(plan);
+        std::lock_guard<std::mutex> lock(mu_);
+        if (queued_) queued_->filesFree = free;
+    }
+
     Leave startAndLeave(int* pidOut, std::string* error) override {
         std::unique_ptr<Queued> q;
         bool requested = false;
@@ -580,7 +585,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
         Leave end = Leave::NoLaunch;
         pid_t started = -1;
         if (q) {
-            const bool filesFree = start_ == Start::Fork || endParkedCopy(q->plan);
+            const bool filesFree = start_ == Start::Fork || (q->filesFree ? *q->filesFree : endParkedCopy(q->plan));
             GameFacts facts;
             if (!prepareRun(*q, filesFree, &facts, error)) {
                 end = Leave::NotStarted;
@@ -717,6 +722,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
     struct Queued {
         nanoplat::LaunchRequest request;
         LaunchPlan plan;
+        std::optional<bool> filesFree = std::nullopt;   // endParkedCopy's answer, once settleParked has it
     };
     struct Written {
         std::string full;    // the value commit() wrote
@@ -768,17 +774,11 @@ class LinuxLauncherImpl : public LinuxLauncher {
                       why.c_str());
         }
         if (!q.plan.retroarch) return true;
-        // A turned RetroArch may save the widget keys below as false (config_save_on_exit): from now on
-        // an unturned launch writes them true again (CU-GROUP-W40-8).
-        if (launchRotation(*facts) != 0 && !facts->raTurnedBefore &&
-            property_set(kRetroarchTurnedKey, "1") != 0)
-            ALOGW("%s could not be kept; RetroArch's widgets may stay off on an unturned picture",
-                  kRetroarchTurnedKey);
         facts->userAutoState = keepUserAutoState(q.plan);
         const std::string autoconfig = options_.runDir + "/" + kAutoconfigDir;
         std::string why;
         if (!prepareAutoconfig(autoconfig, options_.shippedAutoconfigDir,
-                               options_.inputDir + "/" + thimsy::padd::kRetroarchAutoconfigFile, &why))
+                               options_.inputDir + "/" + thimsy::padd::kRetroarchAutoconfigDir, &why))
             ALOGW("RetroArch's autoconfig folder: %s; pads use RetroArch's defaults", why.c_str());
         if (!writeFileAtomic(options_.runDir + "/" + kAppendFile, retroarchAppend(q.plan, *facts, autoconfig), error))
             return false;
@@ -820,7 +820,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
     // the app's files are free: before prepareRun, whose rotation settings are such a file too. False when
     // a copy has them: it comes back as it is, the session does not answer, or it does not end in time. The
     // launch goes on all the same, and the session waits for the end itself. Blocks as closeForSwitch does:
-    // the menu has ended (startAndLeave), or a worker thread switches.
+    // the menu's thread has ended (settleParked), or a worker thread switches.
     bool endParkedCopy(const LaunchPlan& plan) {
         if (plan.package.empty()) return true;
         namespace keeprule = android::keeprule;
@@ -1029,7 +1029,6 @@ GameFacts gameFactsNow() {
     const std::string rot = trimmed(getProp(kPanelRotationKey));
     if (rot == "90" || rot == "180" || rot == "270") f.panelRotation = atoi(rot.c_str());
     f.accelTurn = atoi(trimmed(getProp(display::kAccelTurnKey)).c_str());   // Auto's turn (parity item 20)
-    f.raTurnedBefore = trimmed(getProp(kRetroarchTurnedKey)) == "1";
     for (int n = 1; n <= kPlayers; n++)
         f.players.push_back(getProp((std::string(thimsy::padd::kPlayerKeyPrefix) + std::to_string(n)).c_str()));
     f.dualStack = nanoPkgListRead(kDualstackPkgsProp);
@@ -1080,8 +1079,28 @@ std::vector<EnvVar> padVariables(const std::string& sdlMappings) {
     };
 }
 
+std::string playerDeviceName(int player) {
+    if (player <= 1) {
+        // kRetroarchAutoconfigFile is player 1's: its device's name.
+        const std::string file = baseName(thimsy::padd::kRetroarchAutoconfigFile);
+        return file.substr(0, file.size() - 4);
+    }
+    return thimsy::padd::kPlayerNamePrefix + std::to_string(player);
+}
+
+std::string sdlDeviceOrder(const std::vector<std::string>& players) {
+    std::string order;
+    for (const std::string& p : players) {
+        const long n = eventNumber(p);
+        if (n >= 0) order += (order.empty() ? "/dev/input/event" : ":/dev/input/event") + std::to_string(n);
+    }
+    return order;
+}
+
 std::vector<EnvVar> gameVariables(const GameFacts& facts, const std::string& sdlMappings) {
     std::vector<EnvVar> v = padVariables(sdlMappings);
+    const std::string order = sdlDeviceOrder(facts.players);
+    if (!order.empty()) v.emplace_back("SDL_JOYSTICK_DEVICE", order);
     const std::string loc = posixLocale(facts.locale);
     if (!loc.empty()) {
         const std::string ll_rr = loc.substr(0, loc.find('.'));
@@ -1381,33 +1400,6 @@ bool acceptsContent(const emudefs::Definition& def, const emudefs::LinuxLaunch& 
 
 // ---- The files a launch writes ----
 
-std::vector<int> joypadIndexes(const std::vector<std::string>& players) {
-    std::vector<int> index(kPlayers, -1);
-    std::vector<std::pair<long, int>> nodes;   // event number, player
-    for (int i = 0; i < kPlayers; i++) {
-        const long n = i < (int)players.size() ? eventNumber(players[i]) : -1;
-        if (n >= 0) nodes.emplace_back(n, i);
-    }
-    std::stable_sort(nodes.begin(), nodes.end(),
-                     [](const std::pair<long, int>& a, const std::pair<long, int>& b) { return a.first < b.first; });
-    int next = 0;
-    for (const auto& p : nodes) index[p.second] = next++;
-    for (int i = 0; i < kPlayers; i++)
-        if (index[i] < 0) index[i] = next++;
-    return index;
-}
-
-std::string reservedDevice(const std::string& playerValue) {
-    const size_t a = playerValue.find(' ');
-    if (a == std::string::npos) return std::string();
-    const size_t b = playerValue.find(' ', a + 1);
-    if (b == std::string::npos || b != a + 10) return std::string();
-    if (!isHex4(playerValue, a + 1) || playerValue[a + 5] != ':' || !isHex4(playerValue, a + 6)) return std::string();
-    const std::string name = cfgSafe(trimmed(playerValue.substr(b + 1)));
-    if (name.empty()) return std::string();
-    return lower(playerValue.substr(a + 1, 9)) + " " + name;
-}
-
 AutoState autoStateIn(const std::string& cfgText) {
     AutoState s;
     for (const std::string& raw : android::nanoprovision::toLines(cfgText)) {
@@ -1465,16 +1457,6 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
     cfgLine(&out, "input_autodetect_enable", "true");
     cfgLine(&out, "joypad_autoconfig_dir", autoconfigDir);
     if (!plan.systemDirectory.empty()) cfgLine(&out, "system_directory", plan.systemDirectory);
-    const std::vector<int> index = joypadIndexes(facts.players);
-    for (int n = 1; n <= kPlayers; n++) {
-        const std::string p = "input_player" + std::to_string(n);
-        const std::string dev = n - 1 < (int)facts.players.size() ? reservedDevice(facts.players[n - 1]) : "";
-        cfgLine(&out, p + "_joypad_index", std::to_string(index[n - 1]));
-        // 1: preferred (RetroArch's device reservation types: 0 none, 1 preferred, 2 reserved; guess,
-        // check C-7).
-        cfgLine(&out, p + "_device_reservation_type", dev.empty() ? "0" : "1");
-        cfgLine(&out, p + "_reserved_device", dev);
-    }
     // W40-D2b (CU-W40-D2-4): the keys the image's RetroArch relies on, every launch.
     // Quick Resume (parity-07, CU-QUICK-RESUME-2): both keys at every launch, "false" too, since
     // config_save_on_exit may keep a value in retroarch.cfg; a kept auto load would load an older
@@ -1485,23 +1467,11 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
     cfgLine(&out, "savestate_auto_load", autoState.load ? "true" : "false");
     cfgLine(&out, "stdin_cmd_enable", "true");
     cfgLine(&out, "video_driver", "gl");
-    const int rotation = launchRotation(facts);
-    cfgLine(&out, "video_rotation", std::to_string(rotation / 90));
-    // gfx_display and the input overlays draw with the unturned MVP (overlay.md 3.3), so a turned
-    // picture turns them off. An unturned launch where a turned run may have been (a turned panel's,
-    // docked or on Dual Screen's monitor; any panel's once a RetroArch launch was turned there, by the
-    // app's Screen Orientation or by Auto) writes them true (CU-W40-D2-8, CU-GROUP-W40-8): where
-    // RetroArch's config_save_on_exit saved the turned run's false into retroarch.cfg, leaving them
-    // out would keep them off there. A device that never turned RetroArch writes none of the three,
-    // and a user's own false stands.
-    const bool panelTurned =
-            facts.panelRotation == 90 || facts.panelRotation == 180 || facts.panelRotation == 270;
-    if (rotation != 0 || panelTurned || facts.raTurnedBefore) {
-        const char* widgets = rotation != 0 ? "false" : "true";
-        cfgLine(&out, "menu_enable_widgets", widgets);
-        cfgLine(&out, "video_font_enable", widgets);
-        cfgLine(&out, "input_overlay_enable", widgets);
-    }
+    // The picture's turn. Where a display plane can do it the hook takes it from here and RetroArch draws an
+    // upright screen; where none can, RetroArch turns its picture itself and leaves out what would lie on its
+    // side: its widgets, messages and input overlays (gpl/patches/retroarch 0007, CU-TURN-5). It decides, not
+    // this file, so the user's own settings for the three stand at every launch.
+    cfgLine(&out, "video_rotation", std::to_string(launchRotation(facts) / 90));
     return out;
 }
 
@@ -1566,7 +1536,7 @@ bool applyRotationSettings(const LaunchPlan& plan, int rotation, const std::stri
     return true;
 }
 
-bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, const std::string& paddProfile,
+bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, const std::string& paddDir,
                        std::string* error) {
     const std::string udev = dir + "/udev";
     if (!makeDirs(udev, error)) return false;
@@ -1586,11 +1556,14 @@ bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, co
         if (!writeFileAtomic(marker, std::to_string(linked) + "\n", &why)) ALOGW("autoconfig: %s", why.c_str());
         ALOGI("autoconfig: %zu profile(s) of %s linked into %s", linked, shippedDir.c_str(), udev.c_str());
     }
-    // Thimsy Gamepad's own profile, which padd writes from the pad's layout: linked again each time.
-    const std::string link = udev + "/" + baseName(paddProfile);
-    unlink(link.c_str());
-    if (symlink(paddProfile.c_str(), link.c_str()) != 0)
-        ALOGW("autoconfig: %s: %s", link.c_str(), strerror(errno));
+    // The players' own profiles, which padd writes from the built-in pad's layout: linked again each time.
+    for (int n = 1; n <= kPlayers; n++) {
+        const std::string name = playerDeviceName(n) + ".cfg";
+        const std::string link = udev + "/" + name;
+        unlink(link.c_str());
+        if (symlink((paddDir + "/" + name).c_str(), link.c_str()) != 0)
+            ALOGW("autoconfig: %s: %s", link.c_str(), strerror(errno));
+    }
     return true;
 }
 
@@ -1693,8 +1666,8 @@ std::set<std::string> runningEmulatorsAt(const std::string& procRoot, const std:
         if (!readHead(dir + "/cmdline", &cmd) || cmd.empty()) return out;
         exe = cmd.c_str();
     }
-    // The session names the definition it started (a program run through a wrapper, such as
-    // drastic-run, is not its own executable).
+    // The session names the definition it started (a program run through a wrapper script is
+    // not its own executable).
     if (!definition.empty()) {
         const emudefs::Definition* def = emudefs::byId(definitionsOf(options), definition);
         if (def) {
@@ -1803,6 +1776,10 @@ std::optional<nanoplat::ChildExit> waitForChild(nanoplat::Launcher& launcher, in
         usleep((useconds_t)(pollMs > 0 ? pollMs : 1) * 1000);
     }
     return std::nullopt;
+}
+
+void settleParked() {
+    if (LinuxLauncher* launcher = linuxLauncher()) launcher->settleParked();
 }
 
 LinuxLauncher::Leave leaveQueued(int* pid) {

@@ -30,13 +30,11 @@
 //                                                     runOverlayInstance() below. Its guards
 //                                                     (skip_nano, app_launched) are Android's: the
 //                                                     stage starts it only for a running game
-//   drastic-nano relaunch (auto_relaunch)             left out: the DS player is out of scope
 //   overlay_home stray-instance guard                 left out: no overlay, so no stray
 //   early DRM master grab on /dev/dri/card0           left out: no HWComposer to beat; readyToRun's
 //                                                     drmEarlySplash opens and takes the card itself
 //                                                     (gEarlyDrmFd stays -1, as on Qualcomm)
-//   firmwareBootSteps(): DraStic's patch, preload,    left out: nanoBootSequence(nullptr) (no DraStic,
-//   init and QR watcher; binder's thread pool         no binder)
+//   firmwareBootSteps(): binder's thread pool        left out: nanoBootSequence(nullptr) (no binder)
 //   IPCThreadState::joinThreadPool()                  NanoMenu::join(): on Android the process ends
 //                                                     in threadLoop's stopProcess(); here main
 //                                                     ends when the thread ends, once it has
@@ -100,6 +98,8 @@ namespace {
 
 constexpr const char* kPersistFile = "/storage/.config/thimsy/persist.props";
 constexpr const char* kRunDir = "/run/thimsy/props";
+// The keyboard bridge games and apps ask through (S00base makes it, group library's).
+constexpr const char* kOskDir = "/run/thimsy/osk";
 constexpr const char* kLogFile = "/run/thimsy/log/nano/nano.log";
 constexpr const char* kOverlayLogFile = "/run/thimsy/log/nano/overlay.log";   // thimsy-stage's file for it
 
@@ -181,6 +181,7 @@ int main(int argc, char** argv) {
     opts.persistFile = kPersistFile;
     opts.runDir = kRunDir;
     opts.watch = true;
+    opts.oskDir = kOskDir;
     if (!nanocompat::init(opts, &err)) {
         // Nano still runs on the lazy default store (every get gives its default): a menu with
         // default settings is better than no menu.
@@ -225,17 +226,20 @@ int main(int argc, char** argv) {
     // could not be started.
     nano->join();
     // A launch ends the menu thread (Nano's launch sites still exit); the launcher has queued the
-    // game. Drop the menu first (~NanoMenu lets go of the pads threadLoop grabbed on its way out
-    // and closes them), then hand the launch over and exit at once, as Android's home exits when it
-    // starts a game: threads ~NanoMenu leaves behind (the render watchdog, which reads NanoMenu
-    // every 2 s, and the detached scan workers) end with the process instead of reading the freed
-    // menu for as long as the game runs. leaveQueued() writes /run/thimsy/launch.json and sends
+    // game. A parked copy of its app that makes way is closed first, which can take many seconds, so
+    // the menu is still there for the threads it leaves behind (settleParked(); the watchdog leaves a
+    // menu alone once a launch was asked for). Then drop the menu (~NanoMenu lets go of the pads
+    // threadLoop grabbed on its way out and closes them), hand the launch over and exit at once, as
+    // Android's home exits when it starts a game: threads ~NanoMenu leaves behind (the render
+    // watchdog, which reads NanoMenu every 2 s, and the detached scan workers) end with the process
+    // instead of reading the freed menu for as long as the game runs. leaveQueued() writes /run/thimsy/launch.json and sends
     // thimsy-session the request "<seq>:launch" (CU-LAUNCH-NANO-1); Nano starts nothing. The session
     // holds Nano's restart from the request on, starts the game and sets sys.thimsy.game.pid, so
     // Nano never takes the panel or the pad from it, and starts Nano without a back-off when the
     // game ends or the launch is refused (kExitLaunchOver). Only under the test switch
     // THIMSY_LAUNCH_FORK=1 does Nano fork the game itself and leave it running with
     // sys.thimsy.game.pid set (CU-LAUNCH-NANO-2; linux-host-impls-1, -2, -6).
+    nanolinux::launcher::settleParked();
     nano.clear();
     int gamePid = -1;
     const nanolinux::launcher::LinuxLauncher::Leave end = nanolinux::launcher::leaveQueued(&gamePid);

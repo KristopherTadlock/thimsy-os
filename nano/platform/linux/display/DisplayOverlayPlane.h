@@ -302,7 +302,7 @@ struct Options {
     // kLayoutKey holds the hook's size. Default: kill(getpid(), SIGTERM), so the shared handler ends
     // the process and thimsy-stage starts it again.
     std::function<void()> relayout;
-    uid_t allowUid = 0;         // a peer may run as this uid or as root; 0 = getuid()
+    uid_t allowUid = 0;         // Nano's own user, let in with root, a game and an app; 0 = getuid()
     // Follow Screen over the game (W40-D12b), or none: the link thread asks the hook for samples and
     // hands it the `samples` maps (main_linux: the Linux seam's; tests: fakes).
     std::shared_ptr<overlayfollow::GameFollow> follow;

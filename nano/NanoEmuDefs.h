@@ -111,7 +111,7 @@ struct LinuxLaunch {
 };
 
 struct BiosTarget {
-    std::string slot;       // the BIOS installer's slot name: retroarch, ppsspp_font, drastic, scummvm, flycast
+    std::string slot;       // the BIOS installer's slot name: retroarch, ppsspp_font, scummvm, flycast
     std::string dir;        // where files go; may hold {card} (the card in use) and {home}
     std::string noCardDir;  // where they go with no card in use ("" = dir)
 };
@@ -139,12 +139,12 @@ struct Definition {
     std::string configHome;               // the emulator's own folder ({home})
     std::string configMain;               // its main settings file ({config})
     std::string gameList;                 // "scummvm_ini": its games are its settings file's list
-    std::map<std::string, std::string> folders;   // named folders ("data", "cheats") with their defaults
     std::vector<BiosTarget> bios;
     Devices devices;
     bool browser = false;  // a web browser (kind app only): Nano lists it for Default Browser
                            // and its argv may hold {url} as a whole item (CU-BROWSER)
     std::vector<LinuxLaunch> launch;
+    std::vector<std::string> notes;  // what a user definition named that this build does not know, left out
 };
 
 // What a device is, for Devices (the caller reads ro.thimsy.family and ro.thimsy.device.ram_mb).
@@ -164,6 +164,7 @@ struct LoadOptions {
 struct LoadResult {
     std::vector<Definition> defs;      // the image's first, each folder in name order
     std::vector<std::string> errors;   // "<file>: <why>" for each file refused
+    std::vector<std::string> notes;    // "<file>: <what>" for each thing left out of a loaded one
 };
 
 // One definition's text. False with *error when it breaks a rule (the schema's and the code's:

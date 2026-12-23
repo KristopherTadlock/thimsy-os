@@ -15,14 +15,18 @@
  *   bbread -b                            decode every Billboard-class
  *                                        device found in /dev/bus/usb
  *   bbread -w SECONDS                    poll /dev/bus/usb every 200 ms
- *                                        for up to SECONDS, decode each
- *                                        newly seen Billboard device once
+ *                                        for SECONDS, decode each Billboard
+ *                                        device once each time it appears
  *   bbread -d FILE                       decode a raw descriptor file
  *                                        (sysfs 'descriptors' or
  *                                        'bos_descriptors', or a dump)
  *   bbread --selftest                    decode a built-in sample BOS
  *
  * -q suppresses raw hex dumps.
+ *
+ * Exit status: 0 read and decoded, 1 could not look (open or read refused),
+ * 2 a device did not answer or its data is cut short or broken, 3 no
+ * Billboard device found, 64 wrong usage.
  *
  * Build (static): see build.sh next to this file.
  */
@@ -243,20 +247,21 @@ static void decode_device(const uint8_t *d, size_t n)
 	printf("  bNumConfigurations       %u\n", d[17]);
 }
 
-/* Configuration stream: config + interfaces + endpoints + class descs. */
-static void decode_config_stream(const uint8_t *p, size_t n)
+/* Configuration stream: config + interfaces + endpoints + class descs.
+ * Returns 0, or -1 if it is cut short or broken. */
+static int decode_config_stream(const uint8_t *p, size_t n)
 {
 	size_t off = 0;
-	while (off + 2 <= n) {
-		uint8_t len = p[off], type = p[off + 1];
+	while (off < n) {
 		const uint8_t *d = p + off;
+		uint8_t len = d[0];
 		if (len < 2 || off + len > n) {
 			printf("  !! truncated/invalid descriptor at offset %zu (bLength %u)\n",
 			       off, len);
 			hexdump("    ", d, n - off);
-			return;
+			return -1;
 		}
-		switch (type) {
+		switch (d[1]) {
 		case DT_CONFIG:
 			if (len >= 9) {
 				printf("Configuration descriptor: wTotalLength %u, "
@@ -292,12 +297,13 @@ static void decode_config_stream(const uint8_t *p, size_t n)
 			printf("   SuperSpeed endpoint companion (%u bytes)\n", len);
 			break;
 		default:
-			printf("  descriptor type 0x%02x, %u bytes\n", type, len);
+			printf("  descriptor type 0x%02x, %u bytes\n", d[1], len);
 			hexdump("    ", d, len);
 			break;
 		}
 		off += len;
 	}
+	return 0;
 }
 
 static const char *bb_mode_state(unsigned v)
@@ -420,7 +426,6 @@ static void decode_billboard(const uint8_t *d, size_t len)
 static void decode_devcap(const uint8_t *d, size_t len)
 {
 	uint8_t type = d[2];
-	char s[512];
 
 	switch (type) {
 	case 0x02:
@@ -499,67 +504,81 @@ static void decode_devcap(const uint8_t *d, size_t len)
 		hexdump("    ", d, len);
 		break;
 	}
-	(void)s;
 }
 
-/* Decode a full BOS (header + capabilities). Returns number of Billboard caps. */
+/* Decode a full BOS (header + capabilities). Returns the number of Billboard
+ * caps, or -1 if the BOS is cut short or broken (what is there is still shown). */
 static int decode_bos(const uint8_t *p, size_t n)
 {
 	size_t off;
 	unsigned total, ncaps, seen = 0;
-	int bb = 0;
+	int bb = 0, broken = 0;
 
 	printf("BOS descriptor (%zu bytes)\n", n);
 	hexdump("  ", p, n);
 	if (n < 5 || p[1] != DT_BOS) {
 		printf("  !! not a BOS descriptor\n");
-		return 0;
+		return -1;
 	}
 	total = le16(p + 2);
 	ncaps = p[4];
 	printf("  wTotalLength %u, bNumDeviceCaps %u\n", total, ncaps);
 	if (total != n)
 		printf("  !! wTotalLength %u != bytes available %zu\n", total, n);
+	if (total > n)
+		broken = 1;
+	else
+		n = total; /* what follows is not part of this BOS */
 	off = p[0] >= 5 ? p[0] : 5;
-	while (off + 3 <= n) {
+	while (off < n) {
 		uint8_t len = p[off];
 		if (len < 3 || off + len > n) {
 			printf("  !! invalid capability at offset %zu (bLength %u)\n", off, len);
+			broken = 1;
 			break;
 		}
-		if (p[off + 1] != DT_DEVCAP)
-			printf("  !! descriptor type 0x%02x where 0x10 expected\n", p[off + 1]);
-		if (p[off + 2] == 0x0d)
-			bb++;
-		decode_devcap(p + off, len);
+		if (p[off + 1] != DT_DEVCAP) {
+			printf("  !! descriptor type 0x%02x where 0x10 expected, not decoded\n",
+			       p[off + 1]);
+			hexdump("    ", p + off, len);
+		} else {
+			if (p[off + 2] == 0x0d) {
+				bb++;
+				if (len < 44 || len < 44 + 4 * p[off + 4])
+					broken = 1; /* decode_billboard says which */
+			}
+			decode_devcap(p + off, len);
+			seen++;
+		}
 		off += len;
-		seen++;
 	}
-	if (seen != ncaps)
+	if (seen != ncaps) {
 		printf("  !! decoded %u capabilities, header says %u\n", seen, ncaps);
-	return bb;
+		broken = 1;
+	}
+	return broken ? -1 : bb;
 }
 
 /* Raw descriptor file: device desc + configs (sysfs 'descriptors', usbfs
- * read), or a BOS ('bos_descriptors'). */
-static void decode_raw(const uint8_t *p, size_t n)
+ * read), or a BOS ('bos_descriptors'). Returns 0, or -1 if the data is neither,
+ * cut short or broken. */
+static int decode_raw(const uint8_t *p, size_t n)
 {
-	if (n >= 2 && p[1] == DT_BOS) {
-		decode_bos(p, n);
-		return;
-	}
+	if (n >= 2 && p[1] == DT_BOS)
+		return decode_bos(p, n) < 0 ? -1 : 0;
 	if (n >= 18 && p[0] == 18 && p[1] == DT_DEVICE) {
 		decode_device(p, 18);
 		if (n > 18) {
 			printf("Configuration data (%zu bytes)\n", n - 18);
 			hexdump("  ", p + 18, n - 18);
-			decode_config_stream(p + 18, n - 18);
+			return decode_config_stream(p + 18, n - 18);
 		}
-		return;
+		return 0;
 	}
 	printf("Unrecognized descriptor data (%zu bytes)\n", n);
 	hexdump("  ", p, n);
 	decode_config_stream(p, n);
+	return -1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -655,7 +674,10 @@ static int do_device(const char *path)
 	}
 	if ((unsigned)n < total)
 		printf("!! BOS short read: %d of %u bytes\n", n, total);
-	if (!decode_bos(bos, (size_t)n))
+	n = decode_bos(bos, (size_t)n);
+	if (n < 0)
+		ret = 2;
+	else if (n == 0)
 		printf("(no Billboard capability in BOS)\n");
 out:
 	printf("\n");
@@ -688,57 +710,99 @@ static int sysfs_to_dev(const char *dir, char *out, size_t outsz)
 	return 0;
 }
 
-/* Scan /dev/bus/usb for Billboard devices. seen[] tracks bus*1000+dev. */
-static int scan(int *seen, int *nseen, int maxseen, int only_new)
+struct tally {
+	int good;   /* devices read and decoded */
+	int failed; /* failed reads that no later try made good */
+	int denied; /* devices or buses the last scan was not allowed to open */
+};
+
+#define MAX_TRIES 3
+#define DONE 0xff
+
+/* Scan /dev/bus/usb once and decode the Billboard devices not decoded yet. A
+ * failed one is tried again by the next scans, MAX_TRIES in all. A device that
+ * is gone is forgotten: its number can come back as another device's. Returns
+ * -1 if there is no looking at all; a watch may start before the USB host. */
+static int scan(struct tally *t, int watch)
 {
+	static uint8_t state[256][128]; /* [bus][device]: failed tries, or DONE */
+	static uint8_t raw[65536];
+	uint8_t here[256][128];
 	DIR *bd, *dd;
 	struct dirent *be, *de;
 	char path[600];
-	uint8_t raw[8192];
-	int found = 0;
+	int b, d;
 
+	memset(here, 0, sizeof(here));
+	t->denied = 0;
 	bd = opendir("/dev/bus/usb");
-	if (!bd) {
+	if (!bd && !(watch && errno == ENOENT)) {
 		fprintf(stderr, "bbread: /dev/bus/usb: %s\n", strerror(errno));
 		return -1;
 	}
-	while ((be = readdir(bd))) {
+	while (bd && (be = readdir(bd))) {
 		char bdir[300];
-		if (be->d_name[0] == '.')
+		b = atoi(be->d_name);
+		if (b < 1 || b > 255)
 			continue;
 		snprintf(bdir, sizeof(bdir), "/dev/bus/usb/%s", be->d_name);
 		dd = opendir(bdir);
-		if (!dd)
+		if (!dd) {
+			t->denied += errno == EACCES || errno == EPERM;
 			continue;
+		}
 		while ((de = readdir(dd))) {
-			int fd, key, i, dup = 0;
+			int fd;
 			ssize_t rn;
-			if (de->d_name[0] == '.')
+			d = atoi(de->d_name);
+			if (d < 1 || d > 127)
 				continue;
 			snprintf(path, sizeof(path), "%s/%s", bdir, de->d_name);
 			fd = open(path, O_RDONLY | O_CLOEXEC);
-			if (fd < 0)
+			if (fd < 0) {
+				t->denied += errno == EACCES || errno == EPERM;
 				continue;
+			}
 			rn = read(fd, raw, sizeof(raw));
 			close(fd);
 			if (rn < 18 || !has_billboard_class(raw, (size_t)rn))
 				continue;
-			key = atoi(be->d_name) * 1000 + atoi(de->d_name);
-			for (i = 0; i < *nseen; i++)
-				if (seen[i] == key)
-					dup = 1;
-			if (only_new && dup)
+			here[b][d] = 1;
+			if (state[b][d] >= MAX_TRIES)
 				continue;
-			if (!dup && *nseen < maxseen)
-				seen[(*nseen)++] = key;
-			found++;
-			do_device(path);
+			if (do_device(path) == 0) {
+				t->good++;
+				t->failed -= state[b][d];
+				state[b][d] = DONE;
+			} else {
+				t->failed++;
+				state[b][d]++;
+			}
 			fflush(stdout);
 		}
 		closedir(dd);
 	}
-	closedir(bd);
-	return found;
+	if (bd)
+		closedir(bd);
+	for (b = 0; b < 256; b++)
+		for (d = 0; d < 128; d++)
+			if (!here[b][d])
+				state[b][d] = 0;
+	return 0;
+}
+
+/* The exit status of -b and -w. */
+static int scan_status(const struct tally *t)
+{
+	if (t->denied)
+		fprintf(stderr, "bbread: %d USB device(s) or bus(es) could not be opened "
+				"(permission denied) and were not looked at\n",
+			t->denied);
+	if (t->failed)
+		return 2;
+	if (t->good)
+		return 0;
+	return t->denied ? 1 : 3;
 }
 
 /* ------------------------------------------------------------------ */
@@ -769,50 +833,15 @@ static const uint8_t sample_bos[] = {
 	0x08, 0x10, 0x0f, 0x00, 0x05, 0x0c, 0x00, 0x00,
 };
 
+/* That the program runs and walks a BOS. tests/unit/test_bbread.py checks what it prints. */
 static int selftest(void)
 {
-	const uint8_t *bb;
-	int fails = 0, nbb;
-	unsigned st;
+	int ok;
 
 	printf("bbread %s self-test: decoding built-in sample BOS\n\n", BBREAD_VERSION);
-	if (sizeof(sample_bos) != 88) {
-		printf("FAIL: sample size %zu != 88\n", sizeof(sample_bos));
-		return 1;
-	}
-	nbb = decode_bos(sample_bos, sizeof(sample_bos));
-	bb = sample_bos + 5 + 7 + 20;
-#define CHECK(c, msg)                                   \
-	do {                                            \
-		if (!(c)) {                             \
-			printf("FAIL: %s\n", msg);      \
-			fails++;                        \
-		} else                                  \
-			printf("ok:   %s\n", msg);      \
-	} while (0)
-	printf("\nchecks:\n");
-	CHECK(nbb == 1, "one Billboard capability found");
-	CHECK(bb[2] == 0x0d && bb[0] == 48, "Billboard cap located, bLength 48");
-	CHECK(bb[4] == 1, "bNumberOfAlternateModes == 1");
-	CHECK(le16(bb + 6) & 0x8000, "VCONN power not required");
-	st = bb[8] & 3;
-	CHECK(st == 2, "mode 0 bmConfigured == 10 (attempted but unsuccessful)");
-	CHECK(le16(bb + 40) == 0x0121, "bcdVersion 1.21");
-	CHECK(bb[42] == 1, "bAdditionalFailureInfo bit0");
-	CHECK(le16(bb + 44) == 0xff01, "mode 0 SVID 0xff01");
-	CHECK(le32(sample_bos + 80 + 4) == 0x0c05, "AUM VDO 0x00000c05");
-	{
-		/* bit-pair extraction for modes 0..7 */
-		uint8_t m[32] = {0xe4, 0x1b};
-		unsigned want[8] = {0, 1, 2, 3, 3, 2, 1, 0}, i, ok = 1;
-		for (i = 0; i < 8; i++)
-			if (((m[i >> 2] >> ((i & 3) * 2)) & 3) != want[i])
-				ok = 0;
-		CHECK(ok, "bmConfigured bit-pair order (mode i = bits 2i..2i+1, LSB first)");
-	}
-	printf("\n%s (%d failure%s)\n", fails ? "SELFTEST FAILED" : "SELFTEST PASSED",
-	       fails, fails == 1 ? "" : "s");
-	return fails ? 1 : 0;
+	ok = decode_bos(sample_bos, sizeof(sample_bos)) == 1;
+	printf("\nSELFTEST %s\n", ok ? "PASSED" : "FAILED");
+	return ok ? 0 : 1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -852,7 +881,7 @@ int main(int argc, char **argv)
 	if (!strcmp(argv[i], "-d")) {
 		static uint8_t buf[1 << 20];
 		size_t n = 0;
-		ssize_t r;
+		ssize_t r = 0;
 		int fd;
 		if (i + 1 >= argc) {
 			usage();
@@ -865,38 +894,50 @@ int main(int argc, char **argv)
 		}
 		while (n < sizeof(buf) && (r = read(fd, buf + n, sizeof(buf) - n)) > 0)
 			n += (size_t)r;
+		if (r < 0) {
+			fprintf(stderr, "bbread: %s: %s\n", argv[i + 1], strerror(errno));
+			close(fd);
+			return 1;
+		}
 		close(fd);
 		printf("=== %s (offline decode; strings not fetched) ===\n", argv[i + 1]);
-		decode_raw(buf, n);
-		return 0;
+		return decode_raw(buf, n) ? 2 : 0;
 	}
 	if (!strcmp(argv[i], "-b")) {
-		int seen[256], ns = 0, r = scan(seen, &ns, 256, 0);
-		if (r == 0)
+		struct tally t = {0, 0, 0};
+		if (scan(&t, 0) < 0)
+			return 1;
+		if (!t.good && !t.failed)
 			printf("no Billboard-class device found in /dev/bus/usb\n");
-		return r > 0 ? 0 : 3;
+		return scan_status(&t);
 	}
 	if (!strcmp(argv[i], "-w")) {
-		int seen[256], ns = 0, total = 0, secs;
-		struct timespec t0, t;
+		struct tally t = {0, 0, 0};
+		struct timespec t0, now;
+		char *end;
+		long secs;
 		if (i + 1 >= argc) {
 			usage();
 			return 64;
 		}
-		secs = atoi(argv[i + 1]);
+		secs = strtol(argv[i + 1], &end, 10);
+		if (end == argv[i + 1] || *end || secs < 0) {
+			fprintf(stderr, "bbread: -w %s: not a number of seconds\n", argv[i + 1]);
+			return 64;
+		}
 		clock_gettime(CLOCK_MONOTONIC, &t0);
-		printf("watching /dev/bus/usb for Billboard devices for %d s\n", secs);
+		printf("watching /dev/bus/usb for Billboard devices for %ld s\n", secs);
 		for (;;) {
-			int r = scan(seen, &ns, 256, 1);
-			if (r > 0)
-				total += r;
-			clock_gettime(CLOCK_MONOTONIC, &t);
-			if (t.tv_sec - t0.tv_sec >= secs)
+			if (scan(&t, 1) < 0)
+				return 1;
+			clock_gettime(CLOCK_MONOTONIC, &now);
+			if (now.tv_sec - t0.tv_sec - (now.tv_nsec < t0.tv_nsec) >= secs)
 				break;
 			sleep_ms(200);
 		}
-		printf("watch done: %d Billboard device instance(s) decoded\n", total);
-		return total ? 0 : 3;
+		printf("watch done: %d Billboard device(s) decoded, %d failed read(s)\n", t.good,
+		       t.failed);
+		return scan_status(&t);
 	}
 	{
 		struct stat stt;

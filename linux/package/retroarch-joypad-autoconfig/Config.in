@@ -7,8 +7,9 @@ config BR2_PACKAGE_RETROARCH_JOYPAD_AUTOCONFIG
 	  links them, with thimsy-padd's Thimsy Gamepad profile, into
 	  the folder its per-launch append config names
 	  (docs/linux/controls.md P-56; DECISIONS.md CU-LAUNCH-NANO).
-	  Pads mirrored by thimsy-padd keep their name and vid:pid, so
-	  these profiles match them.
+	  Since OA-85 every pad reaches RetroArch as a Thimsy device,
+	  whose profiles thimsy-padd writes; these are for a pad it
+	  does not take.
 
 	  Licence: MIT (the profiles), Zlib (sdl3's gamecontrollerdb
 	  file, not installed).

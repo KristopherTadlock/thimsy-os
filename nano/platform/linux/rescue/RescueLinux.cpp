@@ -135,13 +135,13 @@ nrc::Inputs LinuxEnv::read() {
     // whose pid is the session's sys.thimsy.game.pid (overlay.md 8.1).
     const int game = pidFrom(mOpt.prop(kGamePidKey));
     if (game > 1 && mOpt.alive(game)) {
-        in.focus.drasticSession = true;
+        in.focus.nativeSession = true;
         in.nativePid = game;
         std::string text;
         if (mOpt.readFile(mOpt.launchJson, &text)) {
             const LaunchFacts f = parseLaunch(text);
             in.romPath = f.rom;
-            // A game with no ROM (a port) is named by its definition, not nanoclose's "DS game".
+            // A game with no ROM (a port) is named by its definition, not nanoclose's "Game".
             if (f.rom.empty()) in.gameName = f.definition;
         }
     }

@@ -337,7 +337,6 @@ std::string readNanoFile(const char* file) {
 // tried again at the home. Nano's home is a layer, not an activity: with it in front fg_pkg is empty, a system
 // package, or the app Nano left running behind it (NanoFocus.h).
 bool m64SomethingInFront() {
-    if (property_get_bool("sys.gammaos.drastic_nano.session", false)) return true;
     char fg[PROPERTY_VALUE_MAX] = {}, left[PROPERTY_VALUE_MAX] = {};
     property_get("sys.gammaos.gamepad.fg_pkg", fg, "");
     if (nanofocus::isSystemPkg(fg)) return false;

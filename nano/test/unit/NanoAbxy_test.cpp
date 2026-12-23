@@ -250,3 +250,36 @@ TEST(Abxy, EachTapKeyKeepsItsOwnState) {
     EXPECT_EQ(tapKey(0), kTapKeyBase - 63);   // out of range: the last key
     EXPECT_EQ(tapKey(64), kTapKeyBase - 63);
 }
+
+// Whose pad a device is (padmerge56 sections 6.1 and 8.2): gammapad's player devices, and Linux's
+// thimsy-padd's, by their phys.
+TEST(Abxy, PlayerByPhys) {
+    EXPECT_EQ(slotFromPhys("gammapad-virtual:p1"), 1);
+    EXPECT_EQ(slotFromPhys("gammapad-virtual:p16"), 16);
+    for (const char* none : {"gammapad-virtual", "gammapad-virtual:p0", "gammapad-virtual:p17", "gammapad-virtual:p01",
+                             "gammapad-virtual:p2x", "thimsy-padd/p0", "thimsy-padd/p17", "thimsy-padd/p01",
+                             "thimsy-padd/p2/usb-1/input0", "thimsy-padd/keys", "thimsy-padd/mouse", "thimsy-padd/",
+                             "usb-1/thimsy-padd/p2", ""})
+        EXPECT_EQ(slotFromPhys(none), 0) << none;
+    EXPECT_EQ(slotFromPhys(nullptr), 0);
+    EXPECT_EQ(slotFromPhys("thimsy-padd/p1"), 1);
+    EXPECT_EQ(slotFromPhys("thimsy-padd/p16"), 16);
+    EXPECT_TRUE(isGammapadPadPhys("gammapad-virtual"));
+    EXPECT_TRUE(isGammapadPadPhys("gammapad-virtual:p3"));
+    EXPECT_FALSE(isGammapadPadPhys("gammapad-virtual:p17"));
+    EXPECT_EQ(classifyPlayer("gammapad-virtual:p2", true, true), 2);
+    EXPECT_EQ(classifyPlayer("thimsy-padd/p1", true, true), 1);
+    EXPECT_EQ(classifyPlayer("thimsy-padd/p2", true, true), 2);
+    // padd's keys and mouse are no controller, whatever they declare: they always reach the menus.
+    EXPECT_EQ(classifyPlayer("thimsy-padd/keys", true, true), 0);
+    EXPECT_EQ(classifyPlayer("thimsy-padd/mouse", false, false), 0);
+    EXPECT_EQ(classifyPlayer("gammapad-triggers", true, true), 0);
+    EXPECT_EQ(classifyPlayer("usb-1/input0", true, true), -1);
+    EXPECT_FALSE(menuEventAllowed(classifyPlayer("thimsy-padd/p2", true, true), true));
+    EXPECT_TRUE(menuEventAllowed(classifyPlayer("thimsy-padd/p1", true, true), true));
+    EXPECT_EQ(classifyPlayer("gpio-keys/input0", false, true), 0);
+    EXPECT_TRUE(menuEventAllowed(1, true));
+    EXPECT_FALSE(menuEventAllowed(2, true));
+    EXPECT_FALSE(menuEventAllowed(-1, true));
+    EXPECT_TRUE(menuEventAllowed(-1, false));   // no slot device (Controller Enable off): every pad
+}

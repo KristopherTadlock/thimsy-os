@@ -60,7 +60,6 @@ struct Recorder {
     int takeBackTimeout = -1;
     std::string orientation;
     int homeTurn = -1;  // the last setHomeTurnDeg; -1: none
-    int overlayPlanes = 0;
     std::string output;       // the last useOutput
     std::string panelMain;    // what the splash or the take-back lit: the main panel of two, else ""
     bool outputLights = true;  // a named output lights at the splash and the take-back
@@ -109,10 +108,6 @@ class FakeKms : public Kms {
         return r_->orientation;
     }
     void waitForFlips() override { r_->calls.push_back("flips"); }
-    int disableOverlayPlanes() override {
-        r_->calls.push_back("planes");
-        return r_->overlayPlanes;
-    }
     void rememberInstallMatrix() override { r_->calls.push_back("matrix"); }
     void rebuildMatrix() override { r_->calls.push_back("rebuild"); }
     void stop() override {
@@ -384,19 +379,18 @@ TEST_F(DisplayTest, SurfaceFlingerPropertyWins) {
     EXPECT_EQ(rec.joined(), "splash(-1)");  // drmEarlySplash applied it
     ASSERT_TRUE(d->releaseForChild());
     ASSERT_TRUE(d->reacquire());
-    EXPECT_EQ(rec.joined(), "splash(-1) finish flips planes matrix stop takeBack");
+    EXPECT_EQ(rec.joined(), "splash(-1) finish flips matrix stop takeBack");
 }
 
 TEST_F(DisplayTest, HandOffOrder) {
     std::unique_ptr<nanoplat::Display> d = make();
     rec.orientation = "Left Side Up";
-    rec.overlayPlanes = 1;
     d->startScanout(-1, false, nullptr);
     rec.calls.clear();
     ASSERT_TRUE(d->releaseForChild());
-    EXPECT_EQ(rec.joined(), "finish flips planes matrix stop");
+    EXPECT_EQ(rec.joined(), "finish flips matrix stop");
     EXPECT_FALSE(d->releaseForChild());  // already released: nothing more is called
-    EXPECT_EQ(rec.joined(), "finish flips planes matrix stop");
+    EXPECT_EQ(rec.joined(), "finish flips matrix stop");
     rec.calls.clear();
     ASSERT_TRUE(d->reacquire());
     // The re-splash re-read the orientation property; the chosen rotation is put back, not chosen again.
@@ -691,7 +685,7 @@ TEST_F(DisplayTest, TheScreenOrientationKeepsItsTurnAfterAGame) {
     rec.calls.clear();
     ASSERT_TRUE(d->releaseForChild());
     ASSERT_TRUE(d->reacquire());
-    EXPECT_EQ(rec.joined(), "finish flips planes matrix stop takeBack rot=0 turn=270");
+    EXPECT_EQ(rec.joined(), "finish flips matrix stop takeBack rot=0 turn=270");
 }
 
 TEST_F(DisplayTest, AMonitorIsNotTurnedByTheScreenOrientation) {
@@ -734,7 +728,7 @@ TEST_F(DisplayTest, NamedOutputIsShownUnturned) {
     rec.calls.clear();
     ASSERT_TRUE(d->releaseForChild());
     ASSERT_TRUE(d->reacquire());
-    EXPECT_EQ(rec.joined(), "finish flips planes matrix stop takeBack onOutput rot=0");
+    EXPECT_EQ(rec.joined(), "finish flips matrix stop takeBack onOutput rot=0");
     EXPECT_EQ(rec.output, "HDMI-A-1");
 }
 
@@ -797,7 +791,7 @@ TEST_F(DisplayTest, ANewOutputIsFollowedInPlace) {
     property_set("sys.thimsy.display.output", "HDMI-A-1");
     EXPECT_TRUE(routePending());
     EXPECT_TRUE(followRoute());
-    EXPECT_EQ(rec.joined(), "finish flips planes matrix stop use(HDMI-A-1) takeBack onOutput rot=0 rebuild");
+    EXPECT_EQ(rec.joined(), "finish flips matrix stop use(HDMI-A-1) takeBack onOutput rot=0 rebuild");
     EXPECT_EQ(propOr("sys.thimsy.display.shown"), "HDMI-A-1");
     EXPECT_EQ(propOr("sys.gammaos.display.arranged"), "docked");
     EXPECT_FALSE(routePending());
@@ -807,7 +801,7 @@ TEST_F(DisplayTest, ANewOutputIsFollowedInPlace) {
     property_set("sys.thimsy.display.docked", "0");
     property_set("sys.thimsy.display.output", "panel");
     EXPECT_TRUE(followRoute());
-    EXPECT_EQ(rec.joined(), "finish flips planes matrix stop takeBack rot=90 rebuild");
+    EXPECT_EQ(rec.joined(), "finish flips matrix stop takeBack rot=90 rebuild");
     EXPECT_EQ(rec.output, "");
     EXPECT_EQ(propOr("sys.thimsy.display.shown"), "panel");
     EXPECT_EQ(propOr("sys.gammaos.display.arranged", ""), "");

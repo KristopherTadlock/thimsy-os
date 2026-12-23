@@ -11,6 +11,8 @@
 #include "LibretroRunner.h"
 #include "NanoAtomicFile.h"
 
+#include "NanoRaConfig.h"   // raRawPath: RetroArch's config as root reads it, without FUSE
+
 #include <dlfcn.h>
 #include <dirent.h>
 #include <errno.h>
@@ -205,6 +207,10 @@ bool LibretroRunner::init(const std::string& corePath,
     LOAD_SYM(mCoreHandle, retro_unserialize);
     LOAD_SYM(mCoreHandle, retro_get_memory_size);
     LOAD_SYM(mCoreHandle, retro_get_memory_data);
+    // Optional (every real core has it): looked up in THIS core's own handle. dlopen() without
+    // RTLD_GLOBAL keeps the core's symbols out of the global scope, so dlsym(RTLD_DEFAULT, ...)
+    // finds nothing (review XM1).
+    *(void**)(&retro_set_controller_port_device) = dlsym(mCoreHandle, "retro_set_controller_port_device");
 
     if (!retro_init || !retro_load_game || !retro_run) {
         ALOGE("LibretroRunner: critical symbols missing");
@@ -220,13 +226,24 @@ bool LibretroRunner::init(const std::string& corePath,
     retro_set_input_poll(onInputPoll);
     retro_set_input_state(onInputState);
 
+    // System info first: libretro allows retro_get_system_info before retro_init, and the options
+    // file is named by the core's library_name, which a core can ask for (GET_VARIABLE) already in
+    // retro_init.
+    struct retro_system_info sysInfo = {};
+    if (retro_get_system_info) retro_get_system_info(&sysInfo);
+    mOptions.clear();
+    if (!mChainConfig.empty()) {
+        mOptions = android::nanoslots::runnerOptionValues(android::nanoslots::runnerOptionsText(
+                mChainConfig, sysInfo.library_name ? sysInfo.library_name : "", mChainContent,
+                android::nanora::raRawPath));
+        if (!mOptions.empty())
+            ALOGI("LibretroRunner: %zu core option(s) from the game's options file", mOptions.size());
+    }
+
     // Initialize core
     retro_init();
 
-    // Get system info
-    struct retro_system_info sysInfo = {};
     if (retro_get_system_info) {
-        retro_get_system_info(&sysInfo);
         ALOGI("LibretroRunner: core=%s version=%s fullpath=%d",
               sysInfo.library_name, sysInfo.library_version,
               sysInfo.need_fullpath);
@@ -277,6 +294,11 @@ bool LibretroRunner::init(const std::string& corePath,
         shutdown();
         return false;
     }
+
+    // Controller port device types (section 15.2), as RetroArch sets them after loading the game
+    // and before it loads a state: from RetroArch's own remap chain for this core, whose folders
+    // are named by the library_name the core reports.
+    if (!mChainConfig.empty()) applyPortDevices(sysInfo.library_name ? sysInfo.library_name : "");
 
     // Get AV info for audio setup
     struct retro_system_av_info avInfo = {};
@@ -549,22 +571,35 @@ void LibretroRunner::writeAudio(const int16_t* /*data*/, size_t /*frames*/) {
 // ---- Input ----
 
 void LibretroRunner::setButton(unsigned port, unsigned button, bool pressed) {
-    if (port > 1 || button > 15) return;
-    if (pressed)
-        mButtons[port] |= (1 << button);
-    else
-        mButtons[port] &= ~(1 << button);
+    mInput.setButton(port, button, pressed);
 }
 
 void LibretroRunner::setAnalog(unsigned port, unsigned index,
                                 unsigned id, int16_t value) {
-    if (port > 1 || index > 1 || id > 1) return;
-    mAnalog[port][index][id] = value;
+    mInput.setAnalog(port, index, id, value);
 }
 
 void LibretroRunner::setAnalogButton(unsigned port, unsigned id, int16_t value) {
-    if (port > 1 || id > 15) return;
-    mAnalogButtons[port][id] = value < 0 ? 0 : value;
+    mInput.setAnalogButton(port, id, value);
+}
+
+// The chain's device types for this core, once (init() calls it): only the ports whose type is not
+// the RetroPad default are set, through the symbol of THIS core's own handle. A core without the
+// symbol, or a chain that sets nothing, makes no call.
+void LibretroRunner::applyPortDevices(const std::string& library) {
+    const std::vector<unsigned> types = android::nanoslots::runnerDeviceTypes(
+            mChainConfig, library, mChainContent, android::nanora::raRawPath);
+    const size_t calls = android::nanoslots::applyDeviceTypes(types, retro_set_controller_port_device);
+    if (calls) {
+        ALOGI("LibretroRunner: set %zu controller port device type(s) for %s", calls, library.c_str());
+    } else if (!retro_set_controller_port_device) {
+        for (unsigned t : types) {
+            if (t != android::nanoslots::kRetroPad) {
+                ALOGW("LibretroRunner: the core has no retro_set_controller_port_device");
+                break;
+            }
+        }
+    }
 }
 
 // ---- Run one frame ----
@@ -658,28 +693,17 @@ void LibretroRunner::onInputPoll() {
     // Input is set externally via setButton/setAnalog before runFrame
 }
 
-// RETRO_DEVICE_INDEX_ANALOG_BUTTON (libretro API: an analog button's pull, 0..0x7fff); Nano's trimmed
-// libretro.h does not define it.
-static constexpr unsigned kIndexAnalogButton = 2;
+// NanoSlots.h cannot include libretro.h (the host tests build it alone): its copies are pinned here.
+static_assert(android::nanoslots::kRetroPad == RETRO_DEVICE_JOYPAD, "NanoSlots.h kRetroPad");
+static_assert(android::nanoslots::kRetroAnalog == RETRO_DEVICE_ANALOG, "NanoSlots.h kRetroAnalog");
 
 int16_t LibretroRunner::onInputState(unsigned port, unsigned device,
                                       unsigned index, unsigned id) {
-    if (!sInstance || port > 1) return 0;
-    if (device == RETRO_DEVICE_JOYPAD) {
-        return (sInstance->mButtons[port] >> id) & 1;
-    }
-    if (device == RETRO_DEVICE_ANALOG) {
-        if (index <= 1 && id <= 1)
-            return sInstance->mAnalog[port][index][id];
-        // A trigger's pull for the cores that read it (L2/R2 on an analog pad), as RetroArch gives it:
-        // the axis's value, or the digital state at full scale for a button with no axis.
-        if (index == kIndexAnalogButton && id <= 15) {
-            const int16_t v = sInstance->mAnalogButtons[port][id];
-            if (v > 0) return v;
-            return ((sInstance->mButtons[port] >> id) & 1) ? 0x7fff : 0;
-        }
-    }
-    return 0;
+    if (!sInstance) return 0;
+    // RunnerInput::state: 8 ports, the device without its subclass (RetroArch's RETRO_DEVICE_MASK: a core
+    // asking with the type its port was set to, 257/513/1793 ..., means the RetroPad underneath), a
+    // trigger's pull for the cores that read L2/R2 as analog.
+    return sInstance->mInput.state(port, device, index, id);
 }
 
 bool LibretroRunner::onEnvironment(unsigned cmd, void* data) {
@@ -734,6 +758,16 @@ bool LibretroRunner::onEnvironment(unsigned cmd, void* data) {
         // Returning "disabled" breaks rendering (disables transparency).
         if (strncmp(var->key, "snes9x_", 7) == 0) {
             return false;
+        }
+        // The multitap adapter options of the game's own options file (section 15.1.3), the only
+        // options served: RetroArch plugs the adapter in by them, so Quick Resume does too and the
+        // saved state matches. The strings live as long as the runner.
+        if (sInstance) {
+            auto it = sInstance->mOptions.find(std::string_view(var->key));
+            if (it != sInstance->mOptions.end()) {
+                var->value = it->second.c_str();
+                return true;
+            }
         }
         return false;
     }

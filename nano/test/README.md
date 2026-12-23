@@ -6,7 +6,7 @@ host tests are in `TEST_MAPPING` presubmit.
 
 | Module | What it checks |
 |---|---|
-| `gammaos_nano_unit_tests` | `test/unit/*_test.cpp` against the pure sources: NanoTouch, NanoBidi, NanoUtf8Case, NanoJson, NanoI18n, NanoNdsBanner, NanoBiosCatalog, NanoEsdeTheme, NanoLaunch, NanoDiscs (an .m3u's discs, RetroArch's disc index file, the last disc started), NanoAppFiles, NanoBiosUtil, NanoScummvmList (ScummVM's game list as the system's games), NanoTextWrap (line breaks: Chinese, Japanese and Thai without spaces, the "..." cut, the description's line cap), NanoDisplayTarget (the display Nano draws on, the panel beside a monitor in dual screen mode, and the panel kept as display 0 while a monitor mirrors it), drastic-nano's DsScreenLayout (a DS screen at 4:3 in each window), `NanoFrameFlag.h`, the OTA version compare, the button map's model and readers (NanoButtonMap, NanoButtonMapReaders, fixtures in `test/fixtures/buttonmap/`), and RetroArch's config rewrite, launch config and hotkey provisioning (NanoRaConfig, NanoHotkeys, fixtures in `test/fixtures/retroarch/`) |
+| `gammaos_nano_unit_tests` | `test/unit/*_test.cpp` against the pure sources: NanoTouch, NanoBidi, NanoUtf8Case, NanoJson, NanoI18n, NanoNdsBanner, NanoBiosCatalog, NanoEsdeTheme, NanoLaunch, NanoDiscs (an .m3u's discs, RetroArch's disc index file, the last disc started), NanoAppFiles, NanoBiosUtil, NanoScummvmList (ScummVM's game list as the system's games), NanoTextWrap (line breaks: Chinese, Japanese and Thai without spaces, the "..." cut, the description's line cap), NanoDisplayTarget (the display Nano draws on, the panel beside a monitor in dual screen mode, and the panel kept as display 0 while a monitor mirrors it), `NanoFrameFlag.h`, the OTA version compare, the button map's model and readers (NanoButtonMap, NanoButtonMapReaders, fixtures in `test/fixtures/buttonmap/`), and RetroArch's config rewrite, launch config and hotkey provisioning (NanoRaConfig, NanoHotkeys, fixtures in `test/fixtures/retroarch/`) |
 | `gammaos_nano_json_fastmath_tests` | the NanoJson tests and `NanoFastMath_test.cpp` (JSON, shader settings, monitor rates) built `-O2 -ffast-math`, as in gammaos-nano (non-finite checks must not fold away) |
 | `gammaos_nano_archive_tests` | `test/archive/`: NanoArchive zip/7z round trips and hostile archives |
 | `gammaos_nano_filejob_tests` | `test/e2e/NanoFileJob_e2e_test.cpp`: the copy engine on a scratch tree (never overwrites, rolls back, never follows a link) |
@@ -138,7 +138,7 @@ Thimsy's `tests/unit/test_mtp_host_keep.py` runs it too.
 
 Nano mode's screen pin (`services/core/java/com/android/server/power/GammaosNanoScreenPin.java`:
 what keeps the panel lit over Settings > Display > Screen timeout; Nano's menus no longer do, a
-game, a DS game, a video, the setup wizard and Nano busy still do) runs the same way:
+game, a video, the setup wizard and Nano busy still do) runs the same way:
 
 ```sh
 mkdir -p /tmp/screenpin && javac -d /tmp/screenpin \
@@ -181,8 +181,8 @@ resolve; the test prints the new values.
 ## ES-DE theme limits
 
 `NanoEsdeTheme` refuses a theme (the engine then falls back to the default theme) once one load
-needs more than 512 files, 16 MB of theme files, a 64 KB substituted value or 16 MB of variable
-substitution in total. An include of a file already being parsed (a cycle) is skipped. Theme
+needs more than 512 files, 16 MB of theme files, a value over 64 KB, 16 MB of variable substitution
+in total, or 200,000 values read (a file can repeat itself through long lists of names). An include of a file already being parsed (a cycle) is skipped. Theme
 paths (images, fonts, sounds, includes) must stay inside the theme set folder.
 
 The limits were sized against the real themes available, over every variant x colour scheme x

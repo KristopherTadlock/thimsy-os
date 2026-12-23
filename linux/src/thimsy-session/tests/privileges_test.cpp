@@ -8,6 +8,7 @@
 #include <grp.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -27,9 +28,11 @@ namespace {
 
 Accounts accounts() {
     Accounts a;
-    a.users = parsePasswdFile("root:x:0:0:root:/root:/bin/sh\nnano:x:1000:1000::/:/bin/false\n");
+    a.users = parsePasswdFile("root:x:0:0:root:/root:/bin/sh\nnano:x:1000:1000::/:/bin/false\n"
+                              "game:x:1001:1001::/:/bin/false\napp:x:1002:1002::/:/bin/false\n");
     a.groups = parseGroupFile("root:x:0:\nvideo:x:44:nano\nrender:x:105:nano\ninput:x:104:nano\n"
-                              "audio:x:29:nano\nuinput:x:990:\nnano:x:1000:\n");
+                              "audio:x:29:nano\nuinput:x:990:\nnano:x:1000:\n"
+                              "game:x:1001:\napp:x:1002:\nlibrary:x:1003:\n");
     return a;
 }
 
@@ -45,8 +48,7 @@ int inChild(int (*fn)()) {
 }  // namespace
 
 TEST(NanoCreds, GroupsAndLimits) {
-    EXPECT_EQ(nanoGroupNames(), (std::vector<std::string>{"video", "render", "input", "audio"}));
-    EXPECT_EQ(nanoGroupNames(true), (std::vector<std::string>{"video", "render", "input", "audio", "uinput"}));
+    EXPECT_EQ(nanoGroupNames(), (std::vector<std::string>{"video", "render", "input", "audio", "library"}));
     EXPECT_EQ(kNanoLimits.rtprio, 80);          // SCHED_FIFO 80, the render thread's
     EXPECT_EQ(kNanoLimits.nice, 40);            // nice -20
     // No limit, not Android's 512 MiB: without CAP_IPC_LOCK that figure would refuse Nano's
@@ -56,17 +58,93 @@ TEST(NanoCreds, GroupsAndLimits) {
     UserCreds c = nanoCreds(accounts(), nanoGroupNames(), kNanoLimits, &missing);
     EXPECT_EQ(c.uid, 1000u);
     EXPECT_EQ(c.gid, 1000u);
-    EXPECT_EQ(c.groups, (std::vector<gid_t>{44, 105, 104, 29, 1000}));
+    EXPECT_EQ(c.groups, (std::vector<gid_t>{44, 105, 104, 29, 1003, 1000}));
     EXPECT_EQ(c.limits.rtprio, 80);
     EXPECT_TRUE(missing.empty());
+}
+
+// ROOT-ORDERS-1: a game is never Nano, whatever its kind.
+TEST(LaunchCreds, EachKindHasItsUser) {
+    struct Case {
+        const char* kind;
+        uid_t uid;
+        std::vector<gid_t> groups;
+    };
+    const Case cases[] = {
+        {"retroarch", 1001, {44, 105, 104, 29, 1003, 1001}},
+        {"standalone", 1001, {44, 105, 104, 29, 1003, 1001}},
+        {"port", 1001, {44, 105, 104, 29, 1003, 990, 1001}},   // a port alone makes input devices (OA-45)
+        {"app", 1002, {44, 105, 104, 29, 1003, 1002}},
+    };
+    for (const Case& k : cases) {
+        UserCreds c;
+        std::vector<std::string> missing;
+        ASSERT_TRUE(launchCreds(accounts(), k.kind, &c, &missing)) << k.kind;
+        EXPECT_EQ(c.uid, k.uid) << k.kind;
+        EXPECT_EQ(c.gid, static_cast<gid_t>(k.uid)) << k.kind;
+        std::vector<gid_t> got = c.groups, want = k.groups;
+        std::sort(got.begin(), got.end());
+        std::sort(want.begin(), want.end());
+        EXPECT_EQ(got, want) << k.kind;
+        EXPECT_EQ(c.limits.rtprio, -1) << k.kind;
+        EXPECT_TRUE(missing.empty()) << k.kind;
+    }
+}
+
+TEST(LaunchCreds, AnUnknownKindHasNone) {
+    for (const char* kind : {"", "nano", "stage", "Port", "game"}) {
+        UserCreds c;
+        uid_t uid = 7;
+        gid_t gid = 7;
+        EXPECT_FALSE(launchCreds(accounts(), kind, &c, nullptr)) << kind;
+        EXPECT_FALSE(launchIdentity(kind, &uid, &gid)) << kind;
+    }
+}
+
+// /etc/group naming root's or Nano's gid under a group a launch takes gives it neither.
+TEST(LaunchCreds, NanosAndRootsGroupsAreLeftOut) {
+    Accounts a = accounts();
+    a.groups["library"] = 1000;
+    a.groups["audio"] = 0;
+    UserCreds c;
+    ASSERT_TRUE(launchCreds(a, "retroarch", &c, nullptr));
+    for (gid_t g : c.groups) {
+        EXPECT_NE(g, 0u);
+        EXPECT_NE(g, 1000u);
+    }
+}
+
+namespace {
+
+// stdout is a pipe, stderr a file: only the pipe changes hands.
+int givePipesAndCheck() {
+    int p[2];
+    char name[] = "/tmp/givepipesXXXXXX";
+    const int file = mkstemp(name);
+    if (file < 0 || pipe(p) != 0) return 1;
+    unlink(name);
+    if (dup2(p[1], 1) < 0 || dup2(file, 2) < 0) return 2;
+    std::string err;
+    if (!givePipes(1001, &err)) return 3;
+    struct stat st;
+    if (fstat(1, &st) != 0 || st.st_uid != 1001) return 4;
+    if (fstat(2, &st) != 0 || st.st_uid != 0) return 5;
+    return 0;
+}
+
+}  // namespace
+
+TEST(LaunchCreds, OnlyTheStdioPipesAreGivenToTheGame) {
+    if (geteuid() != 0) GTEST_SKIP() << "needs root";
+    EXPECT_EQ(inChild(givePipesAndCheck), 0);
 }
 
 TEST(NanoCreds, AMissingGroupIsLeftOutAndNamed) {
     Accounts a = accounts();
     a.groups.erase("render");
     std::vector<std::string> missing;
-    UserCreds c = nanoCreds(a, nanoGroupNames(true), UserLimits{}, &missing);
-    EXPECT_EQ(c.groups, (std::vector<gid_t>{44, 104, 29, 990, 1000}));
+    UserCreds c = nanoCreds(a, nanoGroupNames(), UserLimits{}, &missing);
+    EXPECT_EQ(c.groups, (std::vector<gid_t>{44, 104, 29, 1003, 1000}));
     EXPECT_EQ(missing, (std::vector<std::string>{"render"}));
     EXPECT_EQ(c.limits.rtprio, -1);   // left as inherited
     // Named twice, or naming its own group: listed once.
@@ -98,7 +176,7 @@ int dropAndCheck() {
     const int n = getgroups(32, groups);
     std::vector<gid_t> got(groups, groups + std::max(n, 0));
     std::sort(got.begin(), got.end());
-    if (got != std::vector<gid_t>({29, 44, 104, 105, 1000})) return 4;
+    if (got != std::vector<gid_t>({29, 44, 104, 105, 1000, 1003})) return 4;
     if (prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1) return 8;
     if (setuid(0) == 0 || setgroups(0, nullptr) == 0) return 9;   // no way back
     if (!gLimits) return 0;
@@ -140,13 +218,20 @@ int stageDropAndCheck() {
 int gameDropAndCheck() {
     struct rlimit before;
     if (getrlimit(RLIMIT_NICE, &before) != 0) return 1;
-    UserCreds c = nanoCreds(accounts(), nanoGroupNames(true), UserLimits{}, nullptr);
+    UserCreds c;
     std::string err;
+    if (!launchCreds(accounts(), "port", &c, nullptr)) return 6;
     if (!dropToUser(c, &err)) return 2;
+    if (geteuid() != 1001 || getegid() != 1001) return 7;
+    gid_t groups[32];
+    const int n = getgroups(32, groups);
+    for (int i = 0; i < n; ++i) {
+        if (groups[i] == 0 || groups[i] == 1000) return 8;   // neither root's group nor Nano's
+    }
     if (prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1) return 3;
     struct rlimit after;
     if (getrlimit(RLIMIT_NICE, &after) != 0 || after.rlim_cur != before.rlim_cur) return 4;
-    if (before.rlim_cur < 21 && setpriority(PRIO_PROCESS, 0, -1) == 0) return 5;   // nano may not raise itself
+    if (before.rlim_cur < 21 && setpriority(PRIO_PROCESS, 0, -1) == 0) return 5;   // a game may not raise itself
     return 0;
 }
 

@@ -216,7 +216,7 @@ std::vector<Template> cataloguePlayers();
 std::vector<Template> bundledTemplates() {
     std::vector<Template> out = {
         {"kXmbSystemDefs N64", "-n com.joeysretro.joey64/com.joeysretro.joey64.MainActivity -a android.intent.action.VIEW -d {file.uri}"},
-        {"kXmbSystemDefs NDS", "-n com.dsemu.drastic/.DraSticActivity -a android.intent.action.VIEW -d {file.uri} --activity-clear-task --activity-clear-top"},
+        {"kXmbSystemDefs NDS", "-a me.magnum.melonds.dev.LAUNCH_ROM -n me.magnum.melondualds/me.magnum.melonds.ui.emulator.EmulatorActivity -e uri {file.uri}"},
         {"kXmbSystemDefs PSP", "-n org.ppsspp.ppsspp/.PpssppActivity -a android.intent.action.VIEW -d {file.uri} -t application/octet-stream --activity-clear-task --activity-clear-top"},
         {"kXmbSystemDefs DC", "-n com.flycast.emulator/com.flycast.emulator.MainActivity -a android.intent.action.VIEW -d {file.uri}"},
     };
@@ -635,7 +635,7 @@ TEST(NanoLaunchValidate, PackageNames) {
                             "a;b", "com.foo`id`"})
         EXPECT_FALSE(isValidPackageName(bad)) << bad;
     EXPECT_FALSE(isValidPackageName(std::string(256, 'a')));
-    EXPECT_TRUE(isValidComponent("com.dsemu.drastic/.DraSticActivity"));
+    EXPECT_TRUE(isValidComponent("org.example.ds/.GameActivity"));
     EXPECT_TRUE(isValidComponent("a.b/a.b.Outer$Inner"));
     for (const char* bad : {"a.b", "a.b/", "/C", "a.b/C D", "a.b/C;id", "a b/C", "a.b/C/D"})
         EXPECT_FALSE(isValidComponent(bad)) << bad;
@@ -649,6 +649,14 @@ TEST(NanoLaunchValidate, RepoNames) {
         EXPECT_FALSE(isValidRepoName(bad)) << bad;
     EXPECT_TRUE(isValidRepoName(std::string(64, 'a')));
     EXPECT_FALSE(isValidRepoName(std::string(65, 'a')));
+}
+
+TEST(NanoLaunchValidate, ResumableCoreIsACoresFile) {
+    EXPECT_TRUE(resumableCore("/data/data/com.retroarch.aarch64/cores/snes9x_libretro_android.so"));
+    EXPECT_TRUE(resumableCore("/data/data/com.retroarch.aarch64/cores/not_there_libretro_android.so"));
+    // A name an older image's own player armed, no core at all, and a path that names no file.
+    for (const char* c : {"nds", "", "snes9x_libretro_android.so", "/data/cores/", "/data/cores/.so", ".so"})
+        EXPECT_FALSE(resumableCore(c)) << c;
 }
 
 TEST(NanoLaunchShell, QuoteRoundTrip) {

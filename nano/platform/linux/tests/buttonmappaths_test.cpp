@@ -78,7 +78,6 @@ TEST(ButtonMapPaths, PlacesBesideTheLaunchConfig) {
     EXPECT_TRUE(p.sdlPads);
     EXPECT_EQ("/storage/.config/ppsspp", p.ppssppMemstick);
     EXPECT_EQ("/storage/.config/scummvm/scummvm.ini", p.scummvmIni);
-    EXPECT_EQ("/storage/.config/drastic/config/drastic.cfg", p.drasticCfg);
     EXPECT_EQ("/storage/.config/yabasanshiro2/keymap_v2.json", p.yabasanshiro2Keymap);
     EXPECT_EQ("/storage/.config/seedlessds", p.seedlessData);   // parity-17: SeedlessDS's definition's config.home
     EXPECT_TRUE(p.seedlessBoundTriggerIsNoShoulder);            // CU-SEEDLESS-LINUX-4
@@ -147,7 +146,6 @@ TEST(ButtonMapPaths, StandalonePlacesFromTheDefinitions) {
     defs.back().launch[0].argv = {"mupen64plus", "--datadir", "/opt/m64/data"};
     def("ppsspp")->configHome = "/home/games/ppsspp";
     def("scummvm")->configMain = "/home/games/scummvm.ini";
-    def("drastic")->configMain = "/home/games/drastic.cfg";
     def("yabasanshiro2")->configHome = "/home/games/yaba";
     def("seedlessds")->configHome = "/home/games/seedless/";   // a slash at its end is not doubled
     def("joey64")->configHome = "/home/games/joey64/";
@@ -158,7 +156,6 @@ TEST(ButtonMapPaths, StandalonePlacesFromTheDefinitions) {
     EXPECT_EQ("/opt/m64/data", p.m64DataDir);
     EXPECT_EQ("/home/games/ppsspp", p.ppssppMemstick);
     EXPECT_EQ("/home/games/scummvm.ini", p.scummvmIni);
-    EXPECT_EQ("/home/games/drastic.cfg", p.drasticCfg);
     EXPECT_EQ("/home/games/yaba/keymap_v2.json", p.yabasanshiro2Keymap);
     EXPECT_EQ("/home/games/seedless", p.seedlessData);
     EXPECT_EQ("/home/games/joey64/files", p.joey64Files);
@@ -180,8 +177,17 @@ TEST(ButtonMapPaths, TheBrowserControlsArePadds) {
     EXPECT_FALSE(android::bmap::ReaderPaths().browserPadAlways);   // Android: gammapad's
 }
 
-// The pad in hand (CU-PARITY-11): bmap_dev naming a mirror picks that player's node; a merged
-// pad (no node), an unknown pad and no bmap_dev fall back to player 1's.
+// The pad in hand is always player 1's device: its node by name, never another player's though they share
+// the identity.
+TEST(ButtonMapPaths, PlayerOnesNodeAmongThePlayers) {
+    const std::vector<std::string> players = {"event9 5448:0001 Thimsy Gamepad", "event10 5448:0001 Thimsy Player 2",
+                                              "event20 5448:0001 Thimsy Player 12"};
+    EXPECT_EQ("/dev/input/event9", bm::nodeForBmapDev("5448:0001::Thimsy Gamepad", players));
+    EXPECT_EQ("/dev/input/event10", bm::nodeForBmapDev("5448:0001::Thimsy Player 2", players));
+}
+
+// bmap_dev names a padd device by its ids and name (CU-PARITY-11); one with no node, an unknown pad and no
+// bmap_dev fall back to player 1's.
 TEST(ButtonMapPaths, NodeOfThePadInHand) {
     const std::vector<std::string> players = {"- 5448:0001 Thimsy Gamepad",
                                               "event9 045e:028e Microsoft X-Box 360 pad"};

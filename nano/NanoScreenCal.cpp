@@ -229,7 +229,7 @@ uint32_t makeLevelsBlob(int fd, const Port& p, const Cal& c) {
 // in flight can block for a frame, and a finger drag produces dozens of steps. The worker keeps its
 // DRM handle and the discovered ports, and rebuilds a colour table only when the levels change.
 // This kernel accepts property commits from a client that is not the DRM master (the composer
-// is), so the home and drastic-nano keep presenting meanwhile; the values stay in the kernel state
+// is), so the home keeps presenting meanwhile; the values stay in the kernel state
 // across their sessions.
 std::mutex gWMu;
 // Never destroyed (nor gBpCv): the detached worker waits on it until the process has ended, and

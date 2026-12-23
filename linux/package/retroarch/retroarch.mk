@@ -64,7 +64,7 @@ RETROARCH_SHADERS_TARBALL = $(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)/emulato
 
 # RetroArch's configure is its own (qb/), not autoconf. KMS/DRM with EGL and
 # OpenGL ES 3.x, ALSA and libudev; no X11, Wayland, Qt, PulseAudio, SDL or
-# Vulkan (no Vulkan on Mali, decision D11). The option names are
+# Vulkan (its cores and shaders are OpenGL ES's here, decision D11). The option names are
 # qb/config.params.sh's at v1.22.2. The stdin command interface has no option:
 # qb/config.libs.sh turns HAVE_STDIN_CMD on when the C library has fcntl, and
 # HAVE_COMMAND with it; RETROARCH_CHECK_CONFIG holds both (CU-RA-PATCH-4).
@@ -97,11 +97,13 @@ RETROARCH_CONF_OPTS = \
 # The glcore driver loads .slangp presets on GLES 3 through RetroArch's own
 # glslang and SPIRV-Cross (deps/). Whether it does on Panfrost is device check
 # RA-3; the option holds the slang half until then (CU-RA-PATCH-6).
+# --enable-glslang is left out: it means the system's glslang to configure,
+# which then stops without its headers. The bundled copy turns glslang on by
+# itself, and RETROARCH_CHECK_SLANG_CONFIG holds the result.
 ifeq ($(BR2_PACKAGE_RETROARCH_SLANG),y)
 RETROARCH_CONF_OPTS += \
 	--enable-opengl_core \
 	--enable-slang \
-	--enable-glslang \
 	--enable-builtinglslang \
 	--enable-spirv_cross
 RETROARCH_EXTRA_DOWNLOADS += \
@@ -148,6 +150,16 @@ define RETROARCH_CHECK_CONFIG
 		echo "retroarch: configure left HAVE_COMMAND off (CU-RA-PATCH-4)"; exit 1; }
 endef
 RETROARCH_POST_CONFIGURE_HOOKS += RETROARCH_CHECK_CONFIG
+
+ifeq ($(BR2_PACKAGE_RETROARCH_SLANG),y)
+define RETROARCH_CHECK_SLANG_CONFIG
+	for v in OPENGL_CORE SLANG GLSLANG BUILTINGLSLANG SPIRV_CROSS; do \
+		grep -Eq "^HAVE_$$v[[:space:]]*=[[:space:]]*1" $(@D)/config.mk || { \
+			echo "retroarch: configure left HAVE_$$v off (CU-RA-PATCH-6)"; exit 1; }; \
+	done
+endef
+RETROARCH_POST_CONFIGURE_HOOKS += RETROARCH_CHECK_SLANG_CONFIG
+endif
 
 define RETROARCH_BUILD_CMDS
 	$(TARGET_MAKE_ENV) $(MAKE) -C $(@D) $(RETROARCH_MAKE_OPTS)
@@ -253,6 +265,9 @@ define RETROARCH_INSTALL_TARGET_CMDS
 	touch $(TARGET_DIR)/usr/share/thimsy/features/quick-resume
 	$(RETROARCH_INSTALL_THIMSY_SHADERS)
 	$(RETROARCH_INSTALL_THIMSY_SLANG_SHADERS)
+	# The first settings file, which S00base copies where there is none (CU-FIRST-IMAGE-3).
+	$(INSTALL) -D -m 0644 $(RETROARCH_PKGDIR)/retroarch-default.cfg \
+		$(TARGET_DIR)/usr/share/thimsy/retroarch.cfg
 endef
 
 $(eval $(generic-package))

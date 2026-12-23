@@ -146,6 +146,7 @@ class ProcessEngine extends Engine {
     required String workspace,
     List<String> imports = const [],
     bool deleteDownloads = false,
+    PackageChoice package = PackageChoice.ask,
   }) => _start([
     'build',
     '--device',
@@ -157,6 +158,7 @@ class ProcessEngine extends Engine {
     for (final path in imports)
       if (path.isNotEmpty) ...['--import', path],
     if (deleteDownloads) '--delete-downloads',
+    if (package != PackageChoice.ask) ...['--package', package.name],
   ]);
 
   @override

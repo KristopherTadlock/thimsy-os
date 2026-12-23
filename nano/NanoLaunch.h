@@ -177,6 +177,11 @@ std::string plainAppActCommand(const std::string& pkg);
 // other is left as it is. Stored templates are single-space separated (the catalog's normalizeWs).
 bool migrateYaba2Intent(std::string* t);
 
+// Whether a Quick Resume prime's core (persist.gammaos.nano.qr_core) is one the boot can resume: the
+// path of a libretro core's file, as every launch arms it. Not whether the file is there (the resume
+// looks, and goes home without it).
+bool resumableCore(const std::string& qrCore);
+
 // One directory name from a downloaded list: ^[A-Za-z0-9._-]{1,64}$, not starting with '.'
 // (so neither "." nor ".." nor a hidden staging dir).
 bool isValidRepoName(const std::string& name);

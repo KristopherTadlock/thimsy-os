@@ -102,7 +102,9 @@ lic_dir="$ETC/thimsy-licenses"
 sudo install -d -m 755 -o root -g root "$lic_dir"
 sudo setfattr -n security.selinux -v u:object_r:system_file:s0 "$lic_dir"
 for pair in "NOTICE NOTICE" "ATTRIBUTION.md ATTRIBUTION.md" "nano/NOTICE Nano-NOTICE" \
-  "nano/LICENSE Apache-2.0.txt" "nano/liba52/COPYING GPL-2.0.txt"; do
+  "nano/LICENSE Apache-2.0.txt" "nano/liba52/COPYING GPL-2.0.txt" \
+  "mods/licenses/FontAwesome-OFL.txt FontAwesome-OFL.txt" "mods/licenses/RoundedMplus-OFL.txt RoundedMplus-OFL.txt" \
+  "mods/licenses/ES-DE-MIT.txt ES-DE-MIT.txt" "mods/licenses/Daijishou-MIT.txt Daijishou-MIT.txt"; do
   read -r from to <<<"$pair"
   install_system_file "$MODS/../$from" "$lic_dir/$to"
 done

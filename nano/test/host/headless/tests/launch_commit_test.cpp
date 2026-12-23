@@ -123,19 +123,20 @@ TEST_F(LaunchCommit, AnEmptyTupleWritesNothing) {
     EXPECT_EQ(take(), "");
 }
 
-// NanoMenu.cpp's threadLoop, the drastic-nano SurfaceFlinger hand-off (DrasticSf).
-TEST_F(LaunchCommit, DrasticSfHandOffInItsOrder) {
+// A hand-off tuple in its order: the app and launched package, then the cleared keys, the return
+// mark, the trigger and drop_input last.
+TEST_F(LaunchCommit, HandOffInItsOrder) {
     commitLaunch(LaunchTuple()
-            .app("com.gammaos.drasticsf")
-            .launchedPkg("com.gammaos.drasticsf")
+            .app("com.example.gamehost")
+            .launchedPkg("com.example.gamehost")
             .intent("")
             .romPath("")
             .core("")
             .returnRecent("1")
             .retroarch("1")
             .dropInput("1"));
-    EXPECT_EQ(take(), std::string("launch_app=com.gammaos.drasticsf\n"
-                                  "launched_pkg=com.gammaos.drasticsf\n"
+    EXPECT_EQ(take(), std::string("launch_app=com.example.gamehost\n"
+                                  "launched_pkg=com.example.gamehost\n"
                                   "launch_intent=\n") +
                               kRomPathEmpty +
                               "launch_core=\n"
@@ -144,7 +145,7 @@ TEST_F(LaunchCommit, DrasticSfHandOffInItsOrder) {
                               "drop_input=1\n");
     char v[PROPERTY_VALUE_MAX] = {};
     property_get("sys.gammaos.nano.launch_app", v, "");
-    EXPECT_EQ(std::string(v), "com.gammaos.drasticsf");
+    EXPECT_EQ(std::string(v), "com.example.gamehost");
 }
 
 // NanoMenuXmb.cpp's RetroArch launch: the core before the app, unlike the hand-off above.
@@ -170,11 +171,11 @@ TEST_F(LaunchCommit, GameWithoutACore) {
     EXPECT_EQ(take(), "launch_system=psp\nlaunch_game=/r/b.iso\nlaunch_game_core=\n");
 }
 
-// NanoMenu.cpp's drastic Quick Resume hand-off: three commits around the keys the site writes
+// A Quick Resume hand-off: three commits around the keys the site writes
 // between them (xmb_return_*, app_drawn), which stay at the site.
 TEST_F(LaunchCommit, QuickResumeHandOffAroundTheSitesOtherWrites) {
     commitLaunch(LaunchTuple()
-            .app("com.dsemu.drastic")
+            .app("org.ppsspp.ppsspp")
             .intent("file")
             .rom("")
             .core(""));
@@ -188,7 +189,7 @@ TEST_F(LaunchCommit, QuickResumeHandOffAroundTheSitesOtherWrites) {
             .handoffFired("1")
             .pendingExit("0")
             .doLaunch("1"));
-    EXPECT_EQ(take(), "launch_app=com.dsemu.drastic\n"
+    EXPECT_EQ(take(), "launch_app=org.ppsspp.ppsspp\n"
                       "launch_intent=file\n"
                       "launch_rom=\n"
                       "launch_core=\n"

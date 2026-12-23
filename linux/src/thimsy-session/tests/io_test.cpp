@@ -228,6 +228,32 @@ TEST(Evdev, FakeNodesCarryTextEvents) {
     EXPECT_TRUE(ev.fds().empty());
 }
 
+TEST(Evdev, ADeviceThatMayNotBeReadIsNotOpened) {
+    // A port's device with a power key (core/InputNodes.h): not opened, dropped if it becomes one,
+    // and Thimsy Keys beside it stays.
+    Tree t;
+    for (const char* n : {"event0", "event1"}) {
+        t.file(std::string("/sys/class/input/") + n + "/device/name", "keys\n");
+        t.file(std::string("/sys/class/input/") + n + "/device/capabilities/key", "10000000000000 0\n");
+    }
+    makeDirs(t.root() + "/dev/input");
+    for (const char* n : {"event0", "event1"}) {
+        ASSERT_EQ(mkfifo((t.root() + "/dev/input/" + n).c_str(), 0600), 0);
+    }
+    Sysfs s(t.root());
+    Evdev ev(s, true);
+    std::string refused = "event1";
+    ev.setReadable([&refused](const std::string& node) { return node != refused; });
+    EXPECT_TRUE(ev.scan());
+    ASSERT_EQ(ev.fds().size(), 1u);
+    refused = "";
+    EXPECT_TRUE(ev.scan());
+    EXPECT_EQ(ev.fds().size(), 2u);
+    refused = "event0";
+    EXPECT_TRUE(ev.scan());
+    EXPECT_EQ(ev.fds().size(), 1u);
+}
+
 TEST(Netlink, TextUevents) {
     std::string buf =
         "add@/devices/platform/mmc1/block/mmcblk1/mmcblk1p5\nACTION=add\nSUBSYSTEM=block\nDEVNAME=mmcblk1p5\n"
@@ -257,6 +283,10 @@ TEST(Mounter, OptionsSplitIntoFlagsAndData) {
     EXPECT_EQ(data, "utf8,shortname=mixed,flush");
     splitMountOptions("ro,rw,dirsync", &flags, &data);
     EXPECT_EQ(flags, static_cast<unsigned long>(MS_RDONLY | MS_DIRSYNC));
+    EXPECT_EQ(data, "");
+    // A flag of mount(2) and no word for the file system, which would refuse the drive for it.
+    splitMountOptions("noatime,nosymfollow", &flags, &data);
+    EXPECT_EQ(flags, static_cast<unsigned long>(MS_NOATIME) | 256ul);
     EXPECT_EQ(data, "");
 }
 

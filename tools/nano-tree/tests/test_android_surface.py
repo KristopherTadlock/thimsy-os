@@ -2,7 +2,7 @@
 compiles or installs from nano/ unless a commit says so.
 
 The surface is read from nano/Android.bp at HEAD (nanotree/surface.py: every module's files, the
-headers they include, what drastic-nano and the rest of the patch include from Nano's folder). Every
+headers they include, what the rest of the patch includes from Nano's folder). Every
 path of the patch's Nano block at HEAD or at `git merge-base HEAD nano-144` has its sections
 compared, both read from git objects, so no base cache and no baseline file is needed; a difference
 counts when the path is on the surface or is not a file of nano/ at HEAD (deleted, dropped, or never
@@ -210,7 +210,7 @@ class AndroidSurface(unittest.TestCase):
     def test_surface_covers_the_modules(self):
         bp = Blueprint(self.read("Android.bp").decode("utf-8"))
         srcs = module_sources(bp, sorted(self.tree))
-        for name in ("gammaos-nano", "gammaos-nano-scrape", "drastic_nano_shared_srcs", "gammaos_nano_unit_tests"):
+        for name in ("gammaos-nano", "gammaos-nano-scrape", "gammaos_nano_unit_tests"):
             self.assertIn(name, srcs)
             self.assertTrue(srcs[name] <= self.surface, "%s: %s" % (name, sorted(srcs[name] - self.surface)[:5]))
         for p in ("Android.bp", "gammaos-nano.rc", "NanoMenu.h", "NanoMenuDrm.h", "nano-ce-unlock.sh",
@@ -225,23 +225,15 @@ class AndroidSurface(unittest.TestCase):
         self.assertEqual(bad, [], "Android.bp or a surface file reaches fork-only files")
 
     def test_drm_back_end_links_with_the_drm_file(self):
-        """Every module that compiles NanoMenuDrm.cpp also compiles its buffer back end (G9a);
-        drastic-nano gets both through the drastic_nano_shared_srcs filegroup."""
+        """Every module that compiles NanoMenuDrm.cpp also compiles its buffer back end (G9a)."""
         bp = Blueprint(self.read("Android.bp").decode("utf-8"))
         if "NanoMenuDrmBuffers.cpp" not in self.tree:
             self.skipTest("no NanoMenuDrmBuffers.cpp (before G9a)")
         srcs = module_sources(bp, sorted(self.tree))
         users = sorted(n for n, s in srcs.items() if "NanoMenuDrm.cpp" in s)
         self.assertIn("gammaos-nano", users)
-        self.assertIn("drastic_nano_shared_srcs", users)
         for n in users:
             self.assertIn("NanoMenuDrmBuffers.cpp", srcs[n], n)
-        drastic = [d for d in outside_sections(self.head_patch, self.prefix)
-                   if d.startswith(b"diff --git a/frameworks/base/cmds/drastic-nano/Android.bp ")]
-        self.assertEqual(len(drastic), 1)
-        post = [ln for ln in drastic[0].split(b"\n") if ln[:1] in (b"+", b" ") and not ln.startswith(b"+++")]
-        self.assertTrue(any(b'":drastic_nano_shared_srcs"' in ln for ln in post),
-                        "drastic-nano no longer compiles the shared filegroup")
 
     def test_surface_changes_are_marked(self):
         nano144 = self.repo.rev("nano-144")

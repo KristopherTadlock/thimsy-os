@@ -6,7 +6,7 @@ github.com/memononen/nanosvg, zlib license. The ES-DE theme engine
 upload them as GL textures (cached). `nanosvg_impl.c` is the single translation unit
 that instantiates the implementation; it is built as the static lib `libnanosvg_nano`
 with warnings relaxed (the upstream source is not `-Werror` clean), mirroring the
-`liba52_nano` / `librcheevos_nano` vendoring pattern.
+`liba52_nano` vendoring pattern.
 
 ## Base and changes
 

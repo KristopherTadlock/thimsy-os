@@ -65,8 +65,6 @@ TEST(RescueShm, WriterAndReaderShareTheBlock) {
     gpuEnd(w, 3000, true);    // the first presented frame clears them, and is counted
     EXPECT_EQ(read(*r).flags & (kFlagBuilding | kFlagRaising), 0u);
     EXPECT_EQ(read(*r).frameSeq, framesBefore + 1);
-    w->nativeFrozenPid.store(777);
-    EXPECT_EQ(read(*r).nativeFrozenPid, 777);
     // A display change under way: the newest mark wins; a zero clock still marks.
     EXPECT_EQ(read(*r).displayChangeNs, 0u);
     markDisplayChange(w, 9000);
@@ -153,7 +151,7 @@ TEST(RescueShm, AnUploadInsideAFrameLeavesTheFramesSectionOpen) {
 }
 
 TEST(RescueShm, AnOverlayThatEndsUpAsTheHomeLeavesNoHomeBehind) {
-    // The DRM hand-off to drastic-nano and a stop end the overlay without a hide.
+    // The DRM hand-off to a native game and a stop end the overlay without a hide.
     OverlayHeartbeat hb{};
     writerInit(&hb, 1234);
     setState(&hb, OverlayState::Shown);

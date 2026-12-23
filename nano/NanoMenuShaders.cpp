@@ -724,10 +724,8 @@ void NanoMenu::initShaders() {
         mGlassDownLocOffset    = glGetUniformLocation(mGlassDownProgram, "uOffset");
         glDeleteShader(vs); glDeleteShader(fs);
     }
-    // Separable Gaussian program (H + V passes on the 1/8 downsample). Sits
-    // ABOVE the sDrasticQrFastPath guard, like mGlassDownProgram, because the
-    // OSK panel can appear over the drastic QR path too. If this ever fails to
-    // compile (program == 0), blurGlassChain falls back to the box pyramid.
+    // Separable Gaussian program (H + V passes on the 1/8 downsample). If this
+    // ever fails to compile (program == 0), blurGlassChain falls back to the box pyramid.
     {   GLuint vs = compileShader(GL_VERTEX_SHADER, GAUSS_VERTEX_SHADER);
         GLuint fs = compileShader(GL_FRAGMENT_SHADER, GAUSS_FRAGMENT_SHADER);
         mGlassGaussProgram = linkProgram(vs, fs);
@@ -737,55 +735,39 @@ void NanoMenu::initShaders() {
         mGlassGaussLocDir      = glGetUniformLocation(mGlassGaussProgram, "uDir");
         glDeleteShader(vs); glDeleteShader(fs);
     }
-    // GammaOS: Drastic QR fast-path skips the particle/fx/XMB shaders
-    // entirely. They are expensive (~500-700ms cumulative on a Mali
-    // G52) and only used by NanoMenu's normal render() path, which
-    // the drastic QR loop bypasses. Set all unused locations to -1
-    // so uploadRotationMatrices / renderEffect etc. can detect and
-    // skip them if ever reached accidentally.
-    if (!sDrasticQrFastPath) {
-        {   GLuint vs = compileShader(GL_VERTEX_SHADER, PARTICLE_VERTEX_SHADER);
-            GLuint fs = compileShader(GL_FRAGMENT_SHADER, PARTICLE_FRAGMENT_SHADER);
-            mParticleProgram = linkProgram(vs, fs);
-            mParticleLocPosition = glGetAttribLocation(mParticleProgram, "aPosition");
-            mParticleLocColor    = glGetAttribLocation(mParticleProgram, "aColor");
-            mParticleLocRotation = glGetUniformLocation(mParticleProgram, "uRotation");
-            glDeleteShader(vs); glDeleteShader(fs);
-        }
-        {   GLuint vs = compileShader(GL_VERTEX_SHADER, FX_VERTEX_SHADER);
-            GLuint fs = compileShader(GL_FRAGMENT_SHADER, FX_FRAGMENT_SHADER);
-            mFxProgram = linkProgram(vs, fs);
-            mFxLocPosition   = glGetAttribLocation(mFxProgram, "aPosition");
-            mFxLocTime       = glGetUniformLocation(mFxProgram, "uTime");
-            mFxLocResolution = glGetUniformLocation(mFxProgram, "uResolution");
-            mFxLocEffect     = glGetUniformLocation(mFxProgram, "uEffect");
-            mFxLocRotation   = glGetUniformLocation(mFxProgram, "uRotation");
-            mFxLocCoordSwap  = glGetUniformLocation(mFxProgram, "uCoordSwap");
-            mFxLocYFlip      = glGetUniformLocation(mFxProgram, "uYFlip");
-            mFxLocXFlip      = glGetUniformLocation(mFxProgram, "uXFlip");
-            glDeleteShader(vs); glDeleteShader(fs);
-        }
-        {   GLuint vs = compileShader(GL_VERTEX_SHADER, FX_VERTEX_SHADER);
-            GLuint fs = compileShader(GL_FRAGMENT_SHADER, XMB_FRAGMENT_SHADER);
-            mXmbProgram = linkProgram(vs, fs);
-            mXmbLocPosition   = glGetAttribLocation(mXmbProgram, "aPosition");
-            mXmbLocTime       = glGetUniformLocation(mXmbProgram, "uTime");
-            mXmbLocResolution = glGetUniformLocation(mXmbProgram, "uResolution");
-            mXmbLocRotation   = glGetUniformLocation(mXmbProgram, "uRotation");
-            mXmbLocCoordSwap  = glGetUniformLocation(mXmbProgram, "uCoordSwap");
-            mXmbLocYFlip      = glGetUniformLocation(mXmbProgram, "uYFlip");
-            mXmbLocXFlip      = glGetUniformLocation(mXmbProgram, "uXFlip");
-            glDeleteShader(vs); glDeleteShader(fs);
-        }
-    } else {
-        mParticleProgram = 0; mFxProgram = 0; mXmbProgram = 0;
-        mParticleLocPosition = mParticleLocColor = mParticleLocRotation = -1;
-        mFxLocPosition = mFxLocTime = mFxLocResolution = -1;
-        mFxLocEffect = mFxLocRotation = mFxLocCoordSwap = mFxLocYFlip = -1;
-        mFxLocXFlip = -1;
-        mXmbLocPosition = mXmbLocTime = mXmbLocResolution = -1;
-        mXmbLocRotation = mXmbLocCoordSwap = mXmbLocYFlip = -1;
-        mXmbLocXFlip = -1;
+    // Particle/fx/XMB shaders for NanoMenu's render() path.
+    {   GLuint vs = compileShader(GL_VERTEX_SHADER, PARTICLE_VERTEX_SHADER);
+        GLuint fs = compileShader(GL_FRAGMENT_SHADER, PARTICLE_FRAGMENT_SHADER);
+        mParticleProgram = linkProgram(vs, fs);
+        mParticleLocPosition = glGetAttribLocation(mParticleProgram, "aPosition");
+        mParticleLocColor    = glGetAttribLocation(mParticleProgram, "aColor");
+        mParticleLocRotation = glGetUniformLocation(mParticleProgram, "uRotation");
+        glDeleteShader(vs); glDeleteShader(fs);
+    }
+    {   GLuint vs = compileShader(GL_VERTEX_SHADER, FX_VERTEX_SHADER);
+        GLuint fs = compileShader(GL_FRAGMENT_SHADER, FX_FRAGMENT_SHADER);
+        mFxProgram = linkProgram(vs, fs);
+        mFxLocPosition   = glGetAttribLocation(mFxProgram, "aPosition");
+        mFxLocTime       = glGetUniformLocation(mFxProgram, "uTime");
+        mFxLocResolution = glGetUniformLocation(mFxProgram, "uResolution");
+        mFxLocEffect     = glGetUniformLocation(mFxProgram, "uEffect");
+        mFxLocRotation   = glGetUniformLocation(mFxProgram, "uRotation");
+        mFxLocCoordSwap  = glGetUniformLocation(mFxProgram, "uCoordSwap");
+        mFxLocYFlip      = glGetUniformLocation(mFxProgram, "uYFlip");
+        mFxLocXFlip      = glGetUniformLocation(mFxProgram, "uXFlip");
+        glDeleteShader(vs); glDeleteShader(fs);
+    }
+    {   GLuint vs = compileShader(GL_VERTEX_SHADER, FX_VERTEX_SHADER);
+        GLuint fs = compileShader(GL_FRAGMENT_SHADER, XMB_FRAGMENT_SHADER);
+        mXmbProgram = linkProgram(vs, fs);
+        mXmbLocPosition   = glGetAttribLocation(mXmbProgram, "aPosition");
+        mXmbLocTime       = glGetUniformLocation(mXmbProgram, "uTime");
+        mXmbLocResolution = glGetUniformLocation(mXmbProgram, "uResolution");
+        mXmbLocRotation   = glGetUniformLocation(mXmbProgram, "uRotation");
+        mXmbLocCoordSwap  = glGetUniformLocation(mXmbProgram, "uCoordSwap");
+        mXmbLocYFlip      = glGetUniformLocation(mXmbProgram, "uYFlip");
+        mXmbLocXFlip      = glGetUniformLocation(mXmbProgram, "uXFlip");
+        glDeleteShader(vs); glDeleteShader(fs);
     }
 
     // GammaOS: Compute the GL rotation matrix for DRM direct rendering.
@@ -830,12 +812,7 @@ void NanoMenu::initShaders() {
     }
 
     initFonts();
-    // GammaOS: Drastic QR fast-path skips icon texture init -- icons
-    // are only used by the XMB/menu render() path which isn't reached
-    // during drastic QR. Saves ~100-200ms + ~8 MB of GL memory.
-    if (!sDrasticQrFastPath) {
-        initIconTextures();
-    }
+    initIconTextures();
     mStartupPreload.reset();   // its faces and icons are taken; frees the decoded pixels
 }
 

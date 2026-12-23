@@ -28,7 +28,7 @@ BOOT_SEQUENCE = os.path.join(ROOT, "nano", "NanoBootSequence.cpp")
 
 # sha256 of nano/main.cpp from firmwareBootSteps() to the end (main() included), whitespace collapsed,
 # when main_linux.cpp's list was last checked.
-MAIN_FINGERPRINT = "181564afb397436a2667d224234c0385821539415825845e83732fa2743cfba4"
+MAIN_FINGERPRINT = "c9b1618578f9361b9439448747d20e474c1f9ece7a48e09b9657e4a6ec9d4a1c"
 
 
 def fingerprint(text: str) -> str:
@@ -65,6 +65,17 @@ class MainLinux(unittest.TestCase):
         self.assertIn('"/run/thimsy/log/nano/nano.log"', text)
         self.assertIn("int gEarlyDrmFd = -1;", text, "main.cpp's global, read by NanoMenu.cpp")
 
+    def test_nothing_waits_once_the_menu_is_freed(self):
+        # Threads ~NanoMenu leaves behind read the menu until the process ends. A parked copy can take
+        # 15 s to close: that wait goes before nano.clear(), and only the hand-off after it.
+        text = _read(MAIN_LINUX)
+        body = text[text.index("int main("):]
+        order = ["nano->join();", "nanolinux::launcher::settleParked();", "nano.clear();",
+                 "nanolinux::launcher::leaveQueued(&gamePid);", "nanocompat::endProcess("]
+        pos = [body.find(s) for s in order]
+        self.assertNotIn(-1, pos, "main_linux.cpp lacks one of %s" % order)
+        self.assertEqual(pos, sorted(pos), "main_linux.cpp must end the menu in this order: %s" % order)
+
 
 def _function(text: str, head: str) -> str:
     """The body of the function whose definition starts with HEAD (up to the first line "}")."""
@@ -86,7 +97,7 @@ class MainCpp(unittest.TestCase):
     def test_boot_sequence_after_the_early_drm_section(self):
         main = _function(_read(MAIN), "int main(int argc, char** argv) {")
         # The last joinThreadPool: the overlay instance has its own, earlier.
-        order = ["--overlay", "auto_relaunch", "overlay_home", "DRM_IOCTL_SET_MASTER", "gEarlyDrmFd = fd;",
+        order = ["--overlay", "overlay_home", "DRM_IOCTL_SET_MASTER", "gEarlyDrmFd = fd;",
                  "nanoBootSequence(firmwareBootSteps);", "IPCThreadState::self()->joinThreadPool();"]
         pos = [main.find(s) for s in order[:-1]] + [main.rfind(order[-1])]
         self.assertNotIn(-1, pos, "main() lacks one of %s" % order)
@@ -94,15 +105,12 @@ class MainCpp(unittest.TestCase):
         self.assertEqual(main.count("nanoBootSequence("), 1)
         # The moved steps are gone from main(); the overlay instance keeps its own.
         tail = main[main.index("gEarlyDrmFd = fd;"):]
-        for gone in ("setpriority(", "drm_active", "new NanoMenu()", "startThreadPool()", "drasticNano"):
+        for gone in ("setpriority(", "drm_active", "new NanoMenu()", "startThreadPool()"):
             self.assertNotIn(gone, tail)
 
     def test_firmware_steps(self):
         steps = _function(_read(MAIN), "static void firmwareBootSteps() {")
-        order = ["const bool drasticNano = drasticNanoAvailable();", "if (drasticNano) patchDrasticAudioInit();",
-                 "if (drasticNano) startDrasticLibPreloadThread();", "if (drasticNano) runDrasticInitIfNeeded();",
-                 "sDrasticEarlyInitDone.store(true", "if (drasticNano) startDrasticQrTestWatcher();",
-                 "sp<ProcessState> proc(ProcessState::self());", "ProcessState::self()->startThreadPool();"]
+        order = ["sp<ProcessState> proc(ProcessState::self());", "ProcessState::self()->startThreadPool();"]
         pos = [steps.find(s) for s in order]
         self.assertNotIn(-1, pos, "firmwareBootSteps() lacks one of %s" % order)
         self.assertEqual(pos, sorted(pos))

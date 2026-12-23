@@ -16,6 +16,7 @@
 #include "NanoScrapeFetch.h"
 #include "NanoScrapeMatch.h"
 #include "NanoScrapeQueue.h"   // isAndroidGamesIcon
+#include "NanoSharedFiles.h"
 #include "NanoJson.h"
 #include "NanoI18n.h"    // trDyn() runtime translation of hardcoded UI strings
 #include "NanoScummvmList.h"
@@ -280,7 +281,7 @@ static Got curlToFile(const std::string& url,
         curl_free(k); curl_free(v);
     }
     // Made new, never through a link another app put there. An API answer can hold the logins.
-    const int fd = open(outPath.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, api ? 0600 : 0666);
+    const int fd = nanoshared::createNew(outPath, api ? 0600 : 0666);
     if (fd < 0) return Got::Unsaved;
     Transfer t{fd, &cancelled, tReporter && !tDownloading.empty(), uptimeMillis(), 0, maxBytes, 0, largeMedia ? 0 : -1};
     curl_easy_reset(h);   // options only: the open connections stay

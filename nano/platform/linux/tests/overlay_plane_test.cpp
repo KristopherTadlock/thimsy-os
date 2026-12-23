@@ -67,6 +67,7 @@
 #include "NanoPlatform.h"
 #include "compat_test_util.h"
 #include "platform/seams/OverlayLayer.h"
+#include "thimsy/users.h"
 
 using namespace nanolinux::overlayplane;
 
@@ -1697,7 +1698,17 @@ TEST_F(PlaneTest, AFrameGoesOutWithNoFenceAndAfterAFailedOne) {
     EXPECT_EQ(hook.next(), frameLine(gpu.lastFinish().first));
 }
 
-// overlay.sock can draw over the game and pause it: another user's program is turned away, root is not.
+TEST(HookPeer, NanoRootAndLaunchedProgramsOnly) {
+    EXPECT_TRUE(thimsy_is_hook_peer(THIMSY_UID_NANO, THIMSY_UID_NANO));
+    EXPECT_TRUE(thimsy_is_hook_peer(0, THIMSY_UID_NANO));
+    EXPECT_TRUE(thimsy_is_hook_peer(THIMSY_UID_GAME, THIMSY_UID_NANO));
+    EXPECT_TRUE(thimsy_is_hook_peer(THIMSY_UID_APP, THIMSY_UID_NANO));
+    EXPECT_FALSE(thimsy_is_hook_peer(THIMSY_UID_SYNCTHING, THIMSY_UID_NANO));
+    EXPECT_FALSE(thimsy_is_hook_peer(65534, THIMSY_UID_NANO));
+}
+
+// overlay.sock can draw over the game and pause it: another user's program is turned away; root's and
+// a game's or an app's (1001 and 1002, one of which may be the user that runs this) are not.
 TEST_F(PlaneTest, AnotherUsersConnectionIsRefused) {
     Options o = options();
     o.allowUid = getuid() + 1;
@@ -1705,7 +1716,7 @@ TEST_F(PlaneTest, AnotherUsersConnectionIsRefused) {
     ASSERT_TRUE(p->start());
     FakeHook hook(sock);
     ASSERT_TRUE(hook.ok());
-    if (getuid() == 0) {
+    if (getuid() == 0 || thimsy_is_launch_uid(getuid())) {
         EXPECT_TRUE(compat_test::eventually([&] { return p->connected(); }));
         return;
     }

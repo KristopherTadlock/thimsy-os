@@ -19,6 +19,7 @@
 #define LOG_TAG "ThimsyRescue"
 
 #include "rescue/RescueSocket.h"
+#include "thimsy/users.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -142,8 +143,8 @@ SockBackend::SockBackend(const std::string& path) : mPath(path) {
         close(fd);
         return;
     }
-    // The game's hook runs as nano, as thimsy-rescue: owner and group only.
-    chmod(path.c_str(), 0660);
+    // A game's or an app's hook is another user (ROOT-ORDERS-1): accept() asks who it is.
+    chmod(path.c_str(), 0666);
     mListen = fd;
 }
 
@@ -182,7 +183,7 @@ void SockBackend::accept() {
     if (fd < 0) return;
     struct ucred cred;
     socklen_t len = sizeof cred;
-    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0 || (cred.uid != geteuid() && cred.uid != 0)) {
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0 || !thimsy_is_hook_peer(cred.uid, geteuid())) {
         ALOGW("rescue.sock: a peer of uid %u refused", (unsigned)cred.uid);
         close(fd);
         return;

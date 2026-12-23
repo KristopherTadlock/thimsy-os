@@ -53,16 +53,31 @@ static void* next(const char* name) {
 /* A function pointer from dlsym's void*, as POSIX allows (a plain cast, not a type pun). */
 #define LOAD(name) (tp_real.name = (__typeof__(tp_real.name))next(#name))
 
-static void resolve(void) {
-    size_t i;
+static void resolve_dlsym(void) {
     tp_real.dlsym = (void* (*)(void*, const char*))dlvsym(RTLD_NEXT, "dlsym", TP_DLSYM_VERSION);
     if (tp_real.dlsym == NULL) {
         /* A linked hook: libc precedes it (see next). libc is always loaded; ask it by handle. */
         void* libc = dlopen("libc.so.6", RTLD_NOW | RTLD_NOLOAD);
         if (libc != NULL) tp_real.dlsym = (void* (*)(void*, const char*))dlvsym(libc, "dlsym", TP_DLSYM_VERSION);
     }
-    if (tp_real.dlsym == NULL) return; /* every interposer then fails soft (ENOSYS); thimsy_plane_ready is 0 */
-    for (i = 0; i < sizeof(kLibs) / sizeof(kLibs[0]); i++) s_libs[i] = dlopen(kLibs[i], RTLD_NOW | RTLD_NOLOAD);
+}
+
+/* The real dlsym alone. A library's constructor may be the caller (glvnd's libGLdispatch looks up
+ * pthread_create in its own), before the libraries that need it are set up, so nothing is opened here. */
+static void* (*real_dlsym(void))(void*, const char*) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, resolve_dlsym);
+    return tp_real.dlsym;
+}
+
+static void resolve(void) {
+    size_t i;
+    if (real_dlsym() == NULL) return; /* every interposer then fails soft (ENOSYS); thimsy_plane_ready is 0 */
+    /* Only a linked hook needs them: dlopen runs the constructors a library still has to run, and a
+     * preloaded hook may be asked (an open) from one of those. */
+    if (tp_real.dlsym(RTLD_NEXT, "drmModePageFlip") == NULL || tp_real.dlsym(RTLD_NEXT, "gbm_create_device") == NULL ||
+        tp_real.dlsym(RTLD_NEXT, "eglSwapBuffers") == NULL)
+        for (i = 0; i < sizeof(kLibs) / sizeof(kLibs[0]); i++) s_libs[i] = dlopen(kLibs[i], RTLD_NOW | RTLD_NOLOAD);
     LOAD(drmModePageFlip);
     LOAD(drmModeSetCrtc);
     LOAD(drmModeAtomicCommit);
@@ -85,6 +100,7 @@ static void resolve(void) {
     LOAD(drmSetClientCap);
     LOAD(drmModeGetCrtc);
     LOAD(drmModeCreatePropertyBlob);
+    LOAD(drmModeGetPropertyBlob);
     LOAD(open);
     LOAD(open64);
     LOAD(openat);
@@ -100,13 +116,30 @@ drmModeCrtcPtr tp_real_get_crtc(int fd, uint32_t crtc_id) {
     return tp_real.drmModeGetCrtc ? tp_real.drmModeGetCrtc(fd, crtc_id) : NULL;
 }
 
+/* The caps last set, by the program or by the hook, for a kept game's next lease (tp_real_caps_again). */
+#define CAPS 8 /* DRM_CLIENT_CAP_STEREO_3D (1) to DRM_CLIENT_CAP_CURSOR_PLANE_HOTSPOT (6) */
+static uint64_t s_caps[CAPS];
+
 int tp_real_set_client_cap(int fd, uint64_t capability, uint64_t value) {
+    int r;
     tp_real_resolve();
     if (tp_real.drmSetClientCap == NULL) {
         errno = ENOSYS;
         return -1;
     }
-    return tp_real.drmSetClientCap(fd, capability, value);
+    r = tp_real.drmSetClientCap(fd, capability, value);
+    if (r == 0 && capability < CAPS) __atomic_store_n(&s_caps[capability], value, __ATOMIC_RELAXED);
+    return r;
+}
+
+int tp_real_caps_again(int fd) {
+    uint64_t c;
+    int ok = 1;
+    for (c = 0; c < CAPS; c++) {
+        const uint64_t v = __atomic_load_n(&s_caps[c], __ATOMIC_RELAXED);
+        if (v != 0 && tp_real.drmSetClientCap(fd, c, v) != 0) ok = 0;
+    }
+    return ok;
 }
 
 int tp_real_create_blob(int fd, const void* data, size_t size, uint32_t* id) {
@@ -121,7 +154,8 @@ int tp_real_create_blob(int fd, const void* data, size_t size, uint32_t* id) {
  * thread; SDL asks once. drmModeCloseFB is optional (libdrm 2.4.117 and later). PLANE-DISPLAY's
  * output filter forwards drmModeGetResources, drmModeGetConnector and drmModeGetConnectorCurrent,
  * so they are required too (wave 3 merge, CU-WAVE3-3), and so are drmModeGetCrtc and
- * drmModeCreatePropertyBlob, which the turned copy's landscape view forwards (ORIENT D4c). */
+ * drmModeCreatePropertyBlob, which the turned copy's landscape view forwards (ORIENT D4c), and
+ * drmModeGetPropertyBlob, which the turn the hook owns answers itself (CU-TURN-1). */
 TP_EXPORT int thimsy_plane_ready(void) {
     const char* off = getenv("THIMSY_HOOK");
     tp_real_resolve();
@@ -134,7 +168,7 @@ TP_EXPORT int thimsy_plane_ready(void) {
            tp_real.eglSwapBuffers != NULL && tp_real.eglTerminate != NULL &&
            tp_real.drmModeGetResources != NULL && tp_real.drmModeGetConnector != NULL &&
            tp_real.drmModeGetConnectorCurrent != NULL && tp_real.drmModeGetCrtc != NULL &&
-           tp_real.drmModeCreatePropertyBlob != NULL;
+           tp_real.drmModeCreatePropertyBlob != NULL && tp_real.drmModeGetPropertyBlob != NULL;
 }
 
 /* The interposers (interpose.c). */
@@ -162,6 +196,7 @@ drmModeConnectorPtr drmModeGetConnectorCurrent(int, uint32_t);
 int drmSetClientCap(int, uint64_t, uint64_t);
 drmModeCrtcPtr drmModeGetCrtc(int, uint32_t);
 int drmModeCreatePropertyBlob(int, const void*, size_t, uint32_t*);
+drmModePropertyBlobPtr drmModeGetPropertyBlob(int, uint32_t);
 
 void* tp_interposer_for(const char* name) {
     static const struct {
@@ -190,6 +225,7 @@ void* tp_interposer_for(const char* name) {
         {"drmSetClientCap", (void*)drmSetClientCap},
         {"drmModeGetCrtc", (void*)drmModeGetCrtc},
         {"drmModeCreatePropertyBlob", (void*)drmModeCreatePropertyBlob},
+        {"drmModeGetPropertyBlob", (void*)drmModeGetPropertyBlob},
     };
     size_t i;
     if (name == NULL) return NULL;
@@ -206,8 +242,7 @@ void* tp_interposer_for(const char* name) {
  * targets depends on (guess; MangoHud ships the same compromise). */
 TP_EXPORT void* dlsym(void* handle, const char* name) {
     void* mine;
-    tp_real_resolve();
-    if (tp_real.dlsym == NULL) return NULL;
+    if (real_dlsym() == NULL) return NULL;
     if (handle != RTLD_NEXT && handle != RTLD_DEFAULT && (mine = tp_interposer_for(name)) != NULL) {
         /* Only for a library that really defines the name, so a probe for a missing symbol still
          * fails as it would. */

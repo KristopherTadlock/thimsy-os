@@ -20,7 +20,7 @@
 //   - FreeType font init + glyph atlas caching
 //   - measureText / drawText (batched, rotation-aware)
 //   - setupSecondaryEglSurfaces (post-boot wallpaper surfaces)
-//   - render() — per-frame orchestrator (drastic QR passes, XMB, text menu,
+//   - render() — per-frame orchestrator (XMB, text menu,
 //     brightness/volume HUDs, DRM/HWC present, secondary EGL swap)
 //
 // Extracted from NanoMenu.cpp — behavior unchanged.
@@ -81,7 +81,6 @@ extern "C" uint32_t __system_property_area_serial(void);
 #include <GLES2/gl2ext.h>
 #include <png.h>
 
-#include "DrasticRunner.h"
 #include "NanoMenu.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoGlyphPack.h"    // glyph atlas packing, raster size and pixel snapping (host-tested)
@@ -547,8 +546,7 @@ struct NanoMenu::StartupPreload {
     FT_Library ftLib = nullptr;
     FT_Face faces[MAX_FT_FACES] = {};
     int numFaces = 0, ndsFontIdx = -1, ndsNumIdx = -1, esdeDefaultFace = -1;
-    // The 21 menu icons decoded to RGBA (iconsOk); initIconTextures resizes and uploads them.
-    bool iconsOk = false;
+    // The 21 menu icons decoded to RGBA; initIconTextures resizes and uploads them.
     struct Icon {
         bool ok = false, fromFile = false;
         std::string path;
@@ -571,9 +569,8 @@ void NanoMenu::startupPreloadStart() {
     auto pre = std::make_shared<StartupPreload>();
     pre->startMs = (int64_t)uptimeMillis();
     const bool fonts = nanoplat::get().boot->savedSettingsLoaded();
-    const bool icons = !sDrasticQrFastPath;
     StartupPreload* p = pre.get();
-    pre->worker = std::thread([p, fonts, icons] {
+    pre->worker = std::thread([p, fonts] {
         pthread_setname_np(pthread_self(), "nano-preload");
         setpriority(PRIO_PROCESS, 0, ANDROID_PRIORITY_NORMAL);   // not the display priority it inherits
         if (fonts && FT_Init_FreeType(&p->ftLib) == 0) {
@@ -583,28 +580,23 @@ void NanoMenu::startupPreloadStart() {
         } else {
             p->ftLib = nullptr;
         }
-        if (icons) {
-            for (int i = 0; i < 21; i++) {
-                StartupPreload::Icon& ic = p->icons[i];
-                const bool mono = (i != 14);
-                if (kIconPngNames[i]) {
-                    ic.path = std::string(kIconPngDir) + "/" + kIconPngNames[i];
-                    if (decodePngFile(ic.path.c_str(), mono, &ic.w, &ic.h, &ic.px)) {
-                        ic.ok = ic.fromFile = true;
-                        continue;
-                    }
+        for (int i = 0; i < 21; i++) {
+            StartupPreload::Icon& ic = p->icons[i];
+            const bool mono = (i != 14);
+            if (kIconPngNames[i]) {
+                ic.path = std::string(kIconPngDir) + "/" + kIconPngNames[i];
+                if (decodePngFile(ic.path.c_str(), mono, &ic.w, &ic.h, &ic.px)) {
+                    ic.ok = ic.fromFile = true;
+                    continue;
                 }
-                ic.px.clear();
-                ic.ok = decodePngMemory(kEmbeddedIcons[i].data, kEmbeddedIcons[i].size, mono, &ic.w, &ic.h,
-                                        &ic.px);
             }
-            p->iconsOk = true;
+            ic.px.clear();
+            ic.ok = decodePngMemory(kEmbeddedIcons[i].data, kEmbeddedIcons[i].size, mono, &ic.w, &ic.h,
+                                    &ic.px);
         }
         p->workerMs = (int64_t)uptimeMillis() - p->startMs;
-        ALOGI("startup preload: worker done in %lld ms (fonts %s, %d faces; icons %s)",
-              (long long)p->workerMs, p->fontsOk ? "opened" : "left to initFonts", p->numFaces,
-              p->iconsOk ? "decoded" : "skipped");
-        if (!icons) return;
+        ALOGI("startup preload: worker done in %lld ms (fonts %s, %d faces; icons decoded)",
+              (long long)p->workerMs, p->fontsOk ? "opened" : "left to initFonts", p->numFaces);
         // initXmbSystems parses these on the render thread; reading them here brings them into the
         // page cache first. Its own thread, so the render thread's join does not wait for it.
         std::thread([] {
@@ -629,7 +621,7 @@ void NanoMenu::startupPreloadStart() {
         }).detach();
     });
     mStartupPreload = pre;
-    ALOGI("startup preload: worker started (fonts=%d icons=%d)", fonts ? 1 : 0, icons ? 1 : 0);
+    ALOGI("startup preload: worker started (fonts=%d)", fonts ? 1 : 0);
 }
 
 // The render thread's first use of the startup work: wait for the worker once.
@@ -657,7 +649,7 @@ void NanoMenu::initIconTextures() {
     // them crisp on high-DPI screens (returns up to the full source there).
     const int iconCap = ps3::iconTexCap(mWidth, mHeight, ps3::ITEM_ICON_SIZE, 256);
     StartupPreload* pre = startupPreloadJoin();
-    if (pre && pre->iconsOk) {
+    if (pre) {
         for (int i = 0; i < 21; i++) {
             StartupPreload::Icon& ic = pre->icons[i];
             const bool mono = (i != 14);
@@ -792,10 +784,9 @@ void NanoMenu::flushSolidBatch() {
 void NanoMenu::beginSolidBatch() {
     flushSolidBatch();
     sSolidN = 0;
-    // Only batch if the per-vertex-colour program exists. It is stripped on the
-    // drastic QR fast-path (mParticleProgram == 0), which never reaches the clock,
-    // but this guarantees drawQuad/drawTriangle fall back to their immediate path
-    // rather than the clock silently vanishing if that ever changes.
+    // Only batch if the per-vertex-colour program exists. This guarantees
+    // drawQuad/drawTriangle fall back to their immediate path rather than the
+    // clock silently vanishing if the program ever fails to compile.
     mSolidBatchActive = (mParticleProgram != 0 && mParticleLocPosition >= 0 && mParticleLocColor >= 0);
 }
 void NanoMenu::endSolidBatch()   { flushSolidBatch(); mSolidBatchActive = false; }
@@ -815,9 +806,8 @@ void NanoMenu::drawQuad(float x, float y, float w, float h,
     }
     GLfloat verts[] = { x0,y0, x1,y0, x1,y1, x1,y1, x0,y1, x0,y0 };
     // Unbind any VBO so the glVertexAttribPointer below is treated as a
-    // client memory pointer. DrasticRunner::drawDsQuad leaves mQuadVbo
-    // bound; without this, the client pointer `verts` gets interpreted
-    // as a byte offset into mQuadVbo and the quad renders from garbage.
+    // client memory pointer; without this, the client pointer `verts` gets
+    // interpreted as a byte offset into the bound VBO and renders garbage.
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glUseProgram(mShaderProgram);
     glUniform4f(mLocColor, r, g, b, a);
@@ -1268,6 +1258,7 @@ bool NanoMenu::ndsCurLevelIsList() const {
             // The Syncthing screens hold PS3_ST_ROW rows (status, toggles, choosers, actions).
             case ST_ROOT: case ST_FOLDERS: case ST_FOLDER: case ST_DEVICES: case ST_DEVICE:
             case ST_PENDING: case ST_OPTIONS: case ST_LOG: case ST_SHARE: case ST_IGNORES:
+            case EXT_PADS: case EXT_PAD_PICK:  // External Controllers: lists in DSi/Minima too
                 return true;
             default: break;
         }
@@ -1548,6 +1539,19 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
         if (rowY + bh < listTop - 1.0f || rowY > listBot + 1.0f) continue;   // clip to the list band
         drawNdsGlossyBtn(X(bx), Y(rowY), S(bw), S(bh), S(5.0f), i == sel);
         if (tz) mTouch.tap(TouchRect{X(bx), Y(rowY), S(bw), S(bh)}.clippedTo(listBox), [this, depth, i]() { ndsListTouchTap(depth, i); });
+        // External Controllers row light (req 12): half-strength tint over the
+        // glossy button plus the accent dot before the name (its column is
+        // reserved in the label); on the selected row the dot alone shows.
+        if (items[i].padRow) {
+            const float padLight = extPadLightAlpha(items[i]);
+            if (padLight > 0.0f) {
+                float lr = 0.09f, lg = 0.66f, lb = 0.66f; ndsRecolor(lr, lg, lb);
+                if (i != sel)
+                    drawRoundedRect(X(bx + 2.0f), Y(rowY + 2.0f), S(bw - 4.0f), S(bh - 4.0f),
+                                    S(4.0f), lr, lg, lb, 0.25f * padLight);
+                ps3FillCircle(X(bx + 26.0f), Y(rowY + bh * 0.5f), S(3.0f), lr, lg, lb, padLight);
+            }
+        }
         const std::string lbl = trDyn(items[i].label.c_str());
         // label: DSi banner font, cap ~12 DS px with baseline at rowTop+19 (measured off the
         // settings ref); nano drawText baseline is top+0.8*em, so S(16) at rowY+6 matches
@@ -1566,7 +1570,8 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
         const bool hasIcon     = items[i].iconTex && !genericIcon;
         const bool showVal     = (items[i].kind == PS3_GS_SYSTEM_ROW || items[i].kind == PS3_GS_FIELD
                                   || items[i].kind == PS3_CATORDER_ROW || items[i].kind == PS3_ITEMHIDE_ROW
-                                  || items[i].kind == PS3_ST_ROW || ps3FolderRowKind(items[i].kind))
+                                  || items[i].kind == PS3_ST_ROW || ps3FolderRowKind(items[i].kind)
+                                  || items[i].padValue)
                                  && !items[i].value.empty();
         // Multi-select / toggle rows (Slide Up/Down actions, Devices to Capture, Passthrough
         // Blacklist) carry their membership in it.checkState (0 = unchecked, 1 = checked, -1 =
@@ -5486,13 +5491,9 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
     glBindTexture(GL_TEXTURE_2D, mGlyphAtlasTex);
     glUniform1i(mTextLocTexture, 0);
     // Unbind any VBO so the glVertexAttribPointer calls below use the
-    // client memory pointers (sTextVerts/UVs/Colors). DrasticRunner's
-    // drawDsQuad leaves GL_ARRAY_BUFFER bound to mQuadVbo; without this
-    // unbind the driver treats our pointers as byte offsets into that
-    // VBO and the glyph verts come out of garbage — visible as the
-    // "Quick Resuming..." overlay missing during drastic QR preview on
-    // dual-display devices where the secondary pass runs immediately
-    // after drastic's drawDsQuad.
+    // client memory pointers (sTextVerts/UVs/Colors); without this unbind
+    // the driver treats our pointers as byte offsets into a bound VBO and
+    // the glyph verts come out of garbage.
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glVertexAttribPointer(mTextLocPosition, 2, GL_FLOAT, GL_FALSE, 0, sTextVerts);
     glEnableVertexAttribArray(mTextLocPosition);
@@ -6171,7 +6172,6 @@ void NanoMenu::touchVizParkedTick() {
     // a held-back change (touchVizWaitMs), it is drawn once the layer can be had again.
     mTouchVizBlocked = true;
     if (mTopRingShown || !mDisplayShown || mSurface == EGL_NO_SURFACE) return;
-    if (property_get_bool("sys.gammaos.drastic_nano.session", false)) return;
     mTouchVizBlocked = false;
     // Drawn only when something changed: a report, the banner, a fading disc, or the layer newly
     // wanted. Pointer Location's bar alone over a still game costs nothing per frame.
@@ -6220,7 +6220,7 @@ void NanoMenu::touchVizParkedTick() {
 // per banner (it does not move), the layer shown after it is drawn, cropped to the banner, and hidden
 // when the banner ends: nothing is drawn per frame, and SurfaceFlinger blends only the banner's box
 // over the app. Not while the Quick Menu's layer is up (it owns the layer), nor while the focus ring
-// has it, a drastic-nano session or the screens off. Dual Screen: banners go on the main screen
+// has it or the screens off. Dual Screen: banners go on the main screen
 // (the monitor, with the game), whatever screen the menu was last on. Called from the parked loop
 // about every 250 ms.
 void NanoMenu::bannerParkedTick() {
@@ -6234,7 +6234,6 @@ void NanoMenu::bannerParkedTick() {
     // mode; Linux: the plane hook's layer, which has no SurfaceControl, CU-W40-D3-4). Asked last: on
     // Linux it also binds the layer's next target, which the banner's frame then draws into.
     const bool show = mBanner.up && mPromptOwner && mDisplayShown &&
-                      !property_get_bool("sys.gammaos.drastic_nano.session", false) &&
                       nanoseam::overlaylayer::ready();
     // mUiOnPanel follows only as Nano draws (dualPanelTick): parked after a menu over the game, it
     // still says the panel. The parked layer is the monitor's: the UI's surface goes back to it (the
@@ -6358,8 +6357,8 @@ void NanoMenu::hudBarsOff() {
 }
 
 // The parked loop's tick, right after bannerParkedTick: the session's steps, then what mHudPark
-// answers. A draw waits, still pending, while the focus ring has the layer, the screens are off, a
-// drastic-nano session runs or the layer cannot take a frame -- the banner's own gates.
+// answers. A draw waits, still pending, while the focus ring has the layer, the screens are off or
+// the layer cannot take a frame -- the banner's own gates.
 void NanoMenu::hudParkedTick() {
     if (!mOverlayMode || mOverlayShown) return;
     const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000;
@@ -6414,7 +6413,6 @@ void NanoMenu::hudParkedTick() {
             break;
     }
     if (mTopRingShown || mSurface == EGL_NO_SURFACE || !mDisplayShown) return;   // drawn when it can be
-    if (property_get_bool("sys.gammaos.drastic_nano.session", false)) return;
     // Asked last, as bannerParkedTick does: on Linux it binds the layer's next target.
     if (!nanoseam::overlaylayer::ready()) return;
     // mUiOnPanel follows only as Nano draws: parked after a menu on the bottom panel, it still says
@@ -6787,7 +6785,6 @@ void NanoMenu::startRenderWatchdog() {
             // GPU wedge: skip the stall check while an app is up. On app exit app_launched
             // clears, the exemption lifts, and a still-stalled nano recovers normally.
             if (mInDrmSleep.load(std::memory_order_relaxed)
-                || mDrasticParked.load(std::memory_order_relaxed)   // parked behind a drastic-nano session
                 || mVidTeardownExempt.load(std::memory_order_relaxed)
                 // First-boot SetupWizard: the render thread legitimately stalls under the extract +
                 // dexopt IO/memory storm (blocking present ioctl on a starved composer, or a page
@@ -7036,29 +7033,15 @@ void NanoMenu::render() {
         }
     };
 
-    // GammaOS: Drastic quick-resume dual-screen split.
-    //
-    // When DrasticRunner is active (smoke test path or production QR
-    // for NDS ROMs), both displays are repurposed to show the two DS
-    // screens full-size:
-    //   primary display  (port 1 on RG DS) -> TOP DS screen
-    //   secondary display (port 0)          -> BOTTOM DS screen
-    // The wallpaper + XMB are suppressed on both passes. A gradient +
-    // "Quick Resuming..." text overlay matches the LibretroRunner QR
-    // look, with a fade from desaturated+dark to full color once
-    // boot_completed fires.
-    DrasticRunner* drastic = DrasticRunner::getInstance();
-    const bool drasticActive = drastic && drastic->isInitialized();
     // Half Resolution (Theme Settings): three INDEPENDENT per-subsystem toggles - wave wallpaper, glass
     // icons, and the PSP clock - each renders ONLY its subsystem at half res and sharp-linear upscales it.
     // Shared scope: the TRUE PS3 XMB home only - not DSi/Minima (mPs3Xmb is shared by all three home
-    // themes), not the drastic Quick-Resume split, not the fullscreen video player, and not the
+    // themes), not the fullscreen video player, and not the
     // in-game translucent overlay (the
     // icon/clock overlays composite onto the panel; the opaque post-game overlay-wallpaper home is fine).
     // The three transient members are read by the wave push (NanoMenuEffects), drawGlassIcon and
     // drawPspClock, so those sites do not re-check the scope.
     const bool halfScope = mPs3Xmb && !mNdsTheme && !mMinimaTheme &&
-                           !drasticActive &&
                            !(mVidActive || mVidEnterT > 0.001f) &&
                            !(mOverlayMode && !mOverlayWallpaper);
     mWaveHalfActive  = mPs3HalfResWave  && halfScope;
@@ -7066,62 +7049,6 @@ void NanoMenu::render() {
     // costs more (2N tile flush/resolve) than it saves, so it tanked FPS (60 -> 33). Force off.
     mIconsHalfActive = false;
     mClockHalfActive = mPs3HalfResClock && halfScope;
-    static float sDrasticSaturation = 0.15f;
-    static float sDrasticGradient   = 1.0f;
-    if (drasticActive) {
-        // Idempotent: initSurface is a no-op after the first call.
-        drastic->initSurface(mWidth, mHeight, false);
-        // Push the DRM rotation matrix so our DS quads come out in
-        // panel-native orientation (matching NanoMenu's XMB).
-        drastic->setRotationMatrix(sDrmRotMat);
-        // Pull fresh pixels ONCE per frame, then reuse the textures
-        // across both display passes.
-        drastic->updatePixels();
-
-        // Advance the fade. Mirror LibretroRunner's QR transition:
-        // creep gently during boot, ramp fast once home_launching or
-        // boot_completed fires.
-        char val[PROPERTY_VALUE_MAX] = {};
-        bool ready = false;
-        property_get("sys.gammaos.nano.home_launching", val, "");
-        ready = (strcmp(val, "1") == 0);
-        if (!ready) {
-            property_get("sys.boot_completed", val, "0");
-            ready = (strcmp(val, "1") == 0);
-        }
-        if (ready) {
-            sDrasticSaturation = fminf(sDrasticSaturation + 0.01f, 1.0f);
-            sDrasticGradient   = fmaxf(sDrasticGradient   - 0.01f, 0.0f);
-        } else {
-            sDrasticSaturation = fminf(sDrasticSaturation + 0.0004f, 0.35f);
-            sDrasticGradient   = fmaxf(sDrasticGradient   - 0.0003f, 0.7f);
-        }
-    }
-
-    // Small inline "Quick Resuming..." + ROM name overlay used by both
-    // drastic passes. Matches LibretroRunner's libretro QR loop.
-    auto drawDrasticQrOverlay = [this](int vpW, int vpH,
-                                        float saturation, float gradient) {
-        (void)gradient;
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        float textScale = fminf((float)vpW / 1080.0f, (float)vpH / 720.0f);
-        if (textScale < 0.5f) textScale = 0.5f;
-        float loadScale = 2.5f * textScale;
-        const char* msg = trDyn("Quick Resuming...");
-        float msgW = measureText(msg, loadScale);
-        float msgX = ((float)vpW - msgW) / 2.0f;
-        float msgY = (float)vpH * 0.78f;
-        float pulse = 0.7f + 0.3f * sinf((float)elapsedRealtime() * 0.004f);
-        float textAlpha = pulse * fmaxf(1.2f - saturation, 0.0f);
-        if (textAlpha > 0.05f) {
-            if (textAlpha > 1.0f) textAlpha = 1.0f;
-            drawText(msg, msgX, msgY, loadScale,
-                     1.0f, 1.0f, 1.0f, textAlpha);
-        }
-        glDisable(GL_BLEND);
-    };
-
     // Resolve the effective DSi screen-stacking for this frame from the requested mode and
     // whether a live secondary panel exists (DRM AHB or SF EGL). Auto (default) stacks both
     // DSi screens onto the one panel of a single-screen device so the top screen is not lost,
@@ -7186,14 +7113,6 @@ void NanoMenu::render() {
             // global search overlay and the OSK/IME) renders on the PRIMARY (top) panel instead, so the
             // secondary is not driven at all during setup. Skipping all work here frees the SoC for
             // setup.sh. The OSK is routed to the primary by clearing oskOnSecondary during setup below.
-        } else if (drasticActive) {
-            // Secondary display -> BOTTOM DS screen fullscreen.
-            drastic->renderBottomScreen(sDrasticSaturation, sDrasticGradient);
-            // drawText inside the overlay lambda uses mWidth/mHeight for
-            // pixel->NDC; panel-native AHB dims would mis-project the text
-            // on rotated single-display devices (RK3576 1080x1920).
-            drawDrasticQrOverlay(mWidth, mHeight,
-                                 sDrasticSaturation, sDrasticGradient);
         } else if (mNdsTheme) {
             // DSi theme dual-panel: the carousel (bottom DS screen) renders onto the
             // secondary panel. A live secondary always shows DSi content (never the PS3 wave),
@@ -7373,27 +7292,14 @@ void NanoMenu::render() {
         // Dual-screen SetupWizard: plain black behind the setup UI (no wallpaper/wave).
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     } else {
-        // Home XMB, overlay wallpaper/submenu mode, or drastic: OPAQUE clear
+        // Home XMB or overlay wallpaper/submenu mode: OPAQUE clear
         // (alpha 1) so the layer fully covers whatever is behind it.
-        glClearColor(drasticActive ? 0.0f : 0.05f,
-                     drasticActive ? 0.0f : 0.05f,
-                     drasticActive ? 0.0f : 0.10f, 1.0f);
+        glClearColor(0.05f, 0.05f, 0.10f, 1.0f);
     }
     glClear(GL_COLOR_BUFFER_BIT);
 
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-
-    // Primary pass -> TOP DS screen fullscreen + QR overlay when
-    // drastic quick-resume is active. Skip the wallpaper + XMB.
-    if (drasticActive) {
-        drastic->renderTopScreen(sDrasticSaturation, sDrasticGradient);
-        // drawText in the overlay uses mWidth/mHeight internally; the
-        // shader's uRotation uniform handles the panel rotation. Passing
-        // AHB dims here drops the text off-NDC on rotated panels.
-        drawDrasticQrOverlay(mWidth, mHeight,
-                             sDrasticSaturation, sDrasticGradient);
-    } else {
 
     if (mOverlayMode) {
         if (ovWallpaper) {
@@ -7523,6 +7429,7 @@ void NanoMenu::render() {
         if (!oskOnSecondary) renderOsk();   // dual-screen: keyboard on the bottom (secondary pass)
     } else if (mPs3Xmb) {
         externalDisplayTick();   // every theme: the DSi and Minima homes skip renderPs3Xmb
+        extPadsTick();           // External Controllers: lights, answers, list (same reason)
         // PS3 XMB layout (NanoMenuPS3Menu.cpp). renderPs3Xmb() draws the Wi-Fi /
         // Bluetooth sub-screens itself when mMenuState is MENU_WIFI / MENU_BT.
         // The DSi System Menu theme (persist.gammaos.nano.ndstheme) swaps the home
@@ -7748,6 +7655,10 @@ void NanoMenu::render() {
         if (!oskOnSecondary) renderOsk();
     } else if (mXmbMode) {
         renderXmb();
+        // The Settings tree's Gamepad > External Controllers (the PS3 branch above ticks it for its
+        // own screens): lights, answers, the list, a settled step, and identify mode off again once
+        // the page is left, which renderSettingsTree alone would miss when the tree itself closes.
+        extPadsTick();
         if (mMenuState == MENU_WIFI) renderWifiScreen();
         else if (mMenuState == MENU_BT) renderBtScreen();
         else if (mMenuState == MENU_SETTINGS) renderSettingsTree();
@@ -8016,8 +7927,6 @@ void NanoMenu::render() {
                      0.5f, 0.35f, 0.35f, 0.6f);
         }
     }
-    } // close drasticActive-else wrapper
-
     renderBootScreen();   // a cold boot: over everything until the home can draw
     renderDockNotice();   // a dock notice (NanoMenuMtp.cpp): until it is closed or no longer true
     renderBanner();       // an app's toast or a Nano notice (NanoMenuPrompt.cpp), under a pop-up
@@ -8059,7 +7968,7 @@ void NanoMenu::render() {
     // Either way, skip eglSwapBuffers (it blocks when HWC doesn't consume buffers).
     if (sDrmActive && !uiOnSecondScreen) {
         if (sDrmZeroCopy) {
-            // XMB ring path: same triple-buffer mechanism used by drastic QR.
+            // XMB ring path: triple-buffer mechanism.
             // Decouples glFinish (GPU wait, ~11 ms on RK3576 1080x1920) from
             // the CPU-side blit+flip (~10 ms) by presenting a slot whose GPU
             // work is ~2 iterations old -- its fence is already signaled so
@@ -8386,8 +8295,7 @@ if (sRingPrimedCount >= 2) {
     // on the secondary (the in-game scrim path in renderNdsCarousel dims the live app behind it).
     const bool ndsSecondaryHidden = mOverlayMode && !showOverlayProp;
 
-    // GammaOS: Render wallpaper (or bottom DS screen when drastic QR
-    // is active) to secondary display(s). Switch to each secondary
+    // GammaOS: Render wallpaper to secondary display(s). Switch to each secondary
     // EGL surface, render, swap.
     // Dual screen: the panel's own size for the pass (the RG DS's two panels share one), and nothing
     // while the UI itself is on the panel (the monitor keeps its last frame).
@@ -8422,11 +8330,6 @@ if (sRingPrimedCount >= 2) {
             // global search overlay and the OSK/IME) renders on the PRIMARY (top) panel instead, so the
             // secondary is not driven at all during setup. The OSK is routed to the primary by clearing
             // oskOnSecondary during setup below.
-        } else if (drasticActive) {
-            // Secondary display -> bottom DS screen fullscreen.
-            drastic->renderBottomScreen(sDrasticSaturation, sDrasticGradient);
-            drawDrasticQrOverlay(mWidth, mHeight,
-                                 sDrasticSaturation, sDrasticGradient);
         } else if (secondIsMonitor()) {
             // The monitor as the second screen (the built-in screen is the main screen, swaproles49): Nano's
             // backdrop, whichever theme. The themes' second screens are touch screens drawn for the Cube's own

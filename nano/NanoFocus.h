@@ -15,7 +15,7 @@
  */
 
 // Who has focus when an overlay is raised (PLAN.md section 2.0, D13): Nano's own menus, an app, a
-// game, or the drastic-nano DS player (a native process, no package). The answer drives the Close
+// game, or a native game process with no package (the Linux stage's game). The answer drives the Close
 // Game / Close App row and its label, the confirmation dialog, what is suspended and what is closed,
 // and the CPU Quick Menu (nano-rescue), so all of them agree.
 //
@@ -37,12 +37,12 @@ enum class FocusKind {
     None,        // Nano's menus have focus (the home, or the overlay up as the launcher)
     App,         // an app (anything that is not this launch's game)
     Game,        // the package this launch's ROM runs in, while it has focus
-    NativeGame,  // a drastic-nano session (no package; closed and frozen by pid)
+    NativeGame,  // a native session (no package; closed and frozen by pid)
 };
 
 struct FocusInputs {
     std::string fgPkg;        // sys.gammaos.gamepad.fg_pkg
-    bool drasticSession = false;   // sys.gammaos.drastic_nano.session
+    bool nativeSession = false;   // a native game process has focus (the Linux stage's game)
     bool nanoShownAsHome = false;  // the overlay was already up as the launcher when the summon came
     bool coldBootHome = false;     // not the overlay instance: the DRM home is in front
     std::string launchedPkg;  // sys.gammaos.nano.launched_pkg (informational: the app Nano started)
@@ -107,7 +107,7 @@ inline bool leftBehind(const std::string& fgPkg, const std::string& leftPkg, boo
 
 // Rules, in order (PLAN.md section 2.0):
 //   1. the cold-boot home, or the overlay already up as the launcher: Nano's menus have focus;
-//   2. a drastic-nano session: the native game;
+//   2. a native session: the native game;
 //   3. no focused package, or one of the system's: nothing;
 //   3b. a package that is not really there (task not in front, process gone) or one Nano left behind
 //      its home: nothing;
@@ -116,7 +116,7 @@ inline bool leftBehind(const std::string& fgPkg, const std::string& leftPkg, boo
 inline Focus resolve(const FocusInputs& in) {
     Focus f;
     if (in.coldBootHome || in.nanoShownAsHome) return f;
-    if (in.drasticSession) {
+    if (in.nativeSession) {
         f.kind = FocusKind::NativeGame;
         return f;
     }
@@ -144,7 +144,7 @@ inline std::string frontPkg(const std::string& fgPkg, bool fgPublished, bool app
 struct ReturnInputs {
     bool asLauncher = false;          // the overlay is up as Nano's home (the wallpaper), not over an app
     bool appLaunched = false;         // sys.gammaos.nano.app_launched
-    bool drasticSession = false;      // sys.gammaos.drastic_nano.session: drastic-nano's own layer
+    bool nativeSession = false;       // a native game's own layer is in front
     bool pspClockStandalone = false;  // the PSP clock summoned by itself, which may have no app under it
     std::string raisePkg;             // the app the overlay was raised over (its Focus), or empty
     std::string fgPkg;                // sys.gammaos.gamepad.fg_pkg
@@ -159,7 +159,7 @@ constexpr const char* kNanoPausePkg = "com.gammaos.shadercontrol";
 
 inline bool appToReturnTo(const ReturnInputs& in) {
     if (in.asLauncher) return false;
-    if (in.drasticSession || in.pspClockStandalone) return true;
+    if (in.nativeSession || in.pspClockStandalone) return true;
     if (in.fgPublished && in.fgPkg.empty()) return false;   // no task left at all
     if (in.appLaunched) return true;
     if (!in.raisePkg.empty() && (in.fgPkg == in.raisePkg || in.fgPkg == kNanoPausePkg)) return true;

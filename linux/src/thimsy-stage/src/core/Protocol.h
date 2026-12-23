@@ -3,7 +3,8 @@
 //
 // The stage's two wire protocols (docs/linux/overlay.md 4.2), parsed and formatted here, pure.
 //
-// stage.sock (/run/thimsy/stage.sock, SOCK_SEQPACKET; peers: uid nano or root). One verb per packet,
+// stage.sock (/run/thimsy/stage.sock, SOCK_SEQPACKET; peers: uid nano or root, and a game or an app for
+// `lease` alone, any other verb answered "error denied"). One verb per packet,
 // ASCII, no newline needed (a trailing "\n" is ignored). Every verb is answered with one packet,
 // "ok", "error <why>" or, for status, "status ...", sent without waiting: a client that closed at
 // once (nanoplat::GamePause sends one packet on a fresh connection and closes) loses nothing.
@@ -47,6 +48,11 @@
 //                                                   step the game ended in; parity-07 Quick Resume:
 //                                                   only graceful saved), sent before the stage exits;
 //                                                   `close now` sends none
+//                     "signal term" | "signal cont" | "signal kill"
+//                                                   signal the launch's game: it runs as another user
+//                                                   (ROOT-ORDERS-1), so the stage's own kill() fails
+//                                                   with EPERM. The session knows which process that is;
+//                                                   the message never names one
 //                     "parked"                      the game is frozen for the home (a park)
 //                     "unparked" | "unpark-failed <why>"             the answer to unpark
 //   session -> stage  "spawned <pid>"               (+ the game's pidfd, or no fd: the stage opens one)
@@ -64,6 +70,8 @@
 //   stage -> session  "between"                   the old game is gone, the overlay kept (a switch)
 //                     "next-failed <why>"         next refused (e.g. display); the stage stays Between
 #pragma once
+
+#include <sys/types.h>
 
 #include <string>
 #include <string_view>
@@ -149,6 +157,22 @@ constexpr const char* kHello = "hello 1";
 
 // "spawn stdin stdout stderr", naming the fds that follow in order.
 std::string spawnMessage(bool stdinPipe, bool stdoutPipe, bool stderrPipe);
+
+// "signal term", "signal cont" or "signal kill"; "" for any other signal.
+std::string signalMessage(int sig);
+
+// What the stage does after its own kill() of the game gave `err` (0 for none): nothing when it worked
+// or the game has gone; the session's signal when the stage may not (EPERM); and with the session gone
+// too, the game's cgroup is killed, which the stage may always do. A SIGCONT is then left out: it can
+// only follow a stop that was sent the same way.
+enum class SignalRoute { Done, AskSession, KillCgroup, GiveUp };
+SignalRoute routeSignal(int err, int sig, bool channelOpen);
+
+// Who is on stage.sock: the stage's own user and root may send every verb; a launched game or app
+// (its plane hook) `lease` only, for its own display lease; anyone else is refused.
+enum class PeerClass { Trusted, Launch, Refused };
+PeerClass classifyPeer(uid_t uid, uid_t self);
+bool launchMaySend(VerbKind k);
 
 // "closed <how>" for how "graceful", "term" or "killed"; "" for anything else.
 std::string closedMessage(std::string_view how);

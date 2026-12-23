@@ -760,7 +760,7 @@ bool adbOverNetwork() {
 
 }  // namespace
 
-// On a thread of its own, at normal priority: the render loop parks (a DS session, DRM sleep) and
+// On a thread of its own, at normal priority: the render loop parks (DRM sleep) and
 // runs at real-time priority, neither of which suits sysfs polling and starting a service. Started early
 // in readyToRun, before the startup's card reads (a computer's copy can hold them for minutes, and a
 // restarted Nano must take the MTP watch and its wakelock over at once); the render loop's call is
@@ -1045,13 +1045,13 @@ void NanoMenu::dockNoticeTick() {
     }
 }
 
-// Nano's home is in front: no game or app (app_launched), no DS session, no launch waiting (the home's
+// Nano's home is in front: no game or app (app_launched), no launch waiting (the home's
 // re-fire, or a launch the overlay queued), not the first-run setup or the boot screen. The overlay
 // only while it is raised as the home. A launch waiting gives the panel back at once, and the launch
 // then waits for the screens to be arranged again (dockArrangeWaiting).
 bool NanoMenu::dockNoticeHome() const {
     if (property_get_bool("sys.gammaos.nano.app_launched", false)) return false;
-    if (mDrasticParked.load(std::memory_order_relaxed) || mLaunchPending || !mLaunchQueued.pkg.empty()
+    if (mLaunchPending || !mLaunchQueued.pkg.empty()
         || mSetupWizardActive || mBootScreenActive)
         return false;
     return !mOverlayMode || (mOverlayShown && mOverlayWallpaper);

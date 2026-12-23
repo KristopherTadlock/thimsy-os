@@ -1,0 +1,532 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+Thimsy-Provenance: written for Thimsy (turned panels, 2026-12-22) against RetroArch v1.22.2 with 0001-0006; compiled and run on GitHub Actions (vkms), not yet run on a device; docs/linux/DECISIONS.md CU-TURN-5
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] drm: the plane hook turns the picture where a plane can
+
+On a panel mounted sideways video_rotation turns the game's picture in
+RetroArch's final pass, for nothing, but not what RetroArch draws itself:
+its menu, widgets, messages and input overlays lay on their side, and
+Thimsy's launcher switched the last three off in every such launch.
+
+Where a display plane can turn a buffer (RK3566's Cluster0 with AFBC,
+RK3588's planes), the KMS context now gives the plane hook the turn
+(thimsy_plane_turn_fd, PLANE_ONLY) before it reads the connector.
+RetroArch is then shown a landscape panel: video_rotation is 0 in memory
+until the context goes, everything it draws is upright, and the display
+turns the buffer. The window's buffers take the modifiers that plane can
+turn, and their framebuffers name them (drmModeAddFB2WithModifiers).
+
+If the buffers or the first mode set are refused, the output is read
+again and video_rotation turns the picture as before. The same without
+the hook, with an older one, or on a chip whose planes do not turn. There
+RetroArch leaves its widgets, messages and input overlays out while
+video_rotation is not 0, so the user's own settings for them stand.
+
+THIMSY_ROTATION goes to the hook while the hook has the turn. An output
+that is not turned (video_rotation 0) takes upstream's path unchanged.
+
+An override saved from the menu keeps the user's own video_rotation: the 0
+in memory, and a turn while playing, would otherwise be written and leave
+every later launch of that core or game on its side.
+
+Also: a front buffer or framebuffer that could not be made fails the mode
+set instead of being used.
+
+Upstream: not sent (Thimsy-specific)
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+ command.c                     |   6 ++
+ configuration.c               |  13 ++++
+ gfx/common/drm_common.c       | 159 +++++++++++++++++++++++++++++++++++++++++++---
+ gfx/common/drm_common.h       |  17 +++++
+ gfx/drivers_context/drm_ctx.c | 113 +++++++++++++++++++++++++++++---
+ gfx/video_driver.c            |   4 +-
+ input/input_driver.c          |   4 +-
+ retroarch.c                   |   3 +
+ 8 files changed, 295 insertions(+), 24 deletions(-)
+
+diff --git a/command.c b/command.c
+--- a/command.c
++++ b/command.c
+@@ -158,6 +158,12 @@ static void command_parse_sub_msg(command_t *handle, const char *tok)
+       if (end != tok + 15 && rotation >= 0 && rotation <= 3)
+       {
+          settings_t *settings           = config_get_ptr();
++#ifdef HAVE_KMS
++         /* The plane hook turns the picture: video_rotation stays 0. */
++         extern bool drm_thimsy_turn_live(unsigned rotation);
++         if (drm_thimsy_turn_live((unsigned)rotation))
++            return;
++#endif
+          settings->uints.video_rotation = (unsigned)rotation;
+          video_driver_set_rotation(retroarch_get_rotation());
+       }
+diff --git a/configuration.c b/configuration.c
+--- a/configuration.c
++++ b/configuration.c
+@@ -5833,6 +5833,19 @@ int8_t config_save_overrides(enum override_type type,
+          if (string_starts_with(uint_settings[i].ident, "input_turbo"))
+             continue;
+ 
++#ifdef HAVE_KMS
++         /* While the plane hook turns the picture, video_rotation is 0 in
++          * memory only, and a turn while playing is not the user's setting:
++          * neither goes into an override. */
++         if (uint_overrides[i].ptr == &overrides->uints.video_rotation)
++         {
++            extern unsigned drm_thimsy_rotation_saved(unsigned rotation);
++            unsigned rotation = drm_thimsy_rotation_saved(*uint_overrides[i].ptr);
++            if (rotation != *uint_settings[i].ptr)
++               config_set_int(conf, uint_overrides[i].ident, rotation);
++            continue;
++         }
++#endif
+          if ((*uint_settings[i].ptr) != (*uint_overrides[i].ptr))
+          {
+             config_set_int(conf, uint_overrides[i].ident,
+diff --git a/gfx/common/drm_common.c b/gfx/common/drm_common.c
+--- a/gfx/common/drm_common.c
++++ b/gfx/common/drm_common.c
+@@ -30,24 +30,33 @@
+  * card is opened as before. */
+ #include <dlfcn.h>
+ #include <fcntl.h>
++#include <stdlib.h>
+ #include <string.h>
+ 
++#include "../../configuration.h"
++
++/* A function of the hook's, by name into fn; false without the hook, or where
++ * it is older. The hook stays loaded: RetroArch links it. */
++static bool drm_thimsy_hook(const char *name, void *fn)
++{
++   void *sym    = NULL;
++   void *handle = dlopen("libthimsy-plane.so", RTLD_NOW | RTLD_NOLOAD);
++   if (!handle)
++      return false;
++   if ((sym = dlsym(handle, name)))
++      memcpy(fn, &sym, sizeof(sym));
++   dlclose(handle);
++   return sym != NULL;
++}
++
+ int drm_thimsy_open_card(const char *path, int flags)
+ {
+-   static bool looked                   = false;
++   static bool looked                         = false;
+    static int (*open_card)(const char *, int) = NULL;
+ 
+    if (!looked)
+    {
+-      void *handle = dlopen("libthimsy-plane.so", RTLD_NOW | RTLD_NOLOAD);
+-      if (handle)
+-      {
+-         void *sym = dlsym(handle, "thimsy_plane_open_card");
+-         if (sym)
+-            memcpy(&open_card, &sym, sizeof(sym));
+-         else
+-            dlclose(handle);
+-      }
++      drm_thimsy_hook("thimsy_plane_open_card", &open_card);
+       looked = true;
+    }
+    if (open_card)
+@@ -62,6 +71,136 @@ int drm_thimsy_open_card(const char *path, int flags)
+    return open(path, flags);
+ }
+ 
++/* Thimsy: a panel mounted sideways (Thimsy OS docs/linux/overlay.md 3.3).
++ * video_rotation turns the game's picture for nothing, but not RetroArch's own
++ * menu, widgets, messages and input overlays. Where a display plane can turn a
++ * buffer, the hook lets it: RetroArch is shown a landscape panel, video_rotation
++ * is 0 in memory for as long, and everything is upright. The values are
++ * thimsy/plane.h's. */
++#define THIMSY_TURN_OFF        0
++#define THIMSY_TURN_PLANE_ONLY 2
++
++static bool thimsy_turned       = false;
++static bool thimsy_turn_failed  = false;
++static unsigned thimsy_rotation = 0; /* video_rotation's own value meanwhile */
++static int thimsy_base          = -1; /* what the user's settings say, where a
++                                       * turn while playing is another; or -1 */
++
++static int drm_thimsy_turn_fd(int fd, int how)
++{
++   static bool looked               = false;
++   static int (*turn_fd)(int, int)  = NULL;
++   if (!looked)
++   {
++      drm_thimsy_hook("thimsy_plane_turn_fd", &turn_fd);
++      looked = true;
++   }
++   return turn_fd ? turn_fd(fd, how) : -1;
++}
++
++static bool drm_thimsy_set_rotation(unsigned rotation)
++{
++   static bool looked                 = false;
++   static void (*set_rotation)(int)   = NULL;
++   if (!looked)
++   {
++      drm_thimsy_hook("thimsy_plane_set_rotation", &set_rotation);
++      looked = true;
++   }
++   if (set_rotation)
++      set_rotation((int)rotation * 90);
++   return set_rotation != NULL;
++}
++
++bool drm_thimsy_turn_begin(int fd)
++{
++   settings_t *settings = config_get_ptr();
++   const char *panel    = getenv("THIMSY_PANEL_ROTATION");
++   const char *below    = getenv("THIMSY_OUTPUT_BELOW");
++   unsigned rotation    = settings->uints.video_rotation % 4;
++
++   /* Nothing to turn; two panels stacked into one screen, which the hook
++    * splits by plain flips; or it failed before. */
++   if (thimsy_turned || thimsy_turn_failed || rotation == 0 || !panel
++         || (below && *below))
++      return thimsy_turned;
++   if (drm_thimsy_turn_fd(fd, THIMSY_TURN_PLANE_ONLY) != 1)
++   {
++      RARCH_LOG("[KMS] No display plane turns the picture: video_rotation %u does.\n", rotation);
++      return false;
++   }
++   /* The hook turns by the launch's value; a video driver started again after
++    * a live turn has another. */
++   if (atoi(panel) != (int)rotation * 90 && !drm_thimsy_set_rotation(rotation))
++   {
++      drm_thimsy_turn_fd(fd, THIMSY_TURN_OFF);
++      return false;
++   }
++   /* A video driver started again after a live turn: the user's stays. */
++   if (thimsy_base < 0 || rotation != thimsy_rotation)
++      thimsy_base                 = (int)rotation;
++   thimsy_turned                  = true;
++   thimsy_rotation                = rotation;
++   settings->uints.video_rotation = 0;
++   RARCH_LOG("[KMS] A display plane turns the picture by %u degrees.\n", rotation * 90);
++   return true;
++}
++
++void drm_thimsy_turn_end(int fd, bool failed)
++{
++   if (!thimsy_turned)
++      return;
++   drm_thimsy_turn_fd(fd, THIMSY_TURN_OFF);
++   thimsy_turned                             = false;
++   thimsy_turn_failed                        = failed;
++   config_get_ptr()->uints.video_rotation    = thimsy_rotation;
++}
++
++bool drm_thimsy_turned(void)
++{
++   return thimsy_turned;
++}
++
++int drm_thimsy_turn_modifiers(int fd, uint32_t format, uint64_t *mods, int max)
++{
++   int (*modifiers)(int, unsigned, unsigned long long *, int) = NULL;
++   unsigned long long found[64];
++   int i, n;
++
++   if (!thimsy_turned
++         || !drm_thimsy_hook("thimsy_plane_turn_modifiers", &modifiers))
++      return 0;
++   n = modifiers(fd, format, found, max < 64 ? max : 64);
++   for (i = 0; i < n; i++)
++      mods[i] = found[i];
++   return n;
++}
++
++bool drm_thimsy_turn_live(unsigned rotation)
++{
++   if (!thimsy_turned)
++   {
++      unsigned now = config_get_ptr()->uints.video_rotation;
++      if (thimsy_base < 0 || now != thimsy_rotation)
++         thimsy_base  = (int)now;
++      thimsy_rotation = rotation;
++      return false;
++   }
++   if (!drm_thimsy_set_rotation(rotation))
++      return false;
++   thimsy_rotation = rotation;
++   return true;
++}
++
++unsigned drm_thimsy_rotation_saved(unsigned rotation)
++{
++   if (thimsy_base < 0)
++      return rotation;
++   if (thimsy_turned) /* what the menu's own setting adds to the turn */
++      return ((unsigned)thimsy_base + rotation) % 4;
++   return rotation == thimsy_rotation ? (unsigned)thimsy_base : rotation;
++}
++
+ /* Thimsy: THIMSY_OUTPUT names the connector a game draws on ("HDMI-A-1" while
+  * docked), in the kernel's own spelling: the connector type's name, a dash and
+  * the type's index, as in /sys/class/drm/card0-HDMI-A-1. The names are the
+diff --git a/gfx/common/drm_common.h b/gfx/common/drm_common.h
+--- a/gfx/common/drm_common.h
++++ b/gfx/common/drm_common.h
+@@ -35,6 +35,23 @@ RETRO_BEGIN_DECLS
+  * for this path (drm_common.c). */
+ int drm_thimsy_open_card(const char *path, int flags);
+ 
++/* Thimsy: the panel's turn done by the plane hook, so that everything RetroArch
++ * draws is upright (drm_common.c; Thimsy OS docs/linux/DECISIONS.md CU-TURN-5).
++ * begin: before the connector is read; true when a display plane turns the
++ * picture, and video_rotation is 0 until end. end: before the descriptor is
++ * closed; failed when the picture could not be shown so, and the hook is not
++ * asked again. */
++bool drm_thimsy_turn_begin(int fd);
++void drm_thimsy_turn_end(int fd, bool failed);
++bool drm_thimsy_turned(void);
++/* The modifiers a buffer of this format may have for the plane to turn it. */
++int drm_thimsy_turn_modifiers(int fd, uint32_t format, uint64_t *mods, int max);
++/* THIMSY_ROTATION's value (0-3): true when the hook turns the picture so. */
++bool drm_thimsy_turn_live(unsigned rotation);
++/* What an override saved now says for video_rotation, which has this value in
++ * memory: the user's own, not the hook's 0 nor a turn while playing. */
++unsigned drm_thimsy_rotation_saved(unsigned rotation);
++
+ extern uint32_t g_connector_id;
+ extern int g_drm_fd;
+ extern uint32_t g_crtc_id;
+diff --git a/gfx/drivers_context/drm_ctx.c b/gfx/drivers_context/drm_ctx.c
+--- a/gfx/drivers_context/drm_ctx.c
++++ b/gfx/drivers_context/drm_ctx.c
+@@ -453,6 +453,24 @@ static struct drm_fb *drm_fb_get_from_bo(struct gbm_bo *bo)
+    RARCH_LOG("[KMS] New FB: %ux%u (stride: %u).\n",
+          width, height, stride);
+ 
++   if (drm_thimsy_turned())
++   {
++      /* Thimsy: the plane that turns it must know the buffer's modifier. */
++      uint32_t handles[4] = {0}, strides[4] = {0}, offsets[4] = {0};
++      uint64_t mods[4]    = {0};
++      int i;
++      for (i = 0; i < gbm_bo_get_plane_count(bo) && i < 4; i++)
++      {
++         handles[i] = gbm_bo_get_handle_for_plane(bo, i).u32;
++         strides[i] = gbm_bo_get_stride_for_plane(bo, i);
++         offsets[i] = gbm_bo_get_offset(bo, i);
++         mods[i]    = gbm_bo_get_modifier(bo);
++      }
++      ret = drmModeAddFB2WithModifiers(g_drm_fd, width, height,
++            GBM_FORMAT_XRGB8888, handles, strides, offsets, mods,
++            &fb->fb_id, DRM_MODE_FB_MODIFIERS);
++   }
++   else
+    ret = drmModeAddFB(g_drm_fd, width, height, 24, 32,
+          stride, handle, &fb->fb_id);
+    if (ret < 0)
+@@ -467,6 +485,29 @@ error:
+    return NULL;
+ }
+ 
++/* Thimsy: the window's buffers; where a display plane turns the picture, of a
++ * kind it can turn. */
++static struct gbm_surface *gfx_ctx_drm_create_gbm_surface(gfx_ctx_drm_data_t *drm)
++{
++   uint64_t mods[64];
++   int n = drm_thimsy_turn_modifiers(g_drm_fd, GBM_FORMAT_XRGB8888, mods, 64);
++   if (n > 0)
++      return gbm_surface_create_with_modifiers(
++            drm->gbm_dev,
++            drm->fb_width,
++            drm->fb_height,
++            GBM_FORMAT_XRGB8888,
++            mods, (unsigned)n);
++   if (drm_thimsy_turned())
++      return NULL;
++   return gbm_surface_create(
++         drm->gbm_dev,
++         drm->fb_width,
++         drm->fb_height,
++         GBM_FORMAT_XRGB8888,
++         GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING);
++}
++
+ static void gfx_ctx_drm_swap_interval(void *data, int interval)
+ {
+    gfx_ctx_drm_data_t *drm = (gfx_ctx_drm_data_t*)data;
+@@ -566,12 +607,7 @@ static void gfx_ctx_drm_swap_buffers(void *data)
+ 
+          gbm_surface_destroy(drm->gbm_surface);
+       }
+-      drm->gbm_surface = gbm_surface_create(
+-            drm->gbm_dev,
+-            drm->fb_width,
+-            drm->fb_height,
+-            GBM_FORMAT_XRGB8888,
+-            GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING);
++      drm->gbm_surface = gfx_ctx_drm_create_gbm_surface(drm);
+ 
+       if (!drm->gbm_surface)
+          RARCH_ERR("[KMS] Couldn't create GBM surface.\n");
+@@ -635,6 +671,8 @@ static void free_drm_resources(gfx_ctx_drm_data_t *drm)
+ 
+    /* Restore original CRTC. */
+    drm_restore_crtc();
++   if (drm->fd >= 0)
++      drm_thimsy_turn_end(drm->fd, false);
+ 
+    if (drm->gbm_surface)
+       gbm_surface_destroy(drm->gbm_surface);
+@@ -720,6 +758,10 @@ nextgpu:
+ 
+    fd = drm->fd;
+ 
++   /* Thimsy: before the modes are read, which are landscape from here on where
++    * the plane hook turns the picture. */
++   drm_thimsy_turn_begin(fd);
++
+    if (!drm_get_resources(fd))
+       goto nextgpu;
+ 
+@@ -792,6 +834,42 @@ error:
+    return NULL;
+ }
+ 
++/* Thimsy: the plane does not show the picture turned after all (its buffers or
++ * the first mode set were refused): the output is read again as it is, and
++ * video_rotation turns the picture as before. False when it was not that. */
++static bool gfx_ctx_drm_unturn(gfx_ctx_drm_data_t *drm)
++{
++   settings_t *settings = config_get_ptr();
++
++   if (!drm_thimsy_turned())
++      return false;
++   RARCH_WARN("[KMS] The display plane does not turn the picture: video_rotation does.\n");
++#ifdef HAVE_EGL
++   egl_destroy(&drm->egl);
++#endif
++   if (drm->gbm_surface)
++      gbm_surface_destroy(drm->gbm_surface);
++   drm->gbm_surface = NULL;
++   drm->bo          = NULL;
++   drm_thimsy_turn_end(g_drm_fd, true);
++
++   if (g_orig_crtc)
++      drmModeFreeCrtc(g_orig_crtc);
++   g_orig_crtc      = NULL;
++   g_drm_mode       = NULL;
++   drm_free();
++   g_drm_fds.fd                   = g_drm_fd;
++   g_drm_fds.events               = POLLIN;
++   g_drm_evctx.version            = DRM_EVENT_CONTEXT_VERSION;
++   g_drm_evctx.page_flip_handler  = drm_flip_handler;
++   if (     !drm_get_resources(g_drm_fd)
++         || !drm_get_connector(g_drm_fd, settings->uints.video_monitor_index)
++         || !drm_get_encoder(g_drm_fd))
++      return false;
++   drm_setup(g_drm_fd);
++   return true;
++}
++
+ static bool gfx_ctx_drm_set_video_mode(void *data,
+       unsigned width, unsigned height,
+       bool fullscreen)
+@@ -807,6 +885,7 @@ static bool gfx_ctx_drm_set_video_mode(void *data,
+    if (!drm)
+       return false;
+ 
++again:
+    frontend_driver_install_signal_handler();
+    /* If we use black frame insertion,
+     * we fake a 60 Hz monitor for 120 Hz one,
+@@ -884,12 +963,7 @@ static bool gfx_ctx_drm_set_video_mode(void *data,
+    drm->fb_height                  = g_drm_mode->vdisplay;
+ 
+    /* Create GBM surface. */
+-   drm->gbm_surface                = gbm_surface_create(
+-         drm->gbm_dev,
+-         drm->fb_width,
+-         drm->fb_height,
+-         GBM_FORMAT_XRGB8888,
+-         GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING);
++   drm->gbm_surface                = gfx_ctx_drm_create_gbm_surface(drm);
+ 
+    if (!drm->gbm_surface)
+    {
+@@ -903,9 +977,13 @@ static bool gfx_ctx_drm_set_video_mode(void *data,
+ #endif
+ 
+    drm->bo   = gbm_surface_lock_front_buffer(drm->gbm_surface);
++   if (!drm->bo)
++      goto error;
+ 
+    if (!(fb = (struct drm_fb*)gbm_bo_get_user_data(drm->bo)))
+       fb     = drm_fb_get_from_bo(drm->bo);
++   if (!fb)
++      goto error;
+ 
+    if ((ret  = drmModeSetCrtc(g_drm_fd,
+          g_crtc_id, fb->fb_id, 0, 0, &g_connector_id, 1, g_drm_mode)) < 0)
+@@ -914,6 +992,17 @@ static bool gfx_ctx_drm_set_video_mode(void *data,
+    return true;
+ 
+ error:
++   if (gfx_ctx_drm_unturn(drm))
++   {
++      /* The size asked for was read from the turned modes. */
++      if (settings->uints.video_rotation % 2)
++      {
++         unsigned asked = width;
++         width          = height;
++         height         = asked;
++      }
++      goto again;
++   }
+    gfx_ctx_drm_destroy_resources(drm);
+    RARCH_ERR("[KMS] Error when switching mode.\n");
+ 
+diff --git a/gfx/video_driver.c b/gfx/video_driver.c
+--- a/gfx/video_driver.c
++++ b/gfx/video_driver.c
+@@ -2964,7 +2964,9 @@ void video_driver_build_info(video_frame_info_t *video_info)
+    video_info->menu_mouse_enable           = settings->bools.menu_mouse_enable;
+    video_info->monitor_index               = settings->uints.video_monitor_index;
+ 
+-   video_info->font_enable                 = settings->bools.video_font_enable;
++   /* Thimsy: messages lie on their side where video_rotation turns the picture. */
++   video_info->font_enable                 = settings->bools.video_font_enable
++         && settings->uints.video_rotation == 0;
+    video_info->font_size                   = settings->floats.video_font_size;
+    video_info->font_msg_pos_x              = settings->floats.video_msg_pos_x;
+    video_info->font_msg_pos_y              = settings->floats.video_msg_pos_y;
+diff --git a/input/input_driver.c b/input/input_driver.c
+--- a/input/input_driver.c
++++ b/input/input_driver.c
+@@ -5564,8 +5564,10 @@ void input_overlay_init(void)
+       return;
+ #endif
+ 
+-   /* Cancel if overlays disabled or task already done */
++   /* Cancel if overlays disabled or task already done.
++    * Thimsy: or where video_rotation turns the picture, but not an overlay */
+    if (     !settings->bools.input_overlay_enable
++         || settings->uints.video_rotation != 0
+          || ( want_hidden && overlay_hidden)
+          || (!want_hidden && overlay_shown))
+       return;
+diff --git a/retroarch.c b/retroarch.c
+--- a/retroarch.c
++++ b/retroarch.c
+@@ -1694,8 +1694,11 @@ void drivers_init(
+     * is true. 'video_font_enable' corresponds to the generic
+     * 'On-Screen Notifications' setting, which should serve as
+     * a global notifications on/off toggle switch */
++   /* Thimsy: nor where RetroArch turns the picture itself (video_rotation, a
++    * panel mounted sideways): they would lie on their side. */
+    if (   video_font_enable
+        && menu_enable_widgets
++       && settings->uints.video_rotation == 0
+        && video_st->current_video
+        && video_st->current_video->gfx_widgets_enabled
+        && video_st->current_video->gfx_widgets_enabled(video_st->data))
+-- 
+2.43.0

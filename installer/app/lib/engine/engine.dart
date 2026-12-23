@@ -39,6 +39,19 @@ enum FlashMode {
   update,
 }
 
+/// Which Thimsy package `build` uses when the server has a newer one than
+/// an earlier build downloaded.
+enum PackageChoice {
+  /// Stop with `newer_package`, to ask the user.
+  ask,
+
+  /// The one downloaded earlier.
+  cached,
+
+  /// The newer one.
+  newest,
+}
+
 /// What the app needs from the installer engine. [ProcessEngine] runs the
 /// bundled `thimsy-installer` binary; [FakeEngine] is for tests and demos.
 abstract class Engine {
@@ -78,6 +91,7 @@ abstract class Engine {
     required String workspace,
     List<String> imports = const [],
     bool deleteDownloads = false,
+    PackageChoice package = PackageChoice.ask,
   });
 
   /// `detect --watch`: emits [DevicesEvent]s until cancelled.

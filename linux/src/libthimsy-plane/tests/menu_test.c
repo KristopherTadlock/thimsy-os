@@ -1704,7 +1704,19 @@ static void test_rescue_painted_in_place(void) {
     CHECK(p.touch && p.idx == rescue_slot(0), "the third key's frame goes up as usual");
 }
 
+/* Which server the hook speaks to: a game (1001) or an app (1002) is not Nano's user. */
+static void test_server_user(void) {
+    CHECK(tp_server_ok(TP_NANO_UID, 1001), "a game speaks to Nano's overlay");
+    CHECK(tp_server_ok(TP_NANO_UID, 1002), "an app too");
+    CHECK(tp_server_ok(0, 1001), "root's rescue screen");
+    CHECK(tp_server_ok(1234, 1234), "a server of its own, as in a test");
+    CHECK(!tp_server_ok(1002, 1001), "never an app that took the name");
+    CHECK(!tp_server_ok(1001, 1002), "nor a game");
+    CHECK(!tp_server_ok(1003, 1001), "nor anyone else");
+}
+
 int main(void) {
+    test_server_user();
     test_proto();
     test_words_nano_reads();
     test_samples();

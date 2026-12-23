@@ -226,7 +226,7 @@ TEST(RescueEnv, ALiveGameIsTheNativeGameInFrontNamedByLaunchJson) {
     const nrc::Inputs in = env.read();
     EXPECT_TRUE(in.showOverlay);
     EXPECT_EQ(in.qsSummon, 3);
-    EXPECT_TRUE(in.focus.drasticSession);
+    EXPECT_TRUE(in.focus.nativeSession);
     EXPECT_EQ(in.nativePid, 777);
     EXPECT_EQ(in.romPath, "/storage/roms/snes/Mario.sfc");
     EXPECT_EQ(in.gameName, "");   // named by its ROM, not by the emulator's definition
@@ -264,12 +264,12 @@ TEST(RescueEnv, NoGameMeansNoFocusAndADeadPidIsNoGame) {
     const Options o = f.options(dir + "/hb");
     LinuxEnv env(o);
     nrc::Inputs in = env.read();
-    EXPECT_FALSE(in.focus.drasticSession);
+    EXPECT_FALSE(in.focus.nativeSession);
     EXPECT_EQ(in.nativePid, 0);
     EXPECT_FALSE(in.appLaunched);
     f.props[kGamePidKey] = "900";   // the game exited, the key not cleared yet
     in = env.read();
-    EXPECT_FALSE(in.focus.drasticSession);
+    EXPECT_FALSE(in.focus.nativeSession);
 }
 
 TEST(RescueEnv, WithNoHeartbeatOnlyTheSettingActsOnASummon) {

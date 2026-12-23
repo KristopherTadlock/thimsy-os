@@ -31,5 +31,8 @@ This directory also holds parts under other licenses:
   the top of nanosvg/nanosvg.h and nanosvg/nanosvgrast.h). Both files are
   altered; nanosvg/README.md lists the changes.
 
-- rcheevos/: rcheevos by RetroAchievements.org, under the MIT license
-  (rcheevos/LICENSE).
+- stb_image.h: stb_image 2.34 by Sean Barrett and contributors, in the public
+  domain or under the MIT license (both texts at the end of the file). It is
+  https://github.com/nothings/stb at commit
+  1da9ade1e66195252114f5da497f244704a6c58d, unchanged (sha256
+  dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020).

@@ -1,5 +1,7 @@
 # Overlay Suspend, Close App and CPU Fallback Plan
 
+**Since 2026-12-22 Nano has no DS player of its own and no handling of DraStic (DECISIONS.md, CU-DRASTIC-REMOVE).** What this document says of drastic-nano, DrasticRunner and DraStic is history.
+
 Status: plan only, nothing implemented. Waiting for the go-ahead.
 
 Date: 2026-12-05

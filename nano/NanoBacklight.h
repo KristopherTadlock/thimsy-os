@@ -17,8 +17,7 @@
 #ifndef GAMMAOS_NANO_BACKLIGHT_H
 #define GAMMAOS_NANO_BACKLIGHT_H
 
-// Generic sysfs backlight control shared by gammaos-nano and drastic-nano
-// (header-only so the drastic-nano binary picks it up through its existing
+// Generic sysfs backlight control for gammaos-nano (header-only, picked up through its existing
 // include_dirs without an Android.bp change).
 //
 // Devices name their backlight nodes inconsistently: panel0-backlight

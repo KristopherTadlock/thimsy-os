@@ -383,6 +383,14 @@ archive yabasanshiro2 yabasanshiro2 tools/yabasanshiro2
 # in shaders_glsl/thimsy (and shaders_slang/thimsy) for the Linux provisioning
 # rules to select once (CU-SYNC56-7).
 archive - emulator-shaders mods/shaders/thimsy
+# The emulators' player limits (mods/gammapad/players.txt), shared with
+# Android's gammapad, which the thimsy-padd package installs for its player
+# slots (OA-85).
+archive - gammapad mods/gammapad
+# RetroArch's per-game multitap table (mods/retroarch-multitap/games.json),
+# shared with Android, which the thimsy-hotkeys package installs for Nano's
+# once-files (OA-86).
+archive - retroarch-multitap mods/retroarch-multitap
 # Joey64's first-run writers (mods/joey64/seed.sh), shared with Android's setup
 # hook, which the joey64 package installs beside its Linux first run
 # (CU-JOEY64-LINUX-4).
@@ -460,13 +468,17 @@ if [ "$dry" = 0 ]; then
     die 1 "the game systems list could not be written (scripts/nano_systems.py --linux)"
   rm -rf "$assets/systems-src" "$assets/systems-src.tar"
   # The licence texts legal-info saves with the package (thimsy-data.mk's
-  # LICENSE_FILES), at HEAD like the rest: ATTRIBUTION.md and NOTICE.
+  # LICENSE_FILES), at HEAD like the rest: ATTRIBUTION.md, NOTICE and the
+  # texts of mods/licenses, which Android's image has too.
   mkdir -p "$assets/licences"
-  for f in ATTRIBUTION.md NOTICE; do
-    git -C "$REPO" show "HEAD:$f" >"$assets/licences/$f" || die 1 "$f is not in HEAD"
+  for f in ATTRIBUTION.md NOTICE mods/licenses/FontAwesome-OFL.txt mods/licenses/RoundedMplus-OFL.txt \
+    mods/licenses/ES-DE-MIT.txt mods/licenses/Daijishou-MIT.txt; do
+    git -C "$REPO" show "HEAD:$f" >"$assets/licences/${f##*/}" || die 1 "$f is not in HEAD"
   done
   "$PY" "$HERE/tools/assets_allowlist.py" filter --list "$HERE/package/thimsy-data/assets.list" \
     --licence "$assets/licences/ATTRIBUTION.md" --licence "$assets/licences/NOTICE" \
+    --licence "$assets/licences/FontAwesome-OFL.txt" --licence "$assets/licences/RoundedMplus-OFL.txt" \
+    --licence "$assets/licences/ES-DE-MIT.txt" --licence "$assets/licences/Daijishou-MIT.txt" \
     "$assets/export" "$assets/nano-assets-$SHA"
   # Nano's theme settings, the lines Android's build.prop gets (OA-1), at HEAD:
   # thimsy-data installs them as /usr/share/thimsy/persist-defaults.props.
@@ -571,6 +583,8 @@ docker run --rm --platform "$PLATFORM" \
     rsync bc git ca-certificates python3 perl patch xz-utils bzip2 gzip libncurses-dev \
     cmake bison flex >/dev/null
   B="/build/buildroot-$BR_VERSION"
+  # hexdump, which makes C of the prebuilt boot ROMs (libretro-sameboy.mk).
+  apt-get -qq install -y --no-install-recommends bsdextrautils >/dev/null
   if [ ! -d "$B" ]; then
     # Unpacked beside its name first: a cut extraction is never taken for the tree.
     rm -rf /build/.unpack && mkdir /build/.unpack

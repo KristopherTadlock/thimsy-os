@@ -153,10 +153,7 @@ static std::map<std::string, std::string> esdeSysVars(const std::string& sysThem
     // the full display name; use the short theme id (romDir/shortname) to match, consistent with the
     // per-path resolver which already substitutes ${system.name} with the short id.
     v["system.name"] = sysTheme;
-    v["system.fullName"] = full;
-    v["system.fullName.noCollections"] = full;
-    v["system.fullName.autoCollections"] = full;
-    v["system.fullName.customCollections"] = full;
+    v["system.fullName"] = full;   // the parser answers the .noCollections/.autoCollections/... forms
     return v;
 }
 
@@ -554,10 +551,11 @@ bool NanoMenu::esdeBuildTheme(const EsdeBuildKey& k, const char* why) {
     bool prebuilt = false;
     int64_t buildMs = 0;
     std::unique_ptr<nanoesde::Theme> doc = mEsdeBuilder->obtain(k, &prebuilt, &buildMs);
-    if (buildMs < 0 && !strcmp(why, "system") && mEsdeDoc.valid()) {
+    if (!doc->valid() && !strcmp(why, "system") && mEsdeDoc.valid()) {
         // Only the per-system details would have changed: keep showing the theme already up,
         // and report success so the same system is not asked for (and waited on) every frame.
-        ALOGW("esde: per-system theme build %s; keeping the current theme", kEsdeTimedOut);
+        // A theme being copied over fails here half written; its watch loads it again when it is done.
+        ALOGW("esde: per-system theme build failed: %s; keeping the current theme", doc->error().c_str());
         return true;
     }
     mEsdeDoc.swap(*doc);

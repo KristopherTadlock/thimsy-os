@@ -465,6 +465,7 @@ struct TestRunner {
     static void Run(Test* t) {
         State& st = GetState();
         auto guarded = [&st](const char* where, const std::function<void()>& fn) {
+#if defined(__cpp_exceptions)
             try {
                 fn();
             } catch (const std::exception& e) {
@@ -475,6 +476,10 @@ struct TestRunner {
                 AssertHelper(Kind::kFatal, "unknown file", 0,
                              (std::string("Unknown C++ exception thrown in ") + where + ".").c_str()) = Message();
             }
+#else   // a test built with -fno-exceptions, as AOSP builds its modules
+            (void)where;
+            fn();
+#endif
             (void)st;
         };
         guarded("SetUp()", [t] { t->SetUp(); });
@@ -572,11 +577,15 @@ inline int RunAllTests() {
             UnitTest::GetInstance()->set_current(&info);
             {
                 std::unique_ptr<Test> t;
+#if defined(__cpp_exceptions)
                 try {
                     t.reset(e->factory());
                 } catch (...) {
                     AssertHelper(Kind::kFatal, e->file, e->line, "Exception thrown constructing the fixture.") = Message();
                 }
+#else
+                t.reset(e->factory());
+#endif
                 if (t) TestRunner::Run(t.get());
             }
             UnitTest::GetInstance()->set_current(nullptr);

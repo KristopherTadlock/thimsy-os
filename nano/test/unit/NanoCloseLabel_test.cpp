@@ -56,13 +56,13 @@ TEST(CloseLabel, TheDialogNamesTheGameThenTheAppThenThePackage) {
     EXPECT_EQ(displayName(app, "Super Mario World", "/x/smw.sfc", "Brave"), "Brave");
     EXPECT_EQ(displayName(app, "Super Mario World", "/x/smw.sfc", ""), "com.brave.browser");
 
-    // drastic-nano: the DS game's name, else a generic one.
+    // A native session: the game's name, else a generic one.
     const Focus ds = focus(FocusKind::NativeGame, "");
     EXPECT_EQ(displayName(ds, "", "/sdcard/ROMs/nds/Pokemon Platinum.nds", ""), "Pokemon Platinum");
-    EXPECT_EQ(displayName(ds, "", "", ""), "DS game");
-    // Only the generic name is translated: a game called "DS game" by its ROM is too, harmlessly.
-    auto fr = [](const char* k) { return std::string(k) == "DS game" ? "Jeu DS" : k; };
-    EXPECT_EQ(translatedName(displayName(ds, "", "", ""), fr), "Jeu DS");
+    EXPECT_EQ(displayName(ds, "", "", ""), "Game");
+    // Only the generic name is translated: a game called "Game" by its ROM is too, harmlessly.
+    auto fr = [](const char* k) { return std::string(k) == "Game" ? "Jeu" : k; };
+    EXPECT_EQ(translatedName(displayName(ds, "", "", ""), fr), "Jeu");
     EXPECT_EQ(translatedName("Super Mario 64 DS", fr), "Super Mario 64 DS");
 }
 
@@ -99,10 +99,5 @@ TEST(CloseLabel, TheRowShowsOnlyForALiveAppInFront) {
     EXPECT_FALSE(rowShown(true, false, game, live));
     live.published = false;                             // not known yet: never on a guess
     EXPECT_TRUE(rowShown(true, false, game, live));
-    const Focus ds = focus(FocusKind::NativeGame, "");
-    live.pidRunning = true;
-    EXPECT_TRUE(rowShown(true, false, ds, live));
-    live.pidRunning = false;
-    EXPECT_FALSE(rowShown(true, false, ds, live));
     EXPECT_FALSE(rowShown(true, false, Focus(), live));
 }

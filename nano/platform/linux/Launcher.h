@@ -127,9 +127,6 @@ extern const char kQuickResumeKey[];
 inline constexpr char kLaunchResumeKey[] = "sys.thimsy.launch.resume";  // here, as Boot.cpp writes it
 extern const char kQrClosedKey[];
 extern const char kLaunchAutosaveKey[];
-// "1" once a RetroArch launch on this device was turned, on any panel, and kept from then on: RetroArch may
-// have saved that run's widget keys (retroarchAppend; CU-GROUP-W40-8).
-extern const char kRetroarchTurnedKey[];
 // The user's own savestate_auto_save and _load, and what the last RetroArch launch appended over them
 // (AutoStateRecord; CU-GROUP-PARITY-A-2). Kept: RetroArch may have saved the appended values.
 extern const char kRetroarchAutoStateKey[];
@@ -143,7 +140,7 @@ extern const char kLaunchNextKindKey[];
 inline constexpr char kShippedAutoconfigDir[] = "/usr/share/retroarch/autoconfig/udev";
 // The session's key for the running definition's id (linux/docs/session.md, Launches step 3).
 extern const char* const kGameDefinitionKey;  // thimsy::padd::kGameDefinitionKey
-// The players thimsy-padd publishes for RetroArch's ports (thimsy/padd_protocol.h).
+// The players thimsy-padd publishes (thimsy/padd_protocol.h).
 constexpr int kPlayers = thimsy::padd::kMaxPublishedPlayers;
 
 // Where the image keeps what a launch runs, and where the launch writes its files.
@@ -160,7 +157,7 @@ struct Options {
     Start start = Start::Auto;
     // launch.json, the append config and the autoconfig folder (tmpfs: the session's /run/thimsy).
     std::string runDir = "/run/thimsy";
-    // padd's mappings (thimsy/padd_protocol.h): the SDL file and Thimsy Gamepad's autoconfig.
+    // padd's mappings (thimsy/padd_protocol.h): the SDL file and the players' autoconfig profiles.
     std::string inputDir = thimsy::padd::kInputDir;
     std::string shippedAutoconfigDir = kShippedAutoconfigDir;
     // The emulator definitions; nullptr: the process's own (Emulators.h emulatorDefinitions()). Must
@@ -251,8 +248,6 @@ struct GameFacts {
     // what a token of "auto" turns by (orienttoken::turnFor). Anything but 90, 180 or 270 (no
     // sensor, nothing published) is Landscape, as the home's Auto reads then.
     int accelTurn = 0;
-    // A RetroArch launch on this device was turned before (kRetroarchTurnedKey is "1").
-    bool raTurnedBefore = false;
     // RetroArch's own Auto Save State and Auto Load State as the user set them (userAutoState); set by
     // prepareRun for a RetroArch launch.
     AutoState userAutoState;
@@ -280,7 +275,9 @@ std::string posixLocale(const std::string& androidLocale);
 //                                             joins or leaves during a game is noticed: libudev-zero
 //                                             tells a running program nothing (CU-SEEDLESS-PIN-5);
 //   SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0    SDL reads a Nintendo pad by position, not by its labels;
-//   SDL_GAMECONTROLLERCONFIG_FILE=<sdlMappings>   Thimsy Gamepad's mapping, which thimsy-padd writes;
+//   SDL_GAMECONTROLLERCONFIG_FILE=<sdlMappings>   the players' mappings, which thimsy-padd writes;
+//   SDL_JOYSTICK_DEVICE=<nodes>               the players' devices that stand now, player 1 first
+//                                             (sdlDeviceOrder); left out when padd publishes none;
 //   LANG, LANGUAGE, LC_MESSAGES               System Language (posixLocale; S-17); left out when it
 //                                             has no image locale;
 //   THIMSY_OUTPUT=<connector>                 on a monitor (onMonitor: docked, or Dual Screen's main
@@ -289,6 +286,15 @@ std::string posixLocale(const std::string& androidLocale);
 // No ALSA_CARD: the session's sound card contribution (AUDIO-ROUTE) is its one source (REG-SESSION).
 std::vector<EnvVar> gameVariables(const GameFacts& facts,
                                   const std::string& sdlMappings = thimsy::padd::kSdlMappingPath);
+// SDL's joystick list begins with SDL_JOYSTICK_DEVICE's nodes, in this order, then takes what else is in
+// /dev/input by event number. So a program that numbers its players by SDL's list, and can name no device
+// in its settings (Flycast's first four, ScummVM's one), has padd's player N at N, though a device made
+// again in the session has a later node. An order only: nothing is bound, and nothing is stored.
+// "/dev/input/event7:/dev/input/event9"; "" when no player has a node.
+std::string sdlDeviceOrder(const std::vector<std::string>& players);
+// Player N's device's name: "Thimsy Gamepad", "Thimsy Player 2" to "Thimsy Player 16" (padd's
+// core/Mappings.h playerDeviceName).
+std::string playerDeviceName(int player);
 // The pad variables alone (the first four above).
 std::vector<EnvVar> padVariables(const std::string& sdlMappings = thimsy::padd::kSdlMappingPath);
 // vars with later entries replacing earlier ones of the same name, in first-seen order.
@@ -389,31 +395,17 @@ bool acceptsContent(const android::nanoemudefs::Definition& def, const android::
 
 // ---- The files a launch writes (O1, RA-PADS, P-56) ----
 
-// RetroArch's port for each player (input_player<N>_joypad_index, 0-based), from padd's
-// sys.thimsy.padd.player.<N> values ("<event node> <vid>:<pid> <name>"): RetroArch's udev driver
-// numbers the pads it finds in the order it finds them, taken to be the event nodes' order (guess:
-// check C-7), so each published player gets its node's rank among the published nodes, and the
-// players with no node (unset, or "-") the indexes left, lowest player first. Always kPlayers
-// entries, a permutation of 0 to kPlayers - 1.
-std::vector<int> joypadIndexes(const std::vector<std::string>& players);
-// A player's device as RetroArch's device reservation names it, "<vid>:<pid> <name>" (guess: RetroArch
-// 1.22's input_player<N>_reserved_device form; check C-7); "" for an unset or malformed value.
-std::string reservedDevice(const std::string& playerValue);
-
 // The append config's text (LIBRARY-FORMAT.md 4.17, controls.md 11.3 items 1 and 2): RetroArch's
-// udev joypad driver with autodetection, joypad_autoconfig_dir at autoconfigDir (Thimsy Gamepad's
-// profile and the shipped set, prepareAutoconfig), system_directory at the BIOS folder (when
-// known), and each of the kPlayers ports pinned: its joypad index, and its device reserved as
-// preferred when padd publishes one (else no reservation). Values are quoted; a '"' or control
-// character in a pad's name is dropped. Also the keys the image's RetroArch relies on (W40-D2b,
+// udev joypad driver with autodetection, joypad_autoconfig_dir at autoconfigDir (the players'
+// profiles and the shipped set, prepareAutoconfig) and system_directory at the BIOS folder (when
+// known). Nothing of the players: each port's device is reserved by its fixed name once, in
+// retroarch.cfg itself (mods/hotkeys/linux/retroarch.json; OA-86), and is the user's to change.
+// Values are quoted; a '"' or control character is dropped. Also the keys the image's RetroArch relies on (W40-D2b,
 // DECISIONS.md CU-W40-D2-4): stdin_cmd_enable (the stage's QUIT and the hotkey router's
 // retroarch_cmd), video_driver gl (glcore waits on RA-3), video_rotation from launchRotation (degrees
-// / 90, as the hook reads THIMSY_PANEL_ROTATION), and RetroArch's widgets, OSD messages and input
-// overlay off on a turned picture, since they draw unturned (overlay.md 3.3), and on again at a
-// rotation-0 launch of a turned panel (docked, Dual Screen's monitor) or of a device whose RetroArch was
-// turned before (GameFacts::raTurnedBefore: Screen Orientation or Auto on a landscape panel), so a
-// turned run's saved false does not stay off there; a device that never turned RetroArch writes none of
-// the three (CU-W40-D2-8, CU-GROUP-W40-8). savestate_auto_save and savestate_auto_load are in every
+// / 90, as the hook reads THIMSY_PANEL_ROTATION). RetroArch's widgets, messages and input overlays are the
+// user's own settings: RetroArch leaves them out itself while it, not a display plane, turns the picture
+// (gpl/patches/retroarch 0007; CU-TURN-5). savestate_auto_save and savestate_auto_load are in every
 // append config: on for Quick Resume or where the user has them on (appendedAutoState).
 std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, const std::string& autoconfigDir);
 
@@ -441,11 +433,11 @@ std::string autoStateRecordText(const AutoStateRecord& record);
 AutoStateRecord parseAutoStateRecord(const std::string& text);
 
 // Fills <dir>/udev with links to every *.cfg of shippedDir (once per boot: a marker file
-// .thimsy-linked records it) and to paddProfile (Thimsy Gamepad's, made again each time, so a
-// profile padd wrote later is seen). RetroArch reads one autoconfig folder, and its udev subfolder
+// .thimsy-linked records it) and to each player's profile in paddDir ("<playerDeviceName(N)>.cfg", made
+// again each time, so a profile padd wrote later is seen). RetroArch reads one autoconfig folder, and its udev subfolder
 // first (tasks/task_autodetect.c), so both sets are linked into one. False with *error when the
 // folder cannot be made; a missing shipped set is no error (a tier without the package).
-bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, const std::string& paddProfile,
+bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, const std::string& paddDir,
                        std::string* error);
 
 // Keep Running in Background (KEEPRUN, parity item 19): the session's list of the launches parked behind
@@ -552,6 +544,12 @@ class LinuxLauncher : public nanoplat::Launcher {
     // start (*error says why; the handshake is cleared, as at a launch's end).
     virtual bool startQueued(std::string* error) = 0;
 
+    // The long part of the queued launch's hand-off, before it: a parked copy of its app that makes way is
+    // closed and waited for (up to parkedCloseWaitMs), and the app's settings are written then.
+    // startAndLeave() does not repeat it, and does it itself where nobody asked for it first. Nothing
+    // without a queued launch, or where Nano forks the game itself.
+    virtual void settleParked() {}
+
     // What startAndLeave() did.
     enum class Leave {
         NoLaunch,    // no launch was asked for since the last one ended
@@ -604,7 +602,12 @@ std::optional<nanoplat::ChildExit> waitForChild(nanoplat::Launcher& launcher, in
 // is logged) and waits for the child (waitForChild). The child's end, or nullopt when no child ran.
 std::optional<nanoplat::ChildExit> runQueued(int pollMs = 100);
 
-// main_linux.cpp, after the menu thread has ended and NanoMenu is gone: the installed launcher's
+// main_linux.cpp, once the menu thread has ended and while NanoMenu is still there: the installed
+// launcher's settleParked(). The threads ~NanoMenu leaves behind (the render watchdog, the detached
+// workers) read NanoMenu until the process ends, so nothing may wait for seconds once it is freed.
+void settleParked();
+
+// main_linux.cpp, after settleParked(), when NanoMenu is gone: the installed launcher's
 // startAndLeave() (a launch that does not start is logged); *pid is the child left running, or -1.
 LinuxLauncher::Leave leaveQueued(int* pid);
 

@@ -220,6 +220,9 @@ class Services {
     // folder is that owner's: the spawn then sets SpawnSpec::logMustExist, so root never makes the
     // file itself. False (the default, a test's fake) leaves the plain open.
     virtual bool giveNanoLog(const std::string& /*name*/) { return false; }
+    // A port's launch lives, parked ones included, or none does: while one does, a virtual input
+    // device padd did not make is taken for the port's own (core/InputNodes.h).
+    virtual void portRuns(bool /*on*/) {}
 
     // The screen after a sleep (SESSION-POWER's PlugWake, DECISIONS.md CU-SESSION-POWER-9). Not pure
     // virtual, so a test's fake need not have them:
@@ -297,6 +300,8 @@ class Context {
     void launchJail(std::vector<std::string>* mask, std::vector<std::string>* dirs);
     // A log in Nano's own folder, given before a spawn opens it (Services::giveNanoLog).
     bool giveNanoLog(const std::string& name);
+    // Services::portRuns: before a port's first process, and once its last is gone.
+    void portRuns(bool on);
 
     // The screen after a sleep (Services::wakeScreen, keepScreenOff, screenKeptOff).
     void wakeScreen(const std::string& why);

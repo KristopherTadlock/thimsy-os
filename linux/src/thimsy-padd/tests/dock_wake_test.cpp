@@ -110,7 +110,7 @@ class Host : public RouterHost {
         ++padEventCalls;
         for (const OutEvent& e : evs) calls.push_back(padd_test::fmt(e));
     }
-    void mirrorEvents(int, const std::vector<OutEvent>&) override {}
+    void playerEvents(int, const std::vector<OutEvent>&) override {}
     std::string get(const std::string& key) override {
         auto it = store.find(key);
         return it == store.end() ? std::string() : it->second;
@@ -120,8 +120,8 @@ class Host : public RouterHost {
         calls.push_back("set " + key + "=" + value);
     }
     void summonTap(int, int, int32_t) override {}
-    bool createMirror(int, int, std::string*) override { return false; }
-    void destroyMirror(int, int) override {}
+    bool createPlayer(int, const Layout&, std::string*) override { return false; }
+    void destroyPlayer(int) override {}
     int requests(const std::string& verb) const {
         return static_cast<int>(std::count(calls.begin(), calls.end(), "set " + std::string(pp::kSessionRequestKey) + "=" + verb));
     }

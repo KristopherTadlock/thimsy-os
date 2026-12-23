@@ -650,6 +650,7 @@ After the list: an appendix of open questions that have a recommendation but no 
 - Sources: linux_handheld_plan.md open questions 4, 24, 25, 27, 31 (l.1548, l.1572, l.1575, l.1591), §17.6 (l.1873+); DECISIONS.md Deferred table (l.265-286). (Q12's protocol is A87.)
 
 **A128. Vulkan rotation on the Qualcomm families: a compositor per game first (Q35).** DEFAULT
+- **Replaced by your decision of 2026-12-22** ("panels mounted sideways is a common issue. Let's fix that in the OS rather than accept it"; DECISIONS.md CU-TURN). The plane hook turns Vulkan on every family, Qualcomm included (there by its copy, unless a plane's test commit passes); there is no compositor per game. No device has shown it yet. One case is still open: RetroArch's own menu and messages on H700, RK3326 and S922X (CU-TURN-5). Wave 3 measures it there. The rest of this entry is the old plan.
 - Decided: "Deferred 2026-11-25 by Claude (autonomous; for owner audit)", wave 3. Default for each Qualcomm family: a compositor per game, gamescope evaluated first, Weston's kiosk-shell second; a Mesa `wsi_display` rotation patch or a present-time Vulkan layer only if both cost too much. Test on the Odin 2 Portal with a Vulkan and a GLES standalone; pass is the right orientation, touch included, at most 5% frame-time cost *(guess at the threshold)*; the cheapest passing option becomes the family's display setting.
 - Why: ROCKNIX maintains gamescope with DPU-rotation patches; no compositor sits in front of games today (D4).
 - You would notice: nothing visible until wave 3.

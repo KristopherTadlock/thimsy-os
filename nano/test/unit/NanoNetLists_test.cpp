@@ -105,3 +105,79 @@ TEST(NanoNetLists, ReadsDevicesWithARealAddressOnly) {
     EXPECT_EQ(l.rows[1].name, "AA:BB:CC:DD:EE:01");
     EXPECT_FALSE(l.rows[1].bonded);
 }
+
+TEST(NanoNetLists, ReadsTheJoinedNetwork) {
+    const auto st = nanonet::parseWifiStatus(
+            "Wifi is enabled\n"
+            "Wifi scanning is always available\n"
+            "==== ClientModeManager instance: ConcreteClientModeManager{id=1 iface=wlan0} ====\n"
+            "Wifi is connected to \"Home, upstairs\"\n"
+            "WifiInfo: SSID: \"Home, upstairs\", BSSID: 02:00:00:00:00:01, MAC: 02:00:00:00:00:02, "
+            "IP: /192.168.1.5, Security type: 2, Supplicant state: COMPLETED, Wi-Fi standard: 5, "
+            "RSSI: -61, Link speed: 390Mbps\n");
+    EXPECT_TRUE(st.known);
+    EXPECT_TRUE(st.on);
+    EXPECT_EQ(st.ssid, "Home, upstairs");
+    EXPECT_EQ(st.rssi, -61);
+    EXPECT_EQ(st.ip, "192.168.1.5");
+}
+
+TEST(NanoNetLists, NoNetworkIsNotReadAsOne) {
+    // "SSID:" is in "BSSID:" too: a network without a name is not one called after its address.
+    const auto unnamed = nanonet::parseWifiStatus(
+            "Wifi is enabled\n"
+            "WifiInfo: SSID: <unknown ssid>, BSSID: 02:00:00:00:00:01, IP: /0.0.0.0, "
+            "Supplicant state: COMPLETED, RSSI: -127\n");
+    EXPECT_TRUE(unnamed.on);
+    EXPECT_EQ(unnamed.ssid, "");
+    EXPECT_EQ(unnamed.ip, "");
+    EXPECT_EQ(unnamed.rssi, -127);
+
+    EXPECT_EQ(nanonet::parseWifiStatus("Wifi is enabled\n"
+                                       "WifiInfo: SSID: \"Home\", BSSID: 02:00:00:00:00:01, "
+                                       "Supplicant state: FOUR_WAY_HANDSHAKE, RSSI: -50\n").ssid, "");
+    EXPECT_EQ(nanonet::parseWifiStatus("Wifi is enabled\nWifi is not connected\n").ssid, "");
+}
+
+TEST(NanoNetLists, ReadsTheRadioOnlyFromAnAnswer) {
+    const auto off = nanonet::parseWifiStatus("Wifi is disabled\nWifi scanning is always available\n");
+    EXPECT_TRUE(off.known);
+    EXPECT_FALSE(off.on);
+    EXPECT_FALSE(nanonet::parseWifiStatus("").known);
+    const auto early = nanonet::parseWifiStatus("cmd: Can't find service: wifi\n");
+    EXPECT_FALSE(early.known);
+    EXPECT_FALSE(early.on);
+}
+
+TEST(NanoNetLists, ANetworksNameCannotPassForTheStatus) {
+    const auto st = nanonet::parseWifiStatus(
+            "Wifi is enabled\n"
+            "Wifi is connected to \"x SSID: y, BSSID: z\"\n"
+            "WifiInfo: SSID: \"Wifi is disabled, BSSID: RSSI: -9 IP: /9.9.9.9\", BSSID: 02:00:00:00:00:01, "
+            "IP: /10.0.0.2, Supplicant state: COMPLETED, RSSI: -70, Link speed: 1Mbps\n");
+    EXPECT_TRUE(st.on);
+    EXPECT_EQ(st.ssid, "Wifi is disabled, BSSID: RSSI: -9 IP: /9.9.9.9");
+    EXPECT_EQ(st.rssi, -70);
+    EXPECT_EQ(st.ip, "10.0.0.2");
+}
+
+TEST(NanoNetLists, ReadsAScanWithAnyName) {
+    const auto rows = nanonet::parseWifiScan<Wifi>(
+            "    BSSID              Frequency      RSSI           Age(sec)     SSID                 Flags\n"
+            "  02:00:00:00:00:01       5180       -52(0:-54/1:-57)    1.234    The Wireless Signal   [WPA2-PSK-CCMP][ESS]\n"
+            "  02:00:00:00:00:02       2412       -70    >1000.0    Free [WPA2] wifi      [ESS]\n"
+            "  02:00:00:00:00:03       2412       -70    2.000                            [WPA2-PSK-CCMP][ESS]\n"
+            "  02:00:00:00:00:04       2412       12     2.000    Office                [RSN-EAP/SHA256-CCMP][ESS]\r\n"
+            "No scan results\n");
+    ASSERT_EQ(rows.size(), 3u);   // the third hides its name
+    EXPECT_EQ(rows[0].ssid, "The Wireless Signal");
+    EXPECT_EQ(rows[0].bssid, "02:00:00:00:00:01");
+    EXPECT_EQ(rows[0].rssi, -52);
+    EXPECT_EQ(rows[0].security, 2);
+    EXPECT_EQ(rows[0].savedNetId, -1);
+    EXPECT_EQ(rows[1].ssid, "Free [WPA2] wifi");   // an open network, joined by its whole name
+    EXPECT_EQ(rows[1].security, 0);
+    EXPECT_EQ(rows[2].ssid, "Office");
+    EXPECT_EQ(rows[2].security, 2);   // a company network is never shown as open
+    EXPECT_EQ(rows[2].rssi, -127);
+}

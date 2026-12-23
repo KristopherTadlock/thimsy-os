@@ -20,15 +20,14 @@ SCUMMVM_LICENSE_FILES = COPYING
 # sdl2-compat (thimsy-sdl2's choice, decision I43, SDL-PATCH).
 SCUMMVM_DEPENDENCIES = host-pkgconf thimsy-sdl2 libgles zlib libpng freetype
 
-# ScummVM's configure is its own, not autoconf. The SDL back end with OpenGL
-# ES 2; option names as remembered (guess, checked at the first build).
+# ScummVM's configure is its own, not autoconf, and stops at an option it does
+# not know (read at v2026.3.0). The SDL back end with OpenGL ES 2.
 SCUMMVM_CONF_OPTS = \
 	--host=$(GNU_TARGET_NAME) \
 	--backend=sdl \
 	--prefix=/usr \
 	--enable-release \
 	--disable-debug \
-	--enable-opengl \
 	--opengl-mode=gles2 \
 	--with-sdl-prefix=$(STAGING_DIR)/usr \
 	--disable-sparkle \

@@ -1,15 +1,11 @@
-# TODO(G10): the hashes are filled in at the first download, which is not
-# allowed now. With BR2_DOWNLOAD_FORCE_CHECK_HASHES the build refuses these
-# files until then, and linux/tools/lint_packages.py reports the package as
-# pending (linux/build.sh --fetch, then linux/tools/pin_hashes.py, BUILD-4).
-# GLideN64's file name follows MUPEN64PLUS_GLIDEN64_VERSION. One line per file:
-# sha256  <hash>  mupen64plus-2.6.0.tar.gz
-# sha256  <hash>  mupen64plus-ui-console-2.6.0.tar.gz
-# sha256  <hash>  mupen64plus-input-sdl-2.6.0.tar.gz
-# sha256  <hash>  mupen64plus-audio-sdl-2.6.0.tar.gz
-# sha256  <hash>  mupen64plus-rsp-hle-2.6.0.tar.gz
-# sha256  <hash>  mupen64plus-video-rice-2.6.0.tar.gz
-# sha256  <hash>  GLideN64-a04081ad6a966a9413bea63a55f502e0dc98bb18.tar.gz
-# sha256  <hash>  LICENSES
-# sha256  <hash>  ui-console/LICENSES
-# sha256  <hash>  GLideN64/LICENSE
+# Hashed from the downloads on 2026-12-22 (linux/tools/pin_hashes.py).
+sha256  e8445c01955ee5f9cb2cc8fa6e5d470223cb3560ddda49adbca1e85fce6b1a6d  mupen64plus-2.6.0.tar.gz
+sha256  b9d525fbe76df49fc72f80fd46afd7f0abb1c388f82050cd1edc92ecff0754e5  mupen64plus-ui-console-2.6.0.tar.gz
+sha256  19151f63bf8638ef1b81c33284a8cce1aafdfbe62047488eb36311e2e5467469  mupen64plus-input-sdl-2.6.0.tar.gz
+sha256  0803b84870bf035e5352f91bd9bf2d3f0661b48ae5a17bc6363e931478daf137  mupen64plus-audio-sdl-2.6.0.tar.gz
+sha256  55099a5089b1dd841080d4dcb8be367c65559c1ce3d29bef34682a0a5d0f80e5  mupen64plus-rsp-hle-2.6.0.tar.gz
+sha256  7d223db736bfab795942eb93ddc4b808666e9067e2f8c7657c0a59d8ba301ddf  mupen64plus-video-rice-2.6.0.tar.gz
+sha256  ef76a7d40edb7f170a5573d20b7fbbd495df3b1a49c4f5f8d02c9a8eb48079e6  GLideN64-a04081ad6a966a9413bea63a55f502e0dc98bb18.tar.gz
+sha256  9965cd2096de0bf94290b9004c27760c7e738202313b32137ba909686e3aa86a  LICENSES
+sha256  409e88366ea29be85cf52f97ba8ca7a8480971b6acc40df677c6ab16fd12a1eb  ui-console/LICENSES
+sha256  7cbdf16d66376d39046abb11a26e5f5823fb631bfc48d4309f5c227957e66d45  GLideN64/LICENSE

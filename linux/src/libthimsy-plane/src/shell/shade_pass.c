@@ -30,6 +30,7 @@
 
 #include <errno.h>
 #include <fcntl.h> /* O_RDWR, which xf86drm.h's DRM_RDWR names */
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -73,7 +74,7 @@ static GLuint s_dead_textures[TP_FB_MAX * 2];
 static int s_dead_texture_count;
 static tp_scanout s_retired[TP_RING];          /* an old ring, freed after the next flip */
 static int s_retired_count;
-static int s_context_failed; /* no hook context on this display: not tried again until a teardown */
+static EGLDisplay s_context_failed = EGL_NO_DISPLAY; /* no hook context on it: not tried again until a teardown */
 static int s_unknown_fbs;    /* path S1: the game's frames in a row whose framebuffer cannot be read */
 #define UNKNOWN_FBS_MAX 30
 /* The turned copy's old ring, in slots of its own: sharing the shader's, a size change with both on
@@ -135,7 +136,7 @@ static int make_current(egl_saved* sv) {
     sv->draw = eglGetCurrentSurface(EGL_DRAW);
     sv->read = eglGetCurrentSurface(EGL_READ);
     eglBindAPI(EGL_OPENGL_ES_API);
-    if (!eglMakeCurrent(tp_g.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, tp_g.ctx)) {
+    if (!eglMakeCurrent(tp_g.gl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, tp_g.ctx)) {
         eglBindAPI(sv->api);
         return 0;
     }
@@ -147,19 +148,88 @@ static void restore_current(const egl_saved* sv) {
     if (sv->ctx != EGL_NO_CONTEXT)
         eglMakeCurrent(sv->dpy, sv->draw, sv->read, sv->ctx);
     else
-        eglMakeCurrent(tp_g.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        eglMakeCurrent(tp_g.gl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     eglBindAPI(sv->api);
 }
 
 /* Nothing is left half made: every caller (the shader, the turned copy, a sample, a shot) may rely on a
  * context that exists, with its entry points and caps. */
 static int context_failed(const char* why) {
-    if (tp_g.compile_ctx != EGL_NO_CONTEXT) eglDestroyContext(tp_g.dpy, tp_g.compile_ctx);
-    if (tp_g.ctx != EGL_NO_CONTEXT) eglDestroyContext(tp_g.dpy, tp_g.ctx);
+    if (tp_g.compile_ctx != EGL_NO_CONTEXT) eglDestroyContext(tp_g.gl_dpy, tp_g.compile_ctx);
+    if (tp_g.ctx != EGL_NO_CONTEXT) eglDestroyContext(tp_g.gl_dpy, tp_g.ctx);
     tp_g.ctx = tp_g.compile_ctx = EGL_NO_CONTEXT;
-    s_context_failed = 1;
+    s_context_failed = tp_g.gl_dpy;
     tp_shade_demote(&tp_g.shade, TP_PATH_S2, why);
     return 0;
+}
+
+/* ---- The hook's own display ------------------------------------------------------------------------
+ *
+ * A Vulkan program has no EGL display to share. Where the hook turns its frames by a copy, shades them or
+ * takes a screenshot of them, it makes a display with no window system (EGL_MESA_platform_surfaceless) for
+ * its contexts, and a GBM device on an open of the card of its own for its buffers: nothing is made on the
+ * program's descriptor but the framebuffers. Made when first needed; tp_g.dpy stays the game's own, so what
+ * depends on the game having one (path (c), path S2) is unchanged. */
+
+#ifndef EGL_PLATFORM_SURFACELESS_MESA
+#define EGL_PLATFORM_SURFACELESS_MESA 0x31DD
+#endif
+
+static EGLDisplay s_own_dpy = EGL_NO_DISPLAY; /* kept once made: a program may share it by now */
+static int s_own_failed;
+static int s_own_card = -1;
+static struct gbm_device* s_own_gbm;
+
+static EGLDisplay own_display(void) {
+    PFNEGLGETPLATFORMDISPLAYEXTPROC get;
+    EGLint major = 0, minor = 0;
+    EGLDisplay d;
+    if (s_own_dpy != EGL_NO_DISPLAY || s_own_failed) return s_own_dpy;
+    s_own_failed = 1;
+    if (!has_word(eglQueryString(EGL_NO_DISPLAY, EGL_EXTENSIONS), "EGL_MESA_platform_surfaceless")) {
+        tp_log("the hook's own GL: EGL has no surfaceless platform");
+        return EGL_NO_DISPLAY;
+    }
+    get = (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
+    d = get != NULL ? get(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL) : EGL_NO_DISPLAY;
+    if (d == EGL_NO_DISPLAY || !eglInitialize(d, &major, &minor)) {
+        tp_log("the hook's own GL: no surfaceless display (0x%x)", (unsigned)eglGetError());
+        return EGL_NO_DISPLAY;
+    }
+    s_own_failed = 0;
+    s_own_dpy = d;
+    return d;
+}
+
+/* The hook's GBM device: on its own open of the card fd is a descriptor of, which is never the master.
+ * NULL where the card cannot be opened (a lease whose node is not there): dumb buffers then. */
+static struct gbm_device* own_gbm(int fd) {
+    char* name;
+    if (s_own_gbm != NULL) return s_own_gbm;
+    if (!tp_g.own_gl || s_own_card == -2 || tp_real.gbm_create_device == NULL) return NULL;
+    name = drmGetDeviceNameFromFd2(fd);
+    s_own_card = name != NULL && tp_real.open != NULL ? tp_real.open(name, O_RDWR | O_CLOEXEC) : -1;
+    free(name);
+    if (s_own_card >= 0) {
+        drmDropMaster(s_own_card); /* an open with no master about would have made it one */
+        s_own_gbm = tp_real.gbm_create_device(s_own_card);
+        if (s_own_gbm == NULL) {
+            close(s_own_card);
+            s_own_card = -1;
+        }
+    }
+    if (s_own_gbm == NULL) {
+        s_own_card = -2; /* not tried again until the next program */
+        tp_log("the hook's own GL: no GBM device on the card: linear buffers");
+    }
+    return s_own_gbm;
+}
+
+static void own_gbm_free(void) {
+    if (s_own_gbm != NULL && tp_real.gbm_device_destroy != NULL) tp_real.gbm_device_destroy(s_own_gbm);
+    if (s_own_card >= 0) close(s_own_card);
+    s_own_gbm = NULL;
+    s_own_card = -1;
 }
 
 static int ensure_context(void) {
@@ -169,8 +239,9 @@ static int ensure_context(void) {
     EGLenum api;
     egl_saved sv;
     if (tp_g.ctx != EGL_NO_CONTEXT) return 1;
-    if (tp_g.dpy == EGL_NO_DISPLAY || s_context_failed) return 0;
-    exts = eglQueryString(tp_g.dpy, EGL_EXTENSIONS);
+    tp_g.gl_dpy = tp_g.dpy != EGL_NO_DISPLAY || !tp_g.own_gl ? tp_g.dpy : own_display();
+    if (tp_g.gl_dpy == EGL_NO_DISPLAY || tp_g.gl_dpy == s_context_failed) return 0;
+    exts = eglQueryString(tp_g.gl_dpy, EGL_EXTENSIONS);
     if (!has_word(exts, "EGL_KHR_surfaceless_context") || !has_word(exts, "EGL_EXT_image_dma_buf_import"))
         return context_failed("EGL lacks surfaceless contexts or dma-buf import");
     p_eglCreateImageKHR = (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
@@ -188,17 +259,17 @@ static int ensure_context(void) {
     } else {
         static const EGLint kChoose[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_NONE};
         EGLint n = 0;
-        if (!eglChooseConfig(tp_g.dpy, kChoose, &tp_g.config, 1, &n) || n < 1)
+        if (!eglChooseConfig(tp_g.gl_dpy, kChoose, &tp_g.config, 1, &n) || n < 1)
             return context_failed("no EGL config for the hook's context");
     }
     api = eglQueryAPI();
     eglBindAPI(EGL_OPENGL_ES_API);
-    tp_g.ctx = eglCreateContext(tp_g.dpy, tp_g.config, EGL_NO_CONTEXT, kAttribs3);
-    if (tp_g.ctx == EGL_NO_CONTEXT) tp_g.ctx = eglCreateContext(tp_g.dpy, tp_g.config, EGL_NO_CONTEXT, kAttribs2);
+    tp_g.ctx = eglCreateContext(tp_g.gl_dpy, tp_g.config, EGL_NO_CONTEXT, kAttribs3);
+    if (tp_g.ctx == EGL_NO_CONTEXT) tp_g.ctx = eglCreateContext(tp_g.gl_dpy, tp_g.config, EGL_NO_CONTEXT, kAttribs2);
     if (tp_g.ctx != EGL_NO_CONTEXT) {
-        tp_g.compile_ctx = eglCreateContext(tp_g.dpy, tp_g.config, tp_g.ctx, kAttribs3);
+        tp_g.compile_ctx = eglCreateContext(tp_g.gl_dpy, tp_g.config, tp_g.ctx, kAttribs3);
         if (tp_g.compile_ctx == EGL_NO_CONTEXT)
-            tp_g.compile_ctx = eglCreateContext(tp_g.dpy, tp_g.config, tp_g.ctx, kAttribs2);
+            tp_g.compile_ctx = eglCreateContext(tp_g.gl_dpy, tp_g.config, tp_g.ctx, kAttribs2);
     }
     eglBindAPI(api);
     if (tp_g.ctx == EGL_NO_CONTEXT || tp_g.compile_ctx == EGL_NO_CONTEXT)
@@ -209,6 +280,33 @@ static int ensure_context(void) {
     tp_g.shade.resources_live = 1;
     tp_log("context: GLES %d.%d", tp_g.caps.gles_major, tp_g.caps.gles_minor);
     return 1;
+}
+
+void tp_shade_own_allow_locked(void) { tp_g.own_gl = 1; }
+
+int tp_shade_own_begin_locked(int fd) {
+    (void)fd;
+    tp_g.own_gl = 1;
+    return ensure_context();
+}
+
+void tp_shade_own_end_locked(void) {
+    if (tp_g.ctx != EGL_NO_CONTEXT && tp_g.gl_dpy == s_own_dpy) tp_shade_free_locked();
+    tp_g.own_gl = 0;
+}
+
+int tp_shade_import_mods_locked(uint32_t format, uint64_t* out, int max) {
+    PFNEGLQUERYDMABUFMODIFIERSEXTPROC query;
+    EGLuint64KHR mods[64];
+    EGLBoolean external[64];
+    EGLint n = 0;
+    int i, k = 0;
+    if (!ensure_context() || !s_have_modifiers) return 0;
+    query = (PFNEGLQUERYDMABUFMODIFIERSEXTPROC)eglGetProcAddress("eglQueryDmaBufModifiersEXT");
+    if (query == NULL || !query(tp_g.gl_dpy, (EGLint)format, 64, mods, external, &n)) return 0;
+    for (i = 0; i < n && i < 64 && k < max; i++)
+        if (!external[i]) out[k++] = mods[i];
+    return k;
 }
 
 /* ---- Deferred frees (they need the frame context) --------------------------------------------- */
@@ -425,7 +523,7 @@ void tp_shade_compile_on_thread(const char* dir) {
     }
     gen = tp_g.ctx_gen;
     cctx = tp_g.compile_ctx;
-    dpy = tp_g.dpy;
+    dpy = tp_g.gl_dpy;
     caps = tp_g.caps;
     if (tp_g.settings.debug) {
         debug_dir = "/tmp/thimsy-shader-debug";
@@ -535,7 +633,7 @@ static EGLImageKHR create_image(const int fds[4], uint32_t w, uint32_t h, uint32
         }
     }
     a[n++] = EGL_NONE;
-    return p_eglCreateImageKHR(tp_g.dpy, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, (EGLClientBuffer)NULL, a);
+    return p_eglCreateImageKHR(tp_g.gl_dpy, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, (EGLClientBuffer)NULL, a);
 }
 
 static void close_handles(int fd, const tp_fb* fb) {
@@ -557,7 +655,7 @@ static void drop_image(const tp_fb* fb) {
     if (fb->cookie != 0) {
         const int slot = (int)fb->cookie - 1;
         if (tp_g.fb_images[slot] != EGL_NO_IMAGE_KHR && p_eglDestroyImageKHR)
-            p_eglDestroyImageKHR(tp_g.dpy, tp_g.fb_images[slot]);
+            p_eglDestroyImageKHR(tp_g.gl_dpy, tp_g.fb_images[slot]);
         tp_g.fb_images[slot] = EGL_NO_IMAGE_KHR;
         if (tp_g.fb_textures[slot] && s_dead_texture_count < (int)(sizeof(s_dead_textures) / sizeof(s_dead_textures[0])))
             s_dead_textures[s_dead_texture_count++] = tp_g.fb_textures[slot];
@@ -606,13 +704,18 @@ static GLuint fb_texture(int fd, tp_fb* fb) {
     GLuint tex = 0;
     if (fb->cookie != 0) return tp_g.fb_textures[fb->cookie - 1];
     slot = (int)(fb - tp_g.fbs.fbs);
-    for (p = 0; p < 4 && fb->handles[p] != 0 && whole; p++) {
+    if (tp_g.own_gl && !fb->own_handles) {
+        /* A Vulkan driver may have closed the handles it made the framebuffer with, and a closed handle's
+         * number may name another buffer by now: the card gives new ones. */
+        drmModeFB2Ptr info = drmModeGetFB2(fd, fb->fb_id);
+        if (info != NULL && info->handles[0] != 0) {
+            for (p = 0; p < 4 && fb->handles[p] != 0 && whole; p++) {
         for (q = 0; q < p; q++) { /* planes of one buffer share its fd */
             if (fb->handles[q] != fb->handles[p]) continue;
             fds[p] = dup(fds[q]);
             break;
         }
-        if (fds[p] < 0 && drmPrimeHandleToFD(fd, fb->handles[p], DRM_CLOEXEC, &fds[p]) != 0) fds[p] = -1;
+        if (fds[p] < 0 && drmPrimeHandleToFD(fd, fb->handles[p], DRM_CLOEXEC | DRM_RDWR, &fds[p]) != 0) fds[p] = -1;
         whole = fds[p] >= 0; /* never a part of its planes */
     }
     img = whole && fds[0] >= 0 ? create_image(fds, fb->width, fb->height, fb->format, fb->pitches, fb->offsets,
@@ -627,7 +730,7 @@ static GLuint fb_texture(int fd, tp_fb* fb) {
     glBindTexture(GL_TEXTURE_2D, 0);
     if (glGetError() != GL_NO_ERROR) {
         glDeleteTextures(1, &tex);
-        p_eglDestroyImageKHR(tp_g.dpy, img);
+        p_eglDestroyImageKHR(tp_g.gl_dpy, img);
         return 0;
     }
     tp_g.fb_images[slot] = img;
@@ -658,7 +761,7 @@ static void free_scanout(tp_scanout* s) {
     if (s->tex) glDeleteTextures(1, &s->tex);
     if (s->fbo) glDeleteFramebuffers(1, &s->fbo);
     if (s->renderbuffer) glDeleteRenderbuffers(1, &s->renderbuffer);
-    if (s->image != EGL_NO_IMAGE_KHR && p_eglDestroyImageKHR) p_eglDestroyImageKHR(tp_g.dpy, s->image);
+    if (s->image != EGL_NO_IMAGE_KHR && p_eglDestroyImageKHR) p_eglDestroyImageKHR(tp_g.gl_dpy, s->image);
     if (s->fb_id && tp_real.drmModeRmFB) tp_real.drmModeRmFB(tp_g.drm_fd, s->fb_id);
     if (s->bo) gbm_bo_destroy(s->bo);
     if (s->dumb_handle) {
@@ -707,34 +810,52 @@ static void free_ring(int keep_on_screen) {
 }
 
 /* A scanout buffer of w x h in the game buffer's format and modifier (w x h is the game's size, or the
- * size 7.2's geometry draws at). */
-static int make_scanout(int fd, const tp_fb* game, uint32_t w, uint32_t h, tp_scanout* s) {
-    /* On another screen's lease (Keep Running) a linear buffer is a dumb one: Mesa keeps a duplicate of the
-     * first lease's descriptor, so the handles of the buffers it makes may be that file's, and these
-     * are the ones the screen shows. */
-    struct gbm_device* gbm = tp_g.moved.on && !tiled(game->has_modifier, game->modifier) ? NULL : gbm_for(fd);
+ * size 7.2's geometry draws at). list, when count is not 0: the modifiers the plane it goes on takes, for a
+ * buffer that goes on another plane than the game's own would (the turned copy of a program whose turn the
+ * hook owns, turn_kms.c). A buffer of the hook's own GBM device reaches the game's descriptor as a dma-buf. */
+static int make_scanout(int fd, const tp_fb* game, uint32_t w, uint32_t h, tp_scanout* s, const uint64_t* list, int count) {
+    /* On another screen's lease (Keep Running) the game's own device is left out: Mesa keeps a duplicate of the
+     * first lease's descriptor, so the handles of what it makes may be that file's. */
+    struct gbm_device* gbm = tp_g.moved.on ? NULL : gbm_for(fd);
     uint32_t handles[4] = {0, 0, 0, 0}, pitches[4] = {0, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
     uint64_t mods[4] = {0, 0, 0, 0};
     uint64_t modifier = DRM_FORMAT_MOD_LINEAR;
     int has_mod = 0;
     int fds[4] = {-1, -1, -1, -1};
-    const int game_tiled = tiled(game->has_modifier, game->modifier);
-    int r;
+    int game_tiled = tiled(game->has_modifier, game->modifier);
+    int r, i, foreign = 0;
     memset(s, 0, sizeof(*s));
+    if (gbm == NULL && (gbm = own_gbm(fd)) != NULL) foreign = 1;
+    if (count > 0)
+        for (i = 0, game_tiled = 1; i < count; i++)
+            if (list[i] == DRM_FORMAT_MOD_LINEAR) game_tiled = 0; /* a linear one will do */
     if (gbm) {
-        if (game_tiled)
+        if (count > 0) {
+            s->bo = gbm_bo_create_with_modifiers(gbm, w, h, game->format, list, (unsigned)count);
+            if (s->bo == NULL && !game_tiled)
+                s->bo = gbm_bo_create(gbm, w, h, game->format,
+                                      GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING | GBM_BO_USE_LINEAR);
+        } else if (game_tiled)
             s->bo = gbm_bo_create_with_modifiers(gbm, w, h, game->format, &game->modifier, 1);
         else
             s->bo = gbm_bo_create(gbm, w, h, game->format,
                                   GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING |
-                                      (game->has_modifier && game->modifier == DRM_FORMAT_MOD_LINEAR ? GBM_BO_USE_LINEAR : 0));
+                                      (tp_g.moved.on || (game->has_modifier && game->modifier == DRM_FORMAT_MOD_LINEAR)
+                                           ? GBM_BO_USE_LINEAR
+                                           : 0));
         if (s->bo == NULL || gbm_bo_get_plane_count(s->bo) != 1) goto fail;
         handles[0] = gbm_bo_get_handle(s->bo).u32;
         pitches[0] = gbm_bo_get_stride(s->bo);
         offsets[0] = gbm_bo_get_offset(s->bo, 0);
         modifier = gbm_bo_get_modifier(s->bo);
-        has_mod = game->has_modifier && modifier != DRM_FORMAT_MOD_INVALID;
-        fds[0] = gbm_bo_get_fd(s->bo);
+        has_mod = (game->has_modifier || count > 0) && modifier != DRM_FORMAT_MOD_INVALID;
+        /* Exported for writing too, which GBM's own export leaves out on a software driver: that one maps it. */
+        if (drmPrimeHandleToFD(foreign ? s_own_card : fd, handles[0], DRM_CLOEXEC | DRM_RDWR, &fds[0]) != 0)
+            fds[0] = gbm_bo_get_fd(s->bo);
+        if (foreign && (fds[0] < 0 || drmPrimeFDToHandle(fd, fds[0], &handles[0]) != 0)) {
+            foreign = 0; /* no handle of fd's was made */
+            goto fail;
+        }
     } else {
         /* No GBM device seen: a dumb buffer on the game's fd, as overlay.md 2A.3 does for the menu.
          * Dumb buffers are linear, so a tiled game buffer cannot be matched. */
@@ -759,6 +880,12 @@ static int make_scanout(int fd, const tp_fb* game, uint32_t w, uint32_t h, tp_sc
         r = tp_real.drmModeAddFB2(fd, w, h, game->format, handles, pitches, offsets, &s->fb_id, 0);
     else
         r = -ENOSYS;
+    if (foreign) { /* the framebuffer keeps the buffer */
+        struct drm_gem_close gc;
+        memset(&gc, 0, sizeof(gc));
+        gc.handle = handles[0];
+        drmIoctl(fd, DRM_IOCTL_GEM_CLOSE, &gc);
+    }
     if (r != 0) {
         s->fb_id = 0;
         goto fail;
@@ -790,7 +917,7 @@ static int ensure_ring(int fd, const tp_fb* game, uint32_t w, uint32_t h) {
         return 1;
     free_ring(1);
     for (i = 0; i < TP_RING; i++) {
-        if (!make_scanout(fd, game, w, h, &tp_g.ring[i])) {
+        if (!make_scanout(fd, game, w, h, &tp_g.ring[i], NULL, 0)) {
             free_ring(0);
             return 0;
         }
@@ -1286,13 +1413,15 @@ static void turn_free_ring(int keep_on_screen) {
 /* Three scanout buffers of w x h (the real mode's shape) in the source's format and modifier. */
 static int turn_ensure_ring(int fd, const tp_fb* like, uint32_t w, uint32_t h) {
     const uint64_t mod = like->has_modifier ? like->modifier : DRM_FORMAT_MOD_INVALID;
-    int i;
+    uint64_t list[64];
+    int i, count;
     if (tp_g.turn_ring_count == TP_RING && tp_g.turn_w == w && tp_g.turn_h == h && tp_g.turn_format == like->format &&
         tp_g.turn_modifier == mod)
         return 1;
+    count = tp_turn_copy_mods_locked(like->format, mod, list, 64);
     turn_free_ring(tp_g.turn_ring_count > 0);
     for (i = 0; i < TP_RING; i++) {
-        if (!make_scanout(fd, like, w, h, &tp_g.turn_ring[i])) {
+        if (!make_scanout(fd, like, w, h, &tp_g.turn_ring[i], list, count)) {
             turn_free_ring(0);
             return 0;
         }
@@ -1358,10 +1487,13 @@ void tp_turn_refused_locked(const char* what) {
  * full-screen frame has. */
 static void turn_rect_locked(int fd, const tp_fb* src) {
     int mode_w = 0, mode_h = 0;
-    uint32_t game_w, game_h;
+    uint32_t game_w, game_h, own_w, own_h;
     tp_g.rect_rewrite = 0;
     if ((tp_g.plane_rect_mask & 0xffu) != 0xffu) return;
-    if (tp_g.have_setcrtc) {
+    if (tp_turn_mode_locked(&own_w, &own_h)) { /* known before the program's first mode set is in */
+        mode_w = (int)own_w;
+        mode_h = (int)own_h;
+    } else if (tp_g.have_setcrtc) {
         mode_w = tp_g.setcrtc_mode.hdisplay;
         mode_h = tp_g.setcrtc_mode.vdisplay;
     } else {
@@ -1374,11 +1506,65 @@ static void turn_rect_locked(int fd, const tp_fb* src) {
     tp_g.rect_rewrite = 1;
 }
 
+/* The rectangle that shows the copy (rect_out, rect_rewrite) of src in a w x h buffer. */
+static void turn_place_locked(int fd, const tp_fb* src, int degrees, int live, uint32_t w, uint32_t h) {
+    if (live) {
+        /* The fitted buffer is the whole mode: the plane takes all of it. */
+        uint32_t own_w = w, own_h = h;
+        tp_turn_mode_locked(&own_w, &own_h);
+        tp_g.rect_rewrite = 0;
+        if ((tp_g.plane_rect_mask & 0xffu) == 0xffu) {
+            tp_g.rect_out[0] = 0;
+            tp_g.rect_out[1] = 0;
+            tp_g.rect_out[2] = (uint64_t)w << 16;
+            tp_g.rect_out[3] = (uint64_t)h << 16;
+            tp_g.rect_out[4] = 0;
+            tp_g.rect_out[5] = 0;
+            tp_g.rect_out[6] = own_w;
+            tp_g.rect_out[7] = own_h;
+            tp_g.rect_rewrite = 1;
+        }
+    } else if (degrees != 0) {
+        turn_rect_locked(fd, src);
+    } else {
+        tp_g.rect_rewrite = 0; /* the copy is the game's size: the game's own rectangle shows it */
+    }
+}
+
+/* The program's frame is ready once fence signals (its IN_FENCE_FD, which the copy's commit no longer
+ * carries): the copy waits for it on the GPU, or here where EGL cannot take it. */
+static void wait_fence(int fence) {
+    PFNEGLCREATESYNCKHRPROC create = (PFNEGLCREATESYNCKHRPROC)eglGetProcAddress("eglCreateSyncKHR");
+    PFNEGLWAITSYNCKHRPROC wait = (PFNEGLWAITSYNCKHRPROC)eglGetProcAddress("eglWaitSyncKHR");
+    PFNEGLDESTROYSYNCKHRPROC destroy = (PFNEGLDESTROYSYNCKHRPROC)eglGetProcAddress("eglDestroySyncKHR");
+    const char* exts = eglQueryString(tp_g.gl_dpy, EGL_EXTENSIONS);
+    struct pollfd p;
+    if (create != NULL && wait != NULL && destroy != NULL && has_word(exts, "EGL_ANDROID_native_fence_sync") &&
+        has_word(exts, "EGL_KHR_wait_sync")) {
+        EGLint a[3] = {EGL_SYNC_NATIVE_FENCE_FD_ANDROID, -1, EGL_NONE};
+        EGLSyncKHR sync;
+        a[1] = fcntl(fence, F_DUPFD_CLOEXEC, 3); /* EGL owns the one it is given */
+        sync = a[1] >= 0 ? create(tp_g.gl_dpy, EGL_SYNC_NATIVE_FENCE_ANDROID, a) : EGL_NO_SYNC_KHR;
+        if (sync != EGL_NO_SYNC_KHR) {
+            const EGLint ok = wait(tp_g.gl_dpy, sync, 0);
+            destroy(tp_g.gl_dpy, sync);
+            if (ok == EGL_TRUE) return;
+        } else if (a[1] >= 0) {
+            close(a[1]);
+        }
+    }
+    p.fd = fence;
+    p.events = POLLIN;
+    p.revents = 0;
+    poll(&p, 1, 1000);
+}
+
 /* Draws fb_id into the next of the turn's scanout buffers turned by degrees, the launch's turn (0: an
- * exact copy, for Black Frame Insertion), and by delta, the live turn on top (parity item 20). For a game
- * on another screen (moved) the buffer is that screen's mode, linear, in the format every primary plane
- * takes. */
-static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees, int delta) {
+ * exact copy, for Black Frame Insertion), and by delta, the live turn on top (parity item 20). ask: a test
+ * commit's question (tp_turn_ask_locked), answered with one of the ring's buffers and nothing drawn: its
+ * image may never have been drawn itself, and the panel may be showing any of the three. For a game on
+ * another screen (moved) the buffer is that screen's mode, linear, in the format every primary plane takes. */
+static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees, int delta, int ask) {
     egl_saved sv;
     tp_fb like, other;
     tp_fb* fb;
@@ -1390,8 +1576,12 @@ static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees, int delta)
     const int effective = (degrees + delta) % 360;
     const int live = delta != 0 || tp_g.moved.on;
     tp_turn_box box;
+    /* THIMSY_TURN_COPY's program may light the output before its first swap, which is where its display is
+     * learned (SDL3 does): the hook's own display then. A game on another screen may never have one. */
+    if ((degrees != 0 || tp_g.moved.on) && tp_g.ctx == EGL_NO_CONTEXT && tp_g.dpy == EGL_NO_DISPLAY) tp_g.own_gl = 1;
     if (!ensure_context()) return turn_failed_locked("no GLES context with dma-buf import");
     if (!make_current(&sv)) return turn_failed_locked("cannot make the hook's context current");
+    if (!ask && (tp_g.turn_must || tp_g.moved.on) && tp_g.turn_fence >= 0) wait_fence(tp_g.turn_fence);
     if ((s_retired_count || s_turn_retired_count) && tp_g.shade.last_flip_ns > s_retired_at) free_retired();
     tex = shade_ring_texture(fb_id, &like);
     fb = tex ? &like : NULL;
@@ -1437,6 +1627,11 @@ static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees, int delta)
     if (!turn_program_locked() || !turn_ensure_ring(fd, ring, w, h)) {
         restore_current(&sv);
         return turn_failed_locked(tp_g.turn_program ? "no scanout buffer the plane accepts" : "the copy's program did not build");
+    }
+    if (ask) {
+        restore_current(&sv);
+        turn_place_locked(fd, fb, degrees, live, w, h);
+        return tp_g.turn_ring[0].fb_id;
     }
     out = &tp_g.turn_ring[tp_g.turn_ring_next];
     tp_g.turn_ring_next = (tp_g.turn_ring_next + 1) % tp_g.turn_ring_count;
@@ -1494,25 +1689,7 @@ static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees, int delta)
     }
     glFlush(); /* no CPU wait: the dma-buf's implicit fences order the scanout after the draw */
     restore_current(&sv);
-    if (live) {
-        /* The fitted buffer is the whole mode: the plane takes all of it. */
-        tp_g.rect_rewrite = 0;
-        if ((tp_g.plane_rect_mask & 0xffu) == 0xffu) {
-            tp_g.rect_out[0] = 0;
-            tp_g.rect_out[1] = 0;
-            tp_g.rect_out[2] = (uint64_t)w << 16;
-            tp_g.rect_out[3] = (uint64_t)h << 16;
-            tp_g.rect_out[4] = 0;
-            tp_g.rect_out[5] = 0;
-            tp_g.rect_out[6] = w;
-            tp_g.rect_out[7] = h;
-            tp_g.rect_rewrite = 1;
-        }
-    } else if (degrees != 0) {
-        turn_rect_locked(fd, fb);
-    } else {
-        tp_g.rect_rewrite = 0; /* the copy is the game's size: the game's own rectangle shows it */
-    }
+    turn_place_locked(fd, fb, degrees, live, w, h);
     if (tp_g.turn_frames++ == 0) {
         if (degrees != 0 || live)
             tp_log("turned copy: %ux%u frames shown turned %d degrees on %ux%u", fb->width, fb->height, effective, w, h);
@@ -1524,12 +1701,89 @@ static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees, int delta)
 
 uint32_t tp_turn_frame_locked(int fd, uint32_t fb_id) {
     if (!tp_turn_active() || tp_g.turn_failed) return 0;
-    return turn_copy_locked(fd, fb_id, tp_g.turn_deg, tp_g.live_turn_delta);
+    return turn_copy_locked(fd, fb_id, tp_g.turn_deg, tp_g.live_turn_delta, 0);
+}
+
+uint32_t tp_turn_ask_locked(int fd, uint32_t fb_id) {
+    if (!tp_turn_active() || tp_g.turn_failed) return 0;
+    return turn_copy_locked(fd, fb_id, tp_g.turn_deg, tp_g.live_turn_delta, 1);
 }
 
 uint32_t tp_bfi_copy_frame_locked(int fd, uint32_t fb_id) {
     if (tp_turn_active() || tp_g.turn_failed) return 0; /* a turned game's frame is a copy already */
-    return turn_copy_locked(fd, fb_id, 0, 0);
+    return turn_copy_locked(fd, fb_id, 0, 0, 0);
+}
+
+/* fb_id's record: one of the hook's own scanout buffers, the game's framebuffer, or the card's answer. */
+int tp_shade_fb_like_locked(int fd, uint32_t fb_id, tp_fb* like) {
+    const tp_fb* fb;
+    int i;
+    memset(like, 0, sizeof(*like));
+    if (fb_id == 0) return 0;
+    for (i = 0; i < tp_g.ring_count; i++) {
+        if (tp_g.ring[i].fb_id != fb_id) continue;
+        like->width = tp_g.ring_w;
+        like->height = tp_g.ring_h;
+        like->format = tp_g.ring_format;
+        like->modifier = tp_g.ring_modifier;
+        like->has_modifier = tp_g.ring_modifier != DRM_FORMAT_MOD_INVALID;
+        return 1;
+    }
+    for (i = 0; i < tp_g.turn_ring_count; i++) {
+        if (tp_g.turn_ring[i].fb_id != fb_id) continue;
+        like->width = tp_g.turn_w;
+        like->height = tp_g.turn_h;
+        like->format = tp_g.turn_format;
+        like->modifier = tp_g.turn_modifier;
+        like->has_modifier = tp_g.turn_modifier != DRM_FORMAT_MOD_INVALID;
+        return 1;
+    }
+    fb = tp_fbtable_find(&tp_g.fbs, fb_id);
+    if (fb == NULL) fb = lookup_fb(fd, fb_id);
+    if (fb == NULL) return 0;
+    *like = *fb;
+    return 1;
+}
+
+static int is_tiled(const tp_fb* fb) {
+    return fb->has_modifier && fb->modifier != DRM_FORMAT_MOD_LINEAR && fb->modifier != DRM_FORMAT_MOD_INVALID;
+}
+
+int tp_shade_fb_tiled_locked(int fd, uint32_t like_fb) {
+    tp_fb like;
+    return tp_shade_fb_like_locked(fd, like_fb, &like) && is_tiled(&like);
+}
+
+int tp_shade_solid_locked(int fd, uint32_t like_fb, uint32_t w, uint32_t h, float level, uint32_t* fb_id,
+                          struct gbm_bo** bo) {
+    egl_saved sv;
+    tp_fb like;
+    tp_scanout s;
+    int ok;
+    if (!tp_shade_fb_like_locked(fd, like_fb, &like) || !ensure_context() || !make_current(&sv)) return 0;
+    ok = make_scanout(fd, &like, w, h, &s, NULL, 0);
+    if (ok) {
+        glBindFramebuffer(GL_FRAMEBUFFER, s.fbo);
+        glDisable(GL_SCISSOR_TEST);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glClearColor(level, level, level, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        ok = glGetError() == GL_NO_ERROR && s.bo != NULL;
+        /* Drawn once: its GL objects go now, so the buffer needs no context later. */
+        glDeleteFramebuffers(1, &s.fbo);
+        glDeleteRenderbuffers(1, &s.renderbuffer);
+        glFlush();
+        if (p_eglDestroyImageKHR) p_eglDestroyImageKHR(tp_g.gl_dpy, s.image);
+        s.fbo = s.renderbuffer = 0;
+        s.image = EGL_NO_IMAGE_KHR;
+        if (!ok) free_scanout(&s);
+    }
+    restore_current(&sv);
+    if (!ok) return 0;
+    *fb_id = s.fb_id;
+    *bo = s.bo;
+    return 1;
 }
 
 /* The turn's GL objects and buffers, with the shader's (tp_shade_free_locked); gl says whether the
@@ -1747,6 +2001,27 @@ static int shot_view_locked(int fd, shot_view* v) {
         v->rect[3] = (uint64_t)v->src_h << 16;
         v->rect[6] = v->src_w;
         v->rect[7] = v->src_h;
+    }
+    /* The plane turns the buffer itself (Thimsy's SDL on VOP2's Cluster0): the buffer is upright, and
+     * so is the shot. The panel's picture turned back: its box is where the plane's is, turned back. */
+    if (!turned && mode_w > 0 && mode_h > 0 && tp_g.show_plane != 0 &&
+        (tp_g.plane_rotation == 90 || tp_g.plane_rotation == 180 || tp_g.plane_rotation == 270)) {
+        const int back = 360 - tp_g.plane_rotation;
+        tp_turn_box b;
+        b.x = (int64_t)v->rect[4];
+        b.y = (int64_t)v->rect[5];
+        b.w = (int64_t)v->rect[6];
+        b.h = (int64_t)v->rect[7];
+        b = tp_turn_box_map(back, v->mode_w, v->mode_h, b);
+        v->rect[4] = (uint64_t)b.x;
+        v->rect[5] = (uint64_t)b.y;
+        v->rect[6] = (uint64_t)b.w;
+        v->rect[7] = (uint64_t)b.h;
+        if (tp_turn_swaps(back)) {
+            const uint32_t t = v->mode_w;
+            v->mode_w = v->mode_h;
+            v->mode_h = t;
+        }
     }
     v->w = tp_turn_swaps(v->deg) ? v->mode_h : v->mode_w;
     v->h = tp_turn_swaps(v->deg) ? v->mode_w : v->mode_h;
@@ -2238,9 +2513,11 @@ void tp_shade_free_locked(void) {
     s_geom_valid = 0;
     tp_g.rect_rewrite = 0;
     tp_menu_quad_context_gone_locked(tp_g.ctx); /* path (c) under S1 draws in it */
-    eglDestroyContext(tp_g.dpy, tp_g.compile_ctx);
-    eglDestroyContext(tp_g.dpy, tp_g.ctx);
+    eglDestroyContext(tp_g.gl_dpy, tp_g.compile_ctx);
+    eglDestroyContext(tp_g.gl_dpy, tp_g.ctx);
     tp_g.ctx = tp_g.compile_ctx = EGL_NO_CONTEXT;
+    tp_g.gl_dpy = EGL_NO_DISPLAY;
+    own_gbm_free(); /* after its buffers */
     tp_g.shade.resources_live = 0;
     tp_log("shader context and buffers freed");
 }
@@ -2262,6 +2539,8 @@ void tp_shade_teardown_locked(const char* why) {
     }
     memset(tp_g.req_props, 0, sizeof(tp_g.req_props));
     /* The plane's ids and rectangle belonged to the old device. */
+    tp_g.show_plane = tp_g.show_fb_prop = tp_g.show_crtc_prop = 0;
+    tp_g.plane_rotation = 0;
     tp_g.plane_rect_plane = 0;
     tp_g.plane_rect_mask = 0;
     tp_g.rect_on_plane = 0;
@@ -2270,7 +2549,7 @@ void tp_shade_teardown_locked(const char* why) {
     tp_shade_s2_forget_locked(); /* the game's context is going too */
     /* What failed on the old device or display is tried again on the new one. */
     s_failed_dir[0] = '\0';
-    s_context_failed = 0;
+    s_context_failed = EGL_NO_DISPLAY;
     s_unknown_fbs = 0;
     tp_g.turn_failed = 0;
     s_turn_logged_fail = 0;

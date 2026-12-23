@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Thimsy OS contributors
 //
 // Which nodes padd takes as external pads (core/PadClass.h), held to the table gammapad shares
-// (nano/test/fixtures/padclass/nodes.json), the face-button source tags, mirror phys, and player
+// (nano/test/fixtures/padclass/nodes.json), the face-button source tags, the players' phys, and player
 // numbering (core/Players.h): docs/linux/controls.md 4.1, 4.7 and 5.4.
 #include "core/PadClass.h"
 
@@ -59,7 +59,7 @@ const char* reasonName(IgnoreReason r) {
     switch (r) {
         case IgnoreReason::None: return "";
         case IgnoreReason::Virtual: return "virtual";
-        case IgnoreReason::OwnMirror: return "own_mirror";
+        case IgnoreReason::OwnDevice: return "own_mirror";
         case IgnoreReason::Sensor: return "sensor";
         case IgnoreReason::Pointer: return "pointer";
         case IgnoreReason::NoGamepadButton: return "no_gamepad_button";
@@ -104,7 +104,7 @@ TEST(PadClass, TheSharedNodeTable) {
 }
 
 TEST(PadClass, UinputPathsAreVirtualAndUhidPathsAreNot) {
-    // uinput: padd's mirrors, Thimsy Keys, a port's pad.
+    // uinput: padd's devices, a port's pad.
     EXPECT_TRUE(isUinputPath("/sys/devices/virtual/input/input31/event13"));
     // uhid: a Bluetooth LE pad through BlueZ (the Xbox Wireless Controller, 8BitDo BLE modes).
     EXPECT_FALSE(isUinputPath("/sys/devices/virtual/misc/uhid/0005:045E:0B13.0001/input/input20/event11"));
@@ -114,6 +114,15 @@ TEST(PadClass, UinputPathsAreVirtualAndUhidPathsAreNot) {
     EXPECT_FALSE(isUinputPath("/sys/devices/platform/fe650000.serial/serial1/serial1-0/bluetooth/hci0/"
                               "hci0:11/0005:054C:09CC.0002/input/input9/event9"));
     EXPECT_FALSE(isUinputPath(""));
+}
+
+TEST(PadClass, AVirtualDeviceIsNoSourceOnceThePadStands) {
+    NodeClassInput real, made;
+    made.isVirtual = true;
+    EXPECT_TRUE(mayBeSource(real, false));
+    EXPECT_TRUE(mayBeSource(real, true));   // the built-in pad's driver bound again
+    EXPECT_TRUE(mayBeSource(made, false));   // at boot: a driver that gives its device no parent
+    EXPECT_FALSE(mayBeSource(made, true));   // later it is a port's, whatever its name says
 }
 
 TEST(PadClass, DeviceList) {
@@ -151,17 +160,11 @@ TEST(PadClass, FaceTags) {
     EXPECT_EQ(faceTagForExternal(n), kTagXbox);
 }
 
-TEST(PadClass, MirrorPhys) {
-    EXPECT_EQ(mirrorPhys(1, ""), "thimsy-padd/p1");
-    EXPECT_EQ(mirrorPhys(3, "usb-xhci-hcd.0.auto-1/input0"), "thimsy-padd/p3/usb-xhci-hcd.0.auto-1/input0");
-    std::string longPhys(100, 'x');
-    std::string p = mirrorPhys(2, longPhys);
-    EXPECT_EQ(p.size(), 63u);
-    EXPECT_EQ(p.compare(0, 15, "thimsy-padd/p2/"), 0);
+TEST(PadClass, PlayerPhys) {
+    EXPECT_EQ(playerPhys(1), "thimsy-padd/p1");
+    EXPECT_EQ(playerPhys(16), "thimsy-padd/p16");
 }
 
-// Who has which number is nano/NanoPadMerge.h's PlayerPlan, which shared_cases_test holds the Router to
-// with nano/test/fixtures/players/cases.json.
 TEST(Players, BuiltInIsOne) { EXPECT_EQ(Players::kBuiltIn, 1); }
 
 TEST(Players, Value) {
@@ -192,19 +195,11 @@ TEST(PadClass, CodeFamilies) {
     EXPECT_EQ(padCodesOf(node(0x057e, 0x2009, "nintendo")), PadCodes::Standard);
     EXPECT_EQ(padCodesOf(node(0x054c, 0x0268, "sony")), PadCodes::Standard);
     EXPECT_EQ(padCodesOf(node(0x2dc8, 0x6006, "")), PadCodes::Standard);  // unknown: gamepad.rst
-    // A padd device's phys says its family whatever its ids (a mirror keeps its pad's).
-    EXPECT_EQ(padCodesOf(node(0x054c, 0x0ce6, "", "thimsy-padd/p2/x/usb-1/input0")), PadCodes::XInput);
-    EXPECT_EQ(padCodesOf(node(0x045e, 0x028e, "", "thimsy-padd/p3/usb-1/input0")), PadCodes::Standard);
-    // The token goes after the player number; gamepad.rst's family carries none.
-    EXPECT_EQ(mirrorPhys(2, "usb-1/input0", PadCodes::XInput), "thimsy-padd/p2/x/usb-1/input0");
-    EXPECT_EQ(mirrorPhys(4, "a0:b1:c2:d3:e4:f6", PadCodes::XboxBtLegacy), "thimsy-padd/p4/l/a0:b1:c2:d3:e4:f6");
-    EXPECT_EQ(mirrorPhys(3, "usb-1/input0", PadCodes::Standard), "thimsy-padd/p3/usb-1/input0");
-    EXPECT_EQ(mirrorPhys(5, "", PadCodes::XInput), "thimsy-padd/p5/x");
-    for (PadCodes c : {PadCodes::Standard, PadCodes::XInput, PadCodes::XboxBtLegacy}) {
-        PadCodes back = PadCodes::Standard;
-        ASSERT_TRUE(android::bmap::padCodesFromPhys(mirrorPhys(2, "usb-xhci-hcd.0.auto-1/input0", c), &back));
-        EXPECT_EQ(back, c);
-        ASSERT_TRUE(android::bmap::padCodesFromPhys(mirrorPhys(2, "", c), &back));
-        EXPECT_EQ(back, c);
+    // padd's own devices send by position, whatever pads are behind them: Nano and the image's programs read
+    // gamepad.rst's family from the phys.
+    for (int n : {1, 2, 16}) {
+        PadCodes back = PadCodes::XInput;
+        ASSERT_TRUE(android::bmap::padCodesFromPhys(playerPhys(n), &back)) << n;
+        EXPECT_EQ(back, PadCodes::Standard) << n;
     }
 }

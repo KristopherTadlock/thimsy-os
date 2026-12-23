@@ -10,6 +10,16 @@ TABLE = LINUX / "board/common/users.table"
 OVERLAY = LINUX / "board/common/rootfs-overlay"
 
 
+USERS_H = LINUX.parent / "libthimsy/include/thimsy/users.h"
+PLANE_PROTO_H = LINUX / "src/libthimsy-plane/src/core/menu_proto.h"
+
+
+def ids():
+    """users.h's THIMSY_* numbers by name."""
+    return {m.group(1): int(m.group(2)) for m in
+            re.finditer(r"^#define THIMSY_([UG]ID_[A-Z]+) (\d+)$", USERS_H.read_text(encoding="utf-8"), re.M)}
+
+
 def rows():
     out = []
     for line in TABLE.read_text(encoding="utf-8").splitlines():
@@ -36,6 +46,35 @@ class TestUsersTable(unittest.TestCase):
         self.assertEqual(shell, "/bin/false")
         self.assertEqual(groups.split(","), ["video", "render", "input", "audio"])
 
+    def test_a_launched_program_is_never_in_nanos_group(self) -> None:
+        # ROOT-ORDERS-1: group nano may write the store, which is where the orders to root travel.
+        for name, uid in (("game", "1001"), ("app", "1002")):
+            f = [r for r in rows() if r[0] == name]
+            self.assertEqual(len(f), 1, name)
+            self.assertEqual((f[0][1], f[0][2], f[0][3]), (uid, name, uid))
+            self.assertEqual((f[0][4], f[0][6]), ("*", "/bin/false"), "no login")
+            groups = f[0][7].split(",")
+            self.assertEqual(groups, ["video", "render", "input", "audio"])
+            for never in ("nano", "root", "uinput", "disk", "shadow"):
+                self.assertNotIn(never, groups)
+
+    def test_syncthing_is_neither_nano_nor_a_launch(self) -> None:
+        # ROOT-ORDERS-9: any program on the device can steer the daemon through its page.
+        f = [r for r in rows() if r[0] == "syncthing"]
+        self.assertEqual(len(f), 1)
+        self.assertEqual(f[0][1:8], ["1004", "syncthing", "1004", "*", "-", "/bin/false", "-"])
+        self.assertEqual((ids()["UID_SYNCTHING"], ids()["GID_SYNCTHING"]), (1004, 1004))
+
+    def test_library_is_a_group_without_members(self) -> None:
+        g = [f for f in rows() if f[0] == "-" and f[2] == "library"]
+        self.assertEqual([(f[1], f[3]) for f in g], [("-1", "1003")])
+
+    def test_no_two_share_an_id(self) -> None:
+        uids = [f[1] for f in rows() if f[1] != "-1"]
+        gids = [f[3] for f in rows() if f[3] != "-1"]
+        self.assertEqual(len(uids), len(set(uids)))
+        self.assertEqual(len(gids), len(set(gids)))
+
     def test_uinput_is_a_group_without_members(self) -> None:
         g = [f for f in rows() if f[0] == "-" and f[2] == "uinput"]
         self.assertEqual(len(g), 1)
@@ -52,15 +91,24 @@ class TestUsersTable(unittest.TestCase):
                 user, group = owner.split(":")
                 self.assertEqual(user, "root", line)
                 self.assertIn(group, known, line)
-                self.assertEqual(mode, "0660", line)
+                # An evdev node is only read (ROOT-ORDERS-5; test_root_orders).
+                self.assertEqual(mode, "0640" if regex.startswith("input/") else "0660", line)
                 re.compile(regex)
 
     def test_the_ids_match_the_code(self) -> None:
+        table = {("UID_" + f[0].upper()): int(f[1]) for f in rows() if f[1] != "-1"}
+        table.update({("GID_" + f[2].upper()): int(f[3]) for f in rows() if f[3] != "-1"})
+        self.assertEqual(ids(), table)
         acc = (LINUX / "src/thimsy-session/src/core/Accounts.h").read_text(encoding="utf-8")
-        self.assertIn("constexpr uid_t kNanoUid = 1000;", acc)
-        self.assertIn("constexpr gid_t kNanoGid = 1000;", acc)
+        self.assertIn("constexpr uid_t kNanoUid = THIMSY_UID_NANO;", acc)
+        self.assertIn("constexpr gid_t kNanoGid = THIMSY_GID_NANO;", acc)
+        self.assertIn("constexpr uid_t kGameUid = THIMSY_UID_GAME;", acc)
+        self.assertIn("constexpr uid_t kAppUid = THIMSY_UID_APP;", acc)
+        # Built without libthimsy, so it has the number itself.
+        self.assertIn("\n#define TP_NANO_UID %d\n" % table["UID_NANO"], PLANE_PROTO_H.read_text(encoding="utf-8"))
         s00 = (OVERLAY / "etc/init.d/S00base").read_text(encoding="utf-8")
         self.assertIn("\nNANO_ID=1000\n", s00)
+        self.assertIn("\nLIBRARY_ID=%d\n" % table["GID_LIBRARY"], s00)
         d30 = (OVERLAY / "etc/init.d/deferred/D30net").read_text(encoding="utf-8")
         self.assertIn("GROUP=nano'", d30)
 

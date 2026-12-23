@@ -42,14 +42,6 @@ void record(const std::string& call) {
     event("net", "\"call\":" + jsonQuote(call));
 }
 
-int bars(int rssi) {
-    if (rssi >= -55) return 4;
-    if (rssi >= -66) return 3;
-    if (rssi >= -77) return 2;
-    if (rssi >= -88) return 1;
-    return 0;
-}
-
 class FakeNetwork : public nanoplat::Network {
  public:
     explicit FakeNetwork(FakeNetConfig c) : c_(std::move(c)) {
@@ -75,7 +67,7 @@ class FakeNetwork : public nanoplat::Network {
             wifiLevel = kWifiLevel_Off;
         } else if (const FakeWifiNet* n = connectedNet()) {
             wifiLevel = kWifiLevel_Connected;
-            wifiBars = bars(n->rssi);
+            wifiBars = nanowifi::barsOfRssi(n->rssi);
             wifiSsid = n->ssid;
         } else {
             wifiLevel = kWifiLevel_Disconnected;

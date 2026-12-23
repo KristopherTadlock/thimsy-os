@@ -233,6 +233,8 @@ class ScenarioFormat(util.TestCase):
             '{"boot": {"volumes": [{"kind": "sd"}]}}',
             '{"boot": {"emulators": {"cores": "snes9x_libretro_android.so"}}}',
             '{"boot": {"emulators": {"games": []}}}',
+            '{"boot": {"emulators": {"choices_ready": "yes"}}}',
+            '{"boot": {}}\n{"expect_file": {"path": "/data/a", "without": "x"}}',
             '{"boot": {"caps": "android"}}',
             '{"boot": {}}\n{"expect_shader": {}}',
             '{"boot": {}}\n{"expect_shader": {"type": "crt-simple", "shade": 1}}',
@@ -286,6 +288,9 @@ class ScenarioFormat(util.TestCase):
             '{"boot": {"settings": {"unsupported": ["registry"]}}}',
             '{"boot": {"settings": {"other": {}}}}',
             '{"boot": {"touch_viz_nano_draws": "no"}}',
+            '{"boot": {"overlay_layer": 0}}',
+            '{"boot": {"exit_status": true}}',
+            '{"boot": {"exit_status": 256}}',
             '{"boot": {"devices": [{"node": "event1", "props": [99]}]}}',
             '{"boot": {}}\n{"expect": {"after": {"ev": "overlay"}}}',
             '{"boot": {}}\n{"expect": {"event": {"ev": "overlay"}, "after": {"op": "hide"}}}',
@@ -531,15 +536,17 @@ class ScenarioFormat(util.TestCase):
         # parity-13: the settings tables and TouchViz's answer pass through; a touchscreen's props.
         self.assertNotIn("settings", nano_scenario.host_config({}))
         self.assertNotIn("touch_viz_nano_draws", nano_scenario.host_config({}))
+        self.assertNotIn("overlay_layer", nano_scenario.host_config({}))
         boot = nano_scenario.parse(json.dumps({"boot": {
             "settings": {"values": {"system:show_touches": "1"}, "unsupported": ["secure:location_mode"]},
-            "touch_viz_nano_draws": False,
+            "touch_viz_nano_draws": False, "overlay_layer": False,
             "devices": [{"node": "event0"}, {"node": "event1", "keys": ["BTN_TOUCH"], "props": [1],
                                               "abs": [{"code": "MT_POSITION_X", "min": 0, "max": 1279}]}]}}))[0]["boot"]
         cfg = nano_scenario.host_config(boot)
         self.assertEqual(cfg["settings"], {"values": {"system:show_touches": "1"},
                                            "unsupported": ["secure:location_mode"]})
         self.assertIs(cfg["touch_viz_nano_draws"], False)
+        self.assertIs(cfg["overlay_layer"], False)
         self.assertNotIn("props", cfg["devices"][0])
         self.assertEqual(cfg["devices"][1]["props"], [1])
         self.assertEqual(cfg["devices"][1]["keys"], [0x14A])

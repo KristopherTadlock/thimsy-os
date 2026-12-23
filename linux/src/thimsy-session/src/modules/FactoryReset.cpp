@@ -35,8 +35,9 @@ class FactoryResetModule : public Module {
     void declare(Declarations& d) override { d.verb("factory-reset"); }
 
     bool start(Context& ctx) override {
-        // S00base erases and removes the flag before the session starts; one still here means the
-        // erase did not run (a tmpfs boot, or it failed). It is left for the next boot to try again.
+        // S00base removes the flag before the session starts, whatever became of the order; one still
+        // here could not be removed, or the user asked and this session was started again before the
+        // reboot. S00base decides at the next boot.
         if (ctx.sysfs().exists(factoryreset::kFlag)) {
             ctx.log(std::string(factoryreset::kFlag) + " is still there: S00base did not erase the settings");
             ctx.kmsg("factory reset still pending");
@@ -55,7 +56,7 @@ class FactoryResetModule : public Module {
         AtomicWriteOptions opts;
         opts.mode = 0600;
         opts.durable = true;
-        if (!writeFileAtomic(ctx.path(factoryreset::kFlag), "1\n", opts, &err)) {
+        if (!writeFileAtomic(ctx.path(factoryreset::kFlag), factoryreset::kOrder, opts, &err)) {
             ctx.log("cannot write " + std::string(factoryreset::kFlag) + ": " + err);
             return "error:" + err;
         }

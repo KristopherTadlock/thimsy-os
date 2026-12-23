@@ -16,9 +16,9 @@
 
 // The GammaEQ chain on interleaved stereo S16 (FEATURE-GAPS S-15; DECISIONS.md CU-EQ-2).
 //
-// The stages are nano/GammaEqDsp.h's, compiled as they are: the same header DrasticRunner's AAudio
-// sink uses on Android, itself a copy of AudioFlinger's GammaEQ modules. EqChain.cpp is the only
-// file that includes it. process() is the body of DrasticRunner's aaApplyGammaEq after its gate:
+// The stages are nano/GammaEqDsp.h's, compiled as they are: a copy of AudioFlinger's
+// GammaEQ modules. EqChain.cpp is the only file that includes it. process() is the apply step
+// after the gate, in AudioFlinger's order:
 //
 //     S16 -> float (/ 32768), preamp, speaker PEQ (its pregain, stage 1, stage 2, soft limit),
 //     CrystalizerLite, Low Band Protector, Mid Protector, StereoWidenerHB, postgain,

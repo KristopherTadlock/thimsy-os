@@ -167,8 +167,8 @@ public class TriggerTargetsCheck {
         check("no pad, defaults", GamepadTriggerTargets.padTriggerKeys(root, false, "", ""), false);
         check("no pad, 0x defaults", GamepadTriggerTargets.padTriggerKeys(root, false, "0x045e", "0x0b13"), false);
         check("no pad, switch", GamepadTriggerTargets.padTriggerKeys(root, true, "", ""), true);
-        check("no pad, DS4", GamepadTriggerTargets.padTriggerKeys(root, false, "0x054c", "0x09cc"), true);
-        check("no pad, 360", GamepadTriggerTargets.padTriggerKeys(root, false, "0x045e", "0x02fd"), true);
+        check("no pad, DS4 identity ignored (padmerge56 Q3)", GamepadTriggerTargets.padTriggerKeys(root, false, "0x054c", "0x09cc"), false);
+        check("no pad, 360 identity ignored (padmerge56 Q3)", GamepadTriggerTargets.padTriggerKeys(root, false, "0x045e", "0x02fd"), false);
         node(root, "event7", "gammapad-virtual", noTrig);
         check("analog pad", GamepadTriggerTargets.padTriggerKeys(root, false, "", ""), false);
         check("analog pad, switch just set", GamepadTriggerTargets.padTriggerKeys(root, true, "", ""), false);

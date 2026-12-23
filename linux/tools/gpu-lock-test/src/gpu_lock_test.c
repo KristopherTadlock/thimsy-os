@@ -462,6 +462,12 @@ static void draw(int n) {
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
+/* Whether glClientWaitSync's answer R says the draw has ended. A wait that could not be made answers
+ * GL_WAIT_FAILED, or 0 on a lost context in Mesa. */
+static int signalled(GLenum r) {
+    return r == GL_ALREADY_SIGNALED || r == GL_CONDITION_SATISFIED;
+}
+
 static void clear_to(float r, float g, float b) {
     glClearColor(r, g, b, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
@@ -542,16 +548,22 @@ static void do_hog(double now) {
  * log says whether, and how soon, each "endless" draw was seen finished. A fence signals when its
  * job ends for any reason (a stop or a fault too), so "finished" never means the loop ran. */
 static void watch_hang_draw(double now) {
+    static int unwatched_logged;
     GLsync fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
     const glt_pending* oldest;
     char line[256];
     uint64_t dropped = 0;
+    if (!fence && !unwatched_logged) {
+        unwatched_logged = 1;
+        logf_("hang: no fence for draw #%llu, so it is not among the pending ones (logged once)",
+              (unsigned long long)frames_now());
+    }
     if (fence && glt_hang_push(&hang, (uint64_t)(uintptr_t)fence, frames_now(), now, &dropped)) {
         glDeleteSync((GLsync)(uintptr_t)dropped);
     }
     while ((oldest = glt_hang_oldest(&hang)) != NULL) {
         GLenum r = glClientWaitSync((GLsync)(uintptr_t)oldest->fence, 0, 0);
-        if (r != GL_ALREADY_SIGNALED && r != GL_CONDITION_SATISFIED) break;
+        if (!signalled(r)) break;
         glDeleteSync((GLsync)(uintptr_t)oldest->fence);
         glt_hang_finished(&hang, now_ms());
     }
@@ -593,46 +605,65 @@ static void do_hang(double now) {
     }
 }
 
-static void centre_note(char* out, size_t len) {
+/* STALL: whether the draw wrote the centre pixel. Returns the readback's GL error. */
+static GLenum centre_note(char* out, size_t len) {
     uint8_t px[4] = {0, 0, 0, 0};
+    GLenum e;
     glReadPixels(W / 2, H / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
-    glt_centre_note(px[0], px[1], px[2], tag, out, len);
+    e = glGetError();
+    if (e != GL_NO_ERROR) {
+        snprintf(out, len, "centre pixel not read (GL error 0x%x)", e);
+    } else {
+        glt_centre_note(px[0], px[1], px[2], tag, out, len);
+    }
+    return e;
 }
 
 /* STALL: one hang draw, then glClientWaitSync on its fence with GL_TIMEOUT_IGNORED. Nothing reads
  * events any more, so the program never answers. If the driver ends the job and the wait
- * returns, it says whether the draw wrote the centre pixel, submits another and waits again. */
+ * returns, it says whether the draw wrote the centre pixel, makes a lost context again, submits
+ * another draw and waits again. */
 static void do_stall(void) {
-    GLsync fence;
-    glViewport(0, 0, W, H);
-    clear_to(1, 0, 1); /* magenta: whether the draw wrote is read back after the wait */
-    draw(GLT_HANG_ITERATIONS);
-    count_frame();
-    fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-    glFlush();
-    logf_("stall: hang draw submitted; the thread now waits on its fence with GL_TIMEOUT_IGNORED and reads no "
-          "events");
-    ST(frame_began_ms, now_ms());
+    int first = 1;
     for (;;) {
-        double t0 = now_ms(), ms;
-        GLenum r = fence ? glClientWaitSync(fence, GL_SYNC_FLUSH_COMMANDS_BIT, GL_TIMEOUT_IGNORED) : GL_WAIT_FAILED;
+        GLsync fence;
+        GLenum r, err, read_err;
+        unsigned reset;
+        double t0, ms;
         char note[160];
-        GLenum err;
-        ms = now_ms() - t0;
-        ST(last_draw_ms, ms);
-        err = glGetError();
-        centre_note(note, sizeof(note));
-        logf_("stall: glClientWaitSync returned 0x%x after %.1f ms (glGetError 0x%x, reset status 0x%x); %s; "
-              "submitting another hang draw",
-              r, ms, err, reset_status(), note);
-        if (fence) glDeleteSync(fence);
-        if (ms < 100) sleep(1); /* a lost context makes every call return at once: do not spin */
-        clear_to(1, 0, 1);
+        glViewport(0, 0, W, H);
+        clear_to(1, 0, 1); /* magenta: whether the draw wrote is read back after the wait */
         draw(GLT_HANG_ITERATIONS);
         count_frame();
         fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
         glFlush();
-        ST(frame_began_ms, now_ms());
+        if (first) {
+            logf_("stall: hang draw submitted; the thread now waits on its fence with GL_TIMEOUT_IGNORED and reads no "
+                  "events");
+        }
+        first = 0;
+        t0 = now_ms();
+        ST(frame_began_ms, t0);
+        r = fence ? glClientWaitSync(fence, GL_SYNC_FLUSH_COMMANDS_BIT, GL_TIMEOUT_IGNORED) : GL_WAIT_FAILED;
+        if (!signalled(r)) glFinish(); /* the fence cannot be waited on: this waits for the draw too */
+        ms = now_ms() - t0;
+        ST(last_draw_ms, ms);
+        if (fence) glDeleteSync(fence);
+        err = glGetError();
+        read_err = centre_note(note, sizeof(note));
+        reset = reset_status();
+        logf_("stall: glClientWaitSync returned 0x%x after %.1f ms (glGetError 0x%x, reset status 0x%x); %s; "
+              "submitting another hang draw",
+              r, ms, err, reset, note);
+        if (ms < 100) sleep(1); /* a draw that ends at once: do not spin */
+        /* a driver may report a reset only once, so it is noted here, not left to check_errors */
+        if (reset || err == GL_CONTEXT_LOST || read_err == GL_CONTEXT_LOST) context_lost("after the stall draw");
+        check_errors();
+        while (!prog) {
+            logf_("stall: no program (see the shader log above): nothing is submitted");
+            sleep(1);
+            check_errors();
+        }
     }
 }
 
@@ -661,18 +692,23 @@ static int make_probe_target(void) {
 }
 
 /* PROBE: waits on the draw's fence in 100 ms steps, logging every 5 s, and once as a lock after
- * GLT_PROBE_LOCK_MS (it goes on waiting). */
+ * GLT_PROBE_LOCK_MS (it goes on waiting). Without a fence to wait on, glFinish waits: the time is still
+ * the draw's, but nothing is logged meanwhile. */
 static GLenum wait_probe(GLsync fence, double t0) {
     double next_log = 5000;
     int lock_logged = 0;
-    if (!fence) {
-        glFinish();
-        return GL_CONDITION_SATISFIED;
-    }
     for (;;) {
-        GLenum r = glClientWaitSync(fence, GL_SYNC_FLUSH_COMMANDS_BIT, (GLuint64)100000000);
+        GLenum r = fence ? glClientWaitSync(fence, GL_SYNC_FLUSH_COMMANDS_BIT, (GLuint64)100000000) : GL_WAIT_FAILED;
         double ms;
-        if (r != GL_TIMEOUT_EXPIRED) return r;
+        if (r != GL_TIMEOUT_EXPIRED) {
+            if (!signalled(r)) {
+                logf_("probe: N=%d has no fence to wait on (0x%x): glFinish waits, and a lock shows only in the "
+                      "status line",
+                      probe.n, r);
+                glFinish();
+            }
+            return r;
+        }
         ms = now_ms() - t0;
         ST(last_draw_ms, ms);
         if (ms >= GLT_PROBE_LOCK_MS && !lock_logged) {
@@ -707,6 +743,11 @@ static void do_probe(void) {
         clear_to(0.05f, 0.05f, 0.12f);
         return;
     }
+    /* Draws of the mode before (hang's, hog's) may still run, or have lost the context: neither may
+     * count as this draw's time or reset. */
+    glFinish();
+    check_errors();
+    if (!prog) return;
     if (!probe_fbo && !make_probe_target()) {
         probe.done = 1;
         pthread_mutex_lock(&st_lock);
@@ -735,9 +776,10 @@ static void do_probe(void) {
         st.gl_errors++;
         pthread_mutex_unlock(&st_lock);
     }
+    if (!reset && error == GL_CONTEXT_LOST) reset = error; /* lost, though no status says why */
     if (reset) {
         char why[96];
-        snprintf(why, sizeof(why), "glGetGraphicsResetStatus 0x%x after the probe draw of N=%d", reset, probe.n);
+        snprintf(why, sizeof(why), "reset status 0x%x after the probe draw of N=%d", reset, probe.n);
         context_lost(why);
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -745,7 +787,7 @@ static void do_probe(void) {
     clear_to(0.05f, 0.05f, 0.12f);
     ST(last_draw_ms, ms);
     count_frame();
-    v = glt_probe_draw(&probe, ms, written, total, reset, line, sizeof(line));
+    v = glt_probe_draw(&probe, ms, written, total, reset, error, line, sizeof(line));
     logf_("%s (fence 0x%x, GL error 0x%x)", line, result, error);
     pthread_mutex_lock(&st_lock);
     snprintf(st.probe, sizeof(st.probe), "%s", probe.result);
@@ -795,6 +837,7 @@ static void handle_events(void) {
             SDL_GameControllerOpen(ev.cdevice.which);
             break;
         case SDL_KEYDOWN:
+            if (ev.key.repeat) break; /* a held key would start its mode again and again */
             if (ev.key.keysym.sym >= SDLK_1 && ev.key.keysym.sym <= SDLK_5) digit = ev.key.keysym.sym - SDLK_1 + 1;
             if (ev.key.keysym.sym >= SDLK_KP_1 && ev.key.keysym.sym <= SDLK_KP_5) {
                 digit = ev.key.keysym.sym - SDLK_KP_1 + 1;
@@ -886,7 +929,9 @@ int main(int argc, char** argv) {
             glViewport(0, 0, W, H);
             clear_to(0.05f, 0.05f, 0.12f);
             log_every_second(now, "no program (see the shader log above)");
+            check_errors(); /* built on a context that was lost: built again on the next one */
             SDL_GL_SwapWindow(win);
+            SDL_Delay(100);
             continue;
         }
         switch (m) {

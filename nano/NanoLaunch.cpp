@@ -527,6 +527,11 @@ bool migrateYaba2Intent(std::string* t) {
     return true;
 }
 
+bool resumableCore(const std::string& qrCore) {
+    return qrCore.size() > 4 && qrCore[0] == '/' && qrCore.compare(qrCore.size() - 3, 3, ".so") == 0 &&
+           qrCore[qrCore.size() - 4] != '/';
+}
+
 bool isValidRepoName(const std::string& name) {
     if (name.empty() || name.size() > 64 || name[0] == '.') return false;
     for (char c : name) {

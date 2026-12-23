@@ -25,7 +25,7 @@ config BR2_PACKAGE_THIMSY_NANO
 	  repository's nano/ at HEAD (IMPLEMENTATION.md E.1, E.3).
 
 	  Licence: Apache-2.0, GPL-2.0+ (NanoOskKanji.h, from
-	  SKK-JISYO), Zlib (nanosvg), MIT (rcheevos); see
+	  SKK-JISYO), Zlib (nanosvg); see
 	  nano/NOTICE.
 
 if BR2_PACKAGE_THIMSY_NANO

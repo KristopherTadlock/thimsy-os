@@ -10,6 +10,7 @@
 #include <linux/fs.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -243,9 +244,15 @@ TEST(DolphinWiiData, TheTableCoversEveryOwnerGame) {
 }
 
 TEST(DolphinWiiData, GameFileText) {
-    EXPECT_EQ("# Thimsy game settings v1\n[Controls]\nWiimoteProfile1 = Thimsy Classic\n[Core]\nSIDevice0 = 0\n",
+    // All four remotes named (the invariant), Classic unplugs all four GC pads.
+    EXPECT_EQ("# Thimsy game settings v1\n[Controls]\nWiimoteProfile1 = Thimsy Classic\n"
+              "WiimoteProfile2 = Thimsy Classic P2\nWiimoteProfile3 = Thimsy Classic P3\n"
+              "WiimoteProfile4 = Thimsy Classic P4\n[Core]\nSIDevice0 = 0\nSIDevice1 = 0\n"
+              "SIDevice2 = 0\nSIDevice3 = 0\n",
               dolwii::gameText(*game("RMC")));
-    EXPECT_EQ("# Thimsy game settings v1\n[Controls]\nWiimoteProfile1 = Thimsy Skyward Sword\n",
+    EXPECT_EQ("# Thimsy game settings v1\n[Controls]\nWiimoteProfile1 = Thimsy Skyward Sword\n"
+              "WiimoteProfile2 = Thimsy Skyward Sword P2\nWiimoteProfile3 = Thimsy Skyward Sword P3\n"
+              "WiimoteProfile4 = Thimsy Skyward Sword P4\n",
               dolwii::gameText(*game("SOU")));
 }
 
@@ -411,7 +418,16 @@ bool lockDir(const std::string& dir, bool on) {
 }  // namespace
 
 TEST(DolphinWiiRun, AFailedUpdateKeepsTheGameFiles) {
+    // A folder that cannot be written needs a disk file system (root's chattr +i is refused on tmpfs). The host
+    // runner points TMPDIR at tmpfs for speed (a run writes 70-odd files, each fsynced: minutes on a slow disk),
+    // so this one test keeps its folder on /var/tmp.
+    const char* const oldTmp = getenv("TMPDIR");
+    const std::string keepTmp = oldTmp ? oldTmp : "";
+    struct stat vt;
+    if (stat("/var/tmp", &vt) == 0 && S_ISDIR(vt.st_mode)) setenv("TMPDIR", "/var/tmp", 1);
     nanotest::TempDir t("dolwii");
+    if (oldTmp) setenv("TMPDIR", keepTmp.c_str(), 1);
+    else unsetenv("TMPDIR");
     put(t / "files/Config/WiimoteNew.ini", owner());
     dolwii::Places p = places(t);
     dolwii::run(p);
@@ -469,9 +485,8 @@ TEST(DolphinWiiRun, ClassicGamesUnplugTheGameCubePad) {
     mkdir((t / "files").c_str(), 0755);
     mkdir((t / "files/Config").c_str(), 0755);
     dolwii::run(places(t));
-    EXPECT_EQ("# Thimsy game settings v1\n[Controls]\nWiimoteProfile1 = Thimsy Classic\n[Core]\nSIDevice0 = 0\n",
-              slurp(gs(t, "RMC")));
-    EXPECT_EQ("# Thimsy game settings v1\n[Controls]\nWiimoteProfile1 = Thimsy Sideways\n", slurp(gs(t, "SF8")));
+    EXPECT_EQ(dolwii::gameText(*game("RMC")), slurp(gs(t, "RMC")));
+    EXPECT_EQ(dolwii::gameText(*game("SF8")), slurp(gs(t, "SF8")));
     for (const char* id3 : {"RUU", "RHM", "RHO", "R4Q"}) EXPECT_FALSE(exists(gs(t, id3))) << id3;
 }
 
@@ -877,13 +892,16 @@ TEST(DolphinWiiRun, DolphinsCopiesInId6FilesAreTakenOut) {
     ASSERT_EQ(0, unlink(prof(t, "Thimsy Gestures").c_str()));
     dolwii::run(places(t));
     EXPECT_EQ("[Controls]\n[Core]\nCPUThread = True\n", slurp(gs(t, "RSTE64")));
-    EXPECT_EQ("[Controls]\nWiimoteProfile1 = Thimsy Sideways\n", slurp(gs(t, "SF8E01")));   // its profile is there
+    // Its profile is there: the invariant completes the user's copy with P2-P4.
+    EXPECT_EQ("[Controls]\nWiimoteProfile1 = Thimsy Sideways\nWiimoteProfile2 = Thimsy Sideways P2\n"
+              "WiimoteProfile3 = Thimsy Sideways P3\nWiimoteProfile4 = Thimsy Sideways P4\n",
+              slurp(gs(t, "SF8E01")));
 }
 
 TEST(DolphinWiiData, DropCopiedLines) {
     std::string t = "[Controls]\r\nWiimoteProfile1 = Thimsy Classic\r\nPadType0 = 0\r\nPadType1 = 0\r\n[Core]\r\nSIDevice0 = 0\r\n";
     EXPECT_TRUE(dolwii::dropCopiedLines(&t, "Thimsy Classic", 0));
-    EXPECT_EQ("[Controls]\r\nPadType1 = 0\r\n[Core]\r\n", t);
+    EXPECT_EQ("[Controls]\r\n[Core]\r\n", t);   // PadType0..3 all go for a Classic game
     t = "[Controls]\nWiimoteProfile1 = Thimsy Sideways\nPadType0 = 0\n";
     EXPECT_TRUE(dolwii::dropCopiedLines(&t, "Thimsy Sideways", -1));
     EXPECT_EQ("[Controls]\nPadType0 = 0\n", t);   // not a Classic game: the user's pad choice stays
@@ -905,4 +923,221 @@ TEST(DolphinWiiRun, APadRenamedGetsItsProfilesUpdated) {
     dolwii::run(places(t));
     for (const auto& pr : data().profiles)
         EXPECT_EQ(dolwii::profileText(pr, kPad), slurp(prof(t, pr.name))) << pr.name;
+}
+
+// padmerge56 section 15.3: P2-P4 profile copies bind their slot, rumble unqualified, no IMU.
+TEST(DolphinWiiRun, PlayerProfilesBindTheirSlot) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    dolwii::run(places(t));
+    for (int n = 2; n <= 4; n++) {
+        const std::string text = slurp(prof(t, "Thimsy Nunchuk P" + std::to_string(n)));
+        EXPECT_NE(std::string::npos,
+                  text.find("Device = Android/" + std::to_string(n) + "/Thimsy Player " +
+                            std::to_string(n) + "\n")) << n;
+        EXPECT_NE(std::string::npos, text.find("Rumble/Motor = `Motor 0`")) << n;
+        EXPECT_EQ(std::string::npos, text.find("Device Sensors")) << n;
+    }
+}
+
+// A user's GameSettings copy naming only WiimoteProfile1 is completed, nothing else touched.
+TEST(DolphinWiiRun, AUsersCopyIsCompletedToFourRemotes) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    dolwii::run(places(t));
+    put(gs(t, "RMCE01"), "[Controls]\nWiimoteProfile1 = Thimsy Classic\n[Video_Settings]\nInternalResolution = 2\n");
+    dolwii::run(places(t));
+    EXPECT_EQ("[Controls]\nWiimoteProfile1 = Thimsy Classic\nWiimoteProfile2 = Thimsy Classic P2\n"
+              "WiimoteProfile3 = Thimsy Classic P3\nWiimoteProfile4 = Thimsy Classic P4\n"
+              "[Video_Settings]\nInternalResolution = 2\n", slurp(gs(t, "RMCE01")));
+    const dolwii::Result r = dolwii::run(places(t));
+    EXPECT_TRUE(r.written.empty());
+}
+
+// slots56: Device lines naming the old pad are renamed once, Hotkeys.ini never.
+TEST(DolphinWiiRun, Slots56RenamesTheOldPadOnce) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    put(t / "files/Config/GCPadNew.ini",
+        "[GCPad1]\nDevice = Android/1/Xbox Wireless Controller\n"
+        "Buttons/A = `Android/1/Xbox Wireless Controller:Button A`\n"
+        // A real Xbox pad (controller number 3) the user bound to port 2 is not the old virtual
+        // pad: it is never moved onto player 1 (section 15.3 renames Android/1/<old name> only).
+        "[GCPad2]\nDevice = Android/3/Xbox Wireless Controller\n"
+        "Buttons/A = `Android/3/Xbox Wireless Controller:Button A`\n"
+        // A longer name is another device, and Android/10/ is not controller number 1.
+        "[GCPad3]\nDevice = Android/1/Xbox Wireless Controller Elite\n"
+        "[GCPad4]\nDevice = Android/10/Xbox Wireless Controller\n");
+    put(t / "files/Config/Hotkeys.ini", "[Hotkeys]\nDevice = Android/1/Xbox Wireless Controller\n");
+    dolwii::Places p = places(t);
+    p.padName = "Thimsy Player 1";
+    p.oldPadName = kPad;
+    dolwii::run(p);
+    const std::string gc = slurp(t / "files/Config/GCPadNew.ini");
+    EXPECT_NE(std::string::npos, gc.find("Device = Android/1/Thimsy Player 1\n"));
+    EXPECT_NE(std::string::npos, gc.find("`Android/1/Thimsy Player 1:Button A`"));
+    EXPECT_NE(std::string::npos, gc.find("[GCPad2]\nDevice = Android/3/Xbox Wireless Controller\n"
+                                         "Buttons/A = `Android/3/Xbox Wireless Controller:Button A`\n"));
+    EXPECT_NE(std::string::npos, gc.find("Device = Android/1/Xbox Wireless Controller Elite\n"));
+    EXPECT_NE(std::string::npos, gc.find("Device = Android/10/Xbox Wireless Controller\n"));
+    EXPECT_EQ("[Hotkeys]\nDevice = Android/1/Xbox Wireless Controller\n",
+              slurp(t / "files/Config/Hotkeys.ini"));
+    // Once: a later old-name line is the user's, left alone.
+    put(t / "files/Config/GCPadNew.ini", "[GCPad1]\nDevice = Android/1/Xbox Wireless Controller\n");
+    dolwii::run(p);
+    EXPECT_EQ("[GCPad1]\nDevice = Android/1/Xbox Wireless Controller\n",
+              slurp(t / "files/Config/GCPadNew.ini"));
+}
+
+// PROV-2: with Controller Enable off there is no slot device and Android/1/<old name> is a real pad (a
+// built-in pad of that name, say). Nothing is renamed, Thimsy's own profiles and Wii Remote 1 name that
+// pad too, and nothing is recorded, so turning the setting on renames it all then.
+TEST(DolphinWiiRun, ControllerEnableOffKeepsTheRealPad) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    const std::string gc = "[GCPad1]\nDevice = Android/1/Xbox Wireless Controller\n"
+                           "Buttons/A = `Android/1/Xbox Wireless Controller:Button A`\n";
+    put(t / "files/Config/GCPadNew.ini", gc);
+    const std::string mine = "[Profile]\nDevice = Android/1/Xbox Wireless Controller\nButtons/A = `Button A`\n";
+    put(t / "files/Config/Profiles/GCPad/Mine.ini", mine);
+    // Thimsy's profile as test 56 wrote it, for the pad that is there.
+    const dolwii::Profile* nunchuk = data().profile(dolwii::kDefaultProfile);
+    ASSERT_TRUE(nunchuk != nullptr);
+    const std::string was = dolwii::profileText(*nunchuk, kPad);
+    put(prof(t, dolwii::kDefaultProfile), was);
+    dolwii::Places p = places(t);
+    p.padName = "Thimsy Player 1";
+    p.oldPadName = kPad;
+    p.controllerEnable = false;
+    for (int launch = 0; launch < 2; launch++) {   // provisioning, then the run before a launch
+        dolwii::run(p);
+        EXPECT_EQ(gc, slurp(t / "files/Config/GCPadNew.ini"));
+        EXPECT_EQ(mine, slurp(t / "files/Config/Profiles/GCPad/Mine.ini"));
+        EXPECT_EQ(was, slurp(prof(t, dolwii::kDefaultProfile)));
+        const auto w1 = dolwii::sectionLines(slurp(t / "files/Config/WiimoteNew.ini"), "Wiimote1");
+        EXPECT_EQ("Android/1/Xbox Wireless Controller", value(w1, "Device"));
+        EXPECT_FALSE(value(w1, "Buttons/A").empty());   // the layout is still filled in
+        p.launchId3 = "RMC";
+    }
+    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, std::string(dolwii::kSlots56Id) + p.roots[0].config));
+    // On: renamed now, everywhere.
+    p.launchId3.clear();
+    p.controllerEnable = true;
+    dolwii::run(p);
+    EXPECT_NE(std::string::npos, slurp(t / "files/Config/GCPadNew.ini").find("Device = Android/1/Thimsy Player 1\n"));
+    EXPECT_NE(std::string::npos, slurp(t / "files/Config/Profiles/GCPad/Mine.ini").find("Android/1/Thimsy Player 1\n"));
+    EXPECT_EQ(dolwii::profileText(*nunchuk, "Thimsy Player 1"), slurp(prof(t, dolwii::kDefaultProfile)));
+    EXPECT_EQ("Android/1/Thimsy Player 1",
+              value(dolwii::sectionLines(slurp(t / "files/Config/WiimoteNew.ini"), "Wiimote1"), "Device"));
+    EXPECT_TRUE(nanoowned::migrationDone(p.sidecar, std::string(dolwii::kSlots56Id) + p.roots[0].config));
+}
+
+// A folder renamed while Controller Enable was on keeps the slot device's name when the setting goes off
+// (nothing is undone: a release note), so Thimsy's profiles and the user's files keep naming one pad.
+TEST(DolphinWiiRun, ControllerEnableOffAfterTheRenameUndoesNothing) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    dolwii::Places p = places(t);
+    p.padName = "Thimsy Player 1";
+    p.oldPadName = kPad;
+    dolwii::run(p);
+    p.controllerEnable = false;
+    EXPECT_TRUE(dolwii::run(p).written.empty());
+    EXPECT_NE(std::string::npos,
+              slurp(prof(t, dolwii::kDefaultProfile)).find("Device = Android/1/Thimsy Player 1\n"));
+}
+
+// padmerge56 review (Xm6): the L2/R2 pin step records itself done once it has looked at the Dolphin
+// files, and looks for "Thimsy Player 1" (trigpins::Places::padName). NanoHotkeys provision() therefore
+// runs this step's slots56 rename first; this is the engine contract that order rests on: after the
+// rename the pin step moves the old pad's L2/R2 to the trigger axes; run the other way round it
+// finds nothing and never comes back.
+TEST(DolphinWiiRun, Slots56RenamesBeforeThePinStepSoItsTriggersMove) {
+    const std::string old = "[GCPad1]\nDevice = Android/1/Xbox Wireless Controller\n"
+                            "Triggers/L = `Button L2`\nTriggers/R = `Button R2`\n";
+    auto pins = [](const nanotest::TempDir& t) {
+        trigpins::Places tp;
+        tp.dolphinConfigDirs.push_back(t / "files/Config");
+        tp.padName = "Thimsy Player 1";
+        tp.sidecar = t / "owned.json";
+        tp.padAnalogOnly = true;
+        return trigpins::run(tp);
+    };
+    {   // The order provision() has: rename, then pins.
+        nanotest::TempDir t("dolwii");
+        put(t / "files/Config/WiimoteNew.ini", owner());
+        put(t / "files/Config/GCPadNew.ini", old);
+        dolwii::Places p = places(t);
+        p.padName = "Thimsy Player 1";
+        p.oldPadName = kPad;
+        dolwii::run(p);
+        pins(t);
+        EXPECT_EQ("[GCPad1]\nDevice = Android/1/Thimsy Player 1\n"
+                  "Triggers/L = `Axis 17+`\nTriggers/R = `Axis 18+`\n",
+                  slurp(t / "files/Config/GCPadNew.ini"));
+    }
+    {   // The reverse (what the code did before this review): nothing moved, and recorded done.
+        nanotest::TempDir t("dolwii");
+        put(t / "files/Config/WiimoteNew.ini", owner());
+        put(t / "files/Config/GCPadNew.ini", old);
+        pins(t);
+        dolwii::Places p = places(t);
+        p.padName = "Thimsy Player 1";
+        p.oldPadName = kPad;
+        dolwii::run(p);
+        pins(t);
+        EXPECT_NE(std::string::npos, slurp(t / "files/Config/GCPadNew.ini").find("`Button L2`"));
+    }
+}
+
+// slots56 (section 15.3): a user's own game file naming only WiimoteProfile1 = <their profile> is completed:
+// the profile's P2-P4 copies (Device changed, nothing else), a copy the user already has kept, then the lines.
+// A file naming a profile that is not there is left as it is.
+TEST(DolphinWiiRun, Slots56CompletesAUsersOwnProfile) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    const std::string mine =
+        "[Profile]\nDevice = Android/1/Xbox Wireless Controller\nButtons/A = `Button A`\n"
+        "Rumble/Motor = `Android/0/Device Sensors:Motor 0`\n";
+    put(t / "files/Config/Profiles/Wiimote/My Kart.ini", mine);
+    const std::string own3 = "[Profile]\nDevice = Android/3/Thimsy Player 3\nButtons/A = `Button B`\n";
+    put(t / "files/Config/Profiles/Wiimote/My Kart P3.ini", own3);
+    put(gs(t, "ZZZE01"), "[Controls]\nWiimoteProfile1 = My Kart\n[Video_Settings]\nInternalResolution = 2\n");
+    const std::string ghost = "[Controls]\nWiimoteProfile1 = Ghost\n";
+    put(gs(t, "ZZYE01"), ghost);
+    dolwii::Places p = places(t);
+    p.padName = "Thimsy Player 1";
+    p.oldPadName = kPad;
+    dolwii::run(p);
+    EXPECT_EQ("[Profile]\nDevice = Android/1/Thimsy Player 1\nButtons/A = `Button A`\n"
+              "Rumble/Motor = `Android/0/Device Sensors:Motor 0`\n",
+              slurp(prof(t, "My Kart")));
+    EXPECT_EQ("[Profile]\nDevice = Android/2/Thimsy Player 2\nButtons/A = `Button A`\n"
+              "Rumble/Motor = `Android/0/Device Sensors:Motor 0`\n",
+              slurp(prof(t, "My Kart P2")));
+    EXPECT_EQ("[Profile]\nDevice = Android/4/Thimsy Player 4\nButtons/A = `Button A`\n"
+              "Rumble/Motor = `Android/0/Device Sensors:Motor 0`\n",
+              slurp(prof(t, "My Kart P4")));
+    EXPECT_EQ(own3, slurp(prof(t, "My Kart P3")));
+    EXPECT_EQ("[Controls]\nWiimoteProfile1 = My Kart\nWiimoteProfile2 = My Kart P2\n"
+              "WiimoteProfile3 = My Kart P3\nWiimoteProfile4 = My Kart P4\n"
+              "[Video_Settings]\nInternalResolution = 2\n",
+              slurp(gs(t, "ZZZE01")));
+    EXPECT_EQ(ghost, slurp(gs(t, "ZZYE01")));
+    EXPECT_FALSE(exists(prof(t, "Ghost P2")));
+    // Once: the next run changes nothing.
+    EXPECT_TRUE(dolwii::run(p).written.empty());
+}
+
+TEST(DolphinWiiData, UserProfileCopyChangesOnlyTheDeviceLine) {
+    EXPECT_EQ("[Profile]\r\nDevice = Android/2/Thimsy Player 2\r\nButtons/A = `Button A`\r\n",
+              dolwii::userProfileCopy("[Profile]\r\nDevice = Android/1/Xbox Wireless Controller\r\n"
+                                      "Buttons/A = `Button A`\r\n", 2));
+    // No Device line: one is added under [Profile].
+    EXPECT_EQ("[Profile]\nDevice = Android/4/Thimsy Player 4\nButtons/A = `Button A`\n",
+              dolwii::userProfileCopy("[Profile]\nButtons/A = `Button A`\n", 4));
+    // Not a profile file: as it is.
+    EXPECT_EQ("[Wiimote1]\nDevice = x\n", dolwii::userProfileCopy("[Wiimote1]\nDevice = x\n", 2));
+    EXPECT_EQ("My Kart", dolwii::gameProfile1("[Core]\nA = 1\n[Controls]\nWiimoteProfile1 = My Kart\n"));
+    EXPECT_EQ("", dolwii::gameProfile1("[Controls]\nWiimoteProfile2 = X\n"));
 }

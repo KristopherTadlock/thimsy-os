@@ -28,7 +28,7 @@ bool sendPacket(int fd, const std::string& text, const std::vector<int>& fds = {
 bool peerUid(int fd, uid_t* uid, pid_t* pid);
 
 // Binds and listens on path (a stale socket file there is removed first), non-blocking and
-// close-on-exec, mode 0660. -1 with *err on failure.
+// close-on-exec, mode 0666: the caller asks each peer who it is (peerUid). -1 with *err on failure.
 int listenSeqpacket(const std::string& path, std::string* err);
 
 // Accepts one connection, non-blocking and close-on-exec; -1 with errno.

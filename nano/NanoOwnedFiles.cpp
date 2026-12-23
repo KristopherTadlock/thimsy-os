@@ -100,18 +100,67 @@ bool writeSidecar(const std::string& path, const std::string& text) {
 
 }  // namespace
 
-bool migrationDone(const std::string& path, const std::string& id) {
+bool migrationDone(const std::string& path, const std::string& id, bool* usable) {
     njson::Value v;
+    if (usable) *usable = true;
     // A sidecar that is there but cannot be read may well record it: a one-time change is not
     // repeated on a guess.
-    if (!load(path, &v)) return true;
+    if (!load(path, &v)) {
+        if (usable) *usable = false;
+        return true;
+    }
     const njson::Value* m = v.find("migrations");
+    // A "migrations" member that is not an object cannot say what was done: the same guess.
+    if (m && !m->isObject()) {
+        if (usable) *usable = false;
+        return true;
+    }
     return m && m->find(id) != nullptr;
 }
 
-bool recordMigration(const std::string& path, const std::string& id, const std::vector<std::string>& files) {
+bool migrationRecords(const std::string& path, const std::string& prefix, std::vector<MigrationRecord>* out) {
+    out->clear();
     njson::Value v;
     if (!load(path, &v)) return false;
+    const njson::Value* m = v.find("migrations");
+    if (!m) return true;
+    if (!m->isObject()) return false;
+    for (const auto& kv : m->obj) {
+        if (kv.first.compare(0, prefix.size(), prefix) != 0) continue;
+        const njson::Value* files = kv.second.find("files");
+        if (!files || !files->isArray()) {
+            out->clear();
+            return false;
+        }
+        MigrationRecord rec;
+        rec.id = kv.first;
+        for (const auto& f : files->arr) {
+            if (!f.isString()) {
+                out->clear();
+                return false;
+            }
+            rec.files.push_back(f.str);
+        }
+        out->push_back(std::move(rec));
+    }
+    return true;
+}
+
+bool migrationFiles(const std::string& path, const std::string& prefix, std::vector<std::string>* out) {
+    out->clear();
+    std::vector<MigrationRecord> records;
+    if (!migrationRecords(path, prefix, &records)) return false;
+    for (auto& rec : records)
+        for (auto& f : rec.files) out->push_back(std::move(f));
+    return true;
+}
+
+bool recordMigration(const std::string& path, const std::string& id, const std::vector<std::string>& files,
+                     const std::vector<std::string>& superseded) {
+    njson::Value v;
+    if (!load(path, &v)) return false;
+    // A "migrations" member that is not an object is a sidecar that cannot be read as it is: left alone.
+    if (const njson::Value* cur = v.find("migrations"); cur && !cur->isObject()) return false;
     v.set("version") = njson::Value::makeNumber(1);
     njson::Value& m = v.set("migrations");
     if (!m.isObject()) m = njson::Value::makeObject();
@@ -119,6 +168,9 @@ bool recordMigration(const std::string& path, const std::string& id, const std::
     njson::Value list = njson::Value::makeArray();
     for (const auto& f : files) list.arr.push_back(njson::Value::makeString(f));
     rec.set("files") = list;
+    for (const auto& old : superseded)
+        for (auto it = m.obj.begin(); it != m.obj.end();)
+            it = it->first == old ? m.obj.erase(it) : it + 1;
     m.set(id) = rec;
     return writeSidecar(path, njson::serialize(v, true) + "\n");
 }

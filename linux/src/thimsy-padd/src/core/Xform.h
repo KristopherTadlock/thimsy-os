@@ -16,7 +16,7 @@
 //   - axes: each normalised from its range and rest (a stick or the hat -32768..32767, a trigger
 //     0..32767), named as gammapad's space names its position (an hid-microsoft layout's ABS_Z is its
 //     right stick's X, so ABS_RX); an axis the stage left as it came keeps its exact value.
-// Merger (Thimsy Gamepad) and Mirror (each external pad) run one stage each, after ABXY Swap and the
+// Each player's Merger runs one stage (players 2 to 16 without the combos), after ABXY Swap and the
 // hotkey layer's withholding, so the hotkey layer has seen every code before a remap, a combo or the
 // blacklist changes it. With every setting at its default the stage is inactive and costs nothing.
 #pragma once

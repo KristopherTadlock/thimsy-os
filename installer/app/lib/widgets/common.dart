@@ -535,6 +535,7 @@ String? errorTitleFor(AppLocalizations l, String code) => switch (code) {
   'more_than_one_device' => l.errTitleMoreThanOneDevice,
   'install_not_verified' => l.errTitleInstallNotVerified,
   'other_driver' => l.errTitleOtherDriver,
+  'newer_package' => l.errTitleNewerPackage,
   'download_failed' => l.errTitleDownloadFailed,
   'hash_mismatch' => l.errTitleHashMismatch,
   'not_enough_space' => l.spaceTitle,

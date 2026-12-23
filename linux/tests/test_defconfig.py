@@ -36,8 +36,7 @@ LIGHT_CORES = ["fbneo", "mame2003_plus", "stella", "prosystem", "a5200", "gearco
                "bluemsx", "mednafen_vb", "mednafen_ngp", "mednafen_pce_fast", "mednafen_wswan",
                "mednafen_lynx", "fake08", "opera", "melondsds"]
 LEFT_OUT = ["BR2_PACKAGE_LIBRETRO_MAMEARCADE", "BR2_PACKAGE_LIBRETRO_FLYCAST",
-            "BR2_PACKAGE_LIBRETRO_MUPEN64PLUS_NEXT", "BR2_PACKAGE_LIBRETRO_YABASANSHIRO",
-            "BR2_PACKAGE_DRASTIC"]
+            "BR2_PACKAGE_LIBRETRO_MUPEN64PLUS_NEXT", "BR2_PACKAGE_LIBRETRO_YABASANSHIRO"]
 
 
 def kernel_options(path: Path) -> dict:

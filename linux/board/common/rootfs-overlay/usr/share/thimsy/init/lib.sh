@@ -34,7 +34,9 @@ thimsy_tool SFDISK sfdisk
 thimsy_tool MKFS_EXFAT mkfs.exfat
 thimsy_tool DD dd
 thimsy_tool CHOWN chown
+thimsy_tool CHATTR chattr
 thimsy_tool SYNC sync
+thimsy_tool FSYNC fsync
 thimsy_tool ALSACTL alsactl
 thimsy_tool AMIXER amixer
 thimsy_tool IP ip

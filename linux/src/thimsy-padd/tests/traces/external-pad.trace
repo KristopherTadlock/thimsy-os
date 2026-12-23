@@ -1,17 +1,17 @@
-# External pads (docs/linux/controls.md 4): a gamepad that no device.json source names is grabbed and
-# passed through its own uinput device, its mirror, as player 2: the pad's name, ids, keys and axis
-# ranges, with ABXY Swap, the face-button source tag (2: an Xbox print) and intercept applied as on
-# the built-in pad; both Xbox pads are the XInput code family ("x" in the mirror's phys, OA-76 Q10).
+# External pads (docs/linux/controls.md 4; DECISIONS.md OA-85): a gamepad that no device.json source names is
+# grabbed, and its events reach its player's device, "Thimsy Player 2" here: Thimsy Gamepad's identity and
+# controls, by position, with the face-button source tag (2: an Xbox print). ABXY Swap is player 1's
+# only, and only player 1 reaches the menu.
 # A Bluetooth LE pad (BlueZ makes it through uhid, under /devices/virtual/misc/uhid,
-# with its real bus) is real hardware: it is mirrored as player 3, and ABXY Swap reaches it too.
+# with its real bus) is real hardware: it is player 3.
 # What is not a pad is left alone: a motion-sensor node, a port's uinput pad (virtual=1, or a path
-# under /devices/virtual/input), padd's own mirror known by its phys alone (as when realpath fails),
+# under /devices/virtual/input), padd's own device known by its phys alone (as when realpath fails),
 # and a node named like the ARC's on another phys. The ARC's own keys still work (tag 1: its print
 # is Nintendo's); the pwm-vibrator is missing (it is not required).
 # Player LEDs (controls.md 4.12): the Xbox 360 pad's ring shows its number, 2; the Bluetooth LE Xbox
 # pad has no LEDs the kernel exposes (none).
 device ../../../../board/rk3566/devices/anbernic-rg-arc-d.json
-# Merge Controllers off (it is on by default, OA-77), so each external pad keeps a mirror of its own.
+# Merge Controllers off (it is on by default, OA-77), so each external pad is a player of its own.
 set persist.gammaos.gamepad.merge_external=0
 node event7 name="Microsoft X-Box 360 pad" phys="usb-xhci-hcd.0.auto-1/input0" bus=0x03 vendor=0x045e product=0x028e version=0x0114
 caps event7 keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_SELECT BTN_START BTN_MODE BTN_THUMBL BTN_THUMBR
@@ -62,6 +62,7 @@ node event2 name="gpio-keys-control" phys="gpio-keys/input0" bus=0x19
 caps event2 keys BTN_SOUTH BTN_EAST BTN_START
 node event3 name="adc-keys-home" phys="adc-keys/input0" bus=0x19
 caps event3 keys BTN_BACK
+90 game 1
 100 event7 EV_KEY BTN_SOUTH 1
 100 event7 EV_ABS ABS_X 30000
 100 event7 EV_SYN SYN_REPORT 0
@@ -69,8 +70,8 @@ caps event3 keys BTN_BACK
 110 event8 EV_SYN SYN_REPORT 0
 120 event2 EV_KEY BTN_EAST 1
 120 event2 EV_SYN SYN_REPORT 0
-# ABXY Swap while both pads hold their bottom button: each is released on its old code and pressed
-# on its new one in one batch, and let go on the new code.
+# ABXY Swap while both pads hold their bottom button: player 1's is released on its old code and pressed
+# on its new one in one batch, and let go on the new code. Player 2's stays as it is.
 130 swap 1
 140 event7 EV_KEY BTN_SOUTH 0
 140 event7 EV_SYN SYN_REPORT 0
@@ -78,8 +79,8 @@ caps event3 keys BTN_BACK
 150 event2 EV_SYN SYN_REPORT 0
 160 swap 0
 # Intercept with the external pad's top button (Y: xpad sends it as BTN_WEST, 308) and stick held:
-# released and centred on its mirror in one batch; the menu gets its events on the tap; the held
-# button never reaches the menu.
+# released and centred on its device in one batch, and nothing it does until the menu closes reaches the
+# menu or the game; its stick is back where it is at the close.
 200 event7 EV_KEY BTN_WEST 1
 200 event7 EV_SYN SYN_REPORT 0
 210 intercept 1
@@ -90,7 +91,8 @@ caps event3 keys BTN_BACK
 240 event7 EV_KEY BTN_SOUTH 0
 240 event7 EV_SYN SYN_REPORT 0
 250 intercept 0
-# Unplugged while a shoulder and a trigger are held: everything is let go before the mirror goes.
+# Unplugged while a shoulder and a trigger are held: everything is let go, and its device stays while
+# the game runs.
 300 event7 EV_KEY BTN_TL 1
 300 event7 EV_ABS ABS_Z 255
 300 event7 EV_SYN SYN_REPORT 0
@@ -98,8 +100,7 @@ caps event3 keys BTN_BACK
 # An event from a label no node line declared, and that is no source id: ignored too.
 350 usb-keyboard EV_KEY KEY_ENTER 1
 350 usb-keyboard EV_SYN SYN_REPORT 0
-# The Bluetooth LE pad's bottom button across ABXY Swap: released on its old code and pressed on its
-# new one, and let go on the new code, as on every pad.
+# The Bluetooth LE pad's bottom button across ABXY Swap: player 3's, so nothing changes.
 400 event11 EV_KEY BTN_SOUTH 1
 400 event11 EV_SYN SYN_REPORT 0
 410 swap 1

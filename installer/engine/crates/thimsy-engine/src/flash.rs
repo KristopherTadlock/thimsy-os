@@ -182,16 +182,12 @@ fn check_names(plan: &SpdPlan) -> Result<()> {
         .iter()
         .map(|f| file_for(&f.id))
         .chain(plan.writes.iter().map(|w| file_for(&w.partition)));
-    let read = plan
-        .backups
-        .iter()
-        .map(|b| file_for(&b.partition))
-        .chain(
-            plan.base
-                .iter()
-                .chain(&plan.read_back)
-                .map(|b| base_file(&b.partition)),
-        );
+    let read = plan.backups.iter().map(|b| file_for(&b.partition)).chain(
+        plan.base
+            .iter()
+            .chain(&plan.read_back)
+            .map(|b| base_file(&b.partition)),
+    );
     let erased = plan
         .writes
         .iter()
@@ -2690,7 +2686,10 @@ mod tests {
         FAIL.with(|f| f.set(false));
         went_on.unwrap();
         let said = format!("{:?}", sink.0.lock().unwrap().last().unwrap());
-        assert!(said.contains("only one device is in download mode"), "{said}");
+        assert!(
+            said.contains("only one device is in download mode"),
+            "{said}"
+        );
     }
 
     #[test]

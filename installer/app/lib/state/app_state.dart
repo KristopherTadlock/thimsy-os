@@ -322,6 +322,24 @@ class AppState extends ChangeNotifier {
   String? _builtDevice, _builtProfile;
   List<String> _builtImports = const [];
 
+  /// The answer the last [startBuild] was given, for [recheckSpace].
+  PackageChoice _package = PackageChoice.ask;
+
+  /// The engine's question, when the last build ended with it: the server
+  /// has a newer package than the one downloaded earlier. Answered with
+  /// [startBuild].
+  ErrorEvent? get newerPackage {
+    final e = buildRun.error;
+    final asked = !buildRun.running && e?.code == 'newer_package';
+    return asked ? e : null;
+  }
+
+  /// The question was about another workspace's package, or about
+  /// downloading one when files are used now.
+  void _dropNewerPackage() {
+    if (newerPackage != null) buildRun.reset();
+  }
+
   /// Bumped whenever the device or profile changes, so work started for
   /// the old selection (a space check before a build) doesn't carry on.
   int _selection = 0;
@@ -761,7 +779,10 @@ class AppState extends ChangeNotifier {
   }
 
   void setWorkspace(String v) {
-    if (v.trim() != workspace.trim()) cleanItems = null;
+    if (v.trim() != workspace.trim()) {
+      cleanItems = null;
+      _dropNewerPackage();
+    }
     workspace = v;
     _dropSpace();
     notifyListeners();
@@ -835,7 +856,7 @@ class AppState extends ChangeNotifier {
         goTo(WizardStep.review);
       }
     } else {
-      await startBuild();
+      await startBuild(package: _package);
     }
   }
 
@@ -851,6 +872,7 @@ class AppState extends ChangeNotifier {
   /// finished build from another package is not the one to install.
   void _importsChanged() {
     if (buildRun.ok && !buildCurrent) _invalidateFlash(WizardStep.build);
+    _dropNewerPackage();
     notifyListeners();
     if (workspace.trim().isEmpty || deviceId == null || profileId == null) {
       return;
@@ -868,10 +890,12 @@ class AppState extends ChangeNotifier {
     _importsChanged();
   }
 
-  /// Checks free space first; never starts the build without room.
-  Future<void> startBuild() async {
+  /// Checks free space first; never starts the build without room. [package]
+  /// is the answer to [newerPackage], for this build only.
+  Future<void> startBuild({PackageChoice package = PackageChoice.ask}) async {
     if (busy || _shutDown || deviceId == null || profileId == null) return;
     if (workspace.trim().isEmpty || !imageSourceReady) return;
+    _package = package;
     final d = deviceId!, p = profileId!, sel = _selection;
     final w = workspace.trim(), files = imports, delete = deleteDownloads;
     _spaceDebounce?.cancel();
@@ -914,6 +938,7 @@ class AppState extends ChangeNotifier {
       workspace: w,
       imports: files,
       deleteDownloads: delete,
+      package: package,
     );
     _buildHandle = run;
     _follow(

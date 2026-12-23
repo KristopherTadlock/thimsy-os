@@ -24,7 +24,7 @@ bool DockWake::pending() const {
 }
 
 DockWake::Verdict DockWake::event(int pad, uint16_t type, uint16_t code, int32_t value, int64_t nowMs) {
-    if (type == EV_SYN) return Verdict::Pass;   // the merger and the mirrors send a frame only on a change
+    if (type == EV_SYN) return Verdict::Pass;   // the mergers send a frame only on a change
     const bool tracked = type == EV_KEY || isHat(type, code);
     auto it = pushed_.find(pad);
     const bool pushedArmed = tracked && it != pushed_.end() && it->second.count(slot(type, code));

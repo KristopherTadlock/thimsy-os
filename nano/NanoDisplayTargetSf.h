@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// NanoDisplayTarget's displays, from SurfaceFlinger: shared by gammaos-nano and drastic-nano.
+// NanoDisplayTarget's displays, from SurfaceFlinger: for gammaos-nano.
 #pragma once
 
 #include <cutils/properties.h>
@@ -76,14 +76,6 @@ inline std::vector<Display> sfDisplays(const std::vector<PhysicalDisplayId>& ids
         out.push_back(d);
     }
     return out;
-}
-
-// A monitor is in use: SurfaceFlinger lists one (as the screen, beside the panel, or mirroring it),
-// not merely a connector reading connected.
-inline bool monitorListed() {
-    for (const Display& d : sfDisplays(SurfaceComposerClient::getPhysicalDisplayIds()))
-        if (!d.internal && !d.ghost) return true;
-    return false;
 }
 
 // choose() with the properties, for displays already gathered (sfDisplays).

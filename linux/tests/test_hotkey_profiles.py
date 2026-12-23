@@ -81,7 +81,8 @@ class ShippedProfiles(unittest.TestCase):
                     self.assertNotIn(bad, blob)
             for rule in p.get("provision", []):
                 with self.subTest(profile=name, file=rule.get("file")):
-                    once = rule.get("mode") == "once" or rule.get("onceFile") is True
+                    # OA-86: the players' bindings too, written once where still the emulator's default.
+                    once = rule.get("mode") in ("once", "onceIfDefault") or rule.get("onceFile") is True
                     if not once:
                         # SeedlessDS's _AnalogTriggers is the one repeated "always" rule Linux keeps
                         # (parity-17): a trigger setting both builds read, not a Dual Screen default.
@@ -116,10 +117,11 @@ class ShippedProfiles(unittest.TestCase):
                          {k: v for k, v in shader.items() if k != "file"})
 
     def _once_rule(self, name):
-        """The Linux profile's only rule and Android's sharp bilinear one."""
-        rule, = self.profiles[name]["provision"]
+        """The Linux profile's sharp bilinear rule and Android's (not YabaSanshiro 2's player 1 rule,
+        padmerge56's other "once" one: Linux's frontend reads the player from the device, OA-86)."""
+        rule, = [r for r in self.profiles[name]["provision"] if r.get("mode") == "once"]
         android, = [r for r in json.loads((BASE / name).read_text(encoding="utf-8"))["provision"]
-                    if r.get("mode") == "once"]
+                    if r.get("mode") == "once" and "pref_player1_inputdevice" not in r["values"]]
         self.assertEqual(rule["mode"], "once")
         self.assertIs(rule["always"], True)
         return rule, android
@@ -187,7 +189,7 @@ class ShippedProfiles(unittest.TestCase):
         # SYNC56 (owner54-6): shaders on once in retroarch.cfg (after the hotkey rule that makes the
         # file), and the global GLSL preset made once in RetroArch's config folder, naming Thimsy's
         # preset the retroarch package installs. No .slangp: Linux RetroArch runs the gl driver.
-        add, once, glslp = self.profiles["retroarch.json"]["provision"]
+        add, once, glslp, _players = self.profiles["retroarch.json"]["provision"]
         self.assertEqual(add["mode"], "add")
         self.assertEqual(once["file"], "/storage/.config/retroarch/retroarch.cfg")
         self.assertEqual((once["format"], once["mode"]), ("retroarch_cfg", "once"))
@@ -206,6 +208,121 @@ class ShippedProfiles(unittest.TestCase):
         # shader0 for "requires" to find.
         self.assertIn("shader0", (REPO / "mods" / "shaders" / "thimsy" / "sharp-bilinear-simple.glslp")
                       .read_text(encoding="utf-8"))
+
+    # ---- the players' bindings, written once by device name (OA-86, player_slots_plan.md 15 and 19) ----
+
+    @staticmethod
+    def padd_name(n):
+        return "Thimsy Gamepad" if n == 1 else "Thimsy Player %d" % n
+
+    def _player_rules(self, name):
+        rules = [r for r in self.profiles[name].get("provision", []) if r.get("mode") == "onceIfDefault"]
+        for r in rules:
+            self.assertIs(r["always"], True)     # with Universal Hotkeys off too
+            self.assertNotIn("requires", r)
+            if "values" in r:   # what Nano's validRule asks: a list of defaults for each value
+                self.assertEqual(sorted(r["defaults"]), sorted(r["values"]))
+                self.assertTrue(all(isinstance(d, list) for d in r["defaults"].values()))
+        return rules
+
+    def test_the_names_are_padds(self):
+        spec = (LINUX / "src/thimsy-padd/src/core/PadSpec.h").read_text(encoding="utf-8")
+        header = (REPO / "libthimsy/include/thimsy/padd_protocol.h").read_text(encoding="utf-8")
+        self.assertIn('kPadName = "%s"' % self.padd_name(1), spec)
+        self.assertIn('kPlayerNamePrefix = "Thimsy Player "', header)
+
+    def test_retroarch_reserves_each_port_by_name(self):
+        """All 16 ports (Android's RetroArch build has 8), each reserved for its player's device by name alone:
+        the devices share one vid:pid, and RetroArch takes a "vid:pid name" value by its ids."""
+        rule, = self._player_rules("retroarch.json")
+        cfg = json.loads((DEFS / "retroarch.json").read_text(encoding="utf-8"))["config"]["main"]
+        self.assertEqual((rule["file"], rule["format"]), (cfg, "retroarch_cfg"))
+        want = {"input_max_users": "16"}
+        for n in range(1, 17):
+            want["input_player%d_reserved_device" % n] = self.padd_name(n)
+            want["input_player%d_device_reservation_type" % n] = "1"   # preferred, as on Android
+            want["input_player%d_analog_dpad_mode" % n] = "1"   # the left stick is the d-pad; player 1's too, below
+        self.assertEqual(rule["values"], want)
+        # What counts as nobody's choice: RetroArch's own defaults (configuration.c; 8 users in a retroarch.cfg
+        # RetroArch saved), and any "vid:pid name" reservation, which the launcher wrote at every start before
+        # the players had devices of their own. Left there, a port waits for a pad that no game sees.
+        header = (REPO / "nano/NanoProvisionFile.h").read_text(encoding="utf-8")
+        ids = re.search(r'kPadIdsDefault = "([^"]+)"', header).group(1)
+        for k, d in rule["defaults"].items():
+            self.assertEqual(d, ["", ids] if k.endswith("reserved_device") else
+                             ["8"] if k == "input_max_users" else ["0"], k)
+        # Android's image ships player 1's in its retroarch.cfg (its Button Map fixture), so its rule has no line
+        # for it; the Linux package ships none.
+        shipped = REPO / ("nano/test/fixtures/buttonmap/retroarch/shipped/data/media/0/Android/data/"
+                          "com.retroarch.aarch64/files/retroarch.cfg")
+        self.assertIn('input_player1_analog_dpad_mode = "1"', shipped.read_text(encoding="utf-8"))
+        self.assertFalse([k for k in rule["values"] if "joypad_index" in k])   # RetroArch's own, per run
+        # Android's rule on the same keys: the same values but player 1's name and the 8 ports.
+        android, = [r for r in json.loads((BASE / "retroarch.json").read_text(encoding="utf-8"))["provision"]
+                    if r.get("mode") == "onceIfDefault"]
+        for k, v in android["values"].items():
+            if k in ("input_player1_reserved_device", "input_max_users", "android_input_disconnect_workaround"):
+                continue
+            self.assertEqual(rule["values"][k], v, k)
+        # After the rule that makes retroarch.cfg.
+        self.assertIs(self.profiles["retroarch.json"]["provision"][-1], rule)
+
+    def test_mupen64plus_names_each_players_device(self):
+        """input-sdl 2.6.0's config.c: mode 1 takes the SDL joystick with the section's "name", and a section
+        without version 2 is deleted. The profile it then looks up is InputAutoCfg-thimsy.ini's."""
+        rules = self._player_rules("mupen64plus-fz.json")
+        cfg = json.loads((DEFS / "mupen64plus.json").read_text(encoding="utf-8"))["config"]["main"]
+        self.assertEqual([r["section"] for r in rules], ["Input-SDL-Control%d" % n for n in range(1, 5)])
+        for n, r in enumerate(rules, 1):
+            self.assertEqual((r["file"], r["format"]), (cfg, "ini"))
+            self.assertEqual(r["values"], {"version": "2.000000", "mode": "1", "name": '"%s"' % self.padd_name(n)})
+            self.assertEqual(r["defaults"]["mode"], ["2"])   # fully automatic, its default
+            self.assertEqual(r["defaults"]["name"], ['""'] + ['"%s"' % self.padd_name(i) for i in range(1, 5)])
+        # The first makes the file, so a first game has its players; the others follow it.
+        self.assertTrue(rules[0]["template"].startswith("#"))
+        self.assertIs(rules[0]["mkdir"], True)
+        self.assertFalse([r for r in rules[1:] if "template" in r])
+        # Both of padd's names find the one profile: autoconfig.c takes a section whose every word is in the
+        # device's name, and headers with nothing between them share what follows.
+        ini = (LINUX / "package/mupen64plus/InputAutoCfg-thimsy.ini").read_text(encoding="utf-8")
+        self.assertIn("\n[Thimsy Gamepad]\n[Thimsy Player]\nplugged = True\n", ini)
+
+    def test_flycast_plugs_four_controllers_in(self):
+        """Android's Flycast rule without its Android device ids: ports 2 to 4 hold a controller (0), not
+        nothing (10). Which pad is which port is SDL's order, player 1 first (Launcher.h sdlDeviceOrder)."""
+        rule, = self._player_rules("flycast.json")
+        self.assertEqual(rule["file"], json.loads((DEFS / "flycast.json").read_text(encoding="utf-8"))["config"]["main"])
+        android, = [r for r in json.loads((BASE / "flycast.json").read_text(encoding="utf-8"))["provision"]
+                    if r.get("mode") == "onceIfDefault"]
+        for part in ("defaults", "values"):
+            self.assertEqual(rule[part], {k: v for k, v in android[part].items() if not k.startswith("maple_")})
+        self.assertEqual((rule["format"], rule["section"]), (android["format"], android["section"]))
+
+    def test_joey64_binds_players_1_to_4(self):
+        """Android's two rules on Linux's files: the same buttons for padd's devices, and no question about a
+        new controller. The descriptors are the seed's (mods/joey64/seed.sh, checked against padd's identity by
+        test_joey64_first_run.py)."""
+        players, ask = self._player_rules("joey64.json")
+        android = [r for r in json.loads((BASE / "joey64.json").read_text(encoding="utf-8"))["provision"]
+                   if r.get("mode") == "onceIfDefault"]
+        root = json.loads((DEFS / "joey64.json").read_text(encoding="utf-8"))["config"]["home"]
+        for here, there in zip((players, ask), android):
+            self.assertEqual(here["file"], root + there["file"][len("/data/data/com.joeysretro.joey64"):])
+        self.assertEqual({k: v for k, v in ask.items() if k not in ("file", "mkdir")},
+                         {k: v for k, v in android[1].items() if k not in ("file", "mkdir")})
+        self.assertEqual(len(players["players"]), 4)
+        seed = (REPO / "mods/joey64/seed.sh").read_text(encoding="utf-8")
+        for n, (here, there) in enumerate(zip(players["players"], android[0]["players"]), 1):
+            self.assertEqual((here["buttons"], here["stick"]), (there["buttons"], there["stick"]))
+            self.assertEqual(here["name"], self.padd_name(n))
+            self.assertIn('"descriptor": "%s", "name": "%s"' % (here["descriptor"], here["name"]), seed)
+
+    def test_the_other_emulators_have_no_player_rules(self):
+        """PPSSPP, ScummVM and SeedlessDS play with player 1 alone (thimsy-padd's limits), and YabaSanshiro 2's
+        frontend reads each player's number from the device."""
+        for name in ("ppsspp.json", "scummvm.json", "seedlessds.json", "yabasanshiro2.json",
+                     "fallback.json"):
+            self.assertEqual(self._player_rules(name), [], name)
 
     def test_no_shared_profile_has_menu_row(self):
         # Android's Quick Menu has no "<Emulator> Menu" row: Back opens an app's menu there. Only a
@@ -441,7 +558,7 @@ class Standalones(unittest.TestCase):
 
     def test_nano_adds_the_same_binds_to_a_users_own_mapping(self):
         _, binds = self.flycast_binds()
-        rule, = self.profiles["flycast.json"]["provision"]
+        rule, _players = self.profiles["flycast.json"]["provision"]
         self.assertEqual(rule["format"], "flycast_mapping")
         self.assertNotIn("template", rule)   # the user's own file only; the image's is /etc/flycast's
         for bind in rule["binds"]:

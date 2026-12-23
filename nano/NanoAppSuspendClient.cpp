@@ -198,15 +198,15 @@ static bool writeFile(const std::string& path, const char* text) {
     return n == (ssize_t)strlen(text);
 }
 
-bool freezeNative(int pid, bool freeze) {
+bool thawProcess(int pid) {
     if (pid <= 1) return false;
     const std::string cg = cgroupPathOf(pid);
-    if (!cg.empty() && writeFile("/sys/fs/cgroup" + cg + "/cgroup.freeze", freeze ? "1" : "0")) {
-        ALOGI("appctl: %s native pid %d (cgroup %s)", freeze ? "froze" : "thawed", pid, cg.c_str());
+    if (!cg.empty() && writeFile("/sys/fs/cgroup" + cg + "/cgroup.freeze", "0")) {
+        ALOGI("appctl: thawed pid %d (cgroup %s)", pid, cg.c_str());
         return true;
     }
-    const bool ok = kill(pid, freeze ? SIGSTOP : SIGCONT) == 0;
-    ALOGI("appctl: %s native pid %d by signal (%s)", freeze ? "stopped" : "continued", pid, ok ? "ok" : "failed");
+    const bool ok = kill(pid, SIGCONT) == 0;
+    ALOGI("appctl: continued pid %d by signal (%s)", pid, ok ? "ok" : "failed");
     return ok;
 }
 

@@ -8,7 +8,7 @@
 //
 // trDyn(english) returns the translation for the loaded locale, or the original
 // English pointer when there is no entry - so dynamic/non-UI strings (SSIDs,
-// numbers, paths) pass straight through. Both gammaos-nano and drastic-nano
+// numbers, paths) pass straight through. gammaos-nano
 // compile this and share the same resource files via the system locale.
 #pragma once
 

@@ -32,9 +32,9 @@ static const ovz_check kChecks[] = {
      "a correct picture (the arrow points up, the corners as labelled); fps and GPU engine time within "
      "noise of a landscape panel; nothing drawn sideways",
      "ovz-sdl --renderer, the emulators, and ovz-sample engine --comm NAME"},
-    {"Z4", "DraStic's render path",
+    {"Z4", "a closed SDL program's render path",
      "the path is recorded: SDL_Renderer or raw GLES, the system libSDL2 or its own",
-     "ovz-sample maps --comm drastic (and LD_DEBUG=bindings)"},
+     "ovz-sample maps --comm NAME (and LD_DEBUG=bindings)"},
     {"Z5", "Cluster0 rotation through Thimsy's SDL",
      "a correct picture; no underflow or POST_BUF_EMPTY in the kernel log; frame timing as on the primary",
      "ovz-sdl --gl with ovz-sample kmsg display"},

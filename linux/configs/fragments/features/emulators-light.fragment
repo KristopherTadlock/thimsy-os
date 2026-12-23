@@ -7,8 +7,7 @@
 # mupen64plus_next; the Flycast and Mupen64Plus standalones are the
 # defaults, cores-extra.fragment). yabasanshiro is out too: Saturn comes
 # from the YabaSanshiro 2 standalone (#119). melondsds is a DS pick beside
-# SeedlessDS, the default (seedlessds.fragment); DraStic is not shipped (no
-# grant to redistribute it).
+# SeedlessDS, the default (seedlessds.fragment).
 BR2_PACKAGE_LIBRETRO_FBNEO=y
 BR2_PACKAGE_LIBRETRO_MAME2003_PLUS=y
 BR2_PACKAGE_LIBRETRO_STELLA=y
@@ -25,7 +24,7 @@ BR2_PACKAGE_LIBRETRO_FAKE08=y
 BR2_PACKAGE_LIBRETRO_OPERA=y
 BR2_PACKAGE_LIBRETRO_MELONDSDS=y
 
-# Standalones on Thimsy's SDL2 (KMSDRM, OpenGL ES, the plane hook and the
+# Standalones on Thimsy's SDL3 (PPSSPP) and SDL2 (ScummVM) (KMSDRM, OpenGL ES, the plane hook and the
 # rotation contract), which features/sdl.fragment selects in every tier.
 BR2_PACKAGE_PPSSPP=y
 BR2_PACKAGE_SCUMMVM=y

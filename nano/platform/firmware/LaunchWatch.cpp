@@ -45,7 +45,7 @@ Signals current() {
 
 std::string drawn() { return android::base::GetProperty("sys.gammaos.nano.win_drawn_pkg", ""); }
 
-LiveFacts liveFacts(const std::string& /*pkg*/, int pid) {
+LiveFacts liveFacts(const std::string& /*pkg*/) {
     LiveFacts f;
     f.published = __system_property_find("sys.gammaos.gamepad.fg_pkg") != nullptr;
     f.front = android::base::GetProperty("sys.gammaos.gamepad.fg_pkg", "");
@@ -53,7 +53,6 @@ LiveFacts liveFacts(const std::string& /*pkg*/, int pid) {
                                     android::base::GetProperty("sys.gammaos.gamepad.fg_live", ""),
                                     [](int p) { return p > 1 && (kill(p, 0) == 0 || errno == EPERM); });
     f.prevGone = android::base::GetProperty("sys.gammaos.gamepad.fg_prev_gone", "");
-    f.pidRunning = pid > 1 && (kill(pid, 0) == 0 || errno == EPERM);
     return f;
 }
 

@@ -11,14 +11,16 @@ usage: wii_layouts.py --write [NANO_DIR]   writes mods/dolphin-wii/profiles/*.in
                                            for the table's games into OUT_DIR, with manifest.txt
                                            ("<file in OUT_DIR>\\t<device path>"), for Dolphin's folders
                                            moved to the card CARD (its /storage/<CARD> name); PAD is
-                                           the pad's Android name (default "Xbox Wireless Controller").
+                                           the pad's Android name (default "Thimsy Player 1", player 1's slot
+                                           device; players 2-4 are always "Thimsy Player N").
                                            --wiimote: a copy of the device's WiimoteNew.ini, written
                                            back with Wii Remote 1 filled as Nano's step fills it
 
 The profiles are Dolphin Wii Remote profiles ([Profile], keys as WiimoteNew.ini spells them). The
 three bases are written out whole; each game variant is a base with lines changed, removed and
 added (the design's sections 1.4 to 1.12). In the repository and on the image the pad's name is
-@PAD@ (Nano puts persist.gammaos.gamepad.device_name there when it writes a profile).
+@PAD@ (Nano puts "Thimsy Player 1" there when it writes a profile; the pre-slots name,
+persist.gammaos.gamepad.device_name, is only recognised to migrate it).
 
 Hashes ("history") are SHA-256 over the text with @PAD@ in it, LF line ends: Nano's
 NanoDolphinWii.cpp normalises a file the same way before it compares, so a profile Thimsy shipped
@@ -267,10 +269,27 @@ def profile_text(name):
     return MARKER + "\n[Profile]\n" + "".join("%s = %s\n" % kv for kv in lines)
 
 
+def profile_text_for(name, player):
+    """Player N's copy (padmerge56 section 15.3), as NanoDolphinWii::profileTextFor writes it:
+    bound to Android/<N>/Thimsy Player <N>, rumble the slot's own unqualified `Motor 0`."""
+    text = profile_text(name)
+    if player <= 1:
+        return text
+    text = text.replace("Android/1/" + PAD,
+                        "Android/%d/Thimsy Player %d" % (player, player))
+    return text.replace("`Android/0/Device Sensors:Motor 0`", "`Motor 0`")
+
+
 def game_text(game):
-    text = GAME_MARKER + "\n[Controls]\nWiimoteProfile1 = %s\n" % game["profile"]
+    # All four remotes named (the section 15.3 invariant), Classic games unplug all four
+    # GameCube pads.
+    text = GAME_MARKER + "\n[Controls]\n"
+    for n in range(1, 5):
+        text += "WiimoteProfile%d = %s\n" % (
+            n, game["profile"] if n == 1 else "%s P%d" % (game["profile"], n))
     if game.get("sidevice0") is not None:
-        text += "[Core]\nSIDevice0 = %d\n" % game["sidevice0"]
+        text += "[Core]\n" + "".join(
+            "SIDevice%d = %d\n" % (n, game["sidevice0"]) for n in range(4))
     return text
 
 
@@ -286,7 +305,11 @@ def load_games():
 def files_of(games):
     """{name in history: text}: the profiles ("Thimsy Nunchuk.ini") and the games' files
     ("GameSettings/RMC.ini")."""
-    out = {name + ".ini": profile_text(name) for name in PROFILES}
+    out = {}
+    for name in PROFILES:
+        for player in range(1, 5):
+            suffix = "" if player == 1 else " P%d" % player
+            out[name + suffix + ".ini"] = profile_text_for(name, player)
     for g in games["games"]:
         if g["profile"] != "default":
             out["GameSettings/%s.ini" % g["id3"]] = game_text(g)
@@ -405,7 +428,7 @@ IMU_DEFAULT = {
 BIND_PREFIXES = ("Buttons/", "D-Pad/", "IR/", "Shake/", "Swing/", "Tilt/", "Nunchuk/", "Classic/", "Hotkeys/")
 
 
-def fill_wiimote1(text, pad="Xbox Wireless Controller"):
+def fill_wiimote1(text, pad="Thimsy Player 1"):
     """WiimoteNew.ini with Wii Remote 1 given the Thimsy Nunchuk layout, as NanoDolphinWii.cpp
     fillWiimote1 does: only when it binds nothing; the pad's name and rumble lines kept, the
     extension made the Nunchuk in its place, the orientation options dropped; the motion-sensor
@@ -447,7 +470,7 @@ def fill_wiimote1(text, pad="Xbox Wireless Controller"):
     return "".join(l + eol for l in lines)
 
 
-def apply_files(out_dir, card, pad="Xbox Wireless Controller", wiimote=None):
+def apply_files(out_dir, card, pad="Thimsy Player 1", wiimote=None):
     """The owner's files for a device with Dolphin's Config and GameSettings moved to the card.
     Returns the manifest's lines."""
     games = load_games()
@@ -456,10 +479,13 @@ def apply_files(out_dir, card, pad="Xbox Wireless Controller", wiimote=None):
     os.makedirs(os.path.join(out_dir, "Profiles", "Wiimote"), exist_ok=True)
     os.makedirs(os.path.join(out_dir, "GameSettings"), exist_ok=True)
     for name in PROFILES:
-        local = os.path.join("Profiles", "Wiimote", name + ".ini")
-        with open(os.path.join(out_dir, local), "w", encoding="utf-8", newline="\n") as f:
-            f.write(profile_text(name).replace(PAD, pad))
-        lines.append("%s\t%s/Config/Profiles/Wiimote/%s.ini" % (local.replace(os.sep, "/"), base, name))
+        for player in range(1, 5):
+            suffix = "" if player == 1 else " P%d" % player
+            local = os.path.join("Profiles", "Wiimote", name + suffix + ".ini")
+            with open(os.path.join(out_dir, local), "w", encoding="utf-8", newline="\n") as f:
+                f.write(profile_text_for(name, player).replace(PAD, pad))
+            lines.append("%s\t%s/Config/Profiles/Wiimote/%s%s.ini"
+                         % (local.replace(os.sep, "/"), base, name, suffix))
     for g in games["games"]:
         if g["profile"] == "default":
             continue
@@ -485,7 +511,7 @@ def main(argv):
         opts = dict(zip(argv[4::2], argv[5::2]))
         if len(argv[4:]) % 2 or set(opts) - {"--pad", "--wiimote"}:
             sys.exit(__doc__)
-        lines = apply_files(argv[2], argv[3], opts.get("--pad", "Xbox Wireless Controller"), opts.get("--wiimote"))
+        lines = apply_files(argv[2], argv[3], opts.get("--pad", "Thimsy Player 1"), opts.get("--wiimote"))
         print("wii_layouts: %d files and manifest.txt in %s" % (len(lines), argv[2]))
         return 0
     if argv[1:2] not in (["--write"], ["--check"]) or len(argv) > 3:

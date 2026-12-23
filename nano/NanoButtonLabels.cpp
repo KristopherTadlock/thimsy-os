@@ -249,15 +249,10 @@ std::string gameKey(const ReaderEnv& env, const Context& ctx, const Catalog* cat
     return std::string();
 }
 
-std::string labelsPath(const std::string& esdeDirIn, bool rawForRoot) {
+std::string labelsPath(const std::string& esdeDirIn) {
     std::string dir = esdeDirIn;
     while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
     if (dir.size() <= 1 || dir[0] != '/') return kInternalPath;
-    if (rawForRoot) {
-        if (dir.compare(0, 20, "/storage/emulated/0/") == 0) dir = "/data/media/0/" + dir.substr(20);
-        else if (dir.compare(0, 9, "/storage/") == 0 && dir.compare(0, 14, "/storage/self/") != 0)
-            dir = "/mnt/media_rw/" + dir.substr(9);
-    }
     return dir + "/" + kEsdeRel;
 }
 

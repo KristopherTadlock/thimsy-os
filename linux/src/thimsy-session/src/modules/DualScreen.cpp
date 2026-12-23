@@ -273,6 +273,12 @@ class DualScreenModule : public Module {
         const bool had = !leases_.empty();
         leases_.clear();
         below_.clear();
+        if (card_ >= 0 && had) {
+            // What a program left turned, before Nano or the next launch lights the panel (kms.h).
+            std::vector<uint32_t> planes;
+            if (!kms::uprightPlanes(card_, io_.ioctl, &planes, &err)) ctx.log("dual: " + err);
+            for (uint32_t id : planes) ctx.log("dual: plane " + std::to_string(id) + " was left turned: upright again");
+        }
         if (card_ >= 0) {
             if (!kms::dropMaster(card_, io_.ioctl, &err)) ctx.log("dual: " + err);
             ::close(card_);

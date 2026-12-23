@@ -11,7 +11,7 @@ from tests import util
 WRAP = os.path.join(util.ROOT, "tools", "arcade-core-wrap")
 BUILD = os.path.join(util.MODS, "10-update-emulators.sh")
 START = "# RetroArch's Quick Menu > Controls shows the running core's own button names"
-END = "\nfetch_locked info.zip"
+END = "\nif shipped_copy info.zip"
 
 
 def label_block():

@@ -206,6 +206,24 @@ class AndroidParityTest(unittest.TestCase):
         self.assertLess(push, poll)
         self.assertLess(poll, trim)
 
+    def test_a_verdict_is_about_its_own_draw(self):
+        """The probe's clock starts after the earlier draws have ended and a context they lost is made
+        again; stall makes a lost context again before it submits the next draw."""
+        src = (GLT / "src" / "gpu_lock_test.c").read_text(encoding="utf-8")
+
+        def body(signature):
+            b = src[src.index(signature):]
+            return b[:b.index("\n}\n")]
+
+        probe = body("static void do_probe(void) {")
+        order = [probe.index(s) for s in ("glFinish();", "check_errors();", "t0 = now_ms();", "draw(probe.n);")]
+        self.assertEqual(order, sorted(order))
+        stall = body("static void do_stall(void) {")
+        loop = stall[stall.index("for (;;)"):]
+        order = [loop.index(s) for s in ("draw(GLT_HANG_ITERATIONS);", "reset = reset_status();", "context_lost(",
+                                         "check_errors();")]
+        self.assertEqual(order, sorted(order))
+
 
 class OvzGameTest(unittest.TestCase):
     """ovz-game's KMS paths that only a device would show wrong."""
@@ -316,9 +334,9 @@ class SampleTest(unittest.TestCase):
         self.assertIn("the hook is attached", out)
 
     def test_maps_one_sdl(self):
-        self.put("proc/201/comm", "drastic\n")
+        self.put("proc/201/comm", "seedlessds\n")
         self.put("proc/201/maps", "7f00 r-xp 0 b3:02 1 /usr/lib/libSDL2-2.0.so.0\n")
-        out = self.run_sample("maps", "--comm", "drastic")
+        out = self.run_sample("maps", "--comm", "seedlessds")
         self.assertIn("one SDL at most: ok", out)
         self.assertIn("the hook is not attached", out)
 

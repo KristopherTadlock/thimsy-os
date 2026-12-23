@@ -1,0 +1,30 @@
+SPDX-License-Identifier: GPL-3.0-only
+Thimsy-Provenance: written for Thimsy (2026-12-22) against libretro/bsnes-libretro f9344df7; docs/linux/DECISIONS.md CU-FIRST-IMAGE-2
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] target-libretro: name OpenMP's library only through -fopenmp
+
+nall adds -fopenmp to the compile and link options when openmp=true, and
+the compiler then links libgomp itself. The Unix link line names -lgomp as
+well, so openmp=false still needs the library, which a toolchain without
+OpenMP (Buildroot's default) does not have. With openmp=true nothing
+changes.
+
+Upstream: not sent
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+ bsnes/target-libretro/GNUmakefile | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/bsnes/target-libretro/GNUmakefile b/bsnes/target-libretro/GNUmakefile
+index ee6f332..22e63d1 100644
+--- a/bsnes/target-libretro/GNUmakefile
++++ b/bsnes/target-libretro/GNUmakefile
+@@ -36,7 +36,7 @@ obj/program.o:  target-libretro/program.cpp
+ 
+ all: $(objects)
+ ifneq ($(filter $(platform),linux bsd unix unix-armv7-hardfloat-neon),)
+-	$(strip $(compiler) -o out/bsnes_libretro.so -shared $(objects) -Wl,--no-undefined -Wl,--version-script=target-libretro/link.T -lgomp -Wl,-Bdynamic $(options))
++	$(strip $(compiler) -o out/bsnes_libretro.so -shared $(objects) -Wl,--no-undefined -Wl,--version-script=target-libretro/link.T -Wl,-Bdynamic $(options))
+ else ifeq ($(platform),haiku)
+ 	$(strip $(compiler) -o out/bsnes_libretro.so -shared $(objects) -Wl,--no-undefined -Wl,--version-script=target-libretro/link.T -lgomp -Wl,-Bdynamic $(options))
+ else ifeq ($(platform),windows)

@@ -33,8 +33,8 @@ public final class AppControlCheck {
         run("apps_may_be_suspended", () -> {
             expect(NanoAppSuspendPolicy.refusalReason("com.retroarch.aarch64", 10123, false, false) == null, "RetroArch");
             expect(NanoAppSuspendPolicy.refusalReason("com.brave.browser", 10200, false, false) == null, "Brave");
-            expect(NanoAppSuspendPolicy.refusalReason("com.gammaos.drasticsf", 10050, false, false) == null,
-                    "Thimsy's own app packages are apps");
+            expect(NanoAppSuspendPolicy.refusalReason("com.example.gamehost", 10050, false, false) == null,
+                    "an ordinary app package is an app");
         });
         run("never_suspended", () -> {
             for (String p : new String[] {"android", "com.android.systemui", "com.android.launcher3",

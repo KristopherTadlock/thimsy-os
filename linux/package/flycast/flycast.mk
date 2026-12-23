@@ -19,12 +19,17 @@ FLYCAST_LICENSE_FILES = LICENSE
 # SDL is found by find_package(SDL2) with USE_HOST_SDL (off by default on
 # Linux, where Flycast would build its own SDL copy): Thimsy's SDL2, or
 # sdl2-compat on Thimsy's SDL3 (thimsy-sdl2's choice, SDL-PATCH, I43).
-FLYCAST_DEPENDENCIES = host-pkgconf thimsy-sdl2 libegl libgles zlib alsa-lib
+# Its SDL build does not configure without libcurl (its CMakeLists.txt).
+FLYCAST_DEPENDENCIES = host-pkgconf thimsy-sdl2 libegl libgles zlib alsa-lib libcurl
 # The option names are Flycast 2.7's CMakeLists.txt (read 2026-12-08): the
 # standalone (LIBRETRO off), OpenGL ES 3 (USE_GLES), no Vulkan on Mali
 # (decision D11), the host SDL, the bundled libzip and libchdr, ALSA only (no
 # PulseAudio, libao or OSS), no OpenMP, breakpad, Lua or Discord.
+# FreeType's copy refuses a build in the source folder; the parts are linked in
+# (Buildroot turns BUILD_SHARED_LIBS on).
+FLYCAST_SUPPORTS_IN_SOURCE_BUILD = NO
 FLYCAST_CONF_OPTS = \
+	-DBUILD_SHARED_LIBS=OFF \
 	-DCMAKE_BUILD_TYPE=Release \
 	-DLIBRETRO=OFF \
 	-DUSE_GLES=ON \

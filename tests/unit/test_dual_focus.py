@@ -93,7 +93,7 @@ class DualFocus(dual.Sections):
         # chord's body bmapOpenHere since wiibmap53), so the map never takes the pad from a touch-only menu.
         src = self.left(NANO + "NanoMenuButtonMap.cpp")
         chord = dual.function(src, "bool NanoMenu::bmapChordKey(int fd, int code, int value) {")
-        self.assertIn("bmapOpenForChord(code, dev, notAnbernic);", chord)
+        self.assertIn("bmapOpenForChord(fd, code, dev, notAnbernic);", chord)
         self.assertNotIn("overlayMenuRaised(", chord)
         here = dual.function(src, "bool NanoMenu::bmapOpenHere(")
         self.assertIn("if (overGame && overlayGate(nanogate::Chord::ButtonMap) != nanogate::Verdict::Open) return true;", here)

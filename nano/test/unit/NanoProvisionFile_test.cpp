@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include <fstream>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -335,6 +336,137 @@ TEST(ProvisionFileOnce, XmlPrefsOnceAndTheUsersPickStays) {
     spit(xml, "<map>\n    <string name=\"pref_filter\">2</string>\n</map>\n");
     EXPECT_TRUE(prov::provisionFile(xml, r, withSidecar(sc)));
     EXPECT_EQ("<map>\n    <string name=\"pref_filter\">2</string>\n</map>\n", slurp(xml));
+}
+
+// ---- player rules (padmerge56, player_slots_plan.md section 15; CU-SYNC57-2): "onceIfDefault" and the three
+// player formats, with provisionFile's answers. The shipped rules run in tests/fixtures/nano_hotkeys.
+
+namespace {
+
+const char kD1[] = "13295b2d080291d8e751f037f844c0226cd17f35";
+const char kD2[] = "63a73400230e9f5a500c46059b938258c80a3140";
+const char kPad2[] =
+    R"({"format": "ini_section", "mode": "onceIfDefault", "section": "GCPad2", "template": "[GCPad2]\n",
+        "values": {"Device": "Android/2/Thimsy Player 2", "Buttons/A": "`Button A`"}})";
+
+}  // namespace
+
+// Missing, empty or one of the rule's defaults: set. The user's value: kept. Each recorded either way.
+TEST(ProvisionFilePlayers, OnceIfDefaultKeepsTheUsersValue) {
+    nanotest::TempDir dir("provision");
+    const std::string sc = dir / "owned.json", cfg = dir / "retroarch.cfg";
+    spit(cfg, "a = \"\"\nb = \"5\"\nc = \"mine\"\n");
+    const njson::Value r = rule(R"({"format": "retroarch_cfg", "mode": "onceIfDefault", "defaults": {"b": ["5"], "c": ["5"]},
+        "values": {"a": "1", "b": "8", "c": "8", "d": "4"}})");
+    EXPECT_TRUE(prov::provisionFile(cfg, r, withSidecar(sc)));
+    EXPECT_EQ("a = \"1\"\nb = \"8\"\nc = \"mine\"\nd = \"4\"\n", slurp(cfg));
+    EXPECT_EQ((std::vector<std::string>{"retroarch_cfg|a", "retroarch_cfg|b", "retroarch_cfg|c", "retroarch_cfg|d"}),
+              onceKeys(sc, cfg));
+    spit(cfg, "b = \"5\"\n");   // the user's own default later on stays
+    EXPECT_TRUE(prov::provisionFile(cfg, r, withSidecar(sc)));
+    EXPECT_EQ("b = \"5\"\n", slurp(cfg));
+}
+
+// RetroArch ports an older Linux launcher reserved for one physical pad ("vid:pid name") go to the player's
+// device; a name the user wrote, and one that only looks like ids, stay; without the token so does the pad.
+TEST(ProvisionFilePlayers, APadByItsIdsIsAnOldDefault) {
+    nanotest::TempDir dir("provision");
+    const std::string sc = dir / "owned.json", cfg = dir / "retroarch.cfg";
+    const std::string old =
+        "a = \"045e:028e Microsoft X-Box 360 pad\"\nb = \"2DC8:6006 8BitDo\"\nc = \"My pad\"\n"
+        "d = \"045e:028e\"\ne = \"045g:028e Pad\"\nf = \"045e:028e Pad\"\n";
+    spit(cfg, old);
+    const njson::Value r = rule(R"({"format": "retroarch_cfg", "mode": "onceIfDefault",
+        "defaults": {"a": ["", "<vid:pid name>"], "b": ["<vid:pid name>"], "c": ["<vid:pid name>"], "d": ["<vid:pid name>"],
+                     "e": ["<vid:pid name>"], "f": [""]},
+        "values": {"a": "Thimsy Gamepad", "b": "Thimsy Player 2", "c": "x", "d": "x", "e": "x", "f": "x"}})");
+    EXPECT_TRUE(prov::provisionFile(cfg, r, withSidecar(sc)));
+    EXPECT_EQ("a = \"Thimsy Gamepad\"\nb = \"Thimsy Player 2\"\nc = \"My pad\"\n"
+              "d = \"045e:028e\"\ne = \"045g:028e Pad\"\nf = \"045e:028e Pad\"\n", slurp(cfg));
+    spit(cfg, old);   // recorded: one chosen in RetroArch's own menu later stays
+    EXPECT_TRUE(prov::provisionFile(cfg, r, withSidecar(sc)));
+    EXPECT_EQ(old, slurp(cfg));
+}
+
+// A whole ini section: made with its file, not over a section the user bound, and each section on its own.
+TEST(ProvisionFilePlayers, IniSectionOnce) {
+    nanotest::TempDir dir("provision");
+    const std::string sc = dir / "owned.json", ini = dir / "GCPadNew.ini", mine = dir / "mine.ini";
+    EXPECT_TRUE(prov::provisionFile(ini, rule(kPad2), withSidecar(sc)));
+    const std::string made = slurp(ini);
+    EXPECT_NE(std::string::npos, made.find("Device = Android/2/Thimsy Player 2\n")) << made;
+    EXPECT_EQ((std::vector<std::string>{"ini_section|GCPad2|@section"}), onceKeys(sc, ini));
+    spit(mine, "[GCPad2]\nDevice = Android/0/Mine\nButtons/A = `Button B`\n");
+    EXPECT_TRUE(prov::provisionFile(mine, rule(kPad2), withSidecar(sc)));
+    EXPECT_EQ("[GCPad2]\nDevice = Android/0/Mine\nButtons/A = `Button B`\n", slurp(mine));
+}
+
+// A section that cannot be written: false, no record, and no file left with an empty player section.
+TEST(ProvisionFilePlayers, IniSectionThatFailsLeavesNothing) {
+    nanotest::TempDir dir("provision");
+    const std::string sc = dir / "owned.json", ini = dir / "GCPadNew.ini";
+    blockWrites(ini);
+    EXPECT_FALSE(prov::provisionFile(ini, rule(kPad2), withSidecar(sc)));
+    EXPECT_FALSE(exists(ini));
+    EXPECT_TRUE(onceKeys(sc, ini).empty());
+    unblockWrites(ini);
+    EXPECT_TRUE(prov::provisionFile(ini, rule(kPad2), withSidecar(sc)));
+    EXPECT_TRUE(exists(ini));
+}
+
+// Joey64's players: a free one is bound, the user's own pad stays; a missing file is not made.
+TEST(ProvisionFilePlayers, JsonPlayers) {
+    nanotest::TempDir dir("provision");
+    const std::string sc = dir / "owned.json", json = dir / "all.json";
+    const njson::Value r = rule(std::string(R"({"format": "json_players", "mode": "onceIfDefault", "players": [)") +
+        R"({"descriptor": ")" + kD1 + R"(", "name": "Thimsy Player 1"}, {"descriptor": ")" + kD2 +
+        R"(", "name": "Thimsy Player 2"}]})");
+    EXPECT_FALSE(prov::provisionFile(json, r, withSidecar(sc)));
+    EXPECT_FALSE(exists(json));
+    spit(json, R"({"players": [{"device": {"kind": "builtin"}}, {"device": {"kind": "pad", "descriptor": "mine"}}]})");
+    EXPECT_TRUE(prov::provisionFile(json, r, withSidecar(sc)));
+    njson::Value v;
+    ASSERT_TRUE(njson::parse(slurp(json), &v));
+    ASSERT_EQ(2u, v.find("players")->arr.size());
+    EXPECT_EQ(kD1, v.find("players")->arr[0].find("device")->getString("descriptor"));
+    EXPECT_EQ("mine", v.find("players")->arr[1].find("device")->getString("descriptor"));
+}
+
+// hakuX's slots: "auto" is bound, "off" stays.
+TEST(ProvisionFilePlayers, JsonSlots) {
+    nanotest::TempDir dir("provision");
+    const std::string sc = dir / "owned.json", json = dir / "controllers.json";
+    spit(json, R"({"slots": [{"mode": "auto"}, {"mode": "off"}]})");
+    const njson::Value r = rule(R"({"format": "json_slots", "mode": "onceIfDefault", "slots": [
+        {"mode": "device", "key": "u:1", "name": "Thimsy Player 1"}, {"mode": "device", "key": "u:2", "name": "Thimsy Player 2"}]})");
+    EXPECT_TRUE(prov::provisionFile(json, r, withSidecar(sc)));
+    njson::Value v;
+    ASSERT_TRUE(njson::parse(slurp(json), &v));
+    EXPECT_EQ("u:1", v.find("slots")->arr[0].getString("key"));
+    EXPECT_EQ("off", v.find("slots")->arr[1].getString("mode"));
+}
+
+// Controller Enable off: a player rule does and records nothing (true), so it runs once it is on.
+TEST(ProvisionFilePlayers, ControllerEnableOffWaits) {
+    nanotest::TempDir dir("provision");
+    const std::string sc = dir / "owned.json", ini = dir / "GCPadNew.ini";
+    prov::RuleState off = withSidecar(sc);
+    off.controllerEnable = false;
+    EXPECT_TRUE(prov::provisionFile(ini, rule(kPad2), off));
+    EXPECT_FALSE(exists(ini));
+    EXPECT_TRUE(onceKeys(sc, ini).empty());
+    EXPECT_TRUE(prov::provisionFile(ini, rule(kPad2), withSidecar(sc)));
+    EXPECT_TRUE(exists(ini));
+}
+
+// What the microSD sync's restore asks: whether a text has Thimsy's players, and a record without theirs.
+TEST(ProvisionFilePlayers, NamesASlotAndItsRecords) {
+    EXPECT_TRUE(prov::namesSlot("input_player2_reserved_device = \"Thimsy Player 2\""));
+    EXPECT_TRUE(prov::namesSlot(std::string("1$") + kD1));
+    EXPECT_FALSE(prov::namesSlot("1$userpad"));
+    EXPECT_EQ((std::set<std::string>{"json_keys|ask", "pref_filter"}),
+              prov::withoutPlayerKeys({"json_keys|ask", "pref_filter", "xml_prefs|playerMap", "json_players|player1",
+                                       "json_slots|slot1"}));
 }
 
 // bmapsize56: a settings file past 1 MB (a long recent list) is still provisioned, the rest kept; one past

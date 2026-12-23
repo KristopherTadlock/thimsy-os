@@ -124,6 +124,9 @@ the game's own project. [PACK-IN-GAMES.txt](PACK-IN-GAMES.txt) and
 | "Computer Startup Sound Effect" (the ES-DE home's startup sound) | `/system/etc/nano_xmb/audio/esde_boot.mp3` (`scripts/boot_sound.sh`, for both builds) | Dragon Studio | https://pixabay.com/sound-effects/film-special-effects-computer-startup-sound-effect-312870/ | Pixabay Content License |
 | Daijishou platform definitions (data, not art) | `ps3xmb/daijishou/*.json` | Copyright (c) 2022 TapiocaFox (Yves Chen) | https://github.com/TapiocaFox/Daijishou | MIT |
 
+The license texts of Font Awesome, Rounded M+, ES-DE's icons (with Phosphor Icons') and Daijishou are in
+`mods/licenses/`; the Android image has them in `/system/etc/thimsy-licenses/`.
+
 The Pixabay Content License allows use in a product such as this one without
 credit; it does not allow selling or distributing the sound on its own.
 

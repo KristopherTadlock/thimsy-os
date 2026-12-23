@@ -283,7 +283,7 @@ class Host : public RouterHost {
     void padEvents(const std::vector<OutEvent>& evs) override {
         for (const OutEvent& e : evs) calls.push_back(show(e));
     }
-    void mirrorEvents(int, const std::vector<OutEvent>&) override {}
+    void playerEvents(int, const std::vector<OutEvent>&) override {}
     std::string get(const std::string& key) override {
         auto it = store.find(key);
         return it == store.end() ? std::string() : it->second;
@@ -293,8 +293,8 @@ class Host : public RouterHost {
         calls.push_back("set " + key + "=" + value);
     }
     void summonTap(int, int, int32_t) override {}
-    bool createMirror(int, int, std::string*) override { return false; }
-    void destroyMirror(int, int) override {}
+    bool createPlayer(int, const Layout&, std::string*) override { return false; }
+    void destroyPlayer(int) override {}
     void mouseDevice(bool on) override { calls.push_back(on ? "mouse made" : "mouse gone"); }
     bool has(const std::string& c) const {
         for (const std::string& x : calls) {
@@ -486,7 +486,7 @@ void plug(Arc* a) {
     c.keys = {BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR, BTN_SELECT, BTN_START};
     for (uint16_t axis : {ABS_X, ABS_Y}) c.abs[axis] = AbsInfo{0, kStickMin, kStickMax, 0, 0, 0};
     a->router->padArrived(0, n, c, 0);
-    ASSERT_TRUE(a->router->isMerged(0));
+    ASSERT_EQ(a->router->playerOf(0), Players::kBuiltIn);
 }
 void send(Arc* a, uint16_t type, uint16_t code, int value, int64_t ms) {
     SourceEvent e;

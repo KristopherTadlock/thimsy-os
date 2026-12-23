@@ -111,6 +111,7 @@ class _CrashingEngine extends FakeEngine {
     required String workspace,
     List<String> imports = const [],
     bool deleteDownloads = false,
+    PackageChoice package = PackageChoice.ask,
   }) => _Run([
     const StageEvent('fetch', 'Downloading'),
     const ErrorEvent(

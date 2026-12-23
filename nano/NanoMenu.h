@@ -87,6 +87,8 @@
 #include "NanoDiscs.h"       // multi-disc games: an .m3u's discs and the disc a launch starts on
 #include "NanoLaunchGuard.h" // what a launch does about the app that runs, and a launch that never drew
 #include "NanoReturnPlace.h" // find a launched ROM again in the lists, so the menu returns to its game
+#include "NanoExtPads.h"  // External Controllers: the rows, the picker, the lights (player_slots_plan.md 10)
+#include "NanoSlots.h"   // padmerge56: Controller Enable/Merge readers (sections 13, 14)
 #include "NanoSearchHome.h"  // the search view's home: the five recent games (+ See more...), then the favorites
 #include "NanoMenuRowRules.h" // rows shown only where their backend is in the image (CU-ROWS)
 
@@ -140,8 +142,8 @@ void nanoBtLpmSuspendGate(bool screenOff, bool& disabled);
 
 // Adapter that lets the shared NanoSliderHud spec draw through NanoMenu's
 // private GL primitives (drawQuad/drawText/measureText). Defined in
-// NanoMenuSystem.cpp; friended so the volume/brightness HUD matches the
-// drastic-nano overlay 1:1.
+// NanoMenuSystem.cpp; friended so the volume/brightness HUD looks
+// the same in every theme.
 struct NanoMenuSliderBackend;
 
 static const int MAX_PARTICLES = 150;
@@ -439,24 +441,18 @@ private:
     void openInputDevices();
     void checkInputHotplug();
     void pollInput();
-    bool keyHeld(int code) const;
+    bool keyHeld(int code);
     // DRM-direct sleep: blank panels + backlights, drive PowerManager
     // suspend, block until a wake (power press or lid open), then
     // re-commit the modeset and restore. Shared by the power short-press
     // and the lid-close handlers. Returns false if the legacy
     // pre-boot_completed timeout initiated a shutdown (caller returns).
     bool enterDrmSleep();
-    // In-process park across a drastic-nano DRM session (NanoMenuDrasticPark.cpp):
-    // frees the panel/ring/memory for the game, blocks until session_done, then
-    // takes the panel back on the same EGL context and resumes this menu state.
-    bool drasticParkEnabled() const;
-    bool drasticParkSession();
-    void drasticParkPageOutAll();   // park: every mapping to zram, file-backed included
-    std::atomic<bool> mDrasticParked{false};
     // CPU clock/governor while the screen is off: drop to powersave on screen-off and
     // re-apply the user's persisted performance mode on wake (NanoMenu.cpp).
     void nanoApplyPerfClock(const char* mode);   // apply a performance profile through platform/seams/PerfMode.h (firmware: setclock_<mode>.sh; Linux: perf:<mode>), CU-MENU-A-1
     void nanoRestorePerfClock();                 // re-apply persist.gammaos.performance_mode
+    void olderImageStateClear();                 // one-time clearing of what only an older image leaves
     void nanoScreenOffClock();                   // screen off: powersave, the user's mode while MTP is in use
     void handleUp();
     void handleDown();
@@ -900,16 +896,24 @@ private:
     void airplaneModeApply(bool on);   // the radios, latest toggle wins (NanoSettingRows.h)
     void settingsCycleListValue(int nodeIdx, int direction);
     void settingsSetTextValue(int nodeIdx, const std::string& val);
-    // Gamepad > External Controllers (OA-77; the owner's 2026-12-06 answer): the PS3 menus' External
-    // Controllers in the tree's own form. Merge Controllers is a builder row; the controllers' rows,
-    // and a controller's Player Number page, are made from the shared list (extPadsListRows,
-    // extPadPickerRows) after the builder's nodes while the page is shown.
+    // Gamepad > External Controllers (player_slots_plan.md section 10.1): the PS3 screens' External
+    // Controllers in this tree's own form. Merge Controllers is a builder row; the controllers' rows
+    // and a controller's Player Number page are made from the shared list (extpads::buildRows,
+    // extpads::buildPicker) after the builder's nodes while the page is shown, and the screens' one
+    // set of helpers does the rest (extPadsRead/Due/Tick, extPadRequest, extPadStepPress,
+    // extPadVibrateId, extPadLightAlphaFor), so nothing here has a rule of its own.
     int settingsExtPadsShown() const;          // 0 not shown, 1 External Controllers, 2 Player Number
-    void settingsExtPadsBuild();               // the rows again from the list (no reading)
+    void settingsExtPadsBuild();               // the rows again from the list as last read (no reading)
+    void settingsExtPadsRefresh();             // ... with the cursor kept; a page whose controller went closes
     void settingsExtPadsSelect(int id, int fallback);   // the cursor on a controller's row, else on row fallback
+    void settingsExtPadsDrop();                // the made rows go (the page was left)
+    void settingsExtPadsTick();                // per frame: the rows again if the builder ran again
     void settingsExtPadOpen(int nodeIdx);      // a controller's row: its Player Number page
     void settingsExtPadAssign(int player);     // a Player Number row: ask, back to the list
-    void settingsExtPadsTick();                // per-frame: the list again every half second while shown
+    bool settingsExtPadStep(int dir);          // Left/Right: true when this page took it
+    void settingsExtPadVibrate();              // Y (Vibrate), the focused controller or the page's own
+    int settingsExtPadFocusedId() const;       // the focused controller's id on the list, else -1
+    const char* settingsExtPadYAction() const; // "Vibrate" where Y acts, else null (the footer's prompt)
 
     // Setup wizard (NanoMenuSetupWizard.cpp)
     void startSetupWizard();
@@ -971,7 +975,7 @@ private:
     void syncBrightnessToAndroid();
     int readAndroidBrightness();
     void renderBrightnessBar();
-    // DSi / Minima themed volume+brightness HUD (the XMB / in-app / drastic path keeps the shared
+    // DSi / Minima themed volume+brightness HUD (the XMB / in-app path keeps the shared
     // flat system slider from NanoSliderHud.h). isVolume picks the icon; slot stacks the panels.
     void renderThemedSliderHud(bool isVolume, int pct, int slot);
 
@@ -1374,8 +1378,8 @@ private:
     // Android the firmware's `appctl` driver is nano-144's freeze through thimsy_app_control). Render
     // thread. overlayGameHold adds (on) or removes the reasons (overlaypause::kReason*, a mask) and
     // tells the platform (nanoplat::GamePause) the set when the first arrives or it changes, and to
-    // resume when the last leaves. The menu's reason pauses this raise's focus (its package, or the
-    // drastic-nano session by pid); the clock's pauses mOverlayPausedPkg. overlayGameRelease: the game
+    // resume when the last leaves. The menu's reason pauses this raise's focus; the clock's
+    // pauses mOverlayPausedPkg. overlayGameRelease: the game
     // is leaving the overlay (quit, kill, a launch over it, a power-off); every reason is dropped
     // without a resume, and it returns true when Nano held the game, so the caller then asks the
     // platform to abandon the pause (Close Game: not resumed first) or, for an app kept running, to
@@ -1404,17 +1408,14 @@ private:
     // After overlayLetGameRun, for an action that did not happen (a refused move): the menu's hold
     // is taken again, so the game is paused again while the menu stays (nano-144's re-freeze).
     void overlayGameHoldAgain();
-    // The native session's pid in nano-rescue's heartbeat while the menu holds it (0: none).
-    void overlayNativeHeld(int pid);
     overlaypause::Hold mGameHold;     // render thread
     std::string mGameHoldPkg;         // render thread: who the hold pauses (set when it starts)
-    int mGameHoldPid = 0;
     bool mGameLetRun = false;         // render thread: letRun was asked during this hold
     // Whether the game Nano holds is RetroArch: written by the render thread with mGameHold, read by
     // the microSD move's worker when it stops RetroArch, so it sees a hold that began after the job.
     std::atomic<bool> mGameHeldRetroArch{false};
     // Who has focus for this raise (NanoFocus.h); launcherRaise: the overlay rises as the home.
-    nanofocus::Focus overlayResolveFocus(bool launcherRaise, int* nativePid);
+    nanofocus::Focus overlayResolveFocus(bool launcherRaise);
     bool romLaunchActive() const;
     bool overlayAppToReturnTo() const;
     // Ends this raise's focus when its app is no longer there (NanoFocus.h fgGone), twice a second.
@@ -1457,7 +1458,6 @@ private:
     void overlayGoToLauncher();       // every pop-up, keyboard, dialog and menu closed, the app thawed
     void overlayCancelAppOsk();       // answers an app's keyboard request with a cancel
     nanofocus::Focus mRaiseFocus;     // this raise's focus (the Close row, the pause, Close)
-    int mRaiseNativePid = 0;          // the drastic-nano pid while it has focus
     int mRaiseFocusPid = 0;           // the focused app's process, from fg_live while fg_pkg names it (0: not known)
     // The last pid fg_live gave while fg_pkg named the focused app: mRaiseFocusPid takes a pid only when two
     // reads in a row give it, as fg_live and fg_pkg are two properties (between their writes a reader can
@@ -1507,7 +1507,7 @@ private:
     bool overlayLaunchUrl(const std::string& pkg, const std::string& comp,
                           const std::string& url);
     // Shared overlay launch primitive: cleanly exit whatever is running (ESC +
-    // save-state wait for RetroArch/DraStic, force-stop for other apps), then run
+    // save-state wait for RetroArch, force-stop for other apps), then run
     // the prebuilt `am start ...` command for the new target. Tracks launch_app +
     // app_launched=1 so the framework (RootWindowContainer / PhoneWindowManager)
     // detects the new app's exit and raises the overlay launcher again. Runs the
@@ -1688,6 +1688,51 @@ private:
 
     // Input device fds
     std::vector<int> mInputFds;
+    // padmerge56 (player_slots_plan.md section 8.2): which player each input fd is, read once
+    // at open (nanoabxy::playerOfFd): 1..16 a slot device, -1 a raw gamepad node, 0 anything
+    // else. Menus and Thimsy's hotkeys take player 1 and 0, and -1 only while no slot device
+    // is open (Controller Enable off, Q18). Lazily filled by fdPlayer(), dropped on close.
+    std::map<int, int> mFdPlayer;
+    int mAnySlotCache = -1;        // anySlotFd() cached: -1 unknown, else 0/1 (one lookup per event)
+    int fdPlayer(int fd);          // mFdPlayer[fd], classifying on first sight
+    std::map<int, nanoslots::StickRanges> mFdStick;   // NR-5: each fd's stick axis ranges, read once (dropped with mFdPlayer)
+    const nanoslots::StickRanges& stickRangesOf(int fd);
+    bool anySlotFd();              // a slot device (player 1..16) is open now
+    bool fdMenuAllowed(int fd);    // nanoabxy::menuEventAllowed(fdPlayer(fd), anySlotFd())
+    // padmerge56 phase 6 (sections 7.8, 15.2): the runner session property
+    // and the Quick Resume rescan. runnerSessionStart writes
+    // "<seq>;runner:libretro" once; runnerSessionEnd
+    // writes "<seq>;" when the runner is done (the main loop's first pass).
+    bool mRunnerSessionActive = false;
+    PropEdge mSlotsGenEdge{nanoslots::names().slotsGen};   // the QR loop's rescan trigger
+    int mSlotsGenRetry = 0;                     // find retries while that property does not exist yet
+    nanoslots::SessionAck mRunnerAck;           // gammapad's answer to the session write, bounded 300 ms
+    // NR-1: a write gammapad ignored (it started after it: it treats a value already set as an earlier
+    // run's) is written again, with the next seq, once its answer window is over and the slots file
+    // shows gammapad running behind it; at most 3 times.
+    nanoslots::SessionRetry mRunnerRetry;
+    std::string mRunnerTarget;                  // "runner:libretro": what a rewrite names
+    void runnerSessionStart(const char* runner);
+    void runnerSessionWrite();                  // the write itself (start and rewrite)
+    void runnerSessionCheck(bool slotsMoved);   // the rewrite decision (qrSlotsRescan)
+    // END: the runner is done. HANDOFFPKG: the app it hands the game to (Quick Resume's RetroArch):
+    // its package session replaces the runner's, so the app's idle slots are kept as for any launch.
+    void runnerSessionEnd(const std::string& handoffPkg = std::string());
+    void qrSlotsRescan();   // checkInputHotplug when slots_gen moved (slot fds come and go)
+    // review X1 (sections 7.8, 7.9): Nano's own app launches write "<seq>;<package>" before the app is
+    // started, and the home ends it ("<seq>;") when no app is left. Nothing here blocks the render or
+    // input thread: the wait for gammapad's answer (300 ms at most) is a worker's, which then starts the
+    // app; the exit path starts it itself if the worker has not (fireHeldLaunchTrigger).
+    int  appSessionWrite(const std::string& pkg);       // the seq written, 0 when none
+    void appSessionAckThenFire(int seq);                // arms the trigger after gammapad's answer
+    static bool appSessionAnswered();                   // a gammapad runs that will answer (else no wait)
+    // Waits (sleeping, so on a worker only) until gammapad's slots file says it applied SEQ: true when it
+    // did, false after 300 ms, or when *WHILETRUE (if given) went false meanwhile.
+    static bool appSessionWait(int seq, const std::atomic<bool>* whileTrue);
+    void fireHeldLaunchTrigger();                       // service.bootanim.nano_retroarch=1, once
+    void appSessionEndIfNoApp();                        // the home or the overlay launcher with no app left
+    void appSessionForgetLeft(const std::string& pkg);  // being closed: no longer left running ("" any)
+    std::atomic<bool> mLaunchTriggerHeld{false};
     std::set<std::string> mOpenedDevices;
     std::map<int, std::string> mInputFdNames;  // fd -> EVIOCGNAME (Control Center bottom-touch routing)
     int mCurrentInputFd = -1;                  // fd of the event currently being dispatched
@@ -1707,7 +1752,6 @@ private:
     // kLaunchFadeMs and the exit (hand-off to the app) is held until the fade
     // completes, so launching a game/app fades out instead of hard-cutting. 0 = idle.
     int64_t mLaunchFadeStart = 0;
-    bool mDrasticNanoPending; // drastic nano: waiting for cache, then restart
     bool mDrmBootPath; // headless EGL + DRM direct (SF deferred until app launch)
 
     // Submenu state
@@ -1969,7 +2013,10 @@ private:
     bool discLaunchFile(const std::string& m3u, int disc, bool raM3u, const std::string& coreSo,
                         std::string* file,    // false (said on screen) when the disc's file is missing
                         DiscIndexWrite* again = nullptr);   // the disc index file to write after the app closes
-    static int discWriteIndex(const DiscIndexWrite& w);   // 0, or the errno
+    // How long it waits for the RetroArch config lock: on the render thread (a launch), and on the
+    // overlay's launch worker, which writes it again once the game under it is closed.
+    static constexpr int kDiscLockWaitMs = 1500, kDiscLockWaitWorkerMs = 10000;
+    static int discWriteIndex(const DiscIndexWrite& w, int lockWaitMs = kDiscLockWaitMs);   // 0, or the errno
     std::string discStatePath(const std::string& m3u, const std::string& coreSo);   // the playlist's auto save state
     // The disc index file and the resume point for a picker launch (afterClose: the overlay's, once
     // the game under it is closed); 0, or the errno of the disc index file.
@@ -2103,7 +2150,8 @@ private:
                         CAT_ORDER = 20, ITEM_HIDE = 21,
                         ST_ROOT = 22, ST_FOLDERS = 23, ST_FOLDER = 24, ST_DEVICES = 25, ST_DEVICE = 26,
                         ST_PENDING = 27, ST_OPTIONS = 28, ST_LOG = 29, ST_SHARE = 30, ST_IGNORES = 31,
-                        ST_LAST = ST_IGNORES, BOXART_SRC = 32, EXT_DISPLAY = 33 };
+                        ST_LAST = ST_IGNORES, BOXART_SRC = 32, EXT_DISPLAY = 33,
+                        EXT_PADS = 34, EXT_PAD_PICK = 35 };  // External Controllers list / Player Number picker (player_slots_plan.md 10.4)
     struct Ps3Item {
         std::string label;
         std::string desc;
@@ -2135,6 +2183,9 @@ private:
         // stays valid. nullptr for any item whose label is not a bound setting
         // (ROM / app / recent / Game-Systems-editor rows never match).
         const Ps3SettingBinding* binding = nullptr;
+        int padId = -1;             // External Controllers: the member id this row lights for (-2 = a picker number row, -1 = never lit)
+        bool padRow = false;        // External Controllers row: reserve the light-dot column before the label
+        bool padValue = false;      // draw value inline in the DSi/Minima lists (player number / Waiting)
     };
     struct Ps3Cat {
         std::string name;
@@ -2608,20 +2659,25 @@ private:
     // esdeDrawHelp at the bottom help bar when the menu is open, matching the control's help bar.
     void esdeMenuBuildHelpPrompts(std::vector<std::pair<std::string, std::string>>& out) const;
     // Theme downloader: fetch a themes list, install a chosen theme (zip archive of the repo)
-    // under the data theme root, on a detached worker polled per frame. See NanoMenuEsdeMenu.cpp.
-    std::vector<EsdeDlEntry> mEsdeDlList;
-    std::mutex               mEsdeDlMutex;      // guards mEsdeDlList swap from the worker
+    // under the data theme root, on a worker polled per frame. See NanoMenuEsdeMenu.cpp.
+    // The worker holds what it uses and never this object: ~NanoMenu lets go of one still at work, and
+    // it writes here for as long as the process lives (CU-FIRST-IMAGE-7).
+    struct EsdeDlShared {
+        std::mutex mu;                        // guards list and error
+        std::vector<EsdeDlEntry> list;
+        std::string error;
+        std::atomic<bool> fetching{false};
+        std::atomic<bool> installing{false};
+        std::atomic<bool> done{false};        // a worker finished; join + refresh on the UI thread
+        std::atomic<int>  progress{0};        // 0..100 for the active install
+    };
+    const std::shared_ptr<EsdeDlShared> mEsdeDl = std::make_shared<EsdeDlShared>();
     std::thread              mEsdeDlThread;
-    std::atomic<bool>        mEsdeDlFetching{false};
-    std::atomic<bool>        mEsdeDlInstalling{false};
-    std::atomic<bool>        mEsdeDlDone{false};   // a worker finished; join + refresh on the UI thread
-    std::atomic<int>         mEsdeDlProgress{0};   // 0..100 for the active install
-    std::string              mEsdeDlError, mEsdeDlInstalledName;
+    std::string              mEsdeDlInstalledName;
     int                      mEsdeDlSel = 0, mEsdeDlScroll = 0;
     void esdeDlStartFetch();
-    void esdeDlStop();                                   // ~NanoMenu: the worker ended and joined
+    void esdeDlStop();                                   // ~NanoMenu: the worker told to end, not waited for
     void esdeDlStartInstall(const EsdeDlEntry& e);
-    std::string esdeDlDoInstall(const EsdeDlEntry& e);   // worker body; returns "" or an error
     void esdeDlTick();
     std::vector<int> mEsdeSysList;                // enabled + non-empty system indices (reused)
     std::map<std::string, GLuint> mEsdeTexCache;  // theme image path -> GL texture
@@ -3069,7 +3125,7 @@ private:
     int     mBootScreenStatusRect[4] = {0, 0, 0, 0};
     std::string mBootScreenStatus;
     bool    mBootScreenHolding = false;   // this frame it only waits for the startup sound: no home under it
-    void bootScreenArm(bool quickResume);
+    void bootScreenArm();
     void bootScreenFrameStart();
     bool bootScreenDefersHome() const;
     std::string bootScreenStatus() const;
@@ -3863,47 +3919,46 @@ private:
     void buildQuickDisplaySubmenu(Ps3Level& out);
     void buildQuickDeviceSubmenu(Ps3Level& out);
     void buildQuickControllerSubmenu(Ps3Level& out);
-    // External Controllers (OA-77 F1 and F3): the one sub-section Quick Menu > Controller and
-    // Gamepad Settings > Controllers both open, and the legacy Settings tree's Gamepad > External
-    // Controllers page (the owner's 2026-12-06 answer). Its Merge Controllers row, then each attached
-    // external controller with its player number, as the platform's controller service has them
-    // (NanoPlatform.h's ExternalPads); a controller's row opens the numbers it can take, and choosing
-    // one asks the service (NanoPadMerge.h's rule: a number another controller has is swapped). The
-    // list, its rows' texts, the request and the checks below are the views' one copy; each view only
-    // lays the rows out its own way (buildExtPadsSubmenu and buildExtPadPicker for the PS3 menus,
-    // settingsExtPadsBuild for the Settings tree).
-    struct ExtPadRow {
-        int id = -1;
-        std::string name;
-        int player = 0;
-        bool operator==(const ExtPadRow& o) const { return id == o.id && name == o.name && player == o.player; }
-    };
-    std::vector<ExtPadRow> mExtPads;   // the list last read, lowest player first
-    bool mExtPadsAvailable = false;    // the platform lists its controllers
-    int mExtPadId = -1;                // the controller the Player Number level is for
-    std::string mExtPadName;           // and its name then (another name: another controller)
-    int64_t mExtPadsReadMs = 0;        // when the list was last read or asked to change
-    bool extPadsRead();                // reads the list; true when it changed
-    bool extPadsDue();                 // half a second since the last read: read again; true when it changed
-    // One row either view shows after Merge Controllers (the list) or in Player Number.
-    struct ExtPadsShownRow {
-        std::string label;             // a controller's name or "Player N"; a row that only says
-                                       // something keeps its English text (the views translate labels)
-        std::string value;             // "Player N", or the controller that has the number
-        int arg = -1;                  // the list: the controller's id; Player Number: the number;
-                                       // -1: a row that only says something
-        bool self = false;             // Player Number: the controller's own number
-        const char* desc = nullptr;    // its description, where the view shows one
-    };
-    std::vector<ExtPadsShownRow> extPadsListRows() const;
-    std::vector<ExtPadsShownRow> extPadPickerRows() const;   // for mExtPadId; none when it is not listed
-    void extPadOpen(int id);           // a controller's row: Player Number is for it now (mExtPadId, mExtPadName)
-    bool extPadListed() const;         // mExtPadId still listed, with mExtPadName
-    void extPadRequest(int player);    // ask for mExtPadId's number; the list shows the rule's answer at once
+    // External Controllers (player_slots_plan.md section 10, NanoExtPads.h,
+    // over the platform's controller service, NanoPlatform.h's ExternalPads):
+    // the list, its Player Number picker, Vibrate (Y, player 1), row lights
+    // from every controller, Left/Right settling, identify mode.
     void buildExtPadsSubmenu(Ps3Level& out);
     void buildExtPadPicker(Ps3Level& out);
-    void extPadAssign(int player);     // a Player Number row: ask, show the rule's answer, back to the list
-    void extPadsTick();                // per-frame: the list read again every half second while shown
+    void extPadsTick();
+    bool extPadsRead();
+    bool extPadsDue();
+    void extPadOpen(int id);
+    bool extPadListed() const;
+    void extPadRequest(int id, int player);
+    void extPadAssign(int player);
+    void extPadMergeToggle();
+    bool extPadStepNav(int dir);   // Left/Right on the list; true when this screen took it
+    void extPadFlushStep();
+    void extPadVibrate();          // Y: buzz the focused / picker controller
+    void extPadVibrateId(int id);  // the buzz once the controller is known (PS3 screens and the Settings tree)
+    void extPadStepPress(int id, int dir);   // one Left/Right press on a controller (both views)
+    void extPadNotice(const std::string& text);   // the one-line answer: banner, or the tree's notice line
+    float extPadLightAlphaFor(int padId, int b) const;   // a row's light (padId -2: a picker number row)
+    bool extPadsScreenOpen() const;
+    float extPadLightAlpha(const Ps3Item& it) const;
+    bool extPadsMergeOn() const;
+    bool extPadsEnableOn() const;
+    std::vector<extpads::Pad> mExtPads;
+    bool mExtPadsAvailable = false;
+    int64_t mExtPadsReadMs = 0;
+    int mExtPadId = -1;            // the picker's controller
+    std::string mExtPadName;
+    extpads::Lights mExtPadLights;
+    extpads::Stepper mExtPadStep;
+    bool mExtPadsIdentifyOn = false;
+    int mExtPadVibrateSeq = -1;
+    int mExtPadVibrateId = -1;
+    int64_t mExtPadVibrateUntilMs = 0;
+    int mExtPressedSeq = -1;
+    // The service's press reports (nanoplat::ExternalPads::pressedKey, set when the screen opens): the
+    // value is read only when this moves.
+    PropEdge mExtPressedEdge{nullptr};
     Ps3Item quickActionItem(const char* label, int action, int icon);
     void quickLeafItem(std::vector<Ps3Item>& out, const char* label, const char* bindLabel, int icon,
                        const char* spec, const char* desc = nullptr);
@@ -3990,9 +4045,10 @@ private:
     // Over an app the map alone was up: resume it. why: what closed it (logged).
     void bmapClose(bool resumeApp = true, const char* why = "the overlay");
     bool bmapChordKey(int fd, int code, int value);  // the chords in the menus; true = taken
-    // bmapChordKey's open, once its button matched: code is the chord's button (its release is
-    // swallowed; 0: none to swallow), dev the device it came from, notAnbernic a pair's chord.
-    void bmapOpenForChord(int code, const bmap::DeviceId& dev, bool notAnbernic);
+    // bmapChordKey's open, once its button matched: fd is the device it came from (-1: a chord the
+    // compositor saw), for which of its slot's members pressed; code the chord's button (its release is
+    // swallowed; 0: none to swallow), dev the device's id, notAnbernic a pair's chord.
+    void bmapOpenForChord(int fd, int code, const bmap::DeviceId& dev, bool notAnbernic);
     bool screenChordKey(int fd, int code);           // the Switch Screen Button on this pad
     bool bmapKey(int fd, int type, int code, int value);   // while open: every key; true = taken
     void bmapInputLost(int fd);                      // inputEventsLost's part: what that pad held in the map
@@ -4060,6 +4116,13 @@ private:
     bool mBannerLayerShown = false;          // the parked layer is shown for a banner alone
     int64_t mBannerDrawnGen = 0;             // the banner that parked layer holds
     void bannerPoll(int64_t now);
+    // "All 16 players are taken" (plan section 10.3, X3/NM-2): the translated notice for a controller that
+    // starts waiting, from the slots file when slots_gen moves (NanoMenuPrompt.cpp). gammapad sends none.
+    void waitingPadsPoll(int64_t now);
+    extpads::WaitingAnnouncer mWaitingAnnouncer;
+    PropEdge mWaitingEdge{nanoslots::names().slotsGen};
+    int64_t mWaitingCheckMs = 0;
+    int64_t mWaitingBannerGen = 0;           // each notice has its own (negative) generation: never a toast's
     std::string bannerText(const nanoprompt::Banner& b);
     void renderBanner();                     // over Nano's screens (not over the Quick Menu)
     nanoprompt::Rect drawBanner();           // returns the box drawn
@@ -4077,7 +4140,7 @@ private:
     bool     mTouchVizScanLogged = false;
     bool     mTouchVizLayerShown = false;    // touchVizParkedTick shows the parked layer
     bool     mTouchVizPending = false;       // a parked change not drawn yet (the 30/s cap)
-    bool     mTouchVizBlocked = false;       // the parked layer can't be drawn now (the ring, a drastic session)
+    bool     mTouchVizBlocked = false;       // the parked layer can't be drawn now (the ring, no display)
     int64_t  mTouchVizBannerGen = 0;         // the banner in the last parked frame (0: none)
     int64_t  mTouchVizDrawMs = 0;            // parked draws capped at 30/s
     int64_t  mTouchVizSettingsMs = 0;        // the last read of the two settings
@@ -4454,7 +4517,7 @@ private:
     void gsOpenEmulatorPicker();               // open the emulator chooser for mGsEditIdx
     std::string emuPlatformFor(const XmbSystem& sys);   // the catalog platform a system plays ("" = none)
     std::vector<int> emuPlatformChoices(const std::string& uid, bool& noneReady);   // its runnable emulators
-    int emuAutoAddPick(const std::string& uid, const std::vector<int>& ready, int fallback);  // Linux: the image default's entry when ready; Android: ready[0]/fallback
+    int emuAutoAddPick(const std::string& uid, const std::vector<int>& ready, int fallback);  // the image default's entry when ready, else ready[0], else fallback
     std::vector<nanosys::Player> emuPlatformPlayers(const std::string& uid, std::vector<int>* catIdx);
     std::map<std::string, std::string> emuPlatformExts() const;   // each catalog platform's file types, by its id
     bool emuEntryUsable(const XmbSystem& launch, const std::set<std::string>& installed);
@@ -4500,6 +4563,15 @@ private:
     std::map<std::string, EmuDefault> mEmuDefaults;
     bool mEmuDefaultsLoaded = false;
     void loadEmuDefaults();
+    // The image's default emulators, from the image itself: the platform's definitions (Linux's
+    // "defaults" lists, Emulators::imageDefaults), else the build's systems (nano_systems.json,
+    // Android's), else Nano's built-in table; *from says which. It seeds the store above, and a system
+    // Nano adds by itself takes its emulator from it (autoAddDefaults, PARITY.md PA-313), not from the
+    // store, which an older image may have written.
+    static std::map<std::string, EmuDefault> imageEmuDefaults(const char** from);
+    std::map<std::string, EmuDefault> mAutoAddDefaults;
+    bool mAutoAddDefaultsRead = false;
+    const std::map<std::string, EmuDefault>& autoAddDefaults();   // imageEmuDefaults, read once, at the first add
     bool emuCanRun(const XmbSystem& s);       // the launch guard's test: its core, or its app
     // The stored image default's launch fields for s's system into *d; the key it is stored by, "" = none.
     std::string emuDefaultFields(const XmbSystem& s, XmbSystem* d);
@@ -4567,7 +4639,6 @@ private:
     // enumerated a second time and shown as memory cards.
     std::vector<std::string> mountedShareNames() const;
     void gsFolderSelect(const std::string& path); // add a folder as a rawpath scan source
-    void drasticDataFolderSelect(const std::string& path); // #90: set persist.gammaos.drastic.data_dir (folder-picker target 5)
     void esdeMediaFolderSelect(const std::string& path);   // persist.gammaos.nano.esde.mediadir (folder-picker target 10)
     void esdeMediaFolderApply(const std::string& p);       // switch the media folder now
     std::string mPendingEsdeMediaDir;                      // picked folder awaiting the copy question ("@default" = default)
@@ -4656,11 +4727,8 @@ private:
     // No `this`: raConfig is retroarchConfigFile() when the run was asked for.
     static void biosWorker(std::shared_ptr<BiosShared> sh, std::string folder, bool fromManifest, std::string raConfig);
     void biosStartupTick();                                               // render thread: a reinstall left pending by an exit
-    void drasticCheatsFolderSelect(const std::string& path); // persist.gammaos.drastic.cheats_dir (folder-picker target 8)
-    void drasticPerfRestoreCheck();            // put back the global performance mode a per-game one parked
     void mouseModeHomeGuard();                 // gammapad mouse mode off whenever the home is the foreground
     int64_t mMouseGuardMs = 0;                 // its once-a-second throttle (uptime)
-    void drasticFolderSelect(const char* prop, const char* what, const std::string& path);
     void gsRemoveScanSource(int srcIdx);       // drop a scan source from the edited system
     void gsDisableDefaultFolder(const std::string& alias);  // remove a default scan folder (alias) from the edited system
     void gsEnableDefaultFolder(const std::string& alias);   // restore a previously-removed default scan folder
@@ -4875,7 +4943,7 @@ private:
         std::string m3uPath;              // non-empty: derived from this .m3u (regenerated on scan);
                                           // empty: user-created (preserved across scans)
     };
-    int mFolderPickTarget = 0;             // 0 = Game Systems scan source, 1 = Music library, 2 = Photo library, 3 = Video library, 4 = ES-DE bulk auto-add root, 5 = DraStic data folder, 6 = Syncthing folder path, 7 = boxart folder, 8 = DraStic cheats folder, 9 = system icon file (lists images), 10 = ES-DE media folder, 11 = RetroArch folder, 13 = File Explorer Extract To...
+    int mFolderPickTarget = 0;             // 0 = Game Systems scan source, 1 = Music library, 2 = Photo library, 3 = Video library, 4 = ES-DE bulk auto-add root, 6 = Syncthing folder path, 7 = boxart folder, 9 = system icon file (lists images), 10 = ES-DE media folder, 11 = RetroArch folder, 13 = File Explorer Extract To...
     std::vector<std::string> mMusicFolders;
     std::vector<MusicTrack>  mMusicTracks;
     std::vector<MusicPlaylist> mMusicPlaylists;
@@ -5544,7 +5612,6 @@ private:
     // PS3 XMB cursor/enter sound (SE02_Cursor.wav): a dedicated low-latency SFX player, decoded once
     // and retriggered by a non-blocking atomic on each D-pad/touch move and on item enter. The audio
     // is mixed on the AAudio callback thread so it never touches nano's render performance.
-    NanoSfxPlayer mNavSfx;
     std::atomic<bool> mNavSfxLoaded{false};
     std::atomic<bool> mNavSfxOpening{false};
     void ps3NavSound();                      // cursor move (SE02_Cursor); thin wrapper over ps3Sfx
@@ -7185,8 +7252,10 @@ private:
     std::unordered_map<int, unsigned> mSettingsValueWritten;
     unsigned mSettingsValueWrites = 0;
     std::unordered_map<int, std::string> mSettingsValueCache;
-    size_t mSettingsBuiltNodes = 0;   // the builder's nodes; External Controllers' rows follow them
-    int mSettingsExtPadsListSel = 0;  // the cursor in External Controllers when Player Number opened
+    size_t mSettingsBuiltNodes = 0;    // the builder's nodes; External Controllers' made rows follow them
+    int mSettingsExtPadsListSel = 0;   // the cursor in External Controllers when Player Number opened
+    std::string mSettingsNotice;       // External Controllers' one-line answer (no banner in this tree)
+    int64_t mSettingsNoticeUntilMs = 0;
 
     // Icon rendering
     void initIconTextures();
