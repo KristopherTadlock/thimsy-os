@@ -157,6 +157,28 @@ TEST(Catalog, PlayersLaunch) {
     }
 }
 
+// A disc's .bin tracks are not listed as games of their own beside its .cue, whichever player is picked,
+// and every player still has file types to list.
+TEST(Catalog, DiscTracksAreNotGames) {
+    const std::set<std::string> kDiscs = {"psx", "saturn", "segacd", "dreamcast", "atomiswave"};
+    std::set<std::string> seen;
+    for (const auto& p : catalog()) {
+        const njson::Value* pf = p.root.find("platform");
+        ASSERT_NE(nullptr, pf);
+        const std::string platform = pf->getString("acceptedFilenameRegex");
+        for (const njson::Value* v : p.players) {
+            SCOPED_TRACE(v->getString("uniqueId"));
+            const std::string exts =
+                android::nanosys::catalogExts(v->getString("acceptedFilenameRegex"), platform);
+            EXPECT_FALSE(exts.empty());
+            if (!kDiscs.count(p.uid)) continue;
+            seen.insert(p.uid);
+            EXPECT_EQ(std::string::npos, (exts + ",").find(".bin,")) << exts;
+        }
+    }
+    EXPECT_EQ(kDiscs, seen);
+}
+
 // The button map draws every platform's controller (or none, for the book reader and the like).
 TEST(Catalog, EachPlatformHasAControllerDrawing) {
     njson::Value art;

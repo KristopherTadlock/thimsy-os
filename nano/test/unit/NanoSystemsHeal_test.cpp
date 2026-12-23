@@ -418,6 +418,68 @@ TEST(NanoSystemsHeal, PlayerLabel) {
     EXPECT_EQ(playerLabel("Retroarch 64 - Beetle Cygne"), "Beetle Cygne (RetroArch)");
 }
 
+// The file types a system lists with a catalog player: the player's, less those its platform leaves out.
+TEST(NanoSystemsHeal, CatalogExtsLeaveOutThePlatforms) {
+    const std::string any = R"(^(?!(?:\._|\.).*).*$)";   // every file that is not hidden
+    // DuckStation opens a .bin, but PlayStation's list leaves the tracks beside a .cue out.
+    EXPECT_EQ(catalogExts("^(.*).(?:bin|chd|cue|psexe)$", R"(^(?!(?:\._|\.).*).*(?<!bin)$)"), ".chd,.cue,.psexe");
+    EXPECT_EQ(catalogExts("^(.*).(?:lst|chd|zip|bin)$", R"(^(?!(?:\._|\.).*).*(?<!bin|chd)$)"), ".lst,.zip");
+    // Never a system that lists nothing.
+    EXPECT_EQ(catalogExts("^(.*).(?:bin)$", R"(^(?!(?:\._|\.).*).*(?<!bin)$)"), ".bin");
+    // A platform that leaves none out: a Mega Drive .bin is a game.
+    EXPECT_EQ(catalogExts("^(.*).(?:md|bin)$", any), ".md,.bin");
+    // A name with a regex in it is no file type; an empty one, or no list, gives none.
+    EXPECT_EQ(catalogExts(R"(^(.*).(?:gb|z\.ip||gbc)$)", any), ".gb,.gbc");
+    EXPECT_EQ(catalogExts("^(.*)$", any), "");
+    EXPECT_EQ(catalogExts("^(.*).(?:gb", any), "");
+    EXPECT_EQ(catalogExts("", ""), "");
+}
+
+namespace {
+
+SeededLaunch coreLaunch(const std::string& so) {
+    SeededLaunch l;
+    l.coreSo = so;
+    return l;
+}
+
+SeededLaunch appLaunch(const std::string& package, const std::string& intent) {
+    SeededLaunch l;
+    l.libretro = false;
+    l.packageName = l.launchPkg = package;
+    l.launchIntent = intent;
+    return l;
+}
+
+}  // namespace
+
+// A system's extra arguments stay when its emulator is picked again, and go with another one.
+TEST(NanoSystemsHeal, SameEmulatorIsTheSameCoreOrApp) {
+    const SeededLaunch duck = appLaunch("com.github.stenzek.duckstation", "-e bootPath {file.uri}");
+    EXPECT_TRUE(sameEmulator(duck, appLaunch("com.github.stenzek.duckstation", "-e bootPath {file.path}")));
+    EXPECT_FALSE(sameEmulator(duck, appLaunch("com.epsxe.ePSXe", "-e bootPath {file.uri}")));
+    EXPECT_TRUE(sameEmulator(coreLaunch("a.so"), coreLaunch("a.so")));
+    EXPECT_FALSE(sameEmulator(coreLaunch("a.so"), coreLaunch("b.so")));
+    EXPECT_FALSE(sameEmulator(coreLaunch(""), appLaunch("", "")));
+}
+
+// One row of the picker is Active, also where the catalog starts one app in two ways.
+TEST(NanoSystemsHeal, ActiveRowIsTheOneThatWasPicked) {
+    const std::string duck = "com.github.stenzek.duckstation";
+    const std::vector<SeededLaunch> rows = {coreLaunch("mednafen_psx_hw.so"), coreLaunch("swanstation.so"),
+                                            appLaunch(duck, "-e bootPath {file.uri}"),
+                                            appLaunch(duck, "-e bootPath {file.path}")};
+    EXPECT_EQ(activeRow(rows, rows[2]), 2);
+    EXPECT_EQ(activeRow(rows, rows[3]), 3);
+    EXPECT_EQ(activeRow(rows, appLaunch(duck, "typed by hand")), 2);
+    // A core has no intent; one left from an app before it does not count.
+    SeededLaunch swan = coreLaunch("swanstation.so");
+    swan.launchIntent = "-e bootPath {file.uri}";
+    EXPECT_EQ(activeRow(rows, swan), 1);
+    EXPECT_EQ(activeRow(rows, appLaunch("com.epsxe.ePSXe", "")), -1);
+    EXPECT_EQ(activeRow(rows, coreLaunch("")), -1);   // a system with no emulator here
+}
+
 // Neo Geo CD discs need a CD core: a neogeocd folder is not FBNeo's Neo Geo system.
 TEST(NanoSystemsHeal, ArcadeBoardsAreSystemsOfTheirOwn) {
     EXPECT_FALSE(sameSystem(core("neogeo", "fbneo_libretro_android.so"), catalogMade("neogeocd", "NGCD", "neogeocd")));

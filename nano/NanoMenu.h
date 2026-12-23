@@ -4472,7 +4472,8 @@ private:
     static std::string gameEmusLockPath();
     void loadGameEmulators();   // readGameEmulators under the lock
     void readGameEmulators();   // the caller holds the lock
-    void saveGameEmulators();   // the caller holds the lock
+    bool saveGameEmulators();   // the caller holds the lock; false: not saved
+    int64_t mGameEmusStamp = -1;   // the file's, at this process's last load or save
     // OA-55 Q5: a shipped build's store-mode game picks (ES-DE's labels) imported once, then never read.
     bool mGameEmusImportPending = false;          // the import waits for the store's card
     // Keys picked on this device while it waits, kept in the file too, so both Nano processes keep them.
@@ -4484,8 +4485,8 @@ private:
     void gameEmusImportLabels();
     bool gameEmusImportBusy() const;              // the store's systems or games are being read
     const GameEmulator* gameEmulatorFor(const std::string& romPath);
-    void setGameEmulator(const std::string& romPath, const GameEmulator* emu);   // nullptr = the system's
-    void setGameEmulators(const std::vector<std::string>& romPaths, const GameEmulator* emu);   // one save for all
+    bool setGameEmulator(const std::string& romPath, const GameEmulator* emu);   // nullptr = the system's; false: not saved
+    bool setGameEmulators(const std::vector<std::string>& romPaths, const GameEmulator* emu);   // one save for all
     bool applyGameEmulator(const std::string& romPath, XmbSystem& s);   // give s the game's emulator, if set
     // OA-38: a launch whose emulator cannot run here starts with this platform's image default for
     // its system instead, for that launch only; the pick is kept. The defaults are the device's store

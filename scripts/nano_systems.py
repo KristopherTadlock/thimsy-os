@@ -53,12 +53,16 @@ def read_catalog(path):
     return players
 
 
-def exts_from_regex(regex):
-    """The first (?:a|b|c) group as ".a,.b,.c", like Nano's extsFromRegex."""
+def exts_from_regex(regex, platform_regex=""):
+    """The first (?:a|b|c) group as ".a,.b,.c", without the types the platform's closing (?<!a|b) leaves
+    out (a disc's .bin tracks), like Nano's catalogExts."""
     m = re.search(r"\(\?:([^)]*)\)", regex)
     if not m:
         return ""
-    return ",".join("." + e for e in m.group(1).split("|") if e and "\\" not in e)
+    left = re.search(r"\(\?<!([^)]*)\)", platform_regex)
+    left = left.group(1).split("|") if left else []
+    exts = [e for e in m.group(1).split("|") if e and "\\" not in e]
+    return ",".join("." + e for e in [e for e in exts if e not in left] or exts)
 
 
 def read_cores(path):
@@ -128,7 +132,8 @@ def main():
                 package = re.search(r"-n (\S+?)/", args).group(1)
                 system.update(launchType="custom-package", package=package, coreSo="",
                               intentTemplate=args)
-            exts = exts_from_regex(player.get("acceptedFilenameRegex", "")) or exts_from_regex(platform_regex)
+            exts = (exts_from_regex(player.get("acceptedFilenameRegex", ""), platform_regex)
+                    or exts_from_regex(platform_regex))
         else:
             system.update(launchType="custom-package", package=f["package"], coreSo="",
                           intentTemplate=f["intent"])

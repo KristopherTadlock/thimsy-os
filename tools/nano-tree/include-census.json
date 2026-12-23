@@ -1343,6 +1343,7 @@
   },
   "NanoMenuPS3EmuCatalog.cpp": {
    "includes": [
+    "nano:NanoAtomicFile.h",
     "nano:NanoEsdeSystemName.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
