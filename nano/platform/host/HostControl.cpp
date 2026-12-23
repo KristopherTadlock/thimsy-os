@@ -52,6 +52,8 @@ std::string& gCapturePath = *new std::string;
 std::function<void()>& gQuitHandler = *new std::function<void()>;
 std::function<bool(uint16_t, uint16_t, int32_t)>& gFeedHandler =   // guarded by gFrameMu
         *new std::function<bool(uint16_t, uint16_t, int32_t)>;
+std::function<bool(const std::string&, int, int)>& gWindowHandler =   // guarded by gFrameMu
+        *new std::function<bool(const std::string&, int, int)>();
 int64_t gNextVblankUs = 0;    // the pacer's next deadline (render thread only)
 
 int64_t monotonicUs() {
@@ -280,6 +282,11 @@ void setFeedHandler(std::function<bool(uint16_t, uint16_t, int32_t)> handler) {
     gFeedHandler = std::move(handler);
 }
 
+void setWindowHandler(std::function<bool(const std::string& op, int width, int height)> handler) {
+    std::lock_guard<std::mutex> lk(gFrameMu);
+    gWindowHandler = std::move(handler);
+}
+
 namespace {
 
 // One whole number of "feed": decimal or 0x hex, within [lo, hi].
@@ -356,6 +363,18 @@ bool handleControl(std::string_view raw) {
             return true;
         }
     }
+    if ((cmd == "window" && !arg.empty()) || (cmd == "context" && arg == "lost")) {
+        std::function<bool(const std::string&, int, int)> handler;
+        {
+            std::lock_guard<std::mutex> lk(gFrameMu);
+            handler = gWindowHandler;
+        }
+        char op[16] = {}, tail = 0;
+        int w = 0, h = 0;
+        const std::string a(arg);
+        const int n = sscanf(a.c_str(), "%15s %d %d %c", op, &w, &h, &tail);
+        if (handler && (n == 1 || n == 3) && handler(cmd == "context" ? "context_lost" : op, w, h)) return true;
+    }
     event("control_error", "\"line\":" + jsonQuote(line));
     return false;
 }
@@ -380,6 +399,7 @@ void resetForTest() {
     gCapturePath.clear();
     gQuitHandler = nullptr;
     gFeedHandler = nullptr;
+    gWindowHandler = nullptr;
     gNextVblankUs = 0;
     gFrameCv.notify_all();
 }

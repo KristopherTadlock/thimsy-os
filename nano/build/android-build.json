@@ -33,8 +33,7 @@
   "stubs/include/binder/IServiceManager.h",
   "stubs/include/hidl/Status.h",
   "stubs/include/nanostubs/stub.h",
-  "stubs/include/utils/String16.h",
-  "stubs/include/utils/String8.h"
+  "stubs/include/utils/String16.h"
  ],
  "stubs": []
 }

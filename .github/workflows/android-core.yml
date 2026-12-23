@@ -121,10 +121,9 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       # -k: one run names every file that does not compile.
+      # Its start and its window are the "Nano's window" workflow's (tests/e2e/test_nano_window.py).
       - name: Boot and navigate
         env:
           MAKEFLAGS: -k
           THIMSY_NANO_FEATURES: android
-        run: |
-          THIMSY_SCENARIO=boot_home.jsonl tests/run.sh scenarios
-          THIMSY_SCENARIO=navigate.jsonl tests/run.sh scenarios
+        run: THIMSY_SCENARIO=navigate.jsonl tests/run.sh scenarios

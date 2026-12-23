@@ -1098,6 +1098,17 @@ private:
         if constexpr (feature::kCompositor) sfShowSecondLayers(on);
     }
     status_t windowMake();
+#if NANO_HAS_APP_WINDOW
+    // The window goes and comes back (platform/android/WindowMenu.cpp), once per loop iteration.
+    void windowTick();
+    void windowContext(bool resized);        // a new GL context, and every object made again in it
+    struct WindowRows;                       // what windowGlMake needs to know of the old context's objects
+    std::shared_ptr<WindowRows> windowGlDrop();   // every GL object goes, with what says it was made
+    void windowGlMake(bool resized, const WindowRows& rows);
+    static void esdeDropWhiteTex();          // NanoThemeEngine.cpp's own texture
+    static void dropDsiDialogTex();          // NanoMenuRender.cpp's
+    void bmapDropTex();                      // NanoMenuButtonMap.cpp's
+#endif
 
     // ---- Overlay XMB (NanoMenuOverlay.cpp) ----------------------------------
     // The power-hold in-game overlay: the same PS3 XMB renderer presented on a

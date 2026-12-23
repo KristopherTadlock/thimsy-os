@@ -22,9 +22,9 @@ struct ANativeWindow;
 
 namespace nanoapp {
 
-// surfaceCreated and surfaceChanged: Nano holds its own reference until windowGone.
+// surfaceCreated and surfaceChanged. Nano holds a reference of its own.
 void windowReady(ANativeWindow* window, int width, int height);
-// surfaceDestroyed.
+// surfaceDestroyed. Returns once Nano no longer draws on the window, or after three seconds.
 void windowGone();
 
 }  // namespace nanoapp

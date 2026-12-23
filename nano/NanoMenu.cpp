@@ -103,6 +103,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "platform/seams/SecondScreen.h"   // Dual Screen's second screen where the platform lights it (CU-DUAL-9)
 #include "platform/seams/PerfMode.h"   // the performance profiles (CU-MENU-A: nanoApplyPerfClock, the Quick Resume preview)
 #include "platform/seams/DeviceInfo.h"   // the board check's stop at startup (CU-W40-D16-2)
+#include "platform/seams/Window.h"   // the app's window (AL-05)
 #include "platform/seams/MenuFeed.h"   // the parked overlay's standby on the menu feed (CU-W40-D3-1)
 #include "platform/seams/SetupInstall.h"   // the wizard's early provisioning mark (parity-01)
 #include "NanoMenuSysRules.h"   // the calibrating key's follower (CU-MENU-A)
@@ -3882,6 +3883,9 @@ if (sRingPrimedCount >= 2) {
         mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);
         if (mHb) nanorescue::progress(mHb);   // nano-rescue: the loop runs (NanoRescueShm.h)
         displaySettleTick();   // nano-rescue: a display change under way is no stall
+#if NANO_HAS_APP_WINDOW
+        windowTick();          // the app's window may go, come back or change size
+#endif
         if (!mWatchdogStarted) { mWatchdogStarted = true; startRenderWatchdog(); }
         usbModeTick();   // USB Settings: keep the chosen mode up while a computer is connected
         typecStart();    // a monitor that offered power: the Cube offers it instead, so its picture comes up
@@ -6120,7 +6124,8 @@ if (sRingPrimedCount >= 2) {
 
     eglMakeCurrent(mDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     eglDestroyContext(mDisplay, mContext);
-    eglDestroySurface(mDisplay, mSurface);
+    if constexpr (feature::kAppWindow) nanoseam::window::close();
+    else eglDestroySurface(mDisplay, mSurface);
     if constexpr (feature::kCompositor) sfReleaseWindow();
     // The overlay layer seam's references to the overlay's layer go last, so the layer goes here, as
     // before (CU-OVERLAY-SEAM); nothing when this process made none.

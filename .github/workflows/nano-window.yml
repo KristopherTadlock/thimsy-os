@@ -1,0 +1,135 @@
+# The Android app's window (docs/android-launcher/05-window-surface.md) on the host: Nano with the app's
+# features loses its window and its GL context in every kind of screen, once with the GL stub, which counts
+# objects, and once with Mesa's software renderer, which draws, so that the pictures can be compared with a
+# fresh start's. And Nano's Linux build before and after the pull request: start and frame times on one
+# machine, in turns.
+name: Nano's window
+
+on:
+  pull_request:
+    paths:
+      - "nano/**"
+      - "libthimsy/**"
+      - "tests/e2e/**"
+      - ".github/workflows/nano-window.yml"
+  workflow_dispatch:
+    inputs:
+      times_base:
+        description: "Commit or branch to compare the times with (a pull request: its base)"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nano-window-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LIBRARIES: >-
+    build-essential pkg-config python3 util-linux libssl-dev zlib1g-dev libpng-dev libfreetype-dev
+    libcurl4-openssl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev libtinyxml2-dev
+
+jobs:
+  window:
+    name: Loss and return (${{ matrix.gl }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        gl: [stub, system]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # The jail has the machine's /etc but not its /usr/share, where Mesa's file for libEGL is.
+      - name: Install the build and test libraries
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            $LIBRARIES libegl-mesa0 libgl1-mesa-dri libgles2 imagemagick
+          sudo mkdir -p /etc/glvnd/egl_vendor.d
+          sudo cp /usr/share/glvnd/egl_vendor.d/50_mesa.json /etc/glvnd/egl_vendor.d/
+
+      - name: Fetch and compose the Nano base
+        run: |
+          python3 tools/nano-tree/nano_tree.py fetch
+          python3 tools/nano-tree/nano_tree.py compose work/nano-composed
+          python3 tools/nano-tree/nano_tree.py export-assets work/assets --from work/nano-composed
+
+      - name: Allow the jail's user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # -k: one run names every file that does not compile.
+      - name: Build Nano with the app's features
+        run: make -k -j"$(nproc)" -C nano/test/host headless O="$PWD/build/host" HOST_FEATURES=android HEADLESS_GL=${{ matrix.gl }}
+
+      - name: Lose the window and the context
+        env:
+          THIMSY_TEST_MODE: slow
+          THIMSY_NANO_WINDOW_GL: ${{ matrix.gl }}
+          THIMSY_NANO_WINDOW_OUT: ${{ github.workspace }}/build/pictures
+        run: |
+          export THIMSY_NANO_ASSETS="$PWD/work/assets"
+          export THIMSY_NANO_WINDOW_HEADLESS="$(ls "$PWD"/build/host/headless-android*/nano-headless)"
+          python3 -I -B -W ignore::ResourceWarning -m unittest discover -s tests/e2e -t . -p test_nano_window.py -v
+
+      - name: The pictures as PNG
+        if: ${{ !cancelled() && matrix.gl == 'system' }}
+        run: |
+          cd build/pictures && mogrify -format png -- *.ppm && rm -f -- *.ppm
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() && matrix.gl == 'system' }}
+        with:
+          name: pictures
+          path: build/pictures
+          if-no-files-found: ignore
+
+  times:
+    name: Start and frame times on Linux, before and after
+    if: ${{ github.event_name == 'pull_request' || inputs.times_base != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          path: new
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.times_base || github.event.pull_request.base.sha }}
+          path: old
+
+      - name: Install the build and test libraries
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $LIBRARIES
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Fetch and compose the Nano base
+        working-directory: new
+        run: |
+          python3 tools/nano-tree/nano_tree.py fetch
+          python3 tools/nano-tree/nano_tree.py compose work/nano-composed
+          python3 tools/nano-tree/nano_tree.py export-assets work/assets --from work/nano-composed
+
+      # As the image is built, not as the tests are: optimised and without the sanitizers.
+      - name: Build Nano's Linux features, old and new
+        run: |
+          for side in old new; do
+            make -k -j"$(nproc)" -C "$side/nano/test/host" headless O="$PWD/$side/build/host" HOST_FEATURES=linux \
+              COMPAT_ASAN_FLAGS="-O2 -g"
+          done
+
+      - name: Compare
+        working-directory: new
+        run: |
+          export THIMSY_NANO_ASSETS="$PWD/work/assets"
+          python3 -m tests.e2e.nano_times old="$PWD/../old/build/host/headless-linux/nano-headless" \
+            new="$PWD/build/host/headless-linux/nano-headless" | tee "$RUNNER_TEMP/times.txt"
+          { echo '```'; tail -7 "$RUNNER_TEMP/times.txt"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"

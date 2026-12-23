@@ -1985,6 +1985,14 @@ void NanoMenu::renderNdsSidePanel(float rx, float ry, float rw, float rh) {
     mNdsFontPref = ndsPrevFont;
 }
 
+static GLuint gDsiDialogTex = 0;   // the DSi dialog's panel sprite
+#if NANO_HAS_APP_WINDOW
+void NanoMenu::dropDsiDialogTex() {
+    glDeleteTextures(1, &gDsiDialogTex);
+    gDsiDialogTex = 0;
+}
+#endif
+
 // DSi message-box DIALOG (user redesign): confirmations like System Update or "exit settings"
 // render as the DSi light message box - a rounded panel that slides up, a title, the body
 // text, and glossy Yes/No (or OK) buttons - over the dimmed carousel. Reads mPs3DlgTitle /
@@ -2035,7 +2043,6 @@ void NanoMenu::renderNdsDialog(float rx, float ry, float rw, float rh) {
     // blue = the device default). Falls back to the flat rounded rects if the sprite is missing.
     // The white sprite is skipped in the dark theme (a white body would defeat it): the procedural
     // path below rebuilds the panel with the dark body from the palette.
-    static GLuint gDsiDialogTex = 0;
     if (!gDsiDialogTex) gDsiDialogTex = ndsLoadTex("dialog_box_blue");
     if (gDsiDialogTex && ndsAccentIsDefault() && !mNdsDark) {
         drawIconTex(gDsiDialogTex, px, pyTop, pw, ph, 1.0f, 1.0f, 1.0f, ap);   // colour-preserving blue sprite
@@ -4739,7 +4746,9 @@ static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* num
 
 void NanoMenu::initFonts() {
     StartupPreload* pre = startupPreloadJoin();
-    if (pre && pre->fontsOk) {
+    if (mFtNumFaces > 0) {
+        // A new GL context (the app's window): the faces are open, only the atlas is made again.
+    } else if (pre && pre->fontsOk) {
         mFtLib = pre->ftLib;
         pre->ftLib = nullptr;
         mFtNumFaces = pre->numFaces;

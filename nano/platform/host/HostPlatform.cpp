@@ -58,6 +58,8 @@
 #include "FakeBoot.h"  // W6-boot
 #include "FakeCapabilities.h"  // W6-caps
 #include "FakeSettings.h"  // W6-caps
+#include "HostControl.h"
+#include "platform/host/Window.h"  // AL-05: the window the control channel moves
 #include "platform/seams/TouchViz.h"  // parity-13: the config's touch_viz_nano_draws
 
 namespace nanohost {
@@ -168,6 +170,10 @@ std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs&
     std::unique_ptr<nanoplat::Platform> platform(new HostPlatform(std::move(cfg)));
     // The services, one line each (G7 steps).
     if constexpr (feature::kScanout) platform->display = createFakeDisplay(createHostDrm());  // G7-display
+    if constexpr (feature::kAppWindow) {   // AL-05: the window the control channel gives and takes away
+        nanohost::hostWindowStart();
+        nanohost::setWindowHandler(nanohost::hostWindowControl);
+    }
     platform->launcher = createFakeLauncher();  // G7-launch-b
     platform->audio.reset(new FakeAudio());
     platform->volumes = std::move(volumes);   // G7-volumes

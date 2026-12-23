@@ -780,6 +780,7 @@
     "nano:platform/seams/SecondScreen.h",
     "nano:platform/seams/SetupInstall.h",
     "nano:platform/seams/Updater.h",
+    "nano:platform/seams/Window.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
@@ -884,6 +885,7 @@
     "nano:NanoButtonMapReaders.h",
     "nano:NanoDeviceKeys.h",
     "nano:NanoDolphinWii.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
@@ -1279,6 +1281,7 @@
     "lib:gles:GLES2/gl2.h",
     "lib:gles:GLES2/gl2ext.h",
     "lib:libpng:png.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuPS3Bg.h",
     "nano:NanoMenuPS3Particles.h",
@@ -2608,7 +2611,7 @@
    "includes": [
     "lib:egl:EGL/egl.h",
     "nano:platform/android/Window.h",
-    "nano:platform/seams/Window.h",
+    "nano:platform/android/WindowSurface.h",
     "shim:compat/include/log/log.h",
     "stub:compat/stubs/include/android/native_window.h"
    ]
@@ -2616,10 +2619,32 @@
   "platform/android/WindowMenu.cpp": {
    "includes": [
     "lib:egl:EGL/egl.h",
+    "lib:gles:GLES2/gl2.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
+    "nano:NanoMenuMusicCanyon.h",
+    "nano:NanoMenuMusicGlobe.h",
+    "nano:NanoMenuPS3Bg.h",
+    "nano:NanoMenuPS3Globe.h",
+    "nano:NanoMenuPS3Particles.h",
+    "nano:NanoRescueShm.h",
+    "nano:NanoVideo.h",
     "nano:platform/seams/Window.h",
     "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/android/WindowSurface.cpp": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "nano:platform/android/WindowSurface.h",
+    "nano:platform/seams/Window.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/android/WindowSurface.h": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "nano:platform/android/WindowGate.h"
    ]
   },
   "platform/firmware/Apps.cpp": {
@@ -3536,6 +3561,8 @@
     "nano:platform/host/FakePower.h",
     "nano:platform/host/FakeSettings.h",
     "nano:platform/host/HostConfig.h",
+    "nano:platform/host/HostControl.h",
+    "nano:platform/host/Window.h",
     "nano:platform/seams/TouchViz.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/nanocompat/nanocompat.h"
@@ -3684,9 +3711,11 @@
    "includes": [
     "lib:egl:EGL/egl.h",
     "lib:gles:GLES2/gl2.h",
+    "nano:platform/android/WindowSurface.h",
     "nano:platform/host/FrameCapture.h",
     "nano:platform/host/HostControl.h",
-    "nano:platform/seams/Window.h",
+    "nano:platform/host/Window.h",
+    "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -6112,6 +6141,11 @@
     "nano:test/host/glstub/glstub.h"
    ]
   },
+  "test/host/glstub/system.c": {
+   "includes": [
+    "nano:test/host/glstub/glstub.h"
+   ]
+  },
   "test/host/headless/main_headless.cpp": {
    "includes": [
     "nano:NanoMenu.h",
@@ -7393,6 +7427,12 @@
     "nano:shaderc/Diag.h",
     "nano:shaderc/Frontend.h",
     "nano:shaderc/SourceFs.h"
+   ]
+  },
+  "test/unit/window_gate_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:platform/android/WindowGate.h"
    ]
   },
   "tools/esde-parsecheck/main.cpp": {
@@ -11401,6 +11441,12 @@
    "needs": {}
   },
   "test/unit/menu_rows_caps_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/window_gate_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

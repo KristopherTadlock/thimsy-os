@@ -14,10 +14,9 @@
  * limitations under the License.
  */
 
-// The Window seam on the Android app: the window the app's Kotlin side hands over.
+// The Android app's window: the ANativeWindow its Kotlin side hands over. The seam's functions are
+// WindowSurface.cpp's.
 #define LOG_TAG "GammaOSNano"
-
-#include "platform/seams/Window.h"
 
 #include "platform/android/Window.h"
 
@@ -26,23 +25,15 @@
 #include <log/log.h>
 
 #include <chrono>
-#include <condition_variable>
-#include <mutex>
+#include <memory>
+
+#include "platform/android/WindowSurface.h"
 
 namespace {
 
-// Nano starts before Android has laid the app out; a window comes well within this.
-constexpr auto kFirstWindow = std::chrono::seconds(10);
-
-std::mutex gMu;
-std::condition_variable gCv;
-ANativeWindow* gWindow = nullptr;   // guarded by gMu; one reference is Nano's
-int gWidth = 0, gHeight = 0;        // guarded by gMu
-
-// The render thread's.
-EGLDisplay gDisplay = EGL_NO_DISPLAY;
-EGLContext gContext = EGL_NO_CONTEXT;
-EGLSurface gSurface = EGL_NO_SURFACE;
+// How long surfaceDestroyed waits for Nano. Nano lets go within a frame; a frame that waits on storage may
+// take longer. Android calls an app that does not answer for five seconds frozen.
+constexpr auto kLetGo = std::chrono::milliseconds(3000);
 
 }  // namespace
 
@@ -50,59 +41,20 @@ namespace nanoapp {
 
 void windowReady(ANativeWindow* window, int width, int height) {
     if (window == nullptr) return;
-    std::lock_guard<std::mutex> lock(gMu);
-    if (window != gWindow) {
-        ANativeWindow_acquire(window);
-        if (gWindow != nullptr) ANativeWindow_release(gWindow);
-        gWindow = window;
-    }
-    gWidth = width;
-    gHeight = height;
-    gCv.notify_all();
+    ANativeWindow_acquire(window);
+    windowGate().given(std::shared_ptr<void>(window, [](void* w) {
+        ANativeWindow_release(static_cast<ANativeWindow*>(w));
+    }), width, height);
 }
 
 void windowGone() {
-    std::lock_guard<std::mutex> lock(gMu);
-    if (gWindow != nullptr) ANativeWindow_release(gWindow);
-    gWindow = nullptr;
+    if (!windowGate().taken(kLetGo)) ALOGW("window: Nano still draws on it after %d ms", (int)kLetGo.count());
 }
+
+EGLSurface surfaceOn(EGLDisplay display, EGLConfig config, const WindowGate::Held& held) {
+    return eglCreateWindowSurface(display, config, static_cast<ANativeWindow*>(held.window.get()), nullptr);
+}
+
+Shown showFrame(EGLDisplay display, EGLSurface surface, int, int) { return swapFrame(display, surface); }
 
 }  // namespace nanoapp
-
-namespace nanoseam {
-namespace window {
-
-bool open(const Options& options, Size* size) {
-    std::unique_lock<std::mutex> lock(gMu);
-    if (!gCv.wait_for(lock, kFirstWindow, [] { return gWindow != nullptr; })) {
-        ALOGE("window: Android gave none");
-        return false;
-    }
-    gDisplay = static_cast<EGLDisplay>(options.eglDisplay);
-    gContext = static_cast<EGLContext>(options.eglContext);
-    gSurface = eglCreateWindowSurface(gDisplay, static_cast<EGLConfig>(options.eglConfig), gWindow, nullptr);
-    if (gSurface == EGL_NO_SURFACE || eglMakeCurrent(gDisplay, gSurface, gSurface, gContext) == EGL_FALSE) {
-        ALOGE("window: no surface on it (0x%x)", eglGetError());
-        return false;
-    }
-    EGLint w = gWidth, h = gHeight;
-    eglQuerySurface(gDisplay, gSurface, EGL_WIDTH, &w);
-    eglQuerySurface(gDisplay, gSurface, EGL_HEIGHT, &h);
-    size->width = w;
-    size->height = h;
-    size->turnDeg = 0;
-    return true;
-}
-
-void* surface() { return gSurface; }
-
-bool present() { return eglSwapBuffers(gDisplay, gSurface) == EGL_TRUE; }
-
-void close() {
-    if (gSurface != EGL_NO_SURFACE) eglDestroySurface(gDisplay, gSurface);
-    gSurface = EGL_NO_SURFACE;
-    nanoapp::windowGone();
-}
-
-}  // namespace window
-}  // namespace nanoseam

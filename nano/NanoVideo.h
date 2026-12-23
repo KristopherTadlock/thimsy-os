@@ -147,6 +147,11 @@ public:
     // Render thread: latch the most-recently decoded frame into the OES texture.
     // Returns true if a new frame became current this call.
     bool updateFrame();
+#if NANO_HAS_APP_WINDOW
+    // The GL context goes, and a new one is there (NanoMenu::windowContext): the decoder is not touched.
+    void glDrop();
+    void glMake();
+#endif
     GLuint texId() const { return mTexId; }                 // GL_TEXTURE_EXTERNAL_OES
     void getTransform(float m[16]);                          // UV transform from the decoder
     int width() const { return mWidth; }
@@ -228,8 +233,13 @@ private:
     int mYuvW = 0, mYuvH = 0;               // uploaded (cropped) frame size
     bool mYuvHasFrame = false;              // a frame has been uploaded to the Y/U/V textures
     std::vector<uint8_t> mYbuf, mUbuf, mVbuf;  // tight-packed plane scratch (reused per frame)
+#if NANO_HAS_APP_WINDOW
+    bool mGlDropped = false;                // glDrop() took the textures: glMake() makes them again
+#endif
     ANativeWindow* outputWindow();          // the codec output window; lazily creates the reader in YUV mode
     void uploadYuvImage(AImage* img);       // copy an acquired YUV_420_888 image into the 3 GL textures
+    bool makeYuvTextures();                 // the 3 textures, empty
+    void sendYuvPlanes(int cw, int ch);     // the packed planes into them
     bool ensureYuvProgram();                // lazily compile the YUV->RGB program
 
     // samplerExternalOES draw program (lazy).

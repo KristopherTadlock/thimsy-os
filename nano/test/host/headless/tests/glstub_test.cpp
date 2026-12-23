@@ -63,6 +63,14 @@ void glPixelStorei(GLenum pname, GLint param);
 void glViewport(GLint x, GLint y, GLsizei w, GLsizei h);
 void glDrawArrays(GLenum mode, GLint first, GLsizei count);
 unsigned long glstub_draw_count(void);
+void glstub_lose_context(void);
+long glstub_live_objects(void);
+unsigned long glstub_stale_uses(void);
+EGLBoolean eglDestroyContext(void* dpy, void* ctx);
+void glBindTexture(GLenum target, GLuint tex);
+void glDeleteTextures(GLsizei n, const GLuint* names);
+void glUseProgram(GLuint program);
+GLuint glCreateProgram(void);
 
 // Generic: gen.py writes these.
 void glClear(unsigned int mask);
@@ -110,8 +118,49 @@ TEST(GlStub, EglBringUp) {
     EXPECT_EQ(eglGetError(), 0x3000);
     EXPECT_STREQ(eglQueryString(dpy, 0x3055), "");
     EXPECT_TRUE(eglGetProcAddress("eglCreateImageKHR") == nullptr);
-    EXPECT_EQ(eglSwapBuffers(dpy, surf), 1u);      // generic EGL: EGL_TRUE
-    EXPECT_EQ(eglSwapInterval(dpy, 1), 1u);
+    EXPECT_EQ(eglSwapBuffers(dpy, surf), 1u);
+    EXPECT_EQ(eglSwapInterval(dpy, 1), 1u);        // generic EGL: EGL_TRUE
+}
+
+// AL-05: what the tests of a lost context stand on.
+TEST(GlStub, ALostContextFailsAsEglSaysAndKeepsNothing) {
+    void* dpy = eglGetDisplay(nullptr);
+    void* old = eglCreateContext(dpy, nullptr, nullptr, nullptr);
+    const EGLint pbuf[] = {0x3057, 16, 0x3056, 16, 0x3038};
+    void* surf = eglCreatePbufferSurface(dpy, nullptr, pbuf);
+    ASSERT_EQ(eglMakeCurrent(dpy, surf, surf, old), 1u);
+    GLuint tex[2] = {};
+    glGenTextures(2, tex);
+    const GLuint program = glCreateProgram();
+    EXPECT_EQ(glstub_live_objects(), 3);
+    glDeleteTextures(1, &tex[0]);
+    glDeleteTextures(1, &tex[0]);   // twice: GL ignores it
+    EXPECT_EQ(glstub_live_objects(), 2);
+    const unsigned long before = glstub_stale_uses();
+    glBindTexture(0x0DE1, tex[1]);
+    EXPECT_EQ(glstub_stale_uses(), before);
+
+    glstub_lose_context();
+    EXPECT_EQ(eglSwapBuffers(dpy, surf), 0u);
+    EXPECT_EQ(eglGetError(), 0x300E);
+    EXPECT_EQ(eglMakeCurrent(dpy, surf, surf, old), 0u);
+    EXPECT_EQ(eglGetError(), 0x300E);
+
+    void* fresh = eglCreateContext(dpy, nullptr, nullptr, nullptr);
+    ASSERT_EQ(eglMakeCurrent(dpy, surf, surf, fresh), 1u);
+    EXPECT_EQ(eglDestroyContext(dpy, old), 1u);
+    EXPECT_EQ(eglSwapBuffers(dpy, surf), 1u);
+    EXPECT_EQ(glstub_live_objects(), 0);
+    glBindTexture(0x0DE1, tex[1]);   // kept by mistake
+    glUseProgram(program);
+    EXPECT_EQ(glstub_stale_uses(), before + 2);
+    GLuint again = 0;
+    glGenTextures(1, &again);
+    glBindTexture(0x0DE1, again);
+    EXPECT_EQ(glstub_stale_uses(), before + 2);
+    glBindTexture(0x0DE1, 0);
+    glUseProgram(0);
+    eglMakeCurrent(dpy, nullptr, nullptr, nullptr);
 }
 
 TEST(GlStub, ObjectsShadersAndFramebuffers) {

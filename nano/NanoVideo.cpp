@@ -193,18 +193,7 @@ bool NanoVideo::openBegin(int wHint, int hHint) {
         // Three plain 2D luminance textures (Y, Cb, Cr); the decoder writes into an
         // AImageReader (created lazily in outputWindow(), once the real size is known),
         // and updateFrame() copies the acquired planes into these. No BufferQueue/OES.
-        GLuint t[3] = {0, 0, 0};
-        glGenTextures(3, t);
-        mTexY = t[0]; mTexU = t[1]; mTexV = t[2];
-        if (!mTexY || !mTexU || !mTexV) { LOGE("openBegin: YUV glGenTextures failed"); return false; }
-        for (GLuint tex : {mTexY, mTexU, mTexV}) {
-            glBindTexture(GL_TEXTURE_2D, tex);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        }
-        glBindTexture(GL_TEXTURE_2D, 0);
+        if (!makeYuvTextures()) { LOGE("openBegin: YUV glGenTextures failed"); return false; }
         mYuvHasFrame = false;
         return true;
     }
@@ -1231,6 +1220,54 @@ bool NanoVideo::updateFrame() {
 #endif
 }
 
+// The three plane textures of the YUV path, empty.
+bool NanoVideo::makeYuvTextures() {
+    GLuint t[3] = {0, 0, 0};
+    glGenTextures(3, t);
+    mTexY = t[0]; mTexU = t[1]; mTexV = t[2];
+    if (!mTexY || !mTexU || !mTexV) return false;
+    for (GLuint tex : {mTexY, mTexU, mTexV}) {
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return true;
+}
+
+// The packed planes, a cw x ch frame, into their textures.
+void NanoVideo::sendYuvPlanes(int cw, int ch) {
+    const int cW = (cw + 1) / 2, cH = (ch + 1) / 2;   // chroma is half-resolution (4:2:0)
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glBindTexture(GL_TEXTURE_2D, mTexY);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, cw, ch, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, mYbuf.data());
+    glBindTexture(GL_TEXTURE_2D, mTexU);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, cW, cH, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, mUbuf.data());
+    glBindTexture(GL_TEXTURE_2D, mTexV);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, cW, cH, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, mVbuf.data());
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+#if NANO_HAS_APP_WINDOW
+// The context goes: the decoder keeps running, only what GL holds goes with it.
+void NanoVideo::glDrop() {
+    mGlDropped = mTexY != 0;
+    if (mTexY || mTexU || mTexV) { GLuint t[3] = {mTexY, mTexU, mTexV}; glDeleteTextures(3, t); mTexY = mTexU = mTexV = 0; }
+    if (mYuvProg) { glDeleteProgram(mYuvProg); mYuvProg = 0; }
+    if (mProg) { glDeleteProgram(mProg); mProg = 0; }
+}
+
+// A new context: the textures again with the last frame, so a paused video still shows it. The program is
+// made by the next draw.
+void NanoVideo::glMake() {
+    if (!mGlDropped) return;
+    mGlDropped = false;
+    if (makeYuvTextures() && mYuvHasFrame) sendYuvPlanes(mYuvW, mYuvH);
+}
+#endif
+
 // Copy an acquired YUV_420_888 image into the three GL_LUMINANCE textures (Y, Cb, Cr),
 // tightly repacking each plane to honour its row/pixel stride (Unisoc's decoder is
 // semi-planar: the chroma planes have pixelStride 2). Runs on the render thread (GL).
@@ -1276,14 +1313,7 @@ void NanoVideo::uploadYuvImage(AImage* img) {
               pack(2, mVbuf, crop.left / 2, crop.top / 2, cW, cH);
     if (!ok) return;
 
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glBindTexture(GL_TEXTURE_2D, mTexY);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, cw, ch, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, mYbuf.data());
-    glBindTexture(GL_TEXTURE_2D, mTexU);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, cW, cH, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, mUbuf.data());
-    glBindTexture(GL_TEXTURE_2D, mTexV);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, cW, cH, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, mVbuf.data());
-    glBindTexture(GL_TEXTURE_2D, 0);
+    sendYuvPlanes(cw, ch);
     mYuvW = cw; mYuvH = ch; mYuvHasFrame = true;
 }
 
