@@ -120,13 +120,15 @@ nano_dropped_stubs(_android_stubs android
 add_library(nano_app SHARED "${_android_stubs}")
 target_link_libraries(nano_app PRIVATE nano_core nano_platform_android nano_flags)
 # Every object goes in, so an undefined function anywhere is an error here and not a crash on a device.
-# Nothing is exported: other libraries in the app's process never see Nano's or its libraries' names.
+# Nothing is exported (nano_app.map): other libraries in the app's process never see Nano's or its
+# libraries' names. Unused sections stay too: the linker does not check the ones it drops.
 target_link_options(nano_app PRIVATE
     "LINKER:--whole-archive" "$<TARGET_FILE:nano_core>" "$<TARGET_FILE:nano_platform_android>"
     "$<TARGET_FILE:nano_compat>" "LINKER:--no-whole-archive"
-    "LINKER:--exclude-libs,ALL" "LINKER:--no-undefined" "LINKER:--error-limit=0" "LINKER:--build-id=sha1"
+    "LINKER:--version-script=${NANO_DIR}/cmake/nano_app.map" "LINKER:--no-gc-sections" "LINKER:--no-undefined" "LINKER:--error-limit=0" "LINKER:--build-id=sha1"
     "LINKER:-z,max-page-size=16384")
 add_dependencies(nano_app nano_core nano_platform_android nano_compat)
+set_target_properties(nano_app PROPERTIES LINK_DEPENDS "${NANO_DIR}/cmake/nano_app.map")
 
 list(LENGTH NANO_ANDROID_CORE _n_core)
 list(LENGTH NANO_ANDROID_PLATFORM _n_plat)
