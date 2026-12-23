@@ -884,6 +884,18 @@ static const char kF2Manifest[] =
     "bind 0 MVP mvp\nbind 0 Source source\nbind 1 MVP mvp\nbind 1 Source source\n"
     "bind 1 PassFeedback0 pass-feedback:0\nbind 1 Strength param:Strength\n";
 
+/* Sets LC_NUMERIC to an installed locale whose decimal point is a comma; its name, or NULL for none
+ * (LC_NUMERIC is then "C"). */
+static const char* set_comma_locale(void) {
+    static const char* const kNames[] = {"de_DE.UTF-8", "fr_FR.UTF-8", "es_ES.UTF-8", "it_IT.UTF-8", "nl_NL.UTF-8",
+                                         "pl_PL.UTF-8", "pt_BR.UTF-8", "ru_RU.UTF-8", "sv_SE.UTF-8"};
+    size_t i;
+    for (i = 0; i < sizeof(kNames) / sizeof(kNames[0]); i++)
+        if (setlocale(LC_NUMERIC, kNames[i]) != NULL && strcmp(localeconv()->decimal_point, ",") == 0) return kNames[i];
+    setlocale(LC_NUMERIC, "C");
+    return NULL;
+}
+
 static void test_format2_manifest(void) {
     static ts_manifest m, copy;
     char err[256] = "";
@@ -918,8 +930,7 @@ static void test_format2_manifest(void) {
     }
     {
         /* The manifest always uses '.', whatever LC_NUMERIC says: the hook parses it inside games. */
-        const char* loc = setlocale(LC_NUMERIC, "de_DE.UTF-8");
-        if (loc == NULL) loc = setlocale(LC_NUMERIC, "fr_FR.UTF-8");
+        const char* loc = set_comma_locale();
         if (loc != NULL) {
             CHECK(ts_manifest_parse_ex(kF2Manifest, strlen(kF2Manifest), &m, &st, err, sizeof(err)) &&
                       near(m.sb.params[0].def, 0.5f) && near(m.sb.passes[0].sx.factor, 0.5f),
@@ -946,7 +957,9 @@ static void test_format2_manifest(void) {
             }
             setlocale(LC_NUMERIC, "C");
         } else {
-            printf("core_test: no comma-decimal locale installed; the locale case was not run\n");
+            /* scripts/ci_host_libraries.sh makes German for GitHub's runners: there the case must run. */
+            CHECK(strcmp(dir_env("GITHUB_ACTIONS", ""), "true") != 0, "no locale with a decimal comma on a CI runner");
+            printf("core_test: no locale with a decimal comma is installed; the locale case was not run\n");
         }
     }
 }
