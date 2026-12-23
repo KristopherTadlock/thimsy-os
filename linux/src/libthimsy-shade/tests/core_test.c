@@ -318,6 +318,86 @@ static void test_store(void) {
           s_store.count);
 }
 
+/* What the reader keeps and what it leaves out, beyond the fixture's well-formed file. */
+static void test_store_rules(void) {
+    static const char* const kKept[] = {
+        "persist.gammaos.bfi.enable", "persist.gammaos.bfi.mode", "persist.gammaos.bfi.black_floor",
+        "sys.thimsy.shader.bundle", "sys.thimsy.game.package", "sys.gammaos.nano.app_launched",
+    };
+    static const char* const kLeft[] = {"persist.gammaos.bfi.preset", "persist.gammaos.shader", "sys.thimsy.game.pid",
+                                        "sys.gammaos.shader.status"};
+    static const char kText[] =
+        "persist.gammaos.shader.type=lcd3x\nsys.gammaos.nano.app_launched=1\n"
+        "persist.gammaos.shader.type=crt-simple\npersist.gammaos.bfi.mode=2";
+    static ts_store st;
+    char key[TS_STORE_KEY_MAX];
+    char value[TS_STORE_VALUE_MAX + 1];
+    const char* got;
+    size_t i;
+    int n;
+    for (i = 0; i < sizeof(kKept) / sizeof(kKept[0]); i++) CHECK(ts_store_key_kept(kKept[i]), "%s is kept", kKept[i]);
+    for (i = 0; i < sizeof(kLeft) / sizeof(kLeft[0]); i++) CHECK(!ts_store_key_kept(kLeft[i]), "%s is not kept", kLeft[i]);
+
+    ts_store_clear(&st);
+    CHECK(ts_store_parse_persist(&st, kText, sizeof(kText) - 1) == 3 && st.count == 2, "three lines read, two keys");
+    got = ts_store_get(&st, "persist.gammaos.shader.type");
+    CHECK(got && strcmp(got, "crt-simple") == 0, "a key written twice: the last line, as libthimsy reads it");
+    got = ts_store_get(&st, "persist.gammaos.bfi.mode");
+    CHECK(got && strcmp(got, "2") == 0, "a last line without its newline");
+    CHECK(ts_store_get(&st, "sys.gammaos.nano.app_launched") == NULL, "a sys.* key never comes from the persist file");
+
+    /* What does not fit is left out whole and counted, never cut. */
+    ts_store_clear(&st);
+    memset(value, 'x', sizeof(value));
+    value[TS_STORE_VALUE_MAX] = '\0';
+    ts_store_set(&st, "persist.gammaos.shader.custom.preset", value);
+    CHECK(st.count == 0 && st.dropped == 1, "a value one character too long");
+    value[TS_STORE_VALUE_MAX - 1] = '\0';
+    ts_store_set(&st, "persist.gammaos.shader.custom.preset", value);
+    got = ts_store_get(&st, "persist.gammaos.shader.custom.preset");
+    CHECK(got && strcmp(got, value) == 0 && st.dropped == 1, "the longest value that fits");
+    for (n = st.count; n < TS_STORE_MAX; n++) {
+        snprintf(key, sizeof(key), "persist.gammaos.shader.key%d", n);
+        ts_store_set(&st, key, "1");
+    }
+    CHECK(st.count == TS_STORE_MAX && st.dropped == 1, "as many keys as the store holds");
+    ts_store_set(&st, "persist.gammaos.shader.type", "lcd3x");
+    CHECK(st.count == TS_STORE_MAX && st.dropped == 2 && ts_store_get(&st, "persist.gammaos.shader.type") == NULL,
+          "one key more");
+    ts_store_set(&st, key, "2");
+    got = ts_store_get(&st, key);
+    CHECK(got && strcmp(got, "2") == 0 && st.dropped == 2, "a full store still takes a new value for a key it holds");
+}
+
+/* Each switch by its own key, and the fields that are copied as they are. */
+static void test_settings_fields(void) {
+    static const char* const kSwitches[GS_SWITCH_COUNT] = {"crt-simple.half_res", "fast", "lcd3x.half_res", "lcd.half_res"};
+    static ts_store st;
+    ts_settings s;
+    char key[TS_STORE_KEY_MAX];
+    int i, j;
+    for (i = 0; i < GS_SWITCH_COUNT; i++) {
+        ts_store_clear(&st);
+        snprintf(key, sizeof(key), "persist.gammaos.shader.%s", kSwitches[i]);
+        ts_store_set(&st, key, "true");
+        ts_settings_read(&st, &s);
+        for (j = 0; j < GS_SWITCH_COUNT; j++)
+            CHECK(s.switches[j] == (i == j), "%s alone: switch %d is %d", kSwitches[i], j, s.switches[j]);
+    }
+    CHECK(s.custom_preset[0] == '\0' && s.res_scale[0] == '\0' && s.scanline_density[0] == '\0' && !s.debug,
+          "unset: no preset, automatic scale and density, no debug");
+    ts_store_set(&st, "persist.gammaos.shader.custom.preset", "/storage/roms/GammaShader/crt/zfast crt.slangp");
+    ts_store_set(&st, "persist.gammaos.shader.custom.res_scale", "1/2");
+    ts_store_set(&st, "persist.gammaos.shader.custom.scanline_density", "fine");
+    ts_store_set(&st, "persist.gammaos.shader.debug", "1");
+    ts_settings_read(&st, &s);
+    CHECK(strcmp(s.custom_preset, "/storage/roms/GammaShader/crt/zfast crt.slangp") == 0, "the preset's path: %s",
+          s.custom_preset);
+    CHECK(strcmp(s.res_scale, "1/2") == 0 && strcmp(s.scanline_density, "fine") == 0, "Resolution Scale %s, Scanline Density %s",
+          s.res_scale, s.scanline_density);
+    CHECK(s.debug == 1, "debug");
+}
+
 static void test_settings_rules(void) {
     ts_store st;
     ts_settings s;
@@ -1122,6 +1202,8 @@ int main(void) {
     run_fixture("crop_cases.txt", crop_line);
     run_fixture("rotation_cases.txt", rotation_line);
     test_store();
+    test_store_rules();
+    test_settings_fields();
     test_settings_rules();
     test_manifest_rules();
     run_fixture("pass_sizes.txt", sizes_line);
