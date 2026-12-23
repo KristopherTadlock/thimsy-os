@@ -221,8 +221,8 @@ int main(int argc, char** argv) {
 
     ALOGI("Thimsy Nano starting (Linux)");
     sp<NanoMenu> nano = nanoBootSequence(nullptr);
-    // run()'s status is not returned (main.cpp ignores it too): when the thread did not start
-    // (logged by run()), join() returns at once and main exits as after a normal end.
+    // The thread runs: nanoBootSequence() ends the process (status 1, a crash to the session) when it
+    // could not be started.
     nano->join();
     // A launch ends the menu thread (Nano's launch sites still exit); the launcher has queued the
     // game. Drop the menu first (~NanoMenu lets go of the pads threadLoop grabbed on its way out

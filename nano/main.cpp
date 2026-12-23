@@ -1047,7 +1047,12 @@ int main(int argc, char** argv) {
 
         sp<NanoMenu> nano = new NanoMenu();
         nano->setOverlayMode(true);
-        nano->run("GammaOSNanoOverlay", PRIORITY_DISPLAY);
+        // No menu thread: end, so init starts the overlay again (as nanoBootSequence ends the home).
+        const status_t started = nano->run("GammaOSNanoOverlay", PRIORITY_DISPLAY);
+        if (started != NO_ERROR) {
+            ALOGE("GammaOS Nano overlay: the menu thread did not start (%d); exiting", (int)started);
+            _exit(1);
+        }
 
         ALOGI("GammaOS Nano overlay running. Joining thread pool.");
         IPCThreadState::self()->joinThreadPool();
