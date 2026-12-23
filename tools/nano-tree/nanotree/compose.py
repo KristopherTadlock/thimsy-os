@@ -61,11 +61,12 @@ def worktree_entries(fork: Fork, cache: Cache, root: str, nano_dir: str = "nano"
         if xy == "??":
             dirty.append(rel)
             entries.setdefault(rel, ("100644", ""))
-        elif y == "D" or (x == "D" and y == " "):
+        elif (y == "D" and x != "U") or (x == "D" and y == " "):
             entries.pop(rel, None)
-        elif y in "MTUA" or x == "U" or xy in ("AA", "DU", "UD"):
+        elif y in "MTUA" or x == "U":
             # " A" is an intent-to-add entry (`git add -N`): the index holds the empty blob, so
-            # the file on disk is what counts.
+            # the file on disk is what counts. So it is for "UD", a file the other side of a merge
+            # deleted and this side changed: git leaves it on disk until the conflict is settled.
             if os.path.isfile(os.path.join(root, nano_dir, *rel.split("/"))):
                 dirty.append(rel)
                 entries.setdefault(rel, ("100644", ""))

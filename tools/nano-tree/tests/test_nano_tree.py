@@ -23,7 +23,8 @@ import nano_tree  # noqa: E402
 from nanotree import androidbp  # noqa: E402
 from nanotree.compose import files_problems  # noqa: E402
 from nanotree.config import NanoTreeError, Upstream, glob_regex  # noqa: E402
-from nanotree.patchfile import Patch, first_difference, header_path, sha256, splice  # noqa: E402
+from nanotree.patchfile import (Patch, first_difference, header_path, merge_outside,  # noqa: E402
+                                sha256, splice)
 from nanotree.regen import keep_committed_binaries  # noqa: E402
 from nanotree.series import (MAX_PART, manifest_sha, parse_manifest,  # noqa: E402
                              read_series_dir, series_problems, split_patch,
@@ -142,7 +143,7 @@ class Upstream_(object):
             "a.cpp": edit_line(lines(10), 9, "line9 upstream2"),
         })
 
-    def commit_from(self, parent, nano_changes, outside=None, exe=()):
+    def commit_from(self, parent, nano_changes, outside=None, exe=(), links=()):
         index = os.path.join(self.dir, ".git", "tmp-index")
         env = {"GIT_INDEX_FILE": index}
         if os.path.exists(index):
@@ -155,7 +156,8 @@ class Upstream_(object):
                 git(self.dir, "update-index", "--force-remove", "--", path, env=env)
                 continue
             sha = git(self.dir, "hash-object", "-w", "--stdin", input=data).decode().strip()
-            mode = "100755" if path[len(NANO) + 1:] in exe else "100644"
+            rel = path[len(NANO) + 1:]
+            mode = "100755" if rel in exe else "120000" if rel in links else "100644"
             git(self.dir, "update-index", "--add", "--cacheinfo", "%s,%s,%s" % (mode, sha, path), env=env)
         tree = git(self.dir, "write-tree", env=env).decode().strip()
         os.remove(index)
@@ -309,6 +311,21 @@ class Unit(unittest.TestCase):
         with self.assertRaises(NanoTreeError):
             bad.block_range("n/")
         self.assertEqual(len(bad.unsorted()), 1)
+
+    def test_merge_outside(self):
+        """The framework sections of a merge: whole sections, three-way, in path order."""
+        def side(**files):
+            secs = [b"diff --git a/%s b/%s\n+%s\n" % (k.encode(), k.encode(), v) for k, v in sorted(files.items())]
+            return (b"".join(s for s in secs if s[13:] < b"n/"), b"".join(s for s in secs if s[13:] > b"n/"))
+        base = side(a=b"1", b=b"1", x=b"1", y=b"1")
+        ours = side(a=b"2", c=b"new", x=b"1", y=b"1")               # a changed, b deleted, c added
+        theirs = side(a=b"1", b=b"1", x=b"1", y=b"2", z=b"new")     # y changed, z added
+        want = side(a=b"2", c=b"new", x=b"1", y=b"2", z=b"new")
+        self.assertEqual(merge_outside(base, ours, theirs, "n/"), (want, []))
+        self.assertEqual(merge_outside(base, theirs, ours, "n/"), (want, []))
+        self.assertEqual(merge_outside(base, base, theirs, "n/"), (theirs, []))
+        self.assertEqual(merge_outside(base, ours, side(a=b"3", x=b"1", y=b"1"), "n/"), (None, ["a"]))
+        self.assertEqual(merge_outside(base, ours, side(a=b"1", b=b"3", x=b"1", y=b"1"), "n/"), (None, ["b"]))
 
     def test_series_split(self):
         """Parts concatenate to the logical patch exactly, never mix Nano and
@@ -571,6 +588,35 @@ class Regen(Base):
         self.assertEqual(self.tool("regen", "--force")[0], 0)
         self.assertEqual(self.patch(), self.u.p0)
 
+    def test_import_tree_again(self):
+        """An import over a nano/ in use: work git has no copy of is never overwritten or removed, a
+        folder that is not Nano's is refused, and an asset deleted in the AOSP tree is deleted."""
+        self.make_fork()
+        applied = self.u.applied(self.u.p1_commit, os.path.join(self.top, "again%d" % self.n))
+        for rel in ("a.cpp", "keep.h", "n2.cpp"):   # changed there, deleted there, new there
+            with self.subTest(rel=rel):
+                write(self.nano(rel), b"not in git\n")
+                rc, out, err = self.tool("import-tree", applied)
+                self.assertEqual(rc, 1)
+                self.assertIn("untracked files that the import would overwrite or remove (%s)" % rel, err)
+                self.assertEqual(read(self.nano(rel)), b"not in git\n")
+                self.g("clean", "-qfd", "--", "nano")
+                self.g("checkout", "-q", "--", "nano")
+        write(self.nano("mine.h"), b"nothing to do with the import\n")
+        rc, out, err = self.tool("import-tree", os.path.dirname(applied))
+        self.assertEqual(rc, 1)
+        self.assertIn("no Android.bp", err)
+        self.assertTrue(os.path.isfile(self.nano("a.cpp")))
+        os.remove(os.path.join(applied, "ps3xmb", "icons", "y.png"))
+        self.tool("import-tree", applied)
+        self.assertEqual(Upstream.load(self.f).deleted, ["ps3xmb/icons/y.png"])
+        self.assertIn(b"line8 nano144", read(self.nano("a.cpp")))
+        self.assertFalse(os.path.exists(self.nano("keep.h")))
+        self.assertTrue(os.path.isfile(self.nano("mine.h")))
+        self.assertEqual(self.tool("regen")[0], 0)
+        gone = [s.path for s in Patch.parse(self.patch()).sections if s.deleted]
+        self.assertIn(NANO + "/ps3xmb/icons/y.png", gone)
+
     def test_compose_and_export(self):
         self.make_fork()
         out = os.path.join(self.top, "composed%d" % self.n)
@@ -614,6 +660,16 @@ class Regen(Base):
         self.assertEqual(self.tool("regen", "--check")[0], 0)
         rc, out, err = self.tool("fetch", "--offline")  # complete: nothing to do
         self.assertEqual(rc, 0, err)
+        # --force remakes the cache only once the new source is known to be good.
+        for src, why in ((self.f, "does not hold the base commit"), (self.top, "is not a git repository"),
+                         (cache, "own cache")):
+            rc, out, err = self.tool("fetch", "--force", "--from-cache", src)
+            self.assertEqual(rc, 1)
+            self.assertIn(why, err)
+            self.assertEqual(self.tool("fetch", "--offline")[0], 0)
+        rc, out, err = self.tool("fetch", "--force", "--from-cache", self.u.dir)
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(os.path.isfile(os.path.join(cache, ".git", "objects", "info", "alternates")))
 
 
 class Imports(Base):
@@ -677,6 +733,41 @@ class Imports(Base):
         self.assertIn("CONFLICT nano/a.cpp", err)
         self.assertIn(b"<<<<<<< nano/", read(self.nano("a.cpp")))
 
+    def test_import_patch_file_kinds(self):
+        """nano-144 makes a file executable that this side edited, and turns another into a folder."""
+        self.make_fork()
+        ours = edit_line(read(self.nano("keep.h")), 3, "line3 linux")
+        self.linux_edit("keep.h", ours)
+        self.commit_nano144(self.nano144_with({"keep.h": lines(5, " keep"), "run.sh": None,
+                                               "run.sh/part": b"no newline at the end"}, "p5", exe=["keep.h"]))
+        rc, out, err = self.tool("import-patch", "nano144")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.index_modes()["keep.h"], "100755")
+        self.assertEqual(read(self.nano("keep.h")), ours)
+        self.assertEqual(read(self.nano("run.sh/part")), b"no newline at the end")
+        self.assertEqual(self.tool("regen", "--check")[0], 0)
+
+    def test_import_patch_conflicts_without_hunks(self):
+        """What can't be merged line by line is a conflict, and nano/'s version stays."""
+        self.make_fork()
+        write(self.nano("keep.h"), edit_line(read(self.nano("keep.h")), 3, "line3 linux"))
+        write(self.nano("ps3xmb/icons/x.png"), b"\x89PNG\0x-linux")
+        os.remove(self.nano("run.sh"))
+        self.assertEqual(self.tool("regen")[0], 0)
+        self.g("add", "-A")
+        self.g("commit", "-q", "-m", "linux edit")
+        self.commit_nano144(self.nano144_with(
+            {"keep.h": None, "ps3xmb/icons/x.png": b"\x89PNG\0x-nano144", "run.sh": b"#!/bin/sh\n",
+             "link.h": b"keep.h"}, "p6", links=["link.h"]))
+        rc, out, err = self.tool("import-patch", "nano144")
+        self.assertEqual(rc, 1)
+        for want in ("nano/keep.h: deleted on the incoming side, changed in nano/",
+                     "nano/ps3xmb/icons/x.png: binary file changed on both sides",
+                     "nano/run.sh: changed on the incoming side, deleted in nano/",
+                     "nano/link.h: a symbolic link on the incoming side"):
+            self.assertIn("CONFLICT " + want, err)
+        self.assertEqual(self.g("status", "--porcelain").strip(), b"")
+
     def test_round_trip(self):
         """Importing nano-144's change into an unchanged nano/ gives back exactly its block."""
         self.make_fork()
@@ -731,8 +822,10 @@ class Imports(Base):
         start, end = a.index(b"<<<<<<<"), a.index(b"\n", a.index(b">>>>>>>")) + 1
         write(self.nano("a.cpp"), a[:start] + b"line8 both\n" + a[end:])
         self.g("add", "-A", "nano")
-        self.assertEqual(self.tool("regen", "--force")[0], 0)
+        rc, out, err = self.tool("regen", "--force")
+        self.assertEqual(rc, 0)
         self.assertNotIn(b"other p2", self.patch())
+        self.assertIn("`regen --force --framework-of MERGE_HEAD` takes them", err)
         self.assertEqual(self.tool("regen", "--force", "--framework-of", "MERGE_HEAD")[0], 0)
         self.assertIn(b"other p2", self.patch())
         self.assertIn(b"+line8 both", self.patch())
@@ -769,9 +862,10 @@ class Imports(Base):
         self.g("commit", "-q", "--no-edit")
         self.assertEqual(self.tool("regen", "--check")[0], 0)
 
-    def nano144_with(self, nano_changes, tag):
+    def nano144_with(self, nano_changes, tag, **kinds):
         """nano-144's patch: P0 plus NANO_CHANGES, and the outside moved on (other p-TAG)."""
-        c = self.u.commit_from(self.u.p0_commit, nano_changes, outside={"other/file.txt": lines(3, " other " + tag)})
+        c = self.u.commit_from(self.u.p0_commit, nano_changes,
+                               outside={"other/file.txt": lines(3, " other " + tag)}, **kinds)
         return self.u.diff(self.u.base, c)
 
     def test_fork_only_change_from_nano144_is_a_conflict(self):
@@ -827,13 +921,17 @@ class Imports(Base):
         self.assertEqual(rc, 0, err)
         self.assertIn(b"other p3", self.patch())
 
-    def step_branch(self, name, edits, outside=None, start="master"):
-        """A step branch from START: EDITS ({nano path: data}) and the patch regenerated."""
+    def step_branch(self, name, edits, outside=(), start="master"):
+        """A step branch from START: EDITS ({nano path: data, or None to delete}) and the patch
+        regenerated, with OUTSIDE's (old, new) replacements made in its framework sections."""
         self.g("checkout", "-q", "-b", name, start)
         for rel, data in edits.items():
-            write(self.nano(rel), data)
-        if outside:
-            self.write_patch(self.patch().replace(*outside))
+            if data is None:
+                os.remove(self.nano(rel))
+            else:
+                write(self.nano(rel), data)
+        for old, new in outside:
+            self.write_patch(self.patch().replace(old, new))
         self.assertEqual(self.tool("regen")[0], 0)
         self.g("add", "-A")
         self.g("commit", "-q", "-m", name)
@@ -852,7 +950,7 @@ class Imports(Base):
         self.step_branch("s1", {"a.cpp": edit_line(a, 4, "line4 s1"), "platform/linux/p.cpp": b"p\n"})
         self.step_branch("s2", {"keep.h": edit_line(read(self.nano("keep.h")), 3, "line3 s2"),
                                 "a.cpp": edit_line(a, 9, "line9 s2"), "compat/n.h": b"n\n"},
-                         outside=(b"other p0", b"other s2"))
+                         outside=[(b"other p0", b"other s2")])
         self.g("checkout", "-q", "s1")
         proc = self.merge("s2")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -886,9 +984,50 @@ class Imports(Base):
         self.assertIn(b"+line5 both", self.patch())
         self.assertEqual(self.tool("regen", "--check")[0], 0)
 
+    def test_a_stopped_fork_merge_keeps_both_sides_framework_sections(self):
+        """A conflict in nano/ stops the drivers, which leaves the series as this side's or as parts of
+        both. regen --force then merges the framework sections itself: they used to be this side's
+        alone (W35 lost 143 sections), or the command failed on a part the merge had renamed."""
+        self.make_fork()
+        self.g("branch", "-M", "master")
+        self.driver()
+        first = b"diff --git a/%s/a.cpp " % NANO.encode()
+        av = (b"diff --git a/frameworks/av/z.c b/frameworks/av/z.c\nnew file mode 100644\n"
+              b"index 00000000000..587be6b4c3f\n--- /dev/null\n+++ b/frameworks/av/z.c\n@@ -0,0 +1 @@\n+x\n")
+        keep = edit_line(read(self.nano("keep.h")), 3, "line3 s1")
+        # s1 has one part more than s2, so every part after it has another name.
+        self.step_branch("s1", {"keep.h": keep}, outside=[(first, av + first), (b"sib p0", b"sib s1")])
+        self.step_branch("s2", {"keep.h": None}, outside=[(b"other p0", b"other s2")])
+        self.step_branch("s3", {}, outside=[(b"other p0", b"other s3")])
+        for ours, theirs in (("s1", "s2"), ("s2", "s1")):
+            with self.subTest(ours=ours):
+                self.g("checkout", "-q", ours)
+                self.assertNotEqual(self.merge(theirs).returncode, 0)
+                rc, out, err = self.tool("regen", "--force")
+                self.assertEqual(rc, 0, err)
+                merged = self.patch()
+                for want in (av, b"+line1 sib s1", b"+line1 other s2"):
+                    self.assertEqual(merged.count(want), 1, want)
+                # keep.h, deleted by s2 and changed by s1, is on disk until the conflict is settled.
+                self.assertIn(b"+line3 s1", merged)
+                self.g("add", "-A")
+                self.assertEqual(self.tool("regen", "--check")[0], 0)
+                self.write_patch(merged.replace(b"other s2", b"other by hand"))
+                rc, out, err = self.tool("regen", "--force")
+                self.assertIn("edited by hand", err)
+                self.assertIn(b"other by hand", self.patch())
+                self.g("reset", "-q", "--hard")
+        self.g("checkout", "-q", "s2")
+        self.assertNotEqual(self.merge("s3").returncode, 0)
+        rc, out, err = self.tool("regen", "--force")
+        self.assertEqual(rc, 1)
+        self.assertIn("both sides changed other/file.txt", err)
+        self.assertEqual(self.tool("regen", "--force", "--framework-of", "MERGE_HEAD")[0], 0)
+        self.assertIn(b"other s3", self.patch())
+
     def test_import_base(self):
         self.make_fork()
-        rc, out, err = self.tool("import-base", self.u.base2)
+        rc, out, err = self.tool("import-base", self.u.base2[:12])   # recorded in full all the same
         self.assertEqual(rc, 0, err)
         cfg = Upstream.load(self.f)
         self.assertEqual(cfg.base, self.u.base2)
