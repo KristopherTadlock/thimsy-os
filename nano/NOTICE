@@ -18,7 +18,8 @@ This directory also holds parts under other licenses:
 
 - liba52/: liba52 from a52dec 0.7.4 (Aaron Holtzman, Michel Lespinasse and
   contributors), licensed under the GNU General Public License, version 2 or
-  later; liba52/COPYING has the license text. NanoAc3.cpp and NanoAc3.h wrap
+  later; liba52/COPYING has the license text. Two of its files are altered;
+  liba52/README.md lists the changes. NanoAc3.cpp and NanoAc3.h wrap
   it. Android's build always has them; Linux's only when AC-3 decoding is
   enabled (NANO_WITH_AC3=ON, which the Thimsy Base leaves off).
 

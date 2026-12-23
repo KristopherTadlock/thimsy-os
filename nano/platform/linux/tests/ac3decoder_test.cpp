@@ -1,0 +1,343 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Android's AC-3 decoder (nano/NanoAc3.cpp over the vendored liba52) on damaged and made-up frames:
+// silence of the right length, and nothing read outside the frame or liba52's tables (the sanitizers
+// watch). The frames are written here, 128 bytes each (48 kHz, 32 kbit/s).
+
+#include <stdint.h>
+#include <stdlib.h>
+
+#include <algorithm>
+#include <initializer_list>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "NanoAc3.h"
+
+namespace {
+
+constexpr int kBytes = 128;             // a frame
+constexpr size_t kSamples = 1536 * 2;   // what it decodes to, left and right
+constexpr size_t kBlock = 256 * 2;
+
+using Frame = std::vector<uint8_t>;
+
+struct Bits {
+    Frame bytes;
+    int count = 0;
+    void put(unsigned value, int bits) {
+        for (int i = bits - 1; i >= 0; i--) {
+            if (count % 8 == 0) bytes.push_back(0);
+            if ((value >> i) & 1) bytes.back() = (uint8_t)(bytes.back() | (0x80 >> (count % 8)));
+            count++;
+        }
+    }
+};
+
+int channelsOf(int acmod) {
+    const int n[8] = {2, 1, 2, 3, 3, 4, 4, 5};
+    return n[acmod];
+}
+
+// The frame's header, up to the first block.
+Bits header(int acmod) {
+    Bits w;
+    w.put(0x0b77, 16);
+    w.put(0, 16);      // crc1: only the whole frame's checksum is looked at
+    w.put(0, 8);       // 48 kHz, 32 kbit/s
+    w.put(8, 5);       // bsid
+    w.put(0, 3);       // bsmod
+    w.put((unsigned)acmod, 3);
+    if ((acmod & 1) && acmod != 1) w.put(0, 2);   // cmixlev
+    if (acmod & 4) w.put(0, 2);                   // surmixlev
+    if (acmod == 2) w.put(0, 2);                  // dsurmod
+    w.put(0, 1);       // lfeon
+    w.put(31, 5);      // dialnorm
+    w.put(0, 3);       // compre, langcode, audprodie
+    w.put(0, 2);       // copyrightb, origbs
+    w.put(0, 3);       // timecod1e, timecod2e, addbsie
+    return w;
+}
+
+// A first block: every channel gets the exponents `exps` (exps[0], then steps of -2 to 2, one step per
+// `each` coefficients: 1 is D15, 4 is D45) up to coefficient chbwcod * 3 + 73.
+struct Block {
+    int chbwcod = 0;
+    int each = 4;
+    std::vector<int> exps = std::vector<int>(253, 2);
+    unsigned bai = 0;     // sdcycod, fdcycod, sgaincod, dbpbcod, floorcod
+    unsigned csnr = 0;
+    unsigned chBai = 0;   // fsnroffst, fgaincod
+    // Delta bit allocation (one channel only): `delta` (0 to 7: -4 to -1, 1 to 4) for one band; -1: none.
+    int deltaBand = -1;
+    unsigned delta = 0;
+};
+
+void firstBlock(Bits& w, int acmod, const Block& b) {
+    const int n = channelsOf(acmod);
+    w.put(0, n);               // blksw
+    w.put((1u << n) - 1, n);   // dithflag
+    w.put(0, 1);               // dynrnge
+    w.put(2, 2);               // cplstre, cplinu: no coupling
+    if (acmod == 2) w.put(16, 5);   // rematstr, no band
+    for (int c = 0; c < n; c++) w.put(b.each == 1 ? 1 : 3, 2);   // chexpstr
+    for (int c = 0; c < n; c++) w.put((unsigned)b.chbwcod, 6);
+    const int end = b.chbwcod * 3 + 73;
+    const int groups = (end + 3 * b.each - 4) / (3 * b.each);
+    for (int c = 0; c < n; c++) {
+        w.put((unsigned)b.exps[0], 4);
+        for (int g = 0; g < groups; g++) {
+            unsigned code = 0;
+            for (int k = 1; k <= 3; k++) {
+                const size_t i = (size_t)(3 * g + k);
+                code = code * 5 + (unsigned)(b.exps[i] - b.exps[i - 1] + 2);
+            }
+            w.put(code, 7);
+        }
+        w.put(0, 2);           // gainrng
+    }
+    w.put(1, 1);               // baie
+    w.put(b.bai, 11);
+    w.put(1, 1);               // snroffste
+    w.put(b.csnr, 6);
+    for (int c = 0; c < n; c++) w.put(b.chBai, 7);
+    if (b.deltaBand < 0) {
+        w.put(0, 1);           // deltbaie
+    } else {
+        w.put(1, 1);
+        w.put(1, 2);           // new
+        w.put(1, 3);           // two segments, the first empty
+        w.put((unsigned)(b.deltaBand / 2), 5);
+        w.put(0, 7);
+        w.put((unsigned)(b.deltaBand - b.deltaBand / 2), 5);
+        w.put(1, 4);
+        w.put(b.delta, 3);
+    }
+    w.put(0, 1);               // skiple
+}
+
+// A block that sends nothing and reuses everything.
+void reuseBlock(Bits& w, int acmod) {
+    const int n = channelsOf(acmod);
+    w.put(0, n);
+    w.put((1u << n) - 1, n);
+    w.put(0, 2);                    // dynrnge, cplstre
+    if (acmod == 2) w.put(0, 1);    // rematstr
+    w.put(0, 2 * n);                // chexpstr
+    w.put(0, 4);                    // baie, snroffste, deltbaie, skiple
+}
+
+unsigned crc16(const uint8_t* p, int n) {
+    unsigned crc = 0;
+    for (int i = 0; i < n * 8; i++) {
+        const unsigned bit = (p[i / 8] >> (7 - i % 8)) & 1;
+        const unsigned top = (crc >> 15) & 1;
+        crc = (crc << 1) & 0xffff;
+        if (top != bit) crc ^= 0x8005;
+    }
+    return crc;
+}
+
+// The whole frame: zeros up to its length, and the checksum.
+Frame finish(const Bits& w) {
+    Frame f = w.bytes;
+    EXPECT_LE(f.size(), (size_t)(kBytes - 2)) << "the frame does not fit";
+    f.resize((size_t)(kBytes - 2), 0);
+    const unsigned crc = crc16(f.data() + 2, kBytes - 4);
+    f.push_back((uint8_t)(crc >> 8));
+    f.push_back((uint8_t)crc);
+    return f;
+}
+
+// Noise in every block. No coefficient has bits of its own (all SNR offsets are 0), so the decoder's
+// dither at the exponents' level is what sounds, and the blocks' places in the frame are known.
+Frame loudFrame() {
+    Bits w = header(2);
+    firstBlock(w, 2, Block());
+    for (int i = 1; i < 6; i++) reuseBlock(w, 2);
+    return finish(w);
+}
+
+// Every block reuses what no block of this frame sent.
+Frame emptyFrame() {
+    Bits w = header(2);
+    for (int i = 0; i < 6; i++) reuseBlock(w, 2);
+    return finish(w);
+}
+
+Frame join(std::initializer_list<Frame> frames) {
+    Frame all;
+    for (const Frame& f : frames) all.insert(all.end(), f.begin(), f.end());
+    return all;
+}
+
+// The loudest of the samples [from, to).
+int loudest(const std::vector<int16_t>& pcm, size_t from, size_t to) {
+    int most = 0;
+    for (size_t i = from; i < to && i < pcm.size(); i++) most = std::max(most, abs((int)pcm[i]));
+    return most;
+}
+
+struct Decoder {
+    android::NanoAc3 ac3;
+    std::vector<int16_t> pcm;
+    int rate = 0;
+    Decoder() { EXPECT_TRUE(ac3.init()); }
+    // The data in a block of exactly its size, so that ASan sees a read past it.
+    int decode(const Frame& data) {
+        const std::vector<uint8_t> exact(data.begin(), data.end());
+        pcm.clear();
+        return ac3.decode(exact.data(), (int)exact.size(), pcm, rate);
+    }
+};
+
+}  // namespace
+
+TEST(Ac3DecoderTest, WholeFramesSoundAndAPartialOneWaits) {
+    Decoder d;
+    Frame data = join({loudFrame(), loudFrame(), loudFrame()});
+    data.resize(data.size() - 10);
+    EXPECT_EQ(d.decode(data), 2 * kBytes);
+    EXPECT_EQ(d.rate, 48000);
+    ASSERT_EQ(d.pcm.size(), 2 * kSamples);
+    for (size_t at = 0; at < d.pcm.size(); at += kBlock) EXPECT_GT(loudest(d.pcm, at, at + kBlock), 100) << at;
+}
+
+TEST(Ac3DecoderTest, ADamagedFrameIsSilentAndKeepsItsTime) {
+    Decoder d;
+    Frame bad = loudFrame();
+    bad[20] ^= 0x40;
+    EXPECT_EQ(d.decode(join({loudFrame(), bad, loudFrame()})), 3 * kBytes);
+    ASSERT_EQ(d.pcm.size(), 3 * kSamples);
+    EXPECT_GT(loudest(d.pcm, 0, kSamples), 100);
+    EXPECT_EQ(loudest(d.pcm, kSamples, 2 * kSamples), 0);
+    EXPECT_GT(loudest(d.pcm, 2 * kSamples, 3 * kSamples), 100);
+}
+
+TEST(Ac3DecoderTest, AFrameCutShortDoesNotTakeTheNextOneWithIt) {
+    Decoder d;
+    Frame cut = loudFrame();
+    cut.resize(60);
+    const Frame data = join({loudFrame(), cut, loudFrame(), loudFrame()});
+    EXPECT_EQ(d.decode(data), (int)data.size());
+    ASSERT_EQ(d.pcm.size(), 4 * kSamples);
+    EXPECT_EQ(loudest(d.pcm, kSamples, 2 * kSamples), 0);
+    EXPECT_GT(loudest(d.pcm, 2 * kSamples, 3 * kSamples), 100);
+    EXPECT_GT(loudest(d.pcm, 3 * kSamples, 4 * kSamples), 100);
+}
+
+TEST(Ac3DecoderTest, AStreamWithoutRightChecksumsPlays) {
+    Frame bad = loudFrame();
+    bad.back() ^= 1;
+    Decoder never;
+    EXPECT_EQ(never.decode(bad), kBytes);
+    EXPECT_GT(loudest(never.pcm, 0, kSamples), 100);
+
+    // Nor does one stay silent whose checksums stop being right.
+    Decoder stops;
+    stops.decode(loudFrame());
+    for (int i = 0; i < 30; i++) stops.decode(bad);
+    ASSERT_EQ(stops.pcm.size(), kSamples);
+    EXPECT_GT(loudest(stops.pcm, 0, kSamples), 100);
+}
+
+TEST(Ac3DecoderTest, AFrameUsesNothingOfAnEarlierOne) {
+    // The first frame ever: liba52 read what its memory happened to hold.
+    Decoder fresh;
+    EXPECT_EQ(fresh.decode(emptyFrame()), kBytes);
+    ASSERT_EQ(fresh.pcm.size(), kSamples);
+    EXPECT_EQ(loudest(fresh.pcm, 0, kSamples), 0);
+
+    // After another frame: only the end of that one's last block, which every frame starts with.
+    Decoder d;
+    EXPECT_EQ(d.decode(join({loudFrame(), emptyFrame()})), 2 * kBytes);
+    ASSERT_EQ(d.pcm.size(), 2 * kSamples);
+    EXPECT_GT(loudest(d.pcm, kSamples, kSamples + kBlock), 0);
+    EXPECT_EQ(loudest(d.pcm, kSamples + kBlock, 2 * kSamples), 0);
+}
+
+TEST(Ac3DecoderTest, NothingFromBeforeASeekSounds) {
+    Decoder d;
+    d.decode(loudFrame());
+    d.ac3.reset();
+    d.decode(emptyFrame());
+    ASSERT_EQ(d.pcm.size(), kSamples);
+    EXPECT_EQ(loudest(d.pcm, 0, kSamples), 0);
+}
+
+TEST(Ac3DecoderTest, ABlockThatFailsLeavesTheRestOfTheFrameSilent) {
+    Bits w = header(2);
+    firstBlock(w, 2, Block());
+    w.put(3, 4);     // blksw, dithflag
+    w.put(0, 3);     // dynrnge, cplstre, rematstr
+    w.put(12, 4);    // chexpstr: new for the first channel
+    w.put(61, 6);    // chbwcod: 60 is the highest
+    Decoder d;
+    EXPECT_EQ(d.decode(join({finish(w), loudFrame()})), 2 * kBytes);
+    ASSERT_EQ(d.pcm.size(), 2 * kSamples);
+    EXPECT_GT(loudest(d.pcm, 0, kBlock), 100);
+    EXPECT_EQ(loudest(d.pcm, kBlock, kSamples), 0);
+    EXPECT_GT(loudest(d.pcm, kSamples, 2 * kSamples), 100);
+}
+
+TEST(Ac3DecoderTest, AFrameThatAsksForMoreThanItHasReadsNothingBehindIt) {
+    // Five channels of 253 coefficients at 16 bits in each of six blocks: 15 KB out of 128 bytes.
+    Block b;
+    b.chbwcod = 60;
+    b.exps.assign(253, 0);
+    b.bai = 7;
+    b.csnr = 63;
+    b.chBai = 127;
+    Bits w = header(7);
+    firstBlock(w, 7, b);
+    Decoder d;
+    EXPECT_EQ(d.decode(finish(w)), kBytes);
+    EXPECT_EQ(d.pcm.size(), kSamples);
+}
+
+TEST(Ac3DecoderTest, BitAllocationStaysInsideItsTable) {
+    // Both ends of baptab (liba52/README.md): the highest SNR offsets on a loud band...
+    Block low;
+    low.chbwcod = 60;
+    low.each = 1;
+    low.exps.assign(253, 0);
+    low.exps[0] = 2;
+    low.bai = 7;
+    low.csnr = 63;
+    low.chBai = 127;
+    low.deltaBand = 1;
+    low.delta = 0;
+    // ...and the lowest on a quiet band next to a loud one.
+    Block high;
+    high.chbwcod = 60;
+    high.each = 1;
+    high.exps.assign(253, 24);
+    for (int i = 0; i < 156; i++) high.exps[(size_t)i] = i < 144 ? 0 : 2 * (i - 143);
+    high.bai = 0x18;
+    high.csnr = 0;
+    high.chBai = 8;
+    high.deltaBand = 46;
+    high.delta = 7;
+    for (const Block& b : {low, high}) {
+        Bits w = header(1);
+        firstBlock(w, 1, b);
+        Decoder d;
+        EXPECT_EQ(d.decode(finish(w)), kBytes);
+        EXPECT_EQ(d.pcm.size(), kSamples);
+    }
+}
