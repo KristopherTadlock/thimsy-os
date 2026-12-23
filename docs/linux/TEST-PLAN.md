@@ -414,6 +414,7 @@ Round 2 (2026-12-14):
 - [ ] Phase 0, cost: with a WebDAV share mounted and idle, the client uses no CPU (`top`); a game read from it at full speed: the client's CPU and the read rate (256 KiB requests over Wi-Fi), to compare with an SMB share's.
 - [ ] Android (PA-213, PA-214): on the Cube, with gammaos-sharefs: a wrong password, does `/mnt/shares/<name>` appear empty first; kill the daemon, does init restart it; save ES-DE's settings to a WebDAV share; remove a folder with files in it. Tell the owner what differs.
 - [ ] Phase 0, the review fixes: with a wrong password, `ls /mnt/shares` during the attempt shows no folder for the share; a link planted at `/storage/.cache/thimsy-sharefs` (on a PC) makes the start fail with "is a link" in `shares.log` and changes no file's owner; copy a large file into a WebDAV share and, while it copies, open it from a second shell (`cat` it): it opens.
+- [ ] Phase 0, the share client's review fixes (PR 160, `sharefs_test`): a WebDAV folder with 9,000 or more files (empty ones will do) is listed and scanned for games in about the time of one listing, and the server's log shows a few PROPFINDs of it, not one per file; delete a game in the File Explorer while it runs from a WebDAV or FTP share: the game may stop, the share stays connected (`shares.log` has no new start of thimsy-sharefs).
 
 ### ES-DE store by default and Cube path aliases (ESDE-STORE, wave 2 of linux-catchup-plan-v2, 2026-12-08): written, uncompiled
 

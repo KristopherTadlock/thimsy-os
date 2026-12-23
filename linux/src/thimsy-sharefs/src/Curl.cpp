@@ -17,6 +17,7 @@
 #include "Curl.h"
 
 #include <errno.h>
+#include <stdio.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -86,6 +87,15 @@ size_t onUpload(char* buf, size_t size, size_t nitems, void* ud) {
         s->off += static_cast<uint64_t>(n);
         return static_cast<size_t>(n);
     }
+}
+
+// Back to where curl asks: a kept connection the server closed just as the upload began, or a
+// redirect, makes it send the body once more. Without this such an upload (a save) fails.
+int onSeek(void* ud, curl_off_t offset, int origin) {
+    Source* s = static_cast<Source*>(ud);
+    if (origin != SEEK_SET || offset < 0) return CURL_SEEKFUNC_FAIL;
+    s->off = static_cast<uint64_t>(offset);
+    return CURL_SEEKFUNC_OK;
 }
 
 }  // namespace
@@ -178,6 +188,8 @@ Curl::Response Curl::perform(const Request& r) {
         curl_easy_setopt(h_, CURLOPT_UPLOAD, 1L);
         curl_easy_setopt(h_, CURLOPT_READFUNCTION, onUpload);
         curl_easy_setopt(h_, CURLOPT_READDATA, &src);
+        curl_easy_setopt(h_, CURLOPT_SEEKFUNCTION, onSeek);
+        curl_easy_setopt(h_, CURLOPT_SEEKDATA, &src);
         curl_easy_setopt(h_, CURLOPT_INFILESIZE_LARGE, static_cast<curl_off_t>(r.uploadSize));
     }
     if (r.noBody) curl_easy_setopt(h_, CURLOPT_NOBODY, 1L);

@@ -80,9 +80,11 @@ order (`nano/NanoShareConfig.h` `ShareError`, the names the session writes into
   the control port (explicit), or TLS from the start on port 990 (implicit). Paths are relative to
   the folder the server signs the user in to. A name with a line break is refused (EINVAL).
 - **Attributes** are kept 10 s, a folder at a time: looking up a file lists its folder once, and the
-  next lookups in it are answered from that listing. The kernel keeps them 5 s more.
+  next lookups in it are answered from that listing, however many files it has. The kernel keeps them
+  5 s more.
 - **Reading** asks for 256 KiB at a time per open file, so a game or a video streams in 256 KiB
-  requests.
+  requests. A server that sends less than it was asked for is asked for the rest; one that stops
+  before the file's end is a read error, never a shorter file.
 - **Writing**: a file opened for writing is kept in an unlinked file in the spool folder (the data
   partition), filled from the server first unless truncated, and sent whole on close or fsync. A
   failed send is close's error. A new file is visible in the mount from its creation; opening a file

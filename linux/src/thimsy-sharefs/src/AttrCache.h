@@ -18,8 +18,10 @@
 // attributes and each folder's listing. A folder's fresh listing also answers "no such file" for a
 // name it lacks, so looking up a file costs at most one listing of its folder, and a library scan
 // that lists a folder and then reads every entry's attributes asks the server once. A change made
-// through the mount forgets what it touched. At most maxEntries attributes: past that the expired
-// ones go, and if that is not enough, all of them (as Android's gammaos-sharefs cleared its cache).
+// through the mount forgets what it touched. At most maxEntries attributes (32768 are about 12 MB):
+// when more would come the expired ones go, and if that is not enough, all the others. What comes in
+// always stays, so a folder with more entries than that is kept whole too: thrown away at once, it
+// would be listed again for every file a library scan looks at.
 // Pure: the time is passed in, in milliseconds.
 #pragma once
 
@@ -36,7 +38,7 @@ namespace thimsysharefs {
 
 class AttrCache {
  public:
-    explicit AttrCache(int64_t ttlMs = 10000, size_t maxEntries = 8192);
+    explicit AttrCache(int64_t ttlMs = 10000, size_t maxEntries = 32768);
 
     enum class Lookup { Found, Missing, Unknown };
     // Found: *out filled. Missing: the folder's fresh listing has no such name. Unknown: ask.
@@ -59,7 +61,8 @@ class AttrCache {
         std::vector<Entry> entries;
         int64_t expires;
     };
-    void trim(int64_t now);
+    // Before adding entries come in.
+    void makeRoom(size_t adding, int64_t now);
 
     int64_t ttl_;
     size_t max_;

@@ -206,7 +206,7 @@ class Reader {
                 if (selfClosing) end(name);
             }
         }
-        return multistatus_;
+        return complete_;
     }
 
  private:
@@ -218,9 +218,7 @@ class Reader {
     void start(const std::string& name) {
         stack_.push_back(name);
         text_.clear();
-        if (name == "multistatus") {
-            multistatus_ = true;
-        } else if (name == "response") {
+        if (name == "response") {
             cur_ = DavEntry();
             inResponse_ = true;
         } else if (name == "propstat") {
@@ -261,6 +259,7 @@ class Reader {
                 inResponse_ = false;
             }
         }
+        if (name == "multistatus") complete_ = true;
         stack_.pop_back();
         text_.clear();
     }
@@ -283,7 +282,7 @@ class Reader {
     DavQuota* quota_;
     std::vector<std::string> stack_;
     std::string text_;
-    bool multistatus_ = false;
+    bool complete_ = false;   // a multistatus, to its end
     bool inResponse_ = false;
     DavEntry cur_;
     Props props_;
