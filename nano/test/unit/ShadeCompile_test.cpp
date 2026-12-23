@@ -309,7 +309,6 @@ TEST(ShadeCompile, ABundleTheCardDamagedIsCompiledAgain) {
         damage(io, dir);
         const Lookup l = lookup(io, kCache, kPreset);
         EXPECT_EQ(l.need, Need::Compile);
-        EXPECT_EQ(l.key, kKeyA);  // the damaged one's
         return l.why;
     };
     // A shader cut short, and one that is gone.
@@ -345,6 +344,54 @@ TEST(ShadeCompile, ADamagedBundleThatIsOnIsTakenOffUntilItIsWholeAgain) {
     io.put(kStatus, "ok\n");
     l.ended(exited(0));
     EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
+}
+
+// The bundle and its index are gone, as after an eviction.
+void evict(FakeIo& io, const std::string& key) {
+    const std::string dir = std::string(kCache) + "/" + key;
+    for (const char* n : {"manifest", "files", "deps", "param_meta", "pass0.es300.glsl"}) io.removeFile(dir + "/" + n);
+    io.removeFile(indexPath(kPreset));
+}
+
+TEST(ShadeCompile, AnEvictedBundleThatIsOnIsTakenOffUntilItIsBack) {
+    // A game launched while the home's compile of another preset ran: the overlay's Nano reused this
+    // one, then that compile ended and evicted it. The runner gave up on it, and the same value
+    // published again would not make it look again.
+    FakeIo io;
+    customOn(io);
+    cached(io, kKeyA);
+    ShadeLauncher l(io, config());
+    l.moment(Moment::Boot, true);
+    ASSERT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
+    evict(io, kKeyA);
+    l.moment(Moment::PresetPicked, true);  // the user picks it again
+    ASSERT_EQ(io.spawned.size(), 1u);
+    EXPECT_EQ(l.lastWhy(), "no index");
+    EXPECT_EQ(io.props[kBundleKey], "");
+    cached(io, kKeyA);
+    io.put(kStatus, "ok\n");
+    l.ended(exited(0));
+    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
+}
+
+TEST(ShadeCompile, ApplyToCompilesABundleThatIsGone) {
+    FakeIo io;
+    customOn(io);
+    cached(io, kKeyA);
+    ShadeLauncher l(io, config());
+    l.moment(Moment::Boot, true);
+    evict(io, kKeyA);
+    io.props[kMenuTargetKey] = "composition";
+    l.moment(Moment::TargetChanged, true);
+    ASSERT_EQ(io.spawned.size(), 1u);  // not left at the old target under "ok"
+    EXPECT_EQ(io.props[kCompileKey], "compiling");
+    l.moment(Moment::TargetChanged, true);  // while it runs: its end publishes the choice
+    EXPECT_EQ(io.spawned.size(), 1u);
+    cached(io, kKeyA);
+    io.put(kStatus, "ok\n");
+    l.ended(exited(0));
+    EXPECT_EQ(io.props[kBundleKey], std::string("composition:") + kKeyA);
+    EXPECT_EQ(io.props[kCompileKey], "ok");
 }
 
 TEST(ShadeCompile, AFileWrittenWithinTwoSecondsOfTheDepsIsUnproven) {

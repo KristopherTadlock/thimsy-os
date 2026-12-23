@@ -175,7 +175,7 @@ enum class Need { Reuse, Compile, NoPreset };
 
 struct Lookup {
     Need need = Need::NoPreset;
-    std::string key;  // with Reuse; with Compile, the damaged bundle's, else ""
+    std::string key;  // with Reuse, else ""
     std::string why;  // with Compile, for the log: "no index", "changed: <path>", ...
 };
 
@@ -291,7 +291,6 @@ inline Lookup lookup(ShadeIo& io, const std::string& cacheDir, const std::string
     }
     const std::string damaged = damagedFile(io, dir);
     if (!damaged.empty()) {
-        l.key = key;
         l.why = "damaged: " + damaged;
         return l;
     }
@@ -937,11 +936,13 @@ class ShadeLauncher {
             reuse(l.key, preset);
             return;
         }
-        // A damaged bundle that is on is taken off: the compile publishes the same key, and a
-        // runner that gave up on it looks again only when the value changes.
+        // A bundle that is on and is damaged, or evicted (by a compile an earlier Nano process
+        // left running), is taken off: the compile may publish the same key, and a runner that
+        // gave up on it looks again only when the value changes.
         gs_target_choice onTarget;
         char onKey[SB_KEY_HEX + 1];
-        if (sb_published_parse(io_.getProperty(kBundleKey).c_str(), &onTarget, onKey) && l.key == onKey)
+        if (sb_published_parse(io_.getProperty(kBundleKey).c_str(), &onTarget, onKey) &&
+            !damagedFile(io_, joinPath_(cfg_.cacheDir, onKey)).empty())
             io_.setProperty(kBundleKey, "");
         job_ = CompileJob();
         job_.binary = cfg_.binary;
@@ -1020,13 +1021,14 @@ class ShadeLauncher {
     }
 
     // Apply To: the published key again, with the new effective target. Nothing when none is
-    // published (a compile that ends publishes with the target as it is then).
+    // published (a compile that ends publishes with the target as it is then). A bundle that is no
+    // longer there to publish is looked up again, so the choice is not lost without a word.
     void republish() {
         gs_target_choice t;
         char key[SB_KEY_HEX + 1];
         const std::string cur = io_.getProperty(kBundleKey);
         if (!sb_published_parse(cur.c_str(), &t, key)) return;
-        publishKey(key);
+        if (!publishKey(key) && !running_) start();
     }
 
     ShadeIo& io_;
