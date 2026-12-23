@@ -2126,10 +2126,10 @@ void NanoMenu::overlayGoToLauncher() {
     else if (mMenuState == MENU_BT) closeBtScreen();
     esdeOverlayCloseAll();
     mAppsSummoned = false;
-    mPspClockRaisedOverlay = false;
     // As the launcher (no app behind it, the app thawed): the Quick Menu and the Applications view
     // then close by going back to the menu they were opened from, not by resuming an app.
     overlayStayAsLauncher("Back held");
+    pspClockDrop();   // the slide clock too, or it would cover the menu; the game was let go just above
     if (quickMenuOpen()) toggleQuickMenu();
     if (applicationsViewOpen()) closeApplicationsView();
     // The Back that is still held (and any other key or direction) acts on nothing.
@@ -2274,11 +2274,9 @@ void NanoMenu::overlayHide() {
     mLaunchQueued = QueuedLaunch();
     mOverlayPendingShow = false;   // cancel any deferred show (hidden before 1st frame)
     mOverlayWallpaper = false;     // next in-game summon starts in scrim mode
-    // Clear any PSP-clock standalone summon so a stale prop cannot re-trigger the
-    // standalone path on an unrelated later raise (e.g. a power-hold quick-menu).
-    property_set("sys.gammaos.nano.pspclock_summon", "0");
-    mPspClockStandalone = false;
-    mPspClockRaisedOverlay = false;
+    // The PSP clock goes with the layer: hidden, it is not drawn, so nothing else would stop its
+    // capture of the app and its sensor. The hold above has let the game go.
+    pspClockDrop();
     // Hand orientation back to the foreground app (its per-app override or its own
     // request) the instant the overlay is dismissed.
     orientationTick();

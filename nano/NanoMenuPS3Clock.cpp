@@ -107,10 +107,11 @@ private:
 
 std::mutex               gPspCapMutex;         // guards the staging vector + dims + ready flag
 std::vector<uint8_t>     gPspCapStaging;       // tightly-packed RGBA of the latest frame
+std::vector<uint8_t>     gPspCapUpload;        // render thread only: the frame being uploaded, swapped with the staging
 int                      gPspCapW = 0, gPspCapH = 0;
 bool                     gPspCapFrameReady = false;   // producer set, consumer clears
 std::atomic<bool>        gPspCapRun{false};    // worker run flag; render thread clears to stop
-std::atomic<bool>        gPspCapAlive{false};  // true while a worker thread exists (join-free guard)
+std::atomic<bool>        gPspCapAlive{false};  // a worker thread exists: set before its launch, cleared as it ends
 // Binder inputs, published by the render thread under gPspCapMutex before launch.
 sp<IBinder>              gPspCapDisplayToken;               // physical display token
 std::vector<sp<IBinder>> gPspCapExcludeHandles;            // ALL nano-owned layer handles
@@ -153,10 +154,12 @@ sp<IBinder>            gMirDisplay;                 // virtual display token
 sp<SurfaceControl>     gMirLayer;                   // mirrorDisplay() clone (excludes skip-screenshot)
 sp<BufferItemConsumer> gMirConsumer;               // consumes the mirrored frames
 bool                   gMirActive = false;          // pipeline up
+int                    gMirW = 0, gMirH = 0;        // the screen size and display the running mirror was made for
+sp<IBinder>            gMirToken;
 // Dedicated layer stack for the mirror clone + virtual display (kept off the primary's
 // stack 0 so the clone is NEVER composited onto the real panel - no on-screen artifact).
 constexpr uint32_t     kMirLayerStack = 0x6E414D6F;  // 'nAMo' - unlikely to collide
-bool                   gMirFailed = false;          // start failed once -> fall back to worker
+bool                   gMirFailed = false;          // start failed -> the worker for this summon; the next tries again
 GLuint                 gMirFlipFbo = 0;             // FBO wrapping mPspClockAppTex for the flip blit
 // Per-buffer EGLImage+texture cache. The mirror BufferQueue only cycles a handful of
 // gralloc buffers, so import each ONCE (keyed by GraphicBuffer id) and reuse - recreating
@@ -240,17 +243,13 @@ static const char MIR_BLIT_FS[] = R"(
 
 } // namespace
 
-// ---- constants (PSP native, from psp_clock.js / spec section 4.1) -----------
-static const float PSP_W = 480.0f, PSP_H = 272.0f, CXf = 240.0f, CYf = 136.0f;
-static const float R_DISC = 141.0f;
-
 static inline float clamp01(float v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
 
 // Current time: live localtime with sub-second precision (drives the second-hand
-// spring + comet trail).
+// spring + comet trail). One reading, so the second and its fraction belong together.
 static void pspNow(int& h, int& m, int& s, float& sub) {
-    time_t now = time(nullptr); struct tm lt; localtime_r(&now, &lt);
-    struct timespec tsp; clock_gettime(CLOCK_REALTIME, &tsp);
+    struct timespec tsp = {}; clock_gettime(CLOCK_REALTIME, &tsp);
+    const time_t now = tsp.tv_sec; struct tm lt = {}; localtime_r(&now, &lt);
     h = lt.tm_hour; m = lt.tm_min; s = lt.tm_sec; sub = tsp.tv_nsec / 1e9f;
 }
 static const float PSP_DECAY = 0.98f, PSP_FRAME_MS = 50.0f;
@@ -259,12 +258,14 @@ static const float PSP_DECAY = 0.98f, PSP_FRAME_MS = 50.0f;
 // 0/unset = off; 1 = enabled (F12 down/up drives the open/close via NanoMenuInput).
 void NanoMenu::pspClockPollInput() {
     mPspClockEnabled = property_get_bool("persist.gammaos.nano.pspclock", false);
-    // Standalone summon: the framework raised the overlay + set pspclock_summon to invoke
+    // Over an app: the framework raised the overlay + set pspclock_summon to invoke
     // the clock over a running app (the swivel does not reach nano's evdev while it is parked
     // behind an app). While standalone, mirror the summon prop into mPspClockOn so releasing
     // the slide (framework clears the prop) ramps the clock closed; the fully-closed teardown
-    // in drawPspClock then lowers the overlay we raised.
-    if (mPspClockStandalone) {
+    // in drawPspClock then lowers the overlay we raised. The DSi and Minima homes are standalone too,
+    // but their clock belongs to the slide switch Nano reads itself: nobody has to set the summon
+    // there (nobody does on Linux), and it keeps its eased close.
+    if (mPspClockStandalone && (mPspClockRaisedOverlay || (mOverlayMode && !mOverlayWallpaper))) {
         // The standalone (over-app) clock closes when the framework clears pspclock_summon on the
         // slide release (swivel/switch back), OR when the overlay's own evdev slide handler set
         // mPspClockOn=false, OR when a swipe-to-dismiss set it false. Mirror the summon drop into
@@ -274,8 +275,7 @@ void NanoMenu::pspClockPollInput() {
         // In-app dismiss is IMMEDIATE, HOWEVER the close was triggered: snap the reveal to 0 so the
         // overlay lowers at once (the teardown gate at the top of drawPspClock then fires this same
         // frame) instead of the 2.7s eased retract - the user is mid-game and wants it gone now.
-        // Key-agnostic (state-based), so it works whatever event drove the close. Gated on
-        // mPspClockStandalone, so the wallpaper/home clock keeps its eased close untouched.
+        // Key-agnostic (state-based), so it works whatever event drove the close.
         if (!mPspClockOn && mPspClockReveal > 0.0f)
             mPspClockReveal = 0.0f;
     }
@@ -291,7 +291,7 @@ void NanoMenu::pspClockTouchDrag() {
     if (!mTouchDown) { mPspSwipeDragging = false; mPspSwipeRawPx = 0.0f; return; }
     if (!mapped) return;
     if (!mTouchWasDown) {
-        mPspSwipeDownY = py; mPspSwipeDragging = true; mPspSwipeRawPx = 0.0f; mPspSwipeFling = false;
+        mPspSwipeDownY = py; mPspSwipeDragging = true; mPspSwipeRawPx = 0.0f;
         mPspSwipeUpPx = 0.0f;
         return;
     }
@@ -323,12 +323,20 @@ void NanoMenu::pspClockTouchZones() {
 // into a small UV offset (mPspTilt*), and disables the sensor when the clock closes so it
 // costs nothing at rest. persist.gammaos.nano.pspclock.tilt="x,y" overrides it for testing.
 void NanoMenu::pspClockPollTilt(bool active) {
+    auto sensorOff = [this] {
+        if (mPspSensorEnabled && mPspSensorQueue && mPspAccelSensor) {
+            ASensorEventQueue_disableSensor(mPspSensorQueue, mPspAccelSensor);
+            mPspSensorEnabled = false;
+        }
+    };
     // Debug override (UV units, already the final offset): bypasses the sensor entirely.
     {
         char buf[PROPERTY_VALUE_MAX] = {};
         if (property_get("persist.gammaos.nano.pspclock.tilt", buf, "") > 0 && buf[0]) {
             float tx = 0.0f, ty = 0.0f;
-            if (sscanf(buf, "%f,%f", &tx, &ty) == 2) {
+            // Anything outside -1..1 (a NaN and an infinity included) is no offset: it is ignored.
+            if (sscanf(buf, "%f,%f", &tx, &ty) == 2 && fabsf(tx) <= 1.0f && fabsf(ty) <= 1.0f) {
+                sensorOff();
                 mPspTiltX += (tx - mPspTiltX) * 0.15f;   // low-pass so externally-stepped test
                 mPspTiltY += (ty - mPspTiltY) * 0.15f;   // values glide (smooth parallax capture)
                 return;
@@ -339,10 +347,7 @@ void NanoMenu::pspClockPollTilt(bool active) {
     // skip all polling) so we can A/B whether sensor activity is what stalls the game behind
     // the clock. persist.gammaos.nano.pspclock.noaccel=1.
     if (!active || property_get_bool("persist.gammaos.nano.pspclock.noaccel", false)) {
-        if (mPspSensorEnabled && mPspSensorQueue && mPspAccelSensor) {
-            ASensorEventQueue_disableSensor(mPspSensorQueue, mPspAccelSensor);
-            mPspSensorEnabled = false;
-        }
+        sensorOff();
         mPspTiltX *= 0.90f; mPspTiltY *= 0.90f;   // ease back to centre
         return;
     }
@@ -512,12 +517,12 @@ bool NanoMenu::pspClockUseAppSource() const {
 
 // Detached capture worker. Runs entirely on file-static state + local sp<> copies.
 // Each iteration: ScreenshotClient::captureDisplay(args, listener) with a BOUNDED
-// listener wait -> bounded fence->wait -> lock(SW_READ) -> memcpy tightly into
-// gPspCapStaging under gPspCapMutex -> unlock -> DROP the sp<GraphicBuffer>.
+// listener wait -> bounded fence->wait -> lock(SW_READ) -> memcpy tightly into its own
+// vector -> swap that with gPspCapStaging under gPspCapMutex -> DROP the sp<GraphicBuffer>.
 // The buffer never outlives one iteration, so gralloc reclaims it every frame
 // (kills the accumulation OOM). Exits promptly when gPspCapRun clears.
 void NanoMenu::pspClockCaptureWorker() {
-    gPspCapAlive.store(true, std::memory_order_release);
+    std::vector<uint8_t> frame;   // filled outside the mutex, then swapped with the staging
 
     // Snapshot the binder inputs locally (sp<> copies keep the binders alive for
     // the worker's lifetime independent of overlay/process teardown). Re-read each
@@ -570,10 +575,11 @@ void NanoMenu::pspClockCaptureWorker() {
             continue;
 
         // Bounded fence wait on the CPU before locking (our listener does NOT
-        // waitForever). A wedged fence just skips this frame.
+        // waitForever). A wedged fence just skips this frame: it is not drawn yet, and the lock
+        // below could wait for it without a bound.
         {
             sp<Fence> f = res.fenceResult.value_or(Fence::NO_FENCE);
-            if (f != nullptr && f != Fence::NO_FENCE) f->wait(kCapFenceMs);
+            if (f != nullptr && f != Fence::NO_FENCE && f->wait(kCapFenceMs) != NO_ERROR) continue;
         }
 
         sp<GraphicBuffer> buf = res.buffer;   // LOCAL sp<> - dropped at loop end.
@@ -582,10 +588,10 @@ void NanoMenu::pspClockCaptureWorker() {
             const int w = (int)buf->getWidth();
             const int h = (int)buf->getHeight();
             const int stride = (int)buf->getStride();
-            if (w > 0 && h > 0 && w <= 8192 && h <= 8192) {
+            // SurfaceFlinger allocates the buffer in the format asked for above, 4 bytes a pixel.
+            if (w > 0 && h > 0 && w <= 4096 && h <= 4096 && stride >= w) {
                 const size_t need = (size_t)w * h * 4;
-                std::lock_guard<std::mutex> lk(gPspCapMutex);
-                if (gPspCapStaging.size() != need) gPspCapStaging.resize(need);
+                if (frame.size() != need) frame.resize(need);
                 const uint8_t* src = (const uint8_t*)base;
                 // Row-REVERSE (vertical flip) as we repack: the captured buffer's TOP row
                 // (display top) is written to the staging BOTTOM row, so after glTexImage2D
@@ -593,8 +599,10 @@ void NanoMenu::pspClockCaptureWorker() {
                 // blurred backdrop both sample the app right-side up with no shader flip.
                 // (GLES2 has no GL_UNPACK_ROW_LENGTH so we repack tightly anyway.)
                 for (int y = 0; y < h; y++)
-                    memcpy(&gPspCapStaging[(size_t)(h - 1 - y) * w * 4],
+                    memcpy(&frame[(size_t)(h - 1 - y) * w * 4],
                            src + (size_t)y * stride * 4, (size_t)w * 4);
+                std::lock_guard<std::mutex> lk(gPspCapMutex);
+                gPspCapStaging.swap(frame);
                 gPspCapW = w; gPspCapH = h;
                 gPspCapFrameReady = true;
             }
@@ -602,6 +610,11 @@ void NanoMenu::pspClockCaptureWorker() {
         }
         // buf (and res.buffer's ref) drops here -> gralloc reclaims the buffer.
         res = gui::ScreenCaptureResults();   // drop the results' buffer ref too
+    }
+    {   // No frame of this run is left for the next one, nor its memory.
+        std::lock_guard<std::mutex> lk(gPspCapMutex);
+        std::vector<uint8_t>().swap(gPspCapStaging);
+        gPspCapFrameReady = false;
     }
     gPspCapAlive.store(false, std::memory_order_release);
     // Detached: no join. The render thread waits on gPspCapAlive before relaunch.
@@ -655,6 +668,37 @@ bool NanoMenu::pspClockMirrorStart() {
         return false;
     }
 
+    // Minimal V-flip blit program (mirror src -> mPspClockAppTex, orientation-corrected). Made before
+    // anything is asked of SurfaceFlinger, so a failure has nothing to undo.
+    if (gMirProg == 0) {
+        GLuint vs = compileShader(GL_VERTEX_SHADER, MIR_BLIT_VS);
+        GLuint fs = compileShader(GL_FRAGMENT_SHADER, MIR_BLIT_FS);
+        gMirProg = linkProgram(vs, fs);
+        if (vs) glDeleteShader(vs);
+        if (fs) glDeleteShader(fs);
+        GLint linked = 0;   // linkProgram hands the program back even when it did not link
+        if (gMirProg) glGetProgramiv(gMirProg, GL_LINK_STATUS, &linked);
+        if (!linked) {
+            if (gMirProg) { glDeleteProgram(gMirProg); gMirProg = 0; }
+            ALOGW("psp mirror: blit program link failed");
+            return false;
+        }
+        gMirPos  = glGetAttribLocation(gMirProg, "aPos");
+        gMirUV   = glGetAttribLocation(gMirProg, "aUV");
+        gMirSamp = glGetUniformLocation(gMirProg, "uT");
+        gMirFlip = glGetUniformLocation(gMirProg, "uFlip");
+    }
+
+    // Resolve the physical display id backing our token (mirrorDisplay wants a DisplayId). With no
+    // match only a sole display is a safe answer: another one would show the wrong screen.
+    std::optional<PhysicalDisplayId> physId;
+    const std::vector<PhysicalDisplayId> ids = SurfaceComposerClient::getPhysicalDisplayIds();
+    for (const PhysicalDisplayId& id : ids) {
+        if (SurfaceComposerClient::getPhysicalDisplayToken(id) == mDisplayToken) { physId = id; break; }
+    }
+    if (!physId && ids.size() == 1) physId = ids.front();
+    if (!physId) { ALOGW("psp mirror: no physical display id"); return false; }
+
     // Producer/consumer pair. SF (the virtual display) is the producer; we consume as GPU texture.
     sp<IGraphicBufferProducer> producer;
     sp<IGraphicBufferConsumer> consumer;
@@ -676,22 +720,19 @@ bool NanoMenu::pspClockMirrorStart() {
         sk.apply(/*synchronous=*/true);
     }
 
-    // Resolve the physical display id backing our token (mirrorDisplay wants a DisplayId).
-    std::optional<PhysicalDisplayId> physId;
-    for (PhysicalDisplayId id : SurfaceComposerClient::getPhysicalDisplayIds()) {
-        if (SurfaceComposerClient::getPhysicalDisplayToken(id) == mDisplayToken) { physId = id; break; }
-    }
-    if (!physId) {
-        auto ids = SurfaceComposerClient::getPhysicalDisplayIds();
-        if (!ids.empty()) physId = ids.front();
-    }
-    if (!physId) { ALOGW("psp mirror: no physical display id"); return false; }
+    // Whatever fails from here on, the flag comes off again: with it the overlay is missing from
+    // every screenshot and recording.
+    auto unflag = [this] {
+        SurfaceComposerClient::Transaction c;
+        c.setFlags(mFlingerSurfaceControl, 0, layer_state_t::eLayerSkipScreenshot);
+        c.apply();
+    };
 
     // A cloned mirror of the primary display's layers (EXCLUDES our skip-screenshot overlay
     // and any secure layers) - this is the feed we route to the virtual display.
     sp<SurfaceComposerClient> sess = session();
     sp<SurfaceControl> mirror = (sess != nullptr) ? sess->mirrorDisplay(*physId) : nullptr;
-    if (mirror == nullptr) { ALOGW("psp mirror: mirrorDisplay failed"); return false; }
+    if (mirror == nullptr) { unflag(); ALOGW("psp mirror: mirrorDisplay failed"); return false; }
 
     // Virtual display whose OWN dedicated layer stack holds only the mirror clone, so the
     // clone is never composited onto the real panel.
@@ -699,6 +740,7 @@ bool NanoMenu::pspClockMirrorStart() {
                                                             /*secure=*/false);
     if (disp == nullptr) {
         SurfaceComposerClient::Transaction c; c.reparent(mirror, nullptr); c.apply();
+        unflag();
         ALOGW("psp mirror: createDisplay failed");
         return false;
     }
@@ -717,32 +759,9 @@ bool NanoMenu::pspClockMirrorStart() {
     t.apply();
     gMirLayer = mirror;
 
-    // Minimal V-flip blit program (mirror src -> mPspClockAppTex, orientation-corrected).
-    if (gMirProg == 0) {
-        GLuint vs = compileShader(GL_VERTEX_SHADER, MIR_BLIT_VS);
-        GLuint fs = compileShader(GL_FRAGMENT_SHADER, MIR_BLIT_FS);
-        gMirProg = linkProgram(vs, fs);
-        if (vs) glDeleteShader(vs);
-        if (fs) glDeleteShader(fs);
-        if (gMirProg) {
-            gMirPos  = glGetAttribLocation(gMirProg, "aPos");
-            gMirUV   = glGetAttribLocation(gMirProg, "aUV");
-            gMirSamp = glGetUniformLocation(gMirProg, "uT");
-            gMirFlip = glGetUniformLocation(gMirProg, "uFlip");
-        }
-    }
-    if (gMirProg == 0) {
-        SurfaceComposerClient::Transaction c;
-        c.reparent(mirror, nullptr);
-        c.setFlags(mFlingerSurfaceControl, 0, layer_state_t::eLayerSkipScreenshot);
-        c.apply();
-        SurfaceComposerClient::destroyDisplay(disp);
-        ALOGW("psp mirror: blit program link failed");
-        return false;
-    }
-
     gMirDisplay  = disp;
     gMirConsumer = bic;
+    gMirW = w; gMirH = h; gMirToken = mDisplayToken;
     gMirActive   = true;
     ALOGW("psp mirror: started (%dx%d, stack=0x%x)", w, h, kMirLayerStack);
     return true;
@@ -754,6 +773,7 @@ void NanoMenu::pspClockMirrorStop() {
         gMirConsumer->releaseBuffer(gMirHeld, Fence::NO_FENCE);
         gMirHasHeld = false;
     }
+    gMirHeld = BufferItem();   // and its reference: no picture of the app is kept
     if (gMirCacheN > 0) {
         EGLDisplay dpy = eglGetCurrentDisplay();
         for (int i = 0; i < gMirCacheN; i++) {
@@ -774,6 +794,7 @@ void NanoMenu::pspClockMirrorStop() {
     }
     if (gMirConsumer != nullptr) { gMirConsumer->abandon(); gMirConsumer = nullptr; }
     if (gMirFlipFbo) { glDeleteFramebuffers(1, &gMirFlipFbo); gMirFlipFbo = 0; }
+    gMirToken = nullptr;
     gMirActive = false;
 }
 
@@ -823,6 +844,7 @@ void NanoMenu::pspClockMirrorImportAndBlit(const sp<GraphicBuffer>& buf) {
     if (w != mPspClockAppTexW || h != mPspClockAppTexH) {
         glBindTexture(GL_TEXTURE_2D, mPspClockAppTex);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        mPspClockAppTexValid = false;   // empty until the blit below has drawn into it
         // Nearest-neighbour so the game content behind the clock stays crisp/pixel-sharp when the
         // refracting lens samples it at sub-texel UVs, instead of a bilinear-smeared look.
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -880,9 +902,11 @@ void NanoMenu::pspClockMirrorImportAndBlit(const sp<GraphicBuffer>& buf) {
 // NEWEST queued frame (dropping older ones), imports it zero-copy, holds it one frame for
 // GPU-read safety, then releases it on the next pump.
 void NanoMenu::pspClockMirrorTick(bool want) {
+    // The screen turned, or the overlay moved to another display: the mirror is made again for it.
+    if (gMirActive && (gMirW != mWidth || gMirH != mHeight || gMirToken != mDisplayToken))
+        pspClockMirrorStop();
     if (want && !gMirActive) {
         if (!pspClockMirrorStart()) { gMirFailed = true; return; }
-        gMirFailed = false;
     } else if (!want && gMirActive) {
         pspClockMirrorStop();
         return;
@@ -897,7 +921,7 @@ void NanoMenu::pspClockMirrorTick(bool want) {
     // Drain to the newest available buffer (mirror runs at SF's 60fps; keep only the latest).
     BufferItem item, newest; bool have = false;
     while (gMirConsumer->acquireBuffer(&item, 0, /*waitForFence=*/false) == NO_ERROR) {
-        if (have) gMirConsumer->releaseBuffer(newest, Fence::NO_FENCE);
+        if (have) gMirConsumer->releaseBuffer(newest, newest.mFence);
         newest = item; have = true;
     }
     if (!have) return;                       // no new frame this tick; keep the last texture
@@ -918,14 +942,17 @@ void NanoMenu::pspClockMirrorTick(bool want) {
         static int64_t sLastImportNs = 0;
         const int64_t minNs = 1000000000LL / mhz;
         if (sLastImportNs != 0 && (nowNs - sLastImportNs) < minNs) {
-            gMirConsumer->releaseBuffer(newest, Fence::NO_FENCE);  // drop, keep last texture
+            gMirConsumer->releaseBuffer(newest, newest.mFence);  // drop, keep last texture
             return;
         }
         sLastImportNs = nowNs;
     }
 
-    if (newest.mFence != nullptr && newest.mFence != Fence::NO_FENCE)
-        newest.mFence->wait(kCapFenceMs);
+    if (newest.mFence != nullptr && newest.mFence != Fence::NO_FENCE &&
+        newest.mFence->wait(kCapFenceMs) != NO_ERROR) {
+        gMirConsumer->releaseBuffer(newest, newest.mFence);   // not drawn yet: keep the last texture
+        return;
+    }
     pspClockMirrorImportAndBlit(newest.mGraphicBuffer);
     gMirHeld = newest; gMirHasHeld = true;   // hold one frame for GPU-read safety
 }
@@ -954,8 +981,8 @@ void NanoMenu::pspClockAppCaptureTick() {
                    && ((mOverlayMode && !mOverlayWallpaper) || pspClockAppSrcDebug());
 
     // Preferred path: the continuous virtual-display mirror (live 60fps, zero-copy). It
-    // supersedes the captureDisplay worker below. If the mirror fails to start once we
-    // fall through to the worker (never a hard black), and nomirror=1 forces the worker.
+    // supersedes the captureDisplay worker below. If the mirror fails to start we fall
+    // through to the worker for this summon (never a hard black), and nomirror=1 forces it.
     if (pspClockMirrorEnabled() && !gMirFailed) {
         // The mirror owns live-app capture; make sure the legacy worker is fully stopped.
         if (mPspClockCaptureRunning) {
@@ -1000,6 +1027,7 @@ void NanoMenu::pspClockAppCaptureTick() {
                 gPspCapWantW = 0; gPspCapWantH = 0;    // full display; lens samples a disc from it
             }
             gPspCapRun.store(true, std::memory_order_release);
+            gPspCapAlive.store(true, std::memory_order_release);   // here, or a quick stop and start makes two
             std::thread(&NanoMenu::pspClockCaptureWorker).detach();
             mPspClockCaptureRunning = true;
         }
@@ -1016,7 +1044,7 @@ void NanoMenu::pspClockAppCaptureTick() {
         gPspCapRun.store(false, std::memory_order_release);   // worker exits on its own
         mPspClockCaptureRunning = false;
         // Keep mPspClockAppTex (last frame) so a brief gate flicker does not flash the
-        // disc back to the wave; freed in pspClockReleaseGL / on process exit.
+        // disc back to the wave; pspClockPark drops it when the clock goes.
     }
 
     // ---- upload the newest CPU frame (if any) ----
@@ -1024,25 +1052,25 @@ void NanoMenu::pspClockAppCaptureTick() {
     // mutex (O(1), no copy) and upload OUTSIDE the lock so the worker can produce the
     // next frame in parallel. Swapping (not clearing) hands the worker back a buffer
     // with capacity, avoiding a per-frame realloc on its side.
-    static std::vector<uint8_t> sUpload;
+    // Only while the worker runs: one on its way out may still leave a frame of the last summon.
     bool haveNew = false; int uw = 0, uh = 0;
-    {
+    if (mPspClockCaptureRunning) {
         std::lock_guard<std::mutex> lk(gPspCapMutex);
         if (gPspCapFrameReady && gPspCapW > 0 && gPspCapH > 0) {
             uw = gPspCapW; uh = gPspCapH;
-            sUpload.swap(gPspCapStaging);   // O(1) hand-off (staging keeps sUpload's capacity)
+            gPspCapUpload.swap(gPspCapStaging);   // O(1) hand-off (staging keeps its capacity)
             gPspCapFrameReady = false;
             haveNew = true;
         }
     }   // mutex released BEFORE the GL upload
 
-    if (haveNew && (size_t)uw * uh * 4 <= sUpload.size()) {
+    if (haveNew && (size_t)uw * uh * 4 <= gPspCapUpload.size()) {
         if (mPspClockAppTex == 0) glGenTextures(1, &mPspClockAppTex);
         glBindTexture(GL_TEXTURE_2D, mPspClockAppTex);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
         if (uw != mPspClockAppTexW || uh != mPspClockAppTexH) {
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, uw, uh, 0,
-                         GL_RGBA, GL_UNSIGNED_BYTE, sUpload.data());
+                         GL_RGBA, GL_UNSIGNED_BYTE, gPspCapUpload.data());
             mPspClockAppTexW = uw; mPspClockAppTexH = uh;
             // Nearest-neighbour: keep the game content behind the clock crisp under the lens refraction.
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -1051,11 +1079,49 @@ void NanoMenu::pspClockAppCaptureTick() {
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         } else {
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, uw, uh,
-                            GL_RGBA, GL_UNSIGNED_BYTE, sUpload.data());
+                            GL_RGBA, GL_UNSIGNED_BYTE, gPspCapUpload.data());
         }
         mPspClockAppTexValid = true;
         mPspClockAppFrameSeq++;   // fresh worker frame -> advance the freeze gate
     }
+}
+
+// The clock is off the screen: it has retracted, it was turned off, or its overlay went away
+// (overlayHide, the 3 s Back). Nothing of it goes on in the background (the capture worker, the
+// mirror, the sensor), a game it still holds is let go, and the next summon starts from rest with no
+// frame of the app before. Render thread, with the GL context current. A closed clock over the home
+// comes here every frame: with nothing running it only sets members.
+void NanoMenu::pspClockPark() {
+    mPspClockOn = mPspClockPrevOn = false;
+    mPspClockReveal = 0.0f;
+    // The smoothed followers, and the swipe's, so a clock flung off-screen opens at rest.
+    mPspDescent = -1.0f; mPspTextFadeSmooth = 1.0f; mPspDetailFade = 0.0f;
+    mPspSwipeOffset = 0.0f; mPspSwipeVel = 0.0f; mPspSwipeRawPx = 0.0f;
+    mPspSwipeDragging = false;
+    if (mPspClockCaptureRunning) {
+        gPspCapRun.store(false, std::memory_order_release);
+        mPspClockCaptureRunning = false;
+    }
+    if (gMirActive) pspClockMirrorStop();   // releases the virtual display
+    gMirFailed = false;                     // the next summon tries the mirror again
+    if (gPspCapUpload.capacity() != 0) std::vector<uint8_t>().swap(gPspCapUpload);
+    mPspClockAppTexValid = false;
+    if (mPspSensorEnabled) pspClockPollTilt(false);
+    if (mPspAppFrozen) {
+        if (!mPspAppResumeSent) pspClockFreezeApp(false);
+        mPspAppFrozen = false; mPspAppResumeSent = false;
+    }
+}
+
+// The overlay went down, or became the launcher, with the clock up. The caller has let the game go
+// already (or it has gone), so the clock sends no resume of its own. A stale summon property would
+// open the clock again on an unrelated later raise (a power-hold Quick Menu).
+void NanoMenu::pspClockDrop() {
+    mPspAppFrozen = false; mPspAppResumeSent = false;
+    pspClockPark();
+    mPspClockStandalone = false;
+    mPspClockRaisedOverlay = false;
+    property_set("sys.gammaos.nano.pspclock_summon", "0");
 }
 
 // -----------------------------------------------------------------------------
@@ -1095,60 +1161,30 @@ void NanoMenu::drawPspClock(float dtMs) {
         }
     }
 
-    if (!mPspClockEnabled) {                 // feature off: park and bail
-        if (mPspClockReveal != 0.0f || mPspClockOn) {
-            mPspClockOn = false; mPspClockReveal = 0.0f;
-            mPspDescent = -1.0f; mPspTextFadeSmooth = 1.0f; mPspDetailFade = 0.0f;
-        }
-        // Clock disabled entirely: make sure the live-app capture worker is stopped.
-        if (mPspClockCaptureRunning) {
-            gPspCapRun.store(false, std::memory_order_release);
-            mPspClockCaptureRunning = false;
-        }
-        if (gMirActive) pspClockMirrorStop();   // and tear the mirror down
-        return;
-    }
+    // Turned off while it is up: shut at once, through the same teardown as a close.
+    if (!mPspClockEnabled) { mPspClockOn = false; mPspClockReveal = 0.0f; }
 
     if (!mPspClockOn && mPspClockReveal <= 0.0f) {
-        // Parked (closed): reset the smoothed followers for a clean next open.
-        mPspDescent = -1.0f; mPspTextFadeSmooth = 1.0f; mPspDetailFade = 0.0f;
-        // Clear the swipe follower too, so a clock flung off-screen starts the next open at rest.
-        mPspSwipeOffset = 0.0f; mPspSwipeVel = 0.0f; mPspSwipeRawPx = 0.0f;
-        mPspSwipeDragging = false; mPspSwipeFling = false;
-        // Fully closed: stop the live-app capture worker (we early-return here, so
-        // pspClockAppCaptureTick's gate-drop branch is never reached on the close).
-        if (mPspClockCaptureRunning) {
-            gPspCapRun.store(false, std::memory_order_release);
-            mPspClockCaptureRunning = false;
-        }
-        if (gMirActive) pspClockMirrorStop();   // and tear the mirror down (release the vdisplay)
+        pspClockPark();   // closed: nothing runs on, and a held game (the clock snapped shut) is let go
         // Standalone summon fully retracted: lower the overlay WE raised (the framework
         // left show_overlay=1 through the retract so this animates fully first). Clearing
         // standalone first lets overlayPoll's hide guard pass; it does the actual overlayHide.
         if (mPspClockStandalone) {
-            // Fully closed: drop the still-hold. Backstop release in case the close-start resume above
-            // never ran (e.g. the clock snapped shut). The overlay is torn down just below, revealing
-            // the real game (already resuming since close-start).
-            if (mPspAppFrozen) {
-                if (!mPspAppResumeSent) pspClockFreezeApp(false);
-                mPspAppFrozen = false; mPspAppResumeSent = false;
-            }
             mPspClockStandalone = false;
             if (mPspClockRaisedOverlay) {
                 mPspClockRaisedOverlay = false;
                 property_set("sys.gammaos.nano.pspclock_summon", "0");
                 property_set("sys.gammaos.nano.show_overlay", "0");
             }
-        } else if (!mOverlayMode) {
-            // Non-overlay home that serviced the summon IN-PLACE (no resident --overlay
-            // instance, e.g. the TrimUI Brick's SF-composited home - see the park-gate
-            // comment in NanoMenu.cpp threadLoop). The framework raised show_overlay for
-            // the summon and cleared pspclock_summon on release; lower show_overlay now
-            // that the clock has fully retracted so WindowManager stops treating this home
-            // as an active overlay and the park gate returns to its normal state. Idempotent
-            // and harmless on the DRM-direct home (show_overlay was never raised there).
-            property_set("sys.gammaos.nano.show_overlay", "0");
         }
+        // Non-overlay home that serviced the summon IN-PLACE (no resident --overlay instance, e.g.
+        // the TrimUI Brick's SF-composited home - see the park-gate comment in NanoMenu.cpp
+        // threadLoop). The framework raised show_overlay for the summon and cleared
+        // pspclock_summon on release; lower show_overlay now that the clock has fully retracted so
+        // WindowManager stops treating this home as an active overlay and the park gate returns to
+        // its normal state. Written only while it is raised: this runs every frame of the home.
+        if (!mOverlayMode && mPspClockEnabled && property_get_bool("sys.gammaos.nano.show_overlay", false))
+            property_set("sys.gammaos.nano.show_overlay", "0");
         return;
     }
 
@@ -1176,8 +1212,8 @@ void NanoMenu::drawPspClock(float dtMs) {
     const float kSmooth = 1.0f - expf(-dtMs / 45.0f);
     mPspTextFadeSmooth += (textTarget - mPspTextFadeSmooth) * kSmooth;
 
-    // Idle float phase (amplitude 3 px, period 3.6 s; spec 5.13).
-    mPspFloatT += dtMs;
+    // Idle float phase (amplitude 3 px, period 3.6 s; spec 5.13), kept within one period.
+    mPspFloatT = fmodf(mPspFloatT + dtMs, 3600.0f);
 
     if (mPspClockReveal <= 0.0f) return;     // fully closed after this frame
 
@@ -1361,7 +1397,7 @@ void NanoMenu::drawPspClock(float dtMs) {
     setUiBlend();
     int64_t tFace0 = prof ? (glFinish(), profNs()) : 0;
 
-    pspClockFace(clockReveal, floatY, descentPx);  // stage 3/4
+    pspClockFace(clockReveal);               // stage 3/4
 
     // Half Resolution: Clock - composite the half-size clock layer onto the scene (smooth GL_LINEAR,
     // straight-alpha). The date TEXT was skipped inside pspClockFace whenever mClockHalfActive (so it
@@ -1503,10 +1539,12 @@ void NanoMenu::renderPspClockSecondary() {
         int iconCycleB = rIB > 0 ? (int)(rIB / ICON_P) : 0;
         pspClockEntranceIcons(sc2, ox, eoy, iconFedA, burstEnv, mPspIconSeed + iconCycleA * 2);
         pspClockEntranceIcons(sc2, ox, eoy, iconFedB, burstEnv, mPspIconSeed + iconCycleB * 2 + 1);
-        pspClockAmbientGlyphs(dtMs);
+        // The drifting glyphs are one set: with the summoned clock up too, its pass moves them.
+        pspClockAmbientGlyphs((savedOn || savedReveal > 0.0f) ? 0.0f : dtMs);
     }
 
-    pspClockFace(clockReveal, floatY, descentPx);
+    pspClockFace(clockReveal);
+    if (mClockHalfActive) pspClockDateText();   // Half Resolution: Clock leaves the date to its caller
 
     setUiBlend();                              // leave standard alpha blending for the caller
 
@@ -1585,12 +1623,7 @@ void NanoMenu::bottomClockCacheBlit() {
 }
 
 // -----------------------------------------------------------------------------
-// Stage 1: backdrop blur + darken outside the disc (spec 5.10 / deviation D9).
-// The SAME defocus as Settings submenu dialogs: blur the composited bg+wave and
-// blit it full-screen, then a mild darken. (The disc will be drawn as a crisp
-// opaque stamp on top in a later stage, which masks the hole - no stencil.)
-// -----------------------------------------------------------------------------
-// Stage 1: the surround OUTSIDE the glass disc - a dark live scrim (see below).
+// Stage 1 (spec 5.10): the surround OUTSIDE the glass disc - a dark live scrim (see below).
 // -----------------------------------------------------------------------------
 void NanoMenu::pspClockBackdropBlur(float amt) {
     if (amt <= 0.0f) return;
@@ -1623,6 +1656,9 @@ void NanoMenu::pspClockBackdropBlur(float amt) {
         //      sRGB (no tonemap) and stored upright. persist.gammaos.nano.pspclock.appdim = percent.
         float appdim = (float)property_get_int32("persist.gammaos.nano.pspclock.appdim", 25) / 100.0f;
         if (appdim < 0.0f) appdim = 0.0f; if (appdim > 1.0f) appdim = 1.0f;
+        // Clock Live Backdrop off: the game fades to black before the disc drops in (reveal 0.30), and
+        // back as it leaves, so the surround shows nothing of it (still opaque, as above).
+        if (!pspClockLiveBackdropOn()) appdim *= 1.0f - clamp01(t / 0.3f);
         setUiBlend();
         drawIconTex(mPspClockAppTex, 0.0f, 0.0f, (float)mWidth, (float)mHeight,
                     appdim, appdim, appdim, 1.0f);
@@ -1958,7 +1994,7 @@ void NanoMenu::pspClockSampleGlow() {
     const bool useApp = pspClockUseAppSource();
     if (useApp && (mPspClockAppTexW < 8 || mPspClockAppTexH < 8)) return;
     GLuint wt = useApp ? mPspClockAppTex : ps3bg::workTex();
-    if (wt == 0) return;
+    if (wt == 0 || mTextProgram == 0) return;
     const int GS = 8;
     if (mPspGlowFbo == 0) {
         glGenTextures(1, &mPspGlowTex);
@@ -1994,7 +2030,7 @@ void NanoMenu::pspClockSampleGlow() {
     glVertexAttribPointer(mTextLocColor,4,GL_FLOAT,GL_FALSE,0,col); glEnableVertexAttribArray(mTextLocColor);
     glDrawArrays(GL_TRIANGLES,0,6);
     glDisableVertexAttribArray(mTextLocPosition); glDisableVertexAttribArray(mTextLocTexCoord); glDisableVertexAttribArray(mTextLocColor);
-    unsigned char px[GS*GS*4];
+    unsigned char px[GS*GS*4] = {};   // black, not what was on the stack, should the read fail
     glReadPixels(0, 0, GS, GS, GL_RGBA, GL_UNSIGNED_BYTE, px);
     // restore
     if (mTextLocRotation >= 0) glUniformMatrix2fv(mTextLocRotation, 1, GL_FALSE, sDrmRotMat);
@@ -2036,16 +2072,15 @@ void NanoMenu::pspClockSampleGlow() {
 // -----------------------------------------------------------------------------
 // #5 dynamic darkening (user: "have the clock face dynamically darken the
 // background if needed if the content is too bright"). Sample the captured LIVE
-// app frame down to 8x8 and take its mean luminance, then ease two factors so a
-// bright game never washes out the clock: mPspAppDim (the disc-interior dim in the
-// lens shader) shrinks as the game gets brighter, and mPspAppBackdropDark (the
-// surround darken over the blurred app) grows. The app frame is display-space
+// app frame down to 32x32 and take its mean luminance, then ease mPspAppDim (the
+// disc-interior dim in the lens shader), which shrinks as the game gets brighter, so
+// a bright game never washes out the clock. The app frame is display-space
 // sRGB, so NO tonemap (unlike the LINEAR wallpaper in pspClockSampleGlow). The FBO
 // switch happens before the visible passes so it cannot flush the clock's tile.
-// Throttled ~7Hz by the caller; both factors are low-passed for smooth tracking.
+// Throttled ~7Hz by the caller; the factor is low-passed for smooth tracking.
 // -----------------------------------------------------------------------------
 void NanoMenu::pspClockSampleAppDim() {
-    if (mPspClockAppTex == 0 || mPspClockAppTexW < 8 || mPspClockAppTexH < 8) return;
+    if (mPspClockAppTex == 0 || mPspClockAppTexW < 8 || mPspClockAppTexH < 8 || mTextProgram == 0) return;
     const int GS = 32;   // 32x32 = 1024 well-spread taps -> a low-variance full-frame mean
     if (mPspAppLumFbo == 0) {
         glGenTextures(1, &mPspAppLumTex);
@@ -2085,7 +2120,7 @@ void NanoMenu::pspClockSampleAppDim() {
     glVertexAttribPointer(mTextLocColor,4,GL_FLOAT,GL_FALSE,0,col); glEnableVertexAttribArray(mTextLocColor);
     glDrawArrays(GL_TRIANGLES,0,6);
     glDisableVertexAttribArray(mTextLocPosition); glDisableVertexAttribArray(mTextLocTexCoord); glDisableVertexAttribArray(mTextLocColor);
-    unsigned char px[GS*GS*4];
+    unsigned char px[GS*GS*4] = {};   // black, not what was on the stack, should the read fail
     glReadPixels(0, 0, GS, GS, GL_RGBA, GL_UNSIGNED_BYTE, px);
     // restore
     if (mTextLocRotation >= 0) glUniformMatrix2fv(mTextLocRotation, 1, GL_FALSE, sDrmRotMat);
@@ -2098,17 +2133,14 @@ void NanoMenu::pspClockSampleAppDim() {
     for (int i = 0; i < GS*GS; i++)
         lum += 0.299f*px[i*4] + 0.587f*px[i*4+1] + 0.114f*px[i*4+2];
     lum /= (float)(GS*GS) * 255.0f;
-    // Brightness -> targets. A dark game barely dims the disc (keeps the refraction
-    // vivid) and darkens the surround only mildly; a bright game dims the disc hard so
-    // the white face + glow stay legible, and darkens the surround in step so the
-    // blurred backdrop never overpowers the face. smoothstep so the tracking has no knee.
+    // Brightness -> target. A dark game barely dims the disc (keeps the refraction
+    // vivid); a bright game dims it hard so the white face + glow stay legible.
+    // smoothstep so the tracking has no knee.
     auto sstep = [](float e0, float e1, float x){ float t = clamp01((x - e0) / (e1 - e0)); return t*t*(3.0f - 2.0f*t); };
     float b = sstep(0.16f, 0.62f, lum);      // lower/earlier ramp: normal bright gameplay pushes b -> 1, not ~0
     float dimTarget  = 0.92f - 0.60f * b;    // 0.92 (dark game, near-no-dim) .. 0.32 (bright game, disc clearly dimmed)
-    float darkTarget = 0.46f + 0.34f * b;    // 0.46 (dark game) .. 0.80 (bright game) surround follows in step
     const float sm = 0.12f;
-    mPspAppDim          += (dimTarget  - mPspAppDim)          * sm;
-    mPspAppBackdropDark += (darkTarget - mPspAppBackdropDark) * sm;
+    mPspAppDim += (dimTarget - mPspAppDim) * sm;
 }
 
 // -----------------------------------------------------------------------------
@@ -2155,59 +2187,6 @@ void NanoMenu::pspClockBakeGlyphs() {
                 int ib = (int)(((xs[p+1] - (cx-hx)) / (2*hx)) * rw + 0.5f);
                 if (ia < 0) ia = 0; if (ib > rw) ib = rw;
                 for (int rx = ia; rx < ib; rx++) cov[(size_t)ry*rw + rx] = 255; }
-        }
-        // Soft-glow copy: separable box blur of the SS coverage (2 iterations ~=
-        // Gaussian), radius BR SS-px (= BR/SS final px). This is the diffuse halo the
-        // web gets from ctx.shadowBlur; a dilated copy of the SHARP tex only ever reads
-        // as an outline. PAD=9 glyph units of transparent margin holds the spread.
-        {
-            const int BR = SS * 3;                 // 9 SS px ~ 3 final px halo
-            std::vector<unsigned char> gcov = cov;
-            std::vector<unsigned char> tmp((size_t)rw*rh);
-            auto boxH = [&](std::vector<unsigned char>& src, std::vector<unsigned char>& dst){
-                int win = 2*BR + 1;
-                for (int y = 0; y < rh; y++) {
-                    const unsigned char* s = &src[(size_t)y*rw];
-                    unsigned char* d = &dst[(size_t)y*rw];
-                    int acc = 0;
-                    for (int x = -BR; x <= BR; x++) acc += s[x < 0 ? 0 : (x >= rw ? rw-1 : x)];
-                    for (int x = 0; x < rw; x++) {
-                        d[x] = (unsigned char)(acc / win);
-                        int xo = x - BR, xn = x + BR + 1;
-                        acc -= s[xo < 0 ? 0 : (xo >= rw ? rw-1 : xo)];
-                        acc += s[xn < 0 ? 0 : (xn >= rw ? rw-1 : xn)];
-                    }
-                }
-            };
-            auto boxV = [&](std::vector<unsigned char>& src, std::vector<unsigned char>& dst){
-                int win = 2*BR + 1;
-                for (int x = 0; x < rw; x++) {
-                    int acc = 0;
-                    for (int y = -BR; y <= BR; y++) { int yy = y<0?0:(y>=rh?rh-1:y); acc += src[(size_t)yy*rw + x]; }
-                    for (int y = 0; y < rh; y++) {
-                        dst[(size_t)y*rw + x] = (unsigned char)(acc / win);
-                        int yo = y - BR, yn = y + BR + 1;
-                        int ao = yo<0?0:(yo>=rh?rh-1:yo), an = yn<0?0:(yn>=rh?rh-1:yn);
-                        acc -= src[(size_t)ao*rw + x]; acc += src[(size_t)an*rw + x];
-                    }
-                }
-            };
-            boxH(gcov, tmp); boxV(tmp, gcov);   // pass 1
-            boxH(gcov, tmp); boxV(tmp, gcov);   // pass 2 (smoother falloff)
-            std::vector<unsigned char> gtex((size_t)W*H*4);
-            for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
-                int sum = 0;
-                for (int sy = 0; sy < SS; sy++) for (int sx = 0; sx < SS; sx++)
-                    sum += gcov[(size_t)(y*SS+sy)*rw + (x*SS+sx)];
-                int a = sum / (SS*SS);
-                size_t idx = ((size_t)y*W + x)*4; gtex[idx]=255; gtex[idx+1]=255; gtex[idx+2]=255; gtex[idx+3]=(unsigned char)a; }
-            GLuint gt = 0; glGenTextures(1, &gt); glBindTexture(GL_TEXTURE_2D, gt);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, W, H, 0, GL_RGBA, GL_UNSIGNED_BYTE, gtex.data());
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            mPspGlyphGlowTex[gi] = gt;
         }
         std::vector<unsigned char> tex((size_t)W*H*4);
         for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
@@ -2344,12 +2323,14 @@ void NanoMenu::pspClockChromeGlowPass(
     // Static glow cache lookup: this pass's shape COVERAGE is frame-invariant (only the whole
     // clock's Y bobs), so on a valid hit skip the shape-render + Gaussian pyramid entirely and
     // re-composite the cached blurred halo, shifted by the live bob delta below. Invalidate on a
-    // resolution or disc-size/centre change (resize / rotate / glowres / entrance re-scale).
+    // resolution or disc-size/centre change (resize / rotate / glowres / entrance re-scale), and on a
+    // half turn, which changes only the rotation the halo was drawn with.
     const bool cacheEnabled = (cacheSlot >= 0 && cacheSlot < 2 &&
                                property_get_bool("persist.gammaos.nano.pspclock.glowcache", true));
     if (cacheEnabled && (mPspGlowCacheW[cacheSlot] != gw || mPspGlowCacheH[cacheSlot] != gh ||
                          fabsf(mPspGlowCacheR[cacheSlot]  - mPspLensR)  > 0.5f ||
-                         fabsf(mPspGlowCacheCx[cacheSlot] - mPspLensCx) > 0.5f))
+                         fabsf(mPspGlowCacheCx[cacheSlot] - mPspLensCx) > 0.5f ||
+                         memcmp(mPspGlowCacheRot[cacheSlot], sDrmRotMat, sizeof(mPspGlowCacheRot[0])) != 0))
         mPspGlowCacheValid[cacheSlot] = false;
 
     GLuint blur = 0;
@@ -2405,6 +2386,7 @@ void NanoMenu::pspClockChromeGlowPass(
                 blur = mPspGlowCacheTex[cacheSlot];
                 mPspGlowCacheW[cacheSlot]  = gw;         mPspGlowCacheH[cacheSlot]  = gh;
                 mPspGlowCacheR[cacheSlot]  = mPspLensR;  mPspGlowCacheCx[cacheSlot] = mPspLensCx;
+                memcpy(mPspGlowCacheRot[cacheSlot], sDrmRotMat, sizeof(mPspGlowCacheRot[0]));
                 mPspGlowCacheCy[cacheSlot] = mPspLensCy; mPspGlowCacheValid[cacheSlot] = true;
                 usingCache = true;
             }
@@ -2470,7 +2452,7 @@ void NanoMenu::pspClockChromeGlowPass(
 // disc centre (mPspLensCx/Cy, which already carries the float + drop descent), so
 // the face rides the glass exactly. sc = mPspLensR / 141.
 // -----------------------------------------------------------------------------
-void NanoMenu::pspClockFace(float reveal, float /*floatY*/, float /*descentFrac*/) {
+void NanoMenu::pspClockFace(float reveal) {
     float sc = mPspLensR / 141.0f;   // NON-const: the AA supersample pass doubles it (with the
                                      // lens centre) so dx()/dy() land the face on the 2x FBO.
     const float CX = 240.0f, CY = 136.0f;
@@ -2799,7 +2781,7 @@ void NanoMenu::pspClockDateText() {
     const float CX = 240.0f, CY = 136.0f;
     auto dx = [&](float px){ return mPspLensCx + (px - CX) * sc; };
     auto dy = [&](float py){ return mPspLensCy + (py - CY) * sc; };
-    time_t now = time(nullptr); struct tm lt; localtime_r(&now, &lt);
+    time_t now = time(nullptr); struct tm lt = {}; localtime_r(&now, &lt);
     static const char* DAYS[7] = {"SUN","MON","TUE","WED","THU","FRI","SAT"};
     char dtxt[48];
     snprintf(dtxt, sizeof(dtxt), "%s %d", trDyn(DAYS[lt.tm_wday]), lt.tm_mday);
@@ -2988,7 +2970,7 @@ void NanoMenu::pspClockAmbientGlyphs(float dtMs) {
     for(int i=0;i<agN;i++){ AG& g=ag[i];
         g.x += g.v*(dtMs/1000.0f)*(0.5f+mPspGlyphBurst*2.0f);
         if(g.x>1.18f){ g.x=-0.18f; g.type=(g.type+1)%4; }
-        g.phase += dtMs*0.0012f;
+        g.phase = fmodf(g.phase + dtMs*0.0012f, 2.0f*(float)M_PI);
         float px=g.x*mWidth, py=(g.y*272.0f+sinf(g.phase)*6.0f)*sc+oy; (void)ox;
         float gs=g.size*sc;
         pspLensBow(mPspLensValid, mPspLensCx, mPspLensCy, mPspLensR, px, py, gs);
