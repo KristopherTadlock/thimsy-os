@@ -34,9 +34,9 @@ On an ARC-D, an app or standalone emulator set to Keep Running in Background beh
 
 - The low-memory gate: `Cap::KeepRunning` false at or below the cutoff.
 - thimsy-stage: a `park` run-state reason on the cgroup freezer, the `park` and `unpark` verbs, stopping and restarting the overlay and rescue around a park.
-- thimsy-session (Launch module): parked launches beside the active one, the display hand-back by lease, `resume:<n>`, close-then-launch for the same package, eviction under memory pressure, power-off and sleep with parked launches.
+- thimsy-session (Launch module): parked launches beside the active one, the display hand-back by lease, resuming a parked launch, close-then-launch for the same package, eviction under memory pressure, power-off and sleep with parked launches.
 - libthimsy-plane: taking a new lease fd at resume (the Phase 0 re-target).
-- Nano (Linux platform): the park call, the resume choice in the Launcher, standalone emulators in Applications, the marker.
+- Nano (Linux platform): the park call, standalone emulators in Applications, the marker.
 - Shared code: the park hook in the keep branches; nothing that changes Android.
 - Docs: `linux/docs/session.md`, `linux/src/thimsy-stage/README.md`, DECISIONS (KEEPRUN entries), PARITY (the low-memory difference), FEATURE-GAPS.
 
@@ -73,14 +73,14 @@ On an ARC-D, an app or standalone emulator set to Keep Running in Background beh
 
 - At the launch of a definition whose package is on the list, with `Cap::KeepRunning` true and `sys.thimsy.display.leases` `1`, the Launch module takes master and gives the game a lease of the panel's connector, CRTC and planes, as the Dual Screen module does for the main screen (`kms::planLeases` with one screen), through the hook's `thimsy_plane_open_card` and RetroArch's patch 0005. Other launches stay as today.
 - At `parked`: the session revokes the game's lease, drops master and closes the card, then starts Nano as at a launch's end. Nano opens the card and is master.
-- At `resume:<n>`: Nano exits as for a launch; the session takes master, makes a new lease, passes its fd to the stage with `unpark` (`SCM_RIGHTS`), and the stage hands it to the hook. The hook moves the game onto it (the Phase 0 re-target: the new fd at the old fd's number, the game's buffers imported again, its last mode and plane state committed once). Then the stage thaws. padd releases every held key into the game, as after a sleep's thaw.
+- At a resume (section 5): Nano exits as for a launch; the session takes master, makes a new lease, passes its fd to the stage with `unpark` (`SCM_RIGHTS`), and the stage hands it to the hook. The hook moves the game onto it (the Phase 0 re-target: the new fd at the old fd's number, the game's buffers imported again, its last mode and plane state committed once). Then the stage thaws. padd releases every held key into the game, as after a sleep's thaw.
 - **If the re-target fails in the first device test** (device checks 1 and 2 below, on the ARC-D, with the programs the image ships), Keep Running is hidden right away: the marker is not installed (section 9), PARITY records the gap, and no other hand-over method is tried (Q7).
 
 ### 5. Starting it again (Nano Launcher, session)
 
-- The session publishes `sys.thimsy.launch.parked` (`<n>:<package>` entries, oldest first) and `/run/thimsy/parked.json` (per entry: `n`, `definition`, `package`, `rom`, `parked_at`).
-- `Launcher::startAndLeave` (`nano/platform/linux/Launcher.cpp`): when a parked entry has the plan's package and the same `rom` (or no ROM: an app or a standalone started from Applications), it sends `<seq>:resume:<n>`. This is Android's `Resume` and warm start.
-- **Same package, another game (Q4).** Android answers `Nothing` and hands the new intent to the running app (`NanoLaunchGuard.h:80-111`, `:104-105`). Linux cannot: the program took its content in argv and has no way to take another while running. So the Launcher sends `<seq>:replace:<n>`: the session thaws the parked launch and closes it with its definition's normal ladder (`close.step`, QUIT or SIGTERM with its `grace_ms`, so the game saves as it does at any quit), waits for it to end (the ladder's own limit), then starts the new launch. This is not OA-80's Close App, which closes at once without a save. The shared `decide` is unchanged; only the Linux Launcher reads the parked list.
+- The session publishes `sys.thimsy.launch.parked` (`<n>:<package>` entries, oldest first) and `/run/thimsy/parked.json` (per entry: `n`, `definition`, `package`, `rom`, `parked_at`, and `closing` while its ladder runs).
+- `Launcher::startAndLeave` (`nano/platform/linux/Launcher.cpp`) writes launch.json and sends `<seq>:launch`, as for any start. The session compares it with its parked launches (`keeprule::parkedChoice`; CU-GROUP-PARITY-B-2): the same package and the same `rom` (or no ROM: an app or a standalone started from Applications) resumes. This is Android's `Resume` and warm start.
+- **Same package, another game (Q4).** Android answers `Nothing` and hands the new intent to the running app (`NanoLaunchGuard.h:80-111`, `:104-105`). Linux cannot: the program took its content in argv and has no way to take another while running. So the session thaws the parked launch and closes it with its definition's normal ladder (`close.step`, QUIT or SIGTERM with its `grace_ms`, so the game saves as it does at any quit), waits for it to end (the ladder's own limit), then starts the new launch. This is not OA-80's Close App, which closes at once without a save. The shared `decide` is unchanged; the session decides by its own list. A page for a parked browser (Internet Search, Default Browser) replaces it too: it takes a page only when it starts, and it opens its tabs again. *(Since CU-SEEDLESS-LINUX-9 the Launcher asks for the close first, `launch:close:<n>`, writes the new game's settings once the program has ended, then asks for the launch: the running program would write its own over them, and the new one reads them at its start. It reads the parked list for that alone, by the session's own rule (CU-BATCH-NEXT1-1); what a launch means for a parked copy is decided by the session at the request.)*
 - Another package: `LeaveRunning`. The session allows any number of parked launches beside one active launch.
 - With item 4 (launch from the Quick Menu over a game): over an app that is kept its hand-off is `next:park`, and the session parks the running launch instead of closing it (KEEPRUN-8); the same package with another game stays a switch in one stage.
 
@@ -95,7 +95,7 @@ Android has no count limit; lmkd kills background processes under memory pressur
 
 ### 7. Power-off and sleep
 
-- **Power-off, reboot, the 7 s hold** (`Session::power`): the active launch's ladder runs as today; each parked launch's stage gets `close`, which thaws it and runs the same ladder, all in parallel, so the total stays the longest ladder's (6 s by default, a definition's `close.grace_ms` and 3 s otherwise) plus the kill.
+- **Power-off, reboot, the 7 s hold** (`Session::power`): the active launch's ladder runs as today; each parked launch's stage gets `close`, which thaws it and runs the same ladder, all in parallel, so the total stays the longest ladder's (6 s by default, a definition's `close.grace_ms` and 3 s otherwise) plus the kill. With the home in front the parked ones close the same way, and the shutdown waits for the last of them, not only for the game in front (CU-BATCH-NEXT1-3).
 - **Sleep:** the session freezes and thaws only the active launch. Parked launches stay frozen through a sleep and a wake.
 
 ### 8. Standalone emulators in Applications (Q6)
@@ -128,8 +128,8 @@ thimsy-session's package installs `/usr/share/thimsy/features/keep-running` only
 
 - `nano/platform/linux/tests/capabilities_test.cpp`: `KeepRunning` needs the marker and a fake meminfo above 1300000 kB; false at exactly 1300000.
 - `linux/src/thimsy-stage/tests/run_state_test.cpp`: `park` freezes, `thaw sleep` keeps it, `unpark` thaws; the watchdog is silent while parked. `protocol_test.cpp`: the new verbs. `stage_core_test.cpp`: park stops the overlay and rescue; unpark restarts them.
-- `linux/src/thimsy-session/tests/launch_test.cpp`: a park starts Nano and keeps the cgroups; `park` refused with a low-memory meminfo; `resume:<n>` re-leases and unparks; `replace:<n>` thaws, runs the ladder to the end, then launches; a second launch beside a parked one; eviction picks the oldest; power closes every parked launch in parallel; sleep touches only the active one.
-- `nano/platform/linux/tests/launcher_test.cpp`: resume vs replace vs launch from `parked.json`. `emulators_test.cpp`: PPSSPP, Flycast and ScummVM listed with their packages; Mupen64Plus not. `gamepause_test.cpp`: `park()`.
+- `linux/src/thimsy-session/tests/launch_test.cpp`: a park starts Nano and keeps the cgroups; `park` refused with a low-memory meminfo; a launch of a parked package re-leases and unparks it, or, for other content or a page, thaws it, runs the ladder to the end, then launches; a second launch beside a parked one; eviction picks the oldest; power closes every parked launch in parallel; sleep touches only the active one.
+- `nano/platform/linux/tests/launcher_test.cpp`: the same request with a launch parked; a browser's page in launch.json. `emulators_test.cpp`: PPSSPP, Flycast and ScummVM listed with their packages; Mupen64Plus not. `gamepause_test.cpp`: `park()`.
 - `nano/test/unit/NanoLaunchGuard_test.cpp` unchanged; a `keepRunning` case in thimsy-padd's `tests/router_lease_test.cpp`.
 - `libthimsy-plane` `make check-shell`: the re-target against the fake libdrm.
 - `linux/tests/test_emulator_defs.py`: the `app` entry has no `{file.*}` item.

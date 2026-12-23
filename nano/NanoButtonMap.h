@@ -26,6 +26,7 @@
 
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <string>
@@ -101,8 +102,36 @@ struct DeviceId {
     int vendor = 0, product = 0;
     std::string name, descriptor;
 };
-// "<vendor hex>:<product hex>:<descriptor>:<name>" (the name may hold ':'). False when malformed.
-bool parseDeviceId(const std::string& s, DeviceId* out);
+// A USB or Bluetooth id's hex digits, all of S; -1 when it is anything else.
+inline int parseHex(const std::string& s) {
+    if (s.empty() || s.size() > 8) return -1;
+    char* end = nullptr;
+    const long v = strtol(s.c_str(), &end, 16);
+    return end && *end == '\0' && v >= 0 ? (int)v : -1;
+}
+// "<vendor hex>:<product hex>:<descriptor>:<name>" (the name may hold ':'). False when malformed. Inline, as
+// Linux's ButtonMapPaths.cpp reads the same key without this unit's readers.
+inline bool parseDeviceId(const std::string& s, DeviceId* out) {
+    // vendor:product:descriptor:name; the name is the rest and may hold ':'.
+    const size_t a = s.find(':');
+    if (a == std::string::npos) return false;
+    const size_t b = s.find(':', a + 1);
+    if (b == std::string::npos) return false;
+    const size_t c = s.find(':', b + 1);
+    DeviceId d;
+    d.vendor = parseHex(s.substr(0, a));
+    d.product = parseHex(s.substr(a + 1, b - a - 1));
+    if (d.vendor < 0 || d.product < 0 || d.vendor > 0xffff || d.product > 0xffff) return false;
+    if (c == std::string::npos) {
+        d.descriptor = s.substr(b + 1);
+    } else {
+        d.descriptor = s.substr(b + 1, c - b - 1);
+        d.name = s.substr(c + 1);
+    }
+    if (d.name.size() > 256 || d.descriptor.size() > 128) return false;
+    *out = d;
+    return true;
+}
 
 // gammapad's settings, read once per open (persist.gammaos.gamepad.*, init.svc.gammapad).
 struct GamepadState {
@@ -224,7 +253,9 @@ constexpr bool kTurnsOnGammapad = false;
 // The browser list is always shown; when gammapad's BrowserMode is not running it is greyed with
 // one line saying what to turn on.
 enum class BrowserState : uint8_t { kActive, kNeedsControllerEnable, kBindingsOff };
-BrowserState browserState(bool gammapadRunning, bool bindingsEnabled);
+// always: the platform's own pad service runs Browser Mode with no Controller Enable to turn on
+// (ReaderPaths::browserPadAlways).
+BrowserState browserState(bool gammapadRunning, bool bindingsEnabled, bool always = false);
 const char* browserHint(BrowserState s);   // "" when active
 
 // ---- the art and data ----
@@ -488,10 +519,18 @@ struct ReaderPaths {
     // SeedlessDS's data folder, which holds shared_prefs/keymap.xml and seedless_config.xml ("": the
     // Android app's /data/data/com.seedlessds.app; Linux: its definition's config.home, parity-17).
     std::string seedlessData;
+    // With SeedlessDS's _AnalogTriggers on, a trigger whose key code (104/105) has a DS key or a
+    // function is only that, and L/R while its code has neither (its Linux program). false: the
+    // Android app, whose trigger axes always press L/R (DECISIONS.md CU-SEEDLESS-LINUX-4).
+    bool seedlessBoundTriggerIsNoShoulder = false;
     // Joey64's files folder, which holds controls/ (all.json, games/, hotkeys.json); "": the Android
     // app's /data/data/com.joeysretro.joey64/files. Its files carry Android key codes on both builds
     // (the fork's shared core), so readJoey64 is one reader that ignores sdlPads (CU-JOEY64-LINUX-3).
     std::string joey64Files;
+    // ---- the browser ----
+    // Browser Mode is thimsy-padd's: it runs whenever Controller Bindings is on (there is no Controller
+    // Enable), and it reads the buttons by position after ABXY Swap. false: gammapad's.
+    bool browserPadAlways = false;
     // The system whose games are PortMaster ports, each a launch script with its .gptk ("": none).
     std::string portsSystem;
 };

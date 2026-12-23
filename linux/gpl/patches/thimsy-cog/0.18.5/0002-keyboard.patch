@@ -48,7 +48,7 @@ index 5b3e758..85f3b5a 100644
 +    }
 +    if (!self->asked) {
 +        WebKitInputPurpose purpose = webkit_input_method_context_get_input_purpose(WEBKIT_INPUT_METHOD_CONTEXT(self));
-+        int type = (purpose == WEBKIT_INPUT_PURPOSE_PASSWORD || purpose == WEBKIT_INPUT_PURPOSE_PIN) ? 1 : 0;
++        int type = (purpose == WEBKIT_INPUT_PURPOSE_PASSWORD) ? 1 : 0;
 +        self->asked = open(type, (type || !self->surrounding) ? "" : self->surrounding);
 +        if (self->asked)
 +            return G_SOURCE_CONTINUE;

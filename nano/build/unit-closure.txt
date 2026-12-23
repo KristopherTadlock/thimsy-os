@@ -97,11 +97,13 @@ NanoWifiResult_test	-	-
 NanoWriteBuffer_test	NanoWriteBuffer.cpp	-
 ShadeCompile_test	-	-
 NanoLowMem_test	-	-
+NanoSearchEngines_test	-	-
 NanoDockWake_test	-	-
 NanoEmuDefs_test	NanoJson.cpp NanoDiscs.cpp NanoEmuDefs.cpp	zlib.h
 esde_theme_download_test	NanoJson.cpp NanoLaunch.cpp platform/firmware/StorageNames.cpp	-
 NanoProxyKey_test	-	-
 NanoHudPark_test	-	-
+NanoKeepRule_test	-	-
 menu_a_clock_test	-	-
 menu_a_remap_test	-	-
 menu_a_sys_test	-	-
@@ -123,5 +125,6 @@ NanoPadAxes_test	-	-
 NanoTriggerKeys_test	-	-
 NanoTriggerPins_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp NanoTriggerPins.cpp	-
 NanoAppRefresh_test	NanoAppRefresh.cpp	-
+NanoTriggerGate_test	NanoJson.cpp	-
 NanoWorkerExit_test	-	-
 NanoWriteBufferCap_test	NanoWriteBuffer.cpp	-

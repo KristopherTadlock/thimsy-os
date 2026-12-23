@@ -1,4 +1,6 @@
 # BROWSER (parity item 18, CU-BROWSER): the low-memory rule's test (NanoLowMem.h, shared with
-# thimsy-padd and Linux's capabilities). Android.bp's test/unit/*_test.cpp glob builds it there.
+# thimsy-padd and Linux's capabilities), and the search engines' (NanoSearchEngines.h, shared with
+# Linux's launcher). Android.bp's test/unit/*_test.cpp glob builds them there.
 [test-unit]
 test/unit/NanoLowMem_test.cpp
+test/unit/NanoSearchEngines_test.cpp

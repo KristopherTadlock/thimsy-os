@@ -155,6 +155,7 @@ cc_binary {
         "NanoTriggerPins.cpp",   // emulators' saved L2/R2 key pins moved to the trigger axes (host-tested)
         "NanoDolphinWii.cpp",    // Thimsy's Wii Remote layouts for Dolphin (host-tested)
         "NanoDsLayout.cpp",      // DS/3DS screen profiles: geometry, choices, the apps' settings (host-tested)
+        "NanoDsLayoutIo.cpp",    // ... their files, read and written
         "NanoDsLayoutApply.cpp", // ... written before WatermelonDS, SeedlessDS or Azahar starts
         "NanoArcadeRemap.cpp",   // Thimsy's per-game arcade remaps at launch (host-tested)
         "NanoFileJob.cpp",       // copy engine (folder copies, microSD moves, File Explorer)

@@ -137,13 +137,6 @@ int axisFromName(const std::string& n) {
     return !n.empty() && end && *end == '\0' && v >= 0 && v < 64 ? (int)v : -1;
 }
 
-int parseHex(const std::string& s) {
-    if (s.empty() || s.size() > 8) return -1;
-    char* end = nullptr;
-    const long v = strtol(s.c_str(), &end, 16);
-    return end && *end == '\0' && v >= 0 ? (int)v : -1;
-}
-
 int jsonCode(const njson::Value* v, bool android) {
     if (!v) return -1;
     if (v->isNumber()) return v->asInt(-1);
@@ -193,28 +186,6 @@ std::string keycodeName(int keycode) {
 std::string keyboardKeyText(int keycode) {
     for (const auto& k : kKeyNames) if (k.code == keycode && k.text) return k.text;
     return std::string();
-}
-
-bool parseDeviceId(const std::string& s, DeviceId* out) {
-    // vendor:product:descriptor:name; the name is the rest and may hold ':'.
-    const size_t a = s.find(':');
-    if (a == std::string::npos) return false;
-    const size_t b = s.find(':', a + 1);
-    if (b == std::string::npos) return false;
-    const size_t c = s.find(':', b + 1);
-    DeviceId d;
-    d.vendor = parseHex(s.substr(0, a));
-    d.product = parseHex(s.substr(a + 1, b - a - 1));
-    if (d.vendor < 0 || d.product < 0 || d.vendor > 0xffff || d.product > 0xffff) return false;
-    if (c == std::string::npos) {
-        d.descriptor = s.substr(b + 1);
-    } else {
-        d.descriptor = s.substr(b + 1, c - b - 1);
-        d.name = s.substr(c + 1);
-    }
-    if (d.name.size() > 256 || d.descriptor.size() > 128) return false;
-    *out = d;
-    return true;
 }
 
 bool padSpecFromJson(const std::string& json, PadSpec* out) {
@@ -528,8 +499,8 @@ bool triggerOpens(Trigger t, Where w) {
     return false;
 }
 
-BrowserState browserState(bool gammapadRunning, bool bindingsEnabled) {
-    if (!gammapadRunning) return BrowserState::kNeedsControllerEnable;
+BrowserState browserState(bool gammapadRunning, bool bindingsEnabled, bool always) {
+    if (!gammapadRunning && !always) return BrowserState::kNeedsControllerEnable;
     if (!bindingsEnabled) return BrowserState::kBindingsOff;
     return BrowserState::kActive;
 }
@@ -1224,6 +1195,10 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
                          : ctx.browserPkg == "com.brave.browser"           ? "Brave"
                                                                            : ctx.browserPkg;
         r.source = Source::kConfig;
+        // thimsy-padd's Browser Mode knows buttons by position, whatever codes the pad in hand sends Nano
+        // (browser.json's names are gammapad's, whose BTN_X is the left button and BTN_Y the top one).
+        const bool byPosition = env.paths.browserPadAlways;
+        const bool faceSwap = byPosition && gamepadStateFrom([&](const std::string& k) { return env.prop_(k); }).swap;
         auto codePhys = [&](const std::string& c, std::vector<Phys>* out) {
             static const std::pair<const char*, int> kEv[] = {
                 {"BTN_A", BTN_A}, {"BTN_B", BTN_B}, {"BTN_X", BTN_X}, {"BTN_Y", BTN_Y}, {"BTN_TL", BTN_TL},
@@ -1232,6 +1207,14 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
             if (c == "LSTICK") { for (Phys p : {Phys::LUp, Phys::LDown, Phys::LLeft, Phys::LRight}) out->push_back(p); return true; }
             if (c == "RSTICK") { for (Phys p : {Phys::RUp, Phys::RDown, Phys::RLeft, Phys::RRight}) out->push_back(p); return true; }
             if (c == "DPAD") { for (Phys p : {Phys::DUp, Phys::DDown, Phys::DLeft, Phys::DRight}) out->push_back(p); return true; }
+            static const std::pair<const char*, Phys> kFace[] = {
+                {"BTN_A", Phys::South}, {"BTN_B", Phys::East}, {"BTN_X", Phys::West}, {"BTN_Y", Phys::North}};
+            for (const auto& e : kFace) {
+                if (!byPosition || c != e.first) continue;
+                const Phys p = faceSwap ? swappedPhys(e.second) : e.second;
+                if (pad.has(p)) out->push_back(p);
+                return pad.has(p);
+            }
             for (const auto& e : kEv) {
                 if (c != e.first) continue;
                 // BrowserMode reads gammapad's codes, before Nano swaps them back.

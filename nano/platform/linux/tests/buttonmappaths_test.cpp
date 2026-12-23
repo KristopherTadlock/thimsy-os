@@ -81,6 +81,7 @@ TEST(ButtonMapPaths, PlacesBesideTheLaunchConfig) {
     EXPECT_EQ("/storage/.config/drastic/config/drastic.cfg", p.drasticCfg);
     EXPECT_EQ("/storage/.config/yabasanshiro2/keymap_v2.json", p.yabasanshiro2Keymap);
     EXPECT_EQ("/storage/.config/seedlessds", p.seedlessData);   // parity-17: SeedlessDS's definition's config.home
+    EXPECT_TRUE(p.seedlessBoundTriggerIsNoShoulder);            // CU-SEEDLESS-LINUX-4
     EXPECT_EQ("/storage/.local/share/joey64/files", p.joey64Files);   // joey64.json's JOEY64_HOME + /files
     EXPECT_EQ("ports", p.portsSystem);
 }
@@ -147,6 +148,9 @@ TEST(ButtonMapPaths, StandalonePlacesFromTheDefinitions) {
     def("ppsspp")->configHome = "/home/games/ppsspp";
     def("scummvm")->configMain = "/home/games/scummvm.ini";
     def("drastic")->configMain = "/home/games/drastic.cfg";
+    def("yabasanshiro2")->configHome = "/home/games/yaba";
+    def("seedlessds")->configHome = "/home/games/seedless/";   // a slash at its end is not doubled
+    def("joey64")->configHome = "/home/games/joey64/";
     const android::bmap::ReaderPaths p = bm::pathsFor(ra, bm::defaultPadCodes(), "/usr/lib/libretro", defs);
     EXPECT_EQ("/home/games/flycast", p.flycastHome);
     EXPECT_EQ("/etc/flycast/mappings", p.flycastSystemMappings);
@@ -155,11 +159,25 @@ TEST(ButtonMapPaths, StandalonePlacesFromTheDefinitions) {
     EXPECT_EQ("/home/games/ppsspp", p.ppssppMemstick);
     EXPECT_EQ("/home/games/scummvm.ini", p.scummvmIni);
     EXPECT_EQ("/home/games/drastic.cfg", p.drasticCfg);
+    EXPECT_EQ("/home/games/yaba/keymap_v2.json", p.yabasanshiro2Keymap);
+    EXPECT_EQ("/home/games/seedless", p.seedlessData);
+    EXPECT_EQ("/home/games/joey64/files", p.joey64Files);
     const android::bmap::ReaderPaths q = bm::pathsFor(ra, bm::defaultPadCodes(), "/usr/lib/libretro");
     EXPECT_EQ("/storage/.config/flycast", q.flycastHome);
     EXPECT_EQ("/etc/flycast/mappings", q.flycastSystemMappings);
     EXPECT_EQ("/storage/.config/mupen64plus/mupen64plus.cfg", q.m64Cfg);
     EXPECT_EQ("/usr/share/mupen64plus", q.m64DataDir);
+    EXPECT_EQ("/storage/.config/yabasanshiro2/keymap_v2.json", q.yabasanshiro2Keymap);
+    EXPECT_EQ("/storage/.config/seedlessds", q.seedlessData);
+    EXPECT_EQ("/storage/.local/share/joey64/files", q.joey64Files);
+}
+
+// thimsy-padd runs Browser Mode with nothing to turn on but Controller Bindings, on buttons by position.
+TEST(ButtonMapPaths, TheBrowserControlsArePadds) {
+    nanoplat::RetroArchFiles ra;
+    ra.launchConfig = "/storage/.config/retroarch/retroarch.cfg";
+    EXPECT_TRUE(bm::pathsFor(ra, bm::defaultPadCodes(), "/usr/lib/libretro").browserPadAlways);
+    EXPECT_FALSE(android::bmap::ReaderPaths().browserPadAlways);   // Android: gammapad's
 }
 
 // The pad in hand (CU-PARITY-11): bmap_dev naming a mirror picks that player's node; a merged
@@ -174,6 +192,18 @@ TEST(ButtonMapPaths, NodeOfThePadInHand) {
     // padd cuts a long name short in bmap_dev; the player value's name starts with it.
     EXPECT_EQ("/dev/input/event9", bm::nodeForBmapDev("045e:028e::Microsoft X-Box 360", players));
     EXPECT_EQ("", bm::nodeForBmapDev("045e:028e::Microsoft X-Box 370 pad", players));
+}
+
+// The key is read by Nano's one parser (bmap::parseDeviceId): what it refuses names no pad here either.
+TEST(ButtonMapPaths, AMalformedDeviceNamesNoPad) {
+    const std::vector<std::string> players = {"event7 0000:0011 Pad", "event8 zz:0012 Pad"};
+    EXPECT_EQ("/dev/input/event7", bm::nodeForBmapDev("0000:0011::Pad", players));
+    EXPECT_EQ("", bm::nodeForBmapDev("zz:11:x:Pad", players));       // no hex digits: not vendor 0
+    EXPECT_EQ("", bm::nodeForBmapDev("0:11zz:x:Pad", players));
+    EXPECT_EQ("", bm::nodeForBmapDev("12345:11::Pad", players));     // past 16 bits
+    EXPECT_EQ("", bm::nodeForBmapDev("0:12::Pad", players));         // the player's own ids are malformed
+    EXPECT_EQ("", bm::nodeForBmapDev("0000:0011::", players));       // no name
+    EXPECT_EQ("", bm::nodeForBmapDev("0000:0011:x", players));       // no name field
 }
 
 // No trigger axes in the usual layout: the shipped devices have none (merge room).

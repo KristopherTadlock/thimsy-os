@@ -2384,9 +2384,7 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
     std::string pkg = mOverlayPausedPkg;
     mOverlayPausedPkg.clear();
     unlink(kOverlayFrozenMarker);
-    bool isGame = !pkg.empty() &&
-        (pkg.find("retroarch") != std::string::npos ||
-         pkg.find("drastic") != std::string::npos);
+    const bool isGame = nanolaunchguard::isEscApp(pkg);   // quits and saves on ESC; never kept
     // Per-app "Keep Running in Background": leave the app alive when exiting to the menu so it can
     // resume warm. We still return to the launcher (raise the overlay wallpaper / hide to the DRM
     // home), we just skip the ESC/force-stop below. Explicit Kill All / Kill Background still stop it.
@@ -2890,6 +2888,48 @@ void NanoMenu::overlayCloseRunningApp(const std::string& old, const std::string&
     }
 }
 
+// The signals of a launch that is over with nothing of it running (failed, given up, or ended with the old
+// game): the retroarch trigger first, so nothing can start it again, then the app, its game (with their
+// files) and the start watch's keys. `killing` and the Quick Resume prime are the caller's.
+static void clearLaunchSignals() {
+    property_set("service.bootanim.nano_retroarch", "0");
+    property_set("sys.gammaos.nano.launch_intent", "");
+    setLaunchRomPath("");   // launch_rom, and the launch_game a launch already set
+    property_set("sys.gammaos.nano.launch_core", "");
+    property_set("sys.gammaos.nano.app_launched", "0");
+    property_set("sys.gammaos.nano.launch_app", "");
+    property_set("sys.gammaos.nano.launch_start_ms", "");
+    property_set("sys.gammaos.nano.win_drawn_pkg", "");
+}
+
+// The record of what runs under the menu (setLaunchRomPath and setLaunchGame's keys), read before another
+// launch's is written, so a refused launch can put it back.
+namespace {
+struct LaunchRecord {
+    std::string time, launchRom, system, game, gameCore;
+};
+LaunchRecord launchRecordNow() {
+    LaunchRecord r;
+    r.time = android::base::GetProperty("sys.gammaos.nano.launch_time", "");
+    r.launchRom = android::base::GetProperty("sys.gammaos.nano.launch_rom", "");
+    r.system = android::base::GetProperty("sys.gammaos.nano.launch_system", "");
+    r.game = android::base::GetProperty("sys.gammaos.nano.launch_game", "");
+    r.gameCore = android::base::GetProperty("sys.gammaos.nano.launch_game_core", "");
+    if (r.game.empty() && !r.time.empty()) {   // a path too long for a property: setLaunchGame's file
+        const std::string f = readPathFile(kLaunchGameFile);
+        if (f.size() > r.time.size() && f.compare(0, r.time.size() + 1, r.time + "\n") == 0)
+            r.game = f.substr(r.time.size() + 1);
+        while (!r.game.empty() && (r.game.back() == '\n' || r.game.back() == '\r')) r.game.pop_back();
+    }
+    return r;
+}
+void restoreLaunchRecord(const LaunchRecord& r) {
+    commitLaunch(LaunchTuple().romPath(r.launchRom));
+    android::base::SetProperty("sys.gammaos.nano.launch_time", r.time);   // before the game: its file names it
+    commitLaunch(LaunchTuple().game(r.system, r.game, r.gameCore));
+}
+}  // namespace
+
 // A launch Nano started drew no window within kStartWatchMs (overlayPoll's watch): the game or app is
 // stopped, the menu says so, and Nano stays up as the launcher, working. Nothing in it can be saved:
 // it never ran. Runs once per failed launch (the watch ends here), on the poll thread: the stop is on a
@@ -2898,21 +2938,14 @@ void NanoMenu::overlayLaunchFailed(const std::string& target) {
     const std::string pkg = target;   // a copy: TARGET is mOverlayLaunchTarget, which is cleared below
     ALOGW("overlay: %s drew no window %lld ms after its start: the launch failed, stopping it", pkg.c_str(),
           (long long)(uptimeMillis() - mOverlayLaunchStartedMs.load()));
-    const bool game = nanolaunchguard::isEscApp(pkg) ||
-                      !android::base::GetProperty("sys.gammaos.nano.launch_game", "").empty();
+    const bool game =
+            nanolaunchguard::launchIsGame(pkg, android::base::GetProperty("sys.gammaos.nano.launch_game", ""));
     mOverlayLaunchWatch = false;
     mOverlayLaunchPending = false;
     mOverlayLaunchTarget.clear();
     // The launch signals first, so stopping the app cannot start it again (the same as the Back hold).
-    property_set("service.bootanim.nano_retroarch", "0");
+    clearLaunchSignals();
     property_set("persist.gammaos.nano.qr_prepared", "0");
-    property_set("sys.gammaos.nano.launch_intent", "");
-    property_set("sys.gammaos.nano.launch_rom", "");
-    property_set("sys.gammaos.nano.launch_core", "");
-    property_set("sys.gammaos.nano.app_launched", "0");
-    property_set("sys.gammaos.nano.launch_app", "");
-    property_set("sys.gammaos.nano.launch_start_ms", "");
-    property_set("sys.gammaos.nano.win_drawn_pkg", "");
     nanoseam::overlaylaunch::giveUp(pkg);
     overlayStayAsLauncher("launch failed");
     property_set("sys.gammaos.nano.drop_input", "1");   // Nano owns the input
@@ -2934,7 +2967,7 @@ void NanoMenu::overlaySwitchRefused(bool game, bool held, const std::string& old
 
 void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& amCmd, bool game,
                                     const std::string& arcadeCore, const std::string& arcadeRom,
-                                    const DiscIndexWrite& discIndex) {
+                                    const DiscIndexWrite& discIndex, const LaunchKeys& keys) {
     // A BIOS install runs: emulators are being written.
     if (biosWorkerBusy()) { showLaunchBusyToast(); return; }
     // Emulator files move, a card is adopted, or the card they are kept on is still mounting: only
@@ -2943,12 +2976,24 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
     // starts by itself (emuMoveWaitTick); the other waits are said, as before.
     if (overlayLaunchWaits(pkg, game)) {
         const bool queue = emuQuietMoveRunning() || !(emuSdAdopting() || emuMoveRunning());
-        mLaunchQueued = queue ? QueuedLaunch{pkg, amCmd, game, arcadeCore, arcadeRom, discIndex} : QueuedLaunch();
+        mLaunchQueued = queue ? QueuedLaunch{pkg, amCmd, game, arcadeCore, arcadeRom, discIndex, keys} : QueuedLaunch();
         ALOGI("overlay: %s waits for emulator files%s", pkg.c_str(), queue ? " (queued)" : "");
         showLaunchBusyToast();
         return;
     }
     mLaunchQueued = QueuedLaunch();
+    // The launch goes ahead: what runs from here on, for the button map over it (RetroArch's own
+    // content_history.lpl names its core). An app has no game, so the map does not take the old game's
+    // system and ROM for it (an emulator opened on its own menu), as the home's launchInstalledApp does.
+    const LaunchRecord oldRecord = launchRecordNow();
+    if (keys.record == LaunchKeys::Record::App) {
+        commitLaunch(LaunchTuple()
+                .romPath("")
+                .core(""));
+    } else if (keys.record == LaunchKeys::Record::Game) {
+        android::base::SetProperty("sys.gammaos.nano.launch_time", std::to_string((long long)time(nullptr)));
+        commitLaunch(LaunchTuple().game(keys.system, keys.rom, keys.core));
+    }
     // NOTE: no "pkg == mOverlayPausedPkg -> resume" shortcut here. A single
     // emulator package (com.retroarch.aarch64) hosts MANY games, so selecting a
     // different ROM of the running emulator MUST relaunch with the new ROM, not
@@ -3005,7 +3050,7 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
     const bool dualMonitor = mDualPanel;
     const uint32_t goHomeAtStart = mGoHomeCount.load();
     const uint32_t launchGen = mLaunchGen.fetch_add(1) + 1;
-    // The Dolphin game this launch starts (setLaunchGame ran before this), for its Wii layouts' step.
+    // The Dolphin game this launch starts (its record, written above), for its Wii layouts' step.
     const bool dolphin = pkg == "org.dolphinemu.dolphinemu";
     const std::string dolphinRom = dolphin && game ? overlayLaunchedRomPath() : std::string();
     const std::string dolphinSystem =
@@ -3014,7 +3059,7 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
     // Do the (possibly slow) clean exit + launch off the render thread so the XMB
     // keeps animating during the handoff.
     std::thread([this, old, oldFromProps, held, startsApp, pkg, amCmd, game, dualMonitor, arcadeCore, arcadeRom, discIndex,
-                 goHomeAtStart, launchGen, dolphin, dolphinRom, dolphinSystem]() {
+                 goHomeAtStart, launchGen, dolphin, dolphinRom, dolphinSystem, keys, oldRecord]() {
         // Guard the whole exit+launch transition: RootWindowContainer skips ALL of
         // its startHome handling while killing=1, so force-stopping the old app
         // cannot make it falsely detect the (not-yet-registered) new app as
@@ -3039,18 +3084,15 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
                 case nanoseam::overlaylaunch::Closed::Refused:
                     ALOGW("overlay: switch to %s refused: %s", pkg.c_str(), closeWhy.c_str());
                     property_set("sys.gammaos.nano.killing", "0");
+                    // The old game goes on, with its record; its Quick Resume prime was never touched.
+                    if (keys.record != LaunchKeys::Record::None && mLaunchGen.load() == launchGen)
+                        restoreLaunchRecord(oldRecord);
                     overlaySwitchRefused(game, held, old);
                     return;
                 case nanoseam::overlaylaunch::Closed::Ended:
+                    // The prime is the old game's still: the session keeps or drops it by how it closed.
                     if (mLaunchGen.load() == launchGen) {
-                        property_set("service.bootanim.nano_retroarch", "0");
-                        property_set("sys.gammaos.nano.launch_intent", "");
-                        setLaunchRomPath("");
-                        property_set("sys.gammaos.nano.launch_core", "");
-                        property_set("sys.gammaos.nano.app_launched", "0");
-                        property_set("sys.gammaos.nano.launch_app", "");
-                        property_set("sys.gammaos.nano.launch_start_ms", "");
-                        property_set("sys.gammaos.nano.win_drawn_pkg", "");
+                        clearLaunchSignals();
                         property_set("sys.gammaos.nano.killing", "0");
                     }
                     return;
@@ -3069,14 +3111,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
             // its worker owns these signals and killing from then on).
             if (mLaunchGen.load() != launchGen) return;
             if (old.empty() || overlayGetPids(old.c_str()).empty()) {
-                property_set("service.bootanim.nano_retroarch", "0");
-                property_set("sys.gammaos.nano.launch_intent", "");
-                setLaunchRomPath("");   // launch_rom, and the launch_game B's launch already set (with their files)
-                property_set("sys.gammaos.nano.launch_core", "");
-                property_set("sys.gammaos.nano.app_launched", "0");
-                property_set("sys.gammaos.nano.launch_app", "");
-                property_set("sys.gammaos.nano.launch_start_ms", "");
-                property_set("sys.gammaos.nano.win_drawn_pkg", "");
+                clearLaunchSignals();
+                property_set("persist.gammaos.nano.qr_prepared", "0");   // the old game was left, as at any exit
             }
             property_set("sys.gammaos.nano.killing", "0");
             return;
@@ -3163,27 +3199,30 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
             if (mGoHomeCount.load() != goHomeAtStart) {
                 ALOGI("overlay: launch of %s given up: Back was held before its start", pkg.c_str());
                 if (mLaunchGen.load() != launchGen) return;   // a newer launch owns the signals now
-                property_set("sys.gammaos.nano.app_launched", "0");
-                property_set("sys.gammaos.nano.launch_app", "");
-                property_set("sys.gammaos.nano.launch_start_ms", "");
-                property_set("sys.gammaos.nano.win_drawn_pkg", "");
-                property_set("service.bootanim.nano_retroarch", "0");
-                setLaunchRomPath("");
+                clearLaunchSignals();
+                property_set("persist.gammaos.nano.qr_prepared", "0");
                 property_set("sys.gammaos.nano.killing", "0");
                 return;
             }
+            // The old game has gone and this one starts now: its Quick Resume prime takes the place of the
+            // old one's. Not at the pick: until here a shutdown, a refusal or a give-up leaves the old
+            // game's, which is the state that was saved.
+            if (mLaunchGen.load() == launchGen) overlayPrimeResume(keys);
             mOverlayLaunchWatch = cold;   // before the time, so a poll that sees the time sees the watch
             mOverlayLaunchStartedMs = uptimeMillis();
             std::string startWhy;
             if (!nanoseam::overlaylaunch::start(pkg, finalCmd, &startWhy, parkOld)) {
                 ALOGW("overlay: launch of %s did not start: %s", pkg.c_str(), startWhy.c_str());
                 if (mLaunchGen.load() == launchGen) {
-                    property_set("sys.gammaos.nano.app_launched", "0");
-                    property_set("sys.gammaos.nano.launch_app", "");
-                    property_set("sys.gammaos.nano.launch_start_ms", "");
-                    property_set("sys.gammaos.nano.win_drawn_pkg", "");
-                    property_set("service.bootanim.nano_retroarch", "0");
-                    setLaunchRomPath("");
+                    clearLaunchSignals();
+                    property_set("persist.gammaos.nano.qr_prepared", "0");
+                    // A kept app was not parked: it is still under the menu, with its record, and
+                    // still the app that runs.
+                    if (parkOld) {
+                        commitLaunch(LaunchTuple().app(old.c_str()));
+                        property_set("sys.gammaos.nano.app_launched", "1");
+                    }
+                    if (parkOld && keys.record != LaunchKeys::Record::None) restoreLaunchRecord(oldRecord);
                     property_set("sys.gammaos.nano.killing", "0");
                 }
                 if (parkOld) overlaySwitchRefused(game, held, old);   // nothing was parked: it is still held
@@ -3205,12 +3244,41 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
     }).detach();
 }
 
+// Quick Resume's prime for a launch over a running app, mirroring the home XMB launch (launchXmbGame): the
+// boot resume dispatches on qr_core, so a prime left from an earlier game would resume the wrong one. On the
+// Brick the resident overlay IS the home after the first game, so every launch after that comes through here.
+void NanoMenu::overlayPrimeResume(const LaunchKeys& keys) {
+    switch (keys.prime) {
+        case LaunchKeys::Prime::Leave: return;
+        case LaunchKeys::Prime::Clear:
+            // RetroArch with Quick Resume off, a standalone or an app (none has a resume): no older game
+            // either.
+            property_set("persist.gammaos.nano.qr_prepared", "0");
+            property_set("persist.gammaos.nano.qr_core", "");
+            return;
+        case LaunchKeys::Prime::Set: break;
+    }
+    setQrRomPath(keys.rom);   // Quick Resume runs what was launched: a chosen disc's own file too
+    property_set("persist.gammaos.nano.qr_core", keys.core.c_str());
+    property_set("persist.gammaos.nano.qr_prepared", "1");
+    property_set("persist.gammaos.nano.qr_game_name", keys.qrName.c_str());
+    // Stage the DE cache for the QR preview, as the home's launch does. On a force-SF / overlay-home device
+    // (e.g. Unisoc, where nano composites via a SurfaceFlinger layer) without this the DE cache is never
+    // warmed and the next Quick Resume has no live preview (cache miss). do_populate resolves the ROM from
+    // nano_qr_rom.txt (setQrRomPath above) and the core from qr_core; the edge-trigger reset in
+    // nano_cache.sh makes the populate re-fire even if cache_op already held "populate".
+    property_set("sys.gammaos.nano.cache_ready", "0");
+    property_set("sys.gammaos.nano.cache_op", "populate");
+    ALOGI("overlay: primed Quick Resume (qr_core=%s, rom=%s)", keys.core.c_str(), keys.rom.c_str());
+}
+
 bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
     if (pkg.empty()) return false;
     // A BIOS install runs: no launch (bringing back the app under the scrim is not one).
     if (biosWorkerBusy() && !(pkg == mOverlayPausedPkg && !mOverlayWallpaper)) { showLaunchBusyToast(); return true; }
     // Selecting the app that is ALREADY running = just resume it (one app per
     // package, unlike emulators). Games never take this path (see overlayLaunchGame).
+    LaunchKeys keys;
     if (pkg == mOverlayPausedPkg) {
         // Scrim-over-app: dismiss the scrim to return to the running app.
         if (!mOverlayWallpaper) { overlayResume(); return true; }
@@ -3221,11 +3289,10 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
         // NOT force-stop the very process we kept alive (which would cold-restart it).
         mOverlayPausedPkg.clear();
     } else {
-        // Another app replaces the game: the button map must not take the game's system and ROM
-        // for it (an emulator opened on its own menu), as the home's launchInstalledApp does.
-        commitLaunch(LaunchTuple()
-                .romPath("")
-                .core(""));
+        // Another app replaces the game: its record is written as the launch goes ahead, and as it starts
+        // the next boot has no game to resume (launchInstalledApp's rule at the home).
+        keys.record = LaunchKeys::Record::App;
+        keys.prime = LaunchKeys::Prime::Clear;
         // Where the platform lists the browsers, a page opened before (overlayLaunchUrl) is not this
         // app's: the browser started from Applications restores its own tabs (CU-BROWSER).
         if (nanoplat::get().emulators->listsBrowsers()) commitLaunch(LaunchTuple().intent(""));
@@ -3238,7 +3305,7 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
     // An app with an entry in nanolaunch::plainAppComponent (Flycast) is started by that component.
     std::string cmd = nanolaunch::plainAppActCommand(pkg) +
         "case \"$ACT\" in */*) am start -n \"$ACT\" 2>/dev/null;; esac";
-    overlayLaunchCommand(pkg, cmd);
+    overlayLaunchCommand(pkg, cmd, false, std::string(), std::string(), DiscIndexWrite(), keys);
     return true;
 }
 
@@ -3255,11 +3322,11 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
         // launch itself is the overlay's start seam (parity item 4): its worker commits the
         // package, and the Linux launcher reads the page from the file. No am command exists here.
         // The game's ROM and core are not the browser's (as overlayLaunchPackage).
-        commitLaunch(LaunchTuple()
-                .romPath("")
-                .core("")
-                .intent(writeUrlIntent(comp, url) ? "file" : ""));
-        overlayLaunchCommand(pkg, "");
+        commitLaunch(LaunchTuple().intent(writeUrlIntent(comp, url) ? "file" : ""));
+        LaunchKeys keys;
+        keys.record = LaunchKeys::Record::App;
+        keys.prime = LaunchKeys::Prime::Clear;
+        overlayLaunchCommand(pkg, "", false, std::string(), std::string(), DiscIndexWrite(), keys);
         return true;
     }
     std::string cmd = "am start -a android.intent.action.VIEW -d " + overlayShq(url);
@@ -3800,23 +3867,17 @@ void NanoMenu::overlayPoll() {
                 mPspClockRaisedOverlay = false;
                 if (!mOverlayWallpaper && !quickMenuOpen()) toggleQuickMenu();
             }
-            // Thimsy: a menu the user summoned on a layer already up for a pop-up or the PSP clock
-            // suspends the app as a raise for it does (PLAN.md section 1.4); hiding resumes it.
-            // In Dual Screen over a game the Quick Menu and Applications are touch-only instead
-            // (overlayMenuRaised): the game keeps running and the controller.
+            // Thimsy: a menu the user summoned on a layer already up for a pop-up, the keyboard or the
+            // PSP clock's retract holds the game as a raise for it does (nano-144, PLAN.md section 1.4;
+            // OA-69 Q4, OA-71); the hide lets it go. The clock's raise is over here, so it is asked as an
+            // ordinary raise. With Freeze App Under Clock the clock's own reason holds already: on
+            // Android the menu freezes the app on top of the clock's pause activity, and the clock's
+            // close then finishes the activity while the menu keeps the game frozen. In Dual Screen over
+            // a game the Quick Menu and Applications are touch-only instead (overlayMenuRaised): the game
+            // keeps running and the controller. A swallowed summon (above) opened nothing: no hold.
             const bool menuOpen = summon == 3 ? bmapActive() : summon == 2 ? applicationsViewOpen() : quickMenuOpen();
             if (!mOverlayWallpaper && menuOpen) overlayMenuRaised(overlaypause::raiseKindForSummon(summon));
         }
-        // A menu the user summoned on a layer already up for a pop-up, the keyboard or the PSP clock's
-        // retract holds the game as a raise for it does (nano-144, PLAN.md section 1.4; OA-69 Q4,
-        // OA-71); the hide lets it go. The clock's raise is over here, so it is asked as an ordinary
-        // raise. With Freeze App Under Clock the clock's own reason holds already: on Android the menu
-        // freezes the app on top of the clock's pause activity, and the clock's close then finishes
-        // the activity while the menu keeps the game frozen. In Dual Screen over a game the Quick Menu
-        // and Applications are touch-only instead (overlayMenuRaised): the game keeps running and the
-        // controller.
-        const bool menuOpen = summon == 3 ? bmapActive() : summon == 2 ? applicationsViewOpen() : quickMenuOpen();
-        if (!mOverlayWallpaper && menuOpen) overlayMenuRaised(overlaypause::raiseKindForSummon(summon));
     } else if (!want && mOverlayShown && !mOverlayLaunchPending &&
                property_get_bool("persist.gammaos.nano.overlay_home", false) && !overlayAppToReturnTo()) {
         // Thimsy: show_overlay cleared (the CPU Quick Menu's Resume, a power hold) while the overlay is
@@ -4124,59 +4185,32 @@ void NanoMenu::overlayLaunchGame() {
     }
     // A search hit: this process stays, so the menu moves onto the game now (not persisted).
     returnPlaceApply(false);
-    // What runs now, for the button map over it (RetroArch's own content_history.lpl names its core).
-    android::base::SetProperty("sys.gammaos.nano.launch_time", std::to_string((long long)time(nullptr)));
-    commitLaunch(LaunchTuple().game(romDir, gameFile,
-                  standalone || coreSo.empty() ? std::string() : "/data/data/com.retroarch.aarch64/cores/" + coreSo));
+    // This game's record, and its Quick Resume prime: written as the launch goes ahead (LaunchKeys).
+    LaunchKeys keys;
+    keys.record = LaunchKeys::Record::Game;
+    keys.system = romDir;
+    keys.rom = gameFile;
+    if (!standalone && !coreSo.empty()) keys.core = "/data/data/com.retroarch.aarch64/cores/" + coreSo;
     // Thimsy's arcade remap (NanoArcadeRemap.h) runs in overlayLaunchCommand's worker, once the app
     // under the overlay is closed and before RetroArch starts.
     const bool arcade = !standalone && !coreSo.empty();
-    // Quick Resume prime for the overlay-launched game, mirroring the home XMB
-    // launch (launchXmbGame). On the Brick the resident overlay IS the home after
-    // the first game, so every launch after that comes through here -- and without
-    // the same prime a RetroArch launch leaves qr_core stale (for example "drastic"
-    // from a prior DS game). The boot resume dispatches on qr_core (== "drastic"
-    // takes the in-process DS preview, otherwise the framework relaunches RetroArch
-    // with that core), so a stale qr_core makes the next Restart resume the WRONG
-    // game on the WRONG runtime. The standalone drastic ROM already returned above
-    // via the drastic-nano intercept, so this only covers RetroArch cores and other
-    // standalone apps (PPSSPP, etc., which have no Quick Resume).
+    // The standalone drastic ROM already returned above via the drastic-nano intercept, so Quick Resume
+    // here is RetroArch's cores; the other standalone apps (PPSSPP, etc.) have none.
     if (!standalone && mQuickResumeEnabled) {
-        std::string corePath =
-                "/data/data/com.retroarch.aarch64/cores/" + coreSo;
-        setQrRomPath(gameFile);   // Quick Resume runs what was launched: a chosen disc's own file too
-        property_set("persist.gammaos.nano.qr_core", corePath.c_str());
-        property_set("persist.gammaos.nano.qr_prepared", "1");
-        std::string gameName = gameFile;
-        size_t ls = gameName.rfind('/');
-        if (ls != std::string::npos) gameName = gameName.substr(ls + 1);
-        size_t dot = gameName.rfind('.');
-        if (dot != std::string::npos) gameName.erase(dot);
-        property_set("persist.gammaos.nano.qr_game_name", gameName.c_str());
-        // Stage the DE cache for the QR preview, mirroring the home-XMB launch
-        // (launchXmbGame, NanoMenuXmb.cpp:~1893). On a force-SF / overlay-home
-        // device (e.g. Unisoc, where nano composites via a SurfaceFlinger layer)
-        // the resident overlay IS the home after the first game, so every launch
-        // after that comes through here; without this the DE cache is never warmed
-        // and the next Quick Resume has no live preview (cache miss). do_populate
-        // resolves the ROM from nano_qr_rom.txt (setQrRomPath above) and the core
-        // from qr_core; the edge-trigger reset in nano_cache.sh makes the populate
-        // re-fire even if cache_op already held "populate".
-        property_set("sys.gammaos.nano.cache_ready", "0");
-        property_set("sys.gammaos.nano.cache_op", "populate");
-        ALOGI("overlay: primed Quick Resume (qr_core=%s, rom=%s)",
-              corePath.c_str(), romPath.c_str());
+        keys.prime = LaunchKeys::Prime::Set;
+        keys.qrName = gameFile;
+        size_t ls = keys.qrName.rfind('/');
+        if (ls != std::string::npos) keys.qrName = keys.qrName.substr(ls + 1);
+        size_t dot = keys.qrName.rfind('.');
+        if (dot != std::string::npos) keys.qrName.erase(dot);
     } else {
-        // RetroArch with QR off, or a non-drastic standalone app: clear any stale
-        // prime so the next boot does not resume an unrelated game.
-        property_set("persist.gammaos.nano.qr_prepared", "0");
-        property_set("persist.gammaos.nano.qr_core", "");
+        keys.prime = LaunchKeys::Prime::Clear;
     }
 
     ALOGI("overlay: launch game pkg=%s standalone=%d rom=%s",
           pkg.c_str(), standalone ? 1 : 0, romPath.c_str());
     overlayLaunchCommand(pkg, cmd, true, arcade ? coreSo : std::string(), arcade ? romPath : std::string(),
-                         discIndex);
+                         discIndex, keys);
 }
 
 // ===================== Orientation control =====================
@@ -4191,7 +4225,7 @@ void NanoMenu::overlayLaunchGame() {
 
 static int64_t nanoAppOrientMtime() {
     struct stat st;
-    if (stat("/data/system/nano_app_orient.json", &st) != 0) return -1;
+    if (stat(orienttoken::kAppOrientFile, &st) != 0) return -1;
     return (int64_t)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
 }
 
@@ -4199,7 +4233,7 @@ void NanoMenu::appOrientLoad() {
     mAppOrientLoaded = true;
     mAppOrient.clear();
     mAppOrientStamp = nanoAppOrientMtime();
-    int fd = open("/data/system/nano_app_orient.json", O_RDONLY);
+    int fd = open(orienttoken::kAppOrientFile, O_RDONLY);
     if (fd < 0) return;
     std::string content;
     struct stat st;
@@ -4220,8 +4254,9 @@ void NanoMenu::appOrientSave() {
     root.set("apps") = std::move(apps);
     std::string text = njson::serialize(root, true);
 
-    const char* path = "/data/system/nano_app_orient.json";
-    const char* tmp = "/data/system/nano_app_orient.json.tmp";
+    const char* path = orienttoken::kAppOrientFile;
+    const std::string tmpPath = std::string(path) + ".tmp";
+    const char* tmp = tmpPath.c_str();
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) { ALOGW("nano: cannot write %s (errno %d)", tmp, errno); return; }
     size_t off = 0; bool ok = true;
@@ -5292,6 +5327,21 @@ void NanoMenu::rebuildSecondarySurfaces(int w, int h) {
     mDisplayDirty = true;
 }
 
+orienttoken::Inputs NanoMenu::orientInputsNow() {
+    const auto prop = [](const char* key) {
+        char v[PROPERTY_VALUE_MAX] = {};
+        property_get(key, v, "");
+        return std::string(v);
+    };
+    orienttoken::Inputs in;
+    in.orientMode = prop("persist.gammaos.nano.orient_mode");
+    in.nanoSetting = prop("persist.gammaos.nano.orientation");
+    in.launchedPkg = prop("sys.gammaos.nano.launched_pkg");
+    in.appLaunched = property_get_bool("sys.gammaos.nano.app_launched", false);
+    in.launchApp = prop("sys.gammaos.nano.launch_app");
+    return in;
+}
+
 void NanoMenu::orientationTick() {
     // One-shot: seed auto-rotation from the persisted Screen Orientation - "auto" ->
     // sensor ON, any fixed orientation -> OFF (nano forces it via mapOrientationRequest,
@@ -5342,10 +5392,6 @@ void NanoMenu::orientationTick() {
         }).detach();
     }
 
-    char nb[PROPERTY_VALUE_MAX] = {};
-    property_get("persist.gammaos.nano.orientation", nb, "landscape");
-    std::string nanoSetting = nb[0] ? std::string(nb) : std::string("landscape");
-
     // Foreground context. nano is what the user sees when it holds the panel as
     // the DRM-direct home (drm_active) or when the overlay is raised over an app
     // (show_overlay). Otherwise an app owns the SurfaceFlinger display: resolve
@@ -5361,24 +5407,11 @@ void NanoMenu::orientationTick() {
     // independent axis (forcing the XMB home to portrait is the deferred DRM AHB item).
     // Note: an app that cannot render the forced orientation (e.g. a landscape-locked game
     // asked for portrait) will still black-screen - that is inherent to the app, not this.
-    char mb[PROPERTY_VALUE_MAX] = {};
-    property_get("persist.gammaos.nano.orient_mode", mb, "normal");
-    std::string mode = mb[0] ? std::string(mb) : std::string("normal");
     // The shared resolver (NanoOrientToken.h): rules 1-3 as they were, rule 4 now resolving a
     // ROM game's emulator package too, so the Quick Menu's row over a game turns it (parity
     // item 20, Q8). app_launched/launch_app name that game; launched_pkg an app.
-    orienttoken::Inputs in;
+    orienttoken::Inputs in = orientInputsNow();
     in.nanoInFront = overlayShown || drmActive;
-    in.orientMode = mode;
-    in.nanoSetting = nanoSetting;
-    {
-        char pb[PROPERTY_VALUE_MAX] = {};
-        property_get("sys.gammaos.nano.launched_pkg", pb, "");
-        in.launchedPkg = pb;
-        property_get("sys.gammaos.nano.launch_app", pb, "");
-        in.launchApp = pb;
-    }
-    in.appLaunched = property_get_bool("sys.gammaos.nano.app_launched", false);
     const std::string token = orienttoken::resolve(
         in, [this](const std::string& pkg) { return appOrientGet(pkg); });
 

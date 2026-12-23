@@ -5,8 +5,9 @@
 # launch from the emulator definitions (NanoEmuDefs.cpp with NanoJson.cpp, the process's set from
 # Emulators.cpp), reads a ScummVM game's ID with NanoLaunch.cpp's readLaunchFileId and writes
 # launch.json with NanoJson.cpp, and reads Dual-Stack Display's list with NanoPkgList.cpp. Every test
-# that links Launcher.cpp links them too, and GamePause.cpp (parity item 4's switch sends the stage
-# `close` with its sendStageVerb; overlay-launch.mk adds it to launcher_test and emulators_test).
+# that links Launcher.cpp links them too, and GamePause.cpp and SysSeams.cpp (parity item 4's switch
+# sends the stage `close` and waits for the session's answer; overlay-launch.mk adds both to
+# launcher_test and emulators_test).
 PLAT_SRCS_launcher_test += Emulators.cpp
 PLAT_NANO_SRCS_launcher_test += NanoEmuDefs.cpp NanoJson.cpp NanoLaunch.cpp NanoPkgList.cpp
 PLAT_NANO_SRCS_emulators_test += NanoLaunch.cpp NanoPkgList.cpp

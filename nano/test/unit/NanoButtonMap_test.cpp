@@ -493,6 +493,9 @@ TEST(ButtonMapTrigger, BrowserStateAndHint) {
     EXPECT_EQ(BrowserState::kNeedsControllerEnable, browserState(false, false));
     EXPECT_EQ(BrowserState::kBindingsOff, browserState(true, false));
     EXPECT_EQ(BrowserState::kActive, browserState(true, true));
+    // thimsy-padd has no Controller Enable: only Controller Bindings can stop it.
+    EXPECT_EQ(BrowserState::kActive, browserState(false, true, true));
+    EXPECT_EQ(BrowserState::kBindingsOff, browserState(false, false, true));
     EXPECT_STREQ("", browserHint(BrowserState::kActive));
     EXPECT_NE(std::string::npos, std::string(browserHint(BrowserState::kNeedsControllerEnable)).find("Controller Enable"));
 }
@@ -1154,6 +1157,40 @@ TEST(ButtonMapBrowser, RowsLabelledThroughThePadModel) {
     bool chord = false;
     for (const auto& row : r.rows) chord = chord || row.keys == "Select + L1";
     EXPECT_TRUE(chord);
+}
+
+// Linux: thimsy-padd's Browser Mode reads the buttons by position after ABXY Swap, whatever the pad in hand
+// is (Thimsy Gamepad, a pad no spec knows) and with no gammapad running: the rows name the button that does
+// it. X reloads: the left button.
+TEST(ButtonMapBrowser, RowsNameThePositionsPaddReads) {
+    Context ctx;
+    ctx.kind = Context::kBrowser;
+    ctx.browserPkg = "emu:cog";
+    std::map<std::string, std::string> props;
+    ReaderEnv env;
+    env.prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
+    env.paths.browserPadAlways = true;
+    DeviceId thimsy, unknown;
+    thimsy.vendor = 0x5448;
+    thimsy.product = 1;
+    unknown.vendor = 0x1234;
+    unknown.product = 0x5678;
+    for (const char* swap : {"0", "1"}) {
+        props["persist.gammaos.gamepad.abxy_swap"] = swap;
+        const bool on = std::string(swap) == "1";
+        const GamepadState gp = gamepadStateFrom(env.prop);
+        ASSERT_EQ(on, gp.swap);
+        for (const DeviceId& d : {thimsy, unknown}) {
+            const PadModel pad = padModelFor(d, {cubeSpec()}, gp);
+            std::map<std::string, std::vector<Phys>> phys;
+            for (const Row& row : build(env, ctx, pad, catalog()).rows) phys[row.consoleName] = row.phys;
+            const auto want = [&](Phys p) { return std::vector<Phys>{on ? swappedPhys(p) : p}; };
+            EXPECT_TRUE(phys["Enter"] == want(Phys::South)) << swap << " " << d.vendor;
+            EXPECT_TRUE(phys["Back"] == want(Phys::East)) << swap << " " << d.vendor;
+            EXPECT_TRUE(phys["Refresh"] == want(Phys::West)) << swap << " " << d.vendor;
+            EXPECT_TRUE(phys["Bookmark this page"] == want(Phys::North)) << swap << " " << d.vendor;
+        }
+    }
 }
 
 // The hotkey combo passes through to the system: its row names the combo chosen, and goes with Off.

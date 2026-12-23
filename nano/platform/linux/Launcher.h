@@ -62,7 +62,8 @@
 //   outlives the process for the game's length. Nano exits 0 (kExitLaunchOver) after a launch,
 //   handed over, started or not, else kExitNoLaunch.
 //
-// - runningEmulators (W37-arcade): the game sys.thimsy.game.pid names while /proc has its process.
+// - runningEmulators (W37-arcade): the game sys.thimsy.game.pid names while /proc has its process, and
+//   the launches parked behind the home (parkedEmulators), whose programs still have their settings open.
 //   The session writes sys.thimsy.game.definition with it: that definition's Nano id (its first
 //   Android package, else "emu:<id>"). Without it, the process's executable (/proc/<pid>/exe, else
 //   its first argument) through emulatorIdFor: Options::retroarch is RetroArch (kRetroarchPackage),
@@ -123,12 +124,18 @@ extern const char kAutoconfigDir[];
 // game (cleared at every launch, refused ones included); and whether this launch auto-saves ("1" or
 // "0", written as it starts, read by the session's record; linux/docs/session.md).
 extern const char kQuickResumeKey[];
-extern const char kLaunchResumeKey[];
+inline constexpr char kLaunchResumeKey[] = "sys.thimsy.launch.resume";  // here, as Boot.cpp writes it
 extern const char kQrClosedKey[];
 extern const char kLaunchAutosaveKey[];
 // "1" once a RetroArch launch on this device was turned, on any panel, and kept from then on: RetroArch may
 // have saved that run's widget keys (retroarchAppend; CU-GROUP-W40-8).
 extern const char kRetroarchTurnedKey[];
+// The user's own savestate_auto_save and _load, and what the last RetroArch launch appended over them
+// (AutoStateRecord; CU-GROUP-PARITY-A-2). Kept: RetroArch may have saved the appended values.
+extern const char kRetroarchAutoStateKey[];
+// "game" or "app": what a switch (switchFromHandshake) is starting, by Nano's rule
+// (nanolaunchguard::launchIsGame). thimsy-session passes it on in the launch_failed notice and clears it.
+extern const char kLaunchNextKindKey[];
 // Where the retroarch-joypad-autoconfig package installs the udev profiles for common pads (P-56).
 // Defined here, not in Launcher.cpp: Options' default constructor names it, and code that builds an
 // Options without linking the launcher (ButtonMapPaths.cpp and its test) must still link.
@@ -168,11 +175,18 @@ struct Options {
     // request of Nano's shares).
     std::function<void(const std::string& verb)> sessionRequest;
     // switchFromHandshake's answer wait: sends verb, true on "<seq>:ok". Empty: with sessionRequest
-    // set (tests) it is called and taken as ok; else the real request/done keys are watched.
+    // set (tests) it is called and taken as ok; else sysseams::requestAndWait (SysSeams.h).
     std::function<bool(const std::string& verb, std::string* error)> sessionRequestAndWait;
     // One stage.sock verb for a failed switch ("close"); empty: GamePause's sendStageVerb.
     std::function<bool(const std::string& verb)> stageVerb;
     std::string stagePath;  // "" = $THIMSY_STAGE_SOCK, else /run/thimsy/stage.sock
+    // How long a parked launch's close for the next one may take (setParkedProvision): the session's
+    // answer to the request, and the program's end. The second is under the stage's 20 s between two
+    // games (thimsy-stage StageCore.h betweenMs) and over the ladder of a program with SeedlessDS's 5 s
+    // of grace (9 s). Shorter in tests.
+    int parkedAskWaitMs = 5000;
+    int parkedCloseWaitMs = 15000;
+    std::string intentFile;   // "" = PlanContext's own
     // The lock every provisioning run takes before it writes an emulator's settings ("": the
     // hotkeys' and RetroArch's, nanora::kRaConfigLock), held while a config rotation is written.
     std::string provisionLock;
@@ -208,6 +222,12 @@ std::string coreName(const std::string& corePath);
 
 // ---- The game's environment (controls.md P-7, P-13, P-57; S-17; D-2c) ----
 
+// RetroArch's Auto Save State and Auto Load State (savestate_auto_save, savestate_auto_load).
+struct AutoState {
+    bool save = false;
+    bool load = false;
+};
+
 // What the game's environment and launch.json read at the start, once per launch (never per frame).
 struct GameFacts {
     std::string locale;          // persist.sys.locale ("" is Nano's default, en-US)
@@ -232,6 +252,9 @@ struct GameFacts {
     int accelTurn = 0;
     // A RetroArch launch on this device was turned before (kRetroarchTurnedKey is "1").
     bool raTurnedBefore = false;
+    // RetroArch's own Auto Save State and Auto Load State as the user set them (userAutoState); set by
+    // prepareRun for a RetroArch launch.
+    AutoState userAutoState;
 };
 // Reads them from the store.
 GameFacts gameFactsNow();
@@ -301,9 +324,11 @@ struct LaunchPlan {
     std::map<int, std::vector<android::nanoemudefs::RotationSetting>> rotationValues;
     bool sdl = false;                 // an SDL program
     bool browser = false;             // a browser definition (CU-BROWSER): launch.json says so
+    std::string url;                  // the page a browser opens; "" for its own start
     bool retroarch = false;           // RetroArch: the append config is written
     bool quickResume = false;         // parity-07: append savestate_auto_save (the close saves)
     bool resumeLoad = false;          // parity-07: append savestate_auto_load (this resume launch only)
+    std::string configMain;           // the definition's main settings file ({config}), "" for none
     std::string rom;                  // the content ("" for none)
     std::string system;               // the ROM folder's system id
     std::string core;                 // RetroArch's core name ("snes9x"), else ""
@@ -387,8 +412,32 @@ std::string reservedDevice(const std::string& playerValue);
 // rotation-0 launch of a turned panel (docked, Dual Screen's monitor) or of a device whose RetroArch was
 // turned before (GameFacts::raTurnedBefore: Screen Orientation or Auto on a landscape panel), so a
 // turned run's saved false does not stay off there; a device that never turned RetroArch writes none of
-// the three (CU-W40-D2-8, CU-GROUP-W40-8).
+// the three (CU-W40-D2-8, CU-GROUP-W40-8). savestate_auto_save and savestate_auto_load are in every
+// append config: on for Quick Resume or where the user has them on (appendedAutoState).
 std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, const std::string& autoconfigDir);
+
+// Quick Resume turns RetroArch's Auto Save State (and, for the boot's resume launch, Auto Load State)
+// on over whatever the user chose, and RetroArch's config_save_on_exit may write that into
+// retroarch.cfg. So each launch records the user's values, the appended ones and the config's last
+// change (kRetroarchAutoStateKey), and the next one tells the two apart (CU-GROUP-PARITY-A-2).
+struct AutoStateRecord {
+    bool present = false;
+    AutoState user;
+    AutoState appended;
+    std::string stamp;   // retroarch.cfg's last change and size before that launch
+};
+// The two keys in retroarch.cfg's text; RetroArch's default for either is off.
+AutoState autoStateIn(const std::string& cfgText);
+// What the user has set, from the file's values now, its stamp and the last launch's record: the file's
+// without a record; the record's where the file is unchanged or a value is still the appended one; else
+// the user changed it in RetroArch, and the file's counts.
+AutoState userAutoState(const AutoState& file, const std::string& stamp, const AutoStateRecord& last);
+// What a launch appends: Quick Resume's or the user's.
+AutoState appendedAutoState(const LaunchPlan& plan, const AutoState& user);
+// The record as kRetroarchAutoStateKey holds it ("<4 digits> <stamp>"), and back (present false for
+// anything else).
+std::string autoStateRecordText(const AutoStateRecord& record);
+AutoStateRecord parseAutoStateRecord(const std::string& text);
 
 // Fills <dir>/udev with links to every *.cfg of shippedDir (once per boot: a marker file
 // .thimsy-linked records it) and to paddProfile (Thimsy Gamepad's, made again each time, so a
@@ -398,25 +447,27 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
 bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, const std::string& paddProfile,
                        std::string* error);
 
-// Keep Running in Background (KEEPRUN, parity item 19): what a start does when thimsy-session has a
-// launch of the same package parked behind the home (/run/thimsy/parked.json, linux/docs/session.md
-// "Parked launches": an array of {n, definition, package, rom, parked_at}). Resume: the same package
-// with the same content, or a start with no content (an app, or a standalone from Applications), as
-// Android's warm start. Replace: the same package with other content; Android hands the running app
-// the new intent, which no Linux program can take, so the session closes the parked one by its
-// definition's ladder (it saves as at any quit), then launches. Launch: nothing of the package is
-// parked (another package's parked launch stays parked). The newest matching entry wins.
-struct ParkedChoice {
-    enum class Kind { Launch, Resume, Replace };
-    Kind kind = Kind::Launch;
-    int n = 0;   // the parked launch's number (Resume, Replace)
-};
-ParkedChoice parkedChoice(const std::string& parkedJson, const std::string& package, const std::string& rom);
-// The session request for a choice: kLaunchVerb, or kLaunchVerb + ":resume:<n>" / ":replace:<n>" (the
-// Launch module owns the "launch" prefix, so its argument is "resume:<n>").
-std::string parkedVerb(const ParkedChoice& choice);
-// The session's list of parked launches, under Options::runDir.
+// Keep Running in Background (KEEPRUN, parity item 19): the session's list of the launches parked behind
+// the home (linux/docs/session.md "Parked launches"), under Options::runDir: an array of {n, definition,
+// package, rom, parked_at}, with "closing" for one whose ladder runs, listed until it has ended.
+//
+// Whether a parked launch of the same package comes back or makes way is the session's to say, on its list
+// at the request: Nano asks kLaunchVerb whatever is parked (CU-GROUP-PARITY-B-2). Nano reads the file by the
+// same rule (NanoKeepRule.h's parkedChoice) for its own files alone: a copy that would make way is closed
+// first (parkedCloseVerb), so the new game's settings are written with the old program gone, and a copy that
+// comes back, or still closes, has its files left alone.
 extern const char kParkedJsonFile[];
+struct ParkedLaunch {
+    int n = 0;
+    std::string definition;
+    std::string package;
+    std::string rom;
+    bool closing = false;
+};
+// Its entries, oldest first; none for a text that does not parse, and none without a number.
+std::vector<ParkedLaunch> parkedLaunches(const std::string& parkedJson);
+// The request that closes parked launch n by its ladder and starts nothing: kLaunchVerb + ":close:<n>".
+std::string parkedCloseVerb(int n);
 
 // /run/thimsy/launch.json's text (linux/docs/session.md, "Launches": version 1, definition, kind, argv,
 // env, output and rotation, hook, display, cwd, rom; and the fields the stage reads: close,
@@ -468,6 +519,11 @@ std::string definitionId(const android::nanoemudefs::Definition* def);
 // same program: Joey64's own library is Joey64 running), else the executable's (emulatorIdFor), else nothing.
 std::set<std::string> runningEmulatorsAt(const std::string& procRoot, const std::string& gamePid,
                                          const Options& options, const std::string& definition = std::string());
+// The emulators of the parked launches (kParkedJsonFile's text), closing ones too: each entry's package
+// and its definition's id. The session clears the game's keys at a park, but the frozen program still has its
+// settings in memory and writes them when it goes on or is closed, so to every writer of an emulator's
+// files it runs, as a kept app does on Android, whose process the /proc scan finds.
+std::set<std::string> parkedEmulators(const std::string& parkedJson, const Options& options);
 
 // retroarchFiles() for options (Launcher.h above). ready: the config's folder is a directory now.
 // raw: RetroArch on Linux saves a path under its HOME as "~/..." (fill_pathname_abbreviate_special),
@@ -519,6 +575,14 @@ class LinuxLauncher : public nanoplat::Launcher {
 
 // `display` is the platform's (may be null: no hand-off of the panel); it must outlive the launcher.
 std::unique_ptr<LinuxLauncher> create(nanoplat::Display* display, const Options& options = Options());
+
+// Writes what Nano writes into a package's own files before it starts (its hotkey rules, its DS layout).
+// Every launcher calls it when a parked launch of the package was closed for the one starting, since the
+// launch's own run (NanoMenu::emuSettingsSyncLaunch) found the program still there (CU-SEEDLESS-LINUX-9),
+// and for any package on the Keep Running list with no copy left: one may have ended since that run.
+// main_linux.cpp sets it, before any launch: the steps link the menu's writers, which the launcher does
+// not. Empty: nothing is written.
+void setParkedProvision(std::function<void(const std::string& package)> provision);
 
 // The installed platform's launcher when it is a LinuxLauncher, else nullptr.
 LinuxLauncher* linuxLauncher();

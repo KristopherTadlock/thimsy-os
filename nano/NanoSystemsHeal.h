@@ -162,6 +162,11 @@ struct SeededLaunch {
     std::string launchArgs;
 };
 
+// An image default as launch fields: a core, or an app with its intent. The other kind's fields and the
+// extra arguments (they belong to the emulator that was there) are cleared. The one place that writes
+// them, for takeImageDefaults and NanoMenu::emuDefaultFields.
+void applyImageDefault(const ImageDefault& d, SeededLaunch* out);
+
 // parity-02: seeded systems start with the image's default emulator, not the
 // seed file's player (Android's list seeds GBA with gpsp where Linux's light
 // default is mgba). Each system with a default (findImageDefault) takes its launch fields and clears launchArgs; a

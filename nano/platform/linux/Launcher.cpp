@@ -40,20 +40,21 @@
 #include <memory>
 #include <mutex>
 #include <set>
-#include <thread>
 #include <utility>
 #include <vector>
 
 #include <cutils/properties.h>
 #include <log/log.h>
-#include <nanocompat/nanocompat.h>
 
 #include "Emulators.h"        // emulatorDefinitions, deviceFacts
 #include "GamePause.h"        // stagePath, sendStageVerb: a failed switch closes the launch
 #include "NanoJson.h"
+#include "NanoKeepRule.h"     // Keep Running's list, and what a launch means for a parked app
 #include "NanoLaunch.h"       // readLaunchFileId
 #include "NanoLaunchCommit.h"
+#include "NanoLaunchGuard.h"  // launchIsGame: what a failed switch is called
 #include "NanoLocaleCode.h"   // System Language, read as the menu reads it (S-17)
+#include "NanoMenuRowRules.h"  // quickResumeOn, the rule NanoMenu reads too
 #include "NanoMenuUtils.h"    // setLaunchRomPath, setLaunchGame
 #include "NanoOrientToken.h"  // orienttoken::resolve (parity item 20)
 #include "NanoPkgList.h"      // Dual-Stack Display's packages (CU-DUAL-PANEL-8)
@@ -61,6 +62,7 @@
 #include "NanoRaConfig.h"     // kRaConfigLock, the provisioning runs' lock
 #include "NanoSearchEngines.h"  // nanosearch: the browser's search engine (CU-BROWSER)
 #include "ShellGate.h"        // platformExecve
+#include "SysSeams.h"         // requestAndWait: the switch's "next"
 #include "display/Display.h"  // the docked keys (DISP-OUT)
 
 extern char** environ;
@@ -78,14 +80,17 @@ const char kForkSwitchEnv[] = "THIMSY_LAUNCH_FORK";
 const char kLaunchVerb[] = "launch";
 const char kLaunchJsonFile[] = "launch.json";
 const char kParkedJsonFile[] = "parked.json";
+// How often endParkedCopy looks at parked.json, only while a parked launch closes for the next one.
+constexpr int kParkedPollMs = 50;
 const char kAppendFile[] = "ra-append.cfg";
 const char kAutoconfigDir[] = "ra-autoconfig";
 const char kSdlRotateVar[] = "THIMSY_SDL_ROTATE";
 const char kQuickResumeKey[] = "persist.gammaos.nano.quick_resume";
-const char kLaunchResumeKey[] = "sys.thimsy.launch.resume";
 const char kQrClosedKey[] = "persist.thimsy.qr.closed";
 const char kLaunchAutosaveKey[] = "sys.thimsy.launch.autosave";
 const char kRetroarchTurnedKey[] = "persist.thimsy.retroarch.turned";
+const char kRetroarchAutoStateKey[] = "persist.thimsy.retroarch.autostate";
+const char kLaunchNextKindKey[] = "sys.thimsy.launch.next_kind";
 // padd reads the same key (PADD-ROUTER, padd_settings.d/router.inc): one spelling (wave 3 merge).
 const char* const kGameDefinitionKey = ::thimsy::padd::kGameDefinitionKey;
 
@@ -191,16 +196,27 @@ bool makeDirs(const std::string& path, std::string* error) {
     return true;
 }
 
-// A small file's text (parked.json: a handful of entries), at most 64 KiB; false when it cannot be read.
-bool readSmallFile(const std::string& path, std::string* out) {
+// A small file's text, at most maxBytes (64 KiB); false when it cannot be read.
+bool readSmallFile(const std::string& path, std::string* out, size_t maxBytes = 64u << 10) {
     out->clear();
     FILE* f = fopen(path.c_str(), "re");
     if (f == nullptr) return false;
     char buf[4096];
     size_t n;
-    while ((n = fread(buf, 1, sizeof buf, f)) > 0 && out->size() < (64u << 10)) out->append(buf, n);
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0 && out->size() < maxBytes) out->append(buf, n);
     fclose(f);
     return true;
+}
+
+// RetroArch's main config is read whole (nanoprovision's limit is 16 MB too; a real one is ~100 KB).
+constexpr size_t kMaxRetroarchConfig = 16u << 20;
+
+// path's last change ("<seconds>.<nanoseconds> <size>"), "" when it is not there.
+std::string fileStamp(const std::string& path) {
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0) return std::string();
+    return std::to_string((long long)st.st_mtim.tv_sec) + "." + std::to_string((long)st.st_mtim.tv_nsec) + " " +
+           std::to_string((long long)st.st_size);
 }
 
 // text to path through a temporary file renamed over it, so a reader never sees half a file.
@@ -429,6 +445,9 @@ const std::vector<emudefs::Definition>& definitionsOf(const Options& options) {
     return options.definitions ? *options.definitions : emulatorDefinitions().defs;
 }
 
+// setParkedProvision's. Set once, before any launch.
+std::function<void(const std::string&)> gParkedProvision;
+
 // The launcher whose commit() is running on this thread, if any: the control keys call
 // launchFromHandshake on the writing thread, inside the trigger's property_set.
 thread_local const nanoplat::Launcher* tCommitting = nullptr;
@@ -535,7 +554,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
             return false;
         }
         GameFacts facts;
-        bool ok = prepareRun(*q, &facts, error);
+        bool ok = prepareRun(*q, /*filesFree=*/true, &facts, error);
         pid_t started = -1;
         {
             std::lock_guard<std::mutex> lock(mu_);
@@ -561,8 +580,9 @@ class LinuxLauncherImpl : public LinuxLauncher {
         Leave end = Leave::NoLaunch;
         pid_t started = -1;
         if (q) {
+            const bool filesFree = start_ == Start::Fork || endParkedCopy(q->plan);
             GameFacts facts;
-            if (!prepareRun(*q, &facts, error)) {
+            if (!prepareRun(*q, filesFree, &facts, error)) {
                 end = Leave::NotStarted;
             } else if (start_ == Start::Fork) {
                 std::lock_guard<std::mutex> lock(mu_);
@@ -596,6 +616,16 @@ class LinuxLauncherImpl : public LinuxLauncher {
                               "launch_intent"}) {
             handshake.keys[std::string(kKeyPrefix) + k] = getProp((std::string(kKeyPrefix) + k).c_str());
         }
+        // The overlay names a RetroArch game's core only in launch_game_core (setLaunchGame): Android's
+        // start hands it over in its intent, and nothing there reads launch_core for such a launch.
+        std::string& core = handshake.keys[std::string(kKeyPrefix) + "launch_core"];
+        if (core.empty() && handshake.keys[std::string(kKeyPrefix) + "launch_app"] == kRetroarchPackage)
+            core = getProp((std::string(kKeyPrefix) + "launch_game_core").c_str());
+        // What the session calls it if it does not start: Nano's rule, not the session's (MIT; I5).
+        const std::string prefix = kKeyPrefix;
+        property_set(kLaunchNextKindKey, nanolaunchguard::launchIsGame(handshake.keys[prefix + "launch_app"],
+                                                                       handshake.keys[prefix + "launch_game"])
+                                             ? "game" : "app");
         const nanoplat::LaunchRequest request = requestFor(handshake);
         std::string why;
         if (!launch(request, &why)) {
@@ -608,8 +638,9 @@ class LinuxLauncherImpl : public LinuxLauncher {
             q = std::move(queued_);
             requested_ = false;
         }
+        const bool filesFree = q && endParkedCopy(q->plan);
         GameFacts facts;
-        if (!q || !prepareRun(*q, &facts, &why)) {
+        if (!q || !prepareRun(*q, filesFree, &facts, &why)) {
             if (!parkOld) stageClose();
             return fail(error, why.empty() ? "no launch queued" : why);
         }
@@ -670,7 +701,13 @@ class LinuxLauncherImpl : public LinuxLauncher {
     // The session's view of the game (sys.thimsy.game.pid and .definition), not pid_: Nano exits at
     // every launch and the overlay is another process (REV4-1).
     std::set<std::string> runningEmulators() const override {
-        return runningEmulatorsAt("/proc", getProp(kGamePidKey), options_, getProp(kGameDefinitionKey));
+        std::set<std::string> out =
+            runningEmulatorsAt("/proc", getProp(kGamePidKey), options_, getProp(kGameDefinitionKey));
+        std::string parked;
+        readSmallFile(options_.runDir + "/" + kParkedJsonFile, &parked);
+        const std::set<std::string> behind = parkedEmulators(parked, options_);
+        out.insert(behind.begin(), behind.end());
+        return out;
     }
 
     nanoplat::RetroArchFiles retroarchFiles() const override { return retroarchFilesFor(options_); }
@@ -695,12 +732,14 @@ class LinuxLauncherImpl : public LinuxLauncher {
             if (platform.volumes) c.cardRoot = platform.volumes->cardRoot();
         }
         c.facts = options_.facts ? *options_.facts : deviceFacts();
+        if (!options_.intentFile.empty()) c.intentFile = options_.intentFile;
         // Quick Resume (parity-07): the toggle and the Cap, as NanoMenu's mQuickResumeEnabled;
         // the one-shot resume flag, read and cleared so only this launch auto-loads; and the
         // graceful-close record cleared at every launch, so it always belongs to the last game.
-        const bool cap = options_.quickResumeCap ? options_.quickResumeCap()
-                                                 : nanoplat::get().has(nanoplat::Cap::QuickResume);
-        c.quickResume = property_get_bool(kQuickResumeKey, true) && cap;
+        android::menurows::RowCaps caps;
+        caps.quickResume = options_.quickResumeCap ? options_.quickResumeCap()
+                                                   : nanoplat::get().has(nanoplat::Cap::QuickResume);
+        c.quickResume = android::menurows::quickResumeOn(property_get_bool(kQuickResumeKey, true), caps);
         c.resumeLoad = getProp(kLaunchResumeKey) == "1";
         if (c.resumeLoad) property_set(kLaunchResumeKey, "");
         property_set(kQrClosedKey, "");
@@ -711,13 +750,15 @@ class LinuxLauncherImpl : public LinuxLauncher {
     std::string sdlMappingPath() const { return options_.inputDir + "/" + thimsy::padd::kSdlMappingFile; }
 
     // What every start needs, outside mu_: the facts read now, a config rotation's settings (W40-D2e),
-    // and for RetroArch the append config and its autoconfig folder (RA-PADS, P-56).
-    bool prepareRun(const Queued& q, GameFacts* facts, std::string* error) {
+    // and for RetroArch the append config and its autoconfig folder (RA-PADS, P-56). filesFree: no parked
+    // copy of the app has its settings open (endParkedCopy); with one, the config rotation is left as it is,
+    // since that program would write its own over it.
+    bool prepareRun(const Queued& q, bool filesFree, GameFacts* facts, std::string* error) {
         *facts = gameFactsNow();
         // parity-07: whether this launch auto-saves, for the session's Quick Resume record.
         property_set(kLaunchAutosaveKey, q.plan.retroarch && q.plan.quickResume ? "1" : "0");
         facts->orientToken = orientTokenFor(q.plan.package, q.plan.kind == "app" || q.plan.rom.empty());
-        if (q.plan.rotationMode == "config") {
+        if (q.plan.rotationMode == "config" && filesFree) {
             std::string why;
             const std::string lock = options_.provisionLock.empty() ? std::string(android::nanora::kRaConfigLock)
                                                                     : options_.provisionLock;
@@ -732,6 +773,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
             property_set(kRetroarchTurnedKey, "1") != 0)
             ALOGW("%s could not be kept; RetroArch's widgets may stay off on an unturned picture",
                   kRetroarchTurnedKey);
+        facts->userAutoState = keepUserAutoState(q.plan);
         const std::string autoconfig = options_.runDir + "/" + kAutoconfigDir;
         std::string why;
         if (!prepareAutoconfig(autoconfig, options_.shippedAutoconfigDir,
@@ -742,25 +784,94 @@ class LinuxLauncherImpl : public LinuxLauncher {
         return true;
     }
 
-    // O1's hand-off: launch.json, then the session's request; Nano exits after this.
-    bool handOff(const Queued& q, const GameFacts& facts, std::string* error) {
-        const std::string path = options_.runDir + "/" + kLaunchJsonFile;
-        if (!writeFileAtomic(path, launchJson(q.plan, facts, gameVariables(facts, sdlMappingPath())), error))
-            return false;
-        // KEEPRUN (parity item 19): a parked launch of this package is resumed or replaced; launch.json
-        // is written first either way, so a replace starts this plan once the parked one has closed.
-        std::string parked;
-        readSmallFile(options_.runDir + "/" + kParkedJsonFile, &parked);
-        const ParkedChoice choice = parkedChoice(parked, q.plan.package, q.plan.rom);
-        const std::string verb = parkedVerb(choice);
+    // The user's own savestate_auto_save and _load for this launch, and the record the next launch reads
+    // them back with (CU-GROUP-PARITY-A-2): one small file read and one key, once a RetroArch launch.
+    AutoState keepUserAutoState(const LaunchPlan& plan) const {
+        const std::string cfg = plan.configMain.empty() ? options_.retroarchConfig : plan.configMain;
+        std::string text;
+        readSmallFile(cfg, &text, kMaxRetroarchConfig);   // no file yet: RetroArch's defaults, both off
+        const std::string stamp = fileStamp(cfg);
+        const AutoState user = userAutoState(autoStateIn(text), stamp, parseAutoStateRecord(getProp(kRetroarchAutoStateKey)));
+        AutoStateRecord next;
+        next.present = true;
+        next.user = user;
+        next.appended = appendedAutoState(plan, user);
+        next.stamp = stamp;
+        const std::string value = autoStateRecordText(next);
+        if (getProp(kRetroarchAutoStateKey) != value && property_set(kRetroarchAutoStateKey, value.c_str()) != 0)
+            ALOGW("%s could not be kept; RetroArch's own Auto Save and Auto Load may read as Quick Resume's",
+                  kRetroarchAutoStateKey);
+        return user;
+    }
+
+    void sendRequest(const std::string& verb) {
         if (options_.sessionRequest) {
             options_.sessionRequest(verb);
         } else {
             controlkeys::sessionRequest(verb);
         }
-        if (choice.kind != ParkedChoice::Kind::Launch)
-            ALOGI("launch of %s: its parked launch %d is %s", q.plan.package.c_str(), choice.n,
-                  choice.kind == ParkedChoice::Kind::Resume ? "resumed" : "closed by its ladder, then replaced");
+    }
+
+    // The new game reads its settings as it starts, and a parked program has them in memory and writes them
+    // as it closes. So a copy of the app that will make way for this launch (keeprule::parkedChoice, the
+    // session's own rule) is closed first, by its ladder, and once it has ended the files Nano writes at a
+    // launch (setParkedProvision), which it left alone while the program was there, are written. True when
+    // the app's files are free: before prepareRun, whose rotation settings are such a file too. False when
+    // a copy has them: it comes back as it is, the session does not answer, or it does not end in time. The
+    // launch goes on all the same, and the session waits for the end itself. Blocks as closeForSwitch does:
+    // the menu has ended (startAndLeave), or a worker thread switches.
+    bool endParkedCopy(const LaunchPlan& plan) {
+        if (plan.package.empty()) return true;
+        namespace keeprule = android::keeprule;
+        using android::keeprule::kBackgroundPkgsKey;   // by its bare name: tools/nano-tree's key census reads it
+        const std::string path = options_.runDir + "/" + kParkedJsonFile;
+        int asked = 0;
+        int askedMs = 0, waitedMs = 0;
+        for (;;) {
+            std::string text;
+            readSmallFile(path, &text);
+            const std::vector<ParkedLaunch> parked = parkedLaunches(text);
+            const keeprule::ParkedChoice choice = keeprule::parkedChoice(parked, plan.package, plan.rom, plan.url);
+            if (choice.use == keeprule::ParkedUse::Resume) return false;   // the same program goes on
+            if (choice.use == keeprule::ParkedUse::Replace) {
+                if (choice.n != asked) {
+                    asked = choice.n;
+                    askedMs = 0;
+                    ALOGI("launch of %s: its parked launch %d is closed first", plan.package.c_str(), choice.n);
+                    sendRequest(parkedCloseVerb(choice.n));
+                } else if (askedMs >= options_.parkedAskWaitMs) {
+                    ALOGW("launch of %s: the session did not close parked launch %d; its settings stay as they are",
+                          plan.package.c_str(), choice.n);
+                    return false;
+                }
+            } else if (!keeprule::parkedCloses(parked, plan.package)) {
+                break;
+            }
+            if (waitedMs >= options_.parkedCloseWaitMs) {
+                ALOGW("launch of %s: its parked launch still closes after %d ms; its settings stay as they are",
+                      plan.package.c_str(), waitedMs);
+                return false;
+            }
+            usleep(kParkedPollMs * 1000);
+            askedMs += kParkedPollMs;
+            waitedMs += kParkedPollMs;
+        }
+        // With nothing to wait for, the menu's own run wrote them, unless a parked copy was there then and
+        // has ended since (memory pressure): only a package on the Keep Running list can have had one.
+        if (waitedMs == 0 && !nanoPkgListHas(kBackgroundPkgsKey, plan.package)) return true;
+        if (waitedMs > 0) ALOGI("launch of %s: its parked launch ended after %d ms", plan.package.c_str(), waitedMs);
+        if (gParkedProvision) gParkedProvision(plan.package);
+        return true;
+    }
+
+    // O1's hand-off: launch.json, then the session's request; Nano exits after this.
+    bool handOff(const Queued& q, const GameFacts& facts, std::string* error) {
+        const std::string path = options_.runDir + "/" + kLaunchJsonFile;
+        if (!writeFileAtomic(path, launchJson(q.plan, facts, gameVariables(facts, sdlMappingPath())), error))
+            return false;
+        // KEEPRUN (parity item 19): the same request when this app is parked behind the home. The session
+        // brings it back, closes it first, or waits for its end, by its own list at the request.
+        sendRequest(kLaunchVerb);
         ALOGI("launch (%s %s, by %s) handed to thimsy-session (%s%s): %s", q.plan.definition.c_str(),
               q.plan.kind.c_str(), q.request.trigger.c_str(), path.c_str(),
               onMonitor(facts) ? (", on " + facts.output).c_str() : "", joined(q.plan.argv).c_str());
@@ -782,65 +893,14 @@ class LinuxLauncherImpl : public LinuxLauncher {
             options_.sessionRequest(verb);
             return true;  // test hook: no answer channel
         }
-        // Watch request (this thread's write gives the seq) and done (every answer while waiting).
-        struct Seen { std::mutex mu; std::string value; std::vector<std::string> answers; };
-        auto seen = std::make_shared<Seen>();
-        const std::thread::id me = std::this_thread::get_id();
-        const int doneId = nanocompat::addPropertyObserver(
-            "sys.thimsy.session.done", [seen](std::string_view, std::string_view v) {
-                if (v.empty()) return;
-                std::lock_guard<std::mutex> lock(seen->mu);
-                if (seen->answers.size() >= 64) seen->answers.erase(seen->answers.begin());
-                seen->answers.emplace_back(v);
-            });
-        const int reqId = nanocompat::addPropertyObserver(
-            "sys.thimsy.session.request", [seen, me, verb](std::string_view, std::string_view v) {
-                if (std::this_thread::get_id() != me) return;
-                const std::string suffix = ":" + verb;
-                if (v.size() <= suffix.size() ||
-                    v.compare(v.size() - suffix.size(), suffix.size(), suffix) != 0)
-                    return;
-                std::lock_guard<std::mutex> lock(seen->mu);
-                if (seen->value.empty()) seen->value = std::string(v);
-            });
-        controlkeys::sessionRequest(verb);
-        nanocompat::removePropertyObserver(reqId);
-        std::string written;
-        {
-            std::lock_guard<std::mutex> lock(seen->mu);
-            written = seen->value;
+        // The one wait on the session's answers (SysSeams.h). The caller is a worker thread.
+        std::string why;
+        switch (sysseams::requestAndWait(verb, 5000, &why)) {
+            case sysseams::Answer::Ok: return true;
+            case sysseams::Answer::Error: return fail(error, why);
+            case sysseams::Answer::Unanswered: break;
         }
-        const std::string seq =
-            written.size() > verb.size() + 1 ? written.substr(0, written.size() - verb.size() - 1) : std::string();
-        bool digits = !seq.empty();
-        for (char c : seq) digits = digits && c >= '0' && c <= '9';
-        if (!digits) {
-            nanocompat::removePropertyObserver(doneId);
-            return fail(error, "next request sequence not seen");
-        }
-        const std::string prefix = seq + ":";
-        for (int waited = 0;; waited += 100) {
-            std::vector<std::string> candidates;
-            {
-                std::lock_guard<std::mutex> lock(seen->mu);
-                candidates = seen->answers;
-            }
-            candidates.push_back(getProp("sys.thimsy.session.done"));
-            for (const std::string& done : candidates) {
-                if (done.compare(0, prefix.size(), prefix) != 0) continue;
-                nanocompat::removePropertyObserver(doneId);
-                if (done.compare(prefix.size(), std::string::npos, "ok") == 0) return true;
-                const std::string kError = "error:";
-                return fail(error, done.compare(prefix.size(), kError.size(), kError) == 0
-                                       ? done.substr(prefix.size() + kError.size())
-                                       : done.substr(prefix.size()));
-            }
-            if (waited >= 5000) {
-                nanocompat::removePropertyObserver(doneId);
-                return fail(error, "no answer to " + verb + " in 5 s");
-            }
-            usleep(100000);
-        }
+        return fail(error, "no answer to " + verb);
     }
 
     void note(const char* name, const std::string& full) {
@@ -1154,6 +1214,7 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
     if (!context.cardRoot.empty()) vars["card"] = context.cardRoot;
     if (!def->configHome.empty()) vars["home"] = def->configHome;
     if (!def->configMain.empty()) vars["config"] = def->configMain;
+    plan->configMain = def->configMain;
     if (!core.empty()) {
         const std::string file = emudefs::coreFileName(*entry, core);
         if (file.empty() || def->coreDir.empty())
@@ -1166,6 +1227,7 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
         const std::string url = browserUrl(context.intentFile, &why);
         if (url.empty()) return fail(error, def->id + ": " + why);
         vars["url"] = url;
+        plan->url = url;
     }
     const std::string& rom = request.rom;
     if (!rom.empty()) {
@@ -1333,6 +1395,55 @@ std::string reservedDevice(const std::string& playerValue) {
     return lower(playerValue.substr(a + 1, 9)) + " " + name;
 }
 
+AutoState autoStateIn(const std::string& cfgText) {
+    AutoState s;
+    for (const std::string& raw : android::nanoprovision::toLines(cfgText)) {
+        const std::string line = android::nanoprovision::trim(raw);
+        const size_t eq = line.find('=');
+        if (line.empty() || line[0] == '#' || eq == std::string::npos) continue;
+        const std::string key = android::nanoprovision::trim(line.substr(0, eq));
+        if (key != "savestate_auto_save" && key != "savestate_auto_load") continue;
+        std::string value = android::nanoprovision::trim(line.substr(eq + 1));
+        if (value.size() >= 2 && value.front() == '"' && value.back() == '"') value = value.substr(1, value.size() - 2);
+        (key == "savestate_auto_save" ? s.save : s.load) = value == "true" || value == "1";
+    }
+    return s;
+}
+
+AutoState appendedAutoState(const LaunchPlan& plan, const AutoState& user) {
+    AutoState s;
+    s.save = plan.quickResume || user.save;
+    s.load = plan.resumeLoad || user.load;
+    return s;
+}
+
+AutoState userAutoState(const AutoState& file, const std::string& stamp, const AutoStateRecord& last) {
+    if (!last.present) return file;
+    // Untouched since that launch (RetroArch saved nothing): what it said then still holds.
+    if (!stamp.empty() && stamp == last.stamp) return last.user;
+    AutoState s;
+    s.save = file.save == last.appended.save ? last.user.save : file.save;
+    s.load = file.load == last.appended.load ? last.user.load : file.load;
+    return s;
+}
+
+std::string autoStateRecordText(const AutoStateRecord& r) {
+    if (!r.present) return std::string();
+    std::string t;
+    for (bool b : {r.user.save, r.user.load, r.appended.save, r.appended.load}) t += b ? '1' : '0';
+    return t + " " + r.stamp;
+}
+
+AutoStateRecord parseAutoStateRecord(const std::string& text) {
+    AutoStateRecord r;
+    if (text.size() < 5 || text[4] != ' ' || text.find_first_not_of("01") != 4) return r;
+    r.present = true;
+    r.user = AutoState{text[0] == '1', text[1] == '1'};
+    r.appended = AutoState{text[2] == '1', text[3] == '1'};
+    r.stamp = text.substr(5);
+    return r;
+}
+
 std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, const std::string& autoconfigDir) {
     std::string out =
             "# Thimsy Nano's settings for this launch only (LAUNCH-NANO; LIBRARY-FORMAT.md 4.17), read after\n"
@@ -1354,9 +1465,11 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
     // W40-D2b (CU-W40-D2-4): the keys the image's RetroArch relies on, every launch.
     // Quick Resume (parity-07, CU-QUICK-RESUME-2): both keys at every launch, "false" too, since
     // config_save_on_exit may keep a value in retroarch.cfg; a kept auto load would load an older
-    // state at a normal launch (LIBRARY-FORMAT.md 4.17).
-    cfgLine(&out, "savestate_auto_save", plan.quickResume ? "true" : "false");
-    cfgLine(&out, "savestate_auto_load", plan.resumeLoad ? "true" : "false");
+    // state at a normal launch (LIBRARY-FORMAT.md 4.17). RetroArch's own Auto Save and Auto Load
+    // stay the user's: on when the user has them on (CU-GROUP-PARITY-A-2).
+    const AutoState autoState = appendedAutoState(plan, facts.userAutoState);
+    cfgLine(&out, "savestate_auto_save", autoState.save ? "true" : "false");
+    cfgLine(&out, "savestate_auto_load", autoState.load ? "true" : "false");
     cfgLine(&out, "stdin_cmd_enable", "true");
     cfgLine(&out, "video_driver", "gl");
     const int rotation = launchRotation(facts);
@@ -1381,11 +1494,7 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
 
 int launchRotation(const GameFacts& facts) {
     if (onMonitor(facts)) return 0;   // a monitor is never turned
-    const int r = facts.panelRotation;
-    const int panel = r == 90 || r == 180 || r == 270 ? r : 0;
-    // Parity item 20: the token's turn on top of the panel's. A turn of 90 or 270 in the token
-    // shows a landscape screen on the portrait panel; 0 or 180 its own portrait shape.
-    return (panel + android::orienttoken::turnFor(facts.orientToken, facts.accelTurn)) % 360;
+    return android::orienttoken::gameTurn(facts.panelRotation, facts.orientToken, facts.accelTurn);
 }
 
 std::string orientTokenFor(const std::string& package, bool appLaunch) {
@@ -1398,7 +1507,7 @@ std::string orientTokenFor(const std::string& package, bool appLaunch) {
     else in.launchApp = package;
     const char* path = getenv("THIMSY_APP_ORIENT_FILE");
     std::string content;
-    if (FILE* f = fopen(path && *path ? path : "/data/system/nano_app_orient.json", "re")) {
+    if (FILE* f = fopen(path && *path ? path : android::orienttoken::kAppOrientFile, "re")) {
         char buf[4096];
         size_t n;
         while ((n = fread(buf, 1, sizeof buf, f)) > 0) content.append(buf, n);
@@ -1472,30 +1581,26 @@ bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, co
     return true;
 }
 
-ParkedChoice parkedChoice(const std::string& parkedJson, const std::string& package, const std::string& rom) {
-    ParkedChoice out;
-    if (parkedJson.empty() || package.empty()) return out;
+std::vector<ParkedLaunch> parkedLaunches(const std::string& parkedJson) {
+    std::vector<ParkedLaunch> out;
     njson::Value list;
-    if (!njson::parse(parkedJson, &list) || !list.isArray()) return out;
-    for (const njson::Value& e : list.arr) {   // oldest first: the newest match wins
-        if (!e.isObject() || e.getString("package") != package) continue;
+    if (parkedJson.empty() || !njson::parse(parkedJson, &list) || !list.isArray()) return out;
+    for (const njson::Value& e : list.arr) {
+        if (!e.isObject()) continue;
         const njson::Value* n = e.find("n");
         if (n == nullptr || !n->isNumber() || n->asInt() <= 0) continue;
-        const std::string parkedRom = e.getString("rom");
-        out.n = n->asInt();
-        out.kind = rom.empty() || rom == parkedRom ? ParkedChoice::Kind::Resume : ParkedChoice::Kind::Replace;
+        ParkedLaunch p;
+        p.n = n->asInt();
+        p.definition = e.getString("definition");
+        p.package = e.getString("package");
+        p.rom = e.getString("rom");
+        p.closing = e.getBool("closing");
+        out.push_back(p);
     }
     return out;
 }
 
-std::string parkedVerb(const ParkedChoice& choice) {
-    switch (choice.kind) {
-        case ParkedChoice::Kind::Resume: return std::string(kLaunchVerb) + ":resume:" + std::to_string(choice.n);
-        case ParkedChoice::Kind::Replace: return std::string(kLaunchVerb) + ":replace:" + std::to_string(choice.n);
-        case ParkedChoice::Kind::Launch: break;
-    }
-    return kLaunchVerb;
-}
+std::string parkedCloseVerb(int n) { return std::string(kLaunchVerb) + ":close:" + std::to_string(n); }
 
 std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std::vector<EnvVar>& variables) {
     njson::Value v = njson::Value::makeObject();
@@ -1526,6 +1631,7 @@ std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std
     if (!plan.package.empty()) v.set("package") = njson::Value::makeString(plan.package);
     v.set("entry") = njson::Value::makeString(plan.entry);
     if (plan.browser) v.set("browser") = njson::Value::makeString("1");   // CU-BROWSER
+    if (!plan.url.empty()) v.set("url") = njson::Value::makeString(plan.url);   // a parked browser makes way for it
     // Dual-Stack Display (DUAL-PANEL-c, CU-DUAL-PANEL-8): the session leases such a game both panels.
     if (!facts.docked && !plan.package.empty() &&
         std::find(facts.dualStack.begin(), facts.dualStack.end(), plan.package) != facts.dualStack.end())
@@ -1580,18 +1686,21 @@ std::set<std::string> runningEmulatorsAt(const std::string& procRoot, const std:
         const emudefs::Definition* def = emudefs::byId(definitionsOf(options), definition);
         if (def) {
             out.insert(definitionId(def));
-            // A program's own library (joey64-app) names no package; the emulator that program is
-            // (joey64) runs then too, and its settings are open.
-            if (def->packages.empty() && !def->launch.empty() && !def->launch[0].argv.empty())
-                for (const emudefs::Definition& d : definitionsOf(options))
-                    if (!d.packages.empty() && !d.launch.empty() && !d.launch[0].argv.empty() &&
-                        d.launch[0].argv[0] == def->launch[0].argv[0])
-                        out.insert(d.packages[0]);
             return out;
         }
     }
     const std::string id = emulatorIdFor(exe, options);
     if (!id.empty()) out.insert(id);
+    return out;
+}
+
+std::set<std::string> parkedEmulators(const std::string& parkedJson, const Options& options) {
+    std::set<std::string> out;
+    for (const ParkedLaunch& p : parkedLaunches(parkedJson)) {
+        if (!p.package.empty()) out.insert(p.package);
+        if (const emudefs::Definition* def = emudefs::byId(definitionsOf(options), p.definition))
+            out.insert(definitionId(def));
+    }
     return out;
 }
 
@@ -1634,6 +1743,10 @@ std::unique_ptr<LinuxLauncher> create(nanoplat::Display* display, const Options&
         if (start == Start::Fork) ALOGW("%s=1: Nano forks each game itself (the test switch)", kForkSwitchEnv);
     }
     return std::unique_ptr<LinuxLauncher>(new LinuxLauncherImpl(display, options, start));
+}
+
+void setParkedProvision(std::function<void(const std::string& package)> provision) {
+    gParkedProvision = std::move(provision);
 }
 
 LinuxLauncher* linuxLauncher() {

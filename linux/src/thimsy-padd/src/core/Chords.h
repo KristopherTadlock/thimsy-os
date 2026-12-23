@@ -62,6 +62,9 @@
 //   Every key pressed while the function button is held, and the function button itself, is kept
 //   from the game (press and release): the game never sees half a chord. A key already held when
 //   the function button went down passes untouched.
+//   A function button that went down with the menu shown and is still held once it has closed makes no
+//   chord over the game: Start and the Button Map Button open nothing (and stay from the game), any
+//   other key runs no hotkey and is the game's, and no trigger chord is on. Its 10 s emergency stays.
 //   The hotkey combo (hkcombo::step): Start + Select by default, or L3 + R3; both still reach the
 //   game. The combo + a hotkey button runs that hotkey (the button is withheld); the combo held 3 s
 //   on its own quits (with Hold to Quit on). It never opens the Quick Menu over a game.
@@ -264,7 +267,8 @@ class Chords {
     bool comboArmed() const { return combo_.armed; }
     // A trigger chord is on now: padd acts over a game with the menu hidden, Universal
     // Hotkeys on, and either a function button held and the system's (Toolbox's switch), or
-    // the hotkey combo armed with Controller Bindings on. Android's triggerChordAllowed
+    // the hotkey combo armed with Controller Bindings on. The function button counts only when it went
+    // down over the game (a hold from under a menu since closed is not one). Android's triggerChordAllowed
     // exactly: Controller Bindings gates the combo's block, not the function button's. The
     // Router tells every Merger and Mirror when this changes (core/TriggerGate.h).
     bool triggerChord() const;
@@ -338,6 +342,9 @@ class Chords {
     std::map<int, std::set<uint16_t>> held_;  // controller -> keys physically held
 
     bool armed_ = false;      // the function button went down while a game ran or the menu was shown
+    // A function button of this hold went down over a game with the menu hidden. False: the hold is the
+    // menu's, and makes no chord over the game after the menu closes. The menu opening under a hold leaves it.
+    bool fnOverGame_ = false;
     bool chordUsed_ = false;  // something happened while it was held: its release opens nothing
     bool fnSystem_ = true;    // Toolbox's switch when it was armed: off, its tap opens nothing
     int64_t fnDownAt_ = 0;

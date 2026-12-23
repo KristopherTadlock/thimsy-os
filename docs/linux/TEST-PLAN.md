@@ -42,11 +42,11 @@ On an RG ARC-D or ARC-S (`controls.md` 6.2, DECISIONS.md CU-PARITY-10):
 
 ### Button Map for Flycast and Mupen64Plus on Linux (parity-11, #132): host-tested, device checks open
 
-Mupen64Plus must build first (plan item 3 pins GLideN64). On an ARC-D or ARC-S:
+Needs an image with Mupen64Plus in it (GLideN64 is pinned in `mupen64plus.mk`; the package's hashes are filled in at its first download, G10; not built yet). On an ARC-D or ARC-S:
 
 - [ ] 1. Launch a Dreamcast game in Flycast standalone with no saved mapping. Open the Button Map: it says "Flycast", shows the defaults, and they match what the buttons do in game (A, B, X, Y, L2/R2 as L/R, Start).
 - [ ] 2. In Flycast's own menu, remap a button and save. Reopen the Button Map: it shows "Mapping: SDL_Thimsy Gamepad.cfg" and the new bind.
-- [ ] 3. Launch an N64 game in Mupen64Plus (GLideN64). The built-in controls play the game (A, B, Z, Start, d-pad; the C buttons are on the right stick, so on the ARC they need step 5's pad).
+- [ ] 3. Pick Mupen64Plus (GLideN64) for Nintendo 64 in Game Systems (Joey64 is the default, CU-JOEY64-LINUX-2), then launch an N64 game. The built-in controls play the game (A, B, Z, Start, d-pad; the C buttons are on the right stick, so on the ARC they need step 5's pad).
 - [ ] 4. Open the Button Map over it: "Mupen64Plus", the profile's binds, matching step 3.
 - [ ] 5. Merge a USB Xbox pad and repeat 3 and 4: the analog stick and C buttons work on the pad's sticks.
 - [ ] 6. Delete the Thimsy section from `/usr/share/mupen64plus/InputAutoCfg.ini` on a dev image: the Button Map says Mupen64Plus uses the keyboard.
@@ -59,14 +59,14 @@ Mupen64Plus must build first (plan item 3 pins GLideN64). On an ARC-D or ARC-S:
 - [ ] Host scenarios for W12: a system made with the card out stays local after the card returns, and one made with the card in reaches the card; a device-only `psx` auto-added from `/sdcard/ROMs/psx` and a card with its own `psx` (one `psx`, the card's name and icon with this device's launch fields, its games listed once, and the device's `psx` entry in `nano_systems.json` byte for byte as before), and the same with the device's `psx` in a folder the card's does not scan (that folder in the view's `deviceSources`, its games in the one `psx`); then card A taken out and card B, with no `psx`, adopted (the device's `psx`, its folder and its emulator shown as before card A); a device-only `new_system` with a `romDir` and platform the card's `new_system` does not share (the device's shown as `new_system_2`, `New System 2`, while `nano_systems.json` keeps `new_system`, its name, `romDir` and icon file; a rename of it in the view saved as the user's; two devices' `New System` with one ROM folder name are one system since OA-60); an icon imported for the card's `new_system` going to `new_system_2.png`, and removing the card's system leaving the device's icon and showing the held system again; a boot before the card mounts giving the same view as after; a different custom system with no folders of its own and a card system with its `romDir` that removes a different default folder (the card's games may show in both: the view only, nothing stored); `esdeSystemsJson` and `esdeStoreWriteCustomSystems` writing no device-only system (both use `nanosys::cardSystems`); a heal at boot before the card mounts leaving the restored built-ins out of `deviceOnly`; one gamelist unreadable while the others import; two Nano processes picking at once; and a first run of the new C++ tests (`NanoSystemsMergedView.*`, `NanoLabelImport.*`, `NanoFileLock.*`, `TwoProcessesLoseNoChange` among them).
 - [ ] Host scenarios for W14-code (OA-60), at the next build window: Move ES-DE to microSD with systems added before it (no store) onto a card with no `nano/systems.json` (all of them in the card's `nano/systems.json` and, in folders ES-DE has no system for, `custom_systems/es_systems.xml`; none left `deviceOnly` in `nano_systems.json`; one shown under a view id stored under that id) and onto a card that has a list (the card's list unchanged, the device's own shown beside it); a device-only `ps1` and a card's `psx` (one entry, the card's name and icon, this device's emulator, the games of both once; `nano_systems.json` keeps the device's `ps1` as it was); two of the card's PlayStation systems (the one with the device system's id shows it); a device-only system named like a card's one ("New System 2" in the view, the stored name unchanged, a rename saved as the user's); removing the card's entry that holds two device-only systems (both shown again); a first run of `NanoSystemsMergedView.OnePlatformWhateverTheIds` and `ADifferentSystemWithTheSameNameGetsANumber`.
 
-### parity-02: the full systems list (#123): written, uncompiled
+### parity-02: the full systems list (#123): host-tested, device checks open
 
 - [ ] Build check: `linux/build.sh`'s asset step (`systems`) runs `scripts/nano_systems.py --linux` without an error, its log names the dropped systems (gc, wii, n3ds, xbox, ps2, androidgames), it writes `gammaos/nano_systems.json` into the export, and the image has `/usr/share/thimsy/system/etc/gammaos/nano_systems.json` (35 systems). `NanoSystemsHeal_test`'s `TakeImageDefaults.*` and `FindImageDefault.*` pass in `check-unit`; the Android build compiles `NanoMenuXmb.cpp`, `NanoMenuPS3EmuCatalog.cpp` and `NanoSystemsHeal.cpp` at the next AOSP window. Flagged for cherry-pick to nano-144 after the AOSP job.
 - [x] Host scenario `systems_seed_linux.jsonl` (in CI since 2026-12-22): the seeded file carries `mgba_libretro_android.so` and `fceumm_libretro_android.so`, and Saturn is `noEmulator`.
 - [ ] Device check 1 (ARC-D and ARC-S): on a fresh card, Game Systems lists the 35 kept systems plus Ports, and `/usr/share/thimsy/system/etc/gammaos/nano_systems.json` is there.
 - [ ] Device check 2 (ARC-D and ARC-S): the home shows a system for each pack-in game whose emulator is installed, Sega CD and 32X among them and, with #124's light set, the Atari, PC Engine and MSX ones.
 - [ ] Device check 3 (ARC-D and ARC-S): the GBA pack-in game starts in RetroArch with `mgba` (RetroArch's Quick Menu > Information), not gpSP.
-- [ ] Device check 4 (ARC-D and ARC-S): a system whose emulator is not installed on the device (Saturn on an image built without `BR2_PACKAGE_YABASANSHIRO2`) is not shown on the home and is off in Game Systems.
+- [ ] Device check 4 (ARC-D and ARC-S): no system of the image's list is off for want of an emulator (each has an installed default); Saturn is shown once its folder has a game, and the game starts in YabaSanshiro 2. A system with no emulator on the device (GameCube, from the `nano/systems.json` of a card set up on Android; the image's own list has none) is not shown on the home and is off in Game Systems.
 - [ ] Device check 5 (ARC-D and ARC-S): after Restore Default Settings and the wizard, the same list comes back.
 
 ## Linux handhelds
@@ -354,7 +354,7 @@ Round 2 (2026-12-14):
 
 - [ ] Build check (OA-36): `nano/test/unit/NanoEmuDefs_test.cpp` (host unit tests), `nano/platform/linux/tests/emulators_test.cpp` (`make -f platform.mk`, with `mk.d/emu-defs.mk`), the Linux image (`thimsy-emulators`), and the Android build at the next AOSP window: `NanoEmuDefs.cpp` joins gammaos-nano's srcs (compiled, not called), `platform/firmware/EmulatorPaths.cpp` comes in by the glob, `NanoMenuXmb.cpp`, `NanoMenuPS3Data.h`, `NanoMenuPS3Menu.cpp`, `NanoBiosWorker.cpp/.h` and `NanoBiosInstall.cpp` call the seam. Flagged for cherry-pick to nano-144 after the AOSP job.
 - [ ] Android review: on the Cube, after the build, ScummVM's games still list and a game removed in ScummVM goes; a multi-disc PlayStation game still offers the playlist to RetroArch (Beetle PSX HW) and the disc to YabaSanshiro; Install Your Own BIOS Files still reports and installs as in test 48 (the manifest in `/data/system/nano_bios`); the two DraStic rows still show only with drastic-nano and read as before in a translated language.
-- [ ] parity-03: no `drastic` file under `/usr/share` on a fresh card; the DS pack-in starts in melonDS DS (frame rate recorded on ARC-S 1 GB and ARC-D 2 GB); the user-supplied DraStic route in `mods/emulators/README.md` starts a DS game once picked in Game Systems.
+- [ ] parity-03: no `drastic` file under `/usr/share` on a fresh card; the DS pack-in starts in SeedlessDS, the `nds` default (CU-SEEDLESS-LINUX-8), and in melonDS DS once that is picked in Game Systems (frame rate of each recorded on ARC-S 1 GB and ARC-D 2 GB); the user-supplied DraStic route in `mods/emulators/README.md` starts a DS game once picked in Game Systems.
 - [ ] Phase 0, the standalones' command lines: PPSSPP's SDL build takes `--fullscreen` and keeps its memory stick in `$HOME/.config/ppsspp` (LIBRARY-FORMAT.md 4.18's verify); ScummVM takes `--fullscreen --config=<file> <target>`. Fix `mods/emulators/*.json`, not code.
 
 ### Catch-up MEDIA-CORE: the Linux media back end on FFmpeg (2026-12-08): written, uncompiled
@@ -577,11 +577,11 @@ Round 2 (2026-12-14):
 
 ## Android and Linux parity (OA-72)
 
-### SeedlessDS's own screens (parity item 21): the way in written, uncompiled; the screens not written yet
+### SeedlessDS's own screens (parity item 21): written and pinned (CU-SEEDLESS-PIN-6); no device yet
 
 - [ ] **Host, in CI:** `NanoQuickEmuMenu_test`, `NanoDsLayout_test`'s per-game names, `gamemenu_test`, thimsy-padd's `hotkey_router_test`, `router_lease_test`, `protocol_tables_test` and the `action-menu` replay golden (written by hand: check the first CI run's output), `test_hotkey_profiles.py`.
 - [x] **Host scenario** `overlay_emu_menu.jsonl` (in CI since 2026-12-22).
-- [ ] **Device (RG ARC-D / ARC-S):** the design's checks 1 to 12 (`docs/linux/design/parity-21-seedlessds-screens.md`, "Device"), once plan item 17 and the fork's 21a and 21b are in the image. Check 1 times the 500 ms thaw: the SeedlessDS menu must open on the resumed game, not on a paused one.
+- [ ] **Device (RG ARC-D / ARC-S):** the design's checks 1 to 12 (`docs/linux/design/parity-21-seedlessds-screens.md`, "Device") and TODO.md's list for this item. Check 1 times the 500 ms thaw: the SeedlessDS menu must open on the resumed game, not on a paused one.
 
 - [ ] **Comic manuals on Android at the build window (PA-65, OA-42).** `NanoManual` and the comic path in `NanoMenuPdf.cpp` are written on `linux-next` (W8-COMIC); after the cherry-pick, check a `.cbz` and a `.cb7` manual on the Cube, and that a `.cbr` is refused with a message. The fixtures `test/fixtures/archive/comic.cbz` and `comic.cbr` (CU-PDF-9) are in `gammaos_nano_archive_tests`' data glob.
 
@@ -641,12 +641,12 @@ Round 2 (2026-12-14):
 - [ ] ARC panel 59.96 Hz: rows show, BFI halves shown rate, flicker as designed.
 - [ ] Docked 120 Hz: content/black alternating, no drops at 60 fps.
 - [ ] Live toggle/mode/black-floor mid-game.
-- [ ] Menu up stops BFI, close resumes.
+- [ ] The Quick Menu stops BFI, closing it resumes. A volume step, a toast and Show Touches over the game do not stop it: the flicker goes on evenly under them, and the bar goes by itself also while the game loads.
 - [ ] RetroArch/SDL event pacing; bypassing game fallback hold logged.
 - [ ] Shader on: shader once per shown frame, black replaces shaded copy.
 - [ ] Shader off, a fast-moving game at 60 fps on the 59.96 Hz panel: no torn or half-drawn shown frames (each shown frame is the hook's copy).
 
-## Keep Running in Background (parity item 19, KEEPRUN): written, uncompiled; the marker ships off
+## Keep Running in Background (parity item 19, KEEPRUN): host-tested, no device yet; the marker ships off
 
 Host tests are in `tests/run.sh cxx` and `linux` (capabilities, gamepause, launcher, emulators, run_state,
 protocol, stage_core, launch, router_lease, libthimsy config). Device checks, from
@@ -658,7 +658,11 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
   the plane hook logs its re-target. Repeat with PPSSPP and a game. (Checks 1 and 2 are Q7's test: if
   they fail, the option stays off and PARITY records the gap.)
 - [ ] **3. Park PPSSPP with game A, start game B in PPSSPP.** A closes through its ladder (its save is on
-  disk), then B starts.
+  disk), then B starts. The same from the Quick Menu over a RetroArch game.
+- [ ] **3b. The same in SeedlessDS, with another DS layout (then a swap, then a dock to a TV) picked in Nano
+  while A is parked.** B starts in the new layout, sized for the screen it is on; the log has `its parked
+  launch ended after N ms`, then `ds layouts: com.seedlessds.app` without `running`. A key bound in A's own
+  key map is still bound in B.
 - [ ] **4. Park an app, play and quit a RetroArch game.** The app is still parked; resume it.
 - [ ] **5. Back held 3 s over the kept app; Close App over a resumed kept app.** Home, the app kept; the
   close ends it at once.
@@ -669,7 +673,21 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
 - [ ] **9. The home's menu sounds play while an app with sound is parked.**
 - [ ] **10. ARC-S: no Keep Running row in any app's options; Quick Menu > Home closes the app.**
 
-### Per-app Screen Orientation (parity item 20, ORIENT-APP): written, uncompiled, device checks owed
+### Web browser (parity item 18, CU-BROWSER): Nano's, padd's and the session's side host-tested; Cog and WPE WebKit not built; no device yet
+
+- [ ] The first Buildroot build of `features/web-browser.fragment` (`thimsy-wpewebkit`, `libwpe`, `wpebackend-fdo`, `cog` and their dependencies): it builds on every tier, and the package hashes match the downloads.
+- [ ] The four Cog patches (`linux/gpl/patches/thimsy-cog/0.18.5`) apply to the pinned Cog and compile, and the WPE input-method calls 0002 uses are the ones the pinned WebKit has.
+- [ ] The root's size with the browser, recorded in `docs/linux/firmware-sizes.md`, fits the 1 GiB EROFS slot. If it does not, the design's build without multimedia is used and recorded in PARITY.md.
+- [ ] The design's device checks 1 to 13 (`docs/linux/design/parity-18-web-browser.md`, "Testing"), on the ARC-D and the ARC-S.
+- [ ] WebKit's bubblewrap sandbox starts (no sandbox error in the launch's log, a page's process in its own namespaces).
+- [ ] The picture and touch are right for each panel turn (the design's guess about Cog's rotation parameter), and Screen Orientation turns the browser live.
+- [ ] Browser Mode moves and scrolls as on Android at the same settings: the pointer, the stick wheel, the held d-pad's speeding up; cursor mode is still on after the Quick Menu, and each change of it shows the banner (CU-GROUP-PARITY-B-5).
+- [ ] Nano's keyboard opens on the field's text and, for Ctrl+L, on the current address; empty and masked for a password.
+- [ ] Internet Browser, Internet Search and Go to URL over a running game replace it with the browser; Go to URL with the browser kept running opens that page (CU-GROUP-PARITY-B-2).
+- [ ] The memory pressure limits (300 and 450 MB) and the 200 MB MemAvailable floor are set from device check 6's numbers.
+- [ ] A download is refused with a message.
+
+### Per-app Screen Orientation (parity item 20, ORIENT-APP): host-tested; the RetroArch and SDL patches not built in CI; device checks owed
 
 - [ ] 1. PortMaster's GUI, options > Screen Orientation > Portrait: it opens on the panel unturned; `THIMSY_PANEL_ROTATION=0` in its environment.
 - [ ] 2. Over a running SNES game, Quick Menu > Display > Screen Orientation > Portrait: the game turns when the menu closes, without restarting; the next SNES game starts portrait; Default returns it to Nano's setting.
@@ -678,8 +696,8 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
 - [ ] 5. Over ScummVM, Quick Menu > Screen Orientation > Portrait: it turns at once, letterboxed; the next launch is full-screen portrait with no copy.
 - [ ] 6. GPU time per frame and frame time with and without the live turn on ScummVM and on a `hook` port, recorded for ORIENT-APP-3's cost.
 - [ ] 7. ARC-D: touch lands where the finger is in a turned SDL program.
-- [ ] A1 (Android, nano-144): over a RetroArch game and a PPSSPP game, the Quick Menu row turns the game when the menu closes, and the next game of that emulator starts turned.
-- [ ] Host test owed (libthimsy-plane `make check-shell`): a custom preset (a geometry-drawing global shader) on an atomic game that sets the plane's rectangle, then `turn 270` while the game is paused: the re-shade and the next frames shade the whole frame (no committed geometry) and the fitted copy places it (`plan_geometry_locked` checks `tp_turn_active()` first).
+- [ ] A1 (Android, nano-144, once 539ef555, 5e017304, 76dbdac9 and the group review's commit with `gameTurn` are cherry-picked there): over a RetroArch game and a PPSSPP game, the Quick Menu row turns the game when the menu closes, and the next game of that emulator starts turned.
+- [x] Host test (libthimsy-plane `make check-shell`, `turn_live_geometry` and `turn_live_scaled`): a custom preset on an atomic game that sets the plane's rectangle, then `turn 270` while the game is paused: the re-shade and the next frames shade the whole frame, and the fitted copy, the mode's size, is placed over the whole mode with a rectangle of its own; `turn 0` puts the game's back.
 
 ### Fixes before the first image (CU-FIRST-IMAGE): device checks owed
 
@@ -691,3 +709,4 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
 - [ ] 6. RetroArch's audio at Linux's 64 ms and at Android's 128 ms on the slowest device (RK3326), and touch in RetroArch's own menu: decide whether the file should say more (CU-FIRST-IMAGE-5).
 - [ ] 7. FBNeo (`sf2`, `kof98`), a GBA game on mGBA and a SNES game on bsnes each start; each core's name and version is in RetroArch's log.
 - [ ] 8. Start a theme download in the Theme Downloader, leave it, and start a game at once: the game starts and no `nano` crash is in the log (CU-FIRST-IMAGE-7). On Android too, once nano-144 has it.
+- [ ] 9. The browser opens an https page (example.org) and plays a video (libsoup's TLS and GStreamer's GL library, CU-FIRST-IMAGE-9). Before that, its compile has to finish once: none had by 2026-12-23.

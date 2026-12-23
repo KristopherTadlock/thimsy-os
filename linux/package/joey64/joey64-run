@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# Starts Joey64 for Thimsy (CU-JOEY64-LINUX-2; mods/emulators/joey64.json's and joey64-app.json's argv[0]).
+# Starts Joey64 for Thimsy (CU-JOEY64-LINUX-2; mods/emulators/joey64.json's argv[0]).
 #
 # Run by the launch as the game's user. It
 #   1. answers Joey64's first-run questions while Joey64 has no launcher DataStore yet (first-run.sh, which

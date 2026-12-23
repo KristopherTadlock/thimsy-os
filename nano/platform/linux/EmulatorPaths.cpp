@@ -35,6 +35,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <cutils/properties.h>
@@ -42,6 +43,7 @@
 
 #include "Emulators.h"
 #include "NanoBiosWorker.h"
+#include "NanoDsLayoutIo.h"
 #include "NanoEmuDefs.h"
 #include "NanoPlatform.h"
 #include "Volumes.h"
@@ -190,102 +192,16 @@ void dsLayoutPlacesFor(const std::string& pkg, const std::vector<emudefs::Defini
     p->seedlessData = data;
     p->seedlessVersion = seedlessPrefsVersion(prefsVersion);
     p->seedlessDual = false;
+    p->seedlessRotation = 0;   // Thimsy's SDL turns the window: the panel, and the user's Screen Orientation
     p->melonVersion = -1;
     p->melonShader = false;
     p->azaharShader = false;
-    p->io = plainFileIo(root);
+    p->io = android::nanodsl::fileIo(root);
 }
 
-namespace {
-
-bool readPlain(const std::string& full, std::string* out) {
-    const int fd = open(full.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0) return false;
-    struct stat st;
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > (16 << 20)) {
-        close(fd);
-        return false;
-    }
-    out->clear();
-    char buf[16384];
-    ssize_t n;
-    while ((n = read(fd, buf, sizeof buf)) > 0) out->append(buf, (size_t)n);
-    close(fd);
-    return n == 0;
-}
-
-// The file replaced through a temporary beside it: written, synced, renamed over. errno, 0 when done.
-int replacePlain(const std::string& full, const std::string& text, bool mustExist) {
-    struct stat st;
-    mode_t mode = 0644;
-    if (lstat(full.c_str(), &st) == 0) {
-        if (!S_ISREG(st.st_mode)) return EINVAL;   // a link or a folder is never written through
-        mode = st.st_mode & 07777;
-    } else if (mustExist) {
-        return errno;
-    }
-    const std::string tmp = full + ".thimsy-tmp";
-    unlink(tmp.c_str());
-    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
-    if (fd < 0) return errno;
-    size_t done = 0;
-    while (done < text.size()) {
-        const ssize_t n = write(fd, text.data() + done, text.size() - done);
-        if (n <= 0) {
-            const int err = n < 0 ? errno : EIO;
-            close(fd);
-            unlink(tmp.c_str());
-            return err;
-        }
-        done += (size_t)n;
-    }
-    if (fchmod(fd, mode) != 0 || fsync(fd) != 0) {
-        const int err = errno;
-        close(fd);
-        unlink(tmp.c_str());
-        return err;
-    }
-    close(fd);
-    if (rename(tmp.c_str(), full.c_str()) != 0) {
-        const int err = errno;
-        unlink(tmp.c_str());
-        return err;
-    }
-    return 0;
-}
-
-}  // namespace
-
-android::nanodsl::Io plainFileIo(const std::string& root) {
-    android::nanodsl::Io io;
-    io.read = [root](const std::string& path, std::string* out) { return readPlain(root + path, out); };
-    io.write = [root](const std::string& path, const std::string& text) {
-        std::string old;
-        if (readPlain(root + path, &old) && old == text) return 0;
-        return replacePlain(root + path, text, true);
-    };
-    io.create = [root](const std::string& path, const std::string& text) {
-        return replacePlain(root + path, text, false);
-    };
-    io.isDir = [root](const std::string& path) {
-        struct stat st;
-        return stat((root + path).c_str(), &st) == 0 && S_ISDIR(st.st_mode);
-    };
-    io.mkdirs = [root](const std::string& path) {
-        const std::string full = root + path;
-        for (size_t i = root.size() + 1; i <= full.size(); i++) {
-            if (i != full.size() && full[i] != '/') continue;
-            const std::string part = full.substr(0, i);
-            struct stat st;
-            if (stat(part.c_str(), &st) == 0) {
-                if (!S_ISDIR(st.st_mode)) return ENOTDIR;
-                continue;
-            }
-            if (mkdir(part.c_str(), 0755) != 0 && errno != EEXIST) return errno;
-        }
-        return 0;
-    };
-    return io;
+android::nanodsl::Size launchedSize(android::nanodsl::Size native, int rotation) {
+    if (rotation == 90 || rotation == 270) std::swap(native.w, native.h);
+    return native;
 }
 
 bool romSeedPlainFoldersFor(const std::vector<emudefs::Definition>& defs, const std::string& package) {
