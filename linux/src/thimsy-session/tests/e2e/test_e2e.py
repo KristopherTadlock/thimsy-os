@@ -1620,8 +1620,8 @@ class UsbTransfer(SessionCase):
         self.assertEqual(conf.count("storage "), 16)
         wait_for(lambda: self.gadget("UDC") == "fcc00000.usb", what="the UDC bound")
         pid = int(self.r.read("/run/thimsy/usb/umtprd.pid").strip())
-        self.assertEqual(self.prop("sys.thimsy.usb.responder"), str(pid))
-        self.assertEqual(self.prop("sys.thimsy.usb.state"), "connecting")
+        wait_for(lambda: self.prop("sys.thimsy.usb.responder") == str(pid), what="the responder named")
+        wait_for(lambda: self.prop("sys.thimsy.usb.state") == "connecting", what="connecting")
         # The host configures the device.
         self.r.write("/sys/class/udc/fcc00000.usb/state", "configured\n")
         wait_for(lambda: self.prop("sys.thimsy.usb.state") == "connected", what="connected")
@@ -2015,7 +2015,7 @@ class SystemModules(PersistKeys, SessionCase):
         wait_for(lambda: self.r.read("/run/fake-hw/hostname") != "", what="the host name at start")
         self.set_persist("persist.gammaos.nano.system_name", "Kris's Pad")
         wait_for(lambda: self.r.read("/run/fake-hw/hostname") == "kris-s-pad\n", what="the new host name")
-        self.assertIn("SystemName: host name kris-s-pad", self.log())
+        self.logs("SystemName: host name kris-s-pad")
 
     def test_09_restore_default_settings_reboots(self):
         self.assertEqual(self.ask(9, "factory-reset"), "ok")
