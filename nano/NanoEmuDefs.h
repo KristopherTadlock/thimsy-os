@@ -83,7 +83,7 @@ struct Rotation {
 struct Close {
     CloseStep step = CloseStep::Sigterm;
     std::string key;    // CloseStep::Key: the evdev key name (KEY_ESC)
-    int graceMs = 3000; // then SIGKILL
+    int graceMs = 3000; // this step's wait; then SIGTERM, 3 s more and the kill (thimsy-stage's ladder)
 };
 
 // One launch.linux entry.

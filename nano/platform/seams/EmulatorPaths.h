@@ -136,9 +136,9 @@ bool romSeedWriterOnPlatform(const std::string& package);
 // RetroArch stays "" everywhere (the menu's, through Launcher::retroarchFiles). The host: "".
 std::string romSeedSettingsFile(const std::string& package);
 // CU-JOEY64-LINUX-5: whether this platform gives `package` plain folders (absolute paths, no grant), so
-// the writer's plain form edits the file (NanoRomSeed.h Writer::mergePlain: Joey64's rom_folders_linux).
+// the writer's plain form edits the file (NanoRomSeed.h Writer::mergePlain: Joey64's rom_folders as paths).
 // The firmware and the host: false (Android's apps read folders through grants). Linux: true for Joey64,
-// whose Linux build reads plain paths from its own DataStore key (the fork's item 4 section 7).
+// whose Linux build reads plain paths from the DataStore key that holds tree URIs on Android.
 bool romSeedPlainFolders(const std::string& package);
 // A writer's version note (NanoRomSeed.h Writer::versionNote: YabaSanshiro 2's
 // app_metadata.xml, set before its settings so its first start does not reset them);

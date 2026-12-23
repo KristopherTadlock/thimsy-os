@@ -12,7 +12,7 @@
         "hook": "linked",
         "display": "kms",
         "sdl": true,
-        "rotation": {"mode": "sdl"},
+        "rotation": {"mode": "none"},
         "first_frame_timeout_s": 60,
         "close": {"step": "sigterm", "grace_ms": 15000},
         "exit_key": "hotkey+start"

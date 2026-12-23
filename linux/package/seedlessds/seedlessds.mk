@@ -8,29 +8,50 @@
 # the owner's app fork, KristopherTadlock/SeedlessDS, whose linux/ folder is
 # the SDL2 frontend, with its core submodule pointed at the owner's core fork
 # (KristopherTadlock/SeedlessDS-Core) at the commit that carries the core's
-# Linux platform layer (SEEDLESS_PLATFORM=linux), based on core e5cd9c1
-# (CU-SEEDLESS-LINUX-2). thimsy-os keeps no SeedlessDS source: this recipe
-# only builds the pinned fork commit.
-#
-# TODO(parity-17 fork work): the version is the app fork's commit that holds
-# linux/ and the repointed core submodule. Neither fork has that commit yet
-# (app fork main is 437c7f8, 1.0.4 without linux/; core fork mainSub is
-# e5cd9c1 with the Android platform only), and the fork work needs the
-# owner's clearance to clone and push. Until it is pinned, lint_packages.py
-# reports the package as pending and an image build refuses it.
-SEEDLESSDS_VERSION = TODO
+# Linux platform layer (SEEDLESS_PLATFORM=linux): core
+# 0a951ef28c324016b363ffcea0cef4576cdb1256 (CU-SEEDLESS-LINUX-2).
+# thimsy-os keeps no SeedlessDS source: this recipe only builds the pinned
+# fork commit (branch linux/frontend).
+SEEDLESSDS_VERSION = 00e46d75193279a89227f7e346e4e80653269a42
 SEEDLESSDS_SITE = https://github.com/KristopherTadlock/SeedlessDS.git
 SEEDLESSDS_SITE_METHOD = git
 # The core (and its Lua 5.3.0 submodule) come with the app: legal-info keeps
 # the git tarball with its submodules, the source offer for all of them.
 SEEDLESSDS_GIT_SUBMODULES = YES
 SEEDLESSDS_SUBDIR = linux
-SEEDLESSDS_LICENSE = GPL-3.0-or-later (SeedlessDS, SeedlessDS-Core), MIT (Lua), BSD-2-Clause (libarchive), LGPL-3.0 (unarr), Public Domain (LZMA SDK)
-SEEDLESSDS_LICENSE_FILES = LICENSE LICENSING.md core/LICENSE core/third_party/LICENSES.md
+SEEDLESSDS_LICENSE = GPL-3.0-or-later (SeedlessDS, SeedlessDS-Core, melonDS Wi-Fi and game database), MIT (Lua, ENet, SMAA), BSD-2-Clause (libarchive, replacement BIOS), BSD-3-Clause (FXAA), Apache-2.0 (BLAKE2 in libarchive), LGPL-3.0 (unarr), GPL-2.0-or-later (shaders), Public Domain (LZMA SDK, PPMd, Quilez and Scanline shaders)
+# The forks' own texts, then the app's notices for what the Linux build
+# compiles in or installs (lua.h ends with Lua's licence).
+SEEDLESSDS_LICENSE_FILES = \
+	LICENSE \
+	LICENSING.md \
+	core/LICENSE \
+	core/third_party/LICENSES.md \
+	core/third_party/enet/LICENSE \
+	core/third_party/melonds_wifi/LICENSE \
+	core/third_party/lua/lua.h \
+	app/src/main/assets/licenses/00-SeedlessDS-notices.txt \
+	app/src/main/assets/licenses/Apache-2.0.txt \
+	app/src/main/assets/licenses/BIOS-BSD-2-Clause.txt \
+	app/src/main/assets/licenses/FXAA-BSD-3-Clause.txt \
+	app/src/main/assets/licenses/GPL-2.0.txt \
+	app/src/main/assets/licenses/GPL-shader-notices.txt \
+	app/src/main/assets/licenses/HQ2X-GPL.txt \
+	app/src/main/assets/licenses/Scale2X-GPL.txt \
+	app/src/main/assets/licenses/SMAA.txt \
+	app/src/main/assets/licenses/Quilez-public-domain.txt \
+	app/src/main/assets/licenses/Scanline-public-domain.txt \
+	app/src/main/assets/licenses/libarchive-notices.txt \
+	app/src/main/assets/licenses/unarr-notices.txt \
+	app/src/main/assets/licenses/unarr-authors.txt \
+	app/src/main/assets/licenses/LGPL-3.0.txt \
+	app/src/main/assets/licenses/LZMA-public-domain.txt \
+	app/src/main/assets/licenses/melonDS-WiFi.txt \
+	app/src/main/assets/licenses/melonDS-game-database.txt
 SEEDLESSDS_DEPENDENCIES = host-pkgconf thimsy-sdl2 libegl libgles zlib
 
 # The core's third-party archives, which its CMake would fetch at configure
-# time (core/third_party/CMakeLists.txt, read at e5cd9c1 on 2026-12-21: the
+# time (core/third_party/CMakeLists.txt, read at 0a951ef2 on 2026-12-22: the
 # same URLs and SHA-256 pins). Buildroot builds offline, so they are
 # downloads of this package, hashed in seedlessds.hash, and copied into the
 # build folder, where the core's CMake checks their SHA-256 again and unpacks
