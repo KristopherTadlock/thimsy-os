@@ -257,6 +257,14 @@ void main() {
       expect(opened, ['/ws/logs']);
       await tap(tester, key('space-cancel'));
       expect(key('space-dialog'), findsNothing);
+      // With the dialog gone, the page still says why the install stopped.
+      expect(
+        find.descendant(
+          of: key('run-error'),
+          matching: find.text(en.spaceTitle),
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a failed clean shows its log', (tester) async {

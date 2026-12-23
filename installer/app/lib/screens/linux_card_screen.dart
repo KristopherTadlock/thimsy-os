@@ -342,7 +342,7 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
           label: Text(l.linuxWriteCard),
         ),
         const SizedBox(height: 12),
-        RunView(card, showUnsupportedHost: true),
+        RunView(card),
         if (card.ok && !s.cardRunDry) ...[
           const SizedBox(height: 12),
           Notice(
@@ -451,7 +451,6 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
         const SizedBox(height: 12),
         RunView(
           storage,
-          showUnsupportedHost: true,
           errorExtra: (e) =>
               e.code == 'cancelled' ? l.linuxStorageCancelled : null,
         ),

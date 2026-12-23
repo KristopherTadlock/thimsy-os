@@ -162,7 +162,8 @@ class GuideList extends StatelessWidget {
 }
 
 /// Live view of a streaming engine command: stage, progress, prompts,
-/// errors and the log.
+/// errors and the log. The error a run ended with is always shown here,
+/// also when the shell shows a dialog about it: the dialog gets closed.
 class RunView extends StatelessWidget {
   final RunState run;
   final String idleText;
@@ -173,12 +174,6 @@ class RunView extends StatelessWidget {
   /// Added to the error notice's text, for the error the run ended with.
   final String? Function(ErrorEvent e)? errorExtra;
 
-  /// Show an `unsupported_host` error here instead of leaving it to the
-  /// needs-Windows dialog, and a `not_enough_space` error instead of leaving
-  /// it to the workspace's dialog (the Linux card job, where those dialogs
-  /// would name the wrong computer and the wrong drive).
-  final bool showUnsupportedHost;
-
   /// How many log lines are shown, the last ones: they are laid out again
   /// with every event. "Copy details" and the log file have them all.
   static const shownLogLines = 500;
@@ -188,7 +183,6 @@ class RunView extends StatelessWidget {
     this.idleText = '',
     this.errorAction,
     this.errorExtra,
-    this.showUnsupportedHost = false,
   });
 
   @override
@@ -224,27 +218,34 @@ class RunView extends StatelessWidget {
     if (run.prompt != null) {
       children.add(const SizedBox(height: 12));
       children.add(
-        Notice(
-          key: const ValueKey('prompt'),
-          icon: Icons.back_hand,
-          title: run.prompt!.title,
-          body: run.prompt!.body,
-          color: scheme.tertiary,
+        // Read out by a screen reader when it appears, as is the error.
+        Semantics(
+          container: true,
+          liveRegion: true,
+          child: Notice(
+            key: const ValueKey('prompt'),
+            icon: Icons.back_hand,
+            title: run.prompt!.title,
+            body: run.prompt!.body,
+            color: scheme.tertiary,
+          ),
         ),
       );
     }
     final e = run.error;
-    if (e != null &&
-        (showUnsupportedHost ||
-            (e.code != 'unsupported_host' && e.code != 'not_enough_space'))) {
+    if (e != null) {
       children.add(const SizedBox(height: 12));
       children.add(
-        ErrorNotice(
-          key: const ValueKey('run-error'),
-          error: e,
-          run: run,
-          extra: errorExtra?.call(e),
-          action: errorAction?.call(e),
+        Semantics(
+          container: true,
+          liveRegion: true,
+          child: ErrorNotice(
+            key: const ValueKey('run-error'),
+            error: e,
+            run: run,
+            extra: errorExtra?.call(e),
+            action: errorAction?.call(e),
+          ),
         ),
       );
     }
