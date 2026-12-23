@@ -1043,7 +1043,7 @@ void Router::setIntercept(bool on) {
     }
     updateGate();  // the other players: the menu is player 1's
     chords_.setMenuShown(on);
-    propagateTriggerChord();  // the menu shown or hidden ends or resumes a trigger chord
+    propagateTriggerChord();  // the menu ends a trigger chord; its close resumes one begun over the game
     hot_.setHeld(on, asleep_, now_, &hotOut_);
     // The menu took the pad (a summon or a lease request, the Power-hold raise among them): a
     // key_hold key is let go, as Android lets one go whenever the Quick Menu opens (HOTKEYS.md "Held

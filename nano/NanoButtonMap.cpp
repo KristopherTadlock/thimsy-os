@@ -133,13 +133,6 @@ int axisFromName(const std::string& n) {
     return !n.empty() && end && *end == '\0' && v >= 0 && v < 64 ? (int)v : -1;
 }
 
-int parseHex(const std::string& s) {
-    if (s.empty() || s.size() > 8) return -1;
-    char* end = nullptr;
-    const long v = strtol(s.c_str(), &end, 16);
-    return end && *end == '\0' && v >= 0 ? (int)v : -1;
-}
-
 int jsonCode(const njson::Value* v, bool android) {
     if (!v) return -1;
     if (v->isNumber()) return v->asInt(-1);
@@ -189,28 +182,6 @@ std::string keycodeName(int keycode) {
 std::string keyboardKeyText(int keycode) {
     for (const auto& k : kKeyNames) if (k.code == keycode && k.text) return k.text;
     return std::string();
-}
-
-bool parseDeviceId(const std::string& s, DeviceId* out) {
-    // vendor:product:descriptor:name; the name is the rest and may hold ':'.
-    const size_t a = s.find(':');
-    if (a == std::string::npos) return false;
-    const size_t b = s.find(':', a + 1);
-    if (b == std::string::npos) return false;
-    const size_t c = s.find(':', b + 1);
-    DeviceId d;
-    d.vendor = parseHex(s.substr(0, a));
-    d.product = parseHex(s.substr(a + 1, b - a - 1));
-    if (d.vendor < 0 || d.product < 0 || d.vendor > 0xffff || d.product > 0xffff) return false;
-    if (c == std::string::npos) {
-        d.descriptor = s.substr(b + 1);
-    } else {
-        d.descriptor = s.substr(b + 1, c - b - 1);
-        d.name = s.substr(c + 1);
-    }
-    if (d.name.size() > 256 || d.descriptor.size() > 128) return false;
-    *out = d;
-    return true;
 }
 
 bool padSpecFromJson(const std::string& json, PadSpec* out) {

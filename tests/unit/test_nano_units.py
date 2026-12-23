@@ -43,10 +43,11 @@ TEST_WARN = ["-Wno-dangling-else"]
 # The overlay's game launch, and the launch queued behind a move: with the arcade remap's core and ROM
 # and a multi-disc game's disc index file, run once the game under the overlay is closed.
 LAUNCH_GAME_CALL = ("    overlayLaunchCommand(pkg, cmd, true, arcade ? coreSo : std::string(), arcade ? romPath : std::string(),\n"
-                    "                         discIndex);\n")
-QUEUED_LAUNCH_CALL = "overlayLaunchCommand(q.pkg, q.cmd, q.game, q.arcadeCore, q.arcadeRom, q.discIndex);"
+                    "                         discIndex, keys);\n")
+QUEUED_LAUNCH_CALL = "overlayLaunchCommand(q.pkg, q.cmd, q.game, q.arcadeCore, q.arcadeRom, q.discIndex, q.keys);"
 # Headers a program's helper includes besides its own, written beside it.
 PROGRAM_HEADERS = {
+    "triggerkeys": ("NanoTriggerGate.h",),      # the press and release points, shared with thimsy-padd
     "writebuffer": ("NanoWriteBufferCap.h",),   # the sizes and sysctls, shared with thimsy-session (W40-D8f)
 }
 # Each program: the helper's sources and its test.
@@ -2060,11 +2061,12 @@ class ArcadeRemapWiring(util.TestCase):
         self.assertIn(LAUNCH_GAME_CALL, added)
         self.assertIn("    const bool arcade = !standalone && !coreSo.empty();\n", added)
         # Queued behind a move of emulator files, the launch keeps its game.
-        self.assertIn("mLaunchQueued = queue ? QueuedLaunch{pkg, amCmd, game, arcadeCore, arcadeRom, discIndex} : QueuedLaunch();",
+        self.assertIn("mLaunchQueued = queue ? QueuedLaunch{pkg, amCmd, game, arcadeCore, arcadeRom, discIndex, keys} : QueuedLaunch();",
                       added)
         self.assertIn("    " + QUEUED_LAUNCH_CALL + "\n", SdAdoptWiring.added(patch, "NanoSdMove.cpp"))
         self.assertIn("    struct QueuedLaunch {\n"
                       "        std::string pkg, cmd; bool game = false; std::string arcadeCore, arcadeRom; DiscIndexWrite discIndex;\n"
+                      "        LaunchKeys keys;\n"
                       "    };\n", SdAdoptWiring.added(patch, "NanoMenu.h"))
 
     def test_the_overlay_writes_the_disc_index_after_closing_the_game(self):
@@ -2203,12 +2205,12 @@ class MoveGateWiring(util.TestCase):
                          section_new_side(patch, f"{NANO}/NanoMenuOverlay.cpp"))
         self.assertIn("void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& amCmd, bool game,\n"
                       "                                    const std::string& arcadeCore, const std::string& arcadeRom,\n"
-                      "                                    const DiscIndexWrite& discIndex) {\n"
+                      "                                    const DiscIndexWrite& discIndex, const LaunchKeys& keys) {\n"
                       "    // A BIOS install runs: emulators are being written.\n"
                       "    if (biosWorkerBusy()) { showLaunchBusyToast(); return; }\n", overlay)
         self.assertIn("    if (overlayLaunchWaits(pkg, game)) {\n"
                       "        const bool queue = emuQuietMoveRunning() || !(emuSdAdopting() || emuMoveRunning());\n"
-                      "        mLaunchQueued = queue ? QueuedLaunch{pkg, amCmd, game, arcadeCore, arcadeRom, discIndex} : QueuedLaunch();\n",
+                      "        mLaunchQueued = queue ? QueuedLaunch{pkg, amCmd, game, arcadeCore, arcadeRom, discIndex, keys} : QueuedLaunch();\n",
                       overlay)
         self.assertIn("    if (biosWorkerBusy() || ((emuSdAdopting() || emuMoveRunning()) && !emuQuietMoveRunning())) {\n",
                       overlay)
@@ -2556,8 +2558,8 @@ class LaunchHangWiring(util.TestCase):
         cold = o.index("        const bool cold = startsApp")
         self.assertIn('pkg != "com.gammaos.drasticsf"', o[cold:cold + 200])
         sets = o[cold:o.index("mOverlayLaunchStartedMs = uptimeMillis();", cold) + 50]
-        self.assertLess(sets.index('"sys.gammaos.nano.win_drawn_pkg", cold ? "" : pkg.c_str()'), sets.index('"sys.gammaos.nano.launch_app"'))
-        self.assertLess(sets.index('"sys.gammaos.nano.launch_start_ms"'), sets.index('"sys.gammaos.nano.launch_app"'))
+        self.assertLess(sets.index('"sys.gammaos.nano.win_drawn_pkg", cold ? "" : pkg.c_str()'), sets.index("commitLaunch(LaunchTuple().app(pkg.c_str()));"))
+        self.assertLess(sets.index('"sys.gammaos.nano.launch_start_ms"'), sets.index("commitLaunch(LaunchTuple().app(pkg.c_str()));"))
         self.assertIn("mOverlayLaunchWatch = cold;", sets)
         # Warm by any of three signs: a kept app, the app in front, a process of it (one missed lookup is not "cold").
         self.assertIn("!backgroundHas(pkg) && overlayResolveForegroundPkg() != pkg &&", o[cold:cold + 400])
@@ -2595,7 +2597,7 @@ class LaunchHangWiring(util.TestCase):
         failed = o[at:o.index("    mDisplayDirty = true;\n}\n", at)]
         # The signals clear before the stop (it cannot start the app again), then the menu is the launcher and says so.
         # Parity item 4: the stop is the platform's giveUp; Android's is the detached force-stop it was.
-        self.assertLess(failed.index('"sys.gammaos.nano.app_launched", "0"'), failed.index("nanoseam::overlaylaunch::giveUp(pkg)"))
+        self.assertLess(failed.index("clearLaunchSignals();"), failed.index("nanoseam::overlaylaunch::giveUp(pkg)"))
         self.assertLess(failed.index("nanoseam::overlaylaunch::giveUp(pkg)"), failed.index('overlayStayAsLauncher("launch failed")'))
         give_up = self.seam[self.seam.index("void giveUp(const std::string& pkg) {"):]
         give_up = give_up[:give_up.index("\n}\n")]

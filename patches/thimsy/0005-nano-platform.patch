@@ -10198,10 +10198,10 @@ index 00000000000..ef347bf5f20
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Boot.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Boot.cpp
 new file mode 100644
-index 00000000000..178f3f81baf
+index 00000000000..78c597c8fa7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Boot.cpp
-@@ -0,0 +1,234 @@
+@@ -0,0 +1,235 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + * Copyright (C) 2026 The Thimsy OS Project
@@ -10428,6 +10428,7 @@ index 00000000000..178f3f81baf
 +    bool quickResumeReady(const std::string&) override {
 +        return isQrRomStorageReady() && isRaConfigVolumeReady();
 +    }
++    void quickResumeStarting() override {}   // RetroArch's own Auto Load State loads it
 +};
 +
 +}  // namespace
@@ -17928,10 +17929,10 @@ index 00000000000..70237da3271
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/ControlCenter.h b/frameworks/base/cmds/gammaos-nano/platform/seams/ControlCenter.h
 new file mode 100644
-index 00000000000..d36e5e03dc2
+index 00000000000..f01b75bc255
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/ControlCenter.h
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,93 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -17973,7 +17974,9 @@ index 00000000000..d36e5e03dc2
 +//   come from device.json's panels.touch, by video port (ro.thimsy.device.panels.touch.<port>), the
 +//   main panel's the top one as for the backlights; "" when the device names none.
 +// - A screenshot of the panel the app or game is on: the firmware's `screencap` of the content
-+//   display into /sdcard/Pictures/Screenshots. Linux has none yet, so the tile does not show.
++//   display into /sdcard/Pictures/Screenshots. Linux's is the plane hook's picture of the game's
++//   panel, written into Pictures/Screenshots of the internal storage by platform/linux/Screenshot.cpp
++//   (CU-SHOT-1).
 +//
 +// readVolume, readPanelVolumes, setVolume, setPanelVolumes and screenshot may fork a shell and wait
 +// on a binder call on the firmware: a worker thread, or debounced (the Control Center sends a

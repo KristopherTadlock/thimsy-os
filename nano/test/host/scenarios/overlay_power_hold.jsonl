@@ -17,9 +17,12 @@
 {"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}}, "within_ms": 10000}
 {"expect": {"event": {"ev": "pause", "op": "resume_target", "package": "com.retroarch.aarch64"}}, "within_ms": 5000}
 {"set_prop": {"sys.thimsy.key.power_long": "10"}, "note": "raise again, then the 7 s shutdown begins"}
-{"expect": {"event": {"ev": "pause", "op": "pause"}}, "within_ms": 10000}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true}, "after": {"ev": "overlay", "op": "hide"}}, "within_ms": 10000}
+{"expect": {"event": {"ev": "pause", "op": "pause"}, "after": {"ev": "pause", "op": "resume_target"}}, "within_ms": 10000, "note": "held again"}
+{"expect_prop": {"key": "sys.gammaos.nano.show_overlay", "equals": "1"}, "within_ms": 5000}
 {"set_prop": {"sys.thimsy.shutdown_started": "1"}}
-{"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}}, "within_ms": 10000, "note": "the game is let go so it can save on its close"}
+{"expect": {"event": {"ev": "pause", "op": "abandon", "exit_key": true}, "after": {"ev": "pause", "op": "pause"}}, "within_ms": 10000, "note": "the game is let go so it can save on its close"}
+{"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}, "after": {"ev": "overlay", "op": "show"}}, "within_ms": 10000}
 {"expect_prop": {"key": "sys.gammaos.nano.show_overlay", "equals": "0"}, "within_ms": 5000}
 {"expect": {"exited": false}, "note": "the overlay starts no shutdown of its own"}
 {"quit": true}

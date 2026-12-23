@@ -4124,11 +4124,9 @@ if (sRingPrimedCount >= 2) {
                             }
                         }
 
-                        // parity-07 one-shot: the Linux Launcher reads and clears this, adding
-                        // savestate_auto_load to this launch only. Not handoff_fired, which
-                        // stays set for the whole boot.
-                        if (!nanoplat::get().boot->quickResumePreview())
-                            property_set("sys.thimsy.launch.resume", "1");
+                        // parity-07: the launch fired below loads the saved state. Not
+                        // handoff_fired, which stays set for the whole boot.
+                        nanoplat::get().boot->quickResumeStarting();
 
                         // Fire the DIRECT handoff exactly like the native
                         // path: handoff_fired stops a respawned nano from
