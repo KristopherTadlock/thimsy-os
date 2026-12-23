@@ -164,15 +164,16 @@ TEST(OverlayPauseDriver, RetroArchCmdFallsBackToItsFallback) {
 }
 
 TEST(OverlayPauseDriver, TheClockNeverFreezes) {
-    // Freeze App Under Clock pauses through the game's own lifecycle, as nano-144 does: appctl becomes
-    // lifecycle, for the driver and for the fallback; a profile's other drivers stay.
+    // Freeze App Under Clock pauses through the game's own lifecycle, as nano-144 does: appctl and
+    // sigstop become lifecycle, for the driver and for the fallback; a profile's other drivers stay.
     EXPECT_EQ(Driver::kLifecycle, clockChoice(choiceFrom("appctl", "none")).first);
     EXPECT_EQ(Driver::kNone, clockChoice(choiceFrom("appctl", "none")).fallback);
     const Choice ra = clockChoice(choiceFrom("retroarch_cmd", "appctl"));
     EXPECT_EQ(Driver::kRetroArchCmd, ra.first);
     EXPECT_EQ(Driver::kLifecycle, ra.fallback);
     EXPECT_EQ(Driver::kNone, clockChoice(choiceFrom("appctl", "lifecycle")).fallback);   // the same twice
-    EXPECT_EQ(Driver::kSigStop, clockChoice(choiceFrom("sigstop", "")).first);
+    EXPECT_EQ(Driver::kLifecycle, clockChoice(choiceFrom("sigstop", "")).first);
+    EXPECT_EQ(Driver::kLifecycle, clockChoice(choiceFrom("retroarch_cmd", "sigstop")).fallback);
 }
 
 TEST(OverlayPauseDriver, ASameOrUnknownFallbackIsNone) {
@@ -1356,9 +1357,9 @@ TEST(SuspendRetry, EveryAnswerOfTheServiceEndsEachRequestAsItShould) {
         {1, Sent::kOk, Sent::kFailed, Sent::kFailed},         // partly frozen: held; partly thawed: not let go
         {2, Sent::kFailed, Sent::kFailed, Sent::kFailed},     // unsupported
         {3, Sent::kFailed, Sent::kFailed, Sent::kFailed},     // refused
-        {4, Sent::kFailed, Sent::kOk, Sent::kOk},             // not running
+        {4, Sent::kNoNeed, Sent::kOk, Sent::kOk},             // not running
         {5, Sent::kFailed, Sent::kFailed, Sent::kFailed},     // denied
-        {6, Sent::kFailed, Sent::kOk, Sent::kFailed},         // a later request won: nothing left to resume
+        {6, Sent::kNoNeed, Sent::kOk, Sent::kFailed},         // a later request won: nothing left to do
         {7, Sent::kRetry, Sent::kFailed, Sent::kFailed},      // nothing frozen, binder busy
         {-1, Sent::kFailed, Sent::kFailed, Sent::kFailed},    // no service
         {-2, Sent::kUnknown, Sent::kUnknown, Sent::kUnknown}, // no answer in time: it may still land
@@ -1605,4 +1606,78 @@ TEST(DualFocus, OnlyAMenuOrKeyboardTheUserOpenedTakesTheMouse) {
     // What comes by itself leaves a game played with a mouse its mouse.
     for (RaiseKind k : {RaiseKind::Prompt, RaiseKind::Toast, RaiseKind::Clock})
         EXPECT_FALSE(raiseTakesMouse(k)) << static_cast<int>(k);
+}
+
+// ---- PR 160: the header's review ----
+
+TEST(OverlayPauseQueue, AWaitBehindARetryWaitsThoughAnotherGamesResumeComesAfterIt) {
+    // The screens are about to swap back under g (waitSent) while g's suspend waits to be tried again, and
+    // the menu over another app closes meanwhile: that resume runs, but the wait still ends only once g has
+    // been tried again, or the screens changed under a running game.
+    Request resumeOther = req(Kind::kResume);
+    resumeOther.target = pkg("other");
+    FakeDrivers d;
+    d.engages[Driver::kAppCtl] = Sent::kRetry;
+    PauseWorker w(d);
+    PauseQueue q;
+    q.post(pauseReq(pkg("g")));
+    PauseQueue::Next n = q.take(w.remembers(), 0);
+    const Outcome o = w.handle(n.request);
+    ASSERT_TRUE(q.scheduleRetry(n, o.retryRequest, 200));
+    const uint64_t wait = q.post(req(Kind::kWait));
+    const uint64_t resume = q.post(resumeOther);
+    EXPECT_EQ(0, q.nextDueMs(0));
+    n = q.take(w.remembers(), 0);
+    EXPECT_EQ(Kind::kResume, n.request.kind);
+    w.handle(n.request);
+    q.finish(n);
+    EXPECT_TRUE(q.done(resume));
+    EXPECT_FALSE(q.done(wait));
+    EXPECT_EQ(200, q.nextDueMs(0));   // and now only the retry is next
+    d.engages.clear();
+    n = q.take(w.remembers(), 200);
+    EXPECT_EQ(Outcome::kPaused, w.handle(n.request).what);
+    q.finish(n);
+    n = q.take(w.remembers(), 200);
+    EXPECT_EQ(Kind::kWait, n.request.kind);
+    q.finish(n);
+    EXPECT_TRUE(q.done(wait));
+}
+
+TEST(OverlayPauseWorker, ARaiseOverAnotherAppSendsAnUnansweredResumeAgain) {
+    // The earlier game is not in any hold after this: its resume must still arrive.
+    FakeDrivers d;
+    PauseWorker w(d);
+    w.handle(pauseReq(pkg("a.b")));
+    d.undos[Driver::kAppCtl] = Sent::kUnknown;
+    d.calls.clear();
+    EXPECT_EQ(Outcome::kPaused, w.handle(pauseReq(pkg("c.d"))).what);
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"undo appctl a.b", "later appctl a.b", "forget appctl", "choice c.d",
+                                                 "engage appctl c.d"}));
+}
+
+TEST(OverlayPauseWorker, AnAppThatEndedOrWasLetRunIsNotHandedToTheFallback) {
+    // The game ended as the menu rose, or nano-rescue let it run: the profile's fallback would put the pause
+    // activity in front of whatever is there now.
+    for (int answer : {status::kNotRunning, status::kSuperseded}) {
+        FakeDrivers d;
+        d.choice = choiceFrom("appctl", "lifecycle");
+        d.engages[Driver::kAppCtl] = sentOutcome(AppCtlOp::kSuspend, answer);
+        PauseWorker w(d);
+        EXPECT_EQ(Outcome::kLeftRunning, w.handle(pauseReq(pkg("g"))).what) << answer;
+        EXPECT_EQ(d.calls, (std::vector<std::string>{"choice g", "engage appctl g"})) << answer;
+        EXPECT_FALSE(w.held()) << answer;
+    }
+}
+
+TEST(OverlayPauseWorker, LetRunContinuesAStoppedGame) {
+    // sigstop: a stopped game can lay itself out for a turn or save no more than a frozen one.
+    FakeDrivers d;
+    d.choice = choiceFrom("sigstop", "");
+    PauseWorker w(d);
+    w.handle(pauseReq(pkg("g")));
+    d.calls.clear();
+    EXPECT_EQ(Outcome::kLetRun, w.handle(req(Kind::kLetRun)).what);
+    EXPECT_EQ(d.calls, (std::vector<std::string>{"undo sigstop g", "forget sigstop"}));
+    EXPECT_FALSE(w.held());
 }

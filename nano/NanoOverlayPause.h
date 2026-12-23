@@ -377,6 +377,9 @@ inline const char* driverName(Driver d) {
     return "none";
 }
 
+// Whether d stops the app's processes: it can do nothing itself (save, lay itself out) until let run.
+inline bool freezes(Driver d) { return d == Driver::kAppCtl || d == Driver::kSigStop; }
+
 // `name` as a driver; `otherwise` for "" and for a name it does not know.
 inline Driver driverFromName(const std::string& name, Driver otherwise) {
     if (name == "appctl") return Driver::kAppCtl;
@@ -407,10 +410,10 @@ inline Choice choiceFrom(const std::string& driver, const std::string& fallback)
 
 // The PSP clock's choice from the profile's: never a freeze. Freeze App Under Clock pauses the game
 // through its own lifecycle, as nano-144 does (pspClockFreezeApp: "NOT SIGSTOP or the cgroup
-// freezer"), so appctl becomes lifecycle; a profile's other drivers stay.
+// freezer"), so appctl and sigstop become lifecycle; a profile's other drivers stay.
 inline Choice clockChoice(Choice c) {
-    if (c.first == Driver::kAppCtl) c.first = Driver::kLifecycle;
-    if (c.fallback == Driver::kAppCtl) c.fallback = Driver::kLifecycle;
+    if (freezes(c.first)) c.first = Driver::kLifecycle;
+    if (freezes(c.fallback)) c.fallback = Driver::kLifecycle;
     if (c.fallback == c.first) c.fallback = Driver::kNone;
     return c;
 }
@@ -563,6 +566,8 @@ struct Target {
 enum class Sent {
     kOk,        // it took effect
     kFailed,    // it did not (a definite answer)
+    kNoNeed,    // a suspend of an app that has ended, or that a later request already let run: nothing
+                // to pause, so the profile's fallback is not tried either
     kUnknown,   // no answer in time: system_server may still carry it out (a binder call cannot be
                 // cancelled), so a suspend with no answer may freeze the app later
     kRetry,     // a suspend that froze nothing because the app's binder was busy (nano-144
@@ -599,6 +604,7 @@ inline Sent sentOutcome(AppCtlOp op, int st) {
     switch (op) {
     case AppCtlOp::kSuspend:
         if (st == status::kNotFrozen) return Sent::kRetry;
+        if (st == status::kNotRunning || st == status::kSuperseded) return Sent::kNoNeed;
         return st == status::kOk || st == status::kPartial ? Sent::kOk : Sent::kFailed;
     case AppCtlOp::kResume:
         return st == status::kOk || st == status::kNotRunning || st == status::kSuperseded ? Sent::kOk
@@ -704,26 +710,10 @@ class PauseQueue {
             if (isRetry(e.request)) return e.request.target;
         return Target();
     }
-    // When the front request may run: 0 when it may now (or nothing waits), else its due time.
-    // A request behind a waiting retry that may run now (its canceller was already taken with it,
-    // or a recover) makes this 0: take() reaches it.
+    // When a request may run: 0 when take() has one for now (or nothing waits), else the time the
+    // scheduled retry in front is due.
     int64_t nextDueMs(int64_t nowMs) const {
-        for (size_t i = 0; i < mQueue.size(); i++) {
-            const Request& r = mQueue[i].request;
-            if (!isRetry(r) || r.dueMs <= nowMs) return 0;
-            // A waiting retry: only a request behind it that neither cancels it (post() removed
-            // it then) nor waits for it may run first: a recover, or a resume/close of another
-            // game. A waitSent behind it waits.
-            for (size_t j = i + 1; j < mQueue.size(); j++) {
-                const Request& b = mQueue[j].request;
-                if (b.kind == Kind::kRecover) return 0;
-                if ((b.kind == Kind::kResume || b.kind == Kind::kClose) && b.target.valid() &&
-                    b.target != r.target)
-                    return 0;
-            }
-            return r.dueMs;
-        }
-        return 0;
+        return mQueue.empty() || runnableAt(nowMs) < mQueue.size() ? 0 : mQueue.front().request.dueMs;
     }
 
     // One step of the worker: the request to carry out (run), and the tickets it settles (its own,
@@ -747,12 +737,9 @@ class PauseQueue {
     //     must still undo the hold. `held` is PauseWorker::remembers(), which counts a menu hold let
     //     run and a scheduled retry too: its resume must still forget it. A resume of another game
     //     does not pair with this pause.
-    //   - A scheduled retry not yet due is stepped over only by a request that cancels it (post()
-    //     already removed it then) or a recover; a waitSent behind it waits, so the caller must not
-    //     take while nextDueMs says the retry is the next thing due.
+    //   - A scheduled retry not yet due is stepped over by what runnableAt says may go first.
     Next take(bool held, int64_t nowMs = 0) {
-        size_t at = 0;
-        while (at < mQueue.size() && isRetry(mQueue[at].request) && mQueue[at].request.dueMs > nowMs) at++;
+        const size_t at = runnableAt(nowMs);
         Next n;
         n.request = std::move(mQueue[at].request);
         n.ticket = mQueue[at].ticket;
@@ -799,6 +786,23 @@ class PauseQueue {
         uint64_t ticket;
     };
     static bool isRetry(const Request& r) { return r.kind == Kind::kPause && r.attempt > 0; }
+    // The request that may run at nowMs: the front one, unless it is a scheduled retry not due yet
+    // (scheduleRetry puts it in front). Then the first behind it that has nothing to do with it: a
+    // recover, or a resume or close of another game. What cancels it has removed it (post()), and a
+    // waitSent behind it waits, whatever comes after that. mQueue.size() when nothing may run.
+    size_t runnableAt(int64_t nowMs) const {
+        if (mQueue.empty()) return 0;
+        const Request& front = mQueue.front().request;
+        if (!isRetry(front) || front.dueMs <= nowMs) return 0;
+        for (size_t i = 1; i < mQueue.size(); i++) {
+            const Request& r = mQueue[i].request;
+            if (r.kind == Kind::kRecover) return i;
+            if ((r.kind == Kind::kResume || r.kind == Kind::kClose) && r.target.valid() &&
+                r.target != front.target)
+                return i;
+        }
+        return mQueue.size();
+    }
     // Whether posting `r` cancels a scheduled retry of `t`: the game is let go (a resume of it or
     // of every game, an abandon, a letRun, its close), or a new pause supersedes the old ask (the
     // same game with a new set of reasons, or another game raised over it).
@@ -966,7 +970,7 @@ class PauseWorker {
             mPending = Target();
             // Only a frozen app cannot do its part (its Esc save, a Quick Resume save, laying itself
             // out again). The other drivers' pauses leave it able to: their exits go through abandon.
-            if (mMenu.driver != Driver::kAppCtl) return Outcome();
+            if (!freezes(mMenu.driver)) return Outcome();
             if (r.closing.valid() && mMenu.target == r.closing) return Outcome();   // closed as it is
             return letRun(r.madeNs);
         case Kind::kClose: {
@@ -1103,8 +1107,8 @@ class PauseWorker {
             d = c.fallback;
             sent = engage(l, d, t, r.madeNs);
             if (sent == Sent::kRetry) return retryOutcome(o, r, d);
-            if (sent == Sent::kFailed) d = Driver::kNone;
         }
+        if (sent == Sent::kFailed || sent == Sent::kNoNeed) d = Driver::kNone;
         mPending = Target();
         if (d != Driver::kNone) {
             l.driver = d;
