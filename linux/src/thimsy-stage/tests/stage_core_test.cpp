@@ -1379,3 +1379,173 @@ TEST(StageCore, AParkedLaunchThatEndsLeavesTheNextLaunchsKeys) {
         EXPECT_EQ(count(end, ActKind::SetKey, kKeyGameStartMs), cleared);
     }
 }
+
+// ---- How a launch ends, and what each verb does to whom ----------------------------------------------
+
+TEST(StageCore, TheExitStatusesAreTheOnesTheSessionReads) {
+    // thimsy-session's Launch.cpp reads the numbers (4: the home with the launch_failed notice).
+    EXPECT_EQ(kExitDone, 0);
+    EXPECT_EQ(kExitSpawnFailed, 1);
+    EXPECT_EQ(kExitUnkillable, 3);
+    EXPECT_EQ(kExitSwitchFailed, 4);
+}
+
+// Once the old game of a switch is gone the player sees nothing until the next one draws: every way the
+// switch can fail ends the launch with status 4, so the home comes back and says so.
+TEST(StageCore, EveryFailedSwitchEndsTheLaunchWithStatus4) {
+    struct Way {
+        const char* name;
+        std::function<void(StageCore&)> fail;
+    };
+    const auto verb = [](StageCore& c, Ms now, const char* packet) { c.verb(now, parseVerb(packet), false); };
+    const auto next = [](StageCore& c) {
+        LaunchInfo info;
+        info.definition = "ppsspp";
+        info.kind = "standalone";
+        c.nextGame(1000, info, 0);
+    };
+    const std::vector<Way> ways = {
+        {"close", [&](StageCore& c) { verb(c, 1000, "close"); }},
+        {"close now", [&](StageCore& c) { verb(c, 1000, "close now"); }},
+        {"SIGTERM", [](StageCore& c) { c.terminate(1000); }},
+        {"overlay-reset", [&](StageCore& c) { verb(c, 1000, "overlay-reset"); }},
+        {"a hung menu",
+         [&](StageCore& c) {
+             verb(c, 1000, "heartbeat");
+             c.onTick(3000);
+         }},
+        {"the next game does not start",
+         [&](StageCore& c) {
+             next(c);
+             c.spawnFailed(1100, "no such definition");
+         }},
+        {"overlay-reset before the next game started",
+         [&](StageCore& c) {
+             next(c);
+             verb(c, 1100, "overlay-reset");
+         }},
+        {"close now before the next game drew",
+         [&](StageCore& c) {
+             next(c);
+             c.gameSpawned(1100, 200);
+             c.cgroupPopulated(1110);
+             verb(c, 8000, "close now");
+             c.gameExited(8010);
+             c.cgroupEmptied(8020);
+         }},
+    };
+    for (const Way& w : ways) {
+        SCOPED_TRACE(w.name);
+        Running r = betweenStage(false);
+        w.fail(r.core);
+        EXPECT_EQ(r.core.state(), StageCore::GameState::Gone);
+        EXPECT_EQ(count(r.core.overlayExited(9000), ActKind::Exit, kExitSwitchFailed), 1);
+    }
+}
+
+TEST(StageCore, APathInBetweenIsNotTheNextGamesFrame) {
+    Running r = betweenStage(false);
+    EXPECT_EQ(count(r.verb(1000, "path a"), ActKind::SetKey), 0);
+    EXPECT_FALSE(r.core.drawn());
+}
+
+TEST(StageCore, AFailedSpawnWaitsForTheOverlayToGo) {
+    StageCore c(StageConfig(), setupFor(false));
+    c.start(0);
+    c.overlayStarted(0, 50);
+    Acts a = c.spawnFailed(10, "no such definition");
+    EXPECT_EQ(count(a, ActKind::SignalOverlay, SIGTERM), 1);
+    EXPECT_EQ(count(a, ActKind::Exit), 0);
+    EXPECT_EQ(count(c.overlayExited(20), ActKind::Exit, kExitSpawnFailed), 1);
+}
+
+TEST(StageCore, SigtermBeforeTheGameStartedEndsTheLaunch) {
+    StageCore c(StageConfig(), setupFor(false));
+    c.start(0);
+    c.overlayStarted(0, 50);
+    EXPECT_EQ(count(c.terminate(10), ActKind::SignalOverlay, SIGTERM), 1);
+    EXPECT_EQ(count(c.overlayExited(20), ActKind::Exit, kExitDone), 1);
+}
+
+// A program that is missing or cannot run is given up like one that crashes, and the hotkey then opens the
+// emulator's own menu (path none).
+TEST(StageCore, ChildrenThatNeverStartAreGivenUp) {
+    StageCore c(StageConfig(), withRescue());
+    c.start(0);
+    Acts a;
+    Ms t = 0;
+    for (int i = 0; i < 5; ++i) {
+        a = c.overlayStarted(t, -1);
+        c.rescueStarted(t, -1);
+        if (i == 4) break;
+        t = c.overlay().restartAt();
+        Acts again = c.onTick(t);
+        ASSERT_EQ(count(again, ActKind::StartOverlay), 1) << i;
+        ASSERT_EQ(count(again, ActKind::StartRescue), 1) << i;
+    }
+    EXPECT_TRUE(c.overlay().gaveUp());
+    EXPECT_TRUE(c.rescue().gaveUp());
+    ASSERT_EQ(count(a, ActKind::SetKey, kKeyOverlayPath), 1);
+    EXPECT_EQ(a[indexOf(a, ActKind::SetKey, kKeyOverlayPath)].value, "none");
+    EXPECT_EQ(c.nextDeadline(), kNever);
+}
+
+TEST(StageCore, ACloseBeforeTheGameStartedIsDoneOnceItHas) {
+    StageCore c(StageConfig(), setupFor(false));
+    c.start(0);
+    c.overlayStarted(0, 50);
+    EXPECT_EQ(count(c.verb(5, parseVerb("close"), false).acts, ActKind::SignalGame), 0);
+    EXPECT_EQ(count(c.gameSpawned(10, 100), ActKind::SignalGame, SIGTERM), 1);
+}
+
+// The one signal or kill each close is meant to send, and nothing beside it.
+TEST(StageCore, ACloseDoesOneThingToTheGame) {
+    Running gentle(false);
+    Acts a = stagetest::effects(gentle.verb(0, "close"));
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(count(a, ActKind::SignalGame, SIGTERM), 1);
+    Running hard(false);
+    a = stagetest::effects(hard.verb(0, "close now"));
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(count(a, ActKind::CgroupKill), 1);
+}
+
+// `close now` does not save, so a session `close` it cuts short is not reported as one that ended.
+TEST(StageCore, ACloseNowAfterTheSessionsCloseReportsNothing) {
+    Running r(true);
+    r.channel(0, "close");
+    r.verb(100, "close now");
+    r.core.gameExited(200);
+    Acts a = r.core.cgroupEmptied(300);
+    EXPECT_EQ(r.core.state(), StageCore::GameState::Gone);
+    EXPECT_EQ(count(a, ActKind::ChannelSend), 0);
+}
+
+// The overlay sits in its wait for the park's answer: a close that overtakes the freeze gives it one, and
+// the game is thawed before its SIGTERM.
+TEST(StageCore, ACloseDuringAParksWaitAnswersThePark) {
+    Parkable p;
+    StageCore& c = p.r.core;
+    p.park(10);
+    Acts a = p.r.channel(20, "close");
+    EXPECT_EQ(count(a, ActKind::Reply, "error the game is closing"), 1);
+    ASSERT_EQ(count(a, ActKind::CgroupFreeze, 0), 1);
+    ASSERT_EQ(count(a, ActKind::SignalGame, SIGTERM), 1);
+    EXPECT_LT(indexOf(a, ActKind::CgroupFreeze), indexOf(a, ActKind::SignalGame));
+    EXPECT_TRUE(c.cgroupFrozen(30, true).empty());   // the freeze it no longer waits for
+    EXPECT_FALSE(c.parked());
+    EXPECT_EQ(count(c.onTick(600), ActKind::Reply), 0);
+}
+
+TEST(StageCore, AnUnparkFromStageSockIsRefused) {
+    Parkable p;
+    StageCore& c = p.r.core;
+    p.park(0);
+    c.cgroupFrozen(10, true);
+    Verb v;   // forged: parseVerb knows no such verb
+    v.kind = VerbKind::Unpark;
+    StageCore::Answer a = c.verb(100, v, false);
+    EXPECT_EQ(a.reply.compare(0, 5, "error"), 0);
+    EXPECT_TRUE(a.acts.empty());
+    EXPECT_TRUE(c.parked());
+}
