@@ -19,6 +19,8 @@
  * configs, pbuffer surfaces and contexts exist and can be made current; object names count up;
  * shaders compile and programs link; framebuffers are complete; glReadPixels returns zeros;
  * glGetError returns 0 and eglGetError EGL_SUCCESS; the glGet* queries write plausible limits.
+ * Objects belong to the context they were made in, and that context can be lost
+ * (glstub_lose_context): a name used in another context than its own is counted and printed.
  * Everything else is a generic stub that gen.py writes from the link's undefined symbols.
  *
  * No GL or EGL header is included (they are not installed everywhere this builds): the types below
@@ -66,6 +68,7 @@ static unsigned long sNextName = 1;     /* texture, buffer, framebuffer, ... nam
 static unsigned long sNextObject = 1;   /* shader and program names */
 static unsigned long sNextLocation = 0; /* uniform locations */
 static unsigned long sDraws = 0;
+static unsigned long sNextContext = 0; /* the last context made */
 
 static unsigned long next(unsigned long* counter) { return __atomic_add_fetch(counter, 1, __ATOMIC_RELAXED); }
 
@@ -88,6 +91,62 @@ static __thread EGLSurface tDraw, tRead;
 static __thread EGLContext tContext;
 static __thread EGLint tEglError = 0x3000; /* EGL_SUCCESS */
 
+/* ---- contexts and what lives in them ------------------------------------------------------------
+ *
+ * A context is a number from 1, 0 where none is current (the tests draw without one). Each object name
+ * remembers its context, so an object that is used in another one shows: real GL would draw whatever
+ * has that name there. After glstub_lose_context every context made so far is lost: eglMakeCurrent and
+ * eglSwapBuffers fail with EGL_CONTEXT_LOST, and GL calls do nothing. */
+
+enum { NAMES, OBJECTS, SPACES };            /* the two name counters */
+#define MAX_TRACKED (1u << 22)
+static uint16_t sOwner[SPACES][MAX_TRACKED]; /* context + 1, 0 when deleted or never made */
+#define MAX_CONTEXTS 65535
+static long sLive[MAX_CONTEXTS];
+static unsigned long sStale = 0;
+static unsigned long sLostUpTo = 0;          /* contexts up to this one are lost */
+
+static unsigned long contextIndex(EGLContext c) {
+    const uintptr_t v = (uintptr_t)c;
+    return v > 0x7000 ? ((v - 0x7000) / 16) % MAX_CONTEXTS : 0;
+}
+static int isLost(EGLContext c) {
+    const unsigned long i = contextIndex(c);
+    return i != 0 && i <= __atomic_load_n(&sLostUpTo, __ATOMIC_RELAXED);
+}
+
+void glstub_lose_context(void) {
+    __atomic_store_n(&sLostUpTo, __atomic_load_n(&sNextContext, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+}
+long glstub_live_objects(void) {
+    return __atomic_load_n(&sLive[__atomic_load_n(&sNextContext, __ATOMIC_RELAXED) % MAX_CONTEXTS], __ATOMIC_RELAXED);
+}
+unsigned long glstub_stale_uses(void) { return __atomic_load_n(&sStale, __ATOMIC_RELAXED); }
+
+static GLuint made(int space, unsigned long name) {
+    if (name < MAX_TRACKED && !isLost(tContext)) {
+        const unsigned long c = contextIndex(tContext);
+        __atomic_store_n(&sOwner[space][name], (uint16_t)(c + 1), __ATOMIC_RELAXED);
+        __atomic_add_fetch(&sLive[c], 1, __ATOMIC_RELAXED);
+    }
+    return (GLuint)name;
+}
+static void deleted(int space, GLuint name) {
+    if (name == 0 || name >= MAX_TRACKED || isLost(tContext)) return;
+    const unsigned long c = contextIndex(tContext);
+    if (sOwner[space][name] != c + 1) return;   /* not this context's: GL ignores it */
+    __atomic_store_n(&sOwner[space][name], 0, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&sLive[c], -1, __ATOMIC_RELAXED);
+}
+static void used(int space, GLuint name, const char* what) {
+    if (name == 0 || name >= MAX_TRACKED || isLost(tContext)) return;
+    const uint16_t owner = sOwner[space][name];
+    if (owner == 0 || owner == contextIndex(tContext) + 1) return;
+    if (__atomic_add_fetch(&sStale, 1, __ATOMIC_RELAXED) <= 50)
+        fprintf(stderr, "glstub: %s(%u): made in context %u, used in %lu\n", what, name, owner - 1u,
+                contextIndex(tContext));
+}
+
 /* ---- EGL -------------------------------------------------------------------------------------- */
 
 #define STUB_DISPLAY ((EGLDisplay)(uintptr_t)0xd15)
@@ -97,7 +156,6 @@ static __thread EGLint tEglError = 0x3000; /* EGL_SUCCESS */
 #define MAX_SURFACES 256
 static struct { EGLint w, h; } sSurfaces[MAX_SURFACES];
 static unsigned long sNextSurface = 0;
-static unsigned long sNextContext = 0;
 
 static EGLSurface makeSurface(EGLint w, EGLint h) {
     const unsigned long i = next(&sNextSurface) % MAX_SURFACES;
@@ -219,7 +277,28 @@ EGLContext eglCreateContext(EGLDisplay dpy, EGLConfig config, EGLContext share, 
     return (EGLContext)(uintptr_t)(0x7000 + next(&sNextContext) * 16);
 }
 
+EGLBoolean eglDestroyContext(EGLDisplay dpy, EGLContext ctx) {
+    UNUSED(dpy);
+    const unsigned long i = contextIndex(ctx);
+    if (i != 0 && !isLost(ctx) && sLive[i] > 0)
+        fprintf(stderr, "glstub: context %lu ends with %ld objects not deleted\n", i, sLive[i]);
+    return 1;
+}
+
+EGLBoolean eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
+    UNUSED(dpy), UNUSED(surface);
+    if (isLost(tContext)) {
+        tEglError = 0x300E; /* EGL_CONTEXT_LOST */
+        return 0;
+    }
+    return 1;
+}
+
 EGLBoolean eglMakeCurrent(EGLDisplay dpy, EGLSurface draw, EGLSurface read, EGLContext ctx) {
+    if (isLost(ctx)) {
+        tEglError = 0x300E; /* EGL_CONTEXT_LOST */
+        return 0;
+    }
     tDisplay = ctx ? dpy : 0;
     tDraw = ctx ? draw : 0;
     tRead = ctx ? read : 0;
@@ -380,8 +459,22 @@ void glGetQueryObjectui64vEXT(GLuint id, GLenum p, GLuint64* v) { UNUSED(id), UN
 /* ---- GL: objects ------------------------------------------------------------------------------ */
 
 static void genNames(GLsizei n, GLuint* names) {
-    for (GLsizei i = 0; names && i < n; i++) names[i] = (GLuint)next(&sNextName);
+    for (GLsizei i = 0; names && i < n; i++) names[i] = made(NAMES, next(&sNextName));
 }
+static void deleteNames(GLsizei n, const GLuint* names) {
+    for (GLsizei i = 0; names && i < n; i++) deleted(NAMES, names[i]);
+}
+
+void glDeleteTextures(GLsizei n, const GLuint* names) { deleteNames(n, names); }
+void glDeleteBuffers(GLsizei n, const GLuint* names) { deleteNames(n, names); }
+void glDeleteFramebuffers(GLsizei n, const GLuint* names) { deleteNames(n, names); }
+void glDeleteRenderbuffers(GLsizei n, const GLuint* names) { deleteNames(n, names); }
+void glDeleteVertexArrays(GLsizei n, const GLuint* names) { deleteNames(n, names); }
+void glDeleteVertexArraysOES(GLsizei n, const GLuint* names) { deleteNames(n, names); }
+void glDeleteQueries(GLsizei n, const GLuint* names) { deleteNames(n, names); }
+void glDeleteQueriesEXT(GLsizei n, const GLuint* names) { deleteNames(n, names); }
+void glDeleteShader(GLuint shader) { deleted(OBJECTS, shader); }
+void glDeleteProgram(GLuint program) { deleted(OBJECTS, program); }
 
 void glGenTextures(GLsizei n, GLuint* names) { genNames(n, names); }
 void glGenBuffers(GLsizei n, GLuint* names) { genNames(n, names); }
@@ -394,10 +487,10 @@ void glGenQueriesEXT(GLsizei n, GLuint* names) { genNames(n, names); }
 
 GLuint glCreateShader(GLenum type) {
     UNUSED(type);
-    return (GLuint)next(&sNextObject);
+    return made(OBJECTS, next(&sNextObject));
 }
 
-GLuint glCreateProgram(void) { return (GLuint)next(&sNextObject); }
+GLuint glCreateProgram(void) { return made(OBJECTS, next(&sNextObject)); }
 
 GLboolean glIsTexture(GLuint n) { return n != 0; }
 GLboolean glIsBuffer(GLuint n) { return n != 0; }
@@ -425,23 +518,30 @@ GLenum glCheckFramebufferStatus(GLenum target) {
 
 void glBindFramebuffer(GLenum target, GLuint fb) {
     UNUSED(target);
+    used(NAMES, fb, "glBindFramebuffer");
     tFramebuffer = fb;
 }
 
 void glBindRenderbuffer(GLenum target, GLuint rb) {
     UNUSED(target);
+    used(NAMES, rb, "glBindRenderbuffer");
     tRenderbuffer = rb;
 }
 
 void glBindTexture(GLenum target, GLuint tex) {
+    used(NAMES, tex, "glBindTexture");
     if (target == 0x0DE1 /* GL_TEXTURE_2D */) tTexture = tex;
 }
 
 void glActiveTexture(GLenum unit) { tActiveTexture = unit; }
 
-void glUseProgram(GLuint program) { tProgram = program; }
+void glUseProgram(GLuint program) {
+    used(OBJECTS, program, "glUseProgram");
+    tProgram = program;
+}
 
 void glBindBuffer(GLenum target, GLuint buffer) {
+    used(NAMES, buffer, "glBindBuffer");
     if (target == 0x8892 /* GL_ARRAY_BUFFER */) tArrayBuffer = buffer;
     if (target == 0x8893 /* GL_ELEMENT_ARRAY_BUFFER */) tElementBuffer = buffer;
 }

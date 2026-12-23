@@ -21,6 +21,7 @@
 // uWaveFade==0 and uHSVStrength==0) and are intentionally not carried over.
 
 #include "NanoMenuPS3Bg.h"
+#include "NanoFeatures.gen.h"
 #include "NanoMenuPS3.h"
 #include "NanoMenuPS3Particles.h"
 #include "platform/seams/Folders.h"
@@ -249,6 +250,7 @@ static float  sBgLumaEst = 0.5f;
 
 // quad VBO (fullscreen, pos.xy + uv)
 static GLuint sQuadVBO = 0;
+static GLuint sCompQuadVBO = 0;   // the composite quad (render)
 
 // ---------------------------------------------------------------------------
 // shaders
@@ -993,6 +995,10 @@ void shutdown() {
     sFbW = sFbH = sWorkW = sWorkH = 0; sWaveHalfEnabled = false;   // wave half-res state
     sScrimFreeze = false; sScrimEpoch = 1; sScrimLastEpoch = 0;
     sWaveSeqVBO = sWaveAttrVBO = sWaveIBO = sQuadVBO = 0;
+#if NANO_HAS_APP_WINDOW
+    glDeleteBuffers(1, &sCompQuadVBO);   // the app's context may be about to go (NanoMenu::windowContext)
+    sCompQuadVBO = 0;
+#endif
     sSeqCount = 0;
     sSeqFrames.clear();
     sWaveLut.clear(); sWaveLutMean.clear(); sWaveLutCols = 0;   // glitter-wave coupling LUT
@@ -1376,7 +1382,6 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
     // Composite quad lives in a VBO, recomputed only when the frame rect / panel
     // changes (on resize) rather than marshalled as a client-side array every
     // frame. The rotation is a uniform (sCompRot), not baked into the verts.
-    static GLuint sCompQuadVBO = 0;
     static float sCq0 = 2.f, sCq1 = 2.f, sCq2 = 2.f, sCq3 = 2.f;
     if (sCompQuadVBO == 0 || nx0 != sCq0 || nx1 != sCq1 || ny0 != sCq2 || ny1 != sCq3) {
         sCq0 = nx0; sCq1 = nx1; sCq2 = ny0; sCq3 = ny1;

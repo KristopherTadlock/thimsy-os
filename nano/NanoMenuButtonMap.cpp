@@ -23,6 +23,7 @@
 #define LOG_TAG "GammaOSNano"
 
 #include "NanoMenu.h"
+#include "NanoFeatures.gen.h"
 #include "NanoAbxy.h"
 #include "NanoPlatform.h"  // Cap::BrowserTabs for the browser rows (CU-BROWSER)
 
@@ -780,6 +781,16 @@ void NanoMenu::bmapOpenGameLabels(int sysIdx, const std::string& romPath) {
     ui->editClosesMap = true;
     mDisplayDirty = true;
 }
+
+#if NANO_HAS_APP_WINDOW
+void NanoMenu::bmapDropTex() {   // the map's picture: drawn again by the next frame
+    NanoBmapUi* ui = mBmap.get();
+    if (!ui || !ui->tex) return;
+    glDeleteTextures(1, &ui->tex);
+    ui->tex = 0;
+    ui->dirty = true;
+}
+#endif
 
 void NanoMenu::bmapClose(bool resumeApp, const char* why) {
     if (!bmapActive()) return;

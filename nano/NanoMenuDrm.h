@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "NanoFeatures.gen.h"
+#include "platform/seams/Window.h"   // nanoSwapBuffers
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -150,7 +151,15 @@ static constexpr int kMaxCrtcTrack = 8;
 
 extern int sDrmFd;
 extern std::vector<DrmDisplay> sDrmDisplays;
+// Nano draws to the display itself (feature::kScanout). Known to be false where a build has no such code, so
+// the compiler leaves out every branch that asks, and what those branches name need not exist.
+#if NANO_HAS_SCANOUT
 extern bool sDrmActive;
+extern bool sDrmZeroCopy;
+#else
+inline constexpr bool sDrmActive = false;
+inline constexpr bool sDrmZeroCopy = false;
+#endif
 extern int sDrmRotationDeg;
 // The user's turn of the DRM-direct home on top of the install rotation (the Screen Orientation row,
 // NanoCanvasTurn.h homeTurnFor; ORIENT W40-D4b). A platform sets it before readyToRun (Linux's
@@ -159,7 +168,6 @@ extern int sDrmHomeTurnDeg;
 // The turn the DRM-direct home draws with: sDrmRotationDeg and sDrmHomeTurnDeg (canvasturn::contentTurn).
 // sDrmRotationDeg alone stays the panel's install, which the PRIME y-flip rule reads.
 int drmContentTurnDeg();
-extern bool sDrmZeroCopy;
 extern bool sDrmGlRotation;
 extern bool sDrmYFlipForPrime;
 // User-requested orientation correction for panels that scan out mirrored
@@ -252,6 +260,12 @@ extern int sRingPrimedCount;
 // index.
 #define sAhbTarget           (sAhbRingPrimary[sRingRenderIdx])
 #define sAhbTargetSecondary  (sAhbRingSecondary[sRingRenderIdx])
+
+// The second screen has its ring: Nano draws to two displays itself.
+inline bool drmSecondRing() {
+    if constexpr (feature::kScanout) return sAhbTargetSecondary.glFbo != 0;
+    else return false;
+}
 
 extern int sDrmPrimaryIdx;
 extern int64_t sDrmRescanDeadlineNs;
@@ -350,6 +364,12 @@ void drmDrainPageFlipEvents();
 // persist.gammaos.primary.rgb_hex when in DRM mode + rgb.effect=follow. Cheap
 // no-op otherwise.
 void nanoRgbFollowSample();
+// The frame on Nano's own window, shown: through the Window seam where the system gives the window (the
+// Android app's), else EGL's swap.
+inline void nanoSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
+    if constexpr (feature::kAppWindow) nanoseam::window::present();
+    else eglSwapBuffers(dpy, surf);
+}
 inline void drmFrameBegin() {
     if (sDrmActive && sDrmZeroCopy) {
         drmBindNextFbo();
@@ -382,7 +402,7 @@ inline void drmFrameEnd(EGLDisplay dpy, EGLSurface surf) {
     } else if (sDrmActive) {
         // Non-zero-copy fallback: would need width/height. Skip.
     } else {
-        eglSwapBuffers(dpy, surf);
+        nanoSwapBuffers(dpy, surf);
     }
 }
 void drmPushFrame(uint32_t glWidth, uint32_t glHeight);

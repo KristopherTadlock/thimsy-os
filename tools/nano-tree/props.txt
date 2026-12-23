@@ -3,7 +3,6 @@
 # when the set changes. After a deliberate change, or a merge that brought new keys from nano-144:
 #   python3 tools/nano-tree/tests/test_nano_ratchets.py --update-props
 ctl.restart
-ctl.stop
 init.svc.gammaos-nano
 init.svc.gammaos-nano-overlay
 init.svc.gammaos-nano-scrape
@@ -353,7 +352,6 @@ persist.gammaos.nano.overlay.wave
 persist.gammaos.nano.overlay_home
 persist.gammaos.nano.perf.adpf
 persist.gammaos.nano.perf.fixedperf
-persist.gammaos.nano.perf.framerate
 persist.gammaos.nano.photo.folderview
 persist.gammaos.nano.pinned_pkgs
 persist.gammaos.nano.primary_display
@@ -380,7 +378,6 @@ persist.gammaos.nano.ps3xmb.wave_explicit
 persist.gammaos.nano.pspclock
 persist.gammaos.nano.pspclock.appdim
 persist.gammaos.nano.pspclock.appsrc
-persist.gammaos.nano.pspclock.capms
 persist.gammaos.nano.pspclock.facemsaa
 persist.gammaos.nano.pspclock.faceprof
 persist.gammaos.nano.pspclock.fpslog
@@ -390,12 +387,7 @@ persist.gammaos.nano.pspclock.glowmargin
 persist.gammaos.nano.pspclock.glowres
 persist.gammaos.nano.pspclock.lensres
 persist.gammaos.nano.pspclock.liveapp
-persist.gammaos.nano.pspclock.mirrorflip
-persist.gammaos.nano.pspclock.mirrorhz
-persist.gammaos.nano.pspclock.mirrorres
 persist.gammaos.nano.pspclock.noaccel
-persist.gammaos.nano.pspclock.nocap
-persist.gammaos.nano.pspclock.nomirror
 persist.gammaos.nano.pspclock.parallax
 persist.gammaos.nano.pspclock.parallax.dir
 persist.gammaos.nano.pspclock.parallax.strength
@@ -895,7 +887,6 @@ sys.gammaos.drastic_nano.state_bench
 sys.gammaos.drastic_nano.t3d_sync_rt
 sys.gammaos.drastic_nano.t3d_wait_budget_us
 sys.gammaos.drastic_nano.worker_cpus
-sys.gammaos.dualstack.active
 sys.gammaos.dualstack.enabled
 sys.gammaos.gamepad.calibrating
 sys.gammaos.gamepad.fg_live
@@ -920,7 +911,6 @@ sys.gammaos.nano.cache_op
 sys.gammaos.nano.cache_ready
 sys.gammaos.nano.cc.active
 sys.gammaos.nano.cc.bottomapp
-sys.gammaos.nano.clear_forced_size
 sys.gammaos.nano.clip_ready
 sys.gammaos.nano.clip_req
 sys.gammaos.nano.direct_test

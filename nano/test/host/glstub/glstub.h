@@ -33,6 +33,13 @@ void glstub_note_generic(const char* name, int* seen);
  * to each {"ev":"present"}. */
 unsigned long glstub_draw_count(void);
 
+/* Every context made so far is lost, as when the graphics driver starts again (any thread). */
+void glstub_lose_context(void);
+/* Objects made and not deleted in the last context made. */
+long glstub_live_objects(void);
+/* How often an object was used in another context than its own; each is printed. */
+unsigned long glstub_stale_uses(void);
+
 #ifdef __cplusplus
 }
 #endif

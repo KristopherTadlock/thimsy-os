@@ -13,6 +13,44 @@
    "seams": ["OverlayLayer", "OverlayLaunch", "MenuFeed", "Hud"]
   },
   {
+   "id": "compositor",
+   "title": "Nano's own layers on SurfaceFlinger, Android's screen composer",
+   "platforms": {
+    "firmware": "on",
+    "linux": {"off": "Nano draws to the display itself, and its overlay on a plane of its own"},
+    "android": {"off": "Android gives an app a window and keeps the screen composer to itself"}
+   }
+  },
+  {
+   "id": "scanout",
+   "title": "Drawing to the display itself",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "Android keeps the display to itself and gives an app a window"}
+   },
+   "sources": ["NanoMenuDrm.cpp", "NanoMenuDrmBuffers.cpp"]
+  },
+  {
+   "id": "decoder-textures",
+   "title": "Video shown straight from the decoder's memory",
+   "platforms": {
+    "firmware": "on",
+    "linux": "on",
+    "android": {"off": "needs Android's own window library, which an app may not use; each frame is copied"}
+   }
+  },
+  {
+   "id": "app-window",
+   "title": "A window the system gives Nano and may take away",
+   "platforms": {
+    "firmware": {"off": "Nano draws to the display itself, or on its own layer"},
+    "linux": {"off": "Nano draws to the display itself, and its overlay on a plane of its own"},
+    "android": "on"
+   },
+   "seams": ["Window"]
+  },
+  {
    "id": "cpu-quick-menu",
    "title": "The Quick Menu drawn without the graphics chip",
    "platforms": {
@@ -28,7 +66,7 @@
    "platforms": {
     "firmware": "on",
     "linux": "on",
-    "android": {"off": "planned: AL-05"}
+    "android": {"off": "an app draws on the one screen Android gives it a window on"}
    },
    "seams": ["Panels"]
   },

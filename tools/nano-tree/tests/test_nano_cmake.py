@@ -563,8 +563,14 @@ class Sections(Base):
         for need in ("core", "drm", "dropped_linux", "linux", "host", "scrape"):
             self.assertIn(need, used, "nano/CMakeLists.txt never reads [%s]" % need)
 
-    def test_firmware_is_never_compiled(self):
-        self.assertNotIn("NANO_SRC_firmware", self.text)
+    def test_of_the_firmware_only_the_host_compiles_the_layers(self):
+        """NanoMenu's own SurfaceFlinger code (platform/firmware/Sf*.cpp, AL-05) is in the host's build with
+        the firmware's features, against stand-ins; no other build has any of [firmware]."""
+        self.assertEqual(self.text.count("NANO_SRC_firmware"), 1)
+        host = self.text[self.text.index("if(NANO_BUILD_HOST)\n    if(NOT NANO_HOST_MAIN"):]
+        host = host[:host.index("\nendif()")]
+        self.assertIn('    if(_nano_features STREQUAL "firmware")\n        set(_window ${NANO_SRC_firmware})\n'
+                      '        list(FILTER _window INCLUDE REGEX "^platform/firmware/Sf[A-Za-z]*[.]cpp$")\n', host)
 
     def test_reads_the_lists_with_sources_cmake(self):
         calls = [c for c in self.cmds if c.name == "nano_read_sources"]
@@ -585,6 +591,7 @@ class Sections(Base):
                    "platform/linux/rescue/rescue_main.cpp", "platform/linux/padshell/PadShell.cpp",
                    "platform/linux/padshell/pad_shell_main.cpp",
                    "platform/linux/display/DrmBuffersGbm.cpp", "platform/linux/display/EglWraps.cpp",
+                   "platform/android/WindowMenu.cpp", "platform/android/WindowSurface.cpp",   # the host with the app's features
                    "test/host/headless/main_headless.cpp", "test/host/glstub/glue.c"}
         args = " ".join(a for c in self.cmds for a in c.args)      # code only, comments left out
         named = set(re.findall(r"[\w/]+\.(?:cpp|c)\b", args))

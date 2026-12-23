@@ -14,7 +14,9 @@ from tests.unit import test_dual_screen as dual
 
 NANO = dual.NANO
 OVERLAY = NANO + "NanoMenuOverlay.cpp"
+LAYER = NANO + "platform/firmware/SfOverlay.cpp"
 MENU = NANO + "NanoMenu.cpp"
+WINDOW = NANO + "platform/firmware/SfWindow.cpp"
 HEADER = NANO + "NanoMenu.h"
 RENDER = NANO + "NanoMenuRender.cpp"
 PS3 = NANO + "NanoMenuPS3Menu.cpp"
@@ -28,7 +30,7 @@ HOLD = "overlaypause::raiseHolds(property_get_bool(overlaypause::kSettingKey, ov
 
 class SwapRoles(dual.Sections):
     def test_the_monitor_gets_the_second_screen_surfaces_while_the_built_in_screen_is_main(self):
-        follow = dual.function(self.left(OVERLAY), "void NanoMenu::followDisplay0() {")
+        follow = dual.function(self.left(LAYER), "void NanoMenu::followDisplay0() {")
         self.assertIn('nanodock::derive(c, mainScreenNow() == "panel", mDualPanel,', follow)
         self.assertIn("setDualPanel(screens.dual, screens.dual ? ids[screens.secondIndex].value : 0);", follow)
         # The usual path is the same call as before: the panel beside a monitor is c.second.
@@ -37,9 +39,9 @@ class SwapRoles(dual.Sections):
         self.assertIn("if (c.monitor) {\n        s.index = c.second;", second)
         self.assertIn("panelIsMain && c.second < 0 && c.secondMonitor >= 0", second)
         # And at start-up.
-        self.assertIn('nanodisplay::secondScreen(choice, mainScreenNow() == "panel")', self.left(MENU))
-        self.assertNotIn("setDualPanel(choice.monitor && choice.second >= 0", self.left(MENU))
-        self.assertNotIn("setDualPanel(c.monitor && c.second >= 0", self.left(OVERLAY))
+        self.assertIn('nanodisplay::secondScreen(choice, mainScreenNow() == "panel")', self.left(WINDOW))
+        self.assertNotIn("setDualPanel(choice.monitor && choice.second >= 0", self.left(WINDOW))
+        self.assertNotIn("setDualPanel(c.monitor && c.second >= 0", self.left(LAYER))
 
     def test_one_flag_tells_the_arrangements_apart(self):
         header = self.left(HEADER)

@@ -1637,7 +1637,7 @@ bool NanoMenu::enterDrmSleep() {
     // showing content. pollInput runs on the render thread, which owns all
     // DRM/GL state, so this is race-free. Idempotent and harmless on the
     // legacy pre-boot_completed path that never suspended.
-    drmResumeRecommit();
+    if constexpr (feature::kScanout) drmResumeRecommit();
     {
         int sysfs_val = mBrightness * mMaxBrightness / 255;
         if (sysfs_val < 1) sysfs_val = 1;

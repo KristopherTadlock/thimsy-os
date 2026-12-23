@@ -220,3 +220,29 @@ TEST_F(HostControlTest, PacingFollowsTheRefreshRate) {
 }
 
 }  // namespace
+
+// AL-05: the lines that take the window away and give it back reach whoever holds it, and nothing else does.
+TEST_F(HostControlTest, WindowLinesReachTheirHandler) {
+    std::vector<std::string> got;
+    EXPECT_FALSE(handleControl("window lost"));   // no window here: the line is an error
+    setWindowHandler([&](const std::string& op, int w, int h) {
+        got.push_back(op + " " + std::to_string(w) + "x" + std::to_string(h));
+        return op != "bad";
+    });
+    EXPECT_TRUE(handleControl("window lost"));
+    EXPECT_TRUE(handleControl("window back 960 720"));
+    EXPECT_TRUE(handleControl("window count"));
+    EXPECT_TRUE(handleControl("context lost"));
+    ASSERT_EQ(got.size(), 4u);
+    EXPECT_EQ(got[0], "lost 0x0");
+    EXPECT_EQ(got[1], "back 960x720");
+    EXPECT_EQ(got[2], "count 0x0");
+    EXPECT_EQ(got[3], "context_lost 0x0");
+    EXPECT_FALSE(handleControl("window back 960"));
+    EXPECT_FALSE(handleControl("window back 960 720 1"));
+    EXPECT_FALSE(handleControl("window bad"));
+    EXPECT_FALSE(handleControl("window"));
+    EXPECT_FALSE(handleControl("context found"));
+    EXPECT_EQ(count("control_error"), 6u);
+    setWindowHandler(nullptr);
+}

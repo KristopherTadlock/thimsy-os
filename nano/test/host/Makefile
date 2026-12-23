@@ -286,7 +286,15 @@ HEADLESS_OFF := $(if $(filter android,$(HOST_FEATURES)),$(shell sed -n 's/^    \
 # the LZMA SDK and liba52's library are not here (DEPS.md), and Android's OTA check is never built.
 FEATURES_D := $(sort $(wildcard $(NANO)/cmake/features.d/*.cmake))
 HEADLESS_LEFT_OUT := $(shell sed -n 's/^ *set.NANO_FEATURE_FILES_[A-Z0-9_]* *\([A-Za-z0-9_./ ]*\).*/\1/p' $(FEATURES_D))
-HEADLESS_SRCS := $(filter-out $(HEADLESS_LEFT_OUT) $(HEADLESS_OFF),$(SRC_core)) $(SRC_host)
+# NanoMenu's own way to a window, which the host shares with the platform whose features it has: the
+# firmware's SurfaceFlinger code (against stand-ins), and the app's.
+HEADLESS_WINDOW_firmware := $(filter platform/firmware/Sf%.cpp,$(SRC_firmware))
+HEADLESS_WINDOW_android := platform/android/WindowMenu.cpp platform/android/WindowSurface.cpp
+# The app has no display of its own to scan out to, so neither has the host with its features.
+HEADLESS_NO_SCANOUT_android := platform/host/DrmHost.cpp platform/host/FakeDisplay.cpp platform/host/FakeDisplayDrm.cpp
+HEADLESS_SRCS := $(filter-out $(HEADLESS_LEFT_OUT) $(HEADLESS_OFF),$(SRC_core)) \
+	$(filter-out $(HEADLESS_NO_SCANOUT_$(HOST_FEATURES)),$(SRC_host)) \
+	$(HEADLESS_WINDOW_$(HOST_FEATURES))
 HEADLESS_OBJS := $(patsubst %.cpp,$(HEADLESS_O)/obj/%.o,$(filter %.cpp,$(HEADLESS_SRCS))) \
 	$(HEADLESS_O)/obj/nanosvg/nanosvg_impl.o
 GLSTUB_DIR := $(NANO)/test/host/glstub
@@ -295,6 +303,19 @@ PYTHON ?= python3
 HEADLESS_GLUE_OBJ := $(HEADLESS_O)/obj/test/host/glstub/glue.o
 HEADLESS_GLSTUB_GEN := $(HEADLESS_O)/glstub/glstub_gen.c
 GLSTUB_OBJS := $(HEADLESS_GLUE_OBJ) $(HEADLESS_GLSTUB_GEN:.c=.o)
+# HEADLESS_GL=system links the machine's EGL and GLES in place of the stub, so that what Nano draws is a
+# picture (AL-05's comparisons, with Mesa's software renderer). What the libraries do not export is stubbed.
+HEADLESS_GL ?= stub
+ifeq ($(HEADLESS_GL),system)
+HEADLESS_O := $(HEADLESS_O)-gl
+HEADLESS_OBJS := $(patsubst %.cpp,$(HEADLESS_O)/obj/%.o,$(filter %.cpp,$(HEADLESS_SRCS))) \
+	$(HEADLESS_O)/obj/nanosvg/nanosvg_impl.o
+HEADLESS_GLUE_OBJ :=
+HEADLESS_GLSTUB_GEN := $(HEADLESS_O)/glstub/glstub_gen.c
+GLSTUB_OBJS := $(HEADLESS_O)/obj/test/host/glstub/system.o $(HEADLESS_GLSTUB_GEN:.c=.o)
+HEADLESS_GL_LIBS := -lEGL -lGLESv2
+GLSTUB_DEFINED := --defined $(HEADLESS_O)/glstub/system.nm
+endif
 HEADLESS_WRAP := -Wl,--wrap=system,--wrap=popen,--wrap=pclose,--wrap=execv,--wrap=execvp,--wrap=execve,--wrap=ioctl
 HEADLESS_LDLIBS := -ltinyxml2 -lcurl -lssl -lcrypto -lz -lfreetype -lpng
 # The host platform's files include libthimsy's headers (thimsy/json.h) besides the compat layer's.
@@ -310,7 +331,8 @@ $(HEADLESS_O)/obj/%.o: $(NANO)/%.c | host-guard compat-guard
 	$(COMPAT_CC_RUN) $(CC) $(COMPAT_CSTD) -Wall $(UNIT_FLAGS) -c $< -o $@
 $(HEADLESS_GLSTUB_GEN): $(HEADLESS_OBJS) $(HEADLESS_GLUE_OBJ) $(GLSTUB_GEN_PY)
 	@mkdir -p $(@D)
-	$(PYTHON) $(GLSTUB_GEN_PY) --out $@ --objects $(HEADLESS_OBJS) --defined-objects $(HEADLESS_GLUE_OBJ)
+	$(if $(HEADLESS_GL_LIBS),nm -D -P --defined-only $$($(CC) -print-file-name=libEGL.so) $$($(CC) -print-file-name=libGLESv2.so) >$(@D)/system.nm)
+	$(PYTHON) $(GLSTUB_GEN_PY) --out $@ --objects $(HEADLESS_OBJS) --defined-objects $(HEADLESS_GLUE_OBJ) $(GLSTUB_DEFINED)
 $(HEADLESS_GLSTUB_GEN:.c=.o): $(HEADLESS_GLSTUB_GEN) | host-guard compat-guard
 	$(COMPAT_CC_RUN) $(CC) $(COMPAT_CSTD) -Wall $(UNIT_FLAGS) -I$(GLSTUB_DIR) -c $< -o $@
 # [dropped-linux]: inert stubs generated from what the link still lacks (stubgen/gen.py, C.1), never
@@ -326,7 +348,7 @@ $(HEADLESS_O)/dropped-stubs.o: $(HEADLESS_O)/dropped-stubs.cpp | host-guard comp
 	$(COMPAT_CC_RUN) $(CXX) $(UNIT_STD) -Wall $(GCC_SUPPRESS) $(UNIT_FLAGS) $(CORE_CPPFLAGS) -c $< -o $@
 $(HEADLESS_O)/nano-headless: $(HEADLESS_OBJS) $(GLSTUB_OBJS) $(HEADLESS_O)/dropped-stubs.o $(NANOSTUBS_ASAN_LIB) \
 		$(COMPAT_ASAN_LIB) $(COMPAT_LIBTHIMSY_ASAN) | host-guard compat-guard
-	$(COMPAT_CC_RUN) $(CXX) $(UNIT_FLAGS) $(HEADLESS_WRAP) $(filter %.o,$^) $(HEADLESS_LDLIBS) $(NANOSTUBS_ASAN_LIB) \
+	$(COMPAT_CC_RUN) $(CXX) $(UNIT_FLAGS) $(HEADLESS_WRAP) $(filter %.o,$^) $(HEADLESS_LDLIBS) $(HEADLESS_GL_LIBS) $(NANOSTUBS_ASAN_LIB) \
 		$(NANOCOMPAT_ASAN_LIBS) -o $@
 
 ifeq ($(strip $(HEADLESS_MISSING)),)
@@ -429,6 +451,9 @@ hl_extra_firmware_padopen_test := $(HL_O)/obj/platform/firmware/PadOpen.o
 # which the test defines (by its ABI, no EGL header).
 HL_TESTS += fake_overlaylayer_test
 hl_extra_fake_overlaylayer_test := $(HL_O)/obj/platform/host/FakeOverlayLayer.o
+# The app's window between the system's thread and Nano's (AL-05): platform/android/WindowGate.h alone. Not a
+# unit test, as the firmware's build has those and not platform/android.
+HL_TESTS += window_gate_test
 # DrmHost.cpp itself with the fake display's binding to it (FakeDisplayDrm.cpp): the panel's flip
 # keys and the canvas matrix (PR #93). NanoMenuDrm.h needs the EGL, GLES and libdrm headers, so
 # drm_host_test is built only where they are; every GL and EGL call is the GL stub's.
@@ -440,7 +465,7 @@ ifeq ($(HL_DRM_MISSING),)
 HL_TESTS += drm_host_test
 endif
 endif
-HL_DRM_OBJS := $(patsubst %,$(HL_O)/obj/platform/host/%.o,DrmHost FakeDisplayDrm)
+HL_DRM_OBJS := $(patsubst %,$(HL_O)/obj/platform/host/%.o,DrmHost FakeDisplayDrm FrameCapture) $(HL_O)/obj/NanoMenuTurn.o
 hl_objs_drm_host_test := $(HL_DRM_OBJS) $(HL_O)/obj/platform/host/HostControl.o \
 	$(HL_O)/obj/test/host/glstub/glue.o $(HL_O)/glstub/drm_host_gen.o
 HL_PLATFORM_OBJS := $(patsubst %.cpp,$(HL_O)/obj/%.o,$(HL_PLATFORM_SRCS))

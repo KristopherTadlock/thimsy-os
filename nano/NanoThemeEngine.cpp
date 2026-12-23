@@ -172,8 +172,9 @@ static void esdeLetterCase(std::string& s, const std::string& lc) {
 // A 1x1 white texture, created once. Lets a solid ES-DE colour band be drawn through the cover FX
 // shader (which needs a texture) so it can carry a colorEnd gradient; white * per-vertex tint = the
 // gradient fill.
+static GLuint sEsdeWhiteTex = 0;
 static GLuint esdeWhiteTex() {
-    static GLuint t = 0;
+    GLuint& t = sEsdeWhiteTex;
     if (t == 0) {
         glGenTextures(1, &t);
         glBindTexture(GL_TEXTURE_2D, t);
@@ -6590,5 +6591,12 @@ void NanoMenu::renderEsdeHome() {
     if (lin >= 1.0f) mEsdeXsActive = false;
     mDisplayDirty = true;
 }
+
+#if NANO_HAS_APP_WINDOW
+void NanoMenu::esdeDropWhiteTex() {
+    glDeleteTextures(1, &sEsdeWhiteTex);
+    sEsdeWhiteTex = 0;
+}
+#endif
 
 }  // namespace android

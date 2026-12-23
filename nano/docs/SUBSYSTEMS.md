@@ -14,7 +14,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
   routing, BT low-power gate.
 - `NanoMenuState.cpp` — legacy text-menu state model (not part of the XMB theme dispatch).
 - `NanoMenuSystem.cpp` — system polling (battery, time, volume, brightness), slider HUD.
-- `NanoMenuDrm.cpp` / `NanoMenuDrm.h` — DRM/KMS presentation, rotation matrix, sleep.
+- `NanoMenuDrm.cpp` / `NanoMenuDrm.h` — DRM/KMS presentation, sleep. `NanoMenuTurn.cpp` — the rotation matrix.
 - `NanoMenuRgbFollow.cpp` — GammaRGB LED ambient-follow sampler.
 - `NanoMenuXmb.cpp` — XMB nav bindings + the `XmbSystem` model (systems/ROMs persistence).
 - `NanoDisplayTarget.cpp` / `.h`, `NanoDisplayTargetSf.h` — the display Nano and drastic-nano draw on:

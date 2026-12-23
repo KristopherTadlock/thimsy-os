@@ -71,7 +71,7 @@ Differences from the design:
 
 What later pull requests must know:
 
-- Nothing is exported from `libnano_app.so`. Pull request 05 adds its entry point to `nano/cmake/nano_app.map`.
+- Nothing is exported from `libnano_app.so`. Pull request 08, which has the first Kotlin code, adds the entry points to `nano/cmake/nano_app.map`.
 - libcurl has no certificates yet, so every HTTPS request fails until the app gives it a certificate file.
 - `nanoTargetViewport` and the other drawing helpers of `NanoMenuDrm.cpp` do nothing here. Pull request 05 has to replace them before anything can be drawn.
 - Shared code still has 38 calls to `system()` or `popen()`. They compile, and nothing stops them yet in the app.

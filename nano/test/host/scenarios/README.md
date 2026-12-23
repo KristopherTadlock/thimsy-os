@@ -164,9 +164,12 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
   ...: `nano/platform/host/FileOps.cpp`), `overlay` (op `create`, `frame`, `show`, `hide`, `opaque`,
   `gate`, `destroy`, applied, ...: `nano/platform/host/FakeOverlayLayer.h`), `pause` (op, ...:
   `FakeGamePause`), `input` (op `silence` or `standby`, on: the fake input policy and menu feed),
-  `feed` (type, code, value: each event written into the menu feed).
+  `feed` (type, code, value: each event written into the menu feed), `window` (op `open`, `lost`, `count`,
+  ...: the app's window, `nano/platform/host/Window.cpp`).
 - `ctl`, a FIFO: `barrier on|off`, `grant N`, `capture PATH`, `ping [TOKEN]`, `quit`, `feed TYPE
-  CODE VALUE` (decimal or 0x hex: one event into the menu feed, `FakeMenuFeed.h`).
+  CODE VALUE` (decimal or 0x hex: one event into the menu feed, `FakeMenuFeed.h`). With the Android app's
+  features also `window lost`, `window back W H` (with the window there: another size), `window count` and
+  `context lost`; `tests/e2e/test_nano_window.py` sends them, with the frame barrier off.
 
 ## Scenarios here
 

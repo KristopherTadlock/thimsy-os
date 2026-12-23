@@ -30,15 +30,6 @@ int gEarlyDrmFd = -1;
 
 namespace {
 
-class NoDisplay : public nanoplat::Display {
- public:
-    int startScanout(int earlyDrmFd, bool, bool (*)()) override { return earlyDrmFd; }
-    bool releaseForChild() override { return false; }
-    bool reacquire() override { return false; }
-    bool panelAskedForNotice() override { return false; }
-    void askPanelForNotice(bool) override {}
-};
-
 class NoLauncher : public nanoplat::Launcher {
  public:
     bool nanoExitsOnLaunch() const override { return false; }
@@ -248,7 +239,6 @@ std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs&
         return nullptr;
     }
     auto platform = std::make_unique<Platform>();
-    platform->display = std::make_unique<NoDisplay>();
     platform->launcher = std::make_unique<NoLauncher>();
     platform->audio = std::make_unique<NoAudio>();
     platform->volumes = std::make_unique<NoVolumes>();

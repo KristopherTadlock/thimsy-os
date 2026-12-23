@@ -9328,7 +9328,7 @@ index 00000000000..4bcea952e64
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md b/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
-index 6ea9728fdc3..813b0330104 100644
+index 6ea9728fdc3..3dd10442f98 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
 @@ -1,7 +1,7 @@
@@ -9340,8 +9340,22 @@ index 6ea9728fdc3..813b0330104 100644
  the hot path: the launcher talks to DRM/KMS (or SurfaceFlinger as a fallback), EGL,
  FreeType, libpng, and the media NDK directly. This keeps it fast and small enough for
  Allwinner A133 / 1 GB devices.
-@@ -81,6 +81,60 @@ whatever FBO/viewport is bound and never touch backend code.
- The global DRM rotation matrix (`sDrmGlRotation`, `NanoMenuDrm.h`) is uploaded to every
+@@ -76,11 +76,71 @@ whatever FBO/viewport is bound and never touch backend code.
+ - `drmBindNextFbo()` / `drmFlipAll()` present the primary; `sAhbTargetSecondary` feeds
+   every non-primary display.
+ - If no DRM display is available, nano falls back to an EGL window surface on
+-  SurfaceFlinger (`mSecondaryEglSurfaces` for the bottom panel) and `eglSwapBuffers`.
+-
+-The global DRM rotation matrix (`sDrmGlRotation`, `NanoMenuDrm.h`) is uploaded to every
++  SurfaceFlinger (`SfState::secondaryEglSurfaces` for the bottom panel) and `eglSwapBuffers`. That code
++  is the firmware's alone: `platform/firmware/Sf*.cpp`, called behind `feature::kCompositor`.
++- The Android app has neither. The system gives it a window (`platform/seams/Window.h`) and takes it
++  away again: `NanoMenu::windowTick()` lets go, waits and draws again, with a new GL context and every
++  GL object made again when the size changed or the graphics chip lost the context. A new GL object
++  that Nano keeps must be dropped in `windowGlDrop()` (`platform/android/WindowMenu.cpp`);
++  `test_window_gl.py` fails on one that is not.
++
++The global rotation matrix (`sDrmGlRotation`, `NanoMenuTurn.cpp`) is uploaded to every
  shader once per frame (upload-on-change) so all geometry comes out panel-native.
  
 +## Displays: one screen at a time
@@ -9355,7 +9369,7 @@ index 6ea9728fdc3..813b0330104 100644
 +Nano draws on the display showing layer stack 0 (`NanoDisplayTarget.h`; `NanoDisplayTargetSf.h`
 +reads SurfaceFlinger's displays, shared with drastic-nano). `followDisplay0()` runs every 500 ms
 +from the frame loop: it moves Nano's layer and token to that display, and the home re-creates its
-+surface at the display's mode (`resizeFlingerSurface`, shared with the overlay's rotation resize).
++surface at the display's mode (`resizeFlingerSurface`, shared with the overlay's rotation resize; `platform/firmware/SfOverlay.cpp`).
 +A monitor's projection belongs to WindowManager, so Nano sets the projection only on a panel.
 +While a monitor is the screen (`mTargetMonitor`) the touchscreen is ignored, no second-panel
 +surfaces are made, and drastic-nano launches through SurfaceFlinger (the DRM backend can only
@@ -9401,7 +9415,7 @@ index 6ea9728fdc3..813b0330104 100644
  ## Adaptive layout
  
  `NanoMenuPS3Layout.cpp` (`ps3::layoutComputeNative`, the `LAYOUT_*` model) maps a virtual
-@@ -103,6 +157,24 @@ notes):
+@@ -103,6 +163,24 @@ notes):
    selection, so nav code works the same at any depth.
  - `mXmbSystems` (`XmbSystem`) — the game systems (id, rom dir, launch routing, icon,
    scan sources, ROM paths + display names). This is the ES-DE "system".
@@ -9426,7 +9440,7 @@ index 6ea9728fdc3..813b0330104 100644
  - `scrapeEntryFor(romPath)` / `romBoxartTex(romPath)` — box-art, fan-art, and metadata
    for a ROM, resolved by path with storage-alias normalization. Art decode is async and
    the texture cache is bounded (~96 covers) to protect VRAM on low-RAM devices.
-@@ -114,7 +186,7 @@ delegate into them.
+@@ -114,7 +192,7 @@ delegate into them.
  ## Subsystem map
  
  The ~120 source files group into 15 subsystems (core + render, XMB visuals, media
@@ -9450,11 +9464,15 @@ index 6cf1e0b845d..d2b83fa248d 100644
  ## Documentation map
  
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
-index 040ddf286f1..3467564d9dc 100644
+index 040ddf286f1..f5d30aced4d 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
-@@ -17,6 +17,10 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
- - `NanoMenuDrm.cpp` / `NanoMenuDrm.h` — DRM/KMS presentation, rotation matrix, sleep.
+@@ -14,9 +14,13 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+   routing, BT low-power gate.
+ - `NanoMenuState.cpp` — legacy text-menu state model (not part of the XMB theme dispatch).
+ - `NanoMenuSystem.cpp` — system polling (battery, time, volume, brightness), slider HUD.
+-- `NanoMenuDrm.cpp` / `NanoMenuDrm.h` — DRM/KMS presentation, rotation matrix, sleep.
++- `NanoMenuDrm.cpp` / `NanoMenuDrm.h` — DRM/KMS presentation, sleep. `NanoMenuTurn.cpp` — the rotation matrix.
  - `NanoMenuRgbFollow.cpp` — GammaRGB LED ambient-follow sampler.
  - `NanoMenuXmb.cpp` — XMB nav bindings + the `XmbSystem` model (systems/ROMs persistence).
 +- `NanoDisplayTarget.cpp` / `.h`, `NanoDisplayTargetSf.h` — the display Nano and drastic-nano draw on:
@@ -16502,6 +16520,1972 @@ index 00000000000..597c809350a
 +
 +}  // namespace setupinstall
 +}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/SfClockCapture.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/SfClockCapture.cpp
+new file mode 100644
+index 00000000000..b50f9086829
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/SfClockCapture.cpp
+@@ -0,0 +1,745 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The app behind the PSP clock, taken from SurfaceFlinger: AL-05 moved this code here from
++// NanoMenuPS3Clock.cpp without changing it (docs/android-launcher/05-window-surface.md). Where there is no
++// SurfaceFlinger the clock has its other backdrops only (pspClockUseAppSource is false).
++
++#define LOG_TAG "GammaOSNano"
++
++#include "NanoMenu.h"
++#include "NanoMenuShaders.h"  // compileShader / linkProgram (namespace android)
++#include "platform/firmware/SfState.h"
++
++#include <EGL/egl.h>
++#include <EGL/eglext.h>
++#include <GLES2/gl2.h>
++#include <GLES2/gl2ext.h>
++#include <cutils/properties.h>
++#include <unistd.h>
++#include <utils/Log.h>
++#include <utils/String8.h>
++
++#include <atomic>
++#include <chrono>
++#include <condition_variable>
++#include <cstring>
++#include <mutex>
++#include <optional>
++#include <thread>
++#include <vector>
++
++#include <android/gui/BnScreenCaptureListener.h>
++#include <gui/BufferItem.h>
++#include <gui/BufferItemConsumer.h>       // continuous mirror consumer
++#include <gui/BufferQueue.h>
++#include <gui/DisplayCaptureArgs.h>
++#include <gui/LayerState.h>               // layer_state_t::eLayerSkipScreenshot
++#include <gui/SurfaceComposerClient.h>
++#include <ui/DisplayState.h>              // ui::DisplayState (layerStack)
++#include <ui/Fence.h>
++#include <ui/GraphicBuffer.h>
++#include <ui/PixelFormat.h>
++#include <ui/Rect.h>
++
++namespace android {
++
++bool pspClockAppSrcDebug();   // NanoMenuPS3Clock.cpp
++
++// ============================================================================
++// PSP live-app capture (#5) - file-static worker <-> render-thread channel.
++//
++// The detached worker touches ONLY the state in this anonymous namespace plus
++// its own local sp<> copies of the display token / exclude handles. It NEVER
++// dereferences a NanoMenu* (safe across overlay teardown / process restart).
++// The render thread does the tiny GL upload from gPspCapStaging under a
++// microsecond-scale mutex. Everything here is dead unless the liveapp gate is on.
++// ============================================================================
++namespace {
++
++// ---- Bounded capture listener --------------------------------------------
++// SyncScreenCaptureListener::waitForResults() does resultsFuture.get() +
++// fence->waitForever() - BOTH unbounded. On a wedged SF/GPU (the MediaTek/Mali
++// force-SF failure modes) that hangs the worker forever, so it can never observe
++// the stop flag and the process-exit wait becomes a no-op. This listener instead
++// signals a condition_variable and the worker waits with a bounded timeout, and
++// waits the returned fence itself with a bounded fence->wait(ms). This is the
++// prerequisite that makes every "bounded / promptly-stoppable" property real.
++class NanoPspCaptureListener : public gui::BnScreenCaptureListener {
++public:
++    binder::Status onScreenCaptureCompleted(
++            const gui::ScreenCaptureResults& results) override {
++        {
++            std::lock_guard<std::mutex> lk(mMutex);
++            mResults = results;
++            mDone = true;
++        }
++        mCv.notify_one();
++        return binder::Status::ok();
++    }
++    // Returns true if the callback arrived within timeoutMs (out = results).
++    bool wait(int timeoutMs, gui::ScreenCaptureResults& out) {
++        std::unique_lock<std::mutex> lk(mMutex);
++        if (!mCv.wait_for(lk, std::chrono::milliseconds(timeoutMs),
++                          [this] { return mDone; }))
++            return false;
++        out = mResults;
++        return true;
++    }
++private:
++    std::mutex                 mMutex;
++    std::condition_variable    mCv;
++    bool                       mDone = false;
++    gui::ScreenCaptureResults  mResults;
++};
++
++std::mutex               gPspCapMutex;         // guards the staging vector + dims + ready flag
++std::vector<uint8_t>     gPspCapStaging;       // tightly-packed RGBA of the latest frame
++int                      gPspCapW = 0, gPspCapH = 0;
++bool                     gPspCapFrameReady = false;   // producer set, consumer clears
++std::atomic<bool>        gPspCapRun{false};    // worker run flag; render thread clears to stop
++std::atomic<bool>        gPspCapAlive{false};  // true while a worker thread exists (join-free guard)
++// Binder inputs, published by the render thread under gPspCapMutex before launch.
++sp<IBinder>              gPspCapDisplayToken;               // physical display token
++std::vector<sp<IBinder>> gPspCapExcludeHandles;            // ALL nano-owned layer handles
++uint32_t                 gPspCapWantW = 0, gPspCapWantH = 0; // capture size (0 = full display)
++
++// Capture cadence + timeouts. The default cadence is live-tunable so the true SF
++// ceiling (fastest capture that keeps the app at a full 60fps) can be dialled in per
++// device WITHOUT a rebuild via persist.gammaos.nano.pspclock.capms. There is no point
++// capturing faster than the overlay composites (the backdrop is only shown on a nano
++// render), so the sweet spot is roughly the overlay's own frame rate. Timeouts are
++// bounded so a wedged SF/GPU skips a frame instead of pinning the worker.
++constexpr int kCapPeriodDefaultMs = 33;    // ~30Hz default (matches the overlay render rate)
++constexpr int kCapSliceMs    = 5;     // wake this often to notice a stop request
++constexpr int kCapCbTimeout  = 700;   // max wait for onScreenCaptureCompleted
++constexpr int kCapFenceMs    = 500;   // max wait on the capture fence
++
++// Live-tunable capture period (ms), clamped to a sane range. Read once per iteration.
++static inline int pspCapPeriodMs() {
++    int ms = (int)property_get_int32("persist.gammaos.nano.pspclock.capms", kCapPeriodDefaultMs);
++    if (ms < 8)   ms = 8;      // 125Hz hard ceiling - never busy-spin SF
++    if (ms > 500) ms = 500;    // 2Hz floor
++    return ms;
++}
++
++// ---------------------------------------------------------------------------
++// Continuous display mirror (zero-copy, render-thread only)
++// ---------------------------------------------------------------------------
++// The per-frame captureDisplay path (above) tops out at ~25Hz because each frame
++// is a synchronous SF screenshot + a CPU readback + a GL re-upload, so the live
++// app BEHIND the clock stutters. Instead, stand up a SurfaceFlinger VIRTUAL DISPLAY
++// that mirrors the primary's layer stack into a BufferQueue; SF fills it every
++// composite (a live 60fps feed) at ~zero extra cost. We consume the newest buffer
++// each render frame, import it straight to a GL texture as an EGLImage (NO copy),
++// and V-flip-blit it into mPspClockAppTex so the WHOLE downstream pipeline (blur,
++// lens refraction, parallax, darken) is byte-identical to the old capture path.
++// nano's own overlay layer is flagged skip-screenshot so the mirror excludes it
++// (no feedback) - this replaces the captureDisplay excludeHandles mechanism.
++// Everything here runs on the render thread (the only GL thread), so no mutex.
++sp<IBinder>            gMirDisplay;                 // virtual display token
++sp<SurfaceControl>     gMirLayer;                   // mirrorDisplay() clone (excludes skip-screenshot)
++sp<BufferItemConsumer> gMirConsumer;               // consumes the mirrored frames
++bool                   gMirActive = false;          // pipeline up
++// Dedicated layer stack for the mirror clone + virtual display (kept off the primary's
++// stack 0 so the clone is NEVER composited onto the real panel - no on-screen artifact).
++constexpr uint32_t     kMirLayerStack = 0x6E414D6F;  // 'nAMo' - unlikely to collide
++bool                   gMirFailed = false;          // start failed once -> fall back to worker
++GLuint                 gMirFlipFbo = 0;             // FBO wrapping mPspClockAppTex for the flip blit
++// Per-buffer EGLImage+texture cache. The mirror BufferQueue only cycles a handful of
++// gralloc buffers, so import each ONCE (keyed by GraphicBuffer id) and reuse - recreating
++// the EGLImage + rebinding the texture every frame was ~0.4ms of pure overhead.
++struct MirTexEntry { uint64_t id; EGLImageKHR img; GLuint tex; };
++MirTexEntry            gMirCache[8];
++int                    gMirCacheN = 0;
++BufferItem             gMirHeld;                    // buffer held for release next frame (GPU-read safety)
++bool                   gMirHasHeld = false;
++// Minimal V-flip copy program (mirror src -> mPspClockAppTex).
++GLuint gMirProg = 0; GLint gMirPos = -1, gMirUV = -1, gMirSamp = -1, gMirFlip = -1;
++// EGLImage entry points (loaded lazily; the overlay instance does not run the DRM init).
++PFNEGLCREATEIMAGEKHRPROC            pEglCreateImageKHR = nullptr;
++PFNEGLDESTROYIMAGEKHRPROC           pEglDestroyImageKHR = nullptr;
++PFNGLEGLIMAGETARGETTEXTURE2DOESPROC pGlEGLImageTargetTexture2DOES = nullptr;
++
++static const char MIR_BLIT_VS[] = R"(
++    attribute vec2 aPos; attribute vec2 aUV; varying vec2 vUV;
++    void main() { vUV = aUV; gl_Position = vec4(aPos, 0.0, 1.0); }
++)";
++static const char MIR_BLIT_FS[] = R"(
++    precision mediump float; varying vec2 vUV; uniform sampler2D uT; uniform float uFlip;
++    void main() { vec2 uv = vec2(vUV.x, mix(vUV.y, 1.0 - vUV.y, uFlip)); gl_FragColor = texture2D(uT, uv); }
++)";
++
++} // namespace
++
++// Detached capture worker. Runs entirely on file-static state + local sp<> copies.
++// Each iteration: ScreenshotClient::captureDisplay(args, listener) with a BOUNDED
++// listener wait -> bounded fence->wait -> lock(SW_READ) -> memcpy tightly into
++// gPspCapStaging under gPspCapMutex -> unlock -> DROP the sp<GraphicBuffer>.
++// The buffer never outlives one iteration, so gralloc reclaims it every frame
++// (kills the accumulation OOM). Exits promptly when gPspCapRun clears.
++void NanoMenu::pspClockCaptureWorker() {
++    gPspCapAlive.store(true, std::memory_order_release);
++
++    // Snapshot the binder inputs locally (sp<> copies keep the binders alive for
++    // the worker's lifetime independent of overlay/process teardown). Re-read each
++    // iteration under the mutex so a mid-run refresh (rotation/relaunch) is picked
++    // up and a stale exclude handle cannot silently start self-capturing.
++    while (gPspCapRun.load(std::memory_order_acquire)) {
++        // Live-tunable throttle; wake every kCapSliceMs to notice a stop request quickly.
++        const int periodMs = pspCapPeriodMs();
++        for (int i = 0; i < periodMs / kCapSliceMs &&
++                        gPspCapRun.load(std::memory_order_acquire); i++)
++            usleep(kCapSliceMs * 1000);
++        if (!gPspCapRun.load(std::memory_order_acquire)) break;
++
++        sp<IBinder>              token;
++        std::vector<sp<IBinder>> excludes;
++        uint32_t                 wantW = 0, wantH = 0;
++        {
++            std::lock_guard<std::mutex> lk(gPspCapMutex);
++            token    = gPspCapDisplayToken;
++            excludes = gPspCapExcludeHandles;
++            wantW    = gPspCapWantW;
++            wantH    = gPspCapWantH;
++        }
++        if (token == nullptr) continue;
++
++        gui::DisplayCaptureArgs args;
++        args.displayToken   = token;
++        args.width          = wantW;   // 0 -> full display resolution
++        args.height         = wantH;
++        args.pixelFormat    = ui::PixelFormat::RGBA_8888;
++        args.captureSecureLayers = false;   // secure surfaces render black - safe
++        args.allowProtected      = false;   // no protected content sampling; also skips
++                                            // SF's extra protected-layer main-thread round-trip
++        // Exclude EVERY nano-owned layer (primary overlay + secondary wallpapers) so
++        // the capture is the app underneath only - no self-recursion / white feedback,
++        // and SF never has to wait on our own (potentially blocked) layer.
++        for (const sp<IBinder>& h : excludes)
++            if (h != nullptr) args.excludeHandles.insert(h);
++
++        sp<NanoPspCaptureListener> listener = new NanoPspCaptureListener();
++        if (ScreenshotClient::captureDisplay(args, listener) != NO_ERROR)
++            continue;   // binder call failed (bad handle etc.) - no callback owed, skip
++
++        // BOUNDED wait for the callback. If SF never delivers (service death, drop),
++        // we skip rather than block forever, and stay responsive to gPspCapRun.
++        gui::ScreenCaptureResults res;
++        if (!listener->wait(kCapCbTimeout, res))
++            continue;
++        if (!res.fenceResult.ok() || res.buffer == nullptr)
++            continue;
++
++        // Bounded fence wait on the CPU before locking (our listener does NOT
++        // waitForever). A wedged fence just skips this frame.
++        {
++            sp<Fence> f = res.fenceResult.value_or(Fence::NO_FENCE);
++            if (f != nullptr && f != Fence::NO_FENCE) f->wait(kCapFenceMs);
++        }
++
++        sp<GraphicBuffer> buf = res.buffer;   // LOCAL sp<> - dropped at loop end.
++        void* base = nullptr;
++        if (buf->lock(GraphicBuffer::USAGE_SW_READ_OFTEN, &base) == NO_ERROR && base) {
++            const int w = (int)buf->getWidth();
++            const int h = (int)buf->getHeight();
++            const int stride = (int)buf->getStride();
++            if (w > 0 && h > 0 && w <= 8192 && h <= 8192) {
++                const size_t need = (size_t)w * h * 4;
++                std::lock_guard<std::mutex> lk(gPspCapMutex);
++                if (gPspCapStaging.size() != need) gPspCapStaging.resize(need);
++                const uint8_t* src = (const uint8_t*)base;
++                // Row-REVERSE (vertical flip) as we repack: the captured buffer's TOP row
++                // (display top) is written to the staging BOTTOM row, so after glTexImage2D
++                // the texture is UPRIGHT (display top at v=1). Then the lens disc AND the
++                // blurred backdrop both sample the app right-side up with no shader flip.
++                // (GLES2 has no GL_UNPACK_ROW_LENGTH so we repack tightly anyway.)
++                for (int y = 0; y < h; y++)
++                    memcpy(&gPspCapStaging[(size_t)(h - 1 - y) * w * 4],
++                           src + (size_t)y * stride * 4, (size_t)w * 4);
++                gPspCapW = w; gPspCapH = h;
++                gPspCapFrameReady = true;
++            }
++            buf->unlock();
++        }
++        // buf (and res.buffer's ref) drops here -> gralloc reclaims the buffer.
++        res = gui::ScreenCaptureResults();   // drop the results' buffer ref too
++    }
++    gPspCapAlive.store(false, std::memory_order_release);
++    // Detached: no join. The render thread waits on gPspCapAlive before relaunch.
++}
++
++// Stop the detached worker and give it a bounded chance to exit its loop. Called
++// from process teardown (~NanoMenu and the render threadLoop before stopProcess())
++// so the worker is provably out of its binder call before the binder threadpool is
++// torn down. This is only correct because NanoPspCaptureListener::wait() is bounded
++// (<= kCapCbTimeout) - the worker can never be parked forever, so drainMs of the
++// same order reliably lets it finish. Bounded busy-wait, not a join: cannot deadlock.
++void NanoMenu::pspClockStopCaptureWorker(int drainMs) {
++    gPspCapRun.store(false, std::memory_order_release);
++    const int slices = drainMs / 5;
++    for (int i = 0; i < slices && gPspCapAlive.load(std::memory_order_acquire); i++)
++        usleep(5000);
++}
++
++// Whether the continuous mirror should be used (default) vs the legacy captureDisplay
++// worker. persist.gammaos.nano.pspclock.nomirror=1 forces the worker (fallback / A-B).
++static inline bool pspClockMirrorEnabled() {
++    return !property_get_bool("persist.gammaos.nano.pspclock.nomirror", false);
++}
++
++// Render-thread. Stand up the virtual-display mirror pipeline. Returns false (and leaves
++// nothing allocated) on any failure, so the caller can fall back to the capture worker.
++bool NanoMenu::pspClockMirrorStart() {
++    if (gMirActive) return true;
++    if (mSf->mDisplayToken == nullptr || mSf->mFlingerSurfaceControl == nullptr) return false;
++    int w = mWidth, h = mHeight;
++    if (w < 8 || h < 8) return false;
++    // Capture the game into a REDUCED-resolution virtual display: the over-app clock is CPU/mirror
++    // bound (SF composites + scans out the mirror every frame, and both the dark-scrimmed surround
++    // base and the frosted disc sample the captured tex), so shrinking the mirror shrinks SF's cost
++    // AND every fetch - ~1/mr^2 fewer pixels - while staying fully LIVE (SF still fills it at 60Hz,
++    // only the resolution changes). Imperceptible under the 25%-appdim + 70-scrim + frosted disc.
++    // persist.gammaos.nano.pspclock.mirrorres = percent (default 50; clamp 40..100 = full res).
++    float mr = (float)property_get_int32("persist.gammaos.nano.pspclock.mirrorres", 50) / 100.0f;
++    if (mr < 0.40f) mr = 0.40f; if (mr > 1.0f) mr = 1.0f;
++    int mw = std::max(8, (int)lrintf(w * mr)), mh = std::max(8, (int)lrintf(h * mr));
++
++    // Lazy-load the EGLImage entry points (the overlay instance never runs the DRM init).
++    if (!pEglCreateImageKHR) {
++        pEglCreateImageKHR  = (PFNEGLCREATEIMAGEKHRPROC) eglGetProcAddress("eglCreateImageKHR");
++        pEglDestroyImageKHR = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
++        pGlEGLImageTargetTexture2DOES =
++            (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
++    }
++    if (!pEglCreateImageKHR || !pEglDestroyImageKHR || !pGlEGLImageTargetTexture2DOES) {
++        ALOGW("psp mirror: EGLImage entry points unavailable");
++        return false;
++    }
++
++    // Producer/consumer pair. SF (the virtual display) is the producer; we consume as GPU texture.
++    sp<IGraphicBufferProducer> producer;
++    sp<IGraphicBufferConsumer> consumer;
++    BufferQueue::createBufferQueue(&producer, &consumer);
++    sp<BufferItemConsumer> bic = new BufferItemConsumer(
++        consumer, GraphicBuffer::USAGE_HW_TEXTURE, /*bufferCount=*/4, /*controlledByApp=*/false);
++    if (bic == nullptr) return false;
++    bic->setName(String8("nano-clock-mirror"));
++    bic->setDefaultBufferSize((uint32_t)mw, (uint32_t)mh);   // reduced-res capture (see mirrorres)
++    bic->setDefaultBufferFormat(PIXEL_FORMAT_RGBA_8888);
++
++    // Flag OUR overlay skip-screenshot FIRST and apply, so the mirror clone built below
++    // excludes it (mirrorDisplay's clone loop skips isInternalDisplayOverlay layers). This
++    // is what prevents a recursive-clock feedback loop in the backdrop.
++    {
++        SurfaceComposerClient::Transaction sk;
++        sk.setFlags(mSf->mFlingerSurfaceControl, layer_state_t::eLayerSkipScreenshot,
++                    layer_state_t::eLayerSkipScreenshot);
++        sk.apply(/*synchronous=*/true);
++    }
++
++    // Resolve the physical display id backing our token (mirrorDisplay wants a DisplayId).
++    std::optional<PhysicalDisplayId> physId;
++    for (PhysicalDisplayId id : SurfaceComposerClient::getPhysicalDisplayIds()) {
++        if (SurfaceComposerClient::getPhysicalDisplayToken(id) == mSf->mDisplayToken) { physId = id; break; }
++    }
++    if (!physId) {
++        auto ids = SurfaceComposerClient::getPhysicalDisplayIds();
++        if (!ids.empty()) physId = ids.front();
++    }
++    if (!physId) { ALOGW("psp mirror: no physical display id"); return false; }
++
++    // A cloned mirror of the primary display's layers (EXCLUDES our skip-screenshot overlay
++    // and any secure layers) - this is the feed we route to the virtual display.
++    sp<SurfaceComposerClient> sess = mSf->mSession;
++    sp<SurfaceControl> mirror = (sess != nullptr) ? sess->mirrorDisplay(*physId) : nullptr;
++    if (mirror == nullptr) { ALOGW("psp mirror: mirrorDisplay failed"); return false; }
++
++    // Virtual display whose OWN dedicated layer stack holds only the mirror clone, so the
++    // clone is never composited onto the real panel.
++    sp<IBinder> disp = SurfaceComposerClient::createDisplay(String8("nano-clock-mirror"),
++                                                            /*secure=*/false);
++    if (disp == nullptr) {
++        SurfaceComposerClient::Transaction c; c.reparent(mirror, nullptr); c.apply();
++        ALOGW("psp mirror: createDisplay failed");
++        return false;
++    }
++
++    ui::LayerStack stack = ui::LayerStack::fromValue(kMirLayerStack);
++    SurfaceComposerClient::Transaction t;
++    t.setDisplaySurface(disp, producer);
++    t.setDisplayLayerStack(disp, stack);
++    // SOURCE = full primary layer stack (w,h); DEST = the reduced-res buffer (mw,mh). SF
++    // hardware-downscales the full composite into the smaller buffer (no crop/letterbox; aspect
++    // preserved since mw/mh scale by the same mr).
++    t.setDisplayProjection(disp, ui::ROTATION_0, Rect(w, h), Rect(mw, mh));
++    t.setLayerStack(mirror, stack);      // move the clone onto the vdisplay-only stack
++    t.setLayer(mirror, 0x7fffffff);      // top of that stack
++    t.show(mirror);
++    t.apply();
++    gMirLayer = mirror;
++
++    // Minimal V-flip blit program (mirror src -> mPspClockAppTex, orientation-corrected).
++    if (gMirProg == 0) {
++        GLuint vs = compileShader(GL_VERTEX_SHADER, MIR_BLIT_VS);
++        GLuint fs = compileShader(GL_FRAGMENT_SHADER, MIR_BLIT_FS);
++        gMirProg = linkProgram(vs, fs);
++        if (vs) glDeleteShader(vs);
++        if (fs) glDeleteShader(fs);
++        if (gMirProg) {
++            gMirPos  = glGetAttribLocation(gMirProg, "aPos");
++            gMirUV   = glGetAttribLocation(gMirProg, "aUV");
++            gMirSamp = glGetUniformLocation(gMirProg, "uT");
++            gMirFlip = glGetUniformLocation(gMirProg, "uFlip");
++        }
++    }
++    if (gMirProg == 0) {
++        SurfaceComposerClient::Transaction c;
++        c.reparent(mirror, nullptr);
++        c.setFlags(mSf->mFlingerSurfaceControl, 0, layer_state_t::eLayerSkipScreenshot);
++        c.apply();
++        SurfaceComposerClient::destroyDisplay(disp);
++        ALOGW("psp mirror: blit program link failed");
++        return false;
++    }
++
++    gMirDisplay  = disp;
++    gMirConsumer = bic;
++    gMirActive   = true;
++    ALOGW("psp mirror: started (%dx%d, stack=0x%x)", w, h, kMirLayerStack);
++    return true;
++}
++
++// Render-thread. Tear the mirror down and un-flag the overlay layer. Safe to call twice.
++void NanoMenu::pspClockMirrorStop() {
++    if (gMirHasHeld && gMirConsumer != nullptr) {
++        gMirConsumer->releaseBuffer(gMirHeld, Fence::NO_FENCE);
++        gMirHasHeld = false;
++    }
++    if (gMirCacheN > 0) {
++        EGLDisplay dpy = eglGetCurrentDisplay();
++        for (int i = 0; i < gMirCacheN; i++) {
++            if (gMirCache[i].tex) glDeleteTextures(1, &gMirCache[i].tex);
++            if (gMirCache[i].img != EGL_NO_IMAGE_KHR && pEglDestroyImageKHR)
++                pEglDestroyImageKHR(dpy, gMirCache[i].img);
++        }
++        gMirCacheN = 0;
++    }
++    if (gMirDisplay != nullptr || gMirLayer != nullptr) {
++        SurfaceComposerClient::Transaction t;
++        if (gMirLayer != nullptr) t.reparent(gMirLayer, nullptr);   // drop the mirror clone
++        if (mSf->mFlingerSurfaceControl != nullptr)
++            t.setFlags(mSf->mFlingerSurfaceControl, 0, layer_state_t::eLayerSkipScreenshot);
++        t.apply();
++        if (gMirDisplay != nullptr) { SurfaceComposerClient::destroyDisplay(gMirDisplay); gMirDisplay = nullptr; }
++        gMirLayer = nullptr;
++    }
++    if (gMirConsumer != nullptr) { gMirConsumer->abandon(); gMirConsumer = nullptr; }
++    if (gMirFlipFbo) { glDeleteFramebuffers(1, &gMirFlipFbo); gMirFlipFbo = 0; }
++    gMirActive = false;
++}
++
++// Render-thread. Import a mirror GraphicBuffer straight to a GL texture (no copy) and
++// V-flip-blit it into mPspClockAppTex, which the rest of the clock samples unchanged.
++void NanoMenu::pspClockMirrorImportAndBlit(const sp<GraphicBuffer>& buf) {
++    if (buf == nullptr) return;
++    const int w = (int)buf->getWidth(), h = (int)buf->getHeight();
++    if (w < 8 || h < 8) return;
++    EGLDisplay dpy = eglGetCurrentDisplay();
++
++    // Import this buffer ONCE (keyed by its id) and reuse the texture on later frames.
++    const uint64_t id = buf->getId();
++    GLuint srcTex = 0;
++    for (int i = 0; i < gMirCacheN; i++) if (gMirCache[i].id == id) { srcTex = gMirCache[i].tex; break; }
++    if (srcTex == 0) {
++        EGLint attrs[] = { EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, EGL_NONE };
++        EGLImageKHR img = pEglCreateImageKHR(dpy, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID,
++                                             (EGLClientBuffer)buf->getNativeBuffer(), attrs);
++        if (img == EGL_NO_IMAGE_KHR) return;
++        glGenTextures(1, &srcTex);
++        glBindTexture(GL_TEXTURE_2D, srcTex);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++        pGlEGLImageTargetTexture2DOES(GL_TEXTURE_2D, (GLeglImageOES)img);
++        if (glGetError() != GL_NO_ERROR) {
++            glDeleteTextures(1, &srcTex);
++            pEglDestroyImageKHR(dpy, img);
++            return;
++        }
++        if (gMirCacheN >= (int)(sizeof(gMirCache) / sizeof(gMirCache[0]))) {
++            // Full (buffer set churned): evict the oldest entry.
++            glDeleteTextures(1, &gMirCache[0].tex);
++            pEglDestroyImageKHR(dpy, gMirCache[0].img);
++            for (int i = 1; i < gMirCacheN; i++) gMirCache[i - 1] = gMirCache[i];
++            gMirCacheN--;
++        }
++        gMirCache[gMirCacheN++] = { id, img, srcTex };
++    } else {
++        glBindTexture(GL_TEXTURE_2D, srcTex);
++    }
++
++    // (Re)allocate mPspClockAppTex to the buffer size and attach it to the flip FBO.
++    if (mPspClockAppTex == 0) glGenTextures(1, &mPspClockAppTex);
++    if (w != mPspClockAppTexW || h != mPspClockAppTexH) {
++        glBindTexture(GL_TEXTURE_2D, mPspClockAppTex);
++        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
++        // Nearest-neighbour so the game content behind the clock stays crisp/pixel-sharp when the
++        // refracting lens samples it at sub-texel UVs, instead of a bilinear-smeared look.
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++        mPspClockAppTexW = w; mPspClockAppTexH = h;
++    }
++    // Snapshot the GL state this helper changes so it leaves it EXACTLY as found. The blit
++    // runs mid-frame before the backdrop/entrance passes; leaking a disabled blend makes the
++    // entrance icons/glyphs render opaque (white squares), and leaking a logical-sized viewport
++    // blanks the rotated surround. Restore all three on exit.
++    GLint prevFbo = 0; glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
++    GLint prevVp[4]; glGetIntegerv(GL_VIEWPORT, prevVp);
++    GLboolean prevBlend = glIsEnabled(GL_BLEND);
++    if (gMirFlipFbo == 0) glGenFramebuffers(1, &gMirFlipFbo);
++    glBindFramebuffer(GL_FRAMEBUFFER, gMirFlipFbo);
++    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, mPspClockAppTex, 0);
++    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
++        glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
++        return;
++    }
++    glViewport(0, 0, w, h);
++    glDisable(GL_BLEND);
++    glUseProgram(gMirProg);
++    // Fullscreen quad (triangle strip). Default flip=0 (NO Y-flip): the mirror buffer imported
++    // as an EGLImage already lands upright in mPspClockAppTex for the downstream consumers - the
++    // surround drawIconTex, the glass lens, and the colour/dim samplers all read it directly.
++    // The old flip=1 default inverted it: it was invisible while the surround was black (the app
++    // only showed through the small refracting disc, where an upside-down game does not read as
++    // wrong), but once the live app filled the whole scrimmed surround the inversion was obvious
++    // (reported as "the background is flipped"). Device-verified upright at flip=0, both surround
++    // and lens coherent. Live-tunable via the prop in case a panel needs the opposite convention.
++    static const GLfloat pos[] = { -1,-1,  1,-1, -1, 1,  1, 1 };
++    static const GLfloat uv[]  = {  0, 0,  1, 0,  0, 1,  1, 1 };
++    glVertexAttribPointer(gMirPos, 2, GL_FLOAT, GL_FALSE, 0, pos);
++    glEnableVertexAttribArray(gMirPos);
++    glVertexAttribPointer(gMirUV, 2, GL_FLOAT, GL_FALSE, 0, uv);
++    glEnableVertexAttribArray(gMirUV);
++    glActiveTexture(GL_TEXTURE0);
++    glBindTexture(GL_TEXTURE_2D, srcTex);
++    glUniform1i(gMirSamp, 0);
++    glUniform1f(gMirFlip, property_get_bool("persist.gammaos.nano.pspclock.mirrorflip", false) ? 1.0f : 0.0f);
++    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
++    glDisableVertexAttribArray(gMirPos);
++    glDisableVertexAttribArray(gMirUV);
++    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
++    glViewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
++    if (prevBlend) glEnable(GL_BLEND); else glDisable(GL_BLEND);
++    mPspClockAppTexValid = true;
++    mPspClockAppFrameSeq++;   // fresh mirror frame -> advance the freeze gate
++}
++
++// Render-thread. Lifecycle + per-frame pump for the continuous mirror. Drains to the
++// NEWEST queued frame (dropping older ones), imports it zero-copy, holds it one frame for
++// GPU-read safety, then releases it on the next pump.
++void NanoMenu::pspClockMirrorTick(bool want) {
++    if (want && !gMirActive) {
++        if (!pspClockMirrorStart()) { gMirFailed = true; return; }
++        gMirFailed = false;
++    } else if (!want && gMirActive) {
++        pspClockMirrorStop();
++        return;
++    }
++    if (!gMirActive || gMirConsumer == nullptr) return;
++
++    // Release the buffer we held last frame (its GPU read has completed by now).
++    if (gMirHasHeld) {
++        gMirConsumer->releaseBuffer(gMirHeld, Fence::NO_FENCE);
++        gMirHasHeld = false;
++    }
++    // Drain to the newest available buffer (mirror runs at SF's 60fps; keep only the latest).
++    BufferItem item, newest; bool have = false;
++    while (gMirConsumer->acquireBuffer(&item, 0, /*waitForFence=*/false) == NO_ERROR) {
++        if (have) gMirConsumer->releaseBuffer(newest, Fence::NO_FENCE);
++        newest = item; have = true;
++    }
++    if (!have) return;                       // no new frame this tick; keep the last texture
++
++    // Import-rate throttle. The BufferQueue is ALWAYS drained above (so SF never
++    // back-pressures the virtual display into the watchdog, and the surround stays LIVE
++    // - it just updates at mirrorhz instead of 60). The expensive work - the game render
++    // fence wait + the EGLImage import + the FBO blit - only runs at mirrorhz. When the
++    // game is the bottleneck this is the biggest in-app fps lever: the fence wait blocks
++    // the clock's render thread on the game's GPU frame, and importing at 30 instead of 60
++    // lets the clock keep pace while the surround stays live at 30. Default 60 = full rate
++    // (effectively every frame, since the in-app render loop sits below 60fps), which is the
++    // standard; drop to 30 via the prop if the game is heavy enough to need the headroom.
++    int mhz = property_get_int32("persist.gammaos.nano.pspclock.mirrorhz", 60);
++    if (mhz > 0) {
++        struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
++        int64_t nowNs = (int64_t)t.tv_sec * 1000000000LL + t.tv_nsec;
++        static int64_t sLastImportNs = 0;
++        const int64_t minNs = 1000000000LL / mhz;
++        if (sLastImportNs != 0 && (nowNs - sLastImportNs) < minNs) {
++            gMirConsumer->releaseBuffer(newest, Fence::NO_FENCE);  // drop, keep last texture
++            return;
++        }
++        sLastImportNs = nowNs;
++    }
++
++    if (newest.mFence != nullptr && newest.mFence != Fence::NO_FENCE)
++        newest.mFence->wait(kCapFenceMs);
++    pspClockMirrorImportAndBlit(newest.mGraphicBuffer);
++    gMirHeld = newest; gMirHasHeld = true;   // hold one frame for GPU-read safety
++}
++
++// Render-thread ONLY. Starts/stops the detached worker to match the gate, refreshes
++// the worker's binder inputs each frame (so a rotation/relaunch cannot leave a stale
++// exclude handle -> self-capture, or a stale display token), and uploads the latest
++// CPU frame into mPspClockAppTex. The mutex is held only for a pointer swap + scalars
++// (microseconds) - NEVER across a binder call, a GL call, or a SW buffer lock, so it
++// cannot stall the render thread into the ~8s watchdog.
++void NanoMenu::pspClockAppCaptureTick() {
++    // Freeze App Under Clock: once the game is SIGSTOP'd it produces no new frames, so stop the
++    // mirror/worker and HOLD the last captured still - mPspClockAppTex stays valid, so the surround
++    // and lens keep sampling it and the gyro parallax keeps panning it. Held right through the close
++    // transition (until the overlay is fully gone), so no launcher/stale frame shows. Do NOT clear
++    // the texture.
++    if (mPspAppFrozen) {
++        if (mPspClockCaptureRunning) { gPspCapRun.store(false, std::memory_order_release); mPspClockCaptureRunning = false; }
++        if (gMirActive) pspClockMirrorStop();
++        return;
++    }
++    // Diagnostic kill-switch: force the live-app SF capture OFF to A/B whether the
++    // full-display captureDisplay is what stalls the game. persist.gammaos.nano.pspclock.nocap=1.
++    const bool want = pspClockLiveAppEnabled()
++                   && !property_get_bool("persist.gammaos.nano.pspclock.nocap", false)
++                   && ((mOverlayMode && !mOverlayWallpaper) || pspClockAppSrcDebug());
++
++    // Preferred path: the continuous virtual-display mirror (live 60fps, zero-copy). It
++    // supersedes the captureDisplay worker below. If the mirror fails to start once we
++    // fall through to the worker (never a hard black), and nomirror=1 forces the worker.
++    if (pspClockMirrorEnabled() && !gMirFailed) {
++        // The mirror owns live-app capture; make sure the legacy worker is fully stopped.
++        if (mPspClockCaptureRunning) {
++            gPspCapRun.store(false, std::memory_order_release);
++            mPspClockCaptureRunning = false;
++        }
++        pspClockMirrorTick(want);
++        return;   // mirror path handles the whole lifecycle for this frame
++    }
++    // Mirror disabled or failed to start: tear it down (if up) and run the worker path.
++    if (gMirActive) pspClockMirrorStop();
++
++    // ---- collect the current nano-owned layer handles (render thread) ----
++    // Exclude the primary overlay layer AND every secondary wallpaper control that
++    // may be on the captured display, so the capture is strictly the app underneath.
++    // Recomputed every frame -> survives layer recreation on rotation/display change.
++    auto collectExcludes = [&]() {
++        std::vector<sp<IBinder>> h;
++        if (mSf->mFlingerSurfaceControl != nullptr) {
++            sp<IBinder> ph = mSf->mFlingerSurfaceControl->getHandle();
++            if (ph != nullptr) h.push_back(ph);
++        }
++        for (const sp<SurfaceControl>& sc : mSf->mSecondaryWallpaperControls) {
++            if (sc != nullptr) {
++                sp<IBinder> sh = sc->getHandle();
++                if (sh != nullptr) h.push_back(sh);
++            }
++        }
++        return h;
++    };
++
++    // ---- lifecycle: start ----
++    if (want && !mPspClockCaptureRunning) {
++        // Only launch if no prior worker is still alive (join-free single-owner guard).
++        if (!gPspCapAlive.load(std::memory_order_acquire) && mSf->mDisplayToken != nullptr) {
++            std::vector<sp<IBinder>> excl = collectExcludes();
++            {
++                std::lock_guard<std::mutex> lk(gPspCapMutex);
++                gPspCapFrameReady    = false;          // discard any stale frame
++                gPspCapDisplayToken  = mSf->mDisplayToken;  // already the primary display token
++                gPspCapExcludeHandles = std::move(excl);
++                gPspCapWantW = 0; gPspCapWantH = 0;    // full display; lens samples a disc from it
++            }
++            gPspCapRun.store(true, std::memory_order_release);
++            std::thread(&NanoMenu::pspClockCaptureWorker).detach();
++            mPspClockCaptureRunning = true;
++        }
++    } else if (want && mPspClockCaptureRunning) {
++        // Running: refresh the exclude set + token in case the layer/display changed.
++        std::vector<sp<IBinder>> excl = collectExcludes();
++        std::lock_guard<std::mutex> lk(gPspCapMutex);
++        gPspCapDisplayToken   = mSf->mDisplayToken;
++        gPspCapExcludeHandles = std::move(excl);
++    }
++
++    // ---- lifecycle: stop (gate dropped) ----
++    if (!want && mPspClockCaptureRunning) {
++        gPspCapRun.store(false, std::memory_order_release);   // worker exits on its own
++        mPspClockCaptureRunning = false;
++        // Keep mPspClockAppTex (last frame) so a brief gate flicker does not flash the
++        // disc back to the wave; freed in pspClockReleaseGL / on process exit.
++    }
++
++    // ---- upload the newest CPU frame (if any) ----
++    // Retained render-thread scratch: we swap it with the staging vector under the
++    // mutex (O(1), no copy) and upload OUTSIDE the lock so the worker can produce the
++    // next frame in parallel. Swapping (not clearing) hands the worker back a buffer
++    // with capacity, avoiding a per-frame realloc on its side.
++    static std::vector<uint8_t> sUpload;
++    bool haveNew = false; int uw = 0, uh = 0;
++    {
++        std::lock_guard<std::mutex> lk(gPspCapMutex);
++        if (gPspCapFrameReady && gPspCapW > 0 && gPspCapH > 0) {
++            uw = gPspCapW; uh = gPspCapH;
++            sUpload.swap(gPspCapStaging);   // O(1) hand-off (staging keeps sUpload's capacity)
++            gPspCapFrameReady = false;
++            haveNew = true;
++        }
++    }   // mutex released BEFORE the GL upload
++
++    if (haveNew && (size_t)uw * uh * 4 <= sUpload.size()) {
++        if (mPspClockAppTex == 0) glGenTextures(1, &mPspClockAppTex);
++        glBindTexture(GL_TEXTURE_2D, mPspClockAppTex);
++        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
++        if (uw != mPspClockAppTexW || uh != mPspClockAppTexH) {
++            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, uw, uh, 0,
++                         GL_RGBA, GL_UNSIGNED_BYTE, sUpload.data());
++            mPspClockAppTexW = uw; mPspClockAppTexH = uh;
++            // Nearest-neighbour: keep the game content behind the clock crisp under the lens refraction.
++            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++        } else {
++            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, uw, uh,
++                            GL_RGBA, GL_UNSIGNED_BYTE, sUpload.data());
++        }
++        mPspClockAppTexValid = true;
++        mPspClockAppFrameSeq++;   // fresh worker frame -> advance the freeze gate
++    }
++}
++
++// The clock is off, or fully closed: the worker is told to stop and the mirror goes.
++void NanoMenu::pspClockCaptureOff() {
++    if (mPspClockCaptureRunning) {
++        gPspCapRun.store(false, std::memory_order_release);
++        mPspClockCaptureRunning = false;
++    }
++    if (gMirActive) pspClockMirrorStop();
++}
++
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/SfOverlay.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/SfOverlay.cpp
+new file mode 100644
+index 00000000000..c5c8795b9a1
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/SfOverlay.cpp
+@@ -0,0 +1,372 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The overlay's and the home's layer on the firmware, following SurfaceFlinger's displays: AL-05 moved this
++// code here without changing it (docs/android-launcher/05-window-surface.md). overlayUpdateSurfaceSize,
++// resizeFlingerSurface, followDisplay0 and resizeMainSurface were in NanoMenuOverlay.cpp,
++// overlayCaptureInProcess in NanoMenuRender.cpp, and sfDisplayIds in NanoMenu.cpp's parked loop. Render
++// thread, as before.
++
++#define LOG_TAG "GammaOSNano"   // NanoMenu's tag, so the moved log lines read as before
++
++#include <cutils/properties.h>
++#include <inttypes.h>
++#include <stdint.h>
++#include <string.h>
++#include <utils/Log.h>
++#include <utils/SystemClock.h>
++#include <utils/Timers.h>
++
++#include <ui/DisplayMode.h>
++#include <ui/DisplayState.h>
++#include <ui/GraphicBuffer.h>
++#include <ui/LayerStack.h>
++#include <ui/PixelFormat.h>
++#include <ui/Rect.h>
++
++#include <gui/DisplayCaptureArgs.h>
++#include <gui/LayerState.h>
++#include <gui/Surface.h>
++#include <gui/SurfaceComposerClient.h>
++#include <gui/SurfaceControl.h>
++#include <gui/SyncScreenCaptureListener.h>
++
++#include <EGL/egl.h>
++#include <EGL/eglext.h>
++#include <GLES2/gl2.h>
++
++#include <string>
++#include <vector>
++
++#include "NanoDisplayTargetSf.h"
++#include "NanoDockState.h"
++#include "NanoMenu.h"
++#include "NanoMenuDrm.h"
++#include "platform/firmware/SfState.h"
++
++namespace android {
++
++void NanoMenu::overlayUpdateSurfaceSize() {
++    if (!mOverlayMode || mSf->mDisplayToken == nullptr || mSf->mFlingerSurface == nullptr) return;
++    ui::DisplayState state;
++    if (SurfaceComposerClient::getDisplayState(mSf->mDisplayToken, &state) != NO_ERROR) return;
++    // Cache the rotation BEFORE the size-unchanged early-return below: touchMapRaw
++    // reads mOverlayRotation to follow a forced-portrait rotation over a landscape
++    // panel. (A 90<->270 flip keeps the logical size but still rotates the axes.)
++    mOverlayRotation = (int)state.orientation;
++    // GammaOS hardware rotation key: on a swivel device the physical panel rotation is authoritative.
++    // SurfaceFlinger's reported display orientation is NOT reliable here: on a square panel it reads
++    // 0 on a clean boot, but after an app has driven the WMS logical rotation to 90 and exited it can
++    // report 1 - and composing the rotate prop ON TOP of that double-rotated the overlay (the "works
++    // on clean boot, breaks after app launch/exit" bug). So when the rotate feature is enabled we set
++    // the overlay rotation SOLELY from sys.gammaos.rotate.state (the same signal
++    // PhoneWindowManager/DisplayRotation use), ignoring state.orientation entirely. Both the render
++    // matrix and touchMapRaw key off mOverlayRotation, so render and touch stay consistent.
++    int renderSelfRot = mOverlayRotation;   // default: match SF orientation (non-rotate devices)
++    if (property_get_bool("persist.gammaos.rotate.enabled", false)) {
++        // Physical panel rotation from the authoritative rotate state prop.
++        int physical = 0;
++        if (property_get_int32("sys.gammaos.rotate.state", 0) == 1) {
++            const int deg = property_get_int32("persist.gammaos.rotate.degrees", 90);
++            physical = (deg == 270) ? 3 : (deg == 180) ? 2 : 1;
++        }
++        // Touch un-rotation follows the FULL physical rotation: nano reads raw evdev touch in panel
++        // coordinates and its content appears at the physical rotation on screen.
++        mOverlayRotation = physical;
++        // Render self-rotation must COMPENSATE for what SurfaceFlinger already applies. On the nano
++        // home (no app) SF keeps the display at orientation 0, so nano self-rotates the full amount.
++        // Over a rotated app SF applies its own display transform (state.orientation != 0) to every
++        // layer including nano's, so nano must self-rotate only the DIFFERENCE, or it double-rotates
++        // and the overlay goes blank/upside-down (the "overlay over the app is blank at 90" bug).
++        renderSelfRot = (physical - (int)state.orientation) & 3;
++    }
++    // Dual screen: the UI on the panel beside the game is upright, whatever the monitor does.
++    if (mUiOnPanel) {
++        mOverlayRotation = 0;
++        renderSelfRot = 0;
++    }
++    // Turn nano's own rendering to match, compensating for any SurfaceFlinger display transform.
++    nanoSetOverlayRenderRotation(renderSelfRot);
++    // Instrumentation for the seamless-rotation work: log only on a change so the sequence during a
++    // rotate is readable (physical from the rotate prop, SF orientation from getDisplayState, and the
++    // resulting self-rotation nano applies). With SF pinned at 0 while the overlay is up this should
++    // read sf=0 and renderSelfRot==physical, matching the seamless cold-boot path.
++    {
++        static int sLastLoggedRot = -100;
++        const int packed = (mOverlayRotation << 8) | ((int)state.orientation << 4) | (renderSelfRot & 0xf);
++        if (packed != sLastLoggedRot) {
++            sLastLoggedRot = packed;
++            ALOGI("nano rotate: physical=%d sf_orient=%d renderSelfRot=%d (lw=%d lh=%d)",
++                  mOverlayRotation, (int)state.orientation, renderSelfRot,
++                  (int)state.layerStackSpaceRect.getWidth(),
++                  (int)state.layerStackSpaceRect.getHeight());
++        }
++    }
++    const int lw = (int)state.layerStackSpaceRect.getWidth();
++    const int lh = (int)state.layerStackSpaceRect.getHeight();
++    if (lw <= 0 || lh <= 0) return;
++    resizeMainSurface(lw, lh);
++}
++
++// Nano's surface at a new size: on a rotation (overlayUpdateSurfaceSize), or on another display
++// (followDisplay0).
++bool NanoMenu::resizeFlingerSurface(int lw, int lh) {
++    if (mSf->mFlingerSurface == nullptr || lw <= 0 || lh <= 0) return false;
++    displayMoved();   // the first frame on the new surface may wait on the display: not a stall
++    // The display's logical size changed (a rotation, e.g. nano forced portrait, or another display).
++    // We must land a producer buffer of the NEW size so SurfaceFlinger composites
++    // us over the whole rotated display. setBuffersDimensions alone is not enough:
++    // the GLES driver caches the window geometry at eglCreateWindowSurface time and
++    // re-asserts it on every dequeue, so it clobbers a bare setBuffersDimensions and
++    // keeps handing out landscape (1920x1080) buffers. SF then crops that square and
++    // parks it in a corner of the portrait panel (observed on RK3576: source_crop
++    // 840,0,1920,1080 -> display_frame 0,840,1080,1920). Recreate the EGL window
++    // surface after resizing the ANativeWindow so the driver re-reads the new
++    // dimensions and allocates portrait (1080x1920) buffers that fill the display.
++    // A native window can host only ONE EGLSurface at a time, so the old surface
++    // must be torn down before the new one is created: creating first fails with
++    // EGL_BAD_ALLOC (the window is still connected to the old producer). Unbind the
++    // context, destroy the old surface, resize the ANativeWindow, then recreate.
++    const int prevW = mWidth, prevH = mHeight;
++    EGLConfig config = getEglConfig(mDisplay, mOverlayMode);
++    eglMakeCurrent(mDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
++    if (mSurface != EGL_NO_SURFACE) {
++        eglDestroySurface(mDisplay, mSurface);
++        mSurface = EGL_NO_SURFACE;
++    }
++    // Resize the SurfaceControl's BLASTBufferQueue to the new size. This is the
++    // consumer (SurfaceFlinger) side: the layer's queue was created at the surface
++    // creation size (1920x1080), and SF only latches buffers that match the queue
++    // size. Without this, a portrait (1080x1920) buffer is produced but never
++    // latched, so SF keeps compositing the last landscape buffer - the menu renders
++    // and swaps but the panel is frozen on a stale frame (landscape-native sizes
++    // happen to match, so only portrait wedged). updateDefaultBufferSize forwards to
++    // BLASTBufferQueue::update so producer and consumer agree on the new geometry.
++    if (mSf->mFlingerSurfaceControl != nullptr)
++        mSf->mFlingerSurfaceControl->updateDefaultBufferSize((uint32_t)lw, (uint32_t)lh);
++    // Use USER dimensions, not buffer (request) dimensions: eglCreateWindowSurface
++    // sizes the surface from NATIVE_WINDOW_DEFAULT_WIDTH/HEIGHT, which reads the
++    // user dimensions and otherwise falls back to the SurfaceControl's creation
++    // size (1920x1080). setBuffersDimensions only sets the request size, so the
++    // driver kept making landscape surfaces. User dimensions also drive dequeue,
++    // so the whole pipeline (EGL surface + buffers) matches the portrait display.
++    native_window_set_buffers_user_dimensions(mSf->mFlingerSurface.get(), lw, lh);
++    EGLSurface ns = eglCreateWindowSurface(mDisplay, config, mSf->mFlingerSurface.get(), nullptr);
++    if (ns == EGL_NO_SURFACE) {
++        // Fall back to a surface at the previous size so rendering keeps going.
++        ALOGE("nano overlay: eglCreateWindowSurface failed at %dx%d (0x%x); "
++              "restoring %dx%d", lw, lh, eglGetError(), prevW, prevH);
++        if (mSf->mFlingerSurfaceControl != nullptr)
++            mSf->mFlingerSurfaceControl->updateDefaultBufferSize((uint32_t)prevW, (uint32_t)prevH);
++        native_window_set_buffers_user_dimensions(mSf->mFlingerSurface.get(), prevW, prevH);
++        ns = eglCreateWindowSurface(mDisplay, config, mSf->mFlingerSurface.get(), nullptr);
++        if (ns == EGL_NO_SURFACE) {
++            ALOGE("nano overlay: fallback surface create failed (0x%x)", eglGetError());
++            return false;
++        }
++        eglMakeCurrent(mDisplay, ns, ns, mContext);
++        if (mOverlayMode) eglSwapInterval(mDisplay, 0);
++        mSurface = ns;
++        return false;
++    }
++    eglMakeCurrent(mDisplay, ns, ns, mContext);
++    // Overlay pacing is swap-interval 0 (the threadLoop top-up sleep drives frames),
++    // matching the creation path in NanoMenu.cpp.
++    if (mOverlayMode) eglSwapInterval(mDisplay, 0);
++    mSurface = ns;
++
++    // Trust the actual surface geometry the driver gave us.
++    EGLint qw = lw, qh = lh;
++    eglQuerySurface(mDisplay, mSurface, EGL_WIDTH, &qw);
++    eglQuerySurface(mDisplay, mSurface, EGL_HEIGHT, &qh);
++    mDisplaySizeChangedMs.store((long)uptimeMillis());
++    ALOGI("nano overlay: display logical size %dx%d -> recreated surface %dx%d (was %dx%d)",
++          lw, lh, qw, qh, prevW, prevH);
++    mWidth = qw; mHeight = qh;
++    mDisplayDirty = true;
++    mMonitorFresh = false;   // dual screen: no frame at the new size yet
++    return true;
++}
++
++// NanoDisplayTarget.h: keep Nano on the display showing layer stack 0. A monitor plugged in becomes
++// that display, with the panel off (docked) or beside it (dual screen mode, setDualPanel); unplugged,
++// the panel is it again.
++// The home re-creates its surface at the display's mode (a monitor's can still change after it
++// connects); the overlay follows the display's logical size through overlayUpdateSurfaceSize.
++// Also re-applies the layer stack when DisplayManager reassigns it (port 1 can start at layer stack
++// 1 and become 2).
++void NanoMenu::followDisplay0() {
++    if (mSf->mDisplayToken == nullptr || mSf->mFlingerSurfaceControl == nullptr) return;
++    // Shorter than the home's ~480 ms check, so each check sees the display as it is now.
++    const int64_t now = uptimeMillis();
++    if (now - mDisplayFollowMs < 250) return;
++    mDisplayFollowMs = now;
++    const std::vector<PhysicalDisplayId> ids = SurfaceComposerClient::getPhysicalDisplayIds();
++    const nanodisplay::Choice c = nanodisplay::sfChoose(ids);
++    const bool shownBefore = mDisplayShown;
++    mDisplayShown = c.target >= 0 && c.shown;
++    if (mDisplayShown != shownBefore) displayMoved();   // the screens went off or came back
++    if (c.target < 0 || !c.shown) return;   // asleep: no display shows layer stack 0, nothing changed
++    const sp<IBinder> token = SurfaceComposerClient::getPhysicalDisplayToken(ids[c.target]);
++    ui::DisplayState state;
++    if (token == nullptr || SurfaceComposerClient::getDisplayState(token, &state) != NO_ERROR) return;
++    // The second screen: the panel beside a monitor, or, with the built-in screen as the main screen,
++    // the monitor beside it (swaproles49: the roles are the same, the screens exchanged). Worked out
++    // from the displays there are now, at every look (dockwake52: a monitor unplugged while the device
++    // slept is still listed after the wake; nanodisplay::Display::ghost). A panel blanked beside the
++    // monitor turns dual screen on only once it shows something, but does not turn it off: around sleep
++    // the screens blank one after the other (keepDual).
++    const nanodock::Screens screens = nanodock::derive(c, mainScreenNow() == "panel", mDualPanel,
++                                                   c.blankSecond >= 0 && ids[c.blankSecond].value == mDualPanelId);
++    if (screens.monitorGone != mMonitorGoneLogged) {
++        mMonitorGoneLogged = screens.monitorGone;
++        ALOGI("NanoMenu: a monitor that is no longer connected is still listed; %s",
++              screens.monitorGone ? "ignoring it, the built-in screen is the main screen" : "it is gone from the list");
++    }
++    if (nanodock::secondScreenGone(mDualPanel, screens))
++        ALOGI("NanoMenu: the second screen is gone: back to a single screen, the menus on the main screen");
++    if (!screens.keepDual) setDualPanel(screens.dual, screens.dual ? ids[screens.secondIndex].value : 0);
++    // The panel as the main screen: Nano is on it as on a handheld, with the monitor as the second screen.
++    if (screens.monitorSecond != mMonitorSecond) {
++        mMonitorSecond = screens.monitorSecond;
++        if (mMonitorSecond)
++            ALOGI("NanoMenu: the monitor is the second screen%s", screens.secondIsMonitor ? "; Nano draws its second-screen UI there"
++                                                                              : " (for now: Nano draws nothing there)");
++    }
++    if (c.monitor != mTargetMonitor) {
++        displayMoved();
++        mTargetMonitor = c.monitor;
++        // A second panel's layers (wallpaper, Control Center) hide while a monitor is the screen:
++        // one of them can be on the layer stack the monitor now shows.
++        if (!mSf->mSecondaryWallpaperControls.empty()) {
++            SurfaceComposerClient::Transaction t;
++            for (const auto& sc : mSf->mSecondaryWallpaperControls) {
++                if (sc == nullptr) continue;
++                if (panelsOff()) t.hide(sc);
++                else t.show(sc);
++            }
++            t.apply();
++        }
++        // A touch across the change: let the panel's contacts go while the monitor is the screen
++        // (its events are dropped, the lift included), and read them afresh once it is back.
++        if (panelsOff()) {
++            std::vector<int> fds;
++            for (const auto& [fd, p] : mTouchPanels) fds.push_back(fd);
++            for (int fd : fds) touchPanelGone(fd);
++        } else {
++            touchResync(-1);
++        }
++    }
++    const bool moved = token != mSf->mDisplayToken;
++    if (moved) {
++        ALOGI("NanoMenu: drawing on display %" PRIu64 "%s", ids[c.target].value,
++              c.monitor ? " (monitor)" : "");
++        mSf->mDisplayToken = token;
++        displayMoved();
++    }
++    if (state.layerStack.id != mAppliedLayerStack) {
++        displayMoved();
++        SurfaceComposerClient::Transaction t;
++        t.setLayerStack(mSf->mFlingerSurfaceControl, state.layerStack);
++        t.apply();
++        ALOGI("NanoMenu: layerStack changed %u -> %u, reapplied", mAppliedLayerStack, state.layerStack.id);
++        mAppliedLayerStack = state.layerStack.id;
++    }
++    if (mOverlayMode || !(moved || c.monitor)) return;
++    ui::DisplayMode mode;
++    if (SurfaceComposerClient::getActiveDisplayMode(token, &mode) != NO_ERROR) return;
++    const int w = mode.resolution.width, h = mode.resolution.height;
++    if (moved && !c.monitor) {   // the panel: Nano sets its projection, as at start
++        SurfaceComposerClient::Transaction t;
++        t.setDisplayProjection(token, ui::ROTATION_0, Rect(0, 0, w, h), Rect(0, 0, w, h));
++        t.apply();
++    }
++    resizeMainSurface(w, h);
++}
++
++// resizeFlingerSurface for the target's own surface, wherever the UI is (uiToPanel).
++void NanoMenu::resizeMainSurface(int w, int h) {
++    const bool onPanel = mUiOnPanel;
++    const int cw = onPanel ? mMonitorUiSize.first : mWidth;
++    const int ch = onPanel ? mMonitorUiSize.second : mHeight;
++    if (w == cw && h == ch) return;
++    if (onPanel) swapUiSurface(false);
++    resizeFlingerSurface(w, h);
++    if (onPanel) swapUiSurface(true);
++}
++
++GLuint NanoMenu::overlayCaptureInProcess(int* outW, int* outH) {
++    const std::vector<PhysicalDisplayId> ids =
++            SurfaceComposerClient::getPhysicalDisplayIds();
++    if (ids.empty()) return 0;
++    // The display the overlay is on (followDisplay0: a monitor while one is the screen).
++    followDisplay0();
++    DisplayId did = ids.front();
++    for (const PhysicalDisplayId& pid : ids)
++        if (SurfaceComposerClient::getPhysicalDisplayToken(pid) == mSf->mDisplayToken) { did = pid; break; }
++
++    gui::CaptureArgs args;
++    sp<SyncScreenCaptureListener> listener = new SyncScreenCaptureListener();
++    if (ScreenshotClient::captureDisplay(did, args, listener) != NO_ERROR)
++        return 0;
++    ScreenCaptureResults res = listener->waitForResults();
++    if (!res.fenceResult.ok() || res.buffer == nullptr) return 0;
++
++    sp<GraphicBuffer> buf = res.buffer;
++    void* base = nullptr;
++    if (buf->lock(GraphicBuffer::USAGE_SW_READ_OFTEN, &base) != NO_ERROR || !base)
++        return 0;
++    const int w = (int)buf->getWidth();
++    const int h = (int)buf->getHeight();
++    const int stride = (int)buf->getStride();
++
++    GLuint tex = 0;
++    glGenTextures(1, &tex);
++    glBindTexture(GL_TEXTURE_2D, tex);
++    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
++    if (stride == w) {
++        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0,
++                     GL_RGBA, GL_UNSIGNED_BYTE, base);
++    } else {
++        // GLES2 has no GL_UNPACK_ROW_LENGTH; repack rows tightly.
++        std::vector<uint8_t> tight((size_t)w * h * 4);
++        const uint8_t* src = (const uint8_t*)base;
++        for (int y = 0; y < h; y++)
++            memcpy(&tight[(size_t)y * w * 4], src + (size_t)y * stride * 4, (size_t)w * 4);
++        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0,
++                     GL_RGBA, GL_UNSIGNED_BYTE, tight.data());
++    }
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++    buf->unlock();
++    if (outW) *outW = w;
++    if (outH) *outH = h;
++    return tex;
++}
++
++// The parked loop's look at the displays (their physical ids).
++std::vector<uint64_t> NanoMenu::sfDisplayIds() {
++    std::vector<uint64_t> ids;
++    for (const PhysicalDisplayId& id : SurfaceComposerClient::getPhysicalDisplayIds())
++        ids.push_back(id.value);
++    return ids;
++}
++
++bool NanoMenu::sfMonitorListed() { return nanodisplay::monitorListed(); }
++
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/SfSecondScreens.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/SfSecondScreens.cpp
+new file mode 100644
+index 00000000000..1a7343fa805
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/SfSecondScreens.cpp
+@@ -0,0 +1,445 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The second screens' layers on the firmware (a second panel, or Dual Screen's): AL-05 moved this code here
++// without changing it (docs/android-launcher/05-window-surface.md), out of NanoMenu.cpp, NanoMenuOverlay.cpp
++// and NanoMenuRender.cpp; each function says where it was. Render thread, as before.
++
++#define LOG_TAG "GammaOSNano"   // NanoMenu's tag, so the moved log lines read as before
++
++#include <cutils/properties.h>
++#include <stdlib.h>
++#include <utils/Log.h>
++#include <utils/SystemClock.h>
++#include <utils/Timers.h>
++
++#include <ui/DisplayMode.h>
++#include <ui/DisplayState.h>
++#include <ui/LayerStack.h>
++#include <ui/PixelFormat.h>
++#include <ui/Rect.h>
++#include <ui/StaticDisplayInfo.h>
++
++#include <gui/Surface.h>
++#include <gui/SurfaceComposerClient.h>
++#include <gui/SurfaceControl.h>
++
++#include <EGL/egl.h>
++#include <EGL/eglext.h>
++
++#include <algorithm>
++#include <vector>
++
++#include "NanoDisplayTargetSf.h"
++#include "NanoMenu.h"
++#include "NanoMenuDrm.h"
++#include "platform/firmware/SfState.h"
++
++namespace android {
++
++using ui::DisplayMode;
++
++EGLConfig nanoContextConfig(EGLDisplay display, EGLContext context);   // NanoMenuRender.cpp
++
++// Shared code compares a layer stack's number with the one for "none".
++static_assert(ui::INVALID_LAYER_STACK.id == nanodisplay::kBlankLayerStack);
++
++// An external monitor is not a second panel (nanodisplay::isMonitor, as system_server decides it).
++static bool nanoInternalDisplay(const PhysicalDisplayId& id) {
++    ui::StaticDisplayInfo info;
++    if (SurfaceComposerClient::getStaticDisplayInfo(id.value, &info) != NO_ERROR) return true;
++    const bool external = info.connectionType != ui::DisplayConnectionType::Internal;
++    const bool connected = nanodisplay::monitorConnected();
++    const bool hasInfo = info.deviceProductInfo.has_value();
++    const bool two = nanodisplay::twoPanels();
++    // A monitor unplugged and still listed is no panel either (isGhostMonitor).
++    return !nanodisplay::isMonitor(external, connected, hasInfo, two) &&
++           !nanodisplay::isGhostMonitor(external, connected, hasInfo, two);
++}
++
++// hasSecondaryDisplay where the platform does not know its panels.
++bool NanoMenu::sfSecondPanel() {
++    if (mDualScreenCache < 0) {
++        const std::vector<PhysicalDisplayId> ids = SurfaceComposerClient::getPhysicalDisplayIds();
++        const int dual = std::count_if(ids.begin(), ids.end(), nanoInternalDisplay) > 1 ? 1 : 0;
++        // Asked again while a monitor is in, or on its way out (its connector already reads
++        // disconnected while SurfaceFlinger still lists it): a display the composer calls external on a
++        // one-panel device.
++        bool settled = !nanodisplay::monitorConnected();
++        for (const PhysicalDisplayId& id : ids) {
++            ui::StaticDisplayInfo info;
++            if (!nanodisplay::twoPanels() && SurfaceComposerClient::getStaticDisplayInfo(id.value, &info) == NO_ERROR
++                && info.connectionType != ui::DisplayConnectionType::Internal)
++                settled = false;
++        }
++        if (settled) mDualScreenCache = dual;
++        return dual == 1;
++    }
++    return mDualScreenCache == 1;
++}
++
++// setupSecondaryEglSurfaces where no other platform lights the second screen.
++void NanoMenu::sfSetupSecondSurfaces() {
++    int64_t t0 = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
++
++    const std::vector<PhysicalDisplayId> ids =
++            SurfaceComposerClient::getPhysicalDisplayIds();
++    // Called every frame until set up: remember a display set with no second panel (one being an
++    // external monitor) instead of querying each display again.
++    static size_t sNoSecondPanelFor = 0;
++    if (ids.size() <= 1 || (!mDualPanel && ids.size() == sNoSecondPanelFor)) {
++        return;
++    }
++    if (!mDualPanel && std::count_if(ids.begin(), ids.end(), nanoInternalDisplay) <= 1) {
++        sNoSecondPanelFor = ids.size();
++        return;
++    }
++
++    // Match the same primary_display port the readyToRun() path used so we
++    // skip exactly the display the XMB renders on.
++    int primaryPort = 0;
++    {
++        char p[PROPERTY_VALUE_MAX] = {};
++        property_get("persist.gammaos.nano.primary_display", p, "0");
++        primaryPort = atoi(p);
++    }
++
++    // wantAlpha=true: the secondary layer is RGBA now (focus ring shows a bottom app through its
++    // transparent centre, and the CC dashboard alpha-force needs a writable alpha plane). The dual
++    // screen panel is drawn like the primary: the context's own config (an EGL surface must match
++    // its context's), on an opaque layer.
++    EGLConfig config = mDualPanel ? nanoContextConfig(mDisplay, mContext) : getEglConfig(mDisplay, true);
++    if (mDualPanel) {
++        EGLint ctxId = 0, alpha = -1;
++        eglQueryContext(mDisplay, mContext, EGL_CONFIG_ID, &ctxId);
++        if (config) eglGetConfigAttrib(mDisplay, config, EGL_ALPHA_SIZE, &alpha);
++        ALOGI("NanoMenu: dual screen panel surface: context config %d (alpha %d)", ctxId, alpha);
++    }
++    if (config == nullptr) {
++        ALOGW("NanoMenu: secondary setup failed — no EGL config");
++        return;
++    }
++
++    for (const PhysicalDisplayId& pid : ids) {
++        const int port = static_cast<int>(pid.getPort());
++        // Dual screen: the panel beside the monitor, which WindowManager owns (no projection, and
++        // DisplayManager powers it with the monitor).
++        if (mDualPanel ? pid.value != mDualPanelId : (port == primaryPort || !nanoInternalDisplay(pid)))
++            continue;
++
++        sp<IBinder> token = SurfaceComposerClient::getPhysicalDisplayToken(pid);
++        if (token == nullptr) {
++            ALOGW("NanoMenu: secondary port %d has no display token", port);
++            continue;
++        }
++
++        // GammaOS: When nano restarts after exiting an SF/HWC-based app
++        // (e.g. RetroArch), SurfaceFlinger may leave the secondary HWC
++        // display in an inactive power state. dumpsys SurfaceFlinger shows
++        // it as "Display 1 (inactive)" and the bottom screen stays blank
++        // no matter what we render into it. Force the display ON here so
++        // the HWC scans out our wallpaper surface. PowerMode::ON = 2 per
++        // android.hardware.graphics.composer@2.1 IComposerClient.hal.
++        if (!mDualPanel) SurfaceComposerClient::setDisplayPowerMode(token, 2);
++
++        ui::DisplayState state;
++        ui::LayerStack stack = ui::DEFAULT_LAYER_STACK;
++        if (SurfaceComposerClient::getDisplayState(token, &state) == NO_ERROR) {
++            stack = state.layerStack;
++        } else {
++            ALOGW("NanoMenu: secondary port %d getDisplayState failed", port);
++            continue;
++        }
++
++        DisplayMode mode;
++        if (SurfaceComposerClient::getActiveDisplayMode(token, &mode) != NO_ERROR) {
++            ALOGW("NanoMenu: secondary port %d getActiveDisplayMode failed", port);
++            continue;
++        }
++
++        ui::Size res = mode.resolution;
++        if (mDualPanel && stack == ui::INVALID_LAYER_STACK) continue;   // not enabled yet: next frame
++        if (mDualPanel && state.layerStackSpaceRect.getWidth() > 0 && state.layerStackSpaceRect.getHeight() > 0)
++            res = ui::Size(state.layerStackSpaceRect.getWidth(), state.layerStackSpaceRect.getHeight());   // WindowManager's size
++        // TRANSLUCENT (RGBA, no eOpaque), mirroring the top overlay layer (NanoMenu.cpp:1070): the CC
++        // frames still fill the panel opaquely (they clear alpha=1 and force alpha=1 before the swap),
++        // but this lets the focus-ring frame clear to alpha 0 so a bottom app shows through the ring's
++        // transparent centre. With nothing behind the CC on this display, opaque vs translucent looks
++        // identical for the dashboard.
++        sp<SurfaceControl> sc = mSf->mSession->createSurface(
++                String8("GammaOSNanoWallpaper"),
++                res.getWidth(), res.getHeight(),
++                mDualPanel ? PIXEL_FORMAT_RGBX_8888 : PIXEL_FORMAT_RGBA_8888,
++                mDualPanel ? ISurfaceComposerClient::eOpaque : 0u);
++        if (sc == nullptr || !sc->isValid()) {
++            ALOGW("NanoMenu: secondary port %d createSurface failed", port);
++            continue;
++        }
++
++        // Route to the secondary display's layer stack at top z so it
++        // overrides bootanim (which uses STRATUM_BOOT_PROGRESS layers).
++        SurfaceComposerClient::Transaction t;
++        Rect bounds(0, 0, res.width, res.height);
++        // Do NOT reset this port's projection to the physical size while a Dual-Stack app has
++        // forced it to a TALL logical canvas (640x960): that clobbers DualStackController's tall
++        // projection (the documented WM/SF desync), which then flips layerStackSpaceRect back to
++        // 640x480 and defeats the Dual-Stack coverage stretch below (carousel drops to half). Let
++        // DualStack own the projection while it is active; the coverage stretch fills the canvas.
++        if (!mDualPanel && !property_get_bool("sys.gammaos.dualstack.active", false)) {
++            t.setDisplayProjection(token, ui::ROTATION_0, bounds, bounds);
++        }
++        // Dual screen, the overlay: the Quick Menu over a game draws here (uiOnPanel), at the overlay's
++        // own Z, above anything else on the panel (only the CPU Quick Menu goes higher).
++        t.setLayer(sc, (mDualPanel && mOverlayMode) ? 0x7FFFFFF0 : 0x40000001);
++        t.setLayerStack(sc, stack);
++        t.show(sc);
++        t.apply();
++
++        sp<Surface> s = sc->getSurface();
++        EGLSurface eglSurf = eglCreateWindowSurface(mDisplay, config, s.get(), nullptr);
++        if (eglSurf == EGL_NO_SURFACE) {
++            ALOGW("NanoMenu: secondary port %d eglCreateWindowSurface failed: 0x%x",
++                  port, eglGetError());
++            continue;
++        }
++
++        // Set the secondary surface to swap interval 0 (no vsync wait) so its
++        // swap doesn't block the primary 60fps loop. The wallpaper still
++        // animates smoothly because the render loop runs every frame; we just
++        // don't artificially serialize on the secondary's vsync.
++        // eglSwapInterval applies to the surface that is currently bound, so
++        // we need to make the secondary current temporarily.
++        EGLSurface prevDraw = eglGetCurrentSurface(EGL_DRAW);
++        EGLSurface prevRead = eglGetCurrentSurface(EGL_READ);
++        EGLContext prevCtx  = eglGetCurrentContext();
++        if (eglMakeCurrent(mDisplay, eglSurf, eglSurf, mContext) == EGL_TRUE) {
++            eglSwapInterval(mDisplay, 0);
++            // Restore primary as current.
++            eglMakeCurrent(mDisplay, prevDraw, prevRead, prevCtx);
++        }
++
++        mSf->mSecondaryDisplayTokens.push_back(token);
++        mSf->mSecondaryWallpaperControls.push_back(sc);
++        mSf->mSecondarySurfaces.push_back(s);
++        mSecondaryEglSurfaces.push_back(eglSurf);
++        mSecondaryAppliedLayerStacks.push_back(stack.id);
++        mSecondaryCreatedSize.push_back({res.width, res.height});
++        mSecondaryAppliedLssH.push_back(-1);   // stretch not yet applied (Dual-Stack coverage)
++
++        int64_t now = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
++        ALOGI("NanoMenu: secondary EGL surface ready: port=%d layerStack=%u %dx%d at T+%lldms",
++              port, stack.id, res.width, res.height, now);
++    }
++
++    if (!mSecondaryEglSurfaces.empty()) {
++        // Tell bootanim to exit so it stops painting on the secondary display.
++        // CRITICAL: do NOT set service.bootanim.exit — that property is also
++        // nano's OWN exit signal, polled in threadLoop. Setting it here would
++        // make nano shut itself down two frames after secondary setup. Use the
++        // init ctl.stop command instead, which kills the bootanimation
++        // service via init without touching the shared exit-signal property.
++        property_set("ctl.stop", "bootanim");
++        int64_t now = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
++        ALOGI("NanoMenu: secondary wallpaper setup complete (%zu surfaces, %lldms)",
++              mSecondaryEglSurfaces.size(), now - t0);
++    }
++}
++
++// The home's look at the second displays about every half second (threadLoop).
++void NanoMenu::sfFollowSecondDisplays(bool monitorPlugged) {
++    for (size_t i = 0; !monitorPlugged && i < mSf->mSecondaryDisplayTokens.size(); i++) {
++        const sp<IBinder>& token = mSf->mSecondaryDisplayTokens[i];
++        if (token == nullptr) continue;
++        ui::DisplayState state;
++        if (SurfaceComposerClient::getDisplayState(token, &state) != NO_ERROR) {
++            continue;
++        }
++        // GammaOS: Re-assert PowerMode::ON on the secondary display.
++        // Cheap idempotent call; cheap insurance against SF putting
++        // the display to sleep mid-session (observed when returning
++        // from RetroArch, dreamManager, or any policy that touches
++        // non-default display power state). Without this, the
++        // secondary display renders into a black HWC output even
++        // though our EGL surface is swapping correctly.
++        SurfaceComposerClient::setDisplayPowerMode(token, 2);
++        // GammaOS: When returning to nano from an SF/HWC-based app
++        // (e.g. RetroArch), DualStackController's teardown may
++        // re-assign the secondary display's layer stack after our
++        // setupSecondaryEglSurfaces() already read and applied the
++        // stack on our SurfaceControl. The secondary display then
++        // scans out a stack that has no layer, and the bottom
++        // screen goes blank. Detect the drift and re-route our
++        // wallpaper SurfaceControl to whatever stack the secondary
++        // display is currently on. Same shape as the primary's
++        // self-healing layer-stack reapply a few dozen lines up.
++        if (i < mSecondaryAppliedLayerStacks.size()
++                && i < mSf->mSecondaryWallpaperControls.size()
++                && mSf->mSecondaryWallpaperControls[i] != nullptr
++                && state.layerStack.id != mSecondaryAppliedLayerStacks[i]) {
++            SurfaceComposerClient::Transaction lt;
++            lt.setLayerStack(mSf->mSecondaryWallpaperControls[i],
++                             state.layerStack);
++            lt.apply();
++            ALOGI("NanoMenu: secondary %zu layerStack %u → %u, reapplied",
++                  i, mSecondaryAppliedLayerStacks[i],
++                  state.layerStack.id);
++            mSecondaryAppliedLayerStacks[i] = state.layerStack.id;
++        }
++        if (state.orientation == ui::ROTATION_0) continue;
++        DisplayMode mode;
++        if (SurfaceComposerClient::getActiveDisplayMode(token, &mode) != NO_ERROR) {
++            continue;
++        }
++        ui::Size res = mode.resolution;
++        Rect bounds(0, 0, res.width, res.height);
++        SurfaceComposerClient::Transaction t;
++        t.setDisplayProjection(token, ui::ROTATION_0, bounds, bounds);
++        t.apply();
++        ALOGI("NanoMenu: secondary display %zu rotated to %d, "
++              "reset to ROTATION_0 (%dx%d)",
++              i, static_cast<int>(state.orientation),
++              res.width, res.height);
++    }
++}
++
++// dualPanelTick's look at the panel's layer stack and size. true: its surface was made again.
++bool NanoMenu::sfPanelMoved() {
++    // DisplayManager can give the panel another layer stack after a connect.
++    const int64_t now = uptimeMillis();
++    if (now - mPanelStackCheckMs >= 500 && !mSf->mSecondaryDisplayTokens.empty() &&
++        mSf->mSecondaryDisplayTokens[0] != nullptr && !mSf->mSecondaryWallpaperControls.empty() &&
++        !mSecondaryAppliedLayerStacks.empty()) {
++        mPanelStackCheckMs = now;
++        ui::DisplayState st;
++        if (SurfaceComposerClient::getDisplayState(mSf->mSecondaryDisplayTokens[0], &st) == NO_ERROR &&
++            st.layerStack != ui::INVALID_LAYER_STACK) {   // blanked or not enabled yet
++            if (st.layerStack.id != mSecondaryAppliedLayerStacks[0]) {
++                SurfaceComposerClient::Transaction t;
++                t.setLayerStack(mSf->mSecondaryWallpaperControls[0], st.layerStack);
++                t.apply();
++                ALOGI("NanoMenu: panel layerStack %u -> %u", mSecondaryAppliedLayerStacks[0], st.layerStack.id);
++                mSecondaryAppliedLayerStacks[0] = st.layerStack.id;
++            }
++            // The display's size is not the surface's: the screens exchanged roles and the surface was made
++            // while the display still had the other screen's size (dualcrash52). Made again at the size it
++            // has now, once that has settled (the same on two looks in a row); no added work otherwise.
++            const int shownW = (int)st.layerStackSpaceRect.getWidth();
++            const int shownH = (int)st.layerStackSpaceRect.getHeight();
++            if (!mSecondaryCreatedSize.empty() &&
++                nanodisplay::secondSurfaceStale(mSecondaryCreatedSize[0].first, mSecondaryCreatedSize[0].second, shownW,
++                                                shownH, mSecondarySeenSize.first, mSecondarySeenSize.second)) {
++                mSecondarySeenSize = {0, 0};
++                rebuildSecondarySurfaces(shownW, shownH);
++                return true;   // made again there, UI back on it; the layers follow on the next frame
++            }
++            mSecondarySeenSize = {shownW, shownH};
++        }
++    }
++    return false;
++}
++
++bool NanoMenu::sfHasSecondLayers() const { return !mSf->mSecondaryWallpaperControls.empty(); }
++
++// For the overlay's hide, which takes them down in the same transaction (platform/seams/OverlayLayer.h).
++std::vector<void*> NanoMenu::sfSecondLayers() const {
++    std::vector<void*> secondaries;
++    secondaries.reserve(mSf->mSecondaryWallpaperControls.size());
++    for (const auto& sc : mSf->mSecondaryWallpaperControls) secondaries.push_back(sc.get());
++    return secondaries;
++}
++
++// All of them shown or hidden in one transaction.
++void NanoMenu::sfShowSecondLayers(bool on) {
++    SurfaceComposerClient::Transaction t;
++    for (const auto& sc : mSf->mSecondaryWallpaperControls) {
++        if (sc == nullptr) continue;
++        if (on) t.show(sc); else t.hide(sc);
++    }
++    t.apply();
++}
++
++// renderControlCenterFrame's stretch.
++void NanoMenu::sfStretchPanel() {
++    if (!mSf->mSecondaryWallpaperControls.empty()
++            && !mSf->mSecondaryDisplayTokens.empty()
++            && !mSecondaryCreatedSize.empty()
++            && mSf->mSecondaryWallpaperControls[0] != nullptr
++            && mSf->mSecondaryDisplayTokens[0] != nullptr) {
++        ui::DisplayState st;
++        if (SurfaceComposerClient::getDisplayState(mSf->mSecondaryDisplayTokens[0], &st) == NO_ERROR) {
++            const int lssW = (int)st.layerStackSpaceRect.getWidth();
++            const int lssH = (int)st.layerStackSpaceRect.getHeight();
++            const int cw = mSecondaryCreatedSize[0].first;
++            const int ch = mSecondaryCreatedSize[0].second;
++            if (lssW > 0 && lssH > 0 && cw > 0 && ch > 0) {
++                SurfaceComposerClient::Transaction t;
++                t.setMatrix(mSf->mSecondaryWallpaperControls[0],
++                            (float)lssW / (float)cw, 0.0f, 0.0f, (float)lssH / (float)ch);
++                t.apply();
++            }
++        }
++    }
++}
++
++// render()'s stretch.
++void NanoMenu::sfStretchSecondLayers() {
++    for (size_t i = 0; i < mSf->mSecondaryWallpaperControls.size()
++                    && i < mSf->mSecondaryDisplayTokens.size()
++                    && i < mSecondaryCreatedSize.size()
++                    && i < mSecondaryAppliedLssH.size(); i++) {
++        if (mSf->mSecondaryWallpaperControls[i] == nullptr
++                || mSf->mSecondaryDisplayTokens[i] == nullptr) continue;
++        ui::DisplayState st;
++        if (SurfaceComposerClient::getDisplayState(mSf->mSecondaryDisplayTokens[i], &st) != NO_ERROR)
++            continue;
++        const int lssW = (int)st.layerStackSpaceRect.getWidth();
++        const int lssH = (int)st.layerStackSpaceRect.getHeight();
++        const int cw = mSecondaryCreatedSize[i].first;
++        const int ch = mSecondaryCreatedSize[i].second;
++        if (lssW <= 0 || lssH <= 0 || cw <= 0 || ch <= 0) continue;
++        const float sx = (float)lssW / (float)cw;
++        const float sy = (float)lssH / (float)ch;
++        // REASSERT the stretch every tick, not just when lssH changes. A display reconfigure
++        // (an app taking display 0 on launch, or a resume from sleep) resets the secondary
++        // surface's transform back to identity while its logical size is UNCHANGED; the old
++        // skip-if-unchanged then never re-applied, leaving the Control Center squished into the
++        // top half of the panel (user: "stretched/squished, like dualstack mode"). setMatrix is a
++        // cheap idempotent ~4Hz transaction, so reassert unconditionally and only log on a real move.
++        SurfaceComposerClient::Transaction t;
++        t.setMatrix(mSf->mSecondaryWallpaperControls[i], sx, 0.0f, 0.0f, sy);
++        t.apply();
++        if (lssH != mSecondaryAppliedLssH[i]) {
++            mSecondaryAppliedLssH[i] = lssH;
++            ALOGI("nano ds-cover: secondary %zu stretch buf %dx%d -> canvas %dx%d (sx=%.2f sy=%.2f)",
++                  i, cw, ch, lssW, lssH, sx, sy);
++        }
++    }
++}
++
++// The Surfaces and the layers go, after the EGL surfaces on them.
++void NanoMenu::sfReleaseSecondLayers() {
++    mSf->mSecondarySurfaces.clear();
++    if (!mSf->mSecondaryWallpaperControls.empty()) {
++        SurfaceComposerClient::Transaction t;
++        for (const auto& sc : mSf->mSecondaryWallpaperControls) if (sc != nullptr) t.reparent(sc, nullptr);
++        t.apply();
++        mSf->mSecondaryWallpaperControls.clear();
++    }
++}
++
++void NanoMenu::sfForgetSecondDisplays() { mSf->mSecondaryDisplayTokens.clear(); }
++
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/SfState.h b/frameworks/base/cmds/gammaos-nano/platform/firmware/SfState.h
+new file mode 100644
+index 00000000000..ae1ca64c02d
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/SfState.h
+@@ -0,0 +1,66 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// What NanoMenu holds of SurfaceFlinger's, for the files named Sf*.cpp here. These were members of NanoMenu
++// itself; AL-05 put them together so that NanoMenu.h needs none of SurfaceFlinger's headers. Same names, same
++// order, so they still go in the same order when Nano ends.
++#pragma once
++
++#include <binder/IBinder.h>
++#include <gui/Surface.h>
++#include <gui/SurfaceComposerClient.h>
++#include <gui/SurfaceControl.h>
++#include <signal.h>
++#include <unistd.h>
++#include <utils/Log.h>
++#include <utils/RefBase.h>
++
++#include <vector>
++
++#include "NanoMenu.h"
++
++namespace android {
++
++struct SfState {
++    sp<SurfaceComposerClient> mSession;
++    sp<IBinder> mDisplayToken;
++    std::vector<sp<IBinder>> mSecondaryDisplayTokens; // GammaOS: secondary display tokens
++    std::vector<sp<SurfaceControl>> mSecondaryWallpaperControls; // GammaOS: wallpaper on secondaries
++    std::vector<sp<Surface>> mSecondarySurfaces; // GammaOS: keep refs alive
++    sp<SurfaceControl> mFlingerSurfaceControl;
++    sp<Surface> mFlingerSurface;
++
++    // Told when SurfaceFlinger dies. NanoMenu was this itself; the connection holds it weakly, as it held
++    // NanoMenu, so it is kept here.
++    class Death : public IBinder::DeathRecipient {
++     public:
++        explicit Death(NanoMenu* menu) : mMenu(menu) {}
++        void binderDied(const wp<IBinder>&) override {
++            ALOGD("SurfaceFlinger died, exiting...");
++            kill(getpid(), SIGKILL);
++            if (sp<NanoMenu> menu = mMenu.promote()) menu->requestExit();
++        }
++     private:
++        const wp<NanoMenu> mMenu;
++    };
++    const sp<Death>& death(NanoMenu* menu) {
++        if (mDeath == nullptr) mDeath = new Death(menu);
++        return mDeath;
++    }
++    sp<Death> mDeath;
++};
++
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/SfWindow.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/SfWindow.cpp
+new file mode 100644
+index 00000000000..08e0c7c1f64
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/SfWindow.cpp
+@@ -0,0 +1,308 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Nano's own window on the firmware: a layer of SurfaceFlinger's. AL-05 moved this code here from
++// NanoMenu.cpp without changing it (docs/android-launcher/05-window-surface.md): readyToRun's
++// SurfaceFlinger path is sfMakeWindow, and initSurfaceFlingerPath came whole. The same calls in the same
++// order with the same arguments, on the render thread as before.
++//
++// Files named Sf*.cpp here hold NanoMenu's own SurfaceFlinger code. Linux and the Android app do not
++// build them (feature::kCompositor); the headless host does, against stand-ins (test/host/Makefile).
++
++#define LOG_TAG "GammaOSNano"   // NanoMenu's tag, so the moved log lines read as before
++
++#include <binder/IServiceManager.h>
++#include <cutils/properties.h>
++#include <string.h>
++#include <unistd.h>
++#include <utils/Log.h>
++#include <utils/SystemClock.h>
++#include <utils/Timers.h>
++
++#include <ui/DisplayMode.h>
++#include <ui/DisplayState.h>
++#include <ui/LayerStack.h>
++#include <ui/PixelFormat.h>
++#include <ui/Rect.h>
++
++#include <gui/ISurfaceComposer.h>
++#include <gui/Surface.h>
++#include <gui/SurfaceComposerClient.h>
++
++#include <EGL/egl.h>
++#include <EGL/eglext.h>
++
++#include <vector>
++
++#include "NanoDisplayTargetSf.h"
++#include "NanoMenu.h"
++#include "NanoMenuDrm.h"
++#include "platform/firmware/SfState.h"
++#include "platform/seams/OverlayLayer.h"   // the overlay's layer (CU-OVERLAY-SEAM)
++
++namespace android {
++
++using ui::DisplayMode;
++
++bool nanoForceSfPath();   // NanoMenu.cpp
++
++void NanoMenu::initSurfaceFlingerPath() {
++    if (!mDrmBootPath) return;
++
++    {
++        sp<IServiceManager> sm = defaultServiceManager();
++        const String16 name("SurfaceFlinger");
++        while (sm->checkService(name) == nullptr) {
++            usleep(10000);
++        }
++    }
++
++    mSf->mSession = new SurfaceComposerClient();
++    mSf->mSession->linkToComposerDeath(mSf->death(this));
++
++    const std::vector<PhysicalDisplayId> ids = SurfaceComposerClient::getPhysicalDisplayIds();
++    if (ids.empty()) {
++        ALOGE("initSurfaceFlingerPath: no displays");
++        return;
++    }
++
++    const nanodisplay::Choice choice = nanodisplay::sfChoose(ids);
++    const PhysicalDisplayId chosenId = ids[choice.target];
++    mTargetMonitor = choice.monitor;
++
++    mSf->mDisplayToken = SurfaceComposerClient::getPhysicalDisplayToken(chosenId);
++    if (mSf->mDisplayToken == nullptr) {
++        ALOGE("initSurfaceFlingerPath: no display token");
++        return;
++    }
++
++    ui::DisplayState chosenDisplayState;
++    ui::LayerStack chosenLayerStack = ui::DEFAULT_LAYER_STACK;
++    if (SurfaceComposerClient::getDisplayState(mSf->mDisplayToken, &chosenDisplayState) == NO_ERROR) {
++        chosenLayerStack = chosenDisplayState.layerStack;
++    }
++    mAppliedLayerStack = chosenLayerStack.id;
++
++    DisplayMode displayMode;
++    if (SurfaceComposerClient::getActiveDisplayMode(mSf->mDisplayToken, &displayMode) != NO_ERROR) {
++        ALOGE("initSurfaceFlingerPath: getActiveDisplayMode failed");
++        return;
++    }
++
++    ui::Size resolution = displayMode.resolution;
++    sp<SurfaceControl> control = mSf->mSession->createSurface(
++        String8("GammaOSNano"), resolution.getWidth(), resolution.getHeight(),
++        PIXEL_FORMAT_RGBX_8888, ISurfaceComposerClient::eOpaque);
++
++    SurfaceComposerClient::Transaction t;
++    Rect forcedRes(0, 0, resolution.width, resolution.height);
++    Rect physRes(0, 0, displayMode.resolution.width, displayMode.resolution.height);
++    // A monitor's projection is WindowManager's (it is display 0).
++    if (!mTargetMonitor) t.setDisplayProjection(mSf->mDisplayToken, ui::ROTATION_0, forcedRes, physRes);
++    t.setLayer(control, 0x40000001);
++    t.setLayerStack(control, chosenLayerStack);
++    t.apply();
++
++    sp<Surface> s = control->getSurface();
++    // Overlay: extra buffer depth - see the twin call in readyToRun's SF block
++    // for the full rationale (phase-bistable dequeue pacing under the SF client
++    // composite).
++    if (mOverlayMode) s->setMaxDequeuedBufferCount(3);
++    EGLConfig config = getEglConfig(mDisplay, mOverlayMode);   // the context's (readyToRun)
++    EGLSurface sfSurface = eglCreateWindowSurface(mDisplay, config, s.get(), nullptr);
++    eglMakeCurrent(mDisplay, sfSurface, sfSurface, mContext);
++    // Overlay: don't vsync-block in eglSwapBuffers. SurfaceFlinger latches on
++    // its own vsync regardless (no tearing); the clock-based top-up sleep in
++    // threadLoop paces submission. With interval 1 a frame that took a hair
++    // over 16.7ms stalled to the NEXT vsync (33ms) - the scroll judder.
++    // overlayShow switches to interval 1 in wallpaper mode.
++    if (mOverlayMode) eglSwapInterval(mDisplay, 0);
++    eglDestroySurface(mDisplay, mSurface);
++    mSurface = sfSurface;
++    mSf->mFlingerSurfaceControl = control;
++    mSf->mFlingerSurface = s;
++
++    EGLint w, h;
++    eglQuerySurface(mDisplay, mSurface, EGL_WIDTH, &w);
++    eglQuerySurface(mDisplay, mSurface, EGL_HEIGHT, &h);
++    mWidth = w; mHeight = h;
++
++    mDrmBootPath = false;
++    ALOGD("NanoMenu: deferred SF init done, display %dx%d", mWidth, mHeight);
++}
++
++// readyToRun's end on the SurfaceFlinger path: the real surface, in place of the pbuffer the start was
++// drawn on.
++status_t NanoMenu::sfMakeWindow() {
++    auto tlog = [](const char*) {};
++    tlog("waiting for SF");
++    // Overlay mode can start before SurfaceFlinger is up (e.g. the resident
++    // service launches at boot_completed while the home nano still owns the
++    // DRM-direct display and SF has not been needed yet). Wait for SF rather
++    // than failing, so the overlay is ready by the time an app launches and
++    // SF takes over the display.
++    if (mOverlayMode || nanoForceSfPath()) {
++        sp<IServiceManager> sm = defaultServiceManager();
++        const String16 sfName("SurfaceFlinger");
++        int waited = 0;
++        while (sm->checkService(sfName) == nullptr) {
++            usleep(100000);
++            waited += 100;
++            if ((waited % 5000) == 0)
++                ALOGI("overlay: waiting for SurfaceFlinger (%dms)", waited);
++        }
++    }
++    mSf->mSession = new SurfaceComposerClient();
++    mSf->mSession->linkToComposerDeath(mSf->death(this));
++    tlog("SurfaceComposerClient ready");
++
++    std::vector<PhysicalDisplayId> ids = SurfaceComposerClient::getPhysicalDisplayIds();
++    if (ids.empty() && (mOverlayMode || nanoForceSfPath())) {
++        // Displays not enumerated yet; poll until SF reports them.
++        int waited = 0;
++        while (ids.empty() && waited < 30000) {
++            usleep(100000);
++            waited += 100;
++            ids = SurfaceComposerClient::getPhysicalDisplayIds();
++        }
++    }
++    if (ids.empty()) { ALOGE("No displays found"); return NAME_NOT_FOUND; }
++
++    // One screen at a time: the display showing layer stack 0 (NanoDisplayTarget.h).
++    const nanodisplay::Choice choice = nanodisplay::sfChoose(ids);
++    const PhysicalDisplayId chosenId = ids[choice.target];
++    mTargetMonitor = choice.monitor;
++    // The second screen: the panel beside a monitor, or the monitor beside the built-in screen while
++    // that is the main screen (nanodisplay::secondScreen).
++    const nanodisplay::SecondScreen sec = nanodisplay::secondScreen(choice, mainScreenNow() == "panel");
++    setDualPanel(sec.index >= 0, sec.index >= 0 ? ids[sec.index].value : 0);
++
++    mSf->mDisplayToken = SurfaceComposerClient::getPhysicalDisplayToken(chosenId);
++    if (mSf->mDisplayToken == nullptr) return NAME_NOT_FOUND;
++
++    ui::DisplayState chosenDisplayState;
++    ui::LayerStack chosenLayerStack = ui::DEFAULT_LAYER_STACK;
++    if (SurfaceComposerClient::getDisplayState(mSf->mDisplayToken, &chosenDisplayState) == NO_ERROR) {
++        chosenLayerStack = chosenDisplayState.layerStack;
++    }
++    mAppliedLayerStack = chosenLayerStack.id;
++
++    DisplayMode displayMode;
++    if (SurfaceComposerClient::getActiveDisplayMode(mSf->mDisplayToken, &displayMode) != NO_ERROR)
++        return NO_INIT;
++
++    ui::Size resolution = displayMode.resolution;
++    sp<SurfaceControl> control;
++    sp<Surface> s;
++    if (mOverlayMode) {
++        // The overlay's layer comes from the overlay layer seam (platform/seams/OverlayLayer.h;
++        // Android: platform/firmware/OverlayLayerSf.cpp, NanoMenu's own transaction moved there
++        // verbatim, CU-OVERLAY-SEAM): a TRANSLUCENT layer (RGBA, no eOpaque) so the running app
++        // shows through the transparent regions of the XMB, at a very high Z on the chosen
++        // display's layer stack, created HIDDEN (resident, shown on a summon), with the 60 fps vote
++        // and one extra dequeueable buffer. It never retargets the display projection (the running
++        // app owns it). This is the SurfaceFlinger path: the layer must give a window to draw on.
++        nanoseam::overlaylayer::Spec spec;
++        spec.width = resolution.getWidth();
++        spec.height = resolution.getHeight();
++        spec.layerStack = chosenLayerStack.id;
++        spec.voteFrameRate = property_get_bool("persist.gammaos.nano.perf.framerate", true);
++        spec.composer = mSf->mSession.get();
++        spec.eglDisplay = mDisplay;
++        spec.eglContext = mContext;
++        nanoseam::overlaylayer::Created made;
++        if (!nanoseam::overlaylayer::create(spec, &made) || made.window == nullptr) {
++            ALOGE("overlay: no overlay layer");
++            return NO_INIT;
++        }
++        control = static_cast<SurfaceControl*>(made.native);
++        s = static_cast<Surface*>(made.window);
++    } else {
++        // Home mode: the opaque RGBX fast path.
++        control = mSf->mSession->createSurface(
++            String8("GammaOSNano"),
++            resolution.getWidth(), resolution.getHeight(),
++            PIXEL_FORMAT_RGBX_8888,
++            ISurfaceComposerClient::eOpaque);
++
++        SurfaceComposerClient::Transaction t;
++        Rect forcedRes(0, 0, resolution.width, resolution.height);
++        Rect physRes(0, 0, displayMode.resolution.width, displayMode.resolution.height);
++        // Only the home instance forces the projection/size.
++        if (!mTargetMonitor) {   // a monitor's is WindowManager's (display 0)
++            t.setDisplayProjection(mSf->mDisplayToken, ui::ROTATION_0, forcedRes, physRes);
++        }
++        t.setLayer(control, 0x40000001);
++        t.setLayerStack(control, chosenLayerStack);
++        // Explicitly show the layer. createSurface usually creates a
++        // visible SurfaceControl on Android 14, but the 2026-05-13 boot
++        // path change (StartPropertySetThread no longer fires bootanim
++        // on the nano route) leaves the primary display with no boot-time
++        // layer chain. On the Brick (Allwinner A133 + sunxi HWC) the
++        // SurfaceFlinger composition output then shows pure black for the
++        // QR libretro loop even though NanoMenu is calling
++        // eglSwapBuffers, because the layer's visibility flag never got
++        // flipped on by anything else. Mirrors what
++        // setupSecondaryEglSurfaces() already does for the wallpaper
++        // SurfaceControl.
++        // The home instance shows immediately.
++        t.show(control);
++        char dsActive[PROPERTY_VALUE_MAX] = {};
++        property_get("sys.gammaos.dualstack.active", dsActive, "0");
++        if (!strcmp(dsActive, "1")) {
++            property_set("sys.gammaos.dualstack.active", "0");
++            property_set("sys.gammaos.nano.clear_forced_size", "1");
++        }
++        t.apply();
++
++        s = control->getSurface();
++    }
++    EGLConfig config = getEglConfig(mDisplay, mOverlayMode);
++    EGLSurface sfSurface = eglCreateWindowSurface(mDisplay, config, s.get(), nullptr);
++    eglMakeCurrent(mDisplay, sfSurface, sfSurface, mContext);
++    // Overlay: swap interval 0 + the threadLoop top-up sleep paces frames;
++    // a vsync-blocking swap turned any frame a hair over 16.7ms into a
++    // 33ms one (see the pacing comment in threadLoop). overlayShow switches
++    // to interval 1 in wallpaper mode (overlayApplyPresentMode).
++    if (mOverlayMode) eglSwapInterval(mDisplay, 0);
++    eglDestroySurface(mDisplay, mSurface);
++    mSurface = sfSurface;
++    mSf->mFlingerSurfaceControl = control;
++    mSf->mFlingerSurface = s;
++
++    EGLint w, h;
++    eglQuerySurface(mDisplay, mSurface, EGL_WIDTH, &w);
++    eglQuerySurface(mDisplay, mSurface, EGL_HEIGHT, &h);
++    mWidth = w; mHeight = h;
++
++    drmSetupZeroCopy(mDisplay);
++
++    ALOGD("NanoMenu: SF surface ready %dx%d (pre-init complete)", mWidth, mHeight);
++    tlog("SF surface switch done");
++    return NO_ERROR;
++}
++
++std::shared_ptr<SfState> NanoMenu::sfNewState() { return std::make_shared<SfState>(); }
++
++const void* NanoMenu::sfLayer() const { return mSf->mFlingerSurfaceControl.get(); }
++
++// threadLoop's teardown, after the EGL surface on it has gone.
++void NanoMenu::sfReleaseWindow() {
++    mSf->mFlingerSurface.clear();
++    mSf->mFlingerSurfaceControl.clear();
++}
++
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/ShaderCompile.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/ShaderCompile.cpp
 new file mode 100644
 index 00000000000..71f1a51d72e
@@ -19990,10 +21974,10 @@ index 00000000000..e49c945f093
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/README.md b/frameworks/base/cmds/gammaos-nano/platform/seams/README.md
 new file mode 100644
-index 00000000000..0df67b095a9
+index 00000000000..9e4a172ea61
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/README.md
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,38 @@
 +# nano/platform/seams: new platform seams
 +
 +Since the catch-up's registries (CU-REG-NANO; `docs/linux/IMPLEMENTATION.md`, "Catch-up
@@ -20017,6 +22001,9 @@ index 00000000000..0df67b095a9
 +
 +`Folders.h` is a header alone: its names are literals on the firmware and Linux, and read from the
 +app's environment on the Android app (docs/android-launcher/04-folder-roots.md).
++
++`Window.h` has an implementation on the Android app and the host only: no other platform has a window
++that is given to Nano and taken away (docs/android-launcher/05-window-surface.md).
 +
 +Rules:
 +
@@ -21195,6 +23182,86 @@ index 00000000000..e9136cd1152
 +bool joinWifiWithConfig(const std::string& ssid, int security, const std::string& key, const IpConfig& ip);
 +
 +}  // namespace wificonfig
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Window.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Window.h
+new file mode 100644
+index 00000000000..85ca860de34
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Window.h
+@@ -0,0 +1,74 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The window Nano draws in where a system gives it one and may take it away again: an Android app's
++// (AL-05, docs/android-launcher/05-window-surface.md). The feature is app-window (nano/features.json).
++//
++//   - The Android app (platform/android/Window.cpp): the ANativeWindow its Kotlin side hands over.
++//   - Host (platform/host/Window.cpp): a pretend window, for the headless build with the app's features;
++//     a control line resizes it or takes it away at any frame.
++//   - Both share platform/android/WindowSurface.cpp, which has the functions below.
++//   - The firmware and Linux have no such window and no implementation. The firmware's home draws straight
++//     to the display, else on a layer of SurfaceFlinger's (platform/firmware/SfWindow.cpp); Linux's draws
++//     to the display, its overlay on the overlay layer.
++//
++// Every function is called on the render thread. The handles are EGL's own, passed as void*.
++#pragma once
++
++namespace nanoseam {
++namespace window {
++
++struct Size {
++    int width = 0;
++    int height = 0;
++    int turnDeg = 0;   // how far the content is turned in the window: 0 where the system turns it
++};
++
++struct Options {
++    void* eglDisplay = nullptr;
++    void* eglConfig = nullptr;    // the context's
++    void* eglContext = nullptr;
++};
++
++enum class Event {
++    None,
++    SurfaceLost,   // the system takes the window, or it can no longer be drawn on
++    Resized,       // the window has another size
++    ContextLost,   // the graphics chip forgot everything: a new context, and every object made again
++};
++
++// Waits for the window, makes an EGL surface on it and makes that current with the context. false when
++// there is no window or no surface can be made on it.
++bool open(const Options& options, Size* size);
++// The EGL surface that is current: the window's, or a small one of no window after releaseSurface().
++void* surface();
++// What happened to the window since the last frame. While nothing did it is one atomic read.
++Event poll();
++// Shows the frame drawn on the surface; false when it could not be shown. A window the system is taking is
++// let go here at once, so a loop inside a frame (a preview, an animation) never holds the system up.
++bool present();
++// Lets the window go: the context stays, current on a small surface of its own.
++void releaseSurface();
++// Waits up to `ms` for a window while there is none; false when none came.
++bool waitBack(int ms);
++// Makes the surface on the window the system has now, with the context in `options`. false when there is no
++// window or it cannot be drawn on; poll() then says ContextLost if it is the context that failed.
++bool restoreSurface(const Options& options, Size* size);
++// Lets the surfaces and the window go: the end.
++void close();
++
++}  // namespace window
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/WriteBuffer.h b/frameworks/base/cmds/gammaos-nano/platform/seams/WriteBuffer.h
 new file mode 100644
