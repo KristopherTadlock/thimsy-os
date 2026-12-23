@@ -1202,6 +1202,50 @@ static void test_display_gone_paused(void) {
     CHECK(strcmp(events(&m), "frozen gate:1") == 0, "(d): Nano gets the new display's frame");
 }
 
+/* The menu on the primary, hidden, and the game's picture not back on it yet. */
+static void start_put_back(tp_menu* m) {
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    f.menu_plane = 0;
+    start(m, &f, 0);
+    tp_menu_pause(m, 1, 0);
+    tp_menu_frame(m, 0, 0);
+    tp_menu_show(m, 0);
+    tp_menu_plan_solo(m, 0, &p);
+    tp_menu_committed(m, &p, 1, 1, 0, 0);
+    tp_menu_hide(m, 10 * MS);
+    events(m);
+}
+
+/* The display goes away before the put-back: there is nothing to put back any more, and the pause the
+ * hide ended must not hold the game's first frame on the next display. */
+static void test_display_gone_before_put_back(void) {
+    tp_menu m;
+    start_put_back(&m);
+    CHECK(tp_menu_gate(&m), "the gate waits for the put-back");
+    tp_menu_lost(&m); /* and no overlay left whose silence would end it */
+    tp_menu_display_gone(&m);
+    CHECK(strcmp(events(&m), "hidden path gate:0") == 0, "the hide and the lift are answered");
+    tp_menu_display_back(&m);
+    CHECK(!tp_menu_gate(&m) && strcmp(events(&m), "") == 0 && !tp_menu_busy(&m), "the next display is not held");
+}
+
+/* The menu opened again before the put-back. Nano dropped the game's picture at its hide, so it needs
+ * it again, or the menu lies over black. */
+static void test_raised_before_put_back(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    start_put_back(&m);
+    tp_menu_pause(&m, 1, 11 * MS);
+    CHECK(tp_menu_gate(&m) && strcmp(events(&m), "frozen") == 0, "the game's picture again");
+    tp_menu_pause(&m, 1, 12 * MS);
+    CHECK(strcmp(events(&m), "") == 0, "once");
+    tp_menu_frame(&m, 1, 12 * MS);
+    tp_menu_show(&m, 12 * MS);
+    tp_menu_plan_solo(&m, 12 * MS, &p);
+    CHECK(p.touch && p.idx == 1 && !p.put_back && tp_menu_gate(&m), "the new menu, no put-back in between");
+}
+
 /* ---- The CPU Quick Menu (W40-D13b) -------------------------------------------------------------- */
 
 static int rescue_slot(int i) { return TP_MENU_RESCUE_FIRST + i; }
@@ -1376,6 +1420,8 @@ int main(void) {
     test_inflight_settles();
     test_display_gone();
     test_display_gone_paused();
+    test_display_gone_before_put_back();
+    test_raised_before_put_back();
     test_rescue_over_overlay();
     test_rescue_alone_and_lost();
     test_rescue_path_d();
