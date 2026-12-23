@@ -288,9 +288,8 @@ fn macos_volume_uuid(root: &Path) -> Option<String> {
             0,
         )
     };
-    let reported = rc == 0
-        && answer.len as usize == std::mem::size_of::<Answer>()
-        && answer.uuid != [0; 16];
+    let reported =
+        rc == 0 && answer.len as usize == std::mem::size_of::<Answer>() && answer.uuid != [0; 16];
     reported.then(|| hex::encode(answer.uuid))
 }
 
