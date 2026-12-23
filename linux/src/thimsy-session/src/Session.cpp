@@ -289,9 +289,9 @@ class Session : public Services {
     void onKeyActions(const std::vector<KeyAction>& acts);
     void handleUevent(const Uevent& ev);
     void drainUevents();   // every uevent waiting now, handled (reap's deferred-done key)
+    void drainStore();     // every property change waiting now, handled (reap's Nano, asking before it exits)
     void handleBlock(const std::string& name, const Uevent* ev);
     void onPropChanged(const std::string& key);
-    void drainProps();     // every config-store change waiting now, handled (the loop's, and reap's Nano)
     void handleRequest(const Request& r, bool wantsAnswer);
     void reap();
     void onSignal();
@@ -2139,7 +2139,14 @@ void Session::onPropChanged(const std::string& key) {
     if (key != kKeyRequest && key != kKeyDone) modules_.keyChanged(key);
 }
 
-void Session::drainProps() {
+void Session::drainUevents() {
+    if (!uevents_) return;
+    std::vector<Uevent> list;
+    if (!uevents_->read(&list)) log("reading uevents failed");
+    for (const Uevent& ev : list) handleUevent(ev);
+}
+
+void Session::drainStore() {
     alignas(struct inotify_event) char buf[4096];
     std::set<std::string> keys;
     bool persist = false;   // the persist file was replaced (watched for modules only)
@@ -2159,18 +2166,19 @@ void Session::drainProps() {
     if (persist) modules_.persistChanged();
 }
 
-void Session::drainUevents() {
-    if (!uevents_) return;
-    std::vector<Uevent> list;
-    if (!uevents_->read(&list)) log("reading uevents failed");
-    for (const Uevent& ev : list) handleUevent(ev);
-}
-
 void Session::reap() {
     for (;;) {
+        siginfo_t si;
+        memset(&si, 0, sizeof si);
+        if (waitid(P_ALL, 0, &si, WEXITED | WNOHANG | WNOWAIT) != 0 || si.si_pid <= 0) return;
+        // Nano asks for a launch and exits at once. This pass may have been called for another child, before
+        // the loop heard of the request (a drive's check ended, and its mount ran while the player picked a
+        // game): the exit alone would start Nano again at the next tick, and the launch would wait for a Nano
+        // that stays. What Nano wrote before it exited is read first.
+        if (si.si_pid == sup_.nanoPid()) drainStore();
         int st = 0;
-        pid_t pid = waitpid(-1, &st, WNOHANG);
-        if (pid <= 0) return;
+        const pid_t pid = waitpid(si.si_pid, &st, WNOHANG);
+        if (pid <= 0) continue;   // collected meanwhile
         auto it = children_.find(pid);
         if (it == children_.end()) continue;
         Child c = it->second;
@@ -2181,13 +2189,6 @@ void Session::reap() {
         switch (c.role) {
             case Role::Nano: {
                 if (pid != sup_.nanoPid()) break;
-                // What Nano wrote before it exited comes first, above all the launch it exited for.
-                // This reaping may have begun for another child (a drive's check, whose mount took
-                // a second) before Nano wrote anything, so the turn that brought it here need not
-                // hold the store's change. Taken for a plain exit, Nano would start again at once
-                // and the launch would wait for that new Nano to go, and be dropped.
-                drainProps();
-                now = monoNow();   // a request may take its time (a sleep)
                 unlink(P("/run/thimsy/nano.pid").c_str());
                 int game = gamePid();
                 if (game == pid) game = 0;
@@ -2336,9 +2337,7 @@ int Session::loop() {
             int fd = static_cast<int>(evs[i].data.u64 & 0xffffffffu);
             switch (t) {
                 case kTagSignal: onSignal(); break;
-                case kTagInotify:
-                    drainProps();
-                    break;
+                case kTagInotify: drainStore(); break;
                 case kTagUevent:
                     drainUevents();
                     break;
