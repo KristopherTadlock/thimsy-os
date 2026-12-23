@@ -5,7 +5,7 @@
 //! Linux needs a udev rule that lets the logged-in user open the device,
 //! written once through `pkexec`. macOS needs nothing.
 
-use crate::catalog::Device;
+use crate::catalog::{Device, UsbId};
 use crate::error::{Code, EngineError};
 use crate::events::Reporter;
 use crate::host::Host;
@@ -20,9 +20,11 @@ pub struct DriverStatus {
     pub detail: String,
 }
 
-/// Where udev reads rules from (Linux).
+/// Where udev reads rules from (Linux), the first to win first.
 pub const UDEV_RULE_DIRS: &[&str] = &[
     "/etc/udev/rules.d",
+    "/run/udev/rules.d",
+    "/usr/local/lib/udev/rules.d",
     "/usr/lib/udev/rules.d",
     "/lib/udev/rules.d",
 ];
@@ -30,10 +32,27 @@ pub const UDEV_RULE_DIRS: &[&str] = &[
 /// The rule file `drivers --install` writes on Linux.
 pub const UDEV_RULE_FILE: &str = "/etc/udev/rules.d/70-thimsy-installer.rules";
 
+/// Whether this computer needs a driver (Windows, for Unisoc's download
+/// mode) or a device rule (Linux, for every USB ID the catalog has) before
+/// the installer can use the device. Without an ID there is nothing to
+/// install or to write a rule for.
+fn needs_setup(d: &Device, host: Host) -> bool {
+    match host {
+        Host::Windows => !usb_ids(d).is_empty(),
+        Host::Linux => !d.identify.usb.is_empty(),
+        _ => false,
+    }
+}
+
 pub fn status(d: &Device, host: Host) -> DriverStatus {
     match host {
-        Host::Windows => windows_status(d),
-        Host::Linux => linux_status(d),
+        Host::Windows if needs_setup(d, host) => windows_status(d),
+        Host::Linux if needs_setup(d, host) => linux_status(d),
+        Host::Windows | Host::Linux => DriverStatus {
+            status: "not_required",
+            detail: tr("The installer has nothing to set up on this computer for {name}")
+                .replace("{name}", &d.name),
+        },
         _ => DriverStatus {
             status: "not_required",
             detail: tr("{host} needs no driver").replace("{host}", host.display()),
@@ -42,7 +61,7 @@ pub fn status(d: &Device, host: Host) -> DriverStatus {
 }
 
 fn windows_status(d: &Device) -> DriverStatus {
-    if !d.identify.usb.is_empty() && covered_all(&usb_ids(d)) {
+    if covered_all(&usb_ids(d)) {
         return DriverStatus {
             status: "ok",
             detail: tr("A USB driver the installer can use is installed for {ids}")
@@ -70,7 +89,9 @@ fn linux_status(d: &Device) -> DriverStatus {
         };
     }
     let dirs: Vec<PathBuf> = UDEV_RULE_DIRS.iter().map(PathBuf::from).collect();
-    if rules_cover(&dirs, d) {
+    let sysfs = Path::new("/sys/bus/usb/devices");
+    let nodes = Path::new("/dev/bus/usb");
+    if rules_cover(&dirs, d, &Access::current()) && !connected_but_closed(sysfs, nodes, d) {
         return DriverStatus {
             status: "ok",
             detail: tr("USB access is set up for {ids}").replace("{ids}", &ids(d)),
@@ -96,43 +117,241 @@ fn is_root() -> bool {
     false
 }
 
-/// Whether the udev rules in `dirs` mention every USB ID of the device on
-/// one (uncommented) line, case-insensitively: a rule matching it.
-pub fn rules_cover(dirs: &[PathBuf], d: &Device) -> bool {
-    if d.identify.usb.is_empty() {
-        return false;
-    }
-    let mut lines = Vec::new();
-    for dir in dirs {
-        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            let p = e.path();
-            if p.extension().is_some_and(|x| x == "rules") {
-                if let Ok(text) = std::fs::read_to_string(&p) {
-                    lines.extend(
-                        text.lines()
-                            .map(|l| l.trim().to_ascii_lowercase())
-                            .filter(|l| !l.starts_with('#')),
-                    );
-                }
-            }
-        }
-    }
-    d.identify.usb.iter().all(|u| {
-        let (v, p) = (format!("{:04x}", u.vid), format!("{:04x}", u.pid));
-        lines.iter().any(|l| l.contains(&v) && l.contains(&p))
-    })
+/// What a udev rule can give this user.
+pub struct Access {
+    /// The groups the engine runs in (a group joined since the login
+    /// doesn't count yet).
+    pub groups: Vec<String>,
+    /// Whether a login manager hands devices to the user at the computer:
+    /// `TAG+="uaccess"` does nothing without one.
+    pub seats: bool,
 }
 
-/// The udev rules giving the logged-in user access to the device's USB
-/// IDs (one line per ID).
-pub fn udev_rules(d: &Device) -> String {
-    let mut out =
-        String::from("# Written by Thimsy Installer: lets the logged-in user flash the device.\n");
-    for u in &d.identify.usb {
-        out.push_str(&format!(
-            "SUBSYSTEM==\"usb\", ATTR{{idVendor}}==\"{:04x}\", ATTR{{idProduct}}==\"{:04x}\", TAG+=\"uaccess\"\n",
-            u.vid, u.pid
-        ));
+impl Access {
+    fn current() -> Access {
+        let text = std::fs::read_to_string("/etc/group").unwrap_or_default();
+        Access {
+            groups: group_names(&text, &group_ids()),
+            seats: Path::new("/run/systemd/seats").is_dir(),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn group_ids() -> Vec<u32> {
+    // SAFETY: a size of 0 only asks how many there are; the buffer is as
+    // long as passed.
+    unsafe {
+        let n = libc::getgroups(0, std::ptr::null_mut()).max(0);
+        let mut gids: Vec<u32> = vec![0; n as usize];
+        let n = libc::getgroups(n, gids.as_mut_ptr()).max(0);
+        gids.truncate(n as usize);
+        gids.push(libc::getegid());
+        gids
+    }
+}
+
+#[cfg(not(unix))]
+fn group_ids() -> Vec<u32> {
+    Vec::new()
+}
+
+/// The names `/etc/group`'s `text` has for `gids`.
+fn group_names(text: &str, gids: &[u32]) -> Vec<String> {
+    text.lines()
+        .filter_map(|l| {
+            let mut fields = l.split(':');
+            let name = fields.next()?;
+            let gid = fields.nth(1)?.parse().ok()?;
+            gids.contains(&gid).then(|| name.to_string())
+        })
+        .collect()
+}
+
+/// Whether a device of these IDs is connected and this user may not open
+/// it, whatever the rules say (`sysfs` and `nodes`: where Linux lists USB
+/// devices, and has their files).
+fn connected_but_closed(sysfs: &Path, nodes: &Path, d: &Device) -> bool {
+    for dev in std::fs::read_dir(sysfs).into_iter().flatten().flatten() {
+        let read = |name: &str| {
+            let text = std::fs::read_to_string(dev.path().join(name));
+            text.unwrap_or_default().trim().to_string()
+        };
+        let id = format!("{}:{}", read("idVendor"), read("idProduct"));
+        if !ids(d).split(", ").any(|ours| ours == id) {
+            continue;
+        }
+        let node = nodes.join(format!("{:0>3}/{:0>3}", read("busnum"), read("devnum")));
+        let opened = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(node);
+        if opened.is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether the udev rules in `dirs` let this user open the device: for
+/// each of its USB IDs, one rule that matches it and gives access. A file
+/// hides those of the same name in later folders, as in udev. A rule this
+/// can't tell about doesn't count: asking for the password once more is
+/// better than saying "set up" when it isn't.
+pub fn rules_cover(dirs: &[PathBuf], d: &Device, access: &Access) -> bool {
+    let mut files = std::collections::BTreeMap::new();
+    for dir in dirs {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !name.ends_with(".rules") || files.contains_key(&name) {
+                continue;
+            }
+            // What isn't a file (a link to /dev/null) hides others too.
+            let p = e.path();
+            let text = if p.is_file() {
+                std::fs::read(&p).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            files.insert(name, String::from_utf8_lossy(&text).into_owned());
+        }
+    }
+    !d.identify.usb.is_empty()
+        && d.identify.usb.iter().all(|u| {
+            files
+                .iter()
+                .any(|(name, text)| rules_grant(name, text, (u.vid, u.pid), access))
+        })
+}
+
+/// Whether a rule in the file `name` gives access to the USB ID. Lines
+/// between a GOTO and its LABEL don't count: they may be skipped.
+fn rules_grant(name: &str, text: &str, id: (u16, u16), access: &Access) -> bool {
+    let mut label: Option<String> = None;
+    for line in text.replace("\\\n", "").lines() {
+        let Some(rule) = rule_parts(line) else {
+            continue;
+        };
+        if let Some(l) = &label {
+            if !rule.iter().any(|(k, _, v)| *k == "LABEL" && v == l) {
+                continue;
+            }
+            label = None;
+        }
+        if let Some((_, _, to)) = rule.iter().find(|(k, _, _)| *k == "GOTO") {
+            label = Some(to.to_string());
+        } else if rule_grants(name, &rule, id, access) {
+            return true;
+        }
+    }
+    false
+}
+
+/// A udev rule's parts (key, operator, value); None for a comment, and for
+/// a line udev wouldn't take, such as one with a comment after the rule.
+fn rule_parts(line: &str) -> Option<Vec<(&str, &str, &str)>> {
+    let between = |c: char| c.is_whitespace() || c == ',';
+    let mut parts = Vec::new();
+    let mut rest = line.trim_matches(between);
+    while !rest.is_empty() {
+        let (head, after) = rest.split_once('"')?;
+        let (value, after) = after.split_once('"')?;
+        let head = head.trim_end();
+        let op = ["==", "!=", "+=", "-=", ":=", "="]
+            .into_iter()
+            .find(|op| head.ends_with(op))?;
+        let key = head[..head.len() - op.len()].trim_end();
+        if key.is_empty() || key.contains(|c: char| c.is_whitespace() || c == '#') {
+            return None;
+        }
+        parts.push((key, op, value));
+        rest = after.trim_start_matches(between);
+    }
+    (!parts.is_empty()).then_some(parts)
+}
+
+/// Whether one rule matches the USB ID being plugged in, as far as its
+/// conditions are known here, and gives this user access.
+fn rule_grants(
+    file: &str,
+    rule: &[(&str, &str, &str)],
+    (vid, pid): (u16, u16),
+    access: &Access,
+) -> bool {
+    // What a USB device has before any rule says otherwise.
+    let (mut mode, mut group, mut uaccess) = (0o664, None, false);
+    for &(key, op, value) in rule {
+        if op == "==" || op == "!=" {
+            let have = match key {
+                "SUBSYSTEM" | "SUBSYSTEMS" => "usb".to_string(),
+                "ENV{DEVTYPE}" => "usb_device".to_string(),
+                "ACTION" => "add".to_string(),
+                // The kernel writes them in small letters, and udev tells
+                // them apart.
+                "ATTR{idVendor}" | "ATTRS{idVendor}" => format!("{vid:04x}"),
+                "ATTR{idProduct}" | "ATTRS{idProduct}" => format!("{pid:04x}"),
+                _ => return false,
+            };
+            let same = value
+                .split('|')
+                .any(|p| glob_matches(p.as_bytes(), have.as_bytes()));
+            if same != (op == "==") {
+                return false;
+            }
+            continue;
+        }
+        match key {
+            "MODE" => mode = u32::from_str_radix(value, 8).unwrap_or(0),
+            "GROUP" => group = Some(value),
+            "TAG" if value == "uaccess" => uaccess = op != "-=",
+            _ => {}
+        }
+    }
+    // The tag is acted on in 73-seat-late.rules: later is too late.
+    let seat = uaccess && access.seats && file < "73-seat-late.rules";
+    let member = group.is_some_and(|g| access.groups.iter().any(|m| m == g));
+    seat || (mode & 0o006) == 0o006 || (member && (mode & 0o060) == 0o060)
+}
+
+/// Shell-style matching as far as rules for USB IDs use it: `*` and `?`.
+fn glob_matches(pattern: &[u8], s: &[u8]) -> bool {
+    match pattern.split_first() {
+        None => s.is_empty(),
+        Some((b'*', rest)) => (0..=s.len()).any(|i| glob_matches(rest, &s[i..])),
+        Some((b'?', rest)) => !s.is_empty() && glob_matches(rest, &s[1..]),
+        Some((c, rest)) => s.first() == Some(c) && glob_matches(rest, &s[1..]),
+    }
+}
+
+/// The first line of the rule file.
+const UDEV_RULES_HEADER: &str =
+    "# Written by Thimsy Installer: lets the logged-in user flash the device.";
+
+/// The rule file's new text: the rules giving the logged-in user access to
+/// the device's USB IDs (one line per ID), after what else is in the file
+/// now (`before`): another device's rules, or an administrator's.
+pub fn udev_rules(d: &Device, before: &str) -> String {
+    let ours: Vec<String> = d
+        .identify
+        .usb
+        .iter()
+        .map(|u| {
+            format!(
+                "SUBSYSTEM==\"usb\", ATTR{{idVendor}}==\"{:04x}\", ATTR{{idProduct}}==\"{:04x}\", TAG+=\"uaccess\"",
+                u.vid, u.pid
+            )
+        })
+        .collect();
+    let mut out = format!("{UDEV_RULES_HEADER}\n");
+    for line in before.lines() {
+        if line != UDEV_RULES_HEADER && !ours.iter().any(|o| o == line) {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    for line in ours {
+        out.push_str(&line);
+        out.push('\n');
     }
     out
 }
@@ -151,12 +370,29 @@ pub fn decode_inf(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// An .inf's text without whitespace, in capitals.
+/// An .inf's lines without comments and whitespace, in capitals.
 fn inf_flat(text: &str) -> String {
-    text.chars()
-        .filter(|c| !c.is_whitespace())
-        .collect::<String>()
-        .to_ascii_uppercase()
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        // A semicolon starts a comment, but not inside quotes.
+        let mut quoted = false;
+        let code = line.chars().take_while(|&c| {
+            quoted ^= c == '"';
+            c != ';' || quoted
+        });
+        out.extend(code.filter(|c| !c.is_whitespace()));
+        out.push('\n');
+    }
+    out.make_ascii_uppercase();
+    out
+}
+
+/// Whether a flattened .inf names VID:PID itself, not only one of its
+/// interfaces (`&MI_00`) or revisions (`&REV_0100`).
+fn inf_names(flat: &str, vid: u16, pid: u16) -> bool {
+    let id = format!("VID_{vid:04X}&PID_{pid:04X}");
+    flat.match_indices(&id)
+        .any(|(at, _)| !flat[at + id.len()..].starts_with('&'))
 }
 
 /// Whether an .inf installs WinUSB, and only WinUSB, for VID:PID: it names
@@ -169,7 +405,7 @@ pub fn inf_is_winusb_for(text: &str, vid: u16, pid: u16) -> bool {
 
 fn inf_flat_is_winusb_for(t: &str, vid: u16, pid: u16) -> bool {
     let services = t.matches("ADDSERVICE=").count();
-    t.contains(&format!("VID_{vid:04X}&PID_{pid:04X}"))
+    inf_names(t, vid, pid)
         && t.contains("INCLUDE=WINUSB.INF")
         && services > 0
         && t.matches("ADDSERVICE=WINUSB,").count() == services
@@ -182,7 +418,7 @@ pub fn inf_is_unisoc_for(text: &str, vid: u16, pid: u16) -> bool {
 }
 
 fn inf_flat_is_unisoc_for(flat: &str, vid: u16, pid: u16) -> bool {
-    flat.contains(&format!("VID_{vid:04X}&PID_{pid:04X}")) && flat.contains("ADDSERVICE=SPRDVCOM,")
+    inf_names(flat, vid, pid) && flat.contains("ADDSERVICE=SPRDVCOM,")
 }
 
 /// Whether an .inf gives VID:PID a driver `spd_dump` can use.
@@ -249,8 +485,13 @@ fn covered_all(_ids: &[(u16, u16)]) -> bool {
     test_driver()
 }
 
+/// The device's IDs Unisoc's driver is for: those of its download mode.
+fn download_ids(d: &Device) -> impl Iterator<Item = &UsbId> {
+    d.identify.usb.iter().filter(|u| u.mode == "download")
+}
+
 fn usb_ids(d: &Device) -> Vec<(u16, u16)> {
-    d.identify.usb.iter().map(|u| (u.vid, u.pid)).collect()
+    download_ids(d).map(|u| (u.vid, u.pid)).collect()
 }
 
 fn ids(d: &Device) -> String {
@@ -263,12 +504,12 @@ fn ids(d: &Device) -> String {
 }
 
 /// `drivers --install`: Windows installs Unisoc's driver (one UAC prompt),
-/// Linux writes the udev rule (one password prompt); other hosts need
-/// nothing.
+/// Linux writes the udev rule (one password prompt), both also when one
+/// seems to be there already; other hosts need nothing.
 pub fn install_for(d: &Device, host: Host, rep: &Reporter) -> Result<()> {
     match host {
-        Host::Windows => install(d, rep),
-        Host::Linux => linux_install(d, rep),
+        Host::Windows if needs_setup(d, host) => install(d, true, rep),
+        Host::Linux if needs_setup(d, host) => linux_install(d, rep),
         _ => {
             rep.info("No driver needed on this computer");
             Ok(())
@@ -283,8 +524,8 @@ pub fn install_for(d: &Device, host: Host, rep: &Reporter) -> Result<()> {
 /// nothing.
 pub fn ensure_for_flash(d: &Device, host: Host, rep: &Reporter) -> Result<()> {
     match host {
-        Host::Windows => install(d, rep),
-        Host::Linux => {
+        Host::Windows if needs_setup(d, host) => install(d, false, rep),
+        Host::Linux if needs_setup(d, host) => {
             if linux_status(d).status != "ok" {
                 rep.warn(format!(
                     "No udev rule gives this user access to {}; if the device isn't found, set up USB access and try again",
@@ -316,18 +557,18 @@ pub fn ps_literal(s: &str) -> String {
     out
 }
 
-/// The start of every elevated script: stop on any error, `$code` 1, the
+/// The start of every elevated script: stop on any error, `$code` 20001, the
 /// administrators and SYSTEM SIDs, `New-AdminSecurity` (a protected ACL that
 /// only they can change; with `$true`, signed-in users may read too) and
 /// `Assert-AdminRoot`, which makes `$root` (`<ProgramData>\Thimsy
 /// Installer`) a plain folder owned by Administrators or SYSTEM that nobody
-/// else may change, or stops with code 6, and `New-AdminFolder`, which
+/// else may change, or stops with code 20006, and `New-AdminFolder`, which
 /// makes a new folder in it and checks it's what was made. Standard users
 /// can create folders under ProgramData, so an existing one is never taken
 /// over or re-permissioned (a junction or a user's folder there would make
 /// that change something else).
 pub const ADMIN_PRELUDE: &str = r#"$ErrorActionPreference = 'Stop'
-$code = 1
+$code = 20001
 $admins = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')
 $system = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-18')
 function New-AdminSecurity([bool]$readable) {
@@ -345,20 +586,22 @@ function New-AdminSecurity([bool]$readable) {
 }
 $root = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Thimsy Installer'
 # A plain folder (not a junction or link) owned by Administrators or
-# SYSTEM, or stop (code 6).
+# SYSTEM, or stop (code 20006).
 function Assert-AdminOwned([string]$path) {
   $item = Get-Item -LiteralPath $path -Force
   if (-not $item.PSIsContainer -or ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
-    $script:code = 6; throw "$path isn't a plain folder"
+    $script:code = 20006; throw "$path isn't a plain folder"
   }
   $owner = (Get-Acl -LiteralPath $path).GetOwner([System.Security.Principal.SecurityIdentifier])
   if ($owner -ne $admins -and $owner -ne $system) {
-    $script:code = 6; throw "$path isn't owned by administrators"
+    $script:code = 20006; throw "$path isn't owned by administrators"
   }
 }
 function Assert-AdminRoot {
   if (-not (Test-Path -LiteralPath $root)) {
-    [void][System.IO.Directory]::CreateDirectory($root, (New-AdminSecurity $false))
+    # Fails when a link that leads nowhere has the name.
+    try { [void][System.IO.Directory]::CreateDirectory($root, (New-AdminSecurity $false)) }
+    catch { $script:code = 20006; throw }
   }
   # Checked after creating it too: someone may have made it first.
   Assert-AdminOwned $root
@@ -375,21 +618,21 @@ function Assert-AdminRoot {
         -not ($rule.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) -and
         ([int]$rule.FileSystemRights -band $writes) -and
         -not ($trusted -contains $rule.IdentityReference)) {
-      $script:code = 6; throw "others can change $root"
+      $script:code = 20006; throw "others can change $root"
     }
   }
 }
 # A new folder only administrators and SYSTEM can change (signed-in users
-# may read it with $readable), or stop: code 5 if it exists, 6 if what was
+# may read it with $readable), or stop: code 20005 if it exists, 20006 if what was
 # made isn't one (someone made it first).
 function New-AdminFolder([string]$path, [bool]$readable) {
-  if (Test-Path -LiteralPath $path) { $script:code = 5; throw "$path already exists" }
+  if (Test-Path -LiteralPath $path) { $script:code = 20005; throw "$path already exists" }
   [void][System.IO.Directory]::CreateDirectory($path, (New-AdminSecurity $readable))
   Assert-AdminOwned $path
 }
 "#;
 
-/// Why an elevated script stopped with code 6.
+/// Why an elevated script stopped with code 20006.
 pub const UNSAFE_ROOT: &str = "the Thimsy Installer folder in ProgramData isn't one only administrators control; delete it and try again";
 
 /// A driver package: its folder, and each file's path in it and SHA-256.
@@ -414,7 +657,8 @@ pub const UNISOC_DRIVER_FILES: &[&str] = &[
 /// Installer\driver-<random GUID>`), checks each copy is the file the
 /// engine hashed, installs the package with Windows' own `pnputil`,
 /// removes the folder and exits with pnputil's exit code (0 also when
-/// Windows only needs a restart, or had no device to give it to yet).
+/// Windows had no device to give it to yet), or with one of its own when it
+/// didn't get that far ([`install_problem`]).
 pub fn driver_script(src: &Path, files: &[(String, String)]) -> String {
     let mut s = String::from(ADMIN_PRELUDE);
     s.push_str(
@@ -430,6 +674,7 @@ try {
     );
     s.push_str(&format!(
         "  $src = {}
+  $code = 20002
 ",
         ps_literal(&src.display().to_string())
     ));
@@ -437,7 +682,7 @@ try {
         let win = file.replace('/', "\\");
         s.push_str(&format!(
             "  Copy-Item -LiteralPath (Join-Path $src {f}) -Destination (Join-Path $pkg {f})
-  if ((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $pkg {f})).Hash -ne {h}) {{ $code = 3; throw 'the driver package changed before it could be installed' }}
+  if ((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $pkg {f})).Hash -ne {h}) {{ $code = 20003; throw 'the driver package changed before it could be installed' }}
 ",
             f = ps_literal(&win),
             h = ps_literal(&sha.to_ascii_uppercase())
@@ -445,13 +690,13 @@ try {
     }
     s.push_str(
         r#"  $pnputil = Join-Path ([Environment]::SystemDirectory) 'pnputil.exe'
+  $code = 20004
   & $pnputil '/add-driver' (Join-Path $pkg 'sprdvcom.inf') '/install'
   $code = $LASTEXITCODE
-  # 3010: installed, Windows wants a restart; 259: installed, no device to
-  # give it to right now.
-  if ($code -eq 3010 -or $code -eq 259) { $code = 0 }
+  # 259: installed, no device to give it to right now.
+  if ($code -eq 259) { $code = 0 }
 } catch {
-  if ($code -eq 0) { $code = 1 }
+  if ($code -eq 0) { $code = 20001 }
 } finally {
   if ($made) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
 }
@@ -474,23 +719,45 @@ pub fn encode_command(script: &str) -> String {
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 const DECLINED: i32 = 1223;
 
-/// Installs the Unisoc driver package (in `src`, with `files`) when an ID
-/// has no driver `spd_dump` can use, behind one elevated run: `run(script)`
-/// runs the script elevated and returns its exit code ([`DECLINED`] when
-/// the UAC prompt was declined); `covered(vid, pid)` looks in the driver
-/// store. Every ID must be covered afterwards.
+/// `ERROR_SUCCESS_REBOOT_REQUIRED`: pnputil installed the driver, and
+/// Windows wants a restart.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+const RESTART: i32 = 3010;
+
+/// Why an elevated install that ended with `code` failed: the script's own
+/// codes (from 20001, apart from any of pnputil's), or pnputil's.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn install_problem(code: Option<i32>) -> String {
+    match code {
+        Some(DECLINED) => "the Windows permission prompt was declined".into(),
+        Some(20001 | 20005) => "Windows PowerShell couldn't prepare the install".into(),
+        Some(20002) => {
+            "its files couldn't be copied; put the installer on this computer's own drive".into()
+        }
+        Some(20003) => "the driver package changed before it could be installed".into(),
+        Some(20004) => "Windows' pnputil couldn't be started".into(),
+        Some(20006) => UNSAFE_ROOT.into(),
+        Some(c) => format!("exit code {c}; Windows notes why in INF\\setupapi.dev.log"),
+        None => "it was still running after 10 minutes".into(),
+    }
+}
+
+/// Installs the Unisoc driver package (in `src`, with `files`) behind one
+/// elevated run, when an ID has no driver `spd_dump` can use or, with
+/// `again`, in any case: `run(script)` runs the script elevated and returns
+/// its exit code ([`DECLINED`] when the UAC prompt was declined; None when
+/// it didn't end); `covered(vid, pid)` looks in the driver store. Every ID
+/// must be covered afterwards.
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 fn install_ids(
     d: &Device,
+    again: bool,
     package: &dyn Fn() -> Result<Package>,
     rep: &Reporter,
     covered: &dyn Fn(u16, u16) -> bool,
     run: &mut dyn FnMut(&str) -> Result<Option<i32>>,
 ) -> Result<()> {
-    let todo: Vec<_> = d
-        .identify
-        .usb
-        .iter()
+    let todo: Vec<_> = download_ids(d)
         .filter(|u| {
             let have = covered(u.vid, u.pid);
             if have {
@@ -499,7 +766,7 @@ fn install_ids(
                     u.label
                 ));
             }
-            !have
+            again || !have
         })
         .collect();
     if todo.is_empty() {
@@ -515,20 +782,18 @@ fn install_ids(
         names.join(", ")
     ));
     let code = run(&driver_script(&src, &files))?;
-    if code != Some(0) {
-        let why = match code {
-            Some(DECLINED) => "the Windows permission prompt was declined".to_string(),
-            Some(3) => "the driver package changed before it could be installed".to_string(),
-            Some(6) => UNSAFE_ROOT.to_string(),
-            Some(c) => format!("exit code {c}"),
-            None => "stopped".to_string(),
-        };
-        return Err(EngineError::new(
+    if code == Some(RESTART) {
+        rep.warn("Windows wants a restart to finish installing the driver; if the device isn't found, restart the computer and try again");
+    } else if code != Some(0) {
+        let why = install_problem(code);
+        let e = EngineError::new(
             Code::ToolFailed,
             format!("driver install for {} failed ({why})", names.join(", ")),
-        )
-        .hint("Accept the Windows permission prompt, or install Unisoc's USB driver from the UnisocTools of GammaOS Next's installation guide.")
-        .into());
+        );
+        if code == Some(DECLINED) {
+            return Err(e.hint("Accept the Windows permission prompt, or install Unisoc's USB driver from the UnisocTools of GammaOS Next's installation guide.").into());
+        }
+        return Err(e.hint("Install Unisoc's USB driver from the UnisocTools of GammaOS Next's installation guide, then try again.").into());
     }
     for u in todo {
         if !covered(u.vid, u.pid) {
@@ -539,7 +804,7 @@ fn install_ids(
                     u.label, u.vid, u.pid
                 ),
             )
-            .hint("Accept the Windows permission prompt, or install Unisoc's USB driver from the UnisocTools of GammaOS Next's installation guide.")
+            .hint("Install Unisoc's USB driver from the UnisocTools of GammaOS Next's installation guide, then try again.")
             .into());
         }
     }
@@ -559,16 +824,16 @@ fn bundled_package() -> Result<Package> {
 }
 
 /// Installs Unisoc's driver when an ID of the device has no driver
-/// `spd_dump` can use (Windows only).
-fn install(d: &Device, rep: &Reporter) -> Result<()> {
-    if let Some(r) = test_install(d, rep) {
+/// `spd_dump` can use, or in any case with `again` (Windows only).
+fn install(d: &Device, again: bool, rep: &Reporter) -> Result<()> {
+    if let Some(r) = test_install(d, again, rep) {
         return r;
     }
-    platform_install(d, rep)
+    platform_install(d, again, rep)
 }
 
 #[cfg(windows)]
-fn platform_install(d: &Device, rep: &Reporter) -> Result<()> {
+fn platform_install(d: &Device, again: bool, rep: &Reporter) -> Result<()> {
     let ids = usb_ids(d);
     let before = store_covers(&ids);
     // From the one pass until the install ran; looked up again after it.
@@ -576,6 +841,7 @@ fn platform_install(d: &Device, rep: &Reporter) -> Result<()> {
     let rescan = std::cell::OnceCell::new();
     install_ids(
         d,
+        again,
         &bundled_package,
         rep,
         &|v, p| {
@@ -595,7 +861,7 @@ fn platform_install(d: &Device, rep: &Reporter) -> Result<()> {
 }
 
 #[cfg(not(windows))]
-fn platform_install(_d: &Device, _rep: &Reporter) -> Result<()> {
+fn platform_install(_d: &Device, _again: bool, _rep: &Reporter) -> Result<()> {
     Err(EngineError::new(
         Code::UnsupportedHost,
         "Unisoc's USB driver can only be installed on Windows",
@@ -619,14 +885,15 @@ pub(crate) fn powershell_path() -> Result<PathBuf> {
 }
 
 /// Runs `script` in a hidden, elevated Windows PowerShell (one UAC prompt)
-/// and waits for it: its exit code, or [`DECLINED`] when the prompt was
-/// declined. The elevated process inherits none of the engine's handles.
+/// and waits for it, for 10 minutes at most (it takes seconds): its exit
+/// code, [`DECLINED`] when the prompt was declined, or None when it hasn't
+/// ended. The elevated process inherits none of the engine's handles.
 #[cfg(windows)]
 fn run_elevated(script: &str) -> Result<Option<i32>> {
     Ok(match Process::launch(script)? {
         None => Some(DECLINED),
         Some(p) => {
-            p.wait(u32::MAX);
+            p.wait(10 * 60 * 1000);
             p.exit_code()
         }
     })
@@ -643,7 +910,7 @@ impl Process {
     /// declined. It inherits none of the engine's handles.
     fn launch(script: &str) -> Result<Option<Process>> {
         use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::Foundation::{GetLastError, ERROR_CANCELLED};
+        use windows_sys::Win32::Foundation::ERROR_CANCELLED;
         use windows_sys::Win32::UI::Shell::{
             ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
         };
@@ -665,10 +932,16 @@ impl Process {
             info.lpParameters = params.as_ptr();
             info.nShow = 0; // SW_HIDE
             if ShellExecuteExW(&mut info) == 0 {
-                if GetLastError() == ERROR_CANCELLED {
+                let why = std::io::Error::last_os_error();
+                if why.raw_os_error() == Some(ERROR_CANCELLED as i32) {
                     return Ok(None);
                 }
-                return Err(std::io::Error::last_os_error().into());
+                return Err(EngineError::new(
+                    Code::ToolFailed,
+                    format!("Windows couldn't start the driver install ({why})"),
+                )
+                .hint("Install Unisoc's USB driver from the UnisocTools of GammaOS Next's installation guide, then try again.")
+                .into());
             }
             if info.hProcess.is_null() {
                 return Err(EngineError::new(
@@ -695,8 +968,7 @@ impl Process {
         }
     }
 
-    /// Waits up to `ms` (`u32::MAX`: as long as it takes) for it to end;
-    /// whether it has.
+    /// Waits up to `ms` for it to end; whether it has.
     fn wait(&self, ms: u32) -> bool {
         use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
         use windows_sys::Win32::System::Threading::WaitForSingleObject;
@@ -720,23 +992,83 @@ fn first_existing(candidates: &[&str]) -> Option<PathBuf> {
     candidates.iter().map(PathBuf::from).find(|p| p.is_file())
 }
 
-/// The fixed shell script `pkexec` runs as root: writes the rules (`$1`)
-/// to [`UDEV_RULE_FILE`] and reloads udev with `$2` (udevadm's absolute
-/// path). The rules and path are arguments, never part of the script.
-pub const UDEV_INSTALL_SCRIPT: &str = "set -e; f=/etc/udev/rules.d/70-thimsy-installer.rules; umask 022; mkdir -p /etc/udev/rules.d; printf '%s' \"$1\" > \"$f.tmp\"; mv -f \"$f.tmp\" \"$f\"; \"$2\" control --reload-rules; \"$2\" trigger";
+/// The fixed shell script that runs as root: writes the rules (`$1`) to
+/// [`UDEV_RULE_FILE`], has udev read them with `$2` (udevadm's absolute
+/// path) and apply them to the USB devices already connected. The rules and
+/// path are arguments, never part of the script. It exits with
+/// [`NOT_WRITTEN`] or [`NOT_RELOADED`] when one of the first two failed.
+pub const UDEV_INSTALL_SCRIPT: &str = r#"f=/etc/udev/rules.d/70-thimsy-installer.rules
+t="$f.$$"
+umask 022
+if ! { mkdir -p "${f%/*}" && printf '%s' "$1" > "$t" && mv -f "$t" "$f"; }; then
+  rm -f "$t"
+  exit 10
+fi
+"$2" control --reload-rules || exit 11
+"$2" trigger --subsystem-match=usb
+"$2" settle --timeout=5
+exit 0
+"#;
 
-/// Linux: writes the udev rule through `pkexec` (one password prompt),
-/// then checks it took effect.
-fn linux_install(d: &Device, rep: &Reporter) -> Result<()> {
-    if linux_status(d).status == "ok" {
-        rep.info("USB access is already set up");
-        return Ok(());
+const NOT_WRITTEN: i32 = 10;
+const NOT_RELOADED: i32 = 11;
+
+/// What the run of [`UDEV_INSTALL_SCRIPT`] came to: its exit code (or
+/// pkexec's own) and what was said on stderr.
+fn udev_outcome(code: Option<i32>, stderr: &str) -> Result<(), EngineError> {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let said: String = lines.join("; ").chars().take(300).collect();
+    let message = match code {
+        Some(0) => return Ok(()),
+        // pkexec: the dialog was closed.
+        Some(126) => {
+            "setting up USB access was cancelled (the password prompt was declined)".to_string()
+        }
+        // pkexec: a wrong password, a user who may not, or nothing running
+        // that could ask.
+        Some(127) => format!("Linux didn't allow setting up USB access ({said})"),
+        Some(NOT_WRITTEN) => format!("{UDEV_RULE_FILE} couldn't be written ({said})"),
+        Some(NOT_RELOADED) => {
+            format!("{UDEV_RULE_FILE} was written, but udev didn't read it ({said})")
+        }
+        c => format!("setting up USB access failed (exit code {c:?}; {said})"),
+    };
+    let e = EngineError::new(Code::ToolFailed, message);
+    if code == Some(127) && said.contains("authentication agent") {
+        return Err(e.hint("Install polkit (pkexec), or add a udev rule for the device's download mode yourself, then try again."));
+    }
+    Err(match code {
+        Some(126) | Some(127) => e.hint("Enter your password when asked, then try again."),
+        Some(NOT_RELOADED) => e.hint("Restart the computer, then try again."),
+        _ => e.hint("Add a udev rule for the device's download mode yourself, then try again."),
+    })
+}
+
+/// A shell that runs as root: through `pkexec` (one password prompt)
+/// unless the engine is root itself.
+fn root_shell() -> Result<std::process::Command> {
+    if is_root() {
+        return Ok(std::process::Command::new("/bin/sh"));
     }
     let pkexec = first_existing(&["/usr/bin/pkexec", "/bin/pkexec", "/usr/local/bin/pkexec"])
         .ok_or_else(|| {
             EngineError::new(Code::ToolMissing, "pkexec isn't installed, so USB access can't be set up from the installer")
                 .hint("Install polkit (pkexec), or add a udev rule for the device's download mode yourself, then try again.")
         })?;
+    let mut run = std::process::Command::new(pkexec);
+    run.arg("/bin/sh");
+    Ok(run)
+}
+
+/// Linux: writes the udev rule through `pkexec` (one password prompt; as
+/// root, without it), then checks it took effect. Runs even when a rule
+/// seems to be there: it was asked for, and is the way to repair one that
+/// doesn't work.
+fn linux_install(d: &Device, rep: &Reporter) -> Result<()> {
     let udevadm = first_existing(&[
         "/usr/bin/udevadm",
         "/bin/udevadm",
@@ -745,55 +1077,42 @@ fn linux_install(d: &Device, rep: &Reporter) -> Result<()> {
     ])
     .ok_or_else(|| {
         EngineError::new(Code::ToolMissing, "udevadm isn't installed")
-            .hint("Install polkit (pkexec), or add a udev rule for the device's download mode yourself, then try again.")
+            .hint("Add a udev rule for the device's download mode yourself, then try again.")
     })?;
-    rep.info(format!(
-        "Writing {UDEV_RULE_FILE} for {}; Linux asks for your password",
-        ids(d)
-    ));
-    let status = std::process::Command::new(&pkexec)
-        .arg("/bin/sh")
+    let mut shell = root_shell()?;
+    let asks = if is_root() {
+        ""
+    } else {
+        "; Linux asks for your password"
+    };
+    rep.info(format!("Writing {UDEV_RULE_FILE} for {}{asks}", ids(d)));
+    let before = std::fs::read_to_string(UDEV_RULE_FILE).unwrap_or_default();
+    let ran = shell
         .arg("-c")
         .arg(UDEV_INSTALL_SCRIPT)
         .arg("sh")
-        .arg(udev_rules(d))
+        .arg(udev_rules(d, &before))
         .arg(&udevadm)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()?;
-    match status.code() {
-        Some(0) => {}
-        Some(126) | Some(127) => {
-            return Err(EngineError::new(
-                Code::ToolFailed,
-                "setting up USB access was cancelled (the password prompt was declined)",
-            )
-            .hint("Enter your password when asked, then try again.")
-            .into())
-        }
-        c => {
-            return Err(EngineError::new(
-                Code::ToolFailed,
-                format!("setting up USB access failed (pkexec exit {c:?})"),
-            )
-            .hint("Install polkit (pkexec), or add a udev rule for the device's download mode yourself, then try again.")
-            .into())
-        }
-    }
+        .output()?;
+    udev_outcome(ran.status.code(), &String::from_utf8_lossy(&ran.stderr))?;
     if linux_status(d).status != "ok" {
         return Err(EngineError::new(
             Code::ToolFailed,
-            format!("{UDEV_RULE_FILE} was written, but udev still has no rule for {}", ids(d)),
+            format!(
+                "{UDEV_RULE_FILE} was written, but this user still can't open {}",
+                ids(d)
+            ),
         )
-        .hint("Install polkit (pkexec), or add a udev rule for the device's download mode yourself, then try again.")
+        .hint("Add a udev rule for the device's download mode yourself, then try again.")
         .into());
     }
     Ok(())
 }
 
 #[cfg(not(test))]
-fn test_install(_d: &Device, _rep: &Reporter) -> Option<Result<()>> {
+fn test_install(_d: &Device, _again: bool, _rep: &Reporter) -> Option<Result<()>> {
     None
 }
 
@@ -807,10 +1126,11 @@ fn test_driver() -> bool {
 
 /// Test hook: pretend to be Windows with this elevated-run exit code.
 #[cfg(test)]
-fn test_install(d: &Device, rep: &Reporter) -> Option<Result<()>> {
+fn test_install(d: &Device, again: bool, rep: &Reporter) -> Option<Result<()>> {
     let code = test::ELEVATED_EXIT.with(|c| c.get())?;
     Some(install_ids(
         d,
+        again,
         &|| {
             Ok((
                 PathBuf::from(r"C:\Program Files\Thimsy Installer\engine\tools\unisoc-driver"),
@@ -882,6 +1202,30 @@ pub(crate) mod tests {
         (
             "; works like WinUSB or sprdvcom\r\nUSB\\VID_1782&PID_4D00\r\nAddService = usbser,2,S\r\n",
             false,
+            false,
+        ),
+        // Unisoc's driver, but this ID only in a comment.
+        (
+            "; %DL% = I, USB\\VID_1782&PID_4D00\r\n%DIAG% = I, USB\\VID_1782&PID_4D01\r\nAddService=sprdvcom,2,S\r\n",
+            false,
+            false,
+        ),
+        // For one interface of the device only.
+        (
+            "%DL% = I, USB\\VID_1782&PID_4D00&MI_00\r\nAddService=sprdvcom,2,S\r\n",
+            false,
+            false,
+        ),
+        // A semicolon in a name starts no comment.
+        (
+            "\"Unisoc; download\" = I, USB\\VID_1782&PID_4D00 ; ours\r\nAddService=sprdvcom,2,S\r\n",
+            false,
+            true,
+        ),
+        // WinUSB, with another service only in a comment.
+        (
+            "USB\\VID_1782&PID_4D00\r\nInclude = winusb.inf\r\n; AddService = usbser,2,S\r\nAddService = WinUSB,2,W\r\n",
+            true,
             false,
         ),
         // A WinUSB package for another device.
@@ -983,9 +1327,9 @@ pub(crate) mod tests {
         }
         // Then installed with Windows' own pnputil, by absolute path.
         assert!(s.contains("$pnputil = Join-Path ([Environment]::SystemDirectory) 'pnputil.exe'"));
-        assert!(s.contains("& $pnputil '/add-driver' (Join-Path $pkg 'sprdvcom.inf') '/install'\n  $code = $LASTEXITCODE"));
+        assert!(s.contains("$code = 20004\n  & $pnputil '/add-driver' (Join-Path $pkg 'sprdvcom.inf') '/install'\n  $code = $LASTEXITCODE"));
         assert!(s.rfind("Get-FileHash").unwrap() < s.find("& $pnputil").unwrap());
-        assert!(s.contains("if ($code -eq 3010 -or $code -eq 259) { $code = 0 }"));
+        assert!(s.contains("if ($code -eq 259) { $code = 0 }"));
         // The folder is made admin-only (and checked) before anything is
         // copied into it, and removed whatever happens, if it was made.
         let made = s
@@ -996,6 +1340,16 @@ pub(crate) mod tests {
             s.contains("finally {\n  if ($made) { Remove-Item -LiteralPath $dir -Recurse -Force")
         );
         assert!(s.trim_end().ends_with("exit $code"));
+        // Its own codes are all explained, and none is a small one, as
+        // pnputil's are.
+        for part in s.split("code = ").skip(1) {
+            let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
+            let Ok(code) = digits.parse::<i32>() else {
+                continue; // $LASTEXITCODE
+            };
+            let why = install_problem(Some(code));
+            assert!(code == 0 || !why.contains("exit code"), "{code}: {why}");
+        }
         // The encoded form PowerShell decodes back to the script.
         let enc = encode_command("exit 0");
         assert_eq!(enc, "ZQB4AGkAdAAgADAA");
@@ -1033,11 +1387,12 @@ pub(crate) mod tests {
     fn declined_or_ineffective_driver_installs_fail_clearly() {
         let cat = crate::catalog::Catalog::bundled().unwrap();
         let d = cat.device("anbernic-rg-cube").unwrap();
-        let rep = Reporter::new(std::sync::Arc::new(crate::events::MemorySink::default()));
+        let sink = std::sync::Arc::new(crate::events::MemorySink::default());
+        let rep = Reporter::new(sink.clone());
         let tool_failed = |e: &anyhow::Error| crate::error::code_of(e).0 == Code::ToolFailed;
         // UAC declined.
         let mut ran = Vec::new();
-        let err = install_ids(d, &package, &rep, &|_, _| false, &mut |ps| {
+        let err = install_ids(d, false, &package, &rep, &|_, _| false, &mut |ps| {
             ran.push(ps.to_string());
             Ok(Some(DECLINED))
         })
@@ -1047,13 +1402,28 @@ pub(crate) mod tests {
             "{err}"
         );
         assert!(ran[0].starts_with("$ErrorActionPreference = 'Stop'"));
-        // PowerShell stopped by an error, or a changed file.
-        let err = install_ids(d, &package, &rep, &|_, _| false, &mut |_| Ok(Some(1))).unwrap_err();
+        // Stopped by pnputil, or a changed file.
+        let failed = |code: i32| {
+            install_ids(d, false, &package, &rep, &|_, _| false, &mut |_| {
+                rep.info("elevated");
+                Ok(Some(code))
+            })
+            .unwrap_err()
+        };
+        let err = failed(1);
         assert!(err.to_string().contains("exit code 1"), "{err}");
-        let err = install_ids(d, &package, &rep, &|_, _| false, &mut |_| Ok(Some(3))).unwrap_err();
+        let hint = crate::error::code_of(&err).1.unwrap();
+        assert!(hint.starts_with("Install Unisoc's"), "{hint}");
+        let err = failed(20003);
         assert!(err.to_string().contains("changed before"), "{err}");
+        // pnputil's own 3 and 6 aren't taken for the script's codes.
+        for code in [3, 6] {
+            let err = failed(code).to_string();
+            assert!(err.contains(&format!("exit code {code};")), "{err}");
+        }
+        assert!(failed(20006).to_string().contains(UNSAFE_ROOT));
         // Reported success, but Windows still has no driver for the ID.
-        let err = install_ids(d, &package, &rep, &|_, _| false, &mut |_| Ok(Some(0))).unwrap_err();
+        let err = failed(0);
         assert!(
             tool_failed(&err)
                 && err
@@ -1069,6 +1439,7 @@ pub(crate) mod tests {
             .contains("unisoc-driver isn't bundled"));
         let err = install_ids(
             d,
+            false,
             &|| {
                 Err(anyhow::anyhow!(
                     "unisoc-driver isn't bundled with this installer"
@@ -1082,24 +1453,59 @@ pub(crate) mod tests {
         assert!(err.to_string().contains("isn't bundled"), "{err}");
         // Installed for real.
         let done = std::cell::Cell::new(false);
-        install_ids(d, &package, &rep, &|_, _| done.get(), &mut |_| {
+        install_ids(d, false, &package, &rep, &|_, _| done.get(), &mut |_| {
             done.set(true);
             Ok(Some(0))
         })
         .unwrap();
         // Already there (Unisoc's own installer, or WinUSB): nothing runs,
         // and the package isn't even looked for.
-        install_ids(d, &|| panic!("not needed"), &rep, &|_, _| true, &mut |_| {
+        let no_package = || -> Result<Package> { panic!("not needed") };
+        install_ids(d, false, &no_package, &rep, &|_, _| true, &mut |_| {
             panic!("nothing to install")
         })
         .unwrap();
+        // Asked for in so many words: installed again, the way to repair
+        // one that is there and doesn't work. A restart Windows wants is
+        // said, and is no failure.
+        let runs = std::cell::Cell::new(0);
+        install_ids(d, true, &package, &rep, &|_, _| true, &mut |_| {
+            runs.set(runs.get() + 1);
+            Ok(Some(RESTART))
+        })
+        .unwrap();
+        assert_eq!(runs.get(), 1);
+        let said = format!("{:?}", sink.0.lock().unwrap().last().unwrap());
+        assert!(said.contains("restart the computer"), "{said}");
     }
 
     #[test]
-    fn linux_udev_rules_are_fixed_text_and_found_case_insensitively() {
+    fn nothing_is_set_up_for_a_device_without_usb_ids() {
+        let cat = crate::catalog::Catalog::bundled().unwrap();
+        let rep = Reporter::new(std::sync::Arc::new(crate::events::MemorySink::default()));
+        let none = cat.device("retroid-pocket-4-pro").unwrap();
+        assert!(none.identify.usb.is_empty());
+        for host in [Host::Windows, Host::Linux] {
+            assert_eq!(status(none, host).status, "not_required");
+            assert!(status(none, host).detail.contains(&none.name));
+            // No prompt, no rule file without a rule, no error.
+            install_for(none, host, &rep).unwrap();
+            ensure_for_flash(none, host, &rep).unwrap();
+        }
+        // Unisoc's driver is for download mode only; Linux needs a rule for
+        // any ID.
+        let mut d = cat.device("anbernic-rg-cube").unwrap().clone();
+        assert!(needs_setup(&d, Host::Windows) && needs_setup(&d, Host::Linux));
+        assert!(!needs_setup(&d, Host::Macos));
+        d.identify.usb[0].mode = "fastboot".into();
+        assert!(!needs_setup(&d, Host::Windows) && needs_setup(&d, Host::Linux));
+    }
+
+    #[test]
+    fn linux_udev_rules_are_fixed_text_and_cover_the_device() {
         let cat = crate::catalog::Catalog::bundled().unwrap();
         let d = cat.device("anbernic-rg-cube").unwrap();
-        let rules = udev_rules(d);
+        let rules = udev_rules(d, "");
         assert!(rules.contains(
             "SUBSYSTEM==\"usb\", ATTR{idVendor}==\"1782\", ATTR{idProduct}==\"4d00\", TAG+=\"uaccess\"\n"
         ));
@@ -1107,19 +1513,220 @@ pub(crate) mod tests {
             rules.lines().filter(|l| !l.starts_with('#')).count(),
             d.identify.usb.len()
         );
+        // Set up again: the same file. Another device's rule, and what an
+        // administrator added, stay.
+        assert_eq!(udev_rules(d, &rules), rules);
+        let mut other = d.clone();
+        other.identify.usb[0].pid = 0x4d01;
+        let both = udev_rules(&other, &format!("{rules}# mine\n"));
+        assert_eq!(both.lines().count(), 4, "{both}");
+        for line in rules.lines().chain(["# mine"]) {
+            assert!(both.lines().any(|l| l == line), "{line}: {both}");
+        }
+        assert!(both.contains("\"4d01\""));
         // The script pkexec runs takes the rules and udevadm as arguments.
         assert!(!UDEV_INSTALL_SCRIPT.contains("1782"));
-        assert!(UDEV_INSTALL_SCRIPT.contains("printf '%s' \"$1\""));
+        assert!(UDEV_INSTALL_SCRIPT.starts_with(&format!("f={UDEV_RULE_FILE}\n")));
         let dir = tempfile::tempdir().unwrap();
         let dirs = vec![dir.path().to_path_buf(), dir.path().join("missing")];
-        assert!(!rules_cover(&dirs, d));
-        std::fs::write(dir.path().join("50-other.rules"), "# 1782 4d00 commented out\nSUBSYSTEM==\"usb\", ATTR{idVendor}==\"18d1\", MODE=\"0666\"\n").unwrap();
-        assert!(!rules_cover(&dirs, d));
-        std::fs::write(dir.path().join("51-android.rules"), "SUBSYSTEM==\"usb\", ATTRS{idVendor}==\"1782\", ATTRS{idProduct}==\"4D00\", MODE=\"0660\", GROUP=\"plugdev\"\n").unwrap();
-        assert!(rules_cover(&dirs, d));
+        let cover = |dirs: &[PathBuf]| rules_cover(dirs, d, &access(&[]));
+        assert!(!cover(&dirs));
+        std::fs::write(dir.path().join(RULE_NAME), &rules).unwrap();
+        assert!(cover(&dirs));
         // Only .rules files count.
         let other = tempfile::tempdir().unwrap();
         std::fs::write(other.path().join("notes.txt"), rules).unwrap();
-        assert!(!rules_cover(&[other.path().to_path_buf()], d));
+        assert!(!cover(&[other.path().to_path_buf()]));
+    }
+
+    const RULE_NAME: &str = "70-thimsy-installer.rules";
+
+    /// At the computer, in `groups`.
+    fn access(groups: &[&str]) -> Access {
+        Access {
+            groups: groups.iter().map(|g| g.to_string()).collect(),
+            seats: true,
+        }
+    }
+
+    #[test]
+    fn only_udev_rules_that_give_this_user_access_count() {
+        const USB: &str = r#"SUBSYSTEM=="usb", ATTR{idVendor}=="1782", ATTR{idProduct}=="4d00""#;
+        let grants =
+            |file: &str, text: &str, a: &Access| rules_grant(file, text, (0x1782, 0x4d00), a);
+        let user = access(&["users"]);
+        for (grant, given) in [
+            (r#"TAG+="uaccess""#, true),
+            (r#"MODE="0666""#, true),
+            (r#"MODE="0660", GROUP="users""#, true),
+            (r#"GROUP:="users""#, true),
+            // For a group this user isn't in, or for root only.
+            (r#"MODE="0660", GROUP="plugdev""#, false),
+            (r#"MODE="0600", OWNER="root""#, false),
+            (r#"MODE="0640", GROUP="users""#, false),
+            (r#"TAG-="uaccess""#, false),
+            (r#"TAG+="systemd""#, false),
+            // udev doesn't take a line with a comment after the rule.
+            (r#"MODE="0666" # for "all""#, false),
+        ] {
+            let rule = format!("{USB}, {grant}");
+            assert_eq!(grants("51-android.rules", &rule, &user), given, "{rule}");
+        }
+        let plugdev = r#"MODE="0660", GROUP="plugdev""#;
+        let rule = format!("{USB}, {plugdev}");
+        assert!(grants("51-android.rules", &rule, &access(&["plugdev"])));
+        // The tag comes too late after 73-seat-late.rules, and does nothing
+        // without a login manager.
+        let rule = format!("{USB}, TAG+=\"uaccess\"");
+        assert!(!grants("99-usb.rules", &rule, &user));
+        let no_seats = Access {
+            seats: false,
+            ..access(&[])
+        };
+        assert!(!grants(RULE_NAME, &rule, &no_seats));
+        let matches = |when: &str| {
+            let rule = format!("{when} MODE=\"0666\"\n");
+            grants("51-android.rules", &rule, &user)
+        };
+        for when in [
+            // The whole vendor, a pattern, one of several, and one rule
+            // over two lines.
+            r#"ATTR{idVendor}=="1782","#,
+            r#"ATTRS{idVendor}=="1782", ATTRS{idProduct}=="4d*","#,
+            r#"ATTR{idVendor}=="18d1|1782", ACTION!="remove","#,
+            "ATTR{idVendor}==\"1782\", \\\n  ATTR{idProduct}==\"4d00\",",
+            // After the label an earlier line may jump to.
+            "ACTION==\"x\", GOTO=\"end\"\nLABEL=\"end\"\nATTR{idVendor}==\"1782\",",
+        ] {
+            assert!(matches(when), "{when}");
+        }
+        for when in [
+            // Every device but this one, another one, or swapped.
+            r#"ATTR{idVendor}!="1782","#,
+            r#"ATTR{idVendor}=="1782", ATTR{idProduct}=="4d01","#,
+            r#"ATTR{idVendor}=="4d00", ATTR{idProduct}=="1782","#,
+            // The kernel's IDs are in small letters.
+            r#"ATTR{idVendor}=="1782", ATTR{idProduct}=="4D00","#,
+            // The numbers in something else, or another subsystem.
+            r#"ATTR{serial}=="17824d00","#,
+            r#"SUBSYSTEM=="tty", ATTRS{idVendor}=="1782","#,
+            r#"# ATTR{idVendor}=="1782","#,
+            // May be skipped.
+            "SUBSYSTEM!=\"usb\", GOTO=\"end\"\nATTR{idVendor}==\"1782\",",
+        ] {
+            assert!(!matches(when), "{when}");
+        }
+    }
+
+    #[test]
+    fn an_earlier_folder_hides_udev_rules_of_the_same_name() {
+        let cat = crate::catalog::Catalog::bundled().unwrap();
+        let d = cat.device("anbernic-rg-cube").unwrap();
+        let (etc, lib) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let dirs = [etc.path().to_path_buf(), lib.path().to_path_buf()];
+        // A byte that isn't UTF-8 (in a comment) doesn't lose the file.
+        let mut rules = b"# caf\xe9\n".to_vec();
+        rules.extend_from_slice(udev_rules(d, "").as_bytes());
+        std::fs::write(lib.path().join("51-android.rules"), rules).unwrap();
+        assert!(rules_cover(&dirs, d, &access(&[])));
+        std::fs::write(etc.path().join("51-android.rules"), "").unwrap();
+        assert!(!rules_cover(&dirs, d, &access(&[])));
+    }
+
+    /// The script itself, on a folder of the test's, with `echo` (or
+    /// `false`) as udevadm.
+    #[cfg(unix)]
+    #[test]
+    fn the_udev_script_writes_the_rules_and_says_what_failed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("udev/rules.d");
+        let file = folder.join(RULE_NAME);
+        let run = |file: &Path, rules: &str, udevadm: &str| {
+            let script = UDEV_INSTALL_SCRIPT.replace(UDEV_RULE_FILE, file.to_str().unwrap());
+            let out = std::process::Command::new("/bin/sh")
+                .args(["-c", &script, "sh", rules, udevadm])
+                .output()
+                .unwrap();
+            let said = String::from_utf8(out.stdout).unwrap();
+            (out.status.code(), said)
+        };
+        let rules = "# 100% \"$HOME\" `id`\nx\n";
+        let (code, asked) = run(&file, rules, "echo");
+        assert_eq!(code, Some(0));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), rules);
+        let asked: Vec<&str> = asked.lines().collect();
+        assert_eq!(asked[0], "control --reload-rules");
+        assert_eq!(asked[1], "trigger --subsystem-match=usb");
+        // The old file is replaced whole, and nothing is left beside it.
+        assert_eq!(run(&file, "y\n", "false").0, Some(NOT_RELOADED));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "y\n");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+        // A folder that can't be made: udev isn't asked.
+        let blocked = file.join("rules.d").join(RULE_NAME);
+        let (code, asked) = run(&blocked, rules, "echo");
+        assert_eq!((code, asked.as_str()), (Some(NOT_WRITTEN), ""));
+    }
+
+    #[test]
+    fn a_failed_udev_setup_says_what_to_do() {
+        let of = |code: i32, said: &str| {
+            let e = udev_outcome(Some(code), said).unwrap_err();
+            (e.message, e.hint.unwrap())
+        };
+        udev_outcome(Some(0), "a warning").unwrap();
+        assert!(of(126, "").0.contains("cancelled"));
+        // As pkexec says it.
+        let said = "Error executing command as another user: Not authorized\n\nReported.\n";
+        let (message, hint) = of(127, said);
+        assert!(message.contains("Not authorized; Reported."), "{message}");
+        assert!(hint.starts_with("Enter your password"), "{hint}");
+        let said = "Error executing command as another user: No authentication agent found.";
+        assert!(of(127, said).1.starts_with("Install polkit"));
+        let (message, hint) = of(NOT_WRITTEN, "sh: cannot create: Read-only file system");
+        assert!(message.contains("Read-only file system"), "{message}");
+        assert!(hint.starts_with("Add a udev rule"), "{hint}");
+        assert!(of(NOT_RELOADED, "").1.starts_with("Restart the computer"));
+    }
+
+    #[test]
+    fn group_names_are_those_the_engine_runs_in() {
+        let text = "root:x:0:\nplugdev:x:46:ann\nbad line\nusers:x:100:\n";
+        assert_eq!(group_names(text, &[100, 0]), ["root", "users"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_connected_device_this_user_cant_open_isnt_set_up() {
+        use std::os::unix::fs::PermissionsExt;
+        if is_root() {
+            eprintln!("skipped: root may open every file");
+            return;
+        }
+        let cat = crate::catalog::Catalog::bundled().unwrap();
+        let d = cat.device("anbernic-rg-cube").unwrap();
+        let (sysfs, nodes) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let closed = || connected_but_closed(sysfs.path(), nodes.path(), d);
+        assert!(!closed());
+        let dev = sysfs.path().join("1-2");
+        std::fs::create_dir(&dev).unwrap();
+        for (name, text) in [
+            ("idVendor", "1782\n"),
+            ("idProduct", "4d00\n"),
+            ("busnum", "1\n"),
+            ("devnum", "17\n"),
+        ] {
+            std::fs::write(dev.join(name), text).unwrap();
+        }
+        // Unplugged in between: not a question of access.
+        assert!(!closed());
+        std::fs::create_dir(nodes.path().join("001")).unwrap();
+        let node = nodes.path().join("001/017");
+        std::fs::write(&node, "").unwrap();
+        assert!(!closed());
+        std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o444)).unwrap();
+        assert!(closed());
+        // Another device's file doesn't matter.
+        std::fs::write(dev.join("idProduct"), "4d01\n").unwrap();
+        assert!(!closed());
     }
 }

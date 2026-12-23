@@ -602,24 +602,37 @@ on-device confirmation). For `guided` devices it returns
 `detail` is translated.
 - Windows: `ok` when, for every download-mode ID of the device, Windows'
   published driver packages (`INF\oem*.inf`) include Unisoc's driver
-  (`AddService=sprdvcom`) or a WinUSB package; `missing` otherwise.
+  (`AddService=sprdvcom`) or a WinUSB package; `missing` otherwise. That a
+  driver is there doesn't say Windows gives it to the device: `flash` finds
+  out when the device connects.
   `--install` installs the bundled Unisoc driver package
   (`tools/unisoc-driver`, from GammaOS's UnisocTools; signed by
   Microsoft) behind one UAC prompt: an elevated, hidden Windows PowerShell
   (by absolute path) copies its files into a fresh administrators-only
   folder under ProgramData, checks each file's sha256, installs it with
-  `pnputil /add-driver … /install` (exit codes 3010 and 259 count as
-  installed) and removes the folder; afterwards every ID must be covered.
+  `pnputil /add-driver … /install` (exit codes 3010, with a warning that
+  Windows wants a restart, and 259 count as installed) and removes the
+  folder; afterwards every ID must be covered.
   The ProgramData folder must be a plain folder owned by Administrators or
-  SYSTEM: an existing one is never taken over (exit code 6). `flash` does
-  the same in its `driver` stage when needed.
-- Linux: `ok` when the engine runs as root or a udev rule in
-  `/etc/udev/rules.d`, `/usr/lib/udev/rules.d` or `/lib/udev/rules.d`
-  matches each ID (vendor and product on one line); `missing` otherwise.
+  SYSTEM: an existing one is never taken over (exit code 20006; the
+  script's own codes start at 20001, any other is pnputil's). It also runs
+  when a driver is there already, to repair one. `flash` does the same in
+  its `driver` stage, but only when `missing`.
+- Linux: `ok` when the engine runs as root, or a udev rule in
+  `/etc/udev/rules.d`, `/run/udev/rules.d` or the `udev/rules.d` folders of
+  `/usr/local/lib`, `/usr/lib` and `/lib` (a file hides those of the same
+  name in later folders) matches each ID and gives this user access: the
+  `uaccess` tag (in a file before `73-seat-late.rules`, with a login
+  manager running), a mode for everyone, or a group the user is in. A
+  connected device the user can't open is `missing` whatever the rules
+  say, and so is a rule whose conditions the engine doesn't know.
   `--install` writes `/etc/udev/rules.d/70-thimsy-installer.rules`
-  (`TAG+="uaccess"` for each ID) and reloads udev through `pkexec` (one
-  password prompt). `flash` only warns (in a `log`) when it's missing.
-- macOS and other hosts: `not_required`.
+  (`TAG+="uaccess"` for each ID; other lines in the file stay) and reloads
+  udev through `pkexec` (one password prompt; as root, none), also when a
+  rule seems to be there. `flash` only warns (in a `log`) when it's missing.
+- macOS and other hosts, and a device the catalog has no such USB ID for
+  (Windows: a download-mode ID; Linux: any): `not_required`, and `--install`
+  does nothing.
 
 A failed `drivers` ends with the current state:
 ```json
