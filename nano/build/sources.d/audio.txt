@@ -1,0 +1,3 @@
+# The audio player's plain parts (NanoAudioCore.h): ring, clock, callback gate, menu sound voices, WAV.
+[test-unit]
+test/unit/NanoAudioCore_test.cpp

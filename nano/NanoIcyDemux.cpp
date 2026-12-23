@@ -17,6 +17,7 @@
 #include "NanoIcyDemux.h"
 #include "NanoHls.h"
 #include "NanoAudio.h"
+#include "NanoAudioCore.h"    // float samples as 16-bit
 #include "NanoMediaFetch.h"   // the probe's request and sniff (CU-MEDIA-APPS)
 #include "platform/seams/Http.h"
 
@@ -79,7 +80,9 @@ void NanoIcyDemux::workerFunc() {
     else if (mCodec == kAac) runAac();
     // Never produced audio (codec unsupported / stream died before the first frame) and not a
     // user teardown: surface the failure so the UI shows "Could not open this station."
-    if (!mFedOpen && !mStop.load() && mSink) mSink->markOpenFailed();
+    if (mStop.load() || !mSink) return;
+    if (!mFedOpen) mSink->markOpenFailed();
+    else mSink->endFed();   // the station ended: the player connects again or stops, not silence for good
 }
 
 // ---- byte reader over the NanoHls stream -----------------------------------
@@ -168,11 +171,7 @@ void NanoIcyDemux::pcmToSink(const uint8_t* data, size_t bytes, int pcmEncoding)
         size_t nf = bytes / sizeof(float);
         mConv.resize(nf);
         const float* fp = reinterpret_cast<const float*>(data);
-        for (size_t i = 0; i < nf; i++) {
-            float v = fp[i] * 32767.0f;
-            if (v > 32767.0f) v = 32767.0f; else if (v < -32768.0f) v = -32768.0f;
-            mConv[i] = (int16_t)v;
-        }
+        for (size_t i = 0; i < nf; i++) mConv[i] = nanoaudio::pcmFromFloat(fp[i]);
         s = mConv.data(); nSamples = nf;
     } else {
         s = reinterpret_cast<const int16_t*>(data); nSamples = bytes / sizeof(int16_t);
@@ -212,10 +211,13 @@ void NanoIcyDemux::drainCodec(void* codecV, bool toEos) {
                 if (r > 0 && c > 0 && (r != mOutRate || c != mOutChans || !mFedOpen)) {
                     mOutRate = r; mOutChans = c;
                     DLOGI("NanoIcy: output format %dHz x%d (enc %d)", r, c, mPcmEnc);
-                    if (mSink->openFed(r, c)) {
-                        if (mCodecLabel[0]) mSink->setCodecLabel(mCodecLabel);   // badge (openFed cleared meta)
-                        mSink->play(); mFedOpen = true;
+                    if (!mSink->openFed(r, c)) {   // nothing to play it on
+                        mSink->markOpenFailed();
+                        requestStop();
+                        return;
                     }
+                    if (mCodecLabel[0]) mSink->setCodecLabel(mCodecLabel);   // badge (openFed cleared meta)
+                    mFedOpen = true;   // and it plays, when play() was asked for (not when paused meanwhile)
                 }
             }
         } else {

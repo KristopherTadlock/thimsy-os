@@ -178,6 +178,11 @@
     "stub:compat/stubs/include/media/NdkMediaFormat.h"
    ]
   },
+  "NanoAudio.h": {
+   "includes": [
+    "nano:NanoAudioCore.h"
+   ]
+  },
   "NanoAviDemux.cpp": {
    "includes": [
     "nano:NanoAviDemux.h"
@@ -651,6 +656,7 @@
   "NanoIcyDemux.cpp": {
    "includes": [
     "nano:NanoAudio.h",
+    "nano:NanoAudioCore.h",
     "nano:NanoHls.h",
     "nano:NanoIcyDemux.h",
     "nano:NanoMediaFetch.h",
@@ -6334,6 +6340,12 @@
     "nano:test/unit/nano_test_util.h"
    ]
   },
+  "test/unit/NanoAudioCore_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoAudioCore.h"
+   ]
+  },
   "test/unit/NanoBidi_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10618,6 +10630,12 @@
    "needs": {}
   },
   "test/unit/NanoAtomicFile_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoAudioCore_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

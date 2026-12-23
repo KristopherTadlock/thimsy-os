@@ -264,8 +264,9 @@ void NanoMenu::esdeSfx(int which) {
     if (which < 0 || which >= 7) return;
     const std::string path = mEsdeSoundPath[which];   // cached at load; no live-doc race
     if (path.empty()) return;
+    if (gEsdeSfxOpening[which].load()) return;    // one decode in flight per clip; it writes gEsdeSfxPath
     if (gEsdeSfx[which].loaded() && gEsdeSfxPath[which] == path) { gEsdeSfx[which].trigger(); return; }
-    if (gEsdeSfxOpening[which].exchange(true)) return;    // one decode in flight per clip
+    gEsdeSfxOpening[which].store(true);           // only the render thread comes here
     std::thread([which, path]() {
         if (gEsdeSfx[which].load(path, 0.8f)) { gEsdeSfxPath[which] = path; gEsdeSfx[which].trigger(); }
         gEsdeSfxOpening[which].store(false);
