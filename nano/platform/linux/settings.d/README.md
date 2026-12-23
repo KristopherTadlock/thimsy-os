@@ -27,6 +27,9 @@ it, and `settings_reg_nano_test` fails on any):
 - one row per setting across `Settings.cpp`'s own tables and every fragment;
 - the order of rows and files does not matter: the rows are sorted once, at first use.
 
+Each row also keeps its value in a property of its own, `persist.*` unless it is read-only
+(`tools/nano-tree/tests/test_registries.py` checks it): two rows in one property would move together.
+
 A new fragment file is also named in `Settings.cpp`'s `__has_include` list (the catch-up plan's
 names are there already); `tools/nano-tree/tests/test_registries.py` fails on a file the list
 does not name. Its tests go in `../tests/settings_<package>_test.cpp`, registered by
