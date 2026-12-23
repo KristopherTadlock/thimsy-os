@@ -85,6 +85,11 @@ one definition is `src/core/menu_proto.h`; both ends follow it.
 | overlay → hook | `heartbeat` | every 500 ms while shown or while `pause on` holds; any line counts |
 | hook → overlay | `path <a\|b\|c\|d\|none> <reason>` | how the menu reaches the screen; Nano renders (a), (b) in the buffers' alpha, (c) premultiplied, (d) opaque |
 | hook → overlay | `frozen <format> <modifier> <w> <h> <pitch> <offset>` + 1 fd | path (d)'s paused frame (shaded when a shader is on) |
+| hook → overlay | `shader <status> <reason>` | the global shader's state: `sys.gammaos.shader.status`, `sys.thimsy.shader.reason` |
+| hook → overlay | `grid <state>` | the pixel grid's locks (`pg_format_state`'s text) while `crop.debug` is on: `sys.gammaos.shader.crop.state`. Sent by the grid's worker at each lock change (PLANE-DISPLAY) |
+| hook → overlay | `target <surface\|composition>` | a custom preset's resolved target: `sys.gammaos.shader.custom.target_now`. Sent by the hook's thread while a custom type is chosen, when it changes (PLANE-DISPLAY; the menu's Apply To, else surface until the hook reads a bundle's own target) |
+| overlay → hook | `turn <delta>` | A program that took its turn only at its launch: the hook's copy turns its frames by `delta` more (0, 90, 180 or 270, counter-clockwise as `THIMSY_PANEL_ROTATION`), fitted into the panel with black bars; 0 turns the copy off (ORIENT-APP-3) |
+| overlay → hook | `rotation <deg>` | The same change for a program that turns itself: the new launch rotation, not a difference, and no copy. Thimsy's SDL reads it before its next swap; for RetroArch it turns the hook's shader with the game (ORIENT-APP-3) |
 | overlay → hook | `sample <n> <fps> <prefx>`, `sample off` | Follow Screen over the game (W40-D12b): sample the game's frame (prefx 1) or what the panel shows (0) into n x n pixels, fps times a second; or stop. Sent at connect and on a change while Follow Screen is on |
 | overlay → hook | `shot <n>` | the Control Center Screenshot tile (parity-09): one picture of what the game's panel shows, upright |
 | hook → overlay | `shot <n> <w> <h> <stride>` + 1 fd, or `shot <n> fail <why>` | the shot: a sealed memfd of RGBA8888 rows; why is `no-frame`, `no-context` or `memfd` |
@@ -104,9 +109,6 @@ The CPU Quick Menu's link (W40-D13). The same transport; the hook is the client 
 | rescue → hook | `frame <idx>` | buffer idx (0 or 1) is painted |
 | hook → rescue | `presented <idx>` | the commit that showed it returned |
 | rescue → hook | `show`, `hide` | the CPU menu over the game, under the gate, or the game again |
-| hook → overlay | `shader <status> <reason>` | the global shader's state: `sys.gammaos.shader.status`, `sys.thimsy.shader.reason` |
-| hook → overlay | `grid <state>` | the pixel grid's locks (`pg_format_state`'s text) while `crop.debug` is on: `sys.gammaos.shader.crop.state`. Sent by the grid's worker at each lock change (PLANE-DISPLAY) |
-| hook → overlay | `target <surface\|composition>` | a custom preset's resolved target: `sys.gammaos.shader.custom.target_now`. Sent by the hook's thread while a custom type is chosen, when it changes (PLANE-DISPLAY; the menu's Apply To, else surface until the hook reads a bundle's own target) |
 
 `THIMSY_MENU_PATH=a|b|c|d` forces a path (device checks Z2 and Z10). `THIMSY_PLANE_DEBUG=1` logs
 to the game's stderr. `THIMSY_OUTPUT=<connector>` (docked, from the launcher) is the only
