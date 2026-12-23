@@ -21,8 +21,11 @@ per_device_config_plan.md phase 0b, user_emulators_plan.md 1a).
   optional `devices` block for a device-specific default. Linux's platform reads them at
   Nano's first start (OA-38; docs/linux/DECISIONS.md CU-CORES-1), and only for an emulator
   installed on that image (parity-03): a core default whose core is not shipped is skipped
-  for the standalone default after it (n64, dreamcast, naomi, atomiswave). Today they are
+  for the standalone default after it (dreamcast, naomi, atomiswave). Today they are
   OA-67's light defaults as the owner settled them 2026-12-20, on every device.
+  What all of them together come to on each device, with the cores hidden there, is
+  `linux/tests/fixtures/shipped-emulators.json`: `test_emulator_defs.py` and Nano's own
+  `emulators_test.cpp` both check it, so a changed default changes that file too.
 - Each of Android's other RetroArch cores has a definition of its own (`bsnes.json`,
   `doublecherrygb.json`, `gpsp.json`, `mednafen-psx-hw.json`, `mednafen-saturn.json`,
   `swanstation.json`): its systems and the devices that show it (OA-22). A core its

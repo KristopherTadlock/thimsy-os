@@ -44,7 +44,8 @@ def _load_rules():
 RULES = _load_rules()
 
 # A standalone definition's Buildroot package, where it is not BR2_PACKAGE_<ID>.
-PACKAGE_OF = {"portmaster": "BR2_PACKAGE_THIMSY_PORTMASTER"}
+PACKAGE_OF = {"portmaster": "BR2_PACKAGE_THIMSY_PORTMASTER", "portmaster-gui": "BR2_PACKAGE_THIMSY_PORTMASTER",
+              "cog": "BR2_PACKAGE_THIMSY_COG"}
 
 
 def packin_systems():
@@ -127,6 +128,22 @@ class DefaultsInstalledTest(unittest.TestCase):
                 for system in sorted(want):
                     self.assertIn(system, defaults,
                                   "%s has a pack-in game but no installed default" % system)
+
+    def test_the_shipped_table_is_the_image(self):
+        # fixtures/shipped-emulators.json says which cores the image has, and the tests that read it
+        # (test_emulator_defs.py, Nano's emulators_test.cpp) take every definition's program as installed.
+        for name, target in self.tree.targets.items():
+            if target.kind != "tier":
+                continue
+            merge = self.tree.merge(name, features=True)
+            cores = {core for package, core in RULES.packaged_cores().items()
+                     if merge.is_y("BR2_PACKAGE_" + package.upper().replace("-", "_"))}
+            with self.subTest(target=name):
+                self.assertEqual(cores, set(RULES.SHIPPED["cores"]))
+                for d in self.defs.values():
+                    if d["kind"] != "retroarch" or d["id"] == "retroarch":
+                        self.assertTrue(merge.is_y(PACKAGE_OF.get(
+                            d["id"], "BR2_PACKAGE_" + d["id"].upper().replace("-", "_"))), d["id"])
 
     def test_a_device_specific_default_does_not_count(self):
         # A default that holds only on some families is no default for a tier's other devices:

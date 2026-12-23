@@ -1,0 +1,33 @@
+{
+  "about": "What the image's emulator definitions (mods/emulators/) must come to on each device. Two tests hold the two readers to it: linux/tests/test_emulator_defs.py its own copy of the rules, and nano/platform/linux/tests/emulators_test.cpp Nano's code (Emulators.cpp, NanoEmuDefs.cpp). Change it only with a decision (docs/linux/DECISIONS.md CU-CORES-2, CU-CORES-6, CU-PARITY03-1).",
+  "devices": {
+    "h700": 1024, "rk3326": 1024, "rk3399": 4096, "rk3566": 2048, "rk3576": 4096, "rk3588": 8192, "s922x": 4096,
+    "sdm845": 8192, "sm4450": 6144, "sm6115": 4096, "sm8250": 8192, "sm8550": 12288, "sm8650": 12288, "sm8750": 12288
+  },
+  "cores": [
+    "DoubleCherryGB", "a5200", "bluemsx", "bsnes", "fake08", "fbneo", "fceumm", "gearcoleco", "genesis_plus_gx",
+    "gpsp", "mame2003_plus", "mednafen_lynx", "mednafen_ngp", "mednafen_pce_fast", "mednafen_psx_hw",
+    "mednafen_saturn", "mednafen_vb", "mednafen_wswan", "melondsds", "mesen", "mgba", "opera", "pcsx_rearmed",
+    "picodrive", "prosystem", "sameboy", "snes9x", "stella", "swanstation"
+  ],
+  "hidden_cores": {
+    "bsnes": ["h700", "rk3326", "rk3566"],
+    "mednafen_psx_hw": ["h700", "rk3326", "rk3566"],
+    "mednafen_saturn": ["h700", "rk3326", "rk3399", "rk3566", "rk3576", "s922x", "sdm845", "sm4450", "sm6115"]
+  },
+  "defaults": {
+    "nes": "core:fceumm", "fds": "core:mesen", "snes": "core:snes9x", "gb": "core:sameboy", "gbc": "core:sameboy",
+    "gba": "core:mgba", "n64": "com.joeysretro.joey64", "n64dd": "com.joeysretro.joey64", "nds": "com.seedlessds.app",
+    "genesis": "core:genesis_plus_gx", "megadrive": "core:genesis_plus_gx", "mastersystem": "core:genesis_plus_gx",
+    "gamegear": "core:genesis_plus_gx", "segacd": "core:genesis_plus_gx", "sega32x": "core:picodrive",
+    "psx": "core:pcsx_rearmed", "saturn": "org.devmiyax.yabasanshioro2", "dreamcast": "com.flycast.emulator",
+    "naomi": "com.flycast.emulator", "atomiswave": "com.flycast.emulator", "psp": "org.ppsspp.ppsspp",
+    "arcade": "core:mame2003_plus", "mame": "core:mame2003_plus", "fbneo": "core:fbneo", "neogeo": "core:fbneo",
+    "scummvm": "org.scummvm.scummvm", "ports": "emu:portmaster", "ngp": "core:mednafen_ngp",
+    "ngpc": "core:mednafen_ngp", "pcengine": "core:mednafen_pce_fast", "pcenginecd": "core:mednafen_pce_fast",
+    "atari2600": "core:stella", "atari5200": "core:a5200", "atari7800": "core:prosystem",
+    "atarilynx": "core:mednafen_lynx", "colecovision": "core:gearcoleco", "msx": "core:bluemsx",
+    "virtualboy": "core:mednafen_vb", "wonderswan": "core:mednafen_wswan", "wonderswancolor": "core:mednafen_wswan",
+    "pico8": "core:fake08", "3do": "core:opera"
+  }
+}

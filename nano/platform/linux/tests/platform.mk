@@ -119,7 +119,7 @@ PLAT_STORAGE_NAMES_USERS := NanoLaunch.cpp NanoM64Library.cpp NanoRomSeed.cpp
 $(foreach t,$(PLAT_TESTS),$(if $(filter $(PLAT_STORAGE_NAMES_USERS),$(PLAT_NANO_SRCS_$(t))),\
     $(if $(filter StorageNames.cpp,$(PLAT_SRCS_$(t))),,$(eval PLAT_SRCS_$(t) += StorageNames.cpp))))
 PLAT_TEST_BINS := $(PLAT_TESTS:%=$(PLAT_O)/test/%)
-# volumes_test reads thimsy-session's own volumes.json files from data/.
+# volumes_test reads thimsy-session's own volumes.json files from data/; emulators_test finds the repository from it.
 PLAT_TEST_DEFS := -DPLAT_TEST_DATA_DIR='"$(PLAT_TEST_DIR)/data"'
 
 .PHONY: check check-platform-linux platform-linux-clean
@@ -144,18 +144,23 @@ $(PLAT_O)/test/$(1): $(PLAT_O)/test-obj/$(1).o $(PLAT_SRCS_$(1):%.cpp=$(PLAT_O)/
 endef
 $(foreach t,$(PLAT_TESTS),$(eval $(call PLAT_TEST_RULE,$(t))))
 
+# Runs every test program; fails if one fails, or runs another number of tests than its source has
+# (a GTEST_FILTER in the environment, or tests that no longer register themselves).
 check-platform-linux: compat-guard $(PLAT_TEST_BINS)
-	@mkdir -p $(PLAT_O)/log; total=0; failed=0; bad=""; \
+	@mkdir -p $(PLAT_O)/log; total=0; failed=0; skipped=0; bad=""; \
 	for t in $(PLAT_TESTS); do \
 		echo "== $$t"; \
 		if $(COMPAT_TEST_ENV) $(COMPAT_TEST_RUN) $(PLAT_O)/test/$$t >$(PLAT_O)/log/$$t.log 2>&1; then ok=1; else ok=0; fi; \
 		cat $(PLAT_O)/log/$$t.log; \
 		line=$$(grep -E '^[0-9]+ tests, [0-9]+ failed$$' $(PLAT_O)/log/$$t.log | tail -n 1); \
 		n=$$(echo "$$line" | awk '{print $$1}'); m=$$(echo "$$line" | awk '{print $$3}'); \
-		total=$$((total + $${n:-0})); failed=$$((failed + $${m:-0})); \
-		if [ $$ok = 0 ] || [ -z "$$line" ]; then bad="$$bad $$t"; fi; \
+		s=$$(sed -n 's/^\[  SKIPPED \] \([0-9][0-9]*\) tests\{0,1\}, listed below:$$/\1/p' $(PLAT_O)/log/$$t.log | tail -n 1); \
+		total=$$((total + $${n:-0})); failed=$$((failed + $${m:-0})); skipped=$$((skipped + $${s:-0})); \
+		want=$$(grep -cE '^TEST(_F)?\(' $(PLAT_TEST_DIR)/$$t.cpp); \
+		if [ $$ok = 0 ] || [ -z "$$line" ]; then bad="$$bad $$t"; \
+		elif [ "$$n" != "$$want" ]; then echo "$$t: ran $$n of the $$want tests in its source" >&2; bad="$$bad $$t"; fi; \
 	done; \
-	echo "nano platform-linux: $$total tests, $$failed failed"; \
+	echo "nano platform-linux: $$total tests, $$failed failed, $$skipped skipped"; \
 	if [ -n "$$bad" ]; then echo "nano platform-linux: FAILED:$$bad" >&2; exit 1; fi
 
 platform-linux-clean:

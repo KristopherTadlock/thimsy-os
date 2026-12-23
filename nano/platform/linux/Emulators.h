@@ -30,13 +30,13 @@
 //   CU-LAUNCH-NANO-3).
 // - imageDefaults (CU-CORES-1): the image's default emulator per system on this device, from the
 //   image's definitions' "defaults" lists (imageDefaultsFor), read once, at the first call: Nano
-//   writes them into the device's store of defaults on its first run (OA-38). A core default stays
-//   in the list whether or not the image ships the core (an image built without some cores keeps
-//   the system's entry for a later image's); a launch uses it only when coreInstalled says so.
+//   writes them into the device's store of defaults on its first run (OA-38). Only
+//   what is installed counts (CU-PARITY03-2): a core the image does not ship leaves the system to the
+//   next default, or to none.
 // - padActionApps (W40-D5b, CU-W40-D5-6): Per-App Actions' apps are the emulator definitions that can
 //   run here (installed, shown on this device), by id, which is what the session writes in
 //   sys.thimsy.game.definition and padd matches a scope's pa<N>_pkg against; named as the definition
-//   names itself, sorted by name (padActionAppsFor).
+//   names itself, sorted by name (padActionAppsFor). RetroArch's cores are under RetroArch's.
 // - shippedLabelPicks: false. No Linux build has shipped, so there are no picks in ES-DE's labels to
 //   import (OA-55 Q5; per_device_config_plan.md 6.2).
 #pragma once
@@ -86,7 +86,9 @@ const android::nanoemudefs::Definition* runnableDefinition(const std::vector<and
                                                            const std::string& root = std::string());
 
 // Per-App Actions' apps (padActionApps): each definition that can run here (installed under `root`,
-// visibleOn the device), its id and name ("" names it by id), sorted by name, case ignored.
+// visibleOn the device), its id and name ("" names it by id), sorted by name, case ignored. Not the
+// image's definitions of single cores (bsnes.json and the like): a core runs under RetroArch's
+// definition, whose scope covers it (CU-W40-D5-6), so a scope of its own would never act.
 std::vector<nanoplat::PadActionApp> padActionAppsFor(const std::vector<android::nanoemudefs::Definition>& defs,
                                                      const android::nanoemudefs::DeviceFacts& facts,
                                                      const std::string& root = std::string());
