@@ -2,6 +2,7 @@
 #include "NanoTsDescramble.h"  // shared MPEG-TS descramble data source
 #include "NanoHls.h"           // in-process HTTP/HLS fetcher (IPTV streaming)
 #include "NanoLogUrl.h"        // a stream in the log without its login
+#include "NanoVideoGuard.h"    // how often to rebuild, when a decoder stalls, what a plane holds
 
 #include <GLES2/gl2ext.h>      // GL_TEXTURE_EXTERNAL_OES
 #include <fcntl.h>
@@ -114,6 +115,7 @@ bool NanoVideo::probe(const std::string& path, Meta& out) {
             if (AMediaFormat_getInt64(f, AMEDIAFORMAT_KEY_DURATION, &durUs) && durUs / 1e6 > out.durationSec)
                 out.durationSec = durUs / 1e6;
             if (!strncmp(mime, "video/", 6)) {
+                if (gotVideo) { AMediaFormat_delete(f); continue; }   // the first one is the one played
                 int32_t w = 0, h = 0;
                 AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_WIDTH, &w);
                 AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_HEIGHT, &h);
@@ -129,44 +131,6 @@ bool NanoVideo::probe(const std::string& path, Meta& out) {
     }
     cleanup();
     return gotVideo;
-}
-
-bool NanoVideo::probeUrl(const std::string& url, Meta& out) {
-    AMediaExtractor* ex = AMediaExtractor_new();
-    media_status_t st = AMediaExtractor_setDataSource(ex, url.c_str());
-    if (st != AMEDIA_OK) { AMediaExtractor_delete(ex); return false; }
-    bool gotVideo = false;
-    size_t n = AMediaExtractor_getTrackCount(ex);
-    for (size_t i = 0; i < n; i++) {
-        AMediaFormat* f = AMediaExtractor_getTrackFormat(ex, i);
-        const char* mime = nullptr;
-        if (AMediaFormat_getString(f, AMEDIAFORMAT_KEY_MIME, &mime) && mime) {
-            int64_t durUs = 0;
-            if (AMediaFormat_getInt64(f, AMEDIAFORMAT_KEY_DURATION, &durUs) && durUs / 1e6 > out.durationSec)
-                out.durationSec = durUs / 1e6;
-            if (!strncmp(mime, "video/", 6)) {
-                int32_t w = 0, h = 0;
-                AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_WIDTH, &w);
-                AMediaFormat_getInt32(f, AMEDIAFORMAT_KEY_HEIGHT, &h);
-                if (w > 0) out.width = w;
-                if (h > 0) out.height = h;
-                out.vcodec = codecShortName(mime);
-                gotVideo = true;
-            } else if (!strncmp(mime, "audio/", 6) && out.acodec.empty()) {
-                out.acodec = codecShortName(mime);
-            }
-        }
-        AMediaFormat_delete(f);
-    }
-    AMediaExtractor_delete(ex);
-    return gotVideo;
-}
-
-// Synchronous wrapper (openBegin + openAsyncRun on the calling thread). Post-refactor the
-// render-thread player never calls this; it is kept only for probing / non-render callers.
-bool NanoVideo::open(const std::string& path) {
-    if (!openBegin(0, 0)) return false;
-    return openAsyncRun(path);
 }
 
 // RENDER THREAD (EGL current): allocate the GL output pipeline only, sized by hint. The
@@ -304,7 +268,7 @@ bool NanoVideo::openAsyncRun(const std::string& path) {
     if (mCancel.load()) return false;
 
     mQuit = false; mEnded = false; mPlaying = true; mPosSec = 0.0;
-    mFirstFrameReady.store(false); mExtractorRecreate = 0;
+    mFirstFrameReady.store(false);
     { std::lock_guard<std::mutex> lk(mClockMx); mClockBaseNs = 0; mClockBasePts = 0.0; mFirstFramePts = 0.0; }
     mOpen = true;
     mWorker = std::thread(&NanoVideo::decodeLoop, this);   // spawn LAST, only on full success
@@ -318,17 +282,18 @@ bool NanoVideo::openAsyncRun(const std::string& path) {
 void NanoVideo::resetForReopen() {
     mCancel.store(false);
     if (mWorker.joinable()) {
-        mQuit = true; mFedCv.notify_all();
-        if (mCodec) AMediaCodec_stop(mCodec);
+        mQuit = true; mFedQ.close();
+        stopCodec();
         mWorker.join();
     }
     if (mCodec) { AMediaCodec_delete(mCodec); mCodec = nullptr; }
     if (mEx) { AMediaExtractor_delete(mEx); mEx = nullptr; }
     freeTsSource();
     freeHls();
-    mFed = false; mFedEos = false; mFedFlush = false;
-    { std::lock_guard<std::mutex> lk(mFedMx); mFedQ.clear(); }
-    mQuit = false; mEnded = false;
+    if (mFedFmt) { AMediaFormat_delete(mFedFmt); mFedFmt = nullptr; }
+    mFed = false;
+    mFedQ.open();
+    mQuit = false; mEnded = false; mFatal = false;
 }
 
 // Render thread: cancel an in-flight openAsyncRun*. Sets mCancel (checked between blocking
@@ -338,15 +303,6 @@ void NanoVideo::requestOpenCancel() {
     mCancel.store(true, std::memory_order_relaxed);
     android::NanoHls* h = mHls.load(std::memory_order_acquire);
     if (h) h->requestStop();
-}
-
-// Open a network stream (http/https, incl. HLS .m3u8). Mirrors open() but points the
-// extractor at the URL; the platform extractor fetches the manifest + segments. Live
-// streams report duration 0 so seek() is a no-op (mDurationSec <= 0). No descramble /
-// fed path here: IPTV streams decode natively through the system extractor + HW codec.
-bool NanoVideo::openUrl(const std::string& url) {
-    if (!openBegin(0, 0)) return false;
-    return openAsyncRunUrl(url);
 }
 
 // WORKER THREAD: network fetch (NanoHls) + extractor + codec, reusing the GL from openBegin.
@@ -406,7 +362,7 @@ bool NanoVideo::openAsyncRunUrl(const std::string& url) {
     if (mCancel.load()) return false;
 
     mQuit = false; mEnded = false; mPlaying = true; mPosSec = 0.0;
-    mFirstFrameReady.store(false); mExtractorRecreate = 0;
+    mFirstFrameReady.store(false);
     { std::lock_guard<std::mutex> lk(mClockMx); mClockBaseNs = 0; mClockBasePts = 0.0; mFirstFramePts = 0.0; }
     mOpen = true;
     mWorker = std::thread(&NanoVideo::decodeLoop, this);
@@ -414,19 +370,15 @@ bool NanoVideo::openAsyncRunUrl(const std::string& url) {
     return true;
 }
 
-// Open in fed mode: codec + GL output set up by mime/size, input pushed by feedVideo().
-bool NanoVideo::openFed(const std::string& mime, int width, int height, AMediaFormat* srcFmt) {
-    if (!openBegin(width, height)) return false;
-    return openAsyncRunFed(mime, width, height, srcFmt);
-}
-
 // WORKER THREAD: fed-mode codec setup (demuxer pushes input via feedVideo), reusing the GL
 // from openBegin. On ANY failure after createFedDecoder, delete+null mCodec and clear mFed
 // BEFORE returning so a fed->normal fallback (resetForReopen + openAsyncRun on the same
 // object) starts from a clean state. Spawns the decode worker only on full success.
 bool NanoVideo::openAsyncRunFed(const std::string& mime, int width, int height, AMediaFormat* srcFmt) {
-    if (mCodec || mEx) resetForReopen();
-    mFed = true; mFedMime = mime; mFedRecreate = 0;
+    if (mCodec || mEx || mFed) resetForReopen();
+    if (mFedFmt) AMediaFormat_delete(mFedFmt);
+    mFedFmt = srcFmt;
+    mFed = true; mFedMime = mime;
     // MPEG-2 .ts presents video behind audio: the HW MPEG-2 decode pipeline + GLConsumer latch + DRM
     // scanout land the picture later than the AAudio HAL renders the (already-consumed) audio the master
     // clock counts, a constant offset that 480i29.97 on a 60Hz panel makes visible. Pull the picture
@@ -447,7 +399,7 @@ bool NanoVideo::openAsyncRunFed(const std::string& mime, int width, int height, 
     if (mCancel.load()) { mFed = false; return false; }
 
     mCodec = createFedDecoder(false);
-    if (!mCodec) { LOGE("openFed create decoder(%s) failed", mime.c_str()); mFed = false; return false; }
+    if (!mCodec) { LOGE("fed create decoder(%s) failed", mime.c_str()); mFed = false; return false; }
     if (mCancel.load()) { AMediaCodec_delete(mCodec); mCodec = nullptr; mFed = false; return false; }
     media_status_t cs;
     if (srcFmt) {
@@ -461,62 +413,53 @@ bool NanoVideo::openAsyncRunFed(const std::string& mime, int width, int height, 
         cs = AMediaCodec_configure(mCodec, fmt, outputWindow(), nullptr, 0);
         AMediaFormat_delete(fmt);
     }
-    if (cs != AMEDIA_OK) { LOGE("openFed configure failed (%d)", cs); AMediaCodec_delete(mCodec); mCodec = nullptr; mFed = false; return false; }
+    if (cs != AMEDIA_OK) { LOGE("fed configure failed (%d)", cs); AMediaCodec_delete(mCodec); mCodec = nullptr; mFed = false; return false; }
     if (mCancel.load()) { AMediaCodec_delete(mCodec); mCodec = nullptr; mFed = false; return false; }
-    if (AMediaCodec_start(mCodec) != AMEDIA_OK) { LOGE("openFed codec start failed"); AMediaCodec_delete(mCodec); mCodec = nullptr; mFed = false; return false; }
+    if (AMediaCodec_start(mCodec) != AMEDIA_OK) { LOGE("fed codec start failed"); AMediaCodec_delete(mCodec); mCodec = nullptr; mFed = false; return false; }
     if (mCancel.load()) { AMediaCodec_delete(mCodec); mCodec = nullptr; mFed = false; return false; }
 
     mQuit = false; mEnded = false; mPlaying = true; mPosSec = 0.0;
-    mFedEos = false; mFedFlush = false;
+    mFedQ.open();
     mFirstFrameReady.store(false);
-    { std::lock_guard<std::mutex> lk(mFedMx); mFedQ.clear(); }
     { std::lock_guard<std::mutex> lk(mClockMx); mClockBaseNs = 0; mClockBasePts = 0.0; mFirstFramePts = 0.0; }
     mOpen = true;
     mWorker = std::thread(&NanoVideo::decodeLoop, this);
-    LOGV("openFed %s (%dx%d hint)", mime.c_str(), mWidth, mHeight);
+    LOGV("opened fed %s (%dx%d hint)", mime.c_str(), mWidth, mHeight);
     return true;
 }
 
 bool NanoVideo::feedVideo(const uint8_t* es, size_t len, int64_t ptsUs) {
     if (!mFed || len == 0) return !mQuit.load();
-    std::unique_lock<std::mutex> lk(mFedMx);
-    mFedCv.wait(lk, [this]{ return mFedQ.size() < kFedQMax || mQuit.load() || mFedFlush.load(); });
-    if (mQuit.load()) return false;
-    if (mFedFlush.load()) return true;     // drop: a seek is in flight, this AU is stale
-    FedAu au; au.es.assign(es, es + len); au.ptsUs = ptsUs;
-    mFedQ.push_back(std::move(au));
-    lk.unlock();
-    mFedCv.notify_all();
-    return true;
+    return mFedQ.push(es, len, ptsUs);
 }
 
-void NanoVideo::feedVideoEos() { mFedEos.store(true); mFedCv.notify_all(); }
+void NanoVideo::feedVideoEos() { mFedQ.pushEos(); }
 
 void NanoVideo::setClockFn(std::function<double()> fn) {
     std::lock_guard<std::mutex> lk(mClockMx);
     mClockFn = std::move(fn);
 }
 
-void NanoVideo::flushFed(double newBaseSec) {
-    mFedFlushBase.store(newBaseSec);
-    { std::lock_guard<std::mutex> lk(mFedMx); mFedQ.clear(); }
-    mFedFlush.store(true);
-    mFedCv.notify_all();
+void NanoVideo::flushFed(double newBaseSec) { mFedQ.flush(newBaseSec); }
+
+void NanoVideo::stopCodec() {
+    std::lock_guard<std::mutex> lk(mCodecMx);
+    if (mCodec) AMediaCodec_stop(mCodec);
 }
 
-// Worker: take the next access unit, waiting up to timeoutMs. false = none (timeout/quit/flush).
-bool NanoVideo::popFedAu(FedAu& out, int timeoutMs) {
-    std::unique_lock<std::mutex> lk(mFedMx);
-    if (mFedQ.empty()) {
-        mFedCv.wait_for(lk, std::chrono::milliseconds(timeoutMs),
-                        [this]{ return !mFedQ.empty() || mQuit.load() || mFedFlush.load(); });
+void NanoVideo::deleteFaultedCodec() {
+    AMediaCodec* c;
+    {
+        std::lock_guard<std::mutex> lk(mCodecMx);
+        c = mCodec;
+        mCodec = nullptr;
     }
-    if (mFedQ.empty()) return false;
-    out = std::move(mFedQ.front());
-    mFedQ.pop_front();
-    lk.unlock();
-    mFedCv.notify_all();           // wake feedVideo (space freed)
-    return true;
+    if (c) AMediaCodec_delete(c);
+}
+
+void NanoVideo::setCodec(AMediaCodec* c) {
+    std::lock_guard<std::mutex> lk(mCodecMx);
+    mCodec = c;
 }
 
 // Pick the fed-mode decoder for the current mime. The Allwinner MPEG-2 HW decoder
@@ -541,25 +484,27 @@ AMediaCodec* NanoVideo::createFedDecoder(bool forceSw) {
     return AMediaCodec_createDecoderByType(mFedMime.c_str());
 }
 
-// Rebuild a faulted fed-mode codec. A fresh codec usually recovers; the first couple of
-// attempts use the normal picker (SW for MPEG-2, HW for AVC/HEVC), later attempts force SW.
-// Returns false when out of options. Runs on the decode worker.
-bool NanoVideo::recreateFedCodec() {
-    if (mCodec) { AMediaCodec_delete(mCodec); mCodec = nullptr; }   // faulted: delete, do not stop
-    mFedRecreate++;
-    mCodec = createFedDecoder(/*forceSw=*/mFedRecreate > 2);
-    if (!mCodec) return false;
-    AMediaFormat* fmt = AMediaFormat_new();
-    AMediaFormat_setString(fmt, AMEDIAFORMAT_KEY_MIME, mFedMime.c_str());
-    AMediaFormat_setInt32(fmt, AMEDIAFORMAT_KEY_WIDTH, mWidth);
-    AMediaFormat_setInt32(fmt, AMEDIAFORMAT_KEY_HEIGHT, mHeight);
-    media_status_t cs = AMediaCodec_configure(mCodec, fmt, outputWindow(), nullptr, 0);
-    AMediaFormat_delete(fmt);
-    if (cs != AMEDIA_OK || AMediaCodec_start(mCodec) != AMEDIA_OK) {
-        if (mCodec) { AMediaCodec_delete(mCodec); mCodec = nullptr; }
-        return false;
+// Rebuild a faulted fed-mode codec, with the format the first one got. A fresh codec usually
+// recovers; the first couple of attempts use the normal picker (SW for MPEG-2, HW for AVC/HEVC),
+// later attempts force SW. False when this attempt failed. Runs on the decode worker.
+bool NanoVideo::recreateFedCodec(int attempt) {
+    deleteFaultedCodec();
+    AMediaCodec* c = createFedDecoder(/*forceSw=*/attempt > 2);
+    if (!c) return false;
+    media_status_t cs;
+    if (mFedFmt) {
+        cs = AMediaCodec_configure(c, mFedFmt, outputWindow(), nullptr, 0);
+    } else {
+        AMediaFormat* fmt = AMediaFormat_new();
+        AMediaFormat_setString(fmt, AMEDIAFORMAT_KEY_MIME, mFedMime.c_str());
+        AMediaFormat_setInt32(fmt, AMEDIAFORMAT_KEY_WIDTH, mWidth);
+        AMediaFormat_setInt32(fmt, AMEDIAFORMAT_KEY_HEIGHT, mHeight);
+        cs = AMediaCodec_configure(c, fmt, outputWindow(), nullptr, 0);
+        AMediaFormat_delete(fmt);
     }
-    LOGE("recreateFedCodec attempt %d (%s)", mFedRecreate, mFedRecreate > 2 ? "forced-sw" : "default");
+    if (cs != AMEDIA_OK || AMediaCodec_start(c) != AMEDIA_OK) { AMediaCodec_delete(c); return false; }
+    setCodec(c);
+    LOGE("recreateFedCodec attempt %d (%s)", attempt, attempt > 2 ? "forced-sw" : "default");
     return true;
 }
 
@@ -570,17 +515,15 @@ bool NanoVideo::recreateFedCodec() {
 // to the current position, and resume. HW first; software only as a last-ditch retry (the swcodec
 // create can itself wedge on this device, so it is gated to later attempts like the fed path).
 // Runs on the decode worker.
-bool NanoVideo::recreateExtractorCodec() {
+bool NanoVideo::recreateExtractorCodec(int attempt) {
     if (!mEx || mVideoTrack < 0) return false;
-    if (mCodec) { AMediaCodec_delete(mCodec); mCodec = nullptr; }   // faulted: delete, do not stop
+    deleteFaultedCodec();
     // The Rockchip decoder sizes its pool from the stream's level (22 buffers of 1920x1088
     // for a level-5 1080p clip, ~90 MB) and the codec2 service keeps a pool alive for as
     // long as its BufferQueue exists, so every rebuild adds another pool until the owner
     // tears the video down (370 MB leaked in 12 minutes on the RG DS Plus). A hi-res clip
-    // therefore gets ONE rebuild, not four; after that the owner sees fatal() and frees it.
-    const bool hiRes = (int64_t)mWidth * mHeight > 1280 * 720;
-    if (hiRes && mExtractorRecreate >= 1) return false;
-    mExtractorRecreate++;
+    // therefore gets ONE rebuild, not four, and every clip a limit for its whole life
+    // (nanovideo::RebuildBudget); after that the owner sees fatal() and frees it.
     AMediaFormat* fmt = AMediaExtractor_getTrackFormat(mEx, mVideoTrack);
     if (!fmt) return false;
     const char* mime = nullptr;
@@ -591,7 +534,7 @@ bool NanoVideo::recreateExtractorCodec() {
     // system_server) - for hi-res the HW decoder is the only viable path, so keep rebuilding HW even
     // when it cold-start-wedges rather than dropping to a software decoder that cannot keep up.
     bool swOk = (int64_t)mWidth * mHeight > 0 && (int64_t)mWidth * mHeight <= 720 * 576;
-    if (mExtractorRecreate > 2 && mime && swOk) {    // last resort: force the software decoder (SD only)
+    if (attempt > 2 && mime && swOk) {    // last resort: force the software decoder (SD only)
         const std::string m = mime;
         const char* sw = (m == "video/avc")   ? "c2.android.avc.decoder"
                        : (m == "video/hevc")  ? "c2.android.hevc.decoder"
@@ -604,9 +547,9 @@ bool NanoVideo::recreateExtractorCodec() {
     media_status_t cs = AMediaCodec_configure(c, fmt, outputWindow(), nullptr, 0);
     AMediaFormat_delete(fmt);
     if (cs != AMEDIA_OK || AMediaCodec_start(c) != AMEDIA_OK) { AMediaCodec_delete(c); return false; }
-    mCodec = c;
+    setCodec(c);
     AMediaExtractor_seekTo(mEx, (int64_t)(mPosSec.load() * 1e6), AMEDIAEXTRACTOR_SEEK_CLOSEST_SYNC);
-    LOGE("recreateExtractorCodec attempt %d (%s)", mExtractorRecreate, mExtractorRecreate > 2 ? "forced-sw" : "default");
+    LOGE("recreateExtractorCodec attempt %d (%s)", attempt, attempt > 2 ? "forced-sw" : "default");
     return true;
 }
 
@@ -614,7 +557,8 @@ void NanoVideo::decodeLoop() {
     bool sawInputEos = false;
     int hardErr = 0;   // consecutive hard codec errors -> back off + park (never hot-loop)
     bool queuedAny = false;          // at least one input AU has been queued since (re)start/flush
-    int64_t lastProgressNs = monoNs(); // wall time of the last decoded frame (stall watchdog)
+    nanovideo::StallClock stall(monoNs());   // how long the decoder has been silent (stall watchdog)
+    nanovideo::RebuildBudget budget;         // how often it may be built again
     int inFail = 0;                  // consecutive loops with NO progress at EITHER stage (never-primed wedge)
     int64_t firstFeedNs = monoNs();  // (re)start wall time; bounds the never-primed recovery
     double prevPts = -1.0;           // last rendered frame PTS; detects genuine stream PTS jumps vs ahead-of-audio
@@ -625,26 +569,78 @@ void NanoVideo::decodeLoop() {
                                      // suppress the stall guard until then so it does not misread the re-buffer
                                      // as a stalled clock and race the picture ahead. 0 at open so the initial-open
                                      // bootstrap guard is unaffected; only a seek arms the grace.
+    int64_t clkDbgNs = 0;            // the last clkdbg line
+    // A seek while paused decodes from the key picture before it on to the place itself and shows that
+    // picture, then pauses again; position() keeps the place that was asked for. 0: not doing that.
+    int64_t stillUntilNs = 0;        // from here on any picture will do (a long way from the key picture)
+    double stillPts = 0.0;
+    auto armStill = [&](double pts) { stillPts = pts; stillUntilNs = monoNs() + 2000000000LL; };
+
+    // A new or flushed decoder has nothing: it needs input before its output may be asked for.
+    auto decoderEmptied = [&] {
+        sawInputEos = false; mEnded = false;
+        queuedAny = false; inFail = 0;
+        firstFeedNs = monoNs(); stall.emptied(firstFeedNs);
+    };
+    // The first picture that is shown: its PTS is the origin the host arms the audio clock to.
+    auto markFirstFrame = [&](double pts) {
+        if (mFirstFrameReady.load(std::memory_order_acquire)) return;
+        { std::lock_guard<std::mutex> lk(mClockMx); mFirstFramePts = pts; }
+        mFirstFrameReady.store(true, std::memory_order_release);
+    };
+    // Builds the decoder again while the budget allows; false: it is beyond recovery.
+    auto rebuild = [&]() -> bool {
+        while (!mQuit.load()) {
+            const int attempt = budget.take(mFed, mWidth, mHeight);
+            if (attempt == 0) return false;
+            if (mFed ? recreateFedCodec(attempt) : recreateExtractorCodec(attempt)) {
+                if (mFed) mFedQ.drop();
+                decoderEmptied(); hardErr = 0;
+                std::lock_guard<std::mutex> lk(mClockMx);
+                mClockBaseNs = 0;
+                return true;
+            }
+            usleep(20000);
+        }
+        return false;
+    };
+    // The end of every way out: nothing wakes the worker but the owner's release, which frees the codec
+    // and its pool. mCodec may be null here, and the NDK's calls on a null codec crash.
+    auto parkForGood = [&](const char* why) {
+        if (mQuit.load()) return;
+        LOGE("%s; parking decode worker (fatal, fed=%d)", why, (int)mFed);
+        mFatal = true;
+        mEnded = true;
+        while (!mQuit.load()) usleep(50000);
+    };
+
     while (!mQuit.load()) {
-        if (!mPlaying.load() && !mSeekPending.load() && !mFedFlush.load()) {
+        if (mPlaying.load()) {
+            stillUntilNs = 0;
+        } else if (!mSeekPending.load() && !mFedQ.flushPending() &&
+                   (stillUntilNs == 0 || monoNs() > stillUntilNs + 1000000000LL)) {
+            stillUntilNs = 0;
             { std::lock_guard<std::mutex> lk(mClockMx); mClockBaseNs = 0; }   // re-anchor on resume
+            firstFeedNs = monoNs(); stall.paused(firstFeedNs);                // a pause is no stall
             usleep(8000);
             continue;
         }
         if (mFed) {
-            if (mFedFlush.exchange(false)) {              // seek: drop queued input, flush, re-anchor
-                if (mCodec) AMediaCodec_flush(mCodec);    // null-safe: a recovery park may have left mCodec null
-                { std::lock_guard<std::mutex> lk(mFedMx); mFedQ.clear(); }
-                sawInputEos = false; mEnded = false; mFedEos = false;
-                queuedAny = false; lastProgressNs = monoNs();   // need fresh input before output again
-                { std::lock_guard<std::mutex> lk(mClockMx); mClockBaseNs = 0; mClockBasePts = mFedFlushBase.load(); }
+            double base = 0.0;
+            if (mFedQ.takeFlush(&base)) {                 // seek: flush, re-anchor (the queue was emptied by the seek)
+                if (mCodec) AMediaCodec_flush(mCodec);    // null-safe: a failed rebuild may have left mCodec null
+                mPosSec = base;                           // as below: the place asked for, until a picture lands
+                decoderEmptied();                         // need fresh input before output again
+                if (!mPlaying.load()) armStill(base);
+                { std::lock_guard<std::mutex> lk(mClockMx); mClockBaseNs = 0; mClockBasePts = base; }
                 lastAclkVal = -1.0; lastAclkAdvNs = monoNs(); aclkStalled = false;
                 seekGraceUntilNs = monoNs() + 6000000000LL;   // audio re-buffers after the seek (cue-less MKV audio seek is slow); hold the picture, do not race it
-                mFedCv.notify_all();
             }
         } else if (mSeekPending.exchange(false)) {
             double t = mSeekTarget.load();
-            AMediaExtractor_seekTo(mEx, (int64_t)(t * 1e6), AMEDIAEXTRACTOR_SEEK_CLOSEST_SYNC);
+            const bool still = !mPlaying.load() && !mSeekScan.load();
+            AMediaExtractor_seekTo(mEx, (int64_t)(t * 1e6), still ? AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC
+                                                                  : AMEDIAEXTRACTOR_SEEK_CLOSEST_SYNC);
             // Workaround for Android's MatroskaExtractor: on some MKVs the cue-based video seek
             // fails ("Did not locate the video track for seeking") and the fallback can land with
             // no sample or grossly past the target. If so, re-anchor to the PREVIOUS sync sample so
@@ -653,25 +649,27 @@ void NanoVideo::decodeLoop() {
             if (landed < 0 || landed > (int64_t)((t + 10.0) * 1e6)) {
                 AMediaExtractor_seekTo(mEx, (int64_t)(t * 1e6), AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC);
             }
-            if (mCodec) AMediaCodec_flush(mCodec);        // null-safe: a recovery park may have left mCodec null
+            if (mCodec) AMediaCodec_flush(mCodec);        // null-safe: a failed rebuild may have left mCodec null
             // Adopt the seek target as our position immediately. Otherwise mPosSec still holds the
             // last RENDERED frame (the pre-seek position) until the first post-seek frame decodes, so
             // if the HW decoder wedges on the flush the stall watchdog's recreateExtractorCodec would
-            // re-seek to the OLD position (line ~599) - jumping the picture backward while the audio
+            // re-seek to the OLD position - jumping the picture backward while the audio
             // extractor sits at the target. Set it now so any rebuild resumes at the target.
             mPosSec = t;
-            sawInputEos = false; mEnded = false;
-            queuedAny = false; lastProgressNs = monoNs();
+            decoderEmptied();
+            if (still) armStill(t); else stillUntilNs = 0;
             { std::lock_guard<std::mutex> lk(mClockMx); mClockBaseNs = 0; }
             lastAclkVal = -1.0; lastAclkAdvNs = monoNs(); aclkStalled = false;
             seekGraceUntilNs = monoNs() + 6000000000LL;       // audio re-buffers after the seek (cue-less MKV audio seek is slow); hold the picture, do not race it
         }
 
         // Feed one input access unit (fed: from the demuxer queue; else: from the extractor).
-        if (!sawInputEos) {
+        if (!sawInputEos && mCodec) {
             if (mFed) {
-                FedAu au; bool have = popFedAu(au, 3);
-                if (have || mFedEos.load()) {
+                nanovideo::FedUnit au; bool have = mFedQ.pop(au, 3);
+                const bool eos = !have && mFedQ.eos();
+                stall.input(have || eos, monoNs());
+                if (have || eos) {
                     ssize_t inIdx = AMediaCodec_dequeueInputBuffer(mCodec, 2000);
                     if (inIdx >= 0) {
                         if (have) {
@@ -688,8 +686,7 @@ void NanoVideo::decodeLoop() {
                         }
                     } else if (have) {                    // no input buffer free; retry this AU next loop
                         inFail++;                         // an AU is waiting but no buffer: count toward a wedge
-                        std::lock_guard<std::mutex> lk(mFedMx);
-                        mFedQ.push_front(std::move(au));
+                        mFedQ.giveBack(std::move(au));
                     }
                 }
             } else {
@@ -698,6 +695,7 @@ void NanoVideo::decodeLoop() {
                     inFail = 0;                           // obtained an input buffer: codec is alive at input
                     size_t cap = 0;
                     uint8_t* buf = AMediaCodec_getInputBuffer(mCodec, inIdx, &cap);
+                    const int64_t readNs = monoNs();      // a live stream's read waits for the network
                     ssize_t sz = buf ? AMediaExtractor_readSampleData(mEx, buf, cap) : -1;
                     if (sz < 0) {
                         AMediaCodec_queueInputBuffer(mCodec, inIdx, 0, 0, 0, AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM);
@@ -708,6 +706,7 @@ void NanoVideo::decodeLoop() {
                         AMediaExtractor_advance(mEx);
                         queuedAny = true;
                     }
+                    stall.read(monoNs() - readNs);
                 } else {
                     inFail++;                             // no input buffer (released/wedged codec, or backpressure)
                 }
@@ -723,21 +722,9 @@ void NanoVideo::decodeLoop() {
         if (!queuedAny && (mCodec == nullptr ||
                            (inFail > 50 && (monoNs() - firstFeedNs) > 3000000000LL))) {
             usleep(20000);
-            bool rebuilt = mFed ? (mFedRecreate < 4 && recreateFedCodec())
-                                : (mExtractorRecreate < 4 && recreateExtractorCodec());
-            if (rebuilt) {
-                if (mFed) { std::lock_guard<std::mutex> lk(mFedMx); mFedQ.clear(); mFedCv.notify_all(); }
-                sawInputEos = false; mEnded = false; hardErr = 0;
-                inFail = 0; queuedAny = false; firstFeedNs = monoNs(); lastProgressNs = monoNs();
-                { std::lock_guard<std::mutex> lk(mClockMx); mClockBaseNs = 0; }
-                continue;
-            }
             // Out of rebuild attempts and still cannot prime: park (covers BOTH a null mCodec and a
-            // released-but-non-null codec at exhaustion). Wakes on quit/seek/flush; never a 3ms spin.
-            LOGE("codec never primed and unrecoverable; parking decode worker (fed=%d)", (int)mFed);
-            mEnded = true;
-            while (!mQuit.load() && !mSeekPending.load() && !mFedFlush.load()) usleep(50000);
-            inFail = 0; hardErr = 0; firstFeedNs = monoNs();
+            // released-but-non-null codec at exhaustion); never a 3ms spin.
+            if (!rebuild()) parkForGood("codec never primed and unrecoverable");
             continue;
         }
 
@@ -753,17 +740,21 @@ void NanoVideo::decodeLoop() {
         if (outIdx >= 0) {
             double pts = info.presentationTimeUs / 1e6;
             bool render = info.size > 0 && !(info.flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG);
-            if (render) {
+            if (render) budget.picture(monoNs());
+            if (render && stillUntilNs != 0) {
+                // A paused seek, on its way to the picture that was asked for.
+                render = pts >= stillPts - 0.02 || monoNs() > stillUntilNs;
+                if (render) { stillUntilNs = 0; markFirstFrame(pts); }
+                prevPts = pts;
+            } else if (render) {
                 // Step 1 start-together: record the first decoded frame + its PTS so the host
                 // can un-mute audio anchored to this origin. The frame is still rendered normally
                 // (no gating/drop): the picture starts at frame 0 as before, audio joins it.
-                if (!mFirstFrameReady.load(std::memory_order_acquire)) {
-                    { std::lock_guard<std::mutex> lk(mClockMx); mFirstFramePts = pts; }
-                    mFirstFrameReady.store(true, std::memory_order_release);
-                }
+                markFirstFrame(pts);
                 int64_t now = monoNs();
                 int64_t waitNs = 0;
                 int64_t dbgWaitNs = 0; int dbgReason = 0; double dbgPrev = -1.0;  // clkdbg pacing detail
+                double dbgAclk = -1.0, dbgBase = 0.0;   // taken under the lock: the clock may go away at any time
                 { std::lock_guard<std::mutex> lk(mClockMx);
                   if (mClockBaseNs == 0) { mClockBaseNs = now; mClockBasePts = pts; dbgReason = 1; }
                   // Frames pace to the wall clock by PTS delta (smooth, native frame rate). When an
@@ -773,6 +764,7 @@ void NanoVideo::decodeLoop() {
                   // per-frame gating that, when the decode runs ahead of audio playback, throttled
                   // the picture to the cap rate (the half-frame-rate bug).
                   double aclk = mClockFn ? mClockFn() : -1.0;
+                  dbgAclk = aclk;
                   // MPEG-2 .ts presentation skew: advance the clock the pacer chases so each picture
                   // displays mMpeg2AvOffsetSec earlier (compensates the video display path landing later
                   // than the audio HAL). Gated on mFed so a reused decoder opening a later non-fed
@@ -834,40 +826,39 @@ void NanoVideo::decodeLoop() {
                       dbgReason = ptsJump ? 2 : (wildAhead ? 4 : 3);
                       mClockBaseNs = now; mClockBasePts = pts; waitNs = 0;
                   }
+                  dbgBase = mClockBasePts;
                 }
                 prevPts = pts;
                 // Hold an early frame for the audio in short steps so quit/seek/flush stay responsive.
                 // Steady state waits ~one frame; a one-time cold-start backlog may hold a bit longer,
                 // then the audio catches up and pacing settles to 1x (no race).
-                while (waitNs > 0 && !mQuit.load() && !mSeekPending.load() && !mFedFlush.load()) {
+                while (waitNs > 0 && !mQuit.load() && !mSeekPending.load() && !mFedQ.flushPending()) {
                     int64_t step = waitNs > 30000000LL ? 30000000LL : waitNs;
                     usleep((useconds_t)(step / 1000));
                     waitNs -= step;
                 }
-                mPosSec = pts;
+                // A seek (or the end) cut the wait short: this picture is from before it. Showing it would
+                // flash the old place and set the position back.
+                if (waitNs > 0) render = false;
+                else mPosSec = pts;
                 // clkdbg (symptom-C diagnosis): once per ~2s, log how the picture clock tracks wall
                 // time and the audio clock, so a 2x picture can be pinned to the audio clock vs the
                 // PTS pacing. Cheap (1 line / 2s during playback); remove once C is fixed.
-                static int64_t sClkDbgNs = 0;
-                if (now - sClkDbgNs > 2000000000LL) {
-                    sClkDbgNs = now;
-                    double a = mClockFn ? mClockFn() : -1.0;
+                if (now - clkDbgNs > 2000000000LL) {
+                    clkDbgNs = now;
                     LOGV("clkdbg: pts=%.3f aclk=%.3f basePts=%.3f wait=%.3f reason=%d prev=%.3f fed=%d off=%.3f",
-                         pts, a, mClockBasePts, (double)dbgWaitNs / 1e9, dbgReason, dbgPrev, (int)mFed, mMpeg2AvOffsetSec);
+                         pts, dbgAclk, dbgBase, (double)dbgWaitNs / 1e9, dbgReason, dbgPrev, (int)mFed, mMpeg2AvOffsetSec);
                 }
             }
             AMediaCodec_releaseOutputBuffer(mCodec, outIdx, render);
             hardErr = 0; inFail = 0;
-            int64_t nowOk = monoNs();
-            if ((mExtractorRecreate || mFedRecreate) && (nowOk - lastProgressNs) < 1000000000LL) {
-                // a frame decoded < 1s after the previous one == a sustained healthy run; restore the
-                // rebuild budget so a later unrelated fault can still recover (only after real output).
-                mExtractorRecreate = 0; mFedRecreate = 0;
-            }
-            lastProgressNs = nowOk;       // the codec is alive and producing output
+            stall.output(monoNs());       // the codec is alive and producing output
             if (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) {
+                // Reached by a paused seek near the end: it ends when it is played on, not before.
+                while (!mQuit.load() && !mPlaying.load() && !mSeekPending.load() && !mFedQ.flushPending()) usleep(16000);
+                stillUntilNs = 0;
                 mEnded = true;
-                while (!mQuit.load() && mEnded.load() && !mSeekPending.load() && !mFedFlush.load()) usleep(16000);
+                while (!mQuit.load() && mEnded.load() && !mSeekPending.load() && !mFedQ.flushPending()) usleep(16000);
             }
         } else if (outIdx == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
             AMediaFormat* of = AMediaCodec_getOutputFormat(mCodec);
@@ -877,7 +868,7 @@ void NanoVideo::decodeLoop() {
             if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);
             AMediaFormat_delete(of);
             hardErr = 0; inFail = 0;
-            lastProgressNs = monoNs();
+            stall.alive(monoNs());
         } else if (outIdx == AMEDIACODEC_INFO_TRY_AGAIN_LATER
                    || outIdx == AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED) {
             hardErr = 0; inFail = 0;   // benign: the dequeue timeout already paced us
@@ -887,28 +878,11 @@ void NanoVideo::decodeLoop() {
             if (hardErr == 0) LOGE("decode output error %zd; backing off", (ssize_t)outIdx);
             usleep(20000);
             if (++hardErr > 50) {
-                // Fed mode: a faulted codec (the Allwinner MPEG-2 cold-start glitch) is
-                // recoverable by rebuilding it - the fresh codec resyncs at the next in-stream
-                // sequence header. Retry HW, then the software decoder, before giving up.
-                if (mFed && mFedRecreate < 4 && recreateFedCodec()) {
-                    { std::lock_guard<std::mutex> lk(mFedMx); mFedQ.clear(); }
-                    mFedCv.notify_all();
-                    sawInputEos = false; mEnded = false; hardErr = 0;
-                    { std::lock_guard<std::mutex> lk(mClockMx); mClockBaseNs = 0; }
-                    continue;
-                }
-                // Extractor path: same cold-start fault recovery (1080p AVC -10000 etc.).
-                if (!mFed && mExtractorRecreate < 4 && recreateExtractorCodec()) {
-                    sawInputEos = false; mEnded = false; hardErr = 0;
-                    queuedAny = false; lastProgressNs = monoNs();
-                    { std::lock_guard<std::mutex> lk(mClockMx); mClockBaseNs = 0; }
-                    continue;
-                }
-                LOGE("codec unrecoverable; parking decode worker (fatal)");
-                mEnded = true;
-                mFatal = true;   // the owner closes the video, which frees the codec and its pool
-                while (!mQuit.load() && !mSeekPending.load() && !mFedFlush.load()) usleep(50000);
-                hardErr = 0;
+                // A faulted codec (the Allwinner MPEG-2 cold-start glitch, 1080p AVC's -10000) is
+                // recoverable by rebuilding it: a fed one resyncs at the next in-stream sequence header,
+                // the extractor's seeks back to its place. Retry HW, then the software decoder.
+                if (!rebuild()) parkForGood("codec unrecoverable");
+                continue;
             }
         }
 
@@ -922,35 +896,15 @@ void NanoVideo::decodeLoop() {
         // fresh-boot CPU contention, so give it 7s before declaring a stall (the fed/.ts path keeps
         // 4s). Killing a slow-but-healthy HW codec early just churns rebuilds and ends on the (much
         // slower, CPU-pinning) software decoder - the opposite of what we want for hi-res.
-        int64_t stallNs = mFed ? 4000000000LL : 7000000000LL;
-        if (queuedAny && !mEnded.load() && mPlaying.load() &&
-            (monoNs() - lastProgressNs) > stallNs) {
-            bool rebuilt = mFed ? (mFedRecreate < 4 && recreateFedCodec())
-                                : (mExtractorRecreate < 4 && recreateExtractorCodec());
+        // A rebuilt HW codec gets the full window again: on this device the HW decoder is the only viable
+        // hi-res path, so we'd rather wait for it than churn rebuilds toward a software decoder that
+        // cannot keep up. Pauses, network reads and a dry demuxer do not count (nanovideo::StallClock).
+        if (queuedAny && !mEnded.load() && mPlaying.load() && stall.stalled(monoNs(), mFed)) {
+            const bool rebuilt = rebuild();
             LOGE("no decoded output for %llds; codec stalled, rebuilt=%d (fed=%d)",
-                 (long long)(stallNs / 1000000000LL), (int)rebuilt, (int)mFed);
-            if (rebuilt) {
-                if (mFed) { std::lock_guard<std::mutex> lk(mFedMx); mFedQ.clear(); mFedCv.notify_all(); }
-                sawInputEos = false; mEnded = false; hardErr = 0;
-                queuedAny = false; inFail = 0;
-                // Give EVERY rebuilt HW codec the full stall window (7s extractor / 4s fed) to emit
-                // its first frame - on this device the HW decoder is the only viable hi-res path, so
-                // we'd rather wait for it than churn rebuilds toward a software decoder that cannot
-                // keep up. lastProgressNs resets to now so the fresh codec gets the whole window.
-                lastProgressNs = monoNs();
-                { std::lock_guard<std::mutex> lk(mClockMx); mClockBaseNs = 0; }
-                continue;
-            }
-            if (!rebuilt && !mFed) {
-                // Out of rebuild attempts on the extractor path: a stalled decoder holding a
-                // full output pool is pure memory cost, so release it and park for good.
-                LOGE("codec stalled beyond recovery; parking decode worker (fatal)");
-                mEnded = true;
-                mFatal = true;   // the owner closes the video, which frees the codec and its pool
-                while (!mQuit.load() && !mSeekPending.load() && !mFedFlush.load()) usleep(50000);
-                continue;
-            }
-            lastProgressNs = monoNs();   // out of rebuild attempts: stop hammering, keep trying to drain
+                 (long long)(nanovideo::StallClock::windowNs(mFed) / nanovideo::kSecNs), (int)rebuilt, (int)mFed);
+            // Out of attempts: a stalled decoder holding a full output pool is pure memory cost.
+            if (!rebuilt) parkForGood("codec stalled beyond recovery");
         }
     }
 }
@@ -1209,7 +1163,8 @@ bool NanoVideo::updateFrame() {
 void NanoVideo::uploadYuvImage(AImage* img) {
     int32_t cw = 0, ch = 0;
     AImageCropRect crop = {0, 0, 0, 0};
-    if (AImage_getCropRect(img, &crop) == AMEDIA_OK && crop.right > crop.left && crop.bottom > crop.top) {
+    if (AImage_getCropRect(img, &crop) == AMEDIA_OK && crop.left >= 0 && crop.top >= 0 &&
+        crop.right > crop.left && crop.bottom > crop.top) {
         cw = crop.right - crop.left;    // visible width (drops the codec's alignment padding, e.g. 1088->1080)
         ch = crop.bottom - crop.top;
     } else {
@@ -1218,35 +1173,49 @@ void NanoVideo::uploadYuvImage(AImage* img) {
         crop.left = crop.top = 0;
     }
     if (cw <= 0 || ch <= 0) return;
-    const int cW = (cw + 1) / 2, cH = (ch + 1) / 2;   // chroma is half-resolution (4:2:0)
 
-    uint8_t* data = nullptr; int len = 0, rs = 0, ps = 0;
-    auto pack = [&](int plane, std::vector<uint8_t>& dst, int ox, int oy, int w, int h) -> bool {
-        data = nullptr; len = 0; rs = 0; ps = 0;
-        if (AImage_getPlaneData(img, plane, &data, &len) != AMEDIA_OK || !data) return false;
-        AImage_getPlaneRowStride(img, plane, &rs);
-        AImage_getPlanePixelStride(img, plane, &ps);
-        if (rs <= 0) return false;
-        if (ps <= 0) ps = 1;
+    // One plane from (ox, oy), W x H samples, tightly packed. FIT is what the plane's memory holds of
+    // them: all of them in a sound frame; a sample beyond it repeats its neighbour.
+    struct Plane { uint8_t* data = nullptr; int len = 0, rs = 0, ps = 0; };
+    auto planeOf = [&](int idx, Plane& p) -> bool {
+        if (AImage_getPlaneData(img, idx, &p.data, &p.len) != AMEDIA_OK || !p.data) return false;
+        AImage_getPlaneRowStride(img, idx, &p.rs);
+        AImage_getPlanePixelStride(img, idx, &p.ps);
+        if (p.ps <= 0) p.ps = 1;
+        return true;
+    };
+    auto pack = [](const Plane& p, const nanovideo::PlaneFit& fit, std::vector<uint8_t>& dst,
+                   int ox, int oy, int w, int h) {
         dst.resize((size_t)w * h);
         uint8_t* out = dst.data();
         for (int y = 0; y < h; y++) {
-            const uint8_t* src = data + (size_t)(oy + y) * rs + (size_t)ox * ps;
-            if (ps == 1) {
-                memcpy(out, src, (size_t)w);        // planar: contiguous row
+            if (y >= fit.rows) { memcpy(out, out - w, (size_t)w); out += w; continue; }
+            const uint8_t* src = p.data + (size_t)(oy + y) * p.rs + (size_t)ox * p.ps;
+            if (p.ps == 1) {
+                memcpy(out, src, (size_t)fit.cols);        // planar: contiguous row
             } else {
-                for (int x = 0; x < w; x++) out[x] = src[(size_t)x * ps];   // semi-planar: strided
+                for (int x = 0; x < fit.cols; x++) out[x] = src[(size_t)x * p.ps];   // semi-planar: strided
             }
+            if (fit.cols < w) memset(out + fit.cols, out[fit.cols - 1], (size_t)(w - fit.cols));
             out += w;
         }
-        return true;
     };
 
-    // Plane 0 = Y (full res), 1 = Cb (U), 2 = Cr (V), each at half res with the same crop origin.
-    bool ok = pack(0, mYbuf, crop.left, crop.top, cw, ch) &&
-              pack(1, mUbuf, crop.left / 2, crop.top / 2, cW, cH) &&
-              pack(2, mVbuf, crop.left / 2, crop.top / 2, cW, cH);
-    if (!ok) return;
+    // Plane 0 = Y (full res), 1 = Cb (U), 2 = Cr (V), each at half res with the same crop origin. The
+    // picture is never larger than what the Y plane holds, whatever crop the stream claims.
+    Plane py, pu, pv;
+    if (!planeOf(0, py) || !planeOf(1, pu) || !planeOf(2, pv)) return;
+    const int cx = crop.left / 2, cy = crop.top / 2;
+    const nanovideo::PlaneFit fy = nanovideo::planeFit(py.len, py.rs, py.ps, crop.left, crop.top, cw, ch);
+    if (fy.rows <= 0) return;
+    cw = fy.cols; ch = fy.rows;
+    const int cW = (cw + 1) / 2, cH = (ch + 1) / 2;   // chroma is half-resolution (4:2:0)
+    const nanovideo::PlaneFit fu = nanovideo::planeFit(pu.len, pu.rs, pu.ps, cx, cy, cW, cH);
+    const nanovideo::PlaneFit fv = nanovideo::planeFit(pv.len, pv.rs, pv.ps, cx, cy, cW, cH);
+    if (fu.rows <= 0 || fv.rows <= 0) return;
+    pack(py, fy, mYbuf, crop.left, crop.top, cw, ch);
+    pack(pu, fu, mUbuf, cx, cy, cW, cH);
+    pack(pv, fv, mVbuf, cx, cy, cW, cH);
 
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glBindTexture(GL_TEXTURE_2D, mTexY);
@@ -1265,18 +1234,18 @@ void NanoVideo::getTransform(float m[16]) {
 }
 
 void NanoVideo::play() {
-    if (!mOpen) return;
+    if (!mOpen || mFatal.load()) return;
     if (mEnded.load()) { seek(0.0); mEnded = false; }
     mPlaying = true;
 }
 void NanoVideo::pause() { mPlaying = false; }
 
-void NanoVideo::seek(double sec) {
-    if (!mOpen) return;
+void NanoVideo::seek(double sec, bool scan) {
+    if (!mOpen || mFatal.load()) return;
     if (mFed) return;               // fed mode: the demuxer repositions + flushes (flushFed)
     if (sec < 0.0) sec = 0.0;
     if (mDurationSec > 0.0 && sec > mDurationSec) sec = mDurationSec;
-    mSeekTarget = sec; mSeekPending = true;
+    mSeekTarget = sec; mSeekScan = scan; mSeekPending = true;
 }
 
 double NanoVideo::position() const { return mPosSec.load(); }
@@ -1287,12 +1256,12 @@ void NanoVideo::release() {
     mCancel.store(true);             // bail any in-flight openAsyncRun* at its next checkpoint
     mQuit = true; mPlaying = false; mEnded = false;
     { android::NanoHls* h = mHls.load(std::memory_order_acquire); if (h) h->requestStop(); }   // unblock readAt BEFORE joining
-    mFedCv.notify_all();      // wake the fed worker (and any feedVideo) so it can exit
+    mFedQ.close();            // wake the fed worker (and any feedVideo) so it can exit
     // Stop the codec BEFORE joining: the Allwinner MPEG-2 decoder can wedge dequeueOutputBuffer
     // (it ignores the timeout and blocks forever), so the worker would never see mQuit and the
     // join would hang. stop() halts the component and makes the blocked dequeue return, freeing
     // the (single-instance) HW decoder so the next title can open.
-    if (mCodec) AMediaCodec_stop(mCodec);
+    stopCodec();
     if (mWorker.joinable()) mWorker.join();
     if (mReleaseThread.joinable()) mReleaseThread.join();   // in case an async release was in flight
     if (mCodec) { AMediaCodec_delete(mCodec); mCodec = nullptr; }
@@ -1306,9 +1275,11 @@ void NanoVideo::release() {
     if (mTexId) { glDeleteTextures(1, &mTexId); mTexId = 0; }
     if (mTexY || mTexU || mTexV) { GLuint t[3] = {mTexY, mTexU, mTexV}; glDeleteTextures(3, t); mTexY = mTexU = mTexV = 0; }
     if (mYuvProg) { glDeleteProgram(mYuvProg); mYuvProg = 0; }
+    if (mProg) { glDeleteProgram(mProg); mProg = 0; }
+    if (mFedFmt) { AMediaFormat_delete(mFedFmt); mFedFmt = nullptr; }
     mYuvHasFrame = false; mYuvW = mYuvH = 0;
     mVideoTrack = -1; mWidth = mHeight = 0; mDurationSec = 0.0; mPosSec = 0.0;
-    mSeekPending = false; mAsyncReleasing = false; mAsyncDone = false;
+    mSeekPending = false; mAsyncReleasing = false; mAsyncDone = false; mFatal = false;
     mOpen = false;
 }
 
@@ -1337,7 +1308,7 @@ void NanoVideo::releaseAsync() {
     mCancel.store(true);                         // bail any in-flight openAsyncRun* checkpoint
     mQuit = true; mPlaying = false; mEnded = false; mOpen = false;
     { android::NanoHls* h = mHls.load(std::memory_order_acquire); if (h) h->requestStop(); }   // unblock readAt BEFORE the bg join
-    mFedCv.notify_all();                         // wake the fed worker so the join below is fast
+    mFedQ.close();                               // wake the fed worker so the join below is fast
     // Hand the worker thread to the bg teardown. CRUCIAL ordering: mCodec / mEx are NOT
     // touched here - the decode worker is still running and reads mCodec inside its
     // AMediaCodec dequeue calls, so nulling/freeing the codec now would crash it (null
@@ -1352,7 +1323,7 @@ void NanoVideo::releaseAsync() {
         // otherwise the bg thread hangs forever and the single HW decoder is never freed, so
         // every subsequent title also wedges. The worker only reads mCodec inside dequeue, which
         // stop() unblocks; it then exits on mQuit before we delete the codec below.
-        if (mCodec) AMediaCodec_stop(mCodec);
+        stopCodec();
         if (w.joinable()) w.join();              // decode worker fully stopped before we free its codec
         if (mCodec) { AMediaCodec_delete(mCodec); mCodec = nullptr; }
         if (mEx) { AMediaExtractor_delete(mEx); mEx = nullptr; }
@@ -1373,6 +1344,8 @@ void NanoVideo::finishRelease() {
     if (mTexId) { glDeleteTextures(1, &mTexId); mTexId = 0; }
     if (mTexY || mTexU || mTexV) { GLuint t[3] = {mTexY, mTexU, mTexV}; glDeleteTextures(3, t); mTexY = mTexU = mTexV = 0; }
     if (mYuvProg) { glDeleteProgram(mYuvProg); mYuvProg = 0; }
+    if (mProg) { glDeleteProgram(mProg); mProg = 0; }
+    if (mFedFmt) { AMediaFormat_delete(mFedFmt); mFedFmt = nullptr; }
     mYuvHasFrame = false; mYuvW = mYuvH = 0;
     mVideoTrack = -1; mWidth = mHeight = 0; mDurationSec = 0.0; mPosSec = 0.0;
     mSeekPending = false; mAsyncReleasing = false;

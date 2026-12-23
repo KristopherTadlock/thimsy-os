@@ -2285,7 +2285,7 @@ void NanoMenu::vidBuildTracks(const std::string& file) {
                             if (nm.empty()) { char b[64]; snprintf(b, sizeof(b), "%s %zu", trDyn("Track"), embSubIdx.size() + 1); nm = b; }
                             embSubIdx.push_back((int)i); embSubName.push_back(nm);
                         } else if (!strncmp(mime, "video/", 6) && !mVidTsVideoFmt) {
-                            mVidTsVideoFmt = f; f = nullptr;   // keep the real video format for openFed
+                            mVidTsVideoFmt = f; f = nullptr;   // keep the real video format for openAsyncRunFed
                         }
                     }
                     if (f) AMediaFormat_delete(f);
@@ -2464,7 +2464,7 @@ bool NanoMenu::vidOpenTitleRun() {
     if (isTs) {
         int vw = w > 0 ? w : 720, vh = h > 0 ? h : 480;     // size hint; FORMAT_CHANGED corrects it
         bool fedOk = mVideoTest->openAsyncRunFed(mVidTsDemux.videoMime(), vw, vh, mVidTsVideoFmt);
-        if (mVidTsVideoFmt) { AMediaFormat_delete(mVidTsVideoFmt); mVidTsVideoFmt = nullptr; }  // consumed by configure
+        mVidTsVideoFmt = nullptr;   // the decoder has it now, for a rebuild
         if (mVidOpenCancelReq) { mVidTsDemux.close(); return false; }
         if (!fedOk) {
             mVidTsDemux.close();
@@ -2503,8 +2503,7 @@ bool NanoMenu::vidOpenTitleRun() {
         std::vector<uint8_t> csd;
         if (mVidAviDemux.videoCsd(csd) && !csd.empty())
             AMediaFormat_setBuffer(fmt, "csd-0", csd.data(), csd.size());
-        bool fedOk = mVideoTest->openAsyncRunFed(mime, vw, vh, fmt);
-        AMediaFormat_delete(fmt);
+        bool fedOk = mVideoTest->openAsyncRunFed(mime, vw, vh, fmt);   // takes fmt over
         if (mVidOpenCancelReq) { mVidAviDemux.close(); return false; }
         if (!fedOk) {
             mVidAviDemux.close();
@@ -2866,7 +2865,7 @@ void NanoMenu::vidStepRetryNext() {
     }
 }
 
-// Open a live stream (IPTV channel) URL: picture via NanoVideo::openUrl, audio via a
+// Open a live stream (IPTV channel) URL: picture via NanoVideo's openAsyncRunUrl, audio via a
 // second engine on the same URL (the picture slews to the audio clock; the slew only
 // re-anchors pacing, never seeks, so it is safe for live streams). No .ts/.avi demuxer,
 // no subtitles/chapters (live HLS has none here). Returns false if the picture failed.
@@ -2918,8 +2917,7 @@ bool NanoMenu::vidOpenStreamRun() {
                 if (!sps.empty()) AMediaFormat_setBuffer(fmt, "csd-0", sps.data(), sps.size());
                 if (!pps.empty()) AMediaFormat_setBuffer(fmt, "csd-1", pps.data(), pps.size());
             }
-            bool fedOk = mVideoTest->openAsyncRunFed(mime, vw, vh, fmt);
-            AMediaFormat_delete(fmt);
+            bool fedOk = mVideoTest->openAsyncRunFed(mime, vw, vh, fmt);   // takes fmt over
             if (mVidOpenCancelReq) { mVidTsDemux.close(); return false; }
             if (fedOk) {
                 mVidTsMode = true;   // set BEFORE start so a late cancel reliably closes the demuxer
@@ -3010,7 +3008,8 @@ void NanoMenu::vidResumeConfirm() {
     if (!mVidResumeAsk) return;
     mVidResumeAsk = false;
     if (mVidResumeSel == 0) {                       // Resume
-        if (mVideoTest) mVideoTest->seek(mVidResumeAskSec);
+        // Playing before the seek: a seek while paused would decode all the way to the place first.
+        if (mVideoTest) { mVideoTest->play(); mVideoTest->seek(mVidResumeAskSec); }
         vidAudioSeek(mVidResumeAskSec);
         mVidHintUntil = mEffectTime + 1.5f;
     } else {                                        // Play from beginning
@@ -3235,6 +3234,12 @@ void NanoMenu::esdeBgVideoTick(const std::string& wantPath, bool audio) {
             }
             else { NanoVideo* v = mEsdeBgVideo; mEsdeBgVideo = nullptr; vidAsyncFree(v); }   // undecodable; keep path (no retry loop)
         }
+        return;
+    }
+    if (mEsdeBgVideo->fatal()) {                     // its decoder gave up: not tried again until the path changes
+        const std::string failed = mEsdeBgVideoPath;
+        esdeBgVideoStop();
+        mEsdeBgVideoPath = failed;
         return;
     }
     if (mEsdeBgAudio) {
@@ -3463,6 +3468,10 @@ void NanoMenu::vidPreviewTick() {
                 mVidPreviewPath = failed;
             }
         }
+    } else if (mVidPreviewDec && mVidPreviewDec->fatal()) {   // its decoder gave up: the same
+        const std::string failed = mVidPreviewPath;
+        vidPreviewStop();
+        mVidPreviewPath = failed;
     } else if (mVidPreviewDec && mVidPreviewDec->ended()) {
         mVidPreviewDec->seek(0.0); mVidPreviewDec->play();   // seamless loop
     }
@@ -3806,7 +3815,7 @@ void NanoMenu::videoTick() {
             mVidRate = 1.0; mVideoTest->seek(dur - 0.05); mVideoTest->play();
             vidAudioSeek(dur - 0.05);
         } else {
-            mVideoTest->seek(mVidScanPos);
+            mVideoTest->seek(mVidScanPos, /*scan=*/true);
         }
     } else {
         mVidScanLastTick = -1.0;
@@ -3916,6 +3925,9 @@ void NanoMenu::videoTick() {
             // prev/next.
             mVidPlaying = false; mVidStopped = true; mVideoTest->pause();
             photoShowBanner(trDyn("Stream unavailable"));
+        } else if (mVideoTest->fatal() && (mVidRepeat == 1 || mVidRepeat == 2 || (mVidRepeat == 4 && mVidList.size() < 2))) {
+            // Its decoder gave up for good: repeating this same title would fail the same way for ever.
+            mVidPlaying = false; mVidStopped = true; mVideoTest->pause();
         } else if (mVidRepeat == 1 || mVidRepeat == 2 || (mVidRepeat == 4 && mVidList.empty())) {   // Repeat On / Title Repeat (a single file's Folder Repeat too)
             mVideoTest->seek(0.0); mVideoTest->play();
             vidAudioSeek(0.0);

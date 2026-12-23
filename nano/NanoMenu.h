@@ -3284,7 +3284,6 @@ private:
     void idleUndim();                               // the user's level again (no-op if not dimmed)
     void publishScreenHold(bool hold);              // this instance's screen_hold, on a change
     void publishOwnTimeout(bool own);               // the home's own_timeout, on a change
-    // True while opening a video on the render thread. NanoVideo::open() (and track
     // Async video open (no UI freeze on warmup). The blocking open work (extractor build,
     // codec create/configure/start, NanoHls network) runs on mVidOpenThread OFF the render
     // thread; the render thread shows a cancelable spinner and adopts the decoder once the
@@ -5758,8 +5757,8 @@ private:
     NanoAviDemux mVidAviDemux;              // RIFF/AVI demuxer (NDK extractor has no AVI support)
     bool   mVidAviMode = false;            // current title's PICTURE is fed by mVidAviDemux (audio TODO)
     // The .ts video track's real AMediaFormat (captured by vidBuildTracks from the system
-    // extractor): handed to NanoVideo::openFed so the HW decoder gets the full format (csd,
-    // colour aspects) and cold-starts reliably. Owned here; freed right after openFed/on close.
+    // extractor): handed to NanoVideo's openAsyncRunFed so the HW decoder gets the full format (csd,
+    // colour aspects) and cold-starts reliably. Owned here until then.
     AMediaFormat* mVidTsVideoFmt = nullptr;
     // ---- multiple audio tracks + subtitles (built per opened title; web audioTracks/subList) ----
     // One ASS/SSA [V4+ Styles] entry (parsed from the Matroska CodecPrivate header). Colours are

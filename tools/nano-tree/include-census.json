@@ -2327,6 +2327,7 @@
     "nano:NanoLogUrl.h",
     "nano:NanoTsDescramble.h",
     "nano:NanoVideo.h",
+    "nano:NanoVideoGuard.h",
     "shim:compat/include/android/log.h",
     "shim:compat/include/cutils/properties.h",
     "stub:compat/stubs/include/gui/BufferQueue.h",
@@ -2337,6 +2338,7 @@
   "NanoVideo.h": {
    "includes": [
     "lib:gles:GLES2/gl2.h",
+    "nano:NanoFedQueue.h",
     "shim:compat/include/utils/StrongPointer.h",
     "stub:compat/stubs/include/gui/GLConsumer.h",
     "stub:compat/stubs/include/gui/Surface.h",
