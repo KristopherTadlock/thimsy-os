@@ -105,6 +105,12 @@ const char FX_FRAGMENT_SHADER[] = R"(
         return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
     }
     float hash1(float n) { return fract(sin(n) * 43758.5453); }
+    // smoothstep(hi, lo, x) by its own formula: 1 at lo and below, 0 at hi and above. GLSL ES leaves
+    // smoothstep itself undefined when its first edge is not the lower one.
+    float fallstep(float hi, float lo, float x) {
+        float t = clamp((x - hi) / (lo - hi), 0.0, 1.0);
+        return t * (t * (3.0 - 2.0 * t));
+    }
     float noise(vec2 p) {
         vec2 i = floor(p); vec2 f = fract(p);
         f = f * f * (3.0 - 2.0 * f);
@@ -145,7 +151,7 @@ const char FX_FRAGMENT_SHADER[] = R"(
             vec2 cell = vec2(floor(uv.x * 30.0), floor(uv.y * 50.0));
             float colSpeed = hash1(cell.x * 73.0) * 3.0 + 1.0;
             float drop = fract(-t * colSpeed + hash1(cell.x * 37.0));
-            float bright = smoothstep(0.0, 0.15, drop) * smoothstep(0.6, 0.0, drop);
+            float bright = smoothstep(0.0, 0.15, drop) * fallstep(0.6, 0.0, drop);
             bright *= step(0.6, hash1(cell.x * 17.0));
             col = vec3(0.0, bright, bright * 0.3);
             a = bright * 0.4;
@@ -174,14 +180,14 @@ const char FX_FRAGMENT_SHADER[] = R"(
             a = smoothstep(0.0, 0.06, fire) * 0.3;
         } else if (uEffect == 17) { // Aurora
             float wave = sin(uv.x * 8.0 + t) * 0.05 + sin(uv.x * 3.0 - t * 0.7) * 0.08;
-            float band = smoothstep(0.15, 0.0, abs(uv.y - 0.8 - wave));
-            float band2 = smoothstep(0.12, 0.0, abs(uv.y - 0.7 - wave * 1.3));
+            float band = fallstep(0.15, 0.0, abs(uv.y - 0.8 - wave));
+            float band2 = fallstep(0.12, 0.0, abs(uv.y - 0.7 - wave * 1.3));
             col = vec3(0.1, 0.8, 0.4) * band + vec3(0.3, 0.2, 0.9) * band2;
             a = (band + band2) * 0.25;
         } else if (uEffect == 18) { // Ripple
             float d = length(uv - 0.5);
             float ring = sin(d * 40.0 - t * 4.0) * 0.5 + 0.5;
-            ring *= smoothstep(0.5, 0.1, d);
+            ring *= fallstep(0.5, 0.1, d);
             col = vec3(0.1, 0.3, ring);
             a = ring * 0.2;
         } else if (uEffect == 19) { // Checkerboard
@@ -197,7 +203,7 @@ const char FX_FRAGMENT_SHADER[] = R"(
             float angle = atan(c.y, c.x);
             float dist = length(c);
             float spiral = sin(angle * 5.0 + dist * 20.0 - t * 3.0) * 0.5 + 0.5;
-            spiral *= smoothstep(0.5, 0.05, dist);
+            spiral *= fallstep(0.5, 0.05, dist);
             col = vec3(spiral * 0.2, spiral * 0.1, spiral * 0.4);
             a = spiral * 0.2;
         }
@@ -222,6 +228,12 @@ const char XMB_FRAGMENT_SHADER[] = R"(
 
     float xmbHash(vec2 p) {
         return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+    }
+
+    // As in FX_FRAGMENT_SHADER: smoothstep with its edges the other way round.
+    float fallstep(float hi, float lo, float x) {
+        float t = clamp((x - hi) / (lo - hi), 0.0, 1.0);
+        return t * (t * (3.0 - 2.0 * t));
     }
 
     vec3 hsv2rgb(float h, float s, float v) {
@@ -249,13 +261,13 @@ const char XMB_FRAGMENT_SHADER[] = R"(
 
         float ribbon = 0.0;
         float cy1 = 0.44 + 0.08 * s1 + 0.03 * s2;
-        ribbon += smoothstep(0.07, 0.0, abs(uv.y - cy1)) * 0.35;
+        ribbon += fallstep(0.07, 0.0, abs(uv.y - cy1)) * 0.35;
 
         float cy2 = 0.47 + 0.06 * s3 + 0.025 * s2;
-        ribbon += smoothstep(0.05, 0.0, abs(uv.y - cy2)) * 0.25;
+        ribbon += fallstep(0.05, 0.0, abs(uv.y - cy2)) * 0.25;
 
         float cy3 = 0.41 + 0.09 * s1 + 0.04 * s4;
-        ribbon += smoothstep(0.06, 0.0, abs(uv.y - cy3)) * 0.20;
+        ribbon += fallstep(0.06, 0.0, abs(uv.y - cy3)) * 0.20;
 
         ribbon = clamp(ribbon, 0.0, 1.0);
 
