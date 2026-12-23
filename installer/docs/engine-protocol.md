@@ -613,9 +613,14 @@ on-device confirmation). For `guided` devices it returns
   The ProgramData folder must be a plain folder owned by Administrators or
   SYSTEM: an existing one is never taken over (exit code 6). `flash` does
   the same in its `driver` stage when needed.
-- Linux: `ok` when the engine runs as root or a udev rule in
-  `/etc/udev/rules.d`, `/usr/lib/udev/rules.d` or `/lib/udev/rules.d`
-  matches each ID (vendor and product on one line); `missing` otherwise.
+- Linux: `ok` when the engine runs as root, or a udev rule in
+  `/etc/udev/rules.d`, `/run/udev/rules.d` or the `udev/rules.d` folders of
+  `/usr/local/lib`, `/usr/lib` and `/lib` (a file hides those of the same
+  name in later folders) matches each ID and gives this user access: the
+  `uaccess` tag (in a file before `73-seat-late.rules`, with a login
+  manager running), a mode for everyone, or a group the user is in. A
+  connected device the user can't open is `missing` whatever the rules
+  say, and so is a rule whose conditions the engine doesn't know.
   `--install` writes `/etc/udev/rules.d/70-thimsy-installer.rules`
   (`TAG+="uaccess"` for each ID) and reloads udev through `pkexec` (one
   password prompt). `flash` only warns (in a `log`) when it's missing.

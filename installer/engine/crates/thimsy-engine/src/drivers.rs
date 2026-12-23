@@ -20,9 +20,11 @@ pub struct DriverStatus {
     pub detail: String,
 }
 
-/// Where udev reads rules from (Linux).
+/// Where udev reads rules from (Linux), the first to win first.
 pub const UDEV_RULE_DIRS: &[&str] = &[
     "/etc/udev/rules.d",
+    "/run/udev/rules.d",
+    "/usr/local/lib/udev/rules.d",
     "/usr/lib/udev/rules.d",
     "/lib/udev/rules.d",
 ];
@@ -87,7 +89,9 @@ fn linux_status(d: &Device) -> DriverStatus {
         };
     }
     let dirs: Vec<PathBuf> = UDEV_RULE_DIRS.iter().map(PathBuf::from).collect();
-    if rules_cover(&dirs, d) {
+    let sysfs = Path::new("/sys/bus/usb/devices");
+    let nodes = Path::new("/dev/bus/usb");
+    if rules_cover(&dirs, d, &Access::current()) && !connected_but_closed(sysfs, nodes, d) {
         return DriverStatus {
             status: "ok",
             detail: tr("USB access is set up for {ids}").replace("{ids}", &ids(d)),
@@ -113,31 +117,210 @@ fn is_root() -> bool {
     false
 }
 
-/// Whether the udev rules in `dirs` mention every USB ID of the device on
-/// one (uncommented) line, case-insensitively: a rule matching it.
-pub fn rules_cover(dirs: &[PathBuf], d: &Device) -> bool {
-    if d.identify.usb.is_empty() {
-        return false;
-    }
-    let mut lines = Vec::new();
-    for dir in dirs {
-        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            let p = e.path();
-            if p.extension().is_some_and(|x| x == "rules") {
-                if let Ok(text) = std::fs::read_to_string(&p) {
-                    lines.extend(
-                        text.lines()
-                            .map(|l| l.trim().to_ascii_lowercase())
-                            .filter(|l| !l.starts_with('#')),
-                    );
-                }
-            }
+/// What a udev rule can give this user.
+pub struct Access {
+    /// The groups the engine runs in (a group joined since the login
+    /// doesn't count yet).
+    pub groups: Vec<String>,
+    /// Whether a login manager hands devices to the user at the computer:
+    /// `TAG+="uaccess"` does nothing without one.
+    pub seats: bool,
+}
+
+impl Access {
+    fn current() -> Access {
+        let text = std::fs::read_to_string("/etc/group").unwrap_or_default();
+        Access {
+            groups: group_names(&text, &group_ids()),
+            seats: Path::new("/run/systemd/seats").is_dir(),
         }
     }
-    d.identify.usb.iter().all(|u| {
-        let (v, p) = (format!("{:04x}", u.vid), format!("{:04x}", u.pid));
-        lines.iter().any(|l| l.contains(&v) && l.contains(&p))
-    })
+}
+
+#[cfg(unix)]
+fn group_ids() -> Vec<u32> {
+    // SAFETY: a size of 0 only asks how many there are; the buffer is as
+    // long as passed.
+    unsafe {
+        let n = libc::getgroups(0, std::ptr::null_mut()).max(0);
+        let mut gids: Vec<u32> = vec![0; n as usize];
+        let n = libc::getgroups(n, gids.as_mut_ptr()).max(0);
+        gids.truncate(n as usize);
+        gids.push(libc::getegid());
+        gids
+    }
+}
+
+#[cfg(not(unix))]
+fn group_ids() -> Vec<u32> {
+    Vec::new()
+}
+
+/// The names `/etc/group`'s `text` has for `gids`.
+fn group_names(text: &str, gids: &[u32]) -> Vec<String> {
+    text.lines()
+        .filter_map(|l| {
+            let mut fields = l.split(':');
+            let name = fields.next()?;
+            let gid = fields.nth(1)?.parse().ok()?;
+            gids.contains(&gid).then(|| name.to_string())
+        })
+        .collect()
+}
+
+/// Whether a device of these IDs is connected and this user may not open
+/// it, whatever the rules say (`sysfs` and `nodes`: where Linux lists USB
+/// devices, and has their files).
+fn connected_but_closed(sysfs: &Path, nodes: &Path, d: &Device) -> bool {
+    for dev in std::fs::read_dir(sysfs).into_iter().flatten().flatten() {
+        let read = |name: &str| {
+            let text = std::fs::read_to_string(dev.path().join(name));
+            text.unwrap_or_default().trim().to_string()
+        };
+        let id = format!("{}:{}", read("idVendor"), read("idProduct"));
+        if !ids(d).split(", ").any(|ours| ours == id) {
+            continue;
+        }
+        let node = nodes.join(format!("{:0>3}/{:0>3}", read("busnum"), read("devnum")));
+        let opened = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(node);
+        if opened.is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether the udev rules in `dirs` let this user open the device: for
+/// each of its USB IDs, one rule that matches it and gives access. A file
+/// hides those of the same name in later folders, as in udev. A rule this
+/// can't tell about doesn't count: asking for the password once more is
+/// better than saying "set up" when it isn't.
+pub fn rules_cover(dirs: &[PathBuf], d: &Device, access: &Access) -> bool {
+    let mut files = std::collections::BTreeMap::new();
+    for dir in dirs {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !name.ends_with(".rules") || files.contains_key(&name) {
+                continue;
+            }
+            // What isn't a file (a link to /dev/null) hides others too.
+            let p = e.path();
+            let text = if p.is_file() {
+                std::fs::read(&p).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            files.insert(name, String::from_utf8_lossy(&text).into_owned());
+        }
+    }
+    !d.identify.usb.is_empty()
+        && d.identify.usb.iter().all(|u| {
+            files
+                .iter()
+                .any(|(name, text)| rules_grant(name, text, (u.vid, u.pid), access))
+        })
+}
+
+/// Whether a rule in the file `name` gives access to the USB ID. Lines
+/// between a GOTO and its LABEL don't count: they may be skipped.
+fn rules_grant(name: &str, text: &str, id: (u16, u16), access: &Access) -> bool {
+    let mut label: Option<String> = None;
+    for line in text.replace("\\\n", "").lines() {
+        let Some(rule) = rule_parts(line) else {
+            continue;
+        };
+        if let Some(l) = &label {
+            if !rule.iter().any(|(k, _, v)| *k == "LABEL" && v == l) {
+                continue;
+            }
+            label = None;
+        }
+        if let Some((_, _, to)) = rule.iter().find(|(k, _, _)| *k == "GOTO") {
+            label = Some(to.to_string());
+        } else if rule_grants(name, &rule, id, access) {
+            return true;
+        }
+    }
+    false
+}
+
+/// A udev rule's parts (key, operator, value); None for a comment, and for
+/// a line udev wouldn't take, such as one with a comment after the rule.
+fn rule_parts(line: &str) -> Option<Vec<(&str, &str, &str)>> {
+    let between = |c: char| c.is_whitespace() || c == ',';
+    let mut parts = Vec::new();
+    let mut rest = line.trim_matches(between);
+    while !rest.is_empty() {
+        let (head, after) = rest.split_once('"')?;
+        let (value, after) = after.split_once('"')?;
+        let head = head.trim_end();
+        let op = ["==", "!=", "+=", "-=", ":=", "="]
+            .into_iter()
+            .find(|op| head.ends_with(op))?;
+        let key = head[..head.len() - op.len()].trim_end();
+        if key.is_empty() || key.contains(|c: char| c.is_whitespace() || c == '#') {
+            return None;
+        }
+        parts.push((key, op, value));
+        rest = after.trim_start_matches(between);
+    }
+    (!parts.is_empty()).then_some(parts)
+}
+
+/// Whether one rule matches the USB ID being plugged in, as far as its
+/// conditions are known here, and gives this user access.
+fn rule_grants(
+    file: &str,
+    rule: &[(&str, &str, &str)],
+    (vid, pid): (u16, u16),
+    access: &Access,
+) -> bool {
+    // What a USB device has before any rule says otherwise.
+    let (mut mode, mut group, mut uaccess) = (0o664, None, false);
+    for &(key, op, value) in rule {
+        if op == "==" || op == "!=" {
+            let have = match key {
+                "SUBSYSTEM" | "SUBSYSTEMS" => "usb".to_string(),
+                "ENV{DEVTYPE}" => "usb_device".to_string(),
+                "ACTION" => "add".to_string(),
+                // The kernel writes them in small letters, and udev tells
+                // them apart.
+                "ATTR{idVendor}" | "ATTRS{idVendor}" => format!("{vid:04x}"),
+                "ATTR{idProduct}" | "ATTRS{idProduct}" => format!("{pid:04x}"),
+                _ => return false,
+            };
+            let same = value
+                .split('|')
+                .any(|p| glob_matches(p.as_bytes(), have.as_bytes()));
+            if same != (op == "==") {
+                return false;
+            }
+            continue;
+        }
+        match key {
+            "MODE" => mode = u32::from_str_radix(value, 8).unwrap_or(0),
+            "GROUP" => group = Some(value),
+            "TAG" if value == "uaccess" => uaccess = op != "-=",
+            _ => {}
+        }
+    }
+    // The tag is acted on in 73-seat-late.rules: later is too late.
+    let seat = uaccess && access.seats && file < "73-seat-late.rules";
+    let member = group.is_some_and(|g| access.groups.iter().any(|m| m == g));
+    seat || (mode & 0o006) == 0o006 || (member && (mode & 0o060) == 0o060)
+}
+
+/// Shell-style matching as far as rules for USB IDs use it: `*` and `?`.
+fn glob_matches(pattern: &[u8], s: &[u8]) -> bool {
+    match pattern.split_first() {
+        None => s.is_empty(),
+        Some((b'*', rest)) => (0..=s.len()).any(|i| glob_matches(rest, &s[i..])),
+        Some((b'?', rest)) => !s.is_empty() && glob_matches(rest, &s[1..]),
+        Some((c, rest)) => s.first() == Some(c) && glob_matches(rest, &s[1..]),
+    }
 }
 
 /// The udev rules giving the logged-in user access to the device's USB
@@ -1137,7 +1320,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn linux_udev_rules_are_fixed_text_and_found_case_insensitively() {
+    fn linux_udev_rules_are_fixed_text_and_cover_the_device() {
         let cat = crate::catalog::Catalog::bundled().unwrap();
         let d = cat.device("anbernic-rg-cube").unwrap();
         let rules = udev_rules(d);
@@ -1153,14 +1336,149 @@ pub(crate) mod tests {
         assert!(UDEV_INSTALL_SCRIPT.contains("printf '%s' \"$1\""));
         let dir = tempfile::tempdir().unwrap();
         let dirs = vec![dir.path().to_path_buf(), dir.path().join("missing")];
-        assert!(!rules_cover(&dirs, d));
-        std::fs::write(dir.path().join("50-other.rules"), "# 1782 4d00 commented out\nSUBSYSTEM==\"usb\", ATTR{idVendor}==\"18d1\", MODE=\"0666\"\n").unwrap();
-        assert!(!rules_cover(&dirs, d));
-        std::fs::write(dir.path().join("51-android.rules"), "SUBSYSTEM==\"usb\", ATTRS{idVendor}==\"1782\", ATTRS{idProduct}==\"4D00\", MODE=\"0660\", GROUP=\"plugdev\"\n").unwrap();
-        assert!(rules_cover(&dirs, d));
+        let cover = |dirs: &[PathBuf]| rules_cover(dirs, d, &access(&[]));
+        assert!(!cover(&dirs));
+        std::fs::write(dir.path().join(RULE_NAME), &rules).unwrap();
+        assert!(cover(&dirs));
         // Only .rules files count.
         let other = tempfile::tempdir().unwrap();
         std::fs::write(other.path().join("notes.txt"), rules).unwrap();
-        assert!(!rules_cover(&[other.path().to_path_buf()], d));
+        assert!(!cover(&[other.path().to_path_buf()]));
+    }
+
+    const RULE_NAME: &str = "70-thimsy-installer.rules";
+
+    /// At the computer, in `groups`.
+    fn access(groups: &[&str]) -> Access {
+        Access {
+            groups: groups.iter().map(|g| g.to_string()).collect(),
+            seats: true,
+        }
+    }
+
+    #[test]
+    fn only_udev_rules_that_give_this_user_access_count() {
+        const USB: &str = r#"SUBSYSTEM=="usb", ATTR{idVendor}=="1782", ATTR{idProduct}=="4d00""#;
+        let grants =
+            |file: &str, text: &str, a: &Access| rules_grant(file, text, (0x1782, 0x4d00), a);
+        let user = access(&["users"]);
+        for (grant, given) in [
+            (r#"TAG+="uaccess""#, true),
+            (r#"MODE="0666""#, true),
+            (r#"MODE="0660", GROUP="users""#, true),
+            (r#"GROUP:="users""#, true),
+            // For a group this user isn't in, or for root only.
+            (r#"MODE="0660", GROUP="plugdev""#, false),
+            (r#"MODE="0600", OWNER="root""#, false),
+            (r#"MODE="0640", GROUP="users""#, false),
+            (r#"TAG-="uaccess""#, false),
+            (r#"TAG+="systemd""#, false),
+            // udev doesn't take a line with a comment after the rule.
+            (r#"MODE="0666" # for "all""#, false),
+        ] {
+            let rule = format!("{USB}, {grant}");
+            assert_eq!(grants("51-android.rules", &rule, &user), given, "{rule}");
+        }
+        let plugdev = r#"MODE="0660", GROUP="plugdev""#;
+        let rule = format!("{USB}, {plugdev}");
+        assert!(grants("51-android.rules", &rule, &access(&["plugdev"])));
+        // The tag comes too late after 73-seat-late.rules, and does nothing
+        // without a login manager.
+        let rule = format!("{USB}, TAG+=\"uaccess\"");
+        assert!(!grants("99-usb.rules", &rule, &user));
+        let no_seats = Access {
+            seats: false,
+            ..access(&[])
+        };
+        assert!(!grants(RULE_NAME, &rule, &no_seats));
+        let matches = |when: &str| {
+            let rule = format!("{when} MODE=\"0666\"\n");
+            grants("51-android.rules", &rule, &user)
+        };
+        for when in [
+            // The whole vendor, a pattern, one of several, and one rule
+            // over two lines.
+            r#"ATTR{idVendor}=="1782","#,
+            r#"ATTRS{idVendor}=="1782", ATTRS{idProduct}=="4d*","#,
+            r#"ATTR{idVendor}=="18d1|1782", ACTION!="remove","#,
+            "ATTR{idVendor}==\"1782\", \\\n  ATTR{idProduct}==\"4d00\",",
+            // After the label an earlier line may jump to.
+            "ACTION==\"x\", GOTO=\"end\"\nLABEL=\"end\"\nATTR{idVendor}==\"1782\",",
+        ] {
+            assert!(matches(when), "{when}");
+        }
+        for when in [
+            // Every device but this one, another one, or swapped.
+            r#"ATTR{idVendor}!="1782","#,
+            r#"ATTR{idVendor}=="1782", ATTR{idProduct}=="4d01","#,
+            r#"ATTR{idVendor}=="4d00", ATTR{idProduct}=="1782","#,
+            // The kernel's IDs are in small letters.
+            r#"ATTR{idVendor}=="1782", ATTR{idProduct}=="4D00","#,
+            // The numbers in something else, or another subsystem.
+            r#"ATTR{serial}=="17824d00","#,
+            r#"SUBSYSTEM=="tty", ATTRS{idVendor}=="1782","#,
+            r#"# ATTR{idVendor}=="1782","#,
+            // May be skipped.
+            "SUBSYSTEM!=\"usb\", GOTO=\"end\"\nATTR{idVendor}==\"1782\",",
+        ] {
+            assert!(!matches(when), "{when}");
+        }
+    }
+
+    #[test]
+    fn an_earlier_folder_hides_udev_rules_of_the_same_name() {
+        let cat = crate::catalog::Catalog::bundled().unwrap();
+        let d = cat.device("anbernic-rg-cube").unwrap();
+        let (etc, lib) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let dirs = [etc.path().to_path_buf(), lib.path().to_path_buf()];
+        // A byte that isn't UTF-8 (in a comment) doesn't lose the file.
+        let mut rules = b"# caf\xe9\n".to_vec();
+        rules.extend_from_slice(udev_rules(d).as_bytes());
+        std::fs::write(lib.path().join("51-android.rules"), rules).unwrap();
+        assert!(rules_cover(&dirs, d, &access(&[])));
+        std::fs::write(etc.path().join("51-android.rules"), "").unwrap();
+        assert!(!rules_cover(&dirs, d, &access(&[])));
+    }
+
+    #[test]
+    fn group_names_are_those_the_engine_runs_in() {
+        let text = "root:x:0:\nplugdev:x:46:ann\nbad line\nusers:x:100:\n";
+        assert_eq!(group_names(text, &[100, 0]), ["root", "users"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_connected_device_this_user_cant_open_isnt_set_up() {
+        use std::os::unix::fs::PermissionsExt;
+        if is_root() {
+            eprintln!("skipped: root may open every file");
+            return;
+        }
+        let cat = crate::catalog::Catalog::bundled().unwrap();
+        let d = cat.device("anbernic-rg-cube").unwrap();
+        let (sysfs, nodes) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let closed = || connected_but_closed(sysfs.path(), nodes.path(), d);
+        assert!(!closed());
+        let dev = sysfs.path().join("1-2");
+        std::fs::create_dir(&dev).unwrap();
+        for (name, text) in [
+            ("idVendor", "1782\n"),
+            ("idProduct", "4d00\n"),
+            ("busnum", "1\n"),
+            ("devnum", "17\n"),
+        ] {
+            std::fs::write(dev.join(name), text).unwrap();
+        }
+        // Unplugged in between: not a question of access.
+        assert!(!closed());
+        std::fs::create_dir(nodes.path().join("001")).unwrap();
+        let node = nodes.path().join("001/017");
+        std::fs::write(&node, "").unwrap();
+        assert!(!closed());
+        std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o444)).unwrap();
+        assert!(closed());
+        // Another device's file doesn't matter.
+        std::fs::write(dev.join("idProduct"), "4d01\n").unwrap();
+        assert!(!closed());
     }
 }
