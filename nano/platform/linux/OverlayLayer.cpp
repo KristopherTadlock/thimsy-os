@@ -103,12 +103,11 @@ bool gateTo(bool on) {
     std::lock_guard<std::mutex> lock(gMu);
     if (!gBook.created()) return false;           // no layer, no connection to send it on
     if (!gBook.gate(on)) return true;             // already so
-    if (sendToHook(on ? "pause on" : "pause off")) {
-        tellActivity();
-        return true;
-    }
-    gBook.gate(!on);                              // not sent: the hook's gate is as it was
-    return false;
+    // Not sent means no hook is connected (a game making its video again), and one that went lifted its
+    // gate (2A.6). What was asked for stands, and the next hook is told it (CU-OVERLAY-NANO-11).
+    const bool sent = sendToHook(on ? "pause on" : "pause off");
+    tellActivity();
+    return sent;
 }
 
 // Gives the platform's game pause the layer's gate, or takes it back with an empty one. Never with

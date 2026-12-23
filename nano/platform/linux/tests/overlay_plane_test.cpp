@@ -26,7 +26,7 @@
 //     unsent frames, `release`, `alloc` answered with Nano's own buffers, path (d)'s frozen frame and
 //     form, the heartbeat to the hook and the stage, `heartbeat off`, the miss, a reconnect told the
 //     gate again, the relayout (on the link thread, never a summon's pump) and the size it carries,
-//     the stale path of an earlier launch;
+//     the stale path of an earlier launch, the linear set, the hook's buffers after Nano's own;
 //   - the seam: available only in the overlay process, create at the hook's size with no window,
 //     show, hide and the gate as lines;
 //   - Follow Screen over the game (W40-D12b, display/OverlayRgbFollow.cpp): the shared request from
@@ -88,13 +88,35 @@ bool parse(const std::string& line, Msg* m) { return parseLine(line.data(), line
 
 // ---- The fake Gpu ----------------------------------------------------------------------------------
 
+// Which dma-buf an fd is: the same number for every fd of one buffer, on both ends of the socket.
+ino_t bufferOf(int fd) {
+    struct stat st;
+    return fstat(fd, &st) == 0 ? st.st_ino : 0;
+}
+
+struct Target {
+    ino_t buffer = 0;   // 0: no such target
+    Layout layout;
+};
+
 struct GpuLog {
     std::mutex mu;
     std::vector<std::string> calls;
     std::vector<std::pair<int, Alpha>> finishes;
     std::atomic<bool> holdFences{false};
+    std::atomic<bool> failFences{false};   // a wait fails, as after a GPU reset
+    std::atomic<int> fencesMade{0};
     std::atomic<int> fencesDropped{0};
+    std::atomic<bool> offThread{false};    // a GL call came on a thread without the context
+    bool noFences = false;                 // a driver without EGL_KHR_fence_sync
+    bool failAlloc = false;
     bool frozen = false;
+    Layout frozenLayout;
+    Target targets[kBufs];
+    const std::thread::id glThread = std::this_thread::get_id();
+    void gl() {
+        if (std::this_thread::get_id() != glThread) offThread = true;
+    }
     void add(const std::string& c) {
         std::lock_guard<std::mutex> l(mu);
         calls.push_back(c);
@@ -116,54 +138,82 @@ class FakeGpu : public Gpu {
  public:
     explicit FakeGpu(GpuLog* log) : log_(log) {}
     bool begin(int w, int h) override {
+        log_->gl();
         log_->add("begin " + std::to_string(w) + "x" + std::to_string(h));
         return true;
     }
-    void bindCanvas() override {}
+    void bindCanvas() override { log_->gl(); }
     bool importTarget(int idx, int fd, const Layout& l) override {
+        log_->gl();
         log_->add("import " + std::to_string(idx) + " " + std::to_string(l.w) + "x" + std::to_string(l.h));
-        return fcntl(fd, F_GETFD) != -1;   // a live fd the plane still owns
+        log_->targets[idx].buffer = bufferOf(fd);   // 0 for an fd the plane no longer owns
+        log_->targets[idx].layout = l;
+        return log_->targets[idx].buffer != 0;
     }
-    void dropTarget(int idx) override { log_->add("drop " + std::to_string(idx)); }
+    void dropTarget(int idx) override {
+        log_->gl();
+        log_->add("drop " + std::to_string(idx));
+        log_->targets[idx] = Target();
+    }
+    // As GBM may answer: the last modifier offered, and rows longer than the picture.
     bool allocTargets(int first, int n, uint32_t format, uint32_t w, uint32_t h, const std::vector<uint64_t>& mods,
                       std::vector<int>* fds, Layout* out) override {
+        log_->gl();
         log_->add("alloc " + std::to_string(first) + " " + std::to_string(n));
+        if (log_->failAlloc) return false;
+        out->format = format;
+        out->modifier = mods.back();
+        out->w = w;
+        out->h = h;
+        out->pitch = w * 4 + 64;
+        out->offset = 0;
         for (int i = 0; i < n; i++) {
             int p[2];
             if (pipe2(p, O_CLOEXEC) != 0) return false;
             close(p[1]);
             fds->push_back(p[0]);
+            log_->targets[first + i].buffer = bufferOf(p[0]);
+            log_->targets[first + i].layout = *out;
         }
-        out->format = format;
-        out->modifier = mods.at(0);
-        out->w = w;
-        out->h = h;
-        out->pitch = w * 4;
-        out->offset = 0;
         return true;
     }
-    bool importFrozen(int fd, const Layout&) override {
+    bool importFrozen(int fd, const Layout& layout) override {
+        log_->gl();
         std::lock_guard<std::mutex> l(log_->mu);
         log_->frozen = fd >= 0;
+        log_->frozenLayout = layout;
         return fd >= 0;
     }
     void dropFrozen() override {
+        log_->gl();
         std::lock_guard<std::mutex> l(log_->mu);
         log_->frozen = false;
     }
     bool finish(int idx, Alpha form) override {
+        log_->gl();
+        if (log_->targets[idx].buffer == 0) return false;
         std::lock_guard<std::mutex> l(log_->mu);
         log_->finishes.emplace_back(idx, form);
         return true;
     }
-    void* fence() override { return reinterpret_cast<void*>(static_cast<uintptr_t>(++next_)); }
+    void* fence() override {
+        log_->gl();
+        if (log_->noFences) return nullptr;
+        log_->fencesMade++;
+        return reinterpret_cast<void*>(static_cast<uintptr_t>(++next_));
+    }
     int waitFence(void*, int timeoutMs) override {
+        if (log_->failFences.load()) return -1;
         if (!log_->holdFences.load()) return 1;
         std::this_thread::sleep_for(std::chrono::milliseconds(std::min(timeoutMs, 5)));
         return 0;
     }
     void dropFence(void*) override { log_->fencesDropped++; }
-    void end() override { log_->add("end"); }
+    void end() override {
+        log_->gl();
+        log_->add("end");
+        for (Target& t : log_->targets) t = Target();
+    }
 
  private:
     GpuLog* log_;
@@ -216,6 +266,8 @@ class FakeHook {
             struct cmsghdr align;
         } u;
         if (!fds.empty()) {
+            sent.clear();
+            for (int fd : fds) sent.push_back(bufferOf(fd));
             memset(&u, 0, sizeof u);
             msg.msg_control = u.buf;
             msg.msg_controllen = CMSG_SPACE(sizeof(int) * fds.size());
@@ -255,15 +307,15 @@ class FakeHook {
             msg.msg_controllen = sizeof u.b;
             const ssize_t n = recvmsg(fd_, &msg, 0);
             if (n <= 0) return "";
-            lastFds = 0;
+            got.clear();
             for (struct cmsghdr* c = CMSG_FIRSTHDR(&msg); c != nullptr; c = CMSG_NXTHDR(&msg, c)) {
                 if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS) continue;
                 const size_t count = (c->cmsg_len - CMSG_LEN(0)) / sizeof(int);
                 for (size_t i = 0; i < count; i++) {
-                    int got;
-                    memcpy(&got, CMSG_DATA(c) + sizeof(int) * i, sizeof(int));
-                    close(got);
-                    lastFds++;
+                    int fd;
+                    memcpy(&fd, CMSG_DATA(c) + sizeof(int) * i, sizeof(int));
+                    got.push_back(bufferOf(fd));
+                    close(fd);
                 }
             }
             std::string line(buf, static_cast<size_t>(n));
@@ -272,7 +324,25 @@ class FakeHook {
         }
     }
 
-    int lastFds = 0;
+    // Whether Nano ends this connection within timeoutMs; lines still on their way are skipped. A hook
+    // whose connection ends lifts its gate and takes the menu down (2A.6).
+    bool closed(int timeoutMs = 2000) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        for (;;) {
+            const int left = static_cast<int>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(end - std::chrono::steady_clock::now()).count());
+            if (left < 0) return false;
+            struct pollfd p = {fd_, POLLIN, 0};
+            if (poll(&p, 1, left) <= 0) return false;
+            char buf[256];
+            const ssize_t n = recv(fd_, buf, sizeof buf, 0);
+            if (n == 0 || (n < 0 && errno == ECONNRESET)) return true;
+            if (n < 0) return false;
+        }
+    }
+
+    std::vector<ino_t> sent;   // the buffers of the last line sent with fds
+    std::vector<ino_t> got;    // the buffers that came with the last line next() returned
 
  private:
     int fd_ = -1;
@@ -303,8 +373,13 @@ struct StageLog {
 
 class PlaneTest : public compat_test::StoreTest {
  protected:
-    // A process plane a failed test left behind is stopped before the fixture it reports to goes.
-    void TearDown() override { stopOverlayProcess(); }
+    // A layer and a process plane a failed test left behind go before the fixture they report to.
+    void TearDown() override {
+        nanoseam::overlaylayer::destroy();
+        stopOverlayProcess();
+        EXPECT_FALSE(gpu.offThread.load()) << "a GL call without Nano's context";
+        EXPECT_EQ(gpu.fencesDropped.load(), gpu.fencesMade.load());   // one leaked a frame adds up
+    }
     Options options(int firstFrameMs = 60000) {
         Options o;
         o.sockPath = sock;
@@ -337,7 +412,14 @@ class PlaneTest : public compat_test::StoreTest {
         ASSERT_TRUE(p->attach(std::unique_ptr<Gpu>(new FakeGpu(&gpu)), w, h));
         ASSERT_EQ(gpu.count("import "), 3);
     }
+    // Every line the hook sent has been read: the link thread writes this one's key after them.
+    bool allRead(FakeHook* hook) {
+        const std::string mark = "mark" + std::to_string(++marks);
+        return hook->send("grid " + mark + "\n") &&
+               compat_test::eventually([&] { return get(kCropStateKey) == mark; });
+    }
 
+    int marks = 0;
     std::string sock = dir_ / "overlay.sock";
     GpuLog gpu;
     StageLog stage;
@@ -742,12 +824,14 @@ TEST_F(PlaneTest, AllocIsAnsweredWithNanosOwnBuffers) {
     std::unique_ptr<PlaneLayer> p = started();
     FakeHook hook(sock);
     ASSERT_TRUE(hook.send("hello 1 4242\n"));
-    ASSERT_TRUE(hook.send("alloc 0 3 0x34325241 480 640 premult 0x800000000000001\n"));
+    ASSERT_TRUE(hook.send("alloc 0 3 0x34325241 480 640 premult 0x800000000000001,0x800000000000051\n"));
     ASSERT_TRUE(compat_test::eventually([&] { return p->connected() && p->bufferSize().w == 480; }));
     ASSERT_TRUE(p->attach(std::unique_ptr<Gpu>(new FakeGpu(&gpu)), 480, 640));   // pumps
     EXPECT_EQ(gpu.count("alloc 0 3"), 1);
-    EXPECT_EQ(hook.next(), "buffers 0 3 0x34325241 0x800000000000001 480 640 1920 premult\n");
-    EXPECT_EQ(hook.lastFds, 3);
+    // The layout the buffers have, not the one asked for, and each buffer at its own index.
+    EXPECT_EQ(hook.next(), "buffers 0 3 0x34325241 0x800000000000051 480 640 1984 premult\n");
+    ASSERT_EQ(hook.got.size(), 3u);
+    for (size_t i = 0; i < 3; i++) EXPECT_EQ(hook.got[i], gpu.targets[i].buffer) << i;
     ASSERT_TRUE(p->present());
     EXPECT_EQ(hook.next().compare(0, 6, "frame "), 0);
 }
@@ -760,15 +844,23 @@ TEST_F(PlaneTest, PathDDrawsOpaqueOverTheFrozenFrame) {
     EXPECT_TRUE(gpu.lastFinish().second == Alpha::Straight);   // (a) on H700's straight plane
     hook.next();
     ASSERT_TRUE(hook.send("path d the plane was refused\n"));
-    ASSERT_TRUE(hook.send("frozen 0x34325258 0x0 640 480 2560 0\n", 1));
+    ASSERT_TRUE(hook.send("frozen 0x34325258 0x0 640 480 2624 4096\n", 1));
     ASSERT_TRUE(compat_test::eventually([&] { return p->path() == Path::D; }));
     ASSERT_TRUE(compat_test::eventually([&] {
         p->pump();
         std::lock_guard<std::mutex> l(gpu.mu);
         return gpu.frozen;
     }));
+    EXPECT_EQ(gpu.frozenLayout.pitch, 2624u);
+    EXPECT_EQ(gpu.frozenLayout.offset, 4096u);
     ASSERT_TRUE(p->present());
     EXPECT_TRUE(gpu.lastFinish().second == Alpha::Opaque);
+    // The primary refused it after all: drawn by the game's own swap, over the running game. An opaque
+    // frame would hide the game, and the quad blends premultiplied whatever the plane took.
+    ASSERT_TRUE(hook.send("path c drawn into the game's frame, the game not held\n"));
+    ASSERT_TRUE(compat_test::eventually([&] { return p->path() == Path::C; }));
+    ASSERT_TRUE(p->present());
+    EXPECT_TRUE(gpu.lastFinish().second == Alpha::Premult);
     // A hide drops the frozen frame (the next pause sends a new one).
     p->sendVerb("hide");
     p->pump();
@@ -795,7 +887,7 @@ TEST_F(PlaneTest, ANewConnectionIsToldTheGateAndTheMenu) {
     EXPECT_EQ(second.next(), "pause on\n");
     EXPECT_EQ(second.next(), "show\n");
     // The first connection is closed (its hook lifts its gate, 2A.6), and its buffers went with it.
-    EXPECT_EQ(first.next(300), "");
+    EXPECT_TRUE(first.closed());
     EXPECT_FALSE(p->present());
 }
 
@@ -893,16 +985,23 @@ TEST_F(PlaneTest, VerbsNeedAHook) {
 
 namespace ol = nanoseam::overlaylayer;
 
-TEST_F(PlaneTest, TheSeamInTheOverlayProcess) {
-    EXPECT_FALSE(ol::available());   // not the overlay process
-    // The platform's game pause, which the layer hands its gate (one platform per process: this test
-    // is the only one that installs it).
+namespace {
+// The platform's game pause, which the layer hands its gate. A process installs its platform once.
+void installPlatform() {
+    static bool installed = false;
+    if (installed) return;
+    installed = true;
     std::unique_ptr<nanoplat::Platform> platform(new nanoplat::Platform());
     nanolinux::gamepause::Options po;
-    po.stagePath = dir_ / "no-stage.sock";
+    po.stagePath = "/nonexistent/stage.sock";
     platform->pause = nanolinux::gamepause::create(po);
     nanoplat::install(std::move(platform));
+}
+}  // namespace
 
+TEST_F(PlaneTest, TheSeamInTheOverlayProcess) {
+    EXPECT_FALSE(ol::available());   // not the overlay process
+    installPlatform();
     GpuLog* log = &gpu;
     ASSERT_TRUE(enableOverlayProcess(options(), [log](void*, void*) { return std::unique_ptr<Gpu>(new FakeGpu(log)); }));
     EXPECT_TRUE(ol::available());
@@ -957,7 +1056,18 @@ TEST_F(PlaneTest, TheSeamInTheOverlayProcess) {
         EXPECT_TRUE(nanoplat::get().pause->turnLive("landscape"));   // the launch's own: the copy off
         EXPECT_EQ(hook.next(), "turn 0\n");
     }
+    // The pause ends with the menu still up, and comes back.
+    EXPECT_TRUE(gate(false));
+    EXPECT_EQ(hook.next(), "pause off\n");
+    EXPECT_TRUE(gate(true));
+    EXPECT_EQ(hook.next(), "pause on\n");
     ol::hide();
+    EXPECT_EQ(hook.next(), "hide\n");
+    // The parked banner over the game comes and goes with its crop.
+    ol::setCrop(10, 10, 200, 60, ol::Visibility::Show);
+    EXPECT_EQ(hook.next(), "show\n");
+    ol::setCrop(20, 10, 200, 60, ol::Visibility::Keep);
+    ol::setCrop(0, 0, 0, 0, ol::Visibility::Hide);
     EXPECT_EQ(hook.next(), "hide\n");
     // destroy opens the gate the hide left (the Book's rule: hide already opened it, so nothing more).
     ol::destroy();
@@ -971,6 +1081,44 @@ TEST_F(PlaneTest, TheSeamInTheOverlayProcess) {
     EXPECT_FALSE(ol::available());
     struct stat st;
     EXPECT_NE(lstat(sock.c_str(), &st), 0);   // the socket file goes with the plane
+}
+
+// A game that makes its video again has no hook for a second. A gate asked for or lifted then is what the
+// next hook is told: else the game runs on under the menu, or stands still with the menu gone.
+TEST_F(PlaneTest, TheGateAskedForWithNoHookReachesTheNextOne) {
+    installPlatform();
+    // This launch's earlier overlay was laid out again at the hook's size. The new one takes it, or it
+    // would start again and again.
+    property_set(kLaunchKey, std::to_string(static_cast<long>(getppid())).c_str());
+    property_set(kLayoutKey, "1234x567");
+    GpuLog* log = &gpu;
+    ASSERT_TRUE(enableOverlayProcess(options(), [log](void*, void*) { return std::unique_ptr<Gpu>(new FakeGpu(log)); }));
+    PlaneLayer* p = processPlane();
+    ASSERT_NE(p, nullptr);
+    ol::Created made;
+    ASSERT_TRUE(ol::create(ol::Spec(), &made));
+    EXPECT_EQ(made.width, 1234);
+    EXPECT_EQ(made.height, 567);
+    ol::Gate gate = ol::gamePauseGate();
+    ASSERT_TRUE(static_cast<bool>(gate));
+    EXPECT_FALSE(gate(true));
+    ol::show();
+    {
+        FakeHook hook(sock);
+        ASSERT_TRUE(hook.ok());
+        EXPECT_EQ(hook.next(), "pause on\n");
+        EXPECT_EQ(hook.next(), "show\n");
+    }
+    ASSERT_TRUE(compat_test::eventually([&] { return !p->connected(); }));
+    EXPECT_FALSE(gate(false));
+    FakeHook second(sock);
+    ASSERT_TRUE(second.ok());
+    EXPECT_EQ(second.next(), "show\n");
+    // The overlay ends with the game paused under it: hung up on, the hook lets the game go.
+    EXPECT_TRUE(gate(true));
+    EXPECT_EQ(second.next(), "pause on\n");
+    ol::destroy();
+    EXPECT_TRUE(second.closed());
 }
 
 // ---- Follow Screen over the game (W40-D12b) -----------------------------------------------------------
@@ -1407,7 +1555,7 @@ TEST_F(PlaneTest, ALayerMadeAgainPresentsAgain) {
     p->detach();
     EXPECT_FALSE(p->connected());
     EXPECT_EQ(p->bufferSize().w, 0);
-    EXPECT_EQ(hook.next(), "");   // hung up
+    EXPECT_TRUE(hook.closed());
     ASSERT_TRUE(p->attach(std::unique_ptr<Gpu>(new FakeGpu(&gpu)), 640, 480));
     EXPECT_FALSE(p->present());
     FakeHook again(sock);
@@ -1416,4 +1564,151 @@ TEST_F(PlaneTest, ALayerMadeAgainPresentsAgain) {
     ASSERT_TRUE(compat_test::eventually([&] { return p->present(); }));
     EXPECT_EQ(gpu.count("import "), 6);
     EXPECT_EQ(again.next().compare(0, 6, "frame "), 0);
+}
+
+// The game makes its video again with the menu open, while its hook held every buffer: the next hook is
+// told the gate and the menu, and its own buffers carry the next frame.
+TEST_F(PlaneTest, TheMenuComesBackWithTheNextHook) {
+    std::unique_ptr<PlaneLayer> p = started();
+    {
+        FakeHook hook(sock);
+        connectWithBuffers(p.get(), &hook, "straight");
+        p->setActivity(true, true);
+        for (int i = 0; i < 3; i++) ASSERT_TRUE(p->present()) << i;
+        EXPECT_FALSE(p->present());
+    }
+    ASSERT_TRUE(compat_test::eventually([&] { return !p->connected(); }));
+    EXPECT_FALSE(p->present());
+    FakeHook again(sock);
+    ASSERT_TRUE(again.ok());
+    EXPECT_EQ(again.next(), "pause on\n");
+    EXPECT_EQ(again.next(), "show\n");
+    ASSERT_TRUE(again.send("colour 1 2 3\n"));   // a line Nano does not know is passed over
+    ASSERT_TRUE(again.send("buffers 0 3 0x34325241 0x0 640 480 2560 premult\n", 3));
+    ASSERT_TRUE(compat_test::eventually([&] { return p->present(); }));
+    const int idx = gpu.lastFinish().first;
+    ASSERT_TRUE(idx >= 0 && idx < kSetSize);
+    EXPECT_TRUE(gpu.lastFinish().second == Alpha::Premult);
+    EXPECT_EQ(gpu.targets[idx].buffer, again.sent[static_cast<size_t>(idx)]);
+    EXPECT_EQ(again.next(), frameLine(idx));
+}
+
+// VOP2 (the ARC and the RGxx3): the menu's own plane takes AFBC only, so a menu on the game's plane
+// (path d) is drawn into the hook's linear set while the hook names it.
+TEST_F(PlaneTest, TheLinearSetIsDrawnIntoWhileTheHookNamesIt) {
+    const std::string alloc = "alloc 0 3 0x34325241 480 640 premult 0x800000000000001\n";
+    const std::string linear = "buffers 3 3 0x34325241 0x0 480 640 2048 premult\n";
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook hook(sock);
+    ASSERT_TRUE(hook.ok());
+    ASSERT_TRUE(hook.send(alloc));
+    ASSERT_TRUE(compat_test::eventually([&] { return p->bufferSize().w == 480; }));
+    ASSERT_TRUE(p->attach(std::unique_ptr<Gpu>(new FakeGpu(&gpu)), 480, 640));
+    EXPECT_EQ(hook.next().compare(0, 10, "buffers 0 "), 0);
+
+    ASSERT_TRUE(hook.send("path d replace on the primary\n"));
+    ASSERT_TRUE(hook.send(linear, 3));
+    ASSERT_TRUE(hook.send("use 3\n"));
+    ASSERT_TRUE(allRead(&hook));
+    for (int i = 0; i < 3; i++) {
+        ASSERT_TRUE(p->present()) << i;
+        const int idx = gpu.lastFinish().first;
+        ASSERT_TRUE(idx >= kLinearSet && idx < kBufs) << idx;
+        EXPECT_TRUE(gpu.lastFinish().second == Alpha::Opaque);
+        const Target& t = gpu.targets[idx];
+        EXPECT_EQ(t.buffer, hook.sent[static_cast<size_t>(idx - kLinearSet)]) << idx;
+        EXPECT_EQ(t.layout.format, kAr24);
+        EXPECT_EQ(t.layout.modifier, 0u);
+        EXPECT_EQ(t.layout.w, 480u);
+        EXPECT_EQ(t.layout.h, 640u);
+        EXPECT_EQ(t.layout.pitch, 2048u);
+        EXPECT_EQ(t.layout.offset, 0u);
+        EXPECT_EQ(hook.next(), frameLine(idx));
+    }
+    EXPECT_FALSE(p->present());   // the hook holds all three
+    ASSERT_TRUE(hook.send("release 4\n"));
+    ASSERT_TRUE(allRead(&hook));
+    ASSERT_TRUE(p->present());
+    EXPECT_EQ(hook.next(), "frame 4\n");
+
+    // A mode set under the menu: set 0 from now and made again, then the linear set again. The buffers
+    // the hook held of the one before are never released.
+    ASSERT_TRUE(hook.send("use 0\n"));
+    ASSERT_TRUE(hook.send(alloc));
+    ASSERT_TRUE(allRead(&hook));
+    ASSERT_TRUE(p->present());
+    EXPECT_EQ(hook.next().compare(0, 10, "buffers 0 "), 0);
+    int idx = gpu.lastFinish().first;
+    ASSERT_TRUE(idx >= 0 && idx < kSetSize) << idx;
+    EXPECT_EQ(hook.next(), frameLine(idx));
+    ASSERT_TRUE(hook.send(linear, 3));
+    ASSERT_TRUE(hook.send("use 3\n"));
+    ASSERT_TRUE(allRead(&hook));
+    ASSERT_TRUE(p->present());
+    idx = gpu.lastFinish().first;
+    ASSERT_TRUE(idx >= kLinearSet && idx < kBufs) << idx;
+    EXPECT_EQ(gpu.targets[idx].buffer, hook.sent[static_cast<size_t>(idx - kLinearSet)]);
+    EXPECT_EQ(hook.next(), frameLine(idx));
+}
+
+// Nano's AFBC buffers refused by the kernel, or never made: the hook sends linear ones of its own for the
+// same set on the same connection (REFACTORING-41), and the menu goes on in those.
+TEST_F(PlaneTest, TheHooksOwnBuffersReplaceNanos) {
+    const std::string alloc = "alloc 0 3 0x34325241 480 640 premult 0x800000000000001\n";
+    const std::string own = "buffers 0 3 0x34325241 0x0 480 640 1920 premult\n";
+    std::unique_ptr<PlaneLayer> p = started();
+    ASSERT_TRUE(p->attach(std::unique_ptr<Gpu>(new FakeGpu(&gpu)), 480, 640));
+    for (const bool made : {true, false}) {
+        gpu.failAlloc = !made;
+        FakeHook hook(sock);
+        ASSERT_TRUE(hook.ok());
+        ASSERT_TRUE(hook.send(alloc));
+        ASSERT_TRUE(allRead(&hook));
+        EXPECT_EQ(p->present(), made);
+        if (made) {
+            EXPECT_EQ(hook.next().compare(0, 10, "buffers 0 "), 0);
+            EXPECT_EQ(hook.next(), frameLine(gpu.lastFinish().first));
+        }
+        ASSERT_TRUE(hook.send(own, 3));
+        ASSERT_TRUE(allRead(&hook));
+        for (int i = 0; i < 3; i++) {   // all three are free, the one the refused set had out too
+            ASSERT_TRUE(p->present()) << i;
+            const int idx = gpu.lastFinish().first;
+            ASSERT_TRUE(idx >= 0 && idx < kSetSize) << idx;
+            EXPECT_EQ(gpu.targets[idx].buffer, hook.sent[static_cast<size_t>(idx)]) << idx;
+            EXPECT_EQ(gpu.targets[idx].layout.modifier, 0u);
+            EXPECT_EQ(hook.next(), frameLine(idx));
+        }
+    }
+}
+
+// A driver without fences has finished the frame when fence() returns, and after a GPU reset a wait
+// fails: the frame goes out in both, or the menu never shows.
+TEST_F(PlaneTest, AFrameGoesOutWithNoFenceAndAfterAFailedOne) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook hook(sock);
+    connectWithBuffers(p.get(), &hook);
+    gpu.noFences = true;
+    ASSERT_TRUE(p->present());
+    EXPECT_EQ(hook.next(), frameLine(gpu.lastFinish().first));
+    gpu.noFences = false;
+    gpu.failFences = true;
+    ASSERT_TRUE(p->present());
+    EXPECT_EQ(hook.next(), frameLine(gpu.lastFinish().first));
+}
+
+// overlay.sock can draw over the game and pause it: another user's program is turned away, root is not.
+TEST_F(PlaneTest, AnotherUsersConnectionIsRefused) {
+    Options o = options();
+    o.allowUid = getuid() + 1;
+    std::unique_ptr<PlaneLayer> p(new PlaneLayer(std::move(o)));
+    ASSERT_TRUE(p->start());
+    FakeHook hook(sock);
+    ASSERT_TRUE(hook.ok());
+    if (getuid() == 0) {
+        EXPECT_TRUE(compat_test::eventually([&] { return p->connected(); }));
+        return;
+    }
+    EXPECT_TRUE(hook.closed());
+    EXPECT_FALSE(p->connected());
 }
