@@ -1739,12 +1739,17 @@ typedef struct {
     int full;
 } pg_fine_state;
 
-/* The score over which a bilinear grid of 2 found by its pairs is refused (kPairAliasMax), and what an
- * origin far from both edges of the span adds to it (kPairFarShare). Measured on one frame each of 1474
- * axes the pairs took for 2: true grids of 2 score 0.04 in the middle and up to 0.25 (0.40 when dark and
- * soft at once), grids of 4/3 score 0.46 in the middle and from 0.23 up, two of 500 under the limit. */
+/* When a bilinear grid of 2 found by its pairs is refused (pair_alias): a score over kPairAliasMax, to
+ * which an origin far from both edges of the span adds kPairFarShare. True grids of 2 score 0.03 in the
+ * middle and up to 0.21, grids of 4/3 score 0.46 in the middle and from 0.23 up. Two kinds of true 2
+ * score as high and are left alone: dark pictures, where the rounding to 8 bits sets the halves apart (the
+ * knots' energy per texel under kPairDarkEnergy), and pictures of half the resolution made twice as large
+ * before (a beat over kPairHalfBeat with halves that differ by less than kPairHalfMismatch). */
 static const double kPairAliasMax = 0.26;
 static const double kPairFarShare = 0.04;
+static const double kPairDarkEnergy = 0.0025;
+static const double kPairHalfBeat = 0.36;
+static const double kPairHalfMismatch = 0.05;
 
 /* pairAlias(): whether the pairs `pc` come from a grid of 4/3 texels per pixel, whose detail falls the
  * same way on every fourth texel and so alternates like a grid of 2 (a PSP picture on 640 columns). At
@@ -1756,7 +1761,10 @@ static int pair_alias(const pg_profile* p, pg_span span, const pg_coherence* pc,
     const pg_span mirrored = pg_mirror_span(span, p->n);
     const double da = fabs(wrap((pc->origin - span.start) / 2.0));
     const double db = fabs(wrap((pc->origin - mirrored.start) / 2.0));
-    const double beat = knots->n > 0 ? sqrt(knots->power[knots->n / 4]) / knots->total : 0.0;
+    double beat;
+    if (knots->n <= 0 || knots->total < kPairDarkEnergy * (span.end - span.start)) return 0;
+    beat = sqrt(knots->power[knots->n / 4]) / knots->total;
+    if (beat > kPairHalfBeat && mismatch < kPairHalfMismatch) return 0;
     return beat + mismatch + (pg_mind(da, db) > 0.35 ? kPairFarShare : 0.0) > kPairAliasMax;
 }
 
