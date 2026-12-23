@@ -469,3 +469,53 @@ TEST(EsdeThemeRules, AVariantPicksItsTransitions) {
     EXPECT_EQ(odd.xsGamelistToSystem(), nanoesde::XsAnim::SLIDE);
     removeTree(dir);
 }
+
+TEST(EsdeThemeLimits, AValueOver64KBIsRefused) {
+    const std::string dir = tempTheme("bigvalue");
+    writeFile(dir + "/theme.xml", "<theme><view name=\"system\"><text name=\"t\"><text>" +
+                                      std::string(nanoesde::kMaxThemeValue + 1, 'a') + "</text></text></view></theme>");
+    Theme t;
+    EXPECT_FALSE(loadTheme(t, dir));
+    EXPECT_NE(t.error().find("64 KB"), std::string::npos) << t.error();
+    removeTree(dir);
+}
+
+// 600 elements in one name list, with 900 properties to read for each: 540,000 from a 20 KB file.
+TEST(EsdeThemeLimits, NameListsCannotRepeatAFileForever) {
+    const std::string dir = tempTheme("namebomb");
+    std::string names, props;
+    for (int i = 0; i < 600; i++) names += "t" + std::to_string(i) + ",";
+    for (int i = 0; i < 900; i++) props += "<text>a</text>";
+    writeFile(dir + "/theme.xml",
+              "<theme><view name=\"system\"><text name=\"" + names + "\">" + props + "</text></view></theme>");
+    Theme t;
+    EXPECT_FALSE(loadTheme(t, dir));
+    EXPECT_NE(t.error().find("200000"), std::string::npos) << t.error();
+    removeTree(dir);
+
+    // The same name again and again is that name once.
+    const std::string same = tempTheme("samename");
+    names.clear();
+    for (int i = 0; i < 100000; i++) names += "all,";
+    writeFile(same + "/theme.xml", "<theme><variant name=\"" + names + "\"><view name=\"system\">"
+                                   "<text name=\"t\"><text>a</text></text></view></variant></theme>");
+    Theme once;
+    ASSERT_TRUE(loadTheme(once, same)) << once.error();
+    EXPECT_EQ(once.stats().values, 2u);   // the element and its one property
+    removeTree(same);
+}
+
+// tinyxml2 refuses tags nested hundreds deep; without that the parse would run out of stack.
+TEST(EsdeThemeLimits, DeeplyNestedTagsAreRefused) {
+    const std::string dir = tempTheme("nested");
+    std::string xml = "<theme>";
+    for (int i = 0; i < 50000; i++) xml += "<a>";
+    for (int i = 0; i < 50000; i++) xml += "</a>";
+    writeFile(dir + "/theme.xml", xml + "</theme>");
+    Theme t;
+    EXPECT_FALSE(loadTheme(t, dir));
+    writeFile(dir + "/theme.xml", "<theme/>");
+    writeFile(dir + "/capabilities.xml", "<themeCapabilities>" + xml.substr(7) + "</themeCapabilities>");
+    EXPECT_FALSE(loadTheme(t, dir));
+    removeTree(dir);
+}

@@ -394,10 +394,6 @@ static std::string realPathOf(const std::string& p) {
 
 // ------------------------------------------------------------------ Theme
 
-Theme::~Theme() {
-    for (auto* d : mDocs) delete d;   // finalize() frees these on success; this covers error paths
-}
-
 void Theme::overLimit(const char* why) const {
     if (mOverLimit) return;
     mOverLimit = true;
@@ -405,7 +401,16 @@ void Theme::overLimit(const char* why) const {
     ALOGW("esde: theme %s refused: %s", mRootDir.c_str(), why);
 }
 
-XMLElement* Theme::loadThemeFile(const std::string& path, std::string* realPath) {
+// Counts one more value read. false once the load is to stop: a file that repeats itself through long
+// lists of names, or a cancel in the middle of a large file.
+bool Theme::readOn() {
+    if (stopped()) return false;
+    if (++mStats.values <= kMaxThemeValues) return true;
+    overLimit("more than 200000 values");
+    return false;
+}
+
+std::unique_ptr<XMLDocument> Theme::loadThemeFile(const std::string& path, std::string* realPath) {
     if (stopped()) return nullptr;
     const std::string real = realPathOf(path);
     if (real.empty()) return nullptr;
@@ -420,15 +425,13 @@ XMLElement* Theme::loadThemeFile(const std::string& path, std::string* realPath)
     if (mStats.bytes + (uint64_t)st.st_size > kMaxThemeBytes) { overLimit("theme files over 16 MB"); return nullptr; }
     mStats.files++;
     mStats.bytes += (size_t)st.st_size;
-    XMLDocument* doc = new XMLDocument();
+    auto doc = std::make_unique<XMLDocument>();
     if (doc->LoadFile(real.c_str()) != tinyxml2::XML_SUCCESS) {
         ALOGW("esde: XML parse failed: %s", path.c_str());
-        delete doc;
         return nullptr;
     }
-    mDocs.push_back(doc);
     *realPath = real;
-    return doc->FirstChildElement("theme");
+    return doc;
 }
 
 std::string Theme::confine(const std::string& abs) const {
@@ -438,8 +441,12 @@ std::string Theme::confine(const std::string& abs) const {
 }
 
 std::string Theme::subst(const std::string& in, bool keepSystem) const {
-    if (in.find("${") == std::string::npos) return in;
     if (mOverLimit) return std::string();
+    if (in.size() > kMaxThemeValue) {
+        overLimit("a value over 64 KB");
+        return std::string();
+    }
+    if (in.find("${") == std::string::npos) return in;
     std::string s = in;
     for (int pass = 0; pass < 8; pass++) {
         bool any = false;
@@ -512,7 +519,8 @@ static std::string pickCapabilityLabel(XMLElement* node) {
 Capabilities Theme::parseCapabilities(const std::string& themeSetDir) {
     Capabilities caps;
     std::string path = themeSetDir + "/capabilities.xml";
-    if (!fileExists(path)) return caps;
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > (1 << 20)) return caps;
     XMLDocument doc;
     if (doc.LoadFile(path.c_str()) != tinyxml2::XML_SUCCESS) return caps;
     XMLElement* root = doc.FirstChildElement("themeCapabilities");
@@ -653,6 +661,7 @@ void Theme::parseTransitions(XMLElement* node) {
 void Theme::parseVariables(XMLElement* node, const std::string& baseDir) {
     for (XMLElement* c = node->FirstChildElement("variables"); c; c = c->NextSiblingElement("variables")) {
         for (XMLElement* v = c->FirstChildElement(); v; v = v->NextSiblingElement()) {
+            if (!readOn()) return;
             // Resolved now, against the variables defined so far (ES-DE resolvePlaceholders).
             std::string vv = trim(subst(v->GetText() ? v->GetText() : "", /*keepSystem=*/true));
             if (vv.empty()) continue;   // ES-DE ignores an empty definition
@@ -670,7 +679,8 @@ void Theme::parseIncludes(XMLElement* node, const std::string& baseDir, int dept
         // and ./_inc/systems/_coversize/${systemCoverSize}.xml load correctly.
         std::string inc = resolvePath(subst(trim(txt), /*keepSystem=*/false), baseDir);
         std::string real;
-        XMLElement* iroot = loadThemeFile(inc, &real);
+        const std::unique_ptr<XMLDocument> doc = loadThemeFile(inc, &real);   // gone once it is parsed
+        XMLElement* iroot = doc ? doc->FirstChildElement("theme") : nullptr;
         if (!iroot) continue;
         // A file including itself, directly or through others, would recurse until the depth
         // cap, and two such includes per file double the work at every level.
@@ -766,11 +776,13 @@ void Theme::parseViews(XMLElement* node, const std::string& baseDir) {
                     auto enames = splitNames(e->Attribute("name"));
                     if (enames.empty()) continue;              // name is mandatory
                     for (auto& ename : enames) {
+                        if (!readOn()) return;
                         const std::string ekey = etype + "\x1f" + ename;
                         if (view.elements.size() >= kMaxThemeElements && !view.elements.count(ekey)) continue;
                         Element& elem = view.elements[ekey];
                         elem.type = etype; elem.name = ename;
                         for (XMLElement* p = e->FirstChildElement(); p; p = p->NextSiblingElement()) {
+                            if (!readOn()) return;
                             // Attribute-keyed custom icons (systemstatus customIcon,
                             // helpsystem customButtonIcon, badges customBadgeIcon): store each
                             // as a PATH prop keyed "<tag>:<attr>" so the renderer can look it up.
@@ -877,8 +889,6 @@ void Theme::finalize() {
                              return a->zIndex(defZ(a->type)) < b->zIndex(defZ(b->type));
                          });
     }
-    for (auto* d : mDocs) delete d;
-    mDocs.clear();
 }
 
 bool Theme::load(const std::string& themeSetDir, const std::string& systemName,
@@ -886,8 +896,6 @@ bool Theme::load(const std::string& themeSetDir, const std::string& systemName,
                  const std::string& selectedAspectRatio, const std::string& selectedFontSize,
                  float screenAspect, const std::map<std::string, std::string>& sysVars) {
     mValid = false; mError.clear(); mViews.clear(); mVars.clear();
-    for (auto* d : mDocs) delete d;
-    mDocs.clear();
     mRootDir = themeSetDir;
     mRootNorm = normalizeDots(themeSetDir);
     mRootReal = realPathOf(themeSetDir);
@@ -985,7 +993,8 @@ bool Theme::load(const std::string& themeSetDir, const std::string& systemName,
     if (!fileExists(themeFile)) { mError = "missing theme.xml"; return false; }
 
     std::string real;
-    XMLElement* root = loadThemeFile(themeFile, &real);
+    const std::unique_ptr<XMLDocument> doc = loadThemeFile(themeFile, &real);
+    XMLElement* root = doc ? doc->FirstChildElement("theme") : nullptr;
     if (!root) {
         mError = cancelled() ? "cancelled" : mOverLimit ? mLimitWhy : "theme.xml parse error";
         return false;
