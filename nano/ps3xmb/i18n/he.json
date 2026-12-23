@@ -2659,6 +2659,7 @@
  "Wireless": "אלחוטי",
  "Wireless (Wi-Fi)": "אלחוטי (Wi-Fi)",
  "Wireless Debugging": "ניפוי באגים אלחוטי",
+ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "מאפשר ניפוי באגים דרך Wi-Fi ברשת שאישרת. בגרסה זו כל מחשב באותה רשת יכול להתחבר ללא צימוד: יש לכבות ברשת Wi-Fi ציבורית.",
  "Wireless Stereo Headset Settings": "הגדרות אוזניות סטריאו אלחוטיות",
  "Workgroup": "קבוצת עבודה",
  "Workgroup or domain (usually blank)": "קבוצת עבודה או דומיין (בדרך כלל ריק)",

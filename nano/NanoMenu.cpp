@@ -5071,6 +5071,12 @@ if (sRingPrimedCount >= 2) {
             frameTimeUs = 100000; // 10fps idle
         }
         if (mBootScreenHolding) frameTimeUs = 100000;   // the boot screen waits for the startup sound
+        // The old Settings list stands still between presses: the idle rate after 1.5 s. A press, or a
+        // value read, draws at once (paceWait).
+        if (mMenuState == MENU_SETTINGS && mXmbMode && !mPs3Xmb && !mOskActive && !mWaitForRelease
+            && !mShowLaunchBusy && !mShowBrightnessBar && !mShowVolumeBar && !mTouchDown
+            && mNavHeldDir == NavDir::None && (int64_t)android::uptimeMillis() - mLastInputMs >= 1500)
+            frameTimeUs = 100000;
         // Measure real frame delta for animations
         {
             struct timespec ts;

@@ -872,6 +872,8 @@ private:
     void settingsTreeGetChildren(int parentIdx, std::vector<int>& out) const;
     std::string settingsTreeBreadcrumb() const;
     void renderSettingsTree();
+    void renderSettingsConfirm(float sf);           // its question (mSettingsConfirm), over the page
+    void settingsConfirmKey(nanoconfirm::Key k);    // a key while that question is open
     void handleSettingsTreeSelect();
     void handleSettingsTreeBack();
     void handleSettingsTreeUp();
@@ -880,12 +882,14 @@ private:
     void handleSettingsTreeRight();
     void startSettingsValueRefresh();
     std::string getSettingsCachedValue(int nodeIdx) const;
+    bool settingsValueKnown(int nodeIdx) const;   // false until a stored value's first read ends
     void settingsCacheSaved(int nodeIdx, const std::string& val);   // a value just saved, as the row shows it
     // Saves a setting for a menu. False: the store refused it (a value too long, a write that failed)
     // and the user was told, so the caller keeps showing the stored value. Menu thread.
     bool saveSetting(SettingSource source, const std::string& key, const std::string& val);
     void settingNotSaved(const std::string& val);   // that message, for a write made another way
     void settingsToggleValue(int nodeIdx);
+    void darkThemeApply(const std::string& mode);   // the running apps too, after ui_night_mode is stored
     void airplaneModeApply(bool on);   // the radios, latest toggle wins (NanoSettingRows.h)
     void settingsCycleListValue(int nodeIdx, int direction);
     void settingsSetTextValue(int nodeIdx, const std::string& val);
@@ -7124,7 +7128,8 @@ private:
     int mSettingsTreeSelected;
     int mSettingsTreeScrollTop;
     int mSettingsEditNodeIdx;
-    bool mSettingsValuesDirty;
+    std::unordered_map<int, std::string> mSettingsUnlisted;   // a list row's value that is none of its choices
+    nanoconfirm::Confirm mSettingsConfirm;   // an action that erases (Factory Reset) asks first, on No
     mutable std::mutex mSettingsValueMutex;
     // The rows saved from the tree, each with its place in the order of saves (under that mutex).
     std::unordered_map<int, unsigned> mSettingsValueWritten;

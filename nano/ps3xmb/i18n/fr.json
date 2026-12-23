@@ -1641,6 +1641,7 @@
  "Wireless": "Sans fil",
  "Wireless (Wi-Fi)": "Sans fil (Wi-Fi)",
  "Wireless Debugging": "Débogage sans fil",
+ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "Autorise le débogage par Wi-Fi sur un réseau que vous autorisez. Dans cette version, tout ordinateur de ce réseau peut se connecter sans association : désactivez-le sur un Wi-Fi public.",
  "Wireless Stereo Headset Settings": "Paramètres du casque stéréo sans fil",
  "Wrong password. The network was not saved.": "Mot de passe incorrect. Le réseau n'a pas été enregistré.",
  "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",

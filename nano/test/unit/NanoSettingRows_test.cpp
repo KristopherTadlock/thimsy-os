@@ -84,3 +84,45 @@ TEST(SettingRows, StayAwakeStoresSeven) {
     EXPECT_FALSE(toggleIsOn("stay_on_while_plugged_in", "0"));
     EXPECT_FALSE(toggleIsOn("stay_on_while_plugged_in", ""));
 }
+
+// A stored number is its choice however it is spelled; other texts match only themselves.
+TEST(SettingRows, AStoredNumberFindsItsChoiceInAnySpelling) {
+    const std::vector<std::string> scales = {"0", "0.5", "1.0", "1.15", "-1.5"};
+    EXPECT_EQ(choiceIndex(scales, "0.0"), 0);
+    EXPECT_EQ(choiceIndex(scales, "-0"), 0);
+    EXPECT_EQ(choiceIndex(scales, "0.50"), 1);
+    EXPECT_EQ(choiceIndex(scales, "1"), 2);
+    EXPECT_EQ(choiceIndex(scales, "1.150"), 3);
+    EXPECT_EQ(choiceIndex(scales, "-1.50"), 4);
+    EXPECT_EQ(choiceIndex(scales, "1.1"), -1);
+    EXPECT_EQ(choiceIndex(scales, "10"), -1);
+    EXPECT_EQ(choiceIndex(scales, ""), -1);
+    EXPECT_EQ(choiceIndex(scales, "1."), -1);
+    // The same text comes first where two choices are one number.
+    EXPECT_EQ(choiceIndex({"1", "1.0"}, "1.0"), 1);
+    // Not numbers: a version, a word, a sign alone.
+    EXPECT_EQ(choiceIndex({"1.2.3"}, "1.2.30"), -1);
+    EXPECT_EQ(choiceIndex({"auto"}, "Auto"), -1);
+    EXPECT_EQ(choiceIndex({"0"}, "-"), -1);
+}
+
+TEST(SettingRows, AListRowStepsThroughItsChoicesAndWraps) {
+    const std::vector<std::string> v = {"a", "b", "c"};
+    EXPECT_EQ(steppedChoice(v, "", "a", 1), "b");
+    EXPECT_EQ(steppedChoice(v, "", "c", 1), "a");
+    EXPECT_EQ(steppedChoice(v, "", "a", -1), "c");
+    // A value this platform leaves out is not kept: Right goes to the first choice, Left to the last.
+    EXPECT_EQ(steppedChoice(v, "", "dual", 1), "a");
+    EXPECT_EQ(steppedChoice(v, "", "dual", -1), "c");
+    EXPECT_EQ(steppedChoice({}, "", "x", 1), "x");
+}
+
+// A value that is none of the choices (a language or a time zone set elsewhere) can be stepped back to.
+TEST(SettingRows, AValueOutsideTheChoicesStaysReachable) {
+    const std::vector<std::string> v = {"en-US", "de-DE"};
+    EXPECT_EQ(steppedChoice(v, "en-GB", "en-GB", 1), "en-US");
+    EXPECT_EQ(steppedChoice(v, "en-GB", "en-US", -1), "en-GB");
+    EXPECT_EQ(steppedChoice(v, "en-GB", "en-GB", -1), "de-DE");
+    EXPECT_EQ(steppedChoice(v, "en-GB", "de-DE", 1), "en-GB");
+    EXPECT_EQ(steppedChoice(v, "en-GB", "en-US", 1), "de-DE");
+}

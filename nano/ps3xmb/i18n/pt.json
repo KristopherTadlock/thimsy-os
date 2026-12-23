@@ -1641,6 +1641,7 @@
  "Wireless": "Sem Fio",
  "Wireless (Wi-Fi)": "Sem Fio (Wi-Fi)",
  "Wireless Debugging": "Depuração por Wi-Fi",
+ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "Permite a depuração por Wi-Fi em uma rede que você autorizar. Nesta versão, qualquer computador dessa rede pode se conectar sem emparelhamento: desative em redes Wi-Fi públicas.",
  "Wireless Stereo Headset Settings": "Configurações de Fone de Ouvido Estéreo Sem Fio",
  "Wrong password. The network was not saved.": "Senha incorreta. A rede não foi salva.",
  "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",

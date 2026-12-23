@@ -2659,6 +2659,7 @@
  "Wireless": "Langaton",
  "Wireless (Wi-Fi)": "Langaton (Wi-Fi)",
  "Wireless Debugging": "Langaton virheenkorjaus",
+ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "Salli virheenkorjaus Wi-Fin kautta sallimassasi verkossa. Tässä versiossa mikä tahansa verkon tietokone voi muodostaa yhteyden ilman laiteparia: poista käytöstä julkisessa Wi-Fi-verkossa.",
  "Wireless Stereo Headset Settings": "Langattoman stereokuulokemikrofonin asetukset",
  "Workgroup": "Työryhmä",
  "Workgroup or domain (usually blank)": "Työryhmä tai toimialue (yleensä tyhjä)",

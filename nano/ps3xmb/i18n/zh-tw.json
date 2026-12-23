@@ -1657,6 +1657,7 @@
  "Wireless": "無線",
  "Wireless (Wi-Fi)": "無線（Wi-Fi）",
  "Wireless Debugging": "無線偵錯",
+ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "允許在您許可的網路上透過 Wi-Fi 進行偵錯。在此版本中，該網路上的任何電腦無需配對即可連線：使用公共 Wi-Fi 時請將其關閉。",
  "Wireless Stereo Headset Settings": "無線立體聲耳機設定",
  "Wrong password. The network was not saved.": "密碼錯誤。網路未儲存。",
  "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",

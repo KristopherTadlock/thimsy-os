@@ -21,7 +21,9 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <string>
+#include <vector>
 
 namespace android {
 namespace settingrows {
@@ -123,6 +125,52 @@ inline std::string listOptionsShown(const std::string& key, const std::string& o
         start = end + 1;
     }
     return out;
+}
+
+// A plain decimal number in its shortest spelling ("1.30" is "1.3", "1.0" is "1"); any other text as
+// it is. Text only, so nothing is rounded.
+inline std::string plainNumber(const std::string& v) {
+    const bool minus = !v.empty() && v[0] == '-';
+    const size_t first = minus ? 1 : 0;
+    const size_t dot = v.find('.');
+    const size_t wholeEnd = dot == std::string::npos ? v.size() : dot;
+    if (wholeEnd <= first || dot == v.size() - 1) return v;   // no digits before or after the dot
+    for (size_t i = first; i < v.size(); i++)
+        if (i != dot && (v[i] < '0' || v[i] > '9')) return v;
+    size_t from = first;
+    while (from + 1 < wholeEnd && v[from] == '0') from++;
+    size_t to = v.size();
+    if (dot != std::string::npos) {
+        while (to > dot + 1 && v[to - 1] == '0') to--;
+        if (to == dot + 1) to = dot;
+    }
+    const std::string out = v.substr(from, to - from);
+    return minus && out != "0" ? "-" + out : out;
+}
+
+// Where a stored value stands among a list row's choices, or -1: the same text, else the same number
+// (Android and apps store a scale of 1 as "1.0" or "1").
+inline int choiceIndex(const std::vector<std::string>& values, const std::string& stored) {
+    for (size_t i = 0; i < values.size(); i++)
+        if (values[i] == stored) return (int)i;
+    const std::string number = plainNumber(stored);
+    for (size_t i = 0; i < values.size(); i++)
+        if (plainNumber(values[i]) == number) return (int)i;
+    return -1;
+}
+
+// What a list row stores after one step (direction 1 or -1, wrapping). `kept` is the value the row
+// held that is none of its choices (set by hand, by an app or by Android), or empty: it stays one
+// more choice, after the last, so a step off it can be taken back.
+inline std::string steppedChoice(const std::vector<std::string>& values, const std::string& kept,
+                                 const std::string& stored, int direction) {
+    if (values.empty()) return stored;
+    const int count = (int)values.size();
+    const int at = choiceIndex(values, stored);
+    if (at < 0) return direction > 0 ? values.front() : values.back();
+    const int places = count + (kept.empty() ? 0 : 1);
+    const int next = (at + (direction > 0 ? 1 : places - 1)) % places;
+    return next < count ? values[(size_t)next] : kept;
 }
 
 }  // namespace settingrows

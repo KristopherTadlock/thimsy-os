@@ -1641,6 +1641,7 @@
  "Wireless": "Беспроводной",
  "Wireless (Wi-Fi)": "Беспроводное (Wi-Fi)",
  "Wireless Debugging": "Отладка по Wi-Fi",
+ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "Разрешает отладку по Wi-Fi в сети, которую вы разрешили. В этой сборке любой компьютер в этой сети может подключиться без сопряжения: выключайте в общедоступных сетях Wi-Fi.",
  "Wireless Stereo Headset Settings": "Параметры беспроводных стереонаушников",
  "Wrong password. The network was not saved.": "Неверный пароль. Сеть не сохранена.",
  "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",

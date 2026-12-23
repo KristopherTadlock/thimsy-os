@@ -8,9 +8,8 @@
  * uses a parent-index stack; the render thread reads cached property
  * values that a background thread refreshes.
  *
- * All user-visible strings are in English. The string table approach
- * (id-based lookup) is designed so a future translation layer can
- * override labels by id without changing the tree structure.
+ * Labels are in English here and translated as they are drawn (trDyn);
+ * test/i18n_check.py checks that every language has them.
  */
 
 #define LOG_TAG "GammaOSNano"
@@ -513,7 +512,7 @@ void NanoMenu::buildSettingsTree() {
         b.toggle("dual_focus", "Dual Focus",
                  SettingSource::kProp, "persist.gammaos.multidisplay.dual_focus", "false");
         b.toggle("split_brightness", "Split Brightness",
-                 SettingSource::kProp, "persist.gammaos.multidisplay.split_brightness", "false");
+                 SettingSource::kProp, "persist.gammaos.multidisplay.split_brightness", "0");
       b.endCategory();
 
       // -- IME --
@@ -647,15 +646,15 @@ void NanoMenu::buildSettingsTree() {
         b.toggle("rgb_scale", "Scale with Display Brightness",
                  SettingSource::kProp, "persist.gammaos.rgb.scale_with_brightness", "1");
         b.toggle("rgb_fade", "Fade Enable",
-                 SettingSource::kProp, "persist.gammaos.rgb.fade.enable", "true");
+                 SettingSource::kProp, "persist.gammaos.rgb.fade.enable", "1");
         b.text("rgb_fade_fps", "Fade FPS",
                SettingSource::kProp, "persist.gammaos.rgb.fade.fps", "60");
         b.toggle("rgb_pre_fx", "Pre-FX Sampling",
-                 SettingSource::kProp, "persist.gammaos.rgb.sample.pre_fx", "true");
+                 SettingSource::kProp, "persist.gammaos.rgb.sample.pre_fx", "1");
         b.text("rgb_effect", "Effect Name",
                SettingSource::kProp, "persist.gammaos.rgb.effect", "");
         b.toggle("rgb_split", "Split LEDs",
-                 SettingSource::kProp, "persist.gammaos.rgb.split", "false");
+                 SettingSource::kProp, "persist.gammaos.rgb.split", "0");
         b.text("rgb_sat_boost", "Saturation Boost",
                SettingSource::kProp, "persist.gammaos.rgb.saturation_boost", "1.4");
       b.endCategory();
@@ -851,6 +850,7 @@ void NanoMenu::settingsTreeGetChildren(int parentIdx,
 
 void NanoMenu::openSettingsTree() {
     mMenuState = MENU_SETTINGS;
+    (void)mSettingsConfirm.cancel(nanoconfirm::Cancel::OverlayDismissed);   // a question left open means No
     mSettingsNavStack.clear();
     if (mSettingsNodes.size() > mSettingsBuiltNodes)   // External Controllers' rows from a last visit
         mSettingsNodes.erase(mSettingsNodes.begin() + static_cast<std::ptrdiff_t>(mSettingsBuiltNodes), mSettingsNodes.end());
@@ -858,7 +858,6 @@ void NanoMenu::openSettingsTree() {
     settingsTreeGetChildren(-1, mSettingsTreeVisible);
     mSettingsTreeSelected = 0;
     mSettingsTreeScrollTop = 0;
-    mSettingsValuesDirty = true;
     mDisplayDirty = true;
     startSettingsValueRefresh();
 }
@@ -873,7 +872,6 @@ void NanoMenu::settingsTreePushCategory(int nodeIdx) {
     settingsTreeGetChildren(nodeIdx, mSettingsTreeVisible);
     mSettingsTreeSelected = 0;
     mSettingsTreeScrollTop = 0;
-    mSettingsValuesDirty = true;
     mDisplayDirty = true;
     startSettingsValueRefresh();
 }
@@ -893,7 +891,6 @@ bool NanoMenu::settingsTreePop() {
     // controller's row, where the PS3 menus keep it.
     if (popped >= (int)mSettingsBuiltNodes) settingsExtPadsSelect(mExtPadId, mSettingsExtPadsListSel);
     mSettingsTreeScrollTop = 0;
-    mSettingsValuesDirty = true;
     mDisplayDirty = true;
     startSettingsValueRefresh();
     return true;
@@ -905,7 +902,8 @@ std::string NanoMenu::settingsTreeBreadcrumb() const {
         int idx = mSettingsNavStack[i];
         if (idx >= 0 && idx < (int)mSettingsNodes.size()) {
             if (!trail.empty()) trail += " > ";
-            trail += trDyn(mSettingsNodes[idx].label.c_str());
+            const SettingNode& n = mSettingsNodes[idx];
+            trail += n.type == SettingNodeType::kExtPad ? n.label.c_str() : trDyn(n.label.c_str());   // a controller's own name
         }
     }
     if (trail.empty()) trail = trDyn("Settings");
@@ -1165,36 +1163,55 @@ bool ps3BindingSupported(const Ps3SettingBinding* b) {
     return b == nullptr || settingSupported(b->source, b->key);
 }
 
+// A row with a stored value this platform keeps: what the refresh below reads.
+static bool settingsRowStored(const SettingNode& n) {
+    return n.source != SettingSource::kNone && n.type != SettingNodeType::kCategory && settingSupported(n.source, n.key);
+}
+
+// The shown rows' stored values, read on a thread (a Settings-provider read takes a command each) and
+// shown row by row as they come. Until its first value comes a row shows "..." and a press on it does
+// nothing (settingsValueKnown).
 void NanoMenu::startSettingsValueRefresh() {
-    std::vector<int> visible = mSettingsTreeVisible;
-    std::vector<SettingNode> nodes = mSettingsNodes;
+    struct Row {
+        int idx;
+        SettingSource source;
+        std::string key, def;
+    };
+    std::vector<Row> rows;
+    for (int idx : mSettingsTreeVisible) {
+        if (idx < 0 || idx >= (int)mSettingsNodes.size()) continue;
+        const SettingNode& n = mSettingsNodes[idx];
+        if (settingsRowStored(n)) rows.push_back({idx, n.source, n.key, n.defaultVal});
+    }
+    if (rows.empty()) return;
     unsigned began;
     {
         std::lock_guard<std::mutex> lk(mSettingsValueMutex);
         began = mSettingsValueWrites;
     }
-    std::thread([this, visible, nodes, began]() {
-        std::unordered_map<int, std::string> cache;
-        for (int idx : visible) {
-            if (idx < 0 || idx >= (int)nodes.size()) continue;
-            const auto& n = nodes[idx];
-            if (n.source == SettingSource::kNone) continue;
-            if (n.type == SettingNodeType::kCategory) continue;
-            if (!settingSupported(n.source, n.key)) continue;   // hidden: shows its default (W6-caps)
-            cache[idx] = readSettingValue(n.source, n.key, n.defaultVal);
-        }
-        {
-            std::lock_guard<std::mutex> lk(mSettingsValueMutex);
-            for (auto& kv : cache) {
+    std::thread([this, running = mWorkerExit.enter(), rows, began] {
+        for (const Row& r : rows) {
+            if (mWorkerExit.quitting()) return;   // ~NanoMenu: the cache is its member
+            std::string val = readSettingValue(r.source, r.key, r.def);
+            if (mWorkerExit.quitting()) return;
+            {
+                std::lock_guard<std::mutex> lk(mSettingsValueMutex);
                 // A row changed since this read began keeps what was saved: the read may be older.
-                const auto w = mSettingsValueWritten.find(kv.first);
+                const auto w = mSettingsValueWritten.find(r.idx);
                 if (w == mSettingsValueWritten.end() || w->second <= began)
-                    mSettingsValueCache[kv.first] = std::move(kv.second);
+                    mSettingsValueCache[r.idx] = std::move(val);
             }
+            mDisplayDirty = true;
         }
-        mSettingsValuesDirty = false;
-        mDisplayDirty = true;
     }).detach();
+}
+
+bool NanoMenu::settingsValueKnown(int nodeIdx) const {
+    {
+        std::lock_guard<std::mutex> lk(mSettingsValueMutex);
+        if (mSettingsValueCache.count(nodeIdx) != 0) return true;
+    }
+    return nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size() || !settingsRowStored(mSettingsNodes[nodeIdx]);
 }
 
 std::string NanoMenu::getSettingsCachedValue(int nodeIdx) const {
@@ -1229,6 +1246,7 @@ void NanoMenu::airplaneModeApply(bool on) {
 
 void NanoMenu::settingsToggleValue(int nodeIdx) {
     if (nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size()) return;
+    if (!settingsValueKnown(nodeIdx)) return;   // not read yet: there is nothing to turn round
     const auto& n = mSettingsNodes[nodeIdx];
     std::string cur = getSettingsCachedValue(nodeIdx);
     const bool isOn = settingrows::toggleIsOn(n.key, cur);
@@ -1279,26 +1297,30 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
 
 void NanoMenu::settingsCycleListValue(int nodeIdx, int direction) {
     if (nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size()) return;
+    if (!settingsValueKnown(nodeIdx)) return;   // not read yet: no place to step from
     const auto& n = mSettingsNodes[nodeIdx];
     auto opts = parseListOptions(settingsListOptions(n));
     if (opts.empty()) return;
-    std::string cur = getSettingsCachedValue(nodeIdx);
-    int curIdx = -1;
-    for (int i = 0; i < (int)opts.size(); i++) {
-        if (opts[i].value == cur) { curIdx = i; break; }
-    }
-    int newIdx = curIdx + direction;
-    if (newIdx < 0) newIdx = (int)opts.size() - 1;
-    if (newIdx >= (int)opts.size()) newIdx = 0;
-    if (!saveSetting(n.source, n.key, opts[newIdx].value)) {
+    const std::string cur = getSettingsCachedValue(nodeIdx);
+    std::vector<std::string> values, every;
+    for (const SettingListOption& o : opts) values.push_back(o.value);
+    for (const SettingListOption& o : parseListOptions(n.options)) every.push_back(o.value);
+    // A value that is none of the row's choices stays one more choice (settingrows::steppedChoice), but
+    // not one this platform leaves out (settingsListOptions).
+    if (!cur.empty() && settingrows::choiceIndex(every, cur) < 0) mSettingsUnlisted[nodeIdx] = cur;
+    const auto kept = mSettingsUnlisted.find(nodeIdx);
+    const std::string newVal = settingrows::steppedChoice(
+        values, kept == mSettingsUnlisted.end() ? std::string() : kept->second, cur, direction);
+    if (!saveSetting(n.source, n.key, newVal)) {
         mDisplayDirty = true;
         return;
     }
-    settingsCacheSaved(nodeIdx, opts[newIdx].value);
+    settingsCacheSaved(nodeIdx, newVal);
     if (n.key == "persist.sys.locale") {
         nanoInitLocaleFromSystem();
         buildMenu();
     }
+    if (n.key == "ui_night_mode") darkThemeApply(newVal);   // as the PS3 menus' row
     mDisplayDirty = true;
 }
 
@@ -1313,7 +1335,16 @@ void NanoMenu::settingsSetTextValue(int nodeIdx, const std::string& val) {
 // Input handling for MENU_SETTINGS
 // ---------------------------------------------------------------------------
 
+// A key while the page asks before an action that cannot be undone (Factory Reset): the shared
+// No / Yes question (NanoConfirm.h), which opens on No. Only Yes does it.
+void NanoMenu::settingsConfirmKey(nanoconfirm::Key k) {
+    if (mSettingsConfirm.key(k) == nanoconfirm::Result::Yes && mSettingsConfirm.target() == "factory_reset")
+        nanoseam::factoryreset::request();   // firmware: sys.gammaos.nano.factory_reset=1
+    mDisplayDirty = true;
+}
+
 void NanoMenu::handleSettingsTreeSelect() {
+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::A); return; }
     if (mSettingsTreeVisible.empty()) return;
     if (mSettingsTreeSelected < 0 ||
         mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
@@ -1333,6 +1364,7 @@ void NanoMenu::handleSettingsTreeSelect() {
         settingsCycleListValue(nodeIdx, 1);
         break;
     case SettingNodeType::kText: {
+        if (!settingsValueKnown(nodeIdx)) break;   // not read yet: the keyboard opens on the stored text
         mSettingsEditNodeIdx = nodeIdx;
         std::string prompt = node.label;
         std::string cur = getSettingsCachedValue(nodeIdx);
@@ -1359,7 +1391,8 @@ void NanoMenu::handleSettingsTreeSelect() {
             // worker, not the render thread (CU-MENU-A-3).
             std::thread([] { nanoseam::radios::resetRadios(); }).detach();
         } else if (node.id == "factory_reset") {
-            nanoseam::factoryreset::request();   // firmware: sys.gammaos.nano.factory_reset=1, as before
+            mSettingsConfirm.open(node.id);   // it erases everything: it asks first (settingsConfirmKey)
+            mDisplayDirty = true;
         } else if (node.id == "usb_mtp") {
             setUsbMode("mtp");    // kept up while a computer is connected (usbModeTick)
         } else if (node.id == "usb_charge") {
@@ -1378,18 +1411,26 @@ void NanoMenu::handleSettingsTreeSelect() {
 }
 
 void NanoMenu::handleSettingsTreeBack() {
+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::B); return; }
+    const int left = mSettingsNavStack.empty() ? -1 : mSettingsNavStack.back();
     if (!settingsTreePop()) {
         mMenuState = MENU_MAIN;
         mDisplayDirty = true;
+        return;
     }
+    // The cursor on the category just left (settingsTreePop puts a Player Number page's on its controller).
+    for (size_t i = 0; left < (int)mSettingsBuiltNodes && i < mSettingsTreeVisible.size(); i++)
+        if (mSettingsTreeVisible[i] == left) mSettingsTreeSelected = (int)i;
 }
 
 void NanoMenu::handleSettingsTreeUp() {
+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Up); return; }
     if (mSettingsTreeSelected > 0) mSettingsTreeSelected--;
     mDisplayDirty = true;
 }
 
 void NanoMenu::handleSettingsTreeDown() {
+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Down); return; }
     int maxIdx = (int)mSettingsTreeVisible.size() - 1;
     if (mSettingsTreeSelected < maxIdx) mSettingsTreeSelected++;
     mDisplayDirty = true;
@@ -1397,6 +1438,7 @@ void NanoMenu::handleSettingsTreeDown() {
 
 void NanoMenu::handleSettingsTreeLeft() {
     if (mSettingsTreeVisible.empty()) return;
+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Left); return; }
     if (mSettingsTreeSelected < 0 ||
         mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
     int nodeIdx = mSettingsTreeVisible[mSettingsTreeSelected];
@@ -1409,6 +1451,7 @@ void NanoMenu::handleSettingsTreeLeft() {
 
 void NanoMenu::handleSettingsTreeRight() {
     if (mSettingsTreeVisible.empty()) return;
+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Right); return; }
     if (mSettingsTreeSelected < 0 ||
         mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
     int nodeIdx = mSettingsTreeVisible[mSettingsTreeSelected];

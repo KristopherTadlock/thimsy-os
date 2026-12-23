@@ -310,7 +310,6 @@ void NanoMenu::initSettingsItems() {
     mSettingsTreeSelected = 0;
     mSettingsTreeScrollTop = 0;
     mSettingsEditNodeIdx = -1;
-    mSettingsValuesDirty = false;
     buildSettingsTree();
 }
 

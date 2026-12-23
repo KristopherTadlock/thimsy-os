@@ -2659,6 +2659,7 @@
  "Wireless": "Ασύρματο",
  "Wireless (Wi-Fi)": "Ασύρματο (Wi-Fi)",
  "Wireless Debugging": "Ασύρματος εντοπισμός σφαλμάτων",
+ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "Επιτρέπει τον εντοπισμό σφαλμάτων μέσω Wi-Fi σε δίκτυο που επιτρέπετε. Σε αυτή την έκδοση κάθε υπολογιστής σε αυτό το δίκτυο μπορεί να συνδεθεί χωρίς σύζευξη: απενεργοποιήστε το σε δημόσιο Wi-Fi.",
  "Wireless Stereo Headset Settings": "Ρυθμίσεις ασύρματων στερεοφωνικών ακουστικών",
  "Workgroup": "Workgroup",
  "Workgroup or domain (usually blank)": "Workgroup ή domain (συνήθως κενό)",
