@@ -263,7 +263,8 @@ def _javac_major(javac):
 def java_tools():
     """(javac, java) for Java 11 or later: the PATH's, JAVA_HOME's, or the AOSP tree's prebuilt
     JDK (AOSP, or /aosp/gammaos in the thimsy-aosp distro), so a Java check runs where no JDK is
-    installed; an older JDK is passed over; (None, None) when none has both."""
+    installed; an older JDK is passed over; (None, None) when none has both. With THIMSY_NEED_JAVA=1
+    (GitHub) that fails instead: a skip would leave every Java check unrun and the run green."""
     dirs = []
     if shutil.which("javac") and shutil.which("java"):
         dirs.append(os.path.dirname(shutil.which("javac")))
@@ -276,6 +277,9 @@ def java_tools():
         javac, java = os.path.join(d, "javac"), os.path.join(d, "java")
         if os.path.isfile(javac) and os.path.isfile(java) and _javac_major(javac) >= 11:
             return javac, java
+    if os.environ.get("THIMSY_NEED_JAVA") == "1":
+        raise AssertionError("THIMSY_NEED_JAVA=1, but no JDK 11 or later on PATH, in JAVA_HOME or in "
+                             "the AOSP tree's prebuilts")
     return None, None
 
 
