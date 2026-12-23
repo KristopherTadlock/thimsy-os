@@ -25,43 +25,25 @@
 
 #include <algorithm>
 
-std::vector<std::string> nanoPkgListRead(const char* baseProp) {
-    std::vector<std::string> out;
-    auto addFrom = [&](const char* raw) {
-        std::string s(raw);
-        size_t start = 0;
-        while (start <= s.size()) {
-            size_t comma = s.find(',', start);
-            size_t end = (comma == std::string::npos) ? s.size() : comma;
-            std::string tok = s.substr(start, end - start);
-            size_t a = tok.find_first_not_of(" \t");
-            size_t b = tok.find_last_not_of(" \t");
-            if (a != std::string::npos) {
-                tok = tok.substr(a, b - a + 1);
-                if (!tok.empty()) out.push_back(tok);
-            }
-            if (comma == std::string::npos) break;
-            start = comma + 1;
-        }
-    };
+#include "NanoKeepRule.h"
+
+namespace {
+
+std::string storeGet(const std::string& key) {
     char v[PROPERTY_VALUE_MAX];
-    property_get(baseProp, v, "");
-    addFrom(v);
-    for (int i = 1; ; i++) {
-        char key[96];
-        snprintf(key, sizeof key, "%s_%d", baseProp, i);
-        property_get(key, v, "");
-        if (v[0] == '\0') break;   // first empty continuation ends the list (matches the framework reader)
-        addFrom(v);
-    }
-    return out;
+    property_get(key.c_str(), v, "");
+    return v;
+}
+
+}  // namespace
+
+std::vector<std::string> nanoPkgListRead(const char* baseProp) {
+    // NanoKeepRule.h's reader, which thimsy-padd and thimsy-session run on their own store.
+    return android::keeprule::listRead(storeGet, baseProp);
 }
 
 bool nanoPkgListHas(const char* baseProp, const std::string& pkg) {
-    if (pkg.empty()) return false;
-    for (const auto& p : nanoPkgListRead(baseProp))
-        if (p == pkg) return true;
-    return false;
+    return android::keeprule::listHas(storeGet, baseProp, pkg);
 }
 
 void nanoPkgListSet(const char* baseProp, const std::string& pkg, bool enable) {

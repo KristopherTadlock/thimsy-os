@@ -12,12 +12,12 @@
 #include <utility>
 
 #include "NanoBackHold.h"
+#include "NanoKeepRule.h"
 #include "NanoTwoFingerTap.h"
 #include "NanoRumbleRoute.h"
 #include "core/PadClass.h"
 #include "core/Xform.h"
 #include "thimsy/padd_protocol.h"
-#include "thimsy/pkg_list.h"
 
 namespace padd {
 
@@ -25,11 +25,13 @@ namespace pp = thimsy::padd;
 namespace pm = android::padmerge;
 
 // The keys padd reads by thimsy/padd_protocol.h's names are the ones Nano's rows and gammapad use
-// (nano/NanoPadMerge.h, nano/NanoRumbleRoute.h).
+// (nano/NanoPadMerge.h, nano/NanoRumbleRoute.h, nano/NanoKeepRule.h).
 static_assert(std::string_view(pp::kMergeKey) == pm::kMergeKey, "Merge Controllers");
 static_assert(pm::kMaxPlayers == pp::kMaxPublishedPlayers, "the numbers Nano offers are the ones padd publishes");
 static_assert(std::string_view(pp::kVibrationDeviceKey) == android::rumbleroute::kVibrationDeviceKey,
               "the Vibration Device");
+static_assert(std::string_view(pp::kKeepRunningPkgsKey) == android::keeprule::kBackgroundPkgsKey,
+              "Keep Running in Background");
 static_assert(pm::PlayerPlan::kBuiltIn == Players::kBuiltIn, "the built-in pad is player 1");
 
 Router::Router(PadSpec spec, RouterHost* host) : spec_(std::move(spec)), host_(host) {}
@@ -606,9 +608,9 @@ void Router::goHome(bool quitSent) {
     // nothing could, so the quit is what brings Nano back.
     if (s.overlay) {
         const std::string pkg = host_->get(pp::kGamePackageKey);
-        const thimsy::PkgListGet get = [this](const std::string& k) { return host_->get(k); };
-        s.keepRunning = host_->get(pp::kKeepRunningKey) == "1" && !thimsy::neverKept(pkg) &&
-                        thimsy::pkgListHas(get, pp::kKeepRunningPkgsKey, pkg);
+        const auto get = [this](const std::string& k) { return host_->get(k); };
+        s.keepRunning = host_->get(pp::kKeepRunningKey) == "1" && !android::keeprule::neverKept(pkg) &&
+                        android::keeprule::listHas(get, pp::kKeepRunningPkgsKey, pkg);
     }
     const backhold::Plan p = backhold::plan(s);
     if (p.raise) {

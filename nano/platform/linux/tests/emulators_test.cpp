@@ -99,16 +99,15 @@ const char kSeedlessDef[] = R"({"schema": 1, "id": "seedlessds", "name": "Seedle
   "launch": {"linux": [{"id": "seedlessds", "argv": ["/usr/bin/seedlessds", "{file.path}"],
                         "env": {"HOME": "/storage"}, "hook": "linked", "sdl": true}]}})";
 
-// mods/emulators/joey64.json and joey64-app.json, cut down (CU-JOEY64-LINUX-2).
+// mods/emulators/joey64.json, cut down (CU-JOEY64-LINUX-2).
 const char kJoey64Def[] = R"({"schema": 1, "id": "joey64", "name": "Joey64", "kind": "standalone",
   "packages": ["com.joeysretro.joey64"], "systems": ["n64", "n64dd"], "extensions": [".z64", ".ndd"],
   "config": {"home": "/storage/.local/share/joey64"},
   "bios": [{"slot": "joey64", "dir": "{card}/emulator_config/joey64/bios", "no_card_dir": "{home}/files/bios"}],
   "defaults": [{"system": "n64"}, {"system": "n64dd"}],
   "launch": {"linux": [{"id": "joey64", "argv": ["/usr/share/thimsy/joey64/joey64-run", "{file.path}"],
-                        "sdl": true, "hook": "linked"}]}})";
-const char kJoey64AppDef[] = R"({"schema": 1, "id": "joey64-app", "name": "Joey64", "kind": "app",
-  "launch": {"linux": [{"id": "joey64-app", "argv": ["/usr/share/thimsy/joey64/joey64-run"], "sdl": true}]}})";
+                        "sdl": true, "hook": "linked"},
+                       {"id": "app", "argv": ["/usr/share/thimsy/joey64/joey64-run"], "sdl": true, "hook": "linked"}]}})";
 
 class EmulatorsTest : public ::testing::Test {
  protected:
@@ -890,7 +889,6 @@ TEST_F(DefinitionsTest, ADeviceSpecificDefaultStillWins) {
 TEST_F(DefinitionsTest, Joey64IsTheN64DefaultOnEveryDeviceAndAnApplication) {
     define(emudefs::kImageDir, "retroarch", kRetroarchDefaults);
     define(emudefs::kImageDir, "joey64", kJoey64Def);
-    define(emudefs::kImageDir, "joey64-app", kJoey64AppDef);
     define(emudefs::kImageDir, "mupen64plus", kMupenDefaults);
     install("/usr/bin/mupen64plus");
     installCore("fceumm");
@@ -910,7 +908,7 @@ TEST_F(DefinitionsTest, Joey64IsTheN64DefaultOnEveryDeviceAndAnApplication) {
         ASSERT_TRUE(apps.has_value());
         std::vector<std::string> got;
         for (const nanoplat::ListedApp& a : *apps) got.push_back(a.package + "=" + a.label);
-        EXPECT_EQ(got, (std::vector<std::string>{"emu:joey64-app=Joey64"})) << ram;
+        EXPECT_EQ(got, (std::vector<std::string>{"com.joeysretro.joey64=Joey64"})) << ram;
         EXPECT_TRUE(make({"rk3566", ram})->appInstalled("com.joeysretro.joey64")) << ram;
     }
 }

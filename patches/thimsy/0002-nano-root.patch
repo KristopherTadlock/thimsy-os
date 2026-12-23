@@ -47054,6 +47054,78 @@ index fb225e75288..0cc7ed3bbec 100644
  std::string serialize(const Value& v, bool pretty = true);
  
  } // namespace njson
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoKeepRule.h b/frameworks/base/cmds/gammaos-nano/NanoKeepRule.h
+new file mode 100644
+index 00000000000..a0446de1ecb
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoKeepRule.h
+@@ -0,0 +1,66 @@
++// SPDX-License-Identifier: Apache-2.0 OR MIT
++// Copyright (C) 2026 The Thimsy OS Project
++//
++// Keep Running in Background's rule (parity item 19; docs/linux/DECISIONS.md KEEPRUN-1,
++// CU-GROUP-PARITY-B-1): which packages are on its list, and which are never kept whatever the list
++// says. Nano's launch guard and package lists, thimsy-padd's Back hold and thimsy-session's park read
++// this one copy, so it is Apache-2.0 OR MIT (decision I5).
++//
++// A per-app package list is a comma-separated value in <base>, continued in <base>_1, <base>_2, ... so
++// a long list fits the ~91-character value cap (NanoPkgList.h writes them). Header only and plain C++:
++// the store is read through GET (std::string(const std::string& key)), at a launch or an event, never
++// per frame.
++#pragma once
++
++#include <string>
++#include <vector>
++
++namespace android {
++namespace keeprule {
++
++// Keep Running in Background's list, written by an app's options.
++constexpr const char kBackgroundPkgsKey[] = "persist.gammaos.nano.background_pkgs";
++
++// Continuations read at most (a few hundred packages), so a store that answers every key ends too.
++constexpr int kMaxParts = 64;
++
++// The list's packages in order, trimmed, empty items left out. The first empty continuation ends it; an
++// empty base does not (its continuations are read, as Nano always has).
++template <typename Get>
++std::vector<std::string> listRead(const Get& get, const std::string& base) {
++    std::vector<std::string> out;
++    for (int part = 0; part <= kMaxParts; part++) {
++        const std::string value = get(part == 0 ? base : base + "_" + std::to_string(part));
++        if (part > 0 && value.empty()) break;
++        for (size_t start = 0; start <= value.size();) {
++            size_t end = value.find(',', start);
++            if (end == std::string::npos) end = value.size();
++            const std::string item = value.substr(start, end - start);
++            const size_t first = item.find_first_not_of(" \t");
++            if (first != std::string::npos)
++                out.push_back(item.substr(first, item.find_last_not_of(" \t") - first + 1));
++            start = end + 1;
++        }
++    }
++    return out;
++}
++
++// Whether PKG is on the list by its whole name (an empty PKG never is).
++template <typename Get>
++bool listHas(const Get& get, const std::string& base, const std::string& pkg) {
++    if (pkg.empty()) return false;
++    for (const std::string& p : listRead(get, base))
++        if (p == pkg) return true;
++    return false;
++}
++
++// RetroArch and the DS player (DraStic) are never kept running behind the home: they quit and save on
++// ESC. Their package names contain "retroarch" or "drastic", in any case.
++inline bool neverKept(const std::string& pkg) {
++    std::string low;
++    for (char c : pkg) low += (c >= 'A' && c <= 'Z') ? static_cast<char>(c + 32) : c;
++    return low.find("retroarch") != std::string::npos || low.find("drastic") != std::string::npos;
++}
++
++}  // namespace keeprule
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoLaunch.cpp b/frameworks/base/cmds/gammaos-nano/NanoLaunch.cpp
 new file mode 100644
 index 00000000000..0ef69932ca7
@@ -48053,10 +48125,10 @@ index 00000000000..dafc3384a6f
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoLaunchGuard.h b/frameworks/base/cmds/gammaos-nano/NanoLaunchGuard.h
 new file mode 100644
-index 00000000000..d692f52a79d
+index 00000000000..13a99c50b5f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoLaunchGuard.h
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,141 @@
 +// Launch guard (item launchhang): what a launch from Nano does about the app that is already
 +// running, decided from the state alone, so a hung or leftover instance never blocks the next
 +// launch (owner, 2026-12-09: a RetroArch game that hung left every later game stuck until
@@ -48068,6 +48140,8 @@ index 00000000000..d692f52a79d
 +
 +#include <cstdint>
 +#include <string>
++
++#include "NanoKeepRule.h"   // RetroArch and the DS player, by package name
 +
 +namespace nanolaunchguard {
 +
@@ -48120,11 +48194,8 @@ index 00000000000..d692f52a79d
 +    int escWaitMs = 0;        // for EscThenForceStop
 +};
 +
-+inline bool isEscApp(const std::string& pkg) {
-+    std::string p;
-+    for (char c : pkg) p += (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
-+    return p.find("retroarch") != std::string::npos || p.find("drastic") != std::string::npos;
-+}
++// The apps that quit and save on ESC, which is why Keep Running never keeps them: one list.
++inline bool isEscApp(const std::string& pkg) { return android::keeprule::neverKept(pkg); }
 +
 +// Whether a launch is a game's or an app's, for what a failed one is called ("The game did not start"
 +// or "The app did not start"): LAUNCH_GAME is sys.gammaos.nano.launch_game.

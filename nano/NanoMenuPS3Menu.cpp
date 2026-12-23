@@ -46,6 +46,7 @@
 #include "NanoMenuDrm.h"   // sDrmGlRotation / sDrmRotationDeg for ticker scissor
 #include "NanoMenuUtils.h" // setLaunchRomPath for the Applications launch
 #include "NanoLaunchCommit.h" // commitLaunch: the launch handshake's writes
+#include "NanoKeepRule.h"  // Keep Running in Background's list, shared with thimsy-padd and thimsy-session
 #include "NanoPkgList.h"   // the per-app package lists (Dual-Stack Display's and the rest)
 #include "shade/GlobalShaderModel.h" // the global shaders' types, parameters, files and status (W26-shaders)
 #include "shade/ShadeFileIo.h" // the files a custom preset's values are kept in (9.6)
@@ -14072,7 +14073,7 @@ void NanoMenu::closePs3Dialog(bool apply) {
 // platforms, which read the same lists at a launch; CU-DUAL-PANEL-8).
 
 static const char* kPrimaryScreenProp = "persist.gammaos.nano.primary_pkgs";
-static const char* kBackgroundProp  = "persist.gammaos.nano.background_pkgs";
+using android::keeprule::kBackgroundPkgsKey;   // Keep Running in Background's, read by thimsy-padd and the session too
 // kPinnedAppsProp is defined near the top of this file (buildPs3Cats uses it before this point).
 
 bool NanoMenu::dualstackHas(const std::string& pkg) { return nanoPkgListHas(kDualstackPkgsProp, pkg); }
@@ -14104,9 +14105,9 @@ bool NanoMenu::backgroundHas(const std::string& pkg) {
     // Only where the platform can keep an app behind the home (Cap::KeepRunning; Linux: the
     // keep-running marker and MemTotal above the low-memory cutoff, parity items 6 and 19). A list
     // restored from another device is ignored elsewhere, so every way home closes the app there.
-    return menurows::backgroundKept(nanoPkgListHas(kBackgroundProp, pkg), mRowCaps);
+    return menurows::backgroundKept(nanoPkgListHas(kBackgroundPkgsKey, pkg), mRowCaps);
 }
-void NanoMenu::backgroundSet(const std::string& pkg, bool enable) { nanoPkgListSet(kBackgroundProp, pkg, enable); }
+void NanoMenu::backgroundSet(const std::string& pkg, bool enable) { nanoPkgListSet(kBackgroundPkgsKey, pkg, enable); }
 
 // Pinned apps: a Game-home shortcut list of user-chosen apps, package-keyed. Reuses the same
 // ~91-char-safe indexed sysprop list infra (base + _1/_2/...) as the primary-screen allowlist, so

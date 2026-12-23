@@ -2384,9 +2384,7 @@ void NanoMenu::overlayQuitToHome(bool keepApp) {
     std::string pkg = mOverlayPausedPkg;
     mOverlayPausedPkg.clear();
     unlink(kOverlayFrozenMarker);
-    bool isGame = !pkg.empty() &&
-        (pkg.find("retroarch") != std::string::npos ||
-         pkg.find("drastic") != std::string::npos);
+    const bool isGame = nanolaunchguard::isEscApp(pkg);   // quits and saves on ESC; never kept
     // Per-app "Keep Running in Background": leave the app alive when exiting to the menu so it can
     // resume warm. We still return to the launcher (raise the overlay wallpaper / hide to the DRM
     // home), we just skip the ESC/force-stop below. Explicit Kill All / Kill Background still stop it.

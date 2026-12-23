@@ -650,6 +650,11 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "NanoLaunchGuard.h": {
+   "includes": [
+    "nano:NanoKeepRule.h"
+   ]
+  },
   "NanoM64Library.cpp": {
    "includes": [
     "lib:zlib:zlib.h",
@@ -1375,6 +1380,7 @@
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
+    "nano:NanoKeepRule.h",
     "nano:NanoLaunch.h",
     "nano:NanoLaunchCommit.h",
     "nano:NanoMenu.h",
@@ -1899,6 +1905,7 @@
   },
   "NanoPkgList.cpp": {
    "includes": [
+    "nano:NanoKeepRule.h",
     "nano:NanoPkgList.h",
     "shim:compat/include/cutils/properties.h"
    ]
@@ -6466,6 +6473,13 @@
     "nano:NanoJson.h"
    ]
   },
+  "test/unit/NanoKeepRule_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoKeepRule.h",
+    "nano:NanoLaunchGuard.h"
+   ]
+  },
   "test/unit/NanoLaunchDisk_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10559,6 +10573,12 @@
   "test/unit/NanoJson_test.cpp": {
    "modules": [
     "gammaos_nano_json_fastmath_tests",
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoKeepRule_test.cpp": {
+   "modules": [
     "gammaos_nano_unit_tests"
    ],
    "needs": {}
