@@ -365,10 +365,45 @@ def sleep_until(deadline: float) -> None:
         time.sleep(delay)
 
 
+# What the session, and through it every child, gets of the caller's environment. A proxy, a sound
+# card or a THIMSY_ variable of the machine running the tests would otherwise stand in for one the
+# session failed to set.
+ENV_KEPT = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LD_LIBRARY_PATH", "ASAN_OPTIONS", "LSAN_OPTIONS",
+            "UBSAN_OPTIONS")
+
+
+def kill_leftovers(root: str) -> None:
+    """Ends every process a session of this root left running (padd outlives it, as do the other
+    stand-ins it does not stop). They are found by the THIMSY_ROOT the session gives each child, a
+    folder of this test alone, and never by a pid file: one that is empty, or names a pid used again,
+    would aim the kill at the test runner's own group or at a stranger."""
+    mark = ("THIMSY_ROOT=" + root).encode()
+    for _ in range(100):
+        left = []
+        for name in os.listdir("/proc"):
+            if not name.isdigit():
+                continue
+            try:
+                with open("/proc/%s/environ" % name, "rb") as f:
+                    if mark in f.read().split(b"\0"):
+                        left.append(int(name))
+            except OSError:
+                pass   # gone meanwhile, or another user's
+        if not left:   # one that has died shows no environment any more
+            return
+        for pid in left:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        time.sleep(0.02)
+
+
 class SessionCase(unittest.TestCase):
     proc = None
     tmp = None
     r = None
+    stderr = None
 
     @classmethod
     def prepare(cls, r: Root) -> None:
@@ -379,9 +414,10 @@ class SessionCase(unittest.TestCase):
         if not BIN:
             raise unittest.SkipTest("THIMSY_SESSION_BIN is not set (run through make e2e)")
         cls.tmp = tempfile.TemporaryDirectory(prefix="thimsy-session-e2e-")
+        cls.addClassCleanup(cls.clean_up)   # also when the lines below raise: no tearDownClass then
         cls.r = build_root(cls.tmp.name)
         cls.prepare(cls.r)
-        env = dict(os.environ)
+        env = {k: v for k, v in os.environ.items() if k in ENV_KEPT}
         cls.stderr = open(os.path.join(cls.tmp.name, "stderr.log"), "w")
         cls.proc = subprocess.Popen([BIN, "--root", cls.r.root, "--fake-hw", "--tooldir", cls.r.tools],
                                     stdin=subprocess.DEVNULL, stdout=cls.stderr, stderr=cls.stderr, env=env)
@@ -392,29 +428,43 @@ class SessionCase(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls) -> None:
-        if cls.proc and cls.proc.poll() is None:
+        """Stops the session as init does, and fails the class when it had died before, does not
+        stop, ends with an error or left a sanitizer report. clean_up runs after this."""
+        if not cls.proc:
+            return
+        ended = cls.proc.poll()
+        trouble = "" if ended is None else "had ended before the tests did (%d)" % ended
+        if ended is None:
             cls.proc.send_signal(signal.SIGTERM)
             try:
-                cls.proc.wait(timeout=30)
+                code = cls.proc.wait(timeout=30)
+                if code != 0:
+                    trouble = "ended with %d after SIGTERM" % code
             except subprocess.TimeoutExpired:
                 cls.proc.kill()
                 cls.proc.wait()
+                trouble = "did not stop within 30 s of SIGTERM"
+        # Sanitizer reports land on stderr.
+        with open(os.path.join(cls.tmp.name, "stderr.log"), errors="replace") as f:
+            err = f.read()
+        if "ERROR: AddressSanitizer" in err or "runtime error" in err or "LeakSanitizer" in err:
+            sys.stderr.write(err)
+            raise AssertionError("sanitizer report from thimsy-session")
+        if trouble:
+            sys.stderr.write(err)
+            raise AssertionError("thimsy-session %s; its log ends:\n%s" % (
+                trouble, "\n".join(cls.r.read("/run/thimsy/log/session.log").splitlines()[-20:])))
+
+    @classmethod
+    def clean_up(cls) -> None:
+        if cls.proc and cls.proc.poll() is None:   # only when setUpClass failed
+            cls.proc.kill()
+            cls.proc.wait()
         if cls.r:
-            # thimsy-padd outlives the session (rcK stops it on a device).
-            try:
-                os.kill(int(cls.r.read("/run/thimsy/padd.pid").strip() or "0"), signal.SIGKILL)
-            except (OSError, ValueError):
-                pass
-        if cls.proc:
+            kill_leftovers(cls.r.root)
+        if cls.stderr:
             cls.stderr.close()
-            # Sanitizer reports land on stderr.
-            with open(os.path.join(cls.tmp.name, "stderr.log")) as f:
-                err = f.read()
-            if "ERROR: AddressSanitizer" in err or "runtime error" in err or "LeakSanitizer" in err:
-                sys.stderr.write(err)
-                raise AssertionError("sanitizer report from thimsy-session")
-        if cls.tmp:
-            cls.tmp.cleanup()
+        cls.tmp.cleanup()
 
     # helpers
     def commands(self):
@@ -476,17 +526,22 @@ class SessionCase(unittest.TestCase):
     def deferred_starts(self) -> int:
         return self.log().count("deferred services starting")
 
+    def logged_at(self, text: str) -> float:
+        """The session's own clock (seconds) on the first log line holding text."""
+        return float([x for x in self.log().splitlines() if text in x][0].split(" ", 1)[0])
+
     _barrier_seq = 900000
 
     def sync(self) -> None:
         """Prove the session has processed everything queued before this call, and has ticked
-        since: two barrier requests (ejecting a volume that does not exist changes nothing),
-        each answered in turn. One answer could be written in the same epoll batch as the
-        event under test, before that event's own descriptor was reached; the second request
-        is only read on a later turn of the loop, after that batch and a tick, so by its
-        answer the event has been handled and any restart it made due has been spawned.
+        since: three barrier requests (ejecting a volume that does not exist changes nothing),
+        each answered in turn. The first may be read in a batch epoll returned before the event
+        under test was there. The next batch holds that event, but the second request can be
+        read in it too, before the event's own descriptor. The third is only read on a later
+        turn of the loop, after that batch and a tick, so by its answer the event has been
+        handled and any restart it made due has been spawned.
         This is what a negative assertion ("nothing happened") waits for, never a sleep."""
-        for _ in range(2):
+        for _ in range(3):
             SessionCase._barrier_seq += 1
             seq = SessionCase._barrier_seq
             self.set_prop("sys.thimsy.session.request", "%d:eject:FFFF-FFFF" % seq)
@@ -544,6 +599,8 @@ class BootDrivesKeysAndRequests(SessionCase):
         self.sync()   # the second first frame handled: the deferred services still ran once
         self.assertEqual(self.deferred_starts(), 1)
         self.assertEqual(self.ran("rcD"), ["rcD start"])
+        # By the first frame, and not by the fallback 30 s after Nano's start (Supervisor.h).
+        self.assertLess(self.logged_at("deferred services starting") - self.logged_at("nano started ("), 29.5)
         self.assertTrue(os.path.exists(self.r.p("/run/thimsy/session/deferred-started")))
         # Nano's control keys set sys.boot_completed at its first frame (G9-11); the session never.
         self.assertFalse(os.path.exists(self.r.p("/run/thimsy/props/sys.boot_completed")))
@@ -654,7 +711,7 @@ class BootDrivesKeysAndRequests(SessionCase):
         # a 300 ms press still sleeps.
         self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 600\n")
         wait_for(lambda: self.prop("sys.thimsy.key.power_long") == "1", what="long press")
-        self.assertEqual(self.ran("poweroff"), [])
+        self.assertNotIn("poweroff requested", self.r.read("/dev/kmsg"))
         before = self.log().count("sleep: suspend")
         self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 300\n")
         wait_for(lambda: self.log().count("sleep: suspend") > before, what="the short press's sleep")
@@ -712,6 +769,7 @@ class BootDrivesKeysAndRequests(SessionCase):
 
     def test_11_padd_is_started_again_when_it_dies(self):
         pid = int(self.r.read("/run/thimsy/padd.pid").strip())
+        self.assertGreater(pid, 1)
         os.kill(pid, signal.SIGKILL)
         wait_for(lambda: len(self.ran("thimsy-padd")) == 2, what="padd restart")
         self.assertNotEqual(int(self.r.read("/run/thimsy/padd.pid").strip()), pid)
@@ -723,8 +781,9 @@ class BootDrivesKeysAndRequests(SessionCase):
 
 
 class LateEmmc(SessionCase):
-    """An eMMC whose nodes appear after Nano started (a host controller that probes late): Nano is
-    started again, and its new plan masks them (security-3)."""
+    """An eMMC whose nodes appear after Nano started (a host controller that probes late), the disk
+    first and its partitions later: Nano is started again each time, and its new plan masks them
+    (security-3)."""
 
     saved = {}
 
@@ -744,32 +803,48 @@ class LateEmmc(SessionCase):
         self.assertEqual(self.r.read("/run/thimsy/session/jail.dirs").split(), ["/sys/class/typec", "/sys/kernel/config"])
         self.sync()
         self.assertEqual(self.nano_starts(), 1)
-        for n, data in self.saved.items():
-            with open(self.r.p("/dev/" + n), "wb") as f:
-                f.write(data)
+        def appear(*names):
+            for n in names:
+                with open(self.r.p("/dev/" + n), "wb") as f:
+                    f.write(self.saved[n])
+
+        appear("mmcblk0")
         self.uevent("add", "mmcblk0", "disk")
-        wait_for(lambda: len(self.ran("thimsy-nano")) == 2, what="Nano started again")
-        wait_for(lambda: self.r.read("/run/thimsy/session/jail.plan").split() ==
-                 ["/dev/mmcblk0", "/dev/mmcblk0boot0", "/dev/mmcblk0p1"], what="the new plan")
+        wait_for(lambda: self.nano_starts() == 2, what="Nano started again")
+        self.assertEqual(self.r.read("/run/thimsy/session/jail.plan").split(), ["/dev/mmcblk0"])
         self.assertIn("eMMC nodes appeared after Nano started", self.log())
-        self.uevent("add", "mmcblk0p1", "partition")   # already masked: no third start
+        # The partitions a moment later: a second restart, or Android's data would stay reachable.
+        appear("mmcblk0boot0", "mmcblk0p1")
+        self.uevent("add", "mmcblk0p1", "partition")
+        wait_for(lambda: self.nano_starts() == 3, what="Nano started for the partitions")
+        self.assertEqual(self.r.read("/run/thimsy/session/jail.plan").split(),
+                         ["/dev/mmcblk0", "/dev/mmcblk0boot0", "/dev/mmcblk0p1"])
+        self.uevent("add", "mmcblk0p1", "partition")   # already masked: no fourth start
         self.uevent_barrier()
-        self.assertEqual(self.nano_starts(), 2)
+        self.sync()
+        self.assertEqual(self.nano_exits(), 2)
+        self.assertEqual(self.nano_starts(), 3)
 
 
 class RespawnedSession(SessionCase):
-    """A session started again by init later in the boot: Nano from the old session is stopped,
-    so is a check (fsck) it left running, the deferred services are not run again, and a drive
-    still mounted is adopted, not remounted."""
+    """A session started again by init later in the boot: Nano from the old session is stopped
+    (this one ignores SIGTERM, so by SIGKILL), so is a check (fsck) it left running, padd is taken
+    over, the deferred services are not run again, and a drive still mounted is adopted, not
+    remounted."""
 
     orphan = None
     orphan_fsck = None
+    padd = None
 
     @classmethod
     def prepare(cls, r: Root) -> None:
-        cls.orphan = subprocess.Popen(["thimsy-nano-left-over", "60"], executable="/bin/sleep",
-                                      start_new_session=True)
+        cls.orphan = subprocess.Popen(["thimsy-nano-left-over", "600"], executable="/bin/sleep",
+                                      start_new_session=True,
+                                      preexec_fn=lambda: signal.signal(signal.SIGTERM, signal.SIG_IGN))
         r.write("/run/thimsy/nano.pid", "%d\n" % cls.orphan.pid)
+        cls.padd = subprocess.Popen(["thimsy-padd-left-over", "600"], executable="/bin/sleep",
+                                    start_new_session=True)
+        r.write("/run/thimsy/padd.pid", "%d\n" % cls.padd.pid)
         cls.orphan_fsck = subprocess.Popen(["fsck.exfat-left-over", "60"], executable="/bin/sleep",
                                            start_new_session=True)
         r.write("/run/thimsy/session/fsck/mmcblk3p1.pid", "%d\n" % cls.orphan_fsck.pid)
@@ -794,11 +869,15 @@ class RespawnedSession(SessionCase):
             cls.orphan_fsck.kill()
         if cls.orphan_fsck:
             cls.orphan_fsck.wait()
+        if cls.padd and cls.padd.poll() is None:
+            cls.padd.kill()
+        if cls.padd:
+            cls.padd.wait()
         super().tearDownClass()
 
     def test_respawn(self):
-        self.orphan.wait(timeout=30)  # stopped by the new session
-        self.orphan_fsck.wait(timeout=30)   # and the check it left (device-safety-4)
+        self.assertEqual(self.orphan.wait(timeout=30), -signal.SIGKILL)  # stopped by the new session
+        self.assertEqual(self.orphan_fsck.wait(timeout=30), -signal.SIGTERM)   # and its check (device-safety-4)
         self.assertFalse(os.path.exists(self.r.p("/run/thimsy/session/fsck/mmcblk3p1.pid")))
         self.assertIn("left by an earlier session", self.log())
         wait_for(lambda: self.ran("thimsy-nano"), what="Nano")
@@ -816,6 +895,42 @@ class RespawnedSession(SessionCase):
         wait_for(lambda: self.prop("sys.thimsy.boot.deferred_done") == "1",
                  what="deferred_done once rcD's breadcrumb lands")
         self.assertIn("deferred services finished before this session", self.log())
+        # The padd it found is kept, and its end is heard: one of the session's own follows.
+        self.assertIn("thimsy-padd runs as %d" % self.padd.pid, self.log())
+        self.assertNotIn("thimsy-padd started", self.log())
+        self.padd.kill()
+        self.padd.wait()
+        wait_for(lambda: self.log().count("thimsy-padd started") == 1, what="padd started after the kept one's end")
+
+
+class PidFilesNameAStranger(SessionCase):
+    """A session respawned over pid files whose processes are gone and whose number another process
+    has now: it is neither stopped as an old Nano or an old check, nor taken for padd (the pad would
+    stay dead for the boot, with no padd running and none started)."""
+
+    stranger = None
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        cls.stranger = subprocess.Popen(["sleep", "600"], start_new_session=True)
+        for rel in ("nano.pid", "padd.pid", "session/fsck/mmcblk3p1.pid"):
+            r.write("/run/thimsy/" + rel, "%d\n" % cls.stranger.pid)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if cls.stranger:
+            cls.stranger.kill()
+            cls.stranger.wait()
+        super().tearDownClass()
+
+    def test_the_stranger_is_left_alone_and_padd_is_started(self):
+        # All three decided before "started" (SessionCase.setUpClass).
+        self.assertIsNone(self.stranger.poll())
+        self.assertNotIn("left by an earlier session", self.log())
+        self.assertNotIn("thimsy-padd runs as", self.log())
+        self.assertEqual(self.log().count("thimsy-padd started"), 1)
+        self.assertNotEqual(int(self.r.read("/run/thimsy/padd.pid").strip()), self.stranger.pid)
+        self.assertEqual(self.nano_starts(), 1)
 
 
 class RespawnedAfterRcD(SessionCase):
@@ -1470,6 +1585,10 @@ class UsbTransfer(SessionCase):
     def usb_log(self) -> str:
         return self.r.read("/run/fake-hw/usb.log")
 
+    def umtprd_log(self) -> str:
+        """The session's own lines about the responder: written as it acts, unlike the tool's."""
+        return "\n".join(x for x in self.log().splitlines() if " Usb: umtprd " in x)
+
     def gadget(self, rel: str) -> str:
         return self.r.read(self.GADGET + "/" + rel).strip()
 
@@ -1483,11 +1602,12 @@ class UsbTransfer(SessionCase):
         self.assertRegex(self.gadget("strings/0x409/serialnumber"), r"^[0-9A-F]{16}$")
         self.assertEqual(self.gadget("max_speed"), "high-speed")
         self.assertTrue(os.path.islink(self.r.p(self.GADGET + "/configs/c.1/ffs.mtp")))
-        self.assertEqual(self.ran("umtprd"), [])
+        self.assertNotIn("started", self.umtprd_log())
         # A charger is not a computer.
         self.cable("USB=0\nDCP=1\n")
         wait_for(lambda: self.prop("sys.thimsy.usb.state") == "charger", what="a charger")
-        self.assertEqual(self.ran("umtprd"), [])
+        self.sync()
+        self.assertNotIn("started", self.umtprd_log())
         # A computer: a config, the responder and the UDC's bind.
         self.cable("USB=1\nSDP=1\n")
         wait_for(lambda: self.ran("umtprd"), what="umtprd started")
@@ -1500,14 +1620,16 @@ class UsbTransfer(SessionCase):
         self.assertEqual(conf.count("storage "), 16)
         wait_for(lambda: self.gadget("UDC") == "fcc00000.usb", what="the UDC bound")
         pid = int(self.r.read("/run/thimsy/usb/umtprd.pid").strip())
-        self.assertEqual(self.prop("sys.thimsy.usb.responder"), str(pid))
-        self.assertEqual(self.prop("sys.thimsy.usb.state"), "connecting")
+        wait_for(lambda: self.prop("sys.thimsy.usb.responder") == str(pid), what="the responder named")
+        wait_for(lambda: self.prop("sys.thimsy.usb.state") == "connecting", what="connecting")
         # The host configures the device.
         self.r.write("/sys/class/udc/fcc00000.usb/state", "configured\n")
         wait_for(lambda: self.prop("sys.thimsy.usb.state") == "connected", what="connected")
         self.set_prop("sys.thimsy.session.request", "1:usb:transfer:on")
         wait_for(lambda: self.prop("sys.thimsy.session.done") == "1:ok", what="usb:transfer:on answered")
-        self.assertEqual(len(self.ran("umtprd")), 1)   # a connection that is up is kept
+        # A connection that is up is kept.
+        self.assertEqual(self.umtprd_log().count("started"), 1)
+        self.assertEqual(self.prop("sys.thimsy.usb.responder"), str(pid))
         # Eject (W40-D8d): the computer is told first, then the slot's bind goes. While the
         # responder has a file of the card open (the fake's usb-busy), the eject is refused and
         # the computer gets the card back.
@@ -1730,10 +1852,9 @@ class UsbAdopt(SessionCase):
 
 
 class ModuleRegistry(SessionCase):
-    """The session's module registry (core/Module.h, session.md "Modules") with the modules this
-    build has. Unclaimed verbs keep the built-in errors, uevents of subsystems nobody declared are
-    dropped, and with no module Nano's environment is the session's own. A build with modules lists
-    them in the log; their own E2E steps come with them."""
+    """The session's module registry (core/Module.h, session.md "Modules"): the log lists every module
+    of src/modules, unclaimed verbs keep the built-in errors, and uevents of subsystems nobody
+    declared are dropped. The modules' own E2E steps come with them."""
 
     def uevent_of(self, subsystem: str, extra: str = "") -> None:
         # A record ends at a blank line (parseTextUevents), whatever extra ends with.
@@ -1748,21 +1869,24 @@ class ModuleRegistry(SessionCase):
         wait_for(lambda: " modules:" in self.log(), what="the module list in the log")
         line = [x for x in self.log().splitlines() if " modules:" in x][0]
         names = line.split("modules:", 1)[1].split()
-        self.assertTrue(names == ["none"] or names == sorted(names), line)
+        # Every module of the source runs (the Makefile finds them by the same names), so none drops
+        # out of the build, or fails to start, unseen. Leds has nothing to drive here and says so.
+        folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "modules")
+        source = {f[:-4] for f in os.listdir(folder) if f.endswith(".cpp")} - {"ModuleList"}
+        self.assertEqual(names, sorted(source - {"Leds"}))
+        self.assertIn("Leds: no RGB LEDs to drive", self.log())
         claimed = [x.split("module verb ", 1)[1] for x in self.log().splitlines() if " module verb " in x]
 
         # Nano's environment: the GPU pack's, and with no module the session's own card as before.
         wait_for(lambda: self.ran("nano-env"), what="Nano's environment")
-        self.assertIn("GALLIUM_DRIVER=softpipe", self.ran("nano-env")[0])
-        if names == ["none"]:
-            self.assertEqual(self.ran("nano-env")[0], "nano-env GALLIUM_DRIVER=softpipe ALSA_CARD=1")
+        self.assertEqual(self.ran("nano-env")[0], "nano-env GALLIUM_DRIVER=softpipe ALSA_CARD=1")
 
         # A verb no module claims keeps the built-in table's answer.
-        if "reboot:safe" not in claimed and "reboot:" not in claimed:
-            self.set_prop("sys.thimsy.session.request", "1:reboot:safe")
-            wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("1:"), what="reboot:safe answered")
-            self.assertEqual(self.prop("sys.thimsy.session.done"), "1:error:reboot takes no argument")
-            self.assertEqual(self.ran("reboot"), [])
+        self.assertNotIn("poweroff:", claimed)
+        self.set_prop("sys.thimsy.session.request", "1:poweroff:now")
+        wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("1:"), what="poweroff:now answered")
+        self.assertEqual(self.prop("sys.thimsy.session.done"), "1:error:poweroff takes no argument")
+        self.assertNotIn("poweroff requested", self.r.read("/dev/kmsg"))
         self.set_prop("sys.thimsy.session.request", "2:no-such-module-verb:x")
         wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("2:"), what="unknown verb answered")
         self.assertEqual(self.prop("sys.thimsy.session.done"), "2:error:unknown request 'no-such-module-verb'")
@@ -1891,12 +2015,235 @@ class SystemModules(PersistKeys, SessionCase):
         wait_for(lambda: self.r.read("/run/fake-hw/hostname") != "", what="the host name at start")
         self.set_persist("persist.gammaos.nano.system_name", "Kris's Pad")
         wait_for(lambda: self.r.read("/run/fake-hw/hostname") == "kris-s-pad\n", what="the new host name")
-        self.assertIn("SystemName: host name kris-s-pad", self.log())
+        self.logs("SystemName: host name kris-s-pad")
 
     def test_09_restore_default_settings_reboots(self):
         self.assertEqual(self.ask(9, "factory-reset"), "ok")
         self.assertEqual(self.r.read("/storage/.factory-reset"), "1\n")
         wait_for(lambda: self.ran("reboot"), what="the reboot")
+
+
+# --- what Nano's user can ask of root ------------------------------------------------------------
+#
+# On a device Nano and the pad daemon run as ordinary users and write requests and keys the session
+# acts on as root. These classes send each through the real binary: the accepted ones run exactly
+# their program, the malformed ones run nothing. Dropping to nano's user and the cgroup's limits need
+# root and a kernel, which --fake-hw has not: tests/privileges_test.cpp and shader_compile_test.cpp.
+
+# D35bluetooth on a unit without a controller: start exits 3 (RadioVerbs.h kBtNoneStatus).
+D35BLUETOOTH = TOOL.replace('$(basename "$0")', "D35bluetooth") + '[ "$1" = start ] && exit 3\nexit 0\n'
+
+# The shell gate: notes how many arguments it got (one: the command, unsplit) and the command.
+PAD_SHELL = """#!/bin/sh
+echo "pad-shell $# [$1]" >> "$THIMSY_ROOT/commands.log"
+case $1 in refuse*) exit 127 ;; esac
+"""
+
+# thimsy-ssh-passwd: the password comes on its standard input and becomes the stored hash.
+SSH_PASSWD = TOOL + """read -r pw
+[ "$pw" = "Sesame 12" ] && echo "thimsy-ssh-passwd read the password" >> "$THIMSY_ROOT/commands.log"
+mkdir -p "$THIMSY_ROOT/storage/.config/thimsy/ssh"
+echo '$5$salt$hash' > "$THIMSY_ROOT/storage/.config/thimsy/ssh/root.hash"
+"""
+
+
+class RequestsRunAsRoot(PersistKeys, SessionCase):
+    """The Radios, PadShell, Debug, WriteBuffer and ShaderCompile modules, and the built-in sleep,
+    scrape, quit-game and reboot requests, on the real binary. The steps run in order; the last one
+    reboots."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/etc/init.d/deferred/D35bluetooth", D35BLUETOOTH, 0o755)
+        r.write("/etc/init.d/deferred/D50ssh", TOOL.replace('$(basename "$0")', "D50ssh"), 0o755)
+        r.write("/usr/share/thimsy/net/wpa-action", TOOL.replace('$(basename "$0")', "wpa-action"), 0o755)
+        os.makedirs(r.p("/sys/class/net/wlan0/wireless"))
+        os.makedirs(r.p("/sys/class/net/eth0"))
+        r.write("/proc/sys/vm/dirty_bytes", "33554432\n")
+        r.write("/proc/sys/vm/dirty_background_bytes", "16777216\n")
+        r.tool("thimsy-pad-shell", PAD_SHELL)
+        r.tool("thimsy-ssh-passwd", SSH_PASSWD)
+        r.tool("thimsy-shaderc")
+
+    def test_01_wifi_and_bluetooth(self):
+        scripts = lambda: [c for c in self.commands() if c.startswith(("D30net ", "D35bluetooth ", "wpa-action "))]
+        self.assertEqual(self.ask(1, "wifi:on"), "ok")
+        for seq, body, why in ((2, "wifi:apply:../wlan0:0a", "bad interface name"),
+                               (3, "wifi:apply:-a:0a", "bad interface name"),
+                               (4, "wifi:apply:wlan0:0a;reboot", "bad network id"),
+                               (5, "wifi:apply:wlan0:", "bad network id"),
+                               (6, "wifi:apply:eth0:0a", "not a wireless interface"),
+                               (7, "wifi:reload", "wifi takes on, off or apply")):
+            self.assertEqual(self.ask(seq, body), "error:" + why, body)
+        self.assertEqual(self.ask(8, "wifi:apply:wlan0:0a1b"), "ok")
+        self.assertEqual(self.ask(9, "bt:on"), "error:none")
+        self.assertEqual(self.ask(10, "bt:off"), "ok")
+        self.assertEqual(self.ask(11, "wifi:off"), "ok")
+        # One script at a time and each answered at its end, so this list is whole.
+        self.assertEqual(scripts(), ["D30net start", "wpa-action wlan0 APPLY 0a1b", "D35bluetooth start",
+                                     "D35bluetooth stop", "D30net stop"])
+
+    def test_02_a_button_actions_command(self):
+        key = "sys.thimsy.padd.shell"
+        self.assertEqual(self.ask(20, "pad-shell"), "error:no command")
+        self.assertEqual(self.ask(21, "pad-shell:reboot"), "error:pad-shell takes no argument")
+        self.set_prop(key, "x" * 92)
+        self.assertEqual(self.ask(22, "pad-shell"), "error:bad command")
+        self.set_prop(key, "echo one; echo 'two  three'")
+        self.assertEqual(self.ask(23, "pad-shell"), "ok")
+        self.assertEqual(self.prop(key), "")   # taken: the next press does not run it again
+        self.logs("button action's command ended: exit 0")
+        self.set_prop(key, "refuse this")
+        self.assertEqual(self.ask(24, "pad-shell"), "ok")
+        self.logs("button action's command ended: refused by the shell gate or not found (127)")
+        # Handed over whole, as one argument, and never written to the log.
+        self.assertEqual(self.ran("pad-shell"), ["pad-shell 1 [echo one; echo 'two  three']", "pad-shell 1 [refuse this]"])
+        self.assertNotIn("echo one", self.log())
+
+    def test_03_ssh_only_with_a_password_of_the_users_own(self):
+        wait_for(lambda: self.ran("D50ssh"), what="SSH stopped at the start")
+        self.assertEqual(self.ran("D50ssh"), ["D50ssh stop"])
+        # No password yet: USB debugging does not switch on.
+        self.set_persist("persist.thimsy.usb.debug", "1")
+        wait_for(lambda: self.persist().get("persist.thimsy.usb.debug") == "0", what="the switch put back")
+        self.logs("debugging on with no password or key of the user's own: refusing")
+        self.assertEqual(self.ask(30, "debug:password-set"), "error:no")
+
+        nonce, rel = "0123456789abcdef", "/run/thimsy/nano/sshpw."
+        self.assertEqual(self.ask(31, "debug:set-password:../../passwd"), "error:bad nonce")
+        self.assertEqual(self.ask(32, "debug:set-password:" + nonce), "error:no password file")
+        # A link in the file's place is not followed; it goes, and what it names stays.
+        self.r.write("/elsewhere/secret", "Sesame 12\n", 0o600)
+        self.r.link(rel + nonce, self.r.p("/elsewhere/secret"))
+        self.assertEqual(self.ask(33, "debug:set-password:" + nonce), "error:no password file")
+        self.assertFalse(os.path.lexists(self.r.p(rel + nonce)))
+        self.assertEqual(self.r.read("/elsewhere/secret"), "Sesame 12\n")
+        self.assertEqual(self.ran("thimsy-ssh-passwd"), [])
+
+        self.r.write(rel + nonce, "Sesame 12\n", 0o600)
+        self.assertEqual(self.ask(34, "debug:set-password:" + nonce), "ok")
+        self.assertFalse(os.path.lexists(self.r.p(rel + nonce)))
+        self.assertEqual(self.ran("thimsy-ssh-passwd"),
+                         ["thimsy-ssh-passwd --stdin", "thimsy-ssh-passwd read the password"])
+        for text in (self.log(), self.r.read("/run/thimsy/log/deferred.log"), self.r.read("/commands.log")):
+            self.assertNotIn("Sesame", text)
+        self.assertEqual(self.prop("sys.thimsy.ssh.credential"), "1")
+        self.set_persist("persist.thimsy.usb.debug", "1")
+        wait_for(lambda: "D50ssh start" in self.commands(), what="SSH started")
+        self.set_persist("persist.thimsy.usb.debug", "0")
+        wait_for(lambda: len(self.ran("D50ssh stop")) == 2, what="SSH stopped")
+
+    def test_04_the_write_buffers_size(self):
+        vm = lambda: (self.r.read("/proc/sys/vm/dirty_bytes").strip(),
+                      self.r.read("/proc/sys/vm/dirty_background_bytes").strip())
+        self.set_prop("sys.thimsy.wbuf.cap", "8388608")
+        wait_for(lambda: self.prop("sys.thimsy.wbuf.applied") == "8388608", what="8 MiB applied")
+        self.assertEqual(vm(), ("8388608", "4194304"))
+        for bad in ("0", "1073741824", "8388608;reboot"):
+            self.set_prop("sys.thimsy.wbuf.cap", bad)
+            self.logs('write buffer: refused "%s"' % bad)
+        self.assertEqual(vm(), ("8388608", "4194304"))
+        self.assertEqual(self.prop("sys.thimsy.wbuf.applied"), "8388608")
+
+    def test_05_a_shader_compile(self):
+        job = "/run/thimsy/shaderc/job"
+        self.assertEqual(self.ask(50, "shaderc"), "error:no job")
+        self.r.write("/elsewhere/job", "id 5\npreset /p.slangp\n")
+        self.r.link(job, self.r.p("/elsewhere/job"))
+        self.assertEqual(self.ask(51, "shaderc"), "error:no job")   # a link is not followed
+        os.unlink(self.r.p(job))
+        self.r.write(job, "id 6\npreset /p.slangp\nbinary /bin/sh\n")   # only what Nano may choose
+        self.assertEqual(self.ask(52, "shaderc"), "error:unknown line: binary")
+        self.r.write(job, "id 7\npreset /storage/s/crt.slangp\nroot /storage/s\n")
+        self.assertEqual(self.ask(53, "shaderc"), "ok")
+        wait_for(lambda: self.prop("sys.thimsy.shaderc.result") == "7 exited 0", what="the compile's result")
+        runs = self.ran("thimsy-shaderc")
+        self.assertEqual(len(runs), 1)
+        self.assertTrue(runs[0].startswith("thimsy-shaderc --preset /storage/s/crt.slangp --cache %s --meta " %
+                                           self.r.p("/storage/.cache/thimsy/shaders")), runs[0])
+        self.assertIn(" --root /storage/s --max-mem ", runs[0])
+
+    def test_06_quit_game_never_reaches_nano_padd_or_the_session(self):
+        # sys.thimsy.game.pid is a key other programs write: a stale one can name any process.
+        nano = int(self.r.read("/run/thimsy/nano.pid").strip())
+        padd = int(self.r.read("/run/thimsy/padd.pid").strip())
+        for seq, pid in ((60, nano), (61, padd), (62, self.proc.pid), (63, 1), (64, 0)):
+            self.set_prop("sys.thimsy.game.pid", str(pid))
+            self.assertEqual(self.ask(seq, "quit-game"), "error:no game", pid)
+        self.set_prop("sys.thimsy.game.pid", "")
+        self.assertNotIn("signal 15 to group", self.log())
+        self.assertEqual(self.nano_exits(), 0)
+
+    def test_07_sleep_and_scrape(self):
+        self.assertEqual(self.ask(70, "sleep"), "ok")   # answered before the device sleeps
+        self.logs("sleep: suspend /sys/power/state mem")
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake")
+        self.assertEqual(self.ask(71, "scrape"), "ok")
+        wait_for(lambda: self.ran("thimsy-nano-scrape"), what="the scraper")
+        self.logs("scraper exited (exit 0)")
+
+    def test_08_reboot(self):
+        self.assertEqual(self.ask(80, "reboot"), "ok")
+        wait_for(lambda: self.ran("reboot"), what="reboot")
+        self.assertIn("thimsy-session: reboot requested", self.r.read("/dev/kmsg"))
+        self.assertEqual(self.ran("poweroff"), [])
+
+
+class AnExt4DriveWaitsForADecision(PersistKeys, SessionCase):
+    """An ext4 drive whose files are another user's is mounted read-only until the user decides
+    (OA-29): a respawned session finds it so in mountinfo, keep-read-only:<id> is remembered in the
+    list, take-ownership:<id> reaches the mounter, and neither touches a drive with nothing to
+    decide. Last, the power-off request."""
+
+    ID = "10111213-1415-1617-1819-1a1b1c1d1e1f"   # ext4_image's UUID
+    LIST = "/storage/.config/thimsy/keep-read-only"
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/dev/mmcblk2", gpt_image([(1, BASIC_DATA, ""), (5, BASIC_DATA, "ext")]))
+        r.partition(SLOT2, "mmcblk2", 5, "ext")
+        r.write("/dev/mmcblk2p5", ext4_image())
+        # The deferred services ran under the session before this one, which had already said they
+        # were done; their breadcrumb is not there (rcD could not write it).
+        r.write("/run/thimsy/session/deferred-started", "1\n")
+        r.write("/run/thimsy/props/sys.thimsy.boot.deferred_done", "1")
+        r.write("/run/thimsy/props/sys.thimsy.nano.first_frame", "1")
+        r.write("/proc/self/mountinfo",
+                "22 1 179:3 / / ro,relatime shared:1 - erofs /dev/mmcblk1p3 ro\n"
+                "40 22 179:33 / /storage/1234-ABCD rw,noatime shared:9 - vfat /dev/mmcblk2p1 rw\n"
+                "41 22 179:37 / /storage/%s ro,noatime shared:10 - ext4 /dev/mmcblk2p5 rw\n" % cls.ID)
+
+    def test_01_the_drive_is_found_undecided(self):
+        self.assertEqual(self.volume(self.ID)["state"], "mounted")
+        self.assertEqual(self.volume(self.ID)["ownership"], "needs_decision")
+        self.assertEqual(self.volume("1234-ABCD")["state"], "mounted")
+        self.assertNotIn("ownership", self.volume("1234-ABCD"))
+        self.assertEqual(self.ran("mount "), [])
+        self.assertEqual(self.prop("sys.thimsy.boot.deferred_done"), "1")
+        self.assertNotIn("waiting for rcD to finish", self.log())
+
+    def test_02_the_requests(self):
+        self.assertEqual(self.ask(1, "keep-read-only:../x"), "error:bad volume id")
+        self.assertEqual(self.ask(2, "keep-read-only:AAAA-BBBB"), "error:no mounted drive AAAA-BBBB")
+        self.assertEqual(self.ask(3, "take-ownership:1234-ABCD"),
+                         "error:drive 1234-ABCD has no ownership decision pending")
+        self.assertFalse(os.path.exists(self.r.p(self.LIST)))
+        self.assertEqual(self.ask(4, "keep-read-only:" + self.ID), "ok")
+        self.assertEqual(self.r.read(self.LIST), self.ID + "\n")
+        self.assertEqual(self.volume(self.ID)["ownership"], "declined")
+        # Fake hardware has no owners to change: the mounter's own refusal is what comes back, and
+        # the drive and the choice stay as they were.
+        self.assertEqual(self.ask(5, "take-ownership:" + self.ID),
+                         "error:taking ownership failed: not with fake hardware")
+        self.assertEqual(self.volume(self.ID)["state"], "mounted")
+        self.assertEqual(self.volume(self.ID)["ownership"], "declined")
+        self.assertEqual(self.r.read(self.LIST), self.ID + "\n")
+
+    def test_03_poweroff(self):
+        self.assertEqual(self.ask(6, "poweroff"), "ok")
+        wait_for(lambda: self.ran("poweroff"), what="poweroff")
+        self.assertEqual(self.prop("sys.thimsy.shutdown_started"), "1")
+        self.assertEqual(self.ran("reboot"), [])
 
 
 class SafeModeBoot(PersistKeys, SessionCase):
@@ -1977,6 +2324,7 @@ class SessionPower(SessionCase):
             self.set_prop("sys.thimsy.game.pid", str(game.pid))
             self.set_prop("sys.thimsy.padd.fn", "1")
             amixer = len(self.ran("amixer"))
+            steps = self.prop("sys.thimsy.hud.volume.n")
             used = self.prop("sys.thimsy.padd.fn_used")
             self.keys("event1", "KEY_VOLUMEUP 1\nKEY_VOLUMEUP 0\n")
             # 100 of 255 is level 100; one step of 26 is 126, 49 %, 125 of 255.
@@ -1989,7 +2337,7 @@ class SessionPower(SessionCase):
             # Parity-08: the step's level for the parked overlay's bar over the game.
             self.assertEqual(self.prop("sys.thimsy.hud.brightness"), "126")
             self.assertEqual(self.prop("sys.thimsy.hud.brightness.n"), "1")
-            self.assertEqual(len(self.ran("amixer")), amixer)   # the volume did not move
+            self.assertEqual(self.prop("sys.thimsy.hud.volume.n"), steps)   # the volume did not move
             self.set_prop("sys.thimsy.padd.fn", "0")
             self.keys("event1", "KEY_VOLUMEDOWN 1\nKEY_VOLUMEDOWN 0\n")
             wait_for(lambda: len(self.ran("amixer")) == amixer + 1, what="the volume again")
@@ -2165,11 +2513,13 @@ class BluetoothAcrossASleep(SessionCase):
         self.set_prop("sys.thimsy.btagent.ready", "1")
         self.r.write("/run/thimsy-btagent.pid", "4343\n")
         self.r.write("/proc/4343/comm", "thimsy-btagent\n")
-        before = len(self.ran("bluetoothctl power on"))
+        # The session's own line for its power on, not the tool's record, which could come late.
+        before = self.log().count("Bluetooth controller on (")
         self.sleep_once(2)
         self.assertEqual(len(self.ran("bluetoothctl power off")), 2)
         wait_for(lambda: self.prop("sys.thimsy.bt.resume") != "", what="the agent asked")
-        self.assertEqual(len(self.ran("bluetoothctl power on")), before)
+        self.logs("Bluetooth: the pairing agent powers the controller on")
+        self.assertEqual(self.log().count("Bluetooth controller on ("), before)
 
 
 # --- network shares (SHARES) ------------------------------------------------------------------------
@@ -2240,8 +2590,9 @@ class NetworkShareRefused(SessionCase):
     def test_the_error_is_published(self):
         wait_for(lambda: self.prop("sys.gammaos.share.1.error") == "signin", what="the sign-in error")
         cifs = [c for c in self.commands() if c.startswith("mount -t cifs")]
-        self.assertEqual(len(cifs), 1)
-        self.assertTrue(cifs[0].startswith("mount -t cifs -o vers=3,"), cifs[0])
+        self.assertTrue(cifs)
+        for c in cifs:   # more than one only when the module's own retry, seconds later, has come
+            self.assertTrue(c.startswith("mount -t cifs -o vers=3,"), c)
         self.assertFalse(os.path.exists(self.r.p("/mnt/shares/NAS")))
         self.assertIn("not mounted: signin", self.log())
 
@@ -2288,9 +2639,12 @@ class Syncthing(PersistKeys, SessionCase):
         wait_for(lambda: len(self.serves()) == 2, what="the daemon restarted")
         wait_for(lambda: self.prop("sys.gammaos.syncthing.restart") == "0", what="the restart key reset")
         wait_for(lambda: self.prop("sys.thimsy.syncthing.state") == "running", what="running again")
+        self.assertFalse(os.path.exists("/proc/%d" % pid))   # never two daemons on one home
+        pid = int(self.r.read("/run/thimsy/syncthing/syncthing.pid").strip())
 
         self.set_persist("persist.gammaos.syncthing.enabled", "0")
         wait_for(lambda: self.prop("sys.thimsy.syncthing.state") == "off", what="stopped")
+        self.assertFalse(os.path.exists("/proc/%d" % pid))
         self.assertFalse(os.path.exists(self.r.p("/run/thimsy/syncthing/syncthing.pid")))
         self.assertEqual(len(self.serves()), 2)
         self.assertIn("Syncthing: started the daemon", self.log())
@@ -2461,6 +2815,7 @@ class SystemUpdate(SessionCase):
     @classmethod
     def prepare(cls, r: Root) -> None:
         r.write(cls.FILE, b"tar")
+        r.write("/etc/other.update.tar", b"tar")   # a real file, outside /storage
         r.write("/proc/cmdline", "console=ttyS2 root=PARTUUID=abc\n")
         r.tool("thimsy-update", TOOL +
                'if [ "$1" = apply ]; then printf ready > "$THIMSY_ROOT/run/thimsy/props/sys.thimsy.update.state"; fi\n')
@@ -2474,10 +2829,17 @@ class SystemUpdate(SessionCase):
         wait_for(lambda: self.ran("thimsy-update apply"), what="apply")
         self.assertEqual(self.ran("thimsy-update apply"), ["thimsy-update apply " + self.r.p(self.FILE)])
         wait_for(lambda: self.prop("sys.thimsy.update.state") == "ready", what="ready")
-        self.set_prop("sys.thimsy.session.request", "2:update:/etc/passwd")
-        wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("2:error:"), what="refused")
-        # The refusal says why at once, so Nano does not wait out its queued timeout.
-        self.assertEqual(self.prop("sys.thimsy.update.state"), "failed:nofile")
+        self.logs("update written")   # the apply over: until then the next request is only "busy"
+        for seq, path in ((2, "/etc/other.update.tar"), (3, "/storage/../etc/other.update.tar")):
+            self.set_prop("sys.thimsy.update.state", "")
+            self.set_prop("sys.thimsy.session.request", "%d:update:%s" % (seq, path))
+            wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("%d:" % seq), what="refused")
+            # By its path: both files are there. The refusal says why at once, so Nano does not wait
+            # out its queued timeout.
+            self.assertEqual(self.prop("sys.thimsy.session.done"),
+                             "%d:error:not an update file under /storage: %s" % (seq, path))
+            self.assertEqual(self.prop("sys.thimsy.update.state"), "failed:nofile")
+        self.assertEqual(self.log().count("writing the update "), 1)
         self.assertEqual(len(self.ran("thimsy-update settle")), 1)
 
 
@@ -2494,6 +2856,7 @@ class ChargeBoot(SessionCase):
 
     @classmethod
     def prepare(cls, r: Root) -> None:
+        r.write("/usr/share/thimsy/device.json", json.dumps(dict(DEVICE_JSON, panel={"rotation": 270})))
         r.write("/run/thimsy/props/sys.thimsy.boot.reason", "charger")
         r.tool("thimsy-charge", CHARGE)
 
@@ -2517,7 +2880,10 @@ class ChargeBoot(SessionCase):
         self.assertEqual(self.ran("thimsy-nano"), [])
 
     def test_02_power_held_starts_nano_then_the_deferred_services(self):
-        self.r.write("/charge.exit", "0")
+        # Whole at once: the stand-in looks for the file every 50 ms, and an empty one would end it
+        # with an error, which boots on as well.
+        self.r.write("/charge.exit.tmp", "0")
+        os.rename(self.r.p("/charge.exit.tmp"), self.r.p("/charge.exit"))
         wait_for(lambda: self.ran("thimsy-nano"), what="Nano after the charge screen")
         self.assertEqual(self.prop("sys.thimsy.charge.state"), "boot")
         self.assertFalse(os.path.exists(self.r.p("/run/thimsy/charge.pid")))
@@ -2525,8 +2891,11 @@ class ChargeBoot(SessionCase):
         self.assertEqual(self.ran("rcD"), [])
         self.set_prop("sys.thimsy.nano.first_frame", "1")
         wait_for(lambda: self.ran("rcD start"), what="rcD start")
-        self.assertEqual(len(self.ran("thimsy-charge")), 1)
-        self.assertEqual(self.ran("poweroff"), [])
+        self.sync()
+        self.assertEqual(self.nano_starts(), 1)   # test_01's restart-nano did not wait to land here
+        self.assertEqual(self.deferred_starts(), 1)
+        self.assertEqual(self.ran("thimsy-charge"), ["thimsy-charge --rotation 270"])
+        self.assertNotIn("poweroff requested", self.r.read("/dev/kmsg"))
 
 
 class ChargeUnplugged(SessionCase):

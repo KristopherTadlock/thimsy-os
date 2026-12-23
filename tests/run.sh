@@ -47,6 +47,8 @@
 #
 # THIMSY_TEST_CACHE=<the build's work/cache> adds the tests of the mods that
 # need its downloads; they copy what they use and never write to it.
+# THIMSY_NEED_VENDOR_MODULES=1 fails the tests that need the vendor's own modules and images under out/
+# (not in git) where they are missing; without it they are skipped, and the last line names the files.
 # THIMSY_PYTHON picks the interpreter of the nano and linux modes (default python3; "py -3.12" on
 # Windows).
 set -euo pipefail

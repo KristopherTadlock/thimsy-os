@@ -130,7 +130,12 @@ def run(test, out, pc, ends, regs, mem, calls):
         elif op == "mov":
             put(args[0], int(args[1][1:], 16) if args[1][0] == "#" else get(args[1]))
         elif op == "orr":
-            put(args[0], get(args[1]) | get(args[2]))
+            test.assertIn(args[3:], ([], ["lsl #7"]), text)
+            put(args[0], get(args[1]) | get(args[2]) << (7 if args[3:] else 0))
+        elif op == "mul":
+            put(args[0], get(args[1]) * get(args[2]))
+        elif op == "dmb":
+            pass
         elif op == "sbfx":
             test.assertEqual(args[2:], ["#0", "#26"])
             v = get(args[1]) & 0x3ffffff
@@ -183,10 +188,7 @@ class DpGone(util.TestCase):
             return sprd_drm.patch_module(ko, all_modes, **kw)
 
     def stock(self):
-        path = os.path.join(util.ROOT, "out", ".dock", "work", "dpmodes-kernel", "sprd-drm.orig.ko")
-        if not os.path.isfile(path):
-            self.skipTest("no %s" % path)
-        ko = util.slurp(path)
+        ko = util.slurp(util.vendor_file(self, vp.STOCK))
         self.assertEqual(hashlib.sha256(ko).hexdigest(), sprd_drm.MODULE_SHA256)
         return ko
 

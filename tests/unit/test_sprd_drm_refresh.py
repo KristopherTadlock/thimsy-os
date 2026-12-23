@@ -542,8 +542,7 @@ class Refresh(util.TestCase):
         no relocation or alternative applies to a word it patches; the record cave is in
         dpu_flip.1626, reached only through its CFI slot, which only sharkl3's core ops use; and no
         branch or adr outside the two caves' functions goes into them."""
-        if not os.path.isfile(STOCK):
-            self.skipTest("no %s" % STOCK)
+        util.vendor_file(self, STOCK)
         ko = util.slurp(STOCK)
         self.assertEqual(hashlib.sha256(ko).hexdigest(), sprd_drm.MODULE_SHA256)
         out = sprd_drm.patch_module(ko, True, refresh=True)

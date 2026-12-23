@@ -543,8 +543,7 @@ class Edid1440(util.TestCase):
         own length) on a patched word; the caves in dpu_flip.1514 and dpu_dpi_init.1513, each reached
         only through its CFI slot, which only dpu_lite_r2p0_core_ops (sharkl5's) uses; nothing outside
         those functions branches or points into the caves."""
-        if not os.path.isfile(rt.STOCK):
-            self.skipTest("no %s" % rt.STOCK)
+        util.vendor_file(self, rt.STOCK)
         ko = util.slurp(rt.STOCK)
         self.assertEqual(hashlib.sha256(ko).hexdigest(), sprd_drm.MODULE_SHA256)
         h = lambda **kw: hashlib.sha256(sprd_drm.patch_module(ko, **kw)).hexdigest()   # noqa: E731

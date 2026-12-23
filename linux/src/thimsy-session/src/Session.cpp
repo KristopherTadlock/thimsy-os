@@ -1078,7 +1078,9 @@ bool Session::init() {
     bool deferredRan = stat(P(kDeferredMarker).c_str(), &st) == 0;
     if (!deferredRan) store_->set(kKeyDeferredDone, "0");   // rcD has not run this boot (above)
     pid_t padd = readPidFile(P("/run/thimsy/padd.pid"));
-    bool paddAlive = padd > 1 && alive(padd);
+    // Only when the pid is still padd's ("S02padd" too: its child before the exec). A pid file left
+    // by one that died can name another process, and taking that for padd leaves the pad dead.
+    bool paddAlive = padd > 1 && alive(padd) && cmdline(padd).find("padd") != std::string::npos;
     if (paddAlive) paddPid_ = padd;
     runSup(sup_.start(monoNow(), deferredRan, paddAlive));
     if (paddAlive) {
