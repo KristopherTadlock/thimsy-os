@@ -1373,7 +1373,7 @@ class GifAnimation : public Animation {
         }
     }
 
-    GifSource mSource{nullptr, 0, 0};
+    GifSource mSource{nullptr, 0, 0, false};
     GifFileType* mGif = nullptr;
     int mFrames = 0;
     int32_t mRepeat = 0;

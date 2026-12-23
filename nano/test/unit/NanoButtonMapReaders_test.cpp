@@ -5042,5 +5042,5 @@ TEST(ButtonMapDolphin, MotionOrAChordShowsTheChord) {
     const Row* two = rowNamed(r, "btn-2");
     ASSERT_NE(nullptr, two);
     EXPECT_FALSE(two->dim);
-    EXPECT_EQ("L1 + B", rowKeys(*two, pad));
+    EXPECT_EQ("B + L1", rowKeys(*two, pad));   // the first input written reads last (dolphinExpression)
 }

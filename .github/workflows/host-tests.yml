@@ -46,6 +46,7 @@ jobs:
       # The base Nano's patch is made against (a partial clone of the GammaOS tree), so the patch
       # checks run and check-unit's programs that read the base's assets get NANO_DATA.
       - name: Fetch and compose the Nano base
+        id: base
         run: |
           python3 tools/nano-tree/nano_tree.py fetch
           python3 tools/nano-tree/nano_tree.py compose work/nano-composed
@@ -53,10 +54,14 @@ jobs:
       - name: Quick tests
         run: tests/run.sh quick
 
+      # A suite that failed does not hold the next ones back: one run names every fault. The job fails
+      # either way.
       - name: Nano tree tests
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         run: tests/run.sh nano
 
       - name: Linux tests
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         run: tests/run.sh linux
 
       # build_guard.sh notes, and does not refuse, the WSL-only checks on a runner (CU-W40-A3-1), so
@@ -65,16 +70,18 @@ jobs:
       # -k: a suite that does not compile still reports every other file that does not (it fails either
       # way), so one run names them all.
       - name: C++ suites
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         env:
           MAKEFLAGS: -k
         run: tests/run.sh cxx
 
       - name: Nano's Linux program (CMake, the image's switches but zip/7z)
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         run: |
           cmake -S nano -B build/nano -DCMAKE_BUILD_TYPE=RelWithDebInfo -DNANO_PLATFORM=linux \
             -DNANO_WITH_MEDIA=ON -DNANO_WITH_PDF=ON -DNANO_WITH_AIRPLANE=ON -DNANO_WITH_RESET_RADIOS=ON \
             -DNANO_REQUIRE_IMAGE_LIBS=ON -DNANO_BUILD_TESTS=ON -DNANO_DATA="$PWD/work/nano-composed"
-          cmake --build build/nano -j"$(nproc)"
+          cmake --build build/nano -j"$(nproc)" -- -k
           ctest --test-dir build/nano --output-on-failure -j"$(nproc)"
 
   # Nano's real code booted in a jail and driven by key presses: tests/run.sh scenarios, which fails
@@ -104,4 +111,6 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - name: Host scenarios
+        env:
+          MAKEFLAGS: -k   # every file that does not compile, in one run
         run: tests/run.sh scenarios

@@ -49,6 +49,7 @@ LAUNCH_GAME_CALL = ("    overlayLaunchCommand(pkg, cmd, true, arcade ? coreSo : 
 QUEUED_LAUNCH_CALL = "overlayLaunchCommand(q.pkg, q.cmd, q.game, q.arcadeCore, q.arcadeRom, q.discIndex, q.keys);"
 # Headers a program's helper includes besides its own, written beside it.
 PROGRAM_HEADERS = {
+    "scrapeplan": ("test/unit/nano_test_util.h",),
     "triggerkeys": ("NanoTriggerGate.h",),      # the press and release points, shared with thimsy-padd
     "writebuffer": ("NanoWriteBufferCap.h",),   # the sizes and sysctls, shared with thimsy-session (W40-D8f)
 }
