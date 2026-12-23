@@ -16,6 +16,12 @@
  *                   with no event; `pause off` lets the game go; the heartbeat watchdog lifts the
  *                   gate and takes the plane down 2 s after the last line
  *   demotion        three TEST_ONLY refusals demote to (c), whose quad is drawn at the swap
+ *   demotion_b      RK3326's cursor plane refused: (d) by the atomic cap set only then, not by mode sets
+ *   game_refused    an atomic game's own bad commits while a banner is up are not the menu plane's fault
+ *   primary_refused the primary will not take Nano's frame: the game goes on and the menu is drawn into
+ *                   its frame
+ *   down_refused    the menu's plane will not go off: its buffers are removed, `hidden` is answered, and
+ *                   the overlay gets new ones
  *   x_name          a process name starting with X: the atomic cap is refused, path (c)
  *   path_b          RK3326: the universal-planes cap and not the atomic cap; drmModeSetPlane on the
  *                   cursor plane; a vblank before `shown`
@@ -760,6 +766,49 @@ static void scenario_demotion(void) {
     no_violations();
 }
 
+static void scenario_demotion_b(void) {
+    overlay o;
+    game g;
+    int mark;
+    dev_rk3326();
+    fk_refuse_plane(37, 1);
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "buffers 0 3 ", 1000), "connected");
+    ov_send(&o, "pause on");
+    CHECK(ov_expect(&o, "path b ", 1000), "path (b)");
+    mark = fk_log_lines();
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "path d ", 2000), "refused 3 times: (d)");
+    CHECK(ov_expect(&o, "shown", 1000) && covers(30, 640, 480), "shown on the primary:\n%s", fk_log());
+    CHECK(log_find("atomic", mark, "flags=0x0 ", "30.FB_ID=") >= 0 && fk_log_index("setcrtc", mark) < 0,
+          "by an atomic commit, not a mode set for each frame:\n%s", fk_log());
+    ov_send(&o, "hide");
+    CHECK(ov_expect(&o, "hidden", 1000), "hidden");
+    no_violations();
+}
+
+static void scenario_down_refused(void) {
+    overlay o;
+    game g;
+    dev_h700();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "buffers 0 3 ", 1000), "connected");
+    ov_send(&o, "pause on");
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000), "shown");
+    fk_refuse_off(31, 1);
+    ov_send(&o, "hide");
+    CHECK(ov_expect(&o, "hidden", 2000), "hidden, though every take-down is refused:\n%s", fk_log());
+    CHECK(ov_expect(&o, "buffers 0 3 0x34325241 0x0 640 480 2560 ", 1000), "new buffers: '%s'", s_got);
+    CHECK(fk_plane_fb(31) == 0, "the plane went off with the old ones");
+    fk_refuse_off(31, 0);
+    ov_send(&o, "pause on");
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000) && covers(31, 640, 480), "and the menu comes back");
+    no_violations();
+}
+
 static void scenario_x_name(void) {
     overlay o;
     game g;
@@ -1367,6 +1416,68 @@ static int atomic_flip(game* g, int i, const uint32_t* rect) {
     r = drmModeAtomicCommit(g->fd, req, EVENT | DRM_MODE_ATOMIC_NONBLOCK, UD);
     drmModeAtomicFree(req);
     return r;
+}
+
+/* The overlay with an atomic game. */
+static int connect_atomic(overlay* o, game* g, uint32_t w, uint32_t h) {
+    ov_listen(o);
+    atomic_game_start(g, w, h);
+    atomic_flip(g, 1, NULL);
+    return ov_accept(o, 3000) && ov_expect(o, "hello 1 ", 1000);
+}
+
+static void scenario_primary_refused(void) {
+    overlay o;
+    game g;
+    int i;
+    dev_s922x();
+    CHECK(connect_atomic(&o, &g, 480, 854) && ov_expect(&o, "path c ", 1000), "connected");
+    ov_send(&o, "pause on");
+    CHECK(ov_expect(&o, "path d ", 1000), "paused: (d)");
+    fk_refuse_plane(PRIMARY, 1);
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "path c ", 2000) && strstr(s_got, "not held"), "refused 3 times: (c): '%s'", s_got);
+    fk_refuse_plane(PRIMARY, 0);
+    for (i = 0; i < 5; i++) { /* the game is let go, or the scenario ends here */
+        atomic_flip(&g, i, NULL);
+        sleep_ms(16);
+    }
+    CHECK(ov_expect(&o, "shown", 1000) && fk_log_count("gl-draw") > 0, "the menu is drawn into its frames:\n%s", fk_log());
+    ov_send(&o, "hide");
+    sleep_ms(50);
+    atomic_flip(&g, 0, NULL);
+    CHECK(ov_expect(&o, "hidden", 1000), "hidden");
+    no_violations();
+}
+
+static void scenario_game_refused(void) {
+    overlay o;
+    game g;
+    uint32_t good;
+    int i, refused = 0, mark;
+    dev_h700();
+    CHECK(connect_atomic(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "connected");
+    ov_send(&o, "frame 0");
+    good = g.fbs[0];
+    atomic_flip(&g, 0, NULL); /* flipping, so the hook leaves the menu to the game's commits */
+    mark = fk_log_lines();
+    ov_send(&o, "show");
+    g.fbs[0] = 9999; /* no such framebuffer */
+    for (i = 0; i < 30; i++) {
+        refused += atomic_flip(&g, 0, NULL) != 0;
+        sleep_ms(5);
+    }
+    g.fbs[0] = good;
+    CHECK(refused == 30, "the game gets its own error (%d of 30)", refused);
+    CHECK(log_find("test", mark, "30.FB_ID=9999", "31.FB_ID=") >= 0, "also with the menu in its commit:\n%s", fk_log());
+    for (i = 0; i < 5; i++) {
+        atomic_flip(&g, i, NULL);
+        sleep_ms(16);
+    }
+    CHECK(ov_expect(&o, "shown", 1000) && covers(31, 640, 480) && strstr(s_skipped, "path c") == NULL,
+          "the menu's plane is still used: '%s'", s_skipped);
+    no_violations();
 }
 
 static int shows_game(const game* g) {
@@ -4075,7 +4186,9 @@ static const scenario kScenarios[] = {
     {"reinit", scenario_reinit},   {"gate_listener", scenario_gate_listener},
     {"reinit_paused", scenario_reinit_paused}, {"sets_again", scenario_sets_again},
     {"afbc_refused", scenario_afbc_refused},   {"afbc_silent", scenario_afbc_silent},
-    {"rescue_no_memory", scenario_rescue_no_memory},
+    {"rescue_no_memory", scenario_rescue_no_memory}, {"demotion_b", scenario_demotion_b},
+    {"down_refused", scenario_down_refused},   {"primary_refused", scenario_primary_refused},
+    {"game_refused", scenario_game_refused},
     {"plane_rect", scenario_plane_rect}, {"no_float", scenario_no_float},
     {"output_filter", scenario_output_filter}, {"output_gone", scenario_output_gone},
     {"output_none", scenario_output_none},     {"colour", scenario_colour},

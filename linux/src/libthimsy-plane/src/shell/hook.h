@@ -188,6 +188,8 @@ typedef struct {
     int vblank_pending;    /* path (b): the hook's thread waits one vblank, then reports */
     tp_menu_plan vblank_plan;
     int64_t solo_retry_ns; /* a refused solo commit is not retried before this */
+    int refusal_due;       /* the menu was refused in a commit that carried the game's frame too: its
+                            * own fault only if the game's own call then goes through */
     tp_menu_path forced;   /* THIMSY_MENU_PATH, read once */
     int rescue_hang_up;    /* rescue.sock reconnects (a new hello): 1 at once, the mode changed or the
                             * display went; 2 a little later, its buffers could not be made */

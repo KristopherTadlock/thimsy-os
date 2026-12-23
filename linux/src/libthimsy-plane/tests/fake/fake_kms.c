@@ -59,7 +59,7 @@ static const char* const kNames[P_COUNT] = {"",       "FB_ID",  "CRTC_ID",      
 typedef struct {
     fk_plane d;
     uint64_t val[P_COUNT];
-    int refuse;
+    int refuse, refuse_off;
 } plane_t;
 
 #define MAX_GAMMA 4096
@@ -398,6 +398,14 @@ void fk_refuse_plane(uint32_t plane_id, int refuse) {
     pthread_mutex_lock(&s_lock);
     p = plane_by_id(plane_id);
     if (p) p->refuse = refuse;
+    pthread_mutex_unlock(&s_lock);
+}
+
+void fk_refuse_off(uint32_t plane_id, int refuse) {
+    plane_t* p;
+    pthread_mutex_lock(&s_lock);
+    p = plane_by_id(plane_id);
+    if (p) p->refuse_off = refuse;
     pthread_mutex_unlock(&s_lock);
 }
 
@@ -1749,7 +1757,7 @@ static int prop_slot(uint32_t id) {
 static int plane_item_ok(const plane_t* p, uint32_t id, uint64_t v) {
     const int slot = prop_slot(id);
     switch (slot) {
-        case P_FB_ID: return v == 0 || (fb_live((uint32_t)v) && !p->refuse);
+        case P_FB_ID: return v == 0 ? !p->refuse_off : fb_live((uint32_t)v) && !p->refuse;
         case P_CRTC_ID: {
             const int ci = crtc_index((uint32_t)v);
             return v == 0 || (ci >= 0 && (p->d.possible_crtcs & (1u << ci)) != 0);
@@ -1925,7 +1933,8 @@ int drmModeSetPlane(int fd, uint32_t plane_id, uint32_t crtc_id, uint32_t fb_id,
             src_h >> 16);
     p = plane_by_id(plane_id);
     /* Without the universal-planes cap a cursor or primary plane cannot be named (2A.4 b). */
-    ok = p != NULL && (p->d.type == 0 || caps_of(fd)->universal) && (fb_id == 0 || fb_live(fb_id)) && !(fb_id && p->refuse);
+    ok = p != NULL && (p->d.type == 0 || caps_of(fd)->universal) && (fb_id == 0 || fb_live(fb_id)) &&
+         !(fb_id ? p->refuse : p->refuse_off);
     if (ok) {
         p->val[P_FB_ID] = fb_id;
         p->val[P_CRTC_ID] = fb_id ? crtc_id : 0;

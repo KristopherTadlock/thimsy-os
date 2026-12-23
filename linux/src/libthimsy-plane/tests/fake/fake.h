@@ -45,6 +45,9 @@ void fk_add_crtc(uint32_t id, uint32_t w, uint32_t h, uint32_t vrefresh);
 void fk_add_plane(const fk_plane* p);
 /* Commits (TEST_ONLY or real) that put a framebuffer on this plane fail with EINVAL. */
 void fk_refuse_plane(uint32_t plane_id, int refuse);
+/* While on, commits (TEST_ONLY or real) and SetPlane that take the framebuffer off this plane fail with
+ * EINVAL. Removing the framebuffer still turns the plane off. */
+void fk_refuse_off(uint32_t plane_id, int refuse);
 /* A mode set, legacy or atomic, at this refresh (Hz) fails with EINVAL though the connector lists the
  * mode; 0, as fk_reset leaves it, refuses none. */
 void fk_refuse_refresh(uint32_t vrefresh);

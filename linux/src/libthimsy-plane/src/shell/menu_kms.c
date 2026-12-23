@@ -760,10 +760,13 @@ static int commit(drmModeAtomicReqPtr req, uint32_t flags, void* user_data) {
  * the demotion only when it says the plane cannot be used: a TEST_ONLY refusal, or a real commit
  * refused for a reason other than a commit still in flight (EBUSY, a game that does not wait for
  * its event) or a signal (EINTR). A take-down (idx -1) never counts. */
+static int is_refusal(int r, int idx, int test) {
+    if (r == 0 || idx < 0 || r == -EINTR) return 0;
+    return test || r != -EBUSY;
+}
+
 static void count_refusal(int r, int idx, int test) {
-    if (r == 0 || idx < 0 || r == -EINTR) return;
-    if (!test && r == -EBUSY) return;
-    tp_menu_refused(M);
+    if (is_refusal(r, idx, test)) tp_menu_refused(M);
 }
 
 /* The menu plane's state for buffer idx, or the plane taken down (idx -1, on the plane it is on). */
@@ -833,6 +836,10 @@ static int primary_commit(const tp_menu_plan* p) {
     const tp_plane_props* pp = &MK->primary_props;
     uint32_t fb;
     int r;
+    /* The cap may be new here (after path (b), which does without it): the planes are then read again
+     * for their atomic properties. Before the buffer is looked at, since a probe may drop it. */
+    if (!MK->x_name) ensure_atomic();
+    if (MK->caps_atomic == 1 && !MK->probed) probe();
     if (p->idx >= 0) {
         if (!ensure_opaque(p->idx)) return 0;
         fb = MK->bufs[p->idx].fb_opaque;
@@ -840,7 +847,6 @@ static int primary_commit(const tp_menu_plan* p) {
         fb = put_back_fb();
         if (fb == 0) return 1; /* nothing of the game's to put back: the game's next flip shows one */
     }
-    if (!MK->x_name) ensure_atomic();
     if (atomic_ready() && MK->primary) {
         drmModeAtomicReqPtr req = drmModeAtomicAlloc();
         int bad = 0;
@@ -872,6 +878,7 @@ static int primary_commit(const tp_menu_plan* p) {
             if (p->idx < 0) MK->primary_rect_saved = 0;
             return 1;
         }
+        if (r == -EBUSY || r == -EINTR) return 0; /* tried again; not worth a whole mode set */
     }
     /* No atomic cap (a process name starting with X) or a refusal: the game's own mode set again,
      * as the W26 re-shade does (SH-8). */
@@ -923,8 +930,27 @@ static int cursor_commit(const tp_menu_plan* p) {
     return r == 0;
 }
 
+/* The plane does not let go of buffer idx: its framebuffer is removed, which turns the plane off, and
+ * the set it was of is made again. */
+static void drop_shown(int idx) {
+    if (idx < 0) return;
+    if (idx >= TP_MENU_RESCUE_FIRST) {
+        free_rescue();
+        if (!M->rescue_connected) return;
+        MK->rescue_hang_up = 2;
+        wake_thread();
+        return;
+    }
+    drop_set(idx < TP_MENU_LINEAR_SET ? 0 : TP_MENU_LINEAR_SET);
+    if (idx >= TP_MENU_LINEAR_SET) return;
+    MK->set0_sent = 0;
+    MK->sets_retry_ns = 0;
+    wake_thread();
+}
+
 /* A commit of the hook's own: blocking, with no event (2A.4 a), under tp_g.lock. */
 static void solo(const tp_menu_plan* p, int64_t now) {
+    const int shown = M->plane;
     int ok = 0;
     if (!fd_ok()) return;
     switch (p->mech) {
@@ -943,10 +969,15 @@ static void solo(const tp_menu_plan* p, int64_t now) {
         default: return;
     }
     if (!ok) {
-        /* (d)'s put-back refused 3 times (or for 2 s) counts as done: the gate lifts, and the
-         * game's next flip covers Nano's frame (section 8 guard 2). */
+        /* Down, refused 3 times or for 2 s, counts as done (section 8 guard 2): the game's next flip
+         * covers Nano's frame on the primary; a plane of the menu's own is turned off with its buffer. */
         if (tp_menu_solo_failed(M, p, now)) {
-            tp_log("the put-back on the primary kept failing: the gate lifts without it");
+            if (p->put_back) {
+                tp_log("the put-back on the primary kept failing: the gate lifts without it");
+            } else {
+                tp_log("the menu's plane would not go off: its buffers are removed");
+                drop_shown(shown);
+            }
             return;
         }
         MK->solo_retry_ns = now + RETRY_SOLO_NS;
@@ -1293,13 +1324,14 @@ int tp_menu_page_flip_locked(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t 
     if (req == NULL) return 0;
     /* The legacy flip as an atomic commit: the same event and user_data, no ASYNC (2A.4 a). */
     ok = need(req, MK->primary, MK->primary_props.fb_id, fb_id) == 0 && add_plane(req, p.idx) == 0;
+    if (!ok && p.idx >= 0) MK->refusal_due = 1; /* the plane cannot even be asked */
     if (ok && p.test_first && (r = commit(req, DRM_MODE_ATOMIC_TEST_ONLY, NULL)) != 0) {
         ok = 0;
-        count_refusal(r, p.idx, 1);
+        MK->refusal_due = is_refusal(r, p.idx, 1);
     }
     if (ok && (r = commit(req, DRM_MODE_ATOMIC_NONBLOCK | (flags & DRM_MODE_PAGE_FLIP_EVENT), user_data)) != 0) {
         ok = 0;
-        count_refusal(r, p.idx, 0);
+        MK->refusal_due = is_refusal(r, p.idx, 0);
     }
     tp_real.drmModeAtomicFree(req);
     if (ok) {
@@ -1326,14 +1358,15 @@ int tp_menu_atomic_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, void*
     /* libdrm keeps the value added last for a pair, so the game's request is otherwise unchanged. */
     if (out_fb != 0 && plane != 0 && fb_prop != 0) ok = tp_real.drmModeAtomicAddProperty(dup, plane, fb_prop, out_fb) >= 0;
     ok = ok && add_plane(dup, p.idx) == 0;
+    if (!ok && p.idx >= 0) MK->refusal_due = 1;
     if (ok && p.test_first &&
         (r = commit(dup, DRM_MODE_ATOMIC_TEST_ONLY | (f & DRM_MODE_ATOMIC_ALLOW_MODESET), NULL)) != 0) {
         ok = 0;
-        count_refusal(r, p.idx, 1);
+        MK->refusal_due = is_refusal(r, p.idx, 1);
     }
     if (ok && (r = commit(dup, f, user_data)) != 0) {
         ok = 0;
-        count_refusal(r, p.idx, 0);
+        MK->refusal_due = is_refusal(r, p.idx, 0);
     }
     tp_real.drmModeAtomicFree(dup);
     if (ok) {
@@ -1379,6 +1412,8 @@ uint32_t tp_menu_flip_flags(uint32_t flags) {
 }
 
 void tp_menu_game_commit_locked(int ok) {
+    if (MK->refusal_due && ok) tp_menu_refused(M); /* without the menu it went through */
+    MK->refusal_due = 0;
     tp_menu_committed(M, NULL, ok, 0, 1, tp_now_ns());
     tp_menu_drain_locked();
 }
@@ -1463,7 +1498,7 @@ void tp_menu_teardown_locked(const char* why) {
     MK->primary_rect_saved = 0;
     MK->set0_sent = MK->linear_failed = MK->nano_failed = 0;
     MK->sets_retry_ns = MK->nano_wait_ns = 0;
-    MK->vblank_pending = 0;
+    MK->vblank_pending = MK->refusal_due = 0;
     MK->mode_w = MK->mode_h = 0;
     MK->crtc_index = -1;
     MK->driver[0] = '\0';
