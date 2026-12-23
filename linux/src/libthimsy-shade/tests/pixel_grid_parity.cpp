@@ -4,19 +4,39 @@
 // The shared C11 pixel-grid detector (nano/shade/PixelGrid.c) held to Android's C++ reference
 // (ThimsyPixelGrid.cpp), as OA-79 Q16 asks until Android moves to the shared copy (SA1): the same
 // synthetic frames go through both, and after every frame the profiles (with the raw lines), each
-// axis's estimate (with and without the fine grids' turn), the locks, the counters and the requests
-// for the raw lines must be the same, bit for bit. Then the planning functions (planResample,
-// planNative, nativeTaps, sharpCoordinate, layerRegion, uprightOf, formatState), the exact fit and
-// Pass B's tap tables (exactTaps, exactTapCount, axisTaps, tapCount, packTaps, floatToHalf) on the
-// same inputs. nano-144 3ba12d96 (grids from 1.1 to 1.5 texels per pixel) brought the fine cases;
-// builds 49 and 50 the sharp grids, fractions, grids inside a wider union, overlays and snap-back,
-// and the verified lock (its overlay and suspect flags are compared after every frame too).
+// axis's estimate (with and without the fine grids' turn), the locks, the counters, the requests for
+// the raw lines and the trackers' whole state must be the same, bit for bit. Then the planning
+// functions (planResample, planNative, nativeTaps, sharpCoordinate, layerRegion, uprightOf,
+// formatState), the exact fit and Pass B's tap tables (exactTaps, exactTapCount, axisTaps, tapCount,
+// packTaps, floatToHalf) on the same inputs. nano-144 3ba12d96 (grids from 1.1 to 1.5 texels per
+// pixel) brought the fine cases; builds 49 and 50 the sharp grids, fractions, grids inside a wider
+// union, overlays and snap-back, and the verified lock (its overlay and suspect flags are compared
+// after every frame too).
+//
+// Two copies that agree may both be wrong. Android's own tests of the reference
+// (ThimsyPixelGrid_test.cpp) run on GitHub in tests/unit/test_thimsy_pixel_grid.py; where a case here
+// pushes the same frames as one of them, what that test expects is expected of the port too
+// (expectGrid), so a change made to both copies cannot leave both without a lock here unseen. Every
+// other case prints what it reached ("[ reached  ]").
 //
 // The Makefile (make check) extracts ThimsyPixelGrid.h, ThimsyPixelGrid.cpp and
-// ThimsyPixelGrid_test.cpp from the Thimsy patch series (patches/thimsy/series), turns the Android tests into unused
-// functions (pixel_grid_body.cpp, as tests/unit/test_thimsy_pixel_grid.py does for its reference
+// ThimsyPixelGrid_test.cpp from the Thimsy patch series (patches/thimsy/series), turns the Android
+// tests into unused functions (pixel_grid_body.cpp, as tests/unit/test_thimsy_pixel_grid.py does for its reference
 // dump) so only their frame generator is used, and links this file with the C++ reference and the C
-// object PixelGrid.c compiled as C11. Both are built with the same flags and -ffp-contract=off.
+// object PixelGrid.c compiled as C11. Both are built with the same flags and -ffp-contract=off, and
+// every index into a fixed array is checked (-fsanitize=bounds).
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// The reference's trackers keep most of their state private, and the patch is not this test's to
+// change: its header is read with `private` opened, after the standard headers it includes. The
+// classes' layout is the same either way.
+#define private public
+#include "ThimsyPixelGrid.h"
+#undef private
 
 #include "pixel_grid_body.cpp"
 
@@ -121,6 +141,62 @@ bool same(const AxisProfile& a, const pg_profile& b) {
     return true;
 }
 
+bool same(const Span& a, const pg_span& b) {
+    return a.start == b.start && a.end == b.end;
+}
+
+bool same(const Tuning& a, const pg_tuning& b) {
+    return a.sampleLines == b.sample_lines && a.deadZone2 == b.dead_zone2 && a.deadZone1 == b.dead_zone1 &&
+           a.blackLevel == b.black_level && a.uniformLevel == b.uniform_level && a.minEvents == b.min_events &&
+           a.minEnergy == b.min_energy && a.windows == b.windows && a.windowMinShare == b.window_min_share &&
+           a.minWindows == b.min_windows && a.sMin == b.s_min && a.sMax == b.s_max && a.exactBelow == b.exact_below &&
+           a.exactRmsMax == b.exact_rms_max && a.exactContrastMin == b.exact_contrast_min &&
+           a.exactSpacingContrastMin == b.exact_spacing_contrast_min && a.exactRmsAgainst == b.exact_rms_against &&
+           a.rhoAcquire == b.rho_acquire && a.rhoHold == b.rho_hold && a.rhoDecisive == b.rho_decisive &&
+           a.rhoAgainst == b.rho_against && a.originTolerance == b.origin_tolerance &&
+           a.holdPhaseTolerance == b.hold_phase_tolerance && a.fitRmsMax == b.fit_rms_max &&
+           a.fitRmsDecisive == b.fit_rms_decisive && a.offGridMax == b.off_grid_max &&
+           a.duplicateShare == b.duplicate_share && a.duplicateLevel == b.duplicate_level &&
+           a.lockFrames == b.lock_frames && a.lockFramesDoubtful == b.lock_frames_doubtful &&
+           a.refineFrames == b.refine_frames && a.spanChangeFrames == b.span_change_frames &&
+           a.bobPairs == b.bob_pairs && a.bobTolerance == b.bob_tolerance && a.bobHoldNs == b.bob_hold_ns &&
+           a.snapBackNs == b.snap_back_ns && a.verifyFrames == b.verify_frames;
+}
+
+// The first part of one axis's private state that differs, or nullptr: a difference is named on the
+// frame it appears, not on the later one where it moves a lock.
+const char* stateDiff(const AxisTracker& a, const pg_axis_tracker& b) {
+    if (a.mVertical != (b.vertical != 0)) return "vertical";
+    if (a.mHavePrev != (b.have_prev != 0) || a.mPrevScored != (b.prev_scored != 0)) return "have_prev, prev_scored";
+    if (!same(a.mPrev, b.prev)) return "prev";
+    if (!same(a.mUnion, b.uni)) return "uni";
+    if (a.mSpanChanges != b.span_changes) return "span_changes";
+    if (a.mMovedFits != (b.moved_fits != 0) || !same(a.mMovedGrid, b.moved_grid)) return "moved_fits, moved_grid";
+    if (!same(a.mCandidate, b.candidate)) return "candidate";
+    if (a.mCandidateFrames != b.candidate_frames) return "candidate_frames";
+    if (a.mCandidateDoubtful != (b.candidate_doubtful != 0)) return "candidate_doubtful";
+    if (a.mCandidateDecisive != (b.candidate_decisive != 0)) return "candidate_decisive";
+    if (a.mDuplicateUsed != (b.duplicate_used != 0)) return "duplicate_used";
+    for (int i = 0; i < 3; i++)
+        if (a.mHold[i].good != (b.hold[i].good != 0) || a.mHold[i].against != (b.hold[i].against != 0)) return "hold";
+    if (a.mHoldCount != b.hold_count) return "hold_count";
+    if (a.mLastAgainst != (b.last_against != 0)) return "last_against";
+    if (a.mRefineFactor != b.refine_factor || a.mRefineFrames != b.refine_frames) return "refine_factor, refine_frames";
+    if (!same(a.mRefineGrid, b.refine_grid)) return "refine_grid";
+    if (a.mPhases.size() != static_cast<size_t>(b.phase_count)) return "phase_count";
+    for (size_t i = 0; i < a.mPhases.size(); i++)
+        if (!same(a.mPhases[i], b.phases[i])) return "phases";
+    if (a.mBobUntil != b.bob_until) return "bob_until";
+    if (a.mShrinkSince != b.shrink_since) return "shrink_since";
+    if (!same(a.mMeasured, b.measured)) return "measured";
+    if (!same(a.mLockSpan, b.lock_span)) return "lock_span";
+    if (a.mVerify != b.verify || a.mVerifyFrames != b.verify_frames) return "verify, verify_frames";
+    if (!same(a.mVerifyGrid, b.verify_grid)) return "verify_grid";
+    if (a.mFineTries != b.fine_tries || a.mFineWait != b.fine_wait) return "fine_tries, fine_wait";
+    if (a.mFineRecent != (b.fine_recent != 0)) return "fine_recent";
+    return nullptr;
+}
+
 const char* typeName(pg_grid_type t) {
     return t == PG_PLATEAU ? "plateau" : t == PG_SHARP ? "sharp" : "bilinear";
 }
@@ -146,14 +222,42 @@ struct FreeDeleter {
 template <class T>
 using CBuffer = std::unique_ptr<T, FreeDeleter>;
 
+// Memory as the Linux hook's worker gets it (grid_worker.c: malloc, then pg_tracker_init), filled with
+// bytes that make a huge float, double or count: what the port reads before it has set it shows.
 template <class T>
-T* cAlloc() {
-    return static_cast<T*>(std::calloc(1, sizeof(T)));
+T* cAllocN(size_t n) {
+    void* p = std::malloc(n * sizeof(T));
+    if (p != nullptr) std::memset(p, 0x7f, n * sizeof(T));
+    return static_cast<T*>(p);
 }
 
 template <class T>
-T* cAllocN(size_t n) {
-    return static_cast<T*>(std::calloc(n, sizeof(T)));
+T* cAlloc() {
+    return cAllocN<T>(1);
+}
+
+// The profiles as Pass A's readback brings them (unpackProfiles): RGBA halves, 4 rows and then `lines`
+// raw lines per axis, each row `rowTexels` long.
+std::vector<uint16_t> passAImage(const Profiles& p, int lines, size_t rowTexels) {
+    std::vector<uint16_t> image((4 + 2 * static_cast<size_t>(lines)) * rowTexels * 4, floatToHalf(1.f));
+    const auto put = [&](int row, int j, float r, float g, float b) {
+        uint16_t* const t = &image[(static_cast<size_t>(row) * rowTexels + j) * 4];
+        t[0] = floatToHalf(r);
+        t[1] = floatToHalf(g);
+        t[2] = floatToHalf(b);
+    };
+    for (int axis = 0; axis < 2; axis++) {
+        const AxisProfile& a = axis == 0 ? p.x : p.y;
+        const int n = a.size();
+        for (int j = 0; j < n; j++) {
+            put(2 * axis, j, a.e[j], a.f[j], a.range[j]);
+            put(2 * axis + 1, j, a.maxR[j], a.maxG[j], a.maxB[j]);
+            for (int l = 0; l < lines; l++)
+                put(4 + axis * lines + l, j, a.lines[l * 3 * n + j], a.lines[(l * 3 + 1) * n + j],
+                    a.lines[(l * 3 + 2) * n + j]);
+        }
+    }
+    return image;
 }
 
 struct Pair {
@@ -172,13 +276,33 @@ struct Pair {
     // a frame is drawn before the worker has the frame before it), as Android's pushAsked models.
     bool onlyAsked = false;
     bool asked = true, askedBefore = true;
+    // Each copy unpacks its own profiles from Pass A's halves, as every frame on a device goes.
+    bool readback = false;
+    // The port's: the first frame both axes were locked on (0: none) and their locks then, and how often
+    // an axis went from locked to unlocked.
+    int lockedAt = 0, drops = 0;
+    pg_axis_lock firstX, firstY;
+    bool lockedX = false, lockedY = false;
+    // A check failed: later frames would only repeat it.
+    bool diverged = false;
+    std::string last;
 
     Pair() {
         pg_tracker_init(c.get(), nullptr);
         px->lines = lx.get();
         py->lines = ly.get();
+        pg_axis_lock_init(&firstX);
+        pg_axis_lock_init(&firstY);
     }
-    ~Pair() = default;
+    ~Pair() {
+        if (frames == 0) return;
+        std::printf("[ reached  ] %s: %d frames, both locked on %d, %d drops, %d sharp, %d overlay, %d suspect; "
+                    "x %s; y %s\n",
+                    last.c_str(), frames, lockedAt, drops, sharpFrames, overlayFrames, suspectFrames,
+                    describe(c->x.lock).c_str(), describe(c->y.lock).c_str());
+    }
+    Pair(const Pair&) = delete;
+    Pair& operator=(const Pair&) = delete;
 
     void turned(bool t) {
         cpp.setTurned(t);
@@ -190,8 +314,12 @@ struct Pair {
         pg_tracker_reset(c.get());
     }
 
-    // One frame through both. Returns false (with the failure reported) at the first difference.
+    // One frame through both. Returns false (with the failure reported) at the first difference, and
+    // from then on.
     bool push(const Frame& f, int64_t now, const std::string& where) {
+        if (diverged) return false;
+        const int failuresBefore = ::testing::failures();
+        last = where;
         Profiles p = profilesOf(f);
         // Pass A's CPU copy: the same profiles and raw lines from the same pixels.
         pg_tuning tun;
@@ -201,12 +329,23 @@ struct Pair {
                 << where;
         EXPECT_TRUE(same(p.x, *px)) << where << ": horizontal profile differs";
         EXPECT_TRUE(same(p.y, *py)) << where << ": vertical profile differs";
-        if (onlyAsked && !askedBefore) {
-            p.x.lines.clear();
-            p.y.lines.clear();
+        const bool withLines = !onlyAsked || askedBefore;
+        if (readback) {
+            const int lines = withLines ? kExactLines : 0;
+            const size_t rowTexels = static_cast<size_t>(std::max(f.w, f.h)) + 3;
+            const size_t rowBytes = rowTexels * 4 * sizeof(uint16_t);
+            const std::vector<uint16_t> image = passAImage(p, lines, rowTexels);
+            EXPECT_TRUE(unpackProfiles(image.data(), rowBytes, f.w, f.h, &p.x, &p.y, lines)) << where;
+            EXPECT_TRUE(pg_unpack_profiles(image.data(), rowBytes, f.w, f.h, px.get(), py.get(), lines)) << where;
+            EXPECT_TRUE(same(p.x, *px) && same(p.y, *py)) << where << ": unpacked profiles differ";
+        } else {
+            if (!withLines) {
+                p.x.lines.clear();
+                p.y.lines.clear();
+            }
+            toC(p.x, px.get());
+            toC(p.y, py.get());
         }
-        toC(p.x, px.get());
-        toC(p.y, py.get());
         // The estimator alone, on each axis's measured span.
         const Tuning t;
         for (int axis = 0; axis < 2; axis++) {
@@ -214,7 +353,11 @@ struct Pair {
             const pg_profile* b = axis == 0 ? px.get() : py.get();
             const Span s = findSpan(a, t);
             const pg_span cs = pg_find_span(b, &tun);
-            EXPECT_TRUE(s.start == cs.start && s.end == cs.end) << where << ": span differs on axis " << axis;
+            EXPECT_TRUE(same(s, cs)) << where << ": span differs on axis " << axis;
+            EXPECT_TRUE(same(mirrorSpan(s, a.size()), pg_mirror_span(cs, b->n)))
+                    << where << ": mirrored span differs on axis " << axis;
+            EXPECT_EQ(hasEvidence(a, s, t), pg_has_evidence(b, cs, &tun) != 0)
+                    << where << ": evidence differs on axis " << axis;
             for (bool fine : {true, false}) {
                 const AxisFrame e = estimate(a, s, t, fine);
                 pg_axis_frame ce;
@@ -262,7 +405,21 @@ struct Pair {
         EXPECT_TRUE(ok) << where << ": trackers differ: C++ x " << describe(cpp.horizontal()) << " y "
                         << describe(cpp.vertical()) << "; C x " << describe(c->x.lock) << " y "
                         << describe(c->y.lock);
-        return ok;
+        const char* const dx = stateDiff(cpp.horizontalTracker(), c->x);
+        const char* const dy = stateDiff(cpp.verticalTracker(), c->y);
+        EXPECT_TRUE(dx == nullptr) << where << ": the horizontal trackers' state differs: " << dx;
+        EXPECT_TRUE(dy == nullptr) << where << ": the vertical trackers' state differs: " << dy;
+        const bool nowX = c->x.lock.locked != 0, nowY = c->y.lock.locked != 0;
+        drops += (lockedX && !nowX) + (lockedY && !nowY);
+        lockedX = nowX;
+        lockedY = nowY;
+        if (lockedAt == 0 && nowX && nowY) {
+            lockedAt = frames;
+            firstX = c->x.lock;
+            firstY = c->y.lock;
+        }
+        diverged = ::testing::failures() != failuresBefore;
+        return !diverged;
     }
 };
 
