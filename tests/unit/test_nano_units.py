@@ -438,6 +438,9 @@ class HostTests(util.TestCase):
                      "ButtonMapDolphin.WiiUpright", "ButtonMapDolphin.WiiClassic", "ButtonMapDolphin.WiiSkywardSwordLayers",
                      "ButtonMapDolphin.WiiMarioGalaxyUprightToggle", "ButtonMapDolphin.WiiMetroidOtherMFirstPerson",
                      "ButtonMapDolphin.WiiMetroidPrime3Gestures", "ButtonMapDolphin.WiiGesturesGrip",
+                     "ButtonMapDolphin.WiiPartySidewaysToggle", "ButtonMapDolphin.WiiProStreetStartsSideways",
+                     "ButtonMapDolphin.WiiExciteTruckTurbo", "ButtonMapDolphin.WiiPointerAlwaysHiddenIsNoRow",
+                     "ButtonMapLabels.WiiPartyTurnsTheRemote", "ButtonMapLabels.WiiProStreetLabels",
                      "ButtonMapDolphin.WiiSluggersSwing", "ButtonMapDolphin.WiiNunchukPlusPulls",
                      "ButtonMapDolphin.WiiProfileThroughGameSettings", "ButtonMapDolphin.WiiSourceNoneAndReal",
                      "ButtonMapDolphin.WiiGameCubePortView", "ButtonMapDolphin.DiscMagic",
@@ -888,7 +891,7 @@ class HostTests(util.TestCase):
         6.2): SHA-256 on FIPS 180-4's examples and the padding's edges; a record read back, matched only by
         the text Nano wrote, listed by owner, forgotten; members it does not know kept; mode 0600."""
         proc = self.build_and_run_plain("ownedfiles")
-        for name in ("OwnedFiles.Sha256", "OwnedFiles.RecordReadForget", "OwnedFiles.KeepsWhatItDoesNotKnow",
+        for name in ("OwnedFiles.Sha256", "OwnedFiles.RecordReadForget", "OwnedFiles.ManyRecordsAtOnce", "OwnedFiles.KeepsWhatItDoesNotKnow",
                      # prov2: an unreadable sidecar fails closed (migrationFiles said "nothing" for it)
                      "OwnedFiles.BadOrFullSidecarIsNeverReplaced", "OwnedFiles.MigrationFilesReadsTheRecordedListsByPrefix",
                      "OwnedFiles.MigrationFilesFailsClosedOnASidecarItCannotRead",
