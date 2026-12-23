@@ -221,6 +221,14 @@ void main() {
       tester.widget<FilledButton>(key('prepare-storage')).onPressed,
       isNull,
     );
+    // Files that do not fit: said here, not as the workspace's problem.
+    engine.storageFailure = const ErrorEvent(
+      code: 'not_enough_space',
+      message: 'the files need 40 GB on the card; only 32 GB is free',
+    );
+    await tap(tester, key('preview-storage'));
+    expect(key('run-error'), findsOneWidget);
+    expect(state.spaceProblem, isNull);
   });
 
   testWidgets('a same-size card swapped since the check is refused, '

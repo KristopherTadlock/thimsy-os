@@ -630,7 +630,8 @@ A failed `drivers` ends with the current state:
   the matching base; nothing was written. Offer `--mode full`.
 - `busy`: another build, flash or clean is using the workspace (its
   `.thimsy.lock`); nothing was done. Wait, or use another workspace.
-- `not_enough_space`: the workspace drive is too full.
+- `not_enough_space`: the workspace drive is too full, or (`storage`) the
+  card is; nothing was written to the card.
 - `bad_input`: the command line asked for something this version can't do
   (e.g. `build --set`), picked package parts with one missing, a folder with
   two packages, a `clean --path` that isn't a cleanable item, or a
@@ -746,25 +747,34 @@ over without a word. Result carries `root_id` (an opaque identity token for the 
 root: device/inode plus the volume UUID/partition UUID on Linux
 where udev publishes them -- for FAT/exFAT the UUID is the volume
 serial; `statfs` f_fsid is only the block device number there, so it
-is not used -- volume serial on Windows, or `null`), `folders_made`,
+is not used -- and the volume's UUID on macOS where it reports one;
+the volume serial on Windows; or `null`, as for a Windows volume whose
+serial is 0), `folders_made`,
 `copied`, `kept_identical`, `kept_changed`, `failed`, `unplaced`. A file
 that could not be copied (it can't be read, or the card is full, faulty or
 failed its read-back) is in `failed`, with a `warn` that says why, and the
 rest still goes on: `ok` stays `true`, so a caller must read `failed`
-before it says the card is ready. The real run
+before it says the card is ready. A file over 4 GB for a FAT32 card is
+`failed` before it is read, in the preview too. When the files that are not
+on the card yet need more than its free space, the preview and the real run
+are `not_enough_space` and nothing is written. A `.thimsy-installer.json`
+that can't be read or understood is `bad_input`, and is kept. The real run
 repeats the preview's `root_id` as `--confirm-root-id` (empty when
 the preview reported `null`), so a different card mounted at the same
 path between preview and Prepare is `drive_changed` before anything
 is written, where a volume identity is obtainable; where none is,
 the token binds the device and root inode only and a same-reader
-swap may go undetected. The identity is checked again before each file:
-a card taken out mid-run is `drive_changed` too, and nothing more is
-written at that path. Formatting a blank drive
+swap may go undetected. The identity is checked again before each file,
+and once more after a file was hashed, right before it is copied:
+a card taken out mid-run is `drive_changed` too, in a preview as well, and
+nothing more is written at that path. Formatting a blank drive
 (GPT + exFAT) is not in this slice: format with the OS, or let the
 device's first boot do it, then run `storage`.
 `--root` is a mounted card's folder or drive root (`/media/…/CARD`, `E:\`);
-this computer's system root (`/`, the system drive's root on Windows) is
-`bad_input`. Stages: `storage_layout`, then `storage_copy` once for each of
+this computer's system root (`/`, the system drive's root on Windows), the
+user's home folder and a folder that holds either (`/home`, `C:\Users`) are
+`bad_input`, and so is every root where Windows does not name its system
+drive. Stages: `storage_layout`, then `storage_copy` once for each of
 pack-ins, ROMs and BIOS that was given; progress counts the files of each.
 Each copy is read back from the card before it replaces anything
 (a copy that does not match is `failed`, and a file already there stays as
@@ -796,12 +806,18 @@ with its BL31 images replaced by SRC's (decision 18) — SRC is a BL31
 ELF, a FIT read from the unit, or an extract directory; a BL3X trust
 image and a signed FIT are refused. Each BL31 image of a FIT source must
 carry at least one hash node, and every hash must verify (a bad read of
-the unit must not be blessed with fresh hashes); an extract directory
+the unit must not be blessed with fresh hashes), and the source's default
+configuration must load every one of them; an extract directory
 must record `source_kind` `fit` or `extract` with
 `source_hashes_verified` true, or `elf` with false, and is otherwise
 refused (re-extract it with `bl31_fit.py extract`). The release FIT
 itself may have BL31 images without hash nodes: the new images follow
-the template, and the read-back compares their bytes.
+the template, and the read-back compares their bytes. A FIT is also refused
+when it has an image whose data is both inside and outside it, a property,
+image or configuration there twice, no configuration, a default
+configuration that names a missing image, or a BL31 image named by anything
+but `firmware` and `loadables`; and a BL31 is refused that would be loaded
+over an image the default configuration loads.
 `--bl31` and `--out` go together (`bad_input` alone). The result must fit the 8 MiB
 uboot partition; `--out` may not overwrite the FIT, the source, or a
 file inside an extract source. Result:

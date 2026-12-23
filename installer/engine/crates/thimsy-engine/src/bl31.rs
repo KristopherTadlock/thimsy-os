@@ -18,7 +18,10 @@
 //! refused, since its segment hashes alone would launder a bad read).
 //! A Rockchip trust image
 //! ("BL3X") is refused: whether a unit keeps BL31 that way is a Phase 0
-//! check. A signed FIT is refused (it cannot be re-signed here).
+//! check. A signed FIT is refused (it cannot be re-signed here), and so is
+//! one that U-Boot could read otherwise than this file does: an image with
+//! its data both inside and outside, a property or a name there twice, a
+//! default configuration that names an image the FIT does not have.
 //! Nothing here logs segment bytes; reports carry names, addresses, sizes
 //! and hashes only.
 
@@ -123,6 +126,12 @@ fn be32(blob: &[u8], off: usize) -> Result<u32> {
         .context("FDT truncated")
 }
 
+/// The first name that is there twice.
+fn repeated<'a>(mut names: impl Iterator<Item = &'a String>) -> Option<&'a String> {
+    let mut seen = std::collections::HashSet::new();
+    names.find(|name| !seen.insert(*name))
+}
+
 /// (root, header total size, memory reservations)
 type FitParts = (Node, usize, Vec<(u64, u64)>);
 
@@ -207,6 +216,10 @@ fn parse_fdt(blob: &[u8]) -> Result<FitParts> {
             }
             2 => {
                 let node = stack.pop().context("FDT: unbalanced END_NODE")?;
+                // U-Boot reads the first; the second would stay as it was.
+                if let Some(prop) = repeated(node.props.iter().map(|(k, _)| k)) {
+                    bail!("FDT: {:?} has two {prop:?} properties", node.name);
+                }
                 match stack.last_mut() {
                     Some(parent) => parent.children.push(node),
                     None if root.is_none() => root = Some(node),
@@ -367,10 +380,20 @@ fn is_bl31(node: &Node) -> bool {
     node.text("os").as_deref() == Some(ATF_OS)
 }
 
+/// A signature node by U-Boot's own rule: any name that starts so
+/// (`signature`, `signature-1`, `signature@1`).
 fn has_signature(node: &Node) -> bool {
     node.children
         .iter()
-        .any(|c| c.name == "signature" || c.name.starts_with("signature-") || has_signature(c))
+        .any(|c| c.name.starts_with("signature") || has_signature(c))
+}
+
+/// The images a configuration has the loader load.
+fn loaded_images(cfg: &Node) -> Vec<String> {
+    ["firmware", "loadables"]
+        .iter()
+        .flat_map(|prop| cfg.strlist(prop).unwrap_or_default())
+        .collect()
 }
 
 fn hash_value(algo: &str, data: &[u8]) -> Result<Vec<u8>> {
@@ -394,12 +417,22 @@ fn fit_parts(blob: &[u8]) -> Result<FitParts> {
             _ => bail!("not a FIT: more than one /{name}"),
         }
     }
-    // Image names are how configurations and the payload map refer to
-    // images; duplicates would silently shadow each other.
-    let mut names = std::collections::HashSet::new();
+    // Names are how configurations and the payload map refer to images, and
+    // `default` to a configuration; duplicates would silently shadow each
+    // other.
+    for name in ["images", "configurations"] {
+        let nodes = &root.child(name).unwrap().children;
+        if let Some(twice) = repeated(nodes.iter().map(|n| &n.name)) {
+            bail!("not a FIT: two {name} named {twice:?}");
+        }
+    }
+    // U-Boot loads the bytes outside, `image_data` returns the ones inside.
     for img in &root.child("images").unwrap().children {
-        if !names.insert(&img.name) {
-            bail!("not a FIT: two images named {:?}", img.name);
+        if img.has("data") && (img.has("data-position") || img.has("data-offset")) {
+            bail!(
+                "image {:?} has its data both inside and outside the FIT",
+                img.name
+            );
         }
     }
     Ok((root, size, rsv))
@@ -446,7 +479,9 @@ pub fn check_hashes(blob: &[u8]) -> Result<Vec<String>> {
 /// Each BL31 image must carry at least one hash node and every hash must
 /// verify: this is how a unit's BL31 is read back, and a bad read (wrong
 /// offset, truncated pull, failing eMMC) must not be laundered into a
-/// card whose fresh hashes bless corrupt secure-world firmware. (An ELF
+/// card whose fresh hashes bless corrupt secure-world firmware. And the
+/// default configuration must load each of them: a spare, or another
+/// board's, is not what the unit runs. (An ELF
 /// source has no hashes to check; an extract directory's segments are
 /// checked against `bl31.json`, which must also record that its own
 /// source's hashes verified -- see `read_extract`.)
@@ -484,6 +519,16 @@ fn bl31_segments(blob: &[u8], verify: bool) -> Result<Vec<Segment>> {
             1
         }
     });
+    if verify {
+        let loaded = cfg.map(loaded_images).unwrap_or_default();
+        if let Some(n) = nodes.iter().find(|n| !loaded.contains(&n.name)) {
+            bail!(
+                "the default configuration does not load BL31 image {:?}; \
+                 which images are this unit's BL31 is not certain",
+                n.name
+            );
+        }
+    }
     let mut out = Vec::new();
     for n in nodes {
         if verify {
@@ -980,9 +1025,18 @@ pub fn swap(blob: &[u8], segs: &[Segment], max_size: Option<usize>) -> Result<Ve
     }
     let position_mode = images.children.iter().any(|n| n.has("data-position"));
     let mut data: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    // The kept images a new segment would share memory with.
+    let mut covered: Vec<String> = Vec::new();
     for n in &images.children {
         if !is_bl31(n) {
-            data.insert(n.name.clone(), image_data(blob, size, n)?);
+            let bytes = image_data(blob, size, n)?;
+            if let Some(load) = n.num("load")? {
+                let end = load.saturating_add(bytes.len() as u64);
+                if spans.iter().any(|s| s.0 < end && load < s.1) {
+                    covered.push(n.name.clone());
+                }
+            }
+            data.insert(n.name.clone(), bytes);
         }
     }
     let template = &old[0];
@@ -1011,6 +1065,7 @@ pub fn swap(blob: &[u8], segs: &[Segment], max_size: Option<usize>) -> Result<Ve
             .cloned(),
     );
     images.children = children;
+    let image_names: Vec<String> = images.children.iter().map(|n| n.name.clone()).collect();
     if root
         .children
         .iter()
@@ -1024,6 +1079,21 @@ pub fn swap(blob: &[u8], segs: &[Segment], max_size: Option<usize>) -> Result<Ve
         .iter_mut()
         .find(|c| c.name == "configurations")
         .unwrap();
+    // Only firmware and loadables follow the BL31 to its new images.
+    for cfg in &configs.children {
+        for (prop, _) in &cfg.props {
+            if ["firmware", "loadables", "description"].contains(&prop.as_str()) {
+                continue;
+            }
+            let names = cfg.strlist(prop).unwrap_or_default();
+            if names.iter().any(|n| old_names.contains(n)) {
+                bail!(
+                    "configuration {:?} names a BL31 image as its {prop:?}; not handled",
+                    cfg.name
+                );
+            }
+        }
+    }
     // A default that names no configuration is no default: the first one
     // is, as where the BL31 is read (bl31_segments).
     let default = configs
@@ -1032,6 +1102,25 @@ pub fn swap(blob: &[u8], segs: &[Segment], max_size: Option<usize>) -> Result<Ve
         .unwrap_or(0);
     for (i, cfg) in configs.children.iter_mut().enumerate() {
         fix_config(cfg, &old_names, &new_names, i == default);
+    }
+    // What the card starts from must be whole: the loader stops at an image
+    // that is not there, and a BL31 loaded over U-Boot does not run.
+    let cfg = configs
+        .children
+        .get(default)
+        .context("the FIT has no configuration; nothing would load the new BL31")?;
+    let loaded = loaded_images(cfg);
+    let fdts = cfg.strlist("fdt").unwrap_or_default();
+    for name in loaded.iter().chain(&fdts) {
+        if !image_names.contains(name) {
+            bail!(
+                "configuration {:?} names an image the FIT does not have: {name:?}",
+                cfg.name
+            );
+        }
+    }
+    if let Some(name) = covered.iter().find(|n| loaded.contains(n)) {
+        bail!("the new BL31 would be loaded over the image {name:?}");
     }
     // External images get placeholder offsets of the final width first, so
     // the FDT's size is known before the payload is laid out.
@@ -1378,22 +1467,129 @@ pub(crate) mod tests {
         }
     }
 
-    #[test]
-    fn swap_refuses_signed_and_bl31_less_fits() {
-        let blob = fit();
-        let segs = vec![Segment {
+    /// One segment where the synthetic FIT's own BL31 is.
+    fn unit() -> Vec<Segment> {
+        vec![Segment {
             load: 0x40000,
             entry: 0x40000,
-            data: b"X".to_vec(),
-        }];
+            data: b"UNIT".to_vec(),
+        }]
+    }
+
+    /// The synthetic FIT with every image's data embedded (so an edit moves
+    /// no payload), changed by `edit`.
+    fn edited(edit: impl FnOnce(&mut Node)) -> Vec<u8> {
+        let blob = fit();
+        let (mut root, size, rsv) = fit_parts(&blob).unwrap();
+        for n in &mut root.children[0].children {
+            let data = image_data(&blob, size, n).unwrap();
+            n.props.retain(|(k, _)| !DATA_PROPS.contains(&k.as_str()));
+            n.props.push(("data".into(), data));
+        }
+        edit(&mut root);
+        build_fdt(&root, &rsv, ALIGN)
+    }
+
+    /// Why `swap` refuses the FIT `edit` makes.
+    fn refusal(edit: impl FnOnce(&mut Node)) -> String {
+        swap(&edited(edit), &unit(), None).unwrap_err().to_string()
+    }
+
+    fn named(name: &str) -> Node {
+        Node {
+            name: name.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn swap_refuses_oversized_and_bl31_less_fits() {
         // Too large for the partition.
-        assert!(swap(&blob, &segs, Some(64)).is_err());
-        // No BL31 to replace.
-        let (mut root, _, rsv) = fit_parts(&blob).unwrap();
-        root.children[0]
-            .children
-            .retain(|n| n.text("os").as_deref() != Some(ATF_OS));
-        assert!(swap(&build_fdt(&root, &rsv, ALIGN), &segs, None).is_err());
+        assert!(swap(&fit(), &unit(), Some(64)).is_err());
+        assert!(swap(&edited(|_| ()), &unit(), None).is_ok());
+        let e = refusal(|root| root.children[0].children.retain(|n| !is_bl31(n)));
+        assert!(e.contains("no BL31 image"), "{e}");
+    }
+
+    #[test]
+    fn swap_refuses_a_signed_fit_whatever_its_signature_is_called() {
+        for name in ["signature", "signature-1", "signature@1"] {
+            // On an image (U-Boot's), and on the configuration.
+            for parent in [0, 1] {
+                let e = refusal(|root| {
+                    let node = &mut root.children[parent].children[0];
+                    node.children.push(named(name));
+                });
+                assert!(e.contains("signed"), "{name}: {e}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_fit_u_boot_could_read_otherwise_is_refused() {
+        for prop in ["data-position", "data-offset"] {
+            let e = refusal(|root| {
+                root.children[0].children[0].set(prop, vec![0; 4]);
+            });
+            assert!(e.contains("both inside and outside"), "{prop}: {e}");
+        }
+        let e = refusal(|root| {
+            let uboot = &mut root.children[0].children[0];
+            uboot.props.push(("load".into(), enc_addr(0x300000)));
+        });
+        assert!(e.contains("two \"load\" properties"), "{e}");
+        let e = refusal(|root| {
+            let cfg = root.children[1].children[0].clone();
+            root.children[1].children.push(cfg);
+        });
+        assert!(e.contains("two configurations named \"conf-1\""), "{e}");
+    }
+
+    #[test]
+    fn the_default_configuration_must_be_whole_after_a_swap() {
+        let e = refusal(|root| root.children[1].children.clear());
+        assert!(e.contains("no configuration"), "{e}");
+        // An image that is not there, as a loadable and as the device tree.
+        for (prop, names) in [("loadables", "uboot\0tee-1"), ("fdt", "fdt-2")] {
+            let e = refusal(|root| {
+                root.children[1].children[0].set(prop, enc_str(names));
+            });
+            assert!(e.contains("does not have"), "{prop}: {e}");
+        }
+        // The BL31 under a name that would not follow it.
+        let e = refusal(|root| {
+            root.children[1].children[0].set("kernel", enc_str("atf-2"));
+        });
+        assert!(e.contains("as its \"kernel\""), "{e}");
+    }
+
+    #[test]
+    fn a_bl31_over_u_boot_is_refused() {
+        // U-Boot is 10 bytes at 0x200000.
+        for (load, fits) in [
+            (0x1ffffc, true),
+            (0x1ffffd, false),
+            (0x200009, false),
+            (0x20000a, true),
+        ] {
+            let mut segs = unit();
+            segs[0].load = load;
+            segs[0].entry = load;
+            assert_eq!(swap(&fit(), &segs, None).is_ok(), fits, "{load:#x}");
+        }
+    }
+
+    /// A BL31 the unit's default configuration does not load is not what the
+    /// unit runs.
+    #[test]
+    fn a_source_with_a_spare_bl31_is_refused() {
+        assert_eq!(fit_segments(&edited(|_| ())).unwrap().len(), 2);
+        let spare = edited(|root| {
+            root.children[1].children[0].set("loadables", enc_str("uboot"));
+        });
+        let e = fit_segments(&spare).unwrap_err().to_string();
+        assert!(e.contains("does not load BL31 image \"atf-2\""), "{e}");
+        assert_eq!(fit_segments_raw(&spare).unwrap().len(), 2);
     }
 
     #[test]
@@ -1586,25 +1782,15 @@ pub(crate) mod tests {
         assert!(elf_segments(&blob).is_err());
     }
 
-    /// The synthetic FIT with its BL31 images' hash nodes taken out, every
-    /// image's data embedded (so the smaller FDT needs no new offsets).
+    /// The synthetic FIT with its BL31 images' hash nodes taken out.
     fn fit_without_bl31_hashes() -> Vec<u8> {
-        let blob = fit();
-        let (mut root, size, rsv) = fit_parts(&blob).unwrap();
-        let images = root
-            .children
-            .iter_mut()
-            .find(|c| c.name == "images")
-            .unwrap();
-        for n in &mut images.children {
-            let data = image_data(&blob, size, n).unwrap();
-            n.props.retain(|(k, _)| !DATA_PROPS.contains(&k.as_str()));
-            n.props.push(("data".into(), data));
-            if is_bl31(n) {
-                n.children.retain(|h| !h.name.starts_with("hash"));
+        edited(|root| {
+            for n in &mut root.children[0].children {
+                if is_bl31(n) {
+                    n.children.retain(|h| !h.name.starts_with("hash"));
+                }
             }
-        }
-        build_fdt(&root, &rsv, ALIGN)
+        })
     }
 
     #[test]
