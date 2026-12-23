@@ -370,12 +370,29 @@ pub fn decode_inf(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// An .inf's text without whitespace, in capitals.
+/// An .inf's lines without comments and whitespace, in capitals.
 fn inf_flat(text: &str) -> String {
-    text.chars()
-        .filter(|c| !c.is_whitespace())
-        .collect::<String>()
-        .to_ascii_uppercase()
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        // A semicolon starts a comment, but not inside quotes.
+        let mut quoted = false;
+        let code = line.chars().take_while(|&c| {
+            quoted ^= c == '"';
+            c != ';' || quoted
+        });
+        out.extend(code.filter(|c| !c.is_whitespace()));
+        out.push('\n');
+    }
+    out.make_ascii_uppercase();
+    out
+}
+
+/// Whether a flattened .inf names VID:PID itself, not only one of its
+/// interfaces (`&MI_00`) or revisions (`&REV_0100`).
+fn inf_names(flat: &str, vid: u16, pid: u16) -> bool {
+    let id = format!("VID_{vid:04X}&PID_{pid:04X}");
+    flat.match_indices(&id)
+        .any(|(at, _)| !flat[at + id.len()..].starts_with('&'))
 }
 
 /// Whether an .inf installs WinUSB, and only WinUSB, for VID:PID: it names
@@ -388,7 +405,7 @@ pub fn inf_is_winusb_for(text: &str, vid: u16, pid: u16) -> bool {
 
 fn inf_flat_is_winusb_for(t: &str, vid: u16, pid: u16) -> bool {
     let services = t.matches("ADDSERVICE=").count();
-    t.contains(&format!("VID_{vid:04X}&PID_{pid:04X}"))
+    inf_names(t, vid, pid)
         && t.contains("INCLUDE=WINUSB.INF")
         && services > 0
         && t.matches("ADDSERVICE=WINUSB,").count() == services
@@ -401,7 +418,7 @@ pub fn inf_is_unisoc_for(text: &str, vid: u16, pid: u16) -> bool {
 }
 
 fn inf_flat_is_unisoc_for(flat: &str, vid: u16, pid: u16) -> bool {
-    flat.contains(&format!("VID_{vid:04X}&PID_{pid:04X}")) && flat.contains("ADDSERVICE=SPRDVCOM,")
+    inf_names(flat, vid, pid) && flat.contains("ADDSERVICE=SPRDVCOM,")
 }
 
 /// Whether an .inf gives VID:PID a driver `spd_dump` can use.
@@ -1150,6 +1167,30 @@ pub(crate) mod tests {
         (
             "; works like WinUSB or sprdvcom\r\nUSB\\VID_1782&PID_4D00\r\nAddService = usbser,2,S\r\n",
             false,
+            false,
+        ),
+        // Unisoc's driver, but this ID only in a comment.
+        (
+            "; %DL% = I, USB\\VID_1782&PID_4D00\r\n%DIAG% = I, USB\\VID_1782&PID_4D01\r\nAddService=sprdvcom,2,S\r\n",
+            false,
+            false,
+        ),
+        // For one interface of the device only.
+        (
+            "%DL% = I, USB\\VID_1782&PID_4D00&MI_00\r\nAddService=sprdvcom,2,S\r\n",
+            false,
+            false,
+        ),
+        // A semicolon in a name starts no comment.
+        (
+            "\"Unisoc; download\" = I, USB\\VID_1782&PID_4D00 ; ours\r\nAddService=sprdvcom,2,S\r\n",
+            false,
+            true,
+        ),
+        // WinUSB, with another service only in a comment.
+        (
+            "USB\\VID_1782&PID_4D00\r\nInclude = winusb.inf\r\n; AddService = usbser,2,S\r\nAddService = WinUSB,2,W\r\n",
+            true,
             false,
         ),
         // A WinUSB package for another device.
