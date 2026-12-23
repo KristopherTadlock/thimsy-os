@@ -51,6 +51,7 @@
 #include "NanoLowMem.h"   // the low-memory rule (CU-BROWSER)
 #include "NanoPadLights.h"
 #include "core/Chords.h"
+#include "core/HeldKeys.h"
 #include "core/HotkeyRouter.h"
 #include "core/Mappings.h"
 #include "core/Merger.h"
@@ -377,6 +378,8 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     void grabKeyboards();
     void releaseKeyboards();
     void keyboardEvents(size_t i);
+    // The menu's keys of a keyboard padd is about to close, let go on the tap (core/HeldKeys.h).
+    void letGoOnTap(HeldKeys* held);
     // Touchscreens watched for the two-finger tap (core/TouchTap.h) while its switch is on: opened,
     // never grabbed or hidden (the game reads every touch); closed when the switch goes off.
     void syncTouchscreens();
@@ -413,6 +416,7 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     struct Keyboard {
         std::string event;
         std::unique_ptr<EvdevSource> src;
+        HeldKeys held;
     };
     std::vector<Keyboard> keyboards_;
 
@@ -1020,6 +1024,7 @@ void Daemon::grabKeyboards() {
         if (opt_.verbose) say("%s (%s): keyboard grabbed for the menu (%d keys let go)", n.event.c_str(), n.name.c_str(),
                             released < 0 ? 0 : released);
         keyboards_[i].event = n.event;
+        keyboards_[i].held = HeldKeys();
         keyboards_[i].src = std::move(s);
     }
 }
@@ -1027,6 +1032,10 @@ void Daemon::grabKeyboards() {
 void Daemon::releaseKeyboards() {
     for (Keyboard& k : keyboards_) {
         if (!k.src) continue;
+        // A key still held (the Enter that closed the menu) is no key of the game's: let go in the
+        // node while the grab stands, so the game gets neither its repeats nor its release.
+        k.src->releaseHeld();
+        letGoOnTap(&k.held);
         epoll_ctl(ep_, EPOLL_CTL_DEL, k.src->fd(), nullptr);
         k.src.reset();  // closing ends the grab: the game reads it again
     }
@@ -1095,14 +1104,22 @@ void Daemon::keyboardEvents(size_t i) {
     for (const SourceEvent& e : in) {
         if (e.type == EV_KEY || (e.type == EV_SYN && e.code == SYN_REPORT)) {
             evs.push_back(OutEvent{Dev::Tap, e.type, e.code, e.value});
+            k.held.sent(evs.back());
         }
     }
     if (tap_ && !evs.empty()) tap_->send(evs, kTapKeyboardPlayer, 0);
     if (r != EvdevSource::Read::Ok) {
-        say("%s: keyboard %s", k.event.c_str(), r == EvdevSource::Read::Gone ? "gone" : "read failed");
+        const bool gone = r == EvdevSource::Read::Gone;
+        say("%s: keyboard %s", k.event.c_str(), gone ? "gone" : "read failed");
+        letGoOnTap(&k.held);
         epoll_ctl(ep_, EPOLL_CTL_DEL, k.src->fd(), nullptr);
         k.src.reset();
     }
+}
+
+void Daemon::letGoOnTap(HeldKeys* held) {
+    const std::vector<OutEvent> up = held->letGo();
+    if (tap_ && !up.empty()) tap_->send(up, kTapKeyboardPlayer, 0);
 }
 
 int Daemon::run() {
