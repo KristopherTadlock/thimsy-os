@@ -190,7 +190,14 @@ dolphin_replace() {
         # Before the uninstall starts deleting Dolphin's data: from here the copy is the only whole one.
         # The marker names the install being uninstalled (its APK file). Copy and marker are on storage
         # before Android deletes anything.
-        echo "$cur" >"$r/uninstalling" && sync || return 0
+        if ! { echo "$cur" >"$r/uninstalling" && sync; }; then
+            # Nothing was uninstalled: the marker must not say so, or a later run would put this copy over
+            # what Dolphin saves until then. A copy from an uninstall that was cut off stays the only whole one.
+            [ -n "$resume" ] || dolphin_replace_drop
+            dolphin_replace_log "warning: the copy of Dolphin's data could not be written to storage;" \
+                "Dolphin is left as it is."
+            return 0
+        fi
         out=$(pm uninstall $DOLPHIN_REPLACE_PKG 2>&1)
         case "$out" in
             *Success*) : >"$r/uninstalled" ;;

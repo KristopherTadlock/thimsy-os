@@ -68,7 +68,7 @@ chown() {
     case "$*" in *shared_prefs*) [ ! -e @ROOT@/state/chown_fails ] ;; esac
 }
 restorecon() { echo "restorecon $*" >>@ROOT@/calls.log; }
-sync() { echo sync >>@ROOT@/calls.log; }
+sync() { echo sync >>@ROOT@/calls.log; [ ! -e @ROOT@/state/sync_fails ]; }
 # Power lost while a copy is deleted: the part of it state/cut_in_delete names is gone, the rest stays.
 rm() {
     local d part
@@ -352,6 +352,15 @@ class DolphinReplace(util.TestCase):
         box.unflag("uninstall_fails")
         box.run()
         self.assertReplaced(box)
+
+    def test_a_copy_that_cannot_be_flushed_uninstalls_nothing(self):
+        """Dolphin stays, and is played: the next run copies its data anew instead of putting the old copy back."""
+        box = Box(self).old_dolphin()
+        box.flag("sync_fails")
+        box.run()
+        self.assertNotIn(f"pm uninstall {PKG}", box.calls())
+        self.assertEqual(tree(box.data), OLD_DATA)
+        self.assertFalse(os.path.exists(f"{box.root}/data/thimsy_replace/{PKG}"))
 
     def test_flushed_before_the_uninstall_and_before_the_copy_goes(self):
         """Android writes the uninstall to storage at once; the copy made just before it may still be in memory
