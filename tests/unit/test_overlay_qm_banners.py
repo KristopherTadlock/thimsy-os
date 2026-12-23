@@ -46,3 +46,45 @@ class OverlayBanners(unittest.TestCase):
         self.assertIn('sendToHook("hide");', crop)
         self.assertNotIn("crop ", crop.split("{", 1)[1].replace("// ", ""))
         self.assertNotIn("TODO(OVERLAY-QM)", layer)
+
+    def body(self, rel, head, end):
+        src = self.left(rel)
+        at = src.index(head)
+        return src[at:src.index(end, at)]
+
+    def test_a_pop_up_never_stays_up_where_it_is_not_seen(self):
+        """PR 160: a pop-up that was up and armed when the screen went off took Right and Cross in the dark."""
+        covered = self.body(PROMPT, "const char* NanoMenu::promptCoveredReason() {", "\n}")
+        for why in ("boot screen", "first setup", "system update", "screen off"):
+            self.assertIn('return "%s";' % why, covered)
+        busy = self.body(PROMPT, "const char* NanoMenu::promptBusyReason() {", "\n}")
+        self.assertIn("if (const char* covered = promptCoveredReason()) return covered;", busy)
+        poll = self.body(PROMPT, "void NanoMenu::promptPoll() {", "\n}")
+        self.assertIn("if (const char* covered = promptCoveredReason()) promptSetAside(covered);", poll)
+        aside = self.body(PROMPT, "void NanoMenu::promptSetAside(const char* why) {", "\n}")
+        self.assertIn("promptBusy(d.req.id, d.seq);", aside)
+        self.assertNotIn("answer(", aside)
+        # The panel Nano turns off itself: its loop stands still there, so the pop-up goes first.
+        sleep = self.body("NanoMenuInput.cpp", "bool NanoMenu::enterDrmSleep() {", "videoHardFree();")
+        self.assertIn('promptSetAside("screen off");', sleep)
+
+    def test_the_cpu_quick_menus_presses_answer_no_pop_up(self):
+        rescue = 'if (property_get_bool("sys.gammaos.nano.rescue_active", false)) return'
+        key = self.body(PROMPT, "bool NanoMenu::promptKey(", "\n}")
+        self.assertLess(key.index(rescue), key.index("mPromptDlg.key("))
+        touch = self.body(PROMPT, "void NanoMenu::promptTouchFrame() {", "\n}")
+        self.assertLess(touch.index(rescue), touch.index("mPromptLayout.allow.contains("))
+
+    def test_a_busy_request_is_read_again(self):
+        """thimsy-session publishes its question once: a Nano that was busy looks again by itself."""
+        poll = self.body(PROMPT, "void NanoMenu::promptPoll() {", "\n}")
+        again = poll.index("now - mPromptBusyMs >= nanoprompt::kBusyAgainMs")
+        self.assertLess(again, poll.index("__system_property_find(nanoprompt::kReqProp)"))
+        self.assertIn("mPromptReqSerial = 0;", poll[again:poll.index("}", again)])
+        # Every "busy" goes through the one place that notes the time.
+        self.assertEqual(self.left(PROMPT).count('"busy", 0)'), 1)
+
+    def test_the_parked_home_keeps_the_pop_ups_until_the_hand_over_is_written(self):
+        park = self.body(PROMPT, "void NanoMenu::promptPark() {", "\n}")
+        self.assertIn('"handoff").c_str()) != 0) return;', park)
+        self.assertLess(park.index("!= 0) return;"), park.index("mPromptOwner = false;"))

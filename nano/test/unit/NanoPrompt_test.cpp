@@ -622,3 +622,22 @@ TEST(Prompt, TheLaunchFailedNoticeIsShownAtTheHomesStartOnce) {
     b.notice = false;
     EXPECT_FALSE(shownAtStart(b, false, ""));      // an app's toast
 }
+
+// A pop-up whose first frame never comes (the presentation stalled) still ends, as a deny: its time
+// counts from its opening. Its first frame starts the time anew.
+TEST(Prompt, OneThatIsNeverShownExpiresToo) {
+    Dialog d = shown();
+    d.shownMs = 0;
+    EXPECT_FALSE(d.expired(1000000));   // not opened through Nano (no time known)
+    d.openedMs = 1000;
+    EXPECT_FALSE(d.expired(62999));
+    EXPECT_TRUE(d.expired(63000));
+    d.answer(false, 63000);
+    EXPECT_FALSE(d.allowed);
+    d.shownMs = 31000;
+    EXPECT_FALSE(d.expired(92999));
+    EXPECT_TRUE(d.expired(93000));
+    const Request again = d.req;
+    d.open(again, 2);                   // opened again: nothing left of the last time
+    EXPECT_EQ(d.openedMs, 0);
+}

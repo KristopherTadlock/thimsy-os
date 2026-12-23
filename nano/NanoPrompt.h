@@ -45,6 +45,9 @@ constexpr int64_t kArmMs = 600;
 // Nano closes a pop-up itself, as a deny, this long after its timeout: a lost system_server never
 // leaves the layer up.
 constexpr int64_t kOwnExpiryGraceMs = 2000;
+// A request answered busy is looked at again this long after. system_server publishes it again each
+// second, sooner than this; thimsy-session asks once, and without this its question never came up.
+constexpr int64_t kBusyAgainMs = 1500;
 // Untrusted text is cut to this many code points.
 constexpr size_t kMaxText = 64;
 // A toast's text, in code points.
@@ -157,6 +160,7 @@ enum class Target { None, Checkbox, Deny, Allow };
 struct Dialog {
     Request req;
     int64_t seq = 0;
+    int64_t openedMs = 0;  // when it was opened (the caller sets it): the expiry of one never shown
     int64_t shownMs = 0;   // the first fully visible frame; 0 until then
     bool checked = false;
     Focus focus = Focus::Deny;
@@ -171,7 +175,12 @@ struct Dialog {
     void open(const Request& r, int64_t s);
     bool armed(int64_t now) const { return shownMs > 0 && now - shownMs >= kArmMs; }
     float armFraction(int64_t now) const;
-    bool expired(int64_t now) const { return shownMs > 0 && now - shownMs >= req.timeoutMs + kOwnExpiryGraceMs; }
+    // Its time counts from its first frame, or from its opening while it has none: a pop-up that never
+    // reaches the screen must not hold the controller for good.
+    bool expired(int64_t now) const {
+        const int64_t from = shownMs > 0 ? shownMs : openedMs;
+        return from > 0 && now - from >= req.timeoutMs + kOwnExpiryGraceMs;
+    }
     int secondsLeft(int64_t now) const;
     // A key: value 1 press, 0 release, 2 repeat (ignored). code tells keys apart for the press and
     // release pairing. True when the dialog was answered by it.

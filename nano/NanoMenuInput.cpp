@@ -1334,6 +1334,8 @@ bool NanoMenu::enterDrmSleep() {
     // button looks dead, and any background music is torn down (see the watchdog
     // in NanoMenuRender.cpp).
     mInDrmSleep.store(true, std::memory_order_relaxed);
+    // A pop-up does not stay up, armed, behind the dark panel: it comes back after the wake.
+    promptSetAside("screen off");
     // A video player session does not survive sleep (the decoder is silent and a running
     // codec/worker through standby just wastes power); tear it fully down before parking.
     videoHardFree();
