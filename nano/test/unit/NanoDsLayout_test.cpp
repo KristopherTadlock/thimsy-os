@@ -2047,3 +2047,262 @@ TEST(DsLayoutRun, WatermelonDsGameLayoutIsShown) {
     EXPECT_FALSE(melonGameValue(loadChoices(w.p.choicesFile), key, Item::kLayout, &v));
     EXPECT_TRUE(loadChoices(w.p.choicesFile).melonGames.empty());
 }
+
+// ---- PR 160's review: files Nano cannot read, a change that stays the user's, names on disk
+
+// The names other files hold (WatermelonDS's preferences and layouts.json, Nano's choice file and its
+// ownership records): written out here, since another name would lose every choice and layout on a device.
+TEST(DsLayoutChoices, TheNamesOnDiskStay) {
+    const struct { Profile p; const char* id; const char* melon; const char* swapped; } kNames[] = {
+        {Profile::kSingle, "single", "7468696d-7379-4473-9000-000000000001", "7468696d-7379-4473-9000-000000000011"},
+        {Profile::kStacked, "stacked", "7468696d-7379-4473-9000-000000000002", "7468696d-7379-4473-9000-000000000012"},
+        {Profile::kStackedBL, "stacked_bl", "7468696d-7379-4473-9000-000000000003", "7468696d-7379-4473-9000-000000000013"},
+        {Profile::kSide, "side", "7468696d-7379-4473-9000-000000000004", "7468696d-7379-4473-9000-000000000014"},
+        {Profile::kSideBL, "side_bl", "7468696d-7379-4473-9000-000000000005", "7468696d-7379-4473-9000-000000000015"},
+        {Profile::kAuto, "auto", "7468696d-7379-4473-9000-000000000006", "7468696d-7379-4473-9000-000000000016"}};
+    for (const auto& n : kNames) {
+        EXPECT_STREQ(profileId(n.p), n.id);
+        EXPECT_EQ(melonLayoutId(n.p, false), n.melon);
+        EXPECT_EQ(melonLayoutId(n.p, true), n.swapped);
+    }
+    EXPECT_STREQ(profileId(Profile::kOwn), "own");
+    Choices c;
+    ASSERT_TRUE(parseChoices(
+        "{\"version\":1,\"counter\":3,\"systems\":{\"nds\":{\"layout\":\"stacked_bl\",\"swap\":true,\"picked\":3}},"
+        "\"games\":{\"/sdcard/a.nds\":{\"layout\":\"side\",\"picked\":2}},\"kept\":[\"org.azahar_emu.azahar\"],"
+        "\"watermelonGames\":{\"/sdcard/b.nds\":\"7468696d-7379-4473-9000-000000000014\"}}", &c));
+    EXPECT_EQ(c.counter, 3);
+    EXPECT_EQ(resolve(c, Console::kDs, "").profile, Profile::kStackedBL);
+    EXPECT_TRUE(resolve(c, Console::kDs, "").swap);
+    EXPECT_EQ(resolve(c, Console::kDs, "/sdcard/a.nds").profile, Profile::kSide);
+    EXPECT_EQ(c.kept.count(kAzaharPkg), 1u);
+    EXPECT_EQ(c.melonGames["/sdcard/b.nds"], melonLayoutId(Profile::kSide, true));
+}
+
+// A pick is always newer than every pick in the file, whatever its counter says; a number that is no
+// count of picks is none.
+TEST(DsLayoutChoices, ThePickCounterNeverFallsBehind) {
+    Choices c;
+    ASSERT_TRUE(parseChoices("{\"counter\":1,\"games\":{\"/sdcard/a.nds\":{\"layout\":\"side\",\"picked\":9}}}", &c));
+    EXPECT_EQ(c.counter, 9);
+    cycleSystem(&c, Console::kDs, Item::kLayout);
+    EXPECT_EQ(resolve(c, Console::kDs, "/sdcard/a.nds").picked, 10);
+    for (const char* odd : {"1e100", "-1e100", "-3", "\"7\""}) {
+        SCOPED_TRACE(odd);
+        ASSERT_TRUE(parseChoices(std::string("{\"systems\":{\"nds\":{\"layout\":\"side\",\"picked\":") + odd + "}}}", &c));
+        EXPECT_EQ(resolve(c, Console::kDs, "").picked, 0);
+        EXPECT_EQ(c.counter, 0);
+    }
+}
+
+// Every size the test knows is one Nano recognises its own layouts at (a card from another device).
+TEST(DsLayoutGeometry, EveryDeviceSizeIsKnown) {
+    const std::vector<Size> known = knownSizes();
+    for (Size s : kSizes)
+        EXPECT_NE(std::find(known.begin(), known.end(), s), known.end()) << s.w << "x" << s.h;
+}
+
+// A choice file that is there but not readable as one: nothing is written, and nothing is saved over it.
+// The next pick in Nano makes a new one.
+TEST(DsLayoutRun, ABrokenChoiceFileIsLeftAlone) {
+    World w(kSeedlessPkg);
+    spit(w.p.choicesFile, "{\"systems\":{\"nds\"");
+    EXPECT_EQ(run(w.p).ran, Ran::kFailed);
+    EXPECT_EQ(slurp(w.p.choicesFile), "{\"systems\":{\"nds\"");
+    EXPECT_EQ(w.writes, 0);
+    w.pick(Console::kDs, Item::kLayout);
+    EXPECT_EQ(run(w.p).ran, Ran::kWritten);
+    World e(kSeedlessPkg);   // an empty file is no choice yet
+    spit(e.p.choicesFile, "\n");
+    EXPECT_EQ(run(e.p).ran, Ran::kWritten);
+}
+
+// The choice file lost after picks: the count starts again, and a pick made then still counts as one.
+TEST(DsLayoutRun, APickAfterTheChoiceFileWasLostCounts) {
+    World w(kMelonPkg);
+    const std::string prefs = w.p.melonData + "/shared_prefs/me.magnum.melondualds_preferences.xml";
+    for (int i = 0; i < 3; i++) w.pick(Console::kDs, Item::kLayout);
+    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
+    std::string t = slurp(prefs);
+    prefSet(&t, {{"input_layout_id", "string", "11111111-2222-3333-4444-555555555555"}});
+    spit(prefs, t);
+    unlink(w.p.choicesFile.c_str());
+    EXPECT_EQ(run(w.p).ran, Ran::kKept);   // no pick: the user's layout stays
+    w.pick(Console::kDs, Item::kLayout);
+    EXPECT_EQ(run(w.p).ran, Ran::kWritten);
+    EXPECT_EQ(w.pref(prefs, "input_layout_id"), melonLayoutId(Profile::kSingle, false));
+    EXPECT_EQ(run(w.p).ran, Ran::kUnchanged);
+}
+
+// An app's file that is there but cannot be read is never replaced by a new one of Nano's.
+TEST(DsLayoutRun, AFileThatCannotBeReadIsNeverReplaced) {
+    const auto unreadable = [](World* w, const std::string& path) {
+        const auto read = w->p.io.read;
+        w->p.io.read = [read, path](const std::string& p, std::string* out) { return p != path && read(p, out); };
+    };
+    World m(kMelonPkg);
+    const std::string layouts = m.p.melonData + "/files/layouts.json";
+    spit(layouts, "[{\"id\":\"the user's\"}]");
+    unreadable(&m, layouts);
+    EXPECT_EQ(run(m.p).ran, Ran::kFailed);
+    EXPECT_EQ(slurp(layouts), "[{\"id\":\"the user's\"}]");
+    for (const char* name : {"seedless_config.xml", "ctrl_layout.xml"}) {
+        SCOPED_TRACE(name);
+        World s(kSeedlessPkg);
+        const std::string file = s.p.seedlessData + "/shared_prefs/" + name;
+        spit(file, "<map>\n    <int name=\"_Volume\" value=\"7\" />\n</map>\n");
+        unreadable(&s, file);
+        EXPECT_EQ(run(s.p).ran, Ran::kFailed);
+        EXPECT_EQ(slurp(file), "<map>\n    <int name=\"_Volume\" value=\"7\" />\n</map>\n");
+    }
+    // An empty settings file has nothing to lose: filled, as the app itself would.
+    World e(kSeedlessPkg);
+    const std::string cfg = e.p.seedlessData + "/shared_prefs/seedless_config.xml";
+    spit(cfg, "");
+    EXPECT_EQ(run(e.p).ran, Ran::kWritten);
+    EXPECT_EQ(e.pref(cfg, "_CurrentFx"), "sharp_bilinear");
+}
+
+// A shader, filter or R3 list the user changed in the app stays theirs at every later launch.
+TEST(DsLayoutRun, AnExtraKeyTheUserChangedStaysTheirs) {
+    World m(kMelonPkg);
+    m.p.melonShader = true;
+    const std::string prefs = m.p.melonData + "/shared_prefs/me.magnum.melondualds_preferences.xml";
+    ASSERT_EQ(run(m.p).ran, Ran::kWritten);
+    std::string t = slurp(prefs);
+    prefSet(&t, {{"video_filtering", "string", "quilez"}});
+    spit(prefs, t);
+    for (int launch = 0; launch < 3; launch++) {
+        EXPECT_EQ(run(m.p).ran, Ran::kUnchanged);
+        EXPECT_EQ(m.pref(prefs, "video_filtering"), "quilez");
+    }
+    m.pick(Console::kDs, Item::kLayout);   // a layout picked in Nano is no pick of a filter
+    EXPECT_EQ(run(m.p).ran, Ran::kWritten);
+    EXPECT_EQ(m.pref(prefs, "video_filtering"), "quilez");
+    m.p.melonShader = false;               // nor is the option turned off
+    run(m.p);
+    EXPECT_EQ(m.pref(prefs, "video_filtering"), "quilez");
+
+    World s(kSeedlessPkg);
+    const std::string cfg = s.p.seedlessData + "/shared_prefs/seedless_config.xml";
+    ASSERT_EQ(run(s.p).ran, Ran::kWritten);
+    t = slurp(cfg);
+    prefSet(&t, {{"_CurrentFx", "string", "nearest"}});
+    spit(cfg, t);
+    for (int launch = 0; launch < 3; launch++) {
+        EXPECT_EQ(run(s.p).ran, Ran::kUnchanged);
+        EXPECT_EQ(s.pref(cfg, "_CurrentFx"), "nearest");
+    }
+
+    // Azahar's own default list, picked over Nano's: theirs until a layout is picked in Nano.
+    World a(kAzaharPkg);
+    const std::string ini = a.p.azaharUser + "/config/config.ini";
+    ASSERT_EQ(run(a.p).ran, Ran::kWritten);
+    t = slurp(ini);
+    iniSet(&t, "Layout", "layouts_to_cycle", "0, 1, 2, 3, 4, 5");
+    spit(ini, t);
+    for (int launch = 0; launch < 3; launch++) {
+        EXPECT_EQ(run(a.p).ran, Ran::kUnchanged);
+        EXPECT_EQ(iniGet(slurp(ini), "Layout", "layouts_to_cycle"), "0, 1, 2, 3, 4, 5");
+    }
+    a.pick(Console::k3ds, Item::kLayout);
+    EXPECT_EQ(run(a.p).ran, Ran::kWritten);
+    EXPECT_EQ(iniGet(slurp(ini), "Layout", "layouts_to_cycle"), "1, 0, 2, 3");
+}
+
+// WatermelonDS's data cleared: its new settings file holds none of Nano's keys, which is no change of
+// the user's. The layout and the shader are written again.
+TEST(DsLayoutRun, WatermelonDsDataClearedGetsItsLayoutAgain) {
+    World w(kMelonPkg);
+    w.p.melonShader = true;
+    const std::string prefs = w.p.melonData + "/shared_prefs/me.magnum.melondualds_preferences.xml";
+    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
+    std::string t = emptyPrefs();
+    prefSet(&t, {{"last_update_check", "long", "1"}});
+    spit(prefs, t);
+    unlink((w.p.melonData + "/files/layouts.json").c_str());
+    EXPECT_EQ(run(w.p).ran, Ran::kWritten);
+    EXPECT_EQ(w.pref(prefs, "input_layout_id"), melonLayoutId(Profile::kAuto, false));
+    EXPECT_EQ(w.pref(prefs, "video_filtering"), "retroarch");
+    EXPECT_EQ(w.pref(prefs, "last_update_check"), "1");
+    EXPECT_FALSE(loadChoices(w.p.choicesFile).kept.count(kMelonPkg));
+}
+
+// A pick that reached only one of SeedlessDS's two files is still due at the next launch.
+TEST(DsLayoutRun, AHalfWrittenPickIsWrittenAtTheNextLaunch) {
+    World w(kSeedlessPkg);
+    const std::string cfg = w.p.seedlessData + "/shared_prefs/seedless_config.xml";
+    const std::string ctrl = w.p.seedlessData + "/shared_prefs/ctrl_layout.xml";
+    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
+    std::string t = slurp(ctrl);
+    prefSet(&t, {{"top_scale", "float", "1.7"}});
+    spit(ctrl, t);
+    w.pick(Console::kDs, Item::kLayout);   // Single, over the user's nudge
+    const auto write = w.p.io.write;
+    w.p.io.write = [write, ctrl](const std::string& p, const std::string& s) { return p == ctrl ? ENOSPC : write(p, s); };
+    EXPECT_EQ(run(w.p).ran, Ran::kFailed);
+    EXPECT_EQ(w.pref(cfg, "_SingleScreen"), "true");
+    EXPECT_EQ(w.pref(ctrl, "top_scale"), "1.7");
+    w.p.io.write = write;
+    EXPECT_EQ(run(w.p).ran, Ran::kWritten);
+    EXPECT_EQ(w.pref(ctrl, "top_scale"), "1.0");
+    EXPECT_EQ(run(w.p).ran, Ran::kUnchanged);
+}
+
+// Out of Dual Screen, Azahar's second screen goes back to Azahar's default; one the user turned on
+// outside Dual Screen is theirs.
+TEST(DsLayoutRun, AzaharsSecondScreenGoesWithDualScreen) {
+    World w(kAzaharPkg);
+    const std::string ini = w.p.azaharUser + "/config/config.ini";
+    w.p.screens.mode = Mode::kDual;
+    w.p.screens.main = {1920, 1080};
+    w.p.screens.second = {720, 720};
+    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
+    EXPECT_EQ(iniGet(slurp(ini), "Layout", "enable_secondary_display"), "true");
+    w.p.screens = cube();
+    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
+    EXPECT_EQ(iniGet(slurp(ini), "Layout", "enable_secondary_display"), "");
+    EXPECT_EQ(iniGet(slurp(ini), "Layout", "secondary_display_layout"), "");
+    EXPECT_EQ(run(w.p).ran, Ran::kUnchanged);
+    std::string t = slurp(ini);
+    iniSet(&t, "Layout", "enable_secondary_display", "true");
+    spit(ini, t);
+    EXPECT_EQ(run(w.p).ran, Ran::kUnchanged);
+    EXPECT_EQ(iniGet(slurp(ini), "Layout", "enable_secondary_display"), "true");
+}
+
+// A nudge of SeedlessDS's single screen, or of its second display, from before Nano wrote is an own
+// layout too.
+TEST(DsLayoutRun, SeedlessDsFirstRunKeepsEveryNudge) {
+    for (const char* k : {"screen_scale", "screen_offx", "screen_offy", "ext_scale"}) {
+        SCOPED_TRACE(k);
+        World w(kSeedlessPkg);
+        std::string t = emptyPrefs();
+        prefSet(&t, {{k, "float", "0.8"}});
+        spit(w.p.seedlessData + "/shared_prefs/ctrl_layout.xml", t);
+        EXPECT_EQ(run(w.p).ran, Ran::kKept);
+        EXPECT_EQ(w.writes, 0);
+    }
+    World d(kSeedlessPkg);   // the app's defaults are no nudge
+    std::string t = emptyPrefs();
+    prefSet(&t, {{"screen_scale", "float", "1.0"}, {"screen_offx", "float", "0.0"}, {"ext_scale", "float", "1.0"}});
+    spit(d.p.seedlessData + "/shared_prefs/ctrl_layout.xml", t);
+    EXPECT_EQ(run(d.p).ran, Ran::kWritten);
+}
+
+// A game of the same name in another folder is another game: its own layout is not this one's.
+TEST(DsLayoutMelon, AnotherFoldersGameOfTheSameName) {
+    const std::string side = melonLayoutId(Profile::kSide, false);
+    auto file = [&](const std::string& doc) {
+        return "[{\"fileName\":\"Game One.nds\",\"uri\":\"content://com.android.externalstorage.documents/tree/x/document/"
+               + doc + "\",\"config\":{\"layoutId\":\"" + side + "\"}}]";
+    };
+    std::string id;
+    EXPECT_FALSE(melonGameLayout(file("primary%3AROMs%2Fb%2FGame%20One.nds"), "/sdcard/ROMs/a/Game One.nds", &id));
+    EXPECT_EQ(id, "");
+    ASSERT_TRUE(melonGameLayout(file("primary%3AROMs%2Fa%2FGame%20One.nds"), "/sdcard/ROMs/a/Game One.nds", &id));
+    EXPECT_EQ(id, side);
+    // The provider's "home" is the Documents folder.
+    ASSERT_TRUE(melonGameLayout(file("home%3AROMs%2FGame%20One.nds"), "/sdcard/Documents/ROMs/Game One.nds", &id));
+    EXPECT_EQ(id, side);
+}
