@@ -68,8 +68,14 @@ const Assets& assets() {
         EXPECT_TRUE(loadCatalogFrom(nanoDir() + "/ps3xmb/controllers", nanoDir() + "/ps3xmb/buttonmap", &cat));
         x.catalog = &cat;
         x.artDir = nanoDir() + "/ps3xmb/controllers";
-        x.fontPath = firstFile({exeDir() + "/Roboto-Regular.ttf", top() + "/external/roboto-fonts/Roboto-Regular.ttf"});
-        const std::string he = firstFile({exeDir() + "/notosanshebrew/NotoSansHebrew-Regular.ttf", exeDir() + "/NotoSansHebrew-Regular.ttf",
+        // NANO_TEST_FONTS: a folder with the image's fonts (nano/CMakeLists.txt sets it). The callouts'
+        // rules hold for those exact files: a font one hundredth wider moves chips and lines.
+        const char* dir = getenv("NANO_TEST_FONTS");
+        const std::string given = dir ? std::string(dir) + "/" : std::string();
+        x.fontPath = firstFile({given.empty() ? given : given + "Roboto-Regular.ttf", exeDir() + "/Roboto-Regular.ttf",
+                                top() + "/external/roboto-fonts/Roboto-Regular.ttf"});
+        const std::string he = firstFile({given.empty() ? given : given + "NotoSansHebrew-Regular.ttf",
+                                          exeDir() + "/notosanshebrew/NotoSansHebrew-Regular.ttf", exeDir() + "/NotoSansHebrew-Regular.ttf",
                                           top() + "/external/noto-fonts/notosanshebrew/NotoSansHebrew-Regular.ttf"});
         if (!he.empty()) x.fallbackFonts.push_back(he);
         return x;

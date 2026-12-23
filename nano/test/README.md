@@ -11,7 +11,7 @@ host tests are in `TEST_MAPPING` presubmit.
 | `gammaos_nano_archive_tests` | `test/archive/`: NanoArchive zip/7z round trips and hostile archives |
 | `gammaos_nano_i18n_check` | `test/i18n_check.py`: every `ps3xmb/i18n/*.json` has every key, the same placeholders as the English key, no duplicate keys |
 | `nano_bootlogo_golden_test` | `test/bootlogo/`: `nano-bootlogo` draws `bootscreen/thimsy.svg` with Roboto at 1280x720 and 640x480, with and without a status line, exactly as the checked-in `.sha256` files say |
-| `gammaos_nano_buttonmap_tests` | `test/buttonmap/NanoButtonMapLayout_test.cpp`: the button map's layout at 11 screen sizes (panel rule, font floor, nothing clipped or overlapping, every row shown), and the navigation and touch state machine (NanoButtonMapNav) |
+| `gammaos_nano_buttonmap_tests` | `test/buttonmap/NanoButtonMapLayout_test.cpp`: the button map's layout at 12 screen sizes (panel rule, font floor, nothing clipped or overlapping, every row shown), every controller drawing's chips and lines at 7, and the navigation and touch state machine (NanoButtonMapNav). CMake builds it too, with the fonts of the Linux image, where `NANO_TEST_FONTS` names their folder (`scripts/ci_fonts.sh`; GitHub's host tests) |
 | `nano_buttonmap_golden_test` | `test/buttonmap/`: `nano-buttonmap` draws each `scenes/*.json` with Roboto (Noto Sans Hebrew for the RTL scene) at 7 sizes, exactly as `goldens.sha256` says |
 | `gammaos_sharecfg_tests` | share password round trip, `\040` mountinfo paths, property length limits |
 | `gammaos_nano_*_fuzzer` | libFuzzer targets in `test/fuzz/`: JSON, NDS banner, BIOS zip matcher, ES-DE theme, archive |

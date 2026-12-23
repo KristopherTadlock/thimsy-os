@@ -71,6 +71,7 @@
 #                       the photo viewer quietly lacks (the Buildroot recipe turns it on; AVIF is
 #                       libavif, which linux/package/thimsy-nano/deps.d/img.mk adds, CU-IMG)
 #   NANO_USE_SYSTEM_GTEST, NANO_UNIT_SANITIZE, NANO_DATA, NANO_TEST_LAUNCHER   for the unit tests
+#   NANO_TEST_FONTS     the folder with the image's fonts, for the button map's layout test
 #   NANO_LIBTHIMSY_SOURCE_DIR   build libthimsy from this tree (default: a parent's thimsy::thimsy,
 #                       else find_package(thimsy) as in Buildroot, else the repository's libthimsy/)
 cmake_minimum_required(VERSION 3.16)
@@ -107,6 +108,8 @@ else()
 endif()
 set(NANO_DATA "${_nano_data_default}" CACHE PATH
     "Unit tests: a tree with the base's asset folders (nano_tree.py compose); empty disables the tests that need them")
+set(NANO_TEST_FONTS "" CACHE PATH
+    "Unit tests: a folder with the image's Roboto-Regular.ttf and NotoSansHebrew-Regular.ttf (scripts/ci_fonts.sh); empty leaves out the button map's layout test")
 set(NANO_TEST_LAUNCHER "" CACHE STRING "Unit tests: a command list each test program runs under (e.g. setarch;x86_64;-R)")
 set(NANO_LIBTHIMSY_SOURCE_DIR "" CACHE PATH "Build libthimsy from this source tree")
 
@@ -687,6 +690,47 @@ if(NANO_BUILD_TESTS)
         endif()
         list(APPEND _unit_targets nano_unit_${_p})
     endforeach()
+
+    # The button map's layout test (Android.bp's gammaos_nano_buttonmap_tests): the drawings and scenes of
+    # this folder laid out with the image's own fonts. Other fonts' widths move the chips and lines it
+    # checks, so it is built only where those are given.
+    if(NANO_TEST_FONTS)
+        foreach(_f Roboto-Regular.ttf NotoSansHebrew-Regular.ttf)
+            if(NOT EXISTS "${NANO_TEST_FONTS}/${_f}")
+                message(FATAL_ERROR "nano: NANO_TEST_FONTS: no ${_f} in ${NANO_TEST_FONTS} (scripts/ci_fonts.sh fetches it)")
+            endif()
+        endforeach()
+        foreach(_d freetype crypto zlib)
+            nano_dep_standard(${_d} REQUIRED)
+        endforeach()
+        set(_deps nano::freetype nano::crypto nano::zlib nano_nanosvg)
+        nano_bp_list("${NANO_DIR}/Android.bp" gammaos_nano_buttonmap_tests srcs NANO_BP_BUTTONMAP_TEST_SRCS)
+        set(_objs "")
+        foreach(_src IN LISTS NANO_BP_BUTTONMAP_TEST_SRCS)
+            if(_src MATCHES "^test/")
+                list(APPEND _objs "${NANO_DIR}/${_src}")
+                continue()
+            endif()
+            string(MAKE_C_IDENTIFIER "nano_unit_obj_${_src}" _o)
+            if(NOT TARGET ${_o})
+                add_library(${_o} OBJECT "${NANO_DIR}/${_src}")
+                target_link_libraries(${_o} PRIVATE nano_unit_flags)
+            endif()
+            target_link_libraries(${_o} PRIVATE ${_deps})
+            list(APPEND _objs "$<TARGET_OBJECTS:${_o}>")
+        endforeach()
+        add_executable(nano_unit_buttonmap_layout ${_objs})
+        target_link_libraries(nano_unit_buttonmap_layout PRIVATE nano_unit_flags ${NANO_GTEST} ${_deps})
+        add_test(NAME NanoButtonMapLayout_test
+                 COMMAND ${NANO_TEST_LAUNCHER} "$<TARGET_FILE:nano_unit_buttonmap_layout>"
+                 WORKING_DIRECTORY "${NANO_UNIT_DIR}/run")
+        set_tests_properties(NanoButtonMapLayout_test PROPERTIES
+            ENVIRONMENT "NANO_SRC=${NANO_DIR};NANO_TEST_FONTS=${NANO_TEST_FONTS};TMPDIR=${NANO_UNIT_DIR}/tmp;ASAN_OPTIONS=detect_leaks=1;UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
+        list(APPEND _unit_targets nano_unit_buttonmap_layout)
+    else()
+        message(STATUS "nano: SKIP NanoButtonMapLayout_test: NANO_TEST_FONTS is not set")
+    endif()
+
     add_custom_target(nano_unit_tests)
     if(_unit_targets)
         add_dependencies(nano_unit_tests ${_unit_targets})
