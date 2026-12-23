@@ -96,6 +96,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 ## Network, shares, OTA
 
 - `NanoMenuNet.cpp` — Wi-Fi/BT status + icons.
+- `NanoWizText.h` — where the texts of the Wi-Fi and Bluetooth setup pages go: wrapping, row heights, scrolling (its painters are in `NanoMenuPS3Menu.cpp`).
 - `NanoMenuShares.cpp` — network shares editor (delegates to gammaos-sharefs).
 - `NanoMenuOta.cpp`, `NanoOtaRules.h`, `NanoOtaCheck.cpp` / `.h` — OTA check + update UI.
 

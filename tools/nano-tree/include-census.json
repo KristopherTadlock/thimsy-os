@@ -2341,6 +2341,11 @@
     "stub:compat/stubs/include/media/NdkMediaFormat.h"
    ]
   },
+  "NanoWizText.h": {
+   "includes": [
+    "nano:NanoTextWrap.h"
+   ]
+  },
   "NanoWriteBuffer.cpp": {
    "includes": [
     "nano:NanoWriteBuffer.h"
@@ -6932,6 +6937,12 @@
     "nano:NanoWifiResult.h"
    ]
   },
+  "test/unit/NanoWizText_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoWizText.h"
+   ]
+  },
   "test/unit/NanoWorkerExit_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10922,6 +10933,12 @@
    "needs": {}
   },
   "test/unit/NanoWifiResult_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoWizText_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
