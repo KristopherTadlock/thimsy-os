@@ -814,11 +814,13 @@ static void repeat_locked(uint64_t frame, int64_t at) {
 static void black_locked(int64_t at) {
     tp_bfi_event owed;
     const int took = take_real_event_locked(tp_g.drm_fd, &owed);
+    const int again = tp_g.bfi_black_on;
     int r;
-    if (tp_g.bfi_black_on && !took) return;
+    if (again && !took) return;
     r = commit_black_locked(took ? &owed : NULL);
     if (r == 0) return;
     if (took) put_back_event_locked(&owed);
+    if (again) return; /* the black is on screen all the same: no refresh was missed */
     if (tp_bfi_note_miss(&tp_g.bfi, at))
         tp_log("bfi: 3 black refreshes refused within a second (the last: %d): off for this launch", r);
 }
@@ -1004,6 +1006,10 @@ void tp_bfi_passed_locked(int modeset) {
         tp_bfi_restart(&tp_g.bfi);
     else
         tp_bfi_content_shown(&tp_g.bfi, tp_now_ns());
+}
+
+void tp_bfi_primary_replaced_locked(uint32_t crtc_id) {
+    if (tp_g.bfi_black_mode == TP_BFI_MODE_LAYER && tp_g.bfi_crtc == crtc_id) tp_g.bfi_black_on = 0;
 }
 
 void tp_bfi_fb_removed_locked(uint32_t fb_id) {

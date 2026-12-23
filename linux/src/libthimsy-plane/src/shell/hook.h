@@ -767,6 +767,9 @@ void tp_bfi_wait_after_hold(int fd);
 /* A game frame went through without being held while BFI is on (modeset: it set a mode, or turned the
  * CRTC off). A black made by the CRTC's colour is taken away here, since no such frame carries it. */
 void tp_bfi_passed_locked(int modeset);
+/* The menu put its own frame, or the game's, on crtc_id's primary plane (path (d)): layer's black is no
+ * longer there, and putting the game's frame back for it would cover the menu. */
+void tp_bfi_primary_replaced_locked(uint32_t crtc_id);
 /* The game removed a framebuffer: a held frame that shows it, on any plane, is dropped (its event still
  * sent). */
 void tp_bfi_fb_removed_locked(uint32_t fb_id);

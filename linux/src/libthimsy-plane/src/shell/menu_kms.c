@@ -911,6 +911,7 @@ static int primary_commit(const tp_menu_plan* p) {
         tp_real.drmModeAtomicFree(req);
         if (r == 0) {
             if (p->idx < 0) MK->primary_rect_saved = 0;
+            tp_bfi_primary_replaced_locked(menu_crtc());
             return 1;
         }
         if (r == -EBUSY || r == -EINTR) return 0; /* tried again; not worth a whole mode set */
@@ -921,6 +922,7 @@ static int primary_commit(const tp_menu_plan* p) {
         r = tp_real.drmModeSetCrtc(tp_g.drm_fd, tp_g.crtc_id, fb, 0, 0, tp_g.setcrtc_conn, tp_g.setcrtc_conn_count,
                                    &tp_g.setcrtc_mode);
         if (r == 0 && p->idx < 0) MK->primary_rect_saved = 0; /* a mode set places the frame itself */
+        if (r == 0) tp_bfi_primary_replaced_locked(tp_g.crtc_id);
         return r == 0;
     }
     return 0;
