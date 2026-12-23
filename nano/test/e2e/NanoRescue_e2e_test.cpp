@@ -272,7 +272,10 @@ public:
     ~FakeEnv() override { nanorescue::unmap(reader); }
     nanorescuecore::Inputs read() override { return in; }
     nanorescue::Snapshot heartbeat() override { return nanorescue::read(*reader); }
-    bool targetAlive(const nanofocus::Focus&, int) override { return alive; }
+    // A native game is asked about by its own pid.
+    bool targetAlive(const nanofocus::Focus& f, int nativePid) override {
+        return alive && (f.kind != nanofocus::FocusKind::NativeGame || nativePid == in.nativePid);
+    }
     // As the device: the heartbeat's pid is alive.
     bool overlayRunning(const nanorescue::Snapshot& hb) override { return hb.pid > 1 && kill((pid_t)hb.pid, 0) == 0; }
 
@@ -281,40 +284,61 @@ public:
     nanorescue::OverlayHeartbeat* reader = nullptr;
 };
 
+// Each verb is counted by itself and written, with whom it was for, in steps: the order they came in.
 class FakeActions : public nanorescuecore::Actions {
 public:
-    CallResult suspend(const nanofocus::Focus& f, int) override {
+    CallResult suspend(const nanofocus::Focus& f, int nativePid) override {
         suspended.push_back(f.pkg);
+        step("suspend", f, nativePid);
         return suspendResult;
     }
-    CallResult resume(const nanofocus::Focus& f, int) override {
+    CallResult resume(const nanofocus::Focus& f, int nativePid) override {
         resumed.push_back(f.pkg);
+        step("resume", f, nativePid);
         return resumeResult;
     }
-    CallResult terminate(const nanofocus::Focus& f, int) override {
+    CallResult terminate(const nanofocus::Focus& f, int nativePid) override {
         terminated.push_back(f.pkg);
+        step("terminate", f, nativePid);
         if (terminateResult == CallResult::Ok && onKill) onKill();
         return terminateResult;
     }
-    bool killDirect(const nanofocus::Focus& f, int) override {
+    bool killDirect(const nanofocus::Focus& f, int nativePid) override {
         killedDirect.push_back(f.pkg);
+        step("kill", f, nativePid);
         if (!directKillFinds) return false;
         if (onKill) onKill();
         return true;
     }
-    void thawDirect(const nanofocus::Focus& f, int) override { thawedDirect.push_back(f.pkg); }
+    void thawDirect(const nanofocus::Focus& f, int nativePid) override {
+        thawedDirect.push_back(f.pkg);
+        step("thaw", f, nativePid);
+    }
     void power(bool reboot) override { powers.push_back(reboot); }
-    void restartOverlay() override { overlayRestarts++; }
-    void setDropInput(bool on) override { dropInput = on; }
-    void setRescueActive(bool on) override { rescueActive = on; }
+    void restartOverlay() override {
+        overlayRestarts++;
+        steps.push_back("restart overlay");
+    }
+    void setDropInput(bool on) override {
+        dropInput = on;
+        steps.push_back(on ? "take pads" : "give pads back");
+    }
+    void setRescueActive(bool on) override {
+        rescueActive = on;
+        steps.push_back(on ? "menu up" : "menu down");
+    }
     void clearSummon(bool overlayToo) override {
         summonCleared++;
         if (overlayToo) overlayLowered++;
+        steps.push_back(overlayToo ? "clear summon, lower overlay" : "clear summon");
     }
-    void raiseHome() override { homeRaised++; }
+    void raiseHome() override {
+        homeRaised++;
+        steps.push_back("raise home");
+    }
     void log(const std::string& line) override { logs.push_back(line); }
 
-    std::vector<std::string> suspended, resumed, terminated, killedDirect, thawedDirect, logs;
+    std::vector<std::string> suspended, resumed, terminated, killedDirect, thawedDirect, logs, steps;
     std::vector<bool> powers;
     int overlayRestarts = 0, summonCleared = 0, overlayLowered = 0, homeRaised = 0;
     bool dropInput = false, rescueActive = false;
@@ -323,7 +347,14 @@ public:
     CallResult suspendResult = CallResult::Ok;
     bool directKillFinds = true;   // killDirect finds a process to kill
     std::function<void()> onKill;
+
+private:
+    void step(const char* verb, const nanofocus::Focus& f, int nativePid) {
+        const bool native = f.kind == nanofocus::FocusKind::NativeGame;
+        steps.push_back(std::string(verb) + " " + (native ? "pid " + std::to_string(nativePid) : f.pkg));
+    }
 };
+using Steps = std::vector<std::string>;
 
 // A pid that no process has (a child that exited and was reaped).
 uint32_t deadPid() {
@@ -510,21 +541,27 @@ TEST(RescueE2E, AGpuLockedGameIsClosedFromTheCpuQuickMenu) {
 }
 
 TEST(RescueE2E, SystemServerStuckTooKillsTheGameDirectly) {
-    Rig rig;
-    rig.actions.terminateResult = CallResult::TimedOut;
-    rig.overlay.raiseAndWedge();
-    rig.summon();
-    rig.run(850);
-    ASSERT_TRUE(rig.core.shown());
-    rig.core.key(Key::A);
-    rig.core.key(Key::Right);
-    rig.core.key(Key::A);
-    ASSERT_EQ(rig.actions.terminated.size(), 1u);
-    ASSERT_EQ(rig.actions.killedDirect.size(), 1u);
-    EXPECT_EQ(rig.actions.killedDirect[0], kRetroArch);
-    rig.overlay.joinRecovered();
-    rig.run(100);
-    EXPECT_EQ(rig.actions.overlayRestarts, 0);
+    // No answer, or a close that failed on the way: either way the game is still there to kill.
+    for (CallResult answer : {CallResult::TimedOut, CallResult::Failed}) {
+        SCOPED_TRACE(answer == CallResult::TimedOut ? "no answer" : "failed");
+        Rig rig;
+        rig.actions.terminateResult = answer;
+        rig.env.in.overlayHome = true;
+        rig.overlay.raiseAndWedge();
+        rig.summon();
+        rig.run(850);
+        ASSERT_TRUE(rig.core.shown());
+        rig.core.key(Key::A);
+        rig.core.key(Key::Right);
+        rig.core.key(Key::A);
+        ASSERT_EQ(rig.actions.terminated.size(), 1u);
+        ASSERT_EQ(rig.actions.killedDirect.size(), 1u);
+        EXPECT_EQ(rig.actions.killedDirect[0], kRetroArch);
+        EXPECT_EQ(rig.actions.homeRaised, 0);   // the overlay is up already
+        rig.overlay.joinRecovered();
+        rig.run(100);
+        EXPECT_EQ(rig.actions.overlayRestarts, 0);
+    }
 }
 
 TEST(RescueE2E, ADirectKillThatFindsNothingLeavesTheMenuUp) {
@@ -709,6 +746,23 @@ TEST(RescueE2E, AHomeLeftInTheHeartbeatByAnOverlayThatEndedIsNotTheHome) {
     EXPECT_EQ(rig.actions.overlayLowered, 1);
     EXPECT_EQ(rig.actions.homeRaised, 0);
     EXPECT_FALSE(rig.actions.dropInput);
+    // It has no package: every call names its process, and the pads are held before it is frozen.
+    EXPECT_EQ(rig.actions.steps, (Steps{"menu up", "take pads", "suspend pid 4242", "resume pid 4242",
+                                        "clear summon, lower overlay", "give pads back", "menu down"}));
+    // Held again, and closed with no answer: the same process is killed.
+    rig.env.in.functionHeldMs = nanostall::kHoldMs;
+    rig.core.tick();
+    ASSERT_TRUE(rig.core.shown());
+    rig.env.in.functionHeldMs = 0;
+    rig.actions.terminateResult = CallResult::TimedOut;
+    rig.actions.steps.clear();
+    rig.core.key(Key::A);
+    rig.core.key(Key::Right);
+    rig.core.key(Key::A);
+    ASSERT_GE(rig.actions.steps.size(), 2u);
+    EXPECT_EQ(rig.actions.steps[0], "terminate pid 4242");
+    EXPECT_EQ(rig.actions.steps[1], "kill pid 4242");
+    EXPECT_FALSE(rig.core.shown());
 }
 
 TEST(RescueE2E, AnOverlayStoppedAsTheHomeLeavesTheAppInFrontItsFocus) {
@@ -824,13 +878,40 @@ TEST(RescueE2E, TheSettingOverAGameFreezesAndResumesIt) {
 }
 
 TEST(RescueE2E, AResumeSystemServerDoesNotAnswerThawsDirectly) {
+    // Whatever the answer is but a yes: a game the menu froze never stays frozen.
+    for (CallResult answer : {CallResult::TimedOut, CallResult::Failed, CallResult::Refused}) {
+        SCOPED_TRACE((int)answer);
+        Rig rig;
+        rig.env.in.forced = true;
+        rig.actions.resumeResult = answer;
+        rig.summon();
+        rig.core.key(Key::B);
+        ASSERT_EQ(rig.actions.thawedDirect.size(), 1u);
+        EXPECT_EQ(rig.actions.thawedDirect[0], kRetroArch);
+    }
+}
+
+TEST(RescueE2E, AGameResumedWhileItHoldsTheGpuCanStillBeClosed) {
+    // Resume by mistake: the game still holds the GPU. The menu stays away until the next summon, which
+    // brings it back at once.
     Rig rig;
-    rig.env.in.forced = true;
-    rig.actions.resumeResult = CallResult::TimedOut;
+    rig.overlay.raiseAndWedge();
     rig.summon();
+    rig.run(850);
+    ASSERT_TRUE(rig.core.shown());
     rig.core.key(Key::B);
-    ASSERT_EQ(rig.actions.thawedDirect.size(), 1u);
-    EXPECT_EQ(rig.actions.thawedDirect[0], kRetroArch);
+    EXPECT_EQ(rig.actions.overlayLowered, 1);
+    rig.env.in.showOverlay = false;
+    rig.run(3000);
+    EXPECT_FALSE(rig.core.shown());
+    rig.summon();
+    ASSERT_TRUE(rig.core.shown());
+    EXPECT_EQ(rig.actions.suspended.size(), 2u);
+    rig.core.key(Key::A);
+    rig.core.key(Key::Right);
+    rig.core.key(Key::A);
+    ASSERT_EQ(rig.actions.terminated.size(), 1u);
+    EXPECT_EQ(rig.actions.terminated[0], kRetroArch);
 }
 
 TEST(RescueE2E, TheStuckAppIsABrowserTheGameOpened) {
@@ -891,6 +972,18 @@ TEST(RescueE2E, AHealthyOverlayIsNeverReplaced) {
     EXPECT_TRUE(rig.actions.suspended.empty());
 }
 
+TEST(RescueE2E, NothingOpensOverTheSetup) {
+    // The first-boot setup, with every reason there is to open: the setting, and a GPU call stuck.
+    Rig rig;
+    rig.env.in.setupActive = true;
+    rig.env.in.forced = true;
+    rig.overlay.raiseAndWedge();
+    rig.summon();
+    rig.run(3000);
+    EXPECT_FALSE(rig.core.shown());
+    EXPECT_TRUE(rig.actions.steps.empty());
+}
+
 TEST(RescueE2E, RestartAndPowerOffAskAndThenGoThroughInit) {
     Rig rig;
     rig.env.in.forced = true;
@@ -906,6 +999,18 @@ TEST(RescueE2E, RestartAndPowerOffAskAndThenGoThroughInit) {
     rig.core.key(Key::A);
     ASSERT_EQ(rig.actions.powers.size(), 1u);
     EXPECT_FALSE(rig.actions.powers[0]);
+    // Yes under "Restart?" restarts.
+    Rig again;
+    again.env.in.forced = true;
+    again.summon();
+    again.core.key(Key::Down);
+    again.core.key(Key::Down);
+    again.core.key(Key::A);
+    EXPECT_EQ(again.core.menu().confirmTitle(), "Restart?");
+    again.core.key(Key::Right);
+    again.core.key(Key::A);
+    ASSERT_EQ(again.actions.powers.size(), 1u);
+    EXPECT_TRUE(again.actions.powers[0]);
 }
 
 TEST(RescueE2E, ARotatedPortraitPanelDrawsTheSameMenu) {
