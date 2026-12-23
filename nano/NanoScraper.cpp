@@ -366,18 +366,24 @@ static bool takeArt(const std::vector<std::string>& urls, const std::string& des
 }
 
 // CRC32 of a file (zlib), capped: very large images/ISOs are not worth hashing
-// (and ScreenScraper matches CD games by name anyway). Returns "" when skipped.
-static std::string crc32File(const std::string& path, off_t maxBytes) {
+// (and ScreenScraper matches CD games by name anyway). Returns "" when skipped, and when the file could not
+// be read to its end or changed its size meanwhile (a card pulled, a copy going on): part of a file has
+// another CRC. A cancel stops it.
+static std::string crc32File(const std::string& path, off_t maxBytes, const std::function<bool()>& cancelled) {
     off_t sz = 0;
     if (!fileExistsNonEmpty(path, &sz) || sz > maxBytes) return std::string();
     int fd = open(path.c_str(), O_RDONLY);
     if (fd < 0) return std::string();
     uLong crc = crc32(0L, Z_NULL, 0);
     std::vector<unsigned char> buf(256 * 1024);
-    ssize_t n;
-    while ((n = read(fd, buf.data(), buf.size())) > 0)
+    ssize_t n = 0;
+    off_t total = 0;
+    while (total <= sz && !(cancelled && cancelled()) && (n = read(fd, buf.data(), buf.size())) > 0) {
         crc = crc32(crc, buf.data(), (uInt)n);
+        total += n;
+    }
     close(fd);
+    if (n != 0 || total != sz) return std::string();
     char hex[9];
     snprintf(hex, sizeof(hex), "%08lx", (unsigned long)crc);
     return std::string(hex);
@@ -667,7 +673,7 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
     // as a ROM: search by the game's name instead. So is a file with no CRC (one too big to hash)
     // of a system ScreenScraper has no id for: jeuInfos.php needs one of the two.
     bool byName = romPath.size() > 4 && romPath.compare(romPath.size() - 4, 4, ".app") == 0;
-    const std::string crc = byName ? std::string() : crc32File(romPath, kHashMaxBytes);
+    const std::string crc = byName ? std::string() : crc32File(romPath, kHashMaxBytes, cancelled);
     if (!byName && plat.ss <= 0 && crc.empty()) byName = true;
 
     std::vector<std::pair<std::string, std::string>> q = {
@@ -866,55 +872,55 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
 // ---------------------------------------------------------------------------
 // TheGamesDB resource maps (genre / developer / publisher id -> name). The game
 // records reference these by numeric id; the names live in three separate static
-// lists. We fetch them ONCE per scrape (the first TheGamesDB game), cache them in
-// a file-static, and free them when the worker finishes (freeTgdbResources, called
-// from the scrape worker). TheGamesDB jobs run on one thread and only one scrape
-// runs at a time, so no locking is needed. Nothing is held at idle.
+// lists. Each is fetched ONCE per scrape (at the first TheGamesDB game that has such
+// an id; tried at most three times when it fails), cached in a file-static, and freed
+// when the worker finishes (freeTgdbResources, called from the scrape worker). TheGamesDB
+// jobs run on one thread and only one scrape runs at a time, so no locking is needed.
+// Nothing is held at idle.
 // ---------------------------------------------------------------------------
 namespace {
-struct TgdbResMaps {
-    std::map<int, std::string> genre, developer, publisher;
+struct TgdbResMap {
+    std::map<int, std::string> names;
+    int tries = 0;
     bool loaded = false;
 };
-TgdbResMaps gTgdbRes;
+TgdbResMap gTgdbGenres, gTgdbDevelopers, gTgdbPublishers;
 
 // Fetch one resource endpoint (Genres/Developers/Publishers) and fold its
-// {idstr:{id,name}} object into id->name.
-void loadTgdbResMap(const std::string& key, const char* endpoint,
+// {idstr:{id,name}} object into id->name. false: no usable answer.
+bool loadTgdbResMap(const std::string& key, const char* endpoint,
                     const char* member, const std::string& resp,
                     std::map<int, std::string>& out, const std::function<bool()>& cancelled) {
     std::vector<std::pair<std::string, std::string>> q = {{"apikey", key}};
     std::string url = std::string("https://api.thegamesdb.net/v1/") + endpoint;
     const std::string body = askApi(url, q, resp, cancelled);
     njson::Value root;
-    if (body.empty() || !njson::parse(body, &root)) return;
+    if (body.empty() || !njson::parse(body, &root)) return false;
     const njson::Value* data = root.find("data");
     const njson::Value* m = data ? data->find(member) : nullptr;
-    if (!m || !m->isObject()) return;
+    if (!m || !m->isObject()) return false;
     for (const auto& kv : m->obj) {
         int id = kv.second.getInt("id", -1);
         std::string nm = kv.second.getString("name");
         if (id >= 0 && !nm.empty()) out[id] = nm;
     }
+    return true;
 }
 
-void ensureTgdbResMaps(const std::string& key, const std::string& resp, const std::function<bool()>& cancelled) {
-    if (gTgdbRes.loaded) return;
-    gTgdbRes.loaded = true;   // set first: a failed fetch is not retried per ROM
-    loadTgdbResMap(key, "Genres",     "genres",     resp, gTgdbRes.genre, cancelled);
-    loadTgdbResMap(key, "Developers", "developers", resp, gTgdbRes.developer, cancelled);
-    loadTgdbResMap(key, "Publishers", "publishers", resp, gTgdbRes.publisher, cancelled);
-}
-
-// Map the first known id in a game's int-array field to its resource name.
-std::string firstResName(const njson::Value* game, const char* field,
-                         const std::map<int, std::string>& m) {
+// The name of the first known id in a game's int-array field (which is also the list's name in the
+// endpoint's answer). The list is only asked for when the game has such an id.
+std::string tgdbResName(const njson::Value* game, const char* field, const char* endpoint, TgdbResMap& map,
+                        const std::string& key, const std::string& resp, const std::function<bool()>& cancelled) {
     const njson::Value* a = game ? game->find(field) : nullptr;
-    if (!a || !a->isArray()) return "";
+    if (!a || !a->isArray() || a->arr.empty()) return "";
+    if (!map.loaded && map.tries < 3) {
+        map.tries++;
+        map.loaded = loadTgdbResMap(key, endpoint, field, resp, map.names, cancelled);
+    }
     for (const auto& e : a->arr) {
         if (!e.isNumber()) continue;
-        auto it = m.find(e.asInt());
-        if (it != m.end()) return it->second;
+        auto it = map.names.find(e.asInt());
+        if (it != map.names.end()) return it->second;
     }
     return "";
 }
@@ -923,10 +929,9 @@ std::string firstResName(const njson::Value* game, const char* field,
 // Free the cached TheGamesDB resource maps (called by the scrape worker on finish so
 // nothing lingers at idle). Idempotent.
 void freeTgdbResources() {
-    gTgdbRes.genre.clear();
-    gTgdbRes.developer.clear();
-    gTgdbRes.publisher.clear();
-    gTgdbRes.loaded = false;
+    gTgdbGenres = TgdbResMap();
+    gTgdbDevelopers = TgdbResMap();
+    gTgdbPublishers = TgdbResMap();
 }
 
 // ---------------------------------------------------------------------------
@@ -1012,10 +1017,9 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
     r.rating = gsel->getString("rating");
     r.releaseDate = gsel->getString("release_date");
     if (r.releaseDate.size() > 10) r.releaseDate = r.releaseDate.substr(0, 10);
-    ensureTgdbResMaps(cred.tgdbKey, resp, cancelled);
-    r.genre     = firstResName(gsel, "genres",     gTgdbRes.genre);
-    r.developer = firstResName(gsel, "developers", gTgdbRes.developer);
-    r.publisher = firstResName(gsel, "publishers", gTgdbRes.publisher);
+    r.genre     = tgdbResName(gsel, "genres",     "Genres",     gTgdbGenres,     cred.tgdbKey, resp, cancelled);
+    r.developer = tgdbResName(gsel, "developers", "Developers", gTgdbDevelopers, cred.tgdbKey, resp, cancelled);
+    r.publisher = tgdbResName(gsel, "publishers", "Publishers", gTgdbPublishers, cred.tgdbKey, resp, cancelled);
     htmlUnescape(r.synopsis); htmlUnescape(r.rating);
     htmlUnescape(r.genre); htmlUnescape(r.developer); htmlUnescape(r.publisher);
     // A lookup for the metadata alone (scrapeRom's metaOnly): no images request.
