@@ -395,7 +395,36 @@ bool NanoMenu::isLaunchReady() const {
     return true;
 }
 
+// What the highlight is on, by the game or app and not by its place: a list that is sorted again keeps its
+// answer, another row does not.
+std::string NanoMenu::launchFocus() {
+    if (!mPs3Xmb) return std::string();
+    if (mEsdeTheme && mPs3Stack.empty()) {
+        if (!mEsdeInGamelist || mEsdeSysSel < 0 || mEsdeSysSel >= (int)mEsdeSysList.size()) return std::string();
+        const int s = mEsdeSysList[mEsdeSysSel];
+        if (s < 0 || s >= (int)mXmbSystems.size()) return std::string();
+        const auto& roms = mXmbSystems[s].roms;
+        return mEsdeGameSel >= 0 && mEsdeGameSel < (int)roms.size() ? roms[mEsdeGameSel] : std::string();
+    }
+    if ((mNdsTheme || mMinimaTheme) && mPs3Stack.empty() && mNdsAtRoot) return std::string();
+    const std::vector<Ps3Item>& items = ps3CurItems();
+    const int sel = ps3CurSel();
+    if (sel < 0 || sel >= (int)items.size()) return std::string();
+    const Ps3Item& it = items[sel];
+    const std::string rom = rowRom(it);
+    return !rom.empty() ? rom : std::to_string((int)it.kind) + ":" + (it.payloadStr.empty() ? it.label : it.payloadStr);
+}
+
+bool NanoMenu::launchBehindModal() {
+    const bool modal = ndsInModal();
+    if (!modal) mLaunchFromModal = false;
+    return modal && !mLaunchFromModal;
+}
+
 void NanoMenu::showLaunchBusyToast() {
+    if (mNdsButtonSelect && !mOverlayMode) return;   // DSi home: a button never launches (ndsNavSelect), so nothing waits
+    mLaunchFocus = launchFocus();
+    mLaunchFromModal = ndsInModal();
     mGSearchWaits = false;   // the launch asked for now, not a search result's from before
     mBusyLine1.clear(); mBusyLine2.clear();   // fall back to the default "Booting up..." wording
     mShowLaunchBusy = true;

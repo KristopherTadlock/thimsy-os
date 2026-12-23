@@ -1002,6 +1002,10 @@ private:
     // Drop the queued launch (called from navigation handlers and
     // handleBack so navigating away cancels the pending launch).
     void cancelPendingLaunch();
+    std::string launchFocus();   // the row a waiting launch presses A on, by what it starts
+    bool launchBehindModal();    // a dialog or menu opened over the home since the launch was asked for
+    std::string mLaunchFocus;    // launchFocus() when it was
+    bool mLaunchFromModal = false;   // it was asked for from one that is still up (the ES-DE menu's apps)
     void renderLaunchBusyToast();
 
     // Battery HUD

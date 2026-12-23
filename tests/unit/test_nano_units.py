@@ -3158,6 +3158,19 @@ class SearchHomeWiring(util.TestCase):
             for key in ("Recently Played", "Favorites", "Search"):
                 self.assertIn(key, table, f"{lang}: {key}")
 
+    def test_a_launch_that_waits_starts_what_was_chosen_or_nothing(self):
+        """The main loop presses A again when the system is ready: not on a row touch moved to, not on a dialog
+        that opened meanwhile, and on DSi as the touch that launches."""
+        loop = self.side("NanoMenu.cpp")
+        dropped = loop.index("launchFocus() != mLaunchFocus)")
+        fires = loop.index("if (mLaunchPending && !launchBehindModal() && isLaunchReady()) {")
+        self.assertLess(dropped, fires)
+        self.assertIn("cancelPendingLaunch();", loop[dropped:fires])
+        fire = loop[fires:]
+        self.assertLess(fire.index("ndsNavSelect(true);"), fire.index("else handleSelect();"))
+        toast = SdAdoptWiring.body(self.side("NanoMenuSystem.cpp"), "void NanoMenu::showLaunchBusyToast()")
+        self.assertLess(toast.index("mLaunchFocus = launchFocus();"), toast.index("mBios->running"))
+
 
 def section_new_side(patch, rel):
     """The lines PATCH's section for REL leaves in the file (context and added), hunk after hunk."""
