@@ -34634,7 +34634,7 @@ index 92188cbb3b8..c28d7260ec1 100644
          out.items.push_back(std::move(it));
      }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
-index b0e278f3bc0..6dbc745b6ce 100644
+index b0e278f3bc0..0ae17f7cfed 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
 @@ -32,7 +32,11 @@
@@ -34861,15 +34861,6 @@ index b0e278f3bc0..6dbc745b6ce 100644
  void NanoMenu::overlayCaptureBackground() {
      // Snapshot the current screen (the just-frozen foreground app) so the opaque
      // overlay can show a static, blurred+tinted backdrop of it (task-switcher
-@@ -415,7 +423,7 @@ void NanoMenu::overlayCaptureBackground() {
-     GLuint rawTex = overlayCaptureInProcess(&capW, &capH);
-     if (rawTex == 0) {
-         // Fallback: spawn the screencap binary (~1s) + PNG load.
--        const char* path = "/data/local/tmp/nano_overlay_bg.png";
-+        const char* path = NANO_SCRATCH("nano_overlay_bg.png");
-         unlink(path);
-         int rc = system("screencap -p /data/local/tmp/nano_overlay_bg.png 2>/dev/null");
-         if (!loadPngAsAlphaTexture(path, &rawTex, /*monoWhite=*/false)) {
 @@ -524,6 +532,124 @@ void NanoMenu::overlayCaptureBackground() {
            mOverlayBgTex, mWidth, mHeight);
  }

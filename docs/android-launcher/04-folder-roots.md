@@ -70,14 +70,14 @@ A seam, `platform/seams/Folders.h`:
 | Root | Before | After |
 |---|---|---|
 | `/data/system` | 206 | 27 |
-| `/data/local` | 32 | 27 |
+| `/data/local` | 32 | 28 |
 | `/data/media` | 67 | 30 |
 | `/mnt/media_rw` | 42 | 19 |
 | `/system/etc` | 49 | 2 |
 
 - Android's own files: `packages.list` and `urigrants.xml`.
 - The built-in DraStic and libretro players, `main.cpp` and the rescue program, which the app does not have.
-- The marker in `/data/local/tmp` that says a game under the overlay is frozen. AL-04 leaves it to the pull request that brings the overlay.
+- Two files of the overlay in `/data/local/tmp`: the marker of a frozen game, and the picture that `screencap` takes, whose path is also in its command. The pull request that brings the overlay decides about them.
 - Code that recognises a path from a file, whichever name it has, and keys that are stored in users' files. Those are data.
 - `/storage/emulated/0`, `/storage` and `/sdcard` are the names apps use on every platform. They stay.
 - `/data/data` is for AL-24.
