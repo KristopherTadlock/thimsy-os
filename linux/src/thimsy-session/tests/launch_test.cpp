@@ -1904,6 +1904,7 @@ TEST_F(KeepRunningTest, AParkedLaunchsStageHasItsOwnGameSignalled) {
     const Run a = run("1");
     ASSERT_GT(a.game, 0);
     parkIt(a);
+    writeAt(services.root() + "/run/thimsy/launch.json", kRetroarchLaunch);   // the same app would come back
     const Run b = run("2");   // another game in front
     ASSERT_GT(b.game, 0);
     ASSERT_TRUE(stageSendOn(a.end, "signal cont"));
