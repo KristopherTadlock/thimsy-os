@@ -23,6 +23,7 @@
 
 #include "Capabilities.h"
 #include "Settings.h"
+#include "actions/SystemActions.h"   // radioStartFailed
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -171,6 +172,24 @@ TEST_F(LinuxSettingsTest, WifiSwitchIsTheSystemActionsSwitch) {
     EXPECT_FALSE(settings->supports(SettingSource::kProp, "wifi_on"));
     EXPECT_FALSE(settings->write(SettingSource::kProp, "wifi_on", "1"));
     EXPECT_EQ(radios.calls.size(), 2u);
+}
+
+// The switch says on after a start that failed: On chosen again tries again.
+TEST_F(LinuxSettingsTest, OnTriesAgainAfterAFailedStart) {
+    ASSERT_EQ(property_set("ro.thimsy.device.bluetooth", "true"), 0);
+    ASSERT_EQ(property_set("persist.thimsy.wifi.enabled", "1"), 0);
+    ASSERT_EQ(property_set("persist.thimsy.bluetooth.enabled", "1"), 0);
+    nanolinux::actions::radioStartFailed(false) = true;
+    EXPECT_TRUE(settings->write(SettingSource::kGlobal, "bluetooth_on", "1"));   // Bluetooth is on
+    EXPECT_TRUE(radios.calls.empty());
+    EXPECT_TRUE(settings->write(SettingSource::kGlobal, "wifi_on", "1"));
+    EXPECT_EQ(radios.calls, std::vector<std::string>({"wifi on"}));
+    nanolinux::actions::radioStartFailed(false) = false;
+    nanolinux::actions::radioStartFailed(true) = true;
+    EXPECT_TRUE(settings->write(SettingSource::kGlobal, "wifi_on", "1"));
+    EXPECT_TRUE(settings->write(SettingSource::kGlobal, "bluetooth_on", "1"));
+    nanolinux::actions::radioStartFailed(true) = false;
+    EXPECT_EQ(radios.calls, std::vector<std::string>({"wifi on", "bluetooth on"}));
 }
 
 TEST_F(LinuxSettingsTest, BluetoothSwitchNeedsADeviceWithBluetooth) {

@@ -302,6 +302,15 @@ std::string connectedSsidFromStatus(const std::string& text) {
     return "";
 }
 
+// "AA:BB:CC:DD:EE:FF". A device chooses its own name, so a line of the lists below may be the rest of
+// a name with a line break in it: only a whole address starts a device.
+bool isBtAddress(const std::string& s) {
+    if (s.size() != 17) return false;
+    for (size_t i = 0; i < s.size(); i++)
+        if (i % 3 == 2 ? s[i] != ':' : !isxdigit((unsigned char)s[i])) return false;
+    return true;
+}
+
 // Parse `gammaos-net bt list-bonded` output. TSV lines:
 //    AA:BB:CC:DD:EE:FF<TAB>Device Name<TAB>ClassOfDevice<TAB>Connected
 // The Connected column is "1" if the ACL link is live (reflected via
@@ -319,11 +328,8 @@ std::vector<nanoplat::BtDevEntry> parseBondedDevices(const std::string& text) {
         while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
             line.pop_back();
         if (line.empty()) continue;
-        if (line.size() < 17) continue;
-        if (!isxdigit((unsigned char)line[0]) || !isxdigit((unsigned char)line[1]))
-            continue;
         size_t t1 = line.find('\t');
-        if (t1 == std::string::npos) continue;
+        if (t1 == std::string::npos || !isBtAddress(line.substr(0, t1))) continue;
         nanoplat::BtDevEntry d{};
         d.address = line.substr(0, t1);
         size_t t2 = line.find('\t', t1 + 1);
@@ -367,11 +373,8 @@ std::vector<nanoplat::BtDevEntry> parseBtScanResults(const std::string& text) {
         p = eol + 1;
         while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
             line.pop_back();
-        if (line.size() < 17) continue;
-        if (!isxdigit((unsigned char)line[0]) || !isxdigit((unsigned char)line[1]))
-            continue;
         size_t t1 = line.find('\t');
-        if (t1 == std::string::npos) continue;
+        if (t1 == std::string::npos || !isBtAddress(line.substr(0, t1))) continue;
         size_t t2 = line.find('\t', t1 + 1);
         size_t t3 = (t2 == std::string::npos) ? std::string::npos
                                               : line.find('\t', t2 + 1);
@@ -782,15 +785,10 @@ class FirmwareNetwork : public nanoplat::Network {
         // BluetoothManager has no public "is this one connected right now"
         // query for classic HID/A2DP profiles.
         //
-        // Detect radio state so the toggle row reflects reality. When BT is
+        // Detect radio state so the toggle row reflects reality (not from
+        // bluetooth_on, which can be stale: pollState). When BT is
         // off we still want the list to render with just the toggle row.
-        std::string btState = runCmd("settings get global bluetooth_on");
-        bool btOn = false;
-        for (char c : btState) {
-            if (c == '1') { btOn = true; break; }
-            if (c == '0') { btOn = false; break; }
-            if (c != ' ' && c != '\n' && c != '\r') break;
-        }
+        const bool btOn = btRadioOn();
         std::string bondText = btOn ? runCmd("gammaos-net bt list-bonded", 12)
                                     : std::string();
         auto devs = parseBondedDevices(bondText);
@@ -810,7 +808,7 @@ class FirmwareNetwork : public nanoplat::Network {
     // pairBtDevice()'s worker, without the bridge.
     bool pairBt(const std::string& macCopy) override {
         bool ok;
-        std::string cmd = "gammaos-net bt pair " + macCopy;
+        std::string cmd = "gammaos-net bt pair " + shellQuote(macCopy);
         std::string result = runCmd(cmd.c_str(), 80);   // a BT bond takes 30s+ (SSP + profiles); never a 3s cap
         ok = result.find("OK") != std::string::npos;
         if (!ok) ALOGW("pairBtDevice %s failed: %s",
@@ -821,7 +819,7 @@ class FirmwareNetwork : public nanoplat::Network {
     // unpairBtDevice(), without the bridge.
     bool unpairBt(const std::string& mac) override {
         bool ok;
-        std::string cmd = "gammaos-net bt unpair " + mac;
+        std::string cmd = "gammaos-net bt unpair " + shellQuote(mac);
         std::string result = runCmd(cmd.c_str(), 20);
         ok = result.find("OK") != std::string::npos;
         if (!ok) ALOGW("unpairBtDevice %s failed: %s",
@@ -863,8 +861,8 @@ class FirmwareNetwork : public nanoplat::Network {
 
     // btWizPairAsync()'s worker.
     bool btWizPair(const std::string& a, const std::string& p) override {
-        std::string cmd = "gammaos-net bt pair " + a;
-        if (!p.empty()) cmd += " " + p;           // a PIN, or --ask: the UI answers what the device asks
+        std::string cmd = "gammaos-net bt pair " + shellQuote(a);
+        if (!p.empty()) cmd += " " + shellQuote(p);   // a PIN, or --ask: the UI answers what the device asks
         // A BT bond blocks for the whole SSP + profile-connect exchange (5-30s+, worst case ~75s
         // with the transport fallback). runCmd's default 3s cap SIGTERMs it mid-bond, so the pair
         // returns no "OK" and the wizard shows "could not be registered" - the exact regression the
@@ -882,26 +880,26 @@ class FirmwareNetwork : public nanoplat::Network {
     void btConfirmInbound(const std::string& a, int v) override {
         // Apply the user's accept to the pending inbound request, then wait for
         // the bond to land (the BondStateMachine patch left it pending).
-        std::string cmd = "gammaos-net bt confirm " + a + " accept";
+        std::string cmd = "gammaos-net bt confirm " + shellQuote(a) + " accept";
         if (v == 0) cmd += " 0000";   // classic PIN inbound: default 0000
         runCmd(cmd.c_str(), 20);
     }
 
     // btWizConnectAsync()'s worker.
     bool btWizConnect(const std::string& a) override {
-        std::string r = runCmd(("gammaos-net bt connect " + a).c_str(), 20);
+        std::string r = runCmd("gammaos-net bt connect " + shellQuote(a), 20);
         return r.find("OK") != std::string::npos;
     }
 
     // btWizDisconnectAsync()'s worker.
     bool btWizDisconnect(const std::string& a) override {
-        std::string r = runCmd(("gammaos-net bt disconnect " + a).c_str(), 20);
+        std::string r = runCmd("gammaos-net bt disconnect " + shellQuote(a), 20);
         return r.find("OK") != std::string::npos;
     }
 
     // btWizUnpairAsync()'s worker.
     bool btWizUnpair(const std::string& a) override {
-        std::string r = runCmd(("gammaos-net bt unpair " + a).c_str(), 20);
+        std::string r = runCmd("gammaos-net bt unpair " + shellQuote(a), 20);
         return r.find("OK") != std::string::npos;
     }
 };

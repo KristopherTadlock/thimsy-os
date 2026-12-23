@@ -156,6 +156,8 @@ class ActionsTest : public compat_test::StoreTest {
         mkdirs(dir_ / "root/tmp");
         mkdirs(dir_ / "root/storage/.config/thimsy");
         o.root = dir_ / "root";
+        nanolinux::actions::radioStartFailed(false) = false;
+        nanolinux::actions::radioStartFailed(true) = false;
         o.background = false;  // on this thread: the checks below follow each call
         o.run = [this](const std::vector<std::string>& argv, int timeoutMs) {
             runs.push_back(argv);
@@ -344,6 +346,49 @@ TEST_F(ActionsTest, WifiOnAndOffAskTheSession) {
     EXPECT_EQ(runs[0], (std::vector<std::string>{"ask", "wifi:on"}));
     EXPECT_EQ(runs[1], (std::vector<std::string>{"ask", "wifi:off"}));
     EXPECT_GT(timeouts[0], 30000);   // past the session's own 30 s for the script
+}
+
+// A start that failed is remembered, and the next one first stops what it may have left running.
+TEST_F(ActionsTest, WifiOnAfterAFailedStartStopsFirst) {
+    using nanolinux::actions::radioStartFailed;
+    auto a = make();
+    for (const SessionReply& failed : {SessionReply{SessionReply::State::Error, "exit 1"},
+                                       SessionReply{SessionReply::State::Unanswered, ""}}) {
+        askReply = failed;
+        a->setWifiEnabled(true);
+        EXPECT_TRUE(radioStartFailed(false));
+        EXPECT_EQ(prop("persist.thimsy.wifi.enabled"), "1");
+        askReply = SessionReply{SessionReply::State::Ok, ""};
+        runs.clear();
+        a->setWifiEnabled(true);
+        EXPECT_EQ(runs, (std::vector<std::vector<std::string>>{{"ask", "wifi:off"}, {"ask", "wifi:on"}}));
+        EXPECT_FALSE(radioStartFailed(false));
+    }
+    askReply = SessionReply{SessionReply::State::Error, "exit 1"};
+    a->setWifiEnabled(true);
+    a->setWifiEnabled(false);   // a failed stop is not a failed start
+    EXPECT_FALSE(radioStartFailed(false));
+    EXPECT_FALSE(radioStartFailed(true));   // Bluetooth's is its own
+}
+
+TEST_F(ActionsTest, AFailedBluetoothStartIsRemembered) {
+    using nanolinux::actions::radioStartFailed;
+    o.pause = [](int) {};
+    auto a = make();
+    askReply = SessionReply{SessionReply::State::Error, "exit 1"};
+    a->setBluetoothEnabled(true);
+    EXPECT_TRUE(radioStartFailed(true));
+    askReply = SessionReply{SessionReply::State::Ok, ""};
+    next = RunResult{1, false, ""};   // the daemons run, the controller does not come on
+    a->setBluetoothEnabled(true);
+    EXPECT_TRUE(radioStartFailed(true));
+    next = RunResult{0, false, ""};
+    a->setBluetoothEnabled(true);
+    EXPECT_FALSE(radioStartFailed(true));
+    askReply = SessionReply{SessionReply::State::Error, "none"};   // no Bluetooth here: the switch is off again
+    a->setBluetoothEnabled(true);
+    EXPECT_FALSE(radioStartFailed(true));
+    EXPECT_EQ(prop("persist.thimsy.bluetooth.enabled"), "0");
 }
 
 TEST_F(ActionsTest, ForgetRemovesAndSaves) {

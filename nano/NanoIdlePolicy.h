@@ -141,6 +141,15 @@ inline int dimLevel(int userLevel) {
     return level;
 }
 
+// A backlight node's level (0 to rangeMax) as the lights HAL takes it, 0 to 255: 0 is off, and a level
+// that is on stays on.
+inline int lightsHalLevel(int level, int rangeMax) {
+    if (level <= 0) return 0;
+    if (rangeMax <= 0 || level >= rangeMax) return 255;
+    const int hal = (int)((level * 255LL + rangeMax / 2) / rangeMax);
+    return hal < 1 ? 1 : hal;
+}
+
 }  // namespace nanoidle
 }  // namespace android
 

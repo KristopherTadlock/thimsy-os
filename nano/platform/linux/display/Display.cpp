@@ -245,8 +245,6 @@ class LinuxDisplay : public nanoplat::Display {
         setProp(kBacklightKey, "");
         // The refresh lock for the splash's modes (S-25b), read once per splash.
         kms_->lockRefresh(lockedRefreshHz(prop(kRefreshLockKey), prop(kRefreshRateKey)));
-        // An ask an earlier Nano left (it stopped with a dock notice up): still asked (Display.h).
-        panelAsked_ = prop(kPanelNoticeKey) == "1";
         // The output the session names (Display.h); a change while Nano runs is followed in place
         // (followRoute).
         routePending_.store(false);
@@ -338,9 +336,9 @@ class LinuxDisplay : public nanoplat::Display {
         colourAfterSplash();
     }
 
-    // The dock notice's ask (Display.h): kept here and in kPanelNoticeKey, which the session's
-    // DisplayRoute reads (it names the panel while the ask stands, and Nano follows, followRoute).
-    bool panelAskedForNotice() override { return panelAsked_; }
+    // The dock notice's ask (Display.h): kPanelNoticeKey, which the session's DisplayRoute reads too
+    // (it names the panel while the ask stands, and Nano follows, followRoute).
+    bool panelAskedForNotice() override { return prop(kPanelNoticeKey) == "1"; }
 
     // homeScreen (Display.h).
     HomeScreen homeScreen() const {
@@ -376,8 +374,7 @@ class LinuxDisplay : public nanoplat::Display {
     }
 
     void askPanelForNotice(bool want) override {
-        if (want == panelAsked_) return;
-        panelAsked_ = want;
+        if (want == panelAskedForNotice()) return;
         setProp(kPanelNoticeKey, want ? "1" : "");
         ALOGI("dock notice: %s the built-in screen", want ? "asking for" : "giving back");
     }
@@ -471,7 +468,7 @@ class LinuxDisplay : public nanoplat::Display {
         std::string arranged;
         if (onOutput_) {
             arranged = "docked";
-        } else if (panelAsked_ && prop(kDockedKey) == "1") {
+        } else if (panelAskedForNotice() && prop(kDockedKey) == "1") {
             arranged = "mirror";  // Android arranges a docked notice as mirror mode (kPanelNoticeProp)
         }
         setProp(android::nanodisplay::kArrangedProp, arranged);
@@ -691,7 +688,6 @@ class LinuxDisplay : public nanoplat::Display {
     int rotation_ = -1;  // degrees, or -1: leave what drmEarlySplash set
     int homeTurnLogged_ = 0;
     int homeTurn_ = 0;   // applyRotation's turn, published as kHomeTurnKey
-    bool panelAsked_ = false;  // the panel asked for a dock notice (askPanelForNotice)
     std::atomic<bool> routePending_{false};  // another output named since the last splash (followRoute)
     std::string output_;       // the connector the session named at start; "" for the panels
     bool onOutput_ = false;    // that connector is lit (else the panels are)

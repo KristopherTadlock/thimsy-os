@@ -2602,6 +2602,7 @@
   },
   "platform/firmware/BtPairing.cpp": {
    "includes": [
+    "nano:NanoLaunch.h",
     "nano:NanoPlatform.h",
     "nano:platform/seams/BtPairing.h"
    ]
@@ -2625,6 +2626,7 @@
   },
   "platform/firmware/Clock.cpp": {
    "includes": [
+    "nano:NanoLaunch.h",
     "nano:platform/seams/Clock.h"
    ]
   },
@@ -2902,6 +2904,7 @@
   },
   "platform/firmware/Power.cpp": {
    "includes": [
+    "nano:NanoIdlePolicy.h",
     "nano:NanoMenu.h",
     "nano:NanoPlatform.h",
     "nano:platform/firmware/Power.h",
@@ -2989,6 +2992,7 @@
   },
   "platform/firmware/SystemActions.cpp": {
    "includes": [
+    "nano:NanoLaunch.h",
     "nano:NanoPlatform.h",
     "nano:platform/firmware/SystemActions.h"
    ]
@@ -4064,6 +4068,7 @@
     "nano:NanoCanvasTurn.h",
     "nano:platform/linux/Capabilities.h",
     "nano:platform/linux/Settings.h",
+    "nano:platform/linux/actions/SystemActions.h",
     "nano:platform/linux/display/AccelKey.h",
     "nano:shade/GlobalShaderModel.h",
     "shim:compat/include/cutils/properties.h",
@@ -5153,6 +5158,7 @@
    "includes": [
     "missing:Capabilities.h",
     "missing:Settings.h",
+    "missing:actions/SystemActions.h",
     "missing:compat_test_util.h",
     "shim:compat/include/cutils/properties.h"
    ]

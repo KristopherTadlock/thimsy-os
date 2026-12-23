@@ -140,6 +140,16 @@ TEST(IdlePolicy, TheDimLevelIsLowerButNeverOff) {
     EXPECT_EQ(1, dimLevel(1));
 }
 
+// PR 160: a panel's range is not always 0 to 255; the lights HAL's is.
+TEST(IdlePolicy, TheLightsHalTakesTheLevelOutOf255) {
+    for (int level = 0; level <= 255; level++) EXPECT_EQ(level, lightsHalLevel(level, 255));
+    EXPECT_EQ(128, lightsHalLevel(2048, 4095));
+    EXPECT_EQ(255, lightsHalLevel(4095, 4095));
+    EXPECT_EQ(123, lightsHalLevel(15, 31));
+    EXPECT_EQ(1, lightsHalLevel(1, 4095));   // on stays on
+    EXPECT_EQ(0, lightsHalLevel(0, 4095));   // off
+}
+
 // Stay Awake While Charging (parity-13): pauseTimer waits while it is on and outside power is
 // in; holdScreen does not change (PowerManagerService honours the setting for the overlay).
 TEST(IdlePolicy, StayAwakeOnPowerPausesTheTimer) {

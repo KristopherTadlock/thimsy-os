@@ -176,5 +176,21 @@ class AllowList(unittest.TestCase):
                                                ("b.cpp:2 g", "b.cpp:2")])
 
 
+class FirmwareNames(unittest.TestCase):
+    """What the firmware puts after a Bluetooth or time zone command comes from outside (a device's
+    address and PIN, a zone's name), so it is quoted."""
+
+    def test_bluetooth_and_zone_arguments_are_quoted(self):
+        seen = 0
+        for name in ("Network.cpp", "BtPairing.cpp", "Clock.cpp", "SystemActions.cpp"):
+            text = _read(os.path.join(NANO, "platform", "firmware", name))
+            for m in re.finditer(r'"(?:gammaos-net bt \w+|cmd alarm set-timezone|setprop persist\.sys\.timezone) '
+                                 r'" \+ (\S+)', text):
+                seen += 1
+                self.assertRegex(m.group(1), r"^(nanolaunch::)?shellQuote\(", "%s: %s" % (name, m.group(0)))
+            self.assertNotRegex(text, r'"[^"\n]*(?:gammaos-net bt|timezone)[^"\n]*%s', name)
+        self.assertGreaterEqual(seen, 11)
+
+
 if __name__ == "__main__":
     unittest.main()
