@@ -307,6 +307,8 @@ bool LibretroRunner::init(const std::string& corePath,
         size_t sramSize = retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
         if (sramPtr && sramSize > 0) {
             auto sramData = readFile(saveRamPath);
+            auto unpacked = tryDecompressRzip(sramData);   // RetroArch's SaveRAM Compression
+            if (!unpacked.empty()) sramData = std::move(unpacked);
             mSramRestored.loaded = nanopreview::loadSram(sramPtr, sramSize, sramData);
             ALOGI("LibretroRunner: SRAM file=%zu core=%zu, %s", sramData.size(), sramSize,
                   mSramRestored.loaded ? "loaded" : "not all of it loaded");
@@ -328,8 +330,7 @@ bool LibretroRunner::init(const std::string& corePath,
             // which can corrupt or crash a core mid-preview). Preview
             // boots fresh instead; RetroArch loads its own state after
             // handoff.
-            if (stateData.size() >= 6 &&
-                memcmp(stateData.data(), "#RZIPv", 6) == 0) {
+            if (nanopreview::isRzip(stateData)) {
                 ALOGW("LibretroRunner: state is RZIP but decompress "
                       "failed -- skipping restore");
                 stateData.clear();

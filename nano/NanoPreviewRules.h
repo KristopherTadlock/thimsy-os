@@ -56,10 +56,15 @@ inline bool coreTakesFile(const std::string& path, const char* validExtensions, 
     return false;
 }
 
-// Puts a battery save into the core's memory. A save of another size goes in as far as it fits, as
-// RetroArch does. True when all of it went in.
+// Still in RetroArch's compressed form (SaveRAM Compression, Save State Compression).
+inline bool isRzip(const std::vector<uint8_t>& file) {
+    return file.size() >= 6 && memcmp(file.data(), "#RZIPv", 6) == 0;
+}
+
+// Puts a battery save, unpacked, into the core's memory. A save of another size goes in as far as it fits,
+// as RetroArch does. True when all of it went in; one that is still compressed is never put in.
 inline bool loadSram(void* to, size_t size, const std::vector<uint8_t>& file) {
-    if (!to || size == 0 || file.empty()) return false;
+    if (!to || size == 0 || file.empty() || isRzip(file)) return false;
     memcpy(to, file.data(), std::min(size, file.size()));
     return file.size() <= size;
 }

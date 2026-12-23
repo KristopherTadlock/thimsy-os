@@ -82,6 +82,16 @@ TEST(PreviewRules, AnEmptyBatterySaveOrACoreWithoutOneIsNotLoaded) {
     EXPECT_EQ(9, core[0]);
 }
 
+// RetroArch's SaveRAM Compression, not unpacked (a damaged file): its bytes are no save, and it stays as it is.
+TEST(PreviewRules, ACompressedBatterySaveIsNotLoadedAsItIs) {
+    const std::vector<uint8_t> packed = {'#', 'R', 'Z', 'I', 'P', 'v', 1, '#', 0, 0};
+    uint8_t core[32] = {9};
+    EXPECT_FALSE(loadSram(core, sizeof(core), packed));
+    EXPECT_EQ(9, core[0]);
+    EXPECT_FALSE(may(false, false, true, false).sram);
+    EXPECT_FALSE(isRzip({'#', 'R', 'Z'}));
+}
+
 // What lies beside the game in the cache. The clock file was taken for the game itself.
 TEST(PreviewRules, SavesAndPicturesAreNotTheGame) {
     for (const char* name : {"Pokemon Gold.srm", "Pokemon Gold.rtc", "Pokemon Gold.state", "Pokemon Gold.state.auto",
