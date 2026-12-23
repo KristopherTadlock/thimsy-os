@@ -1234,7 +1234,7 @@ bool isStickDevice(int fd) {
 void NanoMenu::bmapInputLost(int fd) {
     if (!mBmap) return;
     NanoBmapUi* ui = mBmap.get();
-    ui->fdPads.erase(fd);
+    for (auto it = ui->fdPads.begin(); it != ui->fdPads.end();) it = it->first.first == fd ? ui->fdPads.erase(it) : std::next(it);
     ui->absRange.erase(std::make_pair(fd, (int)ABS_X));
     ui->absRange.erase(std::make_pair(fd, (int)ABS_Y));
     ui->sticks.erase(fd);
