@@ -209,7 +209,10 @@ struct Template {
     std::string tmpl;
 };
 
-// Standalone (non-RetroArch-core) templates: the ones a system's launchIntent carries.
+std::vector<Template> cataloguePlayers();
+
+// The templates the old builders below could take, and the built-in systems'. {file.content} and quoted
+// tokens are newer (NanoLaunchFileId, NanoLaunchQuoted); NanoLaunchCatalogue builds every player's.
 std::vector<Template> bundledTemplates() {
     std::vector<Template> out = {
         {"kXmbSystemDefs N64", "-n com.joeysretro.joey64/com.joeysretro.joey64.MainActivity -a android.intent.action.VIEW -d {file.uri}"},
@@ -217,6 +220,15 @@ std::vector<Template> bundledTemplates() {
         {"kXmbSystemDefs PSP", "-n org.ppsspp.ppsspp/.PpssppActivity -a android.intent.action.VIEW -d {file.uri} -t application/octet-stream --activity-clear-task --activity-clear-top"},
         {"kXmbSystemDefs DC", "-n com.flycast.emulator/com.flycast.emulator.MainActivity -a android.intent.action.VIEW -d {file.uri}"},
     };
+    for (const Template& p : cataloguePlayers())
+        if (!usesFileContent(p.tmpl, "") && p.tmpl.find('"') == std::string::npos) out.push_back(p);
+    return out;
+}
+
+// Every player of the catalogue, its template as Nano keeps it. A file Nano could not read is a system
+// without emulators to choose: a failure here, not a shorter list.
+std::vector<Template> cataloguePlayers() {
+    std::vector<Template> out;
     const std::string dir = daijishouDir();
     DIR* d = opendir(dir.c_str());
     if (!d) return out;
@@ -232,17 +244,13 @@ std::vector<Template> bundledTemplates() {
         std::stringstream ss;
         ss << f.rdbuf();
         njson::Value root;
-        if (!njson::parse(ss.str(), &root) || !root.isObject()) continue;
-        const njson::Value* pl = root.find("playerList");
-        if (!pl || !pl->isArray()) continue;
-        for (const njson::Value& p : pl->arr) {
-            if (!p.isObject()) continue;
-            std::string am = normalizeWs(p.getString("amStartArguments"));
-            // {file.content} and quoted tokens are newer than the old builders these compare against
-            // (see NanoLaunchFileId, NanoLaunchQuoted).
-            if (am.empty() || usesFileContent(am, "") || am.find('"') != std::string::npos) continue;
-            out.push_back({n + ": " + p.getString("name"), am});
-        }
+        const bool parsed = njson::parse(ss.str(), &root) && root.isObject();
+        const njson::Value* pl = parsed ? root.find("playerList") : nullptr;
+        const bool listed = pl && pl->isArray();
+        EXPECT_TRUE(listed) << n << " has no playerList Nano can read";
+        if (!listed) continue;
+        for (const njson::Value& p : pl->arr)
+            out.push_back({n + ": " + p.getString("name"), normalizeWs(p.getString("amStartArguments"))});
     }
     return out;
 }
@@ -548,6 +556,53 @@ TEST(NanoLaunchUri, InternalRawPath) {
     EXPECT_EQ(internalRawPath("/storage/AB-CD/a.slangp"), "/storage/AB-CD/a.slangp");
     EXPECT_EQ(internalRawPath("/system/etc/nano_shaders/a"), "/system/etc/nano_shaders/a");
     EXPECT_EQ(internalRawPath(""), "");
+}
+
+// How many tokens an am option takes with its values, for the options the catalogue uses; 0 for any other word.
+static size_t optionTokens(const std::string& o) {
+    for (const char* one : {"-n", "-a", "-c", "-d", "-t"})
+        if (o == one) return 2;
+    for (const char* two : {"-e", "--es", "--ez", "--ei", "--esa"})
+        if (o == two) return 3;
+    return o.compare(0, 11, "--activity-") == 0 ? 1 : 0;
+}
+
+// Every player of the catalogue, none left out: the game's name reaches the app whatever it holds, no
+// {file.*} is left for the app to read, and each option has its values, so none takes the next option for
+// one ("-d" with nothing after it).
+TEST(NanoLaunchCatalogue, EveryPlayerIsBuiltWhateverTheFileIsCalled) {
+    const std::vector<Template> players = cataloguePlayers();
+    ASSERT_FALSE(players.empty()) << daijishouDir();
+    auto varsFor = [](const std::string& rom) {
+        LaunchVars v;
+        v.fileUri = safContentUri(rom);
+        v.filePath = appVisiblePath(rom);
+        v.fileContent = "sky";
+        return v;
+    };
+    const LaunchVars plain = varsFor("/mnt/media_rw/1234-ABCD/ROMs/x/Game.bin");
+    const LaunchVars odd = varsFor("/mnt/media_rw/1234-ABCD/ROMs/x y/A -n b.c/.D; $(id) {file.uri} \"1\".bin");
+    for (const Template& p : players) {
+        SCOPED_TRACE(p.where + ": " + p.tmpl);
+        std::vector<std::string> toks, oddToks;
+        EXPECT_TRUE(buildLaunchIntent(p.tmpl, "", plain, toks));
+        EXPECT_TRUE(buildLaunchIntent(p.tmpl, "", odd, oddToks));
+        EXPECT_EQ(toks.size(), oddToks.size());
+        for (const std::string& t : toks) EXPECT_EQ(t.find("{file."), std::string::npos) << t;
+        EXPECT_EQ(std::count(toks.begin(), toks.end(), std::string("-n")), 1);
+        for (size_t i = 0; i < toks.size();) {
+            const size_t n = optionTokens(toks[i]);
+            EXPECT_TRUE(n > 0 && i + n <= toks.size()) << "at " << toks[i];
+            if (n == 0) break;
+            for (size_t k = i + 1; k < i + n && k < toks.size(); k++)
+                EXPECT_TRUE(!toks[k].empty() && optionTokens(toks[k]) == 0) << toks[i] << " takes " << toks[k];
+            i += n;
+        }
+        // Without the ID its game file should hold, such a player is not started at all.
+        LaunchVars noId = plain;
+        noId.fileContent.clear();
+        EXPECT_EQ(buildLaunchIntent(p.tmpl, "", noId, toks), !usesFileContent(p.tmpl, ""));
+    }
 }
 
 // SeedlessDS's LaunchGame alias reads the ROM from the rom_path extra (a file path, not a URI).
