@@ -851,6 +851,7 @@ void NanoMenu::settingsTreeGetChildren(int parentIdx,
 
 void NanoMenu::openSettingsTree() {
     mMenuState = MENU_SETTINGS;
+    (void)mSettingsConfirm.cancel(nanoconfirm::Cancel::OverlayDismissed);   // a question left open means No
     mSettingsNavStack.clear();
     if (mSettingsNodes.size() > mSettingsBuiltNodes)   // External Controllers' rows from a last visit
         mSettingsNodes.erase(mSettingsNodes.begin() + static_cast<std::ptrdiff_t>(mSettingsBuiltNodes), mSettingsNodes.end());
@@ -1313,7 +1314,16 @@ void NanoMenu::settingsSetTextValue(int nodeIdx, const std::string& val) {
 // Input handling for MENU_SETTINGS
 // ---------------------------------------------------------------------------
 
+// A key while the page asks before an action that cannot be undone (Factory Reset): the shared
+// No / Yes question (NanoConfirm.h), which opens on No. Only Yes does it.
+void NanoMenu::settingsConfirmKey(nanoconfirm::Key k) {
+    if (mSettingsConfirm.key(k) == nanoconfirm::Result::Yes && mSettingsConfirm.target() == "factory_reset")
+        nanoseam::factoryreset::request();   // firmware: sys.gammaos.nano.factory_reset=1
+    mDisplayDirty = true;
+}
+
 void NanoMenu::handleSettingsTreeSelect() {
+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::A); return; }
     if (mSettingsTreeVisible.empty()) return;
     if (mSettingsTreeSelected < 0 ||
         mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
@@ -1359,7 +1369,8 @@ void NanoMenu::handleSettingsTreeSelect() {
             // worker, not the render thread (CU-MENU-A-3).
             std::thread([] { nanoseam::radios::resetRadios(); }).detach();
         } else if (node.id == "factory_reset") {
-            nanoseam::factoryreset::request();   // firmware: sys.gammaos.nano.factory_reset=1, as before
+            mSettingsConfirm.open(node.id);   // it erases everything: it asks first (settingsConfirmKey)
+            mDisplayDirty = true;
         } else if (node.id == "usb_mtp") {
             setUsbMode("mtp");    // kept up while a computer is connected (usbModeTick)
         } else if (node.id == "usb_charge") {
@@ -1378,6 +1389,7 @@ void NanoMenu::handleSettingsTreeSelect() {
 }
 
 void NanoMenu::handleSettingsTreeBack() {
+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::B); return; }
     if (!settingsTreePop()) {
         mMenuState = MENU_MAIN;
         mDisplayDirty = true;
@@ -1385,17 +1397,20 @@ void NanoMenu::handleSettingsTreeBack() {
 }
 
 void NanoMenu::handleSettingsTreeUp() {
+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Up); return; }
     if (mSettingsTreeSelected > 0) mSettingsTreeSelected--;
     mDisplayDirty = true;
 }
 
 void NanoMenu::handleSettingsTreeDown() {
+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Down); return; }
     int maxIdx = (int)mSettingsTreeVisible.size() - 1;
     if (mSettingsTreeSelected < maxIdx) mSettingsTreeSelected++;
     mDisplayDirty = true;
 }
 
 void NanoMenu::handleSettingsTreeLeft() {
+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Left); return; }
     if (mSettingsTreeVisible.empty()) return;
     if (mSettingsTreeSelected < 0 ||
         mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
@@ -1408,6 +1423,7 @@ void NanoMenu::handleSettingsTreeLeft() {
 }
 
 void NanoMenu::handleSettingsTreeRight() {
+    if (mSettingsConfirm.isOpen()) { settingsConfirmKey(nanoconfirm::Key::Right); return; }
     if (mSettingsTreeVisible.empty()) return;
     if (mSettingsTreeSelected < 0 ||
         mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;

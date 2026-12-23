@@ -872,6 +872,8 @@ private:
     void settingsTreeGetChildren(int parentIdx, std::vector<int>& out) const;
     std::string settingsTreeBreadcrumb() const;
     void renderSettingsTree();
+    void renderSettingsConfirm(float sf);           // its question (mSettingsConfirm), over the page
+    void settingsConfirmKey(nanoconfirm::Key k);    // a key while that question is open
     void handleSettingsTreeSelect();
     void handleSettingsTreeBack();
     void handleSettingsTreeUp();
@@ -7113,6 +7115,7 @@ private:
     int mSettingsTreeSelected;
     int mSettingsTreeScrollTop;
     int mSettingsEditNodeIdx;
+    nanoconfirm::Confirm mSettingsConfirm;   // an action that erases (Factory Reset) asks first, on No
     bool mSettingsValuesDirty;
     mutable std::mutex mSettingsValueMutex;
     // The rows saved from the tree, each with its place in the order of saves (under that mutex).

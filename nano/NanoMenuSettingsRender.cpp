@@ -229,6 +229,45 @@ void NanoMenu::renderSettingsTree() {
              footScale, 0.50f, 0.50f, 0.55f, 0.85f);
 
     // OSK (with its inline preview line) is drawn last in render() by renderOsk().
+    if (mSettingsConfirm.isOpen()) renderSettingsConfirm(sf);
+}
+
+// The question over the page (settingsConfirmKey): what will happen, then No and Yes, the chosen one
+// on the page's own cursor bar.
+void NanoMenu::renderSettingsConfirm(float sf) {
+    const float titleScale = 1.9f * sf, textScale = 1.5f * sf, inner = 24.0f * sf;
+    const float titleH = FONT_CHAR_H * titleScale + 6.0f * sf;
+    const float lineH = FONT_CHAR_H * textScale + 6.0f * sf;
+    const float answerH = FONT_CHAR_H * titleScale + 12.0f * sf;
+    const float boxW = fminf((float)mWidth - 48.0f * sf, 760.0f * sf), textW = boxW - 2.0f * inner;
+    const std::vector<std::string> title = wrapTextToWidth(trDyn("Factory Reset"), titleScale, textW);
+    const std::vector<std::string> body = wrapTextToWidth(
+        trDyn("Resets this system to its default settings. All apps, saves and settings on internal storage are erased."),
+        textScale, textW);
+    const float boxH = 2.0f * inner + (float)title.size() * titleH + (float)body.size() * lineH + inner + answerH;
+    const float boxX = ((float)mWidth - boxW) / 2.0f, boxY = fmaxf(0.0f, ((float)mHeight - boxH) / 2.0f);
+    drawQuad(0, 0, mWidth, mHeight, 0.0f, 0.0f, 0.0f, 0.70f);
+    drawQuad(boxX, boxY, boxW, boxH, 0.10f, 0.10f, 0.15f, 1.0f);
+    float y = boxY + inner;
+    for (const std::string& line : title) {
+        drawText(line.c_str(), boxX + inner, y, titleScale, 0.90f, 0.90f, 1.0f, 1.0f);
+        y += titleH;
+    }
+    for (const std::string& line : body) {
+        drawText(line.c_str(), boxX + inner, y, textScale, 0.85f, 0.85f, 0.88f, 1.0f);
+        y += lineH;
+    }
+    y += inner;
+    const bool yes = mSettingsConfirm.selection() == nanoconfirm::Choice::Yes;
+    for (int i = 0; i < 2; i++) {
+        const bool sel = (i == 1) == yes;
+        const char* answer = i == 1 ? trDyn("Yes") : trDyn("No");
+        const float x = boxX + inner + (float)i * textW / 2.0f;
+        if (sel) drawQuad(x, y, textW / 2.0f, answerH, 0.15f, 0.30f, 0.65f, 1.0f);
+        const float c = sel ? 1.0f : 0.60f;
+        drawText(answer, x + (textW / 2.0f - measureText(answer, titleScale)) / 2.0f, y + 6.0f * sf, titleScale,
+                 c, c, c, 1.0f);
+    }
 }
 
 } // namespace android
