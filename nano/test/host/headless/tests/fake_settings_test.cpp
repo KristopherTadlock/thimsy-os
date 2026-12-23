@@ -284,7 +284,7 @@ TEST_F(SettingsTest, FirmwareSupportsEveryKeyAndKeepsPropertiesAsIs) {
     EXPECT_EQ(prop("persist.gammaos.nano.kiosk"), "1");
     EXPECT_EQ(s->read(SettingSource::kProp, "persist.gammaos.nano.kiosk", "0"), "1");
     EXPECT_EQ(s->read(SettingSource::kProp, "", "def"), "def");   // no key: the default, nothing run
-    EXPECT_TRUE(s->write(SettingSource::kNone, "x", "1"));        // reports success, as before the move
+    EXPECT_FALSE(s->write(SettingSource::kNone, "x", "1"));       // no store took it, and the menu says so
     EXPECT_FALSE(logged("\"ev\":\"shell\""));
 }
 
