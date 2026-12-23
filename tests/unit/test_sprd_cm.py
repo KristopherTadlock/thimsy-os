@@ -224,6 +224,20 @@ def run_pd10w(ko, kind, hub, psy, port):
     raise AssertionError("no return")
 
 
+def field_accesses(ko, base, size, start, end):
+    """[(address, is a store)] of the loads and stores in the SIZE bytes of code at file offset BASE that
+    touch bytes START to END (over 255) of what their base register points to, by the words themselves
+    (a64.fixed_access): of any width, and those a64.disassemble has no text for too. Two ways to a field
+    stay unseen, and a test that says "only" does not speak for them: an offset held in a register, and
+    a pointer into the middle of the struct."""
+    out = []
+    for a in range(0, size, 4):
+        access = a64.fixed_access(struct.unpack_from("<I", ko, base + a)[0])
+        if access and access[0] < end and start < access[1]:
+            out.append((a, access[2]))
+    return out
+
+
 def text_relocations(ko):
     secs, relocs, _ = elf(ko)
     text = [i for i, s in enumerate(secs) if s[0] == ".text"][0]
@@ -389,11 +403,8 @@ class SprdCm(util.TestCase):
         """desc+912 is written only by cm_check_pd_update_ac_usb_online (the tcpm op) and cleared on
         unplug (with the type) and on the AC-online path; read only at 0x2134 (and by the cave)."""
         ko = self.module()
-        found = []
-        for a in range(0, sprd_cm.TEXT_SIZE, 4):
-            t = a64.disassemble(a, word(ko, a))
-            if t.endswith(", #912]"):
-                found.append((a, t))
+        found = [(a, a64.disassemble(a, word(ko, a)))
+                 for a, _ in field_accesses(ko, sprd_cm.TEXT_OFFSET, sprd_cm.TEXT_SIZE, 912, 916)]
         self.assertEqual(found, [(0x148c, "str wzr, [x8, #912]"), (0x2090, "str wzr, [x8, #912]"),
                                  (0x2134, "ldr w8, [x8, #912]"), (0x7844, "str w20, [x8, #912]"),
                                  (0x7eec, "str x9, [x22, #912]"), (0x7f54, "str x0, [x22, #912]"),
@@ -642,12 +653,8 @@ class SprdCm(util.TestCase):
         self.assertEqual([dis(a) for a in (0x2e88, 0x2e90, 0x2e94, 0x2e98, 0x2ea0, 0x2ec4, 0x2ea8, 0x2eac)],
                          ["ldr w8, [x8, #1152]", "ldrb w9, [x8, #1401]", "cbz w9, 0x2ea0", "ldr w8, [x8, #1384]",
                           "ldr w8, [x8, #1148]", "ldr w8, [x8, #1312]", "mov w9, #0x3e8", "mul w8, w8, w9"])
-        stores = {}
-        for a in range(0, secs[text][3], 4):
-            t = dis(a)
-            for off in ("#1140]", "#1148]", "#1152]", "#1312]"):
-                if t.startswith("str") and t.endswith(off):
-                    stores.setdefault(int(off[1:-1]), []).append(a)
+        stores = {off: [a for a, store in field_accesses(ko, base, secs[text][3], off, off + 4) if store]
+                  for off in (1140, 1148, 1152, 1312)}
         self.assertEqual(stores, {1140: [0xa8e8, 0xc2dc], 1148: [0x40f0, 0x98b0, 0x99ac, 0xbca8],
                                   1152: [0x40ec, 0x98ac, 0x99a8, 0xbca4], 1312: [0x1140, 0x1d70, 0x6174, 0x6234]})
         self.assertEqual([dis(a) for a in (0x616c, 0x6174, 0x6230, 0x6234, 0x1134, 0x1138, 0x1140,
@@ -680,7 +687,7 @@ class SprdCm(util.TestCase):
         text = [i for i, s in enumerate(secs) if s[0] == ".text"][0]
         rodata = [i for i, s in enumerate(secs) if s[0] == ".rodata"][0]
         ro = secs[rodata][2]
-        acc = [(a, dis(a)) for a in range(0, secs[text][3], 4) if dis(a).endswith(", #897]")]
+        acc = [(a, dis(a)) for a, _ in field_accesses(ko, secs[text][2], secs[text][3], 897, 898)]
         self.assertEqual(acc, [(0x2a90, "strb w8, [x22, #897]"), (0x54f0, "strb w8, [x19, #897]"),
                                (0x5990, "ldrb w9, [x19, #897]"), (0x5a04, "strb w8, [x19, #897]"),
                                (0x5fbc, "strb wzr, [x19, #897]"), (0x7360, "strb wzr, [x19, #897]"),
@@ -850,6 +857,28 @@ class PatchWithoutTheModule(util.TestCase):
                 with self.assertRaises(SystemExit) as e:
                     sprd_cm.patch_module(ko, pd10w=True)
                 self.assertIn("unexpected code at", str(e.exception))
+
+    def test_field_accesses(self):
+        """The scans of the real modules see an access in each form that can reach a field, and not
+        its neighbours'."""
+        code = [(0xb903911f, True),      # str w31, [x8, #912]
+                (0xb94392a8, False),     # ldr w8, [x21, #912]
+                (0xb9839108, False),     # ldrsw x8, [x8, #912]
+                (0x390e4ac8, True),      # strb w8, [x22, #914]
+                (0xf901cac9, True),      # str x9, [x22, #912]
+                (0x3d80e500, True),      # str q0, [x8, #912]
+                (0xad1c0500, True),      # stp q0, q1, [x8, #896]
+                (0xad5c0500, False),     # ldp q0, q1, [x8, #896]
+                (0xb9038d1f, None),      # str w31, [x8, #908]
+                (0xb903951f, None),      # str w31, [x8, #916]
+                (0xb90393ff, None),      # str w31, [sp, #912]: the stack
+                (0x910e4108, None),      # add x8, x8, #0x390
+                (0xf981c900, None)]      # prfm [x8, #912]: a hint
+        ko = struct.pack("<%dI" % len(code), *(w for w, _ in code))
+        self.assertEqual(field_accesses(ko, 0, len(ko), 912, 916),
+                         [(4 * i, store) for i, (_, store) in enumerate(code) if store is not None])
+        # strh w31, [x19, #896] clears byte 897 (explicit_contract) with its neighbour.
+        self.assertEqual(field_accesses(struct.pack("<I", 0x7907027f), 0, 4, 897, 898), [(0, True)])
 
     def test_check_tcpm(self):
         """It gives the module back whole (what it returns goes into the image) or stops the build."""
