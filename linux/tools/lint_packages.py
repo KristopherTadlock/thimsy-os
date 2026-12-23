@@ -11,6 +11,8 @@ For every package directory under package/ and gpl/package/ that has a Config.in
   gpl/package/Config.in) and defines BR2_PACKAGE_<NAME>;
 - <pkg>.mk exists, starts with Buildroot's header block naming the package, sets
   only variables of its own prefix (<NAME>_...) apart from a few shared ones,
+  sets no variable twice (make would take the last value, and this tool and its tests
+  read the first; the branches of an ifeq are apart),
   sets _VERSION, _SITE, _LICENSE and _LICENSE_FILES (a package with _REDISTRIBUTE = NO
   may leave _LICENSE_FILES out until its archive is read: pending), and ends with one
   $(eval $(<infrastructure>)) line of a known infrastructure; it includes no other
@@ -21,7 +23,9 @@ For every package directory under package/ and gpl/package/ that has a Config.in
 - <pkg>.hash exists, except for a local site and for the tarballs linux/build.sh
   writes (sites under $(THIMSY_SRC_DIR), whose hash files build.sh writes too),
   and every line of it is a comment or "<algo> <hex> <file>" with a hex length
-  that fits the algorithm.
+  that fits the algorithm; it names no file outside the package's own folders, and no
+  file twice with different hashes.
+A folder with a <pkg>.mk and no Config.in is an error: no menu would show the package.
 For the libretro cores (package/libretro-*): the _VERSION equals the commit of
 mods/retroarch-cores.src.lock for the core, and the _SITE names the lock's
 repository (decision I10); a core pinned to a commit has a .hash file with a
@@ -107,7 +111,8 @@ class Report:
 
 class Recipe:
     """The variables a .mk file sets (first value of each, and every value in values), its
-    defines and its eval line."""
+    defines and its eval line; replaced holds the lines that set a variable again outside an
+    ifeq, where make drops the value vars has."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -117,7 +122,9 @@ class Recipe:
         self.defines: List[str] = []
         self.evals: List[str] = []
         self.assigned: List[Tuple[int, str]] = []
+        self.replaced: List[Tuple[int, str]] = []
         in_define = 0
+        in_if = 0
         joined: List[Tuple[int, str]] = []
         buf, start = "", 0
         for n, raw in enumerate(self.lines, 1):
@@ -143,6 +150,10 @@ class Recipe:
                 self.defines.append(mo.group(1))
                 in_define = 1
                 continue
+            if s.startswith(("ifeq", "ifneq", "ifdef", "ifndef")):
+                in_if += 1
+            elif s.startswith("endif"):
+                in_if -= 1
             if not s or s.startswith("#") or s.startswith(("ifeq", "ifneq", "ifdef", "ifndef", "else", "endif")):
                 continue
             mo = EVAL_RE.match(s)
@@ -153,6 +164,8 @@ class Recipe:
             if mo:
                 name, value = mo.group(1), re.sub(r"\s+", " ", mo.group(3)).strip()
                 self.assigned.append((n, name))
+                if name in self.vars and in_if == 0 and mo.group(2) in ("=", ":="):
+                    self.replaced.append((n, name))
                 self.vars.setdefault(name, value)
                 self.values.setdefault(name, []).append(value)
 
@@ -195,10 +208,20 @@ def hash_files(d: Path, name: str) -> List[Path]:
     return versioned + ([top] if top.is_file() else [])
 
 
+def inside(name: str) -> bool:
+    """Whether a file NAME of a recipe or hash file stays in the folder it is looked up in."""
+    return not name.startswith("/") and ".." not in name.split("/")
+
+
 def check_hash_file(rep: Report, rel: str, path: Path) -> int:
     """The number of hash lines; errors for malformed ones."""
     count = 0
-    for n, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    seen: Dict[Tuple[str, str], str] = {}
+    text = path.read_text(encoding="utf-8")
+    for name in PLACEHOLDER_RE.findall(text):
+        if not inside(name):
+            rep.error("%s: %s is outside the package's folders" % (rel, name))
+    for n, raw in enumerate(text.splitlines(), 1):
         s = raw.strip()
         if not s or s.startswith("#"):
             continue
@@ -211,19 +234,27 @@ def check_hash_file(rep: Report, rel: str, path: Path) -> int:
             rep.error("%s:%d: %s hash must be %d lowercase hex digits"
                       % (rel, n, parts[0], HASH_LENGTHS[parts[0]]))
             continue
+        if not inside(parts[2]):
+            rep.error("%s:%d: %s is outside the package's folders" % (rel, n, parts[2]))
+        if seen.setdefault((parts[0], parts[2]), parts[1]) != parts[1]:
+            rep.error("%s:%d: a second, different %s for %s" % (rel, n, parts[0], parts[2]))
         count += 1
     return count
 
 
 def read_src_lock(path: Path) -> Dict[str, Tuple[str, str]]:
+    """core -> (repository, commit); ValueError for a line that has neither or a core twice."""
     out: Dict[str, Tuple[str, str]] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         s = line.strip()
         if not s or s.startswith("#"):
             continue
         parts = s.split()
-        if len(parts) >= 3:
-            out[parts[0]] = (parts[1], parts[2])
+        if len(parts) < 3:
+            raise ValueError("%s:%d: not '<core> <repository> <commit> ...'" % (path.name, n))
+        if parts[0] in out:
+            raise ValueError("%s:%d: a second line for %s" % (path.name, n, parts[0]))
+        out[parts[0]] = (parts[1], parts[2])
     return out
 
 
@@ -253,8 +284,16 @@ def lint(linux: Path = LINUX, repo: Optional[Path] = REPO, rep: Optional[Report]
     src_lock_path = repo / "mods" / "retroarch-cores.src.lock" if repo else None
     src_lock: Optional[Dict[str, Tuple[str, str]]] = None
     if src_lock_path is not None and src_lock_path.is_file():
-        src_lock = read_src_lock(src_lock_path)
+        try:
+            src_lock = read_src_lock(src_lock_path)
+        except ValueError as e:
+            rep.error("mods/%s" % e)
+            src_lock = {}
 
+    for mk in sorted(linux.glob("package/*/*.mk")) + sorted(linux.glob("gpl/package/*/*.mk")):
+        if mk.stem == mk.parent.name and mk.stem != "libretro" and not (mk.parent / "Config.in").is_file():
+            rep.error("%s: no Config.in beside it, so no menu has the package"
+                      % mk.relative_to(linux).as_posix())
     if not (linux / "package" / "libretro" / "libretro.mk").is_file():
         rep.error("package/libretro/libretro.mk (the cores' shared recipe) is missing")
 
@@ -281,6 +320,11 @@ def lint(linux: Path = LINUX, repo: Optional[Path] = REPO, rep: Optional[Report]
         for n, var in recipe.assigned:
             if var not in allowed and not var.startswith(prefix + "_"):
                 rep.error("%s:%d: %s is not %s_..." % (rel_mk, n, var, prefix))
+        for n, var in recipe.replaced:
+            rep.error("%s:%d: %s is set a second time; make takes this value, not the first" % (rel_mk, n, var))
+        for f in recipe.vars.get(prefix + "_LICENSE_FILES", "").split():
+            if not inside(f):
+                rep.error("%s: licence file %s is outside the source" % (rel_mk, f))
         for define in recipe.defines:
             if define not in SHARED_VARS and not define.startswith(prefix + "_"):
                 rep.error("%s: define %s is not %s_..." % (rel_mk, define, prefix))
@@ -511,7 +555,11 @@ def sync_cores(linux: Path, repo: Path) -> int:
     if not path.is_file():
         print("lint_packages: %s does not exist (scripts/core_sources.py writes it)" % path, file=sys.stderr)
         return 1
-    lock = read_src_lock(path)
+    try:
+        lock = read_src_lock(path)
+    except ValueError as e:
+        print("lint_packages: mods/%s" % e, file=sys.stderr)
+        return 1
     changed = 0
     for d in package_dirs(linux):
         if not d.name.startswith("libretro-"):
@@ -526,7 +574,7 @@ def sync_cores(linux: Path, repo: Path) -> int:
             continue
         prefix = prefix_of(d.name)
         text = mk.read_text(encoding="utf-8")
-        new = re.sub(r"(?m)^%s_VERSION = .*$" % re.escape(prefix), "%s_VERSION = %s" % (prefix, commit), text)
+        new = re.sub(r"(?m)^%s_VERSION[ \t]*:?=.*$" % re.escape(prefix), "%s_VERSION = %s" % (prefix, commit), text)
         if new != text:
             with open(str(mk), "w", encoding="utf-8", newline="\n") as f:
                 f.write(new)
