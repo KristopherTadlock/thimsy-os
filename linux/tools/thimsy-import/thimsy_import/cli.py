@@ -292,7 +292,7 @@ def build(args) -> Result:
     builtin = []
     efb = mk.extra_firmware_block(family)
     if efb is not None:
-        for pkg, src, dest in firmware.parse_builtin_block(efb.lines, efb.name):
+        for pkg, src, dest in firmware.parse_builtin_block(efb.lines, efb.name, efb.line):
             builtin.append((pkg, src, dest, efb.name))
     cfg_block = next((b.name for b in mk.cfg80211_blocks() if ":pre_make_target:" in b.name), None) \
         if cfg80211 else None

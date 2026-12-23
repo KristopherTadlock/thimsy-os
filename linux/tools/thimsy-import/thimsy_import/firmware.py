@@ -1139,6 +1139,9 @@ def collect(tree, family: str, arch: str, builtin: list, cfg80211, option_firmwa
     for e in built + files:
         key = (e.path, e.load, e.source.get("kind"), e.source.get("package"))
         if key in seen:
+            if seen[key].source != e.source:
+                raise ImportError_("%s comes from two places: %s and %s" % (
+                    e.path, seen[key].source.get("path"), e.source.get("path")))
             for o in e.origin:
                 if o not in seen[key].origin:
                     seen[key].origin.append(o)
@@ -1164,35 +1167,49 @@ def extra_firmware_value(entries: list) -> str:
 _CP = re.compile(
     r"^cp\s+(?:-[A-Za-z]+\s+)*\$\(get_build_dir\s+([A-Za-z0-9_.-]+)\)/(\S+)\s+"
     r"\$\{PKG_BUILD\}/external-firmware(/\S*)?\s*$")
+_MKDIR = re.compile(r"^mkdir -p \$\{PKG_BUILD\}/external-firmware(/[^\s{}$\"']*)?$")
+# The block's own statement of the list: every file under external-firmware, unfiltered.
+_FW_LIST = re.compile(
+    r"^(?:FW_LIST=\"\$\(find \$\{PKG_BUILD\}/external-firmware -type f \| sed 's\|\.\*external-firmware/\|\|' "
+    r"\| sort \| xargs\)\""
+    r"|\$\{PKG_BUILD\}/scripts/config --set-str CONFIG_EXTRA_FIRMWARE \"\$\{FW_LIST\}\""
+    r"|\$\{PKG_BUILD\}/scripts/config --set-str CONFIG_EXTRA_FIRMWARE_DIR \"external-firmware\")$")
 
 
-def parse_builtin_block(lines: list, block_name: str) -> list:
+def parse_builtin_block(lines: list, block_name: str, first: int = 1) -> list:
     """[(package, source_path, dest_path)] from a family's CONFIG_EXTRA_FIRMWARE block.
 
     Every line must be one the translation knows; anything else stops the import so a
-    human ports it (the block is hash-guarded as well)."""
+    human ports it (the block is hash-guarded as well). A copy goes into a folder one of the
+    block's mkdir lines makes, since cp would take any other name as the file's new one.
+    FIRST: the file's line number of lines[0]."""
     out = []
-    for raw in lines[1:]:   # lines[0] is the elif/if header
+    folders = set()
+    for n, raw in enumerate(lines[1:], first + 1):   # lines[0] is the elif/if header
         s = raw.strip()
         if not s or s.startswith("#"):
             continue
-        if s.startswith("mkdir -p ${PKG_BUILD}/external-firmware"):
+        m = _MKDIR.match(s)
+        if m:
+            parts = norm_path(m.group(1) or "").split("/")
+            folders.update("/".join(parts[:i]) for i in range(len(parts) + 1))
             continue
-        if s.startswith("FW_LIST=") or s.startswith("${PKG_BUILD}/scripts/config --set-str CONFIG_EXTRA_FIRMWARE"):
+        if _FW_LIST.match(s):
             continue
         m = _CP.match(s)
         if not m:
-            raise ImportError_("%s: firmware line not understood, port it by hand: %s" % (block_name, s))
-        pkg, src, dest = m.group(1), m.group(2), (m.group(3) or "/").lstrip("/")
-        if "*" in src:
-            raise ImportError_("%s: glob copy not supported: %s" % (block_name, s))
+            raise _by_hand(block_name, n, "firmware line not understood", s)
+        pkg, src, dest = m.group(1), m.group(2), norm_path(m.group(3) or "")
+        if _GLOB.search(src) or _NOT_PLAIN_GLOB.search(src):
+            raise _by_hand(block_name, n, "glob copy not supported", s)
+        if dest not in folders:
+            raise _by_hand(block_name, n, "a copy into a folder the block does not make", s)
         if pkg == KF_NAME:
             if not src.startswith(".copied-firmware/"):
-                raise ImportError_("%s: unexpected kernel-firmware path: %s" % (block_name, s))
+                raise _by_hand(block_name, n, "unexpected kernel-firmware path", s)
             src = src[len(".copied-firmware/"):]
         base = src.rsplit("/", 1)[-1]
-        dest_path = (dest.rstrip("/") + "/" + base) if dest else base
-        out.append((pkg, src, dest_path))
+        out.append((pkg, src, dest + "/" + base if dest else base))
     return out
 
 

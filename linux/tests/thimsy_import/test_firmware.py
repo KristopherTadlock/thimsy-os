@@ -802,8 +802,50 @@ class PolicyTest(unittest.TestCase):
     def test_unknown_builtin_line_stops(self):
         lines = ['elif [ "${DEVICE}" = "X" ]; then',
                  "  cp $(get_build_dir kernel-firmware)/.copied-firmware/qcom/a/* ${PKG_BUILD}/external-firmware/"]
-        with self.assertRaises(Exception):
-            firmware.parse_builtin_block(lines, "blk")
+        with self.assertRaises(firmware.ImportError_) as cm:
+            firmware.parse_builtin_block(lines, "p.mk:elif#1", 93)
+        self.assertIn("p.mk:elif#1, line 94: glob copy not supported", str(cm.exception))
+
+    def test_builtin_block_reads_what_the_block_does(self):
+        head = 'elif [ "${DEVICE}" = "X" ]; then'
+        mkdir = "mkdir -p ${PKG_BUILD}/external-firmware"
+        cp = "cp -Lv $(get_build_dir kernel-firmware)/.copied-firmware/%s ${PKG_BUILD}/external-firmware%s"
+        self.assertEqual(firmware.parse_builtin_block(
+            [head, mkdir + "/qcom/a", cp % ("qcom/a/b.mbn", "/qcom/a"), cp % ("c.bin", "/qcom/"),
+             cp % ("d.bin", "")], "blk"),
+            [("kernel-firmware", "qcom/a/b.mbn", "qcom/a/b.mbn"), ("kernel-firmware", "c.bin", "qcom/c.bin"),
+             ("kernel-firmware", "d.bin", "d.bin")])
+        for line, what in (
+                (cp % ("a/b.bin", "/a/renamed.bin"), "a folder the block does not make"),
+                (cp % ("a/{b,c}.bin", "/a"), "glob copy not supported"),
+                ('FW_LIST="a/b.bin"', "firmware line not understood"),
+                ("FW_LIST=\"$(find ${PKG_BUILD}/external-firmware -type f -name '*.bin' | sort | xargs)\"",
+                 "firmware line not understood"),
+                ('${PKG_BUILD}/scripts/config --set-str CONFIG_EXTRA_FIRMWARE "${FW_LIST} more.bin"',
+                 "firmware line not understood")):
+            with self.subTest(line=line), self.assertRaises(firmware.ImportError_) as cm:
+                firmware.parse_builtin_block([head, mkdir + "/a", line], "blk")
+            self.assertIn(what, str(cm.exception))
+
+    def test_builtin_file_nobody_supplies_or_two_do_stops(self):
+        cp = ("      cp -Lv $(get_build_dir kernel-firmware)/.copied-firmware/%s "
+              "${PKG_BUILD}/external-firmware/rtl_bt\n")
+        fw_bin = cp % "rtl_bt/rtl8821cs_fw.bin"
+        for more, what in ((cp % "rtl_bt", "rtl_bt is not a file of WHENCE"),
+                           (cp % "rtl_bt/nosuch.bin", "rtl_bt/nosuch.bin is not a file of WHENCE"),
+                           (cp % "other/rtl8821cs_fw.bin", "rtl_bt/rtl8821cs_fw.bin comes from two places")):
+            with self.subTest(more=more), c.TempDir() as tmp:
+                src = c.copy_fixture(tmp)
+                mk = src / "projects/ROCKNIX/packages/linux/package.mk"
+                text = mk.read_text(encoding="utf-8")
+                self.assertIn(fw_bin, text)
+                mk.write_text(text.replace(fw_bin, fw_bin + more), encoding="utf-8")
+                wh = tmp / "WHENCE"
+                wh.write_text("File: other/rtl8821cs_fw.bin\n" + (c.FIXTURE / "linux-firmware" / "WHENCE").read_text(
+                    encoding="utf-8"), encoding="utf-8")
+                code, _o, err = c.run(tmp / "out", "H700", src, "--whence", str(wh))
+                self.assertEqual(code, 2)
+                self.assertIn(what, err)
 
 
 class GuardTest(unittest.TestCase):

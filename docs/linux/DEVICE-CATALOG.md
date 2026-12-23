@@ -767,7 +767,12 @@ one that does not fit.
   `firmware.json`'s `patch_files_not_installed` and the import's report. So
   ROCKNIX's two Broadcom `.txt` files are left out, as ROCKNIX's images
   leave them out. A patch that changes an existing binary, deletes or
-  renames a file, or removes a WHENCE entry stops the import.
+  renames a file, or removes a WHENCE entry or licence line stops the import;
+  so does a patch in any other folder `scripts/unpack` applies.
+- **Links.** A WHENCE link whose target is not in the lists is a copy of that
+  target, with ROCKNIX's overlay's bytes when the overlay replaces the target.
+  A chosen link that leads to no file, and a symbolic link among ROCKNIX's own
+  files, stop the import.
 - **Licences recorded, never enforced.** `apply_policy` becomes
   `record_licence`: no `decision`, `reason` or `fetch_candidate` fields;
   `licence` and `licence_note` instead. `firmware.json` gets `"format": 2`
