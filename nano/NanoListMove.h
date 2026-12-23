@@ -54,5 +54,12 @@ int highlightedRow(const Rows& rows, PathOf pathOf, const std::string& keep, int
     return std::max(0, std::min(was, (int)rows.size() - 1));
 }
 
+// Whether NOW has an entry that BEFORE had not (a system's folders with games: one more was found).
+inline bool gained(const std::vector<std::string>& before, const std::vector<std::string>& now) {
+    return std::any_of(now.begin(), now.end(), [&before](const std::string& s) {
+        return std::find(before.begin(), before.end(), s) == before.end();
+    });
+}
+
 }  // namespace listmove
 }  // namespace android

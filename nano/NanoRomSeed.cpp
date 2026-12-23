@@ -1272,7 +1272,7 @@ Report seedLibrary(const Env& env, const Seed& seed) {
         if (!given.count(k) && !env.grant(seed.pkg, f)) return done(Outcome::kLater, "a folder was not given");
         if (!before.count(k)) keys.push_back(k);
     }
-    if (env.noteOffered && !keys.empty()) env.noteOffered(seed.pkg, keys);
+    if (env.noteOffered && !keys.empty() && !env.noteOffered(seed.pkg, keys)) return done(Outcome::kLater, kNotRecorded);
     Report lib = env.library(able);
     lib.pkg = seed.pkg;
     return lib;
@@ -1427,9 +1427,9 @@ Report seedFile(const Env& env, const Writer& w, const Seed& seed, const std::st
         keys.swap(k2);
         fresh.swap(f2);
     }
-    auto remember = [&]() {
-        if (env.noteOffered && !keys.empty()) env.noteOffered(rec, keys);
-    };
+    // False: the folders are in the file but not in Nano's record. The next run finds them listed and only
+    // writes the record.
+    auto remember = [&]() { return !env.noteOffered || keys.empty() || env.noteOffered(rec, keys); };
     if (res == Result::kUnchanged) {
         // Listed already, but never offered by this Nano: settings that came back from the card (a fresh
         // install, an adopted card) name the folders, whose grants were the old install's. Folders the
@@ -1442,7 +1442,7 @@ Report seedFile(const Env& env, const Writer& w, const Seed& seed, const std::st
                 if (!env.grant(seed.pkg, fresh[i])) return done(Outcome::kLater, "a folder was not given");
             }
         }
-        remember();
+        if (!remember()) return done(Outcome::kLater, kNotRecorded);
         return done(Outcome::kUnchanged, "");
     }
     // It writes its settings back from memory when it closes: not while it runs.
@@ -1459,7 +1459,7 @@ Report seedFile(const Env& env, const Writer& w, const Seed& seed, const std::st
     if (!env.write(file, w.shared, made ? std::string() : text, merged)) return done(Outcome::kLater, "write failed");
     std::string again, ignore;
     const bool verified = env.read(file, w.shared, &again) && merge(&again, values, &ignore) == Result::kUnchanged;
-    remember();
+    if (!remember()) return done(Outcome::kLater, kNotRecorded);
     return done(Outcome::kSeeded, verified ? std::to_string(values.size()) + " folder(s)" : "written, not verified");
 }
 

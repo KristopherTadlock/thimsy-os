@@ -631,6 +631,7 @@ struct Disk {
     std::set<std::string> sharedPaths, ownPaths;          // read or written as shared files, as an app's own
     std::map<std::string, std::string> backups;   // pkg -> text kept first
     bool failWrite = false, failBackup = false;
+    bool failRecord = false;                              // Nano's record cannot be written (a full /data)
     bool record = false;                                  // Nano keeps its record of what it offered
     std::map<std::string, std::set<std::string>> offeredKeys;
     std::string raCfg;
@@ -697,7 +698,9 @@ struct Disk {
         if (record) {
             e.offered = [this](const std::string& p) { return offeredKeys[p]; };
             e.noteOffered = [this](const std::string& p, const std::vector<std::string>& k) {
+                if (failRecord) return false;
                 offeredKeys[p].insert(k.begin(), k.end());
+                return true;
             };
         }
         return e;
@@ -2141,4 +2144,54 @@ TEST(RomSeedPlan, RetroArchGetsARomsFolderThatIsASystemsOwn) {
     ASSERT_NE(nullptr, ra);
     ASSERT_EQ(1u, ra->folders.size());
     EXPECT_EQ("Games/Roms", ra->folders[0].rel);
+}
+
+// Nano's record could not be written (storage full): the run is not done, and the next one writes the record
+// without touching the file again. Until then a folder the user removes would come back at the next start.
+TEST(RomSeedSync, AFolderNotRecordedIsNotDone) {
+    Disk d;
+    d.record = d.grantState = true;
+    d.failRecord = true;
+    d.installed = {"com.armsx2"};
+    d.files[kArmsx2File] = prefsWith("");
+    std::vector<Report> r = sync(d.env(), {twoSeeds()[0]});
+    ASSERT_EQ(1u, r.size());
+    EXPECT_EQ((int)Outcome::kLater, (int)r[0].outcome);
+    EXPECT_EQ(kNotRecorded, r[0].note);
+    EXPECT_FALSE(allSettled(r, {"com.armsx2"}));
+    EXPECT_FALSE(allSettled(r, {}));   // no player: held open all the same
+    const std::string seeded = d.files[kArmsx2File];
+    EXPECT_NE(prefsWith(""), seeded);
+    // Still full: the folder is listed, only the record is missing.
+    r = sync(d.env(), {twoSeeds()[0]});
+    EXPECT_EQ((int)Outcome::kLater, (int)r[0].outcome);
+    EXPECT_EQ(kNotRecorded, r[0].note);
+    d.failRecord = false;
+    r = sync(d.env(), {twoSeeds()[0]});
+    EXPECT_EQ((int)Outcome::kUnchanged, (int)r[0].outcome) << r[0].note;
+    EXPECT_EQ(1u, d.offeredKeys["com.armsx2"].size());
+    EXPECT_EQ(seeded, d.files[kArmsx2File]);
+    EXPECT_EQ(1u, d.writes.size());
+}
+
+// The same for M64Plus FZ, whose library waits for the record.
+TEST(RomSeedSync, M64PlusWaitsForNanosRecord) {
+    Disk d;
+    d.record = d.grantState = true;
+    d.failRecord = true;
+    d.installed = {kM64Pkg};
+    const Seed m64{kM64Pkg, {F("primary", "ROMs/n64")}};
+    int runs = 0;
+    Env e = d.env();
+    e.library = [&](const Seed&) { runs++; return Report(); };
+    std::vector<Report> r = sync(e, {m64});
+    ASSERT_EQ(1u, r.size());
+    EXPECT_EQ((int)Outcome::kLater, (int)r[0].outcome);
+    EXPECT_EQ(kNotRecorded, r[0].note);
+    EXPECT_EQ(0, runs);
+    d.failRecord = false;
+    r = sync(e, {m64});
+    EXPECT_TRUE(allSettled(r));
+    EXPECT_EQ(1, runs);
+    EXPECT_EQ(1u, d.offeredKeys[kM64Pkg].size());
 }

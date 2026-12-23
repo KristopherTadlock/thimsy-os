@@ -80,6 +80,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoSoc.h"   // isUnisoc: nanoForceSfPath
 // Shared utility functions (path helpers, containsInsensitive)
 #include "NanoMenuUtils.h"
+#include "NanoListMove.h"   // listmove::gained
 
 #include <aidl/android/hardware/light/ILights.h>
 #include <aidl/android/hardware/light/HwLight.h>
@@ -4191,6 +4192,7 @@ bool NanoMenu::threadLoop() {
                 // Pick up results from background scan thread (lock-free check)
                 std::vector<std::pair<std::string, std::vector<std::string>>>
                     pendingCacheWrites;
+                bool newGameFolder = false;   // games in a folder that had none (copied in, or on a card put in)
                 if (mBgScanResultReady) {
                     std::lock_guard<std::mutex> lock(mBgScanMutex);
                     if (mBgScanResultReady) {
@@ -4255,6 +4257,8 @@ bool NanoMenu::threadLoop() {
                                 sys.displayNames = std::move(res.displayNames);
                                 applyRomNameOverrides(sys);   // patch in per-game title overrides (render thread)
                                 const bool romsChanged = (sys.roms != oldRoms);
+                                newGameFolder = newGameFolder ||
+                                    (wasScanned && listmove::gained(sys.activePaths, res.activePaths));
                                 sys.activePaths = std::move(res.activePaths);
                                 sys.activePath = std::move(res.activePath);
                                 sys.pathExists = !sys.roms.empty();
@@ -4284,6 +4288,9 @@ bool NanoMenu::threadLoop() {
                         mXmbRomScanDone = true;
                     }
                 }
+                // The emulators get the folder now, not after the next closed game: opened from the
+                // home they would not list it. Once per folder, not per game.
+                if (newGameFolder) romSeedFollow();
                 // A user-triggered rescan also clears out Recently Played rows whose ROM is gone.
                 // Done here, once the fresh scan results have been applied, so the recents match
                 // the library the user is now looking at. Only the explicit Rescan Games action

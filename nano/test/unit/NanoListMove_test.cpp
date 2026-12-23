@@ -9,6 +9,7 @@
 
 #include "NanoListMove.h"
 
+using android::listmove::gained;
 using android::listmove::highlightedRow;
 using android::listmove::Moved;
 
@@ -68,6 +69,18 @@ TEST(ListMove, TheRowOfARebuiltList) {
     EXPECT_EQ(0, highlightedRow(List{}, self, "c", 1));
     EXPECT_EQ(1, highlightedRow(List{"", "b"}, self, "", 1, &found));     // a row that names no game
     EXPECT_FALSE(found);
+}
+
+// A system's folders with games after a scan: one more is news, the same or fewer (a card taken out) are not.
+TEST(ListMove, OneMoreFolder) {
+    const std::string in = "/storage/emulated/0/ROMs/ps2", card = "/storage/1A2B-3C4D/ROMs/ps2";
+    EXPECT_TRUE(gained({}, {in}));
+    EXPECT_TRUE(gained({in}, {in, card}));
+    EXPECT_TRUE(gained({in}, {card}));
+    EXPECT_FALSE(gained({in, card}, {card, in}));
+    EXPECT_FALSE(gained({in, card}, {in}));
+    EXPECT_FALSE(gained({in}, {}));
+    EXPECT_FALSE(gained({}, {}));
 }
 
 }  // namespace

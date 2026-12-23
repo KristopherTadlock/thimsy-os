@@ -783,7 +783,9 @@ class HostTests(util.TestCase):
                      "RomSeedSync.YabaKeepsTheUsersFoldersAndSettings",
                      "RomSeedSync.YabaWithoutItsVersionNoteGetsItFirstOrNothing", "RomSeedSync.YabaRunningIsLeftAlone",
                      "RomSeedPlan.YabaGetsTheSaturnFolders", "RomSeedSets.WatermelonAndSeedless",
-                     "RomSeedSync.OnlyAPlayersMissingSettingsHoldTheRunOpen"):
+                     "RomSeedSync.OnlyAPlayersMissingSettingsHoldTheRunOpen",
+                     # PR 160: a folder Nano could not record is not done.
+                     "RomSeedSync.AFolderNotRecordedIsNotDone", "RomSeedSync.M64PlusWaitsForNanosRecord"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertNotIn("[  FAILED  ]", proc.stdout)
 
