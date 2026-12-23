@@ -125,8 +125,8 @@ class NanoTree(util.TestCase):
         self.assertEqual(len(langs), 21, langs)
         mod = load_check(os.path.join(nano_dir, "test", "i18n_check.py"))
         # The card checks only: test_source_keys_translated also judges every other string,
-        # whose keys the AOSP base may carry (PatchedTree above).
-        card = tuple(n for n in CARD_CHECKS if n != "test_source_keys_translated")
+        # whose keys the AOSP base may carry (PatchedTree above). The settings rows' texts too.
+        card = tuple(n for n in CARD_CHECKS if n != "test_source_keys_translated") + ("test_settings_texts_translated",)
         result = run_checks(mod, nano_dir, card)
         problems = [text for _, text in result.failures + result.errors]
         self.assertFalse(problems, "\n".join(problems))

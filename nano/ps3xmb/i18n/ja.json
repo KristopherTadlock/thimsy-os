@@ -1641,6 +1641,7 @@
  "Wireless": "ワイヤレス",
  "Wireless (Wi-Fi)": "無線 (Wi-Fi)",
  "Wireless Debugging": "ワイヤレス デバッグ",
+ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "許可したネットワークで Wi-Fi 経由のデバッグを許可します。このビルドでは、そのネットワーク上のどのコンピューターもペアリングなしで接続できます。公衆 Wi-Fi ではオフにしてください。",
  "Wireless Stereo Headset Settings": "ワイヤレスステレオヘッドセット設定",
  "Wrong password. The network was not saved.": "パスワードが違います。ネットワークは保存されませんでした。",
  "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",

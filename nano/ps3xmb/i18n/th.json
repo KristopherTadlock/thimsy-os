@@ -2659,6 +2659,7 @@
  "Wireless": "ไร้สาย",
  "Wireless (Wi-Fi)": "ไร้สาย (Wi-Fi)",
  "Wireless Debugging": "การแก้ไขข้อบกพร่องแบบไร้สาย",
+ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "อนุญาตการแก้ไขข้อบกพร่องผ่าน Wi-Fi บนเครือข่ายที่คุณอนุญาต ในรุ่นนี้คอมพิวเตอร์ทุกเครื่องในเครือข่ายนั้นเชื่อมต่อได้โดยไม่ต้องจับคู่ ให้ปิดเมื่อใช้ Wi-Fi สาธารณะ",
  "Wireless Stereo Headset Settings": "การตั้งค่าชุดหูฟังสเตอริโอไร้สาย",
  "Workgroup": "เวิร์กกรุ๊ป",
  "Workgroup or domain (usually blank)": "เวิร์กกรุ๊ปหรือโดเมน (โดยปกติเว้นว่าง)",

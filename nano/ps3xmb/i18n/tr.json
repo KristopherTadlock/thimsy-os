@@ -1641,6 +1641,7 @@
  "Wireless": "Kablosuz",
  "Wireless (Wi-Fi)": "Kablosuz (Wi-Fi)",
  "Wireless Debugging": "Kablosuz hata ayıklama",
+ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "İzin verdiğiniz bir ağda Wi-Fi üzerinden hata ayıklamaya izin verir. Bu sürümde o ağdaki her bilgisayar eşleştirme olmadan bağlanabilir: herkese açık Wi-Fi ağlarında kapatın.",
  "Wireless Stereo Headset Settings": "Kablosuz Stereo Kulaklık Ayarları",
  "Wrong password. The network was not saved.": "Yanlış şifre. Ağ kaydedilmedi.",
  "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",

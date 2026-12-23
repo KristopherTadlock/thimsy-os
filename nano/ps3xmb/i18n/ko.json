@@ -1641,6 +1641,7 @@
  "Wireless": "무선",
  "Wireless (Wi-Fi)": "무선 (Wi-Fi)",
  "Wireless Debugging": "무선 디버깅",
+ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "허용한 네트워크에서 Wi-Fi를 통한 디버깅을 허용합니다. 이 빌드에서는 해당 네트워크의 모든 컴퓨터가 페어링 없이 연결할 수 있습니다. 공용 Wi-Fi에서는 끄세요.",
  "Wireless Stereo Headset Settings": "무선 스테레오 헤드셋 설정",
  "Wrong password. The network was not saved.": "비밀번호가 올바르지 않습니다. 네트워크가 저장되지 않았습니다.",
  "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr 슈퍼 화이트 (HDMI)",

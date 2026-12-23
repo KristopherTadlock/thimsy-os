@@ -1641,6 +1641,7 @@
  "Wireless": "Draadloos",
  "Wireless (Wi-Fi)": "Draadloos (Wi-Fi)",
  "Wireless Debugging": "Draadloze foutopsporing",
+ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "Sta foutopsporing via wifi toe op een netwerk dat je toestaat. In deze versie kan elke computer op dat netwerk verbinden zonder te koppelen: zet het uit op openbare wifi.",
  "Wireless Stereo Headset Settings": "Instellingen draadloze stereo headset",
  "Wrong password. The network was not saved.": "Verkeerd wachtwoord. Het netwerk is niet opgeslagen.",
  "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",

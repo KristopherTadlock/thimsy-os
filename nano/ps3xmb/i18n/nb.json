@@ -2659,6 +2659,7 @@
  "Wireless": "Trådløs",
  "Wireless (Wi-Fi)": "Trådløs (Wi-Fi)",
  "Wireless Debugging": "Trådløs feilsøking",
+ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "Tillat feilsøking over Wi-Fi på et nettverk du tillater. I denne versjonen kan alle datamaskiner på nettverket koble til uten paring: slå det av på offentlig Wi-Fi.",
  "Wireless Stereo Headset Settings": "Innstillinger for trådløst stereohodesett",
  "Workgroup": "Arbeidsgruppe",
  "Workgroup or domain (usually blank)": "Arbeidsgruppe eller domene (vanligvis tomt)",

@@ -1657,6 +1657,7 @@
  "Wireless": "无线",
  "Wireless (Wi-Fi)": "无线(Wi-Fi)",
  "Wireless Debugging": "无线调试",
+ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "允许在您许可的网络上通过 Wi-Fi 进行调试。在此版本中，该网络上的任何电脑无需配对即可连接：使用公共 Wi-Fi 时请将其关闭。",
  "Wireless Stereo Headset Settings": "无线立体声耳机设置",
  "Wrong password. The network was not saved.": "密码错误。网络未保存。",
  "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr 超白(HDMI)",

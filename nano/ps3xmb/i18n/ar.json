@@ -1643,6 +1643,7 @@
  "Wireless": "لاسلكي",
  "Wireless (Wi-Fi)": "لاسلكي (Wi-Fi)",
  "Wireless Debugging": "تصحيح الأخطاء اللاسلكي",
+ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "السماح بتصحيح الأخطاء عبر Wi-Fi على شبكة تسمح بها. في هذا الإصدار يمكن لأي حاسوب على تلك الشبكة الاتصال دون إقران: أوقفه على شبكات Wi-Fi العامة.",
  "Wireless Stereo Headset Settings": "إعدادات سماعة الرأس اللاسلكية ستيريو",
  "Wrong password. The network was not saved.": "كلمة المرور غير صحيحة. لم يتم حفظ الشبكة.",
  "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",

@@ -1655,6 +1655,7 @@
  "Wireless": "Inalámbrico",
  "Wireless (Wi-Fi)": "Inalámbrico (Wi-Fi)",
  "Wireless Debugging": "Depuración inalámbrica",
+ "Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.": "Permite la depuración por Wi-Fi en una red que autorices. En esta versión, cualquier ordenador de esa red puede conectarse sin emparejarse: desactívala en redes Wi-Fi públicas.",
  "Wireless Stereo Headset Settings": "Configuración de auriculares estéreo inalámbricos",
  "Wrong password. The network was not saved.": "Contraseña incorrecta. La red no se guardó.",
  "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr superblanco (HDMI)",
