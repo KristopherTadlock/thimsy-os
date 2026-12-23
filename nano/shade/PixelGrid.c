@@ -284,9 +284,10 @@ static pg_coherence coherence_default(void) {
     return c;
 }
 
-/* pairCoherence(). windows_agree is left as it was when there is no energy on either parity. */
+/* pairCoherence(). windows_agree and mismatch are left as they were when there is no energy on either
+ * parity. mismatch (may be null): the share of the pairs' energy by which their two halves differ. */
 static pg_coherence pair_coherence(const pg_profile* p, pg_span span, double hint, const pg_tuning* t,
-                                   int* windows_agree) {
+                                   int* windows_agree, double* mismatch) {
     pg_coherence c = coherence_default();
     const int w = tuning_windows(t);
     double diff[2 * PG_MAX_WINDOWS], sum[2 * PG_MAX_WINDOWS];
@@ -316,6 +317,7 @@ static pg_coherence pair_coherence(const pg_profile* p, pg_span span, double hin
     sigma[1] = 1.0 - d[1] / s2[1];
     best = sigma[1] > sigma[0] ? 1 : 0;
     other = sigma[1 - best];
+    if (mismatch) *mismatch = 1.0 - sigma[best];
     c.rho = other < 1.0 ? pg_clampd((sigma[best] - other) / (1.0 - other), 0.0, 1.0) : 0.0;
     /* Pairs (j, j + 1) with j of the best parity straddle the knot at j + 1 = origin + 2k + 1. */
     c.origin = best + 2.0 * round((hint - best) / 2.0);
@@ -1589,7 +1591,7 @@ pg_coherence pg_measure(const pg_profile* p, pg_span span, pg_grid_type type, do
                         const pg_tuning* t, pg_workspace* ws) {
     if (is_double_bilinear(type, s)) {
         int agree = 0;
-        pg_coherence c = pair_coherence(p, span, origin, t, &agree);
+        pg_coherence c = pair_coherence(p, span, origin, t, &agree, NULL);
         if (!agree) c.rho = pg_mind(c.rho, t->rho_hold * 0.99);
         return c;
     }
@@ -1737,6 +1739,27 @@ typedef struct {
     int full;
 } pg_fine_state;
 
+/* The score over which a bilinear grid of 2 found by its pairs is refused (kPairAliasMax), and what an
+ * origin far from both edges of the span adds to it (kPairFarShare). Measured on one frame each of 1474
+ * axes the pairs took for 2: true grids of 2 score 0.04 in the middle and up to 0.25 (0.40 when dark and
+ * soft at once), grids of 4/3 score 0.46 in the middle and from 0.23 up, two of 500 under the limit. */
+static const double kPairAliasMax = 0.26;
+static const double kPairFarShare = 0.04;
+
+/* pairAlias(): whether the pairs `pc` come from a grid of 4/3 texels per pixel, whose detail falls the
+ * same way on every fourth texel and so alternates like a grid of 2 (a PSP picture on 640 columns). At
+ * 2 the halves of a pair are equal and only the picture's own detail repeats every four texels; at 4/3
+ * the halves differ, the knots beat at a quarter of the texel frequency, and the pairs mostly sit one
+ * texel off the picture's edge. Everything it reads is computed already. */
+static int pair_alias(const pg_profile* p, pg_span span, const pg_coherence* pc, double mismatch,
+                      const pg_spectrum* knots) {
+    const pg_span mirrored = pg_mirror_span(span, p->n);
+    const double da = fabs(wrap((pc->origin - span.start) / 2.0));
+    const double db = fabs(wrap((pc->origin - mirrored.start) / 2.0));
+    const double beat = knots->n > 0 ? sqrt(knots->power[knots->n / 4]) / knots->total : 0.0;
+    return beat + mismatch + (pg_mind(da, db) > 0.35 ? kPairFarShare : 0.0) > kPairAliasMax;
+}
+
 /* The acquire lambda of estimate(): the full fit of a grid that passed the screen, and whether it is
  * the frame's grid. */
 static int fine_acquire(const pg_profile* p, const pg_fit_lines* lines, const pg_candidate* c, pg_grid g,
@@ -1837,10 +1860,11 @@ void pg_estimate(const pg_profile* p, pg_span span, const pg_tuning* t, int fine
         nacc = candidates_of(freqs, nfreq, coarse_min, t->s_max, coarse_min, at, t, ws, 1, accepted, 0);
         if (coarse_min <= 2.0 && t->s_max >= 2.0) {
             int pagree = 0;
-            const pg_coherence pc = pair_coherence(p, span, span.start, t, &pagree);
+            double mismatch = 0.0;
+            const pg_coherence pc = pair_coherence(p, span, span.start, t, &pagree, &mismatch);
             if (pagree && pc.rho >= t->rho_acquire) {
                 const pg_coherence steps = measure_events(plateau, span, PG_PLATEAU, 2.0, span.start);
-                if (steps.rho < t->rho_acquire) {
+                if (steps.rho < t->rho_acquire && !pair_alias(p, span, &pc, mismatch, &bilinear_spectrum)) {
                     pg_candidate c = candidate_default();
                     c.grid = make_grid(2.0, pc.origin, 0, PG_BILINEAR);
                     c.rho = pc.rho;
