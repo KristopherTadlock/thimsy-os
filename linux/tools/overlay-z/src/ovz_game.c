@@ -922,6 +922,9 @@ int main(int argc, char** argv) {
                 usleep(solo ? 5000 : 20000);
             }
             frozen_done = 1;
+            /* --secs is the time the game flips: 12.1's Z8 run (30 s, frozen from 10 to 30) would
+             * otherwise end here, before the flip it is about. */
+            opt.secs += opt.freeze_for;
             after_freeze_pending = 1;
             ovz_flips_break(&flips);
             continue;
