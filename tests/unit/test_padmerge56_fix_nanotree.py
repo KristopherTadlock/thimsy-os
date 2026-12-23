@@ -30,7 +30,7 @@ import unittest
 from tests import util
 from tests.unit.test_padmerge56 import live_patch
 from tests.unit.test_padmerge56_fix_nanomenus import section
-from tests.unit.test_screen_arrangement import new_file
+from tests.unit.test_screen_arrangement import nano_file, new_file
 from tests.unit.padmerge56_tier import slow_tier
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -50,12 +50,6 @@ def function_text(live, signature):
     end = live.find("\n}\n", start + 1)
     assert end >= 0, signature
     return live[start + 1:end + 3]
-
-
-def hunk_text(live, signature):
-    """From a function's signature line to the end of its hunk (the next hunk header)."""
-    start = live.index("\n" + signature) + 1
-    return live[start:live.index("\n@@", start) + 1]
 
 
 def between(live, first, last, include_last=True):
@@ -150,6 +144,12 @@ inline SettingSource platformSource(SettingSource src) { return src; }
 
 static const char* const kSettingsExtPadsId = "gp_ext_pads";
 
+// The page's question (Factory Reset): never open here.
+namespace nanoconfirm {
+enum class Cancel { OverlayDismissed };
+struct Confirm { bool cancel(Cancel) { return false; } };
+}  // namespace nanoconfirm
+
 class NanoMenu {
 public:
     enum MenuState { MENU_MAIN = 0, MENU_SETTINGS = 5 };
@@ -161,7 +161,7 @@ public:
     std::vector<int> mSettingsTreeVisible;
     int mSettingsTreeSelected = 0;
     int mSettingsTreeScrollTop = 0;
-    bool mSettingsValuesDirty = false;
+    nanoconfirm::Confirm mSettingsConfirm;
     size_t mSettingsBuiltNodes = 0;
     int mSettingsExtPadsListSel = 0;
     std::string mSettingsNotice;
@@ -627,7 +627,7 @@ class SettingsTreeExtPads(unittest.TestCase):
     def setUpClass(cls):
         cls.patch = util.thimsy_patch(text=True)
         cls.work = pathlib.Path(tempfile.mkdtemp(prefix="padmerge56-nt-"))
-        cls.tree = live_section(cls.patch, f"{NANO}/NanoMenuSettingsTree.cpp")
+        cls.tree = nano_file(f"{NANO}/NanoMenuSettingsTree.cpp")   # whole: the patch has the changed parts only
         cls.header = live_section(cls.patch, f"{NANO}/NanoMenuSettingsTree.h")
         cls.ps3 = live_section(cls.patch, f"{NANO}/NanoMenuPS3Menu.cpp")
 
@@ -641,23 +641,11 @@ class SettingsTreeExtPads(unittest.TestCase):
         last = "const char* NanoMenu::settingsExtPadYAction() const {"
         first = self.tree.index("static extpads::Tr settingsExtTr() {")
         funcs.append(self.tree[first:self.tree.index("\n}\n", self.tree.index(last)) + 3])
-        # The four tree functions this work edits sit in hunks that stop short of their ends (and the
-        # breadcrumb's start): the changed part is the shipped text, the rest is the unchanged BASE
-        # code around it, spelled out here.
-        tail = "    mSettingsValuesDirty = true;\n    mDisplayDirty = true;\n    startSettingsValueRefresh();\n"
-        funcs.append(hunk_text(self.tree, "void NanoMenu::openSettingsTree() {") +
-                     "    mSettingsTreeScrollTop = 0;\n" + tail + "}\n")
-        funcs.append(hunk_text(self.tree, "void NanoMenu::settingsTreePushCategory(int nodeIdx) {") +
-                     tail + "}\n")
-        funcs.append(hunk_text(self.tree, "bool NanoMenu::settingsTreePop() {") +
-                     "    startSettingsValueRefresh();\n    return true;\n}\n")
-        crumb_tail = self.tree[self.tree.index("            trail += trDyn(mSettingsNodes[idx].label.c_str());"):]
-        crumb_tail = crumb_tail[:crumb_tail.index("\n}\n") + 3]
-        funcs.append("std::string NanoMenu::settingsTreeBreadcrumb() const {\n    std::string trail;\n"
-                     "    for (size_t i = 1; i < mSettingsNavStack.size(); i++) {\n"
-                     "        int idx = mSettingsNavStack[i];\n"
-                     "        if (idx >= 0 && idx < (int)mSettingsNodes.size()) {\n"
-                     "            if (!trail.empty()) trail += \" > \";\n" + crumb_tail)
+        for sig in ("void NanoMenu::openSettingsTree() {",
+                    "void NanoMenu::settingsTreePushCategory(int nodeIdx) {",
+                    "bool NanoMenu::settingsTreePop() {",
+                    "std::string NanoMenu::settingsTreeBreadcrumb() const {"):
+            funcs.append(function_text(self.tree, sig))
         for sig in ("bool NanoMenu::extPadsMergeOn() const {",
                     "bool NanoMenu::extPadsEnableOn() const {",
                     "bool NanoMenu::extPadsRead() {",

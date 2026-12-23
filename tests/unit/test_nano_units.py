@@ -1065,7 +1065,9 @@ class HostTests(util.TestCase):
         file, the Controller Enable and Merge defaults, the runner's port per fd and its input state (writes
         follow the drained fd, the core's reads never do), retro_set_controller_port_device only for ports that
         differ from RetroPad, and the remap chain found by the core's library name (not its .so name)."""
-        proc = self.build_and_run_plain("nanoslots")
+        headers, helpers, test = PLAIN["nanoslots"]
+        table = os.path.join(util.ROOT, "mods", "retroarch-multitap", "games.json")
+        proc = self.build_and_run_sources("nanoslots", headers, helpers, test, [], env_extra={"THIMSY_MULTITAP_TABLE": table})
         for name in ("NanoSlots.ParsesTheSlotsFile", "NanoSlots.RunnerPorts", "NanoSlots.RunnerInputWritesGoToTheDrainedPort",
                      "NanoSlots.RunnerInputReadsAreNeverRedirected", "NanoSlots.RunnerInputPortOneIsItself",
                      "NanoSlots.RunnerInputRangesAndReleases", "NanoSlots.RunnerInputAnalogButtonFallsBackToTheDigitalState",
