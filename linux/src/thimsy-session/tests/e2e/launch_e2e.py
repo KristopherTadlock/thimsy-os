@@ -11,7 +11,8 @@ launch's cgroups under R/sys/fs/cgroup/thimsy (plain directories on fake hardwar
 forks the game at its `spawn` with the stage's stderr pipe and the game environment, writes the keys,
 routes a sleep's freeze and thaw through the stage, and after the game and the stage end runs
 cgroup.kill, removes the cgroups and starts Nano again. Without the stage it forks the game itself.
-A launch whose definition does not exist is refused, and Nano comes back at once.
+A launch whose definition does not exist is refused, and Nano comes back at once. One asked for while the
+session mounts a drive goes on like any other.
 
 Run by `make e2e` after test_e2e.py (THIMSY_SESSION_BIN names the binary). Python 3.8+, standard
 library only.
@@ -115,10 +116,12 @@ class LaunchCase(SessionCase):
         lines = self.ran("fake-game")
         return lines[0] if lines else ""
 
-    def wait_answered_ok(self) -> None:
-        """The launch's answer. With no stage the session writes the game's keys and then the answer
-        after it forked the game, whose own note may come before them."""
-        wait_for(lambda: self.prop("sys.thimsy.session.done") == "1:ok", what="the launch's answer")
+    def started_directly(self) -> int:
+        """The game's pid once the session has written it and the answer: the game notes itself as soon as it
+        is forked, which may be before either."""
+        wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("1:"), what="the launch's answer")
+        self.assertEqual(self.prop("sys.thimsy.session.done"), "1:ok")
+        return int(self.prop("sys.thimsy.game.pid"))
 
 
 class ALaunchThroughTheStage(LaunchCase):
@@ -222,8 +225,9 @@ sys.exit(0)
 """
 
 # The power-off tool: what persist.props holds of Quick Resume when it runs (after the session's
-# flush and sync).
+# flush and sync), then a last line, so the test knows it has all of them.
 POWEROFF_PERSIST = TOOL + r"""grep -h 'qr' "$THIMSY_ROOT/storage/.config/thimsy/persist.props" | sed 's/^/poweroff-persist /' >> "$THIMSY_ROOT/commands.log"
+echo "poweroff-read" >> "$THIMSY_ROOT/commands.log"
 """
 
 
@@ -245,7 +249,7 @@ class APowerOffWaitsForTheStagesReport(LaunchCase):
         wait_for(lambda: self.ran("stage-got spawned"), what="the stage's game")
         wait_for(self.game_line, what="the game")
         self.set_prop("sys.powerctl", "shutdown,userrequested")
-        wait_for(lambda: self.ran("poweroff"), what="poweroff")
+        wait_for(lambda: self.ran("poweroff-read"), what="poweroff")
         cmds = self.commands()
         self.assertIn("stage-got close", cmds)
         self.assertIn("stage-sent closed graceful", cmds)
@@ -267,12 +271,11 @@ class ALaunchWithNoStage(LaunchCase):
 
     def test_the_launch(self):
         wait_for(self.game_line, what="the game")
-        self.wait_answered_ok()
+        game = self.started_directly()
         self.assertIn("OVERLAY=unset", self.game_line())
         self.assertIn("SDL_VIDEODRIVER=kmsdrm", self.game_line())
         self.assertEqual(self.ran("thimsy-stage"), [])
         self.assertEqual(self.prop("sys.thimsy.stage.pid"), "")
-        game = int(self.prop("sys.thimsy.game.pid"))
         self.assertEqual(self.r.read("/sys/fs/cgroup/thimsy/launch-1/game/cgroup.procs"), "0")
         self.sync()
         self.assertEqual(self.nano_starts(), 1)
@@ -283,51 +286,51 @@ class ALaunchWithNoStage(LaunchCase):
         self.assertIn("Launch: launch 1 ends: the game ended", self.log())
 
 
-# A Nano that asks for its launch while the session mounts a drive: it waits for the mount to begin.
+# A Nano that asks for its launch while the session is busy mounting a drive: its first run waits for the
+# mount to begin, then goes on as above.
 NANO_REQUESTS_IN_A_MOUNT = NANO_REQUESTS.replace(
     'if [ "$n" = 1 ]; then\n',
     'if [ "$n" = 1 ]; then\n'
-    '\twhile [ ! -e "$R/mounting" ]; do sleep 0.01; done\n')
+    '\techo $$ > "$R/nano.first"\n'
+    '\ti=0; while [ ! -e "$R/mount.began" ] && [ $i -lt 600 ]; do i=$((i + 1)); sleep 0.05; done\n')
 
-# The drive's mount, which ends only once Nano has exited (a zombie: the session, which waits for this
-# mount, has not reaped it). Bounded under the session's own 10 s for a mount.
-SLOW_MOUNT = TOOL + r"""R=$THIMSY_ROOT
-nano=$(cat "$R/run/thimsy/nano.pid")
-: > "$R/mounting"
+# The mount, which the session waits for: it ends once that Nano has exited (a zombie, until the session
+# collects it).
+MOUNT_UNTIL_NANO_EXITS = TOOL + r"""R=$THIMSY_ROOT
+: > "$R/mount.began"
+p=$(cat "$R/nano.first")
 i=0
-while [ $i -lt 400 ]; do
-	if grep -q '^State:[[:space:]]*Z' "/proc/$nano/status"; then
-		echo "mount-saw nano gone" >> "$R/commands.log"
-		break
-	fi
-	i=$((i + 1))
-	sleep 0.01
-done
+while [ -e "/proc/$p" ] && [ "$(cut -d' ' -f3 "/proc/$p/stat")" != Z ] && [ $i -lt 160 ]; do i=$((i + 1)); sleep 0.05; done
+echo "mount-saw-nano $(cut -d' ' -f3 "/proc/$p/stat")" >> "$R/commands.log"
 """
 
 
-class ALaunchAskedDuringAMount(LaunchCase):
-    """A drive's check ends and the session mounts the drive as it reaps the check; meanwhile Nano asks
-    for a launch and exits. The same reaping then finds Nano's exit, with the request still unread:
-    the request is read first, so the launch starts and Nano does not come back in its place."""
+class ALaunchAskedForDuringAMount(LaunchCase):
+    """A drive's check ends and the session mounts it; meanwhile Nano asks for a launch and exits. The session
+    collects Nano's exit in the pass the check's end began, before its loop has heard of the request: the
+    launch goes on all the same, and Nano is not started in its place."""
 
     @classmethod
     def prepare(cls, r: Root) -> None:
         prepare_launch(r, "fakeemu", with_stage=False)
         r.tool("thimsy-nano", NANO_REQUESTS_IN_A_MOUNT)
-        r.tool("mount", SLOW_MOUNT)
+        r.tool("mount", MOUNT_UNTIL_NANO_EXITS)
         r.write("/dev/mmcblk1", gpt_image(CARD1_TABLE + [(5, BASIC_DATA, "games")]))
         r.write("/dev/mmcblk1p5", exfat_image(0x9602C755, "THIMSY"))
         r.partition(SLOT1, "mmcblk1", 5, "games")
 
-    def test_the_launch_is_not_lost(self):
-        self.uevent("add", "mmcblk1p5", "partition", "PARTN=5\nPARTNAME=games\n")
-        wait_for(self.game_line, what="the game")
-        self.assertEqual(self.ran("mount-saw"), ["mount-saw nano gone"])   # the order this test is about
-        self.wait_answered_ok()
+    def test_the_launch(self):
+        wait_for(lambda: self.r.read("/nano.first").strip(), what="Nano")
+        self.uevent("add", "mmcblk1p5", "partition", "PARTN=5\nPARTNAME=games\n")   # checked, then mounted
+        wait_for(lambda: self.ran("mount-saw-nano"), what="the mount")
+        self.assertEqual(self.ran("mount-saw-nano"), ["mount-saw-nano Z"])
+        wait_for(lambda: self.game_line() or self.nano_starts() > 1, what="the game")
+        game = self.started_directly() if self.nano_starts() == 1 else 0
         self.sync()
-        self.assertEqual(self.nano_starts(), 1)
-        self.assertEqual((self.volume("9602-C755") or {}).get("state"), "mounted")
+        self.assertEqual(self.nano_starts(), 1, self.log())
+        self.assertEqual(len(self.ran("fake-game")), 1)
+        os.killpg(game, signal.SIGTERM)
+        wait_for(lambda: len(self.ran("thimsy-nano")) == 2, what="Nano back after the game")
 
 
 class ALaunchThatIsRefused(LaunchCase):

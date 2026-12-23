@@ -30,7 +30,7 @@ jobs:
         run: make -C linux/src/thimsy-session -j"$(nproc)" O=/tmp/ts /tmp/ts/asan/thimsy-session
       - name: The launch asked for during a mount, once
         if: ${{ !cancelled() }}
-        run: bash tools/launch-flake/repeat.sh /tmp/ts/asan/thimsy-session 1 1 ALaunchAskedDuringAMount
+        run: bash tools/launch-flake/repeat.sh /tmp/ts/asan/thimsy-session 1 1 ALaunchAskedForDuringAMount
       - name: The two launches that were lost, repeated
         if: ${{ !cancelled() }}
         env:
