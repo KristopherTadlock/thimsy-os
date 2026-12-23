@@ -71,8 +71,8 @@ void NanoMenu::afterLaunch(LaunchResult result, const std::string& message);
 - The DS player ends Nano in a way of its own. The launcher has no DS player, so that is unchanged.
 
 ### What is left
-- The launcher cannot start games yet: that is AL-07. Until then a start fails with "Starting games is not available yet."
-- Nothing calls `appFront()`, `appAway()` and `appLowMemory()` yet: that is AL-08.
+- The launcher cannot start games yet: the first one is AL-08, all emulators AL-10. Until then a start fails with "Starting games is not available yet."
+- Nothing calls `appFront()`, `appAway()` and `appLowMemory()` yet: that is AL-08 too.
 
 ## Checks
 On GitHub, for this pull request:
