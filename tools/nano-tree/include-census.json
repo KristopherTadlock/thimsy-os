@@ -2285,6 +2285,14 @@
     "stub:compat/stubs/include/android/performance_hint.h"
    ]
   },
+  "compat/ndk/src/gui.cpp": {
+   "includes": [
+    "stub:compat/stubs/include/gui/BufferQueue.h",
+    "stub:compat/stubs/include/gui/GLConsumer.h",
+    "stub:compat/stubs/include/gui/Surface.h",
+    "stub:compat/stubs/include/nanostubs/stub.h"
+   ]
+  },
   "compat/ndk/src/platform_only.cpp": {
    "includes": [
     "shim:compat/include/log/log.h",
@@ -2469,6 +2477,11 @@
     "nano:NanoPlatform.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/nanocompat/nanocompat.h"
+   ]
+  },
+  "platform/android/DrmState.cpp": {
+   "includes": [
+    "nano:NanoMenuDrm.h"
    ]
   },
   "platform/android/Seams.cpp": {

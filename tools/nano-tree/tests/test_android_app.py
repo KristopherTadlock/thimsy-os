@@ -5,6 +5,7 @@ pinned libraries and tools/nano-tree/android_build.py. Fork-only; reads files, b
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -64,6 +65,19 @@ class Sources(unittest.TestCase):
         named = [p for p in self.src["core"] if "/" + p in text or " " + p in text]
         self.assertEqual(named, ["NanoButtonMap.cpp"])
         self.assertEqual(text.count("NanoButtonMap.cpp"), 1)
+
+    def test_stubbed_variables_start_at_zero(self):
+        # A generated stub is all zeros. A variable that starts as anything else (sDrmFd: -1, no device)
+        # is defined in platform/android/DrmState.cpp instead.
+        with open(android_build.BUDGET, encoding="utf-8") as f:
+            names = [n.split("::")[-1] for n in json.load(f)["stubs"] if "(" not in n]
+        self.assertGreater(len(names), 10)
+        dropped = "\n".join(_read(os.path.join(NANO, p)) for p in self.src["android-drop"])
+        for n in names:
+            starts = re.findall(r"^[A-Za-z][^()\n=]*\b%s\s*(?:=\s*([^;]+))?;" % n, dropped, re.M)
+            self.assertTrue(starts, n)
+            for v in starts:
+                self.assertIn(v.strip(), ("", "0", "false", "nullptr", "EGL_NO_DISPLAY"), n)
 
     def test_not_in_the_firmware_patch(self):
         cfg = Upstream.load(ROOT)

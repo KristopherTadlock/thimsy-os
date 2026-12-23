@@ -18,6 +18,7 @@
 # The app's platform: every platform/android .cpp.
 [android]
 platform/android/AndroidPlatform.cpp
+platform/android/DrmState.cpp
 platform/android/Seams.cpp
 
 # Files the app never builds. Shared code still names functions in them, so the link gets generated
