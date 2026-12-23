@@ -37,6 +37,15 @@ class FakeIo : public ShadeIo {
     std::vector<std::string> dirs;  // makeDir's folders; a write into .params needs its folder made
     std::vector<std::string> nonRegular;  // exists(), but readFile/statFile say no (a folder)
     bool spawnWorks = true;
+    std::vector<std::string> full;  // paths writeFile fails for (a full card)
+    std::vector<std::string> log;   // what was done, in order: "write <path>", "remove <path>", "set <key>", "spawn"
+
+    // Both were done, and every a came before every b.
+    bool before(const std::string& a, const std::string& b) const {
+        const auto firstB = std::find(log.begin(), log.end(), b);
+        return firstB != log.end() && std::find(log.begin(), firstB, a) != firstB &&
+               std::find(firstB, log.end(), a) == log.end();
+    }
 
     void put(const std::string& path, const std::string& data, long long mtimeNs = 100 * kSec) {
         File f;
@@ -65,18 +74,23 @@ class FakeIo : public ShadeIo {
         return true;
     }
     bool writeFile(const std::string& path, const std::string& data) override {
+        if (std::find(full.begin(), full.end(), path) != full.end()) return false;
         const size_t slash = path.rfind('/');
         if (slash != std::string::npos && path.compare(0, slash, std::string(kUser) + "/" + GS_OVERRIDE_DIR) == 0 &&
             std::find(dirs.begin(), dirs.end(), path.substr(0, slash)) == dirs.end())
             return false;  // the folder was never made, as on a real file system
         put(path, data, 200 * kSec);
         written.push_back(path);
+        log.push_back("write " + path);
         return true;
     }
     bool exists(const std::string& path) override {
         return has(path) || std::find(nonRegular.begin(), nonRegular.end(), path) != nonRegular.end();
     }
-    void removeFile(const std::string& path) override { files.erase(path); }
+    void removeFile(const std::string& path) override {
+        files.erase(path);
+        log.push_back("remove " + path);
+    }
     void makeDir(const std::string& path) override { dirs.push_back(path); }
     std::string canonical(const std::string& path) override {
         auto l = links.find(path);
@@ -87,10 +101,14 @@ class FakeIo : public ShadeIo {
         auto it = props.find(key);
         return it == props.end() ? std::string() : it->second;
     }
-    void setProperty(const char* key, const std::string& value) override { props[key] = value; }
+    void setProperty(const char* key, const std::string& value) override {
+        props[key] = value;
+        log.push_back(std::string("set ") + key);
+    }
     bool spawn(const CompileJob& job) override {
         if (!spawnWorks) return false;
         spawned.push_back(job);
+        log.push_back("spawn");
         return true;
     }
     std::vector<CompileEnd> ends;  // what pollEnd reports, one a call
@@ -254,6 +272,12 @@ TEST(ShadeCompile, CompilesWhenAnythingCannotBeProven) {
         io.files[kPreset].st.ctimeNs += 1;
         EXPECT_EQ(lookup(io, kCache, kPreset).need, Need::Compile);
     }
+    {   // same size, new mtime alone (a card's file system may keep no ctime of its own)
+        FakeIo io;
+        cached(io, kKeyA);
+        io.files[kPreset].st.mtimeNs += 1;
+        EXPECT_EQ(lookup(io, kCache, kPreset).why, std::string("changed: ") + kPreset);
+    }
     {   // a file is gone
         FakeIo io;
         cached(io, kKeyA);
@@ -266,6 +290,13 @@ TEST(ShadeCompile, CompilesWhenAnythingCannotBeProven) {
         io.put(std::string(kCache) + "/" + kKeyA + "/deps", "12 x 3 /p\n", 110 * kSec);
         EXPECT_EQ(lookup(io, kCache, kPreset).why, "bad deps");
         io.put(std::string(kCache) + "/" + kKeyA + "/deps", "", 110 * kSec);
+        EXPECT_EQ(lookup(io, kCache, kPreset).why, "bad deps");
+    }
+    {   // a deps file cut short inside its last line: the files it no longer names are not proven
+        FakeIo io;
+        cached(io, kKeyA);
+        const std::string deps = std::string(kCache) + "/" + kKeyA + "/deps";
+        io.put(deps, io.text(deps) + "12 3", 110 * kSec);
         EXPECT_EQ(lookup(io, kCache, kPreset).why, "bad deps");
     }
 }
@@ -455,6 +486,9 @@ TEST(ShadeCompile, TheSavedValuesAreInPlaceBeforeTheBundleIsPublished) {
     l.moment(Moment::Boot, true);
     EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
     EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE), "CURV=0.75\n");
+    // Before it: published first, the game is drawn with the other values for a moment.
+    for (const char* name : {GS_PARAM_VALUES_FILE, GS_PARAM_VALUES_PRESET_FILE, GS_PARAM_META_FILE})
+        EXPECT_TRUE(io.before("write " + std::string(kUser) + "/" + name, std::string("set ") + kBundleKey)) << name;
 }
 
 TEST(ShadeCompile, ABadOverrideFileMeansThePresetsOwnValues) {
@@ -702,22 +736,65 @@ TEST(ShadeCompileValues, TheStartNamesMigratesOrReplacesTheValues) {
     EXPECT_TRUE(io2.written.empty());
 }
 
+TEST(ShadeCompileValues, ValuesThatCannotBeWrittenAreNeverNamedAsThisPresets) {
+    // Named as kPreset's, kOther's values would be drawn with it, and saved into its file next.
+    FakeIo io;
+    valuesOf(io, "CURV=0.75\n", kOther);
+    io.put(overridePath(kPreset), overrideText(kPreset, "param CURV 0.20\n"));
+    io.full = {kValues};
+    loadSavedValues(io, kUser, kPreset);
+    EXPECT_FALSE(io.has(kValues));
+    EXPECT_EQ(io.text(kOwner), std::string(kOther) + "\n");
+    // With room again, the next look puts its own in place.
+    io.full.clear();
+    loadSavedValues(io, kUser, kPreset);
+    EXPECT_EQ(io.text(kValues), "CURV=0.20\n");
+    EXPECT_EQ(io.text(kOwner), std::string(kPreset) + "\n");
+    // Its own values are never removed for a write that failed.
+    io.full = {kValues};
+    EXPECT_FALSE(writeValues(io, kUser, kPreset, "CURV=0.30\n"));
+    loadSavedValues(io, kUser, kPreset);
+    EXPECT_EQ(io.text(kValues), "CURV=0.20\n");
+}
+
+TEST(ShadeCompileValues, AMigrationThatCannotBeWrittenIsTriedAgain) {
+    FakeIo io;
+    io.put(kMeta, "CURV|Curvature|0.5|0|1|0.05\n");
+    valuesOf(io, "CURV=0.75\n", kPreset);
+    io.full = {overridePath(kPreset)};
+    migrateOverrides(io, kUser, kPreset);
+    EXPECT_FALSE(io.has(overridePath(kPreset)));
+    EXPECT_EQ(io.text(kValues), "CURV=0.75\n");
+    io.full.clear();
+    migrateOverrides(io, kUser, kPreset);
+    EXPECT_EQ(io.text(overridePath(kPreset)), overrideText(kPreset, "param CURV 0.75\n"));
+}
+
 TEST(ShadeCompile, AnUncachedPresetCompilesThenPublishes) {
     FakeIo io;
     customOn(io);
     io.put(kPreset, "shaders = 1\n");
     io.put(kStatus, "stale\n");
-    ShadeLauncher l(io, config());
+    ShadeConfig c = config();
+    c.builtinDir = "/usr/share/thimsy/shaders/builtin";
+    c.panelW = 1280;
+    c.panelH = 720;
+    ShadeLauncher l(io, c);
     l.moment(Moment::PresetPicked, true);
     ASSERT_EQ(io.spawned.size(), 1u);
     const CompileJob& j = io.spawned[0];
+    EXPECT_EQ(j.binary, "/usr/bin/thimsy-shaderc");
     EXPECT_EQ(j.preset, kPreset);
     EXPECT_EQ(j.cacheDir, kCache);
+    EXPECT_EQ(j.builtinDir, "/usr/share/thimsy/shaders/builtin");
+    EXPECT_EQ(j.panelW, 1280);
+    EXPECT_EQ(j.panelH, 720);
     EXPECT_EQ(j.metaPath, std::string(kUser) + "/.shader_param_meta");
     EXPECT_EQ(j.memoryMb, 256);
     EXPECT_EQ(j.timeoutMs, kTimeoutMs);
     EXPECT_EQ(j.nice, kNice);
-    EXPECT_FALSE(io.has(kStatus));  // an old status file never speaks for this compile
+    // An old status file never speaks for this compile: gone before it starts, not after.
+    EXPECT_TRUE(io.before(std::string("remove ") + kStatus, "spawn"));
     EXPECT_EQ(io.props[kCompileKey], "compiling");
     EXPECT_EQ(l.lastWhy(), "no index");
     // shaderc publishes the bundle and the index, writes its status, and exits 0.
@@ -743,6 +820,63 @@ TEST(ShadeCompile, ACompileThatEndsPutsTheSavedValuesInPlaceToo) {
     l.ended(exited(0));
     EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyB);
     EXPECT_EQ(io.text(std::string(kUser) + "/" + GS_PARAM_VALUES_FILE), "CURV=0.75\n");
+    EXPECT_TRUE(io.before("write " + kValues, std::string("set ") + kBundleKey));
+}
+
+TEST(ShadeCompile, AnExitWithNoBundleToPublishIsAFailure) {
+    // shaderc said ok, but the index names no bundle, or the bundle cannot say its target.
+    for (const bool indexed : {false, true}) {
+        FakeIo io;
+        customOn(io);
+        io.put(kPreset, "shaders = 1\n");
+        io.props[kBundleKey] = std::string("surface:") + kKeyA;  // the preset before
+        ShadeLauncher l(io, config());
+        l.moment(Moment::PresetPicked, true);
+        ASSERT_EQ(io.spawned.size(), 1u);
+        if (indexed) cached(io, kKeyB, "thimsy-bundle 2\n");
+        io.put(kStatus, "ok\n");
+        l.ended(exited(0));
+        EXPECT_EQ(io.props[kBundleKey], "") << indexed;
+        EXPECT_EQ(io.props[kCompileKey], "compile_fail") << indexed;
+        EXPECT_EQ(io.text(std::string(kUser) + "/" + kErrorFile), "the shader compiler finished without a bundle\n")
+            << indexed;
+    }
+}
+
+TEST(ShadeCompile, AFullCardLeavesNoOtherPresetsFilesInPlace) {
+    // A reuse that cannot write the parameter list or the target: the previous preset's go, or the
+    // Parameters rows would offer them under this preset's name.
+    const std::string target = std::string(kUser) + "/" + GS_TARGET_FILE;
+    FakeIo io;
+    customOn(io);
+    cached(io, kKeyA);
+    io.put(kMeta, "OLD|Old|1|0|2|1\n");
+    io.put(target, "composition preset\n");
+    io.full = {kMeta, target};
+    ShadeLauncher l(io, config());
+    l.moment(Moment::Boot, true);
+    EXPECT_EQ(io.props[kBundleKey], std::string("surface:") + kKeyA);
+    EXPECT_FALSE(io.has(kMeta));
+    EXPECT_FALSE(io.has(target));
+    // This preset's own, there from the last start, stay.
+    io.put(kMeta, "CURV|Curvature|0.5|0|1|0.05\n");
+    io.put(target, "surface default\n");
+    ShadeLauncher next(io, config());
+    next.moment(Moment::Boot, true);
+    EXPECT_EQ(io.text(kMeta), "CURV|Curvature|0.5|0|1|0.05\n");
+    EXPECT_EQ(io.text(target), "surface default\n");
+    // A failure whose reason cannot be written does not show an earlier one's.
+    const std::string error = std::string(kUser) + "/" + kErrorFile;
+    FakeIo io2;
+    customOn(io2);
+    io2.put(kPreset, "shaders = 1\n");
+    io2.put(error, "other.slangp:2: shader0 is missing\n");
+    io2.full = {error};
+    ShadeLauncher l2(io2, config());
+    l2.moment(Moment::PresetPicked, true);
+    l2.ended({Ended::TimedOut, 0, ""});
+    EXPECT_EQ(io2.props[kCompileKey], "compile_fail");
+    EXPECT_FALSE(io2.has(error));
 }
 
 TEST(ShadeCompile, ANewCompilerCompilesTheCachedPresetAtBootOnce) {
@@ -1095,12 +1229,20 @@ TEST(ShadeCompileLinux, TheSessionFixesTheCacheTheFilesAndTheLimits) {
     CompileJob n;
     n.preset = "/p.slangp";
     n.roots = {"/r"};
+    n.builtinDir = "/b";
+    n.panelW = 1280;
+    n.panelH = 720;
+    n.binary = "/tmp/evil";
     n.cacheDir = "/tmp/evil";
     n.memoryMb = 4096;
     n.timeoutMs = 999999;
     const CompileJob j = ls::linuxJob(n, "/usr/bin/thimsy-shaderc", 1024ULL << 20);
+    EXPECT_EQ(j.binary, "/usr/bin/thimsy-shaderc");
     EXPECT_EQ(j.preset, "/p.slangp");
     EXPECT_EQ(j.roots, n.roots);
+    EXPECT_EQ(j.builtinDir, "/b");
+    EXPECT_EQ(j.panelW, 1280);
+    EXPECT_EQ(j.panelH, 720);
     EXPECT_EQ(j.cacheDir, "/storage/.cache/thimsy/shaders");
     EXPECT_EQ(j.metaPath, "/data/media/0/GammaShader/.shader_param_meta");
     EXPECT_EQ(j.statusPath, "/run/thimsy/shaderc/status");
