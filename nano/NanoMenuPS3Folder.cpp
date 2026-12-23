@@ -1126,6 +1126,9 @@ std::string NanoMenu::retroarchConfigFile() {
     return cfg;
 }
 
+// Set once this boot's repair of RetroArch's configs was done (retroarchHealStart).
+static constexpr const char* kRaHealedProp = "sys.gammaos.retroarch.healed";
+
 // Keeps sys.gammaos.retroarch.cfg_dir current for RootWindowContainer's launches: at once, on every
 // mount or unmount (a card in or out, storage coming up at boot), and every half minute for the
 // file itself.
@@ -1151,7 +1154,10 @@ void NanoMenu::retroarchConfigWatchStart() {
                           cfg.c_str());
             }
             pollfd p = {fd, POLLPRI, 0};
-            if (fd < 0 || poll(&p, 1, 30000) < 0) sleep(30);
+            const int n = fd < 0 ? -1 : poll(&p, 1, 30000);
+            if (n < 0) sleep(30);
+            // The card may have come up after the boot's repair gave up waiting for it.
+            else if (n > 0 && !property_get_bool(kRaHealedProp, false)) retroarchHealStart(false);
         }
     }).detach();
 }
@@ -1240,7 +1246,9 @@ bool raStorageUp(const std::string& dir) {
     return nanora::raMountListed(mounts, root);
 }
 
-void raHealNow() {
+// Whether it was done; false when storage, a running RetroArch, a folder changed meanwhile or a config
+// that could not be read or written kept it from it.
+bool raHealNow() {
     char d[PROPERTY_VALUE_MAX] = {};
     bool up = false;
     for (int i = 0; i < 120 && !up; i++) {   // storage and the card come up after Nano at boot
@@ -1248,25 +1256,28 @@ void raHealNow() {
         property_get(nanora::kRaDirProp, d, "");
         up = d[0] != '/' || raStorageUp(d);
     }
-    property_set("sys.gammaos.retroarch.healed", "1");
-    if (d[0] != '/' || !up) return;
+    if (!up) return false;
+    if (d[0] != '/') return true;
     // A RetroArch still open writes its own settings back when it closes.
     for (int i = 0; i < 20 && raProcessRunning(); i++) usleep(250000);
-    if (raProcessRunning()) return;
+    if (raProcessRunning()) return false;
     const std::string dir = d;
+    property_get(nanora::kRaDirProp, d, "");
+    if (dir != d) return false;   // moved while this waited: not back to the old folder
     nanora::raRepairOwner(nanora::kRaDefCfgRaw);
-    bool any = false;
+    bool any = false, ok = true;
     for (const std::string& f : {std::string(kRaDefCfgDir) + "/retroarch.cfg", dir + "/retroarch.cfg"}) {
         std::vector<std::string> fixed;
         const int err = nanora::raHealConfig(f, dir, &fixed);
         if (err && err != ENOENT) {
+            ok = false;
             ALOGW("ps3menu: RetroArch config %s: %s", f.c_str(), strerror(err));
         } else if (!fixed.empty()) {
             any = true;
             ALOGW("ps3menu: RetroArch config %s pointed at %s again (%s)", f.c_str(), dir.c_str(), raJoin(fixed).c_str());
         }
     }
-    if (any || !property_get_bool(nanora::kRaHealPendingProp, false)) return;
+    if (!ok || any || !property_get_bool(nanora::kRaHealPendingProp, false)) return ok;
     // Both right after a RetroArch session (a config saved since the move): nothing to watch for now.
     char was[PROPERTY_VALUE_MAX] = {};
     property_get(nanora::kRaHealMtimeProp, was, "0");
@@ -1275,6 +1286,7 @@ void raHealNow() {
         property_set(nanora::kRaHealMtimeProp, "");
         ALOGI("ps3menu: RetroArch kept its folders on the card after the move");
     }
+    return true;
 }
 
 }  // namespace
@@ -1283,15 +1295,28 @@ void NanoMenu::retroarchHealStart(bool force) {
     char d[PROPERTY_VALUE_MAX] = {};
     property_get(nanora::kRaDirProp, d, "");
     if (d[0] != '/') return;   // on its defaults: no folder to point the configs at
-    if (!force && property_get_bool("sys.gammaos.retroarch.healed", false)
+    if (!force && property_get_bool(kRaHealedProp, false)
         && !property_get_bool(nanora::kRaHealPendingProp, false))
         return;
-    static std::atomic<bool> busy{false};
-    if (busy.exchange(true)) return;
+    static std::mutex mu;
+    static bool busy = false, again = false;   // guarded by mu
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        if (busy) {   // asked for while one runs: that one may be past what this is for
+            again = again || force;
+            return;
+        }
+        busy = true;
+    }
     std::thread([]() {
         nanoThreadNormalPriority();
-        raHealNow();
-        busy = false;
+        for (;;) {
+            if (raHealNow()) property_set(kRaHealedProp, "1");
+            std::lock_guard<std::mutex> lk(mu);
+            busy = again;
+            if (!again) return;
+            again = false;
+        }
     }).detach();
 }
 

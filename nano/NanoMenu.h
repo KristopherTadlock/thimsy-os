@@ -4551,8 +4551,9 @@ private:
     static std::string retroarchConfigFile();              // the retroarch.cfg launches pass to RetroArch (NanoRaConfig.h)
     static void retroarchConfigWatchStart();               // publishes it for RootWindowContainer
     // Points RetroArch's configs at its folder on the card again where a session that could not
-    // read them saved its internal defaults (worker thread): once a boot, after a move until a
-    // RetroArch session left them right, and (force) whenever asked.
+    // read them saved its internal defaults (worker thread): once a boot (tried again at the next
+    // home start or mount until it could be done), after a move until a RetroArch session left them
+    // right, and (force) whenever asked.
     static void retroarchHealStart(bool force);
     static bool esdeStoragePath(const std::string& p);   // user storage (/storage, /mnt/media_rw, ...), no ".."
     static std::string rawStoragePath(const std::string& p);   // /storage path -> its backing path (/data/media/0, /mnt/media_rw)
