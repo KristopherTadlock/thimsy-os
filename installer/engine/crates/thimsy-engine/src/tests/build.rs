@@ -35,6 +35,8 @@ pub struct Fixture {
     pub catalog: Catalog,
     pub system: Vec<u8>,
     pub vendor_new: Vec<u8>,
+    /// super's `vendor_a`, which no step touches.
+    pub vendor_part: Vec<u8>,
     pub odm_new: Vec<u8>,
     pub src_pac: Vec<u8>,
     pub expected_sha: String,
@@ -85,6 +87,8 @@ pub fn fixture(reference: Option<&str>) -> Fixture {
     );
     let odm_old = pattern(MIB as usize, 20);
     sup[(4 * MIB) as usize..(5 * MIB) as usize].copy_from_slice(&odm_old);
+    let vendor_part = vec![0x5A; MIB as usize];
+    sup[(5 * MIB) as usize..(6 * MIB) as usize].copy_from_slice(&vendor_part);
     let vendor_old = pattern(64 * 1024, 30);
     let entries = vec![
         E("FDL", "fdl1.bin", pattern(2048, 1)),
@@ -117,7 +121,7 @@ pub fn fixture(reference: Option<&str>) -> Fixture {
             ),
         ),
     ];
-    let src_pac = build_pac(&entries, "Stock_1.0", "TESTDEV");
+    let src_pac = build_pac(&entries, "Stock_1.0", "STOCK");
     let src_sha = sha256_hex(&src_pac);
     let parts = build_7z(d, "fw", "firmware.pac", &src_pac, "pw123", 3);
 
@@ -228,6 +232,7 @@ guides:
         catalog,
         system,
         vendor_new,
+        vendor_part,
         odm_new,
         src_pac,
         expected_sha: reference.map(str::to_string).unwrap_or_default(),
@@ -288,12 +293,32 @@ fn builds_the_expected_image_and_records_the_job() {
         fx.vendor_new
     );
     assert_eq!(p.version(), "Thimsy_heavy");
+    assert_eq!(p.alias(), "TESTDEV");
+    // What no step names stays as the official firmware has it.
+    let src_path = fx.dir.path().join("src.pac");
+    std::fs::write(&src_path, &fx.src_pac).unwrap();
+    let src = Pac::open(&src_path).unwrap();
+    assert_eq!(p.entries, src.entries, "the table changed");
+    for e in &src.entries {
+        if e.size > 0 && !["VENDORBOOT", "VENDORBOOT_B", "Super"].contains(&e.id.as_str()) {
+            assert!(
+                p.read_entry(e).unwrap() == src.read_entry(e).unwrap(),
+                "{} ({}) changed",
+                e.id,
+                e.file
+            );
+        }
+    }
     let e = p.find("Super").unwrap();
     let mut f = std::fs::File::open(&rec.image).unwrap();
     let mut s = Super::new(&mut f, e.offset, e.size);
     let sys = s.read_partition("system_a").unwrap();
+    // 3 MiB, and the 5 MiB the group's 10 MiB had left; zeros past the image.
+    assert_eq!(sys.len() as u64, 8 * MIB);
     assert_eq!(&sys[..fx.system.len()], &fx.system[..]);
+    assert!(sys[fx.system.len()..].iter().all(|&b| b == 0));
     assert_eq!(s.read_partition("odm_a").unwrap(), fx.odm_new);
+    assert_eq!(s.read_partition("vendor_a").unwrap(), fx.vendor_part);
     let data = std::fs::read(&rec.image).unwrap();
     let (c1, c2) = pac::stored_crcs(&rec.image).unwrap();
     assert_eq!(c1, pac::crc16_arc(0, &data[..2120]));
@@ -459,12 +484,17 @@ fn the_package_is_downloaded_picked_or_found_in_a_folder() {
         )
         .unwrap();
     }
-    let mut o = opts(&d.join("ws3"), false);
+    let mut o = opts(&d.join("ws3"), true);
     o.imports = vec![parts_dir.clone()];
     let (rep, _) = quiet();
     assert_eq!(
         job::build(&fx.catalog, &o, &rep).unwrap().sha256,
         fx.expected_sha
+    );
+    assert_eq!(
+        std::fs::read_dir(&parts_dir).unwrap().count(),
+        3,
+        "the user's own files stay"
     );
     assert!(
         !d.join("ws3/cache").join(PACKAGE).exists(),
@@ -487,6 +517,50 @@ fn the_package_is_downloaded_picked_or_found_in_a_folder() {
         !d.join("ws4/cache/fw.7z.001").exists(),
         "nothing downloaded"
     );
+
+    // Published in parts: each is downloaded, and the package only counts
+    // as here once all of them are.
+    let mut cat = fx.catalog.clone();
+    let part = |i: usize| parts_dir.join(format!("Thimsy-9.9-testdev-heavy.tar.{i:03}"));
+    let pkg = cat.devices[0].packages.get_mut("heavy").unwrap();
+    pkg.urls.clear();
+    pkg.parts = (1..=3)
+        .map(|i| crate::catalog::PackagePart {
+            file: format!("{PACKAGE}.{i:03}"),
+            urls: vec![file_url(&part(i))],
+        })
+        .collect();
+    let pkg = pkg.clone();
+    let ws = d.join("ws5");
+    let cache = crate::fetch::Cache::new(ws.join("cache"), vec![]).unwrap();
+    let got = cache.download_package(&pkg, &rep).unwrap();
+    assert_eq!(got.len(), 3);
+    // What the user picked comes before a folder, that before the cache.
+    let mine = d.join("mine.tar");
+    std::fs::write(&mine, &bytes).unwrap();
+    let folder = [parts_dir.clone()];
+    let dev = &cat.devices[0];
+    let at = |imports: &[PathBuf], folders: &[PathBuf]| {
+        job::locate_package(dev, "heavy", imports, folders, Some(&cache.dir)).unwrap()
+    };
+    assert_eq!(
+        at(&[parts_dir.clone(), mine.clone()], &folder),
+        job::PackageAt::Picked(vec![mine.clone()])
+    );
+    assert_eq!(
+        at(&[], &folder),
+        job::PackageAt::Folder((1..=3).map(part).collect())
+    );
+    assert_eq!(at(&[], &[]), job::PackageAt::Cached(got.clone()));
+    std::fs::remove_file(cache.dir.join(format!("{PACKAGE}.002.ok"))).unwrap();
+    assert_eq!(at(&[], &[]), job::PackageAt::Download);
+    // The build fetches the unfinished one only (the others can't be had
+    // again), joins them in order and then deletes every one.
+    std::fs::remove_file(part(1)).unwrap();
+    std::fs::remove_file(part(3)).unwrap();
+    let rec = job::build(&cat, &opts(&ws, true), &rep).unwrap();
+    assert_eq!(rec.sha256, fx.expected_sha);
+    assert!(got.iter().all(|p| !p.exists()), "{got:?}");
 }
 
 #[test]
@@ -509,13 +583,20 @@ fn a_download_damaged_after_its_check_is_replaced() {
     let fx = good_fixture();
     let ws = fx.dir.path().join("ws");
     let (rep, _) = quiet();
-    job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    let first = job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
     // Same size, and still marked as checked. (The archive's signature.)
     let part = ws.join("cache").join("fw.7z.001");
     let mut b = std::fs::read(&part).unwrap();
     b[0] ^= 0xFF;
     std::fs::write(&part, &b).unwrap();
     job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap_err();
+    // The build that failed leaves the finished one, ready to install.
+    let kept = job::load_job(&job::job_dir(&ws, "testdev", "heavy")).unwrap();
+    assert_eq!((&kept.image, &kept.sha256), (&first.image, &first.sha256));
+    assert_eq!(
+        crate::util::sha256_file(&kept.image, |_, _| {}).unwrap(),
+        fx.expected_sha
+    );
     let rec = job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
     assert_eq!(rec.sha256, fx.expected_sha);
 }
@@ -905,13 +986,11 @@ fn flash_checks_the_image_the_device_and_the_backups() {
         .unwrap()
         .to_string_lossy()
         .starts_with("run-"));
-    // The backup is the whole partition.
-    assert_eq!(
-        std::fs::metadata(first_run.join("prodnv.img"))
-            .unwrap()
-            .len(),
-        MIB
-    );
+    // The backup is the whole partition: what the fixture's ProdNV holds,
+    // zeros past it.
+    let mut prodnv = pattern(8192, 3);
+    prodnv.resize(MIB as usize, 0);
+    assert!(std::fs::read(first_run.join("prodnv.img")).unwrap() == prodnv);
     // Its checksum is kept with it.
     assert_eq!(
         std::fs::read_to_string(first_run.join("SHA256SUMS")).unwrap(),
@@ -1350,6 +1429,15 @@ fn flash_checks_the_base_the_connection_and_each_partition() {
         text.contains(&format!("sha256 super {}", entry_sha("Super"))),
         "{text}"
     );
+    // Each partition gets its own entry's image.
+    for (partition, id) in [
+        ("vendor_boot_a", "VENDORBOOT"),
+        ("vendor_boot_b", "VENDORBOOT_B"),
+        ("boot_a", "BOOT"),
+    ] {
+        let want = format!("sha256 {partition} {}", entry_sha(id));
+        assert!(text.contains(&want), "{want}:\n{text}");
+    }
     assert!(sink.0.lock().unwrap().iter().any(|e| matches!(e,
         Event::Log { level, message } if level == "warn" && message.contains("super.img doesn't match"))));
     // job.json records every data entry's checksum.
@@ -1452,21 +1540,24 @@ fn clean_removes_only_what_the_engine_made() {
     ] {
         assert!(!listed(&p), "{} listed", p.display());
     }
-    // Clean by path: only listed items, and only ones clean knows.
-    let err = job::clean(&fx.catalog, &ws, &[], &[cache.join("my-notes.txt")]).unwrap_err();
+    // Clean by path: only listed items, and only ones clean knows. One it
+    // doesn't know: none is removed.
+    let paths = [pkg.clone(), cache.join("my-notes.txt")];
+    let err = job::clean(&fx.catalog, &ws, &[], &paths).unwrap_err();
     assert_eq!(crate::error::code_of(&err).0, Code::BadInput);
+    assert!(pkg.exists());
     let freed = job::clean(&fx.catalog, &ws, &[], std::slice::from_ref(&pkg)).unwrap();
     assert!(freed > 0);
     assert!(!pkg.exists() && !cache.join(format!("{PACKAGE}.ok")).exists());
     assert!(cache.join("fw.7z.001").exists(), "only the listed path");
-    // Everything clean may remove, at once.
-    job::clean(
-        &fx.catalog,
-        &ws,
-        &["downloads", "scratch", "image", "backup"],
-        &[],
-    )
-    .unwrap();
+    // Everything clean may remove, at once; a backup only when it's asked for.
+    let backup = job::job_dir(&ws, "testdev", "heavy").join("backup/run-1/prodnv.img");
+    std::fs::create_dir_all(backup.parent().unwrap()).unwrap();
+    std::fs::write(&backup, b"nv").unwrap();
+    job::clean(&fx.catalog, &ws, &["downloads", "scratch", "image"], &[]).unwrap();
+    assert!(backup.exists());
+    assert_eq!(job::clean(&fx.catalog, &ws, &["backup"], &[]).unwrap(), 2);
+    assert!(!backup.exists());
     for keep in [
         cache.join("my-notes.txt"),
         cache.join("holiday.partial"),
@@ -1564,6 +1655,11 @@ fn space_counts_picked_files_and_refuses_fat32_and_unknown_drives() {
         crate::error::code_of(&err).0,
         Code::NotEnoughSpace,
         "{err:#}"
+    );
+    assert_eq!(
+        std::fs::read_dir(ws.join("cache")).unwrap().count(),
+        0,
+        "nothing downloaded"
     );
     crate::disk::test::PROBE.with(|p| *p.borrow_mut() = None);
 }

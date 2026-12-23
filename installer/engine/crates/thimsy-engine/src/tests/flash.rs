@@ -552,3 +552,24 @@ fn detect_names_generic_modes() {
         ("adb", Some("anbernic-rg-cube"))
     );
 }
+
+/// What is backed up is the device's own data: never written or erased,
+/// whatever its partition is called.
+#[test]
+fn a_backed_up_partition_is_never_written_or_erased() {
+    let rows = cube_with("PhaseCheck", |r| r.2 = "devinfo");
+    let d = recipe_with(|f| f.erase_full.push("DevInfo".to_string()));
+    let err = refused(&d, &rows, Mode::Full);
+    assert!(
+        err.contains("refusing to erase protected partition DevInfo"),
+        "{err}"
+    );
+    let d = recipe_with(|f| rename(&mut f.writes_full, "misc", "devinfo"));
+    let mut rows = rows;
+    rows.iter_mut().find(|r| r.0 == "misc").unwrap().2 = "devinfo";
+    let err = refused(&d, &rows, Mode::Full);
+    assert!(
+        err.contains("refusing to write protected partition devinfo"),
+        "{err}"
+    );
+}
