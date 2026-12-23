@@ -49,6 +49,9 @@ If a shipped app stops working after this: as root, `setprop persist.thimsy.app_
   - [ ] 18. A core that does not work: as root, replace the `.so` in `/data/system/nano_cache/cores` by a text file (it is copied again later), reboot. Pass: the splash, then RetroArch opens the game; Nano does not restart. The log has `Quick Resume: core ...`.
   - [ ] 19. The same as 13 with a monitor plugged in, and on a device whose screen is mounted sideways.
   - [ ] 20. `dmesg | grep -E "gammaos-nano-player|not for an ordinary app"`: init starts the service without an error (it stops the service if a limit in its file is refused).
+  - [ ] 21. Saves through the cache: play, save, leave the game, shut down and resume, with the save folder where it is by default, in a folder on the card, and on a network share. Pass: each time the preview and then RetroArch have the newest save, and `adb logcat -d -s NanoCache` shows no `copy:` line.
+  - [ ] 22. The first start of a game of 200 MB or more: it runs as smoothly as on test 57 while the cache fills (`adb logcat -s NanoCache` shows `populate: done` when it has).
+  - [ ] 23. As root, put a symbolic link to any file into RetroArch's `shared_prefs`, start a game. Pass: `adb logcat -d -s NanoCache` shows `copy: refused` with that name, `/data/system/nano_cache/shared_prefs` doesn't have it, the game runs. Remove the link.
   - Not carried over: a core that keeps its saves outside the usual endings starts the preview without them.
 - Not done: the image's own signing keys and signed updates (lockdown58, what is left); the Linux build has its own work for this.
 

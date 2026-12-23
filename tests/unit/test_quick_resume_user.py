@@ -16,6 +16,7 @@ import unittest
 
 from tests import util
 from tests.unit import test_app_lockdown_guard as guard
+from tests.unit import test_app_lockdown_host_headers as host
 from tests.unit import test_padmerge56 as pad
 from tests.unit import test_screen_arrangement as arrangement
 
@@ -288,28 +289,149 @@ def pad_code(text):
     return re.sub(r"//[^\n]*", "", text)
 
 
-class CacheScript(util.TestCase):
-    def test_the_cached_copies_are_readable_and_others_keep_their_mode(self):
-        if os.name == "nt" or not shutil.which("sh"):
-            self.skipTest("needs a POSIX shell and file modes")
+CACHE = f"{NANO}/cache"
+GETPROP = """#!/bin/bash
+case "$1" in
+  sys.gammaos.nano.launch_rom) echo "/storage/emulated/0/ROMs/nes/Game [!].nes" ;;
+  sys.gammaos.nano.launch_core) echo "@/data/user/0/com.retroarch.aarch64/cores/nes_libretro_android.so" ;;
+esac
+"""
+
+
+class CacheCopies(util.TestCase):
+    """Root's copies of RetroArch's files: the program that makes them, and nano_cache.sh with it."""
+
+    def build(self, *flags):
+        patch = guard.patch_text()
+        for name in ("NanoCacheCopy.h", "NanoCacheCopy.cpp", "nano_cache_copy.cpp"):
+            guard.extract(patch, f"{CACHE}/{name}", self.tmp)
+        if not shutil.which("g++"):
+            self.skipTest("g++ is not installed")
+        built = subprocess.run(["g++", "-std=c++17", "-O1", "-Wall", "-Wextra", "-Werror", *flags,
+                                self.path("NanoCacheCopy.cpp"), self.path("nano_cache_copy.cpp"),
+                                "-o", self.path("tool")], capture_output=True, text=True)
+        self.assertEqual(built.returncode, 0, built.stderr[-6000:])
+
+    def test_its_own_cases_pass(self):
+        patch = guard.patch_text()
+        for name in ("NanoCacheCopy.h", "NanoCacheCopy.cpp"):
+            guard.extract(patch, f"{CACHE}/{name}", self.tmp)
+        text = guard.extract(patch, f"{CACHE}/test/NanoCacheCopy_test.cpp", self.tmp)
+        out = guard.run_gtest(self, [self.path("NanoCacheCopy.cpp"), self.path("NanoCacheCopy_test.cpp")],
+                              [self.tmp], "copies")
+        cases = re.findall(r"^TEST_F\((\w+), (\w+)\)", text, re.M)
+        self.assertGreater(len(cases), 12)
+        for suite, case in cases:
+            self.assertIn(f"[       OK ] {suite}.{case}\n", out)
+
+    def test_the_whole_script_on_a_made_up_device(self):
+        if not shutil.which("bash"):
+            self.skipTest("bash is not installed")
+        root = os.path.realpath(self.tmp) + "/device"
+        self.build(f'-DNANO_CACHE_ROOT="{root}"')
+
+        def put(rel, text, mode=0o600):
+            path = pathlib.Path(root + rel)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.unlink(missing_ok=True)
+            path.write_text(text, encoding="utf-8")
+            path.chmod(mode)
+            return path
+
+        def link(to, rel):
+            path = pathlib.Path(root + rel)
+            path.unlink(missing_ok=True)
+            path.symlink_to(root + to)
+
+        app, sd = "/data/user/0/com.retroarch.aarch64", "/data/media/0"
+        config = "/mnt/user/0/emulated/0/Android/data/com.retroarch.aarch64/files/retroarch.cfg"
+        cache = pathlib.Path(root + "/data/system/nano_cache")
+        cache.mkdir(parents=True)
+        put("/data/system/thimsy_secrets/share.nas", "a password")
+        put("/data/system/thimsy_secrets/Game [!].state", "a password")
+        put(f"{sd}/ROMs/nes/Game [!].nes", "the game")
+        put(f"{sd}/RetroArch/saves/Game [!].srm", "save 1")
+        put(f"{app}/cores/nes_libretro_android.so", "the core", 0o700)
+        put(f"{app}/shared_prefs/a.xml", "a setting")
+        link("/data/system/thimsy_secrets/share.nas", f"{app}/shared_prefs/b.xml")
+        put(config, 'savefile_directory = "/storage/emulated/0/RetroArch/saves"\n'
+                    f'savestate_directory = "{root}/data/system/thimsy_secrets"\n')
+
+        # The script as it is, but for where the device is; the tool gets the device's paths back.
+        script = re.sub(r"(?<![\w}])/(data|mnt)/", lambda m: f"{root}/{m.group(1)}/", post(self, "gammaos/nano_cache.sh"))
+        put("/bin/nano_cache.sh", script)
+        for name, text in (("getprop", GETPROP.replace("@", root)), ("setprop", f'#!/bin/bash\necho "$@" >> {root}/props\n'),
+                           ("log", f'#!/bin/bash\necho "$@" >> {root}/log\n'),
+                           ("nano-cache-copy", f'#!/bin/bash\nroot={root}\nexec {self.path("tool")} "${{@//"$root"/}}"\n')):
+            put(f"/bin/{name}", text, 0o755)
+
+        def run(op):
+            ran = subprocess.run(["bash", f"{root}/bin/nano_cache.sh", op], capture_output=True, text=True, timeout=60,
+                                 env=dict(os.environ, PATH=f"{root}/bin:" + os.environ["PATH"]), umask=0o077)
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+            files = {str(p.relative_to(cache)): p for p in cache.rglob("*") if not p.is_dir()}
+            for rel, p in files.items():
+                self.assertFalse(p.is_symlink(), rel)
+                self.assertNotIn("a password", p.read_text(encoding="utf-8"), rel)
+                if rel != "manifest":
+                    self.assertEqual(p.stat().st_mode & 0o777, 0o644, rel)
+            return {rel: p.read_text(encoding="utf-8") for rel, p in files.items()}
+
+        files = run("populate")
+        self.assertEqual({k: v for k, v in files.items() if k not in ("manifest", "config/retroarch.cfg")},
+                         {"rom/Game [!].nes": "the game", "cores/nes_libretro_android.so": "the core",
+                          "saves/Game [!].srm": "save 1", "rom/Game [!].srm": "save 1", "shared_prefs/a.xml": "a setting"})
+        self.assertIn("sys.gammaos.nano.cache_ready 1\n", pathlib.Path(root + "/props").read_text())
+        self.assertGreaterEqual(pathlib.Path(root + "/log").read_text().count("refused"), 2)
+
+        # At shutdown: a new save goes in, links in the places of files that were copied before do not.
+        os.utime(put(f"{sd}/RetroArch/saves/Game [!].srm", "save 2"), (2000000000, 2000000000))
+        link("/data/system/thimsy_secrets/share.nas", config)
+        link("/data/system/thimsy_secrets/share.nas", f"{app}/shared_prefs/a.xml")
+        files = run("sync_to_cache")
+        self.assertEqual(files["saves/Game [!].srm"], "save 2")
+        self.assertEqual(files["shared_prefs/a.xml"], "a setting")
+        self.assertIn("savefile_directory", files["config/retroarch.cfg"])
+
+    def test_nothing_else_in_the_script_copies(self):
         script = post(self, "gammaos/nano_cache.sh")
-        functions = "\n".join(re.search(r"^%s\(\) \{\n.*?^\}\n" % name, script, re.S | re.M).group(0)
-                              for name in ("throttled_copy", "readable_in_cache", "atomic_copy"))
-        for d in ("cache", "shared"):
-            os.mkdir(self.path(d))
-        source = self.path("source.srm")
-        pathlib.Path(source).write_bytes(b"save" * 1000)
-        for rate, threshold in ((0, 0), (1, 0)):   # the plain copy and the slowed one
-            for folder, mode in (("cache", 0o644), ("shared", 0o600)):
-                os.chmod(source, 0o600)
-                to = self.path(f"{folder}/game{rate}.srm")
-                run = subprocess.run(["sh", "-c", f"CACHE={self.path('cache')}; CACHE_COPY_RATE_MB={rate}; "
-                                      f"CACHE_COPY_THROTTLE_MB={threshold}; umask 077\n{functions}\n"
-                                      f"atomic_copy '{source}' '{to}'"], capture_output=True, text=True, timeout=60)
-                self.assertEqual(run.returncode, 0, run.stderr)
-                self.assertEqual(pathlib.Path(to).read_bytes(), b"save" * 1000)
-                self.assertEqual(os.stat(to).st_mode & 0o777, mode, (folder, rate))
-                self.assertEqual([n for n in os.listdir(self.path(folder)) if ".tmp." in n], [])
+        code = re.sub(r"(?m)^\s*#.*$", "", script)
+        self.assertEqual(re.findall(r"\b(?:cp|dd|install|rsync|ln)\s[^\n]*", code),
+                         ['cp -p "$f" "$CACHE/rom/"'] * 2)   # from the cache to the cache
+        for loop in re.findall(r'for f in ([^\n]*); do\n[^\n]*cp -p', code):
+            self.assertTrue(loop.startswith('"$CACHE/'), loop)
+        self.assertEqual(code.count("nano-cache-copy"), 1)
+        bp = post(self, f"{NANO}/Android.bp")
+        self.assertIn("nano-cache-copy", strings(module(bp, "gammaos-nano"), "required"))
+
+
+class HostHeaders(util.TestCase):
+    """The host modules compile against the C library AOSP builds host code with (test_app_lockdown_host_headers)."""
+
+    def sources(self, folder, names):
+        patch = guard.patch_text()
+        for name in names:
+            guard.extract(patch, f"{folder}/{name}", self.tmp)
+        return [self.path(os.path.basename(n)) for n in names if n.endswith(".cpp")]
+
+    def test_the_player(self):
+        for name in ("NanoSlots.h", "libretro.h"):
+            pathlib.Path(self.path(name)).write_text(post(self, f"{NANO}/{name}"), encoding="utf-8", newline="")
+        # Its zlib comes from the tree's own module; this computer's headers stand in.
+        for name in ("zlib.h", "zconf.h"):
+            found = [d for d in ("/usr/include", "/usr/include/x86_64-linux-gnu") if os.path.isfile(f"{d}/{name}")]
+            if not found:
+                self.skipTest("zlib's headers are not installed")
+            shutil.copy(f"{found[0]}/{name}", self.path(name))
+        bp = arrangement.new_file(guard.patch_text(), f"{PLAYER}/Android.bp")
+        tests = strings(module(bp, "nano_player_test"), "srcs")
+        self.assertGreater(len(tests), 4)
+        host.compile_with_aosp_headers(self, self.sources(PLAYER, list(HEADERS + BOTH_ENDS + PLAYERS_END) + tests),
+                                       [self.tmp])
+
+    def test_the_copies(self):
+        names = ["NanoCacheCopy.h", "NanoCacheCopy.cpp", "nano_cache_copy.cpp", "test/NanoCacheCopy_test.cpp"]
+        host.compile_with_aosp_headers(self, self.sources(CACHE, names), [self.tmp])
 
 
 class DrasticNanoIsGone(util.TestCase):
