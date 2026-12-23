@@ -322,6 +322,7 @@ fn samples_build_flash_and_errors() {
         import: vec![],
         set: vec![],
         delete_downloads: false,
+        package: job::PackageChoice::Ask,
     };
     let (code, l) = run(&g, build());
     assert_eq!(code, 0, "{l:#?}");
@@ -373,6 +374,13 @@ fn samples_build_flash_and_errors() {
     let (code, l) = run(&g, flash("update", false));
     assert_eq!(code, 1);
     sample("error-full-install-needed.jsonl", &normalise(l, &paths));
+
+    // The server has a newer package than the one downloaded.
+    let server = std::fs::File::options().write(true).open(&fx.package);
+    server.unwrap().set_len(5_000_000).unwrap();
+    let (code, l) = run(&g, build());
+    assert_eq!(code, 1);
+    sample("error-newer-package.jsonl", &normalise(l, &paths));
 
     // Another run holds the workspace.
     let lock = job::lock_workspace(&ws).unwrap();

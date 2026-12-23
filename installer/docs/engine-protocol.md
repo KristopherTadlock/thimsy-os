@@ -42,6 +42,7 @@ the real catalog.
 | `error-wrong-device.jsonl` | `flash`, another device's partition table |
 | `error-device-not-found.jsonl` | `flash`, the device never shows up in download mode |
 | `error-full-install-needed.jsonl` | `flash --mode update`, the device runs another base |
+| `error-newer-package.jsonl` | `build` when the server has a newer package than the one in the cache |
 | `error-busy.jsonl` | `build` while another run holds the workspace |
 | `clean-dry-run.jsonl` | `clean --dry-run` after the flashes above |
 | `detect.jsonl` | `detect` with the RG Cube in download mode |
@@ -282,7 +283,7 @@ Run before `build`; don't start the build when `ok` is false.
   error that names it and says how much was removed.
 - Without `--dry-run`, `clean` holds the workspace lock (see `busy`).
 
-### `build --device ID --profile P --workspace DIR [--import PATH]... [--set K=V]... [--delete-downloads] --json`
+### `build --device ID --profile P --workspace DIR [--import PATH]... [--set K=V]... [--delete-downloads] [--package cached|newest] --json`
 Streams stages `plan`, `fetch`, `extract`, `assemble`, `validate`, `publish`.
 Final:
 ```json
@@ -329,6 +330,26 @@ Final:
   After the picks and folders: `<app>/thimsy-build`, then a package an
   earlier build downloaded into the cache, then the catalog's download
   address (`packages:`).
+- A package from the cache is compared with the server's first: a new release
+  can have the same file name. The engine asks for one byte of the file and
+  reads the answer's headers. Another size is another package; at the same
+  size and address it is one when the `ETag` or `Last-Modified` the download
+  had is another now, and neither is still the same. (A package an earlier
+  engine downloaded has only its size to compare.) Then the build ends with
+  `newer_package`, before anything is downloaded or changed: ask the user,
+  and run it again with the answer, which is for that build only.
+  - `--package newest` downloads the newer one. The one in the cache stays
+    until the newer one is complete and this installer can use it, so there
+    must be room for both (`not_enough_space`).
+  - `--package cached` uses the one in the cache, without asking the server.
+
+  Without a clear answer within 8 seconds (no connection, an HTTP error, a
+  web page), the one in the cache is used, and a `log` line says so. A
+  package that was picked, or found in a folder, is never compared.
+- Parts of a package from two releases are never put together. When only some
+  of its parts are in the cache, each is compared with the server's, and
+  downloaded again if that is another one; `--package newest` removes all the
+  parts in the cache first.
 - The package is opened before anything is downloaded (a downloaded one,
   once it's here) and refused with `bad_package` unless: it's a tar with a
   `pack.json` that is valid JSON; its `format` is 1 (missing counts as 1;
@@ -712,8 +733,9 @@ A failed `drivers` ends with the current state:
 ## Error codes
 `device_not_found`, `wrong_device`, `more_than_one_device`,
 `install_not_verified`, `other_driver`, `full_install_needed`,
-`download_failed`, `hash_mismatch`, `not_enough_space`, `busy`, `tool_missing`,
-`tool_failed`, `unsupported_host`, `profile_unavailable`, `unlock_guided`,
+`download_failed`, `hash_mismatch`, `not_enough_space`, `newer_package`,
+`busy`, `tool_missing`, `tool_failed`, `unsupported_host`,
+`profile_unavailable`, `unlock_guided`,
 `cancelled`, `bad_input`, `bad_package`, `internal`, `drive_protected`,
 `drive_too_small`, `drive_changed`, `write_failed`, `verify_failed`,
 `preseed_exists`.
@@ -733,6 +755,10 @@ A failed `drivers` ends with the current state:
   back to it. Ask, then `drivers --replace`.
 - `full_install_needed`: `flash --mode update` on a device that doesn't run
   the matching base; nothing was written. Offer `--mode full`.
+- `newer_package` (`build`): the server has a newer Thimsy package than the
+  one an earlier build downloaded; nothing was downloaded or changed. Not a
+  failure but a question; the hint says how large the download is. Ask, then
+  `build --package newest` or `build --package cached`.
 - `busy`: another build, flash or clean is using the workspace (its
   `.thimsy.lock`); nothing was done. Wait, or use another workspace.
 - `not_enough_space`: the workspace drive is too full, or (`storage`) the

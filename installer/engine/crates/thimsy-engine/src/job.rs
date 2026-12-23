@@ -5,7 +5,7 @@ use crate::archive::Span;
 use crate::catalog::{Artifact, Catalog, Device, Source};
 use crate::error::{Code, EngineError};
 use crate::events::Reporter;
-use crate::fetch::Cache;
+use crate::fetch::{Cache, OnServer};
 use crate::host::Host;
 use crate::lp::Super;
 use crate::package::{self, Op, Package};
@@ -29,6 +29,20 @@ pub struct BuildOptions {
     /// Delete the downloads once the build is finished. A build that fails
     /// keeps them, so the next try doesn't need the network.
     pub delete_downloads: bool,
+    pub package: PackageChoice,
+}
+
+/// Which package a build uses when an earlier one downloaded it and the
+/// server has a newer one of the same name by now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PackageChoice {
+    /// Stop with `newer_package`, for the user to say.
+    #[default]
+    Ask,
+    /// The one that is here; the server isn't asked.
+    Cached,
+    /// The newer one.
+    Newest,
 }
 
 /// Free-space check for a build, counting what is already here: downloads in
@@ -204,6 +218,28 @@ pub fn check_space(
     imports: &[PathBuf],
     delete_downloads: bool,
 ) -> Result<SpaceCheck> {
+    space_for(
+        cat,
+        device,
+        profile,
+        workspace,
+        imports,
+        delete_downloads,
+        None,
+    )
+}
+
+/// [`check_space`]; with `newer`, for a build that downloads a newer package
+/// of that size although one is in the cache.
+fn space_for(
+    cat: &Catalog,
+    device: &str,
+    profile: &str,
+    workspace: &Path,
+    imports: &[PathBuf],
+    delete_downloads: bool,
+    newer: Option<u64>,
+) -> Result<SpaceCheck> {
     let d = cat.device(device)?;
     let mut sp = resolve::space(d, profile);
     let cache_dir = workspace.join("cache");
@@ -211,15 +247,32 @@ pub fn check_space(
     let mut places = imports.to_vec();
     places.extend(bundled_build_dirs());
     let folders: Vec<PathBuf> = places.iter().filter(|p| p.is_dir()).cloned().collect();
-    // The package's real size once it's here; until then the catalog's
-    // estimate. (Problems with it are for `build` to report.)
+    // The package's real size once it's here or the server said it; until
+    // then the catalog's estimate. (Problems with it are for `build` to
+    // report.)
     let at = locate_package(d, profile, imports, &folders, Some(&cache_dir)).ok();
     let pkg = d.packages.get(profile);
-    if let Some(PackageAt::Picked(f) | PackageAt::Folder(f) | PackageAt::Cached(f)) = &at {
+    let size = newer.or(match &at {
+        Some(PackageAt::Picked(f) | PackageAt::Folder(f) | PackageAt::Cached(f)) => {
+            Some(total_len(f))
+        }
+        _ => None,
+    });
+    if let Some(size) = size {
         let approx = pkg.map_or(0, |p| p.approx_size);
-        sp.downloads = sp.downloads - approx.min(sp.downloads) + total_len(f);
+        sp.downloads = sp.downloads - approx.min(sp.downloads) + size;
     }
-    let here = on_hand(d, pkg, at.as_ref(), &places, &cache_dir);
+    // The package that is replaced stays until the newer one is here: it
+    // saves nothing. What a stopped download got of the newer one does.
+    let at = at.filter(|_| newer.is_none());
+    let mut here = on_hand(d, pkg, at.as_ref(), &places, &cache_dir);
+    if let (Some(size), Some(pkg)) = (newer, pkg) {
+        let begun: u64 = crate::fetch::package_files(pkg)
+            .into_iter()
+            .map(|f| len_of(&cache_dir.join(format!("{f}.partial"))))
+            .sum();
+        here.cached += begun.min(size);
+    }
     let cached = here.cached.min(sp.downloads);
     // Picked files used in place take no room; copies of them do (counted
     // like downloads, but not as cached).
@@ -300,6 +353,21 @@ fn not_enough(workspace: &Path, need: u64, free: u64) -> anyhow::Error {
         ),
     )
     .hint("Choose a workspace on a drive with more free space (not FAT32), or free some space.")
+    .into()
+}
+
+/// What `build` stops with when the server has a newer package, of `size`
+/// bytes, than the one in the cache.
+fn newer_package_error(file: &str, size: u64) -> anyhow::Error {
+    let size = util::human_bytes(size);
+    EngineError::new(
+        Code::NewerPackage,
+        format!(
+            "the server has a newer {file} ({size}) than the one downloaded earlier; build with --package newest or --package cached"
+        ),
+    )
+    .hint("Thimsy was released again after you downloaded it. Download the newer package ({size}), or use the one you already have.")
+    .fill("{size}", size)
     .into()
 }
 
@@ -664,6 +732,21 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
             PackageAt::Cached(p) => (Some(p), From::Download),
             PackageAt::Download => (None, From::Download),
         };
+    // The one an earlier build downloaded, unless the server has a newer one
+    // by now: then the user says which, once for this build. Without an
+    // answer from the server it's the one that is here.
+    let mut newer = None;
+    if from == From::Download && local.is_some() && opts.package != PackageChoice::Cached {
+        let cache = Cache::new(cache_dir.clone(), Vec::new())?;
+        newer = match (cache.compare_with_server(pkg, rep), opts.package) {
+            (OnServer::Newer(size), PackageChoice::Newest) => Some(size),
+            (OnServer::Newer(size), _) => return Err(newer_package_error(&pkg.file, size)),
+            // The user was told of it and wants it: the download says what
+            // is wrong with the connection.
+            (OnServer::Unknown, PackageChoice::Newest) => Some(pkg.approx_size),
+            _ => None,
+        };
+    }
     let mut opened = None;
     if let (Some(paths), From::Picked | From::Folder) = (&local, from) {
         let what = describe_package(paths, from, &opts.imports);
@@ -684,13 +767,14 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
     // The unpacked official firmware in an import folder saves downloading
     // and unpacking it (checked by size now, by sha256 once copied).
     let unpacked = crate::fetch::find_unpacked(&cache.imports, &src.contains, src.container.size);
-    let sc = check_space(
+    let sc = space_for(
         cat,
         &d.id,
         &opts.profile,
         &opts.workspace,
         &opts.imports,
         opts.delete_downloads,
+        newer,
     )?;
     rep.info(format!(
         "Needs about {} free in {}; {} available",
@@ -710,7 +794,14 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
         Some((p, what)) => p.verify(&what, false, rep).map(|()| (p, what)),
         None => {
             let paths = match local.take() {
-                Some(p) => p,
+                Some(p) if newer.is_none() => p,
+                // Opened before it takes the place of the one that is here:
+                // it may need a newer installer than this one.
+                Some(old) => {
+                    let what = describe_package(&old, from, &[]);
+                    let usable = |p: &Path| open(&[p.to_path_buf()], &what).map(|_| ());
+                    cache.replace_package(pkg, rep, &usable)?
+                }
                 None => cache.download_package(pkg, rep)?,
             };
             let what = describe_package(&paths, from, &[]);

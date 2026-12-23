@@ -23,6 +23,9 @@ pub enum Code {
     /// `pack.json`, made for another device, profile or official firmware,
     /// or needing a newer installer.
     BadPackage,
+    /// The server has a newer Thimsy package than the one an earlier build
+    /// downloaded. Nothing is wrong: the user says which one to use.
+    NewerPackage,
     /// Another engine run holds the workspace lock.
     Busy,
     /// Everything was written, but a boot partition doesn't read back as
@@ -68,6 +71,7 @@ impl Code {
             Code::Cancelled => "cancelled",
             Code::BadInput => "bad_input",
             Code::BadPackage => "bad_package",
+            Code::NewerPackage => "newer_package",
             Code::Busy => "busy",
             Code::InstallNotVerified => "install_not_verified",
             Code::OtherDriver => "other_driver",
