@@ -704,8 +704,8 @@ std::string melonUriPath(const std::string& uri) {
     const size_t colon = doc.find(':');
     if (colon == std::string::npos) return std::string();
     const std::string vol = doc.substr(0, colon), rel = doc.substr(colon + 1);
-    if (vol == "home") return "/sdcard/Documents/" + rel;   // the provider's own name for that folder
-    return (vol == "primary" ? std::string("/sdcard") : "/storage/" + vol) + "/" + rel;
+    const bool home = vol == "home";   // the provider's own name for the Documents folder
+    return (home || vol == "primary" ? std::string("/sdcard") : "/storage/" + vol) + (home ? "/Documents/" : "/") + rel;
 }
 
 }  // namespace
