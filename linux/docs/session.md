@@ -947,7 +947,7 @@ A drive is checked, then mounted at `/storage/<id>` with plan 7.3's options:
 | Filesystem | Check | Mount options |
 |---|---|---|
 | vfat | `fsck.fat -a`, only when the boot-sector state bit or FAT[1]'s clean bit says dirty | `utf8,shortname=mixed,dirsync,noatime,nodev,nosuid,noexec,flush,uid=1000,gid=1003,fmask=0002,dmask=0002` |
-| exfat | `fsck.exfat -p`, always (the plan's choice until Phase 0 times it) | `dirsync,noatime,nodev,nosuid,noexec,uid=1000,gid=1003,fmask=0002,dmask=0002` |
+| exfat | `fsck.exfat -p`, only when the boot sector's VolumeDirty flag is set (OA-13) | `dirsync,noatime,nodev,nosuid,noexec,uid=1000,gid=1003,fmask=0002,dmask=0002` |
 | ext4 | `e2fsck -p`, always | `noatime,nodev,nosuid,noexec,nosymfollow` |
 
 FAT and exFAT keep no owners, so their files look owned by `nano` (OA-27) and group `library`

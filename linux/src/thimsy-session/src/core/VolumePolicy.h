@@ -28,8 +28,8 @@
 // then sda...), so there the lower slot wins (decided by the coordinator, for owner audit). When
 // the one used goes, or its check or mount fails, the next is used in its place. An ejected one
 // keeps its place until it is taken out.
-// A drive is checked first (vfat: fsck.fat -a when a dirty flag is set; exFAT: fsck.exfat -p
-// always, the plan's choice until Phase 0 times it; ext4: e2fsck -p), then mounted at
+// A drive that was not cleanly unmounted is checked first (OA-13; vfat: fsck.fat -a, exFAT:
+// fsck.exfat -p, each when a dirty flag is set; ext4: e2fsck -p, which looks itself), then mounted at
 // /storage/<id>. Removing a mounted drive detaches its mount; "eject" unmounts it fully.
 //
 // ext2/3/4 drives that are not read-only are mounted for Nano (OA-29, io/Idmap.h): as they are

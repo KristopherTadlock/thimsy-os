@@ -359,7 +359,7 @@ class ALaunchAskedForDuringAMount(LaunchCase):
         r.tool("thimsy-nano", NANO_REQUESTS_IN_A_MOUNT)
         r.tool("mount", MOUNT_UNTIL_NANO_EXITS)
         r.write("/dev/mmcblk1", gpt_image(CARD1_TABLE + [(5, BASIC_DATA, "games")]))
-        r.write("/dev/mmcblk1p5", exfat_image(0x9602C755, "THIMSY"))
+        r.write("/dev/mmcblk1p5", exfat_image(0x9602C755, "THIMSY", dirty=True))
         r.partition(SLOT1, "mmcblk1", 5, "games")
 
     def test_the_launch(self):

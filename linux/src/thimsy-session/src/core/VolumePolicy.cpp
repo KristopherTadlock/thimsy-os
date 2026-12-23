@@ -161,8 +161,8 @@ std::string mountOptions(const std::string& fsType, bool readOnly) {
 
 bool fsckNeeded(const FsInfo& fs, bool readOnly) {
     if (readOnly) return false;
-    if (fs.type == "vfat") return fs.dirty;
-    return fs.type == "exfat" || fs.type == "ext4";
+    if (fs.type == "vfat" || fs.type == "exfat") return fs.dirty;
+    return fs.type == "ext4";   // e2fsck looks at the state itself, and returns at once on a clean one
 }
 
 bool mountsForNano(const std::string& fsType, bool readOnly) { return fsType == "ext4" && !readOnly; }

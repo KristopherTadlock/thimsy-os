@@ -540,7 +540,7 @@ Recorded on 2026-11-25 from the step reports of waves 1 and 2, all merged into t
 - **G3b-5:** Drive policy: on GPT disks only basic-data and Linux-data types are drives (vold's rule), and Linux reserved and Linux home are never mounted on any disk; on the boot disk only the partition named "games" and typed basic data; with an unreadable table, partitions named uboot, boot, root or data are not drives. Types are read from the disk's own GPT with both CRCs checked, because sysfs has no type.
 - **G3b-6:** The ext4 volume id is the lowercase dashed UUID; FAT and exFAT use XXXX-XXXX; all-zero serials are refused.
 - **G3b-7:** Two drives with the same id: neither is used. A twin already mounted is unmounted normally (not lazily), and if that fails it stays mounted and is flagged duplicate; when one twin goes, the other is checked and mounted.
-- **G3b-8:** exFAT always gets `fsck.exfat -p` (the plan's choice until Phase 0 times it); vfat gets `fsck.fat -a` only when the boot-sector bit or the FAT[1] bit says dirty; ext4 always gets `e2fsck -p`. The drive is mounted after exit 0 or 1 (0 to 3 for e2fsck).
+- **G3b-8:** *(exFAT: replaced by OA-13, checked only when dirty)* exFAT always gets `fsck.exfat -p` (the plan's choice until Phase 0 times it); vfat gets `fsck.fat -a` only when the boot-sector bit or the FAT[1] bit says dirty; ext4 always gets `e2fsck -p`. The drive is mounted after exit 0 or 1 (0 to 3 for e2fsck).
 - **G3b-9:** The `/mnt/media_rw` aliases are made in `/run/thimsy/media_rw/<id>`, because the root is read-only, so `/mnt/media_rw` must be a link to that directory (G8-13 makes it).
 - **G3b-10:** Mount points get the ext4 immutable flag through FS_IOC_SETFLAGS on a device; a failure is only logged.
 - **G3b-11:** A long power press with Nano running bumps a counter in sys.thimsy.key.power_long; with Nano not running it powers off. There is no software hard power-off; that is left to the PMIC.
@@ -676,7 +676,7 @@ Each still-open problem from the reports, once, with who must act. Items a later
 - Guesses in the ARC device.json files: the touch evdev name, the "rk805 pwrkey" name, the ARC-S RAM, the hotkey, the F label (G2c, G3a). *(Phase 0/2a (device))*
 - Audio: the RK817 "Playback Path" values; the ARC's real mixer control name for volume (the family hook has no "volume" action, and `ro.thimsy.audio.volume_control` defaults to Master), to be supplied by device.json props or the hook (G2e, G3b). *(Phase 0/2a (device))*
 - Init on a device: that `sfdisk --force -N 5` adds the entry through BLKPG on the pinned util-linux, that PARTUUID appears in partition uevents (only the fallback needs it), and how long rcS takes; deep sleep depending on the vendor BL31 (Q24) (G2e). *(Phase 0/2a (device))*
-- How long `fsck.exfat -p` takes on every mount (G3b-8 keeps it always until Phase 0 times it) (G3b). *(Phase 0/2a (device))*
+- How long `fsck.exfat -p` takes on a card that was not cleanly unmounted (OA-13: a clean one is not checked) (G3b). *(Phase 0/2a (device))*
 - The session's root-only paths, faked in tests: netlink, mount(2), EVIOCSCLOCKID, pidfd on padd, making `/` shared, and NanoJail's unshare and bind mounts (G3b). *(Phase 0/2a (device))*
 - The hook's sleep-pre writes "deep" to mem_sleep and the session then writes its own choice; they agree on the ARC, and each new family should be checked (G3b). *(Phase 0/2a (device))*
 

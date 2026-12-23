@@ -76,13 +76,14 @@ def gpt_image(entries) -> bytes:
     return bytes(img)
 
 
-def exfat_image(serial: int, label: str) -> bytes:
+def exfat_image(serial: int, label: str, dirty: bool = False) -> bytes:
     img = bytearray(64 * 512 + 8 * 4096)
     img[0] = 0xEB
     img[3:11] = b"EXFAT   "
     struct.pack_into("<I", img, 88, 64)
     struct.pack_into("<I", img, 96, 4)
     struct.pack_into("<I", img, 100, serial)
+    struct.pack_into("<H", img, 106, 0x0002 if dirty else 0)   # VolumeFlags: VolumeDirty
     img[108] = 9
     img[109] = 3
     img[510:512] = b"\x55\xaa"
@@ -661,7 +662,9 @@ class BootDrivesKeysAndRequests(SessionCase):
         self.assertNotIn("checking mmcblk1p5", self.log())
         self.assertEqual(self.ran("fsck.exfat"), [])
         self.assertIsNone(self.volume("9602-C755"))
-        # Formatted and retyped basic data; D60firstboot writes "change".
+        # Formatted and retyped basic data; D60firstboot writes "change". Marked as not cleanly
+        # unmounted here, so it is checked first (OA-13).
+        r.write("/dev/mmcblk1p5", exfat_image(0x9602C755, "THIMSY", dirty=True))
         r.write("/dev/mmcblk1", gpt_image(CARD1_TABLE + [(5, BASIC_DATA, "games")]))
         self.uevent("change", "mmcblk1p5", "partition", "PARTN=5\nPARTNAME=games\n")
         wait_for(lambda: (self.volume("9602-C755") or {}).get("state") == "mounted", what="games mounted")

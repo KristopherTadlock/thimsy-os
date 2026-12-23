@@ -33,11 +33,13 @@ BlockDev part(const std::string& disk, int n, const std::string& name, const std
     return d;
 }
 
+// An exFAT drive here was not cleanly unmounted, so it is checked before its mount
+// (ACleanExfatDriveIsMountedWithoutACheck has a clean one).
 BlockDev withFs(BlockDev d, const std::string& fs, const std::string& serial, bool dirty = false) {
     d.fs.type = fs;
     d.fs.serial = serial;
     d.fs.label = "THIMSY";
-    d.fs.dirty = dirty;
+    d.fs.dirty = dirty || fs == "exfat";
     return d;
 }
 
@@ -270,8 +272,13 @@ TEST(Classify, MountOptionsAndChecks) {
     EXPECT_TRUE(fsckNeeded(f, false));
     EXPECT_FALSE(fsckNeeded(f, true));
     f.type = "exfat";
+    EXPECT_TRUE(fsckNeeded(f, false));
+    EXPECT_FALSE(fsckNeeded(f, true));
     f.dirty = false;
-    EXPECT_TRUE(fsckNeeded(f, false));  // always, until Phase 0 times it (plan 7.3)
+    EXPECT_FALSE(fsckNeeded(f, false));  // OA-13: a clean card mounts with no check
+    f.type = "ext4";
+    EXPECT_TRUE(fsckNeeded(f, false));   // e2fsck looks at the state itself
+    EXPECT_FALSE(fsckNeeded(f, true));
 }
 
 // --- the manager ---------------------------------------------------------------------------------
@@ -305,6 +312,16 @@ TEST(VolumeManager, AMendedDriveIsMountedAndADamagedOneIsNot) {
             << c.fs << " exit " << c.exitCode;
         EXPECT_EQ(m.takeChanged(), !c.mounts) << c.fs << " exit " << c.exitCode;  // a failure is published
     }
+}
+
+TEST(VolumeManager, ACleanExfatDriveIsMountedWithoutACheck) {
+    VolumeManager m;
+    BlockDev d = withFs(part("mmcblk2", 1, "", kTypeBasicData), "exfat", "9602-C755");
+    d.fs.dirty = false;
+    const std::vector<VolAction> a = m.onDevice(d, bootCard());
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0].kind, VolActKind::Mount);
+    EXPECT_EQ(a[0].mountPoint, "/storage/9602-C755");
 }
 
 TEST(VolumeManager, AnExfatDriveIsCheckedThenMounted) {
