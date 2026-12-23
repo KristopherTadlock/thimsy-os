@@ -166,7 +166,7 @@ TEST(Replay, RumbleRunsOutAfterTheLastLine) {
 
 TEST(Replay, SettingsReachTheHotkeyLayer) {
     std::string err;
-    // Universal Hotkeys off: function + R1 runs nothing, but R1 is still kept from the game.
+    // Universal Hotkeys off: function + R1 runs nothing, and R1 is the game's.
     std::string got = replay(kArc +
                                  "10 game 1\n"
                                  "20 set persist.gammaos.hotkeys.enable=0\n"
@@ -182,9 +182,9 @@ TEST(Replay, SettingsReachTheHotkeyLayer) {
     EXPECT_EQ(err, "");
     EXPECT_EQ(got.find("chord"), std::string::npos) << got;
     EXPECT_EQ(got.find("30 pad"), std::string::npos) << got;  // the function button: withheld
-    EXPECT_EQ(got.find("40 pad"), std::string::npos) << got;  // R1: withheld
-    EXPECT_EQ(got.find("50 pad"), std::string::npos) << got;  // and their releases
-    EXPECT_EQ(got.find("60 pad"), std::string::npos) << got;
+    EXPECT_NE(got.find("40 pad EV_KEY BTN_TR 1\n"), std::string::npos) << got;
+    EXPECT_NE(got.find("50 pad EV_KEY BTN_TR 0\n"), std::string::npos) << got;
+    EXPECT_EQ(got.find("60 pad"), std::string::npos) << got;  // its release: withheld too
 }
 
 // Only player 1 has the hotkeys (OA-85): the Button Map chord on player 2's controller summons nothing and

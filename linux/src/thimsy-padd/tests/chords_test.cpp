@@ -240,7 +240,7 @@ TEST_F(ChordsTest, UniversalHotkeysOff) {
     c.hotkeysEnabled = false;
     chords.setConfig(c);
     key(kPad, BTN_MODE, true, 0);
-    EXPECT_TRUE(key(kPad, BTN_TR, true, 100));  // no hotkey runs, but no half chord either
+    EXPECT_FALSE(key(kPad, BTN_TR, true, 100));  // no hotkey: the game's, as on Android
     key(kPad, BTN_TR, false, 150);
     EXPECT_TRUE(key(kPad, BTN_SOUTH, true, 200));  // the button map still works
     key(kPad, BTN_SOUTH, false, 250);
@@ -263,60 +263,66 @@ TEST_F(ChordsTest, HoldToQuit) {
     EXPECT_EQ(actions, Strings{"quit -1"});
 }
 
-TEST_F(ChordsTest, HoldToQuitOffAndAHoldNotAlone) {
-    ChordConfig c = chords.config();
-    c.quitHold = false;
-    chords.setConfig(c);
-    key(kPad, BTN_MODE, true, 0);
-    tick(5000);
-    key(kPad, BTN_MODE, false, 5000);  // past 3 s: no Quick Menu either
-    EXPECT_TRUE(actions.empty());
-    c.quitHold = true;
-    chords.setConfig(c);
-    key(kPad, BTN_TL, true, 6000);  // already held: the hold needs the button on its own
-    EXPECT_TRUE(key(kPad, BTN_MODE, true, 6100));
+TEST_F(ChordsTest, AHoldToQuitNeedsTheButtonOnItsOwn) {
+    key(kPad, BTN_TL, true, 0);  // already held
+    EXPECT_TRUE(key(kPad, BTN_MODE, true, 100));
     EXPECT_EQ(chords.nextDeadlineNs(), -1);
-    tick(9200);
+    tick(3200);
     EXPECT_TRUE(actions.empty());
 }
 
-// Hold to Quit turned off while a hold runs: nothing quits. The function button's hold goes on to the
-// 10 s emergency, as one pressed with the setting off; the combo still has its hotkeys.
-TEST_F(ChordsTest, HoldToQuitTurnedOffUnderAHold) {
+// Hold to Quit is the Quit Game Button's setting: off, its press quits at once, with the function button
+// and with the combo. The 3 s holds stay (PhoneWindowManager's nanoHotkey and mNanoHoldQuit).
+TEST_F(ChordsTest, HoldToQuitOffIsTheQuitGameButtonsAlone) {
     ChordConfig c = chords.config();
+    c.quitButton = Phys::North;
+    c.quitHold = false;
+    chords.setConfig(c);
     key(kPad, BTN_MODE, true, 0);
-    c.quitHold = false;
-    chords.setConfig(c);
-    EXPECT_EQ(chords.nextDeadlineNs(), 10000 * kMs);
-    tick(3000);
-    key(kPad, BTN_MODE, false, 4000);
-    EXPECT_TRUE(actions.empty());
-
-    c.quitHold = true;
-    chords.setConfig(c);
-    key(kPad, BTN_START, true, 5000);
-    key(kPad, BTN_SELECT, true, 5010);
-    EXPECT_EQ(chords.nextDeadlineNs(), 8010 * kMs);
-    c.quitHold = false;
-    chords.setConfig(c);
+    EXPECT_TRUE(key(kPad, BTN_NORTH, true, 100));
+    EXPECT_EQ(actions, Strings{"quit -1"});
     EXPECT_EQ(chords.nextDeadlineNs(), -1);
-    tick(9000);
-    EXPECT_TRUE(actions.empty());
-    EXPECT_TRUE(key(kPad, BTN_TR, true, 9100));
-    EXPECT_EQ(actions, Strings{"hotkey save_state -1"});
+    key(kPad, BTN_NORTH, false, 150);
+    key(kPad, BTN_MODE, false, 200);  // a chord: no Quick Menu
+    EXPECT_EQ(actions, Strings{"quit -1"});
+
+    actions.clear();
+    key(kPad, BTN_START, true, 1000);
+    key(kPad, BTN_SELECT, true, 1010);
+    EXPECT_EQ(chords.nextDeadlineNs(), 4010 * kMs);  // the combo's own hold
+    EXPECT_TRUE(key(kPad, BTN_NORTH, true, 1100));
+    EXPECT_EQ(actions, Strings{"quit -1"});
+    key(kPad, BTN_NORTH, false, 1150);
+    key(kPad, BTN_SELECT, false, 1200);
+    key(kPad, BTN_START, false, 1210);
+
+    actions.clear();
+    key(kPad, BTN_MODE, true, 2000);
+    tick(5000);
+    EXPECT_EQ(actions, Strings{"quit -1"});
 }
 
 // Universal Hotkeys turned off while the function button is held: no quit at 3 s (Android asks the
-// setting again then), and let go within 10 s it opens the Quick Menu.
+// setting again then), and let go within 10 s it opens the Quick Menu. The combo's hold ends too.
 TEST_F(ChordsTest, UniversalHotkeysTurnedOffUnderAHold) {
     key(kPad, BTN_MODE, true, 0);
     ChordConfig c = chords.config();
     c.hotkeysEnabled = false;
     chords.setConfig(c);
+    EXPECT_EQ(chords.nextDeadlineNs(), 10000 * kMs);  // the emergency, as one pressed now
     tick(3000);
     EXPECT_TRUE(actions.empty());
     key(kPad, BTN_MODE, false, 4000);
     EXPECT_EQ(actions, Strings{"summon 1 -1"});
+
+    c.hotkeysEnabled = true;
+    chords.setConfig(c);
+    key(kPad, BTN_START, true, 5000);
+    key(kPad, BTN_SELECT, true, 5010);
+    EXPECT_EQ(chords.nextDeadlineNs(), 8010 * kMs);
+    c.hotkeysEnabled = false;
+    chords.setConfig(c);
+    EXPECT_EQ(chords.nextDeadlineNs(), -1);
 }
 
 TEST_F(ChordsTest, AKeyHeldBeforeTheFunctionButtonPassesUntouched) {
@@ -1066,10 +1072,10 @@ TEST_F(ChordsTest, ALateMenuOverTheGameStartsThePublishedHoldThen) {
     key(kPad, BTN_MODE, false, 2900);
 }
 
-// The emergency ends the clean hold too (Hold to Quit off: only the 10 s hold gives the pad back).
+// The emergency ends the clean hold too (Universal Hotkeys off: only the 10 s hold gives the pad back).
 TEST_F(ChordsTest, TheEmergencyEndsTheCleanHold) {
     ChordConfig c = chords.config();
-    c.quitHold = false;
+    c.hotkeysEnabled = false;
     chords.setConfig(c);
     key(kPad, BTN_MODE, true, 0);
     tick(10000);
@@ -1353,7 +1359,7 @@ TEST_F(SharedBackTest, AMenuOpeningUnderTheHoldCancelsQuitAndGoHome) {
 
 TEST_F(SharedBackTest, WithNoHoldToQuitItsReleaseAfterGoingHomeOpensNothing) {
     ChordConfig c = chords.config();
-    c.quitHold = false;
+    c.hotkeysEnabled = false;
     chords.setConfig(c);
     key(kPad, KEY_BACK, true, 0);
     tick(4500);

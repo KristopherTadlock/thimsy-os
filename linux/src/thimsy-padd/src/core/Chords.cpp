@@ -65,9 +65,9 @@ void Chords::setConfig(const ChordConfig& config) {
     // the old combo's hold cannot fire meanwhile.
     hkcombo::ChordKey none;
     if (hkcombo::step(combo_, cfg_.combo, none) & hkcombo::kStopHold) comboHoldAt_ = -1;
-    // A hold to quit ends with the setting that gives it: Android reads Universal Hotkeys again when the
+    // A hold to quit ends with Universal Hotkeys, which gives it: Android reads the setting again when the
     // hold's time is up. The function button's hold goes on to the 10 s emergency, as one pressed now.
-    if (!cfg_.hotkeysEnabled || !cfg_.quitHold) {
+    if (!cfg_.hotkeysEnabled) {
         if (holdAt_ >= 0) emergencyAt_ = fnDownAt_ + devkeys::kRecoveryHoldMs * kMs;
         holdAt_ = comboHoldAt_ = -1;
     }
@@ -291,6 +291,10 @@ void Chords::runHotkey(int controller, uint16_t code, int64_t now, std::vector<C
         return;
     }
     if (cfg_.quitButton == game) {
+        if (!cfg_.quitHold) {
+            action(ChordAction::Kind::Quit, controller, out);
+            return;
+        }
         quitButtonAt_ = now + kQuitButtonNs;
         quitButtonController_ = controller;
         quitButtonCode_ = code;
@@ -318,7 +322,7 @@ bool Chords::comboKey(int controller, uint16_t code, bool down, int64_t now, std
     k.hotkey = k.canArm && isHotkeyButton(code);
     const unsigned act = hkcombo::step(combo_, cfg_.combo, k);
     if (act & hkcombo::kStopHold) comboHoldAt_ = -1;
-    if ((act & hkcombo::kStartHold) && cfg_.quitHold) comboHoldAt_ = now + hkcombo::kHoldMs * kMs;
+    if (act & hkcombo::kStartHold) comboHoldAt_ = now + hkcombo::kHoldMs * kMs;
     if (act & hkcombo::kHotkey) {
         runHotkey(controller, code, now, out);
         return true;
@@ -422,9 +426,9 @@ bool Chords::press(int controller, uint16_t code, int64_t now, std::vector<Chord
             fnHoldClean_ = !others;
             fnDownAt_ = now;
             fnController_ = controller;
-            // Held on its own: devkeys::functionHold (never Android's HOME here), with Hold to Quit
-            // on and the menu hidden; otherwise only the recovery hold gives the pad back.
-            const bool canHold = !shown_ && cfg_.quitHold &&
+            // Held on its own: devkeys::functionHold (never Android's HOME here), with the menu
+            // hidden; otherwise only the recovery hold gives the pad back.
+            const bool canHold = !shown_ &&
                                  devkeys::functionHold(false, cfg_.hotkeysEnabled) == devkeys::FunctionHold::Quit;
             holdAt_ = canHold && !others ? now + devkeys::kFunctionHoldMs * kMs : -1;
             emergencyAt_ = canHold ? -1 : now + devkeys::kRecoveryHoldMs * kMs;
@@ -474,8 +478,9 @@ bool Chords::press(int controller, uint16_t code, int64_t now, std::vector<Chord
             return true;
         }
         if (shown_) return false;  // the menu gets it as a normal press
-        if (!menusHold) {
-            if (cfg_.hotkeysEnabled) runHotkey(controller, code, now, out);
+        // With Universal Hotkeys off the key is the game's, as Android's armedPress has it.
+        if (!menusHold && cfg_.hotkeysEnabled) {
+            runHotkey(controller, code, now, out);
             return true;  // the game never sees half a chord, nor the menu half of one
         }
     }

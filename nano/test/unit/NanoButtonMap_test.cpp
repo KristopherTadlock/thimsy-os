@@ -1925,13 +1925,11 @@ TEST(ButtonMapHotkeys, SwitchesTakeEveryWordForOff) {
     for (const char* off : {"0", "n", "no", "off", "false"}) {
         SCOPED_TRACE(off);
         props = {{"persist.gammaos.hotkeys.quithold", off}};
-        EXPECT_FALSE(shown("Quit game"));   // the Quit hotkey itself is NONE by default
+        EXPECT_TRUE(shown("Quit game"));   // the Quit Game Button's setting; the 3 s hold stays
         props = {{"sys.gammaos.bindings.enabled", off}};
         EXPECT_TRUE(shown("Quit game"));
         EXPECT_FALSE(shown(combo));
         props = {{"persist.gammaos.hotkeys.enable", off}};
-        EXPECT_FALSE(shown("Quit game"));
+        EXPECT_FALSE(shown("Quit game"));   // the Quit hotkey itself is NONE by default
     }
-    props = {{"persist.gammaos.hotkeys.quithold", "true"}};
-    EXPECT_TRUE(shown("Quit game"));
 }

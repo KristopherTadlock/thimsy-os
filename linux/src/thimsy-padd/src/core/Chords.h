@@ -54,19 +54,22 @@
 //     physical state for this one chord (global-shaders.md 8).
 //   function + a hotkey button (Universal Hotkeys on): its action (save_state, load_state,
 //     fast_forward, rewind), matched by the position games see (after ABXY Swap, as Android matches
-//     the keycode gammapad gives); the Quit Game Button held 1 s: quit.
-//   function held 3 s on its own (devkeys::functionHold, with Hold to Quit on): quit. Any other key
-//     during the hold cancels it until the function button is let go.
-//   function held 10 s with no hold to quit (Universal Hotkeys or Hold to Quit off): the emergency.
+//     the keycode gammapad gives); the Quit Game Button held 1 s: quit, or at once with Hold to
+//     Quit off, which is that button's setting alone.
+//   function held 3 s on its own (devkeys::functionHold): quit. Any other key during the hold
+//     cancels it until the function button is let go.
+//   function held 10 s with no hold to quit (Universal Hotkeys off): the emergency.
 //   Every key pressed while the function button is held, and the function button itself, is kept
-//   from the game (press and release): the game never sees half a chord. A key already held when
-//   the function button went down passes untouched.
+//   from the game (press and release): the game never sees half a chord. With Universal Hotkeys off
+//   only Start, Select and the Button Map Button make one; any other key is the game's, and the
+//   function button's release still opens nothing. A key already held when the function button went
+//   down passes untouched.
 //   A function button that went down with the menu shown and is still held once it has closed makes no
 //   chord over the game: Start and the Button Map Button open nothing (and stay from the game), any
 //   other key runs no hotkey and is the game's, and no trigger chord is on. Its 10 s emergency stays.
 //   The hotkey combo (hkcombo::step): Start + Select by default, or L3 + R3; both still reach the
 //   game. The combo + a hotkey button runs that hotkey (the button is withheld); the combo held 3 s
-//   on its own quits (with Hold to Quit on). It never opens the Quick Menu over a game.
+//   on its own quits. It never opens the Quick Menu over a game.
 // Toolbox's "%s Button Opens Quick Menu" off (persist.gammaos.nano.mode_quick_settings, S-9): over a
 //   game the function button is the game's. It reaches the game and arms nothing (no tap, no hold, no
 //   hotkeys, no summons); function + Select still turns the shader, and the hotkey combo still works.
@@ -158,7 +161,9 @@ struct ChordConfig {
     Phys fastForward = Phys::R2;     // persist.gammaos.hotkeys.fastforward
     Phys rewind = Phys::L2;          // persist.gammaos.hotkeys.rewind
     Phys quitButton = Phys::kCount;  // persist.gammaos.hotkeys.quit (Quit Game Button, off by default)
-    bool quitHold = true;            // persist.gammaos.hotkeys.quithold (Hold to Quit)
+    // persist.gammaos.hotkeys.quithold (Hold to Quit): the Quit Game Button must be held 1 s; off, its
+    // press quits. The 3 s holds of the function button and the combo do not read it, as on Android.
+    bool quitHold = true;
     Phys buttonMap = Phys::South;    // persist.gammaos.hotkeys.buttonmap
     // persist.gammaos.hotkeys.disc (the Disc Swap Button): by position before ABXY Swap, like the
     // Button Map Button, but a hotkey: the profile's disc_next (nano-144's nanoIsDiscButton).
@@ -224,13 +229,14 @@ class Chords {
  public:
     static constexpr int kBuiltIn = -1;
     static constexpr int64_t kMs = 1000000;
-    // The Quit Game Button held this long quits (ThimsyHotkeyController's rule; cases.json "chords").
+    // With Hold to Quit on, the Quit Game Button held this long quits (PhoneWindowManager's nanoHotkey;
+    // cases.json "chords").
     static constexpr int64_t kQuitButtonNs = 1000 * kMs;
 
     explicit Chords(ChordConfig config = ChordConfig()) : cfg_(config), game_(config.gameWithoutStage) {}
 
-    // A combo change drops a chord made with the old one (hkcombo::step's rule, applied at once). Hold
-    // to Quit or Universal Hotkeys turned off ends a hold to quit under way. A change of fnUsed while
+    // A combo change drops a chord made with the old one (hkcombo::step's rule, applied at once).
+    // Universal Hotkeys turned off ends a hold to quit under way. A change of fnUsed while
     // the function button is held counts as a chord, and as another key for a held Back. A change of
     // gameWithoutStage that changes whether a game runs forgets every chord and timer.
     void setConfig(const ChordConfig& config);

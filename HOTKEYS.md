@@ -129,7 +129,7 @@ It runs while a game is in front (`app_launched`, overlay down, screen on):
    - it is a chord: the button runs its hotkey;
    - the button's repeats and key-up are swallowed, even if the Anbernic button is released first.
 
-   Buttons with no hotkey are swallowed too, so the game never sees half a chord.
+   Buttons with no hotkey are swallowed too, so the game never sees half a chord. With Universal Hotkeys off there are no hotkeys: any button but Start, Select, the Button Map Button and the Switch Screen Button goes to the game, and the Anbernic button's release still opens nothing.
 
    A Volume key while armed is not swallowed: it changes the brightness (the volume key handler reads the Anbernic button's physical state), and the Quick Menu does not open on release.
 
@@ -154,7 +154,7 @@ It runs while a game is in front (`app_launched`, overlay down, screen on):
    - It never opens the Quick Menu over a game.
    - The setting is read at each of its keys. A chord made with a combo that has since changed is dropped.
    - *Hotkey Combo* Off (`persist.gammaos.hotkeys.combo` = `NONE`) turns it off. Before build 43 this was *Start + Select Hotkeys* (`persist.gammaos.hotkeys.startselect`): while the new property is unset its Off still counts, and at start Nano turns it into `NONE`.
-6. **Quit button:** if *Quit Game Button* is set, that button must stay down for 1 s (*Hold to Quit*). Releasing it earlier cancels.
+6. **Quit button:** if *Quit Game Button* is set, that button must stay down for 1 s (*Hold to Quit*). Releasing it earlier cancels. With *Hold to Quit* off its press quits at once. The 3 s holds of the Anbernic button and the combo do not depend on *Hold to Quit*.
 7. **Order of presses:** only Anbernic first, then the button, is a chord. A button already held when Anbernic goes down passes through untouched. That holds for the analog triggers too (owner decision 2026-12-16): a trigger already held (pulled past 50% and not yet let back below 37.5%) when the Anbernic button or the combo goes down stays held for the game, its moves keep reaching the game, and it runs no hotkey. Once it falls below 37.5% the chord has it: a pull during the chord runs the L2/R2 hotkey and the game reads 0, and a trigger still pulled when the chord ends reaches the game only after it has been let go (gammapad `TriggerGate.h`). A trigger resting short of 50% (a part throttle) when the chord starts is not held: the game reads 0 until the chord ends. A tap of the Anbernic button with a trigger held still opens the Quick Menu (the held trigger is not a chord press).
 8. **A lost key-up:** if the Anbernic button's key-up goes missing, a later chord checks that it is physically down before acting. The hotkey combo reads both buttons' physical state.
 9. **A key-up left over:** when the app stops while the Anbernic button or Back is held (a hold to quit, the 10 s recovery), the chords are forgotten, and that button's key-up, if it still comes, is dropped.
