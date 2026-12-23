@@ -2,19 +2,70 @@
 // Copyright (c) 2026 Thimsy OS contributors
 //
 // The daemon's decisions that need no kernel:
+// when it looks for nodes again (core/ScanPlan.h),
 // a grabbed keyboard's held keys (core/HeldKeys.h).
 #include <linux/input.h>
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
 #include "core/HeldKeys.h"
+#include "core/ScanPlan.h"
 #include "gtest/gtest.h"
 #include "padd_test_util.h"
 
 using namespace padd;
 using padd_test::Strings;
 using padd_test::fmt;
+
+namespace {
+constexpr int64_t kSec = 1000 * 1000000LL;
+}  // namespace
+
+TEST(ScanPlan, AReplugUnderTheSameNumberIsSeen) {
+    // Both changes wait when padd runs: the new node's scan skips the number, then the old node is
+    // found gone.
+    ScanPlan p;
+    p.scanning();
+    p.gone();
+    EXPECT_TRUE(p.due());
+    p.scanning();
+    EXPECT_FALSE(p.due());  // one scan, not one each turn
+}
+
+TEST(ScanPlan, AScanAfterTheNodeWentIsEnough) {
+    ScanPlan p;
+    p.gone();
+    p.scanning();
+    EXPECT_FALSE(p.due());
+}
+
+TEST(ScanPlan, ANodeThatFailsIsLeftAloneForASecond) {
+    ScanPlan p;
+    EXPECT_EQ(p.nextNs(), -1);
+    p.failed("event5", 10 * kSec);
+    EXPECT_FALSE(p.due());  // no scan at once, which would open it, fail again and spin
+    EXPECT_TRUE(p.waits("event5"));
+    EXPECT_FALSE(p.waits("event6"));
+    EXPECT_EQ(p.nextNs(), 11 * kSec);
+    p.expire(11 * kSec - 1);
+    EXPECT_TRUE(p.waits("event5"));
+    p.expire(11 * kSec);
+    EXPECT_FALSE(p.waits("event5"));
+    EXPECT_EQ(p.nextNs(), -1);
+}
+
+TEST(ScanPlan, TheEarliestWaitIsNext) {
+    ScanPlan p;
+    p.failed("event7", 3 * kSec);
+    p.failed("event2", 2 * kSec);
+    EXPECT_EQ(p.nextNs(), 3 * kSec);
+    p.expire(3 * kSec);
+    EXPECT_FALSE(p.waits("event2"));
+    EXPECT_TRUE(p.waits("event7"));
+    EXPECT_EQ(p.nextNs(), 4 * kSec);
+}
 
 TEST(HeldKeys, AKeyboardUnpluggedWithKeysHeldLetsThemGo) {
     HeldKeys h;

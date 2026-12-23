@@ -285,6 +285,7 @@ A pad's extra nodes are left alone: not grabbed, hidden or mirrored. Games read 
 - **Arrival:** the existing inotify rescan (`main.cpp`:346-348) runs the classifier on new nodes.
 - **Removal:** a read that returns `ENODEV` makes the Mirror release everything it held, as `Merger::dropSource` does. padd then destroys the mirror (`UI_DEV_DESTROY`) and frees the player number, and the game sees the pad go.
 - **Bluetooth after sleep:** a pad that reconnects is a new arrival, as on Android.
+- **Unplugged and back under the same number** while padd was not running (a dock's pads after sleep): the new node's scan still finds the number taken by the old one, so padd scans once more after it closes a node that went (`ScanPlan.h`).
 
 ### 4.7 Player numbers
 

@@ -61,6 +61,7 @@
 #include "core/Players.h"
 #include "core/Router.h"
 #include "core/Rumble.h"
+#include "core/ScanPlan.h"
 #include "core/TouchTap.h"
 #include "io/Control.h"
 #include "io/EvdevSource.h"
@@ -150,10 +151,6 @@ enum Kind : uint32_t {
     kTouch,      // index: Daemon::touches_
 };
 uint64_t tag(Kind k, uint32_t i = 0) { return (static_cast<uint64_t>(k) << 32) | i; }
-
-// How long a pad whose node failed a read waits before padd mirrors it again, so a node that keeps
-// failing cannot spin the loop.
-constexpr int64_t kRetryNs = 1000 * 1000000LL;
 
 // A hidden pad's /dev/input node, as it was before padd unlinked it, so it can be put back.
 struct HiddenNode {
@@ -343,10 +340,10 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     bool takeSource(const NodeEntry& n, const EvdevSource::Paths& paths, std::vector<bool>* taken);
     void openMirror(const NodeEntry& n, const EvdevSource::Paths& paths);
     // restore: the pad is still there (a read error, not its removal): its node is put back and it
-    // is mirrored again after kRetryNs.
+    // is mirrored again after ScanPlan::kRetryNs.
     void closeMirror(size_t i, const char* why, bool restore = false);
     // Lets the pad's node go (closing it ends the grab). putBack: the pad is still there, so its
-    // node is put back if padd hid it; retry: padd takes it again after kRetryNs.
+    // node is put back if padd hid it; retry: padd takes it again after ScanPlan::kRetryNs.
     void releaseSlot(size_t i, bool putBack, bool retry);
     // Writes a pad's LEDs for the player it is (nano/NanoPadLights.h through its sysfs path), and the
     // timer that writes them once more.
@@ -355,12 +352,16 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     void ledTimer();
     // Where Thimsy Gamepad's rumble goes now (core/Router.h's rumbleTarget), and that device's node.
     EvdevSource* rumbleNode(const Router::RumbleTarget& t);
-    void armRescan();
+    // A device padd is about to close is no longer the one the last rumble went to.
+    void forgetRumble(const EvdevSource* s);
+    void armRescan() { armTimer(rescanTimer_, scans_.nextNs()); }
     void syncMirror(size_t i);
     void emitMirror(size_t i, const std::vector<OutEvent>& evs);
     void present(bool timedOut);
     void syncFrom(int i);
-    void closeSource(int i, const char* why);
+    // gone: the device went; otherwise its node failed a read and is opened again after
+    // ScanPlan::kRetryNs.
+    void closeSource(int i, const char* why, bool gone);
     void emit(const std::vector<OutEvent>& evs);
     void vibrate(const std::vector<VibCommand>& cmds);
     void rearmRumble() { armTimer(rumbleTimer_, rumble_.nextDeadlineNs()); }
@@ -400,13 +401,14 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     int ledTimer_ = -1;
     EvdevSource* rumbleLast_ = nullptr;  // the node the last rumble command went to
     bool rumbleOn_ = false;              // and whether it left the motor running
+    ScanPlan scans_;                     // when to look for nodes again
+    bool failed_ = false;                // padd cannot go on: run() cleans up and returns 1
 
     // External pads (controls.md 4).
     // Index = the epoll tag's and the Router's id. An empty slot is reused, so Nano never sees it:
     // sys.thimsy.padd.pads carries the Router's handle (Router::handleOf).
     std::vector<std::unique_ptr<MirrorSlot>> mirrors_;
     std::map<std::string, size_t> mirrorEvents_;        // eventN -> mirrors_ index
-    std::map<std::string, int64_t> retryAt_;            // eventN -> when it may be mirrored again
     // eventN -> its sysfs path: a pad whose mirror could not be made (abandonPad), left to games until
     // it goes (a new connection has a new inputN in its path).
     std::map<std::string, std::string> abandoned_;
@@ -546,6 +548,7 @@ bool Daemon::takeSource(const NodeEntry& n, const EvdevSource::Paths& paths, std
 }
 
 void Daemon::scan() {
+    scans_.scanning();
     std::vector<bool> taken(spec_.sources.size());
     for (size_t i = 0; i < open_.size(); ++i) taken[i] = open_[i] != nullptr;
     EvdevSource::Paths paths;
@@ -560,7 +563,7 @@ void Daemon::scan() {
         for (size_t i = 0; i < spec_.sources.size(); ++i) {
             if (!taken[i] && spec_.sources[i].match.name == n.name) candidate = true;
         }
-        if (candidate && takeSource(n, paths, &taken)) continue;
+        if (candidate && !scans_.waits(n.event) && takeSource(n, paths, &taken)) continue;
         // Any other gamepad is an external pad (controls.md 4.1), decided from sysfs, so nothing
         // else (keyboards, the power key, padd's own devices, a port's uinput pad) is opened.
         Classified c = classifyNode(n.cls, capture);
@@ -571,7 +574,7 @@ void Daemon::scan() {
             continue;
         }
         // Its node failed a moment ago: the rescan timer retries it.
-        if (retryAt_.count(n.event)) continue;
+        if (scans_.waits(n.event)) continue;
         // Its mirror could not be made: left to games while it stays connected.
         auto ab = abandoned_.find(n.event);
         if (ab != abandoned_.end() && ab->second == n.sysPath) continue;
@@ -680,6 +683,7 @@ void Daemon::destroyMirror(int id, int player) {
     // The pad stays open (merged or reassigned): what a game uploaded through the mirror is stopped
     // and erased, so a rumble playing now (an endless one too) does not run on and no slot leaks.
     m->src->ffEraseAll();
+    forgetRumble(m->src.get());
     epoll_ctl(ep_, EPOLL_CTL_DEL, m->sink->fd(), nullptr);
     m->sink.reset();  // UI_DEV_DESTROY: games see the device go
     m->player = 0;
@@ -695,10 +699,7 @@ void Daemon::mergedChanged(int id, bool on) {
         // Its rumble stops with the merge, and the effect Thimsy Gamepad's rumble uploaded to it is
         // erased before games get a mirror of it again.
         m->src->ffEraseAll();
-        if (rumbleLast_ == m->src.get()) {
-            rumbleLast_ = nullptr;
-            rumbleOn_ = false;
-        }
+        forgetRumble(m->src.get());
     }
 }
 
@@ -706,7 +707,7 @@ void Daemon::abandonPad(int id) {
     MirrorSlot* m = slot(id);
     if (!m) return;
     // Left to games, its node back if padd hid it, and not taken again while it stays connected: a
-    // uinput that keeps failing must not make padd grab and let go of the pad every kRetryNs, nor
+    // uinput that keeps failing must not make padd grab and let go of the pad every second, nor
     // log createMirror's line each time (it is logged once per connection).
     abandoned_[m->event] = m->sysPath;
     releaseSlot(static_cast<size_t>(id), /*putBack=*/true, /*retry=*/false);
@@ -778,10 +779,6 @@ void Daemon::emitMirror(size_t i, const std::vector<OutEvent>& evs) {
 void Daemon::closeMirror(size_t i, const char* why, bool restore) {
     MirrorSlot& m = *mirrors_[i];
     say("%s (player %d): %s", m.event.c_str(), m.player, why);
-    if (rumbleLast_ == m.src.get()) {
-        rumbleLast_ = nullptr;
-        rumbleOn_ = false;
-    }
     // Its held buttons let go (on its mirror, or on Thimsy Gamepad while merged), the hotkey layer
     // forgets it, its mirror goes (destroyMirror), its number is free (nobody else moves; OA-77), its
     // handle is never given again, the players are published again.
@@ -793,29 +790,29 @@ void Daemon::releaseSlot(size_t i, bool putBack, bool retry) {
     MirrorSlot& m = *mirrors_[i];
     const HiddenNode node = m.node;
     const bool restore = putBack && m.hidden;
+    forgetRumble(m.src.get());
     epoll_ctl(ep_, EPOLL_CTL_DEL, m.src->fd(), nullptr);
     if (m.sink) epoll_ctl(ep_, EPOLL_CTL_DEL, m.sink->fd(), nullptr);
     mirrorEvents_.erase(m.event);
     mirrors_[i].reset();  // UI_DEV_DESTROY if a mirror was left; closing its node ends the grab
     rejected_.clear();
     // The pad is still there: games get its node back at once (nothing rescans until the next
-    // inotify wake otherwise). With retry, padd takes it again after kRetryNs (the rescan timer; the
+    // inotify wake otherwise). With retry, padd takes it again after a second (the rescan timer; the
     // inotify wake the node's return makes skips it until then); an abandoned pad is skipped by
     // scan for as long as it stays (abandoned_).
     if (restore && !restoreNode(opt_.sysDir, opt_.devInputDir, node)) {
         say("%s: its node was not put back (gone, or mknod failed)", node.event.c_str());
     }
+    if (!putBack) scans_.gone();
     if (!retry) return;
-    retryAt_[node.event] = nowNs() + kRetryNs;
+    scans_.failed(node.event, nowNs());
     armRescan();
 }
 
-void Daemon::armRescan() {
-    int64_t next = -1;
-    for (const auto& r : retryAt_) {
-        if (next < 0 || r.second < next) next = r.second;
-    }
-    armTimer(rescanTimer_, next);
+void Daemon::forgetRumble(const EvdevSource* s) {
+    if (rumbleLast_ != s) return;
+    rumbleLast_ = nullptr;
+    rumbleOn_ = false;
 }
 
 void Daemon::present(bool timedOut) {
@@ -860,12 +857,20 @@ void Daemon::syncFrom(int i) {
     router_.syncSource(i, keys, abs, nowNs());
 }
 
-void Daemon::closeSource(int i, const char* why) {
+void Daemon::closeSource(int i, const char* why, bool gone) {
     say("%s: %s", spec_.sources[i].id.c_str(), why);
+    forgetRumble(open_[i].get());
     epoll_ctl(ep_, EPOLL_CTL_DEL, open_[i]->fd(), nullptr);
     for (auto it = openEvents_.begin(); it != openEvents_.end();) {
-        it = it->second == i ? openEvents_.erase(it) : std::next(it);
+        if (it->second != i) {
+            ++it;
+            continue;
+        }
+        if (gone) scans_.gone();
+        else scans_.failed(it->first, nowNs());
+        it = openEvents_.erase(it);
     }
+    if (!gone) armRescan();
     open_[i].reset();
     rejected_.clear();
     router_.dropSource(i, nowNs());
@@ -1088,10 +1093,14 @@ void Daemon::touchEvents(size_t i) {
         }
     }
     if (r != EvdevSource::Read::Ok) {
-        say("%s: touchscreen %s", t.event.c_str(), r == EvdevSource::Read::Gone ? "gone" : "read failed");
+        const bool gone = r == EvdevSource::Read::Gone;
+        say("%s: touchscreen %s", t.event.c_str(), gone ? "gone" : "read failed");
         epoll_ctl(ep_, EPOLL_CTL_DEL, t.src->fd(), nullptr);
         t.src.reset();
         t.tap.reset();
+        if (gone) scans_.gone();
+        else scans_.failed(t.event, nowNs());
+        armRescan();
     }
 }
 
@@ -1114,6 +1123,9 @@ void Daemon::keyboardEvents(size_t i) {
         letGoOnTap(&k.held);
         epoll_ctl(ep_, EPOLL_CTL_DEL, k.src->fd(), nullptr);
         k.src.reset();
+        if (gone) scans_.gone();
+        else scans_.failed(k.event, nowNs());
+        armRescan();
     }
 }
 
@@ -1231,10 +1243,7 @@ int Daemon::run() {
                 case kRescanTimer: {
                     while (read(rescanTimer_, &ticks, sizeof ticks) > 0) {
                     }
-                    const int64_t now = nowNs();
-                    for (auto it = retryAt_.begin(); it != retryAt_.end();) {
-                        it = it->second <= now ? retryAt_.erase(it) : std::next(it);
-                    }
+                    scans_.expire(nowNs());
                     scan();
                     armRescan();
                     break;
@@ -1278,8 +1287,8 @@ int Daemon::run() {
                             if (router_.padNeedsSync(i)) syncFrom(i);
                         }
                     }
-                    if (r == EvdevSource::Read::Gone) closeSource(i, "gone");
-                    else if (r == EvdevSource::Read::Error) closeSource(i, strerror(readErr));
+                    if (r == EvdevSource::Read::Gone) closeSource(i, "gone", true);
+                    else if (r == EvdevSource::Read::Error) closeSource(i, strerror(readErr), false);
                     break;
                 }
                 case kMirrorSource: {
@@ -1312,6 +1321,8 @@ int Daemon::run() {
         }
         // Tap clients a send found gone: their leases go too.
         reapTap();
+        // A node went: its number may be another device's by now (core/ScanPlan.h).
+        if (scans_.due() && !failed_) scan();
     }
 
     std::vector<VibCommand> c;
