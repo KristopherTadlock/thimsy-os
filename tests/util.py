@@ -5,6 +5,7 @@ THIMSY_TEST_MODE (set by tests/run.sh) picks the tests that run: "quick" (the de
 and "all".
 """
 
+import atexit
 import hashlib
 import importlib.util
 import os
@@ -26,6 +27,10 @@ AOSP = os.path.expanduser(os.environ.get("AOSP", "~/gammaos-src"))
 AOSP_HOST_BIN = os.path.join(AOSP, "out/host/linux-x86/bin")
 # The real build cache: tests that need its downloads copy what they use and never write to it.
 TEST_CACHE = os.environ.get("THIMSY_TEST_CACHE")
+
+
+# {file: [tests that skipped without it]}, for vendor_file()'s line at the end of the run.
+_ABSENT = {}
 
 
 def slow(obj):
@@ -90,6 +95,27 @@ def rmtree(path):
             func(p)
     if os.path.lexists(path):
         shutil.rmtree(path, onerror=fix)
+
+
+def vendor_file(test, path):
+    """PATH, a vendor module or image under out/. They are not in git, so a fresh clone and CI lack them:
+    TEST is then skipped, and the run's last line names each missing file, so that a green run does not
+    pass for a check of the real modules. With THIMSY_NEED_VENDOR_MODULES=1 TEST fails instead."""
+    if os.path.isfile(path):
+        return path
+    rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
+    if os.environ.get("THIMSY_NEED_VENDOR_MODULES") == "1":
+        test.fail("THIMSY_NEED_VENDOR_MODULES=1, but there is no %s" % rel)
+    if not _ABSENT:
+        atexit.register(_say_absent)
+    _ABSENT.setdefault(rel, []).append(test.id())
+    test.skipTest("no %s" % rel)
+
+
+def _say_absent():
+    print("%sNOT CHECKED against the real vendor files, which are not in git: %d tests skipped (%s)" % (
+        "::warning::" if os.environ.get("GITHUB_ACTIONS") == "true" else "", sum(map(len, _ABSENT.values())),
+        ", ".join("%s: %d" % (rel, len(tests)) for rel, tests in sorted(_ABSENT.items()))), file=sys.stderr)
 
 
 def load_script(name):

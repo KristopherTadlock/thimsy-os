@@ -220,8 +220,7 @@ def elf(ko):
 
 class SprdCm(util.TestCase):
     def module(self):
-        if not os.path.isfile(MODULE):
-            self.skipTest("no %s" % MODULE)
+        util.vendor_file(self, MODULE)
         ko = util.slurp(MODULE)
         self.assertEqual(hashlib.sha256(ko).hexdigest(), sprd_cm.MODULE_SHA256)
         return ko
@@ -378,8 +377,7 @@ class SprdCm(util.TestCase):
         HUB (001) and AMA (101). Nothing on that path reads the PD contract, so the patch alone is not
         contract-safe: a hub or AMA with a 5 V PDO below 1 A gets the 1.05 A table too (sprd_cm's
         docstring; its build wiring needs the Nano down-vote first)."""
-        if not os.path.isfile(TCPM):
-            self.skipTest("no %s" % TCPM)
+        util.vendor_file(self, TCPM)
         ko = util.slurp(TCPM)
         self.assertEqual(hashlib.sha256(ko).hexdigest(), TCPM_SHA256)
         secs, relocs, funcs = elf(ko)
@@ -594,8 +592,7 @@ class SprdCm(util.TestCase):
         hard-reset SINK_ON (0x99a8/0x99ac) rewrites only supply_voltage and current_limit (the Rp
         current), leaving usb_type and req_current_limit as the old contract left them, which is why
         PD10W also needs explicit_contract (+897, check_explicit_contract)."""
-        if not os.path.isfile(TCPM):
-            self.skipTest("no %s" % TCPM)
+        util.vendor_file(self, TCPM)
         ko = util.slurp(TCPM)
         sprd_cm.check_tcpm(ko)
         self.assertEqual(sprd_cm.TCPM_SHA256, TCPM_SHA256)
@@ -758,14 +755,16 @@ class SprdCm(util.TestCase):
         out = sprd_cm.patch_tested(ko)
         self.assertEqual(out, sprd_cm.patch_module(ko, pd10w=True))
         self.assertEqual(hashlib.sha256(out).hexdigest(), sprd_cm.TESTED_SHA256)
-        if os.path.isfile(TESTED):
-            self.assertEqual(out, util.slurp(TESTED))
         for bad in (out, sprd_cm.patch_module(ko), b"\0" * 4096):
             with self.assertRaises(SystemExit):
                 sprd_cm.patch_tested(bad)
         with mock.patch.object(sprd_cm, "TESTED_SHA256", "0" * 64), self.assertRaises(SystemExit) as e:
             sprd_cm.patch_tested(ko)
         self.assertIn("tested on the RG Cube", str(e.exception))
+
+    def test_tested_as_built(self):
+        """The module that ran on the Cube, where its file is at hand."""
+        self.assertEqual(sprd_cm.patch_tested(self.module()), util.slurp(util.vendor_file(self, TESTED)))
 
     def test_loads_like_the_stock_module(self):
         """Nothing the module loader checks changes: no signature (the vendor modules carry none), the
@@ -806,8 +805,7 @@ class VendorDlkmCharger(util.TestCase):
         self.assertEqual(sorted(dlkm.changes(True, False)), sorted([dlkm.MODULE, dlkm.MODULE_LIST]))
 
     def test_check_tcpm(self):
-        if not os.path.isfile(TCPM):
-            self.skipTest("no %s" % TCPM)
+        util.vendor_file(self, TCPM)
         ko = util.slurp(TCPM)
         self.assertEqual(sprd_cm.check_tcpm(ko), ko)
         with self.assertRaises(SystemExit):
@@ -842,8 +840,7 @@ class VendorDlkmCharger(util.TestCase):
         """Boot (modules.load, after the reorder) and off-mode charging (modules.load.charger, not changed)
         load the charger manager after the two modules it depends on."""
         for path, reorder in ((MODULE_LOAD, True), (MODULE_LOAD_CHARGER, False)):
-            if not os.path.isfile(path):
-                self.skipTest("no %s" % path)
+            util.vendor_file(self, path)
             data = util.slurp(path)
             mods = (dlkm.reorder_modules(data, False) if reorder else data).decode().split()
             i = mods.index("sprd-charger-manager.ko")
@@ -854,8 +851,7 @@ class VendorDlkmCharger(util.TestCase):
         """The real rebuild (erofs_image.py) of test 41's vendor_dlkm with the charger step: the image's
         charger manager becomes the tested module, and every other file is as it was."""
         tools = util.need(self, "fsck.erofs", "mkfs.erofs")
-        if not os.path.isfile(TEST41_DLKM):
-            self.skipTest("no %s" % TEST41_DLKM)
+        util.vendor_file(self, TEST41_DLKM)
         erofs_image = util.load_script("erofs_image")
         env = {"PATH": os.pathsep.join(tools + [os.environ.get("PATH", "")])}
         keep = lambda d: d  # noqa: E731  (test 41's sprd-drm.ko and modules.load are already patched)

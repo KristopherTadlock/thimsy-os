@@ -3,6 +3,7 @@ import contextlib
 import hashlib
 import io
 import os
+import re
 import struct
 import sys
 from unittest import mock
@@ -43,11 +44,17 @@ Descriptors:
 """
 
 
+STOCK = os.path.join(util.ROOT, "out", ".dock", "work", "dpmodes-kernel", "sprd-drm.orig.ko")
+
+
 def all_sites():
-    """Every patch, the all_modes and wide ones included (MP's original words take in the 0x90f4 patch's)."""
+    """Every patch of every switch. Some share sites (MP's original words take in the 0x90f4 patch's);
+    test_original_words checks that they agree on the stock words there."""
     return (sprd_drm.PATCHES + sprd_drm.HPD_PATCHES + sprd_drm.IRQ_GUARD_PATCHES + sprd_drm.IRQ_MASK_PATCHES
-            + sprd_drm.IRQ_LOCK_PATCHES + sprd_drm.ALL_MODES_PATCHES + sprd_drm.WIDE_PATCHES
-            + sprd_drm.WIDE_MP_PATCHES)
+            + sprd_drm.IRQ_LOCK_PATCHES + sprd_drm.DP_AUDIO_PATCHES + sprd_drm.DP_GONE_UNPLUG
+            + sprd_drm.ALL_MODES_PATCHES + sprd_drm.WIDE_PATCHES + sprd_drm.WIDE_MP_PATCHES
+            + sprd_drm.EDID1440_PATCHES + [sprd_drm.UHD_PATCH] + sprd_drm.Y420_PATCHES
+            + sprd_drm.Y420_GUARD_PATCHES + sprd_drm.REFRESH_PATCHES)
 
 
 def words(table):
@@ -65,13 +72,14 @@ def fake_module():
     return bytes(ko), hashlib.sha256(ko).hexdigest()
 
 
-def patched(all_modes, env=None, wide=None, wide_mp=None):
-    """fake_module() and patch_module(it, all_modes, wide, wide_mp), with THIMSY_DP_ALL_MODES only as ENV sets it."""
+def patched(all_modes, env=None, wide=None, wide_mp=None, **switches):
+    """fake_module() and patch_module(it, all_modes, wide, wide_mp, the other SWITCHES by name), with
+    THIMSY_DP_ALL_MODES only as ENV sets it."""
     ko, sha = fake_module()
     with mock.patch.object(sprd_drm, "MODULE_SHA256", sha), mock.patch.dict(os.environ):
         os.environ.pop("THIMSY_DP_ALL_MODES", None)
         os.environ.update(env or {})
-        return ko, sprd_drm.patch_module(ko, all_modes, wide, wide_mp)
+        return ko, sprd_drm.patch_module(ko, all_modes, wide, wide_mp, **switches)
 
 
 def word(ko, addr):
@@ -116,6 +124,76 @@ SAME_AS_B = {0x32968, 0x3296c}
 # the patched module, "<symbol>" and "// comment" parts left out, branch targets as
 # 0x...; b.cs is b.hs). tests/a64.py decodes the words to the same text.
 DISASSEMBLY = {
+    "PATCHES": {
+        0x8cdc: "ldr w10, [x19, #56]",            # mode_valid: the clock, in kHz
+        0x8ce0: "cmp w10, #0x49, lsl #12",
+        0x8ce4: "b.hi 0x8dd8",                    # above 299008: MODE_CLOCK_HIGH
+        0x8ce8: "b 0x8db8",                       # the link check
+        0x8d04: "b.ne 0x8d90",                    # not CEA 1080p60: the stub
+        0x8d18: "b.ne 0x8d90",
+        0x8d88: "b.ne 0x8d90",
+        0x8d8c: "b 0x8e48",                       # CEA 640x480: user-defined
+        0x8d90: "ldr w8, [x19, #52]",             # the stub: the type
+        0x8d94: "tbz w8, #3, 0x8e54",             # not preferred: MODE_OK
+        0x8d98: "and w8, w8, #0xfffffff7",        # preferred becomes user-defined
+        0x8d9c: "orr w8, w8, #0x20",
+        0x8da0: "b 0x8e50",
+        0x8db8: "ldr x11, [x20, #1936]",          # the link check: dptx
+        0x8dbc: "cbz x11, 0x8e24",
+        0x8dc0: "add x11, x11, #0x1, lsl #12",
+        0x8dc4: "ldrb w12, [x11, #343]",          # the trained rate
+        0x8dc8: "ldrb w13, [x11, #344]",          # the trained lanes
+        0x8dcc: "cbz w13, 0x8e24",                # never trained: the width check
+        0x8dd0: "mov w14, #0xa2",
+        0x8dd4: "b 0x8df0",
+        0x8dd8: "ldp x29, x30, [sp, #64]",        # return MODE_CLOCK_HIGH
+        0x8ddc: "ldp x20, x19, [sp, #80]",
+        0x8de0: "? f85f8e5e",                     # ldr x30, [x18, #-8]! (not in a64.py)
+        0x8de4: "mov w0, #0xf",
+        0x8de8: "add sp, sp, #0x60",
+        0x8dec: "ret",
+        0x8df0: "mov w15, #0x10e",                # MB/s a lane: 162 at rate 0, else 270 * rate
+        0x8df4: "mul w15, w15, w12",
+        0x8df8: "cmp w12, #0x0",
+        0x8dfc: "csel w14, w14, w15, eq",
+        0x8e00: "mul w14, w14, w13",
+        0x8e04: "mov w15, #0x3e8",
+        0x8e08: "b 0x8e14",
+        0x8e14: "mul w14, w14, w15",              # what the link carries
+        0x8e18: "add w15, w10, w10, lsl #1",      # what the mode needs: 3 bytes a pixel
+        0x8e1c: "cmp w15, w14",
+        0x8e20: "b.hi 0x8dd8",
+        0x8e24: "ldr w15, [x19, #60]",            # the width check
+        0x8e28: "cmp w15, #0xf00",
+        0x8e2c: "b.cs 0x8dd8",
+        0x8e30: "b 0x8e3c",
+        0x8e3c: "ldr w8, [x19, #52]",
+        0x8e40: "b 0x8cec",                       # the CEA code checks
+        0x90f4: "ldr x8, [x22, #128]",            # encoder_mode_set: the framebuffer's format
+        0x90f8: "ldr x8, [x8, #1240]",
+        0x90fc: "ldr x8, [x8, #16]",
+        0x9100: "cbz x8, 0x913c",                 # no framebuffer: RGB
+        0x9104: "ldr x8, [x8, #72]",
+        0x9108: "ldr w10, [x8]",
+        0x910c: "mov w8, #0x1",
+        0x9110: "mov w9, #0x564e",                # NV12
+        0x9114: "movk w9, #0x3231, lsl #16",
+        0x9118: "cmp w10, w9",
+        0x911c: "b.eq 0x9140",
+        0x9120: "mov w9, #0x3050",                # P010
+        0x9124: "movk w9, #0x3031, lsl #16",
+        0x9128: "cmp w10, w9",
+        0x912c: "b.ne 0x913c",
+        0x9130: "mov w9, #0xa",
+        0x9134: "b 0x9144",
+        0x9138: "nop",
+        0x913c: "mov w8, wzr",
+        0x9140: "mov w9, #0x8",
+    },
+    "HPD_PATCHES": {
+        0x89b4: "eor w8, w8, w8, lsr #1",         # pd_event while off: hpd 1 and 2 power up
+        0x89b8: "tbz w8, #0, 0x8b1c",
+    },
     "IRQ_GUARD_PATCHES": {
         0x87ec: "b 0x329b0",                      # bind: to the Type-C mask
         0x89f4: "b 0x3292c",                      # pd_event on: glb->enable, then the flag
@@ -443,7 +521,7 @@ TEST41_SHA256 = "489154a1964a890dc682ed8bd5c87cf618e55d005188d1b32390277e2df3a92
 
 class SprdDrm(util.TestCase):
     """The patch without the 4K switches: UHD and Y420 are pinned off here, so "the default" in
-    these tests is MOD-M's family. The shipped default (UHD and Y420 on) is SprdDrmUhdY420's.
+    these tests is MOD-M's family. The module that ships, nothing pinned, is test_sprd_drm_shipped.py's.
     Fix F (IRQ_LOCK) and fix G (DP_GONE) are pinned off too, so these are the modules test 42 built; SprdDrmIrqLock
     tests fix F on top of them. EDID1440 (build 44 test) is pinned off as well;
     test_sprd_drm_edid1440.py tests it."""
@@ -454,6 +532,11 @@ class SprdDrm(util.TestCase):
                                   DP_GONE=False)
         pin.start()
         self.addCleanup(pin.stop)
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        for k in ("THIMSY_DP_ALL_MODES", "THIMSY_DP_REFRESH", "THIMSY_DP_EDID1440"):
+            os.environ.pop(k, None)
 
     def test_patch_table(self):
         for all_modes, wide, wide_mp in VARIANTS:
@@ -488,6 +571,26 @@ class SprdDrm(util.TestCase):
                          or hasattr(sprd_drm, "ALL_MODES"))
         self.assertEqual(sprd_drm.WIDE_PATCHES, [sprd_drm.P2, sprd_drm.FLIP])
         self.assertEqual(sprd_drm.WIDE_MP_PATCHES, [sprd_drm.MP, sprd_drm.TH40])
+
+    def test_original_words(self):
+        """What the tables say of the stock module, pinned where it is not at hand (CI): its sha256,
+        where .text starts, and the stock word at every patched address, on which all tables agree.
+        test_real_module checks the same against the module itself. After a change to a table's
+        original words run it with THIMSY_NEED_VENDOR_MODULES=1 before the digest here changes."""
+        self.assertEqual(sprd_drm.MODULE_SHA256, "4d60c3c021bdd779cd55502b73fbe849eb2e773f7b9671dbd843444d8ce5f932")
+        self.assertEqual(sprd_drm.TEXT_OFFSET, 0x30000)
+        stock = {}
+        for addr, old, _ in all_sites():
+            for i, w in enumerate(old):
+                self.assertEqual(stock.setdefault(addr + 4 * i, w), w, hex(addr + 4 * i))
+        text = "".join("%x %08x\n" % t for t in sorted(stock.items()))
+        self.assertEqual((len(stock), hashlib.sha256(text.encode()).hexdigest()), (658, "f72cf8ac69a470eb69a540a5211a3ac589e38ddc7f7af7bb82126572db0ae9fe"))
+        # Every variant is made of these tables only.
+        for kw in ({}, {"y420_guard": True, "refresh": True, "irq_lock": True, "dp_gone": True, "edid1440": True,
+                        "uhd": True, "y420": True}):
+            for all_modes in (False, True):
+                for addr, old, _ in sprd_drm.patches(all_modes, **kw):
+                    self.assertEqual(old, [stock[addr + 4 * i] for i in range(len(old))], hex(addr))
 
     def test_wide_table(self):
         """Which table wide and wide_mp give: P2, FLIP and the mode table's fourth record with
@@ -827,6 +930,18 @@ class SprdDrm(util.TestCase):
             (0x8c1c, 0xa9be7bfd): "? a9be7bfd",
             (0x8cac, 0xa8c27bfd): "? a8c27bfd",
             (0x0, 0x00000000): "? 00000000",
+            # Encodings the architecture reserves (the CPU takes them as undefined), each one bit from
+            # a word it knows: add with shift 2, add and sub of a register shifted by "ror", movz, movn
+            # and movk of a w register's upper half, w registers shifted by 32, a w bitmask with N set.
+            (0x0, 0x918142b5): "? 918142b5",
+            (0x0, 0x0bca054f): "? 0bca054f",
+            (0x0, 0x4bca054f): "? 4bca054f",
+            (0x0, 0x52c00028): "? 52c00028",
+            (0x0, 0x12c00028): "? 12c00028",
+            (0x0, 0x72c64629): "? 72c64629",
+            (0x0, 0x0b0a814f): "? 0b0a814f",
+            (0x0, 0x2a09816b): "? 2a09816b",
+            (0x0, 0x12401d08): "? 12401d08",
         }
         for (addr, w), want in cases.items():
             self.assertEqual(a64.disassemble(addr, w), want, hex(w))
@@ -976,6 +1091,10 @@ class SprdDrm(util.TestCase):
             self.assertEqual([word(without, a) for a in (0x9208, 0x9550, 0x331fc, 0x32970)],
                              [0xb9000109, 0x392e42a8, 0x2a0a0108, 0xb94d054b])
             self.assertEqual(word(without, 0x32998), 0x910003fd)
+            # Without it none of its words is written, its caves in vendor code included.
+            guard = words(sprd_drm.IRQ_GUARD_PATCHES)
+            self.assertEqual({a: word(without, a) for a in IRQ_MASK_SITES},
+                             {a: guard.get(a, word(ko, a)) for a in IRQ_MASK_SITES})
             self.assertEqual(word(sprd_drm.patch_module(ko, False), 0x9208), 0x1400a5ae)
 
     def run_ien(self, out, pc, ends, regs, mem):
@@ -989,6 +1108,7 @@ class SprdDrm(util.TestCase):
             return regs[r[1:]] & (0xffffffff if r[0] == "w" else (1 << 64) - 1)
 
         def put(r, v):
+            self.assertIn(r[1:], ("8", "9", "10", "11"), "fixes B and E may write x8-x11 only")
             regs[r[1:]] = v & (0xffffffff if r[0] == "w" else (1 << 64) - 1)
         for _ in range(64):
             if pc in ends:
@@ -1044,6 +1164,10 @@ class SprdDrm(util.TestCase):
                 self.assertEqual([t for t in trace if t[0] == "str"],
                                  [("str", base + 0x300, 0x1234), ("str", ien, 0), ("str", enc, 0)])
                 self.assertEqual(trace[2], ("ldr", ien, 0))
+                # No glb->disable: IEN and the flag are cleared all the same, then past the call.
+                pc, bare = self.run_ien(out, 0x9208, {0x921c, 0x923c},
+                                        {"19": dp, "8": base + 0x300, "9": 0x1234}, memory(1, pd_on, 0))
+                self.assertEqual((pc, bare[:-1], bare[-1]), (0x923c, trace[:-1], ("ldr", glb + 16, 0)))
             # encoder_enable's end: x21 the sprd_dp, w8 = 1 (0x954c), the flag set at 0x32960.
             for pd_on in (0, 1):
                 pc, trace = self.run_ien(out, 0x9550, {0x9554}, {"21": dp, "8": 1}, memory(1, pd_on))
@@ -1058,8 +1182,10 @@ class SprdDrm(util.TestCase):
                 self.assertEqual(trace[4], ("ldr", ien, 0x15 if enc_on else 0))
                 self.assertEqual((mem[pd], mem[enc]), (1, enc_on))
             # No glb->disable: past the call, as the vendor's cbz did.
-            pc, _ = self.run_ien(out, 0x8a94, {0x8aa4, 0x8ac4}, {"20": dp}, memory(0, 1, 0))
-            self.assertEqual(pc, 0x8ac4)
+            for enc_on in (0, 1):
+                pc, trace = self.run_ien(out, 0x8a94, {0x8aa4, 0x8ac4}, {"20": dp}, memory(enc_on, 1, 0))
+                self.assertEqual(pc, 0x8ac4)
+                self.assertEqual([t for t in trace if t[0] == "str"], [("str", ien, 0x15 if enc_on else 0)])
             # dptx_core_init: IEN = w10 (0x95), no longer w8 (its reset value) | w10.
             self.assertEqual(a64.disassemble(0x331fc, word(out, 0x331fc)), "mov w8, w10")
 
@@ -1102,6 +1228,7 @@ class SprdDrm(util.TestCase):
             _, out = patched(False, env)
             self.assertEqual(word(out, 0x8ce8), B_LINK, value)
             self.assertEqual(word(out, 0x90f0), CBZ_BYPASS, value)
+            self.assertEqual(patched(True, env)[1], patched(True)[1], value)
 
     def test_wrong_module(self):
         with self.assertRaises(SystemExit) as e:
@@ -1192,10 +1319,7 @@ class SprdDrm(util.TestCase):
 
     def test_real_module(self):
         """Every variant of the real module, when the build's copy of it is at hand."""
-        path = os.path.join(util.ROOT, "out", ".dock", "work", "dpmodes-kernel", "sprd-drm.orig.ko")
-        if not os.path.isfile(path):
-            self.skipTest("no %s" % path)
-        ko = util.slurp(path)
+        ko = util.slurp(util.vendor_file(self, STOCK))
         self.assertEqual(hashlib.sha256(ko).hexdigest(), sprd_drm.MODULE_SHA256)
         want = {(False, False, False): PLAIN_SHA256, (False, True, True): PLAIN_SHA256,
                 (True, False, False): ALL_MODES_SHA256, (True, False, True): ALL_MODES_SHA256,
@@ -1213,9 +1337,7 @@ class SprdDrm(util.TestCase):
         the original words) is the 1.2 module, patching it gives the pinned modules, and test 41's
         differs from the new all_modes one only in the new words."""
         path = os.path.join(util.ROOT, "out", "dp-evidence", "sprd-drm-test41.ko")
-        if not os.path.isfile(path):
-            self.skipTest("no %s" % path)
-        test41 = util.slurp(path)
+        test41 = util.slurp(util.vendor_file(self, path))
         self.assertEqual(hashlib.sha256(test41).hexdigest(), TEST41_SHA256)
         stock = bytearray(test41)
         for addr, old, _ in sprd_drm.patches(True, False, False):
@@ -1260,9 +1382,7 @@ class SprdDrm(util.TestCase):
         MP's and TH40's are the same; and without wide it differs from the default only in
         those, and the mode table's counts."""
         path = os.path.join(util.ROOT, "out", "dp-evidence", "test42", "modq", "sprd-drm-MOD-Q-nobg.ko")
-        if not os.path.isfile(path):
-            self.skipTest("no %s" % path)
-        test42 = util.slurp(path)
+        test42 = util.slurp(util.vendor_file(self, path))
         self.assertEqual(hashlib.sha256(test42).hexdigest(), MOD_Q_NOBG_SHA256)
         stock = bytearray(test42)
         for addr, old, _ in sprd_drm.patches(True, True, True):
@@ -1313,9 +1433,7 @@ class SprdDrm(util.TestCase):
         check kept), without TH40 and with fix C instead of the mode table: it differs from the
         default only there."""
         path = os.path.join(util.ROOT, "out", "dp-evidence", "test42", "sprd-drm-MOD-P.ko")
-        if not os.path.isfile(path):
-            self.skipTest("no %s" % path)
-        mod_p = util.slurp(path)
+        mod_p = util.slurp(util.vendor_file(self, path))
         self.assertEqual(hashlib.sha256(mod_p).hexdigest(), MOD_P_SHA256)
         stock = bytearray(mod_p)
         for addr, old, _ in sprd_drm.patches(True):
@@ -1338,10 +1456,7 @@ class SprdDrm(util.TestCase):
         no alternative or static-key (jump label) site is a fix B or E word, so nothing rewrites
         them at load or run time (the readl alternatives in the dead functions, 0x3284c, 0x328bc,
         0x32918, 0x32954, 0x329ac and 0x329ec, stay unpatched and unrun)."""
-        path = os.path.join(util.ROOT, "out", ".dock", "work", "dpmodes-kernel", "sprd-drm.orig.ko")
-        if not os.path.isfile(path):
-            self.skipTest("no %s" % path)
-        ko = util.slurp(path)
+        ko = util.slurp(util.vendor_file(self, STOCK))
         self.assertEqual(hashlib.sha256(ko).hexdigest(), sprd_drm.MODULE_SHA256)
         text_of = {a: a64.disassemble(a, word(ko, a)) for a in (
             0x9200, 0x9204, 0x9208, 0x921c, 0x92e8, 0x950c, 0x9524, 0x954c, 0x9550, 0x9558,
@@ -1403,6 +1518,7 @@ class SprdDrm(util.TestCase):
             clock, hd, hss, hse, ht, hskew, vd, vss, vse, vt, vscan, flags = r[4:16]
             vrefresh, type_, size, rate = r[16:20]
             self.assertEqual((hskew, vscan), (0, 0))
+            self.assertEqual(rate & 0x7fffff00, 0, name)    # the rate, the exact-size bit, nothing else
             self.assertEqual(round(clock * 1000 / (ht * vt)), vrefresh, name)
             self.assertEqual(297000 % clock, 0, name)
             got.append((name, clock, (hd, hss, hse, ht), (vd, vss, vse, vt), flags, vrefresh, type_,
@@ -1441,8 +1557,9 @@ class SprdDrm(util.TestCase):
         class Machine:
             """The patched module's code and table, a connector with its probed-mode list, and
             drm_mode_create and drm_mode_probed_add."""
-            def __init__(m, out, create_fails=False):
-                m.out, m.mem, m.modes, m.create_fails = out, {}, [], create_fails
+            def __init__(m, out, creates=None):
+                # CREATES: how many times drm_mode_create works (None: always)
+                m.out, m.mem, m.modes, m.creates = out, {}, [], creates
                 m.store(conn, 8, dev)
                 m.store(head, 8, head)
                 m.store(head + 8, 8, head)
@@ -1486,16 +1603,19 @@ class SprdDrm(util.TestCase):
 
             def run(m, pc, regs, ends):
                 """Steps from PC until one of ENDS; returns the pc and the registers."""
-                flags = (0, 0, 0)                           # z, c, (n and v unused by the code)
+                flags = None                                # z, c, (n and v unused by the code)
 
                 def get(r):
                     if r in ("wzr", "xzr"):
                         return 0
-                    v = regs.get(r if r == "sp" else "x" + r[1:], 0)
+                    name = r if r == "sp" else "x" + r[1:]
+                    self.assertIn(name, regs, "read before anything set it")
+                    v = regs[name]
                     return v & 0xffffffff if r[0] == "w" else v
 
                 def put(r, v):
                     if r not in ("wzr", "xzr"):
+                        self.assertNotIn(r[1:], ("18", "26", "27", "28", "29"), "saved nowhere")
                         regs[r if r == "sp" else "x" + r[1:]] = v & (0xffffffff if r[0] == "w" else (1 << 64) - 1)
 
                 def compare(a, b, bits):
@@ -1503,6 +1623,7 @@ class SprdDrm(util.TestCase):
                     return (int((a - b) & mask == 0), int(a & mask >= b & mask), 0)
 
                 def holds(c):
+                    self.assertIsNotNone(flags, "a call may have changed the flags")
                     z, cy, _ = flags
                     return {"eq": z, "ne": not z, "cs": cy, "cc": not cy}[c]
 
@@ -1513,15 +1634,17 @@ class SprdDrm(util.TestCase):
                     if pc in ends:
                         return pc, regs
                     if pc in (create, probed_add):
+                        result = 0x5a5a5a5a5a5a5a5a
                         if pc == create:                    # drm_mode_create(dev): a zeroed mode
                             self.assertEqual(regs["x0"], dev)
-                            regs["x0"] = 0 if m.create_fails else m.new_mode()
+                            result = 0 if m.creates == 0 else m.new_mode()
+                            m.creates = m.creates and m.creates - 1
                         else:                               # drm_mode_probed_add(connector, mode)
                             self.assertEqual(regs["x0"], conn)
                             m.add_tail(regs["x1"])
-                        for r in list(range(1, 19)):        # what a call may change (not x18)
-                            if r != 18:
-                                regs["x%d" % r] = 0x5a5a5a5a5a5a5a5a
+                        for r in range(18):                 # what a call may change: x0-x17, the flags
+                            regs["x%d" % r] = 0x5a5a5a5a5a5a5a5a
+                        regs["x0"], flags = result, None
                         pc = regs["x30"]
                         continue
                     self.assertTrue(0x202b4 <= pc < 0x20414 or 0x2497c <= pc < 0x249e0, hex(pc))
@@ -1570,8 +1693,11 @@ class SprdDrm(util.TestCase):
                             put(r, m.load(addr + n * i, n))
                     elif op in ("str", "stp"):
                         n = 8 if args[0][0] == "x" else 4
-                        for i, r in enumerate(args):
-                            m.store(addr + n * i, n, get(r))
+                        for i, r in enumerate(args):        # into a mode, or its own stack frame
+                            a = addr + n * i
+                            self.assertTrue(all(b in m.mem for b in range(a, a + n))
+                                            or regs.get("sp", sp) <= a < sp, hex(a))
+                            m.store(a, n, get(r))
                     elif op == "blr":
                         pc, regs["x30"] = get(args[0]), pc
                         self.assertIn(pc, (create, probed_add))
@@ -1616,17 +1742,21 @@ class SprdDrm(util.TestCase):
             ("no EDID", None, [0, 1], [0, 1]),
         ]
         saved = {"x%d" % r: 0x1000 + r for r in range(21, 26)}
+
+        def list_modes(m, edid):
+            before = []
+            for clock, h, v, flags in edid or []:
+                a = m.new_mode()
+                for off, value in zip(range(56, 104, 4), [clock, *h, 0, *v, 0, flags]):
+                    m.store(a + off, 4, value)
+                m.store(a + 188, 4, 2)                      # HDMI_PICTURE_ASPECT_16_9, as a CEA mode has
+                m.add_tail(a)
+                before.append(a)
+            return before
         for name, edid, four, three in cases:
             for wide, want in ((True, four), (False, three)):
                 m = Machine(patched(True, wide=wide, wide_mp=False)[1])
-                before = []
-                for clock, h, v, flags in edid or []:
-                    a = m.new_mode()
-                    for off, value in zip(range(56, 104, 4), [clock, *h, 0, *v, 0, flags]):
-                        m.store(a + off, 4, value)
-                    m.store(a + 188, 4, 2)                  # HDMI_PICTURE_ASPECT_16_9, as a CEA mode has
-                    m.add_tail(a)
-                    before.append(a)
+                before = list_modes(m, edid)
                 # From the hook (after drm_add_edid_modes, w0 its count; or after "get edid
                 # failed", x20 left over) to 0x8c80: kfree(x20), return w19.
                 hook = 0x8c7c if edid is not None else 0x8ca0
@@ -1655,20 +1785,29 @@ class SprdDrm(util.TestCase):
                 for a in m.listed():
                     m.store(a + 180, 4, 0x77)
                     m.store(a + 52, 4, 0x48)                # driver | preferred
+                    others = dict(m.mem)
+                    timing = m.timing(a)
                     pc, regs = m.run(0x2497c, {"x19": a, "x20": conn, "x10": m.load(a + 56, 4), **saved},
                                      {0x8db8, 0x8dd8})
-                    match = [r for r in records[:4 if wide else 3] if r[4:16] == m.timing(a)]
+                    # Its vrefresh and type are all it may change, in this mode or any other.
+                    self.assertLessEqual({b for b in m.mem if m.mem[b] != others.get(b)},
+                                         {*range(a + 180, a + 184), *range(a + 52, a + 56)})
+                    self.assertFalse({"sp", "x30"} & set(regs))
+                    match = [r for r in records[:4 if wide else 3] if r[4:16] == timing]
                     self.assertEqual(pc, 0x8db8 if match else 0x8dd8, (name, wide, m.timing(a)))
                     self.assertEqual((m.load(a + 180, 4), m.load(a + 52, 4)),
                                      (match[0][16], match[0][17]) if match else (0x77, 0x48))
                     self.assertEqual((regs["x10"], regs["x19"], regs["x20"]), (m.load(a + 56, 4), a, conn))
                     self.assertEqual({r: regs[r] for r in saved}, saved)
-        # drm_mode_create failing: nothing is added, the count stays, and it still returns.
-        m = Machine(patched(True)[1], create_fails=True)
-        a = m.new_mode()
-        m.add_tail(a)
-        pc, regs = m.run(0x202bc, {"x0": 1, "x19": conn, "x20": 0xedd0000, "sp": sp, "x30": 0x8c18}, {0x8c80})
-        self.assertEqual((m.listed(), regs["x19"], regs["sp"]), ([a], 1, sp))
+        # drm_mode_create failing from its Nth call on: the records before it are added and counted, the
+        # rest left out, and it still returns.
+        for n in range(4):
+            m = Machine(patched(True)[1], creates=n)
+            before = list_modes(m, cases[0][1])
+            pc, regs = m.run(0x202bc, {"x0": len(before), "x19": conn, "x20": 0xedd0000, "sp": sp, "x30": 0x8c18,
+                                       **saved}, {0x8c80})
+            self.assertEqual([m.timing(a) for a in m.listed()[len(before):]], [r[4:16] for r in records[:n]])
+            self.assertEqual((regs["x19"], regs["sp"], {r: regs[r] for r in saved}), (len(before) + n, sp, saved))
 
     def test_relocations(self):
         """In the real module: no relocation applies to a word any variant patches; the words at
@@ -1676,10 +1815,7 @@ class SprdDrm(util.TestCase):
         nothing refers to the mode table's three pieces but the CFI jump-table slots of the
         sharkl3, sharkl5 and sharkl5pro display controllers' core ops, and no branch outside
         them goes in."""
-        path = os.path.join(util.ROOT, "out", ".dock", "work", "dpmodes-kernel", "sprd-drm.orig.ko")
-        if not os.path.isfile(path):
-            self.skipTest("no %s" % path)
-        ko = util.slurp(path)
+        ko = util.slurp(util.vendor_file(self, STOCK))
         self.assertEqual(hashlib.sha256(ko).hexdigest(), sprd_drm.MODULE_SHA256)
         shoff, = struct.unpack_from("<Q", ko, 0x28)
         shnum, shstrndx = struct.unpack_from("<HH", ko, 0x3c)
@@ -1764,6 +1900,7 @@ class SprdDrm(util.TestCase):
 # out/dp-evidence/test42/y420/guardfix/) and without it (MOD-Y1: 3840x2160@60 4:2:0 on the TV, Y1).
 # Those with fix E (the defaults; Y420_NOGUARD is MOD-Y1-E, out/dp-evidence/test42/irqfix/), and
 # without it (irq_mask=False: MOD-K, the guard fix and MOD-Y1 as test 42 ran them).
+MOD_Y1_E = os.path.join(util.ROOT, "out", "dp-evidence", "test42", "irqfix", "sprd-drm-MOD-Y1-E.ko")
 UHD_SHA256 = "383035264e5850cfa6dbfe7126f7ff7a4271103b44ed3a1df7ec8d5780edbad4"
 Y420_SHA256 = "136739e9a77b3ef325914035649b5bb6d32521bcf01b098438f81ad3008774d6"
 Y420_NOGUARD_SHA256 = "6eefac5870ad4b48062fb150a76ff479ee78bbdfb05a48455bfbd386713caada"
@@ -1805,10 +1942,7 @@ class SprdDrmUhdY420(util.TestCase):
         os.environ.pop("THIMSY_DP_EDID1440", None)
 
     def stock(self):
-        path = os.path.join(util.ROOT, "out", ".dock", "work", "dpmodes-kernel", "sprd-drm.orig.ko")
-        if not os.path.isfile(path):
-            self.skipTest("no %s" % path)
-        ko = util.slurp(path)
+        ko = util.slurp(util.vendor_file(self, STOCK))
         self.assertEqual(hashlib.sha256(ko).hexdigest(), sprd_drm.MODULE_SHA256)
         return ko
 
@@ -1852,18 +1986,19 @@ class SprdDrmUhdY420(util.TestCase):
         one, the module test 42 ships, and differs from MOD-Y1 in fix E's words only."""
         ko = self.stock()
         path = os.path.join(util.ROOT, "out", "dp-evidence", "test42", "mody", "sprd-drm-MOD-Y1.ko")
-        if not os.path.isfile(path):
-            self.skipTest("no %s" % path)
-        y1 = util.slurp(path)
+        y1 = util.slurp(util.vendor_file(self, path))
         self.assertEqual(sprd_drm.patch_module(ko, True, uhd=True, y420=True, y420_guard=False, irq_mask=False), y1)
         e = sprd_drm.patch_module(ko, True, uhd=True, y420=True, y420_guard=False)
         self.assertEqual(hashlib.sha256(e).hexdigest(), Y420_NOGUARD_SHA256)
         self.assertEqual(sprd_drm.patch_module(ko, True), e)
         self.assertEqual({i - sprd_drm.TEXT_OFFSET for i in range(0, len(y1), 4) if y1[i:i + 4] != e[i:i + 4]},
                          IRQ_MASK_SITES - SAME_AS_B)
-        built = os.path.join(util.ROOT, "out", "dp-evidence", "test42", "irqfix", "sprd-drm-MOD-Y1-E.ko")
-        if os.path.isfile(built):
-            self.assertEqual(util.slurp(built), e)
+
+    def test_mod_y1_e_as_built(self):
+        """The module that ran on the Cube in test 42 is the one the tables give (with fixes F and G and
+        EDID1440 pinned off)."""
+        built = util.vendor_file(self, MOD_Y1_E)
+        self.assertEqual(util.slurp(built), sprd_drm.patch_module(self.stock(), True))
 
     def test_swaps_chain(self):
         """Each Y420 swap replaces the word UHD put there, and each UHD swap a MOD-M word."""
@@ -1882,8 +2017,12 @@ class SprdDrmUhdY420(util.TestCase):
             rec = new[:20]
             self.assertEqual(rec, sprd_drm._record(*mode))
             self.assertEqual(rec[4:16], [mode[1]] + list(mode[2]) + [0] + list(mode[3]) + [0, 5])
-        self.assertEqual(sprd_drm.UHD_MODE[1:3], (297000, (3840, 4016, 4104, 4400)))
-        self.assertEqual(sprd_drm.Y420_MODE[1], 594000)
+        # The words themselves: "3840x2160", CTA-861's timing with +hsync +vsync, 30 and 60 Hz, driver
+        # and user-defined, and the gate (the EDID lists exactly 3840x2160 at 29 or 59 Hz or more).
+        timing = [0xf00, 0xfb0, 0x1008, 0x1130, 0, 0x870, 0x878, 0x882, 0x8ca, 0, 5]
+        name = [0x30343833, 0x36313278, 0x30, 0]
+        self.assertEqual(sprd_drm.UHD_PATCH[2][:20], name + [297000] + timing + [30, 0x60, 0x08700f00, 0x8000001d])
+        self.assertEqual(sprd_drm.Y420_PATCH[2][:20], name + [594000] + timing + [60, 0x60, 0x08700f00, 0x8000003b])
 
     def test_code_words(self):
         """Every new code word decodes; branches and adr's go where the comments say."""
@@ -1991,10 +2130,7 @@ class SprdDrmIrqLock(util.TestCase):
         os.environ.pop("THIMSY_DP_EDID1440", None)
 
     def stock(self):
-        path = os.path.join(util.ROOT, "out", ".dock", "work", "dpmodes-kernel", "sprd-drm.orig.ko")
-        if not os.path.isfile(path):
-            self.skipTest("no %s" % path)
-        ko = util.slurp(path)
+        ko = util.slurp(util.vendor_file(self, STOCK))
         self.assertEqual(hashlib.sha256(ko).hexdigest(), sprd_drm.MODULE_SHA256)
         return ko
 
@@ -2019,10 +2155,10 @@ class SprdDrmIrqLock(util.TestCase):
                 with mock.patch.object(sprd_drm, "IRQ_LOCK", False):
                     self.assertEqual(sprd_drm.patches(*v, **kw), without, v)
                     self.assertEqual(sprd_drm.patches(*v, irq_lock=True, **kw), want, v)
-            # No overlap with any other patch.
-            sites = [(a, a + 4 * len(o)) for a, o, _ in sprd_drm.patches(*v, **kw)]
-            for (_, end), (start, _) in zip(sites, sites[1:]):
-                self.assertLessEqual(end, start, v)
+                # No overlap with any other patch.
+                sites = [(a, a + 4 * len(o)) for a, o, _ in want]
+                for (_, end), (start, _) in zip(sites, sites[1:]):
+                    self.assertLessEqual(end, start, v)
         # The vendor's flag clear is the cave's first word, as it was at 0x8adc.
         hook, _, unlock = sprd_drm.IRQ_LOCK_PATCHES
         self.assertEqual((hook[1], unlock[2][0]), ([0x392ee69f], 0x392ee69f))
@@ -2056,7 +2192,8 @@ class SprdDrmIrqLock(util.TestCase):
 
     def run_model(self, out, pc, ends, regs, mem):
         """Runs OUT's words from PC (tests/a64.py's text) to one of ENDS on a model of the memory MEM
-        {address: value}; a call to MUTEX_LOCK or MUTEX_UNLOCK is logged and returns to x30.
+        {address: value}; a call to MUTEX_LOCK or MUTEX_UNLOCK is logged and returns to x30, with x0-x17
+        gone as a call may leave them. A register nothing has set can't be read.
         Returns the pc and every call, load and store [(op, address, value)]."""
         trace = []
         mask = {"w": 0xffffffff, "x": (1 << 64) - 1}
@@ -2071,6 +2208,8 @@ class SprdDrmIrqLock(util.TestCase):
                 return pc, trace
             if pc in (MUTEX_LOCK, MUTEX_UNLOCK):
                 trace.append(("lock" if pc == MUTEX_LOCK else "unlock", regs["0"], None))
+                for r in range(18):
+                    regs.pop(str(r), None)
                 pc = regs["30"]
                 continue
             op, _, rest = a64.disassemble(pc, word(out, pc)).partition(" ")
@@ -2137,6 +2276,7 @@ class SprdDrmIrqLock(util.TestCase):
                     self.assertEqual(pc, 0x8aa4 if glb_disable else 0x8ac4)
                     self.assertEqual(trace[:3], [("ldr", dp + 2984, dptx), ("ldr", 0x37528, 0x94100000),
                                                  ("lock", dptx, None)])
+                    self.assertFalse([t for t in trace[3:] if t[0] in ("lock", "unlock")])   # held from here on
                     stores = [t for t in trace if t[0] == "str"]
                     self.assertEqual(stores, [("str", ien, (0x15 if enc_on else 0) if irq_mask else 0xffffff7f)])
                     self.assertEqual(mem[pd], 1)                # still set through glb->disable
@@ -2150,27 +2290,26 @@ class SprdDrmIrqLock(util.TestCase):
         patch_vendor_boot.py): with fix F, MOD-Y1-E with fix F with all_modes, the plain module with
         fix F without; with IRQ_LOCK = False, the modules up to build 42 (RELEASE_NOLOCK_SHA256:
         MOD-Y1-E and the plain one). The wiring is checked on a stand-in module, so a fresh clone
-        without the stock one checks it too (the fake module can't hold UHD and Y420's overlapping
-        sites, so they are off here)."""
+        without the stock one checks it too, with every switch as the release has it."""
         self.assertEqual(sprd_drm.RELEASE_SHA256, {True: RELEASE_EDID1440_SHA256, False: PLAIN_F_SHA256})
         self.assertEqual(sprd_drm.TABLE1440_SHA256, RELEASE_F_SHA256)
         self.assertEqual(sprd_drm.RELEASE_NOLOCK_SHA256, {True: Y420_NOGUARD_SHA256, False: PLAIN_SHA256})
-        self.assertIn("out = {MODULE: patch_release, ",
-                      util.slurp(os.path.join(util.ROOT, "scripts", "patch_vendor_dlkm.py"), text=True))
-        self.assertIn("patch_release(cpio[off:off + size], all_modes=False)",
-                      util.slurp(os.path.join(util.ROOT, "scripts", "patch_vendor_boot.py"), text=True))
+        # vendor_dlkm's rebuild calls patch_release itself; recovery's call, with all_modes=False, is
+        # VendorBootFooter.test_resign_carries_the_footer_over's.
+        self.assertIs(dlkm.changes(False, True)[dlkm.MODULE], dlkm.patch_release)
+        for script in (dlkm, vboot):
+            self.assertEqual((script.MODULE, script.patch_release.__name__, script.patch_release.__module__),
+                             ("lib/modules/sprd-drm.ko", "patch_release", "sprd_drm"))
         ko, sha = fake_module()
         never = {True: "1" * 64, False: "1" * 64}
-        # EDID1440 is off here too (its caves aren't in the stand-in); with it off and fix F on, the
-        # all_modes pin is TABLE1440_SHA256 (test_sprd_drm_edid1440.py checks the wiring with it on).
-        with mock.patch.multiple(sprd_drm, MODULE_SHA256=sha, UHD=False, Y420=False, EDID1440=False):
+        # With EDID1440 off the all_modes pin is TABLE1440_SHA256: test_sprd_drm_edid1440.py's.
+        with mock.patch.multiple(sprd_drm, MODULE_SHA256=sha, TABLE1440_SHA256="1" * 64):
             for lock in (True, False):
                 name, other = ("RELEASE_SHA256", "RELEASE_NOLOCK_SHA256")[::1 if lock else -1]
                 for all_modes in (True, False):
                     out = sprd_drm.patch_module(ko, all_modes, irq_lock=lock)
                     pins = {all_modes: hashlib.sha256(out).hexdigest(), not all_modes: "0" * 64}
-                    table = {"TABLE1440_SHA256": pins[True] if lock else "1" * 64}
-                    with mock.patch.multiple(sprd_drm, IRQ_LOCK=lock, **{name: pins, other: never}, **table):
+                    with mock.patch.multiple(sprd_drm, IRQ_LOCK=lock, **{name: pins, other: never}):
                         self.assertEqual(sprd_drm.patch_release(ko, all_modes), out)
                         env = {"THIMSY_DP_ALL_MODES": "1" if all_modes else "0"}
                         with mock.patch.dict(os.environ, env):
@@ -2231,10 +2370,6 @@ class SprdDrmIrqLock(util.TestCase):
                 b = sprd_drm.patch_module(ko, all_modes, **kw)
                 self.assertEqual({i - sprd_drm.TEXT_OFFSET for i in range(0, len(a), 4) if a[i:i + 4] != b[i:i + 4]},
                                  IRQ_LOCK_SITES, (kw, all_modes))
-        # MOD-Y1-E is test 42's module: before fix F, EDID1440 (build 44) and fix G (pinned off above).
-        built = os.path.join(util.ROOT, "out", "dp-evidence", "test42", "irqfix", "sprd-drm-MOD-Y1-E.ko")
-        if os.path.isfile(built):
-            self.assertEqual(util.slurp(built), sprd_drm.patch_module(ko, True, irq_lock=False, edid1440=False))
         # The stock code: the handler calls mutex_lock(x19) and mutex_unlock(x19), x19 its dptx
         # (dev_id, x1); dptx_init initialises that mutex at +0; pd_event's flag clear and its branch
         # to the printk, whose first word loads its argument from the stack.
@@ -2324,8 +2459,7 @@ class VendorDlkm(util.TestCase):
                                     "gnss_common_ctl_all.ko", "gnss_dbg.ko", "gnss_pmnotify_ctl.ko",
                                     "pcie-sprd-misc.ko", "pcie-sprd.ko"])
         leds = dlkm.reorder_modules("\n".join(MODULES).encode(), True).decode().split()
-        self.assertEqual(leds[-1], "cust-leds.ko")
-        self.assertEqual(sorted(leds), sorted(MODULES + ["cust-leds.ko"]))
+        self.assertEqual(leds, out[:-1] + ["cust-leds.ko"])     # the same order, the LEDs last
 
     def test_errors(self):
         cases = [
@@ -2334,9 +2468,11 @@ class VendorDlkm(util.TestCase):
             ([m for m in MODULES if m != "gt9xx_ts.ko"], "lacks the touch drivers"),
         ]
         for mods, message in cases:
-            with self.assertRaises(SystemExit) as e:
-                dlkm.reorder_modules("\n".join(mods).encode(), False)
-            self.assertIn(message, str(e.exception))
+            for load_leds in (False, True):
+                with self.subTest(message=message, load_leds=load_leds):
+                    with self.assertRaises(SystemExit) as e:
+                        dlkm.reorder_modules("\n".join(mods).encode(), load_leds)
+                    self.assertIn(message, str(e.exception))
 
 
 class VendorBootCpio(util.TestCase):
@@ -2356,6 +2492,19 @@ class VendorBootCpio(util.TestCase):
             self.assertEqual(cpio.members(grown)[-1], ("init", b"y" * n))
             self.assertEqual(len(grown) % 4, 0)
 
+    def test_only_the_data_changes(self):
+        """The new archive is the old one with that entry's data and size: every header (mode, inode)
+        and every other entry stays, byte for byte."""
+        modes = [0o040755, 0o100644, 0o100640, 0o100750]
+
+        def build(files):
+            return b"".join(cpio.entry(n, d, mode=m, ino=300 + i) for i, ((n, d), m) in enumerate(zip(files, modes))) \
+                + cpio.entry("TRAILER!!!", b"", mode=0, ino=0) + b"\0" * 256
+        for i, (name, data) in enumerate(self.FILES[1:], 1):
+            for new in (b"", b"z", data, data + b"longer"):
+                want = self.FILES[:i] + [(name, new)] + self.FILES[i + 1:]
+                self.assertEqual(vboot.replace_cpio_entry(build(self.FILES), name, new), build(want), (name, new))
+
     def test_missing_entry(self):
         archive = cpio.build(self.FILES)
         for func in (vboot.find_cpio_entry, lambda c, n: vboot.replace_cpio_entry(c, n, b"")):
@@ -2373,6 +2522,7 @@ class VendorBootCpio(util.TestCase):
 
     def test_drop_deferred(self):
         self.assertEqual(vboot.drop_deferred(b"a.ko\ncust-leds.ko\nb.ko\n"), b"a.ko\nb.ko\n")
+        self.assertEqual(vboot.drop_deferred(b"my-cust-leds.ko\ncust-leds.ko\n"), b"my-cust-leds.ko\n")
         with self.assertRaises(SystemExit):
             vboot.drop_deferred(b"a.ko\nb.ko\n")
 
@@ -2398,12 +2548,17 @@ class VendorBootFooter(util.TestCase):
                                 "rollback_index_location": "1"})
 
     def test_footer_info_needs_every_field(self):
-        for line in ("Salt:", "Rollback Index Location:", "Algorithm:"):
+        for line, message in (("Salt:", "salt"), ("Algorithm:", "algorithm"), ("Rollback Index:", "rollback_index"),
+                              ("Rollback Index Location:", "rollback_index_location"), ("Flags:", "flags"),
+                              ("Partition Name:", "partition name"), ("Image size:", "image size"),
+                              ("Original image size:", "original image size")):
             text = "\n".join(i for i in AVB_INFO.splitlines() if not i.strip().startswith(line))
             with open(self.info, "w") as f:
                 f.write(text)
-            with mock.patch.dict(os.environ, self.env), self.assertRaises(SystemExit):
-                vboot.footer_info("vendor_boot.img")
+            with self.subTest(line=line), mock.patch.dict(os.environ, self.env):
+                with self.assertRaises(SystemExit) as e:
+                    vboot.footer_info("vendor_boot.img")
+                self.assertTrue(str(e.exception).endswith(" " + message), str(e.exception))
 
     def test_resign_carries_the_footer_over(self):
         """main() with shims for the AOSP tools: the image is re-signed like the original."""
@@ -2445,16 +2600,15 @@ cp "$rd" "$out"
         self.assertEqual(cpio.members(util.slurp(dst)), [
             VendorBootCpio.FILES[0], ("lib/modules/sprd-drm.ko", b"ko" * 33),
             ("lib/modules/modules.load", b"a.ko\nb.ko\n"), VendorBootCpio.FILES[3]])
-        footer = [c for c in util.slurp(self.log, text=True).splitlines() if c.startswith("avbtool add_hash_footer")]
-        self.assertEqual(len(footer), 1)
-        args = footer[0].split()
-        pairs = dict(zip(args[2::2], args[3::2]))
-        self.assertEqual(pairs["--image"], dst)
-        self.assertEqual(pairs["--partition_name"], "vendor_boot")
-        self.assertEqual(pairs["--partition_size"], "104857600")
-        self.assertEqual(pairs["--algorithm"], "SHA256_RSA4096")
-        self.assertEqual(pairs["--rollback_index"], "7")
-        self.assertEqual(pairs["--rollback_index_location"], "1")
-        self.assertEqual(pairs["--flags"], "2")
-        self.assertEqual(pairs["--salt"], "0f7a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8")
-        self.assertEqual(args.count("--prop"), 2)
+        # mkbootimg gets unpack_bootimg's arguments back, with the new ramdisk; avbtool the key and
+        # everything the old footer said, in full.
+        log = [c for c in util.slurp(self.log, text=True).splitlines() if not c.startswith("avbtool info_image")]
+        self.assertEqual(len(log), 2, log)
+        self.assertRegex(log[0], r"^mkbootimg --header_version 4 --vendor_ramdisk_fragment \S+/ramdisk\.lz4 "
+                                 r"--vendor_boot %s$" % re.escape(dst))
+        self.assertEqual(log[1], " ".join([
+            "avbtool add_hash_footer --image", dst, "--partition_name vendor_boot --partition_size 104857600 --key", key,
+            "--salt 0f7a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8 --algorithm SHA256_RSA4096",
+            "--flags 2 --rollback_index 7 --rollback_index_location 1",
+            "--prop com.android.build.vendor_boot.fingerprint:Anbernic/RG_Cube/cube:14/UP1A/1:user/release-keys",
+            "--prop com.android.build.vendor_boot.os_version:14"]))
