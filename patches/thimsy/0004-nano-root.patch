@@ -4158,7 +4158,7 @@ index a778ea7da0d..135d9ef5974 100644
  // draw one glass icon (device px coords, like drawIconTex)
  // ---------------------------------------------------------------------------
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
-index c6a8e9c9dc1..d3e072f158f 100644
+index c6a8e9c9dc1..f2d3481539e 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
 @@ -25,26 +25,52 @@
@@ -4231,7 +4231,7 @@ index c6a8e9c9dc1..d3e072f158f 100644
  
  #include <cutils/properties.h>
 +
-+namespace { std::string shaderPresetPath(); }   // below, with the shader menu's files
++namespace android { namespace { std::string shaderPresetPath(); } }   // below, with the shader menu's files
 +
 +// The shader that is on, by the shared model's rules (shade/GlobalShaderModel.h): GS_TYPE_OFF unless
 +// persist.gammaos.shader.enable is true as SurfaceFlinger reads it.
