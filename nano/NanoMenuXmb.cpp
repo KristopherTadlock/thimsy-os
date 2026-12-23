@@ -2050,6 +2050,14 @@ void NanoMenu::gsAutoAddTick() {
     if (!mBulkAddDone.load(std::memory_order_acquire)) return;
     // A running scan's results are matched to the systems by position: apply once it is done.
     if (mBgScanThreadRunning) return;
+    // Systems saved since these were loaded (the card's, or the other process's) are loaded first: what is
+    // added to these would be lost with them, or its save would undo that one. The user waits for this
+    // scan with the folder browser open, so they are loaded without leaving it.
+    if (systemsConfigStamp() != mSystemsCfgStamp) {
+        if (!mBulkAddQuiet || !mBulkAddNextRoot.empty()) mGsReloadAsked = true;
+        return;
+    }
+
     std::vector<BulkAddCand> cands;
     { std::lock_guard<std::mutex> lk(mBulkAddLock); cands.swap(mBulkAddResults); }
     mBulkAddDone.store(false, std::memory_order_release);
