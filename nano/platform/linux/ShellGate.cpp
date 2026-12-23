@@ -172,8 +172,10 @@ void shapeInto(char* out, size_t cap, const char* w0, const char* w1) {
 // child's count and shapes reach the owner. Updates take a spin lock in that mapping whose word is the
 // holder's pid: a parent thread holding it at fork time still releases it (the memory is shared), a
 // holder that died with it held (runArgv SIGKILLs a child that overruns its timeout) is found with
-// kill(pid, 0) == ESRCH and the lock broken, and a waiter gives up after a bounded wait rather than
-// hang (it then counts without recording).
+// kill(pid, 0) == ESRCH and the lock broken. If the dead holder's pid is another program's by now, the
+// waiter takes the lock over after a bounded wait, once, so that no later call waits again. Should the
+// holder be alive after all (it holds the lock for microseconds), the worst is a shape recorded wrong or
+// twice: every index is checked and every slot ends in a '\0' nobody writes over.
 
 constexpr size_t kShapeMax = sizeof(ExecPlan::shape);
 constexpr size_t kSlots = 128;
@@ -210,11 +212,11 @@ Registry* registry() {
 bool isOwner(const Registry* r) { return getpid() == r->owner; }
 
 // Async-signal-safe; keeps errno.
-bool lockRegistry(Registry* r) {
+void lockRegistry(Registry* r) {
     const int self = getpid();
     const int savedErrno = errno;
     bool ok = false;
-    for (long i = 0; i < 2000000 && !ok; i++) {
+    for (int i = 0; i < 200000 && !ok; i++) {
         int holder = 0;
         if (__atomic_compare_exchange_n(&r->lock, &holder, self, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
             ok = true;
@@ -226,8 +228,8 @@ bool lockRegistry(Registry* r) {
             sched_yield();
         }
     }
+    if (!ok) __atomic_store_n(&r->lock, self, __ATOMIC_SEQ_CST);
     errno = savedErrno;
-    return ok;
 }
 
 void unlockRegistry(Registry* r) { __atomic_store_n(&r->lock, 0, __ATOMIC_RELEASE); }
@@ -239,7 +241,7 @@ void unlockRegistry(Registry* r) { __atomic_store_n(&r->lock, 0, __ATOMIC_RELEAS
 bool countRefusal(const char* shape, bool logNow) {
     Registry* r = registry();
     __atomic_add_fetch(&r->total, 1, __ATOMIC_SEQ_CST);
-    if (!lockRegistry(r)) return false;
+    lockRegistry(r);
     bool fresh = true;
     unsigned used = r->used;
     for (unsigned i = 0; i < used && i < kSlots; i++) {
@@ -273,7 +275,7 @@ void flushPending() {
         return;
     std::vector<std::string> shapes;
     bool overflow = false;
-    if (!lockRegistry(r)) return;
+    lockRegistry(r);
     for (unsigned i = 0; i < r->used && i < kSlots; i++) {
         if (!r->logged[i]) {
             shapes.push_back(r->shapes[i]);
@@ -839,7 +841,7 @@ std::vector<std::string> refusedShapes() {
     flushPending();
     std::vector<std::string> out;
     Registry* r = registry();
-    if (!lockRegistry(r)) return out;
+    lockRegistry(r);
     for (unsigned i = 0; i < r->used && i < kSlots; i++) out.push_back(r->shapes[i]);
     unlockRegistry(r);
     return out;
@@ -859,15 +861,14 @@ void resetForTests() {
         gRoutes = Routes();
     }
     Registry* r = registry();
-    if (lockRegistry(r)) {
-        r->used = 0;
-        __atomic_store_n(&r->total, 0, __ATOMIC_SEQ_CST);
-        __atomic_store_n(&r->unlogged, 0, __ATOMIC_SEQ_CST);
-        r->overflow = 0;
-        memset(r->logged, 0, sizeof r->logged);
-        memset(r->shapes, 0, sizeof r->shapes);
-        unlockRegistry(r);
-    }
+    lockRegistry(r);
+    r->used = 0;
+    __atomic_store_n(&r->total, 0, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&r->unlogged, 0, __ATOMIC_SEQ_CST);
+    r->overflow = 0;
+    memset(r->logged, 0, sizeof r->logged);
+    memset(r->shapes, 0, sizeof r->shapes);
+    unlockRegistry(r);
 }
 
 void setRegistryLockHolderForTests(int pid) { __atomic_store_n(&registry()->lock, pid, __ATOMIC_SEQ_CST); }

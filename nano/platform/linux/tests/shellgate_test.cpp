@@ -697,6 +697,19 @@ TEST_F(ShellGateTest, ALockLeftByADeadProcessIsBroken) {
     EXPECT_EQ(log.count("): am start"), 1u);
 }
 
+// The dead holder's pid may be another program's by then (process 1 stands for it: it never ends). The
+// first refusal waits a moment and takes the lock over; before, every one waited and recorded nothing.
+TEST_F(ShellGateTest, ALockWhosePidIsAnotherProgramsIsTakenOver) {
+    setRegistryLockHolderForTests(1);
+    LogCapture log;
+    EXPECT_EQ(WEXITSTATUS(system("am start x")), 127);
+    EXPECT_EQ(WEXITSTATUS(system("cmd wifi status")), 127);
+    std::vector<std::string> want = {"am start", "cmd wifi"};
+    EXPECT_EQ(refusedShapes(), want);
+    EXPECT_EQ(log.count("): am start"), 1u);
+    EXPECT_EQ(log.count("): cmd wifi"), 1u);
+}
+
 TEST_F(ShellGateTest, ThePlatformsOwnExecRuns) {
     int rc = inChild([] {
         char* argv[] = {(char*)"/bin/sh", (char*)"-c", (char*)"exit 4", nullptr};
