@@ -5925,7 +5925,8 @@ private:
     };
     struct VidAudTrk { int idx = 0; std::string name; };           // idx = extractor track index
     struct VidSubTrk { std::string name; bool external = false; std::string file; int embIdx = -1;
-                       std::vector<VidCue> cues; bool dvb = false; int dvbPid = -1;
+                       std::vector<VidCue> cues;
+                       bool dvb = false; int dvbPid = -1; int dvbPages[2] = {-1, -1};   // NanoDvbSub::Track
                        bool cea608 = false; int ccChannel = 0;
                        // Matroska embedded text sub: the track is listed cheaply at open, but its cues
                        // (a full-file cluster walk) are loaded LAZILY on first selection so the open never
@@ -6117,7 +6118,7 @@ private:
     // ---- DVB / bitmap subtitles (NanoDvbSub) -----------------------------------
     // Decoded off the render thread (a large .ts can take seconds to stream + the
     // render watchdog would abort on a synchronous decode). Lazy: created only when
-    // the user selects the DVB track, the whole pipeline freed on deselect/close.
+    // the user selects a DVB track, the whole pipeline freed on deselect/close.
     NanoDvbSub*       mVidDvb = nullptr;        // decoded subtitle timeline (or null)
     std::thread       mVidDvbThread;            // background decode worker
     std::atomic<bool> mVidDvbReady{false};      // timeline decoded + safe to read
@@ -6126,7 +6127,7 @@ private:
     std::string       mVidDvbPath;              // .ts being decoded
     int               mVidDvbPid = -1;          // subtitle PID (from probe)
     std::vector<std::pair<int, GLuint>> mVidDvbTexs;   // the regions on screen: index and picture
-    void vidDvbSelect(const std::string& file, int pid);   // start the background decode
+    void vidDvbSelect(const VidSubTrk& t);                 // start the background decode
     void vidDvbFree();                                     // join the worker + free all
 
     // ---- Now-Playing screen state (control panel + visualizers in Phase 3-5) ----

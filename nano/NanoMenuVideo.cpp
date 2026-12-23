@@ -95,6 +95,7 @@ static std::string vidLangName(const std::string& code, size_t idx) {
         {"deu","German"},  {"ger","German"},  {"ita","Italian"}, {"por","Portuguese"},
         {"jpn","Japanese"},{"kor","Korean"},  {"chi","Chinese"}, {"zho","Chinese"},
         {"rus","Russian"}, {"ara","Arabic"},  {"hin","Hindi"},   {"nld","Dutch"},
+        {"dut","Dutch"},
     };
     for (auto& m : M) if (code == m.c) return trDyn(m.n);
     if (!code.empty() && code != "und") return code;
@@ -2329,15 +2330,18 @@ void NanoMenu::vidBuildTracks(const std::string& file) {
             if (!t.cues.empty()) mVidSubTracks.push_back(std::move(t));
         }
     }
-    // DVB bitmap subtitles (MPEG-TS). Cheap probe only (PAT/PMT scan); the full
-    // timeline is decoded lazily when the user selects the track (vidDvbSelect).
-    {
-        int dvbPid = -1;
-        if (NanoDvbSub::probe(file, dvbPid)) {
-            VidSubTrk t; t.dvb = true; t.dvbPid = dvbPid; t.file = file;
-            t.name = trDyn("DVB Subtitle");
-            mVidSubTracks.push_back(std::move(t));
-        }
+    // DVB bitmap subtitles (MPEG-TS), a track for each language. Cheap probe only (PAT/PMT
+    // scan); the full timeline is decoded lazily when the user selects one (vidDvbSelect).
+    std::vector<std::string> dvbNames;
+    for (const NanoDvbSub::Track& d : NanoDvbSub::probe(file)) {
+        VidSubTrk t; t.dvb = true; t.file = file;
+        t.dvbPid = d.pid; t.dvbPages[0] = d.pages[0]; t.dvbPages[1] = d.pages[1];
+        t.name = d.lang.empty() ? std::string(trDyn("DVB Subtitle")) : vidLangName(d.lang, 0);
+        // A language can come twice (often once more for the hard of hearing): "English", "English 2".
+        const auto same = std::count(dvbNames.begin(), dvbNames.end(), t.name);
+        dvbNames.push_back(t.name);
+        if (same > 0) t.name += " " + std::to_string(same + 1);
+        mVidSubTracks.push_back(std::move(t));
     }
     VLOGI("NanoMenu: vidBuildTracks %s -> %zu audio, %zu subtitle tracks",
           file.c_str(), mVidAudTracks.size(), mVidSubTracks.size());
@@ -2346,17 +2350,19 @@ void NanoMenu::vidBuildTracks(const std::string& file) {
 // Start decoding a DVB subtitle track off the render thread (a large .ts streams
 // for seconds; a synchronous decode would trip the render watchdog). Lazy: the
 // decoder + its timeline live only between selection and deselect/close.
-void NanoMenu::vidDvbSelect(const std::string& file, int pid) {
+void NanoMenu::vidDvbSelect(const VidSubTrk& t) {
     vidDvbFree();
-    mVidDvbPath = file; mVidDvbPid = pid;
+    mVidDvbPath = t.file; mVidDvbPid = t.dvbPid;
     mVidDvbReady.store(false); mVidDvbLoading.store(true); mVidDvbAbort.store(false);
     mVidDvb = new NanoDvbSub();
     NanoDvbSub* dvb = mVidDvb;
-    std::string path = file; int p = pid;
+    std::string path = t.file;
+    NanoDvbSub::Track track;
+    track.pid = t.dvbPid; track.pages[0] = t.dvbPages[0]; track.pages[1] = t.dvbPages[1];
     // The subtitle times count from the same zero as the position they are compared with.
     const NanoDvbSub::Zero zero = mVidTsMode ? NanoDvbSub::Zero::FirstVideo : NanoDvbSub::Zero::EarliestStream;
-    mVidDvbThread = std::thread([this, dvb, path, p, zero]() {
-        dvb->open(path, p, &mVidDvbAbort, zero);
+    mVidDvbThread = std::thread([this, dvb, path, track, zero]() {
+        dvb->open(path, track, &mVidDvbAbort, zero);
         mVidDvbReady.store(true);
         mVidDvbLoading.store(false);
     });
@@ -4652,7 +4658,7 @@ void NanoMenu::vidSubConfirm() {
             mVidSubCur = sel - 1;
             if (mVidSubCur >= 0 && mVidSubCur < (int)mVidSubTracks.size()) {
                 const VidSubTrk& t = mVidSubTracks[mVidSubCur];
-                if (t.dvb) vidDvbSelect(t.file, t.dvbPid);   // lazy background decode
+                if (t.dvb) vidDvbSelect(t);                   // lazy background decode
                 else vidDvbFree();                            // leaving a DVB track
                 // Live line-21 captions: turn the demuxer's CEA-608 decode on for this channel
                 // (off for any non-CC track so it stops scanning user_data).

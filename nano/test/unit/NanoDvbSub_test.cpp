@@ -46,7 +46,20 @@ void append(Bytes& b, const Bytes& more) { b.insert(b.end(), more.begin(), more.
 
 struct Stream { int type; int pid; Bytes descriptors; };
 
-const Bytes kSubtitling = {0x59, 8, 'e', 'n', 'g', 0x10, 0, 1, 0, 1};    // English, pages 1 and 1
+// A language in a subtitling descriptor: its page and the one it shares.
+struct Language { const char* code; int page, shared; };
+
+Bytes subtitling(const std::vector<Language>& languages) {
+    Bytes b = {0x59, (uint8_t)(8 * languages.size())};
+    for (const Language& l : languages) {
+        append(b, {(uint8_t)l.code[0], (uint8_t)l.code[1], (uint8_t)l.code[2], 0x10});
+        put16(b, l.page);
+        put16(b, l.shared);
+    }
+    return b;
+}
+
+const Bytes kSubtitling = subtitling({{"eng", 1, 1}});
 const Bytes kTeletext = {0x56, 5, 'e', 'n', 'g', 0x09, 0x00};
 
 class Ts {
@@ -74,20 +87,35 @@ public:
             packet(pid, data.data() + at, std::min<size_t>(184, data.size() - at), at == 0);
     }
 
-    // A table with the length and the (unread) CRC filled in.
+    // A table with its length and its CRC.
     void section(int pid, int table, const Bytes& body) {
         Bytes s = {0x00, (uint8_t)table};             // pointer_field, table_id
         put16(s, 0xb000 | (int)(body.size() + 4));
         append(s, body);
-        append(s, {0, 0, 0, 0});
+        uint32_t crc = 0xffffffffu;
+        for (size_t i = 1; i < s.size(); i++) {
+            crc ^= (uint32_t)s[i] << 24;
+            for (int bit = 0; bit < 8; bit++) crc = (crc << 1) ^ ((crc & 0x80000000u) ? 0x04c11db7u : 0u);
+        }
+        put16(s, (int)(crc >> 16));
+        put16(s, (int)(crc & 0xffff));
         split(pid, s);
     }
 
-    void program(const std::vector<Stream>& streams) {
-        Bytes pat = {0, 1, 0xc1, 0, 0, 0, 1};
-        put16(pat, 0xe000 | kPmtPid);
+    // The channels, each by its table's PID; they are numbered 1, 2, ...
+    void channels(const std::vector<int>& pmtPids) {
+        Bytes pat = {0, 1, 0xc1, 0, 0};
+        for (size_t i = 0; i < pmtPids.size(); i++) {
+            put16(pat, (int)i + 1);
+            put16(pat, 0xe000 | pmtPids[i]);
+        }
         section(0, 0x00, pat);
-        Bytes pmt = {0, 1, 0xc1, 0, 0};
+    }
+
+    void channel(int number, int pmtPid, const std::vector<Stream>& streams) {
+        Bytes pmt;
+        put16(pmt, number);
+        append(pmt, {0xc1, 0, 0});
         put16(pmt, 0xe000 | kVideoPid);
         put16(pmt, 0xf000);
         for (const Stream& s : streams) {
@@ -96,7 +124,12 @@ public:
             put16(pmt, 0xf000 | (int)s.descriptors.size());
             append(pmt, s.descriptors);
         }
-        section(kPmtPid, 0x02, pmt);
+        section(pmtPid, 0x02, pmt);
+    }
+
+    void program(const std::vector<Stream>& streams) {
+        channels({kPmtPid});
+        channel(1, kPmtPid, streams);
     }
 
     void pes(int pid, int streamId, int64_t pts, const Bytes& payload) {
@@ -111,11 +144,11 @@ public:
 
     void video(int64_t pts) { pes(kVideoPid, 0xe0, pts, Bytes(20, 0x55)); }
     void audio(int64_t pts) { pes(kAudioPid, 0xc0, pts, Bytes(20, 0x55)); }
-    void subtitle(int64_t pts, const Bytes& segments) {
+    void subtitle(int64_t pts, const Bytes& segments, int pid = kSubPid) {
         Bytes p = {0x20, 0x00};                       // data_identifier, subtitle_stream_id
         append(p, segments);
         p.push_back(0xff);
-        pes(kSubPid, 0xbd, pts, p);
+        pes(pid, 0xbd, pts, p);
     }
 
     void nothing(int packets) {
@@ -235,9 +268,36 @@ private:
 
 int probed(const Ts& ts) {
     const Recording rec(ts.out);
-    int pid = -1;
-    return NanoDvbSub::probe(rec.path(), pid) ? pid : -1;
+    const std::vector<NanoDvbSub::Track> tracks = NanoDvbSub::probe(rec.path());
+    return tracks.empty() ? -1 : tracks[0].pid;
 }
+
+// The tracks of a recording as "PID language page/shared", one after the other.
+std::string tracksOf(const Ts& ts) {
+    const Recording rec(ts.out);
+    std::string all;
+    for (const NanoDvbSub::Track& t : NanoDvbSub::probe(rec.path())) {
+        if (!all.empty()) all += ", ";
+        all += std::to_string(t.pid) + " " + (t.lang.empty() ? "?" : t.lang) + " " + std::to_string(t.pages[0]) +
+               "/" + std::to_string(t.pages[1]);
+    }
+    return all;
+}
+
+std::string tracksWith(const Bytes& descriptors) {
+    Ts ts;
+    ts.program({{0x02, kVideoPid, {}}, {0x06, kSubPid, descriptors}});
+    ts.nothing(4);
+    return tracksOf(ts);
+}
+
+// All that is in a stream, whatever its pages.
+NanoDvbSub::Track wholeStream(int pid) {
+    NanoDvbSub::Track t;
+    t.pid = pid;
+    return t;
+}
+const NanoDvbSub::Track kSub = wholeStream(kSubPid);
 
 using Pixel = std::array<uint8_t, 4>;
 
@@ -264,7 +324,7 @@ TEST(NanoDvbSub, TimesCountFromTheFirstPicture) {
     ts.subtitle(kBroadcast + 5 * kSecond, pageOf(2, {}));
     const Recording rec(ts.out);
     NanoDvbSub sub;
-    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_TRUE(sub.open(rec.path(), kSub));
     ASSERT_EQ(sub.regions().size(), 1u);
     EXPECT_DOUBLE_EQ(sub.regions()[0].startSec, 2.0);
     EXPECT_DOUBLE_EQ(sub.regions()[0].endSec, 5.0);
@@ -281,9 +341,9 @@ TEST(NanoDvbSub, TimesCountFromThePlayersZero) {
     ts.subtitle(kBroadcast + 3 * kSecond, subtitleAt(1, 0, 0));
     const Recording rec(ts.out);
     NanoDvbSub sub;
-    ASSERT_TRUE(sub.open(rec.path(), kSubPid, nullptr, Zero::FirstVideo));
+    ASSERT_TRUE(sub.open(rec.path(), kSub, nullptr, Zero::FirstVideo));
     EXPECT_DOUBLE_EQ(sub.regions()[0].startSec, 2.0);
-    ASSERT_TRUE(sub.open(rec.path(), kSubPid, nullptr, Zero::EarliestStream));
+    ASSERT_TRUE(sub.open(rec.path(), kSub, nullptr, Zero::EarliestStream));
     EXPECT_DOUBLE_EQ(sub.regions()[0].startSec, 3.0);
 }
 
@@ -296,7 +356,7 @@ TEST(NanoDvbSub, TheClockMayStartAgainDuringTheRecording) {
     ts.subtitle(wrap + kSecond, subtitleAt(2, 8, 0));
     const Recording rec(ts.out);
     NanoDvbSub sub;
-    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_TRUE(sub.open(rec.path(), kSub));
     ASSERT_EQ(sub.regions().size(), 2u);
     EXPECT_DOUBLE_EQ(sub.regions()[0].startSec, 1.0);
     EXPECT_DOUBLE_EQ(sub.regions()[0].endSec, 3.0);
@@ -311,7 +371,7 @@ TEST(NanoDvbSub, SubtitlesOutOfOrderAreSorted) {
     ts.subtitle(kBroadcast + 3 * kSecond, subtitleAt(2, 3, 0));
     const Recording rec(ts.out);
     NanoDvbSub sub;
-    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_TRUE(sub.open(rec.path(), kSub));
     ASSERT_EQ(sub.regions().size(), 2u);
     EXPECT_EQ(sub.regions()[0].x, 3);
     EXPECT_DOUBLE_EQ(sub.regions()[0].startSec, 3.0);
@@ -333,7 +393,7 @@ TEST(NanoDvbSub, ASubtitleGoesWhenItsTimeIsOut) {
     ts.subtitle(kBroadcast + 95 * kSecond, shownFor(3, 0));       // says no time
     const Recording rec(ts.out);
     NanoDvbSub sub;
-    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_TRUE(sub.open(rec.path(), kSub));
     ASSERT_EQ(sub.regions().size(), 3u);
     EXPECT_DOUBLE_EQ(sub.regions()[0].endSec, 3.0);
     EXPECT_DOUBLE_EQ(sub.regions()[1].endSec, 95.0);
@@ -352,7 +412,7 @@ TEST(NanoDvbSub, APageSentAgainStaysAndIsKeptOnce) {
     }
     const Recording rec(ts.out);
     NanoDvbSub sub;
-    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_TRUE(sub.open(rec.path(), kSub));
     ASSERT_EQ(sub.regions().size(), 1u);
     EXPECT_DOUBLE_EQ(sub.regions()[0].startSec, 1.0);
     EXPECT_DOUBLE_EQ(sub.regions()[0].endSec, 10.0);
@@ -368,7 +428,7 @@ TEST(NanoDvbSub, ARegionMayChangeUnderTheSamePage) {
     ts.subtitle(kBroadcast + 3 * kSecond, s);
     const Recording rec(ts.out);
     NanoDvbSub sub;
-    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_TRUE(sub.open(rec.path(), kSub));
     ASSERT_EQ(sub.regions().size(), 2u);
     EXPECT_EQ(sub.regions()[0].h, 4);
     EXPECT_DOUBLE_EQ(sub.regions()[0].endSec, 3.0);
@@ -383,7 +443,7 @@ TEST(NanoDvbSub, OneSubtitleMayComeInTwoPieces) {
     ts.subtitle(kBroadcast + kSecond, regionOf(0, 1, 8, 4));
     const Recording rec(ts.out);
     NanoDvbSub sub;
-    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_TRUE(sub.open(rec.path(), kSub));
     ASSERT_EQ(sub.regions().size(), 1u);
     EXPECT_DOUBLE_EQ(sub.regions()[0].startSec, 1.0);
 }
@@ -421,10 +481,9 @@ TEST(NanoDvbSub, AFileThatIsNoTransportStreamHasNone) {
 }
 
 // Two languages in one stream use the same region numbers, each on its own page.
-TEST(NanoDvbSub, OfTwoLanguagesInOneStreamTheFirstShows) {
+TEST(NanoDvbSub, EachLanguageOfAStreamIsATrackAndShowsItsOwn) {
     Ts ts;
-    ts.program({{0x02, kVideoPid, {}},
-                {0x06, kSubPid, {0x59, 16, 'e', 'n', 'g', 0x10, 0, 1, 0, 1, 'd', 'e', 'u', 0x10, 0, 2, 0, 2}}});
+    ts.program({{0x02, kVideoPid, {}}, {0x06, kSubPid, subtitling({{"eng", 1, 1}, {"deu", 2, 2}})}});
     ts.video(kBroadcast);
     Bytes s;
     for (const int page : {1, 2}) {
@@ -433,13 +492,121 @@ TEST(NanoDvbSub, OfTwoLanguagesInOneStreamTheFirstShows) {
     }
     ts.subtitle(kBroadcast + kSecond, s);
     const Recording rec(ts.out);
+    const std::vector<NanoDvbSub::Track> tracks = NanoDvbSub::probe(rec.path());
+    ASSERT_EQ(tracks.size(), 2u);
+    EXPECT_EQ(tracks[0].lang, "eng");
+    EXPECT_EQ(tracks[1].lang, "deu");
+    for (const int page : {1, 2}) {
+        NanoDvbSub sub;
+        ASSERT_TRUE(sub.open(rec.path(), tracks[(size_t)page - 1]));
+        ASSERT_EQ(sub.regions().size(), 1u);
+        EXPECT_EQ(sub.regions()[0].x, page);
+    }
+}
+
+TEST(NanoDvbSub, EachStreamIsATrackAndShowsItsOwn) {
+    constexpr int kSecondPid = 0x104;
+    Ts ts;
+    ts.program({{0x02, kVideoPid, {}},
+                {0x06, kSubPid, kSubtitling},
+                {0x06, kSecondPid, subtitling({{"deu", 1, 1}})}});
+    ts.video(kBroadcast);
+    ts.subtitle(kBroadcast + kSecond, subtitleAt(1, 1, 0));
+    ts.subtitle(kBroadcast + kSecond, subtitleAt(1, 2, 0), kSecondPid);
+    EXPECT_EQ(tracksOf(ts), "259 eng -1/-1, 260 deu -1/-1");
+    const Recording rec(ts.out);
+    const std::vector<NanoDvbSub::Track> tracks = NanoDvbSub::probe(rec.path());
+    ASSERT_EQ(tracks.size(), 2u);
     NanoDvbSub sub;
-    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_TRUE(sub.open(rec.path(), tracks[1]));
     ASSERT_EQ(sub.regions().size(), 1u);
-    EXPECT_EQ(sub.regions()[0].x, 1);
+    EXPECT_EQ(sub.regions()[0].x, 2);
+}
+
+// German says it shares English's page. Objects and colours there are its own too, English's page is not.
+TEST(NanoDvbSub, ASharedPageDoesNotBringTheOtherLanguage) {
+    Ts ts;
+    ts.program({{0x02, kVideoPid, {}}, {0x06, kSubPid, subtitling({{"eng", 1, 1}, {"deu", 2, 1}})}});
+    ts.video(kBroadcast);
+    Bytes s = pageOf(1, {{5, 2, 0}}, 60, true, 2);
+    append(s, regionOf(5, 1, 8, 4, {}, 2));
+    append(s, coloursOf(1, {{1, 235, 128, 128, 0}}, 1));
+    append(s, pageOf(1, {{0, 1, 0}}, 60, true, 1));
+    append(s, regionOf(0, 1, 8, 4, {}, 1));
+    ts.subtitle(kBroadcast + kSecond, s);
+    const Recording rec(ts.out);
+    const std::vector<NanoDvbSub::Track> tracks = NanoDvbSub::probe(rec.path());
+    ASSERT_EQ(tracks.size(), 2u);
+    NanoDvbSub sub;
+    ASSERT_TRUE(sub.open(rec.path(), tracks[1]));
+    ASSERT_EQ(sub.regions().size(), 1u);
+    EXPECT_EQ(sub.regions()[0].x, 2);
+    EXPECT_EQ(pixel(sub.regions()[0], 0, 0), (Pixel{255, 255, 255, 255}));   // red without the shared colours
+}
+
+TEST(NanoDvbSub, ADescriptorMayBeOdd) {
+    // The same language twice is two sets of pictures; the same page twice is one.
+    EXPECT_EQ(tracksWith(subtitling({{"eng", 1, 1}, {"eng", 2, 2}})), "259 eng 1/1, 259 eng 2/2");
+    EXPECT_EQ(tracksWith(subtitling({{"eng", 1, 1}, {"deu", 1, 1}})), "259 eng -1/-1");
+    EXPECT_EQ(tracksWith(subtitling({{"und", 7, 7}, {"eng", 7, 7}, {"deu", 8, 8}})), "259 eng 7/7, 259 deu 8/8");
+    // Languages in capitals, not said, and no letters.
+    EXPECT_EQ(tracksWith(subtitling({{"ENG", 1, 1}, {"und", 2, 2}, {"1 2", 3, 3}})),
+              "259 eng 1/1, 259 ? 2/2, 259 ? 3/3");
+    // Nothing in it, less than one language, and one and a half.
+    EXPECT_EQ(tracksWith({0x59, 0}), "259 ? -1/-1");
+    EXPECT_EQ(tracksWith({0x59, 3, 'e', 'n', 'g'}), "259 ? -1/-1");
+    EXPECT_EQ(tracksWith({0x59, 12, 'e', 'n', 'g', 0x10, 0, 1, 0, 1, 'd', 'e', 'u', 0x10}), "259 eng -1/-1");
+    // A length past the stream's descriptors.
+    EXPECT_EQ(tracksWith({0x59, 200, 'e', 'n', 'g', 0x10, 0, 1, 0, 1}), "259 eng -1/-1");
+    // The language is in a descriptor of its own.
+    EXPECT_EQ(tracksWith({0x0a, 4, 'n', 'l', 'd', 0, 0x59, 0}), "259 nld -1/-1");
+    EXPECT_EQ(tracksWith({0x0a, 4, 'n', 'l', 'd', 0}), "259 nld -1/-1");
+}
+
+TEST(NanoDvbSub, AStreamListedTwiceIsThereOnce) {
+    Ts ts;
+    ts.program({{0x02, kVideoPid, {}}, {0x06, kSubPid, kSubtitling}, {0x06, kSubPid, kSubtitling}});
+    ts.nothing(4);
+    EXPECT_EQ(tracksOf(ts), "259 eng -1/-1");
+}
+
+// The player shows the first channel that is there with a picture; the others' subtitles are not its own.
+TEST(NanoDvbSub, OfSeveralChannelsTheOneThatPlaysCounts) {
+    constexpr int kOtherPmt = 0x200, kOtherSub = 0x203;
+    const std::vector<Stream> other = {{0x02, 0x201, {}}, {0x06, kOtherSub, subtitling({{"fra", 1, 1}})}};
+    Ts both;
+    both.channels({kPmtPid, kOtherPmt});
+    both.channel(2, kOtherPmt, other);
+    both.channel(1, kPmtPid, kUsual);
+    both.nothing(4);
+    EXPECT_EQ(tracksOf(both), "259 eng -1/-1");
+    Ts gone;                                          // the first one was not recorded
+    gone.channels({kPmtPid, kOtherPmt});
+    gone.channel(2, kOtherPmt, other);
+    gone.nothing(4);
+    EXPECT_EQ(tracksOf(gone), "515 fra -1/-1");
+    Ts radio;
+    radio.channels({kPmtPid, kOtherPmt});
+    radio.channel(1, kPmtPid, {{0x03, kAudioPid, {}}});
+    radio.channel(2, kOtherPmt, other);
+    radio.nothing(4);
+    EXPECT_EQ(tracksOf(radio), "515 fra -1/-1");
 }
 
 // ---- damaged recordings ----
+
+TEST(NanoDvbSub, AWholeTableCountsMoreThanADamagedOne) {
+    const Bytes english = {'e', 'n', 'g'};
+    Ts ts;
+    ts.program(kUsual);
+    const auto at = std::search(ts.out.begin(), ts.out.end(), english.begin(), english.end());
+    ASSERT_NE(at, ts.out.end());
+    *at = 'x';
+    ts.nothing(4);
+    EXPECT_EQ(tracksOf(ts), "259 xng -1/-1");         // there is no better one
+    ts.program(kUsual);
+    EXPECT_EQ(tracksOf(ts), "259 eng -1/-1");
+}
 
 // Read past its end, the page would have no regions and clear the screen.
 TEST(NanoDvbSub, ASegmentCutOffChangesNothing) {
@@ -450,7 +617,7 @@ TEST(NanoDvbSub, ASegmentCutOffChangesNothing) {
     ts.subtitle(kBroadcast + 3 * kSecond, {0x0f, 0x10, 0, 1, 0, 50, 60, 0x20});
     const Recording rec(ts.out);
     NanoDvbSub sub;
-    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_TRUE(sub.open(rec.path(), kSub));
     ASSERT_EQ(sub.regions().size(), 1u);
     EXPECT_DOUBLE_EQ(sub.regions()[0].endSec, 61.0);
 }
@@ -466,7 +633,7 @@ TEST(NanoDvbSub, PacketsAreFoundAgainAfterMissingBytes) {
     ts.nothing(4);
     const Recording rec(ts.out);
     NanoDvbSub sub;
-    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_TRUE(sub.open(rec.path(), kSub));
     EXPECT_EQ(sub.regions().size(), 1u);
 }
 
@@ -493,7 +660,7 @@ TEST(NanoDvbSub, ALostPacketCostsOneSubtitleAndARepeatedOneNone) {
 
     const Recording rec(ts.out);
     NanoDvbSub sub;
-    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_TRUE(sub.open(rec.path(), kSub));
     ASSERT_EQ(sub.regions().size(), 2u);
     EXPECT_EQ(sub.regions()[0].x, 1);
     EXPECT_EQ(sub.regions()[1].x, 3);
@@ -513,7 +680,7 @@ TEST(NanoDvbSub, APictureIsPaintedAsItWasSent) {
         ts.subtitle(kBroadcast + kSecond, s);
         const Recording rec(ts.out);
         NanoDvbSub sub;
-        ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+        ASSERT_TRUE(sub.open(rec.path(), kSub));
         ASSERT_EQ(sub.regions().size(), 1u);
         const NanoDvbSub::Region& r = sub.regions()[0];
         const Pixel black = pixel(r, 0, 0), white = pixel(r, 2, 4);
@@ -542,7 +709,7 @@ TEST(NanoDvbSub, AMapTableIsNoPicture) {
     ts.subtitle(kBroadcast + kSecond, s);
     const Recording rec(ts.out);
     NanoDvbSub sub;
-    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_TRUE(sub.open(rec.path(), kSub));
     ASSERT_EQ(sub.regions().size(), 1u);
     EXPECT_EQ(pixel(sub.regions()[0], 0, 0), (Pixel{255, 255, 255, 255}));
     EXPECT_EQ(pixel(sub.regions()[0], 1, 0), (Pixel{0, 0, 0, 255}));
@@ -560,7 +727,7 @@ TEST(NanoDvbSub, WithoutAColourTableTheStandardsColoursShow) {
         ts.subtitle(kBroadcast + kSecond, s);
         const Recording rec(ts.out);
         NanoDvbSub sub;
-        ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+        ASSERT_TRUE(sub.open(rec.path(), kSub));
         ASSERT_EQ(sub.regions().size(), 1u);
         const uint8_t alpha = depth == k16Colours ? 255 : 63;
         EXPECT_EQ(pixel(sub.regions()[0], 0, 0), (Pixel{255, 0, 0, alpha}));
@@ -578,7 +745,7 @@ TEST(NanoDvbSub, TheCanvasHoldsForTheSetsAfterIt) {
     ts.subtitle(kBroadcast + 3 * kSecond, subtitleAt(3, 6, 0));
     const Recording rec(ts.out);
     NanoDvbSub sub;
-    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_TRUE(sub.open(rec.path(), kSub));
     ASSERT_EQ(sub.regions().size(), 3u);
     EXPECT_EQ(sub.regions()[0].canvasW, 720);
     EXPECT_EQ(sub.regions()[0].canvasH, 576);
@@ -600,7 +767,7 @@ TEST(NanoDvbSub, ARegionNoScreenCouldShowIsLeftOut) {
     ts.subtitle(kBroadcast + kSecond, s);
     const Recording rec(ts.out);
     NanoDvbSub sub;
-    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_TRUE(sub.open(rec.path(), kSub));
     ASSERT_EQ(sub.regions().size(), 1u);
     EXPECT_EQ(sub.regions()[0].x, 9);
 }
@@ -617,7 +784,7 @@ TEST(NanoDvbSub, AllRegionsTogetherHaveALimit) {
     ts.subtitle(kBroadcast + kSecond, s);
     const Recording rec(ts.out);
     NanoDvbSub sub;
-    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_TRUE(sub.open(rec.path(), kSub));
     EXPECT_EQ(sub.regions().size(), 4u);
 }
 
@@ -630,7 +797,7 @@ TEST(NanoDvbSub, ARegionListedTwiceShowsOnce) {
     ts.subtitle(kBroadcast + kSecond, s);
     const Recording rec(ts.out);
     NanoDvbSub sub;
-    ASSERT_TRUE(sub.open(rec.path(), kSubPid));
+    ASSERT_TRUE(sub.open(rec.path(), kSub));
     EXPECT_EQ(sub.regions().size(), 1u);
 }
 
@@ -642,7 +809,7 @@ TEST(NanoDvbSub, ACancelledReadingLeavesNothing) {
     const Recording rec(ts.out);
     const std::atomic<bool> abort{true};
     NanoDvbSub sub;
-    EXPECT_FALSE(sub.open(rec.path(), kSubPid, &abort));
+    EXPECT_FALSE(sub.open(rec.path(), kSub, &abort));
     EXPECT_FALSE(sub.isOpen());
     EXPECT_TRUE(sub.regions().empty());
 }
