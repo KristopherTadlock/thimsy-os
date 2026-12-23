@@ -327,22 +327,50 @@ private:
 
 // ---- Processes ------------------------------------------------------------------------------------
 
+// What tells one state of a file from the next, taken before the file is read. No file: all zero.
+struct FileStamp {
+    ino_t ino = 0;
+    off_t size = 0;
+    int64_t mtimeNs = 0;
+    static FileStamp of(const char* path) {
+        FileStamp s;
+        struct stat st{};
+        if (stat(path, &st) == 0) {
+            s.ino = st.st_ino;
+            s.size = st.st_size;
+            s.mtimeNs = (int64_t)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
+        }
+        return s;
+    }
+    bool operator==(const FileStamp& o) const { return ino == o.ino && size == o.size && mtimeNs == o.mtimeNs; }
+    bool operator!=(const FileStamp& o) const { return !(*this == o); }
+};
+
+std::string readWhole(const char* path) {
+    std::ifstream in(path);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
 // /data/system/packages.list (uids, and which are shared), read again when it changes.
 class Packages {
 public:
     const nanoprocs::PackageList& list() {
-        struct stat st{};
-        if (stat("/data/system/packages.list", &st) == 0 && st.st_mtime != mMtime) {
-            mMtime = st.st_mtime;
-            std::ifstream in("/data/system/packages.list");
-            mList.parse(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
+        const FileStamp now = FileStamp::of(kPath);
+        if (now != mStamp) {
+            const std::string text = readWhole(kPath);
+            // Not readable: the last list stands, and the next look reads again.
+            if (!text.empty()) {
+                mList.parse(text);
+                mStamp = now;
+            }
         }
         return mList;
     }
     int uidOf(const std::string& pkg) { return list().uidOf(pkg); }
 
 private:
-    time_t mMtime = 0;
+    static constexpr const char* kPath = "/data/system/packages.list";
+    FileStamp mStamp;
     nanoprocs::PackageList mList;
 };
 
@@ -363,11 +391,7 @@ std::vector<int> pidsOfPackage(Packages& packages, const std::string& pkg) {
         const std::string p = std::string("/proc/") + e->d_name;
         if (stat(p.c_str(), &st) != 0 || (int)st.st_uid != uid) continue;
         std::string name;
-        if (shared) {
-            std::ifstream in(p + "/cmdline");
-            name = nanoprocs::processName(
-                    std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
-        }
+        if (shared) name = nanoprocs::processName(readWhole((p + "/cmdline").c_str()));
         if (nanoprocs::processOfPackage((int)st.st_uid, name, pkg, uid, shared)) out.push_back(pid);
     }
     closedir(d);
@@ -475,15 +499,23 @@ private:
         return pid > 1 && kill(pid, 0) == 0;
     }
 
-    // This launch's ROM (the overlay's overlayLaunchedRomPath).
-    static std::string launchedRom(bool* romLaunch) {
+    // This launch's ROM (the overlay's overlayLaunchedRomPath). A path too long for a property is in a
+    // file, read when it or the launch changes and not at every look, 20 times a second at the home.
+    std::string launchedRom(bool* romLaunch) {
         std::string r = GetProperty("sys.gammaos.nano.launch_game", "");
         if (r.empty()) r = GetProperty("sys.gammaos.nano.launch_rom", "");
         if (r.empty()) {
-            std::ifstream in("/data/system/nano_launch_game.txt");
-            std::string f((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            constexpr const char* kFile = "/data/system/nano_launch_game.txt";
             const std::string t = GetProperty("sys.gammaos.nano.launch_time", "");
-            if (!t.empty() && f.size() > t.size() && f.compare(0, t.size() + 1, t + "\n") == 0) r = f.substr(t.size() + 1);
+            const FileStamp now = FileStamp::of(kFile);
+            if (t != mLaunchTime || now != mLaunchStamp) {
+                mLaunchTime = t;
+                mLaunchStamp = now;
+                mLaunchRom.clear();
+                const std::string f = t.empty() ? std::string() : readWhole(kFile);
+                if (f.size() > t.size() && f.compare(0, t.size() + 1, t + "\n") == 0) mLaunchRom = f.substr(t.size() + 1);
+            }
+            r = mLaunchRom;
         }
         while (!r.empty() && (r.back() == '\n' || r.back() == '\r')) r.pop_back();
         *romLaunch = !r.empty();
@@ -497,6 +529,8 @@ private:
     int64_t mAliveCheckMs = -1000000;
     std::string mAlivePkg;
     bool mAlive = true;
+    std::string mLaunchTime, mLaunchRom;   // launchedRom's file, as last read
+    FileStamp mLaunchStamp;
 };
 
 // ---- Actions --------------------------------------------------------------------------------------
@@ -507,10 +541,11 @@ nanorescuecore::CallResult result(uint32_t code, int status) {
     switch (code) {
         case nanoappctl::kSuspend:
             if (status == nanoappctl::kOk || status == nanoappctl::kPartial) return CallResult::Ok;
-            // kNotFrozen (the app's binder busy every try) froze nothing: a failure, the app runs.
             // No answer: the suspend may still land (the core sends Resume all the same).
             if (status == nanoappctl::kTimedOut || status == nanoappctl::kTransport) return CallResult::TimedOut;
-            return CallResult::Failed;
+            // kNotFrozen (the app's binder busy every try) froze nothing: a failure, the app runs and the
+            // core asks again. Any other answer is a no that asking again does not change.
+            return status == nanoappctl::kNotFrozen ? CallResult::Failed : CallResult::Refused;
         case nanoappctl::kResume:
             if (status == nanoappctl::kOk || status == nanoappctl::kNotRunning || status == nanoappctl::kSuperseded)
                 return CallResult::Ok;

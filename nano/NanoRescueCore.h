@@ -140,7 +140,8 @@ public:
 
 // How a call to system_server ended. TimedOut: no answer (stuck, restarting, or the call failed on the
 // way), and a suspend may still land later. Refused: an explicit no (the app may not be closed, the
-// caller may not ask): final, nothing else is tried.
+// caller may not ask): final, nothing else is tried. Failed, for a suspend: nothing was frozen (the
+// app was busy); it is asked again.
 enum class CallResult { Ok, Failed, TimedOut, Refused };
 
 class Actions {
@@ -203,6 +204,7 @@ public:
 
 private:
     void open(nanostall::Verdict why, const Inputs& in);
+    void suspendApp();
     void followDisplays(int64_t now, const Inputs& in, const nanorescue::Snapshot& hb);
     void close(bool resumeApp);
     void doClose();
@@ -227,6 +229,8 @@ private:
     bool mLastShow = false;
     int mNativePid = 0;
     bool mSuspended = false;   // the app may be frozen (a suspend took, or had no answer)
+    int mSuspendTry = 0;            // suspends that froze nothing since the menu opened
+    int64_t mSuspendAgainMs = 0;    // when to ask again (0: not)
     bool mOverHome = false;    // opened while the overlay was up as Nano's home
     nanofocus::Focus mGone;    // the app the menu was for, found not running (at the open, or since)
     int64_t mPostedMs = 0;

@@ -244,6 +244,7 @@ class Programs(util.TestCase):
     def test_suspend_timeouts_and_refusals(self):
         """A suspend with no answer is still resumed; a refused close kills nothing."""
         self.expect_passed(self.run_program("rescue_e2e"), "RescueE2E.ASuspendWithNoAnswerIsStillResumed",
+                           "RescueE2E.ASuspendThatFrozeNothingIsAskedAgainWhileTheMenuIsUp",
                            "RescueE2E.ARefusedCloseKillsNothing")
 
     def test_a_display_change_is_no_stall(self):

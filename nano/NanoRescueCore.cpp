@@ -21,6 +21,7 @@
 #include <algorithm>
 
 #include "NanoCloseLabel.h"
+#include "NanoOverlayPause.h"
 
 namespace android {
 namespace nanorescuecore {
@@ -156,6 +157,8 @@ void Core::tick() {
             mSuspended = false;
             layoutAndTexts();
             paint(true, -1);
+        } else if (f.any() && mSuspendAgainMs != 0 && now >= mSuspendAgainMs) {
+            suspendApp();
         }
         mLastShow = in.showOverlay;
         return;
@@ -198,20 +201,28 @@ void Core::open(Verdict why, const Inputs& in) {
     mActions.setRescueActive(true);
     mActions.setDropInput(true);
     mSuspended = false;
-    if (c.focus.any()) {
-        const CallResult r = mActions.suspend(c.focus, mNativePid);
-        // No answer: the call may still land (a binder call cannot be cancelled), so the app counts as
-        // frozen and Resume is still sent; system_server drops the suspend if the resume came first.
-        mSuspended = (r == CallResult::Ok || r == CallResult::TimedOut);
-        if (r == CallResult::TimedOut) mActions.log("nano-rescue: suspend had no answer (it may still land)");
-        else if (r != CallResult::Ok) mActions.log("nano-rescue: suspend did not take effect");
-    }
+    mSuspendTry = 0;
+    mSuspendAgainMs = 0;
+    if (c.focus.any()) suspendApp();
     mShown = true;
     mBlind = false;
     mOpenedMs = mClock.nowMs();
     layoutAndTexts();
     mSurface.show(true);
     paint(true, -1);
+}
+
+// Freezes the app the menu is for. One that froze nothing is asked again while the menu is up, on the
+// overlay's own delays: the game would run on unseen under the menu, with no controller.
+void Core::suspendApp() {
+    const CallResult r = mActions.suspend(mMenu.context().focus, mNativePid);
+    // No answer: the call may still land (a binder call cannot be cancelled), so the app counts as
+    // frozen and Resume is still sent; system_server drops the suspend if the resume came first.
+    mSuspended = (r == CallResult::Ok || r == CallResult::TimedOut);
+    if (r == CallResult::TimedOut) mActions.log("nano-rescue: suspend had no answer (it may still land)");
+    else if (r != CallResult::Ok) mActions.log("nano-rescue: suspend did not take effect");
+    const int64_t delay = r == CallResult::Failed ? overlaypause::suspendRetryDelayMs(mSuspendTry++) : -1;
+    mSuspendAgainMs = delay < 0 ? 0 : mClock.nowMs() + delay;
 }
 
 void Core::layoutAndTexts() {

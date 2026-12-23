@@ -1546,6 +1546,33 @@ TEST(RescueE2E, ASurfaceFlingerStuckAsTheRescueStartsStillTakesTheClose) {
     EXPECT_EQ(actions.terminated[0], kRetroArch);
 }
 
+TEST(RescueE2E, ASuspendThatFrozeNothingIsAskedAgainWhileTheMenuIsUp) {
+    // The app's binder was busy (Dolphin): it would run on under the menu with no controller.
+    Rig rig;
+    rig.env.in.forced = true;
+    rig.actions.suspendResult = CallResult::Failed;
+    rig.summon();
+    ASSERT_TRUE(rig.core.shown());
+    rig.run(150);
+    EXPECT_EQ(rig.actions.suspended.size(), 1u);
+    rig.actions.suspendResult = CallResult::Ok;
+    rig.run(50);
+    EXPECT_EQ(rig.actions.suspended.size(), 2u);
+    rig.run(3000);
+    EXPECT_EQ(rig.actions.suspended.size(), 2u);
+    rig.core.key(Key::B);
+    EXPECT_EQ(rig.actions.resumed.size(), 1u);
+    // Given up after the overlay's three tries; a refusal is not asked again at all.
+    for (CallResult answer : {CallResult::Failed, CallResult::Refused}) {
+        Rig never;
+        never.env.in.forced = true;
+        never.actions.suspendResult = answer;
+        never.summon();
+        never.run(3000);
+        EXPECT_EQ(never.actions.suspended.size(), answer == CallResult::Failed ? 4u : 1u);
+    }
+}
+
 TEST(RescuePace, ControllerEventsDoNotMakeTheLoopLookAtTheSystem) {
     nanorescuecore::Pace pace;
     EXPECT_TRUE(pace.due(5000, false, false));   // the first look is at once
