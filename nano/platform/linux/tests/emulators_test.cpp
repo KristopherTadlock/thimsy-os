@@ -70,7 +70,9 @@ void mkdirs(const std::string& path) {
 
 namespace emudefs = android::nanoemudefs;
 
-// The shipped definitions' shape (mods/emulators/), cut down to what these tests read.
+// Definitions for these tests, in the shipped ones' form but not their copies: PPSSPP's devices block is
+// made up, to have an emulator a device hides (the shipped one shows everywhere). The shipped ones
+// themselves are ShippedDefinitions' below.
 const char kPpssppDef[] = R"({"schema": 1, "id": "ppsspp", "name": "PPSSPP", "kind": "standalone",
   "packages": ["org.ppsspp.ppsspp", "org.ppsspp.ppssppgold"], "systems": ["psp"], "extensions": [".iso", ".cso"],
   "config": {"home": "/storage/.config/ppsspp"},
@@ -157,6 +159,9 @@ TEST_F(EmulatorsTest, FailsClosed) {
     EXPECT_FALSE(emus->coreInstalled(".so"));                         // a name that names no core
     nanolinux::EmulatorsOptions o;
     o.coreDir = dir / "missing";
+    o.defs = emudefs::LoadOptions();
+    o.defs->root = dir.path();   // never this computer's own definitions
+    o.facts = emudefs::DeviceFacts{"rk3566", 1024};
     EXPECT_FALSE(nanolinux::makeEmulators(o)->coreInstalled("snes9x_libretro_android.so"));
 }
 
@@ -335,6 +340,7 @@ TEST_F(DefinitionsTest, APortDefinitionBringsThePortMasterPlaylist) {
     ASSERT_EQ(systems.size(), 1u);
     EXPECT_EQ(systems[0].romDir, "ports");
     EXPECT_EQ(systems[0].name, "PortMaster");
+    EXPECT_EQ(systems[0].shortName, "PM");
     EXPECT_EQ(systems[0].folder, "/roms/ports");
     EXPECT_EQ(systems[0].package, "emu:portmaster");
     EXPECT_EQ(systems[0].exts, ".sh");
@@ -381,6 +387,28 @@ TEST_F(DefinitionsTest, BrowsersListTheRunnableBrowserDefinitions) {
     ASSERT_TRUE(nanolinux::publishBrowserList({}, file));   // none: an empty file, still a bump
     property_get("sys.gammaos.nano.browsers_generation", gen, "");
     EXPECT_EQ(std::string(gen), "9");
+    struct stat st;
+    ASSERT_EQ(stat(file.c_str(), &st), 0);
+    EXPECT_EQ(st.st_size, 0);   // the browser listed before is gone
+}
+
+// main_linux's publish at start: the key that shows Nano's Applications row, and the browser list.
+TEST_F(DefinitionsTest, PublishAppsListedShowsApplicationsOnlyWithSomethingToList) {
+    ASSERT_TRUE(nanocompat::init(compat_test::storeOptions(dir)));
+    const std::string file = root + "/browsers.txt";
+    ASSERT_EQ(setenv("THIMSY_BROWSERS_FILE", file.c_str(), 1), 0);
+    define(emudefs::kImageDir, "cog", R"({"schema": 1, "id": "cog", "name": "Cog", "kind": "app", "browser": true,
+      "launch": {"linux": [{"id": "browser", "argv": ["/usr/bin/cog", "{url}"]}]}})");
+    char listed[PROPERTY_VALUE_MAX] = {};
+    nanolinux::publishAppsListed(*make({"rk3566", 1024}));   // defined, not installed
+    property_get(nanolinux::kAppsListedKey, listed, "");
+    EXPECT_EQ(std::string(listed), "0");
+    install("/usr/bin/cog");
+    nanolinux::publishAppsListed(*make({"rk3566", 1024}));
+    property_get(nanolinux::kAppsListedKey, listed, "");
+    EXPECT_EQ(std::string(listed), "1");
+    EXPECT_EQ(compat_test::readFile(file), "emu:cog|Cog|emu:cog/browser\n");
+    unsetenv("THIMSY_BROWSERS_FILE");
 }
 
 TEST_F(EmulatorsTest, NoAppDefinitionsListsNoApplications) {
@@ -775,6 +803,7 @@ const char kSaturnDef[] = R"({"schema": 1, "id": "mednafen-saturn", "name": "Bee
   "devices": {"families": ["rk3588", "sm8250"]},
   "launch": {"linux": [{"id": "mednafen-saturn", "argv": ["/usr/bin/retroarch", "-L", "{core.path}", "{file.path}"],
                         "core": "mednafen_saturn", "core_file": "{core}_libretro.so", "hook": "linked"}]}})";
+// The shipped DoubleCherryGB shows on every device; "tst" is a made-up one, for the name's capitals below.
 const char kDoubleCherryDef[] = R"({"schema": 1, "id": "doublecherrygb", "name": "DoubleCherryGB", "kind": "retroarch",
   "systems": ["gb", "gbc"], "extensions": "core_info",
   "cores": {"dir": "/usr/lib/libretro", "info_dir": "/usr/share/libretro/info"},
@@ -911,6 +940,20 @@ TEST_F(DefinitionsTest, ADeviceSpecificDefaultStillWins) {
     ASSERT_EQ(remove((root + "/usr/lib/libretro/mednafen_saturn_libretro.so").c_str()), 0);
     EXPECT_EQ(bySystem(make({"rk3588", 8192})->imageDefaults()).at("saturn").coreSo,
               "yabasanshiro_libretro_android.so");
+}
+
+// Also a standalone's, over the RetroArch core that is the default elsewhere.
+TEST_F(DefinitionsTest, ADeviceSpecificStandaloneWinsOverRetroArchsPlainCore) {
+    std::string mupen = kMupenDefaults;
+    const std::string plain = R"({"system": "n64"})";
+    mupen.replace(mupen.find(plain), plain.size(), R"({"system": "n64", "devices": {"families": ["rk3588"]}})");
+    define(emudefs::kImageDir, "mupen64plus", mupen.c_str());
+    define(emudefs::kImageDir, "retroarch", kRetroarchN64Saturn);
+    install("/usr/bin/mupen64plus");
+    installCore("mupen64plus_next");
+    EXPECT_EQ(bySystem(make({"rk3588", 8192})->imageDefaults())["n64"].package, "org.mupen64plusae.v3.fzurita");
+    EXPECT_EQ(bySystem(make({"rk3566", 1024})->imageDefaults())["n64"].coreSo,
+              "mupen64plus_next_libretro_android.so");
 }
 
 // Joey64 is the n64 and 64DD default on every device, the 1 GB ARC-S and the 2 GB ARC-D alike (the design's open
@@ -1064,6 +1107,7 @@ TEST(CoreHidden, NamedByAnyShownDefinition) {
 }  // namespace
 
 // W40-D2d: the definitions' core_options (CU-CORES-4), for the hotkey provisioning to write ifUnset.
+// Not the shipped entries, which set the software renderer and no more: two that overlap, for the merge.
 const char kBeetlePsxHw[] = R"({"schema": 1, "id": "mednafen-psx-hw", "name": "Beetle PSX HW", "kind": "retroarch",
   "systems": ["psx"], "extensions": "core_info",
   "cores": {"dir": "/usr/lib/libretro", "info_dir": "/usr/share/libretro/info"},
@@ -1150,7 +1194,8 @@ TEST(CoreOptions, TheListsShape) {
 // on its way; none of Android's keys is needed. Round 2 (S1): the list counts only once the boot's
 // first drive scan has happened, since the session's first list is empty whatever is plugged in;
 // the signal is the session's sys.thimsy.boot.deferred_done (rcD reaped, its waiting uevents
-// read), not rcD's deferred-done breadcrumb alone. Last in this file: it installs the platform.
+// read), not rcD's deferred-done breadcrumb alone. The only test here that installs the platform,
+// which a process may do once.
 TEST(RomSeedReady, LinuxWaitsForTheFirstFrameAndTheDriveList) {
     compat_test::ScratchDir dir;
     ASSERT_TRUE(nanocompat::init(compat_test::storeOptions(dir)));
@@ -1257,12 +1302,14 @@ TEST_F(DefinitionsTest, SeedlessDataDirIsTheRunnableDefinitionsConfigHome) {
     defs = emudefs::load(lo);
     EXPECT_EQ(nanolinux::seedlessDataDirFor(defs.defs, {"rk3566", 1024}, root), "/storage/.config/seedlessds");
     EXPECT_EQ(nanolinux::seedlessDataDirFor({}, {"rk3566", 1024}, root), "");
-    // A user definition cannot point Nano's writes outside /storage.
+    // A user definition in the shipped one's place cannot point Nano's writes outside /storage.
+    lo.userDirs = {nanolinux::kUserDefinitionsDir};
     std::string text = kSeedlessDef;
     const std::string home = "\"home\": \"/storage/.config/seedlessds\"";
     text.replace(text.find(home), home.size(), "\"home\": \"/etc/seedlessds\"");
-    define(emudefs::kImageDir, "seedlessds", text.c_str());
+    define(nanolinux::kUserDefinitionsDir, "seedlessds", text.c_str());
     defs = emudefs::load(lo);
+    ASSERT_NE(nanolinux::runnableDefinition(defs.defs, "com.seedlessds.app", {"rk3566", 1024}, root), nullptr);
     EXPECT_EQ(nanolinux::seedlessDataDirFor(defs.defs, {"rk3566", 1024}, root), "");
 }
 
@@ -1407,13 +1454,13 @@ TEST_F(DefinitionsTest, DsLayoutFilesKeepModesAndFollowNoLink) {
     EXPECT_EQ(st.st_mode & 0777, 0750u);
     ASSERT_EQ(stat((root + "/storage/x/y/a.xml").c_str(), &st), 0);
     EXPECT_EQ(st.st_mode & 0777, 0660u);
-    ASSERT_EQ(chmod((root + "/storage/x/y/a.xml").c_str(), 0600), 0);
+    ASSERT_EQ(chmod((root + "/storage/x/y/a.xml").c_str(), 0640), 0);   // not 0600, the mode a rewrite's new file starts with
     ASSERT_EQ(io.write("/storage/x/y/a.xml", "two"), 0);
     std::string t;
     ASSERT_TRUE(io.read("/storage/x/y/a.xml", &t));
     EXPECT_EQ(t, "two");
     ASSERT_EQ(stat((root + "/storage/x/y/a.xml").c_str(), &st), 0);
-    EXPECT_EQ(st.st_mode & 07777, 0600u);
+    EXPECT_EQ(st.st_mode & 07777, 0640u);
     ASSERT_EQ(symlink((root + "/storage/x/y/a.xml").c_str(), (root + "/storage/x/y/l.xml").c_str()), 0);
     EXPECT_FALSE(io.read("/storage/x/y/l.xml", &t));
     EXPECT_NE(io.create("/storage/x/y/l.xml", "three"), 0);
