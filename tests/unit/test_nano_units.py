@@ -2919,6 +2919,9 @@ class SearchHomeWiring(util.TestCase):
         self.assertIn("nanosearchmatch::samePlace(mGSearchResults, was, place)",
                       SdAdoptWiring.body(self.search, "void NanoMenu::gsearchRefresh()"))
         build = SdAdoptWiring.body(self.search, "void NanoMenu::gsearchBuild(const std::string& q)")
+        # a list the workers published is made again without asking them again: no round of downloads
+        for fetch in ("iptvFetchAsync();", "radioFetchAsync();"):
+            self.assertIn("if (!again) " + fetch, build)
         empty = build[build.index("if (query.empty()) {"):build.index("mGSearchHome = false;")]
         self.assertIn("gsearchBuildHome();", empty)
         self.assertNotIn("mGSearchActive = false", empty)   # an empty query is the home, not "no search"

@@ -265,6 +265,7 @@ void NanoMenu::gsearchBuildHome() {
 // library order a common word filled it from the first systems, and the games of systems added later never
 // showed (reported 2026-09-29). Rows are made for those only: a letter matches most of a library.
 void NanoMenu::gsearchBuild(const std::string& q) {
+    const bool again = q == mGSearchBuiltQuery;   // the same list made again: its workers have been asked
     mGSearchQuery = q;
     mGSearchBuiltQuery = q;
     mGSearchResults.clear();
@@ -360,7 +361,7 @@ void NanoMenu::gsearchBuild(const std::string& q) {
     // --- IPTV: live channels by name, and Internet Radio's stations (under the Music section). The first
     // search has them read by a worker; the list is made again when they are there (mStreamLists) ---
     if (property_get_bool("persist.gammaos.nano.iptv", true)) {
-        iptvFetchAsync();
+        if (!again) iptvFetchAsync();
         std::lock_guard<std::mutex> lk(mIptvMutex);
         hits.clear();
         for (size_t i = 0; i < mIptvChannels.size(); i++) look(mIptvChannels[i].name, 0, i);
@@ -372,7 +373,7 @@ void NanoMenu::gsearchBuild(const std::string& q) {
         }
     }
     if (property_get_bool("persist.gammaos.nano.radio", true)) {
-        radioFetchAsync();
+        if (!again) radioFetchAsync();
         std::lock_guard<std::mutex> lk(mRadioMutex);
         hits.clear();
         for (size_t i = 0; i < mRadioStations.size(); i++) look(mRadioStations[i].name, 0, i);
