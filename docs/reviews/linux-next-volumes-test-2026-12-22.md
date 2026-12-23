@@ -280,3 +280,28 @@ means nothing moves (`:919-959`). Fixture `entry()` matches
 Static review only: no build/run (compat memory guard, not bypassed), no
 mutations executed, no device/session run; dedupe by prior report text.
 Tip delta and PR #164 from local refs (`5567085d`, `af0ddc04`).
+
+## Addendum (wiring / writer-fidelity evidence)
+
+- platform.mk via `tests/run.sh cxx` is the **sole** CI execution of this
+  test: the CMake host build (`nano/CMakeLists.txt`, `unit-closure.txt`)
+  and Android.bp host tests build only `nano/test/unit/*` (plus archive/
+  e2e/buttonmap) — no `platform/linux/tests` target in either, though both
+  compile the subjects. Sanitizers and `-Werror` do apply on the make path
+  (`compat.mk:54-55,105-106`).
+- Fixture `entry()` divergences from `VolumeManager::toJson` beyond the
+  hardcoded fields noted above: it never emits the `error` member the
+  writer appends after `ownership` (`VolumePolicy.cpp:644`), so the
+  full-entry `ownership+error` shape (real `fs_error` entries) is untested;
+  it cannot express the writer's empty-id shape (`path:"", media_rw:""`,
+  `:632-633`) except via the hand-written minimal object; and it
+  concatenates raw strings where the writer JSON-escapes, so
+  writer-escaped labels (quotes/backslashes/controls/non-UTF8) are
+  untestable through the fixture. `publish()` also writes non-atomically
+  with a per-fixture serial counter, where the real publish is
+  atomic-rename, bump-on-success, monotonic across respawns
+  (`Session.cpp:1111,1316-1321`) — torn/failed-write serial behaviour is
+  not modelled.
+- Card fixtures are schema-guarded elsewhere
+  (`linux/tests/test_card_contract.py`), but the `multi-device` fixture is
+  unused by this test.
