@@ -623,13 +623,12 @@ fn flash_plan_backs_up_nv_and_never_writes_protected_partitions() {
         ["prodnv"]
     );
     assert_eq!(full.erases, ["userdata", "metadata"]);
-    assert_eq!(
-        full.fdl,
-        vec![
-            ("FDL".to_string(), 0x5500),
-            ("FDL2".to_string(), 0x9efffe00)
-        ]
-    );
+    let fdl: Vec<(&str, usize, u64)> = full
+        .fdl
+        .iter()
+        .map(|f| (f.id.as_str(), f.index, f.address))
+        .collect();
+    assert_eq!(fdl, [("FDL", 0, 0x5500), ("FDL2", 1, 0x9efffe00)]);
     let upd = flash::spd_plan(d, &p, flash::Mode::Update).unwrap();
     assert!(upd.erases.is_empty());
     assert_eq!(upd.writes.len(), 3);
@@ -912,6 +911,14 @@ fn flash_checks_the_image_the_device_and_the_backups() {
             .unwrap()
             .len(),
         MIB
+    );
+    // Its checksum is kept with it.
+    assert_eq!(
+        std::fs::read_to_string(first_run.join("SHA256SUMS")).unwrap(),
+        format!(
+            "{}  prodnv.img\n",
+            sha256_hex(&std::fs::read(first_run.join("prodnv.img")).unwrap())
+        )
     );
     let runs = |dir: &Path| -> Vec<PathBuf> {
         let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -1298,7 +1305,7 @@ fn flash_checks_the_base_the_connection_and_each_partition() {
         "{err:#}"
     );
     assert!(err.to_string().contains("boot_a"), "{err}");
-    assert!(!format!("{err:#}").contains("still recoverable"), "{err:#}");
+    assert!(!format!("{err:#}").contains("stopped partway"), "{err:#}");
     let text = std::fs::read_to_string(&log).unwrap();
     assert!(!written(&text), "{text}");
 
@@ -1310,7 +1317,7 @@ fn flash_checks_the_base_the_connection_and_each_partition() {
     let (code, hint) = crate::error::code_of(&err);
     assert_eq!(code, Code::DeviceNotFound, "{err:#}");
     assert!(hint.unwrap().contains("Repeat the download-mode steps"));
-    assert!(!format!("{err:#}").contains("still recoverable"), "{err:#}");
+    assert!(!format!("{err:#}").contains("stopped partway"), "{err:#}");
     // On Linux, with the device connected but not openable: USB access.
     crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = Some(vec![(0x1782, 0x4d00, None)]));
     let (rep, _) = quiet();
@@ -1319,11 +1326,14 @@ fn flash_checks_the_base_the_connection_and_each_partition() {
     assert_eq!(code, Code::DeviceNotFound, "{err:#}");
     assert!(hint.unwrap().contains("USB connection"), "{err:#}");
     crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = Some(vec![]));
-    // A write that breaks off after the first confirmed one: "recoverable".
+    // A write that breaks off after the first confirmed one: says so.
     fake_env(&[("FAKE_SPD_SHORT_WRITE", "vendor_boot_b")]);
     let (rep, _) = quiet();
     let err = flash::flash(&fx.catalog, &o(flash::Mode::Full), &rep).unwrap_err();
-    assert!(format!("{err:#}").contains("still recoverable"), "{err:#}");
+    assert!(
+        format!("{err:#}").contains("stopped partway: the device may not start"),
+        "{err:#}"
+    );
 
     // An unpacked partition changed after unpacking (same size, the stamp
     // still says this image): unpacked again before it's written.
@@ -1346,6 +1356,17 @@ fn flash_checks_the_base_the_connection_and_each_partition() {
     let rec = job::load_job(&job_dir).unwrap();
     let sup_entry = rec.entries.iter().find(|e| e.id == "Super").unwrap();
     assert_eq!(sup_entry.sha256, entry_sha("Super"));
+
+    // An unpacked partition changed after its check, while the device was
+    // awaited: refused before the first write.
+    fake_env(&[("FAKE_SPD_SWAP", "super.img")]);
+    let (rep, _) = quiet();
+    let err = flash::flash(&fx.catalog, &o(flash::Mode::Full), &rep).unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::HashMismatch, "{err:#}");
+    assert!(err.to_string().contains("super.img changed"), "{err:#}");
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert!(text.contains("read_part prodnv"), "{text}");
+    assert!(!written(&text), "{text}");
 
     // Another run holds the workspace: flash, build and clean are refused.
     let lock = job::lock_workspace(&ws).unwrap();

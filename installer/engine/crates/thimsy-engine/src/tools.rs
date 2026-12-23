@@ -640,6 +640,14 @@ pub(crate) fn run_exe_ticking(
                     stdin = None;
                     continue;
                 }
+                // Approving can take a while (it may read whole
+                // partitions): the app may have gone meanwhile.
+                if answered == 0 && parent_is_gone() {
+                    stopped = Some(app_gone());
+                    stdin = None;
+                    killed = child.kill().is_ok();
+                    continue;
+                }
                 answered += 1;
                 if writeln!(w, "{answer}").and_then(|_| w.flush()).is_err()
                     || answered == inv.stdin.len()

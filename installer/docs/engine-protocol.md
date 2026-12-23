@@ -387,6 +387,17 @@ takes no lock). Final:
 `backup`: this run's backup folder (null on a dry run). `commands`: the tool
 command lines run (or that would run).
 
+The plan is made from the recipe and the firmware's own config first (a dry
+run and `prepare` make it too), and refused, with nothing written, when:
+- an image is bigger than the partition it goes to or is compared with;
+- two images would go to one partition, a partition would be written and
+  erased, or two files of the run would have the same name (ignoring case);
+- a partition the recipe's `never_write` entries belong to would be written
+  by another entry, or erased (`userdata` may be erased: a fresh install
+  does);
+- a partition's name isn't plain letters, digits, `_`, `-` and `.`: it also
+  names files on this computer.
+
 Before anything is written:
 - The workspace lock is taken (`busy` otherwise; the workspace is the folder
   holding `jobs/`), and held until the command ends.
@@ -415,8 +426,14 @@ Before anything is written:
   written without this check are the ones the recipe lists in
   `unchecked_partitions` (boot-area loaders such as `splloader`, which the
   table doesn't contain).
-- Every backup must have been read at the partition's full size; otherwise
-  nothing is confirmed and the command fails with `tool_failed`.
+- Every backup must have been read at the partition's full size, and be
+  readable again; otherwise nothing is confirmed and the command fails with
+  `tool_failed`. Each is flushed to the drive and its sha256 written to
+  `SHA256SUMS` in the run's folder. One whose bytes are all the same is only
+  told in a `warn` log: what's in a backup can't be judged otherwise.
+- The files to write are still the ones that were checked: the device may
+  have been waited for since. One whose size or time changed is read again,
+  and if its bytes differ the command fails with `hash_mismatch`.
 - `update` only: the images the update relies on but doesn't write (the
   recipe's `update_check`: for the RG Cube boot, init_boot, dtb and every
   vbmeta, both slots) are read back from the device at their PAC entry's
@@ -436,7 +453,8 @@ Before anything is written:
   SIGHUP kill it before the engine exits.
 - If the app goes away (writing an event to it fails, or on Linux and macOS
   the engine gets a new parent process) before the first "yes", `spd_dump`
-  is killed and the engine stops (`cancelled`). After that the flash runs to
+  is killed and the engine stops (`cancelled`), also when it goes away while
+  the checks above are still running. After that the flash runs to
   its end: stopping in the middle of a partition is worse, and every further
   write still needs its own confirmation from the checked plan.
 
@@ -545,15 +563,18 @@ Errors while flashing:
   passed. At the end it fails unless every planned partition was reported
   written in full, and unless `spd_dump` asked to confirm every write and
   erase. Only once the first write was confirmed does the message start with
-  "flashing stopped; the device is still recoverable from download mode".
+  "flashing stopped partway: the device may not start until the install is
+  run again, from download mode". What was written isn't read back, and
+  nothing records how far a stopped run got: the next one starts over.
 
 Backups go straight to a new folder per run, `DIR/backup/run-<UTC
 time>/<partition>.img` (the final `backup` field), outside the scratch
 folder, so nothing moves, replaces or deletes them. They are whole
 partitions and are kept even when flashing fails; one of the wrong size gets
 `.incomplete` added (and the command fails). The folder also holds
-`device-partitions.xml` and `device.json` (`device`, `device_name`,
-`partition_table_sha256`, `time`, `mode`, `engine`).
+`device-partitions.xml`, `device.json` (`device`, `device_name`,
+`partition_table_sha256`, `time`, `mode`, `engine`) and, once the backups are
+complete, `SHA256SUMS`.
 
 ### `unlock --device ID --json`
 For devices whose unlock is `automated` (fastboot `flashing unlock` with

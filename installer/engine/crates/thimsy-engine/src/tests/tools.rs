@@ -488,19 +488,52 @@ fn the_app_going_away_after_the_first_answer_lets_the_tool_finish() {
         dir.path(),
         &rep,
         |l| {
+            if l == "got1:yes" {
+                tools::test::PARENT_GONE.with(|g| g.set(true));
+            }
             lines.push(l.to_string());
             Ok(())
         },
-        |n| {
-            if n == 0 {
-                tools::test::PARENT_GONE.with(|g| g.set(true));
-            }
-            Ok(())
-        },
+        |_| Ok(()),
     );
     tools::test::PARENT_GONE.with(|g| g.set(false));
     r.unwrap();
     assert!(lines.contains(&"got2:yes".to_string()), "{lines:?}");
+}
+
+/// The checks before the first answer read whole partitions: an app that
+/// goes away meanwhile must not get its first write confirmed.
+#[cfg(unix)]
+#[test]
+fn the_app_going_away_during_the_checks_gets_no_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = script(dir.path(), "asker", ASKS_TWICE_SLOWLY);
+    let (rep, _) = quiet();
+    let mut lines = Vec::new();
+    let i = inv(
+        "asker",
+        &[],
+        &["yes", "yes"],
+        Some(crate::flash::SPD_PROMPT),
+    );
+    let r = tools::run_exe(
+        &exe,
+        &i,
+        dir.path(),
+        &rep,
+        |l| {
+            lines.push(l.to_string());
+            Ok(())
+        },
+        |_| {
+            tools::test::PARENT_GONE.with(|g| g.set(true));
+            Ok(())
+        },
+    );
+    tools::test::PARENT_GONE.with(|g| g.set(false));
+    let err = r.unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::Cancelled, "{err:#}");
+    assert!(!lines.iter().any(|l| l.starts_with("got")), "{lines:?}");
 }
 
 #[cfg(unix)]

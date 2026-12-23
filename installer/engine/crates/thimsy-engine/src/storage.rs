@@ -373,7 +373,7 @@ pub fn layout_folders(cat: &Catalog) -> Vec<String> {
 /// A name the card contract allows (LIBRARY-FORMAT.md 1.1): no path
 /// separators of either flavour, no FAT-illegal characters, no trailing
 /// dot or space, not a Windows device name.
-fn plain_name(name: &str) -> bool {
+pub(crate) fn plain_name(name: &str) -> bool {
     // Room for the temp suffix and the card's 255-unit name limit
     // (exFAT counts UTF-16 units: a CJK character is one, an emoji two).
     if name.is_empty()

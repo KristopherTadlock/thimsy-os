@@ -112,6 +112,7 @@ RUN1=$(tail -1 "$WS/flash.jsonl" | python3 -I -c "import json, sys; print(json.l
 case "$RUN1" in "$JOB/backup/run-"*) pass "backups read into their own run folder";; *) fail "backup folder $RUN1";; esac
 [ "$(stat -c %s "$RUN1/prodnv.img")" = 67108864 ] && pass "prodnv backup is the whole 64 MiB partition" || fail "prodnv backup size"
 [ "$(stat -c %s "$RUN1/miscdata.img")" = 1048576 ] && pass "miscdata backup is the whole 1 MiB partition" || fail "miscdata backup size"
+(cd "$RUN1" && [ "$(wc -l < SHA256SUMS)" = 2 ] && sha256sum -c --quiet SHA256SUMS) && pass "backups match their recorded checksums" || fail "backup checksums"
 [ ! -d "$JOB/flash" ] && pass "flash scratch cleaned up" || fail "scratch left behind"
 # Backup runs that read something (a run cut short before it reads stays empty).
 runs() { ls "$JOB"/backup/run-*/prodnv.img* 2>/dev/null | wc -l; }
@@ -250,7 +251,7 @@ grep -q '^read_part dtb_b' "$FAKE_SPD_LOG" && ! grep -q '^write_part\|^erase_par
 rm -f "$FAKE_SPD_LOG"
 FAKE_SPD_NO_DEVICE=1 THIMSY_TOOLS_DIR="$HERE/fake-tools" "$ENGINE" --json flash --job "$JOB" --mode full > "$WS/no-device.jsonl" \
   && fail "a missing device must fail" || true
-grep -q '"code":"device_not_found"' "$WS/no-device.jsonl" && ! grep -q 'still recoverable' "$WS/no-device.jsonl" \
+grep -q '"code":"device_not_found"' "$WS/no-device.jsonl" && ! grep -q 'stopped partway' "$WS/no-device.jsonl" \
   && pass "device never answered: device_not_found" || fail "device_not_found"
 
 # 5i. Another run holds the workspace: refused with busy, nothing done.
