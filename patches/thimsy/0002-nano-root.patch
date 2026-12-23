@@ -2566,10 +2566,10 @@ index 00000000000..65f2d8bd20d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppRefresh.h b/frameworks/base/cmds/gammaos-nano/NanoAppRefresh.h
 new file mode 100644
-index 00000000000..29e9399f7e1
+index 00000000000..37ba040e0f8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAppRefresh.h
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,79 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -2599,6 +2599,7 @@ index 00000000000..29e9399f7e1
 +#include <functional>
 +#include <string>
 +#include <vector>
++#include "platform/seams/Folders.h"
 +
 +namespace android {
 +namespace nanoapprefresh {
@@ -2635,7 +2636,7 @@ index 00000000000..29e9399f7e1
 +    std::vector<std::string> notes;   // one line per app acted on or left
 +};
 +
-+inline constexpr const char* kAppsList = "/system/etc/gammaos/apps.list";
++inline const char* const kAppsList = NANO_ASSET("gammaos/apps.list");
 +
 +Report refresh(const Env& env, const std::string& appsListPath = kAppsList);
 +
@@ -15489,7 +15490,7 @@ index e7eb3c14744..05ffbc7b30e 100644
  void nanoDirectShutdown   ();             // stop everything, close the PCM, let the worker exit
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBootScreen.cpp b/frameworks/base/cmds/gammaos-nano/NanoBootScreen.cpp
 new file mode 100644
-index 00000000000..0a0362240a1
+index 00000000000..2dc19c9ee0e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBootScreen.cpp
 @@ -0,0 +1,187 @@
@@ -15537,7 +15538,7 @@ index 00000000000..0a0362240a1
 +static nanoboot::Art bootArt() {
 +    nanoboot::Art art;
 +    const std::string dev = std::string(NANO_STATE("")) + kBootLogo;   // a development override first
-+    art.svgPath = access(dev.c_str(), R_OK) == 0 ? dev : std::string("/system/etc/") + kBootLogo;
++    art.svgPath = access(dev.c_str(), R_OK) == 0 ? dev : std::string(NANO_ASSET("")) + kBootLogo;
 +    art.fontPath = kBootFont;
 +    art.fallbackFonts = {"/system/fonts/NotoSansCJK-Regular.ttc", "/system/fonts/NotoNaskhArabic-Regular.ttf",
 +                         "/system/fonts/NotoSansThai-Regular.ttf", "/system/fonts/NotoSansHebrew-Regular.ttf"};
@@ -29587,10 +29588,10 @@ index 00000000000..285536754a0
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h
 new file mode 100644
-index 00000000000..4640f6316ea
+index 00000000000..6cd11e3c619
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,89 @@
 +// The device's function button (the Anbernic button on the RG Cube) and Back button, from the
 +// per-device table /system/etc/gammaos/device_keys.json (HOTKEYS.md, Devices). Nano and drastic-nano
 +// read the keys as evdev codes; PhoneWindowManager reads the same table through ThimsyDeviceKeys.java,
@@ -29603,11 +29604,12 @@ index 00000000000..4640f6316ea
 +
 +#include "NanoDeviceKeysRules.h"
 +#include "NanoHotkeyCombo.h"
++#include "platform/seams/Folders.h"
 +
 +namespace android {
 +namespace devkeys {
 +
-+constexpr const char* kTablePath = "/system/etc/gammaos/device_keys.json";
++const char* const kTablePath = NANO_ASSET("gammaos/device_keys.json");
 +
 +struct Key {
 +    std::string label;
@@ -32536,10 +32538,10 @@ index 00000000000..69bfb7b9d3d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.h b/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.h
 new file mode 100644
-index 00000000000..d7735e2c10f
+index 00000000000..8658f90aac0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.h
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,167 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -32595,6 +32597,7 @@ index 00000000000..d7735e2c10f
 +#include <set>
 +#include <string>
 +#include <vector>
++#include "platform/seams/Folders.h"
 +
 +namespace android {
 +namespace dolwii {
@@ -32603,7 +32606,7 @@ index 00000000000..d7735e2c10f
 +inline constexpr const char* kMarker = "# Thimsy profile v1";
 +inline constexpr const char* kGameMarker = "# Thimsy game settings v1";
 +inline constexpr const char* kPadToken = "@PAD@";
-+inline constexpr const char* kDataDir = "/system/etc/nano_dolphin_wii";
++inline const char* const kDataDir = NANO_ASSET("nano_dolphin_wii");
 +inline constexpr const char* kSwitchProp = "persist.gammaos.dolphin.wii_layouts";   // "0" off, else on
 +inline constexpr const char* kPackage = "org.dolphinemu.dolphinemu";
 +inline constexpr const char* kDefaultProfile = "Thimsy Nunchuk";
@@ -34849,7 +34852,7 @@ index 00000000000..8d8ca4c3f45
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDsLayout.h b/frameworks/base/cmds/gammaos-nano/NanoDsLayout.h
 new file mode 100644
-index 00000000000..837adf4f5d5
+index 00000000000..b8cef6e4db3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDsLayout.h
 @@ -0,0 +1,396 @@
@@ -34914,7 +34917,7 @@ index 00000000000..837adf4f5d5
 +// (115) changed its layout system (Q11), so another version is left alone.
 +inline constexpr long long kSeedlessVersionCode = 111;
 +inline constexpr const char* kAzaharPkg = "org.azahar_emu.azahar";
-+inline constexpr const char* kDataDir = "/system/etc/nano_ds_layouts";   // mods/ds-layouts
++inline const char* const kDataDir = NANO_ASSET("nano_ds_layouts");   // mods/ds-layouts
 +// "1": Thimsy's sharp-bilinear shader in WatermelonDS (video_filtering=retroarch); off by default until
 +// a Cube speed test (no-performance-regressions rule; OWNER_DECISIONS_45.md dslayout53-5).
 +inline constexpr const char* kMelonShaderProp = "persist.gammaos.ds.melon_sharp";
@@ -41329,7 +41332,7 @@ index 812afc70f7b..c31d15827c8 100644
  };
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdeThemeDownload.h b/frameworks/base/cmds/gammaos-nano/NanoEsdeThemeDownload.h
 new file mode 100644
-index 00000000000..e065f05ab12
+index 00000000000..e9eaacd1c97
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdeThemeDownload.h
 @@ -0,0 +1,299 @@
@@ -41393,7 +41396,7 @@ index 00000000000..e065f05ab12
 +// phase 4, built on neither.
 +const char* const kThemeRoot = NANO_STATE("nano_esde_themes");
 +// The bundled sets (read only; Linux: /usr/share/thimsy/system/etc through the /system/etc link).
-+constexpr const char* kSystemThemeRoot = "/system/etc/nano_esde_themes";
++const char* const kSystemThemeRoot = NANO_ASSET("nano_esde_themes");
 +// The list's address (no row writes it; prefs.json class P).
 +constexpr const char* kListUrlProp = "persist.gammaos.nano.esde.themes_url";
 +constexpr const char* kDefaultListUrl = "https://gitlab.com/es-de/themes/themes-list/-/raw/master/themes.json";
@@ -45605,7 +45608,7 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..9268faf038e
+index 00000000000..41d3ab67d14
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 @@ -0,0 +1,865 @@
@@ -45652,7 +45655,7 @@ index 00000000000..9268faf038e
 +namespace nanohotkeys {
 +namespace {
 +
-+const char* const kDirs[] = {"/system/etc/gammaos/hotkeys", NANO_STATE("gammaos/hotkeys")};
++const char* const kDirs[] = {NANO_ASSET("gammaos/hotkeys"), NANO_STATE("gammaos/hotkeys")};
 +
 +// Nano's own files (profiles, /proc, the shaders it ships). An app's file: readSettingsFile.
 +bool readFile(const std::string& path, std::string* out) {
@@ -46131,7 +46134,7 @@ index 00000000000..9268faf038e
 +Host nanoHost() {
 +    Host h;
 +    h.lock = nanora::kRaConfigLock;
-+    h.arcadeDirs = {NANO_STATE("nano_xmb/buttonmap/arcade"), "/system/etc/nano_xmb/buttonmap/arcade"};
++    h.arcadeDirs = {NANO_STATE("nano_xmb/buttonmap/arcade"), NANO_ASSET("nano_xmb/buttonmap/arcade")};
 +    h.choicesFile = nanoarcade::kChoicesFile;
 +    h.sidecar = nanoowned::kOwnedFile;
 +    h.profileDirs = {kDirs[0], kDirs[1]};
@@ -46932,7 +46935,7 @@ index 00000000000..ec8c728f84b
 +}  // namespace hudpark
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoI18n.cpp b/frameworks/base/cmds/gammaos-nano/NanoI18n.cpp
-index 6a63fa9519c..ec6c37862a3 100644
+index 6a63fa9519c..2fa833f9b04 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoI18n.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoI18n.cpp
 @@ -1,60 +1,178 @@
@@ -47118,7 +47121,7 @@ index 6a63fa9519c..ec6c37862a3 100644
 +        snprintf(path, sizeof(path), NANO_STATE("nano_i18n/%s.json"), code.c_str());
 +        if (!i18nReadFile(path, &text)) {
 +            text.clear();
-+            snprintf(path, sizeof(path), "/system/etc/gammaos-nano/i18n/%s.json", code.c_str());
++            snprintf(path, sizeof(path), NANO_ASSET("gammaos-nano/i18n/%s.json"), code.c_str());
 +            if (!i18nReadFile(path, &text)) text.clear();
 +        }
 +        slot = buildMap(text);
@@ -58211,7 +58214,7 @@ index 00000000000..8355a9b36d0
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
 new file mode 100644
-index 00000000000..4e6dede8ea3
+index 00000000000..b74bbb07b3c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
 @@ -0,0 +1,1506 @@
@@ -58352,7 +58355,7 @@ index 00000000000..4e6dede8ea3
 +
 +const std::vector<bmap::PadSpec>& padSpecs() {
 +    static const std::vector<bmap::PadSpec> specs =
-+        bmap::loadPadSpecsFrom(firstDir({NANO_STATE("nano_xmb/buttonmap"), "/system/etc/nano_xmb/buttonmap"}, "pads.json"));
++        bmap::loadPadSpecsFrom(firstDir({NANO_STATE("nano_xmb/buttonmap"), NANO_ASSET("nano_xmb/buttonmap")}, "pads.json"));
 +    return specs;
 +}
 +
@@ -58601,16 +58604,16 @@ index 00000000000..4e6dede8ea3
 +
 +static void bmapLoadAssets(NanoBmapUi* ui) {
 +    if (ui->catLoaded) return;
-+    const std::string art = firstDir({NANO_STATE("nano_xmb/controllers"), "/system/etc/nano_xmb/controllers"}, "controllers.json");
-+    const std::string data = firstDir({NANO_STATE("nano_xmb/buttonmap"), "/system/etc/nano_xmb/buttonmap"}, "retropad.json");
++    const std::string art = firstDir({NANO_STATE("nano_xmb/controllers"), NANO_ASSET("nano_xmb/controllers")}, "controllers.json");
++    const std::string data = firstDir({NANO_STATE("nano_xmb/buttonmap"), NANO_ASSET("nano_xmb/buttonmap")}, "retropad.json");
 +    if (!bmap::loadCatalogFrom(art, data, &ui->cat)) ALOGW("buttonmap: no controller catalogue in %s", art.c_str());
-+    ui->arcadeDir = firstDir({NANO_STATE("nano_xmb/buttonmap/arcade"), "/system/etc/nano_xmb/buttonmap/arcade"}, "mame.tsv");
++    ui->arcadeDir = firstDir({NANO_STATE("nano_xmb/buttonmap/arcade"), NANO_ASSET("nano_xmb/buttonmap/arcade")}, "mame.tsv");
 +    ui->assets.artDir = art;
 +    ui->assets.catalog = &ui->cat;
 +    // Nano's own face chain (openFontFaces): the theme font, PS3 Rodin, then the script fallbacks.
 +    const std::string themeFont = prop("persist.gammaos.nano.font");
 +    for (const char* f : {themeFont.c_str(), NANO_STATE("nano_xmb/fonts/ps3-rodin-regular.ttf"),
-+                          "/system/etc/nano_xmb/fonts/ps3-rodin-regular.ttf", "/system/fonts/Roboto-Regular.ttf"}) {
++                          NANO_ASSET("nano_xmb/fonts/ps3-rodin-regular.ttf"), "/system/fonts/Roboto-Regular.ttf"}) {
 +        if (f[0] && access(f, R_OK) == 0) { ui->assets.fontPath = f; break; }
 +    }
 +    for (const char* f : {"/system/fonts/Roboto-Regular.ttf", "/system/fonts/DroidSans.ttf", "/system/fonts/NotoSansCJK-Regular.ttc",

@@ -4715,7 +4715,7 @@ static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* num
     // set. Prefer the dev push dir, then the shipped asset.
     const char* rodinPaths[] = {
         NANO_STATE("nano_xmb/fonts/ps3-rodin-regular.ttf"),
-        "/system/etc/nano_xmb/fonts/ps3-rodin-regular.ttf",
+        NANO_ASSET("nano_xmb/fonts/ps3-rodin-regular.ttf"),
     };
     if (n == 0) {
         for (const char* rp : rodinPaths) {
@@ -4752,7 +4752,7 @@ static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* num
     if (n < maxFaces) {
         const char* fa = (access(NANO_STATE("nano_xmb/fonts/fontawesome-webfont.ttf"), R_OK) == 0)
                              ? NANO_STATE("nano_xmb/fonts/fontawesome-webfont.ttf")
-                             : "/system/etc/nano_xmb/fonts/fontawesome-webfont.ttf";
+                             : NANO_ASSET("nano_xmb/fonts/fontawesome-webfont.ttf");
         if (FT_New_Face(lib, fa, 0, &faces[n]) == 0) {
             ALOGD("NanoMenu: loaded FontAwesome fallback: %s (face %d)", fa, n);
             n++;
@@ -4762,7 +4762,7 @@ static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* num
     // Loaded as an extra face; ensureGlyph prefers it only while mNdsFontPref is set, so
     // normal menu text is untouched. Dev-override under /data first, then the bundled path.
     { struct { const char* dev; const char* sys; int* idx; } kNdsFonts[] = {
-        { NANO_STATE("nano_xmb/nds/dsvecnum.ttf"), "/system/etc/nano_xmb/nds/dsvecnum.ttf", ndsNumIdx },
+        { NANO_STATE("nano_xmb/nds/dsvecnum.ttf"), NANO_ASSET("nano_xmb/nds/dsvecnum.ttf"), ndsNumIdx },
       };
       for (auto& f : kNdsFonts) {
           if (n >= maxFaces) break;
@@ -4785,9 +4785,9 @@ static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* num
     // Dev push dir first, then the shipped asset.
     if (n < maxFaces) {
         const char* kSemi[] = { NANO_STATE("nano_xmb/fonts/akrobat-semibold.ttf"),
-                                "/system/etc/nano_xmb/fonts/akrobat-semibold.ttf" };
+                                NANO_ASSET("nano_xmb/fonts/akrobat-semibold.ttf") };
         const char* kReg[]  = { NANO_STATE("nano_xmb/fonts/akrobat-regular.ttf"),
-                                "/system/etc/nano_xmb/fonts/akrobat-regular.ttf" };
+                                NANO_ASSET("nano_xmb/fonts/akrobat-regular.ttf") };
         const char* akr = (access(kSemi[0], R_OK) == 0) ? kSemi[0]
                         : (access(kSemi[1], R_OK) == 0) ? kSemi[1]
                         : (access(kReg[0],  R_OK) == 0) ? kReg[0]

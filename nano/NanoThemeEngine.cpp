@@ -62,7 +62,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 // the ES-DE Android user theme folder (ES-DE/themes) so a user can just drop a theme set there
 // and pick it - the same location real ES-DE reads. It is watched for changes (esdeSdcardThemesTick).
 static const char* const kEsdeDataDir = NANO_STATE("nano_esde_themes");
-static const char* kEsdeSystemDir = "/system/etc/nano_esde_themes";
+static const char* const kEsdeSystemDir = NANO_ASSET("nano_esde_themes");
 // The default theme set, and the one a set that fails to load falls back to: Colorful
 // (Simplified), which the Thimsy build installs in kEsdeSystemDir (mods/50-nano.sh).
 static const char* kEsdeDefaultSet = "colorful-simplified-es-de";
@@ -94,7 +94,7 @@ static std::string esdeSetDir(const std::string& name) {
 static std::string esdeAssetPath(const char* sub, const std::string& file) {
     std::string dataP = std::string(NANO_STATE("nano_esde_assets/")) + sub + "/" + file;
     if (access(dataP.c_str(), R_OK) == 0) return dataP;
-    std::string sysP = std::string("/system/etc/nano_esde_assets/") + sub + "/" + file;
+    std::string sysP = std::string(NANO_ASSET("nano_esde_assets/")) + sub + "/" + file;
     if (access(sysP.c_str(), R_OK) == 0) return sysP;
     return dataP;
 }
@@ -5975,7 +5975,7 @@ void NanoMenu::esdeDrawSystemStatus(const nanoesde::Element* e) {
         if (!c.empty()) return c;
         std::string dev = std::string(NANO_STATE("nano_xmb/systemstatus/")) + defName + ".svg";
         if (access(dev.c_str(), R_OK) == 0) return dev;
-        return std::string("/system/etc/nano_xmb/systemstatus/") + defName + ".svg";
+        return std::string(NANO_ASSET("nano_xmb/systemstatus/")) + defName + ".svg";
     };
 
     // Assemble items left-to-right in ES-DE's order: bluetooth, wifi, battery icon, battery percent.

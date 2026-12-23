@@ -56,7 +56,7 @@ void NanoMenu::loadIconGridNames() {
     if (!mIconGridNames.empty()) return;
     const char* dirs[2] = {
         NANO_STATE("nano_xmb/icons_retroarch"),
-        "/system/etc/nano_xmb/icons_retroarch",
+        NANO_ASSET("nano_xmb/icons_retroarch"),
     };
     std::vector<std::string> names;
     for (const char* d : dirs) {

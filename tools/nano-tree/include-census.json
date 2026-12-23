@@ -122,6 +122,11 @@
     "nano:NanoAppRefresh.h"
    ]
   },
+  "NanoAppRefresh.h": {
+   "includes": [
+    "nano:platform/seams/Folders.h"
+   ]
+  },
   "NanoAppSuspendClient.cpp": {
    "includes": [
     "android:binder/Binder.h",
@@ -439,7 +444,8 @@
   "NanoDeviceKeys.h": {
    "includes": [
     "nano:NanoDeviceKeysRules.h",
-    "nano:NanoHotkeyCombo.h"
+    "nano:NanoHotkeyCombo.h",
+    "nano:platform/seams/Folders.h"
    ]
   },
   "NanoDigest.h": {
@@ -480,6 +486,11 @@
     "nano:NanoJson.h",
     "nano:NanoOwnedFiles.h",
     "nano:NanoRaConfig.h"
+   ]
+  },
+  "NanoDolphinWii.h": {
+   "includes": [
+    "nano:platform/seams/Folders.h"
    ]
   },
   "NanoDsLayout.cpp": {
@@ -2229,6 +2240,11 @@
     "nano:NanoEsdeSystemName.h",
     "nano:NanoJson.h",
     "nano:NanoSystemsHeal.h"
+   ]
+  },
+  "NanoSystemsHeal.h": {
+   "includes": [
+    "nano:platform/seams/Folders.h"
    ]
   },
   "NanoTextWrap.cpp": {

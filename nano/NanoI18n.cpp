@@ -150,7 +150,7 @@ void i18nLoad(const char* localeCode) {
         snprintf(path, sizeof(path), NANO_STATE("nano_i18n/%s.json"), code.c_str());
         if (!i18nReadFile(path, &text)) {
             text.clear();
-            snprintf(path, sizeof(path), "/system/etc/gammaos-nano/i18n/%s.json", code.c_str());
+            snprintf(path, sizeof(path), NANO_ASSET("gammaos-nano/i18n/%s.json"), code.c_str());
             if (!i18nReadFile(path, &text)) text.clear();
         }
         slot = buildMap(text);

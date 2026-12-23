@@ -4258,7 +4258,7 @@ std::string raCoreLibrary(const std::string& coreSo) {
     std::string key = coreSo;
     const size_t suffix = key.find("_libretro");
     if (suffix != std::string::npos) key.erase(suffix);
-    for (const char* dir : {NANO_STATE("nano_xmb/buttonmap"), "/system/etc/nano_xmb/buttonmap"}) {
+    for (const char* dir : {NANO_STATE("nano_xmb/buttonmap"), NANO_ASSET("nano_xmb/buttonmap")}) {
         njson::Value root;
         if (!njson::parse(discReadText(std::string(dir) + "/retropad.json", 4u << 20), &root)) continue;
         const njson::Value* cores = root.find("cores");

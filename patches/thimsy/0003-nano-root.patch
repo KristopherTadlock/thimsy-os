@@ -12412,7 +12412,7 @@ index f5bd39a714d..46cfa63fa47 100644
              if (i == 1) drawQuad(px + SZ(0.006f), ry, panelW - SZ(0.012f), rowH, 0.85f, 0.25f, 0.25f, 0.60f * a);
              else        drawQuad(px + SZ(0.006f), ry, panelW - SZ(0.012f), rowH, 0.30f, 0.52f, 0.96f, 0.55f * a);
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMusicCanyon.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMusicCanyon.cpp
-index 9741cb6a068..20315feb380 100644
+index 9741cb6a068..7fb65458309 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMusicCanyon.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMusicCanyon.cpp
 @@ -24,8 +24,11 @@
@@ -12427,17 +12427,20 @@ index 9741cb6a068..20315feb380 100644
  
  #include <math.h>
  #include <stdio.h>
-@@ -305,7 +308,7 @@ static GLuint linkProgram(const char* vs, const char* fs) {
+@@ -305,9 +308,9 @@ static GLuint linkProgram(const char* vs, const char* fs) {
  }
  
  static bool resolveAsset(const char* file, char* out, size_t n) {
 -    snprintf(out, n, "/data/system/nano_xmb/canyon/%s", file);
 +    snprintf(out, n, NANO_STATE("nano_xmb/canyon/%s"), file);
      FILE* f = fopen(out, "rb"); if (f) { fclose(f); return true; }
-     snprintf(out, n, "/system/etc/nano_xmb/canyon/%s", file);
+-    snprintf(out, n, "/system/etc/nano_xmb/canyon/%s", file);
++    snprintf(out, n, NANO_ASSET("nano_xmb/canyon/%s"), file);
      f = fopen(out, "rb"); if (f) { fclose(f); return true; }
+     return false;
+ }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMusicGlobe.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMusicGlobe.cpp
-index ac7e96d4183..c05ed2b2a9e 100644
+index ac7e96d4183..7f18d583778 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMusicGlobe.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMusicGlobe.cpp
 @@ -20,9 +20,12 @@
@@ -12453,15 +12456,18 @@ index ac7e96d4183..c05ed2b2a9e 100644
  
  #include <math.h>
  #include <stdio.h>
-@@ -251,7 +254,7 @@ static GLuint linkProgram(const char* vs, const char* fs) {
+@@ -251,9 +254,9 @@ static GLuint linkProgram(const char* vs, const char* fs) {
      return p;
  }
  static bool resolveAsset(const char* file, char* out, size_t n) {
 -    snprintf(out, n, "/data/system/nano_xmb/globe/%s", file);
 +    snprintf(out, n, NANO_STATE("nano_xmb/globe/%s"), file);
      FILE* f = fopen(out, "rb"); if (f) { fclose(f); return true; }
-     snprintf(out, n, "/system/etc/nano_xmb/globe/%s", file);
+-    snprintf(out, n, "/system/etc/nano_xmb/globe/%s", file);
++    snprintf(out, n, NANO_ASSET("nano_xmb/globe/%s"), file);
      f = fopen(out, "rb"); if (f) { fclose(f); return true; }
+     return false;
+ }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuNdsBanner.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuNdsBanner.cpp
 index 475bef4efd2..7369cd18005 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuNdsBanner.cpp
@@ -18518,7 +18524,7 @@ index afbd4bb49c5..3713b10f913 100644
      if (token != mLastOrientToken) {
          mLastOrientToken = token;
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Bg.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Bg.cpp
-index b44202e3509..4e8318eb275 100644
+index b44202e3509..6b318a87e67 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Bg.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Bg.cpp
 @@ -23,6 +23,7 @@
@@ -18529,7 +18535,7 @@ index b44202e3509..4e8318eb275 100644
  #include <android-base/properties.h>   // defer heavy home assets during the SetupWizard
  
  #include <math.h>
-@@ -482,7 +483,7 @@ static inline float f16tof32(uint16_t h) {
+@@ -482,10 +483,10 @@ static inline float f16tof32(uint16_t h) {
  
  // Resolve an asset path: prefer the dev push dir, fall back to the shipped one.
  static bool resolveAsset(const char* sub, const char* file, char* out, size_t n) {
@@ -18537,7 +18543,11 @@ index b44202e3509..4e8318eb275 100644
 +    snprintf(out, n, NANO_STATE("nano_xmb/%s/%s"), sub, file);
      FILE* f = fopen(out, "rb");
      if (f) { fclose(f); return true; }
-     snprintf(out, n, "/system/etc/nano_xmb/%s/%s", sub, file);
+-    snprintf(out, n, "/system/etc/nano_xmb/%s/%s", sub, file);
++    snprintf(out, n, NANO_ASSET("nano_xmb/%s/%s"), sub, file);
+     f = fopen(out, "rb");
+     if (f) { fclose(f); return true; }
+     return false;
 @@ -892,10 +893,6 @@ void freeWaveSeq() {
  }
  void invalidateScrimWave() { sScrimEpoch++; }
@@ -18576,10 +18586,10 @@ index 25ca944af11..f53c5c8b8d1 100644
  // scalar each frame; the wave crest swells with a half-sine over reveal
  // 0.001..0.40 (peak ~0.20), receding by 0.40, and replays in reverse on close.
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Boot.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Boot.cpp
-index 95933cb3497..2ca7d24c2b5 100644
+index 95933cb3497..70f9124b8ad 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Boot.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Boot.cpp
-@@ -1,199 +1,36 @@
+@@ -1,201 +1,38 @@
  /*
 - * GammaOS Nano - PS3 XMB cold-boot intro.
 + * GammaOS Nano - home sound effects and early-boot audio.
@@ -18793,8 +18803,11 @@ index 95933cb3497..2ca7d24c2b5 100644
 -    snprintf(p, sizeof(p), "/data/system/nano_xmb/audio/%s", file);
 +    snprintf(p, sizeof(p), NANO_STATE("nano_xmb/audio/%s"), file);
      if (access(p, R_OK) == 0) return std::string(p);
-     snprintf(p, sizeof(p), "/system/etc/nano_xmb/audio/%s", file);
+-    snprintf(p, sizeof(p), "/system/etc/nano_xmb/audio/%s", file);
++    snprintf(p, sizeof(p), NANO_ASSET("nano_xmb/audio/%s"), file);
      return std::string(p);
+ }
+ 
 @@ -209,7 +46,7 @@ static bool dsiBootCompleted() {
  
  // Final early-audio gain = per-voice web master * the user's saved system music volume, mapped through
@@ -18933,7 +18946,7 @@ index 95933cb3497..2ca7d24c2b5 100644
 +    // Its own setting (persist.gammaos.nano.boot_sound, default on), apart from the navigation sounds.
 +    if (!mEsdeTheme || !property_get_bool("persist.gammaos.nano.boot_sound", true)) return;
 +    std::string path = NANO_STATE("nano_xmb/audio/esde_boot.mp3");   // a development override first
-+    if (access(path.c_str(), R_OK) != 0) path = "/system/etc/nano_xmb/audio/esde_boot.mp3";
++    if (access(path.c_str(), R_OK) != 0) path = NANO_ASSET("nano_xmb/audio/esde_boot.mp3");
 +    if (access(path.c_str(), R_OK) != 0) return;
 +    gBootSfxState.store(0);
 +    std::thread([path]() {
@@ -20040,7 +20053,7 @@ index 166225b4864..106b9ebfee3 100644
  };
  #endif
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3EmuCatalog.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3EmuCatalog.cpp
-index d1b72700c49..021d0726009 100644
+index d1b72700c49..806d3e52d38 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3EmuCatalog.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3EmuCatalog.cpp
 @@ -15,16 +15,24 @@
@@ -20068,15 +20081,17 @@ index d1b72700c49..021d0726009 100644
  #include <utils/Log.h>
  
  namespace android {
-@@ -78,7 +86,7 @@ static std::string extsFromRegex(const std::string& rx) {
+@@ -78,8 +86,8 @@ static std::string extsFromRegex(const std::string& rx) {
  void NanoMenu::loadEmuCatalog() {
      if (!mEmuCatalog.empty()) return;
      const char* dirs[2] = {
 -        "/data/system/nano_xmb/daijishou",
+-        "/system/etc/nano_xmb/daijishou",
 +        NANO_STATE("nano_xmb/daijishou"),
-         "/system/etc/nano_xmb/daijishou",
++        NANO_ASSET("nano_xmb/daijishou"),
      };
      std::vector<std::string> files;
+     std::string base;
 @@ -156,43 +164,236 @@ void NanoMenu::loadEmuCatalog() {
      ALOGI("emucatalog: loaded %zu players from %s", mEmuCatalog.size(), base.c_str());
  }
@@ -21865,7 +21880,7 @@ index b3221c1d5d6..4160e385973 100644
          }
      }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Globe.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Globe.cpp
-index 045dda8c1b5..4f7886bbc5b 100644
+index 045dda8c1b5..b8bb575f6ba 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Globe.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Globe.cpp
 @@ -21,6 +21,7 @@
@@ -21876,7 +21891,7 @@ index 045dda8c1b5..4f7886bbc5b 100644
  
  #include <math.h>
  #include <stdio.h>
-@@ -176,7 +177,7 @@ static GLuint linkProgram(const char* vsSrc, const char* fsSrc) {
+@@ -176,10 +177,10 @@ static GLuint linkProgram(const char* vsSrc, const char* fsSrc) {
  }
  
  static bool resolveAsset(const char* sub, const char* file, char* out, size_t n) {
@@ -21884,9 +21899,13 @@ index 045dda8c1b5..4f7886bbc5b 100644
 +    snprintf(out, n, NANO_STATE("nano_xmb/%s/%s"), sub, file);
      FILE* f = fopen(out, "rb");
      if (f) { fclose(f); return true; }
-     snprintf(out, n, "/system/etc/nano_xmb/%s/%s", sub, file);
+-    snprintf(out, n, "/system/etc/nano_xmb/%s/%s", sub, file);
++    snprintf(out, n, NANO_ASSET("nano_xmb/%s/%s"), sub, file);
+     f = fopen(out, "rb");
+     if (f) { fclose(f); return true; }
+     return false;
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3IconGrid.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3IconGrid.cpp
-index 21032a0bc5d..d89f39460b7 100644
+index 21032a0bc5d..d1d02ed16a0 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3IconGrid.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3IconGrid.cpp
 @@ -16,8 +16,11 @@
@@ -21901,15 +21920,17 @@ index 21032a0bc5d..d89f39460b7 100644
  #include <string.h>
  #include <strings.h>
  #include <stdio.h>
-@@ -52,7 +55,7 @@ static int gridRows(int w, int h) {
+@@ -52,8 +55,8 @@ static int gridRows(int w, int h) {
  void NanoMenu::loadIconGridNames() {
      if (!mIconGridNames.empty()) return;
      const char* dirs[2] = {
 -        "/data/system/nano_xmb/icons_retroarch",
+-        "/system/etc/nano_xmb/icons_retroarch",
 +        NANO_STATE("nano_xmb/icons_retroarch"),
-         "/system/etc/nano_xmb/icons_retroarch",
++        NANO_ASSET("nano_xmb/icons_retroarch"),
      };
      std::vector<std::string> names;
+     for (const char* d : dirs) {
 @@ -202,8 +205,10 @@ void NanoMenu::gsOpenIconFilePicker() {
  
  // Commit a user-chosen image as this system's icon. The source can live on an SD card or a share
@@ -21997,7 +22018,7 @@ index 21032a0bc5d..d89f39460b7 100644
  
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Icons.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Icons.cpp
-index a778ea7da0d..e09f6f0cc40 100644
+index a778ea7da0d..3d060282688 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Icons.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Icons.cpp
 @@ -49,6 +49,7 @@
@@ -22008,69 +22029,90 @@ index a778ea7da0d..e09f6f0cc40 100644
  
  #include <GLES2/gl2.h>
  #include <png.h>
-@@ -315,7 +316,7 @@ void NanoMenu::initGlassIcons() {
+@@ -315,9 +316,9 @@ void NanoMenu::initGlassIcons() {
      auto loadAsset = [&](const char* file) -> GLuint {
          char path[256];
          std::vector<uint8_t> px; int w = 0, h = 0;
 -        snprintf(path, sizeof(path), "/data/system/nano_xmb/assets/%s", file);
 +        snprintf(path, sizeof(path), NANO_STATE("nano_xmb/assets/%s"), file);
          if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) {
-             snprintf(path, sizeof(path), "/system/etc/nano_xmb/assets/%s", file);
+-            snprintf(path, sizeof(path), "/system/etc/nano_xmb/assets/%s", file);
++            snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/assets/%s"), file);
              if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) return 0;
-@@ -339,7 +340,7 @@ void NanoMenu::initGlassIcons() {
+         }
+         return uploadRGBA(px.data(), w, h);
+@@ -339,9 +340,9 @@ void NanoMenu::initGlassIcons() {
  GLuint NanoMenu::loadPs3NmapTex(const char* file) {
      char path[256];
      std::vector<uint8_t> px; int w = 0, h = 0;
 -    snprintf(path, sizeof(path), "/data/system/nano_xmb/normalmaps/%s", file);
 +    snprintf(path, sizeof(path), NANO_STATE("nano_xmb/normalmaps/%s"), file);
      if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) {
-         snprintf(path, sizeof(path), "/system/etc/nano_xmb/normalmaps/%s", file);
+-        snprintf(path, sizeof(path), "/system/etc/nano_xmb/normalmaps/%s", file);
++        snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/normalmaps/%s"), file);
          if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) return 0;
-@@ -354,7 +355,7 @@ GLuint NanoMenu::loadPs3NmapTex(const char* file) {
+     }
+     return uploadRGBA(px.data(), w, h);
+@@ -354,9 +355,9 @@ GLuint NanoMenu::loadPs3NmapTex(const char* file) {
  GLuint NanoMenu::ndsLoadTex(const char* name) {
      char path[256];
      std::vector<uint8_t> px; int w = 0, h = 0;
 -    snprintf(path, sizeof(path), "/data/system/nano_xmb/nds/%s.png", name);
 +    snprintf(path, sizeof(path), NANO_STATE("nano_xmb/nds/%s.png"), name);
      if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) {
-         snprintf(path, sizeof(path), "/system/etc/nano_xmb/nds/%s.png", name);
+-        snprintf(path, sizeof(path), "/system/etc/nano_xmb/nds/%s.png", name);
++        snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/nds/%s.png"), name);
          if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) return 0;
-@@ -401,7 +402,7 @@ GLuint NanoMenu::ndsFrameTexAccented() {
+     }
+     if (w < 2 || h < 2) return 0;
+@@ -401,9 +402,9 @@ GLuint NanoMenu::ndsFrameTexAccented() {
      // Decode the base sprite once and keep its pixels (cheap to re-tint on later accent changes).
      if (mNdsFrameBasePx.empty()) {
          char path[256]; int w = 0, h = 0; std::vector<uint8_t> px;
 -        snprintf(path, sizeof(path), "/data/system/nano_xmb/nds/nds_frame.png");
 +        snprintf(path, sizeof(path), NANO_STATE("nano_xmb/nds/nds_frame.png"));
          if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) {
-             snprintf(path, sizeof(path), "/system/etc/nano_xmb/nds/nds_frame.png");
+-            snprintf(path, sizeof(path), "/system/etc/nano_xmb/nds/nds_frame.png");
++            snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/nds/nds_frame.png"));
              if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) return mNdsFrameTex;
-@@ -473,7 +474,7 @@ GLuint NanoMenu::mpIcon(int n) {
+         }
+         if (w < 2 || h < 2) return mNdsFrameTex;
+@@ -473,9 +474,9 @@ GLuint NanoMenu::mpIcon(int n) {
      std::vector<uint8_t> px; int w = 0, h = 0;
      // These are full-colour PNGs (silver/grey glyphs, dark drop-shadow plates); keep
      // their real RGB (monoWhite=false) so the panel does not turn into white blocks.
 -    snprintf(path, sizeof(path), "/data/system/nano_xmb/audioplayer/%s", file);
 +    snprintf(path, sizeof(path), NANO_STATE("nano_xmb/audioplayer/%s"), file);
      if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) {
-         snprintf(path, sizeof(path), "/system/etc/nano_xmb/audioplayer/%s", file);
+-        snprintf(path, sizeof(path), "/system/etc/nano_xmb/audioplayer/%s", file);
++        snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/audioplayer/%s"), file);
          if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) { mMpIconCache[n] = 0; return 0; }
-@@ -502,7 +503,7 @@ GLuint NanoMenu::vidIcon(int n) {
+     }
+     GLuint tex = uploadRGBA(px.data(), w, h, /*wantMipmap=*/true);
+@@ -502,9 +503,9 @@ GLuint NanoMenu::vidIcon(int n) {
      snprintf(file, sizeof(file), "icon_%03d.png", n);
      char path[256];
      std::vector<uint8_t> px; int w = 0, h = 0;
 -    snprintf(path, sizeof(path), "/data/system/nano_xmb/videoplayer/%s", file);
 +    snprintf(path, sizeof(path), NANO_STATE("nano_xmb/videoplayer/%s"), file);
      if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) {
-         snprintf(path, sizeof(path), "/system/etc/nano_xmb/videoplayer/%s", file);
+-        snprintf(path, sizeof(path), "/system/etc/nano_xmb/videoplayer/%s", file);
++        snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/videoplayer/%s"), file);
          if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) { mVidIconCache[n] = 0; return 0; }
-@@ -525,7 +526,7 @@ GLuint NanoMenu::mpJacket() {
+     }
+     GLuint tex = uploadRGBA(px.data(), w, h, /*wantMipmap=*/true);
+@@ -525,9 +526,9 @@ GLuint NanoMenu::mpJacket() {
      char path[256];
      std::vector<uint8_t> px; int w = 0, h = 0;
      // Colour cover art (grey music-note plate); keep its real RGB (monoWhite=false).
 -    snprintf(path, sizeof(path), "/data/system/nano_xmb/assets/icon_fw_track.png");
 +    snprintf(path, sizeof(path), NANO_STATE("nano_xmb/assets/icon_fw_track.png"));
      if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) {
-         snprintf(path, sizeof(path), "/system/etc/nano_xmb/assets/icon_fw_track.png");
+-        snprintf(path, sizeof(path), "/system/etc/nano_xmb/assets/icon_fw_track.png");
++        snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/assets/icon_fw_track.png"));
          if (!decodeRGBA(path, nullptr, 0, &w, &h, &px, false)) { mMpJacketTex = 0; return 0; }
+     }
+     mMpJacketTex = uploadRGBA(px.data(), w, h, /*wantMipmap=*/true);
 @@ -732,7 +733,7 @@ void NanoMenu::mpStartArtWorker() {
                  if (!r.px.empty()) { r.w = job.decodePx; r.h = job.decodePx; }
                  {
@@ -22119,7 +22161,7 @@ index a778ea7da0d..e09f6f0cc40 100644
  // Framework/SystemUI vector icons, rasterised to mono-white silhouettes and
  // shipped in /system/etc/nano_xmb/icons_ui/. They occupy the icon-index range at
  // or above kUiIconBase and are glass-relit at runtime by bevelFromRGBA - the same
-@@ -914,7 +901,7 @@ GLuint NanoMenu::nmapForIcon(int iconIndex) {
+@@ -914,10 +901,10 @@ GLuint NanoMenu::nmapForIcon(int iconIndex) {
          if (name) {
              char path[256];
              std::vector<uint8_t> px; int w = 0, h = 0;
@@ -22127,8 +22169,12 @@ index a778ea7da0d..e09f6f0cc40 100644
 +            snprintf(path, sizeof(path), NANO_STATE("nano_xmb/icons_ui/%s.png"), name);
              bool ok = decodeRGBA(path, nullptr, 0, &w, &h, &px, true);
              if (!ok) {
-                 snprintf(path, sizeof(path), "/system/etc/nano_xmb/icons_ui/%s.png", name);
-@@ -943,7 +930,7 @@ GLuint NanoMenu::uiIconTexForIcon(int iconIndex) {
+-                snprintf(path, sizeof(path), "/system/etc/nano_xmb/icons_ui/%s.png", name);
++                snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/icons_ui/%s.png"), name);
+                 ok = decodeRGBA(path, nullptr, 0, &w, &h, &px, true);
+             }
+             if (ok && w >= 4 && h >= 4) tex = bevelFromRGBA(px.data(), w, h);
+@@ -943,10 +930,10 @@ GLuint NanoMenu::uiIconTexForIcon(int iconIndex) {
      if (!name) return 0;
      char path[256];
      std::vector<uint8_t> px; int w = 0, h = 0;
@@ -22136,7 +22182,11 @@ index a778ea7da0d..e09f6f0cc40 100644
 +    snprintf(path, sizeof(path), NANO_STATE("nano_xmb/icons_ui/%s.png"), name);
      bool ok = decodeRGBA(path, nullptr, 0, &w, &h, &px, false);
      if (!ok) {
-         snprintf(path, sizeof(path), "/system/etc/nano_xmb/icons_ui/%s.png", name);
+-        snprintf(path, sizeof(path), "/system/etc/nano_xmb/icons_ui/%s.png", name);
++        snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/icons_ui/%s.png"), name);
+         ok = decodeRGBA(path, nullptr, 0, &w, &h, &px, false);
+     }
+     if (ok && w >= 4 && h >= 4) return uploadRGBA(px.data(), w, h);
 @@ -1078,6 +1065,41 @@ void NanoMenu::ensureHeartIcon() {
      mHeartNmapTex = bevelFromRGBA(px.data(), N, N);
  }
@@ -22179,7 +22229,7 @@ index a778ea7da0d..e09f6f0cc40 100644
  // Procedural bevel normal map for a gamepad-tester button shape, cached by shape +
  // aspect bucket so the Test Controller / Calibration buttons get the identical glass
  // relight as the console icons (bevelFromRGBA), refracting the live XMB wave. round =
-@@ -1176,7 +1198,7 @@ void NanoMenu::resolveSystemIcon(const std::string& ref, GLuint* outTex, GLuint*
+@@ -1176,15 +1198,15 @@ void NanoMenu::resolveSystemIcon(const std::string& ref, GLuint* outTex, GLuint*
      char path[512];
      if (ref.compare(0, 10, "retroarch:") == 0) {
          std::string name = ref.substr(10);
@@ -22187,8 +22237,9 @@ index a778ea7da0d..e09f6f0cc40 100644
 +        snprintf(path, sizeof(path), NANO_STATE("nano_xmb/icons_retroarch/%s.png"), name.c_str());
          ok = decodeRGBA(path, nullptr, 0, &w, &h, &px, true);
          if (!ok) {
-             snprintf(path, sizeof(path), "/system/etc/nano_xmb/icons_retroarch/%s.png", name.c_str());
-@@ -1184,7 +1206,7 @@ void NanoMenu::resolveSystemIcon(const std::string& ref, GLuint* outTex, GLuint*
+-            snprintf(path, sizeof(path), "/system/etc/nano_xmb/icons_retroarch/%s.png", name.c_str());
++            snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/icons_retroarch/%s.png"), name.c_str());
+             ok = decodeRGBA(path, nullptr, 0, &w, &h, &px, true);
          }
      } else if (ref.compare(0, 5, "core:") == 0) {
          std::string name = ref.substr(5);
@@ -22197,17 +22248,20 @@ index a778ea7da0d..e09f6f0cc40 100644
          ok = decodeRGBA(path, nullptr, 0, &w, &h, &px, true);
      } else if (ref.compare(0, 5, "file:") == 0) {
          std::string p = ref.substr(5);
-@@ -1213,7 +1235,7 @@ bool NanoMenu::decodeRetroIconRGBA(const std::string& name, std::vector<uint8_t>
+@@ -1213,9 +1235,9 @@ bool NanoMenu::decodeRetroIconRGBA(const std::string& name, std::vector<uint8_t>
                                     int* w, int* h) {
      if (!outPx || !w || !h) return false;
      char path[512];
 -    snprintf(path, sizeof(path), "/data/system/nano_xmb/icons_retroarch/%s.png", name.c_str());
 +    snprintf(path, sizeof(path), NANO_STATE("nano_xmb/icons_retroarch/%s.png"), name.c_str());
      if (decodeRGBA(path, nullptr, 0, w, h, outPx, true)) return true;
-     snprintf(path, sizeof(path), "/system/etc/nano_xmb/icons_retroarch/%s.png", name.c_str());
+-    snprintf(path, sizeof(path), "/system/etc/nano_xmb/icons_retroarch/%s.png", name.c_str());
++    snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/icons_retroarch/%s.png"), name.c_str());
      return decodeRGBA(path, nullptr, 0, w, h, outPx, true);
+ }
+ 
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
-index c6a8e9c9dc1..3d3636bb800 100644
+index c6a8e9c9dc1..a0d4994c417 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
 @@ -25,7 +25,13 @@
@@ -22385,7 +22439,7 @@ index c6a8e9c9dc1..3d3636bb800 100644
  // Pinned-apps sysprop-list base key. Named here (before buildPs3Cats / buildPinnedAppsSubmenu use
  // it) though the dual-stack / primary-screen keys stay next to their wrappers lower down.
  static const char* kPinnedAppsProp = "persist.gammaos.nano.pinned_pkgs";
-@@ -190,7 +301,7 @@ static void ps3BoxDownscaleRGBA(const uint8_t* src, int sw, int sh,
+@@ -190,10 +301,10 @@ static void ps3BoxDownscaleRGBA(const uint8_t* src, int sw, int sh,
  static GLuint loadPs3IconTex(const char* file, int maxSize = 0) {
      char path[256];
      FILE* fp = nullptr;
@@ -22393,7 +22447,11 @@ index c6a8e9c9dc1..3d3636bb800 100644
 +    snprintf(path, sizeof(path), NANO_STATE("nano_xmb/icons/%s"), file);
      fp = fopen(path, "rb");
      if (!fp) {
-         snprintf(path, sizeof(path), "/system/etc/nano_xmb/icons/%s", file);
+-        snprintf(path, sizeof(path), "/system/etc/nano_xmb/icons/%s", file);
++        snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/icons/%s"), file);
+         fp = fopen(path, "rb");
+     }
+     if (!fp) return 0;
 @@ -577,7 +688,7 @@ void NanoMenu::ndsRestoreReturnPath() {
      mPs3DlgActive = mPs3OptActive = mPs3DlgClosing = mPs3OptClosing = false;
      mPs3WizActive = false;
@@ -26512,15 +26570,17 @@ index c6a8e9c9dc1..3d3636bb800 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -7878,7 +9424,7 @@ void NanoMenu::drawPs3CinfoBg(const char* focusLabel, const std::string& fanFile
+@@ -7878,8 +9424,8 @@ void NanoMenu::drawPs3CinfoBg(const char* focusLabel, const std::string& fanFile
          if (!mCinfoTex && !mCinfoTexTried) {
              mCinfoTexTried = true;
              const char* paths[2] = {
 -                "/data/system/nano_xmb/backgrounds/cinfo-bg-photogallery.jpg",
+-                "/system/etc/nano_xmb/backgrounds/cinfo-bg-photogallery.jpg" };
 +                NANO_STATE("nano_xmb/backgrounds/cinfo-bg-photogallery.jpg"),
-                 "/system/etc/nano_xmb/backgrounds/cinfo-bg-photogallery.jpg" };
++                NANO_ASSET("nano_xmb/backgrounds/cinfo-bg-photogallery.jpg") };
              for (const char* p : paths) {
                  int w = 0, h = 0, n = 0;
+                 stbi_uc* d = stbi_load(p, &w, &h, &n, 4);
 @@ -8004,11 +9550,11 @@ void NanoMenu::drawPs3CinfoBg(const char* focusLabel, const std::string& fanFile
  
      static const char* kDesc =
@@ -26918,15 +26978,17 @@ index c6a8e9c9dc1..3d3636bb800 100644
  }
  
  // Background-load the preview clip once (the 25MB read is the few-second cost, so
-@@ -9445,7 +11094,7 @@ void NanoMenu::ensureEqPcmAsync() {
+@@ -9445,8 +11094,8 @@ void NanoMenu::ensureEqPcmAsync() {
      std::thread([this]{
          std::vector<int16_t> pcm; int rate = 48000, ch = 2;
          const char* paths[] = {
 -            "/data/system/nano_xmb/audio/preview.wav",   // dev override
+-            "/system/etc/nano_xmb/audio/preview.wav",    // shipped asset
 +            NANO_STATE("nano_xmb/audio/preview.wav"),   // dev override
-             "/system/etc/nano_xmb/audio/preview.wav",    // shipped asset
++            NANO_ASSET("nano_xmb/audio/preview.wav"),    // shipped asset
          };
          for (const char* p : paths)
+             if (loadWavPcm16(p, pcm, rate, ch)) {
 @@ -9470,35 +11119,33 @@ void NanoMenu::freeEqPcm() {
      mEqPrevLoadStarted = false;
  }
@@ -32754,7 +32816,7 @@ index 00000000000..eb677e1f59f
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPhotos.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPhotos.cpp
-index 0fe8f2e31e5..9a564fd208d 100644
+index 0fe8f2e31e5..e1065266ff4 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPhotos.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPhotos.cpp
 @@ -32,6 +32,7 @@
@@ -33107,7 +33169,7 @@ index 0fe8f2e31e5..9a564fd208d 100644
      float fade = fmaxf(0.0f, fminf(1.0f, (mPvDispModeUntil - mEffectTime) / 0.4f));
      float fs = PFS(27.0f);
      float tw = measureText(label, fs);
-@@ -2101,7 +2125,7 @@ GLuint NanoMenu::pvIcon(int n) {
+@@ -2101,10 +2125,10 @@ GLuint NanoMenu::pvIcon(int n) {
      if (it != mPvIconCache.end()) return it->second;
      char file[40]; snprintf(file, sizeof(file), "icon_%03d.png", n);
      char path[256]; int w = 0, h = 0;
@@ -33115,7 +33177,11 @@ index 0fe8f2e31e5..9a564fd208d 100644
 +    snprintf(path, sizeof(path), NANO_STATE("nano_xmb/photoviewer/%s"), file);
      GLuint tex = photoDecodeTex(path, 0, &w, &h);
      if (!tex) {
-         snprintf(path, sizeof(path), "/system/etc/nano_xmb/photoviewer/%s", file);
+-        snprintf(path, sizeof(path), "/system/etc/nano_xmb/photoviewer/%s", file);
++        snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/photoviewer/%s"), file);
+         tex = photoDecodeTex(path, 0, &w, &h);
+     }
+     mPvIconCache[n] = tex;
 @@ -2163,8 +2187,8 @@ static const PvCp* pvCpTable(bool slideshow, int* count) {
      *count = kPvCpCount; return kPvCp;
  }
@@ -34512,7 +34578,7 @@ index 92188cbb3b8..200a33be0ea 100644
          out.items.push_back(std::move(it));
      }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
-index b0e278f3bc0..cee0fb8ef8e 100644
+index b0e278f3bc0..95f197da9ba 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRender.cpp
 @@ -32,7 +32,11 @@
@@ -35971,8 +36037,9 @@ index b0e278f3bc0..cee0fb8ef8e 100644
      // set. Prefer the dev push dir, then the shipped asset.
      const char* rodinPaths[] = {
 -        "/data/system/nano_xmb/fonts/ps3-rodin-regular.ttf",
+-        "/system/etc/nano_xmb/fonts/ps3-rodin-regular.ttf",
 +        NANO_STATE("nano_xmb/fonts/ps3-rodin-regular.ttf"),
-         "/system/etc/nano_xmb/fonts/ps3-rodin-regular.ttf",
++        NANO_ASSET("nano_xmb/fonts/ps3-rodin-regular.ttf"),
      };
 -    if (mFtNumFaces == 0) {
 +    if (n == 0) {
@@ -36006,28 +36073,31 @@ index b0e278f3bc0..cee0fb8ef8e 100644
 -    if (mFtNumFaces < MAX_FT_FACES) {
 -        const char* fa = (access("/data/system/nano_xmb/fonts/fontawesome-webfont.ttf", R_OK) == 0)
 -                             ? "/data/system/nano_xmb/fonts/fontawesome-webfont.ttf"
-+    if (n < maxFaces) {
-+        const char* fa = (access(NANO_STATE("nano_xmb/fonts/fontawesome-webfont.ttf"), R_OK) == 0)
-+                             ? NANO_STATE("nano_xmb/fonts/fontawesome-webfont.ttf")
-                              : "/system/etc/nano_xmb/fonts/fontawesome-webfont.ttf";
+-                             : "/system/etc/nano_xmb/fonts/fontawesome-webfont.ttf";
 -        if (FT_New_Face(mFtLib, fa, 0, &mFtFaces[mFtNumFaces]) == 0) {
 -            ALOGD("NanoMenu: loaded FontAwesome fallback: %s (face %d)", fa, mFtNumFaces);
 -            mFtNumFaces++;
-+        if (FT_New_Face(lib, fa, 0, &faces[n]) == 0) {
-+            ALOGD("NanoMenu: loaded FontAwesome fallback: %s (face %d)", fa, n);
-+            n++;
-         }
-     }
+-        }
+-    }
 -    // DSi System Menu theme fonts: the redrawn resolution-independent "4x" faces the web
 -    // app uses at scale>1 (DSVec = letters/Mirsany, DSVecNum = digits/M PLUS Rounded 1c).
 -    // Loaded as extra faces; ensureGlyph prefers them only while mNdsFontPref is set, so
++    if (n < maxFaces) {
++        const char* fa = (access(NANO_STATE("nano_xmb/fonts/fontawesome-webfont.ttf"), R_OK) == 0)
++                             ? NANO_STATE("nano_xmb/fonts/fontawesome-webfont.ttf")
++                             : NANO_ASSET("nano_xmb/fonts/fontawesome-webfont.ttf");
++        if (FT_New_Face(lib, fa, 0, &faces[n]) == 0) {
++            ALOGD("NanoMenu: loaded FontAwesome fallback: %s (face %d)", fa, n);
++            n++;
++        }
++    }
 +    // DSi System Menu theme font: M PLUS Rounded 1c (OFL), for letters and digits alike.
 +    // Loaded as an extra face; ensureGlyph prefers it only while mNdsFontPref is set, so
      // normal menu text is untouched. Dev-override under /data first, then the bundled path.
      { struct { const char* dev; const char* sys; int* idx; } kNdsFonts[] = {
 -        { "/data/system/nano_xmb/nds/dsvec.ttf",    "/system/etc/nano_xmb/nds/dsvec.ttf",    &mNdsFontIdx },
 -        { "/data/system/nano_xmb/nds/dsvecnum.ttf", "/system/etc/nano_xmb/nds/dsvecnum.ttf", &mNdsNumIdx  },
-+        { NANO_STATE("nano_xmb/nds/dsvecnum.ttf"), "/system/etc/nano_xmb/nds/dsvecnum.ttf", ndsNumIdx },
++        { NANO_STATE("nano_xmb/nds/dsvecnum.ttf"), NANO_ASSET("nano_xmb/nds/dsvecnum.ttf"), ndsNumIdx },
        };
        for (auto& f : kNdsFonts) {
 -          if (mFtNumFaces >= MAX_FT_FACES) break;
@@ -36050,12 +36120,14 @@ index b0e278f3bc0..cee0fb8ef8e 100644
      // Dev push dir first, then the shipped asset.
 -    if (mFtNumFaces < MAX_FT_FACES) {
 -        const char* kSemi[] = { "/data/system/nano_xmb/fonts/akrobat-semibold.ttf",
+-                                "/system/etc/nano_xmb/fonts/akrobat-semibold.ttf" };
+-        const char* kReg[]  = { "/data/system/nano_xmb/fonts/akrobat-regular.ttf",
+-                                "/system/etc/nano_xmb/fonts/akrobat-regular.ttf" };
 +    if (n < maxFaces) {
 +        const char* kSemi[] = { NANO_STATE("nano_xmb/fonts/akrobat-semibold.ttf"),
-                                 "/system/etc/nano_xmb/fonts/akrobat-semibold.ttf" };
--        const char* kReg[]  = { "/data/system/nano_xmb/fonts/akrobat-regular.ttf",
++                                NANO_ASSET("nano_xmb/fonts/akrobat-semibold.ttf") };
 +        const char* kReg[]  = { NANO_STATE("nano_xmb/fonts/akrobat-regular.ttf"),
-                                 "/system/etc/nano_xmb/fonts/akrobat-regular.ttf" };
++                                NANO_ASSET("nano_xmb/fonts/akrobat-regular.ttf") };
          const char* akr = (access(kSemi[0], R_OK) == 0) ? kSemi[0]
                          : (access(kSemi[1], R_OK) == 0) ? kSemi[1]
                          : (access(kReg[0],  R_OK) == 0) ? kReg[0]
@@ -49208,7 +49280,7 @@ index 0fa4e98c671..df1371189a1 100644
  
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
-index a0824b29e6e..60f7e735061 100644
+index a0824b29e6e..78a807a3715 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 @@ -27,6 +27,7 @@
@@ -52642,7 +52714,7 @@ index a0824b29e6e..60f7e735061 100644
 +    std::string key = coreSo;
 +    const size_t suffix = key.find("_libretro");
 +    if (suffix != std::string::npos) key.erase(suffix);
-+    for (const char* dir : {NANO_STATE("nano_xmb/buttonmap"), "/system/etc/nano_xmb/buttonmap"}) {
++    for (const char* dir : {NANO_STATE("nano_xmb/buttonmap"), NANO_ASSET("nano_xmb/buttonmap")}) {
 +        njson::Value root;
 +        if (!njson::parse(discReadText(std::string(dir) + "/retropad.json", 4u << 20), &root)) continue;
 +        const njson::Value* cores = root.find("cores");
@@ -55062,236 +55134,6 @@ index 00000000000..14e410860df
 +    return "trial " + text(trial) + " " + std::to_string((std::max<int64_t>(0, leftMs) + 999) / 1000) + " " +
 +           text(revert);
 +}
-+
-+}  // namespace monpolicy
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoMonitorPolicy.h b/frameworks/base/cmds/gammaos-nano/NanoMonitorPolicy.h
-new file mode 100644
-index 00000000000..07240ca79fb
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoMonitorPolicy.h
-@@ -0,0 +1,224 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// The rules a monitor's output mode is held by (MONITOR-MODES, docs/linux/DECISIONS.md CU-W40-D7-1):
-+// which modes are listed and offered, Auto (from the monitor's native size, else nearest 1080p at
-+// 60 Hz), the mode held (a trial, else the stored mode, else Auto), what "try" refuses, the key a
-+// monitor's mode is stored under and the store with its applying markers, and the EDID facts those
-+// need. On the firmware these rules are system_server's (GammaosScreenArrangement.java and
-+// GammaosEdid.java, nano-144); this is the same rules in C++, line for line, for a platform where
-+// Nano holds the monitor's mode itself (Linux's KMS). NanoMonitorMode.h reads what they produce
-+// (sys.gammaos.display.monitor_mode and the `list` text), on every platform.
-+// Pure, so host tests can use it (NanoMonitorPolicy_test.cpp, which carries
-+// GammaosScreenArrangementCheck's cases).
-+#pragma once
-+
-+#include <stddef.h>
-+#include <stdint.h>
-+
-+#include <map>
-+#include <set>
-+#include <string>
-+#include <vector>
-+
-+namespace android {
-+namespace monpolicy {
-+
-+// How long a trial runs before it is reverted, unless kept (TRIAL_MS).
-+constexpr int64_t kTrialMs = 15000;
-+// How long a trial's mode has to become active before it is reverted at once (VERIFY_MS).
-+constexpr int64_t kVerifyMs = 3000;
-+// How long a monitor's mode has to stay active before its applying marker is cleared (APPLYING_MS).
-+constexpr int64_t kApplyingMs = 20000;
-+// In Dual Screen no mode below this is offered: the monitor paces the panel's frames (MIN_DUAL_HZ).
-+constexpr float kMinDualHz = 50.0f;
-+// How near a rate has to be to 50 or 120 Hz to count as it (119.88 is 120; NOMINAL_HZ).
-+constexpr float kNominalHz = 1.0f;
-+// How near 60 Hz a rate has to be to count as about 60 Hz (59.94, or a 56 Hz mode; NEAR_60_HZ).
-+constexpr float kNear60Hz = 5.0f;
-+// How many starts in a row a monitor's applying marker is kept after a crash outside the display
-+// code (CRASH_KEEPS).
-+constexpr int kCrashKeeps = 2;
-+
-+constexpr const char kWhyTrial[] = "trial";
-+constexpr const char kWhyUser[] = "user";
-+constexpr const char kWhyAuto[] = "auto";
-+
-+// A monitor mode: size and rate (MonitorMode).
-+struct Mode {
-+    int width = 0;
-+    int height = 0;
-+    float hz = 0.0f;
-+
-+    bool operator==(const Mode& o) const { return width == o.width && height == o.height && hz == o.hz; }
-+    bool operator!=(const Mode& o) const { return !(*this == o); }
-+    // Whether a listed mode is this one: the same size, and a rate within 0.5 Hz (DisplayPort modes
-+    // report whole-number rates, so 59.94 Hz reads 60).
-+    bool matches(int w, int h, float r) const;
-+};
-+
-+// WxH@HZ, the rate as a whole number when it is one, else to 0.01 Hz with a trailing 0 dropped
-+// ("1920x1080@60", "1920x1080@59.94", "1280x720@59.9").
-+std::string text(const Mode& m);
-+
-+// The mode the three numbers of "try W H HZ" name; false (out untouched) when one isn't a number or
-+// is out of range (1..16384, 1..1000 Hz).
-+bool of(const std::string& width, const std::string& height, const std::string& hz, Mode* out);
-+// The mode a text() value names; false for any other value.
-+bool parse(const std::string& value, Mode* out);
-+
-+// Whether a mode is listed at all (the others are left out of the monitor's modes, so nothing can
-+// pick one): not wider than 3840, not smaller than 640x480, and 3840 wide only with uhd (a build
-+// that can show it; ro.gammaos.display.uhd on the firmware).
-+bool listed(int width, int height, bool uhd);
-+// Whether a mode can be chosen now: listed, and in Dual Screen at least kMinDualHz.
-+bool offered(int width, int height, float hz, bool dual, bool uhd);
-+// The index of the mode in modes that is m (matches, the nearest rate), -1 for none.
-+int find(const std::vector<Mode>& modes, const Mode& m);
-+
-+// How near a mode comes to 1080p at 60 Hz, for Auto: lower is nearer. Every mode is in one of
-+// Auto's eight steps (autoMode).
-+int64_t autoRank(int width, int height, float hz);
-+
-+// Auto without the native step: the offered mode nearest 1080p at 60 Hz, by autoRank's steps
-+// (1080p about 60; 1080p at 50; at 120; at another rate of 49 Hz or more; the next lower size at
-+// about 60; the next higher at about 60, then 50; any other mode of 49 Hz or more; then those
-+// under 49 Hz). With none offered: atConnect (the mode set at connect, -1 unknown), else the first.
-+// -1 only for no modes.
-+int autoMode(const std::vector<Mode>& modes, int atConnect, bool dual, bool uhd);
-+
-+// A monitor's native size for Auto from its EDID's preferred mode: one wider than 16:9 is cropped
-+// to 16:9 at its own height (3440 x 1440 to 2560 x 1440); false when unknown (0).
-+bool nativeSize(int width, int height, int* outWidth, int* outHeight);
-+// The size Auto looks for at that native size: the native size, except 1920 x 1080 for 3840 x 2160.
-+void autoSize(int* width, int* height);
-+
-+// Auto with the native step: the offered mode at autoSize(nativeSize(native)) with the rate nearest
-+// 60 Hz among rates of 49 Hz or more; without one (or native 0), autoMode above.
-+int autoMode(const std::vector<Mode>& modes, int atConnect, bool dual, bool uhd, int nativeWidth,
-+             int nativeHeight);
-+
-+// The mode a monitor is held at, as an index into its modes, and why (kWhy*).
-+struct Choice {
-+    int index = -1;
-+    std::string why;
-+};
-+// A running trial if it is still offered and listed; else the stored mode if it is; else Auto
-+// (from the native size). trial and stored may be null.
-+Choice monitorMode(const std::vector<Mode>& modes, int atConnect, const Mode* trial, const Mode* stored,
-+                   bool dual, bool uhd, int nativeWidth, int nativeHeight);
-+
-+// Why "try" refuses m ("wider than 3840", ...), "" to run it.
-+std::string tryRefusal(const std::vector<Mode>& modes, const Mode& m, bool dual, bool uhd);
-+
-+// The offered modes' indexes, largest first (by area, then width), then the higher rate: what
-+// `list` shows.
-+std::vector<int> listOrder(const std::vector<Mode>& modes, bool dual, bool uhd);
-+
-+// sys.gammaos.display.monitor_mode's value: "WxH@HZ;why", "" with no monitor (held null).
-+std::string propValue(const Mode* held, const std::string& why);
-+
-+// The key a monitor's stored mode is kept under: the first 8 bytes of the SHA-256 of
-+// "PNP\nPRODUCT\nYEAR\nNAME", as 16 hex digits, the same for every monitor of one model. "" without
-+// a PnP id and product id (such a monitor keeps a mode only until unplugged).
-+std::string monitorKey(const std::string& pnpId, const std::string& productId, int modelYear,
-+                       const std::string& name);
-+
-+// SHA-256 of data, as 32 bytes (monitorKey's; here so the tests can check it on known vectors).
-+std::vector<uint8_t> sha256(const std::string& data);
-+
-+// The stored modes by key, the monitors whose mode is being applied, the monitors whose Auto skips
-+// the native step, and the starts in a row each marker was kept after a crash (MonitorModes).
-+struct Store {
-+    std::map<std::string, Mode> modes;
-+    std::set<std::string> applying;
-+    std::set<std::string> noNative;
-+    std::map<std::string, int> crashKept;
-+
-+    // The store a format() text holds; lines it doesn't know are skipped.
-+    static Store parse(const std::string& text);
-+    // "mode KEY WxH@HZ" lines, then "applying KEY", "nonative KEY" and "crashkeep KEY N", each
-+    // sorted by key.
-+    std::string format() const;
-+    // At start, before any monitor connects: the markers the run before left. cleanEnd: it ended
-+    // cleanly (or by a crash known to be outside any mode), so they only go. frameworkCrash: another
-+    // crash outside the display code, so they go too, but a monitor's at most kCrashKeeps starts in
-+    // a row. Else each is a mode that never got through kApplyingMs (dropIfApplying). Returns the
-+    // keys whose stored mode was dropped and whose Auto skips the native step from now on.
-+    std::vector<std::string> settle(bool cleanEnd, bool frameworkCrash);
-+    // Whether the monitor's marker was left; then drops it and the stored mode, and its Auto skips
-+    // the native step from then on.
-+    bool dropIfApplying(const std::string& key);
-+    // The monitor whose marker its connect set was unplugged, which was seen: drops the marker and
-+    // keeps the stored mode. Whether there was a marker.
-+    bool unplugged(const std::string& key);
-+    // Whether key is one the store takes (1 to 64 lower-case hex digits).
-+    static bool isKey(const std::string& key);
-+};
-+
-+// A connected monitor whose applying marker its connect set: from when it has been at its held
-+// mode with no trial running. update() returns how long until the marker may be cleared: 0 for now,
-+// -1 while it isn't at it (Applying).
-+struct Applying {
-+    std::string key;
-+    int64_t activeSince = -1;
-+    int64_t update(bool atMode, int64_t nowMs);
-+};
-+
-+// What the base block of a monitor's EDID (VESA E-EDID 1.3 and 1.4) gives (GammaosEdid, plus the
-+// model year and name the key needs).
-+struct Edid {
-+    std::string pnpId;       // the maker's three letters ("SKG")
-+    int productId = 0;       // bytes 10 and 11, little-endian
-+    int modelYear = -1;      // the model year (week byte 0xff), else -1
-+    std::string name;        // the display name descriptor (0xfc), trimmed; "" without one
-+    int width = 0;           // the preferred mode (the first detailed timing): its active size; an
-+    int height = 0;          //   interlaced one counts both fields' lines
-+    float hz = 0.0f;         // its frame rate
-+};
-+// The EDID in data; false when it isn't one (short, a wrong header or checksum, a maker id that
-+// isn't three letters, no detailed timing in the base block).
-+bool parseEdid(const uint8_t* data, size_t size, Edid* out);
-+// monitorKey of an EDID (the product id as a decimal number, as Android's DeviceProductInfo has it).
-+std::string monitorKey(const Edid& edid);
-+
-+// What `gammaos-monitor-mode list` prints, line for line (DisplayManagerService
-+// .gammaosListMonitorModes): "monitor ID", "key KEY|none", "held MODE WHY", "active MODE|none", "auto MODE", "native WxH|none", "nativeauto on|off", "stored
-+// MODE|none", "revert MODE", "trial MODE SECONDS|none", then "mode MODE" for each offered mode,
-+// largest first. NanoMonitorMode.h's parseList reads it.
-+struct ListFacts {
-+    std::string monitor;          // the monitor's name (the connector on Linux)
-+    std::string key;              // "" for none
-+    Mode held;
-+    std::string why;
-+    Mode active;                  // width 0 for none
-+    Mode autoMode;
-+    int nativeWidth = 0;          // nativeSize's; 0 for none
-+    int nativeHeight = 0;
-+    bool nativeAuto = true;
-+    const Mode* stored = nullptr;
-+    Mode revert;
-+    const Mode* trial = nullptr;
-+    int64_t trialLeftMs = 0;
-+    std::vector<Mode> modes;      // in list order (listOrder)
-+};
-+std::string listText(const ListFacts& facts);
-+
-+// `try`'s answer once the mode is active: "trial MODE SECONDS REVERT".
-+std::string trialText(const Mode& trial, int64_t leftMs, const Mode& revert);
 +
 +}  // namespace monpolicy
 +}  // namespace android

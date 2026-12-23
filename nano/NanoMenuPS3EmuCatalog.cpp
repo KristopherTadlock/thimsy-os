@@ -87,7 +87,7 @@ void NanoMenu::loadEmuCatalog() {
     if (!mEmuCatalog.empty()) return;
     const char* dirs[2] = {
         NANO_STATE("nano_xmb/daijishou"),
-        "/system/etc/nano_xmb/daijishou",
+        NANO_ASSET("nano_xmb/daijishou"),
     };
     std::vector<std::string> files;
     std::string base;

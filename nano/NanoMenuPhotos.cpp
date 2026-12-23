@@ -2128,7 +2128,7 @@ GLuint NanoMenu::pvIcon(int n) {
     snprintf(path, sizeof(path), NANO_STATE("nano_xmb/photoviewer/%s"), file);
     GLuint tex = photoDecodeTex(path, 0, &w, &h);
     if (!tex) {
-        snprintf(path, sizeof(path), "/system/etc/nano_xmb/photoviewer/%s", file);
+        snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/photoviewer/%s"), file);
         tex = photoDecodeTex(path, 0, &w, &h);
     }
     mPvIconCache[n] = tex;

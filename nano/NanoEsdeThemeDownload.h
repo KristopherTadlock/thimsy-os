@@ -58,7 +58,7 @@ namespace nanoesdedl {
 // phase 4, built on neither.
 const char* const kThemeRoot = NANO_STATE("nano_esde_themes");
 // The bundled sets (read only; Linux: /usr/share/thimsy/system/etc through the /system/etc link).
-constexpr const char* kSystemThemeRoot = "/system/etc/nano_esde_themes";
+const char* const kSystemThemeRoot = NANO_ASSET("nano_esde_themes");
 // The list's address (no row writes it; prefs.json class P).
 constexpr const char* kListUrlProp = "persist.gammaos.nano.esde.themes_url";
 constexpr const char* kDefaultListUrl = "https://gitlab.com/es-de/themes/themes-list/-/raw/master/themes.json";

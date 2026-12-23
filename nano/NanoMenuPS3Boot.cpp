@@ -32,7 +32,7 @@ static std::string dsiAudioPath(const char* file) {
     char p[256];
     snprintf(p, sizeof(p), NANO_STATE("nano_xmb/audio/%s"), file);
     if (access(p, R_OK) == 0) return std::string(p);
-    snprintf(p, sizeof(p), "/system/etc/nano_xmb/audio/%s", file);
+    snprintf(p, sizeof(p), NANO_ASSET("nano_xmb/audio/%s"), file);
     return std::string(p);
 }
 
@@ -210,7 +210,7 @@ void NanoMenu::bootSoundStart() {
     // Its own setting (persist.gammaos.nano.boot_sound, default on), apart from the navigation sounds.
     if (!mEsdeTheme || !property_get_bool("persist.gammaos.nano.boot_sound", true)) return;
     std::string path = NANO_STATE("nano_xmb/audio/esde_boot.mp3");   // a development override first
-    if (access(path.c_str(), R_OK) != 0) path = "/system/etc/nano_xmb/audio/esde_boot.mp3";
+    if (access(path.c_str(), R_OK) != 0) path = NANO_ASSET("nano_xmb/audio/esde_boot.mp3");
     if (access(path.c_str(), R_OK) != 0) return;
     gBootSfxState.store(0);
     std::thread([path]() {

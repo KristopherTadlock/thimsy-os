@@ -59,7 +59,7 @@ inline constexpr const char* kSeedlessPkg = "com.seedlessds.app";
 // (115) changed its layout system (Q11), so another version is left alone.
 inline constexpr long long kSeedlessVersionCode = 111;
 inline constexpr const char* kAzaharPkg = "org.azahar_emu.azahar";
-inline constexpr const char* kDataDir = "/system/etc/nano_ds_layouts";   // mods/ds-layouts
+inline const char* const kDataDir = NANO_ASSET("nano_ds_layouts");   // mods/ds-layouts
 // "1": Thimsy's sharp-bilinear shader in WatermelonDS (video_filtering=retroarch); off by default until
 // a Cube speed test (no-performance-regressions rule; OWNER_DECISIONS_45.md dslayout53-5).
 inline constexpr const char* kMelonShaderProp = "persist.gammaos.ds.melon_sharp";

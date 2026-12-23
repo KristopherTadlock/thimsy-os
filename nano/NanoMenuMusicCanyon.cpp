@@ -310,7 +310,7 @@ static GLuint linkProgram(const char* vs, const char* fs) {
 static bool resolveAsset(const char* file, char* out, size_t n) {
     snprintf(out, n, NANO_STATE("nano_xmb/canyon/%s"), file);
     FILE* f = fopen(out, "rb"); if (f) { fclose(f); return true; }
-    snprintf(out, n, "/system/etc/nano_xmb/canyon/%s", file);
+    snprintf(out, n, NANO_ASSET("nano_xmb/canyon/%s"), file);
     f = fopen(out, "rb"); if (f) { fclose(f); return true; }
     return false;
 }

@@ -41,7 +41,7 @@ namespace android {
 namespace nanohotkeys {
 namespace {
 
-const char* const kDirs[] = {"/system/etc/gammaos/hotkeys", NANO_STATE("gammaos/hotkeys")};
+const char* const kDirs[] = {NANO_ASSET("gammaos/hotkeys"), NANO_STATE("gammaos/hotkeys")};
 
 // Nano's own files (profiles, /proc, the shaders it ships). An app's file: readSettingsFile.
 bool readFile(const std::string& path, std::string* out) {
@@ -520,7 +520,7 @@ std::vector<Profile> loadProfilesFrom(const std::vector<std::string>& dirs) {
 Host nanoHost() {
     Host h;
     h.lock = nanora::kRaConfigLock;
-    h.arcadeDirs = {NANO_STATE("nano_xmb/buttonmap/arcade"), "/system/etc/nano_xmb/buttonmap/arcade"};
+    h.arcadeDirs = {NANO_STATE("nano_xmb/buttonmap/arcade"), NANO_ASSET("nano_xmb/buttonmap/arcade")};
     h.choicesFile = nanoarcade::kChoicesFile;
     h.sidecar = nanoowned::kOwnedFile;
     h.profileDirs = {kDirs[0], kDirs[1]};

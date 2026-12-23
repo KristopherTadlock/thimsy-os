@@ -366,7 +366,7 @@ class ScreenProfiles(util.TestCase):
                      'kSeedlessDualProp = "persist.gammaos.ds.seedless_dual"',
                      'kChoicesFile = NANO_STATE("nano_screen_layouts.json")',
                      'kOwner = "ds-layouts"', "kMelonVersionCode = 41", "kSeedlessVersionCode = 111",
-                     'kDataDir = "/system/etc/nano_ds_layouts"'):
+                     'kDataDir = NANO_ASSET("nano_ds_layouts")'):
             self.assertIn(want, header)
 
     def test_the_menu(self):

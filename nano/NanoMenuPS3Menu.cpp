@@ -304,7 +304,7 @@ static GLuint loadPs3IconTex(const char* file, int maxSize = 0) {
     snprintf(path, sizeof(path), NANO_STATE("nano_xmb/icons/%s"), file);
     fp = fopen(path, "rb");
     if (!fp) {
-        snprintf(path, sizeof(path), "/system/etc/nano_xmb/icons/%s", file);
+        snprintf(path, sizeof(path), NANO_ASSET("nano_xmb/icons/%s"), file);
         fp = fopen(path, "rb");
     }
     if (!fp) return 0;
@@ -9425,7 +9425,7 @@ void NanoMenu::drawPs3CinfoBg(const char* focusLabel, const std::string& fanFile
             mCinfoTexTried = true;
             const char* paths[2] = {
                 NANO_STATE("nano_xmb/backgrounds/cinfo-bg-photogallery.jpg"),
-                "/system/etc/nano_xmb/backgrounds/cinfo-bg-photogallery.jpg" };
+                NANO_ASSET("nano_xmb/backgrounds/cinfo-bg-photogallery.jpg") };
             for (const char* p : paths) {
                 int w = 0, h = 0, n = 0;
                 stbi_uc* d = stbi_load(p, &w, &h, &n, 4);
@@ -11095,7 +11095,7 @@ void NanoMenu::ensureEqPcmAsync() {
         std::vector<int16_t> pcm; int rate = 48000, ch = 2;
         const char* paths[] = {
             NANO_STATE("nano_xmb/audio/preview.wav"),   // dev override
-            "/system/etc/nano_xmb/audio/preview.wav",    // shipped asset
+            NANO_ASSET("nano_xmb/audio/preview.wav"),    // shipped asset
         };
         for (const char* p : paths)
             if (loadWavPcm16(p, pcm, rate, ch)) {
