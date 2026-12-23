@@ -538,6 +538,7 @@ test/unit/NanoRetroArchCmd_test.cpp
 test/unit/NanoReturnPlace_test.cpp
 test/unit/NanoRomSeed_test.cpp
 test/unit/NanoRumbleRoute_test.cpp
+test/unit/NanoScrapeFetch_test.cpp
 test/unit/NanoScrapeMatch_test.cpp
 test/unit/NanoScrapePlan_test.cpp
 test/unit/NanoScreenChoice_test.cpp

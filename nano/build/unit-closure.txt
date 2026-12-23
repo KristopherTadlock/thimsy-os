@@ -78,6 +78,7 @@ NanoRetroArchCmd_test	-	-
 NanoReturnPlace_test	-	-
 NanoRomSeed_test	NanoRomSeed.cpp platform/firmware/StorageNames.cpp	-
 NanoRumbleRoute_test	-	-
+NanoScrapeFetch_test	-	-
 NanoScrapeMatch_test	-	-
 NanoScrapePlan_test	-	-
 NanoScreenChoice_test	-	-

@@ -15,6 +15,7 @@
 #define LOG_TAG "GammaOSNanoScrape"
 
 #include "NanoScrapeQueue.h"
+#include "NanoScrapeFetch.h"
 #include "NanoJson.h"
 #include "NanoScraperDevCreds.h"   // compiled-in (obfuscated) ScreenScraper dev creds
 
@@ -533,7 +534,8 @@ bool extraMediaPresent(const QueueJob& j, int type) {
         for (const auto& n : j.haveNames)
             for (const char* const* e = exts; *e; e++) {
                 const std::string p = d + mt.subdir + "/" + n + *e;
-                if (access(p.c_str(), F_OK) == 0 && !isAndroidGamesIcon(p)) return true;
+                const bool there = mt.kind == EXTRA_IMAGE ? nanoscrapefetch::pictureThere(p) : nanoscrapefetch::fileThere(p);
+                if (there && !isAndroidGamesIcon(p)) return true;
             }
     return false;
 }

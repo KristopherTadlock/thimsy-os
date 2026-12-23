@@ -2056,7 +2056,7 @@ class ScrapeSkipWiring(util.TestCase):
                       scraper)
         self.assertIn('    if (!root.isObject() || !root.find("response") || !root.find("response")->isObject()) {\n',
                       scraper)
-        self.assertIn("        if (access((stem + e).c_str(), R_OK) == 0 && !isAndroidGamesIcon(stem + e)) return stem + e;\n",
+        self.assertIn("        if (nanoscrapefetch::pictureThere(stem + e) && !isAndroidGamesIcon(stem + e)) return stem + e;\n",
                       scraper)
         self.assertIn("        if (Game* g = at(kv.first)) g->se = &e;\n", sdmove)
 

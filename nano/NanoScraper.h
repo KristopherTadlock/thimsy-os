@@ -26,6 +26,7 @@
 
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace android {
@@ -83,12 +84,14 @@ extern const int kExtraMediaCount;
 
 // One extra medium to fetch for a game: the kExtraMedia index and the destination path without its
 // extension (the service's file format picks it). scrapeRom sets offered, with the url and format,
-// when the service has the medium; fetchExtraMedia sets written when the file is saved.
+// when the service has the medium, and the others it has to try in turn when that one is not there;
+// fetchExtraMedia sets written when the file is saved.
 struct ExtraMediaJob {
     int type = 0;
     std::string stem;
     bool offered = false;
     std::string url, ext;
+    std::vector<std::pair<std::string, std::string>> others;   // url and format
     std::string written;
 };
 
