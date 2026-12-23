@@ -25067,10 +25067,10 @@ index 00000000000..26b51a15b45
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoTextWrap.cpp b/frameworks/base/cmds/gammaos-nano/NanoTextWrap.cpp
 new file mode 100644
-index 00000000000..390effd5082
+index 00000000000..eb7ab5028a0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoTextWrap.cpp
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,191 @@
 +// GammaOS Nano: line breaking for wrapped text, without ICU.
 +//
 +// Lines break at spaces. Chinese and Japanese have no spaces between words, so a line may also break
@@ -25197,15 +25197,19 @@ index 00000000000..390effd5082
 +                // Wider than a line on its own: on lines of its own, broken between its characters.
 +                if (!cur.empty()) out.push_back(cur);
 +                cur.clear();
-+                uint32_t p = 0;
-+                for (const Ch& c : decode(a.text)) {
-+                    const std::string piece = a.text.substr(c.off, c.len);
-+                    if (!cur.empty() && clusterBreak(p, c.cp) && meas(cur + piece) > maxW) {
++                const std::vector<Ch> cs = decode(a.text);
++                for (size_t i = 0; i < cs.size();) {
++                    // A character and what stays with it (its marks, a Thai vowel) are measured together.
++                    size_t next = i + 1;
++                    while (next < cs.size() && !clusterBreak(cs[next - 1].cp, cs[next].cp)) next++;
++                    const size_t end = next < cs.size() ? cs[next].off : a.text.size();
++                    const std::string piece = a.text.substr(cs[i].off, end - cs[i].off);
++                    if (!cur.empty() && meas(cur + piece) > maxW) {
 +                        out.push_back(cur);
 +                        cur.clear();
 +                    }
 +                    cur += piece;
-+                    p = c.cp;
++                    i = next;
 +                }
 +                continue;
 +            }
