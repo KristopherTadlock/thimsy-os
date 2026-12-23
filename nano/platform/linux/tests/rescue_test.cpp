@@ -410,6 +410,36 @@ struct FakeSurface : nrc::Surface {
     uint64_t displayChanges() override { return 0; }
 };
 
+// The core over the Linux side with a game (777) and a live overlay (4000).
+struct CoreRig {
+    const std::string dir = tempDir();
+    Fakes f;
+    const Options o = f.options(dir + "/hb");
+    nshm::OverlayHeartbeat* hb = writeHeartbeat(dir + "/hb", 4000);
+    FakeClock clock;
+    FakeSurface surface;
+    LinuxEnv env{o};
+    LinuxActions actions{o};
+    android::nanoraster::BitmapText text;
+    nrc::Core core{clock, surface, env, actions, text, nullptr};
+
+    CoreRig() {
+        f.alivePids = {4000, 777};
+        f.props[kGamePidKey] = "777";
+    }
+    ~CoreRig() {
+        if (hb) nshm::unmap(hb);
+    }
+    CoreRig(const CoreRig&) = delete;
+    CoreRig& operator=(const CoreRig&) = delete;
+    // padd's Quick Menu summon, seen at the next tick.
+    void summon() {
+        f.props[kQsSummonKey] = "1";
+        f.props[kShowOverlayKey] = "1";
+        core.tick();
+    }
+};
+
 }  // namespace
 
 TEST(RescueCore, AGpuStuckUnderTheOverlayOpensTheCpuMenuOverThePausedGame) {
@@ -581,6 +611,45 @@ TEST(RescueCore, ANewTapLeaseForgetsWhatTheLastLeftDown) {
     EXPECT_TRUE(is(feed(nri::kEvKey, kFnCode, 0), Key::Function));
     EXPECT_FALSE(core.shown());
     nshm::unmap(hb);
+}
+
+// padd keeps the function button's own key from every menu: a tap of it with a menu up reaches the tap
+// as a Quick Menu summon record, after the summon keys. The CPU menu closes on it, as on Android, and
+// the keys that came with it open nothing.
+TEST(RescueCore, ATapOfTheFunctionButtonClosesTheMenu) {
+    using android::nanoconfirm::Key;
+    using thimsy::padd::kTapSummonRecord;
+    CoreRig r;
+    ASSERT_NE(r.hb, nullptr);
+    r.f.props[kForcedKey] = "1";
+    r.core.tick();
+    r.summon();
+    ASSERT_TRUE(r.core.shown());
+    TapKeys tap([](int) { return false; }, [](int) { return false; });
+    tap.leased(true);
+    const int64_t opened = r.core.openedAtMs();
+    r.clock.now += 300;
+    const int64_t now = r.clock.now;
+    // The other two summons (Applications, the button map) are nothing in this menu, and one from
+    // before it opened is the one that opened it.
+    EXPECT_FALSE(tap.key(kTapSummonRecord, 2, 1, now, now, true, opened).has_value());
+    EXPECT_FALSE(tap.key(kTapSummonRecord, 3, 2, now, now, true, opened).has_value());
+    EXPECT_FALSE(tap.key(kTapSummonRecord, 1, 3, now, opened - 1, true, opened).has_value());
+    r.f.props[kQsSummonKey] = "1";
+    r.f.props[kShowOverlayKey] = "1";
+    const auto key = tap.key(kTapSummonRecord, 1, 4, now, now, r.core.shown(), opened);
+    ASSERT_TRUE(key.has_value());
+    EXPECT_TRUE(*key == Key::Function);
+    r.core.key(*key);
+    EXPECT_FALSE(r.core.shown());
+    EXPECT_EQ(r.f.stage, (std::vector<std::string>{"rescue-active 1", "pause rescue", "resume rescue",
+                                                   "rescue-active 0"}));
+    for (int i = 0; i < 3; i++) {
+        r.clock.now += 100;
+        r.core.tick();
+        EXPECT_FALSE(r.core.shown()) << "tick " << i;
+    }
+    EXPECT_FALSE(tap.key(kTapSummonRecord, 1, 5, now, now, r.core.shown(), opened).has_value());
 }
 
 // PLAN D5 on Linux (CU-W40-D13-4): the function button held 2 s with no summon opens the CPU menu

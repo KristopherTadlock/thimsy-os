@@ -53,6 +53,7 @@
 #include <string>
 #include <utility>
 
+#include "NanoGpuStall.h"
 #include "NanoRescueCore.h"
 #include "NanoRescueInput.h"
 #include "NanoRescueShm.h"
@@ -181,6 +182,11 @@ public:
 // would keep that old start, and its release, dated before the open, would be refused as the
 // opening hold's. So each lease starts from a forgotten device, as Android's decoder would be after
 // the release it saw.
+//
+// The function button's own key never comes: padd keeps it from every menu and sends a tap of it as a
+// Quick Menu summon record (padd's core/Chords.h, "Menu shown"). That record is Key::Function here, so
+// the button that opens the menu closes it, as on Android. The release of the press that opened the
+// menu sends none (padd counts a button held while the menu opens as used).
 class TapKeys {
 public:
     TapKeys(std::function<bool(int)> isFunction, std::function<bool(int)> isBack)
@@ -194,6 +200,10 @@ public:
     // One tap event read at nowMs, stamped evMs: the key for the menu, if any.
     std::optional<android::nanoconfirm::Key> key(int type, int code, int value, int64_t nowMs, int64_t evMs,
                                                  bool shown, int64_t openedMs) {
+        if (type == thimsy::padd::kTapSummonRecord) {
+            if (code != android::nanostall::kSummonQuickMenu || !shown || evMs < openedMs) return std::nullopt;
+            return android::nanoconfirm::Key::Function;
+        }
         return android::nanorescueinput::menuKey(mDecoder, 0, type, code, value, nowMs, evMs, shown, openedMs);
     }
 
