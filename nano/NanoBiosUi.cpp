@@ -72,18 +72,6 @@ void biosDropLastCp(std::string& s) {
     if (!s.empty()) s.pop_back();
 }
 
-// A path as the user knows it.
-std::string biosShownPath(const std::string& p) {
-    const std::string emu = "/storage/emulated/0";
-    if (p.empty()) return trDyn("Storage");
-    if (p.compare(0, emu.size(), emu) == 0) return trDyn("Internal storage") + p.substr(emu.size());
-    if (p.compare(0, 9, "/storage/") == 0) {
-        const size_t rest = p.find('/', 9);
-        return trDyn("microSD card") + (rest == std::string::npos ? std::string() : p.substr(rest));
-    }
-    return p;
-}
-
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -117,6 +105,7 @@ void NanoMenu::biosBuildPick(const std::string& path) {
     const int saved = mFolderPickTarget;
     mFolderPickTarget = 0;
     buildFolderBrowser(path, mBiosPick);
+    mBiosPickWhere = folderShownPath(path);
     mFolderPickTarget = saved;
 }
 
@@ -349,6 +338,8 @@ void NanoMenu::biosDlgSelect() {
 // What a focus does: a row opens its Alternates, the link All Supported Files, Select Folder picks
 // the folder, Skip goes on.
 void NanoMenu::biosDlgActivate(int focus) {
+    // Setup: not while the page fades in, a second press meant for the page before (its A continues too).
+    if (mBiosDlgSetup && !setupPageSettled()) return;
     const int rows = (int)mBiosRows.size();
     if (mBiosDlgMode == BIOS_LIST) {
         if (focus >= 0 && focus < rows) {
@@ -779,6 +770,7 @@ void NanoMenu::biosDrawButtons(float x, float w, float btnCy, float fs, const fl
     for (const auto& s : btns) bw = std::max(bw, measureText(s.c_str(), bfs) + bh * 1.2f);
     bw = std::max(bw, minTap * 2.2f);
     const float gapW = bh * 0.5f;
+    bw = std::min(bw, (w - gapW * (float)(btns.size() - 1)) / (float)btns.size());   // all of them on the page
     const float total = bw * (float)btns.size() + gapW * (float)(btns.size() - 1);
     float bx = x + (w - total) * 0.5f;
     for (int i = 0; i < (int)btns.size(); i++, bx += bw + gapW) {
@@ -790,11 +782,13 @@ void NanoMenu::biosDrawButtons(float x, float w, float btnCy, float fs, const fl
         const float by = btnCy - bh * 0.5f;
         if (focused) drawRoundedRect(bx, by, bw, bh, bh * 0.5f, pal[kAccR], pal[kAccG], pal[kAccB], 0.95f * a);
         else drawRoundedRect(bx, by, bw, bh, bh * 0.5f, pal[kBtnR], pal[kBtnG], pal[kBtnB], pal[kBtnA] * a);
-        const float tw = measureText(btns[i].c_str(), bfs);
+        float lfs = bfs, tw = measureText(btns[i].c_str(), lfs);
+        const float room = bw - bh * 0.6f;   // a long translation shrinks to fit its button
+        if (tw > room && room > 0.0f) { lfs *= room / tw; tw = measureText(btns[i].c_str(), lfs); }
         const float ink = pal[kBtnInk];
-        const float tx = bx + (bw - tw) * 0.5f, tyB = btnCy - (float)FONT_CHAR_H * bfs * 0.5f;
-        if (focused) drawText(btns[i].c_str(), tx, tyB, bfs, ink, ink, ink, a);
-        else drawText(btns[i].c_str(), tx, tyB, bfs, pal[kT1R], pal[kT1G], pal[kT1B], a);
+        const float tx = bx + (bw - tw) * 0.5f, tyB = btnCy - (float)FONT_CHAR_H * lfs * 0.5f;
+        if (focused) drawText(btns[i].c_str(), tx, tyB, lfs, ink, ink, ink, a);
+        else drawText(btns[i].c_str(), tx, tyB, lfs, pal[kT1R], pal[kT1G], pal[kT1B], a);
         if (touch) {
             const int focus = mode == BIOS_LIST ? rows + 1 + i : 0;
             mTouch.press(TouchRect{bx, by, bw, bh}, [this, mode, focus]() {
@@ -877,7 +871,7 @@ void NanoMenu::renderBiosDialog() {
     drawText(title, px + (pw - measureText(title, tfs)) * 0.5f, ty, tfs, pal[kAccR], pal[kAccG], pal[kAccB], 1.0f);
     ty += (float)FONT_CHAR_H * tfs * 1.5f;
     if (mBiosDlgMode == BIOS_PICK) {   // where the list is
-        std::string where = biosShownPath(mGsFolderPath);
+        std::string where = mBiosPickWhere;
         const float sfs = fs * 0.9f;
         while (where.size() > 4 && measureText(where.c_str(), sfs) > pw - pad * 2.0f) biosDropFirstCp(where);
         drawText(where.c_str(), px + (pw - measureText(where.c_str(), sfs)) * 0.5f, ty, sfs,
@@ -1017,7 +1011,7 @@ void NanoMenu::renderSetupBios() {
     float top = fr.Y(kSetupInnerTop) + pad * 2.0f;
     const bool touch = mRenderingPanel == 0 && !mSetupTransitioning;
     if (mBiosDlgMode == BIOS_PICK) {   // where the list is
-        std::string where = biosShownPath(mGsFolderPath);
+        std::string where = mBiosPickWhere;
         const float sfs = fs * 0.9f;
         while (where.size() > 4 && measureText(where.c_str(), sfs) > right - left) biosDropFirstCp(where);
         drawText(where.c_str(), left, top, sfs, 0.75f, 0.78f, 0.82f, alpha);
@@ -1143,12 +1137,12 @@ void NanoMenu::renderSetupSdCard() {
               "Thimsy's own are added to it; the card's entries are kept."
             : "Moves the ES-DE folder, gamelists, collections, favourites and game media to the microSD card. "
               "The card then holds the only copy. Nothing on it is overwritten.";
-        const float fs = fr.FS(17.0f);
+        float fs = fr.FS(17.0f), lineH = (float)FONT_CHAR_H * fs * 1.3f;
         y += step * 0.2f;
-        for (const auto& l : wrapTextToWidth(trDyn(what), fs, textW)) {
+        for (const auto& l : wrapTextToFit(trDyn(what), fs, lineH, textW, fr.Y(kSetupInnerBot) - y, fs * 0.5f)) {
             if (y + (float)FONT_CHAR_H * fs > fr.Y(kSetupInnerBot)) break;
             drawText(l.c_str(), fr.XC(VW * 0.5f) - measureText(l.c_str(), fs) * 0.5f, y, fs, 0.75f, 0.78f, 0.82f, alpha);
-            y += (float)FONT_CHAR_H * fs * 1.3f;
+            y += lineH;
         }
     }
     drawSetupFooter({{0, "Continue"}}, fr.S, fr.offX, fr.offY, alpha);   // A (or Start) goes on
@@ -1300,11 +1294,13 @@ void NanoMenu::renderSetupSdMove() {
     } else {
         // What the moves said (or that there was nothing to move), then on by itself.
         std::string text = mSdMoveAutoNote.empty() ? std::string(trDyn("There were no files to move.")) : mSdMoveAutoNote;
-        const float fs = fr.FS(20.0f);
+        float fs = fr.FS(20.0f);
         float y = fr.Y(kSetupInnerTop + 90.0f);
-        for (const auto& l : wrapTextToWidth(text, fs, fr.S * (VW - 400.0f))) {
+        float lineH = (float)FONT_CHAR_H * fs * 1.35f;
+        // Many emulators left as they were take a line or two each: smaller then, so all of it is above the footer.
+        for (const auto& l : wrapTextToFit(text, fs, lineH, fr.S * (VW - 400.0f), fr.Y(kSetupInnerBot) - y, fs * 0.5f)) {
             drawText(l.c_str(), fr.XC(VW * 0.5f) - measureText(l.c_str(), fs) * 0.5f, y, fs, 0.9f, 0.9f, 0.95f, alpha);
-            y += (float)FONT_CHAR_H * fs * 1.35f;
+            y += lineH;
         }
         drawSetupFooter({{0, "Continue"}}, fr.S, fr.offX, fr.offY, alpha);   // A (or Start) goes on
         if (mSetupMoveDoneMs > 0) {

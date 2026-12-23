@@ -4550,6 +4550,7 @@ private:
     void buildScanFoldersScreen(Ps3Level& out);// the system's scan-source list (+ Add Folder)
     void gsOpenScanFolders();                  // open the scan-folders screen for mGsEditIdx
     void buildFolderBrowser(const std::string& path, Ps3Level& out);  // raw-path browser
+    std::string folderShownPath(const std::string& path);   // a folder as the user knows it: its storage's name, then the rest
     // Names of the live /mnt/shares/<n> mounts. const because it only reads the kernel mount table,
     // which lets the const media-root scanners call it to filter shares out of the /storage listing:
     // shares are bind-mounted there so apps can open them by path, so they would otherwise be
@@ -7583,6 +7584,7 @@ private:
     int   mBiosAltRow = -1;                 // the row the Alternates page shows
     int   mBiosLinkFirst = -1, mBiosLinkLast = -1;   // the lines of the All Supported Files sentence
     Ps3Level mBiosPick;                     // setup's folder list (buildFolderBrowser)
+    std::string mBiosPickWhere;             // the folder it lists, as shown above it (folderShownPath)
     BiosInstallProgress mBiosReport;        // the finished install
     int64_t mBiosProgStartMs = 0;           // the progress page opened (uptime ms)
     bool    mBiosWaitEarlier = false;       // the progress page waits for a re-install to end
