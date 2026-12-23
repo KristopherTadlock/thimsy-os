@@ -18,19 +18,23 @@
 namespace android {
 
 namespace {
-constexpr int kPkt = 188;
+constexpr int kPkt = nanots::kPacket;
+constexpr size_t kPcrScan = (size_t)kPkt * 300;   // ~56 KB; the clock comes every 0.1 s, at most 48 KB on the.americans
 
 // cc_data display-order reorder depth. Well above the MPEG-2 decode/display gap (a couple of
 // B-frames) so the oldest buffered picture is final before it is decoded; ~0.5s of latency at
 // 30fps, imperceptible for captions.
 constexpr size_t kCcReorderWindow = 16;
 
-// 33-bit PCR base (90kHz) from the 6 PCR bytes; returns seconds (ignores the 27MHz ext).
-double pcrSeconds(const uint8_t* b) {
-    uint64_t base = ((uint64_t)b[0] << 25) | ((uint64_t)b[1] << 17) |
-                    ((uint64_t)b[2] << 9)  | ((uint64_t)b[3] << 1)  | (b[4] >> 7);
-    return (double)base / 90000.0;
-}
+// What is held in memory, whatever the stream says. A 1 GB handheld plays these.
+constexpr size_t kMaxVideoPes = 8u << 20;        // one coded picture: MPEG-2 has at most 1.2 MB
+constexpr size_t kMaxAudioPes = 128u << 10;      // the format allows 64 KB
+constexpr size_t kMaxAudioRest = 1u << 20;       // sound the decoder has not taken: seconds of it
+constexpr size_t kMaxVideoQueue = 32u << 20;     // the pictures that wait for the feeder thread
+constexpr size_t kMaxAudioQueue = 4u << 20;      // the sound that waits for its thread (live)
+
+int64_t ticksOf(double sec) { return (int64_t)(sec * (double)nanots::kSecond); }
+double secondsOf(int64_t ticks) { return (double)ticks / (double)nanots::kSecond; }
 }  // namespace
 
 NanoTsDemux::~NanoTsDemux() { close(); }
@@ -47,17 +51,7 @@ static int findAlign(const uint8_t* buf, size_t n) {
 bool NanoTsDemux::open(const std::string& path) {
     close();
     mPath = path;
-    // Per-title state reset. This single NanoTsDemux instance is reused (close()+open())
-    // for every .ts title, but close()/stop()/workerFunc do NOT clear the PTS origin, the
-    // AC-3 stream rate, or the CEA-608 presence probe. Without this, the 2nd and later .ts
-    // titles inherit the 1st title's mPtsBaseUs (so position()/the seek bar/Resume are pinned
-    // near 0 or wildly offset, and the audio-master slew fights a bogus video clock) and its
-    // exhausted caption probe (mCcProbe==300 -> the new title's captions are never detected,
-    // or it falsely reports the previous title as having captions). Safe to reset here: close()
-    // has already joined any prior worker, so nothing else touches these members.
-    mPtsBaseUs = -1;
-    mAudioFirstPtsUs = -1;
-    mStreamRate = 48000;
+    // This one object plays every title: nothing of the last one may stay. close() has joined its threads.
     mCcSeen.store(false);
     mCcProbe = 0;
     int fd = ::open(path.c_str(), O_RDONLY);
@@ -65,126 +59,105 @@ bool NanoTsDemux::open(const std::string& path) {
     struct stat st;
     if (fstat(fd, &st) != 0 || st.st_size <= 0) { ::close(fd); return false; }
     mFileSize = st.st_size;
+    mFd = fd;   // close() closes it on every way out below
 
-    // Bounded head read for PSI + alignment + first PCR.
-    const size_t kHead = (size_t)kPkt * 4000;   // ~752 KB
-    std::vector<uint8_t> head(kHead);
-    ssize_t n = pread64(fd, head.data(), kHead, 0);
-    if (n < kPkt * 8) { ::close(fd); return false; }
-    mAlign = findAlign(head.data(), (size_t)n);
-    if (mAlign < 0) { ::close(fd); return false; }
-
-    if (!parsePsi(head.data(), (size_t)n)) { ::close(fd); return false; }
+    // The head: the program's tables, the first picture's time, the first clock. A full ATSC channel sends
+    // 750 KB in a third of a second, and its PMT may come only every 0.4 s: a second look reads more.
+    std::vector<uint8_t> head;
+    ssize_t n = 0;
+    bool found = false;
+    for (size_t packets : {4000, 16000}) {
+        head.resize((size_t)kPkt * packets);
+        n = pread64(fd, head.data(), head.size(), 0);
+        if (n < kPkt * 8) break;
+        mAlign = findAlign(head.data(), (size_t)n);
+        if (mAlign < 0) break;
+        found = parsePsi(head.data(), (size_t)n);
+        if (found || n < (ssize_t)head.size()) break;
+    }
+    if (!found) { close(); return false; }
     extractVideoCsd(head.data(), (size_t)n);   // H.264 SPS/PPS + dims (no-op for MPEG-2)
 
-    // Bitrate from a LOCAL pair of PCRs in the head (first and last PCR within the head
-    // window). End-to-end (head-PCR vs tail-PCR) is unreliable here: HDHomeRun/ATSC
-    // captures have PCR discontinuities, so the span would be garbage (e.g. 70 min for a
-    // 47 min show). A local span of a second or two is essentially the instantaneous CBR.
-    mFirstPcr = -1.0;
-    off64_t firstPcrByte = mAlign, lastPcrByte = mAlign;
-    double lastHeadPcr = -1.0;
+    // The first two points of the map; measure() reads the others.
+    mMap.clear();
+    int64_t lastPcr = -1;
+    off64_t lastAt = 0;
     for (ssize_t i = mAlign; i + kPkt <= n; i += kPkt) {
-        const uint8_t* p = &head[i];
-        if (p[0] != 0x47) continue;
-        if ((((p[1] & 0x1f) << 8) | p[2]) != mPcrPid) continue;
-        int afc = (p[3] >> 4) & 3;
-        if ((afc & 2) == 0 || p[4] == 0) continue;
-        if (!(p[5] & 0x10)) continue;
-        double pcr = pcrSeconds(&p[6]);
-        if (mFirstPcr < 0) { mFirstPcr = pcr; firstPcrByte = i; }
-        lastHeadPcr = pcr; lastPcrByte = i;
+        const int64_t pcr = nanots::packetPcr(&head[(size_t)i], mPcrPid);
+        if (pcr < 0) continue;
+        if (lastPcr < 0) mMap.add(i, pcr);
+        lastPcr = pcr; lastAt = i;
     }
-    if (mFirstPcr >= 0 && lastHeadPcr > mFirstPcr && lastPcrByte > firstPcrByte) {
-        mBytesPerSec = (double)(lastPcrByte - firstPcrByte) / (lastHeadPcr - mFirstPcr);
-        mDurationSec = mBytesPerSec > 0 ? (double)mFileSize / mBytesPerSec : 0.0;
-    } else {
-        mBytesPerSec = 0.0;
-        mDurationSec = 0.0;
+    if (lastPcr >= 0) {
+        mMap.add(lastAt, lastPcr);
+        mMap.finish(mFileSize);
     }
+    mDurationSec = secondsOf(mMap.length());
 
-    mFd = fd;
     TLOGI("NanoTsDemux: open %s pmt=%d pcr=%d video=%d audio=%zu dur=%.1fs",
-          path.c_str(), mPmtPid, mPcrPid, mVideoPid, mAudio.size(), mDurationSec);
+          path.c_str(), mTables.pmtPid(), mPcrPid, mVideoPid, mAudio.size(), mDurationSec);
     for (size_t k = 0; k < mAudio.size(); k++)
         TLOGI("NanoTsDemux:   audio[%zu] pid=%d lang=%s", k, mAudio[k].pid,
               mAudio[k].lang.empty() ? "?" : mAudio[k].lang.c_str());
     return true;
 }
 
-// Shared PAT -> PMT parse over a head buffer (used by both the file open and the live HLS
-// open). Sets mPmtPid, mPcrPid, mVideoPid/mVideoStreamType and the audio track list. The
-// head must already be aligned (mAlign found). Returns false if no program is parseable.
-bool NanoTsDemux::parsePsi(const uint8_t* head, size_t n) {
-    // PAT -> first program's PMT pid.
-    mPmtPid = -1;
-    for (size_t i = mAlign; i + kPkt <= n && mPmtPid < 0; i += kPkt) {
-        const uint8_t* p = &head[i];
-        if (p[0] != 0x47) continue;
-        if ((((p[1] & 0x1f) << 8) | p[2]) != 0) continue;     // PAT pid 0
-        if (((p[1] >> 6) & 1) == 0) continue;                  // PUSI
-        int afc = (p[3] >> 4) & 3, off = 4;
-        if (afc == 3) off += 1 + p[4]; else if (afc != 1) continue;
-        off += 1 + p[off];                                     // pointer_field
-        if (off + 8 > kPkt) continue;
-        if (p[off] != 0x00) continue;                          // table_id PAT
-        int sl = ((p[off + 1] & 0x0f) << 8) | p[off + 2];
-        int end = off + 3 + sl - 4;
-        if (end > kPkt) end = kPkt;
-        for (int j = off + 8; j + 4 <= end; j += 4) {
-            int pn = (p[j] << 8) | p[j + 1];
-            int ppid = ((p[j + 2] & 0x1f) << 8) | p[j + 3];
-            if (pn != 0) { mPmtPid = ppid; break; }
-        }
+// Neither the head alone (the amount of data in a second changes all the time) nor first against last clock
+// gives the length (HDHomeRun/ATSC captures have clock jumps: 70 min for a 47 min show), so the clock is
+// read at 16 more places of the file.
+void NanoTsDemux::measure() {
+    if (mFd < 0 || mMap.empty()) return;
+    constexpr int kPlaces = 16;
+    std::vector<uint8_t> buf;
+    for (int i = 1; i <= kPlaces; i++) {
+        const off64_t from = (mFileSize - (off64_t)kPcrScan) / kPlaces * i;
+        if (from <= mMap.lastByte()) continue;
+        off64_t at = 0;
+        const int64_t pcr = pcrFrom(from, buf, at);
+        if (pcr >= 0) mMap.add(at, pcr);
     }
-    if (mPmtPid < 0) return false;
+    mMap.finish(mFileSize);
+    mDurationSec = secondsOf(mMap.length());
+    TLOGI("NanoTsDemux: measured %.1fs", mDurationSec);
+}
 
-    // PMT -> PCR pid, video pid, audio tracks (with language).
-    mAudio.clear(); mVideoPid = -1; mPcrPid = -1; mVideoStreamType = 0;
-    for (size_t i = mAlign; i + kPkt <= n; i += kPkt) {
-        const uint8_t* p = &head[i];
-        if (p[0] != 0x47) continue;
-        if ((((p[1] & 0x1f) << 8) | p[2]) != mPmtPid) continue;
-        if (((p[1] >> 6) & 1) == 0) continue;
-        int afc = (p[3] >> 4) & 3, off = 4;
-        if (afc == 3) off += 1 + p[4]; else if (afc != 1) continue;
-        off += 1 + p[off];
-        if (off + 12 > kPkt) continue;
-        if (p[off] != 0x02) continue;                          // table_id PMT
-        int secLen = ((p[off + 1] & 0x0f) << 8) | p[off + 2];
-        int secEnd = off + 3 + secLen;
-        if (secEnd > kPkt) continue;                           // single-packet PMT
-        mPcrPid = ((p[off + 8] & 0x1f) << 8) | p[off + 9];
-        int pil = ((p[off + 10] & 0x0f) << 8) | p[off + 11];
-        int es = off + 12 + pil, crcStart = secEnd - 4;
-        while (es + 5 <= crcStart) {
-            int stype = p[es];
-            int epid = ((p[es + 1] & 0x1f) << 8) | p[es + 2];
-            int esil = ((p[es + 3] & 0x0f) << 8) | p[es + 4];
-            int d = es + 5, dEnd = d + esil;
-            if (dEnd > crcStart) break;
-            std::string lang;
-            bool descAc3 = false;                              // AC-3 via registration/descriptor (DVB)
-            while (d + 2 <= dEnd) {                            // ES descriptors
-                int dt = p[d], dl = p[d + 1];
-                if (dt == 0x0a && dl >= 3)                     // ISO_639_language
-                    lang.assign((const char*)&p[d + 2], 3);
-                if (dt == 0x6a || dt == 0x7a) descAc3 = true;  // DVB AC-3 / E-AC-3 descriptor
-                d += 2 + dl;
+// Which streams there are, from the head (file and live HLS; mAlign is known), and the first picture's
+// time, which is the player's zero. False when no program is named.
+bool NanoTsDemux::parsePsi(const uint8_t* head, size_t n) {
+    // The PAT's first program. A recording may hold one program while its PAT still lists the channel's
+    // others: the next one is tried then. Twice through the head, as the PMT may come before the PAT.
+    for (size_t which = 0;; which++) {
+        mTables.start(which);
+        for (int pass = 0; pass < 2 && !mTables.known(); pass++) {
+            for (size_t i = (size_t)mAlign; i + kPkt <= n && !mTables.known(); i += kPkt) {
+                nanots::TsPacket p;
+                if (nanots::readPacket(&head[i], p)) mTables.feed(p, /*checked=*/false);
             }
-            bool isVideo = (stype == 0x01 || stype == 0x02 || stype == 0x1b || stype == 0x24);
-            bool isAc3   = (stype == 0x81) || descAc3;         // ATSC AC-3, or DVB-flagged
-            bool isAac   = (stype == 0x0f);                    // ISO/IEC 13818-7 AAC (ADTS)
-            if (isVideo && mVideoPid < 0) { mVideoPid = epid; mVideoStreamType = stype; }
-            if (isAc3 || isAac) {
-                AudioTrack t; t.pid = epid; t.streamType = isAc3 ? 0x81 : 0x0f; t.lang = lang;
-                mAudio.push_back(t);
-            }
-            es = dEnd;
         }
-        break;
+        if (mTables.known()) break;
+        if (which + 1 >= mTables.programs() || which >= 63) return false;
     }
-    return (mVideoPid >= 0 || !mAudio.empty());
+    const nanots::TsProgram& prog = mTables.program();
+    mPcrPid = prog.pcrPid;
+    mVideoPid = prog.video.pid;
+    mVideoStreamType = prog.video.pid >= 0 ? prog.video.type : 0;
+    mAudio.clear();
+    for (const nanots::TsStream& a : prog.audio) {
+        AudioTrack t; t.pid = a.pid; t.streamType = a.type; t.lang = a.lang;
+        mAudio.push_back(t);
+    }
+    mTracks = prog.audio;
+
+    int64_t zero = -1;
+    for (size_t i = (size_t)mAlign; i + kPkt <= n && zero < 0; i += kPkt) {
+        nanots::TsPacket p;
+        int64_t pts = 0;
+        if (nanots::readPacket(&head[i], p) && p.start && p.pid == mVideoPid &&
+            nanots::pesPts(p.payload, (size_t)p.len, pts))
+            zero = pts;
+    }
+    mClock.start(zero);
+    return true;
 }
 
 // Extract the H.264 SPS/PPS (and frame dimensions) from the head so the fed HW decoder can
@@ -192,92 +165,15 @@ bool NanoTsDemux::parsePsi(const uint8_t* head, size_t n) {
 // HLS segments are independently decodable, so SPS+PPS+IDR sit at the segment start, in the
 // head. Reassemble the video PID's bytes (TS payloads concatenated; the PES headers stay
 // inline but have forbidden_zero=1 so the NAL scan skips them) and pull the first SPS/PPS.
-namespace {
-// Minimal Annex-B + exp-golomb SPS parser for coded width/height (best-effort; 0 on failure).
-struct BitRdr {
-    const uint8_t* d; size_t n; size_t bit = 0;
-    BitRdr(const uint8_t* p, size_t len) : d(p), n(len) {}
-    int u1() { if (bit >= n * 8) return 0; int b = (d[bit >> 3] >> (7 - (bit & 7))) & 1; bit++; return b; }
-    uint32_t u(int k) { uint32_t v = 0; while (k--) v = (v << 1) | u1(); return v; }
-    uint32_t ue() { int z = 0; while (bit < n * 8 && u1() == 0 && z < 32) z++; return (z ? ((1u << z) - 1 + u(z)) : 0); }
-    int32_t se() { uint32_t k = ue(); return (k & 1) ? (int32_t)((k + 1) >> 1) : -(int32_t)(k >> 1); }
-};
-// Strip emulation-prevention 0x03 bytes from a NAL RBSP.
-static std::vector<uint8_t> unescapeRbsp(const uint8_t* p, size_t n) {
-    std::vector<uint8_t> o; o.reserve(n);
-    for (size_t i = 0; i < n; i++) {
-        if (i + 2 < n && p[i] == 0 && p[i + 1] == 0 && p[i + 2] == 3) { o.push_back(0); o.push_back(0); i += 2; }
-        else o.push_back(p[i]);
-    }
-    return o;
-}
-static void parseSpsWh(const uint8_t* sps, size_t len, int& w, int& h) {
-    if (len < 4) return;
-    std::vector<uint8_t> rb = unescapeRbsp(sps + 1, len - 1);   // skip the 1-byte NAL header
-    BitRdr r(rb.data(), rb.size());
-    int profile = r.u(8); r.u(8); r.u(8);                       // profile, constraints, level
-    r.ue();                                                     // seq_parameter_set_id
-    if (profile == 100 || profile == 110 || profile == 122 || profile == 244 || profile == 44 ||
-        profile == 83 || profile == 86 || profile == 118 || profile == 128 || profile == 138 ||
-        profile == 139 || profile == 134 || profile == 135) {
-        int chroma = r.ue();
-        if (chroma == 3) r.u1();                                // separate_colour_plane_flag
-        r.ue(); r.ue();                                         // bit_depth_luma/chroma minus8
-        r.u1();                                                 // qpprime_y_zero_transform_bypass
-        if (r.u1()) {                                           // seq_scaling_matrix_present
-            int lists = (chroma != 3) ? 8 : 12;
-            for (int i = 0; i < lists; i++) {
-                if (r.u1()) {                                   // scaling_list_present
-                    int sz = (i < 6) ? 16 : 64, last = 8, next = 8;
-                    for (int j = 0; j < sz; j++) {
-                        if (next != 0) { int delta = r.se(); next = (last + delta + 256) % 256; }
-                        last = (next == 0) ? last : next;
-                    }
-                }
-            }
-        }
-    }
-    r.ue();                                                     // log2_max_frame_num_minus4
-    int poc = r.ue();
-    if (poc == 0) r.ue();                                       // log2_max_pic_order_cnt_lsb_minus4
-    else if (poc == 1) {
-        r.u1(); r.se(); r.se();
-        int num = r.ue();
-        for (int i = 0; i < num; i++) r.se();
-    }
-    r.ue();                                                     // max_num_ref_frames
-    r.u1();                                                     // gaps_in_frame_num_value_allowed
-    int wMbs = r.ue() + 1;                                      // pic_width_in_mbs_minus1
-    int hMap = r.ue() + 1;                                      // pic_height_in_map_units_minus1
-    int frameMbsOnly = r.u1();
-    if (!frameMbsOnly) r.u1();                                  // mb_adaptive_frame_field
-    r.u1();                                                     // direct_8x8_inference
-    int cl = 0, cr = 0, ct = 0, cb = 0;
-    if (r.u1()) { cl = r.ue(); cr = r.ue(); ct = r.ue(); cb = r.ue(); }   // frame_cropping
-    int width = wMbs * 16;
-    int height = (2 - frameMbsOnly) * hMap * 16;
-    // crop units: 4:2:0 -> 2 horiz, 2*(2-frameMbsOnly) vert (approximate, the common case)
-    width  -= (cl + cr) * 2;
-    height -= (ct + cb) * 2 * (2 - frameMbsOnly);
-    if (width > 0 && width <= 8192 && height > 0 && height <= 8192) { w = width; h = height; }
-}
-}  // namespace
-
 void NanoTsDemux::extractVideoCsd(const uint8_t* head, size_t n) {
     mVidSps.clear(); mVidPps.clear(); mVideoW = mVideoH = 0;
     if (mVideoStreamType != 0x1b) return;   // H.264 only (HEVC csd extraction deferred)
     // Concatenate the video PID's TS payloads from the head.
     std::vector<uint8_t> es; es.reserve(96 * 1024);
     for (size_t i = mAlign; i + kPkt <= n && es.size() < 96 * 1024; i += kPkt) {
-        const uint8_t* p = &head[i];
-        if (p[0] != 0x47) continue;
-        if ((((p[1] & 0x1f) << 8) | p[2]) != mVideoPid) continue;
-        int afc = (p[3] >> 4) & 3;
-        if (afc == 0 || afc == 2) continue;
-        int off = 4;
-        if (afc == 3) off += 1 + p[4];
-        if (off >= kPkt) continue;
-        es.insert(es.end(), p + off, p + kPkt);
+        nanots::TsPacket p;
+        if (!nanots::readPacket(&head[i], p) || p.pid != mVideoPid) continue;
+        es.insert(es.end(), p.payload, p.payload + p.len);
     }
     // Walk Annex-B NAL units; capture the first SPS (type 7) and PPS (type 8).
     static const uint8_t kStart[4] = {0, 0, 0, 1};
@@ -300,7 +196,7 @@ void NanoTsDemux::extractVideoCsd(const uint8_t* head, size_t n) {
                 if (type == 7 && mVidSps.empty()) {
                     mVidSps.assign(kStart, kStart + 4);
                     mVidSps.insert(mVidSps.end(), es.begin() + nalStart, es.begin() + next);
-                    parseSpsWh(&es[nalStart], nalLen, mVideoW, mVideoH);
+                    nanots::spsSize(&es[nalStart], nalLen, mVideoW, mVideoH);
                 } else if (type == 8 && mVidPps.empty()) {
                     mVidPps.assign(kStart, kStart + 4);
                     mVidPps.insert(mVidPps.end(), es.begin() + nalStart, es.begin() + next);
@@ -329,10 +225,18 @@ bool NanoTsDemux::openFromHls(NanoHls* hls) {
     if (!hls) return false;
     auto fail = [&]() -> bool { hls->requestStop(); delete hls; mHls = nullptr; mLive = false; return false; };
     mLive = true; mPath = "(live)";
-    mPtsBaseUs = -1; mAudioFirstPtsUs = -1; mStreamRate = 48000; mCcSeen.store(false); mCcProbe = 0;
+    mCcSeen.store(false); mCcProbe = 0;
     mHls = hls;
-    // Pre-buffer so the head holds a full PAT/PMT (+ H.264 SPS/PPS at the segment start).
-    for (int i = 0; i < 800 && hls->produced() < 256 * 1024; i++) usleep(10000);   // up to ~8s
+    // Pre-buffer so the head holds a full PAT/PMT (+ H.264 SPS/PPS at the segment start): up to ~8 s, and
+    // up to 25 s for the first byte. All waiting is here, where cancelOpen() and a dead channel end it;
+    // readAt() would hold on for as long.
+    mCancelOpen.store(false);
+    for (int i = 0; i < 2500 && hls->produced() < 256 * 1024 && !hls->finished(); i++) {
+        if (mCancelOpen.load()) return fail();
+        if (i >= 800 && hls->produced() > 0) break;
+        usleep(10000);
+    }
+    if (hls->produced() == 0) return fail();
     const size_t kHead = (size_t)kPkt * 4000;   // ~752 KB
     std::vector<uint8_t> head(kHead);
     ssize_t n = readSrc(head.data(), kHead, 0);
@@ -341,7 +245,7 @@ bool NanoTsDemux::openFromHls(NanoHls* hls) {
     if (mAlign < 0) return fail();
     if (!parsePsi(head.data(), (size_t)n)) return fail();
     extractVideoCsd(head.data(), (size_t)n);
-    mFileSize = 0; mBytesPerSec = 0.0; mDurationSec = 0.0;   // live: no duration, no seek
+    mFileSize = 0; mDurationSec = 0.0; mMap.clear();   // live: no duration, no seek
     TLOGI("NanoTsDemux: openFromHls video=%d(%s %dx%d) audio=%zu sps=%zu pps=%zu",
           mVideoPid, videoMime(), mVideoW, mVideoH, mAudio.size(), mVidSps.size(), mVidPps.size());
     for (size_t k = 0; k < mAudio.size(); k++)
@@ -356,8 +260,10 @@ void NanoTsDemux::close() {
     if (mHls) { mHls->requestStop(); delete mHls; mHls = nullptr; }
     mLive = false;
     mVidSps.clear(); mVidPps.clear(); mVideoW = mVideoH = 0;
-    mAudio.clear();
-    mVideoPid = mPcrPid = mPmtPid = -1;
+    mAudio.clear(); mTracks.clear();
+    mTables = nanots::TsTables();
+    mMap.clear();
+    mVideoPid = mPcrPid = -1;
     mDurationSec = 0.0;
     { std::lock_guard<std::mutex> lk(mCueMx); mCues.clear(); }
 }
@@ -371,65 +277,46 @@ const char* NanoTsDemux::videoMime() const {
     }
 }
 
-off64_t NanoTsDemux::estimateByteForTime(double sec) const {
-    if (mBytesPerSec <= 0 || sec <= 0) return mAlign;
-    off64_t b = (off64_t)(sec * mBytesPerSec);
-    if (b >= mFileSize) b = mFileSize - kPkt;
-    // align to a packet boundary relative to mAlign.
-    b -= (b - mAlign) % kPkt;
-    if (b < mAlign) b = mAlign;
-    return b;
+// The first program clock from byte `from` on, and the byte `at` it stands; -1 when there is none near.
+int64_t NanoTsDemux::pcrFrom(off64_t from, std::vector<uint8_t>& buf, off64_t& at) {
+    buf.resize(kPcrScan);
+    const ssize_t n = readSrc(buf.data(), kPcrScan, from);
+    if (n < 4 * kPkt) return -1;
+    const int a = findAlign(buf.data(), (size_t)n);
+    if (a < 0) return -1;
+    for (ssize_t i = a; i + kPkt <= n; i += kPkt) {
+        const int64_t pcr = nanots::packetPcr(&buf[(size_t)i], mPcrPid);
+        if (pcr >= 0) { at = from + i; return pcr; }
+    }
+    return -1;
 }
 
-// Accurate seek by PCR bisection (recorded .ts). The flat byte = sec*mBytesPerSec estimate uses a
-// single head-local bitrate, so on a VBR capture it undershoots badly for far seeks (the.americans:
-// a 1800s seek lands at content ~1441s). The PCR is strictly monotonic on these captures, so bisect
-// the byte range comparing the real PCR at each split against an absolute target. Reads only through
-// readSrc into a local buffer (no member-state change). Bounded to 18 iterations x a 300-packet scan
-// (~1MB I/O worst case). Falls back to the flat estimate when there is no usable PCR (no PCR PID /
-// no head PCR / target<=0), or the bisection fails to converge (non-monotonic or sparse-PCR capture)
-// so behavior is never worse than today for any other file. Live never reaches here (caller is !mLive).
-off64_t NanoTsDemux::pcrSeekByte(double targetSec) {
-    if (mPcrPid < 0 || mFirstPcr < 0 || targetSec <= 0 || mFileSize <= kPkt)
-        return estimateByteForTime(targetSec);
-    // Runtime seeks normalize video PTS to mPtsBaseUs (first video PTS); anchor the PCR target to the
-    // same origin. Before the first frame (Resume-on-open) mPtsBaseUs is -1, so use mFirstPcr.
-    double anchor = (mPtsBaseUs >= 0) ? (double)mPtsBaseUs / 1e6 : mFirstPcr;
-    double targetAbs = anchor + targetSec;
-    off64_t lo = mAlign, hi = mFileSize - kPkt;
-    off64_t best = estimateByteForTime(targetSec);
-    double bestErr = 1e18;
-    const size_t kScan = (size_t)kPkt * 300;     // ~56KB; the measured max PCR gap on the.americans is ~48KB
-    std::vector<uint8_t> buf(kScan);
-    for (int it = 0; it < 18 && hi - lo > 2 * kPkt; it++) {
-        off64_t mid = lo + (hi - lo) / 2;
-        mid -= (mid - mAlign) % kPkt;
-        if (mid < mAlign) mid = mAlign;
-        ssize_t n = readSrc(buf.data(), kScan, mid);
-        if (n < kPkt) { hi = mid; continue; }
-        // forward-scan for the next PCR on the PCR PID (same predicate as the head bitrate calc).
-        double pcr = -1.0; off64_t pcrByte = -1;
-        for (ssize_t i = 0; i + kPkt <= n; i += kPkt) {
-            const uint8_t* p = &buf[i];
-            if (p[0] != 0x47) continue;
-            if ((((p[1] & 0x1f) << 8) | p[2]) != mPcrPid) continue;
-            int afc = (p[3] >> 4) & 3;
-            if ((afc & 2) == 0 || p[4] == 0) continue;
-            if (!(p[5] & 0x10)) continue;
-            pcr = pcrSeconds(&p[6]); pcrByte = mid + i; break;
+// Where to read on for a seek (recorded .ts). The map says between which two of its points the time is and
+// what the clock says there; halving that stretch finds it to half a second, across a clock that starts
+// again. Where the clock jumps in the stretch, the map's own guess has to do. At most 18 reads of 56 KB.
+off64_t NanoTsDemux::seekByte(double targetSec) {
+    if (mMap.empty() || targetSec <= 0) return mAlign;
+    const nanots::TsMap::Place place = mMap.find(ticksOf(targetSec));
+    off64_t best = place.guess;
+    if (place.pcr >= 0) {
+        off64_t lo = place.lo, hi = place.hi, near = -1;
+        int64_t nearest = 5 * nanots::kSecond;     // farther away than this is no find
+        std::vector<uint8_t> buf;
+        for (int it = 0; it < 18 && hi - lo > 2 * kPkt; it++) {
+            const off64_t mid = lo + (hi - lo) / 2;
+            off64_t at = 0;
+            const int64_t pcr = pcrFrom(mid, buf, at);
+            if (pcr < 0 || at >= hi) { hi = mid; continue; }      // none in between: search earlier
+            const int64_t off = nanots::ptsDiff(pcr, place.pcr), size = off < 0 ? -off : off;
+            if (size < nearest) { nearest = size; near = at; }
+            if (size < nanots::kSecond / 2) break;                // close enough
+            if (off < 0) lo = at + kPkt; else hi = mid;
         }
-        if (pcr < 0) { hi = mid; continue; }      // no PCR in window (rare): search earlier
-        double err = pcr - targetAbs;
-        double ae = err < 0 ? -err : err;
-        if (ae < bestErr) { bestErr = ae; best = pcrByte; }
-        if (ae < 0.5) break;                       // close enough
-        if (err < 0) lo = pcrByte + kPkt;          // PCR before target: seek later
-        else hi = mid;                             // PCR after target: seek earlier
+        if (near >= 0) best = near;
     }
-    if (bestErr > 5.0) return estimateByteForTime(targetSec);   // did not converge: keep today's behavior
+    if (best > mFileSize - kPkt) best = mFileSize - kPkt;
     best -= (best - mAlign) % kPkt;
-    if (best < mAlign) best = mAlign;
-    return best;
+    return best < mAlign ? mAlign : best;
 }
 
 bool NanoTsDemux::start(NanoVideo* video, NanoAudioPlayer* audio, int audioIndex, double startSec,
@@ -442,8 +329,14 @@ bool NanoTsDemux::start(NanoVideo* video, NanoAudioPlayer* audio, int audioIndex
     // Arm gate: the caller already opened+prerolled the ring (file path) so the host may arm as
     // soon as the first frame lands; live defers until ensureAudioFed() finishes the lazy open.
     mLiveAudioReady.store(audio == nullptr || audioPreOpened);
-    mSelPid.store((audioIndex >= 0 && audioIndex < (int)mAudio.size()) ? mAudio[audioIndex].pid : -1);
-    mPendSelPid.store(-1);
+    mTrack = (audio && audioIndex >= 0 && audioIndex < (int)mTracks.size()) ? audioIndex : -1;
+    mAudPid = mTrack >= 0 ? mTracks[(size_t)mTrack].pid : -1;
+    mAudType = mTrack >= 0 ? mTracks[(size_t)mTrack].type : 0;
+    mVidPid = mVideoPid;
+    mFreshTrack = mAudioCut = false;
+    mAudioOrigin.store(-1);
+    mSound.forget();
+    mPendTrack.store(-1);
     mPendSeek.store(-1.0);
     mStop.store(false);
     // Audio-master pacing: the picture follows the audio playback clock so the two stay in
@@ -468,7 +361,12 @@ bool NanoTsDemux::start(NanoVideo* video, NanoAudioPlayer* audio, int audioIndex
 }
 
 void NanoTsDemux::stop() {
-    mStop.store(true);
+    // Under the queues' locks: a thread that has just looked and is about to wait would miss the call below.
+    {
+        std::lock_guard<std::mutex> vid(mLiveVidMx);
+        std::lock_guard<std::mutex> aud(mLiveAudMx);
+        mStop.store(true);
+    }
     if (mVideoSink) mVideoSink->setClockFn(nullptr);   // drop the audio-clock fn before audio is freed
     if (mVideoSink) mVideoSink->flushFed(0.0);   // unblock a feedVideo waiting on a full queue (worker or feeder)
     mLiveVidCv.notify_all();   // wake the live feeder + any worker push blocked on a full video queue
@@ -480,10 +378,10 @@ void NanoTsDemux::stop() {
     if (mVidFeeder.joinable()) mVidFeeder.join();   // joins before mVideoSink is cleared below
     if (mAudDecoder.joinable()) mAudDecoder.join(); // joins before mSink/mAac/mAc3 are freed below
     if (mWorker.joinable()) mWorker.join();
-    { std::lock_guard<std::mutex> lk(mLiveVidMx); mLiveVidQ.clear(); }
-    { std::lock_guard<std::mutex> lk(mLiveAudMx); mLiveAudQ.clear(); }
-    mAudioPes.buf.clear(); mAudioPes.started = false;
-    mVideoPes.buf.clear(); mVideoPes.started = false;
+    { std::lock_guard<std::mutex> lk(mLiveVidMx); mLiveVidQ.clear(); mLiveVidBytes = 0; }
+    { std::lock_guard<std::mutex> lk(mLiveAudMx); mLiveAudQ.clear(); mLiveAudBytes = 0; }
+    mAudioPes.free();
+    mVideoPes.free();
     mAc3Buf.clear(); mAacBuf.clear();
     mAc3.free();                  // release the liba52 state (no idle audio-decoder footprint when closed)
     mAac.free();                  // release the AAC AMediaCodec (nothing resident when closed)
@@ -498,7 +396,7 @@ void NanoTsDemux::stop() {
 
 void NanoTsDemux::selectAudio(int audioIndex) {
     if (audioIndex < 0 || audioIndex >= (int)mAudio.size()) return;
-    mPendSelPid.store(mAudio[audioIndex].pid);
+    mPendTrack.store(audioIndex);
 }
 
 void NanoTsDemux::seek(double targetSec) {
@@ -508,19 +406,15 @@ void NanoTsDemux::seek(double targetSec) {
     mPendSeek.store(targetSec);
 }
 
-// The audio-clock origin (seconds), normalized to the video PTS base: (first audio PES PTS -
-// mPtsBaseUs)/1e6. Valid only once BOTH have been seen. The host arms the audio clock to this so
-// position() reports the audio CONTENT PTS - on a broadcast capture (the.americans) the first audio
-// PES and first video frame carry PTS that differ by seconds, so arming to the video origin would
-// leave the audio offset by that gap. Re-derived after each seek (mAudioFirstPtsUs reset in the
-// worker). Both fields are set-once on the worker before mLiveAudioReady, so the host's read after
-// liveAudioReady() sees them; 64-bit reads are atomic on the shipped arm64 build.
+// The time of the first sound played since the open or the last seek, on the pictures' scale. The host sets
+// the audio clock to it: in a broadcast the first sound and the first picture can be seconds apart. After a
+// seek there is none until the worker has moved and sound has come from the new place. The host asks again
+// in every frame, and the last place's time would set the clock wrong by as much as was played before.
 bool NanoTsDemux::audioOriginSec(double& outSec) const {
-    int64_t a = mAudioFirstPtsUs, b = mPtsBaseUs;
-    if (a < 0 || b < 0) return false;
-    double o = (double)(a - b);
-    if (o < 0) o = 0;   // audio PES before the video base: clamp
-    outSec = o / 1e6;
+    if (mPendSeek.load() >= 0 || mSeeking.load()) return false;   // in this order: see workerFunc
+    const int64_t t = mAudioOrigin.load();
+    if (t < 0) return false;
+    outSec = secondsOf(t);
     return true;
 }
 
@@ -535,27 +429,6 @@ bool NanoTsDemux::hasCea608(int /*ccChannel*/) { return mCcSeen.load(); }
 void NanoTsDemux::copyCea608Cues(std::vector<Cue>& out) {
     std::lock_guard<std::mutex> lk(mCueMx);
     out = mCues;
-}
-
-// ---- PES helpers ----
-
-// Strip the PES header, returning a pointer/len into the ES payload + the PTS (us, -1
-// if absent). Returns false if `pes` is not a valid PES start.
-static bool pesPayload(const uint8_t* pes, size_t len, const uint8_t** es, size_t* esLen, int64_t* ptsUs) {
-    if (len < 9 || pes[0] != 0 || pes[1] != 0 || pes[2] != 1) return false;
-    int hdrLen = pes[8];
-    int64_t pts = -1;
-    if ((pes[7] & 0x80) && len >= (size_t)(9 + 5)) {           // PTS present
-        const uint8_t* q = pes + 9;
-        int64_t v = ((int64_t)(q[0] & 0x0e) << 29) |
-                    ((int64_t)q[1] << 22) | ((int64_t)(q[2] & 0xfe) << 14) |
-                    ((int64_t)q[3] << 7)  | ((int64_t)(q[4] >> 1));
-        pts = v * 100 / 9;                                      // 90kHz -> us
-    }
-    size_t off = 9 + (size_t)hdrLen;
-    if (off > len) return false;
-    *es = pes + off; *esLen = len - off; *ptsUs = pts;
-    return true;
 }
 
 // Open the audio fed ring lazily (live) once the decoder reports a real rate. No-op when the
@@ -578,13 +451,21 @@ void NanoTsDemux::ensureAudioFed(int rate, int channels) {
     }
 }
 
-void NanoTsDemux::emitAudioPes(const uint8_t* pes, size_t len, int64_t /*ptsUs*/) {
-    const uint8_t* es = nullptr; size_t esLen = 0; int64_t pts = -1;
-    if (!pesPayload(pes, len, &es, &esLen, &pts)) return;
-    // First audio PES PTS since open/seek = the audio-clock origin. On a broadcast capture this can
-    // differ from the first video PTS by seconds; the host arms the audio clock to this (audioOriginSec)
-    // so the clock follows the audio content, not the video origin (fixes the ~2s .ts lip-sync offset).
-    if (mAudioFirstPtsUs < 0 && pts >= 0) mAudioFirstPtsUs = pts;
+// One PES of the track that plays. `cut`: packets are missing at its end.
+void NanoTsDemux::emitAudioPes(bool cut) {
+    const std::vector<uint8_t>& pes = mAudioPes.bytes();
+    AudInfo info;
+    info.type = mAudType;
+    info.fresh = mFreshTrack;
+    info.broken = mAudioCut;
+    mAudioCut = mAudioCut || cut;
+    const uint8_t* es = nullptr; size_t esLen = 0;
+    if (!nanots::pesPayload(pes.data(), pes.size(), &es, &esLen) || esLen == 0) return;
+    int64_t pts = 0;
+    info.timed = nanots::pesPts(pes.data(), pes.size(), pts);
+    if (info.timed) info.t = mClock.at(nanots::TsClock::kAudio, pts);
+    mFreshTrack = false;
+    mAudioCut = cut;
     if (mLive) {
         // Hand the audio ES to the audio decoder thread (audDecoderFunc) so the demux worker never
         // decodes inline. Decoding the AAC AMediaCodec on the worker (between video pushes) starved
@@ -592,46 +473,98 @@ void NanoTsDemux::emitAudioPes(const uint8_t* pes, size_t len, int64_t /*ptsUs*/
         // Block only if the queue is huge (a genuinely stuck decoder), so the worker keeps reading.
         constexpr size_t kLiveAudQMax = 400;
         std::unique_lock<std::mutex> lk(mLiveAudMx);
-        mLiveAudCv.wait(lk, [&]{ return mLiveAudQ.size() < kLiveAudQMax || mStop.load(); });
+        mLiveAudCv.wait(lk, [&]{ return mStop.load() || mLiveAudQ.empty() ||
+                                        (mLiveAudQ.size() < kLiveAudQMax && mLiveAudBytes + esLen <= kMaxAudioQueue); });
         if (mStop.load()) return;
-        mLiveAudQ.push_back(std::vector<uint8_t>(es, es + esLen));
+        LiveSound s;
+        s.es.assign(es, es + esLen);
+        s.info = info;
+        mLiveAudQ.push_back(std::move(s));
+        mLiveAudBytes += esLen;
         mLiveAudCv.notify_one();
     } else {
-        decodeAudioES(es, esLen);
+        decodeAudioES(es, esLen, info);
     }
+}
+
+// Writes sound into the fed ring, waiting while it is full. Returns how much of it went in; a seek, a new
+// track and the end cut it short.
+size_t NanoTsDemux::feedSound(const int16_t* pcm, size_t n) {
+    if (!mSink || !mAudioFedOpen) return n;
+    size_t off = 0;
+    while (off < n && !mStop.load() && mPendSeek.load() < 0 && mPendTrack.load() < 0) {
+        const size_t w = mSink->feedPcm(pcm + off, n - off);
+        off += w;
+        if (w == 0) usleep(2000);
+    }
+    return off;
+}
+
+// Puts the sound that starts at `t` where the clock will be then. False when it was heard already.
+bool NanoTsDemux::placeSound(int64_t t) {
+    using Do = nanots::TsSoundLine::Do;
+    switch (mSound.next(t, !mAc3Buf.empty())) {
+        case Do::Play:
+            return true;
+        case Do::Skip:
+            mAc3Buf.clear();   // its frame would go on in what is left out
+            return false;
+        case Do::Fill: {
+            const int rate = mSound.rate();
+            const std::vector<int16_t> quiet(2048, 0);
+            for (int64_t left = mSound.silence() * 2; left > 0;) {
+                const size_t n = (size_t)std::min<int64_t>(left, (int64_t)quiet.size());
+                const size_t fed = feedSound(quiet.data(), n);
+                mSound.played((int64_t)(fed / 2), rate);
+                if (fed < n) break;
+                left -= (int64_t)n;
+            }
+            return true;
+        }
+        case Do::Move:
+            if (mSink) mSink->armOrigin(secondsOf(t));   // the ring ran empty long ago
+            mSound.startAt(t);
+            return true;
+    }
+    return true;
 }
 
 // Decode one audio ES chunk (AC-3 via liba52, AAC via AMediaCodec) and feed the PCM to the audio
 // fed ring. Runs inline on the demux worker for a recorded .ts, or on the dedicated audio decoder
 // thread for live - so a slow/contended AAC decode never blocks the worker from reading the stream.
-void NanoTsDemux::decodeAudioES(const uint8_t* es, size_t esLen) {
-    int sel = mSelPid.load();
-    int stype = 0x81;
-    for (const auto& t : mAudio) if (t.pid == sel) { stype = t.streamType; break; }
+// The decoders and their buffers are that one thread's: a new track comes to it with the sound.
+void NanoTsDemux::decodeAudioES(const uint8_t* es, size_t esLen, const AudInfo& info) {
+    if (info.fresh) {
+        mAc3.reset();
+        mAac.free();   // made for the last track's format
+    }
+    if (info.fresh || info.broken) { mAc3Buf.clear(); mAacBuf.clear(); }
+    // The picture starts the title. Sound from before it (a recording starts anywhere, and the sound is
+    // sent after its picture) would hold all that follows back by as much.
+    const bool first = mAudioOrigin.load() < 0;
+    if (first && (!info.timed || info.t < 0)) return;
 
     std::vector<int16_t> pcm;
-    int rate = 0, chans = 2;
-    if (stype == 0x0f) {                                   // AAC (ADTS) -> AMediaCodec
+    int rate = 0, chans = 2;                               // the rate is known when a frame was decoded
+    if (info.type == 0x0f) {                               // AAC (ADTS) -> AMediaCodec
+        mSound.forget();                                   // its samples come late: not to be counted here
+        if (first) mAudioOrigin.store(info.t);
         mAacBuf.insert(mAacBuf.end(), es, es + esLen);
         int consumed = mAac.decode(mAacBuf.data(), (int)mAacBuf.size(), pcm, rate, chans);
         if (consumed > 0) mAacBuf.erase(mAacBuf.begin(), mAacBuf.begin() + consumed);
-        if (rate > 0) mStreamRate = rate;
+        if (mAacBuf.size() > kMaxAudioRest) mAacBuf.clear();   // the decoder is stuck
+        if (rate > 0) ensureAudioFed(rate, chans);
+        feedSound(pcm.data(), pcm.size());
     } else {                                               // AC-3 -> liba52
+        if (first) mSound.startAt(info.t);
+        else if (info.timed && !placeSound(info.t)) return;
         mAc3Buf.insert(mAc3Buf.end(), es, es + esLen);
-        rate = mStreamRate;
         int consumed = mAc3.decode(mAc3Buf.data(), (int)mAc3Buf.size(), pcm, rate);
         if (consumed > 0) mAc3Buf.erase(mAc3Buf.begin(), mAc3Buf.begin() + consumed);
-        if (rate > 0) mStreamRate = rate;
-        chans = 2;
-    }
-    if (rate > 0) ensureAudioFed(rate, chans);
-    if (!pcm.empty() && mSink && mAudioFedOpen) {
-        size_t off = 0;
-        while (off < pcm.size() && !mStop.load() && mPendSeek.load() < 0 && mPendSelPid.load() < 0) {
-            size_t w = mSink->feedPcm(pcm.data() + off, pcm.size() - off);
-            off += w;
-            if (w == 0) usleep(2000);
-        }
+        if (mAc3Buf.size() > kMaxAudioRest) mAc3Buf.clear();   // there is no decoder
+        if (first && rate > 0) mAudioOrigin.store(info.t);     // before the host can hear of an open ring
+        if (rate > 0) ensureAudioFed(rate, chans);
+        mSound.played((int64_t)(feedSound(pcm.data(), pcm.size()) / 2), rate);
     }
 }
 
@@ -639,40 +572,37 @@ void NanoTsDemux::decodeAudioES(const uint8_t* es, size_t esLen) {
 // so the worker keeps reading + routing while the AAC/AC-3 decode runs at its own pace.
 void NanoTsDemux::audDecoderFunc() {
     while (!mStop.load()) {
-        std::vector<uint8_t> es;
+        LiveSound s;
         {
             std::unique_lock<std::mutex> lk(mLiveAudMx);
             mLiveAudCv.wait(lk, [&]{ return !mLiveAudQ.empty() || mStop.load(); });
             if (mStop.load()) break;
-            es = std::move(mLiveAudQ.front());
+            s = std::move(mLiveAudQ.front());
             mLiveAudQ.pop_front();
+            mLiveAudBytes -= s.es.size();
             mLiveAudCv.notify_one();   // wake the demux worker if it was waiting on a full queue
         }
-        decodeAudioES(es.data(), es.size());
+        decodeAudioES(s.es.data(), s.es.size(), s.info);
     }
 }
 
 void NanoTsDemux::flushAudioPes() {
-    if (mAudioPes.started && !mAudioPes.buf.empty())
-        emitAudioPes(mAudioPes.buf.data(), mAudioPes.buf.size(), -1);
-    mAudioPes.buf.clear(); mAudioPes.started = false;
+    mAudioPes.end(false, [this](bool cut) { emitAudioPes(cut); });
 }
 
 // Feed one reassembled video PES to the picture sink (the access unit is one coded
 // MPEG-2 picture for broadcast TS) and, when captions are on, scan its user_data.
-void NanoTsDemux::emitVideoPes(const uint8_t* pes, size_t len) {
-    const uint8_t* es = nullptr; size_t esLen = 0; int64_t pts = -1;
-    if (!pesPayload(pes, len, &es, &esLen, &pts)) return;
-    // Normalize to the stream's PTS origin (broadcast captures start the PTS at an arbitrary
-    // 90kHz value, e.g. ~19300s) so position() maps onto [0, duration] and the seek bar +
-    // relative seeks + caption timestamps line up with the byte<->time model. The base is
-    // captured once at first play and kept across seeks (later bytes carry later PTS).
-    double ptsSec = -1.0;
-    if (pts >= 0) {
-        if (mPtsBaseUs < 0) mPtsBaseUs = pts;
-        int64_t o = pts - mPtsBaseUs; if (o < 0) o = 0;   // PTS discontinuity before the base: clamp
-        ptsSec = (double)o / 1e6;
-    }
+void NanoTsDemux::emitVideoPes() {
+    const std::vector<uint8_t>& pes = mVideoPes.bytes();
+    const uint8_t* es = nullptr; size_t esLen = 0;
+    if (!nanots::pesPayload(pes.data(), pes.size(), &es, &esLen)) return;
+    // Counted from the first picture (a broadcast's clock starts anywhere, e.g. ~19300s), so position()
+    // maps onto [0, duration] and the seek bar, the seeks and the captions' times agree.
+    int64_t pts = 0;
+    int64_t t = nanots::pesPts(pes.data(), pes.size(), pts) ? mClock.at(nanots::TsClock::kVideo, pts)
+                                                            : mClock.next(nanots::TsClock::kVideo);
+    if (t < 0) t = 0;   // the first pictures come out of order
+    const double ptsSec = secondsOf(t);
     // Captions: decode when a CC track is selected; otherwise a BOUNDED presence probe
     // (first ~300 pictures) so a non-captioned stream costs nothing after a couple seconds.
     if (mCcEnable.load()) {
@@ -719,7 +649,7 @@ void NanoTsDemux::emitVideoPes(const uint8_t* pes, size_t len) {
             }
             mVideoStartedFeed = true;
         }
-        int64_t outPts = (ptsSec >= 0.0) ? (int64_t)(ptsSec * 1e6) : pts;
+        const int64_t outPts = t * 100 / 9;   // us
         // Hand the coded AU to the feeder thread (see vidFeederFunc) for BOTH live and recorded.
         // Block only if the queue is genuinely huge (a stuck decoder), so the demux worker keeps
         // feeding audio through the picture's cold-start decode-ahead instead of stalling on
@@ -727,9 +657,11 @@ void NanoTsDemux::emitVideoPes(const uint8_t* pes, size_t len) {
         // (feedPcm) well before this 10s cap, so memory stays small; the cap only matters for live.
         constexpr size_t kLiveVidQMax = 300;   // ~10s of compressed video; drains to ~0 in steady state
         std::unique_lock<std::mutex> lk(mLiveVidMx);
-        mLiveVidCv.wait(lk, [&]{ return mLiveVidQ.size() < kLiveVidQMax || mStop.load(); });
+        mLiveVidCv.wait(lk, [&]{ return mStop.load() || mLiveVidQ.empty() ||
+                                        (mLiveVidQ.size() < kLiveVidQMax && mLiveVidBytes + esLen <= kMaxVideoQueue); });
         if (mStop.load()) return;
         mLiveVidQ.push_back({ std::vector<uint8_t>(es, es + esLen), outPts, mVidFeedGen.load(), false });
+        mLiveVidBytes += esLen;
         mLiveVidCv.notify_one();
     }
 }
@@ -745,6 +677,7 @@ void NanoTsDemux::vidFeederFunc() {
             if (mStop.load()) break;
             au = std::move(mLiveVidQ.front());
             mLiveVidQ.pop_front();
+            mLiveVidBytes -= au.es.size();
             mLiveVidCv.notify_one();   // wake the demux worker if it was waiting on a full queue
         }
         // Drop a pre-seek AU still in flight: the worker bumps mVidFeedGen + clears the queue on a
@@ -756,38 +689,58 @@ void NanoTsDemux::vidFeederFunc() {
 }
 
 void NanoTsDemux::flushVideoPes() {
-    if (mVideoPes.started && !mVideoPes.buf.empty())
-        emitVideoPes(mVideoPes.buf.data(), mVideoPes.buf.size());
-    mVideoPes.buf.clear(); mVideoPes.started = false;
+    mVideoPes.end(false, [this](bool) { emitVideoPes(); });
 }
 
-void NanoTsDemux::handlePacket(const uint8_t* p) {
-    if (p[0] != 0x47) return;
-    int pid = ((p[1] & 0x1f) << 8) | p[2];
-    int afc = (p[3] >> 4) & 3;
-    if (afc == 0 || afc == 2) return;        // no payload
-    int off = 4;
-    if (afc == 3) off += 1 + p[4];
-    if (off >= kPkt) return;
-    bool pusi = (p[1] >> 6) & 1;
-    const uint8_t* payload = p + off;
-    int plen = kPkt - off;
-
-    int selPid = mSelPid.load();
-    if (pid == selPid) {
-        if (pusi) { flushAudioPes(); mAudioPes.started = true; }
-        if (mAudioPes.started) mAudioPes.buf.insert(mAudioPes.buf.end(), payload, payload + plen);
-    } else if (pid == mVideoPid && (mVideoSink || mCcEnable.load() || (!mCcSeen.load() && mCcProbe < 300))) {
-        if (pusi) { flushVideoPes(); mVideoPes.started = true; }   // emit the completed picture
-        if (mVideoPes.started) mVideoPes.buf.insert(mVideoPes.buf.end(), payload, payload + plen);
+void NanoTsDemux::handlePacket(const uint8_t* raw) {
+    nanots::TsPacket p;
+    if (!nanots::readPacket(raw, p)) return;
+    if (p.pid == mAudPid) {
+        // Frames put together across a gap decode to noise, so a missing packet ends the piece there.
+        mAudioPes.feed(p, kMaxAudioPes, /*cutAtGap=*/true, [this](bool cut) { emitAudioPes(cut); });
+    } else if (p.pid == mVidPid) {
+        // The picture's decoder conceals what is missing.
+        if (mVideoSink || mCcEnable.load() || (!mCcSeen.load() && mCcProbe < 300))
+            mVideoPes.feed(p, kMaxVideoPes, /*cutAtGap=*/false, [this](bool) { emitVideoPes(); });
+    } else if (mTables.feed(p, /*checked=*/true)) {
+        programChanged();
     }
+}
+
+// Plays track `track` from here on, at the PID it has now.
+void NanoTsDemux::routeAudio(int track) {
+    if (track < 0 || track >= (int)mTracks.size()) return;
+    mTrack = track;
+    const nanots::TsStream& to = mTracks[(size_t)track];
+    if (to.pid == mAudPid && to.type == mAudType) return;
+    flushAudioPes();
+    mAudioPes.reset();
+    mAudPid = to.pid;
+    mAudType = to.type;
+    mFreshTrack = true;
+}
+
+// The stream names other PIDs than before (the next programme, an advertisement put in): the picture and
+// the track that play go on there. A picture of another format would need another decoder: it stays away.
+void NanoTsDemux::programChanged() {
+    const nanots::TsProgram& now = mTables.program();
+    nanots::followTracks(mTracks, now);
+    if (mTrack >= 0) routeAudio(mTrack);
+    if (now.video.pid >= 0 && now.video.pid != mVidPid && now.video.type == mVideoStreamType) {
+        flushVideoPes();
+        mVideoPes.reset();
+        mVidPid = now.video.pid;
+        mVideoStartedFeed = false;
+    }
+    TLOGI("NanoTsDemux: the program changed: video=%d audio=%d of %zu", mVidPid, mAudPid, now.audio.size());
 }
 
 void NanoTsDemux::workerFunc(double startSec) {
     if (mSink) mSink->seekFed(startSec);
-    off64_t pos = pcrSeekByte(startSec);   // accurate (PCR-bisect); falls back to the flat estimate / mAlign
-    mAudioPes.buf.clear(); mAudioPes.started = false;
-    mVideoPes.buf.clear(); mVideoPes.started = false; mVideoStartedFeed = false;
+    off64_t pos = seekByte(startSec);
+    mClock.seek(mMap.empty() ? 0 : ticksOf(startSec));
+    mAudioPes.reset();
+    mVideoPes.reset(); mVideoStartedFeed = false;
     mAc3Buf.clear();
     mAc3.init();        // allocate the liba52 state (without this decode() no-ops -> silent audio)
     mAc3.reset();
@@ -799,42 +752,44 @@ void NanoTsDemux::workerFunc(double startSec) {
 
     while (!mStop.load()) {
         // pending audio-track switch (O(1): flush + re-route, keep streaming).
-        int ps = mPendSelPid.exchange(-1);
-        if (ps >= 0) {
-            flushAudioPes();
-            mAc3Buf.clear(); mAc3.reset();
-            mAacBuf.clear(); mAac.reset();
-            mSelPid.store(ps);
-        }
+        const int track = mPendTrack.exchange(-1);
+        if (track >= 0 && mTrack >= 0) routeAudio(track);
 
         // pending seek (reposition the single read pointer + flush BOTH sinks so A/V resume
         // together at the new position). Live has no byte<->time model and no past window, so
         // seeking is a no-op there (the UI disables it; this guard is belt-and-suspenders).
-        double sk = mPendSeek.exchange(-1.0);
+        // mSeeking is set before the request is taken, so audioOriginSec() sees one of the two.
+        const bool asked = mPendSeek.load() >= 0;
+        if (asked) mSeeking.store(true);
+        const double sk = asked ? mPendSeek.exchange(-1.0) : -1.0;
         if (sk >= 0 && !mLive) {
-            pos = pcrSeekByte(sk);   // PCR-accurate seek; flat estimate is the fallback inside
+            pos = seekByte(sk);
+            mClock.seek(mMap.empty() ? 0 : ticksOf(sk));
             partial = 0;
             // Invalidate any video AUs the feeder still holds from before this seek, and drop the
             // ones already queued, so the feeder never feeds a stale pre-seek picture after flushFed.
             mVidFeedGen.fetch_add(1);
-            { std::lock_guard<std::mutex> lk(mLiveVidMx); mLiveVidQ.clear(); }
+            { std::lock_guard<std::mutex> lk(mLiveVidMx); mLiveVidQ.clear(); mLiveVidBytes = 0; }
             mLiveVidCv.notify_all();
-            mAudioFirstPtsUs = -1;   // re-derive the audio-clock origin from the first POST-seek audio PES
-            mAudioPes.buf.clear(); mAudioPes.started = false;
-            mVideoPes.buf.clear(); mVideoPes.started = false; mVideoStartedFeed = false;
+            mAudioOrigin.store(-1);   // from the first sound of the new place
+            mSound.forget();
+            mAudioCut = false;
+            mAudioPes.reset();
+            mVideoPes.reset(); mVideoStartedFeed = false;
             mAc3Buf.clear(); mAc3.reset();
             mAacBuf.clear(); mAac.reset();
             mCea608.reset(); mCcReorder.clear(); { std::lock_guard<std::mutex> lk(mCueMx); mCues.clear(); }   // captions re-decode from here
             if (mSink) mSink->seekFed(sk);
             if (mVideoSink) mVideoSink->flushFed(sk);
-            TLOGI("NanoTsDemux: seek %.2f -> byte %lld (flat %lld, bps=%.0f)", sk,
-                  (long long)pos, (long long)estimateByteForTime(sk), mBytesPerSec);
+            TLOGI("NanoTsDemux: seek %.2f -> byte %lld", sk, (long long)pos);
         }
+        if (asked) mSeeking.store(false);
 
         ssize_t got = readSrc(buf.data() + partial, kChunk - partial, pos);
         if (got <= 0) {                          // EOF: park (the picture may repeat or seek back)
             flushAudioPes();
             flushVideoPes();
+            if (mCcEnable.load()) ccReorderFlush(0);   // the last pictures' captions
             // Signal EOS THROUGH the feeder queue (not directly) so every queued video AU is fed
             // before end-of-stream - feeding EOS directly would race the feeder still draining the
             // queue and drop the file's last seconds. The inner park (until seek/stop) means this
@@ -844,7 +799,7 @@ void NanoTsDemux::workerFunc(double startSec) {
                 mLiveVidQ.push_back({ std::vector<uint8_t>(), 0, mVidFeedGen.load(), true });
                 mLiveVidCv.notify_one();
             }
-            while (!mStop.load() && mPendSeek.load() < 0 && mPendSelPid.load() < 0) usleep(10000);
+            while (!mStop.load() && mPendSeek.load() < 0 && mPendTrack.load() < 0) usleep(10000);
             continue;
         }
         pos += got;

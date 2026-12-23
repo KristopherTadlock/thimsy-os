@@ -2330,7 +2330,8 @@
    "includes": [
     "nano:NanoAacDec.h",
     "nano:NanoAc3.h",
-    "nano:NanoCea608.h"
+    "nano:NanoCea608.h",
+    "nano:NanoTsRead.h"
    ]
   },
   "NanoTsDescramble.cpp": {
