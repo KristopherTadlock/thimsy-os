@@ -238,7 +238,7 @@ class _BuildScreenState extends State<BuildScreen> {
         ),
         const SizedBox(height: 20),
         RunView(run),
-        if (run.ok)
+        if (s.buildCurrent)
           Notice(
             key: const ValueKey('build-complete'),
             icon: Icons.check_circle,
