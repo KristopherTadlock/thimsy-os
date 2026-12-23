@@ -3312,6 +3312,8 @@
  "Settings file not readable by WatermelonDS, defaults shown": "Файл параметров WatermelonDS не читается, показаны значения по умолчанию",
  "Left stick: %s mode": "Левый стик: режим %s",
  "Right stick: %s mode": "Правый стик: режим %s",
+ "Flycast's defaults for this pad": "Настройки Flycast по умолчанию для этого контроллера",
+ "This game may use its own mapping": "Игра может использовать свою раскладку",
  "This game may add its own keys": "Игра может добавлять свои кнопки",
  "Game remap: %s": "Переназначение для игры: %s",
  "Folder remap: %s": "Переназначение для папки: %s",

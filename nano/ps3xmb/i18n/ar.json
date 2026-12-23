@@ -3312,6 +3312,8 @@
  "Settings file not readable by WatermelonDS, defaults shown": "لا يستطيع WatermelonDS قراءة ملف الإعدادات، تُعرض القيم الافتراضية",
  "Left stick: %s mode": "العصا اليسرى: وضع %s",
  "Right stick: %s mode": "العصا اليمنى: وضع %s",
+ "Flycast's defaults for this pad": "إعدادات Flycast الافتراضية لجهاز التحكم هذا",
+ "This game may use its own mapping": "قد تستخدم هذه اللعبة تعيينها الخاص",
  "This game may add its own keys": "قد تضيف هذه اللعبة مفاتيحها الخاصة",
  "Game remap: %s": "إعادة تعيين اللعبة: %s",
  "Folder remap: %s": "إعادة تعيين المجلد: %s",

@@ -162,7 +162,8 @@ TEST_F(InputPolicyTest, TheOverlayLeavesPaddsPadsAlone) {
         fclose(f);
     };
     device("event5", "thimsy-padd/p1");                       // Thimsy Gamepad
-    device("event6", "thimsy-padd/p2/x/usb-xhci-hcd.0/in0");   // a pad's mirror
+    device("event6", "thimsy-padd/p2");                       // Thimsy Player 2
+    device("event16", "thimsy-padd/p16");                     // and the last one
     device("event7", "thimsy-padd/keys");
     device("event8", "thimsy-padd/mouse");
     device("event1", "gpio-keys/input0");
@@ -173,6 +174,7 @@ TEST_F(InputPolicyTest, TheOverlayLeavesPaddsPadsAlone) {
     std::unique_ptr<LinuxInputPolicy> overlay = create(o);
     EXPECT_FALSE(overlay->wantsDevice("/dev/input/event5"));
     EXPECT_FALSE(overlay->wantsDevice("/dev/input/event6"));
+    EXPECT_FALSE(overlay->wantsDevice("/dev/input/event16"));
     EXPECT_TRUE(overlay->wantsDevice("/dev/input/event7"));
     EXPECT_TRUE(overlay->wantsDevice("/dev/input/event8"));
     EXPECT_TRUE(overlay->wantsDevice("/dev/input/event1"));
@@ -181,6 +183,7 @@ TEST_F(InputPolicyTest, TheOverlayLeavesPaddsPadsAlone) {
     std::unique_ptr<LinuxInputPolicy> home = create(o);
     EXPECT_TRUE(home->wantsDevice("/dev/input/event5"));
     EXPECT_TRUE(home->wantsDevice("/dev/input/event6"));
+    EXPECT_TRUE(home->wantsDevice("/dev/input/event16"));
 }
 
 // The touchscreen's mounting for the DRM-direct home (W40-C10) comes from thimsy-prop's device keys

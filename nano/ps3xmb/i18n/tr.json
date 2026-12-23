@@ -3312,6 +3312,8 @@
  "Settings file not readable by WatermelonDS, defaults shown": "WatermelonDS ayar dosyası okunamıyor, varsayılanlar gösteriliyor",
  "Left stick: %s mode": "Sol çubuk: %s modu",
  "Right stick: %s mode": "Sağ çubuk: %s modu",
+ "Flycast's defaults for this pad": "Flycast'in bu kumanda için varsayılanları",
+ "This game may use its own mapping": "Bu oyun kendi eşlemesini kullanabilir",
  "This game may add its own keys": "Bu oyun kendi tuşlarını ekleyebilir",
  "Game remap: %s": "Oyun yeniden eşleme: %s",
  "Folder remap: %s": "Klasör yeniden eşleme: %s",

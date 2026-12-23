@@ -3312,6 +3312,8 @@
  "Settings file not readable by WatermelonDS, defaults shown": "无法读取 WatermelonDS 的设置文件，显示默认值",
  "Left stick: %s mode": "左摇杆：%s 模式",
  "Right stick: %s mode": "右摇杆：%s 模式",
+ "Flycast's defaults for this pad": "Flycast 对此手柄的默认设置",
+ "This game may use its own mapping": "此游戏可能使用自己的映射",
  "This game may add its own keys": "此游戏可能有自己的按键",
  "Game remap: %s": "游戏重映射：%s",
  "Folder remap: %s": "文件夹重映射：%s",

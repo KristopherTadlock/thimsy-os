@@ -3312,6 +3312,8 @@
  "Settings file not readable by WatermelonDS, defaults shown": "Arquivo de definições do WatermelonDS ilegível, exibindo padrões",
  "Left stick: %s mode": "Analógico esquerdo: modo %s",
  "Right stick: %s mode": "Analógico direito: modo %s",
+ "Flycast's defaults for this pad": "Padrões do Flycast para este controle",
+ "This game may use its own mapping": "Este jogo pode usar seu próprio mapeamento",
  "This game may add its own keys": "Este jogo pode adicionar seus próprios botões",
  "Game remap: %s": "Remapeamento do jogo: %s",
  "Folder remap: %s": "Remapeamento da pasta: %s",

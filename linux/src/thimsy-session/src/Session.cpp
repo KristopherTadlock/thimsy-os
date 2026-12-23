@@ -2246,9 +2246,11 @@ void Session::drainStore() {
             p += sizeof(struct inotify_event) + e->len;
         }
     }
+    // First: padd writes its list before Nano goes on, so the players' devices a launch waited for are
+    // the games' to open before the request of that launch is taken (CU-BATCH-NEXT3-1).
+    if (inputList) updateInputNodes(false);
     for (const std::string& k : keys) onPropChanged(k);
     if (persist) modules_.persistChanged();
-    if (inputList) updateInputNodes(false);
 }
 
 void Session::reap() {

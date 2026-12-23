@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..daf73e72666 100644
+index dfca5685285..19f536feea4 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -7,8 +7,6 @@
@@ -1029,7 +1029,7 @@ index dfca5685285..daf73e72666 100644
   "Cleaning": "清理中",
   "Completion": "完成度",
   "Compression": "壓縮",
-@@ -1836,82 +1742,2084 @@
+@@ -1836,82 +1742,2086 @@
   "{1} devices": "{1} 台裝置",
   "{1}, {2} files": "{1}，{2} 個檔案",
   "Choose a folder on internal storage or on an SD card.": "請選擇內部儲存空間或 SD 卡上的資料夾。",
@@ -2665,6 +2665,8 @@ index dfca5685285..daf73e72666 100644
 + "Settings file not readable by WatermelonDS, defaults shown": "無法讀取 WatermelonDS 的設定檔，顯示預設值",
 + "Left stick: %s mode": "左搖桿：%s 模式",
 + "Right stick: %s mode": "右搖桿：%s 模式",
++ "Flycast's defaults for this pad": "Flycast 對此手把的預設值",
++ "This game may use its own mapping": "此遊戲可能使用自己的對應",
 + "This game may add its own keys": "此遊戲可能有自己的按鍵",
 + "Game remap: %s": "遊戲重新對應：%s",
 + "Folder remap: %s": "資料夾重新對應：%s",

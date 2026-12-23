@@ -3312,6 +3312,8 @@
  "Settings file not readable by WatermelonDS, defaults shown": "WatermelonDS לא יכול לקרוא את קובץ ההגדרות, מוצגות ברירות המחדל",
  "Left stick: %s mode": "מקל שמאלי: מצב %s",
  "Right stick: %s mode": "מקל ימני: מצב %s",
+ "Flycast's defaults for this pad": "ברירות המחדל של Flycast לבקר זה",
+ "This game may use its own mapping": "המשחק עשוי להשתמש במיפוי משלו",
  "This game may add its own keys": "המשחק עשוי להוסיף מקשים משלו",
  "Game remap: %s": "מיפוי מחדש למשחק: %s",
  "Folder remap: %s": "מיפוי מחדש לתיקייה: %s",
