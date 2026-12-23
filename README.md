@@ -1647,7 +1647,9 @@ It also changes Nano:
   install from another folder. The BIOS list itself keeps its Select Folder
   and Skip buttons.
 - **Quick Menu Bluetooth:** choosing On keeps the chooser open on Pair Device,
-  and the connected devices appear as the radio comes up; Off closes it.
+  and the paired devices appear as the radio comes up, the connected ones
+  first and marked; Off closes it. A device you disconnect keeps its row:
+  select it and choose Connect.
 - **Kiosk Mode:** Start opens and closes Applications instead of the ES-DE
   menu. The Quick Menu stays the way out: turning Toolbox → *Anbernic Button
   Opens Quick Menu* off turns Kiosk Mode off, turning Kiosk Mode on turns that

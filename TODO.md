@@ -2063,3 +2063,20 @@ The lead does these before a build (nothing here is downloaded or uploaded by th
 - [ ] 4. Device: install over 1.20.4 with games and states (a Cube updated from an earlier build keeps 1.20.4, as setup installs only what is missing: `adb shell pm install -r /system/etc/ppsspp_2.0.apk`, review 52): states, memory stick folder and `controls.ini` binds survive; Cross is the bottom button; hotkeys F2/F4/F6/F7 and the Back-hold quit still work; the in-app PPSSPP controls screen shows the face buttons by position.
 - [ ] 5. Device, Dual Screen and monitor: with a game open, PPSSPP's Graphics > External Display reads Mirror / Off and the picture stays on the screen Nano put it on (`grep ExternalDisplay` in `PSP/SYSTEM/ppsspp.ini` shows 1 after Nano's provisioning, only if the key was missing). Check a fresh install (the payload unpacks `PSP/SYSTEM/ppsspp.ini` with only `[General]`; Nano adds `[Graphics] ExternalDisplay = 1` before PPSSPP first runs), a card where only `ppsspp.ini` was deleted and `PSP/SYSTEM` kept (Nano creates the file from the rule's template, with the key), and an upgrade from 1.20.4. If `PSP/SYSTEM` itself is missing (deleted, or made by PPSSPP on its own first run), Nano writes nothing; PPSSPP 2.0 then saves `ExternalDisplay = 0`, which the rule keeps, so set Mirror / Off by hand; also a card where 2.0 already ran and saved an explicit 0 (the rule leaves it: set Mirror / Off in PPSSPP by hand). With Universal Hotkeys Off and no `ExternalDisplay` key, a home start still writes `ExternalDisplay = 1` (and no hotkey binds in `controls.ini`).
 - [ ] 6. Device: the Vulkan backend on the Mali (2.0 notes: custom Vulkan drivers now work on Mali; try the Game Driver slot, PANVK.md) and the 2.0 known issue of slow Vulkan on some mid/high-range GPUs (fix planned for 2.0.1): the backend setting that was used with 1.20.4 still plays at full speed.
+
+## Flycast saves whole (owner finding, build 57, OWNER_DECISIONS_45.md): host-tested only, not tried on the Cube
+
+- [ ] 1. In a Dreamcast game, save to the memory card and close the game within a few seconds with the Quick Menu's Close Game. `adb logcat -d | grep "Thimsy: com.flycast.emulator"` says `closed itself in N ms` (expect well under 1500, up to 6000 with Flycast's Auto Save State on; `did not close itself` is a failure). Start the game again: the save loads.
+- [ ] 2. The same with a long press of Back, with the force-stop hotkey, by starting another game over it, and with a power off from the Quick Menu right after a save.
+- [ ] 3. The menu comes up as fast as before when Flycast closes, and no home or game is started over it.
+- [ ] 4. With Auto Save State on in Flycast: close the game, start it again; the state loads. Restart from the Quick Menu's power menu and from nano-rescue in the same way.
+- [ ] 5. Linux: close Flycast the same way there.
+
+## Bluetooth controllers (owner findings, build 57, OWNER_DECISIONS_45.md): host-tested, the timing measured on the Cube through a test helper
+
+- [ ] 1. Seven or more controllers at once: each shows up in External Controllers and plays. Note how many the radio carries before they stutter.
+- [ ] 2. Input lag with one 8BitDo, with six, and with the Xbox pad as well, also with Bluetooth sound playing. The reports a second of each are in `/data/misc/bluetooth/logs/btsnoop_hci.log.filtered`.
+- [ ] 3. Quick Menu > Bluetooth: Disconnect a controller, its row stays; Connect with it switched on; Connect with it off, then switch it on within 30 s; leave it off (the "did not connect" page after about 32 s).
+- [ ] 4. Pair Device: long names and "(Paired)" side by side in the Thimsy, DSi and Minima menu styles.
+- [ ] 5. A keyboard, a mouse and headphones still connect, reconnect and sound as before.
+- [ ] 6. Linux: the same list, Connect and controller timing (BlueZ).
