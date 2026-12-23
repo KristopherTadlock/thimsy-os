@@ -150,11 +150,23 @@ bool isSubcommand(const char* w) {
     return true;
 }
 
+// The tools whose next word is a subcommand. Any other program's next word is an argument, which may be
+// a password ("echo hunter2 | ..."), and a shape goes to the log. Async-signal-safe.
+bool hasSubcommands(const char* program) {
+    static constexpr const char* kTools[] = {"am",  "appops", "cmd", "dumpsys",  "gammaos-net",
+                                             "ime", "input",  "pm",  "settings", "svc"};
+    const char* slash = strrchr(program, '/');
+    const char* name = slash ? slash + 1 : program;
+    for (const char* tool : kTools)
+        if (strcmp(name, tool) == 0) return true;
+    return false;
+}
+
 // "<w0>[ <w1>]" into out (cap bytes, truncated). Async-signal-safe.
 void shapeInto(char* out, size_t cap, const char* w0, const char* w1) {
     size_t n = 0;
     for (const char* p = w0 ? w0 : "?"; *p && n + 1 < cap; p++) out[n++] = *p;
-    if (isSubcommand(w1)) {
+    if (w0 && hasSubcommands(w0) && isSubcommand(w1)) {
         if (n + 1 < cap) out[n++] = ' ';
         for (const char* p = w1; *p && n + 1 < cap; p++) out[n++] = *p;
     }
@@ -583,10 +595,11 @@ std::string baseName(const std::string& p) {
     return s == std::string::npos ? p : p.substr(s + 1);
 }
 
-// setprop, getprop, reboot or svc, by name or as /system/bin/<name>.
+// setprop, getprop, reboot or svc, by name or as /system/bin/<name> or /system/xbin/<name>.
 std::string routeTool(const std::string& w) {
     std::string name = w;
-    if (w.compare(0, 12, "/system/bin/") == 0 || w.compare(0, 13, "/system/xbin/") == 0) name = baseName(w);
+    if (w.compare(0, 12, "/system/bin/") == 0) name = w.substr(12);
+    else if (w.compare(0, 13, "/system/xbin/") == 0) name = w.substr(13);
     if (name == "setprop" || name == "getprop" || name == "reboot" || name == "svc") return name;
     return "";
 }

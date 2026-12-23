@@ -95,6 +95,20 @@ def allow_entries(text: str) -> List[Tuple[str, str]]:
     return out
 
 
+def allow_words(text: str) -> List[Tuple[str, List[str]]]:
+    """(site, the pattern's words) for each entry of ShellGate.cpp's kAllow."""
+    return [(m.group(1), re.findall(r'"([^"]*)"', m.group(2)))
+            for m in re.finditer(r'\{"([^"]+)",\s*kVia\w+,\s*\{((?:"[^"]*",\s*)+)nullptr\}\}', text)]
+
+
+def sends(source: str, words: List[str]) -> bool:
+    """SOURCE builds the command the pattern WORDS allow: its literal parts as whole string literals in
+    one statement, with a value in place of each {class}."""
+    parts = [re.escape(p) for p in re.split(r"\{\w+\}", " ".join(words))]
+    parts[-1] += r"(?: 2>/dev/null)?"
+    return re.search(r"[^;]*?".join('"%s"' % p for p in parts), source) is not None
+
+
 @unittest.skipUnless(os.path.isfile(WRAPS), "no nano/platform/linux here")
 class ShellSites(unittest.TestCase):
     @classmethod
@@ -161,6 +175,22 @@ class AllowList(unittest.TestCase):
             path = site.split(":", 1)[0]
             self.assertIn(path, comment, "%s: the comment names its call site" % site)
             self.assertTrue(os.path.isfile(os.path.join(NANO, path)), "%s: no such file in nano/" % site)
+
+    def test_each_entry_is_what_its_site_sends(self):
+        # The gate matches word for word: a site reworded alone would be refused on Linux without a sign.
+        words = allow_words(self.text)
+        self.assertEqual([s for s, _w in words], [s for s, _c in self.entries])
+        for site, w in words:
+            self.assertTrue(sends(_read(os.path.join(NANO, site.split(":", 1)[0])), w),
+                            "%s no longer sends %s: change ShellGate.cpp's entry with it" % (site, " ".join(w)))
+
+    def test_sends(self):
+        words = ["TZ={zone}", "date", "-d", "@{digits}", "+%z"]
+        good = 'std::string c = "TZ=" + id + " date -d @" + when + " +%z 2>/dev/null";'
+        self.assertTrue(sends(good, words))
+        for old, new in (("date -d", "date -u -d"), ("+%z", "+%:z"), ('"TZ="', '"LC_ALL=C TZ="'),
+                         ("2>/dev/null", "| head -1")):
+            self.assertFalse(sends(good.replace(old, new), words), new)
 
     def test_the_gate_refuses_by_default(self):
         # The pre-OA-4 tables (pass by default, /system/bin rewrites, restorecon no-ops) are gone.
