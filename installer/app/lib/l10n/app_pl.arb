@@ -173,6 +173,7 @@
   "errCheckNoHash": "Sprawdzenie nie zgłosiło skrótu obrazu, więc zapisu nie można powiązać ze sprawdzonym obrazem. Nic nie zostało zatwierdzone; sprawdź ponownie.",
   "errTitleDeviceNotFound": "Nie znaleziono urządzenia",
   "errTitleWrongDevice": "To oprogramowanie nie pasuje do podłączonego urządzenia",
+  "errTitleMoreThanOneDevice": "Więcej niż jedno urządzenie jest w trybie pobierania",
   "errTitleDownloadFailed": "Pobieranie nie powiodło się",
   "errTitleHashMismatch": "Plik nie przeszedł kontroli integralności",
   "errTitleToolMissing": "Brakuje narzędzia potrzebnego instalatorowi",

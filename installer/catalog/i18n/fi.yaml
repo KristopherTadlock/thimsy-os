@@ -209,6 +209,7 @@
 "Unlock with GammaOS's own steps": "Avaa lukitus GammaOS:n omilla ohjeilla"
 "Unpacking the firmware": "Puretaan laiteohjelmistoa"
 "Unpacking {file}": "Puretaan: {file}"
+"Unplug every device except the one you want to install on. Then repeat the download-mode steps and try again.": "Irrota kaikki laitteet paitsi se, johon haluat asentaa. Toista sitten latausmoodin vaiheet ja yritä uudelleen."
 "Unplug it and turn it on": "Irrota kaapeli ja käynnistä laite"
 "Unplug the cable when it restarts": "Irrota kaapeli, kun laite käynnistyy uudelleen"
 "Unplug the cable. Hold Power and Volume Down for at least 60 seconds, then, still holding them, connect the USB cable. Keep holding until installation starts; finding the {device} can take 30 seconds or more.": "Irrota kaapeli. Pidä virtapainiketta ja äänenvoimakkuuden vähennyspainiketta painettuina vähintään 60 sekuntia ja kytke sitten USB-kaapeli niitä päästämättä. Pidä painettuna, kunnes asennus alkaa; {device}-laitteen löytyminen voi kestää 30 sekuntia tai kauemmin."

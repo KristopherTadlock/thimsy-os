@@ -173,6 +173,7 @@
   "errCheckNoHash": "Kontrol, görüntünün karmasını bildirmedi, bu yüzden bir yazma işlemi kontrol edilen görüntüye bağlanamaz. Hiçbir şey onaylanmadı; tekrar kontrol edin.",
   "errTitleDeviceNotFound": "Cihaz bulunamadı",
   "errTitleWrongDevice": "Bu bellenim bağlı cihazla eşleşmiyor",
+  "errTitleMoreThanOneDevice": "Birden fazla cihaz indirme modunda",
   "errTitleDownloadFailed": "Bir indirme başarısız oldu",
   "errTitleHashMismatch": "Bir dosya bütünlük denetimini geçemedi",
   "errTitleToolMissing": "Yükleyicinin ihtiyaç duyduğu bir araç eksik",

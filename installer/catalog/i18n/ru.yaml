@@ -209,6 +209,7 @@
 "Unlock with GammaOS's own steps": "Разблокировка по инструкции GammaOS"
 "Unpacking the firmware": "Распаковка прошивки"
 "Unpacking {file}": "Распаковка {file}"
+"Unplug every device except the one you want to install on. Then repeat the download-mode steps and try again.": "Отключите все устройства, кроме того, на которое нужно выполнить установку. Затем повторите шаги для режима загрузки и попробуйте снова."
 "Unplug it and turn it on": "Отсоедините кабель и включите устройство"
 "Unplug the cable when it restarts": "Отсоедините кабель, когда устройство перезагрузится"
 "Unplug the cable. Hold Power and Volume Down for at least 60 seconds, then, still holding them, connect the USB cable. Keep holding until installation starts; finding the {device} can take 30 seconds or more.": "Отсоедините кабель. Удерживайте кнопку питания и кнопку уменьшения громкости не менее 60 секунд, затем, не отпуская их, подключите USB-кабель. Не отпускайте, пока не начнётся установка; обнаружение {device} может занять 30 секунд и больше."

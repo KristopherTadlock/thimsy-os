@@ -173,6 +173,7 @@
   "errCheckNoHash": "لم يُبلغ الفحص عن بصمة الصورة، لذا لا يمكن ربط الكتابة بالصورة التي تم فحصها. لم تتم الموافقة على أي شيء؛ افحص مرة أخرى.",
   "errTitleDeviceNotFound": "لم يُعثر على الجهاز",
   "errTitleWrongDevice": "هذا البرنامج الثابت لا يطابق الجهاز المتصل",
+  "errTitleMoreThanOneDevice": "يوجد أكثر من جهاز واحد في وضع التنزيل",
   "errTitleDownloadFailed": "فشل أحد التنزيلات",
   "errTitleHashMismatch": "لم يجتز أحد الملفات فحص السلامة",
   "errTitleToolMissing": "إحدى الأدوات التي يحتاجها المثبّت مفقودة",

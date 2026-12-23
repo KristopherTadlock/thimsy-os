@@ -209,6 +209,7 @@
 "Unlock with GammaOS's own steps": "GammaOS の手順でロック解除する"
 "Unpacking the firmware": "ファームウェアを展開しています"
 "Unpacking {file}": "{file} を展開しています"
+"Unplug every device except the one you want to install on. Then repeat the download-mode steps and try again.": "インストールするデバイス以外をすべて取り外してください。そのあと、ダウンロードモードの手順をやり直して、もう一度お試しください。"
 "Unplug it and turn it on": "ケーブルを抜いて電源を入れる"
 "Unplug the cable when it restarts": "再起動したらケーブルを抜く"
 "Unplug the cable. Hold Power and Volume Down for at least 60 seconds, then, still holding them, connect the USB cable. Keep holding until installation starts; finding the {device} can take 30 seconds or more.": "ケーブルを抜きます。電源ボタンと音量ダウンボタンを 60 秒以上押し続け、押したまま USB ケーブルを接続します。インストールが始まるまで押し続けてください。{device} が認識されるまで 30 秒以上かかることがあります。"

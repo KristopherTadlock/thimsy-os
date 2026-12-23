@@ -818,6 +818,42 @@ fn windows_problem(seen: &SpdConnect) -> Option<anyhow::Error> {
     )
 }
 
+/// The USB IDs `d` has in download mode (all of its IDs when the catalog
+/// marks none as such).
+fn download_mode_ids(d: &Device) -> Vec<(u16, u16)> {
+    let usb = &d.identify.usb;
+    let marked = usb.iter().any(|u| u.mode == "download");
+    usb.iter()
+        .filter(|u| !marked || u.mode == "download")
+        .map(|u| (u.vid, u.pid))
+        .collect()
+}
+
+/// Refuses to go on with more than one device in download mode: they all
+/// have the same USB ID, `spd_dump` takes whichever answers first, and a
+/// full install erases it. USB that can't be listed stops nothing.
+fn only_one_device(d: &Device, rep: &Reporter) -> Result<()> {
+    let ids = download_mode_ids(d);
+    let connected = match crate::detect::scan_ids() {
+        Ok(seen) => seen.iter().filter(|id| ids.contains(id)).count(),
+        Err(e) => {
+            rep.warn(format!(
+                "couldn't check that only one device is in download mode: {e:#}"
+            ));
+            return Ok(());
+        }
+    };
+    if connected < 2 {
+        return Ok(());
+    }
+    Err(EngineError::new(
+        Code::MoreThanOneDevice,
+        format!("{connected} devices are connected in download mode, and the installer can't tell which one to install on; nothing was written"),
+    )
+    .hint("Unplug every device except the one you want to install on. Then repeat the download-mode steps and try again.")
+    .into())
+}
+
 /// Before a run after one that stopped in the reads: the device is still
 /// in download mode's loader there (with the same USB ID), which won't
 /// start again. Waits, polling every `poll`, until it's gone (turned off)
@@ -825,19 +861,7 @@ fn windows_problem(seen: &SpdConnect) -> Option<anyhow::Error> {
 /// can't be listed: a second run against the loader still running can't
 /// work.
 fn wait_for_restart(d: &Device, timeout: Duration, poll: Duration) -> Result<()> {
-    let ids: Vec<(u16, u16)> = {
-        let download: Vec<_> = d
-            .identify
-            .usb
-            .iter()
-            .filter(|u| u.mode == "download")
-            .collect();
-        let all: Vec<_> = d.identify.usb.iter().collect();
-        if download.is_empty() { all } else { download }
-            .into_iter()
-            .map(|u| (u.vid, u.pid))
-            .collect()
-    };
+    let ids = download_mode_ids(d);
     let present = || crate::detect::scan_ids().map(|seen| seen.iter().any(|id| ids.contains(id)));
     // Gone, then back.
     for want in [false, true] {
@@ -1736,6 +1760,7 @@ pub fn flash(cat: &Catalog, opts: &FlashOptions, rep: &Reporter) -> Result<Flash
     }
     // One run at a time per workspace, for the whole flash.
     let _lock = job::lock_workspace(&job::workspace_of(&opts.job))?;
+    only_one_device(d, rep)?;
     check_reference(&rec)?;
     let entries = check_image(&rec, &load_prepared(&flash_dir, &rec.sha256), rep)?;
 
@@ -1932,12 +1957,15 @@ impl SpdRun<'_> {
             }
             Ok(())
         };
-        // Nothing is confirmed until the device's partition table matches,
+        // Nothing is confirmed until no other device is in download mode
+        // (one may have joined while this one was waited for; the device
+        // keeps its USB ID in the loader), its partition table matches,
         // every backup was read in full, (update mode) the device holds
         // the base the update relies on, and the files to write are still
         // the ones checked.
         let approve = |n: usize| {
             if n == 0 {
+                only_one_device(d, rep)?;
                 let (text, table) = read_device_table(run_dir)?;
                 if let Err(e) = write_device_info(run_dir, d, opts.mode, &text) {
                     rep.warn(format!(
@@ -2270,6 +2298,44 @@ mod tests {
             partition: p.to_string(),
             bytes,
         }
+    }
+
+    #[test]
+    fn two_devices_in_download_mode_are_refused() {
+        use crate::detect::test::{DEVICES, FAIL};
+        let cat = crate::catalog::Catalog::bundled().unwrap();
+        let d = cat.device("anbernic-rg-cube").unwrap();
+        let sink = std::sync::Arc::new(crate::events::MemorySink::default());
+        let rep = Reporter::new(sink.clone());
+        let check = |connected: &[(u16, u16)]| {
+            let list = connected.iter().map(|(v, p)| (*v, *p, None)).collect();
+            DEVICES.with(|d| *d.borrow_mut() = Some(list));
+            let r = only_one_device(d, &rep);
+            DEVICES.with(|d| *d.borrow_mut() = None);
+            r
+        };
+        let (cube, other) = ((0x1782, 0x4d00), (0x1234, 0x0001));
+        // Not connected yet, connected, and beside something else.
+        check(&[]).unwrap();
+        check(&[cube]).unwrap();
+        check(&[other, cube, other]).unwrap();
+        assert!(sink.0.lock().unwrap().is_empty());
+        for connected in [vec![cube, cube], vec![cube, other, cube, cube]] {
+            let err = check(&connected).unwrap_err();
+            let (code, hint) = crate::error::code_of(&err);
+            assert_eq!(code, Code::MoreThanOneDevice, "{err}");
+            let n = connected.iter().filter(|c| **c == cube).count();
+            assert!(err.to_string().starts_with(&format!("{n} devices")));
+            assert!(err.to_string().ends_with("nothing was written"), "{err}");
+            assert!(hint.unwrap().starts_with("Unplug every device except"));
+        }
+        // USB that can't be listed is said, and stops nothing.
+        FAIL.with(|f| f.set(true));
+        let went_on = only_one_device(d, &rep);
+        FAIL.with(|f| f.set(false));
+        went_on.unwrap();
+        let said = format!("{:?}", sink.0.lock().unwrap().last().unwrap());
+        assert!(said.contains("only one device is in download mode"), "{said}");
     }
 
     #[test]

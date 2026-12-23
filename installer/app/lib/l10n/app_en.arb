@@ -317,6 +317,7 @@
   "errCheckNoHash": "The check did not report the image's hash, so a write cannot be bound to the image that was checked. Nothing was approved; check again.",
   "errTitleDeviceNotFound": "The device wasn't found",
   "errTitleWrongDevice": "This firmware doesn't match the connected device",
+  "errTitleMoreThanOneDevice": "More than one device is in download mode",
   "errTitleDownloadFailed": "A download failed",
   "errTitleHashMismatch": "A file didn't pass its integrity check",
   "errTitleToolMissing": "A tool the installer needs is missing",

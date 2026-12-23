@@ -173,6 +173,7 @@
   "errCheckNoHash": "Die Prüfung hat den Hash des Images nicht gemeldet, sodass ein Schreiben nicht an das geprüfte Image gebunden werden kann. Nichts wurde genehmigt; prüfen Sie erneut.",
   "errTitleDeviceNotFound": "Das Gerät wurde nicht gefunden",
   "errTitleWrongDevice": "Diese Firmware passt nicht zum verbundenen Gerät",
+  "errTitleMoreThanOneDevice": "Mehr als ein Gerät ist im Download-Modus",
   "errTitleDownloadFailed": "Ein Download ist fehlgeschlagen",
   "errTitleHashMismatch": "Eine Datei hat die Integritätsprüfung nicht bestanden",
   "errTitleToolMissing": "Ein vom Installationsprogramm benötigtes Tool fehlt",

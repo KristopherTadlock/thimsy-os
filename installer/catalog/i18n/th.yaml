@@ -209,6 +209,7 @@
 "Unlock with GammaOS's own steps": "ปลดล็อกด้วยขั้นตอนของ GammaOS เอง"
 "Unpacking the firmware": "กำลังแตกไฟล์เฟิร์มแวร์"
 "Unpacking {file}": "กำลังแตกไฟล์ {file}"
+"Unplug every device except the one you want to install on. Then repeat the download-mode steps and try again.": "ถอดอุปกรณ์ทุกเครื่องออก ยกเว้นเครื่องที่ต้องการติดตั้ง จากนั้นทำตามขั้นตอนเข้าโหมดดาวน์โหลดอีกครั้ง แล้วลองอีกครั้ง"
 "Unplug it and turn it on": "ถอดสายแล้วเปิดเครื่อง"
 "Unplug the cable when it restarts": "ถอดสายเมื่อเครื่องรีสตาร์ท"
 "Unplug the cable. Hold Power and Volume Down for at least 60 seconds, then, still holding them, connect the USB cable. Keep holding until installation starts; finding the {device} can take 30 seconds or more.": "ถอดสาย กดปุ่มเปิด/ปิดและปุ่มลดเสียงค้างไว้อย่างน้อย 60 วินาที จากนั้นเสียบสาย USB ขณะที่ยังกดอยู่ กดค้างไว้จนกว่าการติดตั้งจะเริ่ม การตรวจพบ {device} อาจใช้เวลา 30 วินาทีขึ้นไป"

@@ -420,6 +420,12 @@ run and `prepare` make it too), and refused, with nothing written, when:
 Before anything is written:
 - The workspace lock is taken (`busy` otherwise; the workspace is the folder
   holding `jobs/`), and held until the command ends.
+- Only one device may be in download mode: they all have the same USB ID, and
+  `spd_dump` takes whichever answers first. Two or more end the command with
+  `more_than_one_device`. Counted when the command starts, before anything
+  else is done, and again right before the first confirmation, since another
+  one may have been connected meanwhile. If USB devices can't be listed, a
+  `warn` `log` says so and the flash goes on.
 - The image must be the one its package names (`reference_sha256` in
   `job.json`, which jobs from engines before 0.1.0 test 18 don't have) and
   the one `build` recorded (size, sha256 and every PAC
@@ -648,8 +654,9 @@ A failed `drivers` ends with the current state:
 (`status`/`detail` are left out only when the device itself is unknown.)
 
 ## Error codes
-`device_not_found`, `wrong_device`, `full_install_needed`, `download_failed`,
-`hash_mismatch`, `not_enough_space`, `busy`, `tool_missing`, `tool_failed`,
+`device_not_found`, `wrong_device`, `more_than_one_device`,
+`full_install_needed`, `download_failed`, `hash_mismatch`,
+`not_enough_space`, `busy`, `tool_missing`, `tool_failed`,
 `unsupported_host`, `profile_unavailable`, `unlock_guided`, `cancelled`,
 `bad_input`, `bad_package`, `internal`, `drive_protected`, `drive_too_small`,
 `drive_changed`, `write_failed`, `verify_failed`, `preseed_exists`.
@@ -658,6 +665,8 @@ A failed `drivers` ends with the current state:
   Linux, couldn't be opened); nothing was written.
 - `wrong_device`: the connected device's partition table doesn't match the
   firmware; nothing was written.
+- `more_than_one_device`: two or more devices are in download mode; nothing
+  was written. The hint says to unplug the others.
 - `full_install_needed`: `flash --mode update` on a device that doesn't run
   the matching base; nothing was written. Offer `--mode full`.
 - `busy`: another build, flash or clean is using the workspace (its

@@ -173,6 +173,7 @@
   "errCheckNoHash": "確認ではイメージのハッシュが報告されなかったため、書き込みを確認したイメージに結び付けることができません。何も承認されていません。もう一度確認してください。",
   "errTitleDeviceNotFound": "デバイスが見つかりませんでした",
   "errTitleWrongDevice": "このファームウェアは接続中のデバイスに対応していません",
+  "errTitleMoreThanOneDevice": "複数のデバイスがダウンロードモードになっています",
   "errTitleDownloadFailed": "ダウンロードに失敗しました",
   "errTitleHashMismatch": "ファイルの整合性チェックに失敗しました",
   "errTitleToolMissing": "インストーラーに必要なツールがありません",

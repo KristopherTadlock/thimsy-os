@@ -173,6 +173,7 @@
   "errCheckNoHash": "La vérification n'a pas signalé le hachage de l'image, donc une écriture ne peut pas être liée à l'image vérifiée. Rien n'a été approuvé ; vérifiez à nouveau.",
   "errTitleDeviceNotFound": "L'appareil est introuvable",
   "errTitleWrongDevice": "Ce firmware ne correspond pas à l'appareil connecté",
+  "errTitleMoreThanOneDevice": "Plusieurs appareils sont en mode téléchargement",
   "errTitleDownloadFailed": "Un téléchargement a échoué",
   "errTitleHashMismatch": "Un fichier n'a pas passé le contrôle d'intégrité",
   "errTitleToolMissing": "Un outil nécessaire au programme d'installation est manquant",

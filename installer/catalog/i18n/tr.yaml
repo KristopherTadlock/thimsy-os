@@ -209,6 +209,7 @@
 "Unlock with GammaOS's own steps": "GammaOS'un kendi adımlarıyla kilidi açın"
 "Unpacking the firmware": "Yazılım paketi açılıyor"
 "Unpacking {file}": "{file} ayıklanıyor"
+"Unplug every device except the one you want to install on. Then repeat the download-mode steps and try again.": "Kurulum yapmak istediğiniz cihaz dışındaki tüm cihazları çıkarın. Ardından indirme modu adımlarını tekrarlayıp yeniden deneyin."
 "Unplug it and turn it on": "Kabloyu çıkarın ve cihazı açın"
 "Unplug the cable when it restarts": "Yeniden başladığında kabloyu çıkarın"
 "Unplug the cable. Hold Power and Volume Down for at least 60 seconds, then, still holding them, connect the USB cable. Keep holding until installation starts; finding the {device} can take 30 seconds or more.": "Kabloyu çıkarın. Güç ve Sesi Kısma tuşlarını en az 60 saniye basılı tutun, ardından bırakmadan USB kablosunu takın. Kurulum başlayana kadar basılı tutmaya devam edin; {device} cihazının bulunması 30 saniye veya daha uzun sürebilir."

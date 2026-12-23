@@ -173,6 +173,7 @@
   "errCheckNoHash": "檢查未報告映像的雜湊值，因此無法將寫入與已檢查的映像綁定。未核准任何內容；請重新檢查。",
   "errTitleDeviceNotFound": "找不到裝置",
   "errTitleWrongDevice": "此韌體與已連接的裝置不符",
+  "errTitleMoreThanOneDevice": "有多部裝置處於下載模式",
   "errTitleDownloadFailed": "下載失敗",
   "errTitleHashMismatch": "有檔案未通過完整性檢查",
   "errTitleToolMissing": "缺少安裝程式所需的工具",

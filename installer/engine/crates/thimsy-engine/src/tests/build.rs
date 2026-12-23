@@ -1204,7 +1204,8 @@ fn flash_checks_the_image_the_device_and_the_backups() {
     // reading 4 KB at a time (the device restarted in download mode). It
     // stays short: each run's file is kept, marked incomplete.
     // The device is still in download mode's loader after the first run:
-    // the second waits until it's gone and back.
+    // the second waits until it's gone and back. (The first two looks at
+    // USB, before the run and before its first answer, count the devices.)
     let cube = (0x1782u16, 0x4d00u16, None::<String>);
     let restarts = || {
         crate::detect::test::SCANS.with(|s| {
@@ -1513,6 +1514,27 @@ fn flash_checks_the_base_the_connection_and_each_partition() {
     let (code, hint) = crate::error::code_of(&err);
     assert_eq!(code, Code::DeviceNotFound, "{err:#}");
     assert!(hint.unwrap().contains("USB connection"), "{err:#}");
+    crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = Some(vec![]));
+    // Two devices in download mode: refused before spd_dump even starts.
+    let cube = (0x1782u16, 0x4d00u16, None::<String>);
+    let two = vec![cube.clone(), cube.clone()];
+    crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = Some(two));
+    fake_env(&[]);
+    let (rep, _) = quiet();
+    let err = flash::flash(&fx.catalog, &o(flash::Mode::Full), &rep).unwrap_err();
+    let more_than_one = Code::MoreThanOneDevice;
+    assert_eq!(crate::error::code_of(&err).0, more_than_one, "{err:#}");
+    assert!(!log.exists(), "spd_dump never ran");
+    // The second one joins while the first is waited for: refused before
+    // the first write.
+    crate::detect::test::SCANS.with(|s| s.borrow_mut().push_back(vec![cube]));
+    let (rep, _) = quiet();
+    let err = flash::flash(&fx.catalog, &o(flash::Mode::Full), &rep).unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, more_than_one, "{err:#}");
+    assert!(!format!("{err:#}").contains("stopped partway"), "{err:#}");
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert!(text.contains("read_part prodnv"), "{text}");
+    assert!(!written(&text), "{text}");
     crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = Some(vec![]));
     // A write that breaks off after the first confirmed one: says so.
     fake_env(&[("FAKE_SPD_SHORT_WRITE", "vendor_boot_b")]);

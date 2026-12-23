@@ -209,6 +209,7 @@
 "Unlock with GammaOS's own steps": "Ξεκλείδωμα με τα βήματα του GammaOS"
 "Unpacking the firmware": "Αποσυμπίεση του υλικολογισμικού"
 "Unpacking {file}": "Αποσυμπίεση {file}"
+"Unplug every device except the one you want to install on. Then repeat the download-mode steps and try again.": "Αποσυνδέστε όλες τις συσκευές εκτός από εκείνη στην οποία θέλετε να γίνει η εγκατάσταση. Έπειτα επαναλάβετε τα βήματα για τη λειτουργία λήψης και δοκιμάστε ξανά."
 "Unplug it and turn it on": "Αποσυνδέστε το καλώδιο και ενεργοποιήστε τη συσκευή"
 "Unplug the cable when it restarts": "Αποσυνδέστε το καλώδιο όταν επανεκκινήσει"
 "Unplug the cable. Hold Power and Volume Down for at least 60 seconds, then, still holding them, connect the USB cable. Keep holding until installation starts; finding the {device} can take 30 seconds or more.": "Αποσυνδέστε το καλώδιο. Κρατήστε πατημένα το πλήκτρο λειτουργίας και το πλήκτρο μείωσης έντασης για τουλάχιστον 60 δευτερόλεπτα και, χωρίς να τα αφήσετε, συνδέστε το καλώδιο USB. Κρατήστε τα πατημένα μέχρι να ξεκινήσει η εγκατάσταση· ο εντοπισμός του {device} μπορεί να διαρκέσει 30 δευτερόλεπτα ή περισσότερο."

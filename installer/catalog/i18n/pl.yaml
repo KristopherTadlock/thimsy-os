@@ -209,6 +209,7 @@
 "Unlock with GammaOS's own steps": "Odblokuj według instrukcji GammaOS"
 "Unpacking the firmware": "Rozpakowywanie oprogramowania"
 "Unpacking {file}": "Rozpakowywanie pliku {file}"
+"Unplug every device except the one you want to install on. Then repeat the download-mode steps and try again.": "Odłącz wszystkie urządzenia oprócz tego, na którym chcesz zainstalować. Następnie powtórz kroki trybu pobierania i spróbuj ponownie."
 "Unplug it and turn it on": "Odłącz kabel i włącz urządzenie"
 "Unplug the cable when it restarts": "Odłącz kabel, gdy urządzenie uruchomi się ponownie"
 "Unplug the cable. Hold Power and Volume Down for at least 60 seconds, then, still holding them, connect the USB cable. Keep holding until installation starts; finding the {device} can take 30 seconds or more.": "Odłącz kabel. Przytrzymaj przycisk zasilania i przycisk zmniejszania głośności przez co najmniej 60 sekund, a następnie, nadal je trzymając, podłącz kabel USB. Trzymaj, aż rozpocznie się instalacja; wykrycie urządzenia {device} może potrwać 30 sekund lub dłużej."

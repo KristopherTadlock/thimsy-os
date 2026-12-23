@@ -71,9 +71,10 @@ class InstallScreen extends StatelessWidget {
                 )
               : null,
         ),
-        // The device never entered download mode: the steps again, then
-        // Run again (the same confirmed install).
-        if (code == 'device_not_found') ...[
+        // The device never entered download mode, or wasn't the only one
+        // there: the steps again, then Run again (the same confirmed
+        // install).
+        if (code == 'device_not_found' || code == 'more_than_one_device') ...[
           const SizedBox(height: 12),
           Text(
             l.downloadModeAgain,

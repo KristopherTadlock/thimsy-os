@@ -209,6 +209,7 @@
 "Unlock with GammaOS's own steps": "依照 GammaOS 自己的步驟解鎖"
 "Unpacking the firmware": "正在解壓縮韌體"
 "Unpacking {file}": "正在解壓縮 {file}"
+"Unplug every device except the one you want to install on. Then repeat the download-mode steps and try again.": "請拔除要安裝的裝置以外的所有裝置。然後重複進入下載模式的步驟，再試一次。"
 "Unplug it and turn it on": "拔掉傳輸線並開機"
 "Unplug the cable when it restarts": "重新啟動時拔掉傳輸線"
 "Unplug the cable. Hold Power and Volume Down for at least 60 seconds, then, still holding them, connect the USB cable. Keep holding until installation starts; finding the {device} can take 30 seconds or more.": "拔掉傳輸線。按住電源鍵和音量降低鍵至少 60 秒，然後在不放開的情況下插入 USB 傳輸線。持續按住，直到安裝開始；找到 {device} 可能需要 30 秒或更久。"

@@ -173,6 +173,7 @@
   "errCheckNoHash": "检查未报告镜像的哈希值，因此无法将写入与已检查的镜像绑定。未批准任何内容；请重新检查。",
   "errTitleDeviceNotFound": "未找到设备",
   "errTitleWrongDevice": "此固件与已连接的设备不匹配",
+  "errTitleMoreThanOneDevice": "有多台设备处于下载模式",
   "errTitleDownloadFailed": "下载失败",
   "errTitleHashMismatch": "有文件未通过完整性校验",
   "errTitleToolMissing": "缺少安装程序所需的工具",

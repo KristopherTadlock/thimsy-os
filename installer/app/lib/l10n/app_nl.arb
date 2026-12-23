@@ -173,6 +173,7 @@
   "errCheckNoHash": "De controle meldde de hash van het image niet, dus een schrijfactie kan niet worden gebonden aan het gecontroleerde image. Er is niets goedgekeurd; controleer opnieuw.",
   "errTitleDeviceNotFound": "Het apparaat is niet gevonden",
   "errTitleWrongDevice": "Deze firmware past niet bij het aangesloten apparaat",
+  "errTitleMoreThanOneDevice": "Er staat meer dan één apparaat in de downloadmodus",
   "errTitleDownloadFailed": "Een download is mislukt",
   "errTitleHashMismatch": "Een bestand heeft de integriteitscontrole niet doorstaan",
   "errTitleToolMissing": "Er ontbreekt een hulpprogramma dat het installatieprogramma nodig heeft",

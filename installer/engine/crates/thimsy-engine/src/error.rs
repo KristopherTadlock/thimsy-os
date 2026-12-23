@@ -6,6 +6,9 @@ use std::fmt;
 pub enum Code {
     DeviceNotFound,
     WrongDevice,
+    /// Two or more devices are in download mode, and the flashing tool
+    /// can't be told which one to use.
+    MoreThanOneDevice,
     DownloadFailed,
     HashMismatch,
     NotEnoughSpace,
@@ -47,6 +50,7 @@ impl Code {
         match self {
             Code::DeviceNotFound => "device_not_found",
             Code::WrongDevice => "wrong_device",
+            Code::MoreThanOneDevice => "more_than_one_device",
             Code::DownloadFailed => "download_failed",
             Code::HashMismatch => "hash_mismatch",
             Code::NotEnoughSpace => "not_enough_space",

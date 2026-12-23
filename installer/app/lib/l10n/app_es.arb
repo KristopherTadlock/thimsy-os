@@ -173,6 +173,7 @@
   "errCheckNoHash": "La comprobación no informó el hash de la imagen, así que una escritura no puede vincularse a la imagen comprobada. No se aprobó nada; compruebe de nuevo.",
   "errTitleDeviceNotFound": "No se encontró el dispositivo",
   "errTitleWrongDevice": "Este firmware no corresponde al dispositivo conectado",
+  "errTitleMoreThanOneDevice": "Hay más de un dispositivo en modo de descarga",
   "errTitleDownloadFailed": "Falló una descarga",
   "errTitleHashMismatch": "Un archivo no superó la comprobación de integridad",
   "errTitleToolMissing": "Falta una herramienta que necesita el instalador",

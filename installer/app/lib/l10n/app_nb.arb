@@ -173,6 +173,7 @@
   "errCheckNoHash": "Kontrollen rapporterte ikke bildets hash, så en skriving kan ikke bindes til bildet som ble kontrollert. Ingenting ble godkjent; kontroller på nytt.",
   "errTitleDeviceNotFound": "Enheten ble ikke funnet",
   "errTitleWrongDevice": "Denne fastvaren passer ikke til den tilkoblede enheten",
+  "errTitleMoreThanOneDevice": "Mer enn én enhet er i nedlastingsmodus",
   "errTitleDownloadFailed": "En nedlasting mislyktes",
   "errTitleHashMismatch": "En fil besto ikke integritetskontrollen",
   "errTitleToolMissing": "Et verktøy installasjonsprogrammet trenger, mangler",

@@ -209,6 +209,7 @@
 "Unlock with GammaOS's own steps": "GammaOS 자체 단계로 잠금 해제하기"
 "Unpacking the firmware": "펌웨어 압축 해제 중"
 "Unpacking {file}": "{file} 압축 해제 중"
+"Unplug every device except the one you want to install on. Then repeat the download-mode steps and try again.": "설치할 기기를 제외한 모든 기기의 연결을 해제하세요. 그런 다음 다운로드 모드 단계를 다시 진행하고 다시 시도하세요."
 "Unplug it and turn it on": "케이블을 뽑고 전원 켜기"
 "Unplug the cable when it restarts": "다시 시작되면 케이블 뽑기"
 "Unplug the cable. Hold Power and Volume Down for at least 60 seconds, then, still holding them, connect the USB cable. Keep holding until installation starts; finding the {device} can take 30 seconds or more.": "케이블을 뽑으세요. 전원 버튼과 볼륨 다운 버튼을 60초 이상 누른 다음, 계속 누른 채로 USB 케이블을 연결하세요. 설치가 시작될 때까지 계속 누르고 계세요. {device}을(를) 인식하는 데 30초 이상 걸릴 수 있습니다."

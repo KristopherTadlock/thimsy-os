@@ -209,6 +209,7 @@
 "Unlock with GammaOS's own steps": "שחרור לפי השלבים של GammaOS"
 "Unpacking the firmware": "מחלצים את הקושחה"
 "Unpacking {file}": "מחלצים את {file}"
+"Unplug every device except the one you want to install on. Then repeat the download-mode steps and try again.": "יש לנתק את כל המכשירים מלבד זה שעליו רוצים להתקין. לאחר מכן יש לחזור על שלבי מצב ההורדה ולנסות שוב."
 "Unplug it and turn it on": "ניתוק המכשיר והדלקתו"
 "Unplug the cable when it restarts": "ניתוק הכבל כשהמכשיר מופעל מחדש"
 "Unplug the cable. Hold Power and Volume Down for at least 60 seconds, then, still holding them, connect the USB cable. Keep holding until installation starts; finding the {device} can take 30 seconds or more.": "יש לנתק את הכבל. יש להחזיק את לחצן ההפעלה ואת לחצן החלשת עוצמת הקול לפחות 60 שניות, ואז, בלי לשחרר, לחבר את כבל ה-USB. יש להמשיך להחזיק עד שההתקנה מתחילה; זיהוי {device} עשוי להימשך 30 שניות או יותר."

@@ -209,6 +209,7 @@
 "Unlock with GammaOS's own steps": "Lås opp med GammaOS sine egne trinn"
 "Unpacking the firmware": "Pakker ut fastvaren"
 "Unpacking {file}": "Pakker ut {file}"
+"Unplug every device except the one you want to install on. Then repeat the download-mode steps and try again.": "Koble fra alle enheter unntatt den du vil installere på. Gjenta deretter trinnene for nedlastingsmodus, og prøv igjen."
 "Unplug it and turn it on": "Koble den fra og slå den på"
 "Unplug the cable when it restarts": "Koble fra kabelen når den starter på nytt"
 "Unplug the cable. Hold Power and Volume Down for at least 60 seconds, then, still holding them, connect the USB cable. Keep holding until installation starts; finding the {device} can take 30 seconds or more.": "Koble fra kabelen. Hold inne av/på-knappen og Volum ned i minst 60 sekunder, og koble deretter til USB-kabelen mens du fortsatt holder dem. Fortsett å holde til installasjonen starter; det kan ta 30 sekunder eller mer før {device} blir funnet."

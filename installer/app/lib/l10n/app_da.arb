@@ -173,6 +173,7 @@
   "errCheckNoHash": "Tjekket rapporterede ikke billedets hash, så en skrivning kan ikke bindes til det billede, der blev tjekket. Intet blev godkendt; tjek igen.",
   "errTitleDeviceNotFound": "Enheden blev ikke fundet",
   "errTitleWrongDevice": "Denne firmware passer ikke til den tilsluttede enhed",
+  "errTitleMoreThanOneDevice": "Mere end én enhed er i download-tilstand",
   "errTitleDownloadFailed": "En download mislykkedes",
   "errTitleHashMismatch": "En fil bestod ikke integritetskontrollen",
   "errTitleToolMissing": "Et værktøj, som installationsprogrammet skal bruge, mangler",

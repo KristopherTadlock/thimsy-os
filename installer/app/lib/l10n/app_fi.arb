@@ -173,6 +173,7 @@
   "errCheckNoHash": "Tarkistus ei ilmoittanut kuvan tiivistettä, joten kirjoitusta ei voida sitoa tarkistettuun kuvaan. Mitään ei hyväksytty; tarkista uudelleen.",
   "errTitleDeviceNotFound": "Laitetta ei löytynyt",
   "errTitleWrongDevice": "Tämä laiteohjelmisto ei sovi liitettyyn laitteeseen",
+  "errTitleMoreThanOneDevice": "Useampi kuin yksi laite on latausmoodissa",
   "errTitleDownloadFailed": "Lataus epäonnistui",
   "errTitleHashMismatch": "Tiedosto ei läpäissyt eheystarkistusta",
   "errTitleToolMissing": "Asennusohjelman tarvitsema työkalu puuttuu",

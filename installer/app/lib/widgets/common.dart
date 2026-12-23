@@ -504,6 +504,7 @@ Future<String?> _pickImageWithFileSelector(AppLocalizations l) async {
 String? errorTitleFor(AppLocalizations l, String code) => switch (code) {
   'device_not_found' => l.errTitleDeviceNotFound,
   'wrong_device' => l.errTitleWrongDevice,
+  'more_than_one_device' => l.errTitleMoreThanOneDevice,
   'download_failed' => l.errTitleDownloadFailed,
   'hash_mismatch' => l.errTitleHashMismatch,
   'not_enough_space' => l.spaceTitle,

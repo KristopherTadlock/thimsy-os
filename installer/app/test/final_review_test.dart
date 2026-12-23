@@ -308,6 +308,28 @@ void main() {
     });
   });
 
+  testWidgets('two devices in download mode: refused by name, with the '
+      'download-mode steps and Run again', (tester) async {
+    final engine = FakeEngine(step: Duration.zero)
+      ..flashErrors.add(
+        const ErrorEvent(
+          code: 'more_than_one_device',
+          message: '2 devices are connected in download mode',
+          hint: 'Unplug every device except the one you want to install on.',
+        ),
+      );
+    await start(tester, engine);
+    await toReview(tester);
+    await install(tester);
+    expect(find.text(en.errTitleMoreThanOneDevice), findsOneWidget);
+    expect(find.textContaining('Unplug every device except'), findsOneWidget);
+    expect(key('download-mode-again'), findsOneWidget);
+    expect(key('install-complete'), findsNothing);
+    await tap(tester, key('run-again'));
+    expect(flashes(engine), ['flash full', 'flash full']);
+    expect(key('install-complete'), findsOneWidget);
+  });
+
   group('C-5 device access on Linux', () {
     testWidgets('Linux: "Allow access to the device" installs the rule', (
       tester,

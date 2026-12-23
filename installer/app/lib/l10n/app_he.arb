@@ -173,6 +173,7 @@
   "errCheckNoHash": "הבדיקה לא דיווחה על הגיבוב של התמונה, ולכן לא ניתן לקשור כתיבה לתמונה שנבדקה. שום דבר לא אושר; בדוק שוב.",
   "errTitleDeviceNotFound": "המכשיר לא נמצא",
   "errTitleWrongDevice": "הקושחה הזו לא מתאימה למכשיר המחובר",
+  "errTitleMoreThanOneDevice": "יותר ממכשיר אחד נמצא במצב הורדה",
   "errTitleDownloadFailed": "הורדה נכשלה",
   "errTitleHashMismatch": "קובץ לא עבר את בדיקת התקינות",
   "errTitleToolMissing": "חסר כלי שהמתקין צריך",
