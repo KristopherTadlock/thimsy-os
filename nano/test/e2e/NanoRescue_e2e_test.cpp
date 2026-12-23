@@ -1138,6 +1138,25 @@ TEST(RescueE2E, NothingOpensOverTheSetup) {
     EXPECT_TRUE(rig.actions.steps.empty());
 }
 
+TEST(RescueE2E, AHomeRaisedDuringTheSleepIsNoStallAtTheWake) {
+    // The game exits with the screen off: the framework raises the home, and the overlay draws it at the
+    // wake, not before. Its wait for a frame starts there.
+    for (bool draws : {true, false}) {
+        SCOPED_TRACE(draws ? "the overlay draws" : "the overlay is stuck");
+        Rig rig;
+        rig.env.in.screenOn = false;
+        rig.summon(0);
+        rig.run(20000);
+        EXPECT_FALSE(rig.core.shown());
+        rig.env.in.screenOn = true;
+        rig.run(1000);
+        EXPECT_FALSE(rig.core.shown());
+        if (draws) rig.overlay.drawFrames(1);
+        rig.run(nanostall::kDisplayChangeCapMs);
+        EXPECT_EQ(rig.core.shown(), !draws);   // still caught, after what a display coming on may take
+    }
+}
+
 TEST(RescueE2E, RestartAndPowerOffAskAndThenGoThroughInit) {
     Rig rig;
     rig.env.in.forced = true;
