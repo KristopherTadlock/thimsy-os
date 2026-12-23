@@ -178,6 +178,10 @@ fn unknown_values_and_misplaced_files_are_refused() {
     }
     refused("profiles/again.yaml", PROFILE, "duplicate profile heavy");
     refused("d.yaml", DEV, "d.yaml is not in a folder");
+    let id = "must be a plain name";
+    refused("devices/d.yaml", &DEV.replace("id: d", "id: ../d"), id);
+    let profile = PROFILE.replace("id: heavy", "id: a/b");
+    refused("profiles/b.yaml", &profile, id);
     // Translations are read elsewhere.
     Catalog::from_files(files(&[("i18n/de.yaml", "\"a\": \"b\"\n")])).unwrap();
 }

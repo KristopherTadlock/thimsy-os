@@ -609,6 +609,38 @@ fn a_download_damaged_after_its_check_is_replaced() {
     assert_eq!(rec.sha256, fx.expected_sha);
 }
 
+/// A workspace moved to another folder or drive keeps its finished build.
+#[test]
+fn a_finished_build_moves_with_its_workspace() {
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let (rep, _) = quiet();
+    job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    let moved = fx.dir.path().join("moved");
+    std::fs::rename(&ws, &moved).unwrap();
+    let dir = job::job_dir(&moved, "testdev", "heavy");
+    let rec = job::load_job(&dir).unwrap();
+    assert_eq!(rec.image, dir.join("out").join("testdev-thimsy-heavy.pac"));
+    let r = flash::prepare(&fx.catalog, &dir, flash::Mode::Full, &rep).unwrap();
+    assert!(r.files > 0);
+}
+
+/// `dev source` needs no download when the firmware is there already.
+#[test]
+fn a_prepared_source_is_used_without_downloading() {
+    let fx = fixture(None);
+    let ws = fx.dir.path().join("ws");
+    let out = ws.join("source").join("firmware.pac");
+    std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+    std::fs::write(&out, &fx.src_pac).unwrap();
+    for i in 1..=3 {
+        std::fs::remove_file(fx.dir.path().join(format!("fw.7z.{i:03}"))).unwrap();
+    }
+    let (rep, _) = quiet();
+    let got = job::prepare_source(&fx.catalog, "testdev", &ws, &[], &rep).unwrap();
+    assert_eq!(got, out);
+}
+
 /// What can still fail once the new image is whole (here its record can't
 /// be written) leaves the last build as it was, ready to install.
 #[test]

@@ -477,11 +477,7 @@ pub fn prepare_source(
 ) -> Result<PathBuf> {
     let d = cat.device(device)?;
     let src = d.source.as_ref().context("device has no source firmware")?;
-    let cache = Cache::new(workspace.join("cache"), imports.to_vec())?;
-    let mut parts = Vec::new();
-    for p in &src.parts {
-        parts.push(cache.get(p, rep)?);
-    }
+    let _lock = lock_workspace(workspace)?;
     let out_dir = workspace.join("source");
     fs::create_dir_all(&out_dir)?;
     let out = out_dir.join(&src.contains);
@@ -489,6 +485,11 @@ pub fn prepare_source(
         && util::sha256_file(&out, |_, _| {})? == src.container.sha256
     {
         return Ok(out);
+    }
+    let cache = Cache::new(workspace.join("cache"), imports.to_vec())?;
+    let mut parts = Vec::new();
+    for p in &src.parts {
+        parts.push(cache.get(p, rep)?);
     }
     let tmp = out.with_extension("partial");
     archive::extract_one(
@@ -1268,7 +1269,16 @@ pub fn clean(cat: &Catalog, workspace: &Path, kinds: &[&str], paths: &[PathBuf])
 pub fn load_job(dir: &Path) -> Result<JobRecord> {
     let raw = fs::read(dir.join("job.json"))
         .with_context(|| format!("{} has no finished build", dir.display()))?;
-    Ok(serde_json::from_slice(&raw)?)
+    let mut rec: JobRecord = serde_json::from_slice(&raw)?;
+    // The image is in the job's own folder, also when the workspace has been
+    // moved or renamed since. (Flashing checks its sha256.)
+    if let Some(name) = rec.image.file_name() {
+        let here = dir.join("out").join(name);
+        if here.is_file() {
+            rec.image = here;
+        }
+    }
+    Ok(rec)
 }
 
 fn describe(op: &Op) -> String {
