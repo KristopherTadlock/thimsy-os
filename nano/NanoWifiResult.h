@@ -58,6 +58,29 @@ enum class Fail : int {
 // The Android security numbers Nano uses (NanoMenu's WifiNetEntry::security).
 constexpr int kSecOpen = 0, kSecWep = 1, kSecWpa2 = 2, kSecWpa3 = 3, kSecOwe = 4;
 
+// The security of a network from what a scan or the saved list calls it: Android's and wpa_supplicant's
+// flags ("[WPA2-PSK-CCMP][ESS]"), `cmd wifi list-networks`' type ("wpa3-sae"). The strongest one named;
+// a company network (EAP) counts as one with a password, never as open.
+inline int securityOfFlags(const std::string& flags) {
+    std::string f = flags;
+    for (char& c : f) if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+    auto has = [&](const char* s) { return f.find(s) != std::string::npos; };
+    if (has("SAE") || has("WPA3")) return kSecWpa3;
+    if (has("OWE")) return kSecOwe;
+    if (has("WPA") || has("PSK") || has("EAP")) return kSecWpa2;
+    if (has("WEP")) return kSecWep;
+    return kSecOpen;
+}
+
+// A signal in dBm as 0 to 4 bars, close to Android's own steps.
+inline int barsOfRssi(int rssi) {
+    if (rssi >= -55) return 4;
+    if (rssi >= -66) return 3;
+    if (rssi >= -77) return 2;
+    if (rssi >= -88) return 1;
+    return 0;
+}
+
 // How long an attempt may take before the system is declared silent. A network that connected
 // before is only disabled after three failed authentications (Android's
 // config_wifiDisableReasonAuthenticationFailureThreshold), so it gets the longer wait; a new

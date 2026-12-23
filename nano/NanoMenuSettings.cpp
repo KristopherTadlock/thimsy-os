@@ -160,14 +160,6 @@ std::string shellQuote(const std::string& s) {
 
 namespace {
 
-int rssiToBars(int rssi) {
-    if (rssi >= -55) return 4;
-    if (rssi >= -66) return 3;
-    if (rssi >= -77) return 2;
-    if (rssi >= -88) return 1;
-    return 0;
-}
-
 // Merge saved + scan results, dedup by SSID.
 //
 // `cmd wifi list-networks` emits one line per auth type a saved profile
@@ -2120,7 +2112,7 @@ void NanoMenu::renderWifiScreen() {
             }
 
             // Signal bars (left side)
-            int bars = rssiToBars(e.rssi);
+            int bars = nanowifi::barsOfRssi(e.rssi);
             if (e.rssi == -127 && e.savedNetId >= 0) bars = 0; // saved but not in range
             drawWifiIcon(pad + 4.0f * sf, y + rowH * 0.22f, sf * 1.1f, bars,
                          sel ? 0.95f : 0.85f,
