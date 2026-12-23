@@ -19265,7 +19265,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..b38ba09148b 100644
+index 41460c4134e..fac822fc948 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -7,8 +7,6 @@
@@ -20262,7 +20262,7 @@ index 41460c4134e..b38ba09148b 100644
   "Cleaning": "جارٍ التنظيف",
   "Completion": "الإكمال",
   "Compression": "الضغط",
-@@ -1822,82 +1744,2082 @@
+@@ -1822,82 +1744,2084 @@
   "{1} devices": "{1} أجهزة",
   "{1}, {2} files": "{1}، {2} ملفات",
   "Choose a folder on internal storage or on an SD card.": "اختر مجلداً في وحدة التخزين الداخلية أو على بطاقة SD.",
@@ -21896,6 +21896,8 @@ index 41460c4134e..b38ba09148b 100644
 + "Settings file not readable by WatermelonDS, defaults shown": "لا يستطيع WatermelonDS قراءة ملف الإعدادات، تُعرض القيم الافتراضية",
 + "Left stick: %s mode": "العصا اليسرى: وضع %s",
 + "Right stick: %s mode": "العصا اليمنى: وضع %s",
++ "Flycast's defaults for this pad": "إعدادات Flycast الافتراضية لجهاز التحكم هذا",
++ "This game may use its own mapping": "قد تستخدم هذه اللعبة تعيينها الخاص",
 + "This game may add its own keys": "قد تضيف هذه اللعبة مفاتيحها الخاصة",
 + "Game remap: %s": "إعادة تعيين اللعبة: %s",
 + "Folder remap: %s": "إعادة تعيين المجلد: %s",
@@ -22409,10 +22411,10 @@ index 41460c4134e..b38ba09148b 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..a15d8717331
+index 00000000000..5fc8b3ec32a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3825 @@
+@@ -0,0 +1,3827 @@
 +{
 + "External Controllers": "Eksterne controllere",
 + "Player Number": "Spillernummer",
@@ -25727,6 +25729,8 @@ index 00000000000..a15d8717331
 + "Settings file not readable by WatermelonDS, defaults shown": "Indstillingsfilen kan ikke læses af WatermelonDS, standarder vises",
 + "Left stick: %s mode": "Venstre stick: %s-tilstand",
 + "Right stick: %s mode": "Højre stick: %s-tilstand",
++ "Flycast's defaults for this pad": "Flycasts standarder for denne controller",
++ "This game may use its own mapping": "Dette spil bruger muligvis sin egen tildeling",
 + "This game may add its own keys": "Dette spil kan tilføje sine egne taster",
 + "Game remap: %s": "Spil-omtilordning: %s",
 + "Folder remap: %s": "Mappe-omtilordning: %s",
@@ -26239,7 +26243,7 @@ index 00000000000..a15d8717331
 + "%s Menu": "%s-menu"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..d93493e428b 100644
+index 807f860d69d..3b866e048b0 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -7,8 +7,6 @@
@@ -27236,7 +27240,7 @@ index 807f860d69d..d93493e428b 100644
   "Cleaning": "Aufräumen",
   "Completion": "Fortschritt",
   "Compression": "Komprimierung",
-@@ -1820,82 +1742,2084 @@
+@@ -1820,82 +1742,2086 @@
   "{1} devices": "{1} Geräte",
   "{1}, {2} files": "{1}, {2} Dateien",
   "Choose a folder on internal storage or on an SD card.": "Wähle einen Ordner im internen Speicher oder auf einer SD-Karte.",
@@ -28872,6 +28876,8 @@ index 807f860d69d..d93493e428b 100644
 + "Settings file not readable by WatermelonDS, defaults shown": "Einstellungsdatei für WatermelonDS nicht lesbar, Standardwerte angezeigt",
 + "Left stick: %s mode": "Linker Stick: %s-Modus",
 + "Right stick: %s mode": "Rechter Stick: %s-Modus",
++ "Flycast's defaults for this pad": "Flycasts Standardwerte für diesen Controller",
++ "This game may use its own mapping": "Dieses Spiel verwendet möglicherweise eine eigene Belegung",
 + "This game may add its own keys": "Dieses Spiel kann eigene Tasten hinzufügen",
 + "Game remap: %s": "Spiel-Neuzuordnung: %s",
 + "Folder remap: %s": "Ordner-Neuzuordnung: %s",
@@ -29385,10 +29391,10 @@ index 807f860d69d..d93493e428b 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..fa6d69ab2d5
+index 00000000000..a8a75f07f66
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3825 @@
+@@ -0,0 +1,3827 @@
 +{
 + "External Controllers": "Εξωτερικά χειριστήρια",
 + "Player Number": "Αριθμός παίκτη",
@@ -32703,6 +32709,8 @@ index 00000000000..fa6d69ab2d5
 + "Settings file not readable by WatermelonDS, defaults shown": "Το WatermelonDS δεν μπορεί να διαβάσει το αρχείο ρυθμίσεων, εμφανίζονται οι προεπιλογές",
 + "Left stick: %s mode": "Αριστερός μοχλός: λειτουργία %s",
 + "Right stick: %s mode": "Δεξιός μοχλός: λειτουργία %s",
++ "Flycast's defaults for this pad": "Προεπιλογές του Flycast για αυτό το χειριστήριο",
++ "This game may use its own mapping": "Αυτό το παιχνίδι μπορεί να χρησιμοποιεί δική του αντιστοίχιση",
 + "This game may add its own keys": "Αυτό το παιχνίδι μπορεί να προσθέσει δικά του πλήκτρα",
 + "Game remap: %s": "Επαναντιστοίχιση παιχνιδιού: %s",
 + "Folder remap: %s": "Επαναντιστοίχιση φακέλου: %s",
@@ -33215,7 +33223,7 @@ index 00000000000..fa6d69ab2d5
 + "%s Menu": "Μενού %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..aec4d4c48f9 100644
+index 8735fdbe40f..443273bd6c8 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -7,8 +7,6 @@
@@ -34243,7 +34251,7 @@ index 8735fdbe40f..aec4d4c48f9 100644
   "Cleaning": "Limpiando",
   "Completion": "Progreso",
   "Compression": "Compresión",
-@@ -1834,82 +1742,2084 @@
+@@ -1834,82 +1742,2086 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} archivos",
   "Choose a folder on internal storage or on an SD card.": "Elige una carpeta en el almacenamiento interno o en una tarjeta SD.",
@@ -35879,6 +35887,8 @@ index 8735fdbe40f..aec4d4c48f9 100644
 + "Settings file not readable by WatermelonDS, defaults shown": "WatermelonDS no puede leer el archivo de configuración, se muestran los valores predeterminados",
 + "Left stick: %s mode": "Stick izquierdo: modo %s",
 + "Right stick: %s mode": "Stick derecho: modo %s",
++ "Flycast's defaults for this pad": "Valores predeterminados de Flycast para este mando",
++ "This game may use its own mapping": "Este juego puede usar su propia asignación",
 + "This game may add its own keys": "Este juego puede añadir sus propias teclas",
 + "Game remap: %s": "Reasignación del juego: %s",
 + "Folder remap: %s": "Reasignación de carpeta: %s",
@@ -36392,10 +36402,10 @@ index 8735fdbe40f..aec4d4c48f9 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..5ccb626602b
+index 00000000000..b304697ce32
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3825 @@
+@@ -0,0 +1,3827 @@
 +{
 + "External Controllers": "Ulkoiset ohjaimet",
 + "Player Number": "Pelaajan numero",
@@ -39710,6 +39720,8 @@ index 00000000000..5ccb626602b
 + "Settings file not readable by WatermelonDS, defaults shown": "WatermelonDS ei voi lukea asetustiedostoa, näytetään oletukset",
 + "Left stick: %s mode": "Vasen sauva: %s-tila",
 + "Right stick: %s mode": "Oikea sauva: %s-tila",
++ "Flycast's defaults for this pad": "Flycastin oletukset tälle ohjaimelle",
++ "This game may use its own mapping": "Tämä peli voi käyttää omaa määritystään",
 + "This game may add its own keys": "Tämä peli voi lisätä omia näppäimiään",
 + "Game remap: %s": "Pelin uudelleenmääritys: %s",
 + "Folder remap: %s": "Kansion uudelleenmääritys: %s",
@@ -40222,7 +40234,7 @@ index 00000000000..5ccb626602b
 + "%s Menu": "%s-valikko"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..b484d1ceee7 100644
+index 0ced4d0cba7..e88c88ad97f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -7,8 +7,6 @@
@@ -41220,7 +41232,7 @@ index 0ced4d0cba7..b484d1ceee7 100644
   "Cleaning": "Nettoyage",
   "Completion": "Progression",
   "Compression": "Compression",
-@@ -1820,82 +1742,2084 @@
+@@ -1820,82 +1742,2086 @@
   "{1} devices": "{1} appareils",
   "{1}, {2} files": "{1}, {2} fichiers",
   "Choose a folder on internal storage or on an SD card.": "Choisissez un dossier sur le stockage interne ou sur une carte SD.",
@@ -42856,6 +42868,8 @@ index 0ced4d0cba7..b484d1ceee7 100644
 + "Settings file not readable by WatermelonDS, defaults shown": "Fichier de paramètres illisible par WatermelonDS, valeurs par défaut affichées",
 + "Left stick: %s mode": "Stick gauche : mode %s",
 + "Right stick: %s mode": "Stick droit : mode %s",
++ "Flycast's defaults for this pad": "Valeurs par défaut de Flycast pour cette manette",
++ "This game may use its own mapping": "Ce jeu peut utiliser sa propre assignation",
 + "This game may add its own keys": "Ce jeu peut ajouter ses propres touches",
 + "Game remap: %s": "Réaffectation du jeu : %s",
 + "Folder remap: %s": "Réaffectation du dossier : %s",
@@ -43369,10 +43383,10 @@ index 0ced4d0cba7..b484d1ceee7 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..93ecf79503c
+index 00000000000..77a5b47370a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3825 @@
+@@ -0,0 +1,3827 @@
 +{
 + "External Controllers": "בקרים חיצוניים",
 + "Player Number": "מספר שחקן",
@@ -46687,6 +46701,8 @@ index 00000000000..93ecf79503c
 + "Settings file not readable by WatermelonDS, defaults shown": "WatermelonDS לא יכול לקרוא את קובץ ההגדרות, מוצגות ברירות המחדל",
 + "Left stick: %s mode": "מקל שמאלי: מצב %s",
 + "Right stick: %s mode": "מקל ימני: מצב %s",
++ "Flycast's defaults for this pad": "ברירות המחדל של Flycast לבקר זה",
++ "This game may use its own mapping": "המשחק עשוי להשתמש במיפוי משלו",
 + "This game may add its own keys": "המשחק עשוי להוסיף מקשים משלו",
 + "Game remap: %s": "מיפוי מחדש למשחק: %s",
 + "Folder remap: %s": "מיפוי מחדש לתיקייה: %s",
@@ -47199,7 +47215,7 @@ index 00000000000..93ecf79503c
 + "%s Menu": "תפריט %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..2398e456d22 100644
+index fabc43cd0d8..98260fbed7d 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -7,8 +7,6 @@
@@ -48216,7 +48232,7 @@ index fabc43cd0d8..2398e456d22 100644
   "Cleaning": "Pulizia",
   "Completion": "Avanzamento",
   "Compression": "Compressione",
-@@ -1827,82 +1742,2084 @@
+@@ -1827,82 +1742,2086 @@
   "{1} devices": "{1} dispositivi",
   "{1}, {2} files": "{1}, {2} file",
   "Choose a folder on internal storage or on an SD card.": "Scegli una cartella nella memoria interna o su una scheda SD.",
@@ -49852,6 +49868,8 @@ index fabc43cd0d8..2398e456d22 100644
 + "Settings file not readable by WatermelonDS, defaults shown": "File impostazioni non leggibile da WatermelonDS, mostrati i predefiniti",
 + "Left stick: %s mode": "Stick sinistro: modalità %s",
 + "Right stick: %s mode": "Stick destro: modalità %s",
++ "Flycast's defaults for this pad": "Predefiniti di Flycast per questo controller",
++ "This game may use its own mapping": "Questo gioco può usare una mappatura propria",
 + "This game may add its own keys": "Questo gioco può aggiungere tasti propri",
 + "Game remap: %s": "Rimappatura gioco: %s",
 + "Folder remap: %s": "Rimappatura cartella: %s",

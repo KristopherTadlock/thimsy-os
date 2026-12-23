@@ -3312,6 +3312,8 @@
  "Settings file not readable by WatermelonDS, defaults shown": "WatermelonDS が設定ファイルを読み込めないため、デフォルトを表示",
  "Left stick: %s mode": "左スティック: %s モード",
  "Right stick: %s mode": "右スティック: %s モード",
+ "Flycast's defaults for this pad": "このコントローラーに対する Flycast のデフォルト",
+ "This game may use its own mapping": "このゲームは独自の割り当てを使用する場合があります",
  "This game may add its own keys": "このゲームは独自のキーを追加する場合があります",
  "Game remap: %s": "ゲームリマップ: %s",
  "Folder remap: %s": "フォルダリマップ: %s",

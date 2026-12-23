@@ -316,7 +316,7 @@ can open it, at every `input` uevent, when padd's list changes, and when a port 
 | Device | Owner and mode | Nano | The session's key reader |
 |---|---|---|---|
 | Hardware; padd's Thimsy Keys and Virtual Mouse | `root:input` 0640 | reads | reads, if it has the keys |
-| padd's gamepads: Thimsy Gamepad and the players' devices | `root:input` 0660, for force feedback | the home reads; the overlay leaves them to padd's tap | reads one with a power or volume key |
+| padd's gamepads: Thimsy Gamepad and Thimsy Player 2 to 16 | `root:input` 0660, for force feedback | the home reads; the overlay leaves them to padd's tap | no: a gamepad |
 | A virtual device that is not on padd's list and appeared while a port's launch lives | `root:uinput` 0660 | no | no |
 | Any other virtual device (a headset's buttons, by BlueZ) | `root:input` 0640 | reads | reads, if it has the keys |
 

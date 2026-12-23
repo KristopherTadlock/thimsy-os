@@ -1,0 +1,46 @@
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] 0005 input: open a device that may only be read
+
+libinput asks for every keyboard, mouse and touchscreen to be opened for
+reading and writing, and skips the device when that is refused. The
+browser runs as a user of its own, which may read those nodes and not
+write them: a write to one is a press for every reader (Thimsy's
+docs/linux/DECISIONS.md ROOT-ORDERS-5, CU-BATCH-NEXT3-4). libinput only
+reads the devices the browser uses; what it would write is a keyboard's
+lights.
+
+A new node is root's alone until thimsy-session opens it to the input
+group, a moment later (padd's pointer is made as the browser starts), so
+a refusal is tried again for 300 ms at most.
+
+SPDX-License-Identifier: MIT
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+ platform/drm/cog-platform-drm.c | 15 ++++++++++++++-
+ 1 file changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/platform/drm/cog-platform-drm.c b/platform/drm/cog-platform-drm.c
+--- a/platform/drm/cog-platform-drm.c
++++ b/platform/drm/cog-platform-drm.c
+@@ -1262,7 +1262,20 @@
+ static int
+ input_interface_open_restricted (const char *path, int flags, void *user_data)
+ {
+-    return open (path, flags);
++    /* Thimsy (ROOT-ORDERS-5, patch 0005): this user may read an event node and not write it, and
++     * a new node is the session's to open to it, in a moment. */
++    int fd = -1;
++    for (int tries = 0; tries < 15; tries++) {
++        if (tries > 0)
++            g_usleep (20000);
++        fd = open (path, flags);
++        if (fd < 0 && errno == EACCES)
++            fd = open (path, (flags & ~O_ACCMODE) | O_RDONLY);
++        if (fd >= 0 || errno != EACCES)
++            break;
++    }
++    /* A negative errno is what libinput asks for on failure. */
++    return fd < 0 ? -errno : fd;
+ }
+ 
+ static void

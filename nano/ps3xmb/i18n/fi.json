@@ -3312,6 +3312,8 @@
  "Settings file not readable by WatermelonDS, defaults shown": "WatermelonDS ei voi lukea asetustiedostoa, näytetään oletukset",
  "Left stick: %s mode": "Vasen sauva: %s-tila",
  "Right stick: %s mode": "Oikea sauva: %s-tila",
+ "Flycast's defaults for this pad": "Flycastin oletukset tälle ohjaimelle",
+ "This game may use its own mapping": "Tämä peli voi käyttää omaa määritystään",
  "This game may add its own keys": "Tämä peli voi lisätä omia näppäimiään",
  "Game remap: %s": "Pelin uudelleenmääritys: %s",
  "Folder remap: %s": "Kansion uudelleenmääritys: %s",

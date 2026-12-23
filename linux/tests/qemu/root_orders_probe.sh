@@ -62,6 +62,15 @@ pad_opens_read() {
 	done
 	return 1
 }
+# pads_open_write: each of padd's pads there is can be written to, for its force feedback.
+pads_open_write() {
+	_any=1
+	for _d in /sys/class/input/event*; do
+		read -r _phys 2>/dev/null <"$_d/device/phys" || _phys=
+		case $_phys in thimsy-padd/p*) opens_write "/dev/input/${_d##*/}" || return 1; _any=0 ;; esac
+	done
+	return $_any
+}
 # nano_pid: a program that runs as nano beside the launch (its stage). Nano itself
 # has gone by now, and its pid file with it.
 proc=${PROBE_PROC:-/proc}
@@ -148,5 +157,6 @@ must time-zone opens_read /etc/localtime
 must name-servers sh -c '[ ! -e /run/resolv.conf ] || cat /etc/resolv.conf'
 must screen any_opens_write /dev/dri/renderD128 /dev/dri/card0
 must pad-read pad_opens_read
+must pads-rumble pads_open_write
 
 echo end >>"$out"

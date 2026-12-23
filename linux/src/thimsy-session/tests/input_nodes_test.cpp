@@ -79,6 +79,44 @@ TEST(InputNodes, PaddsPadIsWrittenByGamesAndItsKeysAreNot) {
     EXPECT_EQ(a.mode, 0660u);
 }
 
+// Every player has a device of their own (SLOTS-1): a game reads each, and plays force feedback on it, also
+// beside a port's keyboard and while a launch that is kept waits behind another.
+TEST(InputNodes, EveryPlayersDeviceIsAGamesToWrite) {
+    InputDeviceList list = {{"input40", DeviceKind::Keys}, {"input41", DeviceKind::Mouse}};
+    std::vector<InputNode> nodes = {virt("event40", "input40"), virt("event41", "input41")};
+    for (int p = 1; p <= 16; ++p) {
+        const std::string n = std::to_string(p);
+        list["input" + n] = DeviceKind::Pad;
+        nodes.push_back(virt("event" + n, "input" + n));
+    }
+    // As padd writes it and the session reads it.
+    const InputDeviceList read = thimsy::padd::parseInputDevices(thimsy::padd::inputDevicesText(list));
+    ASSERT_EQ(read.size(), 18u);
+    InputNodes n;
+    n.setListed(read);
+    n.update(nodes, kNow, false);
+    n.setPortRuns(true);
+    nodes.push_back(virt("event50", "input50"));   // a port's own, whatever it calls itself
+    n.update(nodes, kNow + 1, true);
+    for (int p = 1; p <= 16; ++p) {
+        EXPECT_EQ(n.use("event" + std::to_string(p)), NodeUse::Pad) << p;
+    }
+    EXPECT_EQ(n.use("event40"), NodeUse::Read);
+    EXPECT_EQ(n.use("event41"), NodeUse::Read);
+    EXPECT_EQ(n.use("event50"), NodeUse::Foreign);
+    // A player whose device went and one who joined during the launch.
+    InputDeviceList later = read;
+    later.erase("input16");
+    later["input60"] = DeviceKind::Pad;
+    nodes.push_back(virt("event60", "input60"));
+    n.update(nodes, kNow + 2, false);
+    EXPECT_EQ(n.use("event60"), NodeUse::Unsure);   // to read at once, to write once padd names it
+    n.setListed(later);
+    n.update(nodes, kNow + 3, false);
+    EXPECT_EQ(n.use("event60"), NodeUse::Pad);
+    EXPECT_EQ(n.use("event2"), NodeUse::Pad);
+}
+
 TEST(InputNodes, APortsDeviceIsThePortsAlone) {
     InputNodes n;
     n.setPortRuns(true);

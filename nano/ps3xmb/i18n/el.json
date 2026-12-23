@@ -3312,6 +3312,8 @@
  "Settings file not readable by WatermelonDS, defaults shown": "Το WatermelonDS δεν μπορεί να διαβάσει το αρχείο ρυθμίσεων, εμφανίζονται οι προεπιλογές",
  "Left stick: %s mode": "Αριστερός μοχλός: λειτουργία %s",
  "Right stick: %s mode": "Δεξιός μοχλός: λειτουργία %s",
+ "Flycast's defaults for this pad": "Προεπιλογές του Flycast για αυτό το χειριστήριο",
+ "This game may use its own mapping": "Αυτό το παιχνίδι μπορεί να χρησιμοποιεί δική του αντιστοίχιση",
  "This game may add its own keys": "Αυτό το παιχνίδι μπορεί να προσθέσει δικά του πλήκτρα",
  "Game remap: %s": "Επαναντιστοίχιση παιχνιδιού: %s",
  "Folder remap: %s": "Επαναντιστοίχιση φακέλου: %s",

@@ -124,6 +124,41 @@ class Orders(unittest.TestCase):
         self.assertEqual(next(r for r in rules if re.fullmatch(r[0], "uinput"))[1:], ["root:uinput", "0660"])
 
 
+class PlayersDevices(unittest.TestCase):
+    """The players' own devices (SLOTS-1) under the games' users (CU-BATCH-NEXT3-1): the session knows them
+    by padd's list alone, which must name each before a launch that waited for it can open it."""
+
+    PADD = (LINUX / "src/thimsy-padd/src/main.cpp").read_text(encoding="utf-8")
+
+    def body(self, text, name):
+        m = re.search(r"^[\w:&*<> ]*%s\([^;{]*\) (?:const )?\{\n(.*?)^\}" % re.escape(name), text, re.S | re.M)
+        self.assertIsNotNone(m, name)
+        return m.group(1)
+
+    def in_order(self, text, *parts):
+        at = -1
+        for part in parts:
+            here = text.find(part, at + 1)
+            self.assertGreater(here, at, part)
+            at = here
+
+    def test_a_players_device_is_listed_when_it_is_made_and_when_it_goes(self):
+        self.in_order(self.body(self.PADD, "Daemon::createPlayer"), "UinputSink::create(",
+                      "players_[player] = std::move(p);", "publishDevices();", "return true;")
+        self.in_order(self.body(self.PADD, "Daemon::destroyPlayer"), "players_[player].reset();", "publishDevices();")
+        self.assertIn("for (const auto& p : players_)", self.body(self.PADD, "Daemon::publishDevices"))
+
+    def test_the_list_is_read_before_the_request_that_waited_for_it(self):
+        session = (SESSION / "Session.cpp").read_text(encoding="utf-8")
+        self.in_order(self.body(session, "Session::drainStore"), "if (inputList) updateInputNodes(false);",
+                      "onPropChanged(k)")
+
+    def test_games_and_apps_may_open_a_players_device(self):
+        # The session makes it root:input 0660 (core/InputNodes.cpp).
+        for name in ("game", "app"):
+            self.assertIn("input", users()[name][2], name)
+
+
 class GameSettings(unittest.TestCase):
     """The keys the programs inside a game read are the ones the GameStore module shows them
     (ROOT-ORDERS-3): a new key of theirs that it does not copy would read as unset in every game."""

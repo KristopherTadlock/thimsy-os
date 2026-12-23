@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """The thimsy-cog patches: SPDX, the low-memory constant, and the host test
-for the pure tab logic the patches add (CU-BROWSER, parity item 18)."""
+for the pure tab logic the patches add (CU-BROWSER, parity item 18), and how
+an input device is opened (CU-BATCH-NEXT3-4)."""
 import os
 import pathlib
 import re
@@ -15,6 +16,52 @@ TEST_C = ROOT / "linux/gpl/patches/thimsy-cog/tests/tabs_test.c"
 
 
 SOURCES = ("cog-browser.h", "cog-browser.c", "cog-tabs.h", "cog-tabs.c")
+
+
+# Runs patch 0005's function against a file system of two answers: for writing, and for reading only.
+OPEN_PROGRAM = r"""
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+static int write_errno, read_errno, ready_at, calls, naps, last;
+static int fake_open(const char *path, int flags)
+{
+    (void)path;
+    calls++;
+    last = flags;
+    int e = (flags & O_ACCMODE) == O_RDONLY ? read_errno : write_errno;
+    if (e && !(ready_at && naps >= ready_at && (flags & O_ACCMODE) == O_RDONLY)) {
+        errno = e;
+        return -1;
+    }
+    return 7;
+}
+static void g_usleep(unsigned long us) { (void)us; naps++; }
+#define open fake_open
+@OPEN@
+#undef open
+static int bad;
+static void expect(const char *what, int we, int re, int ready, int fd, int want_calls, int want_naps, int mode)
+{
+    const int more = O_NONBLOCK | O_CLOEXEC;
+    write_errno = we; read_errno = re; ready_at = ready; calls = naps = 0;
+    int got = input_interface_open_restricted("/dev/input/event3", O_RDWR | more, NULL);
+    if (got != fd || calls != want_calls || naps != want_naps || last != (mode | more)) {
+        printf("%s: fd %d, %d calls, %d naps, flags %o\n", what, got, calls, naps, last);
+        bad = 1;
+    }
+}
+int main(void)
+{
+    expect("a node it may write", 0, 0, 0, 7, 1, 0, O_RDWR);
+    expect("a node it may only read", EACCES, 0, 0, 7, 2, 0, O_RDONLY);
+    expect("a node the session opens in a moment", EACCES, EACCES, 2, 7, 6, 2, O_RDONLY);
+    expect("a node that is never its own", EACCES, EACCES, 0, -EACCES, 30, 14, O_RDONLY);
+    expect("a node that has gone", ENOENT, ENOENT, 0, -ENOENT, 1, 0, O_RDWR);
+    expect("one that goes in between", EACCES, ENODEV, 0, -ENODEV, 2, 0, O_RDONLY);
+    return bad;
+}
+"""
 
 
 def patched_sources(patches, into):
@@ -37,9 +84,9 @@ class CogPatches(unittest.TestCase):
     def patches(self):
         return sorted(PATCH_DIR.glob("*.patch"))
 
-    def test_four_patches_with_spdx(self):
+    def test_the_patches_with_spdx(self):
         patches = self.patches()
-        self.assertEqual([p.name[:4] for p in patches], ["0001", "0002", "0003", "0004"])
+        self.assertEqual([p.name[:4] for p in patches], ["0001", "0002", "0003", "0004", "0005"])
         for patch in patches:
             self.assertIn("SPDX-License-Identifier: MIT", patch.read_text())
 
@@ -126,6 +173,28 @@ class CogPatches(unittest.TestCase):
                 self.assertEqual((old, new), (0, 0), "%s:%d" % (patch.name, i))
                 self.assertFalse(lines[i][:1] in ("+", " ") or (lines[i][:1] == "-" and lines[i] != "-- "),
                                  "%s:%d" % (patch.name, i + 1))
+
+    def test_a_device_that_may_only_be_read_is_opened(self):
+        """The browser may read a keyboard, a mouse and a touchscreen and write none (ROOT-ORDERS-5);
+        libinput asks for both and drops what it is refused (CU-BATCH-NEXT3-4)."""
+        text = (PATCH_DIR / "0005-input-read-only.patch").read_text(encoding="utf-8")
+        hunk = text[text.index("\n@@ ") + 1:].split("\n")[1:]
+        after = "\n".join(l[1:] for l in hunk if l[:1] in (" ", "+"))
+        function = after[:after.index("\n}\n") + 3]
+        self.assertTrue(function.startswith("static int\ninput_interface_open_restricted (const char *path"), function)
+        cc = shutil.which("cc") or shutil.which("gcc")
+        if not cc:
+            if os.environ.get("CI"):
+                self.fail("no C compiler")
+            self.skipTest("no C compiler")
+        with tempfile.TemporaryDirectory() as tmp:
+            src, exe = pathlib.Path(tmp) / "open_test.c", pathlib.Path(tmp) / "open_test"
+            src.write_text(OPEN_PROGRAM.replace("@OPEN@", function), encoding="utf-8")
+            build = subprocess.run([cc, "-std=gnu11", "-Wall", "-Werror", "-o", str(exe), str(src)],
+                                   capture_output=True, text=True, timeout=120)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+            self.assertEqual((run.returncode, run.stdout), (0, ""))
 
     def test_tabs_host_test(self):
         # The only test of the tab logic: on CI (host-tests.yml installs libglib2.0-dev) a missing

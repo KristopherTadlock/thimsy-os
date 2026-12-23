@@ -3312,6 +3312,8 @@
  "Settings file not readable by WatermelonDS, defaults shown": "Indstillingsfilen kan ikke læses af WatermelonDS, standarder vises",
  "Left stick: %s mode": "Venstre stick: %s-tilstand",
  "Right stick: %s mode": "Højre stick: %s-tilstand",
+ "Flycast's defaults for this pad": "Flycasts standarder for denne controller",
+ "This game may use its own mapping": "Dette spil bruger muligvis sin egen tildeling",
  "This game may add its own keys": "Dette spil kan tilføje sine egne taster",
  "Game remap: %s": "Spil-omtilordning: %s",
  "Folder remap: %s": "Mappe-omtilordning: %s",

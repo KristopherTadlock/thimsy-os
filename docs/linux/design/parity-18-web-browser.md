@@ -176,7 +176,7 @@ The preloaded hook gives the Quick Menu and Button Map over Cog. Close App in th
 - [ ] `nano/NanoLowMem.h`, the `memAbove` condition and `Cap::BrowserTabs` exist with tests; `test_cog_patches.py`'s `test_lowmem_constant_agrees` passes.
 - [ ] Linux writes `nano_browsers.txt`; the shared `launchUrl`, `ensureBrowserList` and `loadInstalledBrowsers` are unchanged; Android's build is unchanged.
 - [ ] padd's BrowserMode sends Android's tab keys above the cutoff and none at or below it.
-- [ ] Cog patches 0001-0004 carry SPDX lines and their host test passes.
+- [ ] Cog patches 0001-0005 carry SPDX lines and their host test passes.
 - [ ] DECISIONS gets CU-BROWSER entries (tabs, the low-memory rule); FEATURE-GAPS S-27 and S-31 and PARITY updated; `firmware-sizes.md` records the size.
 - [ ] `tests/run.sh cxx` and `tests/run.sh linux` pass; device checks 1 to 10 pass.
 
