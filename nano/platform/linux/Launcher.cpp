@@ -371,15 +371,6 @@ long eventNumber(const std::string& playerValue) {
     return n;
 }
 
-bool isHex4(const std::string& s, size_t at) {
-    if (at + 4 > s.size()) return false;
-    for (size_t i = at; i < at + 4; i++) {
-        const char c = s[i];
-        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
-    }
-    return true;
-}
-
 // A value for RetroArch's config: no '"' (it ends the value) and no control character.
 std::string cfgSafe(const std::string& v) {
     std::string out;
@@ -760,7 +751,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
         const std::string autoconfig = options_.runDir + "/" + kAutoconfigDir;
         std::string why;
         if (!prepareAutoconfig(autoconfig, options_.shippedAutoconfigDir,
-                               options_.inputDir + "/" + thimsy::padd::kRetroarchAutoconfigFile, &why))
+                               options_.inputDir + "/" + thimsy::padd::kRetroarchAutoconfigDir, &why))
             ALOGW("RetroArch's autoconfig folder: %s; pads use RetroArch's defaults", why.c_str());
         if (!writeFileAtomic(options_.runDir + "/" + kAppendFile, retroarchAppend(q.plan, *facts, autoconfig), error))
             return false;
@@ -1001,8 +992,28 @@ std::vector<EnvVar> padVariables(const std::string& sdlMappings) {
     };
 }
 
+std::string playerDeviceName(int player) {
+    if (player <= 1) {
+        // kRetroarchAutoconfigFile is player 1's: its device's name.
+        const std::string file = baseName(thimsy::padd::kRetroarchAutoconfigFile);
+        return file.substr(0, file.size() - 4);
+    }
+    return thimsy::padd::kPlayerNamePrefix + std::to_string(player);
+}
+
+std::string sdlDeviceOrder(const std::vector<std::string>& players) {
+    std::string order;
+    for (const std::string& p : players) {
+        const long n = eventNumber(p);
+        if (n >= 0) order += (order.empty() ? "/dev/input/event" : ":/dev/input/event") + std::to_string(n);
+    }
+    return order;
+}
+
 std::vector<EnvVar> gameVariables(const GameFacts& facts, const std::string& sdlMappings) {
     std::vector<EnvVar> v = padVariables(sdlMappings);
+    const std::string order = sdlDeviceOrder(facts.players);
+    if (!order.empty()) v.emplace_back("SDL_JOYSTICK_DEVICE", order);
     const std::string loc = posixLocale(facts.locale);
     if (!loc.empty()) {
         const std::string ll_rr = loc.substr(0, loc.find('.'));
@@ -1301,33 +1312,6 @@ bool acceptsContent(const emudefs::Definition& def, const emudefs::LinuxLaunch& 
 
 // ---- The files a launch writes ----
 
-std::vector<int> joypadIndexes(const std::vector<std::string>& players) {
-    std::vector<int> index(kPlayers, -1);
-    std::vector<std::pair<long, int>> nodes;   // event number, player
-    for (int i = 0; i < kPlayers; i++) {
-        const long n = i < (int)players.size() ? eventNumber(players[i]) : -1;
-        if (n >= 0) nodes.emplace_back(n, i);
-    }
-    std::stable_sort(nodes.begin(), nodes.end(),
-                     [](const std::pair<long, int>& a, const std::pair<long, int>& b) { return a.first < b.first; });
-    int next = 0;
-    for (const auto& p : nodes) index[p.second] = next++;
-    for (int i = 0; i < kPlayers; i++)
-        if (index[i] < 0) index[i] = next++;
-    return index;
-}
-
-std::string reservedDevice(const std::string& playerValue) {
-    const size_t a = playerValue.find(' ');
-    if (a == std::string::npos) return std::string();
-    const size_t b = playerValue.find(' ', a + 1);
-    if (b == std::string::npos || b != a + 10) return std::string();
-    if (!isHex4(playerValue, a + 1) || playerValue[a + 5] != ':' || !isHex4(playerValue, a + 6)) return std::string();
-    const std::string name = cfgSafe(trimmed(playerValue.substr(b + 1)));
-    if (name.empty()) return std::string();
-    return lower(playerValue.substr(a + 1, 9)) + " " + name;
-}
-
 AutoState autoStateIn(const std::string& cfgText) {
     AutoState s;
     for (const std::string& raw : android::nanoprovision::toLines(cfgText)) {
@@ -1385,16 +1369,6 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
     cfgLine(&out, "input_autodetect_enable", "true");
     cfgLine(&out, "joypad_autoconfig_dir", autoconfigDir);
     if (!plan.systemDirectory.empty()) cfgLine(&out, "system_directory", plan.systemDirectory);
-    const std::vector<int> index = joypadIndexes(facts.players);
-    for (int n = 1; n <= kPlayers; n++) {
-        const std::string p = "input_player" + std::to_string(n);
-        const std::string dev = n - 1 < (int)facts.players.size() ? reservedDevice(facts.players[n - 1]) : "";
-        cfgLine(&out, p + "_joypad_index", std::to_string(index[n - 1]));
-        // 1: preferred (RetroArch's device reservation types: 0 none, 1 preferred, 2 reserved; guess,
-        // check C-7).
-        cfgLine(&out, p + "_device_reservation_type", dev.empty() ? "0" : "1");
-        cfgLine(&out, p + "_reserved_device", dev);
-    }
     // W40-D2b (CU-W40-D2-4): the keys the image's RetroArch relies on, every launch.
     // Quick Resume (parity-07, CU-QUICK-RESUME-2): both keys at every launch, "false" too, since
     // config_save_on_exit may keep a value in retroarch.cfg; a kept auto load would load an older
@@ -1490,7 +1464,7 @@ bool applyRotationSettings(const LaunchPlan& plan, int rotation, const std::stri
     return true;
 }
 
-bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, const std::string& paddProfile,
+bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, const std::string& paddDir,
                        std::string* error) {
     const std::string udev = dir + "/udev";
     if (!makeDirs(udev, error)) return false;
@@ -1510,11 +1484,14 @@ bool prepareAutoconfig(const std::string& dir, const std::string& shippedDir, co
         if (!writeFileAtomic(marker, std::to_string(linked) + "\n", &why)) ALOGW("autoconfig: %s", why.c_str());
         ALOGI("autoconfig: %zu profile(s) of %s linked into %s", linked, shippedDir.c_str(), udev.c_str());
     }
-    // Thimsy Gamepad's own profile, which padd writes from the pad's layout: linked again each time.
-    const std::string link = udev + "/" + baseName(paddProfile);
-    unlink(link.c_str());
-    if (symlink(paddProfile.c_str(), link.c_str()) != 0)
-        ALOGW("autoconfig: %s: %s", link.c_str(), strerror(errno));
+    // The players' own profiles, which padd writes from the built-in pad's layout: linked again each time.
+    for (int n = 1; n <= kPlayers; n++) {
+        const std::string name = playerDeviceName(n) + ".cfg";
+        const std::string link = udev + "/" + name;
+        unlink(link.c_str());
+        if (symlink((paddDir + "/" + name).c_str(), link.c_str()) != 0)
+            ALOGW("autoconfig: %s: %s", link.c_str(), strerror(errno));
+    }
     return true;
 }
 

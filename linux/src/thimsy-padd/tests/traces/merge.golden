@@ -13,7 +13,7 @@ setup pad abs ABS_HAT0Y -1 1
 setup pad msc MSC_SERIAL tag=1
 setup pad ff FF_RUMBLE FF_GAIN effects=16
 set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
-setup p2 name="Thimsy Player 2" phys="thimsy-padd/p2" keys=13 abs=6
+setup p2 name="Thimsy Player 2" phys="thimsy-padd/p2" version=2 keys=13 abs=6
 place event7 -> p1
 place event9 -> p2
 led event7 -> p1: xpad0/brightness="6"
@@ -58,7 +58,7 @@ set sys.thimsy.padd.pads="2:1 3:2"
 700 led event9 -> p1: input9:white:player-1/brightness="0"; input9:white:player-2/brightness="0"; input9:white:player-3/brightness="1"; input9:white:player-4/brightness="0"; input9:white:player-5/brightness="0"; input9:rgb:indicator/multi_intensity="0 0 64"; input9:rgb:indicator/brightness="255"
 700 set sys.thimsy.padd.player.2=""
 700 set sys.thimsy.padd.pads="3:1 4:1"
-800 setup p2 name="Thimsy Player 2" phys="thimsy-padd/p2" keys=13 abs=6
+800 setup p2 name="Thimsy Player 2" phys="thimsy-padd/p2" version=2 keys=13 abs=6
 800 place event11 -> p2
 800 led event11 -> p2: none
 800 set sys.thimsy.padd.player.2="- 5448:0001 Thimsy Player 2"
@@ -74,7 +74,7 @@ set sys.thimsy.padd.pads="2:1 3:2"
 1100 set sys.thimsy.padd.merged=""
 1100 set sys.thimsy.padd.pads="3:1"
 1120 plug event11
-1120 setup p2 name="Thimsy Player 2" phys="thimsy-padd/p2" keys=13 abs=6
+1120 setup p2 name="Thimsy Player 2" phys="thimsy-padd/p2" version=2 keys=13 abs=6
 1120 place event11 -> p2
 1120 led event11 -> p2: none
 1120 set sys.thimsy.padd.player.2="- 5448:0001 Thimsy Player 2"

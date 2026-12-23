@@ -1,8 +1,13 @@
-# How many players the programs with no Android app of their own get on Thimsy Base (docs/linux/controls.md 4;
-# DECISIONS.md OA-85): the names Nano launches an app definition by, "emu:<mods/emulators id>". The
-# emulators' own rows are Android's (mods/gammapad/players.txt), which this file is appended to in the
-# image. A port, or any other program with no row, gets 16.
+# How many players each program gets on Thimsy Base (docs/linux/controls.md 4; DECISIONS.md OA-85 and OA-86). In
+# the image this follows Android's own table (mods/gammapad/players.txt), whose rows stand for the emulators
+# with Linux builds too: a definition goes by its first Android package, or "emu:<mods/emulators id>" when it
+# has none. Here are the programs only Linux has, and the rows that differ here (a later row replaces an
+# earlier one). A port, or any other program with no row, gets 16.
 # package or runner                          limit  options
+com.retroarch.aarch64                        16                # Android's RetroArch is built for 8, the image's for 16
+com.retroarch                                16
+com.flycast.emulator                         4      standby=4  # numbers its ports by SDL's list: 1-4 always present
+org.scummvm.scummvm.debug                    1                 # the definition's second package
 emu:joey64-app                               4      standby=4  # Joey64's library: the games started there
 emu:portmaster-gui                           1      menu
 emu:cog                                      1      menu       # the browser

@@ -931,14 +931,17 @@ std::string fileLook(const std::string& rawPath, const time_t now, const int qui
     return buf;
 }
 
+// Where Nano reads and writes a path of RetroArch's settings (Multitap::raw).
+std::string rawPath(const Multitap& m, const std::string& p) { return m.raw ? m.raw(p) : raRawPath(p); }
+
 // The memo key for `m`; "" when one cannot be trusted.
 std::string multitapMemoKey(const Multitap& m) {
     struct timespec ts;
     if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return "";
     bool ok = true;
     const int q = m.memoQuietSeconds;
-    std::string key = m.table + "|" + fileLook(raRawPath(m.table), ts.tv_sec, q, &ok) + "|" + m.raConfig + "|";
-    if (!m.raConfig.empty()) key += fileLook(raRawPath(m.raConfig), ts.tv_sec, q, &ok);
+    std::string key = m.table + "|" + fileLook(rawPath(m, m.table), ts.tv_sec, q, &ok) + "|" + m.raConfig + "|";
+    if (!m.raConfig.empty()) key += fileLook(rawPath(m, m.raConfig), ts.tv_sec, q, &ok);
     key += "|" + m.defaultCfgDir + "|" + m.sidecar + "|" + fileLook(m.sidecar, ts.tv_sec, q, &ok);
     return ok ? key : std::string();
 }
@@ -970,7 +973,7 @@ MultitapRan writeMultitapOnce(const Multitap& m, int* written, std::string* why)
         gTableReads++;
         std::string name;
         struct stat st;
-        const int dfd = openParent(raRawPath(m.table), &name);
+        const int dfd = openParent(rawPath(m, m.table), &name);
         const int err = dfd < 0 ? errno : readAt(dfd, name, &table, &st);
         if (dfd >= 0) close(dfd);
         if (err || table.size() > (4u << 20)) {
@@ -985,7 +988,7 @@ MultitapRan writeMultitapOnce(const Multitap& m, int* written, std::string* why)
         // The launch config as root reads it (the card's or the app's folder, not through FUSE), as
         // the hotkey and trigger-pin steps open it; opened as it is, a card's config reads as absent
         // and the files would land in the defaults' folders with the user's switches ignored.
-        const int dfd = openParent(raRawPath(m.raConfig), &name);
+        const int dfd = openParent(rawPath(m, m.raConfig), &name);
         if (dfd >= 0) {
             readAt(dfd, name, &cfgText, &st);   // absent: RetroArch's defaults
             close(dfd);
@@ -1002,6 +1005,9 @@ MultitapRan writeMultitapOnce(const Multitap& m, int* written, std::string* why)
     if (remapDir.empty() || remapDir == "default") remapDir = trimSlash(cfgDir) + "/remaps";
     cfgDir = trimSlash(cfgDir);
     remapDir = trimSlash(remapDir);
+    // "~/..." names the folder it opens: RetroArch on Linux saves its default folders so.
+    if (cfgDir[0] == '~') cfgDir = rawPath(m, cfgDir);
+    if (remapDir[0] == '~') remapDir = rawPath(m, remapDir);
     const std::string folderHash = nanoowned::sha256Hex(cfgDir + "|" + remapDir).substr(0, 16);
     const std::string id = "ra-multitap-" + nanoowned::sha256Hex(table).substr(0, 16) + "-" + folderHash;
     bool sidecarUsable = true;
@@ -1075,8 +1081,8 @@ MultitapRan writeMultitapOnce(const Multitap& m, int* written, std::string* why)
                                     (kind ? ".opt" : ".rmp");
             if (earlier.count(rel)) continue;   // written once; deleted stays deleted
             if ((m.maxFiles > 0 && made >= m.maxFiles) || (m.maxMs > 0 && made > 0 && timeUp())) { more = true; break; }
-            const std::string folder = raRawPath((kind ? cfgDir : remapDir) + "/" + core);
-            const std::string parent = raRawPath(kind ? cfgDir : remapDir);
+            const std::string folder = rawPath(m, (kind ? cfgDir : remapDir) + "/" + core);
+            const std::string parent = rawPath(m, kind ? cfgDir : remapDir);
             const std::string path = folder + "/" + game + (kind ? ".opt" : ".rmp");
             // A folder that failed for an earlier row of this core fails for the rest of it.
             auto bad = badFolders.find(folder);

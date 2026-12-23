@@ -197,10 +197,10 @@ class ControlsContract(unittest.TestCase):
         prefix = self.consts["kPhysPrefix"]
         self.assertEqual(prefix, "thimsy-padd/")
         abxy = read(ABXY_H)
-        m = re.search(r'strncmp\(phys, "([^"]+)", (\d+)\)', abxy)
-        self.assertIsNotNone(m, "NanoAbxy.h's isGammapadPad no longer accepts padd's phys prefix")
-        self.assertEqual(m.group(1), prefix)
-        self.assertEqual(int(m.group(2)), len(prefix))
+        copies = dict(re.findall(r'constexpr char (kPadd\w*Phys)\[\] = "([^"]+)";', abxy))
+        # The prefix, and a player's phys: "thimsy-padd/p<N>" (padd's core/Players.h playerPhys).
+        self.assertEqual(copies, {"kPaddPhys": prefix, "kPaddSlotPhys": prefix + "p"})
+        self.assertIn("strncmp(phys, kPaddPhys, sizeof(kPaddPhys) - 1) == 0", abxy)
         self.assertIn('strcmp(phys, "gammapad-virtual") == 0', abxy)  # Android's pad still counts
 
     def test_nanos_table_is_the_headers(self):
@@ -434,7 +434,9 @@ class MergeControllers(unittest.TestCase):
             return {l.split()[0] for l in read(path).splitlines() if l.strip() and not l.startswith("#")}
         android = rows(PLAYERS_TABLE)
         linux = rows(os.path.join(ROOT, "linux", "package", "thimsy-padd", "players-linux.txt"))
-        self.assertEqual(android & linux, set())
+        # In both only where Linux's number or standby devices differ (OA-86): padd takes the later row.
+        differ = {"com.retroarch.aarch64", "com.retroarch", "com.flycast.emulator"}
+        self.assertEqual(android & linux, differ)
         apps = set()
         for name in sorted(os.listdir(os.path.join(ROOT, "mods", "emulators"))):
             if not name.endswith(".json"):
@@ -446,7 +448,7 @@ class MergeControllers(unittest.TestCase):
                     self.assertIn(package, android, name)
             if doc["kind"] == "app":
                 apps.add("emu:" + doc["id"])
-        self.assertEqual(linux, apps)
+        self.assertEqual(linux - differ - {"org.scummvm.scummvm.debug"}, apps)
 
     def test_the_merge_on_cases(self):
         with open(PLAYER_CASES, encoding="utf-8") as fh:

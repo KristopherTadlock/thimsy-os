@@ -118,9 +118,9 @@ define MUPEN64PLUS_INSTALL_TARGET_CMDS
 	$(foreach p,$(MUPEN64PLUS_PARTS),
 		$(TARGET_MAKE_ENV) $(MAKE) -C $(@D)/$(p)/projects/unix install \
 			$(MUPEN64PLUS_MAKE_OPTS) $(MUPEN64PLUS_OPTS_$(p)) DESTDIR=$(TARGET_DIR)$(sep))
-	# Thimsy Gamepad's section ahead of upstream's InputAutoCfg.ini (installed
-	# by input-sdl above), so fully automatic mode finds the built-in controls
-	# (CU-PARITY-11). A missing upstream file stops the build here.
+	# padd's players' section ahead of upstream's InputAutoCfg.ini (installed
+	# by input-sdl above), so each named controller finds its buttons
+	# (CU-PARITY-11, CU-PLAYERS57-6). A missing upstream file stops the build here.
 	test -f $(TARGET_DIR)/usr/share/mupen64plus/InputAutoCfg.ini || \
 		{ echo "mupen64plus: input-sdl installed no InputAutoCfg.ini"; exit 1; }
 	cat $(MUPEN64PLUS_PKGDIR)/InputAutoCfg-thimsy.ini \

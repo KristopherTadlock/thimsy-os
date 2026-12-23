@@ -93,23 +93,17 @@ bmap::DeviceId deviceOfFd(int fd) {
 }
 
 
-// The slots file as gammapad last published it; ok=false when unreadable.
+// The slots file as gammapad (Linux: thimsy-padd) last published it; ok=false when unreadable.
 nanoslots::Slots readSlots() {
-    std::string text;
-    FILE* f = fopen(nanoslots::kSlotsFile, "r");
-    if (!f) return nanoslots::Slots{};
-    char buf[4096];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
-    fclose(f);
-    return nanoslots::parseSlots(text);
+    return nanoslots::parseSlots(nanoslots::readTextFile(nanoslots::names().slotsFile));
 }
 
 // The pads connected now, for the arcade panel's players' note. While
 // gammapad runs they are the slots with a member (section 12: a standby or
 // idle slot is not a player); otherwise the evdev scan as before.
 std::vector<bmap::DeviceId> connectedGamepads() {
-    if (prop("init.svc.gammapad") == "running") {
+    const char* service = nanoslots::names().serviceKey;
+    if (!service || prop(service) == "running") {
         const nanoslots::Slots slots = readSlots();
         if (slots.ok) {
             std::vector<bmap::DeviceId> out;
@@ -172,6 +166,9 @@ bmap::PadModel padFor(const bmap::DeviceId& dev, const bmap::GamepadState& gp, i
         const int player = bmap::slotFromDeviceName(dev.name);
         const nanoslots::Slots slots = readSlots();
         m = bmap::padModelForSlot(player, slots, padSpecs(), gp, bmap::slotMemberByTag(slots, player, tag));
+    } else if (const int player = bmap::paddPlayerOf(dev)) {
+        const nanoslots::Slots slots = readSlots();
+        m = bmap::padModelForPadd(dev, slots, padSpecs(), gp, bmap::slotMemberByTag(slots, player, tag));
     } else {
         m = bmap::padModelFor(dev, padSpecs(), gp);
     }
@@ -532,7 +529,7 @@ void NanoMenu::bmapOpenOverApp(const bmap::DeviceId* rowDev) {
     // Which of the slot's members pressed: the tag last seen on its device (for the chord over the game the
     // raise read it off the queued events it dropped).
     int tag = 0;
-    if (const int player = bmap::isSlotDevice(dev) ? bmap::slotFromDeviceName(dev.name) : 0) {
+    if (const int player = bmap::isSlotDevice(dev) ? bmap::slotFromDeviceName(dev.name) : bmap::paddPlayerOf(dev)) {
         for (int fd : mInputFds) {
             if (fdPlayer(fd) != player) continue;
             tag = nanoabxy::sourceTag(fd);

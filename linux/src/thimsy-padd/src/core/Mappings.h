@@ -45,9 +45,11 @@ std::map<uint16_t, int> axisIndexes(const Layout& l);
 // (and older SDL never sets): bus, vendor, product and version as little-endian 16-bit words.
 std::string sdlGuid(uint16_t bus, uint16_t vendor, uint16_t product, uint16_t version);
 
-// The SDL game controller mapping line for Thimsy Gamepad with this layout, ending in
-// "platform:Linux," and a newline.
-std::string sdlMapping(const Layout& l);
+// The SDL game controller mapping line for a player's device with this layout, ending in
+// "platform:Linux," and a newline; and every player's, one line each (their GUIDs differ in the version,
+// PadSpec.h's playerVersion, and an SDL older than 2.0.16 finds a line by the whole GUID).
+std::string sdlMapping(const Layout& l, int player = 1);
+std::string sdlMappings(const Layout& l);
 
 // RetroArch's autoconfig file for one device with this layout (input_driver "udev"), and its name under
 // kInputDir. playerDeviceName: "Thimsy Gamepad" for player 1, "Thimsy Player N" for the others.

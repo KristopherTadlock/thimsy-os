@@ -45,6 +45,22 @@ inline constexpr const char* kSlotsFile = "/data/misc/gammapad/slots";
 inline constexpr const char* kSlotsGenProp = "sys.gammaos.gamepad.slots_gen";
 inline constexpr const char* kSessionProp = "sys.gammaos.gamepad.session";
 inline constexpr const char* kEnableKey = "persist.gammaos.gamepad.enable";
+// The Android names above, or another platform's: Linux's thimsy-padd keeps the same players in the same
+// slots file under its own names (thimsy/padd_protocol.h), so the readers ask names(). Set once by the
+// platform, before Nano's first read (platform/linux/ExternalPads.cpp's useSlotNames); the session's
+// property (kSessionProp) is the same on both.
+struct Names {
+    const char* slotsFile = kSlotsFile;
+    const char* slotsGen = kSlotsGenProp;
+    const char* playersFile = "/system/etc/gammapad/players.txt";
+    const char* enableKey = kEnableKey;                 // Controller Enable; nullptr: the service always runs
+    const char* serviceKey = "init.svc.gammapad";       // "running" while it does; nullptr: always
+};
+inline Names& names() {
+    static Names n;
+    return n;
+}
+
 inline constexpr const char* kMergeKey = "persist.gammaos.gamepad.merge_external";
 inline constexpr const char* kMergeOldKey = "persist.gammaos.gamepad.merge";
 inline constexpr int kMaxPlayers = 16;
@@ -282,7 +298,6 @@ inline bool isRunnerTarget(std::string_view target) {
 // Nano writes "<seq>;<package>" before it starts an app, so the limit and a standby app's slots
 // (Joey64) are in place before the app reads its pads, and "<seq>;" when it becomes the home with no
 // app left. gammapad's own start from fg_pkg stays the fallback for apps Nano did not launch (ES-DE).
-inline constexpr const char* kPlayersFile = "/system/etc/gammapad/players.txt";
 
 // Whether players.txt has a row for PKG that is a menu app (the row's `menu` option): gammapad never
 // starts a session for one (slotTick), so Nano does not either, or a Settings window opened over a
@@ -313,10 +328,14 @@ inline bool playersRowIsMenu(std::string_view text, std::string_view pkg) {
 }
 
 // The session target for a launch of PKG, "" when Nano writes none: not a plain package name (the
-// value is "<seq>;<pkg>", and a property holds 91 bytes), or a menu app (above). PLAYERSTEXT is players.txt.
+// value is "<seq>;<pkg>", and a property holds 91 bytes), or a menu app (above).
+// "emu:<definition id>" is a Linux program with no Android package (the emulator definitions'), which
+// players.txt may have a row for too; no package can look like one. PLAYERSTEXT is players.txt.
 inline std::string launchSessionTarget(std::string_view pkg, std::string_view playersText) {
     if (pkg.empty() || pkg.size() > 64) return std::string();
-    for (char c : pkg) {
+    const bool definition = pkg.size() > 4 && pkg.substr(0, 4) == "emu:";
+    for (char c : definition ? pkg.substr(4) : pkg) {
+        if (definition && c == '-') continue;
         const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
                         c == '.' || c == '_';
         if (!ok) return std::string();

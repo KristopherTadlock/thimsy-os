@@ -428,6 +428,28 @@ TEST_F(InputPolicyTest, PadRecordsNameThePlayerAndReadItsPrint) {
     EXPECT_EQ(evs[1].value, 0);
 }
 
+// ABXY Swap is player 1's alone (owner56-1; OA-86): padd swaps only Thimsy Gamepad, so its swap is undone
+// for player 1's records and no other's. An Xbox print (tag 2) for both: the swapped bottom button (A)
+// comes as BTN_EAST from player 1; from another player BTN_EAST is the right button (B).
+TEST_F(InputPolicyTest, TheSwapIsUndoneForPlayerOneOnly) {
+    property_set("persist.gammaos.gamepad.abxy_swap", "1");
+    nanoabxy::forget(nanoabxy::tapKey(1));
+    nanoabxy::forget(nanoabxy::tapKey(2));
+    Tap tap(tapPath);
+    ASSERT_TRUE(tap.ok());
+    std::unique_ptr<LinuxInputPolicy> p = make();
+    p->silenceGamePad(true);
+    ASSERT_TRUE(tap.accept());
+    for (int player : {1, 2})
+        ASSERT_TRUE(tap.send({{kTapPadRecord, (uint16_t)player, 0}, {EV_MSC, MSC_SERIAL, 2}, {EV_KEY, BTN_EAST, 1},
+                              {EV_SYN, SYN_REPORT, 0}}));
+    std::vector<struct input_event> evs;
+    ASSERT_EQ(p->readTap(&evs), 6u);
+    EXPECT_EQ(evs[1].code, BTN_SOUTH);
+    EXPECT_EQ(evs[4].code, BTN_EAST);
+    property_set("persist.gammaos.gamepad.abxy_swap", "0");
+}
+
 TEST_F(InputPolicyTest, PadRecordsCarryEachPadsCodeFamily) {
     // OA-76 Q10: the pad record's value is the pad's code family (NanoPadStandard.h's PadCodes). The
     // ARC's top button (printed X, BTN_NORTH: Standard, 0) and an Xbox pad's (Y, 308 from xpad:

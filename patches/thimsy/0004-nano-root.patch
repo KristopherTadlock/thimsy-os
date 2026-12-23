@@ -39024,10 +39024,10 @@ index 00000000000..59f26f5e6cb
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadStandard.h b/frameworks/base/cmds/gammaos-nano/NanoPadStandard.h
 new file mode 100644
-index 00000000000..4cba8e55961
+index 00000000000..029bb3982c4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPadStandard.h
-@@ -0,0 +1,265 @@
+@@ -0,0 +1,266 @@
 +// A pad's buttons by position: the evdev code its kernel driver sends for each button and the Android
 +// keycode Android's key layouts give that button. One table per code family, so the places that name
 +// a button by setting agree: standardPadSpec (NanoButtonMap.cpp) builds every pad with no device-table
@@ -39166,8 +39166,9 @@ index 00000000000..4cba8e55961
 +    return PadCodes::Standard;
 +}
 +
-+// The token thimsy-padd puts in a mirror's phys for a family ("thimsy-padd/p<N>/<token>/<the pad's
-+// phys>"); "" for Standard, whose mirrors carry none.
++// The token a phys "thimsy-padd/p<N>/<token>/..." says a family with; "" for Standard, which carries none.
++// thimsy-padd's players' devices are "thimsy-padd/p<N>" and Standard, whatever pad is behind them; an older
++// padd's copy of a pad kept that pad's codes.
 +inline const char* padCodesToken(PadCodes codes) {
 +    switch (codes) {
 +        case PadCodes::XInput: return "x";
@@ -40135,10 +40136,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..1ebb19ebba8
+index 00000000000..a39d01fc749
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1164 @@
+@@ -0,0 +1,1163 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -41221,10 +41222,9 @@ index 00000000000..1ebb19ebba8
 +// service owns the numbers and applies the shared rule (NanoPadMerge.h's PlayerPlan); Nano only shows the
 +// list and asks. The rows, the picker and the lights are NanoExtPads.h's, one copy for every platform.
 +// The firmware's talks to gammapad: its slots file (/data/misc/gammapad/slots) and the
-+// sys.gammaos.gamepad.* properties (platform/firmware/ExternalPads.cpp). Linux's talks to thimsy-padd
-+// through the store (thimsy/padd_protocol.h; platform/linux/ExternalPads.cpp), whose player numbers still
-+// follow the plan before the player slots and which has no Vibrate, identify or press reports yet
-+// (docs/linux/DECISIONS.md CU-SYNC57-6). The host's lists nothing and records each request
++// sys.gammaos.gamepad.* properties (platform/firmware/ExternalPads.cpp). Linux's talks to thimsy-padd the
++// same way: its slots file, in the same format, and its keys in the store (thimsy/padd_protocol.h;
++// platform/linux/ExternalPads.cpp). The host's lists nothing and records each request
 +// (platform/host/FakeExternalPads.cpp). Any thread; each call reads or writes a few store keys or one
 +// small file and returns at once. A request is carried out a moment later, by the service: read the list
 +// again.
@@ -43978,10 +43978,10 @@ index 00000000000..2e1ceabd287
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp
 new file mode 100644
-index 00000000000..8f738f58c14
+index 00000000000..309f8ce740c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp
-@@ -0,0 +1,1170 @@
+@@ -0,0 +1,1176 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -44915,14 +44915,17 @@ index 00000000000..8f738f58c14
 +    return buf;
 +}
 +
++// Where Nano reads and writes a path of RetroArch's settings (Multitap::raw).
++std::string rawPath(const Multitap& m, const std::string& p) { return m.raw ? m.raw(p) : raRawPath(p); }
++
 +// The memo key for `m`; "" when one cannot be trusted.
 +std::string multitapMemoKey(const Multitap& m) {
 +    struct timespec ts;
 +    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return "";
 +    bool ok = true;
 +    const int q = m.memoQuietSeconds;
-+    std::string key = m.table + "|" + fileLook(raRawPath(m.table), ts.tv_sec, q, &ok) + "|" + m.raConfig + "|";
-+    if (!m.raConfig.empty()) key += fileLook(raRawPath(m.raConfig), ts.tv_sec, q, &ok);
++    std::string key = m.table + "|" + fileLook(rawPath(m, m.table), ts.tv_sec, q, &ok) + "|" + m.raConfig + "|";
++    if (!m.raConfig.empty()) key += fileLook(rawPath(m, m.raConfig), ts.tv_sec, q, &ok);
 +    key += "|" + m.defaultCfgDir + "|" + m.sidecar + "|" + fileLook(m.sidecar, ts.tv_sec, q, &ok);
 +    return ok ? key : std::string();
 +}
@@ -44954,7 +44957,7 @@ index 00000000000..8f738f58c14
 +        gTableReads++;
 +        std::string name;
 +        struct stat st;
-+        const int dfd = openParent(raRawPath(m.table), &name);
++        const int dfd = openParent(rawPath(m, m.table), &name);
 +        const int err = dfd < 0 ? errno : readAt(dfd, name, &table, &st);
 +        if (dfd >= 0) close(dfd);
 +        if (err || table.size() > (4u << 20)) {
@@ -44969,7 +44972,7 @@ index 00000000000..8f738f58c14
 +        // The launch config as root reads it (the card's or the app's folder, not through FUSE), as
 +        // the hotkey and trigger-pin steps open it; opened as it is, a card's config reads as absent
 +        // and the files would land in the defaults' folders with the user's switches ignored.
-+        const int dfd = openParent(raRawPath(m.raConfig), &name);
++        const int dfd = openParent(rawPath(m, m.raConfig), &name);
 +        if (dfd >= 0) {
 +            readAt(dfd, name, &cfgText, &st);   // absent: RetroArch's defaults
 +            close(dfd);
@@ -44986,6 +44989,9 @@ index 00000000000..8f738f58c14
 +    if (remapDir.empty() || remapDir == "default") remapDir = trimSlash(cfgDir) + "/remaps";
 +    cfgDir = trimSlash(cfgDir);
 +    remapDir = trimSlash(remapDir);
++    // "~/..." names the folder it opens: RetroArch on Linux saves its default folders so.
++    if (cfgDir[0] == '~') cfgDir = rawPath(m, cfgDir);
++    if (remapDir[0] == '~') remapDir = rawPath(m, remapDir);
 +    const std::string folderHash = nanoowned::sha256Hex(cfgDir + "|" + remapDir).substr(0, 16);
 +    const std::string id = "ra-multitap-" + nanoowned::sha256Hex(table).substr(0, 16) + "-" + folderHash;
 +    bool sidecarUsable = true;
@@ -45059,8 +45065,8 @@ index 00000000000..8f738f58c14
 +                                    (kind ? ".opt" : ".rmp");
 +            if (earlier.count(rel)) continue;   // written once; deleted stays deleted
 +            if ((m.maxFiles > 0 && made >= m.maxFiles) || (m.maxMs > 0 && made > 0 && timeUp())) { more = true; break; }
-+            const std::string folder = raRawPath((kind ? cfgDir : remapDir) + "/" + core);
-+            const std::string parent = raRawPath(kind ? cfgDir : remapDir);
++            const std::string folder = rawPath(m, (kind ? cfgDir : remapDir) + "/" + core);
++            const std::string parent = rawPath(m, kind ? cfgDir : remapDir);
 +            const std::string path = folder + "/" + game + (kind ? ".opt" : ".rmp");
 +            // A folder that failed for an earlier row of this core fails for the rest of it.
 +            auto bad = badFolders.find(folder);
@@ -45154,10 +45160,10 @@ index 00000000000..8f738f58c14
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h
 new file mode 100644
-index 00000000000..358e0e0c1a3
+index 00000000000..90b7b82bb83
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h
-@@ -0,0 +1,253 @@
+@@ -0,0 +1,257 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -45390,6 +45396,10 @@ index 00000000000..358e0e0c1a3
 +    // The memo of "recorded as of these files' state" (NanoRaConfig.cpp) trusts only files not changed
 +    // for this many seconds; a test sets 0 (it cannot age a file's ctime).
 +    int memoQuietSeconds = 2;
++    // A path as RetroArch's settings name it -> where Nano reads and writes it (nanohotkeys::RaFiles::raw):
++    // unset is raRawPath, the firmware's. Linux's opens "~/", as RetroArch saves its folders there, and a
++    // folder named so is the same one as its default (one record, not two).
++    std::function<std::string(const std::string&)> raw;
 +};
 +enum class MultitapRan : uint8_t {
 +    kDone,        // ran now (written counts the files made); recorded

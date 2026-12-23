@@ -1551,6 +1551,32 @@ PadModel padModelForSlot(int player, const nanoslots::Slots& slots,
     return padModel(spec, state, false);
 }
 
+int paddPlayerOf(const DeviceId& dev) {
+    if (dev.vendor != 0x5448 || dev.product != 0x0001) return 0;
+    return dev.name == "Thimsy Gamepad" ? 1 : slotFromDeviceName(dev.name);
+}
+
+PadModel padModelForPadd(const DeviceId& dev, const nanoslots::Slots& slots,
+                         const std::vector<PadSpec>& specs, const GamepadState& gp,
+                         int lastMemberId) {
+    PadModel m = padModelFor(dev, specs, gp);
+    const std::vector<nanoslots::Member> members = nanoslots::membersOf(slots, paddPlayerOf(dev));
+    const nanoslots::Member* pick = nullptr;
+    for (const auto& it : members)
+        if (it.id == lastMemberId) pick = &it;
+    if (!pick)
+        for (const auto& it : members)
+            if (!it.builtin) { pick = &it; break; }
+    if (!pick || pick->builtin) return m;
+    const PadModel own = padModelFor(DeviceId{pick->vid, pick->pid, pick->name, ""}, specs, gp);
+    m.id = own.id;
+    m.name = own.name;
+    m.drawing = own.drawing;
+    for (int i = 0; i < kPhysCount; i++)
+        if (!own.label[i].empty()) m.label[i] = own.label[i];
+    return m;
+}
+
 int slotMemberByTag(const nanoslots::Slots& slots, int player, int tag) {
     for (const auto& m : nanoslots::membersOf(slots, player))
         if (m.builtin == (tag != 2)) return m.id;

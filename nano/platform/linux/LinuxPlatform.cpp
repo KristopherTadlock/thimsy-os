@@ -70,5 +70,6 @@ std::unique_ptr<nanoplat::Platform> nanoplat::createPlatform(const PlatformArgs&
         platform->pause = nanolinux::gamepause::create(std::move(pauseOptions));
     }
     platform->pads = nanolinux::externalpads::create();  // W31-external-controllers: thimsy-padd's pads
+    nanolinux::externalpads::useSlotNames();  // the shared slot readers read padd's file (NanoSlots.h)
     return platform;
 }

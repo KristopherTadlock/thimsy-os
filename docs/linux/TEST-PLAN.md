@@ -455,7 +455,7 @@ Round 2 (2026-12-14):
 
 - [ ] Build check: `nice -n 19 make -f nano/platform/linux/tests/platform.mk -j1 check` (`launcher_test` with its new cases, `emulators_test` and `linuxplatform_test`, which now link `NanoLaunch.cpp`; `mk.d/launch-nano.mk`). The Linux Nano links `Launcher.cpp` with `Emulators.cpp`, `NanoEmuDefs.cpp`, `NanoJson.cpp` and `NanoLaunch.cpp`, all already in its build.
 - [ ] With SESSION-LAUNCH compiled: `tests/e2e/launch_e2e.py` with a launch.json Nano's launcher wrote (copy one from `launcher_test`'s `TheLaunchIsHandedToTheSession`), so the session's `parseSpec` and the stage's `parseLaunchInfo` read the writer's real output; the session's definition lookup by `<id>.json` matches NanoEmuDefs' ids (EMU-DEFS' item above).
-- [ ] Device check C-7 (`controls.md` 8): RetroArch 1.22's `input_player<N>_joypad_index`, `input_player<N>_device_reservation_type` (1 preferred) and `input_player<N>_reserved_device` (`<vid>:<pid> <name>`) as written; whether its udev driver numbers pads in event-node order (CU-LAUNCH-NANO-8's guess); two pads plugged in different orders keep their ports.
+- [ ] Device check C-7 (`controls.md` 8): RetroArch 1.22's `input_player<N>_device_reservation_type` (1 preferred) and `input_player<N>_reserved_device` (the device's name alone, OA-86) as written once in retroarch.cfg; two pads plugged in different orders keep their ports.
 - [ ] Device check C-1: RetroArch loads `Thimsy Gamepad.cfg` and an Xbox pad's shipped profile from `/run/thimsy/ra-autoconfig/udev` (links into `/usr/share/retroarch/autoconfig/udev` and padd's folder).
 - [ ] Device check: a game in each of German, Japanese and Arabic System Language gets its `LANG`; a gettext-translated program finds its catalogs after Buildroot's locale purge (else add `BR2_ENABLE_LOCALE_WHITELIST` to `locales.fragment`).
 - [ ] Device check, docked (DISP-OUT's checks): a game launched while docked gets `THIMSY_OUTPUT=HDMI-A-1`, launch.json's `output` and rotation 0, and draws on the TV once PLANE-DISPLAY and Thimsy's SDL read it.
@@ -686,3 +686,14 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
 - [ ] `controls.md` C-1, C-2, C-7, C-10 to C-12 and C-14 to C-17, on the ARC-D and one family with trigger axes.
 - [ ] C-6 on the slowest supported device (H700): a button press to the game, and padd's CPU while two pads' sticks move. `linux/src/thimsy-padd/tests/daemon_e2e.py` prints both where the kernel has uinput and uhid.
 - [ ] Sleep and wake with two Bluetooth pads in a RetroArch game: each comes back to its player and the game never loses a joystick.
+
+### Player slots in Nano and the emulators (OA-86): tested in CI, device checks owed
+
+- [ ] 1. **External Controllers**, from the Quick Menu, Gamepad Settings and the old Settings tree, with an Xbox pad and a DualSense: both listed by their own names; a number given by hand shows as such and may be shared; Automatic gives it back; Vibrate buzzes that pad only; a press on either lights its row; only player 1 moves in the menu.
+- [ ] 2. **Four players in each** of RetroArch (a multitap game), Flycast (its second start), Mupen64Plus and Joey64, two in YabaSanshiro 2: pad N plays player N, whatever order they were plugged in. Then change numbers by hand and start the game again.
+- [ ] 3. **A controller that joins during the game**, in each: record at once or next launch (CU-PLAYERS57-5, 6 and 11 say what is expected).
+- [ ] 4. **One player only** in PPSSPP, ScummVM and SeedlessDS: controller 2 does nothing.
+- [ ] 5. **The user's own choice stays:** reserve RetroArch's port 2 for another pad, name another in Mupen64Plus' controller 2, change Joey64's player 2; start each twice.
+- [ ] 6. **An image updated over an older one:** RetroArch, Mupen64Plus and Joey64 with settings from before get their players at the next game, and keep everything else.
+- [ ] 7. **Prompts and the Button Map** show the controller player 1 pressed last; player 2's presses change neither.
+- [ ] 8. ABXY Swap on, in a two-player RetroArch game: player 1's faces swap, player 2's do not.

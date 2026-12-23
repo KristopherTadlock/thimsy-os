@@ -136,8 +136,9 @@ inline PadCodes padCodesFromNumber(int n) {
     return PadCodes::Standard;
 }
 
-// The token thimsy-padd puts in a mirror's phys for a family ("thimsy-padd/p<N>/<token>/<the pad's
-// phys>"); "" for Standard, whose mirrors carry none.
+// The token a phys "thimsy-padd/p<N>/<token>/..." says a family with; "" for Standard, which carries none.
+// thimsy-padd's players' devices are "thimsy-padd/p<N>" and Standard, whatever pad is behind them; an older
+// padd's copy of a pad kept that pad's codes.
 inline const char* padCodesToken(PadCodes codes) {
     switch (codes) {
         case PadCodes::XInput: return "x";

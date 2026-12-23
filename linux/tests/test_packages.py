@@ -322,7 +322,7 @@ class CommittedRecipes(unittest.TestCase):
         # upstream's InputAutoCfg.ini in /usr/share/mupen64plus, not a separate file.
         mk = (LINUX / "package/mupen64plus/mupen64plus.mk").read_text(encoding="utf-8")
         ini = LINUX / "package/mupen64plus/InputAutoCfg-thimsy.ini"
-        self.assertIn("[Thimsy Gamepad]", ini.read_text(encoding="utf-8"))
+        self.assertIn("[Thimsy Gamepad]\n[Thimsy Player]\n", ini.read_text(encoding="utf-8"))   # players 1, and 2 to 4
         self.assertIn("$(MUPEN64PLUS_PKGDIR)/InputAutoCfg-thimsy.ini", mk)
         self.assertIn("$(TARGET_DIR)/usr/share/mupen64plus/InputAutoCfg.ini", mk)
         cat = mk.index("InputAutoCfg-thimsy.ini")
@@ -403,10 +403,64 @@ class CommittedRecipes(unittest.TestCase):
         self.assertRegex((LINUX / "build.sh").read_text(encoding="utf-8"), r"(?m)^archive - gammapad mods/gammapad$")
         header = (REPO / "libthimsy/include/thimsy/padd_protocol.h").read_text(encoding="utf-8")
         self.assertIn('kPlayersFile = "/usr/share/thimsy/padd/players.txt"', header)
-        rows = [l.split() for f in (REPO / "mods/gammapad/players.txt", LINUX / "package/thimsy-padd/players-linux.txt")
-                for l in f.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
-        self.assertEqual(len({r[0] for r in rows}), len(rows))
-        self.assertTrue(all(1 <= int(r[1]) <= 16 for r in rows))
+        android, linux = self.player_rows()
+        for rows in (android, linux):
+            self.assertEqual(len({r[0] for r in rows}), len(rows))
+            self.assertTrue(all(1 <= int(r[1]) <= 16 for r in rows))
+        # Linux's rows replace Android's in padd, but Nano's playersRowIsMenu stops at the first row of a name:
+        # an app is in the menu context on both builds or on neither.
+        menu = {r[0]: "menu" in r[2:] for r in android}
+        for r in linux:
+            self.assertEqual("menu" in self.uncommented(r)[2:], menu.get(r[0], "menu" in self.uncommented(r)[2:]), r[0])
+
+    @staticmethod
+    def uncommented(row):
+        return row[:row.index("#")] if "#" in row else row
+
+    @staticmethod
+    def player_rows():
+        return tuple([l.split() for l in f.read_text(encoding="utf-8").splitlines()
+                      if l.strip() and not l.startswith("#")]
+                     for f in (REPO / "mods/gammapad/players.txt", LINUX / "package/thimsy-padd/players-linux.txt"))
+
+    def test_every_linux_emulator_has_its_player_count(self):
+        """OA-86: each definition the image ships, by every name a launch gives it (its packages, or
+        "emu:<id>": nano/platform/linux/Launcher.cpp definitionId), and how many players it gets. A new
+        definition must say here what it is."""
+        table = {}
+        for rows in self.player_rows():
+            for r in map(self.uncommented, rows):
+                table[r[0]] = (int(r[1]), r[2:])
+        want = {"retroarch": (16, []), "flycast": (4, ["standby=4"]), "mupen64plus": (4, []),
+                "joey64": (4, ["standby=4"]), "joey64-app": (4, ["standby=4"]), "yabasanshiro2": (2, []),
+                "ppsspp": (1, []), "scummvm": (1, []), "seedlessds": (1, []), "cog": (1, ["menu"]),
+                "portmaster-gui": (1, ["menu"]),
+                # RetroArch's cores with a definition of their own, and PortMaster's games: no row, 16.
+                "bsnes": None, "doublecherrygb": None, "gpsp": None, "mednafen-psx-hw": None,
+                "mednafen-saturn": None, "swanstation": None, "portmaster": None}
+        have = {}
+        for f in sorted((REPO / "mods/emulators").glob("*.json")):
+            d = json.loads(f.read_text(encoding="utf-8"))
+            names = d.get("packages") or ["emu:" + d["id"]]
+            rows = [table.get(n) for n in names]
+            self.assertEqual(rows, [rows[0]] * len(rows), d["id"])   # the same under each name
+            have[d["id"]] = rows[0]
+        self.assertEqual(have, want)
+
+    def test_nano_gets_androids_multitap_table(self):
+        """RetroArch's per-game multitap table is one file for both builds (OA-86): build.sh packs it and
+        thimsy-hotkeys installs it where Nano reads it, through the image's /system/etc link."""
+        mk = (LINUX / "package/thimsy-hotkeys/thimsy-hotkeys.mk").read_text(encoding="utf-8")
+        self.assertIn("retroarch-multitap-$(THIMSY_GIT_SHA).tar.gz", mk)
+        self.assertIn("THIMSY_HOTKEYS_POST_INSTALL_TARGET_HOOKS += THIMSY_HOTKEYS_INSTALL_MULTITAP", mk)
+        self.assertRegex((LINUX / "build.sh").read_text(encoding="utf-8"),
+                         r"(?m)^archive - retroarch-multitap mods/retroarch-multitap$")
+        header = (REPO / "nano/NanoRaConfig.h").read_text(encoding="utf-8")
+        table = re.search(r'kMultitapTable = "(/system/etc/[^"]+)"', header).group(1)
+        self.assertIn("$(TARGET_DIR)/usr/share/thimsy" + table, mk)
+        data = (LINUX / "package/thimsy-data/thimsy-data.mk").read_text(encoding="utf-8")
+        self.assertIn("THIMSY_DATA_ETC = /usr/share/thimsy/system/etc", data)
+        self.assertTrue((REPO / "mods/retroarch-multitap/games.json").is_file())
 
     def test_padd_unpacks_every_nano_header_it_includes(self):
         """The image build gives padd only the Nano headers the recipe lists (its unpack), and

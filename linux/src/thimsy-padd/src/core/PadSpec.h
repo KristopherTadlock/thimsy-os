@@ -35,6 +35,12 @@ constexpr uint16_t kPadProduct = 0x0001;
 constexpr uint16_t kKeysProduct = 0x0002;
 constexpr uint16_t kMouseProduct = 0x0003;
 constexpr uint16_t kVersion = 1;
+// Player N's device has version N (player 1's is kVersion, as ever): the one id that tells the players
+// apart for a program that knows a pad by its ids alone and not by its name (Joey64's saved device, an
+// SDL GUID; DECISIONS.md CU-PLAYERS57-2). RetroArch, SDL and Mupen64Plus ask for no version.
+constexpr uint16_t playerVersion(int player) {
+    return static_cast<uint16_t>(player <= 1 ? kVersion : kVersion + player - 1);
+}
 
 // How an evdev node is recognised: every field given must equal the node's.
 struct Match {

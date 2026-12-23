@@ -12,7 +12,7 @@ setup pad abs ABS_HAT0Y -1 1
 setup pad msc MSC_SERIAL tag=1
 setup pad ff FF_RUMBLE FF_GAIN effects=16
 set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
-setup p2 name="Thimsy Player 2" phys="thimsy-padd/p2" keys=13 abs=6
+setup p2 name="Thimsy Player 2" phys="thimsy-padd/p2" version=2 keys=13 abs=6
 place event7 -> p2
 set sys.thimsy.padd.player.2="- 5448:0001 Thimsy Player 2"
 set sys.thimsy.padd.pads="2:2"

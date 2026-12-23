@@ -1050,7 +1050,7 @@ void Daemon::writeMappings(const Layout& layout) {
     const std::string dir = opt_.inputDir;
     std::string err;
     bool ok = thimsy::makeDirs(dir + "/" + thimsy::padd::kRetroarchAutoconfigDir) &&
-              thimsy::writeFileAtomic(dir + "/" + kSdlMappingFile, sdlMapping(layout), o, &err);
+              thimsy::writeFileAtomic(dir + "/" + kSdlMappingFile, sdlMappings(layout), o, &err);
     // Every player's, whether its device stands or not: a game may start before its pad is plugged in.
     for (int n = 1; ok && n <= kMaxPublishedPlayers; ++n) {
         ok = thimsy::writeFileAtomic(dir + "/" + retroarchAutoconfigFile(n),

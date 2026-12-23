@@ -74,22 +74,29 @@ PLAYER
 # PLAYERS is what players the build has:
 #   slots    players 1-4 on Thimsy Players 1-4 by descriptor (player_slots_plan.md section 15.7), and
 #            connecting.json asking Never: Android, whose gammapad has those devices.
-#   builtin  player 1 on the built-in pad, the other three and the question left to Joey64: Linux, until its seed
-#            binds thimsy-padd's players 1-4 too (docs/linux/DECISIONS.md CU-PADSLOTS-8 item 5).
+#   padd     the same on Linux, whose thimsy-padd has them as "Thimsy Gamepad" and "Thimsy Player 2" to 4. Joey64's
+#            Linux descriptor is SDL's GUID (bus, vendor, product, version): one identity, 0006 5448:0001, with the
+#            player's number as the version (docs/linux/DECISIONS.md OA-86, CU-PLAYERS57-2).
 joey64_controls() {
     local dir=$1 players=$2 wrote_all=0
     if [ ! -e "$dir/all.json" ]; then
         wrote_all=1
         {
             printf '{\n "version": 1,\n "players": [\n'
-            if [ "$players" = slots ]; then
+            case $players in
+            slots)
                 joey64_player '{"kind": "pad", "descriptor": "13295b2d080291d8e751f037f844c0226cd17f35", "name": "Thimsy Player 1"}' ,
                 joey64_player '{"kind": "pad", "descriptor": "63a73400230e9f5a500c46059b938258c80a3140", "name": "Thimsy Player 2"}' ,
                 joey64_player '{"kind": "pad", "descriptor": "ebaf89b91a42c95a85e2ae083dfe15080a16ed49", "name": "Thimsy Player 3"}' ,
                 joey64_player '{"kind": "pad", "descriptor": "70f9eb3877ee4ad33378289473a93ebe27780933", "name": "Thimsy Player 4"}'
-            else
-                joey64_player '{"kind": "builtin"}'
-            fi
+                ;;
+            padd)
+                joey64_player '{"kind": "pad", "descriptor": "sdl:06000000485400000100000001000000", "name": "Thimsy Gamepad"}' ,
+                joey64_player '{"kind": "pad", "descriptor": "sdl:06000000485400000100000002000000", "name": "Thimsy Player 2"}' ,
+                joey64_player '{"kind": "pad", "descriptor": "sdl:06000000485400000100000003000000", "name": "Thimsy Player 3"}' ,
+                joey64_player '{"kind": "pad", "descriptor": "sdl:06000000485400000100000004000000", "name": "Thimsy Player 4"}'
+                ;;
+            esac
             printf ' ]\n}\n'
         } >"$dir/all.json"
     fi
@@ -120,7 +127,7 @@ HOTKEYS
     if [ "$wrote_all" = 1 ] && [ ! -e "$dir/toggleface.done" ]; then
         printf 1 >"$dir/toggleface.done"
     fi
-    if [ "$players" = slots ] && [ ! -e "$dir/connecting.json" ]; then
+    if [ ! -e "$dir/connecting.json" ]; then
         printf '{\n "ask": "Never"\n}\n' >"$dir/connecting.json"
     fi
 }

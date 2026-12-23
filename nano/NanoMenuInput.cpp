@@ -3057,7 +3057,7 @@ void NanoMenu::armAppLaunchTrigger(const std::string& syncPkg) {
 int NanoMenu::appSessionWrite(const std::string& pkg) {
     if (mRunnerSessionActive) return 0;
     const std::string target = nanoslots::launchSessionTarget(
-            pkg, nanoslots::readTextFile(nanoslots::kPlayersFile, 64u << 10));
+            pkg, nanoslots::readTextFile(nanoslots::names().playersFile, 64u << 10));
     if (target.empty()) return 0;
     char cur[PROPERTY_VALUE_MAX] = {};
     property_get(nanoslots::kSessionProp, cur, "");
@@ -3095,14 +3095,15 @@ void NanoMenu::appSessionAckThenFire(int seq) {
 // Whether a session write will be answered: not when slots_gen was never published (Controller Enable
 // Off since the boot), nor when Controller Enable is Off now. Two property reads per launch.
 bool NanoMenu::appSessionAnswered() {
-    return nanoslots::sessionAnswerExpected(__system_property_find(nanoslots::kSlotsGenProp) != nullptr,
-                                            android::base::GetProperty(nanoslots::kEnableKey, ""));
+    const nanoslots::Names& n = nanoslots::names();
+    return nanoslots::sessionAnswerExpected(__system_property_find(n.slotsGen) != nullptr,
+                                            n.enableKey ? android::base::GetProperty(n.enableKey, "") : "1");
 }
 
 bool NanoMenu::appSessionWait(int seq, const std::atomic<bool>* whileTrue) {
     const int64_t deadline = (int64_t)android::uptimeMillis() + nanoslots::kSessionAckMs;
     while ((!whileTrue || whileTrue->load()) && (int64_t)android::uptimeMillis() < deadline) {
-        if (nanoslots::slotsAckedSession(nanoslots::readTextFile(nanoslots::kSlotsFile), seq)) return true;
+        if (nanoslots::slotsAckedSession(nanoslots::readTextFile(nanoslots::names().slotsFile), seq)) return true;
         usleep(5000);
     }
     return false;
@@ -3216,7 +3217,7 @@ void NanoMenu::runnerSessionEnd(const std::string& handoffPkg) {
     char cur[PROPERTY_VALUE_MAX] = {};
     property_get(nanoslots::kSessionProp, cur, "");
     const std::string target = handoffPkg.empty() ? std::string()
-            : nanoslots::launchSessionTarget(handoffPkg, nanoslots::readTextFile(nanoslots::kPlayersFile, 64u << 10));
+            : nanoslots::launchSessionTarget(handoffPkg, nanoslots::readTextFile(nanoslots::names().playersFile, 64u << 10));
     property_set(nanoslots::kSessionProp, nanoslots::nextSessionValue(cur, target).c_str());
 }
 
@@ -3236,7 +3237,7 @@ void NanoMenu::runnerSessionCheck(bool slotsMoved) {
     }
     if (!read) return;
     if (now == 0) now = (int64_t)android::uptimeMillis();
-    const nanoslots::Slots slots = nanoslots::parseSlots(nanoslots::readTextFile(nanoslots::kSlotsFile));
+    const nanoslots::Slots slots = nanoslots::parseSlots(nanoslots::readTextFile(nanoslots::names().slotsFile));
     if (!mRunnerRetry.rewrite(slots.ok, slots.sessionSeq, now)) return;
     char cur[PROPERTY_VALUE_MAX] = {};
     property_get(nanoslots::kSessionProp, cur, "");
@@ -3259,7 +3260,7 @@ void NanoMenu::qrSlotsRescan() {
         int slotsSeq = -1;
         if (moved) {
             const nanoslots::Slots slots = nanoslots::parseSlots(
-                    nanoslots::readTextFile(nanoslots::kSlotsFile));
+                    nanoslots::readTextFile(nanoslots::names().slotsFile));
             if (slots.ok) slotsSeq = slots.sessionSeq;
         }
         const int seq = mRunnerAck.seq();

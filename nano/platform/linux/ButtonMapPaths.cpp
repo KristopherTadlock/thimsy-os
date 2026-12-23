@@ -239,8 +239,8 @@ void buttonMapPaths(android::bmap::ReaderPaths* out) {
         property_get(key.c_str(), v, "");
         return std::string(v);
     };
-    // The pad in hand: the one that pressed the chord, when it is a padd mirror (its node by
-    // the player values), else player 1's. The SDL numbers the standalones' binds use are
+    // The pad in hand: padd's device the chord came from (its node by the player values), else
+    // player 1's. The SDL numbers the standalones' binds use are
     // that pad's, as on Android.
     std::vector<std::string> players;
     for (int n = 1; n <= thimsy::padd::kMaxPublishedPlayers; n++)
@@ -260,7 +260,7 @@ void buttonMapPaths(android::bmap::ReaderPaths* out) {
                         nanolinux::emulatorDefinitions().defs);
 }
 
-// padd's trigger gate, on the merged pad and on every mirror (core/TriggerGate.h, CU-PARITY-10).
+// padd's trigger gate, on every player's device (core/TriggerGate.h, CU-PARITY-10).
 bool axisTriggerHotkeys() { return true; }
 
 }  // namespace nanoseam
