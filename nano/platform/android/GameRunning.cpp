@@ -76,14 +76,13 @@ void NanoMenu::gameRunningWait() {
     const std::string rom = focusedRomPath();
     const std::string locale = android::base::GetProperty("persist.sys.locale", "en-US");
 
-    // Sound and pictures, as enterDrmSleep() and the DS player's park stop them.
+    // Sound and pictures, as enterDrmSleep() stops them.
     videoHardFree();
     if (mWpVideoTop) wpVideoStop();
     esdeBgVideoStop();
     esdeArtCancelAll();
     if (mAmbiancePlaying) { mAmbiancePlayer.stop(); mAmbiancePlaying = false; }
     if (!mAmbianceOpening) mAmbiancePlayer.release();
-    mNavSfx.release();
     if (!mMpQueue.empty() && mMusicPlayer.isPlaying()) mpAudioCmd(MpAudioCmd::Stop);
     // Edits for the ES-DE folder are written now: the system may end the app while the game runs.
     esdeGamelistFlush(true);
@@ -145,6 +144,7 @@ void NanoMenu::resetForReturn() {
     commitLaunch(LaunchTuple().app("com.retroarch.aarch64").returnRecent("0"));   // as buildMenu() at a start
     for (const char* key : {"return_apps", "app_launched", "drop_input"})
         property_set((std::string("sys.gammaos.nano.") + key).c_str(), "0");
+    appSessionEndIfNoApp();   // the controllers' session of the game, as the home ends it at a start
     // The return places are for a new process; this one never lost its own.
     for (const char* key : {"xmb_return_sys", "xmb_return_game", "return_game", "esde_return"})
         property_set((std::string("sys.gammaos.nano.") + key).c_str(), "");
