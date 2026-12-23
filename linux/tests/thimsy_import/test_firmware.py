@@ -342,6 +342,24 @@ class PackagesTest(unittest.TestCase):
                                           '    "RK3566") rsync -a RK3566/ x ;;', "  esac"], "blk")
 
 
+    def test_extra_firmware_label_that_is_a_pattern_stops(self):
+        # read as a literal name, "*" or RK35* matched no family: "copies nothing for RK3566"
+        for lab in ("*", "RK35*", "RK3566|SM*"):
+            for lines in (["  %s) cp -a COMMON/* ${INSTALL}/$(get_full_firmware_dir) ;;" % lab],
+                          ["  %s)" % lab, "    cp -a COMMON/* ${INSTALL}/$(get_full_firmware_dir)", "  ;;"]):
+                with self.subTest(lab=lab, lines=len(lines)), self.assertRaises(firmware.ImportError_) as cm:
+                    firmware.extra_firmware_dirs(["  case ${DEVICE} in"] + lines, "p.mk:f()", 13)
+                self.assertIn("p.mk:f(), line 14: ", str(cm.exception))
+
+    def test_extra_firmware_second_copy_for_a_family_stops(self):
+        cp = "cp -a %s/* ${INSTALL}/$(get_full_firmware_dir)"
+        for lines in (["RK3566)", cp % "RK3566", cp % "COMMON", ";;"],
+                      ["RK3566) %s ;;" % (cp % "RK3566"), "SM8550|RK3566) %s ;;" % (cp % "COMMON")]):
+            with self.assertRaises(firmware.ImportError_) as cm:
+                firmware.extra_firmware_dirs(lines, "blk")
+            self.assertIn("a second copy for RK3566", str(cm.exception))
+
+
 class FixesTest(unittest.TestCase):
     def installed(self) -> "OrderedDict[str, firmware.Node]":
         t = firmware.build_tree(whence(), "20260309", [], [])
@@ -392,6 +410,7 @@ class FixesTest(unittest.TestCase):
         self.assertIn("qcom/sm8250/adsp.mbn", files)
         self.assertNotIn("qcom/sm8250/Thundercomm/RB5/adsp.mbn", files)
         files = self.installed()
+        files["qcom/sdm845/adsp.mbn"] = firmware.Node("qcom/sdm845/adsp.mbn", {"kind": "linux-firmware"}, None)
         firmware.apply_fixes(files, fx, self.facts("SDM845"))
         self.assertIn("qcom/sdm845/wlanmdsp.mbn", files)
         self.assertIn("ath10k/WCN3990/hw1.0/wlanmdsp.mbn", files)
@@ -447,6 +466,57 @@ class FixesTest(unittest.TestCase):
         self.assertIn("port it by hand", str(cm.exception))
         with self.assertRaises(firmware.ImportError_):
             firmware.read_fixes(['  if [ "${TARGET_ARCH}" = "arm" ]; then'], "blk")
+
+    REMOVE = '[ "${TARGET_ARCH}" != "x86_64" ] && rm -fr ${FW_TARGET_DIR}/'
+
+    def stops(self, lines, what, first=1):
+        with self.assertRaises(firmware.ImportError_) as cm:
+            firmware.read_fixes(lines, "p.mk:f()", first)
+        self.assertIn(what, str(cm.exception))
+
+    def test_else_of_a_family_if_stops(self):
+        # it was read with the if's own condition: b.bin removed for RK3566 only
+        self.stops(['if [ ${DEVICE} = "RK3566" ]; then', self.REMOVE + "a.bin", "else", self.REMOVE + "b.bin", "fi"],
+                   "p.mk:f(), line 38: the else of a family's if", 36)
+        self.stops(["else"], "the else of a family's if")
+
+    def test_a_fix_inside_the_copy_loops_own_if_stops(self):
+        head = "if find_file_path config/kernel-firmware.dat; then"
+        self.stops([head, self.REMOVE + "a.bin", "fi"], "a condition this import does not model")
+        self.stops([head, 'FW_LISTS="x"', "else", self.REMOVE + "a.bin", "fi"],
+                   "a condition this import does not model")
+        self.stops([head, 'if [ ${DEVICE} = "SM8250" ]; then',
+                    "mv ${FW_TARGET_DIR}/a/* ${FW_TARGET_DIR}/b/", "fi", "fi"],
+                   "a condition this import does not model")
+
+    def test_remove_of_a_folder_with_a_slash(self):
+        fx = firmware.read_fixes([self.REMOVE + "brcm/"], "blk")
+        files = self.installed()
+        firmware.apply_fixes(files, fx, self.facts())
+        self.assertFalse([p for p in files if p.startswith("brcm/")])
+        self.assertIn("rtw88/rtw8821c_fw.bin", files)
+
+    def test_a_pattern_the_import_reads_otherwise_than_the_shell_stops(self):
+        for pat in ("brcm/{a,b}.bin", "${X}/a.bin", "a[[:digit:]].bin", "a\\*.bin", "/"):
+            with self.subTest(pat=pat):
+                self.stops([self.REMOVE + pat], "pattern not understood")
+        self.stops(["for i in ${FW_TARGET_DIR}/rtl_bt/{a,b}.bin; do"], "pattern not understood")
+
+    def test_a_move_or_copy_that_cannot_be_done_stops(self):
+        adsp = "qcom/sm8250/Thundercomm/RB5"
+        for fx, what in (({"kind": "move", "from": "nosuch", "to": "brcm"}, "nothing is installed under nosuch"),
+                         ({"kind": "move", "from": "brcm*", "to": "brcm"}, "nothing is installed under brcm*"),
+                         ({"kind": "move", "from": adsp, "to": "nosuch"}, "nosuch is not a folder"),
+                         ({"kind": "copy", "from": "ath3k-1.fw", "to": "brcm/renamed.fw"}, "is not a folder"),
+                         ({"kind": "copy", "from": "nosuch.fw", "to": "brcm"}, "nosuch.fw is not installed")):
+            with self.subTest(fx=fx), self.assertRaises(firmware.ImportError_) as cm:
+                firmware.apply_fixes(self.installed(), [fx], self.facts())
+            self.assertIn(what, str(cm.exception))
+        files = self.installed()
+        files["rtl8821cs_fw"] = files["ath3k-1.fw"]
+        with self.assertRaises(firmware.ImportError_) as cm:
+            firmware.apply_fixes(files, self.fixes(), self.facts("RK3588"))
+        self.assertIn("rtl8821cs_fw is already installed", str(cm.exception))
 
 
 class PolicyTest(unittest.TestCase):

@@ -479,15 +479,35 @@ _FOR_LINK = re.compile(r"^for i in \$\{FW_TARGET_DIR\}/(\S+); do$")
 _LN = re.compile(r'^ln -s "([^"$]+)/\$\(basename \$\{i\}\)" "\$\{FW_TARGET_DIR\}/\$\(basename \$\{i%\.\*\}\)"$')
 _MOVE = re.compile(r"^mv \$\{FW_TARGET_DIR\}/(\S+)/\* \$\{FW_TARGET_DIR\}/(\S+?)/?$")
 _COPY = re.compile(r"^cp -Lv \$\{FW_TARGET_DIR\}/(\S+) \$\{FW_TARGET_DIR\}/(\S+?)/?$")
+# What seg_match does not read as the shell does: braces, variables, quotes, [[:class:]]. A
+# fix may match nothing (rm -f), so a pattern misread would pass in silence.
+_NOT_PLAIN_GLOB = re.compile(r"[{}$\"'\\`()]|\[:")
 
 
-def read_fixes(lines: list, where: str) -> list:
+def _by_hand(where: str, line: int, why: str, text: str) -> ImportError_:
+    return ImportError_("%s, line %d: %s, port it by hand: %s" % (where, line, why, text.strip()))
+
+
+def read_fixes(lines: list, where: str, first: int = 1) -> list:
     """ROCKNIX's fixes after the copy, as data, in order. Each fix's "when" lists
-    conditions that must all hold. A line this function does not know stops the import."""
+    conditions that must all hold. A line this function does not know stops the import, and
+    so do the shapes whose condition it would get wrong: the else of a family's if, and a fix
+    inside one of the copy loop's own ifs. FIRST: the file's line number of lines[0]."""
     fixes = []
     cond: list = []        # the open if-blocks' conditions (None for a structural if)
     loop = None
-    for raw in lines:
+
+    def when(n, s):
+        if None in cond:
+            raise _by_hand(where, n, "a fix under a condition this import does not model", s)
+        return list(cond)
+
+    def glob(n, s, pattern):
+        pattern = pattern.rstrip("/")       # rm -fr dir/ removes dir
+        if not pattern or _NOT_PLAIN_GLOB.search(pattern):
+            raise _by_hand(where, n, "pattern not understood", s)
+        return pattern
+    for n, raw in enumerate(lines, first):
         s = raw.strip()
         if not s or s.startswith("#"):
             continue
@@ -502,22 +522,24 @@ def read_fixes(lines: list, where: str) -> list:
             if cond:
                 cond.pop()
             continue
+        if s == "else" and (not cond or cond[-1]):
+            raise _by_hand(where, n, "the else of a family's if is not modelled", s)
         m = _REMOVE.match(s)
         if m:
-            when = [c for c in cond if c] + [OrderedDict([("target_arch", m.group(2)),
-                                                          ("not", m.group(1) == "!=")])]
-            fixes.append(OrderedDict([("kind", "remove"), ("pattern", m.group(3)), ("when", when)]))
+            arch = OrderedDict([("target_arch", m.group(2)), ("not", m.group(1) == "!=")])
+            fixes.append(OrderedDict([("kind", "remove"), ("pattern", glob(n, s, m.group(3))),
+                                      ("when", when(n, s) + [arch])]))
             continue
         m = _FOR_LINK.match(s)
         if m:
-            loop = m.group(1)
+            loop = glob(n, s, m.group(1))
             continue
         m = _LN.match(s)
         if m:
             if loop is None:
-                raise ImportError_("%s: ln outside its loop: %s" % (where, s))
+                raise _by_hand(where, n, "ln outside its loop", s)
             fixes.append(OrderedDict([("kind", "link_to"), ("glob", loop), ("dir", m.group(1)),
-                                      ("link", "{stem}"), ("when", [c for c in cond if c])]))
+                                      ("link", "{stem}"), ("when", when(n, s))]))
             continue
         if s == "done" and loop is not None:
             loop = None
@@ -525,16 +547,16 @@ def read_fixes(lines: list, where: str) -> list:
         m = _MOVE.match(s)
         if m:
             fixes.append(OrderedDict([("kind", "move"), ("from", m.group(1)), ("to", m.group(2)),
-                                      ("when", [c for c in cond if c])]))
+                                      ("when", when(n, s))]))
             continue
         m = _COPY.match(s)
         if m:
             fixes.append(OrderedDict([("kind", "copy"), ("from", m.group(1)), ("to", m.group(2)),
-                                      ("when", [c for c in cond if c])]))
+                                      ("when", when(n, s))]))
             continue
         if any(rx.match(s) for rx in _KNOWN_LINES):
             continue
-        raise ImportError_("%s: install line not understood, port it by hand: %s" % (where, s))
+        raise _by_hand(where, n, "install line not understood", s)
     return fixes
 
 
@@ -571,8 +593,14 @@ def seg_match(path: str, pattern: str) -> bool:
 
 def apply_fixes(files: "OrderedDict[str, Node]", fixes: list, facts: dict) -> list:
     """Apply, in order, the fixes whose conditions hold to the installed files (path ->
-    Node). Returns the fixes applied."""
+    Node). Returns the fixes applied. A move or copy that would fail or do something else in
+    ROCKNIX's build (nothing to move, a destination that is not a folder) stops the import; a
+    remove that matches nothing does not, as rm -f does not."""
     applied = []
+
+    def need_folder(kind, to):
+        if not any(p.startswith(to.rstrip("/") + "/") for p in files):
+            raise ImportError_("fix %s: %s is not a folder of the installed files" % (kind, to))
     for fx in fixes:
         if not all(condition_holds(c, facts) for c in fx.get("when", [])):
             continue
@@ -588,6 +616,8 @@ def apply_fixes(files: "OrderedDict[str, Node]", fixes: list, facts: dict) -> li
                 name = p.rsplit("/", 1)[-1]
                 stem = name.rsplit(".", 1)[0] if "." in name else name
                 src = files[p]
+                if stem in files:
+                    raise ImportError_("fix link_to: %s is already installed" % stem)
                 n = Node(stem, src.source, src.licence, link_to=fx["dir"] + "/" + name)
                 n.made_from = OrderedDict([("fix", "link_to")])
                 n.origin = ["fix link_to %s" % fx["glob"]] + src.origin
@@ -595,7 +625,11 @@ def apply_fixes(files: "OrderedDict[str, Node]", fixes: list, facts: dict) -> li
                 files[stem] = n
         elif kind == "move":
             pre = fx["from"].rstrip("/") + "/"
-            for p in [p for p in files if p.startswith(pre)]:
+            moved = [p for p in files if p.startswith(pre)]
+            if not moved:
+                raise ImportError_("fix move: nothing is installed under %s" % fx["from"])
+            need_folder(kind, fx["to"])
+            for p in moved:
                 node = files.pop(p)
                 np_ = fx["to"].rstrip("/") + "/" + p[len(pre):]
                 node.path = np_
@@ -604,6 +638,7 @@ def apply_fixes(files: "OrderedDict[str, Node]", fixes: list, facts: dict) -> li
         elif kind == "copy":
             if fx["from"] not in files:
                 raise ImportError_("fix copy: %s is not installed" % fx["from"])
+            need_folder(kind, fx["to"])
             src = files[fx["from"]]
             np_ = fx["to"].rstrip("/") + "/" + fx["from"].rsplit("/", 1)[-1]
             n = Node(np_, src.source, src.licence, link_to=src.link_to)
@@ -619,17 +654,19 @@ def apply_fixes(files: "OrderedDict[str, Node]", fixes: list, facts: dict) -> li
 
 # --- extra-firmware --------------------------------------------------------------------------
 
-def extra_firmware_dirs(lines: list, where: str) -> "OrderedDict[str, str]":
+def extra_firmware_dirs(lines: list, where: str, first: int = 1) -> "OrderedDict[str, str]":
     """FAMILY -> the folder its case branch copies (cp -a <dir>/* into the firmware dir).
     A branch is either spread over lines (label, cp, ;;) or on one line, as at tag 20261202:
-    "RK3566") cp -a RK3566/* ${INSTALL}/$(get_full_firmware_dir) ;;"""
+    "RK3566") cp -a RK3566/* ${INSTALL}/$(get_full_firmware_dir) ;;
+    A label that is a pattern (*, RK35*) and a second copy for a family stop the import.
+    FIRST: the file's line number of lines[0]."""
     out: "OrderedDict[str, str]" = OrderedDict()
     labels: list = []
-    for raw in lines:
+    for n, raw in enumerate(lines, first):
         s = raw.strip()
         if not s or s.startswith("#"):
             continue
-        m = re.match(r'^((?:"?[A-Za-z0-9_*]+"?\|)*"?[A-Za-z0-9_*]+"?)\)\s*(.*)$', s)
+        m = re.match(r'^((?:"?[A-Za-z0-9_]+"?\|)*"?[A-Za-z0-9_]+"?)\)\s*(.*)$', s)
         if m:
             labels = [lab.strip('"') for lab in m.group(1).split("|")]
             s = m.group(2).strip()
@@ -641,14 +678,16 @@ def extra_firmware_dirs(lines: list, where: str) -> "OrderedDict[str, str]":
         m = re.match(r'^cp -a "?([A-Za-z0-9_.-]+)"?/\* \$\{INSTALL\}/\$\(get_full_firmware_dir\)/?$', s)
         if m:
             if not labels:
-                raise ImportError_("%s: a copy outside a case branch: %s" % (where, raw.strip()))
+                raise _by_hand(where, n, "a copy outside a case branch", raw)
             for lab in labels:
+                if lab in out:
+                    raise _by_hand(where, n, "a second copy for %s" % lab, raw)
                 out[lab] = m.group(1)
             if one_line:
                 labels = []
             continue
         if one_line:
-            raise ImportError_("%s: install line not understood, port it by hand: %s" % (where, raw.strip()))
+            raise _by_hand(where, n, "install line not understood", raw)
         if s == ";;":
             labels = []
             continue
@@ -656,7 +695,7 @@ def extra_firmware_dirs(lines: list, where: str) -> "OrderedDict[str, str]":
                 or re.match(r'^case "?\$\{DEVICE\}"? in$', s)
                 or re.match(r"^mkdir -p \$\{INSTALL\}/\$\(get_full_firmware_dir\)$", s)):
             continue
-        raise ImportError_("%s: install line not understood, port it by hand: %s" % (where, s))
+        raise _by_hand(where, n, "install line not understood", raw)
     return out
 
 
@@ -890,7 +929,7 @@ def collect(tree, family: str, arch: str, builtin: list, cfg80211, option_firmwa
         blk = lm.function_block("makeinstall_target")
         if blk is None:
             raise ImportError_("%s: no makeinstall_target" % mk_rel)
-        fixes = read_fixes(blk.lines, blk.name)
+        fixes = read_fixes(blk.lines, blk.name, blk.line)
         cleanup = find_file_path(tree, family, "scripts/cleanup.sh", KF_NAME, kf)
         if cleanup is not None:
             raise GuardStop("%s: ROCKNIX runs this script on the firmware; a script cannot be "
@@ -932,7 +971,7 @@ def collect(tree, family: str, arch: str, builtin: list, cfg80211, option_firmwa
             blk = LinuxMk(ptext, prel, require_case=False).function_block("makeinstall_target")
             if blk is None:
                 raise ImportError_("%s: no makeinstall_target" % prel)
-            sub = extra_firmware_dirs(blk.lines, blk.name).get(family)
+            sub = extra_firmware_dirs(blk.lines, blk.name, blk.line).get(family)
             if sub is None:
                 rec["files"] = 0
                 rec["note"] = "its install copies nothing for %s" % family
