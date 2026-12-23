@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import os
 import re
 from collections import OrderedDict
 
@@ -236,6 +237,35 @@ def package_var(text: str, key: str, where: str):
 
 # --- the copied tree -----------------------------------------------------------------------
 
+def _is_link(p) -> bool:
+    """P is a symbolic link, or one a Windows checkout stored as its target's name."""
+    if p.is_symlink():
+        return True
+    if not p.is_file() or not 0 < p.stat().st_size <= 255:
+        return False
+    data = p.read_bytes()
+    if data.startswith(b"/") or any(b < 32 for b in data):
+        return False
+    try:
+        return os.path.lexists(os.path.join(str(p.parent), data.decode("utf-8")))
+    except (UnicodeDecodeError, ValueError):
+        return False
+
+
+def star_files(base) -> list:
+    """[(path, Path, is a link)] of what the shell's "cp -r BASE/*" copies: every file under
+    BASE but those under a name that starts with a dot at the top, which * does not match."""
+    out = []
+    for p in sorted(base.rglob("*"), key=lambda q: q.as_posix()):
+        rel = p.relative_to(base).as_posix()
+        if rel.startswith("."):
+            continue
+        link = _is_link(p)
+        if link or p.is_file():
+            out.append((rel, p, link))
+    return out
+
+
 class Node:
     """One file of the copied tree, or of the installed set: where its bytes come from."""
 
@@ -264,6 +294,7 @@ class CopiedTree:
     def __init__(self):
         self.nodes: "OrderedDict[str, Node]" = OrderedDict()
         self.not_installed: list = []   # patched files the patched WHENCE does not list
+        self.overlay_links: set = set()   # overlay files (ROCKNIX paths) that are links
         self._dirs = None
 
     def add(self, node: Node) -> None:
@@ -323,15 +354,42 @@ class CopiedTree:
         prefix = p + "/"
         return sorted(q for q in self.nodes if q.startswith(prefix))
 
+    def chosen(self, path: str) -> Node:
+        """The file at PATH, which a list or the kernel takes. A link that leads to no file
+        stops the import, as cp -L stops ROCKNIX's build; so does a link in ROCKNIX's
+        overlay, whose download would be the link's text."""
+        node = self.nodes[path]
+        target = node if node.link_to is None else self.nodes.get(node.link_to)
+        if target is None or target.link_to is not None:
+            raise ImportError_("WHENCE's link %s leads to %s, which is not a file linux-firmware installs"
+                               % (path, node.link_to))
+        if target.source.get("path") in self.overlay_links:
+            raise ImportError_("%s is a symbolic link: port it by hand" % target.source["path"])
+        return node
+
+    def copied(self, node: Node, listed: set) -> Node:
+        """NODE, or for a link whose target is not installed (not in LISTED) and whose
+        target's bytes are a patch's or the overlay's, a copy of that target: cp -L's file."""
+        target = self.nodes.get(node.link_to) if node.link_to else None
+        if target is None or node.link_to in listed or target.source["kind"] == "linux-firmware":
+            return node
+        n = Node(node.path, target.source, target.licence)
+        n.replaces, n.made_from = target.replaces, target.made_from
+        n.note = "a WHENCE link to %s, which is not installed: a copy of that file" % node.link_to
+        n.origin, n.driver, n.comment = node.origin, node.driver, node.comment
+        return n
+
 
 def build_tree(whence: Whence, lf_tag: str, overlay: list, patched: list,
-               patch_whence: "Whence | None" = None) -> CopiedTree:
+               patch_whence: "Whence | None" = None, overlay_links=()) -> CopiedTree:
     """The copied tree, in post_patch's order: copy-firmware.sh copies what the patched
     WHENCE lists (linux-firmware's entries plus patch_whence's), a file a patch adds or
     changes with the patch's bytes; then the overlay over them. overlay: [(path,
     rocknix_rel)]; patched: [(path, patch_rel, "added"|"changed")]. A patched file the
-    patched WHENCE does not list is not copied: it goes to the tree's not_installed."""
+    patched WHENCE does not list is not copied: it goes to the tree's not_installed.
+    overlay_links: the overlay's rocknix_rel that are symbolic links."""
     t = CopiedTree()
+    t.overlay_links = set(overlay_links)
     listed = Whence()
     for w in (whence, patch_whence):
         if w is None:
@@ -362,6 +420,9 @@ def build_tree(whence: Whence, lf_tag: str, overlay: list, patched: list,
         t.add(n)
     for path, rel in overlay:
         old = t.nodes.get(path)
+        if old is not None and old.link_to in t.nodes and rel not in t.overlay_links:
+            path = old.link_to       # cp writes through a link: its target gets the bytes
+            old = t.nodes[path]
         n = Node(path, OrderedDict([("kind", "rocknix"), ("path", rel)]), None)
         if old is not None:
             n.replaces = ("linux-firmware %s" % path if old.source.get("kind") == "linux-firmware"
@@ -898,11 +959,14 @@ def collect(tree, family: str, arch: str, builtin: list, cfg80211, option_firmwa
         out.lf_url = url if url and "$" not in url else None
         if whence is not None:
             overlay = []
+            links = []
             od = kf / "extra-firmware"
             if od.is_dir():
-                for p in sorted(od.rglob("*"), key=lambda q: q.as_posix()):
-                    if p.is_file():
-                        overlay.append((p.relative_to(od).as_posix(), tree.rel(p)))
+                for path, p, link in star_files(od):
+                    overlay.append((path, tree.rel(p)))
+                    if link:
+                        links.append(tree.rel(p))
+                    else:
                         out.file_sums[("rocknix", tree.rel(p))] = _sum(tree.read_bytes(p))
             patched = []
             pwhence = Whence()
@@ -917,7 +981,7 @@ def collect(tree, family: str, arch: str, builtin: list, cfg80211, option_firmwa
                     for path, lic in pw.files.items():
                         pwhence.files.setdefault(path, lic)
                     pwhence.links.update(pw.links)
-            ctree = build_tree(whence, out.lf_tag or "", overlay, patched, pwhence)
+            ctree = build_tree(whence, out.lf_tag or "", overlay, patched, pwhence, links)
             out.not_installed = list(ctree.not_installed)
             for ni in ctree.not_installed:
                 out.report.append("firmware: %s, %s by %s, has no WHENCE entry: copy-firmware.sh does "
@@ -946,7 +1010,7 @@ def collect(tree, family: str, arch: str, builtin: list, cfg80211, option_firmwa
                     for f in ctree.walk(m):
                         node = installed.get(f)
                         if node is None:
-                            node = installed[f] = ctree.nodes[f].installed()
+                            node = installed[f] = ctree.chosen(f).installed()
                         if origin not in node.origin:
                             node.origin.append(origin)
                         if comment and not node.comment:
@@ -970,8 +1034,10 @@ def collect(tree, family: str, arch: str, builtin: list, cfg80211, option_firmwa
             if out.fixes:
                 out.report.append("firmware: %d fix(es) recorded, not applied (WHENCE not given)"
                                   % len(out.fixes))
+    listed_paths = set(installed) | {dest for _pkg, _src, dest, _origin in builtin}
     files: list = []
     for node in installed.values():
+        node = ctree.copied(node, listed_paths)
         e = _entry_from_node(node, "file", node.origin)
         e.driver = node.driver
         e.comment = node.comment
@@ -1009,16 +1075,16 @@ def collect(tree, family: str, arch: str, builtin: list, cfg80211, option_firmwa
             listed = []
             if extra_firmware_dir is not None:
                 base = extra_firmware_dir / sub
-                if base.is_dir():
-                    for p in sorted(base.rglob("*"), key=lambda q: q.as_posix()):
-                        if p.is_file() or p.is_symlink():
-                            listed.append(p.relative_to(base).as_posix())
+                listed = star_files(base) if base.is_dir() else []
+                if not listed:
+                    raise ImportError_("--extra-firmware %s has no files in %s, which %s copies for %s: is it "
+                                       "at commit %s?" % (extra_firmware_dir, sub, EF_NAME, family, ver))
             how = "%s: cp -a %s/*" % (blk.name, sub)
-            for path in listed:
-                real = base / path
-                if real.is_file():
-                    out.file_sums[("rocknix-extra-firmware", "%s/%s" % (sub, path))] = \
-                        _sum(normalise_newlines(real.read_bytes()))
+            for path, real, link in listed:
+                if link:
+                    raise ImportError_("%s's %s/%s is a symbolic link: port it by hand" % (EF_NAME, sub, path))
+                out.file_sums[("rocknix-extra-firmware", "%s/%s" % (sub, path))] = \
+                    _sum(normalise_newlines(real.read_bytes()))
                 e = Entry(path, "file", _source("rocknix-extra-firmware", commit=ver,
                                                 path="%s/%s" % (sub, path)), [how])
                 e.licence = lic
@@ -1048,15 +1114,15 @@ def collect(tree, family: str, arch: str, builtin: list, cfg80211, option_firmwa
     built = []
     for pkg, src, dest, origin in builtin:
         if pkg == KF_NAME:
-            node = ctree.nodes.get(src) if ctree is not None else None
-            if node is not None:
-                e = _entry_from_node(node, "builtin", [origin])
+            if ctree is not None:
+                if src not in ctree.nodes:
+                    raise ImportError_("%s: %s is not a file of WHENCE or ROCKNIX's overlay" % (origin, src))
+                e = _entry_from_node(ctree.copied(ctree.chosen(src), listed_paths), "builtin", [origin])
                 e.path = dest
                 e.purpose = purpose(dest)
             else:
                 e = Entry(dest, "builtin", _source("linux-firmware", tag=out.lf_tag, path=src), [origin])
-                e.licence_note = ("not known: WHENCE was not given to the import" if ctree is None
-                                  else "not in WHENCE or ROCKNIX's overlay")
+                e.licence_note = "not known: WHENCE was not given to the import"
         else:
             e = Entry(dest, "builtin", _source("upstream", package=pkg, repo=None, commit=None, path=src),
                       [origin])

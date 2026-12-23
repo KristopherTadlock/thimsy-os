@@ -314,7 +314,108 @@ class ExpansionTest(unittest.TestCase):
         self.assertIn("removes or changes WHENCE", str(cm.exception))
 
 
+    def test_a_chosen_link_must_lead_to_a_file(self):
+        for links in ({"a/l.bin": "a/missing.bin"}, {"a/l.bin": "a/l.bin"}, {"a/l.bin": "a/m.bin", "a/m.bin": "a/l.bin"},
+                      {"a/l.bin": "a/folder"}):
+            w = firmware.Whence()
+            for p in list(links) + ["a/folder/x.bin"]:
+                w.files[p] = "L"
+            w.links.update(links)
+            t = firmware.build_tree(w, "t", [], [])
+            with self.subTest(links=links), self.assertRaises(firmware.ImportError_) as cm:
+                t.chosen("a/l.bin")
+            self.assertIn("WHENCE's link a/l.bin leads to", str(cm.exception))
+            self.assertEqual(t.chosen("a/folder/x.bin").path, "a/folder/x.bin")   # the others stay usable
+
+    def test_overlay_over_a_link_changes_the_links_target(self):
+        """cp -r writes through a link that is already there (tried with GNU cp 8.32)."""
+        w = firmware.Whence()
+        for p in ("a/real.bin", "a/l.bin", "a/other.bin"):
+            w.files[p] = "L"
+        w.links.update({"a/l.bin": "a/real.bin", "a/other.bin": "a/real.bin"})
+        t = firmware.build_tree(w, "t", [("a/l.bin", "ov/a/l.bin")], [])
+        self.assertEqual(t.nodes["a/real.bin"].source, {"kind": "rocknix", "path": "ov/a/l.bin"})
+        self.assertEqual(t.nodes["a/real.bin"].replaces, "linux-firmware a/real.bin")
+        self.assertEqual((t.nodes["a/l.bin"].link_to, t.nodes["a/other.bin"].link_to), ("a/real.bin", "a/real.bin"))
+
+    def test_link_to_a_file_the_overlay_replaces(self):
+        """The RTL8821CS's Bluetooth config: WHENCE links it to rtl8761b_config.bin, which
+        ROCKNIX's overlay replaces. RK3566's lists install both; H700's only the link, which
+        was recorded with linux-firmware's own bytes."""
+        with c.TempDir() as tmp:
+            src = c.copy_fixture(tmp)
+            overlay = src / KF / "extra-firmware" / "rtl_bt"
+            (overlay / "rtl8821cs_config.bin").rename(overlay / "rtl8761b_config.bin")
+            wh = tmp / "WHENCE"
+            wh.write_text((c.FIXTURE / "linux-firmware" / "WHENCE").read_text(encoding="utf-8").replace(
+                "File: rtl_bt/rtl8821cs_config.bin\n",
+                "File: rtl_bt/rtl8761b_config.bin\nLink: rtl_bt/rtl8821cs_config.bin -> rtl8761b_config.bin\n"),
+                encoding="utf-8")
+            for fam in ("RK3566", "H700"):
+                code, _o, err = c.run(tmp / "out", fam, src, "--whence", str(wh))
+                self.assertEqual(code, 0, err)
+            path, target = "rtl_bt/rtl8821cs_config.bin", "rtl_bt/rtl8761b_config.bin"
+            replaced = {"kind": "rocknix", "path": KF + "/extra-firmware/" + target}
+            rk = by_path(fw(tmp / "out", "RK3566"))
+            self.assertEqual(rk[target]["source"], replaced)
+            self.assertEqual((rk[path]["link_to"], rk[path]["source"]["kind"]), (target, "linux-firmware"))
+            doc = fw(tmp / "out", "H700")
+            for load in ("file", "builtin"):
+                e = by_path(doc, load)[path]
+                self.assertEqual(e["source"], replaced, load)
+                self.assertNotIn("link_to", e)
+                self.assertIn("a WHENCE link to " + target, e["note"])
+                self.assertNotIn(target, by_path(doc, load))
+            self.assertIn("rtl8761b_config.bin", [d["name"] for d in doc["downloads"]])
+
+    def link(self, path: Path, target: str, real: bool) -> None:
+        if real:
+            os.symlink(target, str(path))
+        else:
+            path.write_bytes(target.encode("utf-8"))       # a checkout with core.symlinks=false
+
+    def test_a_link_in_rocknix_s_own_files_stops(self):
+        """GitHub's raw address of a link gives its target's name, not the target's bytes."""
+        for real in (False,) if os.name == "nt" else (False, True):
+            with self.subTest(real=real), c.TempDir() as tmp:
+                src = c.copy_fixture(tmp)
+                ov = src / KF / "extra-firmware"
+                self.link(ov / "panels" / "x.panel", "anbernic,rg28xx-panel.panel", real)
+                code, _o, err = c.run(tmp / "out", "RK3566", src)     # RK3566 takes no panel
+                self.assertEqual(code, 0, err)
+                self.link(ov / "rtl_bt" / "rtl8723ds_config.bin", "rtl8821cs_config.bin", real)
+                code, _o, err = c.run(tmp / "out", "RK3566", src)
+                self.assertEqual(code, 2)
+                self.assertIn("extra-firmware/rtl_bt/rtl8723ds_config.bin is a symbolic link", err)
+                ef = tmp / "ef" / "RK3566"
+                ef.mkdir(parents=True)
+                (ef / "a.bin").write_bytes(b"\0a")
+                self.link(ef / "b.bin", "a.bin", real)
+                code, _o, err = c.run(tmp / "out2", "RK3566", None, "--extra-firmware", str(tmp / "ef"))
+                self.assertEqual(code, 2)
+                self.assertIn("RK3566/b.bin is a symbolic link", err)
+
+
 class PackagesTest(unittest.TestCase):
+    def test_extra_firmware_takes_what_the_shells_star_takes(self):
+        with c.TempDir() as tmp:
+            ef = tmp / "ef" / "RK3566"
+            (ef / "d").mkdir(parents=True)
+            (ef / ".git").mkdir()
+            for name in ("a.bin", ".gitattributes", ".git/x", "d/.kept"):
+                (ef / name).write_bytes(b"\0")
+            code, _o, err = c.run(tmp / "out", "RK3566", None, "--extra-firmware", str(tmp / "ef"))
+            self.assertEqual(code, 0, err)
+            self.assertEqual([e["path"] for e in fw(tmp / "out", "RK3566")["entries"]
+                              if e["source"]["kind"] == "rocknix-extra-firmware"], ["a.bin", "d/.kept"])
+
+    def test_extra_firmware_checkout_without_the_familys_folder_stops(self):
+        with c.TempDir() as tmp:
+            (tmp / "ef").mkdir()
+            code, _o, err = c.run(tmp / "out", "RK3566", None, "--extra-firmware", str(tmp / "ef"))
+            self.assertEqual(code, 2)
+            self.assertIn("has no files in RK3566", err)
+
     def test_package_variables(self):
         def var(text):
             return firmware.package_var(text, "PKG_VERSION", "x/package.mk")
