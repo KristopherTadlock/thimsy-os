@@ -5337,7 +5337,7 @@ std::string NanoMenu::actionAppLabel(const std::string& pkg) {
     // A Per-App scope, and Launch App's target, on Linux name an emulator definition (CU-W40-D5-6,
     // CU-W40-D5-9). The firmware has no such list (nullopt): its apps are mAppEntries, read above.
     if (std::optional<std::vector<nanoplat::PadActionApp>> apps = nanoplat::get().emulators->padActionApps())
-        for (const auto& a : *apps) if (a.id == pkg) return a.label;
+        for (const auto& a : *apps) if (a.id == pkg) return trDyn(a.label.c_str());   // as its row shows it
     return pkg;
 }
 

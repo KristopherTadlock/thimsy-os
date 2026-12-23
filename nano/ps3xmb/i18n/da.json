@@ -1716,6 +1716,7 @@
  "Port (blank = default, %d)": "Port (tom = standard, %d)",
  "Port Number": "Portnummer",
  "Port must be 1-65535": "Port skal være 1-65535",
+ "PortMaster games": "PortMaster-spil",
  "Portrait": "Stående",
  "Portrait (reverse)": "Stående (omvendt)",
  "Portrait Controls": "Kontroller i stående format",

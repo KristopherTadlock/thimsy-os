@@ -88,7 +88,9 @@ const android::nanoemudefs::Definition* runnableDefinition(const std::vector<and
 // Per-App Actions' apps (padActionApps): each definition that can run here (installed under `root`,
 // visibleOn the device), its id and name ("" names it by id), sorted by name, case ignored. Not the
 // image's definitions of single cores (bsnes.json and the like): a core runs under RetroArch's
-// definition, whose scope covers it (CU-W40-D5-6), so a scope of its own would never act.
+// definition, whose scope covers it (CU-W40-D5-6), so a scope of its own would never act. A port
+// definition named like another row is its games' ("PortMaster games" beside PortMaster's browser); the
+// ports' playlist keeps the definition's name.
 std::vector<nanoplat::PadActionApp> padActionAppsFor(const std::vector<android::nanoemudefs::Definition>& defs,
                                                      const android::nanoemudefs::DeviceFacts& facts,
                                                      const std::string& root = std::string());
