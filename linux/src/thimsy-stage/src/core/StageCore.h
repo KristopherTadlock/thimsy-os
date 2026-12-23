@@ -22,8 +22,9 @@
 //   the rescue    thimsy-rescue, the CPU Quick Menu (overlay.md 8.1, RESCUE), started beside the
 //                 overlay and restarted by the same rule in a slot of its own. While it says its
 //                 menu is up (`rescue-active 1`, as it sets sys.gammaos.nano.rescue_active) the
-//                 overlay's restart waits; a rescue that exits with its menu up has the stage clear
-//                 the key, which nothing else would. The launch's end stops it with the overlay.
+//                 overlay's restart waits; at the rescue's exit the stage clears the key, which
+//                 nothing else would do for one that died with its menu up. The launch's end stops
+//                 it with the overlay.
 //                 Its hold on the game is its own reason (`pause rescue`): the overlay's exit or
 //                 reset leaves it, and the rescue's exit drops it. The stage is the rescue's init,
 //                 so it keeps the service state the overlay reads (kKeyRescueSvc).
@@ -62,7 +63,7 @@ constexpr const char* kKeyStageDisplay = "sys.thimsy.stage.display";
 constexpr const char* kKeyOverlayPath = "sys.thimsy.overlay.path";
 constexpr const char* kKeyOverlayLayout = "sys.thimsy.overlay.layout";
 // Written by thimsy-rescue (NanoRescueCore's setRescueActive) and read by the overlay; the stage only
-// clears it when no rescue can (at start, and when the rescue exits with its menu up).
+// clears it when no rescue can (at start, and when the rescue exits).
 constexpr const char* kKeyRescueActive = "sys.gammaos.nano.rescue_active";
 // Android init's state of the nano-rescue service, which the overlay reads before it leaves a raise
 // to the CPU Quick Menu (NanoMenuOverlay.cpp, overlayRescueRunning). The stage is thimsy-rescue's
@@ -120,7 +121,11 @@ class StageCore {
     Acts spawnFailed(Ms now, const std::string& why);
     // The main process ended (its pidfd, or the session's `exited`; the second report is ignored).
     Acts gameExited(Ms now);
-    // cgroup.events says populated 0.
+    // cgroup.events says populated 1: the game has joined its cgroup. The session tells the stage the
+    // game's pid right after the fork, and the child joins only after its own set-up (the jail's mounts).
+    Acts cgroupPopulated(Ms now);
+    // cgroup.events says populated 0. Before cgroupPopulated and with the game's main process alive
+    // that is a game still on its way in, not one that ended.
     Acts cgroupEmptied(Ms now);
     // The session's `next` in Between, with launch.json re-read by the shell (bootMs: its start
     // time for kKeyGameStartMs, 0 to leave it). Refuses only a different display mode.
@@ -206,6 +211,7 @@ class StageCore {
     Pending pending_ = Pending::None;
     int gamePid_ = 0;
     bool mainExited_ = false;
+    bool inCgroup_ = false;         // the game has been seen in its cgroup (cgroupPopulated)
     bool killPending_ = false;      // the stage killed the overlay to restart it
     bool rescueActive_ = false;     // thimsy-rescue said its menu is up
     bool rescueSvcRunning_ = false; // kKeyRescueSvc reads "running"
