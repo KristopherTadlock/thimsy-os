@@ -606,6 +606,13 @@ int homeTurnShown(const std::string& oldToken) {
     return shown >= 0 ? shown : homeTurnNext(oldToken);
 }
 
+// Wireless Debugging while its key is unset: on in a dev image, as D50ssh and thimsy-session's Debug
+// module take it (docs/linux/DECISIONS.md W7-SSH-4), so the row never says Off while SSH is on.
+// ro.thimsy.build.type is build.props', which thimsy-prop loads at boot.
+bool wirelessDebuggingUnsetIsOn(const std::string& store) {
+    return store == "persist.thimsy.ssh.enabled" && propIs("ro.thimsy.build.type", "dev");
+}
+
 class LinuxSettings : public nanoplat::Settings {
  public:
     LinuxSettings(nanoplat::SystemActions* radios, RestartHome restartHome)
@@ -621,7 +628,7 @@ class LinuxSettings : public nanoplat::Settings {
         if (r.store.empty()) return def;
         if (r.encoding == Encoding::AsIs) {
             char buf[PROPERTY_VALUE_MAX] = {};
-            property_get(r.store.c_str(), buf, def.c_str());
+            property_get(r.store.c_str(), buf, wirelessDebuggingUnsetIsOn(r.store) ? "1" : def.c_str());
             return buf;
         }
         return decode(r.encoding, getProp(r.store.c_str()), def);
