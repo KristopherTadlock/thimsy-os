@@ -300862,10 +300862,10 @@ index 00000000000..79050369411
 +}  // namespace android::renderengine::skia::pixelgrid::record
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
 new file mode 100644
-index 00000000000..26446709491
+index 00000000000..c34d0ee0c59
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
-@@ -0,0 +1,3011 @@
+@@ -0,0 +1,3060 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -301027,13 +301027,14 @@ index 00000000000..26446709491
 +// centres, so its two second differences are equal and cancel in the comb (the grid sits at the
 +// texels' Nyquist frequency). Measured instead by how equal the second differences are within the
 +// pairs that straddle the knots, against the pairs that don't. `windowsAgree` says whether every
-+// window of the span picks the same pairs.
++// window of the span picks the same pairs, `mismatch` (may be null) the share of the pairs' energy by
++// which their two halves differ; neither is set when there is no energy on either parity.
 +bool isDoubleBilinear(GridType type, double s) {
 +    return type == GridType::Bilinear && std::abs(s - 2.0) <= 0.002;
 +}
 +
 +Coherence pairCoherence(const AxisProfile& p, const Span& span, double hint, const Tuning& t,
-+                        bool* windowsAgree) {
++                        bool* windowsAgree, double* mismatch) {
 +    Coherence c;
 +    const int w = std::max(2, t.windows);
 +    std::vector<double> diff(2 * w, 0.0), sum(2 * w, 0.0);
@@ -301058,6 +301059,7 @@ index 00000000000..26446709491
 +    const double sigma[2] = {1.0 - d[0] / s2[0], 1.0 - d[1] / s2[1]};
 +    const int best = sigma[1] > sigma[0] ? 1 : 0;
 +    const double other = sigma[1 - best];
++    if (mismatch) *mismatch = 1.0 - sigma[best];
 +    c.rho = other < 1.0 ? std::clamp((sigma[best] - other) / (1.0 - other), 0.0, 1.0) : 0.0;
 +    // Pairs (j, j + 1) with j of the best parity straddle the knot at j + 1 = origin + 2k + 1.
 +    c.origin = best + 2.0 * std::round((hint - best) / 2.0);
@@ -301620,7 +301622,7 @@ index 00000000000..26446709491
 +                  const Tuning& t) {
 +    if (isDoubleBilinear(type, s)) {
 +        bool agree = false;
-+        Coherence c = pairCoherence(p, span, origin, t, &agree);
++        Coherence c = pairCoherence(p, span, origin, t, &agree, nullptr);
 +        if (!agree) c.rho = std::min(c.rho, t.rhoHold * 0.99);
 +        return c;
 +    }
@@ -302141,6 +302143,35 @@ index 00000000000..26446709491
 +    return r;
 +}
 +
++// When a bilinear grid of 2 found by its pairs is refused (pairAlias): a score over kPairAliasMax, to
++// which an origin far from both edges of the span adds kPairFarShare. True grids of 2 score 0.03 in
++// the middle and up to 0.21, grids of 4/3 score 0.46 in the middle and from 0.23 up. Two kinds of true
++// 2 score as high and are left alone: dark pictures, where the rounding to 8 bits sets the halves
++// apart (the knots' energy per texel under kPairDarkEnergy), and pictures of half the resolution made
++// twice as large before (a beat over kPairHalfBeat with halves that differ by less than
++// kPairHalfMismatch).
++constexpr double kPairAliasMax = 0.26;
++constexpr double kPairFarShare = 0.04;
++constexpr double kPairDarkEnergy = 0.0025;
++constexpr double kPairHalfBeat = 0.36;
++constexpr double kPairHalfMismatch = 0.05;
++
++// Whether the pairs `pc` come from a grid of 4/3 texels per pixel, whose detail falls the same way on
++// every fourth texel and so alternates like a grid of 2 (a PSP picture on 640 columns). At 2 the
++// halves of a pair are equal and only the picture's own detail repeats every four texels; at 4/3 the
++// halves differ, the knots beat at a quarter of the texel frequency, and the pairs mostly sit one
++// texel off the picture's edge. Everything it reads is computed already.
++bool pairAlias(const AxisProfile& p, const Span& span, const Coherence& pc, double mismatch,
++               const Spectrum& knots) {
++    if (knots.n == 0 || knots.total < kPairDarkEnergy * span.length()) return false;
++    const double beat = std::sqrt(knots.power[knots.n / 4]) / knots.total;
++    if (beat > kPairHalfBeat && mismatch < kPairHalfMismatch) return false;
++    const Span mirrored = mirrorSpan(span, p.size());
++    const double da = std::abs(wrap((pc.origin - span.start) / 2.0));
++    const double db = std::abs(wrap((pc.origin - mirrored.start) / 2.0));
++    return beat + mismatch + (std::min(da, db) > 0.35 ? kPairFarShare : 0.0) > kPairAliasMax;
++}
++
 +} // namespace
 +
 +ExactFit exactFit(const AxisProfile& p, const Span& span, const Grid& g, const Tuning& t,
@@ -302251,11 +302282,13 @@ index 00000000000..26446709491
 +        candidates(freqs, coarseMin, t.sMax, &accepted);
 +        if (coarseMin <= 2.0 && t.sMax >= 2.0) {
 +            bool agree = false;
-+            const Coherence pc = pairCoherence(p, span, span.start, t, &agree);
++            double mismatch = 0.0;
++            const Coherence pc = pairCoherence(p, span, span.start, t, &agree, &mismatch);
 +            if (agree && pc.rho >= t.rhoAcquire) {
 +                const Coherence steps =
 +                        measureEvents(plateau, span, GridType::Plateau, 2.0, span.start);
-+                if (steps.rho < t.rhoAcquire) {
++                if (steps.rho < t.rhoAcquire &&
++                    !pairAlias(p, span, pc, mismatch, bilinearSpectrum)) {
 +                    Candidate c;
 +                    c.grid = Grid{2.0, pc.origin, 0, GridType::Bilinear};
 +                    c.rho = pc.rho;
@@ -302824,6 +302857,7 @@ index 00000000000..26446709491
 +    mMovedFits = false;
 +    mShrinkSince = -1;
 +    mVerifyFrames = 0;
++    mLockRho = -1.0;
 +}
 +
 +void AxisTracker::unlock() {
@@ -302857,6 +302891,11 @@ index 00000000000..26446709491
 +            : mFineTries < kFineTriesBeforeBackoff ? kFineEvery - 1
 +                                                  : kFineBackoffEvery - 1;
 +}
++
++// How much more coherent than when it was last checked a bilinear lock under 2 texels per pixel must
++// become to be checked again. An alias of 2.25 went from 1.0 to 1.9 as the menu over it closed; the
++// same grid's own frames differ by 0.1.
++constexpr double kClearerRho = 0.25;
 +
 +bool AxisTracker::evaluateLock(const AxisProfile& p, const Span& span, bool fineTurn,
 +                               bool* against) {
@@ -302908,6 +302947,16 @@ index 00000000000..26446709491
 +    if (c.rho < mT.rhoHold || std::abs(c.phaseError) > phaseTolerance) {
 +        mRefineFactor = 0;
 +        return false;
++    }
++    // A lock under 2 made while something covered the picture may be the alias of the coarser grid the
++    // cover hid. Its coherence jumps when the cover goes: the lock is checked again then, not before.
++    if (g.type == GridType::Bilinear && g.s < 2.0 - 1e-3) {
++        if (mLockRho < 0.0) {
++            mLockRho = c.rho;
++        } else if (c.rho > mLockRho + kClearerRho) {
++            mLockRho = c.rho;
++            mVerify = mT.verifyFrames;
++        }
 +    }
 +    // The measured phase, for the bob detector.
 +    Grid measured = g;
@@ -303879,10 +303928,10 @@ index 00000000000..26446709491
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h
 new file mode 100644
-index 00000000000..89f989a937a
+index 00000000000..2a58281d6ee
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h
-@@ -0,0 +1,580 @@
+@@ -0,0 +1,585 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -303974,7 +304023,9 @@ index 00000000000..89f989a937a
 +    // estimate finds decisively on lockFrames of them replaces it; one that finds the lock's own
 +    // grid ends the check, not the suspicion (a notification over the picture can't be seen, and
 +    // may still be up). A finer grid always explains a picture's edges too, so the lock's own check
-+    // holds one locked on a notification's text.
++    // holds one locked on a notification's text. Also when a bilinear lock under 2 texels per pixel
++    // becomes much more coherent than the frames it was made on: a menu that hid the grid it is the
++    // alias of has closed.
 +    int verifyFrames = 6;
 +};
 +
@@ -304218,6 +304269,9 @@ index 00000000000..89f989a937a
 +    int mVerify = 0;        // distinct frames left to check the lock on
 +    int mVerifyFrames = 0;  // frames a coarser decisive grid was found on, in a row
 +    Grid mVerifyGrid;
++    // A bilinear lock from exactBelow to 2 texels per pixel: the coherence it was last checked at (its
++    // first frame's, then that of each check), or -1.
++    double mLockRho = -1.0;
 +    Span mMeasured;
 +    Span mLockSpan;
 +    Grid mMovedGrid;
@@ -304465,10 +304519,10 @@ index 00000000000..89f989a937a
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
 new file mode 100644
-index 00000000000..e5006ad0656
+index 00000000000..e1df796e0a6
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
-@@ -0,0 +1,2505 @@
+@@ -0,0 +1,2543 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -306969,6 +307023,44 @@ index 00000000000..e5006ad0656
 +        const Profiles p = profilesOf(g.frame(2210 + i));
 +        t.push(p.x, p.y, (10 + i) * kFrameNs);
 +        EXPECT_EQ(lockText(t), "256x224") << "frame " << i;
++    }
++}
++
++TEST(ThimsyPixelGrid, PspOnA640ScreenLocksItsOwnGrid) {
++    // 480x272 across 640 columns is 4/3 texels per pixel: the detail alternates between columns as at
++    // exactly 2, and locked 320 columns of 2 until pairAlias refused them.
++    const double rows = 272 * 640.0 / 480;
++    for (Scale m : {Scale::Bilinear, Scale::Nearest, Scale::Sharp, Scale::SharpSmooth}) {
++        SCOPED_TRACE(name(m));
++        Game g = game(480, 272, m, 640, rows);
++        g.fw = 640;
++        g.fh = 480;
++        g.vx = 0;
++        g.vy = (480 - rows) / 2;
++        PixelGridTracker t;
++        EXPECT_LE(runUntilLocked(t, g, 9600, 12), 3);
++        EXPECT_EQ(lockText(t), "480x272");
++        EXPECT_NEAR(t.horizontal().grid.s, 640.0 / 480, 1e-3);
++        EXPECT_NEAR(t.vertical().grid.s, 640.0 / 480, 1e-3);
++    }
++}
++
++TEST(ThimsyPixelGrid, MenuDuringTheLockLeavesNoWrongGrid) {
++    // A menu over a bilinear game hides its 2.25, so the alias 1.8 locks. When the menu closes the
++    // lock is checked again and the game's own grid replaces it; a game of 1.8 keeps its own.
++    for (int nw : {320, 400}) {
++        const int nh = nw * 3 / 4;
++        SCOPED_TRACE(nw);
++        const Game g = game(nw, nh, Scale::Bilinear);
++        PixelGridTracker t;
++        for (int i = 0; i < 19; i++) {
++            Frame f = i < 4 ? blank(720, 720) : g.frame(i < 16 ? 9866 + i : 9904 + i);
++            if (i < 4) drawMenu(f, 9860 + i, 0, 0, 720, 720);
++            if (i >= 4 && i < 16) drawMenu(f, 9886 + i, 200, 300, 240, 96);
++            const Profiles p = profilesOf(f);
++            t.push(p.x, p.y, (i + 1) * kFrameNs);
++        }
++        EXPECT_EQ(lockText(t), std::to_string(nw) + "x" + std::to_string(nh));
 +    }
 +}
 +
