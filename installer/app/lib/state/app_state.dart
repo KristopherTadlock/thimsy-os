@@ -1530,6 +1530,9 @@ class AppState extends ChangeNotifier {
   /// Removes exactly [paths] (items from the dry run, `clean --path`), then
   /// lists again. True when the engine removed them; otherwise
   /// [cleanError] says why and [freedBytes] is null.
+  ///
+  /// Without its image a build can't be installed any more (the engine
+  /// removes its `job.json` too), so then it has to be built again.
   Future<bool> cleanPaths(List<String> paths) async {
     if (busy || workspace.trim().isEmpty || paths.isEmpty) return false;
     cleanBusy = true;
@@ -1540,12 +1543,25 @@ class AppState extends ChangeNotifier {
     // Cleaning needs the workspace: a preparation still running stops (the
     // install does any preparation still needed itself).
     if (prepareRun.running) await _cancelPrepare();
+    final built = buildRun.result?.str('job');
+    final dropsBuild =
+        built != null &&
+        (cleanItems ?? const <CleanItem>[]).any(
+          (i) =>
+              i.kind == 'image' &&
+              i.path.startsWith(built) &&
+              paths.contains(i.path),
+        );
     var ok = false;
     try {
       final r = await engine.clean(workspace: workspace.trim(), paths: paths);
       final freed = r.data['freed'];
       freedBytes = freed is num ? freed.toInt() : 0;
       ok = true;
+      if (dropsBuild) {
+        buildRun.reset();
+        _builtDevice = _builtProfile = null;
+      }
     } on EngineException catch (e) {
       cleanError = e.event;
       cleanRun

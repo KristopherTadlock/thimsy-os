@@ -1421,6 +1421,40 @@ void main() {
     await s.shutdown();
   });
 
+  test('a build whose image was removed can no longer be installed', () async {
+    final engine = ControlledEngine();
+    final s = await readyToInstall(engine);
+    await s.loadCleanItems();
+    // Its temporary files and other jobs' images don't matter.
+    expect(
+      await s.cleanPaths([
+        '/ws/jobs/$cube-medium/work',
+        '/ws/jobs/anbernic-rg406h-medium/out',
+      ]),
+      isTrue,
+    );
+    expect(s.job, isNotNull);
+
+    // An image that couldn't be removed is still there to install.
+    const image = '/ws/jobs/$cube-medium/out';
+    engine.cleanFailure = const ErrorEvent(code: 'internal', message: 'x');
+    expect(await s.cleanPaths([image]), isFalse);
+    expect(s.job, isNotNull);
+
+    engine.cleanFailure = null;
+    expect(await s.cleanPaths([image]), isTrue);
+    expect(s.job, isNull);
+    expect(s.canProceed(WizardStep.build), isFalse);
+    s.install();
+    await settle();
+    expect(engine.flashJobs, isEmpty);
+    // Built again, it can be installed.
+    s.goTo(WizardStep.build);
+    await s.startBuild();
+    await until(() => s.buildCurrent);
+    expect(s.job, '/ws/jobs/$cube-medium');
+  });
+
   testWidgets('closing does not wait for ever for a stuck preseed', (
     tester,
   ) async {
