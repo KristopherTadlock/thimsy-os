@@ -38,4 +38,7 @@ bool parseListLine(const std::string& line, time_t now, Entry* out);
 // A whole listing (CR LF or LF lines).
 std::vector<Entry> parseListing(const std::string& text, bool mlsd, time_t now);
 
+// Whether one of the server's reply lines has this code ("350 File exists, ready for destination").
+bool hasReply(const std::string& replies, int code);
+
 }  // namespace thimsysharefs

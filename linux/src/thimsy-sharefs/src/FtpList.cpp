@@ -255,4 +255,9 @@ std::vector<Entry> parseListing(const std::string& listing, bool mlsd, time_t no
     return out;
 }
 
+bool hasReply(const std::string& replies, int code) {
+    const std::string start = std::to_string(code) + " ";
+    return replies.compare(0, start.size(), start) == 0 || replies.find("\n" + start) != std::string::npos;
+}
+
 }  // namespace thimsysharefs

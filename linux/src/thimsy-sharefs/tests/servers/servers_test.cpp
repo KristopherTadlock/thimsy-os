@@ -1,0 +1,582 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// thimsy-sharefs's requests against real servers: Curl.cpp, DavBackend.cpp and FtpBackend.cpp over
+// Apache (mod_dav) and ProFTPD, the latter once as it is and once without MLSD, for the servers that
+// only know LIST. Each case starts its own server as the user who runs the test, on a free port of
+// 127.0.0.1, with a config, a made-up sign-in and files in a temporary folder of its own, and stops
+// it when the case ends, whatever happened.
+//
+// Ubuntu: apache2-bin and proftpd-core (scripts/ci_host_libraries.sh). Without them the cases are
+// skipped; with THIMSY_NEED_SHARE_SERVERS=1, as on GitHub, they fail instead.
+
+#include <arpa/inet.h>
+#include <curl/curl.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <grp.h>
+#include <netinet/in.h>
+#include <pwd.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/prctl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <memory>
+#include <string>
+#include <system_error>
+#include <vector>
+
+#include "Backend.h"
+#include "FsCore.h"
+#include "Options.h"
+#include "ShareTypes.h"
+#include "gtest/gtest.h"
+
+using namespace thimsysharefs;
+namespace fs = std::filesystem;
+
+namespace {
+
+enum class Kind {
+    Dav,
+    Ftp,       // MLSD listings
+    OldFtp,    // refuses MLSD: LIST listings
+};
+
+constexpr char kApache[] = "/usr/sbin/apache2";
+constexpr char kApacheModules[] = "/usr/lib/apache2/modules";
+constexpr char kProftpd[] = "/usr/sbin/proftpd";
+
+// Made up for this test. The two hashes are of kPassword: SHA-1 for Apache, crypt's SHA-512 for ProFTPD.
+constexpr char kUser[] = "player";
+constexpr char kPassword[] = "s3cret w#rd%";
+constexpr char kApacheHash[] = "{SHA}BGdJwqVpZJNYOoEQOqxmNkPINx4=";
+constexpr char kCryptHash[] =
+    "$6$thimsytest$04PJBcpc5nClcUGOMjLcPDK6ngeksblQrOjjbrQ/IXphO0eAnfIabzTA10r7hEdXxsfWoqDLYUeT63pJvA0711";
+
+constexpr time_t kOldTime = 1577934245;   // 2020-01-02 03:04:05 UTC
+constexpr time_t kOldDay = 1577923200;    // its midnight: LIST gives an old file's date alone
+
+struct CurlLibrary {
+    CurlLibrary() {
+        signal(SIGPIPE, SIG_IGN);
+        setenv("no_proxy", "*", 1);
+        curl_global_init(CURL_GLOBAL_DEFAULT);
+    }
+    ~CurlLibrary() { curl_global_cleanup(); }
+};
+const CurlLibrary gCurl;
+
+void put(const std::string& path, const std::string& data) {
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    f << data;
+}
+
+std::string get(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+}
+
+// What a link itself is counts too: a link to nothing is there.
+bool there(const std::string& path) {
+    struct stat st;
+    return lstat(path.c_str(), &st) == 0;
+}
+
+// Content in which no two parts are alike, so a wrong offset shows.
+std::string content(size_t size) {
+    std::string s;
+    s.reserve(size);
+    for (size_t i = 0; i < size; i++) s.push_back(static_cast<char>((i * 31 + i / 251) & 0xFF));
+    return s;
+}
+
+int freePort() {
+    const int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return 0;
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t len = sizeof a;
+    int port = 0;
+    if (bind(fd, reinterpret_cast<struct sockaddr*>(&a), sizeof a) == 0 &&
+        getsockname(fd, reinterpret_cast<struct sockaddr*>(&a), &len) == 0) {
+        port = ntohs(a.sin_port);
+    }
+    close(fd);
+    return port;
+}
+
+bool answers(int port) {
+    const int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return false;
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_port = htons(static_cast<uint16_t>(port));
+    const bool ok = connect(fd, reinterpret_cast<struct sockaddr*>(&a), sizeof a) == 0;
+    close(fd);
+    return ok;
+}
+
+// A server of one kind and the folder it serves.
+class Share {
+ public:
+    explicit Share(Kind kind) : kind_(kind) {}
+    ~Share() {
+        stop();
+        if (dir_.empty()) return;
+        std::error_code ignored;
+        fs::remove_all(dir_, ignored);   // removes links, never what they point to
+    }
+    Share(const Share&) = delete;
+    Share& operator=(const Share&) = delete;
+
+    bool start(std::string* why) {
+        const char* t = getenv("TMPDIR");
+        std::string base = std::string(t != nullptr && *t != '\0' ? t : "/tmp") + "/thimsy-share-servers-XXXXXX";
+        std::vector<char> buf(base.begin(), base.end());
+        buf.push_back('\0');
+        if (mkdtemp(buf.data()) == nullptr) {
+            *why = std::string("no temporary folder: ") + strerror(errno);
+            return false;
+        }
+        dir_ = fs::canonical(buf.data()).string();
+        fs::create_directories(root());
+        fs::create_directories(dir_ + "/spool");
+        for (int attempt = 0; attempt < 3; attempt++) {   // another program may take the port first
+            port_ = freePort();
+            configure();
+            if (launch() && up()) return true;
+            stop();
+        }
+        *why = "the server did not start:\n" + log();
+        return false;
+    }
+
+    void stop() {
+        if (pid_ <= 0) return;
+        kill(pid_, SIGTERM);
+        for (int i = 0; i < 100; i++) {
+            siginfo_t ended;
+            memset(&ended, 0, sizeof ended);
+            if (waitid(P_PID, static_cast<id_t>(pid_), &ended, WEXITED | WNOHANG | WNOWAIT) != 0) break;
+            if (ended.si_pid == pid_) break;
+            usleep(30 * 1000);
+        }
+        kill(-pid_, SIGKILL);   // whatever is left of it: ProFTPD has a process for each connection
+        waitpid(pid_, nullptr, 0);
+        pid_ = -1;
+    }
+
+    Kind kind() const { return kind_; }
+    bool dav() const { return kind_ == Kind::Dav; }
+    // The folder the share shows, which is one folder below the server's own.
+    std::string root() const { return dir_ + "/served/My share"; }
+    std::string spool() const { return dir_ + "/spool"; }
+
+    Options options() const {
+        Options o;
+        o.protocol = dav() ? Protocol::Webdav : Protocol::Ftp;
+        o.host = "127.0.0.1";
+        o.port = port_;
+        o.path = "My share";
+        o.user = kUser;
+        o.password = kPassword;
+        return o;
+    }
+
+    // The commands an FTP server was sent, a line each.
+    std::string commands() const { return get(dir_ + "/commands.log"); }
+    std::string log() const {
+        std::string s = get(dir_ + "/server.log") + get(dir_ + "/output.log") + commands();
+        return s.size() > 16000 ? s.substr(s.size() - 16000) : s;
+    }
+
+ private:
+    void configure() {
+        if (dav()) {
+            put(dir_ + "/users", std::string(kUser) + ":" + kApacheHash + "\n");
+            const std::string at = "127.0.0.1:" + std::to_string(port_);
+            std::string c = "ServerRoot \"" + dir_ + "\"\nServerName " + at + "\nListen " + at + "\n";
+            for (const char* m : {"mpm_event", "authn_core", "authn_file", "authz_core", "authz_user", "auth_basic",
+                                  "dav", "dav_fs"}) {
+                c += "LoadModule " + std::string(m) + "_module " + kApacheModules + "/mod_" + m + ".so\n";
+            }
+            c += "DefaultRuntimeDir \"" + dir_ + "\"\nPidFile \"" + dir_ + "/pid\"\nErrorLog \"" + dir_ +
+                 "/server.log\"\nDocumentRoot \"" + dir_ + "/served\"\nDavLockDB \"" + dir_ + "/locks\"\n" +
+                 "<Directory \"" + dir_ + "/served\">\n  Dav On\n  AuthType Basic\n  AuthName test\n" +
+                 "  AuthUserFile \"" + dir_ + "/users\"\n  Require valid-user\n</Directory>\n";
+            put(dir_ + "/config", c);
+            return;
+        }
+        const std::string users = dir_ + "/users";
+        put(users, std::string(kUser) + ":" + kCryptHash + ":" + std::to_string(geteuid()) + ":" +
+                       std::to_string(getegid()) + "::" + dir_ + "/served:/bin/sh\n");
+        chmod(users.c_str(), 0600);   // ProFTPD refuses one that others can read
+        const struct passwd* pw = getpwuid(geteuid());
+        const std::string user = pw != nullptr ? pw->pw_name : "";
+        const struct group* gr = getgrgid(getegid());
+        const std::string group = gr != nullptr ? gr->gr_name : "";
+        std::string c = "ServerName test\nServerType standalone\nDefaultServer on\nDefaultAddress 127.0.0.1\n"
+                        "SocketBindTight on\nUseIPv6 off\nUseReverseDNS off\nPort " +
+                        std::to_string(port_) + "\nUser " + user + "\nGroup " + group + "\nPidFile \"" + dir_ +
+                        "/pid\"\nScoreboardFile \"" + dir_ + "/scoreboard\"\nSystemLog \"" + dir_ +
+                        "/server.log\"\nTransferLog none\nExtendedLog \"" + dir_ +
+                        "/commands.log\" ALL\nAuthOrder mod_auth_file.c\nAuthUserFile \"" + users +
+                        "\"\nRequireValidShell off\nUseFtpUsers off\nUmask 022\nAllowOverwrite on\nShowSymlinks on\n"
+                        "<IfModule mod_auth_pam.c>\n  AuthPAM off\n</IfModule>\n"
+                        "<IfModule mod_delay.c>\n  DelayEngine off\n</IfModule>\n"
+                        "<IfModule mod_ctrls.c>\n  ControlsEngine off\n</IfModule>\n"
+                        "<IfModule mod_lang.c>\n  UseEncoding off\n</IfModule>\n"
+                        // A server that does not rename onto a file that is there.
+                        "<Directory \"" + root() + "/strict\">\n  AllowOverwrite off\n</Directory>\n";
+        if (kind_ == Kind::OldFtp) c += "<Limit MLSD>\n  DenyAll\n</Limit>\n";
+        put(dir_ + "/config", c);
+    }
+
+    bool launch() {
+        const std::string config = dir_ + "/config";
+        // Apache: -X, one process in the foreground. ProFTPD: -n, in the foreground.
+        std::vector<std::string> args = dav() ? std::vector<std::string>{kApache, "-X", "-d", dir_, "-f", config}
+                                              : std::vector<std::string>{kProftpd, "-n", "-c", config};
+        std::vector<char*> argv;
+        for (std::string& a : args) argv.push_back(&a[0]);
+        argv.push_back(nullptr);
+        const int out = open((dir_ + "/output.log").c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+        const int in = open("/dev/null", O_RDONLY | O_CLOEXEC);
+        const pid_t parent = getpid();
+        pid_ = out >= 0 && in >= 0 ? fork() : -1;
+        if (pid_ == 0) {
+            setpgid(0, 0);
+            prctl(PR_SET_PDEATHSIG, SIGKILL);   // it ends with the test, also when that crashes
+            if (getppid() != parent) _exit(127);
+            signal(SIGPIPE, SIG_DFL);
+            setenv("LC_ALL", "C.UTF-8", 1);
+            dup2(in, 0);
+            dup2(out, 1);
+            dup2(out, 2);
+            execv(argv[0], argv.data());
+            _exit(127);
+        }
+        if (out >= 0) close(out);
+        if (in >= 0) close(in);
+        return pid_ > 0;
+    }
+
+    bool up() {
+        for (int i = 0; i < 200; i++) {
+            if (waitpid(pid_, nullptr, WNOHANG) == pid_) {
+                pid_ = -1;
+                return false;
+            }
+            if (answers(port_)) return true;
+            usleep(50 * 1000);
+        }
+        return false;
+    }
+
+    const Kind kind_;
+    std::string dir_;
+    int port_ = 0;
+    pid_t pid_ = -1;
+};
+
+// A backend and the options it refers to.
+struct Client {
+    explicit Client(const Options& options)
+        : o(options), b(o.protocol == Protocol::Webdav ? makeDavBackend(o) : makeFtpBackend(o)) {}
+    explicit Client(const Share& s) : Client(s.options()) {}
+    Client(const Client&) = delete;
+    Client& operator=(const Client&) = delete;
+    Backend* operator->() { return b.get(); }
+
+    std::string probe() {
+        std::string detail;
+        return errorKey(b->probe(&detail));
+    }
+    std::vector<Entry> list(const std::string& dir) {
+        std::vector<Entry> l;
+        EXPECT_EQ(b->list(dir, &l), 0) << dir;
+        return l;
+    }
+    std::string read(const std::string& path, uint64_t off = 0, size_t len = 1 << 20) {
+        std::string out;
+        EXPECT_EQ(b->read(path, off, len, &out), 0) << path << " at " << off;
+        return out;
+    }
+    int upload(const std::string& path, const std::string& data) {
+        FILE* f = tmpfile();
+        if (f == nullptr) return -errno;
+        const bool ok = fwrite(data.data(), 1, data.size(), f) == data.size() && fflush(f) == 0;
+        const int r = ok ? b->upload(path, fileno(f), data.size()) : -EIO;
+        fclose(f);
+        return r;
+    }
+
+    const Options o;
+    std::unique_ptr<Backend> b;
+};
+
+const Entry* find(const std::vector<Entry>& l, const std::string& name) {
+    for (const Entry& e : l) {
+        if (e.name == name) return &e;
+    }
+    return nullptr;
+}
+
+std::string whatIsMissing(Kind kind) {
+    if (geteuid() == 0) return "the servers run as the test's own user, which must not be root";
+    if (kind == Kind::Dav) {
+        if (access(kApache, X_OK) != 0) return "no Apache (Ubuntu: apache2-bin)";
+        const std::string davFs = std::string(kApacheModules) + "/mod_dav_fs.so";
+        if (access(davFs.c_str(), R_OK) != 0) return "Apache has no mod_dav_fs";
+        return "";
+    }
+    if (access(kProftpd, X_OK) != 0) return "no ProFTPD (Ubuntu: proftpd-core)";
+    if (getpwuid(geteuid()) == nullptr || getgrgid(getegid()) == nullptr) return "this user or its group has no name";
+    return "";
+}
+
+void on(Kind kind, void (*check)(Share&)) {
+    const std::string missing = whatIsMissing(kind);
+    if (!missing.empty()) {
+        const char* need = getenv("THIMSY_NEED_SHARE_SERVERS");
+        if (need != nullptr && strcmp(need, "1") == 0) FAIL() << "THIMSY_NEED_SHARE_SERVERS=1, but " << missing;
+        GTEST_SKIP() << missing;
+    }
+    Share share(kind);
+    std::string why;
+    ASSERT_TRUE(share.start(&why)) << why;
+    check(share);
+    if (testing::Test::HasFailure()) std::cerr << "---- the server's logs\n" << share.log() << "----\n";
+}
+
+// ---- What every server must do ------------------------------------------------------------------
+
+void signIn(Share& s) {
+    put(s.root() + "/file.txt", "x");
+    EXPECT_EQ(Client(s).probe(), "");
+    Options o = s.options();
+    o.password = "wrong";
+    EXPECT_EQ(Client(o).probe(), "signin");
+    o = s.options();
+    o.user.clear();
+    o.password.clear();
+    EXPECT_EQ(Client(o).probe(), "signin");
+    o = s.options();
+    o.path = "My share/none";
+    EXPECT_EQ(Client(o).probe(), "notfound");
+    if (!s.dav()) {
+        o.path = "My share/file.txt";
+        EXPECT_EQ(Client(o).probe(), "notfound");
+    }
+    s.stop();
+    EXPECT_EQ(Client(s).probe(), "unreachable");
+}
+
+void names(Share& s) {
+    const std::vector<std::string> odd = {
+        "a b (USA).iso", "caf\xc3\xa9 \xe6\x97\xa5\xe6\x9c\xac.zip", "100% #1 + more?.txt", "x%20y.bin",
+        "Tom & Jerry <3>.bin", "a; b.bin", "it's \"it\".7z",
+    };
+    const std::string dir = "/Caf\xc3\xa9 #1 & 100%";
+    fs::create_directories(s.root() + dir + "/An + inner folder");
+    for (const std::string& n : odd) {
+        const std::string path = s.root() + dir + "/" + n;
+        put(path, "in " + n);
+        const struct timespec times[2] = {{kOldTime, 0}, {kOldTime, 0}};
+        ASSERT_EQ(utimensat(AT_FDCWD, path.c_str(), times, 0), 0);
+    }
+    Client c(s);
+    ASSERT_EQ(c.probe(), "");
+    const std::vector<Entry> top = c.list("/");
+    ASSERT_EQ(top.size(), 1u);
+    EXPECT_EQ("/" + top[0].name, dir);
+    EXPECT_TRUE(top[0].dir);
+    const std::vector<Entry> l = c.list(dir);
+    EXPECT_EQ(l.size(), odd.size() + 1);
+    const Entry* inner = find(l, "An + inner folder");
+    ASSERT_TRUE(inner != nullptr);
+    EXPECT_TRUE(inner->dir);
+    EXPECT_EQ(c.list(dir + "/An + inner folder").size(), 0u);
+    for (const std::string& n : odd) {
+        const Entry* e = find(l, n);
+        EXPECT_TRUE(e != nullptr) << n;
+        if (e == nullptr) continue;
+        EXPECT_FALSE(e->dir) << n;
+        EXPECT_EQ(e->size, n.size() + 3) << n;
+        EXPECT_EQ(e->mtime, s.kind() == Kind::OldFtp ? kOldDay : kOldTime) << n;
+        EXPECT_EQ(c.read(dir + "/" + n), "in " + n);
+        Entry one;
+        EXPECT_EQ(c->stat(dir + "/" + n, &one), 0) << n;
+        EXPECT_EQ(one.size, e->size) << n;
+    }
+    Entry none;
+    EXPECT_EQ(c->stat(dir + "/none", &none), -ENOENT);
+}
+
+void reads(Share& s) {
+    const std::string data = content(300000);
+    fs::create_directories(s.root() + "/games");
+    put(s.root() + "/games/rom.bin", data);
+    put(s.root() + "/games/empty.bin", "");
+    Client c(s);
+    ASSERT_EQ(c.probe(), "");
+    EXPECT_TRUE(c.read("/games/rom.bin", 0, 1000) == data.substr(0, 1000));
+    EXPECT_TRUE(c.read("/games/rom.bin", 12345, 100000) == data.substr(12345, 100000));
+    EXPECT_TRUE(c.read("/games/rom.bin", 0, 300000) == data);
+    EXPECT_TRUE(c.read("/games/rom.bin", 299000, 5000) == data.substr(299000));   // over the end
+    EXPECT_EQ(c.read("/games/rom.bin", 300000, 10), "");                          // at the end
+    EXPECT_EQ(c.read("/games/rom.bin", 400000, 10), "");                          // past it
+    EXPECT_EQ(c.read("/games/empty.bin", 0, 10), "");
+    std::string out;
+    EXPECT_EQ(c->read("/games/none.bin", 0, 10, &out), -ENOENT);
+    // The file system over it: a whole file in the pieces the kernel asks for.
+    FsOptions fo;
+    fo.spoolDir = s.spool();
+    FsCore core(*c.b, fo, [] { return int64_t{0}; });
+    uint64_t fh = 0;
+    ASSERT_EQ(core.open("/games/rom.bin", O_RDONLY, &fh), 0);
+    std::vector<char> buf(128 * 1024);
+    std::string got;
+    for (;;) {
+        const int n = core.read(fh, buf.data(), buf.size(), got.size());
+        ASSERT_GE(n, 0);
+        if (n == 0) break;
+        got.append(buf.data(), static_cast<size_t>(n));
+    }
+    EXPECT_TRUE(got == data);
+    EXPECT_EQ(core.release(fh), 0);
+}
+
+void writes(Share& s) {
+    fs::create_directories(s.root() + "/saves");
+    put(s.root() + "/saves/old.sav", "a longer save than the new one");
+    Client c(s);
+    ASSERT_EQ(c.probe(), "");
+    EXPECT_EQ(c.upload("/saves/new #1.sav", "new"), 0);
+    EXPECT_EQ(get(s.root() + "/saves/new #1.sav"), "new");
+    EXPECT_EQ(c.upload("/saves/old.sav", "shorter"), 0);
+    EXPECT_EQ(get(s.root() + "/saves/old.sav"), "shorter");
+    EXPECT_EQ(c.upload("/saves/empty.sav", ""), 0);
+    EXPECT_TRUE(there(s.root() + "/saves/empty.sav"));
+    const std::string big = content(3 * 1024 * 1024 + 1);
+    EXPECT_EQ(c.upload("/saves/big.sav", big), 0);
+    EXPECT_TRUE(get(s.root() + "/saves/big.sav") == big);
+    EXPECT_NE(c.upload("/none/x.sav", "x"), 0);
+}
+
+// Changes in a folder that was just listed: an FTP connection is still in it then, and what is named
+// from the share's folder must not be looked for from there.
+void changes(Share& s) {
+    fs::create_directories(s.root() + "/games/games");
+    put(s.root() + "/games/a.bin", "a");
+    put(s.root() + "/games/games/a.bin", "another");
+    put(s.root() + "/games/x.sav", "old");
+    put(s.root() + "/games/x.tmp", "new");
+    Client c(s);
+    ASSERT_EQ(c.probe(), "");
+    c.list("/games");
+    EXPECT_EQ(c->removeFile("/games/a.bin"), 0);
+    EXPECT_FALSE(there(s.root() + "/games/a.bin"));
+    EXPECT_EQ(get(s.root() + "/games/games/a.bin"), "another");
+    c.list("/games");
+    EXPECT_EQ(c->makeDir("/games/new #1"), 0);
+    EXPECT_TRUE(fs::is_directory(s.root() + "/games/new #1"));
+    c.list("/games/new #1");
+    EXPECT_EQ(c->removeDir("/games/new #1"), 0);
+    EXPECT_FALSE(there(s.root() + "/games/new #1"));
+    // A save written beside the old one and renamed over it.
+    c.list("/games");
+    EXPECT_EQ(c->rename("/games/x.tmp", "/games/x.sav", false, true), 0);
+    EXPECT_EQ(get(s.root() + "/games/x.sav"), "new");
+    EXPECT_FALSE(there(s.root() + "/games/x.tmp"));
+    // Nothing to rename: what is there stays.
+    c.list("/games");
+    EXPECT_NE(c->rename("/games/none.tmp", "/games/x.sav", false, true), 0);
+    EXPECT_EQ(get(s.root() + "/games/x.sav"), "new");
+    if (s.dav()) {
+        EXPECT_EQ(c->rename("/games/games/a.bin", "/games/x.sav", false, false), -EEXIST);
+        EXPECT_EQ(c->makeDir("/games/games"), -EEXIST);
+    }
+    c.list("/games");
+    EXPECT_EQ(c->rename("/games/games", "/moved here", true, false), 0);
+    EXPECT_EQ(get(s.root() + "/moved here/a.bin"), "another");
+    // Where the server refuses to rename onto a file (configure): taken away first.
+    fs::create_directories(s.root() + "/strict");
+    put(s.root() + "/strict/y.sav", "old");
+    put(s.root() + "/strict/y.tmp", "new");
+    c.list("/strict");
+    EXPECT_EQ(c->rename("/strict/y.tmp", "/strict/y.sav", false, true), 0);
+    EXPECT_EQ(get(s.root() + "/strict/y.sav"), "new");
+    uint64_t total = 0;
+    uint64_t available = 0;
+    const int r = c->space(&total, &available);
+    EXPECT_TRUE(r == 0 || r == -ENOSYS) << r;
+}
+
+void bigFolder(Share& s) {
+    constexpr int kFiles = 3000;
+    fs::create_directories(s.root() + "/roms");
+    for (int i = 0; i < kFiles; i++) put(s.root() + "/roms/Game " + std::to_string(i) + " (USA).zip", "");
+    Client c(s);
+    ASSERT_EQ(c.probe(), "");
+    const std::vector<Entry> l = c.list("/roms");
+    EXPECT_EQ(l.size(), static_cast<size_t>(kFiles));
+    EXPECT_TRUE(find(l, "Game 0 (USA).zip") != nullptr);
+    EXPECT_TRUE(find(l, "Game 2999 (USA).zip") != nullptr);
+}
+
+}  // namespace
+
+#define ON_EVERY_SERVER(name, check)                      \
+    TEST(ShareServersDav, name) { on(Kind::Dav, check); } \
+    TEST(ShareServersFtp, name) { on(Kind::Ftp, check); } \
+    TEST(ShareServersOldFtp, name) { on(Kind::OldFtp, check); }
+
+ON_EVERY_SERVER(SignIn, signIn)
+ON_EVERY_SERVER(Names, names)
+ON_EVERY_SERVER(Reads, reads)
+ON_EVERY_SERVER(Writes, writes)
+ON_EVERY_SERVER(ChangesInAListedFolder, changes)
+ON_EVERY_SERVER(ABigFolder, bigFolder)
+
+TEST(ShareServersOldFtp, ListsWithList) {
+    on(Kind::OldFtp, [](Share& s) {
+        put(s.root() + "/a.txt", "a");
+        Client c(s);
+        EXPECT_EQ(c.list("/").size(), 1u);
+        EXPECT_EQ(c.list("/").size(), 1u);
+        const std::string sent = s.commands();
+        EXPECT_NE(sent.find("\"LIST"), std::string::npos) << sent;
+        // Asked for MLSD once, then never again.
+        EXPECT_EQ(sent.find("\"MLSD"), sent.rfind("\"MLSD")) << sent;
+    });
+}

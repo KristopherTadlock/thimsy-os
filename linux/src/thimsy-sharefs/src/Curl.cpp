@@ -69,6 +69,14 @@ size_t onData(char* p, size_t size, size_t nmemb, void* ud) {
     return n;
 }
 
+// FTP's replies, a line a call. Far more than any request here gets is dropped.
+size_t onReply(char* p, size_t size, size_t nmemb, void* ud) {
+    std::string* out = static_cast<std::string*>(ud);
+    const size_t n = size * nmemb;
+    if (out->size() + n <= 64 * 1024) out->append(p, n);
+    return n;
+}
+
 // An upload's source: the spool file from its start.
 struct Source {
     int fd = -1;
@@ -174,9 +182,13 @@ Curl::Response Curl::perform(const Request& r) {
     struct curl_slist* headers = nullptr;
     for (const std::string& h : r.headers) headers = curl_slist_append(headers, h.c_str());
     if (headers != nullptr) curl_easy_setopt(h_, CURLOPT_HTTPHEADER, headers);
-    struct curl_slist* quote = nullptr;
-    for (const std::string& q : r.quote) quote = curl_slist_append(quote, q.c_str());
-    if (quote != nullptr) curl_easy_setopt(h_, CURLOPT_QUOTE, quote);
+    struct curl_slist* commands = nullptr;
+    for (const std::string& c : r.commands) commands = curl_slist_append(commands, c.c_str());
+    if (commands != nullptr) curl_easy_setopt(h_, CURLOPT_PREQUOTE, commands);
+    if (r.keepReplies) {
+        curl_easy_setopt(h_, CURLOPT_HEADERFUNCTION, onReply);
+        curl_easy_setopt(h_, CURLOPT_HEADERDATA, &res.replies);
+    }
     if (r.body != nullptr) {
         curl_easy_setopt(h_, CURLOPT_POSTFIELDS, r.body->data());
         curl_easy_setopt(h_, CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(r.body->size()));
@@ -210,7 +222,7 @@ Curl::Response Curl::perform(const Request& r) {
     // The handle keeps pointers into this call's lists and buffers until the next reset: none of
     // them is read after perform returns.
     curl_slist_free_all(headers);
-    curl_slist_free_all(quote);
+    curl_slist_free_all(commands);
     return res;
 }
 

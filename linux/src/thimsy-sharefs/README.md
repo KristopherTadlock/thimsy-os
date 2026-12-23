@@ -102,7 +102,11 @@ order (`nano/NanoShareConfig.h` `ShareError`, the names the session writes into
 `CMakeLists.txt` is the image's (Buildroot's `cmake-package`, `linux/package/thimsy-sharefs`), linking
 libcurl and libfuse3. The `Makefile` is the host's: `make check` builds `tests/sharefs_test.cpp` (the
 command line, error codes, URLs and hrefs, PROPFIND parsing, FTP listings, the attribute cache, and
-the file system over a fake server) with AddressSanitizer and UBSan, and the program too where
-libcurl's and libfuse3's headers are installed. `tests/run.sh cxx` runs it. The session's side is
+the file system over a fake server) with AddressSanitizer and UBSan. Where libcurl's and libfuse3's
+headers are installed it also builds the program and runs `tests/servers/servers_test.cpp`: the
+requests themselves (`Curl.cpp`, `DavBackend.cpp`, `FtpBackend.cpp`) against Apache's mod_dav and
+ProFTPD, with and without MLSD, which the test starts on 127.0.0.1 and stops (Ubuntu's `apache2-bin`
+and `proftpd-core`; without them it is skipped, on GitHub it fails). The mount itself
+(`FuseGlue.cpp`, `main.cpp`) needs a device. `tests/run.sh cxx` runs all of it. The session's side is
 tested in `linux/src/thimsy-session/tests/share_mounts_test.cpp` and its E2E (`WebdavShare`,
 `WebdavShareRefused`, `WebdavShareStillReaching`, `WebdavWithoutTheClient`, with a script standing in for this program).

@@ -363,6 +363,16 @@ TEST(SharefsFtp, UnixAndDosList) {
     EXPECT_EQ(e[7].mtime, static_cast<time_t>(1768491900));
 }
 
+TEST(SharefsFtp, Replies) {
+    // What a rename the server refused looks like: the old name taken, the new one not.
+    const std::string refused = "250 CWD ok\r\n350 File exists, ready for destination\r\n550 x 350 : denied\r\n";
+    EXPECT_TRUE(hasReply(refused, 350));
+    EXPECT_TRUE(hasReply(refused, 250));
+    EXPECT_TRUE(hasReply(refused, 550));
+    EXPECT_FALSE(hasReply("250 CWD ok\r\n550 x 350 : no such file\r\n", 350));
+    EXPECT_FALSE(hasReply("", 350));
+}
+
 // ---- The attribute cache -------------------------------------------------------------------------
 
 namespace {

@@ -2715,7 +2715,9 @@ and its Java check the same way. Tests skip when what they need is missing; with
 with `THIMSY_NEED_JAVA=1` the Java checks do, and with `THIMSY_NEED_FONTS=1` the
 text width checks (`tests/unit/test_text_fit.py`; `scripts/ci_fonts.sh`). In the
 C++ suites `THIMSY_NEED_FFMPEG=1` does the same for the media tests (`media_test`,
-`media_apps_ffmpeg_test`), which need FFmpeg 6.1 or later with its encoders.
+`media_apps_ffmpeg_test`), which need FFmpeg 6.1 or later with its encoders, and
+`THIMSY_NEED_SHARE_SERVERS=1` for the WebDAV and FTP requests' test, which starts
+Apache and ProFTPD on 127.0.0.1 (`linux/src/thimsy-sharefs/tests/servers`).
 
 Some tests read an AOSP tree: the NanoHotkeys engine fixture (it links
 NanoJson), the daemon compile, the policy and Settings Java, Nano host programs

@@ -55,6 +55,8 @@
 # (not in git) where they are missing; without it they are skipped, and the last line names the files.
 # THIMSY_NEED_FFMPEG=1 (as on GitHub) fails cxx where the media tests cannot be built (FFmpeg 6.1's
 # development files) or lack an encoder; without it they are left out or skipped.
+# THIMSY_NEED_SHARE_SERVERS=1 (as on GitHub) fails cxx where thimsy-sharefs's requests cannot be tried
+# against real servers (Ubuntu's apache2-bin and proftpd-core); without it that test is skipped.
 # THIMSY_PYTHON picks the interpreter of the nano and linux modes (default python3; "py -3.12" on
 # Windows).
 # AOSP=<tree>, THIMSY_TEST_AOSP=1, AOSP_GIT=<checkout>, THIMSY_REQUIRE_AOSP=1: the AOSP tree some tests read, see below.
@@ -242,8 +244,8 @@ case "$mode" in
     suite thimsy-charge thimsy-padd -C linux/src/thimsy-charge check O="$out/thimsy-charge"
     # thimsy-update (CU-UPDATER) is about thimsy-session's size and runs under its guard class.
     suite thimsy-update thimsy-session -C linux/src/thimsy-update check O="$out/thimsy-update"
-    # thimsy-sharefs (CU-WEBDAV) likewise: its cores' tests, and the program where libcurl's and
-    # libfuse3's headers are installed.
+    # thimsy-sharefs (CU-WEBDAV) likewise: its cores' tests, and where libcurl's and libfuse3's headers
+    # are installed the program, and its requests against servers of the test's own.
     suite thimsy-sharefs thimsy-session -C linux/src/thimsy-sharefs check O="$out/thimsy-sharefs"
     # thimsy-stage: thimsy-session's pattern and size (its unit tests and the Python E2E).
     suite thimsy-stage thimsy-session -C linux/src/thimsy-stage check O="$out/thimsy-stage"

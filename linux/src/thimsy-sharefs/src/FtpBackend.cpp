@@ -139,10 +139,14 @@ class FtpBackend : public Backend {
     int rename(const std::string& from, const std::string& to, bool dir, bool replace) override {
         if (badPath(from) || badPath(to)) return -EINVAL;
         const std::vector<std::string> move = {"RNFR " + ftpCommandPath(ep_, from), "RNTO " + ftpCommandPath(ep_, to)};
-        const int r = commands(move);
+        Curl::Response last;
+        const int r = commands(move, &last);
         if (r == 0 || !replace || dir) return r;
         // Some servers refuse to rename onto a file that exists: take it away, then rename. If the
-        // rename still fails, the file being renamed is still there under its old name.
+        // rename still fails, the file being renamed is still there under its old name. Only when the
+        // server took the old name (350) and refused the new one: with the old name gone, or no answer
+        // to the rename (it may be done), the file taken away could be the only one.
+        if (last.code != CURLE_QUOTE_ERROR || !hasReply(last.replies, 350)) return r;
         if (commands({"DELE " + ftpCommandPath(ep_, to)}) != 0) return r;
         return commands(move);
     }
@@ -184,14 +188,16 @@ class FtpBackend : public Backend {
         return 0;
     }
 
-    // Commands only, no transfer, from the sign-in folder (the URL names no folder, so curl changes
-    // to none before or after them).
-    int commands(const std::vector<std::string>& cmds) {
+    // Commands only, no transfer, from the sign-in folder: the URL names no folder, so curl first goes
+    // back there from wherever the last request was. The commands' paths are relative to it.
+    int commands(const std::vector<std::string>& cmds, Curl::Response* last = nullptr) {
         Curl::Request q;
         q.url = ep_.scheme + "://" + ep_.authority + "/";
-        q.quote = cmds;
+        q.commands = cmds;
         q.noBody = true;
+        q.keepReplies = last != nullptr;
         const Curl::Response r = curl_.perform(q);
+        if (last != nullptr) *last = r;
         if (r.code == CURLE_OK) return 0;
         if (r.code == CURLE_QUOTE_ERROR) return -errnoForReply(r.status);
         return -errnoForCurl(r.code);

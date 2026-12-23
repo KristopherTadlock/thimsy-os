@@ -11,8 +11,11 @@
 # (linux/src/libthimsy-shade's check-gl).
 # libsdl2-dev: the dev images' test programs are compiled (linux/tools/gpu-lock-test and overlay-z).
 # zstd, unzip, xz-utils: the mods read and write the image's payloads with them (tests/e2e/modrun.py).
+# apache2-bin, proftpd-core: a WebDAV and an FTP server, which thimsy-sharefs's test starts itself on
+# 127.0.0.1 (linux/src/thimsy-sharefs/tests/servers). Masked, so ProFTPD's package starts none of its own.
 set -euo pipefail
 
+sudo systemctl mask proftpd.service proftpd.socket
 sudo apt-get update -q
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
   build-essential cmake pkg-config python3 util-linux busybox-static glslang-tools device-tree-compiler locales \
@@ -22,5 +25,6 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommend
   libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
   libarchive-dev libasound2-dev libfuse3-dev libpoppler-cpp-dev libgtest-dev \
   libtinyxml2-dev libjpeg-turbo8-dev libwebp-dev libgif-dev libavif-dev libdbus-1-dev \
-  libglib2.0-dev libsdl2-dev
+  libglib2.0-dev libsdl2-dev \
+  apache2-bin proftpd-core
 sudo locale-gen de_DE.UTF-8
