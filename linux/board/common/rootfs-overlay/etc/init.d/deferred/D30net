@@ -25,6 +25,10 @@
 # deferred-done): Nano's switches and the session's wake always do what they
 # ask.
 #
+# Whether the device has Wi-Fi at all (sys.thimsy.net.wifi) is thimsy-session's
+# to say (its Wlan module), not this script's: it runs once, too early for a
+# slow driver and never for a stick plugged in later.
+#
 # Stop waits for udhcpc to end before its pidfile goes (CU-NET-WIFI-3):
 # udhcpc removes its -p file as it exits, so an old one that outlived the
 # stop would remove the pidfile of the one the next start runs.
@@ -208,22 +212,8 @@ save_default_mtu() {
 	printf '%s\n' "$m" > "$NET_RUN/mtu.$IFACE"
 }
 
-# Wireless Debugging's row shows only where Wi-Fi exists (parity-14):
-# sys.thimsy.net.wifi=1 when a wlan interface is there, else 0. Through
-# thimsy-prop, as D15swap's keys: nano may write the props folder, and a link
-# planted under the name would be written through with root's rights.
-publish_wifi_cap() {
-	_v=0
-	for _i in "$R"/sys/class/net/wlan*; do
-		[ -e "$_i" ] && _v=1
-	done
-	"$PROP" set sys.thimsy.net.wifi "$_v" > /dev/null 2>&1 ||
-		thimsy_log $TAG "sys.thimsy.net.wifi was not set"
-}
-
 case ${1:-start} in
 start)
-	publish_wifi_cap
 	"$IP" link set lo up 2>/dev/null || thimsy_log $TAG "loopback not set up"
 	# The image's name, only while the kernel has none: thimsy-session's
 	# SystemName module sets it from System Name before rcD runs (W40-C9).

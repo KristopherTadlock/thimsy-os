@@ -61,6 +61,13 @@ inline bool continuesByItself(Page p) { return p == Page::Done; }
 // which moves them, is left out then (the settings have the same moves).
 inline bool mayMoveFiles(Result r) { return r != Result::Running; }
 
+// The page after `next` was chosen (going on) or `prev` (going back), on a device with or without
+// Wi-Fi: without it the Wi-Fi page is left out. Going on lands on the globe (the date and time page
+// asks the internet for the zone), going back on the page before Wi-Fi.
+inline int skipWifiPage(int page, bool hasWifi, int wifiPage, int instead) {
+    return page == wifiPage && !hasWifi ? instead : page;
+}
+
 // The steps of the microSD moves' page (NanoMenu::mSetupMovePhase), in this order: ES-DE's move, the
 // emulators' settings brought in step with the card, the emulator files' move.
 enum MoveStep : int { kMoveStart = 0, kMoveEsde = 1, kMoveNext = 2, kMoveEmulators = 3, kMoveDone = 4, kMoveSettings = 5 };

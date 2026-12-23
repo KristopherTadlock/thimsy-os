@@ -92,6 +92,8 @@ constexpr Condition marker(const char* name) { return Condition{Source::Marker, 
 constexpr Condition deviceFlag(const char* name) { return Condition{Source::DeviceFlag, name, false}; }
 constexpr Condition deviceCount(const char* name) { return Condition{Source::DeviceCount, name, false}; }
 constexpr Condition runtimeKey(const char* key) { return Condition{Source::RuntimeKey, key, false}; }
+constexpr Condition runtimeKeyNotOff(const char* key) { return Condition{Source::RuntimeKeyNotOff, key, false}; }
+constexpr Condition anyRadio(const char* wifiKey) { return Condition{Source::AnyRadio, wifiKey, false}; }
 constexpr Condition hookAction(const char* action) { return Condition{Source::HookAction, action, false}; }
 constexpr Condition shaders() { return Condition{Source::Shaders, "", false}; }
 constexpr Condition memAbove(long kb) { return Condition{Source::MemAbove, "", false, kb}; }
@@ -108,7 +110,7 @@ constexpr Rule kRules[] = {
     {Cap::FactoryReset, marker("factory-reset"), kNone, "SESSION-SYS: the FactoryReset module and S00base's wipe"},
     // The Reset Options row runs Android's cmd wifi and bluetooth_manager; Linux's radios are
     // SystemActions', behind SEAM-SYS's Radios seam.
-    {Cap::ResetRadios, define("NANO_FEATURE_RESET_RADIOS", kFeatureResetRadios), kNone, "SEAM-SYS: the Radios seam"},
+    {Cap::ResetRadios, define("NANO_FEATURE_RESET_RADIOS", kFeatureResetRadios), anyRadio("sys.thimsy.net.wifi"), "SEAM-SYS: the Radios seam, where the device has a radio"},
     {Cap::RebootRecovery, never(), kNone, "no recovery system (updates are A/B: UPDATER)"},
     {Cap::RebootSafeMode, marker("safe-mode"), kNone, "SESSION-SYS: the one-boot safe mode"},
     {Cap::RebootAndroid, never(), kNone, "no Android home"},
@@ -146,7 +148,7 @@ constexpr Rule kRules[] = {
     {Cap::Syncthing, marker("syncthing"), kNone, "SYNCTHING"},
     {Cap::Swap, marker("swap"), kNone, "SESSION-SYS: D15swap"},
     {Cap::SpeakerEq, marker("speaker-eq"), kNone, "EQ: the ALSA plugin"},
-    {Cap::AirplaneMode, define("NANO_FEATURE_AIRPLANE", kFeatureAirplane), kNone, "SEAM-SYS: persist.thimsy.airplane"},
+    {Cap::AirplaneMode, define("NANO_FEATURE_AIRPLANE", kFeatureAirplane), anyRadio("sys.thimsy.net.wifi"), "SEAM-SYS: persist.thimsy.airplane, where the device has a radio to turn off"},
     {Cap::WebBrowser, marker("web-browser"), kNone, "BROWSER"},
     {Cap::BrowserTabs, marker("web-browser"), memAbove(android::lowmem::kLowMemKb), "BROWSER"},
     {Cap::ScreenMap, marker("screen-map"), kNone, "SCREENMAP"},
@@ -180,7 +182,8 @@ constexpr Rule kRules[] = {
     {Cap::SecondScreenApps, never(), kNone, "DUAL-2b: an app moves when the session re-targets its lease, after OQ-LEASES' device check (CU-DUAL-15)"},
     {Cap::ControlCenter, deviceCount("panels"), runtimeKey("sys.thimsy.display.panels_split"), "DUAL-PANEL-b3: the session splits the two panels at a game's launch, the overlay draws on the bottom one's lease (CU-DUAL-PANEL-5, -7)"},
     {Cap::AppOrientation, marker("app-orientation"), kNone, "ORIENT: per-app output rotation (plan item 20)"},
-    {Cap::WirelessDebugging, marker("usb-debugging"), runtimeKey("sys.thimsy.net.wifi"), "DEBUG: SSH over Wi-Fi, where a Wi-Fi interface exists (parity-14)"},
+    {Cap::WirelessDebugging, marker("usb-debugging"), runtimeKeyNotOff("sys.thimsy.net.wifi"), "DEBUG: SSH over Wi-Fi, where the device has Wi-Fi (parity-14)"},
+    {Cap::Wifi, runtimeKeyNotOff("sys.thimsy.net.wifi"), kNone, "the session's Wlan module: 0 once it is sure there is no Wi-Fi, built in or on USB"},
 };
 constexpr size_t kRuleCount = sizeof(kRules) / sizeof(kRules[0]);
 static_assert(kRuleCount == static_cast<size_t>(Cap::Count), "every capability needs a Linux rule");
@@ -224,7 +227,7 @@ std::string family() {
     return f;
 }
 
-// A condition that does not change while Nano runs (every source but RuntimeKey).
+// A condition that does not change while Nano runs (every source followsKey is false for).
 bool evalFixed(const Condition& c) {
     switch (c.source) {
     case Source::None:
@@ -260,6 +263,8 @@ bool evalFixed(const Condition& c) {
         return android::lowmem::memTotalKb(text) > c.threshold;
     }
     case Source::RuntimeKey:
+    case Source::RuntimeKeyNotOff:
+    case Source::AnyRadio:
         return false;   // never fixed: kept by an observer
     }
     return false;
@@ -268,12 +273,14 @@ bool evalFixed(const Condition& c) {
 class LinuxCapabilities : public nanoplat::Capabilities {
  public:
     LinuxCapabilities() {
+        const bool bluetooth = truthy(getProp("ro.thimsy.device.bluetooth"));
         for (size_t i = 0; i < kRuleCount; ++i) {
             const Condition* conds[2] = {&kRules[i].first, &kRules[i].second};
             for (int k = 0; k < 2; ++k) {
                 const Condition& c = *conds[k];
                 std::atomic<int8_t>* slot = &state_[i][k];
-                if (c.source != Source::RuntimeKey) {
+                const Source source = c.source;
+                if (!followsKey(source)) {
                     slot->store(evalFixed(c) ? 1 : 0, std::memory_order_relaxed);
                     continue;
                 }
@@ -283,11 +290,11 @@ class LinuxCapabilities : public nanoplat::Capabilities {
                 // overwritten by the older value the read returned.
                 slot->store(-1, std::memory_order_relaxed);
                 observers_.push_back(nanocompat::addPropertyObserver(
-                    c.name, [slot](std::string_view, std::string_view value) {
-                        slot->store(truthy(value) ? 1 : 0, std::memory_order_relaxed);
+                    c.name, [slot, source, bluetooth](std::string_view, std::string_view value) {
+                        slot->store(keyAnswer(source, value, bluetooth) ? 1 : 0, std::memory_order_relaxed);
                     }));
                 int8_t unknown = -1;
-                slot->compare_exchange_strong(unknown, truthy(getProp(c.name)) ? 1 : 0,
+                slot->compare_exchange_strong(unknown, keyAnswer(source, getProp(c.name), bluetooth) ? 1 : 0,
                                               std::memory_order_relaxed);
             }
         }
@@ -325,6 +332,18 @@ size_t ruleCount() {
     return kRuleCount;
 }
 
+bool followsKey(Source source) {
+    return source == Source::RuntimeKey || source == Source::RuntimeKeyNotOff || source == Source::AnyRadio;
+}
+
+bool keyAnswer(Source source, std::string_view value, bool bluetooth) {
+    const bool off = value == "0" || value == "false";
+    if (source == Source::RuntimeKey) return truthy(value);
+    if (source == Source::RuntimeKeyNotOff) return !off;
+    if (source == Source::AnyRadio) return bluetooth || !off;
+    return false;
+}
+
 const char* sourceName(Source source) {
     switch (source) {
     case Source::None: return "none";
@@ -335,6 +354,8 @@ const char* sourceName(Source source) {
     case Source::DeviceFlag: return "device flag";
     case Source::DeviceCount: return "device count";
     case Source::RuntimeKey: return "runtime key";
+    case Source::RuntimeKeyNotOff: return "runtime key not 0";
+    case Source::AnyRadio: return "any radio";
     case Source::HookAction: return "hook action";
     case Source::Shaders: return "shaders shipped";
     case Source::MemAbove: return "memory above the low-memory cutoff";

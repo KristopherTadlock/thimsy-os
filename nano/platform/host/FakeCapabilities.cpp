@@ -126,6 +126,7 @@ const char* capName(nanoplat::Cap cap) {
     case Cap::ControlCenter: return "ControlCenter";
     case Cap::AppOrientation: return "AppOrientation";
     case Cap::WirelessDebugging: return "WirelessDebugging";
+    case Cap::Wifi: return "Wifi";
     case Cap::Count: return "";
     }
     return "";

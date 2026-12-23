@@ -20,7 +20,7 @@
 // row. Header only, plain C++, no Android headers, no global state, so the unit tests
 // (test/unit/menu_rows_caps_test.cpp) hold them on both builds. The callers fill RowCaps from
 // nanoplat::get() (NanoPlatform.h), as NanoSettingRows.h's ListCaps; the firmware answers true for
-// all five, so Android's rows are unchanged.
+// all of them, so Android's rows are unchanged.
 #pragma once
 
 #include <string.h>
@@ -35,6 +35,9 @@ struct RowCaps {
     bool webBrowser = true;      // nanoplat::Cap::WebBrowser
     bool appOrientation = true;  // nanoplat::Cap::AppOrientation
     bool slideSwitch = true;     // nanoplat::Cap::SlideSwitch
+    // nanoplat::Cap::Wifi. It changes while Nano runs (a USB stick), so only featureRowShown asks it,
+    // with fresh answers; mRowCaps keeps the construction's.
+    bool wifi = true;
 };
 
 // The platform's answers for these rows, from anything with has(Cap): nanoplat::Platform (the menu's
@@ -48,6 +51,7 @@ inline RowCaps rowCapsFrom(const Caps& caps) {
     r.webBrowser = caps.has(Cap::WebBrowser);
     r.appOrientation = caps.has(Cap::AppOrientation);
     r.slideSwitch = caps.has(Cap::SlideSwitch);
+    r.wifi = caps.has(Cap::Wifi);
     return r;
 }
 
@@ -55,13 +59,17 @@ inline RowCaps rowCapsFrom(const Caps& caps) {
 
 // A static settings row whose backend is a capability (ps3FeatureRowAvailable): Quick Resume (Game
 // Settings) needs Cap::QuickResume; the Network column's Internet Browser, Internet Search and
-// Default Browser need Cap::WebBrowser. Every other row: true (its own checks decide).
+// Default Browser need Cap::WebBrowser; Network Settings' Internet Connection (the Wi-Fi switch) and
+// Internet Connection Settings (its networks) need Cap::Wifi. The connection's test and status stay: a
+// device without Wi-Fi may have a wired network. Every other row: true (its own checks decide).
 inline bool featureRowShown(const char* name, const RowCaps& caps) {
     if (!name) return true;
     if (!strcmp(name, "Quick Resume")) return caps.quickResume;
     if (!strcmp(name, "Internet Browser") || !strcmp(name, "Internet Search") ||
         !strcmp(name, "Default Browser"))
         return caps.webBrowser;
+    if (!strcmp(name, "Internet Connection") || !strcmp(name, "Internet Connection Settings"))
+        return caps.wifi;
     return true;
 }
 

@@ -27,7 +27,8 @@
 //   - a device key, ro.thimsy.device.<name>, which thimsy-prop boot derives from a device.json block
 //     (docs/linux/IMPLEMENTATION.md B.9 "Device keys"): a flag ("true", "1", "yes" or "on") or a
 //     count of at least 2;
-//   - a runtime key (sys.thimsy.*), "1" while the system offers the feature;
+//   - a runtime key (sys.thimsy.*), "1" while the system offers the feature, or, for the Wi-Fi rows,
+//     anything but "0" (unset: not known yet, so shown);
 //   - the family hook offering an action (its "# thimsy-hook-actions:" line);
 //   - the global shaders shipped (W26-shaders);
 //   - MemTotal above a cutoff (memAbove: the low-memory rule, NanoLowMem.h; THIMSY_MEMINFO
@@ -41,6 +42,7 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include "NanoPlatform.h"
 
@@ -65,6 +67,8 @@ enum class Source {
     DeviceFlag,    // ro.thimsy.device.<name> is "true", "1", "yes" or "on"
     DeviceCount,   // ro.thimsy.device.<name> is a number of at least 2
     RuntimeKey,    // the key <name> is "1" (or "true")
+    RuntimeKeyNotOff,  // the key <name> is not "0" (or "false"): unset counts as on
+    AnyRadio,      // RuntimeKeyNotOff on the Wi-Fi key <name>, or the device has Bluetooth
     HookAction,    // the family hook's "# thimsy-hook-actions:" line lists <name>
     Shaders,       // globalShadersShipped()
     MemAbove,      // /proc/meminfo's MemTotal is above `threshold` kB (NanoLowMem.h)
@@ -85,6 +89,11 @@ struct Rule {
 const Rule* ruleFor(nanoplat::Cap cap);
 // How many rules the table has (Cap::Count once every capability has one).
 size_t ruleCount();
+// Whether the source is one a runtime key answers, followed while Nano runs.
+bool followsKey(Source source);
+// What such a source answers for its key's value ("" for unset). `bluetooth`: the device has Bluetooth
+// (ro.thimsy.device.bluetooth), which only AnyRadio asks. False for every other source.
+bool keyAnswer(Source source, std::string_view value, bool bluetooth);
 // "marker", "runtime key", ...: a Source's name in the docs' table.
 const char* sourceName(Source source);
 // Where the marker `name` is looked for: THIMSY_FEATURES_DIR (tests), else

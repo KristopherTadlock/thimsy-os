@@ -435,13 +435,15 @@ int ccActState(int act, bool sleeping) {
 // Linux (PADD-MOUSE; CU-PADD-MOUSE-1). Shader and Gamma EQ show where the platform has them, as their
 // rows in Settings do, and Split Bright where the platform keeps the setting. A hidden tile leaves its
 // slot empty and takes no tap. The answer reads no file or key and does not change while the Control
-// Center runs, so the static cache needs no stamp for it.
+// Center runs, so the static cache needs no stamp for it; but for Wi-Fi, shown where the device has it
+// (Cap::Wifi), which a USB stick brings and takes: ccStaticSignature stamps it.
 bool ccTileShown(int act) {
     if (act == A_PERF)  return nanoplat::get().has(nanoplat::Cap::CpuProfiles);
     if (act == A_MOUSE) return nanoplat::get().has(nanoplat::Cap::MouseMode);
     if (act == A_SHOT)  return nanoseam::controlcenter::canScreenshot();
     if (act == A_SHADER) return nanoplat::get().has(nanoplat::Cap::GlobalShaders);
     if (act == A_EQ)    return nanoplat::get().has(nanoplat::Cap::SpeakerEq);
+    if (act == A_WIFI)  return nanoplat::get().has(nanoplat::Cap::Wifi);
     if (act == A_SPLITBRI)
         return nanoplat::get().settings->supports(nanoplat::SettingSource::kProp,
                                                   "persist.gammaos.multidisplay.split_brightness");
@@ -841,6 +843,8 @@ NanoMenu::CcStaticSig NanoMenu::ccStaticSignature() const {
     s.h = mHeight;
     for (int i = 0; i < 8; i++)
         s.tile[i] = (uint8_t)ccActState(CC_TILE[i].act, mCcSleeping);
+    // Wi-Fi's tile (index 7) is left out while the device has no Wi-Fi (ccTileShown).
+    if (!ccTileShown(A_WIFI)) s.tile[7] = 3;
     // The A_SHOT tile (index 6) is baked as "Close App" while a grid-launched bottom app runs; give it a
     // distinct signature value so the cache re-bakes when that state flips (ccActState(A_SHOT) is always 0).
     if (!mCcBottomApp.empty()) s.tile[6] = 3;

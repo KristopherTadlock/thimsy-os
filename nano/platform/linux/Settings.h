@@ -43,7 +43,7 @@
 //   persist.thimsy.bluetooth.enabled: "1", else "0"); a write of 1 or true, 0 or false is the system
 //   actions' setWifiEnabled or setBluetoothEnabled, the action Nano's own switches take, and nothing
 //   when the switch is already there. Bluetooth is supported only when ro.thimsy.device.bluetooth is
-//   true, and neither radio without the system actions.
+//   true, Wi-Fi only with Cap::Wifi, and neither radio without the system actions.
 // - The fragment tables (CU-REG-NANO; docs/linux/IMPLEMENTATION.md "Catch-up registries"): rows each
 //   work package adds in settings.d/<package>.inc (settings.d/README.md), for any of the four stores.
 //   A row names the property the setting is kept in (the key itself by default), how the stored

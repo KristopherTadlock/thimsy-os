@@ -1,5 +1,5 @@
 // Rows show only where their backend is in the image (Linux parity plan item 6; NanoMenuRowRules.h;
-// docs/linux/DECISIONS.md CU-ROWS-1 to 3): the five row gates with each capability false and with
+// docs/linux/DECISIONS.md CU-ROWS-1 to 3): the row gates with each capability false and with
 // all true (the firmware's answers: Android unchanged), Quick Resume's stored switch, and the Home
 // Categories rules for a category the platform leaves no row. Plain C++: also built and run on the host.
 
@@ -23,10 +23,11 @@ RowCaps capsWithout(const std::string& off) {
     if (off == "WebBrowser") c.webBrowser = false;
     if (off == "AppOrientation") c.appOrientation = false;
     if (off == "SlideSwitch") c.slideSwitch = false;
+    if (off == "Wifi") c.wifi = false;
     return c;
 }
 
-const char* const kCaps[] = {"QuickResume", "KeepRunning", "WebBrowser", "AppOrientation", "SlideSwitch"};
+const char* const kCaps[] = {"QuickResume", "KeepRunning", "WebBrowser", "AppOrientation", "SlideSwitch", "Wifi"};
 
 // The Home Categories order as mCatOrder holds it: id, Shown.
 using Order = std::vector<std::pair<std::string, bool>>;
@@ -49,7 +50,8 @@ struct EmptyIds {
 // The firmware answers true for every capability: every gated row shows, as before.
 TEST(MenuRowsCaps, AllCapsShowEveryRow) {
     const RowCaps all;
-    for (const char* row : {"Quick Resume", "Internet Browser", "Internet Search", "Default Browser"})
+    for (const char* row : {"Quick Resume", "Internet Browser", "Internet Search", "Default Browser",
+                            "Internet Connection", "Internet Connection Settings"})
         EXPECT_TRUE(featureRowShown(row, all)) << row;
     EXPECT_TRUE(quickResumeSwitchShown(all));
     EXPECT_TRUE(keepRunningOffered(all));
@@ -95,6 +97,16 @@ TEST(MenuRowsCaps, BrowserRowsNeedTheCap) {
     EXPECT_TRUE(featureRowShown("Quick Resume", c));
 }
 
+// Without Cap::Wifi: the Wi-Fi switch and its networks go; what a wired network needs too stays.
+TEST(MenuRowsCaps, WifiRowsNeedTheCap) {
+    const RowCaps c = capsWithout("Wifi");
+    for (const char* row : {"Internet Connection", "Internet Connection Settings"})
+        EXPECT_FALSE(featureRowShown(row, c)) << row;
+    for (const char* row : {"Internet Connection Test", "Settings and Connection Status List",
+                            "Network Settings", "Network Shares", "System Update", "Internet Browser"})
+        EXPECT_TRUE(featureRowShown(row, c)) << row;
+}
+
 // Without Cap::AppOrientation: neither Screen Orientation row; with it, only over an app.
 TEST(MenuRowsCaps, AppOrientationNeedsTheCapAndAnApp) {
     EXPECT_FALSE(appOrientationRowShown(true, capsWithout("AppOrientation")));
@@ -119,6 +131,7 @@ TEST(MenuRowsCaps, EachCapHidesOnlyItsRows) {
         EXPECT_EQ(keepRunningOffered(c), o != "KeepRunning") << off;
         EXPECT_EQ(appOrientationRowShown(true, c), o != "AppOrientation") << off;
         EXPECT_EQ(slideBehaviourShown(false, c), o != "SlideSwitch") << off;
+        EXPECT_EQ(featureRowShown("Internet Connection", c), o != "Wifi") << off;
         // A row no capability gates always shows.
         EXPECT_TRUE(featureRowShown("System Information", c)) << off;
     }

@@ -580,7 +580,7 @@ A derived key is written only when the block yields it; a block that is absent w
 | `DualStack` | device key `panels` (two) and runtime key `sys.thimsy.display.panels_split` | DUAL-PANEL-c: the per-app Dual-Stack Display row; a listed game gets one lease of both panels (CU-DUAL-PANEL-8) and the plane hook stacks them, the frame's top half on one CRTC and the rest on the other (CU-DUAL-PANEL-9). Without the session's split the row hides (CU-DUAL-PANEL-4) |
 | `SystemSettingsApp` | never | Nano's menus are the only settings |
 | `FactoryReset` | marker `factory-reset` | SESSION-SYS: the FactoryReset module and S00base's wipe |
-| `ResetRadios` | define `NANO_FEATURE_RESET_RADIOS` | SEAM-SYS: the Radios seam |
+| `ResetRadios` | define `NANO_FEATURE_RESET_RADIOS` and a radio: Bluetooth (`ro.thimsy.device.bluetooth`) or `sys.thimsy.net.wifi` not `0` | SEAM-SYS: the Radios seam |
 | `RebootRecovery` | never | no recovery system (updates are A/B: UPDATER) |
 | `RebootSafeMode` | marker `safe-mode` | SESSION-SYS: the one-boot safe mode |
 | `RebootAndroid` | never | no Android home |
@@ -613,7 +613,7 @@ A derived key is written only when the block yields it; a block that is absent w
 | `Syncthing` | marker `syncthing` | SYNCTHING: the syncthing package, whose daemon is the pack on the data partition (written, uncompiled) |
 | `Swap` | marker `swap` | SESSION-SYS: D15swap |
 | `SpeakerEq` | marker `speaker-eq` | EQ: the ALSA plugin |
-| `AirplaneMode` | define `NANO_FEATURE_AIRPLANE` | SEAM-SYS: persist.thimsy.airplane |
+| `AirplaneMode` | define `NANO_FEATURE_AIRPLANE` and a radio, as `ResetRadios`: with neither there is nothing to turn off | SEAM-SYS: persist.thimsy.airplane |
 | `WebBrowser` | marker `web-browser` | BROWSER: thimsy-cog installs it (parity item 18, CU-BROWSER) |
 | `BrowserTabs` | marker `web-browser` and MemTotal above 1300000 kB (`memAbove`, `nano/NanoLowMem.h`) | BROWSER: Cog's tabs; at or below Android's cutoff one page |
 | `ScreenMap` | marker `screen-map` | SCREENMAP |
@@ -625,7 +625,8 @@ A derived key is written only when the block yields it; a block that is absent w
 | `Bfi` | marker `bfi` | BFI: the plane hook's black frames |
 | `RefreshLock` | marker `refresh-lock` | PLANE-DISPLAY installs it with the hook's half; Nano's half is DISPLAY-2's (CU-DISPLAY-2-9) |
 | `UsbDebugging` | marker `usb-debugging` and runtime key `sys.thimsy.usb.supported` | DEBUG: SSH over the gadget's NCM link (parity-14, CU-PARITY-14) |
-| `WirelessDebugging` | marker `usb-debugging` and runtime key `sys.thimsy.net.wifi` | DEBUG: SSH over Wi-Fi on an allowed network (parity-14) |
+| `WirelessDebugging` | marker `usb-debugging` and runtime key `sys.thimsy.net.wifi` not `0` | DEBUG: SSH over Wi-Fi on an allowed network (parity-14) |
+| `Wifi` | runtime key `sys.thimsy.net.wifi` not `0`: unset, before the session is sure, shows | the session's Wlan module (`linux/docs/session.md`). Gates the Quick Menu's Wi-Fi switch (and global `wifi_on`), the Control Center's tile, Network Settings > Internet Connection and Internet Connection Settings, the Settings tree's Wi-Fi and the setup's Wi-Fi page. It changes while Nano runs (a USB stick), so it is asked when a menu is built and never kept |
 | `UsbRoleSwitch` | runtime key `sys.thimsy.usb.role_switch` | Recorded exception on the ARC (fixed role, no Type-C controller); contract for a later device in linux/docs/session.md (parity-14) |
 | `TouchViz` | device flag `ro.thimsy.device.touch` and marker `touch-viz` (thimsy-nano) | TOUCH-VIZ: Nano draws Show Touches / Pointer Location (parity-13), where device.json's `touch.present` is true |
 | `ExternalDisplay` | runtime key `sys.thimsy.display.external` | DISP-OUT: Nano on the external output |

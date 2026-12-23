@@ -3897,6 +3897,7 @@ private:
     // mPs3CatsStale from the threadLoop scan pickup, applied at the XMB root.
     void rebuildPs3CatsPreserveSel();
     bool mPs3CatsStale = false;
+    bool mQuickWifiShown = true;   // Cap::Wifi as the Quick Menu's rows were built (a USB stick changes it)
     // Runtime item from a static DATA node. hidePrefix (when non-empty) is the compound-id path of
     // this item's PARENT ("<catId>/.../"), so the item's own compound id ("<hidePrefix><name>") can
     // be stored in payloadStr for the show/hide feature; empty leaves payloadStr untouched.

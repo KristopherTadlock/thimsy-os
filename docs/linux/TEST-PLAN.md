@@ -765,3 +765,11 @@ What GitHub Actions showed is in DECISIONS.md CU-TURN-10. vkms has no AFBC, no V
 - [ ] 7. FBNeo (`sf2`, `kof98`), a GBA game on mGBA and a SNES game on bsnes each start; each core's name and version is in RetroArch's log.
 - [ ] 8. Start a theme download in the Theme Downloader, leave it, and start a game at once: the game starts and no `nano` crash is in the log (CU-FIRST-IMAGE-7). Again with a game of the same app parked by Keep Running: it closes, then the new game starts. On Android too, once nano-144 has it.
 - [ ] 9. The browser opens an https page (example.org) and plays a video (libsoup's TLS and GStreamer's GL library, CU-FIRST-IMAGE-9). Also open three tabs and switch between them: each fills the panel, on a turned panel too.
+
+### A device without Wi-Fi (Cap::Wifi, PA-323): written, uncompiled; device checks owed
+
+- [ ] 1. RG ARC-S, first boot: wait 15 s at the language page. The setup goes from the language straight to the time zone, and back again; it ends as usual. `thimsy-prop get sys.thimsy.net.wifi` says `0`.
+- [ ] 2. RG ARC-S, 15 s after a boot: no Wi-Fi in the Quick Menu (also in the DSi, Minima and ES-DE looks), no Internet Connection or Internet Connection Settings under Network Settings, no Airplane Mode, no Wireless Debugging. Internet Connection Test, Network Shares, Syncthing, System Update and the scraper are still there.
+- [ ] 3. RG ARC-D: all of them are there right after a boot, with Wi-Fi off, after a sleep, and after `rmmod rtw88_8821cs` (a crashed driver), also when `D30net` is run again then. The key stays `1`.
+- [ ] 4. RG ARC-S with a USB Wi-Fi stick whose driver was loaded by hand (nothing loads modules when a device is plugged in): the rows come at once at the home, and go about 10 s after it is pulled. After a sleep with the stick in, they are still there.
+- [ ] 5. A device with a second panel and Wi-Fi: the Control Center's Wi-Fi tile is there, and turning Wi-Fi off leaves it.

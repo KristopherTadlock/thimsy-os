@@ -809,6 +809,11 @@ enum class Cap {
     // Launcher and overlay turn the output); without it the rows hide, since nothing would apply it.
     AppOrientation,
     WirelessDebugging,   // Wireless Debugging (Android: adb over Wi-Fi; Linux: SSH, parity-14)
+    // The device has Wi-Fi: the Wi-Fi switch, screen and tile, the Internet Connection settings and the
+    // setup's Wi-Fi page. A radio that is off still counts. The firmware: every device has it. Linux:
+    // sys.thimsy.net.wifi, unset until the session knows (shown); it changes while Nano runs, as a USB
+    // Wi-Fi stick comes and goes, so ask when a menu is built and never keep the answer.
+    Wifi,
     Count                // not a capability: how many there are
 };
 

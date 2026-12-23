@@ -257,6 +257,8 @@ class Capabilities(unittest.TestCase):
                           ("PerAppPadActions", 'marker("pad-actions")'),
                           ("SecondScreenApps", "never()"),
                           ("AppOrientation", 'marker("app-orientation")'),
+                          ("Wifi", 'runtimeKeyNotOff("sys.thimsy.net.wifi")'),
+                          ("WirelessDebugging", 'marker("usb-debugging"), runtimeKeyNotOff("sys.thimsy.net.wifi")'),
                           ("ControlCenter", 'deviceCount("panels"), runtimeKey("sys.thimsy.display.panels_split")'),
                           ("DualStack", 'deviceCount("panels"), runtimeKey("sys.thimsy.display.panels_split")')):
             self.assertRegex(linux, r"\{Cap::%s, %s" % (cap, re.escape(cond)), cap)
