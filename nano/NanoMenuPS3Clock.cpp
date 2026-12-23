@@ -16,7 +16,7 @@
 #include "NanoMenuPS3.h"
 #include "NanoMenuPS3Bg.h"
 #include "NanoMenuDrm.h"      // sDrmRotMat (auto-rotation) if ever needed directly
-#include "NanoMenuShaders.h"  // compileShader / linkProgram (namespace android)
+#include "NanoMenuShaders.h"  // buildProgram (namespace android)
 #include "NanoMenuPS3ClockGlyphs.h"  // baked numeral outline contours
 #include <cutils/properties.h>
 #include <sys/system_properties.h>
@@ -672,18 +672,8 @@ bool NanoMenu::pspClockMirrorStart() {
     // Minimal V-flip blit program (mirror src -> mPspClockAppTex, orientation-corrected). Made before
     // anything is asked of SurfaceFlinger, so a failure has nothing to undo.
     if (gMirProg == 0) {
-        GLuint vs = compileShader(GL_VERTEX_SHADER, MIR_BLIT_VS);
-        GLuint fs = compileShader(GL_FRAGMENT_SHADER, MIR_BLIT_FS);
-        gMirProg = linkProgram(vs, fs);
-        if (vs) glDeleteShader(vs);
-        if (fs) glDeleteShader(fs);
-        GLint linked = 0;   // linkProgram hands the program back even when it did not link
-        if (gMirProg) glGetProgramiv(gMirProg, GL_LINK_STATUS, &linked);
-        if (!linked) {
-            if (gMirProg) { glDeleteProgram(gMirProg); gMirProg = 0; }
-            ALOGW("psp mirror: blit program link failed");
-            return false;
-        }
+        gMirProg = buildProgram("clock mirror", MIR_BLIT_VS, MIR_BLIT_FS);
+        if (gMirProg == 0) return false;
         gMirPos  = glGetAttribLocation(gMirProg, "aPos");
         gMirUV   = glGetAttribLocation(gMirProg, "aUV");
         gMirSamp = glGetUniformLocation(gMirProg, "uT");
@@ -1767,10 +1757,10 @@ void NanoMenu::pspClockLens(float cr) {
     const GLuint srcTex = useApp ? mPspClockAppTex : ps3bg::workTex();
     if (srcTex == 0) return;
     if (mPspLensProgram == 0) {
-        GLuint vs = compileShader(GL_VERTEX_SHADER, PSP_LENS_VS);
-        GLuint fs = compileShader(GL_FRAGMENT_SHADER, PSP_LENS_FS);
-        mPspLensProgram = linkProgram(vs, fs);
-        if (mPspLensProgram == 0) return;
+        static bool failed = false;   // the clock draws without its lens; not compiled again every frame
+        if (failed) return;
+        mPspLensProgram = buildProgram("clock lens", PSP_LENS_VS, PSP_LENS_FS);
+        if (mPspLensProgram == 0) { failed = true; return; }
         mPspLensLocPos     = glGetAttribLocation(mPspLensProgram, "aPosition");
         mPspLensLocLocal   = glGetAttribLocation(mPspLensProgram, "aLocal");
         mPspLensLocTex     = glGetAttribLocation(mPspLensProgram, "aTexCoord");

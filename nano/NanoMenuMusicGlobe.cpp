@@ -86,6 +86,9 @@ static const char* SCENE_FS =
     "  return vec2(u, v);\n"
     "}\n"
     "float hash(vec3 p){ return fract(sin(dot(p, vec3(12.9898,78.233,37.719))) * 43758.5453); }\n"
+    // smoothstep(hi, lo, x) by its own formula: GLSL ES leaves it undefined with the higher edge first.
+    "float fallstep(float hi, float lo, float x){ float t = clamp((x - hi) / (lo - hi), 0.0, 1.0);\n"
+    "  return t * (t * (3.0 - 2.0 * t)); }\n"
     "void main(){\n"
     "  vec3 rd = normalize(uFwd + (vUV.x * uAspect * uRight + vUV.y * uUp) * uTanHF);\n"
     "  vec3 ro = uEye;\n"
@@ -105,12 +108,12 @@ static const char* SCENE_FS =
     "      float cloud = clamp(texture2D(uClouds, uv).r, 0.0, 1.0);\n"
     "      vec3 ntex = texture2D(uNight, uv).rgb;\n"
     "      float ndl = dot(N, uSun);\n"
-    "      float day = 1.0 - smoothstep(0.62, -0.30, ndl);\n"
+    "      float day = 1.0 - fallstep(0.62, -0.30, ndl);\n"
     "      vec3 dayC = mix(alb, vec3(1.0), cloud * 0.5) * uDayK * vec3(0.98,1.0,1.04);\n"  // neutral-to-slightly-cool lit side to match the web earth (was a warm golden cast)
     "      vec3 nightC = ntex * uNightBri + uNightLift * (vec3(0.020,0.042,0.072)\n"  // city lights + per-scene cool ambient (darker/less blue so the lit crescents pop, matches web night)
     "                  + cloud * vec3(0.010,0.014,0.020));\n"
     "      vec3 termGlow = vec3(0.11,0.06,0.035) *\n"
-    "         (smoothstep(0.32,-0.02,ndl) * (1.0 - smoothstep(-0.02,-0.42,ndl)));\n"  // wider twilight band
+    "         (fallstep(0.32,-0.02,ndl) * (1.0 - fallstep(-0.02,-0.42,ndl)));\n"  // wider twilight band
     "      col = mix(nightC, dayC, day) + termGlow * 0.7 * uNightLift;\n"
     "      vec3 V = normalize(uEye - p);\n"
     "      vec3 H = normalize(V + uSun);\n"
@@ -150,7 +153,7 @@ static const char* SCENE_FS =
     "      if (h > 0.94) {\n"                              // more cells -> many faint stars (was a sparse few large blobs)
     "        vec3 fc = fract(g) - 0.5;\n"
     "        float d2 = dot(fc, fc);\n"
-    "        float star = smoothstep(0.045, 0.0, d2) * (0.25 + 0.75 * hash(cell + 3.1));\n"  // small crisp points
+    "        float star = fallstep(0.045, 0.0, d2) * (0.25 + 0.75 * hash(cell + 3.1));\n"  // small crisp points
     "        col += star * 0.65 * vec3(0.85,0.92,1.0);\n"  // faint, slightly cool
     "      }\n"
     "    }\n"

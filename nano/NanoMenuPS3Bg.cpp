@@ -323,6 +323,9 @@ static const char* FS_BG =
     // does the gradient. uMusicTop is the saturated peak colour (index.html FS_BG 3674).
     "uniform float uMusicVis;\n"
     "uniform vec3 uMusicTop;\n"
+    // smoothstep(hi, lo, x) by its own formula: GLSL ES leaves it undefined with the higher edge first.
+    "float fallstep(float hi, float lo, float x){ float t = clamp((x - hi) / (lo - hi), 0.0, 1.0);\n"
+    "  return t * (t * (3.0 - 2.0 * t)); }\n"
     "void main(){\n"
     "  float screenY = 1.0 - vUV.y;\n"
     "  vec3 gradColor = mix(uMonthBase, uMonthBaseBot, smoothstep(0.70, 1.0, screenY));\n"
@@ -330,7 +333,7 @@ static const char* FS_BG =
     "    gradColor = l + (gradColor - l) * 1.25; gradColor = max(gradColor, 0.0); }\n"
     "  float dip = exp(-pow((screenY - 0.68) / 0.14, 2.0));\n"
     "  float vEnvM = 1.05 - 0.26 * dip;\n"
-    "  vEnvM *= 1.0 + 0.05 * smoothstep(0.30, 0.0, screenY);\n"
+    "  vEnvM *= 1.0 + 0.05 * fallstep(0.30, 0.0, screenY);\n"
     "  vEnvM *= 1.0 + 0.06 * smoothstep(0.85, 1.0, screenY);\n"
     "  gradColor *= vEnvM;\n"
     "  { float l = dot(gradColor, vec3(0.299,0.587,0.114));\n"
