@@ -432,7 +432,15 @@ fn unpacked_official_firmware_in_an_import_folder_skips_the_download() {
     o.imports = vec![imp];
     let (rep, _) = quiet();
     let err = job::build(&fx.catalog, &o, &rep).unwrap_err();
-    assert_eq!(crate::error::code_of(&err).0, Code::HashMismatch, "{err:#}");
+    // The file is named, with what to do about it: every try finds it again.
+    let (code, hint) = crate::error::code_of(&err);
+    assert_eq!(code, Code::HashMismatch, "{err:#}");
+    let bad_file = o.imports[0].join("firmware.pac");
+    assert!(
+        err.to_string().contains(&bad_file.display().to_string()),
+        "{err}"
+    );
+    assert!(hint.unwrap().contains("Delete it and download again"));
 }
 
 #[test]
@@ -960,6 +968,31 @@ fn an_unpacked_firmware_isnt_downloaded_again() {
     assert!(sink.0.lock().unwrap().iter().any(
         |e| matches!(e, Event::Log { message, .. } if message == "Firmware already unpacked")
     ));
+}
+
+/// What an earlier run left unpacked is another firmware (a newer catalog
+/// names a new one) or damaged: unpacked again, not built from.
+#[test]
+fn an_unpacked_firmware_that_isnt_the_catalogs_is_unpacked_again() {
+    let fx = good_fixture();
+    let mut damaged = fx.src_pac.clone();
+    let mid = damaged.len() / 2;
+    damaged[mid] ^= 0xFF;
+    let cut_short = fx.src_pac[..mid].to_vec();
+    for (i, left) in [damaged, cut_short].into_iter().enumerate() {
+        let ws = fx.dir.path().join(format!("ws{i}"));
+        let dir = job::job_dir(&ws, "testdev", "heavy");
+        std::fs::create_dir_all(dir.join("work")).unwrap();
+        std::fs::write(dir.join("work").join("firmware.pac"), &left).unwrap();
+        std::fs::write(
+            dir.join("state.json"),
+            r#"{"extracted":true,"assembling":false}"#,
+        )
+        .unwrap();
+        let (rep, _) = quiet();
+        let rec = job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+        assert_eq!(rec.sha256, fx.expected_sha);
+    }
 }
 
 #[test]

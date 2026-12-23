@@ -527,6 +527,17 @@ pub fn output_name(d: &Device, profile: &str) -> String {
     format!("{}-thimsy-{profile}.pac", d.id)
 }
 
+/// Whether the file at `path` is the official firmware `src` names.
+fn is_source(path: &Path, src: &Source, rep: &Reporter) -> bool {
+    if len_of(path) != src.container.size {
+        return false;
+    }
+    let sha = util::sha256_file(path, |d, t| {
+        rep.progress("Checking the unpacked firmware", d, t)
+    });
+    sha.is_ok_and(|sha| sha == src.container.sha256)
+}
+
 /// Writes the official firmware to `tmp`, from the user's unpacked copy or
 /// from its download `parts`, and checks it against the catalog.
 fn unpack_source(
@@ -556,7 +567,10 @@ fn unpack_source(
             )?;
         }
         (None, "file") => {
-            let mut i = File::open(&parts[0])?;
+            let part = parts
+                .first()
+                .context("the catalog names no file for this firmware")?;
+            let mut i = File::open(part)?;
             let mut o = File::create(tmp)?;
             let n = i.metadata()?.len();
             util::copy_exact(&mut i, &mut o, n, &mut |d| {
@@ -569,11 +583,22 @@ fn unpack_source(
         rep.progress("Checking the unpacked firmware", d, t)
     })?;
     if got != src.container.sha256 {
+        let want = &src.container.sha256;
+        // The user's own copy is found again on every try: it's named, and
+        // without it the firmware is downloaded.
+        if let Some(from) = unpacked {
+            return Err(EngineError::new(
+                Code::HashMismatch,
+                format!("{} has sha256 {got}, expected {want}", from.display()),
+            )
+            .hint("The file is damaged or a different version. Delete it and download again.")
+            .into());
+        }
         return Err(EngineError::new(
             Code::HashMismatch,
             format!(
-                "the unpacked {} has sha256 {got}, expected {}",
-                src.contains, src.container.sha256
+                "the unpacked {} has sha256 {got}, expected {want}",
+                src.contains
             ),
         )
         .into());
@@ -715,19 +740,19 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
         .clone()
         .unwrap_or_else(|| cat.root.release.clone());
 
-    let mut state = load_state(&dir);
-    if state.assembling || !working.exists() {
-        state.extracted = false;
-    }
+    // Firmware a stopped run unpacked is used only when it's all there and
+    // still the one the catalog names.
+    let state = load_state(&dir);
+    let extracted = state.extracted && !state.assembling && is_source(&working, src, rep);
     // The official firmware's download parts, only when they'll be unpacked.
     let mut parts = Vec::new();
-    if !state.extracted && unpacked.is_none() {
+    if !extracted && unpacked.is_none() {
         for p in &src.parts {
             parts.push(cache.get(p, rep)?);
         }
     }
 
-    if !state.extracted {
+    if !extracted {
         rep.stage("extract", "Unpacking the firmware");
         let tmp = working.with_extension("partial");
         // What a stopped run left makes room first: the space check counts
@@ -747,13 +772,15 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
         if let Err(e) = unpack_source(src, unpacked.as_deref(), &parts, &tmp, rep) {
             // A download may have been damaged since it was checked: the
             // next try checks them all again and replaces what is bad.
-            for a in &src.parts {
-                cache.recheck(a);
+            if unpacked.is_none() {
+                for a in &src.parts {
+                    cache.recheck(a);
+                }
             }
             return Err(e);
         }
         fs::rename(&tmp, &working)?;
-        state = State {
+        let state = State {
             extracted: true,
             assembling: false,
         };
@@ -763,7 +790,10 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
     }
 
     rep.stage("assemble", "Building Thimsy for your device");
-    state.assembling = true;
+    let state = State {
+        extracted: true,
+        assembling: true,
+    };
     save_state(&dir, &state)?;
     for (i, op) in m.build.iter().enumerate() {
         rep.info(format!(
