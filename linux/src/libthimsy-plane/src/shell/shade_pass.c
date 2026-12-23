@@ -805,8 +805,9 @@ void tp_shade_mode_changed_locked(void) {
 
 /* What a custom preset draws for the game's plane (7.2), with the effective target: 1 with *g set
  * when it differs from shading the whole buffer at its size (the plane takes a rectangle of it, or
- * scales it); 0 to shade as before. A re-shade keeps the last frame's geometry. Known only for atomic games that set the plane's rectangle; a plane
- * that also rotates keeps the whole-buffer path (logged once; check SL-3). */
+ * scales it); 0 to shade as before. A re-shade keeps the last frame's geometry. Known only for
+ * atomic games that set the plane's rectangle; a plane that also rotates keeps the whole-buffer path
+ * (logged once; check SL-3). */
 static int plan_geometry_locked(int fd, const tp_fb* fb, int advance, scp_geometry* g) {
     scp_rect src, dst;
     int mode_w = 0, mode_h = 0;
@@ -816,8 +817,8 @@ static int plan_geometry_locked(int fd, const tp_fb* fb, int advance, scp_geomet
      * buffer). Checked first: a live turn sent while the game is paused must not re-shade with the
      * geometry the unturned frame had. */
     if (tp_turn_active()) return 0;
-    /* A re-shade (the game paused) keeps the last frame's geometry, so a new target or type shows from the game's next frame (as the pixel grid's
-     * locks do, 7.3.2). */
+    /* A re-shade (the game paused) keeps the last frame's geometry, so a new target or type shows from
+     * the game's next frame (as the pixel grid's locks do, 7.3.2). */
     if (!advance) {
         if (!s_geom_valid) return 0;
         *g = s_geom_committed;
