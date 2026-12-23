@@ -604,7 +604,9 @@ def compute_fork_merge(layout: Layout, fork: Fork, cache: Cache, fm: ForkMerge, 
             "Nano block): %s" % ", ".join(clash[:5]))
         return None
     before, after = outside
-    O, M, T = (_nano_entries_at(fork, r) for r in (fm.base, fm.ours, fm.theirs))
+    # Fork-only files are not in the patch: git merges them, and may stop at one, by itself.
+    O, M, T = ({rel: e for rel, e in _nano_entries_at(fork, r).items() if not cfg.is_fork_only(rel)}
+               for r in (fm.base, fm.ours, fm.theirs))
     plan = three_way(cache, O, T, M, labels=("ours", "base", "theirs"))
     if plan.conflicts:
         for rel, why in plan.conflicts:
@@ -772,11 +774,9 @@ def merge_patch(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, o_path:
         a_data = f.read()
     with open(b_path, "rb") as f:
         b_data = f.read()
-    theirs = _commit_with_blob(fork, _hash(fork, b_data), name)
-    if theirs is None and name != PATCH_REL:
-        # Git paired this part with one of another name (the numbers moved): no commit has the
-        # incoming bytes under NAME.
-        theirs = _merging_commit(fork)
+    # The commit git names, whatever it has under NAME: git may have paired this part with one of
+    # another name (the numbers moved), and another branch can hold the same bytes under this one.
+    theirs = _merging_commit(fork) or _commit_with_blob(fork, _hash(fork, b_data), name)
     if theirs and fork.show(theirs, UPSTREAM_REL) is not None:
         # Both sides are the fork: git merges nano/ itself, and the patch is regenerated from the
         # merge of the two nano/ trees. The driver runs per series file; each

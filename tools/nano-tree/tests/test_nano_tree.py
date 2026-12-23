@@ -976,6 +976,26 @@ class Imports(Base):
         self.assertEqual(self.g("show", "HEAD:tools/nano-tree/block.sha256").decode().strip(),
                          sha256(Patch.parse(merged).split_block(NANO + "/")[1]))
 
+    def test_merge_driver_leaves_fork_only_conflicts_to_git(self):
+        """Both sides changed one fork-only file, which is never in the patch: git stops at that file
+        alone, and the patch and its hash are the merged ones."""
+        self.make_fork()
+        self.g("branch", "-M", "master")
+        self.driver()
+        a = read(self.nano("a.cpp"))
+        self.step_branch("s1", {"a.cpp": edit_line(a, 4, "line4 s1"), "platform/linux/p.cpp": b"s1\n"})
+        self.step_branch("s2", {"a.cpp": edit_line(a, 9, "line9 s2"), "platform/linux/p.cpp": b"s2\n"})
+        self.g("checkout", "-q", "s1")
+        proc = self.merge("s2")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(self.g("diff", "--name-only", "--diff-filter=U").split(), [b"nano/platform/linux/p.cpp"])
+        write(self.nano("platform/linux/p.cpp"), b"both\n")
+        self.g("add", "-A")
+        self.g("commit", "-q", "--no-edit")
+        self.assertIn(b"+line4 s1", self.patch())
+        self.assertIn(b"+line9 s2", self.patch())
+        self.assertEqual(self.tool("regen", "--check")[0], 0)
+
     def test_merge_driver_fork_branches_conflict(self):
         """nano/ conflicts: both generated files are left as this side's and the merge stops."""
         self.make_fork()
