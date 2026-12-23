@@ -3818,6 +3818,52 @@ const std::vector<Input> kAndroidR = {Input::key(103), Input::axis(aaxis::kRTrig
 
 }  // namespace
 
+// Two DS keys with one key code: both programs give it to the first of A, B, X, Y, L, R, Start, Select,
+// Up, Down, Left, Right (KeyMap.buttons; keymap_read), and the other has nothing. SeedlessDS's key map
+// screen writes such a file: DS Up on the top button removes DS Y's own entry, which is 100 by default.
+TEST(ButtonMapSeedlessDoubles, TheDPadOnAButtonsDefaultLeavesItToTheButton) {
+    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_0", 100), kAnalogOff);
+    EXPECT_EQ("Top", t.linuxRows["btn-y"]);
+    EXPECT_EQ(std::vector<Input>{Input::key(100)}, bind(t.android, "btn-y")->in);
+    // DS Up keeps what is fixed in the programs, the stick and the hat, and not the button.
+    const std::vector<Input> fixedUp = {Input::axis(aaxis::kY, -1), Input::axis(aaxis::kHatY, -1)};
+    EXPECT_EQ(fixedUp, bind(t.android, "dpad-up")->in);
+}
+
+TEST(ButtonMapSeedlessDoubles, TheDPadOnAMovedButtonIsTheDPads) {
+    // DS Y moved to the left stick's click: the top button is DS Up's alone.
+    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_0", 100) + seedlessInt("k_7", 106), kAnalogOff);
+    EXPECT_EQ("L3", t.linuxRows["btn-y"]);
+    EXPECT_EQ(std::vector<Input>{Input::key(106)}, bind(t.android, "btn-y")->in);
+    const std::vector<Input> up = {Input::key(100), Input::axis(aaxis::kY, -1), Input::axis(aaxis::kHatY, -1)};
+    EXPECT_EQ(up, bind(t.android, "dpad-up")->in);
+}
+
+TEST(ButtonMapSeedlessDoubles, OfTwoButtonsTheFirstInTheProgramsOrderHasIt) {
+    // DS Select on DS A's default: A is before it.
+    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_11", 96), kAnalogOff);
+    EXPECT_EQ("Bottom", t.linuxRows["btn-a"]);
+    EXPECT_EQ("\xE2\x80\x94", t.linuxRows["btn-select"]);
+    EXPECT_TRUE(bind(t.android, "btn-select")->in.empty());
+}
+
+TEST(ButtonMapSeedlessDoubles, OfTwoDPadKeysTheFirstHasIt) {
+    // DS Down on DS Up's default: Up is before it.
+    SeedlessTriggers t = seedlessTriggers(kSeedlessVer + seedlessInt("k_1", 19), kAnalogOff);
+    const std::vector<Input> up = {Input::key(19), Input::axis(aaxis::kY, -1), Input::axis(aaxis::kHatY, -1)};
+    const std::vector<Input> down = {Input::axis(aaxis::kY, 1), Input::axis(aaxis::kHatY, 1)};
+    EXPECT_EQ(up, bind(t.android, "dpad-up")->in);
+    EXPECT_EQ(down, bind(t.android, "dpad-down")->in);
+}
+
+TEST(ButtonMapSeedlessDoubles, TheRowsKeepTheirOrder) {
+    const SeedlessTriggers t = seedlessTriggers(kSeedlessVer, kAnalogOff);
+    std::vector<std::string> ids;
+    for (const auto& b : t.android.binds) ids.push_back(b.id);
+    EXPECT_EQ((std::vector<std::string>{"dpad-up", "dpad-down", "dpad-left", "dpad-right", "btn-a", "btn-b", "btn-x",
+                                        "btn-y", "btn-l", "btn-r", "btn-start", "btn-select"}), ids);
+}
+
 TEST(ButtonMapSeedlessTriggers, UnboundTheyAreLAndR) {
     SeedlessTriggers t = seedlessTriggers(kSeedlessVer, kAnalogOn);
     EXPECT_EQ("L1 / L2", t.linuxRows["btn-l"]);

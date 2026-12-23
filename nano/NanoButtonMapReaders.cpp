@@ -4062,8 +4062,13 @@ ReadResult readSeedlessDs(const ReaderEnv& env, const Context&) {
     const int profile = std::clamp(p.getInt("_KeyMapId", 0), 0, 2);
     const bool old = p.getInt("_KeyMapVer", 0) < 2;   // the app erases every k_ key then
     const std::string pre = profile == 0 ? "" : "p" + std::to_string(profile) + "_";
-    std::set<int> taken;   // the first in list order wins
-    for (int i = 0; i < 12; i++) {
+    // Two DS keys can have one key code: a key the app's key map screen took a button from falls back to
+    // its default, which may be that button. The first in the app's own order (KeyMap.buttons, and the
+    // Linux program's keymap_read) has it: the buttons, then the D-pad.
+    static const int kOrder[12] = {4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3};
+    std::set<int> taken;
+    for (const char* ds : kDs) bindFor(&res.binds, ds);   // the rows' order stays
+    for (int i : kOrder) {
         EmuBind* b = bindFor(&res.binds, kDs[i]);
         const int code = old ? kDef[i] : p.getInt(pre + "k_" + std::to_string(i), kDef[i]);
         if (code > 0 && taken.insert(code).second) addAll(&b->in, seedlessKeyIn(env.paths, code));
