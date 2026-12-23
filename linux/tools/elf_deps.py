@@ -57,7 +57,8 @@ def _read(path: str) -> Optional[bytes]:
 
 
 def parse(path: str) -> Optional[Elf]:
-    """The dynamic facts of an ELF file; None for anything that is not one (or has no dynamic section)."""
+    """The dynamic facts of an ELF file; None for anything that is not one (or has no dynamic section).
+    ValueError for one that is cut short."""
     data = _read(path)
     if data is None or len(data) < 52 or data[:4] != b"\x7fELF" or data[4] not in (1, 2) or data[5] not in (1, 2):
         return None
@@ -140,7 +141,7 @@ def parse(path: str) -> Optional[Elf]:
                 at += nxt
         return out
     except struct.error:
-        return None
+        raise ValueError("%s is cut short" % path)
 
 
 def glibc_version(name: str, prefix: str = "GLIBC_") -> Optional[Tuple[int, ...]]:

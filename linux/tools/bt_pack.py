@@ -123,7 +123,8 @@ def copy_one(src: str, dst: str) -> None:
 # -- ELF: DT_NEEDED --------------------------------------------------------------------------
 
 def elf_needed(path: str) -> List[str]:
-    """The DT_NEEDED names of an ELF file; [] for anything else or a file it cannot read."""
+    """The DT_NEEDED names of an ELF file, [] for anything else. ValueError for a program that is cut
+    short: a library it needs must not move out of the system unseen."""
     try:
         with open(path, "rb") as f:
             head = f.read(64)
@@ -143,12 +144,12 @@ def elf_needed(path: str) -> List[str]:
                 return []
             f.seek(phoff)
             table = f.read(phentsize * phnum)
+            if len(table) < phentsize * phnum:
+                raise ValueError("%s is cut short" % path)
             loads = []
             dynamic = None
             for i in range(phnum):
                 raw = table[i * phentsize:(i + 1) * phentsize]
-                if len(raw) < struct.calcsize(ph_fmt):
-                    return []
                 v = struct.unpack_from(ph_fmt, raw)
                 if is64:
                     p_type, p_offset, p_vaddr, p_filesz = v[0], v[2], v[3], v[5]
@@ -162,6 +163,8 @@ def elf_needed(path: str) -> List[str]:
                 return []
             f.seek(dynamic[0])
             dyn = f.read(dynamic[1])
+            if len(dyn) < dynamic[1]:
+                raise ValueError("%s is cut short" % path)
             size = struct.calcsize(dyn_fmt)
             needed, strtab = [], None
             for i in range(len(dyn) // size):
@@ -185,9 +188,11 @@ def elf_needed(path: str) -> List[str]:
             for n in needed:
                 f.seek(base + n)
                 s = f.read(256).split(b"\0", 1)[0]
+                if not s:
+                    raise ValueError("%s is cut short" % path)
                 names.append(s.decode("utf-8", "replace"))
             return names
-    except (OSError, struct.error):
+    except OSError:
         return []
 
 
@@ -335,7 +340,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1
     libs = {r.rsplit("/", 1)[-1] for r in sources if is_library(r)}
     # The kept helper is only ever run by dbus-daemon, so what it needs may go.
-    broken = users_of(args.target, libs, set(sources) | set(kept) | set(boot))
+    try:
+        broken = users_of(args.target, libs, set(sources) | set(kept) | set(boot))
+    except ValueError as e:
+        print("bt_pack: %s, so what it needs is not known" % e, file=sys.stderr)
+        return 1
     if broken:
         for rel, lost in sorted(broken.items()):
             print("bt_pack: /%s needs %s, which only the Bluetooth pack has" % (rel, ", ".join(lost)),

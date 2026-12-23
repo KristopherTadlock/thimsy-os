@@ -1962,6 +1962,13 @@ class Joey64Package(unittest.TestCase):
         self.assertEqual(e.needed, ["libSDL2-2.0.so.0", "libc.so.6"])
         self.assertEqual(e.version_needs, [("libc.so.6", "GLIBC_2.17"), ("libc.so.6", "GLIBC_2.40")])
 
+    def test_a_library_cut_short_fails(self):
+        whole = elf64v(["libc.so.6"], [("libc.so.6", "GLIBC_2.17")])
+        self.put(self.tree / "lib/core/mupen64plus_next_libretro.so", whole[:100])
+        code, _, err = self.run_check()
+        self.assertEqual(code, 2)
+        self.assertIn("cut short", err)
+
     def test_a_newer_glibc_version_fails(self):
         # The tarball built against a newer glibc than the image's: refused at install, not at the first start.
         self.put(self.tree / "lib/core/mupen64plus_next_libretro.so",
@@ -2114,6 +2121,16 @@ class BtPack(unittest.TestCase):
         self.assertEqual(bt_pack.elf_needed(str(self.target / "usr/libexec/bluetooth/bluetoothd")),
                          ["libdbus-1.so.3", "libglib-2.0.so.0"])
         self.assertEqual(bt_pack.elf_needed(str(self.target / "etc/bluetooth/main.conf")), [])
+
+    def test_a_program_cut_short_stops_the_pack(self):
+        # Its libraries are not known: one it needs could leave the root unseen.
+        p = self.target / "usr/bin/other-program"
+        whole = elf64(["libdbus-1.so.3"])
+        for size in (100, len(whole) - 20):
+            p.write_bytes(whole[:size])
+            code, _, err = self.run_pack()
+            self.assertEqual(code, 1, err)
+            self.assertIn("cut short", err)
 
     def test_moves_bluez_dbus_and_d35(self):
         code, out, err = self.run_pack()
