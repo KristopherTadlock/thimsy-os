@@ -61,11 +61,11 @@
     "rfkill0": 1,
     "rk356x": 1,
     "route-dsi": 1,
-    "sc98": 2,
-    "sc99": 2,
-    "sharkl": 2,
+    "sc98": 1,
+    "sc99": 1,
+    "sharkl": 1,
     "sprd_": 1,
-    "ums": 2,
+    "ums": 1,
     "vop@": 1
   },
   "android_named_members": {

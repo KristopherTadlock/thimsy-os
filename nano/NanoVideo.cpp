@@ -2,6 +2,7 @@
 #include "NanoTsDescramble.h"  // shared MPEG-TS descramble data source
 #include "NanoHls.h"           // in-process HTTP/HLS fetcher (IPTV streaming)
 #include "NanoLogUrl.h"        // a stream in the log without its login
+#include "NanoSoc.h"           // isUnisoc: the decoder output path
 #include "NanoVideoGuard.h"    // how often to rebuild, when a decoder stalls, what a plane holds
 
 #include <GLES2/gl2ext.h>      // GL_TEXTURE_EXTERNAL_OES
@@ -58,8 +59,7 @@ static bool nanoVideoUseYuvPath() {
     }
     char platform[PROPERTY_VALUE_MAX] = {};
     property_get("ro.board.platform", platform, "");
-    cached = (strstr(platform, "ums") || strstr(platform, "sc98") ||
-              strstr(platform, "sc99") || strstr(platform, "sharkl")) ? 1 : 0;
+    cached = android::nanosoc::isUnisoc(platform) ? 1 : 0;
     return cached == 1;
 }
 

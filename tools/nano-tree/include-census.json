@@ -759,6 +759,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoScreenCal.h",
     "nano:NanoScreenChoice.h",
+    "nano:NanoSoc.h",
     "nano:NanoTriggerKeys.h",
     "nano:platform/seams/Apps.h",
     "nano:platform/seams/ControlCenter.h",
@@ -2332,6 +2333,7 @@
     "lib:gles:GLES2/gl2ext.h",
     "nano:NanoHls.h",
     "nano:NanoLogUrl.h",
+    "nano:NanoSoc.h",
     "nano:NanoTsDescramble.h",
     "nano:NanoVideo.h",
     "nano:NanoVideoGuard.h",
@@ -2534,6 +2536,7 @@
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoPlatform.h",
+    "nano:NanoSoc.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h",
@@ -7057,6 +7060,12 @@
     "nano:NanoSetupTzLookup.h"
    ]
   },
+  "test/unit/NanoSoc_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoSoc.h"
+   ]
+  },
   "test/unit/NanoStorageUse_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -11265,6 +11274,12 @@
    "needs": {}
   },
   "test/unit/NanoSetupTzLookup_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoSoc_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
