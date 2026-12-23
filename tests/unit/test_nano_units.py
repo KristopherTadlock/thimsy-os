@@ -103,7 +103,8 @@ MULTI = {
                    "test/e2e/NanoBiosWorker_e2e_test.cpp"),
 }
 # Headers a MULTI program needs beyond ENGINE_HEADERS (the real NanoI18n.h, not the stand-in).
-MULTI_HEADERS = {"biosworker": ("NanoBiosWorker.h", "NanoI18n.h", "NanoJson.h"), "hakuxsetup": ("NanoHakuxSetup.h",),
+MULTI_HEADERS = {"biosworker": ("NanoBiosWorker.h", "NanoI18n.h", "NanoJson.h", "NanoSharedFiles.h"),
+                 "filejob": ("NanoSharedFiles.h",), "hakuxsetup": ("NanoHakuxSetup.h",),
                  "malisx2up": ("NanoMaliSx2Upgrade.h", "NanoJson.h")}
 # The button map's per-emulator readers (gammaos_nano_unit_tests' NanoButtonMapReaders_test, run here
 # since review44 round 1): its helpers and headers, the arcade tables' reader among them (arcade44;
