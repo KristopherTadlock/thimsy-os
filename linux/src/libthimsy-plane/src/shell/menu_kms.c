@@ -1212,7 +1212,7 @@ void tp_menu_on_message_locked(const tp_msg* m, int* fds, int nfds, int64_t now)
             /* The session's counter-clockwise delta; the copy turns clockwise (parity item 20). */
             tp_menu_heartbeat(M, now);
             if (tp_turn_live_locked(m->degrees, 1)) break; /* the hook turns the frames (turn_kms.c) */
-            tp_g.live_turn_delta = tp_turn_clockwise(m->degrees);
+            tp_g.live_turn_delta = (tp_turn_clockwise(m->degrees) + tp_g.turn_base) % 360;
             tp_g.turn_frames = 0; /* log the copy's new angle once */
             tp_log("live turn: delta %d (%d clockwise; launch turn %d)", m->degrees, tp_g.live_turn_delta,
                    tp_g.turn_deg);
@@ -1267,7 +1267,8 @@ void tp_menu_rescue_on_connect_locked(int64_t now) {
     /* The buffer's size in panel pixels (the mode) and the turn from the menu's picture to the panel. */
     MK->rescue_w = MK->mode_w;
     MK->rescue_h = MK->mode_h;
-    tp_rescue_hello(line, sizeof(line), MK->mode_w, MK->mode_h, tp_g.panel_rotation);
+    tp_rescue_hello(line, sizeof(line), MK->mode_w, MK->mode_h,
+                    tp_g.moved.on ? tp_g.moved.rotation : tp_g.panel_rotation);
     tp_rescue_send(line, NULL, 0);
 }
 

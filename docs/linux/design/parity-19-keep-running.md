@@ -74,6 +74,12 @@ On an ARC-D, an app or standalone emulator set to Keep Running in Background beh
 - At the launch of a definition whose package is on the list, with `Cap::KeepRunning` true and `sys.thimsy.display.leases` `1`, the Launch module takes master and gives the game a lease of the panel's connector, CRTC and planes, as the Dual Screen module does for the main screen (`kms::planLeases` with one screen), through the hook's `thimsy_plane_open_card` and RetroArch's patch 0005. Other launches stay as today.
 - At `parked`: the session revokes the game's lease, drops master and closes the card, then starts Nano as at a launch's end. Nano opens the card and is master.
 - At a resume (section 5): Nano exits as for a launch; the session takes master, makes a new lease, passes its fd to the stage with `unpark` (`SCM_RIGHTS`), and the stage hands it to the hook. The hook moves the game onto it (the Phase 0 re-target: the new fd at the old fd's number, the game's buffers imported again, its last mode and plane state committed once). Then the stage thaws. padd releases every held key into the game, as after a sleep's thaw.
+- **The screen it comes back on (owner decision 2026-12-23).** A parked game has no unplug watch: a TV unplugged or plugged in meanwhile closes nothing. The resume's lease is of the screen the home is on, and `unpark <output> <rotation>` names it. On another screen than the game was started on, the hook gives the kernel that screen's CRTC, connector and preferred mode for the game's own, and shows each frame through its turned copy, fitted and turned (one GPU pass a frame, only there); the game goes on drawing for its first screen. The orders of events:
+  - *Unplugged while parked:* it comes back on the panel. *Plugged in while parked, with the home on the TV:* it comes back on the TV and gets the unplug watch, so an unplug from then on is an unplug during a docked game (`overlay.md`, section 8).
+  - *Unplugged in the 2 s before the park:* the park drops the countdown. If the park is refused, the game is still on the TV that went, and closes as before.
+  - *The screen goes after the home left and before the lease:* the game stays parked and the home comes back. *Just after `unpark`:* the unplug watch closes it, with its save.
+  - *Another TV on the same connector:* the game keeps its mode if that TV lists it; else its frames are fitted into the TV's preferred mode.
+  - *The game cannot be shown there* (the hook gets no GL to copy its frames with, the screen takes no mode, or two stacked panels), *or shows nothing in 10 s of running time* (time paused, asleep or parked does not count): the stage closes it by its ladder, so it saves, and the home shows "The game did not start". Never a black screen.
 - **If the re-target fails in the first device test** (device checks 1 and 2 below, on the ARC-D, with the programs the image ships), Keep Running is hidden right away: the marker is not installed (section 9), PARITY records the gap, and no other hand-over method is tried (Q7).
 
 ### 5. Starting it again (Nano Launcher, session)
@@ -127,11 +133,11 @@ thimsy-session's package installs `/usr/share/thimsy/features/keep-running` only
 ### Host
 
 - `nano/platform/linux/tests/capabilities_test.cpp`: `KeepRunning` needs the marker and a fake meminfo above 1300000 kB; false at exactly 1300000.
-- `linux/src/thimsy-stage/tests/run_state_test.cpp`: `park` freezes, `thaw sleep` keeps it, `unpark` thaws; the watchdog is silent while parked. `protocol_test.cpp`: the new verbs. `stage_core_test.cpp`: park stops the overlay and rescue; unpark restarts them.
+- `linux/src/thimsy-stage/tests/run_state_test.cpp`: `park` freezes, `thaw sleep` keeps it, `unpark` thaws; the watchdog is silent while parked. `protocol_test.cpp`: the new verbs. `stage_core_test.cpp`: park stops the overlay and rescue; unpark restarts them; the unplug watch around a park, and the move to another screen (shown, refused, no answer).
 - `linux/src/thimsy-session/tests/launch_test.cpp`: a park starts Nano and keeps the cgroups; `park` refused with a low-memory meminfo; a launch of a parked package re-leases and unparks it, or, for other content or a page, thaws it, runs the ladder to the end, then launches; a second launch beside a parked one; eviction picks the oldest; power closes every parked launch in parallel; sleep touches only the active one.
 - `nano/platform/linux/tests/launcher_test.cpp`: the same request with a launch parked; a browser's page in launch.json. `emulators_test.cpp`: PPSSPP, Flycast and ScummVM listed with their packages; Mupen64Plus not. `gamepause_test.cpp`: `park()`.
 - `nano/test/unit/NanoLaunchGuard_test.cpp` unchanged; a `keepRunning` case in thimsy-padd's `tests/router_lease_test.cpp`.
-- `libthimsy-plane` `make check-shell`: the re-target against the fake libdrm.
+- `libthimsy-plane` `make check-shell`: the re-target against the fake libdrm, on the same screen and on another (`retarget_moved*`, `retarget_other_tv`).
 - `linux/tests/test_emulator_defs.py`: the `app` entry has no `{file.*}` item.
 - All through `tests/run.sh cxx` and `tests/run.sh linux`.
 
@@ -147,6 +153,7 @@ thimsy-session's package installs `/usr/share/thimsy/features/keep-running` only
 8. Sleep and wake with a parked app: it stays frozen.
 9. The home's menu sounds play while an app with sound is parked.
 10. ARC-S: no Keep Running row in any app's options; Quick Menu > Home closes the app.
+11. Park a game on the TV, unplug it, start the game again: it is on the panel, upright, with the Quick Menu over it. Then the other way round, and unplug the TV while it plays: it saves and closes.
 
 ## Acceptance criteria
 
@@ -156,7 +163,7 @@ thimsy-session's package installs `/usr/share/thimsy/features/keep-running` only
 - [ ] `GamePause::park()` exists on all three platforms; Android's paths are unchanged.
 - [ ] Applications lists standalone definitions with an `app` entry.
 - [ ] The marker ships only with the build option, turned on only with device checks 1 and 2 recorded as passing.
-- [ ] `tests/run.sh cxx` and `tests/run.sh linux` pass; device checks 1-10 recorded in TODO.md.
+- [ ] `tests/run.sh cxx` and `tests/run.sh linux` pass; device checks 1-11 recorded in TODO.md.
 
 ## Success criteria
 

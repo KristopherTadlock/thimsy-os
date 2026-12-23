@@ -34,6 +34,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/Module.h"
@@ -3254,6 +3255,167 @@ TEST_F(KeepRunningTest, ASwitchFromAKeptAppParksItAndASwitchToItBringsItBack) {
     stageRecvOn(a.end);
     services.endChild(a.stage, SIGTERM);
     EXPECT_EQ(services.ended, 1);   // now Nano
+}
+
+// ---- Keep Running and the TV: the game comes back on the screen Nano is on --------------------------
+
+namespace {
+
+const char kPpssppTv[] = R"({"version": 1, "definition": "ppsspp", "kind": "standalone",
+  "argv": ["/usr/bin/ppsspp", "--fullscreen", "/r/a.iso"], "package": "org.ppsspp.ppsspp", "rom": "/r/a.iso",
+  "output": "HDMI-A-1", "rotation": 0, "rotation_mode": "sdl", "sdl_program": "1"})";
+const char kPpssppTurnedPanel[] = R"({"version": 1, "definition": "ppsspp", "kind": "standalone",
+  "argv": ["/usr/bin/ppsspp", "--fullscreen", "/r/a.iso"], "package": "org.ppsspp.ppsspp", "rom": "/r/a.iso",
+  "rotation": 270, "rotation_mode": "sdl", "sdl_program": "1"})";
+
+// The connector of the last lease the fake card gave: its first object.
+std::string lastLease(const thimsy::testing::FakeKms& kms) {
+    std::string last;
+    for (const std::string& c : kms.calls) {
+        if (c.compare(0, 6, "lease ") == 0) last = c.substr(6, c.find(',') - 6);
+    }
+    return last;
+}
+
+}  // namespace
+
+TEST(KeepRunning, AMovedLaunchsJsonNamesItsNewScreen) {
+    launch::Spec s;
+    std::string err;
+    ASSERT_TRUE(launch::parseSpec(kPpssppTv, &s, &err)) << err;
+    launch::moveSpec(&s, "");
+    launch::Spec back;
+    ASSERT_TRUE(launch::parseSpec(s.text, &back, &err)) << err;
+    EXPECT_EQ(s.output, "");
+    EXPECT_EQ(back.output, "");
+    EXPECT_EQ(back.rotation, 0);   // as the program was started: a live turn counts from it
+    EXPECT_EQ(back.extra.at("sdl_program"), "0");
+    EXPECT_EQ(back.rom, "/r/a.iso");
+    ASSERT_TRUE(launch::parseSpec(kPpssppLaunch, &s, &err)) << err;
+    launch::moveSpec(&s, "HDMI-A-1");
+    ASSERT_TRUE(launch::parseSpec(s.text, &back, &err)) << err;
+    EXPECT_EQ(back.output, "HDMI-A-1");
+    EXPECT_EQ(back.extra.count("sdl_program"), 0u);   // nothing it did not say
+}
+
+TEST(KeepRunning, TheBuiltInScreensConnectors) {
+    for (const char* name : {"DSI-1", "eDP-1", "LVDS-1", "DPI-1"}) EXPECT_TRUE(launch::builtInConnector(name)) << name;
+    for (const char* name : {"HDMI-A-1", "DP-1", "DSI", ""}) EXPECT_FALSE(launch::builtInConnector(name)) << name;
+}
+
+// The TV went while the game was parked: it comes back on the built-in screen, which the stage hears.
+TEST_F(KeepRunningTest, AGameFromTheTvComesBackOnTheBuiltInScreen) {
+    startKeep();
+    const std::string launchJson = services.root() + "/run/thimsy/launch.json";
+    writeAt(launchJson, kPpssppTv);
+    const Run a = run("1");
+    EXPECT_EQ(lastLease(kms), "172");
+    parkIt(a);
+    kms.conns[1].connected = false;
+    EXPECT_EQ(kill(a.game, 0), 0);   // nothing closes it
+    writeAt(launchJson, kPpssppTurnedPanel);
+    EXPECT_EQ(send("2:launch"), "");
+    host->launchReady();
+    bool gotFd = false;
+    EXPECT_EQ(stageRecvOn(a.end, &gotFd), "unpark - 270");
+    EXPECT_TRUE(gotFd);
+    EXPECT_EQ(lastLease(kms), "170");
+    launch::Spec now;
+    std::string err;
+    ASSERT_TRUE(launch::parseSpec(readAt(launchJson), &now, &err)) << err;
+    EXPECT_EQ(now.output, "");
+    EXPECT_EQ(now.rotation, 0);
+    // Parked and brought back again there, it has not moved.
+    parkIt(a);
+    writeAt(launchJson, kPpssppTurnedPanel);
+    EXPECT_EQ(send("3:launch"), "");
+    host->launchReady();
+    EXPECT_EQ(stageRecvOn(a.end), "unpark");
+    services.endChild(a.game, SIGTERM);
+    services.endChild(a.stage, SIGTERM);
+}
+
+// The other way round: a TV plugged in while the game was parked, or before, with the game on the panel.
+TEST_F(KeepRunningTest, AGameFromTheBuiltInScreenComesBackOnTheTv) {
+    std::swap(kms.conns[0], kms.conns[1]);   // the card lists the TV first
+    startKeep();
+    const std::string launchJson = services.root() + "/run/thimsy/launch.json";
+    const Run a = run("1");
+    EXPECT_EQ(lastLease(kms), "170");   // though the TV is connected too
+    parkIt(a);
+    writeAt(launchJson, kPpssppTv);
+    EXPECT_EQ(send("2:launch"), "");
+    host->launchReady();
+    EXPECT_EQ(stageRecvOn(a.end), "unpark HDMI-A-1 0");
+    EXPECT_EQ(lastLease(kms), "172");
+    services.endChild(a.game, SIGTERM);
+    services.endChild(a.stage, SIGTERM);
+}
+
+// A switch from the Quick Menu to the parked game: no home in between, the same rule.
+TEST_F(KeepRunningTest, ASwitchBackToAKeptGameUsesTheScreenOfTheSwitch) {
+    startKeep();
+    const std::string launchJson = services.root() + "/run/thimsy/launch.json";
+    const Run a = run("1");
+    parkIt(a);
+    writeAt(services.root() + "/usr/share/thimsy/emulators/flycast.json", R"({"id": "flycast", "kind": "standalone"})");
+    writeAt(launchJson, R"({"version": 1, "definition": "flycast", "kind": "standalone",
+        "argv": ["/usr/bin/flycast", "/r/c.gdi"], "package": "com.flycast.emulator", "rom": "/r/c.gdi",
+        "output": "HDMI-A-1"})");
+    const Run b = run("2");
+    writeAt(launchJson, kPpssppTv);
+    EXPECT_EQ(send("3:next:park"), "ok");
+    parkIt(b);
+    EXPECT_EQ(stageRecvOn(a.end), "unpark HDMI-A-1 0");
+    services.endChild(a.game, SIGTERM);
+    services.endChild(a.stage, SIGTERM);
+    services.endChild(b.game, SIGTERM);
+    services.endChild(b.stage, SIGTERM);
+}
+
+// The TV goes between the request and the lease: the game is not put on a screen that is gone, nor closed.
+TEST_F(KeepRunningTest, ATvThatGoesDuringTheResumeLeavesTheGameParked) {
+    startKeep();
+    const std::string launchJson = services.root() + "/run/thimsy/launch.json";
+    const Run a = run("1");
+    writeAt(cg("/launch-1/game/cgroup.procs"), std::to_string(a.game) + "\n");
+    writeAt(oomPath(a.game), "0\n");
+    parkIt(a);
+    EXPECT_EQ(services.ended, 1);
+    writeAt(launchJson, kPpssppTv);
+    EXPECT_EQ(send("2:launch"), "");
+    kms.conns[1].connected = false;
+    host->launchReady();
+    EXPECT_EQ(services.answers.back(), "2:error:HDMI-A-1 is not connected any more");
+    EXPECT_EQ(services.ended, 2);   // Nano comes back
+    EXPECT_EQ(key("sys.thimsy.launch.parked"), "1:org.ppsspp.ppsspp");
+    EXPECT_EQ(key("sys.thimsy.game.pid"), "");
+    EXPECT_EQ(readAt(oomPath(a.game)), "900");
+    EXPECT_FALSE(kms.master);
+    EXPECT_TRUE(kms.leases.empty());
+    // Asked again from the built-in screen, it comes back where it was.
+    writeAt(launchJson, kPpssppLaunch);
+    EXPECT_EQ(send("3:launch"), "");
+    host->launchReady();
+    EXPECT_EQ(stageRecvOn(a.end), "unpark");   // the first word its stage hears
+    services.endChild(a.game, SIGTERM);
+    services.endChild(a.stage, SIGTERM);
+}
+
+// The plane hook could not show the game on the other screen: its stage closed it (it saved) and ended with
+// status 4. The home says so.
+TEST_F(KeepRunningTest, AGameThatCannotMoveLeavesTheNotice) {
+    startKeep();
+    const Run a = run("1");
+    parkIt(a);
+    writeAt(services.root() + "/run/thimsy/launch.json", kPpssppTv);
+    EXPECT_EQ(send("2:launch"), "");
+    host->launchReady();
+    EXPECT_EQ(stageRecvOn(a.end), "unpark HDMI-A-1 0");
+    services.endChild(a.game, SIGTERM);
+    services.endChildCode(a.stage, 4);
+    EXPECT_EQ(services.ended, 2);
+    EXPECT_NE(toast().find("\"key\":\"launch_failed\""), std::string::npos) << toast();
 }
 
 // The freeze failed: the overlay has the stage close the app, and the launch that waited starts at its

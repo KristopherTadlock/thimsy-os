@@ -814,7 +814,9 @@ static void free_ring(int keep_on_screen) {
  * buffer that goes on another plane than the game's own would (the turned copy of a program whose turn the
  * hook owns, turn_kms.c). A buffer of the hook's own GBM device reaches the game's descriptor as a dma-buf. */
 static int make_scanout(int fd, const tp_fb* game, uint32_t w, uint32_t h, tp_scanout* s, const uint64_t* list, int count) {
-    struct gbm_device* gbm = gbm_for(fd);
+    /* On another screen's lease (Keep Running) the game's own device is left out: Mesa keeps a duplicate of the
+     * first lease's descriptor, so the handles of what it makes may be that file's. */
+    struct gbm_device* gbm = tp_g.moved.on ? NULL : gbm_for(fd);
     uint32_t handles[4] = {0, 0, 0, 0}, pitches[4] = {0, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
     uint64_t mods[4] = {0, 0, 0, 0};
     uint64_t modifier = DRM_FORMAT_MOD_LINEAR;
@@ -838,7 +840,9 @@ static int make_scanout(int fd, const tp_fb* game, uint32_t w, uint32_t h, tp_sc
         else
             s->bo = gbm_bo_create(gbm, w, h, game->format,
                                   GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING |
-                                      (game->has_modifier && game->modifier == DRM_FORMAT_MOD_LINEAR ? GBM_BO_USE_LINEAR : 0));
+                                      (tp_g.moved.on || (game->has_modifier && game->modifier == DRM_FORMAT_MOD_LINEAR)
+                                           ? GBM_BO_USE_LINEAR
+                                           : 0));
         if (s->bo == NULL || gbm_bo_get_plane_count(s->bo) != 1) goto fail;
         handles[0] = gbm_bo_get_handle(s->bo).u32;
         pitches[0] = gbm_bo_get_stride(s->bo);
@@ -1558,24 +1562,26 @@ static void wait_fence(int fence) {
 /* Draws fb_id into the next of the turn's scanout buffers turned by degrees, the launch's turn (0: an
  * exact copy, for Black Frame Insertion), and by delta, the live turn on top (parity item 20). ask: a test
  * commit's question (tp_turn_ask_locked), answered with one of the ring's buffers and nothing drawn: its
- * image may never have been drawn itself, and the panel may be showing any of the three. */
+ * image may never have been drawn itself, and the panel may be showing any of the three. For a game on
+ * another screen (moved) the buffer is that screen's mode, linear, in the format every primary plane takes. */
 static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees, int delta, int ask) {
     egl_saved sv;
-    tp_fb like;
+    tp_fb like, other;
     tp_fb* fb;
+    const tp_fb* ring;
     tp_scanout* out;
     GLuint tex;
     uint32_t w, h, pic_w, pic_h;
     float m[9];
     const int effective = (degrees + delta) % 360;
-    const int live = delta != 0;
+    const int live = delta != 0 || tp_g.moved.on;
     tp_turn_box box;
     /* THIMSY_TURN_COPY's program may light the output before its first swap, which is where its display is
-     * learned (SDL3 does): the hook's own display then. */
-    if (degrees != 0 && tp_g.ctx == EGL_NO_CONTEXT && tp_g.dpy == EGL_NO_DISPLAY) tp_g.own_gl = 1;
+     * learned (SDL3 does): the hook's own display then. A game on another screen may never have one. */
+    if ((degrees != 0 || tp_g.moved.on) && tp_g.ctx == EGL_NO_CONTEXT && tp_g.dpy == EGL_NO_DISPLAY) tp_g.own_gl = 1;
     if (!ensure_context()) return turn_failed_locked("no GLES context with dma-buf import");
     if (!make_current(&sv)) return turn_failed_locked("cannot make the hook's context current");
-    if (!ask && tp_g.turn_must && tp_g.turn_fence >= 0) wait_fence(tp_g.turn_fence);
+    if (!ask && (tp_g.turn_must || tp_g.moved.on) && tp_g.turn_fence >= 0) wait_fence(tp_g.turn_fence);
     if ((s_retired_count || s_turn_retired_count) && tp_g.shade.last_flip_ns > s_retired_at) free_retired();
     tex = shade_ring_texture(fb_id, &like);
     fb = tex ? &like : NULL;
@@ -1595,7 +1601,18 @@ static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees, int delta,
     h = tp_turn_swaps(degrees) ? fb->width : fb->height;
     pic_w = fb->width;
     pic_h = fb->height;
-    if (live && (tp_g.plane_rect_mask & 0xffu) == 0xffu && tp_g.plane_rect[6] != 0 && tp_g.plane_rect[7] != 0) {
+    ring = fb;
+    if (tp_g.moved.on) {
+        w = tp_g.moved.mode.hdisplay;
+        h = tp_g.moved.mode.vdisplay;
+        if (tp_g.moved.pic_w != 0) {
+            pic_w = tp_g.moved.pic_w;
+            pic_h = tp_g.moved.pic_h;
+        }
+        memset(&other, 0, sizeof(other));
+        other.format = DRM_FORMAT_XRGB8888;
+        ring = &other;
+    } else if (live && (tp_g.plane_rect_mask & 0xffu) == 0xffu && tp_g.plane_rect[6] != 0 && tp_g.plane_rect[7] != 0) {
         /* The game's plane scales its frame: the buffer is the real mode's, and the picture has the
          * shape the plane showed it in. */
         int mode_w = 0, mode_h = 0;
@@ -1607,7 +1624,7 @@ static uint32_t turn_copy_locked(int fd, uint32_t fb_id, int degrees, int delta,
             pic_h = (uint32_t)tp_g.plane_rect[7];
         }
     }
-    if (!turn_program_locked() || !turn_ensure_ring(fd, fb, w, h)) {
+    if (!turn_program_locked() || !turn_ensure_ring(fd, ring, w, h)) {
         restore_current(&sv);
         return turn_failed_locked(tp_g.turn_program ? "no scanout buffer the plane accepts" : "the copy's program did not build");
     }

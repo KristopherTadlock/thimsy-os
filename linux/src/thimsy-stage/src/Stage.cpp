@@ -44,7 +44,7 @@ namespace stage {
 namespace {
 
 constexpr size_t kMaxConnections = 16;
-constexpr size_t kMaxLaunchConnections = 4;   // of those, the game's own (its hook's `lease`)
+constexpr size_t kMaxLaunchConnections = 4;   // of those, the game's own (its hook's `lease`, `lease shown`...)
 constexpr size_t kMaxLine = 4096;
 
 Ms monotonicMs() {
@@ -93,6 +93,10 @@ class Stage {
     void onRaOut();
     void onGameErr();
     void onUevent();
+    // The unplug watch's uevent socket, open only while the launch is on an external output, and the
+    // output's state now, told to the core.
+    void watchOutput();
+    void reportOutput();
     void checkCgroup();
     void onNext();
     void resetGamePipes();
@@ -125,7 +129,7 @@ class Stage {
     int leaseFd_ = -1;   // DUAL-1: the second screen's lease, for every overlay this launch starts
     int gameLeaseFd_ = -1;   // Keep Running: the game's lease since its last unpark, for its hook's `lease`
     int parkConn_ = -1;      // the stage.sock connection waiting for `park`'s answer
-    std::set<int> launchConns_;   // stage.sock connections of the game or app: `lease` only
+    std::set<int> launchConns_;   // stage.sock connections of the game or app: `lease` and its reports
     Ms deniedAt_ = -1000;
     ino_t sockIno_ = 0;      // the socket file this stage bound (unlinked only while it is still ours)
     bool ownSocketFile_ = false;
@@ -302,23 +306,7 @@ bool Stage::setUp() {
         }
     }
 
-    // The unplug watch, only for a launch on an external output.
-    const bool external = isExternalConnector(launch_.output);
-    if (external && opts_.uevents) {
-        statusPath_ = connectorStatusPath(opts_.sysfsRoot, launch_.output);
-        ueventFd_ = socket(AF_NETLINK, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
-        struct sockaddr_nl sa;
-        memset(&sa, 0, sizeof sa);
-        sa.nl_family = AF_NETLINK;
-        sa.nl_groups = 1;   // the kernel's uevents
-        if (ueventFd_ >= 0 && bind(ueventFd_, reinterpret_cast<struct sockaddr*>(&sa), sizeof sa) == 0) {
-            addFd(ueventFd_, FdKind::Uevent);
-        } else {
-            log("drm uevents not watched (" + std::string(strerror(errno)) + "): no unplug ladder");
-            if (ueventFd_ >= 0) ::close(ueventFd_);
-            ueventFd_ = -1;
-        }
-    }
+    watchOutput();
 
     StageSetup setup;
     setup.launch = launch_;
@@ -333,11 +321,40 @@ bool Stage::setUp() {
     return true;
 }
 
+void Stage::watchOutput() {
+    if (!isExternalConnector(launch_.output) || !opts_.uevents) {
+        statusPath_.clear();
+        if (ueventFd_ < 0) return;
+        delFd(ueventFd_);
+        ::close(ueventFd_);
+        ueventFd_ = -1;
+        return;
+    }
+    statusPath_ = connectorStatusPath(opts_.sysfsRoot, launch_.output);
+    if (ueventFd_ >= 0) return;
+    ueventFd_ = socket(AF_NETLINK, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
+    struct sockaddr_nl sa;
+    memset(&sa, 0, sizeof sa);
+    sa.nl_family = AF_NETLINK;
+    sa.nl_groups = 1;   // the kernel's uevents
+    if (ueventFd_ >= 0 && bind(ueventFd_, reinterpret_cast<struct sockaddr*>(&sa), sizeof sa) == 0) {
+        addFd(ueventFd_, FdKind::Uevent);
+    } else {
+        log("drm uevents not watched (" + std::string(strerror(errno)) + "): no unplug ladder");
+        if (ueventFd_ >= 0) ::close(ueventFd_);
+        ueventFd_ = -1;
+    }
+}
+
+void Stage::reportOutput() {
+    if (ueventFd_ >= 0) execute(core_->outputChanged(monotonicMs(), connectorConnected(statusPath_)));
+}
+
 int Stage::run() {
     if (!setUp()) return 2;
     const Ms t0 = monotonicMs();
     execute(core_->start(t0));
-    if (ueventFd_ >= 0) execute(core_->outputChanged(t0, connectorConnected(statusPath_)));
+    reportOutput();
     while (!exit_) {
         const Ms now = monotonicMs();
         execute(core_->onTick(now));
@@ -557,12 +574,10 @@ void Stage::onNext() {
     launch_ = info;
     opts_.output = info.output;
     opts_.rotation = info.rotation;
-    statusPath_.clear();
-    if (isExternalConnector(info.output)) statusPath_ = connectorStatusPath(opts_.sysfsRoot, info.output);
+    watchOutput();
     resetGamePipes();
     execute(core_->nextGame(monotonicMs(), info, bootMs()));
-    if (ueventFd_ >= 0 && isExternalConnector(info.output))
-        execute(core_->outputChanged(monotonicMs(), connectorConnected(statusPath_)));
+    reportOutput();
 }
 
 void Stage::spawnGame(std::deque<Act>* more) {
@@ -706,11 +721,18 @@ void Stage::onChannel() {
                         used = 1;
                     }
                     core_->setHasLease(gameLeaseFd_ >= 0);
+                    if (core_->parked() && !m.verb.arg.empty()) {
+                        launch_.output = m.verb.arg == "-" ? std::string() : m.verb.arg;
+                        opts_.output = launch_.output;
+                        watchOutput();
+                    }
                 }
                 if (m.verb.kind == VerbKind::Next) {
                     onNext();
                 } else {
                     execute(core_->verb(now, m.verb, true).acts);
+                    // The screen may have gone since the session leased it, or while the game was parked.
+                    if (m.verb.kind == VerbKind::Unpark && !exit_) reportOutput();
                 }
                 break;
             case ChanKind::Invalid:
@@ -948,8 +970,7 @@ void Stage::onUevent() {
         if (parseUevent(buf, static_cast<size_t>(n), &ev) && ev.subsystem == "drm") drm = true;
     }
     if (!drm) return;
-    if (statusPath_.empty()) statusPath_ = connectorStatusPath(opts_.sysfsRoot, launch_.output);
-    execute(core_->outputChanged(monotonicMs(), connectorConnected(statusPath_)));
+    reportOutput();
 }
 
 }  // namespace

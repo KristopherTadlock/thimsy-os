@@ -14,7 +14,8 @@
  *   never sideways: when neither works, the commit fails with EINVAL and the reason is logged.
  *
  * Which one is asked of the kernel with test commits, once per kind of buffer and again at each mode set.
- * On a panel that is not turned a registered program's requests go on as they are. The pure rules (which
+ * On a panel that is not turned a registered program's requests go on as they are; on another screen than its
+ * own (Keep Running, retarget.c) its frames go by the copy alone, as every game's do. The pure rules (which
  * planes, which modifiers, the rectangles) are core/turn_plane.c's. */
 #define _GNU_SOURCE
 
@@ -518,7 +519,8 @@ void tp_turn_note_width_locked(int fd, uint32_t w) {
     if (owned(reg_of(fd)) && w != 0) T.seen_w = w;
 }
 
-int tp_turn_owns_locked(int fd) { return owned(reg_of(fd)) && busy(); }
+int tp_turn_owns_locked(int fd) { return !tp_g.moved.on && owned(reg_of(fd)) && busy(); }
+int tp_turn_registered_locked(int fd) { return owned(reg_of(fd)); }
 
 /* The program's own framebuffer for drmModeGetCrtc's answer: the CRTC holds a copy, or nothing (the frame
  * is on another plane), and a program that looks for its buffer there must find it (SDL's check that its
@@ -817,6 +819,13 @@ static uint32_t primary_on(int index) {
 
 void tp_turn_select_locked(int fd) {
     const int own = fd >= 0 && owned(reg_of(fd));
+    if (own && tp_g.moved.on) { /* the picture is upright in its frames, and the copy turns it all the way */
+        tp_g.turn_own = 1;
+        tp_g.turn_must = 0;
+        tp_g.turn_deg = tp_g.panel_rotation = launch_deg();
+        tp_g.live_turn_delta = s_delta;
+        return;
+    }
     if (own || !tp_g.turn_own) {
         if (!own && fd >= 0 && tp_g.turn_env_auto) tp_g.turn_deg = reg_of(fd) != NULL ? 0 : tp_g.turn_env;
         return;

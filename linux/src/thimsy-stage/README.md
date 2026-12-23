@@ -77,7 +77,7 @@ What it does:
   same. The game keeps running.
 - **The HDMI unplug.** For a launch on an external output (HDMI, DP, ...), the stage reads the
   connector's sysfs `status` at each drm uevent; 2 s without it connected runs `close`. A launch on
-  the panel opens no uevent socket.
+  the panel opens no uevent socket, and a parked game is not watched (below).
 - **The hook's miss.** `path none <why>` (the overlay passes on the hook's path) logs the record
   `persist.thimsy.overlay.miss.<key>` would hold (`src/core/MissRecord.h`); STAGE-2 writes it.
 - **Dual Screen's second screen** (DUAL-1; `docs/linux/DECISIONS.md` CU-DUAL-3). With `--lease-fd N`
@@ -109,7 +109,9 @@ root or the stage's own uid. When the session passes an already bound listening 
 | `path <a\|b\|c\|d\|none> [why]` | the overlay | the hook's path, for `status` and the miss record |
 | `status` | anyone allowed | `status state=... game=... reasons=... ra=... toggled=... ladder=... close_ms=<the ladder's length> overlay=... [rescue=... rescue-active=1] path=... heartbeat=... [parked=1\|pending]` |
 | `park` | the overlay (`GamePause::park`, Keep Running) | reason `park`; the answer waits for `frozen 1`: `ok`, or `error frozen` after 500 ms; `error no game`, `error no cgroup`, `error already parked` |
-| `lease` | the kept game's plane hook, after a resume | `lease` with the game's new display lease (`SCM_RIGHTS`), or `error no lease` |
+| `lease` | the kept game's plane hook, after a resume | `lease`, or `lease <rotation>` of the screen the `unpark` named, with the game's new display lease (`SCM_RIGHTS`); or `error no lease` |
+| `lease shown` | the hook | the game's picture is on that lease's screen: a move to another screen is over |
+| `lease refused` | the hook | it is another screen and the game cannot be shown there: the ladder, then status 4 |
 
 ## The launch channel
 
@@ -126,7 +128,7 @@ A `SOCK_SEQPACKET` socketpair the session made (fd 3; `--channel-fd`). ASCII pac
 | session to stage | `freeze sleep`, `thaw sleep` | reason `sleep`; answered `frozen sleep` / `thawed sleep`, or `freeze-failed sleep <why>` / `thaw-failed sleep <why>` |
 | session to stage | `close`, `close now` | the session closes the game (power, STAGE-2); a parked game is thawed first (`close`) |
 | stage to session | `parked` | Keep Running: the game is frozen behind the home, the overlay and the rescue stopped |
-| session to stage | `unpark` + the game's new display lease (or no fd) | a parked launch comes back: stage.sock served again, reason `park` removed, both children started; answered `unparked`, or `unpark-failed <why>` |
+| session to stage | `unpark [<output>\|- <rotation>]` + the game's new display lease (or no fd) | a parked launch comes back: stage.sock served again, reason `park` removed, both children started; answered `unparked`, or `unpark-failed <why>`. The output is the screen it comes back on (an external connector, `-` for the built-in screen), left out for the one it was on |
 | stage to session | `between` | the old game is gone, the overlay kept (a switch); 20 s timer |
 | session to stage | `next` | start the new game `launch.json` names (Between only) |
 | stage to session | `next-failed <why>` | `next` refused: `not-between` (the game still runs or ends: nothing of it is touched, launch.json is not read), `launch.json`, `display`; a refusal in Between leaves the stage Between |
@@ -157,6 +159,17 @@ an `argv[0]` named `retroarch`.
 - `make check` (host, g++ and make; the same guards as the session's Makefile), or CMake with
   `-DTHIMSY_BUILD_TESTS=ON`.
 
+
+## Coming back on another screen (Keep Running and the TV)
+
+A parked game is on no screen, so an unplug does nothing to it: its park drops the unplug watch, and a
+countdown that had begun with it. Its `unpark` names the screen it comes back on and sets the watch by
+that: off on the built-in screen, on for a TV, whose state is read at once (gone already: the 2 s run).
+When that screen is not the one the game was on, the launch is moving until the plane hook says `lease
+shown`. `lease refused`, 10 s of the game running with no word (held under a menu it draws nothing, and
+that time does not count), or the game ending by itself first, ends the launch by the ladder, so the
+game saves, with exit status **4**: the session starts the home with its notice. A park during the move
+stops the count, and the next `unpark` starts it again.
 
 ## Between games (parity item 4)
 

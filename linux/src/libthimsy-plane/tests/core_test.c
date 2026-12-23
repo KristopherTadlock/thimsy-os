@@ -801,10 +801,48 @@ static void test_retarget(void) {
     CHECK(tp_retarget_lost(EACCES) && tp_retarget_lost(ENOENT) && tp_retarget_lost(EINVAL) && tp_retarget_lost(EPERM),
           "a revoked lease's errors");
     CHECK(!tp_retarget_lost(EBUSY) && !tp_retarget_lost(EINTR) && !tp_retarget_lost(0), "other errors are not");
-    CHECK(tp_retarget_answer_ok("lease", 5) && tp_retarget_answer_ok("lease\n", 6), "the lease");
-    CHECK(!tp_retarget_answer_ok("error no lease", 14) && !tp_retarget_answer_ok("leases", 6) &&
-              !tp_retarget_answer_ok(NULL, 0) && !tp_retarget_answer_ok("", 0),
-          "anything else");
+    {
+        int turn = 5;
+        CHECK(tp_retarget_answer_ok("lease", 5, &turn) && turn == -1 && tp_retarget_answer_ok("lease\n", 6, &turn),
+              "the lease");
+        CHECK(!tp_retarget_answer_ok("error no lease", 14, &turn) && !tp_retarget_answer_ok("leases", 6, &turn) &&
+                  !tp_retarget_answer_ok(NULL, 0, &turn) && !tp_retarget_answer_ok("", 0, &turn),
+              "anything else");
+        CHECK(tp_retarget_answer_ok("lease 0", 7, &turn) && turn == 0, "of a TV (%d)", turn);
+        CHECK(tp_retarget_answer_ok("lease 270\n", 10, &turn) && turn == 270, "of a turned screen (%d)", turn);
+        CHECK(!tp_retarget_answer_ok("lease 45", 8, &turn) && !tp_retarget_answer_ok("lease ", 6, &turn) && turn == -1,
+              "no rotation of a screen");
+    }
+    {
+        /* Which screen the new lease is of. */
+        const uint32_t conn = 71, crtc = 68, both[2] = {70, 71}, vps[2] = {85, 68};
+        CHECK(tp_retarget_same_screen(71, 68, &conn, 1, &crtc, 1), "the game's own");
+        CHECK(tp_retarget_same_screen(71, 68, both, 2, vps, 2), "among two");
+        CHECK(tp_retarget_same_screen(0, 0, &conn, 1, &crtc, 1), "not known: the game's own");
+        CHECK(!tp_retarget_same_screen(70, 68, &conn, 1, &crtc, 1), "another connector");
+        CHECK(!tp_retarget_same_screen(71, 85, &conn, 1, &crtc, 1), "the same through another CRTC");
+        CHECK(!tp_retarget_same_screen(71, 68, &conn, 0, &crtc, 0), "an empty lease");
+    }
+    {
+        int base, delta;
+        /* Clockwise. A program that turned itself for a 270 panel, on a TV: its picture turned back. */
+        tp_retarget_turn(270, 270, 0, 0, &base, &delta);
+        CHECK(base == 0 && delta == 90, "from a turned panel to a TV (%d, %d)", base, delta);
+        /* From a TV to that panel. */
+        tp_retarget_turn(0, 0, 0, 270, &base, &delta);
+        CHECK(base == 0 && delta == 270, "from a TV to a turned panel (%d, %d)", base, delta);
+        /* Launched at 270, turned live by itself to 0 since: upright already on a TV, and back on the panel
+         * at its launch rotation the copy makes the whole turn. */
+        tp_retarget_turn(270, 0, 0, 0, &base, &delta);
+        CHECK(base == 270 && delta == 0, "after a live turn of its own (%d, %d)", base, delta);
+        tp_retarget_turn(270, 0, 0, 270, &base, &delta);
+        CHECK(base == 270 && delta == 270, "and home again (%d, %d)", base, delta);
+        /* Its plane turned the picture: that turn stays behind with the plane. */
+        tp_retarget_turn(270, 270, 270, 0, &base, &delta);
+        CHECK(base == 270 && delta == 0, "a plane that turned (%d, %d)", base, delta);
+        tp_retarget_turn(180, 180, 0, 180, &base, &delta);
+        CHECK(base == 0 && delta == 0, "nothing changed (%d, %d)", base, delta);
+    }
 }
 
 int main(void) {

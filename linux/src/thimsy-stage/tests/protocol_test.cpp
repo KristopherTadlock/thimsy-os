@@ -142,7 +142,22 @@ TEST(Protocol, ParkLeaseAndUnpark) {
     EXPECT_EQ(m.kind, ChanKind::Verb);
     EXPECT_EQ(m.verb.kind, VerbKind::Unpark);
     EXPECT_EQ(parseChannel("park").kind, ChanKind::Invalid);   // only the overlay parks
+    EXPECT_EQ(m.verb.arg, "");   // the screen the game was on
     EXPECT_EQ(parseChannel("unpark x").kind, ChanKind::Invalid);
+    m = parseChannel("unpark HDMI-A-1 0");
+    EXPECT_EQ(m.verb.kind, VerbKind::Unpark);
+    EXPECT_EQ(m.verb.arg, "HDMI-A-1");
+    EXPECT_EQ(m.verb.rotation, 0);
+    m = parseChannel("unpark - 270");   // the built-in screen
+    EXPECT_EQ(m.verb.arg, "-");
+    EXPECT_EQ(m.verb.rotation, 270);
+    EXPECT_EQ(parseChannel("unpark - 45").kind, ChanKind::Invalid);
+    EXPECT_EQ(parseChannel("unpark ../x 0").kind, ChanKind::Invalid);   // never a path
+    EXPECT_EQ(parseVerb("lease").arg, "");
+    EXPECT_EQ(parseVerb("lease shown").arg, "shown");
+    EXPECT_EQ(parseVerb("lease refused\n").arg, "refused");
+    EXPECT_EQ(parseVerb("lease x").kind, VerbKind::Invalid);
+    EXPECT_EQ(parseChannel("lease shown").kind, ChanKind::Invalid);
     EXPECT_STREQ(toString(VerbKind::Park), "park");
     EXPECT_STREQ(toString(VerbKind::Lease), "lease");
     EXPECT_STREQ(toString(VerbKind::Unpark), "unpark");
@@ -181,8 +196,12 @@ TEST(Protocol, WhoIsOnStageSock) {
 }
 
 TEST(Protocol, ALaunchedProgramMayOnlyAskForItsLease) {
-    EXPECT_TRUE(launchMaySend(parseVerb("lease").kind));
-    for (const char* verb : {"close", "close now", "close keep", "pause", "resume", "ra QUIT", "heartbeat",
+    // Its lease, and whether its picture is on the screen that lease is of.
+    for (const char* verb : {"lease", "lease shown", "lease refused"}) {
+        EXPECT_EQ(parseVerb(verb).kind, VerbKind::Lease) << verb;
+        EXPECT_TRUE(launchMaySend(parseVerb(verb).kind)) << verb;
+    }
+    for (const char* verb : {"lease shown now", "close", "close now", "close keep", "pause", "resume", "ra QUIT", "heartbeat",
                              "heartbeat off", "overlay-reset", "rescue-active 1", "path a", "status", "park", "x"}) {
         EXPECT_FALSE(launchMaySend(parseVerb(verb).kind)) << verb;
     }

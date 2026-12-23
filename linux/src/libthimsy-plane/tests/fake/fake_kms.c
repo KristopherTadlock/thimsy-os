@@ -115,6 +115,7 @@ typedef struct {
     dev_t dev;
     ino_t ino;
     int revoked;
+    uint32_t crtc, conn; /* fk_lease_objects; 0: every one */
 } file_t;
 
 #define MAX_FILES 8
@@ -509,6 +510,30 @@ void fk_revoke_file(int fd) {
     if (f != NULL) f->revoked = 1;
     pthread_mutex_unlock(&s_lock);
     if (f == NULL) fk_violation("fk_revoke_file: descriptor %d is not open, or one too many", fd);
+}
+
+void fk_lease_objects(int fd, uint32_t crtc_id, uint32_t connector_id) {
+    file_t* f;
+    pthread_mutex_lock(&s_lock);
+    f = file_of(fd, 1);
+    if (f != NULL) {
+        f->crtc = crtc_id;
+        f->conn = connector_id;
+    }
+    pthread_mutex_unlock(&s_lock);
+    if (f == NULL) fk_violation("fk_lease_objects: descriptor %d is not open, or one too many", fd);
+}
+
+/* fd's lease does not hold this CRTC, or (conn not 0) this connector. */
+static int unleased(int fd, uint32_t crtc, uint32_t conn, const char* op) {
+    file_t* f;
+    int r;
+    pthread_mutex_lock(&s_lock);
+    f = file_of(fd, 0);
+    r = f != NULL && f->crtc != 0 && (f->crtc != crtc || (conn != 0 && f->conn != conn));
+    pthread_mutex_unlock(&s_lock);
+    if (r) fk_logf("unleased %s", op);
+    return r;
 }
 
 /* fd names a revoked lease's file: the call fails as a revoked lessee's does. */
@@ -1172,8 +1197,8 @@ int drmWaitVBlank(int fd, drmVBlankPtr vbl) {
 
 drmModeResPtr drmModeGetResources(int fd) {
     drmModeResPtr r = (drmModeResPtr)calloc(1, sizeof(*r));
+    const file_t* f;
     int i;
-    (void)fd;
     if (r == NULL) return NULL;
     pthread_mutex_lock(&s_lock);
     r->count_crtcs = s_ncrtcs;
@@ -1181,6 +1206,12 @@ drmModeResPtr drmModeGetResources(int fd) {
     for (i = 0; i < s_ncrtcs && r->crtcs; i++) r->crtcs[i] = s_crtcs[i].id;
     r->connectors = (uint32_t*)calloc((size_t)(s_nconns ? s_nconns : 1), sizeof(uint32_t));
     for (i = 0; i < s_nconns && r->connectors; i++) r->connectors[r->count_connectors++] = s_conns[i].id;
+    f = file_of(fd, 0);
+    if (f != NULL && f->crtc != 0 && r->crtcs && r->connectors && s_ncrtcs > 0 && s_nconns > 0) {
+        r->count_crtcs = r->count_connectors = 1;
+        r->crtcs[0] = f->crtc;
+        r->connectors[0] = f->conn;
+    }
     pthread_mutex_unlock(&s_lock);
     return r;
 }
@@ -2014,7 +2045,7 @@ int drmModePageFlip(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t flags, vo
     plane_t* p;
     crtc_t* c;
     int ok, busy = 0;
-    if (revoked(fd, "flip")) return -ENOENT;
+    if (revoked(fd, "flip") || unleased(fd, crtc_id, 0, "flip")) return -ENOENT;
     pthread_mutex_lock(&s_lock);
     fk_logf("flip crtc=%u fb=%u flags=0x%x ud=%p", crtc_id, fb_id, flags, user_data);
     p = primary_of(crtc_id);
@@ -2046,9 +2077,8 @@ int drmModeSetCrtc(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t x, uin
     plane_t* p;
     crtc_t* c;
     int ok;
-    (void)connectors;
-    (void)count;
-    if (revoked(fd, "setcrtc")) return -ENOENT;
+    if (revoked(fd, "setcrtc") || unleased(fd, crtc_id, connectors != NULL && count > 0 ? connectors[0] : 0, "setcrtc"))
+        return -ENOENT;
     pthread_mutex_lock(&s_lock);
     if (y)
         fk_logf("setcrtc crtc=%u fb=%u %ux%u @%u y=%u", crtc_id, buffer_id, mode ? mode->hdisplay : 0,
