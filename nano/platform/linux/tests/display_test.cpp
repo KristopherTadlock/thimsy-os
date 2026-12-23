@@ -136,6 +136,11 @@ class FakeKms : public Kms {
 
 bool alwaysSf() { return true; }
 
+// The log sink is process-wide and holds references to the test's locals: put back however it ends.
+struct LogSinkGuard {
+    ~LogSinkGuard() { nanocompat::setLogSink(nullptr); }
+};
+
 class DisplayTest : public compat_test::StoreTest {
  protected:
     std::unique_ptr<nanoplat::Display> make() {
@@ -384,6 +389,7 @@ TEST_F(DisplayTest, ReleaseNeedsThePanel) {
 // the panel free and says so without a warning; only a panel Nano never had is a warning.
 TEST_F(DisplayTest, APanelTheMenuStoppedIsNotAWarning) {
     std::vector<std::pair<int, std::string>> lines;
+    LogSinkGuard guard;
     nanocompat::setLogSink([&](int prio, const char* tag, const char* msg) {
         if (strcmp(tag, "ThimsyDisplay") == 0) lines.emplace_back(prio, msg);
     });
@@ -411,7 +417,6 @@ TEST_F(DisplayTest, APanelTheMenuStoppedIsNotAWarning) {
         EXPECT_FALSE(d->releaseForChild());
         EXPECT_EQ(warnings(), 1);
     }
-    nanocompat::setLogSink(nullptr);
 }
 
 std::string propOr(const char* key, const char* def = "<unset>") {
@@ -1190,8 +1195,15 @@ struct FakeColourCard {
     std::vector<std::string> sets;                        // "<crtc>:<prop>=<blob or 0>" in order
     int destroyed = 0;
     bool refuseSet = false;
+    uint32_t refuseProp = 0;                              // this property alone is refused; 0: none
 };
 FakeColourCard* gColour = nullptr;
+
+// The card the fake ioctl answers for, for as long as this lives (a failed ASSERT leaves the test early).
+struct ColourCardInUse {
+    explicit ColourCardInUse(FakeColourCard* card) { gColour = card; }
+    ~ColourCardInUse() { gColour = nullptr; }
+};
 
 int fakeColourIoctl(int fd, unsigned long request, void* arg) {
     if (fd != 9 || gColour == nullptr) return -1;
@@ -1238,7 +1250,8 @@ int fakeColourIoctl(int fd, unsigned long request, void* arg) {
     }
     if (request == DRM_IOCTL_MODE_OBJ_SETPROPERTY) {
         auto* sp = static_cast<drm_mode_obj_set_property*>(arg);
-        if (gColour->refuseSet || sp->obj_type != DRM_MODE_OBJECT_CRTC) return -1;
+        if (gColour->refuseSet || sp->prop_id == gColour->refuseProp || sp->obj_type != DRM_MODE_OBJECT_CRTC)
+            return -1;
         if (sp->value != 0) {
             auto b = gColour->blobs.find((uint32_t)sp->value);
             if (b == gColour->blobs.end()) return -1;  // the kernel refuses an unknown blob
@@ -1285,7 +1298,7 @@ std::vector<drm_color_lut> lutEntries(const std::vector<uint8_t>& blob) {
 TEST(LinuxDisplayColour, ReadsTheCrtcsProperties) {
     FakeColourCard card;
     addCrtcs(&card);
-    gColour = &card;
+    ColourCardInUse use(&card);
     CrtcProps p = readCrtcProps(9, 31, fakeColourIoctl);
     EXPECT_EQ(p.ctmProp, 101u);
     EXPECT_EQ(p.gammaProp, 102u);
@@ -1307,14 +1320,13 @@ TEST(LinuxDisplayColour, ReadsTheCrtcsProperties) {
     // A gamma LUT of one entry is no ramp.
     card.crtcs[32][1].value = 1;
     EXPECT_EQ(readCrtcProps(9, 32, fakeColourIoctl).gammaProp, 0u);
-    gColour = nullptr;
 }
 
 TEST(LinuxDisplayColour, WritesBlobsAndClears) {
     using namespace android::nanocolour;
     FakeColourCard card;
     addCrtcs(&card);
-    gColour = &card;
+    ColourCardInUse use(&card);
     const CrtcProps p = readCrtcProps(9, 31, fakeColourIoctl);
     Settings s;
     s.nightLight = true;
@@ -1342,7 +1354,6 @@ TEST(LinuxDisplayColour, WritesBlobsAndClears) {
     card.refuseSet = true;
     EXPECT_FALSE(writeCrtcColour(9, 31, p, planFor(s, p.colour()), fakeColourIoctl));
     EXPECT_TRUE(card.blobs.empty());  // the blobs made are still let go
-    gColour = nullptr;
 }
 
 TEST(LinuxDisplayColour, TheFileForThePlaneHook) {
@@ -1533,7 +1544,119 @@ TEST_F(ColourDisplayTest, DcDimmingWithoutAFloorUsesTheGuess) {
     std::unique_ptr<nanoplat::Display> d = make();
     d->startScanout(-1, false, nullptr);
     present();
-    EXPECT_EQ(brightness(), std::to_string((int)(kPwmFloorGuess * 255 + 0.5)));
+    EXPECT_EQ(brightness(), "51");  // a fifth of 255
+}
+
+// Two built-in panels: each CRTC gets what its own properties take, the DC dim included.
+TEST_F(ColourDisplayTest, TwoPanelsEachByItsOwnProperties) {
+    backlight(1000, 100);
+    put(dir_ / "device.json", "{\"panels\": {\"count\": 2, \"pwm_floor\": 0.25}}");
+    property_set("persist.gammaos.dcdimmingemulation", "1");
+    property_set("persist.gammaos.nano.display.saturation", "50");
+    rec.crtcs = {{31, true}, {32, true}};
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(propOr("sys.thimsy.display.colour"), "1");
+    present();
+    // CRTC 32 has no CTM: the dim alone, through its longer LUT.
+    EXPECT_EQ(card.sets, (std::vector<std::string>{"31:101=blob", "31:102=blob", "32:202=blob"}));
+    const uint16_t dimmed = (uint16_t)lround(0.659353290 * 65535);  // as DcDimmingHoldsTheFloor
+    std::vector<drm_color_lut> lut = lutEntries(card.setData[102]);
+    ASSERT_EQ(lut.size(), 256u);
+    EXPECT_EQ(lut[255].red, dimmed);
+    lut = lutEntries(card.setData[202]);
+    ASSERT_EQ(lut.size(), 1024u);
+    EXPECT_EQ(lut[1023].red, dimmed);
+}
+
+// The rows are offered by the screen Nano shows on. Hidden there, the other panel is left plain too.
+TEST_F(ColourDisplayTest, TheMainPanelDecidesTheCapability) {
+    property_set("persist.gammaos.nano.display.saturation", "50");
+    rec.crtcs = {{32, true}, {31, true}};
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    EXPECT_EQ(propOr("sys.thimsy.display.colour"), "0");
+    present();
+    EXPECT_EQ(card.sets, (std::vector<std::string>{"32:202=0", "31:101=0", "31:102=0"}));
+}
+
+// One panel's LUT refused: the other panel has its colour, and the next change sets both of the
+// refused one's parts again, since what it holds is not known.
+TEST_F(ColourDisplayTest, ARefusedPanelIsSetWholeAtTheNextChange) {
+    property_set("persist.gammaos.nano.display.saturation", "50");
+    property_set("persist.thimsy.night_display.activated", "1");
+    rec.crtcs = {{31, true}, {32, true}};
+    card.refuseProp = 102;
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    present();
+    EXPECT_EQ(card.sets, (std::vector<std::string>{"31:101=blob", "32:202=blob"}));
+    EXPECT_TRUE(card.blobs.empty());
+    card.sets.clear();
+    card.refuseProp = 0;
+    property_set("persist.thimsy.night_display.temperature", "3500");
+    present();
+    EXPECT_EQ(card.sets, (std::vector<std::string>{"31:101=blob", "31:102=blob", "32:202=blob"}));
+}
+
+// A panel the boot window's rescan lights after the splash gets the colour as well.
+TEST_F(ColourDisplayTest, ALatePanelGetsTheColour) {
+    property_set("persist.thimsy.night_display.activated", "1");
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    present();
+    EXPECT_EQ(card.sets, (std::vector<std::string>{"31:101=0", "31:102=blob"}));
+    card.sets.clear();
+    rec.crtcs = {{31, true}, {32, true}};
+    publishPanelMainNow();
+    present();
+    EXPECT_EQ(card.sets, (std::vector<std::string>{"31:101=0", "31:102=blob", "32:202=blob"}));
+}
+
+// Every row of the colour is followed while Nano runs.
+TEST_F(ColourDisplayTest, EveryRowIsFollowed) {
+    property_set("persist.thimsy.night_display.activated", "1");
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    present();
+    const struct { const char* key; const char* value; const char* set; } rows[] = {
+        {"persist.thimsy.night_display.temperature", "3500", "31:102=blob"},
+        {"persist.gammaos.nano.display.cal_r", "90", "31:102=blob"},
+        {"persist.gammaos.nano.display.cal_g", "80", "31:102=blob"},
+        {"persist.gammaos.nano.display.cal_b", "70", "31:102=blob"},
+        {"persist.gammaos.nano.display.saturation", "50", "31:101=blob"},
+        {"persist.gammaos.nano.display.reading", "1", "31:101=blob"},
+    };
+    for (const auto& r : rows) {
+        SCOPED_TRACE(r.key);
+        card.sets.clear();
+        property_set(r.key, r.value);
+        present();
+        EXPECT_EQ(card.sets, (std::vector<std::string>{r.set}));
+    }
+}
+
+// The backlight held at the floor, then the monitor becomes the main screen: in Dual Screen the panel
+// stays lit beside it, so it goes back to the level asked for, and is held again on the way back.
+TEST_F(ColourDisplayTest, AMoveToTheMonitorLetsTheFloorGo) {
+    backlight(1000, 100);
+    put(dir_ / "device.json", "{\"panels\": {\"pwm_floor\": 0.25}}");
+    property_set("persist.gammaos.dcdimmingemulation", "1");
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    present();
+    EXPECT_EQ(brightness(), "250");
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    rec.crtcs = {{31, false}};
+    ASSERT_TRUE(followRoute());
+    present();
+    EXPECT_EQ(brightness(), "100");
+    EXPECT_NE(compat_test::readFile(dir_ / "colour").find("\ndim 1.000000000\n"), std::string::npos);
+    property_set("sys.thimsy.display.output", "panel");
+    rec.crtcs = {{31, true}};
+    ASSERT_TRUE(followRoute());
+    present();
+    EXPECT_EQ(brightness(), "250");
 }
 
 // Docked on a monitor, the colour shows there but the panel's backlight is not touched.

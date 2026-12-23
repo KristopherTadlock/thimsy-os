@@ -150,8 +150,9 @@ class Kms {
 // NanoMenuDrm.h's KMS code (DisplayKms.cpp).
 std::unique_ptr<Kms> createKms();
 
-// Republishes kPanelMainConnectorKey from what the home display has lit now: the
-// sDrmDisplaysChangedHook DisplayKms.cpp sets, called when drmRescanDisplays lights a late panel.
+// Republishes kPanelMainConnectorKey from what the home display has lit now, and gives the colour to
+// what it lit: the sDrmDisplaysChangedHook DisplayKms.cpp sets, called when drmRescanDisplays lights a
+// late panel.
 // Nothing when no home display holds the card (the overlay process, a child in front).
 void publishPanelMainNow();
 

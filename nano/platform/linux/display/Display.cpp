@@ -330,10 +330,12 @@ class LinuxDisplay : public nanoplat::Display {
     // also clears what an earlier Nano left.
     void publishPanelMain() { setProp(kPanelMainConnectorKey, kms_->panelMain()); }
 
-    // publishPanelMainNow (Display.h): a late panel lit by the boot window's rescan.
+    // publishPanelMainNow (Display.h): a late panel lit by the boot window's rescan. Its CRTC's colour
+    // properties are read now, so it gets the colour at the next present.
     void publishPanelMainIfHome() {
         if (overlay_ || released_ || !scannedOut_ || !kms_->active()) return;
         publishPanelMain();
+        colourAfterSplash();
     }
 
     // The dock notice's ask (Display.h): kept here and in kPanelNoticeKey, which the session's
@@ -525,8 +527,15 @@ class LinuxDisplay : public nanoplat::Display {
             s = settingsFrom(prop(kNightKey), prop(kNightTemperatureKey), prop(kCalRKey), prop(kCalGKey),
                              prop(kCalBKey), prop(kSaturationKey), prop(kReadingKey));
         }
-        // DC Dimming Emulation: the panel's backlight, so not while Nano shows on a monitor.
-        const double dim = onOutput_ ? 1.0 : dcDimming(on && parseOn(prop(kDcDimmingKey)));
+        // DC Dimming Emulation: the panel's backlight, so not while Nano shows on a monitor. A backlight
+        // still held at the floor goes back to its level: with the monitor as Dual Screen's main screen
+        // the panel stays lit, and nothing dims its picture.
+        double dim = 1.0;
+        if (!onOutput_) {
+            dim = dcDimming(on && parseOn(prop(kDcDimmingKey)));
+        } else if (raised_) {
+            dcDimming(false);
+        }
         for (const Kms::LitCrtc& c : crtcs) {
             auto it = props_.find(c.crtcId);
             if (it == props_.end() || (it->second.ctmProp == 0 && it->second.gammaProp == 0)) continue;
