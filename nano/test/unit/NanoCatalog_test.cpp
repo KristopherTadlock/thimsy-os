@@ -122,6 +122,17 @@ TEST(Catalog, EachPlatformIsMadeFromItsFolders) {
     }
 }
 
+// A folder name is one platform's: a system scans every name of its folder's group, so a name in two of
+// them would list one console's games under the other too.
+TEST(Catalog, NoFolderNameIsTwoPlatforms) {
+    std::map<std::string, std::string> owner;
+    for (const auto& id : platformIds())
+        for (const auto& name : android::nanosys::romFolderAliases(id)) {
+            const auto had = owner.emplace(name, id);
+            EXPECT_TRUE(had.second) << name << " is a folder of " << had.first->second << " and of " << id;
+        }
+}
+
 // Every player starts a valid component; a placeholder other than {file.*} (Daijisho's {tags.*}) is
 // one Nano cannot fill, so only the players that had one before Nano knew of them keep it.
 TEST(Catalog, PlayersLaunch) {

@@ -78,6 +78,7 @@ std::string emuCatalogAlias(const std::string& name) {
         {"pcenginecd", "tgcd"}, {"megadrive", "genesis"}, {"md", "genesis"}, {"ps1", "psx"}, {"ps", "psx"},
         {"psvita", "vita"}, {"gamecube", "gc"}, {"segacd", "segacd"}, {"megacd", "segacd"}, {"32x", "sega32x"},
         {"wonderswan", "ws"}, {"wonderswancolor", "wsc"}, {"atarilynx", "lynx"}, {"colecovision", "coleco"},
+        {"arcade", "mame"},
     };
     const std::string low = lower(name);
     for (const auto& a : kAlias)

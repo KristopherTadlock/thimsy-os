@@ -48,6 +48,7 @@ TEST(EsdeSystemName, EmulatorCatalogAliases) {
     EXPECT_EQ("tg16", emuCatalogAlias("pcengine"));
     EXPECT_EQ("lynx", emuCatalogAlias("atarilynx"));
     EXPECT_EQ("coleco", emuCatalogAlias("colecovision"));
+    EXPECT_EQ("mame", emuCatalogAlias("arcade"));
     EXPECT_EQ("", emuCatalogAlias("saturn"));
     EXPECT_EQ("", emuCatalogAlias(""));
     EXPECT_TRUE(emuCatalogPlatformOf("wonderswan", "ws"));
