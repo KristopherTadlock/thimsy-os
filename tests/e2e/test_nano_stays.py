@@ -20,6 +20,9 @@ from tests.e2e import test_nano_window as window
 
 RECENT = nano_scenario.APP_DIR + "/files/nano_xmb_recent.list"
 SNES = "/storage/1234-ABCD/ROMs/snes/"
+PLAYED = {RECENT: "#nano-recent v2\n%sTest Game.sfc\tsnes9x_libretro_android.so\t\t\tTest Game\tSNES\tsnes\n" % SNES}
+# Without the sanitizers, which keep freed memory: only then does the size of the process say something.
+PLAIN = os.environ.get("THIMSY_NANO_WINDOW_PLAIN") == "1"
 EMULATORS = {"cores": ["snes9x_libretro_android.so"]}
 TO_SECOND_GAME = ["DPAD_DOWN", "A", "DPAD_DOWN"]   # the home's Game column, its system, the second game
 # Each theme: its properties, the keys to a game, and what starts it.
@@ -107,7 +110,9 @@ class NanoStays(window.NanoRuns):
         for theme, (props, keys, how) in THEMES.items():
             with self.subTest(theme=theme):
                 name = theme.replace(" ", "-")
-                run = self.begin(name, props, extra={"devices": [nano_scenario.DEFAULT_PAD, TOUCH]})
+                # The home shows Recently Played beside the list once a game was played: here from the start.
+                run = self.begin(name, props, files=PLAYED if theme == "home" else None,
+                                 extra={"devices": [nano_scenario.DEFAULT_PAD, TOUCH]})
 
                 def steps():
                     self.keys(run, keys)
@@ -159,8 +164,9 @@ class NanoStays(window.NanoRuns):
             before = self.picture(run, "stays fails 1 before")
             run.layout.write_props({"sys.thimsy.host.launch_error": "The emulator is not installed."})
             self.start_game(run, launches=False)
-            run.wait_for(lambda: run.prop_now("sys.gammaos.nano.drop_input") == "1", 10000, "the launch")
-            run.wait_for(lambda: run.prop_now("sys.gammaos.nano.drop_input") == "0", 20000, "its end")
+            wrote = {"key": "service.bootanim.nano_retroarch", "value": "1"}
+            run.wait_for(lambda: any(wrote.items() <= e.items() for e in self.of(run, "prop")), 20000, "the start")
+            run.wait_for(lambda: run.prop_now("sys.gammaos.nano.drop_input") == "0", 5000, "its end")
             self.frames(run, 5, 0.2)
             said = self.picture(run, "stays fails 2 the message")
             if before is not None:
@@ -224,7 +230,7 @@ class NanoStays(window.NanoRuns):
 
     def test_low_memory_while_away(self):
         """Every picture is given back at once and made again on the return."""
-        run = self.begin("memory")
+        run = self.begin("memory", files=PLAYED)
 
         def steps():
             self.keys(run, TO_SECOND_GAME)
@@ -343,7 +349,8 @@ class NanoStays(window.NanoRuns):
                 self.same(pictures[1], pictures[i], "home: after %d games" % i)
             last, first = at[rounds], at[10]
             grown = []
-            for what, limit in (("threads", 1), ("objects", 4), ("heap", 1 << 20), ("resident", 8 << 10)):
+            for what, limit in (("threads", 1), ("objects", 4), ("heap", 64 << 10 if not window.REAL_GL else 1 << 20),
+                                ("resident", 1 << 10 if PLAIN else 1 << 30)):
                 if last[what] - first[what] > limit:
                     grown.append("%s: %d, then %d" % (what, first[what], last[what]))
             if len(last["files"]) > len(at[1]["files"]):

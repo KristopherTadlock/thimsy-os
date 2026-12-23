@@ -2096,7 +2096,7 @@ void NanoMenu::quickLeafItem(std::vector<Ps3Item>& out, const char* label, const
 void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {
     out.clear();
 #if NANO_HAS_STAYS_OPEN
-    if (nanoplat::get().launcher->childRunning()) out.push_back(quickActionItem("Resume", QA_RESUME_GAME, 3));
+    if (nanoplat::get().launcher->childRunning()) out.push_back(quickActionItem("Resume", QA_RESUME_GAME, 5));
 #endif
     if (quickCloseRowShown()) out.push_back(quickActionItem(nanoclose::label(mRaiseFocus), QA_CLOSE_APP, 83));
     const std::string kioskDesc =

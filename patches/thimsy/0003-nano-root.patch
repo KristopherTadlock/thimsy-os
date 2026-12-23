@@ -24615,7 +24615,7 @@ index a778ea7da0d..31902300d39 100644
  }
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
-index c6a8e9c9dc1..214b1f828ab 100644
+index c6a8e9c9dc1..d22d6c46f33 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
 @@ -25,7 +25,13 @@
@@ -25360,7 +25360,7 @@ index c6a8e9c9dc1..214b1f828ab 100644
 +void NanoMenu::buildQuickMenuItems(std::vector<Ps3Item>& out) {
 +    out.clear();
 +#if NANO_HAS_STAYS_OPEN
-+    if (nanoplat::get().launcher->childRunning()) out.push_back(quickActionItem("Resume", QA_RESUME_GAME, 3));
++    if (nanoplat::get().launcher->childRunning()) out.push_back(quickActionItem("Resume", QA_RESUME_GAME, 5));
 +#endif
 +    if (quickCloseRowShown()) out.push_back(quickActionItem(nanoclose::label(mRaiseFocus), QA_CLOSE_APP, 83));
 +    const std::string kioskDesc =

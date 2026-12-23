@@ -84,6 +84,7 @@ jobs:
         env:
           THIMSY_TEST_MODE: slow
           THIMSY_NANO_WINDOW_GL: stub
+          THIMSY_NANO_WINDOW_PLAIN: "1"
         run: |
           make -k -j"$(nproc)" -C nano/test/host headless O="$PWD/build/plain" HOST_FEATURES=android \
             COMPAT_ASAN_FLAGS="-O2 -g" ASAN_FLAGS="-O2 -g"

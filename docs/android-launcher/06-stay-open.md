@@ -54,3 +54,22 @@ void NanoMenu::afterLaunch(LaunchResult result, const std::string& message);
 
 ## Risks
 - A missed site would end the launcher when a game starts. A test lists every `commitLaunch()` call and requires `afterLaunch()` after it.
+
+## As built
+- **One end for every launch:** the six places that ended Nano after a launch call `NanoMenu::afterLaunch()`. The other launches from the home play the launch effect, and the end of that effect is one of the six. On the firmware and Linux `afterLaunch()` sets the same flag as before, at the same moment.
+- **Staying is a feature,** `stays-open` in the feature table: on in the launcher, off on the firmware and Linux, whose Nano holds nothing of it.
+- **Waiting:** `platform/android/GameRunning.cpp`. Nano stops its video, sound and music, writes what is unsaved, lets the window go and waits. It wakes when the app is in front again, and once a second to say that it is alive.
+- **Return:** the window is taken back, `resetForReturn()` sets back what a fresh start would have, Recently Played is read again, and the cards and games are looked through in the background. Battery, network and installed apps are followed by the main loop as always.
+- **What the system says** comes through `platform/seams/AppState.h`: in front, away, short of memory. The app's Kotlin side calls `nanoapp::appFront()`, `appAway()` and `appLowMemory()`.
+- **Failed:** the launcher's platform code says why a start failed, and Nano shows that. If a start was accepted but nothing came in front of the launcher within ten seconds, Nano comes back with "The game did not start".
+
+### Different from the design
+- **`afterLaunch()` replaces the endings, not each of the 70 calls.** Most of those calls write a part of one launch.
+- **The code is in `platform/android/`,** not in `nano/NanoGameRunning.cpp`: only the launcher has it.
+- **Pictures are given back** when Android reports low memory, and at once on a device with less than 3 GB. The library lists stay in memory in both cases. They are small beside the pictures, and reading them again would slow the return.
+- **Resume is the first row of the Quick Menu,** which is there in every theme but may be a few presses away.
+- The DS player ends Nano in a way of its own. The launcher has no DS player, so that is unchanged.
+
+### What is left
+- The launcher cannot start games yet: that is AL-07. Until then a start fails with "Starting games is not available yet."
+- Nothing calls `appFront()`, `appAway()` and `appLowMemory()` yet: that is AL-08.
