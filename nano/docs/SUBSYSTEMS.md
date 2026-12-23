@@ -86,6 +86,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 ## Game runners
 
 - `LibretroRunner.cpp` / `.h`, `libretro.h` — libretro core driver.
+- `NanoPreviewRules.h` — what Quick Resume's preview may load, and when it may write over the player's state and battery save (`LibretroRunner`).
 
 ## Content scraper
 

@@ -86,6 +86,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include <aidl/android/hardware/light/HwLight.h>
 
 #include "LibretroRunner.h"
+#include "NanoPreviewRules.h"   // isCacheExtra: Quick Resume's cached game
 #include "NanoHotkeys.h"
 #include "NanoMaliSx2Upgrade.h"   // an earlier build's MaliSX2 moved to the image's, at home start
 #include "platform/seams/Apps.h"  // owner54-7: refreshImageApps, the image's YabaSanshiro 2 build (CU-SYNC56-5)
@@ -1758,13 +1759,7 @@ bool NanoMenu::threadLoop() {
                             while ((e = readdir(d)) != nullptr) {
                                 std::string name(e->d_name);
                                 if (name == "." || name == "..") continue;
-                                if (name.find(".srm") != std::string::npos ||
-                                    name.find(".state") != std::string::npos ||
-                                    name.find(".sav") != std::string::npos ||
-                                    name.find(".brm") != std::string::npos ||
-                                    name.find(".png") != std::string::npos ||
-                                    name.find(".tmp.") != std::string::npos)
-                                    continue;
+                                if (nanopreview::isCacheExtra(name)) continue;
                                 bool isZip = (name.size() > 4 &&
                                     (name.compare(name.size()-4, 4, ".zip") == 0 ||
                                      name.compare(name.size()-4, 4, ".ZIP") == 0));

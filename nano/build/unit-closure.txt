@@ -129,6 +129,7 @@ NanoOskText_test	-	-
 OverlayLayer_test	-	-
 NanoPadTransform_test	NanoJson.cpp	-
 NanoPhotoRules_test	NanoJson.cpp	-
+NanoPreviewRules_test	-	-
 menu_rows_caps_test	-	-
 NanoSetupTzLookup_test	-	-
 NanoSetupRules_test	-	-
