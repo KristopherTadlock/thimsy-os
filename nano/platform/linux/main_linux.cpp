@@ -81,6 +81,8 @@
 #include "Emulators.h"   // publishAppsListed (W40-D10)
 #include "Launcher.h"
 #include "NanoBootSequence.h"
+#include "NanoDsLayoutApply.h"   // setParkedProvision's two steps
+#include "NanoHotkeys.h"
 #include "NanoMenu.h"
 #include "NanoPlatform.h"
 #include "display/DisplayOverlayPlane.h"
@@ -196,6 +198,13 @@ int main(int argc, char** argv) {
     nanoplat::PlatformArgs args;
     args.argc = argc;
     args.argv = argv;
+    // What NanoMenu::emuSettingsSyncLaunch writes at a launch, for one whose parked copy had to end first
+    // (CU-SEEDLESS-LINUX-9), from the home and from the overlay. Without the card's copy of the settings:
+    // Linux runs no NanoEmuSync.
+    nanolinux::launcher::setParkedProvision([](const std::string& package) {
+        android::nanohotkeys::provisionBeforeLaunch(package);
+        android::nanodsl::beforeLaunch(package);
+    });
     std::unique_ptr<nanoplat::Platform> platform = nanoplat::createPlatform(args);
     if (!platform) {
         ALOGE("the Linux platform did not start; exiting");

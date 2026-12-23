@@ -226,6 +226,7 @@ android::bmap::ReaderPaths pathsFor(const nanoplat::RetroArchFiles& ra, const Pa
         }
     }
     p.seedlessData = under(configHome("seedlessds", kSeedlessData), "");
+    p.seedlessBoundTriggerIsNoShoulder = true;
     p.joey64Files = under(configHome("joey64", kJoey64Home), "/files");
     p.browserPadAlways = true;
     p.portsSystem = kPortsSystem;

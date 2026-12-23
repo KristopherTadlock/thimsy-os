@@ -477,6 +477,16 @@ Ms ModuleHost::closeGame(bool now) {
     return 0;
 }
 
+bool ModuleHost::stillClosing() {
+    for (size_t i = 0; i < entries_.size(); ++i) {
+        if (!entries_[i].running) continue;
+        bool closing = false;
+        call(i, "still closing", [&] { closing = entries_[i].module->stillClosing(*entries_[i].ctx); });
+        if (closing) return true;
+    }
+    return false;
+}
+
 std::string ModuleHost::releaseDrive(const std::string& id) {
     for (size_t i = 0; i < entries_.size(); ++i) {
         if (!entries_[i].running) continue;
