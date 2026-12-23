@@ -143,6 +143,8 @@ NanoPadAxes_test	-	-
 NanoTriggerKeys_test	-	-
 NanoTriggerPins_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp NanoTriggerPins.cpp	-
 NanoAppRefresh_test	NanoAppRefresh.cpp	-
+NanoSyncthingRules_test	NanoJson.cpp	-
+NanoSyncthingWorker_test	-	-
 NanoTriggerGate_test	NanoJson.cpp	-
 NanoDvbSub_test	NanoDvbSub.cpp	-
 NanoFedQueue_test	-	-

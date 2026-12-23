@@ -28,6 +28,7 @@
 #include <unistd.h>
 #include <utils/Log.h>
 
+#include "NanoSyncthingRules.h"
 #include "platform/seams/SyncthingPaths.h"
 
 namespace android {
@@ -42,16 +43,24 @@ static const int   kApiPort  = 8384;
 
 // ---- HTTP ---------------------------------------------------------------------
 
-// Read until the socket closes or `want` bytes arrived (want < 0 = until close).
-static bool readAll(int fd, std::string& out, long want) {
+static int64_t monotonicMs() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+// Read until the socket closes (or fails: what arrived is looked at). False when neither has happened
+// by `endMs`: the socket's own timeout starts again with every byte.
+static bool readAll(int fd, std::string& out, int64_t endMs) {
     char buf[8192];
-    while (want < 0 || (long)out.size() < want) {
+    for (;;) {
         ssize_t n = read(fd, buf, sizeof(buf));
-        if (n < 0) { if (errno == EINTR) continue; return false; }
-        if (n == 0) break;
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && errno == EAGAIN) return false;
+        if (n <= 0) return true;
         out.append(buf, (size_t)n);
+        if (monotonicMs() >= endMs) return false;
     }
-    return want < 0 || (long)out.size() >= want;
 }
 
 // Decode a chunked transfer body (the daemon uses it for JSON of unknown length).
@@ -98,13 +107,14 @@ HttpResult httpRequest(const char* method, const std::string& path, const std::s
     req += "\r\n"; req += body;
     size_t off = 0;
     while (off < req.size()) {
-        ssize_t n = write(fd, req.data() + off, req.size() - off);
+        ssize_t n = send(fd, req.data() + off, req.size() - off, MSG_NOSIGNAL);   // the daemon may just restart
         if (n < 0) { if (errno == EINTR) continue; r.error = std::string("write: ") + strerror(errno); close(fd); return r; }
         off += (size_t)n;
     }
     std::string raw;
-    readAll(fd, raw, -1);
+    const bool whole = readAll(fd, raw, monotonicMs() + timeoutMs);
     close(fd);
+    if (!whole) { r.timedOut = true; r.error = "no answer in time"; return r; }
     size_t hdrEnd = raw.find("\r\n\r\n");
     if (raw.size() < 12 || strncmp(raw.c_str(), "HTTP/1.", 7) != 0 || hdrEnd == std::string::npos) {
         r.error = raw.empty() ? "empty reply" : "malformed reply";
@@ -170,14 +180,9 @@ static FolderCfg parseFolder(const njson::Value& f) {
         for (const auto& e : d->arr) c.devices.push_back(e.getString("deviceID"));
     if (const njson::Value* v = f.find("versioning"); v && v->isObject()) {
         c.versioningType = v->getString("type");
-        if (const njson::Value* p = v->find("params"); p && p->isObject()) {
-            // The one parameter each scheme exposes in the web GUI's simple form.
-            if (c.versioningType == "trashcan")       c.versioningParam = p->getString("cleanoutDays");
-            else if (c.versioningType == "simple")    c.versioningParam = p->getString("keep");
-            else if (c.versioningType == "staggered") c.versioningParam = p->getString("maxAge");
-        }
+        if (const njson::Value* p = v->find("params"); p && p->isObject())
+            c.versioningParam = p->getString(versioningKey(c.versioningType));
     }
-    if (const njson::Value* m = f.find("minDiskFree"); m && m->isObject()) c.minDiskFreePct = m->getInt("value", 1);
     c.raw = f;
     return c;
 }
@@ -189,7 +194,6 @@ static DeviceCfg parseDevice(const njson::Value& d) {
     c.paused = d.getBool("paused"); c.introducer = d.getBool("introducer");
     c.autoAcceptFolders = d.getBool("autoAcceptFolders");
     c.compression = jsonStr(d, "compression");
-    c.raw = d;
     return c;
 }
 
@@ -241,7 +245,9 @@ bool Client::post(const std::string& path, std::string& err) {
     return true;
 }
 
-bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
+bool Client::fetchSnapshot(Snapshot& out, const std::function<bool()>& wanted) {
+    const int timeoutMs = 4000;
+    const auto stopped = [&wanted] { return wanted && !wanted(); };
     Snapshot s;
     njson::Value st;
     if (!getJson("/rest/system/status", st, s.error, timeoutMs)) { out = s; return false; }
@@ -280,7 +286,6 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
         op.maxRecvKbps           = o->getInt("maxRecvKbps");
         op.limitBandwidthInLan   = o->getBool("limitBandwidthInLan");
         op.maxFolderConcurrency  = o->getInt("maxFolderConcurrency");
-        op.crashReportingEnabled = o->getBool("crashReportingEnabled");
         op.urAccepted            = o->getInt("urAccepted") > 0;
         if (const njson::Value* m = o->find("minHomeDiskFree"); m && m->isObject()) op.minHomeDiskFreePct = m->getInt("value", 1);
     }
@@ -290,8 +295,9 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
     }
 
     for (const FolderCfg& f : s.folders) {
+        if (stopped()) return false;
         njson::Value fst; std::string e;
-        if (!getJson("/rest/db/status?folder=" + f.id, fst, e, timeoutMs)) continue;
+        if (!getJson("/rest/db/status?folder=" + urlPart(f.id), fst, e, timeoutMs)) continue;
         FolderStatus& x = s.folderStatus[f.id];
         x.state = fst.getString("state"); x.error = fst.getString("error");
         x.stateChanged = fst.getString("stateChanged");
@@ -301,6 +307,7 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
         x.pullErrors = fst.getInt("pullErrors");
     }
 
+    if (stopped()) return false;
     njson::Value conns; std::string e3;
     if (getJson("/rest/system/connections", conns, e3, timeoutMs))
         if (const njson::Value* c = conns.find("connections"); c && c->isObject())
@@ -315,11 +322,13 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
     if (getJson("/rest/stats/device", stats, e4, timeoutMs) && stats.isObject())
         for (const auto& kv : stats.obj) s.connections[kv.first].lastSeen = kv.second.getString("lastSeen");
     for (const DeviceCfg& d : s.devices) {
+        if (stopped()) return false;
         njson::Value comp; std::string e;
-        if (getJson("/rest/db/completion?device=" + d.id, comp, e, timeoutMs))
-            s.connections[d.id].completion = comp.find("completion") ? comp.find("completion")->asNumber(100.0) : 100.0;
+        if (getJson("/rest/db/completion?device=" + urlPart(d.id), comp, e, timeoutMs))
+            if (const njson::Value* pct = comp.find("completion")) s.connections[d.id].completion = pct->asNumber(-1.0);
     }
 
+    if (stopped()) return false;
     njson::Value pd; std::string e5;
     if (getJson("/rest/cluster/pending/devices", pd, e5, timeoutMs) && pd.isObject())
         for (const auto& kv : pd.obj) {
@@ -343,13 +352,28 @@ bool Client::fetchSnapshot(Snapshot& out, int timeoutMs) {
     return true;
 }
 
-// Folder objects are sent whole: start from the daemon's own defaults for a new folder (so every
-// field the daemon expects is present and current for this version), or from the stored object
-// for an edit, and overlay the fields the menu edits.
-bool Client::putFolder(const FolderCfg& f, std::string& err) {
+const char Client::kFolderExists[] = "A folder with that ID already exists.";
+const char Client::kDeviceExists[] = "That device is already added.";
+
+// The daemon's own entry for an ID in one of its lists ("folders" by "id", "devices" by "deviceID"),
+// Null when it has none. Asked now: the menu's copy may be seconds old.
+bool Client::stored(const char* list, const char* idKey, const std::string& id, njson::Value& out, std::string& err) {
+    njson::Value cfg;
+    out = njson::Value();
+    if (!getJson("/rest/config", cfg, err)) return false;
+    if (const njson::Value* all = cfg.find(list); all && all->isArray())
+        for (const njson::Value& e : all->arr) if (e.getString(idKey) == id) out = e;
+    return true;
+}
+
+// A new folder is sent whole, over the daemon's own defaults, so every field it expects is there and
+// current for its version.
+bool Client::addFolder(const FolderCfg& f, std::string& err) {
     njson::Value obj;
-    if (f.raw.isObject()) obj = f.raw;
-    else if (!getJson("/rest/config/defaults/folder", obj, err)) return false;
+    if (!stored("folders", "id", f.id, obj, err)) return false;
+    if (obj.isObject()) { err = kFolderExists; return false; }
+    if (!getJson("/rest/config/defaults/folder", obj, err)) return false;
+    nanoseam::syncthingpaths::prepareFolderDir(f.path);   // only now: the folder is really made
     obj.set("id") = njson::Value::makeString(f.id);
     obj.set("label") = njson::Value::makeString(f.label);
     obj.set("path") = njson::Value::makeString(f.path);
@@ -359,52 +383,58 @@ bool Client::putFolder(const FolderCfg& f, std::string& err) {
     obj.set("fsWatcherEnabled") = njson::Value::makeBool(f.fsWatcherEnabled);
     obj.set("ignorePerms") = njson::Value::makeBool(f.ignorePerms);
     njson::Value devs = njson::Value::makeArray();
-    for (const std::string& id : f.devices) { njson::Value d = njson::Value::makeObject(); d.set("deviceID") = njson::Value::makeString(id); devs.arr.push_back(d); }
+    for (const std::string& id : f.devices) devs = withDevice(&devs, id, true);
     obj.set("devices") = devs;
-    njson::Value ver = njson::Value::makeObject();
-    ver.set("type") = njson::Value::makeString(f.versioningType);
-    njson::Value params = njson::Value::makeObject();
-    if (!f.versioningParam.empty()) {
-        const char* key = f.versioningType == "trashcan" ? "cleanoutDays" : f.versioningType == "simple" ? "keep" : f.versioningType == "staggered" ? "maxAge" : nullptr;
-        if (key) params.set(key) = njson::Value::makeString(f.versioningParam);
-    }
-    ver.set("params") = params;
-    obj.set("versioning") = ver;
-    njson::Value mdf = njson::Value::makeObject();
-    mdf.set("value") = njson::Value::makeNumber(f.minDiskFreePct); mdf.set("unit") = njson::Value::makeString("%");
-    obj.set("minDiskFree") = mdf;
-    return sendJson("PUT", "/rest/config/folders/" + f.id, obj, err);
+    obj.set("versioning") = withVersioning(nullptr, f.versioningType, f.versioningParam);
+    return sendJson("PUT", "/rest/config/folders/" + urlPart(f.id), obj, err);
+}
+
+bool Client::patchFolder(const std::string& id, const njson::Value& change, std::string& err) {
+    return sendJson("PATCH", "/rest/config/folders/" + urlPart(id), change, err);
+}
+
+// The list of devices can only be sent whole, so it is read just before.
+bool Client::shareFolder(const std::string& id, const std::string& deviceId, bool on, std::string& err) {
+    njson::Value folder;
+    if (!stored("folders", "id", id, folder, err)) return false;
+    njson::Value change = njson::Value::makeObject();
+    change.set("devices") = withDevice(folder.find("devices"), deviceId, on);
+    return patchFolder(id, change, err);
 }
 
 bool Client::removeFolder(const std::string& id, std::string& err) {
-    HttpResult r = call("DELETE", "/rest/config/folders/" + id);
+    HttpResult r = call("DELETE", "/rest/config/folders/" + urlPart(id));
     if (!r.ok()) { err = errorOf(r); return false; }
     return true;
 }
 
-bool Client::setFolderPaused(const std::string& id, bool paused, std::string& err) {
-    njson::Value v = njson::Value::makeObject(); v.set("paused") = njson::Value::makeBool(paused);
-    return sendJson("PATCH", "/rest/config/folders/" + id, v, err);
+// The daemon answers once the scan is done, which can take minutes: asking is enough, the folder's
+// state row follows it.
+bool Client::rescanFolder(const std::string& id, std::string& err) {
+    const HttpResult r = call("POST", "/rest/db/scan?folder=" + urlPart(id), std::string(), 500);
+    if (r.ok() || r.timedOut) return true;
+    err = errorOf(r);
+    return false;
 }
-bool Client::rescanFolder(const std::string& id, std::string& err)   { return post("/rest/db/scan?folder=" + id, err); }
-bool Client::overrideFolder(const std::string& id, std::string& err) { return post("/rest/db/override?folder=" + id, err); }
-bool Client::revertFolder(const std::string& id, std::string& err)   { return post("/rest/db/revert?folder=" + id, err); }
+bool Client::overrideFolder(const std::string& id, std::string& err) { return post("/rest/db/override?folder=" + urlPart(id), err); }
+bool Client::revertFolder(const std::string& id, std::string& err)   { return post("/rest/db/revert?folder=" + urlPart(id), err); }
 
 bool Client::getIgnores(const std::string& id, std::vector<std::string>& lines, std::string& err) {
     njson::Value v;
-    if (!getJson("/rest/db/ignores?folder=" + id, v, err)) return false;
+    if (!getJson("/rest/db/ignores?folder=" + urlPart(id), v, err)) return false;
     strArray(v.find("ignore"), lines);
     return true;
 }
 bool Client::setIgnores(const std::string& id, const std::vector<std::string>& lines, std::string& err) {
     njson::Value v = njson::Value::makeObject(); v.set("ignore") = strArrayValue(lines);
-    return sendJson("POST", "/rest/db/ignores?folder=" + id, v, err);
+    return sendJson("POST", "/rest/db/ignores?folder=" + urlPart(id), v, err);
 }
 
-bool Client::putDevice(const DeviceCfg& d, std::string& err) {
+bool Client::addDevice(const DeviceCfg& d, std::string& err) {
     njson::Value obj;
-    if (d.raw.isObject()) obj = d.raw;
-    else if (!getJson("/rest/config/defaults/device", obj, err)) return false;
+    if (!stored("devices", "deviceID", d.id, obj, err)) return false;
+    if (obj.isObject()) { err = kDeviceExists; return false; }
+    if (!getJson("/rest/config/defaults/device", obj, err)) return false;
     obj.set("deviceID") = njson::Value::makeString(d.id);
     obj.set("name") = njson::Value::makeString(d.name);
     obj.set("addresses") = strArrayValue(d.addresses.empty() ? std::vector<std::string>{"dynamic"} : d.addresses);
@@ -412,67 +442,40 @@ bool Client::putDevice(const DeviceCfg& d, std::string& err) {
     obj.set("introducer") = njson::Value::makeBool(d.introducer);
     obj.set("autoAcceptFolders") = njson::Value::makeBool(d.autoAcceptFolders);
     if (!d.compression.empty()) obj.set("compression") = njson::Value::makeString(d.compression);
-    return sendJson("PUT", "/rest/config/devices/" + d.id, obj, err);
+    return sendJson("PUT", "/rest/config/devices/" + urlPart(d.id), obj, err);
+}
+
+bool Client::patchDevice(const std::string& id, const njson::Value& change, std::string& err) {
+    return sendJson("PATCH", "/rest/config/devices/" + urlPart(id), change, err);
 }
 
 bool Client::removeDevice(const std::string& id, std::string& err) {
-    HttpResult r = call("DELETE", "/rest/config/devices/" + id);
+    HttpResult r = call("DELETE", "/rest/config/devices/" + urlPart(id));
     if (!r.ok()) { err = errorOf(r); return false; }
     return true;
 }
 
-bool Client::setDevicePaused(const std::string& id, bool paused, std::string& err) {
-    njson::Value v = njson::Value::makeObject(); v.set("paused") = njson::Value::makeBool(paused);
-    return sendJson("PATCH", "/rest/config/devices/" + id, v, err);
-}
-
 bool Client::dismissPendingDevice(const std::string& id, std::string& err) {
-    HttpResult r = call("DELETE", "/rest/cluster/pending/devices?device=" + id);
+    HttpResult r = call("DELETE", "/rest/cluster/pending/devices?device=" + urlPart(id));
     if (!r.ok()) { err = errorOf(r); return false; }
     return true;
 }
 bool Client::dismissPendingFolder(const std::string& folderId, const std::string& deviceId, std::string& err) {
-    HttpResult r = call("DELETE", "/rest/cluster/pending/folders?folder=" + folderId + (deviceId.empty() ? "" : "&device=" + deviceId));
+    HttpResult r = call("DELETE", "/rest/cluster/pending/folders?folder=" + urlPart(folderId) +
+                                      (deviceId.empty() ? std::string() : "&device=" + urlPart(deviceId)));
     if (!r.ok()) { err = errorOf(r); return false; }
     return true;
 }
 
-bool Client::setOptions(const Options& o, const std::string& myID, std::string& err) {
-    njson::Value v = njson::Value::makeObject();
-    v.set("listenAddresses") = strArrayValue(o.listenAddresses);
-    v.set("globalAnnounceEnabled") = njson::Value::makeBool(o.globalAnnounceEnabled);
-    v.set("localAnnounceEnabled")  = njson::Value::makeBool(o.localAnnounceEnabled);
-    v.set("relaysEnabled")         = njson::Value::makeBool(o.relaysEnabled);
-    v.set("natEnabled")            = njson::Value::makeBool(o.natEnabled);
-    v.set("maxSendKbps")           = njson::Value::makeNumber(o.maxSendKbps);
-    v.set("maxRecvKbps")           = njson::Value::makeNumber(o.maxRecvKbps);
-    v.set("limitBandwidthInLan")   = njson::Value::makeBool(o.limitBandwidthInLan);
-    v.set("maxFolderConcurrency")  = njson::Value::makeNumber(o.maxFolderConcurrency);
-    v.set("crashReportingEnabled") = njson::Value::makeBool(o.crashReportingEnabled);
-    // Usage reporting: -1 declines, a positive value is the accepted report version (3 = current).
-    v.set("urAccepted")            = njson::Value::makeNumber(o.urAccepted ? 3 : -1);
-    njson::Value m = njson::Value::makeObject();
-    m.set("value") = njson::Value::makeNumber(o.minHomeDiskFreePct); m.set("unit") = njson::Value::makeString("%");
-    v.set("minHomeDiskFree") = m;
-    if (!sendJson("PATCH", "/rest/config/options", v, err)) return false;
-    if (!myID.empty()) {
-        njson::Value n = njson::Value::makeObject(); n.set("name") = njson::Value::makeString(o.deviceName);
-        if (!sendJson("PATCH", "/rest/config/devices/" + myID, n, err)) return false;
-    }
-    return true;
+bool Client::patchOptions(const njson::Value& change, std::string& err) {
+    return sendJson("PATCH", "/rest/config/options", change, err);
 }
 
-bool Client::setGui(const GuiCfg& g, const std::string& newPassword, std::string& err) {
-    njson::Value v = njson::Value::makeObject();
-    v.set("address") = njson::Value::makeString(g.address);
-    v.set("user")    = njson::Value::makeString(g.user);
-    v.set("useTLS")  = njson::Value::makeBool(g.useTLS);
-    if (!newPassword.empty()) v.set("password") = njson::Value::makeString(newPassword);   // the daemon hashes it
-    return sendJson("PATCH", "/rest/config/gui", v, err);
+bool Client::patchGui(const njson::Value& change, std::string& err) {
+    return sendJson("PATCH", "/rest/config/gui", change, err);
 }
 
 bool Client::restart(std::string& err)  { return post("/rest/system/restart", err); }
-bool Client::shutdown(std::string& err) { return post("/rest/system/shutdown", err); }
 
 bool Client::fetchLog(std::vector<std::string>& lines, int maxLines, std::string& err) {
     njson::Value v;

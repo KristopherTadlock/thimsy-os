@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (C) 2026 The Thimsy OS Project
+//
+// What the Syncthing screens and their client decide without the daemon or the menu: a new folder's
+// path, what is sent when one thing changed, which row stays highlighted when a list is built again.
+// Header only and plain C++, for the unit tests.
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <string>
+#include <vector>
+
+#include "NanoJson.h"
+
+namespace android {
+namespace nanost {
+
+// One part of a request's address. Folder IDs are chosen by the other devices: a space, a "&" or a
+// line break in one would otherwise change the request, which carries the API key.
+inline std::string urlPart(const std::string& s) {
+    static const char hex[] = "0123456789ABCDEF";
+    std::string out;
+    for (char c : s) {
+        const unsigned char u = (unsigned char)c;
+        const bool plain = (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9') ||
+                           u == '-' || u == '_' || u == '.' || u == '~';
+        if (plain) { out += c; continue; }
+        out += '%';
+        out += hex[u >> 4];
+        out += hex[u & 15];
+    }
+    return out;
+}
+
+// text with {1} and {2} replaced by a and b. Names from other devices are put in as they are, a "{2}"
+// in one included.
+inline std::string fillIn(const std::string& text, const std::string& a, const std::string& b) {
+    std::string out;
+    for (size_t i = 0; i < text.size(); i++) {
+        if (text.compare(i, 3, "{1}") == 0) { out += a; i += 2; }
+        else if (text.compare(i, 3, "{2}") == 0) { out += b; i += 2; }
+        else out += text[i];
+    }
+    return out;
+}
+
+// Whether the web interface's address lets other devices in ("0.0.0.0:8384", ":8384", an address of
+// the network). Only this device's own names keep them out.
+inline bool openToNetwork(const std::string& address) {
+    if (address.empty()) return false;   // not known
+    std::string host = address.substr(0, address.rfind(':'));
+    if (host.size() > 1 && host.front() == '[' && host.back() == ']') host = host.substr(1, host.size() - 2);
+    return host.rfind("127.", 0) != 0 && host != "localhost" && host != "::1";
+}
+
+// Where a new folder goes: base, or "base 2", "base 3" and so on when another folder has it, so two
+// offers of the same name don't mix their files. Case doesn't count: cards and Android's storage
+// don't tell "Saves" from "saves".
+inline std::string freePath(const std::string& base, const std::vector<std::string>& used) {
+    auto lower = [](std::string s) {
+        for (char& c : s) if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        return s;
+    };
+    auto taken = [&](const std::string& path) {
+        for (const std::string& u : used) if (lower(u) == lower(path)) return true;
+        return false;
+    };
+    std::string path = base;
+    for (int n = 2; taken(path); n++) path = base + " " + std::to_string(n);
+    return path;
+}
+
+// A folder's "devices" with one device added or taken out. The others keep all the daemon stores for
+// them (an untrusted device's encryption password, who introduced it).
+inline njson::Value withDevice(const njson::Value* devices, const std::string& id, bool on) {
+    njson::Value out = njson::Value::makeArray();
+    bool there = false;
+    if (devices != nullptr && devices->isArray()) {
+        for (const njson::Value& d : devices->arr) {
+            const bool same = d.getString("deviceID") == id;
+            if (!same || (on && !there)) out.arr.push_back(d);
+            there = there || same;
+        }
+    }
+    if (on && !there) {
+        njson::Value d = njson::Value::makeObject();
+        d.set("deviceID") = njson::Value::makeString(id);
+        out.arr.push_back(d);
+    }
+    return out;
+}
+
+// The one setting of a versioning type that the menu shows, by the daemon's name ("" for none).
+inline std::string versioningKey(const std::string& type) {
+    if (type == "trashcan") return "cleanoutDays";
+    if (type == "simple") return "keep";
+    if (type == "staggered") return "maxAge";
+    return std::string();
+}
+
+// A folder's "versioning" with the type and that setting changed ("" is the daemon's default). The
+// rest of what is stored stays (where the old copies are kept, how often they are cleaned out).
+inline njson::Value withVersioning(const njson::Value* stored, const std::string& type, const std::string& param) {
+    njson::Value out = stored != nullptr && stored->isObject() ? *stored : njson::Value::makeObject();
+    const bool same = out.getString("type") == type;
+    const std::string key = versioningKey(type);
+    njson::Value params = njson::Value::makeObject();
+    const njson::Value* old = out.find("params");
+    if (same && old != nullptr && old->isObject()) params = *old;
+    // Sent empty when it was cleared: a setting left out may be kept as it was.
+    if (!key.empty() && (same || !param.empty())) params.set(key) = njson::Value::makeString(param);
+    out.set("type") = njson::Value::makeString(type);
+    out.set("params") = params;
+    return out;
+}
+
+// One edit of an ignore list that may have changed since it was shown: `was` at row `at` becomes `now`
+// ("" removes it); an empty `was` adds `now` at the end. False when `was` is not in the list any more.
+inline bool editIgnores(std::vector<std::string>& lines, int at, const std::string& was, const std::string& now) {
+    if (was.empty()) {
+        if (!now.empty()) lines.push_back(now);
+        return true;
+    }
+    size_t i = at >= 0 ? (size_t)at : lines.size();
+    if (i >= lines.size() || lines[i] != was) i = (size_t)(std::find(lines.begin(), lines.end(), was) - lines.begin());
+    if (i >= lines.size()) return false;
+    if (now.empty()) lines.erase(lines.begin() + (std::ptrdiff_t)i);
+    else lines[i] = now;
+    return true;
+}
+
+// The row to highlight in a list built again: the one that was, wherever it is now, else the nearest
+// one above it that is still there. So a row that goes never moves the highlight onto the next action
+// (Rescan Now to Override Changes). SAME(a, b): whether two rows are the same one.
+template <typename Rows, typename Same>
+int keepRow(const Rows& before, int was, const Rows& now, Same same) {
+    for (int i = std::min(was, (int)before.size() - 1); i >= 0; i--) {
+        const auto& row = before[(size_t)i];
+        if (i < (int)now.size() && same(row, now[(size_t)i])) return i;
+        for (size_t k = 0; k < now.size(); k++) if (same(row, now[k])) return (int)k;
+    }
+    return 0;
+}
+
+}  // namespace nanost
+}  // namespace android

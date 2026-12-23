@@ -63,6 +63,7 @@
 #include "NanoEsdeTheme.h"
 #include "NanoSystemsHeal.h"
 #include "NanoSyncthing.h"  // Syncthing REST client + model (Settings > Syncthing)
+#include "NanoSyncthingWorker.h"  // the thread that talks to it
 #include "NanoNdsBanner.h"   // DS ROM banner icon + title (DSi theme)   // ES-DE theme engine model (fourth home theme)
 #include "NanoArchive.h"     // File Explorer archive browse / extract / compress
 #include "NanoBiosWorker.h"  // BIOS installer worker state
@@ -4782,27 +4783,32 @@ private:
         STR_OPT_LANLIMIT, STR_OPT_CONCURRENCY, STR_OPT_MINFREE, STR_OPT_UR,
         STR_IGNORE_ROW, STR_IGNORE_ADD,
     };
-    std::mutex        mStMutex;                 // guards mStSnap
-    nanost::Snapshot  mStSnap;                  // latest worker result
-    nanost::Snapshot  mStShown;                 // what the open screens were built from (render thread)
-    std::thread       mStWorker;
-    std::atomic<bool> mStWorkerRun{false};
-    std::atomic<bool> mStRefreshNow{false};     // a mutation asked for an immediate refresh
+    std::unique_ptr<nanost::Worker<nanost::Snapshot>> mStWork;   // while a Syncthing screen is open or a change is under way
+    std::shared_ptr<std::atomic<bool>> mStWantLog;   // the Logs screen is open: the worker reads the log too
+    nanost::Snapshot  mStShown;                 // what the open screens were built from
     nanost::FolderCfg mStFolderDraft;           // folder editor subject
     nanost::DeviceCfg mStDeviceDraft;           // device editor subject
     bool mStFolderIsNew = false, mStDeviceIsNew = false;
+    bool mStSaving = false;                     // a new folder or device is being saved
     bool mStShareFolderMode = true;             // ST_SHARE: devices for a folder (true) / folders for a device
     bool mStPendingIsDevice = true;             // the pending request a chooser is open for (a copy)
     nanost::PendingDevice mStPendingDevice;
     nanost::PendingFolder mStPendingFolder;
-    std::vector<std::string> mStIgnores;        // ST_IGNORES working copy
-    int  mStIgnoreIdx = -1;
+    std::string mStIgnoresOf;                   // ST_IGNORES: the folder, its patterns as the daemon last gave them
+    std::vector<std::string> mStIgnores;
+    bool mStIgnoresRead = false;
+    int  mStIgnoreIdx = -1;                     // the pattern a chooser is open for
+    std::string mStIgnoreText;
+    int  mStConfirmRow = 0;                     // the row a confirm is open for
     bool stInstalled() const;                   // the daemon binary is in this image
     bool stEnabled() const;                     // persist.gammaos.syncthing.enabled
     bool stScreenOpen() const;                  // a Syncthing screen is on top of the nav stack
     void stWorkerStart();
-    void stWorkerStop();
+    void stWorkerStop(int waitMs = 0);          // never waits longer than that for the daemon
     void stTick();                              // per frame: run/stop the worker, rebuild on new data
+    // Makes a change on the worker. A failure is told in a dialog, after FAILTEXT; THEN runs here.
+    void stPost(std::function<bool(nanost::Client&, std::string&)> change, const char* failText,
+                std::function<void(bool ok)> then = nullptr);
     void stRefreshSoon();
     void stRefreshStackLevels();
     void stPush(Ps3Level& lvl);
@@ -4824,16 +4830,17 @@ private:
     void buildStIgnores(Ps3Level& out);
     void stOpenFolder(const std::string& id);
     void stAddFolder(const std::string& presetId, const std::string& presetLabel, const std::string& sharedWith);
-    bool stCommitFolder();
+    void stCommitFolder(const njson::Value& change);
+    void stSetVersioning(const std::string& type, const std::string& param);
     void stFolderPathSelect(const std::string& path);   // folder browser result (mFolderPickTarget 6)
-    void stEnsureFolderDir(const std::string& path);      // create a new folder's directory writable by the daemon
     void stOpenDevice(const std::string& id);
     void stAddDevice(const std::string& presetId, const std::string& presetName, const std::string& presetAddress);
-    bool stCommitDevice();
-    void stShareToggle(int idx);
-    bool stCommitOptions(const nanost::Options& o);
+    void stCommitDevice(const njson::Value& change);
+    void stShareToggle(const std::string& id);
+    void stOpenShare(bool folderMode, const std::string& id);
+    void stCommitOption(const nanost::Options& changed, const char* key, const njson::Value& value);
     void stOpenIgnores();
-    void stSaveIgnores();
+    void stEditIgnores(int at, const std::string& was, const std::string& now);
     void stOpenChooser(int key, const std::string& title, const std::vector<std::string>& opts, int sel);
     void stOpenConfirm(int key, const std::string& title, const std::string& body, const char* action);
     void stOpenText(const std::string& prompt, const std::string& prefill, std::function<void(const std::string&)> onSubmit);
