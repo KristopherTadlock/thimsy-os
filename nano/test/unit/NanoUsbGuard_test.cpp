@@ -542,11 +542,12 @@ TEST(UsbGuard, AStallNeedsTheLinkAndOneHost) {
     copyThenStop(h);
     EXPECT_FALSE(look(h, 7000, 5 * kMiB, {file(7, 40 * kMiB, 2000)}));
     EXPECT_FALSE(h.armed());
-    // Looks far apart (the SoC suspended): the count starts again from the next look.
+    // Looks far apart: nothing is known about the time between, so files must move again first.
     usbguard::Stall g;
     const int64_t gb = copyThenStop(g);
     EXPECT_FALSE(look(g, 7000 + usbguard::kActiveMaxGapMs + 1, gb, {file(7, 40 * kMiB, 2000)}));
     EXPECT_FALSE(g.watching());
+    EXPECT_FALSE(g.armed());
 }
 
 TEST(UsbGuard, AResetIsNotRepeatedSoon) {
@@ -1175,4 +1176,135 @@ TEST(UsbGuard, ABlipOfTheLinkWhileTheFlagIsDownIsNoUnplug) {
     EXPECT_TRUE(feed(d, false, true, 250, 3000));
     EXPECT_TRUE(feed(d, false, false, 3250, 3000 + usbguard::kUnplugMs - 250));
     EXPECT_FALSE(d.update(false, false, 3000 + usbguard::kUnplugMs));
+}
+
+// PR 160's review, the stuck-transfer watchdog with more than one file, files it cannot see, and gaps.
+
+TEST(UsbGuard, AStuckCopyIsResetThoughAnotherFileCloses) {
+    // Another file of the host's process (a download) is open beside the stuck one, and closes: that
+    // ended the watch, and the computer never saw the Cube again until a replug.
+    usbguard::Stall s;
+    const int64_t bytes = copyThenStop(s);   // file 7
+    int64_t t = 7000;
+    for (; t <= 10000; t += 1000)
+        EXPECT_FALSE(look(s, t, bytes, {file(7, 40 * kMiB, t - 5000), file(8, 100, t - 6500)})) << t;
+    const int64_t closed = t;
+    for (; t < closed + usbguard::kStallMs; t += 1000) {
+        EXPECT_FALSE(look(s, t, bytes, {file(7, 40 * kMiB, t - 5000)})) << t;
+        EXPECT_TRUE(s.watching()) << t;
+    }
+    EXPECT_TRUE(look(s, t, bytes, {file(7, 40 * kMiB, t - 5000)}));
+    // Both closed: the transfer ended.
+    usbguard::Stall e;
+    const int64_t b = copyThenStop(e);
+    EXPECT_FALSE(look(e, 7000, b, {file(7, 40 * kMiB, 2000), file(8, 100, 500)}));
+    EXPECT_FALSE(look(e, 8000, b, {file(8, 100, 1500)}));
+    EXPECT_FALSE(look(e, 9000, b, {}));
+    EXPECT_FALSE(e.armed());
+}
+
+TEST(UsbGuard, ASlowCopyOfSmallFilesIsNoStallUntilOneSticks) {
+    // A new small file at each look, too slow to count as moving, beside another program's file (8)
+    // that stays open at the same size: never reset while files come and go.
+    usbguard::Stall s;
+    int64_t bytes = copyThenStop(s);
+    int64_t t = 7000;
+    for (; t <= 127000; t += 1000) {
+        bytes += 100;
+        EXPECT_FALSE(look(s, t, bytes, {file(static_cast<uint64_t>(t), 100, 300), file(8, 100, t - 6500)})) << t;
+        EXPECT_FALSE(s.takeStopNotice()) << t;
+        EXPECT_TRUE(s.watching()) << t;
+    }
+    // The last of them sticks.
+    const int64_t last = 127000;
+    for (; t < last + usbguard::kStallMs; t += 1000)
+        EXPECT_FALSE(look(s, t, bytes, {file(127000, 100, t - last + 300), file(8, 100, t - 6500)})) << t;
+    EXPECT_TRUE(look(s, t, bytes, {file(127000, 100, t - last + 300), file(8, 100, t - 6500)}));
+}
+
+TEST(UsbGuard, ASlowComputerIsNoStall) {
+    // A computer that sends 40 KiB a second (it reads from a slow network itself): the host writes the
+    // file only once it has a piece of 3 MiB, so the size stands still for over a minute.
+    usbguard::Stall s;
+    int64_t bytes = copyThenStop(s);
+    int64_t t = 7000;
+    for (; t <= 76000; t += 1000) {
+        bytes += 40 * 1024;
+        EXPECT_TRUE(s.needsDetail(bytes)) << t;
+        EXPECT_FALSE(look(s, t, bytes, {file(7, 40 * kMiB, t - 5000)})) << t;
+        EXPECT_FALSE(s.takeStopNotice()) << t;
+        EXPECT_TRUE(s.watching()) << t;
+    }
+    // Then it stops for good. A few bytes a look are no copy.
+    const int64_t last = 76000;
+    for (; t < last + usbguard::kStallMs; t += 1000)
+        EXPECT_FALSE(look(s, t, bytes += 12, {file(7, 40 * kMiB, t - 5000)})) << t;
+    EXPECT_TRUE(look(s, t, bytes += 12, {file(7, 40 * kMiB, t - 5000)}));
+}
+
+TEST(UsbGuard, FilesThatCannotBeLookedAtAreNotClosed) {
+    EXPECT_TRUE(usbguard::lookFailed(EMFILE));
+    EXPECT_TRUE(usbguard::lookFailed(ENOMEM));
+    EXPECT_FALSE(usbguard::lookFailed(ENOENT));   // closed or deleted meanwhile
+    EXPECT_FALSE(usbguard::lookFailed(EACCES));   // refused, now and always
+    EXPECT_FALSE(usbguard::lookFailed(0));
+    usbguard::StallLook unread;
+    unread.up = unread.detail = unread.filesUnread = true;
+    // In the middle of a watch: the watch goes on, and its count starts again.
+    usbguard::Stall s;
+    const int64_t bytes = copyThenStop(s);
+    int64_t t = 7000;
+    for (; t <= 16000; t += 1000) EXPECT_FALSE(look(s, t, bytes, {file(7, 40 * kMiB, t - 5000)})) << t;
+    unread.bytes = bytes;
+    EXPECT_FALSE(s.update(unread, t));
+    EXPECT_TRUE(s.watching());
+    const int64_t from = t;
+    for (t += 1000; t < from + usbguard::kStallMs; t += 1000)
+        EXPECT_FALSE(look(s, t, bytes, {file(7, 40 * kMiB, t - 5000)})) << t;
+    EXPECT_TRUE(look(s, t, bytes, {file(7, 40 * kMiB, t - 5000)}));
+    // At the first quiet look: not taken for the end of the transfer.
+    usbguard::Stall f;
+    int64_t b = 0;
+    look(f, 0, b, {});
+    for (int64_t u = 1000; u <= 5000; u += 1000) look(f, u, b += 8 * kMiB, {});
+    unread.bytes = b;
+    EXPECT_FALSE(f.update(unread, 6000));
+    EXPECT_TRUE(f.armed());
+    EXPECT_FALSE(look(f, 7000, b, {file(7, 40 * kMiB, 2000)}));
+    EXPECT_TRUE(f.watching());
+}
+
+TEST(UsbGuard, AnArmedResetEndsWithAGap) {
+    // A copy, then no look for a while (the thread stalled). Whatever is written after that may be
+    // another program's: no reset for it until files move again.
+    usbguard::Stall s;
+    int64_t bytes = 0;
+    look(s, 0, bytes, {});
+    for (int64_t t = 1000; t <= 5000; t += 1000) look(s, t, bytes += 8 * kMiB, {});
+    ASSERT_TRUE(s.armed());
+    int64_t t = 5000 + usbguard::kActiveMaxGapMs + 1;
+    const int64_t from = t;
+    for (; t <= from + 2 * usbguard::kStallMs; t += 1000) {
+        EXPECT_FALSE(look(s, t, bytes, {file(30, 4096, t - from + 100)})) << t;
+        EXPECT_FALSE(s.watching()) << t;
+    }
+    EXPECT_FALSE(look(s, t, bytes += 8 * kMiB, {}));
+    EXPECT_TRUE(s.armed());
+}
+
+TEST(UsbGuard, AJamAfterTheWatchedFileClosedIsStillWatched) {
+    // Test 44's jam, one file later: the watched file closes while the card is busy, the next file's
+    // create waits for the card, and the host jams with that file open.
+    usbguard::Stall s;
+    const int64_t bytes = copyThenStop(s);
+    int64_t t = 7000;
+    for (; t <= 12000; t += 1000) {
+        EXPECT_FALSE(look(s, t, bytes, {file(9, 4096, 600000)}, true)) << t;
+        EXPECT_FALSE(s.watching()) << t;
+        EXPECT_TRUE(s.armed()) << t;
+    }
+    const int64_t quiet = t;   // the next file, open and stuck
+    for (; t < quiet + usbguard::kStallMs; t += 1000)
+        EXPECT_FALSE(look(s, t, bytes, {file(21, 16372, t - quiet + 500)})) << t;
+    EXPECT_TRUE(look(s, t, bytes, {file(21, 16372, t - quiet + 500)}));
 }

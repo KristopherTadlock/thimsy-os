@@ -231,6 +231,10 @@ bool Activity::update(bool up, int pid, int64_t bytes, int64_t nowMs) {
     return active_;
 }
 
+bool lookFailed(int err) {
+    return err == EMFILE || err == ENFILE || err == ENOMEM;
+}
+
 bool Stall::needsDetail(int64_t bytes) const {
     return armed_ && bytes_ >= 0 && bytes >= bytes_ && bytes - bytes_ < kStallQuietBytes;
 }
@@ -266,15 +270,11 @@ bool Stall::update(const StallLook& look, int64_t nowMs) {
     const int64_t moved = bytes_ >= 0 && look.bytes >= 0 ? look.bytes - bytes_ : -1;
     bytes_ = look.bytes;
     lastMs_ = nowMs;
-    if (!look.up || look.bytes < 0 || (moved < 0 && !gap)) {
+    if (!look.up || moved < 0 || gap) {
         // No computer on the link, no host to measure, or a new host (the old one's transfer died
-        // with it): nothing to reset.
+        // with it): nothing to reset. Looks far apart (a stalled thread) say nothing about the time
+        // between: the transfer may have ended, and a file written now be another program's.
         disarm();
-        return false;
-    }
-    if (gap || moved < 0) {
-        // Looks far apart (a suspended SoC, a stalled thread): nothing is known about the time between.
-        unwatch();
         return false;
     }
     if (moved * 1000 >= kActiveBytesPerSec * dt) {   // files are moving
@@ -297,36 +297,58 @@ bool Stall::update(const StallLook& look, int64_t nowMs) {
             // written back. The file this transfer opens next is what a stall would hold, so stay
             // armed and look again once the card has settled. Disarming here left the next file's
             // jam unwatched (test 44: 52 of 1500 files to the card, then no reset).
-            if (look.pendingIo) return false;
+            // The same when the files could not be looked at.
+            if (look.pendingIo || look.filesUnread) return false;
             // Nothing half received and the card idle: the transfer ended, or it was a read.
             disarm();
             return false;
         }
         quietMs_ = grewMs_ = nowMs;
+        quietBytes_ = look.bytes;
         return false;
     }
-    // A thread still waiting on the card, or the kernel still writing back: the card is slow, not stuck.
-    bool progress = look.pendingIo;
-    bool grew = false;
-    for (OpenFile& w : watch_) {
+    bool grew = look.bytes - quietBytes_ >= kStallQuietBytes;   // a slow computer still sends
+    bool unsure = false;
+    std::vector<OpenFile> still;   // open now
+    for (const OpenFile& w : watch_) {
         const OpenFile* now = nullptr;
         for (const OpenFile& f : look.files)
             if (f.key == w.key) now = &f;
-        if (!now) {   // closed: the transfer ended (or the computer cancelled it)
-            disarm();
-            return false;
-        }
-        if (now->size != w.size) {   // any byte is progress
-            w.size = now->size;
-            grew = true;
+        if (now) {
+            if (now->size != w.size) grew = true;   // any byte is progress
+            still.push_back(*now);
+        } else if (look.filesUnread) {
+            unsure = true;   // closed, or only not looked at
+            still.push_back(w);
+        } else {
+            grew = true;   // closed: received whole, cancelled, or another program's
         }
     }
+    for (const OpenFile& f : look.files) {
+        if (f.ageMs > kStallFreshMs) continue;
+        bool known = false;
+        for (const OpenFile& o : still) known = known || o.key == f.key;
+        if (known) continue;
+        still.push_back(f);   // opened since: the transfer's next file, or another program's
+        grew = true;
+    }
+    watch_.swap(still);
+    if (watch_.empty()) {
+        // The last one closed: the transfer ended (or the computer cancelled it), unless the card is
+        // busy, as above: the next file's create may be waiting for it.
+        if (look.pendingIo) unwatch();
+        else disarm();
+        return false;
+    }
     if (grew) grewMs_ = nowMs;
-    if (progress || grew) {
+    // A thread still waiting on the card, or the kernel still writing back: the card is slow, not stuck.
+    if (look.pendingIo || unsure || grew) {
         quietMs_ = nowMs;
+        quietBytes_ = look.bytes;
         // Only the card busy, the file not a byte bigger for a minute: told once, as the stop is
         // not (a hung card, or another writer keeping the writeback up, holds the watch for good).
-        if (!grew && !busyTold_ && nowMs - grewMs_ >= kStallBusyNoticeMs) busyTold_ = busyNotice_ = true;
+        if (look.pendingIo && !grew && !busyTold_ && nowMs - grewMs_ >= kStallBusyNoticeMs)
+            busyTold_ = busyNotice_ = true;
         return false;
     }
     // Told once per watch: a flicker of the card's writeback inside a real stop starts the count

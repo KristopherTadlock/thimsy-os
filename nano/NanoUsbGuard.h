@@ -202,6 +202,11 @@ struct OpenFile {
     uint64_t dev = 0;    // the storage it is on (st_dev), for storagePending
 };
 
+// A look at one of the host's files that failed with this errno says nothing about the file: it was
+// not closed or deleted (ENOENT), Nano or the kernel had no descriptor or memory left for the look. A
+// refusal is not among them: it never passes, and would hold the watch for good.
+bool lookFailed(int err);
+
 // One look (about once a second) for the stuck-transfer watchdog.
 struct StallLook {
     bool up = false;               // File Transfer up with a computer, the host found
@@ -209,7 +214,9 @@ struct StallLook {
     bool detail = false;           // pendingIo and files were read (Stall::needsDetail asked for them)
     bool pendingIo = false;        // the storage still takes the copy (storagePending)
     std::vector<OpenFile> files;   // the storage files the host has open for writing (the other work's
-                                   // in its process too: only the ones open when MTP's flow stopped are watched)
+                                   // in its process too: only the ones written lately are watched)
+    bool filesUnread = false;      // some of them could not be looked at (lookFailed): one that is not
+                                   // in files may still be open
 };
 
 // A transfer to the Cube that stopped and never ends. On the RG Cube the MTP host sometimes stops
@@ -224,6 +231,15 @@ struct StallLook {
 // writeback) is no ended transfer: the watchdog stays armed for the next file. Any byte of progress
 // starts the count again. Then one reset, and none until files move
 // again (and at most one per kStallRetryMs).
+//
+// Several files may be watched, as the host's process does other work too and nothing says which file
+// is MTP's. One that closes is no longer watched, and the others still are; one opened meanwhile is
+// watched as well (a slow copy of small files is a new file at each look). Both count as progress, and
+// so do kStallQuietBytes that came in since the last progress, however slowly: the host writes the
+// file in pieces of 2 or 3 MiB, so a slow computer's file keeps its size for longer than kStallMs.
+// The transfer ended when none is left. Where a look cannot tell, nothing is reset: a file that could
+// not be looked at (StallLook::filesUnread) starts the count again, and after looks far apart files
+// must move again first.
 //
 // The watch starts on the first quiet look, before anything says the transfer stopped: a copy the
 // card throttles parks the host's threads for a second or more between bursts, and each park is a
@@ -262,7 +278,8 @@ private:
     bool told_ = false, notice_ = false;   // this watch's stop was told; a notice not taken yet
     bool busyTold_ = false, busyNotice_ = false;   // the same for the card still busy
     int64_t bytes_ = -1, lastMs_ = 0, quietMs_ = 0, grewMs_ = 0, resetMs_ = 0;   // grewMs_: a watched file last grew
-    std::vector<OpenFile> watch_;   // the files being received when the flow stopped
+    int64_t quietBytes_ = 0;        // MTP's count at quietMs_
+    std::vector<OpenFile> watch_;   // the files being received since the flow stopped
 };
 
 // The storage still taking a copy (StallLook::pendingIo): an MTP thread waits on it (state D), the
