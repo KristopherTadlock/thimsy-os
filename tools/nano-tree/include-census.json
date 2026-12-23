@@ -522,7 +522,8 @@
   },
   "NanoDvbSub.cpp": {
    "includes": [
-    "nano:NanoDvbSub.h"
+    "nano:NanoDvbSub.h",
+    "nano:NanoTsRead.h"
    ]
   },
   "NanoEmuDefs.cpp": {
