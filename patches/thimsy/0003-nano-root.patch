@@ -12816,10 +12816,10 @@ index 00000000000..72dfc19aea6
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..3243e870569
+index 00000000000..883bda92dc3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,1031 @@
+@@ -0,0 +1,1034 @@
 +#include "NanoHotkeys.h"
 +#include "NanoAbxy.h"
 +#include "NanoArcadeRemap.h"
@@ -13214,9 +13214,12 @@ index 00000000000..3243e870569
 +    // Player 1's slot device (padmerge56 section 15.3). A Dolphin file still naming the old pad
 +    // (persist.gammaos.gamepad.device_name) is renamed by dolphinWiiLocked's slots56 step, which
 +    // therefore runs BEFORE this one (see provisionWith()): the Dolphin pin step records itself done
-+    // once it has looked at the files, so it must see them already renamed. trigpins::Places has
-+    // no old-name field and needs none.
++    // once it has looked at the files, so it must see them already renamed. A folder where the rename
++    // did not get through (a full card) waits for it.
 +    p.padName = "Thimsy Player 1";
++    char oldPad[PROPERTY_VALUE_MAX] = {};
++    property_get("persist.gammaos.gamepad.device_name", oldPad, "Xbox Wireless Controller");
++    if (p.padName != oldPad) p.dolphinRenameId = dolwii::kSlots56Id;
 +    p.sidecar = nanoowned::kOwnedFile;
 +    p.running = skip;
 +    p.padAnalogOnly = virtualPadAnalogOnly();

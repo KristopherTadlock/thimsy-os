@@ -17847,10 +17847,10 @@ index 00000000000..c32f2639c27
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerPins_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerPins_test.cpp
 new file mode 100644
-index 00000000000..ae2d8974893
+index 00000000000..33a4e86c141
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerPins_test.cpp
-@@ -0,0 +1,803 @@
+@@ -0,0 +1,925 @@
 +// Xbox-style triggers (NanoTriggerPins.h): the emulators' saved L2/R2 key pins (104/105) moved to the
 +// trigger axes, each case on its own, with the owner's Cube files of 2026-12-15 (the l2dump) where
 +// there is one; then the run over a scratch folder: once per emulator (recorded in the sidecar),
@@ -18060,12 +18060,29 @@ index 00000000000..ae2d8974893
 +    EXPECT_EQ(std::string("input_load_state_btn = \"nul\"\r\ninput_load_state_axis = \"+6\"\r\n"), crlf);
 +}
 +
-+TEST(TriggerPinsRetroArch, TheConfigFolder) {
-+    EXPECT_EQ(std::string("/storage/00000000-0000-0000-0000-000000000001/emulator_config/retroarch/config"),
-+              trigpins::retroarchConfigDir("a = \"1\"\nrgui_config_directory = "
-+                                           "\"/storage/00000000-0000-0000-0000-000000000001/emulator_config/retroarch/config\"\n"));
-+    EXPECT_EQ(std::string(), trigpins::retroarchConfigDir("rgui_config_directory = \"default\"\n"));
-+    EXPECT_EQ(std::string(), trigpins::retroarchConfigDir("video_driver = \"vulkan\"\n"));
++TEST(TriggerPinsRetroArch, AHandEditedConfigIsReadAsRetroArchReadsIt) {
++    // Indented, without quotes, a note after the value; a comment is no setting. Of two lines with one key
++    // the first counts: the later save_state line is dead, and moving it would put Save State on R2.
++    std::string t =
++        "  input_player1_l2_btn = 104\n"
++        "input_player1_a_btn = \"105\" # firm pull\n"
++        "# input_player1_r2_btn = \"105\"\n"
++        "input_save_state_btn = \"99\"\n"
++        "input_save_state_btn = \"105\"\n"
++        "input_load_state_btn = \"104\"\n"
++        "input_load_state_axis = \"nul\"\n"
++        "input_load_state_axis = \"+9\"\n";
++    EXPECT_TRUE(trigpins::retroarchPins(&t));
++    EXPECT_EQ(std::string("  input_player1_l2_btn = \"nul\"\n"
++                          "input_player1_a_btn = \"nul\" # firm pull\n"
++                          "input_player1_a_axis = \"+7\"\n"
++                          "# input_player1_r2_btn = \"105\"\n"
++                          "input_save_state_btn = \"99\"\n"
++                          "input_save_state_btn = \"105\"\n"
++                          "input_load_state_btn = \"nul\"\n"
++                          "input_load_state_axis = \"+6\"\n"
++                          "input_load_state_axis = \"+9\"\n"), t);
++    EXPECT_FALSE(trigpins::retroarchPins(&t));
 +}
 +
 +// ---- Dolphin ----
@@ -18337,6 +18354,12 @@ index 00000000000..ae2d8974893
 +    EXPECT_EQ(1u, left.size());
 +}
 +
++TEST(TriggerPinsSeedless, ACommentIsNoEntry) {
++    std::string t = "<map>\n    <!-- <int name=\"k_8\" value=\"104\" /> -->\n    <int name=\"k_8\" value=\"104\" />\n</map>\n";
++    EXPECT_TRUE(trigpins::seedlessPins(&t, nullptr));
++    EXPECT_EQ(std::string("<map>\n    <!-- <int name=\"k_8\" value=\"104\" /> -->\n    <int name=\"k_8\" value=\"-1\" />\n</map>\n"), t);
++}
++
 +// ---- YabaSanshiro 2 ----
 +
 +TEST(TriggerPinsYaba, KeyCodesBecomeTheAxisCodes) {
@@ -18400,7 +18423,7 @@ index 00000000000..ae2d8974893
 +    EXPECT_EQ(10u, r.changed.size());
 +    for (const std::string& id : {trigpins::retroarchStepId(t / "ra/files/retroarch.cfg"),
 +                                  trigpins::retroarchStepId(t / "card/retroarch/retroarch.cfg"),
-+                                  std::string(trigpins::kDolphinId), std::string(trigpins::kPpssppId),
++                                  trigpins::dolphinStepId(t / "dolphin/Config"), std::string(trigpins::kPpssppId),
 +                                  std::string(trigpins::kSeedlessId), std::string(trigpins::kYabaId)})
 +        EXPECT_TRUE(nanoowned::migrationDone(p.sidecar, id)) << id;
 +    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, trigpins::kRetroArchId));   // only per config
@@ -18480,8 +18503,9 @@ index 00000000000..ae2d8974893
 +    EXPECT_EQ(std::string("<map>\n    <int name=\"k_8\" value=\"104\" />\n</map>\n"), slurp(t / "seedless/keymap.xml"));
 +    EXPECT_EQ(std::string("{\"BUTTON_LEFT_TRIGGER\":104}"), slurp(t / "yaba/keymap_v2.json"));
 +    EXPECT_EQ(std::string(kAzaharAutoMapped), slurp(t / "azahar/prefs.xml"));
-+    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, trigpins::retroarchStepId(t / "ra/files/retroarch.cfg")));
-+    for (const char* id : {trigpins::kDolphinId, trigpins::kPpssppId, trigpins::kSeedlessId, trigpins::kYabaId})
++    for (const std::string& id : {trigpins::retroarchStepId(t / "ra/files/retroarch.cfg"),
++                                  trigpins::dolphinStepId(t / "dolphin/Config"), std::string(trigpins::kPpssppId),
++                                  std::string(trigpins::kSeedlessId), std::string(trigpins::kYabaId)})
 +        EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, id)) << id;
 +    // The pad made analog-only later (the default identity again): the steps run then.
 +    p.padAnalogOnly = true;
@@ -18532,7 +18556,7 @@ index 00000000000..ae2d8974893
 +    EXPECT_TRUE(r.retroarch == trigpins::Ran::kNoFile);
 +    EXPECT_TRUE(r.dolphin == trigpins::Ran::kNoFile);
 +    EXPECT_TRUE(r.azahar == trigpins::Ran::kNoFile);
-+    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, trigpins::kDolphinId));
++    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, trigpins::dolphinStepId(t / "dolphin/Config")));
 +    // A link in a settings file's place is never followed: not recorded, so tried again.
 +    put(t / "elsewhere.ini", kGcPad);
 +    put(t / "dolphin/Config/x", "");
@@ -18540,7 +18564,7 @@ index 00000000000..ae2d8974893
 +    r = trigpins::run(p);
 +    EXPECT_TRUE(r.dolphin == trigpins::Ran::kFailed);
 +    EXPECT_EQ(kGcPad, slurp(t / "elsewhere.ini"));
-+    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, trigpins::kDolphinId));
++    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, trigpins::dolphinStepId(t / "dolphin/Config")));
 +    // With nothing to change, a file that is there records the step (a fresh install's payload).
 +    put(t / "PSP/SYSTEM/controls.ini", "[ControlMapping]\nPause = 10-4034\n");
 +    r = trigpins::run(p);
@@ -18619,12 +18643,110 @@ index 00000000000..ae2d8974893
 +    EXPECT_EQ(0u, r.looked);
 +}
 +
-+TEST(TriggerPinsSeedless, AnalogTriggersSwitchedOff) {
-+    EXPECT_FALSE(trigpins::seedlessAnalogTriggersOff(""));
-+    EXPECT_FALSE(trigpins::seedlessAnalogTriggersOff("<map>\n    <boolean name=\"_AnalogTriggers\" value=\"true\" />\n</map>\n"));
-+    EXPECT_TRUE(trigpins::seedlessAnalogTriggersOff("<map>\n    <boolean name=\"_AnalogTriggers\" value=\"false\" />\n</map>\n"));
-+    EXPECT_FALSE(trigpins::seedlessAnalogTriggersOff("<map>\n    <boolean name=\"x_AnalogTriggers\" value=\"false\" />\n</map>\n"));
-+    EXPECT_FALSE(trigpins::seedlessAnalogTriggersOff("<map>\n    <boolean name=\"_Other\" value=\"false\" />\n</map>\n"));
++// The overrides are in a folder on a card, the config that names it is internal, and the first provisioning
++// came before the card was mounted: the config is done, the step is not recorded, so the overrides follow.
++TEST(TriggerPinsRun, OverridesOnACardThatIsOutAreWaitedFor) {
++    nanotest::TempDir t("trigpins");
++    trigpins::Places p = places(t);
++    p.raConfigs = {t / "ra/files/retroarch.cfg"};
++    const std::string id = trigpins::retroarchStepId(p.raConfigs[0]);
++    const std::string away = "rgui_config_directory = \"/storage/THIMSY-NO-CARD/retroarch/config\"\n";
++    put(p.raConfigs[0], kRaOwner + away);
++    trigpins::Result r = trigpins::run(p);
++    EXPECT_TRUE(r.retroarch == trigpins::Ran::kFailed);
++    EXPECT_EQ(kRaOwnerAfter + away, slurp(p.raConfigs[0]));
++    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, id));
++    r = trigpins::run(p);   // still out: looked at again, nothing written
++    EXPECT_TRUE(r.retroarch == trigpins::Ran::kFailed);
++    EXPECT_TRUE(r.changed.empty());
++    // There (a folder the test can make stands in for the card's): the overrides are done and it is recorded.
++    put(p.raConfigs[0], kRaOwnerAfter + ("rgui_config_directory = \"" + (t / "card/config") + "\"\n"));
++    put(t / "card/config/mGBA/mGBA.cfg", "input_player1_l2_btn = \"104\"\n");
++    r = trigpins::run(p);
++    EXPECT_TRUE(r.retroarch == trigpins::Ran::kDone);
++    EXPECT_EQ(std::string("input_player1_l2_btn = \"nul\"\n"), slurp(t / "card/config/mGBA/mGBA.cfg"));
++    EXPECT_TRUE(nanoowned::migrationDone(p.sidecar, id));
++    // A folder that is simply not there (nobody made an override yet) is no reason to wait.
++    nanotest::TempDir u("trigpins");
++    trigpins::Places q = places(u);
++    q.raConfigs = {u / "ra/files/retroarch.cfg"};
++    put(q.raConfigs[0], kRaOwner);
++    EXPECT_TRUE(trigpins::run(q).retroarch == trigpins::Ran::kDone);
++}
++
++// Move Emulator Files puts Dolphin's Config folder on the card; the old dolphin-emu/Config stays internal. With
++// the card out only the old one is there: the card's is done once it is back.
++TEST(TriggerPinsRun, EachDolphinFolderHasItsOwnStep) {
++    nanotest::TempDir t("trigpins");
++    trigpins::Places p = places(t);
++    p.dolphinConfigDirs = {t / "card/dolphin/Config", t / "dolphin-emu/Config"};
++    put(t / "dolphin-emu/Config/GCPadNew.ini", kGcPad);
++    trigpins::Result r = trigpins::run(p);
++    EXPECT_TRUE(r.dolphin == trigpins::Ran::kDone);
++    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, trigpins::dolphinStepId(p.dolphinConfigDirs[0])));
++    put(t / "card/dolphin/Config/GCPadNew.ini", kGcPad);
++    r = trigpins::run(p);
++    EXPECT_TRUE(r.dolphin == trigpins::Ran::kDone);
++    EXPECT_NE(std::string::npos, slurp(t / "card/dolphin/Config/GCPadNew.ini").find("Triggers/L = `Axis 17+`\n"));
++    EXPECT_TRUE(trigpins::run(p).dolphin == trigpins::Ran::kAlreadyDone);
++    // An install where an earlier build recorded its one step for all folders: left alone.
++    nanotest::TempDir u("trigpins");
++    trigpins::Places q = places(u);
++    put(u / "dolphin/Config/GCPadNew.ini", kGcPad);
++    ASSERT_TRUE(nanoowned::recordMigration(q.sidecar, trigpins::kDolphinId, {}));
++    EXPECT_TRUE(trigpins::run(q).dolphin == trigpins::Ran::kAlreadyDone);
++    EXPECT_EQ(kGcPad, slurp(u / "dolphin/Config/GCPadNew.ini"));
++}
++
++// The pad's new name could not be written into Dolphin's files yet (slots56, a full card): the pins would not
++// be found by it, so the folder waits for the rename instead of being recorded.
++TEST(TriggerPinsRun, DolphinWaitsForThePadsNewName) {
++    nanotest::TempDir t("trigpins");
++    trigpins::Places p = places(t);
++    p.padName = "Thimsy Player 1";
++    p.dolphinRenameId = "slots56-dolphin:";
++    const std::string file = t / "dolphin/Config/GCPadNew.ini", dir = t / "dolphin/Config";
++    put(file, kGcPad);
++    EXPECT_TRUE(trigpins::run(p).dolphin == trigpins::Ran::kFailed);
++    EXPECT_EQ(kGcPad, slurp(file));
++    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, trigpins::dolphinStepId(dir)));
++    put(file, "[GCPad1]\nDevice = Android/1/Thimsy Player 1\nTriggers/L = `Button L2`\n");
++    ASSERT_TRUE(nanoowned::recordMigration(p.sidecar, p.dolphinRenameId + dir, {file}));
++    EXPECT_TRUE(trigpins::run(p).dolphin == trigpins::Ran::kDone);
++    EXPECT_EQ(std::string("[GCPad1]\nDevice = Android/1/Thimsy Player 1\nTriggers/L = `Axis 17+`\n"), slurp(file));
++}
++
++TEST(TriggerPinsSeedless, WhetherTheAnalogTriggersAreOn) {
++    using trigpins::AnalogTriggers;
++    auto of = [](const std::string& entry) { return trigpins::seedlessAnalogTriggers("<map>\n" + entry + "</map>\n"); };
++    EXPECT_TRUE(trigpins::seedlessAnalogTriggers("") == AnalogTriggers::kOn);   // the app's default
++    EXPECT_TRUE(of("    <boolean name=\"_AnalogTriggers\" value=\"true\" />\n") == AnalogTriggers::kOn);
++    EXPECT_TRUE(of("    <boolean name=\"_AnalogTriggers\" value=\"false\" />\n") == AnalogTriggers::kOff);
++    EXPECT_TRUE(of("    <boolean\n        name=\"_AnalogTriggers\"\n        value=\"false\" />\n") == AnalogTriggers::kOff);
++    EXPECT_TRUE(of("    <boolean name=\"x_AnalogTriggers\" value=\"false\" />\n") == AnalogTriggers::kOn);
++    EXPECT_TRUE(of("    <boolean name=\"_Other\" value=\"false\" />\n") == AnalogTriggers::kOn);
++    EXPECT_TRUE(of("    <string name=\"_AnalogTriggers\">off</string>\n") == AnalogTriggers::kUnknown);
++}
++
++TEST(TriggerPinsRun, SeedlessWaitsWhenItsSettingCannotBeRead) {
++    // The user may have turned the analog triggers off (D7 keeps the key binds then): nothing is cleared on a
++    // guess, and the step is not recorded. A folder in the file's place stands in for a read that fails.
++    nanotest::TempDir t("trigpins");
++    const trigpins::Places p = places(t);
++    const std::string keymap = "<map>\n    <int name=\"k_8\" value=\"104\" />\n</map>\n";
++    put(t / "seedless/keymap.xml", keymap);
++    put(t / "seedless/seedless_config.xml/x", "");
++    trigpins::Result r = trigpins::run(p);
++    EXPECT_TRUE(r.seedless == trigpins::Ran::kFailed);
++    EXPECT_EQ(keymap, slurp(t / "seedless/keymap.xml"));
++    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, trigpins::kSeedlessId));
++    // Readable again, and off: kept and recorded.
++    ASSERT_EQ(0, unlink((t / "seedless/seedless_config.xml/x").c_str()));
++    ASSERT_EQ(0, rmdir((t / "seedless/seedless_config.xml").c_str()));
++    put(t / "seedless/seedless_config.xml", "<map>\n    <boolean name=\"_AnalogTriggers\" value=\"false\" />\n</map>\n");
++    r = trigpins::run(p);
++    EXPECT_TRUE(r.seedless == trigpins::Ran::kDone);
++    EXPECT_EQ(keymap, slurp(t / "seedless/keymap.xml"));
 +}
 +
 +TEST(TriggerPinsRun, SeedlessKeepsLAndRWhenItsAnalogTriggersAreOff) {
