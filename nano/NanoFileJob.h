@@ -36,8 +36,10 @@ namespace nanofilejob {
 // files (a chosen folder), so its absence (a card that is out) fails the copy instead of skipping.
 // move: after a clean copy (and the group's relocation) the sources that copied are deleted and the
 // ones already at the destination go to backup (the conflict prompt then offers to overwrite the
-// destination's copy with them). merged: files under src not copied (another file of the job holds
-// what they had) and deleted with the rest. overwrite: replace what is at the destination.
+// destination's copy with them). An empty file at the destination is not kept over one that is not: a
+// power cut can leave one of an earlier copy. merged: files under src not copied (another file of the job holds
+// what they had) and deleted with the rest. overwrite: replace what is at the destination (of two such
+// sources for one file the first is taken, the other stays where it is).
 struct Pair {
     std::string src, dst;
     bool replaceOlder = false;
@@ -61,7 +63,8 @@ struct Pair {
     uint64_t spare = 0;                  // free bytes the destination's drive must keep after the copy (0: the usual 8 MB); internal storage, which the system itself needs
     // An earlier try's leftovers (its copy, which a power cut can leave at many GB), removed on the
     // job's thread before anything is counted, never through a link anywhere in their path: the
-    // planning runs on the render thread, which must not wait for that.
+    // planning runs on the render thread, which must not wait for that. One that cannot be removed
+    // fails the pair as a source that cannot be read: its old files would pass for new copies.
     std::vector<std::string> removeFirst;
 };
 
@@ -112,7 +115,8 @@ struct Hooks {
     int copyThreads = 0;                                                 // 0: kCopyThreads
     // A move of several programs' files (Move Emulator Files): a group that cannot move (no room for
     // it, a folder that cannot be read, a file that does not copy) is left as it is, and the others
-    // move. Else one such problem stops the whole job.
+    // move; so do the ones on another drive than one that filled up. Else one such problem stops the
+    // whole job.
     bool groupsApart = false;
 };
 
@@ -128,9 +132,11 @@ struct Result {
     std::vector<Conflict> conflicts;
     std::vector<int> failedGroups;   // groups kept as they were: their relocation failed, or (groupsApart) problems
     std::vector<GroupProblem> problems;   // each of failedGroups once, in the order they failed
-    bool committed = false;          // a move past its copy
+    bool committed = false;          // a move past its copy (groupsApart: and a program was pointed at its files)
     bool allGroupsOut = false;       // groupsApart: every group was left as it was (problems says why)
-    bool incomplete = false;         // a move whose backup or deletion stopped part way
+    // A move that left originals which are not safely at the destination or in the backup. (One that is,
+    // but could not be deleted, only counts in counters.fail, named in counters.error.)
+    bool incomplete = false;
 };
 
 Result run(std::vector<Pair> pairs, const Hooks& hooks);
@@ -139,9 +145,9 @@ std::string sizeText(uint64_t bytes);   // "133.69 GB", "5.0 MB", "12 KB"
 
 // ---- files ----
 enum CopyMode {
-    COPY_NEW = 0,       // through dst.nanocopy, renamed only where nothing is (EEXIST otherwise)
+    COPY_NEW = 0,       // through dst.nanocopy (a hash for a very long name), renamed only where nothing is (EEXIST otherwise)
     COPY_REPLACE,       // through dst.nanocopy, renamed over what is there
-    COPY_EXCL_DIRECT,   // dst itself, made new (O_EXCL), with the source's mode
+    COPY_EXCL_DIRECT,   // dst itself, made new (O_EXCL), with the source's mode (never setuid or setgid)
     COPY_FSYNC = 0x100, // flag: flushed before it counts (else the caller syncs its filesystem, syncDir)
 };
 // Copies an open regular file. Every write and the close are checked, and the copy must hold exactly
@@ -163,9 +169,11 @@ int syncDir(const std::string& path, const CopyIo* io = nullptr);
 std::string realParent(const std::string& p);   // its folder with links resolved, and its own name
 
 // ---- File Explorer ----
-// A copy of a file, folder or link (links copied as links; sockets, FIFOs and devices left out).
+// A copy of a file, folder or link (links copied as links; sockets, FIFOs and devices left out), flushed
+// to its drive before it counts as done.
 bool treeCopy(const std::string& src, const std::string& dst, const CopyIo* io = nullptr);
-// The same, then what was copied is deleted from src (never through a link; what was left out stays).
+// The same, then what was copied is deleted from src (never through a link; what was left out, or
+// has no whole copy there any more, stays).
 bool treeMove(const std::string& src, const std::string& dst, const CopyIo* io = nullptr);
 bool treeRemove(const std::string& p);   // never through a link
 // name in the folder dfd and everything under it, removed by descriptor (never through a link): for
