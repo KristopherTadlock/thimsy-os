@@ -14916,7 +14916,7 @@ index 00000000000..4e5660e3ae0
 +}  // namespace mediafetch
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
-index dcd7bbaf475..65f409a6840 100644
+index dcd7bbaf475..6254c7088df 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 @@ -19,6 +19,7 @@
@@ -15199,7 +15199,7 @@ index dcd7bbaf475..65f409a6840 100644
      // Stop the setup log tailer if running.
      stopSetupLogThread();
 +    // Stop the Syncthing screens' refresh worker, still running when the home ends with one open.
-+    stWorkerStop();
++    if constexpr (feature::kSyncthing) stWorkerStop();
      // Stop the network HUD poller first so its worker thread can't
      // race with teardown of other state.
      stopNetPollThread();

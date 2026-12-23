@@ -309,7 +309,7 @@ NanoMenu::~NanoMenu() {
     // Stop the setup log tailer if running.
     stopSetupLogThread();
     // Stop the Syncthing screens' refresh worker, still running when the home ends with one open.
-    stWorkerStop();
+    if constexpr (feature::kSyncthing) stWorkerStop();
     // Stop the network HUD poller first so its worker thread can't
     // race with teardown of other state.
     stopNetPollThread();
