@@ -266,6 +266,10 @@ int ovz_compare_z2(const ovz_summary* base, const ovz_summary* run, char* why, s
     char line[200];
     int ok = 1;
     if (why && why_len) why[0] = 0;
+    if (run->frames < 2 || base->frames < 2) {
+        add_why(why, why_len, "fail: no flips measured in one of the runs");
+        ok = 0;
+    }
     if (run->ebusy > 0) {
         snprintf(line, sizeof(line), "fail: %.0f flips or commits refused with EBUSY", run->ebusy);
         add_why(why, why_len, line);

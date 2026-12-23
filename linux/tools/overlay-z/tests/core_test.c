@@ -111,6 +111,7 @@ static void test_summary(void) {
     CHECK(ovz_summary_parse("frames=12\r\nbogus=3\nmissed=x\n", &b) == 1 && b.frames == 12, "CRLF, unknown keys, bad numbers");
 
     ovz_summary_clear(&base);
+    base.frames = 1800;
     base.missed = 1;
     base.stddev_ms = 0.4;
     base.p95_ms = 17.0;
@@ -135,6 +136,11 @@ static void test_summary(void) {
     CHECK(!ovz_compare_z2(&base, &run, why, sizeof(why)) && strstr(why, "95th") && strstr(why, "failed") &&
               strchr(why, '\n'),
           "every finding is listed, one per line");
+    run = base;
+    run.frames = 0;
+    run.missed = run.stddev_ms = run.p95_ms = 0;
+    CHECK(!ovz_compare_z2(&base, &run, why, sizeof(why)) && strstr(why, "no flips"), "a run with no flips fails");
+    CHECK(!ovz_compare_z2(&run, &base, why, sizeof(why)) && strstr(why, "no flips"), "so does a baseline with none");
 
     base.latency_median_ms = 20;
     base.latency_count = 20;

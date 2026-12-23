@@ -103,6 +103,7 @@ static int64_t menu_zpos = -1;
 static uint64_t menu_commits, menu_errors, menu_ebusy, convert_failures;
 static uint64_t menu_solo_commits; /* the hook thread's stand-in: the menu alone, the game silent */
 static pthread_mutex_t menu_lock = PTHREAD_MUTEX_INITIALIZER;
+static int menu_asked; /* --inject-menu was given (inject_ms goes to 0 when the driver refuses) */
 static double start_ms;
 
 /* S2 and S6 */
@@ -131,14 +132,6 @@ static void usage(void) {
           stderr);
 }
 
-static int is_ours(void* p) {
-    int i;
-    for (i = 0; i < GAME_BUFS; i++) {
-        if (p == (void*)&bufs[i]) return 1;
-    }
-    return 0;
-}
-
 static void kmsg_mark(const char* text) {
     int fd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
     if (fd < 0) return;
@@ -152,7 +145,8 @@ static void on_flip(int fd, unsigned int seq, unsigned int sec, unsigned int use
     uint64_t ts = (uint64_t)sec * 1000000u + usec;
     (void)fd;
     (void)crtc;
-    if (!is_ours(data)) {
+    /* Only the flip in flight is waited for: a second event for it is as foreign as a stranger's. */
+    if (!pending || data != (void*)pending) {
         flips.foreign++;
         return;
     }
@@ -224,7 +218,8 @@ static void pump(int timeout_ms) {
 
 static void wait_idle(void) {
     double until = ovz_now_ms() + 1000;
-    while (pending && !g_stop && ovz_now_ms() < until) pump(50);
+    /* Also after Ctrl-C: the flip in flight then is no error. */
+    while (pending && ovz_now_ms() < until) pump(50);
     if (pending) {
         /* An event that never came: count it and go on. */
         errors++;
@@ -345,7 +340,7 @@ static void* setplane_thread(void* arg) {
                 menu_on = idx;
                 menu_commits++;
                 plane_shown = 1;
-            } else if (errno == EBUSY) {
+            } else if (rc == -EBUSY) {
                 menu_ebusy++;
             } else {
                 menu_errors++;
@@ -369,9 +364,11 @@ static void* setplane_thread(void* arg) {
 
 /* ---- flips ------------------------------------------------------------------------------- */
 
+/* RC is what libdrm (or the hook in its place) returned: 0 or -errno. errno itself is only the
+ * bare driver's: the hook goes on working after a refused call, and refuses some by itself. */
 static int count_error(int rc) {
     if (rc == 0) return 0;
-    if (errno == EBUSY) {
+    if (rc == -EBUSY) {
         ebusy++;
     } else {
         errors++;
@@ -395,7 +392,7 @@ static int flip(game_buf* b) {
     }
     if (!opt.atomic && !convert) {
         rc = drmModePageFlip(K.fd, K.crtc_id, b->fb_id, flags, b);
-        if (rc != 0 && (flags & DRM_MODE_PAGE_FLIP_ASYNC) && errno == EINVAL) {
+        if (rc != 0 && (flags & DRM_MODE_PAGE_FLIP_ASYNC) && rc == -EINVAL) {
             /* no DRM_CAP_ASYNC_PAGE_FLIP: note it and flip with vsync from now on */
             fprintf(stderr, "ovz-game: the driver refuses ASYNC page flips; vsync on from here\n");
             opt.vsync = 1;
@@ -433,7 +430,7 @@ static int flip(game_buf* b) {
         }
         rc = drmModeAtomicCommit(K.fd, req, DRM_MODE_ATOMIC_NONBLOCK | flags, b);
         drmModeAtomicFree(req);
-        if (rc != 0 && !convert && !opt.vsync && errno == EINVAL) {
+        if (rc != 0 && !convert && !opt.vsync && rc == -EINVAL) {
             /* Atomic ASYNC is new (and per driver): note it and flip with vsync from now on. */
             fprintf(stderr, "ovz-game: the driver refuses atomic ASYNC; vsync on from here\n");
             opt.vsync = 1;
@@ -499,7 +496,7 @@ static void menu_solo(double now) {
         menu_pending = -1;
         pthread_mutex_unlock(&menu_lock);
         plane_shown = want;
-    } else if (errno == EBUSY) {
+    } else if (rc == -EBUSY) {
         menu_ebusy++;
     } else {
         menu_errors++;
@@ -514,15 +511,18 @@ static void modeset(game_buf* b) {
         drmModeAtomicReq* req = drmModeAtomicAlloc();
         ovz_plane_state ms;
         menu_state(&ms, -1);
-        if (req && ovz_atomic_plane(req, K.fd, &menu_props, &ms, K.crtc_id) == 0 &&
-            drmModeAtomicCommit(K.fd, req, 0, NULL) == 0) {
+        rc = -EINVAL;
+        if (req && ovz_atomic_plane(req, K.fd, &menu_props, &ms, K.crtc_id) == 0) {
+            rc = drmModeAtomicCommit(K.fd, req, 0, NULL);
+        }
+        if (rc == 0) {
             /* a blocking commit: the plane is off when it returns */
             plane_shown = 0;
             pthread_mutex_lock(&menu_lock);
             menu_on = -1;
             menu_pending = -1;
             pthread_mutex_unlock(&menu_lock);
-        } else if (errno == EBUSY) {
+        } else if (rc == -EBUSY) {
             menu_ebusy++;
         } else {
             menu_errors++;
@@ -543,7 +543,7 @@ static void modeset(game_buf* b) {
         ps.h = ps.src_h = K.mode.vdisplay;
         ps.zpos = -1;
         ps.blend = -1;
-        rc = -1;
+        rc = -EINVAL;
         if (req && ovz_atomic_modeset(req, &K, &K.mode, &blob) == 0 &&
             ovz_atomic_plane(req, K.fd, &primary_props, &ps, K.crtc_id) == 0) {
             rc = drmModeAtomicCommit(K.fd, req, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL);
@@ -556,7 +556,7 @@ static void modeset(game_buf* b) {
     modesets++;
     if (rc != 0) {
         modeset_errors++;
-        fprintf(stderr, "ovz-game: mode set failed: %s\n", strerror(errno));
+        fprintf(stderr, "ovz-game: mode set failed: %s\n", strerror(-rc));
     } else {
         if (opt.gl && shown && shown != b && shown->bo) {
             gbm_surface_release_buffer(E.surf, shown->bo);
@@ -637,12 +637,14 @@ static int parse(int argc, char** argv) {
             NEED();
             opt.baseline = v;
         } else if (!strcmp(a, "--check")) {
+            const ovz_check* c;
             NEED();
-            if (!ovz_check_find(v)) {
+            c = ovz_check_find(v);
+            if (!c) {
                 fprintf(stderr, "ovz-game: no check %s\n", v);
                 return -1;
             }
-            opt.check = v;
+            opt.check = c->id;
         } else if (!strcmp(a, "--device")) {
             NEED();
             opt.device = v;
@@ -672,13 +674,13 @@ static int parse(int argc, char** argv) {
     return 0;
 }
 
-static void open_input(void) {
+static int open_input(void) {
     unsigned char keys[KEY_MAX / 8 + 1];
     int clk = CLOCK_MONOTONIC, k, held = 0;
     input_fd = open(opt.input, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (input_fd < 0) {
         fprintf(stderr, "ovz-game: %s: %s\n", opt.input, strerror(errno));
-        return;
+        return -1;
     }
     /* Key times on the DRM events' clock, so S2's latency is one subtraction. */
     if (ioctl(input_fd, EVIOCSCLOCKID, &clk) != 0) {
@@ -686,20 +688,24 @@ static void open_input(void) {
         opt.flash = 0;
     }
     memset(keys, 0, sizeof(keys));
-    if (ioctl(input_fd, EVIOCGKEY(sizeof(keys)), keys) >= 0) {
-        for (k = 0; k < KEY_MAX; k++) {
-            if (keys[k / 8] & (1u << (k % 8))) {
-                printf("held at start: key %d (S6 / Q4: none should be)\n", k);
-                held++;
-            }
+    if (ioctl(input_fd, EVIOCGKEY(sizeof(keys)), keys) < 0) {
+        fprintf(stderr, "ovz-game: %s: the held keys cannot be read: %s\n", opt.input, strerror(errno));
+        return -1;
+    }
+    for (k = 0; k < KEY_MAX; k++) {
+        if (keys[k / 8] & (1u << (k % 8))) {
+            printf("held at start: key %d (S6 / Q4: none should be)\n", k);
+            held++;
         }
     }
     printf("keys held at start: %d\n", held);
+    return 0;
 }
 
 static int setup_menu(void) {
     int i;
     if (opt.inject_ms <= 0) return 0;
+    menu_asked = 1;
     if (!opt.menu_plane) {
         opt.menu_plane = ovz_overlay_plane(&K, DRM_FORMAT_ARGB8888, 1, primary_id);
     }
@@ -750,8 +756,11 @@ static int setup_buffers(char* err, size_t err_len) {
     return 0;
 }
 
-static void summarise(void) {
+/* Prints and saves the run. 0, or 1 when it fails against the baseline, cannot be compared or
+ * cannot be saved. */
+static int summarise(void) {
     ovz_summary s;
+    int rc = 0;
     double elapsed = (ovz_now_ms() - start_ms) / 1000.0;
     ovz_summary_clear(&s);
     s.frames = (double)frames;
@@ -777,7 +786,7 @@ static void summarise(void) {
            s.frames, elapsed, s.fps, s.missed, (unsigned long long)flips.late, s.ebusy, s.errors, s.foreign);
     printf("flip interval: mean %.3f ms, spread %.3f ms, 95th %.3f ms, max %.3f ms\n", s.mean_ms, s.stddev_ms,
            s.p95_ms, s.max_ms);
-    if (opt.inject_ms > 0 || menu_commits) {
+    if (menu_asked) {
         printf("menu: %llu commits; converted flips refused %llu; set-plane or take-down EBUSY %llu, other errors "
                "%llu; ASYNC dropped on %llu flips while shown\n",
                (unsigned long long)menu_commits, (unsigned long long)convert_failures, (unsigned long long)menu_ebusy,
@@ -796,6 +805,37 @@ static void summarise(void) {
         printf("key to flip event of the white frame: %.0f presses, median %.2f ms\n", s.latency_count,
                s.latency_median_ms);
     }
+    /* The baseline before the save: both may name one file. */
+    if (opt.baseline) {
+        FILE* f = fopen(opt.baseline, "r");
+        char text[4096];
+        ovz_summary base;
+        char why[1024];
+        size_t got;
+        rc = 1;
+        if (!f) {
+            printf("result: no baseline (%s: %s)\n", opt.baseline, strerror(errno));
+        } else {
+            got = fread(text, 1, sizeof(text) - 1, f);
+            text[got] = 0;
+            fclose(f);
+            if (ovz_summary_parse(text, &base) < 0) {
+                printf("result: %s is not a saved run\n", opt.baseline);
+            } else {
+                int ok = !strcmp(opt.check, "S2") ? ovz_compare_s2(&base, &s, why, sizeof(why))
+                                                  : ovz_compare_z2(&base, &s, why, sizeof(why));
+                printf("%s\n", why);
+                if (menu_asked && !menu_commits) {
+                    printf("fail: the menu was never shown\n");
+                    ok = 0;
+                }
+                if (ok) rc = 0;
+                printf("result: %s\n", ok ? "PASS" : "FAIL");
+            }
+        }
+    } else {
+        printf("result: recorded; compare with a run without the menu or the hook (--save, then --baseline)\n");
+    }
     if (opt.save) {
         FILE* f = fopen(opt.save, "w");
         if (f) {
@@ -804,39 +844,17 @@ static void summarise(void) {
             printf("saved: %s\n", opt.save);
         } else {
             fprintf(stderr, "ovz-game: %s: %s\n", opt.save, strerror(errno));
+            rc = 1;
         }
     }
-    if (opt.baseline) {
-        FILE* f = fopen(opt.baseline, "r");
-        char text[4096];
-        size_t got = 0;
-        ovz_summary base;
-        char why[1024];
-        int ok;
-        if (!f) {
-            printf("result: no baseline (%s: %s)\n", opt.baseline, strerror(errno));
-            return;
-        }
-        got = fread(text, 1, sizeof(text) - 1, f);
-        text[got] = 0;
-        fclose(f);
-        if (ovz_summary_parse(text, &base) < 0) {
-            printf("result: %s is not a saved run\n", opt.baseline);
-            return;
-        }
-        ok = !strcmp(opt.check, "S2") ? ovz_compare_s2(&base, &s, why, sizeof(why))
-                                      : ovz_compare_z2(&base, &s, why, sizeof(why));
-        printf("%s\nresult: %s\n", why, ok ? "PASS" : "FAIL");
-    } else {
-        printf("result: recorded; compare with a run without the menu or the hook (--save, then --baseline)\n");
-    }
+    return rc;
 }
 
 int main(int argc, char** argv) {
     char err[256] = "";
     struct sigaction sa;
     pthread_t menu_thread;
-    int have_thread = 0;
+    int have_thread = 0, rc;
     double last_modeset, freeze_at = -1, last_print;
     game_buf* first;
 
@@ -867,7 +885,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (setup_menu() != 0) return 1;
-    if (opt.input) open_input();
+    if (opt.input && open_input() != 0) return 1;
     ovz_flips_init(&flips, period_ms, interval_buf, SAMPLES);
     ovz_stats_init(&latency, latency_buf, LATENCIES);
     start_ms = ovz_now_ms();
@@ -917,6 +935,9 @@ int main(int argc, char** argv) {
                 usleep(solo ? 5000 : 20000);
             }
             frozen_done = 1;
+            /* --secs is the time the game flips: 12.1's Z8 run (30 s, frozen from 10 to 30) would
+             * otherwise end here, before the flip it is about. */
+            opt.secs += opt.freeze_for;
             after_freeze_pending = 1;
             ovz_flips_break(&flips);
             continue;
@@ -931,7 +952,8 @@ int main(int argc, char** argv) {
             last_modeset = ovz_now_ms();
             continue;
         }
-        if (flip(b) == 0) {
+        rc = flip(b);
+        if (rc == 0) {
             if (after_freeze_pending) {
                 after_freeze = "accepted";
                 after_freeze_pending = 0;
@@ -939,8 +961,13 @@ int main(int argc, char** argv) {
             wait_idle();
         } else {
             if (after_freeze_pending) {
-                after_freeze = errno == EBUSY ? "EBUSY" : "failed";
+                after_freeze = rc == -EBUSY ? "EBUSY" : "failed";
                 after_freeze_pending = 0;
+            }
+            if (b == flash_buf) {
+                /* refused: the press is answered by the next frame, white too */
+                flash_buf = NULL;
+                flash_next = 1;
             }
             if (opt.gl && b->bo) {
                 gbm_surface_release_buffer(E.surf, b->bo);
@@ -953,9 +980,9 @@ int main(int argc, char** argv) {
     g_stop = 1;
     if (have_thread) pthread_join(menu_thread, NULL);
     wait_idle();
-    summarise();
+    rc = summarise();
     ovz_kms_restore(&K);
     if (opt.gl) ovz_egl_close(&E);
     ovz_kms_close(&K);
-    return 0;
+    return rc;
 }
