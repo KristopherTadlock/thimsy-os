@@ -7,13 +7,17 @@
  * - Every built-in bundle (THIMSY_SHADE_BUILTIN), loaded through bundle_io, compiles and links as
  *   GLSL ES 1.00 and as 3.00: nothing else compiles the shipped GLSL on a real driver before a
  *   device does.
- * - A test pattern with a white top-left marker through CRT Simple, LCD3x, LCD and Blur Fill at
- *   rotations 0, 90, 180 and 270 (path S1: a y-down framebuffer object the size of the panel): the
- *   marker stays where ts_logical_to_panel puts the picture's (0, 0), which at 90 is the panel's
- *   top-right, and the opposite corner stays dark. The marker cannot see CRT Simple's scan angle.
- * - CRT Simple's scanlines (every other panel line black on a uniform grey picture) at rotations 0
- *   and 90: they alternate along the panel's rows at 0 and along its columns at 90 (uScanAngleDeg),
- *   horizontal to the user both times.
+ * - The rotation, in both bundle formats: a pass that shows where it believes each pixel is and one
+ *   that mirrors the picture for the user, at 0, 90, 180 and 270, with rows from the top or the bottom,
+ *   against tables written down by hand. Nothing here is expected where the runner's own geometry says.
+ * - A white corner marker through CRT Simple, LCD3x, LCD and Blur Fill at every rotation (path S1: a
+ *   y-down framebuffer object the size of the panel): it stays in the picture's top-left corner, which at
+ *   90 is the panel's top-right, and the other corners stay dark.
+ * - The same four at their shipped defaults on an output of another size than the picture, also as GLSL ES
+ *   1.00: the whole picture fills it. The context is ES 3 all the same; no GLES 2 driver runs here.
+ * - CRT Simple's scanlines (every other panel line black on a uniform grey picture) at every rotation:
+ *   they alternate along the panel's rows at 0 and 180 and along its columns at 90 and 270
+ *   (uScanAngleDeg), horizontal to the user every time.
  * - 4:3 Cropped's bundle (the fallback where the pixel grid's Pass C cannot be built, CU-GRID-3), a
  *   640x480 picture into 720x720: rows 0-59 and 660-719 black, the centre the source's colour there,
  *   and a 1-texel hard edge spread over at most 2 display pixels (plain bilinear at 1.25 display
@@ -22,12 +26,11 @@
  * - Blur Fill on a letterboxed picture: the picture unchanged, the bars no longer black.
  * - A chain whose targets exceed the pixel budget is refused (TS_RUN_BUDGET, which the hook reports
  *   as passes:N).
- * - S2 at rotation 0: a y-up source and framebuffer 0, with the last pass drawn straight in or
- *   through its own target; the picture comes out the right way up.
+ * - S2: a y-up source and framebuffer 0, with the last pass drawn straight in or through its own
+ *   target; the picture comes out the right way up.
  * - Bundle format 2 through the shared runner (nano/shade/gl, SHADE-CHAIN; slang-global-shaders.md
  *   12.4 on llvmpipe, with small presets written here: the corpus presets against RetroArch's own
- *   output wait for the build window): the 0..1 quad and MVP at rotations 0 and 90, straight in and
- *   through a target; the bind table (a param's value, FrameCount with mod, OutputSize of an
+ *   output wait for the build window): the bind table (a param's value, FrameCount with mod, OutputSize of an
  *   original scale, a legacy pass's COLOR); an unbound uniform refused; history and feedback that
  *   advance only with new frames (a replay changes nothing); a float target and its RGBA8 fallback
  *   with the note; border wrap and its edge fallback; a bundle only ES 3.10 runs on ES 3.0
@@ -68,23 +71,26 @@ static int s_tests, s_failed;
 #define WIN_W 4
 #define WIN_H 4
 
-/* One pass sampling Source by TexCoord: logical, (0, 0) the picture's top-left. */
-static char kTexCoordPass[] =
-    "#if defined(VERTEX)\n"
-    "TS_ATTR vec2 aPosition;\n"
-    "TS_ATTR vec2 TexCoord;\n"
+/* Format 1's vertex stage for a pass that samples by TexCoord: logical, (0, 0) the picture's top-left. */
+#define F1_VERTEX                               \
+    "#if defined(VERTEX)\n"                     \
+    "TS_ATTR vec2 aPosition;\n"                 \
+    "TS_ATTR vec2 TexCoord;\n"                  \
+    "TS_VARY vec2 vTex;\n"                      \
+    "void main() {\n"                           \
+    "    vTex = TexCoord;\n"                    \
+    "    gl_Position = vec4(aPosition, 0.0, 1.0);\n" \
+    "}\n"                                       \
+    "#elif defined(FRAGMENT)\n"                 \
     "TS_VARY vec2 vTex;\n"
-    "void main() {\n"
-    "    vTex = TexCoord;\n"
-    "    gl_Position = vec4(aPosition, 0.0, 1.0);\n"
-    "}\n"
-    "#elif defined(FRAGMENT)\n"
-    "uniform sampler2D Source;\n"
-    "TS_VARY vec2 vTex;\n"
-    "void main() {\n"
-    "    TS_FRAG_COLOR = TS_TEX(Source, vTex);\n"
-    "}\n"
-    "#endif\n";
+
+static const char kF1Copy[] = F1_VERTEX "uniform sampler2D Source;\n"
+                                        "void main() { TS_FRAG_COLOR = TS_TEX(Source, vTex); }\n#endif\n";
+/* Where the pass believes each pixel is: red in the picture's right half, green in its lower half. */
+static const char kF1Where[] = F1_VERTEX "void main() { TS_FRAG_COLOR = vec4(step(0.5, vTex), 0.0, 1.0); }\n#endif\n";
+/* The picture mirrored left to right as the user sees it. */
+static const char kF1Mirror[] = F1_VERTEX "uniform sampler2D Source;\n"
+                                          "void main() { TS_FRAG_COLOR = TS_TEX(Source, vec2(1.0 - vTex.x, vTex.y)); }\n#endif\n";
 
 static int egl_up(EGLDisplay* dpy_out) {
     PFNEGLGETPLATFORMDISPLAYEXTPROC get_platform_display =
@@ -283,38 +289,40 @@ static void test_builtins_compile(const ts_gl_caps* caps) {
 #define PIC_W 64 /* the logical picture */
 #define PIC_H 48
 
-/* The panel buffer of a PIC_W x PIC_H picture at this rotation: black, with the picture's top-left
+/* The panel's corner (kQuads' order) that shows the picture's top-left corner when the picture is turned
+ * clockwise by 0, 90, 180 and 270. Written down, not calculated by the code under test. */
+static const int kTopLeftAt[4] = {0, 1, 3, 2};
+
+/* Corner k of a w x h panel. */
+static void corner_at(int k, int w, int h, int* x, int* y) {
+    *x = (k & 1) ? w - 1 : 0;
+    *y = (k >> 1) ? h - 1 : 0;
+}
+
+/* The panel buffer of a PIC_W x PIC_H picture turned by r quarters: black, with the picture's top-left
  * texel white. */
-static GLuint marker_source(int rotation, int* pw, int* ph) {
-    unsigned char* px;
-    ts_vec2 m;
-    int w, h, x, y;
+static GLuint marker_source(int r, int* pw, int* ph) {
+    const int w = (r & 1) ? PIC_H : PIC_W, h = (r & 1) ? PIC_W : PIC_H;
+    unsigned char* px = (unsigned char*)calloc((size_t)w * (size_t)h, 4);
+    int i, x, y;
     GLuint tex;
-    if (rotation == 90 || rotation == 270) {
-        w = PIC_H;
-        h = PIC_W;
-    } else {
-        w = PIC_W;
-        h = PIC_H;
-    }
-    px = (unsigned char*)calloc((size_t)w * (size_t)h, 4);
-    if (px == NULL) return 0;
-    for (y = 0; y < h; y++)
-        for (x = 0; x < w; x++) px[(y * w + x) * 4 + 3] = 255;
-    m = ts_affine_apply(ts_logical_to_panel(rotation, PIC_W, PIC_H), 0.5f, 0.5f);
-    x = (int)m.x;
-    y = (int)m.y;
-    px[(y * w + x) * 4 + 0] = px[(y * w + x) * 4 + 1] = px[(y * w + x) * 4 + 2] = 255;
-    tex = texture_rgba(w, h, px);
-    free(px);
     *pw = w;
     *ph = h;
+    CHECK(px != NULL, "no memory for the marker");
+    if (px == NULL) return 0;
+    for (i = 0; i < w * h; i++) px[i * 4 + 3] = 255;
+    corner_at(kTopLeftAt[r], w, h, &x, &y);
+    memset(px + (y * w + x) * 4, 255, 4);
+    tex = texture_rgba(w, h, px);
+    free(px);
     return tex;
 }
 
+/* The built-ins draw in the panel's own space, so a right one leaves the marker where it is at every
+ * rotation: this sees a turn made twice or on one side only, not one that is missing on both. That is
+ * test_orientation's. */
 static void test_rotations(const ts_gl_caps* caps) {
-    static const int kRot[] = {0, 90, 180, 270};
-    int i, r;
+    int i, r, k;
     for (i = 0; i < 4; i++) { /* CRT Simple, LCD3x, LCD, Blur Fill */
         ts_bundle* b = load_builtin(kBuiltins[i]);
         char err[1024] = "";
@@ -335,26 +343,26 @@ static void test_rotations(const ts_gl_caps* caps) {
         ts_param_values_from_store(ts_chain_manifest(chain), &st, values);
         for (r = 0; r < 4; r++) {
             int pw = 0, ph = 0;
-            GLuint src = marker_source(kRot[r], &pw, &ph);
+            GLuint src = marker_source(r, &pw, &ph);
             fbo_target t;
             ts_frame f;
             ts_run_result rr;
-            const ts_affine l2p = ts_logical_to_panel(kRot[r], PIC_W, PIC_H);
-            const ts_vec2 m = ts_affine_apply(l2p, 0.5f, 0.5f);
-            const ts_vec2 far = ts_affine_apply(l2p, PIC_W - 0.5f, PIC_H - 0.5f);
-            unsigned char at[4] = {0}, opp[4] = {0};
             CHECK(fbo_make(&t, pw, ph), "a %dx%d target", pw, ph);
-            f = frame_for(src, pw, ph, kRot[r], t.fbo, values);
+            f = frame_for(src, pw, ph, r * 90, t.fbo, values);
             rr = ts_chain_run(chain, &f);
-            CHECK(rr == TS_RUN_OK, "%s at %d: run gave %d", kBuiltins[i], kRot[r], (int)rr);
-            fbo_pixel(&t, (int)m.x, (int)m.y, at);
-            fbo_pixel(&t, (int)far.x, (int)far.y, opp);
-            CHECK(max3(at) > 80, "%s at %d: the marker is not at panel (%d, %d): %d %d %d", kBuiltins[i], kRot[r],
-                  (int)m.x, (int)m.y, at[0], at[1], at[2]);
-            CHECK(max3(opp) < 40, "%s at %d: the far corner is lit: %d %d %d", kBuiltins[i], kRot[r], opp[0], opp[1],
-                  opp[2]);
-            if (kRot[r] == 90)
-                CHECK((int)m.x == pw - 1 && (int)m.y == 0, "at 90 the picture's top-left is the panel's top-right");
+            CHECK(rr == TS_RUN_OK, "%s at %d: run gave %d", kBuiltins[i], r * 90, (int)rr);
+            for (k = 0; k < 4; k++) {
+                unsigned char p[4] = {0};
+                int x, y;
+                corner_at(k, pw, ph, &x, &y);
+                fbo_pixel(&t, x, y, p);
+                if (k == kTopLeftAt[r])
+                    CHECK(max3(p) > 80, "%s at %d: the marker is not at panel (%d, %d): %d %d %d", kBuiltins[i],
+                          r * 90, x, y, p[0], p[1], p[2]);
+                else
+                    CHECK(max3(p) < 40, "%s at %d: panel (%d, %d) is lit: %d %d %d", kBuiltins[i], r * 90, x, y, p[0],
+                          p[1], p[2]);
+            }
             fbo_free(&t);
             glDeleteTextures(1, &src);
         }
@@ -370,10 +378,10 @@ static void test_rotations(const ts_gl_caps* caps) {
  * cosmetics, no blur) on a uniform grey picture, so the bands' direction is the only thing that
  * varies. At 0 the coordinate is the panel row (Android's defaultScanAngleDeg 0): the bands alternate
  * down the panel's rows. At 90 it is turned by (-sin, cos) to run along the panel's columns, which
- * are the user's rows on a panel turned a quarter. A runner that sent 0 at 90, or a port that
- * dropped the turn, puts the bands along the panel's rows at 90 and fails. */
+ * are the user's rows on a panel turned a quarter; so at 270 as well, and at 180 as at 0. A runner
+ * that sent 0 at 90, or a port that dropped the turn, puts the bands along the panel's rows and fails. */
 static void test_crt_scan_direction(const ts_gl_caps* caps) {
-    static const int kRot[] = {0, 90};
+    static const int kRot[] = {0, 90, 180, 270};
     ts_bundle* b = load_builtin("crt-simple");
     char err[1024] = "";
     ts_chain* chain;
@@ -393,10 +401,11 @@ static void test_crt_scan_direction(const ts_gl_caps* caps) {
     ts_store_set(&st, "persist.gammaos.shader.crt-simple.scan_strength", "1");
     ts_store_set(&st, "persist.gammaos.shader.crt-simple.blur_intensity", "0");
     ts_param_values_from_store(ts_chain_manifest(chain), &st, values);
-    for (r = 0; r < 2; r++) {
+    for (r = 0; r < 4; r++) {
         const int rot = kRot[r];
-        const int pw = rot == 90 ? PIC_H : PIC_W; /* the panel buffer of a PIC_W x PIC_H picture */
-        const int ph = rot == 90 ? PIC_W : PIC_H;
+        const int quarter = rot == 90 || rot == 270;
+        const int pw = quarter ? PIC_H : PIC_W; /* the panel buffer of a PIC_W x PIC_H picture */
+        const int ph = quarter ? PIC_W : PIC_H;
         const int x = pw / 2, y = ph / 2;
         unsigned char* px = (unsigned char*)malloc((size_t)pw * (size_t)ph * 4);
         unsigned char at[4] = {0}, down[4] = {0}, right[4] = {0};
@@ -417,13 +426,13 @@ static void test_crt_scan_direction(const ts_gl_caps* caps) {
         fbo_pixel(&t, x, y, at);
         fbo_pixel(&t, x, y + 1, down);  /* one panel row down */
         fbo_pixel(&t, x + 1, y, right); /* one panel column right */
-        across = rot == 90 ? right : down;
-        along = rot == 90 ? down : right;
+        across = quarter ? right : down;
+        along = quarter ? down : right;
         CHECK((max3(at) < 40 && max3(across) > 150) || (max3(at) > 150 && max3(across) < 40),
               "crt-simple at %d: the bands do not alternate along the panel's %s (%d then %d)", rot,
-              rot == 90 ? "columns" : "rows", max3(at), max3(across));
+              quarter ? "columns" : "rows", max3(at), max3(across));
         CHECK(same_rgb(at, along, 8), "crt-simple at %d: the band changes along the panel's %s (%d then %d): the "
-              "scanlines are not horizontal to the user", rot, rot == 90 ? "rows" : "columns", max3(at), max3(along));
+              "scanlines are not horizontal to the user", rot, quarter ? "rows" : "columns", max3(at), max3(along));
         fbo_free(&t);
         glDeleteTextures(1, &src);
     }
@@ -638,67 +647,65 @@ static void test_budget(const ts_gl_caps* caps) {
     ts_bundle_free(b);
 }
 
-/* ---- S2 at rotation 0 ------------------------------------------------------------------------- */
+/* ---- S2: the window's own framebuffer ---------------------------------------------------------- */
 
-/* A 1x2 texture as S2's copy of framebuffer 0 holds it: row 0 (t = 0) is the picture's bottom (blue),
- * row 1 its top (red). */
-static GLuint y_up_source(void) {
-    static const unsigned char kRows[8] = {0, 0, 255, 255, /* row 0: bottom, blue */
-                                           255, 0, 0, 255}; /* row 1: top, red */
-    return texture_rgba(1, 2, kRows);
+/* A format-1 bundle in memory: its lines after "needs es100", and the source of its one pass. */
+static ts_bundle* f1_bundle(const char* items, const char* source) {
+    char text[1024];
+    char err[256] = "";
+    ts_bundle* b = (ts_bundle*)calloc(1, sizeof(*b));
+    CHECK(b != NULL, "no memory for a bundle");
+    if (b == NULL) return NULL;
+    snprintf(text, sizeof(text), "needs es100\n%s", items);
+    if (!ts_manifest_parse(text, strlen(text), &b->manifest, err, sizeof(err))) {
+        CHECK(0, "format-1 manifest: %s", err);
+        free(b);
+        return NULL;
+    }
+    b->sources[0] = strdup(source); /* pass 0, slot 0: format 1's one file */
+    return b;
 }
 
-static int is_red(const unsigned char* p) { return p[0] > 200 && p[1] < 50 && p[2] < 50; }
-static int is_blue(const unsigned char* p) { return p[0] < 50 && p[1] < 50 && p[2] > 200; }
-
-/* Runs a one-pass TexCoord chain with this pass line on S2's frame at rotation 0. */
-static void s2_rotation0(const char* pass_line) {
-    char manifest_text[256];
+/* A copy with this pass line, from a bottom-up source into framebuffer 0, whose rows run from the bottom:
+ * the picture comes out the right way up and not mirrored, at 0 and 90. */
+static void s2_window(const ts_gl_caps* caps, const char* pass_line) {
     char err[512] = "";
-    static ts_bundle b; /* large (the manifest's tables): not on the stack */
-    ts_gl_caps caps;
-    ts_chain* c;
-    ts_frame f;
-    ts_run_result rr;
-    unsigned char top[4] = {0}, bottom[4] = {0};
-    GLuint src;
-
-    memset(&b, 0, sizeof(b));
-    snprintf(manifest_text, sizeof(manifest_text), "needs es100\n%s\n", pass_line);
-    CHECK(ts_manifest_parse(manifest_text, strlen(manifest_text), &b.manifest, err, sizeof(err)), "manifest: %s", err);
-    b.sources[0] = kTexCoordPass; /* pass 0, slot 0: format 1's one file */
-    ts_gl_caps_query(&caps);
-    c = ts_chain_create(&b, &caps, NULL, err, sizeof(err));
+    ts_bundle* b = f1_bundle(pass_line, kF1Copy);
+    ts_chain* c = b ? ts_chain_create(b, caps, NULL, err, sizeof(err)) : NULL;
+    int rotation, k;
     CHECK(c != NULL, "'%s': chain: %s", pass_line, err);
+    ts_bundle_free(b);
     if (c == NULL) return;
-    src = y_up_source();
-
-    memset(&f, 0, sizeof(f));
-    f.source_tex = src;
-    f.source_w = 1;
-    f.source_h = 2;
-    f.source_y_up = 1;
-    f.rotation = 0;
-    f.target_fbo = 0;
-    f.target_w = WIN_W;
-    f.target_h = WIN_H;
-    f.target_y_up = 1;
-    f.advance = 1;
-    f.crop = -1;
-    rr = ts_chain_run(c, &f);
-    CHECK(rr == TS_RUN_OK, "'%s': run gave %d", pass_line, (int)rr);
-
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(0, WIN_H - 1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, top); /* glReadPixels' row 0 is the bottom */
-    glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, bottom);
-    CHECK(is_red(top), "'%s': the window's top row is %d %d %d, not the picture's top (red)", pass_line, top[0],
-          top[1], top[2]);
-    CHECK(is_blue(bottom), "'%s': the window's bottom row is %d %d %d, not the picture's bottom (blue)", pass_line,
-          bottom[0], bottom[1], bottom[2]);
-
+    for (rotation = 0; rotation <= 90; rotation += 90) {
+        GLuint src = quads_source(2, 2, 0, 0, 2, 2, 1);
+        ts_frame f = frame_for(src, 2, 2, rotation, 0, NULL);
+        ts_run_result rr;
+        int got[4];
+        f.source_y_up = 1;
+        f.target_w = WIN_W;
+        f.target_h = WIN_H;
+        f.target_y_up = 1;
+        rr = ts_chain_run(c, &f);
+        CHECK(rr == TS_RUN_OK, "'%s' at %d: run gave %d", pass_line, rotation, (int)rr);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        for (k = 0; k < 4; k++) {
+            unsigned char p[4] = {0};
+            int x, y;
+            corner_at(k, WIN_W, WIN_H, &x, &y);
+            glReadPixels(x, WIN_H - 1 - y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p); /* glReadPixels' row 0 is the bottom */
+            got[k] = lit(p);
+        }
+        CHECK_QUADS(got, kQuads, "'%s' at %d in the window", pass_line, rotation);
+        glDeleteTextures(1, &src);
+    }
     ts_chain_destroy(c);
-    glDeleteTextures(1, &src);
+}
+
+static void test_s2_window(const ts_gl_caps* caps) {
+    s2_window(caps, "pass 0 p.glsl\n");                             /* viewport:1, drawn straight into framebuffer 0 */
+    s2_window(caps, "pass 0 p.glsl scale=source:1\n");              /* its own target, then the turned copy */
+    s2_window(caps, "pass 0 p.glsl scale=absolute:3,absolute:5\n"); /* the same, at a size unrelated to either */
 }
 
 /* ---- Bundle format 2 (SHADE-CHAIN, slang-global-shaders.md 12.4) ------------------------------- */
@@ -721,6 +728,10 @@ static void s2_rotation0(const char* pass_line) {
 
 static const char kF2Copy[] = F2_VERTEX "uniform sampler2D Source;\n"
                                         "void main() { FragColor = texture(Source, vTex); }\n#endif\n";
+/* Format 1's kF1Where and kF1Mirror. */
+static const char kF2Where[] = F2_VERTEX "void main() { FragColor = vec4(step(0.5, vTex), 0.0, 1.0); }\n#endif\n";
+static const char kF2Mirror[] = F2_VERTEX "uniform sampler2D Source;\n"
+                                          "void main() { FragColor = texture(Source, vec2(1.0 - vTex.x, vTex.y)); }\n#endif\n";
 static const char kF2Param[] = F2_VERTEX "uniform float Brightness;\n"
                                          "void main() { FragColor = vec4(Brightness, 0.0, 0.0, 1.0); }\n#endif\n";
 static const char kF2Mystery[] = F2_VERTEX "uniform float Mystery;\n"
@@ -820,49 +831,70 @@ static ts_run_result f2_run_pixel(ts_chain* c, GLuint src, int w, int h, const f
     return rr;
 }
 
-/* The quad and MVP: the picture's top-left stays where ts_logical_to_panel puts it, at 0 and 90,
- * drawn straight into the target (viewport:1) and through a target of its own (source:1). */
-static void test_f2_orientation(const ts_gl_caps* caps) {
-    static const char* const kItems[2] = {
-        F2_PASS0 "bind 0 MVP mvp\nbind 0 Source source\n",
-        "pass 0 p0 scale=source:1,source:1 filter=nearest wrap=edge mipmap=0 format=rgba8 variants=es300\n"
-        "bind 0 MVP mvp\nbind 0 Source source\n"};
-    static const int kRot[2] = {0, 90};
-    const char* src_text[1] = {kF2Copy};
-    int k, r;
-    for (k = 0; k < 2; k++) {
-        char err[512] = "";
-        gs_status st = GS_STATUS_OK;
-        ts_bundle* b = f2_bundle(kItems[k], src_text, 1);
-        ts_chain* c = f2_chain(b, caps, &st, err, sizeof(err));
-        CHECK(c != NULL && st == GS_STATUS_OK, "format-2 copy (%s): %s", k ? "own target" : "straight in", err);
-        if (c == NULL) {
-            ts_bundle_free(b);
-            continue;
-        }
-        for (r = 0; r < 2; r++) {
-            int pw = 0, ph = 0;
-            GLuint src = marker_source(kRot[r], &pw, &ph);
-            const ts_affine l2p = ts_logical_to_panel(kRot[r], PIC_W, PIC_H);
-            const ts_vec2 m = ts_affine_apply(l2p, 0.5f, 0.5f);
-            const ts_vec2 far = ts_affine_apply(l2p, PIC_W - 0.5f, PIC_H - 0.5f);
-            unsigned char at[4] = {0}, opp[4] = {0};
+/* What the panel shows, by quarters in kQuads' order, of a picture turned clockwise by 0, 90, 180 and 270.
+ * Both tables are written down from that sentence alone. A picture that only passes through leaves the
+ * panel as it came in at every rotation, so neither chain here does that: one shows where the chain
+ * believes each pixel is, the other mirrors the picture as the user sees it, which on a panel turned a
+ * quarter swaps top and bottom. */
+static const int kWhereOnPanel[4][4] = {
+    {0, RED, GREEN, RED | GREEN}, /* red: the picture's right half; green: its lower half */
+    {GREEN, 0, RED | GREEN, RED},
+    {RED | GREEN, GREEN, RED, 0},
+    {RED, RED | GREEN, 0, GREEN}};
+static const int kMirrorOnPanel[4][4] = {
+    {GREEN, RED, WHITE, BLUE}, {BLUE, WHITE, RED, GREEN}, {GREEN, RED, WHITE, BLUE}, {BLUE, WHITE, RED, GREEN}};
+
+/* Bundle b at every rotation, with the source's and the target's rows from the top or the bottom, each on
+ * its own; the picture and the output have different sizes and shapes. Frees b. */
+static void check_orientation(const ts_gl_caps* caps, ts_bundle* b, const char* what, const int want[4][4]) {
+    char err[512] = "";
+    ts_chain* c = b ? ts_chain_create(b, caps, NULL, err, sizeof(err)) : NULL;
+    int r, up;
+    CHECK(c != NULL, "%s: %s", what, err);
+    ts_bundle_free(b);
+    if (c == NULL) return;
+    for (r = 0; r < 4; r++) {
+        for (up = 0; up < 4; up++) {
+            const int source_up = up & 1, target_up = up >> 1;
+            GLuint src = quads_source(32, 24, 0, 0, 32, 24, source_up);
             fbo_target t;
             ts_frame f;
-            CHECK(fbo_make(&t, pw, ph), "a %dx%d target", pw, ph);
-            f = frame_for(src, pw, ph, kRot[r], t.fbo, NULL);
-            CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "format-2 copy at %d runs", kRot[r]);
-            fbo_pixel(&t, (int)m.x, (int)m.y, at);
-            fbo_pixel(&t, (int)far.x, (int)far.y, opp);
-            CHECK(max3(at) > 200, "format 2 at %d (%s): the marker is not at panel (%d, %d)", kRot[r],
-                  k ? "own target" : "straight in", (int)m.x, (int)m.y);
-            CHECK(max3(opp) < 40, "format 2 at %d: the far corner is lit", kRot[r]);
+            int got[4];
+            CHECK(fbo_make(&t, 48, 64), "a 48x64 target");
+            f = frame_onto(src, 32, 24, r * 90, &t, NULL);
+            f.source_y_up = source_up;
+            f.target_y_up = target_up;
+            CHECK(ts_chain_run(c, &f) == TS_RUN_OK, "%s at %d runs", what, r * 90);
+            quads_read(&t, target_up, got);
+            CHECK_QUADS(got, want[r], "%s at %d, source rows from the %s, target rows from the %s", what, r * 90,
+                        source_up ? "bottom" : "top", target_up ? "bottom" : "top");
             fbo_free(&t);
             glDeleteTextures(1, &src);
         }
-        ts_chain_destroy(c);
-        ts_bundle_free(b);
     }
+    ts_chain_destroy(c);
+}
+
+/* The runner turns the picture upright for the chain, and the chain's output back for the panel: both
+ * bundle formats, drawn straight into the target (viewport:1) and through a target of its own (source:1). */
+static void test_orientation(const ts_gl_caps* caps) {
+    static const char kOwnF1[] = "pass 0 p.glsl scale=source:1 filter=nearest\n";
+    static const char kBinds[] = "bind 0 MVP mvp\nbind 0 Source source\n";
+    static const char kOwnF2[] =
+        "pass 0 p0 scale=source:1,source:1 filter=nearest wrap=edge mipmap=0 format=rgba8 variants=es300\n"
+        "bind 0 MVP mvp\nbind 0 Source source\n";
+    char straight[256];
+    const char* where[1] = {kF2Where};
+    const char* mirror[1] = {kF2Mirror};
+    check_orientation(caps, f1_bundle("pass 0 p.glsl filter=nearest\n", kF1Where), "format 1, where", kWhereOnPanel);
+    check_orientation(caps, f1_bundle(kOwnF1, kF1Where), "format 1, where, own target", kWhereOnPanel);
+    check_orientation(caps, f1_bundle("pass 0 p.glsl filter=nearest\n", kF1Mirror), "format 1, mirror", kMirrorOnPanel);
+    check_orientation(caps, f1_bundle(kOwnF1, kF1Mirror), "format 1, mirror, own target", kMirrorOnPanel);
+    snprintf(straight, sizeof(straight), "%s%s", F2_PASS0, kBinds);
+    check_orientation(caps, f2_bundle(straight, where, 1), "format 2, where", kWhereOnPanel);
+    check_orientation(caps, f2_bundle(kOwnF2, where, 1), "format 2, where, own target", kWhereOnPanel);
+    check_orientation(caps, f2_bundle(straight, mirror, 1), "format 2, mirror", kMirrorOnPanel);
+    check_orientation(caps, f2_bundle(kOwnF2, mirror, 1), "format 2, mirror, own target", kMirrorOnPanel);
 }
 
 /* The bind table: a param's live value and its default, FrameCount with its pass's mod, OutputSize of
@@ -1298,11 +1330,9 @@ int main(void) {
     test_crops(&caps);
     test_blur_fill_letterbox(&caps);
     test_budget(&caps);
-    s2_rotation0("pass 0 p.glsl");                     /* viewport:1, drawn straight into framebuffer 0 */
-    s2_rotation0("pass 0 p.glsl scale=source:1");      /* its own target, then the rotated copy */
-    s2_rotation0("pass 0 p.glsl scale=absolute:3,absolute:5"); /* the same, at a size unrelated to either */
+    test_s2_window(&caps);
     if (caps.gles_major >= 3) {
-        test_f2_orientation(&caps);
+        test_orientation(&caps);
         test_f2_binds(&caps);
         test_f2_state(&caps);
         test_f2_caps(&caps);
