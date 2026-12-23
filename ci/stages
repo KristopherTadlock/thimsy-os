@@ -1,1 +1,1 @@
-toolchain | libthimsy-plane mesa3d | thimsy-sdl2 | host-python3 libcurl ca-certificates
+toolchain | libthimsy-plane mesa3d | thimsy-sdl2 | host-python3 libcurl ca-certificates | seedlessds
