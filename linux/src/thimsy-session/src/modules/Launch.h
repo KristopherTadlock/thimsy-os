@@ -195,6 +195,7 @@ struct Spec {
     std::string abi;               // aarch64 or armhf; "" when unknown
     std::string output;            // the connector, e.g. "DSI-1"; "" for the default
     int rotation = 0;              // 0, 90, 180 or 270
+    Ms closeGraceMs = 3000;        // the stage's graceful step (kStageGraceMs without the field)
     std::string cwd;               // the game's working directory; "" leaves the session's
     std::string rom;
     bool browser = false;   // the definition says so (CU-BROWSER); launch.json alone never does
@@ -204,8 +205,8 @@ struct Spec {
 };
 
 // Parses launch.json. False (with *err) for bad JSON, a version other than 1, no definition, an
-// empty or non-string argv, an env that is not an object of NAME: string, a bad rotation, or a
-// display, hook or sdl value outside its set.
+// empty or non-string argv, an env that is not an object of NAME: string, a bad rotation or
+// close_grace_ms (0 to 60000), or a display, hook or sdl value outside its set.
 bool parseSpec(std::string_view text, Spec* out, std::string* err);
 
 // [a-z0-9][a-z0-9._-]{0,63}: a file name under the definition folders.
@@ -232,8 +233,8 @@ GameInfo gameInfoOf(const Spec& spec);
 // /etc/group: name -> gid (core/Accounts.h).
 using session::parseGroupFile;
 
-// overlay.md 4.2's variables for a game: SDL_VIDEODRIVER=kmsdrm and SDL_JOYSTICK_HIDAPI=0 for a kms
-// game; THIMSY_OVERLAY_SOCK while a stage runs it; the plane hook in LD_PRELOAD for hook mode
+// overlay.md 4.2's variables for a game: SDL_VIDEODRIVER=kmsdrm, SDL_JOYSTICK_HIDAPI=0 and
+// SDL_JOYSTICK_DISABLE_UDEV=1 for a kms game; THIMSY_OVERLAY_SOCK while a stage runs it; the plane hook in LD_PRELOAD for hook mode
 // preload, and Thimsy's SDL2 ahead of it for sdl preload (the armhf copies for abi armhf), each
 // only when exists(path); and THIMSY_TURN_COPY=1 when the launch's rotation_mode is "hook" and the
 // hook is in the game (the plane hook then turns the game's frames on a portrait panel, ORIENT D4d,
@@ -273,21 +274,25 @@ std::vector<std::string> stageArgv(const std::string& program, const Spec& spec,
 //                      unpark (with the game's new display lease, or none)
 
 constexpr int kChannelVersion = 1;
-// Keep Running: a replace waits this long for the parked launch's ladder (the stage's 3 s + 3 s and
-// cgroup.kill, kStageCloseWaitMs) and a margin, then kills what is left and starts the new launch.
-constexpr Ms kReplaceWaitMs = 10000;
-// `next:park`: the running launch's park comes within the stage's 500 ms, its close (when the freeze
-// failed) within the ladder's kStageCloseWaitMs; past this the launch that waited is dropped.
-constexpr Ms kThenWaitMs = 10000;
-
 // The session closes the game (STAGE-2, W40-D1): the stage's ladder, or Close Game's kill at once.
 constexpr const char* kCloseVerb = "close";
 constexpr const char* kCloseNowVerb = "close now";
 // How long a power-off waits once the stage has the close: thimsy-stage's ladder (src/core/Ladder.h:
-// graceMs 3000, then termMs 3000, then cgroup.kill) and a second for the cgroup to empty; a second
-// for "close now"'s kill alone.
-constexpr Ms kStageCloseWaitMs = 7000;
+// graceMs, which is the launch's close_grace_ms, then termMs 3000, then cgroup.kill) and a second for
+// the cgroup to empty; a second for "close now"'s kill alone.
+constexpr Ms kStageGraceMs = 3000;   // launch.json without close_grace_ms, as the stage's own default
+constexpr Ms kStageTermMs = 3000;
 constexpr Ms kStageCloseNowWaitMs = 1000;
+constexpr Ms stageCloseWaitMs(Ms graceMs) { return graceMs + kStageTermMs + kStageCloseNowWaitMs; }
+constexpr Ms kStageCloseWaitMs = stageCloseWaitMs(kStageGraceMs);   // 7 s
+// Where the session gives up on a ladder: that wait and a margin.
+//   Keep Running: a replace waits this long for the parked launch's ladder, then kills what is left
+//   and starts the new launch.
+//   `next:park`: the running launch's park comes within the stage's 500 ms, its close (when the freeze
+//   failed) within the ladder; past this the launch that waited is dropped.
+constexpr Ms closeLimitMs(Ms graceMs) { return stageCloseWaitMs(graceMs) + 3000; }
+constexpr Ms kReplaceWaitMs = closeLimitMs(kStageGraceMs);   // 10 s
+constexpr Ms kThenWaitMs = closeLimitMs(kStageGraceMs);
 
 enum class ChanKind { Hello, Spawn, Frozen, FreezeFailed, Thawed, ThawFailed, Between, NextFailed, Closed, Signal, Parked, Unparked, UnparkFailed, Invalid };
 

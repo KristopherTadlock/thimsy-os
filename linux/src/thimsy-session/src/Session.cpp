@@ -1843,8 +1843,9 @@ std::string Session::setBrightness(int percent) {
 
 // Every power-off and reboot the session runs (OA-17, CU-SESSION-POWER): the shutdown flag first,
 // then the game closed through the "close game" hook point (closeGame_: the stage's ladder, waited
-// for at most 7 s, STAGE-2; with no stage, the game's group, at most kGameCloseWaitMs), then sync and BusyBox poweroff or reboot
-// (init then runs rcK). Nothing is started again from the first step on.
+// for at most the launch's close_grace_ms and 4 s, STAGE-2; with no stage, the game's group, at most
+// kGameCloseWaitMs), then sync and BusyBox poweroff or reboot (init then runs rcK). Nothing is started
+// again from the first step on.
 void Session::power(Verb v, const std::string& why) {
     const char* what = v == Verb::Reboot ? "reboot" : "poweroff";
     if (sup_.shuttingDown()) return;

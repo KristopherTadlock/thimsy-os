@@ -17,3 +17,7 @@ Thimsy's SDL series (zlib, SDL-PATCH: docs/linux/DECISIONS.md CU-SDL-PATCH) are
 in `sdl2/<version>/` and `sdl3/<version>/`. Thimsy's own recipes
 (`package/thimsy-sdl2`, `package/thimsy-sdl3`) apply them; being in version
 folders, Buildroot's own `sdl2` and `sdl3` packages never read them.
+
+Mesa's patches are not here: Buildroot's own, for the version
+`linux/buildroot-overrides.mk` sets, are in `package/mesa3d/<version>/`
+(CU-GPU-LINUX-1).

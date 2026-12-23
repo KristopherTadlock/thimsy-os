@@ -327,9 +327,10 @@ TEST(LauncherArgv, GameEnvironmentReadsPadsByPositionThroughPadd) {
     char* base[] = {a, b, c, nullptr};
     std::vector<std::string> env = gameEnvironment(base, "/run/x/db.txt");
     EXPECT_EQ(env, (std::vector<std::string>{"HOME=/storage", "SDL_JOYSTICK_HIDAPI_X=1", "SDL_JOYSTICK_HIDAPI=0",
+                                             "SDL_JOYSTICK_DISABLE_UDEV=1",
                                              "SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0",
                                              "SDL_GAMECONTROLLERCONFIG_FILE=/run/x/db.txt"}));
-    EXPECT_EQ(gameEnvironment(nullptr).size(), 3u);
+    EXPECT_EQ(gameEnvironment(nullptr).size(), 4u);
     EXPECT_EQ(gameEnvironment(nullptr).back(), "SDL_GAMECONTROLLERCONFIG_FILE=/run/thimsy/input/gamecontrollerdb.txt");
 }
 
@@ -1315,7 +1316,7 @@ TEST(LauncherPlan, PortMasterOpensAsAnApp) {
 // the linked hook, a JVM's 60 s first frame and a 15 s SIGTERM grace for its recovery-state write.
 TEST(LauncherPlan, Joey64GameAndLibrary) {
     const char* entry = R"("env": {"HOME": "/storage", "JOEY64_HOME": "/storage/.local/share/joey64"}, "hook": "linked",
-      "display": "kms", "sdl": true, "rotation": {"mode": "sdl"}, "first_frame_timeout_s": 60,
+      "display": "kms", "sdl": true, "rotation": {"mode": "none"}, "first_frame_timeout_s": 60,
       "close": {"step": "sigterm", "grace_ms": 15000}, "exit_key": "hotkey+start")";
     const std::vector<emudefs::Definition> defs = {
         parseDef(std::string(R"({"schema": 1, "id": "joey64", "name": "Joey64", "kind": "standalone",
@@ -1339,7 +1340,7 @@ TEST(LauncherPlan, Joey64GameAndLibrary) {
         EXPECT_EQ(plan.kind, "standalone");
         EXPECT_EQ(plan.hook, "linked");
         EXPECT_EQ(plan.display, "kms");
-        EXPECT_EQ(plan.rotationMode, "sdl");
+        EXPECT_EQ(plan.rotationMode, "none");   // joey64-run gives Joey64 the turn (CU-JOEY64-LINUX-12)
         EXPECT_EQ(plan.firstFrameTimeoutS, 60);
         EXPECT_EQ(plan.close, "sigterm");
         EXPECT_EQ(plan.closeGraceMs, 15000);
@@ -1484,6 +1485,7 @@ TEST(LauncherEnvironment, TheGamesVariables) {
     facts.output = "HDMI-A-1";
     const std::vector<EnvVar> v = nanolinux::launcher::gameVariables(facts, "/run/x/db.txt");
     EXPECT_EQ(v, (std::vector<EnvVar>{{"SDL_JOYSTICK_HIDAPI", "0"},
+                                      {"SDL_JOYSTICK_DISABLE_UDEV", "1"},
                                       {"SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0"},
                                       {"SDL_GAMECONTROLLERCONFIG_FILE", "/run/x/db.txt"},
                                       {"LANG", "de_DE.UTF-8"},
@@ -1493,7 +1495,7 @@ TEST(LauncherEnvironment, TheGamesVariables) {
     for (const EnvVar& e : v) EXPECT_NE(e.first, "ALSA_CARD");
     facts.docked = false;
     facts.locale = "id-ID";
-    EXPECT_EQ(nanolinux::launcher::gameVariables(facts).size(), 3u);   // no language, no output
+    EXPECT_EQ(nanolinux::launcher::gameVariables(facts).size(), 4u);   // no language, no output
     // Later values win, in first-seen order.
     EXPECT_EQ(nanolinux::launcher::mergeVariables({{"HOME", "/storage"}, {"LANG", "C"}}, {{"LANG", "fr_FR.UTF-8"}}),
               (std::vector<EnvVar>{{"HOME", "/storage"}, {"LANG", "fr_FR.UTF-8"}}));
@@ -1908,6 +1910,7 @@ TEST(LauncherHandOff, LaunchJsonFields) {
     EXPECT_EQ(env->getString("HOME"), "/storage/nano");
     EXPECT_EQ(env->getString("LANG"), "ja_JP.UTF-8");
     EXPECT_EQ(env->getString("SDL_JOYSTICK_HIDAPI"), "0");
+    EXPECT_EQ(env->getString("SDL_JOYSTICK_DISABLE_UDEV"), "1");
     EXPECT_EQ(env->find("ALSA_CARD"), nullptr);
     EXPECT_EQ(env->find("THIMSY_OUTPUT"), nullptr);
     EXPECT_EQ(v.find("output"), nullptr);   // the stage's default connector

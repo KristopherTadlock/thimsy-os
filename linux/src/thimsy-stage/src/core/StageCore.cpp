@@ -10,6 +10,15 @@
 
 namespace thimsy {
 namespace stage {
+namespace {
+
+// The launch's own grace (its definition's close.grace_ms, in launch.json) in place of the default.
+LadderConfig ladderFor(LadderConfig config, const LaunchInfo& launch) {
+    config.graceMs = launch.closeGraceMs;
+    return config;
+}
+
+}  // namespace
 
 const char* toString(ActKind k) {
     switch (k) {
@@ -48,7 +57,7 @@ const char* toString(StageCore::GameState s) {
 StageCore::StageCore(StageConfig config, StageSetup setup)
     : config_(config),
       setup_(std::move(setup)),
-      ladder_(config_.ladder, setup_.launch.retroarch(), setup_.haveCgroup),
+      ladder_(ladderFor(config_.ladder, setup_.launch), setup_.launch.retroarch(), setup_.haveCgroup),
       runState_(config_.runState, setup_.launch.retroarch()),
       overlay_(config_.respawn),
       rescue_(config_.respawn),
@@ -337,7 +346,7 @@ Acts StageCore::nextGame(Ms, const LaunchInfo& info, long long bootMs) {
     drawn_ = false;
     path_ = "unknown";
     pathWhy_.clear();
-    ladder_.reset(info.retroarch());
+    ladder_.reset(info.retroarch(), info.closeGraceMs);
     runState_.resetForNext(info.retroarch());
     unplug_.reset(isExternalConnector(info.output));
     Acts out{Act::log("next game: " + info.definition + " (rotation " + std::to_string(info.rotation) + ")")};
@@ -781,6 +790,7 @@ std::string StageCore::status() const {
     s += std::string(" ra=") + (setup_.launch.retroarch() ? "1" : "0");
     s += std::string(" toggled=") + (runState_.raToggled() ? "1" : "0");
     s += std::string(" ladder=") + toString(ladder_.step());
+    s += " close_ms=" + std::to_string(ladder_.closeMs());
     s += " overlay=" + std::to_string(overlay_.pid());
     if (overlay_.gaveUp()) s += " overlay-gave-up=1";
     if (rescueOn()) {

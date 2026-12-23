@@ -2342,6 +2342,63 @@ static void scenario_rescue_modeset(void) {
     no_violations();
 }
 
+/* A Vulkan game (atomic, no EGL display) gives its atomic cap back when its window goes, as SDL does
+ * for it: the menu's buffers are freed, and over the OpenGL ES window made next the menu comes up
+ * with a cap and buffers of its own. */
+static void scenario_vulkan_gone(void) {
+    overlay o, r;
+    game v, g;
+    drmModeConnectorPtr c;
+    drmModeAtomicReqPtr req;
+    drmModeModeInfo mode;
+    uint32_t mblob = 0, fb0;
+    char rm[32];
+    int mark;
+    dev_h700();
+    add_outputs(1);
+    ov_listen(&o); /* its connection finds the CRTC of a game that only commits; the CPU menu waits for that */
+    sock_listen(&r, "rescue.sock", "THIMSY_RESCUE_SOCK");
+    drmSetClientCap(10, DRM_CLIENT_CAP_ATOMIC, 1);
+    game_buffers(&v, 640, 480);
+    c = drmModeGetConnector(v.fd, 70);
+    CHECK(c != NULL && c->count_modes > 0, "the panel's modes");
+    if (c == NULL || c->count_modes < 1) return;
+    mode = c->modes[0];
+    drmModeFreeConnector(c);
+    drmModeCreatePropertyBlob(v.fd, &mode, sizeof(mode), &mblob);
+    req = drmModeAtomicAlloc();
+    drmModeAtomicAddProperty(req, CRTC, FK_PROP_MODE_ID, mblob);
+    drmModeAtomicAddProperty(req, CRTC, FK_PROP_ACTIVE, 1);
+    drmModeAtomicAddProperty(req, 30, FK_PROP_FB_ID, v.fbs[0]);
+    drmModeAtomicAddProperty(req, 30, FK_PROP_CRTC_ID, CRTC);
+    CHECK(drmModeAtomicCommit(v.fd, req, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL) == 0, "the Vulkan game's mode set");
+    drmModeAtomicFree(req);
+    CHECK(ov_accept(&o, 3000) && ov_expect(&o, "hello 1 ", 1000), "the overlay connects");
+    CHECK(rescue_connect(&r, mode.hdisplay, mode.vdisplay), "the menu's buffers over it: '%s'\n%s", s_got, fk_log());
+    fb0 = added_fb("fmt=XB24", 0);
+    mark = fk_log_lines();
+    drmSetClientCap(v.fd, DRM_CLIENT_CAP_ATOMIC, 0);
+    snprintf(rm, sizeof(rm), "fb=%u", fb0);
+    CHECK(fb0 != 0 && log_find("rmfb", mark, rm, NULL) >= 0 && log_find("destroy-dumb", mark, NULL, NULL) >= 0,
+          "freed when the cap goes back:\n%s", fk_log());
+    close(r.fd);
+    r.fd = -1;
+    mark = fk_log_lines();
+    game_start(&g, 640, 480);
+    game_flip(&g, 1, EVENT);
+    CHECK(rescue_connect(&r, 640, 480), "an OpenGL ES window next: '%s'", s_got);
+    game_run(&g, EVENT);
+    sleep_ms(50);
+    ov_send(&r, "frame 0");
+    ov_send(&r, "show");
+    CHECK(ov_expect(&r, "presented 0", 1000), "the menu comes up over it:\n%s", fk_log());
+    CHECK(log_find("cap", mark, "atomic", NULL) >= 0, "with the atomic cap asked for again:\n%s", fk_log());
+    ov_send(&r, "hide");
+    sleep_ms(100);
+    game_stop(&g);
+    no_violations();
+}
+
 /* The overlay and the CPU menu both connected, as the stage starts them. A new mode while the
  * overlay's menu is up still gives the overlay buffers at the new size: the CPU menu's own look at
  * the mode (tp_menu_mode_changed_locked) comes first and must not be the only one to see the change. */
@@ -3195,7 +3252,7 @@ static const scenario kScenarios[] = {
     {"turn_landscape", scenario_turn_landscape},
     {"turn_live", scenario_turn_live},         {"turn_live_port", scenario_turn_live_port},
     {"rescue_a", scenario_rescue_a},           {"rescue_d", scenario_rescue_d},
-    {"rescue_modeset", scenario_rescue_modeset},
+    {"rescue_modeset", scenario_rescue_modeset}, {"vulkan_gone", scenario_vulkan_gone},
     {"rescue_overlay_modeset", scenario_rescue_overlay_modeset},
     {"rescue_overlay_modeset_hidden", scenario_rescue_overlay_modeset_hidden},
     {"lease_open", scenario_lease_open},       {"osk_overlay_gone", scenario_osk_overlay_gone},

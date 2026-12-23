@@ -8,6 +8,7 @@ adds Buildroot's own utils/check-package over every recipe.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -299,6 +300,25 @@ class CommittedRecipes(unittest.TestCase):
                   "libchdr-src/deps/zlib-1.3.1/LICENSE",
                   "libchdr-src/deps/zstd-1.5.6/LICENSE"):
             self.assertIn(f, v["YABASANSHIRO2_LICENSE_FILES"].split())
+        # The third-party code in yabause/src that the build compiles in is named too, with the
+        # source that carries each notice (CU-YABA8-LINUX-4).
+        for name, f in (("MIT (Musashi)", "yabause/src/musashi/readme.txt"),
+                        ("Zlib (NanoVG, fontstash)", "yabause/src/nanovg/nanovg.h"),
+                        ("Zlib (NanoVG, fontstash)", "yabause/src/nanovg/fontstash.h"),
+                        ("public domain (stb_image, stb_truetype, in NanoVG)", "yabause/src/nanovg/stb_image.h"),
+                        ("public domain (stb_image, stb_truetype, in NanoVG)", "yabause/src/nanovg/stb_truetype.h"),
+                        ("Apache-2.0 (Roboto fonts)", "thimsy-tools/linux/Roboto-LICENSE.txt"),
+                        ("MIT or public domain (JsonCpp)", "yabause/src/json/json-forwards.h"),
+                        ("Zlib (base64.h)", "yabause/src/base64.h"),
+                        ("public domain or MIT-0 (dr_flac, in libchdr)", "libchdr-src/include/dr_libs/dr_flac.h"),
+                        ("MIT (crt-hyllian, NewPixie shaders)", "yabause/src/crt/README.md"),
+                        ("BSD-3-Clause (FXAA shader)", "yabause/src/shaders/FXAA_DefaultES.h"),
+                        ("(profile.c)", "yabause/src/profile.h")):
+            self.assertIn(name, v["YABASANSHIRO2_LICENSE"])
+            self.assertIn(f, v["YABASANSHIRO2_LICENSE_FILES"].split())
+        roboto = (REPO / "tools/yabasanshiro2/linux/Roboto-LICENSE.txt").read_bytes().replace(b"\r\n", b"\n")
+        self.assertIn("%s  thimsy-tools/linux/Roboto-LICENSE.txt\n" % hashlib.sha256(roboto).hexdigest(),
+                      (d / "extra-downloads.hash").read_text(encoding="utf-8"))
         mk = (d / "yabasanshiro2.mk").read_text(encoding="utf-8")
         self.assertIn("patches/series", mk)
         # Series entries are run, so the hook validates each name the
@@ -310,7 +330,9 @@ class CommittedRecipes(unittest.TestCase):
         # The fork tarball is an extra download, so legal-info saves it as
         # corresponding source; build.sh writes the hash file, so the pinned
         # lines live in extra-downloads.hash and there is no .hash here.
-        self.assertIn("file://", v["YABASANSHIRO2_EXTRA_DOWNLOADS"])
+        # "file+": dl-wrapper gives an extra download with no method to wget,
+        # which has no file:// (the first Buildroot build stopped there).
+        self.assertIn("file+file://", v["YABASANSHIRO2_EXTRA_DOWNLOADS"])
         self.assertFalse((d / "yabasanshiro2.hash").exists())
         hashes = (d / "extra-downloads.hash").read_text(encoding="utf-8")
         self.assertIn("94915a227d9f770b1a3bd1cf3dc739df1e28a7f19343c796b2726f4a3ae4523f", hashes)
@@ -325,6 +347,15 @@ class CommittedRecipes(unittest.TestCase):
         self.assertIn("EXCLUDE_FROM_ALL TRUE|", mk)
         self.assertIn("grep -Eq 'EXCLUDE_FROM_ALL[[:space:]]+TRUE'", mk)
         self.assertIn("external_(libpng|curl)", mk)
+        # What GCC 14, glibc and an image without desktop OpenGL need, and
+        # libchdr built for the target (CU-YABA8-LINUX-2). Each source edit
+        # has a guard, so a version bump cannot lose it silently.
+        for opt in ("-DBUILD_SHARED_LIBS=OFF", "$(TARGET_CFLAGS) -D_XOPEN_SOURCE=700",
+                    "-Wno-error=incompatible-pointer-types", "$(TARGET_CXXFLAGS) -fno-strict-aliasing"):
+            self.assertIn(opt, mk)
+        for guard in ("defined(ANDROID) || defined(ARCH_IS_LINUX)", "sa.sa_handler = dummy_sighandler;",
+                      "if (OPENGL_FOUND OR USE_EGL)", "ARGS -DCMAKE_TOOLCHAIN_FILE="):
+            self.assertRegex(mk, "@grep -q '[^']*" + re.escape(guard))
         build = (LINUX / "build.sh").read_text(encoding="utf-8")
         self.assertIn("archive yabasanshiro2 yabasanshiro2 tools/yabasanshiro2", build)
         frag = (LINUX / "configs/fragments/features/yabasanshiro2.fragment").read_text(encoding="utf-8")
@@ -617,22 +648,40 @@ class CommittedRecipes(unittest.TestCase):
             mk = (LINUX / "package" / pkg / (pkg + ".mk")).read_text(encoding="utf-8")
             self.assertIn(tag + " tag's commit", mk, pkg)
 
+    def test_sdl2_builds_outside_its_source(self):
+        # SDL 2's CMakeLists.txt stops an in-tree build, Buildroot's default for a CMake package (the
+        # first real build of the recipe, GitHub Actions, 2026-12-22).
+        r = lp.Recipe(LINUX / "package/thimsy-sdl2/thimsy-sdl2.mk")
+        self.assertEqual(r.vars["THIMSY_SDL2_SUPPORTS_IN_SOURCE_BUILD"], "NO")
+
     def test_seedlessds_recipe(self):
         # parity-17 (CU-SEEDLESS-LINUX): the app fork's linux/ frontend, its submodules (the core fork
         # and Lua) in the git tarball, the core's third-party archives as pinned downloads with the
-        # core's own SHA-256 pins, the Linux platform layer and no PGO; pending until the fork commit.
+        # core's own SHA-256 pins, the Linux platform layer and no PGO.
         r = lp.Recipe(LINUX / "package/seedlessds/seedlessds.mk").vars
         self.assertEqual(r["SEEDLESSDS_SITE"], "https://github.com/KristopherTadlock/SeedlessDS.git")
         self.assertEqual(r["SEEDLESSDS_SITE_METHOD"], "git")
         self.assertEqual(r["SEEDLESSDS_GIT_SUBMODULES"], "YES")
         self.assertEqual(r["SEEDLESSDS_SUBDIR"], "linux")
-        self.assertTrue(r["SEEDLESSDS_VERSION"] == "TODO" or re.fullmatch(r"[0-9a-f]{40}", r["SEEDLESSDS_VERSION"]))
+        # Pinned (CU-SEEDLESS-PIN-1): a full commit, the core's named beside it, every hash filled,
+        # and every licence file hashed, so neither the build nor legal-info stops at one.
+        self.assertRegex(r["SEEDLESSDS_VERSION"], r"^[0-9a-f]{40}$")
+        self.assertFalse([w for w in self.report.pending if w.startswith("seedlessds:")])
+        mk = (LINUX / "package/seedlessds/seedlessds.mk").read_text(encoding="utf-8")
+        core = re.search(r"\(SEEDLESS_PLATFORM=linux\): core\n# ([0-9a-f]{40}) ", mk).group(1)
         for dep in ("thimsy-sdl2", "libegl", "libgles", "zlib"):
             self.assertIn(dep, r["SEEDLESSDS_DEPENDENCIES"].split())
         for opt in ("-DSEEDLESS_PLATFORM=linux", "-DSEEDLESS_THIRD_PARTY_DIR=$(@D)/third-party-dl", "-DSEEDLESS_PGO=OFF"):
             self.assertIn(opt, r["SEEDLESSDS_CONF_OPTS"])
-        self.assertIn("GPL-3.0-or-later", r["SEEDLESSDS_LICENSE"])
+        for name in ("GPL-3.0-or-later", "GPL-2.0-or-later", "LGPL-3.0", "MIT", "BSD-2-Clause", "BSD-3-Clause",
+                     "Apache-2.0", "Public Domain"):
+            self.assertIn(name + " (", r["SEEDLESSDS_LICENSE"])
         hashes = (LINUX / "package/seedlessds/seedlessds.hash").read_text(encoding="utf-8")
+        self.assertIn("SeedlessDS-Core " + core, hashes)
+        files = r["SEEDLESSDS_LICENSE_FILES"].split()
+        self.assertEqual(len(files), len(set(files)))
+        for f in files + ["seedlessds-%s-git4.tar.gz" % r["SEEDLESSDS_VERSION"]]:
+            self.assertRegex(hashes, r"(?m)^sha256  [0-9a-f]{64}  %s$" % re.escape(f))
         for url, sha in (("https://www.libarchive.org/downloads/libarchive-3.8.9.tar.xz",
                           "888c934f9d95648ecb9163dc8e23ab80a476ecb81a8f1154704a227b5b676dde"),
                          ("https://github.com/selmf/unarr/releases/download/v1.1.1/unarr-1.1.1.tar.xz",
@@ -649,6 +698,42 @@ class CommittedRecipes(unittest.TestCase):
         self.assertRegex(frag, r"(?m)^BR2_PACKAGE_SEEDLESSDS=y$")
         self.assertNotRegex(frag, r"(?m)^# tiers:")
         self.assertFalse((REPO / "tools" / "seedlessds").exists())   # no SeedlessDS source in thimsy-os
+
+    @staticmethod
+    def dependency_words(mk: Path) -> list:
+        """Every word of every value the recipe gives its _DEPENDENCIES: later += lines and each
+        branch of an ifeq too, which Recipe.vars (the first value) leaves out."""
+        values = lp.Recipe(mk).values.get(lp.prefix_of(mk.stem) + "_DEPENDENCIES", [])
+        return [w for v in values for w in re.split(r"[\s,()]+", v) if w]
+
+    def test_dependency_words_reads_every_assignment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mk = Path(tmp) / "thimsy-foo.mk"
+            mk.write_text("THIMSY_FOO_DEPENDENCIES = one $(if $(BR2_PACKAGE_X),two)\n"
+                          "ifeq ($(BR2_PACKAGE_Y),y)\nTHIMSY_FOO_DEPENDENCIES += \\\n\tthree \\\n\tudev\n"
+                          "else\nTHIMSY_FOO_DEPENDENCIES += four\nendif\n", encoding="utf-8")
+            words = self.dependency_words(mk)
+        for w in ("one", "two", "three", "udev", "four"):
+            self.assertIn(w, words)
+
+    def test_no_recipe_waits_for_a_udev_daemon(self):
+        # The image has libudev-zero, which gives Buildroot's HAS_LIBUDEV and the libudev virtual
+        # package. HAS_UDEV and udev are eudev's and systemd's: a package that asks for them is
+        # dropped from the .config, and SDL built without libudev finds no keyboard, mouse or touch
+        # screen (CU-SEEDLESS-PIN-3).
+        self.assertIn("BR2_PACKAGE_LIBUDEV_ZERO=y",
+                      (LINUX / "configs/fragments/common.fragment").read_text(encoding="utf-8"))
+        for d in (LINUX / "package", LINUX / "gpl" / "package"):
+            for f in sorted(d.glob("*/Config.in")) + sorted(d.glob("*/*.mk")):
+                code = re.sub(r"(?m)#.*$", "", f.read_text(encoding="utf-8"))
+                self.assertNotIn("BR2_PACKAGE_HAS_UDEV", code, str(f))
+                if f.suffix == ".mk":
+                    self.assertNotIn("udev", self.dependency_words(f), str(f))
+        for pkg in ("thimsy-sdl2", "thimsy-sdl3"):
+            mk = (LINUX / "package" / pkg / (pkg + ".mk")).read_text(encoding="utf-8")
+            self.assertIn("$(if $(BR2_PACKAGE_HAS_LIBUDEV),libudev)", mk)
+            self.assertIn("-DSDL_LIBUDEV=$(if $(BR2_PACKAGE_HAS_LIBUDEV),ON,OFF)", mk)
+        self.assertIn("libudev", lp.Recipe(LINUX / "package/retroarch/retroarch.mk").vars["RETROARCH_DEPENDENCIES"].split())
 
     def test_the_gptokeyb_recipes_install_from_their_build_folder(self):
         # gptokeyb (v1) is pinned to the commit PortMaster's tree pointed
@@ -671,6 +756,17 @@ class CommittedRecipes(unittest.TestCase):
         rep = lp.Report()
         lp.check_package_tool(rep, LINUX, Path(os.environ["THIMSY_BUILDROOT"]))
         self.assertEqual(rep.errors, [])
+
+    def test_retroarch_asks_for_the_libudev_the_image_has(self):
+        # libudev-zero sets HAS_LIBUDEV, not HAS_UDEV: with the latter, make
+        # defconfig dropped RetroArch and every core from each tier.
+        d = LINUX / "package" / "retroarch"
+        cfg = (d / "Config.in").read_text(encoding="utf-8")
+        self.assertIn("depends on BR2_PACKAGE_HAS_LIBUDEV", cfg)
+        self.assertNotIn("BR2_PACKAGE_HAS_UDEV", cfg)
+        deps = re.search(r"RETROARCH_DEPENDENCIES = ((?:.*\\\n)*.*)", (d / "retroarch.mk").read_text(encoding="utf-8"))
+        self.assertIn("libudev", deps.group(1).split())
+        self.assertNotIn("udev", deps.group(1).split())
 
 
 class BuildDirRule(unittest.TestCase):
@@ -1693,6 +1789,55 @@ class GpuPack(unittest.TestCase):
         m = json.loads((tree / "usr/share/thimsy/gpu.json").read_text(encoding="utf-8"))
         self.assertEqual(m["env"], {})
 
+    def test_the_vulkan_registry_is_no_part_of_a_card(self):
+        # vulkan-headers installs 14 MB of XML and scripts beside the ICD's folder: not in the pack, and the
+        # recipe takes them out of the tier root before it runs the script.
+        for f in ("registry/vk.xml", "registry/validusage.json", "registry/reg.py", "icd.d/panfrost_icd.json"):
+            p = self.target / "usr/share/vulkan" / f
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b"x")
+        code, _, err = self.run_pack("--driver", "panfrost")
+        self.assertEqual(code, 0, err)
+        vulkan = self.dir / "work/gpu-panfrost/usr/share/vulkan"
+        self.assertEqual([p.name for p in vulkan.iterdir()], ["icd.d"])
+        mk = (LINUX / "package/thimsy-gpu-pack/thimsy-gpu-pack.mk").read_text(encoding="utf-8")
+        hook = mk[mk.index("define THIMSY_GPU_PACK_FINALIZE"):]
+        self.assertLess(hook.index("rm -rf $(TARGET_DIR)/usr/share/vulkan/registry\n"), hook.index("gpu_pack.py"))
+
+    def test_the_packs_libraries_are_stripped(self):
+        # Buildroot strips the target after its finalize hooks, when these files have left it.
+        lib = self.target / "usr/lib/libgallium-25.1.so"
+        lib.write_bytes(b"\x7fELF and symbols")
+        calls = []
+
+        def fake_run(cmd, check):
+            calls.append(cmd)
+            self.assertTrue(check)
+            Path(cmd[-1]).write_bytes(b"\x7fELF")
+        orig = self.gp.subprocess.run
+        self.gp.subprocess.run = fake_run
+        try:
+            code, _, err = self.run_pack("--driver", "panfrost", "--driver", "swrast", "--strip",
+                                         "aarch64-strip --remove-section=.comment")
+        finally:
+            self.gp.subprocess.run = orig
+        self.assertEqual(code, 0, err)
+        # ELF files only (every other file of the fake root is text), once per pack, and links are left alone.
+        packed = [self.dir / "work" / ("gpu-" + d) / "usr/lib/libgallium-25.1.so" for d in ("panfrost", "swrast")]
+        self.assertEqual([c[:-1] for c in calls], [["aarch64-strip", "--remove-section=.comment"]] * 2)
+        self.assertEqual([Path(c[-1]) for c in calls], packed)
+        for p in packed:
+            self.assertEqual(p.read_bytes(), b"\x7fELF")
+        mk = (LINUX / "package/thimsy-gpu-pack/thimsy-gpu-pack.mk").read_text(encoding="utf-8")
+        self.assertIn('--strip "$(STRIPCMD)" \\\n', mk)
+
+    def test_a_failed_strip_fails_the_build(self):
+        (self.target / "usr/lib/libgallium-25.1.so").write_bytes(b"\x7fELF")
+        code, _, err = self.run_pack("--driver", "panfrost", "--strip", str(self.dir / "no-such-strip"))
+        self.assertEqual(code, 1)
+        self.assertIn("stripping gpu-panfrost failed", err)
+        self.assertTrue((self.target / "usr/lib/libgallium-25.1.so").is_file())  # nothing was moved
+
     def test_keep_and_errors(self):
         code, _, err = self.run_pack("--driver", "panfrost", "--keep")
         self.assertEqual(code, 0, err)
@@ -1946,7 +2091,7 @@ class Joey64Package(unittest.TestCase):
 
     def test_recipe(self):
         mk = (LINUX / "package/joey64/joey64.mk").read_text(encoding="utf-8")
-        self.assertRegex(mk, r"(?m)^JOEY64_VERSION = [0-9]+\.[0-9]+\.[0-9]+$")
+        self.assertRegex(mk, r"(?m)^JOEY64_VERSION = [0-9]+\.[0-9]+\.[0-9]+-linux[0-9]+$")
         self.assertIn("JOEY64_SOURCE = joey64-$(JOEY64_VERSION)-linux-aarch64.tar.gz", mk)
         self.assertIn("JOEY64_SITE = https://github.com/KristopherTadlock/Joey64/releases/download/v$(JOEY64_VERSION)", mk)
         self.assertIn("JOEY64_ACTUAL_SOURCE_TARBALL = ", mk)
@@ -1957,26 +2102,56 @@ class Joey64Package(unittest.TestCase):
         self.assertIn("ln -sfn ../lib/joey64/bin/joey64 $(TARGET_DIR)/usr/bin/joey64", mk)
         self.assertIn("/usr/share/thimsy/joey64/joey64-run", mk)
         self.assertIn("joey64-seed-$(THIMSY_GIT_SHA).tar.gz", mk)
-        self.assertNotIn("openjdk", mk)        # the tarball's own trimmed JRE (open question 4)
+        self.assertNotRegex(mk, r"(?m)^JOEY64_DEPENDENCIES = .*openjdk")   # the tarball's own trimmed JRE (open question 4)
         # Joey64's own update check stays on in the image (item 12's open question 3): no marker, no flag.
         install = mk.split("define JOEY64_INSTALL_TARGET_CMDS", 1)[1].split("endef", 1)[0]
         self.assertNotIn("update", install.lower())
-        h = (LINUX / "package/joey64/joey64.hash").read_text(encoding="utf-8")
-        for f in ("joey64-0.2.18-linux-aarch64.tar.gz", "joey64-0.2.18-source.tar.gz",
-                  "share/joey64/licenses/joey64.txt"):
-            self.assertIn("# sha256  <hash>  %s" % f, h)
+        # The core's source comes from the same release, for legal-info.
+        self.assertRegex(mk, r"(?m)^JOEY64_CORE_VERSION = [0-9a-f]{40}$")
+        # So does the trimmed runtime's (GPL-2.0), from the project that built it: the release attaches none.
+        extra = mk.split("JOEY64_EXTRA_DOWNLOADS = \\\n", 1)[1].split("\nJOEY64_", 1)[0].replace("\\\n", " ").split()
+        self.assertEqual(extra, [
+            "joey64-core-$(JOEY64_CORE_VERSION)-source.tar.gz",
+            "https://github.com/adoptium/temurin21-binaries/releases/download/"
+            "jdk-$(JOEY64_JDK_VERSION)%2B$(JOEY64_JDK_BUILD)/"
+            "OpenJDK21U-jdk-sources_$(JOEY64_JDK_VERSION)_$(JOEY64_JDK_BUILD).tar.gz"])
+        self.assertNotIn("'", mk.split("JOEY64_LICENSE = ", 1)[1].split("\n#", 1)[0])   # legal-info echoes it in quotes
         cfg = (LINUX / "package/joey64/Config.in").read_text(encoding="utf-8")
-        for dep in ("BR2_aarch64", "BR2_TOOLCHAIN_USES_GLIBC", "BR2_PACKAGE_THIMSY_SDL2"):
+        for dep in ("BR2_aarch64", "BR2_TOOLCHAIN_USES_GLIBC", "BR2_INSTALL_LIBSTDCPP", "BR2_PACKAGE_THIMSY_SDL2"):
             self.assertIn("depends on " + dep, cfg)
         self.assertIn('source "$BR2_EXTERNAL_THIMSY_PATH/package/joey64/Config.in"',
                       (LINUX / "package/Config.in").read_text(encoding="utf-8"))
         build = (LINUX / "build.sh").read_text(encoding="utf-8")
         self.assertRegex(build, r"(?m)^archive - joey64-seed mods/joey64$")
 
+    def test_every_file_is_pinned(self):
+        # joey64.hash holds the tarball, its three source archives and exactly the licence files the recipe names, one
+        # SHA-256 each: a text added on one side only would stop legal-info, or go out unchecked.
+        mk = (LINUX / "package/joey64/joey64.mk").read_text(encoding="utf-8")
+        version = re.search(r"(?m)^JOEY64_VERSION = (\S+)$", mk).group(1)
+        core = re.search(r"(?m)^JOEY64_CORE_VERSION = (\S+)$", mk).group(1)
+        jdk = [re.search(r"(?m)^JOEY64_JDK_%s = (\S+)$" % part, mk).group(1) for part in ("VERSION", "BUILD")]
+        listed = mk.split("JOEY64_LICENSE_FILES = \\\n", 1)[1].split("\nJOEY64_", 1)[0].replace("\\\n", " ").split()
+        pinned = {}
+        for line in (LINUX / "package/joey64/joey64.hash").read_text(encoding="utf-8").splitlines():
+            if line.startswith("#"):
+                self.assertNotIn("<hash>", line)
+                continue
+            m = re.fullmatch(r"sha256  ([0-9a-f]{64})  (\S+)", line)
+            self.assertIsNotNone(m, line)
+            self.assertNotIn(m.group(2), pinned)
+            pinned[m.group(2)] = m.group(1)
+        archives = ["joey64-%s-linux-aarch64.tar.gz" % version, "joey64-%s-source.tar.gz" % version,
+                    "joey64-core-%s-source.tar.gz" % core, "OpenJDK21U-jdk-sources_%s_%s.tar.gz" % tuple(jdk)]
+        self.assertEqual(len(listed), len(set(listed)))
+        self.assertEqual(sorted(pinned), sorted(archives + listed))
+        self.assertIn("share/joey64/SOURCE.txt", listed)
+
     def test_the_wrapper(self):
         run = (LINUX / "package/joey64/joey64-run").read_text(encoding="utf-8")
         self.assertTrue(run.startswith("#!/bin/sh\n# SPDX-License-Identifier: MIT\n"))
-        self.assertIn('exec /usr/bin/joey64 "$@"', run)
+        self.assertIn('exec "$ROOT/usr/bin/joey64" "$@"', run)
+        self.assertIn("ROOT=${THIMSY_ROOT:-}\n", run)   # the tests' seam; empty on a device
         # PanVK's opt-in on RK3566 only, never in the GPU pack's driver environment.
         self.assertRegex(run, r"rk3566\) PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1")
         gp = (LINUX / "package/thimsy-gpu-pack/src/gpu_pack.py").read_text(encoding="utf-8")

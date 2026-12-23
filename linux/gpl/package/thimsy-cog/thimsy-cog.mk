@@ -17,7 +17,7 @@ THIMSY_COG_INSTALL_STAGING = YES
 THIMSY_COG_LICENSE = MIT
 THIMSY_COG_LICENSE_FILES = COPYING
 THIMSY_COG_DEPENDENCIES = thimsy-wpewebkit wpebackend-fdo libdrm libinput \
-	libgbm libegl udev freetype harfbuzz
+	libgbm libegl libudev freetype harfbuzz
 THIMSY_COG_CONF_OPTS = \
 	-Ddocumentation=false \
 	-Dmanpages=false \

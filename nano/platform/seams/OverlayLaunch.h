@@ -44,7 +44,8 @@
 //     host's property store (win_drawn_pkg), with sys.thimsy.host.overlay_launch_front standing in
 //     for the resumed package, which the host's dumpsys never names.
 //
-// Threads: closeForSwitch and start on the launch worker (close blocks up to 8 s, start up to ~5 s);
+// Threads: closeForSwitch and start on the launch worker (close blocks up to 8 s, on Linux longer for a
+// program whose definition asks a longer close grace; start up to ~5 s);
 // giveUp on the poll thread and does not block; startedDrawn and startedInFront read a few
 // properties and never block (the poll thread while a start is watched, and the worker).
 #pragma once
