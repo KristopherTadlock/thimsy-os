@@ -61,7 +61,8 @@ class Table(unittest.TestCase):
         self.assertEqual(set(props["platforms"]["required"]), set(tool.PLATFORMS))
 
     def test_the_firmware_has_everything(self):
-        self.assertEqual([f["id"] for f in self.off("firmware")], [])
+        # But a window the system may take away: the firmware is the system (AL-05).
+        self.assertEqual([f["id"] for f in self.off("firmware")], ["app-window"])
 
     def test_sources_exist(self):
         for f in self.features:

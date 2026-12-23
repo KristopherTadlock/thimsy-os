@@ -749,7 +749,7 @@
     "nano:NanoBtStable.h",
     "nano:NanoCanvasTurn.h",
     "nano:NanoDeviceKeys.h",
-    "nano:NanoDisplayTargetSf.h",
+    "nano:NanoDisplayTarget.h",
     "nano:NanoFeatures.gen.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
@@ -762,6 +762,7 @@
     "nano:NanoMenuStrings.h",
     "nano:NanoMenuSysRules.h",
     "nano:NanoMenuUtils.h",
+    "nano:NanoMonitor.h",
     "nano:NanoPadTransform.h",
     "nano:NanoPlatform.h",
     "nano:NanoScreenCal.h",
@@ -793,16 +794,7 @@
     "stub:compat/stubs/include/android/hardware/light/2.0/ILight.h",
     "stub:compat/stubs/include/android/native_window.h",
     "stub:compat/stubs/include/android/performance_hint.h",
-    "stub:compat/stubs/include/binder/IPCThreadState.h",
-    "stub:compat/stubs/include/binder/IServiceManager.h",
-    "stub:compat/stubs/include/gui/ISurfaceComposer.h",
-    "stub:compat/stubs/include/gui/Surface.h",
-    "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
-    "stub:compat/stubs/include/ui/DisplayMode.h",
-    "stub:compat/stubs/include/ui/DisplayState.h",
-    "stub:compat/stubs/include/ui/LayerStack.h",
-    "stub:compat/stubs/include/ui/PixelFormat.h",
-    "stub:compat/stubs/include/ui/Rect.h"
+    "stub:compat/stubs/include/binder/IPCThreadState.h"
    ]
   },
   "NanoMenu.h": {
@@ -820,6 +812,7 @@
     "nano:NanoDiscs.h",
     "nano:NanoDisplayTarget.h",
     "nano:NanoEsdeTheme.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoFileJob.h",
     "nano:NanoFocus.h",
     "nano:NanoFrameFlag.h",
@@ -859,8 +852,7 @@
     "shim:compat/include/sys/system_properties.h",
     "shim:compat/include/utils/Thread.h",
     "stub:compat/stubs/include/android/looper.h",
-    "stub:compat/stubs/include/android/sensor.h",
-    "stub:compat/stubs/include/binder/IBinder.h"
+    "stub:compat/stubs/include/android/sensor.h"
    ]
   },
   "NanoMenuAppRefresh.cpp": {
@@ -1242,8 +1234,9 @@
     "nano:NanoAbxy.h",
     "nano:NanoCloseLabel.h",
     "nano:NanoDeviceKeys.h",
-    "nano:NanoDisplayTargetSf.h",
+    "nano:NanoDisplayTarget.h",
     "nano:NanoDockState.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoFocus.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
@@ -1254,6 +1247,7 @@
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuPS3Bg.h",
     "nano:NanoMenuUtils.h",
+    "nano:NanoMonitor.h",
     "nano:NanoMoveApp.h",
     "nano:NanoOrientToken.h",
     "nano:NanoOverlayPause.h",
@@ -1275,13 +1269,7 @@
     "shim:compat/include/sys/system_properties.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h",
-    "shim:compat/include/utils/Timers.h",
-    "stub:compat/stubs/include/gui/LayerState.h",
-    "stub:compat/stubs/include/gui/Surface.h",
-    "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
-    "stub:compat/stubs/include/gui/SurfaceControl.h",
-    "stub:compat/stubs/include/ui/DisplayMode.h",
-    "stub:compat/stubs/include/ui/DisplayState.h"
+    "shim:compat/include/utils/Timers.h"
    ]
   },
   "NanoMenuPS3Bg.cpp": {
@@ -1326,6 +1314,7 @@
     "lib:egl:EGL/eglext.h",
     "lib:gles:GLES2/gl2.h",
     "lib:gles:GLES2/gl2ext.h",
+    "nano:NanoFeatures.gen.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
@@ -1335,20 +1324,7 @@
     "nano:NanoMenuShaders.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
-    "shim:compat/include/utils/Log.h",
-    "stub:compat/stubs/include/android/gui/BnScreenCaptureListener.h",
-    "stub:compat/stubs/include/gui/BufferItem.h",
-    "stub:compat/stubs/include/gui/BufferItemConsumer.h",
-    "stub:compat/stubs/include/gui/BufferQueue.h",
-    "stub:compat/stubs/include/gui/DisplayCaptureArgs.h",
-    "stub:compat/stubs/include/gui/LayerState.h",
-    "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
-    "stub:compat/stubs/include/ui/DisplayState.h",
-    "stub:compat/stubs/include/ui/Fence.h",
-    "stub:compat/stubs/include/ui/GraphicBuffer.h",
-    "stub:compat/stubs/include/ui/PixelFormat.h",
-    "stub:compat/stubs/include/ui/Rect.h",
-    "stub:compat/stubs/include/utils/String8.h"
+    "shim:compat/include/utils/Log.h"
    ]
   },
   "NanoMenuPS3Data.h": {
@@ -1573,7 +1549,7 @@
     "lib:gles:GLES2/gl2ext.h",
     "lib:libpng:png.h",
     "nano:DrasticRunner.h",
-    "nano:NanoDisplayTargetSf.h",
+    "nano:NanoDisplayTarget.h",
     "nano:NanoFeatures.gen.h",
     "nano:NanoGlyphPack.h",
     "nano:NanoI18n.h",
@@ -1599,18 +1575,7 @@
     "shim:compat/include/system/thread_defs.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h",
-    "shim:compat/include/utils/Timers.h",
-    "stub:compat/stubs/include/gui/DisplayCaptureArgs.h",
-    "stub:compat/stubs/include/gui/Surface.h",
-    "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
-    "stub:compat/stubs/include/gui/SyncScreenCaptureListener.h",
-    "stub:compat/stubs/include/ui/DisplayMode.h",
-    "stub:compat/stubs/include/ui/DisplayState.h",
-    "stub:compat/stubs/include/ui/GraphicBuffer.h",
-    "stub:compat/stubs/include/ui/LayerStack.h",
-    "stub:compat/stubs/include/ui/PixelFormat.h",
-    "stub:compat/stubs/include/ui/Rect.h",
-    "stub:compat/stubs/include/ui/StaticDisplayInfo.h"
+    "shim:compat/include/utils/Timers.h"
    ]
   },
   "NanoMenuRgbFollow.cpp": {
@@ -2628,7 +2593,6 @@
     "nano:platform/seams/OverlayLaunch.h",
     "nano:platform/seams/OverlayLayer.h",
     "nano:platform/seams/PadOpen.h",
-    "nano:platform/seams/Panels.h",
     "nano:platform/seams/PerfMode.h",
     "nano:platform/seams/Radios.h",
     "nano:platform/seams/SecondScreen.h",
@@ -3044,6 +3008,32 @@
     "shim:compat/include/utils/Log.h"
    ]
   },
+  "platform/firmware/SfClockCapture.cpp": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "lib:egl:EGL/eglext.h",
+    "lib:gles:GLES2/gl2.h",
+    "lib:gles:GLES2/gl2ext.h",
+    "nano:NanoMenu.h",
+    "nano:NanoMenuShaders.h",
+    "nano:platform/firmware/SfState.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/utils/Log.h",
+    "stub:compat/stubs/include/android/gui/BnScreenCaptureListener.h",
+    "stub:compat/stubs/include/gui/BufferItem.h",
+    "stub:compat/stubs/include/gui/BufferItemConsumer.h",
+    "stub:compat/stubs/include/gui/BufferQueue.h",
+    "stub:compat/stubs/include/gui/DisplayCaptureArgs.h",
+    "stub:compat/stubs/include/gui/LayerState.h",
+    "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
+    "stub:compat/stubs/include/ui/DisplayState.h",
+    "stub:compat/stubs/include/ui/Fence.h",
+    "stub:compat/stubs/include/ui/GraphicBuffer.h",
+    "stub:compat/stubs/include/ui/PixelFormat.h",
+    "stub:compat/stubs/include/ui/Rect.h",
+    "stub:compat/stubs/include/utils/String8.h"
+   ]
+  },
   "platform/firmware/SfOverlay.cpp": {
    "includes": [
     "lib:egl:EGL/egl.h",
@@ -3053,6 +3043,7 @@
     "nano:NanoDockState.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
+    "nano:platform/firmware/SfState.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h",
@@ -3071,6 +3062,40 @@
     "stub:compat/stubs/include/ui/Rect.h"
    ]
   },
+  "platform/firmware/SfSecondScreens.cpp": {
+   "includes": [
+    "lib:egl:EGL/egl.h",
+    "lib:egl:EGL/eglext.h",
+    "nano:NanoDisplayTargetSf.h",
+    "nano:NanoMenu.h",
+    "nano:NanoMenuDrm.h",
+    "nano:platform/firmware/SfState.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/utils/Log.h",
+    "shim:compat/include/utils/SystemClock.h",
+    "shim:compat/include/utils/Timers.h",
+    "stub:compat/stubs/include/gui/Surface.h",
+    "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
+    "stub:compat/stubs/include/gui/SurfaceControl.h",
+    "stub:compat/stubs/include/ui/DisplayMode.h",
+    "stub:compat/stubs/include/ui/DisplayState.h",
+    "stub:compat/stubs/include/ui/LayerStack.h",
+    "stub:compat/stubs/include/ui/PixelFormat.h",
+    "stub:compat/stubs/include/ui/Rect.h",
+    "stub:compat/stubs/include/ui/StaticDisplayInfo.h"
+   ]
+  },
+  "platform/firmware/SfState.h": {
+   "includes": [
+    "nano:NanoMenu.h",
+    "shim:compat/include/utils/Log.h",
+    "shim:compat/include/utils/RefBase.h",
+    "stub:compat/stubs/include/binder/IBinder.h",
+    "stub:compat/stubs/include/gui/Surface.h",
+    "stub:compat/stubs/include/gui/SurfaceComposerClient.h",
+    "stub:compat/stubs/include/gui/SurfaceControl.h"
+   ]
+  },
   "platform/firmware/SfWindow.cpp": {
    "includes": [
     "lib:egl:EGL/egl.h",
@@ -3078,6 +3103,7 @@
     "nano:NanoDisplayTargetSf.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
+    "nano:platform/firmware/SfState.h",
     "nano:platform/seams/OverlayLayer.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
@@ -7613,8 +7639,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -7634,8 +7659,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -7684,8 +7708,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -7705,8 +7728,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -7814,8 +7836,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -7916,8 +7937,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8092,18 +8112,7 @@
      "android/native_window.h",
      "android/performance_hint.h",
      "android/sensor.h",
-     "binder/IBinder.h",
-     "binder/IPCThreadState.h",
-     "binder/IServiceManager.h",
-     "gui/ISurfaceComposer.h",
-     "gui/Surface.h",
-     "gui/SurfaceComposerClient.h",
-     "ui/DisplayMode.h",
-     "ui/DisplayState.h",
-     "ui/LayerStack.h",
-     "ui/PixelFormat.h",
-     "ui/Rect.h",
-     "ui/StaticDisplayInfo.h"
+     "binder/IPCThreadState.h"
     ]
    }
   },
@@ -8123,8 +8132,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8150,8 +8158,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8178,8 +8185,7 @@
     "stub": [
      "android/hardware_buffer.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8262,8 +8268,7 @@
     "stub": [
      "android/hardware_buffer.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8284,7 +8289,6 @@
     "stub": [
      "android/looper.h",
      "android/sensor.h",
-     "binder/IBinder.h",
      "gui/GLConsumer.h",
      "gui/Surface.h",
      "media/NdkImage.h",
@@ -8312,8 +8316,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8333,8 +8336,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8361,8 +8363,7 @@
     "stub": [
      "android/hardware_buffer.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8382,8 +8383,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8403,8 +8403,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8425,7 +8424,6 @@
     "stub": [
      "android/looper.h",
      "android/sensor.h",
-     "binder/IBinder.h",
      "gui/GLConsumer.h",
      "gui/Surface.h",
      "media/NdkImage.h",
@@ -8453,8 +8451,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8474,8 +8471,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8496,7 +8492,6 @@
     "stub": [
      "android/looper.h",
      "android/sensor.h",
-     "binder/IBinder.h",
      "binder/IServiceManager.h",
      "utils/String16.h"
     ]
@@ -8525,8 +8520,7 @@
     "stub": [
      "android/hardware_buffer.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8574,8 +8568,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8595,8 +8588,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8623,8 +8615,7 @@
     "stub": [
      "android/hardware_buffer.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8644,15 +8635,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h",
-     "gui/LayerState.h",
-     "gui/Surface.h",
-     "gui/SurfaceComposerClient.h",
-     "gui/SurfaceControl.h",
-     "ui/DisplayMode.h",
-     "ui/DisplayState.h",
-     "ui/StaticDisplayInfo.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8690,7 +8673,6 @@
     "stub": [
      "android/looper.h",
      "android/sensor.h",
-     "binder/IBinder.h",
      "binder/IServiceManager.h"
     ]
    }
@@ -8716,23 +8698,9 @@
      "drm_mode.h"
     ],
     "stub": [
-     "android/gui/BnScreenCaptureListener.h",
      "android/hardware_buffer.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h",
-     "gui/BufferItem.h",
-     "gui/BufferItemConsumer.h",
-     "gui/BufferQueue.h",
-     "gui/DisplayCaptureArgs.h",
-     "gui/LayerState.h",
-     "gui/SurfaceComposerClient.h",
-     "ui/DisplayState.h",
-     "ui/Fence.h",
-     "ui/GraphicBuffer.h",
-     "ui/PixelFormat.h",
-     "ui/Rect.h",
-     "utils/String8.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8752,8 +8720,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8773,8 +8740,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8808,8 +8774,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8832,8 +8797,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8870,7 +8834,6 @@
      "android/hardware_buffer.h",
      "android/looper.h",
      "android/sensor.h",
-     "binder/IBinder.h",
      "gui/GLConsumer.h",
      "gui/Surface.h",
      "media/NdkImage.h",
@@ -8908,8 +8871,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8936,8 +8898,7 @@
     "stub": [
      "android/hardware_buffer.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8957,8 +8918,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -8978,8 +8938,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9009,19 +8968,7 @@
     "stub": [
      "android/hardware_buffer.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h",
-     "gui/DisplayCaptureArgs.h",
-     "gui/Surface.h",
-     "gui/SurfaceComposerClient.h",
-     "gui/SyncScreenCaptureListener.h",
-     "ui/DisplayMode.h",
-     "ui/DisplayState.h",
-     "ui/GraphicBuffer.h",
-     "ui/LayerStack.h",
-     "ui/PixelFormat.h",
-     "ui/Rect.h",
-     "ui/StaticDisplayInfo.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9063,8 +9010,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9084,8 +9030,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9105,8 +9050,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9126,8 +9070,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9147,8 +9090,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9168,8 +9110,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9189,8 +9130,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9217,8 +9157,7 @@
     "stub": [
      "android/hardware_buffer.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9238,8 +9177,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9259,8 +9197,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9286,8 +9223,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9315,8 +9251,7 @@
      "android/binder_manager.h",
      "android/hardware/health/2.0/IHealth.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9344,7 +9279,6 @@
      "android/hardware_buffer.h",
      "android/looper.h",
      "android/sensor.h",
-     "binder/IBinder.h",
      "gui/GLConsumer.h",
      "gui/Surface.h",
      "media/NdkImage.h",
@@ -9382,8 +9316,7 @@
     "stub": [
      "android/hardware_buffer.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9436,8 +9369,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9592,8 +9524,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9654,8 +9585,7 @@
     ],
     "stub": [
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -9830,7 +9760,6 @@
      "android/hardware_buffer.h",
      "android/looper.h",
      "android/sensor.h",
-     "binder/IBinder.h",
      "binder/IPCThreadState.h",
      "binder/IServiceManager.h"
     ]
@@ -10144,8 +10073,7 @@
      "android/binder_manager.h",
      "android/hardware/health/2.0/IHealth.h",
      "android/looper.h",
-     "android/sensor.h",
-     "binder/IBinder.h"
+     "android/sensor.h"
     ]
    }
   },
@@ -10178,6 +10106,44 @@
     "gammaos-nano"
    ],
    "needs": {}
+  },
+  "platform/firmware/SfClockCapture.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {
+    "lib:egl": [
+     "EGL/egl.h",
+     "EGL/eglext.h"
+    ],
+    "lib:freetype": [
+     "ft2build.h"
+    ],
+    "lib:gles": [
+     "GLES2/gl2.h",
+     "GLES2/gl2ext.h"
+    ],
+    "stub": [
+     "android/gui/BnScreenCaptureListener.h",
+     "android/looper.h",
+     "android/sensor.h",
+     "binder/IBinder.h",
+     "gui/BufferItem.h",
+     "gui/BufferItemConsumer.h",
+     "gui/BufferQueue.h",
+     "gui/DisplayCaptureArgs.h",
+     "gui/LayerState.h",
+     "gui/Surface.h",
+     "gui/SurfaceComposerClient.h",
+     "gui/SurfaceControl.h",
+     "ui/DisplayState.h",
+     "ui/Fence.h",
+     "ui/GraphicBuffer.h",
+     "ui/PixelFormat.h",
+     "ui/Rect.h",
+     "utils/String8.h"
+    ]
+   }
   },
   "platform/firmware/SfOverlay.cpp": {
    "modules": [
@@ -10220,6 +10186,43 @@
     ]
    }
   },
+  "platform/firmware/SfSecondScreens.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {
+    "lib:egl": [
+     "EGL/egl.h",
+     "EGL/eglext.h"
+    ],
+    "lib:freetype": [
+     "ft2build.h"
+    ],
+    "lib:gles": [
+     "GLES2/gl2.h",
+     "GLES2/gl2ext.h"
+    ],
+    "lib:libdrm": [
+     "drm.h",
+     "drm_mode.h"
+    ],
+    "stub": [
+     "android/hardware_buffer.h",
+     "android/looper.h",
+     "android/sensor.h",
+     "binder/IBinder.h",
+     "gui/Surface.h",
+     "gui/SurfaceComposerClient.h",
+     "gui/SurfaceControl.h",
+     "ui/DisplayMode.h",
+     "ui/DisplayState.h",
+     "ui/LayerStack.h",
+     "ui/PixelFormat.h",
+     "ui/Rect.h",
+     "ui/StaticDisplayInfo.h"
+    ]
+   }
+  },
   "platform/firmware/SfWindow.cpp": {
    "modules": [
     "gammaos-nano"
@@ -10249,6 +10252,7 @@
      "gui/ISurfaceComposer.h",
      "gui/Surface.h",
      "gui/SurfaceComposerClient.h",
+     "gui/SurfaceControl.h",
      "ui/DisplayMode.h",
      "ui/DisplayState.h",
      "ui/LayerStack.h",
@@ -11587,7 +11591,9 @@
    "platform/firmware/SecondScreen.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Settings.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SetupInstall.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/SfClockCapture.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SfOverlay.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/SfSecondScreens.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SfWindow.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ShaderCompile.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/ShareSecrets.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

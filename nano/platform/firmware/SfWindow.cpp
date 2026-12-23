@@ -50,6 +50,7 @@
 #include "NanoDisplayTargetSf.h"
 #include "NanoMenu.h"
 #include "NanoMenuDrm.h"
+#include "platform/firmware/SfState.h"
 #include "platform/seams/OverlayLayer.h"   // the overlay's layer (CU-OVERLAY-SEAM)
 
 namespace android {
@@ -69,8 +70,8 @@ void NanoMenu::initSurfaceFlingerPath() {
         }
     }
 
-    mSession = new SurfaceComposerClient();
-    mSession->linkToComposerDeath(this);
+    mSf->mSession = new SurfaceComposerClient();
+    mSf->mSession->linkToComposerDeath(mSf->death(this));
 
     const std::vector<PhysicalDisplayId> ids = SurfaceComposerClient::getPhysicalDisplayIds();
     if (ids.empty()) {
@@ -82,27 +83,27 @@ void NanoMenu::initSurfaceFlingerPath() {
     const PhysicalDisplayId chosenId = ids[choice.target];
     mTargetMonitor = choice.monitor;
 
-    mDisplayToken = SurfaceComposerClient::getPhysicalDisplayToken(chosenId);
-    if (mDisplayToken == nullptr) {
+    mSf->mDisplayToken = SurfaceComposerClient::getPhysicalDisplayToken(chosenId);
+    if (mSf->mDisplayToken == nullptr) {
         ALOGE("initSurfaceFlingerPath: no display token");
         return;
     }
 
     ui::DisplayState chosenDisplayState;
     ui::LayerStack chosenLayerStack = ui::DEFAULT_LAYER_STACK;
-    if (SurfaceComposerClient::getDisplayState(mDisplayToken, &chosenDisplayState) == NO_ERROR) {
+    if (SurfaceComposerClient::getDisplayState(mSf->mDisplayToken, &chosenDisplayState) == NO_ERROR) {
         chosenLayerStack = chosenDisplayState.layerStack;
     }
     mAppliedLayerStack = chosenLayerStack.id;
 
     DisplayMode displayMode;
-    if (SurfaceComposerClient::getActiveDisplayMode(mDisplayToken, &displayMode) != NO_ERROR) {
+    if (SurfaceComposerClient::getActiveDisplayMode(mSf->mDisplayToken, &displayMode) != NO_ERROR) {
         ALOGE("initSurfaceFlingerPath: getActiveDisplayMode failed");
         return;
     }
 
     ui::Size resolution = displayMode.resolution;
-    sp<SurfaceControl> control = session()->createSurface(
+    sp<SurfaceControl> control = mSf->mSession->createSurface(
         String8("GammaOSNano"), resolution.getWidth(), resolution.getHeight(),
         PIXEL_FORMAT_RGBX_8888, ISurfaceComposerClient::eOpaque);
 
@@ -110,7 +111,7 @@ void NanoMenu::initSurfaceFlingerPath() {
     Rect forcedRes(0, 0, resolution.width, resolution.height);
     Rect physRes(0, 0, displayMode.resolution.width, displayMode.resolution.height);
     // A monitor's projection is WindowManager's (it is display 0).
-    if (!mTargetMonitor) t.setDisplayProjection(mDisplayToken, ui::ROTATION_0, forcedRes, physRes);
+    if (!mTargetMonitor) t.setDisplayProjection(mSf->mDisplayToken, ui::ROTATION_0, forcedRes, physRes);
     t.setLayer(control, 0x40000001);
     t.setLayerStack(control, chosenLayerStack);
     t.apply();
@@ -131,8 +132,8 @@ void NanoMenu::initSurfaceFlingerPath() {
     if (mOverlayMode) eglSwapInterval(mDisplay, 0);
     eglDestroySurface(mDisplay, mSurface);
     mSurface = sfSurface;
-    mFlingerSurfaceControl = control;
-    mFlingerSurface = s;
+    mSf->mFlingerSurfaceControl = control;
+    mSf->mFlingerSurface = s;
 
     EGLint w, h;
     eglQuerySurface(mDisplay, mSurface, EGL_WIDTH, &w);
@@ -164,8 +165,8 @@ status_t NanoMenu::sfMakeWindow() {
                 ALOGI("overlay: waiting for SurfaceFlinger (%dms)", waited);
         }
     }
-    mSession = new SurfaceComposerClient();
-    mSession->linkToComposerDeath(this);
+    mSf->mSession = new SurfaceComposerClient();
+    mSf->mSession->linkToComposerDeath(mSf->death(this));
     tlog("SurfaceComposerClient ready");
 
     std::vector<PhysicalDisplayId> ids = SurfaceComposerClient::getPhysicalDisplayIds();
@@ -189,18 +190,18 @@ status_t NanoMenu::sfMakeWindow() {
     const nanodisplay::SecondScreen sec = nanodisplay::secondScreen(choice, mainScreenNow() == "panel");
     setDualPanel(sec.index >= 0, sec.index >= 0 ? ids[sec.index].value : 0);
 
-    mDisplayToken = SurfaceComposerClient::getPhysicalDisplayToken(chosenId);
-    if (mDisplayToken == nullptr) return NAME_NOT_FOUND;
+    mSf->mDisplayToken = SurfaceComposerClient::getPhysicalDisplayToken(chosenId);
+    if (mSf->mDisplayToken == nullptr) return NAME_NOT_FOUND;
 
     ui::DisplayState chosenDisplayState;
     ui::LayerStack chosenLayerStack = ui::DEFAULT_LAYER_STACK;
-    if (SurfaceComposerClient::getDisplayState(mDisplayToken, &chosenDisplayState) == NO_ERROR) {
+    if (SurfaceComposerClient::getDisplayState(mSf->mDisplayToken, &chosenDisplayState) == NO_ERROR) {
         chosenLayerStack = chosenDisplayState.layerStack;
     }
     mAppliedLayerStack = chosenLayerStack.id;
 
     DisplayMode displayMode;
-    if (SurfaceComposerClient::getActiveDisplayMode(mDisplayToken, &displayMode) != NO_ERROR)
+    if (SurfaceComposerClient::getActiveDisplayMode(mSf->mDisplayToken, &displayMode) != NO_ERROR)
         return NO_INIT;
 
     ui::Size resolution = displayMode.resolution;
@@ -219,7 +220,7 @@ status_t NanoMenu::sfMakeWindow() {
         spec.height = resolution.getHeight();
         spec.layerStack = chosenLayerStack.id;
         spec.voteFrameRate = property_get_bool("persist.gammaos.nano.perf.framerate", true);
-        spec.composer = mSession.get();
+        spec.composer = mSf->mSession.get();
         spec.eglDisplay = mDisplay;
         spec.eglContext = mContext;
         nanoseam::overlaylayer::Created made;
@@ -231,7 +232,7 @@ status_t NanoMenu::sfMakeWindow() {
         s = static_cast<Surface*>(made.window);
     } else {
         // Home mode: the opaque RGBX fast path.
-        control = session()->createSurface(
+        control = mSf->mSession->createSurface(
             String8("GammaOSNano"),
             resolution.getWidth(), resolution.getHeight(),
             PIXEL_FORMAT_RGBX_8888,
@@ -242,7 +243,7 @@ status_t NanoMenu::sfMakeWindow() {
         Rect physRes(0, 0, displayMode.resolution.width, displayMode.resolution.height);
         // Only the home instance forces the projection/size.
         if (!mTargetMonitor) {   // a monitor's is WindowManager's (display 0)
-            t.setDisplayProjection(mDisplayToken, ui::ROTATION_0, forcedRes, physRes);
+            t.setDisplayProjection(mSf->mDisplayToken, ui::ROTATION_0, forcedRes, physRes);
         }
         t.setLayer(control, 0x40000001);
         t.setLayerStack(control, chosenLayerStack);
@@ -279,8 +280,8 @@ status_t NanoMenu::sfMakeWindow() {
     if (mOverlayMode) eglSwapInterval(mDisplay, 0);
     eglDestroySurface(mDisplay, mSurface);
     mSurface = sfSurface;
-    mFlingerSurfaceControl = control;
-    mFlingerSurface = s;
+    mSf->mFlingerSurfaceControl = control;
+    mSf->mFlingerSurface = s;
 
     EGLint w, h;
     eglQuerySurface(mDisplay, mSurface, EGL_WIDTH, &w);
@@ -292,6 +293,16 @@ status_t NanoMenu::sfMakeWindow() {
     ALOGD("NanoMenu: SF surface ready %dx%d (pre-init complete)", mWidth, mHeight);
     tlog("SF surface switch done");
     return NO_ERROR;
+}
+
+std::shared_ptr<SfState> NanoMenu::sfNewState() { return std::make_shared<SfState>(); }
+
+const void* NanoMenu::sfLayer() const { return mSf->mFlingerSurfaceControl.get(); }
+
+// threadLoop's teardown, after the EGL surface on it has gone.
+void NanoMenu::sfReleaseWindow() {
+    mSf->mFlingerSurface.clear();
+    mSf->mFlingerSurfaceControl.clear();
 }
 
 }  // namespace android

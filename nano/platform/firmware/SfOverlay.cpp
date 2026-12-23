@@ -55,13 +55,14 @@
 #include "NanoDockState.h"
 #include "NanoMenu.h"
 #include "NanoMenuDrm.h"
+#include "platform/firmware/SfState.h"
 
 namespace android {
 
 void NanoMenu::overlayUpdateSurfaceSize() {
-    if (!mOverlayMode || mDisplayToken == nullptr || mFlingerSurface == nullptr) return;
+    if (!mOverlayMode || mSf->mDisplayToken == nullptr || mSf->mFlingerSurface == nullptr) return;
     ui::DisplayState state;
-    if (SurfaceComposerClient::getDisplayState(mDisplayToken, &state) != NO_ERROR) return;
+    if (SurfaceComposerClient::getDisplayState(mSf->mDisplayToken, &state) != NO_ERROR) return;
     // Cache the rotation BEFORE the size-unchanged early-return below: touchMapRaw
     // reads mOverlayRotation to follow a forced-portrait rotation over a landscape
     // panel. (A 90<->270 flip keeps the logical size but still rotates the axes.)
@@ -123,7 +124,7 @@ void NanoMenu::overlayUpdateSurfaceSize() {
 // Nano's surface at a new size: on a rotation (overlayUpdateSurfaceSize), or on another display
 // (followDisplay0).
 bool NanoMenu::resizeFlingerSurface(int lw, int lh) {
-    if (mFlingerSurface == nullptr || lw <= 0 || lh <= 0) return false;
+    if (mSf->mFlingerSurface == nullptr || lw <= 0 || lh <= 0) return false;
     displayMoved();   // the first frame on the new surface may wait on the display: not a stall
     // The display's logical size changed (a rotation, e.g. nano forced portrait, or another display).
     // We must land a producer buffer of the NEW size so SurfaceFlinger composites
@@ -154,24 +155,24 @@ bool NanoMenu::resizeFlingerSurface(int lw, int lh) {
     // and swaps but the panel is frozen on a stale frame (landscape-native sizes
     // happen to match, so only portrait wedged). updateDefaultBufferSize forwards to
     // BLASTBufferQueue::update so producer and consumer agree on the new geometry.
-    if (mFlingerSurfaceControl != nullptr)
-        mFlingerSurfaceControl->updateDefaultBufferSize((uint32_t)lw, (uint32_t)lh);
+    if (mSf->mFlingerSurfaceControl != nullptr)
+        mSf->mFlingerSurfaceControl->updateDefaultBufferSize((uint32_t)lw, (uint32_t)lh);
     // Use USER dimensions, not buffer (request) dimensions: eglCreateWindowSurface
     // sizes the surface from NATIVE_WINDOW_DEFAULT_WIDTH/HEIGHT, which reads the
     // user dimensions and otherwise falls back to the SurfaceControl's creation
     // size (1920x1080). setBuffersDimensions only sets the request size, so the
     // driver kept making landscape surfaces. User dimensions also drive dequeue,
     // so the whole pipeline (EGL surface + buffers) matches the portrait display.
-    native_window_set_buffers_user_dimensions(mFlingerSurface.get(), lw, lh);
-    EGLSurface ns = eglCreateWindowSurface(mDisplay, config, mFlingerSurface.get(), nullptr);
+    native_window_set_buffers_user_dimensions(mSf->mFlingerSurface.get(), lw, lh);
+    EGLSurface ns = eglCreateWindowSurface(mDisplay, config, mSf->mFlingerSurface.get(), nullptr);
     if (ns == EGL_NO_SURFACE) {
         // Fall back to a surface at the previous size so rendering keeps going.
         ALOGE("nano overlay: eglCreateWindowSurface failed at %dx%d (0x%x); "
               "restoring %dx%d", lw, lh, eglGetError(), prevW, prevH);
-        if (mFlingerSurfaceControl != nullptr)
-            mFlingerSurfaceControl->updateDefaultBufferSize((uint32_t)prevW, (uint32_t)prevH);
-        native_window_set_buffers_user_dimensions(mFlingerSurface.get(), prevW, prevH);
-        ns = eglCreateWindowSurface(mDisplay, config, mFlingerSurface.get(), nullptr);
+        if (mSf->mFlingerSurfaceControl != nullptr)
+            mSf->mFlingerSurfaceControl->updateDefaultBufferSize((uint32_t)prevW, (uint32_t)prevH);
+        native_window_set_buffers_user_dimensions(mSf->mFlingerSurface.get(), prevW, prevH);
+        ns = eglCreateWindowSurface(mDisplay, config, mSf->mFlingerSurface.get(), nullptr);
         if (ns == EGL_NO_SURFACE) {
             ALOGE("nano overlay: fallback surface create failed (0x%x)", eglGetError());
             return false;
@@ -208,7 +209,7 @@ bool NanoMenu::resizeFlingerSurface(int lw, int lh) {
 // Also re-applies the layer stack when DisplayManager reassigns it (port 1 can start at layer stack
 // 1 and become 2).
 void NanoMenu::followDisplay0() {
-    if (mDisplayToken == nullptr || mFlingerSurfaceControl == nullptr) return;
+    if (mSf->mDisplayToken == nullptr || mSf->mFlingerSurfaceControl == nullptr) return;
     // Shorter than the home's ~480 ms check, so each check sees the display as it is now.
     const int64_t now = uptimeMillis();
     if (now - mDisplayFollowMs < 250) return;
@@ -250,9 +251,9 @@ void NanoMenu::followDisplay0() {
         mTargetMonitor = c.monitor;
         // A second panel's layers (wallpaper, Control Center) hide while a monitor is the screen:
         // one of them can be on the layer stack the monitor now shows.
-        if (!mSecondaryWallpaperControls.empty()) {
+        if (!mSf->mSecondaryWallpaperControls.empty()) {
             SurfaceComposerClient::Transaction t;
-            for (const auto& sc : mSecondaryWallpaperControls) {
+            for (const auto& sc : mSf->mSecondaryWallpaperControls) {
                 if (sc == nullptr) continue;
                 if (panelsOff()) t.hide(sc);
                 else t.show(sc);
@@ -269,17 +270,17 @@ void NanoMenu::followDisplay0() {
             touchResync(-1);
         }
     }
-    const bool moved = token != mDisplayToken;
+    const bool moved = token != mSf->mDisplayToken;
     if (moved) {
         ALOGI("NanoMenu: drawing on display %" PRIu64 "%s", ids[c.target].value,
               c.monitor ? " (monitor)" : "");
-        mDisplayToken = token;
+        mSf->mDisplayToken = token;
         displayMoved();
     }
     if (state.layerStack.id != mAppliedLayerStack) {
         displayMoved();
         SurfaceComposerClient::Transaction t;
-        t.setLayerStack(mFlingerSurfaceControl, state.layerStack);
+        t.setLayerStack(mSf->mFlingerSurfaceControl, state.layerStack);
         t.apply();
         ALOGI("NanoMenu: layerStack changed %u -> %u, reapplied", mAppliedLayerStack, state.layerStack.id);
         mAppliedLayerStack = state.layerStack.id;
@@ -315,7 +316,7 @@ GLuint NanoMenu::overlayCaptureInProcess(int* outW, int* outH) {
     followDisplay0();
     DisplayId did = ids.front();
     for (const PhysicalDisplayId& pid : ids)
-        if (SurfaceComposerClient::getPhysicalDisplayToken(pid) == mDisplayToken) { did = pid; break; }
+        if (SurfaceComposerClient::getPhysicalDisplayToken(pid) == mSf->mDisplayToken) { did = pid; break; }
 
     gui::CaptureArgs args;
     sp<SyncScreenCaptureListener> listener = new SyncScreenCaptureListener();
@@ -365,5 +366,7 @@ std::vector<uint64_t> NanoMenu::sfDisplayIds() {
         ids.push_back(id.value);
     return ids;
 }
+
+bool NanoMenu::sfMonitorListed() { return nanodisplay::monitorListed(); }
 
 }  // namespace android

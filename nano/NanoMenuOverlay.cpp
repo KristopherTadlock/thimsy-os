@@ -45,7 +45,9 @@
 #include "NanoMenu.h"
 #include "NanoAbxy.h"
 #include "NanoTriggerKeys.h"
-#include "NanoDisplayTargetSf.h"
+#include "NanoDisplayTarget.h"
+#include "NanoMonitor.h"   // nanomonitor::monitorConnected
+#include "NanoFeatures.gen.h"
 #include "NanoDockState.h"
 #include "NanoMenuPS3.h"      // ps3::layoutComputeNative for the boot warm-up
 #include "NanoMenuPS3Bg.h"    // ps3bg::init for the boot warm-up
@@ -103,13 +105,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include <utils/SystemClock.h>
 #include <utils/Timers.h>       // systemTime()
 
-#include <ui/DisplayState.h>   // ui::DisplayState for overlayUpdateSurfaceSize
-#include <gui/Surface.h>
-#include <gui/SurfaceComposerClient.h>
 #include <inttypes.h>
-#include <ui/DisplayMode.h>
-#include <gui/SurfaceControl.h>
-#include <gui/LayerState.h>
 
 namespace android {
 
@@ -170,7 +166,7 @@ void NanoMenu::overlayInitLayer() {
         }
         ALOGW("overlay: giving up SF surface control init after %d tries "
               "(mFlingerSurfaceControl=%p)", mOverlayInitTries,
-              mFlingerSurfaceControl.get());
+              ownLayer());
         mOverlayInited = true;   // stop retrying; overlay stays inert this run
         // It can never draw: nano-rescue takes every summon (PLAN.md section 4.3).
         overlayHeartbeatInit();
@@ -963,7 +959,7 @@ int NanoMenu::secondDisplayId() const {
         const int d = property_get_int32("sys.gammaos.display.second", -1);
         if (d > 0) return d;
     }
-    if (mSecondaryAppliedLayerStacks.empty() || mSecondaryAppliedLayerStacks[0] == ui::INVALID_LAYER_STACK.id)
+    if (mSecondaryAppliedLayerStacks.empty() || mSecondaryAppliedLayerStacks[0] == nanodisplay::kBlankLayerStack)
         return -1;
     return (int)mSecondaryAppliedLayerStacks[0];
 }
@@ -2248,8 +2244,7 @@ void NanoMenu::overlayHide() {
         // in-game overlay's opaque RGBX bottom panel never covers the resumed game's bottom
         // screen. The render-loop toggle also hides it (show_overlay=0), this is the belt.
         std::vector<void*> secondaries;
-        secondaries.reserve(mSecondaryWallpaperControls.size());
-        for (const auto& sc : mSecondaryWallpaperControls) secondaries.push_back(sc.get());
+        if constexpr (feature::kCompositor) secondaries = sfSecondLayers();
         nanoseam::overlaylayer::hide(secondaries.data(), secondaries.size());
         mNdsSecondaryShown = false;   // re-show on the next summon
         mTopRingShown = false;        // this hide also covers any focus-ring layer state
@@ -3973,7 +3968,7 @@ void NanoMenu::overlayLaunchGame() {
         }
         // The DRM backend drives the panel directly; a monitor (the screen, or mirroring the panel)
         // is reached only through SurfaceFlinger.
-        if (strcmp(dnBackend, "sf") == 0 || mTargetMonitor || nanodisplay::monitorListed()) {
+        if (strcmp(dnBackend, "sf") == 0 || mTargetMonitor || monitorListed()) {
             // SurfaceFlinger mode: launch the DrasticSf host activity through the
             // SAME overlay launch path as any other app (overlayLaunchCommand).
             // That is what dismisses the XMB onto the new app (overlayPoll), sets
@@ -4417,36 +4412,8 @@ void NanoMenu::dualPanelTick() {
         mUiInterval = uiSwapInterval();
         eglSwapInterval(mDisplay, mUiInterval);
     }
-    // DisplayManager can give the panel another layer stack after a connect.
-    const int64_t now = uptimeMillis();
-    if (now - mPanelStackCheckMs >= 500 && !mSecondaryDisplayTokens.empty() &&
-        mSecondaryDisplayTokens[0] != nullptr && !mSecondaryWallpaperControls.empty() &&
-        !mSecondaryAppliedLayerStacks.empty()) {
-        mPanelStackCheckMs = now;
-        ui::DisplayState st;
-        if (SurfaceComposerClient::getDisplayState(mSecondaryDisplayTokens[0], &st) == NO_ERROR &&
-            st.layerStack != ui::INVALID_LAYER_STACK) {   // blanked or not enabled yet
-            if (st.layerStack.id != mSecondaryAppliedLayerStacks[0]) {
-                SurfaceComposerClient::Transaction t;
-                t.setLayerStack(mSecondaryWallpaperControls[0], st.layerStack);
-                t.apply();
-                ALOGI("NanoMenu: panel layerStack %u -> %u", mSecondaryAppliedLayerStacks[0], st.layerStack.id);
-                mSecondaryAppliedLayerStacks[0] = st.layerStack.id;
-            }
-            // The display's size is not the surface's: the screens exchanged roles and the surface was made
-            // while the display still had the other screen's size (dualcrash52). Made again at the size it
-            // has now, once that has settled (the same on two looks in a row); no added work otherwise.
-            const int shownW = (int)st.layerStackSpaceRect.getWidth();
-            const int shownH = (int)st.layerStackSpaceRect.getHeight();
-            if (!mSecondaryCreatedSize.empty() &&
-                nanodisplay::secondSurfaceStale(mSecondaryCreatedSize[0].first, mSecondaryCreatedSize[0].second, shownW,
-                                                shownH, mSecondarySeenSize.first, mSecondarySeenSize.second)) {
-                mSecondarySeenSize = {0, 0};
-                rebuildSecondarySurfaces(shownW, shownH);
-                return;   // made again there, UI back on it; the layers follow on the next frame
-            }
-            mSecondarySeenSize = {shownW, shownH};
-        }
+    if constexpr (feature::kCompositor) {
+        if (sfPanelMoved()) return;   // made again there, UI back on it; the layers follow on the next frame
     }
     if (mOverlayMode) {
         // The monitor layer: up with the overlay, but not while the UI is on the panel beside a game.
@@ -4468,10 +4435,8 @@ void NanoMenu::dualPanelTick() {
     }
     // The home's panel layer: off the panel's own app while the UI is elsewhere.
     const bool hide = !mPanelApp.empty() && !mUiOnPanel;
-    if (hide && !mPanelLayerHidden && !mSecondaryWallpaperControls.empty()) {
-        SurfaceComposerClient::Transaction t;
-        for (const auto& sc : mSecondaryWallpaperControls) if (sc != nullptr) t.hide(sc);
-        t.apply();
+    if (hide && !mPanelLayerHidden && secondLayers()) {
+        showSecondLayers(false);
         mPanelLayerHidden = true;
         mNdsSecondaryShown = false;
         mPanelRevealPending = false;
@@ -4484,9 +4449,7 @@ void NanoMenu::dualPanelTick() {
 void NanoMenu::dualPanelReveal() {
     if (!mPanelRevealPending) return;
     mPanelRevealPending = false;
-    SurfaceComposerClient::Transaction t;
-    for (const auto& sc : mSecondaryWallpaperControls) if (sc != nullptr) t.show(sc);
-    t.apply();
+    showSecondLayers(true);
     mPanelLayerHidden = false;
     mNdsSecondaryShown = true;
 }
@@ -4497,7 +4460,7 @@ void NanoMenu::dualPanelReveal() {
 // default: panelOpenWanted). An app moves between the screens rather than starting again.
 bool NanoMenu::panelLaunch(const std::string& pkg, bool settings, bool always) {
     if (!mDualPanel || mSecondaryAppliedLayerStacks.empty() || !nanolaunch::isValidPackageName(pkg)) return false;
-    if (mSecondaryAppliedLayerStacks[0] == ui::INVALID_LAYER_STACK.id) return false;   // no display id yet
+    if (mSecondaryAppliedLayerStacks[0] == nanodisplay::kBlankLayerStack) return false;   // no display id yet
     // Android Settings (a touch app) never goes to a monitor second screen by itself: Android's mouse
     // pointer stays on display 0 (InputManagerCallback.getPointerDisplayId), the main screen, so nothing
     // could operate it there (review51; Nano's own menus read the mouse themselves and still may).
@@ -4671,7 +4634,7 @@ bool NanoMenu::monitorAppToPanelRestart() {
     const std::string pkg = mOverlayPausedPkg;
     if (!mOverlayMode || pkg.empty() || gameOnMonitor() || !nanolaunch::isValidPackageName(pkg)) return false;
     if (!mDualPanel || mSecondaryAppliedLayerStacks.empty() ||
-        mSecondaryAppliedLayerStacks[0] == ui::INVALID_LAYER_STACK.id)
+        mSecondaryAppliedLayerStacks[0] == nanodisplay::kBlankLayerStack)
         return false;   // panelLaunch would refuse it, after the app was sent to the background
     ALOGI("NanoMenu: %s from the monitor to the panel", pkg.c_str());
     overlayQuitToHome(true);
@@ -4899,7 +4862,7 @@ void NanoMenu::panelAppBack() {
     int disp = property_get_int32("sys.gammaos.display.second", -1);
     if (disp < 0) {
         if (mSecondaryAppliedLayerStacks.empty() ||
-            mSecondaryAppliedLayerStacks[0] == ui::INVALID_LAYER_STACK.id)
+            mSecondaryAppliedLayerStacks[0] == nanodisplay::kBlankLayerStack)
             return;
         disp = (int)mSecondaryAppliedLayerStacks[0];
     }
@@ -4944,7 +4907,7 @@ void NanoMenu::panelAppTick() {
         sLeaveCheckMs = t;
         char mode[PROPERTY_VALUE_MAX] = {};
         property_get("persist.gammaos.display.mode", mode, "docked");
-        leaving = strcmp(mode, "dual") != 0 || !nanodisplay::monitorConnected();
+        leaving = strcmp(mode, "dual") != 0 || !nanomonitor::monitorConnected();
         if (!leaving && !gone) return;
     }
     if (leaving || gone) {
@@ -5002,19 +4965,15 @@ void NanoMenu::panelAppTick() {
 
 void NanoMenu::releaseSecondarySurfaces() {
     mPanelZonesLive = false;   // its touch zones go with its surfaces
-    if (mSecondaryEglSurfaces.empty() && mSecondaryWallpaperControls.empty()) return;
+    if (mSecondaryEglSurfaces.empty() && !secondLayers()) return;
     eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
     for (EGLSurface es : mSecondaryEglSurfaces) eglDestroySurface(mDisplay, es);
     nanoseam::secondscreen::release();   // Linux: the second screen it lit goes off (CU-DUAL-9)
     mSecondaryEglSurfaces.clear();
-    mSecondarySurfaces.clear();
-    if (!mSecondaryWallpaperControls.empty()) {
-        SurfaceComposerClient::Transaction t;
-        for (const auto& sc : mSecondaryWallpaperControls) if (sc != nullptr) t.reparent(sc, nullptr);
-        t.apply();
-        mSecondaryWallpaperControls.clear();
+    if constexpr (feature::kCompositor) {
+        sfReleaseSecondLayers();
+        sfForgetSecondDisplays();
     }
-    mSecondaryDisplayTokens.clear();
     mSecondaryAppliedLayerStacks.clear();
     mSecondaryCreatedSize.clear();
     mSecondaryAppliedLssH.clear();

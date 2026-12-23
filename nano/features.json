@@ -47,7 +47,7 @@
    "platforms": {
     "firmware": "on",
     "linux": "on",
-    "android": {"off": "planned: AL-05"}
+    "android": {"off": "an app draws on the one screen Android gives it a window on"}
    },
    "seams": ["Panels"]
   },

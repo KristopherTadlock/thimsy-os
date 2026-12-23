@@ -39,7 +39,6 @@
 #include "platform/seams/OverlayLaunch.h"
 #include "platform/seams/OverlayLayer.h"
 #include "platform/seams/PadOpen.h"
-#include "platform/seams/Panels.h"
 #include "platform/seams/PerfMode.h"
 #include "platform/seams/Radios.h"
 #include "platform/seams/SecondScreen.h"
@@ -210,10 +209,6 @@ namespace padopen {
 bool pending() { return false; }
 std::optional<std::string> take() { return std::nullopt; }
 }  // namespace padopen
-
-namespace panels {
-int builtIn() { return -1; }
-}  // namespace panels
 
 namespace perf {
 void applyMode(Mode) {}
