@@ -245,10 +245,10 @@ class Recipe(unittest.TestCase):
         on, off = block.group(1), block.group(2)
         for flag in ("opengl_core", "slang", "builtinglslang", "spirv_cross"):
             self.assertIn("--enable-" + flag, on)
-        # The system's glslang to configure, which the image does not have; the bundled one turns it on.
-        self.assertNotIn("--enable-glslang", on)
         for flag in ("opengl_core", "slang", "glslang", "spirv_cross"):
             self.assertIn("--disable-" + flag, off)
+        # It means the system's glslang to configure, which stops without its headers (CU-FIRST-IMAGE-9).
+        self.assertNotIn("--enable-glslang", on)
         self.assertIn("slang-shaders/archive", on)
         self.assertNotIn("slang-shaders", self.var("RETROARCH_EXTRA_DOWNLOADS"))
 

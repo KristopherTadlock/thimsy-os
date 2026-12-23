@@ -514,6 +514,19 @@ class CommittedRecipes(unittest.TestCase):
         mk = (LINUX / "gpl/package/thimsy-ffmpeg/thimsy-ffmpeg.mk").read_text(encoding="utf-8")
         branch = mk.split("else ifeq ($(BR2_PACKAGE_THIMSY_GST1_LIBAV),y)", 1)[1].split("\nelse", 1)[0]
         self.assertIn("--enable-avfilter", branch)
+        # FFmpeg 9.0 (libavcodec 63) has no V308, V408 or V410.
+        self.assertIn("THIMSY_FFMPEG_VERSION = 9.0\n", mk)
+        patch, = (LINUX / "gpl/patches/thimsy-gst1-libav").glob("*.patch")
+        self.assertIn("+#if LIBAVCODEC_VERSION_MAJOR < 63\n", patch.read_text(encoding="utf-8"))
+
+    def test_the_browser_selects_what_its_options_need(self):
+        # CU-FIRST-IMAGE-9: USE_GSTREAMER_GL stops configure without GStreamer's GL library, and libsoup
+        # without its TLS module builds a browser that loads no https page.
+        pkg = LINUX / "gpl/package/thimsy-wpewebkit"
+        self.assertIn("-DUSE_GSTREAMER_GL=ON", (pkg / "thimsy-wpewebkit.mk").read_text(encoding="utf-8"))
+        cfg = (pkg / "Config.in").read_text(encoding="utf-8")
+        for sym in ("GST1_PLUGINS_BASE_LIB_OPENGL", "LIBSOUP3_SSL"):
+            self.assertRegex(cfg, r"(?m)^\tselect BR2_PACKAGE_" + sym + r"\b")
 
     def test_no_core_or_emulator_needs_its_own_parts_as_libraries(self):
         """CU-FIRST-IMAGE-9: Buildroot's cmake-package builds shared libraries. SwanStation's first
