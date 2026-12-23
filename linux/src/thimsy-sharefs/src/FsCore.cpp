@@ -98,8 +98,10 @@ FsCore::Handle* FsCore::writer(const std::string& path) {
 }
 
 int FsCore::lookup(const std::string& path, Entry* out) {
-    const int64_t now = clock_();
-    switch (cache_.lookup(path, now, out)) {
+// What a server answers is kept from when the answer came: a big folder's listing can take longer
+// than the cache keeps it, and counted from the request it would have expired on arrival.
+    if (path.empty()) return -ENOENT;   // a file removed while it was open
+    switch (cache_.lookup(path, clock_(), out)) {
         case AttrCache::Lookup::Found: return 0;
         case AttrCache::Lookup::Missing: return -ENOENT;
         case AttrCache::Lookup::Unknown: break;
@@ -108,7 +110,7 @@ int FsCore::lookup(const std::string& path, Entry* out) {
         const int r = backend_.stat("/", out);
         if (r == 0) {
             out->dir = true;
-            cache_.put("/", *out, now);
+            cache_.put("/", *out, clock_());
         }
         return r;
     }
@@ -117,7 +119,7 @@ int FsCore::lookup(const std::string& path, Entry* out) {
     std::vector<Entry> list;
     const int r = backend_.list(dir, &list);
     if (r != 0) return r;
-    cache_.putListing(dir, list, now);
+    cache_.putListing(dir, list, clock_());
     const std::string name = baseName(path);
     for (const Entry& e : list) {
         if (e.name == name) {
@@ -150,15 +152,14 @@ int FsCore::getattr(const std::string& path, uint64_t fh, struct stat* st) {
 }
 
 int FsCore::readdir(const std::string& path, std::vector<Entry>* out) {
-    const int64_t now = clock_();
-    if (!cache_.listing(path, now, out)) {
+    if (!cache_.listing(path, clock_(), out)) {
         Entry self;
         int r = lookup(path, &self);
         if (r != 0) return r;
         if (!self.dir) return -ENOTDIR;
         r = backend_.list(path, out);
         if (r != 0) return r;
-        cache_.putListing(path, *out, now);
+        cache_.putListing(path, *out, clock_());
     }
     // A new file being written is the mount's before it is the server's.
     for (auto& h : handles_) {

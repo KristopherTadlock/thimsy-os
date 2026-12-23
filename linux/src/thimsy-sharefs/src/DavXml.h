@@ -51,8 +51,9 @@ struct DavQuota {
 // quota-available-bytes and quota-used-bytes instead.
 std::string propfindBody(bool quota);
 
-// False when xml is not a multistatus (no <multistatus> element). quota may be null; it is taken
-// from the first response that has it.
+// False when xml is not a whole multistatus: no <multistatus> element, or one without its end (a
+// server that failed on the way), whose missing entries would read as files that are gone. quota may
+// be null; it is taken from the first response that has it.
 bool parseMultistatus(const std::string& xml, std::vector<DavEntry>* out, DavQuota* quota);
 
 // The entries directly inside the server folder collectionPath (a decoded path, Url.h hrefPath), as

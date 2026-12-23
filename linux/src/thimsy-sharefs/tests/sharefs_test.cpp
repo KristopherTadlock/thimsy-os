@@ -26,6 +26,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -200,6 +201,7 @@ TEST(SharefsUrl, Hrefs) {
     EXPECT_EQ(childNameOf("https://nas/dav/My%20Games/a%25b.iso", "/dav/My Games"), "a%b.iso");
     EXPECT_EQ(childNameOf("/dav/My%20Games/", "/dav/My Games"), "");   // the folder itself
     EXPECT_EQ(childNameOf("/dav/My%20Games/a/b", "/dav/My Games"), "");   // deeper
+    EXPECT_EQ(childNameOf("/dav/My%20Games/a%2Fb.iso", "/dav/My Games"), "");   // no name can hold a "/"
     EXPECT_EQ(childNameOf("/other/x", "/dav/My Games"), "");
     EXPECT_EQ(childNameOf("/DAV/my%20games/X", "/dav/My Games"), "X");   // a case-blind server
     EXPECT_EQ(childNameOf("/x", "/"), "x");
@@ -269,6 +271,10 @@ TEST(SharefsDav, Multistatus) {
 
     EXPECT_FALSE(parseMultistatus("<html><body>It works</body></html>", &entries, nullptr));
     EXPECT_FALSE(parseMultistatus("", &entries, nullptr));
+    // Cut short: an error, not a folder with fewer files.
+    std::string cut = kListing;
+    cut.resize(cut.rfind("</d:multistatus>"));
+    EXPECT_FALSE(parseMultistatus(cut, &entries, nullptr));
 }
 
 TEST(SharefsDav, QuotaEntitiesAndBodies) {
@@ -414,8 +420,17 @@ TEST(SharefsCache, TooManyEntries) {
     EXPECT_EQ(c.size(), 3u);
     Entry e;
     EXPECT_TRUE(c.lookup("/new/3", 2001, &e) == AttrCache::Lookup::Found);
-    c.putListing("/more", {file("6", 1), file("7", 1)}, 2001);   // still too many: all go
-    EXPECT_EQ(c.size(), 0u);
+    c.putListing("/more", {file("6", 1), file("7", 1)}, 2001);   // still too many: the others go
+    EXPECT_EQ(c.size(), 2u);
+    EXPECT_TRUE(c.lookup("/more/6", 2001, &e) == AttrCache::Lookup::Found);
+    // A folder with more files than fit is kept whole, or every look at a file in it would list it.
+    std::vector<Entry> big;
+    for (int i = 0; i < 6; i++) big.push_back(file("rom" + std::to_string(i), 1));
+    c.putListing("/big", big, 2001);
+    EXPECT_EQ(c.size(), 6u);
+    EXPECT_TRUE(c.lookup("/big/rom0", 2001, &e) == AttrCache::Lookup::Found);
+    EXPECT_TRUE(c.lookup("/big/rom5", 2001, &e) == AttrCache::Lookup::Found);
+    EXPECT_TRUE(c.lookup("/big/rom6", 2001, &e) == AttrCache::Lookup::Missing);
 }
 
 // ---- The file system over a fake server ----------------------------------------------------------
@@ -448,6 +463,7 @@ class FakeBackend : public Backend {
         for (const auto& n : nodes) {
             if (n.first != "/" && parentPath(n.first) == dir) out->push_back(entryOf(n.first, n.second));
         }
+        if (onList) onList();
         return 0;
     }
     int read(const std::string& path, uint64_t off, size_t len, std::string* out) override {
@@ -510,6 +526,7 @@ class FakeBackend : public Backend {
     int uploads = 0;
     int dirRemovals = 0;
     bool failUploads = false;
+    std::function<void()> onList;    // as a listing is answered
 };
 
 class SharefsFs : public testing::Test {
@@ -583,6 +600,18 @@ TEST_F(SharefsFs, ReadsAhead) {
     EXPECT_EQ(fs.release(fh), 0);
     EXPECT_EQ(fs.read(fh, buf.data(), 1, 0), -EBADF);
     EXPECT_EQ(fs.open("/games", O_RDONLY, &fh), -EISDIR);
+}
+
+TEST_F(SharefsFs, ASlowListingIsKeptFromWhenItCame) {
+    server.onList = [this] { clock += 12000; };   // longer than a listing is kept
+    FsCore fs = make();
+    std::vector<Entry> l;
+    ASSERT_EQ(fs.readdir("/games", &l), 0);
+    EXPECT_EQ(server.lists, 2);   // "/" for the folder itself, then its own
+    struct stat st;
+    EXPECT_EQ(fs.getattr("/games/a.bin", 0, &st), 0);
+    EXPECT_EQ(fs.getattr("/games/missing", 0, &st), -ENOENT);
+    EXPECT_EQ(server.lists, 2);
 }
 
 TEST_F(SharefsFs, ATemporaryFileRenamedOverTheOldOne) {
