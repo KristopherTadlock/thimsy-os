@@ -9,6 +9,9 @@ host tests are in `TEST_MAPPING` presubmit.
 | `gammaos_nano_unit_tests` | `test/unit/*_test.cpp` against the pure sources: NanoTouch, NanoBidi, NanoUtf8Case, NanoJson, NanoI18n, NanoNdsBanner, NanoBiosCatalog, NanoEsdeTheme, NanoLaunch, NanoDiscs (an .m3u's discs, RetroArch's disc index file, the last disc started), NanoAppFiles, NanoBiosUtil, NanoScummvmList (ScummVM's game list as the system's games), NanoTextWrap (line breaks: Chinese, Japanese and Thai without spaces, the "..." cut, the description's line cap), NanoDisplayTarget (the display Nano draws on, the panel beside a monitor in dual screen mode, and the panel kept as display 0 while a monitor mirrors it), drastic-nano's DsScreenLayout (a DS screen at 4:3 in each window), `NanoFrameFlag.h`, the OTA version compare, the button map's model and readers (NanoButtonMap, NanoButtonMapReaders, fixtures in `test/fixtures/buttonmap/`), and RetroArch's config rewrite, launch config and hotkey provisioning (NanoRaConfig, NanoHotkeys, fixtures in `test/fixtures/retroarch/`) |
 | `gammaos_nano_json_fastmath_tests` | the NanoJson tests and `NanoFastMath_test.cpp` (JSON, shader settings, monitor rates) built `-O2 -ffast-math`, as in gammaos-nano (non-finite checks must not fold away) |
 | `gammaos_nano_archive_tests` | `test/archive/`: NanoArchive zip/7z round trips and hostile archives |
+| `gammaos_nano_filejob_tests` | `test/e2e/NanoFileJob_e2e_test.cpp`: the copy engine on a scratch tree (never overwrites, rolls back, never follows a link) |
+| `gammaos_nano_rescue_e2e_tests` | `test/e2e/NanoRescue_e2e_test.cpp`: the CPU Quick Menu beside an overlay that has stopped |
+| `gammaos_nano_bios_e2e_tests` | `test/e2e/NanoBiosWorker_e2e_test.cpp`: the BIOS installer's worker on a fixture /data and card |
 | `gammaos_nano_i18n_check` | `test/i18n_check.py`: every `ps3xmb/i18n/*.json` has every key, the same placeholders as the English key, no duplicate keys |
 | `nano_bootlogo_golden_test` | `test/bootlogo/`: `nano-bootlogo` draws `bootscreen/thimsy.svg` with Roboto at 1280x720 and 640x480, with and without a status line, exactly as the checked-in `.sha256` files say |
 | `gammaos_nano_buttonmap_tests` | `test/buttonmap/NanoButtonMapLayout_test.cpp`: the button map's layout at 11 screen sizes (panel rule, font floor, nothing clipped or overlapping, every row shown), and the navigation and touch state machine (NanoButtonMapNav) |
@@ -24,9 +27,11 @@ From the tree root, after the usual `source build/envsetup.sh` and `lunch`:
 
 ```sh
 m gammaos_nano_unit_tests gammaos_nano_json_fastmath_tests gammaos_nano_archive_tests \
+  gammaos_nano_filejob_tests gammaos_nano_rescue_e2e_tests gammaos_nano_bios_e2e_tests \
   gammaos_nano_i18n_check nano_bootlogo_golden_test gammaos_sharecfg_tests \
   gammaos_nano_buttonmap_tests nano_buttonmap_golden_test
 atest --host gammaos_nano_unit_tests gammaos_nano_json_fastmath_tests gammaos_nano_archive_tests \
+  gammaos_nano_filejob_tests gammaos_nano_rescue_e2e_tests gammaos_nano_bios_e2e_tests \
   gammaos_nano_i18n_check nano_bootlogo_golden_test gammaos_sharecfg_tests \
   gammaos_nano_buttonmap_tests nano_buttonmap_golden_test
 ```
