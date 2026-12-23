@@ -97,3 +97,53 @@ TEST(OtaRules, ProgressCountsAsAlive) {
     EXPECT_FALSE(w.gone(false, 11, 109000 + FlasherWatch::kGoneMs));
     EXPECT_TRUE(w.gone(false, 11, 109001 + FlasherWatch::kGoneMs));
 }
+
+// ---- Android's package while it is unpacked ----
+
+TEST(OtaRules, APackageTheFlasherHasIsKeptWhenNanoStarts) {
+    EXPECT_TRUE(nanoota::flasherHasPackage("running", ""));
+    EXPECT_TRUE(nanoota::flasherHasPackage("", "1"));        // asked for, init has not started it yet
+    EXPECT_TRUE(nanoota::flasherHasPackage("stopped", "1"));
+    EXPECT_FALSE(nanoota::flasherHasPackage("", ""));        // after a restart of the device
+    EXPECT_FALSE(nanoota::flasherHasPackage("stopped", ""));
+}
+
+TEST(OtaRules, AMemberStaysInThePackageFolder) {
+    EXPECT_TRUE(nanoota::safeMemberName("manifest.json"));
+    EXPECT_TRUE(nanoota::safeMemberName("images/system..img"));
+    EXPECT_FALSE(nanoota::safeMemberName(""));
+    EXPECT_FALSE(nanoota::safeMemberName("/data/x"));
+    EXPECT_FALSE(nanoota::safeMemberName("../x"));
+    EXPECT_FALSE(nanoota::safeMemberName("images/../../x"));
+    EXPECT_FALSE(nanoota::safeMemberName("images/.."));
+    EXPECT_FALSE(nanoota::safeMemberName("images\\x"));
+    EXPECT_FALSE(nanoota::safeMemberName(std::string("a\0b", 3)));
+}
+
+TEST(OtaRules, SizesThatWouldWrapStayTooBig) {
+    EXPECT_EQ(5u, nanoota::addSizes(2, 3));
+    EXPECT_EQ(UINT64_MAX, nanoota::addSizes(UINT64_MAX - 1, 2));
+    EXPECT_EQ(UINT64_MAX, nanoota::addSizes(UINT64_MAX, 64u << 20));
+    EXPECT_EQ(UINT64_MAX, nanoota::addSizes(UINT64_MAX - 1, 1));
+}
+
+TEST(OtaRules, PercentHoldsForEverySize) {
+    EXPECT_EQ(100, nanoota::percentOf(0, 0));
+    EXPECT_EQ(0, nanoota::percentOf(0, 200));
+    EXPECT_EQ(50, nanoota::percentOf(100, 200));
+    EXPECT_EQ(99, nanoota::percentOf(199, 200));
+    EXPECT_EQ(100, nanoota::percentOf(300, 200));
+    EXPECT_EQ(50, nanoota::percentOf(UINT64_MAX / 2, UINT64_MAX));
+}
+
+TEST(OtaRules, AFileLongerShorterOrOtherThanTheZipSaysIsRefused) {
+    nanoota::MemberCheck good(10, 0x1234);
+    EXPECT_TRUE(good.take(4));
+    EXPECT_FALSE(good.whole(0x1234));   // cut off
+    EXPECT_TRUE(good.take(6));
+    EXPECT_TRUE(good.whole(0x1234));
+    EXPECT_FALSE(good.whole(0x1235));   // whole in length, damaged on the card
+    EXPECT_FALSE(good.take(1));         // more than the space check counted
+    nanoota::MemberCheck empty(0, 0);
+    EXPECT_TRUE(empty.whole(0));
+}

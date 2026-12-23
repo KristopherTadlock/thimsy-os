@@ -111,7 +111,7 @@ OtaUnpackStatus otaUnpackPackage(const std::string& zip, const std::function<boo
 void otaRemovePackage();
 
 // Startup: delete a package a failed or abandoned update left behind, unless the flasher is
-// running (it may still be reading it).
+// running or was asked for since the device started (it may still be reading it).
 void otaDropStalePackage();
 
 }  // namespace nano

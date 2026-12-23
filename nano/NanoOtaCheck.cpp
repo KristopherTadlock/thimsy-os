@@ -34,6 +34,7 @@
 //   bgN/bvN/bvS build suffix). If either prop is empty the check is skipped, matching Java.
 
 #include "NanoOtaCheck.h"
+#include "NanoOtaRules.h"
 
 #include <android-base/properties.h>
 #include <android/log.h>
@@ -55,6 +56,7 @@
 #include <string>
 #include <vector>
 
+#include <zlib.h>
 #include <ziparchive/zip_archive.h>
 
 #define NOC_TAG "GammaOSNano"
@@ -652,21 +654,6 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
 
 // ---- Storage-media package: unpacked to the private folder before it is confirmed --------
 
-// A zip member name that stays inside the package folder.
-static bool safeMemberName(const std::string& n) {
-    if (n.empty() || n[0] == '/' || n.find('\\') != std::string::npos || n.find('\0') != std::string::npos)
-        return false;
-    size_t i = 0;
-    while (i <= n.size()) {
-        size_t e = n.find('/', i);
-        if (e == std::string::npos) e = n.size();
-        const std::string seg = n.substr(i, e - i);
-        if (seg == "..") return false;
-        i = e + 1;
-    }
-    return true;
-}
-
 namespace {
 struct UnpackSink {
     int fd;
@@ -675,12 +662,16 @@ struct UnpackSink {
     const std::function<void(int)>* progress;
     int lastPct;
     bool stopped;
+    nanoota::MemberCheck file;   // the one being written
+    uLong crc;
 };
 }  // namespace
 
 static bool unpackWrite(const uint8_t* buf, size_t len, void* cookie) {
     UnpackSink& s = *static_cast<UnpackSink*>(cookie);
     if (*s.cancelled && (*s.cancelled)()) { s.stopped = true; return false; }
+    if (!s.file.take(len)) return false;
+    s.crc = crc32(s.crc, buf, (uInt)len);
     size_t off = 0;
     while (off < len) {
         const ssize_t n = write(s.fd, buf + off, len - off);
@@ -689,7 +680,7 @@ static bool unpackWrite(const uint8_t* buf, size_t len, void* cookie) {
         off += (size_t)n;
     }
     s.done += len;
-    const int pct = s.total ? (int)(s.done * 100 / s.total) : 100;
+    const int pct = nanoota::percentOf(s.done, s.total);
     if (pct != s.lastPct && *s.progress) { s.lastPct = pct; (*s.progress)(pct); }
     return true;
 }
@@ -715,9 +706,9 @@ OtaUnpackStatus otaUnpackPackage(const std::string& zip, const std::function<boo
         int32_t r;
         while ((r = Next(cookie, &m.e, &m.name)) == 0) {
             if (!m.name.empty() && m.name.back() == '/') continue;   // folders are made as needed
-            if (!safeMemberName(m.name)) { bad = true; break; }
+            if (!nanoota::safeMemberName(m.name)) { bad = true; break; }
             if (m.name == "manifest.json") manifest = true;
-            total += m.e.uncompressed_length;
+            total = nanoota::addSizes(total, m.e.uncompressed_length);
             members.push_back(m);
         }
         if (r < -1) bad = true;
@@ -735,23 +726,33 @@ OtaUnpackStatus otaUnpackPackage(const std::string& zip, const std::function<boo
     otaRemovePackage();
     mkdir(kOtaDir, 0700);
     chmod(kOtaDir, 0700);
-    mkdir(kPackageDir, 0700);
+    // Made here, so it is new, empty and Nano's own. One that is still there could not be removed, and what
+    // is left in it would go to the flasher with the new package.
+    if (mkdir(kPackageDir, 0700) != 0) {
+        NOC_E("ota: could not make %s anew: %s", kPackageDir, strerror(errno));
+        CloseArchive(za);
+        return st;   // Failed
+    }
     struct statvfs vfs{};
     const uint64_t margin = 64ull << 20;   // room for the flasher's log and staging files
     if (statvfs(kOtaDir, &vfs) == 0) {
         const uint64_t avail = (uint64_t)vfs.f_bavail * vfs.f_frsize;
-        if (total + margin > avail) {
+        const uint64_t need = nanoota::addSizes(total, margin);
+        if (need > avail) {
             CloseArchive(za);
             st.result = OtaUnpackResult::NoSpace;
-            st.needBytes = total + margin;
+            st.needBytes = need;
             st.freeBytes = avail;
             return st;
         }
     }
 
-    UnpackSink sink{-1, 0, total, &cancelled, &progress, -1, false};
+    UnpackSink sink{-1, 0, total, &cancelled, &progress, -1, false, nanoota::MemberCheck(0, 0), 0};
     bool ok = true;
     for (const Member& m : members) {
+        if (cancelled && cancelled()) { sink.stopped = true; ok = false; break; }   // an empty file writes nothing
+        sink.file = nanoota::MemberCheck(m.e.uncompressed_length, m.e.crc32);
+        sink.crc = crc32(0L, Z_NULL, 0);
         const std::string out = std::string(kPackageDir) + "/" + m.name;
         for (size_t sl = out.find('/', strlen(kPackageDir) + 1); sl != std::string::npos; sl = out.find('/', sl + 1))
             mkdir(out.substr(0, sl).c_str(), 0700);
@@ -759,7 +760,7 @@ OtaUnpackStatus otaUnpackPackage(const std::string& zip, const std::function<boo
         if (sink.fd < 0) { ok = false; break; }
         const int32_t r = ProcessZipEntryContents(za, &m.e, unpackWrite, &sink);
         const bool closed = close(sink.fd) == 0;
-        if (r != 0 || !closed) { ok = false; break; }
+        if (r != 0 || !closed || !sink.file.whole((uint32_t)sink.crc)) { ok = false; break; }
     }
     CloseArchive(za);
     if (ok) sync();
@@ -779,7 +780,8 @@ void otaRemovePackage() {
 }
 
 void otaDropStalePackage() {
-    if (android::base::GetProperty("init.svc.gammaos-ota", "") == "running") return;
+    if (nanoota::flasherHasPackage(android::base::GetProperty("init.svc.gammaos-ota", ""),
+                                   android::base::GetProperty("sys.gammaos.ota.prestage", ""))) return;
     if (fileExists(kPackageDir)) removeTree(kPackageDir);
 }
 

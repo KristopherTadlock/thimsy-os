@@ -14,8 +14,9 @@
  * limitations under the License.
  */
 
-// System Update's rules that need no device (NanoMenuOta.cpp, platform/firmware/Updater.cpp): which
-// files its browser lists, and when Android's flasher counts as gone.
+// System Update's rules that need no device (NanoMenuOta.cpp, NanoOtaCheck.cpp,
+// platform/firmware/Updater.cpp): which files its browser lists, when Android's flasher counts as gone, and
+// what an Android package's files are held to while they are unpacked.
 #pragma once
 
 #include <algorithm>
@@ -81,6 +82,56 @@ class FlasherWatch {
     int64_t mAliveMs = 0;
     int mPercent = 0;
     bool mSeen = false;
+};
+
+// ---- Android's package, unpacked before it is confirmed (NanoOtaCheck.cpp, otaUnpackPackage) ----
+
+// Whether an unpacked package belongs to the flasher and must be left alone by a Nano that starts: its
+// service runs, or Nano has asked init to start it (the key is empty again after a restart of the device).
+inline bool flasherHasPackage(const std::string& service, const std::string& prestage) {
+    return service == "running" || prestage == "1";
+}
+
+// A zip member's name that stays inside the package folder.
+inline bool safeMemberName(const std::string& n) {
+    if (n.empty() || n[0] == '/' || n.find('\\') != std::string::npos || n.find('\0') != std::string::npos)
+        return false;
+    size_t i = 0;
+    while (i <= n.size()) {
+        size_t e = n.find('/', i);
+        if (e == std::string::npos) e = n.size();
+        const std::string seg = n.substr(i, e - i);
+        if (seg == "..") return false;
+        i = e + 1;
+    }
+    return true;
+}
+
+// The sizes are the zip's own word: a sum of them stops at the top instead of starting again at 0.
+inline uint64_t addSizes(uint64_t a, uint64_t b) { return a > UINT64_MAX - b ? UINT64_MAX : a + b; }
+
+inline int percentOf(uint64_t done, uint64_t total) {
+    if (done >= total) return 100;
+    return total > UINT64_MAX / 100 ? (int)(done / (total / 100)) : (int)(done * 100 / total);
+}
+
+// One file while it is unpacked, held to what the zip says of it. libziparchive looks at the length only
+// after the last byte, and never at the checksum.
+class MemberCheck {
+ public:
+    MemberCheck(uint64_t size, uint32_t crc) : mSize(size), mCrc(crc) {}
+    // The next n bytes may be written: the file is not longer than the space check counted.
+    bool take(uint64_t n) {
+        if (n > mSize - mDone) return false;
+        mDone += n;
+        return true;
+    }
+    // All of it came out, and it is what was packed.
+    bool whole(uint32_t crc) const { return mDone == mSize && crc == mCrc; }
+
+ private:
+    uint64_t mSize, mDone = 0;
+    uint32_t mCrc;
 };
 
 }  // namespace nanoota
