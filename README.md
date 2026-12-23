@@ -2648,7 +2648,8 @@ monitor's modes are built from the patch with `g++`
 the display arrangement's Java check from the patch with `javac`. The menu's
 screen timeout (`tests/unit/test_screen_timeout.py`) builds its two host gtests
 and its Java check the same way. Tests skip when what they need is missing; with
-`THIMSY_NEED_USERNS=1` (as on GitHub) the mod and `setup.sh` tests fail instead.
+`THIMSY_NEED_USERNS=1` (as on GitHub) the mod and `setup.sh` tests fail instead,
+and with `THIMSY_NEED_JAVA=1` the Java checks do.
 
 ### Boot time
 

@@ -59,12 +59,15 @@ jobs:
       - name: Quick tests
         env:
           THIMSY_NEED_USERNS: 1   # the mod tests fail, not skip, without them or a tool they need
+          THIMSY_NEED_JAVA: 1     # the Java checks fail, not skip, without the runner image's JDK
         run: tests/run.sh quick
 
       # A suite that failed does not hold the next ones back: one run names every fault. The job fails
       # either way.
       - name: Nano tree tests
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        env:
+          THIMSY_NEED_JAVA: 1
         run: tests/run.sh nano
 
       - name: Linux tests
