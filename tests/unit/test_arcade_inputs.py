@@ -36,13 +36,16 @@ def fixture(name):
 
 
 def parse_table(text):
-    """(headers, layouts, rows) of a table, checking its shape as Nano's reader does."""
+    """(headers, layouts, rows) of a table, sorted and with no header twice (the reader would take the last).
+    Whether Nano's reader takes every line is checked by the reader itself: ArcadeTable.EveryShippedLineIsRead
+    in nano/test/unit/NanoButtonMapArcade_test.cpp."""
     headers, layouts, rows = {}, {}, {}
     last = None
     for line in text.split("\n")[:-1]:
         if line.startswith("#"):
             assert last is None, "a header line after a game line: %r" % line
             parts = line[1:].split("\t")
+            assert parts[0] not in headers and (parts[0] != "layout" or parts[1] not in layouts), "twice: %r" % line
             if parts[0] == "layout":
                 layouts[parts[1]] = parts[2].split(",")
             else:
@@ -265,9 +268,43 @@ class Committed(util.TestCase):
         self.assertEqual(["y", "x", "a", "b", "l", "r"], on("samsho4"))
         self.assertEqual(["y", "l", "x", "b", "a", "r"], on("mk2"))
         self.assertEqual(["y", "x", "b", "a", "l", "r"], on("tekken3"))
+        self.assertEqual(["b", "a", "y", "x", "l", "r"], on("tmnt"))   # no profile of its own, as most games
         self.assertEqual(["=puckman"], rows["pacman"])
         self.assertEqual("4", rows["puckman"][3])
         self.assertEqual("neogeo", rows["kof98"][1])
+
+    # The popular games (survey/popular.txt) a core's table gives no button names. One that joins them has
+    # lost its names; one that leaves is a gain (take it off the list).
+    NAMELESS = {
+        "mamearcade": {"rbff2", "ddragon", "asteroid"},
+        "fbneo": {"kinst", "rbff2", "simpsons", "ddragon", "ddragon2", "nbajam"},
+        # Its RetroArch names use Capcom's punch and kick words otherwise, so FinalBurn Neo's stay out.
+        "mame2003_plus": {"ssf2t", "sfa", "sfa2", "sfa3", "xmcota", "msh", "xmvsf", "mshvsf", "mvsc", "vsav", "dstlk",
+                          "rbff2", "simpsons", "ddragon", "ddragon2", "goldnaxe", "snowbros", "rtype", "asteroid",
+                          "outrun"},
+    }
+
+    def test_popular_games_are_there_with_their_names(self):
+        """A regenerated table that lost a game people play, or its names, shows "Button 1" on the map."""
+        cov = load(os.path.join("survey", "names_coverage"))
+        games = re.sub(r"#.*", "", util.slurp(os.path.join(TOOLS, "survey", "popular.txt"), text=True)).split()
+        found = cov.popular(TABLES, games)
+        for core, known in self.NAMELESS.items():
+            with self.subTest(core):
+                self.assertEqual([], [g for g in games if found[(core, g)] == "-"], "not in the table")
+                self.assertEqual(set(), {g for g in games if found[(core, g)] in ("generic", "count only")} - known)
+
+    # The games MAME 2003-Plus numbers otherwise than MAME 0.289, with the names on its own buttons
+    # (OWNER_DECISIONS_44.md rr2-4; hiryuken is shangkid's set and sformula tail2nos's). A game that joins
+    # them gets its line here once its order was looked at.
+    RENUMBERED = {
+        **dict.fromkeys(("mk", "mk2"), "Low Punch|Low Kick|High Punch|High Kick|Block|Block 2"),
+        "mk3": "Low Punch|Low Kick|High Punch|High Kick|Block|Run",
+        **dict.fromkeys(("blitz", "blitz2k", "blitz99"), "Turbo|A|B"),
+        "shangkid": "Kick|Punch",
+        "tail2nos": "Accelerate (standard BD)|Brake (standard BD)",
+        "wrally": "Gear Shift|",
+    }
 
     def test_only_allowed_files_from_allowed_sources(self):
         """D4-D6: nothing from controls.ini / controls.xml / colors.ini, ArcadeDB, ScreenScraper,
@@ -294,7 +331,7 @@ class Committed(util.TestCase):
         self.assertNotIn("B1: ", text)
         _, _, m2003_rows = self.table("mame2003_plus.tsv")
         _, _, mame_rows = self.table("mame.tsv")
-        both, renumbered = 0, []
+        both, renumbered = 0, {}
         thimsy = lambda f: len(f) > 7 and "names=thimsy" in f[7].split(";")  # noqa: E731
         for set_, fields in m2003_rows.items():
             if thimsy(fields) or thimsy(mame_rows.get(set_, [])):
@@ -305,11 +342,10 @@ class Committed(util.TestCase):
                     # Put on MAME 2003-Plus's own button numbers where it numbers them differently, proven
                     # by position (review44 round 2, rr2-4: mk, mk2, mk3 ...): the same names.
                     self.assertEqual(sorted(mame_rows[set_][6].split("|")), sorted(mine.split("|")), set_)
-                    renumbered.append(set_)
+                    renumbered[set_] = fields[6]
                 both += 1
         self.assertGreater(both, 200)
-        self.assertIn("mk2", renumbered)
-        self.assertLess(len(renumbered), 20, renumbered)
+        self.assertEqual(self.RENUMBERED, renumbered)
 
     def test_generator_pins_match_the_headers(self):
         pins = merge.read_pins(os.path.join(TOOLS, "pins.txt"))
@@ -318,7 +354,9 @@ class Committed(util.TestCase):
             self.assertEqual(["%s %s" % (pins[core]["repo"], pins[core]["commit"])], headers["upstream"])
             self.assertEqual([pins[core]["soSize"]], headers["soSize"])
         text = util.slurp(os.path.join(TOOLS, "fetch_sources.sh"), text=True)
-        self.assertEqual(8, len(re.findall(r"\|[0-9a-f]{64}\"$", text, re.M)))
+        files = re.search(r"^FILES=\(\n(.*?)^\)$", text, re.M | re.S).group(1).splitlines()
+        for line in files:   # each with the hash it is checked by
+            self.assertRegex(line, r"^  \"[^|]+\|https://[^|]+\|[0-9a-f]{64}\"$")
 
     @util.slow
     def test_regenerated_tables_match(self):
@@ -343,6 +381,9 @@ class Committed(util.TestCase):
             merge.main([core, src, out, "--lock", LOCK, "--fbneo-table", os.path.join(TABLES, "fbneo.tsv")])
             self.assertEqual(hashlib.sha256(util.slurp(out)).hexdigest(),
                              hashlib.sha256(util.slurp(os.path.join(TABLES, name))).hexdigest(), name)
+        if len(cores) < len(TABLE_CORES):
+            self.skipTest("the MAME tables match; fbneo.tsv was not compared: no work/arcade-inputs/fbneo_dump.txt "
+                          "(tools/arcade-inputs/fbneo/build_fbneo_dump.sh)")
 
 
 def fb_layouts():
@@ -438,12 +479,13 @@ class FbneoTable(util.TestCase):
         self.assertEqual("cb9529c145dd1f0cab2b0bd708edf6b3d1ba6e48c4d667ffadb9e2014933b648",
                          hashlib.sha256(data).hexdigest())
         notice = util.slurp(os.path.join(util.ROOT, "NOTICE"), text=True)
-        for raw in data.split(b"\n"):
+
+        def text_of(raw):   # the licence mixes the two encodings
             try:
-                line = raw.decode("utf-8")
+                return raw.decode("utf-8")
             except UnicodeDecodeError:
-                line = raw.decode("latin-1")
-            self.assertIn(line, notice)
+                return raw.decode("latin-1")
+        self.assertIn("\n".join(map(text_of, data.split(b"\n"))).strip("\n"), notice)   # whole and in order
         self.assertIn("fbneo.tsv", notice)
         links = re.compile(r"https?://\S*(patreon|ko-fi|paypal|buymeacoffee|liberapay|opencollective|donat)", re.I)
         for name in ("README.md", "NOTICE", "ATTRIBUTION.md"):
@@ -1043,6 +1085,16 @@ class NamesInTheTables(util.TestCase):
         self.assertIn("names=fbneo:ffight", t["mame2003_plus.tsv"]["ffight"][7])
         self.assertNotIn("names=fbneo", "\t".join(t["mame2003_plus.tsv"]["ssf2t"]))   # Capcom's punch group
 
+    # Where a core numbers a game's buttons otherwise than MAME 0.289, by where each reads them
+    # (button_order.py). Any other order is a mistake, or a line for here once it was looked at.
+    OTHER_ORDER = {
+        ("mame2003_plus.tsv", "nemesis"): "Missile|Shoot|Power-Up",
+        ("fbneo.tsv", "goldnaxe"): "Magic|Attack|Jump",
+        ("fbneo.tsv", "shinobi"): "Magic|Attack|Jump",
+        ("fbneo.tsv", "wboysys2"): "Jump|Attack",
+        ("fbneo.tsv", "wboysys2a"): "Jump|Attack",
+    }
+
     def test_thimsys_names_in_each_core(self):
         t = self.tables()
         names = merge.read_thimsy_names()
@@ -1058,7 +1110,7 @@ class NamesInTheTables(util.TestCase):
                 e = names.get(set_) or names.get(f[0])
                 with self.subTest(table=name, set=set_):
                     self.assertIsNotNone(e)
-                    if name == "mame.tsv":
-                        self.assertEqual(e["labels"], f[6].split("|"))
-                    else:
-                        self.assertEqual(sorted(e["labels"]), sorted(f[6].split("|")))
+                    want = "|".join(e["labels"])
+                    if name != "mame.tsv":
+                        want = self.OTHER_ORDER.get((name, set_), want)
+                    self.assertEqual(want, f[6])
