@@ -15,7 +15,8 @@ String formatBytes(int bytes) {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   var v = bytes.toDouble();
   var u = 0;
-  while (v >= 1000 && u < units.length - 1) {
+  // From 999.5 on it would be shown as 1000 of this unit.
+  while (v >= 999.5 && u < units.length - 1) {
     v /= 1000;
     u++;
   }
@@ -616,15 +617,6 @@ ErrorEvent errorEventOf(Object error) => error is EngineException
     ? error.event
     : ErrorEvent(code: 'internal', message: '$error');
 
-/// Text for an error caught from a one-shot engine call: its title and
-/// hint (the English message is left to "Details").
-String describeError(AppLocalizations l, Object error) {
-  final e = errorEventOf(error);
-  final hint = errorHint(l, e);
-  final title = errorTitle(l, e);
-  return hint == null || hint.isEmpty ? title : '$title\n$hint';
-}
-
 /// An expandable "Details" holding the engine's English message.
 class ErrorDetails extends StatelessWidget {
   final String text;
@@ -764,7 +756,7 @@ class ErrorNotice extends StatelessWidget {
     final heading = title ?? own;
     final hint = errorHint(l, error);
     final details = errorDetails(error);
-    final shown = details == own || error.local ? null : details;
+    final shown = details == own ? null : details;
     final logPath = run?.logPath;
     return Notice(
       icon: icon,
@@ -791,7 +783,8 @@ class ErrorNotice extends StatelessWidget {
         children: [
           ?action,
           if (logPath != null) OpenLogFolderButton(logPath),
-          CopyDetailsButton(run: run),
+          // A one-shot call has no run: the error itself is copied.
+          CopyDetailsButton(run: run ?? (RunState()..apply(error))),
         ],
       ),
     );
@@ -913,7 +906,12 @@ String spaceProblemText(
 }) => switch (reason) {
   'fat32' => l.spaceFat32,
   'probe_failed' => l.spaceProbeFailed,
-  _ => l.spaceBody(formatBytes(need), formatBytes(free), drive),
+  // A full drive has 0 bytes free, which is not "unknown".
+  _ => l.spaceBody(
+    formatBytes(need),
+    free > 0 ? formatBytes(free) : '0 B',
+    drive,
+  ),
 };
 
 /// macOS on Apple silicon asks before a new USB accessory may connect, and
