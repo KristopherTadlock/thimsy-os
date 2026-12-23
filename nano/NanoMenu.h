@@ -2568,19 +2568,24 @@ private:
     // esdeDrawHelp at the bottom help bar when the menu is open, matching the control's help bar.
     void esdeMenuBuildHelpPrompts(std::vector<std::pair<std::string, std::string>>& out) const;
     // Theme downloader: fetch a themes list, install a chosen theme (zip archive of the repo)
-    // under the data theme root, on a detached worker polled per frame. See NanoMenuEsdeMenu.cpp.
-    std::vector<EsdeDlEntry> mEsdeDlList;
-    std::mutex               mEsdeDlMutex;      // guards mEsdeDlList swap from the worker
+    // under the data theme root, on a worker polled per frame. See NanoMenuEsdeMenu.cpp.
+    // The worker holds what it uses and never this object: ~NanoMenu lets go of one still at work, and
+    // it writes here for as long as the process lives (CU-FIRST-IMAGE-7).
+    struct EsdeDlShared {
+        std::mutex mu;                        // guards list and error
+        std::vector<EsdeDlEntry> list;
+        std::string error;
+        std::atomic<bool> fetching{false};
+        std::atomic<bool> installing{false};
+        std::atomic<bool> done{false};        // a worker finished; join + refresh on the UI thread
+        std::atomic<int>  progress{0};        // 0..100 for the active install
+    };
+    const std::shared_ptr<EsdeDlShared> mEsdeDl = std::make_shared<EsdeDlShared>();
     std::thread              mEsdeDlThread;
-    std::atomic<bool>        mEsdeDlFetching{false};
-    std::atomic<bool>        mEsdeDlInstalling{false};
-    std::atomic<bool>        mEsdeDlDone{false};   // a worker finished; join + refresh on the UI thread
-    std::atomic<int>         mEsdeDlProgress{0};   // 0..100 for the active install
-    std::string              mEsdeDlError, mEsdeDlInstalledName;
+    std::string              mEsdeDlInstalledName;
     int                      mEsdeDlSel = 0, mEsdeDlScroll = 0;
     void esdeDlStartFetch();
     void esdeDlStartInstall(const EsdeDlEntry& e);
-    std::string esdeDlDoInstall(const EsdeDlEntry& e);   // worker body; returns "" or an error
     void esdeDlTick();
     std::vector<int> mEsdeSysList;                // enabled + non-empty system indices (reused)
     std::map<std::string, GLuint> mEsdeTexCache;  // theme image path -> GL texture

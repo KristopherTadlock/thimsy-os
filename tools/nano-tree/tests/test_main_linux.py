@@ -65,6 +65,17 @@ class MainLinux(unittest.TestCase):
         self.assertIn('"/run/thimsy/log/nano/nano.log"', text)
         self.assertIn("int gEarlyDrmFd = -1;", text, "main.cpp's global, read by NanoMenu.cpp")
 
+    def test_nothing_waits_once_the_menu_is_freed(self):
+        # Threads ~NanoMenu leaves behind read the menu until the process ends. A parked copy can take
+        # 15 s to close: that wait goes before nano.clear(), and only the hand-off after it.
+        text = _read(MAIN_LINUX)
+        body = text[text.index("int main("):]
+        order = ["nano->join();", "nanolinux::launcher::settleParked();", "nano.clear();",
+                 "nanolinux::launcher::leaveQueued(&gamePid);", "nanocompat::endProcess("]
+        pos = [body.find(s) for s in order]
+        self.assertNotIn(-1, pos, "main_linux.cpp lacks one of %s" % order)
+        self.assertEqual(pos, sorted(pos), "main_linux.cpp must end the menu in this order: %s" % order)
+
 
 def _function(text: str, head: str) -> str:
     """The body of the function whose definition starts with HEAD (up to the first line "}")."""

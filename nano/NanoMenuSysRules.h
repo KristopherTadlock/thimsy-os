@@ -80,12 +80,14 @@ inline bool restoreDefaultsConfirmErases(int answer, bool wired) {
 }
 
 // The confirm's text: what goes and what stays, where Yes erases (Linux); else the template's own,
-// Android's, unchanged until its row erases too (CU-FIRST-IMAGE-4). In ps3xmb/i18n as this literal.
+// Android's, unchanged until its row erases too (CU-FIRST-IMAGE-4). PortMaster's ports are listed as
+// games but are on the data partition (/roms/ports is a link to /storage/ports), so they go. In
+// ps3xmb/i18n as this literal.
 inline const char* restoreDefaultsText(const char* templateText, bool wired) {
     return wired
         ? "Erases the settings and data stored on this system, then restarts it.\n\n"
             "This includes Wi-Fi networks, paired Bluetooth devices, passwords, "
-            "emulator settings, and the saves and files in internal storage. "
+            "emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. "
             "Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?"
         : templateText;
 }

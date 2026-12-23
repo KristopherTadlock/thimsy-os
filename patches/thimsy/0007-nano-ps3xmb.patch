@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..a7266470ea7 100644
+index 727476b8ab2..cab09728bde 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -22,6 +22,7 @@
@@ -248,7 +248,7 @@ index 727476b8ab2..a7266470ea7 100644
 - "Restore GammaOS System": "GammaOS システムを復元",
 + "Restore Thimsy System": "Thimsy システムを復元",
   "Restore PS3\" System": "PS3 システムを復元",
-+ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "このシステムに保存されている設定とデータを消去し、再起動します。\n\nWi-Fiネットワーク、ペアリング済みのBluetooth機器、パスワード、エミュレーターの設定、内部ストレージのセーブデータとファイルが含まれます。ゲームドライブやカードにあるゲームと、その横にあるセーブデータは残ります。\n続行しますか?",
++ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "このシステムに保存されている設定とデータを消去し、再起動します。\n\nWi-Fiネットワーク、ペアリング済みのBluetooth機器、パスワード、エミュレーターの設定、PortMasterの移植ゲームとそのセーブデータ、内部ストレージのセーブデータとファイルが含まれます。ゲームドライブやカードにあるゲームと、その横にあるセーブデータは残ります。\n続行しますか?",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "システムソフトウェアをデフォルト設定に復元します。\n\nすべてのシステム設定がデフォルト値に復元されます。\n続行しますか?",
   "Resume": "再開",
   "Resume Audio Player": "オーディオプレーヤーを再開",
@@ -2568,7 +2568,7 @@ index 727476b8ab2..a7266470ea7 100644
 + "%s Menu": "%sメニュー"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..902002b19c4 100644
+index 88e9a1716f1..a20cccba528 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -22,6 +22,7 @@
@@ -2817,7 +2817,7 @@ index 88e9a1716f1..902002b19c4 100644
 - "Restore GammaOS System": "GammaOS 시스템 복원",
 + "Restore Thimsy System": "Thimsy 시스템 복원",
   "Restore PS3\" System": "PS3\" 시스템 복원",
-+ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "이 시스템에 저장된 설정과 데이터를 지운 다음 다시 시작합니다.\n\nWi-Fi 네트워크, 페어링된 Bluetooth 기기, 비밀번호, 에뮬레이터 설정, 내부 저장소의 세이브와 파일이 포함됩니다. 게임 드라이브나 카드에 있는 게임과 그 옆에 있는 세이브는 유지됩니다.\n계속하시겠습니까?",
++ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "이 시스템에 저장된 설정과 데이터를 지운 다음 다시 시작합니다.\n\nWi-Fi 네트워크, 페어링된 Bluetooth 기기, 비밀번호, 에뮬레이터 설정, PortMaster 포트와 그 세이브, 내부 저장소의 세이브와 파일이 포함됩니다. 게임 드라이브나 카드에 있는 게임과 그 옆에 있는 세이브는 유지됩니다.\n계속하시겠습니까?",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "시스템 소프트웨어를 기본 설정으로 복원합니다.\n\n모든 시스템 설정이 기본값으로 복원됩니다.\n계속하시겠습니까?",
   "Resume": "계속하기",
   "Resume Audio Player": "오디오 플레이어 재개",
@@ -5138,7 +5138,7 @@ index 88e9a1716f1..902002b19c4 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..38e4063a072
+index 00000000000..1284ab8308e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 @@ -0,0 +1,4130 @@
@@ -7033,7 +7033,7 @@ index 00000000000..38e4063a072
 + "Restore Defaults": "Gjenopprett standarder",
 + "Restore Thimsy System": "Gjenopprett Thimsy-systemet",
 + "Restore Natural": "Gjenopprett naturlig",
-+ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Sletter innstillingene og dataene som er lagret på dette systemet, og starter det på nytt.\n\nDette omfatter Wi-Fi-nettverk, parede Bluetooth-enheter, passord, emulatorinnstillinger og lagrede spill og filer i intern lagring. Spill på spillstasjonen eller et kort, og lagringene ved siden av dem, beholdes.\nVil du fortsette?",
++ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Sletter innstillingene og dataene som er lagret på dette systemet, og starter det på nytt.\n\nDette omfatter Wi-Fi-nettverk, parede Bluetooth-enheter, passord, emulatorinnstillinger, PortMaster-porter med lagringene deres og lagrede spill og filer i intern lagring. Spill på spillstasjonen eller et kort, og lagringene ved siden av dem, beholdes.\nVil du fortsette?",
 + "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Gjenoppretter systemprogramvaren til standardinnstillingene.\n\nAlle systeminnstillinger gjenopprettes til standardverdiene.\nVil du fortsette?",
 + "Resume": "Fortsett",
 + "Resume Audio Player": "Gjenoppta lydspiller",
@@ -9273,7 +9273,7 @@ index 00000000000..38e4063a072
 + "%s Menu": "%s-meny"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..e317d340eb9 100644
+index 4b29a41811b..2206b3608d2 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -22,6 +22,7 @@
@@ -9522,7 +9522,7 @@ index 4b29a41811b..e317d340eb9 100644
 - "Restore GammaOS System": "GammaOS-systeem herstellen",
 + "Restore Thimsy System": "Thimsy-systeem herstellen",
   "Restore PS3\" System": "PS3\"-systeem herstellen",
-+ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Wist de instellingen en gegevens op dit systeem en start het daarna opnieuw op.\n\nDit omvat wifi-netwerken, gekoppelde Bluetooth-apparaten, wachtwoorden, emulatorinstellingen en de opgeslagen games en bestanden in de interne opslag. Games op de gameschijf of een kaart, en de opgeslagen games ernaast, blijven behouden.\nWilt u doorgaan?",
++ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Wist de instellingen en gegevens op dit systeem en start het daarna opnieuw op.\n\nDit omvat wifi-netwerken, gekoppelde Bluetooth-apparaten, wachtwoorden, emulatorinstellingen, PortMaster-ports met hun opgeslagen games en de opgeslagen games en bestanden in de interne opslag. Games op de gameschijf of een kaart, en de opgeslagen games ernaast, blijven behouden.\nWilt u doorgaan?",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Herstelt de systeemsoftware naar de standaardinstellingen.\n\nAlle systeeminstellingen worden naar hun standaardwaarden hersteld.\nWilt u doorgaan?",
   "Resume": "Hervatten",
   "Resume Audio Player": "Audiospeler hervatten",
@@ -11842,7 +11842,7 @@ index 4b29a41811b..e317d340eb9 100644
 + "%s Menu": "%s-menu"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..bc2ea6903ce 100644
+index 15afaff1086..fd898d4e07c 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -22,6 +22,7 @@
@@ -12095,7 +12095,7 @@ index 15afaff1086..bc2ea6903ce 100644
 - "Restore GammaOS System": "Przywróć system GammaOS",
 + "Restore Thimsy System": "Przywróć system Thimsy",
   "Restore PS3\" System": "Przywroc System PS3",
-+ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Usuwa ustawienia i dane zapisane w tym systemie, a nastepnie uruchamia go ponownie.\n\nObejmuje to sieci Wi-Fi, sparowane urzadzenia Bluetooth, hasla, ustawienia emulatorow oraz zapisy gier i pliki w pamieci wewnetrznej. Gry na dysku z grami lub na karcie oraz zapisy obok nich zostaja zachowane.\nCzy chcesz kontynuowac?",
++ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Usuwa ustawienia i dane zapisane w tym systemie, a nastepnie uruchamia go ponownie.\n\nObejmuje to sieci Wi-Fi, sparowane urzadzenia Bluetooth, hasla, ustawienia emulatorow, porty PortMaster z ich zapisami oraz zapisy gier i pliki w pamieci wewnetrznej. Gry na dysku z grami lub na karcie oraz zapisy obok nich zostaja zachowane.\nCzy chcesz kontynuowac?",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Przywraca oprogramowanie systemowe do ustawien domyslnych.\n\nWszystkie ustawienia systemowe zostana przywrocone do wartosci domyslnych.\nCzy chcesz kontynuowac?",
   "Resume": "Wznów",
   "Resume Audio Player": "Wznów odtwarzacz audio",
@@ -14415,7 +14415,7 @@ index 15afaff1086..bc2ea6903ce 100644
 + "%s Menu": "Menu %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..e30c892ffcc 100644
+index 319c4a507b1..a60cc9407bd 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -22,6 +22,7 @@
@@ -14664,7 +14664,7 @@ index 319c4a507b1..e30c892ffcc 100644
 - "Restore GammaOS System": "Restaurar Sistema GammaOS",
 + "Restore Thimsy System": "Restaurar Sistema Thimsy",
   "Restore PS3\" System": "Restaurar Sistema PS3\"",
-+ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Apaga as configurações e os dados armazenados neste sistema e depois o reinicia.\n\nIsso inclui redes Wi-Fi, dispositivos Bluetooth pareados, senhas, configurações dos emuladores e os saves e arquivos do armazenamento interno. Os jogos na unidade de jogos ou em um cartão, e os saves ao lado deles, são mantidos.\nDeseja continuar?",
++ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Apaga as configurações e os dados armazenados neste sistema e depois o reinicia.\n\nIsso inclui redes Wi-Fi, dispositivos Bluetooth pareados, senhas, configurações dos emuladores, ports do PortMaster com seus saves e os saves e arquivos do armazenamento interno. Os jogos na unidade de jogos ou em um cartão, e os saves ao lado deles, são mantidos.\nDeseja continuar?",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Restaura o software do sistema para suas configurações padrão.\n\nTodas as configurações do sistema serão restauradas para seus valores padrão.\nDeseja continuar?",
   "Resume": "Retomar",
   "Resume Audio Player": "Retomar Reprodutor de Áudio",
@@ -16984,7 +16984,7 @@ index 319c4a507b1..e30c892ffcc 100644
 + "%s Menu": "Menu do %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..30b5bac5477 100644
+index 82805fed7da..74934678076 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -22,6 +22,7 @@
@@ -17233,7 +17233,7 @@ index 82805fed7da..30b5bac5477 100644
 - "Restore GammaOS System": "Восстановить систему GammaOS",
 + "Restore Thimsy System": "Восстановить систему Thimsy",
   "Restore PS3\" System": "Восстановить систему PS3",
-+ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Удаляет настройки и данные, сохранённые в этой системе, и перезапускает её.\n\nСюда входят сети Wi-Fi, сопряжённые устройства Bluetooth, пароли, настройки эмуляторов, а также сохранения и файлы во внутренней памяти. Игры на диске с играми или на карте и сохранения рядом с ними остаются.\nВы хотите продолжить?",
++ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Удаляет настройки и данные, сохранённые в этой системе, и перезапускает её.\n\nСюда входят сети Wi-Fi, сопряжённые устройства Bluetooth, пароли, настройки эмуляторов, порты PortMaster с их сохранениями, а также сохранения и файлы во внутренней памяти. Игры на диске с играми или на карте и сохранения рядом с ними остаются.\nВы хотите продолжить?",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Восстанавливает системное программное обеспечение до параметров по умолчанию.\n\nВсе параметры системы будут восстановлены до своих значений по умолчанию.\nВы хотите продолжить?",
   "Resume": "Продолжить",
   "Resume Audio Player": "Возобновить аудиоплеер",
@@ -19554,7 +19554,7 @@ index 82805fed7da..30b5bac5477 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..17bfc81c160
+index 00000000000..a108f09bfb3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 @@ -0,0 +1,4130 @@
@@ -21449,7 +21449,7 @@ index 00000000000..17bfc81c160
 + "Restore Defaults": "Återställ standardvärden",
 + "Restore Thimsy System": "Återställ Thimsy-systemet",
 + "Restore Natural": "Återställ naturlig",
-+ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Raderar inställningarna och data som är lagrade på det här systemet och startar sedan om det.\n\nDet omfattar Wi-Fi-nätverk, parkopplade Bluetooth-enheter, lösenord, emulatorinställningar samt sparade spel och filer i den interna lagringen. Spel på spelenheten eller ett kort, och sparfilerna bredvid dem, behålls.\nVill du fortsätta?",
++ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Raderar inställningarna och data som är lagrade på det här systemet och startar sedan om det.\n\nDet omfattar Wi-Fi-nätverk, parkopplade Bluetooth-enheter, lösenord, emulatorinställningar, PortMaster-portar med deras sparfiler samt sparade spel och filer i den interna lagringen. Spel på spelenheten eller ett kort, och sparfilerna bredvid dem, behålls.\nVill du fortsätta?",
 + "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Återställer systemprogramvaran till standardinställningarna.\n\nAlla systeminställningar återställs till sina standardvärden.\nVill du fortsätta?",
 + "Resume": "Återuppta",
 + "Resume Audio Player": "Återuppta ljudspelaren",
@@ -23690,7 +23690,7 @@ index 00000000000..17bfc81c160
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..7ac3cf48298
+index 00000000000..732fb0d0d9c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 @@ -0,0 +1,4130 @@
@@ -25585,7 +25585,7 @@ index 00000000000..7ac3cf48298
 + "Restore Defaults": "คืนค่าเริ่มต้น",
 + "Restore Thimsy System": "กู้คืนระบบ Thimsy",
 + "Restore Natural": "คืนค่าธรรมชาติ",
-+ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "ลบการตั้งค่าและข้อมูลที่เก็บไว้ในระบบนี้ แล้วรีสตาร์ท\n\nซึ่งรวมถึงเครือข่าย Wi-Fi อุปกรณ์ Bluetooth ที่จับคู่ไว้ รหัสผ่าน การตั้งค่าอีมูเลเตอร์ และเซฟกับไฟล์ในที่เก็บข้อมูลภายใน เกมในไดรฟ์เกมหรือการ์ด และเซฟที่อยู่ข้างเกม จะยังคงอยู่\nต้องการดำเนินการต่อไหม",
++ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "ลบการตั้งค่าและข้อมูลที่เก็บไว้ในระบบนี้ แล้วรีสตาร์ท\n\nซึ่งรวมถึงเครือข่าย Wi-Fi อุปกรณ์ Bluetooth ที่จับคู่ไว้ รหัสผ่าน การตั้งค่าอีมูเลเตอร์ พอร์ตของ PortMaster พร้อมเซฟ และเซฟกับไฟล์ในที่เก็บข้อมูลภายใน เกมในไดรฟ์เกมหรือการ์ด และเซฟที่อยู่ข้างเกม จะยังคงอยู่\nต้องการดำเนินการต่อไหม",
 + "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "คืนซอฟต์แวร์ระบบเป็นการตั้งค่าเริ่มต้น\n\nการตั้งค่าระบบทั้งหมดจะถูกคืนเป็นค่าเริ่มต้น\nต้องการดำเนินการต่อไหม",
 + "Resume": "เล่นต่อ",
 + "Resume Audio Player": "เล่นเครื่องเล่นเสียงต่อ",
@@ -27825,7 +27825,7 @@ index 00000000000..7ac3cf48298
 + "%s Menu": "เมนู %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..223f86a8ac1 100644
+index 858e735ad3e..b97352bb68f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -22,6 +22,7 @@
@@ -28074,7 +28074,7 @@ index 858e735ad3e..223f86a8ac1 100644
 - "Restore GammaOS System": "GammaOS Sistemini Geri Yükle",
 + "Restore Thimsy System": "Thimsy Sistemini Geri Yükle",
   "Restore PS3\" System": "PS3\" Sistemini Geri Yükle",
-+ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Bu sistemde kayıtlı ayarları ve verileri siler, ardından sistemi yeniden başlatır.\n\nBuna Wi-Fi ağları, eşleştirilmiş Bluetooth aygıtları, parolalar, emülatör ayarları ve dahili depolamadaki kayıtlar ile dosyalar dahildir. Oyun sürücüsündeki veya karttaki oyunlar ve yanlarındaki kayıtlar korunur.\nDevam etmek istiyor musunuz?",
++ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Bu sistemde kayıtlı ayarları ve verileri siler, ardından sistemi yeniden başlatır.\n\nBuna Wi-Fi ağları, eşleştirilmiş Bluetooth aygıtları, parolalar, emülatör ayarları, PortMaster portları ve kayıtları ile dahili depolamadaki kayıtlar ile dosyalar dahildir. Oyun sürücüsündeki veya karttaki oyunlar ve yanlarındaki kayıtlar korunur.\nDevam etmek istiyor musunuz?",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Sistem yazılımını varsayılan ayarlarına geri yükler.\n\nTüm sistem ayarları varsayılan değerlerine geri yüklenecektir.\nDevam etmek istiyor musunuz?",
   "Resume": "Devam Et",
   "Resume Audio Player": "Ses Oynatıcısını Sürdür",
@@ -30394,7 +30394,7 @@ index 858e735ad3e..223f86a8ac1 100644
 + "%s Menu": "%s Menüsü"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..7ae073c2596 100644
+index cfdda019e0b..67cecfdbb82 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -22,6 +22,7 @@
@@ -30644,7 +30644,7 @@ index cfdda019e0b..7ae073c2596 100644
 - "Restore GammaOS System": "恢复GammaOS系统",
 + "Restore Thimsy System": "恢复Thimsy系统",
   "Restore PS3\" System": "恢复PS3系统",
-+ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "清除此系统上存储的设置和数据，然后重新启动。\n\n这包括 Wi-Fi 网络、已配对的蓝牙设备、密码、模拟器设置，以及内部存储中的存档和文件。游戏分区或存储卡上的游戏及其旁边的存档会保留。\n您要继续吗？",
++ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "清除此系统上存储的设置和数据，然后重新启动。\n\n这包括 Wi-Fi 网络、已配对的蓝牙设备、密码、模拟器设置、PortMaster 移植游戏及其存档，以及内部存储中的存档和文件。游戏分区或存储卡上的游戏及其旁边的存档会保留。\n您要继续吗？",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "将系统软件恢复为默认设置。\n\n所有系统设置将恢复为默认值。\n您要继续吗？",
   "Resume": "继续",
   "Resume Audio Player": "恢复音频播放器",
@@ -32948,7 +32948,7 @@ index cfdda019e0b..7ae073c2596 100644
 + "%s Menu": "%s 菜单"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..fb4e45ac53a 100644
+index dfca5685285..fdc946d5012 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -22,6 +22,7 @@
@@ -33198,7 +33198,7 @@ index dfca5685285..fb4e45ac53a 100644
 - "Restore GammaOS System": "還原 GammaOS 系統",
 + "Restore Thimsy System": "還原 Thimsy 系統",
   "Restore PS3\" System": "還原 PS3\" 系統",
-+ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "清除此系統上儲存的設定和資料，然後重新啟動。\n\n這包括 Wi-Fi 網路、已配對的藍牙裝置、密碼、模擬器設定，以及內部儲存空間中的存檔和檔案。遊戲分割區或記憶卡上的遊戲及其旁邊的存檔會保留。\n您要繼續嗎？",
++ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "清除此系統上儲存的設定和資料，然後重新啟動。\n\n這包括 Wi-Fi 網路、已配對的藍牙裝置、密碼、模擬器設定、PortMaster 移植遊戲及其存檔，以及內部儲存空間中的存檔和檔案。遊戲分割區或記憶卡上的遊戲及其旁邊的存檔會保留。\n您要繼續嗎？",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "將系統軟體還原為預設設定。\n\n所有系統設定將還原為預設值。\n您要繼續嗎？",
   "Resume": "繼續",
   "Resume Audio Player": "繼續音訊播放器",

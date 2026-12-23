@@ -1633,7 +1633,7 @@ index d7a8e265ed8..1b4e94d11bb 100644
      }
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuEsdeMenu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuEsdeMenu.cpp
-index 2d621760914..c70bb8f555b 100644
+index 2d621760914..aef939e8356 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuEsdeMenu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuEsdeMenu.cpp
 @@ -11,21 +11,38 @@
@@ -1839,16 +1839,20 @@ index 2d621760914..c70bb8f555b 100644
      mDisplayDirty = true;
  }
  
-@@ -203,7 +275,7 @@ void NanoMenu::esdeMenuApplyOption(const char* prop, const std::string& value) {
+@@ -203,16 +275,17 @@ void NanoMenu::esdeMenuApplyOption(const char* prop, const std::string& value) {
  // rows, then the Nano Settings row (last); the downloader page lists the fetched themes; a picker
  // lists its options.
  int NanoMenu::esdeMenuPageRows() {
 -    if (mEsdeMenuPage == ESDE_PG_ROOT) return kEsdeRootRows;
 +    if (mEsdeMenuPage == ESDE_PG_ROOT) return esdeRootRows();
      if (mEsdeMenuPage == ESDE_PG_DOWNLOADER) {
-         std::lock_guard<std::mutex> lk(mEsdeDlMutex);
-         return (int)mEsdeDlList.size();
-@@ -213,6 +285,7 @@ int NanoMenu::esdeMenuPageRows() {
+-        std::lock_guard<std::mutex> lk(mEsdeDlMutex);
+-        return (int)mEsdeDlList.size();
++        std::lock_guard<std::mutex> lk(mEsdeDl->mu);
++        return (int)mEsdeDl->list.size();
+     }
+     if (mEsdeMenuPage == ESDE_PG_APPS) return (int)mAppEntries.size();
+     return (int)mEsdeMenuPickOpts.size();
  }
  
  void NanoMenu::esdeMenuMove(int dir) {
@@ -1865,11 +1869,15 @@ index 2d621760914..c70bb8f555b 100644
      int optRow = mEsdeMenuSel - 1;
      std::string label, prop;
      std::vector<std::pair<std::string, std::string>> opts;
-@@ -246,11 +319,26 @@ void NanoMenu::esdeMenuSelect() {
+@@ -244,13 +317,28 @@ void NanoMenu::esdeMenuSelect() {
+             mEsdeMenuPage = ESDE_PG_DOWNLOADER;
+             mEsdeMenuSel = 0; mEsdeMenuScroll = 0;
              bool empty;
-             { std::lock_guard<std::mutex> lk(mEsdeDlMutex); empty = mEsdeDlList.empty(); }
-             if (empty && !mEsdeDlFetching.load()) esdeDlStartFetch();
+-            { std::lock_guard<std::mutex> lk(mEsdeDlMutex); empty = mEsdeDlList.empty(); }
+-            if (empty && !mEsdeDlFetching.load()) esdeDlStartFetch();
 -        } else if (mEsdeMenuSel == kEsdeRowApps) {   // APPLICATIONS: open the app launcher list
++            { std::lock_guard<std::mutex> lk(mEsdeDl->mu); empty = mEsdeDl->list.empty(); }
++            if (empty && !mEsdeDl->fetching.load()) esdeDlStartFetch();
 +        } else if (mEsdeMenuSel == kEsdeRowPlatform || mEsdeMenuSel == kEsdeRowSystems
 +                   || mEsdeMenuSel == kEsdeRowScraper) {   // a game-settings screen over the home
 +            esdeOpenGameSettings(mEsdeMenuSel == kEsdeRowPlatform ? 0 : mEsdeMenuSel == kEsdeRowSystems ? 1 : 2);
@@ -1894,7 +1902,23 @@ index 2d621760914..c70bb8f555b 100644
              esdeOpenNanoSettings();
              return;
          } else {                                     // open an option picker
-@@ -279,8 +367,11 @@ void NanoMenu::esdeMenuSelect() {
+@@ -267,20 +355,23 @@ void NanoMenu::esdeMenuSelect() {
+             mEsdeMenuScroll = 0;
+         }
+     } else if (mEsdeMenuPage == ESDE_PG_DOWNLOADER) {
+-        if (mEsdeDlInstalling.load() || mEsdeDlFetching.load()) { mDisplayDirty = true; return; }
++        if (mEsdeDl->installing.load() || mEsdeDl->fetching.load()) { mDisplayDirty = true; return; }
+         EsdeDlEntry e; bool ok = false;
+         {
+-            std::lock_guard<std::mutex> lk(mEsdeDlMutex);
+-            if (mEsdeMenuSel >= 0 && mEsdeMenuSel < (int)mEsdeDlList.size()) {
+-                e = mEsdeDlList[mEsdeMenuSel]; ok = true;
++            std::lock_guard<std::mutex> lk(mEsdeDl->mu);
++            if (mEsdeMenuSel >= 0 && mEsdeMenuSel < (int)mEsdeDl->list.size()) {
++                e = mEsdeDl->list[mEsdeMenuSel]; ok = true;
+             }
+         }
+         if (ok && !e.installed) esdeDlStartInstall(e);
      } else if (mEsdeMenuPage == ESDE_PG_APPS) {      // app launcher: start the selected app
          if (mEsdeMenuSel >= 0 && mEsdeMenuSel < (int)mAppEntries.size()) {
              std::string pkg = mAppEntries[mEsdeMenuSel].packageName;
@@ -2156,7 +2180,17 @@ index 2d621760914..c70bb8f555b 100644
      float rowSc = (unit * 0.033f) / (float)FONT_CHAR_H;
      float subSc = (unit * 0.024f) / (float)FONT_CHAR_H;
      float glyphH = unit * 0.033f;
-@@ -472,21 +679,18 @@ void NanoMenu::renderEsdeMenu() {
+@@ -459,7 +666,8 @@ void NanoMenu::renderEsdeMenu() {
+ 
+     // Snapshot the download list once (worker may mutate it) for a consistent frame.
+     std::vector<EsdeDlEntry> dlSnap;
+-    if (dl) { std::lock_guard<std::mutex> lk(mEsdeDlMutex); dlSnap = mEsdeDlList; }
++    std::string dlError;
++    if (dl) { std::lock_guard<std::mutex> lk(mEsdeDl->mu); dlSnap = mEsdeDl->list; dlError = mEsdeDl->error; }
+ 
+     for (int r = 0; r < maxFit && mEsdeMenuScroll + r < rows; r++) {
+         int i = mEsdeMenuScroll + r;
+@@ -472,21 +680,18 @@ void NanoMenu::renderEsdeMenu() {
  
          if (mEsdeMenuPage == ESDE_PG_ROOT) {
              if (i == 0) {                              // THEME DOWNLOADER submenu row
@@ -2185,7 +2219,7 @@ index 2d621760914..c70bb8f555b 100644
                           cPrim, cPrim, cPrim, a);
                  drawText(">", menuX + menuW - padX, ry + (rowH - glyphH) * 0.5f, rowSc,
                           cPrim, cPrim, cPrim, a);
-@@ -494,6 +698,7 @@ void NanoMenu::renderEsdeMenu() {
+@@ -494,6 +699,7 @@ void NanoMenu::renderEsdeMenu() {
              }
              std::string lbl, prop; std::vector<std::pair<std::string, std::string>> opts;
              int ci = esdeMenuOptionCtx(i - 1, lbl, prop, opts);
@@ -2193,7 +2227,7 @@ index 2d621760914..c70bb8f555b 100644
              std::string val = (ci >= 0 && ci < (int)opts.size()) ? opts[ci].second : std::string();
              float br = opts.empty() ? 0.314f : 1.0f;   // disabled rows dimmed (ES-DE grays these)
              float lc = cPrim * br;
-@@ -514,25 +719,25 @@ void NanoMenu::renderEsdeMenu() {
+@@ -514,25 +720,25 @@ void NanoMenu::renderEsdeMenu() {
          } else if (dl) {                               // downloader theme entry
              if (i >= (int)dlSnap.size()) continue;
              const EsdeDlEntry& e = dlSnap[i];
@@ -2224,7 +2258,7 @@ index 2d621760914..c70bb8f555b 100644
              drawText(lbl, menuX + padX, ry + (rowH - glyphH) * 0.5f, rowSc, lc, lc, lc, a);
          }
      }
-@@ -544,14 +749,14 @@ void NanoMenu::renderEsdeMenu() {
+@@ -544,14 +750,14 @@ void NanoMenu::renderEsdeMenu() {
      {
          int nVis = std::min(maxFit, rows - mEsdeMenuScroll);
          if (nVis < 0) nVis = 0;
@@ -2241,24 +2275,38 @@ index 2d621760914..c70bb8f555b 100644
          float mw = measureText(msg, rowSc);
          drawText(msg, menuX + (menuW - mw) * 0.5f, listY + rowH * 0.5f, rowSc, cSec, cSec, cSec, a);
      }
-@@ -569,10 +774,13 @@ void NanoMenu::renderEsdeMenu() {
+@@ -569,20 +775,23 @@ void NanoMenu::renderEsdeMenu() {
      // Downloader status / progress line above the help.
      if (dl) {
          std::string status;
 -        if (mEsdeDlFetching.load())        status = "Fetching theme list...";
 -        else if (mEsdeDlInstalling.load()) status = "Installing " + mEsdeDlInstalledName + "...";
-+        char inst[192];
-+        if (mEsdeDlInstalling.load())
-+            snprintf(inst, sizeof(inst), trDyn("Installing %s..."), mEsdeDlInstalledName.c_str());
-+        if (mEsdeDlFetching.load())        status = trDyn("Fetching theme list...");
-+        else if (mEsdeDlInstalling.load()) status = inst;
-         else if (!mEsdeDlError.empty())    status = mEsdeDlError;
+-        else if (!mEsdeDlError.empty())    status = mEsdeDlError;
 -        else if (dlSnap.empty())           status = "Press A to fetch the theme list";
-+        else if (dlSnap.empty())           status = trDyn("Press A to fetch the theme list");
++        char inst[192];
++        if (mEsdeDl->installing.load())
++            snprintf(inst, sizeof(inst), trDyn("Installing %s..."), mEsdeDlInstalledName.c_str());
++        if (mEsdeDl->fetching.load())        status = trDyn("Fetching theme list...");
++        else if (mEsdeDl->installing.load()) status = inst;
++        else if (!dlError.empty())             status = dlError;
++        else if (dlSnap.empty())             status = trDyn("Press A to fetch the theme list");
          if (!status.empty()) {
              float sw = measureText(status.c_str(), subSc);
-             bool err = !mEsdeDlError.empty() && !mEsdeDlInstalling.load() && !mEsdeDlFetching.load();
-@@ -597,6 +805,98 @@ void NanoMenu::renderEsdeMenu() {
+-            bool err = !mEsdeDlError.empty() && !mEsdeDlInstalling.load() && !mEsdeDlFetching.load();
++            bool err = !dlError.empty() && !mEsdeDl->installing.load() && !mEsdeDl->fetching.load();
+             drawText(status.c_str(), menuX + (menuW - sw) * 0.5f, footY + footerH * 0.12f, subSc,
+                      err ? 0.85f : 0.6f, err ? 0.35f : 0.6f, err ? 0.35f : 0.6f, a);
+         }
+-        if (mEsdeDlInstalling.load()) {
++        if (mEsdeDl->installing.load()) {
+             float bx = menuX + padX, bw = menuW - padX * 2, by = footY + footerH * 0.40f, bh = unit * 0.012f;
+             drawRoundedRect(bx, by, bw, bh, bh * 0.5f, 0.25f, 0.25f, 0.25f, a);
+-            float p = mEsdeDlProgress.load() / 100.0f;
++            float p = mEsdeDl->progress.load() / 100.0f;
+             if (p > 0) drawRoundedRect(bx, by, bw * p, bh, bh * 0.5f, 0.4f, 0.7f, 0.9f, a);
+         }
+     }
+@@ -597,6 +806,98 @@ void NanoMenu::renderEsdeMenu() {
          esdeDrawHelp(mEsdeHelpElem, mEsdeHelpGamelist, mEsdeHelpPrimary, /*menuOverlayPass=*/true);
  }
  
@@ -2357,7 +2405,7 @@ index 2d621760914..c70bb8f555b 100644
  // Build the ES-DE menu help prompts (icon id, label) for the currently-focused row, in the exact
  // left-to-right ORDER ES-DE's HelpComponent renders them (it draws getHelpPrompts in vector order,
  // with no priority sort - unlike the view/home bar, which esdeDrawHelp reorders to match the
-@@ -610,17 +910,21 @@ void NanoMenu::renderEsdeMenu() {
+@@ -610,17 +911,21 @@ void NanoMenu::renderEsdeMenu() {
  void NanoMenu::esdeMenuBuildHelpPrompts(std::vector<std::pair<std::string, std::string>>& out) const {
      out.clear();
      if (mEsdeMenuPage == ESDE_PG_ROOT) {
@@ -2380,7 +2428,7 @@ index 2d621760914..c70bb8f555b 100644
          out.push_back({"up/down", "choose"});
          out.push_back({"b", "back"});
      } else {
-@@ -632,65 +936,80 @@ void NanoMenu::esdeMenuBuildHelpPrompts(std::vector<std::pair<std::string, std::
+@@ -632,196 +937,647 @@ void NanoMenu::esdeMenuBuildHelpPrompts(std::vector<std::pair<std::string, std::
  
  // ------------------------------------------------------------------ downloader
  
@@ -2520,9 +2568,13 @@ index 2d621760914..c70bb8f555b 100644
  }
  
  void NanoMenu::esdeDlStartFetch() {
-@@ -699,101 +1018,47 @@ void NanoMenu::esdeDlStartFetch() {
+-    if (mEsdeDlFetching.exchange(true)) return;
+-    { std::lock_guard<std::mutex> lk(mEsdeDlMutex); mEsdeDlError.clear(); }
++    if (mEsdeDl->fetching.exchange(true)) return;
++    { std::lock_guard<std::mutex> lk(mEsdeDl->mu); mEsdeDl->error.clear(); }
      if (mEsdeDlThread.joinable()) mEsdeDlThread.join();
-     mEsdeDlThread = std::thread([this] {
+-    mEsdeDlThread = std::thread([this] {
++    mEsdeDlThread = std::thread([dl = mEsdeDl] {
          char urlbuf[PROPERTY_VALUE_MAX] = {0};
 -        property_get("persist.gammaos.nano.esde.themes_url", urlbuf,
 -                     "https://gitlab.com/es-de/themes/themes-list/-/raw/master/themes.json");
@@ -2590,17 +2642,21 @@ index 2d621760914..c70bb8f555b 100644
 -        ALOGI("esde-dl: fetch rc=%d bytes=%zu parsed=%zu", rc, text.size(), list.size());
 +        ALOGI("esde-dl: fetch rc=%d bytes=%zu parsed=%zu", got.transportCode, got.bytes, list.size());
          {
-             std::lock_guard<std::mutex> lk(mEsdeDlMutex);
-             mEsdeDlList.swap(list);
-             mEsdeDlError = err;
+-            std::lock_guard<std::mutex> lk(mEsdeDlMutex);
+-            mEsdeDlList.swap(list);
+-            mEsdeDlError = err;
++            std::lock_guard<std::mutex> lk(dl->mu);
++            dl->list.swap(list);
++            dl->error = err;
          }
-         mEsdeDlFetching.store(false);
+-        mEsdeDlFetching.store(false);
 -        mEsdeDlDone.store(true);
-+        mEsdeDlDone.store(true); FrameFlag::wake();
++        dl->fetching.store(false);
++        dl->done.store(true); FrameFlag::wake();
      });
  }
  
- std::string NanoMenu::esdeDlDoInstall(const EsdeDlEntry& e) {
+-std::string NanoMenu::esdeDlDoInstall(const EsdeDlEntry& e) {
 -    const std::string root = "/data/system/nano_esde_themes";
 -    const std::string staging = root + "/.dl_stage";
 -    esdeRunProc({"/system/bin/rm", "-rf", staging});
@@ -2638,7 +2694,9 @@ index 2d621760914..c70bb8f555b 100644
 -    esdeRunProc({"/system/bin/restorecon", "-R", target});
 -    mEsdeDlProgress.store(100);
 -    return "";
-+    switch (nanoesdedl::install(e.reponame, e.url, nanoesdedl::kThemeRoot, esdeDlOps(&mEsdeDlProgress))) {
++// The install worker's body: "" or an error for the menu.
++static std::string esdeDlDoInstall(const std::string& reponame, const std::string& url, std::atomic<int>* progress) {
++    switch (nanoesdedl::install(reponame, url, nanoesdedl::kThemeRoot, esdeDlOps(progress))) {
 +        case nanoesdedl::Failure::None:     return "";
 +        case nanoesdedl::Failure::BadName:
 +        case nanoesdedl::Failure::Download: return trDyn("download failed");
@@ -2650,29 +2708,44 @@ index 2d621760914..c70bb8f555b 100644
  }
  
  void NanoMenu::esdeDlStartInstall(const EsdeDlEntry& e) {
-@@ -807,21 +1072,511 @@ void NanoMenu::esdeDlStartInstall(const EsdeDlEntry& e) {
-         std::string err = esdeDlDoInstall(ec);
-         { std::lock_guard<std::mutex> lk(mEsdeDlMutex); mEsdeDlError = err; }
-         mEsdeDlInstalling.store(false);
+-    if (mEsdeDlInstalling.exchange(true)) return;
+-    { std::lock_guard<std::mutex> lk(mEsdeDlMutex); mEsdeDlError.clear(); }
++    if (mEsdeDl->installing.exchange(true)) return;
++    { std::lock_guard<std::mutex> lk(mEsdeDl->mu); mEsdeDl->error.clear(); }
+     mEsdeDlInstalledName = e.name;
+-    mEsdeDlProgress.store(0);
++    mEsdeDl->progress.store(0);
+     if (mEsdeDlThread.joinable()) mEsdeDlThread.join();
+-    EsdeDlEntry ec = e;
+-    mEsdeDlThread = std::thread([this, ec] {
+-        std::string err = esdeDlDoInstall(ec);
+-        { std::lock_guard<std::mutex> lk(mEsdeDlMutex); mEsdeDlError = err; }
+-        mEsdeDlInstalling.store(false);
 -        mEsdeDlDone.store(true);
-+        mEsdeDlDone.store(true); FrameFlag::wake();
++    mEsdeDlThread = std::thread([dl = mEsdeDl, reponame = e.reponame, url = e.url] {
++        const std::string err = esdeDlDoInstall(reponame, url, &dl->progress);
++        { std::lock_guard<std::mutex> lk(dl->mu); dl->error = err; }
++        dl->installing.store(false);
++        dl->done.store(true); FrameFlag::wake();
      });
  }
  
 -// Per-frame while the menu is open: join a finished worker and refresh installed state.
 +// Per-frame while the menu is open: join a finished worker and refresh installed state. Nothing is
-+// read unless a worker finished (mEsdeDlDone), so an idle menu costs one atomic exchange.
++// read unless a worker finished (mEsdeDl->done), so an idle menu costs one atomic exchange.
  void NanoMenu::esdeDlTick() {
-     if (!mEsdeDlDone.exchange(false)) return;
+-    if (!mEsdeDlDone.exchange(false)) return;
++    if (!mEsdeDl->done.exchange(false)) return;
      if (mEsdeDlThread.joinable()) mEsdeDlThread.join();
      esdeMenuEnumerateInstalled();
-+    const std::string userThemes = esdeDataDir() + "/themes";
-     std::lock_guard<std::mutex> lk(mEsdeDlMutex);
+-    std::lock_guard<std::mutex> lk(mEsdeDlMutex);
 -    for (auto& e : mEsdeDlList)
 -        e.installed = access(("/data/system/nano_esde_themes/" + e.reponame + "/capabilities.xml").c_str(), F_OK) == 0
 -                   || access(("/system/etc/nano_esde_themes/" + e.reponame + "/capabilities.xml").c_str(), F_OK) == 0
 -                   || access(("/storage/emulated/0/ES-DE/themes/" + e.reponame + "/capabilities.xml").c_str(), F_OK) == 0;
-+    for (auto& e : mEsdeDlList) e.installed = esdeDlInstalled(e.reponame, userThemes);
++    const std::string userThemes = esdeDataDir() + "/themes";
++    std::lock_guard<std::mutex> lk(mEsdeDl->mu);
++    for (auto& e : mEsdeDl->list) e.installed = esdeDlInstalled(e.reponame, userThemes);
 +    mDisplayDirty = true;
 +}
 +
@@ -46620,10 +46693,10 @@ index c35725069eb..7a2b09bd6b1 100644
      mPs3DlgOptions.push_back(trDyn(action)); mPs3DlgSwatch.push_back(-1);
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSysRules.h b/frameworks/base/cmds/gammaos-nano/NanoMenuSysRules.h
 new file mode 100644
-index 00000000000..1d02f7c3e92
+index 00000000000..073b7899b2f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSysRules.h
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,119 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -46706,12 +46779,14 @@ index 00000000000..1d02f7c3e92
 +}
 +
 +// The confirm's text: what goes and what stays, where Yes erases (Linux); else the template's own,
-+// Android's, unchanged until its row erases too (CU-FIRST-IMAGE-4). In ps3xmb/i18n as this literal.
++// Android's, unchanged until its row erases too (CU-FIRST-IMAGE-4). PortMaster's ports are listed as
++// games but are on the data partition (/roms/ports is a link to /storage/ports), so they go. In
++// ps3xmb/i18n as this literal.
 +inline const char* restoreDefaultsText(const char* templateText, bool wired) {
 +    return wired
 +        ? "Erases the settings and data stored on this system, then restarts it.\n\n"
 +            "This includes Wi-Fi networks, paired Bluetooth devices, passwords, "
-+            "emulator settings, and the saves and files in internal storage. "
++            "emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. "
 +            "Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?"
 +        : templateText;
 +}

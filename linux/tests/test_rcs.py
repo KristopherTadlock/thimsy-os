@@ -155,7 +155,7 @@ class World:
     """A fake root: /proc, /sys, /dev with fake disks, the overlay, fake tools."""
 
     PY_TOOLS = ["sfdisk", "mkfs.exfat", "thimsy-readfile"]
-    SH_TOOLS = ["mount", "umount", "e2fsck", "sync", "modprobe", "thimsy-prop",
+    SH_TOOLS = ["mount", "umount", "e2fsck", "sync", "fsync", "modprobe", "thimsy-prop",
                 "thimsy-padd", "amixer", "alsactl", "dd", "chown", "chattr", "dropbear",
                 "dropbearkey", "tcpsvd", "dbus-daemon", "dbus-uuidgen", "bluetoothd", "flock",
                 "sha256sum", "thimsy-btagent", "bluealsa", "thimsy-btaudio"]
@@ -170,8 +170,8 @@ note=
   printf '\n'; } >> "$THIMSY_FAKE_LOG"
 [ -n "$note" ] && exit 1
 case $tool in
-tcpsvd | umount)
-	# THIMSY_FAKE_FAIL=tcpsvd: it cannot listen; =umount: the unbind fails.
+tcpsvd | umount | fsync)
+	# THIMSY_FAKE_FAIL=tcpsvd: it cannot listen; =umount: the unbind fails; =fsync: a write error.
 	case " ${THIMSY_FAKE_FAIL:-} " in
 	*" $tool "*) exit 1 ;;
 	esac
@@ -2447,7 +2447,7 @@ class TestSshStatic(unittest.TestCase):
         bb = (LINUX / "board/common/busybox.fragment").read_text(encoding="utf-8")
         for opt in ("CONFIG_TCPSVD=y", "CONFIG_FEATURE_IPV6=y", "CONFIG_CRYPTPW=y",
                     "CONFIG_USE_BB_CRYPT=y", "CONFIG_USE_BB_CRYPT_SHA=y", "CONFIG_STTY=y",
-                    "CONFIG_MV=y", "CONFIG_FLOCK=y", "CONFIG_CP=y", "CONFIG_CHATTR=y"):
+                    "CONFIG_MV=y", "CONFIG_FLOCK=y", "CONFIG_CP=y", "CONFIG_CHATTR=y", "CONFIG_FSYNC=y"):
             self.assertIn(opt, bb.splitlines())
 
     def test_helpers_checked_and_made_executable(self) -> None:
@@ -3033,7 +3033,7 @@ class TestSshPasswd(WorldCase):
                 self.assertEqual(self.stored(), old)
 
     def test_a_release_image_never_takes_the_published_password(self) -> None:
-        """CU-FIRST-IMAGE-8. No build.props counts as release; a dev image takes it."""
+        """CU-FIRST-IMAGE-8. No build.props counts as release."""
         self.passwd("--stdin", stdin=b"first\n")
         old = self.stored()
         for props in (None, "ro.thimsy.build.type=release\n"):
@@ -3043,9 +3043,25 @@ class TestSshPasswd(WorldCase):
             self.assertNotEqual(r.returncode, 0)
             self.assertIn(b"public", r.stderr)
             self.assertEqual(self.stored(), old)
-        self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=dev\n")
-        self.passwd("--stdin", stdin=b"thimsy\n")
-        self.assertEqual(self.stored(), sha512_crypt("thimsy", "$6$FakeSalt") + "\n")
+
+    def test_a_dev_image_keeps_no_hash_of_the_published_password(self) -> None:
+        """A dev image takes it, as its default: stored under a new salt, it was a password of the
+        user's own to the release image the device is updated to, and SSH opened there with it."""
+        for before in (None, b"first\n"):
+            with self.subTest(before=before):
+                self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=dev\n")
+                if before:
+                    self.passwd("--stdin", stdin=before)
+                r = self.passwd("--stdin", stdin=b"thimsy\n")
+                self.assertIn(b"back to the default", r.stdout)
+                self.assertFalse((self.w.root / HASH_REL).exists())
+                # The update to a release image: no password, no key, so no SSH.
+                self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=release\n")
+                self.w.write("storage/.config/thimsy/persist.props", "persist.thimsy.ssh.enabled=1\n")
+                self.w.clear_calls()
+                r = self.w.run(TestD50Ssh.D50, "start", check=False)
+                self.assertEqual(r.returncode, 1)
+                self.assertEqual([c for c in self.w.calls() if c["tool"] == "tcpsvd"], [])
 
     def test_running_ssh_takes_it_at_once(self) -> None:
         self.w.write("etc/shadow", IMAGE_SHADOW)
@@ -3060,8 +3076,8 @@ class TestSshPasswd(WorldCase):
                          "root:%s:19000:0:99999:7:::" % default_hash())
 
     def test_default_on_a_release_image(self) -> None:
-        """CU-FIRST-IMAGE-8: there is no default there. With a key the password is locked; with
-        none SSH ends: the shadow is unbound and gone."""
+        """CU-FIRST-IMAGE-8: there is no default there. The password is locked, with a key and
+        without one."""
         self.w.write("etc/shadow", IMAGE_SHADOW)
         self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n"
                      "tmpfs /etc/shadow tmpfs rw 0 0\n")
@@ -3072,10 +3088,28 @@ class TestSshPasswd(WorldCase):
         self.assertEqual(self.w.read(SHADOW_REL).splitlines()[0], TestD50Ssh.LOCKED)
         (self.w.root / TestD50Ssh.KEYS_REL).unlink()
         self.passwd("--stdin", stdin=b"swordfish\n")
+        self.w.write("dev/kmsg", "")
         self.passwd("--default")
-        self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "umount"],
-                         [["/etc/shadow"]])
-        self.assertFalse((self.w.root / SHADOW_REL).exists())
+        self.assertEqual(self.w.read(SHADOW_REL).splitlines()[0], TestD50Ssh.LOCKED)
+        self.assertIn("nobody can log in until one is set", self.w.read("dev/kmsg"))
+
+    def test_a_new_password_after_default_works_at_once(self) -> None:
+        """Release image, no key, over SSH: --default, then a new password. The listener and the
+        bound shadow stay, so the session's switches are still true and port 22 takes the new one."""
+        self.w.write("etc/shadow", IMAGE_SHADOW)
+        self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=release\n")
+        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n"
+                     "tmpfs /etc/shadow tmpfs rw 0 0\n")
+        pidfile = self.w.root / "run/thimsy/ssh/tcpsvd.pid"
+        self.passwd("--stdin", stdin=b"first\n")
+        self.w.write("run/thimsy/ssh/tcpsvd.pid", "4242\n")   # the listener's; stop_pidfile removes it
+        self.passwd("--default")
+        self.assertEqual([c for c in self.w.calls() if c["tool"] == "umount"], [])
+        self.assertTrue(pidfile.exists())
+        self.passwd("--stdin", stdin=b"second\n")
+        self.assertTrue(pidfile.exists())
+        self.assertEqual(self.w.read(SHADOW_REL).splitlines()[0],
+                         "root:%s:19000:0:99999:7:::" % sha512_crypt("second", "$6$FakeSalt"))
 
     def test_ssh_off_writes_no_shadow(self) -> None:
         self.passwd("--stdin", stdin=b"swordfish\n")

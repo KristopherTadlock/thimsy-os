@@ -11,7 +11,9 @@
 # partition). In dev images the password is "thimsy" until the user sets
 # another; release images have no default password: with only a key set the
 # password is locked, and with neither a password nor a key of the user's own
-# SSH does not start (CU-PARITY-14-1, CU-FIRST-IMAGE-8).
+# SSH does not start (CU-PARITY-14-1, CU-FIRST-IMAGE-8). Taken away while SSH
+# runs, the password is locked and the listener stays, so that the next one set
+# works at once: nobody can log in until then.
 # thimsy-ssh-passwd (and later Nano) writes its crypt(3) hash, never the
 # text, to /storage/.config/thimsy/ssh/root.hash (0600). While SSH runs,
 # /etc/shadow is a copy of the root's with that hash for root, bound over
@@ -352,18 +354,16 @@ password)
 	take_lock
 	is_mounted /etc/shadow || exit 0
 	root_hash
-	if ! may_run; then
-		# thimsy-ssh-passwd --default in a release image with no key.
-		stop_pidfile "$PIDFILE" "$TCPSVD_NAME"
-		unbind_shadow || :
-		thimsy_warn $TAG "no SSH password and no key of the user's own: SSH is off"
-		exit 0
-	fi
 	write_shadow || {
 		thimsy_warn $TAG "could not write $SHADOW"
 		exit 1
 	}
-	thimsy_log $TAG "root's SSH password changed"
+	if may_run; then
+		thimsy_log $TAG "root's SSH password changed"
+	else
+		# thimsy-ssh-passwd --default in a release image with no key.
+		thimsy_warn $TAG "no SSH password and no key of the user's own: nobody can log in until one is set"
+	fi
 	;;
 *)
 	echo "usage: $0 start|stop|password" >&2

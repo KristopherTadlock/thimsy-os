@@ -52,6 +52,8 @@ CONFIG_MODPROBE=y
 CONFIG_CHOWN=y
 CONFIG_CHMOD=y
 CONFIG_CP=y
+# S00base: RetroArch's first settings file is on the disk before it has its name.
+CONFIG_FSYNC=y
 # S00base: Restore Default Settings clears the mount points' immutable flag.
 CONFIG_CHATTR=y
 

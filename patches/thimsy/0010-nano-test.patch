@@ -10468,7 +10468,7 @@ index 00000000000..3240e889634
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/menu_a_sys_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/menu_a_sys_test.cpp
 new file mode 100644
-index 00000000000..c783664c07c
+index 00000000000..a9bd8ea33f6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/menu_a_sys_test.cpp
 @@ -0,0 +1,81 @@
@@ -10530,7 +10530,7 @@ index 00000000000..c783664c07c
 +    EXPECT_STREQ(menusys::restoreDefaultsText(tmpl, false), tmpl);
 +    const std::string text = menusys::restoreDefaultsText(tmpl, true);
 +    for (const char* part : {"Erases", "restarts", "Wi-Fi networks", "Bluetooth devices", "passwords", "emulator settings",
-+                             "saves and files in internal storage", "games drive", "are kept", "Do you want to continue?"})
++                             "PortMaster ports with their saves", "saves and files in internal storage", "games drive", "are kept", "Do you want to continue?"})
 +        EXPECT_NE(text.find(part), std::string::npos) << part;
 +}
 +

@@ -225,17 +225,20 @@ int main(int argc, char** argv) {
     // (logged by run()), join() returns at once and main exits as after a normal end.
     nano->join();
     // A launch ends the menu thread (Nano's launch sites still exit); the launcher has queued the
-    // game. Drop the menu first (~NanoMenu lets go of the pads threadLoop grabbed on its way out
-    // and closes them), then hand the launch over and exit at once, as Android's home exits when it
-    // starts a game: threads ~NanoMenu leaves behind (the render watchdog, which reads NanoMenu
-    // every 2 s, and the detached scan workers) end with the process instead of reading the freed
-    // menu for as long as the game runs. leaveQueued() writes /run/thimsy/launch.json and sends
+    // game. A parked copy of its app that makes way is closed first, which can take many seconds, so
+    // the menu is still there for the threads it leaves behind (settleParked(); the watchdog leaves a
+    // menu alone once a launch was asked for). Then drop the menu (~NanoMenu lets go of the pads
+    // threadLoop grabbed on its way out and closes them), hand the launch over and exit at once, as
+    // Android's home exits when it starts a game: threads ~NanoMenu leaves behind (the render
+    // watchdog, which reads NanoMenu every 2 s, and the detached scan workers) end with the process
+    // instead of reading the freed menu for as long as the game runs. leaveQueued() writes /run/thimsy/launch.json and sends
     // thimsy-session the request "<seq>:launch" (CU-LAUNCH-NANO-1); Nano starts nothing. The session
     // holds Nano's restart from the request on, starts the game and sets sys.thimsy.game.pid, so
     // Nano never takes the panel or the pad from it, and starts Nano without a back-off when the
     // game ends or the launch is refused (kExitLaunchOver). Only under the test switch
     // THIMSY_LAUNCH_FORK=1 does Nano fork the game itself and leave it running with
     // sys.thimsy.game.pid set (CU-LAUNCH-NANO-2; linux-host-impls-1, -2, -6).
+    nanolinux::launcher::settleParked();
     nano.clear();
     int gamePid = -1;
     const nanolinux::launcher::LinuxLauncher::Leave end = nanolinux::launcher::leaveQueued(&gamePid);

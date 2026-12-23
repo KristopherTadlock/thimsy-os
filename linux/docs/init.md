@@ -603,16 +603,19 @@ getty, so the password is in practice an SSH login only.
 
 ```
 thimsy-ssh-passwd            asks twice on the terminal, without echo
-thimsy-ssh-passwd --stdin    one line from stdin (for programs; never a command-line argument). A release image refuses "thimsy"
+thimsy-ssh-passwd --stdin    one line from stdin (for programs; never a command-line argument)
 thimsy-ssh-passwd --default  removes root.hash: back to thimsy in dev images, no password in release images
 ```
 
 It hashes with BusyBox `cryptpw -m sha512` (the password on a pipe), writes
 `root.hash.new` 0600, syncs, renames it over `root.hash` and syncs, then runs
-`D50ssh password`, which rewrites the bound shadow in place if SSH runs (and
-ends SSH in a release image left with neither a password nor a key). An
-empty password, two different answers, or a `cryptpw` failure change
-nothing.
+`D50ssh password`, which rewrites the bound shadow in place if SSH runs. A
+release image left with neither a password nor a key keeps listening with the
+password locked, so nobody can log in until another is set, which works at
+once; SSH does not start again without one. An empty password, two different
+answers, or a `cryptpw` failure change nothing. `thimsy` is refused in a
+release image, and in a dev image it is the same as `--default`: a hash of it
+kept there would count as the user's own after an update to a release image.
 
 **Local network only.** dropbear has no address list, so D50ssh runs it in
 inetd mode under BusyBox `tcpsvd`, which starts `ssh-gate dropbear -i ...`

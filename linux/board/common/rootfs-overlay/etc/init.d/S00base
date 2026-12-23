@@ -510,8 +510,10 @@ persist_files() {
 # saves every 10 s, as on Android; with no file RetroArch would keep them in its
 # own folder on this partition, where another device never sees them. A name that
 # is there, a link too, is the user's. The folder is nano's, but nothing runs as
-# nano yet; the copy goes under another name first, so a power cut leaves no half
-# file.
+# nano yet; the copy goes under another name first and its data to the disk before
+# the rename. ext4 writes a file's data up to half a minute after the name, and an
+# empty file left by a power cut would count as the user's for good. The one sync
+# on this path: only when the file is made.
 retroarch_config() {
 	_d=$R/storage/.config/retroarch
 	_s=$R/usr/share/thimsy/retroarch.cfg
@@ -520,6 +522,7 @@ retroarch_config() {
 	rm -rf "$_d/.retroarch.cfg.new"
 	cp "$_s" "$_d/.retroarch.cfg.new" && chmod 0644 "$_d/.retroarch.cfg.new" &&
 		"$CHOWN" -h "$NANO_ID:$NANO_ID" "$_d/.retroarch.cfg.new" &&
+		"$FSYNC" "$_d/.retroarch.cfg.new" &&
 		mv "$_d/.retroarch.cfg.new" "$_d/retroarch.cfg" || return 1
 	thimsy_log $TAG "RetroArch's first settings file made"
 }

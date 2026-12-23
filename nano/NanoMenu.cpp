@@ -376,6 +376,7 @@ NanoMenu::~NanoMenu() {
     // The theme download too (CU-FIRST-IMAGE-7): it is joined only while the ES-DE menu is open, so
     // leaving the Theme Downloader while it worked and then starting a game ended Nano here. An
     // install cut short leaves no half theme: it is moved into place last (NanoEsdeThemeDownload.h).
+    // It works on mEsdeDl's state, which it holds, never on this object.
     if (mEsdeDlThread.joinable())       mEsdeDlThread.detach();
     // Stop the album-art worker before anything else it might be reading goes away. It only does
     // filesystem work (no GL), so the join is bounded by one directory listing / tag read - except
@@ -6550,7 +6551,7 @@ void NanoMenu::paceWait(int ms) {
 // while open (Network Shares, Syncthing, App Information).
 bool NanoMenu::frameTicksPending() {
     { std::lock_guard<std::mutex> lk(mScrapeMutex); if (mScrapeRunning) return true; }
-    if (mFeOp || mBulkAddScanning.load() || mEsdeDlFetching.load() || mEsdeDlInstalling.load() || biosWorkerBusy()
+    if (mFeOp || mBulkAddScanning.load() || mEsdeDl->fetching.load() || mEsdeDl->installing.load() || biosWorkerBusy()
         || sdAutoDeleting()) return true;
     if ((mVidThumbState != VT_IDLE || mVidThumbQIdx < mVidThumbQueue.size()) && !videoThumbContended()) return true;
     { std::lock_guard<std::mutex> lk(mFbLock); if (!mFbPending.empty()) return true; }

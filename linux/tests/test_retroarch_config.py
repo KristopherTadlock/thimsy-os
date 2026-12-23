@@ -108,6 +108,21 @@ class TestS00base(WorldCase):
         self.assertIn(["-h", "1000:1000", "/storage/.config/retroarch/.retroarch.cfg.new"],
                       [c["args"] for c in self.w.calls() if c["tool"] == "chown"])
 
+    def test_its_data_is_on_the_disk_before_its_name(self) -> None:
+        """A power cut within ext4's half minute left an empty file under the name, which every later
+        boot took for the user's. So: the data synced under the other name, and no name without it."""
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start", env={"THIMSY_FAKE_FAIL": "fsync"})
+        self.assertFalse((self.w.root / CFG).exists())
+        self.assertIn("RetroArch's first settings file is not made", self.w.boot_log())
+        self.w.clear_calls()
+        self.boot()
+        self.assertEqual(self.w.read(CFG), SHIPPED.read_text(encoding="utf-8"))
+        synced = [["/storage/.config/retroarch/.retroarch.cfg.new"]]
+        self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "fsync"], synced)
+        self.boot()   # there now: no boot waits for the disk again
+        self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "fsync"], synced)
+
     def test_the_user_s_file_is_never_changed(self) -> None:
         self.boot()
         for text in ("video_driver = \"gl\"\n", "savefiles_in_content_dir = \"false\"\n", ""):

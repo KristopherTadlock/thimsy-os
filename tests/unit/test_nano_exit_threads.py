@@ -73,6 +73,17 @@ class TestExitThreads(unittest.TestCase):
         for m in ("mWifiScanThread", "mPs3NetTestThread", "mBtScanThread", "mBtDiscoveryThread", "mEsdeDlThread"):
             self.assertRegex(body, r"if \(%s\.joinable\(\)\)\s*%s\.detach\(\);" % (m, m))
 
+    def test_the_theme_download_never_touches_the_menu(self) -> None:
+        # Let go of, it goes on past ~NanoMenu: its lambdas hold the shared state (EsdeDlShared) and
+        # neither the menu nor a member of it.
+        for name in ("esdeDlStartFetch", "esdeDlStartInstall"):
+            body = self.bodies[name]
+            at = body.index("mEsdeDlThread = std::thread([")
+            captures, worker = body[at + len("mEsdeDlThread = std::thread(["):].split("]", 1)
+            self.assertTrue(captures.startswith("dl = mEsdeDl"), captures)
+            self.assertNotRegex(captures, r"\bthis\b|&", name)
+            self.assertNotRegex(worker, r"\bthis\b|\bm[A-Z]\w+", name)
+
 
 if __name__ == "__main__":
     unittest.main()
