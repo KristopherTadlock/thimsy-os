@@ -285,6 +285,7 @@ A pad's extra nodes are left alone: not grabbed, hidden or mirrored. Games read 
 - **Arrival:** the existing inotify rescan (`main.cpp`:346-348) runs the classifier on new nodes.
 - **Removal:** a read that returns `ENODEV` makes the Mirror release everything it held, as `Merger::dropSource` does. padd then destroys the mirror (`UI_DEV_DESTROY`) and frees the player number, and the game sees the pad go.
 - **Bluetooth after sleep:** a pad that reconnects is a new arrival, as on Android.
+- **Unplugged and back under the same number** while padd was not running (a dock's pads after sleep): the new node's scan still finds the number taken by the old one, so padd scans once more after it closes a node that went (`ScanPlan.h`).
 
 ### 4.7 Player numbers
 
@@ -317,7 +318,7 @@ This replaces `overlay.md` 5.4's external-pad plan, which wrote a release into t
 ### 4.9 When padd is not running
 
 - **What breaks.** The grabs end with padd. Mirrors and Thimsy Gamepad vanish, so games see the pads go.
-  - **A clean exit** (SIGTERM, SIGINT, SIGHUP) puts each external pad's node back in `/dev/input` with the mode and owner it had, once its mirror is gone, so games keep the pad while padd is down. The built-in sources stay hidden, as before this step.
+  - **A clean exit** (SIGTERM, SIGINT, SIGHUP) puts each external pad's node back in `/dev/input` with the mode and owner it had, once its mirror is gone, so games keep the pad while padd is down. A node padd hid before the session's node policy reached it (every pad plugged in later: the kernel makes it `root:root 0600`) gets the policy's `root:input 0660`, since a node made with `mknod` sends no uevent for the policy to run on (`NodeAccess.h`). A start that cannot make Thimsy Gamepad gives the nodes back in the same way before it exits. The built-in sources stay hidden, as before this step.
   - **A crash, or a start that fails** (for example `loadPadSpec` refusing `device.json`, which exits before any scan), leaves every node an earlier padd hid unlinked, external pads too, so games see none of those pads until a padd runs again. A later step can keep the hide list in `/run/thimsy/padd` so a recovery step can restore it.
   - **A mirror that fails a read** (an error other than `ENODEV`, so the pad is still there) is closed, its node is put back at once, and padd mirrors it again after one second. A mirror that fails to start (uinput, epoll) leaves the node visible: padd hides a node only once its mirror stands and is read.
 - **What brings padd back.** The session already restarts padd (`Session.cpp`:509-517, 610-617). padd re-opens hidden nodes through `mknod` and re-creates the mirrors with fresh player numbers.

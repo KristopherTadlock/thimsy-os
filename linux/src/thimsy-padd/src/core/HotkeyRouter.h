@@ -134,7 +134,11 @@ constexpr const char* kShippedHotkeyDir = "/usr/share/thimsy/hotkeys";
 // Nano reads the same folders (nano/platform/linux/HotkeyPaths.h), the later one winning there.
 std::vector<std::string> hotkeyProfileDirs(bool safeMode);
 // Every *.json in each folder, in name order; a file that cannot be read or parsed is left out with
-// a warning.
+// a warning. The user's folder is not root's, and padd reads it on the loop that serves every button:
+// only regular files count (a pipe would hold the loop for ever, a link is not followed), none larger
+// than kMaxHotkeyProfileBytes, and at most kMaxHotkeyProfileFiles from a folder.
+constexpr size_t kMaxHotkeyProfileBytes = 256 * 1024;
+constexpr size_t kMaxHotkeyProfileFiles = 256;
 HotkeyProfiles loadHotkeyProfiles(const std::vector<std::string>& dirs, std::vector<std::string>* warnings);
 
 // ---- the router ----

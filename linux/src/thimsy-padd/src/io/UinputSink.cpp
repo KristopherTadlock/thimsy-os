@@ -259,7 +259,9 @@ std::string UinputSink::sysName() {
 
 bool UinputSink::handleRequests(FfPassHandler* h) {
     struct input_event ev;
-    for (;;) {
+    // At most this many in one call, so a game that floods the pad with effects does not keep the loop
+    // from the buttons; what is left keeps the fd readable.
+    for (int i = 0; i < 64; ++i) {
         ssize_t n = read(fd_, &ev, sizeof ev);
         if (n < 0 && errno == EINTR) continue;
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return true;
@@ -286,6 +288,7 @@ bool UinputSink::handleRequests(FfPassHandler* h) {
             h->play(ev.code, ev.value);  // the code is the effect id
         }
     }
+    return true;
 }
 
 }  // namespace padd

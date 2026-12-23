@@ -3,6 +3,7 @@
 #include "io/Control.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <linux/input.h>
 #include <string.h>
 #include <sys/eventfd.h>
@@ -94,12 +95,14 @@ std::unique_ptr<TapServer> TapServer::create(const std::string& path, std::strin
         *warn = path + ": chown to group " + std::to_string(group) + ": " + strerror(errno);
     }
     t->path_ = path;
+    t->spareFd_ = open("/dev/null", O_RDONLY | O_CLOEXEC);
     return t;
 }
 
 TapServer::~TapServer() {
     for (int c : clients_) close(c);
     for (int c : gone_) close(c);
+    if (spareFd_ >= 0) close(spareFd_);
     if (listenFd_ >= 0) {
         close(listenFd_);
         unlink(path_.c_str());
@@ -108,20 +111,32 @@ TapServer::~TapServer() {
 
 std::vector<int> TapServer::acceptClients() {
     std::vector<int> added;
-    for (;;) {
+    if (spareFd_ < 0) spareFd_ = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    for (int i = 0; i < kPerCall; ++i) {
         int c = accept4(listenFd_, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
         if (c < 0) {
             if (errno == EINTR) continue;
-            return added;
+            if ((errno != EMFILE && errno != ENFILE) || spareFd_ < 0) return added;
+            close(spareFd_);
+            c = accept4(listenFd_, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+            if (c >= 0) close(c);
+            spareFd_ = open("/dev/null", O_RDONLY | O_CLOEXEC);
+            if (c < 0) return added;
+            continue;
+        }
+        if (clients_.size() >= kMaxClients) {
+            close(c);
+            continue;
         }
         clients_.push_back(c);
         added.push_back(c);
     }
+    return added;
 }
 
 bool TapServer::readRequests(int client, std::vector<std::string>* out) {
     char buf[128];
-    for (;;) {
+    for (int i = 0; i < kPerCall; ++i) {
         // One packet per request; a longer one is cut (MSG_TRUNC) and refused by its text.
         ssize_t n = recv(client, buf, sizeof buf, MSG_DONTWAIT);
         if (n < 0 && errno == EINTR) continue;
@@ -129,6 +144,7 @@ bool TapServer::readRequests(int client, std::vector<std::string>* out) {
         if (n <= 0) return false;  // 0: the client closed; an error: the connection failed
         out->push_back(std::string(buf, static_cast<size_t>(n)));
     }
+    return true;
 }
 
 void TapServer::dropClient(int client) {

@@ -10,6 +10,8 @@
 
 #include <linux/input.h>
 #include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <string>
 #include <vector>
@@ -232,6 +234,51 @@ TEST(HotkeyRouter, ProfilesLoadFromTheFoldersInOrder) {
     EXPECT_NE(warnings[0].find("broken.json"), std::string::npos);
     EXPECT_EQ(hotkeyProfileDirs(false), (std::vector<std::string>{kUserHotkeyDir, kShippedHotkeyDir}));
     EXPECT_EQ(hotkeyProfileDirs(true), (std::vector<std::string>{kShippedHotkeyDir}));  // safe mode
+    int rc = system(("rm -rf '" + d + "'").c_str());
+    (void)rc;
+}
+
+TEST(HotkeyRouter, TheUsersFolderCannotHoldTheLoop) {
+    // The folder is the user's and padd is root on the loop of every button: a pipe is not waited on, a
+    // link not followed, a huge file not read; what is right beside them still counts.
+    std::string tmpl = ::testing::TempDir() + "padd-profiles-XXXXXX";
+    std::vector<char> buf(tmpl.begin(), tmpl.end());
+    buf.push_back('\0');
+    ASSERT_NE(mkdtemp(buf.data()), nullptr);
+    const std::string d = buf.data();
+    ASSERT_EQ(mkfifo((d + "/a-pipe.json").c_str(), 0600), 0);
+    ASSERT_TRUE(thimsy::writeFileAtomic(d + "/elsewhere", R"({"id": "linked", "actions": {}})"));
+    ASSERT_EQ(symlink((d + "/elsewhere").c_str(), (d + "/b-link.json").c_str()), 0);
+    const std::string huge = R"({"id": "huge", "actions": {}})" + std::string(kMaxHotkeyProfileBytes, ' ');
+    ASSERT_TRUE(thimsy::writeFileAtomic(d + "/c-huge.json", huge));
+    ASSERT_TRUE(thimsy::writeFileAtomic(d + "/d-mine.json", R"({"id": "mine", "actions": {}})"));
+    std::vector<std::string> warnings;
+    HotkeyProfiles set = loadHotkeyProfiles({d}, &warnings);
+    EXPECT_EQ(set.size(), 1u);
+    EXPECT_NE(set.find("mine"), nullptr);
+    ASSERT_EQ(warnings.size(), 3u);
+    EXPECT_NE(warnings[0].find("a-pipe.json"), std::string::npos);
+    EXPECT_NE(warnings[1].find("b-link.json"), std::string::npos);
+    EXPECT_NE(warnings[2].find("c-huge.json"), std::string::npos);
+    int rc = system(("rm -rf '" + d + "'").c_str());
+    (void)rc;
+}
+
+TEST(HotkeyRouter, AFolderOfTooManyProfilesIsCut) {
+    std::string tmpl = ::testing::TempDir() + "padd-profiles-XXXXXX";
+    std::vector<char> buf(tmpl.begin(), tmpl.end());
+    buf.push_back('\0');
+    ASSERT_NE(mkdtemp(buf.data()), nullptr);
+    const std::string d = buf.data();
+    thimsy::AtomicWriteOptions o;
+    o.durable = false;
+    for (size_t i = 0; i < kMaxHotkeyProfileFiles + 3; ++i) {
+        const std::string id = "p" + std::to_string(i);
+        ASSERT_TRUE(thimsy::writeFileAtomic(d + "/" + id + ".json", "{\"id\": \"" + id + "\", \"actions\": {}}", o));
+    }
+    std::vector<std::string> warnings;
+    EXPECT_EQ(loadHotkeyProfiles({d}, &warnings).size(), kMaxHotkeyProfileFiles);
+    EXPECT_EQ(warnings.size(), 1u);
     int rc = system(("rm -rf '" + d + "'").c_str());
     (void)rc;
 }

@@ -129,10 +129,17 @@ class TapServer {
     TapServer& operator=(const TapServer&) = delete;
 
     int listenFd() const { return listenFd_; }
-    // Accepts every pending client (non-blocking); returns the new connections' fds, each a client's
-    // handle (the daemon polls them for requests and for their close).
+    // The connections served at once (Nano, its overlay, a game's plane hooks): one more is closed as
+    // it comes, so no program can take every descriptor padd may open.
+    static constexpr size_t kMaxClients = 32;
+    // The packets taken from the listening socket or a client in one call. What is left keeps the
+    // descriptor readable, so the pads are served in between.
+    static constexpr int kPerCall = 64;
+    // Accepts the pending clients (non-blocking); returns the new connections' fds, each a client's
+    // handle (the daemon polls them for requests and for their close). With no descriptor left the
+    // client is turned away, so the listening socket does not stay readable and spin the loop.
     std::vector<int> acceptClients();
-    // Reads every request queued on a client's connection (one packet each, its text). False when
+    // Reads the requests queued on a client's connection (one packet each, its text). False when
     // the connection closed or failed: the caller then calls dropClient.
     bool readRequests(int client, std::vector<std::string>* out);
     // Closes a client's connection (one still served, or one a send found gone).
@@ -153,6 +160,7 @@ class TapServer {
     void sendPacket(const std::vector<TapRecord>& batch);
     std::string path_;
     int listenFd_ = -1;
+    int spareFd_ = -1;  // given up to turn a client away when there is no other descriptor
     std::vector<int> clients_;
     std::vector<int> gone_;
 };

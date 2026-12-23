@@ -87,7 +87,7 @@ class UinputSink {
         virtual void play(int id, int count) = 0;
         virtual void gain(uint16_t gain) = 0;
     };
-    // Reads what is queued on the uinput fd (non-blocking) and answers upload and erase
+    // Reads what is queued on the uinput fd (non-blocking, 64 requests a call) and answers upload and erase
     // requests (UI_BEGIN_FF_UPLOAD .. UI_END_FF_UPLOAD). False when the fd failed. Only FF_RUMBLE
     // effects reach h; any other type is refused with -EINVAL.
     bool handleRequests(FfHandler* h);
