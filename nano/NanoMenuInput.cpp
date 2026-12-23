@@ -69,6 +69,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoLaunchCommit.h"   // commitLaunch: the launch handshake's writes
 #include "NanoOverlayRaise.h"   // menuSummon: the summons (kSummon*)
 #include "NanoPowerHold.h"     // homePowerMenu: the power hold at the home (parity plan item 5)
+#include "NanoOskText.h"   // wipe: the typed text may be a password
 #include "platform/seams/Hud.h"         // who steps the volume over a game (hudpark::stepsOwnBar)
 #include "platform/seams/MenuFeed.h"   // menuFeedPoll: the menu feed (CU-W40-D3-1)
 #include "platform/seams/Dock.h"        // heldAwakeForDock: the platform's docked doze (CU-W40-D7-4)
@@ -2432,7 +2433,7 @@ void NanoMenu::functionHomeHeld() {
     if (mOskActive) {
         mOskActive = false; mOsk.closing = false; mOsk.anim = 0.0f;
         mOskPasswordMode = false; mOskPlaintext = false;
-        mOskPasswordPrompt.clear(); mOskPasswordCallback = nullptr; mOskQuery.clear();
+        mOskPasswordPrompt.clear(); mOskPasswordCallback = nullptr; nanoosk::wipe(mOskQuery);
     }
     mPs3DlgActive = mPs3OptActive = mPs3DlgClosing = mPs3OptClosing = false;
     mPs3WizActive = mPs3TzActive = mPs3LangActive = mPs3BrightSlider = false;

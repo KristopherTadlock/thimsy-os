@@ -67,6 +67,7 @@
 #include "NanoCloseLabel.h"   // Close Game / Close App and its confirmation
 #include "NanoFocus.h"        // who has focus when the overlay is raised
 #include "NanoRescueShm.h"    // the heartbeat nano-rescue watches
+#include "NanoOskText.h"   // wipe: the typed text may be a password
 #include "platform/seams/Apps.h"           // force-stops (CU-W40-C1)
 #include "platform/seams/Keyboards.h"      // the input-method switches (CU-W40-C1)
 #include "platform/seams/LaunchWatch.h"    // the launch guard's facts (CU-W40-C3)
@@ -2092,7 +2093,7 @@ void NanoMenu::overlayCancelAppOsk() {
     mOskActive = false; mOsk.closing = false; mOsk.anim = 0.0f;
     mOskPasswordMode = false; mOskPlaintext = false;
     mOskPasswordPrompt.clear(); mOskPasswordCallback = nullptr;
-    mOskQuery.clear(); mOsk.caret = 0;
+    nanoosk::wipe(mOskQuery); mOsk.caret = 0;
     mOskOverApp = false;
     mOskAppReqId.clear();
     property_set("sys.gammaos.nano.osk_gen", "");

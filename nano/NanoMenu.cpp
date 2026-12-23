@@ -4254,6 +4254,15 @@ if (sRingPrimedCount >= 2) {
                             mCcLastTouchMs = ccNowMs;
                         }
                     }
+                    // A touch screen or pad service that started again during the game is opened again; the
+                    // main loop's own look does not run here.
+                    {
+                        static int64_t sCcHotplugMs = 0;
+                        if (ccNowMs - sCcHotplugMs >= 1000) {
+                            sCcHotplugMs = ccNowMs;
+                            checkInputHotplug();
+                        }
+                    }
                     // The exit watcher (off-thread) flagged that the bottom app the user launched has closed:
                     // clear it and re-seed so the CC fades back in on the bottom panel.
                     if (mCcBottomAppGone.load(std::memory_order_acquire)) {

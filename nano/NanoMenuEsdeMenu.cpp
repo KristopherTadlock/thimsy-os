@@ -21,6 +21,7 @@
 #include "NanoPlatform.h"      // Cap::Applications: the APPLICATIONS row (CU-REG-NANO)
 #include "NanoEsdeThemeDownload.h"   // nanoesdedl: the theme list and install steps (CU-ESDE-THEMES)
 #include "NanoArchive.h"       // nanoarc::extract: a theme zip
+#include "NanoOskText.h"   // wipe: the typed text may be a password
 #include "platform/seams/FileOps.h"  // the installer's folders (CU-HTTP-SEAM)
 #include "platform/seams/Http.h"     // the list and zip downloads (CU-HTTP-SEAM)
 
@@ -527,7 +528,7 @@ void NanoMenu::esdeReturnHome() {
     if (mOskActive) {
         mOskActive = false; mOsk.closing = false; mOsk.anim = 0.0f;
         mOskPasswordMode = false; mOskPlaintext = false;
-        mOskPasswordPrompt.clear(); mOskPasswordCallback = nullptr; mOskQuery.clear();
+        mOskPasswordPrompt.clear(); mOskPasswordCallback = nullptr; nanoosk::wipe(mOskQuery);
     }
     mPs3DlgActive = mPs3OptActive = mPs3DlgClosing = mPs3OptClosing = false;
     mPs3WizActive = mPs3TzActive = mPs3LangActive = mPs3BrightSlider = false;

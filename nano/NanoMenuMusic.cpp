@@ -1945,7 +1945,7 @@ void NanoMenu::mpOptActivate() {
     else if (!strcmp(a, "del")) {
         if (mMpIsRadio) return;   // nothing to delete for a live station
         // Deleting keeps the player alive: open an in-player Delete/Cancel confirm that, on Delete,
-        // unlinks the file, drops it from the queue and advances to the next track (mpDeleteCurrent),
+        // unlinks the file, drops it from the queue and advances to the next track (mpDeleteFile),
         // instead of tearing the player down and dropping back to the XMB.
         mpDelConfirmOpen();
     }

@@ -25,6 +25,7 @@
 #include "NanoMenu.h"
 #include "NanoAbxy.h"
 #include "NanoPlatform.h"  // Cap::BrowserTabs for the browser rows (CU-BROWSER)
+#include "NanoOskText.h"   // wipe: the typed text may be a password
 
 #include <GLES2/gl2.h>
 #include <fcntl.h>
@@ -891,7 +892,7 @@ void NanoMenu::bmapEditKeyboardDrop() {
     mOskActive = false; mOsk.closing = false; mOsk.anim = 0.0f;
     mOskPasswordMode = false; mOskPlaintext = false;
     mOskPasswordPrompt.clear(); mOskPasswordCallback = nullptr;
-    mOskQuery.clear(); mOsk.caret = 0;
+    nanoosk::wipe(mOskQuery); mOsk.caret = 0;
     if (mBmap) mBmap->editOsk = false;
 }
 
