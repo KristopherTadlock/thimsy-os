@@ -844,3 +844,35 @@ TEST(Typec, NothingIsTriedWhileTheDataRoleIsUnknown) {
     v.dataRole = "device";    // it was none
     EXPECT_EQ(typec::step(v, "", 1500, 0).state, "flip:1500");
 }
+
+TEST(Typec, ATimeTooLargeIsNotAddedTo) {
+    // More digits than fit read as the largest number: one from later, as any other clock's.
+    const std::string huge = "99999999999999999999";
+    EXPECT_EQ(typec::step(view(true, "sink", "no"), "tried:" + huge, 50000, 0).state, "");
+    EXPECT_EQ(typec::step(view(false, "", "", "dual", false), "kept:" + huge, 50000, 40000).state, "");
+    EXPECT_STREQ(typec::step(view(false, "source", "", "source"), "flip:" + huge, 50000, 0).write, "dual");
+    EXPECT_STREQ(typec::step(view(false, "", "", "sink"), "sink:" + huge, 50000, 0).write, "dual");
+    EXPECT_EQ(typec::swapStep(dock(), "ask:" + huge, 50000, 0).state, "done:50000");
+    EXPECT_EQ(typec::swapStep(unplugged(), "done:" + huge, 50000, 40000).state, "done:50000");
+}
+
+TEST(Typec, TheTimesAreTheOnesChosenForTheCube) {
+    // The other tests count in these constants, so a slip in one would pass them. A change here needs a
+    // new reason, and most need the Cube. fix-*: OWNER_DECISIONS_43.md, where the reasons are.
+    EXPECT_EQ(typec::kFlipWaitMs, 5000);      // README, External Display: a charger is cut for 5 s
+    EXPECT_EQ(typec::kFlipSinkMs, 12000);     // a monitor takes about 7 s to show DisplayPort (NanoTypec.h)
+    EXPECT_EQ(typec::kHostWaitMs, 4000);      // a computer enumerates the Cube first (fix-mtp-6)
+    EXPECT_EQ(typec::kHoldMaxMs, 15000);      // fix-review1-1
+    EXPECT_EQ(typec::kHoldAppliedMs, 3000);   // fix-review1-1
+    EXPECT_EQ(typec::kFullPercent, 95);       // fix-plugwake-3; GammaosPlugWake.java's FULL_LEVEL too
+    EXPECT_EQ(typec::kNoticeHpdMs, 15000);    // the picture came 7 s after the configure (DK1; fix-docknotice-1)
+    EXPECT_EQ(typec::kNoticeContractMs, 5000);   // fix-docknotice-3
+    EXPECT_EQ(typec::kNoticeUnplugMs, 5000);     // a hard reset re-attaches sooner (fix-docknotice-1)
+    EXPECT_EQ(typec::kSwapAfterMs, 10000);       // fix-prswap-4
+    EXPECT_EQ(typec::kSwapQuietMs, 300000);      // fix-prswap-5
+    EXPECT_EQ(typec::kSwapUnplugMs, 5000);       // fix-prswap-5
+    EXPECT_EQ(typec::kBootQuietMs, 30000);       // fix-prswap-5
+    // nano-typec-guard.sh takes a state that lasts 25 s for a Nano that died: each ends well before.
+    EXPECT_LT(typec::kFlipSinkMs, 25000);
+    EXPECT_LT(typec::kSinkWaitMs, 25000);
+}
