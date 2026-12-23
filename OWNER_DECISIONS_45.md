@@ -2441,6 +2441,39 @@ Written from the source, after the owner's "write the security fixes for andriod
 ### lockdown58-6: SeedlessDS and Joey64 on the shipped emulators' lists
 - Both get All files access and the storage exception like the other emulators setup installs, and the card's own mount when they carry the shipped APK's signature. DraStic stays as it was (the first two lists only).
 
+### lockdown58-7: Quick Resume's game runs as an ordinary user (branch android-quick-resume-user)
+- The preview at boot opened the libretro core inside Nano, which is root, and the core is a copy of a file that RetroArch's app can write. It now runs in `gammaos-nano-player`, a service of its own: user and group 6100 (free in Android's reserved system range 6000-6499), no other group, no capabilities. Nano opens no core any more; `libnanoplayer_core` must not be linked into it, and a test holds that.
+- Not RetroArch's uid: it changes with each install and would open RetroArch's data to a core of any kind.
+- Nano keeps the screen, the controllers, the fade and the text. The player gets the controllers' state and gives back a picture. It never opens a display or an input device, so nothing is handed over between the two.
+- The process has a policy domain (`gammaos_player`) that adds to this once the device enforces SELinux. Until then the user, the file modes, init's guard (which refuses 6100 every property) and the filter below hold it.
+
+### lockdown58-8: what the player may do
+- Read `/data/system/nano_cache`; write `/data/system/nano_player` (0700, its own), which it empties at its start. The game's small battery and memory-card files are copied in there (32 MB at most); what a core writes there is dropped, as such extras were never carried on before. No root program reads or cleans that folder.
+- It gives up new privileges and being dumped, and a filter answers "not permitted" to network sockets, binder, ptrace and reading other processes, new mounts, kernel modules, bpf, io_uring, and starting programs. Where a kernel has no such filter, the player says so in the log and goes on.
+- The specification put this after Nano's connection. It is done before, so that nothing the player reads comes first.
+- It ends with Nano's end of the socket, also while the core hangs, and by itself when nobody connects for 10 s.
+
+### lockdown58-9: Nano trusts nothing the player sends
+- Every message has one size, a type, a version and limits, and may come only in its turn; anything else ends the session. The pictures and saves lie in memory that Nano makes and seals; no size is ever read from it. The numbers are integers, as Nano is compiled with `-ffast-math`, where a check for "not a number" can be left out by the compiler.
+- Only root can connect: init makes the socket, 0600 root, and makes it listen, so that Nano can connect before the program is up.
+
+### lockdown58-10: a core that crashes or hangs
+- Before the handoff, at any picture and not only the first: the splash "Quick Resuming..." and the RetroArch app, as for a core that did not load. Limits: 10 s to the first picture, 3 s for a later one. After the handoff the last picture stays until RetroArch draws. The log names the core.
+- Nano waits 50 ms at most for a picture and then draws the last one again, so Back works while the core loads or hangs: 3 s goes to the home, and the player is stopped.
+- The player starts as soon as Nano can read the settings and loads the game while Nano sets up its screen. That is meant to win back the time of a second process; **it is not measured**. Three times are in the log for the comparison (`Quick Resume times:`): Nano's start to the first picture, the launch to RetroArch's first picture, the longest frame. The change is to be kept only if the first two are no slower on the owner's device.
+- The player has Nano's task profile and nice value and a real-time priority one step below Nano's drawing thread. init sets the nice value after it has changed the user, so the service needs `rlimit nice`; without it the service would not start (the specification missed it).
+
+### lockdown58-11: the saves
+- The order at the handoff is as it was; the save state and battery save come from the player in shared memory and are written through a second file and a rename. If the player fails there, the old files stay.
+- The specification said that everything in the cache is 0644. Not so: the copy at shutdown kept the mode the saves have on shared storage, which an ordinary user may not be able to read. `nano_cache.sh` now makes each cached copy 0644, and Nano does it once more before a resume, for the caches of an earlier build. Copies to shared storage keep their mode.
+- Progress made in the preview is still not carried into RetroArch, as before.
+- `nano_cache.sh` runs as root and copied with `cp`, `cat` and `dd` from folders that RetroArch's app can change, and every user can read the copies. A symbolic link there, or a save folder set to a folder of the system's, would have copied a file only root may read, the passwords of lockdown58-5 among them; on the way back it could have written where the app may not. The copies are now made by a program of our own, `nano-cache-copy` (`gammaos-nano/cache`), which follows no link in any part of a path and takes only regular files. A save folder from RetroArch's settings must be on shared storage, a card or drive, a network share or in RetroArch's own data, and not in another app's folder. What is refused is in the log (`NanoCache`), and the copy from before stays.
+- What that costs: a game or save folder reached through a symbolic link that somebody made by hand is not cached, so that game starts without Quick Resume's preview. RetroArch itself still opens it. The slow copy of files over 32 MB, the check of time and size, and the times when copies are made are as they were.
+
+### lockdown58-12: the unused DS player is gone from the source
+- drastic-nano and its host app DrasticSf were not in the image any more; their sources, service, cache step, property and file labels are removed. `mods/15-update-apps.sh` still deletes their files on an upgrade. Its screen layout rules moved to Nano, where their test is; nothing in Nano uses them yet.
+- The code in Nano, ShutdownThread and the button map that still names DraStic is another branch's. What it asks for (`cache_op=populate_drastic`, `park_restart`) now does nothing; it is reached only where drastic-nano is installed or running, which it is in no image.
+
 ### lockdown58, what is left
 - The image is still signed with Android's public test keys, and an update package is not checked against a signature: whoever can make someone install an app signed with the platform key, or hand over a package, gets past all of this. That needs keys of our own and is not part of this branch.
 - The other emulators' APKs were not opened to look for property writes (four were). The switch in lockdown58-1 is the way out if one does.

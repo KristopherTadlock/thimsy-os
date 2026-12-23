@@ -828,6 +828,10 @@ fixes GammaOS Nano bugs:
   are files only the system can open, not properties. As root, `setprop
   persist.thimsy.app_orders log` turns the first of these to logging, for
   testing (OWNER_DECISIONS_45.md, lockdown58; not tried on a device yet);
+- Quick Resume ran the emulator core, a file that an app can change, inside
+  Nano, which is root: the core now runs in a process of its own as an ordinary
+  user with no other rights (`gammaos-nano-player`), and one that crashes or
+  hangs no longer takes Nano with it (not tried on a device yet);
 - Nano's settings had no Fan Speed; they get Fan Speed, and Secondary Display
   Apps for devices with a second screen;
 - in the ES-DE theme the X, Y, shoulder, trigger and stick-click buttons its
@@ -904,7 +908,9 @@ It also changes Nano:
   Keys, and the blind A, Right, A close: [HOTKEYS.md](HOTKEYS.md#when-a-game-locks-up-the-graphics-the-cpu-quick-menu).
 - **Quick Resume** (Game Settings, and Device in the Quick Menu) is On by
   default (`persist.gammaos.nano.quick_resume`): a game still running when the
-  console is shut down or restarted starts again at the next boot.
+  console is shut down or restarted starts again at the next boot. If the
+  game's core crashes or stops before RetroArch takes over, RetroArch opens the
+  game itself; holding Back for 3 seconds goes to the home.
 - **Settings lists:** a setting's name too long for its row wraps onto a second
   line, and a choice too wide for the side panel is drawn smaller to fit.
   **System Information** (Settings → System Settings, and the last row of
@@ -1892,8 +1898,7 @@ then the hotkeys (the universal chords and the emulator's own).
   every region of a Wii or GameCube game, and every arcade core share them;
   renaming a ROM file starts it afresh) in `/data/system/nano_button_labels.json`,
   or with the library moved to the card in its `ES-DE/nano/button_labels.json`
-  (while the card is out they can't be changed). drastic-nano shows them; they
-  are set from Nano.
+  (while the card is out they can't be changed).
 - **Layout:** a centred panel on 16:9 and wider screens (an HDMI TV), the full
   width on the others (the 1:1 panel, 4:3).
 - **Setting:** **Button Map Button** (Gamepad Settings → Hotkeys) picks the

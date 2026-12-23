@@ -2919,12 +2919,11 @@ def section_new_side(patch, rel):
 
 
 class TriggerKeysWiring(util.TestCase):
-    """Xbox-style triggers (xbox_triggers_plan.md step 2): every evdev reader of Nano's and drastic-nano's that acts
+    """Xbox-style triggers (xbox_triggers_plan.md step 2): every evdev reader of Nano's that acts
     on BTN_TL2/BTN_TR2 takes its events through NanoTriggerKeys.h's readEvent, so a pad with only trigger axes
-    (gammapad's virtual pad) still pages the menus, plays L2/R2 in the Quick Resume runner and swaps screens
-    and fast forwards in drastic-nano (source pins on the new side of the patch's sections; the logic is
+    (gammapad's virtual pad) still pages the menus and plays L2/R2 in the Quick Resume preview (source
+    pins on the new side of the patch's sections; the logic is
     host-tested in HostTests.test_trigger_keys)."""
-    DRASTIC = "frameworks/base/cmds/drastic-nano"
     GAMMAPAD = "frameworks/native/services/gammapad"
 
     def setUp(self):
@@ -2970,33 +2969,22 @@ class TriggerKeysWiring(util.TestCase):
         self.assertIn("while (nanotrig::readEvent(fd, &ev)) {", menu)
         self.assertIn("nanotrig::gateOf(fd).analog(ev.code, ev.value, &trigSide, &trigPull)", menu)
         self.assertIn("runner.setAnalogButton(0, trigSide ? RETRO_DEVICE_ID_JOYPAD_R2", menu)
-        runner = self.side(f"{NANO}/LibretroRunner.cpp")
-        # padmerge56: the runner answers input_state from nanoslots::RunnerInput, which holds the constant.
-        self.assertIn("return sInstance->mInput.state(port, device, index, id);", runner)
-        self.assertIn("mInput.setAnalogButton(port, id, value);", runner)
+        # The core runs in its own process: Nano's end takes the press and the pull, and the player answers
+        # input_state from what it was sent, both in nanoslots::RunnerInput, which holds the constant.
+        self.assertIn("return sInstance->mInput.state(port, device, index, id);",
+                      self.side(f"{NANO}/player/LibretroCore.cpp"))
+        self.assertIn("void setAnalogButton(unsigned port, unsigned id, int16_t value) { "
+                      "mInput.setAnalogButton(port, id, value); }", self.side(f"{NANO}/NanoPlayerClient.h"))
         slots = self.side(f"{NANO}/NanoSlots.h")
         self.assertIn("inline constexpr unsigned kIndexAnalogButton = 2;", slots)
         # The pull itself (the axis, else the button at full scale) is nanoslots::RunnerInput::analogButton,
         # run by NanoSlots.RunnerInputAnalogButtonFallsBackToTheDigitalState (test_nano_slots).
         self.assertIn("if (index == kIndexAnalogButton) return analogButton(port, id);", slots)
-        self.assertIn("void setAnalogButton(unsigned port, unsigned id, int16_t value);",
-                      self.side(f"{NANO}/LibretroRunner.h"))
-
-    def test_drastic_nano_reads_the_pads_through_it(self):
-        imap = self.side(f"{self.DRASTIC}/InputMap.cpp")
-        self.assertIn('#include "NanoTriggerKeys.h"', imap)
-        self.assertIn("nanoabxy::forget(fd);\n        nanotrig::forget(fd);", imap)
-        self.assertIn("while (nanotrig::readEvent(fd, &ev)) {", imap)
-        self.assertIn("case ABS_BRAKE: case ABS_GAS: break;", imap)
-        # The made press goes the BTN_TL2/BTN_TR2 way: slots 16/17 (104/105), the hotkeys, the cheats page.
-        self.assertIn('{"BUTTON_L2", BTN_TL2}, {"BUTTON_R2", BTN_TR2}', imap)
-        self.assertIn('hotkeyButton("fastforward", BTN_TR2)', imap)
 
     def test_every_raw_drain_of_a_pad_keeps_the_trigger_state(self):
         """Review finding (2026-12-16): the loops that read the pads raw and throw their events away (overlay raise
         and qs_summon raise, pop-up, DrasticPark unpark, Quick Resume splash, launch wait, in-process DS loops,
-        boot screen, sleep and wake, power hold, the Control Center's All Apps poll, drastic-nano's sleep and
-        wake) pass each event to nanotrig::observe, so a trigger let go during one is not still held and the next
+        boot screen, sleep and wake, power hold, the Control Center's All Apps poll) pass each event to nanotrig::observe, so a trigger let go during one is not still held and the next
         pull is one press; the SYN_REPORT that ends a kernel drop reads the triggers again (nanotrig::resync)."""
         wants = {
             f"{NANO}/NanoMenuOverlay.cpp": 2,
@@ -3005,7 +2993,6 @@ class TriggerKeysWiring(util.TestCase):
             f"{NANO}/NanoMenu.cpp": 4,
             f"{NANO}/NanoMenuInput.cpp": 4,
             f"{NANO}/NanoControlCenter.cpp": 1,
-            f"{self.DRASTIC}/main.cpp": 2,
         }
         for rel, count in wants.items():
             text = self.side(rel)

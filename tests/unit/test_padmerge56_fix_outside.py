@@ -451,7 +451,7 @@ class InitRc(util.TestCase):
         self.assertEqual(self.mkdirs()["/data/misc/gammapad/screenmap"], (0o770, "system", "input"))
 
     def test_nothing_outside_gammapad_writes_there(self):
-        """Every mention of the directory or the slots file outside gammapad (Nano, drastic-nano, system_server,
+        """Every mention of the directory or the slots file outside gammapad (Nano, system_server,
         Settings) is a reader's: no write, create, rename or delete call on the same line."""
         write = re.compile(r"ofstream|fopen\([^)]*\"[wa]|O_WRONLY|O_RDWR|O_CREAT|rename\(|unlink\(|chmod|"
                            r"write\(|FileOutputStream|FileWriter|Files\.write")

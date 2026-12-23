@@ -15,10 +15,9 @@ runner and the RetroArch multitap files.
   NR-2 / NR-3  the multitap writer's "written earlier" set is per RetroArch folder; one row that cannot be
                written does not stop the batch.
   NR-9         the table has a row for every multi-disc game's playlist (.m3u) title.
-  NR-10        drastic-nano finds out whether a slot exists once per scan, not per fd per poll.
 
 The C++ is host-built from the patch's sources (test_nano_units' runner: g++ -Wall -Werror, the GoogleTest
-stand-in); what cannot link on the host (the Nano menu code, drastic-nano's input) is asserted against the
+stand-in); what cannot link on the host (the Nano menu code) is asserted against the
 postimage of the patch, with a note on why.
 """
 import json
@@ -36,7 +35,6 @@ from tests.unit.padmerge56_tier import slow_tier
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PATCH = ROOT / "patches/thimsy/0001-thimsy.patch"
 NANO = "frameworks/base/cmds/gammaos-nano"
-DRASTIC = "frameworks/base/cmds/drastic-nano"
 TABLE = ROOT / "mods/retroarch-multitap/games.json"
 
 
@@ -203,11 +201,12 @@ class RunnerCode(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.runner = live(f"{NANO}/LibretroRunner.cpp")
+        cls.runner = live(f"{NANO}/player/LibretroCore.cpp")
+        cls.client = live(f"{NANO}/NanoPlayerClient.cpp")
         cls.menu_cpp = live(f"{NANO}/NanoMenu.cpp")
 
     def test_the_runner_answers_input_state_through_the_tested_helper(self):
-        fn = function_text(self.runner, "int16_t LibretroRunner::onInputState(")
+        fn = function_text(self.runner, "int16_t LibretroCore::onInputState(")
         self.assertIn("mInput.state(port, device, index, id)", fn)
         self.assertNotIn("== RETRO_DEVICE_JOYPAD", fn)   # no unmasked compare in the runner itself
         self.assertIn("kRetroPad == RETRO_DEVICE_JOYPAD", self.runner)   # the header's copies are pinned
@@ -217,11 +216,19 @@ class RunnerCode(unittest.TestCase):
         self.assertIn("nanoslots::stickEvent(stickRangesOf(fd), ev.code, ev.value, &stick)", self.menu_cpp)
 
     def test_core_options_are_read_before_retro_init_and_served_for_the_multitap_keys(self):
-        init = self.runner.split("bool LibretroRunner::init(", 1)[1]
-        self.assertLess(init.index("retro_get_system_info(&sysInfo)"), init.index("    retro_init();"))
-        self.assertLess(init.index("runnerOptionValues("), init.index("    retro_init();"))
+        # The core's name comes from the player's first half (open), which never calls retro_init; Nano reads
+        # the options by that name, and the second half (start) has them before retro_init.
+        first = self.runner.split("bool LibretroCore::open(", 1)[1].split("bool LibretroCore::start(", 1)[0]
+        self.assertIn("retro_get_system_info(&info)", first)
+        self.assertNotIn("    retro_init();", first)
+        start = self.runner.split("bool LibretroCore::start(", 1)[1]
+        self.assertLess(start.index("mOptions = options;"), start.index("    retro_init();"))
+        read = function_text(self.client, "bool NanoPlayerClient::startGame() {")
+        self.assertLess(read.index("mSession.info().library"), read.index("runnerOptionValues("))
+        self.assertLess(read.index("runnerOptionValues("), read.index("mSession.start("))
+        self.assertLess(read.index("runnerDeviceTypes("), read.index("mSession.start("))
         self.assertIn("sInstance->mOptions.find(std::string_view(var->key))", self.runner)
-        # After the hard-coded keys the runner needs (no PROT_EXEC in the bootanim domain), never ahead of them.
+        # After the hard-coded keys the runner needs (as the preview always had them), never ahead of them.
         self.assertLess(self.runner.index('strncmp(var->key, "snes9x_", 7)'), self.runner.index("mOptions.find"))
 
 
@@ -261,23 +268,6 @@ class Table(unittest.TestCase):
         listed = set(re.findall(r'"([A-Za-z0-9_]+)",\n',
                                 header.split("kRunnerOptionKeys[] = {", 1)[1].split("};", 1)[0]))
         self.assertEqual(written, listed)
-
-
-class DrasticInput(unittest.TestCase):
-    """NR-10. drastic-nano's input does not link on the host: asserted on the postimage."""
-
-    def test_anyslot_is_known_per_scan_not_walked_per_fd_per_poll(self):
-        cpp = live(f"{DRASTIC}/InputMap.cpp")
-        hdr = live(f"{DRASTIC}/InputMap.h")
-        poll_loop = cpp.split("// ---- Drain gamepad event devices ----", 1)[1].split("while (nanotrig::readEvent(fd, &ev))", 1)[0]
-        self.assertNotIn("fdPlayer.find(other)", poll_loop)       # no walk over the other fds
-        self.assertIn("const bool anySlot = st->anySlot;", poll_loop)
-        scan = cpp.split("closedir(d);", 1)[1]
-        self.assertIn("st->anySlot = true;", scan[:600])
-        self.assertIn("bool anySlot", hdr)
-        close = function_text(cpp, "void closeDeviceFds(InputState* st) {")
-        self.assertIn("st->fdPlayer.clear();", close)
-        self.assertIn("st->anySlot = false;", close)
 
 
 if __name__ == "__main__":

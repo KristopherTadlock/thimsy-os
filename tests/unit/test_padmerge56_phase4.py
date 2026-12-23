@@ -3,7 +3,7 @@ T-N20..T-N22, T-N35, T-R1, T-D1): player-1 filters for Thimsy's menus and hotkey
 
 The pure decisions are compiled and run on the host from the files
 patches/thimsy/0001-thimsy.patch ships: NanoAbxy.h's slot phys / raw-pad class /
-menu allowance (Nano, nano-rescue, drastic-nano) and ThimsyDeviceKeys'
+menu allowance (Nano, nano-rescue) and ThimsyDeviceKeys'
 playerOneDevice / fallbackBlocked (PhoneWindowManager). The wiring in the
 modified AOSP files (pollInput, the chord gate, dispatchUnhandledKey) is checked
 as patch text; no AOSP build is verified here.
@@ -354,9 +354,8 @@ class Phase4(util.TestCase):
         walk = patch[patch.index("static boolean heldOnPlayerOne("):]
         walk = walk[:walk.index("\n    }\n")]
         self.assertLess(walk.index("query.state(-1,"), walk.index("playerOneIds()"))
-        # nano-rescue and drastic-nano filters (T-R1/T-D1).
+        # nano-rescue's filter (T-R1).
         self.assertIn("if (!devices.menuAllowed(fd)) continue;", patch)
-        self.assertIn("if (!playerOne) continue;   // drained and dropped", patch)
         # No identity property reads left in the player-1 paths.
         self.assertNotIn('nanoIntProp("persist.gammaos.gamepad.device_vid"', patch)
 
