@@ -1581,6 +1581,8 @@
     "nano:NanoImageCap.h",
     "nano:NanoJson.h",
     "nano:NanoMenu.h",
+    "nano:NanoMenuPS3.h",
+    "nano:NanoMenuShaders.h",
     "nano:NanoScrapePlan.h",
     "nano:NanoScraper.h",
     "nano:NanoSdAdopt.h",

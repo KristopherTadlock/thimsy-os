@@ -2712,7 +2712,8 @@ the display arrangement's Java check from the patch with `javac`. The menu's
 screen timeout (`tests/unit/test_screen_timeout.py`) builds its two host gtests
 and its Java check the same way. Tests skip when what they need is missing; with
 `THIMSY_NEED_USERNS=1` (as on GitHub) the mod and `setup.sh` tests fail instead,
-and with `THIMSY_NEED_JAVA=1` the Java checks do.
+with `THIMSY_NEED_JAVA=1` the Java checks do, and with `THIMSY_NEED_FONTS=1` the
+text width checks (`tests/unit/test_text_fit.py`; `scripts/ci_fonts.sh`).
 
 Some tests read an AOSP tree: the NanoHotkeys engine fixture (it links
 NanoJson), the daemon compile, the policy and Settings Java, Nano host programs

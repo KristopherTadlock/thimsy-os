@@ -124,15 +124,19 @@ std::vector<std::string> wrap(const std::string& text, float maxW, const Measure
                 // Wider than a line on its own: on lines of its own, broken between its characters.
                 if (!cur.empty()) out.push_back(cur);
                 cur.clear();
-                uint32_t p = 0;
-                for (const Ch& c : decode(a.text)) {
-                    const std::string piece = a.text.substr(c.off, c.len);
-                    if (!cur.empty() && clusterBreak(p, c.cp) && meas(cur + piece) > maxW) {
+                const std::vector<Ch> cs = decode(a.text);
+                for (size_t i = 0; i < cs.size();) {
+                    // A character and what stays with it (its marks, a Thai vowel) are measured together.
+                    size_t next = i + 1;
+                    while (next < cs.size() && !clusterBreak(cs[next - 1].cp, cs[next].cp)) next++;
+                    const size_t end = next < cs.size() ? cs[next].off : a.text.size();
+                    const std::string piece = a.text.substr(cs[i].off, end - cs[i].off);
+                    if (!cur.empty() && meas(cur + piece) > maxW) {
                         out.push_back(cur);
                         cur.clear();
                     }
                     cur += piece;
-                    p = c.cp;
+                    i = next;
                 }
                 continue;
             }
