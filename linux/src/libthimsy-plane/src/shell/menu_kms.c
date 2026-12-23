@@ -31,6 +31,8 @@
 
 #define PROBE_MAX 32
 #define RETRY_SOLO_NS (100LL * 1000 * 1000)
+#define RETRY_SETS_NS (1000LL * 1000 * 1000)
+#define NANO_ANSWER_NS (3LL * 1000 * 1000 * 1000) /* its GPU starts with the first menu */
 
 static int s_live; /* atomic: tp_menu_busy */
 static int s_gate; /* atomic: the gate holds */
@@ -269,9 +271,12 @@ static int make_dumb_set(int first, tp_alpha_form alpha) {
 /* The mode's size set 0 was made at, or asked of Nano at with `alloc` (while MK->set0_sent). */
 static uint32_t s_set0_w, s_set0_h;
 
-/* Set 0 to this connection: the hook's dumb buffers, or `alloc` for Nano's AFBC ones. */
+/* Set 0 to this connection: the hook's dumb buffers, or `alloc` for Nano's AFBC ones. What could not
+ * be made or sent (no memory, a full socket) leaves set0_sent 0, and tp_menu_thread_locked tries again. */
 static void send_set0(void) {
     char line[TP_PROTO_LINE_MAX];
+    MK->set0_sent = 0;
+    MK->sets_retry_ns = tp_now_ns() + RETRY_SETS_NS;
     if (!fd_ok() || MK->mode_w == 0 || MK->mode_h == 0 || tp_overlay_fd() < 0) return;
     s_set0_w = MK->mode_w;
     s_set0_h = MK->mode_h;
@@ -279,11 +284,24 @@ static void send_set0(void) {
         drop_set(0); /* a new overlay draws into buffers of its own */
         tp_proto_alloc(line, sizeof(line), 0, TP_MENU_SET_SIZE, DRM_FORMAT_ARGB8888, MK->mode_w, MK->mode_h,
                        TP_ALPHA_PREMULT, MK->afbc_mods, MK->afbc_count);
-        tp_overlay_send(line);
+        MK->set0_sent = tp_overlay_send_fds(line, NULL, 0);
     } else {
-        make_dumb_set(0, MK->alpha);
+        MK->set0_sent = make_dumb_set(0, MK->alpha);
     }
-    MK->set0_sent = 1;
+}
+
+static void set_facts(void);
+
+/* The AFBC plane cannot be used without Nano's buffers: the hook's own linear ones instead, and a
+ * path that takes them (set_facts), until another overlay connects. */
+static void without_nano_set(const char* why) {
+    tp_log("%s: the menu goes on in the hook's own buffers, not on its AFBC plane", why);
+    MK->nano_failed = 1;
+    MK->set0_nano = 0;
+    MK->alpha = TP_ALPHA_PREMULT;
+    drop_set(0);
+    send_set0();
+    set_facts();
 }
 
 /* Nano's answer to `alloc`: its AFBC buffers, imported on the game's fd. */
@@ -319,8 +337,8 @@ static void take_nano_buffers(const tp_msg* m, const int* fds, int nfds) {
         }
     }
     if (i < m->n) {
-        tp_log("Nano's buffers cannot be imported or added (buffer %d)", i);
-        drop_set(0);
+        tp_log("Nano's buffer %d cannot be imported or added", i);
+        without_nano_set("Nano's buffers are refused");
         return;
     }
     MK->alpha = m->alpha;
@@ -365,6 +383,8 @@ static void make_rescue_set(void) {
     if (!ok) {
         free_rescue();
         tp_log("could not make or send the CPU menu's buffers");
+        MK->rescue_hang_up = 2; /* it asks once per connection */
+        wake_thread();
         return;
     }
     tp_menu_rescue_made(M);
@@ -562,6 +582,11 @@ static tp_alpha_form alpha_guess(const tp_plane_info* p) {
     return TP_ALPHA_PREMULT;
 }
 
+/* Set 0 is Nano's to make for this plane: AFBC, the only form an AFBC-only plane takes. */
+static int wants_nano_set(const tp_plane_pick* k) {
+    return k->kind == TP_PICK_PLANE && k->nano_allocates && !k->menu_on_primary && !MK->nano_failed;
+}
+
 static void keep_pick(const probed_plane* pl, int n, const tp_plane_pick* k) {
     MK->pick = *k;
     MK->menu_plane = k->menu >= 0 && k->menu < n ? pl[k->menu].info.id : 0;
@@ -614,14 +639,14 @@ static void pre_probe(void) {
         }
     }
     keep_pick(pl, n, &k);
-    MK->set0_nano = k.kind == TP_PICK_PLANE && k.nano_allocates && !k.menu_on_primary;
+    MK->set0_nano = wants_nano_set(&k);
     MK->alpha = MK->set0_nano ? TP_ALPHA_PREMULT : k.alpha;
 }
 
 static void set_facts(void) {
     tp_menu_facts f;
     memset(&f, 0, sizeof(f));
-    f.menu_plane = MK->pick.kind == TP_PICK_PLANE;
+    f.menu_plane = MK->pick.kind == TP_PICK_PLANE && !(MK->nano_failed && MK->pick.nano_allocates);
     f.cursor_plane = MK->pick.kind == TP_PICK_CURSOR;
     f.atomic_ok = MK->caps_atomic == 1 || (MK->caps_atomic < 0 && !MK->x_name);
     f.universal_ok = MK->caps_universal != 0;
@@ -631,7 +656,8 @@ static void set_facts(void) {
     f.set0_linear = !MK->set0_nano;
     f.want_linear_set = MK->pick.menu_on_primary && MK->set0_nano;
     f.forced = MK->forced;
-    snprintf(f.plane_reason, sizeof(f.plane_reason), "%s", MK->pick.reason);
+    snprintf(f.plane_reason, sizeof(f.plane_reason), "%s",
+             MK->nano_failed ? "no AFBC buffers from Nano" : MK->pick.reason);
     tp_menu_set_facts(M, &f);
 }
 
@@ -679,7 +705,7 @@ static void probe(void) {
     tp_log("menu plane: %s", k.reason);
     /* Set 0 must suit the plane picked: Nano's AFBC for an AFBC-only plane, else the hook's linear
      * buffers in the plane's alpha form. Changed only while nothing of it is on screen. */
-    want_nano = k.kind == TP_PICK_PLANE && k.nano_allocates && !k.menu_on_primary;
+    want_nano = wants_nano_set(&k);
     alpha = want_nano ? TP_ALPHA_PREMULT : k.alpha;
     if (MK->set0_sent && (want_nano != MK->set0_nano || (!want_nano && alpha != MK->alpha)) && M->plane < 0) {
         MK->set0_nano = want_nano;
@@ -698,6 +724,7 @@ static void summon_prepare(void) {
     /* The menu sees the game's flips only while it is up: its solo timer starts from the game's
      * last flip, which the shader's state notes on every flip anyway. */
     if (tp_g.shade.last_flip_ns > M->last_game_ns) M->last_game_ns = tp_g.shade.last_flip_ns;
+    if (!MK->set0_sent) MK->sets_retry_ns = 0; /* needed now: tp_menu_thread_locked, next */
     if (!M->want_shown && !M->pause_on && M->plane < 0) {
         if (!MK->probed) probe();
         if (set0_outgrown()) {
@@ -994,7 +1021,10 @@ void tp_menu_drain_locked(void) {
                     break;
                 case TP_EV_GATE: gate_set(e[i].idx); break;
                 case TP_EV_LINEAR:
-                    if (MK->bufs[TP_MENU_LINEAR_SET].fb_id == 0) make_dumb_set(TP_MENU_LINEAR_SET, TP_ALPHA_PREMULT);
+                    if (MK->bufs[TP_MENU_LINEAR_SET].fb_id == 0 && !make_dumb_set(TP_MENU_LINEAR_SET, TP_ALPHA_PREMULT)) {
+                        MK->linear_failed = 1; /* asked for again: tp_menu_thread_locked */
+                        MK->sets_retry_ns = tp_now_ns() + RETRY_SETS_NS;
+                    }
                     break;
                 case TP_EV_PRESENTED:
                     tp_rescue_presented(line, sizeof(line), e[i].idx);
@@ -1029,6 +1059,10 @@ void tp_menu_on_connect_locked(int64_t now) {
     link_up();
     tp_menu_connected(M, now);
     s_last_path[0] = '\0'; /* a new overlay hears the path again */
+    if (MK->nano_failed) { /* the one before this */
+        MK->nano_failed = 0;
+        MK->set0_nano = wants_nano_set(&MK->pick);
+    }
     if (!tp_g.attached || !fd_ok()) return;
     if (!MK->probed)
         pre_probe();
@@ -1156,11 +1190,39 @@ static void set0_again(void) {
     set_facts();
 }
 
+/* The overlay's sets that are missing: set 0 not sent yet, the linear set that could not be made, Nano's
+ * answer to `alloc` that does not come. Returns when to look again, 0 for not before something else
+ * happens: with no menu wanted nothing here wakes the thread. */
+static int64_t sets_due(int64_t now) {
+    const int wanted = (M->want_shown || M->pause_on) && !M->rescue;
+    int missing;
+    if (!tp_g.attached || !M->connected || !fd_ok()) return 0;
+    /* Never over a set that is on screen; a menu that is only wanted is what needs it. */
+    missing = !MK->set0_sent && M->plane < 0 && !M->inflight;
+    if (missing && now >= MK->sets_retry_ns) {
+        set0_again();
+        missing = !MK->set0_sent;
+    }
+    if (MK->linear_failed && wanted && now >= MK->sets_retry_ns) {
+        MK->linear_failed = 0;
+        set_facts(); /* the core asks again if the path still needs it */
+        tp_menu_drain_locked();
+    }
+    if (!wanted || !MK->set0_sent || !MK->set0_nano || M->buf[0] != TP_BUF_ABSENT)
+        MK->nano_wait_ns = 0;
+    else if (MK->nano_wait_ns == 0)
+        MK->nano_wait_ns = now;
+    else if (now - MK->nano_wait_ns >= NANO_ANSWER_NS)
+        without_nano_set("Nano made no buffers in 3 s");
+    if (!wanted) return 0;
+    if (missing || MK->linear_failed) return MK->sets_retry_ns;
+    return MK->set0_nano && MK->nano_wait_ns != 0 ? MK->nano_wait_ns + NANO_ANSWER_NS : 0;
+}
+
 int64_t tp_menu_thread_locked(int64_t now) {
     int64_t next = 0;
+    const int64_t sets = sets_due(now);
     tp_menu_plan p;
-    /* Never over a set that is on screen; a menu that is only wanted is what needs it. */
-    if (tp_g.attached && M->connected && !MK->set0_sent && fd_ok() && M->plane < 0 && !M->inflight) set0_again();
     if (tp_menu_tick(M, now, &next)) tp_log("no heartbeat from the overlay for 2 s: the menu is down, the gate lifted");
     tp_menu_drain_locked();
     if (!tp_g.attached || MK->vblank_pending) return next; /* no display: the watchdog alone */
@@ -1185,6 +1247,7 @@ int64_t tp_menu_thread_locked(int64_t now) {
         tp_menu_drain_locked();
     }
     if (next != 0 && next <= now) next = MK->solo_retry_ns > now ? MK->solo_retry_ns : now + 1000000LL;
+    if (sets != 0 && (next == 0 || sets < next)) next = sets > now ? sets : now + 1000000LL;
     return next;
 }
 
@@ -1398,7 +1461,8 @@ void tp_menu_teardown_locked(const char* why) {
     MK->game_atomic = 0;
     MK->menu_plane = MK->primary = MK->game_plane = MK->on_plane = 0;
     MK->primary_rect_saved = 0;
-    MK->set0_sent = 0;
+    MK->set0_sent = MK->linear_failed = MK->nano_failed = 0;
+    MK->sets_retry_ns = MK->nano_wait_ns = 0;
     MK->vblank_pending = 0;
     MK->mode_w = MK->mode_h = 0;
     MK->crtc_index = -1;

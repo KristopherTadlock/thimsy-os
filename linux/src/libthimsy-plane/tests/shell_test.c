@@ -25,6 +25,12 @@
  *                   new buffers at the new size
  *   afbc            VOP2's Cluster0: `alloc`, Nano's AFBC buffers imported, the menu on Cluster0
  *                   above the primary with explicit zpos and the premultiplied blend
+ *   sets_again      no memory for the menu's buffers when the overlay connects, nor at the summon: they
+ *                   are made a second later, and the menu comes up
+ *   afbc_refused, afbc_silent
+ *                   Cluster0 with buffers of Nano's that cannot be added, or that never come: the
+ *                   hook's own linear buffers, and the menu over the paused game on the primary
+ *   rescue_no_memory  no memory for the CPU menu's buffers: its link starts again, and it gets them
  *   reinit          a global shader on, the game destroys its GBM device and terminates its EGL
  *                   display and starts again: nothing of the old device is used, and the new one is
  *                   shaded
@@ -885,6 +891,69 @@ static void scenario_afbc(void) {
           "on Cluster0 above Esmart0, premultiplied: '%s'", atomic >= 0 ? fk_log_line(atomic) : fk_log());
     CHECK(covers(51, 640, 480), "over the whole panel:\n%s", fk_log());
     no_violations();
+}
+
+static void scenario_sets_again(void) {
+    overlay o;
+    game g;
+    dev_h700();
+    fk_refuse_dumb(2, 2); /* after the game's own two */
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "connected");
+    ov_send(&o, "pause on");
+    CHECK(ov_expect(&o, "buffers 0 3 0x34325241 0x0 640 480 2560 ", 3000) && s_got_nfds == 3,
+          "the buffers come without another summon: '%s'", s_got);
+    CHECK(fk_log_count("no-dumb") == 2, "after two refusals:\n%s", fk_log());
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000) && covers(31, 640, 480), "and the menu is up");
+    no_violations();
+}
+
+/* The menu on Cluster0's device without Nano's AFBC buffers. */
+static void linear_instead(overlay* o) {
+    int i;
+    CHECK(ov_expect(o, "buffers 0 3 0x34325241 0x0 640 480 2560 premult", 4000) && s_got_nfds == 3,
+          "the hook's own linear buffers: '%s'", s_got);
+    for (i = 0; i < 3; i++) ov_send(o, i == 0 ? "heartbeat" : i == 1 ? "frame 0" : "show");
+    CHECK(ov_expect(o, "shown", 1000) && covers(41, 640, 480), "the menu is on the primary:\n%s", fk_log());
+    CHECK(fk_plane_fb(51) == 0, "and not on the plane that takes only AFBC");
+    ov_send(o, "hide");
+    CHECK(ov_expect(o, "hidden", 1000), "hidden");
+    no_violations();
+}
+
+static void scenario_afbc_refused(void) {
+    overlay o;
+    game g;
+    int fds[3], i;
+    char line[256];
+    dev_arc();
+    fk_refuse_modifiers(1);
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "alloc 0 3 ", 1000), "connected, Nano asked");
+    ov_send(&o, "pause on");
+    for (i = 0; i < 3; i++) {
+        fds[i] = memfd_create("nano-afbc", MFD_CLOEXEC);
+        if (fds[i] >= 0 && ftruncate(fds[i], 4096) != 0) fprintf(stderr, "ftruncate: %s\n", strerror(errno));
+    }
+    snprintf(line, sizeof(line), "buffers 0 3 0x34325241 0x%llx 640 480 2560 premult", (unsigned long long)FK_AFBC_MOD);
+    ov_send_fds(&o, line, fds, 3);
+    for (i = 0; i < 3; i++) close(fds[i]);
+    linear_instead(&o);
+}
+
+static void scenario_afbc_silent(void) {
+    overlay o;
+    game g;
+    int i;
+    dev_arc();
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "alloc 0 3 ", 1000), "connected, Nano asked");
+    ov_send(&o, "pause on");
+    for (i = 0; i < 4; i++) {
+        sleep_ms(500);
+        ov_send(&o, "heartbeat");
+    }
+    CHECK(log_find("dumb", 0, "handle=3 ", NULL) < 0, "2 s: Nano still has time:\n%s", fk_log());
+    linear_instead(&o);
 }
 
 static int shaded_flip_seen(const game* g, int from) {
@@ -2795,6 +2864,27 @@ static void scenario_rescue_modeset(void) {
     no_violations();
 }
 
+static void scenario_rescue_no_memory(void) {
+    overlay r;
+    game g;
+    char line[128];
+    int fds[4], nfds, i, n = -1;
+    dev_h700();
+    fk_refuse_dumb(2, 1);
+    sock_listen(&r, "rescue.sock", "THIMSY_RESCUE_SOCK");
+    game_start(&g, 640, 480);
+    game_flip(&g, 1, EVENT);
+    CHECK(ov_accept(&r, 3000) && ov_expect(&r, "hello 640 480 0", 1000), "the rescue's link");
+    ov_send(&r, "alloc");
+    for (i = 0; i < 40 && (n = ov_recv(&r, line, sizeof(line), fds, &nfds, 50)) != 0; i++) {
+    }
+    CHECK(n == 0 && fk_log_count("no-dumb") == 1, "no memory: the hook starts the link again");
+    close(r.fd);
+    r.fd = -1;
+    CHECK(rescue_connect(&r, 640, 480), "and the buffers are made: '%s'", s_got);
+    no_violations();
+}
+
 /* A Vulkan game (atomic, no EGL display) gives its atomic cap back when its window goes, as SDL does
  * for it: the menu's buffers are freed, and over the OpenGL ES window made next the menu comes up
  * with a cap and buffers of its own. */
@@ -3983,7 +4073,9 @@ static const scenario kScenarios[] = {
     {"demotion", scenario_demotion}, {"x_name", scenario_x_name}, {"path_b", scenario_path_b},
     {"path_d", scenario_path_d},   {"modeset", scenario_modeset}, {"afbc", scenario_afbc},
     {"reinit", scenario_reinit},   {"gate_listener", scenario_gate_listener},
-    {"reinit_paused", scenario_reinit_paused},
+    {"reinit_paused", scenario_reinit_paused}, {"sets_again", scenario_sets_again},
+    {"afbc_refused", scenario_afbc_refused},   {"afbc_silent", scenario_afbc_silent},
+    {"rescue_no_memory", scenario_rescue_no_memory},
     {"plane_rect", scenario_plane_rect}, {"no_float", scenario_no_float},
     {"output_filter", scenario_output_filter}, {"output_gone", scenario_output_gone},
     {"output_none", scenario_output_none},     {"colour", scenario_colour},

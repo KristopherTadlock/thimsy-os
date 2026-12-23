@@ -155,6 +155,8 @@ static fk_event s_events[MAX_EVENTS];
 static int s_nevents;
 static int s_strict; /* fk_strict_flips */
 static uint32_t s_refuse_hz; /* fk_refuse_refresh */
+static int s_dumb_after, s_dumb_fail; /* fk_refuse_dumb */
+static int s_refuse_mods; /* fk_refuse_modifiers */
 
 /* ---- The log and the violations --------------------------------------------------------------- */
 
@@ -296,6 +298,7 @@ void fk_reset(const char* driver) {
     s_nevents = 0;
     s_strict = 0;
     s_refuse_hz = 0;
+    s_dumb_after = s_dumb_fail = s_refuse_mods = 0;
     {
         struct timespec ts;
         clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -437,6 +440,19 @@ void fk_strict_flips(int on) {
 void fk_refuse_refresh(uint32_t vrefresh) {
     pthread_mutex_lock(&s_lock);
     s_refuse_hz = vrefresh;
+    pthread_mutex_unlock(&s_lock);
+}
+
+void fk_refuse_dumb(int after, int count) {
+    pthread_mutex_lock(&s_lock);
+    s_dumb_after = after;
+    s_dumb_fail = count;
+    pthread_mutex_unlock(&s_lock);
+}
+
+void fk_refuse_modifiers(int on) {
+    pthread_mutex_lock(&s_lock);
+    s_refuse_mods = on;
     pthread_mutex_unlock(&s_lock);
 }
 
@@ -896,9 +912,21 @@ int drmIoctl(int fd, unsigned long request, void* arg) {
     (void)fd;
     if (request == DRM_IOCTL_MODE_CREATE_DUMB) {
         struct drm_mode_create_dumb* cd = (struct drm_mode_create_dumb*)arg;
+        int refused = 0;
         pthread_mutex_lock(&s_lock);
-        cd->handle = new_handle();
+        if (s_dumb_after > 0) {
+            s_dumb_after--;
+        } else if (s_dumb_fail > 0) {
+            s_dumb_fail--;
+            refused = 1;
+        }
+        cd->handle = refused ? 0 : new_handle();
         pthread_mutex_unlock(&s_lock);
+        if (refused) {
+            fk_logf("no-dumb %ux%u", cd->width, cd->height);
+            errno = ENOMEM;
+            return -1;
+        }
         if (cd->handle == 0) return -1;
         cd->pitch = cd->width * ((cd->bpp + 7) / 8);
         cd->size = (uint64_t)cd->pitch * cd->height;
@@ -1553,8 +1581,13 @@ int drmModeAddFB2(int fd, uint32_t width, uint32_t height, uint32_t pixel_format
 int drmModeAddFB2WithModifiers(int fd, uint32_t width, uint32_t height, uint32_t pixel_format,
                                const uint32_t bo_handles[4], const uint32_t pitches[4], const uint32_t offsets[4],
                                const uint64_t modifier[4], uint32_t* buf_id, uint32_t flags) {
+    int refused;
     (void)fd;
     (void)offsets;
+    pthread_mutex_lock(&s_lock);
+    refused = s_refuse_mods && (flags & DRM_MODE_FB_MODIFIERS) && modifier[0] != DRM_FORMAT_MOD_LINEAR;
+    pthread_mutex_unlock(&s_lock);
+    if (refused) return -EINVAL;
     return add_fb(width, height, pixel_format, bo_handles[0], pitches[0],
                   (flags & DRM_MODE_FB_MODIFIERS) ? modifier[0] : DRM_FORMAT_MOD_LINEAR, buf_id);
 }

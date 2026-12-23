@@ -48,6 +48,11 @@ void fk_refuse_plane(uint32_t plane_id, int refuse);
 /* A mode set, legacy or atomic, at this refresh (Hz) fails with EINVAL though the connector lists the
  * mode; 0, as fk_reset leaves it, refuses none. */
 void fk_refuse_refresh(uint32_t vrefresh);
+/* After the next `after` DRM_IOCTL_MODE_CREATE_DUMB calls, count of them fail with ENOMEM (logged
+ * "no-dumb"), as they do with no contiguous memory left. */
+void fk_refuse_dumb(int after, int count);
+/* While on, ADDFB2 with a modifier other than linear fails with EINVAL. */
+void fk_refuse_modifiers(int on);
 /* Sets a plane's framebuffer as if an earlier commit had (a game's start state). */
 void fk_set_plane_fb(uint32_t plane_id, uint32_t crtc_id, uint32_t fb_id);
 

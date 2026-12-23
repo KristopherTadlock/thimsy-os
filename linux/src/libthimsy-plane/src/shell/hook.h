@@ -181,11 +181,16 @@ typedef struct {
     int set0_nano;         /* set 0 is Nano's (Cluster0's AFBC), asked for with `alloc` */
     int drop_nano_set;     /* the overlay went away: drop Nano's set once the menu is down */
     int set0_sent;         /* set 0 (or the `alloc`) went to this connection */
+    int linear_failed;     /* VOP2's linear set could not be made or sent */
+    int64_t sets_retry_ns; /* a set that could not be made or sent is not tried again before this */
+    int nano_failed;       /* this connection's Nano made no AFBC buffers this device takes */
+    int64_t nano_wait_ns;  /* since when a wanted menu waits for Nano's answer to `alloc`; 0: it does not */
     int vblank_pending;    /* path (b): the hook's thread waits one vblank, then reports */
     tp_menu_plan vblank_plan;
     int64_t solo_retry_ns; /* a refused solo commit is not retried before this */
     tp_menu_path forced;   /* THIMSY_MENU_PATH, read once */
-    int rescue_hang_up;    /* the mode changed or the display went: rescue.sock reconnects (a new hello) */
+    int rescue_hang_up;    /* rescue.sock reconnects (a new hello): 1 at once, the mode changed or the
+                            * display went; 2 a little later, its buffers could not be made */
     uint32_t rescue_w, rescue_h; /* the mode told in rescue.sock's `hello` */
 } tp_menu_kms;
 
@@ -601,7 +606,7 @@ int tp_rescue_try_connect(int64_t now);
 void tp_rescue_read(int64_t now);
 
 /* The hook's thread: closes the link (tp_menu_rescue_on_lost_locked follows) so it reconnects. */
-void tp_rescue_hang_up(int64_t now);
+void tp_rescue_hang_up(int64_t now, int later);
 
 /* ---- The menu plane (menu_kms.c) --------------------------------------------------------------- */
 
