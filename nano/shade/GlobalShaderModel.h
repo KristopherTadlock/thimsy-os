@@ -23,6 +23,7 @@
 #include <float.h>
 #include <locale.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -152,8 +153,13 @@ static inline gs_type gs_current_type(const char* enable_text, const char* type_
 
 /* ---- Numbers ---------------------------------------------------------------------------------- */
 
-/* Not NaN and not infinite, without <math.h>'s macros (they differ between C and C++). */
-static inline int gs_finite(float v) { return v == v && v - v == 0.0f; }
+/* Not NaN and not infinite, without <math.h>'s macros (they differ between C and C++). On the bits, as
+ * NanoJson.h's nonFinite: Nano is built with -ffast-math, under which v == v is always true. */
+static inline int gs_finite(float v) {
+    uint32_t bits;
+    memcpy(&bits, &v, sizeof(bits));
+    return ((bits >> 23) & 0xffu) != 0xffu;
+}
 
 /* The characters a number strtof reads can hold (decimal and hexadecimal), less the decimal point. */
 static inline int gs_float_char_(char c) {

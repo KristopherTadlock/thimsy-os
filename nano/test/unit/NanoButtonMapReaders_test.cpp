@@ -2046,7 +2046,8 @@ TEST(ButtonMapYabaSanshiro2, NoFileRg405vSwapsFaces) {
 // axis flag (keys to the app), and the note.
 TEST(ButtonMapYabaSanshiro2, BrokenJsonAndMissingKeyGiveLoadDefault) {
     for (const std::string& text : {std::string("{\"BUTTON_UP\":"), yabaKeymap({{"MENU", ""}}),
-                                    yabaKeymap({{"BUTTON_A", "true"}}), std::string()}) {
+                                    yabaKeymap({{"BUTTON_A", "true"}}), yabaKeymap({{"BUTTON_A", "\"nan\""}}),
+                                    std::string()}) {
         SCOPED_TRACE(text);
         nanotest::TempDir t("bmapyaba");
         const ReadResult rr = readEmulator(yabaEnv(t, &text), yabaGame(), cat());

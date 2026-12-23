@@ -945,13 +945,15 @@ cc_test_host {
     ],
 }
 
-// NanoJson as gammaos-nano builds it: under -ffast-math a std::isnan/isfinite check can fold away.
+// The number checks as gammaos-nano builds them: under -ffast-math a std::isnan/isfinite check can fold away.
 cc_test_host {
     name: "gammaos_nano_json_fastmath_tests",
     defaults: ["gammaos_nano_test_defaults"],
     srcs: [
+        "test/unit/NanoFastMath_test.cpp",
         "test/unit/NanoJson_test.cpp",
         "NanoJson.cpp",
+        "NanoMonitorPolicy.cpp",
     ],
     cflags: [
         "-O2",

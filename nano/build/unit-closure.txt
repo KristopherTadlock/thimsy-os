@@ -50,8 +50,8 @@ NanoMameProfiles_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp	-
 NanoManual_test	NanoManual.cpp	-
 NanoMenuUtils_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp	-
 NanoMonitorMode_test	NanoMonitorMode.cpp	-
-NanoMonitorPolicy_test	NanoMonitorPolicy.cpp	-
-NanoMonitorHolder_test	NanoMonitorPolicy.cpp NanoMonitorHolder.cpp	-
+NanoMonitorPolicy_test	NanoJson.cpp NanoMonitorPolicy.cpp	-
+NanoMonitorHolder_test	NanoJson.cpp NanoMonitorPolicy.cpp NanoMonitorHolder.cpp	-
 NanoMonitor_test	-	-
 NanoMoveApp_test	-	-
 NanoMoveGate_test	-	-
@@ -106,6 +106,7 @@ NanoDockWake_test	-	-
 NanoEmuDefs_test	NanoJson.cpp NanoDiscs.cpp NanoEmuDefs.cpp	zlib.h
 NanoEsdeFiles_test	-	-
 esde_theme_download_test	NanoJson.cpp NanoLaunch.cpp platform/firmware/StorageNames.cpp	-
+NanoFastMath_test	NanoJson.cpp NanoMonitorPolicy.cpp	-
 NanoFolderLister_test	-	-
 NanoProxyKey_test	-	-
 NanoHudPark_test	-	-

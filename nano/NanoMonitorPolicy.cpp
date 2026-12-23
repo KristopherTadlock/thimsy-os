@@ -15,6 +15,7 @@
  */
 
 #include "NanoMonitorPolicy.h"
+#include "NanoJson.h"   // njson::nonFinite
 
 #include <errno.h>
 #include <stdio.h>
@@ -57,13 +58,14 @@ bool parseInt(const std::string& s, long* out) {
     return true;
 }
 
-// A rate: the whole string a number (no spaces); false otherwise.
+// A rate: the whole string a finite number (no spaces); false otherwise. "nan" and "inf" are told on the
+// bits: Nano is built with -ffast-math, under which a range check may let a NaN through.
 bool parseFloat(const std::string& s, float* out) {
     if (s.empty() || s.size() > 32 || s.find_first_of(" \t\n") != std::string::npos) return false;
     char* end = nullptr;
     errno = 0;
     const float v = strtof(s.c_str(), &end);
-    if (end == s.c_str() || *end != '\0') return false;
+    if (end == s.c_str() || *end != '\0' || njson::nonFinite(v)) return false;
     *out = v;
     return true;
 }

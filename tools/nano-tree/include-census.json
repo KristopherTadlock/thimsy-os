@@ -1879,6 +1879,7 @@
   },
   "NanoMonitorPolicy.cpp": {
    "includes": [
+    "nano:NanoJson.h",
     "nano:NanoMonitorPolicy.h"
    ]
   },
@@ -6573,6 +6574,14 @@
     "nano:test/unit/nano_test_util.h"
    ]
   },
+  "test/unit/NanoFastMath_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoJson.h",
+    "nano:NanoMonitorPolicy.h",
+    "nano:shade/GlobalShaderModel.h"
+   ]
+  },
   "test/unit/NanoFedQueue_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -9407,6 +9416,7 @@
   "NanoMonitorPolicy.cpp": {
    "modules": [
     "gammaos-nano",
+    "gammaos_nano_json_fastmath_tests",
     "gammaos_nano_unit_tests"
    ],
    "needs": {}
@@ -10817,6 +10827,13 @@
      "ziparchive/zip_archive.h"
     ]
    }
+  },
+  "test/unit/NanoFastMath_test.cpp": {
+   "modules": [
+    "gammaos_nano_json_fastmath_tests",
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
   },
   "test/unit/NanoFedQueue_test.cpp": {
    "modules": [
