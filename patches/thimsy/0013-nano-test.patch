@@ -16063,10 +16063,10 @@ index 00000000000..4e401487212
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json
 new file mode 100644
-index 00000000000..c100fb88018
+index 00000000000..b1a7d772c4f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,215 @@
 +{
 +  "table": "table.json",
 +  "cases": [
@@ -16248,7 +16248,7 @@ index 00000000000..c100fb88018
 +    {"active": false, "marked": true, "cur": ["7", ""], "write": ["2", ""], "marked_after": true},
 +    {"active": false, "marked": true, "cur": ["7", "4"], "write": ["2", ""], "marked_after": false}
 +  ],
-+  "chords_note": "Key sequences through the function button's chords over a game (ThimsyHotkeyController on Android, thimsy-padd's Chords on Linux), for the rules that live outside the shared headers (function + Start, the Button Map Button, the hotkeys by position, the Quit Game Button's 1 s, the emergency hold with the menu shown). A step is {t, key, down} with key one of function, south, east, north, west (positions), l1, r1, l2, r2, l3, r3, start, select; or {t, tick: true}, time moving on with no key. Settings, each optional: hotkeys (Universal Hotkeys, default true), quithold (Hold to Quit, true), save, load, fastforward, rewind, quit, buttonmap, disc (the stored values; defaults BUTTON_R1, BUTTON_L1, BUTTON_R2, BUTTON_L2, NONE, FACE_SOUTH, FACE_WEST; Nano keeps the Disc Swap Button off every hotkey's button, so a case with a hotkey on the left button sets disc NONE), swap (ABXY Swap, false), menu (the Quick Menu shown, false), game (a game in front, true). want: every action in order, summon N, hotkey NAME, quit or emergency.",
++  "chords_note": "Key sequences through the function button's chords over a game (ThimsyHotkeyController on Android, thimsy-padd's Chords on Linux), for the rules that live outside the shared headers (function + Start, the Button Map Button, the hotkeys by position, the Quit Game Button's 1 s, the emergency hold with the menu shown). A step is {t, key, down} with key one of function, south, east, north, west (positions), l1, r1, l2, r2, l3, r3, start, select; or {t, tick: true}, time moving on with no key. Settings, each optional: hotkeys (Universal Hotkeys, default true), quithold (Hold to Quit, true: the Quit Game Button must be held 1 s; off, its press quits; the 3 s holds do not read it), save, load, fastforward, rewind, quit, buttonmap, disc (the stored values; defaults BUTTON_R1, BUTTON_L1, BUTTON_R2, BUTTON_L2, NONE, FACE_SOUTH, FACE_WEST; Nano keeps the Disc Swap Button off every hotkey's button, so a case with a hotkey on the left button sets disc NONE), swap (ABXY Swap, false), menu (the Quick Menu shown, false), game (a game in front, true). want: every action in order, summon N, hotkey NAME, quit or emergency. to_game, where given: the keys whose press the game gets, in order. thimsy-padd's shared_cases_test runs these; no Android test does, so a change here is read against PhoneWindowManager's chord detector (interceptKeyBeforeQueueing, nanoHotkey, mNanoHoldQuit).",
 +  "chords": [
 +    {"name": "a tap opens the Quick Menu", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 200, "key": "function", "down": false}], "want": ["summon 1"]},
 +    {"name": "function + Start: Applications", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "start", "down": true}, {"t": 150, "key": "start", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["summon 2"]},
@@ -16256,9 +16256,9 @@ index 00000000000..c100fb88018
 +    {"name": "function + the Button Map Button (the bottom one by default): the button map", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "south", "down": true}, {"t": 150, "key": "south", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["summon 3"]},
 +    {"name": "the Button Map Button is a position, whatever ABXY Swap says", "swap": true, "buttonmap": "FACE_WEST", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "west", "down": true}, {"t": 150, "key": "west", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["summon 3"]},
 +    {"name": "the Button Map Button with Universal Hotkeys off: still the button map", "hotkeys": false, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "south", "down": true}, {"t": 150, "key": "south", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["summon 3"]},
-+    {"name": "function + R1: save state", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "r1", "down": true}, {"t": 150, "key": "r1", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["hotkey save_state"]},
++    {"name": "function + R1: save state", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "r1", "down": true}, {"t": 150, "key": "r1", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["hotkey save_state"], "to_game": []},
 +    {"name": "function + L2: rewind", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "l2", "down": true}, {"t": 150, "key": "l2", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["hotkey rewind"]},
-+    {"name": "Universal Hotkeys off: function + R1 runs nothing", "hotkeys": false, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "r1", "down": true}, {"t": 150, "key": "r1", "down": false}, {"t": 300, "key": "function", "down": false}], "want": []},
++    {"name": "Universal Hotkeys off: function + R1 runs nothing and is the game's", "hotkeys": false, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "r1", "down": true}, {"t": 150, "key": "r1", "down": false}, {"t": 300, "key": "function", "down": false}], "want": [], "to_game": ["r1"]},
 +    {"name": "BUTTON_Y is the top button, as Android's keycode is", "save": "BUTTON_Y", "disc": "NONE", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "west", "down": true}, {"t": 150, "key": "west", "down": false}, {"t": 300, "key": "function", "down": false}, {"t": 400, "key": "function", "down": true}, {"t": 500, "key": "north", "down": true}, {"t": 550, "key": "north", "down": false}, {"t": 700, "key": "function", "down": false}], "want": ["hotkey save_state"]},
 +    {"name": "BUTTON_X is the left button", "load": "KEYCODE_BUTTON_X", "disc": "NONE", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "west", "down": true}, {"t": 150, "key": "west", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["hotkey load_state"]},
 +    {"name": "the Disc Swap Button: function + left is the next disc", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "west", "down": true}, {"t": 150, "key": "west", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["hotkey disc_next"]},
@@ -16270,10 +16270,12 @@ index 00000000000..c100fb88018
 +    {"name": "the Quit Game Button held 1 s quits", "quit": "BUTTON_Y", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "north", "down": true}, {"t": 1099, "tick": true}, {"t": 1100, "tick": true}], "want": ["quit"]},
 +    {"name": "the Quit Game Button let go sooner: nothing", "quit": "BUTTON_Y", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "north", "down": true}, {"t": 900, "key": "north", "down": false}, {"t": 2000, "tick": true}, {"t": 2100, "key": "function", "down": false}], "want": []},
 +    {"name": "the function button held 3 s on its own quits; its release opens nothing", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 2999, "tick": true}, {"t": 3000, "tick": true}, {"t": 3500, "key": "function", "down": false}], "want": ["quit"]},
-+    {"name": "another key during the hold cancels it", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "north", "down": true}, {"t": 200, "key": "north", "down": false}, {"t": 3000, "tick": true}, {"t": 5000, "key": "function", "down": false}], "want": []},
-+    {"name": "Hold to Quit off: held 10 s is the emergency", "quithold": false, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 3000, "tick": true}, {"t": 9999, "tick": true}, {"t": 10000, "tick": true}, {"t": 10100, "key": "function", "down": false}], "want": ["emergency"]},
++    {"name": "another key during the hold cancels it", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "north", "down": true}, {"t": 200, "key": "north", "down": false}, {"t": 3000, "tick": true}, {"t": 5000, "key": "function", "down": false}], "want": [], "to_game": []},
++    {"name": "Hold to Quit off: the Quit Game Button quits at once", "quithold": false, "quit": "BUTTON_Y", "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "north", "down": true}, {"t": 150, "key": "north", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["quit"], "to_game": []},
++    {"name": "Hold to Quit off: the function button held 3 s on its own still quits", "quithold": false, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 2999, "tick": true}, {"t": 3000, "tick": true}, {"t": 3500, "key": "function", "down": false}], "want": ["quit"]},
++    {"name": "Universal Hotkeys off: held 10 s is the emergency", "hotkeys": false, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 3000, "tick": true}, {"t": 9999, "tick": true}, {"t": 10000, "tick": true}, {"t": 10100, "key": "function", "down": false}], "want": ["emergency"]},
 +    {"name": "Universal Hotkeys off: no hold to quit, and a tap within 10 s opens the Quick Menu", "hotkeys": false, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 5000, "tick": true}, {"t": 9000, "key": "function", "down": false}], "want": ["summon 1"]},
-+    {"name": "a key held before the function button passes; the tap still opens the Quick Menu", "steps": [{"t": 0, "key": "r1", "down": true}, {"t": 100, "key": "function", "down": true}, {"t": 200, "key": "r1", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["summon 1"]},
++    {"name": "a key held before the function button passes; the tap still opens the Quick Menu", "steps": [{"t": 0, "key": "r1", "down": true}, {"t": 100, "key": "function", "down": true}, {"t": 200, "key": "r1", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["summon 1"], "to_game": ["r1"]},
 +    {"name": "menu shown: a tap closes it", "menu": true, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 200, "key": "function", "down": false}], "want": ["summon 1"]},
 +    {"name": "menu shown: held 10 s is the emergency, never a quit", "menu": true, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 3000, "tick": true}, {"t": 10000, "tick": true}, {"t": 10500, "key": "function", "down": false}], "want": ["emergency"]},
 +    {"name": "menu shown: a key with the function button goes to the menu, and the release opens nothing", "menu": true, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "r1", "down": true}, {"t": 150, "key": "r1", "down": false}, {"t": 300, "key": "function", "down": false}], "want": []},
@@ -38693,10 +38695,10 @@ index 00000000000..6e3e3c82c5b
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..3673a73803d
+index 00000000000..504f9ec4588
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
-@@ -0,0 +1,1937 @@
+@@ -0,0 +1,1935 @@
 +// The button map's core (button_map_overlay_plan.md §9.2): the pad model and ABXY Swap (T3), the
 +// context (T4), the trigger rules, the art catalogue and retropad.json, the browser list's drift
 +// guard against gammapad's BrowserMode (T7) and the Button Map Button setting (T8).
@@ -40624,15 +40626,13 @@ index 00000000000..3673a73803d
 +    for (const char* off : {"0", "n", "no", "off", "false"}) {
 +        SCOPED_TRACE(off);
 +        props = {{"persist.gammaos.hotkeys.quithold", off}};
-+        EXPECT_FALSE(shown("Quit game"));   // the Quit hotkey itself is NONE by default
++        EXPECT_TRUE(shown("Quit game"));   // the Quit Game Button's setting; the 3 s hold stays
 +        props = {{"sys.gammaos.bindings.enabled", off}};
 +        EXPECT_TRUE(shown("Quit game"));
 +        EXPECT_FALSE(shown(combo));
 +        props = {{"persist.gammaos.hotkeys.enable", off}};
-+        EXPECT_FALSE(shown("Quit game"));
++        EXPECT_FALSE(shown("Quit game"));   // the Quit hotkey itself is NONE by default
 +    }
-+    props = {{"persist.gammaos.hotkeys.quithold", "true"}};
-+    EXPECT_TRUE(shown("Quit game"));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCanvasTurn_test.cpp
 new file mode 100644

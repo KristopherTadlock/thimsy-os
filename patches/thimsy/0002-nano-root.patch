@@ -38218,10 +38218,10 @@ index 00000000000..521e00e990b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..9b5fb34e378
+index 00000000000..618a8271d04
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,2133 @@
+@@ -0,0 +1,2134 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -39792,7 +39792,8 @@ index 00000000000..9b5fb34e378
 +                any = true;
 +            }
 +        }
-+        if (active("quit") && on("persist.gammaos.hotkeys.quithold")) {
++        // Whatever Hold to Quit says: that is the Quit Game Button's own 1 s.
++        if (active("quit")) {
 +            char buf[160];
 +            snprintf(buf, sizeof(buf), "Hold %s for 3 s", fn.c_str());
 +            rows.push_back({buf, "Quit game"});
