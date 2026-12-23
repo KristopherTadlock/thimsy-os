@@ -163,7 +163,7 @@ $(ARC_O)/bin/archive_caps_test: $(ARC_CAPS_OBJS) $(COMPAT_ASAN_LIB) $(COMPAT_LIB
 
 # --- the runs -------------------------------------------------------------------------------------
 # The 7z fixtures are read in place; every test writes under TMPDIR, which must not be tmpfs for the
-# free-space tests (they skip there).
+# Compress tests (they skip there: Compress refuses a tmpfs folder).
 ARC_TEST_ENV = NANO_TEST_FIXTURES=$(NANO)/test/fixtures TMPDIR=$(ARC_O)/tmp $(COMPAT_TEST_ENV)
 
 # Runs the programs $(1); each must exit 0 and print its summary (the stand-in's "N tests, 0 failed",

@@ -36,7 +36,8 @@ bool canRead(Format fmt);
 enum class Err {
     None,
     Open,          // the archive or a source could not be opened; readEntry: no such file in it
-    Corrupt,       // damaged, not a valid archive, or an entry did not match its declared size
+    Corrupt,       // damaged, not a valid archive, or an entry did not match its declared size or (when
+                   // extracted) its checksum
     NameEncoding,  // a zip whose names are not UTF-8 (CP437, Shift-JIS...), which libziparchive refuses
     Unsupported,   // a 7z whose file list needs a method the decoder lacks (usually encrypted names)
     Rar,
