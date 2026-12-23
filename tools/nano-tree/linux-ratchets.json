@@ -31,7 +31,8 @@
     "Lowered by SYNC56's shader-copy seam (CU-SYNC56-4): owner54-6's two folders (the image's /system/etc/nano_shaders and GammaShader) come from the HotkeyPaths seam's hotkeyShaderCopy (Host::shaderImage/shaderFolder; Linux none), so android_paths[/storage] 172 to 171 and [/system] 95 to 94.",
     "Lowered by SYNC56's Apps seam calls (CU-SYNC56-5): owner54-7's NanoAppRefresh.cpp and NanoMenuAppRefresh.cpp are [firmware] (NanoAppRefresh.cpp stays host-tested in [test-unit]); the shared menus call nanoseam::apps::refreshImageApps and waitWhileAppRefreshes, so android_tool_literals[total] 86 to 84 and android_paths[/system] 94 to 91. Left from SYNC56's raise: [/data] +1 and [/system] +1 from owner54-2's Azahar driver listing in NanoDsLayoutApply.cpp (Azahar-only launch code; lowered when Azahar's Linux port or a DS-layout seam takes it, FEATURE-GAPS Q-21) and [/system] +1 from NanoAppRefresh.h kAppsList (a top-level header, counted wherever it is used).",
     "Lowered by #138's DS layout places (parity-17, CU-SEEDLESS-LINUX) over SYNC56: the device half of the DS layout step, owner54-2's azaharDriverListed with it, is [firmware] (EmulatorPaths.cpp dsLayoutPlaces), so android_tool_literals[total] 78 to 76, android_paths[/data] 361 to 353 and [/system] 91 to 89.",
-    "Lowered by the follow-ups for PR #109: the rescue text's font folders are passed in by the two programs that show it (nano/rescue, platform/linux/rescue; NanoRescueText's FontDirs), and the shader preset's canonical path takes internal storage's names from the Storage seam (nanolaunch::internalRawPath), so android_paths[/system] 89 to 80, [/data] 352 to 351, [/sdcard] 34 to 33 and [/storage] 171 to 170."
+    "Lowered by the follow-ups for PR #109: the rescue text's font folders are passed in by the two programs that show it (nano/rescue, platform/linux/rescue; NanoRescueText's FontDirs), and the shader preset's canonical path takes internal storage's names from the Storage seam (nanolaunch::internalRawPath), so android_paths[/system] 89 to 80, [/data] 352 to 351, [/sdcard] 34 to 33 and [/storage] 171 to 170.",
+    "Lowered by AL-04 (docs/android-launcher/04-folder-roots.md): the shared code names its state files, assets, caches and the raw storage folders with platform/seams/Folders.h, so android_paths[/data] 340 to 122, [/mnt] 58 to 35 and [/system] 80 to 33."
   ],
   "spawners": {
     "execv": 1,
@@ -47,11 +48,11 @@
   },
   "android_paths": {
     "/config": 12,
-    "/data": 340,
-    "/mnt": 58,
+    "/data": 122,
+    "/mnt": 35,
     "/sdcard": 26,
     "/storage": 157,
-    "/system": 80
+    "/system": 33
   },
   "device_literals": {
     "baseparameter": 7,
