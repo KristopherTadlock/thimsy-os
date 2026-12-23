@@ -167,7 +167,8 @@ inline constexpr int kLaunchLockWaitMs = 1000;
 // The launch mark (property kLaunchMarkProp, "<pkg> <boottime ms>"): set by a launch of an app with
 // rules, so a background provisioning run (provision) that began before the launch does not edit
 // that app's files while it starts (the app would undo the edits, or delete a file its first-start
-// updates can't read). It counts for kLaunchMarkMs.
+// updates can't read). It counts for kLaunchMarkMs. Every step of the run treats the app as running
+// meanwhile, the one-time ones too (MAME's profiles, the trigger pins, Dolphin's).
 inline constexpr const char* kLaunchMarkProp = "sys.gammaos.nano.hotkeys_launch";
 inline constexpr long long kLaunchMarkMs = 10000;
 bool launchMarkCovers(const std::string& mark, const Profile& p, long long nowMs);

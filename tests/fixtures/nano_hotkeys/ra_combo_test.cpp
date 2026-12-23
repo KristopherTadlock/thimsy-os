@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <time.h>
 
 #include <fstream>
 #include <set>
@@ -205,6 +206,22 @@ TEST(RaMenuCombo, NotWhileRetroArchRuns) {
     nanohotkeys::provision("com.retroarch.aarch64");   // the app running now
     EXPECT_EQ(slurp(def), config("2"));
     EXPECT_EQ(marker(), "");
+    nanohotkeys::provision("");
+    EXPECT_EQ(slurp(def), config("7"));
+}
+
+// Nor while it is being launched (the launch mark): its process may not be there yet.
+TEST(RaMenuCombo, NotWhileRetroArchIsBeingLaunched) {
+    std::string def, card;
+    setUp(&def, &card);
+    testProperties()[kCombo] = kL3R3;
+    struct timespec t;
+    clock_gettime(CLOCK_BOOTTIME, &t);
+    const long long now = (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+    testProperties()[nanohotkeys::kLaunchMarkProp] = "com.retroarch.aarch64 " + std::to_string(now);
+    nanohotkeys::provision("");
+    EXPECT_EQ(slurp(def), config("2"));
+    testProperties()[nanohotkeys::kLaunchMarkProp] = "org.ppsspp.ppsspp " + std::to_string(now);   // another app
     nanohotkeys::provision("");
     EXPECT_EQ(slurp(def), config("7"));
 }
