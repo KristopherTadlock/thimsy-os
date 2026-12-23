@@ -17,6 +17,7 @@
 #include "NanoMenuPS3.h"
 #include "NanoMenuPS3Bg.h"
 #include "NanoSystemsHeal.h"   // iconFileFor (OA-56)
+#include "platform/seams/Folders.h"
 
 #include <dirent.h>
 #include <linux/input.h>   // BTN_* codes for the touch button hints
@@ -54,7 +55,7 @@ static int gridRows(int w, int h) {
 void NanoMenu::loadIconGridNames() {
     if (!mIconGridNames.empty()) return;
     const char* dirs[2] = {
-        "/data/system/nano_xmb/icons_retroarch",
+        NANO_STATE("nano_xmb/icons_retroarch"),
         "/system/etc/nano_xmb/icons_retroarch",
     };
     std::vector<std::string> names;
@@ -231,10 +232,10 @@ void NanoMenu::gsIconFileSelect(const std::string& path) {
         }
     }
 
-    mkdir("/data/system/nano_user_icons", 0771);
+    mkdir(NANO_STATE("nano_user_icons"), 0771);
     // <id>.png, unless another system's icon is that file (OA-56: this device's own system with this
     // id, held behind the card's entry or shown under a view id, keeps its own): then a free name.
-    std::string dst = nanosys::iconFileFor("/data/system/nano_user_icons", s.id, otherIconRefs(mGsEditIdx));
+    std::string dst = nanosys::iconFileFor(NANO_STATE("nano_user_icons"), s.id, otherIconRefs(mGsEditIdx));
     // Copy the raw bytes verbatim (preserve the user's exact file; the decode above was only a check).
     bool ok = false;
     FILE* in = fopen(path.c_str(), "rb");

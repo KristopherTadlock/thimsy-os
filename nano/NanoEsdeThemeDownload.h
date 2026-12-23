@@ -46,6 +46,7 @@
 
 #include "NanoJson.h"
 #include "NanoLaunch.h"   // nanolaunch::isValidRepoName
+#include "platform/seams/Folders.h"
 
 namespace android {
 namespace nanoesdedl {
@@ -55,7 +56,7 @@ namespace nanoesdedl {
 // sets land in /storage/.config/thimsy/data/system/nano_esde_themes, beside Nano's other state.
 // Device-local on both builds; the card's ES-DE/themes (OA-51, G14) is per_device_config_plan's
 // phase 4, built on neither.
-constexpr const char* kThemeRoot = "/data/system/nano_esde_themes";
+const char* const kThemeRoot = NANO_STATE("nano_esde_themes");
 // The bundled sets (read only; Linux: /usr/share/thimsy/system/etc through the /system/etc link).
 constexpr const char* kSystemThemeRoot = "/system/etc/nano_esde_themes";
 // The list's address (no row writes it; prefs.json class P).

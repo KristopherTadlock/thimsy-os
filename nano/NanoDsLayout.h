@@ -41,12 +41,13 @@
 #include <vector>
 
 #include "NanoJson.h"
+#include "platform/seams/Folders.h"
 
 namespace android {
 namespace nanodsl {
 
 inline constexpr const char* kOwner = "ds-layouts";                      // the sidecar's owner name
-inline constexpr const char* kChoicesFile = "/data/system/nano_screen_layouts.json";
+inline const char* const kChoicesFile = NANO_STATE("nano_screen_layouts.json");
 // Of the geometry and the layout set. Recorded in the sidecar for diagnosis only: what Nano rewrites
 // follows the value and hash checks of run() (a key or Thimsy layout still Nano's, or one Nano's
 // formula gives), so a bump on its own rewrites nothing.

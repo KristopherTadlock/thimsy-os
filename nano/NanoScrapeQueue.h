@@ -28,6 +28,7 @@
 #define GAMMAOS_NANO_SCRAPE_QUEUE_H
 
 #include "NanoScraper.h"
+#include "platform/seams/Folders.h"
 
 #include <string>
 #include <vector>
@@ -35,10 +36,10 @@
 namespace android {
 namespace nanoscraper {
 
-constexpr const char* kQueueDir     = "/data/system/nano_scrape/queue.d";
-constexpr const char* kQueueLock    = "/data/system/nano_scrape/queue.lock";
-constexpr const char* kProgressPath = "/data/system/nano_scrape/progress";
-constexpr const char* kResultsPath  = "/data/system/nano_scrape/results.jsonl";
+const char* const kQueueDir     = NANO_STATE("nano_scrape/queue.d");
+const char* const kQueueLock    = NANO_STATE("nano_scrape/queue.lock");
+const char* const kProgressPath = NANO_STATE("nano_scrape/progress");
+const char* const kResultsPath  = NANO_STATE("nano_scrape/results.jsonl");
 constexpr const char* kRunProp      = "sys.gammaos.nano.scrape_run";
 constexpr const char* kCancelProp   = "sys.gammaos.nano.scrape_cancel";
 constexpr const char* kServiceProp  = "init.svc.gammaos-nano-scrape";

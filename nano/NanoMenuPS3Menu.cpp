@@ -124,6 +124,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "platform/seams/PadOpen.h"       // Launch App's request to the home (CU-W40-D5-9)
 #include "platform/seams/Radios.h"        // the Quick Menu's Airplane Mode (CU-MENU-A-3)
 #include "platform/seams/ShaderCompile.h"  // the shader browser's roots (W40-D6c)
+#include "platform/seams/Folders.h"
 
 namespace android {
 
@@ -300,7 +301,7 @@ static void ps3BoxDownscaleRGBA(const uint8_t* src, int sw, int sh,
 static GLuint loadPs3IconTex(const char* file, int maxSize = 0) {
     char path[256];
     FILE* fp = nullptr;
-    snprintf(path, sizeof(path), "/data/system/nano_xmb/icons/%s", file);
+    snprintf(path, sizeof(path), NANO_STATE("nano_xmb/icons/%s"), file);
     fp = fopen(path, "rb");
     if (!fp) {
         snprintf(path, sizeof(path), "/system/etc/nano_xmb/icons/%s", file);
@@ -1310,7 +1311,7 @@ void NanoMenu::buildAppSubmenu(Ps3Level& out) {
         if (cached != mPs3AppIcons.end()) {
             appTex = cached->second;
         } else {
-            std::string path = "/data/system/nano_app_icons/" + pkg + ".png";
+            std::string path = NANO_STATE("nano_app_icons/") + pkg + ".png";
             appTex = loadColorIconTexAbs(path.c_str());
             if (appTex != 0) mPs3AppIcons[pkg] = appTex;   // cache successes only
         }
@@ -1347,7 +1348,7 @@ void NanoMenu::buildPinnedAppsSubmenu(Ps3Level& out) {
         if (cached != mPs3AppIcons.end()) {
             appTex = cached->second;
         } else {
-            std::string path = "/data/system/nano_app_icons/" + pkg + ".png";
+            std::string path = NANO_STATE("nano_app_icons/") + pkg + ".png";
             appTex = loadColorIconTexAbs(path.c_str());
             if (appTex != 0) mPs3AppIcons[pkg] = appTex;
         }
@@ -3231,7 +3232,7 @@ void NanoMenu::launchAndroidSettings() {
         commitLaunch(LaunchTuple()
                 .app(pkg.c_str())
                 .launchedPkg(pkg.c_str()));
-        const char* f = "/data/system/nano_launch_intent.txt";
+        const char* f = NANO_STATE("nano_launch_intent.txt");
         int ifd = open(f, O_WRONLY | O_CREAT | O_TRUNC, 0666);
         if (ifd >= 0) { ssize_t w = write(ifd, intent.c_str(), intent.size()); (void)w; close(ifd); chmod(f, 0644); }
         commitLaunch(LaunchTuple()
@@ -4897,7 +4898,7 @@ void NanoMenu::buildLaunchTargetAppSubmenu(Ps3Level& out) {
         auto cached = mPs3AppIcons.find(pkg);
         if (cached != mPs3AppIcons.end()) appTex = cached->second;
         else {
-            std::string path = "/data/system/nano_app_icons/" + pkg + ".png";
+            std::string path = NANO_STATE("nano_app_icons/") + pkg + ".png";
             appTex = loadColorIconTexAbs(path.c_str());
             if (appTex != 0) mPs3AppIcons[pkg] = appTex;
         }
@@ -6644,7 +6645,7 @@ static std::string nanoSearchUrl(const std::string& query) {
 // and written to the intent file because a URL routinely exceeds the 92-byte property limit.
 bool NanoMenu::writeUrlIntent(const std::string& comp, const std::string& url) {
     const std::string intent = "-n\t" + comp + "\t-a\tandroid.intent.action.VIEW\t-d\t" + url;
-    const char* f = "/data/system/nano_launch_intent.txt";
+    const char* f = NANO_STATE("nano_launch_intent.txt");
     int ifd = open(f, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if (ifd < 0) return false;
     ssize_t w = write(ifd, intent.c_str(), intent.size()); (void)w;
@@ -9423,7 +9424,7 @@ void NanoMenu::drawPs3CinfoBg(const char* focusLabel, const std::string& fanFile
         if (!mCinfoTex && !mCinfoTexTried) {
             mCinfoTexTried = true;
             const char* paths[2] = {
-                "/data/system/nano_xmb/backgrounds/cinfo-bg-photogallery.jpg",
+                NANO_STATE("nano_xmb/backgrounds/cinfo-bg-photogallery.jpg"),
                 "/system/etc/nano_xmb/backgrounds/cinfo-bg-photogallery.jpg" };
             for (const char* p : paths) {
                 int w = 0, h = 0, n = 0;
@@ -11093,7 +11094,7 @@ void NanoMenu::ensureEqPcmAsync() {
     std::thread([this]{
         std::vector<int16_t> pcm; int rate = 48000, ch = 2;
         const char* paths[] = {
-            "/data/system/nano_xmb/audio/preview.wav",   // dev override
+            NANO_STATE("nano_xmb/audio/preview.wav"),   // dev override
             "/system/etc/nano_xmb/audio/preview.wav",    // shipped asset
         };
         for (const char* p : paths)

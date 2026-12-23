@@ -118,6 +118,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoMenuSysRules.h"   // the calibrating key's follower (CU-MENU-A)
 #include "NanoFeatures.gen.h"
 #include "NanoPadTransform.h"   // padxform::kCalibratingKey, the key padd watches (C-5a)
+#include "platform/seams/Folders.h"
 
 extern int gEarlyDrmFd;
 
@@ -3064,9 +3065,9 @@ if (sRingPrimedCount >= 2) {
                         // main menu instead of the primed game.
                         {
                             const char* src =
-                                    "/data/system/nano_drastic_qr_intent.txt";
+                                    NANO_STATE("nano_drastic_qr_intent.txt");
                             const char* dst =
-                                    "/data/system/nano_launch_intent.txt";
+                                    NANO_STATE("nano_launch_intent.txt");
                             int sfd = open(src, O_RDONLY);
                             if (sfd >= 0) {
                                 char buf[4096];

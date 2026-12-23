@@ -101,6 +101,7 @@ extern "C" uint32_t __system_property_area_serial(void);
 #include "NanoMenuPS3Bg.h"
 #include "NanoMenuSbIcons.h"   // embedded status-bar glyph PNGs (framework SystemUI vectors)
 #include "xmb_icons.h"
+#include "platform/seams/Folders.h"
 
 namespace android {
 
@@ -162,7 +163,7 @@ static const char* kIconPngNames[21] = {
     nullptr,                                              // 20: Pinned Apps push-pin (embedded only)
 };
 
-static const char* kIconPngDir = "/data/system/nano_icons";
+static const char* const kIconPngDir = NANO_STATE("nano_icons");
 
 // Decode PNG pixel data from any source.
 // If monoWhite is true, forces RGB to white and uses alpha for shape (monochrome icons).
@@ -610,7 +611,7 @@ void NanoMenu::startupPreloadStart() {
         std::thread([] {
             pthread_setname_np(pthread_self(), "nano-prefetch");
             setpriority(PRIO_PROCESS, 0, ANDROID_PRIORITY_BACKGROUND);
-            std::vector<std::string> files = {"/data/system/nano_systems.json"};
+            std::vector<std::string> files = {NANO_STATE("nano_systems.json")};
             if (DIR* d = opendir("/data/system/nano_xmb_cache")) {
                 while (struct dirent* e = readdir(d)) {
                     const size_t n = strlen(e->d_name);
@@ -4713,7 +4714,7 @@ static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* num
     // PS3 Rodin so Latin text uses the authentic XMB font when no theme font is
     // set. Prefer the dev push dir, then the shipped asset.
     const char* rodinPaths[] = {
-        "/data/system/nano_xmb/fonts/ps3-rodin-regular.ttf",
+        NANO_STATE("nano_xmb/fonts/ps3-rodin-regular.ttf"),
         "/system/etc/nano_xmb/fonts/ps3-rodin-regular.ttf",
     };
     if (n == 0) {
@@ -4749,8 +4750,8 @@ static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* num
     // carries no ASCII so it never shadows normal text; ensureGlyph reaches it only after the Latin,
     // CJK and emoji faces miss the codepoint. Dev push dir first, then the shipped asset.
     if (n < maxFaces) {
-        const char* fa = (access("/data/system/nano_xmb/fonts/fontawesome-webfont.ttf", R_OK) == 0)
-                             ? "/data/system/nano_xmb/fonts/fontawesome-webfont.ttf"
+        const char* fa = (access(NANO_STATE("nano_xmb/fonts/fontawesome-webfont.ttf"), R_OK) == 0)
+                             ? NANO_STATE("nano_xmb/fonts/fontawesome-webfont.ttf")
                              : "/system/etc/nano_xmb/fonts/fontawesome-webfont.ttf";
         if (FT_New_Face(lib, fa, 0, &faces[n]) == 0) {
             ALOGD("NanoMenu: loaded FontAwesome fallback: %s (face %d)", fa, n);
@@ -4761,7 +4762,7 @@ static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* num
     // Loaded as an extra face; ensureGlyph prefers it only while mNdsFontPref is set, so
     // normal menu text is untouched. Dev-override under /data first, then the bundled path.
     { struct { const char* dev; const char* sys; int* idx; } kNdsFonts[] = {
-        { "/data/system/nano_xmb/nds/dsvecnum.ttf", "/system/etc/nano_xmb/nds/dsvecnum.ttf", ndsNumIdx },
+        { NANO_STATE("nano_xmb/nds/dsvecnum.ttf"), "/system/etc/nano_xmb/nds/dsvecnum.ttf", ndsNumIdx },
       };
       for (auto& f : kNdsFonts) {
           if (n >= maxFaces) break;
@@ -4783,9 +4784,9 @@ static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* num
     // from esdeFontFace for an empty path; only the ES-DE engine consults it, XMB/DSi/Minima untouched.
     // Dev push dir first, then the shipped asset.
     if (n < maxFaces) {
-        const char* kSemi[] = { "/data/system/nano_xmb/fonts/akrobat-semibold.ttf",
+        const char* kSemi[] = { NANO_STATE("nano_xmb/fonts/akrobat-semibold.ttf"),
                                 "/system/etc/nano_xmb/fonts/akrobat-semibold.ttf" };
-        const char* kReg[]  = { "/data/system/nano_xmb/fonts/akrobat-regular.ttf",
+        const char* kReg[]  = { NANO_STATE("nano_xmb/fonts/akrobat-regular.ttf"),
                                 "/system/etc/nano_xmb/fonts/akrobat-regular.ttf" };
         const char* akr = (access(kSemi[0], R_OK) == 0) ? kSemi[0]
                         : (access(kSemi[1], R_OK) == 0) ? kSemi[1]

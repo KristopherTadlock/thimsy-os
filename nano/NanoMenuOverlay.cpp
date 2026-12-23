@@ -73,6 +73,7 @@
 #include "platform/seams/OverlayLaunch.h"  // parity item 4: close/start over a game
 #include "platform/seams/OverlayLayer.h"   // the overlay's layer: ready, show, hide, opacity
 #include "platform/seams/SecondScreen.h"   // Dual Screen from the platform where it lights the second screen
+#include "platform/seams/Folders.h"
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -4191,7 +4192,7 @@ void NanoMenu::overlayLaunchGame() {
 
 static int64_t nanoAppOrientMtime() {
     struct stat st;
-    if (stat("/data/system/nano_app_orient.json", &st) != 0) return -1;
+    if (stat(NANO_STATE("nano_app_orient.json"), &st) != 0) return -1;
     return (int64_t)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
 }
 
@@ -4199,7 +4200,7 @@ void NanoMenu::appOrientLoad() {
     mAppOrientLoaded = true;
     mAppOrient.clear();
     mAppOrientStamp = nanoAppOrientMtime();
-    int fd = open("/data/system/nano_app_orient.json", O_RDONLY);
+    int fd = open(NANO_STATE("nano_app_orient.json"), O_RDONLY);
     if (fd < 0) return;
     std::string content;
     struct stat st;
@@ -4220,8 +4221,8 @@ void NanoMenu::appOrientSave() {
     root.set("apps") = std::move(apps);
     std::string text = njson::serialize(root, true);
 
-    const char* path = "/data/system/nano_app_orient.json";
-    const char* tmp = "/data/system/nano_app_orient.json.tmp";
+    const char* path = NANO_STATE("nano_app_orient.json");
+    const char* tmp = NANO_STATE("nano_app_orient.json.tmp");
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) { ALOGW("nano: cannot write %s (errno %d)", tmp, errno); return; }
     size_t off = 0; bool ok = true;

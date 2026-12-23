@@ -49,6 +49,7 @@
 #include "NanoSystemsHeal.h"
 #include "platform/seams/StorePaths.h"
 #include "NanoLaunch.h"
+#include "platform/seams/Folders.h"
 
 #include <cutils/properties.h>
 #include <dirent.h>
@@ -288,7 +289,7 @@ std::string NanoMenu::esdeFindGame(const std::string& root, const std::string& r
 }
 
 std::string NanoMenu::romNamesPath() {
-    return esdeStoreMode() ? esdeDataDir() + "/nano/names.json" : std::string("/data/system/nano_scrape/names.json");
+    return esdeStoreMode() ? esdeDataDir() + "/nano/names.json" : std::string(NANO_STATE("nano_scrape/names.json"));
 }
 
 // The folders a system's games are in: the scanned ones, else (not scanned yet) the candidate
@@ -1164,7 +1165,7 @@ static std::string esdeNowIso() {
 
 // A game started: a line in kEsdePlayedFile, not a gamelist rewrite before the game can start (the
 // home may exit then). esdeStorePlayedTick writes them to the gamelists once the card is there.
-static const char* const kEsdePlayedFile = "/data/system/nano_esde_played.txt";
+static const char* const kEsdePlayedFile = NANO_STATE("nano_esde_played.txt");
 
 void NanoMenu::esdeGamelistPlayed(const std::string& rom) {
     if (!esdeStoreMode()) return;
@@ -1180,7 +1181,7 @@ void NanoMenu::esdeGamelistPlayed(const std::string& rom) {
 // scanned) waits in kEsdePlayedWaitFile and is tried again after the next reload (mEsdePlayedRetry).
 // The claimed files (kEsdePlayedFile.<pid>.<n>) stay until the gamelists have the plays: a Nano that
 // dies while they are being written leaves them for the next one to count (esdePlayedAdoptOrphans).
-static const char* const kEsdePlayedWaitFile = "/data/system/nano_esde_played.wait";
+static const char* const kEsdePlayedWaitFile = NANO_STATE("nano_esde_played.wait");
 
 // A month ago, as the journal's times are written: older plays of games still in no folder are dropped.
 static std::string esdePlayedCutoff() {

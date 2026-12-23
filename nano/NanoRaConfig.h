@@ -23,6 +23,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "platform/seams/Folders.h"
 
 namespace android {
 namespace nanora {
@@ -86,7 +87,7 @@ int raMakeDirLike(const std::string& path);
 // Held by everything that rewrites RetroArch's configs (these and the hotkey provisioning,
 // NanoHotkeys.cpp), across the home and overlay processes. Not held when the lock file cannot be
 // opened (host tests).
-inline constexpr const char* kRaConfigLock = "/data/system/gammaos-hotkeys.lock";
+inline const char* const kRaConfigLock = NANO_STATE("gammaos-hotkeys.lock");
 class RaConfigLock {
   public:
     RaConfigLock();

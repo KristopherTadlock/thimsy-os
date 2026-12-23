@@ -22,6 +22,7 @@
 #include "platform/seams/EmulatorPaths.h"   // ScummVM's list (CU-EMU-DEFS)
 #include "NanoSdMove.h"       // sdStopIfRunning
 #include "NanoSystemsHeal.h"   // iconFileUsed (OA-56)
+#include "platform/seams/Folders.h"
 
 #include <dirent.h>
 #include <linux/input.h>   // BTN_WEST
@@ -163,7 +164,7 @@ void NanoMenu::gsRemoveSystem(int sysIdx) {
     // Its imported icon (<id>.png, or the one its iconRef names there), unless another system's icon
     // is that file: this device's own system with its id, held behind this card's entry or shown under
     // a view id, keeps its own (OA-56).
-    const std::string userDir = "/data/system/nano_user_icons/";
+    const std::string userDir = NANO_STATE("nano_user_icons/");
     std::vector<std::string> userIcons = {userDir + s.id + ".png"};
     if (s.iconRef.compare(0, 5 + userDir.size(), "file:" + userDir) == 0) userIcons.push_back(s.iconRef.substr(5));
     const std::vector<std::string> others = otherIconRefs(sysIdx);

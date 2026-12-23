@@ -59,6 +59,7 @@
 #include "NanoMenuUtils.h"
 #include "NanoOwnedFiles.h"
 #include "platform/seams/ButtonMapPaths.h"
+#include "platform/seams/Folders.h"
 
 namespace android {
 
@@ -134,7 +135,7 @@ void probeVirtualTriggerKeys(bmap::GamepadState* gp) {
 
 const std::vector<bmap::PadSpec>& padSpecs() {
     static const std::vector<bmap::PadSpec> specs =
-        bmap::loadPadSpecsFrom(firstDir({"/data/system/nano_xmb/buttonmap", "/system/etc/nano_xmb/buttonmap"}, "pads.json"));
+        bmap::loadPadSpecsFrom(firstDir({NANO_STATE("nano_xmb/buttonmap"), "/system/etc/nano_xmb/buttonmap"}, "pads.json"));
     return specs;
 }
 
@@ -383,15 +384,15 @@ static bool bmapLayout(NanoBmapUi* ui, int w, int h) {
 
 static void bmapLoadAssets(NanoBmapUi* ui) {
     if (ui->catLoaded) return;
-    const std::string art = firstDir({"/data/system/nano_xmb/controllers", "/system/etc/nano_xmb/controllers"}, "controllers.json");
-    const std::string data = firstDir({"/data/system/nano_xmb/buttonmap", "/system/etc/nano_xmb/buttonmap"}, "retropad.json");
+    const std::string art = firstDir({NANO_STATE("nano_xmb/controllers"), "/system/etc/nano_xmb/controllers"}, "controllers.json");
+    const std::string data = firstDir({NANO_STATE("nano_xmb/buttonmap"), "/system/etc/nano_xmb/buttonmap"}, "retropad.json");
     if (!bmap::loadCatalogFrom(art, data, &ui->cat)) ALOGW("buttonmap: no controller catalogue in %s", art.c_str());
-    ui->arcadeDir = firstDir({"/data/system/nano_xmb/buttonmap/arcade", "/system/etc/nano_xmb/buttonmap/arcade"}, "mame.tsv");
+    ui->arcadeDir = firstDir({NANO_STATE("nano_xmb/buttonmap/arcade"), "/system/etc/nano_xmb/buttonmap/arcade"}, "mame.tsv");
     ui->assets.artDir = art;
     ui->assets.catalog = &ui->cat;
     // Nano's own face chain (openFontFaces): the theme font, PS3 Rodin, then the script fallbacks.
     const std::string themeFont = prop("persist.gammaos.nano.font");
-    for (const char* f : {themeFont.c_str(), "/data/system/nano_xmb/fonts/ps3-rodin-regular.ttf",
+    for (const char* f : {themeFont.c_str(), NANO_STATE("nano_xmb/fonts/ps3-rodin-regular.ttf"),
                           "/system/etc/nano_xmb/fonts/ps3-rodin-regular.ttf", "/system/fonts/Roboto-Regular.ttf"}) {
         if (f[0] && access(f, R_OK) == 0) { ui->assets.fontPath = f; break; }
     }

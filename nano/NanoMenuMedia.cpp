@@ -41,6 +41,7 @@
 #include "NanoMenu.h"
 #include "NanoAudio.h"
 #include "NanoVideo.h"
+#include "platform/seams/Folders.h"
 
 namespace android {
 
@@ -115,8 +116,8 @@ void NanoMenu::writeMediaMetaJson(const std::string& title, const std::string& a
                        "\",\"kind\":\"" + esc(kind) +
                        "\",\"dur\":" + durbuf + "}";
 
-    const char* path = "/data/system/nano_media_meta.json";
-    const char* tmp  = "/data/system/nano_media_meta.json.tmp";
+    const char* path = NANO_STATE("nano_media_meta.json");
+    const char* tmp  = NANO_STATE("nano_media_meta.json.tmp");
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) { ALOGW("NanoMenu: cannot write %s (errno %d)", tmp, errno); return; }
     size_t off = 0; bool ok = true;

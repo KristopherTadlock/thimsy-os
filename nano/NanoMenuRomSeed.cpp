@@ -64,6 +64,7 @@
 #include "NanoSdMove.h"
 #include "NanoPlatform.h"                     // Volumes::rawRoot, Launcher::retroarchFiles
 #include "platform/seams/EmulatorPaths.h"     // romSeedInstalled, romSeedSettingsFile (CU-W40-C1), romSeedReady, romSeedPlainFolders
+#include "platform/seams/Folders.h"
 
 namespace android {
 
@@ -138,13 +139,13 @@ bool readyForSeeding() {
 
 // Nano's record of the folders it offered each emulator ("package<TAB>key" lines), kept so a folder the
 // user removes in an emulator is not added back at the next boot. Delete the file to offer them again.
-constexpr const char* kOfferedFile = "/data/system/nano_romseed_offered.txt";
+const char* const kOfferedFile = NANO_STATE("nano_romseed_offered.txt");
 
 // The folders Nano made for a system that had none (sameFolderKey keys, one per line), kept so a made
 // folder the user deleted is not made again before its emulator was seeded with it (no settings file
 // yet, a file Nano leaves alone). Separate from the offered record: a made folder still there is found
 // and seeded later.
-constexpr const char* kMadeFile = "/data/system/nano_romseed_made.txt";
+const char* const kMadeFile = NANO_STATE("nano_romseed_made.txt");
 
 // romseed53 (review): system_server's record of the persisted folder grants (UriGrantsManagerService). What an
 // emulator holds now is read from it (nanoromseed::persistedGrants): a reinstall and a data clear both drop an
@@ -321,8 +322,8 @@ bool keepBackup(const std::string& pkg, const std::string& path, const std::stri
 
 // romseed53-3: M64Plus FZ's library (NanoM64Library). Nano's cache of what each file holds (read once per
 // path, size and time) and its record of the sections it wrote, outside the app's files.
-constexpr const char* kM64CacheFile = "/data/system/nano_m64_hashes.txt";
-constexpr const char* kM64RecordFile = "/data/system/nano_m64_library.txt";
+const char* const kM64CacheFile = NANO_STATE("nano_m64_hashes.txt");
+const char* const kM64RecordFile = NANO_STATE("nano_m64_library.txt");
 
 std::string readNanoFile(const char* file) {
     std::string s;

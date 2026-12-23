@@ -33,6 +33,7 @@
 #include "NanoOwnedFiles.h"
 #include "NanoRaConfig.h"
 #include "platform/seams/EmulatorPaths.h"
+#include "platform/seams/Folders.h"
 
 namespace android {
 namespace nanodsl {
@@ -66,7 +67,7 @@ std::string launchedRom() {
         char t[PROPERTY_VALUE_MAX] = {};
         property_get("sys.gammaos.nano.launch_time", t, "");
         const std::string ts = t;
-        if (!ts.empty() && readFile("/data/system/nano_launch_game.txt", &f) && f.size() > ts.size()
+        if (!ts.empty() && readFile(NANO_STATE("nano_launch_game.txt"), &f) && f.size() > ts.size()
             && f.compare(0, ts.size() + 1, ts + "\n") == 0)
             r = f.substr(ts.size() + 1);
     }

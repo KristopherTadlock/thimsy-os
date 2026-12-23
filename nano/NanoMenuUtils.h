@@ -29,6 +29,7 @@
 #include <utils/Log.h>
 
 #include "NanoRaConfig.h"
+#include "platform/seams/Folders.h"
 
 namespace android {
 
@@ -125,11 +126,11 @@ inline std::string readPathFile(const char* path) {
 // launch_game when the path is too long for a property (PROP_VALUE_MAX, 92 bytes, is short of many
 // card paths): "<launch_time>\n<path>", so a copy left from another launch or boot is never read
 // (bmap::launchStateFrom).
-inline constexpr const char* kLaunchGameFile = "/data/system/nano_launch_game.txt";
+inline const char* const kLaunchGameFile = NANO_STATE("nano_launch_game.txt");
 
 inline void setLaunchRomPath(const std::string& romPath) {
     android::base::SetProperty("sys.gammaos.nano.launch_rom", romPath);
-    writePathFile("/data/system/nano_launch_rom.txt", romPath);
+    writePathFile(NANO_STATE("nano_launch_rom.txt"), romPath);
     // Every launch passes here: the button map's record of the game (setLaunchGame) starts over.
     android::base::SetProperty("sys.gammaos.nano.launch_system", "");
     android::base::SetProperty("sys.gammaos.nano.launch_game", "");
@@ -153,7 +154,7 @@ inline void setLaunchGame(const std::string& systemId, const std::string& romPat
 
 inline void setQrRomPath(const std::string& romPath) {
     android::base::SetProperty("persist.gammaos.nano.qr_rom", romPath);
-    writePathFile("/data/system/nano_qr_rom.txt", romPath);
+    writePathFile(NANO_STATE("nano_qr_rom.txt"), romPath);
 }
 
 // Quick Resume loop guard (drastic). Every boot that hands off to a resumed DS
@@ -191,7 +192,7 @@ inline std::string getQrRomPath() {
     // is always written regardless of length, so it's the source of
     // truth. Fall back to the prop only when the file is missing
     // (e.g. first boot, or the file was manually deleted).
-    std::string p = readPathFile("/data/system/nano_qr_rom.txt");
+    std::string p = readPathFile(NANO_STATE("nano_qr_rom.txt"));
     if (!p.empty()) return p;
     return android::base::GetProperty(
             "persist.gammaos.nano.qr_rom", "");
@@ -210,7 +211,7 @@ inline bool drasticNanoAvailable() {
 }
 
 inline void setDrasticNanoRomPath(const std::string& romPath) {
-    writePathFile("/data/system/nano_drastic_nano_rom.txt", romPath);
+    writePathFile(NANO_STATE("nano_drastic_nano_rom.txt"), romPath);
 }
 
 // GammaOS: returns true when ALL storage RetroArch needs is mounted.

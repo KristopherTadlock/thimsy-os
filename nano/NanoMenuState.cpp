@@ -42,6 +42,7 @@
 #include "NanoI18n.h"
 #include "NanoLaunchCommit.h"   // commitLaunch: the launch handshake's writes
 #include "NanoPlatform.h"       // Emulators::applications: a platform's own app list (W40-D10)
+#include "platform/seams/Folders.h"
 
 namespace android {
 
@@ -471,7 +472,7 @@ void NanoMenu::loadInstalledApps() {
     // Resolve actual app labels from the cache written by SystemServer.
     // Format: "package.name|Human Label\n"
     {
-        const char* labelPath = "/data/system/nano_app_labels.txt";
+        const char* labelPath = NANO_STATE("nano_app_labels.txt");
         int labelFd = open(labelPath, O_RDONLY);
         if (labelFd >= 0) {
             struct stat labelSt;
@@ -531,7 +532,7 @@ void NanoMenu::loadInstalledApps() {
 void NanoMenu::loadInstalledBrowsers() {
     mBrowserEntries.clear();
     mBrowsersLoaded = true;
-    const char* path = "/data/system/nano_browsers.txt";
+    const char* path = NANO_STATE("nano_browsers.txt");
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd >= 0) {
         struct stat st;
@@ -585,7 +586,7 @@ void NanoMenu::ensureBrowserList() {
 void NanoMenu::loadInstalledActivities() {
     mActivityEntries.clear();
     mActivitiesLoaded = true;
-    const char* path = "/data/system/nano_activities.txt";
+    const char* path = NANO_STATE("nano_activities.txt");
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd >= 0) {
         struct stat st;
@@ -637,7 +638,7 @@ void NanoMenu::ensureActivityList() {
 void NanoMenu::loadPackageActivities() {
     mPkgActivityEntries.clear();
     mPkgActivitiesLoaded = true;
-    const char* path = "/data/system/nano_pkg_activities.txt";
+    const char* path = NANO_STATE("nano_pkg_activities.txt");
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd >= 0) {
         struct stat st;
@@ -693,7 +694,7 @@ std::string NanoMenu::browserLabelForPkg(const std::string& pkg) {
 // first line must be "req|<nonce>" matching what we asked for (so a stale reply from
 // an earlier request is ignored); everything after the first newline is the body.
 bool NanoMenu::readNanoAppInfo(const std::string& nonce, std::string& bodyOut) {
-    int fd = open("/data/system/nano_app_info.txt", O_RDONLY | O_CLOEXEC);
+    int fd = open(NANO_STATE("nano_app_info.txt"), O_RDONLY | O_CLOEXEC);
     if (fd < 0) return false;
     struct stat st;
     if (fstat(fd, &st) < 0 || st.st_size <= 0 || st.st_size > 64 * 1024 * 1024) { close(fd); return false; }

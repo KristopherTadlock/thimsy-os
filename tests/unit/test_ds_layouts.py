@@ -364,7 +364,7 @@ class ScreenProfiles(util.TestCase):
         for want in ('kMelonShaderProp = "persist.gammaos.ds.melon_sharp"',
                      'kAzaharShaderProp = "persist.gammaos.ds.azahar_sharp"',
                      'kSeedlessDualProp = "persist.gammaos.ds.seedless_dual"',
-                     'kChoicesFile = "/data/system/nano_screen_layouts.json"',
+                     'kChoicesFile = NANO_STATE("nano_screen_layouts.json")',
                      'kOwner = "ds-layouts"', "kMelonVersionCode = 41", "kSeedlessVersionCode = 111",
                      'kDataDir = "/system/etc/nano_ds_layouts"'):
             self.assertIn(want, header)

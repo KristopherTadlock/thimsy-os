@@ -17,6 +17,7 @@
 #define LOG_TAG "GammaOSNano"
 
 #include "NanoBtStable.h"
+#include "platform/seams/Folders.h"
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -42,7 +43,7 @@ namespace {
 constexpr const char* kLpmNode    = "/proc/bluetooth/sleep/lpm";
 constexpr const char* kCpufreqDir = "/sys/devices/system/cpu/cpufreq";
 constexpr const char* kPolicy0Gov = "/sys/devices/system/cpu/cpufreq/policy0/scaling_governor";
-constexpr const char* kLockFile   = "/data/system/nano_btstable.lock";
+const char* const kLockFile   = NANO_STATE("nano_btstable.lock");
 
 // ---- props ---------------------------------------------------------------
 constexpr const char* kPropEnable    = "persist.gammaos.nano.btstable";        // kill-switch (default on)
