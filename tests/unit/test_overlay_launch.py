@@ -81,6 +81,15 @@ class SharedSequence(util.TestCase):
         self.assertIn("restoreLaunchRecord(oldRecord);", refused)
         self.assertNotIn("clearLaunchSignals", refused)
 
+    def test_an_app_drops_the_games_prime_as_it_starts(self):
+        """An app started over a game leaves nothing to resume, but its launch can still wait or be refused:
+        the pick writes nothing in the overlay (launchInstalledApp), the worker clears it."""
+        pick = body(read("nano", "NanoMenuXmb.cpp"), "void NanoMenu::launchInstalledApp(")
+        self.assertLess(pick.index("if (mOverlayMode && !toMonitor) { overlayLaunchPackage(pkg); return; }"),
+                        pick.index('property_set("persist.gammaos.nano.qr_prepared", "0");'))
+        for fn in ("bool NanoMenu::overlayLaunchPackage(", "bool NanoMenu::overlayLaunchUrl("):
+            self.assertIn("keys.prime = LaunchKeys::Prime::Clear;", body(self.overlay, fn), fn)
+
     def test_a_summon_on_the_raised_layer_holds_the_game_once(self):
         """The menu's hold is taken where the summon opened something, once: a swallowed one takes none."""
         poll = self.overlay[self.overlay.index("// One overlay at a time over a game (single53)"):]

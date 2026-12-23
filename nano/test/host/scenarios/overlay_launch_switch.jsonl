@@ -68,9 +68,10 @@
 {"expect_no_event": {"ev": "sys", "call": "overlayLaunch giveUp org.ppsspp.ppsspp"}}
 # 5. A refused close (Linux: the stage took no `close keep`): nothing starts, "It is still running.",
 # and the game is still held under the menu, so the menu's close resumes it. The record of what runs is
-# still the old app's (PPSSPP on its own menu: no game), and Quick Resume's prime is what it was: the
-# last game started, not the one refused.
-{"expect_prop": {"key": "persist.gammaos.nano.qr_rom", "equals": "/storage/1234-ABCD/ROMs/snes/Second Game.sfc"}, "within_ms": 5000, "note": "primed as step 3's game started; an app leaves it"}
+# still the old app's (PPSSPP on its own menu: no game), and Quick Resume's prime is what it was, not the
+# refused game's.
+{"expect_prop": {"key": "persist.gammaos.nano.qr_prepared", "equals": "0"}, "within_ms": 5000, "note": "step 3's game primed it; the app that replaced it dropped it as it started"}
+{"set_prop": {"persist.gammaos.nano.qr_rom": "/old/game.sfc", "persist.gammaos.nano.qr_core": "/c/old.so", "persist.gammaos.nano.qr_prepared": "1"}, "note": "a running game's prime, as its launch leaves it"}
 {"expect_prop": {"key": "sys.gammaos.nano.launch_game", "equals": ""}, "within_ms": 5000}
 {"set_prop": {"sys.thimsy.host.overlay_launch_close": "refused", "sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}}
 {"expect": {"event": {"ev": "overlay", "op": "show", "applied": true}, "after": {"ev": "overlay", "op": "hide"}}, "within_ms": 10000}
@@ -82,7 +83,8 @@
 {"feed": [{"press": "A"}], "note": "First Game"}
 {"expect": {"event": {"ev": "sys", "call": "overlayLaunch closeForSwitch refused"}}, "within_ms": 15000}
 {"wait_ms": 1000}
-{"expect_prop": {"key": "persist.gammaos.nano.qr_rom", "equals": "/storage/1234-ABCD/ROMs/snes/Second Game.sfc"}}
+{"expect_prop": {"key": "persist.gammaos.nano.qr_rom", "equals": "/old/game.sfc"}}
+{"expect_prop": {"key": "persist.gammaos.nano.qr_core", "equals": "/c/old.so"}}
 {"expect_prop": {"key": "persist.gammaos.nano.qr_prepared", "equals": "1"}}
 {"expect_prop": {"key": "sys.gammaos.nano.launch_game", "equals": ""}, "note": "First Game's record was taken back"}
 {"expect_prop": {"key": "sys.gammaos.nano.launch_system", "equals": ""}}
@@ -94,6 +96,17 @@
 {"expect_order": [{"ev": "sys", "call": "overlayLaunch closeForSwitch refused"}, {"ev": "pause", "op": "resume_target"}], "within_ms": 5000, "note": "the menu's hold was taken again: its close resumes the game"}
 {"expect_no_event": {"ev": "sys", "call": "overlayLaunch start com.retroarch.aarch64"}, "note": "nothing started after the refused close"}
 {"expect_no_event": {"ev": "pause", "op": "stopping"}, "note": "nor was the game let through to a stop"}
+# 6. An app from Applications, refused the same way: it drops no prime either.
+{"set_prop": {"sys.gammaos.nano.qs_summon": "2", "sys.gammaos.nano.show_overlay": "1"}}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true}, "after": {"ev": "overlay", "op": "hide"}}, "within_ms": 10000}
+{"wait_ms": 500}
+{"feed": [{"press": "A"}], "note": "the first app (PPSSPP)"}
+{"expect": {"event": {"ev": "sys", "call": "overlayLaunch closeForSwitch refused"}, "after": {"ev": "overlay", "op": "show"}}, "within_ms": 15000}
+{"wait_ms": 1000}
+{"expect_prop": {"key": "persist.gammaos.nano.qr_core", "equals": "/c/old.so"}}
+{"expect_prop": {"key": "persist.gammaos.nano.qr_prepared", "equals": "1"}}
+{"expect_prop": {"key": "sys.gammaos.nano.killing", "equals": "0"}}
+{"expect_no_event": {"ev": "sys", "call": "overlayLaunch start org.ppsspp.ppsspp"}}
 {"expect_no_shell": ["am start", "cmd package", "monkey"]}
 {"expect": {"exited": false}, "note": "the overlay instance stays parked for the next summon"}
 {"quit": true}

@@ -53571,7 +53571,7 @@ index dcd7bbaf475..2d7fc942d7e 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..9a3645bf427 100644
+index 88e7cae6699..55ad01ac0ee 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,6 +20,7 @@
@@ -53705,8 +53705,8 @@ index 88e7cae6699..9a3645bf427 100644
 +    // The record of what runs, for the button map over it (setLaunchGame): None leaves what is there.
 +    enum class Record { None, App, Game } record = Record::None;
 +    std::string system, rom, core;   // a game's ROM folder, launched file and core path ("" standalone)
-+    // Quick Resume: Set primes this game (rom, core and its name), Clear drops an older prime, Leave
-+    // writes nothing (an app).
++    // Quick Resume: Set primes this game (rom, core and its name), Clear drops an older prime (a standalone,
++    // an app), Leave writes nothing.
 +    enum class Prime { Leave, Clear, Set } prime = Prime::Leave;
 +    std::string qrName;
 +};

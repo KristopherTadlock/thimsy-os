@@ -3248,7 +3248,8 @@ void NanoMenu::overlayPrimeResume(const LaunchKeys& keys) {
     switch (keys.prime) {
         case LaunchKeys::Prime::Leave: return;
         case LaunchKeys::Prime::Clear:
-            // RetroArch with Quick Resume off, or a standalone (none has a resume): no older game either.
+            // RetroArch with Quick Resume off, a standalone or an app (none has a resume): no older game
+            // either.
             property_set("persist.gammaos.nano.qr_prepared", "0");
             property_set("persist.gammaos.nano.qr_core", "");
             return;
@@ -3285,8 +3286,10 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
         // NOT force-stop the very process we kept alive (which would cold-restart it).
         mOverlayPausedPkg.clear();
     } else {
-        // Another app replaces the game: its record is written as the launch goes ahead.
+        // Another app replaces the game: its record is written as the launch goes ahead, and as it starts
+        // the next boot has no game to resume (launchInstalledApp's rule at the home).
         keys.record = LaunchKeys::Record::App;
+        keys.prime = LaunchKeys::Prime::Clear;
         // Where the platform lists the browsers, a page opened before (overlayLaunchUrl) is not this
         // app's: the browser started from Applications restores its own tabs (CU-BROWSER).
         if (nanoplat::get().emulators->listsBrowsers()) commitLaunch(LaunchTuple().intent(""));
@@ -3319,6 +3322,7 @@ bool NanoMenu::overlayLaunchUrl(const std::string& pkg, const std::string& comp,
         commitLaunch(LaunchTuple().intent(writeUrlIntent(comp, url) ? "file" : ""));
         LaunchKeys keys;
         keys.record = LaunchKeys::Record::App;
+        keys.prime = LaunchKeys::Prime::Clear;
         overlayLaunchCommand(pkg, "", false, std::string(), std::string(), DiscIndexWrite(), keys);
         return true;
     }

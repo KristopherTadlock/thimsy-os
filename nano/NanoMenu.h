@@ -197,8 +197,8 @@ struct OverlayLaunchKeys {
     // The record of what runs, for the button map over it (setLaunchGame): None leaves what is there.
     enum class Record { None, App, Game } record = Record::None;
     std::string system, rom, core;   // a game's ROM folder, launched file and core path ("" standalone)
-    // Quick Resume: Set primes this game (rom, core and its name), Clear drops an older prime, Leave
-    // writes nothing (an app).
+    // Quick Resume: Set primes this game (rom, core and its name), Clear drops an older prime (a standalone,
+    // an app), Leave writes nothing.
     enum class Prime { Leave, Clear, Set } prime = Prime::Leave;
     std::string qrName;
 };
