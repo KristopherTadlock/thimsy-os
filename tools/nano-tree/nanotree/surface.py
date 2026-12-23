@@ -192,8 +192,8 @@ def module_sources(bp: Blueprint, files: Sequence[str]) -> Dict[str, Set[str]]:
 
 
 def block_map(patch: bytes, prefix: str) -> Dict[str, bytes]:
-    """The Nano block of PATCH as {path under nano/: section bytes}."""
-    return {s.path[len(prefix):]: s.data for s in Patch.parse(patch).block_sections(prefix)}
+    """The Nano block of PATCH as {path under nano/: section bytes}, whatever its sections' order."""
+    return {s.path[len(prefix):]: s.data for s in Patch.parse(patch).in_path_order().block_sections(prefix)}
 
 
 def outside_sections(patch: bytes, prefix: str) -> List[bytes]:
