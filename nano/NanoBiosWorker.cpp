@@ -270,10 +270,16 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
     InstallShared* sh = &shared;
     const std::string& R = env.root;
     auto P = [&](const char* fixed) { return R + fixed; };
+    // Below a platform layout's own folders a path is the real one already (Linux: /storage/.local/share/..., and
+    // /storage/<id> is the drive's mount); any other is taken to its raw spelling.
+    auto raw = [&](const std::string& p) -> std::string {
+        for (const auto& a : env.layout.allowedRoots) if (!a.empty() && (p == a || under(p, a))) return p;
+        return rawView(p);
+    };
     // A path from an app's settings (spelt as the app writes it): its raw folder, under root.
     auto at = [&](const std::string& p) -> std::string {
         if (p.empty()) return p;
-        const std::string r = rawView(p);
+        const std::string r = raw(p);
         return R.empty() || r == R || under(r, R) ? r : R + r;
     };
     // A path as the app reads it in its settings.
@@ -302,14 +308,17 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
         while (d.size() > 1 && !pathExists(d)) d = dirName(d);
         struct stat st;
         if (stat(d.c_str(), &st) != 0) return 0;
-        auto it = drives->find(st.st_dev);
+        const dev_t dev = env.device ? env.device(d) : st.st_dev;
+        auto it = drives->find(dev);
         if (it == drives->end()) {
             Drive dr;
             freeSpace(d, &dr.bsize, &dr.avail);
-            dr.name = under(canonical(d), R + "/mnt/media_rw") ? trDyn("microSD card") : trDyn("Internal storage");
-            drives->emplace(st.st_dev, dr);
+            const std::string c = canonical(d), card = env.layout.cardRoot.empty() ? std::string() : R + env.layout.cardRoot;
+            const bool onCard = under(c, R + "/mnt/media_rw") || (!card.empty() && (c == card || under(c, card)));
+            dr.name = onCard ? trDyn("microSD card") : trDyn("Internal storage");
+            drives->emplace(dev, dr);
         }
-        return st.st_dev;
+        return dev;
     };
     const Layout& L = env.layout;
     setPlainRoots(L.allowedRoots);   // files made there keep their owner, as on a card (none on Android)
@@ -375,7 +384,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
 
     if (!fromManifest) {
         char rbuf[PATH_MAX];
-        const std::string root = realpath(rawView(folder).c_str(), rbuf) ? std::string(rbuf) : std::string();
+        const std::string root = realpath(raw(folder).c_str(), rbuf) ? std::string(rbuf) : std::string();
         std::set<uint64_t> sizes;
         std::set<std::string> hashNames;   // hashed whatever their size
         for (const auto& f : cat) {

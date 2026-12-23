@@ -101,6 +101,7 @@ void biosLayoutFor(const std::string& cardRoot, const std::vector<emudefs::Defin
         if (layout->scummvmIni.empty() && d.gameList == "scummvm_ini") layout->scummvmIni = d.configMain;
     }
     layout->allowedRoots = {"/storage"};   // the cards (/storage/<id>) and the system card's /storage/.config
+    layout->cardRoot = cardRoot;
 }
 
 bool romSeedInstalledFor(const std::vector<emudefs::Definition>& defs, const emudefs::DeviceFacts& facts,
