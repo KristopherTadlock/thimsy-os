@@ -48,7 +48,7 @@ void buttonMapPaths(android::bmap::ReaderPaths* out);
 // BTN_TR2, an Xbox pad), when no virtual pad stands in front of it (GamepadState::axisHotkeys).
 //   - Firmware: false. With gammapad off such a pad never gives PhoneWindowManager key 104/105, so
 //     its L2/R2 hotkeys cannot happen; with it on, the virtual pad's triggers count anyway.
-//   - Linux: true. padd's trigger gate gives every pad, a mirror too, the hotkeys' L2/R2 at half
+//   - Linux: true. padd's trigger gate gives every pad of player 1's the hotkeys' L2/R2 at half
 //     pull (linux/src/thimsy-padd core/TriggerGate.h; CU-PARITY-10).
 //   - Host: the firmware's.
 // A constant: no read, no file.

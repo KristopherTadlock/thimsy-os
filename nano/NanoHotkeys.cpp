@@ -59,6 +59,7 @@ bool readFile(const std::string& path, std::string* out) {
 static_assert(nanoprovision::kMaxSettingsFile == (off_t)appdef::kMaxSettingsFile,
               "provisioning reads an app's settings file up to appdef::kMaxSettingsFile");
 using nanoprovision::Target;
+using nanoprovision::knownPathVars;
 using nanoprovision::openTarget;
 using nanoprovision::readTarget;
 using nanoprovision::writeLines;
@@ -75,25 +76,43 @@ bool readSettingsFile(const std::string& path, std::string* out) {
     return true;
 }
 
-namespace {
-
-// ${sdcard} is /storage/emulated/0. ${azahar} is Azahar's user folder (CITRA_DIRECTORY, a folder
-// picked through Android, where 2127.0 on keeps config/config.ini with its button and hotkey binds);
-// with none set (Azahar not set up yet) the path is "", and the rule waits.
-std::string expandPath(std::string p) {
-    const std::string var = "${sdcard}";
-    size_t at = p.find(var);
-    if (at != std::string::npos) p.replace(at, var.size(), "/storage/emulated/0");
-    const std::string az = "${azahar}";
-    at = p.find(az);
-    if (at != std::string::npos) {
+// Path variables in a rule's "file" (and "requires" file): ${sdcard} is
+// /storage/emulated/0; ${azahar} is Azahar's user folder (CITRA_DIRECTORY, a
+// folder picked through Android, where 2127.0 on keeps config/config.ini);
+// ${flycast} is Flycast's default home, which relocatedFile() then moves to
+// its card home when Move Emulator Files put it there; ${ra_autoconfig} is
+// RetroArch's autoconfig folder in its app data, written under /data/data
+// (never /data/user/0: that is a symlink to /data/data on Android, and every
+// step of openTarget's walk is O_NOFOLLOW, so a rule through it could never
+// open; padmerge56 review 3, PE-1). It is the same folder NanoRaConfig points
+// joypad_autoconfig_dir at (as /data/user/0/..., which RetroArch resolves
+// itself), moved config or not (the card copy the docs once claimed is not a
+// folder RetroArch reads, so it is not written). An unknown ${...} variable, or ${azahar} with no user folder
+// yet, expands to "" and the rule waits: it never writes a literal ${...}
+// path (fail closed).
+std::string expandProvisionPath(const std::string& path) {
+    std::string p = path;
+    if (!knownPathVars(p)) {
+        ALOGW("hotkeys: unknown path variable in %s; rule left alone", p.c_str());
+        return std::string();
+    }
+    auto sub = [&p](const char* var, const std::string& to) {
+        for (size_t at = p.find(var); at != std::string::npos; at = p.find(var, at + to.size()))
+            p.replace(at, strlen(var), to);
+    };
+    sub("${sdcard}", "/storage/emulated/0");
+    sub("${flycast}", appdef::kFlycastDefHome);
+    sub("${ra_autoconfig}", "/data/data/com.retroarch.aarch64/autoconfig");
+    if (p.find("${azahar}") != std::string::npos) {
         std::string prefs, uri;
         const std::string dir = readSettingsFile(appdef::kAzaharPrefs, &prefs) ? azaharDir(prefs, &uri) : std::string();
         if (dir.empty()) return std::string();
-        p.replace(at, az.size(), dir);
+        sub("${azahar}", dir);
     }
     return p;
 }
+
+namespace {
 
 // The emulators that run (Host::running; the platform's runningEmulators, which on the firmware is
 // the /proc scan that was here as runningPackages, W37-arcade): none when unset.
@@ -126,6 +145,13 @@ std::set<std::string> runningPackages() {
     }
     closedir(d);
     return out;
+}
+
+// Linux's provisioning state: no FUSE layer (ProvisionState::rawRequires), and thimsy-padd always runs, so
+// the players' devices are there whatever Android's Controller Enable key says.
+void onLinux(ProvisionState* s) {
+    s->rawRequires = false;
+    s->controllerEnable = true;
 }
 
 // RetroArch's packages: its profile's, else the builds Thimsy knows.
@@ -300,6 +326,8 @@ void coreOptionsIfUnset(const std::set<std::string>& skip, const RaFiles& ra,
                 ALOGW("hotkeys: %s: the core options' folder cannot be made", opt.c_str());
                 continue;
             }
+            rule.set("file").type = njson::Type::String;   // validRule: a rule names its file
+            rule.set("file").str = opt;
             provisionFile(opt, rule);
         }
     }
@@ -355,9 +383,12 @@ void triggerPinsLocked(const std::set<std::string>& skip, const std::string& raC
         const std::string dir = readSettingsFile(p.azaharPrefs, &prefs) ? azaharDir(prefs, &uri) : std::string();
         if (!dir.empty()) p.azaharConfigDir = nanora::raRawPath(dir + "/config");
     }
-    char pad[PROPERTY_VALUE_MAX] = {};
-    property_get("persist.gammaos.gamepad.device_name", pad, "Xbox Wireless Controller");   // gammapad's pad
-    p.padName = pad;
+    // Player 1's slot device (padmerge56 section 15.3). A Dolphin file still naming the old pad
+    // (persist.gammaos.gamepad.device_name) is renamed by dolphinWiiLocked's slots56 step, which
+    // therefore runs BEFORE this one (see provisionWith()): the Dolphin pin step records itself done
+    // once it has looked at the files, so it must see them already renamed. trigpins::Places has
+    // no old-name field and needs none.
+    p.padName = "Thimsy Player 1";
     p.sidecar = nanoowned::kOwnedFile;
     p.running = skip;
     p.padAnalogOnly = virtualPadAnalogOnly();
@@ -387,7 +418,9 @@ void dolphinWiiLocked(const std::set<std::string>& skip, const std::string& laun
     }
     char pad[PROPERTY_VALUE_MAX] = {};
     property_get("persist.gammaos.gamepad.device_name", pad, "Xbox Wireless Controller");   // gammapad's pad
-    p.padName = pad;
+    p.padName = "Thimsy Player 1";   // player 1's slot device (padmerge56 section 15.3)
+    p.oldPadName = pad;              // the pre-slots name, for the slots56 Device-line migration
+    p.controllerEnable = provisionState().controllerEnable;   // off: no slot device, nothing renamed
     p.sidecar = nanoowned::kOwnedFile;
     p.running = skip;
     p.gameLayouts = property_get_bool(dolwii::kSwitchProp, true);
@@ -423,7 +456,7 @@ void provisionProfileRules(const Profile& p, bool hotkeysOn, const MovedFolders&
     for (const auto& rule : rules->arr) {
         if (!hotkeysOn && !rule.getBool("always")) continue;
         if (!underAny(rule.getString("file"), onlyUnder)) continue;
-        const std::string file = expandPath(rule.getString("file"));
+        const std::string file = expandProvisionPath(rule.getString("file"));
         if (file.empty()) continue;   // ${azahar} with no user folder yet
         for (const auto& path : ruleFiles(relocatedFile(file, moved), raConfig,
                                           raDefault.empty() ? std::string(nanora::kRaDefCfgDir) + "/retroarch.cfg" : raDefault)) {
@@ -455,22 +488,6 @@ long long bootMs() {
     struct timespec t;
     clock_gettime(CLOCK_BOOTTIME, &t);
     return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
-}
-
-// The provisioning lock, waited for up to waitMs (polled: a run holding it is short, and the launch
-// must not hang on one that is not). false when it stayed busy.
-bool lockWithin(int fd, int waitMs) {
-    struct timespec t0;
-    clock_gettime(CLOCK_MONOTONIC, &t0);
-    for (;;) {
-        if (flock(fd, LOCK_EX | LOCK_NB) == 0) return true;
-        if (errno != EWOULDBLOCK && errno != EINTR) return false;
-        struct timespec t1;
-        clock_gettime(CLOCK_MONOTONIC, &t1);
-        const long ms = (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
-        if (ms >= waitMs) return false;
-        usleep(20000);
-    }
 }
 
 long msSince(const struct timespec& t0) {
@@ -528,10 +545,85 @@ Host nanoHost() {
     return h;
 }
 
+// Per-game RetroArch multitap files (padmerge56 section 15.1.3, Q12): written once from the
+// shipped table, only where the game's file does not exist yet. Not a hotkey: with hotkeys off too.
+// One pass of at most kMultitapPass files, fewer on a slow card; *total adds up what the passes wrote.
+// The lock is held.
+static constexpr int kMultitapPass = 32;
+static constexpr int kMultitapPassMs = 200;
+static nanora::MultitapRan raMultitapLocked(const Host& host, const std::set<std::string>& skip, int* total) {
+    nanora::Multitap m;
+    m.maxFiles = kMultitapPass;
+    m.maxMs = kMultitapPassMs;
+    const RaFiles ra = filesOf(host);
+    m.raConfig = ra.launchCfg;
+    m.raw = ra.raw;
+    m.sidecar = host.sidecar;
+    if (!host.androidSteps) {   // Linux: RetroArch's folders are its settings folder's own
+        m.defaultCfgDir = ra.defaultCfgDir;
+        nanora::raMakeDirLike(ra.defaultCfgDir);   // before RetroArch's first start: remaps/ goes in it
+    }
+    m.retroarchRunning = skip.count("com.retroarch.aarch64") || skip.count("com.retroarch") ||
+                         skip.count("com.retroarch.ra32");
+    int written = 0;
+    std::string why;
+    const nanora::MultitapRan ran = nanora::writeMultitapOnce(m, &written, &why);
+    *total += written;
+    if (ran == nanora::MultitapRan::kPart) return ran;
+    if (*total > 0)
+        ALOGI("retroarch multitap: wrote %d game file(s)", *total);
+    if (ran == nanora::MultitapRan::kDone && !why.empty())
+        ALOGW("retroarch multitap: %s", why.c_str());   // rows this folder cannot hold, left out (NR-3)
+    else if (ran == nanora::MultitapRan::kFailed || ran == nanora::MultitapRan::kNoTable)
+        ALOGW("retroarch multitap: %s", why.c_str());
+    return ran;
+}
+
+// The whole table: its first run writes some 1400 files, which can take minutes on a card, and a launch
+// (a multi-disc game's disc, Dolphin's or a DS layout, an arcade remap) needs the same lock. So it is let go
+// between the passes, for longer than a waiter's poll (raLockWithin) or it would never get it, and a waiter
+// must poll for longer than a pass takes (kMultitapPassMs and the flush: kLaunchLockWaitMs); and each
+// pass looks afresh at what may have changed meanwhile (the running apps, RetroArch's folder, the
+// record of files written). `lock` is held on entry, but not after a pass that could not get it back.
+//
+// One run writes the table at a time, of either process: kMultitapLock, held to the last pass. Another
+// run that starts meanwhile gets the config lock in a gap, does its own steps and leaves the table to the
+// first, so it ends there: two runs in their passes would hand the lock to each other, and a waiter that
+// polls would see it free in no gap. For the same reason the lock is polled for after a gap, more slowly
+// than raLockWithin does: a blocking flock would be next in line whenever such a run lets it go.
+static constexpr int kMultitapGapMs = 60;
+static constexpr int kMultitapGiveUpMs = 30000;   // something hangs with the lock: the next run writes the rest
+static void raMultitapInPasses(const Host& host, int lock, const std::function<std::set<std::string>()>& running) {
+    const int table = open(nanora::kMultitapLock, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (table < 0) {
+        ALOGW("retroarch multitap: cannot open %s: %s", nanora::kMultitapLock, strerror(errno));
+        return;
+    }
+    if (flock(table, LOCK_EX | LOCK_NB) != 0) {   // another run is writing it
+        close(table);
+        return;
+    }
+    int total = 0;
+    for (;;) {
+        if (raMultitapLocked(host, running(), &total) != nanora::MultitapRan::kPart)
+            break;
+        flock(lock, LOCK_UN);
+        bool back = false;
+        for (int waited = 0; !back && waited < kMultitapGiveUpMs; waited += kMultitapGapMs) {
+            usleep(kMultitapGapMs * 1000);
+            back = flock(lock, LOCK_EX | LOCK_NB) == 0;
+        }
+        if (!back) break;
+    }
+    close(table);   // releases it
+}
+
 void provisionWith(const Host& host, const std::string& skipPkg) {
     // One run at a time, across the home and overlay processes; a later one waits (runs are cheap
     // and change nothing the second time), as an emulator may have closed since the first began.
-    // At most one waits in each process: a run that hangs does not pile up threads.
+    // At most one waits in each process: a run that hangs does not pile up threads. Beside the one that
+    // waits and the one that runs there can be the run that writes the multitap table, between two of its
+    // passes (raMultitapInPasses): no more, as the others leave the table to it.
     static std::atomic<bool> sWaiting{false};
     if (sWaiting.exchange(true)) return;
     const int lock = open(host.lock.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
@@ -554,7 +646,7 @@ void provisionWith(const Host& host, const std::string& skipPkg) {
     // as PPSSPP's External Display for Dual Screen) are provisioned.
     const bool hotkeysOn = property_get_bool("persist.gammaos.hotkeys.enable", true);
     ProvisionState state = host.state ? host.state() : provisionState();
-    if (!host.androidSteps) state.rawRequires = false;
+    if (!host.androidSteps) onLinux(&state);
     if (!host.sidecar.empty()) state.sidecar = host.sidecar;
     const MovedFolders moved = movedFolders();
     // Looked at again before the steps that write into emulators' own files: one started since this
@@ -565,8 +657,10 @@ void provisionWith(const Host& host, const std::string& skipPkg) {
         return skip;
     };
     if (host.androidSteps) {
-        triggerPinsLocked(runningNow(), raConfig, moved);   // not a hotkey: with hotkeys off too
+        // Dolphin's slots56 rename of the old pad name comes first: the trigger pins' Dolphin step
+        // looks for "Thimsy Player 1" and records itself done (padmerge56 review, Xm6).
         dolphinWiiLocked(runningNow());                     // Thimsy's Wii Remote layouts: with hotkeys off too
+        triggerPinsLocked(runningNow(), raConfig, moved);   // not a hotkey: with hotkeys off too
     }
     for (const auto& p : profiles) {
         if (std::any_of(p.packages.begin(), p.packages.end(), [&](const std::string& pk) { return skip.count(pk) > 0; }))
@@ -582,6 +676,10 @@ void provisionWith(const Host& host, const std::string& skipPkg) {
         }
         provisionProfileRules(p, hotkeysOn, moved, raConfig, state, {}, ra.defaultCfg);
     }
+    // Per-game multitap files, once: with hotkeys off too. Last: the lock is let go between its passes, so
+    // what was read above under it (the running apps, the moved folders) no longer holds after it.
+    // The table's core folders are the cores' library names, the same on both builds (OA-86).
+    if (host.androidSteps || ra.ready) raMultitapInPasses(host, lock, runningNow);
     close(lock);   // releases the lock
 }
 
@@ -620,7 +718,8 @@ LaunchRun provisionForLaunch(const std::vector<Profile>& profiles, const std::st
     if (in.kept) return LaunchRun::kKept;
     const int lock = open(in.lockPath.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (lock < 0) return LaunchRun::kBusy;
-    if (!lockWithin(lock, in.waitMs)) {
+    // Polled: a run holding it is short, and the launch must not hang on one that is not.
+    if (!nanora::raLockWithin(lock, in.waitMs)) {
         close(lock);
         return LaunchRun::kBusy;
     }
@@ -660,7 +759,7 @@ void provisionBeforeLaunchWith(const Host& host, const std::string& pkg, bool ke
     if (!host.androidSteps)
         in.state = [] {
             ProvisionState s = provisionState();
-            s.rawRequires = false;
+            onLinux(&s);
             return s;
         };
     in.nowMs = bootMs();
@@ -686,8 +785,9 @@ void dolphinWiiBeforeLaunchWith(const Host& host, const std::string& romPath, co
     }
     const int lock = open(host.lock.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (lock < 0) return;
-    // The launch must not wait on a provisioning run (which does the same).
-    if (flock(lock, LOCK_EX | LOCK_NB) != 0) {
+    // Skipped only when it stays busy: no provisioning run knows the game, so none sets its watch.
+    if (!nanora::raLockWithin(lock, kLaunchLockWaitMs)) {
+        ALOGW("dolphin wii: the config lock stayed busy; this launch goes without");
         close(lock);
         return;
     }
@@ -702,9 +802,9 @@ void arcadeRemapWith(const Host& host, const std::string& corePath, const std::s
     if (nanoarcade::libraryFor(core).empty() || romPath.empty()) return;
     const int lock = open(host.lock.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (lock < 0) return;
-    // The launch must not wait on a provisioning run: the next launch writes what this one skipped.
-    if (flock(lock, LOCK_EX | LOCK_NB) != 0) {
-        ALOGW("arcade remap: the RetroArch config lock is busy; %s left for the next launch", romPath.c_str());
+    // Skipped only when it stays busy: the next launch writes what this one did not.
+    if (!nanora::raLockWithin(lock, kLaunchLockWaitMs)) {
+        ALOGW("arcade remap: the RetroArch config lock stayed busy; %s left for the next launch", romPath.c_str());
         close(lock);
         return;
     }
@@ -844,17 +944,57 @@ ProvisionState provisionState() {
     // is Start + Select), with Universal Hotkeys on.
     s.comboOnSticks = hkcombo::raComboActive(hkcombo::resolve(combo, legacy, devkeys::current().stickClicks),
                                              property_get_bool("persist.gammaos.hotkeys.enable", true));
+    char enable[PROPERTY_VALUE_MAX] = {};
+    property_get("persist.gammaos.gamepad.enable", enable, "");
+    // On where unset, a stored Off kept (nanoslots::enableOn, section 14).
+    s.controllerEnable = enable[0] == '\0' || std::string(enable) == "1";
     s.sidecar = nanoowned::kOwnedFile;
     return s;
 }
 
+bool restoreSettings(const std::string& path, const std::string& text, const std::function<bool()>& write,
+                     const ProvisionState& st, int waitMs) {
+    using nanoprovision::namesSlot;
+    using nanoprovision::onceDone;
+    using nanoprovision::onceRestore;
+    using nanoprovision::withoutPlayerKeys;
+    nanoprovision::RuleState rs;
+    rs.sidecar = st.sidecar;
+    auto settled = [&](const std::set<std::string>& done) { return withoutPlayerKeys(done).size() != done.size(); };
+    if (namesSlot(text) || !settled(onceDone(rs, path))) return write();   // nothing to do again: no lock
+    const int lock = open(nanora::kRaConfigLock, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (lock < 0) return write();
+    // Held over the write too: a provisioning run in between would find the old file bound and record it again.
+    if (!nanora::raLockWithin(lock, waitMs)) {
+        ALOGW("hotkeys: %s: provisioning stayed busy; the card's copy is left for the next sync", path.c_str());
+        close(lock);
+        return false;
+    }
+    const std::set<std::string> done = onceDone(rs, path);   // as it is now, under the lock
+    const bool again = settled(done);
+    // Before the write: a process that ends here leaves a bound file, which the next run only records again.
+    if (again) onceRestore(rs, path, withoutPlayerKeys(done));
+    const bool ok = write();
+    if (again && !ok) onceRestore(rs, path, done);
+    if (again && ok) ALOGI("hotkeys: %s: the card's copy has no Thimsy players; they are set again", path.c_str());
+    close(lock);   // releases the lock
+    return ok;
+}
+
 void provisionFile(const std::string& path, const njson::Value& rule, const ProvisionState& state) {
+    // Fail closed before anything is made or recorded (padmerge56 review): a rule Nano does not
+    // understand creates no folder, no template file and no sidecar record.
+    if (!nanoprovision::validRule(rule)) {
+        ALOGW("hotkeys: %s: provision rule not understood; left alone", path.c_str());
+        return;
+    }
     nanoprovision::RuleState st;
     st.comboOnSticks = state.comboOnSticks;
+    st.controllerEnable = state.controllerEnable;
     st.sidecar = state.sidecar;
     const bool raw = state.rawRequires;
     st.expandPath = [raw](const std::string& p) {
-        const std::string e = expandPath(p);
+        const std::string e = expandProvisionPath(p);
         return raw ? nanora::raRawPath(e) : e;
     };
     nanoprovision::provisionFile(path, rule, st);

@@ -1,0 +1,88 @@
+# The other players' devices (docs/linux/controls.md 4; DECISIONS.md OA-85; core/Router.h) on the RG ARC-D,
+# Merge Controllers off: an Xbox 360 pad is player 2 and an 8BitDo pad player 3, each on a device of its own.
+#   - On the home and under the Quick Menu only player 1's buttons act.
+#   - Two pads put on one player are one pad: a button both hold is let go when the last lets go.
+#   - A game's rumble on player 2's device plays on player 2's pads only.
+#   - An unplugged pad's device stays while a game runs, and the pad gets its number back; the device goes
+#     when the game is over.
+#   - Vibrate, identify and the press reports of Nano's External Controllers sub-section.
+device ../../../../board/rk3566/devices/anbernic-rg-arc-d.json
+set persist.gammaos.gamepad.merge_external=0
+node event2 name="gpio-keys-control" phys="gpio-keys/input0" bus=0x19
+caps event2 keys BTN_SOUTH BTN_EAST BTN_SELECT BTN_START
+node event3 name="adc-keys-home" phys="adc-keys/input0" bus=0x19
+caps event3 keys BTN_BACK
+node event7 name="Microsoft X-Box 360 pad" phys="usb-xhci-hcd.0.auto-1/input0" bus=0x03 vendor=0x045e product=0x028e version=0x0114 driver=xpad
+caps event7 keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_SELECT BTN_START BTN_MODE
+caps event7 abs ABS_X -32768 32767 16 128
+caps event7 abs ABS_Y -32768 32767 16 128
+caps event7 ff FF_RUMBLE
+node event11 name="8BitDo Pro 2" phys="usb-xhci-hcd.0.auto-2/input0" bus=0x03 vendor=0x2dc8 product=0x6006 version=0x0111
+caps event11 keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_SELECT BTN_START BTN_MODE
+caps event11 abs ABS_X 0 255 0 15
+caps event11 abs ABS_Y 0 255 0 15
+# The same 8BitDo pad when it comes back.
+node event12 name="8BitDo Pro 2" phys="usb-xhci-hcd.0.auto-2/input0" bus=0x03 vendor=0x2dc8 product=0x6006 version=0x0111 late=1
+caps event12 keys BTN_SOUTH BTN_EAST BTN_NORTH BTN_WEST BTN_TL BTN_TR BTN_SELECT BTN_START BTN_MODE
+caps event12 abs ABS_X 0 255 0 15
+caps event12 abs ABS_Y 0 255 0 15
+# On the home: player 2's button does nothing, and the sub-section reports it while it is open.
+100 set sys.thimsy.padd.identify="1 on"
+110 event7 EV_KEY BTN_SOUTH 1
+110 event7 EV_SYN SYN_REPORT 0
+120 event7 EV_KEY BTN_SOUTH 0
+120 event7 EV_SYN SYN_REPORT 0
+# Vibrate on the Xbox pad (id 2), on the 8BitDo pad, which has no motor, and on a pad that is gone.
+130 set sys.thimsy.padd.vibrate="1 2"
+140 set sys.thimsy.padd.vibrate="2 3"
+150 set sys.thimsy.padd.vibrate="3 99"
+160 set sys.thimsy.padd.identify="2 off"
+# A game: each player's buttons on its own device, by position (xpad's 307 is the left button).
+200 set sys.thimsy.game.definition=retroarch
+210 game 1
+220 event7 EV_KEY BTN_NORTH 1
+220 event7 EV_SYN SYN_REPORT 0
+230 event11 EV_KEY BTN_SOUTH 1
+230 event11 EV_SYN SYN_REPORT 0
+240 event7 EV_KEY BTN_NORTH 0
+240 event7 EV_SYN SYN_REPORT 0
+# The 8BitDo pad to player 2 with its button held: let go on player 3's device, no press on player 2's.
+300 assign event11 2
+310 event11 EV_KEY BTN_SOUTH 0
+310 event11 EV_SYN SYN_REPORT 0
+# Both hold the bottom button: one press, one release.
+320 event7 EV_KEY BTN_SOUTH 1
+320 event7 EV_SYN SYN_REPORT 0
+330 event11 EV_KEY BTN_SOUTH 1
+330 event11 EV_SYN SYN_REPORT 0
+340 event7 EV_KEY BTN_SOUTH 0
+340 event7 EV_SYN SYN_REPORT 0
+350 event11 EV_KEY BTN_SOUTH 0
+350 event11 EV_SYN SYN_REPORT 0
+# Rumble on player 2's device: the Xbox pad's motors, whoever pressed last. On player 3's: nobody.
+400 ff p2 upload 0 0x8000 0x2000 50
+400 ff p2 play 0 1
+500 ff p3 upload 0 0x8000 0x2000 50
+500 ff p3 play 0 1
+# The Quick Menu opens with player 2's button held: let go, and nothing until the next press after it closes.
+600 event7 EV_KEY BTN_TL 1
+600 event7 EV_SYN SYN_REPORT 0
+610 intercept 1
+620 event7 EV_KEY BTN_EAST 1
+620 event7 EV_SYN SYN_REPORT 0
+630 intercept 0
+640 event7 EV_KEY BTN_EAST 0
+640 event7 EV_KEY BTN_TL 0
+640 event7 EV_SYN SYN_REPORT 0
+# The 8BitDo pad on player 5, unplugged and back while the game runs: the same device.
+700 assign event11 5
+710 gone event11
+720 plug event12
+730 event12 EV_KEY BTN_START 1
+730 event12 EV_SYN SYN_REPORT 0
+# Unplugged for good with Start held; the game ends, and the empty players' devices go when it is over.
+800 gone event12
+900 game 0
+910 set sys.thimsy.game.definition=
+7000 event2 EV_KEY BTN_START 1
+7000 event2 EV_SYN SYN_REPORT 0

@@ -180,8 +180,17 @@ TEST(ButtonMapPaths, TheBrowserControlsArePadds) {
     EXPECT_FALSE(android::bmap::ReaderPaths().browserPadAlways);   // Android: gammapad's
 }
 
-// The pad in hand (CU-PARITY-11): bmap_dev naming a mirror picks that player's node; a merged
-// pad (no node), an unknown pad and no bmap_dev fall back to player 1's.
+// The pad in hand is always player 1's device: its node by name, never another player's though they share
+// the identity.
+TEST(ButtonMapPaths, PlayerOnesNodeAmongThePlayers) {
+    const std::vector<std::string> players = {"event9 5448:0001 Thimsy Gamepad", "event10 5448:0001 Thimsy Player 2",
+                                              "event20 5448:0001 Thimsy Player 12"};
+    EXPECT_EQ("/dev/input/event9", bm::nodeForBmapDev("5448:0001::Thimsy Gamepad", players));
+    EXPECT_EQ("/dev/input/event10", bm::nodeForBmapDev("5448:0001::Thimsy Player 2", players));
+}
+
+// bmap_dev names a padd device by its ids and name (CU-PARITY-11); one with no node, an unknown pad and no
+// bmap_dev fall back to player 1's.
 TEST(ButtonMapPaths, NodeOfThePadInHand) {
     const std::vector<std::string> players = {"- 5448:0001 Thimsy Gamepad",
                                               "event9 045e:028e Microsoft X-Box 360 pad"};

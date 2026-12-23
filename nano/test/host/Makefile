@@ -416,6 +416,10 @@ hl_extra_firmware_wificonfig_test := $(HL_O)/obj/platform/firmware/WifiConfig.o 
 HL_TESTS += fake_padopen_test firmware_padopen_test
 hl_extra_fake_padopen_test := $(HL_O)/obj/platform/host/PadOpen.o
 hl_extra_firmware_padopen_test := $(HL_O)/obj/platform/firmware/PadOpen.o
+# ExternalPads (player_slots_plan.md 7.8, 10.1): the firmware's, gammapad's file and properties. The host's fake
+# has another name (HL_PLATFORM_SRCS), so the test links both.
+HL_TESTS += firmware_externalpads_test
+hl_extra_firmware_externalpads_test := $(HL_O)/obj/platform/firmware/ExternalPads.o
 # The fake overlay layer (CU-OVERLAY-SEAM), linked into its own test only: it calls eglSwapBuffers,
 # which the test defines (by its ABI, no EGL header).
 HL_TESTS += fake_overlaylayer_test

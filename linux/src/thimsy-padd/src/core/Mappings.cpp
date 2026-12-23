@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <map>
 
+#include "core/PadSlots.h"
 #include "core/PadSpec.h"
 
 namespace padd {
@@ -57,10 +58,17 @@ std::string sdlGuid(uint16_t bus, uint16_t vendor, uint16_t product, uint16_t ve
     return buf;
 }
 
-std::string sdlMapping(const Layout& l) {
+std::string sdlMappings(const Layout& l) {
+    std::string all;
+    for (int n = 1; n <= thimsy::padd::kMaxPublishedPlayers; ++n) all += sdlMapping(l, n);
+    return all;
+}
+
+std::string sdlMapping(const Layout& l, int player) {
     const std::map<uint16_t, int> b = buttonIndexes(l);
     const std::map<uint16_t, int> a = axisIndexes(l);
-    std::string m = sdlGuid(kBusVirtual, kVendor, kPadProduct, kVersion) + "," + kPadName + ",";
+    std::string m = sdlGuid(kBusVirtual, kVendor, kPadProduct, playerVersion(player)) + "," +
+                    playerDeviceName(player) + ",";
     auto btn = [&](const char* name, uint16_t code) {
         int i = indexOf(b, code);
         if (i >= 0) m += std::string(name) + ":b" + std::to_string(i) + ",";
@@ -93,15 +101,23 @@ std::string sdlMapping(const Layout& l) {
     return m;
 }
 
-std::string retroarchAutoconfig(const Layout& l) {
+std::string playerDeviceName(int player) {
+    return player <= 1 ? std::string(kPadName) : android::padslots::slotName(player);
+}
+
+std::string retroarchAutoconfigFile(int player) {
+    return std::string(thimsy::padd::kRetroarchAutoconfigDir) + "/" + playerDeviceName(player) + ".cfg";
+}
+
+std::string retroarchAutoconfig(const Layout& l, const std::string& name) {
     const std::map<uint16_t, int> b = buttonIndexes(l);
     const std::map<uint16_t, int> a = axisIndexes(l);
     std::string c =
-        "# Thimsy Gamepad, written by thimsy-padd from this device's layout (docs/linux/controls.md):\n"
+        "# " + name + ", written by thimsy-padd from this device's layout (docs/linux/controls.md):\n"
         "# by position, the bottom button is the RetroPad's B.\n";
     auto line = [&](const std::string& key, const std::string& value) { c += key + " = \"" + value + "\"\n"; };
     line("input_driver", "udev");
-    line("input_device", kPadName);
+    line("input_device", name);
     line("input_vendor_id", std::to_string(kVendor));
     line("input_product_id", std::to_string(kPadProduct));
     auto btn = [&](const char* key, uint16_t code) {

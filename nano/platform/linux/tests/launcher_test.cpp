@@ -29,7 +29,7 @@
 // .ldci left as it is, and a disc's own file to an emulator that does not), the game's variables
 // (pads, System Language, THIMSY_OUTPUT while docked; no ALSA_CARD), launch.json and the session's
 // request (the hand-off), RetroArch's append config (the autoconfig folder, the BIOS folder, the
-// ports pinned from padd's players) and the autoconfig links; the fork stays the test switch's.
+// players' devices in SDL's order, and no port of theirs) and the autoconfig links; the fork stays the test switch's.
 
 #include "Launcher.h"
 
@@ -1594,23 +1594,22 @@ TEST_F(LauncherTest, ALaunchDuringAMainScreenTrialIsTheMonitors) {
     EXPECT_EQ(nanolinux::launcher::launchRotation(f), 90);
 }
 
-// RA-PADS: RetroArch's ports from padd's players, by their event nodes' order (check C-7), and
-// each player's device reserved as preferred.
-TEST(LauncherPads, PortsFromPaddsPlayers) {
+// SDL's list starts with the players' devices, player 1 first, whatever their event numbers (OA-86): Flycast
+// numbers its players by SDL's list and ScummVM takes its first pad. A player with no node is left out.
+TEST(LauncherPads, SdlSeesThePlayersInOrder) {
+    using nanolinux::launcher::sdlDeviceOrder;
     const std::vector<std::string> players = {
-            "/dev/input/event7 5448:0001 Thimsy Gamepad",
-            "/dev/input/event3 045e:028e Xbox 360 Controller",
-            "",
-            "/dev/input/event12 054c:0ce6 DualSense Wireless Controller",
-    };
-    EXPECT_EQ(nanolinux::launcher::joypadIndexes(players), (std::vector<int>{1, 0, 3, 2, 4, 5, 6, 7}));
-    EXPECT_EQ(nanolinux::launcher::joypadIndexes({}), (std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7}));
-    using nanolinux::launcher::reservedDevice;
-    EXPECT_EQ(reservedDevice(players[1]), "045e:028e Xbox 360 Controller");
-    EXPECT_EQ(reservedDevice("- 057E:2009 Pro \"Controller\""), "057e:2009 Pro Controller");
-    EXPECT_EQ(reservedDevice(""), "");
-    EXPECT_EQ(reservedDevice("/dev/input/event1 nope Name"), "");
-    EXPECT_EQ(reservedDevice("/dev/input/event1 045e:028e"), "");
+            "event7 5448:0001 Thimsy Gamepad", "event21 5448:0001 Thimsy Player 2", "",
+            "event9 5448:0001 Thimsy Player 4", "- 5448:0001 Thimsy Player 5", "eventx 5448:0001 Thimsy Player 6"};
+    EXPECT_EQ(sdlDeviceOrder(players), "/dev/input/event7:/dev/input/event21:/dev/input/event9");
+    EXPECT_EQ(sdlDeviceOrder({}), "");
+    EXPECT_EQ(sdlDeviceOrder({"", "- 5448:0001 Thimsy Player 2"}), "");
+    GameFacts facts;
+    facts.locale = "id-ID";   // no language variables
+    facts.players = players;
+    const std::vector<EnvVar> v = nanolinux::launcher::gameVariables(facts);
+    ASSERT_EQ(v.size(), 5u);
+    EXPECT_EQ(v.back(), (EnvVar{"SDL_JOYSTICK_DEVICE", "/dev/input/event7:/dev/input/event21:/dev/input/event9"}));
 }
 
 // The append config (LIBRARY-FORMAT.md 4.17; controls.md 11.3 items 1 and 2).
@@ -1618,7 +1617,7 @@ TEST(LauncherPads, TheAppendConfig) {
     LaunchPlan plan;
     plan.systemDirectory = "/storage/9602-C755/emulator_config/retroarch/system";
     GameFacts facts;
-    facts.players = {"/dev/input/event5 5448:0001 Thimsy Gamepad", "/dev/input/event9 045e:028e Xbox 360 Controller"};
+    facts.players = {"event5 5448:0001 Thimsy Gamepad", "event9 5448:0001 Thimsy Player 2"};
     const std::string text = nanolinux::launcher::retroarchAppend(plan, facts, "/run/thimsy/ra-autoconfig");
     const std::vector<std::string> lines = split(text, '\n');
     auto has = [&](const std::string& line) { return std::find(lines.begin(), lines.end(), line) != lines.end(); };
@@ -1626,14 +1625,9 @@ TEST(LauncherPads, TheAppendConfig) {
     EXPECT_TRUE(has("input_autodetect_enable = \"true\""));
     EXPECT_TRUE(has("joypad_autoconfig_dir = \"/run/thimsy/ra-autoconfig\""));
     EXPECT_TRUE(has("system_directory = \"/storage/9602-C755/emulator_config/retroarch/system\""));
-    EXPECT_TRUE(has("input_player1_joypad_index = \"0\""));
-    EXPECT_TRUE(has("input_player1_device_reservation_type = \"1\""));
-    EXPECT_TRUE(has("input_player1_reserved_device = \"5448:0001 Thimsy Gamepad\""));
-    EXPECT_TRUE(has("input_player2_joypad_index = \"1\""));
-    EXPECT_TRUE(has("input_player2_reserved_device = \"045e:028e Xbox 360 Controller\""));
-    EXPECT_TRUE(has("input_player3_device_reservation_type = \"0\""));
-    EXPECT_TRUE(has("input_player3_reserved_device = \"\""));
-    EXPECT_TRUE(has("input_player8_joypad_index = \"7\""));
+    // The ports are retroarch.cfg's own, bound once by name (OA-86): a launch says nothing of the players,
+    // so a port the user binds to something else stays.
+    for (const std::string& l : lines) EXPECT_EQ(l.find("input_player"), std::string::npos) << l;
     for (const std::string& l : lines) EXPECT_EQ(l.find("ALSA"), std::string::npos) << l;
     plan.systemDirectory.clear();
     EXPECT_EQ(nanolinux::launcher::retroarchAppend(plan, facts, "/x").find("system_directory"), std::string::npos);
@@ -1903,7 +1897,7 @@ TEST(LauncherPads, TheAutoconfigFolder) {
         ASSERT_TRUE(f != nullptr);
         fclose(f);
     }
-    const std::string padd = d / "input/autoconfig/udev/Thimsy Gamepad.cfg";
+    const std::string padd = d / "input/autoconfig/udev";
     std::string err;
     ASSERT_TRUE(nanolinux::launcher::prepareAutoconfig(d / "ra", d / "shipped", padd, &err)) << err;
     char target[PATH_MAX] = {};
@@ -1914,7 +1908,15 @@ TEST(LauncherPads, TheAutoconfigFolder) {
     EXPECT_NE(lstat((d / "ra/udev/README.md").c_str(), &st), 0);   // .cfg files only
     memset(target, 0, sizeof target);
     ASSERT_GT(readlink((d / "ra/udev/Thimsy Gamepad.cfg").c_str(), target, sizeof target - 1), 0);
-    EXPECT_EQ(std::string(target), padd);   // dangling until padd writes it, which is fine
+    EXPECT_EQ(std::string(target), padd + "/Thimsy Gamepad.cfg");   // dangling until padd writes it, which is fine
+    for (int n = 2; n <= 16; n++) {   // every player's: RetroArch matches the profile by the device's name
+        const std::string name = "Thimsy Player " + std::to_string(n) + ".cfg";
+        memset(target, 0, sizeof target);
+        ASSERT_GT(readlink((d / "ra/udev/" + name).c_str(), target, sizeof target - 1), 0) << name;
+        EXPECT_EQ(std::string(target), padd + "/" + name);
+        EXPECT_EQ(nanolinux::launcher::playerDeviceName(n) + ".cfg", name);
+    }
+    EXPECT_NE(lstat((d / "ra/udev/Thimsy Player 1.cfg").c_str(), &st), 0);
     // Once per boot for the shipped set (the marker); padd's link every time.
     FILE* f = fopen((d / "shipped/Later.cfg").c_str(), "w");
     ASSERT_TRUE(f != nullptr);
@@ -2052,8 +2054,8 @@ TEST_F(LauncherTest, TheLaunchIsHandedToTheSession) {
     EXPECT_EQ(joined, options.retroarch + " " + raArgs(rom));
     EXPECT_EQ(v.find("env")->getString("LANG"), "es_ES.UTF-8");
     const std::string appendText = compat_test::readFile(append);
-    EXPECT_NE(appendText.find("input_player1_reserved_device = \"5448:0001 Thimsy Gamepad\""), std::string::npos)
-            << appendText;
+    EXPECT_EQ(appendText.find("input_player"), std::string::npos) << appendText;   // the ports are not a launch's
+    EXPECT_EQ(v.find("env")->getString("SDL_JOYSTICK_DEVICE"), "/dev/input/event4");
     EXPECT_NE(appendText.find("joypad_autoconfig_dir = \"" + options.runDir + "/ra-autoconfig\""), std::string::npos);
     EXPECT_EQ(access((options.runDir + "/launch.json.tmp").c_str(), F_OK), -1);   // renamed into place
     EXPECT_EQ(nanolinux::launcher::leaveQueued(&pid), Leave::NoLaunch);

@@ -2,26 +2,24 @@
 
 Merges a device's input nodes into one virtual pad, `Thimsy Gamepad` (bus virtual, vendor
 0x5448, product 0x0001), from the `pad` section of `device.json`
-(`linux/schema/device.schema.json`), and passes every external pad through its own uinput device,
-its mirror, so the controls behave as on Android for every pad (`docs/linux/controls.md`, OA-69
-Q14). Design: `docs/linux/IMPLEMENTATION.md` F.2, decisions D23, I12, I13. Installed as
+(`linux/schema/device.schema.json`), and feeds every external pad into its player's device: that one
+for player 1, `Thimsy Player 2` to `Thimsy Player 16` for the others (`docs/linux/controls.md` 4,
+OA-85). Design: `docs/linux/IMPLEMENTATION.md` F.2, decisions D23, I12, I13. Installed as
 `/usr/bin/thimsy-padd`; `S02padd` starts it at boot.
 
-What it does for every pad, the built-in one and each mirror alike:
+What it does (the menus, the hotkeys, ABXY Swap, Mouse Mode and Thimsy Keys are player 1's only):
 
 - **ABXY Swap** (`persist.gammaos.gamepad.abxy_swap`): bottom <-> right and top <-> left on the
-  output, live (test 37), in each pad's own codes (`BTN_SOUTH` <-> `BTN_EAST` and `BTN_NORTH` <->
-  `BTN_WEST` on most pads).
+  output of Thimsy Gamepad, live (test 37).
 - **Code families** (OA-76 Q10, `nano/NanoPadStandard.h`): drivers send the top and left buttons on
   different codes (xpad's X, the left button, is 307, `gamepad.rst`'s top). Each pad's family comes
-  from its driver (sysfs), ids or phys, and the swap, the tag, the hotkey layer and a merged pad's
-  routes read its buttons through it. A mirror's phys carries its family (`thimsy-padd/p2/x/...`) and
-  the tap's pad record its number, so Nano reads it the same way.
+  from its driver (sysfs) or ids, and its routes into its player's device read its buttons through
+  it. Every device padd makes has `gamepad.rst`'s codes.
 - **The face-button source tag**: `EV_MSC MSC_SERIAL` (1 Nintendo print, 2 Xbox) before every face
   button, and a phys starting `thimsy-padd/`, so Nano's `NanoAbxy` reads each pad by its print.
 - **The hotkey layer** while a game runs (the stage's `sys.thimsy.stage.pid`, or with no stage the
   session's `sys.thimsy.game.pid`) or the menu is shown: the function button (`pad.hotkey.button`,
-  or `BTN_MODE` on any pad), chords across pads, the hotkey combo, the 3 s hold to quit and the 10 s
+  or `BTN_MODE` on any of player 1's pads), chords across them, the hotkey combo, the 3 s hold to quit and the 10 s
   emergency. Summons are written to Android's `sys.gammaos.nano.qs_summon`, `show_overlay` and
   `bmap_dev` and sent on the tap; with no Nano menu over the game (`sys.thimsy.overlay.path` unset
   or `none`) the tap runs the profile's `menu` action instead. Function + Select flips the global shader
@@ -55,29 +53,29 @@ What it does for every pad, the built-in one and each mirror alike:
   every tap client, a client asks for one or gives it back on its connection (`intercept on`,
   `intercept off`), and its connection closing gives it back at once; intercept is on while any
   client holds one. padd starts with it off; `sys.thimsy.padd.intercept` is only its mirror. On a
-  change every device releases what it holds and centres its axes in one batch; the events go to the
-  tap, each batch led by a pad record naming the player. Keyboards are grabbed while it is on (their
+  change every device releases what it holds and centres its axes in one batch; player 1's events go
+  to the tap, each batch led by a pad record. Keyboards are grabbed while it is on (their
   held keys let go for the game first) and their keys go to the tap too. The 10 s emergency drops
   every lease and sends the stage `overlay-reset`. A tap client's `key <code>` is tapped on Thimsy
   Keys for the game, intercept on or off.
-- **Force feedback**: the built-in pad's goes to the vibrator node; a mirror's goes, whole, to its
-  own pad. Rumble is left playing when intercept goes on, as on nano-144 (DECISIONS.md CU-W40-D17-1).
-- **Players**: Thimsy Gamepad is 1, each external pad the lowest free number when it comes, kept
-  until it goes (`sys.thimsy.padd.player.<N>`; OA-77: assigned once, nobody promoted or renumbered).
-  Every pad's id (a handle never given to another pad while padd runs) and number is in
-  `sys.thimsy.padd.pads`; Nano's External Controllers sub-section
-  asks for a new number through `sys.thimsy.padd.assign` (a number another pad holds is swapped).
-- **Merge Controllers** (`docs/linux/controls.md` 4.11, OA-76 Q1, OA-77): on by default, in every
-  display mode, one external controller is fed into Thimsy Gamepad by position instead of a mirror,
-  so it and the built-in controls are player 1; the rest keep their mirrors and numbers. Nano's
-  `NanoPadMerge.h` decides it (the same on Android); padd reads its one key,
-  `persist.gammaos.gamepad.merge_external`. Thimsy Gamepad always declares the standard buttons,
-  both sticks and FF_RUMBLE, so a merged pad fits; its rumble goes where `NanoRumbleRoute.h` says
-  (the Vibration Device, else player 1's pad pressed last).
+- **Force feedback**: player 1's goes to the vibrator node, the pad pressed last or the Vibration
+  Device; another player's rumble to every pad of that player. Rumble is left playing when intercept goes on, as on nano-144 (DECISIONS.md CU-W40-D17-1).
+- **Players** (`nano/NanoPadMerge.h`'s `PlayerPlan`, as Android's gammapad; `docs/linux/controls.md`
+  4.2, 4.7, 4.11; OA-84, OA-85): the built-in controls are always player 1, and with Merge Controllers
+  on (`persist.gammaos.gamepad.merge_external`, the default) the first external controller is too.
+  Every other takes the lowest free number and keeps it; a number set by hand may be shared; the 17th
+  controller waits, silent. A player's device is made when it gets a pad and stays, idle, while a game
+  runs. All have one layout, and one identity but for the version, the player's number (CU-PLAYERS57-2).
+  Players 2 to 16 are silent on the home, under the menu and
+  past the number of players the app takes (`/usr/share/thimsy/padd/players.txt`: `mods/gammapad/players.txt`
+  and `linux/package/thimsy-padd/players-linux.txt`).
+- **What Nano reads and asks** (`thimsy/padd_protocol.h`): `sys.thimsy.padd.player.<N>`,
+  `/run/thimsy/padd-slots` with `sys.thimsy.padd.slots_gen`, `sys.thimsy.padd.pads` and `merged`;
+  `assign`, `identify`, `vibrate` and their answers `pressed` and `vibrated`.
 - **Player LEDs** (`docs/linux/controls.md` 4.12, OA-76 Q7): whenever an external pad's player
   changes, padd writes its number to the pad's own LEDs through sysfs (an Xbox 360 pad's ring, a
   DualSense's player LEDs and lightbar, a DualShock 4's lightbar, a Switch pad's and a DualShock 3's
-  player LEDs), and once more a second later. The merged pad shows 1. Nano's `NanoPadLights.h` has the
+  player LEDs), and once more a second later. Nano's `NanoPadLights.h` has the
   patterns, the search and the writes (gammapad is to use the same on Android); a pad with none is
   left alone.
 - **The pad settings** (`docs/linux/controls.md` 11.8): Gamepad Settings' stick transforms (Invert
@@ -87,15 +85,17 @@ What it does for every pad, the built-in one and each mirror alike:
   rules); the Calibrate Analog Sticks wizard's results on the built-in sticks (left out while
   `sys.gammaos.gamepad.calibrating` is 1); PWM Enable and Intensity on the built-in motor. With every
   setting at its default the stage is skipped.
-- **Mappings**: `/run/thimsy/input/gamecontrollerdb.txt` (SDL) and
-  `/run/thimsy/input/autoconfig/udev/Thimsy Gamepad.cfg` (RetroArch), made from the pad's layout.
+- **Mappings**: `/run/thimsy/input/gamecontrollerdb.txt` (SDL, one line for all players) and, in
+  `/run/thimsy/input/autoconfig/udev`, `Thimsy Gamepad.cfg` and `Thimsy Player 2.cfg` to `16`
+  (RetroArch), made from the pad's layout.
 
 Source layout:
 
 - `src/core/` is pure (no I/O, no clock) and tested on the host: `PadSpec` (device.json),
   `Merger` (remaps, the hat, intercept, swap, tag, withholding), `Calibrate` (axis ranges), `Rumble`
   (force feedback to the vibrator node), `PadClass` (which nodes are external pads, the tags),
-  `Mirror` (one external pad), `Xform` (the pad settings' output stage, which Merger and Mirror run),
+  `PadSlots` (gammapad's slot rules, copied; `tests/unit/test_padd_slots_parity.py`), `PressWatch` (whose
+  button was pressed, for identify), `Xform` (the pad settings' output stage, which Merger runs),
   `Chords` (the hotkey layer, on Nano's shared rule headers), `MouseMode` (the pointer from the pad), `HotkeyRouter` (the profiles and the
   drivers, with a fake clock in its tests), `Router`
   (what the daemon does with each pad, key and setting, and its store writes), `Players`,
@@ -120,10 +120,13 @@ Host check (WSL, behind the memory guard):
 
 `tests/traces/*.trace` run through `padd-replay` must print their `.golden` file.
 `shared_cases_test` runs Nano's `nano/test/fixtures/devkeys/cases.json` (the cases Android is held
-to) through the hotkey layer, `padclass_test` the shared `nano/test/fixtures/padclass/nodes.json`, and
+to) through the hotkey layer and `nano/test/fixtures/players/cases.json` through the Router, `padclass_test` the shared `nano/test/fixtures/padclass/nodes.json`, and
 `xform_cases_test` the pad settings' `nano/test/fixtures/padtransform/cases.json`. After a
 deliberate change of behaviour, `make golden` rewrites the goldens; review the diff before
 committing. The trace format is described in `src/core/Replay.h`.
 
-Not testable on the host: grabbing, hiding by unlink, real uinput and force feedback on a
-vibrator or a pad (Phase 0 (c), open question 4; controls.md device checks C-1 to C-11).
+`tests/daemon_e2e.py` runs the daemon as root on a kernel's own uinput and uhid devices: grabbing,
+hiding, 16 players, a pad that drops out in a game, a restart. CI runs it; `make check` does not.
+
+Not testable without the hardware: force feedback on a vibrator or a pad, LEDs, Bluetooth, and what
+emulators make of the devices (controls.md device checks C-1 to C-17).

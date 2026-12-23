@@ -60,7 +60,7 @@ NanoOverlayRaise_test	-	-
 NanoOwnedFiles_test	NanoJson.cpp NanoOwnedFiles.cpp	-
 NanoPadActions_test	-	-
 NanoPadLights_test	NanoJson.cpp	-
-NanoPadMerge_test	NanoJson.cpp	-
+NanoPadMerge_test	-	-
 NanoPadStandard_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp NanoButtonLabels.cpp	openssl/evp.h openssl/sha.h zlib.h
 NanoPowerHold_test	-	-
 NanoPrompt_test	NanoJson.cpp NanoTextWrap.cpp NanoPrompt.cpp	-
@@ -125,6 +125,9 @@ NanoPadAxes_test	-	-
 NanoTriggerKeys_test	-	-
 NanoTriggerPins_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp NanoTriggerPins.cpp	-
 NanoAppRefresh_test	NanoAppRefresh.cpp	-
+NanoExtPads_test	-	-
+NanoRaMultitap_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp	-
+NanoSlots_test	-	-
 NanoTriggerGate_test	NanoJson.cpp	-
 NanoWorkerExit_test	-	-
 NanoWriteBufferCap_test	NanoWriteBuffer.cpp	-

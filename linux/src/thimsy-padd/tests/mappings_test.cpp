@@ -8,8 +8,10 @@
 
 #include <fstream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
+#include <vector>
 #include <utility>
 
 #include "core/PadSpec.h"
@@ -132,6 +134,32 @@ TEST(Mappings, SdlLineForTheArcIsByPosition) {
     EXPECT_EQ(e.count("rightx"), 0u);  // no right stick
 }
 
+// A line for each player's device: the GUIDs differ in the version alone (playerVersion), the buttons are one
+// layout. Player 1's line is the one there always was.
+TEST(Mappings, AnSdlLineForEveryPlayer) {
+    const std::string all = sdlMappings(arc());
+    std::vector<std::string> lines;
+    for (size_t at = 0; at < all.size();) {
+        const size_t end = all.find('\n', at);
+        ASSERT_NE(end, std::string::npos);
+        lines.push_back(all.substr(at, end - at + 1));
+        at = end + 1;
+    }
+    ASSERT_EQ(lines.size(), 16u);
+    EXPECT_EQ(lines[0], sdlMapping(arc()));
+    EXPECT_EQ(lines[1].compare(0, 49, "06000000485400000100000002000000,Thimsy Player 2,"), 0) << lines[1];
+    EXPECT_EQ(lines[15].compare(0, 50, "06000000485400000100000010000000,Thimsy Player 16,"), 0) << lines[15];
+    std::set<std::string> guids;
+    const std::string binds = lines[0].substr(lines[0].find(",a:"));
+    for (const std::string& l : lines) {
+        guids.insert(l.substr(0, 32));
+        EXPECT_EQ(l.substr(l.find(",a:")), binds) << l;
+    }
+    EXPECT_EQ(guids.size(), 16u);
+    EXPECT_EQ(playerVersion(1), kVersion);
+    EXPECT_EQ(playerVersion(4), 4);
+}
+
 TEST(Mappings, SticksAndAnalogTriggers) {
     Layout l = arc();
     l.padKeys.erase(BTN_TL2);
@@ -174,7 +202,7 @@ TEST(Mappings, RetroArchForTheArcIsByPosition) {
     EXPECT_EQ(ra.find("input_r_x_plus_axis"), std::string::npos) << ra;  // no right stick
 }
 
-// Mupen64Plus' shipped [Thimsy Gamepad] section (CU-PARITY-11 Part D): every button(n)/axis(n)
+// Mupen64Plus' shipped [Thimsy Gamepad] and [Thimsy Player] section (CU-PARITY-11 Part D): every button(n)/axis(n)
 // names the intended evdev code on the merge-room layout (the ARC's pad plus both sticks), so a
 // layout change breaks this test, not the game. C buttons are the right stick only.
 TEST(Mappings, Mupen64plusThimsySectionNamesTheIntendedCodes) {
@@ -188,7 +216,9 @@ TEST(Mappings, Mupen64plusThimsySectionNamesTheIntendedCodes) {
     ss << in.rdbuf();
     const std::string text = ss.str();
     ASSERT_FALSE(text.empty());
-    EXPECT_NE(text.find("[Thimsy Gamepad]"), std::string::npos);
+    // One set under both names: input-sdl's autoconfig.c gives consecutive headers what follows them, and
+    // "[Thimsy Player]" matches every device with both words in its name.
+    EXPECT_NE(text.find("\n[Thimsy Gamepad]\n[Thimsy Player]\n"), std::string::npos);
     auto number = [&text](const std::string& key, const std::string& kind) {
         const size_t at = text.find(key + " =");
         EXPECT_NE(at, std::string::npos) << key;
@@ -209,4 +239,17 @@ TEST(Mappings, Mupen64plusThimsySectionNamesTheIntendedCodes) {
     EXPECT_EQ(number("X Axis", "axis"), a.at(ABS_X));
     EXPECT_EQ(number("Y Axis", "axis"), a.at(ABS_Y));
     EXPECT_NE(text.find("DPad U = \"hat(0 Up)\""), std::string::npos);
+}
+
+// RetroArch finds its autoconfig by name, so each has a file, the same but for the name.
+TEST(Mappings, EveryPlayersRetroArchFile) {
+    const std::string one = retroarchAutoconfig(arc());
+    EXPECT_NE(one.find("input_device = \"Thimsy Gamepad\"\n"), std::string::npos) << one;
+    std::string three = retroarchAutoconfig(arc(), playerDeviceName(3));
+    const size_t at = three.find("Thimsy Player 3");
+    ASSERT_NE(at, std::string::npos) << three;
+    for (size_t i = at; i != std::string::npos; i = three.find("Thimsy Player 3")) {
+        three.replace(i, std::string("Thimsy Player 3").size(), "Thimsy Gamepad");
+    }
+    EXPECT_EQ(three, one);
 }

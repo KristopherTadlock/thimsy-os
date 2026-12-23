@@ -24,6 +24,8 @@
      "note": "local/tmp, 1777 (S00base)."},
     {"root": "/data/media", "disposition": "link", "linux": "/storage/.config/thimsy/data/media",
      "note": "media/0 -> /storage/emulated/0 (S00base)."},
+    {"root": "/data/misc", "disposition": "link", "linux": "/storage/.config/thimsy/data/misc",
+     "note": "misc/gammapad/slots, the player slots file gammapad writes on Android (NanoSlots.h, padmerge56). Not read on Linux: names() gives thimsy-padd's own file, /run/thimsy/padd-slots (CU-PLAYERS57-1)."},
     {"root": "/data/system", "disposition": "link", "linux": "/storage/.config/thimsy/data/system",
      "note": "Nano's state files under their Android names (the plan's 'same file names')."},
     {"root": "/data/user_de", "disposition": "link", "linux": "/storage/.config/thimsy/data/user_de",

@@ -7,9 +7,8 @@
 // the LEDs on. Pure: key edges come in, the value to write goes out.
 //
 // Its input is the key hook's edges (core/Merger.h's KeyHook), each batch with its controller, as the
-// hotkey layer gets them: Thimsy Gamepad's by position (BTN_START, BTN_SELECT), a mirror's in its own
-// codes. Every code family padd mirrors (gamepad.rst, xpad, 045e:02e0) sends BTN_START and
-// BTN_SELECT for those two buttons, so the codes are read as they come.
+// hotkey layer gets them: Thimsy Gamepad's, from every pad of player 1's, by position (BTN_START,
+// BTN_SELECT).
 //
 // The cost: a look at each key edge, and a store write only when the answer changes. With the
 // setting off nothing is written at all; turning it off while the chord is held writes "0" once.

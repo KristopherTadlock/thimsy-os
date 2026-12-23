@@ -62,6 +62,11 @@ jobs:
       - name: Quick tests
         run: tests/run.sh quick
 
+      # The player slots' heavy tests (gammapad's and Nano's code cut from the patch and built with g++, the
+      # framework's Java with javac), which quick skips and nothing else runs.
+      - name: Player slot tests (slow tier)
+        run: tests/run.sh slow -k padmerge56
+
       - name: Nano tree tests
         run: tests/run.sh nano
 
@@ -77,6 +82,16 @@ jobs:
         env:
           MAKEFLAGS: -k
         run: tests/run.sh cxx
+
+      # thimsy-padd as a program, on input devices the runner's kernel makes (uinput, uhid): the players'
+      # devices, a pad that drops out in a game, a restart. After the C++ suites, which build it.
+      - name: thimsy-padd on the kernel's input devices
+        run: |
+          sudo modprobe -a uinput uhid hid-generic
+          make -C libthimsy -j2 all
+          make -C linux/src/thimsy-padd -j2 all
+          sudo python3 linux/src/thimsy-padd/tests/daemon_e2e.py \
+            "$HOME/.cache/thimsy/thimsy-padd/rel/thimsy-padd" "$HOME/.cache/thimsy/libthimsy/rel/thimsy-prop"
 
       - name: Nano's Linux program (CMake, the image's switches but zip/7z)
         run: |

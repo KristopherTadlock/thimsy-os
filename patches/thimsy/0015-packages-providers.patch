@@ -1,0 +1,4025 @@
+diff --git a/packages/modules/Bluetooth/android/app/src/com/android/bluetooth/btservice/BondStateMachine.java b/packages/modules/Bluetooth/android/app/src/com/android/bluetooth/btservice/BondStateMachine.java
+index bd714284560..79530be7d9d 100644
+--- a/packages/modules/Bluetooth/android/app/src/com/android/bluetooth/btservice/BondStateMachine.java
++++ b/packages/modules/Bluetooth/android/app/src/com/android/bluetooth/btservice/BondStateMachine.java
+@@ -485,6 +485,36 @@ final class BondStateMachine extends StateMachine {
+             device.setPairingConfirmation(true);
+             return;
+         }
++        // Thimsy, `gammaos-net bt pair --ask` (sys.gammaos.bt_autopair=ask): just-works
++        // and consent pairings go ahead, while every other request (a PIN, a code comparison, a
++        // code to type on the device) is handed to gammaos-net through sys.gammaos.bt.pair_ask
++        // ("<variant>\t<key>") and left pending for it to answer, with Settings' dialog suppressed.
++        if (device != null && device.isBondingInitiatedLocally()
++                && "ask".equals(android.os.SystemProperties.get(
++                        "sys.gammaos.bt_autopair", "0"))) {
++            if (variant == 3 || variant == 6) {   // CONSENT, OOB_CONSENT
++                try {
++                    device.setPairingConfirmation(true);
++                } catch (Throwable t) {
++                    Log.w(TAG, "gammaos ask: confirm variant=" + variant + " failed: " + t);
++                }
++                return;
++            }
++            if (variant == 0 || variant == 1 || variant == 2 || variant == 4 || variant == 5
++                    || variant == 7) {
++                String key = (maybePin.isPresent()
++                        && (variant == 2 || variant == 4 || variant == 5))
++                        ? String.format("%06d", maybePin.get()) : "";
++                try {
++                    Class.forName("android.os.SystemProperties")
++                            .getMethod("set", String.class, String.class)
++                            .invoke(null, "sys.gammaos.bt.pair_ask", variant + "\t" + key);
++                } catch (Throwable t) {
++                    Log.w(TAG, "gammaos ask: publish failed: " + t);
++                }
++                return;
++            }
++        }
+         // GammaOS Nano: when a pair is driven by the gammaos-net helper
+         // (which sets sys.gammaos.bt_autopair=1 for the duration of a
+         // createBond call), auto-confirm the common just-works/consent
+diff --git a/packages/providers/DownloadProvider/Android.bp b/packages/providers/DownloadProvider/Android.bp
+index 710f0388dfd..3a4789cf47a 100644
+--- a/packages/providers/DownloadProvider/Android.bp
++++ b/packages/providers/DownloadProvider/Android.bp
+@@ -26,6 +26,8 @@ android_app {
+ 
+     srcs: [
+         "src/**/*.java",
++        // GAMMAOS (Thimsy): storage denylist path classifier shared with MediaProvider.
++        ":thimsy-storage-denylist-sources",
+     ],
+ 
+     resource_dirs: [
+diff --git a/packages/providers/DownloadProvider/src/com/android/providers/downloads/Helpers.java b/packages/providers/DownloadProvider/src/com/android/providers/downloads/Helpers.java
+index 9b99e477ea0..677203458b0 100644
+--- a/packages/providers/DownloadProvider/src/com/android/providers/downloads/Helpers.java
++++ b/packages/providers/DownloadProvider/src/com/android/providers/downloads/Helpers.java
+@@ -42,6 +42,7 @@ import android.content.ContentProvider;
+ import android.content.ContentResolver;
+ import android.content.ContentValues;
+ import android.content.Context;
++import android.content.pm.ApplicationInfo;
+ import android.content.pm.PackageManager;
+ import android.database.Cursor;
+ import android.net.Uri;
+@@ -52,11 +53,15 @@ import android.os.Handler;
+ import android.os.HandlerThread;
+ import android.os.Process;
+ import android.os.SystemClock;
++import android.os.SystemProperties;
+ import android.os.UserHandle;
+ import android.os.storage.StorageManager;
+ import android.os.storage.StorageVolume;
+ import android.provider.Downloads;
+ import android.provider.MediaStore;
++import android.system.ErrnoException;
++import android.system.Os;
++import android.system.StructStat;
+ import android.text.TextUtils;
+ import android.util.Log;
+ import android.util.SparseArray;
+@@ -64,6 +69,7 @@ import android.webkit.MimeTypeMap;
+ 
+ import com.android.internal.annotations.VisibleForTesting;
+ import com.android.internal.util.ArrayUtils;
++import com.android.providers.media.util.ThimsyStorageDenylist;
+ 
+ import java.io.File;
+ import java.io.IOException;
+@@ -72,6 +78,7 @@ import java.util.ArrayList;
+ import java.util.Arrays;
+ import java.util.Locale;
+ import java.util.Random;
++import java.util.Set;
+ import java.util.regex.Matcher;
+ import java.util.regex.Pattern;
+ 
+@@ -601,6 +608,8 @@ public class Helpers {
+     static void checkDestinationFilePathRestrictions(File file, String callingPackage,
+             Context context, AppOpsManager appOpsManager, String callingAttributionTag,
+             boolean isLegacyMode, boolean allowDownloadsDirOnly) {
++        // GAMMAOS (Thimsy): refuse destinations in the storage denylist's protected folders.
++        checkThimsyStorageDenylist(file, context, appOpsManager);
+         boolean isFileNameValid = allowDownloadsDirOnly ? isFilenameValidInPublicDownloadsDir(file)
+                 : isFilenameValidInKnownPublicDir(file.getAbsolutePath());
+         if (isFilenameValidInExternalPackage(file, callingPackage) || isFileNameValid) {
+@@ -632,6 +641,142 @@ public class Helpers {
+         }
+     }
+ 
++    /**
++     * GAMMAOS (Thimsy): returns the packages GammaOS grants All files access to itself, which
++     * that access never exempts. Must match NanoPermGrantBridge.readMesAllowlist().
++     */
++    private static Set<String> getThimsySelfGrantedPackages() {
++        final String[] chunks =
++                new String[ThimsyStorageDenylist.SELF_GRANTED_PACKAGES_PROP_CHUNKS];
++        for (int i = 0; i < chunks.length; i++) {
++            chunks[i] = SystemProperties.get(
++                    ThimsyStorageDenylist.SELF_GRANTED_PACKAGES_PROP + "_" + i, "");
++        }
++        return ThimsyStorageDenylist.parseSelfGrantedPackages(
++                SystemProperties.get(ThimsyStorageDenylist.SELF_GRANTED_PACKAGES_PROP, ""),
++                chunks);
++    }
++
++    /**
++     * GAMMAOS (Thimsy): throws if the binder caller may not place a download at {@code file}
++     * under the storage denylist that MediaProvider enforces on shared storage: in Nano Backup
++     * or another app's Android/data|obb|media folder.
++     */
++    @VisibleForTesting
++    static void checkThimsyStorageDenylist(File file, Context context,
++            AppOpsManager appOpsManager) {
++        final String path = file.getAbsolutePath();
++        String owner = ThimsyStorageDenylist.getProtectedOwner(path);
++        if (owner == null) {
++            final String resolved = resolveThimsyFolderAliases(path);
++            owner = path.equals(resolved) ? null
++                    : ThimsyStorageDenylist.getProtectedOwner(resolved);
++        }
++        // Apps may place files in the owned-files folders: the MediaStore row DownloadProvider
++        // adds is owned by the requesting app, and names are made unique, so nothing is replaced.
++        if (owner == null || ThimsyStorageDenylist.OWNED_FILES_ONLY.equals(owner)) {
++            return;
++        }
++        final int uid = Binder.getCallingUid();
++        if (isThimsyExemptCaller(uid, owner, context, appOpsManager)) {
++            return;
++        }
++        Log.w(TAG, "Thimsy storage denylist refused download to " + path + " for uid " + uid);
++        throw new SecurityException("Unsupported path " + file);
++    }
++
++    /**
++     * GAMMAOS (Thimsy): whether a completed download the binder caller adds at {@code file}, an
++     * existing file it names, must be one it owns: in an owned-files folder, for callers the
++     * denylist applies to.
++     */
++    static boolean isThimsyOwnedFileRequired(File file, Context context,
++            AppOpsManager appOpsManager) {
++        final String path = file.getAbsolutePath();
++        String owner = ThimsyStorageDenylist.getProtectedOwner(path);
++        if (owner == null) {
++            owner = ThimsyStorageDenylist.getProtectedOwner(resolveThimsyFolderAliases(path));
++        }
++        return ThimsyStorageDenylist.OWNED_FILES_ONLY.equals(owner)
++                && !isThimsyExemptCaller(Binder.getCallingUid(), "", context, appOpsManager);
++    }
++
++    // GAMMAOS (Thimsy): resolves 8.3 and casefold aliases of the denylist's folders by inode.
++    private static String resolveThimsyFolderAliases(String path) {
++        for (int i = 0; i < 2; i++) {
++            final String folder = ThimsyStorageDenylist.getAmbiguousFolder(path);
++            if (folder == null) {
++                return path;
++            }
++            String match = null;
++            try {
++                final StructStat folderStat = Os.stat(folder);
++                final String parent = folder.substring(0, folder.lastIndexOf('/') + 1);
++                for (String name : ThimsyStorageDenylist.getAliasTargets(folder)) {
++                    try {
++                        final StructStat stat = Os.stat(parent + name);
++                        if (stat.st_dev == folderStat.st_dev
++                                && stat.st_ino == folderStat.st_ino) {
++                            match = name;
++                            break;
++                        }
++                    } catch (ErrnoException ignored) {
++                    }
++                }
++            } catch (ErrnoException ignored) {
++            }
++            if (match == null) {
++                return path;
++            }
++            path = ThimsyStorageDenylist.replaceFolder(path, folder, match);
++        }
++        return path;
++    }
++
++    /**
++     * GAMMAOS (Thimsy): system uids, the owner of an app folder, system apps and apps the user
++     * granted All files access are exempt, except uids holding a self-granted package.
++     */
++    private static boolean isThimsyExemptCaller(int uid, String owner, Context context,
++            AppOpsManager appOpsManager) {
++        if (UserHandle.getAppId(uid) < Process.FIRST_APPLICATION_UID) {
++            return true;
++        }
++        final PackageManager pm = context.getPackageManager();
++        final String[] packages = pm.getPackagesForUid(uid);
++        if (packages == null) {
++            return false;
++        }
++        for (String packageName : packages) {
++            if (!owner.isEmpty() && ThimsyStorageDenylist.isOwnerPackage(owner, packageName)) {
++                return true;
++            }
++        }
++        final Set<String> selfGranted = getThimsySelfGrantedPackages();
++        for (String packageName : packages) {
++            if (selfGranted.contains(packageName)) {
++                return false;
++            }
++        }
++        for (String packageName : packages) {
++            try {
++                final ApplicationInfo ai = pm.getApplicationInfo(packageName, 0);
++                if ((ai.flags & (ApplicationInfo.FLAG_SYSTEM
++                        | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0) {
++                    return true;
++                }
++            } catch (PackageManager.NameNotFoundException ignored) {
++            }
++        }
++        for (String packageName : packages) {
++            if (appOpsManager.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_MANAGE_EXTERNAL_STORAGE,
++                    uid, packageName) == AppOpsManager.MODE_ALLOWED) {
++                return true;
++            }
++        }
++        return false;
++    }
++
+     private static boolean isCallingAppInstaller(Context context, AppOpsManager appOpsManager,
+             String callingPackage) {
+         return (appOpsManager.noteOp(AppOpsManager.OP_REQUEST_INSTALL_PACKAGES,
+diff --git a/packages/providers/MediaProvider/Android.bp b/packages/providers/MediaProvider/Android.bp
+index 59571e978b8..31f00c08555 100644
+--- a/packages/providers/MediaProvider/Android.bp
++++ b/packages/providers/MediaProvider/Android.bp
+@@ -115,6 +115,12 @@ filegroup {
+     ],
+ }
+ 
++// GAMMAOS (Thimsy): storage denylist path classifier, shared with its host unit test.
++filegroup {
++    name: "thimsy-storage-denylist-sources",
++    srcs: ["src/com/android/providers/media/util/ThimsyStorageDenylist.java"],
++}
++
+ // This is defined to give LegacyMediaProvider the bare minimum it needs
+ // to keep the legacy database schema working while also building
+ // against "system_current"
+diff --git a/packages/providers/MediaProvider/jni/FuseDaemon.cpp b/packages/providers/MediaProvider/jni/FuseDaemon.cpp
+index 2bec167f5eb..027dab61781 100644
+--- a/packages/providers/MediaProvider/jni/FuseDaemon.cpp
++++ b/packages/providers/MediaProvider/jni/FuseDaemon.cpp
+@@ -346,7 +346,50 @@ struct fuse {
+         return false;
+     }
+ 
++    // Thimsy: a path under emulator_config on a microSD card or USB drive (a volume other than the
++    // primary one). Files there are written past this daemon, and nothing tells it: Dolphin and
++    // hakuX through the card's own mount (/mnt/media_rw/<id>, Nano's direct links,
++    // sdcard_speed_findings.md), and Nano itself (RetroArch's remaps, configs and MAME .opt files,
++    // its moves and settings syncs). With AOSP's caches a FUSE reader (Files,
++    // ExternalStorageProvider, a backup app, MTP with persist.gammaos.mtp.direct=0) saw a file's old
++    // size, pages and names until the card was mounted again (review44 round 1). Lookups and
++    // attributes there go to the card (timeouts 0), and an open drops the file's old pages
++    // (keep_cache 0): within one open the page cache and read-ahead still work, which the emulators
++    // that read their files through FUSE (Vita3K's installed games, Azahar, PPSSPP, RetroArch) need
++    // (review44 round 2).
++    inline bool IsThimsyCardEmulatorPath(const std::string& p) {
++        const std::string root = GetEffectiveRootPath();
++        if (android::base::StartsWith(root, PRIMARY_VOLUME_PREFIX)) return false;
++        const std::string base = root + "/";
++        if (!android::base::StartsWith(p, base)) return false;
++        const std::string first = p.substr(base.size(), p.find('/', base.size()) - base.size());
++        return android::base::EqualsIgnoreCase(first, "emulator_config");
++    }
++
++    // Thimsy: the part of a card's emulator_config written past this daemon while another process
++    // may have the file open through it: Dolphin's and hakuX's folders, which Nano links to the
++    // card's own mount. Those open with direct I/O (no page cache at all), as does everything under
++    // emulator_config when the volume is uncached.
++    inline bool ThimsyCardNeedsDirectIo(const std::string& p) {
++        if (uncached_mode) return true;
++        const std::string base = GetEffectiveRootPath() + "/emulator_config/";
++        return android::base::StartsWithIgnoreCase(p, base + "dolphin/") ||
++               android::base::StartsWithIgnoreCase(p, base + "hakux/");
++    }
++
++    // Thimsy: how long the kernel may keep a node's attributes (no limit, as AOSP has it, but for a
++    // card's emulator_config: IsThimsyCardEmulatorPath).
++    inline double AttrTimeout(const std::string& p) {
++        return IsThimsyCardEmulatorPath(p) ? 0 : std::numeric_limits<double>::max();
++    }
++
+     inline bool ShouldNotCache(const std::string& path) {
++        if (IsThimsyCardEmulatorPath(path)) {
++            // Thimsy: written past FUSE (above): no dentry cache. An open there is cached or not by
++            // create_handle_for_node (ThimsyCardNeedsDirectIo).
++            return true;
++        }
++
+         if (uncached_mode) {
+             // Cache is disabled for the entire volume.
+             return true;
+@@ -632,6 +675,19 @@ static node* make_node_entry(fuse_req_t req, node* parent, const string& name,
+     }
+ 
+     node = parent->LookupChildByName(name, true /* acquire */, transforms);
++    if (node && S_ISREG(e->attr.st_mode) && node->GetBackingIno() != e->attr.st_ino &&
++        !android::base::StartsWith(fuse->path, PRIMARY_VOLUME_PREFIX) &&
++        !mediaprovider::fuse::containsMount(path)) {
++        // Thimsy: the file on a card was replaced past FUSE (MTP writes the card's own mount, the
++        // emulators too): a new file under the old name. The old node lives on for whoever still
++        // has it open, but reusing it here gave the kernel the old inode back, with its size (the
++        // writeback cache ignores ours) and its pages, and the new dentry kept them after the file
++        // was closed (review44 round 1). A new node makes a new inode, read afresh.
++        LOG(VERBOSE) << "A file replaced past FUSE gets a new node";
++        node->SetDeleted();
++        node->Release(1);
++        node = nullptr;
++    }
+     if (!node) {
+         ino_t ino = e->attr.st_ino;
+         node = ::node::Create(parent, name, io_path, transforms_complete, transforms,
+@@ -702,7 +758,7 @@ static node* make_node_entry(fuse_req_t req, node* parent, const string& name,
+     // directories.
+     if (!fuse->bpf || !is_bpf_backing_path(parent_path)) {
+         e->entry_timeout = get_entry_timeout(path, should_invalidate, fuse);
+-        e->attr_timeout = std::numeric_limits<double>::max();
++        e->attr_timeout = fuse->AttrTimeout(path);
+     }
+     return node;
+ }
+@@ -1036,7 +1092,7 @@ static void pf_getattr(fuse_req_t req,
+     if (lstat(path.c_str(), &s) < 0) {
+         fuse_reply_err(req, errno);
+     } else {
+-        fuse_reply_attr(req, &s, std::numeric_limits<double>::max());
++        fuse_reply_attr(req, &s, fuse->AttrTimeout(path));
+     }
+ }
+ 
+@@ -1139,7 +1195,7 @@ static void pf_setattr(fuse_req_t req,
+     }
+ 
+     lstat(path.c_str(), attr);
+-    fuse_reply_attr(req, attr, std::numeric_limits<double>::max());
++    fuse_reply_attr(req, attr, fuse->AttrTimeout(path));
+ }
+ 
+ static void pf_canonical_path(fuse_req_t req, fuse_ino_t ino)
+@@ -1450,15 +1506,20 @@ static handle* create_handle_for_node(struct fuse* fuse, const string& path, int
+         bool is_redaction_change =
+                 (redaction_needed && !has_redacted) || (!redaction_needed && has_redacted);
+         bool is_cached_file_open = node->HasCachedHandle();
++        // Thimsy: a card's emulator_config opens cached, its old pages dropped at the open
++        // (keep_cache 0), but for the folders written past FUSE while open (IsThimsyCardEmulatorPath,
++        // ThimsyCardNeedsDirectIo).
++        const bool thimsy_card = fuse->IsThimsyCardEmulatorPath(path);
+         bool direct_io = open_info_direct_io || (is_cached_file_open && is_redaction_change) ||
+-                         is_file_locked(fd, path) || fuse->ShouldNotCache(path);
++                         is_file_locked(fd, path) ||
++                         (thimsy_card ? fuse->ThimsyCardNeedsDirectIo(path) : fuse->ShouldNotCache(path));
+ 
+         if (!is_cached_file_open && is_redaction_change) {
+             node->SetRedactedCache(redaction_needed);
+             // Purges stale page cache before open
+             *keep_cache = 0;
+         } else {
+-            *keep_cache = transforms_complete;
++            *keep_cache = thimsy_card ? 0 : transforms_complete;
+         }
+         handle = new struct handle(fd, ri, !direct_io /* cached */, false /* passthrough */, uid,
+                                    transforms_uid);
+diff --git a/packages/providers/MediaProvider/jni/node-inl.h b/packages/providers/MediaProvider/jni/node-inl.h
+index ba3d9268fe4..0d454b22559 100644
+--- a/packages/providers/MediaProvider/jni/node-inl.h
++++ b/packages/providers/MediaProvider/jni/node-inl.h
+@@ -299,6 +299,10 @@ class node {
+ 
+     const std::string& GetIoPath() const { return io_path_; }
+ 
++    // Thimsy: the lower file's inode number when this node was made (make_node_entry), to tell a
++    // file replaced past FUSE (MTP or an emulator writing the card's own mount) from this one.
++    ino_t GetBackingIno() const { return ino_; }
++
+     int GetTransforms() const { return transforms_; }
+ 
+     int GetTransformsReason() const { return transforms_reason_; }
+diff --git a/packages/providers/MediaProvider/src/com/android/providers/media/MediaProvider.java b/packages/providers/MediaProvider/src/com/android/providers/media/MediaProvider.java
+index 0fe633ca92a..b56271b669a 100644
+--- a/packages/providers/MediaProvider/src/com/android/providers/media/MediaProvider.java
++++ b/packages/providers/MediaProvider/src/com/android/providers/media/MediaProvider.java
+@@ -233,6 +233,7 @@ import android.os.Parcelable;
+ import android.os.Process;
+ import android.os.RemoteException;
+ import android.os.SystemClock;
++import android.os.SystemProperties;
+ import android.os.Trace;
+ import android.os.UserHandle;
+ import android.os.UserManager;
+@@ -317,6 +318,7 @@ import com.android.providers.media.util.Preconditions;
+ import com.android.providers.media.util.SQLiteQueryBuilder;
+ import com.android.providers.media.util.SpecialFormatDetector;
+ import com.android.providers.media.util.StringUtils;
++import com.android.providers.media.util.ThimsyStorageDenylist;
+ import com.android.providers.media.util.UserCache;
+ import com.android.providers.media.util.XAttrUtils;
+ import com.android.providers.media.util.XmpInterface;
+@@ -629,6 +631,56 @@ public class MediaProvider extends ContentProvider {
+     private final SparseArray<LocalCallingIdentity> mCachedCallingIdentityForFuse =
+             new SparseArray<>();
+ 
++    // GAMMAOS (Thimsy): per-uid storage denylist exemption, cached for a short time.
++    private static final long THIMSY_UID_ACCESS_TTL_MS = 5000;
++    private static final long THIMSY_ALIAS_TTL_MS = 10000;
++    private static final long THIMSY_REFUSAL_LOG_INTERVAL_MS = 60000;
++    private static final int THIMSY_CACHE_MAX_ENTRIES = 512;
++
++    private static final class ThimsyUidAccess {
++        final boolean exempt;
++        final boolean resolved;
++        final String[] packages;
++        final long expiresAtMs;
++
++        ThimsyUidAccess(boolean exempt, boolean resolved, String[] packages, long expiresAtMs) {
++            this.exempt = exempt;
++            this.resolved = resolved;
++            this.packages = packages;
++            this.expiresAtMs = expiresAtMs;
++        }
++    }
++
++    // GAMMAOS (Thimsy): which alias target, if any, a folder with an ambiguous name is.
++    private static final class ThimsyAlias {
++        final long dev;
++        final long ino;
++        @Nullable final String name;
++        final long expiresAtMs;
++
++        ThimsyAlias(long dev, long ino, @Nullable String name, long expiresAtMs) {
++            this.dev = dev;
++            this.ino = ino;
++            this.name = name;
++            this.expiresAtMs = expiresAtMs;
++        }
++    }
++
++    @GuardedBy("mThimsyUidAccessCache")
++    private final SparseArray<ThimsyUidAccess> mThimsyUidAccessCache = new SparseArray<>();
++
++    @GuardedBy("mThimsyUidAccessCache")
++    private int mThimsyUidAccessGeneration;
++
++    @GuardedBy("mThimsyAliasCache")
++    private final ArrayMap<String, ThimsyAlias> mThimsyAliasCache = new ArrayMap<>();
++
++    @GuardedBy("mThimsyRefusalLogTimes")
++    private final ArrayMap<String, Long> mThimsyRefusalLogTimes = new ArrayMap<>();
++
++    // GAMMAOS (Thimsy): set while checkUriPermission builds a query it only validates.
++    private final ThreadLocal<Boolean> mThimsySkipQueryFilter = new ThreadLocal<>();
++
+     private final OnOpChangedListener mModeListener = new OnOpChangedListener() {
+ 
+         /**
+@@ -660,6 +712,8 @@ public class MediaProvider extends ContentProvider {
+          */
+         public void onOpChanged(String op, String packageName, int userId) {
+             invalidateLocalCallingIdentityCache(packageName, "op " + op /* reason */);
++            // GAMMAOS (Thimsy): drop cached storage denylist exemptions.
++            invalidateThimsyUidAccessCache();
+             removeMediaGrantsOnModeChange(packageName, op, userId);
+         }
+     };
+@@ -801,6 +855,8 @@ public class MediaProvider extends ContentProvider {
+                     String pkg = uri != null ? uri.getSchemeSpecificPart() : null;
+                     if (pkg != null) {
+                         invalidateLocalCallingIdentityCache(pkg, "package " + intent.getAction());
++                        // GAMMAOS (Thimsy): drop cached storage denylist exemptions.
++                        invalidateThimsyUidAccessCache();
+                         if (Intent.ACTION_PACKAGE_REMOVED.equals(intent.getAction())) {
+                             mUserCache.invalidateWorkProfileOwnerApps(pkg);
+                             mPickerSyncController.notifyPackageRemoval(pkg);
+@@ -2870,11 +2926,22 @@ public class MediaProvider extends ContentProvider {
+      */
+     @Keep
+     public String[] getFilesInDirectoryForFuse(String path, int uid) {
++        // GAMMAOS (Thimsy): refuse listing a denylisted folder.
++        if (isThimsyStorageAccessDenied(uid, path, "list", THIMSY_DIRECTORY)) {
++            return new String[] {""};
++        }
++        final String thimsyOwnedFilesPath = getThimsyOwnedFilesListPath(uid, path);
+         final LocalCallingIdentity token =
+                 clearLocalCallingIdentity(getCachedCallingIdentityForFuse(uid));
+         PulledMetrics.logFileAccessViaFuse(getCallingUidOrSelf(), path);
+ 
+         try {
++            // GAMMAOS (Thimsy): in an owned-files folder, list only the caller's own files; the
++            // daemon adds the subfolder names.
++            if (thimsyOwnedFilesPath != null) {
++                return getThimsyOwnedFilesInDirectory(thimsyOwnedFilesPath);
++            }
++
+             if (isPrivatePackagePathNotAccessibleByCaller(path)) {
+                 // Allow listing in other apps' external dirs
+                 Log.w(TAG, "Allowing list of private package dir via FUSE: " + path);
+@@ -3478,6 +3545,10 @@ public class MediaProvider extends ContentProvider {
+      */
+     @Keep
+     public int renameForFuse(String oldPath, String newPath, int uid) {
++        // GAMMAOS (Thimsy): refuse renames into, out of or of denylisted folders.
++        if (isThimsyRenameDenied(uid, oldPath, newPath)) {
++            return OsConstants.EACCES;
++        }
+         final String errorMessage = "Rename " + oldPath + " to " + newPath + " failed. ";
+         final LocalCallingIdentity token =
+                 clearLocalCallingIdentity(getCachedCallingIdentityForFuse(uid));
+@@ -3501,7 +3572,11 @@ public class MediaProvider extends ContentProvider {
+ 
+             if (shouldBypassFuseRestrictions(/*forWrite*/ true, oldPath)
+                     && shouldBypassFuseRestrictions(/*forWrite*/ true, newPath)) {
+-                return renameUncheckedForFuse(oldPath, newPath);
++                final int result = renameUncheckedForFuse(oldPath, newPath);
++                if (result == 0) {
++                    claimThimsyRenamedFile(uid, newPath);
++                }
++                return result;
+             }
+             // Legacy apps that made is this far don't have the right storage permission and hence
+             // are not allowed to access anything other than their external app directory
+@@ -3600,7 +3675,18 @@ public class MediaProvider extends ContentProvider {
+                 type = TYPE_QUERY;
+             }
+ 
+-            final SQLiteQueryBuilder qb = getQueryBuilder(type, table, uri, Bundle.EMPTY, null);
++            // GAMMAOS (Thimsy): the denylist is checked once below, not in the query builder.
++            mThimsySkipQueryFilter.set(Boolean.TRUE);
++            final SQLiteQueryBuilder qb;
++            try {
++                qb = getQueryBuilder(type, table, uri, Bundle.EMPTY, null);
++            } finally {
++                mThimsySkipQueryFilter.remove();
++            }
++            // GAMMAOS (Thimsy): refuse what the storage denylist refuses uid.
++            if (isThimsyUriPermissionDenied(uri, table, uid, type == TYPE_UPDATE)) {
++                return PackageManager.PERMISSION_DENIED;
++            }
+             // GAMMA: grant by default (skip table/row probing & denials)
+             return PackageManager.PERMISSION_GRANTED;
+         } finally {
+@@ -4544,6 +4630,9 @@ public class MediaProvider extends ContentProvider {
+             // If true, we want to update the mTime of the volume root, after creating the dir
+             // on the lower filesystem. This fixes some FileManagers relying on the mTime change
+             // for UI updates
++            // GAMMAOS (Thimsy): refuse a path in a denylisted folder before creating folders.
++            enforceThimsyDenylistForProvider(res.getAbsolutePath(), null, true,
++                    "MediaStore placement", THIMSY_CREATE);
+             File defaultDirVolumePath =
+                     isFuseThread ? null : checkDefaultDirMissing(resolvedVolumeName, res);
+             // Ensure all parent folders of result file exist
+@@ -4966,6 +5055,9 @@ public class MediaProvider extends ContentProvider {
+ 
+         // compute bucket_id and bucket_display_name for all files
+         String path = values.getAsString(MediaStore.MediaColumns.DATA);
++        // GAMMAOS (Thimsy): refuse inserting into a denylisted folder.
++        enforceThimsyDenylistForProvider(path, null, true, "MediaStore insert",
++                getThimsyPlacementMode(path));
+         FileUtils.computeValuesFromData(values, isFuseThread());
+         values.put(MediaStore.MediaColumns.DATE_ADDED, System.currentTimeMillis() / 1000);
+ 
+@@ -6167,6 +6259,9 @@ public class MediaProvider extends ContentProvider {
+             appendWhereStandalone(qb, ownerPackageMatchClause);
+         }
+ 
++        // GAMMAOS (Thimsy): hide rows in, or derived from, denylisted folders.
++        appendThimsyDenylistFilter(qb, type, match, uri, forWrite, extras);
++
+         return qb;
+     }
+ 
+@@ -6679,6 +6774,9 @@ public class MediaProvider extends ContentProvider {
+             case MediaStore.SCAN_FILE_CALL: {
+                 return getResultForScanFile(arg);
+             }
++            case THIMSY_MTP_RENAMED_CALL: {
++                return getResultForThimsyMtpRenamed(arg, extras);
++            }
+             case MediaStore.SCAN_VOLUME_CALL: {
+                 return getResultForScanVolume(arg);
+             }
+@@ -6873,6 +6971,10 @@ public class MediaProvider extends ContentProvider {
+ 
+     @NotNull
+     private Bundle getResultForScanFile(String arg) {
++        // Thimsy: MTP writes SD cards and USB drives on their own mount, not through FUSE
++        // (android.mtp.MtpStorage), and asks for a scan of every path it creates, renames,
++        // moves, copies or deletes. FUSE may still cache an entry for that path.
++        final boolean fromMtp = isCallingIdentityMtp();
+         final LocalCallingIdentity token = clearLocalCallingIdentity();
+         final CallingIdentity providerToken = clearCallingIdentity();
+ 
+@@ -6886,6 +6988,9 @@ public class MediaProvider extends ContentProvider {
+                 file = null;
+             }
+ 
++            if (fromMtp && file != null) {
++                invalidateFuseDentry(file);
++            }
+             uri = file != null ? scanFile(file, REASON_DEMAND) : null;
+         } finally {
+             restoreCallingIdentity(providerToken);
+@@ -6899,6 +7004,97 @@ public class MediaProvider extends ContentProvider {
+         return res;
+     }
+ 
++    // GAMMAOS (Thimsy): MTP renamed or moved a file or folder on an SD card's or USB drive's own
++    // mount (android.mtp.MtpDatabase#renameInMediaStore). arg is the old /storage path,
++    // THIMSY_EXTRA_NEW_PATH the new one.
++    private static final String THIMSY_MTP_RENAMED_CALL = "thimsy_mtp_renamed";
++    private static final String THIMSY_EXTRA_NEW_PATH = "thimsy_new_path";
++
++    /**
++     * GAMMAOS (Thimsy): MTP's renames and moves on an SD card or USB drive don't pass through
++     * FUSE (android.mtp.MtpStorage), so renameForFuse doesn't move their rows. This moves them,
++     * after the rename, as renameUncheckedForFuse does: each file's row keeps its id, and with
++     * it favorites, playlist entries and the URIs apps hold. Folder rows are left to the scans
++     * of both paths that MTP asks for next (as scanRenamedDirectoryForFuse does), which then
++     * find the files' rows unchanged.
++     */
++    private Bundle getResultForThimsyMtpRenamed(String arg, Bundle extras) {
++        if (!isCallingIdentityMtp()) {
++            throw new SecurityException("Only MTP reports its renames");
++        }
++        final String newArg = extras != null ? extras.getString(THIMSY_EXTRA_NEW_PATH) : null;
++        if (arg == null || newArg == null) {
++            throw new IllegalArgumentException("Missing old or new path");
++        }
++        final LocalCallingIdentity token = clearLocalCallingIdentity();
++        final CallingIdentity providerToken = clearCallingIdentity();
++        try {
++            renameRowsForThimsyMtp(FileUtils.getCanonicalFile(arg).getPath(),
++                    FileUtils.getCanonicalFile(newArg).getPath());
++        } catch (IOException | VolumeNotFoundException | RuntimeException e) {
++            // MTP's scans still bring the rows up to date, as new rows.
++            Log.w(TAG, "Couldn't move rows from " + arg + " to " + newArg, e);
++        } finally {
++            restoreCallingIdentity(providerToken);
++            restoreLocalCallingIdentity(token);
++        }
++        return null;
++    }
++
++    private void renameRowsForThimsyMtp(@NonNull String oldPath, @NonNull String newPath)
++            throws VolumeNotFoundException {
++        final File oldFile = new File(oldPath);
++        final File newFile = new File(newPath);
++        // Not renamed after all, or moved between volumes: the scans sort it out.
++        if (oldPath.equals(newPath) || !newFile.exists()
++                || !Objects.equals(extractVolumeName(oldPath), extractVolumeName(newPath))) {
++            return;
++        }
++        final DatabaseHelper helper = getDatabaseForUri(FileUtils.getContentUriForPath(oldPath));
++        final boolean isDir = newFile.isDirectory();
++        final ArrayList<String> fileList = isDir ? getAllFilesForRenameDirectory(oldPath) : null;
++        helper.beginTransaction();
++        try {
++            if (isDir) {
++                // The folder is gone from oldPath, its own .nomedia moved with it.
++                final boolean wasHidden = FileUtils.shouldDirBeHidden(oldFile)
++                        || new File(newFile, ".nomedia").exists();
++                final boolean isHidden = FileUtils.shouldDirBeHidden(newFile);
++                for (String filePath : fileList) {
++                    final String newFilePath = newPath + "/" + filePath;
++                    final String mimeType = MimeUtils.resolveMimeType(new File(newFilePath));
++                    updateRowForThimsyMtpRename(helper, oldPath + "/" + filePath, newFilePath,
++                            getContentValuesForFuseRename(newFilePath, mimeType, wasHidden,
++                                    isHidden, /* isSameMimeType */ true));
++                }
++            } else {
++                final String newMimeType = MimeUtils.resolveMimeType(newFile);
++                final String oldMimeType = MimeUtils.resolveMimeType(oldFile);
++                updateRowForThimsyMtpRename(helper, oldPath, newPath,
++                        getContentValuesForFuseRename(newPath, newMimeType,
++                                FileUtils.shouldFileBeHidden(oldFile),
++                                FileUtils.shouldFileBeHidden(newFile),
++                                newMimeType.equalsIgnoreCase(oldMimeType)));
++            }
++            helper.setTransactionSuccessful();
++        } finally {
++            helper.endTransaction();
++        }
++    }
++
++    private void updateRowForThimsyMtpRename(@NonNull DatabaseHelper helper,
++            @NonNull String oldPath, @NonNull String newPath, @NonNull ContentValues values) {
++        // A rename through FUSE keeps the row's IS_PENDING (computeValuesFromData on a FUSE
++        // thread); so does this, except for a .pending- or .trashed- name.
++        if (!FileUtils.PATTERN_EXPIRES_FILE.matcher(extractDisplayName(newPath)).matches()) {
++            values.remove(MediaColumns.IS_PENDING);
++        }
++        if (!updateDatabaseForFuseRename(helper, oldPath, newPath, values)) {
++            // No row for oldPath (or none could be moved): the scan of newPath adds one.
++            Log.i(TAG, "No row moved from " + oldPath + " to " + newPath);
++        }
++    }
++
+     private Bundle getResultForScanVolume(String arg) {
+         final int userId = uidToUserId(Binder.getCallingUid());
+         final LocalCallingIdentity token = clearLocalCallingIdentity();
+@@ -7013,6 +7209,24 @@ public class MediaProvider extends ContentProvider {
+             final Bundle res = new Bundle();
+             final Uri mediaStoreUri = fileUri.getAuthority().equals(MediaStore.AUTHORITY)
+                     ? fileUri : queryForMediaUri(new File(fileUri.getPath()), null);
++            // GAMMAOS (Thimsy): refuse granting a media item the storage denylist refuses. An
++            // item in the denylist's top-level folders is allowed when the document URI is one
++            // the system checks real grants for, so the grant checked above is a real one.
++            final String thimsyPath = queryThimsyItemPath(mediaStoreUri);
++            final String thimsyOwner = thimsyPath == null ? null
++                    : ThimsyStorageDenylist.getProtectedOwner(
++                            resolveThimsyFolderAliases(thimsyPath));
++            if (!isThimsyRealGrantDocument(documentUri)
++                    || (!ThimsyStorageDenylist.NO_OWNER.equals(thimsyOwner)
++                    && !ThimsyStorageDenylist.OWNED_FILES_ONLY.equals(thimsyOwner))) {
++                restoreCallingIdentity(token);
++                try {
++                    enforceThimsyDenylistForItem(mediaStoreUri, matchUri(mediaStoreUri, false),
++                            false, "MediaStore getMediaUri");
++                } finally {
++                    clearCallingIdentity();
++                }
++            }
+             copyUriPermissionGrants(documentUri, mediaStoreUri, callingPid,
+                     callingUid, callingPackage);
+             res.putParcelable(MediaStore.EXTRA_URI, mediaStoreUri);
+@@ -7525,6 +7739,9 @@ public class MediaProvider extends ContentProvider {
+                     throw new IllegalArgumentException(
+                             "All requested items must be referenced by specific ID");
+             }
++            // GAMMAOS (Thimsy): refuse requests naming items in denylisted folders.
++            // A read grant is enough: PermissionActivity grants write once the user agrees.
++            enforceThimsyDenylistForItem(uri, match, false, "MediaStore request");
+         }
+ 
+         // Enforce that limited set of columns can be mutated
+@@ -8112,6 +8329,7 @@ public class MediaProvider extends ContentProvider {
+         // blend in current values and recalculate path
+         final boolean allowMovement = extras.getBoolean(MediaStore.QUERY_ARG_ALLOW_MOVEMENT,
+                 !isCallingPackageSelf());
++        String thimsyPlacedPath = null;   // GAMMAOS (Thimsy): where the placement put the file
+         if (containsAny(initialValues.keySet(), sPlacementColumns)
+                 && !initialValues.containsKey(MediaColumns.DATA)
+                 && !isThumbnail
+@@ -8154,6 +8372,9 @@ public class MediaProvider extends ContentProvider {
+             // Regenerate path using blended values; this will throw if caller
+             // is attempting to place file into invalid location
+             final String beforePath = initialValues.getAsString(MediaColumns.DATA);
++            // GAMMAOS (Thimsy): refuse moving a denylisted file without a URI grant for it.
++            enforceThimsyDenylistForProvider(beforePath, uri, true, "MediaStore move from",
++                    THIMSY_ACCESS);
+             final String beforeVolume = extractVolumeName(beforePath);
+             final String beforeOwner = extractPathOwnerPackageName(beforePath);
+ 
+@@ -8165,6 +8386,7 @@ public class MediaProvider extends ContentProvider {
+             final String probeOwner = extractPathOwnerPackageName(probePath);
+             if (StringUtils.equalIgnoreCase(beforePath, probePath)) {
+                 Log.d(TAG, "Identical paths " + beforePath + "; not moving");
++                thimsyPlacedPath = initialValues.getAsString(MediaColumns.DATA);
+             } else if (!Objects.equals(beforeVolume, probeVolume)) {
+                 throw new IllegalArgumentException("Changing volume from " + beforePath + " to "
+                         + probePath + " not allowed");
+@@ -8195,6 +8417,9 @@ public class MediaProvider extends ContentProvider {
+                     }
+                 }
+ 
++                // GAMMAOS (Thimsy): refuse moving a file into a denylisted folder.
++                enforceThimsyDenylistForProvider(afterPath, null, true, "MediaStore move to",
++                        THIMSY_CREATE);
+                 Log.d(TAG, "Moving " + beforePath + " to " + afterPath);
+                 try {
+                     Os.rename(beforePath, afterPath);
+@@ -8208,6 +8433,7 @@ public class MediaProvider extends ContentProvider {
+                     }
+                 }
+                 initialValues.put(MediaColumns.DATA, afterPath);
++                thimsyPlacedPath = afterPath;
+ 
+                 // Some indexed metadata may have been derived from the path on
+                 // disk, so scan this item again to update it
+@@ -8223,6 +8449,15 @@ public class MediaProvider extends ContentProvider {
+         assertFileColumnsConsistent(match, uri, initialValues);
+ 
+         if (initialValues.containsKey(FileColumns.DATA)) {
++            // GAMMAOS (Thimsy): refuse pointing a row at a denylisted path; a file there already
++            // (other than the one the placement moved) is checked like the file it is.
++            final String thimsyData = initialValues.getAsString(FileColumns.DATA);
++            // A grant for the item counts only for the path it has now.
++            final Uri thimsyGrant = thimsyData != null
++                    && thimsyData.equals(queryThimsyItemPath(uri)) ? uri : null;
++            enforceThimsyDenylistForProvider(thimsyData, thimsyGrant, true, "MediaStore update",
++                    thimsyData != null && !thimsyData.equals(thimsyPlacedPath)
++                            ? getThimsyPlacementMode(thimsyData) : THIMSY_CREATE);
+             // If we're changing paths, invalidate any thumbnails
+             triggerInvalidate = true;
+ 
+@@ -8599,6 +8834,9 @@ public class MediaProvider extends ContentProvider {
+ 
+         try {
+             final File playlistFile = queryForDataFile(playlistUri, null);
++            // GAMMAOS (Thimsy): refuse rewriting a playlist file in a denylisted folder.
++            enforceThimsyDenylistForProvider(playlistFile.getPath(), null, true,
++                    "MediaStore playlist write", THIMSY_ACCESS);
+             final File audioFile = queryForDataFile(audioUri, null);
+ 
+             final Playlist playlist = new Playlist();
+@@ -8633,6 +8871,9 @@ public class MediaProvider extends ContentProvider {
+ 
+         try {
+             final File playlistFile = queryForDataFile(playlistUri, null);
++            // GAMMAOS (Thimsy): refuse rewriting a playlist file in a denylisted folder.
++            enforceThimsyDenylistForProvider(playlistFile.getPath(), null, true,
++                    "MediaStore playlist write", THIMSY_ACCESS);
+             final Playlist playlist = new Playlist();
+             playlist.read(playlistFile);
+ 
+@@ -8670,6 +8911,9 @@ public class MediaProvider extends ContentProvider {
+         }
+         try {
+             final File playlistFile = queryForDataFile(playlistUri, null);
++            // GAMMAOS (Thimsy): refuse rewriting a playlist file in a denylisted folder.
++            enforceThimsyDenylistForProvider(playlistFile.getPath(), null, true,
++                    "MediaStore playlist write", THIMSY_ACCESS);
+ 
+             final Playlist playlist = new Playlist();
+             playlist.read(playlistFile);
+@@ -8693,6 +8937,9 @@ public class MediaProvider extends ContentProvider {
+         final int[] indexes = resolvePlaylistIndexes(playlistUri, queryArgs);
+         try {
+             final File playlistFile = queryForDataFile(playlistUri, null);
++            // GAMMAOS (Thimsy): refuse rewriting a playlist file in a denylisted folder.
++            enforceThimsyDenylistForProvider(playlistFile.getPath(), null, true,
++                    "MediaStore playlist write", THIMSY_ACCESS);
+ 
+             final Playlist playlist = new Playlist();
+             playlist.read(playlistFile);
+@@ -9001,6 +9248,10 @@ public class MediaProvider extends ContentProvider {
+             throws FileNotFoundException {
+         final boolean allowHidden = isCallingPackageAllowedHidden();
+         final int match = matchUri(uri, allowHidden);
++        // GAMMAOS (Thimsy): refuse thumbnails of denylisted files without a URI grant for them.
++        enforceThimsyDenylistForItem(uri, match, false, "MediaStore thumbnail");
++        final String thimsyVisible =
++                match == AUDIO_ALBUMS_ID ? getThimsyCallerVisibleSelection() : null;
+ 
+         Trace.beginSection("MP.ensureThumbnail");
+         final LocalCallingIdentity token = clearLocalCallingIdentity();
+@@ -9010,8 +9261,13 @@ public class MediaProvider extends ContentProvider {
+                     final String volumeName = MediaStore.getVolumeName(uri);
+                     final Uri baseUri = MediaStore.Audio.Media.getContentUri(volumeName);
+                     final long albumId = ContentUris.parseId(uri);
++                    // GAMMAOS (Thimsy): take album art only from tracks the caller may see.
++                    final String albumSelection = thimsyVisible == null
++                            ? MediaStore.Audio.Media.ALBUM_ID + "=" + albumId
++                            : MediaStore.Audio.Media.ALBUM_ID + "=" + albumId + " AND ("
++                                    + thimsyVisible + ")";
+                     try (Cursor c = query(baseUri, new String[] { MediaStore.Audio.Media._ID },
+-                            MediaStore.Audio.Media.ALBUM_ID + "=" + albumId, null, null, signal)) {
++                            albumSelection, null, null, signal)) {
+                         if (c.moveToFirst()) {
+                             final long audioId = c.getLong(0);
+                             final Uri targetUri = ContentUris.withAppendedId(baseUri, audioId);
+@@ -9336,6 +9592,16 @@ public class MediaProvider extends ContentProvider {
+             restoreLocalCallingIdentity(token);
+         }
+ 
++        // GAMMAOS (Thimsy): refuse opening a denylisted file without a URI grant for it; a
++        // legacy thumbnail is judged by the item it belongs to.
++        if (!isThimsyCallerExempt()) {
++            final String thumbnailOwnerPath = queryThimsyThumbnailOwnerPath(uri, match);
++            enforceThimsyDenylistForProvider(
++                    thumbnailOwnerPath != null ? thumbnailOwnerPath : file.getPath(),
++                    redactedUri != null ? redactedUri : uri, forWrite,
++                    forWrite ? "MediaStore open for write" : "MediaStore open", THIMSY_ACCESS);
++        }
++
+         if (redactedUri == null) {
+             checkAccess(uri, Bundle.EMPTY, file, forWrite);
+         } else {
+@@ -9592,6 +9858,11 @@ public class MediaProvider extends ContentProvider {
+     }
+ 
+     private boolean shouldBypassDatabaseAndSetDirtyForFuse(int uid, String path) {
++        // GAMMAOS (Thimsy): in the owned-files folders, files of apps the denylist applies to
++        // need their owned rows, which the owner check reads.
++        if (getThimsyOwnedFilesListPath(uid, path) != null) {
++            return false;
++        }
+         if (shouldBypassDatabase(uid)) {
+             synchronized (mNonHiddenPaths) {
+                 File file = new File(path);
+@@ -9975,6 +10246,15 @@ public class MediaProvider extends ContentProvider {
+     @Keep
+     public FileOpenResult onFileOpenForFuse(String path, String ioPath, int uid, int tid,
+             int transformsReason, boolean forWrite, boolean redact, boolean logTransformsMetrics) {
++        // GAMMAOS (Thimsy): refuse opening a file in a denylisted folder, by path or io path,
++        // unless the app holds a grant for a media URI of it.
++        final String op = forWrite ? "open for write" : "open";
++        if (isThimsyStorageAccessDenied(uid, path, op, THIMSY_ACCESS, null, forWrite, true)
++                || (!TextUtils.isEmpty(ioPath) && !ioPath.equals(path)
++                        && isThimsyStorageAccessDenied(uid, ioPath, op, THIMSY_ACCESS, null,
++                                forWrite, true))) {
++            return FileOpenResult.createError(OsConstants.EACCES, getBinderUidForFuse(uid, tid));
++        }
+         final LocalCallingIdentity token =
+                 clearLocalCallingIdentity(getCachedCallingIdentityForFuse(uid));
+ 
+@@ -10283,6 +10563,10 @@ public class MediaProvider extends ContentProvider {
+      */
+     @Keep
+     public int insertFileIfNecessaryForFuse(@NonNull String path, int uid) {
++        // GAMMAOS (Thimsy): refuse creating a file in a denylisted folder.
++        if (isThimsyStorageAccessDenied(uid, path, "create", THIMSY_CREATE)) {
++            return OsConstants.EACCES;
++        }
+         final LocalCallingIdentity token =
+                 clearLocalCallingIdentity(getCachedCallingIdentityForFuse(uid));
+         PulledMetrics.logFileAccessViaFuse(getCallingUidOrSelf(), path);
+@@ -10328,6 +10612,12 @@ public class MediaProvider extends ContentProvider {
+                     // app attempting to create the file. If we don't update ownership, then the
+                     // app that inserted the original row may be able to observe the contents of
+                     // written file even though they don't hold the right permissions to do so.
++                    // GAMMAOS (Thimsy): in an owned-files folder, a row another package owns is
++                    // refused to apps the denylist applies to and re-owned for exempt ones.
++                    final int thimsyResult = claimThimsyStaleRow(uid, path);
++                    if (thimsyResult != 0) {
++                        return thimsyResult;
++                    }
+                     if (callerRequestingLegacy) {
+                         final String owner = getCallingPackageOrSelf();
+                         if (owner != null && !updateOwnerForPath(path, owner)) {
+@@ -10411,6 +10701,10 @@ public class MediaProvider extends ContentProvider {
+      */
+     @Keep
+     public int deleteFileForFuse(@NonNull String path, int uid) throws IOException {
++        // GAMMAOS (Thimsy): refuse deleting a file in a denylisted folder.
++        if (isThimsyStorageAccessDenied(uid, path, "delete", THIMSY_ACCESS)) {
++            return OsConstants.EACCES;
++        }
+         final LocalCallingIdentity localCallingIdentity = getCachedCallingIdentityForFuse(uid);
+         final LocalCallingIdentity token = clearLocalCallingIdentity(localCallingIdentity);
+         PulledMetrics.logFileAccessViaFuse(getCallingUidOrSelf(), path);
+@@ -10500,6 +10794,14 @@ public class MediaProvider extends ContentProvider {
+                 "accessType");
+ 
+         final boolean forRead = accessType == DIRECTORY_ACCESS_FOR_READ;
++        // GAMMAOS (Thimsy): refuse reading, writing, creating or deleting a denylisted folder.
++        final String op = accessType == DIRECTORY_ACCESS_FOR_READ ? "read directory"
++                : accessType == DIRECTORY_ACCESS_FOR_CREATE ? "create directory"
++                : accessType == DIRECTORY_ACCESS_FOR_DELETE ? "delete directory"
++                : "write directory";
++        if (isThimsyStorageAccessDenied(uid, path, op, THIMSY_DIRECTORY)) {
++            return OsConstants.EACCES;
++        }
+         final LocalCallingIdentity token =
+                 clearLocalCallingIdentity(getCachedCallingIdentityForFuse(uid));
+         PulledMetrics.logFileAccessViaFuse(getCallingUidOrSelf(), path);
+@@ -10541,8 +10843,868 @@ public class MediaProvider extends ContentProvider {
+         }
+     }
+ 
++    /**
++     * GAMMAOS (Thimsy): returns true, and logs the refusal, if the storage denylist refuses
++     * {@code uid} access to {@code path}. Only protected paths cost more than a string check.
++     */
++    private boolean isThimsyStorageAccessDenied(int uid, String path, String op, int mode) {
++        return isThimsyStorageAccessDenied(uid, path, op, mode, null, false, false);
++    }
++
++    /**
++     * GAMMAOS (Thimsy): as above, but also allows the access if the calling identity holds a
++     * URI permission grant for {@code grantUri}, or, with {@code checkPathGrants}, if
++     * {@code uid} holds a grant for a media URI of the file at {@code path}.
++     */
++    private boolean isThimsyStorageAccessDenied(int uid, String path, String op, int mode,
++            @Nullable Uri grantUri, boolean forWrite, boolean checkPathGrants) {
++        if (isThimsyExemptSystemUid(uid) || path == null) {
++            return false;
++        }
++        String owner = ThimsyStorageDenylist.getProtectedOwner(path);
++        String resolved = path;
++        if (owner == null) {
++            if (ThimsyStorageDenylist.getAmbiguousFolder(path) == null
++                    || getThimsyUidAccess(uid).exempt) {
++                return false;
++            }
++            resolved = resolveThimsyFolderAliases(path);
++            owner = path.equals(resolved) ? null
++                    : ThimsyStorageDenylist.getProtectedOwner(resolved);
++            if (owner == null) {
++                return false;
++            }
++        }
++        return isThimsyProtectedPathDenied(uid, owner, path, resolved, op, mode, grantUri,
++                forWrite, checkPathGrants);
++    }
++
++    // GAMMAOS (Thimsy): reading, writing or deleting an existing file.
++    private static final int THIMSY_ACCESS = 0;
++    // GAMMAOS (Thimsy): creating a new file or folder, or moving a file in.
++    private static final int THIMSY_CREATE = 1;
++    // GAMMAOS (Thimsy): listing, traversing or removing a folder.
++    private static final int THIMSY_DIRECTORY = 2;
++
++    // GAMMAOS (Thimsy): system, root, shell, media and MediaProvider itself are always exempt.
++    private static boolean isThimsyExemptSystemUid(int uid) {
++        return UserHandle.getAppId(uid) < Process.FIRST_APPLICATION_UID || uid == MY_UID;
++    }
++
++    // GAMMAOS (Thimsy): refuses renames from, to or of a protected path or an Android folder.
++    private boolean isThimsyRenameDenied(int uid, String oldPath, String newPath) {
++        if (isThimsyExemptSystemUid(uid)) {
++            return false;
++        }
++        // A folder in an owned-files folder may hold other apps' files, so it can't be moved.
++        final boolean oldIsDirectory = oldPath != null && new File(oldPath).isDirectory();
++        if (oldIsDirectory && ThimsyStorageDenylist.OWNED_FILES_ONLY.equals(
++                ThimsyStorageDenylist.getProtectedOwner(resolveThimsyFolderAliases(oldPath)))
++                && !getThimsyUidAccess(uid).exempt) {
++            logThimsyRefusal(uid, getThimsyUidAccess(uid), oldPath, oldPath, "rename folder");
++            return true;
++        }
++        // An existing target is replaced, so it is checked like the file it is.
++        final File newFile = newPath == null ? null : new File(newPath);
++        final int newMode = newFile == null || !newFile.exists() ? THIMSY_CREATE
++                : newFile.isDirectory() ? THIMSY_DIRECTORY : THIMSY_ACCESS;
++        if (isThimsyStorageAccessDenied(uid, oldPath, "rename",
++                oldIsDirectory ? THIMSY_DIRECTORY : THIMSY_ACCESS)
++                || isThimsyStorageAccessDenied(uid, newPath, "rename", newMode)) {
++            return true;
++        }
++        // Not onto another app's rows without files (at the path, or under it for a folder):
++        // that app would read what is moved there.
++        if (newMode != THIMSY_ACCESS && getThimsyOwnedFilesListPath(uid, newPath) != null) {
++            if (hasThimsyForeignRows(newPath, oldIsDirectory,
++                    getThimsyUidAccess(uid).packages)) {
++                logThimsyRefusal(uid, getThimsyUidAccess(uid), newPath, newPath,
++                        "rename over another app's row");
++                return true;
++            }
++        }
++        for (String path : new String[] {oldPath, newPath}) {
++            if (path == null) {
++                continue;
++            }
++            final boolean container = ThimsyStorageDenylist.isAppDirContainer(path)
++                    || (ThimsyStorageDenylist.getAmbiguousFolder(path) != null
++                            && !getThimsyUidAccess(uid).exempt
++                            && ThimsyStorageDenylist.isAppDirContainer(
++                                    resolveThimsyFolderAliases(path)));
++            if (container && isThimsyProtectedPathDenied(uid, ThimsyStorageDenylist.NO_OWNER,
++                    path, path, "rename", THIMSY_ACCESS, null, false, false)) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    /**
++     * GAMMAOS (Thimsy): returns {@code path} with another spelling of a folder the denylist
++     * names, such as the 8.3 alias {@code PICTUR~1} or a casefold-equivalent non-ASCII name,
++     * replaced by that folder's name.
++     */
++    private String resolveThimsyFolderAliases(String path) {
++        // Resolves the top-level folder, then the folder below Android.
++        for (int i = 0; i < 2; i++) {
++            final String folder = ThimsyStorageDenylist.getAmbiguousFolder(path);
++            if (folder == null) {
++                return path;
++            }
++            final String name = findThimsySameFolder(folder);
++            if (name == null) {
++                return path;
++            }
++            path = ThimsyStorageDenylist.replaceFolder(path, folder, name);
++        }
++        return path;
++    }
++
++    /**
++     * GAMMAOS (Thimsy): returns the alias target that is the same inode as {@code folder}, or
++     * null. Results are cached per folder and reused while the folder's inode is unchanged.
++     */
++    @Nullable
++    private String findThimsySameFolder(String folder) {
++        final StructStat folderStat;
++        try {
++            folderStat = Os.stat(folder);
++        } catch (ErrnoException e) {
++            return null;
++        }
++        final long now = SystemClock.elapsedRealtime();
++        synchronized (mThimsyAliasCache) {
++            final ThimsyAlias cached = mThimsyAliasCache.get(folder);
++            if (cached != null && now < cached.expiresAtMs && cached.dev == folderStat.st_dev
++                    && cached.ino == folderStat.st_ino) {
++                return cached.name;
++            }
++        }
++        String match = null;
++        final String parent = folder.substring(0, folder.lastIndexOf('/') + 1);
++        for (String name : ThimsyStorageDenylist.getAliasTargets(folder)) {
++            try {
++                final StructStat stat = Os.stat(parent + name);
++                if (stat.st_dev == folderStat.st_dev && stat.st_ino == folderStat.st_ino) {
++                    match = name;
++                    break;
++                }
++            } catch (ErrnoException ignored) {
++            }
++        }
++        synchronized (mThimsyAliasCache) {
++            if (mThimsyAliasCache.size() >= THIMSY_CACHE_MAX_ENTRIES) {
++                mThimsyAliasCache.clear();
++            }
++            mThimsyAliasCache.put(folder, new ThimsyAlias(folderStat.st_dev, folderStat.st_ino,
++                    match, now + THIMSY_ALIAS_TTL_MS));
++        }
++        return match;
++    }
++
++    // GAMMAOS (Thimsy): applies the app exemptions, the owner check and URI grants.
++    private boolean isThimsyProtectedPathDenied(int uid, String owner, String path,
++            String resolvedPath, String op, int mode, @Nullable Uri grantUri, boolean forWrite,
++            boolean checkPathGrants) {
++        final ThimsyUidAccess access = getThimsyUidAccess(uid);
++        if (access.exempt) {
++            return false;
++        }
++        if (ThimsyStorageDenylist.OWNED_FILES_ONLY.equals(owner)) {
++            // Apps may create files and folders here, and reach the files they own.
++            if (mode != THIMSY_ACCESS) {
++                return false;
++            }
++            final String rowOwner = queryThimsyOwnerForPath(resolvedPath);
++            if (rowOwner != null && Arrays.asList(access.packages).contains(rowOwner)) {
++                return false;
++            }
++        } else if (!owner.isEmpty()) {
++            for (String packageName : access.packages) {
++                if (ThimsyStorageDenylist.isOwnerPackage(owner, packageName)) {
++                    return false;
++                }
++            }
++        }
++        if (grantUri != null && isUriPermissionGranted(grantUri, forWrite)) {
++            return false;
++        }
++        if (checkPathGrants && hasThimsyPathGrant(uid, path, forWrite)) {
++            return false;
++        }
++        logThimsyRefusal(uid, access, resolvedPath, path, op);
++        return true;
++    }
++
++    /**
++     * GAMMAOS (Thimsy): returns the path, with aliases resolved, of a folder in an owned-files
++     * folder whose listing must show {@code uid} only its own files, or null.
++     */
++    @Nullable
++    private String getThimsyOwnedFilesListPath(int uid, String path) {
++        if (isThimsyExemptSystemUid(uid) || path == null) {
++            return null;
++        }
++        String resolved = path;
++        String owner = ThimsyStorageDenylist.getProtectedOwner(path);
++        if (owner == null && ThimsyStorageDenylist.getAmbiguousFolder(path) != null) {
++            resolved = resolveThimsyFolderAliases(path);
++            owner = ThimsyStorageDenylist.getProtectedOwner(resolved);
++        }
++        if (!ThimsyStorageDenylist.OWNED_FILES_ONLY.equals(owner)
++                || getThimsyUidAccess(uid).exempt) {
++            return null;
++        }
++        return resolved;
++    }
++
++    /**
++     * GAMMAOS (Thimsy): returns the names of the calling identity's own files in the folder at
++     * {@code path}, as MediaProvider lists files for apps without broad storage access.
++     */
++    private String[] getThimsyOwnedFilesInDirectory(String path) {
++        final String relativePath = extractRelativePathWithDisplayName(path);
++        if (relativePath == null) {
++            return new String[] {""};
++        }
++        int userIdFromPath = FileUtils.extractUserId(path);
++        if (userIdFromPath == -1) {
++            userIdFromPath = sUserId;
++        }
++        final ArrayList<String> fileNamesList = new ArrayList<>();
++        final Bundle queryArgs = new Bundle();
++        queryArgs.putString(QUERY_ARG_SQL_SELECTION, MediaColumns.RELATIVE_PATH
++                + " =? and " + FileColumns._USER_ID + " =? and mime_type not like 'null'");
++        queryArgs.putStringArray(QUERY_ARG_SQL_SELECTION_ARGS, new String[] {relativePath,
++                String.valueOf(userIdFromPath)});
++        try (Cursor cursor = query(FileUtils.getContentUriForPath(path),
++                new String[] {MediaColumns.DATA}, queryArgs, null)) {
++            while (cursor.moveToNext()) {
++                fileNamesList.add(extractDisplayName(cursor.getString(0)));
++            }
++        }
++        return fileNamesList.toArray(new String[0]);
++    }
++
++    /**
++     * GAMMAOS (Thimsy): for a FUSE create at {@code path} in an owned-files folder whose row
++     * exists without a file: returns EEXIST if another package owns the row and {@code uid} is
++     * one the denylist applies to; otherwise moves an ownerless or other package's row to the
++     * creator and returns 0.
++     */
++    private int claimThimsyStaleRow(int uid, String path) {
++        if (isThimsyExemptSystemUid(uid) || !ThimsyStorageDenylist.OWNED_FILES_ONLY.equals(
++                ThimsyStorageDenylist.getProtectedOwner(resolveThimsyFolderAliases(path)))) {
++            return 0;
++        }
++        final ThimsyUidAccess access = getThimsyUidAccess(uid);
++        final String rowOwner = queryThimsyOwnerForPath(path);
++        if (rowOwner != null && Arrays.asList(access.packages).contains(rowOwner)) {
++            return 0;
++        }
++        if (rowOwner != null && !access.exempt) {
++            logThimsyRefusal(uid, access, path, path, "create over another app's row");
++            return OsConstants.EEXIST;
++        }
++        final String creator = getCallingPackageOrSelf();
++        if (creator != null) {
++            updateOwnerForPath(path, creator);
++        }
++        return 0;
++    }
++
++    /**
++     * GAMMAOS (Thimsy): after a file is renamed into an owned-files folder by an app the
++     * denylist applies to, gives it the row the owner check reads when it has none or an
++     * ownerless one (a file from a folder where the app bypasses the database).
++     */
++    private void claimThimsyRenamedFile(int uid, String newPath) {
++        if (getThimsyOwnedFilesListPath(uid, newPath) == null) {
++            return;
++        }
++        final String creator = getCallingPackageOrSelf();
++        if (creator == null) {
++            return;
++        }
++        // What was moved is the caller's: its rows (a missing one scanned in, an ownerless one,
++        // or another app's that raced in) are given to it.
++        // A folder's rows: only ownerless ones (another app may add to it meanwhile); the
++        // rename already scanned it.
++        try {
++            final File newFile = new File(newPath);
++            final boolean dir = newFile.isDirectory();
++            if (!dir && queryThimsyOwnerForPath(newPath) == null) {
++                scanFileAsMediaProvider(newFile, REASON_DEMAND);
++            }
++            final DatabaseHelper helper = getDatabaseForUri(FileUtils.getContentUriForPath(newPath));
++            final ContentValues values = new ContentValues(1);
++            values.put(FileColumns.OWNER_PACKAGE_NAME, creator);
++            final ArrayList<String> args = new ArrayList<>();
++            final StringBuilder where = new StringBuilder();
++            if (dir) {
++                where.append("_data>=? AND _data<? AND " + THIMSY_OWNERLESS);
++                args.add(newPath + "/");
++                args.add(newPath + "0");
++            } else {
++                where.append("_data=? AND (" + THIMSY_OWNERLESS + " OR (1");
++                args.add(newPath);
++                for (String pkg : getThimsyUidAccess(uid).packages) {
++                    where.append(" AND owner_package_name<>?");
++                    args.add(pkg);
++                }
++                where.append("))");
++            }
++            helper.runWithoutTransaction((db) -> db.update("files", values, where.toString(),
++                    args.toArray(new String[0])));
++        } catch (Exception e) {
++            Log.w(TAG, "Thimsy: could not give " + newPath + " to " + creator, e);
++        }
++    }
++
++    private static final String THIMSY_OWNERLESS =
++            "(owner_package_name IS NULL OR owner_package_name IN ('', 'null'))";
++
++    /**
++     * GAMMAOS (Thimsy): whether another package than {@code own}'s owns a row at {@code path},
++     * or under it for a folder. Read as MediaProvider; true when it can't be read.
++     */
++    private boolean hasThimsyForeignRows(String path, boolean folder, String[] own) {
++        final LocalCallingIdentity token = clearLocalCallingIdentity();
++        final Bundle queryArgs = new Bundle();
++        final StringBuilder where = new StringBuilder(folder
++                ? "(_data=? OR (_data>=? AND _data<?))" : "_data=?");
++        final ArrayList<String> args = new ArrayList<>();
++        args.add(path);
++        if (folder) {
++            args.add(path + "/");
++            args.add(path + "0");
++        }
++        where.append(" AND NOT " + THIMSY_OWNERLESS);
++        for (String pkg : own) {
++            where.append(" AND owner_package_name<>?");
++            args.add(pkg);
++        }
++        queryArgs.putString(QUERY_ARG_SQL_SELECTION, where.toString());
++        queryArgs.putStringArray(QUERY_ARG_SQL_SELECTION_ARGS, args.toArray(new String[0]));
++        queryArgs.putInt(QUERY_ARG_MATCH_PENDING, MATCH_INCLUDE);
++        queryArgs.putInt(QUERY_ARG_MATCH_TRASHED, MATCH_INCLUDE);
++        try (Cursor c = query(FileUtils.getContentUriForPath(path),
++                new String[] {FileColumns._ID}, queryArgs, null, true)) {
++            return c == null || c.getCount() > 0;
++        } catch (RuntimeException e) {
++            return true;
++        } finally {
++            restoreLocalCallingIdentity(token);
++        }
++    }
++
++    /**
++     * GAMMAOS (Thimsy): whether the system checks only real grants for {@code documentUri}:
++     * MediaStore documents, and storage documents whose id text, without ".", ".." or empty
++     * segments or backslashes, names one of the denylist's top-level folders.
++     */
++    private static boolean isThimsyRealGrantDocument(Uri documentUri) {
++        if (MediaDocumentsProvider.AUTHORITY.equals(documentUri.getAuthority())) {
++            return true;
++        }
++        final String docId;
++        try {
++            docId = DocumentsContract.getDocumentId(documentUri);
++        } catch (IllegalArgumentException e) {
++            return false;
++        }
++        final String rel = docId.substring(docId.indexOf(':', 1) + 1);
++        if (rel.isEmpty() || rel.indexOf('\\') >= 0) {
++            return false;
++        }
++        for (String segment : rel.split("/", -1)) {
++            if (segment.isEmpty() || segment.equals(".") || segment.equals("..")) {
++                return false;
++            }
++        }
++        final String owner = ThimsyStorageDenylist.getProtectedOwner("/storage/emulated/0/" + rel);
++        return ThimsyStorageDenylist.NO_OWNER.equals(owner)
++                || ThimsyStorageDenylist.OWNED_FILES_ONLY.equals(owner);
++    }
++
++    // GAMMAOS (Thimsy): returns the owner package of the MediaStore row for path, or null.
++    @Nullable
++    private String queryThimsyOwnerForPath(String path) {
++        final LocalCallingIdentity token = clearLocalCallingIdentity();
++        // Pending and trashed rows count: an app's own pending insert has a ".pending-" path.
++        final Bundle queryArgs = DatabaseUtils.createSqlQueryBundle(FileColumns.DATA + "=?",
++                new String[] {path}, null);
++        queryArgs.putInt(QUERY_ARG_MATCH_PENDING, MATCH_INCLUDE);
++        queryArgs.putInt(QUERY_ARG_MATCH_TRASHED, MATCH_INCLUDE);
++        try (Cursor c = query(FileUtils.getContentUriForPath(path),
++                new String[] {FileColumns.OWNER_PACKAGE_NAME}, queryArgs, null, true)) {
++            return c != null && c.getCount() == 1 && c.moveToFirst() ? c.getString(0) : null;
++        } catch (RuntimeException e) {
++            return null;
++        } finally {
++            restoreLocalCallingIdentity(token);
++        }
++    }
++
++    // GAMMAOS (Thimsy): returns true if uid holds a grant for a media URI of the file at path.
++    private boolean hasThimsyPathGrant(int uid, String path, boolean forWrite) {
++        final LocalCallingIdentity token =
++                clearLocalCallingIdentity(getCachedCallingIdentityForFuse(uid));
++        try {
++            return getOtherUriGrantsForPath(path, forWrite) != null;
++        } catch (RuntimeException e) {
++            return false;
++        } finally {
++            restoreLocalCallingIdentity(token);
++        }
++    }
++
++    // GAMMAOS (Thimsy): logs a refusal at most once per uid and folder per minute.
++    private void logThimsyRefusal(int uid, ThimsyUidAccess access, String resolvedPath,
++            String path, String op) {
++        if (!shouldLogThimsy(uid + "|" + ThimsyStorageDenylist.getRefusalLogKey(resolvedPath))) {
++            return;
++        }
++        Log.w(TAG, "Thimsy storage denylist refused " + op + " for uid " + uid + " "
++                + (access.resolved ? Arrays.toString(access.packages) : "[unresolved]") + ": "
++                + path + " (further refusals for this folder muted for 60 s)");
++    }
++
++    // GAMMAOS (Thimsy): returns true at most once per key per minute.
++    private boolean shouldLogThimsy(String key) {
++        final long now = SystemClock.elapsedRealtime();
++        synchronized (mThimsyRefusalLogTimes) {
++            final Long last = mThimsyRefusalLogTimes.get(key);
++            if (last != null && now - last < THIMSY_REFUSAL_LOG_INTERVAL_MS) {
++                return false;
++            }
++            if (mThimsyRefusalLogTimes.size() >= THIMSY_CACHE_MAX_ENTRIES) {
++                mThimsyRefusalLogTimes.clear();
++            }
++            mThimsyRefusalLogTimes.put(key, now);
++            return true;
++        }
++    }
++
++    /**
++     * GAMMAOS (Thimsy): returns the cached exemption for uid, resolving it if needed. A result
++     * computed while the cache was invalidated, or after a transient failure, isn't cached.
++     */
++    private ThimsyUidAccess getThimsyUidAccess(int uid) {
++        final long now = SystemClock.elapsedRealtime();
++        final int generation;
++        synchronized (mThimsyUidAccessCache) {
++            final ThimsyUidAccess cached = mThimsyUidAccessCache.get(uid);
++            if (cached != null && now < cached.expiresAtMs) {
++                return cached;
++            }
++            generation = mThimsyUidAccessGeneration;
++        }
++        final ThimsyUidAccess access = computeThimsyUidAccess(uid, now + THIMSY_UID_ACCESS_TTL_MS);
++        if (access == null) {
++            return new ThimsyUidAccess(false, false, new String[0], 0);
++        }
++        synchronized (mThimsyUidAccessCache) {
++            if (generation == mThimsyUidAccessGeneration) {
++                mThimsyUidAccessCache.put(uid, access);
++            }
++        }
++        return access;
++    }
++
++    // GAMMAOS (Thimsy): drops cached exemptions after package or app op changes.
++    private void invalidateThimsyUidAccessCache() {
++        synchronized (mThimsyUidAccessCache) {
++            mThimsyUidAccessGeneration++;
++            mThimsyUidAccessCache.clear();
++        }
++    }
++
++    /**
++     * GAMMAOS (Thimsy): returns the packages GammaOS grants All files access to itself, which
++     * that access never exempts. Must match NanoPermGrantBridge.readMesAllowlist().
++     */
++    private static Set<String> getThimsySelfGrantedPackages() {
++        final String[] chunks =
++                new String[ThimsyStorageDenylist.SELF_GRANTED_PACKAGES_PROP_CHUNKS];
++        for (int i = 0; i < chunks.length; i++) {
++            chunks[i] = SystemProperties.get(
++                    ThimsyStorageDenylist.SELF_GRANTED_PACKAGES_PROP + "_" + i, "");
++        }
++        return ThimsyStorageDenylist.parseSelfGrantedPackages(
++                SystemProperties.get(ThimsyStorageDenylist.SELF_GRANTED_PACKAGES_PROP, ""),
++                chunks);
++    }
++
++    /**
++     * GAMMAOS (Thimsy): exempts system apps and apps the user granted All files access, but
++     * never a uid holding a package GammaOS grants that access to itself, and never an
++     * isolated or SDK sandbox process. Returns null on a transient failure.
++     */
++    @Nullable
++    private ThimsyUidAccess computeThimsyUidAccess(int uid, long expiresAtMs) {
++        if (SdkLevel.isAtLeastT() && Process.isSdkSandboxUid(uid)) {
++            return new ThimsyUidAccess(false, true, new String[0], expiresAtMs);
++        }
++        final long token = Binder.clearCallingIdentity();
++        try {
++            final Context context = getContext();
++            final PackageManager pm = context.getPackageManager();
++            final String[] packages = pm.getPackagesForUid(uid);
++            if (packages == null || packages.length == 0) {
++                // Isolated processes and unknown uids have no packages and no exemption.
++                return new ThimsyUidAccess(false, true, new String[0], expiresAtMs);
++            }
++            final Set<String> selfGranted = getThimsySelfGrantedPackages();
++            for (String packageName : packages) {
++                if (selfGranted.contains(packageName)) {
++                    return new ThimsyUidAccess(false, true, packages, expiresAtMs);
++                }
++            }
++            final PackageManager userPm = uidToUserId(uid) == sUserId ? pm
++                    : context.createContextAsUser(UserHandle.getUserHandleForUid(uid), 0)
++                            .getPackageManager();
++            for (String packageName : packages) {
++                try {
++                    final ApplicationInfo ai = userPm.getApplicationInfo(packageName, 0);
++                    if ((ai.flags & (ApplicationInfo.FLAG_SYSTEM
++                            | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0) {
++                        return new ThimsyUidAccess(true, true, packages, expiresAtMs);
++                    }
++                } catch (NameNotFoundException ignored) {
++                }
++            }
++            final AppOpsManager appOps = context.getSystemService(AppOpsManager.class);
++            for (String packageName : packages) {
++                if (appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_MANAGE_EXTERNAL_STORAGE,
++                        uid, packageName) == AppOpsManager.MODE_ALLOWED) {
++                    return new ThimsyUidAccess(true, true, packages, expiresAtMs);
++                }
++            }
++            return new ThimsyUidAccess(false, true, packages, expiresAtMs);
++        } catch (RuntimeException e) {
++            if (shouldLogThimsy(uid + "|resolve")) {
++                Log.w(TAG, "Thimsy storage denylist couldn't resolve uid " + uid + ": " + e);
++            }
++            return null;
++        } finally {
++            Binder.restoreCallingIdentity(token);
++        }
++    }
++
++    /**
++     * GAMMAOS (Thimsy): a row pointed at {@code path} creates a file there, or claims the file
++     * or non-empty folder there already, which is checked like any access to it.
++     */
++    private static int getThimsyPlacementMode(@Nullable String path) {
++        if (path == null || (ThimsyStorageDenylist.getProtectedOwner(path) == null
++                && ThimsyStorageDenylist.getAmbiguousFolder(path) == null)) {
++            return THIMSY_CREATE;
++        }
++        final File file = new File(path);
++        if (!file.exists()) {
++            return THIMSY_CREATE;
++        }
++        final String[] children = file.isDirectory() ? file.list() : null;
++        return file.isDirectory() && children != null && children.length == 0
++                ? THIMSY_CREATE : THIMSY_ACCESS;
++    }
++
++    /**
++     * GAMMAOS (Thimsy): throws if the calling identity may not access the denylisted
++     * {@code path} through MediaStore. A URI grant for {@code grantUri} allows it.
++     */
++    private void enforceThimsyDenylistForProvider(@Nullable String path, @Nullable Uri grantUri,
++            boolean forWrite, String op, int mode) {
++        final int uid = mCallingIdentity.get().uid;
++        if (isThimsyStorageAccessDenied(uid, path, op, mode, grantUri, forWrite, false)) {
++            throw new SecurityException("Thimsy storage denylist refused " + op + " of " + path);
++        }
++    }
++
++    /**
++     * GAMMAOS (Thimsy): returns true if a non-exempt {@code uid} must not hold {@code uri}: an
++     * item in a denylisted folder, or a whole file collection, which a prefix grant would
++     * otherwise open up. URI grants are checked separately by the system.
++     */
++    private boolean isThimsyUriPermissionDenied(Uri uri, int match, int uid, boolean forWrite) {
++        if (isThimsyExemptSystemUid(uid) || getThimsyUidAccess(uid).exempt) {
++            return false;
++        }
++        switch (match) {
++            case IMAGES_MEDIA_ID:
++            case AUDIO_MEDIA_ID:
++            case VIDEO_MEDIA_ID:
++            case AUDIO_PLAYLISTS_ID:
++            case FILES_ID:
++            case DOWNLOADS_ID: {
++                // No row yet: refuse, so nobody can hold an id before its file exists.
++                final String path = queryThimsyItemPath(uri);
++                return path == null || isThimsyStorageAccessDenied(uid, path,
++                        "MediaStore URI permission", THIMSY_ACCESS, null, forWrite, false);
++            }
++            case IMAGES_MEDIA:
++            case AUDIO_MEDIA:
++            case VIDEO_MEDIA:
++            case AUDIO_PLAYLISTS:
++            case FILES:
++            case DOWNLOADS:
++                // The internal volume never holds shared storage files.
++                return !MediaStore.VOLUME_INTERNAL.equals(getVolumeName(uri));
++            default:
++                return false;
++        }
++    }
++
++    // GAMMAOS (Thimsy): returns true if the calling identity is exempt from the denylist.
++    private boolean isThimsyCallerExempt() {
++        final int uid = mCallingIdentity.get().uid;
++        return isThimsyExemptSystemUid(uid) || getThimsyUidAccess(uid).exempt;
++    }
++
++    // GAMMAOS (Thimsy): returns the file path of a media item, read as MediaProvider, or null.
++    @Nullable
++    private String queryThimsyItemPath(Uri uri) {
++        final LocalCallingIdentity token = clearLocalCallingIdentity();
++        // Pending and trashed rows count: they are judged by their path like any other.
++        final Bundle queryArgs = new Bundle();
++        queryArgs.putInt(QUERY_ARG_MATCH_PENDING, MATCH_INCLUDE);
++        queryArgs.putInt(QUERY_ARG_MATCH_TRASHED, MATCH_INCLUDE);
++        try (Cursor c = query(uri, new String[] {MediaColumns.DATA}, queryArgs, null, true)) {
++            return c != null && c.getCount() == 1 && c.moveToFirst() ? c.getString(0) : null;
++        } catch (RuntimeException e) {
++            return null;
++        } finally {
++            restoreLocalCallingIdentity(token);
++        }
++    }
++
++    /**
++     * GAMMAOS (Thimsy): throws if the calling identity may not use the media item {@code uri}
++     * because its file is in a denylisted folder and it holds no URI grant for it.
++     */
++    private void enforceThimsyDenylistForItem(Uri uri, int match, boolean forWrite, String op) {
++        switch (match) {
++            case AUDIO_MEDIA_ID:
++            case VIDEO_MEDIA_ID:
++            case IMAGES_MEDIA_ID:
++            case AUDIO_PLAYLISTS_ID:
++            case FILES_ID:
++            case DOWNLOADS_ID:
++                break;
++            default:
++                return;
++        }
++        if (isThimsyCallerExempt()) {
++            return;
++        }
++        enforceThimsyDenylistForProvider(queryThimsyItemPath(uri), uri, forWrite, op,
++                THIMSY_ACCESS);
++    }
++
++    /**
++     * GAMMAOS (Thimsy): returns the file path of the image or video a legacy thumbnail row
++     * belongs to, or null if it isn't a thumbnail row or its item can't be found.
++     */
++    @Nullable
++    private String queryThimsyThumbnailOwnerPath(Uri uri, int match) {
++        final String column;
++        final Uri baseUri;
++        final String volumeName = getVolumeName(uri);
++        switch (match) {
++            case IMAGES_THUMBNAILS_ID:
++                column = Images.Thumbnails.IMAGE_ID;
++                baseUri = Images.Media.getContentUri(volumeName);
++                break;
++            case VIDEO_THUMBNAILS_ID:
++                column = Video.Thumbnails.VIDEO_ID;
++                baseUri = Video.Media.getContentUri(volumeName);
++                break;
++            default:
++                return null;
++        }
++        final long itemId;
++        final LocalCallingIdentity token = clearLocalCallingIdentity();
++        try (Cursor c = queryForSingleItem(uri, new String[] {column}, null, null, null)) {
++            itemId = c.getLong(0);
++        } catch (FileNotFoundException | RuntimeException e) {
++            return null;
++        } finally {
++            restoreLocalCallingIdentity(token);
++        }
++        return queryThimsyItemPath(ContentUris.withAppendedId(baseUri, itemId));
++    }
++
++    /**
++     * GAMMAOS (Thimsy): returns the calling identity's own packages if rows in denylisted
++     * folders must be hidden from it, or null if it sees everything. Item URIs whose file
++     * isn't protected, or that the caller holds a grant for, aren't filtered.
++     */
++    @Nullable
++    private String[] getThimsyFilterPackages(@NonNull Uri uri, int match, boolean forWrite,
++            @NonNull Bundle extras) {
++        final int uid = mCallingIdentity.get().uid;
++        if (isThimsyExemptSystemUid(uid)) {
++            return null;
++        }
++        final ThimsyUidAccess access = getThimsyUidAccess(uid);
++        if (access.exempt) {
++            return null;
++        }
++        switch (match) {
++            case IMAGES_MEDIA_ID:
++            case AUDIO_MEDIA_ID:
++            case VIDEO_MEDIA_ID:
++            case AUDIO_PLAYLISTS_ID:
++            case FILES_ID:
++            case DOWNLOADS_ID: {
++                final String path = queryThimsyItemPath(uri);
++                final Uri redactedUri = extras.getParcelable(QUERY_ARG_REDACTED_URI);
++                if (!isThimsyStorageAccessDenied(uid, path, "MediaStore access", THIMSY_ACCESS,
++                        redactedUri != null ? redactedUri : uri,
++                        forWrite && redactedUri == null, false)) {
++                    return null;
++                }
++                break;
++            }
++        }
++        return access.packages;
++    }
++
++    /**
++     * GAMMAOS (Thimsy): returns a selection on the files table, or null for exempt callers,
++     * keeping only rows the calling identity may see.
++     */
++    @Nullable
++    private String getThimsyCallerVisibleSelection() {
++        if (isThimsyCallerExempt()) {
++            return null;
++        }
++        return ThimsyStorageDenylist.buildHiddenRowsSelection(
++                getThimsyUidAccess(mCallingIdentity.get().uid).packages);
++    }
++
++    /**
++     * GAMMAOS (Thimsy): appends to {@code qb} the filter hiding rows in denylisted folders, or
++     * rows derived from them, for the collection {@code match} refers to.
++     */
++    private void appendThimsyDenylistFilter(@NonNull SQLiteQueryBuilder qb, int type, int match,
++            @NonNull Uri uri, boolean forWrite, @NonNull Bundle extras) {
++        if (type == TYPE_INSERT || mThimsySkipQueryFilter.get() != null) {
++            return;
++        }
++        final String selection;
++        switch (match) {
++            case IMAGES_MEDIA_ID:
++            case IMAGES_MEDIA:
++            case AUDIO_MEDIA_ID:
++            case AUDIO_MEDIA:
++            case VIDEO_MEDIA_ID:
++            case VIDEO_MEDIA:
++            case FILES_ID:
++            case FILES:
++            case DOWNLOADS_ID:
++            case DOWNLOADS: {
++                final String[] own = getThimsyFilterPackages(uri, match, forWrite, extras);
++                selection = own == null ? null
++                        : ThimsyStorageDenylist.buildHiddenRowsSelection(own);
++                break;
++            }
++            case AUDIO_PLAYLISTS_ID:
++            case AUDIO_PLAYLISTS:
++                selection = getThimsyNotHiddenSelection("_id", uri, match, forWrite, extras,
++                        FileColumns.MEDIA_TYPE_PLAYLIST);
++                break;
++            case AUDIO_GENRES_ID_MEMBERS:
++            case AUDIO_GENRES_ALL_MEMBERS:
++                selection = getThimsyNotHiddenSelection("_id", uri, match, forWrite, extras,
++                        FileColumns.MEDIA_TYPE_AUDIO);
++                break;
++            case AUDIO_PLAYLISTS_ID_MEMBERS_ID:
++            case AUDIO_PLAYLISTS_ID_MEMBERS: {
++                final String[] own = getThimsyFilterPackages(uri, match, forWrite, extras);
++                final String hidden = own == null ? null
++                        : ThimsyStorageDenylist.buildHiddenIdsSubquery(own,
++                                FileColumns.MEDIA_TYPE_AUDIO, FileColumns.MEDIA_TYPE_PLAYLIST);
++                selection = hidden == null ? null : "audio_playlists_map.audio_id NOT IN ("
++                        + hidden + ") AND audio_playlists_map.playlist_id NOT IN (" + hidden + ")";
++                break;
++            }
++            case AUDIO_MEDIA_ID_GENRES_ID:
++            case AUDIO_MEDIA_ID_GENRES: {
++                final String[] own = getThimsyFilterPackages(uri, match, forWrite, extras);
++                selection = own == null ? null : DatabaseUtils.bindSelection("? NOT IN ("
++                        + ThimsyStorageDenylist.buildHiddenIdsSubquery(own,
++                                FileColumns.MEDIA_TYPE_AUDIO) + ")",
++                        uri.getPathSegments().get(3));
++                break;
++            }
++            case AUDIO_GENRES_ID:
++            case AUDIO_GENRES:
++                selection = getThimsyVisibleValuesSelection("_id", "genre_id", uri, match,
++                        forWrite, extras);
++                break;
++            case AUDIO_ALBUMS_ID:
++            case AUDIO_ALBUMS:
++            case AUDIO_ARTISTS_ID_ALBUMS:
++                selection = getThimsyVisibleValuesSelection("_id", "album_id", uri, match,
++                        forWrite, extras);
++                break;
++            case AUDIO_ARTISTS_ID:
++            case AUDIO_ARTISTS:
++                selection = getThimsyVisibleValuesSelection("_id", "artist_id", uri, match,
++                        forWrite, extras);
++                break;
++            case AUDIO_ALBUMART_ID:
++            case AUDIO_ALBUMART:
++                selection = getThimsyVisibleValuesSelection("album_id", "album_id", uri, match,
++                        forWrite, extras);
++                break;
++            case IMAGES_THUMBNAILS_ID:
++            case IMAGES_THUMBNAILS:
++                selection = getThimsyNotHiddenSelection("image_id", uri, match, forWrite,
++                        extras, FileColumns.MEDIA_TYPE_IMAGE);
++                break;
++            case VIDEO_THUMBNAILS_ID:
++            case VIDEO_THUMBNAILS:
++                selection = getThimsyNotHiddenSelection("video_id", uri, match, forWrite,
++                        extras, FileColumns.MEDIA_TYPE_VIDEO);
++                break;
++            default:
++                selection = null;
++                break;
++        }
++        if (selection != null) {
++            qb.appendWhereStandalone(selection);
++        }
++    }
++
++    // GAMMAOS (Thimsy): "column IN (values of filesColumn of visible files rows)", or null.
++    @Nullable
++    private String getThimsyVisibleValuesSelection(String column, String filesColumn,
++            @NonNull Uri uri, int match, boolean forWrite, @NonNull Bundle extras) {
++        final String[] own = getThimsyFilterPackages(uri, match, forWrite, extras);
++        return own == null ? null : column + " IN ("
++                + ThimsyStorageDenylist.buildVisibleValuesSubquery(filesColumn, own,
++                        FileColumns.MEDIA_TYPE_AUDIO) + ")";
++    }
++
++    // GAMMAOS (Thimsy): "column NOT IN (ids of hidden files rows)", or null.
++    @Nullable
++    private String getThimsyNotHiddenSelection(String column, @NonNull Uri uri, int match,
++            boolean forWrite, @NonNull Bundle extras, int mediaType) {
++        final String[] own = getThimsyFilterPackages(uri, match, forWrite, extras);
++        return own == null ? null : column + " NOT IN ("
++                + ThimsyStorageDenylist.buildHiddenIdsSubquery(own, mediaType) + ")";
++    }
++
+     @Keep
+     public boolean isUidAllowedAccessToDataOrObbPathForFuse(int uid, String path) {
++        // GAMMAOS (Thimsy): refuse other apps' Android/data|obb folders under the denylist.
++        if (isThimsyStorageAccessDenied(uid, path, "data/obb access", THIMSY_ACCESS)) {
++            return false;
++        }
+         final LocalCallingIdentity token =
+                 clearLocalCallingIdentity(getCachedCallingIdentityForFuse(uid));
+         try {
+diff --git a/packages/providers/MediaProvider/src/com/android/providers/media/util/ThimsyStorageDenylist.java b/packages/providers/MediaProvider/src/com/android/providers/media/util/ThimsyStorageDenylist.java
+new file mode 100644
+index 00000000000..78c624fb75d
+--- /dev/null
++++ b/packages/providers/MediaProvider/src/com/android/providers/media/util/ThimsyStorageDenylist.java
+@@ -0,0 +1,632 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.providers.media.util;
++
++import java.text.Normalizer;
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.HashSet;
++import java.util.Locale;
++import java.util.Set;
++
++/**
++ * Classifies shared-storage paths against the Thimsy storage denylist: other apps'
++ * {@code Android/data|obb|media/<pkg>} folders and a fixed set of top-level folders, on any
++ * volume. Pure string logic with no Android types, so it can be unit tested on the host.
++ *
++ * <p>Names are compared as {@link #foldName} folds them, matching how casefolded ext4/f2fs and
++ * FAT/exFAT volumes resolve them.
++ */
++public final class ThimsyStorageDenylist {
++    private ThimsyStorageDenylist() {}
++
++    /** Returned by {@link #getProtectedOwner} for a path no app may access unless exempt. */
++    public static final String NO_OWNER = "";
++
++    /**
++     * Returned by {@link #getProtectedOwner} for a path in a folder where an app may create
++     * files and folders but reach only the files it owns.
++     */
++    public static final String OWNED_FILES_ONLY = "*";
++
++    /** Top-level folders where apps may keep their own files, as in scoped storage. */
++    private static final String[] OWNED_FILES_TOP_LEVEL_FOLDERS = {
++            "DCIM", "Pictures", "Movies", "Recordings", "Documents",
++    };
++
++    /** Top-level folders no app may reach unless exempt. */
++    private static final String[] REFUSED_TOP_LEVEL_FOLDERS = { "Nano Backup" };
++
++    private static final String[] APP_DIR_CONTAINERS = { "data", "obb", "media" };
++
++    /**
++     * Chunked system property (base plus {@code _0}..{@code _4}) of extra packages GammaOS
++     * grants All files access to itself. Copy of NanoPermGrantBridge's MES_ALLOWLIST_PROP.
++     */
++    public static final String SELF_GRANTED_PACKAGES_PROP = "persist.gammaos.perm.mestorage";
++
++    /** Number of numbered chunks of {@link #SELF_GRANTED_PACKAGES_PROP}. */
++    public static final int SELF_GRANTED_PACKAGES_PROP_CHUNKS = 5;
++
++    /**
++     * Copy of NanoPermGrantBridge's PACK_IN_EMULATORS, which GammaOS grants All files access
++     * to itself. Keep the two in sync.
++     */
++    private static final String[] PACK_IN_EMULATORS = {
++            "com.retroarch.aarch64",
++            "org.ppsspp.ppsspp",
++            "com.flycast.emulator",
++            "com.dsemu.drastic",
++            "org.mupen64plusae.v3.fzurita",
++            "org.dolphinemu.dolphinemu",
++            "com.armsx2",
++            "org.azahar_emu.azahar",
++            "me.magnum.melondualds",
++            "com.rfandango.haku_x",
++            "org.vita3k.emulator",
++            "org.scummvm.scummvm",
++            "org.devmiyax.yabasanshioro2",
++    };
++
++    /**
++     * Returns {@code null} if {@code path} is not protected, {@link #OWNED_FILES_ONLY} if it is
++     * in a top-level folder where apps reach only their own files, {@link #NO_OWNER} if it is in
++     * a refused top-level folder, or the owning package's folder name if it is in an
++     * {@code Android/data|obb|media/<pkg>} folder.
++     */
++    public static String getProtectedOwner(String path) {
++        path = normalize(path);
++        if (path == null) {
++            return null;
++        }
++        final int rel = relativePathStart(path);
++        if (rel < 0 || rel >= path.length()) {
++            return null;
++        }
++        final int end1 = segmentEnd(path, rel);
++        for (String folder : OWNED_FILES_TOP_LEVEL_FOLDERS) {
++            if (segmentEquals(path, rel, end1, folder)) {
++                return OWNED_FILES_ONLY;
++            }
++        }
++        for (String folder : REFUSED_TOP_LEVEL_FOLDERS) {
++            if (segmentEquals(path, rel, end1, folder)) {
++                return NO_OWNER;
++            }
++        }
++        if (!segmentEquals(path, rel, end1, "Android") || end1 >= path.length()) {
++            return null;
++        }
++        final int start2 = end1 + 1;
++        final int end2 = segmentEnd(path, start2);
++        if (!isAppDirContainer(path, start2, end2) || end2 >= path.length()) {
++            return null;
++        }
++        final int start3 = end2 + 1;
++        final int end3 = trimmedEnd(path, start3, segmentEnd(path, start3));
++        if (end3 <= start3 || segmentEquals(path, start3, end3, ".nomedia")) {
++            return null;
++        }
++        return path.substring(start3, end3);
++    }
++
++    /**
++     * Returns true if {@code path} is {@code Android} or {@code Android/data|obb|media} at the
++     * root of a volume: folders whose rename would move protected app folders.
++     */
++    public static boolean isAppDirContainer(String path) {
++        path = normalize(path);
++        if (path == null) {
++            return false;
++        }
++        final int rel = relativePathStart(path);
++        if (rel < 0 || rel >= path.length()) {
++            return false;
++        }
++        final int end1 = segmentEnd(path, rel);
++        if (!segmentEquals(path, rel, end1, "Android")) {
++            return false;
++        }
++        if (end1 >= path.length() - 1) {
++            return true;
++        }
++        final int start2 = end1 + 1;
++        final int end2 = segmentEnd(path, start2);
++        return isAppDirContainer(path, start2, end2) && end2 >= path.length() - 1;
++    }
++
++    /**
++     * Returns true if {@code path} is a volume root, {@code Android}, {@code Android/data|obb|media}
++     * or one of the denylist's top-level folders itself: folders that hold other apps' or
++     * protected files, so deleting, renaming or moving them would take those files along.
++     */
++    public static boolean isProtectedFolderOrAncestor(String path) {
++        path = normalize(path);
++        if (path == null) {
++            return false;
++        }
++        final int rel = relativePathStart(path);
++        if (rel < 0) {
++            return false;
++        }
++        if (rel >= path.length()) {
++            return true;
++        }
++        if (isAppDirContainer(path)) {
++            return true;
++        }
++        final String owner = getProtectedOwner(path);
++        return (NO_OWNER.equals(owner) || OWNED_FILES_ONLY.equals(owner))
++                && segmentEnd(path, rel) >= path.length() - 1;
++    }
++
++    /**
++     * Returns the absolute path of the folder in {@code path} that may be a FAT 8.3 alias of a
++     * folder the denylist names, such as {@code DOCUME~1}, else null. That is the top-level
++     * folder, or the folder below a top-level {@code Android}, if its name has the form an alias
++     * of such a folder's name takes (see {@link #isShortNameAlias}).
++     */
++    public static String getAmbiguousFolder(String path) {
++        path = normalize(path);
++        if (path == null) {
++            return null;
++        }
++        final int rel = relativePathStart(path);
++        if (rel < 0 || rel >= path.length()) {
++            return null;
++        }
++        final int end1 = segmentEnd(path, rel);
++        if (getAliasTargets(path.substring(rel, end1), TOP_LEVEL_ALIAS_TARGETS).length > 0) {
++            return path.substring(0, end1);
++        }
++        if (!segmentEquals(path, rel, end1, "Android") || end1 >= path.length()) {
++            return null;
++        }
++        final int end2 = segmentEnd(path, end1 + 1);
++        return getAliasTargets(path.substring(end1 + 1, end2), APP_DIR_CONTAINERS).length > 0
++                ? path.substring(0, end2) : null;
++    }
++
++    /**
++     * Returns the names {@code folder}, as returned by {@link #getAmbiguousFolder}, may be an
++     * alias of, to be resolved against.
++     */
++    public static String[] getAliasTargets(String folder) {
++        final int rel = relativePathStart(folder);
++        final int slash = folder.lastIndexOf('/');
++        final String name = folder.substring(slash + 1);
++        if (rel >= 0 && rel < folder.length() && segmentEnd(folder, rel) < folder.length()) {
++            return getAliasTargets(name, APP_DIR_CONTAINERS);
++        }
++        return getAliasTargets(name, TOP_LEVEL_ALIAS_TARGETS);
++    }
++
++    private static final String[] TOP_LEVEL_ALIAS_TARGETS = {
++            "DCIM", "Pictures", "Movies", "Recordings", "Documents", "Nano Backup", "Android",
++    };
++
++    private static String[] getAliasTargets(String segment, String[] names) {
++        final ArrayList<String> out = new ArrayList<>();
++        for (String name : names) {
++            if (isShortNameAlias(segment, name)) {
++                out.add(name);
++            }
++        }
++        return out.toArray(new String[0]);
++    }
++
++    /**
++     * Returns true if {@code segment} has the form of a FAT 8.3 alias of a folder named
++     * {@code name}: the first letters of the upper-cased name without spaces and dots, '~' and a
++     * number, in at most 8 characters ({@code DOCUME~1}); or its first 2 letters, 4 hex digits,
++     * '~' and a digit ({@code DO1A2B~1}).
++     */
++    public static boolean isShortNameAlias(String segment, String name) {
++        final String base = name.toUpperCase(Locale.ROOT).replace(" ", "").replace(".", "");
++        final String s = segment.toUpperCase(Locale.ROOT);
++        final int tilde = s.lastIndexOf('~');
++        if (s.length() > 8 || tilde <= 0 || tilde == s.length() - 1) {
++            return false;
++        }
++        for (int i = tilde + 1; i < s.length(); i++) {
++            if (s.charAt(i) < '0' || s.charAt(i) > '9') {
++                return false;
++            }
++        }
++        final String prefix = s.substring(0, tilde);
++        final int digits = s.length() - tilde - 1;
++        if (prefix.length() == Math.min(base.length(), 8 - 1 - digits)
++                && base.startsWith(prefix)) {
++            return true;
++        }
++        final int lead = Math.min(base.length(), 2);
++        if (digits != 1 || tilde != lead + 4 || !base.startsWith(s.substring(0, lead))) {
++            return false;
++        }
++        for (int i = lead; i < tilde; i++) {
++            if (Character.digit(s.charAt(i), 16) < 0) {
++                return false;
++            }
++        }
++        return true;
++    }
++
++    /**
++     * Returns {@code name} folded the way volumes compare names: Unicode default-ignorable code
++     * points removed, trailing dots and spaces removed, canonically decomposed and case-folded.
++     * Copied, with isDefaultIgnorable and isShortNameAlias, in UriGrantsManagerService and
++     * NanoUriGrant (frameworks/base/services); keep the copies identical.
++     */
++    public static String foldName(String name) {
++        boolean ascii = true;
++        for (int i = 0; i < name.length() && ascii; i++) {
++            ascii = name.charAt(i) <= 0x7e;
++        }
++        String folded = name;
++        if (!ascii) {
++            final String nfd = Normalizer.normalize(name, Normalizer.Form.NFD);
++            final StringBuilder sb = new StringBuilder(nfd.length());
++            for (int i = 0; i < nfd.length(); ) {
++                final int cp = nfd.codePointAt(i);
++                i += Character.charCount(cp);
++                if (!isDefaultIgnorable(cp)) {
++                    sb.appendCodePoint(cp);
++                }
++            }
++            folded = sb.toString().toUpperCase(Locale.ROOT);
++        }
++        int end = folded.length();
++        while (end > 0 && (folded.charAt(end - 1) == '.' || folded.charAt(end - 1) == ' ')) {
++            end--;
++        }
++        folded = folded.substring(0, end).toLowerCase(Locale.ROOT);
++        return ascii ? folded : Normalizer.normalize(folded, Normalizer.Form.NFC);
++    }
++
++    /** Returns true for Unicode Default_Ignorable_Code_Point code points. */
++    private static boolean isDefaultIgnorable(int cp) {
++        return cp == 0x00AD || cp == 0x034F || cp == 0x061C || cp == 0x115F || cp == 0x1160
++                || cp == 0x17B4 || cp == 0x17B5 || (cp >= 0x180B && cp <= 0x180F)
++                || (cp >= 0x200B && cp <= 0x200F) || (cp >= 0x202A && cp <= 0x202E)
++                || (cp >= 0x2060 && cp <= 0x206F) || cp == 0x3164
++                || (cp >= 0xFE00 && cp <= 0xFE0F) || cp == 0xFEFF || cp == 0xFFA0
++                || (cp >= 0xFFF0 && cp <= 0xFFF8) || (cp >= 0x1BCA0 && cp <= 0x1BCA3)
++                || (cp >= 0x1D173 && cp <= 0x1D17A) || (cp >= 0xE0000 && cp <= 0xE0FFF);
++    }
++
++    /**
++     * Returns {@code path}, normalized, with {@code folder}, as returned by
++     * {@link #getAmbiguousFolder}, renamed to {@code name}.
++     */
++    public static String replaceFolder(String path, String folder, String name) {
++        final String normalized = normalize(path);
++        if (normalized == null || !normalized.startsWith(folder)) {
++            return path;
++        }
++        return folder.substring(0, folder.lastIndexOf('/') + 1) + name
++                + normalized.substring(folder.length());
++    }
++
++    /**
++     * Returns an SQL selection, for the MediaStore files table and its views, that keeps only
++     * rows an app with packages {@code ownPackages} may see: everything outside protected
++     * folders, its own files in the owned-files folders, and its own
++     * {@code Android/data|obb|media} folders. Rows are matched on their volume-relative path,
++     * which for a folder row includes the folder's own name. Only plain column comparisons are
++     * used, so rows are rejected cheaply.
++     */
++    public static String buildHiddenRowsSelection(String[] ownPackages) {
++        final ArrayList<String> refused = new ArrayList<>();
++        for (String folder : REFUSED_TOP_LEVEL_FOLDERS) {
++            addTopLevelFolder(refused, folder);
++        }
++        final ArrayList<String> ownedOnly = new ArrayList<>();
++        for (String folder : OWNED_FILES_TOP_LEVEL_FOLDERS) {
++            addTopLevelFolder(ownedOnly, folder);
++        }
++        final ArrayList<String> appDirs = new ArrayList<>();
++        for (String container : APP_DIR_CONTAINERS) {
++            appDirs.add(like(REL_PATH, "Android/" + container + "/%/%"));
++            appDirs.add("(" + like(REL_PATH, "Android/" + container + "/") + " AND " + NAME
++                    + " <> '')");
++        }
++        final ArrayList<String> ownAppDirs = new ArrayList<>();
++        final ArrayList<String> ownNames = new ArrayList<>();
++        if (ownPackages != null) {
++            for (String packageName : ownPackages) {
++                final String escaped = escapeForLike(packageName);
++                for (String container : APP_DIR_CONTAINERS) {
++                    ownAppDirs.add(like(REL_PATH, "Android/" + container + "/" + escaped + "/%"));
++                    ownAppDirs.add("(" + like(REL_PATH, "Android/" + container + "/") + " AND "
++                            + like(NAME, escaped) + ")");
++                }
++                ownNames.add("'" + packageName.replace("'", "''") + "'");
++            }
++        }
++        final String ownedOnlyHidden = ownNames.isEmpty() ? "(" + String.join(" OR ", ownedOnly)
++                + ")" : "((" + String.join(" OR ", ownedOnly) + ") AND " + OWNER + " NOT IN ("
++                + String.join(", ", ownNames) + "))";
++        final String appDirsHidden = ownAppDirs.isEmpty() ? "(" + String.join(" OR ", appDirs)
++                + ")" : "((" + String.join(" OR ", appDirs) + ") AND NOT ("
++                + String.join(" OR ", ownAppDirs) + "))";
++        return "NOT ((" + String.join(" OR ", refused) + ") OR " + ownedOnlyHidden + " OR "
++                + appDirsHidden + ")";
++    }
++
++    private static void addTopLevelFolder(ArrayList<String> out, String folder) {
++        out.add(like(REL_PATH, escapeForLike(folder) + "/%"));
++        out.add("(" + REL_PATH + " IN ('/', '') AND " + like(NAME, escapeForLike(folder)) + ")");
++    }
++
++    private static final String OWNER = "ifnull(owner_package_name, '')";
++    private static final String REL_PATH = "ifnull(relative_path, '')";
++    private static final String NAME = "ifnull(_display_name, '')";
++
++    /**
++     * Returns the protected folder {@code path} is in, lower-cased, such as {@code dcim} or
++     * {@code android/obb/com.foo}, for grouping refusal logs; or {@code path} if unprotected.
++     */
++    public static String getRefusalLogKey(String path) {
++        final String owner = getProtectedOwner(path);
++        if (owner == null) {
++            return path;
++        }
++        final String normalized = normalize(path);
++        final int rel = relativePathStart(normalized);
++        int end = segmentEnd(normalized, rel);
++        if (!owner.isEmpty() && !OWNED_FILES_ONLY.equals(owner)) {
++            end = segmentEnd(normalized, segmentEnd(normalized, end + 1) + 1);
++        }
++        return normalized.substring(rel, end).toLowerCase(Locale.ROOT);
++    }
++
++    private static String like(String column, String pattern) {
++        return column + " LIKE '" + pattern.replace("'", "''") + "' ESCAPE '\\'";
++    }
++
++    private static String escapeForLike(String value) {
++        final StringBuilder sb = new StringBuilder();
++        for (int i = 0; i < value.length(); i++) {
++            final char c = value.charAt(i);
++            if (c == '%' || c == '_' || c == '\\') {
++                sb.append('\\');
++            }
++            sb.append(c);
++        }
++        return sb.toString();
++    }
++
++    /**
++     * Returns the packages GammaOS grants All files access to itself, which therefore never
++     * exempts them: the pack-in emulators plus the comma-separated packages in
++     * {@code base} and {@code chunks}, the values of {@link #SELF_GRANTED_PACKAGES_PROP} and
++     * its numbered chunks. Parsed the way NanoPermGrantBridge.readMesAllowlist() parses them.
++     */
++    public static Set<String> parseSelfGrantedPackages(String base, String[] chunks) {
++        final Set<String> out = new HashSet<>(Arrays.asList(PACK_IN_EMULATORS));
++        final StringBuilder sb = new StringBuilder();
++        if (base != null && !base.trim().isEmpty()) {
++            sb.append(base.trim());
++        }
++        if (chunks != null) {
++            for (String chunk : chunks) {
++                final String part = chunk == null ? "" : chunk.trim();
++                if (part.isEmpty()) {
++                    continue;
++                }
++                if (sb.length() > 0 && sb.charAt(sb.length() - 1) != ',') {
++                    sb.append(',');
++                }
++                sb.append(part);
++            }
++        }
++        for (String raw : sb.toString().split(",")) {
++            final String spec = raw.trim();
++            if (!spec.isEmpty() && spec.indexOf(' ') == -1) {
++                out.add(spec);
++            }
++        }
++        return out;
++    }
++
++    /**
++     * Returns an SQL subquery of the {@code _id}s of files table rows of the given media types
++     * hidden by {@link #buildHiddenRowsSelection}, for filtering tables that reference them.
++     */
++    public static String buildHiddenIdsSubquery(String[] ownPackages, int... mediaTypes) {
++        return "SELECT _id FROM files WHERE " + mediaTypeSelection(mediaTypes) + "NOT ("
++                + buildHiddenRowsSelection(ownPackages) + ")";
++    }
++
++    /**
++     * Returns an SQL subquery of the non-null values of {@code column}, such as
++     * {@code album_id}, of the files table rows of the given media types that
++     * {@link #buildHiddenRowsSelection} keeps.
++     */
++    public static String buildVisibleValuesSubquery(String column, String[] ownPackages,
++            int... mediaTypes) {
++        return "SELECT " + column + " FROM files WHERE " + mediaTypeSelection(mediaTypes)
++                + column + " IS NOT NULL AND (" + buildHiddenRowsSelection(ownPackages) + ")";
++    }
++
++    private static String mediaTypeSelection(int[] mediaTypes) {
++        if (mediaTypes == null || mediaTypes.length == 0) {
++            return "";
++        }
++        final StringBuilder sb = new StringBuilder("media_type IN (");
++        for (int i = 0; i < mediaTypes.length; i++) {
++            sb.append(i == 0 ? "" : ", ").append(mediaTypes[i]);
++        }
++        return sb.append(") AND ").toString();
++    }
++
++    /** Returns true if {@code owner} names the same folder as package {@code packageName}. */
++    public static boolean isOwnerPackage(String owner, String packageName) {
++        return owner != null && packageName != null && owner.equalsIgnoreCase(packageName);
++    }
++
++    private static boolean isAppDirContainer(String path, int start, int end) {
++        for (String container : APP_DIR_CONTAINERS) {
++            if (segmentEquals(path, start, end, container)) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    /**
++     * Returns the index where the volume-relative path starts, {@code path.length()} for a volume
++     * root, or -1 if {@code path} is not on a shared-storage volume.
++     */
++    private static int relativePathStart(String path) {
++        if (startsWithIgnoreCase(path, 0, "/storage/")) {
++            return afterVolume(path, "/storage/".length(), true);
++        }
++        if (startsWithIgnoreCase(path, 0, "/sdcard")) {
++            return afterRoot(path, "/sdcard".length());
++        }
++        if (startsWithIgnoreCase(path, 0, "/mnt/user/")
++                || startsWithIgnoreCase(path, 0, "/mnt/pass_through/")) {
++            final int user = path.indexOf('/', 5) + 1;
++            final int userEnd = segmentEnd(path, user);
++            if (!isDigits(path, user, userEnd) || userEnd >= path.length()) {
++                return -1;
++            }
++            return afterVolume(path, userEnd + 1, false);
++        }
++        if (startsWithIgnoreCase(path, 0, "/mnt/media_rw/")) {
++            final int start = "/mnt/media_rw/".length();
++            final int end = segmentEnd(path, start);
++            return end > start ? afterRoot(path, end) : -1;
++        }
++        if (startsWithIgnoreCase(path, 0, "/data/media/")) {
++            final int start = "/data/media/".length();
++            final int end = segmentEnd(path, start);
++            return isDigits(path, start, end) ? afterRoot(path, end) : -1;
++        }
++        return -1;
++    }
++
++    /** Parses {@code emulated/<user>}, {@code self/primary} or {@code <volume>} at {@code start}. */
++    private static int afterVolume(String path, int start, boolean allowSelf) {
++        final int end = segmentEnd(path, start);
++        if (end <= start) {
++            return -1;
++        }
++        if (end - start == "emulated".length()
++                && path.regionMatches(true, start, "emulated", 0, end - start)) {
++            if (end >= path.length()) {
++                return -1;
++            }
++            final int userEnd = segmentEnd(path, end + 1);
++            return isDigits(path, end + 1, userEnd) ? afterRoot(path, userEnd) : -1;
++        }
++        if (allowSelf && end - start == "self".length()
++                && path.regionMatches(true, start, "self", 0, end - start)) {
++            if (end >= path.length()) {
++                return -1;
++            }
++            final int primaryEnd = segmentEnd(path, end + 1);
++            return segmentEquals(path, end + 1, primaryEnd, "primary")
++                    ? afterRoot(path, primaryEnd) : -1;
++        }
++        return afterRoot(path, end);
++    }
++
++    /** {@code rootEnd} is the end of the volume root; returns where the relative path starts. */
++    private static int afterRoot(String path, int rootEnd) {
++        if (rootEnd >= path.length()) {
++            return path.length();
++        }
++        return path.charAt(rootEnd) == '/' ? rootEnd + 1 : -1;
++    }
++
++    /** Collapses empty, "." and ".." segments; returns {@code path} itself if there are none. */
++    static String normalize(String path) {
++        if (path == null || path.isEmpty() || path.charAt(0) != '/') {
++            return null;
++        }
++        if (path.indexOf("//") < 0 && path.indexOf("/./") < 0 && path.indexOf("/../") < 0
++                && !path.endsWith("/.") && !path.endsWith("/..")) {
++            return path;
++        }
++        final ArrayList<String> segments = new ArrayList<>();
++        for (String segment : path.split("/")) {
++            if (segment.isEmpty() || segment.equals(".")) {
++                continue;
++            }
++            if (segment.equals("..")) {
++                if (!segments.isEmpty()) {
++                    segments.remove(segments.size() - 1);
++                }
++                continue;
++            }
++            segments.add(segment);
++        }
++        return "/" + String.join("/", segments);
++    }
++
++    private static int segmentEnd(String path, int start) {
++        final int slash = path.indexOf('/', start);
++        return slash < 0 ? path.length() : slash;
++    }
++
++    private static int trimmedEnd(String path, int start, int end) {
++        while (end > start && (path.charAt(end - 1) == '.' || path.charAt(end - 1) == ' ')) {
++            end--;
++        }
++        return end;
++    }
++
++    private static boolean segmentEquals(String path, int start, int end, String name) {
++        boolean ascii = true;
++        for (int i = start; i < end; i++) {
++            final char c = path.charAt(i);
++            if (c > 0x7e) {
++                // Only these fold to ASCII letters or vanish, so other names skip folding.
++                if (!(c == 0x212A || c == 0x017F || c == 0x0131 || (c >= 0xFB00 && c <= 0xFB06)
++                        || Character.isSurrogate(c) || isDefaultIgnorable(c))) {
++                    return false;
++                }
++                ascii = false;
++            }
++        }
++        if (!ascii) {
++            return foldName(path.substring(start, end)).equals(name.toLowerCase(Locale.ROOT));
++        }
++        end = trimmedEnd(path, start, end);
++        return end - start == name.length() && path.regionMatches(true, start, name, 0,
++                name.length());
++    }
++
++    private static boolean startsWithIgnoreCase(String path, int start, String prefix) {
++        return path.regionMatches(true, start, prefix, 0, prefix.length());
++    }
++
++    private static boolean isDigits(String path, int start, int end) {
++        if (end <= start) {
++            return false;
++        }
++        for (int i = start; i < end; i++) {
++            final char c = path.charAt(i);
++            if (c < '0' || c > '9') {
++                return false;
++            }
++        }
++        return true;
++    }
++}
+diff --git a/packages/providers/MediaProvider/tests/Android.bp b/packages/providers/MediaProvider/tests/Android.bp
+index 7fb7a7c262e..c2b94911e9a 100644
+--- a/packages/providers/MediaProvider/tests/Android.bp
++++ b/packages/providers/MediaProvider/tests/Android.bp
+@@ -238,3 +238,16 @@ filegroup {
+         "src/com/android/providers/media/library/RunOnlyOnPostsubmit.java",
+     ],
+ }
++
++// GAMMAOS (Thimsy): host unit test for the storage denylist path classifier.
++java_test_host {
++    name: "ThimsyStorageDenylistTest",
++    srcs: [
++        ":thimsy-storage-denylist-sources",
++        "host/src/**/*.java",
++    ],
++    static_libs: ["junit"],
++    test_options: {
++        unit_test: true,
++    },
++}
+diff --git a/packages/providers/MediaProvider/tests/host/src/com/android/providers/media/util/ThimsyStorageDenylistTest.java b/packages/providers/MediaProvider/tests/host/src/com/android/providers/media/util/ThimsyStorageDenylistTest.java
+new file mode 100644
+index 00000000000..86a8e4a0af7
+--- /dev/null
++++ b/packages/providers/MediaProvider/tests/host/src/com/android/providers/media/util/ThimsyStorageDenylistTest.java
+@@ -0,0 +1,370 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.providers.media.util;
++
++import static com.android.providers.media.util.ThimsyStorageDenylist.NO_OWNER;
++import static com.android.providers.media.util.ThimsyStorageDenylist.getProtectedOwner;
++import static com.android.providers.media.util.ThimsyStorageDenylist.isAppDirContainer;
++import static com.android.providers.media.util.ThimsyStorageDenylist.isOwnerPackage;
++
++import static org.junit.Assert.assertArrayEquals;
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertFalse;
++import static org.junit.Assert.assertNull;
++import static org.junit.Assert.assertTrue;
++
++import org.junit.Test;
++import org.junit.runner.RunWith;
++import org.junit.runners.JUnit4;
++
++@RunWith(JUnit4.class)
++public class ThimsyStorageDenylistTest {
++
++    private static void assertOpen(String path) {
++        assertNull(path, getProtectedOwner(path));
++    }
++
++    /** Asserts that {@code path} is in a protected top-level folder of either kind. */
++    private static void assertNoOwner(String path) {
++        final String owner = getProtectedOwner(path);
++        assertTrue(path + " -> " + owner, NO_OWNER.equals(owner)
++                || ThimsyStorageDenylist.OWNED_FILES_ONLY.equals(owner));
++    }
++
++    private static void assertOwner(String owner, String path) {
++        assertEquals(path, owner, getProtectedOwner(path));
++    }
++
++    @Test
++    public void openFoldersStayOpen() {
++        assertOpen("/storage/emulated/0");
++        assertOpen("/storage/emulated/0/");
++        assertOpen("/storage/emulated/0/ROMs/psx/game.chd");
++        assertOpen("/storage/emulated/0/Download/file.zip");
++        assertOpen("/storage/emulated/0/BIOS/scph1001.bin");
++        assertOpen("/storage/emulated/0/Music/song.mp3");
++        assertOpen("/storage/emulated/0/emulator_config");
++        assertOpen("/storage/1234-ABCD/ROMs/gba/game.gba");
++        assertOpen("/storage/1234-ABCD");
++        assertOpen("/storage/emulated/0/ROMs/DCIM/x.png");
++        assertOpen("/storage/emulated/0/DCIMX/x.png");
++        assertOpen("/storage/emulated/0/MyDocuments");
++        assertOpen("/storage/emulated/0/Nano");
++        assertOpen("/storage/emulated/0/Nano Backups");
++    }
++
++    @Test
++    public void nonStoragePathsAreNotClassified() {
++        assertOpen(null);
++        assertOpen("");
++        assertOpen("DCIM/x.png");
++        assertOpen("/storage");
++        assertOpen("/storage/emulated");
++        assertOpen("/storage/emulated/DCIM");
++        assertOpen("/storage/self");
++        assertOpen("/proc/self/DCIM");
++        assertOpen("/sdcardx/DCIM");
++    }
++
++    @Test
++    public void androidFoldersThemselvesStayOpen() {
++        assertOpen("/storage/emulated/0/Android");
++        assertOpen("/storage/emulated/0/Android/data");
++        assertOpen("/storage/emulated/0/Android/obb/");
++        assertOpen("/storage/emulated/0/Android/media");
++        assertOpen("/storage/emulated/0/Android/data/.nomedia");
++        assertOpen("/storage/emulated/0/Android/other/com.foo");
++        assertOpen("/storage/emulated/0/Androidx/data/com.foo");
++    }
++
++    @Test
++    public void topLevelFoldersAreProtected() {
++        assertNoOwner("/storage/emulated/0/DCIM");
++        assertNoOwner("/storage/emulated/0/DCIM/");
++        assertNoOwner("/storage/emulated/0/DCIM/Camera/IMG_1.jpg");
++        assertNoOwner("/storage/emulated/0/Pictures/Screenshots/a.png");
++        assertNoOwner("/storage/emulated/0/Movies/a.mp4");
++        assertNoOwner("/storage/emulated/0/Recordings/a.m4a");
++        assertNoOwner("/storage/emulated/0/Documents/a.pdf");
++        assertNoOwner("/storage/emulated/0/Nano Backup/saves.tar");
++        assertNoOwner("/storage/emulated/10/DCIM/a.jpg");
++        assertNoOwner("/storage/1234-ABCD/Pictures/a.png");
++    }
++
++    @Test
++    public void ownedFilesFoldersAndRefusedFolders() {
++        for (String folder : new String[] {"DCIM", "Pictures", "Movies", "Recordings",
++                "Documents", "dcim", "PICTURES."}) {
++            assertEquals(folder, ThimsyStorageDenylist.OWNED_FILES_ONLY,
++                    getProtectedOwner("/storage/emulated/0/" + folder + "/a.jpg"));
++        }
++        assertEquals(NO_OWNER, getProtectedOwner("/storage/emulated/0/Nano Backup/x"));
++        assertEquals(NO_OWNER, getProtectedOwner("/storage/1234-ABCD/nano backup"));
++        assertFalse(isOwnerPackage(ThimsyStorageDenylist.OWNED_FILES_ONLY, "com.foo"));
++    }
++
++    @Test
++    public void caseAndTrailingDotsAndSpacesDoNotBypass() {
++        assertNoOwner("/storage/emulated/0/dcim/a.jpg");
++        assertNoOwner("/storage/emulated/0/PICTURES");
++        assertNoOwner("/storage/emulated/0/nano backup");
++        assertNoOwner("/storage/emulated/0/NANO BACKUP/x");
++        assertNoOwner("/storage/1234-ABCD/DCIM./a.jpg");
++        assertNoOwner("/storage/1234-ABCD/DCIM .. /a.jpg");
++        assertNoOwner("/storage/emulated/0/Documents /a.pdf");
++        assertNoOwner("/storage/emulated/0/Nano BacKup/x");
++    }
++
++    @Test
++    public void otherSpellingsDoNotBypass() {
++        assertNoOwner("/storage/self/primary/DCIM/a.jpg");
++        assertNoOwner("/sdcard/DCIM/a.jpg");
++        assertNoOwner("/sdcard/Pictures");
++        assertNoOwner("/mnt/user/0/emulated/0/DCIM/a.jpg");
++        assertNoOwner("/mnt/user/0/1234-ABCD/DCIM/a.jpg");
++        assertNoOwner("/mnt/pass_through/0/emulated/0/Movies/a.mp4");
++        assertNoOwner("/mnt/media_rw/1234-ABCD/Documents/a.pdf");
++        assertNoOwner("/data/media/0/Recordings/a.m4a");
++        assertOwner("com.foo", "/mnt/user/0/emulated/0/Android/data/com.foo/x");
++    }
++
++    @Test
++    public void dotSegmentsAndDoubleSlashesDoNotBypass() {
++        assertNoOwner("/storage/emulated/0//DCIM/a.jpg");
++        assertNoOwner("/storage//emulated/0/DCIM/a.jpg");
++        assertNoOwner("/storage/emulated/0/./DCIM/a.jpg");
++        assertNoOwner("/storage/emulated/0/ROMs/../DCIM/a.jpg");
++        assertNoOwner("/storage/emulated/0/Download/../../0/Pictures/a.png");
++        assertNoOwner("/storage/emulated/0/DCIM/Camera/..");
++        assertNoOwner("/storage/emulated/0/DCIM/.");
++        assertOpen("/storage/emulated/0/DCIM/..");
++        assertOpen("/storage/emulated/0/DCIM/../ROMs/a.bin");
++        assertOwner("com.foo", "/storage/emulated/0/Android/data/x/../com.foo/files");
++    }
++
++    @Test
++    public void appFoldersReturnTheirOwner() {
++        assertOwner("com.foo", "/storage/emulated/0/Android/data/com.foo");
++        assertOwner("com.foo", "/storage/emulated/0/Android/data/com.foo/files/save.srm");
++        assertOwner("com.foo", "/storage/emulated/0/Android/obb/com.foo/main.1.com.foo.obb");
++        assertOwner("com.foo", "/storage/emulated/0/Android/media/com.foo/a.jpg");
++        assertOwner("com.foo", "/storage/1234-ABCD/Android/data/com.foo/x");
++        assertOwner("COM.Foo", "/storage/emulated/0/ANDROID/DATA/COM.Foo/x");
++        assertOwner("com.foo", "/storage/1234-ABCD/Android./obb./com.foo./x");
++        assertOwner("com.foo", "/storage/emulated/0/Android/data/com.foo/");
++    }
++
++    @Test
++    public void ownerMatchesPackagesCaseInsensitively() {
++        assertTrue(isOwnerPackage("com.foo", "com.foo"));
++        assertTrue(isOwnerPackage("COM.FOO", "com.foo"));
++        assertFalse(isOwnerPackage("com.foo", "com.foobar"));
++        assertFalse(isOwnerPackage(NO_OWNER, "com.foo"));
++        assertFalse(isOwnerPackage(null, "com.foo"));
++    }
++
++    @Test
++    public void appDirContainers() {
++        assertTrue(isAppDirContainer("/storage/emulated/0/Android"));
++        assertTrue(isAppDirContainer("/storage/emulated/0/Android/"));
++        assertTrue(isAppDirContainer("/storage/emulated/0/android/DATA"));
++        assertTrue(isAppDirContainer("/storage/1234-ABCD/Android/obb/"));
++        assertTrue(isAppDirContainer("/storage/1234-ABCD/Android/media"));
++        assertTrue(isAppDirContainer("/storage/1234-ABCD/Android./data."));
++        assertTrue(isAppDirContainer("/storage/emulated/0/ROMs/../Android/data"));
++        assertFalse(isAppDirContainer("/storage/emulated/0"));
++        assertFalse(isAppDirContainer("/storage/emulated/0/Android/data/com.foo"));
++        assertFalse(isAppDirContainer("/storage/emulated/0/Android/other"));
++        assertFalse(isAppDirContainer("/storage/emulated/0/ROMs/Android/data"));
++        assertFalse(isAppDirContainer(null));
++    }
++
++    @Test
++    public void unicodeNamesAreFoldedWithoutFalsePositives() {
++        assertOpen("/storage/emulated/0/\u30b2\u30fc\u30e0/GBA/a.gba");
++        assertOpen("/storage/emulated/0/Juegos cl\u00e1sicos/a.sfc");
++        assertOpen("/storage/emulated/0/M\u00fasica/a.mp3");
++        assertOpen("/storage/1234-ABCD/\u00c9mulateurs/a.bin");
++        assertOpen("/storage/emulated/0/PICTUR~1/a.png");
++        assertNoOwner("/storage/emulated/0/DC\u200DIM/a.jpg");
++        assertNoOwner("/storage/emulated/0/D\u00ADCIM\uFEFF/a.jpg");
++        assertNoOwner("/storage/emulated/0/DCIM./a.jpg");
++        assertNoOwner("/storage/emulated/0/dcim/a.jpg");
++        assertNoOwner("/storage/emulated/0/Picture\u017F/a.png");
++        assertNoOwner("/storage/emulated/0/Nano Bac\u212Aup/x");
++        assertNoOwner("/storage/emulated/0/DCIM\u200B./a.jpg");
++        assertOwner("com.foo", "/storage/emulated/0/Android/da\u200Bta/com.foo/x");
++        assertEquals("musica", ThimsyStorageDenylist.foldName("MUSICA. "));
++        assertEquals("m\u00fasica", ThimsyStorageDenylist.foldName("Mu\u0301sica"));
++        assertTrue(ThimsyStorageDenylist.isShortNameAlias("PICTUR~1", "Pictures"));
++        assertTrue(ThimsyStorageDenylist.isShortNameAlias("recor~12", "Recordings"));
++        assertFalse(ThimsyStorageDenylist.isShortNameAlias("\u30b2\u30fc\u30e0", "DCIM"));
++        assertFalse(ThimsyStorageDenylist.isShortNameAlias("JUEGOS~1", "Documents"));
++    }
++
++    @Test
++    public void protectedFoldersAndAncestors() {
++        assertTrue(ThimsyStorageDenylist.isProtectedFolderOrAncestor("/storage/emulated/0"));
++        assertTrue(ThimsyStorageDenylist.isProtectedFolderOrAncestor("/storage/1234-ABCD/"));
++        assertTrue(ThimsyStorageDenylist.isProtectedFolderOrAncestor("/storage/emulated/0/android"));
++        assertTrue(ThimsyStorageDenylist.isProtectedFolderOrAncestor(
++                "/storage/emulated/0/Android/obb/"));
++        assertTrue(ThimsyStorageDenylist.isProtectedFolderOrAncestor("/storage/emulated/0/DCIM"));
++        assertTrue(ThimsyStorageDenylist.isProtectedFolderOrAncestor(
++                "/storage/emulated/0/Nano Backup/"));
++        assertTrue(ThimsyStorageDenylist.isProtectedFolderOrAncestor(
++                "/storage/emulated/0/ROMs/.."));
++        assertFalse(ThimsyStorageDenylist.isProtectedFolderOrAncestor(
++                "/storage/emulated/0/DCIM/Camera"));
++        assertFalse(ThimsyStorageDenylist.isProtectedFolderOrAncestor(
++                "/storage/emulated/0/Android/data/com.foo"));
++        assertFalse(ThimsyStorageDenylist.isProtectedFolderOrAncestor("/storage/emulated/0/ROMs"));
++        assertFalse(ThimsyStorageDenylist.isProtectedFolderOrAncestor("/data/user/0"));
++    }
++
++    @Test
++    public void ambiguousFoldersAreFoundAndReplaced() {
++        final String sd = "/storage/1234-ABCD";
++        assertEquals(sd + "/PICTUR~1",
++                ThimsyStorageDenylist.getAmbiguousFolder(sd + "/PICTUR~1/a.png"));
++        assertEquals(sd + "/ANDROI~1", ThimsyStorageDenylist.getAmbiguousFolder(sd + "//ANDROI~1"));
++        assertEquals(sd + "/DOCUME~1", ThimsyStorageDenylist.getAmbiguousFolder(sd + "/DOCUME~1"));
++        assertEquals(sd + "/nanoba~2", ThimsyStorageDenylist.getAmbiguousFolder(sd + "/nanoba~2"));
++        assertEquals(sd + "/RE1A2B~1", ThimsyStorageDenylist.getAmbiguousFolder(sd + "/RE1A2B~1"));
++        assertNull(ThimsyStorageDenylist.getAmbiguousFolder("/storage/emulated/0/DC\u200DIM/a"));
++        assertNull(ThimsyStorageDenylist.getAmbiguousFolder(sd + "/PICTU~1"));
++        assertNull(ThimsyStorageDenylist.getAmbiguousFolder(sd + "/GAMES~1"));
++        assertNull(ThimsyStorageDenylist.getAmbiguousFolder(sd + "/RE1A2G~1"));
++        assertNull(ThimsyStorageDenylist.getAmbiguousFolder(sd + "/ROMs/a~1.bin"));
++        assertNull(ThimsyStorageDenylist.getAmbiguousFolder(sd + "/ROMs/\u00e9t\u00e9"));
++        assertNull(ThimsyStorageDenylist.getAmbiguousFolder(sd + "/Android/data/COMFOO~1"));
++        assertNull(ThimsyStorageDenylist.getAmbiguousFolder(sd + "/Other/da~1"));
++        assertNull(ThimsyStorageDenylist.getAmbiguousFolder(sd));
++        assertNull(ThimsyStorageDenylist.getAmbiguousFolder("/storage/emulated/0/ROMs/psx"));
++
++        assertArrayEquals(new String[] {"Pictures"},
++                ThimsyStorageDenylist.getAliasTargets(sd + "/PICTUR~1"));
++        assertArrayEquals(new String[] {"data"},
++                ThimsyStorageDenylist.getAliasTargets(sd + "/Android/DATA~1"));
++
++        final String resolved = ThimsyStorageDenylist.replaceFolder(sd + "//PICTUR~1/a.png",
++                sd + "/PICTUR~1", "Pictures");
++        assertEquals(sd + "/Pictures/a.png", resolved);
++        assertNoOwner(resolved);
++        assertOwner("com.foo", ThimsyStorageDenylist.replaceFolder(
++                sd + "/ANDROI~1/data/com.foo/x", sd + "/ANDROI~1", "Android"));
++        assertTrue(isAppDirContainer(ThimsyStorageDenylist.replaceFolder(
++                sd + "/ANDROI~1/obb", sd + "/ANDROI~1", "Android")));
++        assertEquals(sd + "/ROMs/a~1",
++                ThimsyStorageDenylist.replaceFolder(sd + "/ROMs/a~1", sd + "/PICTUR~1",
++                        "Pictures"));
++    }
++
++    @Test
++    public void hiddenRowsSelectionCoversProtectedFoldersAndOwnPackages() {
++        final String none = ThimsyStorageDenylist.buildHiddenRowsSelection(new String[0]);
++        assertTrue(none.startsWith("NOT (("));
++        assertFalse(none.contains("AND NOT"));
++        for (String pattern : new String[] {"'DCIM/%'", "'Pictures/%'", "'Movies/%'",
++                "'Recordings/%'", "'Documents/%'", "'Nano Backup/%'", "'Android/data/%/%'",
++                "'Android/obb/%/%'", "'Android/media/%/%'"}) {
++            assertTrue(pattern, none.contains(pattern));
++        }
++        assertTrue(none.contains("ifnull(relative_path, '') IN ('/', '')"));
++        assertFalse(none.contains("||"));
++
++        final String own = ThimsyStorageDenylist.buildHiddenRowsSelection(
++                new String[] {"com.my_app", "it's"});
++        assertTrue(own.contains("AND NOT ("));
++        assertTrue(own.contains("'Android/media/com.my\\_app/%' ESCAPE '\\'"));
++        assertTrue(own.contains("'Android/obb/com.my\\_app/%'"));
++        assertTrue(own.contains("'Android/data/it''s/%'"));
++        assertEquals(count(own, '('), count(own, ')'));
++    }
++
++    private static int count(String s, char c) {
++        int n = 0;
++        for (int i = 0; i < s.length(); i++) {
++            if (s.charAt(i) == c) {
++                n++;
++            }
++        }
++        return n;
++    }
++
++    @Test
++    public void refusalLogKeysGroupByProtectedFolder() {
++        assertEquals("dcim",
++                ThimsyStorageDenylist.getRefusalLogKey("/storage/emulated/0/DCIM/Camera/a.jpg"));
++        assertEquals("nano backup",
++                ThimsyStorageDenylist.getRefusalLogKey("/storage/1234-ABCD/Nano Backup"));
++        assertEquals("android/data/com.foo", ThimsyStorageDenylist.getRefusalLogKey(
++                "/storage/emulated/0/Android/data/com.foo/files/x"));
++        assertEquals("android/obb/com.foo", ThimsyStorageDenylist.getRefusalLogKey(
++                "/storage/emulated/0/Android/obb/com.foo"));
++        assertEquals("/storage/emulated/0/ROMs/a",
++                ThimsyStorageDenylist.getRefusalLogKey("/storage/emulated/0/ROMs/a"));
++    }
++
++    @Test
++    public void selfGrantedPackagesIncludePackInsAndPropChunks() {
++        final java.util.Set<String> none =
++                ThimsyStorageDenylist.parseSelfGrantedPackages("", new String[5]);
++        assertEquals(12, none.size());
++        assertTrue(none.contains("com.retroarch.aarch64"));
++        assertTrue(none.contains("org.scummvm.scummvm"));
++
++        final java.util.Set<String> some = ThimsyStorageDenylist.parseSelfGrantedPackages(
++                " com.a , com.b", new String[] {"com.c", "", null, "com.d,,bad name", " com.e"});
++        for (String pkg : new String[] {"com.a", "com.b", "com.c", "com.d", "com.e"}) {
++            assertTrue(pkg, some.contains(pkg));
++        }
++        assertFalse(some.contains("bad name"));
++        assertFalse(some.contains(""));
++        assertEquals(17, some.size());
++
++        final java.util.Set<String> joined = ThimsyStorageDenylist.parseSelfGrantedPackages(
++                "com.x,", new String[] {"com.y"});
++        assertTrue(joined.contains("com.x"));
++        assertTrue(joined.contains("com.y"));
++        assertEquals("persist.gammaos.perm.mestorage",
++                ThimsyStorageDenylist.SELF_GRANTED_PACKAGES_PROP);
++        assertEquals(5, ThimsyStorageDenylist.SELF_GRANTED_PACKAGES_PROP_CHUNKS);
++    }
++
++    @Test
++    public void subqueriesWrapTheHiddenRowsSelection() {
++        final String[] own = {"com.me"};
++        final String rows = ThimsyStorageDenylist.buildHiddenRowsSelection(own);
++        assertEquals("SELECT _id FROM files WHERE NOT (" + rows + ")",
++                ThimsyStorageDenylist.buildHiddenIdsSubquery(own));
++        assertEquals("SELECT _id FROM files WHERE media_type IN (2, 4) AND NOT (" + rows + ")",
++                ThimsyStorageDenylist.buildHiddenIdsSubquery(own, 2, 4));
++        assertEquals("SELECT album_id FROM files WHERE media_type IN (2) AND album_id IS NOT NULL"
++                + " AND (" + rows + ")",
++                ThimsyStorageDenylist.buildVisibleValuesSubquery("album_id", own, 2));
++    }
++
++    @Test
++    public void normalizeLeavesCleanPathsUntouched() {
++        final String path = "/storage/emulated/0/ROMs/psx/game.chd";
++        assertTrue(path == ThimsyStorageDenylist.normalize(path));
++        assertEquals("/storage/emulated/0/DCIM",
++                ThimsyStorageDenylist.normalize("/storage/emulated/0/x/..//DCIM/."));
++        assertEquals("/", ThimsyStorageDenylist.normalize("/../.."));
++    }
++}
+diff --git a/packages/services/Mtp/src/com/android/mtp/MtpService.java b/packages/services/Mtp/src/com/android/mtp/MtpService.java
+index 7301f4d70ab..d6962f52a19 100644
+--- a/packages/services/Mtp/src/com/android/mtp/MtpService.java
++++ b/packages/services/Mtp/src/com/android/mtp/MtpService.java
+@@ -55,6 +55,10 @@ public class MtpService extends Service {
+     private static final String TAG = "MtpService";
+     private static final boolean LOGD = false;
+ 
++    // Thimsy: the manufacturer the MTP DeviceInfo reports (Build.MANUFACTURER is "unknown" on the Cube and
++    // other things read it, so only the MTP string is set here); the model stays Build.MODEL.
++    static final String MTP_MANUFACTURER = "Thimsy";
++
+     // We restrict PTP to these subdirectories
+     private static final String[] PTP_DIRECTORIES = new String[] {
+         Environment.DIRECTORY_DCIM,
+@@ -197,7 +201,7 @@ public class MtpService extends Service {
+ 
+             final MtpServer server =
+                     new MtpServer(database, fd, mPtpMode,
+-                            new OnServerTerminated(), Build.MANUFACTURER,
++                            new OnServerTerminated(), MTP_MANUFACTURER,
+                             Build.MODEL, "1.0");
+             database.setServer(server);
+             sServerHolder = new ServerHolder(server, database);
+diff --git a/system/core/healthd/Android.bp b/system/core/healthd/Android.bp
+index 2425c87741a..781ecf983fc 100644
+--- a/system/core/healthd/Android.bp
++++ b/system/core/healthd/Android.bp
+@@ -7,6 +7,14 @@ cc_defaults {
+     cflags: ["-Wall", "-Werror"],
+     vendor_available: true,
+     recovery_available: true,
++    // For the host build of libbatterymonitor_rescan_test.
++    host_supported: true,
++    target: {
++        host: {
++            // glibc marks write() warn_unused_result; dumpState() ignores it, as bionic allows.
++            cflags: ["-Wno-unused-result"],
++        },
++    },
+     export_include_dirs: ["include"],
+     shared_libs: [
+         "libutils",
+@@ -70,6 +78,7 @@ cc_library_headers {
+     name: "libhealthd_headers",
+     vendor_available: true,
+     recovery_available: true,
++    host_supported: true,
+     export_include_dirs: ["include"],
+     header_libs: ["libbatteryservice_headers"],
+     export_header_lib_headers: ["libbatteryservice_headers"],
+@@ -311,6 +320,33 @@ cc_test {
+     ],
+ }
+ 
++cc_test {
++    name: "libbatterymonitor_rescan_test",
++    host_supported: true,
++    srcs: ["BatteryMonitor_rescan_test.cpp"],
++    cflags: ["-Wall", "-Werror"],
++    static_libs: [
++        "libbatterymonitor",
++        "android.hardware.health-V3-ndk",
++    ],
++    shared_libs: [
++        "libbase",
++        "libbinder_ndk",
++        "libcutils",
++        "libhidlbase",
++        "liblog",
++        "libutils",
++        "android.hardware.health@2.0",
++        "android.hardware.health@2.1",
++    ],
++    test_suites: ["general-tests"],
++    target: {
++        darwin: {
++            enabled: false,
++        },
++    },
++}
++
+ cc_test {
+     name: "libhealthd_charger_test",
+     defaults: ["charger_defaults"],
+@@ -318,6 +354,12 @@ cc_test {
+         "AnimationParser_test.cpp",
+         "healthd_mode_charger_test.cpp"
+     ],
++    // The Light HAL the charger blanks the backlight with (healthd_mode_charger.cpp), as for charger.
++    shared_libs: [
++        "android.hardware.light@2.0",
++        "android.hardware.light-V2-ndk",
++        "libbinder_ndk",
++    ],
+     static_libs: [
+         "android.hardware.health@1.0",
+         "android.hardware.health@2.0",
+diff --git a/system/core/healthd/BatteryMonitor.cpp b/system/core/healthd/BatteryMonitor.cpp
+index fef9838e601..98a99124d80 100644
+--- a/system/core/healthd/BatteryMonitor.cpp
++++ b/system/core/healthd/BatteryMonitor.cpp
+@@ -45,7 +45,7 @@
+ #include <utils/Vector.h>
+ 
+ #define POWER_SUPPLY_SUBSYSTEM "power_supply"
+-#define POWER_SUPPLY_SYSFS_PATH "/sys/class/" POWER_SUPPLY_SUBSYSTEM
++#define POWER_SUPPLY_SYSFS_PATH gPowerSupplySysfsPath
+ #define FAKE_BATTERY_CAPACITY 42
+ #define FAKE_BATTERY_TEMPERATURE 424
+ #define MILLION 1.0e6
+@@ -109,6 +109,13 @@ void translateToHidl(const ::aidl::android::hardware::health::HealthInfo& in,
+ 
+ namespace android {
+ 
++static const char* gPowerSupplySysfsPath = "/sys/class/" POWER_SUPPLY_SUBSYSTEM;
++
++// For BatteryMonitor_rescan_test only: points the scans at a fake sysfs tree.
++void BatteryMonitorSetPowerSupplyPathForTest(const char* path) {
++    gPowerSupplySysfsPath = path;
++}
++
+ template <typename T>
+ struct SysfsStringEnumMap {
+     const char* s;
+@@ -362,6 +369,19 @@ static bool isScopedPowerSupply(const char* name) {
+ }
+ 
+ void BatteryMonitor::updateValues(void) {
++    // init() scans once. The off-mode charger can start before a battery driver that is a vendor
++    // module (the RG Cube's), so until a battery turns up every update looks again. The kernel
++    // lists the battery before it adds its files, so a scan can find it without its status or
++    // capacity: the scans go on until both are known.
++    if (mHealthdConfig != nullptr &&
++        (!mBatteryDevicePresent || mHealthdConfig->batteryStatusPath.empty() ||
++         mHealthdConfig->batteryCapacityPath.empty())) {
++        const bool wasPresent = mBatteryDevicePresent;
++        scanPowerSupplies(false);
++        if (!wasPresent && mBatteryDevicePresent)
++            KLOG_WARNING(LOG_TAG, "battery appeared after start\n");
++    }
++
+     initHealthInfo(mHealthInfo.get());
+ 
+     if (!mHealthdConfig->batteryPresentPath.empty())
+@@ -800,14 +820,16 @@ void BatteryMonitor::dumpState(int fd) {
+     }
+ }
+ 
+-void BatteryMonitor::init(struct healthd_config *hc) {
++// Finds the chargers and the battery under POWER_SUPPLY_SYSFS_PATH. Battery paths already set (by
++// the board's healthd_config, or by an earlier scan) are kept, as init() always did, and so is a
++// battery an earlier scan found: a later scan only fills in the paths it lacked.
++void BatteryMonitor::scanPowerSupplies(bool logErrors) {
+     String8 path;
+-    char pval[PROPERTY_VALUE_MAX];
++    mChargerNames.clear();
+ 
+-    mHealthdConfig = hc;
+     std::unique_ptr<DIR, decltype(&closedir)> dir(opendir(POWER_SUPPLY_SYSFS_PATH), closedir);
+     if (dir == NULL) {
+-        KLOG_ERROR(LOG_TAG, "Could not open %s\n", POWER_SUPPLY_SYSFS_PATH);
++        if (logErrors) KLOG_ERROR(LOG_TAG, "Could not open %s\n", POWER_SUPPLY_SYSFS_PATH);
+     } else {
+         struct dirent* entry;
+ 
+@@ -818,9 +840,9 @@ void BatteryMonitor::init(struct healthd_config *hc) {
+                 continue;
+ 
+             std::vector<String8>::iterator itIgnoreName =
+-                    find(hc->ignorePowerSupplyNames.begin(), hc->ignorePowerSupplyNames.end(),
+-                         String8(name));
+-            if (itIgnoreName != hc->ignorePowerSupplyNames.end())
++                    find(mHealthdConfig->ignorePowerSupplyNames.begin(),
++                         mHealthdConfig->ignorePowerSupplyNames.end(), String8(name));
++            if (itIgnoreName != mHealthdConfig->ignorePowerSupplyNames.end())
+                 continue;
+ 
+             // Look for "type" file in each subdirectory
+@@ -1024,6 +1046,13 @@ void BatteryMonitor::init(struct healthd_config *hc) {
+             }
+         }
+     }
++}
++
++void BatteryMonitor::init(struct healthd_config *hc) {
++    char pval[PROPERTY_VALUE_MAX];
++
++    mHealthdConfig = hc;
++    scanPowerSupplies(true);
+ 
+     // Typically the case for devices which do not have a battery and
+     // and are always plugged into AC mains.
+diff --git a/system/core/healthd/BatteryMonitor_rescan_test.cpp b/system/core/healthd/BatteryMonitor_rescan_test.cpp
+new file mode 100644
+index 00000000000..88e0b8f349b
+--- /dev/null
++++ b/system/core/healthd/BatteryMonitor_rescan_test.cpp
+@@ -0,0 +1,189 @@
++/*
++ * Copyright (C) 2026 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// BatteryMonitor against a fake /sys/class/power_supply: a battery registered after init() (a
++// vendor module loading beside the off-mode charger) is found by a later update.
++
++#include <string.h>
++#include <sys/stat.h>
++
++#include <string>
++
++#include <aidl/android/hardware/health/HealthInfo.h>
++#include <android-base/file.h>
++#include <cutils/klog.h>
++#include <gtest/gtest.h>
++#include <healthd/BatteryMonitor.h>
++
++namespace android {
++void BatteryMonitorSetPowerSupplyPathForTest(const char* path);
++}  // namespace android
++
++static int gAppearedLogs = 0;
++
++#if !defined(__ANDROID__)
++// The host libcutils has no kernel log.
++void klog_write(int, const char* fmt, ...) {
++    if (strstr(fmt, "battery appeared after start")) gAppearedLogs++;
++}
++#endif
++
++using aidl::android::hardware::health::BatteryStatus;
++using android::BatteryMonitor;
++using android::base::WriteStringToFile;
++
++namespace {
++
++class BatteryMonitorRescanTest : public ::testing::Test {
++  protected:
++    void SetUp() override { android::BatteryMonitorSetPowerSupplyPathForTest(root_.path); }
++    void TearDown() override {
++        android::BatteryMonitorSetPowerSupplyPathForTest("/sys/class/power_supply");
++    }
++
++    std::string Dir(const std::string& name) { return std::string(root_.path) + "/" + name; }
++
++    void AddSupply(const std::string& name, const std::string& type) {
++        ASSERT_EQ(0, mkdir(Dir(name).c_str(), 0755));
++        Set(name, "type", type);
++    }
++
++    void Set(const std::string& name, const std::string& attr, const std::string& value) {
++        ASSERT_TRUE(WriteStringToFile(value + "\n", Dir(name) + "/" + attr));
++    }
++
++    void AddBattery(const std::string& name, const std::string& status, int capacity) {
++        AddSupply(name, "Battery");
++        Set(name, "status", status);
++        Set(name, "capacity", std::to_string(capacity));
++        Set(name, "present", "1");
++    }
++
++    void AddUsb(bool online) {
++        AddSupply("usb", "USB");
++        Set("usb", "online", online ? "1" : "0");
++    }
++
++    TemporaryDir root_;
++    healthd_config config_{};
++    BatteryMonitor monitor_;
++};
++
++TEST_F(BatteryMonitorRescanTest, BatteryAfterInitIsFound) {
++    monitor_.init(&config_);
++    monitor_.updateValues();
++    EXPECT_EQ(BatteryStatus::UNKNOWN, monitor_.getHealthInfo().batteryStatus);
++    EXPECT_EQ(0, monitor_.getHealthInfo().batteryLevel);
++    EXPECT_FALSE(monitor_.isChargerOnline());
++    EXPECT_TRUE(config_.batteryCapacityPath.empty());
++
++    AddUsb(true);
++    AddBattery("battery", "Charging", 50);
++    monitor_.updateValues();
++    EXPECT_EQ(BatteryStatus::CHARGING, monitor_.getHealthInfo().batteryStatus);
++    EXPECT_EQ(50, monitor_.getHealthInfo().batteryLevel);
++    EXPECT_TRUE(monitor_.getHealthInfo().batteryPresent);
++    EXPECT_TRUE(monitor_.getHealthInfo().chargerUsbOnline);
++    EXPECT_EQ(Dir("battery") + "/capacity", std::string(config_.batteryCapacityPath.c_str()));
++}
++
++TEST_F(BatteryMonitorRescanTest, FoundBatteryIsKept) {
++    monitor_.init(&config_);
++    AddBattery("battery", "Charging", 50);
++    monitor_.updateValues();
++    ASSERT_EQ(50, monitor_.getHealthInfo().batteryLevel);
++
++    // Once found, the paths stay: a second battery does not replace the first.
++    AddBattery("battery2", "Discharging", 10);
++    Set("battery", "capacity", "51");
++    monitor_.updateValues();
++    monitor_.updateValues();
++    EXPECT_EQ(51, monitor_.getHealthInfo().batteryLevel);
++    EXPECT_EQ(BatteryStatus::CHARGING, monitor_.getHealthInfo().batteryStatus);
++    EXPECT_EQ(Dir("battery") + "/status", std::string(config_.batteryStatusPath.c_str()));
++}
++
++TEST_F(BatteryMonitorRescanTest, BatteryAtInitNeedsNoRescan) {
++    AddBattery("battery", "Full", 100);
++    AddUsb(false);
++    monitor_.init(&config_);
++    monitor_.updateValues();
++    EXPECT_EQ(BatteryStatus::FULL, monitor_.getHealthInfo().batteryStatus);
++    EXPECT_EQ(100, monitor_.getHealthInfo().batteryLevel);
++    EXPECT_FALSE(monitor_.isChargerOnline());
++
++    Set("usb", "online", "1");
++    monitor_.updateValues();
++    EXPECT_TRUE(monitor_.getHealthInfo().chargerUsbOnline);
++}
++
++TEST_F(BatteryMonitorRescanTest, ChargerOnlineFollowsRescans) {
++    monitor_.init(&config_);
++    AddUsb(true);
++    // Many updates while no battery, each rescanning.
++    for (int i = 0; i < 5; i++) monitor_.updateValues();
++    EXPECT_TRUE(monitor_.getHealthInfo().chargerUsbOnline);
++    EXPECT_FALSE(monitor_.getHealthInfo().chargerAcOnline);
++    Set("usb", "online", "0");
++    monitor_.updateValues();
++    EXPECT_FALSE(monitor_.isChargerOnline());
++}
++
++TEST_F(BatteryMonitorRescanTest, BatteryFilesAfterItsFolderAreFound) {
++    monitor_.init(&config_);
++    const int logsBefore = gAppearedLogs;
++
++    // The kernel lists the battery before it adds the rest of its files.
++    AddSupply("battery", "Battery");
++    monitor_.updateValues();
++    EXPECT_TRUE(monitor_.getHealthInfo().batteryPresent);
++    EXPECT_EQ(BatteryStatus::UNKNOWN, monitor_.getHealthInfo().batteryStatus);
++    EXPECT_TRUE(config_.batteryStatusPath.empty());
++    EXPECT_TRUE(config_.batteryCapacityPath.empty());
++
++    Set("battery", "status", "Charging");
++    Set("battery", "capacity", "50");
++    monitor_.updateValues();
++    EXPECT_EQ(BatteryStatus::CHARGING, monitor_.getHealthInfo().batteryStatus);
++    EXPECT_EQ(50, monitor_.getHealthInfo().batteryLevel);
++    EXPECT_EQ(Dir("battery") + "/status", std::string(config_.batteryStatusPath.c_str()));
++    EXPECT_EQ(Dir("battery") + "/capacity", std::string(config_.batteryCapacityPath.c_str()));
++#if !defined(__ANDROID__)
++    EXPECT_EQ(logsBefore + 1, gAppearedLogs);
++#else
++    (void)logsBefore;
++#endif
++
++    // With status and capacity known the scans stop: a file added later is not looked for.
++    Set("battery", "present", "1");
++    monitor_.updateValues();
++    EXPECT_TRUE(config_.batteryPresentPath.empty());
++    EXPECT_TRUE(monitor_.getHealthInfo().batteryPresent);
++}
++
++TEST_F(BatteryMonitorRescanTest, BoardPathsAreKept) {
++    const std::string board = Dir("board_capacity");
++    ASSERT_TRUE(WriteStringToFile("77\n", board));
++    config_.batteryCapacityPath = board.c_str();
++    monitor_.init(&config_);
++    AddBattery("battery", "Charging", 50);
++    monitor_.updateValues();
++    EXPECT_EQ(board, std::string(config_.batteryCapacityPath.c_str()));
++    EXPECT_EQ(77, monitor_.getHealthInfo().batteryLevel);
++    EXPECT_EQ(BatteryStatus::CHARGING, monitor_.getHealthInfo().batteryStatus);
++}
++
++}  // namespace
+diff --git a/system/core/healthd/healthd_draw.cpp b/system/core/healthd/healthd_draw.cpp
+index 8ed9fb05093..0da20285663 100644
+--- a/system/core/healthd/healthd_draw.cpp
++++ b/system/core/healthd/healthd_draw.cpp
+@@ -261,13 +261,17 @@ HealthdDraw::HealthdDraw(animation* anim)
+ 
+ HealthdDraw::~HealthdDraw() {}
+ 
++bool HealthdDraw::ShowsUnknown(const animation* anim) {
++    return anim->cur_status == BATTERY_STATUS_UNKNOWN || anim->cur_level < 0 ||
++           anim->num_frames == 0;
++}
++
+ void HealthdDraw::redraw_screen(const animation* batt_anim, GRSurface* surf_unknown) {
+     if (!graphics_available) return;
+     clear_screen();
+ 
+     /* try to display *something* */
+-    if (batt_anim->cur_status == BATTERY_STATUS_UNKNOWN || batt_anim->cur_level < 0 ||
+-        batt_anim->num_frames == 0)
++    if (ShowsUnknown(batt_anim))
+         draw_unknown(surf_unknown);
+     else
+         draw_battery(batt_anim);
+diff --git a/system/core/healthd/healthd_draw.h b/system/core/healthd/healthd_draw.h
+index f2657643182..229adf7601a 100644
+--- a/system/core/healthd/healthd_draw.h
++++ b/system/core/healthd/healthd_draw.h
+@@ -45,6 +45,9 @@ class HealthdDraw {
+ 
+   static std::unique_ptr<HealthdDraw> Create(animation *anim);
+ 
++  // Whether redraw_screen() draws the unknown-battery picture for this animation state.
++  static bool ShowsUnknown(const animation* anim);
++
+  protected:
+   virtual void clear_screen();
+ 
+diff --git a/system/core/healthd/healthd_mode_charger.cpp b/system/core/healthd/healthd_mode_charger.cpp
+index 50cd906dc5f..026fa2b4851 100644
+--- a/system/core/healthd/healthd_mode_charger.cpp
++++ b/system/core/healthd/healthd_mode_charger.cpp
+@@ -912,8 +912,15 @@ void Charger::OnHeartbeat() {
+ }
+ 
+ void Charger::OnHealthInfoChanged(const ChargerHealthInfo& health_info) {
+-    if (!have_battery_state_) {
++    // The first real reading after an unknown one restarts the animation, so a "?" drawn (or
++    // blanked) while the battery driver was still loading gives way to the level. Only the first:
++    // a status read that fails now and then would otherwise light the screen at each recovery.
++    const bool known = health_info.battery_status != BatteryStatus::UNKNOWN;
++    const bool became_known = have_battery_state_ && !had_known_status_ && known;
++    if (known) had_known_status_ = true;
++    if (!have_battery_state_ || became_known) {
+         have_battery_state_ = true;
++        idle_blanked_ = false;
+         next_screen_transition_ = curr_time_ms() - 1;
+         RequestDisableSuspend();
+         reset_animation(&batt_anim_);
+diff --git a/system/core/healthd/healthd_mode_charger_test.cpp b/system/core/healthd/healthd_mode_charger_test.cpp
+index b7aace302df..71863e542e4 100644
+--- a/system/core/healthd/healthd_mode_charger_test.cpp
++++ b/system/core/healthd/healthd_mode_charger_test.cpp
+@@ -15,6 +15,7 @@
+  */
+ 
+ #include <sysexits.h>
++#include <time.h>
+ #include <unistd.h>
+ 
+ #include <iostream>
+@@ -28,6 +29,7 @@
+ #include <gtest/gtest.h>
+ #include <health/utils.h>
+ 
++#include "healthd_draw.h"
+ #include "healthd_mode_charger_hidl.h"
+ 
+ using android::hardware::Return;
+@@ -179,4 +181,120 @@ TEST(ChargerLoadAnimationRes, Product) {
+     ForkTest("product", std::bind(&ExpectChargerResAt, "/product/etc/res/images/"));
+ }
+ 
++
++// A battery read as unknown at first (its driver still loading) and then known.
++
++class FakeChargerConfiguration : public ChargerConfigurationInterface {
++  public:
++    std::optional<bool> ChargerShouldKeepScreenOn() override { return std::nullopt; }
++    bool ChargerIsOnline() override { return true; }
++    void ChargerInitConfig(healthd_config*) override {}
++    int ChargerRegisterEvent(int, BoundFunction, EventWakeup) override { return 0; }
++    bool ChargerEnableSuspend() override { return false; }
++};
++
++class ChargerTestPeer {
++  public:
++    explicit ChargerTestPeer(Charger* charger) : charger_(charger) {
++        charger_->InitDefaultAnimationFrames();
++        charger_->batt_anim_.frames = charger_->owned_frames_.data();
++        charger_->batt_anim_.num_frames = charger_->owned_frames_.size();
++    }
++    const animation& anim() const { return charger_->batt_anim_; }
++    int64_t next_screen_transition() const { return charger_->next_screen_transition_; }
++    bool idle_blanked() const { return charger_->idle_blanked_; }
++
++    // What UpdateScreenState() takes from the health info as an animation starts, before it draws.
++    void LatchAsAnimationStarts() {
++        charger_->batt_anim_.cur_level = charger_->health_info_.battery_level;
++        charger_->batt_anim_.cur_status = static_cast<int>(charger_->health_info_.battery_status);
++    }
++
++    // The state UpdateScreenState() leaves once the animation's cycles are over and it blanked.
++    void FinishAnimation() {
++        charger_->batt_anim_.cur_cycle = 0;
++        charger_->batt_anim_.cur_frame = 0;
++        charger_->batt_anim_.run = false;
++        charger_->next_screen_transition_ = -1;
++        charger_->screen_blanked_ = true;
++        charger_->idle_blanked_ = true;
++    }
++
++  private:
++    Charger* charger_;
++};
++
++static int64_t NowMs() {
++    timespec tm;
++    clock_gettime(CLOCK_MONOTONIC, &tm);
++    return tm.tv_sec * 1000LL + tm.tv_nsec / 1000000LL;
++}
++
++using aidl::android::hardware::health::BatteryStatus;
++
++TEST(ChargerBatteryAppears, UnknownThenChargingRestartsAnimation) {
++    FakeChargerConfiguration config;
++    Charger charger(&config);
++    ChargerTestPeer peer(&charger);
++
++    charger.OnHealthInfoChanged({.battery_level = 0, .battery_status = BatteryStatus::UNKNOWN});
++    peer.LatchAsAnimationStarts();
++    EXPECT_TRUE(HealthdDraw::ShowsUnknown(&peer.anim()));
++    peer.FinishAnimation();
++
++    charger.OnHealthInfoChanged({.battery_level = 50, .battery_status = BatteryStatus::CHARGING});
++    EXPECT_TRUE(peer.anim().run);
++    EXPECT_EQ(0, peer.anim().cur_cycle);
++    EXPECT_EQ(0, peer.anim().cur_frame);
++    EXPECT_NE(-1, peer.next_screen_transition());
++    EXPECT_LE(peer.next_screen_transition(), NowMs());
++    EXPECT_FALSE(peer.idle_blanked());
++    peer.LatchAsAnimationStarts();
++    EXPECT_EQ(50, peer.anim().cur_level);
++    EXPECT_FALSE(HealthdDraw::ShowsUnknown(&peer.anim()));
++}
++
++TEST(ChargerBatteryAppears, StillUnknownDoesNotRestart) {
++    FakeChargerConfiguration config;
++    Charger charger(&config);
++    ChargerTestPeer peer(&charger);
++
++    charger.OnHealthInfoChanged({.battery_level = 0, .battery_status = BatteryStatus::UNKNOWN});
++    peer.FinishAnimation();
++    charger.OnHealthInfoChanged({.battery_level = 0, .battery_status = BatteryStatus::UNKNOWN});
++    EXPECT_FALSE(peer.anim().run);
++    EXPECT_EQ(-1, peer.next_screen_transition());
++}
++
++TEST(ChargerBatteryAppears, LaterUnknownReadingDoesNotRestart) {
++    FakeChargerConfiguration config;
++    Charger charger(&config);
++    ChargerTestPeer peer(&charger);
++
++    charger.OnHealthInfoChanged({.battery_level = 0, .battery_status = BatteryStatus::UNKNOWN});
++    charger.OnHealthInfoChanged({.battery_level = 50, .battery_status = BatteryStatus::CHARGING});
++    peer.FinishAnimation();
++
++    // A status read that fails now and then must not light the screen at each recovery.
++    for (int i = 0; i < 3; i++) {
++        charger.OnHealthInfoChanged({.battery_level = 50, .battery_status = BatteryStatus::UNKNOWN});
++        charger.OnHealthInfoChanged({.battery_level = 50, .battery_status = BatteryStatus::CHARGING});
++    }
++    EXPECT_FALSE(peer.anim().run);
++    EXPECT_EQ(-1, peer.next_screen_transition());
++    EXPECT_TRUE(peer.idle_blanked());
++}
++
++TEST(ChargerBatteryAppears, KnownUpdateDoesNotRestart) {
++    FakeChargerConfiguration config;
++    Charger charger(&config);
++    ChargerTestPeer peer(&charger);
++
++    charger.OnHealthInfoChanged({.battery_level = 50, .battery_status = BatteryStatus::CHARGING});
++    peer.FinishAnimation();
++    charger.OnHealthInfoChanged({.battery_level = 51, .battery_status = BatteryStatus::CHARGING});
++    EXPECT_FALSE(peer.anim().run);
++    EXPECT_EQ(-1, peer.next_screen_transition());
++}
++
+ }  // namespace android
+diff --git a/system/core/healthd/include/healthd/BatteryMonitor.h b/system/core/healthd/include/healthd/BatteryMonitor.h
+index b30458d3cc4..9d577f332c0 100644
+--- a/system/core/healthd/include/healthd/BatteryMonitor.h
++++ b/system/core/healthd/include/healthd/BatteryMonitor.h
+@@ -93,6 +93,8 @@ class BatteryMonitor {
+                           const struct healthd_config& healthd_config);
+ 
+   private:
++    void scanPowerSupplies(bool logErrors);
++
+     struct healthd_config *mHealthdConfig;
+     Vector<String8> mChargerNames;
+     bool mBatteryDevicePresent;
+diff --git a/system/core/healthd/include_charger/charger/healthd_mode_charger.h b/system/core/healthd/include_charger/charger/healthd_mode_charger.h
+index 7f1267a63db..9c3d0eee372 100644
+--- a/system/core/healthd/include_charger/charger/healthd_mode_charger.h
++++ b/system/core/healthd/include_charger/charger/healthd_mode_charger.h
+@@ -93,6 +93,8 @@ class Charger {
+                                           GRSurface*** surface);
+ 
+   private:
++    friend class ChargerTestPeer;  // healthd_mode_charger_test.cpp
++
+     void InitDefaultAnimationFrames();
+     void UpdateScreenState(int64_t now);
+     int SetKeyCallback(int code, int value);
+@@ -114,6 +116,7 @@ class Charger {
+     void RestoreBacklight();
+ 
+     bool have_battery_state_ = false;
++    bool had_known_status_ = false;
+     bool backlight_primed_ = false;
+     bool screen_blanked_ = false;
+     bool init_screen_ = false;
+diff --git a/system/core/init/init.cpp b/system/core/init/init.cpp
+index aeccd669692..fb94c804743 100644
+--- a/system/core/init/init.cpp
++++ b/system/core/init/init.cpp
+@@ -943,6 +943,7 @@ int SecondStageMain(int argc, char** argv) {
+ 
+     SetStdioToDevNull(argv);
+     InitKernelLogging(argv);
++    InstallRebootLogger();
+     LOG(INFO) << "init second stage started!";
+ 
+     SelinuxSetupKernelLogging();
+diff --git a/system/core/init/reboot.cpp b/system/core/init/reboot.cpp
+index a9c1e362354..3ef1733d86b 100644
+--- a/system/core/init/reboot.cpp
++++ b/system/core/init/reboot.cpp
+@@ -33,6 +33,7 @@
+ #include <sys/types.h>
+ #include <sys/wait.h>
+ 
++#include <atomic>
+ #include <chrono>
+ #include <memory>
+ #include <set>
+@@ -52,6 +53,7 @@
+ #include <cutils/android_reboot.h>
+ #include <fs_mgr.h>
+ #include <libsnapshot/snapshot.h>
++#include <android/log.h>
+ #include <logwrap/logwrap.h>
+ #include <private/android_filesystem_config.h>
+ #include <selinux/selinux.h>
+@@ -610,9 +612,34 @@ static Result<void> UnmountAllApexes() {
+ // reboot_target Reboot target string like "bootloader". Otherwise, it should be an empty string.
+ // run_fsck Whether to run fsck after umount is done.
+ //
++// Shutdown logs also go to pmsg, which pstore keeps across the restart; the kernel log does not.
++// The logger is installed once at start (InstallRebootLogger), before init has other threads:
++// swapping it in DoReboot could leave it empty for a moment while another thread logs.
++static std::atomic<bool> gShutdownLogsToPmsg{false};
++
++static void KernelAndPmsgLogger(android::base::LogId id, android::base::LogSeverity severity,
++                                const char* tag, const char* file, unsigned int line,
++                                const char* message) {
++    android::base::KernelLogger(id, severity, tag, file, line, message);
++    if (!gShutdownLogsToPmsg.load(std::memory_order_relaxed)) return;
++    static const int kPrio[] = {ANDROID_LOG_VERBOSE, ANDROID_LOG_DEBUG, ANDROID_LOG_INFO,
++                                ANDROID_LOG_WARN,    ANDROID_LOG_ERROR, ANDROID_LOG_FATAL,
++                                ANDROID_LOG_FATAL};
++    const size_t i = static_cast<size_t>(severity);
++    __android_log_message m = {sizeof(__android_log_message), LOG_ID_MAIN,
++                               i < arraysize(kPrio) ? kPrio[i] : ANDROID_LOG_INFO,
++                               "init", file, line, message};
++    __android_log_logd_logger(&m);
++}
++
++void InstallRebootLogger() {
++    android::base::SetLogger(KernelAndPmsgLogger);
++}
++
+ static void DoReboot(unsigned int cmd, const std::string& reason, const std::string& reboot_target,
+                      bool run_fsck) {
+     Timer t;
++    gShutdownLogsToPmsg = true;
+     LOG(INFO) << "Reboot start, reason: " << reason << ", reboot_target: " << reboot_target;
+ 
+     bool is_thermal_shutdown = cmd == ANDROID_RB_THERMOFF;
+diff --git a/system/core/init/reboot.h b/system/core/init/reboot.h
+index 551a114f628..f5275c87442 100644
+--- a/system/core/init/reboot.h
++++ b/system/core/init/reboot.h
+@@ -32,6 +32,8 @@ int StopServicesAndLogViolations(const std::set<std::string>& services,
+ void HandlePowerctlMessage(const std::string& command);
+ 
+ bool IsShuttingDown();
++// Second stage init's logger: the kernel log, and pmsg too once a shutdown starts.
++void InstallRebootLogger();
+ }  // namespace init
+ }  // namespace android
+ 
+diff --git a/system/core/rootdir/init.rc b/system/core/rootdir/init.rc
+index 445a058d839..e204103750e 100644
+--- a/system/core/rootdir/init.rc
++++ b/system/core/rootdir/init.rc
+@@ -536,6 +536,59 @@ on early-fs
+     # Once metadata has been mounted, we'll need vold to deal with userdata checkpointing
+     start vold
+ 
++# RG Cube (Unisoc ums9620): the display (sprd-drm) and GPU (mali) drivers are loaded in the
++# background by the vendor's module loader, so the composer, started early here, needs their device
++# nodes first. rgcube-display-wait waits for them (5 s at most) so init goes on meanwhile, and the
++# composer starts when they are there (by ctl.start: a property trigger would run only after the
++# boot action); SurfaceFlinger, started in the post-fs block below, waits for
++# the composer. Its composer is AOSP's default (vendor.hwcomposer-2-4), which other devices also name
++# theirs, so it is started early here only, with the power HAL it waits for before it registers (the
++# hal class starts only after /data is up). Normal boots only: the factory calibration mode loads no
++# display driver.
++on post-fs && property:ro.product.vendor.model=RGCUBE && property:ro.bootmode=normal
++    start vendor.power-default
++    start rgcube-display-wait
++
++service rgcube-display-wait /system/bin/sh -c "i=0; while { [ ! -e /dev/dri/card0 ] || [ ! -e /dev/mali0 ]; } && [ $$i -lt 500 ]; do sleep 0.01; i=$$((i + 1)); done; setprop ctl.start vendor.hwcomposer-2-4"
++    user root
++    group root
++    disabled
++    oneshot
++    seclabel u:r:su:s0
++
++# RG Cube: its LED driver (cust-leds, a GPIO LED driver that spends about a second in its probe) loads
++# in a process of its own beside the vendor's module loader, which loads one module at a time. It
++# needs only the SoC's GPIO, as when it loaded in the first stage.
++on early-init && property:ro.product.vendor.model=RGCUBE
++    start rgcube-leds-load
++
++service rgcube-leds-load /vendor/bin/modprobe -s -d /vendor/lib/modules cust-leds
++    user root
++    group root
++    disabled
++    oneshot
++    seclabel u:r:vendor_modprobe:s0
++
++# RG Cube: the battery is a module the vendor's loader (started on early-init) loads, and the charger
++# (class_start charger, below) looks for it once, when it starts: started first, it shows "battery
++# unknown" for the whole charge. charger-manager registers "battery" last, after the fuel gauge and
++# the charger chip (aw32257). Before "on charger" below: actions on one trigger run in file order.
++on charger && property:ro.product.vendor.model=RGCUBE
++    start rgcube-chglog
++    wait /sys/class/power_supply/battery 10
++
++# RG Cube, TEMPORARY diagnostics for the off-mode charging screen; remove once it is known to show the
++# battery. Snapshots of the kernel log, the properties and the power supplies 3, 8, 20 and 45 s into
++# charger mode, each replacing the last (size-capped), in /metadata/gammaos/charger-*.txt: /metadata
++# is mounted read-write by the first stage in every boot mode. The next normal boot reads them (adb
++# root). The kernel log does not survive the restart out of charger mode.
++service rgcube-chglog /system/bin/sh -c "d=/metadata/gammaos; mkdir -p $$d; for t in 3 5 12 25; do sleep $$t; dmesg 2>&1 | tail -c 1048576 > $$d/charger-dmesg.txt; getprop 2>&1 | head -c 262144 > $$d/charger-props.txt; { cat /proc/uptime; ls -lZ /sys/class/power_supply/; for p in /sys/class/power_supply/*; do echo $$p $$(cat $$p/type $$p/status $$p/capacity $$p/online 2>&1); done; ps -A -o PID,ARGS; } 2>&1 | head -c 65536 > $$d/charger-psy.txt; sync; done"
++    user root
++    group root
++    disabled
++    oneshot
++    seclabel u:r:su:s0
++
+ on post-fs
+     # vdc checkpoint bookkeeping should not block the rest of the boot sequence.
+     exec_background - system system -- /system/bin/vdc checkpoint markBootAttempt
+@@ -1416,6 +1469,21 @@ on property:service.bootanim.nano_action=safemode
+     write /data/misc/bootanim/nano_skip 1
+     setprop sys.powerctl reboot
+ 
++# How a boot ended, for the display service: every reboot or power off through sys.powerctl
++# (Android's shutdown, Nano's nano_action, adb, nano-powerwatch) runs this trigger. The display
++# service reads (and deletes) the file when system_server next starts
++# (GammaosScreenArrangement.CLEAN_END_FILE). "power_hold=0" is a clean end, so a monitor mode it was
++# still applying is not taken for one that crashed the system. The power button held to shut down
++# (PhoneWindowManager's and Nano's 7 s holds, nano-powerwatch's 12 s one: what a user does when the
++# console is stuck or shows no picture) sets sys.gammaos.power_hold=1 first, so it writes
++# "power_hold=1" and counts as a crash. A panic, a watchdog reset or the power chip's own cut-off
++# never writes the file. init's write creates it as root:root 0600 (WriteFile's fixed mode), and
++# system_server (uid system, no DAC capabilities) could not read it, so it is handed to system.
++on shutdown
++    write /data/system/gammaos_clean_shutdown power_hold=${sys.gammaos.power_hold:-0}
++    chown system system /data/system/gammaos_clean_shutdown
++    chmod 0600 /data/system/gammaos_clean_shutdown
++
+ # Keep the DE-storage cache in sync if persist.bootanim.skip_nano is
+ # changed through any other path (Android settings, OTA, factory reset
+ # script). These fire after load_persist_props in post-fs-data, so the
+diff --git a/system/logging/logd/LogSize.cpp b/system/logging/logd/LogSize.cpp
+index b9d41ce1ab0..a42a1d0659b 100644
+--- a/system/logging/logd/LogSize.cpp
++++ b/system/logging/logd/LogSize.cpp
+@@ -59,9 +59,9 @@ size_t GetBufferSizeFromProperties(log_id_t log_id) {
+      * custom log sizes like this should help us confirm (or deny) whether the
+      * problem really is this simple.
+      */
+-    const auto hwType = android::base::GetProperty("ro.hardware.type", "");
+     const auto isDebuggable = android::base::GetBoolProperty("ro.debuggable", false);
+-    if (hwType == "automotive" && isDebuggable) {
++    // Thimsy: any debuggable build takes the size props (ro.logd.size), so a boot fits.
++    if (isDebuggable) {
+         std::string buffer_name = android_log_id_to_name(log_id);
+         std::array<std::string, 4> properties = {
+                 "persist.logd.size." + buffer_name,
+diff --git a/system/sepolicy/build/soong/service_fuzzer_bindings.go b/system/sepolicy/build/soong/service_fuzzer_bindings.go
+index e0f6610da2e..71824c28d29 100644
+--- a/system/sepolicy/build/soong/service_fuzzer_bindings.go
++++ b/system/sepolicy/build/soong/service_fuzzer_bindings.go
+@@ -458,6 +458,7 @@ var (
+ 		"time_detector":                EXCEPTION_NO_FUZZER,
+ 		"time_zone_detector":           EXCEPTION_NO_FUZZER,
+ 		"thermalservice":               EXCEPTION_NO_FUZZER,
++		"thimsy_app_control":           EXCEPTION_NO_FUZZER, // Thimsy: Nano's suspend/close service (raw Binder, root only)
+ 		"tracing.proxy":                EXCEPTION_NO_FUZZER,
+ 		"translation":                  EXCEPTION_NO_FUZZER,
+ 		"transparency":                 EXCEPTION_NO_FUZZER,
+diff --git a/system/sepolicy/prebuilts/api/202404/private/file_contexts b/system/sepolicy/prebuilts/api/202404/private/file_contexts
+index 23049ad63f0..9fe832f7e5e 100644
+--- a/system/sepolicy/prebuilts/api/202404/private/file_contexts
++++ b/system/sepolicy/prebuilts/api/202404/private/file_contexts
+@@ -271,6 +271,7 @@
+ /system/bin/run-as	--	u:object_r:runas_exec:s0
+ /system/bin/bootanimation u:object_r:bootanim_exec:s0
+ /system/bin/gammaos-nano u:object_r:bootanim_exec:s0
++/system/bin/gammaos-nano-scrape u:object_r:bootanim_exec:s0
+ /system/bin/syncthing            u:object_r:syncthing_exec:s0
+ /system/bin/drastic-nano u:object_r:bootanim_exec:s0
+ /system/bin/nano_cache\.sh u:object_r:gammaoscustomization_exec:s0
+diff --git a/system/sepolicy/prebuilts/api/34.0/private/file_contexts b/system/sepolicy/prebuilts/api/34.0/private/file_contexts
+index 23049ad63f0..9fe832f7e5e 100644
+--- a/system/sepolicy/prebuilts/api/34.0/private/file_contexts
++++ b/system/sepolicy/prebuilts/api/34.0/private/file_contexts
+@@ -271,6 +271,7 @@
+ /system/bin/run-as	--	u:object_r:runas_exec:s0
+ /system/bin/bootanimation u:object_r:bootanim_exec:s0
+ /system/bin/gammaos-nano u:object_r:bootanim_exec:s0
++/system/bin/gammaos-nano-scrape u:object_r:bootanim_exec:s0
+ /system/bin/syncthing            u:object_r:syncthing_exec:s0
+ /system/bin/drastic-nano u:object_r:bootanim_exec:s0
+ /system/bin/nano_cache\.sh u:object_r:gammaoscustomization_exec:s0
+diff --git a/system/sepolicy/private/app.te b/system/sepolicy/private/app.te
+index e565266fa28..466d6dc95b6 100644
+--- a/system/sepolicy/private/app.te
++++ b/system/sepolicy/private/app.te
+@@ -557,9 +557,12 @@ neverallow {
+   -untrusted_app_32
+ } apk_data_file:file { watch watch_reads };
+ 
+-# GammaOS: allow all apps to access GammaOS properties
+-set_prop(appdomain, persist_gammaos_prop)
++# GammaOS: every app may read GammaOS properties (libgui and framework code in each app process
++# read persist.gammaos.*), but only the domains with their own rule (platform_app, system_app,
++# bluetooth, ...) may write them: Nano runs as root and acts on several of these values. adb shell
++# keeps write access on debug builds, for tuning and recovery.
+ get_prop(appdomain, persist_gammaos_prop)
++userdebug_or_eng(`set_prop(shell, persist_gammaos_prop)')
+ set_prop(appdomain, persist_sys_gammaeq_prop)
+ get_prop(appdomain, persist_sys_gammaeq_prop)
+ set_prop(appdomain, persist_sys_spk_prop)
+diff --git a/system/sepolicy/private/bootanim.te b/system/sepolicy/private/bootanim.te
+index 53cbaaa..31613bd 100644
+--- a/system/sepolicy/private/bootanim.te
++++ b/system/sepolicy/private/bootanim.te
+@@ -58,6 +58,20 @@ set_prop(bootanim, ctl_bootanim_prop)
+ set_prop(bootanim, persist_gammaos_prop)
+ # nano writes the gamepad button-action config (restricted type)
+ set_prop(bootanim, gammaos_gpaction_prop)
++# nano edits network shares and the scraper accounts
++set_prop(bootanim, gammaos_private_prop)
++get_prop(bootanim, gammaos_private_prop)
++# nano shows Nano mode's pop-ups: it reads the request and sets the reply (ThimsyPromptService)
++get_prop(bootanim, gammaos_prompt_req_prop)
++set_prop(bootanim, gammaos_prompt_reply_prop)
++# nano commands gammapad's player slots and reads its answers (padmerge56 section 7.8.1)
++set_prop(bootanim, gammaos_gamepad_cmd_prop)
++get_prop(bootanim, gammaos_gamepad_state_prop)
++allow bootanim gammaos_prompt_data_file:dir r_dir_perms;
++allow bootanim gammaos_prompt_data_file:file r_file_perms;
++# nano suspends, resumes and closes the app with focus (thimsy_app_control in system_server)
++allow bootanim thimsy_app_control_service:service_manager find;
++binder_call(bootanim, system_server)
+ 
+ # GammaOS Nano: read RetroArch playlist from /data/media/0/
+ # Traverse /data/media/ directory (media_userdir_file)
+@@ -114,6 +128,11 @@ allow bootanim mnt_media_rw_file:dir { search getattr open read };
+ allow bootanim mnt_media_rw_file:file { read getattr open };
+ allow bootanim mnt_media_rw_file:lnk_file { read getattr };
+ 
++# GammaOS Nano sizes the kernel's write buffer for the storage being written (NanoWriteBuffer.h):
++# it writes vm.dirty_bytes and vm.dirty_background_bytes (labelled proc_dirty in genfs_contexts, so
++# init can write them at boot too). /proc/meminfo, which it is measured by, public/bootanim.te allows.
++allow bootanim proc_dirty:file w_file_perms;
++
+ # GammaOS Nano dynamic game systems: persist the user systems config + icon
+ # overrides at /data/system/nano_systems.json + /data/system/nano_user_icons/
+ # (system_data_file, inherits /data/(.*)?). Atomic write (temp + fsync + rename)
+diff --git a/system/sepolicy/private/file.te b/system/sepolicy/private/file.te
+index c4341af9e6d..13cb00fd99f 100644
+--- a/system/sepolicy/private/file.te
++++ b/system/sepolicy/private/file.te
+@@ -157,3 +157,9 @@ type system_aconfig_storage_file, system_file_type, file_type;
+ 
+ # Type for /vendor/etc/aconfig
+ type vendor_aconfig_storage_file, vendor_file_type, file_type;
++
++# Thimsy: a Nano pop-up's request (/data/system/nano_prompt): system_server writes it, Nano
++# (bootanim) reads it. Not system_data_file, which uid 1000 apps can reach too. The RG Cube boots
++# SELinux permissive, so there only the directory's and file's modes (0700 and 0600, system's)
++# keep its nonce from apps (ThimsyPromptService).
++type gammaos_prompt_data_file, file_type, data_file_type, core_data_file_type;
+diff --git a/system/sepolicy/private/file_contexts b/system/sepolicy/private/file_contexts
+index cbcd8f6d249..a56d2dac2df 100644
+--- a/system/sepolicy/private/file_contexts
++++ b/system/sepolicy/private/file_contexts
+@@ -271,6 +271,7 @@
+ /system/bin/run-as	--	u:object_r:runas_exec:s0
+ /system/bin/bootanimation u:object_r:bootanim_exec:s0
+ /system/bin/gammaos-nano u:object_r:bootanim_exec:s0
++/system/bin/gammaos-nano-scrape u:object_r:bootanim_exec:s0
+ /system/bin/drastic-nano u:object_r:bootanim_exec:s0
+ /system/bin/nano_cache\.sh u:object_r:gammaoscustomization_exec:s0
+ /system/bin/bootstat		u:object_r:bootstat_exec:s0
+@@ -569,6 +570,7 @@
+ /data/backup(/.*)?		u:object_r:backup_data_file:s0
+ /data/secure/backup(/.*)?	u:object_r:backup_data_file:s0
+ /data/system/ndebugsocket	u:object_r:system_ndebug_socket:s0
++/data/system/nano_prompt(/.*)?	u:object_r:gammaos_prompt_data_file:s0
+ /data/system/unsolzygotesocket  u:object_r:system_unsolzygote_socket:s0
+ /data/drm(/.*)?		u:object_r:drm_data_file:s0
+ /data/resource-cache(/.*)? u:object_r:resourcecache_data_file:s0
+diff --git a/system/sepolicy/private/gammaos_sharefs.te b/system/sepolicy/private/gammaos_sharefs.te
+index 620f639c0c4..9bce10cdd9c 100644
+--- a/system/sepolicy/private/gammaos_sharefs.te
++++ b/system/sepolicy/private/gammaos_sharefs.te
+@@ -47,6 +47,7 @@ allow gammaos_sharefs system_security_cacerts_file:file r_file_perms;
+ # The share list lives in persist.gammaos.share.<n>.*, written by whichever UI configured it. The
+ # daemon only reads: init owns starting and stopping it, so it never has cause to write one back.
+ get_prop(gammaos_sharefs, persist_gammaos_prop)
++get_prop(gammaos_sharefs, gammaos_private_prop)
+ 
+ # Why a share that is switched on is not mounted (sys.gammaos.share.<n>.error), so the editors can
+ # say what is wrong rather than showing "Connecting..." while init retries. Its own type so that
+diff --git a/system/sepolicy/private/gammapad.te b/system/sepolicy/private/gammapad.te
+index 6255a82..ff208c4 100644
+--- a/system/sepolicy/private/gammapad.te
++++ b/system/sepolicy/private/gammapad.te
+@@ -7,6 +7,10 @@ init_daemon_domain(gammapad)
+ # Allow reading/writing GammaOS persist properties
+ get_prop(gammapad, persist_gammaos_prop)
+ set_prop(gammapad, persist_gammaos_prop)
++# Player slots (padmerge56 section 7.8.1): Nano's commands in, gammapad's answers out.
++# set_prop includes the read, so gammapad also reads its own answers back.
++get_prop(gammapad, gammaos_gamepad_cmd_prop)
++set_prop(gammapad, gammaos_gamepad_state_prop)
+ # Read (only) the restricted button-action config
+ get_prop(gammapad, gammaos_gpaction_prop)
+ 
+@@ -26,6 +30,10 @@ allow gammapad system_server:unix_stream_socket connectto;
+ # Crash recovery state file (/data/misc/gammapad/)
+ allow gammapad system_data_file:dir { create write add_name remove_name search };
+ allow gammapad system_data_file:file { create write open read unlink getattr };
++# The slots file (/data/misc/gammapad/slots, padmerge56 section 7.8) is written whole to
++# slots.tmp, chmod 0644 so Nano can read it, then renamed over the old one: rename and setattr.
++# The directory rights above cover the rename itself (same directory, so no reparent).
++allow gammapad system_data_file:file { rename setattr };
+ 
+ # Basic system file access
+ allow gammapad system_file:file { read open getattr execute execute_no_trans map };
+diff --git a/system/sepolicy/private/genfs_contexts b/system/sepolicy/private/genfs_contexts
+index 2a9273c3262..3fe905fc3c1 100644
+--- a/system/sepolicy/private/genfs_contexts
++++ b/system/sepolicy/private/genfs_contexts
+@@ -79,6 +79,9 @@ genfscon proc /sys/kernel/unprivileged_bpf_ u:object_r:proc_bpf:s0
+ genfscon proc /sys/kernel/usermodehelper u:object_r:usermodehelper:s0
+ genfscon proc /sys/net u:object_r:proc_net:s0
+ genfscon proc /sys/net/core/bpf_ u:object_r:proc_bpf:s0
++# Thimsy: the write buffer's sizes, which init sets at boot (gammaos-nano.rc) and Nano scales.
++genfscon proc /sys/vm/dirty_background_bytes u:object_r:proc_dirty:s0
++genfscon proc /sys/vm/dirty_bytes u:object_r:proc_dirty:s0
+ genfscon proc /sys/vm/dirty_background_ratio u:object_r:proc_dirty:s0
+ genfscon proc /sys/vm/dirty_expire_centisecs u:object_r:proc_dirty:s0
+ genfscon proc /sys/vm/extra_free_kbytes u:object_r:proc_extra_free_kbytes:s0
+diff --git a/system/sepolicy/private/property.te b/system/sepolicy/private/property.te
+index ce86f93..144998c 100644
+--- a/system/sepolicy/private/property.te
++++ b/system/sepolicy/private/property.te
+@@ -769,3 +769,27 @@ type gammaos_gpaction_prop, property_type;
+ type ctl_gammaosota_prop, property_type;
+ # gammaos-sharefs connection state (sys.gammaos.share.<n>.error): written only by the daemon.
+ type gammaos_share_state_prop, property_type;
++# Stored network-share and scraper accounts (persist.gammaos.share.*, persist.gammaos.scraper.*):
++# not readable by apps. Nano (bootanim), gammaos-sharefs and Settings / TvSettings only.
++type gammaos_private_prop, property_type;
++# Nano mode's pop-ups (ThimsyPromptService): the request (sys.gammaos.prompt.req) and the banner
++# number (sys.gammaos.prompt.toast) are set by system_server only, the reply and Nano's ready line (sys.gammaos.prompt.reply, .ready) by Nano
++# (bootanim) only. init and vendor_init may set any property. Only where SELinux is enforcing: the
++# RG Cube boots permissive (and the build drops neverallows), so there any process can set them
++# and end a pop-up as a deny. An allow needs the request's nonce, which only the request file
++# holds (gammaos_prompt_data_file), so no app can allow one.
++type gammaos_prompt_req_prop, property_type;
++type gammaos_prompt_reply_prop, property_type;
++neverallow { domain -init -vendor_init -system_server } gammaos_prompt_req_prop:property_service set;
++neverallow { domain -init -vendor_init -bootanim } gammaos_prompt_reply_prop:property_service set;
++# Player slots (padmerge56 section 7.8.1): Nano's commands to gammapad, set by Nano
++# (bootanim) only; gammapad's answers, set by gammapad only. The slots file
++# stays system_data_file in /data/misc/gammapad. As for the pop-up properties above, the
++# neverallows bind only where SELinux is enforcing and the build keeps neverallows (this build
++# sets SELINUX_IGNORE_NEVERALLOWS, and the RG Cube boots permissive): they state the intent,
++# and the allow rules in bootanim.te, gammapad.te and system_server.te are what the slot code
++# needs, whatever the mode.
++type gammaos_gamepad_cmd_prop, property_type;
++type gammaos_gamepad_state_prop, property_type;
++neverallow { domain -init -vendor_init -bootanim } gammaos_gamepad_cmd_prop:property_service set;
++neverallow { domain -init -vendor_init -gammapad } gammaos_gamepad_state_prop:property_service set;
+diff --git a/system/sepolicy/private/property_contexts b/system/sepolicy/private/property_contexts
+index 5866b3f..c26b951 100644
+--- a/system/sepolicy/private/property_contexts
++++ b/system/sepolicy/private/property_contexts
+@@ -1686,9 +1686,22 @@ persist.crashrecovery.last_factory_reset u:object_r:crashrecovery_prop:s0 exact
+ persist.gammaos.gamepad.act    u:object_r:gammaos_gpaction_prop:s0  prefix
+ persist.gammaos.gamepad.pa     u:object_r:gammaos_gpaction_prop:s0  prefix
+ persist.gammaos.    u:object_r:persist_gammaos_prop:s0  prefix
++persist.gammaos.share.    u:object_r:gammaos_private_prop:s0  prefix
++persist.gammaos.scraper.  u:object_r:gammaos_private_prop:s0  prefix
+ persist.gammargb.   u:object_r:persist_gammaos_prop:s0  prefix
+ persist.gamma.      u:object_r:persist_gammaos_prop:s0  prefix
+ sys.gammaos.        u:object_r:persist_gammaos_prop:s0  prefix
++sys.gammaos.prompt.req    u:object_r:gammaos_prompt_req_prop:s0    exact
++sys.gammaos.prompt.reply  u:object_r:gammaos_prompt_reply_prop:s0  exact
++sys.gammaos.prompt.ready  u:object_r:gammaos_prompt_reply_prop:s0  exact
++sys.gammaos.prompt.toast  u:object_r:gammaos_prompt_req_prop:s0    exact
++sys.gammaos.gamepad.assign     u:object_r:gammaos_gamepad_cmd_prop:s0    exact
++sys.gammaos.gamepad.identify   u:object_r:gammaos_gamepad_cmd_prop:s0    exact
++sys.gammaos.gamepad.vibrate    u:object_r:gammaos_gamepad_cmd_prop:s0    exact
++sys.gammaos.gamepad.session    u:object_r:gammaos_gamepad_cmd_prop:s0    exact
++sys.gammaos.gamepad.slots_gen  u:object_r:gammaos_gamepad_state_prop:s0  exact
++sys.gammaos.gamepad.pressed    u:object_r:gammaos_gamepad_state_prop:s0  exact
++sys.gammaos.gamepad.vibrated   u:object_r:gammaos_gamepad_state_prop:s0  exact
+ sys.gammaos.ota.    u:object_r:gammaosota_prop:s0  prefix
+ sys.gammaos.share.  u:object_r:gammaos_share_state_prop:s0  prefix
+ ro.gammaos.         u:object_r:persist_gammaos_prop:s0  prefix
+diff --git a/system/sepolicy/private/service.te b/system/sepolicy/private/service.te
+index c4e7cbc2a62..d4e22bc6b4b 100644
+--- a/system/sepolicy/private/service.te
++++ b/system/sepolicy/private/service.te
+@@ -32,3 +32,7 @@ is_flag_enabled(RELEASE_AVF_ENABLE_LLPVM_CHANGES, `
+ 
+ type uce_service,                   service_manager_type;
+ type wearable_sensing_service,      app_api_service, system_server_service, service_manager_type;
++
++# Thimsy: Nano's overlay suspends, resumes and closes the app with focus through system_server
++# (thimsy_app_control, com.android.server.am.ThimsyAppControlService). Only root may call it.
++type thimsy_app_control_service, system_server_service, service_manager_type;
+diff --git a/system/sepolicy/private/service_contexts b/system/sepolicy/private/service_contexts
+index 3138d90cac4..d1517ba6948 100644
+--- a/system/sepolicy/private/service_contexts
++++ b/system/sepolicy/private/service_contexts
+@@ -478,4 +478,6 @@ wifinl80211                               u:object_r:wifinl80211_service:s0
+ wifiaware                                 u:object_r:wifiaware_service:s0
+ wifirtt                                   u:object_r:rttmanager_service:s0
+ window                                    u:object_r:window_service:s0
++# Thimsy: Nano's app control (ThimsyAppControlService)
++thimsy_app_control                        u:object_r:thimsy_app_control_service:s0
+ *                                         u:object_r:default_android_service:s0
+diff --git a/system/sepolicy/private/system_app.te b/system/sepolicy/private/system_app.te
+index 4217c85c838..fcccbbe1f30 100644
+--- a/system/sepolicy/private/system_app.te
++++ b/system/sepolicy/private/system_app.te
+@@ -205,6 +205,9 @@ get_prop(system_app, persist_sys_gammaeq_prop)
+ get_prop(system_app, persist_sys_spk_prop)
+ set_prop(system_app, persist_gammaos_prop)
+ get_prop(system_app, persist_gammaos_prop)
++# Settings / TvSettings network shares (GammaShareConfig)
++set_prop(system_app, gammaos_private_prop)
++get_prop(system_app, gammaos_private_prop)
+ allow system_app shell_exec:file { execute execute_no_trans read open getattr map };
+ 
+ # Allow system apps to start gammaos-ota and set OTA properties
+diff --git a/system/sepolicy/private/system_server.te b/system/sepolicy/private/system_server.te
+index 4624bdbe327..7debde6f1a2 100644
+--- a/system/sepolicy/private/system_server.te
++++ b/system/sepolicy/private/system_server.te
+@@ -468,6 +468,19 @@ allow system_server sysfs_vibrator:file { write append };
+ # TODO: added to match above sysfs rule. Remove me?
+ allow system_server sysfs_usb:file w_file_perms;
+ 
++# GammaOS: Auto reads a monitor's EDID for its native resolution (GammaosEdid,
++# /sys/class/drm/card0-DP-1/edid). DRM connector files have no label of their own. Read only.
++allow system_server sysfs:file r_file_perms;
++
++# Thimsy: Nano mode's pop-ups (ThimsyPromptService). system_server writes the request in
++# /data/system/nano_prompt and its id in sys.gammaos.prompt.req, and reads Nano's reply.
++type_transition system_server system_data_file:dir gammaos_prompt_data_file "nano_prompt";
++allow system_server gammaos_prompt_data_file:dir create_dir_perms;
++allow system_server gammaos_prompt_data_file:file create_file_perms;
++allow system_server gammaos_prompt_data_file:dir relabelto;
++set_prop(system_server, gammaos_prompt_req_prop)
++get_prop(system_server, gammaos_prompt_reply_prop)
++
+ # Access devices.
+ allow system_server device:dir r_dir_perms;
+ allow system_server mdns_socket:sock_file rw_file_perms;
+diff --git a/system/vold/model/PublicVolume.cpp b/system/vold/model/PublicVolume.cpp
+index 8613d216777..049d3ccebb4 100644
+--- a/system/vold/model/PublicVolume.cpp
++++ b/system/vold/model/PublicVolume.cpp
+@@ -192,9 +192,16 @@ status_t PublicVolume::doMount() {
+         return -EIO;
+     }
+ 
++    // GAMMAOS (Thimsy): a visible card's files belong to group sdcard_rw, not media_rw, so the
++    // shipped emulators (given sdcard_rw and external_storage by ProcessList) can write their
++    // emulator_config folder straight to the card at /mnt/media_rw/<id>. Under write load a file
++    // create through MediaProvider's FUSE takes up to 6.5 s; straight on the card it takes ~6 ms.
++    // The FUSE daemon also holds sdcard_rw. media_rw stays off emulators: it opens the internal
++    // storage behind FUSE (/data/media). See sdcard_speed_findings.md.
++    const gid_t visibleGid = AID_SDCARD_RW;
+     if (mFsType == "exfat") {
+         ret = exfat::Mount(mDevPath, mRawPath, AID_ROOT,
+-                 (isVisible ? AID_MEDIA_RW : AID_EXTERNAL_STORAGE), 0007);
++                 (isVisible ? visibleGid : AID_EXTERNAL_STORAGE), 0007);
+     } else if (mFsType == "ext4") {
+         ret = ext4::Mount(mDevPath, mRawPath, false, false, true, mMntOpts,
+                 false, true);
+@@ -204,10 +211,10 @@ status_t PublicVolume::doMount() {
+         ret = iso9660::Mount(mDevPath, mRawPath, AID_MEDIA_RW, AID_MEDIA_RW);
+     } else if (mFsType == "ntfs") {
+         ret = ntfs::Mount(mDevPath, mRawPath, AID_ROOT,
+-                 (isVisible ? AID_MEDIA_RW : AID_EXTERNAL_STORAGE), 0007);
++                 (isVisible ? visibleGid : AID_EXTERNAL_STORAGE), 0007);
+     } else if (mFsType == "vfat") {
+         ret = vfat::Mount(mDevPath, mRawPath, false, false, false, AID_ROOT,
+-                (isVisible ? AID_MEDIA_RW : AID_EXTERNAL_STORAGE), 0007, true);
++                (isVisible ? visibleGid : AID_EXTERNAL_STORAGE), 0007, true);
+     } else {
+         ret = ::mount(mDevPath.c_str(), mRawPath.c_str(), mFsType.c_str(), 0, NULL);
+     }

@@ -24,7 +24,7 @@
 // block, and Mupen64Plus' --datadir), with the Linux layout's constants below as the fallback when
 // no definition names them (HOME=/storage for every game, LIBRARY-FORMAT.md 4.18 and 4.19). The
 // pad is the one in hand: the pad that pressed the chord (sys.gammaos.nano.bmap_dev), when that
-// names a padd mirror, else player 1's, as Android's map uses the pad that pressed it.
+// names a padd device, else player 1's (only player 1 opens the map).
 #pragma once
 
 #include <string>

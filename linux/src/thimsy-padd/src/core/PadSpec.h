@@ -35,6 +35,12 @@ constexpr uint16_t kPadProduct = 0x0001;
 constexpr uint16_t kKeysProduct = 0x0002;
 constexpr uint16_t kMouseProduct = 0x0003;
 constexpr uint16_t kVersion = 1;
+// Player N's device has version N (player 1's is kVersion, as ever): the one id that tells the players
+// apart for a program that knows a pad by its ids alone and not by its name (Joey64's saved device, an
+// SDL GUID; DECISIONS.md CU-PLAYERS57-2). RetroArch, SDL and Mupen64Plus ask for no version.
+constexpr uint16_t playerVersion(int player) {
+    return static_cast<uint16_t>(player <= 1 ? kVersion : kVersion + player - 1);
+}
 
 // How an evdev node is recognised: every field given must equal the node's.
 struct Match {
@@ -46,11 +52,13 @@ struct Match {
 
 // What EVIOCGNAME, EVIOCGPHYS, EVIOCGUNIQ and EVIOCGID report, and the kernel driver bound to the
 // node's HID device or USB interface (sysfs; "" unknown), which decides its code family
-// (core/PadClass.h's padCodesOf, OA-76 Q10).
+// (core/PadClass.h's padCodesOf, OA-76 Q10). usbInterface: the USB interface it is on (-1: not on USB, or
+// unknown), which tells apart the pads behind one receiver (core/PadSlots.h's placeNode).
 struct NodeInfo {
     std::string name, phys, uniq;
     int bus = 0, vendor = 0, product = 0, version = 0;
     std::string driver;
+    int usbInterface = -1;
 };
 
 bool matches(const Match& m, const NodeInfo& node);
@@ -60,8 +68,8 @@ struct SourceCaps {
     std::set<uint16_t> keys;
     std::map<uint16_t, AbsInfo> abs;
     std::set<uint16_t> ff;     // FF_* bits
-    std::set<uint16_t> props;  // INPUT_PROP_* bits (a mirror copies them)
-    int ffEffectsMax = 0;      // EVIOCGEFFECTS (a mirror offers as many)
+    std::set<uint16_t> props;  // INPUT_PROP_* bits
+    int ffEffectsMax = 0;      // EVIOCGEFFECTS
 };
 
 enum class Role { Buttons, Sticks, ButtonsSticks, Rumble };

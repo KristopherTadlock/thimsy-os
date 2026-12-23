@@ -383,6 +383,14 @@ archive yabasanshiro2 yabasanshiro2 tools/yabasanshiro2
 # in shaders_glsl/thimsy (and shaders_slang/thimsy) for the Linux provisioning
 # rules to select once (CU-SYNC56-7).
 archive - emulator-shaders mods/shaders/thimsy
+# The emulators' player limits (mods/gammapad/players.txt), shared with
+# Android's gammapad, which the thimsy-padd package installs for its player
+# slots (OA-85).
+archive - gammapad mods/gammapad
+# RetroArch's per-game multitap table (mods/retroarch-multitap/games.json),
+# shared with Android, which the thimsy-hotkeys package installs for Nano's
+# once-files (OA-86).
+archive - retroarch-multitap mods/retroarch-multitap
 # Joey64's first-run writers (mods/joey64/seed.sh), shared with Android's setup
 # hook, which the joey64 package installs beside its Linux first run
 # (CU-JOEY64-LINUX-4).

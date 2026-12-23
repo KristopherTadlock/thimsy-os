@@ -600,10 +600,14 @@ TEST(Provision, YabaSanshiroGetsSharpBilinearOnceAndKeepsTheUsersPick) {
     provision("yabasanshiro2", kYaba, file, state(sc, false));
     EXPECT_EQ(prefString(slurp(file), "pref_filter"), "0");
     shaderBeside(app, "sharp-bilinear-simple.glslp");
-    EXPECT_EQ(provision("yabasanshiro2", kYaba, file, state(sc, false)), 1);
+    // The shader rule, and (padmerge56 15.9) the two player rules: player 1's descriptor once and
+    // player 2's where it is still the default. Three rules write into this file.
+    EXPECT_EQ(provision("yabasanshiro2", kYaba, file, state(sc, false)), 3);
     std::string t = slurp(file);
     EXPECT_EQ(prefString(t, "pref_filter"), "7");
     EXPECT_EQ(prefString(t, "pref_custom_shader"), kYabaShader);
+    EXPECT_NE(prefString(t, "pref_player1_inputdevice"), "");
+    EXPECT_NE(prefString(t, "pref_player2_inputdevice"), "");
     nanoowned::FileRecord rec;
     ASSERT_TRUE(nanoowned::fileRecord(sc, file + "#once", &rec));
     EXPECT_EQ(rec.owner, "settings-once");

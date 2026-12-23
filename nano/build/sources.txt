@@ -329,7 +329,7 @@ NanoBootChime.cpp
 NanoMenuDrasticPark.cpp
 # NanoBtStable.cpp: [core]/[drm] name what it defines: android::nanoStartBtStability
 NanoBtStable.cpp
-# LibretroRunner.cpp: [core]/[drm] name what it defines: LibretroRunner::LibretroRunner, LibretroRunner::abandon, LibretroRunner::init, LibretroRunner::initAudio and 22 more
+# LibretroRunner.cpp: [core]/[drm] name what it defines: LibretroRunner::LibretroRunner, LibretroRunner::abandon, LibretroRunner::applyPortDevices, LibretroRunner::init and 23 more
 LibretroRunner.cpp
 # DrasticRunner.cpp: [core]/[drm] name what it defines: android::DrasticRunner::DrasticRunner, android::DrasticRunner::addCustomCheat, android::DrasticRunner::applyCheats, android::DrasticRunner::applyCpuPlacement and 113 more
 DrasticRunner.cpp

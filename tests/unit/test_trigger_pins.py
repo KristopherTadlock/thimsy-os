@@ -96,7 +96,9 @@ class NanoStep(util.TestCase):
         self.assertLess(prov.find("std::set<std::string> skip = runningOf(host);"), call)
         fn = re.search(r"\nvoid triggerPinsLocked\(.*?\n\}\n", src, re.S).group(0)
         for want in ("throughMoveLinks(dir, isCardEmulatorFolder)", "relocatedFile(\"/storage/emulated/0/PSP/SYSTEM/controls.ini\", moved)",
-                     "persist.gammaos.gamepad.device_name", "nanoowned::kOwnedFile", "p.running = skip;",
+                     # player 1's slot device, fixed (padmerge56): the old device_name is the Dolphin step's
+                     # (dolphinWiiLocked) to migrate, which runs before this one
+                     'p.padName = "Thimsy Player 1";', "nanoowned::kOwnedFile", "p.running = skip;",
                      # only on the analog-only pad: another identity or digital_triggers keeps 104/105
                      "p.padAnalogOnly = virtualPadAnalogOnly();",
                      "/data/data/org.azahar_emu.azahar/shared_prefs/org.azahar_emu.azahar_preferences.xml",

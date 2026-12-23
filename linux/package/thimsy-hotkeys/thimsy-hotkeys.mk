@@ -30,4 +30,17 @@ define THIMSY_HOTKEYS_INSTALL_TARGET_CMDS
 		--base $(@D) --linux $(@D)/linux --out $(TARGET_DIR)/usr/share/thimsy/hotkeys
 endef
 
+# The games with more than two players and their adapters in RetroArch's cores
+# (OA-86): Android's table, where Nano looks for it (nano/NanoRaConfig.h's
+# kMultitapTable, through the image's /system/etc link).
+THIMSY_HOTKEYS_MULTITAP_TARBALL = $(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)/retroarch-multitap-$(THIMSY_GIT_SHA).tar.gz
+define THIMSY_HOTKEYS_INSTALL_MULTITAP
+	rm -rf $(@D)/thimsy-multitap
+	mkdir -p $(@D)/thimsy-multitap
+	$(TAR) -xzf $(THIMSY_HOTKEYS_MULTITAP_TARBALL) -C $(@D)/thimsy-multitap --strip-components=1
+	$(INSTALL) -D -m 0644 $(@D)/thimsy-multitap/games.json \
+		$(TARGET_DIR)/usr/share/thimsy/system/etc/gammapad/retroarch-multitap.json
+endef
+THIMSY_HOTKEYS_POST_INSTALL_TARGET_HOOKS += THIMSY_HOTKEYS_INSTALL_MULTITAP
+
 $(eval $(generic-package))

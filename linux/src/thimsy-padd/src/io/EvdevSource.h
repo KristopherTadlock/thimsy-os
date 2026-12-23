@@ -12,7 +12,8 @@
 //
 // External pads (docs/linux/controls.md 4): listNodes also reads what core/PadClass.h decides on
 // from sysfs (phys, bus, capability bitmaps, properties, whether the node is uinput's), so a node padd
-// does not take is never opened. A mirror's force feedback is passed through to its pad here.
+// does not take is never opened. A pad's other nodes (its consumer keys, a DualSense's touchpad) are found
+// from there too (companionOf), without being opened.
 //
 // Keyboards (PADD-ROUTER; overlay.md 5.4): while intercept is on, padd grabs every keyboard
 // (isKeyboardNode) and passes its keys to the tap, so a key typed in the menu never reaches the game.
@@ -35,8 +36,6 @@
 #include "core/PadSpec.h"
 #include "core/Rumble.h"
 
-struct ff_effect;
-
 namespace padd {
 
 // One input node as sysfs shows it.
@@ -47,6 +46,9 @@ struct NodeEntry {
     // device/phys, device/id/bustype, device/capabilities/{ev,key,abs}, device/properties, and
     // whether the node's real path is a uinput device's (isUinputPath, core/PadClass.h).
     NodeClassInput cls;
+    // device/uniq, device/id/{vendor,product}: whose node it is (companionOf).
+    std::string uniq;
+    int vendor = 0, product = 0;
     // The node's real sysfs path (/sys/devices/.../inputN/eventM; "" when realpath failed), from which
     // its pad's LEDs are found (nano/NanoPadLights.h).
     std::string sysPath;
@@ -58,6 +60,19 @@ struct NodeEntry {
 // 0 aside). The power and volume keys (gpio-keys, rk805-pwrkey) are not keyboards here: the session
 // keeps reading them.
 bool isKeyboardNode(const NodeClassInput& n);
+
+// Whether a node is a companion of this pad (core/PadSlots.h's isCompanionNode): another node of the same
+// controller that sends keys or touches of its own, which Android and libinput read as player 1's keyboard or
+// mouse. Its motion sensor is left to games; a node padd would take as a pad is no companion.
+bool companionOf(const NodeEntry& n, const NodeInfo& pad);
+
+// The order the pads found together are placed in (nano/NanoPadMerge.h's bootOrder): USB before Bluetooth,
+// then by where they are plugged in and by their own address, so a boot numbers them the same every time,
+// whatever order the kernel found them in. Not the node's number.
+bool bootsBefore(const NodeEntry& a, const NodeEntry& b);
+
+// The USB interface a node is on, from sysfs (core/PadSlots.h's usbInterfaceNumber); -1 none.
+int usbInterfaceOf(const std::string& sysDir, const std::string& event);
 
 // Lists <sysDir>/class/input/event*; sorted by number.
 std::vector<NodeEntry> listNodes(const std::string& sysDir);
@@ -104,17 +119,15 @@ class EvdevSource {
     // Force feedback on this node: one FF_RUMBLE effect, re-uploaded for each command.
     bool rumble(const VibCommand& c);
 
-    // A mirror's force feedback passed through (controls.md 4.4). The mirror's effect ids are
-    // mapped to the ids this node gives: a new effect is uploaded with id -1, an update with the
-    // id the node gave. 0 or -errno.
-    int ffUpload(const struct ff_effect& mirrorEffect);
-    int ffErase(int mirrorId);
-    bool ffPlay(int mirrorId, int count);
-    // FF_GAIN or FF_AUTOCENTER, written through.
-    bool ffWrite(uint16_t code, int32_t value);
-    // Stops and erases every effect on the node: the mirror's (its mirror goes while the pad stays:
-    // merged, reassigned) and rumble()'s own (the pad leaves the merge for a mirror of its own).
-    void ffEraseAll();
+    // The External Controllers sub-section's Vibrate (core/PadSlots.h's kVibrateMagnitude for
+    // kVibrateLengthMs): an effect of its own, which a game's rumble, and its end when the pad changes
+    // player, leave alone. endBuzz erases it, once its time is over.
+    bool buzz();
+    void endBuzz();
+    // Ends the games' effect: stopped and erased (the pad goes to another player).
+    void endRumble();
+    // Whether the node still answers (EVIOCGVERSION).
+    bool connected() const;
 
  private:
     EvdevSource(int fd, std::string path) : fd_(fd), path_(std::move(path)) {}
@@ -123,8 +136,8 @@ class EvdevSource {
     bool hidden_ = false;
     NodeInfo info_;
     SourceCaps caps_;
-    int ffId_ = -1;
-    std::map<int, int> ffIds_;  // a mirror's effect id -> this node's
+    int ffId_ = -1;    // the games' effect
+    int buzzId_ = -1;  // Vibrate's
 };
 
 // Watches /dev/input for new nodes (inotify); readable when something changed.

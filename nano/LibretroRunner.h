@@ -9,12 +9,15 @@
 
 #pragma once
 
+#include <map>
 #include <string>
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 
 // libretro API types (stable C ABI)
 #include "libretro.h"
+
+#include "NanoSlots.h"   // RunnerInput: the 8 ports' state (host-tested)
 
 class LibretroRunner {
 public:
@@ -62,6 +65,25 @@ public:
     // An analog button's pull (RETRO_DEVICE_INDEX_ANALOG_BUTTON, 0..0x7fff): the triggers' axes
     // (NanoTriggerKeys.h). A button with none reads as its digital state, full or 0.
     void setAnalogButton(unsigned port, unsigned id, int16_t value);
+    // padmerge56 (player_slots_plan.md section 15.2): 8 ports. The runner
+    // loop sets the current port from the fd it is draining (slot N ->
+    // port N-1) and calls setButton/setAnalog/setAnalogButton with port 0
+    // as today: writes to port 0 go to that port (android::nanoslots::RunnerInput).
+    // -1 (the default) writes port 0 as itself. The core's own reads are
+    // never redirected, so a port left set cannot make the core read
+    // another player's pad. One runner runs at a time.
+    void setCurrentPort(int port) { mInput.setWritePort(port); }
+
+    // retro_set_controller_port_device for the ports whose type is not the RetroPad default
+    // (section 15.2). Call before init(): init() then reads RetroArch's remap chain (config file
+    // and the content's path, as RetroArch would be launched with) for THIS core, found by the
+    // library_name the core reports (that names RetroArch's override and remap folders), and
+    // applies it right after retro_load_game and before the save state is restored, as RetroArch
+    // sets its controllers before it loads a state. Applied once; without this call none is.
+    void setDeviceTypeSource(const std::string& raConfigPath, const std::string& contentPath) {
+        mChainConfig = raConfigPath;
+        mChainContent = contentPath;
+    }
 
     bool isInitialized() const { return mInitialized; }
 
@@ -116,6 +138,7 @@ private:
     bool (*retro_unserialize)(const void*, size_t) = nullptr;
     size_t (*retro_get_memory_size)(unsigned) = nullptr;
     void* (*retro_get_memory_data)(unsigned) = nullptr;
+    void (*retro_set_controller_port_device)(unsigned, unsigned) = nullptr;   // optional: not LOAD_SYM'd
 
     // Video state
     GLuint mFrameTex = 0;
@@ -137,10 +160,12 @@ private:
     // Audio state (null driver — no output)
     double mSampleRate = 44100.0;
 
-    // Input state
-    int16_t mButtons[2] = {};  // 2 ports, bitfield per port
-    int16_t mAnalog[2][2][2] = {};  // [port][index][id]
-    int16_t mAnalogButtons[2][16] = {};  // [port][RETRO_DEVICE_ID_JOYPAD_*]
+    // Input state: 8 ports (section 15.2), writes to port 0 redirected to
+    // the current port while an fd drains (setCurrentPort).
+    android::nanoslots::RunnerInput mInput;
+    std::string mChainConfig, mChainContent;   // setDeviceTypeSource
+    android::nanoslots::RunnerOptions mOptions;   // the multitap adapter options of the game's .opt (NR-8)
+    void applyPortDevices(const std::string& library);
 
     // Singleton for static callbacks
     static LibretroRunner* sInstance;

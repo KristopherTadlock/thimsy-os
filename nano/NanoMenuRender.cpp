@@ -1261,6 +1261,7 @@ bool NanoMenu::ndsCurLevelIsList() const {
             // The Syncthing screens hold PS3_ST_ROW rows (status, toggles, choosers, actions).
             case ST_ROOT: case ST_FOLDERS: case ST_FOLDER: case ST_DEVICES: case ST_DEVICE:
             case ST_PENDING: case ST_OPTIONS: case ST_LOG: case ST_SHARE: case ST_IGNORES:
+            case EXT_PADS: case EXT_PAD_PICK:  // External Controllers: lists in DSi/Minima too
                 return true;
             default: break;
         }
@@ -1541,6 +1542,19 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
         if (rowY + bh < listTop - 1.0f || rowY > listBot + 1.0f) continue;   // clip to the list band
         drawNdsGlossyBtn(X(bx), Y(rowY), S(bw), S(bh), S(5.0f), i == sel);
         if (tz) mTouch.tap(TouchRect{X(bx), Y(rowY), S(bw), S(bh)}.clippedTo(listBox), [this, depth, i]() { ndsListTouchTap(depth, i); });
+        // External Controllers row light (req 12): half-strength tint over the
+        // glossy button plus the accent dot before the name (its column is
+        // reserved in the label); on the selected row the dot alone shows.
+        if (items[i].padRow) {
+            const float padLight = extPadLightAlpha(items[i]);
+            if (padLight > 0.0f) {
+                float lr = 0.09f, lg = 0.66f, lb = 0.66f; ndsRecolor(lr, lg, lb);
+                if (i != sel)
+                    drawRoundedRect(X(bx + 2.0f), Y(rowY + 2.0f), S(bw - 4.0f), S(bh - 4.0f),
+                                    S(4.0f), lr, lg, lb, 0.25f * padLight);
+                ps3FillCircle(X(bx + 26.0f), Y(rowY + bh * 0.5f), S(3.0f), lr, lg, lb, padLight);
+            }
+        }
         const std::string lbl = trDyn(items[i].label.c_str());
         // label: DSi banner font, cap ~12 DS px with baseline at rowTop+19 (measured off the
         // settings ref); nano drawText baseline is top+0.8*em, so S(16) at rowY+6 matches
@@ -1559,7 +1573,8 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
         const bool hasIcon     = items[i].iconTex && !genericIcon;
         const bool showVal     = (items[i].kind == PS3_GS_SYSTEM_ROW || items[i].kind == PS3_GS_FIELD
                                   || items[i].kind == PS3_CATORDER_ROW || items[i].kind == PS3_ITEMHIDE_ROW
-                                  || items[i].kind == PS3_ST_ROW || ps3FolderRowKind(items[i].kind))
+                                  || items[i].kind == PS3_ST_ROW || ps3FolderRowKind(items[i].kind)
+                                  || items[i].padValue)
                                  && !items[i].value.empty();
         // Multi-select / toggle rows (Slide Up/Down actions, Devices to Capture, Passthrough
         // Blacklist) carry their membership in it.checkState (0 = unchecked, 1 = checked, -1 =
@@ -7493,6 +7508,7 @@ void NanoMenu::render() {
         if (!oskOnSecondary) renderOsk();   // dual-screen: keyboard on the bottom (secondary pass)
     } else if (mPs3Xmb) {
         externalDisplayTick();   // every theme: the DSi and Minima homes skip renderPs3Xmb
+        extPadsTick();           // External Controllers: lights, answers, list (same reason)
         // PS3 XMB layout (NanoMenuPS3Menu.cpp). renderPs3Xmb() draws the Wi-Fi /
         // Bluetooth sub-screens itself when mMenuState is MENU_WIFI / MENU_BT.
         // The DSi System Menu theme (persist.gammaos.nano.ndstheme) swaps the home
@@ -7717,6 +7733,10 @@ void NanoMenu::render() {
         if (!oskOnSecondary) renderOsk();
     } else if (mXmbMode) {
         renderXmb();
+        // The Settings tree's Gamepad > External Controllers (the PS3 branch above ticks it for its
+        // own screens): lights, answers, the list, a settled step, and identify mode off again once
+        // the page is left, which renderSettingsTree alone would miss when the tree itself closes.
+        extPadsTick();
         if (mMenuState == MENU_WIFI) renderWifiScreen();
         else if (mMenuState == MENU_BT) renderBtScreen();
         else if (mMenuState == MENU_SETTINGS) renderSettingsTree();

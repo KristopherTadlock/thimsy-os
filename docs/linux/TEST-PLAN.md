@@ -288,7 +288,7 @@ Round 2 (2026-12-14):
 ### Catch-up PADD-XFORM: the pad settings in thimsy-padd (2026-12-08): written, uncompiled
 
 - [ ] Build check (OA-36), once builds are allowed: `nice -n 19 make -C linux/src/thimsy-padd -j1 check` (new: `xform_cases_test`, `xform_stage_test`, `xform_pwm_test`, the `xform-buttons` and `xform-sticks` goldens; every other golden must be unchanged); `make -C libthimsy check` (the fragment's `static_assert`s); Nano's `settings_xform_test` (the new padd settings supported on Linux) and `settings_test`; the Nano host unit test `NanoPadTransform_test`. The goldens were worked out by hand: if one differs, read the difference before `make golden`.
-- [ ] On a unit (Phase 0 or the first image with padd built): with Invert Left Stick, D-Pad to Analog, a Button Remap and a combo set, `evtest` on Thimsy Gamepad and on an Xbox pad's mirror shows each as `controls.md` 11.8 says; PWM Intensity 128 halves the ARC's motor and PWM Enable off silences it while a merged pad still rumbles; RetroArch and an SDL port still map Thimsy Gamepad as before (no new input declared).
+- [ ] On a unit (Phase 0 or the first image with padd built): with Invert Left Stick, D-Pad to Analog, a Button Remap and a combo set, `evtest` on Thimsy Gamepad and on `Thimsy Player 2` with an Xbox pad shows each (the combo on player 1's only) as `controls.md` 11.8 says; PWM Intensity 128 halves the ARC's motor and PWM Enable off silences it while a merged pad still rumbles; RetroArch and an SDL port still map Thimsy Gamepad as before (no new input declared).
 
 ### Catch-up PADD-CHORDS: padd's chords (wave 2, 2026-12-08): written, uncompiled
 
@@ -455,7 +455,7 @@ Round 2 (2026-12-14):
 
 - [ ] Build check: `nice -n 19 make -f nano/platform/linux/tests/platform.mk -j1 check` (`launcher_test` with its new cases, `emulators_test` and `linuxplatform_test`, which now link `NanoLaunch.cpp`; `mk.d/launch-nano.mk`). The Linux Nano links `Launcher.cpp` with `Emulators.cpp`, `NanoEmuDefs.cpp`, `NanoJson.cpp` and `NanoLaunch.cpp`, all already in its build.
 - [ ] With SESSION-LAUNCH compiled: `tests/e2e/launch_e2e.py` with a launch.json Nano's launcher wrote (copy one from `launcher_test`'s `TheLaunchIsHandedToTheSession`), so the session's `parseSpec` and the stage's `parseLaunchInfo` read the writer's real output; the session's definition lookup by `<id>.json` matches NanoEmuDefs' ids (EMU-DEFS' item above).
-- [ ] Device check C-7 (`controls.md` 8): RetroArch 1.22's `input_player<N>_joypad_index`, `input_player<N>_device_reservation_type` (1 preferred) and `input_player<N>_reserved_device` (`<vid>:<pid> <name>`) as written; whether its udev driver numbers pads in event-node order (CU-LAUNCH-NANO-8's guess); two pads plugged in different orders keep their ports.
+- [ ] Device check C-7 (`controls.md` 8): RetroArch 1.22's `input_player<N>_device_reservation_type` (1 preferred) and `input_player<N>_reserved_device` (the device's name alone, OA-86) as written once in retroarch.cfg; two pads plugged in different orders keep their ports.
 - [ ] Device check C-1: RetroArch loads `Thimsy Gamepad.cfg` and an Xbox pad's shipped profile from `/run/thimsy/ra-autoconfig/udev` (links into `/usr/share/retroarch/autoconfig/udev` and padd's folder).
 - [ ] Device check: a game in each of German, Japanese and Arabic System Language gets its `LANG`; a gettext-translated program finds its catalogs after Buildroot's locale purge (else add `BR2_ENABLE_LOCALE_WHITELIST` to `locales.fragment`).
 - [ ] Device check, docked (DISP-OUT's checks): a game launched while docked gets `THIMSY_OUTPUT=HDMI-A-1`, launch.json's `output` and rotation 0, and draws on the TV once PLANE-DISPLAY and Thimsy's SDL read it.
@@ -724,3 +724,20 @@ What GitHub Actions showed is in DECISIONS.md CU-TURN-10. vkms has no AFBC, no V
 - [ ] 10. **Z7:** a PortMaster port with an SDL2 of its own and one on Thimsy's: both upright, neither turned twice; the first one's log says `turned copy`.
 - [ ] 11. Sleep and wake, and Keep Running in Background, in a Vulkan program, in an SDL OpenGL ES program (Flycast or PPSSPP on the ARC-D, which Cluster0 turns) and in RetroArch: the picture comes back upright. Nano's home is upright and filled while the program is kept, and twice in a row.
 - [ ] 12. End a Vulkan program with `kill -9` over ssh, from a launch and from a switch to another game: the next picture (Nano's home, the next game) is upright. `session.log` names the plane that was left turned, if one was.
+
+### Player slots in padd (OA-85): tested in CI, device checks owed
+
+- [ ] `controls.md` C-1, C-2, C-7, C-10 to C-12 and C-14 to C-17, on the ARC-D and one family with trigger axes.
+- [ ] C-6 on the slowest supported device (H700): a button press to the game, and padd's CPU while two pads' sticks move. `linux/src/thimsy-padd/tests/daemon_e2e.py` prints both where the kernel has uinput and uhid.
+- [ ] Sleep and wake with two Bluetooth pads in a RetroArch game: each comes back to its player and the game never loses a joystick.
+
+### Player slots in Nano and the emulators (OA-86): tested in CI, device checks owed
+
+- [ ] 1. **External Controllers**, from the Quick Menu, Gamepad Settings and the old Settings tree, with an Xbox pad and a DualSense: both listed by their own names; a number given by hand shows as such and may be shared; Automatic gives it back; Vibrate buzzes that pad only; a press on either lights its row; only player 1 moves in the menu.
+- [ ] 2. **Four players in each** of RetroArch (a multitap game), Flycast (its second start), Mupen64Plus and Joey64, two in YabaSanshiro 2: pad N plays player N, whatever order they were plugged in. Then change numbers by hand and start the game again.
+- [ ] 3. **A controller that joins during the game**, in each: record at once or next launch (CU-PLAYERS57-5, 6 and 11 say what is expected).
+- [ ] 4. **One player only** in PPSSPP, ScummVM and SeedlessDS: controller 2 does nothing.
+- [ ] 5. **The user's own choice stays:** reserve RetroArch's port 2 for another pad, name another in Mupen64Plus' controller 2, change Joey64's player 2; start each twice.
+- [ ] 6. **An image updated over an older one:** RetroArch, Mupen64Plus and Joey64 with settings from before get their players at the next game, and keep everything else.
+- [ ] 7. **Prompts and the Button Map** show the controller player 1 pressed last; player 2's presses change neither.
+- [ ] 8. ABXY Swap on, in a two-player RetroArch game: player 1's faces swap, player 2's do not.
