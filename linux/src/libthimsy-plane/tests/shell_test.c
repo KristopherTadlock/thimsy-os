@@ -3037,6 +3037,7 @@ static void bfi_game_start(bfi_game* b, int atomic, uint32_t mhz) {
         fprintf(stderr, "no memfd for the game's fd: %s\n", strerror(errno));
     else
         b->g.fd = fd;
+    if (atomic) drmSetClientCap(b->g.fd, DRM_CLIENT_CAP_ATOMIC, 1); /* the caps are the open file's */
 }
 
 static void bfi_run(bfi_game* b) {
