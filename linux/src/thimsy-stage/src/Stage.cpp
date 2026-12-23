@@ -991,6 +991,10 @@ void Stage::onUevent() {
     bool drm = false;
     for (;;) {
         ssize_t n = recv(ueventFd_, buf, sizeof buf, MSG_DONTWAIT);
+        if (n < 0 && errno == ENOBUFS) {   // events were lost, the unplug's perhaps: the output is read
+            drm = true;
+            continue;
+        }
         if (n <= 0) break;
         Uevent ev;
         if (parseUevent(buf, static_cast<size_t>(n), &ev) && ev.subsystem == "drm") drm = true;
