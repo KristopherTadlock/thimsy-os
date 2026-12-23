@@ -20,12 +20,15 @@
  *   (uScanAngleDeg), horizontal to the user every time.
  * - 4:3 Cropped's bundle (the fallback where the pixel grid's Pass C cannot be built, CU-GRID-3), a
  *   640x480 picture into 720x720: rows 0-59 and 660-719 black, the centre the source's colour there,
- *   and a 1-texel hard edge spread over at most 2 display pixels (plain bilinear at 1.25 display
- *   pixels per texel; the sharp bilinear kernel is retired). 8:7 Cropped with 256x224 into 720x720:
- *   the full height used. The grid's own Pass C is grid_gl_test's.
- * - Blur Fill on a letterboxed picture: the picture unchanged, the bars no longer black.
- * - A chain whose targets exceed the pixel budget is refused (TS_RUN_BUDGET, which the hook reports
- *   as passes:N).
+ *   and a 1-texel hard edge in its place, spread over at most 2 display pixels (plain bilinear at 1.25
+ *   display pixels per texel; the sharp bilinear kernel is retired); on a panel turned a quarter the black
+ *   is at its sides. 8:7 Cropped with 256x224 into 720x720: the full height used, the sides cut. The
+ *   grid's own Pass C is grid_gl_test's.
+ * - CRT Simple at its shipped defaults, and half_res on the three built-ins that have it.
+ * - Blur Fill with bars above and below or left and right: the picture unchanged, the bars the colour of
+ *   the picture beside them, at every rotation.
+ * - A chain one pixel over the budget is refused and draws nothing (TS_RUN_BUDGET, which the hook reports
+ *   as passes:N); one at the budget runs.
  * - S2: a y-up source and framebuffer 0, with the last pass drawn straight in or through its own
  *   target; the picture comes out the right way up.
  * - Path S2's surroundings: blend, scissor, culling, depth, stencil, a closed colour mask, a vertex array
@@ -236,6 +239,24 @@ static GLuint quads_source(int w, int h, int rx, int ry, int rw, int rh, int y_u
             q[1] = k == WHITE ? 230 : (k & GREEN) ? 255 : 40;
             q[2] = k == WHITE ? 230 : (k & BLUE) ? 255 : 40;
         }
+    tex = texture_rgba(w, h, px);
+    free(px);
+    return tex;
+}
+
+/* A w x h source of one colour. */
+static GLuint flat_source(int w, int h, unsigned char r, unsigned char g, unsigned char bl) {
+    unsigned char* px = (unsigned char*)malloc((size_t)w * (size_t)h * 4);
+    GLuint tex;
+    int i;
+    CHECK(px != NULL, "no memory for a %dx%d picture", w, h);
+    if (px == NULL) return 0;
+    for (i = 0; i < w * h; i++) {
+        px[i * 4 + 0] = r;
+        px[i * 4 + 1] = g;
+        px[i * 4 + 2] = bl;
+        px[i * 4 + 3] = 255;
+    }
     tex = texture_rgba(w, h, px);
     free(px);
     return tex;
@@ -521,175 +542,313 @@ static void test_builtins_scaled(const ts_gl_caps* caps) {
     }
 }
 
+/* ---- CRT Simple's shipped defaults, and half_res ---------------------------------------------- */
+
+/* Runs a built-in on src at rotation 0 with these store keys on top of the defaults and reads two pixels. */
+static void builtin_pixels(const ts_gl_caps* caps, const char* type, const char* const* keys, int key_count, GLuint src,
+                           int w, int h, const int at[2][2], unsigned char out[2][4]) {
+    ts_bundle* b = load_builtin(type);
+    char err[1024] = "";
+    ts_chain* chain = b ? ts_chain_create(b, caps, NULL, err, sizeof(err)) : NULL;
+    float values[TS_MAX_PARAMS];
+    ts_store st;
+    fbo_target t;
+    ts_frame f;
+    int i;
+    memset(out, 0, 8);
+    CHECK(chain != NULL, "%s: %s", type, err);
+    ts_bundle_free(b);
+    if (chain == NULL) return;
+    ts_store_clear(&st);
+    for (i = 0; i < key_count; i++) ts_store_set(&st, keys[i], "1");
+    ts_param_values_from_store(ts_chain_manifest(chain), &st, values);
+    CHECK(fbo_make(&t, w, h), "a %dx%d target", w, h);
+    f = frame_for(src, w, h, 0, t.fbo, values);
+    CHECK(ts_chain_run(chain, &f) == TS_RUN_OK, "%s runs", type);
+    for (i = 0; i < 2; i++) fbo_pixel(&t, at[i][0], at[i][1], out[i]);
+    fbo_free(&t);
+    ts_chain_destroy(chain);
+}
+
+/* What the marker tests switch off: the curved picture leaves the panel's corner black. */
+static void test_crt_defaults(const ts_gl_caps* caps) {
+    static const char* const kFast[1] = {"persist.gammaos.shader.fast"};
+    static const int kAt[2][2] = {{0, 0}, {PIC_W / 2, PIC_H / 2}};
+    GLuint src = flat_source(PIC_W, PIC_H, 200, 200, 200);
+    int es;
+    for (es = 2; es <= 3; es++) {
+        ts_gl_caps c = *caps;
+        unsigned char p[2][4];
+        c.gles_major = es;
+        builtin_pixels(&c, "crt-simple", NULL, 0, src, PIC_W, PIC_H, kAt, p);
+        CHECK(max3(p[0]) < 20 && max3(p[1]) > 100, "crt-simple's defaults: corner %d, centre %d", max3(p[0]), max3(p[1]));
+        builtin_pixels(&c, "crt-simple", kFast, 1, src, PIC_W, PIC_H, kAt, p);
+        CHECK(max3(p[0]) > 100 && max3(p[1]) > 100, "crt-simple's fast mode: corner %d, centre %d", max3(p[0]), max3(p[1]));
+    }
+    glDeleteTextures(1, &src);
+}
+
+/* half_res reads one texel of every 2 x 2: the odd column and row of each, as Android's half-size copy. On a
+ * picture whose odd columns are lit and even ones black it lights both. */
+static void test_half_res(const ts_gl_caps* caps) {
+    static const struct {
+        const char* type;
+        const char* keys[2];
+    } kCases[3] = {{"crt-simple", {"persist.gammaos.shader.fast", "persist.gammaos.shader.crt-simple.half_res"}},
+                   {"lcd3x", {"persist.gammaos.shader.fast", "persist.gammaos.shader.lcd3x.half_res"}},
+                   {"lcd-shader", {"persist.gammaos.shader.fast", "persist.gammaos.shader.lcd.half_res"}}};
+    static const int kAt[2][2] = {{10, 11}, {11, 11}}; /* an even column and the odd one beside it */
+    unsigned char px[PIC_W * PIC_H * 4];
+    GLuint src;
+    int i, es;
+    for (i = 0; i < PIC_W * PIC_H; i++) {
+        px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = (i % PIC_W) % 2 ? 255 : 0;
+        px[i * 4 + 3] = 255;
+    }
+    src = texture_rgba(PIC_W, PIC_H, px);
+    for (i = 0; i < 3; i++) {
+        for (es = 2; es <= 3; es++) {
+            ts_gl_caps c = *caps;
+            unsigned char p[2][4];
+            c.gles_major = es;
+            builtin_pixels(&c, kCases[i].type, kCases[i].keys, 1, src, PIC_W, PIC_H, kAt, p);
+            CHECK(max3(p[0]) < 8 && max3(p[1]) > 80, "%s without half_res keeps the columns: %d, %d", kCases[i].type,
+                  max3(p[0]), max3(p[1]));
+            builtin_pixels(&c, kCases[i].type, kCases[i].keys, 2, src, PIC_W, PIC_H, kAt, p);
+            CHECK(max3(p[0]) > 80 && max3(p[1]) > 80, "%s with half_res reads the odd column for both: %d, %d",
+                  kCases[i].type, max3(p[0]), max3(p[1]));
+        }
+    }
+    glDeleteTextures(1, &src);
+}
+
 /* ---- 4:3 Cropped and 8:7 Cropped -------------------------------------------------------------- */
+
+/* Runs a crop bundle on src into a 720x720 target, which the caller frees. */
+static int crop_720(const ts_gl_caps* caps, const char* type, ts_crop crop, GLuint src, int w, int h, int rotation,
+                    fbo_target* t) {
+    ts_bundle* b = load_builtin(type);
+    char err[1024] = "";
+    ts_chain* chain = b ? ts_chain_create(b, caps, NULL, err, sizeof(err)) : NULL;
+    ts_frame f;
+    CHECK(chain != NULL, "%s: %s", type, err);
+    ts_bundle_free(b);
+    if (chain == NULL) return 0;
+    CHECK(fbo_make(t, 720, 720), "720x720");
+    f = frame_onto(src, w, h, rotation, t, NULL);
+    f.crop = crop;
+    f.crop_size = TS_CROP_SIZE_ANDROID;
+    CHECK(ts_chain_run(chain, &f) == TS_RUN_OK, "%s at %d runs", type, rotation);
+    ts_chain_destroy(chain);
+    return 1;
+}
+
+/* A w x h picture in columns: r, g and b per column. */
+static GLuint columns_source(int w, int h, void (*column)(int x, unsigned char* rgb)) {
+    unsigned char* px = (unsigned char*)malloc((size_t)w * (size_t)h * 4);
+    GLuint tex;
+    int x, y;
+    CHECK(px != NULL, "no memory for a %dx%d picture", w, h);
+    if (px == NULL) return 0;
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            column(x, px + (y * w + x) * 4);
+            px[(y * w + x) * 4 + 3] = 255;
+        }
+    tex = texture_rgba(w, h, px);
+    free(px);
+    return tex;
+}
+
+/* White left of texel column 200, green from it: a 1-texel hard edge. */
+static void hard_edge(int x, unsigned char* rgb) {
+    rgb[0] = rgb[2] = x < 200 ? 255 : 0;
+    rgb[1] = 255;
+}
+
+/* Grey with one white column in the middle, and red in the outer ten on each side, which 8:7 Cropped cuts off. */
+static void snes_columns(int x, unsigned char* rgb) {
+    const int cut = x < 10 || x >= 246;
+    rgb[0] = x == 128 || cut ? 255 : 100;
+    rgb[1] = rgb[2] = x == 128 ? 255 : cut ? 0 : 100;
+}
 
 static void test_crops(const ts_gl_caps* caps) {
     static const int kBlackRows[] = {0, 59, 660, 719};
-    ts_bundle* b = load_builtin("4x3-cropped");
-    char err[1024] = "";
-    ts_chain* chain;
-    unsigned char* px;
     GLuint src;
     fbo_target t;
-    ts_frame f;
-    int x, y, k, soft = 0;
+    int x, k, soft = 0;
     unsigned char p[4], centre[4], green[4] = {0, 255, 0, 255};
-    if (b == NULL) return;
-    chain = ts_chain_create(b, caps, NULL, err, sizeof(err));
-    CHECK(chain != NULL, "4x3-cropped: %s", err);
-    /* 640x480: white left of texel column 200, green from it (a 1-texel hard edge). */
-    px = (unsigned char*)malloc(640 * 480 * 4);
-    if (chain == NULL || px == NULL) {
-        free(px);
-        if (chain) ts_chain_destroy(chain);
-        ts_bundle_free(b);
-        return;
-    }
-    for (y = 0; y < 480; y++)
-        for (x = 0; x < 640; x++) {
-            unsigned char* q = px + (y * 640 + x) * 4;
-            q[0] = q[2] = x < 200 ? 255 : 0;
-            q[1] = 255;
-            q[3] = 255;
+    /* 640x480 is drawn 800x600 in the middle: 60 black rows at the top and bottom, 40 columns cut each side. */
+    src = columns_source(640, 480, hard_edge);
+    if (crop_720(caps, "4x3-cropped", TS_CROP_4X3, src, 640, 480, 0, &t)) {
+        for (x = 0; x < 720; x += 179) {
+            for (k = 0; k < 4; k++) {
+                fbo_pixel(&t, x, kBlackRows[k], p);
+                CHECK(max3(p) < 8, "4x3-cropped: row %d column %d is not black: %d %d %d", kBlackRows[k], x, p[0], p[1], p[2]);
+            }
         }
-    src = texture_rgba(640, 480, px);
-    free(px);
-    CHECK(fbo_make(&t, 720, 720), "720x720");
-    f = frame_for(src, 640, 480, 0, t.fbo, NULL);
-    f.target_w = f.target_h = 720;
-    f.crop = TS_CROP_4X3;
-    f.crop_size = TS_CROP_SIZE_ANDROID;
-    CHECK(ts_chain_run(chain, &f) == TS_RUN_OK, "4x3-cropped runs");
-    for (x = 0; x < 720; x += 179) {
-        for (k = 0; k < 4; k++) {
-            fbo_pixel(&t, x, kBlackRows[k], p);
-            CHECK(max3(p) < 8, "4x3-cropped: row %d column %d is not black: %d %d %d", kBlackRows[k], x, p[0], p[1], p[2]);
+        for (x = 0; x < 720; x += 719) {
+            fbo_pixel(&t, x, 360, p);
+            CHECK(p[1] > 245, "4x3-cropped: column %d is not the picture's: the full width is used", x);
         }
+        for (k = 60; k < 720; k += 599) {
+            fbo_pixel(&t, 360, k, p);
+            CHECK(same_rgb(p, green, 4), "4x3-cropped: row %d is not the picture's: %d %d %d", k, p[0], p[1], p[2]);
+        }
+        fbo_pixel(&t, 360, 360, centre); /* texel (320.4, 240.4): green */
+        CHECK(same_rgb(centre, green, 4), "4x3-cropped: the centre is %d %d %d, not the source's green", centre[0],
+              centre[1], centre[2]);
+        /* Texel column 200 is display x 210 (texel = 0.8 x + 32): plain bilinear blends the white-to-green
+         * edge over the display pixels whose centres fall within half a texel of it, 1.25 pixels wide. */
+        fbo_pixel(&t, 207, 360, p);
+        CHECK(p[0] > 250, "4x3-cropped: the picture's edge is left of column 207 (%d)", p[0]);
+        fbo_pixel(&t, 212, 360, p);
+        CHECK(p[0] < 5, "4x3-cropped: the picture's edge is right of column 212 (%d)", p[0]);
+        for (x = 180; x < 240; x++) {
+            fbo_pixel(&t, x, 360, p);
+            if (p[0] > 10 && p[0] < 245) soft++;
+        }
+        CHECK(soft <= 2, "4x3-cropped: the hard edge spreads over %d display pixels", soft);
+        fbo_free(&t);
     }
-    fbo_pixel(&t, 360, 360, centre); /* texel (320.4, 240.4): green */
-    CHECK(same_rgb(centre, green, 4), "4x3-cropped: the centre is %d %d %d, not the source's green", centre[0],
-          centre[1], centre[2]);
-    /* Texel column 200 is display x 210 (texel = 0.8 x + 32): plain bilinear blends the white-to-green
-     * edge over the display pixels whose centres fall within half a texel of it, 1.25 pixels wide. */
-    for (x = 180; x < 240; x++) {
-        fbo_pixel(&t, x, 360, p);
-        if (p[0] > 10 && p[0] < 245) soft++;
-    }
-    CHECK(soft <= 2, "4x3-cropped: the hard edge spreads over %d display pixels", soft);
-    fbo_free(&t);
     glDeleteTextures(1, &src);
-    ts_chain_destroy(chain);
-    ts_bundle_free(b);
 
-    /* 8:7 Cropped: a raw 256x224 SNES frame is 8:7 itself, projected 800x720: every row is used. */
-    b = load_builtin("8x7-cropped");
-    if (b == NULL) return;
-    chain = ts_chain_create(b, caps, NULL, err, sizeof(err));
-    CHECK(chain != NULL, "8x7-cropped: %s", err);
-    px = (unsigned char*)malloc(256 * 224 * 4);
-    if (chain == NULL || px == NULL) {
-        free(px);
-        if (chain) ts_chain_destroy(chain);
-        ts_bundle_free(b);
-        return;
+    /* On a panel turned a quarter the black bars are the panel's left and right columns. */
+    src = flat_source(480, 640, 200, 200, 200);
+    if (crop_720(caps, "4x3-cropped", TS_CROP_4X3, src, 480, 640, 90, &t)) {
+        static const int kAt[4][3] = {{30, 360, 0}, {690, 360, 0}, {360, 30, 1}, {360, 690, 1}};
+        for (k = 0; k < 4; k++) {
+            fbo_pixel(&t, kAt[k][0], kAt[k][1], p);
+            CHECK(kAt[k][2] ? p[0] > 195 : p[0] < 8, "4x3-cropped at 90: panel (%d, %d) is %d", kAt[k][0], kAt[k][1], p[0]);
+        }
+        fbo_free(&t);
     }
-    memset(px, 200, 256 * 224 * 4);
-    src = texture_rgba(256, 224, px);
-    free(px);
-    CHECK(fbo_make(&t, 720, 720), "720x720");
-    f = frame_for(src, 256, 224, 0, t.fbo, NULL);
-    f.target_w = f.target_h = 720;
-    f.crop = TS_CROP_8X7;
-    f.crop_size = TS_CROP_SIZE_ANDROID;
-    CHECK(ts_chain_run(chain, &f) == TS_RUN_OK, "8x7-cropped runs");
-    fbo_pixel(&t, 360, 0, p);
-    CHECK(max3(p) > 150, "8x7-cropped: the top row is black: the full height is not used");
-    fbo_pixel(&t, 360, 719, p);
-    CHECK(max3(p) > 150, "8x7-cropped: the bottom row is black: the full height is not used");
-    fbo_free(&t);
     glDeleteTextures(1, &src);
-    ts_chain_destroy(chain);
-    ts_bundle_free(b);
+
+    /* 8:7 Cropped: a raw 256x224 SNES frame is 8:7 itself, projected 800x720: every row is used, and 12.8
+     * columns are cut from each side. */
+    src = columns_source(256, 224, snes_columns);
+    if (crop_720(caps, "8x7-cropped", TS_CROP_8X7, src, 256, 224, 0, &t)) {
+        for (k = 0; k < 720; k += 719) {
+            fbo_pixel(&t, 361, k, p); /* texel 128.5 of 256 */
+            CHECK(p[0] > 240 && p[1] > 240, "8x7-cropped: row %d does not show the middle column (%d %d %d)", k, p[0],
+                  p[1], p[2]);
+            fbo_pixel(&t, k, 360, p);
+            CHECK(p[0] < 110 && p[1] > 90, "8x7-cropped: column %d shows what the crop cuts off (%d %d %d)", k, p[0],
+                  p[1], p[2]);
+        }
+        fbo_free(&t);
+    }
+    glDeleteTextures(1, &src);
 }
 
-/* ---- Blur Fill on a letterboxed picture ------------------------------------------------------- */
+/* ---- Blur Fill -------------------------------------------------------------------------------- */
 
-static void test_blur_fill_letterbox(const ts_gl_caps* caps) {
-    ts_bundle* b = load_builtin("blur-fill");
-    char err[1024] = "";
-    ts_chain* chain;
-    unsigned char* px;
-    unsigned char p[4], want[4] = {128, 128, 128, 255};
-    GLuint src;
-    fbo_target t;
-    ts_frame f;
+static const unsigned char kUpper[4] = {180, 120, 60, 255}, kLower[4] = {60, 120, 180, 255};
+
+/* A 4:3 picture with black bars an eighth of its height wide: above and below one colour (tall 0), or left
+ * and right of two, kUpper over kLower (tall 1). */
+static GLuint barred_source(int w, int h, int tall) {
+    unsigned char* px = (unsigned char*)calloc((size_t)w * (size_t)h, 4);
+    const int bar = h / 8;
+    GLuint tex;
     int x, y;
-    if (b == NULL) return;
-    chain = ts_chain_create(b, caps, NULL, err, sizeof(err));
-    CHECK(chain != NULL, "blur-fill: %s", err);
-    px = (unsigned char*)malloc(640 * 480 * 4);
-    if (chain == NULL || px == NULL) {
-        free(px);
-        if (chain) ts_chain_destroy(chain);
-        ts_bundle_free(b);
-        return;
-    }
-    /* 640x480 with 60 black rows above and below a mid-grey picture. */
-    for (y = 0; y < 480; y++)
-        for (x = 0; x < 640; x++) {
-            unsigned char* q = px + (y * 640 + x) * 4;
-            q[0] = q[1] = q[2] = (y >= 60 && y < 420) ? 128 : 0;
+    CHECK(px != NULL, "no memory for a %dx%d picture", w, h);
+    if (px == NULL) return 0;
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            const int inside = tall ? x >= bar && x < w - bar : y >= bar && y < h - bar;
+            unsigned char* q = px + (y * w + x) * 4;
+            if (inside) memcpy(q, tall && y >= h / 2 ? kLower : kUpper, 4);
             q[3] = 255;
         }
-    src = texture_rgba(640, 480, px);
+    tex = texture_rgba(w, h, px);
     free(px);
-    CHECK(fbo_make(&t, 640, 480), "640x480");
-    f = frame_for(src, 640, 480, 0, t.fbo, NULL); /* defaults: edge 160, feather 40, auto */
-    CHECK(ts_chain_run(chain, &f) == TS_RUN_OK, "blur-fill runs");
-    fbo_pixel(&t, 320, 240, p);
-    CHECK(same_rgb(p, want, 2), "blur-fill: the picture changed: %d %d %d", p[0], p[1], p[2]);
-    fbo_pixel(&t, 320, 100, p);
-    CHECK(same_rgb(p, want, 2), "blur-fill: a bright pixel inside the band changed: %d %d %d", p[0], p[1], p[2]);
-    fbo_pixel(&t, 320, 10, p);
-    CHECK(max3(p) > 40, "blur-fill: the top bar is still black: %d %d %d", p[0], p[1], p[2]);
-    fbo_pixel(&t, 320, 470, p);
-    CHECK(max3(p) > 40, "blur-fill: the bottom bar is still black: %d %d %d", p[0], p[1], p[2]);
-    fbo_free(&t);
-    glDeleteTextures(1, &src);
-    ts_chain_destroy(chain);
+    return tex;
+}
+
+/* The defaults (bands of 160 pixels, a feather of 40, auto): the picture unchanged, and each black bar the
+ * colour of the picture beside it. The blur reaches 72 pixels, so 160 in from the edge it sees one colour. The
+ * bands and the bars are the panel's own, the same at every rotation; half-size pictures are a plane that
+ * scales them. */
+static void test_blur_fill(const ts_gl_caps* caps) {
+    static const struct {
+        int tall, x, y;
+        const unsigned char* want;
+        const char* what;
+    } kAt[] = {{0, 320, 240, kUpper, "the picture"},      {0, 320, 100, kUpper, "a bright pixel inside the band"},
+               {0, 320, 10, kUpper, "the top bar"},       {0, 320, 470, kUpper, "the bottom bar"},
+               {1, 320, 100, kUpper, "the upper picture"}, {1, 320, 380, kLower, "the lower picture"},
+               {1, 10, 100, kUpper, "the left bar above"}, {1, 629, 100, kUpper, "the right bar above"},
+               {1, 10, 380, kLower, "the left bar below"}, {1, 629, 380, kLower, "the right bar below"}};
+    ts_bundle* b = load_builtin("blur-fill");
+    char err[1024] = "";
+    ts_chain* chain = b ? ts_chain_create(b, caps, NULL, err, sizeof(err)) : NULL;
+    int tall, half, rotation;
+    size_t i;
+    CHECK(chain != NULL, "blur-fill: %s", err);
     ts_bundle_free(b);
+    if (chain == NULL) return;
+    for (tall = 0; tall < 2; tall++)
+        for (half = 0; half < 2; half++)
+            for (rotation = 0; rotation < 360; rotation += 90) {
+                const int w = half ? 320 : 640, h = half ? 240 : 480;
+                GLuint src = barred_source(w, h, tall);
+                fbo_target t;
+                ts_frame f;
+                CHECK(fbo_make(&t, 640, 480), "640x480");
+                f = frame_onto(src, w, h, rotation, &t, NULL);
+                CHECK(ts_chain_run(chain, &f) == TS_RUN_OK, "blur-fill at %d runs", rotation);
+                for (i = 0; i < sizeof(kAt) / sizeof(kAt[0]); i++) {
+                    unsigned char p[4];
+                    if (kAt[i].tall != tall) continue;
+                    fbo_pixel(&t, kAt[i].x, kAt[i].y, p);
+                    CHECK(same_rgb(p, kAt[i].want, 3), "blur-fill at %d, a %dx%d picture: %s is %d %d %d, not %d %d %d",
+                          rotation, w, h, kAt[i].what, p[0], p[1], p[2], kAt[i].want[0], kAt[i].want[1], kAt[i].want[2]);
+                }
+                fbo_free(&t);
+                glDeleteTextures(1, &src);
+            }
+    ts_chain_destroy(chain);
 }
 
 /* ---- The budget ------------------------------------------------------------------------------- */
 
+/* Blur Fill at 640x480: three buffers of 320x240 and the output, 537600 pixels. One pixel less is refused
+ * before anything is drawn, and the chain still works after. (The hook writes the status as passes:N.) */
 static void test_budget(const ts_gl_caps* caps) {
+    const long need = 3L * 320 * 240 + 640L * 480;
     ts_bundle* b = load_builtin("blur-fill");
     char err[1024] = "";
-    char status[32];
-    ts_chain* chain;
+    ts_chain* chain = b ? ts_chain_create(b, caps, NULL, err, sizeof(err)) : NULL;
+    unsigned char p[4];
     fbo_target t;
     ts_frame f;
     GLuint src;
-    unsigned char grey[4 * 16];
-    if (b == NULL) return;
-    chain = ts_chain_create(b, caps, NULL, err, sizeof(err));
     CHECK(chain != NULL, "blur-fill: %s", err);
-    if (chain == NULL) {
-        ts_bundle_free(b);
-        return;
-    }
-    memset(grey, 100, sizeof(grey));
-    src = texture_rgba(4, 4, grey);
+    ts_bundle_free(b);
+    if (chain == NULL) return;
+    CHECK(ts_chain_manifest(chain)->sb.pass_count == 4, "blur-fill has %d passes", ts_chain_manifest(chain)->sb.pass_count);
+    src = flat_source(640, 480, 200, 100, 50);
     CHECK(fbo_make(&t, 640, 480), "640x480");
+    glClearColor(0.0f, 0.0f, 1.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
     f = frame_for(src, 640, 480, 0, t.fbo, NULL);
-    f.budget_px = 1000; /* far under the blur buffers' 320 x 240 each */
-    CHECK(ts_chain_run(chain, &f) == TS_RUN_BUDGET, "a chain over the budget is refused");
-    gs_status_format(GS_STATUS_PASSES, ts_chain_manifest(chain)->sb.pass_count, 0, status, sizeof(status));
-    CHECK(strcmp(status, "passes:4") == 0, "the refusal is reported as passes:N (%s)", status);
+    f.budget_px = need - 1;
+    CHECK(ts_chain_run(chain, &f) == TS_RUN_BUDGET, "a chain one pixel over the budget is refused");
+    fbo_pixel(&t, 320, 240, p);
+    CHECK(p[0] == 0 && p[2] == 255, "a refused chain draws nothing (%d %d %d)", p[0], p[1], p[2]);
+    f.budget_px = need;
+    CHECK(ts_chain_run(chain, &f) == TS_RUN_OK, "a chain at the budget runs, after a refusal too");
+    fbo_pixel(&t, 320, 240, p);
+    CHECK(p[0] > 195 && p[2] < 55, "and draws the picture (%d %d %d)", p[0], p[1], p[2]);
+    f.budget_px = 1;
+    f.test_overlay = 1;
+    CHECK(ts_chain_run(chain, &f) == TS_RUN_OK, "the test overlay runs no chain: no budget applies");
     fbo_free(&t);
     glDeleteTextures(1, &src);
     ts_chain_destroy(chain);
-    ts_bundle_free(b);
 }
 
 /* ---- S2: the window's own framebuffer ---------------------------------------------------------- */
@@ -844,24 +1003,6 @@ static ts_bundle* f2_bundle(const char* items, const char* const* sources, int n
 static ts_chain* f2_chain(ts_bundle* b, const ts_gl_caps* caps, gs_status* status, char* err, size_t err_len) {
     if (b == NULL) return NULL;
     return ts_chain_create_ex(b, caps, NULL, status, err, err_len);
-}
-
-/* A w x h source of one colour. */
-static GLuint flat_source(int w, int h, unsigned char r, unsigned char g, unsigned char bl) {
-    unsigned char* px = (unsigned char*)malloc((size_t)w * (size_t)h * 4);
-    GLuint tex;
-    int i;
-    CHECK(px != NULL, "no memory for a %dx%d picture", w, h);
-    if (px == NULL) return 0;
-    for (i = 0; i < w * h; i++) {
-        px[i * 4 + 0] = r;
-        px[i * 4 + 1] = g;
-        px[i * 4 + 2] = bl;
-        px[i * 4 + 3] = 255;
-    }
-    tex = texture_rgba(w, h, px);
-    free(px);
-    return tex;
 }
 
 /* Runs c once on src (w x h) into a fresh w x h target at rotation 0 and reads the pixel at (x, y). */
@@ -1559,9 +1700,11 @@ int main(void) {
     RUN(test_builtins_compile);
     RUN(test_rotations);
     RUN(test_crt_scan_direction);
+    RUN(test_crt_defaults);
+    RUN(test_half_res);
     RUN(test_builtins_scaled);
     RUN(test_crops);
-    RUN(test_blur_fill_letterbox);
+    RUN(test_blur_fill);
     RUN(test_budget);
     RUN(test_s2_window);
     RUN(test_orientation);
