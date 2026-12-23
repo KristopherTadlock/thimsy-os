@@ -69,6 +69,14 @@ size_t onData(char* p, size_t size, size_t nmemb, void* ud) {
     return n;
 }
 
+// FTP's replies, a line a call. Far more than any request here gets is dropped.
+size_t onReply(char* p, size_t size, size_t nmemb, void* ud) {
+    std::string* out = static_cast<std::string*>(ud);
+    const size_t n = size * nmemb;
+    if (out->size() + n <= 64 * 1024) out->append(p, n);
+    return n;
+}
+
 // An upload's source: the spool file from its start.
 struct Source {
     int fd = -1;
@@ -174,9 +182,13 @@ Curl::Response Curl::perform(const Request& r) {
     struct curl_slist* headers = nullptr;
     for (const std::string& h : r.headers) headers = curl_slist_append(headers, h.c_str());
     if (headers != nullptr) curl_easy_setopt(h_, CURLOPT_HTTPHEADER, headers);
-    struct curl_slist* quote = nullptr;
-    for (const std::string& q : r.quote) quote = curl_slist_append(quote, q.c_str());
-    if (quote != nullptr) curl_easy_setopt(h_, CURLOPT_QUOTE, quote);
+    struct curl_slist* commands = nullptr;
+    for (const std::string& c : r.commands) commands = curl_slist_append(commands, c.c_str());
+    if (commands != nullptr) curl_easy_setopt(h_, CURLOPT_PREQUOTE, commands);
+    if (r.keepReplies) {
+        curl_easy_setopt(h_, CURLOPT_HEADERFUNCTION, onReply);
+        curl_easy_setopt(h_, CURLOPT_HEADERDATA, &res.replies);
+    }
     if (r.body != nullptr) {
         curl_easy_setopt(h_, CURLOPT_POSTFIELDS, r.body->data());
         curl_easy_setopt(h_, CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(r.body->size()));
@@ -193,6 +205,7 @@ Curl::Response Curl::perform(const Request& r) {
         curl_easy_setopt(h_, CURLOPT_INFILESIZE_LARGE, static_cast<curl_off_t>(r.uploadSize));
     }
     if (r.noBody) curl_easy_setopt(h_, CURLOPT_NOBODY, 1L);
+    if (r.attributes) curl_easy_setopt(h_, CURLOPT_FILETIME, 1L);   // MDTM, beside the SIZE it asks anyway
     if (!r.range.empty()) curl_easy_setopt(h_, CURLOPT_RANGE, r.range.c_str());
     Sink sink;
     sink.h = h_;
@@ -206,11 +219,19 @@ Curl::Response Curl::perform(const Request& r) {
     res.code = curl_easy_perform(h_);
     if (res.code == CURLE_WRITE_ERROR && sink.full) res.code = CURLE_OK;
     curl_easy_getinfo(h_, CURLINFO_RESPONSE_CODE, &res.status);
+    if (r.attributes && res.code == CURLE_OK) {
+        curl_off_t size = -1;
+        curl_off_t mtime = -1;
+        curl_easy_getinfo(h_, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &size);
+        curl_easy_getinfo(h_, CURLINFO_FILETIME_T, &mtime);
+        res.size = static_cast<int64_t>(size);
+        res.mtime = static_cast<int64_t>(mtime);
+    }
     res.error = err_[0] != '\0' ? std::string(err_) : std::string(curl_easy_strerror(res.code));
     // The handle keeps pointers into this call's lists and buffers until the next reset: none of
     // them is read after perform returns.
     curl_slist_free_all(headers);
-    curl_slist_free_all(quote);
+    curl_slist_free_all(commands);
     return res;
 }
 

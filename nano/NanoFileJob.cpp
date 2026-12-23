@@ -131,6 +131,10 @@ bool removeTreeAt(int dfd, const char* name) {
     struct stat st;
     if (fstatat(dfd, name, &st, AT_SYMLINK_NOFOLLOW) != 0) return false;
     if (S_ISDIR(st.st_mode)) {
+        // The folder itself first: a link on a network share shows as the folder it points to, and this
+        // takes only the link. Gone into, it would lose everything it points to, on the server.
+        if (unlinkat(dfd, name, AT_REMOVEDIR) == 0) return true;
+        if (errno != ENOTEMPTY && errno != EEXIST) return false;
         const int fd = openat(dfd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
         if (fd < 0) return false;
         DIR* d = fdopendir(fd);

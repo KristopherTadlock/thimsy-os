@@ -30,6 +30,7 @@ set(_core_sources
     src/Url.cpp
     src/DavXml.cpp
     src/FtpList.cpp
+    src/FtpLinks.cpp
     src/AttrCache.cpp
     src/FsCore.cpp
 )

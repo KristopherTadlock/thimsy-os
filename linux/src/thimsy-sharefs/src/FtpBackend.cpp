@@ -18,6 +18,9 @@
 // RETR from an offset (REST) for reads, STOR for a whole file, and MKD, DELE, RMD, RNFR and RNTO as
 // commands. Paths are relative to the folder the server signs the user in to. A name with a line
 // break is refused (EINVAL): it would end the command early.
+//
+// A link is shown as what it points to, which takes a request or two for each link and none for
+// anything else. DELE, RNFR and RNTO act on the link itself; RETR and STOR go through it.
 
 #include <errno.h>
 #include <time.h>
@@ -28,12 +31,16 @@
 
 #include "Backend.h"
 #include "Curl.h"
+#include "FtpLinks.h"
 #include "FtpList.h"
 #include "Url.h"
 
 namespace thimsysharefs {
 
 namespace {
+
+// How long a server may take to say what one link points to.
+constexpr long kLinkMs = 10000;
 
 bool badPath(const std::string& path) {
     return path.find_first_of("\r\n") != std::string::npos;
@@ -77,21 +84,38 @@ class FtpBackend : public Backend {
             return 0;
         }
         std::vector<Entry> entries;
-        const int r = list(parentPath(path), &entries);
+        const std::string dir = parentPath(path);
+        const int r = listing(dir, &entries, nullptr);
         if (r != 0) return r;
         const std::string name = baseName(path);
-        for (const Entry& e : entries) {
-            if (e.name == name) {
-                *out = e;
-                return 0;
+        for (Entry& e : entries) {
+            if (e.name != name) continue;
+            if (e.link) {
+                const int l = follow(dir, &e);
+                if (l != 0) return l;
             }
+            *out = e;
+            return 0;
         }
         return -ENOENT;
     }
 
     int list(const std::string& dir, std::vector<Entry>* out) override {
         if (badPath(dir)) return -EINVAL;
-        return listing(dir, out, nullptr);
+        std::vector<Entry> all;
+        const int r = listing(dir, &all, nullptr);
+        if (r != 0) return r;
+        out->clear();
+        links_.forgetIn(dir);
+        for (Entry& e : all) {
+            if (e.link) {
+                const int l = follow(dir, &e);
+                if (l == -ENOENT) continue;
+                if (l != 0) return l;
+            }
+            out->push_back(std::move(e));
+        }
+        return 0;
     }
 
     int read(const std::string& path, uint64_t off, size_t len, std::string* out) override {
@@ -139,10 +163,14 @@ class FtpBackend : public Backend {
     int rename(const std::string& from, const std::string& to, bool dir, bool replace) override {
         if (badPath(from) || badPath(to)) return -EINVAL;
         const std::vector<std::string> move = {"RNFR " + ftpCommandPath(ep_, from), "RNTO " + ftpCommandPath(ep_, to)};
-        const int r = commands(move);
+        Curl::Response last;
+        const int r = commands(move, &last);
         if (r == 0 || !replace || dir) return r;
         // Some servers refuse to rename onto a file that exists: take it away, then rename. If the
-        // rename still fails, the file being renamed is still there under its old name.
+        // rename still fails, the file being renamed is still there under its old name. Only when the
+        // server took the old name (350) and refused the new one: with the old name gone, or no answer
+        // to the rename (it may be done), the file taken away could be the only one.
+        if (last.code != CURLE_QUOTE_ERROR || !hasReply(last.replies, 350)) return r;
         if (commands({"DELE " + ftpCommandPath(ep_, to)}) != 0) return r;
         return commands(move);
     }
@@ -184,14 +212,72 @@ class FtpBackend : public Backend {
         return 0;
     }
 
-    // Commands only, no transfer, from the sign-in folder (the URL names no folder, so curl changes
-    // to none before or after them).
-    int commands(const std::vector<std::string>& cmds) {
+    // Makes a link's entry that of the file or folder it points to. -ENOENT when there is none to
+    // show: it points to nothing, leads round in a circle, or the server refuses it. No answer at all
+    // is an error, for the listing too: were the link of a save left out then, a program would take
+    // the save for missing and start a new one over it.
+    int follow(const std::string& dir, Entry* e) {
+        const std::string path = childPath(dir, e->name);
+        std::string place;
+        int r = enter(path, &place);
+        if (r == 0) {
+            if (!links_.ready()) {
+                std::string base;
+                r = enter("/", &base);
+                if (r != 0) return r;
+                links_.setBase(base);
+            }
+            if (!links_.follow(dir, e->name, place)) return -ENOENT;
+            e->dir = true;
+            e->size = 0;
+            return 0;
+        }
+        if (r != -ENOENT) return r;
+        Curl::Request q;
+        q.url = urlOf(ep_, path, false);
+        q.noBody = true;
+        q.attributes = true;
+        q.timeoutMs = kLinkMs;
+        const Curl::Response f = curl_.perform(q);
+        if (refused(f.code)) return -ENOENT;
+        if (f.code != CURLE_OK) return -errnoForCurl(f.code);
+        if (f.size < 0) return -ENOENT;   // with no size it would read as an empty file
+        e->size = static_cast<uint64_t>(f.size);
+        // The target's time: by it a program, and the kernel's cache, see that the file changed.
+        if (f.mtime > 0) e->mtime = static_cast<time_t>(f.mtime);
+        return 0;
+    }
+
+    // Goes into a folder and asks where that is on the server ("" when it does not say). -ENOENT: not
+    // a folder, or not one the server lets the user into.
+    int enter(const std::string& path, std::string* place) {
+        Curl::Request q;
+        q.url = urlOf(ep_, path, true);
+        q.noBody = true;
+        q.commands = {"PWD"};
+        q.keepReplies = true;
+        q.timeoutMs = kLinkMs;
+        const Curl::Response r = curl_.perform(q);
+        if (r.code == CURLE_REMOTE_ACCESS_DENIED) return -ENOENT;
+        if (r.code != CURLE_OK && r.code != CURLE_QUOTE_ERROR) return -errnoForCurl(r.code);
+        *place = r.code == CURLE_OK ? pwdFolder(r.replies) : std::string();
+        return 0;
+    }
+
+    static bool refused(CURLcode code) {
+        return code == CURLE_REMOTE_FILE_NOT_FOUND || code == CURLE_REMOTE_ACCESS_DENIED;
+    }
+
+    // Commands only, no transfer, from the sign-in folder: the URL names no folder, so curl first goes
+    // back there from wherever the last request was. The commands' paths are relative to it.
+    int commands(const std::vector<std::string>& cmds, Curl::Response* last = nullptr) {
         Curl::Request q;
         q.url = ep_.scheme + "://" + ep_.authority + "/";
-        q.quote = cmds;
+        q.commands = cmds;
         q.noBody = true;
+        q.keepReplies = last != nullptr;
         const Curl::Response r = curl_.perform(q);
+        if (last != nullptr) *last = r;
         if (r.code == CURLE_OK) return 0;
         if (r.code == CURLE_QUOTE_ERROR) return -errnoForReply(r.status);
         return -errnoForCurl(r.code);
@@ -200,6 +286,7 @@ class FtpBackend : public Backend {
     Endpoint ep_;
     Curl curl_;
     Mlsd mlsd_ = Mlsd::Unknown;
+    FtpLinks links_;
 };
 
 }  // namespace

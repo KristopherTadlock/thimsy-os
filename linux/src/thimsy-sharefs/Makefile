@@ -6,7 +6,11 @@
 #
 #   make            thimsy-sharefs (-O2; needs libcurl's and libfuse3's headers: pkg-config libcurl fuse3)
 #   make check      the unit tests (tests/*_test.cpp: the cores, no libcurl or libfuse needed) with
-#                   AddressSanitizer and UBSan, and the program too when both libraries are there
+#                   AddressSanitizer and UBSan, and the program and the test below too when both
+#                   libraries are there
+#   make servers    tests/servers/servers_test.cpp: the requests against real servers on 127.0.0.1
+#                   (Apache and ProFTPD; skipped without them, and with THIMSY_NEED_SHARE_SERVERS=1,
+#                   as on GitHub, failed)
 #   make clean
 #
 # Builds out of tree (O, default ~/.cache/thimsy/thimsy-sharefs), behind the same memory floor, nice
@@ -33,12 +37,14 @@ HAVE_LIBS := $(shell $(PKG_CONFIG) --exists libcurl fuse3 2>/dev/null && echo ye
 LIB_CFLAGS = $(shell $(PKG_CONFIG) --cflags libcurl fuse3)
 LIB_LIBS = $(shell $(PKG_CONFIG) --libs libcurl fuse3)
 
-CORE_NAMES := ShareTypes Options Url DavXml FtpList AttrCache FsCore
-APP_NAMES := main Curl DavBackend FtpBackend FuseGlue
+CORE_NAMES := ShareTypes Options Url DavXml FtpList FtpLinks AttrCache FsCore
+NET_NAMES := Curl DavBackend FtpBackend
+APP_NAMES := main FuseGlue $(NET_NAMES)
 TESTS := $(sort $(basename $(notdir $(wildcard $(SRC)/tests/*_test.cpp))))
 
 REL_OBJS := $(CORE_NAMES:%=$(O)/rel/%.o) $(APP_NAMES:%=$(O)/rel/%.o)
 ASAN_OBJS := $(CORE_NAMES:%=$(O)/asan/%.o)
+NET_OBJS := $(NET_NAMES:%=$(O)/asan/%.o)
 TEST_BINS := $(TESTS:%=$(O)/test/%)
 
 RUN = sh -c 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$$@"' run
@@ -46,7 +52,7 @@ CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
 TEST_RUN = $(RUN) setarch $$(uname -m) -R timeout $(TEST_TIMEOUT)
 TEST_ENV = ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
-.PHONY: all check unit clean guard
+.PHONY: all check unit servers clean guard
 .SUFFIXES:
 .SECONDARY:
 
@@ -88,10 +94,23 @@ unit: guard $(TEST_BINS)
 	if [ -n "$$failed" ]; then echo "thimsy-sharefs: FAILED:$$failed" >&2; exit 1; fi
 
 ifeq ($(HAVE_LIBS),yes)
-check: guard all unit
+$(NET_OBJS): INC += $(LIB_CFLAGS)
+
+$(O)/test/servers/servers_test: $(SRC)/tests/servers/servers_test.cpp $(ASAN_OBJS) $(NET_OBJS) | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CXX) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $(LIB_CFLAGS) -I$(LIBTHIMSY)/testing -MMD -MP \
+		$< $(ASAN_OBJS) $(NET_OBJS) $(LIB_LIBS) -o $@
+
+servers: guard $(O)/test/servers/servers_test
+	@echo "== servers_test"
+	@$(TEST_ENV) $(TEST_RUN) $(O)/test/servers/servers_test
+
+check: guard all unit servers
 else
 check: guard unit
 	@echo "thimsy-sharefs: no libcurl or libfuse3 headers (pkg-config libcurl fuse3): the program is not built" >&2
+	@if [ "$${THIMSY_NEED_SHARE_SERVERS:-}" = 1 ]; then \
+		echo "thimsy-sharefs: servers_test left out, but THIMSY_NEED_SHARE_SERVERS=1" >&2; exit 1; fi
 endif
 
 clean:

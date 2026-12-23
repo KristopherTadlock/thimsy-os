@@ -48,6 +48,7 @@ struct Entry {
     bool dir = false;
     uint64_t size = 0;     // files only
     time_t mtime = 0;      // 0: unknown
+    bool link = false;     // FTP: a link on the server; the rest is what it points to
 };
 
 // What an HTTP status means while reaching the share (the probe): 2xx None, 401 SignIn, 403 Denied,

@@ -40,7 +40,8 @@ class Backend {
     virtual Error probe(std::string* detail) = 0;
     // One path's attributes (the share's folder included).
     virtual int stat(const std::string& path, Entry* out) = 0;
-    // A folder's entries.
+    // A folder's entries. A link on an FTP server is what it points to (Entry::link stays set); one
+    // that points to nothing, leads round in a circle or is refused is not there, here and in stat.
     virtual int list(const std::string& dir, std::vector<Entry>* out) = 0;
     // Up to len bytes from offset off into *out (fewer at the end of the file; none past it).
     virtual int read(const std::string& path, uint64_t off, size_t len, std::string* out) = 0;

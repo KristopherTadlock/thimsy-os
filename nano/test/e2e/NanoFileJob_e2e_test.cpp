@@ -701,6 +701,18 @@ TEST_F(FileJob, ExplorerDeleteNeverFollowsALink) {
   EXPECT_EQ("psk=hunter2\n", get(outside + "/secret.conf"));
 }
 
+// A folder that may not be removed keeps what is in it. A linked folder on a network share is such a
+// one when the server refuses to delete the link: what it points to is not the player's to lose.
+TEST_F(FileJob, ExplorerDeleteLeavesAFolderItMayNotRemoveWhole) {
+  if (geteuid() == 0) GTEST_SKIP() << "root may remove it";
+  put(root + "/locked/games/a.rom", "rom");
+  ASSERT_EQ(0, chmod((root + "/locked").c_str(), 0555));
+  const bool gone = treeRemove(root + "/locked/games");
+  chmod((root + "/locked").c_str(), 0755);
+  EXPECT_FALSE(gone);
+  EXPECT_EQ("rom", get(root + "/locked/games/a.rom"));
+}
+
 TEST_F(FileJob, RenameNeverReplaces) {
   put(root + "/x", "x");
   put(root + "/y", "y");

@@ -47,13 +47,20 @@ class Curl {
         std::string range;                  // "first-last"
         uint64_t rangeStart = 0;            // with range: a server that ignores it sends the whole file
         size_t limit = SIZE_MAX;            // keep at most this much of the answer
-        std::vector<std::string> quote;     // FTP commands, sent before the transfer (CURLOPT_QUOTE)
+        // FTP commands, sent once curl is in the URL's folder (CURLOPT_PREQUOTE). Not CURLOPT_QUOTE,
+        // which sends them before that: a kept connection is then still in the last request's folder.
+        std::vector<std::string> commands;
+        bool keepReplies = false;           // FTP: the server's reply lines into Response.replies
+        bool attributes = false;            // FTP, with noBody: the file's size and time into Response
         long timeoutMs = 0;                 // 0: only the low-speed limit
     };
     struct Response {
         CURLcode code = CURLE_OK;
         long status = 0;                    // HTTP status, or FTP's last reply code
         std::string body;
+        std::string replies;                // with keepReplies
+        int64_t size = -1;                  // with attributes; -1: the server did not say
+        int64_t mtime = -1;
         std::string error;                  // curl's message, for the log
     };
 
