@@ -41,6 +41,8 @@ class NoLauncher : public nanoplat::Launcher {
     bool childRunning() const override { return false; }
     std::optional<nanoplat::ChildExit> pollChild() override { return std::nullopt; }
     void requestChildQuit() override {}
+    std::string takeStartError() override { return "Starting games is not available yet."; }
+    bool resume(std::string*) override { return false; }
     std::set<std::string> runningEmulators() const override { return {}; }
     nanoplat::RetroArchFiles retroarchFiles() const override {
         nanoplat::RetroArchFiles files;

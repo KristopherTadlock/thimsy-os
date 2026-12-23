@@ -1845,7 +1845,7 @@ bool NanoMenu::threadLoop() {
                         .returnRecent("1")
                         .retroarch("1")
                         .dropInput("1"));
-                mExitRequested = true;
+                afterLaunch(LaunchResult::Started, "");
             } else {
                 // auto: the normal DRM handshake. The start trigger stops nano and
                 // starts the binary, which grabs DRM master (RG DS) or falls back to
@@ -2186,7 +2186,7 @@ bool NanoMenu::threadLoop() {
                             ALOGI("drastic QR: fade-out complete, "
                                   "exiting preview");
                             commitLaunch(LaunchTuple().retroarch("1"));
-                            mExitRequested = true;
+                            afterLaunch(LaunchResult::Started, "");
                             break;
                         }
                     }
@@ -2800,7 +2800,7 @@ if (sRingPrimedCount >= 2) {
                             property_set(
                                 "sys.gammaos.drastic_nano.start", "1");
                             commitLaunch(LaunchTuple().dropInput("1"));
-                            mExitRequested = true;
+                            afterLaunch(LaunchResult::Started, "");
                             break;
                         }
                         ALOGI("drastic QR: handoff to com.dsemu.drastic");
@@ -3612,7 +3612,7 @@ if (sRingPrimedCount >= 2) {
                                                                   : "app_drawn timeout",
                                               (long long)postHandoff);
                                         runner.shutdown();
-                                        mExitRequested = true;
+                                        afterLaunch(LaunchResult::Started, "");
                                         break;
                                     }
                                 }
@@ -3855,7 +3855,7 @@ if (sRingPrimedCount >= 2) {
                         commitLaunch(LaunchTuple().doLaunch("1"));
                         nanoDropReclaimableCaches();   // hand the launching app the dentry/inode cache RAM
                         commitLaunch(LaunchTuple().retroarch("1"));
-                        mExitRequested = true;
+                        afterLaunch(LaunchResult::Started, "");
                     }
             } else {
                 // ROM or core path empty/invalid — stale data
@@ -3885,6 +3885,9 @@ if (sRingPrimedCount >= 2) {
         displaySettleTick();   // nano-rescue: a display change under way is no stall
 #if NANO_HAS_APP_WINDOW
         windowTick();          // the app's window may go, come back or change size
+#endif
+#if NANO_HAS_STAYS_OPEN
+        if (mGameRunning) { gameRunningWait(); continue; }   // a game started, and Nano stays behind it
 #endif
         if (!mWatchdogStarted) { mWatchdogStarted = true; startRenderWatchdog(); }
         usbModeTick();   // USB Settings: keep the chosen mode up while a computer is connected

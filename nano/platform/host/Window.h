@@ -23,7 +23,8 @@ namespace nanohost {
 
 // Gives Nano its first window, at the pretend display's size.
 void hostWindowStart();
-// The control lines "window lost", "window back W H", "window count" and "context lost" (op "context_lost"). "lost" returns
+// The control lines "window lost", "window back W H", "window count", "context lost" (op "context_lost") and
+// "app away", "app front", "app low_memory" (op "app_away" and so on; platform/android/AppState.h). "lost" returns
 // once Nano has let the window go, as Android's callback does. false for what it does not know.
 bool hostWindowControl(const std::string& op, int width, int height);
 

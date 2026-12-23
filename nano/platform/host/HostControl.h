@@ -34,6 +34,8 @@
 //              window count     write a "window" event with the GL objects alive, the uses of an object of
 //                               another context, and the bytes allocated
 //              context lost     the graphics chip forgets everything
+//              app away|front|low_memory   what the system says about the app: something else is in front,
+//                               it is in front again, the system is short of memory
 //
 // No dependency beyond libc and the C++ library, so the small host tests link it alone.
 #pragma once
@@ -106,7 +108,7 @@ void setQuitHandler(std::function<void()> handler);
 // (FakeMenuFeed.cpp's installMenuFeed); without one, "feed" is a control error.
 void setFeedHandler(std::function<bool(uint16_t type, uint16_t code, int32_t value)> handler);
 
-// Called on the "window" and "context" lines; false from it is a control error. The host platform sets it with
+// Called on the "window", "app" and "context" lines; false from it is a control error. The host platform sets it with
 // the app's features (platform/host/Window.h).
 void setWindowHandler(std::function<bool(const std::string& op, int width, int height)> handler);
 

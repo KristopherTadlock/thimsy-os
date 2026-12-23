@@ -557,7 +557,8 @@ if(NANO_BUILD_HOST)
     elseif(_nano_features STREQUAL "android")
         # No display of its own to scan out to, as the app.
         list(FILTER _plat EXCLUDE REGEX "^platform/host/(DrmHost|FakeDisplay|FakeDisplayDrm)[.]cpp$")
-        list(APPEND _plat "platform/android/WindowMenu.cpp" "platform/android/WindowSurface.cpp")
+        list(APPEND _plat "platform/android/WindowMenu.cpp" "platform/android/WindowSurface.cpp"
+            "platform/android/AppState.cpp" "platform/android/GameRunning.cpp")
     endif()
     list(REMOVE_ITEM _plat "${NANO_HOST_MAIN}")
     list(TRANSFORM _plat PREPEND "${NANO_DIR}/")

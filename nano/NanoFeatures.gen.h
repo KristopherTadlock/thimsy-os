@@ -105,6 +105,7 @@
 #define NANO_HAS_APP_BUTTON_MAPPINGS  NANO_FEATURE_PICK(1, 0, 0)  // The system's button editor
 #define NANO_HAS_APPLICATIONS         NANO_FEATURE_PICK(1, 1, 0)  // The list of apps
 #define NANO_HAS_GAME_LAUNCH          NANO_FEATURE_PICK(1, 1, 0)  // Starting games in their emulators
+#define NANO_HAS_STAYS_OPEN           NANO_FEATURE_PICK(0, 0, 1)  // Nano itself kept while a game runs
 #define NANO_HAS_KEEP_RUNNING         NANO_FEATURE_PICK(1, 1, 0)  // A game kept while the home shows
 #define NANO_HAS_QUICK_RESUME         NANO_FEATURE_PICK(1, 1, 0)  // Back in the game after power off
 #define NANO_HAS_LIBRETRO_PREVIEW     NANO_FEATURE_PICK(1, 0, 0)  // The saved game shown while RetroArch starts
@@ -190,6 +191,7 @@ inline constexpr bool kScreenMap = NANO_HAS_SCREEN_MAP;
 inline constexpr bool kAppButtonMappings = NANO_HAS_APP_BUTTON_MAPPINGS;
 inline constexpr bool kApplications = NANO_HAS_APPLICATIONS;
 inline constexpr bool kGameLaunch = NANO_HAS_GAME_LAUNCH;
+inline constexpr bool kStaysOpen = NANO_HAS_STAYS_OPEN;
 inline constexpr bool kKeepRunning = NANO_HAS_KEEP_RUNNING;
 inline constexpr bool kQuickResume = NANO_HAS_QUICK_RESUME;
 inline constexpr bool kLibretroPreview = NANO_HAS_LIBRETRO_PREVIEW;

@@ -233,16 +233,19 @@ TEST_F(HostControlTest, WindowLinesReachTheirHandler) {
     EXPECT_TRUE(handleControl("window back 960 720"));
     EXPECT_TRUE(handleControl("window count"));
     EXPECT_TRUE(handleControl("context lost"));
-    ASSERT_EQ(got.size(), 4u);
+    EXPECT_TRUE(handleControl("app low_memory"));
+    ASSERT_EQ(got.size(), 5u);
     EXPECT_EQ(got[0], "lost 0x0");
     EXPECT_EQ(got[1], "back 960x720");
     EXPECT_EQ(got[2], "count 0x0");
     EXPECT_EQ(got[3], "context_lost 0x0");
+    EXPECT_EQ(got[4], "app_low_memory 0x0");
     EXPECT_FALSE(handleControl("window back 960"));
     EXPECT_FALSE(handleControl("window back 960 720 1"));
     EXPECT_FALSE(handleControl("window bad"));
     EXPECT_FALSE(handleControl("window"));
     EXPECT_FALSE(handleControl("context found"));
-    EXPECT_EQ(count("control_error"), 6u);
+    EXPECT_FALSE(handleControl("app"));
+    EXPECT_EQ(count("control_error"), 7u);
     setWindowHandler(nullptr);
 }

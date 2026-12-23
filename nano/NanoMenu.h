@@ -112,6 +112,8 @@ struct input_event;   // <linux/input.h>
 
 namespace android {
 
+enum class LaunchResult;   // NanoLaunchCommit.h
+
 class GraphicBuffer;
 struct SfState;      // platform/firmware/SfState.h
 struct NanoBmapUi;   // NanoMenuButtonMap.cpp
@@ -1101,10 +1103,12 @@ private:
 #if NANO_HAS_APP_WINDOW
     // The window goes and comes back (platform/android/WindowMenu.cpp), once per loop iteration.
     void windowTick();
+    void windowRestore(int event);           // waits for the window; event: a nanoseam::window::Event
     void windowContext(bool resized);        // a new GL context, and every object made again in it
     struct WindowRows;                       // what windowGlMake needs to know of the old context's objects
     std::shared_ptr<WindowRows> windowGlDrop();   // every GL object goes, with what says it was made
     void windowGlMake(bool resized, const WindowRows& rows);
+    std::shared_ptr<WindowRows> mWindowRows;      // set while the objects are gone and no new context is made
     static void esdeDropWhiteTex();          // NanoThemeEngine.cpp's own texture
     static void dropDsiDialogTex();          // NanoMenuRender.cpp's
     void bmapDropTex();                      // NanoMenuButtonMap.cpp's
@@ -2892,6 +2896,20 @@ private:
     // the app's window covers nano's layer the moment it draws, which cut the launch effect
     // short, so there it is deferred to the moment the effect completes (pollInput's exit gate).
     void  armAppLaunchTrigger(const std::string& syncPkg = std::string());   // syncPkg: else launch_app
+    // The end of every launch from the home (AL-06): Nano exits, or, where it stays open, waits behind the
+    // game or says what went wrong. Never called for a launch from the overlay, which stays anyway.
+    void  afterLaunch(LaunchResult result, const std::string& message);
+    void  launchFailed(const std::string& message);   // with gameRunningBegin(): feature::kStaysOpen only
+    void  gameRunningBegin();
+#if NANO_HAS_STAYS_OPEN
+    // Nano behind a game it started (platform/android/GameRunning.cpp).
+    void  gameRunningWait();                 // the main loop, while the game is in front
+    void  gameRunningFreeMemory();
+    void  gameRunningRefresh(const std::string& rom, const std::string& locale);
+    void  resetForReturn();                  // everything a fresh start would have set back
+    void  resumeGame();                      // the Quick Menu's Resume row
+    bool  mGameRunning = false;
+#endif
     bool  mLaunchTriggerDeferred = false;
     // A browser launch whose default browser a worker is asking Android for: the render thread
     // writes the hand-off and arms it (urlLaunchTick) once mUrlLaunchComp is set; the exit waits.

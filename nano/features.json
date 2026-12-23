@@ -731,12 +731,22 @@
    "seams": ["Apps", "LaunchWatch", "EmulatorPaths"]
   },
   {
+   "id": "stays-open",
+   "title": "Nano itself kept while a game runs",
+   "platforms": {
+    "firmware": {"off": "Nano ends as the game starts, and starts again after it"},
+    "linux": {"off": "Nano ends as the game starts, and starts again after it"},
+    "android": "on"
+   },
+   "seams": ["AppState"]
+  },
+  {
    "id": "keep-running",
    "title": "A game kept while the home shows",
    "platforms": {
     "firmware": "on",
     "linux": "on",
-    "android": {"off": "planned: AL-06"}
+    "android": {"off": "Android decides itself how long a game in the background is kept"}
    },
    "caps": ["KeepRunning"],
    "settings": ["persist.gammaos.nano.background_pkgs"]

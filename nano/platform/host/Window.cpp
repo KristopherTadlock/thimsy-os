@@ -37,6 +37,8 @@
 
 #include "FrameCapture.h"
 #include "HostControl.h"
+#include "NanoFeatures.gen.h"
+#include "platform/android/AppState.h"
 #include "platform/android/WindowSurface.h"
 
 // The GL stub's (nano/test/host/glstub), when the stub is what is linked.
@@ -93,6 +95,13 @@ bool hostWindowControl(const std::string& op, int width, int height) {
                                        ",\"heap\":" + std::to_string(heap));
         return true;
     }
+#if NANO_HAS_STAYS_OPEN
+    if (op == "app_away" || op == "app_front" || op == "app_low_memory") {
+        op == "app_away" ? nanoapp::appAway() : op == "app_front" ? nanoapp::appFront() : nanoapp::appLowMemory();
+        event("app", "\"op\":" + jsonQuote(op.substr(4)));
+        return true;
+    }
+#endif
     return false;
 }
 

@@ -123,10 +123,18 @@ class FakeLauncher : public nanoplat::Launcher {
     }
 
     bool launch(const nanoplat::LaunchRequest& request, std::string* error) override {
+        if (!options_.exitsOnLaunch) {
+            const std::string why = getProp("sys.thimsy.host.launch_error");
+            if (!why.empty()) {
+                if (error) *error = why;
+                return false;
+            }
+        }
         {
             std::lock_guard<std::mutex> lock(mu_);
             // A child past its scripted end has ended, reported or not (nothing polls on the host).
-            if (running_ && (quit_ || monotonicMs() - startedMs_ < options_.childExitAfterMs)) {
+            if (options_.exitsOnLaunch && running_ &&
+                (quit_ || monotonicMs() - startedMs_ < options_.childExitAfterMs)) {
                 if (error) *error = "a game is already running";
                 return false;
             }
@@ -156,7 +164,26 @@ class FakeLauncher : public nanoplat::Launcher {
         return running_;
     }
 
+#if NANO_HAS_STAYS_OPEN
+    std::string takeStartError() override {
+        std::string error;
+        error.swap(startError_);
+        return error;
+    }
+
+    bool resume(std::string* error) override {
+        if (!childRunning()) {
+            if (error) *error = "no game is running";
+            return false;
+        }
+        event("launch_resume");
+        property_set("sys.gammaos.nano.app_launched", "1");
+        return true;
+    }
+#endif
+
     std::optional<nanoplat::ChildExit> pollChild() override {
+        if (!options_.exitsOnLaunch && getProp("sys.thimsy.host.game_runs") == "1") return std::nullopt;
         nanoplat::ChildExit e;
         {
             std::lock_guard<std::mutex> lock(mu_);
@@ -230,7 +257,14 @@ class FakeLauncher : public nanoplat::Launcher {
             lastMs_ = now;
         }
         std::string error;
-        if (!launch(request, &error)) ALOGW("fake launcher: launch by %s not started: %s", trigger, error.c_str());
+        if (!launch(request, &error)) {
+            ALOGW("fake launcher: launch by %s not started: %s", trigger, error.c_str());
+            if (!options_.exitsOnLaunch) {
+                startError_ = error;
+                return;
+            }
+        }
+        startError_.clear();
         // As the framework and Linux's launcher say it: the home's exit path waits for it (up to 10 s).
         property_set("sys.gammaos.nano.app_launched", "1");
     }
@@ -269,6 +303,7 @@ class FakeLauncher : public nanoplat::Launcher {
     std::string runningId_;   // the child's emulator (runningEmulators)
     std::optional<nanoplat::LaunchRequest> last_;
     int64_t lastMs_ = 0;
+    std::string startError_;   // the render thread's, as commit()
 };
 
 }  // namespace

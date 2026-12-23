@@ -336,7 +336,8 @@ void NanoMenu::windowGlMake(bool resized, const WindowRows& rows) {
 }
 
 void NanoMenu::windowContext(bool resized) {
-    const std::shared_ptr<WindowRows> rows = windowGlDrop();
+    const std::shared_ptr<WindowRows> rows = mWindowRows ? std::move(mWindowRows) : windowGlDrop();
+    mWindowRows.reset();
     const EGLint attribs[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
     const EGLContext old = mContext;
     mContext = eglCreateContext(mDisplay, getEglConfig(mDisplay, mOverlayMode), EGL_NO_CONTEXT, attribs);
@@ -347,9 +348,13 @@ void NanoMenu::windowContext(bool resized) {
 }
 
 void NanoMenu::windowTick() {
+    const nanoseam::window::Event event = nanoseam::window::poll();
+    if (event != nanoseam::window::Event::None) windowRestore((int)event);
+}
+
+void NanoMenu::windowRestore(int what) {
     using nanoseam::window::Event;
-    Event event = nanoseam::window::poll();
-    if (event == Event::None) return;
+    Event event = (Event)what;
     const int64_t startMs = (int64_t)uptimeMillis();
     ALOGI("window: %s", event == Event::ContextLost ? "the GL context is lost"
                         : event == Event::Resized   ? "another size" : "gone");
