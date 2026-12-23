@@ -203,11 +203,12 @@ void lint(const std::string& name) {
 // ---- the shipped data ----
 
 TEST(DolphinWiiData, TheTableAndItsProfilesLoad) {
-    EXPECT_EQ(12u, data().profiles.size());
+    EXPECT_EQ(13u, data().profiles.size());
     EXPECT_EQ(33u, data().games.size());
     for (const char* n : {"Thimsy Nunchuk", "Thimsy Sideways", "Thimsy Classic", "Thimsy NSMB Wii", "Thimsy Mario Galaxy",
                           "Thimsy Twilight Princess", "Thimsy Skyward Sword", "Thimsy Metroid Prime 3",
-                          "Thimsy Metroid Other M", "Thimsy Gestures", "Thimsy Nunchuk Plus", "Thimsy Sluggers"})
+                          "Thimsy Metroid Other M", "Thimsy Super Paper Mario", "Thimsy Gestures", "Thimsy Nunchuk Plus",
+                          "Thimsy Sluggers"})
         EXPECT_NE(nullptr, data().profile(n)) << n;
 }
 
@@ -275,6 +276,7 @@ TEST(DolphinWiiLint, TwilightPrincess) { lint("Thimsy Twilight Princess"); }
 TEST(DolphinWiiLint, SkywardSword) { lint("Thimsy Skyward Sword"); }
 TEST(DolphinWiiLint, MetroidPrime3) { lint("Thimsy Metroid Prime 3"); }
 TEST(DolphinWiiLint, MetroidOtherM) { lint("Thimsy Metroid Other M"); }
+TEST(DolphinWiiLint, SuperPaperMario) { lint("Thimsy Super Paper Mario"); }
 TEST(DolphinWiiLint, Gestures) { lint("Thimsy Gestures"); }
 TEST(DolphinWiiLint, NunchukPlus) { lint("Thimsy Nunchuk Plus"); }
 TEST(DolphinWiiLint, Sluggers) { lint("Thimsy Sluggers"); }
