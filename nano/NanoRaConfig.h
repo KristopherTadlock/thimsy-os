@@ -73,7 +73,8 @@ int raEditFile(const std::string& path, const std::function<bool(std::string*)>&
 bool raRepairOwner(const std::string& path);
 // A whole file Nano owns (arcade_controls_plan.md §6.2), written as raEditFile writes (no link
 // followed, replaced only once complete, a new file with its folder's owner): `may` is asked first
-// with whether the file is there and its text, and nothing is written when it says no (ECANCELED).
+// with whether the file is there and its text, and nothing is written when it says no (ECANCELED), nor
+// when the file changed after that (the emulator saved it: ECANCELED; one made meanwhile: EEXIST).
 // 0 or the errno. The caller holds kRaConfigLock. `durable` false skips the file's own fsync: for a
 // batch the caller flushes once afterwards (writeMultitapOnce), where one fsync per file would hold the
 // lock for minutes on a card.

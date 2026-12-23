@@ -155,28 +155,14 @@ int readAt(int dfd, const std::string& name, std::string* text, struct stat* st)
     return err;
 }
 
-// Root runs this in folders RetroArch (and the cores it downloads) can write: nothing in dfd is
-// followed through a link, a FIFO cannot stall it, and the old file stays until the new one is
-// complete on disk. A missing file is made (`create`) with the folder's owner.
+// text put in the file's place, with the owner and mode of `old` (the file itself, or for a fresh one its
+// folder): the old file stays until the new one is complete on disk.
 // durable false: no fsync of the file (a batch of files is flushed once by the caller, as the multitap
 // writer does); the rename still replaces the old text only with a complete new file.
-int editAt(int dfd, const std::string& name, const std::function<bool(std::string*)>& edit, bool create,
-           bool durable = true) {
-    std::string text;
-    struct stat old;
-    int err = readAt(dfd, name, &text, &old);
-    const bool fresh = err == ENOENT && create;
-    if (fresh) {
-        struct stat dir;
-        if (fstat(dfd, &dir) != 0) return errno;
-        old = dir;
-        old.st_mode = S_IFREG | 0660;
-        text.clear();
-    } else if (err) {
-        return err;
-    }
-    if (!edit(&text) && !fresh) return 0;
-
+// was: the text the new one was made from. The file is read once more just before the rename, and one the
+// app saved meanwhile stays as it is (ECANCELED): writing and flushing the new one takes a while on a card.
+int putAt(int dfd, const std::string& name, const std::string& text, const struct stat& old, bool fresh, bool durable,
+          const std::string* was) {
     const std::string tmp = name + ".nanotmp";
     unlinkat(dfd, tmp.c_str(), 0);
     const int fd = openat(dfd, tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
@@ -189,13 +175,34 @@ int editAt(int dfd, const std::string& name, const std::function<bool(std::strin
     ok = ok && fstat(fd, &st) == 0;
     if (ok && (st.st_uid != old.st_uid || st.st_gid != old.st_gid) && fchown(fd, old.st_uid, old.st_gid) != 0) ok = false;
     if (ok && (st.st_mode & 0777) != (old.st_mode & 0777) && fchmod(fd, old.st_mode & 0777) != 0) ok = false;
-    err = ok ? 0 : (errno ? errno : EIO);
+    int err = ok ? 0 : (errno ? errno : EIO);
     if (close(fd) != 0 && !err) err = errno ? errno : EIO;
     struct stat now;
+    std::string cur;
+    if (!err && was && !fresh && (readAt(dfd, name, &cur, &now) != 0 || cur != *was)) err = ECANCELED;
     if (!err && fresh && fstatat(dfd, name.c_str(), &now, AT_SYMLINK_NOFOLLOW) == 0) err = EEXIST;   // made meanwhile
     if (!err && renameat(dfd, tmp.c_str(), dfd, name.c_str()) != 0) err = errno;
     if (err) unlinkat(dfd, tmp.c_str(), 0);
     return err;
+}
+
+// Root runs this in folders RetroArch (and the cores it downloads) can write: nothing in dfd is
+// followed through a link and a FIFO cannot stall it. A missing file is made (`create`) with the
+// folder's owner.
+int editAt(int dfd, const std::string& name, const std::function<bool(std::string*)>& edit, bool create) {
+    std::string text;
+    struct stat old;
+    const int err = readAt(dfd, name, &text, &old);
+    const bool fresh = err == ENOENT && create;
+    if (fresh) {
+        if (fstat(dfd, &old) != 0) return errno;
+        old.st_mode = S_IFREG | 0660;
+        text.clear();
+    } else if (err) {
+        return err;
+    }
+    if (!edit(&text) && !fresh) return 0;
+    return putAt(dfd, name, text, old, fresh, true, nullptr);
 }
 
 // Android's other spellings of a storage folder, as the /storage path apps use.
@@ -425,15 +432,17 @@ int raReplaceFile(const std::string& path, const std::string& text,
         close(dfd);
         return err;
     }
-    if (!may(err == 0, err == 0 ? cur : std::string())) {
+    const bool fresh = err != 0;
+    if (!may(!fresh, fresh ? std::string() : cur)) {
         close(dfd);
         return ECANCELED;
     }
-    err = editAt(dfd, name, [&](std::string* t) {
-        if (*t == text) return false;
-        *t = text;
-        return true;
-    }, true, durable);
+    err = 0;
+    if (fresh) {
+        if (fstat(dfd, &st) != 0) err = errno;
+        st.st_mode = S_IFREG | 0660;
+    }
+    if (!err && (fresh || cur != text)) err = putAt(dfd, name, text, st, fresh, durable, &cur);
     close(dfd);
     return err;
 }
