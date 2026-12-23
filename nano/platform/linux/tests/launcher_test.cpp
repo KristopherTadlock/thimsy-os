@@ -29,7 +29,7 @@
 // .ldci left as it is, and a disc's own file to an emulator that does not), the game's variables
 // (pads, System Language, THIMSY_OUTPUT while docked; no ALSA_CARD), launch.json and the session's
 // request (the hand-off), RetroArch's append config (the autoconfig folder, the BIOS folder, the
-// ports pinned from padd's players) and the autoconfig links; the fork stays the test switch's.
+// players' devices in SDL's order, and no port of theirs) and the autoconfig links; the fork stays the test switch's.
 
 #include "Launcher.h"
 
@@ -46,11 +46,13 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -59,6 +61,7 @@
 #include "ControlKeys.h"
 #include "NanoEmuDefs.h"
 #include "NanoJson.h"
+#include "NanoKeepRule.h"
 #include "NanoLaunchCommit.h"
 #include "NanoPlatform.h"
 #include "compat_test_util.h"
@@ -110,11 +113,6 @@ std::string ppssppDef(const std::string& bin = "/usr/bin/ppsspp") {
     "first_frame_timeout_s": 30, "close": {"step": "sigterm", "grace_ms": 4000}, "exit_key": "hotkey+start"}]}})";
 }
 
-// Two parked launches of one package (a.b), the newer last, as the session lists them.
-std::string parkedJsonOfTwo() {
-    return R"([{"n": 7, "package": "a.b", "rom": "/old"}, {"n": 9, "package": "a.b", "rom": "/x"}])";
-}
-
 std::string scummvmDef() {
     return R"({"schema": 1, "id": "scummvm", "name": "ScummVM", "kind": "standalone",
   "packages": ["org.scummvm.scummvm"], "systems": ["scummvm"], "extensions": [".scummvm", ".svm"],
@@ -133,10 +131,10 @@ std::string portDef() {
     "close": {"step": "key", "key": "KEY_ESC", "grace_ms": 5000}}]}})";
 }
 
-std::string drasticDef() {
-    return R"({"schema": 1, "id": "drastic", "name": "DraStic", "kind": "standalone",
-  "packages": ["com.dsemu.drastic"], "systems": ["nds"], "extensions": [".nds", ".zip"],
-  "launch": {"linux": [{"id": "drastic", "argv": ["/usr/share/drastic/drastic-run", "{file.path}"], "sdl": true}]}})";
+std::string wrappedDef() {
+    return R"({"schema": 1, "id": "exampleds", "name": "Example DS", "kind": "standalone",
+  "packages": ["com.example.exampleds"], "systems": ["nds"], "extensions": [".nds", ".zip"],
+  "launch": {"linux": [{"id": "exampleds", "argv": ["/usr/share/exampleds/exampleds-run", "{file.path}"], "sdl": true}]}})";
 }
 
 std::vector<std::string> split(const std::string& text, char sep) {
@@ -192,6 +190,7 @@ class ForwardingLauncher : public LinuxLauncher {
     bool inCommit() const override { return to->inCommit(); }
     bool queued() const override { return to->queued(); }
     bool startQueued(std::string* error) override { return to->startQueued(error); }
+    void settleParked() override { to->settleParked(); }
     Leave startAndLeave(int* pid, std::string* error) override { return to->startAndLeave(pid, error); }
     nanolinux::launcher::Start start() const override { return to->start(); }
     bool switchFromHandshake(std::string* error, bool parkOld) override { return to->switchFromHandshake(error, parkOld); }
@@ -1311,7 +1310,7 @@ TEST(LauncherPlan, PortMasterOpensAsAnApp) {
     EXPECT_EQ(plan.env, (std::vector<EnvVar>{{"HOME", "/storage"}}));
 }
 
-// Joey64 (CU-JOEY64-LINUX-2): mods/emulators/joey64.json's and joey64-app.json's shapes. A game from Nano and
+// Joey64 (CU-JOEY64-LINUX-2, CU-GROUP-PARITY-B-3): mods/emulators/joey64.json's shape. A game from Nano and
 // Joey64's own library both start joey64-run (its first-run answers, then /usr/bin/joey64) with Joey64's root,
 // the linked hook, a JVM's 60 s first frame and a 15 s SIGTERM grace for its recovery-state write.
 TEST(LauncherPlan, Joey64GameAndLibrary) {
@@ -1323,10 +1322,7 @@ TEST(LauncherPlan, Joey64GameAndLibrary) {
   "packages": ["com.joeysretro.joey64"], "systems": ["n64", "n64dd"], "extensions": [".z64", ".ndd"],
   "config": {"home": "/storage/.local/share/joey64"},
   "launch": {"linux": [{"id": "joey64", "argv": ["/usr/share/thimsy/joey64/joey64-run", "{file.path}"], )") +
-                 entry + "}]}}"),
-        parseDef(std::string(R"({"schema": 1, "id": "joey64-app", "name": "Joey64", "kind": "app",
-  "launch": {"linux": [{"id": "joey64-app", "argv": ["/usr/share/thimsy/joey64/joey64-run"], )") +
-                 entry + "}]}}")};
+                 entry + R"(}, {"id": "app", "argv": ["/usr/share/thimsy/joey64/joey64-run"], )" + entry + "}]}}")};
     LaunchPlan plan;
     std::string err;
     const std::string rom = "/storage/9602-C755/ROMs/n64dd/F-Zero X Expansion Kit (Japan).ndd";
@@ -1348,10 +1344,15 @@ TEST(LauncherPlan, Joey64GameAndLibrary) {
         EXPECT_TRUE(plan.sdl);
         EXPECT_EQ(plan.package, "com.joeysretro.joey64");
     }
-    // Its library from Applications: the app definition, no game.
-    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("emu:joey64-app", ""), defs, context(), &plan, &err)) << err;
-    EXPECT_EQ(plan.definition, "joey64-app");
-    EXPECT_EQ(plan.kind, "app");
+    // Its library from Applications: the same app by its package, with no game, as on Android, so Keep
+    // Running and Screen Orientation know it by the one name.
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("com.joeysretro.joey64", ""), defs, context(), &plan, &err))
+            << err;
+    EXPECT_EQ(plan.definition, "joey64");
+    EXPECT_EQ(plan.entry, "app");
+    EXPECT_EQ(plan.package, "com.joeysretro.joey64");
+    EXPECT_TRUE(plan.rom.empty());
+    EXPECT_EQ(plan.hook, "linked");
     EXPECT_EQ(plan.argv, (std::vector<std::string>{"/usr/share/thimsy/joey64/joey64-run"}));
     EXPECT_EQ(plan.closeGraceMs, 15000);
     EXPECT_EQ(plan.firstFrameTimeoutS, 60);
@@ -1513,10 +1514,10 @@ TEST_F(LauncherTest, TheFactsFromTheStore) {
     property_set("ro.thimsy.device.panel.rotation", "270");
     property_set("sys.thimsy.padd.player.2", "/dev/input/event9 045e:028e Xbox 360 Controller");
     EXPECT_TRUE(f.dualStack.empty());
-    property_set("persist.gammaos.dualstack.pkgs", "com.dsemu.drastic,emu:melonds");
+    property_set("persist.gammaos.dualstack.pkgs", "com.example.exampleds,emu:melonds");
     property_set("persist.gammaos.dualstack.pkgs_1", "org.ppsspp.ppsspp");
     f = nanolinux::launcher::gameFactsNow();
-    EXPECT_EQ(f.dualStack, (std::vector<std::string>{"com.dsemu.drastic", "emu:melonds", "org.ppsspp.ppsspp"}));
+    EXPECT_EQ(f.dualStack, (std::vector<std::string>{"com.example.exampleds", "emu:melonds", "org.ppsspp.ppsspp"}));
     EXPECT_EQ(f.locale, "fr-FR");
     EXPECT_TRUE(f.docked);
     EXPECT_EQ(f.output, "HDMI-A-1");
@@ -1594,23 +1595,22 @@ TEST_F(LauncherTest, ALaunchDuringAMainScreenTrialIsTheMonitors) {
     EXPECT_EQ(nanolinux::launcher::launchRotation(f), 90);
 }
 
-// RA-PADS: RetroArch's ports from padd's players, by their event nodes' order (check C-7), and
-// each player's device reserved as preferred.
-TEST(LauncherPads, PortsFromPaddsPlayers) {
+// SDL's list starts with the players' devices, player 1 first, whatever their event numbers (OA-86): Flycast
+// numbers its players by SDL's list and ScummVM takes its first pad. A player with no node is left out.
+TEST(LauncherPads, SdlSeesThePlayersInOrder) {
+    using nanolinux::launcher::sdlDeviceOrder;
     const std::vector<std::string> players = {
-            "/dev/input/event7 5448:0001 Thimsy Gamepad",
-            "/dev/input/event3 045e:028e Xbox 360 Controller",
-            "",
-            "/dev/input/event12 054c:0ce6 DualSense Wireless Controller",
-    };
-    EXPECT_EQ(nanolinux::launcher::joypadIndexes(players), (std::vector<int>{1, 0, 3, 2, 4, 5, 6, 7}));
-    EXPECT_EQ(nanolinux::launcher::joypadIndexes({}), (std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7}));
-    using nanolinux::launcher::reservedDevice;
-    EXPECT_EQ(reservedDevice(players[1]), "045e:028e Xbox 360 Controller");
-    EXPECT_EQ(reservedDevice("- 057E:2009 Pro \"Controller\""), "057e:2009 Pro Controller");
-    EXPECT_EQ(reservedDevice(""), "");
-    EXPECT_EQ(reservedDevice("/dev/input/event1 nope Name"), "");
-    EXPECT_EQ(reservedDevice("/dev/input/event1 045e:028e"), "");
+            "event7 5448:0001 Thimsy Gamepad", "event21 5448:0001 Thimsy Player 2", "",
+            "event9 5448:0001 Thimsy Player 4", "- 5448:0001 Thimsy Player 5", "eventx 5448:0001 Thimsy Player 6"};
+    EXPECT_EQ(sdlDeviceOrder(players), "/dev/input/event7:/dev/input/event21:/dev/input/event9");
+    EXPECT_EQ(sdlDeviceOrder({}), "");
+    EXPECT_EQ(sdlDeviceOrder({"", "- 5448:0001 Thimsy Player 2"}), "");
+    GameFacts facts;
+    facts.locale = "id-ID";   // no language variables
+    facts.players = players;
+    const std::vector<EnvVar> v = nanolinux::launcher::gameVariables(facts);
+    ASSERT_EQ(v.size(), 5u);
+    EXPECT_EQ(v.back(), (EnvVar{"SDL_JOYSTICK_DEVICE", "/dev/input/event7:/dev/input/event21:/dev/input/event9"}));
 }
 
 // The append config (LIBRARY-FORMAT.md 4.17; controls.md 11.3 items 1 and 2).
@@ -1618,7 +1618,7 @@ TEST(LauncherPads, TheAppendConfig) {
     LaunchPlan plan;
     plan.systemDirectory = "/storage/9602-C755/emulator_config/retroarch/system";
     GameFacts facts;
-    facts.players = {"/dev/input/event5 5448:0001 Thimsy Gamepad", "/dev/input/event9 045e:028e Xbox 360 Controller"};
+    facts.players = {"event5 5448:0001 Thimsy Gamepad", "event9 5448:0001 Thimsy Player 2"};
     const std::string text = nanolinux::launcher::retroarchAppend(plan, facts, "/run/thimsy/ra-autoconfig");
     const std::vector<std::string> lines = split(text, '\n');
     auto has = [&](const std::string& line) { return std::find(lines.begin(), lines.end(), line) != lines.end(); };
@@ -1626,24 +1626,17 @@ TEST(LauncherPads, TheAppendConfig) {
     EXPECT_TRUE(has("input_autodetect_enable = \"true\""));
     EXPECT_TRUE(has("joypad_autoconfig_dir = \"/run/thimsy/ra-autoconfig\""));
     EXPECT_TRUE(has("system_directory = \"/storage/9602-C755/emulator_config/retroarch/system\""));
-    EXPECT_TRUE(has("input_player1_joypad_index = \"0\""));
-    EXPECT_TRUE(has("input_player1_device_reservation_type = \"1\""));
-    EXPECT_TRUE(has("input_player1_reserved_device = \"5448:0001 Thimsy Gamepad\""));
-    EXPECT_TRUE(has("input_player2_joypad_index = \"1\""));
-    EXPECT_TRUE(has("input_player2_reserved_device = \"045e:028e Xbox 360 Controller\""));
-    EXPECT_TRUE(has("input_player3_device_reservation_type = \"0\""));
-    EXPECT_TRUE(has("input_player3_reserved_device = \"\""));
-    EXPECT_TRUE(has("input_player8_joypad_index = \"7\""));
+    // The ports are retroarch.cfg's own, bound once by name (OA-86): a launch says nothing of the players,
+    // so a port the user binds to something else stays.
+    for (const std::string& l : lines) EXPECT_EQ(l.find("input_player"), std::string::npos) << l;
     for (const std::string& l : lines) EXPECT_EQ(l.find("ALSA"), std::string::npos) << l;
     plan.systemDirectory.clear();
     EXPECT_EQ(nanolinux::launcher::retroarchAppend(plan, facts, "/x").find("system_directory"), std::string::npos);
 }
 
-// W40-D2b (CU-W40-D2-4): the keys the image's RetroArch relies on, and the turned panel's. The
-// widget keys are false on a turned picture and true on a turned panel's rotation-0 launch
-// (CU-W40-D2-8), so a turned run's false, saved into retroarch.cfg on exit, does not stay off
-// docked; a landscape panel whose RetroArch was never turned writes none of the three and a user's own
-// false stands (once it was: TurnedOnceTheWidgetsComeBackUnturned).
+// W40-D2b (CU-W40-D2-4): the keys the image's RetroArch relies on, and the turned panel's. RetroArch's
+// widgets, messages and input overlays are never written, turned or not: RetroArch leaves them out itself where
+// it turns the picture and no plane does (CU-TURN-5), so a user's own setting stands.
 TEST(LauncherPads, TheAppendConfigTurnsThePictureWithThePanel) {
     nanolinux::launcher::LaunchPlan plan;
     plan.retroarch = true;
@@ -1653,51 +1646,41 @@ TEST(LauncherPads, TheAppendConfigTurnsThePictureWithThePanel) {
         const std::vector<std::string> l = lines();
         return std::find(l.begin(), l.end(), line) != l.end();
     };
-    auto widgets = [&](const char* value) {
-        // Each key once, with this value: a second line with the other value would
-        // leave which one RetroArch takes to its parser's order.
-        const std::string other = std::string(" = \"") + (std::string(value) == "true" ? "false" : "true") + "\"";
-        const std::string v = std::string(" = \"") + value + "\"";
-        for (const char* key : {"menu_enable_widgets", "video_font_enable", "input_overlay_enable"}) {
-            EXPECT_TRUE(has(key + v)) << key;
-            EXPECT_FALSE(has(key + other)) << key;
-        }
+    auto usersOwn = [&] {
+        for (const std::string& l : lines())
+            for (const char* key : {"menu_enable_widgets", "video_font_enable", "input_overlay_enable"})
+                EXPECT_EQ(l.find(key), std::string::npos) << l;
     };
     EXPECT_TRUE(has("stdin_cmd_enable = \"true\""));
     EXPECT_TRUE(has("video_driver = \"gl\""));
     EXPECT_TRUE(has("video_rotation = \"0\""));
-    for (const char* key : {"menu_enable_widgets", "video_font_enable", "input_overlay_enable"}) {
-        EXPECT_FALSE(has(std::string(key) + " = \"true\"")) << key;    // landscape: none written,
-        EXPECT_FALSE(has(std::string(key) + " = \"false\"")) << key;   // a user's own false stands
-    }
+    usersOwn();
     facts.panelRotation = 270;
     EXPECT_TRUE(has("video_rotation = \"3\""));
-    widgets("false");
+    usersOwn();
     facts.panelRotation = 90;
     EXPECT_TRUE(has("video_rotation = \"1\""));
-    widgets("false");
+    usersOwn();
     facts.panelRotation = 180;
     EXPECT_TRUE(has("video_rotation = \"2\""));
-    widgets("false");
-    facts.panelRotation = 45;   // not a quarter turn: none, and no widget keys either
+    usersOwn();
+    facts.panelRotation = 45;   // not a quarter turn: none
     EXPECT_TRUE(has("video_rotation = \"0\""));
-    EXPECT_FALSE(has("menu_enable_widgets = \"true\""));
-    EXPECT_FALSE(has("menu_enable_widgets = \"false\""));
+    usersOwn();
     facts.panelRotation = 90;
     facts.docked = true;
     facts.output = "HDMI-A-1";   // a monitor is never turned
     EXPECT_TRUE(has("video_rotation = \"0\""));
-    widgets("true");   // docked: back on, whatever the panel run saved
+    usersOwn();
     EXPECT_EQ(nanolinux::launcher::launchRotation(facts), 0);
     facts.output.clear();   // docked with no connector named: the panel
     EXPECT_EQ(nanolinux::launcher::launchRotation(facts), 90);
     EXPECT_TRUE(has("video_rotation = \"1\""));
-    widgets("false");   // the panel's turn, so off again
+    usersOwn();
     facts.docked = false;
-    facts.panelRotation = -90;   // not a quarter turn the launcher knows: none, no widget keys
+    facts.panelRotation = -90;   // not a quarter turn the launcher knows: none
     EXPECT_TRUE(has("video_rotation = \"0\""));
-    EXPECT_FALSE(has("menu_enable_widgets = \"true\""));
-    EXPECT_FALSE(has("menu_enable_widgets = \"false\""));
+    usersOwn();
     // Dual Screen with the monitor as the main screen (review round 2, M5): the monitor's, not the
     // panel's 90 degrees. With the built-in screen as the main one (no fact set): the panel's.
     facts.panelRotation = 90;
@@ -1705,60 +1688,12 @@ TEST(LauncherPads, TheAppendConfigTurnsThePictureWithThePanel) {
     facts.dualMonitor = true;
     facts.output = "HDMI-A-1";
     EXPECT_TRUE(has("video_rotation = \"0\""));
-    widgets("true");
+    usersOwn();
     EXPECT_EQ(nanolinux::launcher::launchRotation(facts), 0);
     facts.dualMonitor = false;
     facts.output.clear();
     EXPECT_TRUE(has("video_rotation = \"1\""));
-    widgets("false");
-}
-
-// CU-GROUP-W40-8: a landscape panel's RetroArch is turned too, by the app's Screen Orientation or by Auto;
-// from the first such run on, an unturned launch writes the widget keys true, as a turned panel's does.
-TEST_F(LauncherTest, TurnedOnceTheWidgetsComeBackUnturned) {
-    using nanolinux::launcher::kRetroarchTurnedKey;
-    script("exit 0\n");
-    std::unique_ptr<LinuxLauncher> l = make();
-    std::string err;
-    auto launchOnce = [&](const LaunchRequest& r) {
-        ASSERT_TRUE(launchNow(*l, r, &err)) << err;
-        ASSERT_TRUE(nanolinux::launcher::waitForChild(*l, 5).has_value());
-    };
-    auto widgets = [&]() -> std::string {   // "true", "false", "none", or "mixed"
-        const std::string text = compat_test::readFile(append);
-        int on = 0, off = 0;
-        for (const char* key : {"menu_enable_widgets", "video_font_enable", "input_overlay_enable"}) {
-            on += text.find(std::string(key) + " = \"true\"") != std::string::npos;
-            off += text.find(std::string(key) + " = \"false\"") != std::string::npos;
-        }
-        return on == 3 && off == 0 ? "true" : off == 3 && on == 0 ? "false" : on + off == 0 ? "none" : "mixed";
-    };
-    property_set("ro.thimsy.device.panel.rotation", "0");
-    launchOnce(core());
-    EXPECT_EQ(widgets(), "none");                 // never turned: a user's own values stand
-    EXPECT_EQ(get(kRetroarchTurnedKey), "");
-
-    property_set("persist.gammaos.nano.orientation", "portrait");
-    launchOnce(core());
-    EXPECT_EQ(widgets(), "false");
-    EXPECT_EQ(get(kRetroarchTurnedKey), "1");
-
-    property_set("persist.gammaos.nano.orientation", "landscape");
-    launchOnce(core());
-    EXPECT_EQ(widgets(), "true");
-    launchOnce(core());                            // and it stays so: RetroArch may still hold the false
-    EXPECT_EQ(widgets(), "true");
-    property_set("sys.thimsy.display.docked", "1");
-    property_set("sys.thimsy.display.output", "HDMI-A-1");
-    launchOnce(core());
-    EXPECT_EQ(widgets(), "true");
-    property_set("sys.thimsy.display.docked", "0");
-
-    // Auto on a device held on its side.
-    property_set("persist.gammaos.nano.orientation", "auto");
-    property_set("sys.thimsy.accel.turn", "90");
-    launchOnce(core());
-    EXPECT_EQ(widgets(), "false");
+    usersOwn();
 }
 
 // P-56: one autoconfig folder with the shipped set and padd's Thimsy Gamepad profile.
@@ -1780,6 +1715,80 @@ TEST(LauncherPads, TheAppendConfigQuickResume) {
     EXPECT_TRUE(has("savestate_auto_load = \"false\""));
     plan.resumeLoad = true;
     EXPECT_TRUE(has("savestate_auto_load = \"true\""));
+    // RetroArch's own Auto Save and Auto Load stay on where the user has them on (Quick Resume off).
+    plan.quickResume = plan.resumeLoad = false;
+    facts.userAutoState = {true, false};
+    EXPECT_TRUE(has("savestate_auto_save = \"true\""));
+    EXPECT_TRUE(has("savestate_auto_load = \"false\""));
+    facts.userAutoState = {false, true};
+    EXPECT_TRUE(has("savestate_auto_save = \"false\""));
+    EXPECT_TRUE(has("savestate_auto_load = \"true\""));
+}
+
+// CU-GROUP-PARITY-A-2: the user's savestate_auto_save and _load, told apart from the values the last
+// launch appended, which RetroArch may have saved over them.
+TEST(LauncherPads, TheUsersAutoStateIsTheirs) {
+    using nanolinux::launcher::AutoState;
+    using nanolinux::launcher::AutoStateRecord;
+    using nanolinux::launcher::autoStateIn;
+    using nanolinux::launcher::autoStateRecordText;
+    using nanolinux::launcher::parseAutoStateRecord;
+    using nanolinux::launcher::userAutoState;
+
+    // retroarch.cfg's two keys: quoted or not, a comment and another key ignored, off by default.
+    AutoState s = autoStateIn("# savestate_auto_save = \"true\"\nsavestate_auto_load = \"true\"\r\nsavestate_auto_index = \"true\"\n");
+    EXPECT_FALSE(s.save);
+    EXPECT_TRUE(s.load);
+    s = autoStateIn("savestate_auto_save = true\nsavestate_auto_load = \"false\"\n");
+    EXPECT_TRUE(s.save);
+    EXPECT_FALSE(s.load);
+    s = autoStateIn("");
+    EXPECT_FALSE(s.save || s.load);
+
+    const AutoState off, both{true, true};
+    // No launch before: the file is the user's.
+    EXPECT_TRUE(userAutoState(both, "2 10", AutoStateRecord()).save);
+    AutoStateRecord last;
+    last.present = true;
+    last.stamp = "1 10";
+    // Quick Resume turned both on over the user's off, and RetroArch saved them: still off.
+    last.appended = both;
+    s = userAutoState(both, "2 10", last);
+    EXPECT_FALSE(s.save || s.load);
+    // It saved nothing (a crash, or config_save_on_exit off): off too, and a user's on stays on.
+    s = userAutoState(off, "1 10", last);
+    EXPECT_FALSE(s.save || s.load);
+    last.user = {false, true};
+    s = userAutoState(off, "1 10", last);
+    EXPECT_FALSE(s.save);
+    EXPECT_TRUE(s.load);
+    // The user turned Auto Save on in RetroArch while "off" was appended: theirs from now on.
+    last.user = last.appended = off;
+    s = userAutoState({true, false}, "2 10", last);
+    EXPECT_TRUE(s.save);
+    EXPECT_FALSE(s.load);
+    // And off while "on" was appended.
+    last.user = last.appended = both;
+    s = userAutoState({true, false}, "2 10", last);
+    EXPECT_TRUE(s.save);
+    EXPECT_FALSE(s.load);
+    // The launch after a resume launch that RetroArch did not survive: the file still holds the resume's
+    // saved "on", unchanged since the record, so it is not taken as the user's.
+    last.user = last.appended = off;
+    EXPECT_FALSE(userAutoState({false, true}, "1 10", last).load);
+
+    // The record's text, both ways; anything else is no record.
+    last.user = {true, false};
+    last.appended = {true, true};
+    last.stamp = "1734890000.5 99";
+    EXPECT_EQ(autoStateRecordText(last), "1011 1734890000.5 99");
+    const AutoStateRecord back = parseAutoStateRecord("1011 1734890000.5 99");
+    EXPECT_TRUE(back.present && back.user.save && !back.user.load && back.appended.save && back.appended.load);
+    EXPECT_EQ(back.stamp, last.stamp);
+    EXPECT_TRUE(parseAutoStateRecord("0000 ").present);   // no retroarch.cfg yet
+    for (const char* bad : {"", "1011", "10112", "10x1 5", "1", "1011x5"})
+        EXPECT_FALSE(parseAutoStateRecord(bad).present) << bad;
+    EXPECT_EQ(autoStateRecordText(AutoStateRecord()), "");
 }
 
 // parity-07: what a launch reads and writes of Quick Resume. The boot resume's one-shot flag gives
@@ -1838,6 +1847,48 @@ TEST_F(LauncherTest, QuickResumeAtEachLaunch) {
     EXPECT_EQ(get(kQrClosedKey), "");
 }
 
+// CU-GROUP-PARITY-A-2: RetroArch's own Auto Save and Auto Load across launches, with a RetroArch that
+// saves the running values into retroarch.cfg as it quits (config_save_on_exit).
+TEST_F(LauncherTest, TheUsersAutoSaveAndLoadHoldAcrossLaunches) {
+    using nanolinux::launcher::kLaunchAutosaveKey;
+    using nanolinux::launcher::kLaunchResumeKey;
+    script("exit 0\n");
+    std::unique_ptr<LinuxLauncher> l = make();
+    std::string err;
+    auto cfg = [&](const char* save, const char* load) {
+        ASSERT_TRUE(writeExecutable(options.retroarchConfig,
+                                    std::string("savestate_auto_save = \"") + save + "\"\nsavestate_auto_load = \"" +
+                                        load + "\"\n", 0644));
+    };
+    auto launchOnce = [&](const char* save, const char* load) {
+        ASSERT_TRUE(launchNow(*l, core(), &err)) << err;
+        ASSERT_TRUE(nanolinux::launcher::waitForChild(*l, 5).has_value());
+        const std::string text = compat_test::readFile(append);
+        EXPECT_NE(text.find(std::string("savestate_auto_save = \"") + save + "\""), std::string::npos) << text;
+        EXPECT_NE(text.find(std::string("savestate_auto_load = \"") + load + "\""), std::string::npos) << text;
+    };
+    // The boot's resume launch turns both on over the user's off, and RetroArch saves that.
+    property_set(kLaunchResumeKey, "1");
+    launchOnce("true", "true");
+    cfg("true", "true");
+    // Neither is the user's: the next launch loads nothing by itself, and with Quick Resume off it
+    // saves nothing either.
+    launchOnce("true", "false");
+    cfg("true", "false");
+    property_set("persist.gammaos.nano.quick_resume", "0");
+    launchOnce("false", "false");
+    // The user turns both on in RetroArch: they hold with Quick Resume off, and the session's record
+    // stays Quick Resume's.
+    cfg("true", "true");
+    launchOnce("true", "true");
+    EXPECT_EQ(get(kLaunchAutosaveKey), "0");
+    cfg("true", "true");
+    launchOnce("true", "true");
+    // And off again.
+    cfg("false", "false");
+    launchOnce("false", "false");
+}
+
 TEST(LauncherPads, TheAutoconfigFolder) {
     compat_test::ScratchDir d;
     ASSERT_FALSE(d.path().empty());
@@ -1847,7 +1898,7 @@ TEST(LauncherPads, TheAutoconfigFolder) {
         ASSERT_TRUE(f != nullptr);
         fclose(f);
     }
-    const std::string padd = d / "input/autoconfig/udev/Thimsy Gamepad.cfg";
+    const std::string padd = d / "input/autoconfig/udev";
     std::string err;
     ASSERT_TRUE(nanolinux::launcher::prepareAutoconfig(d / "ra", d / "shipped", padd, &err)) << err;
     char target[PATH_MAX] = {};
@@ -1858,7 +1909,15 @@ TEST(LauncherPads, TheAutoconfigFolder) {
     EXPECT_NE(lstat((d / "ra/udev/README.md").c_str(), &st), 0);   // .cfg files only
     memset(target, 0, sizeof target);
     ASSERT_GT(readlink((d / "ra/udev/Thimsy Gamepad.cfg").c_str(), target, sizeof target - 1), 0);
-    EXPECT_EQ(std::string(target), padd);   // dangling until padd writes it, which is fine
+    EXPECT_EQ(std::string(target), padd + "/Thimsy Gamepad.cfg");   // dangling until padd writes it, which is fine
+    for (int n = 2; n <= 16; n++) {   // every player's: RetroArch matches the profile by the device's name
+        const std::string name = "Thimsy Player " + std::to_string(n) + ".cfg";
+        memset(target, 0, sizeof target);
+        ASSERT_GT(readlink((d / "ra/udev/" + name).c_str(), target, sizeof target - 1), 0) << name;
+        EXPECT_EQ(std::string(target), padd + "/" + name);
+        EXPECT_EQ(nanolinux::launcher::playerDeviceName(n) + ".cfg", name);
+    }
+    EXPECT_NE(lstat((d / "ra/udev/Thimsy Player 1.cfg").c_str(), &st), 0);
     // Once per boot for the shipped set (the marker); padd's link every time.
     FILE* f = fopen((d / "shipped/Later.cfg").c_str(), "w");
     ASSERT_TRUE(f != nullptr);
@@ -1867,6 +1926,17 @@ TEST(LauncherPads, TheAutoconfigFolder) {
     ASSERT_TRUE(nanolinux::launcher::prepareAutoconfig(d / "ra", d / "shipped", padd, &err)) << err;
     EXPECT_NE(lstat((d / "ra/udev/Later.cfg").c_str(), &st), 0);
     EXPECT_EQ(lstat((d / "ra/udev/Thimsy Gamepad.cfg").c_str(), &st), 0);
+    // A link under the marker's temporary name is not written through.
+    f = fopen((d / "settings").c_str(), "w");
+    ASSERT_TRUE(f != nullptr);
+    fputs("keep", f);
+    fclose(f);
+    ASSERT_EQ(unlink((d / "ra/udev/.thimsy-linked").c_str()), 0);
+    ASSERT_EQ(symlink((d / "settings").c_str(), (d / "ra/udev/.thimsy-linked.tmp").c_str()), 0);
+    ASSERT_TRUE(nanolinux::launcher::prepareAutoconfig(d / "ra", d / "shipped", padd, &err)) << err;
+    EXPECT_EQ(compat_test::readFile(d / "settings"), "keep");
+    ASSERT_EQ(lstat((d / "ra/udev/.thimsy-linked").c_str(), &st), 0);
+    EXPECT_TRUE(S_ISREG(st.st_mode));
     // No shipped set (a tier without the package): only padd's.
     ASSERT_TRUE(nanolinux::launcher::prepareAutoconfig(d / "ra2", d / "none", padd, &err)) << err;
     EXPECT_EQ(lstat((d / "ra2/udev/Thimsy Gamepad.cfg").c_str(), &st), 0);
@@ -1914,7 +1984,7 @@ TEST(LauncherHandOff, LaunchJsonFields) {
     EXPECT_EQ(v.find("sdl"), nullptr);   // the session's default, system: the definition's sdl is no preload
     EXPECT_EQ(v.find("dual_stack"), nullptr);   // not on Dual-Stack Display's list
     // On the list (CU-DUAL-PANEL-8): the session leases it both panels.
-    facts.dualStack = {"com.dsemu.drastic", "org.ppsspp.ppsspp"};
+    facts.dualStack = {"com.example.exampleds", "org.ppsspp.ppsspp"};
     ASSERT_TRUE(android::njson::parse(nanolinux::launcher::launchJson(plan, facts, vars), &v));
     EXPECT_EQ(v.getString("dual_stack"), "1");
     // Docked (D-2c): the connector, rotation 0, THIMSY_OUTPUT.
@@ -1996,21 +2066,81 @@ TEST_F(LauncherTest, TheLaunchIsHandedToTheSession) {
     EXPECT_EQ(joined, options.retroarch + " " + raArgs(rom));
     EXPECT_EQ(v.find("env")->getString("LANG"), "es_ES.UTF-8");
     const std::string appendText = compat_test::readFile(append);
-    EXPECT_NE(appendText.find("input_player1_reserved_device = \"5448:0001 Thimsy Gamepad\""), std::string::npos)
-            << appendText;
+    EXPECT_EQ(appendText.find("input_player"), std::string::npos) << appendText;   // the ports are not a launch's
+    EXPECT_EQ(v.find("env")->getString("SDL_JOYSTICK_DEVICE"), "/dev/input/event4");
     EXPECT_NE(appendText.find("joypad_autoconfig_dir = \"" + options.runDir + "/ra-autoconfig\""), std::string::npos);
     EXPECT_EQ(access((options.runDir + "/launch.json.tmp").c_str(), F_OK), -1);   // renamed into place
     EXPECT_EQ(nanolinux::launcher::leaveQueued(&pid), Leave::NoLaunch);
     EXPECT_EQ(requests.size(), 1u);
 }
 
-// KEEPRUN (parity item 19): the hand-off with a launch of the same package parked behind the home.
-// launch.json is written whatever the choice (a replace starts it once the parked one has closed),
-// and the request names the parked launch for the Launch module ("launch" prefix, then its argument).
+// CU-BROWSER: a browser definition, and the intent file its {url} comes from.
+std::string cogDef() {
+    return R"({"schema": 1, "id": "cog", "name": "Cog", "kind": "app", "browser": true,
+  "launch": {"linux": [{"id": "browser", "argv": ["/usr/libexec/thimsy/cog-start", "{url}"],
+    "env": {"HOME": "/storage"}, "hook": "preload", "display": "kms", "sdl": false,
+    "rotation": {"mode": "none"}, "first_frame_timeout_s": 30,
+    "close": {"step": "sigterm", "grace_ms": 5000}, "exit_key": "hotkey+start"}]}})";
+}
+bool writeIntent(const std::string& path, const std::string& url) {
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) return false;
+    const std::string intent = "-n\temu:cog/browser\t-a\tandroid.intent.action.VIEW\t-d\t" + url;
+    const bool ok = fwrite(intent.data(), 1, intent.size(), f) == intent.size();
+    return fclose(f) == 0 && ok;
+}
+
+// KEEPRUN (parity item 19): the hand-off with a launch of the same package parked behind the home. The
+// request is "launch" whatever is parked: whether that copy comes back or makes way is the session's to say
+// (its launch_test.cpp), never Nano's on a copy of the list, which an eviction may have changed. Nano has a
+// copy that would make way closed first, for the settings it writes. launch.json is written in every case.
 // One hand-off per test: Nano exits after it, so the launcher takes no second one.
 class LauncherParkedTest : public LauncherTest {
  protected:
     const std::string rom = "/storage/1234-ABCD/ROMs/snes/a.sfc";
+
+    void SetUp() override {
+        LauncherTest::SetUp();
+        nanolinux::launcher::setParkedProvision([this](const std::string& package) {
+            // The writers stand down for an emulator that runs: it must be gone by now.
+            provisioned.push_back(package + (installed->runningEmulators().count(package) ? " (running)" : ""));
+            requests.push_back("provision");
+        });
+    }
+    void TearDown() override {
+        if (ending.joinable()) ending.join();
+        nanolinux::launcher::setParkedProvision(nullptr);
+        LauncherTest::TearDown();
+    }
+
+    std::string list() const { return options.runDir + "/parked.json"; }
+    std::string other(int n, bool closing) const {
+        return R"([{"n": )" + std::to_string(n) +
+               R"(, "definition": "retroarch", "package": "com.retroarch.aarch64", "rom": "/other.sfc")" +
+               (closing ? R"(, "closing": true}])" : "}]");
+    }
+    // thimsy-session's part: the parked launch named closes (listed as closing), and has ended after a
+    // moment. launch.json is not there yet: nothing was written for the new game before the close.
+    void sessionCloses(int n) {
+        options.sessionRequest = [this, n](const std::string& verb) {
+            requests.push_back(verb);
+            if (verb != "launch:close:" + std::to_string(n)) return;
+            EXPECT_NE(access((options.runDir + "/launch.json").c_str(), F_OK), 0);
+            putFile(list(), other(n, true));
+            endSoon();
+        };
+    }
+    void endSoon() {
+        ending = std::thread([this] {
+            usleep(120 * 1000);
+            putFile(list(), "[]");
+        });
+    }
+
+    std::vector<std::string> provisioned;
+    std::thread ending;
+    std::function<void()> listed;   // run once parked.json is written, before the hand-off
+    std::function<void()> settled;  // set: settleParked() goes first, as main_linux.cpp has it, then this
 
     // RetroArch's launch of rom handed off with parked.json holding PARKED.
     void handOff(const std::string& parked) {
@@ -2024,6 +2154,7 @@ class LauncherParkedTest : public LauncherTest {
         ASSERT_TRUE(f != nullptr);
         fputs(parked.c_str(), f);
         fclose(f);
+        if (listed) listed();
         android::commitLaunch(LaunchTuple()
                                       .romPath(rom)
                                       .game("snes", rom, "/c/snes9x_libretro_android.so")
@@ -2031,64 +2162,304 @@ class LauncherParkedTest : public LauncherTest {
                                       .app("com.retroarch.aarch64")
                                       .doLaunch("1"));
         ASSERT_TRUE(launcher->queued());
+        if (settled) {
+            nanolinux::launcher::settleParked();
+            settled();
+        }
         int pid = 0;
         ASSERT_EQ(nanolinux::launcher::leaveQueued(&pid), Leave::HandedOff);
-        EXPECT_EQ(access((options.runDir + "/launch.json").c_str(), F_OK), 0);   // written first, always
+        android::njson::Value v;   // written first, always, with what the session compares
+        ASSERT_TRUE(android::njson::parse(compat_test::readFile(options.runDir + "/launch.json"), &v));
+        EXPECT_EQ(v.getString("package"), "com.retroarch.aarch64");
+        EXPECT_EQ(v.getString("rom"), rom);
+    }
+
+    // The hand-off of a request for definition DEF, whose program is made under the test's folder.
+    void handOffFrom(const std::string& def, const std::string& program, const LaunchRequest& request,
+                     const std::string& parked) {
+        defs = {parseDef(def)};
+        options.definitionsRoot = dir_.path();
+        for (size_t i = 1, j; (j = program.find('/', i)) != std::string::npos; i = j + 1)
+            mkdir((dir_.path() + program.substr(0, j)).c_str(), 0755);
+        ASSERT_TRUE(writeExecutable(dir_.path() + program, "#!/bin/sh\n"));
+        options.start = nanolinux::launcher::Start::HandOff;
+        ASSERT_TRUE(mkdir(options.runDir.c_str(), 0755) == 0 || errno == EEXIST);
+        putFile(list(), parked);
+        installed = make();
+        std::string err;
+        ASSERT_TRUE(installed->launch(request, &err)) << err;
+        int pid = 0;
+        ASSERT_EQ(installed->startAndLeave(&pid, &err), LinuxLauncher::Leave::HandedOff) << err;
     }
 };
 
-// The same package and content: resumed.
+// The same package and content: the session brings it back, and its files are its own.
 TEST_F(LauncherParkedTest, TheSamePackageAndContentIsResumed) {
     handOff(R"([{"n": 4, "definition": "retroarch", "package": "com.retroarch.aarch64", "rom": ")" + rom +
             R"(", "parked_at": 1}])");
-    EXPECT_EQ(requests, (std::vector<std::string>{"launch:resume:4"}));
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch"}));
+    EXPECT_TRUE(provisioned.empty());
 }
 
-// The same package with another game: replaced (closed by its ladder, then this launch).
-TEST_F(LauncherParkedTest, TheSamePackageWithAnotherGameIsReplaced) {
-    handOff(R"([{"n": 5, "definition": "retroarch", "package": "com.retroarch.aarch64", "rom": "/other.sfc"}])");
-    EXPECT_EQ(requests, (std::vector<std::string>{"launch:replace:5"}));
+// The same package with another game: the parked one is closed by its ladder first, and once it has
+// ended the new game's settings are written, then the launch is asked for. Written while it was there,
+// they were skipped, and a DS layout picked meanwhile never reached the new game.
+TEST_F(LauncherParkedTest, TheSamePackageWithAnotherGameIsClosedThenProvisionedThenLaunched) {
+    sessionCloses(5);
+    handOff(other(5, false));
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch:close:5", "provision", "launch"}));
+    EXPECT_EQ(provisioned, (std::vector<std::string>{"com.retroarch.aarch64"}));   // and it ran no more
+}
+
+// main_linux.cpp's way: all of the wait comes before the menu is freed (the threads it leaves behind read
+// it), and the hand-off after it neither waits nor closes nor writes the settings again.
+TEST_F(LauncherParkedTest, TheWaitIsOverBeforeTheMenuGoes) {
+    sessionCloses(5);
+    settled = [this] {
+        EXPECT_EQ(requests, (std::vector<std::string>{"launch:close:5", "provision"}));
+        EXPECT_NE(access((options.runDir + "/launch.json").c_str(), F_OK), 0);   // nothing is handed over yet
+        if (ending.joinable()) ending.join();
+        putFile(list(), other(7, false));   // were it looked at again, this one would be closed
+    };
+    handOff(other(5, false));
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch:close:5", "provision", "launch"}));
+    EXPECT_EQ(provisioned, (std::vector<std::string>{"com.retroarch.aarch64"}));
+}
+
+// "Its files are not free" is kept too: the launch goes on, and nothing is written.
+TEST_F(LauncherParkedTest, AWaitThatRanOutIsNotRepeated) {
+    options.parkedCloseWaitMs = 100;
+    settled = [this] {
+        EXPECT_TRUE(requests.empty());
+        putFile(list(), "[]");   // it ends just after: not looked at again
+    };
+    property_set("persist.gammaos.nano.background_pkgs", "com.retroarch.aarch64");
+    handOff(other(5, true));
+    property_set("persist.gammaos.nano.background_pkgs", "");
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch"}));
+    EXPECT_TRUE(provisioned.empty());
+}
+
+// No launch was asked for: nothing is waited for, whatever is parked.
+TEST_F(LauncherParkedTest, WithNoLaunchQueuedNothingIsSettled) {
+    options.start = nanolinux::launcher::Start::HandOff;
+    LinuxLauncher* launcher = installPlatform();
+    ASSERT_TRUE(launcher != nullptr);
+    ASSERT_TRUE(mkdir(options.runDir.c_str(), 0755) == 0 || errno == EEXIST);
+    putFile(list(), other(5, false));
+    nanolinux::launcher::settleParked();
+    EXPECT_TRUE(requests.empty());
+    int pid = 0;
+    EXPECT_EQ(nanolinux::launcher::leaveQueued(&pid), LinuxLauncher::Leave::NoLaunch);
+}
+
+// One the session closes already (or ends for its memory) is waited for, not asked again.
+TEST_F(LauncherParkedTest, OneThatClosesAlreadyIsWaitedFor) {
+    listed = [this] { endSoon(); };
+    handOff(other(6, true));
+    EXPECT_EQ(requests, (std::vector<std::string>{"provision", "launch"}));
+    EXPECT_EQ(provisioned, (std::vector<std::string>{"com.retroarch.aarch64"}));
+}
+
+// One that was there when the menu wrote the settings, and has ended since (evicted for its memory): the
+// new program reads the files, so they are written now. Only a package on the Keep Running list can.
+TEST_F(LauncherParkedTest, OneThatEndedMeanwhileIsProvisionedAfterAll) {
+    property_set("persist.gammaos.nano.background_pkgs", "com.seedlessds.app,com.retroarch.aarch64");
+    handOff("[]");
+    property_set("persist.gammaos.nano.background_pkgs", "");
+    EXPECT_EQ(requests, (std::vector<std::string>{"provision", "launch"}));
+}
+
+TEST_F(LauncherParkedTest, WithNothingParkedAndNoListTheMenusRunIsEnough) {
+    handOff("[]");
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch"}));
+    EXPECT_TRUE(provisioned.empty());
+}
+
+// The session does not close it: the launch is asked for all the same, nothing is written, and the session
+// closes the parked copy itself before it starts the new one.
+TEST_F(LauncherParkedTest, WithNoAnswerToTheCloseTheSessionReplacesIt) {
+    options.parkedAskWaitMs = 100;
+    handOff(other(5, false));
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch:close:5", "launch"}));
+    EXPECT_TRUE(provisioned.empty());
+}
+
+// It does not end in time: the launch goes on (the session waits for the end itself), and the files of a
+// program that may still write them are left alone.
+TEST_F(LauncherParkedTest, OneThatDoesNotEndInTimeKeepsItsFiles) {
+    options.parkedCloseWaitMs = 100;
+    handOff(other(5, true));
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch"}));
+    EXPECT_TRUE(provisioned.empty());
+}
+
+// A page for a parked browser makes it way as another game does, by the session's rule, so it is closed and
+// provisioned for the same way; its own start brings it back.
+TEST_F(LauncherParkedTest, APageHasAParkedBrowserClosedFirst) {
+    options.intentFile = dir_ / "intent.txt";
+    ASSERT_TRUE(writeIntent(options.intentFile, "https://example.org/"));
+    const std::string entry = R"([{"n": 5, "definition": "cog", "package": "emu:cog", "rom": "")";
+    options.sessionRequest = [this, entry](const std::string& verb) {
+        requests.push_back(verb);
+        if (verb != "launch:close:5") return;
+        putFile(list(), entry + R"(, "closing": true}])");
+        endSoon();
+    };
+    LaunchRequest page = packageRequest("emu:cog", "");
+    page.intent = "file";
+    handOffFrom(cogDef(), "/usr/libexec/thimsy/cog-start", page, entry + "}]");
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch:close:5", "provision", "launch"}));
+    EXPECT_EQ(provisioned, (std::vector<std::string>{"emu:cog"}));
+    android::njson::Value v;
+    ASSERT_TRUE(android::njson::parse(compat_test::readFile(options.runDir + "/launch.json"), &v));
+    EXPECT_EQ(v.getString("url"), "https://example.org/");
+
+    ending.join();
+    requests.clear();
+    provisioned.clear();
+    handOffFrom(cogDef(), "/usr/libexec/thimsy/cog-start", packageRequest("emu:cog", ""), entry + "}]");
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch"}));
+    EXPECT_TRUE(provisioned.empty());
+}
+
+// The setting that turns a program's picture is a file of its own too (a config rotation): it is written
+// for a launch whose app has no copy left, and left alone under one that comes back or still closes.
+TEST_F(LauncherParkedTest, AConfigRotationIsNotWrittenUnderAParkedCopy) {
+    const std::string home = dir_ / "scummvm";
+    const std::string mine = "[scummvm]\nrotation_mode=90\n";
+    ASSERT_EQ(mkdir(home.c_str(), 0755), 0);
+    options.provisionLock = dir_ / "provision.lock";
+    options.parkedCloseWaitMs = 100;
+    const auto rotationAfter = [&](const std::string& parked) {
+        putFile(home + "/scummvm.ini", mine);
+        requests.clear();
+        handOffFrom(scummvmConfigRotationDef(home), "/usr/bin/scummvm", packageRequest("org.scummvm.scummvm", ""), parked);
+        EXPECT_EQ(requests, (std::vector<std::string>{"launch"}));
+        return compat_test::readFile(home + "/scummvm.ini");
+    };
+    const std::string entry = R"([{"n": 2, "definition": "scummvm", "package": "org.scummvm.scummvm", "rom": "")";
+    EXPECT_EQ(rotationAfter(entry + "}]"), mine);                       // it comes back
+    EXPECT_EQ(rotationAfter(entry + R"(, "closing": true}])"), mine);   // it has not ended in time
+    EXPECT_NE(rotationAfter("[]"), mine);
+}
+
+// The overlay's switch takes the same way, between two games and over a kept app.
+TEST_F(LauncherParkedTest, ASwitchClosesTheParkedCopyFirstToo) {
+    script("exit 0\n");
+    options.start = nanolinux::launcher::Start::HandOff;
+    ASSERT_TRUE(mkdir(options.runDir.c_str(), 0755) == 0 || errno == EEXIST);
+    for (const bool parkOld : {false, true}) {
+        SCOPED_TRACE(parkOld);
+        unlink((options.runDir + "/launch.json").c_str());
+        requests.clear();
+        provisioned.clear();
+        sessionCloses(8);
+        putFile(list(), other(8, false));
+        installed = make();
+        installed->commit(LaunchTuple().romPath(rom)
+                                  .game("snes", rom, "/c/snes9x_libretro_android.so")
+                                  .core("/c/snes9x_libretro_android.so")
+                                  .app("com.retroarch.aarch64"));
+        std::string err;
+        ASSERT_TRUE(installed->switchFromHandshake(&err, parkOld)) << err;
+        ending.join();
+        EXPECT_EQ(requests, (std::vector<std::string>{"launch:close:8", "provision", parkOld ? "next:park" : "next"}));
+        EXPECT_EQ(provisioned, (std::vector<std::string>{"com.retroarch.aarch64"}));
+    }
 }
 
 // Another package's parked launch stays parked: a plain launch.
 TEST_F(LauncherParkedTest, AnotherPackagesParkedLaunchIsLeftAlone) {
     handOff(R"([{"n": 6, "definition": "ppsspp", "package": "org.ppsspp.ppsspp", "rom": ""}])");
     EXPECT_EQ(requests, (std::vector<std::string>{"launch"}));
+    EXPECT_TRUE(provisioned.empty());   // written before the menu ended, as at any launch
 }
 
+// Nor is it waited for while it closes.
+TEST_F(LauncherParkedTest, AnotherPackagesCloseIsNotWaitedFor) {
+    handOff(R"([{"n": 6, "definition": "ppsspp", "package": "org.ppsspp.ppsspp", "rom": "", "closing": true}])");
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch"}));
+    EXPECT_TRUE(provisioned.empty());
+}
+
+// A parked emulator still runs for every writer of its files (hotkeys, DS layouts, ROM folders), with
+// no game in front and beside one; the list gone, nothing runs.
+TEST_F(LauncherParkedTest, AParkedEmulatorIsRunning) {
+    const std::vector<emudefs::Definition> defs = {parseDef(ppssppDef())};
+    options.definitions = &defs;
+    std::unique_ptr<LinuxLauncher> l = make();
+    property_set(nanolinux::launcher::kGamePidKey, "");
+    ASSERT_TRUE(mkdir(options.runDir.c_str(), 0755) == 0 || errno == EEXIST);
+    const std::string list = options.runDir + "/parked.json";
+    unlink(list.c_str());
+    EXPECT_TRUE(l->runningEmulators().empty());
+    putFile(list, R"([{"n": 3, "definition": "seedlessds", "package": "com.seedlessds.app", "rom": "/a.nds"}])");
+    EXPECT_EQ(l->runningEmulators(), (std::set<std::string>{"com.seedlessds.app"}));
+    char self[PATH_MAX] = {};
+    ASSERT_GT(readlink("/proc/self/exe", self, sizeof self - 1), 0);
+    options.retroarch = self;
+    l = make();
+    property_set(nanolinux::launcher::kGamePidKey, std::to_string(getpid()).c_str());
+    EXPECT_EQ(l->runningEmulators(), (std::set<std::string>{"com.retroarch.aarch64", "com.seedlessds.app"}));
+    property_set(nanolinux::launcher::kGamePidKey, "");
+    unlink(list.c_str());
+}
+
+// The ids of parked.json's entries: the package, and the definition's own (one whose first package differs).
+TEST(LauncherParked, TheEmulatorsFromParkedJson) {
+    using nanolinux::launcher::parkedEmulators;
+    emudefs::Definition d;
+    d.id = "joey64";
+    d.packages = {"com.joeysretro.joey64"};
+    const std::vector<emudefs::Definition> defs = {d};
+    Options o;
+    o.definitions = &defs;
+    EXPECT_EQ(parkedEmulators(R"([{"n": 1, "definition": "seedlessds", "package": "com.seedlessds.app"},
+                                  {"n": 2, "definition": "ppsspp", "package": "org.ppsspp.ppsspp"}])", o),
+              (std::set<std::string>{"com.seedlessds.app", "org.ppsspp.ppsspp"}));
+    EXPECT_EQ(parkedEmulators(R"([{"n": 1, "definition": "joey64", "package": "emu:joey64"}])", o),
+              (std::set<std::string>{"com.joeysretro.joey64", "emu:joey64"}));
+    // One that closes writes its settings as it does: it runs until it has ended.
+    EXPECT_EQ(parkedEmulators(R"([{"n": 1, "definition": "seedlessds", "package": "com.seedlessds.app", "closing": true}])", o),
+              (std::set<std::string>{"com.seedlessds.app"}));
+    for (const char* none : {"", "[", "{}", "[]", "[3]", R"([{"n": 1}])"})
+        EXPECT_TRUE(parkedEmulators(none, o).empty()) << none;
+}
+
+// The list as Nano reads it, under the rule it shares with the session (NanoKeepRule.h, whose own cases are in
+// NanoKeepRule_test).
 TEST(LauncherParked, TheChoiceFromParkedJson) {
-    using nanolinux::launcher::ParkedChoice;
-    using nanolinux::launcher::parkedChoice;
-    using nanolinux::launcher::parkedVerb;
+    using nanolinux::launcher::parkedLaunches;
+    using android::keeprule::ParkedUse;
+    const auto choice = [](const std::string& json, const char* package, const char* rom, const char* url = "") {
+        const android::keeprule::ParkedChoice c = android::keeprule::parkedChoice(parkedLaunches(json), package, rom, url);
+        return std::string(c.use == ParkedUse::Launch ? "launch" : c.use == ParkedUse::Resume ? "resume " : "replace ") +
+               (c.n > 0 ? std::to_string(c.n) : "");
+    };
     const std::string list = R"([
       {"n": 2, "definition": "ppsspp", "package": "org.ppsspp.ppsspp", "rom": "/r/a.iso", "parked_at": 10},
-      {"n": 3, "definition": "portmaster-gui", "package": "emu:portmaster-gui", "rom": "", "parked_at": 20}])";
-    // The same package and content, or a start with no content: Android's warm start.
-    ParkedChoice c = parkedChoice(list, "org.ppsspp.ppsspp", "/r/a.iso");
-    EXPECT_EQ(c.kind, ParkedChoice::Kind::Resume);
-    EXPECT_EQ(c.n, 2);
-    EXPECT_EQ(parkedVerb(c), "launch:resume:2");
-    EXPECT_EQ(parkedChoice(list, "org.ppsspp.ppsspp", "").kind, ParkedChoice::Kind::Resume);   // Applications
-    EXPECT_EQ(parkedChoice(list, "emu:portmaster-gui", "").kind, ParkedChoice::Kind::Resume);
-    // The same package, another game: the parked one closes by its ladder first (Q4).
-    c = parkedChoice(list, "org.ppsspp.ppsspp", "/r/b.iso");
-    EXPECT_EQ(c.kind, ParkedChoice::Kind::Replace);
-    EXPECT_EQ(parkedVerb(c), "launch:replace:2");
-    EXPECT_EQ(parkedChoice(list, "emu:portmaster-gui", "/x.sh").kind, ParkedChoice::Kind::Replace);
+      {"n": 3, "definition": "cog", "package": "emu:cog", "rom": "", "parked_at": 20}])";
+    EXPECT_EQ(parkedLaunches(list).size(), 2u);
+    EXPECT_EQ(parkedLaunches(list)[0].definition, "ppsspp");
+    EXPECT_EQ(choice(list, "org.ppsspp.ppsspp", "/r/a.iso"), "resume 2");
+    EXPECT_EQ(choice(list, "org.ppsspp.ppsspp", "/r/b.iso"), "replace 2");
+    EXPECT_EQ(choice(list, "emu:cog", ""), "resume 3");
+    EXPECT_EQ(choice(list, "emu:cog", "", "https://example.org/"), "replace 3");
     // Another package, nothing parked, a list that does not parse, entries without a number.
-    for (const std::string& l : {list, std::string(), std::string("["), std::string("{}"),
-                                 std::string(R"([{"package": "org.ppsspp.ppsspp"}])"),
-                                 std::string(R"([{"n": "2", "package": "org.ppsspp.ppsspp"}])")}) {
-        c = parkedChoice(l, l == list ? "com.flycast.emulator" : "org.ppsspp.ppsspp", "/r/a.iso");
-        EXPECT_EQ(c.kind, ParkedChoice::Kind::Launch) << l;
-        EXPECT_EQ(parkedVerb(c), "launch") << l;
-    }
+    EXPECT_EQ(choice(list, "com.flycast.emulator", "/r/a.iso"), "launch");
+    for (const char* none : {"", "[", "{}", "[3]", R"([{"package": "org.ppsspp.ppsspp"}])",
+                             R"([{"n": "2", "package": "org.ppsspp.ppsspp"}])", R"([{"n": 0, "package": "org.ppsspp.ppsspp"}])"})
+        EXPECT_EQ(choice(none, "org.ppsspp.ppsspp", "/r/a.iso"), "launch") << none;
     // Each entry is read as a whole: a package from one and a ROM from the next are never paired.
-    const std::string two = R"([{"n": 7, "package": "a.b", "rom": "/x"}, {"n": 8, "package": "c.d", "rom": "/y"}])";
-    c = parkedChoice(two, "a.b", "/y");
-    EXPECT_EQ(c.kind, ParkedChoice::Kind::Replace);
-    EXPECT_EQ(c.n, 7);
-    EXPECT_EQ(parkedChoice(parkedJsonOfTwo(), "a.b", "/x").n, 9);   // the newest of one package wins
+    EXPECT_EQ(choice(R"([{"n": 7, "package": "a.b", "rom": "/x"}, {"n": 8, "package": "c.d", "rom": "/y"}])", "a.b", "/y"),
+              "replace 7");
+    // One that closes is no choice, and is told apart from one that is gone.
+    const std::string closing = R"([{"n": 7, "package": "a.b", "rom": "/x", "closing": true}])";
+    EXPECT_EQ(choice(closing, "a.b", "/x"), "launch");
+    EXPECT_TRUE(android::keeprule::parkedCloses(parkedLaunches(closing), "a.b"));
+    EXPECT_FALSE(android::keeprule::parkedCloses(parkedLaunches("[]"), "a.b"));
+    EXPECT_EQ(nanolinux::launcher::parkedCloseVerb(7), "launch:close:7");
 }
 
 // A refused launch is not handed over: no launch.json, no request.
@@ -2139,19 +2510,19 @@ TEST_F(LauncherTest, TheTestSwitch) {
     unsetenv(nanolinux::launcher::kForkSwitchEnv);
 }
 
-// The emulator that runs: the session's definition key first (a wrapper such as drastic-run is not
+// The emulator that runs: the session's definition key first (a wrapper such as exampleds-run is not
 // its own executable), else the executable through the definitions.
 TEST(LauncherEmulators, RunningByTheSessionsDefinition) {
     compat_test::ScratchDir proc;
     ASSERT_FALSE(proc.path().empty());
     const std::vector<emudefs::Definition> defs = {parseDef(retroarchDef("")), parseDef(ppssppDef()),
-                                                   parseDef(drasticDef()), parseDef(portDef())};
+                                                   parseDef(wrappedDef()), parseDef(portDef())};
     Options o;
     o.definitions = &defs;
     ASSERT_EQ(mkdir((proc / "200").c_str(), 0755), 0);
-    ASSERT_EQ(symlink("/storage/.config/drastic/drastic", (proc / "200/exe").c_str()), 0);
-    EXPECT_EQ(nanolinux::launcher::runningEmulatorsAt(proc.path(), "200", o, "drastic"),
-              (std::set<std::string>{"com.dsemu.drastic"}));
+    ASSERT_EQ(symlink("/storage/.config/exampleds/exampleds", (proc / "200/exe").c_str()), 0);
+    EXPECT_EQ(nanolinux::launcher::runningEmulatorsAt(proc.path(), "200", o, "exampleds"),
+              (std::set<std::string>{"com.example.exampleds"}));
     EXPECT_TRUE(nanolinux::launcher::runningEmulatorsAt(proc.path(), "200", o).empty());   // its copy: unknown
     ASSERT_EQ(mkdir((proc / "201").c_str(), 0755), 0);
     ASSERT_EQ(symlink("/usr/bin/ppsspp", (proc / "201/exe").c_str()), 0);
@@ -2159,57 +2530,30 @@ TEST(LauncherEmulators, RunningByTheSessionsDefinition) {
               (std::set<std::string>{"org.ppsspp.ppsspp"}));
     EXPECT_EQ(nanolinux::launcher::runningEmulatorsAt(proc.path(), "201", o, "portmaster"),
               (std::set<std::string>{"emu:portmaster"}));
-    EXPECT_TRUE(nanolinux::launcher::runningEmulatorsAt(proc.path(), "202", o, "drastic").empty());   // gone
+    EXPECT_TRUE(nanolinux::launcher::runningEmulatorsAt(proc.path(), "202", o, "exampleds").empty());   // gone
     EXPECT_EQ(nanolinux::launcher::definitionId(nullptr), "");
 }
 
-// Joey64's own library (joey64-app) names no package, but it is Joey64 that runs: its settings must
-// not be written under it (NanoMenuRomSeed.cpp's emulatorRunning asks for the package).
-TEST(RunningEmulators, AProgramsOwnLibraryIsTheEmulatorRunning) {
+// Joey64 runs through a Java runtime: its definition says what it is, a game or its own library, so its
+// settings are not written under it (NanoMenuRomSeed.cpp's emulatorRunning asks for the package).
+TEST(LauncherEmulators, AWrappedEmulatorIsRunningByItsPackage) {
     compat_test::ScratchDir proc;
     ASSERT_EQ(mkdir((proc / "300").c_str(), 0755), 0);
     ASSERT_EQ(symlink("/usr/lib/jvm/bin/java", (proc / "300/exe").c_str()), 0);
-    auto def = [](const char* id, std::vector<std::string> packages, const char* program) {
-        emudefs::Definition d;
-        d.id = id;
-        d.packages = std::move(packages);
-        d.launch.push_back(emudefs::LinuxLaunch());
-        d.launch[0].argv = {program};
-        return d;
-    };
-    const std::vector<emudefs::Definition> defs = {
-        def("joey64-app", {}, "/usr/share/thimsy/joey64/joey64-run"),
-        def("joey64", {"com.joeysretro.joey64"}, "/usr/share/thimsy/joey64/joey64-run"),
-        def("portmaster", {}, "/usr/bin/portmaster-run"),
-        def("ppsspp", {"org.ppsspp.ppsspp"}, "/usr/bin/ppsspp"),
-    };
+    emudefs::Definition d;
+    d.id = "joey64";
+    d.packages = {"com.joeysretro.joey64"};
+    d.launch.push_back(emudefs::LinuxLaunch());
+    d.launch[0].argv = {"/usr/share/thimsy/joey64/joey64-run"};
+    const std::vector<emudefs::Definition> defs = {d};
     Options o;
     o.definitions = &defs;
-    EXPECT_EQ(nanolinux::launcher::runningEmulatorsAt(proc.path(), "300", o, "joey64-app"),
-              (std::set<std::string>{"com.joeysretro.joey64", "emu:joey64-app"}));
     EXPECT_EQ(nanolinux::launcher::runningEmulatorsAt(proc.path(), "300", o, "joey64"),
               (std::set<std::string>{"com.joeysretro.joey64"}));
-    EXPECT_EQ(nanolinux::launcher::runningEmulatorsAt(proc.path(), "300", o, "portmaster"),
-              (std::set<std::string>{"emu:portmaster"}));
 }
 
 
-// CU-BROWSER: a browser definition's {url} from the intent file.
-std::string cogDef() {
-    return R"({"schema": 1, "id": "cog", "name": "Cog", "kind": "app", "browser": true,
-  "launch": {"linux": [{"id": "browser", "argv": ["/usr/libexec/thimsy/cog-start", "{url}"],
-    "env": {"HOME": "/storage"}, "hook": "preload", "display": "kms", "sdl": false,
-    "rotation": {"mode": "none"}, "first_frame_timeout_s": 30,
-    "close": {"step": "sigterm", "grace_ms": 5000}, "exit_key": "hotkey+start"}]}})";
-}
-bool writeIntent(const std::string& path, const std::string& url) {
-    FILE* f = fopen(path.c_str(), "wb");
-    if (!f) return false;
-    const std::string intent = "-n\temu:cog/browser\t-a\tandroid.intent.action.VIEW\t-d\t" + url;
-    const bool ok = fwrite(intent.data(), 1, intent.size(), f) == intent.size();
-    return fclose(f) == 0 && ok;
-}
-
+// CU-BROWSER: a browser definition's {url} from the intent file (cogDef, writeIntent, above).
 TEST(LauncherPlan, UrlLaunchFillsTheUrlArgument) {
     compat_test::ScratchDir dir;
     const std::vector<emudefs::Definition> defs = {parseDef(cogDef())};
@@ -2229,6 +2573,12 @@ TEST(LauncherPlan, UrlLaunchFillsTheUrlArgument) {
     EXPECT_EQ(plan.env, (std::vector<EnvVar>{{"HOME", "/storage"},
                                              {"THIMSY_SEARCH_URL", "https://duckduckgo.com/?q=%s"},
                                              {"THIMSY_HOME_URL", "https://duckduckgo.com"}}));
+    // The setting never touched: Google, as Nano's row shows it.
+    c.searchEngine.clear();
+    ASSERT_TRUE(nanolinux::launcher::planFor(r, defs, c, &plan, &err)) << err;
+    EXPECT_EQ(plan.env, (std::vector<EnvVar>{{"HOME", "/storage"},
+                                             {"THIMSY_SEARCH_URL", "https://www.google.com/search?q=%s"},
+                                             {"THIMSY_HOME_URL", "https://www.google.com"}}));
 }
 
 TEST(LauncherPlan, ThePageOpenedOverAGameReachesTheBrowser) {
@@ -2296,8 +2646,23 @@ TEST(LauncherPlan, UrlLaunchWritesBrowserIntoLaunchJson) {
     LaunchPlan plan;
     std::string err;
     ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("emu:cog", ""), defs, context(), &plan, &err)) << err;
-    EXPECT_NE(nanolinux::launcher::launchJson(plan, GameFacts{}, {}).find("\"browser\": \"1\""),
-              std::string::npos);
+    std::string text = nanolinux::launcher::launchJson(plan, GameFacts{}, {});
+    EXPECT_NE(text.find("\"browser\": \"1\""), std::string::npos);
+    EXPECT_EQ(text.find("\"url\""), std::string::npos);   // its own start: a parked browser comes back
+    // A page: named, so the session closes a parked browser for it rather than bring it back elsewhere.
+    compat_test::ScratchDir dir;
+    PlanContext c = context();
+    c.intentFile = dir / "intent.txt";
+    ASSERT_TRUE(writeIntent(c.intentFile, "https://example.com/"));
+    LaunchRequest r = packageRequest("emu:cog", "");
+    r.intent = "file";
+    ASSERT_TRUE(nanolinux::launcher::planFor(r, defs, c, &plan, &err)) << err;
+    android::njson::Value v;
+    ASSERT_TRUE(android::njson::parse(nanolinux::launcher::launchJson(plan, GameFacts{}, {}), &v));
+    EXPECT_EQ(v.getString("url"), "https://example.com/");
+    // The next plan of the same object is a plain start again.
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("emu:cog", ""), defs, c, &plan, &err)) << err;
+    EXPECT_EQ(plan.url, "");
 }
 
 }  // namespace
@@ -2350,6 +2715,93 @@ TEST_F(LauncherTest, SwitchFromHandshakeSendsNext) {
     l->commit(LaunchTuple().romPath("/r/a.iso").core("").app("org.ppsspp.ppsspp"));
     ASSERT_TRUE(l->switchFromHandshake(&err, true)) << err;
     EXPECT_EQ(requests, (std::vector<std::string>{"next:park"}));
+}
+
+// The switch's own request, with no hook in the way: "next" goes out on the session's request key, and
+// the answer to its sequence number is waited for on the done key (sysseams::requestAndWait). The
+// answer written within the request's write is seen too.
+TEST_F(LauncherTest, TheSwitchWaitsForTheSessionsOwnAnswer) {
+    using nanolinux::launcher::kLaunchNextKindKey;
+    script("exit 0\n");
+    options.start = nanolinux::launcher::Start::HandOff;
+    options.sessionRequest = nullptr;
+    // The control keys' own request writer: an earlier test's installPlatform() left one that writes nothing.
+    nanolinux::controlkeys::Handlers handlers;
+    handlers.launch = [](const nanolinux::controlkeys::LaunchRequest&) {};
+    handlers.runHook = [](const std::string&) {};
+    nanolinux::controlkeys::install(handlers);
+    std::vector<std::string> stageVerbs;
+    options.stageVerb = [&](const std::string& v) { stageVerbs.push_back(v); return true; };
+    std::unique_ptr<LinuxLauncher> l = make();
+    std::string answer;
+    std::vector<std::string> verbs;
+    const int id = nanocompat::addPropertyObserver(
+        "sys.thimsy.session.request", [&](std::string_view, std::string_view v) {
+            const std::string request(v);
+            const size_t colon = request.find(':');
+            ASSERT_NE(colon, std::string::npos);
+            verbs.push_back(request.substr(colon + 1));
+            // Another request's answer first: not this one's.
+            property_set("sys.thimsy.session.done", "999999:ok");
+            property_set("sys.thimsy.session.done", (request.substr(0, colon) + ":" + answer).c_str());
+        });
+    l->commit(LaunchTuple().romPath("/storage/roms/snes/a.sfc")
+                  .game("snes", "/storage/roms/snes/a.sfc", "/c/snes9x_libretro_android.so")
+                  .core("/c/snes9x_libretro_android.so")
+                  .app("com.retroarch.aarch64"));
+    std::string err;
+    answer = "ok";
+    EXPECT_TRUE(l->switchFromHandshake(&err)) << err;
+    EXPECT_EQ(verbs, (std::vector<std::string>{"next"}));
+    EXPECT_TRUE(stageVerbs.empty());
+    EXPECT_EQ(get(kLaunchNextKindKey), "game");
+    // The session's own words come back, and the stage is closed.
+    answer = "error:no launch in between";
+    EXPECT_FALSE(l->switchFromHandshake(&err));
+    EXPECT_EQ(err, "no launch in between");
+    EXPECT_EQ(stageVerbs, (std::vector<std::string>{"close"}));
+    nanocompat::removePropertyObserver(id);
+}
+
+// A RetroArch game picked over a running one, with the keys as the overlay writes them: the game's record
+// (its core in launch_game_core) and the package, and no launch_core. The core still reaches RetroArch.
+TEST_F(LauncherTest, SwitchFromHandshakeTakesTheOverlaysCore) {
+    script("exit 0\n");
+    options.start = nanolinux::launcher::Start::HandOff;
+    std::unique_ptr<LinuxLauncher> l = make();
+    l->commit(LaunchTuple().romPath("").core("").app(""));   // as the home's hand-off left them
+    l->commit(LaunchTuple().game("snes", "/storage/roms/snes/b.sfc",
+                                 "/data/data/com.retroarch.aarch64/cores/snes9x_libretro_android.so"));
+    l->commit(LaunchTuple().app("com.retroarch.aarch64"));
+    std::string err;
+    ASSERT_TRUE(l->switchFromHandshake(&err)) << err;
+    android::njson::Value v;
+    ASSERT_TRUE(android::njson::parse(compat_test::readFile(options.runDir + "/launch.json"), &v));
+    EXPECT_EQ(v.getString("core"), "snes9x");
+    EXPECT_EQ(v.getString("rom"), "/storage/roms/snes/b.sfc");
+    // RetroArch from Applications next: no game and no core left over.
+    l->commit(LaunchTuple().romPath("").core(""));
+    l->commit(LaunchTuple().app("com.retroarch.aarch64"));
+    ASSERT_TRUE(l->switchFromHandshake(&err)) << err;
+    ASSERT_TRUE(android::njson::parse(compat_test::readFile(options.runDir + "/launch.json"), &v));
+    EXPECT_EQ(v.getString("core"), "");
+    EXPECT_EQ(v.getString("rom"), "");
+}
+
+// A switch that fails after the old game closed is named for what was being started: the kind is
+// written first, so a plan refused here (nothing is sent to the session) has it too.
+TEST_F(LauncherTest, SwitchFromHandshakeNamesTheKindBeforeItCanFail) {
+    using nanolinux::launcher::kLaunchNextKindKey;
+    options.start = nanolinux::launcher::Start::HandOff;
+    options.stageVerb = [](const std::string&) { return true; };
+    std::unique_ptr<LinuxLauncher> l = make();
+    std::string err;
+    l->commit(LaunchTuple().romPath("").game("", "", "").core("").app("org.nosuch.app"));
+    EXPECT_FALSE(l->switchFromHandshake(&err));
+    EXPECT_EQ(get(kLaunchNextKindKey), "app");
+    l->commit(LaunchTuple().romPath("/r/a.iso").game("psp", "/r/a.iso", "").core("").app("org.nosuch.emulator"));
+    EXPECT_FALSE(l->switchFromHandshake(&err));
+    EXPECT_EQ(get(kLaunchNextKindKey), "game");
 }
 
 // Parity item 20: launchRotation adds the orient token's turn to the panel's; a monitor never

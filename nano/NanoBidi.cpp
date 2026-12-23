@@ -15,7 +15,7 @@
  */
 
 // Logical-to-visual bidi transform and Arabic contextual shaping shared by
-// gammaos-nano and drastic-nano. Must stay free of NanoMenu dependencies.
+// gammaos-nano. Must stay free of NanoMenu dependencies.
 
 #include <cstdint>
 #include <string>

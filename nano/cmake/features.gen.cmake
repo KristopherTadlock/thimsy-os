@@ -16,15 +16,11 @@
 # features the Android app lacks. They are not built and get no stubs: shared code that still needs one
 # of them fails to link (cmake/android.cmake).
 set(NANO_OFF_SOURCES_android
-    DrasticGpu3d.cpp
-    DrasticRunner.cpp
-    FakeJNI.cpp
     LibretroRunner.cpp
     NanoAc3.cpp
     NanoArchive.cpp
     NanoBootChime.cpp
     NanoBtStable.cpp
-    NanoMenuDrasticPark.cpp
     NanoMenuDrm.cpp
     NanoMenuDrmBuffers.cpp
     NanoMenuPdf.cpp

@@ -23,7 +23,7 @@ Only the destruction of a window changes, never a frame.
 diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvideo.c
 --- a/src/video/kmsdrm/SDL_kmsdrmvideo.c
 +++ b/src/video/kmsdrm/SDL_kmsdrmvideo.c
-@@ -1239,6 +1239,30 @@ static void KMSDRM_GBMDeinit(_THIS, SDL_DisplayData *dispdata)
+@@ -1264,6 +1264,30 @@ static void KMSDRM_GBMDeinit(_THIS, SDL_DisplayData *dispdata)
      viddata->gbm_init = SDL_FALSE;
  }
  
@@ -54,7 +54,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvid
  static void KMSDRM_DestroySurfaces(_THIS, SDL_Window *window)
  {
      SDL_VideoData *viddata = ((SDL_VideoData *)_this->driverdata);
-@@ -1250,6 +1274,9 @@ static void KMSDRM_DestroySurfaces(_THIS, SDL_Window *window)
+@@ -1275,6 +1299,9 @@ static void KMSDRM_DestroySurfaces(_THIS, SDL_Window *window)
      /* Thimsy: the rotating plane off and copy (i)'s scanout surface gone first. */
      KMSDRM_Thimsy_DestroySurfacesBegin(_this, window);
  #endif
@@ -64,7 +64,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvid
  
      /**********************************************/
      /* Wait for last issued pageflip to complete. */
-@@ -1276,6 +1303,21 @@ static void KMSDRM_DestroySurfaces(_THIS, SDL_Window *window)
+@@ -1301,6 +1328,21 @@ static void KMSDRM_DestroySurfaces(_THIS, SDL_Window *window)
          SDL_LogError(SDL_LOG_CATEGORY_VIDEO, "Could not restore CRTC");
      }
  

@@ -1003,7 +1003,7 @@ void NanoMenu::photoShowBanner(const std::string& text) {
 }
 
 // Transient confirmation toast (Setting changed / Pinned to Home / Background apps
-// closed / sort + folder labels). Modelled on the drastic-nano RetroAchievements
+// closed / sort + folder labels). Modelled on a RetroAchievements
 // unlock banner: a compact card in the top-right that slides in from the edge,
 // holds, then slides out with a fade. Long labels marquee-scroll instead of
 // blowing up the card. Sized off the smaller screen dimension + user font scale so
@@ -1040,7 +1040,7 @@ void NanoMenu::drawPhotoBanner() {
     if (remain < outMs) vis = fminf(vis, clamp01(remain / outMs));
     const float alpha = vis;
 
-    // Compact drastic-nano RA-card sizing. CRUCIAL: ps3::fontScale() returns a drawText *scale
+    // Compact RA-card sizing. CRUCIAL: ps3::fontScale() returns a drawText *scale
     // multiplier* (~2-4), NOT a pixel height. Card geometry must be in PIXELS, so derive the on-screen
     // pixel height (basePx, incl. the user Font Size uf) and size the card from that; fs is used only for
     // measureText/drawText. (The old code used the scale as pixels, so the card collapsed to a ~7px sliver
@@ -1140,7 +1140,7 @@ void NanoMenu::drawPhotoBanner() {
                     fmaxf(1.5f, bH * 0.035f), fmaxf(1.0f, bH * 0.025f), 1.0f, 1.0f, 1.0f, 0.22f * alpha);
 
     // Marquee: when the label overflows its column, window a fitting substring that scrolls, wrapping
-    // with a gap (mirrors the drastic-nano toast ticker; no GL clip needed, works at any opacity).
+    // with a gap (mirrors a toast ticker; no GL clip needed, works at any opacity).
     std::string shown = txt;
     if (measureText(txt, bFs) > tColW + 0.5f) {
         std::string scroll = std::string(txt) + "     ";

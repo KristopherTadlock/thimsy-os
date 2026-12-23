@@ -29,8 +29,7 @@
 //             display then leaves the panel to the game and the menu goes through the overlay layer
 //             (FakeOverlayLayer.h), driven by the menu feed (FakeMenuFeed.h)
 //   leaves out main.cpp's overlay guards (persist.gammaos.nano.overlay, the stray start; Linux's
-//             overlay has none either: the stage starts it); the drastic-nano
-//             relaunch, audio patch, library preload, init and QR watcher (DraStic is [firmware]);
+//             overlay has none either: the stage starts it);
 //             the stray-instance guard of overlay_home (no second instance on the host); the early
 //             DRM master grab (no DRM device: gEarlyDrmFd stays -1); the binder thread pool
 //             (main() joins NanoMenu's thread instead, since IPCThreadState::stopProcess is inert)

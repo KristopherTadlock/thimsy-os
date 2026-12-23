@@ -914,6 +914,67 @@ TEST(StageCore, CloseKeepWithNoGameIsRefused) {
     EXPECT_EQ(r.reply(1000, "pause"), "error no game");
 }
 
+// Power held while a switch closes the old game: the session's `close` ends the switch, and reports how
+// that game ended. Quick Resume's prime is still that game's (Nano primes the next one as it starts).
+TEST(StageCore, ASessionCloseDuringCloseKeepReportsTheOldGame) {
+    {   // before the old game has quit
+        Running r(true);
+        r.verb(0, "close keep");
+        r.channel(100, "close");
+        r.core.gameExited(200);
+        Acts a = r.core.cgroupEmptied(300);
+        EXPECT_EQ(r.core.state(), StageCore::GameState::Gone);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "between"), 0);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "closed graceful"), 1);
+        EXPECT_EQ(count(a, ActKind::SignalOverlay, SIGTERM), 1);
+    }
+    {   // between its main process's exit and its cgroup emptying
+        Running r(true);
+        r.verb(0, "close keep");
+        r.core.gameExited(200);
+        r.channel(250, "close");
+        Acts a = r.core.cgroupEmptied(300);
+        EXPECT_EQ(r.core.state(), StageCore::GameState::Gone);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "closed graceful"), 1);
+    }
+    {   // the old game needed SIGTERM: not a saved close
+        Running r(true);
+        r.verb(0, "close keep");
+        r.core.onTick(3100);
+        r.channel(3150, "close");
+        r.core.gameExited(3200);
+        Acts a = r.core.cgroupEmptied(3300);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "closed graceful"), 0);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "closed term"), 1);
+    }
+}
+
+// Between games none is running: the session's `close` ends the launch and there is no end to report.
+TEST(StageCore, ASessionCloseInBetweenReportsNothing) {
+    Running r = betweenStage(true);
+    Acts a = r.channel(1000, "close");
+    EXPECT_EQ(r.core.state(), StageCore::GameState::Gone);
+    for (const char* m : {"closed graceful", "closed term", "closed killed"})
+        EXPECT_EQ(count(a, ActKind::ChannelSend, m), 0) << m;
+}
+
+// After the switch the report is the new game's own.
+TEST(StageCore, ASessionCloseAfterASwitchReportsTheNewGame) {
+    Running r = betweenStage(true);
+    LaunchInfo info;
+    info.definition = "retroarch";
+    info.kind = "retroarch";
+    info.display = "kms";
+    r.core.nextGame(1000, info, 0);
+    r.core.gameSpawned(1100, 200);
+    r.channel(1200, "close");
+    r.core.onTick(1200 + 3100);
+    r.core.gameExited(4400);
+    Acts a = r.core.cgroupEmptied(4500);
+    EXPECT_EQ(count(a, ActKind::ChannelSend, "closed term"), 1);
+    EXPECT_EQ(count(a, ActKind::ChannelSend, "closed graceful"), 0);
+}
+
 TEST(StageCore, NextWhileRunningIsRefusedAndLeavesTheGame) {
     // The shell asks the core first (Stage::onNext): a `next` outside Between reads no launch.json and
     // touches neither the game's pipes nor its ladder.
@@ -1063,4 +1124,45 @@ TEST(StageCore, AParkedLaunchClosesThawedThroughItsLadder) {
     EXPECT_EQ(count(a, ActKind::CgroupFreeze, 0), 1);   // thawed so QUIT or SIGTERM reaches it
     EXPECT_FALSE(c.parked());
     EXPECT_NE(c.ladder().step(), Ladder::Step::Idle);
+}
+
+// The launch keys go with the park and are the next launch's from then on: a parked launch that ends (its
+// game killed for want of memory, or closed for a replace) clears none of them, or the running game's
+// display, first frame and start would be gone. After an unpark they are its own again.
+TEST(StageCore, AParkedLaunchThatEndsLeavesTheNextLaunchsKeys) {
+    enum class Way { Dies, Closes, ComesBack };
+    for (const Way way : {Way::Dies, Way::Closes, Way::ComesBack}) {
+        SCOPED_TRACE(static_cast<int>(way));
+        StageSetup s = withRescue();
+        s.bootMs = 5000;
+        Running r(false, s, true);
+        StageCore& c = r.core;
+        c.rescueStarted(0, 70);
+        c.verb(0, parseVerb("park"), false);
+        Acts p = c.cgroupFrozen(10, true);
+        EXPECT_EQ(count(p, ActKind::SetKey, kKeyStageDisplay), 1);   // cleared once, at the park
+        EXPECT_EQ(count(p, ActKind::SetKey, kKeyGameDrawn), 1);
+        EXPECT_EQ(count(p, ActKind::SetKey, kKeyGameStartMs), 1);
+        c.overlayExited(20);
+        c.rescueExited(20);
+        Acts end;
+        const auto add = [&end](const Acts& a) { end.insert(end.end(), a.begin(), a.end()); };
+        if (way == Way::Closes) add(r.channel(100, "close"));
+        if (way == Way::ComesBack) {
+            r.channel(100, "unpark");
+            c.overlayStarted(110, 51);
+            c.rescueStarted(110, 71);
+        }
+        add(c.gameExited(200));
+        add(c.cgroupEmptied(210));
+        if (way == Way::ComesBack) {
+            add(c.overlayExited(220));
+            add(c.rescueExited(220));
+        }
+        ASSERT_EQ(count(end, ActKind::Exit), 1);
+        const int cleared = way == Way::ComesBack ? 1 : 0;
+        EXPECT_EQ(count(end, ActKind::SetKey, kKeyStageDisplay), cleared);
+        EXPECT_EQ(count(end, ActKind::SetKey, kKeyGameDrawn), cleared);
+        EXPECT_EQ(count(end, ActKind::SetKey, kKeyGameStartMs), cleared);
+    }
 }

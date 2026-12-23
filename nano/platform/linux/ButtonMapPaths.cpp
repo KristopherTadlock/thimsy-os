@@ -26,7 +26,6 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -44,14 +43,13 @@ namespace buttonmap {
 
 const char kPpssppMemstick[] = "/storage/.config/ppsspp";
 const char kScummvmIni[] = "/storage/.config/scummvm/scummvm.ini";
-const char kDrasticCfg[] = "/storage/.config/drastic/config/drastic.cfg";
-const char kYabasanshiro2Keymap[] = "/storage/.config/yabasanshiro2/keymap_v2.json";
+const char kYabasanshiro2Home[] = "/storage/.config/yabasanshiro2";
 const char kFlycastHome[] = "/storage/.config/flycast";
 const char kFlycastSystemMappings[] = "/etc/flycast/mappings";
 const char kM64Cfg[] = "/storage/.config/mupen64plus/mupen64plus.cfg";
 const char kM64DataDir[] = "/usr/share/mupen64plus";
 const char kSeedlessData[] = "/storage/.config/seedlessds";
-const char kJoey64Files[] = "/storage/.local/share/joey64/files";
+const char kJoey64Home[] = "/storage/.local/share/joey64";
 const char kPortsSystem[] = "ports";
 const char kCoreCommitDir[] = "/usr/share/libretro/thimsy-commits";
 const char kJoypadDriver[] = "udev";
@@ -137,17 +135,9 @@ bool padCodesAt(const std::string& node, PadCodes* out) {
 }
 
 std::string nodeForBmapDev(const std::string& bmapDev, const std::vector<std::string>& playerValues) {
-    // "<vid>:<pid>::<name>" (bmap::parseDeviceId's shape, parsed here so this file does not
-    // pull NanoButtonMap.cpp into the platform test).
-    const size_t a = bmapDev.find(':');
-    const size_t b = a == std::string::npos ? a : bmapDev.find(':', a + 1);
-    const size_t c = b == std::string::npos ? b : bmapDev.find(':', b + 1);
-    if (c == std::string::npos) return std::string();
+    // "<vid>:<pid>::<name>", as Nano's own reader takes it: a malformed key names no pad.
     android::bmap::DeviceId dev;
-    dev.vendor = static_cast<int>(std::strtol(bmapDev.substr(0, a).c_str(), nullptr, 16));
-    dev.product = static_cast<int>(std::strtol(bmapDev.substr(a + 1, b - a - 1).c_str(), nullptr, 16));
-    dev.name = bmapDev.substr(c + 1);
-    if (dev.name.empty()) return std::string();
+    if (!android::bmap::parseDeviceId(bmapDev, &dev) || dev.name.empty()) return std::string();
     for (const std::string& v : playerValues) {
         // "<event node> <vid>:<pid> <name>"
         const size_t a = v.find(' ');
@@ -157,8 +147,8 @@ std::string nodeForBmapDev(const std::string& bmapDev, const std::vector<std::st
         const std::string ids = v.substr(a + 1, b - a - 1);
         const size_t colon = ids.find(':');
         if (colon == std::string::npos) continue;
-        const int vendor = static_cast<int>(std::strtol(ids.substr(0, colon).c_str(), nullptr, 16));
-        const int product = static_cast<int>(std::strtol(ids.substr(colon + 1).c_str(), nullptr, 16));
+        const int vendor = android::bmap::parseHex(ids.substr(0, colon));
+        const int product = android::bmap::parseHex(ids.substr(colon + 1));
         if (vendor != dev.vendor || product != dev.product) continue;
         const std::string name = v.substr(b + 1);
         if (name.compare(0, dev.name.size(), dev.name) != 0) continue;
@@ -206,14 +196,18 @@ android::bmap::ReaderPaths pathsFor(const nanoplat::RetroArchFiles& ra, const Pa
         const emudefs::Definition* d = emudefs::byId(defs, id);
         return d && !d->configHome.empty() ? d->configHome : std::string(fallback);
     };
+    // A file or folder of a definition's config folder, by its place under it.
+    auto under = [](std::string home, const char* rest) {
+        while (home.size() > 1 && home.back() == '/') home.pop_back();
+        return home + rest;
+    };
     auto configMain = [&defs](const char* id, const char* fallback) {
         const emudefs::Definition* d = emudefs::byId(defs, id);
         return d && !d->configMain.empty() ? d->configMain : std::string(fallback);
     };
     p.ppssppMemstick = configHome("ppsspp", kPpssppMemstick);
     p.scummvmIni = configMain("scummvm", kScummvmIni);
-    p.drasticCfg = configMain("drastic", kDrasticCfg);
-    p.yabasanshiro2Keymap = kYabasanshiro2Keymap;
+    p.yabasanshiro2Keymap = under(configHome("yabasanshiro2", kYabasanshiro2Home), "/keymap_v2.json");
     p.flycastHome = configHome("flycast", kFlycastHome);
     p.flycastSystemMappings = kFlycastSystemMappings;
     p.m64Cfg = configMain("mupen64plus", kM64Cfg);
@@ -231,8 +225,10 @@ android::bmap::ReaderPaths pathsFor(const nanoplat::RetroArchFiles& ra, const Pa
             }
         }
     }
-    p.seedlessData = kSeedlessData;
-    p.joey64Files = kJoey64Files;
+    p.seedlessData = under(configHome("seedlessds", kSeedlessData), "");
+    p.seedlessBoundTriggerIsNoShoulder = true;
+    p.joey64Files = under(configHome("joey64", kJoey64Home), "/files");
+    p.browserPadAlways = true;
     p.portsSystem = kPortsSystem;
     return p;
 }
@@ -250,8 +246,8 @@ void buttonMapPaths(android::bmap::ReaderPaths* out) {
         property_get(key.c_str(), v, "");
         return std::string(v);
     };
-    // The pad in hand: the one that pressed the chord, when it is a padd mirror (its node by
-    // the player values), else player 1's. The SDL numbers the standalones' binds use are
+    // The pad in hand: padd's device the chord came from (its node by the player values), else
+    // player 1's. The SDL numbers the standalones' binds use are
     // that pad's, as on Android.
     std::vector<std::string> players;
     for (int n = 1; n <= thimsy::padd::kMaxPublishedPlayers; n++)
@@ -271,7 +267,7 @@ void buttonMapPaths(android::bmap::ReaderPaths* out) {
                         nanolinux::emulatorDefinitions().defs);
 }
 
-// padd's trigger gate, on the merged pad and on every mirror (core/TriggerGate.h, CU-PARITY-10).
+// padd's trigger gate, on every player's device (core/TriggerGate.h, CU-PARITY-10).
 bool axisTriggerHotkeys() { return true; }
 
 }  // namespace nanoseam

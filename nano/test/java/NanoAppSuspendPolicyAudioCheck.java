@@ -52,9 +52,9 @@ public final class NanoAppSuspendPolicyAudioCheck {
         expect("merged without repeats", p.take("ra"), 7, 9);
 
         p.paused("ra", 10, new int[] {3});
-        p.paused("drastic", 10, new int[] {4});
+        p.paused("ppsspp", 10, new int[] {4});
         p.take("ra");   // a close
-        expect("per package", p.take("drastic"), 4);
+        expect("per package", p.take("ppsspp"), 4);
         expect("closed", p.take("ra"));
 
         final int[] mine = {5};

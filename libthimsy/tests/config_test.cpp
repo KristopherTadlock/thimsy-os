@@ -16,7 +16,6 @@
 
 #include "test_util.h"
 #include "thimsy/atomic_file.h"
-#include "thimsy/pkg_list.h"
 #include "thimsy/watch.h"
 
 using thimsy::ConfigStore;
@@ -267,6 +266,16 @@ TEST_F(StoreTest, APersistFileOverItsLimitIsNotRead) {
     s = open();
     ASSERT_TRUE(s != nullptr);
     EXPECT_EQ(s->get("persist.thimsy.theirs", "dflt"), "9");
+}
+
+// A key's file is read up to kMaxKeyFileBytes, far over any value: the keyboard bridge's folder is
+// one a game may write, and Nano reads its keys there.
+TEST_F(StoreTest, ARunKeysFileOverItsLimitIsNoValue) {
+    const std::string path = roots.runDir + "/sys.thimsy.big";
+    thimsy_test::spit(path, std::string(thimsy::kMaxKeyFileBytes + 1, 'x'));
+    EXPECT_EQ(store->get("sys.thimsy.big", "dflt"), "dflt");
+    thimsy_test::spit(path, "small");
+    EXPECT_EQ(store->get("sys.thimsy.big", "dflt"), "small");
 }
 
 TEST_F(StoreTest, AFifoOrALinkUnderARunKeysNameIsNoValue) {
@@ -642,33 +651,4 @@ TEST(StoreOpen, DefaultRootsFollowTheEnvironment) {
     setenv("THIMSY_RUN_DIR", "/tmp/x", 1);
     EXPECT_EQ(ConfigStore::defaultRoots().runDir, "/tmp/x");
     unsetenv("THIMSY_RUN_DIR");
-}
-
-// The per-app package lists (thimsy/pkg_list.h): base, then _1, _2, ... until an empty one; Keep
-// Running never keeps RetroArch or the DS player.
-TEST(PkgList, BaseAndContinuations) {
-    std::map<std::string, std::string> keys;
-    const thimsy::PkgListGet get = [&keys](const std::string& k) {
-        auto it = keys.find(k);
-        return it == keys.end() ? std::string() : it->second;
-    };
-    const std::string base = thimsy::kBackgroundPkgsKey;
-    EXPECT_TRUE(thimsy::pkgListRead(get, base).empty());
-    keys[base] = "org.ppsspp.ppsspp, com.flycast.emulator";
-    keys[base + "_1"] = "emu:portmaster-gui,,";
-    keys[base + "_3"] = "after.a.gap";   // never read: _2 is empty
-    EXPECT_EQ(thimsy::pkgListRead(get, base),
-              (std::vector<std::string>{"org.ppsspp.ppsspp", "com.flycast.emulator", "emu:portmaster-gui"}));
-    EXPECT_TRUE(thimsy::pkgListHas(get, base, "emu:portmaster-gui"));   // in a continuation
-    EXPECT_TRUE(thimsy::pkgListHas(get, base, "com.flycast.emulator"));
-    EXPECT_FALSE(thimsy::pkgListHas(get, base, "org.ppsspp"));            // whole names only
-    EXPECT_FALSE(thimsy::pkgListHas(get, base, "after.a.gap"));
-    EXPECT_FALSE(thimsy::pkgListHas(get, base, ""));
-    keys[base] = "";   // an empty base is an empty list, whatever continuations are left
-    EXPECT_FALSE(thimsy::pkgListHas(get, base, "emu:portmaster-gui"));
-    const thimsy::PkgListGet always = [](const std::string&) { return std::string("x"); };
-    EXPECT_EQ(thimsy::pkgListRead(always, base).size(), static_cast<size_t>(thimsy::kPkgListMaxParts + 1));
-    EXPECT_TRUE(thimsy::neverKept("com.retroarch.aarch64"));
-    EXPECT_TRUE(thimsy::neverKept("com.dsemu.DraStic"));
-    EXPECT_FALSE(thimsy::neverKept("org.ppsspp.ppsspp"));
 }

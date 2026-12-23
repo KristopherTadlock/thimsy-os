@@ -120,7 +120,7 @@ class LinuxRatchets(unittest.TestCase):
         for f in ("NanoMenu.cpp", "NanoMenuDrm.cpp", "NanoScraper.cpp", "NanoMenu.h", "NanoPlatform.h"):
             self.assertIn(f, files)
         # Android-only, compiled out on Linux, or a platform's own implementation.
-        for f in ("main.cpp", "NanoOtaCheck.cpp", "NanoArchive.cpp", "DrasticRunner.cpp", "NanoBtStable.cpp"):
+        for f in ("main.cpp", "NanoOtaCheck.cpp", "NanoArchive.cpp", "NanoBtStable.cpp"):
             self.assertNotIn(f, files)
         self.assertFalse([f for f in files if f.startswith(("platform/", "compat/", "test/"))])
 

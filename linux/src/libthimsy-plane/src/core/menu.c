@@ -115,6 +115,12 @@ int tp_menu_busy(const tp_menu* m) {
     return m->want_shown || m->plane >= 0 || m->pause_on || m->inflight || m->hide_pending;
 }
 
+int tp_menu_stops_bfi(const tp_menu* m) {
+    if (m->rescue || rescue_left(m)) return 1;
+    if (!tp_menu_busy(m)) return 0;
+    return m->pause_on || m->lift_wanted || m->path != TP_MP_A || (m->plane >= 0 && m->plane_mech != TP_MECH_PLANE);
+}
+
 /* ---- The path and the active set ------------------------------------------------------------- */
 
 static tp_menu_mech mech_of(tp_menu_path p) {

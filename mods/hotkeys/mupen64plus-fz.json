@@ -1,15 +1,33 @@
 {
   "id": "mupen64plus-fz",
   "name": "M64Plus FZ",
-  "packages": ["org.mupen64plusae.v3.fzurita"],
+  "packages": [
+    "org.mupen64plusae.v3.fzurita"
+  ],
   "note": "Uses the \"Thimsy\" controller profile: the default profile plus the hotkeys. A profile you picked yourself has none. Not while its in-game menu is open.",
   "actions": {
-    "save_state": {"driver": "key", "key": "F2"},
-    "load_state": {"driver": "key", "key": "F4", "repeat": 10},
-    "fast_forward": {"driver": "key_hold", "key": "F6"},
-    "rewind": {"driver": "none"},
-    "quit": {"driver": "exit"},
-    "disc_next": {"driver": "none"}
+    "save_state": {
+      "driver": "key",
+      "key": "F2"
+    },
+    "load_state": {
+      "driver": "key",
+      "key": "F4",
+      "repeat": 10
+    },
+    "fast_forward": {
+      "driver": "key_hold",
+      "key": "F6"
+    },
+    "rewind": {
+      "driver": "none"
+    },
+    "quit": {
+      "driver": "exit"
+    },
+    "disc_next": {
+      "driver": "none"
+    }
   },
   "provision": [
     {
@@ -32,11 +50,70 @@
       "format": "xml_prefs",
       "type": "string",
       "mode": "ifUnset",
-      "requires": {"file": "/data/data/org.mupen64plusae.v3.fzurita/files/Profiles/controller.cfg", "line": "[Thimsy]"},
+      "requires": {
+        "file": "/data/data/org.mupen64plusae.v3.fzurita/files/Profiles/controller.cfg",
+        "line": "[Thimsy]"
+      },
       "mkdir": true,
       "template": "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n</map>\n",
       "values": {
         "controllerProfile1": "Thimsy"
+      }
+    },
+    {
+      "file": "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/org.mupen64plusae.v3.fzurita_preferences.xml",
+      "format": "xml_prefs",
+      "type": "string",
+      "mode": "onceIfDefault",
+      "always": true,
+      "mkdir": true,
+      "template": "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n</map>\n",
+      "defaults": {
+        "playerMap": [
+          ""
+        ],
+        "controllerProfile2": [
+          ""
+        ],
+        "controllerProfile3": [
+          ""
+        ],
+        "controllerProfile4": [
+          ""
+        ]
+      },
+      "values": {
+        "playerMap": "1$13295b2d080291d8e751f037f844c0226cd17f35,1$a718a782d34bc767f4689c232d64d527998ea7fd,2$63a73400230e9f5a500c46059b938258c80a3140,3$ebaf89b91a42c95a85e2ae083dfe15080a16ed49,4$70f9eb3877ee4ad33378289473a93ebe27780933,",
+        "controllerProfile2": "Thimsy",
+        "controllerProfile3": "Thimsy",
+        "controllerProfile4": "Thimsy"
+      }
+    },
+    {
+      "file": "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/org.mupen64plusae.v3.fzurita_preferences.xml",
+      "format": "xml_prefs",
+      "type": "string",
+      "mode": "once",
+      "always": true,
+      "requires": {
+        "file": "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/org.mupen64plusae.v3.fzurita_preferences.xml",
+        "line": "<string name=\"playerMap\">1$13295b2d080291d8e751f037f844c0226cd17f35,2$63a73400230e9f5a500c46059b938258c80a3140,3$ebaf89b91a42c95a85e2ae083dfe15080a16ed49,4$70f9eb3877ee4ad33378289473a93ebe27780933,</string>"
+      },
+      "values": {
+        "playerMap": "1$13295b2d080291d8e751f037f844c0226cd17f35,1$a718a782d34bc767f4689c232d64d527998ea7fd,2$63a73400230e9f5a500c46059b938258c80a3140,3$ebaf89b91a42c95a85e2ae083dfe15080a16ed49,4$70f9eb3877ee4ad33378289473a93ebe27780933,"
+      }
+    },
+    {
+      "file": "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/org.mupen64plusae.v3.fzurita_preferences.xml",
+      "format": "xml_prefs",
+      "type": "boolean",
+      "mode": "onceIfDefault",
+      "always": true,
+      "defaults": {
+        "inputShareController": []
+      },
+      "values": {
+        "inputShareController": "false"
       }
     }
   ]

@@ -387,8 +387,7 @@ on property:sys.gammaos.nano.fixedperf=0
 # default namespace) to inject KEYCODE_SLEEP / KEYCODE_WAKEUP. That drives
 # PowerManager's normal goToSleep -> doze -> suspend and wakeUp, giving a true
 # low-power sleep instead of a blanked busy-poll. dosleep/dowake are set ONLY by the
-# home nano (NanoMenuInput.cpp) and by drastic-nano's in-game power handler
-# (drastic-nano/main.cpp doSleep), so these never fire in normal Android. Each
+# home nano (NanoMenuInput.cpp), so these never fire in normal Android. Each
 # trigger resets its prop so the next sleep/wake is a fresh edge.
 service nano-dosleep /system/bin/sh -c "/system/bin/input keyevent 223"
     user root
@@ -411,12 +410,6 @@ on property:sys.gammaos.nano.dosleep=1
 on property:sys.gammaos.nano.dowake=1
     start nano-dowake
     setprop sys.gammaos.nano.dowake 0
-
-# Parked-home fallback: the resident home could not take the panel back after a
-# drastic-nano session (NanoMenu::drasticParkSession); restart it cold.
-on property:sys.gammaos.nano.park_restart=1
-    setprop sys.gammaos.nano.park_restart 0
-    restart gammaos-nano
 
 # The background scrape service (NanoScrapeQueue.h): a home writes the queue and sets
 # sys.gammaos.nano.scrape_run to a new token. It is its own process so a scrape outlives the home,

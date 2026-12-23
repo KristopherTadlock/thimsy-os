@@ -372,8 +372,9 @@ def import_patch(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, ref: O
         if b and b != cfg.base:
             raise NanoTreeError("%s is based on GammaOS %s, nano/ on %s: run `nano_tree.py import-base "
                                 "%s` first" % (name, b[:12], cfg.base[:12], b))
-    old_block = Patch.parse(old_data).split_block(cfg.prefix)[1]
-    new_before, new_block, new_after = Patch.parse(new_data).split_block(cfg.prefix)
+    # In path order: nano-144's single file may have sections appended out of it (padmerge56).
+    old_block = Patch.parse(old_data).in_path_order().split_block(cfg.prefix)[1]
+    new_before, new_block, new_after = Patch.parse(new_data).in_path_order().split_block(cfg.prefix)
     if ref:
         # Importing a ref keeps this branch's framework sections (the fork
         # never edits them; they differ only by imports already taken).
@@ -385,8 +386,9 @@ def import_patch(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, ref: O
         plan, _ = import_blocks(layout, cfg, fork, cache, old_block, new_block, log=log)
         if plan.conflicts:
             report_conflicts(plan)
+            # A plain regen keeps the series' framework sections; the incoming side's need asking for.
             _err("import-patch: resolve the conflicts in nano/, `git add` them, then run "
-                 "nano_tree.py regen --force")
+                 "nano_tree.py regen --force%s" % ("" if ref else " --framework-of MERGE_HEAD"))
             return 1
     else:
         log("import-patch: the Nano block did not change between %s and %s"

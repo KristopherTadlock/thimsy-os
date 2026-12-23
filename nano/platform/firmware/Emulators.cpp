@@ -17,7 +17,7 @@
 // The firmware Emulators (docs/linux/IMPLEMENTATION.md B.6, W8-EMU): NanoMenuXmb.cpp's pre-launch
 // checks (NanoMenu::coreSoExists, NanoMenu::packageInstalled), moved here verbatim. The image's
 // default emulators are the systems shared code reads already (the build's nano_systems.json, else
-// Nano's built-in table), so imageDefaults() has none of its own.
+// Nano's built-in table: NanoMenu::imageEmuDefaults), so imageDefaults() has none of its own.
 
 #include "Emulators.h"
 
@@ -29,8 +29,6 @@
 #include <string>
 #include <optional>
 #include <vector>
-
-#include <cutils/properties.h>
 
 #include "NanoPlatform.h"
 
@@ -48,7 +46,6 @@ class FirmwareEmulators : public Emulators {
     bool catalogAppReady(const std::string& /*package*/, bool inPackageList) override {
         return inPackageList;
     }
-    bool autoAddTakesImageDefault() override { return false; }   // Android's pick is unchanged
     // NanoMenu::splitFoldersHealTick's test before the seam, unchanged: the cores are in
     // credential-encrypted storage.
     bool choicesReady() override {
@@ -84,12 +81,6 @@ bool FirmwareEmulators::coreInstalled(const std::string& coreSo) {
 // Fails OPEN (returns true) if the list is unreadable, so a transient state never blocks a launch.
 bool FirmwareEmulators::appInstalled(const std::string& pkg) {
     if (pkg.empty()) return true;
-    // DS games route to drastic-nano, which runs libdrastic from /system and no
-    // longer needs the DraStic APK: the system copy counts as "installed".
-    if (pkg == "com.dsemu.drastic" &&
-        property_get_bool("persist.gammaos.nano.drastic_nano", false) &&
-        access("/system/lib64/libdrastic_arm64.so", R_OK) == 0)
-        return true;
     int fd = open("/data/system/packages.list", O_RDONLY);
     if (fd < 0) return true;   // fail-open: never block a launch if the DB cannot be read
     std::string content;

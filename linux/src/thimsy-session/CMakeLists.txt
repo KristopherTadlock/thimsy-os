@@ -27,7 +27,7 @@ set(THIMSY_LIBTHIMSY_SOURCE_DIR "" CACHE PATH "libthimsy's source tree (empty: t
 set(THIMSY_NANO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../nano" CACHE PATH
     "Where Nano's shared headers are (shade/ShadeCompile.h and the others)")
 foreach(_h shade/ShadeCompile.h shade/GlobalShaderModel.h shade/GlobalShaderParams.inc shade/ShadeBundle.h
-           NanoWriteBufferCap.h NanoProxyKey.h NanoLowMem.h)
+           NanoWriteBufferCap.h NanoProxyKey.h NanoLowMem.h NanoKeepRule.h)
     if(NOT EXISTS "${THIMSY_NANO_DIR}/${_h}")
         message(FATAL_ERROR "thimsy-session: ${THIMSY_NANO_DIR}/${_h} not found: set THIMSY_NANO_DIR")
     endif()
@@ -99,6 +99,10 @@ set(_core_sources
 )
 # SHARES: the Shares module's pure planner and its system calls (core/ShareMounts.h, io/ShareIo.h).
 list(APPEND _core_sources src/core/ShareMounts.cpp src/io/ShareIo.cpp)
+# ROOT-ORDERS-2: the file views of a launched game or app (core/LaunchViews.h, io/LaunchViews.h).
+list(APPEND _core_sources src/core/LaunchViews.cpp src/io/LaunchViews.cpp)
+# ROOT-ORDERS-5: who may read and write an evdev node (core/InputNodes.h).
+list(APPEND _core_sources src/core/InputNodes.cpp)
 # W40-D8c: USB file transfer's rules and its system calls (core/UsbGadget.h, io/UsbIo.h).
 list(APPEND _core_sources src/core/UsbGadget.cpp src/io/UsbIo.cpp)
 

@@ -30,6 +30,7 @@
 #include "core/AudioRoute.h"
 #include "core/DeferredWatch.h"
 #include "core/GpuEnv.h"
+#include "core/InputNodes.h"
 #include "core/KeyMachine.h"
 #include "core/Module.h"
 #include "core/NanoJail.h"
@@ -40,7 +41,9 @@
 #include "core/Supervisor.h"
 #include "core/VolumePolicy.h"
 #include "io/Blkid.h"
+#include "io/Cgroup.h"
 #include "io/Evdev.h"
+#include "io/Idmap.h"
 #include "io/Mounter.h"
 #include "io/Netlink.h"
 #include "io/Privileges.h"
@@ -71,8 +74,6 @@ constexpr size_t kKeepReadOnlyMax = 64 * 1024;
 constexpr const char* kStateDir = "/run/thimsy/session";
 // <dev>.pid of every running check, so a respawned session can stop what an earlier one left.
 constexpr const char* kFsckDir = "/run/thimsy/session/fsck";
-// The private staging point of ext2/3/4 mounts for Nano (OA-29, io/Idmap.h).
-constexpr const char* kStageDir = "/run/thimsy/session/stage";
 // OA-27's switch (nonroot_nano_plan.md L3, W40-D14c): Nano and its scraper start as nano (1000) with
 // the GPU, input and sound groups and kNanoLimits (core/Accounts.h), and the ext2/3/4 drives are
 // mounted for nano (PolicyConfig::nanoRunsAsNano). Under fake hardware (the E2E, as the test's own
@@ -86,6 +87,8 @@ constexpr const char* kMediaRwDir = "/run/thimsy/media_rw";
 constexpr const char* kNanoShmDir = "/run/thimsy/nano";
 constexpr const char* kNanoShmLink = "/dev/nano";
 constexpr const char* kDeviceJson = "/usr/share/thimsy/device.json";
+// padd's list of its devices is a line for each (thimsy/input_devices.h).
+constexpr size_t kInputListMax = 16 * 1024;
 constexpr const char* kGpuJson = "/usr/share/thimsy/gpu.json";
 constexpr const char* kDeferredMarker = "/run/thimsy/session/deferred-started";
 
@@ -206,15 +209,19 @@ class Session : public Services {
         pc.nanoRunsAsNano = kNanoRunsAsNano;
         vols_ = VolumeManager(pc);
         // The stage's ladder when a module takes the close (the Launch module, STAGE-2), else the
-        // game's group signalled here. Returns how long the shutdown waits for the game.
+        // game's group signalled here (pgid 0: none in front). Returns how long the shutdown waits, 0
+        // with nothing to wait for.
         closeGame_ = [this](int pgid) -> Ms {
             const Ms wait = modules_.closeGame(/*now=*/false);
             if (wait > 0) {
                 // The stage's close: the shutdown also waits for the launch's end (parity-07), when
                 // the Launch module has read the stage's `closed` report and recorded Quick Resume.
-                closeWaitsForLaunch_ = true;
+                // With only apps parked behind the home closing there is no launch to end: tick() asks
+                // the modules about those (stillClosing).
+                closeWaitsForLaunch_ = sup_.launchActive();
                 return wait;
             }
+            if (pgid <= 0) return 0;
             runSup(sup_.quitGame(monoNow(), pgid));
             return kGameCloseWaitMs;
         };
@@ -244,10 +251,11 @@ class Session : public Services {
     std::string holdNanoForLaunch() override;
     void cancelLaunch() override;
     void launchEnded() override;
-    bool watchFd(int fd) override;
+    bool watchFd(int fd, bool priorityOnly = false) override;
     void unwatchFd(int fd) override;
     void launchJail(std::vector<std::string>* mask, std::vector<std::string>* dirs) override;
     bool giveNanoLog(const std::string& name) override;
+    void portRuns(bool on) override;
     void wakeScreen(const std::string& why) override;
     void keepScreenOff(const std::string& why) override;
     bool screenKeptOff() const override { return screenDark_ || keepDark_; }
@@ -278,6 +286,9 @@ class Session : public Services {
     bool applyNodePolicyTo(const std::string& devname, bool quiet);
     void addFd(int fd, Tag t);
     void delFd(int fd);
+    // The evdev nodes (core/InputNodes.h): their owner and mode, and which of them this session reads.
+    void updateInputNodes(bool settle);
+    void readInputList();
     void registerEvdev();
     void adoptMounts();
     bool saveKeptReadOnly();
@@ -289,6 +300,7 @@ class Session : public Services {
     void onKeyActions(const std::vector<KeyAction>& acts);
     void handleUevent(const Uevent& ev);
     void drainUevents();   // every uevent waiting now, handled (reap's deferred-done key)
+    void drainStore();     // every property change waiting now, handled (reap's Nano, asking before it exits)
     void handleBlock(const std::string& name, const Uevent* ev);
     void onPropChanged(const std::string& key);
     void handleRequest(const Request& r, bool wantsAnswer);
@@ -343,6 +355,9 @@ class Session : public Services {
     // The device-node policy (core/NodePolicy.h): /etc/mdev.d's rules and the root's accounts.
     std::vector<NodeRule> nodeRules_;
     Accounts accounts_;
+    InputNodes inputNodes_;
+    bool inputDirOurs_ = false;   // /run/thimsy/input is root's own, so padd's list in it counts
+    int inputWd_ = -1;
     std::unique_ptr<Mounter> mounter_;
 
     int epfd_ = -1;
@@ -408,7 +423,8 @@ class Session : public Services {
     bool closeWaitsForLaunch_ = false;
     // The "close game" hook point of the shutdown (OA-17): the stage's ladder through the modules
     // (STAGE-2, W40-D1); with no stage, the game's process group gets SIGCONT and SIGTERM, and
-    // SIGKILL 3 s later. Returns how long the shutdown waits for the game.
+    // SIGKILL 3 s later. Asked at the home too (pgid 0), for the apps parked behind it. Returns how long
+    // the shutdown waits, 0 with nothing to close.
     std::function<Ms(int pgid)> closeGame_;
     // Function + Volume (C-9b): the brightness step (device.json power.brightness_steps).
     int brightnessStep_ = kAndroidBrightnessStep;
@@ -583,11 +599,11 @@ void Session::launchEnded() {
     runSup(sup_.launchEnded(monoNow()));
 }
 
-bool Session::watchFd(int fd) {
+bool Session::watchFd(int fd, bool priorityOnly) {
     if (epfd_ < 0 || fd < 0) return false;
     struct epoll_event e;
     memset(&e, 0, sizeof e);
-    e.events = EPOLLIN | EPOLLPRI;   // EPOLLPRI: a PSI trigger's event (the Launch module's)
+    e.events = priorityOnly ? EPOLLPRI : EPOLLIN;   // hang-up and error are always told
     e.data.u64 = tag(kTagModuleFd, fd);
     if (epoll_ctl(epfd_, EPOLL_CTL_ADD, fd, &e) == 0) return true;
     log("cannot watch a module's descriptor " + std::to_string(fd) + ": " + strerror(errno));
@@ -818,12 +834,17 @@ bool Session::giveNanoLog(const std::string& name) {
     return true;
 }
 
+// An evdev node by its path under /dev: its rule's owner and mode are core/InputNodes.h's to change.
+bool isEventNode(const std::string& devname) { return devname.compare(0, 11, "input/event") == 0; }
+
 // The device-node policy (core/NodePolicy.h): every node /etc/mdev.d names, and every backlight's
 // brightness (group nano 0664, which Nano's brightness slider writes once it runs as nano; Nano
 // drives every backlight, NanoBacklight.h, and a two-panel device's Control Center each by name).
 void Session::applyNodePolicy() {
     int set = 0;
-    for (const std::string& name : listDevNodes(P("/dev"))) set += applyNodePolicyTo(name, true) ? 1 : 0;
+    for (const std::string& name : listDevNodes(P("/dev"))) {
+        if (!isEventNode(name)) set += applyNodePolicyTo(name, true) ? 1 : 0;   // updateInputNodes' own
+    }
     if (set > 0) log("node policy: " + std::to_string(set) + " nodes set");
     gid_t nano = kNanoGid;
     if (!opts_.root.empty() || !accounts_.gid(kNanoName, &nano)) return;
@@ -844,6 +865,11 @@ bool Session::applyNodePolicyTo(const std::string& devname, bool quiet) {
     if (!a) {
         if (!why.empty()) log("node rules: " + why);
         return false;
+    }
+    if (isEventNode(devname)) {
+        gid_t uinput = 0;
+        if (!accounts_.gid("uinput", &uinput)) uinput = 0;
+        if (!InputNodes::actionFor(inputNodes_.use(baseName(devname)), uinput, &*a)) return false;
     }
     std::string err;
     switch (applyNode(P("/dev"), *a, &err)) {
@@ -955,6 +981,39 @@ void Session::addFd(int fd, Tag t) {
 
 void Session::delFd(int fd) { epoll_ctl(epfd_, EPOLL_CTL_DEL, fd, nullptr); }
 
+void Session::readInputList() {
+    std::string text, err;
+    if (inputDirOurs_ &&
+        !readRegularIn(P(thimsy::padd::kInputDir), thimsy::padd::kInputDevicesFile, kInputListMax, &text, &err)) {
+        text.clear();   // not written yet: padd has made nothing
+    }
+    inputNodes_.setListed(thimsy::padd::parseInputDevices(text));
+}
+
+// Run for each input uevent, when padd's list changes, when a port starts or has ended, and when a
+// device has waited long enough for the list. The nodes come first: nobody but root can open a new one
+// until its owner and mode are set here, so none is ever open to a launch before it is decided.
+void Session::updateInputNodes(bool settle) {
+    readInputList();
+    const std::vector<InputNode> nodes = inputNodes(sysfs_);
+    std::map<std::string, NodeUse> before;
+    for (const InputNode& n : nodes) before[n.event] = inputNodes_.use(n.event);
+    inputNodes_.update(nodes, monoNow(), settle);
+    for (const InputNode& n : nodes) {
+        const NodeUse use = inputNodes_.use(n.event);
+        if (use == NodeUse::Foreign && before[n.event] != use) {
+            log("input " + n.event + " (" + n.input + ") is the port's own: Nano and the session do not read it");
+        }
+        applyNodePolicyTo("input/" + n.event, settle);
+    }
+    registerEvdev();
+}
+
+void Session::portRuns(bool on) {
+    inputNodes_.setPortRuns(on);
+    updateInputNodes(false);
+}
+
 void Session::registerEvdev() {
     evdev_.scan();
     std::vector<int> now = evdev_.fds();
@@ -1061,13 +1120,32 @@ bool Session::init() {
                  "; with no eMMC Nano keeps this namespace and /sys/class/typec and /sys/kernel/config"
                  " are not hidden");
         }
-        mounter_ = makeSyscallMounter(P(kStageDir));
+        mounter_ = makeSyscallMounter(P(kPrivateStageDir));
     } else {
         mounter_ = makeCommandMounter(tool("mount"), tool("umount"), P(std::string(kLogDir) + "/mount.log"), childEnv());
     }
 
+    // padd's list of its own devices (core/InputNodes.h). padd runs before the session, so the folder
+    // is there; made here only when padd could not start.
+    inputDirOurs_ = trustedDir(P(thimsy::padd::kInputDir), /*make=*/true, &err);
+    if (inputDirOurs_) {
+        inputWd_ = inotify_add_watch(inofd_, P(thimsy::padd::kInputDir).c_str(), IN_MOVED_TO | IN_CLOSE_WRITE);
+    }
+    if (inputWd_ < 0) {
+        log("padd's list of devices is not read (" + (inputDirOurs_ ? std::string(strerror(errno)) : err) +
+            "): games' rumble may not work");
+    }
+    evdev_.setReadable([this](const std::string& node) {
+        const NodeUse use = inputNodes_.use(node);
+        return use == NodeUse::Read || use == NodeUse::Pad;
+    });
+
     // Nano first: everything else can wait for it. Its nodes' groups before it opens them.
     applyNodePolicy();
+    // A launch an earlier session left runs until its module ends it (Launch.cpp's start): a device
+    // it may have made is not Nano's until then.
+    inputNodes_.setPortRuns(!CgroupTree(P("/sys/fs/cgroup"), opts_.fakeHw).launches().empty());
+    updateInputNodes(/*settle=*/true);
     killOrphanNano();
     killOrphanFsck();
     // Before Nano starts, so the staging point's own bind reaches no namespace of Nano's (W8-IDMAP-14).
@@ -1106,7 +1184,7 @@ bool Session::init() {
     } else {
         log("no uevents: " + uerr);
     }
-    registerEvdev();
+    updateInputNodes(/*settle=*/true);
     checkNanoJail();   // an eMMC that appeared between Nano's start and the uevent socket
 
     // The volumes file exists from the start, so Nano can read it at once.
@@ -1463,7 +1541,9 @@ void Session::handleBlock(const std::string& name, const Uevent* ev) {
 void Session::handleUevent(const Uevent& ev) {
     if (ev.action == "add" && !ev.devname.empty()) {
         const std::vector<std::string>& subs = nodeSubsystems();
-        if (std::find(subs.begin(), subs.end(), ev.subsystem) != subs.end()) applyNodePolicyTo(ev.devname, false);
+        if (!isEventNode(ev.devname) && std::find(subs.begin(), subs.end(), ev.subsystem) != subs.end()) {
+            applyNodePolicyTo(ev.devname, false);
+        }
     }
     if (ev.subsystem == "block") {
         std::string name = ev.devname.empty() ? baseName(ev.devpath) : baseName(ev.devname);
@@ -1481,7 +1561,7 @@ void Session::handleUevent(const Uevent& ev) {
             }
         }
     } else if (ev.subsystem == "input") {
-        registerEvdev();
+        updateInputNodes(false);
     }
     modules_.uevent(ev);   // the modules that declared its subsystem
 }
@@ -1491,11 +1571,12 @@ int Session::gamePid() const {
     if (!parseInt64(store_->get(kKeyGamePid), &v) || v <= 1 || v > INT32_MAX) return 0;
     pid_t pid = static_cast<pid_t>(v);
     if (!alive(pid)) return 0;
-    // The owner check (OA-27): the games' user, and never the session, padd or Nano. Under a test
-    // root the fake processes are the test's own user's.
+    // The owner check (OA-27, ROOT-ORDERS-1): the games' or the apps' user, and never the session,
+    // padd or Nano. Under a test root the fake processes are the test's own user's.
     uid_t uid = 0;
-    const uid_t gameUid = opts_.root.empty() ? (kNanoRunsAsNano ? kNanoUid : 0) : geteuid();
-    if (!processUid(pid, &uid) || !gamePidAllowed(pid, uid, gameUid, getpid(), paddPid_, sup_.nanoPid())) {
+    const std::vector<uid_t> gameUids =
+        opts_.root.empty() ? std::vector<uid_t>{kGameUid, kAppUid} : std::vector<uid_t>{geteuid()};
+    if (!processUid(pid, &uid) || !gamePidAllowed(pid, uid, gameUids, getpid(), paddPid_, sup_.nanoPid())) {
         return 0;
     }
     return pid;
@@ -1769,8 +1850,9 @@ std::string Session::setBrightness(int percent) {
 // Every power-off and reboot the session runs (OA-17, CU-SESSION-POWER): the shutdown flag first,
 // then the game closed through the "close game" hook point (closeGame_: the stage's ladder, waited
 // for at most the launch's close_grace_ms and 4 s, STAGE-2; with no stage, the game's group, at most
-// kGameCloseWaitMs), then sync and BusyBox poweroff or reboot (init then runs rcK). Nothing is started
-// again from the first step on.
+// kGameCloseWaitMs), with every app parked behind the home closed by its own ladder beside it (Keep
+// Running; at the home too, where no game is in front), then sync and BusyBox poweroff or reboot (init
+// then runs rcK). Nothing is started again from the first step on.
 void Session::power(Verb v, const std::string& why) {
     const char* what = v == Verb::Reboot ? "reboot" : "poweroff";
     if (sup_.shuttingDown()) return;
@@ -1779,9 +1861,9 @@ void Session::power(Verb v, const std::string& why) {
     kmsg(std::string(what) + " requested" + (why == "requested" ? std::string() : " (" + why + ")"));
     shutdownVerb_ = v;
     const int pg = gamePgid();
-    if (pg > 0 && closeGame_) {
-        log("closing the game (group " + std::to_string(pg) + ") before the " + what);
-        const Ms wait = closeGame_(pg);
+    if (pg > 0) log("closing the game (group " + std::to_string(pg) + ") before the " + what);
+    const Ms wait = closeGame_ ? closeGame_(pg) : 0;
+    if (wait > 0) {
         const Ms now = monoNow();
         shutdownWaiting_ = true;
         shutdownWaitUntil_ = now + wait;
@@ -2145,11 +2227,45 @@ void Session::drainUevents() {
     for (const Uevent& ev : list) handleUevent(ev);
 }
 
+void Session::drainStore() {
+    alignas(struct inotify_event) char buf[4096];
+    std::set<std::string> keys;
+    bool persist = false;   // the persist file was replaced (watched for modules only)
+    bool inputList = false;   // padd's list of its devices was
+    ssize_t len;
+    while ((len = read(inofd_, buf, sizeof buf)) > 0) {
+        for (char* p = buf; p < buf + len;) {
+            struct inotify_event* e = reinterpret_cast<struct inotify_event*>(p);
+            if (persistWd_ >= 0 && e->wd == persistWd_) {
+                if (e->len && baseName(kPersistFile) == e->name) persist = true;
+            } else if (inputWd_ >= 0 && e->wd == inputWd_) {
+                if (e->len && std::string(thimsy::padd::kInputDevicesFile) == e->name) inputList = true;
+            } else if (e->len && e->name[0] != '.') {
+                keys.insert(e->name);
+            }
+            p += sizeof(struct inotify_event) + e->len;
+        }
+    }
+    // First: padd writes its list before Nano goes on, so the players' devices a launch waited for are
+    // the games' to open before the request of that launch is taken (CU-BATCH-NEXT3-1).
+    if (inputList) updateInputNodes(false);
+    for (const std::string& k : keys) onPropChanged(k);
+    if (persist) modules_.persistChanged();
+}
+
 void Session::reap() {
     for (;;) {
+        siginfo_t si;
+        memset(&si, 0, sizeof si);
+        if (waitid(P_ALL, 0, &si, WEXITED | WNOHANG | WNOWAIT) != 0 || si.si_pid <= 0) return;
+        // Nano asks for a launch and exits at once. This pass may have been called for another child, before
+        // the loop heard of the request (a drive's check ended, and its mount ran while the player picked a
+        // game): the exit alone would start Nano again at the next tick, and the launch would wait for a Nano
+        // that stays. What Nano wrote before it exited is read first.
+        if (si.si_pid == sup_.nanoPid()) drainStore();
         int st = 0;
-        pid_t pid = waitpid(-1, &st, WNOHANG);
-        if (pid <= 0) return;
+        const pid_t pid = waitpid(si.si_pid, &st, WNOHANG);
+        if (pid <= 0) continue;   // collected meanwhile
         auto it = children_.find(pid);
         if (it == children_.end()) continue;
         Child c = it->second;
@@ -2249,6 +2365,7 @@ void Session::tick() {
             deferredWatchAt_ = now + 250;
         }
     }
+    if (now >= inputNodes_.nextDeadline()) updateInputNodes(false);
     KeyContext ctx;
     ctx.nanoRunning = sup_.nanoRunning();
     ctx.gameRunning = gamePgid() > 0;
@@ -2256,7 +2373,7 @@ void Session::tick() {
     runPowerWatch(now);
     runSup(sup_.onTick(now));
     if (shutdownWaiting_ && now >= shutdownPollAt_) {
-        if (gamePgid() <= 0 && !closeWaitsForLaunch_) {
+        if (gamePgid() <= 0 && !closeWaitsForLaunch_ && !modules_.stillClosing()) {
             log("the game has ended: going on with the shutdown");
             finishShutdown();
         } else if (now >= shutdownWaitUntil_) {
@@ -2292,6 +2409,7 @@ int Session::loop() {
                                earliest(persistVolumeAt_, gamePollAt_));
         deadline = earliest(deadline, persistBrightnessAt_);
         deadline = earliest(deadline, deferredWatchAt_);
+        deadline = earliest(deadline, inputNodes_.nextDeadline());
         deadline = earliest(deadline, modules_.nextDeadline());
         deadline = earliest(deadline, earliest(powerWatch_.nextDeadline(), shutdownPollAt_));
         if (sleepAgain_) deadline = now;
@@ -2308,26 +2426,7 @@ int Session::loop() {
             int fd = static_cast<int>(evs[i].data.u64 & 0xffffffffu);
             switch (t) {
                 case kTagSignal: onSignal(); break;
-                case kTagInotify: {
-                    alignas(struct inotify_event) char buf[4096];
-                    std::set<std::string> keys;
-                    bool persist = false;   // the persist file was replaced (watched for modules only)
-                    ssize_t len;
-                    while ((len = read(inofd_, buf, sizeof buf)) > 0) {
-                        for (char* p = buf; p < buf + len;) {
-                            struct inotify_event* e = reinterpret_cast<struct inotify_event*>(p);
-                            if (persistWd_ >= 0 && e->wd == persistWd_) {
-                                if (e->len && baseName(kPersistFile) == e->name) persist = true;
-                            } else if (e->len && e->name[0] != '.') {
-                                keys.insert(e->name);
-                            }
-                            p += sizeof(struct inotify_event) + e->len;
-                        }
-                    }
-                    for (const std::string& k : keys) onPropChanged(k);
-                    if (persist) modules_.persistChanged();
-                    break;
-                }
+                case kTagInotify: drainStore(); break;
                 case kTagUevent:
                     drainUevents();
                     break;

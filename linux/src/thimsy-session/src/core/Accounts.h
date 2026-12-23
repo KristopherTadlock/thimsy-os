@@ -13,13 +13,26 @@
 #include <string_view>
 #include <vector>
 
+#include "thimsy/users.h"
+
 namespace thimsy {
 namespace session {
 
 // The user Nano runs as (OA-27, users.table): uid and gid 1000, group "nano".
-constexpr uid_t kNanoUid = 1000;
-constexpr gid_t kNanoGid = 1000;
+constexpr uid_t kNanoUid = THIMSY_UID_NANO;
+constexpr gid_t kNanoGid = THIMSY_GID_NANO;
 constexpr const char* kNanoName = "nano";
+// The users of what Nano starts (ROOT-ORDERS-1): games, and Nano's Apps. Never in group nano.
+constexpr uid_t kGameUid = THIMSY_UID_GAME;
+constexpr gid_t kGameGid = THIMSY_GID_GAME;
+constexpr uid_t kAppUid = THIMSY_UID_APP;
+constexpr gid_t kAppGid = THIMSY_GID_APP;
+// The Syncthing daemon's (ROOT-ORDERS-9): neither Nano's nor a launch's.
+constexpr uid_t kSyncthingUid = THIMSY_UID_SYNCTHING;
+constexpr gid_t kSyncthingGid = THIMSY_GID_SYNCTHING;
+// The group Nano, the games and the apps share.
+constexpr gid_t kLibraryGid = THIMSY_GID_LIBRARY;
+constexpr const char* kLibraryName = "library";
 
 constexpr const char* kPasswdFile = "/etc/passwd";
 constexpr const char* kGroupFile = "/etc/group";
@@ -61,9 +74,13 @@ constexpr long long kNoLimit = 0x7fffffffffffffffLL;
 // the limit would fail instead. No limit is what the capability gave Nano on Android.
 constexpr UserLimits kNanoLimits{80, 40, kNoLimit};
 
-// The supplementary groups of Nano's user: the GPU (video, render), input and sound. A port's game
-// adds uinput (OA-45); the stage and Nano never have it (padd owns /dev/uinput's pads).
-std::vector<std::string> nanoGroupNames(bool withUinput = false);
+// The supplementary groups of Nano's user: the GPU (video, render), input, sound and the library
+// group. Never uinput (padd owns /dev/uinput's pads).
+std::vector<std::string> nanoGroupNames();
+
+// The same for a game or an app of this kind (launchIdentity): Nano's, with uinput for a port only
+// (OA-45), and never group nano.
+std::vector<std::string> launchGroupNames(const std::string& kind);
 
 // A user, its groups and its limits.
 struct UserCreds {
@@ -76,6 +93,13 @@ struct UserCreds {
 // added to *missing (the caller logs it: the process starts without that group).
 UserCreds nanoCreds(const Accounts& a, const std::vector<std::string>& groupNames, const UserLimits& limits,
                     std::vector<std::string>* missing);
+
+// Which user a launch of this kind runs as (ROOT-ORDERS-1): "retroarch", "standalone" and "port" are
+// games, "app" is an app. False for any other kind: such a launch is refused, never started as Nano.
+bool launchIdentity(const std::string& kind, uid_t* uid, gid_t* gid);
+// That user with its groups and no limits of its own (the launch sets them). Group nano is left out
+// even if a caller's accounts name it otherwise: its gid never appears. False for an unknown kind.
+bool launchCreds(const Accounts& a, const std::string& kind, UserCreds* out, std::vector<std::string>* missing);
 
 }  // namespace session
 }  // namespace thimsy

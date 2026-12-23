@@ -16,8 +16,8 @@
 
 // What a power hold the platform reports (nanoplat::Power::takePowerHold, parity plan item 5) does,
 // at the home and over a game. Pure: no property read and no platform call, so the host unit tests
-// run it as it is (test/unit/NanoPowerHold_test.cpp). NanoMenuInput.cpp's pollInput asks homeAction,
-// NanoMenuOverlay.cpp's overlayPoll asks overlayAction and carries the answer out.
+// run it as it is (test/unit/NanoPowerHold_test.cpp). NanoMenuInput.cpp's pollInput asks
+// homePowerMenu, NanoMenuOverlay.cpp's overlayPoll asks overlayAction and carries the answer out.
 //
 // The rules are Android's: PhoneWindowManager toggles the overlay over an app on a power hold, and
 // on the overlay or wallpaper home it sends the "powermenu" nav hook, which opens Quick Menu > Power
@@ -52,6 +52,25 @@ inline OverlayAct overlayAction(bool taken, bool shutdown, bool shown, bool wall
 // (overlayAction answers there, and pollInput does not take the hold, so the overlay's poll gets it).
 inline bool homePowerMenu(bool taken, bool overlayMode, bool promptUp, bool menuOn) {
     return taken && !overlayMode && !promptUp && menuOn;
+}
+
+// What Nano's own shutdown (NanoMenuSystem.cpp's prepareShutdown, Quick Menu > Power) does about a
+// running RetroArch game before the power action.
+struct ShutdownExit {
+    bool keepPrime = false;  // shutting_down=1, so the game's end does not clear its Quick Resume prime
+    bool rearm = false;      // the running game's prime is armed again
+    bool sendKey = false;    // the exit key is sent, and its save and quit waited for
+};
+// running: a RetroArch game runs. platformCloses: the power action closes it itself, with its save
+// (Power::powerActionClosesGame; Linux), and no exit key could reach it. restart: a reboot or a power
+// off (the next boot resumes), not safe mode or the like. quickResume: the switch and the Cap.
+inline ShutdownExit shutdownExit(bool running, bool platformCloses, bool restart, bool quickResume) {
+    ShutdownExit e;
+    if (!running) return e;
+    e.keepPrime = true;
+    e.rearm = restart && quickResume;
+    e.sendKey = !platformCloses;
+    return e;
 }
 
 }  // namespace powerhold

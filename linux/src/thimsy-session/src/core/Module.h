@@ -205,9 +205,10 @@ class Services {
     virtual void cancelLaunch() {}
     // The launch launchReady started has ended (its cgroup is empty): Nano is started again.
     virtual void launchEnded() {}
-    // Adds fd to the session's epoll loop (readable, priority data such as a PSI trigger's event,
-    // hang-up, error); ModuleHost::fdReady follows.
-    virtual bool watchFd(int /*fd*/) { return false; }
+    // Adds fd to the session's epoll loop (readable, hang-up, error); ModuleHost::fdReady follows.
+    // priorityOnly: priority data instead of readable. A PSI trigger's descriptor always polls
+    // readable, and only priority data says that it fired.
+    virtual bool watchFd(int /*fd*/, bool /*priorityOnly*/ = false) { return false; }
     virtual void unwatchFd(int /*fd*/) {}
     // The eMMC jail (core/NanoJail.h, decision I40) for a launch's stage and game, as Nano gets it:
     // the nodes to mask and the directories to hide. Both empty for no jail (fake hardware, or no
@@ -219,6 +220,9 @@ class Services {
     // folder is that owner's: the spawn then sets SpawnSpec::logMustExist, so root never makes the
     // file itself. False (the default, a test's fake) leaves the plain open.
     virtual bool giveNanoLog(const std::string& /*name*/) { return false; }
+    // A port's launch lives, parked ones included, or none does: while one does, a virtual input
+    // device padd did not make is taken for the port's own (core/InputNodes.h).
+    virtual void portRuns(bool /*on*/) {}
 
     // The screen after a sleep (SESSION-POWER's PlugWake, DECISIONS.md CU-SESSION-POWER-9). Not pure
     // virtual, so a test's fake need not have them:
@@ -275,8 +279,9 @@ class Context {
     void dozeReasonChanged();
 
     // A file descriptor of the module's, watched by the session's loop: onFdReady(fd, id) while it
-    // is readable or hung up (level-triggered: read it, or unwatch it). Unwatch before closing it.
-    bool watchFd(int fd, int id);
+    // is readable or hung up (level-triggered: read it, or unwatch it), or with priorityOnly while it
+    // has priority data or is hung up (a PSI trigger). Unwatch before closing it.
+    bool watchFd(int fd, int id, bool priorityOnly = false);
     void unwatchFd(int fd);
 
     // Launches (Services::holdNanoForLaunch): this module holds Nano; onLaunchReady once Nano has
@@ -295,6 +300,8 @@ class Context {
     void launchJail(std::vector<std::string>* mask, std::vector<std::string>* dirs);
     // A log in Nano's own folder, given before a spawn opens it (Services::giveNanoLog).
     bool giveNanoLog(const std::string& name);
+    // Services::portRuns: before a port's first process, and once its last is gone.
+    void portRuns(bool on);
 
     // The screen after a sleep (Services::wakeScreen, keepScreenOff, screenKeptOff).
     void wakeScreen(const std::string& why);
@@ -356,6 +363,9 @@ class Module {
     // cgroup.kill at once, with no save. 0 (the default): not taken, and the session signals the
     // game's group itself (Supervisor::quitGame).
     virtual Ms closeGame(Context&, bool /*now*/) { return 0; }
+    // Whether something closeGame asked to end has not ended yet beside the launch in front: the shutdown
+    // waits for it too, at most closeGame's wait (the Launch module's parked launches, Keep Running).
+    virtual bool stillClosing(Context&) { return false; }
 
     // The session is about to eject a mounted drive (`eject:<id>`, its id in volumes.json): a module
     // that holds a mount of it lets go first, so the eject leaves nothing of the drive mounted. ""
@@ -428,6 +438,8 @@ class ModuleHost {
     LaunchFds launchFds(const GameInfo& game);
     // Module::closeGame on each running module in turn, until one takes it: its wait, or 0.
     Ms closeGame(bool now);
+    // Module::stillClosing on any running module.
+    bool stillClosing();
     // Module::releaseDrive on each running module in turn: the first refusal, or "".
     std::string releaseDrive(const std::string& id);
 

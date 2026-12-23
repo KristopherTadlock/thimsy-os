@@ -47,7 +47,7 @@ public final class NanoCardGroupsCheck {
             "M64Plus FZ|org.mupen64plusae.v3.fzurita|/system/etc/mupen64plusae_3.0.335.apk||post_mupen",
             "Dolphin|org.dolphinemu.dolphinemu|/system/etc/dolphin-master-2609-197.apk||",
             "  hakuX | com.rfandango.haku_x | /system/etc/hakuX-1.3.0-a7cdb5a-thimsy1.apk | | ",
-            "# DraStic|com.dsemu.drastic|/system/etc/drastic_r2.6.0.4a.apk||post_drastic",
+            "# Example|org.example.off|/system/etc/example-off.apk||post_example",
             "Vita3K|org.vita3k.emulator|/data/local/tmp/vita3k.apk||",
             "ScummVM|org.scummvm.scummvm|/system/etc/../../data/scummvm.apk||",
             "Azahar|org.azahar_emu.azahar|/system/etc/azahar|| ",
@@ -79,7 +79,6 @@ public final class NanoCardGroupsCheck {
                 + "org.dolphinemu.dolphinemu=/system/etc/dolphin-master-2609-197.apk, "
                 + "com.rfandango.haku_x=/system/etc/hakuX-1.3.0-a7cdb5a-thimsy1.apk}", shipped);
         check("null list", "{}", NanoCardGroups.shippedApks(null));
-        check("DraStic is no card emulator", false, NanoCardGroups.CARD_EMULATORS.contains("com.dsemu.drastic"));
         check("SeedlessDS is not listed", false, NanoCardGroups.CARD_EMULATORS.contains("com.seedlessds.app"));
 
         final int[] reads = {0};
@@ -101,9 +100,9 @@ public final class NanoCardGroupsCheck {
         check("dolphin kept", "SHIPPED_SIGNER false", d.reason + " " + d.fresh);
         check("one signer read", 1, t.calls.size());
 
-        // DraStic installed by the user: never, and no signer is read.
-        d = groups.decide("com.dsemu.drastic", "/data/app/d|1", t);
-        check("drastic", "NOT_A_CARD_EMULATOR false", d.reason + " " + d.fresh);
+        // An emulator the user installed: never, and no signer is read.
+        d = groups.decide("org.example.user", "/data/app/d|1", t);
+        check("user app", "NOT_A_CARD_EMULATOR false", d.reason + " " + d.fresh);
         check("a plain app", "NOT_A_CARD_EMULATOR", groups.decide("com.android.chrome", "x", t).reason);
         check("null package", "NOT_A_CARD_EMULATOR", groups.decide(null, "x", t).reason);
         check("still one signer read", 1, t.calls.size());

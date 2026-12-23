@@ -30,6 +30,7 @@
 
 #include "NanoCanvasTurn.h"  // canvasturn::homeTurnFor
 #include "NanoJson.h"
+#include "platform/seams/Folders.h"
 
 namespace android {
 namespace orienttoken {
@@ -84,6 +85,17 @@ inline int turnFor(const std::string& token, int autoTurn) {
     if (token != "auto") return turnFor(token);
     return autoTurn == 90 || autoTurn == 180 || autoTurn == 270 ? autoTurn : 0;
 }
+
+// The turn a game is launched with, or turned to while it runs: the panel's own rotation and the token's.
+// A quarter turn in the token shows a landscape screen on a portrait panel; 0 or 180 its own shape. A
+// panel's rotation is one of the four turns; any other value, -90 too, is none.
+inline int gameTurn(int panelDeg, const std::string& token, int autoTurn) {
+    const int panel = panelDeg == 90 || panelDeg == 180 || panelDeg == 270 ? panelDeg : 0;
+    return canvasturn::contentTurn(panel, turnFor(token, autoTurn));
+}
+
+// Where the per-app entries are kept, on both builds.
+inline const char* const kAppOrientFile = NANO_STATE("nano_app_orient.json");
 
 // nano_app_orient.json's text ({"version":1,"apps":{<package>:<token>}}) as the entry map.
 // Bad JSON, a missing or non-object "apps", and non-string or empty values give no entry for them,

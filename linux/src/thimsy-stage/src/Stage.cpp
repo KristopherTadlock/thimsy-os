@@ -20,6 +20,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -43,6 +44,7 @@ namespace stage {
 namespace {
 
 constexpr size_t kMaxConnections = 16;
+constexpr size_t kMaxLaunchConnections = 4;   // of those, the game's own (its hook's `lease`)
 constexpr size_t kMaxLine = 4096;
 
 Ms monotonicMs() {
@@ -78,7 +80,8 @@ class Stage {
     void act(const Act& a, std::deque<Act>* more);
     void spawnGame(std::deque<Act>* more);
     void writeRa(const std::string& cmd);
-    void signalGroup(pid_t pid, int sig, const char* what);
+    int signalGroup(pid_t pid, int sig, const char* what);
+    void signalGame(int sig);
 
     void onChannel();
     void onListen();
@@ -121,6 +124,8 @@ class Stage {
     int leaseFd_ = -1;   // DUAL-1: the second screen's lease, for every overlay this launch starts
     int gameLeaseFd_ = -1;   // Keep Running: the game's lease since its last unpark, for its hook's `lease`
     int parkConn_ = -1;      // the stage.sock connection waiting for `park`'s answer
+    std::set<int> launchConns_;   // stage.sock connections of the game or app: `lease` only
+    Ms deniedAt_ = -1000;
     ino_t sockIno_ = 0;      // the socket file this stage bound (unlinked only while it is still ours)
     bool ownSocketFile_ = false;
     pid_t gamePid_ = 0;
@@ -391,13 +396,13 @@ void Stage::act(const Act& a, std::deque<Act>* more) {
             writeRa(a.text);
             break;
         case ActKind::SignalGame:
-            signalGroup(gamePid_, a.num, "game");
+            signalGame(a.num);
             break;
         case ActKind::CgroupKill: {
             std::string err;
             if (!cgroup_->kill(&err)) {
                 log("cgroup.kill failed (" + err + "): SIGKILL to the game's process group");
-                signalGroup(gamePid_, SIGKILL, "game");
+                signalGame(SIGKILL);
             }
             break;
         }
@@ -609,13 +614,36 @@ void Stage::writeRa(const std::string& cmd) {
         log("RetroArch command " + cmd + " not written: " + (n < 0 ? strerror(errno) : "short write"));
 }
 
-void Stage::signalGroup(pid_t pid, int sig, const char* what) {
+// 0, or kill()'s errno.
+int Stage::signalGroup(pid_t pid, int sig, const char* what) {
     if (pid <= 0) {
         log(std::string("no ") + what + " to signal");
-        return;
+        return 0;
     }
     // The game and the overlay lead their own sessions and process groups (setsid).
-    if (kill(-pid, sig) != 0 && errno == ESRCH) kill(pid, sig);
+    if (kill(-pid, sig) == 0) return 0;
+    if (errno != ESRCH) return errno;
+    return kill(pid, sig) == 0 ? 0 : errno;
+}
+
+void Stage::signalGame(int sig) {
+    const int err = signalGroup(gamePid_, sig, "game");
+    SignalRoute route = routeSignal(err, sig, channelFd_ >= 0);
+    if (route == SignalRoute::AskSession && !sendPacket(channelFd_, signalMessage(sig)))
+        route = routeSignal(err, sig, false);
+    std::string why;
+    switch (route) {
+        case SignalRoute::Done:
+        case SignalRoute::AskSession:
+            return;
+        case SignalRoute::KillCgroup:
+            log(std::string("the session cannot be asked for ") + strsignal(sig) + ": the game's cgroup is killed");
+            if (!cgroup_->kill(&why)) log("cgroup.kill failed: " + why);
+            return;
+        case SignalRoute::GiveUp:
+            log(std::string("the session cannot be asked for ") + strsignal(sig) + ": not sent");
+            return;
+    }
 }
 
 void Stage::onChannel() {
@@ -696,7 +724,8 @@ void Stage::onListen() {
         if (fd < 0) return;
         uid_t uid = 0;
         pid_t pid = 0;
-        if (!peerUid(fd, &uid, &pid) || (uid != 0 && uid != getuid())) {
+        const PeerClass peer = peerUid(fd, &uid, &pid) ? classifyPeer(uid, getuid()) : PeerClass::Refused;
+        if (peer == PeerClass::Refused) {
             log("stage.sock: refused a peer (uid " + std::to_string(uid) + ", pid " + std::to_string(pid) + ")");
             ::close(fd);
             continue;
@@ -705,17 +734,20 @@ void Stage::onListen() {
         for (auto& kv : fds_) {
             if (kv.second == FdKind::Conn) conns++;
         }
-        if (conns >= kMaxConnections) {
+        // A game cannot take the places the overlay and padd need.
+        if (conns >= kMaxConnections || (peer == PeerClass::Launch && launchConns_.size() >= kMaxLaunchConnections)) {
             log("stage.sock: too many connections; one refused");
             ::close(fd);
             continue;
         }
+        if (peer == PeerClass::Launch) launchConns_.insert(fd);
         addFd(fd, FdKind::Conn);
     }
 }
 
 void Stage::closeConn(int fd) {
     if (fd == parkConn_) parkConn_ = -1;
+    launchConns_.erase(fd);
     delFd(fd);
     ::close(fd);
 }
@@ -730,6 +762,17 @@ void Stage::onConn(int fd, uint32_t events) {
             return;
         }
         Verb v = parseVerb(text);
+        if (launchConns_.count(fd) != 0 && !launchMaySend(v.kind)) {
+            // The game or app itself: it neither pauses nor closes anything here. One line a second
+            // at most, however often it asks.
+            const Ms now = monotonicMs();
+            if (now - deniedAt_ >= 1000) {
+                log("stage.sock: a launched program asked for " + std::string(toString(v.kind)) + ": denied");
+                deniedAt_ = now;
+            }
+            sendPacket(fd, "error denied");
+            continue;
+        }
         StageCore::Answer a = core_->verb(monotonicMs(), v, false);
         if (opts_.verbose || v.kind == VerbKind::Invalid) log("stage.sock: " + text + " -> " + a.reply);
         if (a.deferred) {

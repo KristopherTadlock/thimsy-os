@@ -48,7 +48,7 @@ inline bool enabled(const std::string& v) {
 
 // Whether a finished tap opens the Quick Menu: the switch on, a game in front, the menu not shown, and
 // Nano's menu able to reach the game (Linux: sys.thimsy.overlay.path; Android's overlay always can).
-// Android's other conditions (the screen awake, the boot over, no drastic-nano session, no rescue) have
+// Android's other conditions (the screen awake, the boot over, no rescue) have
 // no Linux counterpart or are the game-in-front test there.
 inline bool summons(bool switchOn, bool gameInFront, bool menuShown, bool menuReachesGame) {
     return switchOn && gameInFront && !menuShown && menuReachesGame;

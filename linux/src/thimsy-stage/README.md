@@ -20,7 +20,8 @@ What it does:
   `sys.thimsy.stage.display=kms`, and clears it when it exits. For Nano's launch guard (C3) it also
   writes `sys.thimsy.game.start_ms` (its start on `CLOCK_BOOTTIME`) and clears
   `sys.thimsy.game.drawn`, which it sets to the launch's definition at the hook's first `path` (the
-  game's first frame; the overlay's `path none no-hook` is not one). Both are cleared at its exit.
+  game's first frame; the overlay's `path none no-hook` is not one). Both are cleared at its exit
+  (or at a park, after which they are the next launch's and a parked launch's end leaves them alone).
 - **Supervises the game** through the pidfd the session sends with `spawned`, and its cgroup
   (`/sys/fs/cgroup/thimsy/launch-<n>/game`, found as the sibling of the stage's own cgroup):
   `cgroup.events` is watched with inotify, `cgroup.freeze` and `cgroup.kill` are written. When the
@@ -126,7 +127,7 @@ A `SOCK_SEQPACKET` socketpair the session made (fd 3; `--channel-fd`). ASCII pac
 | stage to session | `between` | the old game is gone, the overlay kept (a switch); 20 s timer |
 | session to stage | `next` | start the new game `launch.json` names (Between only) |
 | stage to session | `next-failed <why>` | `next` refused: `not-between` (the game still runs or ends: nothing of it is touched, launch.json is not read), `launch.json`, `display`; a refusal in Between leaves the stage Between |
-| stage to session | `closed graceful`, `closed term`, `closed killed` | how the session's `close` ended (the ladder step the game ended in; parity-07 Quick Resume: only graceful saved), sent before the stage exits; `close now` sends none |
+| stage to session | `closed graceful`, `closed term`, `closed killed` | how the session's `close` ended (the ladder step the game ended in; parity-07 Quick Resume: only graceful saved), sent before the stage exits; also when that `close` came during a switch's `close keep` (the old game is the one still primed); none in Between, and none for `close now` |
 
 If the channel closes (the session was restarted), the stage goes on supervising the game through
 its pidfd and cgroup.

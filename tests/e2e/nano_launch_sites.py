@@ -5,7 +5,7 @@ and their values in the order written, the launch, the display's end and the exi
   python3 -m tests.e2e.nano_launch_sites old=<nano-headless> new=<nano-headless> --features firmware|linux
 
 Fails, after every way was tried, if the two differ, or if a way starts nothing. The ways it does not reach (the
-DS player and the previews of Quick Resume on the firmware, which need the emulators themselves) are read by
+previews of Quick Resume on the firmware, which need the emulators themselves) are read by
 tools/nano-tree/tests/test_launch_sites.py.
 """
 from __future__ import annotations
@@ -62,8 +62,8 @@ KEYS = ("sys.gammaos.nano.launch", "sys.gammaos.nano.do_launch", "sys.gammaos.na
         "sys.gammaos.nano.pending_exit", "sys.gammaos.nano.drop_", "sys.gammaos.nano.return_",
         "sys.gammaos.nano.nds_return", "sys.gammaos.nano.esde_return", "sys.gammaos.nano.xmb_return",
         "sys.gammaos.nano.menu_active", "sys.gammaos.nano.app_launched", "sys.gammaos.nano.cache_",
-        "sys.gammaos.nano.drm_active", "persist.gammaos.nano.qr_", "service.bootanim.", "sys.gammaos.drastic_nano.",
-        "sys.thimsy.launch.")
+        "sys.gammaos.nano.drm_active", "persist.gammaos.nano.qr_", "service.bootanim.",
+        "sys.thimsy.launch.", "sys.gammaos.gamepad.session")
 TIMES = ("sys.gammaos.nano.drop_fence_ns", "sys.gammaos.nano.launch_time")
 
 

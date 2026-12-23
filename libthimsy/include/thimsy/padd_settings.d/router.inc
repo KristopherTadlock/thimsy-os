@@ -15,9 +15,13 @@ THIMSY_PADD_WATCH(kGameDefinitionKey)
 // Keep Running in Background (parity item 19): the running launch's package (the session's, from
 // launch.json), "1" while this image keeps apps behind the home (the session's: the keep-running
 // marker and MemTotal above the low-memory cutoff, as Cap::KeepRunning), and Keep Running's list
-// (Nano's, base and continuations: thimsy/pkg_list.h). Back held 3 s skips the quit for a kept
-// package, never for RetroArch or the DS player (Android's nanoBackHoldKeeps). Read at the hold.
+// (Nano's, base and continuations: nano/NanoKeepRule.h). Back held 3 s skips the quit for a kept
+// package, never for RetroArch (Android's nanoBackHoldKeeps). Read at the hold.
+// It is also the app whose row in players.txt says how many players may play and which players' devices
+// stand from the start (player slots, OA-85), so a new value is heard: the session writes it before the
+// stage starts.
 THIMSY_PADD_KEY(kGamePackageKey, "sys.thimsy.game.package")
+THIMSY_PADD_WATCH(kGamePackageKey)
 THIMSY_PADD_KEY(kKeepRunningKey, "sys.thimsy.keep_running")
 THIMSY_PADD_KEY(kKeepRunningPkgsKey, "persist.gammaos.nano.background_pkgs")
 

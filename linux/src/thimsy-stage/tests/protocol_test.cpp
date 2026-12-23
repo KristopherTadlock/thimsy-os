@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
+#include <errno.h>
+#include <signal.h>
+
 #include "core/Protocol.h"
 #include "gtest/gtest.h"
 
@@ -144,4 +147,43 @@ TEST(Protocol, ParkLeaseAndUnpark) {
     EXPECT_STREQ(toString(VerbKind::Lease), "lease");
     EXPECT_STREQ(toString(VerbKind::Unpark), "unpark");
     EXPECT_EQ(reasonsText(kReasonPark | kReasonSleep), "sleep,park");
+}
+
+// ROOT-ORDERS-1: the game is another user than the stage, so its signals go through the session.
+TEST(Protocol, AGamesSignalGoesThroughTheSessionWhenTheStageMayNotSendIt) {
+    for (int sig : {SIGTERM, SIGCONT, SIGKILL}) {
+        EXPECT_EQ(routeSignal(0, sig, true), SignalRoute::Done);       // the stage's own kill worked
+        EXPECT_EQ(routeSignal(ESRCH, sig, true), SignalRoute::Done);   // the game has gone
+        EXPECT_EQ(routeSignal(EPERM, sig, true), SignalRoute::AskSession);
+    }
+    // The session is gone too: a close still ends the game, a thaw's SIGCONT has nothing to undo.
+    EXPECT_EQ(routeSignal(EPERM, SIGTERM, false), SignalRoute::KillCgroup);
+    EXPECT_EQ(routeSignal(EPERM, SIGKILL, false), SignalRoute::KillCgroup);
+    EXPECT_EQ(routeSignal(EPERM, SIGCONT, false), SignalRoute::GiveUp);
+    EXPECT_EQ(routeSignal(EPERM, SIGSTOP, true), SignalRoute::GiveUp);   // no message for it
+}
+
+TEST(Protocol, SignalMessages) {
+    EXPECT_EQ(signalMessage(SIGTERM), "signal term");
+    EXPECT_EQ(signalMessage(SIGCONT), "signal cont");
+    EXPECT_EQ(signalMessage(SIGKILL), "signal kill");
+    EXPECT_EQ(signalMessage(SIGSTOP), "");
+    EXPECT_EQ(signalMessage(0), "");
+}
+
+TEST(Protocol, WhoIsOnStageSock) {
+    EXPECT_EQ(classifyPeer(1000, 1000), PeerClass::Trusted);
+    EXPECT_EQ(classifyPeer(0, 1000), PeerClass::Trusted);
+    EXPECT_EQ(classifyPeer(1001, 1000), PeerClass::Launch);    // a game
+    EXPECT_EQ(classifyPeer(1002, 1000), PeerClass::Launch);    // an app
+    EXPECT_EQ(classifyPeer(1003, 1000), PeerClass::Refused);
+    EXPECT_EQ(classifyPeer(65534, 1000), PeerClass::Refused);
+}
+
+TEST(Protocol, ALaunchedProgramMayOnlyAskForItsLease) {
+    EXPECT_TRUE(launchMaySend(parseVerb("lease").kind));
+    for (const char* verb : {"close", "close now", "close keep", "pause", "resume", "ra QUIT", "heartbeat",
+                             "heartbeat off", "overlay-reset", "rescue-active 1", "path a", "status", "park", "x"}) {
+        EXPECT_FALSE(launchMaySend(parseVerb(verb).kind)) << verb;
+    }
 }

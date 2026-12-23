@@ -473,15 +473,15 @@ void NanoMenu::mainScreenOpen() {
 
 // A pick: nothing for the screen that is main already. The app with focus on the main screen is held
 // still through the swap; a game Nano started is also named, for system_server to refuse one the new
-// screen would restart: an emulator's, or an app Android Games lists. The DS player is refused here,
-// and so is a ROM game Nano can't name.
+// screen would restart: an emulator's, or an app Android Games lists. A ROM game Nano
+// can't name is refused here.
 void NanoMenu::mainScreenChosen(int sel) {
     if (sel < 0 || sel > 1 || !mainScreenRowsShown()) return;
     const bool panel = sel == 1;
     if (panel == (mainScreenNow() == "panel")) return;
     const bool romGame = gameOnMonitor();
     const bool named = nanolaunch::isValidPackageName(mOverlayPausedPkg);
-    if (property_get_bool("sys.gammaos.drastic_nano.session", false) || (romGame && !named)) {
+    if (romGame && !named) {
         showXmbMessage(trDyn("Close the game to change the main screen"));
         return;
     }
@@ -494,7 +494,7 @@ void NanoMenu::mainScreenChosen(int sel) {
     // suspended first and stays so until the screens have settled (dualcrash52;
     // nanoscreen::swapHoldAfterAnswer). That is any app, also an emulator opened from Applications
     // running a game picked in its own list, which Nano cannot name to system_server; swapFreezeGame
-    // does nothing at the home, with no focus, over the wallpaper or for drastic-nano.
+    // does nothing at the home, with no focus, or over the wallpaper.
     // The settle wait is read here, once for this swap (not per frame): the holds set where the answer arrives
     // and after it all take this value (persist.gammaos.nano.swap_settle_ms, clamped, 3000 when unset).
     {

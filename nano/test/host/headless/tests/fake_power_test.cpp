@@ -84,6 +84,7 @@ TEST(FakePower, RecordsBrightnessAndActions) {
     EXPECT_FALSE(p->setBrightnessViaHal(200));
     EXPECT_EQ(p->savedBrightness(), -1);
     p->mirrorBrightness(128);
+    EXPECT_FALSE(p->powerActionClosesGame());   // as the firmware: Nano sends the exit key and waits
     p->powerAction("shutdown");
     p->powerAction("reboot");
     PowerRecord r = powerRecord();

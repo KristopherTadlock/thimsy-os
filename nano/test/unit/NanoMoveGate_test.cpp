@@ -32,7 +32,7 @@ TEST(MoveGate, OnlyTheEmulatorsWhoseFilesMoveWait) {
     EXPECT_FALSE(launchWaits(kRetroArch, false, true, kMovingHakux, false));
     // The other Nano's move or a sync: every emulator waits (which it moves is not known here).
     EXPECT_TRUE(launchWaits(kRetroArch, false, false, {}, true));
-    EXPECT_TRUE(launchWaits("com.gammaos.drasticsf", false, false, {}, true));
+    EXPECT_TRUE(launchWaits("com.seedlessds.app", false, false, {}, true));
     EXPECT_TRUE(launchWaits("me.magnum.melondualds", false, false, {}, true));
 }
 
@@ -61,12 +61,13 @@ TEST(MoveGate, NothingWaitsWithoutAMove) {
 }
 
 TEST(MoveGate, EveryEmulatorIsKnown) {
-    for (const char* pkg : {"com.retroarch.aarch64", "org.ppsspp.ppsspp", "com.flycast.emulator", "com.dsemu.drastic",
+    for (const char* pkg : {"com.retroarch.aarch64", "org.ppsspp.ppsspp", "com.flycast.emulator",
                             "org.mupen64plusae.v3.fzurita", "com.armsx2", "org.scummvm.scummvm", "org.vita3k.emulator",
                             "org.dolphinemu.dolphinemu", "org.azahar_emu.azahar", "com.rfandango.haku_x",
-                            "com.seedlessds.app", "me.magnum.melondualds", "com.gammaos.drasticsf"})
+                            "com.seedlessds.app", "me.magnum.melondualds"})
         EXPECT_TRUE(isEmulatorPkg(pkg)) << pkg;
     EXPECT_FALSE(isEmulatorPkg(kSettings));
+    EXPECT_FALSE(isEmulatorPkg("org.example.ds"));   // no emulator of the image: Nano moves nothing of it
     EXPECT_FALSE(isEmulatorPkg(""));
 }
 

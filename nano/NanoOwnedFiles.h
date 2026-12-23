@@ -47,13 +47,30 @@ constexpr size_t kMaxSidecar = 1u << 20;   // a write that would make it larger 
 constexpr size_t kMaxFiles = 4096;   // records kept; a sidecar with more takes no new ones
 
 // Whether the migration `id` is recorded in the sidecar at `path`. A missing file records none; one
-// that is there but cannot be read counts as recording it (a one-time change is not repeated on a
-// guess).
-bool migrationDone(const std::string& path, const std::string& id);
+// that is there but cannot be read (or whose "migrations" member is not an object) counts as recording
+// it (a one-time change is not repeated on a guess); *usable, when given, says whether the sidecar
+// could be read (false for that case, so a caller can tell "recorded" from "cannot tell").
+bool migrationDone(const std::string& path, const std::string& id, bool* usable = nullptr);
 // Records the migration `id` and the files it changed. The file is replaced atomically (written
 // beside it, then renamed), mode 0600. False when it could not be written, or the sidecar is there
-// but cannot be read (it is left as it is).
-bool recordMigration(const std::string& path, const std::string& id, const std::vector<std::string>& files);
+// but cannot be read (it is left as it is). The records named in `superseded` are removed in the
+// same write (the multitap writer's older records of a folder, whose files the new one lists).
+bool recordMigration(const std::string& path, const std::string& id, const std::vector<std::string>& files,
+                     const std::vector<std::string>& superseded = {});
+// Appends to *out every file recorded by a migration whose id starts with `prefix` (the multitap
+// writer's earlier tables: what Thimsy wrote once stays the user's to delete). Fails closed: false,
+// with *out left empty, when the sidecar is there but cannot be read, its "migrations" member is not
+// an object, or a migration of that prefix has no usable list of files, because an empty answer
+// there would read as "nothing was written before" and the caller would write it all again. A
+// missing sidecar is not an error: true, nothing recorded.
+bool migrationFiles(const std::string& path, const std::string& prefix, std::vector<std::string>* out);
+// The same records one by one (the migration id with its files), for a caller that attributes a record's
+// files by its id (the multitap writer's per-folder record, review NR-2). Fails closed as migrationFiles.
+struct MigrationRecord {
+    std::string id;
+    std::vector<std::string> files;
+};
+bool migrationRecords(const std::string& path, const std::string& prefix, std::vector<MigrationRecord>* out);
 
 // ---- files Nano wrote whole ----
 
@@ -77,7 +94,7 @@ bool forgetFile(const std::string& sidecar, const std::string& file);
 // of an owned file passes first (the arcade remaps add a test by meaning, nanoarcade::ownsRemap).
 bool ownsText(const std::string& sidecar, const std::string& file, const std::string& text);
 
-// SHA-256 of data, lower-case hex (FIPS 180-4; self-contained, so drastic-nano and the Linux build
+// SHA-256 of data, lower-case hex (FIPS 180-4; self-contained, so the Linux build
 // need no crypto library).
 std::string sha256Hex(const std::string& data);
 

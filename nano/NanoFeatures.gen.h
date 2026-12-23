@@ -109,7 +109,6 @@
 #define NANO_HAS_KEEP_RUNNING         NANO_FEATURE_PICK(1, 1, 0)  // A game kept while the home shows
 #define NANO_HAS_QUICK_RESUME         NANO_FEATURE_PICK(1, 1, 0)  // Back in the game after power off
 #define NANO_HAS_LIBRETRO_PREVIEW     NANO_FEATURE_PICK(1, 0, 0)  // The saved game shown while RetroArch starts
-#define NANO_HAS_DS_PLAYER            NANO_FEATURE_PICK(1, 0, 0)  // The built-in DS player
 #define NANO_HAS_GAME_MENU            NANO_FEATURE_PICK(1, 1, 0)  // The emulator's own menu
 #define NANO_HAS_HOTKEYS              NANO_FEATURE_PICK(1, 1, 0)  // Hotkeys for every emulator
 #define NANO_HAS_BUTTON_MAP           NANO_FEATURE_PICK(1, 1, 0)  // The button map
@@ -195,7 +194,6 @@ inline constexpr bool kStaysOpen = NANO_HAS_STAYS_OPEN;
 inline constexpr bool kKeepRunning = NANO_HAS_KEEP_RUNNING;
 inline constexpr bool kQuickResume = NANO_HAS_QUICK_RESUME;
 inline constexpr bool kLibretroPreview = NANO_HAS_LIBRETRO_PREVIEW;
-inline constexpr bool kDsPlayer = NANO_HAS_DS_PLAYER;
 inline constexpr bool kGameMenu = NANO_HAS_GAME_MENU;
 inline constexpr bool kHotkeys = NANO_HAS_HOTKEYS;
 inline constexpr bool kButtonMap = NANO_HAS_BUTTON_MAP;

@@ -14,7 +14,9 @@
 //   - a connector lists its `modes` (none unless a test gives some); SETCRTC lights or turns off a
 //     CRTC (GETCRTC says which), PAGE_FLIP queues one flip per CRTC without an event and refuses the
 //     next with EBUSY until vblank() lands it, RMFB removes a framebuffer that `fbs` holds,
-//     and GETRESOURCES lists `fbs` as the calling file's own.
+//     and GETRESOURCES lists `fbs` as the calling file's own;
+//   - a plane listed in `rotation` has that property, which SETCRTC leaves alone. An atomic commit needs
+//     the client cap and master; `keepsPrimary` is a driver that refuses to take a lit CRTC's primary off.
 #pragma once
 
 #include <drm/drm.h>
@@ -27,6 +29,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <string>
 #include <vector>
@@ -78,7 +81,12 @@ class FakeKms {
     };
     std::map<uint32_t, CrtcState> crtcState;
     std::vector<uint32_t> fbs;          // framebuffers that exist (a test adds them; RMFB removes)
-    std::vector<std::string> kmsCalls;  // "setcrtc 85 fb 7 conn 172 1920x1080", "off 85", "flip 85 fb 8", "rmfb 7"
+    bool refuseAtomic = false;               // a driver without atomic calls: the client cap is refused
+    bool keepsPrimary = false;
+    bool atomic = false;
+    std::map<uint32_t, uint64_t> rotation;   // plane id -> its `rotation` property's value
+    std::map<uint32_t, uint32_t> planeCrtc;  // plane id -> the CRTC it is on (none: off)
+    std::vector<std::string> kmsCalls;  // "setcrtc 85 fb 7 conn 172 1920x1080", "off 85", "flip 85 fb 8", "rmfb 7", "atomic 57 fb 0 crtc 0 rotation 1"
 
     // A mode for a connector's list.
     static struct drm_mode_modeinfo mode(uint16_t w, uint16_t h, uint32_t hz, bool preferred) {
@@ -130,6 +138,10 @@ class FakeKms {
             case DRM_IOCTL_SET_CLIENT_CAP: {
                 auto* c = static_cast<struct drm_set_client_cap*>(arg);
                 if (c->capability == DRM_CLIENT_CAP_UNIVERSAL_PLANES) universal = c->value != 0;
+                if (c->capability == DRM_CLIENT_CAP_ATOMIC) {
+                    if (refuseAtomic) return err(EOPNOTSUPP);
+                    atomic = c->value != 0;
+                }
                 return 0;
             }
             case DRM_IOCTL_SET_MASTER:
@@ -198,9 +210,18 @@ class FakeKms {
                 if (p->obj_type != DRM_MODE_OBJECT_PLANE) return err(EINVAL);
                 const Pl* pl = findPlane(p->obj_id);
                 if (!pl) return err(ENOENT);
-                // Two properties, so the lookup has to find "type" by name: a dummy, then "type".
-                const std::vector<uint32_t> ids = {kDummyProp, kTypeProp};
-                const std::vector<uint64_t> values = {7, pl->type};
+                // Not "type" alone, so the lookup has to find it by name: a dummy, then "type".
+                std::vector<uint32_t> ids = {kDummyProp, kTypeProp};
+                std::vector<uint64_t> values = {7, pl->type};
+                if (atomic) {   // atomic clients alone are shown these two
+                    const auto on = planeCrtc.find(pl->id);
+                    ids.insert(ids.end(), {kFbProp, kCrtcProp});
+                    values.insert(values.end(), {on == planeCrtc.end() ? 0u : 1u, on == planeCrtc.end() ? 0u : on->second});
+                }
+                if (rotation.count(pl->id)) {
+                    ids.push_back(kRotationProp);
+                    values.push_back(rotation[pl->id]);
+                }
                 const uint32_t asked = p->count_props;
                 if (asked >= ids.size()) {
                     memcpy(reinterpret_cast<void*>(static_cast<uintptr_t>(p->props_ptr)), ids.data(), ids.size() * 4);
@@ -217,9 +238,51 @@ class FakeKms {
                     strcpy(p->name, "type");
                 } else if (p->prop_id == kDummyProp) {
                     strcpy(p->name, "zpos");
+                } else if (p->prop_id == kFbProp) {
+                    strcpy(p->name, "FB_ID");
+                } else if (p->prop_id == kCrtcProp) {
+                    strcpy(p->name, "CRTC_ID");
+                } else if (p->prop_id == kRotationProp) {
+                    strcpy(p->name, "rotation");
                 } else {
                     return err(ENOENT);
                 }
+                return 0;
+            }
+            case DRM_IOCTL_MODE_ATOMIC: {
+                auto* a = static_cast<struct drm_mode_atomic*>(arg);
+                if (!atomic) return err(EINVAL);
+                if (!master) return err(EACCES);
+                if (a->count_objs != 1) return err(EINVAL);   // one plane at a time is all kms.h sends
+                const uint32_t id = *reinterpret_cast<const uint32_t*>(static_cast<uintptr_t>(a->objs_ptr));
+                const uint32_t n = *reinterpret_cast<const uint32_t*>(static_cast<uintptr_t>(a->count_props_ptr));
+                const uint32_t* props = reinterpret_cast<const uint32_t*>(static_cast<uintptr_t>(a->props_ptr));
+                const uint64_t* values = reinterpret_cast<const uint64_t*>(static_cast<uintptr_t>(a->prop_values_ptr));
+                const Pl* pl = findPlane(id);
+                if (!pl) return err(ENOENT);
+                std::string text = "atomic " + std::to_string(id);
+                bool off = false;
+                uint64_t turn = rotation.count(id) ? rotation[id] : 0;
+                for (uint32_t i = 0; i < n; ++i) {
+                    if (props[i] == kFbProp) {
+                        off = values[i] == 0;
+                        text += " fb " + std::to_string(values[i]);
+                    } else if (props[i] == kCrtcProp) {
+                        text += " crtc " + std::to_string(values[i]);
+                    } else if (props[i] == kRotationProp && rotation.count(id)) {
+                        turn = values[i];
+                        text += " rotation " + std::to_string(values[i]);
+                    } else {
+                        return err(ENOENT);
+                    }
+                }
+                if (off && keepsPrimary && pl->type == 1 && planeCrtc.count(id)) {
+                    kmsCalls.push_back("refused " + text);
+                    return err(EINVAL);
+                }
+                if (off) planeCrtc.erase(id);
+                if (rotation.count(id)) rotation[id] = turn;
+                kmsCalls.push_back(text);
                 return 0;
             }
             case DRM_IOCTL_MODE_CREATE_LEASE: {
@@ -274,6 +337,9 @@ class FakeKms {
                 CrtcState& st = crtcState[c->crtc_id];
                 if (c->fb_id == 0) {
                     st = CrtcState();
+                    for (auto it = planeCrtc.begin(); it != planeCrtc.end();) {
+                        it = it->second == c->crtc_id ? planeCrtc.erase(it) : std::next(it);
+                    }
                     kmsCalls.push_back("off " + std::to_string(c->crtc_id));
                     return 0;
                 }
@@ -316,6 +382,9 @@ class FakeKms {
  private:
     static constexpr uint32_t kTypeProp = 900;
     static constexpr uint32_t kDummyProp = 901;
+    static constexpr uint32_t kFbProp = 902;
+    static constexpr uint32_t kCrtcProp = 903;
+    static constexpr uint32_t kRotationProp = 904;
 
     static int err(int e) {
         errno = e;

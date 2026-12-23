@@ -338,13 +338,13 @@ class ScreenProfiles(util.TestCase):
         self.assertNotIn("!emuSdMode()) return", body)
 
     def test_the_device_glue(self):
-        """Under provisioning's lock (a short wait, never a hang), never while the app runs (the
+        """Under provisioning's lock (a bounded wait: test_waits_for_a_provisioning_pass), never while the app runs (the
         step's own check), the displays from SurfaceFlinger, WatermelonDS's versionCode asked once
         per APK, the options' properties, a log line with its time."""
         # The step (the lock, the log line) is shared; the device's places are the firmware's
         # EmulatorPaths seam (parity-17: dsLayoutPlaces, moved verbatim from the step).
         src = shipped("NanoDsLayoutApply.cpp")
-        for want in ("flock(lock, LOCK_EX | LOCK_NB)", "nanoseam::dsLayoutPlaces(pkg, &p);",
+        for want in ("nanora::raLockWithin(lock, nanohotkeys::kLaunchLockWaitMs)", "nanoseam::dsLayoutPlaces(pkg, &p);",
                      "if (p.io.relabel) p.io.relabel(r.written);",
                      '"ds layouts: %s %s, %s %dx%d%s, %s%s, %ld ms"'):
             self.assertIn(want, src)
@@ -358,9 +358,14 @@ class ScreenProfiles(util.TestCase):
                      "property_get_bool(nanodsl::kMelonShaderProp, true)",
                      "property_get_bool(nanodsl::kAzaharShaderProp, false)",
                      "property_get_bool(nanodsl::kSeedlessDualProp, false)",
-                     "nanora::raEditFile(", "nanora::raReplaceFile(", "nanora::raMakeDirLike(",
+                     "p->io = nanodsl::fileIo();",
                      '"/system/bin/restorecon"', "p->io.relabel = nanodsl::relabelWritten;"):
             self.assertIn(want, fw)
+        # The files, one copy for every platform (CU-GROUP-PARITY-B-4).
+        files = shipped("NanoDsLayoutIo.cpp")
+        for want in ("nanora::raEditFile(", "nanora::raReplaceFile(", "nanora::raMakeDirLike(", "O_NOFOLLOW"):
+            self.assertIn(want, files)
+        self.assertNotIn("mkdirsLike", fw)
         header = shipped("NanoDsLayout.h")
         for want in ('kMelonShaderProp = "persist.gammaos.ds.melon_sharp"',
                      'kAzaharShaderProp = "persist.gammaos.ds.azahar_sharp"',
@@ -369,6 +374,31 @@ class ScreenProfiles(util.TestCase):
                      'kOwner = "ds-layouts"', "kMelonVersionCode = 41", "kSeedlessVersionCode = 111",
                      'kDataDir = NANO_ASSET("nano_ds_layouts")'):
             self.assertIn(want, header)
+
+    def test_waits_for_a_provisioning_pass(self):
+        """beforeLaunch as shipped (apply_test.cpp, the model's launch step and SurfaceFlinger faked): the
+        layout is written, under the lock, when a multitap pass holds the config lock past 200 ms; one
+        that never lets go holds the launch up for a bounded time and nothing is written."""
+        if not shutil.which("g++"):
+            self.skipTest("g++ isn't on PATH")
+        rels = ("NanoDsLayoutApply.h", "NanoDsLayoutApply.cpp", "NanoDsLayout.h", "NanoDsLayoutIo.h", "NanoHotkeys.h",
+                "NanoJson.h", "platform/seams/EmulatorPaths.h")
+        texts = units.sources_or_skip(self, rels, util.thimsy_patch(text=True))
+        work = self.path("dsapply")
+        os.makedirs(os.path.join(work, "platform", "seams"))
+        for rel, text in zip(rels, texts):
+            with open(os.path.join(work, rel), "w", encoding="utf-8") as f:
+                f.write(text)
+        units.add_folders(work)
+        exe = os.path.join(work, "dsapply")
+        apply = os.path.join(util.TESTS, "fixtures", "nano_ds_apply")
+        self.assertOk(util.run(["g++", "-std=c++17", "-fno-exceptions", "-fno-rtti", "-Wall", "-Wextra", "-Werror",
+                                "-pthread", "-I", os.path.join(FIXTURE, "stubs"),
+                                "-I", units.GTEST, "-I", work, os.path.join(apply, "apply_test.cpp"),
+                                os.path.join(work, "NanoDsLayoutApply.cpp"), "-o", exe], timeout=300))
+        proc = self.assertOk(util.run([exe], env=dict(os.environ, THIMSY_WORK=os.path.realpath(work)), timeout=120))
+        for name in ("WaitsForAMultitapPass", "DoesNotWaitWithoutEnd", "OtherAppsDoNotWait"):
+            self.assertIn("[       OK ] DsApply." + name + "\n", proc.stdout)
 
     def test_the_menu(self):
         """Game Options (a game in one of the three apps) and the system's editor: Screen Layout and

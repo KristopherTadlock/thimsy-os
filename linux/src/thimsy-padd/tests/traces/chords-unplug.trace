@@ -1,11 +1,9 @@
 # An external pad unplugged while it holds the function button (docs/linux/controls.md 4.8 and 6),
-# on the ARC with an 8BitDo pad mirrored as player 2. The hotkey layer forgets the pad before its
-# mirror lets go of what it held, so the unplug is no tap (no Quick Menu) and its 3 s hold to quit
-# never fires; its player key is cleared. The built-in pad's own function button then works as a
-# first press: its tap opens the Quick Menu for player 1.
+# on the ARC with an 8BitDo pad merged into player 1 (Merge Controllers is on by default). The hotkey
+# layer forgets the key before Thimsy Gamepad lets go of it, so the unplug is no tap (no Quick Menu) and
+# the 3 s hold to quit never fires. The built-in pad's own function button then works as a first press:
+# its tap opens the Quick Menu for player 1.
 device ../../../../board/rk3566/devices/anbernic-rg-arc-d.json
-# Merge Controllers off (it is on by default, OA-77), so the external pad keeps a mirror of its own.
-set persist.gammaos.gamepad.merge_external=0
 # Nano's menu reaches the game (sys.thimsy.overlay.path): the tap opens it.
 set sys.thimsy.overlay.path=a
 node event2 name="gpio-keys-control" phys="gpio-keys/input0" bus=0x19
@@ -19,7 +17,7 @@ caps event7 abs ABS_Y 0 255 0 15
 caps event7 abs ABS_HAT0X -1 1
 caps event7 abs ABS_HAT0Y -1 1
 100 game 1
-# Player 2's guide button (the function button) goes down, kept from the game: its hold to quit
+# Its guide button (the function button) goes down, kept from the game: its hold to quit
 # would fire at 3200.
 200 event7 EV_KEY BTN_MODE 1
 200 event7 EV_SYN SYN_REPORT 0

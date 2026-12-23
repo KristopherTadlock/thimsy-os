@@ -225,9 +225,9 @@ class PadLights(unittest.TestCase):
 
     def test_padd_lights_pads_with_the_header(self):
         router = read(os.path.join(PADD, "src", "core", "Router.cpp"))
-        body = re.search(r"void Router::applyChanges\(.*?\n\}", router, re.S).group(0)
-        self.assertIn("showPlayers();\n    publishPlayers();", body)
-        self.assertIn("host_->lights(p.first, player);", router)
+        body = re.search(r"void Router::reconcile\(.*?\n\}", router, re.S).group(0)
+        self.assertIn("showPlayers();", body)
+        self.assertIn("host_->lights(id, player);", router)
         main = read(os.path.join(PADD, "src", "main.cpp"))
         self.assertIn('#include "NanoPadLights.h"', main)
         self.assertIn("android::padlights::showPlayer(m.sysPath, m.lit", main)

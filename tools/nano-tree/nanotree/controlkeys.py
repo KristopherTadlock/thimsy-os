@@ -4,10 +4,10 @@ tools/nano-tree/control-keys.json.
 
 Derived, not hand-listed:
 - every `on ...` trigger with a `property:` term in nano/'s .rc files (gammaos-nano.rc);
-- every `on ...` trigger in the patch's other .rc sections (drastic-nano.rc, the device rc files)
+- every `on ...` trigger in the patch's other .rc sections (the device rc files)
   with a term naming one of Nano's property keys (tools/nano-tree/props.txt);
 - every framework listener: one of Nano's property keys that the patch's other sections (Java
-  services, SurfaceFlinger, inputflinger, drastic-nano, gammapad) name as a string literal, in added
+  services, SurfaceFlinger, inputflinger, gammapad) name as a string literal, in added
   or context lines. GammaOS base files the patch does not touch can't be read here, so a listener
   only there is missed; such rows are added by hand with "source": "manual";
 - init's own control keys among Nano's keys: ctl.*, sys.powerctl and service.bootanim.*.

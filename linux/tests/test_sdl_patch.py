@@ -17,14 +17,19 @@
   keyboard bridge (the keys Nano reads, CU-KEYBOARD);
 - features/sdl.fragment puts Thimsy's SDL in every tier, and nothing selects Buildroot's SDL2.
 
-Nothing here compiles C or reaches SDL's upstream sources: the series were checked against the
-release tags with git apply and GNU patch when written (CU-SDL-PATCH-9).
+Only the pure core and plane files are compiled here (the plane rules, against the plane hook's fixture; a
+parked window's plane, against a kernel's plane rule), and nothing reaches SDL's upstream sources: the series were checked against the release tags with git
+apply and GNU patch when written (CU-SDL-PATCH-9).
 """
 from __future__ import annotations
 
+import ctypes
 import json
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -99,6 +104,154 @@ def new_file(name: str, rel: str) -> str:
             assert len(f["hunks"]) == 1
             return "\n".join(b[1:] for b in f["hunks"][0][4]) + "\n"
     raise AssertionError("%s adds no %s" % (name, rel))
+
+
+# A plane and its CRTC as the kernel keeps them. Plane 50 (the one that turns), its primary 51, CRTC 40,
+# connector 70; a property's id is its object's times 100 plus its place in kNames.
+RELIGHT_C = r"""
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "SDL_kmsdrm_thimsy_plane.h"
+
+static const char *const kNames[] = {"FB_ID", "CRTC_ID", "SRC_X", "SRC_Y", "SRC_W", "SRC_H", "CRTC_X", "CRTC_Y",
+                                     "CRTC_W", "CRTC_H", "rotation", "MODE_ID", "ACTIVE"};
+#define N 13
+enum { FB, CRTC, SRC_W = 4, SRC_H, CRTC_W = 8, CRTC_H, ROT, MODE, ACTIVE };
+
+typedef struct { int n; uint32_t obj[32], prop[32]; uint64_t value[32]; } req_t;
+static uint64_t state[100][N];
+static int commits, revoked;
+
+static int cap(int fd, uint64_t c, uint64_t v) { (void)fd; (void)c; (void)v; return 0; }
+static drmModeObjectPropertiesPtr get_props(int fd, uint32_t obj, uint32_t type)
+{
+    drmModeObjectPropertiesPtr p = calloc(1, sizeof(*p));
+    int i;
+    (void)fd;
+    (void)type;
+    p->count_props = N;
+    p->props = calloc(N, sizeof(*p->props));
+    p->prop_values = calloc(N, sizeof(*p->prop_values));
+    for (i = 0; i < N; i++) {
+        p->props[i] = obj * 100 + (uint32_t)i;
+        p->prop_values[i] = state[obj][i];
+    }
+    return p;
+}
+static void free_props(drmModeObjectPropertiesPtr p) { free(p->props); free(p->prop_values); free(p); }
+static drmModePropertyPtr get_prop(int fd, uint32_t id)
+{
+    drmModePropertyPtr p = calloc(1, sizeof(*p));
+    (void)fd;
+    p->prop_id = id;
+    strcpy(p->name, kNames[id % 100]);
+    return p;
+}
+static void free_prop(drmModePropertyPtr p) { free(p); }
+static int make_blob(int fd, const void *data, size_t size, uint32_t *id)
+{ (void)fd; (void)data; (void)size; *id = 9; return 0; }
+static int drop_blob(int fd, uint32_t id) { (void)fd; (void)id; return 0; }
+static drmModeAtomicReqPtr req_new(void) { return (drmModeAtomicReqPtr)calloc(1, sizeof(req_t)); }
+static void req_free(drmModeAtomicReqPtr r) { free(r); }
+static int req_add(drmModeAtomicReqPtr req, uint32_t obj, uint32_t prop, uint64_t value)
+{
+    req_t *r = (req_t *)req;
+    r->obj[r->n] = obj;
+    r->prop[r->n] = prop % 100;
+    r->value[r->n] = value;
+    return ++r->n;
+}
+static int commit(int fd, drmModeAtomicReqPtr req, uint32_t flags, void *ud)
+{
+    uint64_t next[100][N];
+    const req_t *r = (const req_t *)req;
+    int i;
+    (void)fd;
+    (void)ud;
+    commits++;
+    if (revoked) {
+        return -ENOENT;
+    }
+    memcpy(next, state, sizeof(next));
+    for (i = 0; i < r->n; i++) {
+        next[r->obj[i]][r->prop[i]] = r->value[i];
+    }
+    if ((next[50][FB] == 0) != (next[50][CRTC] == 0) || (next[51][FB] == 0) != (next[51][CRTC] == 0)) {
+        return -EINVAL;
+    }
+    if (!(flags & DRM_MODE_ATOMIC_TEST_ONLY)) {
+        memcpy(state, next, sizeof(state));
+    }
+    return 0;
+}
+static int shown(uint32_t fb)
+{
+    return state[50][FB] == fb && state[50][CRTC] == 40 && state[50][SRC_W] == (uint64_t)640 << 16 &&
+           state[50][SRC_H] == (uint64_t)480 << 16 && state[50][CRTC_W] == 480 && state[50][CRTC_H] == 640 &&
+           state[50][ROT] == DRM_MODE_ROTATE_90 && state[51][FB] == 0 && state[51][CRTC] == 0 &&
+           state[40][MODE] == 9 && state[40][ACTIVE] == 1 && state[70][CRTC] == 40;
+}
+/* The plane off and upright, Nano's picture on the primary. */
+static void park(void)
+{
+    state[50][FB] = state[50][CRTC] = 0;
+    state[50][ROT] = DRM_MODE_ROTATE_0;
+    state[51][FB] = 7;
+    state[51][CRTC] = 40;
+}
+
+static int failures;
+#define CHECK(c) do { if (!(c)) { printf("line %d: %s\n", __LINE__, #c); failures++; } } while (0)
+
+int main(void)
+{
+    THIMSY_DrmFns d;
+    THIMSY_Plane pl;
+    drmModeModeInfo mode;
+    memset(&d, 0, sizeof(d));
+    d.SetClientCap = cap;
+    d.ObjectGetProperties = get_props;
+    d.FreeObjectProperties = free_props;
+    d.GetProperty = get_prop;
+    d.FreeProperty = free_prop;
+    d.CreatePropertyBlob = make_blob;
+    d.DestroyPropertyBlob = drop_blob;
+    d.AtomicAlloc = req_new;
+    d.AtomicFree = req_free;
+    d.AtomicAddProperty = req_add;
+    d.AtomicCommit = commit;
+    memset(&pl, 0, sizeof(pl));
+    pl.plane_id = 50;
+    pl.primary_id = 51;
+    pl.crtc_id = 40;
+    pl.connector_id = 70;
+    pl.rotation_bit = DRM_MODE_ROTATE_90;
+    memset(&mode, 0, sizeof(mode));
+    mode.hdisplay = 480;
+    mode.vdisplay = 640;
+
+    CHECK(THIMSY_PlaneRelight(&d, 3, &pl, &mode, 1, 640, 480) == -EINVAL && commits == 0); /* never lit */
+    CHECK(THIMSY_PlaneLight(&d, 3, &pl, &mode, 1, 640, 480) == 0 && shown(1));
+    commits = 0;
+    CHECK(THIMSY_PlaneFlip(&d, 3, &pl, 2, NULL) == 0 && shown(2) && commits == 1);
+
+    park();
+    revoked = 1; /* the lease went and the new one is not there yet */
+    CHECK(THIMSY_PlaneFlip(&d, 3, &pl, 1, NULL) == -ENOENT);
+    CHECK(THIMSY_PlaneRelight(&d, 3, &pl, &mode, 1, 640, 480) == -ENOENT && pl.lit && !pl.failed);
+    revoked = 0;
+    CHECK(THIMSY_PlaneFlip(&d, 3, &pl, 1, NULL) == -EINVAL); /* the framebuffer alone lights nothing */
+    CHECK(THIMSY_PlaneRelight(&d, 3, &pl, &mode, 1, 640, 480) == 0 && shown(1));
+    commits = 0;
+    CHECK(THIMSY_PlaneFlip(&d, 3, &pl, 2, NULL) == 0 && shown(2) && commits == 1);
+
+    THIMSY_PlaneOff(&d, 3, &pl);
+    CHECK(state[50][FB] == 0 && state[50][CRTC] == 0 && state[50][ROT] == DRM_MODE_ROTATE_0 && !pl.lit);
+    return failures != 0;
+}
+"""
 
 
 class SeriesTest(unittest.TestCase):
@@ -231,6 +384,83 @@ class GlueTest(unittest.TestCase):
     def test_plane_zpos_is_the_ranges_minimum(self):
         plane = new_file("sdl3", KMS + "SDL_kmsdrm_thimsy_plane.c")
         self.assertIn("pd->zpos = pr->count_values >= 1 ? (int)pr->values[0] : (int)props->prop_values[k];", plane)
+
+    def test_plane_left_unturned(self):
+        # The kernel keeps a plane's rotation when it goes off; the Quick Menu or Nano may use it next.
+        for name in SERIES:
+            plane = new_file(name, KMS + "SDL_kmsdrm_thimsy_plane.c")
+            off = plane[plane.index("void THIMSY_PlaneOff("):]
+            self.assertIn("d->AtomicAddProperty(req, pl->plane_id, pl->rotation, DRM_MODE_ROTATE_0);",
+                          off[:off.index("\n}\n")], name)
+
+    def test_a_refused_flip_sends_the_whole_state_again(self):
+        # Keep Running (CU-TURN-11): the plane went off while the program was parked.
+        for name in SERIES:
+            glue = self.glue(name)
+            swap = glue[glue.index("int KMSDRM_Thimsy_SwapWindow("):]
+            swap = swap[:swap.index("\n}\n")]
+            self.assertRegex(swap, r"THIMSY_PlaneFlip\([^;]*;\s+if \(ret == 0\) \{\s+windata->waiting_for_flip = "
+                                   r"THIMSY_TRUE;\s+\} else if \(ret == -EBUSY \|\|\s+THIMSY_PlaneRelight\(", name)
+
+    @unittest.skipIf(sys.platform == "win32" or shutil.which("cc") is None, "no C compiler")
+    def test_a_parked_windows_plane_is_lit_again(self):
+        """The plane file, compiled, against a kernel that refuses a framebuffer on a plane with no CRTC."""
+        flags = subprocess.run(["pkg-config", "--cflags", "libdrm"], capture_output=True, text=True) \
+            if shutil.which("pkg-config") else None
+        if flags is None or flags.returncode != 0:
+            self.skipTest("no libdrm headers")
+        with tempfile.TemporaryDirectory() as tmp:
+            files = ["SDL_kmsdrm_thimsy_core.h", "SDL_kmsdrm_thimsy_core.c", "SDL_kmsdrm_thimsy_plane.h",
+                     "SDL_kmsdrm_thimsy_plane.c"]
+            for f in files:
+                (Path(tmp) / f).write_text(new_file("sdl3", KMS + f), encoding="utf-8")
+            (Path(tmp) / "relight.c").write_text(RELIGHT_C, encoding="utf-8")
+            exe = Path(tmp) / "relight"
+            subprocess.run(["cc", "-DSDL_THIMSY", "-Wall", "-Wextra", "-Werror", *flags.stdout.split(), "-o", str(exe)] +
+                           [str(Path(tmp) / f) for f in files if f.endswith(".c")] + [str(Path(tmp) / "relight.c"), "-lm"],
+                           check=True)
+            r = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stdout), (0, ""))
+
+    @unittest.skipIf(sys.platform == "win32" or shutil.which("cc") is None, "no C compiler")
+    def test_plane_rules_are_the_hooks(self):
+        """The core file, compiled, gives the answers the hook's own tests expect of its rules
+        (libthimsy-plane/tests/fixtures/turn_planes.txt)."""
+        class PlaneDesc(ctypes.Structure):
+            _fields_ = [("id", ctypes.c_uint32), ("possible_crtcs", ctypes.c_uint32), ("type", ctypes.c_int),
+                        ("rotations", ctypes.c_uint64), ("format_ok", ctypes.c_int), ("zpos", ctypes.c_int)]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for f in ("SDL_kmsdrm_thimsy_core.h", "SDL_kmsdrm_thimsy_core.c"):
+                (Path(tmp) / f).write_text(new_file("sdl3", KMS + f), encoding="utf-8")
+            so = Path(tmp) / "core.so"
+            subprocess.run(["cc", "-DSDL_THIMSY", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC", "-o", str(so),
+                            str(Path(tmp) / "SDL_kmsdrm_thimsy_core.c"), "-lm"], check=True)
+            core = ctypes.CDLL(str(so))
+        core.THIMSY_DrmRotationBit.restype = ctypes.c_uint64
+        ran = {"rotation": 0, "modifier": 0, "planes": 0}
+        text = (PLANE / "tests" / "fixtures" / "turn_planes.txt").read_text(encoding="utf-8")
+        for line in text.splitlines():
+            if not line or line.startswith("#") or " hook " in line:
+                continue
+            kind, rest = line.split(" ", 1)
+            args, want = (s.split() for s in rest.split("->"))
+            if kind == "rotation":
+                bit = core.THIMSY_DrmRotationBit(int(args[0]))
+                got = ["%x" % (bit if bit & int(args[1], 16) else 0)]
+            elif kind == "modifier":
+                got = [str(core.THIMSY_ModifierUsable(ctypes.c_uint64(int(args[0], 16)), int(args[1]), int(args[2])))]
+            else:
+                rows = [a.split("/") for a in args[3:]]
+                planes = (PlaneDesc * len(rows))(*(
+                    PlaneDesc(int(i), int(crtcs, 16), int(t), int(rot, 16), 1, int(z)) for i, t, crtcs, rot, z in rows))
+                order = (ctypes.c_int * 8)()
+                bit = ctypes.c_uint64(core.THIMSY_DrmRotationBit(int(args[1])))
+                n = core.THIMSY_RankPlanes(planes, len(rows), int(args[0]), bit, order, 8)
+                got = [str(planes[order[k]].id) for k in range(n)] or ["none"]
+            ran[kind] += 1
+            self.assertEqual(got, want, line)
+        self.assertTrue(all(ran.values()), ran)
 
     def test_plane_rotation_reads_back_as_the_panels(self):
         """SDL's rotating plane holds a picture-oriented buffer, so the hook's
@@ -399,10 +629,13 @@ class KeyboardTest(unittest.TestCase):
         core = (PLANE / "src" / "core" / "osk.h").read_text(encoding="utf-8")
         nano = (LINUX.parent / "nano" / "NanoMenuOverlay.cpp").read_text(encoding="utf-8")
         names = dict(re.findall(r'#define (TP_OSK_(?:KEY|IN|OUT)_\w+) "([^"]+)"', core))
-        self.assertEqual(len(names), 8)
+        self.assertEqual(len(names), 7)
+        # The folder is the platform's: a game does not tell Nano where to read and write (ROOT-ORDERS-4).
+        for f in sorted((PLANE / "src").rglob("*.[ch]")):
+            self.assertNotIn("nano.osk_dir", f.read_text(encoding="utf-8"), f.name)
         for macro, value in names.items():
-            # Keys whole; the two files at the end of a folder's path.
-            self.assertIn(('"%s"' if "_KEY_" in macro else '/%s"') % value, nano, macro)
+            # Keys and the two files' names, whole (nanoosk opens a name in a folder it is given).
+            self.assertIn('"%s"' % value, nano, macro)
         self.assertIn('strncmp(req, "ime-", 4) == 0', nano)
         osk = (PLANE / "src" / "core" / "osk.c").read_text(encoding="utf-8")
         self.assertIn('"ime-%lld"', osk)
@@ -470,28 +703,108 @@ class VulkanTest(unittest.TestCase):
                 for h in f["hunks"]:
                     self.assertFalse([b for b in h[4] if b[:1] == "-"], (name, rel))
 
-    def test_a_turned_panel_is_refused_before_a_window_is_made(self):
-        # The driver's display surface has the identity transform only, so the program's OpenGL ES path
-        # must be taken: SDL_Vulkan_LoadLibrary fails before it opens the loader.
+    def test_a_turned_panel_is_refused_only_without_a_hook_that_turns_it(self):
+        # The driver's display surface has the identity transform only: the plane hook turns the picture
+        # (CU-TURN-1). Where it is missing, older or declines, SDL_Vulkan_LoadLibrary fails before it opens the
+        # loader, so the program takes its OpenGL ES path before it makes a window.
         for name, fail in (("sdl2", "return -1;"), ("sdl3", "return false;")):
             hunk = [h for h in self.patch(name)[KMS + "SDL_kmsdrmvulkan.c"]["hunks"]
-                    if any("KMSDRM_Thimsy_VulkanRefused()" in b for b in h[4])]
+                    if any("KMSDRM_Thimsy_VulkanRefused(_this)" in b for b in h[4])]
             self.assertEqual(len(hunk), 1, name)
             text = "\n".join(b[1:] for b in hunk[0][4])
-            self.assertLess(text.index("Vulkan already loaded"), text.index("KMSDRM_Thimsy_VulkanRefused()"), name)
-            self.assertIn(fail, text[text.index("KMSDRM_Thimsy_VulkanRefused()"):], name)
-            refused = self.body(name, "int KMSDRM_Thimsy_VulkanRefused(void)")
-            self.assertIn("KMSDRM_Thimsy_Rotation()", refused)
-            self.assertIn('SDL_getenv("THIMSY_TURN_COPY")', refused)
+            self.assertLess(text.index("Vulkan already loaded"), text.index("KMSDRM_Thimsy_VulkanRefused("), name)
+            self.assertIn(fail, text[text.index("KMSDRM_Thimsy_VulkanRefused("):], name)
+            refused = self.body(name, "int KMSDRM_Thimsy_VulkanRefused(SDL_VideoDevice *_this)")
+            self.assertIn("if (turned > 0 && !turns) {\n        turns = KMSDRM_Thimsy_CardTurns(_this) == 1;", refused, name)
             self.assertEqual(refused.count("SDL_SetError("), refused.count("return 1;"), name)
-        # The hook turns frames for the same value, with the same panel rotation.
-        turn = (PLANE / "src" / "core" / "turn.c").read_text(encoding="utf-8")
-        self.assertIn('strcmp(turn_copy_env, "1") != 0) return 0;', turn)
+            # The question is asked on a descriptor of its own, and nothing of it is left.
+            card = self.card(name)
+            asks = card[card.index("int KMSDRM_Thimsy_CardTurns("):]
+            asks = asks[:asks.index("\n}\n")]
+            steps = [asks.index(s) for s in ("KMSDRM_Thimsy_OpenCard(", "turns = KMSDRM_Thimsy_TurnFd(fd, THIMSY_TURN_ON);",
+                                             "    KMSDRM_Thimsy_TurnFd(fd, THIMSY_TURN_OFF);\n    close(fd);")]
+            self.assertEqual(steps, sorted(steps), name)
+
+    def test_the_hook_has_the_turn_before_the_driver_reads_the_modes(self):
+        for name in SERIES:
+            create = self.body(name, "int KMSDRM_Thimsy_VulkanCreateSurface(")
+            steps = [create.index(s) for s in (
+                "fd = KMSDRM_Thimsy_OpenVulkanCard(_this);", "copy = fcntl(fd, F_DUPFD_CLOEXEC, 3);",
+                "KMSDRM_Thimsy_TurnFd(copy, THIMSY_TURN_OFF);", "if (!turn_on(fd, copy)) {", "gpu = pick_gpu(",
+                "result = vk.AcquireDrmDisplay(gpu, copy, display);",
+                "if (hook_turn() > 0 && (s_vk.copy < 0 || KMSDRM_Thimsy_TurnFd(fd, THIMSY_TURN_ON) != 1)) {", "pick_mode(&vk, gpu, display")]
+            self.assertEqual(steps, sorted(steps), name)
+            both = self.body(name, "static int turn_on(int fd, int copy)")
+            for one in ("fd", "copy"):
+                self.assertIn("KMSDRM_Thimsy_TurnFd(%s, THIMSY_TURN_ON)" % one, both, name)
+            self.assertIn("return turned == 0 || (fd == 1 && copy == 1);", both, name)
+
+    def test_every_way_out_takes_the_turn_back(self):
+        # The hook's table is by number: one left behind would turn an OpenGL ES window that SDL turns itself.
+        for name in SERIES:
+            for fn in ("static void close_card(void)", "void KMSDRM_Thimsy_VulkanWindowGone(",
+                       "void KMSDRM_Thimsy_VulkanLetGo("):
+                body = self.body(name, fn)
+                self.assertLess(body.index("turn_off();"), body.index("KMSDRM_Thimsy_LeaveVulkanCard(s_vk.fd);"),
+                                (name, fn))
+            off = self.body(name, "static void turn_off(void)")
+            self.assertLess(off.index("s_vk.copy, THIMSY_TURN_OFF"), off.index("s_vk.fd, THIMSY_TURN_OFF"), name)
+            self.assertIn("s_vk.copy = -1;", off, name)  # a later window's copy may get the number
+            create = self.body(name, "int KMSDRM_Thimsy_VulkanCreateSurface(")
+            for var in ("copy", "fd"):  # every close in it, of either descriptor
+                closes = [m.start() for m in re.finditer(r"\n +close\(%s\);" % var, create)]
+                self.assertEqual(len(closes), 2, (name, var))
+                for at in closes:
+                    self.assertIn("KMSDRM_Thimsy_TurnFd(%s, THIMSY_TURN_OFF);" % var, create[at - 120:at], (name, var))
+            opened = self.card(name)
+            opened = opened[opened.index("int KMSDRM_Thimsy_OpenVulkanCard("):]
+            self.assertIn("KMSDRM_Thimsy_TurnFd(fd, THIMSY_TURN_OFF);", opened[:opened.index("\n}\n")], name)
+
+    def test_a_program_that_turns_itself_is_not_turned_twice(self):
+        # hakuX runs with THIMSY_SDL_ROTATE=0 and turns its own picture: nothing is registered for it. The session's
+        # THIMSY_TURN_COPY says that the hook turns the program all the same.
+        for name in SERIES:
+            turn = self.body(name, "static int hook_turn(void)")
+            off = turn[turn.index('!THIMSY_ParseBool(SDL_getenv("THIMSY_SDL_ROTATE"), 1)'):]
+            self.assertLess(off.index("return -1;"), off.index("return turned > 0 ? turned : 0;"), name)
+            for how in ('"1"', '"auto"'):
+                self.assertIn("SDL_strcmp(copy, %s) == 0" % how, off[:off.index("return -1;")], name)
+            on = self.body(name, "static int turn_on(int fd, int copy)")
+            self.assertLess(on.index("if (turned < 0) {\n        return 1;"), on.index("THIMSY_TURN_ON"), name)
+
+    def test_the_fallback_mode_is_the_panel_as_the_driver_sees_it(self):
+        for name in SERIES:
+            size = self.body(name, "static void mode_size(")
+            self.assertIn("THIMSY_LogicalSize(turned, mode->hdisplay, mode->vdisplay, &lw, &lh);", size, name)
+            pick = self.body(name, "static int pick_mode(")
+            self.assertIn("mode_size(&dispdata->original_mode, &sizes[1][0], &sizes[1][1]);", pick, name)
+            self.assertNotIn("hdisplay", pick, name)
+
+    def test_the_turn_values_are_the_hooks(self):
+        header = (PLANE / "include" / "thimsy" / "plane.h").read_text(encoding="utf-8")
+        want = dict(re.findall(r"(?m)^#define (THIMSY_TURN_\w+) (\d)$", header))
+        for name in SERIES:
+            have = dict(re.findall(r"(?m)^#define (THIMSY_TURN_\w+) (\d)$", new_file(name, KMS + "SDL_kmsdrm_thimsy.h")))
+            self.assertEqual(have, {k: want[k] for k in ("THIMSY_TURN_OFF", "THIMSY_TURN_ON", "THIMSY_TURN_SELF")}, name)
+
+    def test_sdl_says_that_it_turns_its_own_windows(self):
+        # THIMSY_TURN_COPY=auto turns every program that does not say so (a port's own SDL): Thimsy's does, for
+        # each descriptor it opens, unless its turn is off.
+        for name in SERIES:
+            own = new_file(name, KMS + "SDL_kmsdrm_thimsy.c")
+            own = own[own.index("void KMSDRM_Thimsy_TurnsItself(int fd)"):]
+            own = own[:own.index("\n}\n")]
+            for part in ('SDL_strcmp(copy, "auto") == 0', 'THIMSY_ParseBool(SDL_getenv("THIMSY_SDL_ROTATE"), 1)',
+                         "KMSDRM_Thimsy_TurnFd(fd, THIMSY_TURN_SELF)"):
+                self.assertIn(part, own, name)
+            lease = "\n".join(p.read_text(encoding="utf-8") for p in series_files(name) if "dual-screen-lease" in p.name)
+            self.assertIn("+    const int fd = KMSDRM_Thimsy_OpenCardFile(path, flags);\n+    KMSDRM_Thimsy_TurnsItself(fd);",
+                          lease, name)
 
     def test_joey64_is_not_refused_on_a_turned_panel(self):
         # Joey64 turns its own picture (CU-JOEY64-LINUX-12): joey64-run sets THIMSY_SDL_ROTATE=0
         # (test_joey64_first_run.py runs it), with which SDL's rotation, the one the refusal asks for,
-        # is 0; and its definitions ask for no copy of the plane hook's, the other reason to refuse.
+        # is 0; and its definition asks for no copy of the plane hook's, the other reason to refuse.
         run = (LINUX / "package" / "joey64" / "joey64-run").read_text(encoding="utf-8")
         self.assertRegex(run, r"(?m)^\tTHIMSY_SDL_ROTATE=0$")
         self.assertRegex(run, r"(?m)^\texport JOEY64_ROTATION THIMSY_SDL_ROTATE$")
@@ -500,9 +813,8 @@ class VulkanTest(unittest.TestCase):
             off = rotation[rotation.index('if (!THIMSY_ParseBool(SDL_getenv("THIMSY_SDL_ROTATE"), 1)) {'):]
             self.assertLess(off.index("r = 0;"), off.index("}"), name)
             self.assertLess(off.index("}"), off.index("s_rotation = r;"), name)
-        for d in ("joey64.json", "joey64-app.json"):
-            launches = json.loads((LINUX.parent / "mods" / "emulators" / d).read_text(encoding="utf-8"))["launch"]
-            self.assertEqual([e["rotation"]["mode"] for e in launches["linux"]], ["none"], d)
+        d = json.loads((LINUX.parent / "mods" / "emulators" / "joey64.json").read_text(encoding="utf-8"))
+        self.assertEqual([e["rotation"]["mode"] for e in d["launch"]["linux"]], ["none", "none"])   # a game, its library
 
     def test_environment_documented(self):
         header = new_file("sdl3", KMS + "SDL_kmsdrm_thimsy_vulkan.h")
@@ -593,7 +905,8 @@ class VulkanTest(unittest.TestCase):
             self.assertIn("buffer_id != 0", self.body(name, "static int swapchain_alive(void)"), name)
             gone = self.body(name, "void KMSDRM_Thimsy_VulkanWindowGone(")
             self.assertLess(gone.index("s_vk.busy = swapchain_alive();"), gone.index("s_vk.window = NULL;"), name)
-            self.assertIn("if (!s_vk.busy) {\n            KMSDRM_Thimsy_LeaveVulkanCard(s_vk.fd);", gone, name)
+            self.assertIn("if (!s_vk.busy) {\n            turn_off();\n            KMSDRM_Thimsy_LeaveVulkanCard(s_vk.fd);",
+                          gone, name)
             self.assertIn("if (!swapchain_alive()) {\n        close_card();",
                           self.body(name, "void KMSDRM_Thimsy_VulkanQuit("), name)
             self.assertIn("if (s_vk.window || s_vk.busy) {\n            KMSDRM_Thimsy_TakeVulkanCard(s_vk.fd);",

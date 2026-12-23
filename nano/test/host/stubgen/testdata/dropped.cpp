@@ -31,7 +31,7 @@ static int fileLocal() { return 1; }    // static: not stubbed
 FakeMenu::FakeMenu() {}
 FakeMenu::~FakeMenu() {}
 
-bool FakeMenu::drasticParkEnabled() const {
+bool FakeMenu::removedFeatureEnabled() const {
     if (internalOnly(1)) {
         return fileLocal() > 0;
     }

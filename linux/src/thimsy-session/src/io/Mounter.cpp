@@ -48,6 +48,7 @@ void splitMountOptions(const std::string& options, unsigned long* flags, std::st
     static const Flag kFlags[] = {
         {"ro", MS_RDONLY},     {"nosuid", MS_NOSUID},   {"nodev", MS_NODEV},     {"noexec", MS_NOEXEC},
         {"sync", MS_SYNCHRONOUS}, {"dirsync", MS_DIRSYNC}, {"noatime", MS_NOATIME}, {"nodiratime", MS_NODIRATIME},
+        {"nosymfollow", kNoSymFollow},
     };
     *flags = 0;
     data->clear();

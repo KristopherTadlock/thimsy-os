@@ -25,7 +25,8 @@
 #include <cutils/properties.h>
 
 #include "NanoJson.h"
-#include "NanoOrientToken.h"  // orienttoken::turnFor (parity item 20)
+#include "NanoOrientToken.h"  // orienttoken::gameTurn (parity item 20)
+#include "display/AccelKey.h"
 
 #include <errno.h>
 #include <poll.h>
@@ -33,6 +34,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -96,6 +98,21 @@ bool sendStageVerb(const std::string& path, const char* verb, bool logFailure) {
     return ok;
 }
 
+namespace {
+
+long long monotonicMs() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<long long>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
+}
+
+// How often a full backlog is tried again, and the longest answer taken (`status` is one packet of
+// about 200 bytes, more with a long ROM path).
+constexpr int kConnectRetryMs = 10;
+constexpr size_t kMaxAnswer = 1024;
+
+}  // namespace
+
 bool requestStageVerb(const std::string& path, const char* verb, int timeoutMs, std::string* reply) {
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof addr);
@@ -107,7 +124,19 @@ bool requestStageVerb(const std::string& path, const char* verb, int timeoutMs, 
     memcpy(addr.sun_path, path.data(), path.size());
     const int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd < 0) return false;
-    bool ok = connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof addr) == 0;
+    // One deadline for the whole call: a full backlog (the stage busy for a moment) and the answer share it.
+    const long long until = monotonicMs() + timeoutMs;
+    bool ok = false;
+    for (;;) {
+        ok = connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof addr) == 0;
+        if (ok || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) break;
+        const long long left = until - monotonicMs();
+        if (left <= 0) {
+            errno = EAGAIN;
+            break;
+        }
+        poll(nullptr, 0, static_cast<int>(std::min<long long>(left, kConnectRetryMs)));
+    }
     if (ok) {
         const size_t len = strlen(verb);
         ok = ::send(fd, verb, len, MSG_NOSIGNAL | MSG_DONTWAIT) == static_cast<ssize_t>(len);
@@ -123,9 +152,9 @@ bool requestStageVerb(const std::string& path, const char* verb, int timeoutMs, 
     p.revents = 0;
     int r;
     do {
-        r = poll(&p, 1, timeoutMs);
+        r = poll(&p, 1, static_cast<int>(std::max<long long>(until - monotonicMs(), 0)));
     } while (r < 0 && errno == EINTR);
-    char buf[128];
+    char buf[kMaxAnswer];
     const ssize_t n = r > 0 ? recv(fd, buf, sizeof buf, MSG_DONTWAIT) : -1;
     close(fd);
     if (n <= 0) {
@@ -155,16 +184,11 @@ void LinuxGamePause::setVerbSender(VerbSender sender) {
     verbSender_ = std::move(sender);
 }
 
-namespace {
-// The session's Accel module's turn (IIO-ACCEL; display/Display.h's kAccelTurnKey, whose header's
-// padd and colour includes this file does without): what a token of "auto" turns by.
-constexpr const char kAccelTurnKey[] = "sys.thimsy.accel.turn";
-}  // namespace
-
 // Parity item 20, section 6: turn the running program as the overlay hides. launch.json says how
 // it was launched (its rotation, rotation_mode, sdl_program, close); the new launch rotation is
 // the panel's plus the token's turn. RetroArch turns itself (THIMSY_ROTATION through the stage's
-// `ra` verb), Thimsy's SDL turns itself (`rotation <deg>` on overlay.sock, read at its next swap),
+// `ra` verb), Thimsy's SDL turns itself (`rotation <deg>` on overlay.sock, read at its next swap; for a
+// Vulkan window, whose turn is the plane hook's, the hook takes the same line, CU-TURN-7),
 // and a program that only took its turn at launch is turned by the hook's copy (`turn <delta>`,
 // the per-frame GPU work Q9 accepts for those programs until their next launch).
 bool LinuxGamePause::turnLive(const std::string& token) {
@@ -191,9 +215,8 @@ bool LinuxGamePause::turnLive(const std::string& token) {
     char pb[PROPERTY_VALUE_MAX] = {};
     property_get("ro.thimsy.device.panel.rotation", pb, "0");
     const int panel = atoi(pb);
-    const int panelTurn = panel == 90 || panel == 180 || panel == 270 ? panel : 0;
-    property_get(kAccelTurnKey, pb, "");
-    const int now = (panelTurn + android::orienttoken::turnFor(token, atoi(pb))) % 360;
+    property_get(display::kAccelTurnKey, pb, "");   // what a token of "auto" turns by
+    const int now = android::orienttoken::gameTurn(panel, token, atoi(pb));
     VerbSender sender;
     {
         std::lock_guard<std::mutex> lock(mu_);
@@ -221,7 +244,7 @@ bool LinuxGamePause::turnLive(const std::string& token) {
     return ok;
 }
 
-void LinuxGamePause::pause(const std::string& package, int pid, unsigned /*reasons*/) {
+void LinuxGamePause::pause(const std::string& package, unsigned /*reasons*/) {
     std::lock_guard<std::mutex> lock(mu_);
     if (paused_) return;   // one pause for any set of reasons
     paused_ = send("pause");
@@ -230,7 +253,6 @@ void LinuxGamePause::pause(const std::string& package, int pid, unsigned /*reaso
         return;
     }
     package_ = package;
-    pid_ = pid;
     gate(true);
     ALOGI("game pause: the stage holds %s (reason menu), gate closed", package.c_str());
 }
@@ -254,21 +276,20 @@ void LinuxGamePause::resumeLocked() {
     }
     paused_ = false;
     package_.clear();
-    pid_ = 0;
 }
 
-void LinuxGamePause::resumeTarget(const std::string& package, int pid) {
+void LinuxGamePause::resumeTarget(const std::string& package) {
     // Check and resume under one lock: releasing it between them would let
     // another thread resume this game and pause a different one, which
     // this call would then thaw -- the thing resumeTarget exists to prevent.
     std::lock_guard<std::mutex> lock(mu_);
-    if (!paused_ || package_ != package || pid_ != pid) return;   // not this game: leave it
+    if (!paused_ || package_ != package) return;   // not this game: leave it
     resumeLocked();
 }
 
-bool LinuxGamePause::held(const std::string& package, int pid) {
+bool LinuxGamePause::held(const std::string& package) {
     std::lock_guard<std::mutex> lock(mu_);
-    return paused_ && package_ == package && pid_ == pid;
+    return paused_ && package_ == package;
 }
 
 void LinuxGamePause::abandon(bool) {
@@ -276,12 +297,11 @@ void LinuxGamePause::abandon(bool) {
     if (!paused_) return;
     gate(false);       // the exit key, QUIT or SIGTERM must reach the game; no `resume` (GamePause.h)
     paused_ = false;
-    package_.clear();
-    pid_ = 0;          // the stage drops reason `menu` with the game's `close`; an abandon(false) after
+    package_.clear();  // the stage drops reason `menu` with the game's `close`; an abandon(false) after
                        // stopping finds nothing left
 }
 
-void LinuxGamePause::closeGame(const std::string& package, int pid) {
+void LinuxGamePause::closeGame(const std::string& package) {
     // Close Game / Close App closes at once (OA-80): the stage's `close now` kills the game's cgroup
     // with no QUIT, Esc or SIGTERM, so it does not save, as nano-144's terminate does. Not the ladder
     // (`close`), which the other exits keep. The stage drops reason `menu` with the game.
@@ -291,10 +311,9 @@ void LinuxGamePause::closeGame(const std::string& package, int pid) {
     }
     ALOGI("game pause: the stage kills %s at once (close now)", package.c_str());
     std::lock_guard<std::mutex> lock(mu_);
-    if (package_ == package && (pid <= 0 || pid_ == pid)) {
+    if (package_ == package) {
         paused_ = false;
         package_.clear();
-        pid_ = 0;
     }
 }
 

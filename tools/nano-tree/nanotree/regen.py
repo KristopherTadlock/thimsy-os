@@ -8,6 +8,7 @@ from .compose import Entries, dirty_nano, worktree_entries
 from .config import Layout, NanoTreeError, Upstream
 from .gitcache import ZERO, Cache, Fork
 from .patchfile import Patch, first_difference, sha256
+from .series import patch_at_rev
 
 
 def diff_args(cfg: Upstream) -> List[str]:
@@ -132,11 +133,21 @@ def warn_uncommitted(fork: Fork, cfg: Upstream, warn=_stderr, limit: int = 10) -
 
 
 def regen(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, check: bool = False,
-          force: bool = False, log=print, warn=_stderr) -> int:
+          force: bool = False, log=print, warn=_stderr, framework_of: Optional[str] = None) -> int:
+    """FRAMEWORK_OF: a revision whose patch's sections outside the Nano block replace the series', in
+    path order: how a merge from nano-144 whose import-patch stopped on conflicts takes that side's
+    framework changes (import-patch does it itself when it does not stop)."""
     data = read_patch(layout)
     patch = Patch.parse(data)
     before, block, after = patch.split_block(cfg.prefix)
-    new_block = build_block(layout, cfg, fork, cache, block)
+    extra: List[bytes] = []
+    if framework_of is not None:
+        incoming = patch_at_rev(fork, framework_of)
+        if incoming is None:
+            raise NanoTreeError("%s has no Thimsy patch" % framework_of)
+        before, incoming_block, after = Patch.parse(incoming).in_path_order().split_block(cfg.prefix)
+        extra.append(incoming_block)
+    new_block = build_block(layout, cfg, fork, cache, block, extra_blocks=extra)
     new_data = before + new_block + after
     warn_uncommitted(fork, cfg, warn)
     recorded = layout.read_block_sha()

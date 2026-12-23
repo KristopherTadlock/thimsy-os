@@ -44,6 +44,7 @@
 #include <vector>
 
 #include "NanoProxyKey.h"
+#include "NanoSharedFiles.h"
 #include "platform/seams/Http.h"
 
 namespace nanolinux {
@@ -268,35 +269,22 @@ inline Response download(const Request& req, const Transport& t, const std::stri
         r.status = Status::BadRequest;
         return r;
     }
-    const std::string part = path + ".part";
-    const int fd = open(part.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0) {
+    nanoshared::NewFile part(path, 0644, ".part");
+    if (!part.ok()) {
         r.status = Status::Io;
         return r;
     }
     bool ioError = false;
-    const ChunkFn sink = [fd, &ioError](const char* d, size_t n) {
-        while (n > 0) {
-            const ssize_t w = write(fd, d, n);
-            if (w < 0) {
-                if (errno == EINTR) continue;
-                ioError = true;
-                return false;
-            }
-            d += w;
-            n -= static_cast<size_t>(w);
-        }
-        return true;
+    const ChunkFn sink = [&part, &ioError](const char* d, size_t n) {
+        if (part.write(d, n)) return true;
+        ioError = true;
+        return false;
     };
     r = perform(req, t, sink, maxBytes, cancel, progress);
     if (ioError) r.status = Status::Io;
-    bool ok = r.ok();
-    if (ok && fsync(fd) != 0) ok = false;
-    if (close(fd) != 0) ok = false;
-    if (ok && rename(part.c_str(), path.c_str()) != 0) ok = false;
-    if (!ok) {
-        unlink(part.c_str());
-        if (r.ok()) r.status = Status::Io;
+    if (!r.ok()) return r;
+    if (!part.commit(/*sync=*/true)) {
+        r.status = Status::Io;
         return r;
     }
     if (progress) progress(r.bytes, r.bytes);

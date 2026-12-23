@@ -19,7 +19,7 @@ another path, the card is opened as upstream does.
 diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvideo.c
 --- a/src/video/kmsdrm/SDL_kmsdrmvideo.c
 +++ b/src/video/kmsdrm/SDL_kmsdrmvideo.c
-@@ -53,6 +53,42 @@
+@@ -53,6 +53,49 @@
  #ifdef SDL_THIMSY
  #include "SDL_kmsdrm_thimsy_osk.h"
  #endif
@@ -33,7 +33,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvid
 +   drmModeGetResources lists only that screen's connector, CRTC and planes. A program reaches the
 +   hook's own open() only when the hook is preloaded, so the card is asked of the hook by name first.
 +   Without the hook, without a lease, or for another path, the card is opened as upstream does. */
-+static int KMSDRM_Thimsy_OpenCard(const char *path, int flags)
++static int KMSDRM_Thimsy_OpenCardFile(const char *path, int flags)
 +{
 +    static int looked = 0;
 +    static int (*open_card)(const char *, int) = NULL;
@@ -58,11 +58,18 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvid
 +    }
 +    return open(path, flags);
 +}
++
++static int KMSDRM_Thimsy_OpenCard(const char *path, int flags)
++{
++    const int fd = KMSDRM_Thimsy_OpenCardFile(path, flags);
++    KMSDRM_Thimsy_TurnsItself(fd); /* a Vulkan surface takes that back (SDL_kmsdrm_thimsy_vulkan.c) */
++    return fd;
++}
 +#endif
  #include <dirent.h>
  #include <errno.h>
  #include <poll.h>
-@@ -121,7 +157,11 @@ static int get_driindex(void)
+@@ -121,7 +164,11 @@ static int get_driindex(void)
                          sizeof(device) - kmsdrm_dri_pathsize -
                              kmsdrm_dri_devnamesize);
  
@@ -74,7 +81,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvid
              if (drm_fd >= 0) {
                  devindex = SDL_atoi(device + kmsdrm_dri_pathsize +
                                      kmsdrm_dri_devnamesize);
-@@ -1465,7 +1505,11 @@ static bool KMSDRM_InitDisplays(SDL_VideoDevice *_this)
+@@ -1465,7 +1512,11 @@ static bool KMSDRM_InitDisplays(SDL_VideoDevice *_this)
                         kmsdrm_dri_cardpath, viddata->devindex);
  
      SDL_LogDebug(SDL_LOG_CATEGORY_VIDEO, "Opening device %s", viddata->devpath);
@@ -86,7 +93,7 @@ diff --git a/src/video/kmsdrm/SDL_kmsdrmvideo.c b/src/video/kmsdrm/SDL_kmsdrmvid
  
      if (viddata->drm_fd < 0) {
          result = SDL_SetError("Could not open %s", viddata->devpath);
-@@ -1571,7 +1615,11 @@ static bool KMSDRM_GBMInit(SDL_VideoDevice *_this, SDL_DisplayData *dispdata)
+@@ -1571,7 +1622,11 @@ static bool KMSDRM_GBMInit(SDL_VideoDevice *_this, SDL_DisplayData *dispdata)
  
      // Reopen the FD if we weren't able to drop master on the original one
      if (viddata->drm_fd < 0) {

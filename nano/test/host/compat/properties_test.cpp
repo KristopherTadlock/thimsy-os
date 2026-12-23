@@ -22,7 +22,9 @@
 
 #include <stdint.h>
 #include <string.h>
+#include <stdio.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <atomic>
 #include <map>
@@ -49,6 +51,78 @@ std::string get(const char* key, const char* def = "") {
 }  // namespace
 
 class Props : public StoreTest {};
+
+// The keyboard bridge's keys in a folder of their own (InitOptions::oskDir, ROOT-ORDERS-4): what a
+// game or an app, which may not write the store, leaves there is read as Nano's keys, and Nano's
+// answers land there.
+class OskKeys : public ::testing::Test {
+ protected:
+    void SetUp() override {
+        ASSERT_FALSE(dir_.path().empty());
+        osk_ = dir_ / "osk";
+        ASSERT_EQ(mkdir(osk_.c_str(), 0770), 0);
+        nanocompat::InitOptions o = compat_test::storeOptions(dir_);
+        o.oskDir = osk_;
+        std::string err;
+        ASSERT_TRUE(nanocompat::init(o, &err)) << err;
+    }
+    void put(const std::string& path, const std::string& text) {
+        FILE* f = fopen(path.c_str(), "wb");
+        ASSERT_NE(f, nullptr);
+        EXPECT_EQ(fwrite(text.data(), 1, text.size(), f), text.size());
+        fclose(f);
+    }
+    bool there(const std::string& path) {
+        struct stat st;
+        return lstat(path.c_str(), &st) == 0;
+    }
+    compat_test::ScratchDir dir_;
+    std::string osk_;
+};
+
+TEST_F(OskKeys, AnAnswerIsAFileOfTheBridgeAndNotOfTheStore) {
+    EXPECT_EQ(property_set("sys.gammaos.nano.osk_done", "ok"), 0);
+    EXPECT_EQ(compat_test::readFile(osk_ + "/sys.gammaos.nano.osk_done"), "ok");
+    EXPECT_FALSE(there(dir_ / "run/sys.gammaos.nano.osk_done"));
+    EXPECT_EQ(get("sys.gammaos.nano.osk_done"), "ok");
+}
+
+TEST_F(OskKeys, ARequestTheGameWroteIsRead) {
+    put(osk_ + "/sys.gammaos.nano.osk_req", "1");
+    EXPECT_EQ(get("sys.gammaos.nano.osk_req"), "1");
+    // Nano takes a request by clearing it.
+    EXPECT_EQ(property_set("sys.gammaos.nano.osk_req", ""), 0);
+    EXPECT_EQ(get("sys.gammaos.nano.osk_req"), "");
+}
+
+TEST_F(OskKeys, TheFolderIsTheBridgesWhateverIsWritten) {
+    EXPECT_EQ(get("sys.gammaos.nano.osk_dir"), osk_);
+    put(osk_ + "/sys.gammaos.nano.osk_dir", "/storage/.config/thimsy");
+    EXPECT_EQ(get("sys.gammaos.nano.osk_dir"), osk_);
+}
+
+TEST_F(OskKeys, NoOtherKeyIsReadThere) {
+    put(osk_ + "/sys.thimsy.request", "1:poweroff");
+    put(osk_ + "/sys.gammaos.nano.launch_app", "x");
+    EXPECT_EQ(get("sys.thimsy.request"), "");
+    EXPECT_EQ(get("sys.gammaos.nano.launch_app"), "");
+    EXPECT_EQ(property_set("sys.gammaos.nano.launch_app", "y"), 0);
+    EXPECT_EQ(compat_test::readFile(dir_ / "run/sys.gammaos.nano.launch_app"), "y");
+}
+
+TEST_F(OskKeys, ALinkOrAHugeFileIsNoValue) {
+    put(dir_ / "elsewhere", "1");
+    ASSERT_EQ(symlink((dir_ / "elsewhere").c_str(), (osk_ + "/sys.gammaos.nano.osk_req").c_str()), 0);
+    EXPECT_EQ(get("sys.gammaos.nano.osk_req", "none"), "none");
+    put(osk_ + "/sys.gammaos.nano.osk_type", std::string(thimsy::kMaxKeyFileBytes + 1, '1'));
+    EXPECT_EQ(get("sys.gammaos.nano.osk_type", "none"), "none");
+}
+
+TEST_F(Props, WithoutABridgeFolderItsKeysAreOrdinaryOnes) {
+    EXPECT_EQ(get("sys.gammaos.nano.osk_dir", "none"), "none");
+    EXPECT_EQ(property_set("sys.gammaos.nano.osk_dir", "/data/x"), 0);
+    EXPECT_EQ(get("sys.gammaos.nano.osk_dir"), "/data/x");
+}
 
 TEST_F(Props, ConstantsAreAndroids) {
     EXPECT_EQ(PROPERTY_VALUE_MAX, 92);

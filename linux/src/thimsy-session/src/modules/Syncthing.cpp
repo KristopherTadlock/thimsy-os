@@ -16,13 +16,18 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "io/Idmap.h"
+#include "io/LaunchViews.h"
 #include "io/Privileges.h"
 #include "io/Proc.h"
 #include "io/RunPaths.h"
+#include "thimsy/atomic_file.h"
 
 namespace thimsy {
 namespace session {
@@ -76,6 +81,32 @@ std::string folderProblem(const std::string& err) {
 }
 
 bool plannedExit(int code) { return code == 0 || code == 3; }
+
+UserCreds daemonCreds() {
+    UserCreds c;
+    c.uid = kSyncthingUid;
+    c.gid = kSyncthingGid;
+    c.groups = {kLibraryGid};
+    return c;
+}
+
+const char* const kProgramFolders[5] = {"/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/libexec"};
+
+std::vector<std::string> driveNames(const std::vector<LaunchDrive>& drives) {
+    std::vector<std::string> names;
+    for (const LaunchDrive& d : drives) names.push_back(d.path + " " + d.device);
+    return names;
+}
+
+bool newDrive(const std::vector<LaunchDrive>& now, std::vector<std::string>* known) {
+    const std::vector<std::string> names = driveNames(now);
+    auto has = [](const std::vector<std::string>& in, const std::string& name) {
+        return std::find(in.begin(), in.end(), name) != in.end();
+    };
+    known->erase(std::remove_if(known->begin(), known->end(), [&](const std::string& k) { return !has(names, k); }),
+                 known->end());
+    return std::any_of(names.begin(), names.end(), [&](const std::string& n) { return !has(*known, n); });
+}
 
 }  // namespace syncthing
 
@@ -271,24 +302,31 @@ std::string resolvConfUnder(const std::string& dir) {
     return r.compare(0, dir.size() + 1, dir + "/") == 0 ? r : std::string();
 }
 
-// The daemon's mount namespace (Syncthing.h): a slave of the session's, the pack mounted in it,
-// /storage/.config showing only the home (and the time zone link's file), /run/thimsy only the pack
-// (and resolv.conf if it lives there), /storage/thimsy read-only. Root without capabilities still
-// owns root's files (CU-SYNCTHING-7), so /dev shows only the few nodes a Go program needs, /sys is
+// The daemon's mount namespace (Syncthing.h): a slave of the session's, the pack mounted in it, its
+// views of what it syncs (io/LaunchViews.h), /storage/.config showing only the home (and the time
+// zone link's file), /run/thimsy only the pack (and resolv.conf if it lives there), /storage/thimsy
+// read-only, no program of the system's. /dev shows only the few nodes a Go program needs, /sys is
 // read-only without what is mounted under it, and /proc's kernel controls are read-only (the paths
 // a container runtime makes read-only).
-bool enterSandbox(std::string* err) {
+bool enterSandbox(const PreparedViews& views, std::string* err) {
     if (unshare(CLONE_NEWNS) != 0) return fail(err, "unshare");
     unsigned long slave = MS_REC;
     slave |= MS_SLAVE;
     if (::mount(nullptr, "/", nullptr, slave, nullptr) != 0) return fail(err, "make / a slave");
     if (!loopMount(kPackFile, kPackMount, err)) return false;
+    if (!applyLaunchViews(views, /*inNamespace=*/true, err)) return false;
     if (!coverKeeping("/storage/.config", {kHome, "/storage/.config/thimsy/localtime"}, err)) return false;
     std::vector<std::string> runKeep = {kPackMount};
     const std::string resolv = resolvConfUnder("/run/thimsy");
     if (!resolv.empty()) runKeep.push_back(resolv);
     if (!coverKeeping("/run/thimsy", runKeep, err)) return false;
     if (!readOnlyBind("/storage/thimsy", err)) return false;
+    // The launches' /tmp folders: nothing the daemon may write is left that a program could run from.
+    if (!readOnlyBind(kLaunchTmpRoot, err)) return false;
+    for (const char* dir : kProgramFolders) {
+        struct stat st;
+        if (stat(dir, &st) == 0 && !coverKeeping(dir, {}, err)) return false;
+    }
     // The pack is mounted by now, so the loop device is no longer needed. The kept nodes are binds
     // of /dev's own, with its mount's flags, so they work under the nodev tmpfs; the disks,
     // /dev/loop-control and the rest are gone.
@@ -302,10 +340,6 @@ bool enterSandbox(std::string* err) {
     return true;
 }
 
-// Nano's user (kRunAsNano); else uid 0 without any capability (io/Privileges.h). The home is
-// already the daemon's user's (prepare).
-bool dropToNano(std::string* err) { return dropPrivileges(kRunAsNano, kNanoUid, kNanoGid, err); }
-
 // ---- The system side -------------------------------------------------------------------------
 
 class SystemSyncthingIo : public SyncthingIo {
@@ -318,7 +352,8 @@ class SystemSyncthingIo : public SyncthingIo {
     }
 
     bool prepare(std::string* err) override {
-        // The home: the daemon's user's, 0700 (config.xml holds the API key and the GUI's sign-in).
+        // The home: nano's, 0700 (config.xml holds the API key, which Nano reads); the daemon's view
+        // shows it as its own.
         // It sits in /storage/.config/thimsy, where Nano's user can make a name and can rename or
         // replace an entry it owns, as it does this one after the first start. So the session gives
         // the name to no path-based chmod or chown: ownDir opens it without following a link and
@@ -329,7 +364,7 @@ class SystemSyncthingIo : public SyncthingIo {
         const std::string home = ctx_.path(kHome);
         const std::string config = home.substr(0, home.rfind('/'));
         if (!makeDirs(config, 0755)) return fail(err, "make " + config);
-        const bool asNano = kRunAsNano && !fake_;
+        const bool asNano = !fake_;
         if (!ownDir(home, asNano ? kNanoUid : geteuid(), asNano ? kNanoGid : getegid(), 0700, err)) return false;
         // The run folder holds the pid file root writes and the pack's mount point. /run/thimsy lets
         // nano make a name in it, and this runs long after Nano started (when the switch goes on),
@@ -354,9 +389,15 @@ class SystemSyncthingIo : public SyncthingIo {
             s.argv = daemonArgs(ctx_.tool("syncthing"), home);
         } else {
             s.argv = daemonArgs(std::string(kPackMount) + kBinaryInPack, home);
-            s.preExec = [](std::string* err) -> bool {
+            std::string whyNot;
+            const std::shared_ptr<PreparedViews> views = prepareViews(&whyNot);
+            if (!views) {
+                ctx_.log(whyNot);
+                return -1;
+            }
+            s.preExec = [views](std::string* err) -> bool {
                 std::string why;
-                if (!enterSandbox(&why) || !dropToNano(&why)) {
+                if (!enterSandbox(*views, &why) || !dropToUser(daemonCreds(), &why)) {
                     childSay(why);
                     *err = why;
                     return false;   // the child exits 126
@@ -401,6 +442,12 @@ class SystemSyncthingIo : public SyncthingIo {
 
     void clearPid() override { unlink(ctx_.path(kPidFile).c_str()); }
 
+    bool newDrive() override {
+        std::vector<MountInfo> mounts;
+        return !fake_ && readMounts(&mounts) &&
+               syncthing::newDrive(launchDrives(mounts, planSyncthingViews()), &drives_);
+    }
+
     void trimLog() override {
         const std::string path = ctx_.path(kLogFile);
         struct stat st;
@@ -413,8 +460,36 @@ class SystemSyncthingIo : public SyncthingIo {
  private:
     bool runDirIsOurs() const { return fake_ || trustedDir(ctx_.path(kRunDir), false, nullptr); }
 
+    bool readMounts(std::vector<MountInfo>* mounts) const {
+        std::string text;
+        if (!readFile("/proc/self/mountinfo", &text)) return false;
+        *mounts = parseMountInfo(text);
+        return true;
+    }
+
+    // What the daemon sees of /storage, made before the fork as a launch's is.
+    std::shared_ptr<PreparedViews> prepareViews(std::string* err) {
+        std::vector<MountInfo> mounts;
+        if (!readMounts(&mounts)) {
+            *err = "/proc/self/mountinfo cannot be read";
+            return nullptr;
+        }
+        if (!mountSys_) {
+            mountSys_ = makeRealMountSys();
+            viewNs_.reset(new ViewNamespaces(*mountSys_));
+        }
+        const LaunchViewPlan plan = planSyncthingViews();
+        drives_ = driveNames(launchDrives(mounts, plan));
+        ViewContext vc{realViewSys(), *mountSys_, *viewNs_, mounts, ctx_.path(kPrivateStageDir),
+                       [this](const std::string& line) { ctx_.log(line); }};
+        return prepareLaunchViews(vc, plan, err);
+    }
+
     Context& ctx_;
     const bool fake_;
+    std::unique_ptr<MountSys> mountSys_;       // made at the first start
+    std::unique_ptr<ViewNamespaces> viewNs_;   // uses mountSys_
+    std::vector<std::string> drives_;          // the running daemon's
 };
 
 }  // namespace
@@ -430,7 +505,7 @@ using namespace syncthing;
 SyncthingModule::SyncthingModule(std::unique_ptr<SyncthingIo> io) : io_(std::move(io)) {}
 
 void SyncthingModule::declare(Declarations& d) {
-    d.watch(kEnabledKey).watch(kRestartKey);
+    d.watch(kEnabledKey).watch(kRestartKey).watch(kDrivesKey);
 }
 
 bool SyncthingModule::start(Context& ctx) {
@@ -463,6 +538,7 @@ void SyncthingModule::stop(Context& ctx) {
     ctx.cancelTimer(kKillTimer);
     ctx.cancelTimer(kLeftoverTimer);
     ctx.cancelTimer(kLogTimer);
+    ctx.cancelTimer(kDriveTimer);
     if (pid_ > 0) {
         // The session is ending: the daemon shuts down on its own (it saves its state on SIGTERM).
         // Its pid file stays, so a session started again waits for it to end.
@@ -482,11 +558,15 @@ void SyncthingModule::onKeyChanged(Context& ctx, const std::string& key, const s
         evaluate(ctx);
         return;
     }
+    if (key == kDrivesKey) {
+        // A daemon that is not running gets its views when it starts.
+        if (pid_ > 0 && !stopping_ && io_->newDrive()) ctx.setTimerIn(kDriveTimer, kDriveRestartMs);
+        return;
+    }
     if (key == kRestartKey && value == "1") {
         ctx.store().set(kRestartKey, "0");   // so Nano's next 1 is a change again
         if (pid_ > 0 && !stopping_) {
-            restartAfterStop_ = true;
-            stopDaemon(ctx, "restart asked for");
+            restartDaemon(ctx, "restart asked for");
         } else if (pid_ > 0) {
             restartAfterStop_ = wanted_;   // stopping already: start again once it has ended
         } else if (wanted_ && leftover_ == 0) {
@@ -513,6 +593,10 @@ void SyncthingModule::onTimer(Context& ctx, int id) {
                 io_->trimLog();
                 ctx.setTimerIn(kLogTimer, kLogCheckMs);
             }
+            return;
+        case kDriveTimer:
+            // Looked at again: the drive may have gone, or the daemon have been started since.
+            if (pid_ > 0 && !stopping_ && io_->newDrive()) restartDaemon(ctx, "a drive was put in");
             return;
         case kLeftoverTimer:
             break;
@@ -583,6 +667,11 @@ void SyncthingModule::startDaemon(Context& ctx) {
     ctx.log("started the daemon (pid " + std::to_string(pid) + ")");
     publish(ctx, "running", "");
     ctx.setTimerIn(kLogTimer, kLogCheckMs);
+}
+
+void SyncthingModule::restartDaemon(Context& ctx, const std::string& why) {
+    restartAfterStop_ = true;
+    stopDaemon(ctx, why);
 }
 
 void SyncthingModule::stopDaemon(Context& ctx, const std::string& why) {

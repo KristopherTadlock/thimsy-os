@@ -173,8 +173,7 @@ class NanoStays(window.NanoRuns):
                 self.assertGreater(window.difference(before, said), 0.002, "no message is shown")
             self.assertEqual(self.of(run, "launch"), [])
             self.assertEqual(run.prop_now("sys.gammaos.nano.menu_active"), "1")
-            time.sleep(4)   # the message goes by itself
-            self.frames(run)
+            self.frames(run, 190)   # the message goes by itself, after 180 frames (showXmbMessage)
             self.same(before, self.picture(run, "stays fails 3 after"), "home: after the message")
             run.layout.write_props({"sys.thimsy.host.launch_error": ""})
             self.start_game(run)

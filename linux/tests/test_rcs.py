@@ -155,8 +155,8 @@ class World:
     """A fake root: /proc, /sys, /dev with fake disks, the overlay, fake tools."""
 
     PY_TOOLS = ["sfdisk", "mkfs.exfat", "thimsy-readfile"]
-    SH_TOOLS = ["mount", "umount", "e2fsck", "sync", "modprobe", "thimsy-prop",
-                "thimsy-padd", "amixer", "alsactl", "dd", "chown", "dropbear",
+    SH_TOOLS = ["mount", "umount", "e2fsck", "sync", "fsync", "modprobe", "thimsy-prop",
+                "thimsy-padd", "amixer", "alsactl", "dd", "chown", "chattr", "dropbear",
                 "dropbearkey", "tcpsvd", "dbus-daemon", "dbus-uuidgen", "bluetoothd", "flock",
                 "sha256sum", "thimsy-btagent", "bluealsa", "thimsy-btaudio"]
     # The trivial fakes: log the call (as rcs_fake_tool.log_call does), fail
@@ -170,8 +170,8 @@ note=
   printf '\n'; } >> "$THIMSY_FAKE_LOG"
 [ -n "$note" ] && exit 1
 case $tool in
-tcpsvd | umount)
-	# THIMSY_FAKE_FAIL=tcpsvd: it cannot listen; =umount: the unbind fails.
+tcpsvd | umount | fsync)
+	# THIMSY_FAKE_FAIL=tcpsvd: it cannot listen; =umount: the unbind fails; =fsync: a write error.
 	case " ${THIMSY_FAKE_FAIL:-} " in
 	*" $tool "*) exit 1 ;;
 	esac
@@ -182,6 +182,10 @@ mount)
 	*" mount-vfat "*) [ "$1 $2" = "-t vfat" ] && exit 32 ;;
 	*" mount-exfat "*) [ "$1 $2" = "-t exfat" ] && exit 32 ;;
 	esac
+	;;
+chattr)
+	# "chattr -i DIR": the tests' immutable folder is one its owner cannot write.
+	[ "$1" = -i ] && chmod u+w "$2"
 	;;
 sha256sum)
 	# the real one (the fake's directory is not on PATH)
@@ -659,7 +663,7 @@ class TestS00Base(WorldCase):
     def test_names_root_writes_later_are_made_before_nano_runs(self) -> None:
         self.w.mounted_root("179:19")
         (self.w.root / "tmp").mkdir(exist_ok=True)
-        os.symlink("../tmp/resolv.conf", str(self.w.root / "etc/resolv.conf"))
+        os.symlink("../run/resolv.conf", str(self.w.root / "etc/resolv.conf"))
         self.w.run(INITD + "/S00base", "start")
         for d, mode in (("run/thimsy/net", 0o755), ("tmp/dbus", 0o755), ("run/thimsy/ssh", 0o700)):
             self.assertTrue((self.w.root / d).is_dir(), d)
@@ -670,8 +674,8 @@ class TestS00Base(WorldCase):
             self.assertIn("LOCK=$R/run/thimsy/" + f,
                           (self.w.root / INITD / "deferred" / ("D15swap" if f[1] == "w" else "D50ssh")).read_text())
         self.assertIn("RUN_DIR=$R/run/thimsy/ssh\n", (self.w.root / INITD / "deferred/D50ssh").read_text())
-        # /etc/resolv.conf's file in /tmp (Buildroot's link), which wpa-action writes through
-        self.assertEqual(self.w.read("tmp/resolv.conf"), "")
+        # /etc/resolv.conf's file (30-permissions.sh's link), which wpa-action writes through
+        self.assertEqual(self.w.read("run/resolv.conf"), "")
         chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
         for c in chown:
             for a in c[1:]:
@@ -958,9 +962,13 @@ class TestS00Base(WorldCase):
         self.assertEqual((self.w.root / "run/thimsy/props/ro").stat().st_mode & 0o7777, 0o755)
         self.assertIn(["1000:1000", "/run/thimsy/update"], chown)
         self.assertEqual((self.w.root / "run/thimsy/update").stat().st_mode & 0o7777, 0o700)
-        # Nano's keyboard bridge for SDL games (CU-KEYBOARD-4).
-        self.assertIn(["1000:1000", "/run/thimsy/osk"], chown)
-        self.assertEqual((self.w.root / "run/thimsy/osk").stat().st_mode & 0o7777, 0o700)
+        # The settings a game reads (ROOT-ORDERS-3): root's, never given away.
+        self.assertEqual((self.w.root / "run/thimsy/game").stat().st_mode & 0o7777, 0o755)
+        self.assertFalse([c for c in chown if "/run/thimsy/game" in c])
+        # Nano's keyboard bridge for SDL games (CU-KEYBOARD-4): a game and an app write there too,
+        # through group library, and nobody else (ROOT-ORDERS-4).
+        self.assertIn(["1000:1003", "/run/thimsy/osk"], chown)
+        self.assertEqual((self.w.root / "run/thimsy/osk").stat().st_mode & 0o7777, 0o2770)
         for f in ("protected_regular", "protected_fifos"):
             self.assertEqual(self.w.read("proc/sys/fs/" + f), "2")
         # The kernel leaves these two off; nothing else in the image turns them on.
@@ -969,7 +977,7 @@ class TestS00Base(WorldCase):
 
     # Review C1: what a game writes as nano with HOME=/storage, in nano_owner's order. /storage
     # and /storage/.config are root's, so these are made by first_boot_tree and given to nano.
-    GAME_TREES = ["/storage/.config/ppsspp", "/storage/.config/scummvm", "/storage/.config/drastic",
+    GAME_TREES = ["/storage/.config/ppsspp", "/storage/.config/scummvm",
                   "/storage/.config/flycast", "/storage/.config/mupen64plus", "/storage/.config/yabasanshiro2",
                   "/storage/.config/seedlessds",
                   "/storage/.local", "/storage/.cache", "/storage/ports"]
@@ -1011,7 +1019,6 @@ class TestS00Base(WorldCase):
             self.assertEqual(homes, {"/storage"}, f.name)
             home = (d.get("config") or {}).get("home", "")
             paths = [home, (d.get("config") or {}).get("main", "")]
-            paths += list((d.get("folders") or {}).values())
             for b in d.get("bios") or []:
                 paths += [b.get("dir", ""), b.get("no_card_dir", "")]
             for path in paths:
@@ -1042,7 +1049,7 @@ class TestS00Base(WorldCase):
         cfg = self.w.root / "storage/.config/thimsy"
         for d in self.GAME_TREES:
             shutil.rmtree(str(self.w.root / d.lstrip("/")))
-        self.w.write("storage/.config/drastic/config/drastic.cfg", "roots\n")
+        self.w.write("storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini", "roots\n")
         (cfg / ".tree-v3").unlink()
         (cfg / ".tree-v1").write_text("", encoding="utf-8")
         (cfg / ".owner").write_text("2\n", encoding="utf-8")
@@ -1053,7 +1060,7 @@ class TestS00Base(WorldCase):
         for d in self.GAME_TREES:
             self.assertTrue((self.w.root / d.lstrip("/")).is_dir(), d)
             self.assertIn(d, owned)
-        self.assertEqual(self.w.read("storage/.config/drastic/config/drastic.cfg"), "roots\n")
+        self.assertEqual(self.w.read("storage/.config/ppsspp/PSP/SYSTEM/ppsspp.ini"), "roots\n")
         self.assertTrue((cfg / ".tree-v3").exists())
         self.assertFalse((cfg / ".tree-v1").exists())
         self.assertEqual((cfg / ".owner").read_text(encoding="utf-8"), "4\n")
@@ -1463,7 +1470,7 @@ class TestS00Base(WorldCase):
                   "ssh", "home/root/.ssh"):
             self.assertTrue((cfg / d).is_dir(), d)
         for d in ("storage/emulated/0/Android", "storage/.config/retroarch", "storage/thimsy",
-                  "storage/.config/ppsspp", "storage/.config/scummvm", "storage/.config/drastic",
+                  "storage/.config/ppsspp", "storage/.config/scummvm",
                   "storage/.config/flycast", "storage/.config/mupen64plus",
                   "storage/.config/yabasanshiro2",
                   "storage/.local/share", "storage/.cache", "storage/ports"):
@@ -2443,7 +2450,7 @@ class TestSshStatic(unittest.TestCase):
         bb = (LINUX / "board/common/busybox.fragment").read_text(encoding="utf-8")
         for opt in ("CONFIG_TCPSVD=y", "CONFIG_FEATURE_IPV6=y", "CONFIG_CRYPTPW=y",
                     "CONFIG_USE_BB_CRYPT=y", "CONFIG_USE_BB_CRYPT_SHA=y", "CONFIG_STTY=y",
-                    "CONFIG_MV=y", "CONFIG_FLOCK=y"):
+                    "CONFIG_MV=y", "CONFIG_FLOCK=y", "CONFIG_CP=y", "CONFIG_CHATTR=y", "CONFIG_FSYNC=y"):
             self.assertIn(opt, bb.splitlines())
 
     def test_helpers_checked_and_made_executable(self) -> None:
@@ -2465,14 +2472,18 @@ class TestSshStatic(unittest.TestCase):
 @needs_sh
 class TestD50Ssh(WorldCase):
     """OA-3: SSH follows ro.thimsy.build.type and persist.thimsy.ssh.enabled (dev on, release off
-    by default); tcpsvd runs dropbear -i per connection, behind ssh-gate unless
-    persist.thimsy.ssh.any_network=1; while it runs, /etc/shadow is bound from a copy with root's
-    hash (ssh/root.hash, else "thimsy")."""
+    by default); tcpsvd runs dropbear -i per connection, behind ssh-gate; while it runs,
+    /etc/shadow is bound from a copy with root's hash (ssh/root.hash, else "thimsy" in dev images
+    and a locked password in release images: CU-FIRST-IMAGE-8). The cases here have a key of the
+    user's own unless they say otherwise."""
 
     D50 = INITD + "/deferred/D50ssh"
+    KEYS_REL = "storage/.config/thimsy/home/root/.ssh/authorized_keys"
+    LOCKED = "root:*:19000:0:99999:7:::"
 
     def setUp(self) -> None:
         super().setUp()
+        self.w.write(self.KEYS_REL, "ssh-ed25519 AAAAC3Nz test\n")
         self.w.write("etc/shadow", IMAGE_SHADOW)
         (self.w.root / "run/thimsy/log").mkdir(parents=True, exist_ok=True)
         self.dropbear = posix(self.w.bin / "dropbear")
@@ -2560,8 +2571,94 @@ class TestD50Ssh(WorldCase):
                 for args in self.start(build_type, "1"):
                     self.assertNotIn("-s", args)
 
-    def test_default_password_in_the_bound_shadow(self) -> None:
+    def refused(self, build_type: Optional[str] = "release") -> None:
+        """A start with SSH on that is refused: no listener, no shadow, a warning, exit 1."""
+        self.build(build_type)
+        self.props(enabled="1")
+        self.w.write("dev/kmsg", "")
+        self.w.clear_calls()
+        r = self.w.run(self.D50, "start", check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual([c for c in self.w.calls() if c["tool"] == "tcpsvd"], [])
+        self.assertFalse((self.w.root / SHADOW_REL).exists())
+        self.assertIn("no SSH password and no key", self.w.read("dev/kmsg"))
+
+    def test_release_with_only_a_key_locks_the_password(self) -> None:
+        """CU-FIRST-IMAGE-8: the published password worked here, because the key counted as the
+        user's credential and the missing hash still meant "thimsy"."""
+        for build_type in ("release", None):
+            with self.subTest(build_type=build_type):
+                self.assertEqual(self.start(build_type, "1"), [self.lan()])
+                self.assertEqual(self.shadow().splitlines()[0], self.LOCKED)
+                self.assertNotIn(default_hash(), self.shadow())
+
+    def test_release_without_a_credential_does_not_start(self) -> None:
+        (self.w.root / self.KEYS_REL).unlink()
+        for build_type in ("release", None):
+            with self.subTest(build_type=build_type):
+                self.refused(build_type)
+
+    def test_release_usb_debugging_without_a_credential_does_not_start(self) -> None:
+        (self.w.root / self.KEYS_REL).unlink()
+        self.build("release")
+        self.w.write("storage/.config/thimsy/persist.props", "persist.thimsy.usb.debug=1\n")
+        self.w.clear_calls()
+        r = self.w.run(self.D50, "start", check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual([c for c in self.w.calls() if c["tool"] == "tcpsvd"], [])
+
+    def test_a_key_file_with_no_key_is_no_credential(self) -> None:
+        for text in ("", "\n \n", "# a comment\n\n  # another\n"):
+            with self.subTest(text=text):
+                self.w.write(self.KEYS_REL, text)
+                self.refused()
+
+    def test_a_key_on_the_last_line_without_newline_counts(self) -> None:
+        self.w.write(self.KEYS_REL, "# mine\nssh-ed25519 AAAAC3Nz last")
+        self.assertEqual(self.start("release", "1"), [self.lan()])
+
+    @needs_links
+    def test_a_linked_key_file_is_no_credential(self) -> None:
+        keys = self.w.root / self.KEYS_REL
+        elsewhere = self.w.root / "storage/emulated/0/keys"
+        elsewhere.parent.mkdir(parents=True, exist_ok=True)
+        elsewhere.write_text("ssh-ed25519 AAAAC3Nz planted\n", encoding="utf-8")
+        keys.unlink()
+        os.symlink(str(elsewhere), str(keys))
+        self.refused()
+
+    def test_the_published_hash_stored_is_no_credential(self) -> None:
+        self.w.write(HASH_REL, default_hash() + "\n")
         self.start("release", "1")
+        self.assertEqual(self.shadow().splitlines()[0], self.LOCKED)   # with a key: locked
+        (self.w.root / SHADOW_REL).unlink()
+        (self.w.root / self.KEYS_REL).unlink()
+        self.refused()
+
+    def test_release_with_only_a_password_starts(self) -> None:
+        (self.w.root / self.KEYS_REL).unlink()
+        h = sha512_crypt("mine", "$6$s4")
+        self.w.write(HASH_REL, h + "\n")
+        self.assertEqual(self.start("release", "1"), [self.lan()])
+        self.assertEqual(self.shadow().splitlines()[0], "root:%s:19000:0:99999:7:::" % h)
+
+    def test_dev_image_without_a_credential_starts_on_the_default(self) -> None:
+        (self.w.root / self.KEYS_REL).unlink()
+        self.assertEqual(self.start("dev", None), [self.lan()])
+        self.assertEqual(self.shadow().splitlines()[0],
+                         "root:%s:19000:0:99999:7:::" % default_hash())
+
+    def test_a_refused_start_unbinds_an_old_shadow(self) -> None:
+        self.start("release", "1")
+        (self.w.root / self.KEYS_REL).unlink()
+        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n"
+                     "tmpfs /etc/shadow tmpfs rw 0 0\n")
+        self.refused()
+        self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "umount"],
+                         [["/etc/shadow"]])
+
+    def test_default_password_in_the_bound_shadow(self) -> None:
+        self.start("dev", "1")
         lines = self.shadow().splitlines()
         self.assertEqual(lines[0], "root:%s:19000:0:99999:7:::" % default_hash())
         self.assertEqual(lines[1:], IMAGE_SHADOW.splitlines()[1:])
@@ -2632,7 +2729,7 @@ class TestD50Ssh(WorldCase):
         self.start("release", "1")
         self.assertEqual([c for c in self.w.calls() if c["tool"] == "mount"
                           and "/etc/shadow" in c["args"]], [])
-        self.assertTrue(self.shadow().startswith("root:" + default_hash() + ":"))
+        self.assertEqual(self.shadow().splitlines()[0], self.LOCKED)
 
     def test_roots_home_bound_when_turned_on_after_boot(self) -> None:
         """A release build with SSH off at boot left /root unbound; turning SSH on binds it, so
@@ -2757,8 +2854,8 @@ class TestSshGate(WorldCase):
 
     ALLOWED = [
         "10.1.2.3:51000", "10.255.255.255:1", "172.16.0.1:2", "172.20.1.1:2", "172.31.255.255:2",
-        "192.168.1.20:40000", "169.254.3.4:1", "127.0.0.1:5",
-        "[::1]:22", "[fd12:3456::1]:22", "[fc00::1]:22", "[fdff:ffff::9]:22",
+        "192.168.1.20:40000", "169.254.3.4:1",
+        "[fd12:3456::1]:22", "[fc00::1]:22", "[fdff:ffff::9]:22",
         "[fe80::1%wlan0]:22", "[FE80::ABCD%wlan0]:22", "[febf::1]:22",
         "[::ffff:192.168.0.5]:22", "[::ffff:10.0.0.7]:22",
         "10.0.0.1", "192.168.4.4",                  # no port
@@ -2770,6 +2867,36 @@ class TestSshGate(WorldCase):
         "[fc::1]:22", "[fe8::1]:22", "[::]:22", "[::ffff:8.8.8.8]:22", "[::2]:22",
         "8.8.8.8", "", "garbage", "[10.0.0.1]", "fe80::1",
     ]
+    # The device itself (ROOT-ORDERS-7): loopback in each form, and each address it has (OWN_V4, OWN_V6).
+    ITSELF = [
+        "127.0.0.1:5", "127.0.0.1", "127.9.8.7:5", "[::1]:22", "[::ffff:127.0.0.1]:22",
+        "192.168.1.5:40000", "192.168.1.5", "10.73.0.1:51000", "[::ffff:192.168.1.5]:40000",
+        "[fe80::aabb:ccff:fe01:203%wlan0]:40000", "[FE80::AABB:CCFF:FE01:203%wlan0]:40000",
+        "[fd12:3456::1:5]:40000",
+    ]
+    # /proc/net/fib_trie and if_inet6 of a device on 192.168.1.5 with the USB cable on.
+    OWN_V4 = """Main:
+  +-- 0.0.0.0/0 3 0 6
+     |-- 192.168.1.0
+        /24 link UNICAST
+Local:
+  +-- 0.0.0.0/0 3 0 6
+     +-- 127.0.0.0/8 2 0 2
+        |-- 127.0.0.0
+           /8 host LOCAL
+        |-- 127.0.0.1
+           /32 host LOCAL
+     |-- 10.73.0.1
+        /32 host LOCAL
+     +-- 192.168.1.0/24 2 0 2
+        |-- 192.168.1.5
+           /32 host LOCAL
+        |-- 192.168.1.255
+           /32 link BROADCAST
+"""
+    OWN_V6 = ("00000000000000000000000000000001 01 80 10 80       lo\n"
+              "fe80000000000000aabbccfffe010203 02 40 20 80    wlan0\n"
+              "fd123456000000000000000000010005 02 40 00 80    wlan0\n")
 
     def setUp(self) -> None:
         super().setUp()
@@ -2778,6 +2905,8 @@ class TestSshGate(WorldCase):
         self.w.write("storage/.config/thimsy/persist.props",
                      "persist.thimsy.ssh.enabled=1\npersist.thimsy.usb.debug=1\n")
         self.w.write("run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now", "1")
+        self.w.write("proc/net/fib_trie", self.OWN_V4)
+        self.w.write("proc/net/if_inet6", self.OWN_V6)
 
     def gate(self, addr: Optional[str], local: Optional[str] = None,
              extra: Optional[Dict[str, str]] = None) -> bool:
@@ -2815,9 +2944,31 @@ class TestSshGate(WorldCase):
             with self.subTest(addr=addr):
                 self.assertFalse(self.gate(addr))
 
+    def test_the_device_itself_is_refused(self) -> None:
+        """A game or an app cannot log in as root from the inside, on any address of the device's,
+        whatever the switches say."""
+        for extra in ({}, {"THIMSY_SSH_REACH": "any"}):
+            for addr in self.ITSELF:
+                with self.subTest(addr=addr, extra=extra):
+                    self.assertFalse(self.gate(addr, "192.168.1.5:22", extra))
+        self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=dev\n")
+        self.w.write("storage/.config/thimsy/persist.props", "")
+        self.assertFalse(self.gate("127.0.0.1:5"))
+        # A neighbour whose address only starts as the device's does is admitted.
+        self.assertTrue(self.gate("192.168.1.50:40000"))
+        self.assertTrue(self.gate("192.168.1.255:40000"))   # there, but not the device's
+        self.assertTrue(self.gate("[fd12:3456::1:6]:40000"))
+
+    def test_without_the_devices_addresses_nobody_is_admitted(self) -> None:
+        for gone, addr in (("fib_trie", "192.168.1.20:40000"), ("if_inet6", "[fd12:3456::1]:22")):
+            with self.subTest(gone=gone):
+                self.assertTrue(self.gate(addr))
+                (self.w.root / "proc/net" / gone).unlink()
+                self.assertFalse(self.gate(addr))
+
     def test_parity14_debugging_gates(self) -> None:
         # The cable's peer needs USB Debugging; a Wi-Fi peer needs Wireless
-        # Debugging on a trusted network; loopback is the device itself.
+        # Debugging on a trusted network.
         cable = "10.73.0.1:22"
         self.assertTrue(self.gate("10.73.0.2:51000", cable))
         self.assertTrue(self.gate("[::ffff:10.73.0.2]:51000", "[::ffff:10.73.0.1]:22"))
@@ -2827,7 +2978,6 @@ class TestSshGate(WorldCase):
         self.assertTrue(self.gate("192.168.1.20:40000"))
         self.w.write("run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now", "0")
         self.assertFalse(self.gate("192.168.1.20:40000"))
-        self.assertTrue(self.gate("127.0.0.1:5"))
         self.w.write("storage/.config/thimsy/persist.props",
                      "persist.thimsy.ssh.enabled=0\npersist.thimsy.usb.debug=0\n")
         self.w.write("run/thimsy/props/sys.thimsy.ssh.wifi_trusted_now", "1")
@@ -2904,7 +3054,7 @@ class TestSshPasswd(WorldCase):
         self.passwd("--stdin", stdin=b"s3cret pass\n")
         self.assertEqual(self.stored(), sha512_crypt("s3cret pass", "$6$FakeSalt") + "\n")
         self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "cryptpw"],
-                         [["-m", "sha512"]])
+                         [["-m", "sha512", "-S", default_hash().split("$")[2]], ["-m", "sha512"]])
         self.assertNotIn("s3cret", self.w.log.read_text(encoding="utf-8"))
         for f in (self.w.root / "storage").rglob("*"):
             if f.is_file():
@@ -2938,6 +3088,37 @@ class TestSshPasswd(WorldCase):
                 self.assertNotEqual(r.returncode, 0)
                 self.assertEqual(self.stored(), old)
 
+    def test_a_release_image_never_takes_the_published_password(self) -> None:
+        """CU-FIRST-IMAGE-8. No build.props counts as release."""
+        self.passwd("--stdin", stdin=b"first\n")
+        old = self.stored()
+        for props in (None, "ro.thimsy.build.type=release\n"):
+            if props:
+                self.w.write("usr/share/thimsy/build.props", props)
+            r = self.passwd("--stdin", stdin=b"thimsy\n", check=False)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn(b"public", r.stderr)
+            self.assertEqual(self.stored(), old)
+
+    def test_a_dev_image_keeps_no_hash_of_the_published_password(self) -> None:
+        """A dev image takes it, as its default: stored under a new salt, it was a password of the
+        user's own to the release image the device is updated to, and SSH opened there with it."""
+        for before in (None, b"first\n"):
+            with self.subTest(before=before):
+                self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=dev\n")
+                if before:
+                    self.passwd("--stdin", stdin=before)
+                r = self.passwd("--stdin", stdin=b"thimsy\n")
+                self.assertIn(b"back to the default", r.stdout)
+                self.assertFalse((self.w.root / HASH_REL).exists())
+                # The update to a release image: no password, no key, so no SSH.
+                self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=release\n")
+                self.w.write("storage/.config/thimsy/persist.props", "persist.thimsy.ssh.enabled=1\n")
+                self.w.clear_calls()
+                r = self.w.run(TestD50Ssh.D50, "start", check=False)
+                self.assertEqual(r.returncode, 1)
+                self.assertEqual([c for c in self.w.calls() if c["tool"] == "tcpsvd"], [])
+
     def test_running_ssh_takes_it_at_once(self) -> None:
         self.w.write("etc/shadow", IMAGE_SHADOW)
         self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n"
@@ -2945,9 +3126,46 @@ class TestSshPasswd(WorldCase):
         self.passwd("--stdin", stdin=b"swordfish\n")
         self.assertEqual(self.w.read(SHADOW_REL).splitlines()[0],
                          "root:%s:19000:0:99999:7:::" % sha512_crypt("swordfish", "$6$FakeSalt"))
+        self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=dev\n")
         self.passwd("--default")
         self.assertEqual(self.w.read(SHADOW_REL).splitlines()[0],
                          "root:%s:19000:0:99999:7:::" % default_hash())
+
+    def test_default_on_a_release_image(self) -> None:
+        """CU-FIRST-IMAGE-8: there is no default there. The password is locked, with a key and
+        without one."""
+        self.w.write("etc/shadow", IMAGE_SHADOW)
+        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n"
+                     "tmpfs /etc/shadow tmpfs rw 0 0\n")
+        self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=release\n")
+        self.w.write(TestD50Ssh.KEYS_REL, "ssh-ed25519 AAAAC3Nz test\n")
+        self.passwd("--stdin", stdin=b"swordfish\n")
+        self.passwd("--default")
+        self.assertEqual(self.w.read(SHADOW_REL).splitlines()[0], TestD50Ssh.LOCKED)
+        (self.w.root / TestD50Ssh.KEYS_REL).unlink()
+        self.passwd("--stdin", stdin=b"swordfish\n")
+        self.w.write("dev/kmsg", "")
+        self.passwd("--default")
+        self.assertEqual(self.w.read(SHADOW_REL).splitlines()[0], TestD50Ssh.LOCKED)
+        self.assertIn("nobody can log in until one is set", self.w.read("dev/kmsg"))
+
+    def test_a_new_password_after_default_works_at_once(self) -> None:
+        """Release image, no key, over SSH: --default, then a new password. The listener and the
+        bound shadow stay, so the session's switches are still true and port 22 takes the new one."""
+        self.w.write("etc/shadow", IMAGE_SHADOW)
+        self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=release\n")
+        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n"
+                     "tmpfs /etc/shadow tmpfs rw 0 0\n")
+        pidfile = self.w.root / "run/thimsy/ssh/tcpsvd.pid"
+        self.passwd("--stdin", stdin=b"first\n")
+        self.w.write("run/thimsy/ssh/tcpsvd.pid", "4242\n")   # the listener's; stop_pidfile removes it
+        self.passwd("--default")
+        self.assertEqual([c for c in self.w.calls() if c["tool"] == "umount"], [])
+        self.assertTrue(pidfile.exists())
+        self.passwd("--stdin", stdin=b"second\n")
+        self.assertTrue(pidfile.exists())
+        self.assertEqual(self.w.read(SHADOW_REL).splitlines()[0],
+                         "root:%s:19000:0:99999:7:::" % sha512_crypt("second", "$6$FakeSalt"))
 
     def test_ssh_off_writes_no_shadow(self) -> None:
         self.passwd("--stdin", stdin=b"swordfish\n")
@@ -4657,6 +4875,8 @@ class TestPostBuild(unittest.TestCase):
         self.assertEqual(tab.count("ttyS2::respawn:/sbin/getty -L ttyS2 1500000 vt100"), 1)
         self.assertEqual(os.readlink(str(target / "etc/localtime")),
                          "/storage/.config/thimsy/localtime")
+        # Not in /tmp, Buildroot's place for it: a game or an app has its own (ROOT-ORDERS-2).
+        self.assertEqual(os.readlink(str(target / "etc/resolv.conf")), "/run/resolv.conf")
         # /root stays a directory (Buildroot's device table has "/root d 700"; S00base
         # bind-mounts root's home over it), even where an earlier build made it a link.
         self.assertTrue((target / "root").is_dir())

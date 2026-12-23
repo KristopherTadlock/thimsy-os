@@ -28,8 +28,11 @@ this again offline loses nothing --resolve found.
 
 --at TIME (with --resolve and one --core per core) is for a core whose binary is not
 in the cache (or gave no hash; never a bundled core or one Android does not build): the buildbot builds the head of the core's branch every night, so the
-commit Android's binary was built from is the newest one on that branch at the hour
-the nightly was built. TIME is that hour (ISO 8601, UTC; the lock's nightlies of
+commit Android's binary was built from is the branch's head at the hour the nightly
+was built. That is read along the branch's own line, each commit's first parent back
+from today's head: GitHub's list of a branch's commits by date also holds the commits
+that came in with a merge, from before it was merged, so the newest by date can be one
+the branch did not have yet (FBNeo's was upstream's, without the libretro folder). TIME is that hour (ISO 8601, UTC; the lock's nightlies of
 2026-12-05 were built between about 05:00 and 08:00 UTC, so 2026-12-05T05:00:00Z
 leaves out a commit the nightly may not have had). The commit is looked up on GitHub
 and its source is written as <lock file>@<sha256>~at:<TIME>, so the file says it was
@@ -131,7 +134,7 @@ HEADER = """\
 # scripts/core_sources.py; don't edit. Columns: core, repository, commit, source.
 # commit: a full commit; short:<hash> until --resolve looks it up (network);
 # pending:<reason> when none could be read. source: <lock file>@<sha256>, or "-";
-# ~at:<time> after it: the commit is the newest on the core's branch at the hour the
+# ~at:<time> after it: the commit is the head the core's branch had at the hour the
 # buildbot built that file (--at), not read from the binary.
 """
 
@@ -231,19 +234,37 @@ def resolve_short(repo: str, short: str, timeout: float = 20.0) -> Optional[str]
     return sha if FULL_RE.match(sha) and sha.startswith(short) else None
 
 
+LINE_PAGES = 60   # of 100 commits each: a branch's line this long back is not looked at
+
+
 def commit_at(repo: str, branch: Optional[str], when: str, timeout: float = 20.0) -> Optional[str]:
-    """The newest commit of BRANCH (the repository's default branch when None) in REPO at
-    WHEN (ISO 8601), from GitHub's API."""
+    """The head BRANCH (the repository's default branch when None) in REPO had at WHEN (ISO
+    8601, UTC): the first commit no newer than WHEN on the branch's own line, its first
+    parents back from the head. A merged branch's commits, second parents, are not on it."""
     if branch is None:
         info = github_api(repo, "", timeout)
         branch = info.get("default_branch") if isinstance(info, dict) else None
         if not branch:
             return None
-    data = github_api(repo, "/commits?sha=%s&until=%s&per_page=1"
-                      % (urllib.parse.quote(branch, safe=""), urllib.parse.quote(when, safe="")),
-                      timeout)
-    sha = data[0].get("sha", "") if isinstance(data, list) and data else ""
-    return sha if FULL_RE.match(sha) else None
+    known: Dict[str, Tuple[str, Optional[str]]] = {}   # commit -> (date, first parent)
+    sha: Optional[str] = branch
+    for _ in range(LINE_PAGES):
+        data = github_api(repo, "/commits?sha=%s&per_page=100" % urllib.parse.quote(sha, safe=""), timeout)
+        if not isinstance(data, list) or not data:
+            return None
+        for c in data:
+            parents = c.get("parents") or []
+            known[c["sha"]] = (c["commit"]["committer"]["date"], parents[0]["sha"] if parents else None)
+        if sha == branch:
+            sha = data[0]["sha"]   # the head comes first
+        while sha in known:
+            date, parent = known[sha]
+            if date <= when:   # both are UTC, YYYY-MM-DDTHH:MM:SSZ
+                return sha if FULL_RE.match(sha) else None
+            if parent is None:
+                return None
+            sha = parent
+    return None
 
 
 def compute(lock: Dict[str, Tuple[str, Optional[str]]], cache: str,

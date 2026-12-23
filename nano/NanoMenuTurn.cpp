@@ -35,9 +35,9 @@ float sDrmRotMat[4] = {1.0f, 0.0f, 0.0f, 1.0f}; // identity
 
 // Reproduce the logical->panel "install" matrix that NanoMenu::initShaders()
 // computes from the DRM orientation + flip props, for callers that draw
-// DRM-direct but never construct a NanoMenu (the drastic single-panel
-// composite). The arithmetic is canvasturn::installMatrix: the rotated cases bake the GL y-up
-// correction into the matrix, the 0-degree case applies the same PRIME Y-flip that
+// DRM-direct before or without a NanoMenu's shaders. The arithmetic is canvasturn::installMatrix:
+// the rotated cases bake the GL y-up correction into the matrix, the 0-degree case applies the same
+// PRIME Y-flip that
 // drmSetupZeroCopy does, and the user flips negate row 0 (H) / row 1 (V).
 void drmBuildInstallMatrix(float out[4], int degrees) {
     // degrees < 0 means "use the panel install orientation". A caller can pass

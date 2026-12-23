@@ -82,13 +82,13 @@ class Ratchets(unittest.TestCase):
 
 
 # --- The seam's frozen-API rule (B.6) ----------------------------------------------------------------
-# drastic-nano, gammaos-nano-scrape, the host tests and the other binaries built from Nano's files
+# gammaos-nano-scrape, the host tests and the other binaries built from Nano's files
 # never call nanoplat::install(), so nothing they compile may include NanoPlatform.h or name
-# nanoplat::, directly or through a header. The set is read from nano/Android.bp: the filegroup
-# drastic_nano_shared_srcs, and every C or C++ module but gammaos-nano itself (the design names
-# gammaos-nano-scrape and the cc_test_host modules; the fuzzers, the other binaries and the static
-# libraries do not install a platform either).
-FROZEN_FILEGROUPS = ("drastic_nano_shared_srcs",)
+# nanoplat::, directly or through a header. The set is read from nano/Android.bp: every C or C++
+# module but gammaos-nano itself (the design names gammaos-nano-scrape and the cc_test_host
+# modules; the fuzzers, the other binaries and the static libraries do not install a platform
+# either).
+FROZEN_FILEGROUPS = ()
 FROZEN_TYPES = ("cc_binary", "cc_binary_host", "cc_test", "cc_test_host", "cc_fuzz", "cc_library",
                 "cc_library_static", "cc_library_shared", "cc_benchmark")
 SEAM_MODULE = "gammaos-nano"
@@ -156,7 +156,7 @@ class FrozenApi(unittest.TestCase):
         bp = Blueprint.load(os.path.join(NANO, "Android.bp"))
         roots = frozen_sources(bp, _nano_files(NANO))
         # The set is what the design names, at least.
-        for f in ("NanoMenuDrm.cpp", "NanoScraper.cpp", "NanoJson.cpp", "test/unit/NanoJson_test.cpp"):
+        for f in ("NanoScraper.cpp", "NanoJson.cpp", "test/unit/NanoJson_test.cpp"):
             self.assertIn(f, roots)
         hits = seam_users(NANO, bp, roots)
         self.assertEqual(hits, [], "files built into binaries that never call nanoplat::install() reach "
@@ -176,10 +176,10 @@ class FrozenApi(unittest.TestCase):
             with open(p, "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)
 
-        put("Android.bp", 'filegroup { name: "drastic_nano_shared_srcs", srcs: ["Shared.cpp"] }\n'
-                          'cc_binary { name: "gammaos-nano", srcs: ["main.cpp", "Shared.cpp"] }\n'
+        put("Android.bp", 'cc_binary { name: "gammaos-nano", srcs: ["main.cpp", "Shared.cpp"] }\n'
                           'cc_test_host { name: "t", srcs: ["test/unit/*_test.cpp"] }\n'
-                          'cc_binary { name: "gammaos-nano-scrape", srcs: ["Scrape.cpp"] }\n')
+                          'cc_binary { name: "gammaos-nano-scrape", srcs: ["Scrape.cpp"] }\n'
+                          'cc_library_static { name: "shared", srcs: ["Shared.cpp"] }\n')
         put("main.cpp", '#include "NanoPlatform.h"\nint main() { nanoplat::get(); }\n')
         put("Shared.cpp", '#include "Shared.h"\n')
         put("Shared.h", '#pragma once\n#include "sub/Deep.h"\n')

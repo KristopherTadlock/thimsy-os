@@ -71,6 +71,18 @@
  *   docked          the docked ARC: the game on VP0 (HDMI), the panel's VP1 off: the menu on
  *                   Cluster0 for VP0 at the TV's size, Nano allocating the AFBC set
  *   docked_busy     Cluster0 still shown by the other CRTC: never taken, path (c)
+ * A game on a plane that rotates (Thimsy's SDL on the ARC-D's Cluster0, its primary off; overlay.md
+ * 3.3), on a fake that checks each commit as the driver would:
+ *   cluster_menu    the overlay attaches; the Quick Menu comes up on Esmart0 in its linear set, above
+ *                   the game, and goes; the game's rotation is never touched
+ *   cluster_menu_put_back  path (d): Nano's frame on the primary and the game's plane off in one
+ *                   commit, and both back at hide
+ *   cluster_rescue  the CPU Quick Menu over it
+ *   cluster_shader  a global shader's scanout buffer in the game's AFBC modifier on Cluster0
+ *   cluster_bfi     Black Frame Insertion there: the black is an AFBC buffer too
+ *   cluster_shot    the Screenshot tile: the picture upright, the panel's sizes swapped
+ *   menu_stale_rotation  the menu's plane left rotated by a program before: put to rights
+ *
  *   target          a custom preset: `target composition`, and `target surface` after Apply To
  *                   changes, on overlay.sock
  *
@@ -83,12 +95,55 @@
  *                   running a second time, the game's old ids still name its framebuffers
  *   retarget_bfi    the same with Black Frame Insertion: the first flip after BFI starts again goes to
  *                   the kernel, so the lost lease is found, and BFI runs on the new one
+ *   retarget_atomic  an atomic program on a landscape panel, twice: the client caps, which the kernel keeps
+ *                   with the open file, are set on each new lease
+ *   retarget_turn_fd, retarget_turn_fd_copy, retarget_turn_fd_small  a Vulkan program whose turn the hook
+ *                   owns, by the plane, by the copy, and with images smaller than the mode; both of its
+ *                   numbers of the card go to the new lease
+ *   retarget_turn_legacy  RetroArch's legacy calls, turned by the plane
+ *   retarget_turn_self  an OpenGL ES window that Thimsy's SDL turns with its own plane: its flip names the
+ *                   framebuffer alone, which no longer lights the plane; its whole state again does
+ *
+ * The turn the hook owns (DECISIONS.md CU-TURN-1; shell/turn_kms.c), on an ARC-D in small (a 480x640 panel,
+ * a primary that turns nothing, Cluster0 that turns AFBC). The program is a Vulkan driver's display: it
+ * registers its descriptor, reads a landscape mode, tests each image and names the primary in every commit:
+ *   turn_fd_plane_90, _180, _270  its own buffers on Cluster0 with the right rotation, the primary off
+ *   turn_fd_primary_rotates  a primary that turns: the same plane, nothing taken off
+ *   turn_fd_test_only  a test's answer is the commit's, and it changes nothing that is shown
+ *   turn_fd_test_draws_nothing  tests of new images while the copy is shown: no draw, the ring as it was
+ *   turn_fd_test_other_mode  a test of another mode: the frames shown keep theirs
+ *   turn_fd_refused_copy  Cluster0 refuses in a test, or later in a commit: the turned copy, in the same call
+ *   turn_fd_busy_other_crtc, turn_fd_not_in_lease, turn_fd_width, turn_fd_linear_swapchain  the copy where
+ *                   no plane is free, listed, able at that width, or takes the buffer
+ *   turn_fd_ebusy   a commit behind a pending one: EBUSY for the program, no copy
+ *   turn_fd_new_swapchain  another size and kind of buffer, asked again
+ *   turn_fd_reused_number, turn_fd_two_numbers  the descriptor's number and its file
+ *   turn_fd_menu, turn_fd_shader, turn_fd_bfi, turn_fd_shot  each over a program with no EGL display
+ *   turn_fd_bfi_banner  a banner over it, the program stalled: BFI's repeats go to the plane that turns it
+ *   turn_fd_shader_unturned, turn_fd_shot_unturned  the same where nothing is turned (a monitor)
+ *   turn_fd_live    `rotation` during the game: the next frame, by the plane, fitted; and by the copy
+ *   turn_fd_live_unturned  the same on a landscape panel, and back
+ *   turn_fd_copy_fails  no plane and no copy: the commit fails, nothing is shown sideways
+ *   turn_fd_path_plane, turn_fd_path_copy  THIMSY_TURN_PATH
+ *   turn_fd_fence   IN_FENCE_FD goes with the frame, to the plane or before the copy
+ *   turn_fd_handles  no buffer handle, framebuffer or blob is left behind
+ *   turn_fd_getcrtc, turn_fd_in_formats, turn_fd_view  what the program is told
+ *   turn_fd_vulkan_leaves  THIMSY_TURN_OFF and the cap: the plane given back, an OpenGL ES window next
+ *   turn_legacy_plane, turn_legacy_restore, turn_legacy_declined  RetroArch's legacy calls
+ *   turn_auto_bundled, turn_auto_self  THIMSY_TURN_COPY=auto
+ *   turn_auto_live, turn_auto_self_live  a live `rotation` there: the copy's for the port's own SDL, the
+ *                   program's for Thimsy's
+ *   turn_unturned_passthrough  a landscape panel: the program's requests as they are
  *
  * Per-app Screen Orientation's live turn (parity item 20):
  *   turn_live       a program launched unturned: `turn 270` starts the hook's fitted copy, `turn 0`
  *                   stops it; `rotation <deg>` is thimsy_plane_rotation's answer; Thimsy's SDL's
  *                   thimsy_plane_turn_copy starts and stops the same copy
  *   turn_live_port  a hook port whose live delta cancels its launch turn keeps the fitted copy
+ *   turn_live_geometry, turn_live_scaled
+ *                   an atomic game whose plane scales its frame, with a custom shader and without: the
+ *                   turned copy is the mode's size with its own rectangle, also when the hook shows it
+ *                   again with the game paused, and `turn 0` puts the game's rectangle back
  *
  * Nano's keyboard (DECISIONS.md CU-KEYBOARD; the bridge itself is tests/osk_test.c's):
  *   osk_overlay_gone  the overlay goes away (overlay.sock closes) with its keyboard up for the game:
@@ -111,6 +166,8 @@
  *                   bfi.enable off and on eight times under a running game (layer, ctm): neither the
  *                   hook's thread nor the game commits behind the other's pending commit
  *   bfi_rescue_link a connected rescue link with no menu shown leaves BFI running
+ *   bfi_banner      a banner on its own plane over the running game leaves BFI running, its frames
+ *                   carried by BFI's commits, a stalled game's repeats too; the pause gate stops BFI
  *   bfi_fence       an atomic game whose commits set OUT_FENCE_PTR: none is held (each fence is
  *                   written at the call), BFI stays off for the launch
  */
@@ -159,6 +216,10 @@ static int s_tests, s_failed;
 #define EVENT DRM_MODE_PAGE_FLIP_EVENT
 #define ASYNC DRM_MODE_PAGE_FLIP_ASYNC
 #define CRTC 40u
+/* The card of a game whose descriptor no file is behind. The fake keeps the client caps per open file, so
+ * no other descriptor may ever get this number, not for a moment: the kernel hands out the lowest free one,
+ * and 10 was within reach of the buffers' that the overlay is sent. */
+#define GAME_FD 900
 #define BFI_HANDLES 128 /* the memfd or file behind a game's fd covers this many dumb buffers' windows */
 
 static char s_dir[512];
@@ -455,7 +516,7 @@ typedef struct {
 static void game_buffers(game* g, uint32_t w, uint32_t h) {
     int i;
     memset(g, 0, sizeof(*g));
-    g->fd = 10; /* the fake device answers any fd */
+    g->fd = GAME_FD; /* the fake device answers any fd */
     g->w = w;
     g->h = h;
     g->gbm = gbm_create_device(g->fd);
@@ -473,17 +534,17 @@ static void game_buffers(game* g, uint32_t w, uint32_t h) {
     }
 }
 
-static void game_start(game* g, uint32_t w, uint32_t h) {
+static void game_start_at(game* g, uint32_t w, uint32_t h, int swapped) {
     drmModeModeInfo mode;
     uint32_t conn = 70;
     int i;
     memset(g, 0, sizeof(*g));
-    g->fd = 10; /* the fake device answers any fd */
+    g->fd = GAME_FD; /* the fake device answers any fd */
     g->w = w;
     g->h = h;
     g->gbm = gbm_create_device(g->fd);
     fk_egl_make_game_current();
-    eglSwapBuffers(fk_egl_display(), fk_egl_game_surface()); /* the hook learns the display */
+    if (swapped) eglSwapBuffers(fk_egl_display(), fk_egl_game_surface()); /* the hook learns the display */
     for (i = 0; i < 2; i++) {
         struct drm_mode_create_dumb cd;
         uint32_t handles[4] = {0, 0, 0, 0}, pitches[4] = {0, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
@@ -502,6 +563,8 @@ static void game_start(game* g, uint32_t w, uint32_t h) {
     mode.vrefresh = 60;
     drmModeSetCrtc(g->fd, CRTC, g->fbs[0], 0, 0, &conn, 1, &mode);
 }
+
+static void game_start(game* g, uint32_t w, uint32_t h) { game_start_at(g, w, h, 1); }
 
 static int game_flip(game* g, int i, uint32_t flags) {
     eglSwapBuffers(fk_egl_display(), fk_egl_game_surface());
@@ -998,7 +1061,7 @@ static void write_custom_bundle(const char* target) {
 static void atomic_game_start(game* g, uint32_t w, uint32_t h) {
     int i;
     memset(g, 0, sizeof(*g));
-    g->fd = 10;
+    g->fd = GAME_FD;
     g->w = w;
     g->h = h;
     g->gbm = gbm_create_device(g->fd);
@@ -1150,21 +1213,21 @@ static void scenario_output_filter(void) {
     setenv("THIMSY_OUTPUT", "HDMI-A-1", 1);
     dev_arc_docked(0);
     add_outputs(1);
-    res = drmModeGetResources(10);
+    res = drmModeGetResources(GAME_FD);
     CHECK(res != NULL && res->count_connectors == 1 && res->connectors[0] == 71,
           "docked: only HDMI-A-1 is listed (%d connectors)", res ? res->count_connectors : -1);
     CHECK(res != NULL && res->count_crtcs == 2 && res->crtcs[0] == CRTC && res->crtcs[1] == VP1,
           "the CRTCs are left as they are (the game's encoder pick and the menu's CRTC index read them)");
     drmModeFreeResources(res);
     CHECK(fk_connector_probes() == 0, "the filter reads the connectors without a probe");
-    c = drmModeGetConnector(10, 70);
+    c = drmModeGetConnector(GAME_FD, 70);
     CHECK(c != NULL && c->connection == DRM_MODE_DISCONNECTED && c->count_modes == 0 && c->encoder_id == 0,
           "the panel's connector reads disconnected, with no modes");
     drmModeFreeConnector(c);
-    c = drmModeGetConnectorCurrent(10, 70);
+    c = drmModeGetConnectorCurrent(GAME_FD, 70);
     CHECK(c != NULL && c->connection == DRM_MODE_DISCONNECTED, "the same without a probe");
     drmModeFreeConnector(c);
-    c = drmModeGetConnector(10, 71);
+    c = drmModeGetConnector(GAME_FD, 71);
     CHECK(c != NULL && c->connection == DRM_MODE_CONNECTED && c->count_modes == 2, "the TV's connector as it is");
     drmModeFreeConnector(c);
     CHECK(fk_connector_probes() == 2, "only the game's own calls probed");
@@ -1201,12 +1264,12 @@ static void scenario_stack(void) {
     setenv("THIMSY_OUTPUT", "DSI-1", 1);
     setenv("THIMSY_OUTPUT_BELOW", "DSI-2", 1);
     dev_two_panels();
-    res = drmModeGetResources(10);
+    res = drmModeGetResources(GAME_FD);
     CHECK(res != NULL && res->count_connectors == 1 && res->connectors[0] == 70, "the game sees the top panel's connector alone");
     CHECK(res != NULL && res->count_crtcs == 2, "and both CRTCs");
     drmModeFreeResources(res);
     memset(&mode, 0, sizeof(mode));
-    c = drmModeGetConnector(10, 70);
+    c = drmModeGetConnector(GAME_FD, 70);
     CHECK(c != NULL && c->count_modes == 1 && c->modes[0].hdisplay == 640 && c->modes[0].vdisplay == 960,
           "one mode, both panels stacked (%d modes, %ux%u)", c ? c->count_modes : -1, c ? c->modes[0].hdisplay : 0,
           c ? c->modes[0].vdisplay : 0);
@@ -1215,36 +1278,36 @@ static void scenario_stack(void) {
           c ? c->modes[0].vrefresh : 0, c ? c->modes[0].name : "");
     if (c != NULL) mode = c->modes[0];
     drmModeFreeConnector(c);
-    c = drmModeGetConnector(10, 72);
+    c = drmModeGetConnector(GAME_FD, 72);
     CHECK(c != NULL && c->connection == DRM_MODE_DISCONNECTED, "the lower panel's connector is hidden");
     drmModeFreeConnector(c);
     /* A later read that lists no modes has no entry for the stacked one (review of #85, round 2: it
      * was written into the read's first mode whatever the read held). */
     fk_connector_no_modes(70, 1);
-    c = drmModeGetConnectorCurrent(10, 70);
+    c = drmModeGetConnectorCurrent(GAME_FD, 70);
     CHECK(c != NULL && c->count_modes == 0 && c->modes == NULL, "a read with no modes is left as it is");
     drmModeFreeConnector(c);
     fk_connector_no_modes(70, 0);
-    c = drmModeGetConnectorCurrent(10, 70);
+    c = drmModeGetConnectorCurrent(GAME_FD, 70);
     CHECK(c != NULL && c->count_modes == 1 && c->modes[0].vdisplay == 960, "and the next read shows the stacked mode again");
     drmModeFreeConnector(c);
     errno = 0;
-    CHECK(drmSetClientCap(10, DRM_CLIENT_CAP_ATOMIC, 1) == -1 && errno == EOPNOTSUPP && !fk_cap_atomic(),
+    CHECK(drmSetClientCap(GAME_FD, DRM_CLIENT_CAP_ATOMIC, 1) == -1 && errno == EOPNOTSUPP && !fk_cap_atomic(),
           "the atomic cap is refused: the stacked view is legacy");
 
     fk_log_clear();
     game_buffers(&g, 640, 960);
     conn = 70;
-    CHECK(drmModeSetCrtc(10, CRTC, g.fbs[0], 0, 0, &conn, 1, &mode) == 0, "the game's mode set of the stacked mode");
+    CHECK(drmModeSetCrtc(GAME_FD, CRTC, g.fbs[0], 0, 0, &conn, 1, &mode) == 0, "the game's mode set of the stacked mode");
     at = log_find("setcrtc", 0, "crtc=40 ", "640x480");
     CHECK(at >= 0 && strstr(fk_log_line(at), " y=") == NULL, "the top panel shows the frame's top half: '%s'", fk_log());
     CHECK(log_find("setcrtc", 0, "crtc=45 ", "640x480 @60 y=480") >= 0, "the lower panel its bottom half: '%s'", fk_log());
     fk_log_clear();
-    CHECK(drmModePageFlip(10, CRTC, g.fbs[1], EVENT, UD) == 0, "a flip");
+    CHECK(drmModePageFlip(GAME_FD, CRTC, g.fbs[1], EVENT, UD) == 0, "a flip");
     CHECK(log_find("flip", 0, "crtc=40 ", "flags=0x1") >= 0, "the top flips with the game's event: '%s'", fk_log());
     CHECK(log_find("flip", 0, "crtc=45 ", "flags=0x0 ud=(nil)") >= 0, "the lower one too, with no event: '%s'", fk_log());
     fk_log_clear();
-    CHECK(drmModeSetCrtc(10, CRTC, 0, 0, 0, NULL, 0, NULL) == 0, "the game turns its CRTC off");
+    CHECK(drmModeSetCrtc(GAME_FD, CRTC, 0, 0, 0, NULL, 0, NULL) == 0, "the game turns its CRTC off");
     CHECK(log_find("setcrtc", 0, "crtc=45 ", "fb=0") >= 0, "and the lower panel's goes off with it: '%s'", fk_log());
     no_violations();
 }
@@ -1262,16 +1325,16 @@ static void stack_mismatch(int caps_first) {
     fk_add_connector(73, DRM_MODE_CONNECTOR_DSI, 3, 1);
     fk_add_connector_mode(73, 480, 640, 60, 1);
     if (caps_first)
-        CHECK(drmSetClientCap(10, DRM_CLIENT_CAP_ATOMIC, 1) == 0 && fk_cap_atomic(),
+        CHECK(drmSetClientCap(GAME_FD, DRM_CLIENT_CAP_ATOMIC, 1) == 0 && fk_cap_atomic(),
               "the atomic cap is the game's before it has read the device: the panels do not stack");
-    res = drmModeGetResources(10);
+    res = drmModeGetResources(GAME_FD);
     CHECK(res != NULL && res->count_connectors == 1 && res->connectors[0] == 70, "the game sees the top panel's connector");
     drmModeFreeResources(res);
-    c = drmModeGetConnector(10, 70);
+    c = drmModeGetConnector(GAME_FD, 70);
     CHECK(c != NULL && c->count_modes == 1 && c->modes[0].vdisplay == 480, "the top panel's own mode (%ux%u)",
           c ? c->modes[0].hdisplay : 0, c ? c->modes[0].vdisplay : 0);
     drmModeFreeConnector(c);
-    CHECK(drmSetClientCap(10, DRM_CLIENT_CAP_ATOMIC, 1) == 0 && fk_cap_atomic(), "the atomic cap is the game's again");
+    CHECK(drmSetClientCap(GAME_FD, DRM_CLIENT_CAP_ATOMIC, 1) == 0 && fk_cap_atomic(), "the atomic cap is the game's again");
     no_violations();
 }
 
@@ -1287,13 +1350,13 @@ static void scenario_stack_caps_first(void) {
     setenv("THIMSY_OUTPUT_BELOW", "DSI-2", 1);
     dev_two_panels();
     errno = 0;
-    CHECK(drmSetClientCap(10, DRM_CLIENT_CAP_ATOMIC, 1) == -1 && errno == EOPNOTSUPP && !fk_cap_atomic(),
+    CHECK(drmSetClientCap(GAME_FD, DRM_CLIENT_CAP_ATOMIC, 1) == -1 && errno == EOPNOTSUPP && !fk_cap_atomic(),
           "the atomic cap is refused before the game has read the device: its panels stack");
     CHECK(fk_connector_probes() == 0, "decided without a probe: the panels' modes were there");
-    res = drmModeGetResources(10);
+    res = drmModeGetResources(GAME_FD);
     CHECK(res != NULL && res->count_connectors == 1 && res->connectors[0] == 70, "the game sees the top panel's connector alone");
     drmModeFreeResources(res);
-    c = drmModeGetConnector(10, 70);
+    c = drmModeGetConnector(GAME_FD, 70);
     CHECK(c != NULL && c->count_modes == 1 && c->modes[0].hdisplay == 640 && c->modes[0].vdisplay == 960,
           "with the stacked mode (%ux%u)", c ? c->modes[0].hdisplay : 0, c ? c->modes[0].vdisplay : 0);
     drmModeFreeConnector(c);
@@ -1317,10 +1380,10 @@ static void scenario_stack_busy(void) {
     setenv("THIMSY_OUTPUT", "DSI-1", 1);
     setenv("THIMSY_OUTPUT_BELOW", "DSI-2", 1);
     dev_two_panels();
-    res = drmModeGetResources(10);
+    res = drmModeGetResources(GAME_FD);
     drmModeFreeResources(res);
     memset(&mode, 0, sizeof(mode));
-    c = drmModeGetConnector(10, 70);
+    c = drmModeGetConnector(GAME_FD, 70);
     CHECK(c != NULL && c->count_modes == 1 && c->modes[0].vdisplay == 960, "the stacked mode");
     if (c != NULL && c->count_modes == 1) mode = c->modes[0];
     drmModeFreeConnector(c);
@@ -1329,21 +1392,21 @@ static void scenario_stack_busy(void) {
     cd.width = 640;
     cd.height = 960;
     cd.bpp = 32;
-    drmIoctl(10, DRM_IOCTL_MODE_CREATE_DUMB, &cd);
+    drmIoctl(GAME_FD, DRM_IOCTL_MODE_CREATE_DUMB, &cd);
     handles[0] = cd.handle;
     pitches[0] = cd.pitch;
-    drmModeAddFB2(10, 640, 960, DRM_FORMAT_XRGB8888, handles, pitches, offsets, &third, 0);
+    drmModeAddFB2(GAME_FD, 640, 960, DRM_FORMAT_XRGB8888, handles, pitches, offsets, &third, 0);
     snprintf(fb0, sizeof(fb0), "fb=%u ", (unsigned)g.fbs[0]);
     snprintf(fb1, sizeof(fb1), "fb=%u ", (unsigned)g.fbs[1]);
-    CHECK(drmModeSetCrtc(10, CRTC, g.fbs[0], 0, 0, &conn, 1, &mode) == 0, "the game's mode set of the stacked mode");
+    CHECK(drmModeSetCrtc(GAME_FD, CRTC, g.fbs[0], 0, 0, &conn, 1, &mode) == 0, "the game's mode set of the stacked mode");
     CHECK(fk_plane_fb(41) == g.fbs[0], "both panels show the first frame");
 
     /* The game goes on flipping: its next frame goes to both panels, and the refused one is never
      * put back over it. */
     fk_log_clear();
     fk_flip_busy(VP1, 1);
-    CHECK(drmModePageFlip(10, CRTC, g.fbs[1], EVENT, UD) == 0, "the game's flip goes through: the refusal is the hook's to deal with");
-    CHECK(drmModePageFlip(10, CRTC, g.fbs[0], EVENT, UD) == 0, "the game's next flip");
+    CHECK(drmModePageFlip(GAME_FD, CRTC, g.fbs[1], EVENT, UD) == 0, "the game's flip goes through: the refusal is the hook's to deal with");
+    CHECK(drmModePageFlip(GAME_FD, CRTC, g.fbs[0], EVENT, UD) == 0, "the game's next flip");
     sleep_ms(200);
     CHECK(fk_plane_fb(41) == g.fbs[0], "the lower panel keeps the newer frame: '%s'", fk_log());
 
@@ -1351,7 +1414,7 @@ static void scenario_stack_busy(void) {
      * refused too, with no event and without touching the top CRTC. */
     fk_log_clear();
     fk_flip_busy(VP1, 2);
-    CHECK(drmModePageFlip(10, CRTC, g.fbs[1], EVENT, UD) == 0, "a flip whose lower half is refused");
+    CHECK(drmModePageFlip(GAME_FD, CRTC, g.fbs[1], EVENT, UD) == 0, "a flip whose lower half is refused");
     for (i = 0; i < 150 && fk_plane_fb(41) != g.fbs[1]; i++) sleep_ms(20);
     CHECK(fk_plane_fb(41) == g.fbs[1], "the lower panel gets the frame once the game has stopped: '%s'", fk_log());
     sleep_ms(200);
@@ -1364,10 +1427,10 @@ static void scenario_stack_busy(void) {
           "the top CRTC had the game's one flip alone: '%s'", fk_log());
 
     /* Two flips refused in a row, then the game stops: the frame sent again is the newer one. */
-    CHECK(drmModePageFlip(10, CRTC, g.fbs[0], EVENT, UD) == 0 && fk_plane_fb(41) == g.fbs[0], "a flip that reaches both panels");
+    CHECK(drmModePageFlip(GAME_FD, CRTC, g.fbs[0], EVENT, UD) == 0 && fk_plane_fb(41) == g.fbs[0], "a flip that reaches both panels");
     fk_flip_busy(VP1, 2);
-    CHECK(drmModePageFlip(10, CRTC, g.fbs[1], EVENT, UD) == 0, "a flip whose lower half is refused");
-    CHECK(third != 0 && drmModePageFlip(10, CRTC, third, EVENT, UD) == 0, "and the next one's too");
+    CHECK(drmModePageFlip(GAME_FD, CRTC, g.fbs[1], EVENT, UD) == 0, "a flip whose lower half is refused");
+    CHECK(third != 0 && drmModePageFlip(GAME_FD, CRTC, third, EVENT, UD) == 0, "and the next one's too");
     for (i = 0; i < 150 && fk_plane_fb(41) != third; i++) sleep_ms(20);
     sleep_ms(200);
     CHECK(fk_plane_fb(41) == third, "the lower panel ends on the newer frame: '%s'", fk_log());
@@ -1376,8 +1439,8 @@ static void scenario_stack_busy(void) {
      * give the id to another buffer). */
     fk_log_clear();
     fk_flip_busy(VP1, 1);
-    CHECK(drmModePageFlip(10, CRTC, g.fbs[0], EVENT, UD) == 0, "another flip whose lower half is refused");
-    CHECK(drmModeRmFB(10, g.fbs[0]) == 0, "the game removes that framebuffer");
+    CHECK(drmModePageFlip(GAME_FD, CRTC, g.fbs[0], EVENT, UD) == 0, "another flip whose lower half is refused");
+    CHECK(drmModeRmFB(GAME_FD, g.fbs[0]) == 0, "the game removes that framebuffer");
     sleep_ms(200);
     at = log_find("rmfb", 0, "fb=", NULL);
     CHECK(at >= 0 && log_find("flip", at, "crtc=45 ", fb0) < 0, "a removed framebuffer is not sent again: '%s'", fk_log());
@@ -1390,10 +1453,10 @@ static void scenario_output_gone(void) {
     setenv("THIMSY_OUTPUT", "HDMI-A-1", 1);
     dev_arc_docked(0);
     add_outputs(0); /* the TV went between the launch and the game's start */
-    res = drmModeGetResources(10);
+    res = drmModeGetResources(GAME_FD);
     CHECK(res != NULL && res->count_connectors == 2, "an unplugged output hides nothing (%d)", res ? res->count_connectors : -1);
     drmModeFreeResources(res);
-    c = drmModeGetConnector(10, 70);
+    c = drmModeGetConnector(GAME_FD, 70);
     CHECK(c != NULL && c->connection == DRM_MODE_CONNECTED && c->count_modes == 2, "the panel shows: the game lights it");
     drmModeFreeConnector(c);
     no_violations();
@@ -1406,10 +1469,10 @@ static void scenario_output_none(void) {
     dev_arc_docked(0);
     add_outputs(1);
     fk_log_clear();
-    res = drmModeGetResources(10);
+    res = drmModeGetResources(GAME_FD);
     CHECK(res != NULL && res->count_connectors == 2, "no THIMSY_OUTPUT: every connector");
     drmModeFreeResources(res);
-    c = drmModeGetConnector(10, 70);
+    c = drmModeGetConnector(GAME_FD, 70);
     CHECK(c != NULL && c->connection == DRM_MODE_CONNECTED, "untouched");
     drmModeFreeConnector(c);
     CHECK(fk_log_count("getconnector-current") == 0, "and not even read: '%s'", fk_log());
@@ -1535,7 +1598,7 @@ static void scenario_colour_atomic(void) {
     dev_h700();
     fk_crtc_colour(CRTC, 0);
     add_outputs(1);
-    drmSetClientCap(10, DRM_CLIENT_CAP_ATOMIC, 1); /* the game is an atomic one */
+    drmSetClientCap(GAME_FD, DRM_CLIENT_CAP_ATOMIC, 1); /* the game is an atomic one */
     game_buffers(&g, 640, 480);
     c = drmModeGetConnector(g.fd, 70); /* the game picks the panel's preferred mode */
     CHECK(c != NULL && c->count_modes == 2 && c->modes[0].vrefresh == 60, "the panel's 60 Hz mode");
@@ -1924,24 +1987,24 @@ static void scenario_turn(void) {
     turn_env("90");
     dev_arc_portrait();
     /* The game's view: a landscape panel, with the mode's own refresh. */
-    c = drmModeGetConnector(10, 70);
+    c = drmModeGetConnector(GAME_FD, 70);
     CHECK(c && c->count_modes == 1 && c->modes[0].hdisplay == 640 && c->modes[0].vdisplay == 480 &&
               c->modes[0].htotal == 640 + 45 && c->modes[0].vtotal == 480 + 160 && c->modes[0].vrefresh == 60 &&
               strcmp(c->modes[0].name, "640x480") == 0,
           "the connector lists the panel's mode turned: %ux%u '%s'", c ? c->modes[0].hdisplay : 0,
           c ? c->modes[0].vdisplay : 0, c ? c->modes[0].name : "");
-    crtc = drmModeGetCrtc(10, CRTC);
+    crtc = drmModeGetCrtc(GAME_FD, CRTC);
     CHECK(crtc && crtc->mode.hdisplay == 640 && crtc->mode.vdisplay == 480 && crtc->width == 640 && crtc->height == 480,
           "the CRTC's mode reads landscape too");
     if (crtc) drmModeFreeCrtc(crtc);
     /* An atomic game's MODE_ID blob from that mode holds the real one. */
-    if (c && drmModeCreatePropertyBlob(10, &c->modes[0], sizeof(c->modes[0]), &blob) == 0 &&
-        (b = drmModeGetPropertyBlob(10, blob)) != NULL) {
+    if (c && drmModeCreatePropertyBlob(GAME_FD, &c->modes[0], sizeof(c->modes[0]), &blob) == 0 &&
+        (b = drmModeGetPropertyBlob(GAME_FD, blob)) != NULL) {
         memcpy(&back, b->data, sizeof(back));
         CHECK(b->length == sizeof(back) && back.hdisplay == 480 && back.vdisplay == 640 && strcmp(back.name, "480x640") == 0,
               "the kernel gets the real mode: %ux%u", back.hdisplay, back.vdisplay);
         drmModeFreePropertyBlob(b);
-        drmModeDestroyPropertyBlob(10, blob);
+        drmModeDestroyPropertyBlob(GAME_FD, blob);
     } else {
         CHECK(0, "a mode blob is made");
     }
@@ -1961,6 +2024,27 @@ static void scenario_turn(void) {
           "every flip shows one of three turned buffers (%d distinct):\n%s", distinct, fk_log());
     CHECK(log_count_with("addfb", " 480x640") == 3, "three turned buffers, made once:\n%s", fk_log());
     /* The game's teardown frees the turn's buffers with the rest. */
+    drmModeRmFB(g.fd, g.fbs[0]);
+    drmModeRmFB(g.fd, g.fbs[1]);
+    gbm_device_destroy(g.gbm);
+    eglTerminate(fk_egl_display());
+    CHECK(fk_gbm_live_bos() == 0, "the turn's buffers were freed before the device");
+    no_violations();
+}
+
+/* A game that lights the output before its first swap (SDL3): the hook does not know its display yet, and
+ * still turns that frame and every one after it. */
+static void scenario_turn_early(void) {
+    game g;
+    int i, mark;
+    turn_env("90");
+    dev_arc_portrait();
+    mark = fk_log_lines();
+    game_start_at(&g, 640, 480, 0);
+    CHECK(hook_frames(&g, mark, 480, 640, NULL) == 1, "the first frame goes out turned:\n%s", fk_log());
+    mark = fk_log_lines();
+    for (i = 0; i < 6; i++) game_flip(&g, i, EVENT);
+    CHECK(hook_frames(&g, mark, 480, 640, NULL) == 6, "and so does every flip:\n%s", fk_log());
     drmModeRmFB(g.fd, g.fbs[0]);
     drmModeRmFB(g.fd, g.fbs[1]);
     gbm_device_destroy(g.gbm);
@@ -2038,6 +2122,90 @@ static void scenario_turn_live(void) {
     no_violations();
 }
 
+/* The live turn on an atomic game whose plane scales its frame, under a custom shader, turned from the
+ * Quick Menu: the turned copy is the size of the mode, not of the game's buffer, and it goes on screen
+ * with a rectangle of its own, also when the hook shows it itself with the game paused. */
+static void scenario_turn_live_geometry(void) {
+    static const uint32_t kRect[8] = {0, 0, 640, 480, 80, 60, 480, 360};
+    overlay o;
+    game g;
+    char changed[512];
+    uint32_t w = 0, h = 0;
+    int i = 0, n, ok;
+    write_custom_bundle("surface");
+    write_settings(kCustomOn);
+    dev_h700();
+    ov_listen(&o);
+    atomic_game_start(&g, 640, 480);
+    for (n = 0, ok = 0; n < 150 && !ok; n++) {
+        atomic_flip(&g, i++, kRect);
+        ok = !shows_game(&g) && plane_rect_is(480, 360, 80, 60, 480, 360);
+        if (!ok) sleep_ms(20);
+    }
+    CHECK(ok, "the preset draws the plane's scaling: %s", plane_rect_text());
+    CHECK(ov_accept(&o, 3000) && ov_expect(&o, "path a", 1000), "the overlay's link: '%s'", s_got);
+
+    ov_send(&o, "pause on");
+    ov_send(&o, "turn 270");
+    sleep_ms(200);
+    snprintf(changed, sizeof(changed), "%spersist.gammaos.shader.changed=1\n", kCustomOn);
+    write_settings(changed);
+    for (n = 0, ok = 0; n < 75 && !ok; n++) {
+        ok = plane_rect_is(640, 480, 0, 0, 640, 480);
+        if (n % 20 == 0) ov_send(&o, "heartbeat");
+        if (!ok) sleep_ms(20);
+    }
+    shown_size(&w, &h);
+    CHECK(ok && !shows_game(&g) && w == 640 && h == 480, "paused: the turned frame over the whole mode: %ux%u, %s", w, h,
+          plane_rect_text());
+
+    ov_send(&o, "pause off");
+    sleep_ms(200);
+    atomic_flip(&g, i++, NULL);
+    shown_size(&w, &h);
+    CHECK(!shows_game(&g) && w == 640 && h == 480 && plane_rect_is(640, 480, 0, 0, 640, 480),
+          "the game's own flips the same: %ux%u, %s", w, h, plane_rect_text());
+
+    ov_send(&o, "turn 0");
+    sleep_ms(200);
+    for (n = 0, ok = 0; n < 50 && !ok; n++) {
+        atomic_flip(&g, i++, NULL);
+        shown_size(&w, &h);
+        ok = !shows_game(&g) && w == 480 && h == 360 && plane_rect_is(480, 360, 80, 60, 480, 360);
+        if (!ok) sleep_ms(20);
+    }
+    CHECK(ok, "turn 0: the preset's own rectangle again: %ux%u, %s", w, h, plane_rect_text());
+    no_violations();
+}
+
+/* A game whose plane scales a small frame (no shader): turned, it fills the mode as far as its shape
+ * allows, not a corner the size of its buffer. */
+static void scenario_turn_live_scaled(void) {
+    static const uint32_t kRect[8] = {0, 0, 320, 240, 80, 60, 480, 360};
+    overlay o;
+    game g;
+    uint32_t w = 0, h = 0;
+    int i = 0, n;
+    dev_h700();
+    ov_listen(&o);
+    atomic_game_start(&g, 320, 240);
+    for (n = 0; n < 3; n++) atomic_flip(&g, i++, kRect);
+    CHECK(ov_accept(&o, 3000) && ov_expect(&o, "path a", 1000), "the overlay's link: '%s'", s_got);
+    CHECK(shows_game(&g) && plane_rect_is(320, 240, 80, 60, 480, 360), "unturned: %s", plane_rect_text());
+    ov_send(&o, "turn 90");
+    sleep_ms(200);
+    atomic_flip(&g, i++, NULL);
+    shown_size(&w, &h);
+    CHECK(!shows_game(&g) && w == 640 && h == 480 && plane_rect_is(640, 480, 0, 0, 640, 480),
+          "turned: a buffer of the mode's size over the whole panel: %ux%u, %s", w, h, plane_rect_text());
+    ov_send(&o, "turn 0");
+    sleep_ms(200);
+    atomic_flip(&g, i++, NULL);
+    CHECK(shows_game(&g) && plane_rect_is(320, 240, 80, 60, 480, 360), "turn 0: the game's frame and rectangle: %s",
+          plane_rect_text());
+    no_violations();
+}
+
 /* A hook port (its frames at the swapped landscape mode) whose live delta cancels its launch turn:
  * the copy keeps running, the landscape frame fitted into the portrait panel, never passed through
  * sideways. */
@@ -2070,7 +2238,7 @@ static void scenario_turn_landscape(void) {
     turn_env("0");
     dev_h700();
     add_outputs(0);
-    c = drmModeGetConnector(10, 70);
+    c = drmModeGetConnector(GAME_FD, 70);
     CHECK(c && c->modes[0].hdisplay == 640 && c->modes[0].vdisplay == 480 && strcmp(c->modes[0].name, "640x480") == 0,
           "the mode reads as it is");
     if (c) drmModeFreeConnector(c);
@@ -2121,13 +2289,13 @@ static void scenario_stack_turned(void) {
     setenv("THIMSY_OUTPUT_BELOW", "DSI-2", 1);
     turn_env("180");
     dev_two_panels();
-    res = drmModeGetResources(10);
+    res = drmModeGetResources(GAME_FD);
     drmModeFreeResources(res);
-    c = drmModeGetConnector(10, 70);
+    c = drmModeGetConnector(GAME_FD, 70);
     CHECK(c != NULL && c->count_modes == 1 && c->modes[0].hdisplay == 640 && c->modes[0].vdisplay == 480,
           "the top panel's own mode under a half turn (%ux%u)", c ? c->modes[0].hdisplay : 0, c ? c->modes[0].vdisplay : 0);
     drmModeFreeConnector(c);
-    CHECK(drmSetClientCap(10, DRM_CLIENT_CAP_ATOMIC, 1) == 0, "the atomic cap is the game's: not stacked");
+    CHECK(drmSetClientCap(GAME_FD, DRM_CLIENT_CAP_ATOMIC, 1) == 0, "the atomic cap is the game's: not stacked");
     no_violations();
 }
 
@@ -2148,23 +2316,23 @@ static void scenario_stack_colour(void) {
     dev_two_panels();
     fk_crtc_colour(CRTC, 0);
     fk_crtc_colour(VP1, 0);
-    res = drmModeGetResources(10);
+    res = drmModeGetResources(GAME_FD);
     drmModeFreeResources(res);
     memset(&mode, 0, sizeof(mode));
     memset(m, 0, sizeof(m));
-    c = drmModeGetConnector(10, 70);
+    c = drmModeGetConnector(GAME_FD, 70);
     CHECK(c != NULL && c->count_modes == 1 && c->modes[0].vdisplay == 960, "the stacked mode");
     if (c != NULL && c->count_modes == 1) mode = c->modes[0];
     drmModeFreeConnector(c);
     game_buffers(&g, 640, 960);
-    CHECK(drmModeSetCrtc(10, CRTC, g.fbs[0], 0, 0, &conn, 1, &mode) == 0, "the game's mode set of the stacked mode");
+    CHECK(drmModeSetCrtc(GAME_FD, CRTC, g.fbs[0], 0, 0, &conn, 1, &mode) == 0, "the game's mode set of the stacked mode");
     CHECK(fk_crtc_ctm(CRTC, m) && m[0] == 0x80000000ull, "the top CRTC has the colour (%llx):\n%s",
           (unsigned long long)m[0], fk_log());
     memset(m, 0, sizeof(m));
     CHECK(fk_crtc_ctm(VP1, m) && m[0] == 0x80000000ull && m[4] == 0x80000000ull && m[8] == 0x80000000ull,
           "and the lower CRTC the same (%llx):\n%s", (unsigned long long)m[0], fk_log());
     sets = fk_log_count("setprop");
-    CHECK(drmModeSetCrtc(10, CRTC, g.fbs[1], 0, 0, &conn, 1, &mode) == 0, "a later mode set");
+    CHECK(drmModeSetCrtc(GAME_FD, CRTC, g.fbs[1], 0, 0, &conn, 1, &mode) == 0, "a later mode set");
     CHECK(fk_log_count("setprop") == sets, "sets no colour again");
 
     /* The DC dim moves during the game: both panels follow. The hook's thread started at the mode
@@ -2358,7 +2526,7 @@ static void scenario_vulkan_gone(void) {
     add_outputs(1);
     ov_listen(&o); /* its connection finds the CRTC of a game that only commits; the CPU menu waits for that */
     sock_listen(&r, "rescue.sock", "THIMSY_RESCUE_SOCK");
-    drmSetClientCap(10, DRM_CLIENT_CAP_ATOMIC, 1);
+    drmSetClientCap(GAME_FD, DRM_CLIENT_CAP_ATOMIC, 1);
     game_buffers(&v, 640, 480);
     c = drmModeGetConnector(v.fd, 70);
     CHECK(c != NULL && c->count_modes > 0, "the panel's modes");
@@ -2563,17 +2731,12 @@ static int same_file(int a, int b) {
     return fstat(a, &sa) == 0 && fstat(b, &sb) == 0 && sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
 }
 
-/* A kept game on its lease: the two leases' stand-ins, stage.sock, the card opened, two framebuffers
- * and the mode set. Returns the game's descriptor. */
-static int retarget_start(stage_lease* s, int* old_lease_out, uint32_t fbs[2]) {
+/* The two leases' stand-ins and stage.sock, in the launch's environment. Returns the game's first lease. */
+static int retarget_leases(stage_lease* s) {
     char old_path[700], new_path[700], sock_path[700], var[16];
     struct sockaddr_un addr;
     stage_lease st;
-    drmModeModeInfo mode;
-    uint32_t conn = 70;
-    int old_lease, fd, i;
-    dev_h700();
-    add_outputs(0);
+    int old_lease;
     snprintf(old_path, sizeof(old_path), "%s/lease-old", s_dir);
     snprintf(new_path, sizeof(new_path), "%s/lease-new", s_dir);
     snprintf(sock_path, sizeof(sock_path), "%s/stage.sock", s_dir);
@@ -2592,10 +2755,23 @@ static int retarget_start(stage_lease* s, int* old_lease_out, uint32_t fbs[2]) {
     CHECK(st.listen_fd >= 0 && bind(st.listen_fd, (struct sockaddr*)&addr, sizeof(addr)) == 0 &&
               listen(st.listen_fd, 4) == 0,
           "the stage's stage.sock");
+    *s = st;
+    return old_lease;
+}
+
+/* A kept game on its lease (retarget_leases): the card opened, two framebuffers and the mode set.
+ * Returns the game's descriptor. */
+static int retarget_start(stage_lease* s, int* old_lease_out, uint32_t fbs[2]) {
+    drmModeModeInfo mode;
+    uint32_t conn = 70;
+    int fd, i;
+    dev_h700();
+    add_outputs(0);
+    *old_lease_out = retarget_leases(s);
 
     /* The game opens the card: the hook hands it a copy of its lease. */
     fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
-    CHECK(fd >= 0 && same_file(fd, old_lease), "the game's card is its lease");
+    CHECK(fd >= 0 && same_file(fd, *old_lease_out), "the game's card is its lease");
     for (i = 0; i < 2; i++) {
         struct drm_mode_create_dumb cd;
         uint32_t handles[4] = {0, 0, 0, 0}, pitches[4] = {0, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
@@ -2614,8 +2790,6 @@ static int retarget_start(stage_lease* s, int* old_lease_out, uint32_t fbs[2]) {
     mode.vdisplay = 480;
     mode.vrefresh = 60;
     CHECK(drmModeSetCrtc(fd, CRTC, fbs[0], 0, 0, &conn, 1, &mode) == 0, "the game's mode set");
-    *s = st;
-    *old_lease_out = old_lease;
     return fd;
 }
 
@@ -2748,7 +2922,7 @@ static void scenario_osk_overlay_gone(void) {
     dev_h700();
     CHECK(connect_game(&o, &g, 640, 480), "the hook connects");
     CHECK(thimsy_plane_osk_open(THIMSY_PLANE_OSK_TEXT) == 1, "the game asks for the keyboard");
-    snprintf(req, sizeof(req), "%s/run/sys.gammaos.nano.osk_req", s_dir);
+    snprintf(req, sizeof(req), "%s/sys.gammaos.nano.osk_req", osk_dir);
     CHECK(unlink(req) == 0, "Nano takes the request");
     CHECK(thimsy_plane_osk_poll(text, sizeof(text)) == THIMSY_PLANE_OSK_SHOWN, "its keyboard is up");
     sleep_ms(100);
@@ -2774,6 +2948,7 @@ static void scenario_osk_overlay_gone(void) {
 typedef struct {
     game g;
     int atomic, bypass, fence;
+    uint32_t plane; /* an atomic game's; 0: the primary */
     int64_t period_ns;
     int run; /* atomic */
     int flips, errors, events, dups, unknown; /* atomic */
@@ -2819,8 +2994,8 @@ static void* bfi_game_loop(void* arg) {
         if (b->atomic) {
             int32_t out_fence = -2;
             drmModeAtomicReqPtr req = drmModeAtomicAlloc();
-            drmModeAtomicAddProperty(req, PRIMARY, PROP_FB_ID, b->g.fbs[i & 1]);
-            drmModeAtomicAddProperty(req, PRIMARY, PROP_CRTC_ID, CRTC);
+            drmModeAtomicAddProperty(req, b->plane ? b->plane : PRIMARY, PROP_FB_ID, b->g.fbs[i & 1]);
+            drmModeAtomicAddProperty(req, b->plane ? b->plane : PRIMARY, PROP_CRTC_ID, CRTC);
             if (b->fence) drmModeAtomicAddProperty(req, CRTC, FK_PROP_OUT_FENCE_PTR, (uint64_t)(uintptr_t)&out_fence);
             r = drmModeAtomicCommit(b->g.fd, req, EVENT | DRM_MODE_ATOMIC_NONBLOCK, ud);
             drmModeAtomicFree(req);
@@ -2868,6 +3043,7 @@ static void bfi_game_start(bfi_game* b, int atomic, uint32_t mhz) {
         fprintf(stderr, "no memfd for the game's fd: %s\n", strerror(errno));
     else
         b->g.fd = fd;
+    if (atomic) drmSetClientCap(b->g.fd, DRM_CLIENT_CAP_ATOMIC, 1); /* the caps are the open file's */
 }
 
 static void bfi_run(bfi_game* b) {
@@ -3204,6 +3380,58 @@ static void scenario_bfi_rescue_link(void) {
     no_violations();
 }
 
+/* A banner, the volume bar or Show Touches: shown over the running game, on a plane of its own. */
+static void scenario_bfi_banner(void) {
+    overlay o;
+    bfi_game b;
+    char seq[512];
+    int busy = 0, mark;
+    write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\npersist.gammaos.bfi.black_floor=0.1\n");
+    dev_h700();
+    ov_listen(&o);
+    bfi_game_start(&b, 1, 120000);
+    b.period_ns = 16666667;
+    fk_strict_flips(1);
+    sleep_ms(50);
+    fk_log_clear();
+    bfi_run(&b);
+    CHECK(ov_accept(&o, 3000) && ov_expect(&o, "path a", 1000), "the overlay's link: '%s'", s_got);
+    sleep_ms(200);
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000), "the banner is shown");
+    CHECK(fk_plane_fb(31) != 0, "on its own plane");
+    mark = fk_log_lines();
+    sleep_ms(400);
+    ov_send(&o, "frame 1");
+    CHECK(ov_expect(&o, "release 0", 1000), "its next frame rides BFI's commits");
+    bfi_sequence(&b, mark, seq, sizeof(seq), &busy);
+    CHECK(count_char(seq, 'b') >= 10 && count_char(seq, 'c') >= 10, "BFI goes on under the banner: %s", seq);
+    CHECK(busy == 0, "no commit lands on a vblank still pending (%d refused)", busy);
+    /* The game stalls: the frame BFI shows again takes the banner down. */
+    bfi_stop(&b);
+    sleep_ms(100);
+    mark = fk_log_lines();
+    ov_send(&o, "hide");
+    CHECK(ov_expect(&o, "hidden", 1000), "hidden with the game stalled");
+    CHECK(fk_plane_fb(31) == 0, "the plane is off");
+    CHECK(log_find("atomic", mark, "flags=0x0 ", NULL) < 0, "no commit of the menu's own between BFI's:\n%s", fk_log());
+    CHECK(fk_log_count("busy") == 0, "none refused");
+    /* The Quick Menu: the pause stops BFI. */
+    fk_strict_flips(0);
+    ov_send(&o, "pause on");
+    ov_send(&o, "frame 2");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000), "the Quick Menu is shown");
+    sleep_ms(100);
+    mark = fk_log_lines();
+    sleep_ms(300);
+    bfi_sequence(&b, mark, seq, sizeof(seq), &busy);
+    CHECK(count_char(seq, 'b') == 0, "no black refresh over the paused game: %s", seq);
+    bfi_events_ok(&b, "banner");
+    no_violations();
+}
+
 /* An atomic game whose commits set OUT_FENCE_PTR (the kernel writes the fence's fd into the game's
  * memory at the commit): a held copy would write it later, into memory the game may have reused, so
  * no such commit is held and BFI stays off for the launch. */
@@ -3229,7 +3457,1663 @@ static void scenario_bfi_fence(void) {
     no_violations();
 }
 
+/* ---- A game on a plane that rotates ------------------------------------------------------------ */
+
+#define ESMART0 41u
+#define CLUSTER0 51u
+#define ROT_CLUSTER0 151u /* its rotation property: the fake's 150 + the plane's place */
+
+/* The ARC-D (VOP2): Esmart0 the primary, linear, no quarter turn; Cluster0 AFBC only, both quarter
+ * turns, and half a turn only as the two reflections. Both checked as the driver does. */
+static void dev_arc_turns(void) {
+    fk_plane p;
+    fk_reset("rockchip");
+    fk_add_crtc(CRTC, 480, 640, 60);
+    p = plane(ESMART0, 1, 1, 1);
+    p.zpos = 1;
+    p.zpos_max = 3;
+    p.zpos_value = 1;
+    p.crtc_id = CRTC;
+    p.rotations = DRM_MODE_ROTATE_0 | DRM_MODE_REFLECT_Y;
+    p.can_scale = 1;
+    fk_add_plane(&p);
+    p = plane(CLUSTER0, 0, 0, 0);
+    p.argb_afbc = 1;
+    p.zpos = 1;
+    p.zpos_max = 3;
+    p.blend = 1;
+    p.strict = 1;
+    p.rotations = DRM_MODE_ROTATE_0 | DRM_MODE_ROTATE_90 | DRM_MODE_ROTATE_270 | DRM_MODE_REFLECT_X | DRM_MODE_REFLECT_Y;
+    p.can_scale = 1;
+    p.pitch64_rotated = 1;
+    fk_add_plane(&p);
+    fk_add_connector(70, DRM_MODE_CONNECTOR_DSI, 1, 1);
+    fk_add_connector_mode(70, 480, 640, 60, 1);
+}
+
+static int cluster_flip(game* g, int i) {
+    drmModeAtomicReqPtr req = drmModeAtomicAlloc();
+    int r;
+    eglSwapBuffers(fk_egl_display(), fk_egl_game_surface());
+    drmModeAtomicAddProperty(req, CLUSTER0, PROP_FB_ID, g->fbs[i & 1]); /* SDL's flips send nothing else */
+    r = drmModeAtomicCommit(g->fd, req, EVENT | DRM_MODE_ATOMIC_NONBLOCK, UD);
+    drmModeAtomicFree(req);
+    return r;
+}
+
+static void* cluster_loop(void* arg) {
+    game* g = (game*)arg;
+    int i = 0;
+    fk_egl_make_game_current();
+    while (g->run) {
+        cluster_flip(g, i++);
+        __atomic_add_fetch(&g->frames, 1, __ATOMIC_RELAXED);
+        sleep_ms(8);
+    }
+    return NULL;
+}
+
+static void cluster_run(game* g) {
+    g->run = 1;
+    pthread_create(&g->thread, NULL, cluster_loop, g);
+}
+
+/* Thimsy's SDL on the ARC-D: 640x480 AFBC frames on Cluster0 at ROTATE_90 over the whole panel, the
+ * primary off in the same first commit (THIMSY_PlaneLight). */
+static void cluster_start(game* g) {
+    static const uint64_t kRect[8] = {0, 0, (uint64_t)640 << 16, (uint64_t)480 << 16, 0, 0, 480, 640};
+    drmModeAtomicReqPtr req;
+    int i;
+    atomic_game_start(g, 640, 480);
+    for (i = 0; i < 2; i++) {
+        uint32_t handles[4] = {0, 0, 0, 0}, pitches[4] = {2560, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
+        uint64_t mods[4] = {FK_AFBC_MOD, 0, 0, 0};
+        struct drm_mode_create_dumb cd;
+        drmModeRmFB(g->fd, g->fbs[i]);
+        memset(&cd, 0, sizeof(cd));
+        cd.width = 640;
+        cd.height = 480;
+        cd.bpp = 32;
+        drmIoctl(g->fd, DRM_IOCTL_MODE_CREATE_DUMB, &cd);
+        handles[0] = cd.handle;
+        drmModeAddFB2WithModifiers(g->fd, 640, 480, DRM_FORMAT_ARGB8888, handles, pitches, offsets, mods, &g->fbs[i],
+                                   DRM_MODE_FB_MODIFIERS);
+    }
+    req = drmModeAtomicAlloc();
+    drmModeAtomicAddProperty(req, CLUSTER0, PROP_FB_ID, g->fbs[0]);
+    drmModeAtomicAddProperty(req, CLUSTER0, PROP_CRTC_ID, CRTC);
+    for (i = 0; i < 8; i++) drmModeAtomicAddProperty(req, CLUSTER0, PROP_SRC_X + (uint32_t)i, kRect[i]);
+    drmModeAtomicAddProperty(req, CLUSTER0, ROT_CLUSTER0, DRM_MODE_ROTATE_90);
+    drmModeAtomicAddProperty(req, ESMART0, PROP_FB_ID, 0);
+    drmModeAtomicAddProperty(req, ESMART0, PROP_CRTC_ID, 0);
+    i = drmModeAtomicCommit(g->fd, req, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL);
+    CHECK(i == 0, "the game's first commit: %d\n%s", i, fk_log());
+    drmModeAtomicFree(req);
+}
+
+/* The game's frame is on Cluster0, turned and whole. */
+static int cluster_shows(const game* g) {
+    return is_game_fb(g, fk_plane_fb(CLUSTER0)) && fk_plane_crtc(CLUSTER0) == CRTC &&
+           fk_plane_prop(CLUSTER0, "rotation") == DRM_MODE_ROTATE_90 && fk_plane_prop(CLUSTER0, "CRTC_W") == 480 &&
+           fk_plane_prop(CLUSTER0, "CRTC_H") == 640;
+}
+
+static int cluster_connect(overlay* o, game* g) {
+    ov_listen(o);
+    cluster_start(g);
+    cluster_flip(g, 1);
+    return ov_accept(o, 3000) && ov_expect(o, "hello 1 ", 1000);
+}
+
+static void scenario_cluster_menu(void) {
+    overlay o;
+    game g;
+    int up, mark;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    dev_arc_turns();
+    CHECK(cluster_connect(&o, &g), "the overlay attaches to a game that never uses the primary:\n%s", fk_log());
+    CHECK(ov_expect(&o, "buffers 0 3 0x34325241 0x0 480 640 1920 premult", 1000), "the linear set, for Esmart0: '%s'", s_got);
+    CHECK(ov_expect(&o, "path a", 1000), "path (a): '%s'", s_got);
+    cluster_run(&g);
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 2000), "shown");
+    up = log_find("atomic", 0, "41.FB_ID=", "41.CRTC_ID=40");
+    CHECK(up >= 0 && strstr(fk_log_line(up), "51.FB_ID=") && strstr(fk_log_line(up), "41.zpos=3") &&
+              strstr(fk_log_line(up), "51.zpos=0") && strstr(fk_log_line(up), "41.rotation=1"),
+          "the menu on Esmart0 with the game's own frame, above it: '%s'", up >= 0 ? fk_log_line(up) : fk_log());
+    CHECK(cluster_shows(&g) && fk_plane_fb(ESMART0) != 0 && !is_game_fb(&g, fk_plane_fb(ESMART0)), "both on screen");
+    ov_send(&o, "hide");
+    CHECK(ov_expect(&o, "hidden", 1000), "hidden");
+    CHECK(fk_plane_fb(ESMART0) == 0 && cluster_shows(&g), "the menu gone, the game as it was");
+    sleep_ms(50);
+    mark = fk_log_lines();
+    sleep_ms(60);
+    CHECK(log_find("atomic", mark, "41.", NULL) < 0 && log_find("atomic", mark, "51.FB_ID=", NULL) >= 0, "its own flips again");
+    CHECK(log_find("atomic", up, "51.rotation=", NULL) < 0, "the hook never writes the game's rotation");
+    CHECK(fk_log_count("refused") == 0, "nothing refused:\n%s", fk_log());
+    game_stop(&g);
+    no_violations();
+}
+
+static void scenario_cluster_menu_put_back(void) {
+    overlay o;
+    game g;
+    int d, back;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    setenv("THIMSY_MENU_PATH", "d", 1);
+    dev_arc_turns();
+    CHECK(cluster_connect(&o, &g), "connected");
+    cluster_run(&g);
+    sleep_ms(50);
+    ov_send(&o, "pause on");
+    CHECK(ov_expect(&o, "frozen 0x34325241 0x800000000000071 640 480", 2000), "the paused frame: '%s'", s_got);
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000), "shown:\n%s", fk_log());
+    d = log_find("atomic", 0, "flags=0x0 ", "51.FB_ID=0 ");
+    CHECK(d >= 0 && strstr(fk_log_line(d), "51.CRTC_ID=0") && strstr(fk_log_line(d), "41.CRTC_W=480") &&
+              strstr(fk_log_line(d), "41.CRTC_ID=40"),
+          "Nano's frame on the primary, the game's plane off, in one commit: '%s'", d >= 0 ? fk_log_line(d) : fk_log());
+    ov_send(&o, "hide");
+    CHECK(ov_expect(&o, "hidden", 1000), "hidden");
+    back = log_find("atomic", d + 1, "41.FB_ID=0 ", "51.FB_ID=");
+    CHECK(back >= 0 && strstr(fk_log_line(back), "51.CRTC_ID=40"), "both back in one commit: '%s'",
+          back >= 0 ? fk_log_line(back) : fk_log());
+    sleep_ms(60);
+    CHECK(cluster_shows(&g) && fk_plane_fb(ESMART0) == 0, "the game turned on Cluster0 again");
+    CHECK(fk_log_count("refused") == 0, "nothing refused:\n%s", fk_log());
+    game_stop(&g);
+    no_violations();
+}
+
+static void scenario_cluster_rescue(void) {
+    overlay r;
+    game g;
+    uint32_t fb0;
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    sock_listen(&r, "rescue.sock", "THIMSY_RESCUE_SOCK");
+    cluster_start(&g);
+    cluster_flip(&g, 1);
+    CHECK(rescue_connect(&r, 480, 640), "the CPU menu attaches: '%s'\n%s", s_got, fk_log());
+    fb0 = added_fb("fmt=XB24", 0);
+    cluster_run(&g);
+    sleep_ms(50);
+    ov_send(&r, "frame 0");
+    ov_send(&r, "show");
+    CHECK(ov_expect(&r, "presented 0", 1500), "presented:\n%s", fk_log());
+    CHECK(fb0 != 0 && fk_plane_fb(ESMART0) == fb0 && cluster_shows(&g), "on Esmart0 over the game");
+    ov_send(&r, "hide");
+    sleep_ms(200);
+    CHECK(fk_plane_fb(ESMART0) == 0 && cluster_shows(&g), "and gone");
+    game_stop(&g);
+    no_violations();
+}
+
+static void scenario_cluster_shader(void) {
+    game g;
+    uint32_t w = 0, h = 0, fb = 0;
+    char want[48];
+    int i, ok = 0;
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    write_settings(kBuiltinOn);
+    dev_arc_turns();
+    cluster_start(&g);
+    for (i = 0; i < 150 && !ok; i++) {
+        CHECK(cluster_flip(&g, i) == 0, "frame %d", i);
+        fb = fk_plane_fb(CLUSTER0);
+        ok = fb != 0 && !is_game_fb(&g, fb);
+        if (!ok) sleep_ms(20);
+    }
+    snprintf(want, sizeof(want), "fb=%u fmt=AR24 mod=0x800000000000071 ", fb);
+    CHECK(ok && fk_fb_size(fb, &w, &h) && w == 640 && h == 480 && log_find("addfb", 0, want, NULL) >= 0,
+          "the shaded frame, 640x480 in the game's own modifier: %ux%u\n%s", w, h, fk_log());
+    CHECK(fk_plane_prop(CLUSTER0, "rotation") == DRM_MODE_ROTATE_90 && fk_plane_prop(CLUSTER0, "CRTC_W") == 480 &&
+              fk_log_count("refused") == 0,
+          "on the plane that turns it");
+    no_violations();
+}
+
+static void scenario_cluster_bfi(void) {
+    bfi_game b;
+    uint32_t black = 0;
+    int i, blacks = 0, frames_shown = 0;
+    write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\npersist.gammaos.bfi.black_floor=0.1\n");
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    memset(&b, 0, sizeof(b));
+    s_bfi = &b;
+    b.atomic = 1;
+    b.plane = CLUSTER0;
+    b.period_ns = 16666667;
+    fk_crtc_refresh_mhz(CRTC, 120000);
+    cluster_start(&b.g);
+    fk_strict_flips(1);
+    sleep_ms(50);
+    bfi_run(&b);
+    sleep_ms(800);
+    bfi_stop(&b);
+    /* 640x640: the panel's 480x640 and the game's 640x480 both fit. */
+    for (i = 0; i < fk_log_lines(); i++) {
+        const char* l = fk_log_line(i);
+        const char* f;
+        unsigned fb = 0;
+        if (strncmp(l, "addfb ", 6) == 0 && strstr(l, " 640x640")) sscanf(l, "addfb fb=%u", &black);
+        if (strncmp(l, "atomic ", 7) != 0 || (f = strstr(l, " 51.FB_ID=")) == NULL || sscanf(f, " 51.FB_ID=%u", &fb) != 1) continue;
+        if (black != 0 && fb == black) blacks++;
+        else frames_shown++;
+    }
+    CHECK(log_find("addfb", 0, "mod=0x800000000000071", "640x640") >= 0 && fk_log_count("map-dumb") == 0,
+          "the black is an AFBC buffer:\n%s", fk_log());
+    CHECK(blacks >= 20 && frames_shown >= 20, "black and content on Cluster0 (%d, %d)", blacks, frames_shown);
+    CHECK(fk_log_count("refused") == 0, "nothing refused:\n%s", fk_log());
+    bfi_events_ok(&b, "cluster");
+    no_violations();
+}
+
+static void scenario_cluster_shot(void) {
+    overlay o;
+    game g;
+    int mark;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    dev_arc_turns();
+    fk_gl_read_fill(0x11223344u);
+    CHECK(cluster_connect(&o, &g) && ov_expect(&o, "path a", 1000), "connected");
+    cluster_flip(&g, 0);
+    mark = fk_log_lines();
+    ov_send(&o, "shot 3");
+    CHECK(ov_expect(&o, "shot 3 640 480 2560", 1500) && s_got_nfds == 1, "upright, 640x480: '%s'", s_got);
+    CHECK(log_find("gl-read", mark, "640x480", NULL) >= 0, "read once:\n%s", fk_log());
+    no_violations();
+}
+
+static void scenario_menu_stale_rotation(void) {
+    overlay o;
+    game g;
+    fk_plane p;
+    int up;
+    fk_reset("sun4i-drm");
+    fk_add_crtc(CRTC, 640, 480, 60);
+    p = plane(30, 1, 1, 1);
+    p.zpos = 1;
+    p.zpos_max = 3;
+    p.crtc_id = CRTC;
+    fk_add_plane(&p);
+    p = plane(31, 0, 1, 1);
+    p.zpos = 1;
+    p.zpos_max = 3;
+    p.zpos_value = 1;
+    p.rotations = 0xf;
+    p.strict = 1; /* unscaled: a menu left turned would be refused */
+    fk_add_plane(&p);
+    fk_set_plane_prop(31, "rotation", DRM_MODE_ROTATE_90);
+    CHECK(connect_game(&o, &g, 640, 480) && ov_expect(&o, "path a", 1000), "connected");
+    ov_send(&o, "pause on");
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000), "shown:\n%s", fk_log());
+    up = log_find("atomic", 0, "31.FB_ID=", NULL);
+    CHECK(up >= 0 && strstr(fk_log_line(up), "31.rotation=1") && fk_plane_prop(31, "rotation") == DRM_MODE_ROTATE_0,
+          "upright: '%s'", up >= 0 ? fk_log_line(up) : fk_log());
+    no_violations();
+}
+
+/* ---- The turn the hook owns (shell/turn_kms.c) --------------------------------------------------- */
+
+typedef struct {
+    game g;
+    uint32_t plane;      /* what it names: the primary */
+    uint32_t mode_blob;
+    drmModeModeInfo mode;
+} vk_game;
+
+/* Two images of the window's size. */
+static void vk_images(vk_game* v, uint32_t w, uint32_t h, uint64_t mod) {
+    int i;
+    v->g.w = w;
+    v->g.h = h;
+    for (i = 0; i < 2; i++) {
+        uint32_t handles[4] = {0, 0, 0, 0}, pitches[4] = {w * 4, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
+        uint64_t mods[4] = {mod, 0, 0, 0};
+        struct drm_mode_create_dumb cd;
+        memset(&cd, 0, sizeof(cd));
+        cd.width = w;
+        cd.height = h;
+        cd.bpp = 32;
+        drmIoctl(v->g.fd, DRM_IOCTL_MODE_CREATE_DUMB, &cd);
+        handles[0] = cd.handle;
+        drmModeAddFB2WithModifiers(v->g.fd, w, h, DRM_FORMAT_ARGB8888, handles, pitches, offsets, mods, &v->g.fbs[i],
+                                   DRM_MODE_FB_MODIFIERS);
+    }
+}
+
+/* Thimsy's SDL and Mesa up to the first frame: the registration, the connector, the images. */
+static int vk_open(vk_game* v, int fd, uint64_t mod) {
+    drmModeConnectorPtr c;
+    int r;
+    memset(v, 0, sizeof(*v));
+    v->g.fd = fd;
+    v->plane = ESMART0;
+    drmSetClientCap(fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1);
+    drmSetClientCap(fd, DRM_CLIENT_CAP_ATOMIC, 1);
+    r = thimsy_plane_turn_fd(fd, THIMSY_TURN_ON);
+    if (r != 1) return r;
+    c = drmModeGetConnector(fd, 70);
+    if (c == NULL || c->count_modes < 1) return -2;
+    v->mode = c->modes[0];
+    drmModeFreeConnector(c);
+    drmModeCreatePropertyBlob(fd, &v->mode, sizeof(v->mode), &v->mode_blob);
+    vk_images(v, v->mode.hdisplay, v->mode.vdisplay, mod);
+    return thimsy_plane_turn_fd(fd, THIMSY_TURN_ON);
+}
+
+/* A commit as wsi_display makes it: the frame, the CRTC and the whole rectangle on the primary every time;
+ * the mode with the first. extra: a plane's IN_FENCE_FD, or -1. */
+static int vk_commit(vk_game* v, int i, uint32_t flags, int extra) {
+    drmModeAtomicReqPtr req = drmModeAtomicAlloc();
+    const uint64_t rect[8] = {0, 0, (uint64_t)v->g.w << 16, (uint64_t)v->g.h << 16, 0, 0, v->mode.hdisplay,
+                              v->mode.vdisplay};
+    int k, r;
+    if (flags & DRM_MODE_ATOMIC_ALLOW_MODESET) {
+        drmModeAtomicAddProperty(req, 70, FK_PROP_CRTC_ID, CRTC);
+        drmModeAtomicAddProperty(req, CRTC, FK_PROP_MODE_ID, v->mode_blob);
+        drmModeAtomicAddProperty(req, CRTC, FK_PROP_ACTIVE, 1);
+    }
+    drmModeAtomicAddProperty(req, v->plane, PROP_FB_ID, v->g.fbs[i & 1]);
+    drmModeAtomicAddProperty(req, v->plane, PROP_CRTC_ID, CRTC);
+    for (k = 0; k < 8; k++) drmModeAtomicAddProperty(req, v->plane, PROP_SRC_X + (uint32_t)k, rect[k]);
+    if (extra >= 0) drmModeAtomicAddProperty(req, v->plane, FK_PROP_IN_FENCE_FD, (uint64_t)extra);
+    r = drmModeAtomicCommit(v->g.fd, req, flags, (flags & EVENT) ? UD : NULL);
+    drmModeAtomicFree(req);
+    return r;
+}
+
+static int vk_test(vk_game* v, int i) {
+    return vk_commit(v, i, DRM_MODE_ATOMIC_TEST_ONLY | DRM_MODE_ATOMIC_ALLOW_MODESET, -1);
+}
+static int vk_first(vk_game* v) { return vk_commit(v, 0, DRM_MODE_ATOMIC_ALLOW_MODESET, -1); }
+static int vk_flip(vk_game* v, int i) { return vk_commit(v, i, DRM_MODE_ATOMIC_NONBLOCK | EVENT, -1); }
+
+static int vk_start(vk_game* v, uint64_t mod) {
+    int r = vk_open(v, GAME_FD, mod);
+    if (r != 1) return 0;
+    return vk_test(v, 0) == 0 && vk_test(v, 1) == 0 && vk_first(v) == 0 && vk_flip(v, 1) == 0;
+}
+
+static void* vk_loop(void* arg) {
+    vk_game* v = (vk_game*)arg;
+    int i = 0;
+    while (v->g.run) {
+        vk_flip(v, i++);
+        __atomic_add_fetch(&v->g.frames, 1, __ATOMIC_RELAXED);
+        sleep_ms(8);
+    }
+    return NULL;
+}
+
+static void vk_run(vk_game* v) {
+    v->g.run = 1;
+    pthread_create(&v->g.thread, NULL, vk_loop, v);
+}
+
+/* The program's own image on plane, over the whole panel, with that rotation. */
+static int vk_on(const vk_game* v, uint32_t plane, uint64_t rotation) {
+    return is_game_fb(&v->g, fk_plane_fb(plane)) && fk_plane_crtc(plane) == CRTC &&
+           fk_plane_prop(plane, "rotation") == rotation && fk_plane_prop(plane, "CRTC_X") == 0 &&
+           fk_plane_prop(plane, "CRTC_Y") == 0 && fk_plane_prop(plane, "CRTC_W") == 480 &&
+           fk_plane_prop(plane, "CRTC_H") == 640 && fk_plane_prop(plane, "SRC_W") == (uint64_t)v->g.w << 16;
+}
+
+/* The hook's turned copy, 480x640, on the primary, over the whole panel, and nothing on Cluster0. */
+static int vk_copied(const vk_game* v) {
+    uint32_t w = 0, h = 0;
+    const uint32_t fb = fk_plane_fb(ESMART0);
+    return fb != 0 && !is_game_fb(&v->g, fb) && fk_fb_size(fb, &w, &h) && w == 480 && h == 640 &&
+           fk_plane_crtc(ESMART0) == CRTC && fk_plane_prop(ESMART0, "rotation") <= 1 &&
+           fk_plane_prop(ESMART0, "CRTC_W") == 480 && fk_plane_prop(ESMART0, "CRTC_H") == 640 &&
+           fk_plane_prop(ESMART0, "SRC_W") == (uint64_t)480 << 16 && fk_plane_fb(CLUSTER0) == 0;
+}
+
+/* No commit ever put an image of the program's on the primary: it would show sideways. */
+static int vk_never_sideways(const vk_game* v) {
+    char a[32], b[32];
+    snprintf(a, sizeof(a), "41.FB_ID=%u ", v->g.fbs[0]);
+    snprintf(b, sizeof(b), "41.FB_ID=%u ", v->g.fbs[1]);
+    return log_find("atomic", 0, a, NULL) < 0 && log_find("atomic", 0, b, NULL) < 0;
+}
+
+static void vk_plane_case(const char* session, uint64_t rotation) {
+    vk_game v;
+    int first, flip;
+    setenv("THIMSY_PANEL_ROTATION", session, 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    CHECK(vk_start(&v, FK_AFBC_MOD), "a turned program starts:\n%s", fk_log());
+    CHECK(v.mode.hdisplay == (rotation & 0xeu ? 640 : 480), "the mode it sees: %u", v.mode.hdisplay);
+    CHECK(vk_on(&v, CLUSTER0, rotation) && fk_plane_fb(ESMART0) == 0 && fk_plane_crtc(ESMART0) == 0,
+          "turned on Cluster0, the primary off:\n%s", fk_log());
+    first = log_find("atomic", 0, "flags=0x400", "51.FB_ID=");
+    CHECK(first >= 0 && strstr(fk_log_line(first), "41.FB_ID=0") && strstr(fk_log_line(first), "40.MODE_ID=") &&
+              strstr(fk_log_line(first), "51.zpos=0"),
+          "one commit for all of it: '%s'", first >= 0 ? fk_log_line(first) : "");
+    flip = log_find("atomic", first + 1, "flags=0x201", "51.FB_ID=");
+    CHECK(flip >= 0 && strstr(fk_log_line(flip), "ud=0x1234"), "a flip keeps its event: %s", fk_log());
+    CHECK(fk_log_count("refused") == 0 && fk_log_count("gbm-bo") == 0 && fk_log_count("egl-initialize") == 0,
+          "no refusal, no copy, no GL:\n%s", fk_log());
+    no_violations();
+}
+
+static void scenario_turn_fd_plane_90(void) { vk_plane_case("90", DRM_MODE_ROTATE_90); }
+static void scenario_turn_fd_plane_270(void) { vk_plane_case("270", DRM_MODE_ROTATE_270); }
+
+/* Half a turn: the panel's own shape, by both reflections on VOP2. */
+static void scenario_turn_fd_plane_180(void) {
+    vk_game v;
+    setenv("THIMSY_PANEL_ROTATION", "180", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    CHECK(vk_start(&v, FK_AFBC_MOD) && v.mode.hdisplay == 480 && v.mode.vdisplay == 640, "started: %ux%u\n%s",
+          v.mode.hdisplay, v.mode.vdisplay, fk_log());
+    CHECK(vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_0 | DRM_MODE_REFLECT_X | DRM_MODE_REFLECT_Y), "upside down:\n%s", fk_log());
+    CHECK(fk_log_count("refused") == 0, "nothing refused:\n%s", fk_log());
+    no_violations();
+}
+
+/* The panel with a primary that turns linear buffers but cannot scale (vkms, an RK3588's clusters). */
+static void dev_primary_turns(void) {
+    fk_plane p;
+    fk_reset("vkms");
+    fk_add_crtc(CRTC, 480, 640, 60);
+    p = plane(ESMART0, 1, 1, 1);
+    p.crtc_id = CRTC;
+    p.rotations = 0x3f;
+    p.strict = 1;
+    fk_add_plane(&p);
+    p = plane(CLUSTER0, 0, 1, 1);
+    p.strict = 1;
+    p.zpos = 2;
+    p.zpos_value = 1;
+    fk_add_plane(&p);
+    fk_add_connector(70, DRM_MODE_CONNECTOR_DSI, 1, 1);
+    fk_add_connector_mode(70, 480, 640, 60, 1);
+}
+
+static void scenario_turn_fd_primary_rotates(void) {
+    vk_game v;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_primary_turns();
+    CHECK(vk_start(&v, DRM_FORMAT_MOD_LINEAR) && vk_on(&v, ESMART0, DRM_MODE_ROTATE_90), "turned in place:\n%s", fk_log());
+    CHECK(log_find("atomic", 0, "FB_ID=0", NULL) < 0 && log_find("atomic", 0, "51.", NULL) < 0, "no other plane touched");
+    CHECK(fk_log_count("refused") == 0 && fk_log_count("gbm-bo") == 0, "no copy:\n%s", fk_log());
+    thimsy_plane_turn_fd(v.g.fd, THIMSY_TURN_OFF);
+    CHECK(fk_plane_prop(ESMART0, "rotation") == DRM_MODE_ROTATE_0, "its rotation back when the window goes");
+    no_violations();
+}
+
+static void scenario_turn_fd_test_only(void) {
+    vk_game v;
+    uint32_t fb;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    CHECK(vk_open(&v, GAME_FD, FK_AFBC_MOD) == 1, "registered:\n%s", fk_log());
+    CHECK(vk_test(&v, 0) == 0 && fk_plane_fb(CLUSTER0) == 0 && fk_log_count("atomic") == 0, "a test shows nothing");
+    CHECK(log_find("test", 0, "51.rotation=2", "41.FB_ID=0") >= 0, "it asks what the commit will do:\n%s", fk_log());
+    CHECK(vk_first(&v) == 0 && vk_flip(&v, 1) == 0, "shown");
+    fb = fk_plane_fb(CLUSTER0);
+    /* A linear image tested while the AFBC ones are up: by the copy, and what is shown stays. */
+    {
+        vk_game l = v;
+        vk_images(&l, 640, 480, DRM_FORMAT_MOD_LINEAR);
+        CHECK(vk_test(&l, 0) == 0, "an image only the copy can show is taken too:\n%s", fk_log());
+    }
+    CHECK(fk_plane_fb(CLUSTER0) == fb && vk_flip(&v, 0) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90),
+          "the plane goes on:\n%s", fk_log());
+    no_violations();
+}
+
+static void scenario_turn_fd_refused_copy(void) {
+    vk_game v;
+    int i;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    CHECK(vk_start(&v, FK_AFBC_MOD) && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90), "by the plane:\n%s", fk_log());
+    fk_refuse_plane(CLUSTER0, 1); /* it had passed its test */
+    CHECK(vk_flip(&v, 0) == 0 && vk_copied(&v), "the same frame by the copy, in the same call:\n%s", fk_log());
+    CHECK(fk_plane_prop(CLUSTER0, "rotation") == DRM_MODE_ROTATE_0 && fk_plane_crtc(CLUSTER0) == 0, "Cluster0 given back");
+    fk_refuse_plane(CLUSTER0, 0);
+    for (i = 0; i < 4; i++) CHECK(vk_flip(&v, i) == 0 && vk_copied(&v), "the copy stays, frame %d", i);
+    CHECK(log_find("atomic", 0, "flags=0x201", "ud=0x1234") >= 0, "with the program's event");
+    CHECK(vk_first(&v) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90) && fk_plane_fb(ESMART0) == 0,
+          "asked again at a mode set:\n%s", fk_log());
+    CHECK(vk_never_sideways(&v), "never sideways:\n%s", fk_log());
+    no_violations();
+}
+
+static void vk_copy_case(uint64_t mod, const char* why) {
+    vk_game v;
+    int i;
+    CHECK(vk_start(&v, mod), "%s: it starts:\n%s", why, fk_log());
+    for (i = 0; i < 4; i++) CHECK(vk_flip(&v, i) == 0 && vk_copied(&v), "%s: frame %d by the copy:\n%s", why, i, fk_log());
+    CHECK(fk_log_count("egl-initialize") == 1, "%s: on a display of the hook's own", why);
+    CHECK(vk_never_sideways(&v), "%s: never sideways", why);
+    no_violations();
+}
+
+static void scenario_turn_fd_busy_other_crtc(void) {
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    fk_add_crtc(60, 1920, 1080, 60);
+    fk_set_plane_fb(CLUSTER0, 60, 263);
+    {
+        vk_game v;
+        CHECK(vk_start(&v, FK_AFBC_MOD) && fk_plane_crtc(CLUSTER0) == 60 && fk_plane_fb(CLUSTER0) == 263,
+              "Dual Screen's plane is left alone:\n%s", fk_log());
+        CHECK(fk_plane_fb(ESMART0) != 0 && !is_game_fb(&v.g, fk_plane_fb(ESMART0)) && vk_never_sideways(&v), "the copy");
+    }
+    no_violations();
+}
+
+static void dev_no_turn(void) {
+    fk_plane p;
+    fk_reset("sun4i-drm");
+    fk_add_crtc(CRTC, 480, 640, 60);
+    p = plane(ESMART0, 1, 1, 1);
+    p.crtc_id = CRTC;
+    p.strict = 1;
+    fk_add_plane(&p);
+    fk_add_connector(70, DRM_MODE_CONNECTOR_DSI, 1, 1);
+    fk_add_connector_mode(70, 480, 640, 60, 1);
+}
+
+static void scenario_turn_fd_not_in_lease(void) {
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_no_turn();
+    vk_copy_case(DRM_FORMAT_MOD_LINEAR, "no plane that turns");
+}
+
+static void scenario_turn_fd_width(void) {
+    drmModePropertyBlobPtr b;
+    vk_game v;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    fk_reset("rockchip");
+    {
+        fk_plane p;
+        fk_add_crtc(CRTC, 480, 720, 60);
+        p = plane(ESMART0, 1, 1, 1);
+        p.crtc_id = CRTC;
+        p.can_scale = 1;
+        p.strict = 1;
+        fk_add_plane(&p);
+        p = plane(CLUSTER0, 0, 0, 0);
+        p.argb_afbc = 1;
+        p.rotations = 0x3b;
+        p.strict = p.can_scale = p.pitch64_rotated = 1;
+        fk_add_plane(&p);
+        fk_add_connector(70, DRM_MODE_CONNECTOR_DSI, 1, 1);
+        fk_add_connector_mode(70, 480, 720, 60, 1);
+    }
+    CHECK(vk_start(&v, FK_AFBC_MOD) && v.mode.hdisplay == 720, "started:\n%s", fk_log());
+    CHECK(fk_plane_fb(ESMART0) != 0 && !is_game_fb(&v.g, fk_plane_fb(ESMART0)) && fk_plane_fb(CLUSTER0) == 0 &&
+              fk_plane_prop(ESMART0, "CRTC_H") == 720,
+          "720 pixels a line is no multiple of 64: the copy:\n%s", fk_log());
+    b = drmModeGetPropertyBlob(v.g.fd, 1000);
+    CHECK(b != NULL && memmem(b->data, b->length, "\x71\0\0\0\0\0\0\x08", 8) == NULL, "AFBC is not offered at that width");
+    if (b) drmModeFreePropertyBlob(b);
+    no_violations();
+}
+
+static void scenario_turn_fd_linear_swapchain(void) {
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    vk_copy_case(DRM_FORMAT_MOD_LINEAR, "a linear swapchain");
+}
+
+static void scenario_turn_fd_ebusy(void) {
+    vk_game v;
+    int r;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    CHECK(vk_start(&v, FK_AFBC_MOD), "started:\n%s", fk_log());
+    fk_strict_flips(1);
+    sleep_ms(40);
+    CHECK(vk_flip(&v, 0) == 0, "a flip");
+    r = vk_flip(&v, 1);
+    CHECK(r == -EBUSY && fk_log_count("busy") == 1, "the next one before its vblank: %d", r);
+    sleep_ms(40);
+    CHECK(vk_flip(&v, 1) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90) && fk_log_count("gbm-bo") == 0,
+          "the plane still:\n%s", fk_log());
+    no_violations();
+}
+
+static void scenario_turn_fd_new_swapchain(void) {
+    vk_game v;
+    uint32_t old[2];
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    CHECK(vk_start(&v, FK_AFBC_MOD), "started:\n%s", fk_log());
+    old[0] = v.g.fbs[0];
+    old[1] = v.g.fbs[1];
+    vk_images(&v, 640, 480, DRM_FORMAT_MOD_LINEAR);
+    CHECK(vk_flip(&v, 0) == 0 && vk_copied(&v), "a linear one with no mode set: the copy:\n%s", fk_log());
+    drmModeRmFB(v.g.fd, old[0]);
+    drmModeRmFB(v.g.fd, old[1]);
+    vk_images(&v, 320, 240, FK_AFBC_MOD);
+    CHECK(vk_first(&v) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90) && fk_plane_fb(ESMART0) == 0,
+          "a small AFBC one: the plane enlarges it:\n%s", fk_log());
+    no_violations();
+}
+
+static uint32_t seen_width(int fd) {
+    drmModeConnectorPtr c = drmModeGetConnector(fd, 70);
+    const uint32_t w = c != NULL && c->count_modes > 0 ? c->modes[0].hdisplay : 0;
+    if (c != NULL) drmModeFreeConnector(c);
+    return w;
+}
+
+static void scenario_turn_fd_reused_number(void) {
+    const int a = open("/dev/null", O_RDWR | O_CLOEXEC), other = memfd_create("tp-other", MFD_CLOEXEC);
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    CHECK(a >= 0 && other >= 0 && thimsy_plane_turn_fd(a, THIMSY_TURN_ON) == 1, "registered");
+    CHECK(seen_width(a) == 640 && seen_width(other) == 480, "its modes are landscape, another descriptor's are not");
+    dup2(other, a); /* closed and given to another file with no THIMSY_TURN_OFF */
+    CHECK(seen_width(a) == 480, "the number alone is not the program's card");
+    close(a);
+    close(other);
+    no_violations();
+}
+
+static void scenario_turn_fd_two_numbers(void) {
+    const int a = open("/dev/null", O_RDWR | O_CLOEXEC), b = fcntl(a, F_DUPFD_CLOEXEC, 3);
+    vk_game v;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    CHECK(thimsy_plane_turn_fd(b, THIMSY_TURN_ON) == 1 && thimsy_plane_turn_fd(b, THIMSY_TURN_ON) == -1,
+          "asked again before any mode was read: not seen");
+    CHECK(vk_open(&v, a, FK_AFBC_MOD) == 1 && thimsy_plane_turn_fd(b, THIMSY_TURN_ON) == 1, "one file, two numbers");
+    v.g.fd = b;
+    CHECK(vk_first(&v) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90), "the mode set by the other one:\n%s", fk_log());
+    v.g.fd = a;
+    CHECK(vk_flip(&v, 1) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90), "a flip by the first:\n%s", fk_log());
+    v.g.fd = b;
+    CHECK(vk_flip(&v, 0) == 0, "and one by the second");
+    close(b); /* the driver closes its own before SDL says so */
+    CHECK(thimsy_plane_turn_fd(b, THIMSY_TURN_OFF) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90),
+          "the one that showed the last frame closed: still shown");
+    v.g.fd = a;
+    CHECK(vk_flip(&v, 1) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90), "the first goes on:\n%s", fk_log());
+    CHECK(thimsy_plane_turn_fd(a, THIMSY_TURN_OFF) == 0 && fk_plane_fb(CLUSTER0) == 0 &&
+              fk_plane_prop(CLUSTER0, "rotation") == DRM_MODE_ROTATE_0,
+          "both: given back");
+    CHECK(thimsy_plane_turn_fd(a, THIMSY_TURN_OFF) == 0, "OFF for an unknown one is nothing");
+    no_violations();
+}
+
+static void scenario_turn_fd_menu(void) {
+    overlay o;
+    vk_game v;
+    int up;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    dev_arc_turns();
+    ov_listen(&o);
+    CHECK(vk_start(&v, FK_AFBC_MOD), "started:\n%s", fk_log());
+    CHECK(ov_accept(&o, 3000) && ov_expect(&o, "hello 1 ", 1000), "the overlay attaches");
+    CHECK(ov_expect(&o, "buffers 0 3 0x34325241 0x0 480 640 1920 premult", 1000), "the panel's own size: '%s'", s_got);
+    CHECK(ov_expect(&o, "path a", 1000), "path (a): '%s'", s_got);
+    vk_run(&v);
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 2000), "shown:\n%s", fk_log());
+    up = log_find("atomic", 0, "41.FB_ID=", "41.zpos=3");
+    CHECK(up >= 0 && strstr(fk_log_line(up), "51.FB_ID=") && strstr(fk_log_line(up), "51.rotation=2") &&
+              strstr(fk_log_line(up), "41.rotation=1"),
+          "above the program's turned frame, in one commit: '%s'", up >= 0 ? fk_log_line(up) : fk_log());
+    CHECK(vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90) && fk_plane_fb(ESMART0) != 0, "both on screen");
+    /* The live orientation with the menu up: the program's frames turn under it. */
+    ov_send(&o, "rotation 270");
+    sleep_ms(100);
+    CHECK(vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_270) && fk_plane_fb(ESMART0) != 0, "turned under the menu:\n%s", fk_log());
+    ov_send(&o, "hide");
+    CHECK(ov_expect(&o, "hidden", 1000) && fk_plane_fb(ESMART0) == 0, "hidden");
+    CHECK(fk_log_count("refused") == 0, "nothing refused:\n%s", fk_log());
+    game_stop(&v.g);
+    no_violations();
+}
+
+/* copied: the turned copy's three buffers come before the shader's three. */
+static void vk_shader_case(uint64_t mod, uint32_t plane, int copied, uint32_t want_w, uint32_t want_h, uint32_t crtc_w,
+                           uint32_t crtc_h) {
+    vk_game v;
+    uint32_t w = 0, h = 0, fb = 0;
+    int i, ok = 0, bos;
+    write_settings(kBuiltinOn);
+    CHECK(vk_start(&v, mod), "started:\n%s", fk_log());
+    for (i = 0; i < 150 && !ok; i++) {
+        CHECK(vk_flip(&v, i) == 0, "frame %d", i);
+        bos = fk_gbm_live_bos();
+        fb = fk_plane_fb(plane);
+        ok = fb != 0 && !is_game_fb(&v.g, fb) && bos >= (copied ? 6 : 3);
+        if (!ok) sleep_ms(20);
+    }
+    CHECK(ok && fk_fb_size(fb, &w, &h) && w == want_w && h == want_h, "shaded: %ux%u\n%s", w, h, fk_log());
+    CHECK(fk_log_count("refused") == 0 && fk_plane_prop(plane, "CRTC_W") == crtc_w &&
+              fk_plane_prop(plane, "CRTC_H") == crtc_h,
+          "over the whole panel:\n%s", fk_log());
+    no_violations();
+}
+
+static void scenario_turn_fd_shader(void) {
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    vk_shader_case(FK_AFBC_MOD, CLUSTER0, 0, 640, 480, 480, 640);
+}
+
+static void scenario_turn_fd_shader_copy(void) {
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_no_turn();
+    vk_shader_case(DRM_FORMAT_MOD_LINEAR, ESMART0, 1, 480, 640, 480, 640);
+}
+
+/* A landscape output: nothing to turn. */
+static void dev_unturned(void) {
+    fk_plane p;
+    fk_reset("rockchip");
+    fk_add_crtc(CRTC, 640, 480, 60);
+    p = plane(ESMART0, 1, 1, 1);
+    p.crtc_id = CRTC;
+    p.can_scale = p.strict = 1;
+    p.rotations = DRM_MODE_ROTATE_0;
+    fk_add_plane(&p);
+    fk_add_connector(70, DRM_MODE_CONNECTOR_DSI, 1, 1);
+    fk_add_connector_mode(70, 640, 480, 60, 1);
+}
+
+/* A Vulkan program on a monitor: the shader has the hook's own GL there too. */
+static void scenario_turn_fd_shader_unturned(void) {
+    setenv("THIMSY_PANEL_ROTATION", "0", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_unturned();
+    vk_shader_case(DRM_FORMAT_MOD_LINEAR, ESMART0, 0, 640, 480, 640, 480);
+}
+
+static void scenario_turn_fd_bfi(void) {
+    bfi_game b;
+    vk_game v;
+    uint32_t black = 0;
+    int i, blacks = 0, frames_shown = 0;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\npersist.gammaos.bfi.black_floor=0.1\n");
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    fk_crtc_refresh_mhz(CRTC, 120000);
+    CHECK(vk_open(&v, GAME_FD, FK_AFBC_MOD) == 1 && vk_test(&v, 0) == 0 && vk_first(&v) == 0, "started:\n%s", fk_log());
+    fk_crtc_refresh_mhz(CRTC, 120000);
+    memset(&b, 0, sizeof(b));
+    s_bfi = &b;
+    b.g = v.g;
+    b.atomic = 1;
+    b.plane = ESMART0; /* what the program names */
+    b.period_ns = 16666667;
+    fk_strict_flips(1);
+    sleep_ms(50);
+    bfi_run(&b);
+    sleep_ms(800);
+    bfi_stop(&b);
+    for (i = 0; i < fk_log_lines(); i++) {
+        const char* l = fk_log_line(i);
+        const char* f;
+        unsigned fb = 0;
+        if (strncmp(l, "addfb ", 6) == 0 && strstr(l, " 640x640")) sscanf(l, "addfb fb=%u", &black);
+        if (strncmp(l, "atomic ", 7) != 0 || (f = strstr(l, " 51.FB_ID=")) == NULL || sscanf(f, " 51.FB_ID=%u", &fb) != 1) continue;
+        if (black != 0 && fb == black) blacks++;
+        else frames_shown++;
+    }
+    CHECK(blacks >= 20 && frames_shown >= 20, "black and content on Cluster0 (%d, %d):\n%s", blacks, frames_shown, fk_log());
+    CHECK(fk_log_count("refused") == 0 && vk_never_sideways(&v), "nothing refused, nothing sideways:\n%s", fk_log());
+    bfi_events_ok(&b, "turned");
+    no_violations();
+}
+
+/* A banner over it: the frame BFI shows again when the program stalls goes to the plane that turns it, never
+ * to the primary, which has the banner by then. */
+static void scenario_turn_fd_bfi_banner(void) {
+    overlay o;
+    bfi_game b;
+    vk_game v;
+    int mark;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    write_settings("persist.gammaos.bfi.enable=true\npersist.gammaos.bfi.mode=layer\npersist.gammaos.bfi.black_floor=0.1\n");
+    dev_arc_turns();
+    ov_listen(&o);
+    fk_crtc_refresh_mhz(CRTC, 120000);
+    CHECK(vk_open(&v, GAME_FD, FK_AFBC_MOD) == 1 && vk_test(&v, 0) == 0 && vk_first(&v) == 0, "started:\n%s", fk_log());
+    fk_crtc_refresh_mhz(CRTC, 120000);
+    memset(&b, 0, sizeof(b));
+    s_bfi = &b;
+    b.g = v.g;
+    b.atomic = 1;
+    b.plane = ESMART0;
+    b.period_ns = 16666667;
+    fk_strict_flips(1);
+    sleep_ms(50);
+    bfi_run(&b);
+    CHECK(ov_accept(&o, 3000) && ov_expect(&o, "path a", 1000), "the overlay's link: '%s'", s_got);
+    sleep_ms(200);
+    ov_send(&o, "frame 0");
+    ov_send(&o, "show");
+    CHECK(ov_expect(&o, "shown", 1000), "the banner is shown:\n%s", fk_log());
+    sleep_ms(100);
+    bfi_stop(&b); /* stalled: BFI repeats */
+    sleep_ms(100);
+    mark = fk_log_lines();
+    ov_send(&o, "frame 1");
+    CHECK(ov_expect(&o, "release 0", 1000) && fk_plane_fb(ESMART0) != 0, "its next frame rides a repeat:\n%s", fk_log());
+    CHECK(fk_plane_fb(CLUSTER0) != 0 && fk_plane_prop(CLUSTER0, "rotation") == DRM_MODE_ROTATE_90, "the program's plane stays");
+    ov_send(&o, "hide");
+    CHECK(ov_expect(&o, "hidden", 1000) && fk_plane_fb(ESMART0) == 0, "and the banner goes:\n%s", fk_log());
+    CHECK(log_find("atomic", mark, "flags=0x0 ", NULL) < 0, "no commit of the menu's own between BFI's:\n%s", fk_log());
+    CHECK(fk_log_count("refused") == 0 && vk_never_sideways(&v), "nothing refused, nothing sideways:\n%s", fk_log());
+    bfi_events_ok(&b, "turned banner");
+    no_violations();
+}
+
+static void vk_shot_case(uint64_t mod) {
+    overlay o;
+    vk_game v;
+    int mark;
+    ov_listen(&o);
+    fk_gl_read_fill(0x11223344u);
+    CHECK(vk_start(&v, mod) && ov_accept(&o, 3000) && ov_expect(&o, "path ", 1000), "connected:\n%s", fk_log());
+    CHECK(vk_flip(&v, 0) == 0, "a frame");
+    mark = fk_log_lines();
+    ov_send(&o, "shot 3");
+    CHECK(ov_expect(&o, "shot 3 640 480 2560", 1500) && s_got_nfds == 1, "upright, 640x480: '%s'", s_got);
+    CHECK(log_find("gl-read", mark, "640x480", NULL) >= 0, "read once:\n%s", fk_log());
+    no_violations();
+}
+
+static void scenario_turn_fd_shot(void) {
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    dev_arc_turns();
+    vk_shot_case(FK_AFBC_MOD);
+}
+
+static void scenario_turn_fd_shot_copy(void) {
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    dev_no_turn();
+    vk_shot_case(DRM_FORMAT_MOD_LINEAR);
+}
+
+static void scenario_turn_fd_shot_unturned(void) {
+    setenv("THIMSY_PANEL_ROTATION", "0", 1);
+    dev_unturned();
+    vk_shot_case(DRM_FORMAT_MOD_LINEAR);
+}
+
+static void scenario_turn_fd_live(void) {
+    vk_game v;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    CHECK(vk_start(&v, FK_AFBC_MOD), "started:\n%s", fk_log());
+    thimsy_plane_set_rotation(270);
+    CHECK(vk_flip(&v, 0) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_270), "half a turn on: the whole panel:\n%s", fk_log());
+    CHECK(thimsy_plane_rotation() == 270, "and the orientation is known");
+    thimsy_plane_set_rotation(0);
+    CHECK(vk_flip(&v, 1) == 0 && fk_plane_prop(CLUSTER0, "rotation") == DRM_MODE_ROTATE_0 &&
+              fk_plane_prop(CLUSTER0, "CRTC_W") == 480 && fk_plane_prop(CLUSTER0, "CRTC_H") == 360 &&
+              fk_plane_prop(CLUSTER0, "CRTC_Y") == 140,
+          "a quarter: fitted, bars above and below:\n%s", fk_log());
+    fk_refuse_plane(CLUSTER0, 1);
+    thimsy_plane_set_rotation(180);
+    CHECK(vk_flip(&v, 0) == 0 && vk_copied(&v), "a turn the plane refuses: the fitted copy:\n%s", fk_log());
+    fk_refuse_plane(CLUSTER0, 0);
+    thimsy_plane_set_rotation(90);
+    CHECK(vk_flip(&v, 1) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90) && fk_plane_fb(ESMART0) == 0,
+          "back as it was launched:\n%s", fk_log());
+    CHECK(vk_never_sideways(&v), "never the image itself on the primary");
+    no_violations();
+}
+
+static void scenario_turn_fd_live_unturned(void) {
+    vk_game v;
+    setenv("THIMSY_PANEL_ROTATION", "0", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_unturned();
+    CHECK(vk_start(&v, DRM_FORMAT_MOD_LINEAR) && is_game_fb(&v.g, fk_plane_fb(ESMART0)), "started:\n%s", fk_log());
+    thimsy_plane_set_rotation(90);
+    CHECK(vk_flip(&v, 0) == 0 && !is_game_fb(&v.g, fk_plane_fb(ESMART0)) && fk_plane_prop(ESMART0, "CRTC_W") == 640,
+          "turned on a landscape panel: the fitted copy:\n%s", fk_log());
+    thimsy_plane_set_rotation(0);
+    CHECK(vk_flip(&v, 1) == 0 && fk_plane_fb(ESMART0) == v.g.fbs[1], "and its own frames again:\n%s", fk_log());
+    CHECK(fk_log_count("refused") == 0, "nothing refused:\n%s", fk_log());
+    no_violations();
+}
+
+static void scenario_turn_fd_copy_fails(void) {
+    vk_game v;
+    int r;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    fk_egl_surfaceless(0);
+    dev_no_turn();
+    CHECK(vk_open(&v, GAME_FD, DRM_FORMAT_MOD_LINEAR) == 0, "no plane and no copy: declined");
+    CHECK(seen_width(GAME_FD) == 480, "and the program sees the panel as it is");
+    dev_arc_turns();
+    CHECK(vk_open(&v, GAME_FD, DRM_FORMAT_MOD_LINEAR) == 1, "a plane that turns some buffers");
+    r = vk_test(&v, 0);
+    CHECK(r == -EINVAL, "a test of one it does not take: %d", r);
+    r = vk_first(&v);
+    CHECK(r == -EINVAL && fk_log_count("atomic") == 0, "the commit fails and shows nothing: %d\n%s", r, fk_log());
+    no_violations();
+}
+
+static void scenario_turn_fd_path_plane(void) {
+    vk_game v;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    setenv("THIMSY_TURN_PATH", "plane", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    CHECK(vk_open(&v, GAME_FD, DRM_FORMAT_MOD_LINEAR) == 1 && vk_test(&v, 0) == -EINVAL, "THIMSY_TURN_PATH=plane never copies");
+    vk_images(&v, 640, 480, FK_AFBC_MOD);
+    CHECK(vk_first(&v) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90), "and the plane does its part:\n%s", fk_log());
+    no_violations();
+}
+
+static void scenario_turn_fd_path_copy(void) {
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    setenv("THIMSY_TURN_PATH", "copy", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    vk_copy_case(FK_AFBC_MOD, "THIMSY_TURN_PATH=copy");
+}
+
+static void scenario_turn_fd_fence(void) {
+    vk_game v;
+    int at, p[2];
+    char want[48];
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    fk_in_fence(1);
+    CHECK(vk_start(&v, FK_AFBC_MOD) && pipe(p) == 0, "started:\n%s", fk_log());
+    (void)!write(p[1], "x", 1); /* a signalled fence polls readable */
+    at = fk_log_lines();
+    CHECK(vk_commit(&v, 0, DRM_MODE_ATOMIC_NONBLOCK | EVENT, p[0]) == 0, "with a fence");
+    snprintf(want, sizeof(want), "51.IN_FENCE_FD=%d", p[0]);
+    CHECK(log_find("atomic", at, want, "41.IN_FENCE_FD=18446744073709551615") >= 0, "it goes with the frame:\n%s", fk_log());
+    vk_images(&v, 640, 480, DRM_FORMAT_MOD_LINEAR);
+    at = fk_log_lines();
+    CHECK(vk_commit(&v, 0, DRM_MODE_ATOMIC_NONBLOCK | EVENT, p[0]) == 0 && vk_copied(&v), "the copy waits for it:\n%s", fk_log());
+    CHECK(log_find("atomic", at, "41.IN_FENCE_FD=18446744073709551615", NULL) >= 0, "and its commit has none");
+    no_violations();
+}
+
+static void scenario_turn_fd_handles(void) {
+    vk_game v;
+    int i, handles, fbs, blobs;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    CHECK(vk_open(&v, GAME_FD, DRM_FORMAT_MOD_LINEAR) == 1, "opened");
+    handles = fk_handles_open();
+    fbs = fk_fbs_live();
+    blobs = fk_blobs_live();
+    CHECK(vk_test(&v, 0) == 0 && vk_first(&v) == 0, "started:\n%s", fk_log());
+    for (i = 0; i < 40; i++) vk_flip(&v, i);
+    CHECK(vk_copied(&v), "copied");
+    thimsy_plane_turn_fd(v.g.fd, THIMSY_TURN_OFF);
+    drmSetClientCap(v.g.fd, DRM_CLIENT_CAP_ATOMIC, 0);
+    CHECK(fk_fbs_live() == fbs && fk_gbm_live_bos() == 0 && fk_blobs_live() == blobs, "framebuffers %d of %d, buffers %d",
+          fk_fbs_live(), fbs, fk_gbm_live_bos());
+    CHECK(fk_handles_open() == handles, "handles %d of %d\n%s", fk_handles_open(), handles, fk_log());
+    CHECK(fk_log_count("gbm-device-destroy") == 1, "the hook's own device too");
+    no_violations();
+}
+
+static void scenario_turn_fd_getcrtc(void) {
+    vk_game v;
+    drmModeCrtcPtr c;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    fk_set_plane_fb(ESMART0, CRTC, 262);
+    CHECK(vk_open(&v, GAME_FD, FK_AFBC_MOD) == 1, "opened");
+    c = drmModeGetCrtc(GAME_FD, CRTC);
+    CHECK(c != NULL && c->buffer_id == 262 && c->mode.hdisplay == 640 && c->width == 640, "before its first frame: Nano's");
+    drmModeFreeCrtc(c);
+    CHECK(vk_first(&v) == 0 && vk_flip(&v, 1) == 0, "shown:\n%s", fk_log());
+    c = drmModeGetCrtc(GAME_FD, CRTC);
+    CHECK(c != NULL && c->buffer_id == v.g.fbs[1] && c->mode.vdisplay == 480, "its last frame, though the primary is off: %u",
+          c ? c->buffer_id : 0);
+    drmModeFreeCrtc(c);
+    drmModeRmFB(GAME_FD, v.g.fbs[1]);
+    c = drmModeGetCrtc(GAME_FD, CRTC);
+    CHECK(c != NULL && c->buffer_id == 0, "none once it is removed");
+    drmModeFreeCrtc(c);
+    no_violations();
+}
+
+/* 1 when an IN_FORMATS blob lists format with mod. */
+static int blob_lists(const drmModePropertyBlobRes* b, uint32_t format, uint64_t mod) {
+    struct drm_format_modifier_blob h;
+    uint32_t i, k;
+    if (b == NULL || b->length < sizeof(h)) return 0;
+    memcpy(&h, b->data, sizeof(h));
+    for (i = 0; i < h.count_modifiers; i++) {
+        struct drm_format_modifier m;
+        memcpy(&m, (const char*)b->data + h.modifiers_offset + i * sizeof(m), sizeof(m));
+        if (m.modifier != mod) continue;
+        for (k = 0; k < h.count_formats && k < 64; k++) {
+            uint32_t f;
+            memcpy(&f, (const char*)b->data + h.formats_offset + k * sizeof(f), sizeof(f));
+            if (f == format && (m.formats & (1ull << k)) != 0) return 1;
+        }
+    }
+    return 0;
+}
+
+static void scenario_turn_fd_in_formats(void) {
+    drmModePropertyBlobPtr b;
+    unsigned long long mods[4];
+    vk_game v;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    b = drmModeGetPropertyBlob(GAME_FD, 1000);
+    CHECK(b != NULL && !blob_lists(b, DRM_FORMAT_ARGB8888, FK_AFBC_MOD), "the primary's own list has no AFBC");
+    drmModeFreePropertyBlob(b);
+    CHECK(vk_open(&v, GAME_FD, FK_AFBC_MOD) == 1, "opened");
+    b = drmModeGetPropertyBlob(GAME_FD, 1000);
+    CHECK(blob_lists(b, DRM_FORMAT_ARGB8888, FK_AFBC_MOD) && blob_lists(b, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR) &&
+              blob_lists(b, DRM_FORMAT_XRGB8888, DRM_FORMAT_MOD_LINEAR) && !blob_lists(b, DRM_FORMAT_XRGB8888, FK_AFBC_MOD),
+          "what Cluster0 turns, and linear for the copy");
+    drmModeFreePropertyBlob(b);
+    b = drmModeGetPropertyBlob(GAME_FD, 1001);
+    CHECK(b != NULL && !blob_lists(b, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR), "another plane's as it is");
+    drmModeFreePropertyBlob(b);
+    b = drmModeGetPropertyBlob(GAME_FD, v.mode_blob);
+    CHECK(b != NULL && b->length == sizeof(drmModeModeInfo) && ((const drmModeModeInfo*)b->data)->hdisplay == 480,
+          "a mode blob holds the panel's real mode");
+    drmModeFreePropertyBlob(b);
+    CHECK(thimsy_plane_turn_modifiers(GAME_FD, DRM_FORMAT_ARGB8888, mods, 4) == 1 && mods[0] == FK_AFBC_MOD &&
+              thimsy_plane_turn_modifiers(GAME_FD, DRM_FORMAT_XRGB8888, mods, 4) == 0,
+          "for a program that allocates by itself");
+    no_violations();
+}
+
+static void scenario_turn_fd_vulkan_leaves(void) {
+    vk_game v;
+    game g;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    CHECK(vk_start(&v, FK_AFBC_MOD), "started:\n%s", fk_log());
+    /* SDL's order: OFF, the images, the caps. */
+    CHECK(thimsy_plane_turn_fd(v.g.fd, THIMSY_TURN_OFF) == 0, "off");
+    CHECK(fk_plane_fb(CLUSTER0) == 0 && fk_plane_crtc(CLUSTER0) == 0 &&
+              fk_plane_prop(CLUSTER0, "rotation") == DRM_MODE_ROTATE_0,
+          "Cluster0 given back upright:\n%s", fk_log());
+    drmModeRmFB(v.g.fd, v.g.fbs[0]);
+    drmModeRmFB(v.g.fd, v.g.fbs[1]);
+    drmSetClientCap(v.g.fd, DRM_CLIENT_CAP_ATOMIC, 0);
+    CHECK(seen_width(GAME_FD) == 480, "the panel as it is again");
+    game_start(&g, 480, 640);
+    CHECK(game_flip(&g, 1, EVENT) == 0 && fk_plane_fb(ESMART0) == g.fbs[1], "an OpenGL ES window next, untouched:\n%s", fk_log());
+    CHECK(vk_open(&v, GAME_FD, FK_AFBC_MOD) == 1 && vk_first(&v) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90),
+          "and a second Vulkan one:\n%s", fk_log());
+    no_violations();
+}
+
+/* RetroArch: legacy calls, an EGL display, AFBC buffers it was told to make. */
+static int legacy_open_fd(game* g, int fd, int how, drmModeModeInfo* mode) {
+    vk_game v;
+    drmModeConnectorPtr c;
+    int r;
+    fk_egl_make_game_current();
+    eglSwapBuffers(fk_egl_display(), fk_egl_game_surface());
+    r = thimsy_plane_turn_fd(fd, how);
+    c = drmModeGetConnector(fd, 70);
+    *mode = c->modes[0];
+    drmModeFreeConnector(c);
+    memset(&v, 0, sizeof(v));
+    v.g.fd = fd;
+    if (r == 1) vk_images(&v, mode->hdisplay, mode->vdisplay, FK_AFBC_MOD);
+    *g = v.g;
+    return r;
+}
+
+static int legacy_open(game* g, int how, drmModeModeInfo* mode) { return legacy_open_fd(g, GAME_FD, how, mode); }
+
+static void scenario_turn_legacy_plane(void) {
+    game g;
+    vk_game v;
+    drmModeModeInfo mode;
+    uint32_t conn = 70;
+    int set, flip;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    CHECK(legacy_open(&g, THIMSY_TURN_PLANE_ONLY, &mode) == 1 && mode.hdisplay == 640, "a plane turns it");
+    CHECK(drmModeSetCrtc(GAME_FD, CRTC, g.fbs[0], 0, 0, &conn, 1, &mode) == 0, "the mode set:\n%s", fk_log());
+    memset(&v, 0, sizeof(v));
+    v.g = g;
+    set = log_find("atomic", 0, "flags=0x400", "51.rotation=2");
+    CHECK(set >= 0 && strstr(fk_log_line(set), "70.CRTC_ID=40") && strstr(fk_log_line(set), "40.ACTIVE=1") &&
+              strstr(fk_log_line(set), "41.FB_ID=0") && fk_log_count("setcrtc") == 0,
+          "as one atomic commit: '%s'", set >= 0 ? fk_log_line(set) : fk_log());
+    CHECK(vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90), "on Cluster0");
+    CHECK(drmModePageFlip(GAME_FD, CRTC, g.fbs[1], EVENT, UD) == 0 && fk_plane_fb(CLUSTER0) == g.fbs[1], "a flip:\n%s", fk_log());
+    flip = log_find("atomic", set + 1, "flags=0x201", "ud=0x1234");
+    CHECK(flip >= 0 && fk_log_count("flip") == 0, "with the same event: '%s'", flip >= 0 ? fk_log_line(flip) : fk_log());
+    thimsy_plane_set_rotation(270);
+    CHECK(drmModePageFlip(GAME_FD, CRTC, g.fbs[0], EVENT, UD) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_270),
+          "the live orientation: no relaunch:\n%s", fk_log());
+    CHECK(fk_log_count("refused") == 0 && fk_log_count("gbm-bo") == 0, "no copy");
+    no_violations();
+}
+
+static void scenario_turn_legacy_restore(void) {
+    game g, nano;
+    drmModeModeInfo mode, saved;
+    drmModeCrtcPtr c;
+    uint32_t conn = 70;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    memset(&nano, 0, sizeof(nano));
+    game_buffers(&nano, 480, 640);
+    fk_set_plane_fb(ESMART0, CRTC, nano.fbs[0]);
+    thimsy_plane_turn_fd(GAME_FD, THIMSY_TURN_PLANE_ONLY);
+    c = drmModeGetCrtc(GAME_FD, CRTC); /* RetroArch keeps what was on screen */
+    CHECK(c != NULL && c->buffer_id == nano.fbs[0] && c->mode.hdisplay == 640, "what it keeps");
+    saved = c->mode;
+    drmModeFreeCrtc(c);
+    CHECK(legacy_open(&g, THIMSY_TURN_PLANE_ONLY, &mode) == 1 || mode.hdisplay == 640, "registered already");
+    {
+        vk_game v;
+        memset(&v, 0, sizeof(v));
+        v.g.fd = GAME_FD;
+        vk_images(&v, 640, 480, FK_AFBC_MOD);
+        g = v.g;
+    }
+    CHECK(drmModeSetCrtc(GAME_FD, CRTC, g.fbs[0], 0, 0, &conn, 1, &mode) == 0 && fk_plane_fb(CLUSTER0) == g.fbs[0], "shown:\n%s",
+          fk_log());
+    CHECK(drmModeSetCrtc(GAME_FD, CRTC, nano.fbs[0], 0, 0, &conn, 1, &saved) == 0, "put back:\n%s", fk_log());
+    CHECK(fk_plane_fb(ESMART0) == nano.fbs[0] && fk_plane_fb(CLUSTER0) == 0 &&
+              fk_plane_prop(CLUSTER0, "rotation") == DRM_MODE_ROTATE_0 && log_find("setcrtc", 0, "480x640", NULL) >= 0,
+          "Nano's picture as it was, Cluster0 off and upright:\n%s", fk_log());
+    no_violations();
+}
+
+static void scenario_turn_legacy_declined(void) {
+    game g;
+    drmModeModeInfo mode;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_no_turn();
+    CHECK(legacy_open(&g, THIMSY_TURN_PLANE_ONLY, &mode) == 0 && mode.hdisplay == 480, "no plane: RetroArch turns by itself");
+    CHECK(fk_cap_atomic() == 0 && fk_cap_universal() == 0, "the caps as they were");
+    game_start(&g, 480, 640);
+    CHECK(game_flip(&g, 1, EVENT) == 0 && fk_plane_fb(ESMART0) == g.fbs[1] && fk_log_count("flip") == 1, "its own flips:\n%s",
+          fk_log());
+    no_violations();
+}
+
+static void scenario_turn_auto_bundled(void) {
+    game g;
+    uint32_t w = 0, h = 0;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    setenv("THIMSY_TURN_COPY", "auto", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_no_turn();
+    CHECK(seen_width(GAME_FD) == 640, "a port with its own SDL sees a landscape panel");
+    game_start(&g, 640, 480);
+    CHECK(game_flip(&g, 1, EVENT) == 0 && fk_fb_size(fk_plane_fb(ESMART0), &w, &h) && w == 480 && h == 640,
+          "and its frames are copied turned: %ux%u\n%s", w, h, fk_log());
+    no_violations();
+}
+
+static void scenario_turn_auto_self(void) {
+    game g;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    setenv("THIMSY_TURN_COPY", "auto", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_no_turn();
+    CHECK(thimsy_plane_turn_fd(GAME_FD, THIMSY_TURN_SELF) == 0 && seen_width(GAME_FD) == 480, "Thimsy's SDL sees the panel as it is");
+    game_start(&g, 480, 640);
+    CHECK(game_flip(&g, 1, EVENT) == 0 && fk_plane_fb(ESMART0) == g.fbs[1], "and its frames, turned already, go out as they are:\n%s",
+          fk_log());
+    thimsy_plane_turn_fd(GAME_FD, THIMSY_TURN_OFF);
+    no_violations();
+}
+
+static void scenario_turn_unturned_passthrough(void) {
+    vk_game v;
+    char line[2][600];
+    int k;
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    setenv("THIMSY_PANEL_ROTATION", "0", 1);
+    for (k = 0; k < 2; k++) {
+        int at;
+        fk_reset("rockchip");
+        {
+            fk_plane p;
+            fk_add_crtc(CRTC, 640, 480, 60);
+            p = plane(ESMART0, 1, 1, 1);
+            p.crtc_id = CRTC;
+            fk_add_plane(&p);
+            fk_add_connector(70, DRM_MODE_CONNECTOR_HDMIA, 1, 1);
+            fk_add_connector_mode(70, 640, 480, 60, 1);
+        }
+        CHECK(vk_open(&v, GAME_FD, DRM_FORMAT_MOD_LINEAR) == 1, "opened");
+        if (k == 1) thimsy_plane_turn_fd(GAME_FD, THIMSY_TURN_OFF); /* as if it had never asked */
+        CHECK(vk_first(&v) == 0 && vk_flip(&v, 1) == 0, "shown");
+        at = log_find("atomic", 0, "flags=0x201", NULL);
+        snprintf(line[k], sizeof(line[k]), "%s", fk_log_line(at));
+        CHECK(fk_log_count("test") == 0 && fk_log_count("egl-initialize") == 0, "nothing asked, nothing made:\n%s", fk_log());
+        thimsy_plane_turn_fd(GAME_FD, THIMSY_TURN_OFF);
+        drmSetClientCap(GAME_FD, DRM_CLIENT_CAP_ATOMIC, 0);
+    }
+    CHECK(line[0][0] != '\0' && strcmp(line[0], line[1]) == 0, "the same request: '%s' '%s'", line[0], line[1]);
+    no_violations();
+}
+
+/* THIMSY_TURN_COPY=auto and a live orientation: the launch took the port for one with Thimsy's SDL, so the
+ * overlay sends `rotation`, and with the port's own SDL the hook's copy has to follow it. */
+static void scenario_turn_auto_live(void) {
+    overlay o;
+    game g;
+    int view[4], mark;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    setenv("THIMSY_TURN_COPY", "auto", 1);
+    dev_arc_portrait();
+    CHECK(connect_game(&o, &g, 640, 480), "a port with its own SDL");
+    fk_gl_draw_view(view);
+    CHECK(view[0] == 0 && view[1] == 0 && view[2] == 480 && view[3] == 640, "copied turned, the whole panel: %d,%d %dx%d",
+          view[0], view[1], view[2], view[3]);
+    ov_send(&o, "rotation 0");
+    sleep_ms(300);
+    mark = fk_log_lines();
+    CHECK(game_flip(&g, 0, EVENT) == 0 && hook_frames(&g, mark, 480, 640, NULL) == 1, "still a copy:\n%s", fk_log());
+    fk_gl_draw_view(view);
+    CHECK(view[0] == 0 && view[1] == 140 && view[2] == 480 && view[3] == 360,
+          "the panel's own way up: fitted, bars above and below: %d,%d %dx%d", view[0], view[1], view[2], view[3]);
+    ov_send(&o, "rotation 90");
+    sleep_ms(300);
+    CHECK(game_flip(&g, 1, EVENT) == 0, "a flip");
+    fk_gl_draw_view(view);
+    CHECK(view[1] == 0 && view[2] == 480 && view[3] == 640, "back as it was launched: %d,%d %dx%d", view[0], view[1],
+          view[2], view[3]);
+    no_violations();
+}
+
+/* The same with Thimsy's SDL, which turns by itself: `rotation` is its to read, and the hook adds nothing,
+ * also when the line came before the window. */
+static void scenario_turn_auto_self_live(void) {
+    overlay o;
+    game g;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    setenv("THIMSY_TURN_COPY", "auto", 1);
+    dev_arc_portrait();
+    ov_listen(&o);
+    CHECK(thimsy_plane_turn_fd(GAME_FD, THIMSY_TURN_SELF) == 0, "Thimsy's SDL");
+    game_start(&g, 480, 640);
+    game_flip(&g, 1, EVENT);
+    CHECK(ov_accept(&o, 3000) && ov_expect(&o, "hello 1 ", 1000), "connected");
+    ov_send(&o, "rotation 0");
+    sleep_ms(300);
+    CHECK(game_flip(&g, 0, EVENT) == 0 && fk_plane_fb(ESMART0) == g.fbs[0] && thimsy_plane_rotation() == 0,
+          "its frames as they are:\n%s", fk_log());
+    thimsy_plane_turn_fd(GAME_FD, THIMSY_TURN_OFF); /* between two windows */
+    ov_send(&o, "rotation 180");
+    sleep_ms(300);
+    CHECK(thimsy_plane_turn_fd(GAME_FD, THIMSY_TURN_SELF) == 0, "the next window");
+    CHECK(game_flip(&g, 1, EVENT) == 0 && fk_plane_fb(ESMART0) == g.fbs[1] && thimsy_plane_rotation() == 180,
+          "not turned twice:\n%s", fk_log());
+    no_violations();
+}
+
+/* A swapchain made again while the copy is shown (another mode, vsync switched): the Vulkan driver tests each
+ * of its new images, none of them drawn yet. Nothing may be drawn for a test: the ring has three buffers, one
+ * of them on the panel. */
+static void scenario_turn_fd_test_draws_nothing(void) {
+    vk_game v, l;
+    uint32_t before, shown, next;
+    int i;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_no_turn();
+    CHECK(vk_open(&v, GAME_FD, DRM_FORMAT_MOD_LINEAR) == 1, "registered:\n%s", fk_log());
+    fk_log_clear();
+    CHECK(vk_test(&v, 0) == 0 && vk_test(&v, 1) == 0 && fk_log_count("gl-draw") == 0, "the first images: tested, not drawn:\n%s",
+          fk_log());
+    CHECK(vk_first(&v) == 0, "shown");
+    before = fk_plane_fb(ESMART0);
+    CHECK(vk_flip(&v, 1) == 0 && vk_copied(&v), "the copy:\n%s", fk_log());
+    shown = fk_plane_fb(ESMART0);
+    l = v;
+    vk_images(&l, 640, 480, DRM_FORMAT_MOD_LINEAR);
+    for (i = 0; i < 3; i++) {
+        fk_log_clear();
+        CHECK(vk_test(&l, i) == 0 && fk_log_count("gl-draw") == 0 && fk_plane_fb(ESMART0) == shown,
+              "test %d of an undrawn image draws nothing:\n%s", i, fk_log());
+        CHECK(log_find("test", 0, "41.SRC_W=31457280", "41.CRTC_H=640") >= 0, "and asks for the copy's rectangle:\n%s", fk_log());
+        CHECK(vk_test(&l, i + 1) == 0, "and once more");
+        CHECK(vk_flip(&v, i) == 0, "the old picture goes on");
+        next = fk_plane_fb(ESMART0);
+        CHECK(next != shown && next != before, "in the ring's next buffer: %u after %u and %u", next, before, shown);
+        before = shown;
+        shown = next;
+    }
+    CHECK(vk_first(&l) == 0 && vk_copied(&l), "then the new ones:\n%s", fk_log());
+    no_violations();
+}
+
+/* A test of another mode (a program that lists what it could use) leaves the frames of the one shown as
+ * they are. */
+static void scenario_turn_fd_test_other_mode(void) {
+    vk_game v, l;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    CHECK(vk_start(&v, FK_AFBC_MOD), "started:\n%s", fk_log());
+    l = v;
+    l.mode.hdisplay = 320;
+    l.mode.vdisplay = 240;
+    drmModeCreatePropertyBlob(GAME_FD, &l.mode, sizeof(l.mode), &l.mode_blob);
+    fk_log_clear();
+    CHECK(vk_test(&l, 0) == 0 && log_find("test", 0, "51.CRTC_W=240", "51.CRTC_H=320") >= 0, "asked in its own mode:\n%s",
+          fk_log());
+    CHECK(vk_flip(&v, 0) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90), "the frames go on over the whole panel:\n%s", fk_log());
+    no_violations();
+}
+
+/* ---- Keep Running with a program the hook turns, or one with an atomic display --------------------- */
+
+/* Parked and resumed: the lease revoked, Nano's picture on the primary while the home was up, then off. */
+static void lease_lost(int lease) {
+    fk_revoke_file(lease);
+    fk_set_plane_fb(CLUSTER0, 0, 0);
+    fk_set_plane_fb(ESMART0, 0, 0);
+    fk_log_clear();
+}
+
+/* The program's image, by its id on the new lease, turned on Cluster0. */
+static int lease_turned(const vk_game* v) {
+    return fk_plane_fb(CLUSTER0) != 0 && !is_game_fb(&v->g, fk_plane_fb(CLUSTER0)) && fk_plane_crtc(CLUSTER0) == CRTC &&
+           fk_plane_prop(CLUSTER0, "rotation") == DRM_MODE_ROTATE_90 && fk_plane_prop(CLUSTER0, "CRTC_W") == 480 &&
+           fk_plane_prop(CLUSTER0, "CRTC_H") == 640 && fk_plane_prop(CLUSTER0, "SRC_W") == (uint64_t)v->g.w << 16 &&
+           fk_plane_fb(ESMART0) == 0;
+}
+
+/* A Vulkan program on a turned panel, by the plane and by the copy (mod), its images w x h. */
+static void retarget_vk_case(uint64_t mod, uint32_t w, uint32_t h) {
+    stage_lease st;
+    pthread_t t;
+    vk_game v;
+    int old_lease, fd, sdl, lit, r;
+    const int plane = mod == FK_AFBC_MOD;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    old_lease = retarget_leases(&st);
+    sdl = open("/dev/dri/card0", O_RDWR | O_CLOEXEC); /* SDL's own number, and the one its driver was given */
+    fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    CHECK(thimsy_plane_turn_fd(sdl, THIMSY_TURN_ON) == 1 && vk_open(&v, fd, mod) == 1, "registered:\n%s", fk_log());
+    if (w != v.g.w) vk_images(&v, w, h, mod);
+    CHECK(vk_first(&v) == 0 && vk_flip(&v, 1) == 0, "shown on its first lease:\n%s", fk_log());
+    lease_lost(old_lease);
+    pthread_create(&t, NULL, stage_lease_serve, &st);
+    r = vk_flip(&v, 0);
+    pthread_join(t, NULL);
+    CHECK(strcmp(st.got, "lease") == 0 && r == 0, "the commit works on the new lease (%d, '%s'):\n%s", r, st.got, fk_log());
+    CHECK(same_file(fd, st.lease_fd) && same_file(sdl, st.lease_fd), "both of its numbers name the new lease");
+    CHECK(fk_log_count("cap atomic") >= 1, "with the atomic cap:\n%s", fk_log());
+    lit = log_find("atomic", 0, "40.MODE_ID=", "40.ACTIVE=1");
+    CHECK(lit >= 0 && log_find("atomic", lit + 1, "flags=0x201", "ud=0x1234") > lit && fk_log_count("setcrtc") == 0,
+          "the screen lit by one commit, then the frame with its event:\n%s", fk_log());
+    CHECK(plane ? lease_turned(&v) : vk_copied(&v), "turned by the %s:\n%s", plane ? "plane" : "copy", fk_log());
+    fk_log_clear();
+    CHECK(vk_flip(&v, 1) == 0 && vk_flip(&v, 0) == 0 && fk_log_count("refused") == 0 && fk_log_count("revoked") == 0 &&
+              fk_log_count("cap atomic") == 0,
+          "and nothing more after it:\n%s", fk_log());
+    CHECK(seen_width(sdl) == 640 && seen_width(fd) == 640, "it still sees a landscape panel");
+    /* The window closes: the plane given back through SDL's number, which is the last. */
+    CHECK(thimsy_plane_turn_fd(fd, THIMSY_TURN_OFF) == 0 && thimsy_plane_turn_fd(sdl, THIMSY_TURN_OFF) == 0, "closed");
+    CHECK(fk_plane_fb(CLUSTER0) == 0 && fk_plane_prop(CLUSTER0, "rotation") <= DRM_MODE_ROTATE_0 &&
+              fk_log_count("revoked") == 0,
+          "the plane off and upright:\n%s", fk_log());
+    close(fd);
+    close(sdl);
+    close(old_lease);
+    close(st.lease_fd);
+    close(st.listen_fd);
+    no_violations();
+}
+
+static void scenario_retarget_turn_fd(void) { retarget_vk_case(FK_AFBC_MOD, 640, 480); }
+static void scenario_retarget_turn_fd_copy(void) { retarget_vk_case(DRM_FORMAT_MOD_LINEAR, 640, 480); }
+static void scenario_retarget_turn_fd_small(void) { retarget_vk_case(FK_AFBC_MOD, 320, 240); }
+
+/* RetroArch: legacy calls, a plane that turns them. */
+static void scenario_retarget_turn_legacy(void) {
+    stage_lease st;
+    pthread_t t;
+    game g;
+    vk_game v;
+    drmModeModeInfo mode;
+    uint32_t conn = 70;
+    int old_lease, fd, r;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    old_lease = retarget_leases(&st);
+    fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    CHECK(legacy_open_fd(&g, fd, THIMSY_TURN_PLANE_ONLY, &mode) == 1, "a plane turns it");
+    memset(&v, 0, sizeof(v));
+    v.g = g;
+    CHECK(drmModeSetCrtc(fd, CRTC, g.fbs[0], 0, 0, &conn, 1, &mode) == 0 &&
+              drmModePageFlip(fd, CRTC, g.fbs[1], EVENT, UD) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90),
+          "shown on its first lease:\n%s", fk_log());
+    lease_lost(old_lease);
+    pthread_create(&t, NULL, stage_lease_serve, &st);
+    r = drmModePageFlip(fd, CRTC, g.fbs[0], EVENT, UD);
+    pthread_join(t, NULL);
+    CHECK(r == 0 && same_file(fd, st.lease_fd), "the flip works on the new lease (%d):\n%s", r, fk_log());
+    CHECK(lease_turned(&v) && fk_log_count("setcrtc") == 0 && log_find("flip", 0, NULL, NULL) < 0,
+          "turned by the plane, never sideways:\n%s", fk_log());
+    fk_log_clear();
+    CHECK(drmModePageFlip(fd, CRTC, g.fbs[1], EVENT, UD) == 0 && lease_turned(&v) && fk_log_count("import") == 0,
+          "and the next one:\n%s", fk_log());
+    close(fd);
+    close(old_lease);
+    close(st.lease_fd);
+    close(st.listen_fd);
+    no_violations();
+}
+
+/* Thimsy's SDL with its own plane: the whole state (THIMSY_PlaneLight, THIMSY_PlaneRelight), or a flip, which
+ * names the framebuffer alone (THIMSY_PlaneFlip). */
+static int self_commit(vk_game* v, int i, int whole) {
+    drmModeAtomicReqPtr req = drmModeAtomicAlloc();
+    const uint64_t rect[8] = {0, 0, (uint64_t)v->g.w << 16, (uint64_t)v->g.h << 16, 0, 0, v->mode.hdisplay,
+                              v->mode.vdisplay};
+    int k, r;
+    drmModeAtomicAddProperty(req, CLUSTER0, PROP_FB_ID, v->g.fbs[i & 1]);
+    if (whole) {
+        drmModeAtomicAddProperty(req, 70, FK_PROP_CRTC_ID, CRTC);
+        drmModeAtomicAddProperty(req, CRTC, FK_PROP_MODE_ID, v->mode_blob);
+        drmModeAtomicAddProperty(req, CRTC, FK_PROP_ACTIVE, 1);
+        drmModeAtomicAddProperty(req, CLUSTER0, PROP_CRTC_ID, CRTC);
+        for (k = 0; k < 8; k++) drmModeAtomicAddProperty(req, CLUSTER0, PROP_SRC_X + (uint32_t)k, rect[k]);
+        drmModeAtomicAddProperty(req, CLUSTER0, ROT_CLUSTER0, DRM_MODE_ROTATE_90);
+        drmModeAtomicAddProperty(req, ESMART0, PROP_FB_ID, 0);
+        drmModeAtomicAddProperty(req, ESMART0, PROP_CRTC_ID, 0);
+    }
+    r = drmModeAtomicCommit(v->g.fd, req, whole ? DRM_MODE_ATOMIC_ALLOW_MODESET : DRM_MODE_ATOMIC_NONBLOCK | EVENT,
+                            whole ? NULL : UD);
+    drmModeAtomicFree(req);
+    return r;
+}
+
+/* The session put SDL's plane off and upright while the program was parked (kms::uprightPlanes), as the hook
+ * cannot know: SDL is told its flip was refused, and the whole state it then sends is shown on the new lease. */
+static void scenario_retarget_turn_self(void) {
+    stage_lease st;
+    pthread_t t;
+    vk_game v;
+    drmModeConnectorPtr c;
+    int old_lease, fd, r;
+    setenv("THIMSY_PANEL_ROTATION", "90", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_arc_turns();
+    fk_check_viewport(1);
+    old_lease = retarget_leases(&st);
+    fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    memset(&v, 0, sizeof(v));
+    v.g.fd = fd;
+    drmSetClientCap(fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1);
+    drmSetClientCap(fd, DRM_CLIENT_CAP_ATOMIC, 1);
+    CHECK(thimsy_plane_turn_fd(fd, THIMSY_TURN_SELF) == 0, "SDL turns it itself");
+    c = drmModeGetConnector(fd, 70);
+    CHECK(c != NULL && c->count_modes >= 1 && c->modes[0].hdisplay == 480, "and sees the panel as it is");
+    if (c == NULL || c->count_modes < 1) return;
+    v.mode = c->modes[0];
+    drmModeFreeConnector(c);
+    drmModeCreatePropertyBlob(fd, &v.mode, sizeof(v.mode), &v.mode_blob);
+    vk_images(&v, 640, 480, FK_AFBC_MOD);
+    CHECK(self_commit(&v, 0, 1) == 0 && self_commit(&v, 1, 0) == 0 && vk_on(&v, CLUSTER0, DRM_MODE_ROTATE_90),
+          "shown on its first lease:\n%s", fk_log());
+    lease_lost(old_lease);
+    fk_set_plane_prop(CLUSTER0, "rotation", DRM_MODE_ROTATE_0);
+    pthread_create(&t, NULL, stage_lease_serve, &st);
+    r = self_commit(&v, 0, 0);
+    pthread_join(t, NULL);
+    CHECK(r < 0 && strcmp(st.got, "lease") == 0 && same_file(fd, st.lease_fd),
+          "on the new lease, and SDL is told that the flip showed nothing (%d, '%s'):\n%s", r, st.got, fk_log());
+    CHECK(fk_plane_fb(ESMART0) == 0, "never sideways on the primary:\n%s", fk_log());
+    fk_log_clear();
+    r = self_commit(&v, 0, 1);
+    CHECK(r == 0 && lease_turned(&v), "its whole state again lights the plane (%d):\n%s", r, fk_log());
+    CHECK(self_commit(&v, 1, 0) == 0 && self_commit(&v, 0, 0) == 0 && lease_turned(&v) &&
+              fk_log_count("refused") == 0 && fk_log_count("revoked") == 0,
+          "and its flips work as before:\n%s", fk_log());
+    close(fd);
+    close(old_lease);
+    close(st.lease_fd);
+    close(st.listen_fd);
+    no_violations();
+}
+
+/* An atomic program nothing turns (a Vulkan game on a landscape panel): its commits need the cap on the new
+ * lease, twice, each time with its framebuffers by the ids it got on the first. */
+static void scenario_retarget_atomic(void) {
+    char third_path[700];
+    stage_lease st;
+    pthread_t t;
+    vk_game v;
+    uint32_t again;
+    int old_lease, fd, k, r;
+    setenv("THIMSY_PANEL_ROTATION", "0", 1);
+    unsetenv("THIMSY_OVERLAY_SOCK");
+    dev_unturned();
+    old_lease = retarget_leases(&st);
+    fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    CHECK(vk_open(&v, fd, DRM_FORMAT_MOD_LINEAR) == 1, "opened");
+    thimsy_plane_turn_fd(fd, THIMSY_TURN_OFF); /* a program that never registered */
+    CHECK(vk_first(&v) == 0 && vk_flip(&v, 1) == 0, "shown on its first lease:\n%s", fk_log());
+    fk_revoke_file(old_lease);
+    for (k = 0; k < 2; k++) {
+        fk_log_clear();
+        pthread_create(&t, NULL, stage_lease_serve, &st);
+        r = vk_flip(&v, 0);
+        pthread_join(t, NULL);
+        CHECK(r == 0 && same_file(fd, st.lease_fd), "round %d: the commit works on the new lease (%d):\n%s", k, r, fk_log());
+        CHECK(fk_log_count("cap atomic") >= 1, "with the atomic cap:\n%s", fk_log());
+        again = fk_plane_fb(ESMART0);
+        CHECK(vk_flip(&v, 1) == 0 && fk_plane_fb(ESMART0) != again && vk_flip(&v, 0) == 0 && fk_plane_fb(ESMART0) == again &&
+                  !is_game_fb(&v.g, again),
+              "round %d: the commit made again named the image it was given: %u:\n%s", k, again, fk_log());
+        if (k == 1) break;
+        CHECK(vk_flip(&v, 1) == 0, "the other image was the last before the next park");
+        sleep_ms(1100); /* TP_RETARGET_RETRY_NS */
+        snprintf(third_path, sizeof(third_path), "%s/lease-third", s_dir);
+        fk_revoke_file(st.lease_fd);
+        close(st.lease_fd);
+        st.lease_fd = open(third_path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    }
+    close(fd);
+    close(old_lease);
+    close(st.lease_fd);
+    close(st.listen_fd);
+    no_violations();
+}
+
 static const scenario kScenarios[] = {
+    {"turn_fd_plane_90", scenario_turn_fd_plane_90},
+    {"turn_fd_plane_180", scenario_turn_fd_plane_180},
+    {"turn_fd_plane_270", scenario_turn_fd_plane_270},
+    {"turn_fd_primary_rotates", scenario_turn_fd_primary_rotates},
+    {"turn_fd_test_only", scenario_turn_fd_test_only},
+    {"turn_fd_refused_copy", scenario_turn_fd_refused_copy},
+    {"turn_fd_busy_other_crtc", scenario_turn_fd_busy_other_crtc},
+    {"turn_fd_not_in_lease", scenario_turn_fd_not_in_lease},
+    {"turn_fd_width", scenario_turn_fd_width},
+    {"turn_fd_linear_swapchain", scenario_turn_fd_linear_swapchain},
+    {"turn_fd_ebusy", scenario_turn_fd_ebusy},
+    {"turn_fd_new_swapchain", scenario_turn_fd_new_swapchain},
+    {"turn_fd_reused_number", scenario_turn_fd_reused_number},
+    {"turn_fd_two_numbers", scenario_turn_fd_two_numbers},
+    {"turn_fd_menu", scenario_turn_fd_menu},
+    {"turn_fd_shader", scenario_turn_fd_shader},
+    {"turn_fd_shader_copy", scenario_turn_fd_shader_copy},
+    {"turn_fd_shader_unturned", scenario_turn_fd_shader_unturned},
+    {"turn_fd_bfi", scenario_turn_fd_bfi},
+    {"turn_fd_bfi_banner", scenario_turn_fd_bfi_banner},
+    {"turn_fd_shot", scenario_turn_fd_shot},
+    {"turn_fd_shot_copy", scenario_turn_fd_shot_copy},
+    {"turn_fd_shot_unturned", scenario_turn_fd_shot_unturned},
+    {"turn_fd_live", scenario_turn_fd_live},
+    {"turn_fd_live_unturned", scenario_turn_fd_live_unturned},
+    {"turn_fd_copy_fails", scenario_turn_fd_copy_fails},
+    {"turn_fd_path_plane", scenario_turn_fd_path_plane},
+    {"turn_fd_path_copy", scenario_turn_fd_path_copy},
+    {"turn_fd_fence", scenario_turn_fd_fence},
+    {"turn_fd_handles", scenario_turn_fd_handles},
+    {"turn_fd_getcrtc", scenario_turn_fd_getcrtc},
+    {"turn_fd_in_formats", scenario_turn_fd_in_formats},
+    {"turn_fd_vulkan_leaves", scenario_turn_fd_vulkan_leaves},
+    {"turn_legacy_plane", scenario_turn_legacy_plane},
+    {"turn_legacy_restore", scenario_turn_legacy_restore},
+    {"turn_legacy_declined", scenario_turn_legacy_declined},
+    {"turn_auto_bundled", scenario_turn_auto_bundled},
+    {"turn_auto_self", scenario_turn_auto_self},
+    {"turn_auto_live", scenario_turn_auto_live},
+    {"turn_auto_self_live", scenario_turn_auto_self_live},
+    {"turn_fd_test_draws_nothing", scenario_turn_fd_test_draws_nothing},
+    {"turn_fd_test_other_mode", scenario_turn_fd_test_other_mode},
+    {"turn_unturned_passthrough", scenario_turn_unturned_passthrough},
+    {"cluster_menu", scenario_cluster_menu},   {"cluster_menu_put_back", scenario_cluster_menu_put_back},
+    {"cluster_rescue", scenario_cluster_rescue}, {"cluster_shader", scenario_cluster_shader},
+    {"cluster_bfi", scenario_cluster_bfi},     {"cluster_shot", scenario_cluster_shot},
+    {"menu_stale_rotation", scenario_menu_stale_rotation},
     {"hidden", scenario_hidden},   {"path_a", scenario_path_a}, {"gate_solo", scenario_gate_solo},
     {"demotion", scenario_demotion}, {"x_name", scenario_x_name}, {"path_b", scenario_path_b},
     {"path_d", scenario_path_d},   {"modeset", scenario_modeset}, {"afbc", scenario_afbc},
@@ -3249,8 +5133,10 @@ static const scenario kScenarios[] = {
     {"shot", scenario_shot},                   {"shot_scaled", scenario_shot_scaled},
     {"shot_turned", scenario_shot_turned},
     {"turn", scenario_turn},                   {"turn_shaded", scenario_turn_shaded},
+    {"turn_early", scenario_turn_early},
     {"turn_landscape", scenario_turn_landscape},
     {"turn_live", scenario_turn_live},         {"turn_live_port", scenario_turn_live_port},
+    {"turn_live_geometry", scenario_turn_live_geometry}, {"turn_live_scaled", scenario_turn_live_scaled},
     {"rescue_a", scenario_rescue_a},           {"rescue_d", scenario_rescue_d},
     {"rescue_modeset", scenario_rescue_modeset}, {"vulkan_gone", scenario_vulkan_gone},
     {"rescue_overlay_modeset", scenario_rescue_overlay_modeset},
@@ -3260,8 +5146,15 @@ static const scenario kScenarios[] = {
     {"bfi_atomic_120", scenario_bfi_atomic_120}, {"bfi_ctm", scenario_bfi_ctm},
     {"bfi_stops_legacy", scenario_bfi_stops_legacy}, {"bfi_stops_atomic", scenario_bfi_stops_atomic},
     {"bfi_bypass", scenario_bfi_bypass},       {"bfi_toggle", scenario_bfi_toggle},
-    {"bfi_rescue_link", scenario_bfi_rescue_link}, {"bfi_fence", scenario_bfi_fence},
+    {"bfi_rescue_link", scenario_bfi_rescue_link}, {"bfi_banner", scenario_bfi_banner},
+    {"bfi_fence", scenario_bfi_fence},
     {"retarget", scenario_retarget},         {"retarget_bfi", scenario_retarget_bfi},
+    {"retarget_turn_fd", scenario_retarget_turn_fd},
+    {"retarget_turn_fd_copy", scenario_retarget_turn_fd_copy},
+    {"retarget_turn_fd_small", scenario_retarget_turn_fd_small},
+    {"retarget_turn_legacy", scenario_retarget_turn_legacy},
+    {"retarget_turn_self", scenario_retarget_turn_self},
+    {"retarget_atomic", scenario_retarget_atomic},
 };
 
 int main(int argc, char** argv) {

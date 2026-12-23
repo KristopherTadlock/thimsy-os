@@ -17,8 +17,7 @@
 // Linux's EmulatorPaths (nano/platform/seams/EmulatorPaths.h, CU-EMU-DEFS): every answer from the
 // emulator definitions (Emulators.h emulatorDefinitions(), loaded once per process) and the Linux
 // layout (LIBRARY-FORMAT.md 4.15 to 4.19). Nothing here names an emulator's folder: the definitions
-// do. The two names it keeps are the rows' own: the DraStic rows are DraStic's (its Android package
-// com.dsemu.drastic, which its definition lists), and the BIOS slots are the installer's.
+// do. The names it keeps are the BIOS slots', which are the installer's.
 
 #define LOG_TAG "ThimsyEmulatorPaths"
 
@@ -35,6 +34,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <cutils/properties.h>
@@ -42,6 +42,7 @@
 
 #include "Emulators.h"
 #include "NanoBiosWorker.h"
+#include "NanoDsLayoutIo.h"
 #include "NanoEmuDefs.h"
 #include "NanoPlatform.h"
 #include "Volumes.h"
@@ -53,11 +54,6 @@ namespace emudefs = android::nanoemudefs;
 const char kBiosManifestDir[] = "/storage/.config/thimsy/nano_bios";
 
 namespace {
-
-// DraStic's Android package: the DraStic rows are about it, on both platforms.
-constexpr const char* kDrasticPackage = "com.dsemu.drastic";
-// Where DraStic keeps its files when its definition names no data folder (ROCKNIX's layout).
-constexpr const char* kDrasticFallbackDir = "/storage/.config/drastic";
 
 // tmpl with {card} and {home} filled; "" when it needs the card and none is in use.
 std::string fill(const std::string& tmpl, const std::string& card, const std::string& home) {
@@ -190,102 +186,16 @@ void dsLayoutPlacesFor(const std::string& pkg, const std::vector<emudefs::Defini
     p->seedlessData = data;
     p->seedlessVersion = seedlessPrefsVersion(prefsVersion);
     p->seedlessDual = false;
+    p->seedlessRotation = 0;   // Thimsy's SDL turns the window: the panel, and the user's Screen Orientation
     p->melonVersion = -1;
     p->melonShader = false;
     p->azaharShader = false;
-    p->io = plainFileIo(root);
+    p->io = android::nanodsl::fileIo(root);
 }
 
-namespace {
-
-bool readPlain(const std::string& full, std::string* out) {
-    const int fd = open(full.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0) return false;
-    struct stat st;
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > (16 << 20)) {
-        close(fd);
-        return false;
-    }
-    out->clear();
-    char buf[16384];
-    ssize_t n;
-    while ((n = read(fd, buf, sizeof buf)) > 0) out->append(buf, (size_t)n);
-    close(fd);
-    return n == 0;
-}
-
-// The file replaced through a temporary beside it: written, synced, renamed over. errno, 0 when done.
-int replacePlain(const std::string& full, const std::string& text, bool mustExist) {
-    struct stat st;
-    mode_t mode = 0644;
-    if (lstat(full.c_str(), &st) == 0) {
-        if (!S_ISREG(st.st_mode)) return EINVAL;   // a link or a folder is never written through
-        mode = st.st_mode & 07777;
-    } else if (mustExist) {
-        return errno;
-    }
-    const std::string tmp = full + ".thimsy-tmp";
-    unlink(tmp.c_str());
-    const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
-    if (fd < 0) return errno;
-    size_t done = 0;
-    while (done < text.size()) {
-        const ssize_t n = write(fd, text.data() + done, text.size() - done);
-        if (n <= 0) {
-            const int err = n < 0 ? errno : EIO;
-            close(fd);
-            unlink(tmp.c_str());
-            return err;
-        }
-        done += (size_t)n;
-    }
-    if (fchmod(fd, mode) != 0 || fsync(fd) != 0) {
-        const int err = errno;
-        close(fd);
-        unlink(tmp.c_str());
-        return err;
-    }
-    close(fd);
-    if (rename(tmp.c_str(), full.c_str()) != 0) {
-        const int err = errno;
-        unlink(tmp.c_str());
-        return err;
-    }
-    return 0;
-}
-
-}  // namespace
-
-android::nanodsl::Io plainFileIo(const std::string& root) {
-    android::nanodsl::Io io;
-    io.read = [root](const std::string& path, std::string* out) { return readPlain(root + path, out); };
-    io.write = [root](const std::string& path, const std::string& text) {
-        std::string old;
-        if (readPlain(root + path, &old) && old == text) return 0;
-        return replacePlain(root + path, text, true);
-    };
-    io.create = [root](const std::string& path, const std::string& text) {
-        return replacePlain(root + path, text, false);
-    };
-    io.isDir = [root](const std::string& path) {
-        struct stat st;
-        return stat((root + path).c_str(), &st) == 0 && S_ISDIR(st.st_mode);
-    };
-    io.mkdirs = [root](const std::string& path) {
-        const std::string full = root + path;
-        for (size_t i = root.size() + 1; i <= full.size(); i++) {
-            if (i != full.size() && full[i] != '/') continue;
-            const std::string part = full.substr(0, i);
-            struct stat st;
-            if (stat(part.c_str(), &st) == 0) {
-                if (!S_ISDIR(st.st_mode)) return ENOTDIR;
-                continue;
-            }
-            if (mkdir(part.c_str(), 0755) != 0 && errno != EEXIST) return errno;
-        }
-        return 0;
-    };
-    return io;
+android::nanodsl::Size launchedSize(android::nanodsl::Size native, int rotation) {
+    if (rotation == 90 || rotation == 270) std::swap(native.w, native.h);
+    return native;
 }
 
 bool romSeedPlainFoldersFor(const std::vector<emudefs::Definition>& defs, const std::string& package) {
@@ -305,12 +215,6 @@ std::string retroarchDefaultDirFor(const std::vector<emudefs::Definition>& defs,
     return home + (state ? "/states" : "/saves");
 }
 
-bool drasticFolderRowsFor(const std::vector<emudefs::Definition>& defs, const emudefs::DeviceFacts& facts,
-                          const std::string& root) {
-    const emudefs::Definition* d = runnableDefinition(defs, kDrasticPackage, facts, root);
-    return d && d->origin == emudefs::Origin::Image;
-}
-
 }  // namespace nanolinux
 
 namespace nanoseam {
@@ -319,33 +223,9 @@ namespace emudefs = android::nanoemudefs;
 
 namespace {
 
-std::string prop(const char* key) {
-    char v[PROPERTY_VALUE_MAX] = {};
-    property_get(key, v, "");
-    return v;
-}
-
 const std::vector<emudefs::Definition>& defs() { return nanolinux::emulatorDefinitions().defs; }
 
-const emudefs::Definition* drastic() {
-    return nanolinux::runnableDefinition(defs(), nanolinux::kDrasticPackage, nanolinux::deviceFacts());
-}
-
-std::string folderOf(const emudefs::Definition* d, const char* name) {
-    if (!d) return std::string();
-    auto it = d->folders.find(name);
-    return it == d->folders.end() ? std::string() : it->second;
-}
-
 }  // namespace
-
-const char kDrasticDataFolderDesc[] =
-    "Where DraStic keeps your DS saves and save states. Default is DraStic's own folder on the system card; pick any "
-    "folder on the card, removable media or a network share and DS games will read and write there. Existing files "
-    "are not moved. Applies to the next game launch. Pick Use Default Folder to reset.";
-const char kDrasticCheatsFolderDesc[] =
-    "Where you can add your own DS cheat databases (usrcheat.dat files) for DraStic. Default is the cheats folder "
-    "inside the DraStic data folder. Applies to the next game launch. Pick Use Default Folder to reset.";
 
 bool scummvmListsGames(const std::string& package) {
     const emudefs::Definition* d = emudefs::byPackage(defs(), package);
@@ -359,26 +239,6 @@ std::string scummvmIniPath(const std::string& package) {
 
 bool scummvmGone(const std::string& package) {
     return nanolinux::runnableDefinition(defs(), package, nanolinux::deviceFacts()) == nullptr;
-}
-
-bool drasticFolderRows() { return nanolinux::drasticFolderRowsFor(defs(), nanolinux::deviceFacts()); }
-
-std::string drasticDataDir() {
-    const std::string v = prop("persist.gammaos.drastic.data_dir");
-    if (!v.empty() && v[0] == '/') return v;
-    const std::string d = folderOf(drastic(), "data");
-    return d.empty() ? std::string(nanolinux::kDrasticFallbackDir) : d;
-}
-
-std::string drasticCheatsDir() {
-    const std::string v = prop("persist.gammaos.drastic.cheats_dir");
-    if (!v.empty() && v[0] == '/') return v;
-    // The default follows a chosen data folder, as on Android ("the cheats folder inside the DraStic
-    // data folder"); the definition's own cheats folder is the default of its default data folder.
-    const std::string data = prop("persist.gammaos.drastic.data_dir");
-    if (!data.empty() && data[0] == '/') return data + "/cheats";
-    const std::string c = folderOf(drastic(), "cheats");
-    return c.empty() ? drasticDataDir() + "/cheats" : c;
 }
 
 std::string contentExtensions(const std::string& coreSo, const std::string& package) {

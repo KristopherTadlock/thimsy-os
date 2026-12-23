@@ -66,7 +66,10 @@ apk  vita3k-0.2.1.apk  name=Vita3K PS Vita emulator  package=org.vita3k.emulator
 # is .pro and must never be mirrored), an alternative to the default Beetle
 # Saturn core (nano-systems.txt). GPL (the source files say version 2 or any
 # later; https://www.yabasanshiro.com/download).
-# Thimsy build 7: its author publishes no APK (only Google Play, the App
+# Thimsy build 7 (build 8 is in the patch series below, owner 2026-12-20: "Pin Yabba build eight",
+# but is not yet built/signed/mirrored, so this line stays on the complete build 7
+# until build 8 is mirrored and its real sha256 can be pinned): its
+# author publishes no APK (only Google Play, the App
 # Store and the GPL source), so it is built from that source by
 # tools/yabasanshiro2 (release variant, arm64-v8a, with the edits in
 # tools/yabasanshiro2/patches) and mirrored in this repo's releases with its
@@ -85,7 +88,12 @@ apk  vita3k-0.2.1.apk  name=Vita3K PS Vita emulator  package=org.vita3k.emulator
 # (patches/0010) and build 7 lifts the free build's three-game limit, every
 # game in its list playable (patches/0011, owner 2026-12-17), same key and
 # versionCode (372): each installs over the last with pm install -r, keeping
-# its data.
+# its data. Build 8 (patches/0012, padmerge56: players follow their device)
+# is next: THIMSY_BUILD=8 in tools/yabasanshiro2/build.sh. Once build 8 is
+# built with build 7's key (Docker volume yaba2work) and mirrored in
+# app-mirror-2, pin it here with its real sha256 in a follow-up commit;
+# until then the complete build 7 line below stands, so nano-144 stays
+# buildable.
 # SIGNED WITH A THROWAWAY DEBUG KEY made in the build container, not this
 # project's key: the owner can re-sign the mirrored APK with the project key
 # (README: "YabaSanshiro 2 from source"), which changes the sha256 below, and

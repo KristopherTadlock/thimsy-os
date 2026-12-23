@@ -60,6 +60,8 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 // DRM direct rendering subsystem (structs, variables, functions)
 #include "NanoBacklight.h"
 #include "NanoAbxy.h"
+
+#include "NanoSlots.h"   // padmerge56: runner ports/session (sections 7.8, 15.2)
 #include "NanoDeviceKeys.h"
 #include "NanoMenuDrm.h"
 #include "platform/seams/MonitorModes.h"
@@ -74,7 +76,6 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoHotkeys.h"
 #include "NanoMaliSx2Upgrade.h"   // an earlier build's MaliSX2 moved to the image's, at home start
 #include "platform/seams/Apps.h"  // owner54-7: refreshImageApps, the image's YabaSanshiro 2 build (CU-SYNC56-5)
-#include "DrasticRunner.h"
 #include "NanoTriggerKeys.h"
 #include <aidl/android/hardware/light/HwLightState.h>
 #include <aidl/android/hardware/light/LightType.h>
@@ -96,6 +97,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoBtStable.h"
 #include "NanoMenuPS3Bg.h"   // ps3bg::themeFading() for the adaptive idle frame-rate
 #include "NanoPlatform.h"   // nanoplat::get().display: readyToRun's splash
+#include "NanoLaunch.h"         // nanolaunch::resumableCore
 #include "NanoLaunchCommit.h"   // commitLaunch: threadLoop's launch handshake writes
 #include "platform/seams/Hud.h"          // the bar over a game (parity-08)
 #include "platform/seams/OverlayLayer.h"   // the overlay's layer (CU-OVERLAY-SEAM)
@@ -137,7 +139,6 @@ NanoMenu::NanoMenu()
       mInotifyFd(-1),
       mExitRequested(false),
       mWaitForRelease(false),
-      mDrasticNanoPending(false),
       mDrmBootPath(false),
       mMenuState(MENU_MAIN),
       mRecentSelectedIndex(0),
@@ -280,6 +281,11 @@ NanoMenu::~NanoMenu() {
     if (mPs3NetTestThread.joinable())   mPs3NetTestThread.detach();
     if (mBtScanThread.joinable())       mBtScanThread.detach();
     if (mBtDiscoveryThread.joinable())  mBtDiscoveryThread.detach();
+    // The theme download too (CU-FIRST-IMAGE-7): it is joined only while the ES-DE menu is open, so
+    // leaving the Theme Downloader while it worked and then starting a game ended Nano here. An
+    // install cut short leaves no half theme: it is moved into place last (NanoEsdeThemeDownload.h).
+    // It works on mEsdeDl's state, which it holds, never on this object.
+    if (mEsdeDlThread.joinable())       mEsdeDlThread.detach();
     // Stop the album-art worker before anything else it might be reading goes away. It only does
     // filesystem work (no GL), so the join is bounded by one directory listing / tag read - except
     // on a share whose server has stopped answering, which is exactly why the exemption above is
@@ -302,6 +308,8 @@ NanoMenu::~NanoMenu() {
     stopEqPreview();
     // Stop the setup log tailer if running.
     stopSetupLogThread();
+    // Stop the Syncthing screens' refresh worker, still running when the home ends with one open.
+    if constexpr (feature::kSyncthing) stWorkerStop();
     // Stop the network HUD poller first so its worker thread can't
     // race with teardown of other state.
     stopNetPollThread();
@@ -317,6 +325,8 @@ NanoMenu::~NanoMenu() {
     // otherwise std::terminate at destruction). It async-frees into mVidDying, which the synchronous
     // videoHardFree(true) below then drains. Watchdog already exempt above.
     if (mWpVideoTop || mWpVideoThread.joinable()) wpVideoStop();
+    // The video list's playing preview, the same way.
+    vidPreviewStop();
     // Tear down the video decoder (joins its worker, frees codec/extractor/surface/texture).
     videoHardFree(true);   // dtor: synchronous (no render loop left to reap an async teardown)
 
@@ -453,72 +463,23 @@ status_t NanoMenu::readyToRunSetup() {
     }
     tlog("boot owner check passed");
 
-    // GammaOS: Detect drastic QR fast-path early so subsequent init
-    // stages can skip heavy work (particle/fx/XMB shader compiles,
-    // ROM scanning, icon texture load) and go straight to the drastic
-    // render loop. This is the analog of the libretro minimal boot
-    // path. Read the props directly; we don't want a race with
-    // waiting for NanoMenu's other props.
-    //
-    // Two trigger conditions:
-    //   1) persist.gammaos.nano.drastic_smoke=1 -- debug smoke-test
-    //      knob, still used by runDrasticInitIfNeeded() in main.cpp
-    //      for A/B service-wait experiments.
-    //   2) persist.gammaos.nano.qr_prepared=1 AND qr_core="drastic"
-    //      -- real QR path primed by launchXmbGame() when the user
-    //      opens a Nintendo DS game. The "drastic" sentinel in
-    //      qr_core distinguishes drastic QR from libretro QR (which
-    //      stores a full core .so path).
-    //
-    // The settings can race with our early start: the platform's Boot waits a bounded time for
-    // them before the reads below.
+    // The saved settings can race with our early start: the platform's Boot waits a bounded
+    // time for them before the Quick Resume check in threadLoop reads them.
     nanoplat::get().boot->awaitSavedSettings(nanoplat::Boot::SettingsReader::QuickResumeCheck);
-    {
-        char smoke[PROPERTY_VALUE_MAX] = {};
-        property_get("persist.gammaos.nano.drastic_smoke", smoke, "0");
-        bool smokeActive = (strcmp(smoke, "1") == 0);
-
-        char qp[PROPERTY_VALUE_MAX] = {};
-        char qc[PROPERTY_VALUE_MAX] = {};
-        property_get("persist.gammaos.nano.qr_prepared", qp, "0");
-        property_get("persist.gammaos.nano.qr_core", qc, "");
-        bool drasticQrPrimed = (strcmp(qp, "1") == 0) &&
-                               (strcmp(qc, "drastic") == 0);
-        if (drasticQrPrimed && !mOverlayMode && qrResumeChainBlocked()) drasticQrPrimed = false;
-
-        // The resident OVERLAY process must NEVER take the QR fast-path or touch
-        // the launch_app/launch_intent props: it runs at every boot and setting
-        // launch_intent would make RootWindowContainer auto-launch an app on boot
-        // (the user only wants quick-resume to launch, and only when they set it).
-        if constexpr (feature::kDsPlayer)
-            sDrasticQrFastPath = drasticNanoAvailable() && (smokeActive || drasticQrPrimed) && !mOverlayMode;
-        if (drasticQrFastPath()) {
-            ALOGW("NanoMenu: drastic QR fast-path ACTIVE "
-                  "(smoke=%d qr_primed=%d), skipping heavy init",
-                  smokeActive ? 1 : 0, drasticQrPrimed ? 1 : 0);
-            // Set launch_app early so SystemServer's relaunch monitor
-            // sees drastic (not retroarch) when it reads the prop.
-            // Previously this was set at handoff time (~30s later),
-            // racing with the monitor's first read.
-            property_set("sys.gammaos.nano.launch_app",
-                         "com.dsemu.drastic");
-            property_set("sys.gammaos.nano.launch_intent", "file");
-        }
-    }
 
     // The USB-C thread before the startup reads below (the systems, the scrape index, the ES-DE gamelists
     // and collections), which can wait minutes on a card a computer is copying to: a Nano restarted
     // mid-copy takes the nano_mtp wakelock, mtp_active, mtp_writing and the stall watch over within a
     // second or two, not once those reads are done (test 48: 2 min 16 s without them). It needs nothing
     // they set up (properties, sysfs, /proc and atomics). The render loop's call stays for a start that
-    // skips this one; the DS Quick Resume path reaches neither (it exits at its hand-off).
-    if (!drasticQrFastPath()) typecStart();
+    // skips this one.
+    typecStart();
 
     // Font/icon/systems file reads and the ES-DE theme parse run on workers from here, overlapping
     // the DRM splash and EGL bring-up below; initFonts / initIconTextures / ensureEsdeTheme take
     // their results.
     startupPreloadStart();
-    if (!mOverlayMode && !drasticQrFastPath()) esdePrebuildStart();
+    if (!mOverlayMode) esdePrebuildStart();
 
     // The panel, through the platform's Display (NanoPlatform.h): DRM master and the splash,
     // unless this process presents through SurfaceFlinger.
@@ -739,63 +700,56 @@ status_t NanoMenu::readyToRunSetup() {
     initShaders();
     tlog("shaders compiled");
     buildMenu();
-    if (!drasticQrFastPath()) {
-        initXmbSystems();
-        loadXmbRecent();
-        loadCollections();
-        // Start and Select are no longer hotkey buttons (Anbernic + Start / Select are reserved),
-        // and a D-pad direction works only in the DS player.
-        for (const char* a : {"save", "load", "fastforward", "rewind", "quit"}) {
-            const std::string key = std::string("persist.gammaos.hotkeys.") + a;
-            char v[PROPERTY_VALUE_MAX] = {};
-            property_get(key.c_str(), v, "");
-            if (!strcmp(v, "BUTTON_START") || !strcmp(v, "BUTTON_SELECT")
-                || !strcmp(v, "KEYCODE_BUTTON_START") || !strcmp(v, "KEYCODE_BUTTON_SELECT")
-                || (!strncmp(v, "DPAD_", 5) && !drasticNanoAvailable()))
-                property_set(key.c_str(), "NONE");
-        }
-        bmapMigrateSetting();   // Button Map, Switch Screen and Disc Swap Buttons off a button another row had
-        // The hotkey combo (build 43) takes over Start + Select Hotkeys: Off stays Off. A pair with a
-        // stick click is Start + Select where the built-in controller has none, and a pair is stored
-        // in the order the menu lists it. Other values are left (the readers go by the old switch).
-        {
-            char combo[PROPERTY_VALUE_MAX] = {}, legacy[PROPERTY_VALUE_MAX] = {};
-            property_get(hkcombo::kProp, combo, "");
-            property_get(hkcombo::kLegacyProp, legacy, "");
-            hkcombo::Combo parsed;
-            const bool valid = hkcombo::parse(combo, &parsed);
-            const std::string want = hkcombo::resolve(combo, legacy, devkeys::current().stickClicks).value();
-            if ((!combo[0] && want == hkcombo::kOff) || (valid && want != combo)) {
-                property_set(hkcombo::kProp, want.c_str());
-                ALOGI("NanoMenu: hotkey combo '%s' (Start + Select Hotkeys '%s') -> %s", combo, legacy, want.c_str());
-            }
-        }
-        // Dual screen: Controller Screen is gone (the controller stays on the main screen). Cleared
-        // at the first home start; later starts find it empty (one property read).
-        char cs[PROPERTY_VALUE_MAX] = {};
-        if (property_get(nanoscreen::kOldCtrlScreenProp, cs, "") > 0)
-            property_set(nanoscreen::kOldCtrlScreenProp, "");
-        // Controller Focus is gone too (owner rule 2026-12-10: the controller never has focus on
-        // the second screen): a persisted "top" or "bottom" is cleared, and does nothing before it
-        // is, as nothing reads it.
-        if (property_get(nanoscreen::kOldCtrlFocusProp, cs, "") > 0)
-            property_set(nanoscreen::kOldCtrlFocusProp, "");
-        if (property_get(nanoscreen::kOldCtrlFocusLiveProp, cs, "") > 0)
-            property_set(nanoscreen::kOldCtrlFocusLiveProp, "");
-        std::thread([]() { nanohotkeys::provision(""); }).detach();
-        retroarchHealStart(false);   // the home starts at boot and after every game
-        hakuxFoldersFollow();
-        romSeedFollow();
-        malisx2up::maliSx2UpgradeFollow();   // not at the overlay's start at a game launch (it checks)
-        nanoseam::apps::refreshImageApps();  // owner54-7: the image's YabaSanshiro 2 build (it checks too)
+    initXmbSystems();
+    loadXmbRecent();
+    loadCollections();
+    // Start and Select are no longer hotkey buttons (Anbernic + Start / Select are reserved),
+    // and neither is a D-pad direction.
+    for (const char* a : {"save", "load", "fastforward", "rewind", "quit"}) {
+        const std::string key = std::string("persist.gammaos.hotkeys.") + a;
+        char v[PROPERTY_VALUE_MAX] = {};
+        property_get(key.c_str(), v, "");
+        if (!strcmp(v, "BUTTON_START") || !strcmp(v, "BUTTON_SELECT")
+            || !strcmp(v, "KEYCODE_BUTTON_START") || !strcmp(v, "KEYCODE_BUTTON_SELECT")
+            || !strncmp(v, "DPAD_", 5))
+            property_set(key.c_str(), "NONE");
     }
+    bmapMigrateSetting();   // Button Map, Switch Screen and Disc Swap Buttons off a button another row had
+    // The hotkey combo (build 43) takes over Start + Select Hotkeys: Off stays Off. A pair with a
+    // stick click is Start + Select where the built-in controller has none, and a pair is stored
+    // in the order the menu lists it. Other values are left (the readers go by the old switch).
+    {
+        char combo[PROPERTY_VALUE_MAX] = {}, legacy[PROPERTY_VALUE_MAX] = {};
+        property_get(hkcombo::kProp, combo, "");
+        property_get(hkcombo::kLegacyProp, legacy, "");
+        hkcombo::Combo parsed;
+        const bool valid = hkcombo::parse(combo, &parsed);
+        const std::string want = hkcombo::resolve(combo, legacy, devkeys::current().stickClicks).value();
+        if ((!combo[0] && want == hkcombo::kOff) || (valid && want != combo)) {
+            property_set(hkcombo::kProp, want.c_str());
+            ALOGI("NanoMenu: hotkey combo '%s' (Start + Select Hotkeys '%s') -> %s", combo, legacy, want.c_str());
+        }
+    }
+    // Dual screen: Controller Screen is gone (the controller stays on the main screen). Cleared
+    // at the first home start; later starts find it empty (one property read).
+    char cs[PROPERTY_VALUE_MAX] = {};
+    if (property_get(nanoscreen::kOldCtrlScreenProp, cs, "") > 0)
+        property_set(nanoscreen::kOldCtrlScreenProp, "");
+    // Controller Focus is gone too (owner rule 2026-12-10: the controller never has focus on
+    // the second screen): a persisted "top" or "bottom" is cleared, and does nothing before it
+    // is, as nothing reads it.
+    if (property_get(nanoscreen::kOldCtrlFocusProp, cs, "") > 0)
+        property_set(nanoscreen::kOldCtrlFocusProp, "");
+    if (property_get(nanoscreen::kOldCtrlFocusLiveProp, cs, "") > 0)
+        property_set(nanoscreen::kOldCtrlFocusLiveProp, "");
+    std::thread([]() { nanohotkeys::provision(""); }).detach();
+    retroarchHealStart(false);   // the home starts at boot and after every game
+    hakuxFoldersFollow();
+    romSeedFollow();
+    malisx2up::maliSx2UpgradeFollow();   // not at the overlay's start at a game launch (it checks)
+    nanoseam::apps::refreshImageApps();  // owner54-7: the image's YabaSanshiro 2 build (it checks too)
     openInputDevices();
-    if (!drasticQrFastPath()) {
-        initEffects();
-    }
-    if (drasticQrFastPath()) {
-        tlog("drastic fast-path skipped XMB+effects");
-    }
+    initEffects();
 
     // Initialize brightness. Priority:
     // 1. Android settings (authoritative, but not available during early boot)
@@ -823,7 +777,7 @@ status_t NanoMenu::readyToRunSetup() {
     // very bottom of the range, so restoring one looks like a broken device. But a
     // level the user EXPLICITLY set via the brightness control is written to Android
     // Settings and is authoritative -- honor it even if very dim, so a genuine low
-    // setting is NOT reverted to ~50% on nano relaunch or drastic entry (which reads
+    // setting is NOT reverted to ~50% on nano relaunch (which reads
     // persist.gammaos.nano.brightness that applyBrightness keeps in sync).
     if (!trustedBrt && mBrightness < 24) mBrightness = 128;
     if (mBrightness > 255) mBrightness = 255;
@@ -972,6 +926,13 @@ status_t NanoMenu::readyToRunSetup() {
             }
             nanoseam::overlaylayer::destroy();   // a layer with a window is the SurfaceFlinger path's
         }
+        // Where the layer needs no compositor (Linux) there is nothing below to wait for: the start
+        // fails and the process ends, so thimsy-stage starts the overlay again or gives up on it. The
+        // wait below for SurfaceFlinger never ended there (CU-FIRST-IMAGE-6).
+        if (!nanoseam::overlaylayer::needsComposer()) {
+            ALOGE("NanoMenu: no overlay layer; this overlay ends");
+            return NO_INIT;
+        }
     }
 
     // Deferred surface creation: on the non-DRM path, all GL init
@@ -1036,6 +997,31 @@ void NanoMenu::nanoRestorePerfClock() {
     nanoApplyPerfClock(mode);
 }
 
+// State only an older image can have left, put right once on the first start after the update; each key
+// is cleared, so nothing here runs again. Also with Quick Resume off: main.cpp's stray-instance check
+// reads qr_prepared too.
+//  - A Quick Resume prime whose core is not a libretro core's file: its player is gone, nothing resumes it.
+//  - The performance mode a DS game's own setting had parked: the raised mode would stay for good.
+void NanoMenu::olderImageStateClear() {
+    const std::string core = android::base::GetProperty("persist.gammaos.nano.qr_core", "");
+    if (!core.empty() && !nanolaunch::resumableCore(core)) {
+        ALOGW("Quick Resume: nothing resumes a prime for '%s', cleared", core.c_str());
+        property_set("persist.gammaos.nano.qr_prepared", "0");
+        property_set("persist.gammaos.nano.qr_core", "");
+        setQrRomPath("");
+    }
+    static constexpr const char* kParkedMode = "persist.gammaos.drastic.perf_restore";
+    char saved[PROPERTY_VALUE_MAX] = {};
+    property_get(kParkedMode, saved, "");
+    if (!saved[0]) return;
+    if (!strcmp(saved, "max") || !strcmp(saved, "stock") || !strcmp(saved, "powersave")) {
+        ALOGI("NanoMenu: the performance mode is %s again, as before a DS game changed it", saved);
+        property_set("persist.gammaos.performance_mode", saved);
+        nanoApplyPerfClock(saved);
+    }
+    property_set(kParkedMode, "");
+}
+
 // The clocks for a screen that is off: powersave, unless a computer is moving files over MTP (a copy
 // crawls at the lowest clocks and the computer gives up on it). mtpActivityTick calls it again when a
 // transfer starts or ends with the screen off.
@@ -1045,24 +1031,8 @@ void NanoMenu::nanoScreenOffClock() {
     nanoApplyPerfClock(usbguard::screenOffClock(property_get_bool("sys.gammaos.nano.mtp_active", false), mode));
 }
 
-// drastic-nano parks the user's global performance mode in persist.gammaos.drastic.perf_restore
-// while a game with a per-game mode runs and restores it at exit. The home repeats the restore
-// whenever it takes over (a fresh start after session_done, a crashed or killed session, a
-// reboot mid-game), so the user's choice always comes back.
-void NanoMenu::drasticPerfRestoreCheck() {
-    char saved[PROPERTY_VALUE_MAX] = {};
-    property_get("persist.gammaos.drastic.perf_restore", saved, "");
-    if (!saved[0]) return;
-    if (strcmp(saved, "max") == 0 || strcmp(saved, "stock") == 0 || strcmp(saved, "powersave") == 0) {
-        property_set("persist.gammaos.performance_mode", saved);
-        nanoApplyPerfClock(saved);
-        ALOGI("NanoMenu: restored the global performance mode %s after a per-game override", saved);
-    }
-    property_set("persist.gammaos.drastic.perf_restore", "");
-}
-
 // gammapad's mouse mode turns the d-pad and sticks into a pointer. It is meant for an app; when
-// the home is the foreground again (the app quit, crashed, or a DS session ended) the mode must
+// the home is the foreground again (the app quit or crashed) the mode must
 // be off, or nothing in the menu can be selected and only a power cycle recovers (reported
 // 2026-09-27: MiXplorer crashed with the mouse tile on). Polled once a second from the home's
 // housekeeping; a property write is all gammapad needs (it polls the flag).
@@ -1133,7 +1103,16 @@ int parkedWakeFd(const prop_info* showPi, bool global) {
 bool NanoMenu::threadLoop() {
     ALOGD("NanoMenu: entering main loop");
     calibratingKeyClearStale();
-    drasticPerfRestoreCheck();
+    {   // padmerge56 (section 7.8): a runner session an earlier Nano left (a crash) would keep
+        // gammapad treating the menus as a game; end it once, with the next seq.
+        char cur[PROPERTY_VALUE_MAX] = {};
+        property_get(nanoslots::kSessionProp, cur, "");
+        if (strstr(cur, ";runner:"))
+            property_set(nanoslots::kSessionProp, nanoslots::nextSessionValue(cur, "").c_str());
+    }
+    // review X1: the home (not the overlay beside a running app) with no app left ends the session of
+    // an app Nano launched; gammapad does not end one it did not start itself.
+    if (!mOverlayMode) appSessionEndIfNoApp();
 
     // GammaOS: Real-time boost for the render thread.
     //
@@ -1152,20 +1131,17 @@ bool NanoMenu::threadLoop() {
     // the Android audio/input tier (~FIFO 50), and below the kernel
     // migration / RCU tier (FIFO 99).
     //
-    // FIFO over RR because drastic's internal threads also run at RR 5.
-    // Under SCHED_RR peers at equal priority time-slice between each
-    // other; a slice expiry mid-flip could push the render thread past
-    // vblank. SCHED_FIFO never gets sliced out. The render thread
-    // spends most of its budget blocked in poll() on the DRM fd
+    // FIFO over RR: under SCHED_RR peers at equal priority time-slice
+    // between each other; a slice expiry mid-flip could push the render
+    // thread past vblank. SCHED_FIFO never gets sliced out. The render
+    // thread spends most of its budget blocked in poll() on the DRM fd
     // (drmDrainPageFlipEvents) or WAIT_VBLANK, so even at prio 80 it
-    // yields enough wall-clock time for drastic's RR threads to
-    // produce frames.
+    // yields enough wall-clock time for other threads to produce frames.
     //
     // History: 2026-04-13 iteration log on RK3566 RG DS:
-    //   RR 5          -> 92% at >=59.5 fps, avg 59.37 (XMB);
-    //                   drastic QR avg 58.5, ~40% frames with 30-50 ms spikes
+    //   RR 5          -> 92% at >=59.5 fps, avg 59.37 (XMB)
     //   FIFO 5        -> same order as RR 5, ~12 catastrophic frames per
-    //                   3 min on Sonic Rush drastic QR
+    //                   3 min in game
     //   FIFO 80       -> 0 catastrophic frames per 3 min, p99=17.0 ms,
     //                   peak 17.2 ms (essentially one vblank)
     // The earlier "FIFO 90 regression to 40 fps" observation from RR
@@ -1178,8 +1154,7 @@ bool NanoMenu::threadLoop() {
     // Nice=-20 is layered on top so the SCHED_OTHER fallback (below,
     // when RT is denied) still dominates normal threads.
     //
-    // Applied at threadLoop entry so it covers both the DRM-direct XMB
-    // path and the drastic QR fast-path (same render thread).
+    // Applied at threadLoop entry, covering the DRM-direct XMB path.
     {
         sched_param sp = {};
         sp.sched_priority = 80;
@@ -1207,7 +1182,7 @@ bool NanoMenu::threadLoop() {
     // GammaOS: Render thread is NOT pinned to a specific CPU.
     //
     // Tried pinning to CPU 3 (2026-04-13) as an attempt to isolate
-    // from drastic's rasterizer threads floating on 0-2. Measured
+    // from other worker threads floating on 0-2. Measured
     // result was WORSE: avg 58.5 vs 59.2 fps unpinned, 71 % at 60 fps
     // vs 82 %, 29 % spike rate vs 18 %. Conclusion: on this SMP
     // device the kernel's load balancer works in our favour -- when
@@ -1410,7 +1385,7 @@ bool NanoMenu::threadLoop() {
             "persist.gammaos.nano.ps3xmb.controlcenter", false);
     ALOGI("NanoMenu: persist read quick_resume=%d xmb_mode=%d ps3xmb=%d nds=%d",
           mQuickResumeEnabled ? 1 : 0, mXmbMode ? 1 : 0, mPs3Xmb ? 1 : 0, mNdsTheme ? 1 : 0);
-    bootScreenArm(drasticQrFastPath());   // a cold boot: the boot screen until the home can draw
+    bootScreenArm();   // a cold boot: the boot screen until the home can draw
     // Re-read wallpaper effect (constructor ran before persist props loaded)
     {
         char wallpaper[PROPERTY_VALUE_MAX] = {};
@@ -1473,8 +1448,7 @@ bool NanoMenu::threadLoop() {
         }
         // GammaOS: mEffectTime is derived from CLOCK_BOOTTIME per frame in
         // the main loop, so the wallpaper hue cycle advances continuously
-        // across nano restarts (returning from an SF/HWC app, force_drm
-        // relaunch, etc.) instead of snapping back to a stale persisted
+        // across nano restarts (returning from an SF/HWC app, etc.) instead of snapping back to a stale persisted
         // value. Still honour an explicit sys-prop override if something
         // set one (diagnostic/test knob only).
         std::string colorPhase = android::base::GetProperty(
@@ -1486,1537 +1460,7 @@ bool NanoMenu::threadLoop() {
         }
     }
 
-    // GammaOS: Drastic QR fast-path dedicated render loop.
-    //
-    // When sDrasticQrFastPath is set (debug smoke-test prop OR the
-    // real QR path primed via qr_core="drastic"), NanoMenu takes over
-    // the render pipeline directly with a tight loop that drives
-    // drastic's getScreenBuffers output into both displays via
-    // drmFrameBegin/End. This mirrors the libretro QR loop below but
-    // with the dual-screen split (primary = top DS, secondary =
-    // bottom DS) and without the normal XMB cycle.
-    //
-    // Key timing win: the loop starts here at threadLoop entry (right
-    // after readyToRun finishes), NOT via NanoMenu::render() which
-    // would add another pass of boot-timing overhead. Combined with
-    // skipping particle/fx/XMB shader compiles in readyToRun, this
-    // brings the drastic first frame ~800ms closer to boot.
-    if constexpr (feature::kDsPlayer) if (sDrasticQrFastPath) {
-        // The in-process DRM-direct DrasticRunner preview only scans out on a true
-        // DRM panel; on a SurfaceFlinger-owned panel it renders solid red. nano
-        // cannot predict a device's mode when backend=="auto" (the binary resolves
-        // it at runtime by trying to grab DRM master), so key strictly on backend:
-        //   - "drm" : render the in-process DRM-direct preview (the else below).
-        //   - "sf"  : show a "Quick Resuming..." splash, then hand off to the
-        //             DrasticSf host activity (the SF preview + overlay keeper).
-        //   - "auto": show the splash, then hand off via the normal DRM handshake
-        //             (start=1) and let the binary self-resolve (DRM, or own-layer
-        //             SF on a pure-SF device). No device guess in nano.
-        std::string dnBackend = android::base::GetProperty(
-                "persist.gammaos.drastic_nano.backend", "auto");
-        bool dnGate = (android::base::GetProperty(
-                "persist.gammaos.nano.drastic_nano", "0") == "1");
-        // Force-SF devices (Unisoc/Spreadtrum) never own DRM master, so the in-process
-        // DRM-direct DrasticRunner preview in the else branch below cannot scan out (it
-        // renders solid red / garbled). Always take the SF route there: render the
-        // "Quick Resuming..." splash (drmFrameEnd falls back to eglSwapBuffers on the SF
-        // window) and hand off to the DrasticSf host activity, which renders the real
-        // preview through SurfaceFlinger. This does not depend on the (persist, factory-
-        // reset-clearable) backend/gate props being set. No effect on DRM-direct SoCs.
-        // With a monitor in use too: drastic-nano never takes DRM then (it would stop the monitor).
-        if (nanoForceSfPath() || mTargetMonitor || monitorListed()) dnBackend = "sf";
-        bool splashHandoff = nanoForceSfPath() || (dnGate && (dnBackend == "sf" || dnBackend == "auto"));
-        void maybeNanoScreenshot();   // defined in NanoMenuRender.cpp
-        if (splashHandoff) {
-            ALOGW("drastic nano QR: backend=%s -- splash then binary handoff (slot 9)",
-                  dnBackend.c_str());
-            std::string romName = android::base::GetProperty(
-                    "persist.gammaos.nano.qr_game_name", "");
-            float sfS = fminf((float)mWidth / 1080.0f, (float)mHeight / 720.0f);
-            if (sfS < 0.5f) sfS = 0.5f;
-            float loadScale = 3.0f * sfS;
-            struct input_event drain_ev;
-            // Prime the rotation-matrix uniform on both shaders so drawText maps to
-            // the (possibly rotated) DRM panel. Without this the text renders with a
-            // zero matrix and is invisible -- just the dark-blue clear shows.
-            // Mirrors the exit "Loading..." splash setup.
-            {
-                const GLuint progs[] = {mShaderProgram, mTextProgram};
-                const GLint  locs[]  = {mLocRotation, mTextLocRotation};
-                for (int i = 0; i < 2; i++) {
-                    glUseProgram(progs[i]);
-                    glUniformMatrix2fv(locs[i], 1, GL_FALSE, sDrmRotMat);
-                }
-            }
-            // Live DS game preview: the in-process DrasticRunner (already loaded at
-            // boot for this fast-path by main.cpp runDrasticInitIfNeeded) renders the
-            // resumed game into an OFFSCREEN texture, which renderBothScreens then
-            // blits into the present FBO. Unlike the DRM-direct AHB scanout (the else
-            // branch below) this goes through the SAME drmFrameBegin/drmFrameEnd path
-            // the text splash uses, so it does not render red on an SF panel. Falls
-            // back to the text-only splash when the core is not initialized/ready.
-            DrasticRunner* previewDs = DrasticRunner::getInstance();
-            bool haveCore = (previewDs && previewDs->isInitialized());
-            // RG DS: when a second DRM panel is present, render the resume splash
-            // (preview + "Quick Resuming..." overlay + scrim) to BOTH panels. The old
-            // single-panel splash only filled the primary AHB, so the secondary panel
-            // stayed stale and the overlay + scrim never appeared on the dual-screen
-            // resume (the panel scanned out drastic-nano's game at full colour with no
-            // caption). Mirrors the in-process DRM preview's dual-panel split.
-            bool splashDual = (sDrmActive && sDrmZeroCopy && sAhbTargetSecondary.glFbo != 0);
-            if (haveCore) {
-                nanoseam::perf::applyModeAndWait(nanoseam::perf::Mode::Max);   // waited, as setclock_max.sh was
-                previewDs->initSurface(mWidth, mHeight, /*dualDisplay=*/splashDual);
-                previewDs->setRotationMatrix(sDrmRotMat);
-            }
-            float dsSat = 0.15f, dsGrad = 1.0f;   // desaturated + gradient scrim, HELD until handoff
-            bool handoffFade = false;             // once ready, fade to full colour then hand off
-            // Show the splash until the framework can launch an activity (user
-            // unlock -> home_launching) AND the ROM's storage is mounted, then hand
-            // off. Drain input so a held button does not leak into the game. Bump
-            // the render heartbeat each frame so the watchdog does not abort a slow
-            // cold boot.
-            // Preview input: forward gamepad buttons + the bottom-panel touch to the
-            // live in-process DS core (previewDs) so the resumed game is actually
-            // playable during the "Quick Resuming..." wait -- the finger drives the DS
-            // touchscreen. Earlier this loop just DRAINED input; now every button and
-            // the touch reach the game shown on the panels until the binary handoff.
-            int  dsBtnMask   = 0;
-            int  dsTouchX    = 128, dsTouchY = 96;   // last stylus pos, DS coords
-            bool dsTouchHeld = false;
-            int  dsRawX = -1, dsRawY = -1;           // latest raw digitizer sample
-            int  dsTouchMinX = -1, dsTouchMaxX = -1; // ABS range (lazy EVIOCGABS)
-            int  dsTouchMinY = -1, dsTouchMaxY = -1;
-            // The bottom-panel digitizer (RG DS: gt9xx-0) is the DS touchscreen; reuse
-            // the Control Center's device name + axis calibration so the touch lines up
-            // with what already works on this panel.
-            const std::string touchDev = nanoseam::controlcenter::touchName(true);   // CU-DUAL-PANEL-7
-            const bool tsSwap  = android::base::GetBoolProperty("persist.gammaos.nano.cc.touch_swap",  false);
-            const bool tsFlipX = android::base::GetBoolProperty("persist.gammaos.nano.cc.touch_flipx", false);
-            const bool tsFlipY = android::base::GetBoolProperty("persist.gammaos.nano.cc.touch_flipy", false);
-            // Hoisted out of the loop: the resume ROM path is stable for the whole
-            // wait, so read it once instead of per frame.
-            std::string goRom = getQrRomPath();
-            // Late-enumerating pad: the retrogame_joypad / Xbox controller on the RG DS
-            // can appear after openInputDevices() ran (~T+7s), so rescan for it here or
-            // every button is lost for the whole resume wait (the other two QR loops do
-            // the same). Without this the gamepad fd is never added to mInputFds.
-            int hotplugCounter = 0;
-            for (int wait = 0; wait < 2400; wait++) {   // up to ~40s (covers the CE-ROM unlock wait)
-                // Pick up a pad (or the touch digitizer) that enumerated after
-                // openInputDevices(); ~0.5s cadence. mInputFds/mInputFdNames update in
-                // place, so the button read + touch-name match below start the same frame.
-                if (++hotplugCounter >= 30) {
-                    hotplugCounter = 0;
-                    checkInputHotplug();
-                }
-                // Read gamepad + the bottom-panel touch and forward both to the DS
-                // core. A touch frame closes on SYN_REPORT; recompute the stylus
-                // position then. Gamepad buttons accumulate into a sticky mask.
-                bool dsTouchNewFrame = false;
-                for (int fd : mInputFds) {
-                    auto itn = mInputFdNames.find(fd);
-                    const bool isTouch = (itn != mInputFdNames.end()
-                                          && !touchDev.empty() && itn->second == touchDev);
-                    while (read(fd, &drain_ev, sizeof(drain_ev)) == sizeof(drain_ev)) {
-                        nanotrig::observe(fd, drain_ev);   // no L2/R2 here: the trigger's state only
-                        nanoabxy::unswap(fd, drain_ev);
-                        const struct input_event& ie = drain_ev;
-                        ssReleaseTaken(ie);
-                        if (isTouch) {
-                            // Bottom digitizer -> DS touchscreen.
-                            if (ie.type == EV_ABS) {
-                                if (ie.code == ABS_MT_POSITION_X || ie.code == ABS_X) {
-                                    dsRawX = ie.value;
-                                    if (dsTouchMaxX < 0) {
-                                        struct input_absinfo a;
-                                        if (ioctl(fd, EVIOCGABS(ie.code), &a) == 0
-                                                && a.maximum > a.minimum) {
-                                            dsTouchMinX = a.minimum; dsTouchMaxX = a.maximum;
-                                        } else { dsTouchMinX = 0; dsTouchMaxX = 640; }
-                                    }
-                                } else if (ie.code == ABS_MT_POSITION_Y || ie.code == ABS_Y) {
-                                    dsRawY = ie.value;
-                                    if (dsTouchMaxY < 0) {
-                                        struct input_absinfo a;
-                                        if (ioctl(fd, EVIOCGABS(ie.code), &a) == 0
-                                                && a.maximum > a.minimum) {
-                                            dsTouchMinY = a.minimum; dsTouchMaxY = a.maximum;
-                                        } else { dsTouchMinY = 0; dsTouchMaxY = 480; }
-                                    }
-                                } else if (ie.code == ABS_MT_TRACKING_ID) {
-                                    dsTouchHeld = (ie.value >= 0);
-                                }
-                            } else if (ie.type == EV_KEY && ie.code == BTN_TOUCH) {
-                                dsTouchHeld = (ie.value != 0);
-                            } else if (ie.type == EV_SYN && ie.code == SYN_REPORT) {
-                                dsTouchNewFrame = true;
-                            }
-                            continue;
-                        }
-                        // Gamepad -> DS buttons (Nintendo face layout, same mapping as
-                        // the playable-preview else-branch: BTN_SOUTH=A, BTN_EAST=B), by
-                        // position through ABXY Swap, as the DS apps get them (nanoabxy::gameCode).
-                        if (ie.type == EV_KEY) {
-                            const bool pressed = (ie.value != 0);
-                            auto bit = [&](int mask) {
-                                if (pressed) dsBtnMask |=  mask;
-                                else         dsBtnMask &= ~mask;
-                            };
-                            switch (nanoabxy::gameCode(fd, ie.code)) {
-                            case BTN_SOUTH:  bit(DrasticRunner::kDsBtnA);      break;
-                            case BTN_EAST:   bit(DrasticRunner::kDsBtnB);      break;
-                            case BTN_NORTH:  bit(DrasticRunner::kDsBtnX);      break;
-                            case BTN_WEST:   bit(DrasticRunner::kDsBtnY);      break;
-                            case BTN_TL:
-                            case KEY_L:      bit(DrasticRunner::kDsBtnL);      break;
-                            case BTN_TR:
-                            case KEY_R:      bit(DrasticRunner::kDsBtnR);      break;
-                            case BTN_START:  bit(DrasticRunner::kDsBtnStart);  break;
-                            case BTN_SELECT: bit(DrasticRunner::kDsBtnSelect); break;
-                            case KEY_UP:     bit(DrasticRunner::kDsBtnUp);     break;
-                            case KEY_DOWN:   bit(DrasticRunner::kDsBtnDown);   break;
-                            case KEY_LEFT:   bit(DrasticRunner::kDsBtnLeft);   break;
-                            case KEY_RIGHT:  bit(DrasticRunner::kDsBtnRight);  break;
-                            default: break;
-                            }
-                        } else if (ie.type == EV_ABS) {
-                            if (ie.code == ABS_HAT0X) {
-                                dsBtnMask &= ~(DrasticRunner::kDsBtnLeft |
-                                               DrasticRunner::kDsBtnRight);
-                                if (ie.value < 0) dsBtnMask |= DrasticRunner::kDsBtnLeft;
-                                if (ie.value > 0) dsBtnMask |= DrasticRunner::kDsBtnRight;
-                            } else if (ie.code == ABS_HAT0Y) {
-                                dsBtnMask &= ~(DrasticRunner::kDsBtnUp |
-                                               DrasticRunner::kDsBtnDown);
-                                if (ie.value < 0) dsBtnMask |= DrasticRunner::kDsBtnUp;
-                                if (ie.value > 0) dsBtnMask |= DrasticRunner::kDsBtnDown;
-                            }
-                        }
-                    }
-                }
-                touchResync(-1, false);   // its touch events were consumed here: Nano's state from the devices
-                // Recompute the DS stylus position when a touch frame closed. Map the
-                // raw digitizer (its real ABS range) to DS coords 0..255 x 0..191,
-                // applying the CC's per-panel swap/flip calibration.
-                if (dsTouchNewFrame && dsRawX >= 0 && dsRawY >= 0
-                        && dsTouchMaxX > dsTouchMinX && dsTouchMaxY > dsTouchMinY) {
-                    float nx = (float)(dsRawX - dsTouchMinX) / (float)(dsTouchMaxX - dsTouchMinX);
-                    float ny = (float)(dsRawY - dsTouchMinY) / (float)(dsTouchMaxY - dsTouchMinY);
-                    if (tsSwap)  { float t = nx; nx = ny; ny = t; }
-                    if (tsFlipX) nx = 1.0f - nx;
-                    if (tsFlipY) ny = 1.0f - ny;
-                    if (nx < 0.0f) nx = 0.0f; else if (nx > 1.0f) nx = 1.0f;
-                    if (ny < 0.0f) ny = 0.0f; else if (ny > 1.0f) ny = 1.0f;
-                    dsTouchX = (int)(nx * 255.0f + 0.5f);
-                    dsTouchY = (int)(ny * 191.0f + 0.5f);
-                }
-                char val[PROPERTY_VALUE_MAX] = {};
-                property_get("sys.gammaos.nano.home_launching", val, "");
-                bool ready = (strcmp(val, "1") == 0);
-                if (!ready) { property_get("sys.boot_completed", val, "0");
-                              ready = (strcmp(val, "1") == 0); }
-                // Also require the resume ROM to be actually READABLE before handing
-                // off. On a boot-time QR resume the ROM lives on CE storage (/sdcard =
-                // /storage/emulated/0) that is not accessible until user 0 unlocks;
-                // handing off before then makes the drastic-nano binary time out
-                // waiting for the ROM and exit, leaving a frozen splash and no game.
-                // Holding the splash until the ROM is readable keeps the caption +
-                // gradient animating through the unlock wait and lets the binary load
-                // the ROM immediately after handoff.
-                bool go = ready && isQrRomStorageReady()
-                        && (goRom.empty() || access(goRom.c_str(), R_OK) == 0);
-                // Keep the scrim + caption up for the whole "Quick Resuming..." wait;
-                // only start the fade-to-full-colour once we are ready to hand off.
-                if (go) handoffFade = true;
-                // Push the accumulated pad + touch state into the live DS core so the
-                // preview responds this frame. setInputWithTouch sets the pointer-down
-                // bit from dsTouchHeld internally, so dsBtnMask never carries bit 31.
-                if (haveCore)
-                    previewDs->setInputWithTouch(dsBtnMask, dsTouchX, dsTouchY, dsTouchHeld);
-                // Advance one DS frame into the offscreen texture BEFORE binding the
-                // present target (renderDsToOffscreen leaves FBO 0 bound); then
-                // drmFrameBegin binds the real present FBO so the DS quad + the text
-                // both land in what actually gets presented (works whether that is
-                // the AHB scanout FBO or the EGL window surface).
-                if (haveCore) previewDs->renderDsToOffscreen();
-                bool showingGame = (haveCore && previewDs->isFrameReady());
-                // Caption follows the scrim: full while dsGrad is up (the whole wait),
-                // fading out with it during the handoff transition. Same value for both
-                // panels so it stays in sync.
-                float capA = dsGrad;
-                // "Quick Resuming..." + ROM name + system line into the currently-bound
-                // FBO. drawText uses mWidth/mHeight for pixel->NDC and the text shader's
-                // uRotation maps to the panel, so the same call is correct for either
-                // panel (matches the in-process preview's drawOverlay).
-                auto drawSplashOverlay = [&]() {
-                    glEnable(GL_BLEND);
-                    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-                    const char* msg = trDyn("Quick Resuming...");
-                    float msgW = measureText(msg, loadScale);
-                    float msgY = showingGame ? mHeight * 0.80f : mHeight * 0.42f;
-                    drawText(msg, (mWidth - msgW) / 2.0f, msgY, loadScale, 1.0f, 1.0f, 1.0f, capA);
-                    float nameScale = loadScale * 0.5f;
-                    float nameY = msgY + FONT_CHAR_H * loadScale + 12.0f * sfS;
-                    if (!romName.empty()) {
-                        float nameW = measureText(romName.c_str(), nameScale);
-                        drawText(romName.c_str(), (mWidth - nameW) / 2.0f, nameY,
-                                 nameScale, 0.85f, 0.85f, 0.95f, capA);
-                    }
-                    // System line (this fast-path is the drastic core -> Nintendo DS).
-                    const char* sysL = trDyn("Nintendo DS");
-                    float sysScale = loadScale * 0.4f;
-                    float sysW = measureText(sysL, sysScale);
-                    drawText(sysL, (mWidth - sysW) / 2.0f,
-                             nameY + FONT_CHAR_H * nameScale + 8.0f * sfS,
-                             sysScale, 0.6f, 0.65f, 0.75f, capA);
-                    glDisable(GL_BLEND);
-                };
-                if (splashDual) {
-                    // Pass 1: secondary panel (bottom DS screen). drmFrameEnd ->
-                    // drmFlipAll presents sAhbTargetSecondary; without rendering here it
-                    // stayed stale and the overlay never showed on the RG DS.
-                    glBindFramebuffer(GL_FRAMEBUFFER, sAhbTargetSecondary.glFbo);
-                    glViewport(0, 0, sAhbTargetSecondary.w, sAhbTargetSecondary.h);
-                    glClearColor(0.05f, 0.05f, 0.10f, 1.0f);   // dark-blue QR backdrop, never pure black
-                    glClear(GL_COLOR_BUFFER_BIT);
-                    if (showingGame) previewDs->renderBottomScreen(dsSat, dsGrad);
-                    drawSplashOverlay();
-                    // Pass 2: primary panel (top DS screen).
-                    drmFrameBegin();
-                    nanoTargetViewport(mWidth, mHeight);
-                    glClearColor(0.05f, 0.05f, 0.10f, 1.0f);   // dark-blue QR backdrop, never pure black
-                    glClear(GL_COLOR_BUFFER_BIT);
-                    if (showingGame) previewDs->renderTopScreen(dsSat, dsGrad);
-                    drawSplashOverlay();
-                } else {
-                    // Single panel (force-SF, or single-screen DRM): unchanged path.
-                    drmFrameBegin();
-                    // sAhbTarget is only valid on the DRM zero-copy path; gate on sDrmZeroCopy
-                    // so a force-SF self-rotate (sDrmGlRotation=true, no AHB) does not collapse
-                    // the viewport to 0x0. See the note in NanoMenuRender.cpp render().
-                    nanoTargetViewport(mWidth, mHeight);
-                    glClearColor(0.05f, 0.05f, 0.10f, 1.0f);   // dark-blue behind the DS, never pure black on a miss
-                    glClear(GL_COLOR_BUFFER_BIT);
-                    if (showingGame) {
-                        previewDs->renderBothScreens(dsSat, dsGrad);   // DS quad -> present FBO
-                    }
-                    drawSplashOverlay();
-                }
-                // Advance the handoff fade (scrim off, full colour) only once we are
-                // handing off; the scrim + caption stay at full strength for the whole
-                // "Quick Resuming..." wait, then fade out here as the game takes over.
-                if (handoffFade) {
-                    dsSat = fminf(dsSat + 0.05f, 1.0f);
-                    dsGrad = fmaxf(dsGrad - 0.05f, 0.0f);
-                }
-                // Capture the composited splash+preview frame before the flip
-                // (glReadPixels needs the content still bound); no-op unless
-                // sys.gammaos.nano.shot is set. This is the only way to snapshot
-                // the QR preview on the DRM-direct scanout path.
-                maybeNanoScreenshot();
-                drmFrameEnd(mDisplay, mSurface);
-                mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);
-                // Hand off once the fade-out has fully played (scrim gone), so the
-                // drastic-nano game appears right as the preview reaches full colour.
-                if (handoffFade && dsGrad <= 0.0f) break;
-                usleep(16666);
-            }
-            // Hand off to the binary. setDrasticNanoRomPath writes the ROM it reads;
-            // qr_resume forces the slot-9 load. Clear the stale com.dsemu.drastic
-            // launch_app/launch_intent readyToRun set early (else RootWindowContainer
-            // would relaunch the stock DraStic APK on the SF path).
-            std::string qrRom = getQrRomPath();
-            if (!qrRom.empty()) setDrasticNanoRomPath(qrRom);
-            property_set("persist.gammaos.nano.qr_prepared", "0");
-            qrResumeChainAdvance();
-            property_set("sys.gammaos.drastic_nano.qr_resume", "1");
-            if (dnBackend == "sf") {
-                // Explicit SF: launch the DrasticSf host activity, exactly like the
-                // normal SF launch (the mDrasticNanoPending block ~3352). It fires
-                // start_sf and the overlay stays up as the SF panel keeper; the exit
-                // flow drops DRM master and the DRM-boot-path waits for app_launched.
-                commitLaunch(LaunchTuple()
-                        .app("com.gammaos.drasticsf")
-                        .launchedPkg("com.gammaos.drasticsf")
-                        .intent("")
-                        .romPath("")
-                        .core("")
-                        .returnRecent("1")
-                        .retroarch("1")
-                        .dropInput("1"));
-                afterLaunch(LaunchResult::Started, "");
-            } else {
-                // auto: the normal DRM handshake. The start trigger stops nano and
-                // starts the binary, which grabs DRM master (RG DS) or falls back to
-                // own-layer SF (pure-SF panel). Mirrors the normal launch's else
-                // branch (~3415). Exiting releases DRM master for the binary / SF.
-                commitLaunch(LaunchTuple().dropInput("1"));
-                property_set("sys.gammaos.drastic_nano.start", "1");
-                _exit(0);
-            }
-        } else {
-        DrasticRunner* drastic = DrasticRunner::getInstance();
-        if (drastic && drastic->isInitialized()) {
-            // Max clocks for smooth DS emulation during QR preview (waited, as setclock_max.sh was).
-            nanoseam::perf::applyModeAndWait(nanoseam::perf::Mode::Max);
-
-            bool hasDualDisplay = (sDrmActive && sDrmZeroCopy &&
-                                    sAhbTargetSecondary.glFbo != 0);
-            drastic->initSurface(mWidth, mHeight, hasDualDisplay);
-            drastic->setRotationMatrix(sDrmRotMat);
-
-            // Determine whether this is the real QR path (primed by
-            // launchXmbGame) or the smoke-test debug path. The real
-            // path will trigger an app handoff when the fade finishes;
-            // the smoke path keeps rendering indefinitely.
-            bool drasticQrHandoff = false;
-            {
-                char qc[PROPERTY_VALUE_MAX] = {};
-                char qp[PROPERTY_VALUE_MAX] = {};
-                property_get("persist.gammaos.nano.qr_core", qc, "");
-                property_get("persist.gammaos.nano.qr_prepared", qp, "0");
-                drasticQrHandoff = (strcmp(qc, "drastic") == 0) &&
-                                   (strcmp(qp, "1") == 0);
-
-                // GammaOS: Development-only toggle to keep the drastic
-                // QR loop running indefinitely instead of handing off to
-                // the real com.dsemu.drastic activity. Used to profile
-                // and tune the preview-mode framerate in isolation from
-                // the Android app transition. When set to "1" we pretend
-                // handoff is not requested; the per-frame check at
-                // `if (t >= 1.0f && drasticQrHandoff ...)` never fires.
-                //
-                // Uses persist.* so it survives reboot -- the QR loop
-                // starts before any post-boot script has a chance to
-                // set a volatile sys.* prop.
-                char blockHandoff[PROPERTY_VALUE_MAX] = {};
-                property_get("persist.gammaos.nano.qr_block_handoff",
-                             blockHandoff, "0");
-                if (blockHandoff[0] == '1') {
-                    drasticQrHandoff = false;
-                    ALOGW("drastic QR: handoff blocked via "
-                          "persist.gammaos.nano.qr_block_handoff=1 -- "
-                          "loop will stay in preview mode");
-                }
-            }
-
-            // Load the game name once so the overlay has a stable
-            // label across the loop. Matches the libretro QR pattern.
-            std::string drasticGameName = android::base::GetProperty(
-                    "persist.gammaos.nano.qr_game_name", "");
-            if (drasticGameName.empty()) {
-                // Fallback: scan the cached drastic rom dir for the
-                // single staged .nds file. populate_drastic only
-                // keeps one ROM at a time.
-                DIR* d = opendir(
-                        "/data/system/nano_cache/drastic/rom");
-                if (d) {
-                    struct dirent* e;
-                    while ((e = readdir(d)) != nullptr) {
-                        std::string name(e->d_name);
-                        if (name == "." || name == "..") continue;
-                        if (name.size() >= 4 &&
-                            name.compare(name.size() - 4, 4, ".nds") == 0) {
-                            size_t dotPos = name.rfind('.');
-                            drasticGameName = (dotPos != std::string::npos)
-                                    ? name.substr(0, dotPos) : name;
-                            break;
-                        }
-                    }
-                    closedir(d);
-                }
-            }
-            ALOGI("drastic QR: overlay name=\"%s\" handoff=%d",
-                  drasticGameName.c_str(), drasticQrHandoff ? 1 : 0);
-
-            // GammaOS: smoke-test mode (persist.gammaos.nano.drastic_smoke=1)
-            // is the dev/profiling path -- no overlay text, full color
-            // immediately, and SELECT is forwarded to drastic as a real
-            // DS button instead of being eaten as the "drop to XMB"
-            // sentinel. Lets us measure the rendering pipeline without
-            // any of the boot-time UX overlay.
-            bool smokeActive = false;
-            {
-                char sm[PROPERTY_VALUE_MAX] = {};
-                property_get("persist.gammaos.nano.drastic_smoke", sm, "0");
-                smokeActive = (sm[0] == '1');
-            }
-
-            // GammaOS: Drastic Nano mode. When enabled, drastic runs
-            // entirely through DrasticRunner in DRM-direct rendering
-            // mode -- the real com.dsemu.drastic app is never launched.
-            // Behavior: full color immediately (no desaturation fade),
-            // no overlay text, no handoff to the real drastic app.
-            // Long-press BACK (3s) exits to XMB. DRM master is held
-            // for the entire session for lowest latency.
-            bool drasticNanoActive = false;
-            {
-                char dn[PROPERTY_VALUE_MAX] = {};
-                property_get("persist.gammaos.nano.drastic_nano",
-                             dn, "0");
-                drasticNanoActive = (dn[0] == '1');
-                if (drasticNanoActive) {
-                    drasticQrHandoff = false;
-                    ALOGW("drastic nano: mode active, handoff "
-                          "suppressed, DRM-direct rendering");
-                }
-            }
-
-            // GammaOS: QR preview layout.
-            //   0 (default) = one DS screen per display on dual-display
-            //                 devices, stacked top+bot on single-display.
-            //   1           = both DS screens side-by-side (top on left
-            //                 half, bot on right half) on every display.
-            // Read once at QR entry; changes require a nano restart.
-            bool qrSideBySide = false;
-            {
-                char sb[PROPERTY_VALUE_MAX] = {};
-                property_get("persist.gammaos.nano.drastic_qr_layout",
-                             sb, "0");
-                qrSideBySide = (sb[0] == '1');
-                if (qrSideBySide) {
-                    ALOGI("drastic QR: side-by-side layout enabled");
-                }
-            }
-
-            float saturation = (smokeActive || drasticNanoActive)
-                    ? 1.0f : 0.15f;
-            float gradient = (smokeActive || drasticNanoActive)
-                    ? 0.0f : 1.0f;
-            float textScale = fminf((float)mWidth / 1080.0f,
-                                     (float)mHeight / 720.0f);
-            if (textScale < 0.5f) textScale = 0.5f;
-            float loadScale = 2.5f * textScale;
-            float nameScale = 1.5f * textScale;
-
-            // Upload rotation matrices once -- they persist on the
-            // text shader until we change programs.
-            if (sDrmGlRotation || mTextLocRotation >= 0) {
-                glUseProgram(mTextProgram);
-                glUniformMatrix2fv(mTextLocRotation, 1, GL_FALSE, sDrmRotMat);
-            }
-
-            bool handoffPaused = false;
-            bool firstFrameLogged = false;
-            int64_t bootCompleteTime = 0;
-            bool bootComplete = false;
-            bool handoffFired = false;
-            int64_t handoffFiredAtMs = 0;
-            // Max time to keep rendering preview after handoff fires
-            // while waiting for drastic's DraSticEmuActivity to draw
-            // its first frame (sys.gammaos.nano.app_drawn=1). On a 1GB
-            // device with cold ART/zygote, drastic can take 30-50s to
-            // get from intent receipt to first game frame on QR cold
-            // boot (FUSE mount race adds ~20s of system_server defers).
-            const int64_t kPostHandoffTimeoutMs = 90000;
-            // Timestamp when the visual fade-out (desaturated -> full
-            // color, overlay removal, text fade) begins. 0 = not yet
-            // triggered. Set when DraSticEmuActivity reports drawn so
-            // the visual handoff happens right as drastic is ready to
-            // appear on screen.
-            int64_t fadeOutStartMs = 0;
-            const int64_t kFadeOutDurationMs = 500;
-            // Saturation/gradient values captured at the moment the
-            // fade-out starts; used as the lerp origin so the fade
-            // doesn't visually jump if the preview was at e.g. 0.35
-            // saturation when the fade begins.
-            float fadeStartSat = -1.0f;
-            float fadeStartGrad = -1.0f;
-            // Storage-readiness gate for the QR handoff. We hold the
-            // handoff until the QR ROM's underlying volume is mounted
-            // (vold defers external SD scan ~3-5s after boot start),
-            // otherwise drastic resolves the content URI to "not found"
-            // and falls back to its main menu.
-            bool handoffStorageWaitLogged = false;
-            int64_t handoffWaitStartMs = 0;
-            const int64_t handoffWaitTimeoutMs = 30000; // 30s ceiling
-
-            // GammaOS: Drastic QR preview input + handoff control.
-            //
-            // The preview loop is fully playable -- all buttons
-            // including SELECT reach the running DS core via
-            // DrasticRunner::setInput. Long-press BACK (3s) exits
-            // to the NanoMenu XMB. The handoff fires automatically
-            // when the color transition completes and storage is
-            // ready.
-            int dsBtnMask = 0;
-            bool qrCancelled = false;
-            bool backWasDown = false;
-
-            // Long-press BACK (3s) to exit to XMB. Track when BACK
-            // was first pressed and fire qrCancelled when the hold
-            // duration exceeds the threshold.
-            int64_t backPressStartMs = 0;
-            const int64_t kNanoBackHoldMs = 3000;
-
-            // Shared overlay draw — "Quick Resuming..." + ROM name.
-            // Matches the libretro QR loop's pattern at 6687-6702.
-            auto drawOverlay = [&](int vpW, int vpH) {
-                glEnable(GL_BLEND);
-                glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-                const char* msg = trDyn("Quick Resuming...");
-                float msgW = measureText(msg, loadScale);
-                float msgX = ((float)vpW - msgW) / 2.0f;
-                float msgY = (float)vpH * 0.78f;
-                float pulse = 0.7f + 0.3f * sinf(
-                        (float)elapsedRealtime() * 0.004f);
-                float textAlpha = pulse * fmaxf(1.2f - saturation, 0.0f);
-                if (textAlpha > 0.05f) {
-                    if (textAlpha > 1.0f) textAlpha = 1.0f;
-                    drawText(msg, msgX, msgY, loadScale,
-                             1.0f, 1.0f, 1.0f, textAlpha);
-                    if (!drasticGameName.empty()) {
-                        float nameW = measureText(
-                                drasticGameName.c_str(), nameScale);
-                        float nameX = ((float)vpW - nameW) / 2.0f;
-                        float nameY = msgY +
-                                FONT_CHAR_H * loadScale + 12.0f * textScale;
-                        drawText(drasticGameName.c_str(),
-                                 nameX, nameY, nameScale,
-                                 0.7f, 0.7f, 0.8f, textAlpha * 0.8f);
-                    }
-                }
-                glDisable(GL_BLEND);
-            };
-
-            // GammaOS: Track frames for periodic hotplug check. The
-            // retrogame_joypad / Xbox Wireless Controller device on
-            // RG DS can appear after openInputDevices() runs (~T+7s)
-            // because the driver module loads late. Without a hotplug
-            // check here, the QR loop never picks up that fd and all
-            // face-button events are lost.
-            int hotplugCounter = 0;
-
-            // GammaOS: Triple-buffer AHB ring opt-in for this QR session.
-            // Read persist.gammaos.nano.triple_buffer ONCE at loop entry so
-            // toggling it mid-run doesn't desync ring cursors. When on, the
-            // QR render body writes into sAhbRingPrimary[renderIdx] and the
-            // glFinish() in drmFlipRingSlot presents slot (renderIdx-2) --
-            // see docs/triple-buffer-plan.md for rationale. Falls back to
-            // single-buffered slot 0 if any required slot wasn't allocated
-            // (OOM path), so the prop is safe to leave on by default.
-            bool qrUseTripleBuffer = false;
-            {
-                char prop[PROPERTY_VALUE_MAX] = {};
-                property_get("persist.gammaos.nano.triple_buffer", prop, "0");
-                qrUseTripleBuffer = (prop[0] == '1');
-                if (qrUseTripleBuffer) {
-                    // Every primary slot must exist. When hasDualDisplay,
-                    // every secondary slot must exist too.
-                    for (int i = 0; i < AHB_RING_DEPTH; i++) {
-                        if (sAhbRingPrimary[i].glFbo == 0 ||
-                            (hasDualDisplay && sAhbRingSecondary[i].glFbo == 0)) {
-                            qrUseTripleBuffer = false;
-                            ALOGW("drastic QR: triple_buffer disabled, "
-                                  "slot %d not fully allocated", i);
-                            break;
-                        }
-                    }
-                }
-                if (qrUseTripleBuffer) {
-                    sRingRenderIdx = 0;
-                    sRingPresentIdx = 0;
-                    sRingPrimedCount = 0;
-                }
-                ALOGW("drastic QR: triple_buffer=%d",
-                      qrUseTripleBuffer ? 1 : 0);
-            }
-
-            while (!exitPending() && !qrCancelled) {
-                // Check for new input devices every ~0.5s (30 frames
-                // at 60fps). Cheap: inotify_read is non-blocking.
-                if (++hotplugCounter >= 30) {
-                    hotplugCounter = 0;
-                    checkInputHotplug();
-                }
-
-                // Post-handoff exit gate. Once handoff has fired,
-                // continue rendering the desaturated/text-visible
-                // preview until drastic's DraSticEmuActivity reports
-                // its first drawn frame (ActivityMetricsLogger sets
-                // app_drawn=1). At THAT point, start a fast 500ms
-                // fade-out (desaturated -> full color, text/overlay
-                // disappearing) and exit at the end of the fade.
-                // This aligns the visual transition with drastic
-                // actually being ready to appear.
-                if (handoffFired) {
-                    if (fadeOutStartMs == 0) {
-                        char drawn[PROPERTY_VALUE_MAX] = {};
-                        property_get("sys.gammaos.nano.app_drawn",
-                                     drawn, "0");
-                        int64_t postHandoff = elapsedRealtime()
-                                              - handoffFiredAtMs;
-                        if (!strcmp(drawn, "1")) {
-                            fadeOutStartMs = elapsedRealtime();
-                            ALOGI("drastic QR: app_drawn=1 after "
-                                  "%lldms post-handoff, starting "
-                                  "%lldms fade-out",
-                                  (long long)postHandoff,
-                                  (long long)kFadeOutDurationMs);
-                        } else if (postHandoff > kPostHandoffTimeoutMs) {
-                            // Safety: drastic took too long to draw.
-                            // Start the fade anyway so the user
-                            // doesn't get stuck on the preview.
-                            fadeOutStartMs = elapsedRealtime();
-                            ALOGW("drastic QR: %lldms post-handoff "
-                                  "without app_drawn -- starting "
-                                  "fade-out anyway",
-                                  (long long)postHandoff);
-                        }
-                    }
-                    if (fadeOutStartMs > 0 && !drasticNanoActive) {
-                        if (fadeStartSat < 0.0f) {
-                            fadeStartSat = saturation;
-                            fadeStartGrad = gradient;
-                        }
-                        int64_t elapsed = elapsedRealtime()
-                                          - fadeOutStartMs;
-                        float t = fminf(
-                                (float)elapsed
-                                        / (float)kFadeOutDurationMs,
-                                1.0f);
-                        t = 1.0f - (1.0f - t) * (1.0f - t);
-                        // Lerp from where the preview was when fade
-                        // started, to full color (sat=1.0, grad=0.0).
-                        saturation = fadeStartSat
-                                + t * (1.0f - fadeStartSat);
-                        gradient = fadeStartGrad * (1.0f - t);
-                        if (t >= 1.0f) {
-                            ALOGI("drastic QR: fade-out complete, "
-                                  "exiting preview");
-                            commitLaunch(LaunchTuple().retroarch("1"));
-                            afterLaunch(LaunchResult::Started, "");
-                            break;
-                        }
-                    }
-                }
-
-                // GammaOS: Poll input → DS button mask. Matches the
-                // libretro QR input block at NanoMenu.cpp:~6968. We
-                // drain each gamepad fd with non-blocking reads and
-                // accumulate a sticky mask (dsBtnMask) so held buttons
-                // stay held across frames. Axis D-pad (ABS_HAT0X/Y) is
-                // handled alongside key-code D-pad so generic controllers
-                // and the internal RG DS pad both work.
-                //
-                // Special control keys (not forwarded to drastic):
-                //   KEY_BACK    → long-press (3s) exits to XMB
-                // All other buttons (including SELECT) are forwarded
-                // to drastic as normal DS inputs.
-                for (int fd : mInputFds) {
-                    struct input_event ev;
-                    while (read(fd, &ev, sizeof(ev)) == sizeof(ev)) {
-                        nanotrig::observe(fd, ev);   // no L2/R2 here: the trigger's state only
-                        nanoabxy::unswap(fd, ev);
-                        ssReleaseTaken(ev);
-                        if (ev.type == EV_KEY) {
-                            const bool pressed = (ev.value != 0);
-                            // BACK: short-press toggles overlay
-                            // + handoff pause. Long-press (3s)
-                            // exits to XMB.
-                            if (ev.code == KEY_BACK || devkeys::current().isBack(ev.code)) {
-                                if (pressed && !backWasDown) {
-                                    backPressStartMs =
-                                            elapsedRealtime();
-                                }
-                                if (!pressed && backWasDown) {
-                                    int64_t held = elapsedRealtime()
-                                            - backPressStartMs;
-                                    if (held < kNanoBackHoldMs) {
-                                        handoffPaused = !handoffPaused;
-                                        if (handoffPaused) {
-                                            saturation = 1.0f;
-                                            gradient = 0.0f;
-                                        }
-                                    }
-                                    backPressStartMs = 0;
-                                }
-                                backWasDown = pressed;
-                                continue;
-                            }
-                            // Gamepad buttons → DS bitmask. Nintendo
-                            // face-layout mapping matches what libretro
-                            // QR uses (evdev BTN_A/B/X/Y are xbox-style
-                            // south/east/north/west — Nintendo layout
-                            // swaps A<->B and X<->Y).
-                            auto bit = [&](int mask) {
-                                if (pressed) dsBtnMask |=  mask;
-                                else         dsBtnMask &= ~mask;
-                            };
-                            // By position through ABXY Swap (nanoabxy::gameCode): the
-                            // built-in pad's print, BTN_SOUTH=A, BTN_EAST=B, BTN_NORTH=X,
-                            // BTN_WEST=Y, at any pad's same place.
-                            switch (nanoabxy::gameCode(fd, ev.code)) {
-                            case BTN_SOUTH:   bit(DrasticRunner::kDsBtnA);     break;
-                            case BTN_EAST:    bit(DrasticRunner::kDsBtnB);     break;
-                            case BTN_NORTH:   bit(DrasticRunner::kDsBtnX);     break;
-                            case BTN_WEST:    bit(DrasticRunner::kDsBtnY);     break;
-                            case BTN_TL:
-                            case KEY_L:       bit(DrasticRunner::kDsBtnL);     break;
-                            case BTN_TR:
-                            case KEY_R:       bit(DrasticRunner::kDsBtnR);     break;
-                            case BTN_START:   bit(DrasticRunner::kDsBtnStart); break;
-                            case BTN_SELECT:  bit(DrasticRunner::kDsBtnSelect); break;
-                            case KEY_UP:      bit(DrasticRunner::kDsBtnUp);    break;
-                            case KEY_DOWN:    bit(DrasticRunner::kDsBtnDown);  break;
-                            case KEY_LEFT:    bit(DrasticRunner::kDsBtnLeft);  break;
-                            case KEY_RIGHT:   bit(DrasticRunner::kDsBtnRight); break;
-                            default: break;
-                            }
-                        } else if (ev.type == EV_ABS) {
-                            // D-pad hat axes → discrete DS D-pad bits.
-                            // Touchscreen ABS_X/Y is filtered out by
-                            // the non-HAT code (we don't plumb touch
-                            // into drastic in this phase).
-                            if (ev.code == ABS_HAT0X) {
-                                dsBtnMask &= ~(DrasticRunner::kDsBtnLeft |
-                                               DrasticRunner::kDsBtnRight);
-                                if (ev.value < 0) dsBtnMask |= DrasticRunner::kDsBtnLeft;
-                                if (ev.value > 0) dsBtnMask |= DrasticRunner::kDsBtnRight;
-                            } else if (ev.code == ABS_HAT0Y) {
-                                dsBtnMask &= ~(DrasticRunner::kDsBtnUp |
-                                               DrasticRunner::kDsBtnDown);
-                                if (ev.value < 0) dsBtnMask |= DrasticRunner::kDsBtnUp;
-                                if (ev.value > 0) dsBtnMask |= DrasticRunner::kDsBtnDown;
-                            }
-                        }
-                    }
-                    if (qrCancelled) break;
-                }
-                touchResync(-1, false);   // its touch events were consumed here: Nano's state from the devices
-                if (qrCancelled) break;
-
-                // Long-press BACK (3s) exits to XMB. Checked every
-                // frame so the exit fires promptly once the hold
-                // threshold is crossed.
-                if (backPressStartMs > 0) {
-                    int64_t held = elapsedRealtime() - backPressStartMs;
-                    if (held >= kNanoBackHoldMs) {
-                        qrCancelled = true;
-                        ALOGW("drastic QR: BACK held %lldms, "
-                              "exiting to XMB", (long long)held);
-                        break;
-                    }
-                }
-
-                // Push the accumulated button state to drastic.
-                // All buttons including SELECT go through as normal
-                // DS inputs. Exit is via long-press BACK (3s).
-                drastic->setInput(dsBtnMask);
-
-                // GammaOS: Per-phase timing for the drastic QR render
-                // loop. Only emits a log line when the overall frame
-                // exceeded the 16.67 ms vblank budget, so it stays
-                // quiet on the 97%+ of frames that hit vsync cleanly.
-                // Used to pinpoint which phase is eating time during
-                // the occasional microhitch.
-                auto nowUs = []() {
-                    struct timespec ts;
-                    clock_gettime(CLOCK_MONOTONIC, &ts);
-                    return (int64_t)ts.tv_sec * 1000000LL
-                            + ts.tv_nsec / 1000LL;
-                };
-                const int64_t phaseT0 = nowUs();
-
-                // Render both DS screens into the offscreen FBO via
-                // drastic's renderFrame (hi-res 3D, all layers).
-                // Returns immediately (no-op) until the DS producer
-                // has generated its first frame.
-                drastic->renderDsToOffscreen();
-                const int64_t phaseT1 = nowUs();
-
-                // GammaOS: Draw the "Quick Resuming... / ROM name"
-                // overlay in real QR mode. In smoke mode (debug /
-                // pipeline-profiling path) we suppress it -- no overlay
-                // text and no fade gradient -- so the visible output
-                // is exactly what drastic produced.
-                const bool showOverlay = !smokeActive && !drasticNanoActive && !handoffPaused;
-
-                // GammaOS: secondary always renders + flips. An earlier
-                // half-rate optimization saved CPU by alternating
-                // secondary work, but that aliasing meant some present
-                // slots had no fresh secondary content and the bottom
-                // screen flashed black. Once DRM PRIME landed the
-                // per-iter secondary cost dropped (~1 ms instead of
-                // ~5 ms with the CPU blit), so the savings weren't
-                // worth the bug. If we want to halve secondary again
-                // we need to render INTO the slots that will actually
-                // be presented to secondary -- not every-other render
-                // iter -- which requires syncing render parity to the
-                // 3-iter present lag.
-                bool secondaryThisIter = true;
-
-                // GammaOS: Triple-buffer ring slot for this frame's render
-                // pass. When qrUseTripleBuffer is on, rotates through the 3
-                // slots so the present-side glFinish() inside drmFlipRingSlot
-                // observes work submitted ~2 frames earlier -- almost always
-                // complete, so the wait is microseconds instead of 7-17 ms
-                // when Mali kbase housekeeping hits. When off, always slot 0
-                // (exactly the classic single-buffered path).
-                const int renderIdx = qrUseTripleBuffer ? sRingRenderIdx : 0;
-                AhbRenderTarget& primTgt = sAhbRingPrimary[renderIdx];
-                AhbRenderTarget& secTgt  = sAhbRingSecondary[renderIdx];
-
-                // GammaOS: Each render pass draws drastic's full-viewport
-                // blit quad (DrasticRunner::drawDsQuad uses NDC -1..+1
-                // vertices, which still cover the entire viewport after
-                // any 90/180/270 rotation). The previous glClearColor +
-                // glClear before each drawDsQuad was therefore redundant
-                // -- the blit overwrites every pixel. Removing the clear
-                // cuts ~0.5-1 ms of GPU work per pass on RG DS, ~2-3 ms
-                // on 1080p panels.
-                // GammaOS: Viewport dims. With sDrmGlRotation we render
-                // into the raw AHB buffer (panel-native size); otherwise
-                // we use the logical mWidth/mHeight space that the shader
-                // rotates into panel coords. Same axis convention is
-                // needed for the side-by-side split below.
-                auto viewportDims = [&](const AhbRenderTarget& tgt,
-                                        int* outW, int* outH) {
-                    // Only the DRM zero-copy path has a valid AHB target; force-SF
-                    // self-rotate (sDrmGlRotation without an AHB) must use mWidth/mHeight.
-                    if (sDrmGlRotation && sDrmZeroCopy) {
-                        *outW = tgt.w; *outH = tgt.h;
-                    } else {
-                        *outW = mWidth; *outH = mHeight;
-                    }
-                };
-
-                // Draw top+bot side-by-side into the currently-bound FBO
-                // by splitting the viewport's W axis. Each half is an
-                // independent glViewport + renderTopScreen / Bottom call;
-                // DrasticRunner::drawDsQuad fills its viewport with a
-                // full NDC quad, so halving W gives us left=top, right=bot.
-                auto drawSideBySide = [&](int vpW, int vpH) {
-                    const int halfW = vpW / 2;
-                    glViewport(0, 0, halfW, vpH);
-                    drastic->renderTopScreen(saturation, gradient);
-                    glViewport(halfW, 0, vpW - halfW, vpH);
-                    drastic->renderBottomScreen(saturation, gradient);
-                };
-
-                if (hasDualDisplay) {
-                    // Pass 1: secondary display.
-                    // Gated on secondaryThisIter so we do half the work
-                    // on dual-display setups; secondary then runs at
-                    // 30 fps which is fine for the bottom DS screen.
-                    if (secondaryThisIter) {
-                        glBindFramebuffer(GL_FRAMEBUFFER, secTgt.glFbo);
-                        int vpW, vpH;
-                        viewportDims(secTgt, &vpW, &vpH);
-                        if (qrSideBySide) {
-                            drawSideBySide(vpW, vpH);
-                        } else {
-                            glViewport(0, 0, vpW, vpH);
-                            drastic->renderBottomScreen(saturation, gradient);
-                        }
-                        if (showOverlay) {
-                            // drawText hard-codes mWidth/mHeight for
-                            // pixel->NDC (the logical landscape space;
-                            // rotation handled by the text shader's
-                            // uRotation uniform). Using AHB dims here
-                            // would mis-project text on any device
-                            // where primary AHB size != mWidth/mHeight
-                            // (e.g. portrait panels pushed through a
-                            // landscape logical surface, like RK3576
-                            // 1080x1920).
-                            drawOverlay(mWidth, mHeight);
-                        }
-                    }
-
-                    // Pass 2: primary display.
-                    glBindFramebuffer(GL_FRAMEBUFFER, primTgt.glFbo);
-                    int pvpW, pvpH;
-                    viewportDims(primTgt, &pvpW, &pvpH);
-                    if (qrSideBySide) {
-                        drawSideBySide(pvpW, pvpH);
-                    } else {
-                        glViewport(0, 0, pvpW, pvpH);
-                        drastic->renderTopScreen(saturation, gradient);
-                    }
-                } else {
-                    // Single display.
-                    glBindFramebuffer(GL_FRAMEBUFFER, primTgt.glFbo);
-                    int vpW, vpH;
-                    viewportDims(primTgt, &vpW, &vpH);
-                    if (qrSideBySide) {
-                        drawSideBySide(vpW, vpH);
-                    } else {
-                        glViewport(0, 0, vpW, vpH);
-                        drastic->renderBothScreens(saturation, gradient);
-                    }
-                }
-                if (showOverlay) {
-                    // drawText always uses mWidth/mHeight internally for
-                    // pixel->NDC. Passing AHB dims here drops the text off
-                    // the visible NDC region on any device where the AHB
-                    // is panel-native (portrait) but the logical surface
-                    // is landscape (RK3576 case: AHB 1080x1920, mWidth/H
-                    // 1920x1080 -> text msgY=0.78*1920=1497 becomes NDC
-                    // y=-1.77, clipped). The rotation matrix already maps
-                    // mWidth/mHeight-space NDC to the panel via the text
-                    // shader's uRotation uniform.
-                    drawOverlay(mWidth, mHeight);
-                }
-                const int64_t phaseT2 = nowUs();
-
-                if (qrUseTripleBuffer) {
-                    // Unbind so subsequent state doesn't accidentally land
-                    // on the AHB FBO. eglCreateSyncKHR with NATIVE_FENCE
-                    // flushes implicitly, so we do NOT call glFlush --
-                    // the fence object IS our kick-and-record.
-                    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-                    // Record a per-slot EGL native fence. Signals when
-                    // every GL command issued to this point (including
-                    // this slot's AHB renders) has completed on the GPU.
-                    // At present time -- 2 iters later, when this slot
-                    // rotates back into presentIdx -- drmFlipRingSlot
-                    // will dup this fence's fd and pass it to
-                    // AHardwareBuffer_lock for a per-slot dma-fence wait.
-                    // That sidesteps the global glFinish drain that was
-                    // the original ring's bottleneck.
-                    // ITER4 diagnostic: skip fence creation and rely on
-                    // kernel implicit dma-fence sync. DRM page_flip is
-                    // supposed to wait on the AHB dma-buf's implicit
-                    // write fence before starting scanout, so the
-                    // explicit EGL fence might be redundant on this
-                    // stack. Gated behind a prop so we can A/B without
-                    // re-flash.
-                    static int sPrimeNoFence = -1;
-                    if (sPrimeNoFence < 0) {
-                        char p[PROPERTY_VALUE_MAX] = {};
-                        property_get("persist.gammaos.nano.prime_no_fence",
-                                     p, "0");
-                        sPrimeNoFence = (p[0] == '1') ? 1 : 0;
-                        ALOGW("NanoMenu QR: prime_no_fence=%d",
-                              sPrimeNoFence);
-                    }
-
-                    if (sPrimeNoFence) {
-                        // Skip fence. Just kick GPU commands into flight
-                        // and let kernel handle sync via the dma-buf
-                        // implicit fence.
-                        glFlush();
-                    } else if (sEglCreateSyncKHR && sRingEglDpy != EGL_NO_DISPLAY) {
-                        // If a previous fence is still hanging around
-                        // (e.g. lock failed earlier and didn't consume
-                        // it), destroy it before overwriting.
-                        if (sAhbRingSyncPrimary[renderIdx] != EGL_NO_SYNC_KHR
-                            && sEglDestroySyncKHR) {
-                            sEglDestroySyncKHR(sRingEglDpy,
-                                    sAhbRingSyncPrimary[renderIdx]);
-                        }
-                        drmResolveTurnedTargets(renderIdx);   // turned panel: scratch -> scanout AHB, covered by this fence
-                        sAhbRingSyncPrimary[renderIdx] = sEglCreateSyncKHR(
-                                sRingEglDpy,
-                                EGL_SYNC_NATIVE_FENCE_ANDROID, nullptr);
-                        if (sAhbRingSyncPrimary[renderIdx] == EGL_NO_SYNC_KHR) {
-                            // Fence creation failed -- glFinish fallback
-                            // in drmFlipRingSlot will kick in.
-                            glFlush();
-                        }
-                    } else {
-                        glFlush();
-                    }
-                    sRingRenderIdx = (renderIdx + 1) % AHB_RING_DEPTH;
-                    // Bootstrap: first AHB_RING_DEPTH-1 iterations just
-                    // render and don't present, so the ring gets primed
-                    // with real content before we start rotating.
-                    // Threshold = 2 (not depth-1) keeps present-lag at 2 regardless of
-// ring depth. With depth N and lag L, slot M is rendered at iter M
-// and re-rendered at iter M+N, but display still owns it through
-// iter M+L+1. Race-free requires L <= N-2. With depth 4 and L=2
-// (this threshold), we have 1 slot of headroom = no GL/scanout
-// races on the DRM PRIME path.
-if (sRingPrimedCount >= 2) {
-                        const int presentIdx = sRingPresentIdx;
-                        // skipNonPrimary mirrors the secondary render
-                        // gating above: secondary is rendered AND
-                        // flipped only on alternating iters, halving
-                        // the dual-display work without leaving stale
-                        // content (skipped iter just keeps the last
-                        // good frame on screen).
-                        drmFlipRingSlot(presentIdx, !secondaryThisIter);
-                        sRingPresentIdx =
-                                (presentIdx + 1) % AHB_RING_DEPTH;
-                    } else {
-                        sRingPrimedCount++;
-                    }
-                } else {
-                    drmFrameEnd(mDisplay, mSurface);
-                }
-                const int64_t phaseT3 = nowUs();
-
-                // Vsync: block until the primary display's next
-                // vertical blank. Without this, the loop runs
-                // unthrottled (~2ms/frame on Mali G52) and the DRM
-                // page flip with flags=0 is fire-and-forget, causing
-                // severe jitter/tearing at ~45fps effective. The
-                // vblank wait gates the loop to exactly 60fps (or
-                // whatever the panel refresh rate is).
-                // Render-loop sync. Try DRM_IOCTL_WAIT_VBLANK first -- works
-                // on every panel with periodic vblank interrupts (RG DS /
-                // RK3568) and avoids the cross-CRTC event timing skew that
-                // page-flip-event drain hits on dual-display setups. On
-                // panels where the kernel's vblank queue never wakes
-                // (RK3576 DSI command-mode), the first call hits the 3s
-                // timeout, sDrmVblankBroken flips, and from then on
-                // drmDrainPageFlipEvents() is the sync gate.
-                //
-                // The whole gate can be disabled at runtime with
-                // persist.gammaos.nano.vsync=0 -- diagnostic only, lets us
-                // measure vsync overhead vs other sources of jitter.
-                if (sVsyncEnabled < 0) {
-                    char vp[PROPERTY_VALUE_MAX] = {};
-                    property_get("persist.gammaos.nano.vsync", vp, "1");
-                    sVsyncEnabled = (vp[0] == '0') ? 0 : 1;
-                    ALOGW("NanoMenu QR vsync gate %s",
-                          sVsyncEnabled ? "ENABLED" : "DISABLED");
-                }
-                if (sVsyncEnabled) {
-                    // Multi-CRTC setups (RG DS dual DSI) and broken-vblank
-                    // panels pace via drmDrainPageFlipEvents instead of
-                    // WAIT_VBLANK so the sync gate waits for flips on every
-                    // display to complete. See drmFlipRingSlot for why.
-                    if (sDrmFd >= 0 && !sDrmDisplays.empty() &&
-                        !sDrmVblankBroken && sDrmDisplays.size() <= 1) {
-                        int64_t vblT0 = systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL;
-                        union drm_wait_vblank vbl = {};
-                        vbl.request.type = (enum drm_vblank_seq_type)(
-                                _DRM_VBLANK_RELATIVE
-                                | ((sDrmPrimaryIdx & 0x1f)
-                                   << _DRM_VBLANK_HIGH_CRTC_SHIFT));
-                        vbl.request.sequence = 1;
-                        ioctl(sDrmFd, DRM_IOCTL_WAIT_VBLANK, &vbl);
-                        int64_t vblElapsed =
-                                systemTime(SYSTEM_TIME_MONOTONIC) / 1000LL - vblT0;
-                        if (vblElapsed > 100000) {
-                            sDrmVblankBroken = true;
-                            ALOGW("NanoMenu QR: DRM_IOCTL_WAIT_VBLANK took %lld us "
-                                  "-- switching to page-flip-event pacing",
-                                  (long long)vblElapsed);
-                        }
-                    }
-                    drmDrainPageFlipEvents();
-                } else {
-                    // Vsync disabled: cap loop at 60 fps via usleep so we
-                    // compare CPU fairly. Tearing expected.
-                    drmPaceWithoutVsync();
-                }
-                const int64_t phaseT4 = nowUs();
-
-                // Log per-phase breakdown for every frame that takes
-                // longer than one vblank. No rate limit -- we need to
-                // see the full cadence of stutter events during 6s
-                // jitter debugging.
-                {
-                    int64_t total = phaseT4 - phaseT0;
-                    if (total > 17000) {
-                        ALOGW("drastic QR slow frame: "
-                              "total=%lldus | renderDs=%lldus "
-                              "gl=%lldus flip=%lldus vblank=%lldus",
-                              (long long)total,
-                              (long long)(phaseT1 - phaseT0),
-                              (long long)(phaseT2 - phaseT1),
-                              (long long)(phaseT3 - phaseT2),
-                              (long long)(phaseT4 - phaseT3));
-                    }
-                }
-
-                // GammaOS: Per-second FPS counter for the drastic QR loop.
-                // Mirrors the XMB FPS counter further down threadLoop.
-                // Zero runtime overhead when handoff is imminent and the
-                // loop is about to exit, so always on. Min/max frame
-                // time (us) is reported alongside so we can see how
-                // tight the vsync lock is.
-                {
-                    static int64_t sQrFpsWindowStartNs = 0;
-                    static int sQrFpsFrames = 0;
-                    static int64_t sQrFpsMinFrameUs = 0;
-                    static int64_t sQrFpsMaxFrameUs = 0;
-                    static int64_t sQrFpsLastFrameNs = 0;
-                    int64_t nowNsFps;
-                    {
-                        struct timespec ts;
-                        clock_gettime(CLOCK_MONOTONIC, &ts);
-                        nowNsFps = (int64_t)ts.tv_sec * 1000000000LL
-                                   + ts.tv_nsec;
-                    }
-                    if (sQrFpsLastFrameNs != 0) {
-                        int64_t frameUs =
-                                (nowNsFps - sQrFpsLastFrameNs) / 1000LL;
-                        // Catch stalls that land BETWEEN phaseT4 of one
-                        // iteration and phaseT0 of the next (outside the
-                        // phase-timed region). Compares full iter-to-iter
-                        // time to the 17ms vblank budget.
-                        if (frameUs > 17500) {
-                            ALOGW("drastic QR iter gap: frameUs=%lldus "
-                                  "(interiter stall not in phase log)",
-                                  (long long)frameUs);
-                        }
-                        sQrFpsFrames++;
-                        if (sQrFpsFrames == 1 ||
-                                frameUs < sQrFpsMinFrameUs) {
-                            sQrFpsMinFrameUs = frameUs;
-                        }
-                        if (frameUs > sQrFpsMaxFrameUs) {
-                            sQrFpsMaxFrameUs = frameUs;
-                        }
-                        if (sQrFpsWindowStartNs == 0) {
-                            sQrFpsWindowStartNs = nowNsFps;
-                        }
-                        int64_t elapsedNs =
-                                nowNsFps - sQrFpsWindowStartNs;
-                        if (elapsedNs >= 1000000000LL) {
-                            float fps = (float)sQrFpsFrames * 1e9f
-                                        / (float)elapsedNs;
-                            ALOGW("drastic QR FPS: %.1f "
-                                  "(%d frames / %lld.%03lld s, "
-                                  "min=%lldus max=%lldus)",
-                                  fps, sQrFpsFrames,
-                                  elapsedNs / 1000000000LL,
-                                  (elapsedNs / 1000000LL) % 1000,
-                                  sQrFpsMinFrameUs, sQrFpsMaxFrameUs);
-                            sQrFpsWindowStartNs = nowNsFps;
-                            sQrFpsFrames = 0;
-                            sQrFpsMinFrameUs = 0;
-                            sQrFpsMaxFrameUs = 0;
-                        }
-                    }
-                    sQrFpsLastFrameNs = nowNsFps;
-                }
-
-                if (!firstFrameLogged) {
-                    firstFrameLogged = true;
-                }
-
-                // Check for handoff conditions
-                char val[PROPERTY_VALUE_MAX] = {};
-                bool ready = false;
-                property_get("sys.gammaos.nano.home_launching", val, "");
-                ready = (strcmp(val, "1") == 0);
-                if (!ready) {
-                    property_get("sys.boot_completed", val, "0");
-                    ready = (strcmp(val, "1") == 0);
-                }
-                if (ready && !bootComplete) {
-                    bootComplete = true;
-                    bootCompleteTime = elapsedRealtime();
-                    ALOGI("drastic QR: transitioning to full color");
-                }
-
-                if (bootComplete && !drasticNanoActive && !handoffPaused) {
-                    // GammaOS Nano: the fade-out (desaturated preview
-                    // -> full color, overlay/text removal) is deferred
-                    // until drastic's DraSticEmuActivity reports drawn
-                    // (sys.gammaos.nano.app_drawn=1). At THAT point we
-                    // do a fast 500ms fade and exit, so the visual
-                    // handoff happens right as drastic appears on
-                    // screen. Pre-handoff and during drastic load, we
-                    // hold at the desaturated/text-visible state so
-                    // the "Quick Resuming" overlay remains visible.
-                    //
-                    // The fade timing logic is below (after handoff
-                    // fires) so we can reference fadeOutStartMs.
-                    //
-                    // Smoke-test mode (qr_core != "drastic") never
-                    // fires handoff -- the smoke test runs the DS
-                    // indefinitely for interactive debugging.
-                    //
-                    if (drasticQrHandoff && !handoffFired) {
-                        // Gate handoff on the QR ROM's storage being
-                        // ready. If the ROM lives on external SD, vold
-                        // mounts the volume ~3-5s after boot starts,
-                        // and the handoff content URI cannot resolve
-                        // before then. Hold the handoff (keep rendering
-                        // the loading screen) until the mount is up, or
-                        // until handoffWaitTimeoutMs has elapsed as a
-                        // safety net.
-                        bool storageReady = isQrRomStorageReady();
-                        if (!storageReady) {
-                            if (handoffWaitStartMs == 0) {
-                                handoffWaitStartMs = elapsedRealtime();
-                            }
-                            int64_t waited = elapsedRealtime() - handoffWaitStartMs;
-                            if (!handoffStorageWaitLogged) {
-                                ALOGI("drastic QR: handoff held -- "
-                                      "waiting for QR ROM storage mount");
-                                handoffStorageWaitLogged = true;
-                            }
-                            if (waited < handoffWaitTimeoutMs) {
-                                // Skip the handoff this frame; the next
-                                // frame will retry. Continue rendering
-                                // the loading-style overlay so the user
-                                // sees a steady screen.
-                                continue;
-                            }
-                            ALOGW("drastic QR: storage wait timed out "
-                                  "after %lldms -- firing handoff anyway",
-                                  (long long)waited);
-                        } else if (handoffStorageWaitLogged) {
-                            int64_t waited = elapsedRealtime() - handoffWaitStartMs;
-                            ALOGI("drastic QR: storage ready after %lldms wait",
-                                  (long long)waited);
-                        }
-                        handoffFired = true;
-
-                        // GammaOS: drastic-nano gate -- route the
-                        // handoff to the standalone binary instead of
-                        // the com.dsemu.drastic APK activity when the
-                        // user has opted into drastic-nano mode. The
-                        // binary uses the real (unpatched) libdrastic
-                        // so audio works.
-                        bool handoffToDrasticNano = false;
-                        {
-                            char dn[PROPERTY_VALUE_MAX] = {};
-                            property_get(
-                                "persist.gammaos.nano.drastic_nano",
-                                dn, "0");
-                            handoffToDrasticNano = (dn[0] == '1');
-                        }
-                        if (handoffToDrasticNano) {
-                            ALOGI("drastic QR: handoff to "
-                                  "drastic-nano binary");
-                            // Reuse the QR ROM path as the drastic-nano
-                            // ROM path -- the binary reads from the
-                            // nano_drastic_nano_rom.txt file.
-                            std::string qrRom = getQrRomPath();
-                            if (!qrRom.empty()) {
-                                setDrasticNanoRomPath(qrRom);
-                            }
-                            // Clear QR primed state so when
-                            // gammaos-nano restarts after drastic-nano
-                            // exits, it comes up in plain XMB mode
-                            // instead of re-entering the preview.
-                            property_set(
-                                "persist.gammaos.nano.qr_prepared", "0");
-                            qrResumeChainAdvance();
-                            // Tell drastic-nano this launch is a Quick Resume so
-                            // it force-loads slot 9 (over boot_fresh/hardcore) and
-                            // drops RA hardcore for the resumed session. Volatile;
-                            // drastic-nano clears it on exit. Set before .start.
-                            property_set(
-                                "sys.gammaos.drastic_nano.qr_resume", "1");
-                            property_set(
-                                "sys.gammaos.drastic_nano.start", "1");
-                            commitLaunch(LaunchTuple().dropInput("1"));
-                            afterLaunch(LaunchResult::Started, "");
-                            break;
-                        }
-                        ALOGI("drastic QR: handoff to com.dsemu.drastic");
-                        // Recreate /data/system/nano_launch_intent.txt
-                        // from the persistent copy written by
-                        // launchXmbGame's drastic QR prime path. The
-                        // original intent file is consumed and deleted
-                        // by RootWindowContainer on first launch; the
-                        // persistent stash is our source of truth for
-                        // every subsequent QR-triggered launch. Without
-                        // this, the framework falls back to the plain
-                        // LAUNCHER intent and drastic opens on its own
-                        // main menu instead of the primed game.
-                        {
-                            const char* src =
-                                    NANO_STATE("nano_drastic_qr_intent.txt");
-                            const char* dst =
-                                    NANO_STATE("nano_launch_intent.txt");
-                            int sfd = open(src, O_RDONLY);
-                            if (sfd >= 0) {
-                                char buf[4096];
-                                ssize_t n = read(sfd, buf, sizeof(buf));
-                                close(sfd);
-                                if (n > 0) {
-                                    int dfd = open(
-                                            dst,
-                                            O_WRONLY | O_CREAT | O_TRUNC,
-                                            0666);
-                                    if (dfd >= 0) {
-                                        write(dfd, buf, (size_t)n);
-                                        close(dfd);
-                                        chmod(dst, 0644);
-                                        ALOGI("drastic QR: restored intent "
-                                              "file from QR stash (%zd bytes)",
-                                              n);
-                                    } else {
-                                        ALOGW("drastic QR: failed to open "
-                                              "%s for write: %s",
-                                              dst, strerror(errno));
-                                    }
-                                } else {
-                                    ALOGW("drastic QR: QR intent stash "
-                                          "empty or unreadable");
-                                }
-                            } else {
-                                ALOGW("drastic QR: no QR intent stash at "
-                                      "%s, framework will fall back to "
-                                      "LAUNCHER", src);
-                            }
-                        }
-                        commitLaunch(LaunchTuple()
-                                .app("com.dsemu.drastic")
-                                .intent("file")
-                                .rom("")
-                                .core(""));
-                        // mXmbSystems is empty under the fast path so
-                        // we can't compute a precise return position;
-                        // default to recently-played (sys=-1).
-                        property_set(
-                                "sys.gammaos.nano.xmb_return_sys", "-1");
-                        property_set(
-                                "sys.gammaos.nano.xmb_return_game", "0");
-                        commitLaunch(LaunchTuple()
-                                .returnRecent("0")
-                                .dropInput("1"));
-                        // Fire both the direct do_launch trigger and
-                        // the legacy nano_retroarch property. The
-                        // direct trigger is the primary mechanism;
-                        // the legacy prop keeps init-driven
-                        // side-effects firing (bootanim exit etc).
-                        // Set handoff_fired first so the home-launch
-                        // gate in startHomeOnTaskDisplayArea opens
-                        // immediately; otherwise we race the init.rc
-                        // action that sets bootanim.exit=1.
-                        // Clear app_drawn before kicking the launch so
-                        // stale state from a previous boot doesn't make
-                        // us exit immediately. ActivityMetricsLogger sets
-                        // it=1 when DraSticEmuActivity reports drawn.
-                        property_set(
-                                "sys.gammaos.nano.app_drawn", "0");
-                        commitLaunch(LaunchTuple()
-                                .handoffFired("1")
-                                .pendingExit("0")
-                                .doLaunch("1"));
-                        nanoDropReclaimableCaches();   // hand the launching app the dentry/inode cache RAM
-                        // Hold off setting service.bootanim.nano_retroarch
-                        // until drastic's game window is actually drawn.
-                        // This prop is the legacy bootanim-exit trigger;
-                        // setting it kicks init's bootanim teardown which
-                        // forces NanoMenu out of its render loop before
-                        // drastic is ready to display.
-                        //
-                        // GammaOS Nano: KEEP RENDERING the QR preview
-                        // instead of exiting at handoff time. The user
-                        // sees a continuous DS emulation feed all the
-                        // way through drastic's startup. We watch for
-                        // sys.gammaos.nano.app_drawn (set by
-                        // ActivityMetricsLogger when DraSticEmuActivity
-                        // reports drawn) and exit only then, so the
-                        // transition from preview to game is seamless
-                        // (no Loading screen, no blank screen).
-                        handoffFiredAtMs = elapsedRealtime();
-                        ALOGI("drastic QR: handoff fired, continuing "
-                              "preview until app_drawn=1 or %lldms",
-                              (long long)kPostHandoffTimeoutMs);
-                        // DO NOT set mExitRequested=true or break here.
-                        // Fall through to the next loop iteration and
-                        // keep rendering preview frames.
-                    }
-                } else if (!smokeActive && !drasticNanoActive && !handoffPaused) {
-                    // Slow creep toward color while we're still in the
-                    // pre-handoff "preview" period. Smoke/drastic-nano
-                    // modes skip this -- saturation/gradient stay at
-                    // 1.0/0.0 so the output is exactly what drastic
-                    // produced (no fade overlay).
-                    saturation = fminf(saturation + 0.0003f, 0.35f);
-                    gradient = fmaxf(gradient - 0.0002f, 0.7f);
-                }
-
-            }
-
-            // GammaOS: BACK long-press cancel flow. The user held BACK
-            // during QR preview; we need to drop them to the NanoMenu
-            // XMB, but readyToRun() skipped XMB shader/texture/system
-            // init because sDrasticQrFastPath was active, so falling
-            // through to the XMB render loop would crash on a null
-            // program. The simplest safe path is to exit this nano
-            // process and let init respawn it with qr_prepared=0 so
-            // the next instance takes the normal (non-QR) startup.
-            //
-            // We can't just setprop sys.gammaos.nano.restart=1 before
-            // exit: init's `start gammaos-nano` fires while we're
-            // still alive and sees the service already running (no-op).
-            // Instead spawn a backgrounded shell helper via system()
-            // that waits ~500 ms (so init sees us fully exited) and
-            // then sets the restart prop. The helper is reparented to
-            // init on our exit, so it outlives the current process.
-            if (qrCancelled) {
-                if (drasticNanoActive) {
-                    ALOGW("drastic nano: exit -- clearing QR state, "
-                          "releasing DRM, restarting to XMB");
-                } else {
-                    ALOGI("drastic QR: cancel flow -- clearing QR, "
-                          "asking init to respawn nano");
-                }
-                property_set("persist.gammaos.nano.qr_prepared", "0");
-                property_set("persist.gammaos.nano.qr_core", "");
-                // Clear drastic nano ROM path so stale paths don't
-                // persist across sessions.
-                setDrasticNanoRomPath("");
-                // Clear force_drm so the restarted NanoMenu instance
-                // does NOT grab DRM master post-boot. HWC/SF resume
-                // compositing normally once DRM master is released by
-                // our process exit.
-                property_set("sys.gammaos.nano.force_drm", "0");
-                // Don't call pauseDrastic() here -- drastic's
-                // pauseSystem JNI entry tries to synchronize with
-                // internal worker threads and deadlocks when called
-                // from the render thread. The process is about to
-                // exit anyway; drastic's threads will be killed by
-                // the kernel on process teardown.
-                //
-                // Trigger a deferred restart via init.rc. The trigger
-                // sleeps 1s (so init sees us fully exited) then sets
-                // sys.gammaos.nano.restart=1. We can't use system()
-                // or fork() here because drastic's worker threads
-                // hold mutexes that deadlock the forked child.
-                property_set(
-                        "sys.gammaos.nano.restart_after_cancel", "1");
-                // _exit() terminates the entire process immediately.
-                // return false only kills the NanoMenu thread but
-                // main() is stuck in IPCThreadState::joinThreadPool
-                // which never returns, so the process stays alive
-                // and init can't restart it.
-                _exit(0);
-            }
-
-            ALOGI("NanoMenu: drastic QR loop exiting "
-                  "(handoff=%d exitRequested=%d)",
-                  handoffFired ? 1 : 0,
-                  mExitRequested ? 1 : 0);
-            // Intentionally fall through to the rest of threadLoop()
-            // instead of returning false immediately. The
-            // libretro-QR block below is guarded against
-            // qr_core="drastic" (just logs and no-ops), and the main
-            // XMB render loop at ~7049 is gated on !mExitRequested
-            // (which we already set during handoff). By falling
-            // through, control reaches the common cleanup path at
-            // ~7325 which clears sys.gammaos.nano.menu_active=0 AND
-            // runs the "Loading..." screen until the real drastic
-            // activity binds. Both are critical:
-            //   1) Clearing menu_active unblocks DualStackController
-            //      so it can mirror drastic's window from the primary
-            //      display to the secondary, matching the retroarch
-            //      dualstack behavior. Without this, the secondary
-            //      display stays frozen on NanoMenu's last QR-preview
-            //      frame while drastic only draws to the primary.
-            //   2) The loading-screen render loop keeps gammaos-nano
-            //      painting both displays via DRM while the real
-            //      drastic is coming up, so there is no visible gap
-            //      between NanoMenu exit and drastic's first frame.
-        } else {
-            ALOGW("NanoMenu: drastic QR fast-path active but DrasticRunner "
-                  "not initialized -- clearing qr_prepared and falling "
-                  "through to loading screen");
-            // DrasticRunner failed to init (likely persist prop race).
-            // Clear qr_prepared so we don't loop, disable the fast-path
-            // flag, and fall through to the normal boot path which will
-            // show a loading screen until the system is ready. The
-            // basic shaders (mShaderProgram, mTextProgram) were compiled
-            // in readyToRun regardless of sDrasticQrFastPath.
-            property_set("persist.gammaos.nano.qr_prepared", "0");
-            sDrasticQrFastPath = false;
-        }
-        }   // end else (non-SF: in-process DRM-direct DrasticRunner preview)
-    }
+    if (!mOverlayMode) olderImageStateClear();
 
     // Quick Resume: auto-launch into saved game on boot if prepared.
     // Never in the resident overlay instance: it runs this same
@@ -3024,8 +1468,7 @@ if (sRingPrimedCount >= 2) {
     // when overlayLaunchGame has just primed qr_prepared=1 with
     // handoff_fired still 0), and without the guard it could dlopen a
     // libretro core inside the SF overlay process and fire a spurious
-    // handoff over the running game. Mirrors the drastic QR guard in
-    // readyToRun.
+    // handoff over the running game.
     // Not on a device the card was not made for (CU-W40-D16-2): the resume stays armed for its own.
     if (mQuickResumeEnabled && !mOverlayMode && mBoardStopModel.empty()) {
         std::string qrPrepared = android::base::GetProperty(
@@ -3064,22 +1507,12 @@ if (sRingPrimedCount >= 2) {
                 }
             }
 
-            // GammaOS: Skip the libretro QR path for the drastic
-            // sentinel. The drastic QR render loop above handles
-            // qr_core="drastic" entirely (and returns false before
-            // we reach here in the normal flow). This guard is a
-            // safety net for races where sDrasticQrFastPath was not
-            // set at readyToRun time but the prop is now "drastic".
-            if (qrCore == "drastic") {
-                ALOGW("Quick Resume: qr_core=drastic reached libretro "
-                      "branch unexpectedly (sDrasticQrFastPath=%d) -- "
-                      "skipping libretro launch", drasticQrFastPath() ? 1 : 0);
-                // A prime left by drastic-nano, which this image doesn't have: nothing resumes it.
-                if (!drasticNanoAvailable()) {
-                    property_set("persist.gammaos.nano.qr_prepared", "0");
-                    property_set("persist.gammaos.nano.qr_core", "");
-                }
-            } else if (!qrRom.empty() && !qrCore.empty()) {
+            if (!qrRom.empty() && !qrCore.empty()) {
+                // padmerge56 (sections 7.8, 15.2): the runner session, so
+                // gammapad lets slots 2..8 through (not menu context). The
+                // device types come from RetroArch's remap chain, read by
+                // the runner itself (setDeviceTypeSource below).
+                runnerSessionStart("runner:libretro");
                 // GammaOS: Ensure rotation uniforms are set for the QR screens.
                 // The QR path runs before render(), which uploads the matrix
                 // every frame. Without this, the text shader's uRotation is
@@ -3148,10 +1581,8 @@ if (sRingPrimedCount >= 2) {
                     // the fallback splash below launches RetroArch.
                     if (nanoplat::get().boot->quickResumePreview()) {
                         // Extract expected ROM basename from qrRom so we
-                        // don't accidentally load a stale ROM left by a
-                        // previous session (e.g. drastic nano caching an
-                        // NDS ROM into the sibling drastic/rom/ dir while
-                        // the retroarch rom/ dir still holds an old file).
+                        // don't accidentally load a stale ROM left in the
+                        // cache by a previous session.
                         std::string expectedBase;
                         {
                             size_t sl = qrRom.rfind('/');
@@ -3290,6 +1721,11 @@ if (sRingPrimedCount >= 2) {
                         if (sDrmGlRotation) {
                             runner.setRotationMatrix(sDrmRotMat);
                         }
+                        // The core's controller port devices from RetroArch's remap chain
+                        // (section 15.2): the runner finds the core's folders by the
+                        // library_name the core reports, and applies them after the game
+                        // loads, before the state does.
+                        runner.setDeviceTypeSource(retroarchConfigFile(), qrRom);
                         bool coreUp = runner.init(coreFile, romFile,
                                                   statePath, sramPath);
                         // Run the very first core frame under the sigsetjmp
@@ -3334,8 +1770,7 @@ if (sRingPrimedCount >= 2) {
                             // (sys.gammaos.nano.app_drawn=1, set by ActivityMetricsLogger for
                             // RetroActivityFuture) or a safety timeout. Without this the core
                             // is torn down at handoff and the panel freezes on a still through
-                            // the whole cold RetroArch start (the drastic path already holds
-                            // like this, which is why it feels seamless by comparison).
+                            // the whole cold RetroArch start.
                             bool handoffFired = false;
                             int64_t handoffFiredAtMs = 0;
                             const int64_t kQrHandoffAppDrawnTimeoutMs = 10000;
@@ -3375,17 +1810,32 @@ if (sRingPrimedCount >= 2) {
                                 // to the libretro core.
                                 for (int fd : mInputFds) {
                                     struct input_event ev;
+                                    // padmerge56 (section 15.2): slot N drains to port
+                                    // N-1; Back/chords are player 1's; a non-slot fd
+                                    // sends no game input while a slot exists, and
+                                    // with no slot every fd is port 0 (Q18).
+                                    const int player = fdPlayer(fd);
+                                    const bool anySlot = anySlotFd();
+                                    const int port = nanoslots::runnerPort(player, anySlot);
+                                    const bool backOk = nanoslots::runnerBackAllowed(player, anySlot);
+                                    runner.setCurrentPort(port);
                                     // A pad with only trigger axes (gammapad's virtual pad) gets its
                                     // L2/R2 presses from them (NanoTriggerKeys.h).
                                     while (nanotrig::readEvent(fd, &ev)) {
                                         nanoabxy::unswap(fd, ev);
                                         ssReleaseTaken(ev);
+                                        if (port < 0 &&
+                                            !(backOk && ev.type == EV_KEY &&
+                                              (ev.code == KEY_BACK ||
+                                               devkeys::current().isBack(ev.code))))
+                                            continue;   // drained and dropped
                                         if (ev.type == EV_KEY) {
                                             bool pressed = (ev.value != 0);
                                             // BACK: short-press toggles
                                             // overlay + handoff pause.
                                             // Long-press (3s) exits to XMB.
-                                            if (ev.code == KEY_BACK || devkeys::current().isBack(ev.code)) {
+                                            if (backOk &&
+                                                (ev.code == KEY_BACK || devkeys::current().isBack(ev.code))) {
                                                 if (pressed && !backWasDown) {
                                                     backPressStartMs =
                                                             elapsedRealtime();
@@ -3429,6 +1879,7 @@ if (sRingPrimedCount >= 2) {
                                         } else if (ev.type == EV_ABS) {
                                             int trigSide = -1;
                                             int16_t trigPull = 0;
+                                            nanoslots::StickTarget stick;
                                             if (nanotrig::gateOf(fd).analog(ev.code, ev.value, &trigSide, &trigPull)) {
                                                 // The trigger's pull, for the cores that read L2/R2 as analog.
                                                 runner.setAnalogButton(0, trigSide ? RETRO_DEVICE_ID_JOYPAD_R2
@@ -3439,23 +1890,17 @@ if (sRingPrimedCount >= 2) {
                                             } else if (ev.code == ABS_HAT0Y) {
                                                 runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_UP, ev.value < 0);
                                                 runner.setButton(0, RETRO_DEVICE_ID_JOYPAD_DOWN, ev.value > 0);
-                                            } else if (ev.code == ABS_X) {
-                                                runner.setAnalog(0, RETRO_DEVICE_INDEX_ANALOG_LEFT,
-                                                    RETRO_DEVICE_ID_ANALOG_X, (int16_t)((ev.value - 128) * 256));
-                                            } else if (ev.code == ABS_Y) {
-                                                runner.setAnalog(0, RETRO_DEVICE_INDEX_ANALOG_LEFT,
-                                                    RETRO_DEVICE_ID_ANALOG_Y, (int16_t)((ev.value - 128) * 256));
-                                            } else if (ev.code == ABS_RX) {
-                                                runner.setAnalog(0, RETRO_DEVICE_INDEX_ANALOG_RIGHT,
-                                                    RETRO_DEVICE_ID_ANALOG_X, (int16_t)((ev.value - 128) * 256));
-                                            } else if (ev.code == ABS_RY) {
-                                                runner.setAnalog(0, RETRO_DEVICE_INDEX_ANALOG_RIGHT,
-                                                    RETRO_DEVICE_ID_ANALOG_Y, (int16_t)((ev.value - 128) * 256));
+                                            } else if (nanoslots::stickEvent(stickRangesOf(fd), ev.code, ev.value, &stick)) {
+                                                // From the axis's own range, the right stick on ABS_Z/ABS_RZ
+                                                // where the pad's is bipolar (NR-5, nanoslots::stickEvent).
+                                                runner.setAnalog(0, stick.index, stick.id, stick.value);
                                             }
                                         }
                                     }
                                     if (qrCancelled) break;
                                 }
+                                runner.setCurrentPort(-1);   // onInputState reads ports directly
+                                qrSlotsRescan();   // slot fds that came or went (section 15.2)
                                 touchResync(-1, false);   // its touch events were consumed here: Nano's state from the devices
 
                                 // Long-press BACK (3s) exits to XMB -- but only before the
@@ -3509,8 +1954,7 @@ if (sRingPrimedCount >= 2) {
                                     // (start of the fade) so the RetroArch cold start overlaps
                                     // the fade + the app_drawn hold below, and the live preview
                                     // keeps rendering until RetroArch has actually drawn -- so
-                                    // the cold APK start does not freeze a still (matches the
-                                    // seamless drastic handoff).
+                                    // the cold APK start does not freeze a still.
                                     if (!handoffFired) {
                                         if (handoffStorageWaitMs == 0)
                                             handoffStorageWaitMs = elapsedRealtime();
@@ -3612,6 +2056,9 @@ if (sRingPrimedCount >= 2) {
                                                                   : "app_drawn timeout",
                                               (long long)postHandoff);
                                         runner.shutdown();
+                                        // NR-4: the runner session ends here, in the same write that starts
+                                        // the app's (the app is in front: its limit and idle slots from now).
+                                        runnerSessionEnd(android::base::GetProperty("sys.gammaos.nano.launch_app", ""));
                                         afterLaunch(LaunchResult::Started, "");
                                         break;
                                     }
@@ -3651,13 +2098,11 @@ if (sRingPrimedCount >= 2) {
                                 }
                                 glDisable(GL_BLEND);
 
-                                // Snapshot hook (sys.gammaos.nano.shot), like
-                                // the drastic QR loop: the only way to capture
-                                // this preview on the DRM-direct scanout path.
+                                // Snapshot hook (sys.gammaos.nano.shot): the only way to
+                                // capture this preview on the DRM-direct scanout path.
                                 maybeNanoScreenshot();
                                 drmFrameEnd(mDisplay, mSurface);
-                                // Vsync gate: match drastic QR pacing.
-                                // DRM path uses vblank wait or page-flip
+                                // Vsync gate. DRM path uses vblank wait or page-flip
                                 // drain; EGL path falls back to 16ms sleep.
                                 if (sDrmActive) {
                                     if (sVsyncEnabled < 0) {
@@ -3832,11 +2277,9 @@ if (sRingPrimedCount >= 2) {
                             }
                         }
 
-                        // parity-07 one-shot: the Linux Launcher reads and clears this, adding
-                        // savestate_auto_load to this launch only. Not handoff_fired, which
-                        // stays set for the whole boot.
-                        if (!nanoplat::get().boot->quickResumePreview())
-                            property_set("sys.thimsy.launch.resume", "1");
+                        // parity-07: the launch fired below loads the saved state. Not
+                        // handoff_fired, which stays set for the whole boot.
+                        nanoplat::get().boot->quickResumeStarting();
 
                         // Fire the DIRECT handoff exactly like the native
                         // path: handoff_fired stops a respawned nano from
@@ -3855,6 +2298,7 @@ if (sRingPrimedCount >= 2) {
                         commitLaunch(LaunchTuple().doLaunch("1"));
                         nanoDropReclaimableCaches();   // hand the launching app the dentry/inode cache RAM
                         commitLaunch(LaunchTuple().retroarch("1"));
+                        runnerSessionEnd(android::base::GetProperty("sys.gammaos.nano.launch_app", ""));   // NR-4
                         afterLaunch(LaunchResult::Started, "");
                     }
             } else {
@@ -3868,6 +2312,7 @@ if (sRingPrimedCount >= 2) {
     bool stockClocksApplied = false;
     int64_t bootCompletedDetectedMs = 0;
     while (!exitPending() && !mExitRequested) {
+        runnerSessionEnd();   // padmerge56: the runner is done (section 7.8); no-op when none ran
         mLoopIter++;   // an iteration that skips the draw decision (a park, screen-off) forces a frame after
         // Render-thread liveness for the watchdog. Bump the heartbeat once per loop
         // iteration (not only inside render()). EVERY intentional render-thread park
@@ -3970,6 +2415,11 @@ if (sRingPrimedCount >= 2) {
                 // so a summon gives the overlay the pad at the chord itself, CU-W40-D3-1). In every
                 // parked case, the Control Center's included; Android has no feed, every call a no-op.
                 menuFeedPoll(true);
+                // A Left/Right step still pending (or identify still on) when the Quick Menu was closed
+                // under 700 ms after the press: nothing renders while parked, so extPadsTick (whose
+                // overlay-hidden branch sends the step and turns identify off) would not run again until
+                // the next raise (NM-4). Two flag tests while nothing is pending.
+                if (mExtPadStep.active || mExtPadsIdentifyOn) extPadsTick();
                 // Parked behind a foreground app: the overlay renders nothing here, so
                 // release its mlockall pin (~122MB) and let those idle pages swap to zram
                 // for the running game (this is the single biggest RAM lever for in-game
@@ -4409,164 +2859,6 @@ if (sRingPrimedCount >= 2) {
             }
         }
 
-        // GammaOS: prop-driven DS ROM launch for automation (perf loop / adb).
-        // Set sys.gammaos.nano.drastic_launch_rom to an absolute path or a bare
-        // filename under /sdcard/ROMs/nds/; the launcher drives the exact same
-        // drastic-nano handoff a menu selection does. Self-clears. Only acts at the
-        // menu (a running game parks the overlay above and skips this via continue).
-        // Its own prop: sys.gammaos.nano.launch_rom is the quick-resume hand-off
-        // nano itself sets for every libretro launch, and reading that here sent
-        // every RetroArch game into drastic-nano.
-        if (!mDrasticNanoPending && drasticNanoAvailable()) {
-            char lr[PROPERTY_VALUE_MAX] = {};
-            property_get("sys.gammaos.nano.drastic_launch_rom", lr, "");
-            if (lr[0]) {
-                property_set("sys.gammaos.nano.drastic_launch_rom", "");
-                std::string rp = lr;
-                if (rp[0] != '/') rp = std::string("/sdcard/ROMs/nds/") + rp;
-                if (access(rp.c_str(), R_OK) == 0) {
-                    setDrasticNanoRomPath(rp);
-                    ALOGW("drastic nano: prop drastic_launch_rom -> %s", rp.c_str());
-                    mDrasticNanoPending = true;
-                } else {
-                    ALOGW("drastic nano: drastic_launch_rom path not readable: %s", rp.c_str());
-                }
-            }
-        }
-
-        // GammaOS: Drastic Nano cache-wait + restart. When
-        // launchXmbGame() sets mDrasticNanoPending, show
-        // "Preparing..." while polling cache_ready. Once the
-        // drastic cache is populated, set force_drm=1 and restart
-        // NanoMenu into the QR fast path with DRM-direct rendering.
-        // DrasticRunner dlopen is one-shot per process lifetime, so
-        // we must restart rather than re-init in the same process.
-        if constexpr (feature::kDsPlayer) if (mDrasticNanoPending) {
-            // GammaOS: hand off to the drastic-nano binary instead of
-            // re-entering the in-process DrasticRunner preview path.
-            // drastic-nano loads libdrastic from the installed APK's
-            // nativeLibraryDir, so the real initialize_audio runs and
-            // the OpenSL ES engine comes up with actual sound. The
-            // init trigger sys.gammaos.drastic_nano.start=1 stops
-            // SurfaceFlinger, starts the drastic-nano service, and
-            // (when drastic-nano later exits) brings nano back up via
-            // session_done=1.
-            // This block runs once per FRAME while the launch effect plays (it renders inline
-            // and continues), so the one-time work must only happen on the first pass: a
-            // persist property_set is a synchronous write to the persist store (~15-20 ms) and
-            // doing it every frame paced the DSi launch effect at ~40 fps instead of 60.
-            if (mLaunchFadeStart == 0) {
-                ALOGW("drastic nano: starting drastic-nano binary");
-                // Clear QR primed state so when gammaos-nano restarts
-                // after drastic-nano exits, it comes up in plain XMB mode
-                // rather than re-entering the QR preview for a ROM that
-                // is now a stale reference.
-                property_set("persist.gammaos.nano.qr_prepared", "0");
-            }
-            // SurfaceFlinger mode: instead of the DRM-direct handshake, launch
-            // the DrasticSf host activity first. Starting any normal app already
-            // hands the panel from this DRM home to SurfaceFlinger seamlessly,
-            // and the foreground host keeps SF presenting while drastic-nano
-            // renders its SF layer. Opt-in via the backend property; the
-            // dual-display RG DS and every DRM-direct default keep
-            // backend=auto/drm and take the unchanged handshake below.
-            // A monitor (the screen, or mirroring the panel) is reached only through SurfaceFlinger
-            // (the DRM backend drives the panel).
-            if (android::base::GetProperty(
-                        "persist.gammaos.drastic_nano.backend", "auto") == "sf" || mTargetMonitor ||
-                monitorListed()) {
-                ALOGW("drastic nano: SF mode -- launching DrasticSf via launch_app");
-                // Launch the DrasticSf host activity through the SAME path a
-                // normal app (e.g. the store) uses: set launch_app and let the
-                // home's existing app-launch handoff run. That handoff is what
-                // cleanly exits DRM mode (drops DRM master) and brings the overlay
-                // up to present through SurfaceFlinger; an abrupt am-start + _exit
-                // here skips it and leaves DRM holding the panel (black). The
-                // DrasticSf activity starts the drastic-nano binary itself
-                // (start_sf) once it is foreground, and drastic renders into its
-                // SurfaceView. setDrasticNanoRomPath() already wrote the ROM file.
-                //
-                // CRITICAL: the standalone XMB launch path already wrote a
-                // launch_intent="file" pointing at the STOCK DraStic am-start
-                // intent (nano_launch_intent.txt) and set launch_app to
-                // com.dsemu.drastic. We must clear that intent and the framework
-                // ROM so RootWindowContainer does a plain generic LAUNCHER start
-                // of DrasticSf -- otherwise it relaunches stock DraStic from the
-                // stale intent file (the "original drastic launches" bug).
-                commitLaunch(LaunchTuple()
-                        .app("com.gammaos.drasticsf")
-                        .launchedPkg("com.gammaos.drasticsf")
-                        .intent("")
-                        .romPath("")
-                        .core("")
-                        .returnRecent("1")
-                        .retroarch("1")
-                        .dropInput("1"));
-                mDrasticNanoPending = false;
-                // Drive the SAME graceful DRM->SurfaceFlinger handoff a normal app
-                // launch uses, but kick it off directly. A button-press launch sets
-                // mWaitForRelease and the fade (mLaunchFadeStart) is stamped by the
-                // release handler in pollInput; we are in the render loop with no
-                // pending release event, so stamp the fade ourselves. With
-                // mLaunchFadeStart set the occlusion guard above does NOT park the
-                // home, pollInput runs each frame, and once the ~260ms fade
-                // completes it sets mExitRequested -> the post-loop path drops DRM
-                // master and exits, so SurfaceFlinger (driven by the overlay
-                // panel-takeover keeper) presents the DrasticSf surface. Without
-                // this the home parks holding DRM master and the panel freezes on
-                // the last XMB frame while drastic renders unseen into its surface.
-                if (mLaunchFadeStart == 0) mLaunchFadeStart = uptimeMillis();
-                // Do NOT _exit and do NOT leave the render loop here: keep rendering
-                // the fade (continue back to the loop top); the fade -> mExitRequested
-                // path performs the clean exit + DRM-master drop, exactly as it does
-                // for any launched app. Exiting abruptly here would strand the panel.
-                continue;
-            }
-            // Play the launch effect first, like a normal app launch (the SF branch
-            // above uses the same mLaunchFadeStart). Render it inline -- render()
-            // draws the black ramp (or the DSi tile lift + white wash) while
-            // mLaunchFadeStart is set -- and keep the heartbeat alive; once the
-            // theme's hold (launchFadeHoldMs: 260ms fade, ~780ms for the DSi effect)
-            // has elapsed, pull the start trigger and exit. We stay in this block
-            // (continue, mDrasticNanoPending not cleared) so pollInput and the normal
-            // fade->mExitRequested handoff never run, and the occlusion guard below is
-            // not reached. A fixed 260ms here used to cut the DSi card lift short.
-            if (mLaunchFadeStart == 0) mLaunchFadeStart = uptimeMillis();
-            if ((int64_t)uptimeMillis() - mLaunchFadeStart < launchFadeHoldMs() || launchHeldByFinger()) {
-                render();
-                mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);
-                continue;
-            }
-            // DSi theme: persist the carousel nav path so the fresh return process comes back
-            // to the launched card (pollInput does this for every other launch; this path
-            // exits below without ever reaching it).
-            returnPlaceApply(!drasticParkEnabled());   // a search hit: the menu first moves onto the launched game; no one-shot property when Nano stays resident (the park), it would go stale (item searchret)
-            if (mNdsTheme && mPs3Xmb) ndsSaveReturnPath();
-            if (mEsdeTheme || mEsdeSettingsMinima) esdeSaveReturnPath();
-            // Clear the stale stock-DraStic launch state the standalone XMB launch
-            // path set (launch_app=com.dsemu.drastic + launch_intent=file). This
-            // DRM-direct path runs the drastic-nano BINARY via start=1 and never uses
-            // these, but if they survive the session a sleep/wake startHome pass would
-            // auto-launch STOCK DraStic in the background ("normal drastic runs on
-            // wake"). Mirror the SF branch above. (RootWindowContainer also guards on
-            // drastic_nano.session, so this is defense in depth.)
-            commitLaunch(LaunchTuple()
-                    .app("com.gammaos.drasticsf")
-                    .launchedPkg("com.gammaos.drasticsf")
-                    .intent("")
-                    .romPath("")
-                    .core(""));
-            // setDrasticNanoRomPath() already wrote the ROM file; pull the trigger.
-            // Resident home: park in-process for the session and come back on
-            // the same menu state (no cold start after the game).
-            if (drasticParkEnabled()) {
-                drasticParkSession();
-                continue;
-            }
-            property_set("sys.gammaos.drastic_nano.start", "1");
-            _exit(0);
-        }
-
         // Apply stock clocks once boot is fully complete, with a 1 s
         // margin for PerformanceTile to re-sync performance_mode.
         //
@@ -4914,8 +3206,7 @@ if (sRingPrimedCount >= 2) {
         }
         // GammaOS: Drive mEffectTime from CLOCK_BOOTTIME so the XMB hue
         // phase and all wallpaper animations advance continuously across
-        // nano process restarts (exiting an SF/HWC app, force_drm
-        // relaunch, etc.). Previously we incremented per-frame and relied
+        // nano process restarts (exiting an SF/HWC app, etc.). Previously we incremented per-frame and relied
         // on persist.gammaos.nano.xmb_color_phase to survive restarts,
         // but that property is only written on XMB game launch — nano can
         // restart via several other paths in which case the restored
@@ -5227,6 +3518,10 @@ if (sRingPrimedCount >= 2) {
                     waitMs = std::min<int64_t>(waitMs, 1500);
                 }
                 if (ambiance) waitMs = std::min<int64_t>(waitMs, 50);
+                if (extPadsScreenOpen()) {  // pressed/vibrated checks, capped at 100 ms (10.5)
+                    extPadsTick();
+                    waitMs = std::min<int64_t>(waitMs, 100);
+                }
                 if (!mMpQueue.empty() && mMusicPlayer.isPlaying()) {   // wake for mpAutoAdvance at the track's end
                     const double dur = mMusicPlayer.duration(), left = dur - mMusicPlayer.position();
                     if (dur > 0.0 && left > -1.0)
@@ -5389,11 +3684,11 @@ if (sRingPrimedCount >= 2) {
             // they agree this is a single integer compare and cannot loop.
             //
             // It also keeps the panel consistent with nano's level across every transition - boot,
-            // and returning from a normal app or a drastic-nano DRM app. The framework has its own
+            // and returning from a normal app. The framework has its own
             // DisplayPowerController that drives the backlight from Settings.System while an app is
             // foreground, so without re-asserting, brightness drifts between nano and apps. Three
             // triggers, in priority order:
-            //   1. persisted level changed (Display Settings slider / drastic-nano in-game change):
+            //   1. persisted level changed (Display Settings slider / an in-game change):
             //      adopt and apply.
             //   2. an app just exited (app_launched fell 1->0): a foreground app / the framework may
             //      have driven the backlight, so re-assert nano's level. (DRM apps exit by
@@ -6001,8 +4296,7 @@ if (sRingPrimedCount >= 2) {
     // ONLY the DRM home grabs here. The resident --overlay instance isolates a running app's
     // input through the framework drop_input prop, NEVER EVIOCGRAB (see openInputDevices /
     // NanoMenuInput.cpp). It also does not exit after a hand-off - it re-raises as the
-    // persistent launcher - so if it grabbed here (e.g. exiting the drastic Quick Resume
-    // preview loop, which sets mExitRequested and reaches this code) the exclusive grab would
+    // persistent launcher - so if it grabbed here the exclusive grab would
     // outlive the hand-off and starve InputReader, leaving the next app (a RetroArch game)
     // with no input until the overlay is restarted. Gate the grab on the DRM-home instance.
     if (!mOverlayMode) {
@@ -6081,6 +4375,8 @@ if (sRingPrimedCount >= 2) {
             }
         }
     }
+
+    fireHeldLaunchTrigger();   // review X1: an app start still waiting for gammapad's answer goes before the process does
 
     // The gamelist edits handed over above, written before the process goes. A card a computer is copying
     // to can hold one write for half a minute: after 10 s it is given up (the gamelist stays as it was, the
@@ -6245,13 +4541,18 @@ void NanoMenu::paceWait(int ms) {
 // while open (Network Shares, Syncthing, App Information).
 bool NanoMenu::frameTicksPending() {
     { std::lock_guard<std::mutex> lk(mScrapeMutex); if (mScrapeRunning) return true; }
-    if (mFeOp || mBulkAddScanning.load() || mEsdeDlFetching.load() || mEsdeDlInstalling.load() || biosWorkerBusy()
+    if (mFeOp || mBulkAddScanning.load() || mEsdeDl->fetching.load() || mEsdeDl->installing.load() || biosWorkerBusy()
         || sdAutoDeleting()) return true;
     if ((mVidThumbState != VT_IDLE || mVidThumbQIdx < mVidThumbQueue.size()) && !videoThumbContended()) return true;
     { std::lock_guard<std::mutex> lk(mFbLock); if (!mFbPending.empty()) return true; }
     if constexpr (feature::kSyncthing)
         if (stScreenOpen()) return true;
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == EXT_DISPLAY) return true;   // externalDisplayTick
+    // External Controllers: frames only while a row light fades or a Vibrate
+    // answer is awaited; a still screen idles (player_slots_plan.md 10.5).
+    if (extPadsScreenOpen() &&
+        extpads::frameTicks(true, mExtPadLights, mExtPadVibrateUntilMs,
+                            (int64_t)android::uptimeMillis())) return true;
     if (mMonModeCall != MMC_NONE || mMonTrialOpen || mMonModeRevertDue) return true;     // monitorModeTick
     if (mMainCall != MSC_NONE || mMainTrialOpen || mMainRevertDue) return true;          // mainScreenTick
     if constexpr (feature::kExternalDisplay)

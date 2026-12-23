@@ -90,6 +90,32 @@ void thimsy_plane_osk_close(void);
  * reach libc's open first, ask here before they open the card. Any thread; look it up with dlsym. */
 int thimsy_plane_open_card(const char* path, int flags);
 
+/* The turn of a panel mounted sideways, for a DRM descriptor the program shows its frames on
+ * (docs/linux/DECISIONS.md CU-TURN-1; docs/linux/overlay.md 3.3). THIMSY_TURN_ON: the hook turns them;
+ * the program is shown a landscape panel, draws upright, and its commits are rewritten so that a display
+ * plane turns its own buffers, or, where none does, a copy of each one. THIMSY_TURN_PLANE_ONLY: only
+ * where a plane turns them. THIMSY_TURN_SELF: the program turns this descriptor's frames itself, so
+ * THIMSY_TURN_COPY=auto leaves them alone. THIMSY_TURN_OFF: the descriptor is about to be closed, or the
+ * program takes the turn back; the rotating plane goes off. Called before the program reads the
+ * connector's modes.
+ *
+ * Returns, for ON and PLANE_ONLY: 1 when the hook has the turn (also on a panel that is not turned, where
+ * the program's calls go on unchanged until a live orientation turns the picture); 0 when it declines, and
+ * the program must turn its picture or say it cannot; -1 when the hook cannot see the program's calls. A
+ * second ON for the same descriptor returns 1 only once a mode was read through the hook on that file, else
+ * -1: whoever reads the modes then goes past the hook. 0 for SELF and OFF. Any thread. */
+#define THIMSY_TURN_OFF 0
+#define THIMSY_TURN_ON 1
+#define THIMSY_TURN_PLANE_ONLY 2
+#define THIMSY_TURN_SELF 3
+int thimsy_plane_turn_fd(int fd, int how);
+/* The modifiers a program registered so may give its buffers of this DRM format for a plane to turn them,
+ * the widest choice; returns how many of up to max were written. */
+int thimsy_plane_turn_modifiers(int fd, unsigned format, unsigned long long* out, int max);
+/* The live orientation, in the session's counter-clockwise degrees (THIMSY_PANEL_ROTATION's convention),
+ * for a program that is told of it itself (RetroArch); else overlay.sock's `rotation` brings it. */
+void thimsy_plane_set_rotation(int session_degrees);
+
 /* Reserved for the fused copy (i) and shader pass (docs/linux/global-shaders.md 3.4; not written
  * yet: it needs the runner to take a source already in the picture's orientation, TODO.md
  * "SDL-PATCH"). Thimsy's SDL looks it up with dlsym and, when the hook offers it, calls

@@ -28,6 +28,11 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  # What "before" is: the pull request's base. AL-06b brings linux-next in, so there it is that linux-next,
+  # whose behaviour the firmware and Linux have to keep; against its base every change of linux-next would show.
+  BEFORE: >-
+    ${{ inputs.times_base || (github.head_ref == 'al-06b-linux-next' && 'b9d9665ca078fdad81ca7aa5e2e9709611a44025')
+    || github.event.pull_request.base.sha }}
   LIBRARIES: >-
     build-essential pkg-config python3 util-linux libssl-dev zlib1g-dev libpng-dev libfreetype-dev
     libcurl4-openssl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev libtinyxml2-dev
@@ -119,7 +124,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          ref: ${{ inputs.times_base || github.event.pull_request.base.sha }}
+          ref: ${{ env.BEFORE }}
           path: old
 
       - name: Install the build and test libraries
@@ -147,7 +152,7 @@ jobs:
         working-directory: new
         run: |
           export THIMSY_NANO_ASSETS="$PWD/work/assets"
-          python3 -m tests.e2e.nano_times old="$PWD/../old/build/host/headless-linux/nano-headless" \
+          python3 -m tests.e2e.nano_times old="$(ls "$PWD"/../old/build/host/headless*/nano-headless)" \
             new="$PWD/build/host/headless-linux/nano-headless" | tee "$RUNNER_TEMP/times.txt"
           { echo '```'; tail -7 "$RUNNER_TEMP/times.txt"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
 
@@ -169,7 +174,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          ref: ${{ inputs.times_base || github.event.pull_request.base.sha }}
+          ref: ${{ env.BEFORE }}
           path: old
 
       - name: Install the build and test libraries

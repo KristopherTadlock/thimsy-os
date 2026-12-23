@@ -66,10 +66,9 @@ struct Layout {
     std::string manifestDir = NANO_STATE("nano_bios");       // installed.json, reinstall_pending
     std::string packagesList = "/data/system/packages.list";  // "": installed decides
     // Whether an emulator (by its Android package, slotPackage) is on this device, when packagesList
-    // is "" (Linux: its definition is there and installed). Unset there: none is. Never asked for a
-    // slot with no package (the built-in DS player's): that one is never there.
+    // is "" (Linux: its definition is there and installed). Unset there: none is.
     std::function<bool(const std::string& package)> installed;
-    // A slot's folder where the platform fixes it, by slot name (retroarch, ppsspp_font, drastic,
+    // A slot's folder where the platform fixes it, by slot name (retroarch, ppsspp_font,
     // flycast), used in place of what the app's own settings say. The RetroArch folder replaces
     // retroarch.cfg's system_directory (Linux points RetroArch there through its append config).
     std::map<std::string, std::string> slotDirs;

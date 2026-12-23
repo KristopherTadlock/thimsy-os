@@ -571,7 +571,7 @@ class SplitTest(unittest.TestCase):
         stops the census."""
         saved = dict(include_census.NOT_STUBBED)
         try:
-            include_census.NOT_STUBBED.pop("jni.h")
+            include_census.NOT_STUBBED.pop("binder/ProcessState.h")
             with self.assertRaises(NanoTreeError):
                 include_census.Split(self.census)
         finally:
@@ -625,8 +625,9 @@ class StubGen(unittest.TestCase):
 
     def test_dropped_definitions(self):
         self.assertEqual(sorted(self.gen.dropped_definitions(_read(os.path.join(self.td, "dropped.cpp")))), [
-            "android::FakeMenu::FakeMenu", "android::FakeMenu::drasticParkEnabled", "android::FakeMenu::ids",
+            "android::FakeMenu::FakeMenu", "android::FakeMenu::ids",
             "android::FakeMenu::label", "android::FakeMenu::mode", "android::FakeMenu::nsTick",
+            "android::FakeMenu::removedFeatureEnabled",
             "android::FakeMenu::sCount", "android::FakeMenu::~FakeMenu", "android::Runner::Runner",
             "android::Runner::init", "android::Runner::matrix", "android::gDroppedValue",
             "android::nanoRgbFollowSample"])
@@ -640,7 +641,7 @@ class StubGen(unittest.TestCase):
         self.assertNotIn("android::Runner::matrix()", done)
         self.assertIn('#include "fake.h"', text)
         for want in (
-                "auto android::FakeMenu::drasticParkEnabled() const -> bool {",
+                "auto android::FakeMenu::removedFeatureEnabled() const -> bool {",
                 "auto android::FakeMenu::label() const -> const std::string& {",
                 "auto android::FakeMenu::mode() const -> Mode {",
                 "auto android::FakeMenu::ids(unsigned int) noexcept -> std::vector<int> {",

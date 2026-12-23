@@ -8,6 +8,7 @@
  */
 #define _GNU_SOURCE
 
+#include <pthread.h>
 #include <string.h>
 
 #include <GLES3/gl3.h>
@@ -18,10 +19,17 @@ static GLuint s_next_name = 1;
 static unsigned char s_mapped[1 << 20];
 static uint32_t s_read_fill;
 static int s_reads;
+static pthread_mutex_t s_view_lock = PTHREAD_MUTEX_INITIALIZER;
+static int s_view[4], s_draw_view[4]; /* glViewport's, and the last glDrawArrays' */
 
 void fk_gl_read_fill(uint32_t rgba) {
     __atomic_store_n(&s_read_fill, rgba, __ATOMIC_RELAXED);
     __atomic_store_n(&s_reads, 0, __ATOMIC_RELAXED);
+}
+void fk_gl_draw_view(int out[4]) {
+    pthread_mutex_lock(&s_view_lock);
+    memcpy(out, s_draw_view, sizeof(s_draw_view));
+    pthread_mutex_unlock(&s_view_lock);
 }
 int fk_gl_reads(void) { return __atomic_load_n(&s_reads, __ATOMIC_RELAXED); }
 
@@ -120,6 +128,9 @@ void glDrawArrays(GLenum mode, GLint first, GLsizei count) {
     (void)mode;
     (void)first;
     (void)count;
+    pthread_mutex_lock(&s_view_lock);
+    memcpy(s_draw_view, s_view, sizeof(s_draw_view));
+    pthread_mutex_unlock(&s_view_lock);
     fk_logf("gl-draw");
 }
 void glEnable(GLenum cap) { (void)cap; }
@@ -375,10 +386,12 @@ void glVertexAttribPointer(GLuint index, GLint size, GLenum type, GLboolean norm
     (void)pointer;
 }
 void glViewport(GLint x, GLint y, GLsizei width, GLsizei height) {
-    (void)x;
-    (void)y;
-    (void)width;
-    (void)height;
+    pthread_mutex_lock(&s_view_lock);
+    s_view[0] = x;
+    s_view[1] = y;
+    s_view[2] = width;
+    s_view[3] = height;
+    pthread_mutex_unlock(&s_view_lock);
 }
 
 /* The shared runner's calls (nano/shade/gl/ShadeGlRunner.c, SHADE-CHAIN): format 2's attributes,

@@ -1,0 +1,49 @@
+SPDX-License-Identifier: LGPL-2.0-or-later
+Thimsy-Provenance: written for Thimsy (2026-12-22) against gst-libav 1.24.13; the same change as GStreamer's main branch has; docs/linux/DECISIONS.md CU-FIRST-IMAGE-9
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] avviddec, avvidenc: build against FFmpeg 9.0
+
+libavcodec 63 (FFmpeg 9.0, which thimsy-ffmpeg is) removed the V308, V408
+and V410 codec ids. They are only named here to pass over such codecs.
+
+Upstream: fixed on GStreamer's main branch
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+ ext/libav/gstavviddec.c | 5 ++++-
+ ext/libav/gstavvidenc.c | 5 ++++-
+ 2 files changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/ext/libav/gstavviddec.c b/ext/libav/gstavviddec.c
+--- a/ext/libav/gstavviddec.c
++++ b/ext/libav/gstavviddec.c
+@@ -2680,9 +2680,12 @@
+     if (in_plugin->id == AV_CODEC_ID_RAWVIDEO ||
+         in_plugin->id == AV_CODEC_ID_V210 ||
+         in_plugin->id == AV_CODEC_ID_V210X ||
++#if LIBAVCODEC_VERSION_MAJOR < 63
+         in_plugin->id == AV_CODEC_ID_V308 ||
+         in_plugin->id == AV_CODEC_ID_V408 ||
+-        in_plugin->id == AV_CODEC_ID_V410 || in_plugin->id == AV_CODEC_ID_R210
++        in_plugin->id == AV_CODEC_ID_V410 ||
++#endif
++        in_plugin->id == AV_CODEC_ID_R210
+ #if LIBAVCODEC_VERSION_MAJOR < 61
+         || in_plugin->id == AV_CODEC_ID_AYUV
+ #endif
+diff --git a/ext/libav/gstavvidenc.c b/ext/libav/gstavvidenc.c
+--- a/ext/libav/gstavvidenc.c
++++ b/ext/libav/gstavvidenc.c
+@@ -1028,9 +1028,12 @@
+     if (in_plugin->id == AV_CODEC_ID_RAWVIDEO ||
+         in_plugin->id == AV_CODEC_ID_V210 ||
+         in_plugin->id == AV_CODEC_ID_V210X ||
++#if LIBAVCODEC_VERSION_MAJOR < 63
+         in_plugin->id == AV_CODEC_ID_V308 ||
+         in_plugin->id == AV_CODEC_ID_V408 ||
+-        in_plugin->id == AV_CODEC_ID_V410 || in_plugin->id == AV_CODEC_ID_R210
++        in_plugin->id == AV_CODEC_ID_V410 ||
++#endif
++        in_plugin->id == AV_CODEC_ID_R210
+ #if LIBAVCODEC_VERSION_MAJOR < 61
+         || in_plugin->id == AV_CODEC_ID_AYUV
+ #endif

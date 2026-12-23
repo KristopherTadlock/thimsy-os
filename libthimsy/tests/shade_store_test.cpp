@@ -88,7 +88,7 @@ TEST(ShadeStore, TheRunDirReadsBackThroughStoreIo) {
     auto store = ConfigStore::open(roots, &err);
     ASSERT_TRUE(store != nullptr) << err;
     ASSERT_TRUE(store->set("sys.thimsy.shader.bundle", "surface:0123456789abcdef0123456789abcdef"));
-    ASSERT_TRUE(store->set("sys.gammaos.nano.launch_app", "com.dsemu.drastic"));
+    ASSERT_TRUE(store->set("sys.gammaos.nano.launch_app", "org.ppsspp.ppsspp"));
     ASSERT_TRUE(store->set("sys.gammaos.nano.app_launched", "1"));
     ASSERT_TRUE(store->set("sys.gammaos.shader.status", "ok"));  // written by the overlay; not the hook's
     ASSERT_TRUE(store->set("persist.gammaos.shader.enable", "true"));
@@ -109,7 +109,7 @@ TEST(ShadeStore, TheRunDirReadsBackThroughStoreIo) {
     const std::map<std::string, std::string> want = {
         {"persist.gammaos.shader.enable", "true"},
         {"sys.gammaos.nano.app_launched", "1"},
-        {"sys.gammaos.nano.launch_app", "com.dsemu.drastic"},
+        {"sys.gammaos.nano.launch_app", "org.ppsspp.ppsspp"},
         {"sys.thimsy.shader.bundle", "surface:0123456789abcdef0123456789abcdef"},
     };
     EXPECT_EQ(kept(st), want);

@@ -45,6 +45,7 @@
 #include "NanoBiosWorker.h"
 #include "NanoDisplayTargetSf.h"
 #include "NanoDsLayout.h"
+#include "NanoDsLayoutIo.h"
 #include "NanoRaConfig.h"
 #include "NanoRomSeed.h"        // the writers' packages and file names (romSeedSettingsFile)
 #include "NanoSdMove.h"         // runArgv (the DS layout step's restorecon)
@@ -59,24 +60,8 @@ namespace nanodsl {
 namespace {
 
 // The DS screen layout step's gathering (NanoDsLayoutApply.cpp before the EmulatorPaths seam,
-// parity-17), moved verbatim: the files as root reads and writes them, the displays as SurfaceFlinger
+// parity-17), moved verbatim but for the files (NanoDsLayoutIo.h, shared): the displays as SurfaceFlinger
 // has them, the apps' versionCode from the package manager, the running packages from /proc.
-
-bool readFile(const std::string& path, std::string* out) {
-    const int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0) return false;
-    struct stat st;
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > (16 << 20)) {
-        close(fd);
-        return false;
-    }
-    out->clear();
-    char buf[16384];
-    ssize_t n;
-    while ((n = read(fd, buf, sizeof buf)) > 0) out->append(buf, (size_t)n);
-    close(fd);
-    return n == 0;
-}
 
 // The packages with a running process (an emulator still open, or still closing).
 std::set<std::string> runningPackages() {
@@ -223,40 +208,6 @@ long long versionCode(const std::string& pkg) {
     return code;
 }
 
-int mkdirsLike(const std::string& path) {
-    std::vector<std::string> todo;
-    std::string p = path;
-    struct stat st;
-    while (!p.empty() && lstat(p.c_str(), &st) != 0) {
-        todo.push_back(p);
-        p = p.substr(0, p.find_last_of('/'));
-    }
-    for (auto it = todo.rbegin(); it != todo.rend(); ++it)
-        if (const int err = nanora::raMakeDirLike(*it)) return err;
-    return 0;
-}
-
-Io deviceIo() {
-    Io io;
-    io.read = readFile;
-    io.write = [](const std::string& path, const std::string& text) {
-        return nanora::raEditFile(path, [&](std::string* t) {
-            if (*t == text) return false;
-            *t = text;
-            return true;
-        });
-    };
-    io.create = [](const std::string& path, const std::string& text) {
-        return nanora::raReplaceFile(path, text, [](bool, const std::string&) { return true; });
-    };
-    io.isDir = [](const std::string& path) {
-        struct stat st;
-        return stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
-    };
-    io.mkdirs = mkdirsLike;
-    return io;
-}
-
 // What Nano wrote in the app's own data gets the app's own SELinux label: every file is a new one
 // (a temporary renamed over the old), made with Nano's label, which lacks the app's categories
 // (review54), and a shader folder Nano made. No shell: a folder name comes from the app's files.
@@ -321,30 +272,6 @@ void azaharDriverListed(const std::string& user) {
 
 namespace nanoseam {
 
-namespace {
-
-// drastic-nano's own data folder (NanoSdMove.cpp kDrasticNanoDefDir, NanoButtonMapReaders.cpp).
-constexpr const char* kDrasticNanoDefDir = "/storage/emulated/0/drastic-nano";
-
-std::string prop(const char* key) {
-    char v[PROPERTY_VALUE_MAX] = {};
-    property_get(key, v, "");
-    return v;
-}
-
-}  // namespace
-
-// NanoMenuPS3Data.h's text, unchanged (the translations key on it).
-const char kDrasticDataFolderDesc[] =
-    "Where the DS core keeps your saves, save states and shader overrides. Default is drastic-nano on internal "
-    "storage; pick any folder on internal storage, the SD card, removable media or a network share and DS games "
-    "will read and write there. Existing files are not moved. Applies to the next game launch. Pick Use Default "
-    "Folder to reset.";
-const char kDrasticCheatsFolderDesc[] =
-    "Where you can add your own DS cheat databases (usrcheat.dat files). Every file in this folder is merged with "
-    "the built-in cheats when a DS game starts, and the in-game Cheats page can show built-in and custom cheats "
-    "separately. Default is the cheats folder inside the DraStic data folder. Pick Use Default Folder to reset.";
-
 bool scummvmListsGames(const std::string& package) { return android::nanoscummvm::isScummvmPkg(package); }
 
 std::string scummvmIniPath(const std::string& package) { return android::nanoscummvm::iniPath(package); }
@@ -352,18 +279,6 @@ std::string scummvmIniPath(const std::string& package) { return android::nanoscu
 bool scummvmGone(const std::string& package) {
     struct stat st;
     return stat(("/data/data/" + package).c_str(), &st) != 0 && errno == ENOENT;
-}
-
-bool drasticFolderRows() { return false; }   // drastic-nano's gate (drasticNanoAvailable) decides alone
-
-std::string drasticDataDir() {
-    const std::string v = prop("persist.gammaos.drastic.data_dir");
-    return !v.empty() && v[0] == '/' ? v : std::string(kDrasticNanoDefDir);
-}
-
-std::string drasticCheatsDir() {
-    const std::string v = prop("persist.gammaos.drastic.cheats_dir");
-    return !v.empty() && v[0] == '/' ? v : drasticDataDir() + "/cheats";
 }
 
 std::string contentExtensions(const std::string& /*coreSo*/, const std::string& /*package*/) {
@@ -491,7 +406,7 @@ void dsLayoutPlaces(const std::string& pkg, android::nanodsl::Places* p) {
         if (!dir.empty()) p->azaharUser = android::nanora::raRawPath(dir);
         nanodsl::azaharDriverListed(p->azaharUser);
     }
-    p->io = nanodsl::deviceIo();
+    p->io = nanodsl::fileIo();
     p->io.relabel = nanodsl::relabelWritten;
 }
 

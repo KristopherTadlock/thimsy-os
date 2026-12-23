@@ -170,7 +170,7 @@ TEST(Seqpacket, ListenAcceptAndAStaleSocketFile) {
     ASSERT_GE(l, 0) << err;
     struct stat st;
     ASSERT_EQ(stat(path.c_str(), &st), 0);
-    EXPECT_EQ(st.st_mode & 0777, 0660u);
+    EXPECT_EQ(st.st_mode & 0777, 0666u);
 
     int c = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     struct sockaddr_un addr;

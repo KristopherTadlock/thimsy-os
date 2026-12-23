@@ -2,7 +2,7 @@
 """The shipped emulator definitions (mods/emulators/*.json, CU-EMU-DEFS, CU-CORES) against their
 schema (linux/schema/emulator-def.schema.json) and the rules nano/NanoEmuDefs.cpp adds, the image's
 default emulators they name per device (CU-CORES-1 to 3, OA-67), the cores they hide per device
-(CU-CORES-5, OA-22), and the image's packaging of them, of DraStic and of CORES' cores and
+(CU-CORES-5, OA-22), and the image's packaging of them and of CORES' cores and
 standalones.
 
 The schema is checked with thimsy-import's draft-07 subset validator (devicejson.py), as the card
@@ -69,7 +69,7 @@ class SchemaTest(unittest.TestCase):
 
     def test_the_package_ships_its_files(self):
         self.assertEqual(sorted(self.defs), [
-            "bsnes", "cog", "doublecherrygb", "flycast", "gpsp", "joey64", "joey64-app", "mednafen-psx-hw",
+            "bsnes", "cog", "doublecherrygb", "flycast", "gpsp", "joey64", "mednafen-psx-hw",
             "mednafen-saturn", "mupen64plus", "portmaster", "portmaster-gui", "ppsspp", "retroarch", "scummvm",
             "seedlessds",
             "swanstation",
@@ -186,13 +186,12 @@ class RulesTest(unittest.TestCase):
                     first = d["launch"]["linux"][0]
                     self.assertNotEqual(first["id"], "app")   # the content entry stays the first
                     self.assertEqual(e["argv"][0], first["argv"][0])
-        self.assertEqual(with_app, {"ppsspp", "flycast", "scummvm"})   # Mupen64Plus has no screen of its own
+        self.assertEqual(with_app, {"ppsspp", "flycast", "joey64", "scummvm"})   # Mupen64Plus has no screen of its own
         self.assertIn("--config={config}", self.defs["scummvm"]["launch"]["linux"][1]["argv"])
 
     def test_paths(self):
         for name, d in self.defs.items():
             paths = list(d.get("config", {}).values()) + list(d.get("cores", {}).values())
-            paths += list(d.get("folders", {}).values())
             for b in d.get("bios", []):
                 paths += [b["dir"]] + ([b["no_card_dir"]] if "no_card_dir" in b else [])
             for p in paths:
@@ -213,28 +212,18 @@ class RulesTest(unittest.TestCase):
         self.assertIn("org.scummvm.scummvm", s["packages"])
         self.assertIn("{file.content}", s["launch"]["linux"][0]["argv"])
 
-    def test_drastic_is_not_shipped(self):
-        # parity-03: no grant to redistribute it; the user-supplied route is in the README,
-        # and its id and package name are free for a user definition.
-        self.assertNotIn("drastic", self.defs)
+    def test_the_user_sample_is_a_valid_definition(self):
+        # The README's sample (indented block) of an emulator the user installs: it matches the schema
+        # and runs a program under its own folder, from its config home.
         readme = (DEFS / "README.md").read_text(encoding="utf-8")
-        self.assertIn("/storage/.config/thimsy/emulators/drastic/drastic", readme)
-        self.assertIn('"com.dsemu.drastic"', readme)
-
-    def test_the_user_drastic_sample_is_a_valid_definition(self):
-        # The README's sample (indented block) matches the schema, runs DraStic from its own folder
-        # as drastic-run and ROCKNIX did (config/, system/, backup/ are read there), and keeps the
-        # BIOS installer's drastic slot in system/.
-        readme = (DEFS / "README.md").read_text(encoding="utf-8")
-        start = readme.index('\n    {\n      "schema": 1,\n      "id": "drastic"')
+        start = readme.index('\n    {\n      "schema": 1,\n      "id": "exampleds"')
         end = readme.index("\n    }\n", start) + len("\n    }\n")
         sample = json.loads(readme[start:end])
         self.assertEqual(devicejson.validate(sample, load(SCHEMA)), [])
+        self.assertNotIn(sample["id"], self.defs)
         entry = sample["launch"]["linux"][0]
-        self.assertEqual(entry["cwd"], "/storage/.config/drastic")
-        self.assertTrue(entry["argv"][0].startswith("/storage/.config/thimsy/emulators/drastic/"))
+        self.assertTrue(entry["argv"][0].startswith("/storage/.config/thimsy/emulators/%s/" % sample["id"]))
         self.assertNotIn("LD_PRELOAD", entry.get("env", {}))
-        self.assertEqual(sample["bios"], [{"slot": "drastic", "dir": "{home}/system"}])
         self.assertEqual(sample["config"]["home"], entry["cwd"])
         self.assertNotIn("defaults", sample)   # a user definition's defaults are never read
 
@@ -637,7 +626,7 @@ class Joey64Test(unittest.TestCase):
                                       "no_card_dir": "{home}/files/bios"}])
         self.assertEqual(d["defaults"], [{"system": "n64"}, {"system": "n64dd"}])
         self.assertNotIn("devices", d)   # the light profile's 1 GB devices too: open question 1, decided (b)
-        (e,) = d["launch"]["linux"]
+        e = d["launch"]["linux"][0]
         self.assertEqual(e["argv"], ["/usr/share/thimsy/joey64/joey64-run", "{file.path}"])
         self.assertEqual(e["env"], {"HOME": "/storage", "JOEY64_HOME": d["config"]["home"]})
         # Joey64 turns its own picture and touch by the turn joey64-run gives it (CU-JOEY64-LINUX-12).
@@ -646,13 +635,11 @@ class Joey64Test(unittest.TestCase):
         self.assertEqual(e["close"], {"step": "sigterm", "grace_ms": 15000})
         self.assertEqual(e["exit_key"], "hotkey+start")
 
-    def test_the_app_definition(self):
-        a = self.defs["joey64-app"]
-        self.assertEqual(a["kind"], "app")
-        for key in ("packages", "systems", "defaults", "bios"):
-            self.assertNotIn(key, a)
-        (e,) = a["launch"]["linux"]
-        g = self.defs["joey64"]["launch"]["linux"][0]
+    def test_its_library_is_the_same_apps_other_entry(self):
+        # One app on both builds: Applications, Keep Running, Screen Orientation and the Button Map all go
+        # by com.joeysretro.joey64, whether a game or the library started it (CU-GROUP-PARITY-B-3).
+        g, e = self.defs["joey64"]["launch"]["linux"]
+        self.assertEqual(e["id"], "app")
         self.assertEqual(e["argv"], ["/usr/share/thimsy/joey64/joey64-run"])
         for key in ("env", "hook", "display", "sdl", "rotation", "close", "first_frame_timeout_s", "exit_key"):
             self.assertEqual(e[key], g[key], key)
@@ -700,20 +687,13 @@ class Joey64Test(unittest.TestCase):
 
 
 class PackagingTest(unittest.TestCase):
-    def test_drastic_is_not_packaged(self):
-        # parity-03: the package, its fragment and its definition are gone.
-        self.assertFalse((LINUX / "package" / "drastic").exists())
-        self.assertFalse((FEATURES / "drastic.fragment").exists())
-        self.assertNotIn("package/drastic", (LINUX / "package" / "Config.in").read_text(encoding="utf-8"))
-
     def test_features_fragments(self):
         light = (FEATURES / "emulators-light.fragment").read_text(encoding="utf-8")
         for symbol in ("BR2_PACKAGE_LIBRETRO_FBNEO=y", "BR2_PACKAGE_LIBRETRO_MAME2003_PLUS=y",
                        "BR2_PACKAGE_LIBRETRO_MELONDSDS=y", "BR2_PACKAGE_PPSSPP=y",
                        "BR2_PACKAGE_SCUMMVM=y"):
             self.assertIn(symbol, light)
-        for symbol in ("MAMEARCADE", "LIBRETRO_FLYCAST", "MUPEN64PLUS_NEXT", "YABASANSHIRO",
-                       "DRASTIC"):
+        for symbol in ("MAMEARCADE", "LIBRETRO_FLYCAST", "MUPEN64PLUS_NEXT", "YABASANSHIRO"):
             self.assertNotIn(symbol, light)
         defs = (FEATURES / "emu-defs.fragment").read_text(encoding="utf-8")
         self.assertIn("BR2_PACKAGE_THIMSY_EMULATORS=y", defs)

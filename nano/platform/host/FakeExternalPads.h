@@ -16,8 +16,9 @@
 
 // The host's nanoplat::ExternalPads (W31-external-controllers). There are no external controllers on
 // the host: the list is empty, and each request is told to the runner as
-// {"ev":"pads","op":"assign","id":N,"player":N}. The rule itself is unit-tested
-// (test/unit/NanoPadMerge_test.cpp) and padd's side by its own tests.
+// {"ev":"pads","op":"assign","id":N,"player":N} (or "vibrate" with the id, or "identify" with "on"). The
+// rule itself is unit-tested (test/unit/NanoPadMerge_test.cpp), the screen's rows and lights too
+// (test/unit/NanoExtPads_test.cpp), and padd's side by its own tests.
 #pragma once
 
 #include <memory>

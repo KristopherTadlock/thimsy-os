@@ -367,6 +367,4 @@ std::vector<uint64_t> NanoMenu::sfDisplayIds() {
     return ids;
 }
 
-bool NanoMenu::sfMonitorListed() { return nanodisplay::monitorListed(); }
-
 }  // namespace android

@@ -27,8 +27,10 @@ extern "C" {
 #endif
 
 /* The hook's turn for this launch: the panel's rotation (90, 180 or 270, clockwise from picture to
- * panel, as tp_panel_rotation gives it) when THIMSY_TURN_COPY is exactly "1", else 0. A landscape
- * panel (rotation 0) never turns. */
+ * panel, as tp_panel_rotation gives it) when THIMSY_TURN_COPY is exactly "1" or "auto", else 0. A
+ * landscape panel (rotation 0) never turns. With "auto" (a launch whose program may or may not turn its own
+ * picture: a PortMaster port, whose SDL is Thimsy's or its own) a descriptor registered as turned by the
+ * program itself (THIMSY_TURN_SELF, which Thimsy's SDL does) is left alone (shell/turn_kms.c). */
 int tp_turn_degrees(const char* turn_copy_env, int panel_rotation);
 
 /* 1 when the turn swaps the panel's sizes for the game (90 and 270). */

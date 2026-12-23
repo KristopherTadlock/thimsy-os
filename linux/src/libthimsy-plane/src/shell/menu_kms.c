@@ -442,6 +442,8 @@ static int is_ours(uint32_t fb) {
     return 0;
 }
 
+int tp_menu_is_ours_locked(uint32_t fb) { return is_ours(fb); }
+
 static void read_props(uint32_t id, probed_plane* pp) {
     drmModeObjectPropertiesPtr props = drmModeObjectGetProperties(tp_g.drm_fd, id, DRM_MODE_OBJECT_PLANE);
     uint32_t i;
@@ -484,6 +486,8 @@ static void read_props(uint32_t id, probed_plane* pp) {
             } else {
                 pp->info.zpos_min = pp->info.zpos_max = value;
             }
+        } else if (strcmp(p->name, "rotation") == 0) {
+            pp->props.rotation = p->prop_id;
         } else if (strcmp(p->name, "alpha") == 0) {
             pp->props.alpha = p->prop_id;
             pp->info.has_alpha = 1;
@@ -498,7 +502,7 @@ static void read_props(uint32_t id, probed_plane* pp) {
                 }
             }
         } else if (strcmp(p->name, "IN_FORMATS") == 0) {
-            drmModePropertyBlobPtr blob = drmModeGetPropertyBlob(tp_g.drm_fd, (uint32_t)value);
+            drmModePropertyBlobPtr blob = tp_real.drmModeGetPropertyBlob(tp_g.drm_fd, (uint32_t)value);
             if (blob != NULL) {
                 tp_plane_read_in_formats(blob->data, blob->length, DRM_FORMAT_ARGB8888, &pp->info);
                 tp_plane_read_in_formats_xrgb(blob->data, blob->length, &pp->info);
@@ -550,8 +554,9 @@ static int read_planes(probed_plane* out, int max) {
     {
         int j;
         for (j = 0; j < n; j++)
-            out[j].info.game_uses = tp_g.crtc_id != 0 && out[j].info.crtc_id == tp_g.crtc_id && out[j].info.fb_id != 0 &&
-                                    !is_ours(out[j].info.fb_id);
+            out[j].info.game_uses = (tp_g.show_plane != 0 && out[j].info.id == tp_g.show_plane) ||
+                                    (tp_g.crtc_id != 0 && out[j].info.crtc_id == tp_g.crtc_id &&
+                                     out[j].info.fb_id != 0 && !is_ours(out[j].info.fb_id));
     }
     return n;
 }
@@ -766,6 +771,9 @@ static int add_plane(drmModeAtomicReqPtr req, int idx) {
     r |= need(req, plane, pp->crtc_y, 0);
     r |= need(req, plane, pp->crtc_w, MK->mode_w);
     r |= need(req, plane, pp->crtc_h, MK->mode_h);
+    /* A program before may have left the plane rotated (the kernel keeps a plane's values, and Nano
+     * draws the menu in the panel's own orientation). */
+    r |= opt(req, plane, pp->rotation, DRM_MODE_ROTATE_0);
     if (MK->pick.set_zpos) r |= opt(req, plane, pp->zpos, MK->pick.zpos);
     if (MK->pick.set_blend) r |= opt(req, plane, pp->blend, MK->pick.blend);
     if (MK->pick.set_alpha) r |= opt(req, plane, pp->alpha, MK->pick.alpha_value);
@@ -773,7 +781,10 @@ static int add_plane(drmModeAtomicReqPtr req, int idx) {
     return r;
 }
 
+static int s_on_idx = -1; /* the menu's buffer on its plane, -1 with none (tp_g.lock) */
+
 static void note_on_plane(int idx) {
+    s_on_idx = idx;
     if (idx < 0) return;
     MK->on_plane = MK->menu_plane;
     MK->on_props = MK->menu_props;
@@ -801,9 +812,23 @@ static void save_primary_rect(void) {
     MK->primary_rect_saved = found == 8;
 }
 
+/* The plane with an atomic game's frames when it is not the primary (Thimsy's SDL's rotating plane): it
+ * may sit above the primary, so path (d) takes it off with the same commit that puts Nano's frame on the
+ * primary, and puts it back the same way; the kernel keeps its rectangle and its rotation. 0 for none. */
+static uint32_t game_other_plane(void) {
+    return tp_g.show_plane != 0 && tp_g.show_plane != MK->primary && tp_g.show_crtc_prop != 0 ? tp_g.show_plane : 0;
+}
+
+/* The plane with the game's frames, the primary or another, and its FB_ID property. 0 when neither is known. */
+static uint32_t game_plane(uint32_t* fb_prop) {
+    *fb_prop = tp_g.show_plane != 0 ? tp_g.show_fb_prop : MK->primary_props.fb_id;
+    return tp_g.show_plane != 0 ? tp_g.show_plane : MK->primary;
+}
+
 /* Path (d): Nano's frame on the primary, or the game's put back. */
 static int primary_commit(const tp_menu_plan* p) {
     const tp_plane_props* pp = &MK->primary_props;
+    const uint32_t other = game_other_plane();
     uint32_t fb;
     int r;
     if (p->idx >= 0) {
@@ -818,9 +843,18 @@ static int primary_commit(const tp_menu_plan* p) {
         drmModeAtomicReqPtr req = drmModeAtomicAlloc();
         int bad = 0;
         if (req == NULL) return 0;
-        if (p->idx >= 0 && !MK->primary_rect_saved) save_primary_rect();
-        bad |= need(req, MK->primary, pp->fb_id, fb);
-        bad |= need(req, MK->primary, pp->crtc_id, tp_g.crtc_id);
+        if (p->idx >= 0 && !MK->primary_rect_saved && !other) save_primary_rect();
+        if (other && p->idx < 0) {
+            bad |= need(req, MK->primary, pp->fb_id, 0);
+            bad |= need(req, MK->primary, pp->crtc_id, 0);
+        } else {
+            bad |= need(req, MK->primary, pp->fb_id, fb);
+            bad |= need(req, MK->primary, pp->crtc_id, tp_g.crtc_id);
+        }
+        if (other) {
+            bad |= need(req, other, tp_g.show_fb_prop, p->idx < 0 ? fb : 0);
+            bad |= need(req, other, tp_g.show_crtc_prop, p->idx < 0 ? tp_g.crtc_id : 0);
+        }
         if (p->idx >= 0) {
             const tp_menu_buf* b = &MK->bufs[p->idx];
             bad |= need(req, MK->primary, pp->src_x, 0);
@@ -831,6 +865,7 @@ static int primary_commit(const tp_menu_plan* p) {
             bad |= need(req, MK->primary, pp->crtc_y, 0);
             bad |= need(req, MK->primary, pp->crtc_w, MK->mode_w);
             bad |= need(req, MK->primary, pp->crtc_h, MK->mode_h);
+            bad |= opt(req, MK->primary, pp->rotation, DRM_MODE_ROTATE_0);
         } else if (MK->primary_rect_saved) {
             const uint32_t ids[8] = {pp->src_x, pp->src_y, pp->src_w, pp->src_h,
                                      pp->crtc_x, pp->crtc_y, pp->crtc_w, pp->crtc_h};
@@ -848,7 +883,7 @@ static int primary_commit(const tp_menu_plan* p) {
     }
     /* No atomic cap (a process name starting with X) or a refusal: the game's own mode set again,
      * as the W26 re-shade does (SH-8). */
-    if (tp_g.have_setcrtc && tp_real.drmModeSetCrtc) {
+    if (!other && tp_g.have_setcrtc && tp_real.drmModeSetCrtc) {
         r = tp_real.drmModeSetCrtc(tp_g.drm_fd, tp_g.crtc_id, fb, 0, 0, tp_g.setcrtc_conn, tp_g.setcrtc_conn_count,
                                    &tp_g.setcrtc_mode);
         return r == 0;
@@ -1065,6 +1100,7 @@ void tp_menu_on_message_locked(const tp_msg* m, int* fds, int nfds, int64_t now)
         case TP_MSG_TURN:
             /* The session's counter-clockwise delta; the copy turns clockwise (parity item 20). */
             tp_menu_heartbeat(M, now);
+            if (tp_turn_live_locked(m->degrees, 1)) break; /* the hook turns the frames (turn_kms.c) */
             tp_g.live_turn_delta = tp_turn_clockwise(m->degrees);
             tp_g.turn_frames = 0; /* log the copy's new angle once */
             tp_log("live turn: delta %d (%d clockwise; launch turn %d)", m->degrees, tp_g.live_turn_delta,
@@ -1076,6 +1112,17 @@ void tp_menu_on_message_locked(const tp_msg* m, int* fds, int nfds, int64_t now)
              * rescue's hello names it. */
             tp_menu_heartbeat(M, now);
             __atomic_store_n(&tp_g.live_rotation, m->degrees, __ATOMIC_RELEASE);
+            if (tp_turn_live_locked(m->degrees, 0)) break; /* nor does the program turn anything then */
+            if (tp_g.turn_env_auto && !tp_turn_any()) {
+                /* A program the launch took for one of Thimsy's SDL's, whose own SDL turns nothing: no
+                 * registration said otherwise, and the hook's copy turns its frames, so the copy follows. */
+                tp_g.live_delta_rotation = 1;
+                tp_g.live_turn_delta = (tp_turn_clockwise(m->degrees) - tp_g.turn_env + 360) % 360;
+                tp_g.turn_frames = 0; /* log the copy's new angle once */
+                tp_log("live rotation: %d, by the copy (%d clockwise on top of the launch's %d)", m->degrees,
+                       tp_g.live_turn_delta, tp_g.turn_env);
+                break;
+            }
             tp_g.panel_rotation = tp_turn_clockwise(m->degrees);
             tp_log("live rotation: %d (%d clockwise for the shader)", m->degrees, tp_g.panel_rotation);
             break;
@@ -1154,7 +1201,7 @@ int64_t tp_menu_thread_locked(int64_t now) {
     if (tp_menu_tick(M, now, &next)) tp_log("no heartbeat from the overlay for 2 s: the menu is down, the gate lifted");
     tp_menu_drain_locked();
     if (MK->vblank_pending) return next;
-    if (now >= MK->solo_retry_ns) {
+    if (now >= MK->solo_retry_ns && !tp_bfi_carries_menu_locked()) {
         tp_menu_plan_solo(M, now, &p);
         if (p.touch) {
             solo(&p, now);
@@ -1272,6 +1319,36 @@ int tp_menu_atomic_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, void*
     return 0;
 }
 
+int tp_menu_bfi_repeat_locked(uint32_t crtc_id, uint32_t fb, uint32_t ev, void* user_data) {
+    tp_menu_plan p;
+    drmModeAtomicReqPtr req;
+    uint32_t prop;
+    const uint32_t plane = game_plane(&prop);
+    int ok, r;
+    if (crtc_id != tp_g.crtc_id || !atomic_ready() || plane == 0) return 0;
+    tp_menu_plan_game(M, &p);
+    if (!p.touch) return 0;
+    req = drmModeAtomicAlloc();
+    if (req == NULL) return 0;
+    ok = (fb != 0 ? need(req, plane, prop, fb) : tp_colour_add_locked(req, crtc_id)) == 0 &&
+         add_plane(req, p.idx) == 0;
+    if (ok && p.test_first && (r = commit(req, DRM_MODE_ATOMIC_TEST_ONLY, NULL)) != 0) {
+        ok = 0;
+        count_refusal(r, p.idx, 1);
+    }
+    if (ok && (r = commit(req, DRM_MODE_ATOMIC_NONBLOCK | ev, user_data)) != 0) {
+        ok = 0;
+        count_refusal(r, p.idx, 0);
+    }
+    tp_real.drmModeAtomicFree(req);
+    if (ok) {
+        note_on_plane(p.idx);
+        tp_menu_committed(M, &p, 1, 0, 0, tp_now_ns());
+    }
+    tp_menu_drain_locked();
+    return ok;
+}
+
 uint32_t tp_menu_flip_flags(uint32_t flags) {
     if (M->plane >= 0 && M->plane_mech != TP_MECH_QUAD) return flags & ~(uint32_t)DRM_MODE_PAGE_FLIP_ASYNC;
     return flags;
@@ -1313,11 +1390,38 @@ void tp_menu_after_modeset_locked(void) {
     tp_menu_drain_locked();
 }
 
+int tp_menu_keep_plane_locked(drmModeAtomicReqPtr req, uint32_t plane) {
+    if (!MK->probed || s_on_idx < 0 || MK->on_plane != plane || MK->menu_plane != plane) return 0;
+    return add_plane(req, s_on_idx);
+}
+
+static int s_moves; /* the menu left its plane for the game's next commit (tp_g.lock) */
+
+void tp_menu_plane_moves_locked(void) {
+    if (!MK->probed || s_moves) return;
+    tp_menu_before_modeset_locked();
+    MK->probed = 0; /* nothing puts the menu on the plane it had */
+    s_moves = 1;
+}
+
+void tp_menu_plane_moved_locked(void) {
+    if (!s_moves) return;
+    s_moves = 0;
+    if (!fd_ok()) return;
+    probe();
+    set_facts();
+    MK->primary_rect_saved = 0;
+    if (!MK->set0_sent) return;
+    tp_menu_new_config(M);
+    tp_menu_drain_locked();
+}
+
 int tp_menu_can_solo_primary(void) { return MK->game_atomic || MK->caps_atomic == 1; }
 
 int tp_menu_reshade_locked(uint32_t fb) {
     drmModeAtomicReqPtr req;
-    int r;
+    uint32_t plane, prop;
+    int r, ours, placed;
     if (fb == 0 || !fd_ok()) return 0;
     if (M->plane >= 0 && M->plane_mech == TP_MECH_PRIMARY) {
         /* (d): Nano's frame covers the primary; the re-shaded frame becomes its frozen picture. */
@@ -1328,12 +1432,18 @@ int tp_menu_reshade_locked(uint32_t fb) {
     }
     if (!tp_menu_can_solo_primary()) return 0;
     if (!MK->probed) probe();
-    if (!atomic_ready() || MK->primary == 0) return 0;
+    plane = game_plane(&prop);
+    if (!atomic_ready() || plane == 0) return 0;
     req = drmModeAtomicAlloc();
     if (req == NULL) return 0;
-    r = need(req, MK->primary, MK->primary_props.fb_id, fb) == 0 ? commit(req, 0, NULL) : -1;
+    /* The buffer's rectangle with it, as a game's commit carries it (interpose.c's rect_wanted): a frame
+     * turned while the game is paused does not have the one the plane holds. */
+    ours = fb != tp_g.last_game_fb && tp_g.rect_rewrite;
+    placed = (ours || tp_g.rect_on_plane) && tp_shade_rect_add_locked(req, plane, !ours);
+    r = need(req, plane, prop, fb) == 0 ? commit(req, 0, NULL) : -1;
     tp_real.drmModeAtomicFree(req);
     if (r != 0) return 0;
+    if (placed) tp_g.rect_on_plane = ours;
     tp_g.last_shown_fb = fb;
     tp_menu_committed(M, NULL, 1, 1, 0, tp_now_ns()); /* it completes any commit before it */
     tp_menu_frozen_changed(M); /* (d) under the gate, before Nano's frame is up: the new frozen frame */
@@ -1354,6 +1464,7 @@ void tp_menu_teardown_locked(const char* why) {
     MK->caps_atomic = MK->caps_universal = -1;
     MK->game_atomic = 0;
     MK->menu_plane = MK->primary = MK->game_plane = MK->on_plane = 0;
+    s_on_idx = -1;
     MK->primary_rect_saved = 0;
     MK->set0_sent = 0;
     MK->vblank_pending = 0;

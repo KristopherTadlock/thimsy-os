@@ -2,8 +2,13 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "core/Protocol.h"
 
+#include <errno.h>
+#include <signal.h>
+
 #include <cstdint>
 #include <vector>
+
+#include "thimsy/users.h"
 
 namespace thimsy {
 namespace stage {
@@ -286,6 +291,28 @@ std::string closedMessage(std::string_view how) {
     if (how != "graceful" && how != "term" && how != "killed") return std::string();
     return "closed " + std::string(how);
 }
+
+std::string signalMessage(int sig) {
+    switch (sig) {
+        case SIGTERM: return "signal term";
+        case SIGCONT: return "signal cont";
+        case SIGKILL: return "signal kill";
+        default: return "";
+    }
+}
+
+SignalRoute routeSignal(int err, int sig, bool channelOpen) {
+    if (err != EPERM) return SignalRoute::Done;
+    if (channelOpen && !signalMessage(sig).empty()) return SignalRoute::AskSession;
+    return sig == SIGTERM || sig == SIGKILL ? SignalRoute::KillCgroup : SignalRoute::GiveUp;
+}
+
+PeerClass classifyPeer(uid_t uid, uid_t self) {
+    if (uid == 0 || uid == self) return PeerClass::Trusted;
+    return thimsy_is_launch_uid(uid) ? PeerClass::Launch : PeerClass::Refused;
+}
+
+bool launchMaySend(VerbKind k) { return k == VerbKind::Lease; }
 
 std::string spawnMessage(bool stdinPipe, bool stdoutPipe, bool stderrPipe) {
     std::string out = "spawn";

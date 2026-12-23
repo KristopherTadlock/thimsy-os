@@ -87,6 +87,7 @@ uint16_t Chords::standardCode(int controller, uint16_t code) const {
 
 void Chords::forget() {
     armed_ = false;
+    fnOverGame_ = false;
     chordUsed_ = false;
     holdAt_ = emergencyAt_ = quitButtonAt_ = comboHoldAt_ = -1;
     hkcombo::reset(combo_);
@@ -153,7 +154,7 @@ bool Chords::functionHeld() const {
 
 bool Chords::triggerChord() const {
     if (!game_ || shown_ || !cfg_.hotkeysEnabled) return false;
-    if (cfg_.fnToSystem && functionHeld()) return true;
+    if (cfg_.fnToSystem && fnOverGame_ && functionHeld()) return true;
     // Android's gate ends the combo's chord as soon as either button is let go
     // (TriggerGate::onKey), though hkcombo keeps the combo armed until both are, for a
     // re-press of the one let go: that re-press chords again.
@@ -400,6 +401,7 @@ bool Chords::press(int controller, uint16_t code, int64_t now, std::vector<Chord
         // Toolbox's switch off: over a game the button is the game's, and arms nothing. With the
         // menu shown it still never reaches the menu, and its 10 s hold still gives the pad back.
         if (!shown_ && !cfg_.fnToSystem) return false;
+        if (game_ && !shown_) fnOverGame_ = true;
         if (firstFunction) {
             armed_ = true;
             chordUsed_ = false;
@@ -442,21 +444,29 @@ bool Chords::press(int controller, uint16_t code, int64_t now, std::vector<Chord
         chordUsed_ = true;
         holdAt_ = -1;  // any other key cancels the hold until the function button is let go
         const Phys p = bmap::standardPhysOf(code);  // before the swap
+        // A hold that began under the menu, which has closed since: its press was the menu's, so over the
+        // game it makes no chord, as Android's PhoneWindowManager, which never saw that press, reads none.
+        // Start and the Button Map Button open nothing and stay from the game (they would act in it as
+        // the menu's leftovers); any other key is the game's, below.
+        const bool menusHold = !shown_ && !fnOverGame_;
         // With the menu shown, Start and the Button Map Button make the same two chords, which Nano
         // reads as nano-144's evdev path reads the function button held with them: Applications and
         // the button map open or close (CU-W40-D3-2). Any other key goes to the menu as a normal
         // press, and no hotkey runs: nano-144's PhoneWindowManager reads no chord while the overlay
         // is up.
         if (p == Phys::Start) {
-            summon(2, controller, out);
-        } else if (p != Phys::kCount && p == cfg_.buttonMap) {
-            summon(3, controller, out);
-        } else if (shown_) {
-            return false;  // the menu gets it as a normal press
-        } else if (cfg_.hotkeysEnabled) {
-            runHotkey(controller, code, now, out);
+            if (!menusHold) summon(2, controller, out);
+            return true;
         }
-        return true;  // the game never sees half a chord, nor the menu half of one
+        if (p != Phys::kCount && p == cfg_.buttonMap) {
+            if (!menusHold) summon(3, controller, out);
+            return true;
+        }
+        if (shown_) return false;  // the menu gets it as a normal press
+        if (!menusHold) {
+            if (cfg_.hotkeysEnabled) runHotkey(controller, code, now, out);
+            return true;  // the game never sees half a chord, nor the menu half of one
+        }
     }
 
     // The hotkey combo, over a game with the menu hidden: both buttons still reach the game.
@@ -498,6 +508,7 @@ void Chords::release(int controller, uint16_t code, int64_t now, std::vector<Cho
         }
     }
     armed_ = false;
+    fnOverGame_ = false;
     chordUsed_ = false;
     holdAt_ = emergencyAt_ = -1;
 }
@@ -577,7 +588,7 @@ void Chords::controllerGone(int controller) {
         comboHoldAt_ = -1;
     }
     if (!functionHeld()) {
-        armed_ = false;
+        armed_ = fnOverGame_ = false;
         holdAt_ = emergencyAt_ = -1;
     }
 }
@@ -604,7 +615,7 @@ void Chords::keysGone(int controller, const std::set<uint16_t>& codes) {
         comboHoldAt_ = -1;
     }
     if (!functionHeld()) {
-        armed_ = false;
+        armed_ = fnOverGame_ = false;
         holdAt_ = emergencyAt_ = -1;
     }
 }

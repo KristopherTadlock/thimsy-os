@@ -109,11 +109,6 @@ std::string boardStopModel() { return std::string(); }
 bool scummvmListsGames(const std::string&) { return false; }
 std::string scummvmIniPath(const std::string&) { return std::string(); }
 bool scummvmGone(const std::string&) { return false; }
-bool drasticFolderRows() { return false; }
-std::string drasticDataDir() { return std::string(); }
-std::string drasticCheatsDir() { return std::string(); }
-const char kDrasticDataFolderDesc[] = "";
-const char kDrasticCheatsFolderDesc[] = "";
 std::string seedlessDataDir() { return std::string(); }
 void dsLayoutPlaces(const std::string&, android::nanodsl::Places*) {}
 std::string contentExtensions(const std::string&, const std::string&) { return std::string(); }
@@ -166,7 +161,7 @@ std::string defaultId() { return std::string(); }
 
 namespace launchwatch {
 Signals current() { return {}; }
-LiveFacts liveFacts(const std::string&, int) { return {}; }
+LiveFacts liveFacts(const std::string&) { return {}; }
 std::string drawn() { return std::string(); }
 }  // namespace launchwatch
 
@@ -191,6 +186,7 @@ bool startedInFront(const std::string&, const std::string&) { return false; }
 
 namespace overlaylayer {
 bool available() { return false; }
+bool needsComposer() { return false; }
 bool create(const Spec&, Created* out) {
     if (out) *out = Created();
     return false;

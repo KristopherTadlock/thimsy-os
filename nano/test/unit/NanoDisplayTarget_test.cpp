@@ -1,4 +1,4 @@
-// The display Nano and drastic-nano draw on (NanoDisplayTarget): a monitor as display 0 takes over,
+// The display Nano draws on (NanoDisplayTarget): a monitor as display 0 takes over,
 // and a second screen is another panel, beside the monitor only in dual screen mode.
 
 #include <gtest/gtest.h>

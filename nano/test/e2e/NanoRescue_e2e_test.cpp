@@ -681,14 +681,14 @@ TEST(RescueE2E, TheOverlayUpAsTheHomeMeansNanosMenusHaveFocus) {
 }
 
 TEST(RescueE2E, AHomeLeftInTheHeartbeatByAnOverlayThatEndedIsNotTheHome) {
-    // The overlay was up as the home when it handed the screen to drastic-nano (the DRM path) and
-    // exited, or was stopped: the heartbeat still says Shown and Launcher. The DS game hangs and the
-    // function button is held: the menu is for the DS game, which it freezes and can close.
+    // The overlay was up as the home when it handed the screen to a native game (the DRM path) and
+    // exited, or was stopped: the heartbeat still says Shown and Launcher. The game hangs and the
+    // function button is held: the menu is for the game, which it freezes and can close.
     Rig rig;
     rig.overlay.showAsHome();
     rig.overlay.hb->pid.store(deadPid());
     rig.env.in.focus = nanofocus::FocusInputs();
-    rig.env.in.focus.drasticSession = true;
+    rig.env.in.focus.nativeSession = true;
     rig.env.in.nativePid = 4242;
     rig.env.in.romPath = "/sdcard/ROMs/nds/Mario Kart DS (USA).nds";
     rig.env.in.overlayHome = true;
@@ -700,7 +700,7 @@ TEST(RescueE2E, AHomeLeftInTheHeartbeatByAnOverlayThatEndedIsNotTheHome) {
     EXPECT_TRUE(rig.core.menu().context().focus.kind == nanofocus::FocusKind::NativeGame);
     EXPECT_TRUE(rig.rowShows(0, "Close Game", true));
     EXPECT_EQ(rig.actions.suspended.size(), 1u);
-    // Resume goes back to the DS game: the summon cleared, the pads given back, no home raised.
+    // Resume goes back to the game: the summon cleared, the pads given back, no home raised.
     rig.env.in.functionHeldMs = 0;
     rig.core.key(Key::Down);
     rig.core.key(Key::A);
@@ -724,13 +724,13 @@ TEST(RescueE2E, AnOverlayStoppedAsTheHomeLeavesTheAppInFrontItsFocus) {
     EXPECT_TRUE(rig.rowShows(0, "Close Game", true));
 }
 
-TEST(RescueE2E, ALiveDsSessionIsInFrontOfTheHomeTheHeartbeatShows) {
-    // The overlay still runs and its heartbeat says Launcher, but a drastic-nano session is live: the
-    // DS game is in front.
+TEST(RescueE2E, ALiveNativeSessionIsInFrontOfTheHomeTheHeartbeatShows) {
+    // The overlay still runs and its heartbeat says Launcher, but a native session is live: the
+    // game is in front.
     Rig rig;
     rig.overlay.showAsHome();
     rig.env.in.focus = nanofocus::FocusInputs();
-    rig.env.in.focus.drasticSession = true;
+    rig.env.in.focus.nativeSession = true;
     rig.env.in.nativePid = 4242;
     rig.env.in.forced = true;
     rig.summon();

@@ -272,7 +272,7 @@ TEST(Supervisor, AGameThatEndsAtOnceCountsAsAQuickCycle) {
     EXPECT_EQ(s.nanoBackoff(), 0);
 }
 
-// A restart asked for (park_restart, restart-nano) starts over: the next quick cycles are free.
+// A restart asked for (restart-nano) starts over: the next quick cycles are free.
 TEST(Supervisor, ARestartRequestEndsALaunchLoop) {
     Supervisor s = started();
     s.firstFrame(0);

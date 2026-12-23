@@ -22,6 +22,7 @@
 #include <cstring>
 #include <vector>
 
+#include "core/PadSlots.h"
 #include "thimsy/atomic_file.h"
 
 namespace padd {
@@ -91,7 +92,10 @@ std::vector<NodeEntry> listNodes(const std::string& sysDir) {
         n.cls.name = n.name;
         std::string dev = dir + "/" + name + "/device/";
         if (thimsy::readFile(dev + "phys", &text)) n.cls.phys = trimmed(text);
+        if (thimsy::readFile(dev + "uniq", &text)) n.uniq = trimmed(text);
         if (thimsy::readFile(dev + "id/bustype", &text)) n.cls.bus = static_cast<int>(strtol(text.c_str(), nullptr, 16));
+        if (thimsy::readFile(dev + "id/vendor", &text)) n.vendor = static_cast<int>(strtol(text.c_str(), nullptr, 16));
+        if (thimsy::readFile(dev + "id/product", &text)) n.product = static_cast<int>(strtol(text.c_str(), nullptr, 16));
         if (thimsy::readFile(dev + "capabilities/ev", &text)) n.cls.ev = parseSysfsBitmap(text);
         if (thimsy::readFile(dev + "capabilities/key", &text)) n.cls.keys = parseSysfsBitmap(text);
         if (thimsy::readFile(dev + "capabilities/abs", &text)) n.cls.abs = parseSysfsBitmap(text);
@@ -111,6 +115,26 @@ std::vector<NodeEntry> listNodes(const std::string& sysDir) {
         return eventNumber(a.event) < eventNumber(b.event);
     });
     return out;
+}
+
+bool companionOf(const NodeEntry& n, const NodeInfo& pad) {
+    if (n.cls.isVirtual || n.cls.bus == BUS_VIRTUAL || n.cls.props.count(INPUT_PROP_ACCELEROMETER)) return false;
+    if (!n.cls.ev.count(EV_KEY) && !n.cls.ev.count(EV_ABS)) return false;
+    if (classifyNode(n.cls, {}).cls == NodeClass::External) return false;
+    return android::padslots::isCompanionNode(static_cast<uint16_t>(n.vendor), static_cast<uint16_t>(n.product),
+                                              n.uniq, n.cls.phys, static_cast<uint16_t>(pad.vendor),
+                                              static_cast<uint16_t>(pad.product), pad.uniq, pad.phys);
+}
+
+bool bootsBefore(const NodeEntry& a, const NodeEntry& b) {
+    auto rank = [](int bus) { return bus == BUS_USB ? 0 : bus == BUS_BLUETOOTH ? 1 : 2; };
+    if (rank(a.cls.bus) != rank(b.cls.bus)) return rank(a.cls.bus) < rank(b.cls.bus);
+    if (a.cls.phys != b.cls.phys) return a.cls.phys < b.cls.phys;
+    return a.uniq < b.uniq;
+}
+
+int usbInterfaceOf(const std::string& sysDir, const std::string& event) {
+    return android::padslots::usbInterfaceNumber(event, sysDir + "/class/input");
 }
 
 bool queryNode(int fd, NodeInfo* info, SourceCaps* caps) {
@@ -226,11 +250,14 @@ std::unique_ptr<EvdevSource> EvdevSource::adopt(int fd, const std::string& path,
 
 EvdevSource::~EvdevSource() {
     if (fd_ < 0) return;
-    if (ffId_ >= 0) {
-        rumble(VibCommand{});
-        ioctl(fd_, EVIOCRMFF, ffId_);
-    }
+    endRumble();
+    endBuzz();
     close(fd_);  // also ends the grab
+}
+
+bool EvdevSource::connected() const {
+    int version = 0;
+    return ioctl(fd_, EVIOCGVERSION, &version) == 0;
 }
 
 bool EvdevSource::grab() { return ioctl(fd_, EVIOCGRAB, 1) == 0; }
@@ -336,75 +363,53 @@ bool EvdevSource::currentState(std::set<uint16_t>* keysDown, std::map<uint16_t, 
     return true;
 }
 
-bool EvdevSource::rumble(const VibCommand& c) {
-    if (!c.on) {
-        if (ffId_ < 0) return true;
-        struct input_event ev = {};
-        ev.type = EV_FF;
-        ev.code = static_cast<uint16_t>(ffId_);
-        ev.value = 0;
-        return write(fd_, &ev, sizeof ev) == static_cast<ssize_t>(sizeof ev);
-    }
-    struct ff_effect e;
-    memset(&e, 0, sizeof e);
-    e.type = FF_RUMBLE;
-    e.id = static_cast<int16_t>(ffId_);
-    e.u.rumble.strong_magnitude = c.strong;
-    e.u.rumble.weak_magnitude = c.weak;
-    e.replay.length = c.durationMs > 0xffff ? 0 : static_cast<uint16_t>(c.durationMs);
-    if (ioctl(fd_, EVIOCSFF, &e) < 0) return false;
-    ffId_ = e.id;
-    struct input_event ev = {};
-    ev.type = EV_FF;
-    ev.code = static_cast<uint16_t>(ffId_);
-    ev.value = 1;
-    return write(fd_, &ev, sizeof ev) == static_cast<ssize_t>(sizeof ev);
-}
+namespace {
 
-int EvdevSource::ffUpload(const struct ff_effect& mirrorEffect) {
-    struct ff_effect e = mirrorEffect;
-    auto it = ffIds_.find(mirrorEffect.id);
-    e.id = static_cast<int16_t>(it == ffIds_.end() ? -1 : it->second);
-    if (ioctl(fd_, EVIOCSFF, &e) < 0) return -errno;
-    ffIds_[mirrorEffect.id] = e.id;
-    return 0;
-}
-
-int EvdevSource::ffErase(int mirrorId) {
-    auto it = ffIds_.find(mirrorId);
-    if (it == ffIds_.end()) return -EINVAL;
-    int rc = ioctl(fd_, EVIOCRMFF, it->second) < 0 ? -errno : 0;
-    ffIds_.erase(it);
-    return rc;
-}
-
-bool EvdevSource::ffPlay(int mirrorId, int count) {
-    auto it = ffIds_.find(mirrorId);
-    if (it == ffIds_.end()) return false;
-    return ffWrite(static_cast<uint16_t>(it->second), count);
-}
-
-bool EvdevSource::ffWrite(uint16_t code, int32_t value) {
+bool playEffect(int fd, int id, int32_t value) {
     struct input_event ev;
     memset(&ev, 0, sizeof ev);
     ev.type = EV_FF;
-    ev.code = code;
+    ev.code = static_cast<uint16_t>(id);
     ev.value = value;
-    return write(fd_, &ev, sizeof ev) == static_cast<ssize_t>(sizeof ev);
+    return write(fd, &ev, sizeof ev) == static_cast<ssize_t>(sizeof ev);
 }
 
-void EvdevSource::ffEraseAll() {
-    for (const auto& m : ffIds_) {
-        ffWrite(static_cast<uint16_t>(m.second), 0);
-        ioctl(fd_, EVIOCRMFF, m.second);
-    }
-    ffIds_.clear();
-    if (ffId_ >= 0) {
-        rumble(VibCommand{});
-        ioctl(fd_, EVIOCRMFF, ffId_);
-        ffId_ = -1;
-    }
+// Uploads a rumble effect as *id (-1: a new one, whose id it gets) and plays it once.
+bool playRumble(int fd, int* id, uint16_t strong, uint16_t weak, uint16_t lengthMs) {
+    struct ff_effect e;
+    memset(&e, 0, sizeof e);
+    e.type = FF_RUMBLE;
+    e.id = static_cast<int16_t>(*id);
+    e.u.rumble.strong_magnitude = strong;
+    e.u.rumble.weak_magnitude = weak;
+    e.replay.length = lengthMs;
+    if (ioctl(fd, EVIOCSFF, &e) < 0) return false;
+    *id = e.id;
+    return playEffect(fd, *id, 1);
 }
+
+void endEffect(int fd, int* id) {
+    if (*id < 0) return;
+    playEffect(fd, *id, 0);
+    ioctl(fd, EVIOCRMFF, *id);
+    *id = -1;
+}
+
+}  // namespace
+
+bool EvdevSource::rumble(const VibCommand& c) {
+    if (!c.on) return ffId_ < 0 || playEffect(fd_, ffId_, 0);
+    return playRumble(fd_, &ffId_, c.strong, c.weak, c.durationMs > 0xffff ? 0 : static_cast<uint16_t>(c.durationMs));
+}
+
+bool EvdevSource::buzz() {
+    namespace ps = android::padslots;
+    return playRumble(fd_, &buzzId_, ps::kVibrateMagnitude, ps::kVibrateMagnitude, ps::kVibrateLengthMs);
+}
+
+void EvdevSource::endBuzz() { endEffect(fd_, &buzzId_); }
+
+void EvdevSource::endRumble() { endEffect(fd_, &ffId_); }
 
 std::unique_ptr<NodeWatch> NodeWatch::create(const std::string& devInputDir) {
     int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);

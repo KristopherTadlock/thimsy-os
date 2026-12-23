@@ -52,7 +52,7 @@ deadline), `hold_ms` (`press`), `device` (`press`: the node, default the first d
 | `expect` | object: `present_count_at_least` N, `prop` {cond}, `event` {fields}, `after` {fields}, `none` {fields}, `exited` bool | waits until all of them hold; `after` (with `event`): the event comes later than the last event matching it, e.g. a show after a hide; `none`: no event of the current process matches it (holds at once: wait first) |
 | `expect_prop` | {cond} | waits until the property's value (as the store keeps it) matches |
 | `expect_persist` | {cond} on a `persist.*` key | waits until `persist.props` on disk holds it |
-| `expect_file` | `{"path": "/data/...", "contains"\|"equals": text}` or `"exists": bool` | waits for a file in the jail (links followed as Nano sees them) |
+| `expect_file` | `{"path": "/data/...", "contains"\|"lacks"\|"equals": text}` or `"exists": bool` | waits for a file in the jail (links followed as Nano sees them) |
 | `expect_launch` | `{"kind": "Core"\|"Package", "core", "rom_endswith", "package"}` | waits until the fake launcher records a launch with those values (below) |
 | `expect_no_shell` | list of command prefixes | fails if any shell command so far starts with one |
 | `expect_order` | list of two or more event conditions (`{fields}`, each with `ev`) | waits until events of the current Nano process match them in that order, each after the one before; the next `expect_order` looks only past the last event this one matched |
@@ -94,12 +94,16 @@ Nano process whose fields equal the given ones, e.g. `{"ev": "grab", "on": true}
 - `record_props`: key prefixes logged as `prop` events (default every key).
 - `emulators`: `{"cores": [...], "apps": [...], "defaults": [{"system", "core", "package",
   "intent"}]}`, the emulators that run here and the image's defaults (`FakeEmulators.h`, W8-EMU).
-  Left out, no core and no app runs, so a scenario that launches lists its core.
+  Left out, no core and no app runs, so a scenario that launches lists its core. `"choices_ready":
+  true` lets the split-off folders heal run (false by default); `"catalog_app_ready": true` counts a
+  listed app as ready in the emulator catalog, as Linux does.
 - `quick_resume`: `"firmware"` (the default) or `"linux"`: whose Quick Resume answers at boot the fake
   boot gives (`FakeBoot.h`, parity-07): the firmware's (a preview, always allowed, always ready) or
   Linux's (no preview, allowed only while `persist.thimsy.qr.closed` is `graceful`, ready at once).
 - `settings`: `{"values": {"<global|secure|system>:<key>": text}, "unsupported": ["<store>" or
   "<store>:<key>"]}`, the host's settings tables (`FakeSettings.h`), e.g. `"system:show_touches": "1"`.
+- `exit_status`: the status nano-headless must end with, 0 unless the scenario is a start that fails.
+- `overlay_layer`: false makes the fake overlay layer (`FakeOverlayLayer.h`) fail to be made.
 - `touch_viz_nano_draws`: false gives the firmware's answer to `platform/seams/TouchViz.h` (Android's
   framework draws Show Touches and Pointer Location, so Nano does not); true, Linux's, by default.
 - A device's `props`: its `INPUT_PROP_*` numbers (1 is `INPUT_PROP_DIRECT`, a touchscreen).
@@ -182,6 +186,7 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `quick_resume_linux.jsonl` | parity-07: armed with the session's record of a saved close, Linux's answers: no preview, the launch of the primed ROM and core with the one-shot `sys.thimsy.launch.resume`; the home after the game does not resume again |
 | `quick_resume_stale.jsonl` | parity-07: armed with no record (a normal exit on an older image, a forced power-off): the prime is cleared, no launch, no one-shot flag |
 | `quick_resume_cap_off.jsonl` | parity-07: no `Cap::QuickResume` (no RetroArch marker): armed with a record, no resume at boot; a game launched from the XMB primes nothing |
+| `older_image_state.jsonl` | what only an older image leaves, cleared once at the home's start with Quick Resume off: a prime whose core is no libretro core's file (no launch), and the performance mode a DS game's own setting had parked, applied again through the PerfMode seam (a `sys` event `perf powersave`, no setclock script) |
 | `launch_recent_fallback.jsonl` | OA-38: a Recently Played game whose core cannot run here starts with the image's default, and Recently Played still names its own core afterwards |
 | `setting_persisted.jsonl` | Font Size changed: a `setting` event for system `font_scale` from the fake settings dispatcher, `persist.gammaos.nano.fontscale` in `persist.props` (where Linux keeps it), still there after exit, and no `settings` command |
 | `global_shaders.jsonl` | Quick Menu > Global Shaders: CRT picked, Scanline Size stepped twice, Reset to Defaults; each time `persist.props` holds Nano's text and the shader runner reads the same type and value (`expect_shader`) |
@@ -190,15 +195,27 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `esde_theme_download.jsonl` | CU-ESDE-THEMES: the ES-DE menu's THEME DOWNLOADER on the seams: the list and a set's zip from the HTTP fixture (`boot.http`), the master zip a 404 so the main one is used, the zip unpacked by nanoarc, the set moved into `/data/system/nano_esde_themes` (the image's `/data` link) with the owner fix-up asked for, the staging folder gone, no Android program run |
 | `esde_store_cube_card.jsonl` | CU-ESDE-STORE: the Cube's card (its files name it `/storage/00000000-...-000000000001`) in store mode on drive 1234-ABCD: nothing rewritten at boot; after a game is added to a collection its Cube lines are kept as written; after a title edit `names.json` keeps the Cube entry, found on the card and written as the card is named here |
 | `overlay_quick_menu.jsonl` | W40-D3c: the `--overlay` instance: no splash, the layer made at start; a summon as padd writes it raises it (a first frame, then a show that is not stale, the game paused, its pad silenced); Back on the menu feed closes it (a hide, the game resumed, the pad let go) and the instance stays parked |
+| `overlay_power_hold.jsonl` | parity-05 (CU-POWERHOLD): a power hold counted by the session raises the Quick Menu over the game (paused, no summon code), a second one hides it and resumes the game, a count from before the start opens nothing, and `sys.thimsy.shutdown_started` lets the held game go (an `abandon` with the exit key) so it can save |
+| `overlay_launch_switch.jsonl` | parity-04 (CU-PARITY-04): a launch over a game from the XMB, Recently Played, search and Applications: the old game closed first, then the new one started, Recently Played after the pick, the menu dropped once the new one has drawn and is in front; a refused close starts nothing, keeps the old game held, and leaves its launch record and the Quick Resume prime as they were |
+| `overlay_launch_ended.jsonl` | parity-04: the old game ended with the session: nothing starts, every launch signal is cleared, the Quick Resume prime is left to the session |
+| `overlay_launch_start_failed.jsonl` | parity-04: the old game closed and the new one could not start: every launch signal and the Quick Resume prime are cleared |
 | `overlay_parked_banner.jsonl` | round 2 T2: a toast published as system_server publishes one (`toast.json`, then `sys.gammaos.prompt.toast`) over the parked overlay: one frame, the layer cropped to the banner and shown not stale, the game neither paused nor silenced (`expect_no_event`); when its duration ends the crop is lifted and the layer hidden, and the instance stays parked |
 | `first_boot_setup.jsonl` | parity-01: an empty store runs the setup wizard to "You're all set!": the host's SetupInstall tails the jail's `setup.log` lines, `setup_done` is persisted, no `settings`/`locksettings` command, and the home presents afterwards |
 | `systems_seed_linux.jsonl` | parity-02: the bundled systems list seeds `/data/system/nano_systems.json`, seeded systems take the image defaults (GBA mgba, NES fceumm), a system with no default here is `noEmulator` |
-| `hud_over_game.jsonl` | parity-08: the `--overlay` instance parked behind a game; a volume step as the session writes it draws a frame on the layer and shows it (not stale), the layer hides about 1.5 s after the last step, a brightness step the same, and the instance stays parked. The parked bar's frame count, the 30/s cap, banners and the wait are `test/unit/NanoHudPark_test.cpp`'s |
+| `systems_autoadd_firmware.jsonl` | PARITY PA-313, as Android: the split-off folders heal adds four systems; each takes the default of the image's `nano_systems.json` when that core runs here, else the first that does, else the catalog's first; the device's store of defaults is not asked, no system is turned off, a user's pick is kept |
+| `systems_autoadd_broken_image.jsonl` | the same with an image list that cannot be read: the first emulator that runs |
+| `systems_autoadd_linux.jsonl` | the same with a platform table of defaults, as Linux: the table's, and a system nothing runs here is `noEmulator` |
+| `hud_over_game.jsonl` | parity-08: the `--overlay` instance parked behind a game; a volume step as the session writes it draws a frame on the layer and shows it (not stale), the layer hides about 1.5 s after the last step, a brightness step the same, the game is neither paused nor silenced (`expect_no_event`), and the instance stays parked. The parked bar's frame count, the 30/s cap, banners and the wait are `test/unit/NanoHudPark_test.cpp`'s |
 | `overlay_show_touches.jsonl` | parity-13: Show Touches on before the `--overlay` instance starts, parked from the start: the parked loop reads the setting itself; a finger on the touchscreen (read without a grab) gives a parked frame and the whole layer shown, the lift a hide after the fade; a toast with Show Touches on shares that frame (uncropped), and so does the volume bar |
 | `overlay_pointer_location.jsonl` | parity-13: Pointer Location's bar shows the parked layer with no touch; the Quick Menu raised and closed over it, the next parked pass shows the layer again |
+| `overlay_no_layer.jsonl` | CU-FIRST-IMAGE-6: the `--overlay` instance's layer cannot be made: the process ends (thimsy-stage then starts it again or gives up), it does not wait for SurfaceFlinger |
 | `overlay_touch_viz_firmware.jsonl` | parity-13: with the firmware's TouchViz answer (`touch_viz_nano_draws` false) a finger gives no parked frame and no layer |
+| `overlay_keep_running.jsonl` | parity item 19 (KEEPRUN-2, KEEPRUN-8): over a kept app, where the platform parks (`sys.thimsy.host.game_pause_park` `ok`): Back held 3 s parks it and the menu goes, nothing stopped; a game launched over it is started with the old app parked (`overlayLaunch parkOld`), never closed |
+| `overlay_keep_running_failed.jsonl` | parity item 19: a refused launch over a kept app leaves it held and still the app that runs; one the stage cannot freeze (`game_pause_park` `fail`) is closed at Back held |
+| `overlay_keep_running_retroarch.jsonl` | parity item 19: RetroArch in the list is never parked; it is let through to its stop |
+| `overlay_app_orientation.jsonl` | parity item 20: Display > Screen Orientation over a program: Portrait is stored for its package and sent (`turn_live`); Default takes it out and sends Nano's own setting |
 | `overlay_emu_menu.jsonl` | parity item 21 (CU-SEEDLESS-SCREENS-2): over a SeedlessDS game whose host profile says `menu_row`, the Quick Menu's SeedlessDS Menu row closes the Quick Menu (a hide, the game resumed) and then asks for the game's menu action once (a `sys` event `game-menu menu`, the host's GameMenu seam) |
-| `menu_a_seams.jsonl` | CU-MENU-A: at start the performance mode a per-game override parked comes back through the PerfMode seam (a `sys` event `perf max`, `persist.gammaos.performance_mode` in `persist.props`, no setclock script), and a calibrating key left at 1 is cleared; no key presses |
+| `menu_a_seams.jsonl` | CU-MENU-A: at start a calibrating key left at 1 is cleared and no setclock script runs; no key presses |
 
 ### Android command strings (to rewrite in OA-4 migration steps 3 and 6)
 
