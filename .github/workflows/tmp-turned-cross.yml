@@ -29,7 +29,7 @@ jobs:
           # softpipe: no LLVM to build
           sed -i '/PANFROST/d' /build/d; printf '%s\n' BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_SOFTPIPE=y BR2_PACKAGE_THIMSY_GPU_PACK=y BR2_PACKAGE_THIMSY_GPU_PACK_SWRAST=y >> /build/d
           sed -i 's#^\(BR2_GLOBAL_PATCH_DIR=".*\)"$#\1 /dl/thimsy-src/hash"#' /build/d
-          sed -i '/FORCE_CHECK_HASHES/d' /build/d # RetroArch's hashes wait for the first download (retroarch.hash)
+          sed -i '/FORCE_CHECK_HASHES/d' /build/d; rm $L/package/retroarch/retroarch.hash # its hashes wait for the first download
           make -C $B O=$O BR2_EXTERNAL=$L BR2_DEFCONFIG=/build/d defconfig | tail -3; grep 'PLANE\|RETROARCH=\|THIMSY_SDL\|SESSION' $O/.config
           make -C $O retroarch-source libthimsy-source > /build/log 2>&1 || { tail -40 /build/log; exit 1; }
           ( while sleep 300; do date; grep -h '>>>' /build/log | tail -1; done ) & W=$!

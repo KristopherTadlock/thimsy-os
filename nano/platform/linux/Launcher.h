@@ -247,6 +247,9 @@ std::string posixLocale(const std::string& androidLocale);
 // The variables Nano gives every game, in this order:
 //   SDL_JOYSTICK_HIDAPI=0                     no game reads a pad's hidraw behind thimsy-padd, which
 //                                             would skip ABXY Swap, the hotkeys and menu blocking;
+//   SDL_JOYSTICK_DISABLE_UDEV=1               SDL watches /dev/input itself (inotify), so a pad that
+//                                             joins or leaves during a game is noticed: libudev-zero
+//                                             tells a running program nothing (CU-SEEDLESS-PIN-5);
 //   SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0    SDL reads a Nintendo pad by position, not by its labels;
 //   SDL_GAMECONTROLLERCONFIG_FILE=<sdlMappings>   Thimsy Gamepad's mapping, which thimsy-padd writes;
 //   LANG, LANGUAGE, LC_MESSAGES               System Language (posixLocale; S-17); left out when it
@@ -257,7 +260,7 @@ std::string posixLocale(const std::string& androidLocale);
 // No ALSA_CARD: the session's sound card contribution (AUDIO-ROUTE) is its one source (REG-SESSION).
 std::vector<EnvVar> gameVariables(const GameFacts& facts,
                                   const std::string& sdlMappings = thimsy::padd::kSdlMappingPath);
-// The pad variables alone (the first three above).
+// The pad variables alone (the first four above).
 std::vector<EnvVar> padVariables(const std::string& sdlMappings = thimsy::padd::kSdlMappingPath);
 // vars with later entries replacing earlier ones of the same name, in first-seen order.
 std::vector<EnvVar> mergeVariables(const std::vector<EnvVar>& first, const std::vector<EnvVar>& then);

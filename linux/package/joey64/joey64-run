@@ -10,15 +10,23 @@
 #      PanVK for Bifrost but refuses the chip it calls non-conformant unless told otherwise, and no other
 #      program gets that word (it is not in the GPU pack's driver environment). Every other family keeps no
 #      Vulkan device, and Joey64's probe then plays GLideN64 on GLES;
-#   3. execs /usr/bin/joey64 (the fork's launch script) with the game, so its exit code and the stage's
-#      SIGTERM are Joey64's own.
+#   3. gives Joey64 the panel's turn (CU-JOEY64-LINUX-12): Joey64 turns its own picture, menus and touch in
+#      its last pass, from JOEY64_ROTATION before the connector's own "panel orientation", in the same
+#      counter-clockwise degrees as THIMSY_PANEL_ROTATION (0 on a monitor). Thimsy's SDL is then told not to
+#      turn it as well. Without the session's value (no hook) Joey64 reads the panel itself, as on any Linux;
+#   4. execs /usr/bin/joey64 (Joey64's own supervisor, which starts its Java runtime and forwards SIGTERM) with
+#      the game, or with nothing for its library, so its exit code and the stage's SIGTERM are Joey64's own.
+#
+# Test seam (linux/tests/test_joey64_first_run.py): THIMSY_ROOT prefixes every path here, as first-run.sh's; a
+# device sets none.
 set -u
 
-SHARE=/usr/share/thimsy/joey64
+ROOT=${THIMSY_ROOT:-}
+SHARE=$ROOT/usr/share/thimsy/joey64
 JOEY64_HOME=${JOEY64_HOME:-/storage/.local/share/joey64}
 export JOEY64_HOME
 
-if [ ! -e "$JOEY64_HOME/files/datastore/launcher_settings.preferences_pb" ] && [ -r "$SHARE/seed.sh" ] &&
+if [ ! -e "$ROOT$JOEY64_HOME/files/datastore/launcher_settings.preferences_pb" ] && [ -r "$SHARE/seed.sh" ] &&
 	[ -r "$SHARE/first-run.sh" ]; then
 	. "$SHARE/seed.sh"
 	. "$SHARE/first-run.sh"
@@ -26,9 +34,17 @@ if [ ! -e "$JOEY64_HOME/files/datastore/launcher_settings.preferences_pb" ] && [
 fi
 
 family=
-[ -r /run/thimsy/family ] && read -r family </run/thimsy/family
+[ -r "$ROOT/run/thimsy/family" ] && read -r family <"$ROOT/run/thimsy/family"
 case $family in
 rk3566) PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1 && export PAN_I_WANT_A_BROKEN_VULKAN_DRIVER ;;
 esac
 
-exec /usr/bin/joey64 "$@"
+case ${THIMSY_PANEL_ROTATION:-} in
+0 | 90 | 180 | 270)
+	JOEY64_ROTATION=$THIMSY_PANEL_ROTATION
+	THIMSY_SDL_ROTATE=0
+	export JOEY64_ROTATION THIMSY_SDL_ROTATE
+	;;
+esac
+
+exec "$ROOT/usr/bin/joey64" "$@"
