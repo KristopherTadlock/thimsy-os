@@ -45,6 +45,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -326,8 +327,8 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
         return true;
     }
     // Function + Select (C-9a): the flip is queued for the shader worker, as Nano and
-    // PhoneWindowManager keep it off their input threads. Each queued flip reads the switch again,
-    // so two quick presses end where they began.
+    // PhoneWindowManager keep it off their input threads. A flip reads the switch again, and a second
+    // press before the first was written takes it back, so quick presses never queue up.
     void toggleShader() override;
 
  private:
@@ -439,7 +440,7 @@ class Daemon : public UinputSink::FfHandler, public RouterHost {
     std::thread shaderThread_;
     std::mutex shaderMu_;
     std::condition_variable shaderCv_;
-    int shaderPending_ = 0;
+    bool shaderPending_ = false;
     bool shaderStop_ = false;
 
     // The pads, the hotkey layer and the store writes (controls.md 4 to 6). Declared last: it calls
@@ -485,17 +486,25 @@ void Daemon::toggleShader() {
     if (!control_) return;
     std::lock_guard<std::mutex> lock(shaderMu_);
     if (shaderStop_) return;
-    ++shaderPending_;
-    if (!shaderThread_.joinable()) shaderThread_ = std::thread(&Daemon::shaderWorker, this);
+    shaderPending_ = !shaderPending_;
+    if (!shaderThread_.joinable()) {
+        try {
+            shaderThread_ = std::thread(&Daemon::shaderWorker, this);
+        } catch (const std::system_error& e) {
+            shaderPending_ = false;
+            say("the global shader's switch: no thread: %s", e.what());
+            return;
+        }
+    }
     shaderCv_.notify_one();
 }
 
 void Daemon::shaderWorker() {
     std::unique_lock<std::mutex> lock(shaderMu_);
     for (;;) {
-        shaderCv_.wait(lock, [this] { return shaderStop_ || shaderPending_ > 0; });
-        if (shaderPending_ == 0) return;  // stopping, nothing left to write
-        --shaderPending_;
+        shaderCv_.wait(lock, [this] { return shaderStop_ || shaderPending_; });
+        if (!shaderPending_) return;  // stopping, nothing left to write
+        shaderPending_ = false;
         lock.unlock();
         // The store is safe from any thread (thimsy/config.h); the type is never written.
         const std::string now = control_->get(thimsy::padd::kShaderEnableKey);
