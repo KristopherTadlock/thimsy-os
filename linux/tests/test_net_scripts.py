@@ -122,16 +122,14 @@ class TestD30Net(NetCase):
         # the interface's own MTU, for wpa-action to go back to
         self.assertEqual(self.w.read("run/thimsy/net/mtu.wlan0").strip(), "1500")
 
-    # parity-14: Wireless Debugging's row follows it. Root writes it beside Nano, in a folder nano
-    # may write, so it goes through thimsy-prop, never through a name nano could have linked.
-    def test_the_wifi_capability_goes_through_thimsy_prop(self) -> None:
+    # sys.thimsy.net.wifi (Cap::Wifi) is thimsy-session's Wlan module's alone: a start here, before a
+    # slow driver made wlan0 or after it crashed, must not say that the device has no Wi-Fi.
+    def test_the_wifi_capability_is_the_sessions(self) -> None:
         self.w.run(D30, "start")
-        self.assertIn(["set", "sys.thimsy.net.wifi", "1"], self.args_of("thimsy-prop"))
         (self.w.root / "sys/class/net/wlan0/mtu").unlink()
         (self.w.root / "sys/class/net/wlan0").rmdir()
-        self.w.clear_calls()
         self.w.run(D30, "start")
-        self.assertIn(["set", "sys.thimsy.net.wifi", "0"], self.args_of("thimsy-prop"))
+        self.assertEqual([a for a in self.args_of("thimsy-prop") if "sys.thimsy.net.wifi" in a], [])
 
     # OA-27: the control socket's group is nano, for Nano's user; an older file's GROUP=0 line is
     # rewritten and nothing else changes. The list is in wifi/, root's own folder (0700): nano may
@@ -266,7 +264,7 @@ class TestD30NetAirplane(NetCase):
     """CU-NET-WIFI-7: airplane mode at boot."""
 
     def sets(self) -> List[List[str]]:
-        """The stored settings written; sys.thimsy.net.wifi is a run key, set at every start."""
+        """The stored settings written."""
         return [a[1:] for a in self.args_of("thimsy-prop")
                 if a and a[0] == "set" and a[1].startswith("persist.")]
 
