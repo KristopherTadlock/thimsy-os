@@ -48,6 +48,7 @@
 #include <string>
 #include <vector>
 
+#include <cutils/properties.h>
 #include <thimsy/json.h>
 
 #include "NanoPlatform.h"
@@ -260,11 +261,6 @@ class AliasCache {
         return e.ids;
     }
 
-    void clear() {
-        std::lock_guard<std::mutex> lock(mu_);
-        byCard_.clear();
-    }
-
  private:
     struct Entry {
         long long dev = -1;
@@ -280,6 +276,15 @@ class AliasCache {
     std::mutex mu_;
     std::map<std::string, Entry> byCard_;
 };
+
+// The store's folder as it is set, without a '/' at its end; "" when none is.
+inline std::string storeFolder() {
+    char d[PROPERTY_VALUE_MAX] = {};
+    property_get("persist.gammaos.nano.esde.dir", d, "");
+    std::string dir = d;
+    while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
+    return dir;
+}
 
 // The ES-DE folder whose files tell a card's aliases: the store when it is on that card, else
 // <cardRoot>/ES-DE (where Move ES-DE to microSD and G1 put it).
