@@ -33061,10 +33061,10 @@ index 00000000000..3501a77ae1c
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.cpp b/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.cpp
 new file mode 100644
-index 0000000..ac53b08
+index 0000000..9787168
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.cpp
-@@ -0,0 +1,1104 @@
+@@ -0,0 +1,1106 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -34123,7 +34123,9 @@ index 0000000..ac53b08
 +        if (root.config.empty() || std::find(done.begin(), done.end(), root.config) != done.end()) continue;
 +        done.push_back(root.config);
 +        // A root whose Config is not there (Dolphin never ran, the card is out): nothing is made.
-+        if (kindOf(root.config) != 2) continue;
++        const int kind = kindOf(root.config);
++        if (kind == 3) r.notes.push_back(root.config + ": a link, not a folder; left alone");   // never silent
++        if (kind != 2) continue;
 +        run.pad = run.padFor(root);
 +        const std::string profiles = root.config + "/Profiles/Wiimote";
 +        const bool fresh = kindOf(profiles) == 0;
@@ -44965,10 +44967,10 @@ index 00000000000..739b3d0d14b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 0000000..29b0220
+index 0000000..a5fa054
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,2207 @@
+@@ -0,0 +1,2215 @@
 +#include "NanoHotkeys.h"
 +#include "NanoAbxy.h"
 +#include "NanoArcadeRemap.h"
@@ -46438,7 +46440,7 @@ index 0000000..29b0220
 +    // Dolphin's folders may be links to the card (Move Emulator Files): edited where they point.
 +    for (const char* dir : {"/storage/emulated/0/Android/data/org.dolphinemu.dolphinemu/files/Config",
 +                            "/storage/emulated/0/dolphin-emu/Config"}) {
-+        const std::string real = throughMoveLinks(dir, isCardEmulatorFolder);
++        const std::string real = folderThroughMoveLinks(dir, isCardEmulatorFolder);
 +        if (!real.empty()) p.dolphinConfigDirs.push_back(nanora::raRawPath(real));
 +    }
 +    const std::string controls = relocatedFile("/storage/emulated/0/PSP/SYSTEM/controls.ini", moved);
@@ -46484,8 +46486,8 @@ index 0000000..29b0220
 +    }
 +    for (const char* base : {"/storage/emulated/0/Android/data/org.dolphinemu.dolphinemu/files",
 +                             "/storage/emulated/0/dolphin-emu"}) {
-+        const std::string config = throughMoveLinks(std::string(base) + "/Config", isCardEmulatorFolder);
-+        const std::string games = throughMoveLinks(std::string(base) + "/GameSettings", isCardEmulatorFolder);
++        const std::string config = folderThroughMoveLinks(std::string(base) + "/Config", isCardEmulatorFolder);
++        const std::string games = folderThroughMoveLinks(std::string(base) + "/GameSettings", isCardEmulatorFolder);
 +        if (config.empty()) continue;
 +        p.roots.push_back({nanora::raRawPath(config), games.empty() ? std::string() : nanora::raRawPath(games)});
 +    }
@@ -46938,6 +46940,14 @@ index 0000000..29b0220
 +    return std::string();
 +}
 +
++std::string folderThroughMoveLinks(const std::string& dir, const std::function<bool(const std::string&)>& allowed) {
++    std::string d = dir;
++    while (d.size() > 1 && d.back() == '/') d.pop_back();
++    std::string real = throughMoveLinks(d + "/", allowed);   // the slash: d is a folder on the way too
++    while (real.size() > 1 && real.back() == '/') real.pop_back();
++    return real;
++}
++
 +std::vector<std::string> ruleFiles(const std::string& path, const std::string& raConfig) {
 +    std::vector<std::string> out{path};
 +    const std::string def = std::string(nanora::kRaDefCfgDir) + "/retroarch.cfg";
@@ -47178,10 +47188,10 @@ index 0000000..29b0220
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 new file mode 100644
-index 0000000..cdc00c5
+index 0000000..9b820cf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,191 @@
 +// Universal hotkeys (HOTKEYS.md in the project): the emulator profiles PhoneWindowManager's
 +// ThimsyHotkeyController reads. Nano lists them in Settings and applies their "provision" rules, which
 +// bind the keys a profile sends in the emulator's own settings files.
@@ -47340,6 +47350,11 @@ index 0000000..cdc00c5
 +// `allowed` accepts that place; never through any other link. "" when the path holds a link that is
 +// not allowed (or a chain longer than a few links).
 +std::string throughMoveLinks(const std::string& path, const std::function<bool(const std::string&)>& allowed);
++// throughMoveLinks for a folder that may itself be the link: the move links Dolphin's Config and
++// GameSettings, not a folder above them. throughMoveLinks looks only at the folders ABOVE a path's
++// last name (a settings file is never a link), so for these it gave the link back, and the steps
++// that want a real folder passed it by without a word (test 57: slots56 never ran on a moved Dolphin).
++std::string folderThroughMoveLinks(const std::string& dir, const std::function<bool(const std::string&)>& allowed);
 +// A folder Move Emulator Files made: <volume>/emulator_config/<emulator>/... on a card or drive, as
 +// /storage/<volume> or the card's own mount /mnt/media_rw/<volume>.
 +bool isCardEmulatorFolder(const std::string& path);
@@ -125286,10 +125301,10 @@ index 00000000000..f4d20e31f80
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.h b/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.h
 new file mode 100644
-index 00000000000..c13308fa768
+index 0000000..825d744
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.h
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,165 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -125366,7 +125381,10 @@ index 00000000000..c13308fa768
 +// path as root reaches it, Places::raConfigs), one for each config.
 +inline constexpr const char* kRetroArchId = "xbox_triggers_retroarch";
 +std::string retroarchStepId(const std::string& config);
-+inline constexpr const char* kDolphinId = "xbox_triggers_dolphin";
++// v2: test 57 recorded the first id done on a Dolphin moved to the card whose files still named the old
++// pad (slots56 had passed the linked folder by), so its L2/R2 pins never moved. Done again: it changes
++// only pins on keys the pad does not have.
++inline constexpr const char* kDolphinId = "xbox_triggers_dolphin_v2";
 +inline constexpr const char* kPpssppId = "xbox_triggers_ppsspp";
 +inline constexpr const char* kSeedlessId = "xbox_triggers_seedlessds";
 +inline constexpr const char* kYabaId = "xbox_triggers_yabasanshiro2";
@@ -245957,10 +245975,10 @@ index 00000000000..a35aec3db9d
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDolphinWii_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDolphinWii_test.cpp
 new file mode 100644
-index 0000000..4dd2d54
+index 0000000..8b534b2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDolphinWii_test.cpp
-@@ -0,0 +1,1143 @@
+@@ -0,0 +1,1164 @@
 +// Thimsy's Wii Remote layouts for Dolphin (NanoDolphinWii.h, wiictl53): the shipped profiles and the
 +// per-game table (test/fixtures/dolphinwii, the copy tools/dolphin-wii/wii_layouts.py writes of
 +// mods/dolphin-wii), each checked against the pad's input names and the position rule; then the run
@@ -246950,6 +246968,27 @@ index 0000000..4dd2d54
 +    dolwii::run(p);
 +    EXPECT_EQ("[GCPad1]\nDevice = Android/1/Xbox Wireless Controller\n",
 +              slurp(t / "files/Config/GCPadNew.ini"));
++}
++
++// A Config that is a link (the caller resolves Move Emulator Files' links first): nothing is written through
++// it, nothing is recorded as done, and it says so (test 57 passed such a folder by without a word).
++TEST(DolphinWiiRun, ALinkedConfigIsNotedNotDone) {
++    nanotest::TempDir t("dolwii");
++    const std::string gc = "[GCPad1]\nDevice = Android/1/Xbox Wireless Controller\n";
++    put(t / "card/Config/GCPadNew.ini", gc);
++    put(t / "files/x", "");
++    ASSERT_EQ(0, symlink((t / "card/Config").c_str(), (t / "files/Config").c_str()));
++    dolwii::Places p = places(t);
++    p.padName = "Thimsy Player 1";
++    p.oldPadName = kPad;
++    const dolwii::Result r = dolwii::run(p);
++    ASSERT_EQ(1u, r.notes.size());
++    EXPECT_NE(std::string::npos, r.notes[0].find("/Config: a link"));
++    EXPECT_EQ(gc, slurp(t / "card/Config/GCPadNew.ini"));
++    // The folder it points at, as the caller now gives it: renamed.
++    p.roots[0].config = t / "card/Config";
++    dolwii::run(p);
++    EXPECT_EQ("[GCPad1]\nDevice = Android/1/Thimsy Player 1\n", slurp(t / "card/Config/GCPadNew.ini"));
 +}
 +
 +// PROV-2: with Controller Enable off there is no slot device and Android/1/<old name> is a real pad (a
@@ -257616,10 +257655,10 @@ index 00000000000..23760fc57eb
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaConfig_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaConfig_test.cpp
 new file mode 100644
-index 00000000000..a67367f6b5e
+index 0000000..1bc48bf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRaConfig_test.cpp
-@@ -0,0 +1,743 @@
+@@ -0,0 +1,750 @@
 +// RetroArch's config rewrite when its folder moves to the microSD card (Move Emulator Files), and the
 +// file it leaves: RetroArch must still be able to read and save it.
 +
@@ -258331,6 +258370,7 @@ index 00000000000..a67367f6b5e
 +
 +TEST(RaConfig, HotkeysWriteThroughOnlyTheMovesLinks) {
 +  using android::nanohotkeys::isCardEmulatorFolder;
++  using android::nanohotkeys::folderThroughMoveLinks;
 +  using android::nanohotkeys::throughMoveLinks;
 +  EXPECT_TRUE(isCardEmulatorFolder("/storage/1234-ABCD/emulator_config/dolphin/Config"));
 +  EXPECT_FALSE(isCardEmulatorFolder("/storage/emulated/0/emulator_config/dolphin/Config"));
@@ -258362,6 +258402,12 @@ index 00000000000..a67367f6b5e
 +  // A link somewhere the move never points: nothing is written.
 +  ASSERT_EQ(0, symlink(t.path().c_str(), (files + "/Elsewhere").c_str()));
 +  EXPECT_EQ("", throughMoveLinks(files + "/Elsewhere/Hotkeys.ini", onCard));
++  // The linked folder itself (test 57: Dolphin's Config was given back as the link and passed by).
++  EXPECT_EQ(card + "/Config", folderThroughMoveLinks(files + "/Config", onCard));
++  EXPECT_EQ(card + "/Config", folderThroughMoveLinks(files + "/Config/", onCard));
++  EXPECT_EQ(files, folderThroughMoveLinks(files, onCard));                          // a real folder
++  EXPECT_EQ(files + "/Other", folderThroughMoveLinks(files + "/Other", onCard));   // not there
++  EXPECT_EQ("", folderThroughMoveLinks(files + "/Elsewhere", onCard));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRescueInput_test.cpp
 new file mode 100644

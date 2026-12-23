@@ -49,6 +49,7 @@ TESTS = ("DolphinWiiData.TheTableAndItsProfilesLoad", "DolphinWiiData.EveryGameN
          "DolphinWiiRun.PlayerProfilesBindTheirSlot", "DolphinWiiRun.AUsersCopyIsCompletedToFourRemotes",
          "DolphinWiiRun.Slots56RenamesTheOldPadOnce",
          "DolphinWiiRun.Slots56RenamesBeforeThePinStepSoItsTriggersMove",
+         "DolphinWiiRun.ALinkedConfigIsNotedNotDone",
          "DolphinWiiRun.ControllerEnableOffKeepsTheRealPad",
          "DolphinWiiRun.ControllerEnableOffAfterTheRenameUndoesNothing",
          "DolphinWiiRun.Slots56CompletesAUsersOwnProfile", "DolphinWiiData.UserProfileCopyChangesOnlyTheDeviceLine")
@@ -91,6 +92,14 @@ class NanoStep(util.TestCase):
             if name == "DolphinWiiRun.AFailedUpdateKeepsTheGameFiles" and "[  SKIPPED ] " + name + "\n" in proc.stdout:
                 continue   # a file system that cannot make a folder unwritable
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
+
+    def test_a_moved_dolphin_folder_is_followed(self):
+        """Test 57 on the Cube: Dolphin's Config is itself the move's link, so every step that takes a folder
+        resolves the folder too (folderThroughMoveLinks); throughMoveLinks is for files below it."""
+        code = shipped("NanoHotkeys.cpp")
+        for arg in ('std::string(base) + "/Config"', 'std::string(base) + "/GameSettings"', "dir"):
+            self.assertEqual(code.count("= folderThroughMoveLinks(" + arg + ", isCardEmulatorFolder)"), 1, arg)
+            self.assertNotIn("= throughMoveLinks(" + arg + ", isCardEmulatorFolder)", code)
 
     def test_built_with_nano(self):
         """Soong builds the step into Nano and its unit tests (the patch's Android.bp lines)."""

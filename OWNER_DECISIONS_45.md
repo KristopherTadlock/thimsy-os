@@ -2403,3 +2403,5 @@ Reported on test 54: Joey64 won't open ("games launch in the nano menus"; suspec
   - YabaSanshiro 2 stays on thimsy7 until build 8 is built, signed and mirrored; then thimsy8 is pinned.
   - The "All 16 players are taken" notice shows only where Nano can draw it, translated.
   - A Controller Enable value of "true" stored by an older build shows Off and is switched On once (release note; no migration).
+- Owner 2026-12-23, test 57 on the Cube: "on build 57 gamecube says selected device is disconnected". Cause: Move Emulator Files makes Dolphin's `Config` folder itself a link to the card, and `throughMoveLinks` resolves only the folders above a path's last name, so the slots56 rename passed the folder by without a word and the user's GameCube controller 1 kept naming "Xbox Wireless Controller". Thimsy's Wii Remote layouts missed a moved Dolphin the same way.
+  - Fixed: `folderThroughMoveLinks` for the steps that take a folder; a linked folder is noted, never silent. The L2/R2 pin step had recorded itself done on the unrenamed files, so its Dolphin step runs once more (`xbox_triggers_dolphin_v2`).

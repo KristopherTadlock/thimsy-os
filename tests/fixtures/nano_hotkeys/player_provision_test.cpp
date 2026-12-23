@@ -90,6 +90,25 @@ TEST(PlayerProvision, PathVariables) {
               "/storage/ABCD/emulator_config/flycast/emu.cfg");
 }
 
+// The Cube, test 57: Move Emulator Files makes Dolphin's Config folder itself a link to the card. The steps
+// that take the folder (slots56, the trigger pins) must get the card's folder, not the link.
+TEST(PlayerProvision, AMovedDolphinFolderIsTheCardsFolder) {
+    const std::string app = appFolder();
+    ASSERT_TRUE(!app.empty());
+    const std::string card = app + "/card", files = app + "/files";
+    for (const std::string& d : {card, card + "/Config", files}) ASSERT_EQ(mkdir(d.c_str(), 0700), 0);
+    ASSERT_EQ(symlink((card + "/Config").c_str(), (files + "/Config").c_str()), 0);
+    ASSERT_EQ(symlink(app.c_str(), (files + "/Elsewhere").c_str()), 0);
+    auto onCard = [&](const std::string& p) { return p.compare(0, card.size() + 1, card + "/") == 0; };
+    // What the steps used before: the link, unresolved.
+    EXPECT_EQ(nanohotkeys::throughMoveLinks(files + "/Config", onCard), files + "/Config");
+    EXPECT_EQ(nanohotkeys::folderThroughMoveLinks(files + "/Config", onCard), card + "/Config");
+    EXPECT_EQ(nanohotkeys::folderThroughMoveLinks(files + "/Config/", onCard), card + "/Config");
+    EXPECT_EQ(nanohotkeys::folderThroughMoveLinks(files, onCard), files);                         // no link
+    EXPECT_EQ(nanohotkeys::folderThroughMoveLinks(files + "/GameSettings", onCard), files + "/GameSettings");
+    EXPECT_EQ(nanohotkeys::folderThroughMoveLinks(files + "/Elsewhere", onCard), "");             // not the move's
+}
+
 // PE-1: the autoconfig rule's file is reached through the /data/data path. On Android /data/user/0 is a
 // symlink to /data/data and provisionFile's walk refuses every link (O_NOFOLLOW), so a rule written
 // through it could never open its target. This pins both halves: the expansion names no /data/user, and
