@@ -2599,6 +2599,7 @@ private:
     std::string              mEsdeDlError, mEsdeDlInstalledName;
     int                      mEsdeDlSel = 0, mEsdeDlScroll = 0;
     void esdeDlStartFetch();
+    void esdeDlStop();                                   // ~NanoMenu: the worker ended and joined
     void esdeDlStartInstall(const EsdeDlEntry& e);
     std::string esdeDlDoInstall(const EsdeDlEntry& e);   // worker body; returns "" or an error
     void esdeDlTick();
