@@ -144,6 +144,30 @@ TEST(ButtonMapNavModel, AShorterBodyKeepsTheViewInside) {
     EXPECT_EQ(0.0f, nav.scroll());
 }
 
+// Each direction of the D-pad, the stick and L1/R1 moves its own way (bmapTick and the buttons go through
+// apply), and says whether it moved.
+TEST(ButtonMapNavModel, EachActionMovesItsWay) {
+    NavModel m = tenRows();
+    m.sections = {0, 5};
+    Nav nav;
+    nav.setModel(m);
+    EXPECT_FALSE(nav.apply(NavAction::kLineUp));
+    EXPECT_TRUE(nav.apply(NavAction::kLineDown));
+    EXPECT_EQ(30.0f, nav.scroll());
+    EXPECT_TRUE(nav.apply(NavAction::kPageDown));
+    EXPECT_EQ(120.0f, nav.scroll());   // row 4, the first not wholly shown
+    EXPECT_TRUE(nav.apply(NavAction::kPageUp));
+    EXPECT_EQ(30.0f, nav.scroll());
+    EXPECT_TRUE(nav.apply(NavAction::kNextSection));
+    EXPECT_EQ(150.0f, nav.scroll());
+    EXPECT_FALSE(nav.apply(NavAction::kNextSection));
+    EXPECT_TRUE(nav.apply(NavAction::kLineUp));
+    EXPECT_EQ(120.0f, nav.scroll());
+    EXPECT_TRUE(nav.apply(NavAction::kPrevSection));
+    EXPECT_EQ(0.0f, nav.scroll());
+    EXPECT_FALSE(nav.apply(NavAction::kClose));
+}
+
 // The edit mode selects the row a tap lands on: where the finger was, in the layout's pixels; a drag and a
 // tap outside select none.
 TEST(ButtonMapNavTouch, WhereATapLanded) {
