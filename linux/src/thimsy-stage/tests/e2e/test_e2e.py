@@ -38,7 +38,8 @@ BIN = os.environ.get("THIMSY_STAGE_BIN", "")
 
 # --- the fake game -------------------------------------------------------------------------------
 
-def fake_game(log_path: str, retroarch: bool, ignore_term: bool, contentless_first: bool = False) -> None:
+def fake_game(log_path: str, retroarch: bool, ignore_term: bool, contentless_first: bool = False,
+              spew: bool = False) -> None:
     def note(line: str) -> None:
         with open(log_path, "a") as f:
             f.write(line + "\n")
@@ -51,6 +52,8 @@ def fake_game(log_path: str, retroarch: bool, ignore_term: bool, contentless_fir
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGCONT, on_signal)
     note("started %d" % os.getpid())
+    while spew:
+        os.write(2, b"a line of a game that never stops writing\n" * 1500)
     if not retroarch:
         while True:
             time.sleep(1)
@@ -93,6 +96,11 @@ def read_text(path: str) -> str:
         return ""
 
 
+def proc_state(pid: int):
+    """["T"] stopped, ["Z"] ended and not yet reaped, [] gone."""
+    return read_text("/proc/%d/stat" % pid).rpartition(")")[2].split()[:1]
+
+
 def write_in_place(path: str, text: str) -> None:
     # cgroupfs changes a file in place; a rename would replace the inode the stage watches.
     with open(path, "r+") as f:
@@ -103,11 +111,12 @@ def write_in_place(path: str, text: str) -> None:
 
 class Stage:
     def __init__(self, test: unittest.TestCase, retroarch=False, ignore_term=False, overlay=True,
-                 contentless_first=False, rescue=True, lease=False, close_grace_ms=None):
+                 contentless_first=False, rescue=True, lease=False, close_grace_ms=None, spew=False):
         self.test = test
         self.retroarch = retroarch
         self.contentless_first = contentless_first
         self.ignore_term = ignore_term
+        self.spew = spew
         self.tmp = tempfile.TemporaryDirectory(prefix="thimsy-stage-e2e-")
         d = self.tmp.name
         self.cg = os.path.join(d, "cgroup", "game")
@@ -201,7 +210,9 @@ class Stage:
             self.test.assertEqual(names, ["stderr"])
         stdin = got.get("stdin", subprocess.DEVNULL)
         stdout = got.get("stdout", got["stderr"])
-        mode = ("ra-contentless" if self.contentless_first else "ra") if self.retroarch else "sdl"
+        mode = "spew" if self.spew else "sdl"
+        if self.retroarch:
+            mode = "ra-contentless" if self.contentless_first else "ra"
         self.game = subprocess.Popen(
             [sys.executable, "-B", os.path.abspath(__file__), "--game", self.game_log,
              mode, "ignore" if self.ignore_term else "obey"],
@@ -495,27 +506,53 @@ class StageE2E(unittest.TestCase):
     def test_what_a_child_sent_before_it_died_is_taken_before_its_end(self):
         # The rescue pauses the game for its menu and crashes before the stage runs again. The stage is
         # stopped meanwhile, so it finds the verbs and the exit together.
-        def state(pid):
-            return read_text("/proc/%d/stat" % pid).rpartition(")")[2].split()[:1]
-
         s = self.start()
         s.spawn()
         (first, _sock), = wait_for(lambda: s.rescue_list(), what="thimsy-rescue")
         wait_for(lambda: s.key("init.svc.nano-rescue") == "running", what="the rescue's service state")
         s.proc.send_signal(signal.SIGSTOP)
-        wait_for(lambda: state(s.proc.pid) == ["T"], what="the stage to stop")
+        wait_for(lambda: proc_state(s.proc.pid) == ["T"], what="the stage to stop")
         for verb in ("rescue-active 1", "pause rescue"):
             c = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
             c.connect(s.sock)
             c.send(verb.encode())
             c.close()   # as GamePause.cpp's sendStageVerb: no wait for the answer
         os.kill(first, signal.SIGKILL)
-        wait_for(lambda: state(first) == ["Z"], what="the rescue's end")
+        wait_for(lambda: proc_state(first) == ["Z"], what="the rescue's end")
         s.proc.send_signal(signal.SIGCONT)
         wait_for(lambda: len(s.rescue_list()) >= 2, timeout=3, what="the rescue's restart")
         status = s.verb("status")
         self.assertIn("reasons=none", status)   # no hold is left with no menu to end it
         self.assertNotIn("rescue-active=1", status)
+
+    def test_a_client_that_sends_many_verbs_and_goes_loses_none(self):
+        # More than the stage takes at one wake (kMaxPerWake), all there with the client's end.
+        s = self.start()
+        s.spawn()
+        s.proc.send_signal(signal.SIGSTOP)
+        wait_for(lambda: proc_state(s.proc.pid) == ["T"], what="the stage to stop")
+        c = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        c.settimeout(5)
+        c.connect(s.sock)
+        for verb in ["status"] * 80 + ["pause"]:
+            c.send(verb.encode())
+        c.close()
+        s.proc.send_signal(signal.SIGCONT)
+        wait_for(lambda: "reasons=menu" in s.verb("status"), what="the last verb")
+
+    def test_a_game_that_never_stops_writing_is_closed_and_its_log_stays_small(self):
+        s = self.start(spew=True)
+        s.spawn()
+        logs = [os.path.join(s.log_dir, name) for name in ("game.log", "game.log.1")]
+        wait_for(lambda: os.path.exists(logs[1]), timeout=20, what="the log's older half")
+        self.assertEqual(s.verb("close"), "ok")
+        wait_for(lambda: "signal %d" % signal.SIGTERM in s.game_events(), what="the ladder's SIGTERM")
+        s.game.wait(timeout=5)
+        wait_for(lambda: read_text(os.path.join(s.cg, "cgroup.kill")).strip() == "1", what="cgroup.kill")
+        s.kill_game_as_the_kernel()
+        self.assertEqual(s.wait_exit(), 0)
+        for path in logs:
+            self.assertLess(os.path.getsize(path), 1024 * 1024 + 4096)
 
     def test_no_rescue_without_the_overlay(self):
         s = self.start(overlay=False)
@@ -714,6 +751,6 @@ class StageE2E(unittest.TestCase):
 if __name__ == "__main__":
     if len(sys.argv) >= 5 and sys.argv[1] == "--game":
         fake_game(sys.argv[2], sys.argv[3] in ("ra", "ra-contentless"), sys.argv[4] == "ignore",
-                  sys.argv[3] == "ra-contentless")
+                  sys.argv[3] == "ra-contentless", sys.argv[3] == "spew")
         sys.exit(0)
     unittest.main()

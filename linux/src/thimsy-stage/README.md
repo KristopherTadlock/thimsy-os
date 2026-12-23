@@ -89,9 +89,9 @@ What it does:
 
 ## stage.sock
 
-`/run/thimsy/stage.sock` (`--sock`, `$THIMSY_STAGE_SOCK`), `SOCK_SEQPACKET`, mode 0660; peers must be
-root or the stage's own uid. When the session passes an already bound listening socket
-(`--sock-fd N`), the stage serves that instead. One verb per packet; each gets one answer packet
+`/run/thimsy/stage.sock` (`--sock`, `$THIMSY_STAGE_SOCK`), `SOCK_SEQPACKET`, mode 0666; peers must be
+root, the stage's own uid, or a launched game or app, which may send `lease` and its two reports only.
+When the session passes an already bound listening socket (`--sock-fd N`), the stage serves that instead. One verb per packet; each gets one answer packet
 (`ok`, `error <why>`, or the `status` line), sent without waiting, so a client that sends and closes
 (as `nanoplat::GamePause` does) loses nothing.
 
@@ -121,7 +121,7 @@ A `SOCK_SEQPACKET` socketpair the session made (fd 3; `--channel-fd`). ASCII pac
 | Direction | Packet | Meaning |
 |---|---|---|
 | stage to session | `hello 1` | the protocol's version, first |
-| stage to session | `spawn [stdin] [stdout] stderr` + one fd per name | fork the game. `stdin`: the read end of RetroArch's command pipe; `stdout`: the write end of its reply pipe (RetroArch answers stdin commands on stdout); `stderr`: the write end of the log pipe (copied to `/run/thimsy/log/nano/game.log`). Without `stdin` the game's stdin is `/dev/null`; without `stdout` its stdout is the `stderr` fd |
+| stage to session | `spawn [stdin] [stdout] stderr` + one fd per name | fork the game. `stdin`: the read end of RetroArch's command pipe; `stdout`: the write end of its reply pipe (RetroArch answers stdin commands on stdout); `stderr`: the write end of the log pipe (copied to `/run/thimsy/log/nano/game.log`, which at 1 MiB becomes `game.log.1`: `/run` is RAM). Without `stdin` the game's stdin is `/dev/null`; without `stdout` its stdout is the `stderr` fd |
 | session to stage | `spawned <pid>` + the game's pidfd | the game runs (no fd: the stage opens a pidfd itself) |
 | session to stage | `spawn-failed <why>` | the stage exits 1 |
 | session to stage | `exited <pid> code <n>` or `exited <pid> signal <n>` | the game's wait status (the pidfd usually told the stage first) |

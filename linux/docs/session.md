@@ -227,8 +227,9 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
    `/run/thimsy/log` stays root's, 0755; the session makes `log/nano` (0700, nano's) and
    `nano.log`, `overlay.log`, `rescue.log` and `game.log` in it and gives them to nano, the four
    that Nano's programs open themselves. Nano can rename in its own folder, so its log ring keeps
-   the older half, `nano.log.1`; root opens these logs only without following a link and without
-   waiting on a FIFO a game planted there. Two of them root opens for a child it starts (Nano's
+   the older half, `nano.log.1`, and so does thimsy-stage for `game.log`
+   (1 MiB each); root opens these logs only without following a link and without waiting on a FIFO a
+   game planted there. Two of them root opens for a child it starts (Nano's
    `nano.log`, the direct path's `game.log`), and nano may have removed the name since: the session
    gives that file again just before each such start, and the child's open does not create it
    (`SpawnSpec::logMustExist`; a name gone by then gives `/dev/null`), so root never makes a file
