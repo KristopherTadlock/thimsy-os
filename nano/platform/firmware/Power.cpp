@@ -199,8 +199,9 @@ class FirmwarePower : public nanoplat::Power {
         // can leave the flag false while the charger is connected, so the DSi battery never
         // turns green). The power_supply sysfs "status" node is the kernel truth, so always
         // override the charging flag from it when it is readable (percentage still prefers the
-        // HAL above). This makes plug/unplug reflect within the 1s poll.
-        { int p2 = -1; bool c2 = false;
+        // HAL above). This makes plug/unplug reflect within the 1s poll. A node without a status
+        // leaves the flag as it was.
+        { int p2 = -1; bool c2 = mBatteryCharging;
           if (queryHealthSysfs(&p2, &c2)) mBatteryCharging = c2; }
         // else: leave the last known value (or -1) until a source is reachable.
     }
@@ -261,7 +262,7 @@ class FirmwarePower : public nanoplat::Power {
                 sPushed.store(lvl);
                 char cmd[128];
                 snprintf(cmd, sizeof(cmd), "settings put system screen_brightness %d 2>/dev/null", lvl);
-                (void)system(cmd);
+                if (system(cmd) != 0) sPushed.store(-1);   // no settings service yet: the next call tries again
             }
         }).detach();
     }
