@@ -4684,6 +4684,7 @@ private:
     std::vector<std::string> mFileJobStopPkgs;             // closed before the job's files are copied
     bool mFileJobCommitted = false;                        // a move past its copy: no cancelling it now (under mScrapeMutex)
     bool mFileJobIncomplete = false;   // a move whose backup or deletion stopped part way (under mScrapeMutex)
+    bool mFileJobEarlierCut = false;   // the card had the marker of a move that was cut short (under mScrapeMutex)
     bool fileJobRelocate(int group);                       // worker: point a group's program at the copy
     bool fileJobRewrites(int group, const std::string& dst) const;   // worker: a settings file that changes with it
     // Move ES-DE / Emulator Settings to microSD (NanoSdMove.cpp).

@@ -66,6 +66,7 @@ struct Pair {
     // planning runs on the render thread, which must not wait for that. One that cannot be removed
     // fails the pair as a source that cannot be read: its old files would pass for new copies.
     std::vector<std::string> removeFirst;
+    bool flush = false;                  // each file is flushed before it takes its name: a few small ones, over the only copy of what they replace
 };
 
 // sameJob: the card's copy came from this move. dstSize: the card's copy's size when it was kept,
@@ -90,6 +91,23 @@ struct CopyIo {
     mutable bool noReplaceUnsupported = false;
     // Set: copyFd adds the bytes it writes, as it writes them (run() sets it for its copy threads).
     std::atomic<uint64_t>* copied = nullptr;
+    // Set: copyFd stops part way once it is true (ECANCELED, nothing left behind).
+    const std::atomic<bool>* stop = nullptr;
+    // Not 0: the modification time copyFd gives the copy (a move with a marker, Mark).
+    int64_t stamp = 0;
+};
+
+// A move's marker: a file on its card from before the first copy until the last one is flushed, so the
+// next try knows that a power cut (or a card pulled out) ended this one, and which of the card's files
+// are its copies, perhaps torn. Every copy it writes to the card gets one modification time, which no
+// file it could meet there has; the marker holds that time and the folders. The next try lets an
+// original win only over a file in such a folder that still has exactly that time: whatever a program
+// saved since, on this device or another, has another one and is kept as ever. id: this device's; a
+// marker with another id (the card was in another device) changes nothing but Result::earlierCut.
+struct Mark {
+    std::string root;   // the card; "" (or no id): no marker
+    std::string name;   // the file's, without the id; one per kind of move
+    std::string id;
 };
 
 // Files run() copies at once. Small files cost mostly their opens, creates and closes, which overlap;
@@ -121,6 +139,7 @@ struct Hooks {
     // move; so do the ones on another drive than one that filled up. Else one such problem stops the
     // whole job.
     bool groupsApart = false;
+    Mark mark;
 };
 
 // Why a group was left as it was. need and avail: the room it needed on its drive, and what was free.
@@ -140,6 +159,9 @@ struct Result {
     // A move that left originals which are not safely at the destination or in the backup. (One that is,
     // but could not be deleted, only counts in counters.fail, named in counters.error.)
     bool incomplete = false;
+    // The card had a marker (Hooks::mark) when the job began: a move to it was cut short, by this device
+    // or another, so a file of its own that an original clashed with may be torn. The backup is kept.
+    bool earlierCut = false;
 };
 
 Result run(std::vector<Pair> pairs, const Hooks& hooks);

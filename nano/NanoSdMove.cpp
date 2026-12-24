@@ -1139,6 +1139,7 @@ void NanoMenu::esdeMoveStart() {
         FileCopyPair p{kEsdeStageMerged, card};
         p.move = true;
         p.overwrite = true;
+        p.flush = true;   // whole on the card before it takes the place of the only one
         all.push_back(p);
     }
     {
@@ -3814,6 +3815,37 @@ static bool sdArmsx2IniFollow(const std::map<std::string, std::string>& dirs) {
     return ok;
 }
 
+// This device's part of its moves' markers' names (nanofilejob::Mark): random, made once and kept, so a
+// card that comes from another device (or from this one before a reset) is known by it. "" when it can
+// not be kept.
+std::string sdMoveDeviceId() {
+    const std::string path = std::string(kEmuMoveLock) + ".id";   // beside the moves' lock, on internal storage
+    auto valid = [](const std::string& s) { return s.size() == 16 && s.find_first_not_of("0123456789abcdef") == std::string::npos; };
+    std::string id;
+    int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd >= 0) {
+        char buf[17];
+        const ssize_t n = read(fd, buf, sizeof(buf));
+        close(fd);
+        if (n > 0) id.assign(buf, (size_t)n);
+        if (valid(id)) return id;
+    }
+    unsigned char raw[8];
+    fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    const bool got = fd >= 0 && read(fd, raw, sizeof(raw)) == (ssize_t)sizeof(raw);
+    if (fd >= 0) close(fd);
+    id.clear();
+    for (size_t i = 0; got && i < sizeof(raw); i++) {
+        char hex[3];
+        snprintf(hex, sizeof(hex), "%02x", raw[i]);
+        id += hex;
+    }
+    // Kept before a marker names it: a marker of a lost id would be another device's.
+    if (got && atomicfile::writeFile(path, id, 0600, atomicfile::Sync::Folder)) return id;
+    ALOGW("sdmove: no device id could be kept: %s", strerror(errno));
+    return std::string();
+}
+
 // The files on the card that fileJobRelocate changes, by the names it changes them under.
 bool NanoMenu::fileJobRewrites(int group, const std::string& dst) const {
     if (mFileJobKind != 4 && mFileJobKind != 5) return false;
@@ -4133,8 +4165,8 @@ void NanoMenu::sdMoveFinish(int kind, bool cancelled, int failed) {
                                             : trDyn("The microSD card's copies were replaced."));
         return;
     }
-    bool incomplete;
-    { std::lock_guard<std::mutex> lk(mScrapeMutex); incomplete = mFileJobIncomplete; }
+    bool incomplete, earlierCut;
+    { std::lock_guard<std::mutex> lk(mScrapeMutex); incomplete = mFileJobIncomplete; earlierCut = mFileJobEarlierCut; }
     if (kind == 3 && !(committed && incomplete)) {   // else what did not reach the card stays there
         sdRemoveTree(kEsdeStage);
         sdRemoveTree(kEsdeStageMerged);
@@ -4277,12 +4309,14 @@ void NanoMenu::sdMoveFinish(int kind, bool cancelled, int failed) {
     } else if (!mFileJobConflicts.empty() && mSdMoveAuto) {
         // Setup: the card's copies stay and the internal ones go, without asking; one only goes
         // when the card's copy is there. A clash between two files of this move (sameJob) keeps its
-        // backup: that is the only copy of a different file. The next move waits for this.
+        // backup: that is the only copy of a different file. So do all of them on a card that an earlier
+        // move, from this device or another, left part way: the card's file may be torn. The next move
+        // waits for this.
         std::vector<FileConflict> conflicts;
         conflicts.swap(mFileJobConflicts);
         std::vector<FileConflict> drop;
         size_t kept = 0;
-        for (auto& c : conflicts) { if (c.sameJob) kept++; else drop.push_back(std::move(c)); }
+        for (auto& c : conflicts) { if (c.sameJob || earlierCut) kept++; else drop.push_back(std::move(c)); }
         ALOGI("sdmove: setup: %zu clashes with the card deleted, %zu within the move kept", drop.size(), kept);
         if (kept > 0) {
             char msg[600];

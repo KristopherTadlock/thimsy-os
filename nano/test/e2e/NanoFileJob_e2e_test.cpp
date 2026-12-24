@@ -2137,6 +2137,262 @@ TEST(VolumeRoot, WhereACardOrAShareMountsIsNeverMade) {
     EXPECT_FALSE(android::nanoscraper::isVolumeRoot(p)) << p;
 }
 
+// ---- a power cut during a move: the marker on the card (Mark) ----
+
+namespace {
+
+class CutMove : public EmuMove {
+protected:
+  Hooks markHooks(const std::string& id = "aaaa") const {
+    Hooks h = testHooks();
+    h.mark = {root + "/card", ".move", id};
+    return h;
+  }
+  std::string marker(const std::string& id = "aaaa") const { return root + "/card/.move-" + id; }
+  static int64_t timeOf(const std::string& p) {
+    struct stat st;
+    return lstat(p.c_str(), &st) == 0 ? (int64_t)st.st_mtime : -1;
+  }
+  static void setTime(const std::string& p, int64_t t) {
+    struct timespec ts[2] = {};
+    ts[0].tv_sec = ts[1].tv_sec = (time_t)t;
+    ASSERT_EQ(0, utimensat(AT_FDCWD, p.c_str(), ts, 0)) << p;
+  }
+  // The device goes off once everything is copied, before the first original is deleted.
+  void cutMove(const std::vector<Pair>& pairs) const {
+    const pid_t pid = fork();
+    ASSERT_GE(pid, 0);
+    if (pid == 0) {
+      Hooks h = markHooks();
+      h.relocate = [](int) -> bool { _exit(0); };
+      run(pairs, h);
+      _exit(1);
+    }
+    int status = 0;
+    ASSERT_EQ(pid, waitpid(pid, &status, 0));
+    ASSERT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    ASSERT_TRUE(exists(marker()));
+  }
+  // What the card kept of a copy that was not flushed: other contents under the copy's own time.
+  static void tear(const std::string& p, const std::string& what = "\x01\x02") {
+    const int64_t t = timeOf(p);
+    ASSERT_GE(t, 0) << p;
+    put(p, what);
+    setTime(p, t);
+  }
+};
+
+}  // namespace
+
+TEST_F(CutMove, TheMarkerIsThereFromTheFirstCopyToTheLastFlush) {
+  Hooks h = markHooks();
+  std::atomic<int> without{0}, writes{0};
+  h.io.write = [&](int fd, const void* b, size_t n) -> ssize_t {
+    writes++;
+    if (!exists(marker())) without++;
+    return write(fd, b, n);
+  };
+  bool atRelocate = false, atSync = false;
+  h.relocate = [&](int) { atRelocate = exists(marker()); return true; };
+  h.syncAll = [&] { atSync = exists(marker()) && exists(src + "/a.sav"); };
+  const Result r = run({movePair()}, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_FALSE(r.earlierCut);
+  EXPECT_GE(writes, 3);
+  EXPECT_EQ(0, without);
+  EXPECT_TRUE(atRelocate);
+  EXPECT_TRUE(atSync);
+  EXPECT_FALSE(exists(marker()));
+  EXPECT_FALSE(exists(src));
+  EXPECT_EQ(3, countFiles(root + "/card"));
+}
+
+TEST_F(CutMove, ATornCopyIsReplacedByItsOriginal) {
+  cutMove({movePair()});
+  tear(card + "/a.sav");
+  const Result r = run({movePair()}, markHooks());
+  EXPECT_TRUE(r.committed);
+  EXPECT_TRUE(r.earlierCut);
+  EXPECT_EQ(0u, r.conflicts.size());
+  EXPECT_EQ("AAAA", get(card + "/a.sav"));
+  EXPECT_EQ(std::string(10000, 'b'), get(card + "/sub/b.sav"));
+  EXPECT_FALSE(exists(src));
+  EXPECT_FALSE(exists(marker()));
+}
+
+// The card was used since, here or in another device: what was saved there has its own time.
+TEST_F(CutMove, ASaveMadeOnTheCardSinceIsKept) {
+  cutMove({movePair()});
+  put(card + "/a.sav", "played on");
+  const Result r = run({movePair()}, markHooks());
+  EXPECT_TRUE(r.committed);
+  EXPECT_TRUE(r.earlierCut);   // so first setup keeps the backup
+  EXPECT_EQ("played on", get(card + "/a.sav"));
+  EXPECT_EQ(1u, r.conflicts.size());
+  EXPECT_EQ("AAAA", get(backup + "/a.sav"));
+  EXPECT_FALSE(exists(marker()));
+}
+
+// Another device's marker decides nothing about this device's files, and stays for that device.
+TEST_F(CutMove, AMarkerOfAnotherDeviceMakesNoOriginalWin) {
+  cutMove({movePair()});
+  tear(card + "/a.sav");
+  const Result r = run({movePair()}, markHooks("bbbb"));
+  EXPECT_TRUE(r.committed);
+  EXPECT_TRUE(r.earlierCut);
+  EXPECT_EQ("\x01\x02", get(card + "/a.sav"));
+  EXPECT_EQ("AAAA", get(backup + "/a.sav"));
+  EXPECT_TRUE(exists(marker()));
+  EXPECT_FALSE(exists(marker("bbbb")));
+}
+
+// A FAT card's times are local: another time zone moves them all alike.
+TEST_F(CutMove, ACardReadInAnotherTimeZoneIsStillKnown) {
+  cutMove({movePair()});
+  tear(card + "/a.sav");
+  for (const std::string& p : {marker(), card + "/a.sav", card + "/sub/b.sav", card + "/sub/deeper/c.cfg"}) setTime(p, timeOf(p) + 5400);
+  const Result r = run({movePair()}, markHooks());
+  EXPECT_EQ(0u, r.conflicts.size());
+  EXPECT_EQ("AAAA", get(card + "/a.sav"));
+}
+
+TEST_F(CutMove, AMarkerWithAnUnknownTimeMakesNoOriginalWin) {
+  cutMove({movePair()});
+  tear(card + "/a.sav");
+  setTime(marker(), timeOf(marker()) + 7);
+  const Result r = run({movePair()}, markHooks());
+  EXPECT_TRUE(r.earlierCut);
+  EXPECT_EQ(1u, r.conflicts.size());
+  EXPECT_EQ("AAAA", get(backup + "/a.sav"));
+}
+
+TEST_F(CutMove, ACancelledMoveLeavesNoMarkerOfItsOwn) {
+  putMany(src, 600);
+  const auto before = listFiles(src);
+  Hooks h = markHooks();
+  CancelGate gate{50, 100, 4};
+  gate.install(h);
+  const Result r = run({movePair()}, h);
+  EXPECT_FALSE(r.committed);
+  EXPECT_EQ(0, r.counters.fail);
+  EXPECT_TRUE(listFiles(src) == before);
+  EXPECT_EQ(0, countFiles(root + "/card"));
+}
+
+// Cancelled after a cut: what the cut left is still known the next time.
+TEST_F(CutMove, ACancelKeepsTheEarlierMarker) {
+  cutMove({movePair()});
+  tear(card + "/sub/b.sav");
+  Hooks h = markHooks();
+  bool flushed = false;
+  h.io.syncfs = [&](int) { flushed = flushed || get(card + "/sub/b.sav").size() == 10000; return 0; };
+  h.cancelled = [&]() { return flushed; };   // asked for once all is copied
+  EXPECT_FALSE(run({movePair()}, h).committed);
+  EXPECT_TRUE(exists(marker()));
+  EXPECT_EQ(3, countFiles(src));
+  const Result r = run({movePair()}, markHooks());
+  EXPECT_TRUE(r.committed);
+  EXPECT_EQ(0u, r.conflicts.size());
+  EXPECT_EQ(std::string(10000, 'b'), get(card + "/sub/b.sav"));
+  EXPECT_FALSE(exists(marker()));
+}
+
+// A card that takes no more: the copies may come back when it is read again, so the marker stays.
+TEST_F(CutMove, ACardThatFailsKeepsTheMarker) {
+  Hooks h = markHooks();
+  int syncs = 0;
+  h.io.syncfs = [&](int) {   // the marker still goes on, nothing after it
+    if (syncs++ == 0) return 0;
+    errno = EIO;
+    return -1;
+  };
+  const Result r = run({movePair()}, h);
+  EXPECT_FALSE(r.committed);
+  EXPECT_EQ(3, countFiles(src));
+  EXPECT_TRUE(exists(marker()));
+}
+
+TEST_F(CutMove, WithoutAMarkerNothingIsCopied) {
+  Hooks h = markHooks();
+  h.io.syncfs = [](int) { errno = EIO; return -1; };
+  int writes = 0;
+  h.io.write = [&](int fd, const void* b, size_t n) -> ssize_t { writes++; return write(fd, b, n); };
+  const Result r = run({movePair()}, h);
+  EXPECT_FALSE(r.committed);
+  EXPECT_EQ(1, r.counters.fail);
+  EXPECT_EQ(0, writes);
+  EXPECT_EQ(3, countFiles(src));
+  EXPECT_FALSE(exists(root + "/card/emulator_config"));
+}
+
+// Two emulators were being moved; only one is this time. The other's copies are still known.
+TEST_F(CutMove, TheMarkerKeepsWhatALaterMoveLeavesOut) {
+  const std::vector<Pair> both = {emuPair(src, "one", 1), emuPair(small, "two", 2)};
+  const std::string one = root + "/card/emulator_config/one", two = root + "/card/emulator_config/two";
+  cutMove(both);
+  tear(one + "/a.sav");
+  tear(two + "/a.sav");
+  Hooks h = markHooks();
+  h.groupsApart = true;
+  EXPECT_TRUE(run({both[0]}, h).committed);
+  EXPECT_EQ("AAAA", get(one + "/a.sav"));
+  EXPECT_TRUE(exists(marker()));
+  // The first one's files are the card's own now: a new original with their name does not win.
+  put(src + "/a.sav", "fresh default");
+  Hooks h2 = markHooks();
+  h2.groupsApart = true;
+  const Result r = run(both, h2);
+  EXPECT_TRUE(r.committed);
+  EXPECT_EQ("AAAA", get(one + "/a.sav"));
+  EXPECT_EQ("AAAA", get(two + "/a.sav"));
+  ASSERT_EQ(1u, r.conflicts.size());
+  EXPECT_EQ("fresh default", get(r.conflicts[0].backup));
+  EXPECT_FALSE(exists(marker()));
+}
+
+TEST_F(CutMove, TheCopiesTimeIsNoOtherFilesTime) {
+  const int64_t now = (int64_t)time(nullptr);
+  std::set<int64_t> there;
+  for (int i = 0; i < 40; i++) {   // the card's own files, one each second around the time it would take
+    const std::string name = "/own" + std::to_string(i);
+    put(src + name, "internal");
+    put(card + name, "card's");
+    setTime(card + name, now - 80 + i);
+    there.insert(now - 80 + i);
+  }
+  const Result r = run({movePair()}, markHooks());
+  EXPECT_TRUE(r.committed);
+  EXPECT_EQ(0u, there.count(timeOf(card + "/a.sav")));
+  EXPECT_EQ(timeOf(card + "/a.sav"), timeOf(card + "/sub/b.sav"));
+  EXPECT_LT(timeOf(card + "/a.sav"), now);
+}
+
+// ---- a cancel does not wait for a big file ----
+
+TEST_F(FileJob, ACancelStopsABigFilePartWay) {
+  put(src + "/big.iso", std::string(16 << 20, 'i'));
+  Hooks h = testHooks();
+  h.copyThreads = 1;
+  std::atomic<bool> bigStarted{false};
+  std::atomic<int> bigWrites{0};
+  h.cancelled = [&]() { return bigStarted.load(); };
+  h.io.write = [&](int fd, const void* b, size_t n) -> ssize_t {
+    if (endsWith(fdPath(fd), "/big.iso.nanocopy")) {   // 64 of them, 20 ms each: over a second in all
+      bigStarted = true;
+      bigWrites++;
+      usleep(20000);
+    }
+    return write(fd, b, n);
+  };
+  const Result r = run({movePair()}, h);
+  EXPECT_FALSE(r.committed);
+  EXPECT_EQ(0, r.counters.fail);   // given up, not failed
+  EXPECT_TRUE(r.counters.error.empty()) << r.counters.error;
+  EXPECT_LT(bigWrites, 64);
+  EXPECT_EQ(4, countFiles(src));
+  EXPECT_EQ(0, countFiles(root + "/card"));
+}
+
 // ---- settings files that change with the move ----
 
 TEST_F(FileJob, ASettingsFileRewrittenForTheCardIsNotAMissingCopy) {
