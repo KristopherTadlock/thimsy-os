@@ -22,6 +22,7 @@
  *
  *   PNG    libpng 1.6 (its simplified API)          JPEG  libjpeg (libjpeg-turbo), EXIF orientation
  *   WebP   libwebp, animated through libwebpdemux    GIF   giflib 5, animated, composited
+ *          (a still one with its EXIF orientation)
  *   AVIF   libavif, stills and sequences             HEIF  FFmpeg, stills (the first picture)
  *   BMP    read by the shim: uncompressed only, opaque
  *   Anything else: ANDROID_IMAGE_DECODER_UNSUPPORTED_FORMAT.
