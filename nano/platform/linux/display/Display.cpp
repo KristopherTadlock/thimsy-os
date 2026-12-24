@@ -190,6 +190,7 @@ class LinuxDisplay : public nanoplat::Display {
             }));
         // The live retarget (followRoute): a new output named, or the wake a move waits for.
         observers_.push_back(nanocompat::addPropertyObserver(kOutputKey, [this](std::string_view, std::string_view) {
+            if (asleep_.load()) leftAsleep_.store(true);
             routePending_.store(true);
             android::FrameFlag::wake();
         }));
@@ -201,6 +202,7 @@ class LinuxDisplay : public nanoplat::Display {
         }));
         observers_.push_back(nanocompat::addPropertyObserver(
             kPowerStateKey, [this](std::string_view, std::string_view value) {
+                asleep_.store(value == "sleeping");
                 if (value != "sleeping" && routePending_.load()) android::FrameFlag::wake();
             }));
     }
@@ -304,6 +306,7 @@ class LinuxDisplay : public nanoplat::Display {
         // The output the session names now: the one Nano left, or another named meanwhile (a dock
         // during a game, or the live retarget, followRoute).
         routePending_.store(false);
+        leftAsleep_.store(false);
         const std::string before = shownNow();
         const int turnBefore = homeTurn_;
         const std::string named = namedOutput();
@@ -370,8 +373,11 @@ class LinuxDisplay : public nanoplat::Display {
         if (prop(kPowerStateKey) == "sleeping") return false;  // kept for the wake
         routePending_.store(false);
         const std::string named = namedOutput();
-        // Named again (or back) before the move: nothing to do, unless it is a monitor that did not light.
-        if (named == output_ && (named.empty() || onOutput_)) return false;
+        // Named again (or back) before the move: nothing to do, unless it is a monitor that did not light,
+        // or one that went and came back while the device slept: it can be another (the device moved to the
+        // TV's dock), which the mode of the one before may leave black.
+        const bool replugged = leftAsleep_.exchange(false);
+        if (named == output_ && (named.empty() || (onOutput_ && !replugged))) return false;
         outputRetried_ = !asked;  // the one try the clock gives; what the session writes gives a new one
         retryAtMs_ = 0;
         ALOGI("output: moving from %s to %s", shownNow().c_str(), named.empty() ? kPanelOutput : named.c_str());
@@ -729,6 +735,8 @@ class LinuxDisplay : public nanoplat::Display {
     int homeTurnLogged_ = 0;
     int homeTurn_ = 0;   // applyRotation's turn, published as kHomeTurnKey
     std::atomic<bool> routePending_{false};  // another output named since the last splash (followRoute)
+    std::atomic<bool> asleep_{false};        // kPowerStateKey reads "sleeping"
+    std::atomic<bool> leftAsleep_{false};    // the output changed while asleep_, not followed yet
     std::string output_;       // the connector the session named at start; "" for the panels
     bool onOutput_ = false;    // that connector is lit (else the panels are)
     // Render thread only: when a monitor that did not light is tried again (0: not), and that it was.
