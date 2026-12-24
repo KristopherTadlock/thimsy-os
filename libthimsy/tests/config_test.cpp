@@ -664,7 +664,8 @@ TEST(Secrets, KeysThatLookSecretAreRedacted) {
     for (const char* k : {"persist.gammaos.scraper.ssdevid", "persist.gammaos.scraper.ssdevpw",
                           "persist.gammaos.scraper.sspassword", "persist.thimsy.share.smb_pw",
                           "persist.thimsy.wifi.psk", "persist.x.api_TOKEN", "sys.x.Secret",
-                          "persist.x.apikey", "persist.x.credentials"}) {
+                          "persist.x.apikey", "persist.x.credentials", "persist.gammaos.scraper.sspass",
+                          "persist.gammaos.scraper.tgdbkey", "persist.gammaos.share.0.pass"}) {
         SCOPED_TRACE(k);
         EXPECT_TRUE(thimsy::isSecretKey(k));
         EXPECT_EQ(thimsy::redactValue(k, "hunter2"), "<redacted>");

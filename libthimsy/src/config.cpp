@@ -138,7 +138,8 @@ bool isSecretKey(std::string_view key) {
     for (char& c : lower) {
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
     }
-    static const char* const kWords[] = {"pw", "pass", "token", "secret", "ssdev", "psk", "apikey", "credential"};
+    static const char* const kWords[] = {"pw",  "pass",   "token",   "secret",    "ssdev",
+                                         "psk", "apikey", "tgdbkey", "credential"};
     for (const char* w : kWords) {
         if (lower.find(w) != std::string::npos) return true;
     }

@@ -52,7 +52,8 @@ constexpr size_t kMaxPersistFileBytes = 1u << 20;
 constexpr size_t kMaxKeyFileBytes = 64u << 10;
 
 // Keys whose values must not be printed: their lower-cased name contains "pw", "pass", "token",
-// "secret", "ssdev", "psk", "apikey" or "credential". Errs on the side of redacting.
+// "secret", "ssdev", "psk", "apikey", "tgdbkey" (the user's TheGamesDB key) or "credential". Errs on
+// the side of redacting.
 bool isSecretKey(std::string_view key);
 
 // The mode of a runtime key's file (not persist.*, not ro.*): 0660, or 0640 for a secret key, which
