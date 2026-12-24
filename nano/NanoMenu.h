@@ -1373,7 +1373,7 @@ private:
     int mTouchOnlyProp = -1;             // last value written to sys.gammaos.nano.touch_only
     uint32_t mFocusNoticeCount = 0;
     // True on a physical dual-screen device (e.g. RG DS): physical display count > 1, cached.
-    bool hasSecondaryDisplay();
+    bool hasSecondaryDisplay() const;
     std::string mLastOrientToken;                 // last force_orientation we wrote
     std::map<std::string,std::string> mAppOrient; // package -> orientation override
     bool mAppOrientLoaded = false;
@@ -1621,7 +1621,7 @@ private:
     int mOverlayRotation = 0;
     uint32_t mAppliedLayerStack; // GammaOS: last layer stack applied to the nano surface
     std::vector<sp<IBinder>> mSecondaryDisplayTokens; // GammaOS: secondary display tokens
-    int mDualScreenCache = -1;                         // -1 unknown, 0 single, 1 dual (physical display count > 1)
+    mutable int mDualScreenCache = -1;                         // -1 unknown, 0 single, 1 dual (physical display count > 1)
     std::vector<sp<SurfaceControl>> mSecondaryWallpaperControls; // GammaOS: wallpaper on secondaries
     std::vector<EGLSurface> mSecondaryEglSurfaces; // GammaOS: EGL surfaces for secondary wallpaper
     std::vector<sp<Surface>> mSecondarySurfaces; // GammaOS: keep refs alive
@@ -6844,6 +6844,8 @@ private:
     void   ccLaunchBottomApp(const std::string& pkg);  // launch on the bottom panel (or dual-stack branch)
     void   ccPollBottomAppExit();          // watch the launched bottom app; clear + return to CC on exit
     void   ccEndBottomApp(bool stopApp);   // tear down bottom-app state (force-stop optional), restore drop_input
+    void   ccCloseBottomApp();             // the CC has ended: close the app opened from it, unless it is the main app now
+    void   ccSwitchedOffTick();            // overlay up: the switch went off, so close the app opened from the CC
     bool   ccDrainBottomTouch();           // drain the BOTTOM digitizer; true if a touch-DOWN occurred this poll
     void   ccTouchResync();                // the CC's bottom-digitizer contacts as the device holds them now
     bool   ccPollTopTapDown();             // drain the TOP digitizer (gt9xx-1); true if a touch-DOWN occurred

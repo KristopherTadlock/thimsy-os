@@ -2556,7 +2556,7 @@ bool NanoMenu::threadLoop() {
             // !mOverlayShown block below, so the CC teardown inside it is skipped. If the CC had slept the
             // bottom panel, restore its backlight here so the raised overlay is not left on a dark panel;
             // idempotent (ccRestoreBacklightIfSlept early-returns once settled), and re-arm the idle timer.
-            if (mOverlayShown) { ccRestoreBacklightIfSlept(); mCcActiveSeeded = false; }
+            if (mOverlayShown) { ccRestoreBacklightIfSlept(); mCcActiveSeeded = false; ccSwitchedOffTick(); }
             if (!mOverlayShown) {
                 // Parked, this branch never reaches pollInput, where the menu feed is polled: the
                 // game's pad, silenced while the menu was up, is let go here (Linux: padd's lease
@@ -2901,9 +2901,10 @@ bool NanoMenu::threadLoop() {
                 // is off-thread and idempotent.
                 // The menu being raised this very moment is no such end: the app stays. And where the
                 // game runs on (the Control Centre was switched off in the Quick Menu, or another game
-                // took its place), it keeps its buttons and touches, which ccEndBottomApp took from it.
+                // took its place), it keeps its buttons and touches, which ccEndBottomApp took from it,
+                // and it is not stopped when it is that same app (ccCloseBottomApp).
                 if (!mCcBottomApp.empty() && !property_get_bool("sys.gammaos.nano.show_overlay", false)) {
-                    ccEndBottomApp(true);
+                    ccCloseBottomApp();
                     if (property_get_bool("sys.gammaos.nano.app_launched", false))
                         property_set("sys.gammaos.nano.drop_input", "0");
                 }

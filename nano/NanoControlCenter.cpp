@@ -1320,6 +1320,14 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
     ccDrainBottomTouch();
 }
 
+void NanoMenu::ccCloseBottomApp() {
+    if (mCcBottomApp.empty()) return;
+    char mainApp[PROPERTY_VALUE_MAX] = {};
+    property_get("sys.gammaos.nano.launch_app", mainApp, "");
+    ccEndBottomApp(nanocc::stopsBottomApp(mCcBottomApp, mainApp,
+                                          property_get_bool("sys.gammaos.nano.app_launched", false)));
+}
+
 // Read and DISCARD everything pending on the bottom digitizer while a bottom app owns the panel. The
 // park loop skips ccPollTouch() during an app session, so without this the evdev fd backlog (each open
 // fd has its own kernel buffer) would accumulate for the whole session and replay through ccTouchFrame
@@ -1872,16 +1880,9 @@ void NanoMenu::ccUpdateSleep() {
     writeSysfsInt(ccBlBri(true), target);
 }
 
-// The control center shows while: the feature prop is on, this is the resident overlay instance,
-// the overlay menu is NOT up (that takes the whole screen), an app IS launched, the device is
-// dual-screen, and the launched app is NOT a dual-stack app (those already use the bottom panel
-// themselves). Works in BOTH the XMB and the DSi themes: the DSi bottom carousel only shows while
-// the overlay is up (show_overlay=1), which the show_overlay gate below already excludes, so the
-// bottom panel is free for the dashboard during app play in either theme.
-bool NanoMenu::controlCenterActive() {
-    if (!mOverlayMode) return false;
-    // The switch (Settings > Thimsy Toolbox > Control Centre), read live: the home's Settings and the Quick
-    // Menu's are two processes, and either may turn it. Its serial tells a change without a read by name.
+// The switch (Settings > Thimsy Toolbox > Control Centre), read live: the home's Settings and the Quick
+// Menu's are two processes, and either may turn it. Its serial tells a change without a read by name.
+static bool ccSwitchOn() {
     static const prop_info* sOnPi = nullptr;
     static uint32_t sOnSerial = 0;
     static bool sOnRead = false, sOn = false;
@@ -1893,7 +1894,28 @@ bool NanoMenu::controlCenterActive() {
         sOnSerial = serial;
         sOn = property_get_bool("persist.gammaos.nano.ps3xmb.controlcenter", false);
     }
-    if (!sOn) return false;
+    return sOn;
+}
+
+// The overlay is up, over a game or as the home, where the parked loop's end of the Control Center does not
+// run. Switched off here, the app opened from it is closed now: left for later, it would be closed once
+// the next game is in front, and that may be the same app.
+void NanoMenu::ccSwitchedOffTick() {
+    if (mCcBottomApp.empty() || ccSwitchOn()) return;
+    const bool dropped = property_get_bool("sys.gammaos.nano.drop_input", false);
+    ccCloseBottomApp();
+    if (!dropped) property_set("sys.gammaos.nano.drop_input", "0");   // the menu that is up decides it
+}
+
+// The control center shows while: the feature prop is on, this is the resident overlay instance,
+// the overlay menu is NOT up (that takes the whole screen), an app IS launched, the device is
+// dual-screen, and the launched app is NOT a dual-stack app (those already use the bottom panel
+// themselves). Works in BOTH the XMB and the DSi themes: the DSi bottom carousel only shows while
+// the overlay is up (show_overlay=1), which the show_overlay gate below already excludes, so the
+// bottom panel is free for the dashboard during app play in either theme.
+bool NanoMenu::controlCenterActive() {
+    if (!mOverlayMode) return false;
+    if (!ccSwitchOn()) return false;
     if (!nanoplat::get().has(nanoplat::Cap::ControlCenter)) return false;   // CU-DUAL-PANEL-3
     if (property_get_bool("sys.gammaos.nano.show_overlay", false)) return false;
     if (!property_get_bool("sys.gammaos.nano.app_launched", false)) return false;

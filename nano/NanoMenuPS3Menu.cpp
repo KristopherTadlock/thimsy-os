@@ -954,14 +954,16 @@ bool NanoMenu::themeSettingRowVisible(const char* name) const {
     if (is("Menu Music")) return mNdsTheme;
     // The bottom-panel PSP clock (and its FPS readout) + the bottom custom wallpaper only exist on
     // a physical dual-screen device (e.g. RG DS); their own descriptions say single-screen devices
-    // ignore them. Hide them on a single-panel device in every theme. mNdsHadSecondary latches true
-    // once a secondary panel has been seen (const-safe here, unlike hasSecondaryDisplay()).
-    if (is("Bottom Clock") || is("Bottom Clock FPS") || is("Bottom Wallpaper")) return mNdsHadSecondary;
+    // ignore them. Hide them on a single-panel device in every theme. mNdsHadSecondary is only set
+    // in the DSi theme (in Dual Screen too), so the device itself is asked first.
+    if (is("Bottom Clock") || is("Bottom Clock FPS") || is("Bottom Wallpaper"))
+        return hasSecondaryDisplay() || mNdsHadSecondary;
     // Screen Calibration drives the RK356x display controller of the RG DS and RG DS Plus.
     if (is("Screen Calibration")) return screencal::supported();
-    // The Control Centre lives on the dual-screen bottom panel, so its switch and options only make sense there.
+    // The Control Centre lives on the dual-screen bottom panel, so its switch and options only make sense
+    // there: the same question as controlCenterActive's, in every theme, at the home and in the Quick Menu.
     if (is("Control Centre") || is("Control Centre Double Tap") || is("Control Centre Timeout"))
-        return mNdsHadSecondary && nanoplat::get().has(nanoplat::Cap::ControlCenter);   // CU-DUAL-PANEL-3
+        return hasSecondaryDisplay() && nanoplat::get().has(nanoplat::Cap::ControlCenter);   // CU-DUAL-PANEL-3
     if (is("Settings Theme") || is("ES-DE Media Folder")) return mEsdeTheme || mEsdeSettingsMinima;
     // The swivel/slide sensor settings, hidden on a device that has no slide: the build says so
     // (ro.gammaos.nano.no_slide, Android) or the platform has no slide switch to act on them
