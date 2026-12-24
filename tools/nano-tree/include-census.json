@@ -971,7 +971,8 @@
     "nano:NanoFileJob.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
-    "shim:compat/include/utils/Log.h"
+    "shim:compat/include/utils/Log.h",
+    "shim:compat/include/utils/SystemClock.h"
    ]
   },
   "NanoMenuHakux.cpp": {

@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include <string>
+#include <vector>
 
 #include "nano_test_fs.h"
 
@@ -131,4 +132,44 @@ TEST(FileExplorerRules, WhatIsGoneIsNotPasted) {
     TempDir t("fexp");
     std::string dst;
     EXPECT_EQ(Paste::Gone, fexp::planPaste(t / "gone", t.path(), false, &dst));
+}
+
+// The share is read-only: every file is tried, and the delete is not called done.
+TEST(FileExplorerRules, ADeleteOnAShareThatFailsSaysSo) {
+    fexp::ShareDelete job;
+    job.paths = {"a", "b", "c"};
+    std::vector<std::string> tried;
+    fexp::runShareDelete(&job, [&](const std::string& p) { tried.push_back(p); return p != "b"; }, []() -> int64_t { return 0; });
+    EXPECT_EQ(job.paths, tried);
+    EXPECT_TRUE(job.done.load());
+    EXPECT_FALSE(job.ok);
+}
+
+// A long delete that gets on is waited for; one whose files only fail, each after a wait, is not.
+TEST(FileExplorerRules, ADeleteOnAShareIsWaitedForWhileFilesGo) {
+    fexp::ShareDelete job;
+    job.paths = {"a", "b", "c"};
+    int64_t now = 1000;
+    job.goneMs.store(now);
+    std::vector<bool> stuck;
+    fexp::runShareDelete(&job, [&](const std::string& p) {
+        now += 20000;
+        stuck.push_back(fexp::shareDeleteStuck(job, now));
+        return p == "a";
+    }, [&]() -> int64_t { return now; });
+    EXPECT_EQ((std::vector<bool>{false, false, true}), stuck);   // 20 s, 20 s after a went, 40 s after it
+}
+
+TEST(FileExplorerRules, ADeleteGivenUpLeavesTheRest) {
+    fexp::ShareDelete job;
+    job.paths = {"a", "b", "c"};
+    std::vector<std::string> tried;
+    fexp::runShareDelete(&job, [&](const std::string& p) {
+        tried.push_back(p);
+        job.stop.store(true);   // the menu gave up while the server did not answer for this one
+        return true;
+    }, []() -> int64_t { return 0; });
+    EXPECT_EQ(std::vector<std::string>{"a"}, tried);
+    EXPECT_TRUE(job.done.load());
+    EXPECT_FALSE(job.ok);
 }

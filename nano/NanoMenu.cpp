@@ -4779,12 +4779,12 @@ void NanoMenu::paceWait(int ms) {
 }
 
 // Work in flight whose result is picked up by a tick inside render(): a copy, scrape or move job,
-// a File Explorer operation, a folder listing, the ES-DE bulk add or theme download, the BIOS
-// installer, the setup's background deletion, the video auto-thumbnails, and the screens that poll
-// while open (Network Shares, Syncthing, App Information).
+// a File Explorer operation, media being deleted on a share, a folder listing, the ES-DE bulk add or
+// theme download, the BIOS installer, the setup's background deletion, the video auto-thumbnails, and
+// the screens that poll while open (Network Shares, Syncthing, App Information).
 bool NanoMenu::frameTicksPending() {
     { std::lock_guard<std::mutex> lk(mScrapeMutex); if (mScrapeRunning) return true; }
-    if (mFeOp || mBulkAddScanning.load() || mEsdeDl->fetching.load() || mEsdeDl->installing.load() || biosWorkerBusy()
+    if (mFeOp || mFeRemoteJob || mBulkAddScanning.load() || mEsdeDl->fetching.load() || mEsdeDl->installing.load() || biosWorkerBusy()
         || sdAutoDeleting()) return true;
     if ((mVidThumbState != VT_IDLE || mVidThumbQIdx < mVidThumbQueue.size()) && !videoThumbContended()) return true;
     if (fbWaiting()) return true;

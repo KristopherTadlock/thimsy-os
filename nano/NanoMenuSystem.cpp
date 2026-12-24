@@ -370,8 +370,9 @@ bool NanoMenu::isLaunchReady() const {
         return false;
     // Condition 3: no BIOS install running (a launch hand-off ends this process, and the worker with it).
     if (mBios->running.load()) return false;
-    // Condition 4: no File Explorer operation running (the same: a half-written zip or file).
-    if (mFeOp) return false;
+    // Condition 4: no File Explorer operation running (the same: a half-written zip or file), and no media
+    // being deleted on a network share (what is left would stay, without a word).
+    if (mFeOp || mFeRemoteJob) return false;
     // Condition 5: no microSD card being adopted (emulator files moving under the emulators).
     if (emuSdAdopting()) return false;
     // Condition 6: no emulator files moving, in this Nano or the other.
@@ -425,7 +426,7 @@ void NanoMenu::showLaunchBusyToast() {
         mLaunchPending = false;
         return;
     }
-    if (mFeOp) {   // likewise only said: a copy or extract can take minutes
+    if (mFeOp || mFeRemoteJob) {   // likewise only said: a copy or extract can take minutes
         mBusyLine1 = trDyn("A file operation is running. Try again when it finishes.");
         mLaunchPending = false;
         return;

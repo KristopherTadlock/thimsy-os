@@ -128,6 +128,7 @@ struct NanoBmapUi;   // NanoMenuButtonMap.cpp
 namespace bmap { struct MenuFocus; struct DeviceId; }
 namespace typec { struct View; }   // NanoTypec.h
 namespace orienttoken { struct Inputs; }   // NanoOrientToken.h
+namespace fexp { struct ShareDelete; }   // NanoFileExplorerRules.h
 
 // FrameFlag (the "something to draw" flag that wakes the render loop) is in NanoFrameFlag.h.
 
@@ -4792,12 +4793,13 @@ private:
     struct FeInfo { std::atomic<bool> done{false}; std::string shown, body; };
     std::shared_ptr<FeInfo> mFeInfo;
     void feInfoTick();
-    // nanoRemovePath's deletes on a network share: one worker at a time, the rest waits in mFeRemoteDel.
-    struct FeRemoteDel { std::atomic<bool> done{false}; bool ok = false; };
-    std::shared_ptr<FeRemoteDel> mFeRemoteJob;
+    // mediaRemove's deletes on a network share: one worker at a time (non-null = busy, as mFeOp), the rest
+    // waits in mFeRemoteDel.
+    std::shared_ptr<fexp::ShareDelete> mFeRemoteJob;
     std::vector<std::string> mFeRemoteDel;
     void feRemoteDelStart();
     void feRemoteDelTick();
+    bool feRemoteDeletes(const std::function<bool(const std::string&)>& on) const;   // one for which on is true
     // Archive browsing: inside an archive mFeBrowsePath is "<archive path>/<dir inside it>" and the
     // rows come from mFeArcIndex, which a worker reads (FeArcLoad) as fbRequestListing does for folders.
     struct FeArcLoad { std::atomic<bool> done{false}; std::string path; nanoarc::Index index; };
@@ -4824,7 +4826,8 @@ private:
     bool feBack();                              // Circle: up one dir if not at root; true = handled, false = pop
     void feAction(const std::string& act);      // dispatch a side-menu action (fecopy/femove/...)
     void feStartOp(int kind, const std::string& src, const std::string& dst);  // spawn the async worker
-    bool nanoRemovePath(const std::string& p);  // real recursive delete for the media menus (on a share: started)
+    bool nanoRemovePath(const std::string& p);  // real recursive delete; true: it is gone
+    void mediaRemove(const std::vector<std::string>& paths);  // the same for the media menus; on a share by a worker
     void mediaDeleteConfirm(const std::string& title, const std::string& body);  // Cancel/Delete confirm (dialog themeKey 43)
     void mediaCopyToClipboard(const std::string& name);  // stash to the FE clipboard, open the File Explorer, tell the user
     void feTick();                              // per-frame: reap a finished worker, refresh, result dialog

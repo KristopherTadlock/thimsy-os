@@ -15,17 +15,19 @@
  */
 
 // The File Explorer's rules that keep a player's files safe (NanoMenuFileExplorer.cpp), without the menu:
-// which rows are a whole drive, and where a paste goes or why it does not. No Android headers, so the host
-// tests run them.
+// which rows are a whole drive, where a paste goes or why it does not, and deletes on a network share. No
+// Android headers, so the host tests run them.
 #pragma once
 
 #include <limits.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 
 #include <algorithm>
+#include <atomic>
 #include <functional>
 #include <string>
 #include <vector>
@@ -150,6 +152,32 @@ inline Paste planPaste(const std::string& src, const std::string& dir, bool move
     }
     *dst = freeName(join(dir, baseName(src)));
     return dst->empty() ? Paste::NoName : Paste::Ok;
+}
+
+// Files deleted on a network share by a worker, as the server may not answer. Starting a game and an edit
+// of the share wait for it, as for any file operation, but not for ever: it is given up once no file has
+// gone for kShareDeleteStuckMs.
+constexpr int64_t kShareDeleteStuckMs = 30000;
+struct ShareDelete {
+    std::vector<std::string> paths;      // set, with goneMs, before the worker starts
+    std::atomic<int64_t> goneMs{0};      // when a file last went (at first: when it started)
+    std::atomic<bool> stop{false};       // given up: the files not begun stay
+    std::atomic<bool> done{false};
+    bool ok = false;                     // every file went; written before done
+};
+inline void runShareDelete(ShareDelete* job, const std::function<bool(const std::string&)>& remove,
+                           const std::function<int64_t()>& nowMs) {
+    bool ok = true;
+    for (const std::string& p : job->paths) {
+        if (job->stop.load()) { ok = false; break; }
+        if (remove(p)) job->goneMs.store(nowMs());
+        else ok = false;
+    }
+    job->ok = ok;
+    job->done.store(true, std::memory_order_release);
+}
+inline bool shareDeleteStuck(const ShareDelete& job, int64_t nowMs) {
+    return nowMs - job.goneMs.load() >= kShareDeleteStuckMs;
 }
 
 }  // namespace fexp

@@ -13851,7 +13851,7 @@ void NanoMenu::applyThemeSetting(int themeKey, int sel) {
                     // for real, drop it from the in-memory library so the column reflects it, and
                     // kick a rescan to reconcile the rest.
             if (sel == 1 && !mMediaDelPaths.empty()) {
-                for (const std::string& p : mMediaDelPaths) nanoRemovePath(p);
+                mediaRemove(mMediaDelPaths);
                 // Remove the deleted paths from the in-memory library NOW. The async rescan only
                 // drains + rebuilds the columns at the fully-settled XMB root (NanoMenu.cpp), which
                 // a delete made from a submenu/player never reaches in time, so the row lingered.

@@ -40,6 +40,7 @@
 #include <memory>
 #include <thread>
 #include <utils/Log.h>
+#include <utils/SystemClock.h>   // uptimeMillis
 
 namespace android {
 
@@ -366,41 +367,53 @@ void NanoMenu::feArcLoadTick() {
 // Public wrapper so the media option menus (video/photo/music Delete) can perform a real
 // delete through the exact recursive remove the file manager uses - handles a single file or
 // a directory tree, on the FUSE /storage mount or a raw /data/media path (nano runs as root).
-// What is on a network share goes on a worker, as its server may not answer: true then means
-// asked for, and feRemoteDelTick says when it failed and scans the libraries again.
+// True only when it is gone: the music player takes the track out of the playlists on that.
 bool NanoMenu::nanoRemovePath(const std::string& p) {
     if (p.empty()) return false;
-    if (sdOnShare(p, mountedShareNames())) {
-        mFeRemoteDel.push_back(p);
-        if (!mFeRemoteJob) feRemoteDelStart();
-        return true;
-    }
     return nanofilejob::treeRemove(p);
 }
 
+// The same for the files of the media menus' delete question. What is on a network share goes on a
+// worker, as its server may not answer; feRemoteDelTick says when that failed and scans again.
+void NanoMenu::mediaRemove(const std::vector<std::string>& paths) {
+    const std::vector<std::string> shares = mountedShareNames();
+    for (const std::string& p : paths) {
+        if (sdOnShare(p, shares)) mFeRemoteDel.push_back(p);
+        else nanoRemovePath(p);
+    }
+    if (!mFeRemoteJob && !mFeRemoteDel.empty()) feRemoteDelStart();
+}
+
 void NanoMenu::feRemoteDelStart() {
-    auto job = std::make_shared<FeRemoteDel>();
+    auto job = std::make_shared<fexp::ShareDelete>();
+    job->paths.swap(mFeRemoteDel);
+    job->goneMs.store(uptimeMillis());
     mFeRemoteJob = job;
-    std::thread([job, paths = std::move(mFeRemoteDel)]() {
-        bool ok = true;
-        for (const std::string& p : paths) if (!nanofilejob::treeRemove(p)) ok = false;
-        job->ok = ok;
-        job->done.store(true, std::memory_order_release);
+    std::thread([job]() {
+        fexp::runShareDelete(job.get(), nanofilejob::treeRemove, []() -> int64_t { return uptimeMillis(); });
         FrameFlag::wake();   // feRemoteDelTick reaps it on the next frame
     }).detach();
-    mFeRemoteDel.clear();
+}
+
+bool NanoMenu::feRemoteDeletes(const std::function<bool(const std::string&)>& on) const {
+    return (mFeRemoteJob && std::any_of(mFeRemoteJob->paths.begin(), mFeRemoteJob->paths.end(), on))
+           || std::any_of(mFeRemoteDel.begin(), mFeRemoteDel.end(), on);
 }
 
 void NanoMenu::feRemoteDelTick() {
-    if (!mFeRemoteJob || !mFeRemoteJob->done.load(std::memory_order_acquire)) return;
-    const bool ok = mFeRemoteJob->ok;
+    if (!mFeRemoteJob) return;
+    const bool done = mFeRemoteJob->done.load(std::memory_order_acquire);
+    if (!done) {
+        if (!fexp::shareDeleteStuck(*mFeRemoteJob, uptimeMillis())) return;
+        mFeRemoteJob->stop.store(true);   // the server is gone: games and the share's settings wait no longer
+    }
+    const bool ok = done && mFeRemoteJob->ok;
     mFeRemoteJob.reset();
     if (!ok) photoShowBanner(trDyn("Delete failed."));
     if (!mFeRemoteDel.empty()) { feRemoteDelStart(); return; }   // more was deleted meanwhile
     // The scan the delete asked for may have seen the files still there, or a failed one is back.
     if (mVideoLoaded) videoScanAsync();
     if (mPhotoLoaded) photoScanAsync();
-    if (mMusicLoaded) musicScanAsync();
 }
 
 void NanoMenu::feOpen() {
