@@ -283,6 +283,7 @@ NanoMenu::~NanoMenu() {
     // already in force by this point.
     mpStopArtWorker();
     musicWriterFinish();   // a playlist changed just before the exit is written
+    ambianceRest();        // the thread that may still be opening it uses this menu
     // The detached workers waiting on this object's condition variables: ended before those go, which
     // on Linux waits for the last waiter (NanoWorkerExit.h). Idle ones end at once; one in the middle
     // of a job is given 300 ms and ends with the process.
@@ -3238,6 +3239,7 @@ bool NanoMenu::threadLoop() {
                 // full-screen on the home, but never let a codec/worker/surface linger behind
                 // a foreground app). Idempotent.
                 videoHardFree();
+                ambianceRest();        // nor the DSi home's music play over it
                 scraperFreeBoxart();   // never let scraped cover textures linger behind an app
                 // Dual screen: the app's own Switch Screen presses are not for this home once it
                 // is back.
@@ -3481,12 +3483,11 @@ bool NanoMenu::threadLoop() {
             // overlay, but not the CPU clocks). Also fully close the home audio: the DSi
             // menu_ambiance BGM must NOT keep playing behind a dark screen, and a merely
             // paused (stop()) stream stays open, keeping AudioFlinger's mixer thread out
-            // of standby so it holds the AudioMix wakelock and blocks suspend. release()
-            // it (music player untouched); it reopens on demand.
+            // of standby so it holds the AudioMix wakelock and blocks suspend. ambianceRest()
+            // closes it (music player untouched); it reopens on demand.
             static bool sOvlPwrSave = false;
             if (screenOff && !sOvlPwrSave) {
-                if (mAmbiancePlaying) { mAmbiancePlayer.stop(); mAmbiancePlaying = false; }
-                if (!mAmbianceOpening) mAmbiancePlayer.release();
+                ambianceRest();
                 nanoScreenOffClock(); property_set("sys.gammaos.nano.screenoff", "1"); sOvlPwrSave = true;
             }
             else if (!screenOff && sOvlPwrSave) { property_set("sys.gammaos.nano.screenoff", "0"); nanoRestorePerfClock(); sOvlPwrSave = false; }
@@ -3549,11 +3550,10 @@ bool NanoMenu::threadLoop() {
                 // Fully close nano's home audio behind the dark panel. Stopping the
                 // ambiance only PAUSES its AAudio stream (it stays open) - a still-open
                 // output stream keeps AudioFlinger's mixer thread out of standby, so it
-                // holds the AudioMix wakelock and blocks suspend. release() it (the music
+                // holds the AudioMix wakelock and blocks suspend. Close it (the music
                 // player is left alone) so the thread standbys and the device can suspend;
                 // it reopens on wake via ndsAmbianceTick.
-                if (mAmbiancePlaying) { mAmbiancePlayer.stop(); mAmbiancePlaying = false; }
-                if (!mAmbianceOpening) mAmbiancePlayer.release();
+                ambianceRest();
                 nanoScreenOffClock(); property_set("sys.gammaos.nano.screenoff", "1"); sSfPwrSave = true;
             }
             else if (!screenOff && sSfPwrSave) { property_set("sys.gammaos.nano.screenoff", "0"); nanoRestorePerfClock(); sSfPwrSave = false; }

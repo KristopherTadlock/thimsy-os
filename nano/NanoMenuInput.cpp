@@ -1342,12 +1342,11 @@ bool NanoMenu::enterDrmSleep() {
     // codec/worker through standby just wastes power); tear it fully down before parking.
     videoHardFree();
     // The DSi home BGM (menu_ambiance) must NOT keep playing behind the blanked panel
-    // (user: suspend properly). Fully release it before parking, not just stop() it:
+    // (user: suspend properly). Fully close it before parking, not just stop() it:
     // a stop() only pauses the AAudio stream, which keeps AudioFlinger's mixer
     // thread out of standby so it holds the AudioMix wakelock and blocks the suspend
     // below. It reopens on demand; the home restarts the ambiance on wake.
-    if (mAmbiancePlaying) { mAmbiancePlayer.stop(); mAmbiancePlaying = false; }
-    if (!mAmbianceOpening) mAmbiancePlayer.release();
+    ambianceRest();
     // If music is actively playing, keep it playing with the screen off: blank the
     // panel but do NOT drive a full system suspend (which would freeze the decoder
     // and AAudio threads), and hold a kernel wakelock so the SoC stays up. The

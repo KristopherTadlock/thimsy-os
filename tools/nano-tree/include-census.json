@@ -833,6 +833,7 @@
     "nano:NanoManual.h",
     "nano:NanoMenuRowRules.h",
     "nano:NanoMenuSettingsTree.h",
+    "nano:NanoMenuSounds.h",
     "nano:NanoMonitorMode.h",
     "nano:NanoMoveGate.h",
     "nano:NanoNdsBanner.h",
@@ -6609,6 +6610,12 @@
     "nano:NanoMediaKeys.h"
    ]
   },
+  "test/unit/NanoMenuSounds_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoMenuSounds.h"
+   ]
+  },
   "test/unit/NanoMenuUtils_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10767,6 +10774,12 @@
    "needs": {}
   },
   "test/unit/NanoMediaKeys_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoMenuSounds_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

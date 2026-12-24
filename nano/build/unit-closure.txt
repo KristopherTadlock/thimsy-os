@@ -130,6 +130,7 @@ NanoMediaKeys_test	NanoJson.cpp	-
 menu_a_clock_test	-	-
 menu_a_remap_test	-	-
 menu_a_sys_test	-	-
+NanoMenuSounds_test	-	-
 NanoSvg_test	-	-
 NanoNetLists_test	-	-
 NanoOrientToken_test	NanoJson.cpp	-
