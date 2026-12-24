@@ -143,6 +143,15 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Sounds during the boot (R-275).** RG DS, TrimUI Brick or RG Vita Pro, cold boot. ES-DE theme: the startup sound is heard as the boot screen goes. ES-DE theme with
+  Startup Sound off: open the menu at once and keep moving the cursor: heard from the start, with a short gap at most, and the theme's own sounds afterwards. XMB theme: every
+  move is heard, and a game has sound afterwards. After a data wipe: early sounds are no louder than later ones. Cube: `cat /proc/asound/card0/id` contains "sprd".
+- [ ] **.avi films (R-273).** Android and Linux. An Xvid film over 1 GB at full length, also past the first GB; seek and Resume in step; a film with two sound tracks: switch
+  between them; an ordinary .avi starts in step. A still scene of 2 s, 10 s and 20 s: time and subtitles go on, no "Buffering"; seek into it while playing and while paused (its
+  own picture shows), then Play; pause inside it. A slide show, one picture every 15 s, with MP3 sound, to its end. Sound that ends a minute early: normal speed. A few KB of the
+  sound overwritten in the middle: the picture goes on and the sound comes back in time; after a seek past it there is sound (the same with .mp4). Pause .avi, .ts and .mp4 for
+  5 s: in step after. A two-hour recording that was cut off, without an index: it opens, the screen stays on for longer than its timeout, Back and sleep act at once. Linux:
+  Xvid with AAC sound, from the start and after a seek. The library shows each .avi's full length after the update. A slow card: no stutter.
 - [ ] **An emulator started by a button (R-272).** Linux: assign Launch App > Flycast to a button and start it with two pads: both play, in order. Set PPSSPP's Screen
   Orientation in Applications and start it by the button: it turns. Change it in the Quick Menu and start it again: the change is kept.
 - [ ] **One request for one change (R-271).** Linux: change Performance Mode once in the Quick Menu: the session's log shows one `perf:` request, not two. Let the device
