@@ -25,7 +25,8 @@
 // Output Resolution (NanoMenuMonitorMode.cpp, NanoMonitorMode.h) reads them as it reads Android's.
 // One answer is this file's own: keep, auto and forget say "error" when the store cannot be written
 // (a full card), where system_server, which outlives a game, goes on with what it has in memory.
-// And one pick: Auto runs a 1366 x 768 panel at its own size (monpolicy::roundedNativeMode).
+// And one pick: Auto runs a 1366 x 768 panel at its own size (monpolicy::roundedNativeMode), which list
+// gives as its native size.
 //
 // The firmware's framework keeps doing all of this itself; the firmware compiles this file and never
 // makes a Holder. Linux makes one in the home Nano (platform/linux/MonitorModes.cpp), which sets the

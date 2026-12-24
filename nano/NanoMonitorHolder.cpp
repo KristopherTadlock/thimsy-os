@@ -299,7 +299,9 @@ std::string Holder::listLocked() {
     if (const Mode* m = heldModeLocked(choiceLocked(nullptr, nullptr))) f.autoMode = *m;
     int nw = 0, nh = 0;
     if (monpolicy::nativeSize(monitor_.nativeWidth, monitor_.nativeHeight, &nw, &nh)) {
-        f.nativeWidth = nw;
+        const bool rounded = monpolicy::roundedNativeMode(monitor_.modes, platform_->dual(), platform_->uhd(),
+                                                          monitor_.nativeWidth, monitor_.nativeHeight) >= 0;
+        f.nativeWidth = rounded ? monitor_.nativeWidth : nw;
         f.nativeHeight = nh;
     }
     f.nativeAuto = !(!monitor_.key.empty() && store_.noNative.count(monitor_.key) > 0);

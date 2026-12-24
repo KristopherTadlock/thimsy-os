@@ -62,6 +62,7 @@ struct List {
     Mode autoMode;              // what Auto runs the monitor at
     int nativeWidth = 0;        // the monitor's native size from its EDID, cropped to 16:9 as Auto
     int nativeHeight = 0;       // uses it ("native WxH"); 0 when unknown ("native none")
+    bool nativeAuto = true;     // false: Auto skips the native size since a crash ("nativeauto off")
     Mode stored;                // invalid when none is stored
     std::vector<Mode> modes;    // the modes offered, largest first, then higher rate
 };
@@ -93,8 +94,15 @@ std::string entryLabel(const Mode& m);
 // modes of two as near); an entry without one is left out. current (invalid for none) is the mode
 // the user kept: when modes has it, it is its entry's choice, or, when it is no entry's (1080p at
 // 50 Hz, kept with an earlier build's Refresh Rate), a choice of its own in its place, so the
-// cursor can start on it. No other mode that is no entry's is a choice.
-std::vector<Mode> entryChoices(const std::vector<Mode>& modes, const Mode& current);
+// cursor can start on it. native (skippedNative's; invalid for none) is a choice in its place in the
+// same way. No other mode that is no entry's is a choice.
+std::vector<Mode> entryChoices(const std::vector<Mode>& modes, const Mode& current, const Mode& native = Mode());
+
+// The mode of modes Auto ran list's monitor at until a crash made it skip the native size: at that
+// size, the rate nearest 60 Hz, 50 Hz or more. Invalid while Auto takes the native size, and without
+// such a mode. Choosing it by hand is the only way back to it (OWNER_DECISIONS_43.md autores-8), and a
+// 1366 x 768 or 1680 x 1050 monitor's own mode is no entry's.
+Mode skippedNative(const std::vector<Mode>& modes, const List& list);
 
 // The index in choices of the mode matching current (sameMode, or with sizesOnly sameSize), -1 when
 // none does.

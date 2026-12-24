@@ -345,6 +345,13 @@ TEST(NanoMonitorHolder, A768pPanelRunsAtItsOwnSize) {
     next.start(false);
     next.connected(m);
     EXPECT_EQ(0, next.heldIndex());
+    next.activeChanged(next.heldIndex());
+    int status = -1;
+    // The list names the TV's own size, for Output Resolution to offer it; tried and kept, it is back.
+    EXPECT_NE(std::string::npos, run(next, "list", &status).find("\nnative 1366x768\nnativeauto off\n"));
+    EXPECT_EQ("trial 1366x768@59.79 15 1920x1080@60\n", tryOn(next, p, "1366 768 59.79", true, &status));
+    EXPECT_EQ("kept 1366x768@59.79\n", run(next, "keep", &status));
+    EXPECT_EQ("1366x768@59.79;user", next.propValue());
 
     FakePlatform kept;
     kept.store = "mode " + kKey + " 1280x720@60\n";
