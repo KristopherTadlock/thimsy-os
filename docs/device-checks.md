@@ -143,6 +143,11 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **The Quick Menu over a running game (R-179).** S922X: open and close it over a paused game; the picture returns and the game
+  goes on. RG ARC-D: with the menu open, unplug HDMI; the game is not left stopped and Home opens the menu. CPU Quick Menu
+  on: open and close it ten times over a game.
+- [ ] **Black Floor with a decimal comma (R-180).** System Language German, Black Frame Insertion on, Mode Layer, Black Floor 0.2, in
+  a RetroArch game and a PortMaster port: black refreshes are dark grey, not black, also after a change mid-game.
 - [ ] **File Transfer and links on an ext4 card (R-177).** A card with a link to a folder on another drive, opened from a PC: the
   link leads nowhere, a folder that holds such a link can be deleted without touching the other drive, and normal folders
   still copy both ways. The PC sleeps and wakes with the cable in: a card put in afterwards still appears on it.
