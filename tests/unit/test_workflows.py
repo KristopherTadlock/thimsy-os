@@ -39,6 +39,22 @@ class Workflows(unittest.TestCase):
                 with self.subTest(workflow=os.path.basename(path), job=name):
                     self.assertRegex(job, r"(?m)^    timeout-minutes: \d+$")
 
+    def test_a_hanging_engine_test_fails_its_job(self):
+        """GitHub counts a job that reaches its own time limit as cancelled, which does not hold the
+        packages back (below). So each step that runs the engine's tests ends first, by itself, and
+        leaves the job time for its other steps."""
+        engine = jobs_of(text_of(os.path.join(WORKFLOWS, "installer.yml")))["engine"]
+        limit = int(re.search(r"(?m)^    timeout-minutes: (\d+)$", engine).group(1))
+        tests = [step for step in steps_of(engine) if re.search(r"cargo test|/test_\w+\.py", step)]
+        self.assertTrue(tests)
+        total = 0
+        for step in tests:
+            with self.subTest(step=step.split("\n", 1)[0]):
+                own = re.search(r"(?m)^        timeout-minutes: (\d+)$", step)
+                self.assertTrue(own)
+                total += int(own.group(1))
+        self.assertLessEqual(total, limit - 20)   # the other steps' share
+
     def test_an_installer_upload_without_files_fails(self):
         jobs = jobs_of(text_of(os.path.join(WORKFLOWS, "installer.yml")))
         uploads = [(name, step) for name, job in jobs.items() for step in steps_of(job)

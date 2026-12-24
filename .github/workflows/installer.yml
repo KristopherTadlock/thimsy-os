@@ -96,15 +96,20 @@ jobs:
       - name: Clippy
         if: runner.os == 'Linux'
         run: cargo clippy --locked --all-targets -- -D warnings
+      # The test steps have limits of their own: a job that reaches its own limit counts as cancelled,
+      # like one without a Mac, and would not hold the packages back. A step that does fails the job.
       - name: apply_pack tests
         if: runner.os == 'Linux'
+        timeout-minutes: 10
         run: python3 -I ../tools/test_apply_pack.py
       - name: systems.yaml is current
         if: runner.os == 'Linux'
         run: python3 -I ../tools/gen_systems.py --check
       - name: Test
+        timeout-minutes: 30
         run: cargo test --workspace --locked
       - name: Test (with test hooks)
+        timeout-minutes: 30
         run: cargo test --workspace --locked --features test-hooks
       - name: Build
         # The shipped engine: release, from Cargo.lock, and without the
@@ -383,8 +388,9 @@ jobs:
   app:
     name: App (${{ matrix.os }})
     needs: [engine, tools-unix, tools-windows]
-    # A job that failed holds every package back. One that was cancelled for want of a free Mac holds
-    # back only the Mac's own: without this the Windows and Linux ones were skipped with it. (Each leg
+    # A job that failed holds every package back, a test that hangs included (its step's limit fails the
+    # job). One that was cancelled, for want of a free Mac or at the job's own limit, holds back only its
+    # own system's: without this the Windows and Linux ones were skipped with the Mac's. (Each leg
     # downloads its own system's engine and tools, and fails where they are missing.)
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') }}
     runs-on: ${{ matrix.os }}
