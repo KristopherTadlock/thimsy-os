@@ -322,7 +322,7 @@ std::string renderConf(const ConfInfo& info, const std::array<bool, kSlotCount>&
 // character. "" stays "".
 std::string confString(std::string_view s);
 
-// The gadget's serial number: a hash of the unit's serial (FNV-1a, 64 bits, 16 upper-case hex
+// The gadget's serial number: a hash of the unit's serial (FNV-1a's steps, 64 bits, 16 upper-case hex
 // digits), so a computer keeps one identity per unit without the chip's serial going to it. ""
 // for "" (no serial: the gadget has none).
 std::string serialFor(std::string_view unitSerial);

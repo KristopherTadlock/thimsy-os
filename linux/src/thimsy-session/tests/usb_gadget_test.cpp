@@ -323,6 +323,7 @@ TEST(UsbConf, TheSerialIsAHash) {
     EXPECT_EQ(a, serialFor(std::string("c3d9b8674f4b94f6") + '\0'));   // the device tree's NUL
     EXPECT_NE(a, serialFor("c3d9b8674f4b94f7"));
     EXPECT_EQ(a.find("c3d9"), std::string::npos);
+    EXPECT_EQ(a, "F01D8ECA70FDE889");   // written out: another value makes every unit new to its computers
     EXPECT_EQ(serialFor(""), "");
     EXPECT_EQ(serialFor(" \n"), "");
 }
@@ -454,6 +455,38 @@ TEST(UsbConnection, AResponderThatEndsIsStartedAgain) {
     k.c.started(0, k.t + retryDelay(1));   // it could not even start
     EXPECT_EQ(k.c.state(), "failed:start");
     EXPECT_EQ(k.c.nextDeadline(), k.t + retryDelay(1) + retryDelay(2));
+}
+
+// The likeliest failure on a new unit: the responder ends at its start, or the kernel refuses the bind.
+TEST(UsbConnection, AFailureBeforeTheBindIsTriedAgainToo) {
+    Connection c(true);
+    c.setReady(0);
+    c.setCable(Cable::Sdp, 0);
+    c.take();
+    c.started(500, 0);
+    c.exited(500, 50);   // never bound: nothing to unbind, no connection to report
+    EXPECT_TRUE(c.take().empty());
+    EXPECT_EQ(c.state(), "failed:responder");
+    c.tick(50 + retryDelay(1));
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::StartResponder}));
+
+    c.started(501, 2000);
+    c.tick(2000 + kBindFirstMs);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::Bind}));
+    c.bindDone(BindResult::Error, 2100);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::StopResponder}));
+    EXPECT_EQ(c.state(), "failed:bind");
+    EXPECT_EQ(c.nextDeadline(), 2100 + retryDelay(2));
+
+    // Unplugged and plugged in again: tried at once, and the back-off starts over.
+    c.setCable(Cable::None, 2200);
+    EXPECT_EQ(c.state(), "unplugged");
+    EXPECT_EQ(c.nextDeadline(), session::kNever);
+    c.setCable(Cable::Sdp, 2300);
+    EXPECT_EQ(c.take(), (std::vector<Act>{Act::StartResponder}));
+    c.started(-1, 2300);
+    EXPECT_EQ(c.state(), "failed:start");
+    EXPECT_EQ(c.nextDeadline(), 2300 + retryDelay(1));
 }
 
 TEST(UsbConnection, TransferOnRetriesAFailureNowAndKeepsAConnection) {
