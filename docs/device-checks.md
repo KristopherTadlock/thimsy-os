@@ -143,6 +143,14 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Syncthing options and device IDs (R-240).** Set Minimum Free Space to 5 GB in the web interface: the menu shows "5 GB", and confirming the empty
+  field keeps it. Type "0,5": 0.5%. Type "10 GB": the row stays as it was. Add Device with one wrong character: refused at once; Add Device again shows
+  the typed ID; cancel, open again: the field is empty. The right ID opens New Device.
+- [ ] **Second screen (R-239).** RG ARC with a monitor. Quick Menu on the second screen over a game, pull the cable: the menu appears on the main screen
+  with no old frame first. Pull the cable and put it back within a second: both screens show a picture again. Panel as the main screen, 1080p monitor as
+  the second: no doubled or missing columns.
+- [ ] **Quick Menu over a game (R-238).** RG ARC, on its own screen and on a 1080p TV: small text is as sharp at the right and bottom edges as at the left,
+  and as in the home. The log has no "finish shader" or "does not link" line.
 - [ ] **Arcade layouts (R-235).** FinalBurn Neo, `kof98/kof98.zip` started four times: A is on Y each time. MAME 2003-Plus: a core override with
   Fightstick, then kof98: Fightstick's own layout and no Thimsy `kof98.rmp`. Two fighters in a folder named after one of them, the other set to Core
   default, each started in turn: the first keeps the 6-Button layout, the second has the core's own. FinalBurn Neo ms5pcb, Neo Geo Layout Classic,
