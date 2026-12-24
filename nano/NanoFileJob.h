@@ -105,6 +105,9 @@ struct Hooks {
     std::function<bool()> stopPrograms;                                  // before copying; true: they were, look again
     std::function<void()> committed;                                     // past the copy: no cancelling it now
     std::function<bool(int group)> relocate;                             // point a group's program at the copy
+    // A copy relocate changes (a settings file that now names the new folders): another size than its
+    // original's does not mean it is not whole.
+    std::function<bool(int group, const std::string& dst)> rewrites;
     std::function<void(const std::string& path)> restorecon;             // a link just made
     std::function<std::string(const std::string&)> rawPath;              // a path by its backing mount
     // A move past its relocations flushes every drive (the programs' settings and links just changed):
@@ -173,7 +176,7 @@ std::string realParent(const std::string& p);   // its folder with links resolve
 // to its drive before it counts as done.
 bool treeCopy(const std::string& src, const std::string& dst, const CopyIo* io = nullptr);
 // The same, then what was copied is deleted from src (never through a link; what was left out, or
-// has no whole copy there any more, stays).
+// has no whole copy there any more or was written again meanwhile, stays).
 bool treeMove(const std::string& src, const std::string& dst, const CopyIo* io = nullptr);
 bool treeRemove(const std::string& p);   // never through a link
 // name in the folder dfd and everything under it, removed by descriptor (never through a link): for

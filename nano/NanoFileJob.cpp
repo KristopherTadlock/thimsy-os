@@ -183,8 +183,11 @@ bool linkFolder(std::string* path, const std::string& linkTo, const Hooks& h) {
     return true;
 }
 
+// What treeCopyRec copied: its relative path, and a file's modification time when its copy began.
+struct TreeCopied { std::string rel; bool folder = false; int64_t mtime = 0; };
+
 bool treeCopyRec(const std::string& src, const std::string& dst, const std::string& rel, const CopyIo* io,
-                 std::vector<std::pair<std::string, bool>>* copied) {
+                 std::vector<TreeCopied>* copied) {
     const std::string from = join(src, rel), to = join(dst, rel);
     struct stat st;
     if (lstat(from.c_str(), &st) != 0) return false;
@@ -193,7 +196,7 @@ bool treeCopyRec(const std::string& src, const std::string& dst, const std::stri
             struct stat tst;   // a folder there already is used, never a link to one (or a file)
             if (errno != EEXIST || lstat(to.c_str(), &tst) != 0 || !S_ISDIR(tst.st_mode)) return false;
         }
-        if (copied) copied->emplace_back(rel, true);
+        if (copied) copied->push_back({rel, true, 0});
         const int fd = open(from.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
         DIR* d = fd >= 0 ? fdopendir(fd) : nullptr;
         if (!d) { if (fd >= 0) close(fd); return false; }
@@ -217,12 +220,12 @@ bool treeCopyRec(const std::string& src, const std::string& dst, const std::stri
         if (n < 0) return false;
         buf[n] = '\0';
         if (symlink(buf, to.c_str()) != 0) return false;
-        if (copied) copied->emplace_back(rel, false);
+        if (copied) copied->push_back({rel, false, (int64_t)st.st_mtime});
         return true;
     }
     if (S_ISREG(st.st_mode)) {
         if (!copyFile(from, to, COPY_EXCL_DIRECT, io)) return false;
-        if (copied) copied->emplace_back(rel, false);
+        if (copied) copied->push_back({rel, false, (int64_t)st.st_mtime});
         return true;
     }
     return true;   // a socket, FIFO or device: left out (and so never deleted by a Move)
@@ -410,7 +413,7 @@ bool treeCopy(const std::string& src, const std::string& dst, const CopyIo* io) 
 
 bool treeMove(const std::string& src, const std::string& dst, const CopyIo* io) {
     const std::string real = realParent(src);
-    std::vector<std::pair<std::string, bool>> copied;   // relative path, a folder (in the order made)
+    std::vector<TreeCopied> copied;   // in the order made
     if (!treeCopyRec(real, dst, std::string(), io, &copied)) return false;
     // The copies on the drive before any source goes.
     if (const int err = syncDir(dst, io)) {
@@ -419,19 +422,22 @@ bool treeMove(const std::string& src, const std::string& dst, const CopyIo* io) 
     }
     bool ok = true;
     for (auto it = copied.rbegin(); it != copied.rend(); ++it) {
-        // A file goes only while its copy is there, whole (the card pulled out meanwhile?).
+        // A file goes only while its copy is there, whole (the card pulled out meanwhile?), and it is still
+        // what was copied: one a program wrote again since has its newest contents only here (2 seconds
+        // are a FAT card's own rounding, as in run()).
         struct stat from, to;
-        if (!it->second
-            && (lstat(join(real, it->first).c_str(), &from) != 0 || lstat(join(dst, it->first).c_str(), &to) != 0
-                || (from.st_mode & S_IFMT) != (to.st_mode & S_IFMT) || (S_ISREG(from.st_mode) && from.st_size != to.st_size))) {
-            ALOGW("fe: move: the copy of %s is not there; it is kept", join(real, it->first).c_str());
+        if (!it->folder
+            && (lstat(join(real, it->rel).c_str(), &from) != 0 || lstat(join(dst, it->rel).c_str(), &to) != 0
+                || (from.st_mode & S_IFMT) != (to.st_mode & S_IFMT) || (S_ISREG(from.st_mode) && from.st_size != to.st_size)
+                || (int64_t)from.st_mtime > it->mtime + 2 || (int64_t)from.st_mtime < it->mtime - 2)) {
+            ALOGW("fe: move: the copy of %s is not there, or it changed since; it is kept", join(real, it->rel).c_str());
             ok = false;
             continue;
         }
-        if (unlinkNoFollow(join(real, it->first), it->second ? AT_REMOVEDIR : 0)) continue;
+        if (unlinkNoFollow(join(real, it->rel), it->folder ? AT_REMOVEDIR : 0)) continue;
         // A folder still holding what was left out (a FIFO, say) stays with it.
-        if (it->second && (errno == ENOTEMPTY || errno == EEXIST)) continue;
-        ALOGW("fe: move: %s could not be removed: %s", join(real, it->first).c_str(), strerror(errno));
+        if (it->folder && (errno == ENOTEMPTY || errno == EEXIST)) continue;
+        ALOGW("fe: move: %s could not be removed: %s", join(real, it->rel).c_str(), strerror(errno));
         ok = false;
     }
     return ok;
@@ -486,7 +492,8 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
     // simply skipped. Each source is walked by descriptor from its real folder, links never followed.
     // result: 0 copied, 1 already there (a different file), 2 failed, 3 merged, 4 already there (the same)
     // -1: not started. mtime: the original's when it was copied.
-    struct Item { size_t pair; std::string rel; int result = -1; int err = 0; bool created = false; uint64_t size = 0; int64_t mtime = 0; };
+    // rewritten: relocate changed the copy (Hooks::rewrites), which was whole before.
+    struct Item { size_t pair; std::string rel; int result = -1; int err = 0; bool created = false; uint64_t size = 0; int64_t mtime = 0; bool rewritten = false; };
     std::vector<Item> items;
     std::vector<std::pair<size_t, std::string>> emptyDirs;   // recreated at the destination
     std::vector<std::pair<size_t, std::string>> junk;        // a move's leftover temporary files
@@ -1213,6 +1220,8 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
                 res.problems.push_back({g, kGroupNotSet});
                 continue;
             }
+            for (auto& it : items)
+                if (h.rewrites && pairs[it.pair].group == g) it.rewritten = h.rewrites(g, join(pairs[it.pair].dst, it.rel));
             // A folder its program has no setting for: set aside (emptied below like any original) and
             // replaced by a link to its copy. Any of the group's links failing puts them all back.
             std::vector<std::pair<size_t, std::string>> linked;   // pair, its original's own path
@@ -1335,7 +1344,8 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
                 // since (Syncthing, a computer): 2 seconds are a FAT card's own rounding.
                 struct stat st, sst;
                 if (lstat(join(pr.dst, it.rel).c_str(), &st) != 0 || lstat(src.c_str(), &sst) != 0
-                    || !S_ISREG(st.st_mode) || (S_ISREG(sst.st_mode) && st.st_size != sst.st_size)
+                    || !S_ISREG(st.st_mode)
+                    || (S_ISREG(sst.st_mode) && (it.rewritten ? st.st_size == 0 && sst.st_size > 0 : st.st_size != sst.st_size))
                     || (int64_t)sst.st_mtime > it.mtime + 2 || (int64_t)sst.st_mtime < it.mtime - 2) {
                     dstMissing = true;
                     continue;

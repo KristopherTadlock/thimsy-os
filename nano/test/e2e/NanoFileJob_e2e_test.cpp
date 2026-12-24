@@ -14,6 +14,7 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -2134,4 +2135,39 @@ TEST(VolumeRoot, WhereACardOrAShareMountsIsNeverMade) {
     EXPECT_TRUE(android::nanoscraper::isVolumeRoot(p)) << p;
   for (const char* p : {"/storage/1234-ABCD/ES-DE", "/mnt/shares/nas/ES-DE", "/mnt/shared", "/data/media/0", "/mnt"})
     EXPECT_FALSE(android::nanoscraper::isVolumeRoot(p)) << p;
+}
+
+// ---- settings files that change with the move ----
+
+TEST_F(FileJob, ASettingsFileRewrittenForTheCardIsNotAMissingCopy) {
+  Hooks h = testHooks();
+  h.relocate = [&](int) { put(card + "/sub/deeper/c.cfg", "c=/storage/card/emulator_config/emu\n"); return true; };
+  h.rewrites = [&](int, const std::string& dst) { return dst == card + "/sub/deeper/c.cfg"; };
+  const Result r = run({movePair()}, h);
+  EXPECT_TRUE(r.committed);
+  EXPECT_FALSE(r.incomplete);
+  EXPECT_EQ(0, r.counters.fail);
+  EXPECT_FALSE(exists(src));
+}
+
+TEST_F(FileJob, ASettingsFileThatIsEmptyOnTheCardKeepsItsOriginal) {
+  Hooks h = testHooks();
+  h.relocate = [&](int) { return truncate((card + "/sub/deeper/c.cfg").c_str(), 0) == 0; };
+  h.rewrites = [&](int, const std::string& dst) { return dst == card + "/sub/deeper/c.cfg"; };
+  const Result r = run({movePair()}, h);
+  EXPECT_TRUE(r.incomplete);
+  EXPECT_EQ("c=1\n", get(src + "/sub/deeper/c.cfg"));
+}
+
+TEST_F(FileJob, ExplorerMoveKeepsAFileWrittenAgainMeanwhile) {
+  CopyIo io;
+  io.syncfs = [&](int) {   // a save of the same size, some seconds after its copy
+    put(src + "/a.sav", "BBBB");
+    struct timespec ts[2] = {};
+    ts[0].tv_sec = ts[1].tv_sec = time(nullptr) + 10;
+    return utimensat(AT_FDCWD, (src + "/a.sav").c_str(), ts, 0);
+  };
+  EXPECT_FALSE(treeMove(src, root + "/moved", &io));
+  EXPECT_EQ("BBBB", get(src + "/a.sav"));
+  EXPECT_FALSE(exists(src + "/sub"));
 }

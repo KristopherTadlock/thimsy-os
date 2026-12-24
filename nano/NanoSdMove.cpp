@@ -3814,6 +3814,21 @@ static bool sdArmsx2IniFollow(const std::map<std::string, std::string>& dirs) {
     return ok;
 }
 
+// The files on the card that fileJobRelocate changes, by the names it changes them under.
+bool NanoMenu::fileJobRewrites(int group, const std::string& dst) const {
+    if (mFileJobKind != 4 && mFileJobKind != 5) return false;
+    auto oneOf = [&](const char* key, const auto& files) {
+        const std::string dir = sdEmuDir(mSdMoveEmuDirs, key);
+        return !dir.empty() && std::any_of(std::begin(files), std::end(files), [&](const char* f) { return dst == dir + f; });
+    };
+    if (group == kGroupFlycast) return oneOf("flycast", kFlycastCfgFiles);
+    if (group == kGroupArmsx2)
+        return oneOf("armsx2", kArmsx2IniFiles) || dst == sdEmuDir(mSdMoveEmuDirs, "armsx2") + "/armsx2-settings.json";
+    return group == kGroupRetroArch && !mFileJobTo.empty()
+           && (dst == mFileJobTo + "/retroarch.cfg" || sdUnder(dst, nanora::raPart(mFileJobTo, "config"))
+               || sdUnder(dst, nanora::raPart(mFileJobTo, "playlists")));
+}
+
 // Worker thread, after a clean copy: points a group's emulator at its folder on the card.
 bool NanoMenu::fileJobRelocate(int group) {
     if (mFileJobKind == 3 && group == kGroupEsde) {

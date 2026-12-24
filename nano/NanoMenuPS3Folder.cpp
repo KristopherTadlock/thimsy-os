@@ -1046,6 +1046,7 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
     };
     h.committed = [this]() { std::lock_guard<std::mutex> lk(mScrapeMutex); mFileJobCommitted = true; };
     h.relocate = [this](int group) { return fileJobRelocate(group); };
+    h.rewrites = [this](int group, const std::string& dst) { return fileJobRewrites(group, dst); };
     h.restorecon = [](const std::string& path) {
         system(("restorecon " + nanolaunch::shellQuote(path) + " >/dev/null 2>&1").c_str());
     };

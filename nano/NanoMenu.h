@@ -4685,6 +4685,7 @@ private:
     bool mFileJobCommitted = false;                        // a move past its copy: no cancelling it now (under mScrapeMutex)
     bool mFileJobIncomplete = false;   // a move whose backup or deletion stopped part way (under mScrapeMutex)
     bool fileJobRelocate(int group);                       // worker: point a group's program at the copy
+    bool fileJobRewrites(int group, const std::string& dst) const;   // worker: a settings file that changes with it
     // Move ES-DE / Emulator Settings to microSD (NanoSdMove.cpp).
     static std::string sdCardRoot();
     void esdeMoveOffer();
