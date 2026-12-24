@@ -62,45 +62,42 @@ std::string sdLexical(const std::string& p, const std::vector<std::string>& shar
     return nanobios::rawView(q);
 }
 
+// A path to compare as cards (FAT, exFAT) and internal storage do: neither tells upper and lower case apart.
+static std::string lowerCase(std::string p) {
+    for (auto& ch : p) ch = (char)tolower((unsigned char)ch);
+    return p;
+}
+
 bool sdTooBroad(const std::string& src, bool esdeItself) {
-    const std::string c = sdCanon(src);
+    const std::string c = lowerCase(sdCanon(src));
     auto isRoot = [](const std::string& d) {
         return d == "/data/media/0" || (d.compare(0, 14, "/mnt/media_rw/") == 0 && d.find('/', 14) == std::string::npos);
     };
     if (isRoot(c) || c == "/data/media" || c == "/mnt/media_rw" || c == "/" || c == "/data") return true;
     const size_t sl = c.find_last_of('/');
     const std::string parent = c.substr(0, sl);
-    std::string base = c.substr(sl + 1);
-    for (auto& ch : base) ch = (char)tolower((unsigned char)ch);
+    const std::string base = c.substr(sl + 1);
     if (isRoot(parent)) {
         static const char* const kStd[] = {"download", "dcim", "pictures", "music", "movies", "documents", "android",
                                            "roms", "alarms", "notifications", "podcasts", "ringtones", "recordings",
                                            "audiobooks", "bios"};
         for (const char* s : kStd) if (base == s) return true;
     }
-    if (parent.size() >= 8 && parent.compare(parent.size() - 8, 8, "/Android") == 0
+    if (parent.size() >= 8 && parent.compare(parent.size() - 8, 8, "/android") == 0
         && (base == "data" || base == "media" || base == "obb"))
         return true;
-    if (sdUnder(sdCanon(appdef::kBackupRoot), c)) return true;
-    if (!esdeItself && sdUnder(sdCanon(appdef::kEsdeInternal), c)) return true;
+    if (sdUnder(lowerCase(sdCanon(appdef::kBackupRoot)), c)) return true;
+    if (!esdeItself && sdUnder(lowerCase(sdCanon(appdef::kEsdeInternal)), c)) return true;
     return false;
 }
 
 std::string sdSourceRoot(const std::string& src, const std::string& pkg, const std::string& root) {
     const std::string c = sdCanon(src);
     if (!nanobios::safePath(c)) return std::string();
-    const std::string media = root + "/data/media/0", ext = media + "/Android/data", obb = media + "/Android/obb";
-    const std::string card = root + "/mnt/media_rw", data = root + "/data/data";
-    if (under(c, ext)) {   // only the emulator's own
-        const std::string own = ext + "/" + pkg;
-        return !pkg.empty() && pkgAfter(c, ext) == pkg && under(c, own) ? own : std::string();
-    }
-    if (c == ext || c == obb || under(c, obb)) return std::string();
-    if (under(c, media)) return media;
-    if (under(c, card)) {
-        const std::string vol = card + "/" + pkgAfter(c, card);
-        if (!under(c, vol)) return std::string();
-        // A card's Android/data and Android/obb as internal storage's (any case: a card is FAT).
+    const std::string media = root + "/data/media/0", card = root + "/mnt/media_rw", data = root + "/data/data";
+    // c in the volume vol (internal storage or a card): all of it, but for its Android/data and Android/obb
+    // (in any case: lowerCase).
+    auto inVolume = [&](const std::string& vol) {
         std::vector<std::string> parts;   // the path under the volume, by folder
         for (size_t a = vol.size() + 1; a <= c.size() && parts.size() < 4;) {
             const size_t b = std::min(c.find('/', a), c.size());
@@ -115,6 +112,11 @@ std::string sdSourceRoot(const std::string& src, const std::string& pkg, const s
             }
         }
         return vol;
+    };
+    if (under(c, media)) return inVolume(media);
+    if (under(c, card)) {
+        const std::string vol = card + "/" + pkgAfter(c, card);
+        return under(c, vol) ? inVolume(vol) : std::string();
     }
     if (!pkg.empty() && under(c, data + "/" + pkg)) return data + "/" + pkg;
     return std::string();
@@ -147,20 +149,14 @@ SdPlace sdCardPlace(const std::string& from, const std::string& sd, const std::s
     if (from.empty() || !sdSameVolume(from, sd, root)) return kSdElsewhere;
     std::string p = from;
     if (p.compare(0, strlen(appdef::kExternalStorageTree), appdef::kExternalStorageTree) == 0) p = storageTreeDir(p);
-    std::string a = sdCanon(p), b = sdCanon(sd + "/emulator_config");
-    for (auto& ch : a) ch = (char)tolower((unsigned char)ch);   // a card is FAT
-    for (auto& ch : b) ch = (char)tolower((unsigned char)ch);
-    return sdUnder(a, b) ? kSdMovedBefore : kSdLeftOnCard;
+    return sdUnder(lowerCase(sdCanon(p)), lowerCase(sdCanon(sd + "/emulator_config"))) ? kSdMovedBefore : kSdLeftOnCard;
 }
 
 bool sdIsAppPrivateFolder(const std::string& path, const std::string& sd, const std::string& pkg, const std::string& root) {
     if (path.empty() || pkg.empty() || sd.empty() || !sdSameVolume(path, sd, root)) return false;
     std::string p = path;
     if (p.compare(0, strlen(appdef::kExternalStorageTree), appdef::kExternalStorageTree) == 0) p = storageTreeDir(p);
-    std::string a = sdCanon(p), b = sdCanon(sd + "/Android/data/" + pkg);
-    for (auto& ch : a) ch = (char)tolower((unsigned char)ch);   // a card is FAT
-    for (auto& ch : b) ch = (char)tolower((unsigned char)ch);
-    return sdUnder(a, b);
+    return sdUnder(lowerCase(sdCanon(p)), lowerCase(sdCanon(sd + "/Android/data/" + pkg)));
 }
 
 std::vector<std::pair<std::string, std::string>> azaharMoveParts(const std::string& from, const std::string& to) {
@@ -310,11 +306,8 @@ bool sdIniKey(const std::string& line, const char* key, std::string* value) {
 }
 
 std::string flycastHomeFrom(const std::string& prefs) {
-    const std::string key = "<string name=\"home_directory\">";
-    const size_t a = prefs.find(key);
-    if (a == std::string::npos) return appdef::kFlycastDefHome;
-    const size_t b = prefs.find("</string>", a);
-    std::string v = prefs.substr(a + key.size(), b == std::string::npos ? std::string::npos : b - a - key.size());
+    if (prefs.find("<string name=\"home_directory\">") == std::string::npos) return appdef::kFlycastDefHome;
+    std::string v = sdPrefsGet(prefs, "home_directory");   // "Games & Saves" is written "Games &amp; Saves"
     while (v.size() > 1 && v.back() == '/') v.pop_back();
     return v.empty() || v[0] != '/' ? std::string() : v;
 }

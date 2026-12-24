@@ -75,7 +75,7 @@ std::string sdLexical(const std::string& p, const std::vector<std::string>& shar
 // moved, the ES-DE folder).
 bool sdTooBroad(const std::string& src, bool esdeItself);
 // Where a move may take an emulator's files from: inside shared storage (/data/media/0, but another
-// app's Android/data or any Android/obb), a card (/mnt/media_rw/<volume>), or pkg's own app folder
+// app's Android/data or any Android/obb, in any case), a card (/mnt/media_rw/<volume>), or pkg's own app folder
 // (/data/data/<pkg>). The root the source is confined to (the engine checks it again when it runs),
 // or "" when it is none of them. root: as in NanoBiosUtil.h.
 std::string sdSourceRoot(const std::string& src, const std::string& pkg, const std::string& root = std::string());
