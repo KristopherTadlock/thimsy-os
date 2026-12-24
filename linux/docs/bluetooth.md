@@ -205,7 +205,7 @@ while a game opens its own. So the Bluetooth output is a sound card of its own:
   when the sink goes, the key goes and the streams move back. A forwarder that dies leaves the key
   at `1`: the session's check every 5 s, while the key says `1`, moves the streams back then.
 - A second pair of headphones takes the sound when it connects; when it goes, the first has it again
-  within a second.
+  within a second. Both times the volume that is set goes to the pair that plays now.
 - Headphones that stay connected but fail, or take no sound (out of range), keep the streams for 3 to
   5 s; then the wired card plays until they have worked for a second again.
 - The volume keys set bluez-alsa's `A2DP` control of the sink (`session.md`, Volume per output);
@@ -215,7 +215,7 @@ while a game opens its own. So the Bluetooth output is a sound card of its own:
 
 | Key | Written by | Read by | Value |
 |---|---|---|---|
-| `sys.thimsy.audio.a2dp` | `thimsy-btaudio` | thimsy-session's `AudioCard` module | `1` while a sink is connected and takes the sound; removed otherwise. Written again, still `1`, when another sink takes over |
+| `sys.thimsy.audio.a2dp` | `thimsy-btaudio` | thimsy-session's `AudioCard` module | `1` while a sink is connected and takes the sound; removed otherwise. Written again, still `1`, when another sink takes over or one of two goes |
 
 ### Limits
 

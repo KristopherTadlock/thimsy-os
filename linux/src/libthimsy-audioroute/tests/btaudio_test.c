@@ -54,19 +54,22 @@ static void test_sinks(void) {
     tb_sinks_add(&one, "WH-1000XM4 | Battery Playback Volume", 0);
     CHECK(one.count == 1, "a device's volume and switch are one sink, its battery is none: %d", one.count);
     CHECK(tb_sinks_fresh(&none, &one), "the first sink is new");
-    CHECK(!tb_sinks_fresh(&one, &one), "a volume change: the same sink");
+    CHECK(!tb_sinks_fresh(&one, &one) && !tb_sinks_changed(&one, &one), "a volume change: the same sink");
     two = one;
     tb_sinks_add(&two, "Buds A2DP Playback Volume", 0);
     CHECK(two.count == 2 && tb_sinks_fresh(&one, &two), "a second pair is new though one was there");
+    CHECK(tb_sinks_changed(&one, &two), "a second pair takes the sound");
     CHECK(!tb_sinks_fresh(&two, &one), "one of two leaving brings no new one");
+    CHECK(tb_sinks_changed(&two, &one), "one of two leaving: the other has the sound, and its volume is set");
     /* Two pairs of the same model: bluez-alsa numbers the second one's controls. */
     two = one;
     tb_sinks_add(&two, "WH-1000XM4 A2DP Playback Volume", 1);
     CHECK(two.count == 2 && tb_sinks_fresh(&one, &two), "a second pair of the same model");
+    CHECK(tb_sinks_changed(&two, &one), "one of two of the same model leaving");
     /* One pair replaced by another between two looks: still one sink, but a new one. */
     memset(&two, 0, sizeof(two));
     tb_sinks_add(&two, "Buds A2DP Playback Volume", 0);
-    CHECK(tb_sinks_fresh(&one, &two), "a replacement");
+    CHECK(tb_sinks_fresh(&one, &two) && tb_sinks_changed(&one, &two), "a replacement");
     /* A device with A2DP in its own name. */
     memset(&two, 0, sizeof(two));
     tb_sinks_add(&two, "My A2DP box A2DP Playback Volume", 0);

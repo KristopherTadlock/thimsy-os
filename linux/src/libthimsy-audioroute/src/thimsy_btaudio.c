@@ -29,7 +29,7 @@
  *     every stream the loopback card (core/AudioRoute.h); when the key goes, the card it had.
  *   - Another sink connected meanwhile takes the sound, as on Android: the sink's PCM is opened
  *     again, on the one connected last, and the key is written again, so the session sets the volume
- *     of that one.
+ *     of that one. When one of two goes, the other has the sound, and the key is written again too.
  *   - It copies each period of the capture side to the sink. While the dmix plays nothing (every
  *     sample 0) for TB_IDLE_CLOSE_MS it closes the sink, so bluealsa can suspend the link as
  *     Android's A2DP stream suspends; the first sound opens it again (the first period or two of
@@ -376,7 +376,8 @@ static void tb_open_ctl(tb_state* s, long long now) {
     tb_log("control %s open", s->ctl_name);
 }
 
-/* Counts again, and starts or stops forwarding, or takes the sound to a sink just connected. */
+/* Counts again, and starts or stops forwarding, or takes the sound to a sink just connected. When a
+ * sink goes and another stays, nothing is opened here: the write to it fails, and tb_link opens again. */
 static void tb_recount(tb_state* s, long long now) {
     tb_sinks seen;
     int err;
@@ -392,12 +393,14 @@ static void tb_recount(tb_state* s, long long now) {
             tb_log("no A2DP sink is connected");
             tb_stop_forwarding(s, "the sink went");
         }
-    } else if (tb_sinks_fresh(&s->sinks, &seen)) {
-        tb_log("an A2DP sink is connected (%d now)", seen.count);
-        /* Written again, the key tells the session to set the volume of the new one. */
+    } else if (tb_sinks_changed(&s->sinks, &seen)) {
+        const int fresh = tb_sinks_fresh(&s->sinks, &seen);
+        tb_log("an A2DP sink %s (%d now)", fresh ? "is connected" : "went", seen.count);
+        /* Written again, the key tells the session to set the volume of the one that plays now: the new
+         * one, or the one that has the sound back at the level it had before. */
         if (s->published > 0) s->published = -1;
         /* Closed because nothing plays: the next sound opens the one connected last. */
-        if (!s->link.up || s->sink) {
+        if (fresh && (!s->link.up || s->sink)) {
             tb_close_sink(s, "another sink is connected");
             tb_link_connected(&s->link, now);
         }

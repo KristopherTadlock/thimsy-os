@@ -41,6 +41,10 @@ int tb_sinks_fresh(const tb_sinks* was, const tb_sinks* now) {
     return 0;
 }
 
+int tb_sinks_changed(const tb_sinks* was, const tb_sinks* now) {
+    return tb_sinks_fresh(was, now) || tb_sinks_fresh(now, was);
+}
+
 void tb_link_init(tb_link* l) {
     memset(l, 0, sizeof(*l));
     l->failing_since = -1;

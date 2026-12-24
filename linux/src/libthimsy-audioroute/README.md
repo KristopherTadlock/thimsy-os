@@ -75,7 +75,8 @@ this program is bluealsa's one client:
   per period at most is dropped or repeated to keep the loopback's clock and the link's together.
 - Another sink connected meanwhile takes the sound, as on Android: the sink's PCM is opened again, on
   the one connected last. The key is written again (`1` as before), and the session then sets the
-  volume of the new one.
+  volume of the new one. When one of two sinks goes, the other has the sound: its PCM is opened after
+  the write to the first fails, and the key is written again too.
 - A sink that will not open, fails or takes nothing while bluez-alsa still lists it is tried again
   after 250 ms, and every 2 s once 3 s have passed. After those 3 s the key is removed, so the wired
   card plays; it is set again once the sink has taken what is written for 1 s. A shorter gap moves

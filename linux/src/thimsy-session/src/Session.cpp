@@ -2301,8 +2301,9 @@ void Session::onPropChanged(const std::string& key) {
     } else if (key == kKeyAudioCard || key == kKeyAudioHeadphones) {
         followVolumeOutput(true);   // AUDIO-BT: the level of the output that plays now, on its mixer
     } else if (key == kKeyBtAudio) {
-        // AUDIO-BT: thimsy-btaudio writes "1" again when another sink takes the sound. The card stays
-        // the same, and the new sink's mixer has a level of its own until this one is set on it.
+        // AUDIO-BT: thimsy-btaudio writes "1" again when another sink takes the sound, a new one or the
+        // one left when one of two goes. The card stays the same, and that sink's mixer has a level of
+        // its own until this one is set on it.
         if (store_->get(key) == "1" && volumeOutputNow() == VolumeOutput::Bluetooth) {
             followVolumeOutput(false);
             applyVolume();

@@ -74,6 +74,9 @@ void tb_sinks_add(tb_sinks* set, const char* name, unsigned int idx);
 /* 1 when now has a sink that was has not: one was connected since. */
 int tb_sinks_fresh(const tb_sinks* was, const tb_sinks* now);
 
+/* 1 when a sink was connected or one went: the sound may be on another one, with a volume of its own. */
+int tb_sinks_changed(const tb_sinks* was, const tb_sinks* now);
+
 /* Where the sound goes. The key follows one rule: it says "1" while the sink is open and takes what
  * is written, or is closed only because nothing plays. A sink in trouble keeps the sound for
  * TB_LOST_MS (a short gap in the link moves nothing), then the wired card has it until the sink has
