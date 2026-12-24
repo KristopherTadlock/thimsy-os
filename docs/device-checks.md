@@ -143,6 +143,8 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **The equalizer in German (R-283).** Linux, System Language German, EQ and Parametric EQ 1 on, PEQ1 Band 0 at 0.80: games of several emulators sound as they do with English, not
+  silent or thin. While there, compare the EQ with Android by ear, at a low and a high volume.
 - [ ] **A copy over USB, then the card pulled (R-281).** Linux, exFAT card with nothing on it that matters. Copy 200 MB from a computer, unplug at "done", pull the card within 5 s
   and compare the files on a computer. Eject right after unplugging: it succeeds, never "busy". Unplug and power off or sleep at once: the files are whole. Unplug during a
   game: no new stutter.
