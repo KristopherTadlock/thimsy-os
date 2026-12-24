@@ -950,6 +950,36 @@ TEST(ButtonMapLabelsLayout, TranslateLabels) {
     EXPECT_EQ("Im Spiel", s.labelHeader);
 }
 
+// The Virtual Boy's right D-pad has a chip at each arrow (RetroArch puts other controls on each): the
+// direction alone, also in a language that writes it without a space ("RPADue: L2" had the whole name).
+TEST(ButtonMapLabelsLayout, ArrowChipsSayTheDirectionAlone) {
+    Scene s;
+    s.title = "Virtual Boy";
+    s.drawing = "virtualboy";
+    s.rows.push_back({"rpad-up", "Right D-pad Up", "L2"});
+    s.rows.push_back({"rpad-down", "Right D-pad Down", "L3"});
+    const Translator tr = [](const char* k) -> const char* {
+        if (!strcmp(k, "Left stick")) return "STICK";
+        if (!strcmp(k, "Left stick Up")) return "STICKue";
+        if (!strcmp(k, "Left stick Down")) return "STICKshita";
+        if (!strcmp(k, "Right D-pad")) return "RPAD";
+        return k;
+    };
+    auto chips = [](const Scene& scene) {
+        Layout L;
+        EXPECT_TRUE(layout(scene, assets(), 720, 720, &L));
+        std::set<std::string> texts;
+        for (const auto& it : L.items)
+            for (const auto& t : it.texts)
+                if (t.role == Role::kChip) texts.insert(t.text);
+        return texts;
+    };
+    EXPECT_EQ((std::set<std::string>{"Up: L2", "Down: L3"}), chips(s));
+    translateScene(&s, tr);
+    EXPECT_EQ("RPADue", s.rows[0].console);   // the table has the whole name
+    EXPECT_EQ((std::set<std::string>{"ue: L2", "shita: L3"}), chips(s));
+}
+
 // ---- callouts (the owner's 3DS map, 2026-12-16: "unreadable") ----
 
 namespace {

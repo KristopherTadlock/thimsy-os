@@ -166,6 +166,7 @@ void translateScene(Scene* s, const bmap::Translator& tr) {
     // A row's label (wiibmap53) is looked up only when it is an arcade game's own name (below).
     for (auto& n : s->notes) t(n);
     for (auto& r : s->rows) {
+        r.dir = bmap::directionWord(r.console, tr);   // from the English name, so before it is translated
         t(r.console);
         t(r.keys);
         // Thimsy's arcade names, as the console column translated them before wiibmap53; the user's own
@@ -934,7 +935,10 @@ bool segHitsRect(float x0, float y0, float x1, float y1, const Rect& r) {
     return true;
 }
 
-std::string dirWord(const std::string& console) {
+// The direction on a chip: translateScene's, else (a scene in English) the name's last word.
+std::string dirWord(const SceneRow& r) {
+    if (!r.dir.empty()) return r.dir;
+    const std::string& console = r.console;
     const size_t sp = console.find_last_of(' ');
     return sp == std::string::npos ? console : console.substr(sp + 1);
 }
@@ -1122,7 +1126,7 @@ bool buildDrawing(Font& f, const Metrics& m, const Scene& sc, const bmap::Drawin
         if (!a) { strip->push_back((int)i); continue; }
         std::string keys = r.keys;
         const bool dir = colon != std::string::npos || a->kind == "dpad-dir";
-        if (dir) keys = dirWord(r.console) + ": " + r.keys;
+        if (dir) keys = dirWord(r) + ": " + r.keys;
         // Not mapped: the control's name with the dash, not a dash alone ("ZL: —").
         else if (r.keys == "\xE2\x80\x94" && !r.console.empty()) keys = r.console + ": " + r.keys;
         Texts t{a, a->side.empty() ? 'e' : a->side[0], {}};

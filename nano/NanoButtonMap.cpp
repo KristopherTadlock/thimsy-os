@@ -2040,15 +2040,42 @@ bool trFormat(const std::string& english, const Translator& tr, std::string* out
     return true;
 }
 
+// The drawings' sticks and D-pads (controllers.json) whose directions are no keys of their own. C-Stick is the
+// printed name: only its direction is a word.
+const char* const kDirected[] = {"Left D-pad", "Right D-pad", "Stick", "Circle Pad", "Analog nub", "Stick / disc",
+                                 "C-Stick"};
+
+bool isDirection(const std::string& word) { return isUiKey("Left stick " + word); }
+
+// What the language puts after a name in "<name> Up": its word for the direction there, after a space or, in
+// Japanese and Chinese, none.
+std::string directionEnding(const std::string& name, const std::string& dir, const Translator& tr) {
+    const std::string base = translate(name, tr), whole = translate(name + " " + dir, tr);
+    if (whole.size() > base.size() && whole.compare(0, base.size(), base) == 0) return whole.substr(base.size());
+    return " " + trKey(dir, tr);
+}
+
+// "Analog nub Up" (a drawing's name, or makeRows'): the name, then the ending of "Left stick Up".
+bool trDirection(const std::string& english, const Translator& tr, std::string* out) {
+    const size_t sp = english.rfind(' ');
+    if (sp == std::string::npos) return false;
+    const std::string name = english.substr(0, sp), dir = english.substr(sp + 1);
+    if (std::find(std::begin(kDirected), std::end(kDirected), name) == std::end(kDirected)) return false;
+    if (!isDirection(dir)) return false;
+    *out = trKey(name, tr) + directionEnding("Left stick", dir, tr);
+    return true;
+}
+
 }  // namespace
 
 std::string translate(const std::string& english, const Translator& tr) {
     if (english.empty() || !tr) return english;
     if (isUiKey(english)) return trKey(english, tr);
+    std::string out;
+    if (trDirection(english, tr, &out)) return out;
     // Composed text: alternatives, then chords, then the badge's parts.
     for (const char* sep : {" \xC2\xB7 ", " / ", " + "}) {
         if (english.find(sep) == std::string::npos) continue;
-        std::string out;
         size_t i = 0;
         const size_t n = strlen(sep);
         while (true) {
@@ -2060,9 +2087,18 @@ std::string translate(const std::string& english, const Translator& tr) {
         }
         return out;
     }
-    std::string out;
     if (trFormat(english, tr, &out)) return out;
     return english;
+}
+
+std::string directionWord(const std::string& english, const Translator& tr) {
+    const size_t sp = english.rfind(' ');
+    const std::string dir = sp == std::string::npos ? english : english.substr(sp + 1);
+    if (!isDirection(dir)) return std::string();
+    if (sp == std::string::npos) return trKey(dir, tr);
+    const std::string end = directionEnding(english.substr(0, sp), dir, tr);
+    const size_t at = end.find_first_not_of(' ');
+    return at == std::string::npos ? trKey(dir, tr) : end.substr(at);
 }
 
 const std::vector<const char*>& uiStrings() {
@@ -2175,6 +2211,11 @@ const std::vector<const char*>& uiStrings() {
         "Not on this device", "Not in this browser",
         // the first Xbox's two buttons known by their colour (controllers.json)
         "Black", "White",
+        // the drawings' other names that are words, not print (controllers.json; tools/nano-tree/tests/
+        // test_i18n.py lists the printed ones); with a direction, kDirected
+        "Left D-pad", "Right D-pad", "Analog nub", "Circle Pad", "Touch screen", "Capture", "Left button", "Right button",
+        "Upper left", "Upper right", "Lower left", "Lower right", "Upper fire", "Lower fire", "Left fire", "Right fire",
+        "Left soft key", "Right soft key", "Select (centre)", "Stick / disc", "Wheel / middle",
         "Swing up", "Swing down", "Swing left", "Swing right", "Swing forward", "Swing back",
         "Tilt forward", "Tilt back", "Tilt left", "Tilt right",
         "Nunchuk swing up", "Nunchuk swing down", "Nunchuk swing left", "Nunchuk swing right",

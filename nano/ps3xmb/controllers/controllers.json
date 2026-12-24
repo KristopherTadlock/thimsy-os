@@ -3078,7 +3078,7 @@
     },
     {
      "id": "dpad",
-     "name": "Left D-Pad",
+     "name": "Left D-pad",
      "kind": "dpad",
      "x": 206.6,
      "y": 221.0,
@@ -3091,7 +3091,7 @@
     },
     {
      "id": "dpad-up",
-     "name": "Left D-Pad Up",
+     "name": "Left D-pad Up",
      "kind": "dpad-dir",
      "x": 206.6,
      "y": 172.6,
@@ -3104,7 +3104,7 @@
     },
     {
      "id": "dpad-down",
-     "name": "Left D-Pad Down",
+     "name": "Left D-pad Down",
      "kind": "dpad-dir",
      "x": 206.6,
      "y": 269.4,
@@ -3117,7 +3117,7 @@
     },
     {
      "id": "dpad-left",
-     "name": "Left D-Pad Left",
+     "name": "Left D-pad Left",
      "kind": "dpad-dir",
      "x": 158.2,
      "y": 221.0,
@@ -3130,7 +3130,7 @@
     },
     {
      "id": "dpad-right",
-     "name": "Left D-Pad Right",
+     "name": "Left D-pad Right",
      "kind": "dpad-dir",
      "x": 255.0,
      "y": 221.0,
@@ -3143,7 +3143,7 @@
     },
     {
      "id": "rpad",
-     "name": "Right D-Pad",
+     "name": "Right D-pad",
      "kind": "dpad",
      "x": 793.4,
      "y": 221.0,
@@ -3156,7 +3156,7 @@
     },
     {
      "id": "rpad-up",
-     "name": "Right D-Pad Up",
+     "name": "Right D-pad Up",
      "kind": "dpad-dir",
      "x": 793.4,
      "y": 172.6,
@@ -3169,7 +3169,7 @@
     },
     {
      "id": "rpad-down",
-     "name": "Right D-Pad Down",
+     "name": "Right D-pad Down",
      "kind": "dpad-dir",
      "x": 793.4,
      "y": 269.4,
@@ -3182,7 +3182,7 @@
     },
     {
      "id": "rpad-left",
-     "name": "Right D-Pad Left",
+     "name": "Right D-pad Left",
      "kind": "dpad-dir",
      "x": 745.0,
      "y": 221.0,
@@ -3195,7 +3195,7 @@
     },
     {
      "id": "rpad-right",
-     "name": "Right D-Pad Right",
+     "name": "Right D-pad Right",
      "kind": "dpad-dir",
      "x": 841.8,
      "y": 221.0,

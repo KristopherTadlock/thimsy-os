@@ -81,6 +81,7 @@ struct SceneRow {
     std::string control;
     bool labelTranslatable = false;   // Thimsy's label is a word translateScene looks up (an arcade name)
     std::vector<std::string> aliases;   // the row's other ids (Row.aliases: the edit mode's resets)
+    std::string dir;       // translateScene: the direction of "Right D-pad Up" alone, for its chip; "" none
 };
 struct SceneHotkey { std::string keys, action; };
 

@@ -1583,11 +1583,11 @@ TEST(ButtonMapCatalog, ArcadePanelsHaveTheirAnchors) {
         const std::string svg = slurp(nanoDir() + "/ps3xmb/controllers/" + d->file);
         for (const auto& a : d->anchors)
             if (a.kind != "dpad-dir") EXPECT_NE(std::string::npos, svg.find("id=\"" + a.id + "\"")) << p.first << " " << a.id;
-        // Every name the panel shows can be translated.
-        std::set<std::string> ui(uiStrings().begin(), uiStrings().end());
+        // Every name the panel shows is translated, "Stick Up" too.
         for (const auto& a : d->anchors)
-            if (a.name.size() > 1) EXPECT_TRUE(ui.count(a.name) || ui.count(a.name.substr(0, a.name.rfind(' '))))
-                << p.first << " " << a.name;
+            if (a.name.size() > 1)
+                EXPECT_NE(a.name, translate(a.name, [](const char*) -> const char* { return "x"; }))
+                    << p.first << " " << a.name;
     }
 }
 
