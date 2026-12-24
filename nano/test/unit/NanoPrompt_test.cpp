@@ -554,7 +554,7 @@ TEST(Prompt, OneBannerAtATime) {
     EXPECT_TRUE(s.up);
     Banner dup = a;
     dup.gen = 2;
-    EXPECT_FALSE(s.offer(dup, 1100));                // the same text again: dropped
+    EXPECT_FALSE(s.offer(dup, 1100));                // the same text again: no second banner
     EXPECT_FALSE(s.hasPending);
     Banner b = a;
     b.gen = 3;
@@ -687,4 +687,52 @@ TEST(Prompt, AllowDoesNothingOnceItsTimeIsUp) {
     e.key(Key::Confirm, A, 1, 60900);
     EXPECT_TRUE(e.key(Key::Confirm, A, 0, 60999));    // the last moment
     EXPECT_TRUE(e.allowed);
+}
+
+// Cursor mode switched on, off and on again within two seconds: "on" is what is true, so "off", which still
+// waited, must not come up after it.
+TEST(Prompt, AWaitingBannerGoesWhenTheOneOnScreenIsSaidAgain) {
+    BannerSlot s;
+    Banner on;
+    on.gen = 1;
+    on.text = "Cursor mode ON";
+    on.durationMs = 2000;
+    EXPECT_TRUE(s.offer(on, 1000));
+    Banner off = on;
+    off.gen = 2;
+    off.text = "Cursor mode OFF";
+    EXPECT_FALSE(s.offer(off, 1500));
+    on.gen = 3;
+    EXPECT_FALSE(s.offer(on, 2000));
+    EXPECT_FALSE(s.tick(3000));
+    EXPECT_TRUE(s.up);
+    EXPECT_EQ(s.cur.text, "Cursor mode ON");
+    EXPECT_TRUE(s.tick(4000));        // its own 2 s after it was said again
+    EXPECT_FALSE(s.up);
+    EXPECT_FALSE(s.hasPending);
+}
+
+// An app cancels its toast and shows the same text again: the banner is the new toast's, so its hide ends it,
+// on screen or still waiting, and a shorter one cuts nothing.
+TEST(Prompt, TheSameTextAgainIsHiddenByItsNewerNumber) {
+    BannerSlot s;
+    Banner a;
+    a.gen = 1;
+    a.text = "Saved";
+    a.durationMs = 3500;
+    s.offer(a, 1000);
+    a.gen = 2;
+    a.durationMs = 2000;
+    s.offer(a, 1200);
+    EXPECT_EQ(s.untilMs, 4500);
+    EXPECT_FALSE(s.hide(1, 1300));
+    EXPECT_TRUE(s.hide(2, 1400));
+    EXPECT_FALSE(s.up);
+    a.gen = 3;
+    s.offer(a, 1500);                 // waits for the 2 s gap
+    a.gen = 4;
+    s.offer(a, 1600);
+    s.hide(4, 1700);
+    EXPECT_FALSE(s.tick(3000));
+    EXPECT_FALSE(s.up);
 }

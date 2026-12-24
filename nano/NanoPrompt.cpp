@@ -295,9 +295,15 @@ ParseResult parseToast(const std::string& json, int64_t expectGen, Banner* out) 
 
 bool BannerSlot::offer(const Banner& b, int64_t now) {
     if (b.text.empty()) return false;
-    // The same text again while it shows (an app toasting in a loop): dropped.
-    if (up && b.text == cur.text) return false;
-    if (hasPending && b.text == pending.text) return false;
+    if (up && b.text == cur.text) {
+        // The same text again while it shows: the banner on screen is the newer one from now on. Its time
+        // starts again, its own hide ends it, and one that waits is older than it (Cursor mode switched
+        // on, off and on again must not end with "off").
+        cur = b;
+        untilMs = std::max(untilMs, now + b.durationMs);
+        hasPending = false;
+        return false;
+    }
     pending = b;
     hasPending = true;
     return tick(now);
