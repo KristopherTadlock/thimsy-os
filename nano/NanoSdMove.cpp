@@ -1062,8 +1062,15 @@ void NanoMenu::esdeMoveStart() {
             ALOGW("sdmove: %s on the card cannot be opened or read; it is kept, nothing moved", rel.c_str());
             return false;
         }
-        const sdadopt::Merge m = sdadopt::mergeItems(cardText, text, key, &merged);
-        if (m == sdadopt::Merge::Merged) return stage(rel, merged);
+        // What the player typed (labels, names) and the card's own gives way to goes to Nano Backup: the
+        // internal copy is removed after the move. A scrape index fills again.
+        bool gaveWay = false;
+        const bool typed = rel != "nano/index.json";
+        const sdadopt::Merge m = sdadopt::mergeItems(cardText, text, key, &merged, typed ? &gaveWay : nullptr);
+        if (m == sdadopt::Merge::Merged) {
+            if (gaveWay && !sdWriteFile(backup + "/" + rel + ".internal", text, atomicfile::Sync::Folder)) return false;
+            return stage(rel, merged);
+        }
         if (m == sdadopt::Merge::CardDamaged) {
             // Damaged: read whole, but empty, cut short or not JSON (a write the card lost when the
             // device went off). It holds nothing Nano can use: set aside beside it, Nano's copy in
@@ -1278,7 +1285,8 @@ bool NanoMenu::esdeSdTick() {
     // One Nano process does it (both look); not over a dialog, a scrape or another copy.
     bool scraping;
     { std::lock_guard<std::mutex> lk(mScrapeMutex); scraping = mScrapeRunning; }
-    if (mPs3DlgActive || scraping || !mScrapeMoveDst.empty() || mFileJobKind != 0 || !mBgScrapeRun.empty()
+    // Nor under an open Button Map: a label typed while the move runs would go to the file it removes.
+    if (mPs3DlgActive || bmapActive() || scraping || !mScrapeMoveDst.empty() || mFileJobKind != 0 || !mBgScrapeRun.empty()
         || !nanoscraper::newestWaitingRun().empty()) {
         mEsdeSdCheckMs = 0;
         return false;

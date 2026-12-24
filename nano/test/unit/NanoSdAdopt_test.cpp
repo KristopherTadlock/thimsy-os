@@ -410,6 +410,12 @@ TEST(SdAdopt, ButtonLabelsMergeByGame) {
     EXPECT_EQ(out.find("\"Other\""), std::string::npos);
     EXPECT_NE(out.find("\"arcade:sf2\""), std::string::npos);
     EXPECT_TRUE(sdadopt::itemsReadable(out));
+    // The labels left out are said, so that the move keeps a copy of them; none is when nothing was.
+    bool gaveWay = false;
+    ASSERT_EQ(sdadopt::mergeItems(card, mine, "game", &out, &gaveWay), sdadopt::Merge::Merged);
+    EXPECT_TRUE(gaveWay);
+    ASSERT_EQ(sdadopt::mergeItems(card, card, "game", &out, &gaveWay), sdadopt::Merge::Merged);
+    EXPECT_FALSE(gaveWay);
 }
 
 // The card's ES-DE folder is what a move from this device left there when the power went: half of it, or

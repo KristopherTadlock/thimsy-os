@@ -44,9 +44,11 @@ bool setAsideIfSame(const std::string& path, const struct stat& seen, time_t whe
 
 // One of Nano's item files (nano/index.json, names.json, emulators.json): a JSON object with "items".
 bool itemsReadable(const std::string& text);
-// The card's copy with the entries of Nano's copy it lacks (by key; the card's entries win).
+// The card's copy with the entries of Nano's copy it lacks (by key; the card's entries win). *gaveWay: an
+// entry of Nano's that is not the same as the card's was left out (the caller keeps Nano's copy).
 enum class Merge { Merged, CardDamaged, MineBad };
-Merge mergeItems(const std::string& cardText, const std::string& mineText, const char* key, std::string* out);
+Merge mergeItems(const std::string& cardText, const std::string& mineText, const char* key, std::string* out,
+                 bool* gaveWay = nullptr);
 
 // A scrape index read from disk that does not parse: whole, it is damaged; ended early twice while
 // its folder is still there (a file the card cut short), it is damaged too. Else it is only unread,

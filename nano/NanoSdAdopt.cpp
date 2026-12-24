@@ -21,7 +21,7 @@
 #include <errno.h>
 #include <stdio.h>
 
-#include <set>
+#include <map>
 #include <utility>
 
 namespace android {
@@ -104,22 +104,28 @@ bool itemsReadable(const std::string& text) {
     return njson::parse(text, &root) && root.isObject();
 }
 
-Merge mergeItems(const std::string& cardText, const std::string& mineText, const char* key, std::string* out) {
+Merge mergeItems(const std::string& cardText, const std::string& mineText, const char* key, std::string* out,
+                 bool* gaveWay) {
+    if (gaveWay) *gaveWay = false;
     njson::Value cardRoot, mine;
     if (!njson::parse(cardText, &cardRoot) || !cardRoot.isObject()) return Merge::CardDamaged;
     if (!njson::parse(mineText, &mine)) return Merge::MineBad;
     njson::Value items = njson::Value::makeArray();
-    std::set<std::string> have;
+    std::map<std::string, std::string> have;   // the card's keys, with their entries when gaveWay is asked
     if (const njson::Value* ci = cardRoot.find("items"))
         if (ci->isArray())
             for (const auto& it : ci->arr) {
-                if (it.isObject()) have.insert(it.getString(key));
+                if (it.isObject()) have.emplace(it.getString(key), gaveWay ? njson::serialize(it, false) : std::string());
                 items.arr.push_back(it);
             }
     if (const njson::Value* mi = mine.find("items"))
         if (mi->isArray())
-            for (const auto& it : mi->arr)
-                if (it.isObject() && !have.count(it.getString(key))) items.arr.push_back(it);
+            for (const auto& it : mi->arr) {
+                if (!it.isObject()) continue;
+                const auto card = have.find(it.getString(key));
+                if (card == have.end()) items.arr.push_back(it);
+                else if (gaveWay && card->second != njson::serialize(it, false)) *gaveWay = true;
+            }
     cardRoot.set("items") = std::move(items);
     *out = njson::serialize(cardRoot, true);
     return Merge::Merged;
