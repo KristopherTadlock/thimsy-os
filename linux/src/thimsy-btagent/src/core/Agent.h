@@ -20,9 +20,11 @@
 //     (inbound_open=0) just before it sends the accept, so a request still waiting when the screen
 //     closes gets kLeaveGraceMs more for its answer, then is refused.
 //   - A profile of a device (AuthorizeService): allowed for a paired device, the one being paired
-//     and one the user accepted; refused otherwise.
+//     and one the user accepted, until BlueZ says it is paired, Receive is opened again or
+//     kAskTimeoutMs have passed since the Yes or the last key typed on it; refused otherwise.
 // A question nobody answers within kAskTimeoutMs is refused, as Android's prompt gives up after a
-// minute. One question at a time: a second device asking meanwhile is refused ("busy").
+// minute. One question at a time: a second device asking meanwhile is refused ("busy"). After Back,
+// every later question of Nano's pairing is refused, in each mode.
 //
 // After a wake, thimsy-session's BtSleep module writes sys.thimsy.bt.resume: the agent powers the
 // controllers on and connects the paired, trusted input devices that are not connected, one at a
@@ -31,14 +33,14 @@
 // own try is kept for them. A pad that is not reached in that time still comes back when it is
 // switched on: BlueZ lets a paired pad connect. A Bluetooth
 // controller of the device's own that is not back yet (one that starts again after a suspend is gone
-// for a moment) is asked again every kPowerRetryMs, kPowerTries times in all.
+// for a moment) is asked again every kPowerRetryMs, kPowerTries times in all. An answer that was still
+// due when a wake ended is not taken for the next wake's.
 #pragma once
 
 #include <cstdint>
 #include <deque>
 #include <functional>
 #include <map>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -126,7 +128,7 @@ class Agent {
     Agent(Bus& bus, Keys& keys, std::function<Ms()> now, std::function<void(const std::string&)> log = nullptr);
 
     // Reads the keys as they are now without acting on them (a pair_cmd left from before the agent
-    // started is not a request), and clears a question a previous agent left on screen.
+    // started is not a request), and clears a question or a code a previous agent left on screen.
     void start();
     // BlueZ took (true) or dropped (false) this agent as its default: sys.thimsy.btagent.ready.
     void setRegistered(bool registered);
@@ -184,13 +186,24 @@ class Agent {
         bool declined = false;
     };
 
+    // The device the user accepted last, while its pairing goes on.
+    struct Accepted {
+        std::string path;           // "": none
+        std::string key;            // the code shown for it, if any
+        Ms until = 0;
+    };
+
     void log(const std::string& msg);
     void setKey(const char* key, const std::string& value);
     bool ours(const std::string& path) const;
+    bool accepted(const std::string& path) const;
+    bool refusedByBack(uint64_t call);
     void ask(uint64_t call, const std::string& path, Kind kind, int variant, const std::string& key);
     void inbound(uint64_t call, const std::string& path, Kind kind, int variant, const std::string& key);
     void publishPasskey(int variant, const std::string& key);
     void clearPasskey();
+    void clearCode(const std::string& key);     // the pass key, if it is still that one
+    void dropAccepted();
     void refusePending(const std::string& why, bool canceled);
     void clearPending();
 
@@ -213,7 +226,7 @@ class Agent {
     Pending pending_;
     Pairing pairing_;
     uint64_t askSeq_ = 0;
-    std::set<std::string> accepted_;            // inbound devices the user accepted (paths)
+    Accepted accepted_;
     bool registered_ = false;
 
     bool resuming_ = false;
@@ -225,6 +238,8 @@ class Agent {
     std::deque<std::string> reconnect_;
     bool soundWaits_ = false;                   // reconnect_ ends with the headphones or speaker
     std::string connecting_;
+    int stalePowers_ = 0;                       // answers still due from wakes that ended
+    std::map<std::string, int> staleConnects_;  // the same, by path
 };
 
 }  // namespace btagent
