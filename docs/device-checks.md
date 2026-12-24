@@ -91,6 +91,9 @@ device tests we need and we can do them later"). New ones are added here as the 
 - [ ] **TV recordings with subtitles (R-155).** A `.ts` with picture subtitles in two or more languages, on Android and on Linux:
   Subtitle Options has a row for each, and switching shows the chosen language in time with the picture. One with a single
   language works as before.
+- [ ] **RetroArch's folder moved to the card (R-156).** With settings saved for one game, also for one whose name starts with a
+  dot (".hack"): both games start with those settings and their saves. To an almost full card: the move is called off and
+  RetroArch works as before. On Linux: multitap and controller remaps still work after a game start.
 - [ ] **Power off and reboot with a game running (R-12).** The game saves, and it takes a few seconds at most.
 - [ ] **Quick Menu, quickly (R-10, R-29).** Open, close and open it again over a game; hide it while the game changes its
   resolution.
