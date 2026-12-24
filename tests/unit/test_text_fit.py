@@ -84,9 +84,10 @@ NATIVE_LABELS = ("4K60 (4:2:0)", "4K30", "2560 x 1440", "1920 x 1080", "1280 x 7
 AUTO_PICKS = ("2560 x 1440", "1920 x 1080")   # what Auto runs a monitor at under the plan's rules
 # Auto at a rate other than 60 Hz (autores-1: 1440p50 before 1080p60; test 42's 1080p50), as
 # NanoMenuMonitorMode.cpp's modeLabel words it ("%s at %s", "%s Hz"), and the renderer's floor:
-# a choice wider than its room is drawn smaller, but never under 0.6 of full size.
+# a choice wider than its room is drawn smaller, but never under 0.6 of full size. A 768p TV's own mode is
+# no entry's: Linux's Auto runs it, and after a crash it is a "(native)" choice (monmode::skippedNative).
 AT, HZ = "%s at %s", "%s Hz"
-AUTO_RATE_PICKS = (("2560 x 1440", "50"), ("1920 x 1080", "50"))
+AUTO_RATE_PICKS = (("2560 x 1440", "50"), ("1920 x 1080", "50"), ("1366 x 768", "59.79"))
 CHOICE_FLOOR = 0.6
 NEAR_FULL = 0.98   # nobody sees this much (the Greek "4K60 (4:2:0) (native)" is 1 px too wide at 640x480)
 # The dock notices (item docknotice): two lines each, in NanoMenuMtp.cpp's renderDockNotice, the first at
@@ -564,13 +565,13 @@ class Fit(TextCase):
         self.assertEqual(self.wide_choices(texts), [])
 
     def test_output_resolution_rate_rows_fit(self):
-        """The Auto row with a pick at another rate ("Auto (2560 x 1440 at 50 Hz)") may be drawn
-        smaller in the side-panel chooser, but stays above the renderer's floor, so it is never cut
-        off, at 640x480, 720x720 and 1280x720. Not at 480x640, as test 42's "Auto (1920 x 1080 at
-        50 Hz)" already wasn't."""
+        """The Auto row with a pick at another rate ("Auto (2560 x 1440 at 50 Hz)"), and a "(native)"
+        choice at one, may be drawn smaller in the side-panel chooser, but stay above the renderer's
+        floor, so they are never cut off, at 640x480, 720x720 and 1280x720. Not at 480x640, as test 42's
+        "Auto (1920 x 1080 at 50 Hz)" already wasn't."""
         at, hz = dict(self.texts(AT)), dict(self.texts(HZ))
         rows = [(lang, fill(fmt, filled(at[lang], (size, hz[lang] % rate))))
-                for lang, fmt in self.texts(AUTO) for size, rate in AUTO_RATE_PICKS]
+                for lang, fmt in self.texts(AUTO) + self.texts(NATIVE) for size, rate in AUTO_RATE_PICKS]
         self.assertEqual(self.wide_choices(rows, CHOICE_FLOOR), [])
 
     def test_descriptions_fit(self):

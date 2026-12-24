@@ -324,6 +324,43 @@ TEST(NanoMonitorHolder, NativeStep) {
     EXPECT_NE(std::string::npos, run(next, "list", &status).find("\nnativeauto off\n"));
 }
 
+// A 1366 x 768 TV that takes 1080p too: Auto runs it at its own size, under the applying marker as every
+// native pick; a kept mode wins.
+TEST(NanoMonitorHolder, A768pPanelRunsAtItsOwnSize) {
+    FakePlatform p;
+    Holder h(&p);
+    h.start(true);
+    Monitor m = monitor(kKey);
+    m.modes = {mode(1920, 1080, 60), mode(1366, 768, 59.79f), mode(1280, 720, 60)};
+    m.atConnect = 1;
+    m.nativeWidth = 1366;
+    m.nativeHeight = 768;
+    h.connected(m);
+    EXPECT_EQ(1, h.heldIndex());
+    EXPECT_EQ("1366x768@59.79;auto", h.propValue());
+    EXPECT_EQ("applying " + kKey + "\n", p.stored());
+
+    // A crash before it got through: 1080p from then on.
+    Holder next(&p);
+    next.start(false);
+    next.connected(m);
+    EXPECT_EQ(0, next.heldIndex());
+    next.activeChanged(next.heldIndex());
+    int status = -1;
+    // The list names the TV's own size, for Output Resolution to offer it; tried and kept, it is back.
+    EXPECT_NE(std::string::npos, run(next, "list", &status).find("\nnative 1366x768\nnativeauto off\n"));
+    EXPECT_EQ("trial 1366x768@59.79 15 1920x1080@60\n", tryOn(next, p, "1366 768 59.79", true, &status));
+    EXPECT_EQ("kept 1366x768@59.79\n", run(next, "keep", &status));
+    EXPECT_EQ("1366x768@59.79;user", next.propValue());
+
+    FakePlatform kept;
+    kept.store = "mode " + kKey + " 1280x720@60\n";
+    Holder user(&kept);
+    user.start(true);
+    user.connected(m);
+    EXPECT_EQ("1280x720@60;user", user.propValue());
+}
+
 // The store cannot be written (a full card): the verbs that change a stored mode say so and change nothing,
 // as the next Nano reads the old store.
 TEST(NanoMonitorHolder, AStoreThatCannotBeWritten) {

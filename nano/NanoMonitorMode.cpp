@@ -123,6 +123,8 @@ bool parseList(const std::string& text, List* out) {
                 l.nativeWidth = nw;
                 l.nativeHeight = nh;
             }
+        } else if (w[0] == "nativeauto") {
+            l.nativeAuto = w[1] != "off";
         } else if (w[0] == "stored" && isMode) {
             l.stored = m;
         } else if (w[0] == "mode" && isMode) {
@@ -194,7 +196,7 @@ std::string entryLabel(const Mode& m) {
     return std::string();
 }
 
-std::vector<Mode> entryChoices(const std::vector<Mode>& modes, const Mode& current) {
+std::vector<Mode> entryChoices(const std::vector<Mode>& modes, const Mode& current, const Mode& native) {
     const Mode* kept = nullptr;   // current, when modes has it
     for (const Mode& m : modes)
         if (sameMode(m, current) && (!kept || std::fabs(m.hz() - current.hz()) < std::fabs(kept->hz() - current.hz())))
@@ -212,12 +214,20 @@ std::vector<Mode> entryChoices(const std::vector<Mode>& modes, const Mode& curre
         }
         if (pick) out.push_back(*pick);
     }
-    if (kept && !keptIsEntry) {
+    auto insert = [&out](const Mode& m) {
         size_t at = 0;
-        while (at < out.size() && higher(out[at], *kept)) at++;
-        out.insert(out.begin() + at, *kept);
-    }
+        while (at < out.size() && higher(out[at], m)) at++;
+        out.insert(out.begin() + at, m);
+    };
+    if (kept && !keptIsEntry) insert(*kept);
+    if (native.valid() && indexOf(out, native, false) < 0) insert(native);
     return out;
+}
+
+Mode skippedNative(const std::vector<Mode>& modes, const List& list) {
+    if (list.nativeAuto) return Mode();
+    const int i = nativeIndex(modes, list.nativeWidth, list.nativeHeight);
+    return i >= 0 && modes[(size_t)i].hz() >= kDualMinHz - 0.5f ? modes[(size_t)i] : Mode();
 }
 
 int indexOf(const std::vector<Mode>& choices, const Mode& current, bool sizesOnly) {

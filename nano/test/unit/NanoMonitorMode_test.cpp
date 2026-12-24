@@ -203,6 +203,37 @@ TEST(MonitorMode, OffersTheKeptMode) {
               texts(monmode::entryChoices(l.modes, monmode::Mode())));
 }
 
+// After a crash within 20 s of a connect Auto skips the monitor's own size: the list offers it then, or
+// nothing would bring it back.
+TEST(MonitorMode, OffersTheNativeModeAutoSkips) {
+    const std::string tv = "held 1920x1080@60 auto\nauto 1920x1080@60\nnative 1366x768\n";
+    const std::string modes = "mode 1920x1080@60\nmode 1366x768@75\nmode 1366x768@59.79\nmode 1280x720@60\n";
+    const monmode::Mode none;
+    monmode::List l;
+    ASSERT_TRUE(monmode::parseList(tv + "nativeauto off\n" + modes, &l));
+    const auto all = monmode::entryChoices(l.modes, none, monmode::skippedNative(l.modes, l));
+    EXPECT_EQ(texts(all), (std::vector<std::string>{"1920x1080@60", "1366x768@59.79", "1280x720@60"}));
+    EXPECT_EQ(monmode::nativeIndex(all, l.nativeWidth, l.nativeHeight), 1);
+    // Kept, it is listed once.
+    const monmode::Mode own = mode("1366x768@59.79");
+    EXPECT_EQ(texts(monmode::entryChoices(l.modes, own, monmode::skippedNative(l.modes, l))), texts(all));
+    // While Auto takes it, or from a framework that doesn't say: the entries only.
+    for (const char* line : {"nativeauto on\n", ""}) {
+        ASSERT_TRUE(monmode::parseList(tv + line + modes, &l)) << line;
+        EXPECT_FALSE(monmode::skippedNative(l.modes, l).valid()) << line;
+    }
+    // An entry's size is that entry; a size with only a film rate, or none known, was never Auto's.
+    ASSERT_TRUE(monmode::parseList("held 1920x1080@60 auto\nnative 2560x1440\nnativeauto off\n"
+                                   "mode 2560x1440@60\nmode 1920x1080@60\n", &l));
+    EXPECT_EQ(texts(monmode::entryChoices(l.modes, none, monmode::skippedNative(l.modes, l))),
+              (std::vector<std::string>{"2560x1440@60", "1920x1080@60"}));
+    ASSERT_TRUE(monmode::parseList("held 1920x1080@60 auto\nnative 1366x768\nnativeauto off\n"
+                                   "mode 1920x1080@60\nmode 1366x768@24\n", &l));
+    EXPECT_FALSE(monmode::skippedNative(l.modes, l).valid());
+    ASSERT_TRUE(monmode::parseList("held 1920x1080@60 auto\nnative none\nnativeauto off\nmode 1920x1080@60\n", &l));
+    EXPECT_FALSE(monmode::skippedNative(l.modes, l).valid());
+}
+
 TEST(MonitorMode, LabelsTheEntries) {
     EXPECT_EQ(monmode::entryLabel(mode("3840x2160@60")), "4K60 (4:2:0)");
     EXPECT_EQ(monmode::entryLabel(mode("3840x2160@59.94")), "4K60 (4:2:0)");

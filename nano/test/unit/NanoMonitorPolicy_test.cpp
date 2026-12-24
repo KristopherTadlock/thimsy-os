@@ -267,6 +267,21 @@ TEST(NanoMonitorPolicy, NativeSize) {
     EXPECT_FALSE(monpolicy::nativeSize(0, 1080, &w, &h));
 }
 
+// Linux's own step (the Java crops 1366 x 768 to 1365 x 768, which no monitor lists).
+TEST(NanoMonitorPolicy, RoundedNativeMode) {
+    const std::vector<Mode> m = {{1920, 1080, 60}, {1366, 768, 75}, {1366, 768, 59.79f}, {1360, 768, 60},
+                                 {854, 480, 60}, {3440, 1440, 60}};
+    EXPECT_EQ(2, monpolicy::roundedNativeMode(m, false, false, 1366, 768));
+    EXPECT_EQ(4, monpolicy::roundedNativeMode(m, false, false, 854, 480));
+    // An ultrawide is cropped, not rounded; a size that isn't cropped is autoMode's.
+    EXPECT_EQ(-1, monpolicy::roundedNativeMode(m, false, false, 3440, 1440));
+    EXPECT_EQ(-1, monpolicy::roundedNativeMode(m, false, false, 1360, 768));
+    EXPECT_EQ(3, monpolicy::autoMode(m, -1, false, false, 1360, 768));
+    EXPECT_EQ(-1, monpolicy::roundedNativeMode(m, false, false, 0, 0));
+    // Not listed, or only at a film rate: Auto's own steps.
+    EXPECT_EQ(-1, monpolicy::roundedNativeMode({{1920, 1080, 60}, {1366, 768, 24}}, false, false, 1366, 768));
+}
+
 TEST(NanoMonitorPolicy, Sha256KnownVectors) {
     EXPECT_EQ("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", bytesHex(monpolicy::sha256("")));
     EXPECT_EQ("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", bytesHex(monpolicy::sha256("abc")));

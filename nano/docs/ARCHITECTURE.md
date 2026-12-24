@@ -121,7 +121,8 @@ mode held and why from `sys.gammaos.display.monitor_mode`. Output Resolution is 
 entry a size at one rate: Auto, then those of 4K60 (4:2:0), 4K30, 2560 x 1440, 1080p 120Hz,
 1920 x 1080 and 1280 x 720 (all three at 60 Hz) that the monitor offers, in that order
 (`monmode::entryChoices` in `NanoMonitorMode.cpp`), plus a kept mode that is none of them (from
-an earlier build's Refresh Rate) in its place, so the cursor starts on what the monitor runs at;
+an earlier build's Refresh Rate) in its place, so the cursor starts on what the monitor runs at,
+and the monitor's own mode while Auto skips it after a crash (`nativeauto off`);
 there is no separate refresh rate chooser. Auto's row names the mode Auto picks, and the entry at
 the native size (the `native` line of `list`; at 4K the one nearest 60 Hz) says "(native)". Which modes the driver offers is Thimsy's
 `scripts/sprd_drm.py`.

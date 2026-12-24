@@ -324,7 +324,8 @@ void NanoMenu::monitorModeResult(int call, bool ok, const std::string& out, long
 // Output Resolution (theme key 68): Auto, then each entry the monitor offers, highest first (4K60
 // (4:2:0), 4K30, 2560 x 1440, 1080p 120Hz, 1920 x 1080, 1280 x 720; monmode::entryChoices). A kept
 // mode that is no entry's (1080p at 50 Hz, kept with an earlier build's Refresh Rate) is a choice of
-// its own in its place, so X on the mode the monitor runs at changes nothing. Auto's row names what
+// its own in its place, so X on the mode the monitor runs at changes nothing. So is the monitor's own
+// mode while Auto skips it after a crash (monmode::skippedNative). Auto's row names what
 // Auto runs the monitor at, and the entry at the monitor's own resolution (from its EDID, as
 // system_server's list reports it) says "(native)". A mode is listed once: the entry Auto runs at is
 // left out, as Auto's row names it (monmode::withoutAuto; on a 1440p monitor "Auto (2560 x 1440)",
@@ -334,7 +335,8 @@ void NanoMenu::monitorModeResult(int call, bool ok, const std::string& out, long
 void NanoMenu::monitorModeChooser(const monmode::List& list) {
     const std::vector<monmode::Mode> modes = monmode::offered(list.modes, externalDisplayMode() == "dual");
     const monmode::Mode cur = list.held.valid() ? list.held : list.active;
-    const std::vector<monmode::Mode> all = monmode::entryChoices(modes, list.why != "auto" ? cur : monmode::Mode());
+    const std::vector<monmode::Mode> all = monmode::entryChoices(modes, list.why != "auto" ? cur : monmode::Mode(),
+                                                                 monmode::skippedNative(modes, list));
     int native = -1;
     mMonModeChoices = monmode::withoutAuto(all, list.autoMode,
                                            monmode::nativeIndex(all, list.nativeWidth, list.nativeHeight), &native);

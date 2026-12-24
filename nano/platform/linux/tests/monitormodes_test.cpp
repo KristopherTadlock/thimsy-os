@@ -217,6 +217,23 @@ TEST(MonitorModes, AutoTakesTheNativeSizeAndMarksIt) {
     EXPECT_FALSE(env.has(mm::kRunningFile));
 }
 
+// A 768p TV, whose EDID's own timing is 1366x768 (85.5 MHz, 1792 x 798), and which takes 1080p too.
+TEST(MonitorModes, AutoTakesA768pPanelsOwnSize) {
+    const uint8_t dtd[18] = {0x66, 0x21, 0x56, 0xaa, 0x51, 0x00, 0x1e, 0x30};
+    std::string e = edid();
+    e.replace(54, sizeof(dtd), (const char*)dtd, sizeof(dtd));
+    unsigned sum = 0;
+    for (size_t i = 0; i < 127; i++) sum += (uint8_t)e[i];
+    e[127] = (char)(uint8_t)(0x100 - (sum & 0xff));
+    FakeEnv env;
+    env.files[mm::edidPath("HDMI-A-1")] = e;
+    Output o(&env);
+    EXPECT_EQ(1, o.pick("HDMI-A-1", {drm(1920, 1080, 60, 148500, 2200, 1125),
+                                     drm(1366, 768, 60, 85500, 1792, 798, true),
+                                     drm(1280, 720, 60, 74250, 1650, 750)}));
+    EXPECT_EQ("1366x768@59.79;auto", env.prop(mm::kMonitorModeProp));
+}
+
 TEST(MonitorModes, TrialSplashesAgainAndKeepStores) {
     FakeEnv env;
     env.files[mm::edidPath("HDMI-A-1")] = edid();

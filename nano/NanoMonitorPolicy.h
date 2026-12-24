@@ -111,6 +111,13 @@ void autoSize(int* width, int* height);
 int autoMode(const std::vector<Mode>& modes, int atConnect, bool dual, bool uhd, int nativeWidth,
              int nativeHeight);
 
+// Linux's own, not in the Java (the fixture holds the functions above to it): the offered mode at a
+// native size that nativeSize crops by a rounding only, chosen as autoMode's native step does; -1 for
+// none. A 1366 x 768 or 854 x 480 panel is 16:9 with its width rounded up; cropped to 1365 or 853 it
+// matches no mode, and Auto would send it 1080p. The RG Cube's driver lists no such mode, a KMS
+// connector lists the monitor's own.
+int roundedNativeMode(const std::vector<Mode>& modes, bool dual, bool uhd, int nativeWidth, int nativeHeight);
+
 // The mode a monitor is held at, as an index into its modes, and why (kWhy*).
 struct Choice {
     int index = -1;
