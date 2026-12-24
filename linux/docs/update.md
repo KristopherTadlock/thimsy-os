@@ -63,7 +63,7 @@ three more GPT entries while it waits for its trial:
      on writing; `commit` and `settle` then do nothing);
    - never writes a half the running root is in (`/sys/class/block/<ROOT_PART>/start`);
    - opens the file, then drops an earlier trial that never booted (record first, then entries 7
-     to 9);
+     to 9, in the GPT as read again at that moment, see below);
    - streams each image from the archive into its spare half while hashing it (SHA-256 against the
      manifest), flushes, drops the cached copy and reads every half back, comparing the hash again;
    - reads the GPT again, since `D60firstboot` may have finished the games entry in those minutes,
@@ -94,7 +94,8 @@ three more GPT entries while it waits for its trial:
 7. **Settle.** At Nano's first frame on any other boot the session runs `thimsy-update settle`: a
    failed trial, or one that was never booted, is cleared (entries 7 to 9 and the record) and
    `sys.thimsy.update.result=rolled-back:<version>`. A trial written in this same boot (the record
-   carries the kernel's `boot_id`) is left for the reboot.
+   carries the kernel's `boot_id`) is left for the reboot. Here too the table is read again before
+   it is changed.
 8. **The notice.** Nano looks at `sys.thimsy.update.result` every 3 s for its first 5 minutes and,
    once the home has no dialog up, shows System Update's result dialog: "Thimsy <version> is
    installed." or "The update to Thimsy <version> could not start. The system was not changed."
@@ -199,8 +200,8 @@ The plan's alternatives for the counter, GPT attribute bits or U-Boot's environm
 - `linux/src/thimsy-update/tests/updater_test.cpp`: checksums, the record and the boot script's
   check word, both GPT copies, the manifest's refusals, apply, an unchanged and a new U-Boot,
   commit, three failed boots and the roll-back, two updates alternating the halves, a stale record,
-  a games entry finished while an update is written or committed, a file that goes away, two
-  programs at once, a grown card's other partitions;
+  a games entry finished while an update is written, dropped or committed, a file that goes away,
+  two programs at once, a grown card's other partitions;
   on image files with a fake GPT under a temporary root. `test_mkupdate.py`: the archive at the
   byte level the readers rely on, a byte-identical rebuild, `--read`, the size limits.
   `make -C linux/src/thimsy-update check`.

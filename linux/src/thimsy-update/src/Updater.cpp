@@ -244,8 +244,10 @@ bool rereadTable(const Disk& d, Gpt* gpt, std::string* err) {
 // again, three times at most.
 bool copyUboot(Disk& disk, uint64_t from, uint64_t to, uint64_t bytes, size_t chunk, std::string* err) {
     std::vector<uint8_t> want((size_t)bytes), have(chunk);
+    // False: what is read may be the kernel's copy of a write the card never got, here at first one
+    // of an earlier commit in this boot that was cut short.
+    bool flushed = disk.flush(err);
     if (!disk.read(from, want.data(), want.size(), err)) return false;
-    bool flushed = true;   // false: what is read may be the kernel's copy of a write the card never got
     for (int pass = 0; pass <= 3; pass++) {
         bool same = true;
         for (uint64_t off = 0; off < bytes; off += chunk) {
@@ -434,6 +436,7 @@ Outcome apply(const Options& o, const std::string& file) {
         Record none;
         none.version = old.version;
         if (!writeRecord(disk, none, &err)) return failed("io", err, m.version);
+        if (!rereadTable(disk, &gpt, &err)) return failed("layout", err, m.version);
         clearNextEntries(gpt);
         if (!gpt.save(disk, &err)) return failed("io", err, m.version);
         say(o, "an earlier update that had not been started was dropped");
@@ -596,6 +599,7 @@ Outcome settle(const Options& o) {
     none.version = r.version;
     if (r.state != RecordState::None && !writeRecord(disk, none, &err)) return failed("io", err, r.version);
     if (entries) {
+        if (!rereadTable(disk, &gpt, &err)) return failed("layout", err, r.version);
         clearNextEntries(gpt);
         if (!gpt.save(disk, &err)) return failed("io", err, r.version);
     }

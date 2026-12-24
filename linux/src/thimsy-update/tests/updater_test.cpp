@@ -606,6 +606,26 @@ TEST_F(UpdaterTest, AGamesEntryFinishedWhileTheUpdateIsWrittenStaysFinished) {
     EXPECT_EQ(lba(14), g.entry(kRootNextEntry).firstLba);
 }
 
+TEST_F(UpdaterTest, AGamesEntryFinishedBeforeAWaitingUpdateIsDroppedStaysFinished) {
+    // The same with an earlier update still waiting: dropping it writes the table too.
+    retype(6, kTypeReserved);
+    const Images im = newImages(82, true);
+    const std::string file = updateFile(im, true, manifest(im, true));
+    ASSERT_TRUE(thimsy::update::apply(opt_, file).ok);
+    bool finished = false;
+    opt_.log = [&](const std::string& line) {
+        if (line.find("U-Boot is unchanged") == std::string::npos) return;
+        finished = true;
+        retype(6, kTypeBasic);
+    };
+    Outcome out = thimsy::update::apply(opt_, file);
+    ASSERT_TRUE(out.ok) << out.reason << ": " << out.detail;
+    ASSERT_TRUE(finished);
+    Gpt g = table();
+    EXPECT_EQ(kTypeBasic, guidToText(g.entry(6).type));
+    EXPECT_EQ(lba(14), g.entry(kRootNextEntry).firstLba);
+}
+
 TEST_F(UpdaterTest, AGamesEntryFinishedDuringTheCommitStaysFinished) {
     // The same at the trial boot: D60firstboot and the commit both start at Nano's first frame.
     retype(6, kTypeReserved);
