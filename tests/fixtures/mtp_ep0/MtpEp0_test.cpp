@@ -260,6 +260,16 @@ TEST(MtpEp0, ADisabledFunctionEndsTheSession) {
     EXPECT_TRUE(e.logged("Mtp ep0: suspend"));
 }
 
+// File Transfer switched off: an UNBIND not yet read replaces the DISABLE before it (f_fs keeps
+// only the newest of them), so UNBIND alone ends the session too.
+TEST(MtpEp0, AnUnboundFunctionEndsTheSession) {
+    Ep0 e;
+    e.sendEvent(FUNCTIONFS_UNBIND);
+    EXPECT_EQ(e.statusCode(), 0x2001);   // the event before it was handled
+    EXPECT_TRUE(e.ep0.state().shutdown.load());
+    EXPECT_EQ(e.notified.load(), 1);
+}
+
 // ep0 closing without a DISABLE or UNBIND read first (f_fs leaving FFS_ACTIVE): nothing answers it
 // any more, so the session ends and the MTP thread is woken, as for DISABLE.
 TEST(MtpEp0, AControlEndpointThatClosesEndsTheSession) {
@@ -307,9 +317,11 @@ namespace {
 
 constexpr size_t kPiece = 16384;
 
+// Test data in which no two pieces are the same (i * 31 alone repeats every 256 bytes), so a piece
+// lost, doubled or out of order shows.
 std::vector<char> bytes(size_t n, int seed) {
     std::vector<char> v(n);
-    for (size_t i = 0; i < n; i++) v[i] = static_cast<char>(i * 31 + seed);
+    for (size_t i = 0; i < n; i++) v[i] = static_cast<char>(i * 31 + i / kPiece * 7 + seed);
     return v;
 }
 
@@ -511,6 +523,19 @@ TEST(MtpReadAhead, ACancelDropsUpToTheNextCommand) {
     EXPECT_TRUE(got == command(0x1002));
     EXPECT_TRUE(r.logged("Mtp: dropped " + std::to_string(2 * kPiece + 5000) +
                          " bytes of an unfinished data phase before the next command"));
+}
+
+// A copy to the PC that the host cancels ends in a write, not in a read: nothing is held and the
+// host owes no data. The next command and the data phase after it (a copy to the device) are whole.
+TEST(MtpReadAhead, ACancelInAWriteTakesNothingOfTheNextTransfer) {
+    Reader r;
+    r.ra.canceled(r.pair.dev);
+    r.pair.sendRecord(command(0x100C));
+    EXPECT_TRUE(r.readVec(512) == command(0x100C));
+    std::vector<char> data = bytes(kPiece + 600, 19);
+    r.pair.sendRecord(data.data(), kPiece);
+    r.pair.sendRecord(data.data() + kPiece, 600);
+    EXPECT_TRUE(r.readVec(2 * kPiece) == data);
 }
 
 // The server ends a data phase it didn't take (a failed create): the rest is read and dropped, so
