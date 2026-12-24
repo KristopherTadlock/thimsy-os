@@ -742,6 +742,7 @@ sys.gammaos.nano.xmb_color_phase
 sys.gammaos.nano.xmb_return_game
 sys.gammaos.nano.xmb_return_sys
 sys.gammaos.ota.prestage
+sys.gammaos.ota.staged
 sys.gammaos.power_hold
 sys.gammaos.prompt.ready
 sys.gammaos.prompt.reply

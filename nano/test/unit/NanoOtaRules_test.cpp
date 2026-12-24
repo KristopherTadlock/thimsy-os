@@ -108,6 +108,38 @@ TEST(OtaRules, APackageTheFlasherHasIsKeptWhenNanoStarts) {
     EXPECT_FALSE(nanoota::flasherHasPackage("stopped", ""));
 }
 
+TEST(OtaRules, TheOverlayStaysAwayWhileTheFlasherHasTheScreen) {
+    EXPECT_TRUE(nanoota::flasherHasScreen("running", true));
+    EXPECT_FALSE(nanoota::flasherHasScreen("running", false));   // still preparing: Nano shows the progress
+}
+
+TEST(OtaRules, AFlasherThatEndedGivesTheScreenBack) {
+    EXPECT_FALSE(nanoota::flasherHasScreen("stopped", true));    // staged stays set until the next Install
+    EXPECT_FALSE(nanoota::flasherHasScreen("", false));          // no update since the device started
+}
+
+TEST(OtaRules, TheOverlayHasTimeToComeBackAfterAFlasherThatEnded) {
+    nanoota::FlasherScreen s;
+    EXPECT_TRUE(s.overlayAway(true, 100000));
+    EXPECT_TRUE(s.overlayAway(true, 700000));     // a long installation
+    EXPECT_TRUE(s.overlayAway(false, 700050));    // it ended with no restart of the device
+    EXPECT_TRUE(s.overlayAway(false, 705050));    // init's next start of the overlay
+}
+
+TEST(OtaRules, AnOverlayThatDoesNotComeBackAfterTheFlasherIsDead) {
+    nanoota::FlasherScreen s;
+    EXPECT_TRUE(s.overlayAway(true, 700000));
+    EXPECT_TRUE(s.overlayAway(false, 710000));
+    EXPECT_FALSE(s.overlayAway(false, 710001));   // the CPU Quick Menu may open
+    EXPECT_TRUE(s.overlayAway(true, 800000));     // a second try
+}
+
+TEST(OtaRules, WithoutAnUpdateTheOverlayIsNotAway) {
+    nanoota::FlasherScreen s;
+    EXPECT_FALSE(s.overlayAway(false, 0));        // nor in the first seconds after the start
+    EXPECT_FALSE(s.overlayAway(false, 5000));
+}
+
 TEST(OtaRules, AMemberStaysInThePackageFolder) {
     EXPECT_TRUE(nanoota::safeMemberName("manifest.json"));
     EXPECT_TRUE(nanoota::safeMemberName("images/system..img"));

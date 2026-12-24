@@ -92,6 +92,7 @@
 #include "NanoAppSuspendClient.h"
 #include "NanoDeviceKeys.h"
 #include "NanoDisplayTargetSf.h"
+#include "NanoOtaRules.h"
 #include "NanoRescueAsyncSurface.h"
 #include "NanoRescueCore.h"
 #include "NanoRescueInput.h"
@@ -433,7 +434,11 @@ public:
         in.focus.fgPkg = nanofocus::frontPkg(in.focus.fgPkg, in.fgPublished, in.appLaunched,
                                              GetProperty("sys.gammaos.nano.launch_app", ""));
         in.screenOn = !propBool("sys.gammaos.nano.screenoff");
-        in.setupActive = propBool("sys.gammaos.nano.setup_active");
+        // Neither over the first-boot setup nor over the system update's own screens: the overlay is
+        // not running then on purpose (main.cpp), nor just after them, and would count as dead.
+        const bool flasher = nanoota::flasherHasScreen(GetProperty("init.svc.gammaos-ota", ""),
+                                                       propBool("sys.gammaos.ota.staged"));
+        in.setupActive = mFlasherScreen.overlayAway(flasher, monoMs()) || propBool("sys.gammaos.nano.setup_active");
         in.forced = propBool("persist.gammaos.nano.rescue.always");
         in.overlayAlive = overlayAlive();
         // RootWindowContainer.nanoOverlayHomeActive, once the overlay has run.
@@ -524,6 +529,7 @@ private:
 
     InputState& mInput;
     Packages& mPackages;
+    nanoota::FlasherScreen mFlasherScreen;
     nanorescue::OverlayHeartbeat* mHb = nullptr;
     int64_t mLastMapMs = -1000000;
     int64_t mAliveCheckMs = -1000000;
