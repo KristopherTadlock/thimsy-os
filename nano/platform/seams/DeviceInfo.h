@@ -26,7 +26,7 @@
 //   linux     "Thimsy Base <ro.thimsy.build.version>, Linux <ro.thimsy.kernel>", ro.thimsy.build.date,
 //             ro.thimsy.serial (thimsy-prop boot, CU-REG-BUILD-11); the data partition (/storage) and
 //             the games drive (nanoplat::Volumes::cardRoot); the battery the platform's Power reads (the
-//             first power_supply of type Battery) with its voltage_now and current_now; the GPU's
+//             first power_supply of type Battery) with its voltage and current (now, else avg); the GPU's
 //             devfreq node and the thermal zones' types from device.json's gpu block, else found by
 //             name once (platform/linux/DeviceInfo.h).
 //   host      fixed values (platform/host/DeviceInfo.cpp).
@@ -98,8 +98,8 @@ int gpuTempC();
 // The battery for the Control Center's ring and its watts.
 struct BatteryReading {
     int percent = -1;             // -1: not read (the caller keeps what it showed)
-    long long microvolts = 0;     // voltage_now; 0 when not read
-    long long microamps = 0;      // current_now (either sign); 0 when not read
+    long long microvolts = 0;     // voltage_now (Linux: else voltage_avg); 0 when not read
+    long long microamps = 0;      // current_now (Linux: else current_avg), either sign; 0 when not read
     bool statusKnown = false;     // charging below was read
     bool charging = false;        // charging, or full
 };
