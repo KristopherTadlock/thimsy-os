@@ -2119,6 +2119,7 @@ scripts/build.sh
 This downloads the official release, applies each script in `mods/` to its
 system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
 (`..._v1.0a.pac` with `SYSTEM_IMG`, and `..._v1.0_ES-DE.pac` with `ESDE_APK`).
+The last line names the package, its version, release and commit.
 
 - `THIMSY_RELEASE` names the build within its version, for example
   `THIMSY_RELEASE="test 40"` (with Docker, `-e THIMSY_RELEASE="test 40"`). It
@@ -2129,9 +2130,12 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   underscores, in words split by single spaces; without it the build shows
   only the version.
 - The commit the build is made from is stored as `ro.thimsy.commit` (with
-  `-dirty` when tracked files have uncommitted changes), shown in System
-  Information with `SYSTEM_IMG` and only in `build.prop` on the 1.2 base.
-  `THIMSY_COMMIT` sets it instead; a checkout without git leaves it out.
+  `-dirty` when tracked files have uncommitted changes, `mods/`, `scripts/` or
+  `tools/` has a file git doesn't know, or `REFRESH_CORES=1` is set), shown in
+  System Information with `SYSTEM_IMG` and only in `build.prop` on the 1.2 base.
+  `THIMSY_COMMIT` sets it instead; a checkout without git leaves it out. When
+  those folders change while the build runs (a branch switched, a file edited),
+  the build stops.
 - The build puts the dock fix (External monitors, below) in the dtbo of both
   slots (`DTBO` and `DTBO_B`); `DOCK_FIX=1` is the default, and `DOCK_FIX=0`
   keeps the stock dtbo. The patched image must be, byte for byte, the one
@@ -2156,6 +2160,10 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   one must be, byte for byte, a composer that ran on the RG Cube in test 42
   (`SLEEP_CT4K_SHA256` or `CT4K_SHA256` in `scripts/patch_vendor.py`), or the
   build stops.
+- A build with `DOCK_FIX`, `CHARGE_FIX` or `COMPOSER_FIX` at another value than
+  its default says so in its name and in Settings, for example
+  `..._v1.0a_DOCK0.pac` or `..._v1.0a_COMPOSERCT4K.pac`, so it never replaces the
+  release's.
 - `REFRESH_MODES=1` (with `SYSTEM_IMG` only) puts a test copy of the
   DisplayPort driver in `vendor_dlkm`: the release's module plus 1080p50 and
   1080p100, each offered only to a monitor whose EDID lists it
@@ -2198,6 +2206,9 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
 - The release's PAC is checked against its own CRCs the first time it is used
   (`pactool.py verify`), and its sha256 is recorded next to it; later builds
   check that.
+- `SYSTEM_IMG` must have the sha256 the `manifest.txt` beside it gives (where
+  there is one, as in `out/aosp/`) and be as long as its filesystem: a damaged
+  or cut-off copy stops the build.
 - The RetroArch cores, their info files and the PPSSPP core's
   assets are the libretro buildbot nightlies pinned, by sha256, in
   `mods/retroarch-cores.lock`. `scripts/refresh_cores.sh` (or the build with
