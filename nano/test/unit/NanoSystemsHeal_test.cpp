@@ -669,8 +669,13 @@ TEST(NanoSystemsSplitHeal, FolderHasRomLooksInEverySubfolder) {
         touch(dir + "/readme.txt");
     }
     EXPECT_FALSE(folderHasRom(t / "psx", ".cue"));
-    touch(t / "psx/Game 49/Game.cue");
-    EXPECT_TRUE(folderHasRom(t / "psx", ".cue"));
+    // In each in turn: which 12 come first is the file system's choice.
+    for (int i = 10; i < 50; i++) {
+        const std::string game = t / ("psx/Game " + std::to_string(i) + "/Game.cue");
+        touch(game);
+        EXPECT_TRUE(folderHasRom(t / "psx", ".cue")) << game;
+        unlink(game.c_str());
+    }
 }
 
 // Disc games sorted by region or letter, each in a folder of its own.
@@ -683,6 +688,30 @@ TEST(NanoSystemsSplitHeal, FolderHasRomTwoFoldersDown) {
     mkdirs(t / "saturn/USA/Game/Extras");
     touch(t / "saturn/USA/Game/Extras/Demo.cue");
     EXPECT_FALSE(folderHasRom(t / "saturn", ".cue"));
+}
+
+// A Linux handheld's ports: scripts, each port's files in a folder beside its script. Two folders down only
+// the platform's own types count, or the port's data would make a Ports system.
+TEST(NanoSystemsSplitHeal, FolderHasRomTakesNoGamesDataForGames) {
+    nanotest::TempDir t("splitheal");
+    mkdirs(t / "ports/port/data");
+    touch(t / "ports/Port.sh");
+    touch(t / "ports/port/data/x.bin");
+    touch(t / "ports/port/data/x.zip");
+    EXPECT_FALSE(folderHasRom(t / "ports", ".port", autoAddExts(".port")));
+    touch(t / "ports/port/data/x.port");
+    EXPECT_TRUE(folderHasRom(t / "ports", ".port", autoAddExts(".port")));
+    // An archive two folders down is a game where the platform's games come in archives.
+    mkdirs(t / "nes/USA/A");
+    touch(t / "nes/USA/A/Game.zip");
+    EXPECT_TRUE(folderHasRom(t / "nes", ".nes,.zip", autoAddExts(".nes,.zip")));
+    // One folder down both count, as before.
+    mkdirs(t / "gb/USA");
+    touch(t / "gb/USA/Game.zip");
+    EXPECT_TRUE(folderHasRom(t / "gb", ".gb", autoAddExts(".gb")));
+    mkdirs(t / "saturn/Game");
+    touch(t / "saturn/Game/Game.bin");
+    EXPECT_TRUE(folderHasRom(t / "saturn", ".cue", autoAddExts(".cue")));
 }
 
 // What the ROM scan would not list makes no system.

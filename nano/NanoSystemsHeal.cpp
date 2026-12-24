@@ -161,20 +161,24 @@ const std::vector<std::string>& splitOffFolders() {
     return kFolders;
 }
 
-bool folderHasRom(const std::string& path, const std::string& acceptExts) {
+bool folderHasRom(const std::string& path, const std::string& ownExts, const std::string& moreExts) {
     auto low = [](std::string v) {
         for (auto& c : v) if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
         return v;
     };
-    std::vector<std::string> exts;
-    { std::string t;
-      for (char c : acceptExts) {
-          if (c == ',') { if (!t.empty()) exts.push_back(low(t)); t.clear(); }
-          else t += c;
-      }
-      if (!t.empty()) exts.push_back(low(t)); }
-    exts.push_back(".zip"); exts.push_back(".7z"); exts.push_back(".chd");
-    auto fileMatches = [&](const char* nm) {
+    auto split = [&low](const std::string& list) {
+        std::vector<std::string> out;
+        std::string t;
+        for (char c : list) {
+            if (c == ',') { if (!t.empty()) out.push_back(low(t)); t.clear(); }
+            else t += c;
+        }
+        if (!t.empty()) out.push_back(low(t));
+        return out;
+    };
+    const std::vector<std::string> own = split(ownExts);
+    const std::vector<std::string> any = split(mergeExts(mergeExts(ownExts, moreExts), ".zip,.7z,.chd"));
+    auto fileMatches = [&low](const char* nm, const std::vector<std::string>& exts) {
         const char* dot = strrchr(nm, '.');
         if (!dot) return false;
         const std::string e = low(dot);
@@ -204,7 +208,7 @@ bool folderHasRom(const std::string& path, const std::string& acceptExts) {
                     isFile = S_ISREG(st.st_mode);
                 }
                 if (isDir) next.push_back(full);
-                else if (isFile && fileMatches(de->d_name)) { closedir(d); return true; }
+                else if (isFile && fileMatches(de->d_name, depth < 2 ? any : own)) { closedir(d); return true; }
             }
             closedir(d);
         }
