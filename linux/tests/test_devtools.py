@@ -262,6 +262,20 @@ class OvzGameTest(unittest.TestCase):
         self.assertIn("drmModeAtomicCommit(K.fd, req, 0, NULL)", solo, "blocking, no event")
         self.assertIn("menu_ebusy++", solo)
 
+    def test_a_legacy_game_finds_the_planes_atomic_properties(self):
+        # The kernel lists FB_ID, CRTC_ID and the rectangles only to a descriptor with the atomic cap,
+        # which --legacy sets at the first show: Z2's and Z8's own commands ended at the start.
+        self.assertNotIn("ovz_plane_props_load(", self.src)
+        self.assertIn("ovz_kms_plane_props(&K, opt.menu_plane, &menu_props)", self.body("static int setup_menu(void)"))
+        self.assertIn("ovz_kms_plane_props(&K, primary_id, &primary_props)", self.body("int main(int argc, char** argv)"))
+        kms = (OVZ / "src" / "kms.c").read_text(encoding="utf-8")
+        b = kms[kms.index("int ovz_kms_plane_props("):]
+        b = b[:b.index("\n}\n")]
+        order = [b.index(s) for s in ("fd = open(k->path", "drmSetClientCap(fd, DRM_CLIENT_CAP_ATOMIC, 1)",
+                                      "ovz_plane_props_load(fd, plane_id, p)", "close(fd);")]
+        self.assertEqual(order, sorted(order))
+        self.assertNotIn("drmSetClientCap(k->fd", b, "the game's own descriptor stays legacy until the first show")
+
 
 class OvzKmsTest(unittest.TestCase):
     """What a commit must say itself, as a plane keeps its properties when a program ends."""

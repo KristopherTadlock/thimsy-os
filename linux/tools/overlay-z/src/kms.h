@@ -63,7 +63,12 @@ typedef struct {
     uint64_t type_value;
 } ovz_plane_props;
 
+/* FD needs the atomic cap: the kernel shows FB_ID, CRTC_ID and the rectangles to no other. 0, or -1
+ * without FB_ID or CRTC_ID. */
 int ovz_plane_props_load(int fd, uint32_t plane_id, ovz_plane_props* p);
+/* The same on K's card, also while K has no atomic cap yet: read through a descriptor of its own, so
+ * K's stays a legacy game's until ovz_kms_enable_atomic. */
+int ovz_kms_plane_props(const ovz_kms* k, uint32_t plane_id, ovz_plane_props* p);
 /* DRM_PLANE_TYPE_PRIMARY, _OVERLAY or _CURSOR; -1 if unknown. */
 int ovz_plane_type(int fd, uint32_t plane_id);
 /* The primary plane of the CRTC (universal planes cap needed); 0 if none. */

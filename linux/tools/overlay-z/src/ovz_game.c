@@ -713,7 +713,7 @@ static int setup_menu(void) {
         fprintf(stderr, "ovz-game: no overlay plane takes linear ARGB8888 on this CRTC: give --menu-plane\n");
         return -1;
     }
-    if (ovz_plane_props_load(K.fd, opt.menu_plane, &menu_props) != 0) {
+    if (ovz_kms_plane_props(&K, opt.menu_plane, &menu_props) != 0) {
         fprintf(stderr, "ovz-game: plane %u has no FB_ID or CRTC_ID\n", opt.menu_plane);
         return -1;
     }
@@ -875,7 +875,8 @@ int main(int argc, char** argv) {
     }
     period_ms = ovz_mode_period_ms(&K.mode);
     primary_id = ovz_primary_plane(&K);
-    if (primary_id) ovz_plane_props_load(K.fd, primary_id, &primary_props);
+    /* A bare legacy run needs none of them, and may have the hook in its process: ask nothing there. */
+    if (primary_id && (opt.atomic || opt.inject_ms > 0)) ovz_kms_plane_props(&K, primary_id, &primary_props);
     if ((opt.atomic || (opt.inject_ms > 0 && !opt.inject_setplane)) && !primary_props.fb_id) {
         fprintf(stderr, "ovz-game: no primary plane with FB_ID on this CRTC\n");
         return 1;
