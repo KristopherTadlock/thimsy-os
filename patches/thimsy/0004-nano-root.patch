@@ -10858,7 +10858,7 @@ index 21032a0bc5d..e0d4c434908 100644
  
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Icons.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Icons.cpp
-index a778ea7da0d..135d9ef5974 100644
+index a778ea7da0d..b141a966f3b 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Icons.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Icons.cpp
 @@ -28,8 +28,11 @@
@@ -10920,7 +10920,21 @@ index a778ea7da0d..135d9ef5974 100644
      int w = png_get_image_width(png, info);
      int h = png_get_image_height(png, info);
      png_byte ct = png_get_color_type(png, info);
-@@ -534,48 +548,20 @@ GLuint NanoMenu::mpJacket() {
+@@ -453,10 +467,12 @@ GLuint NanoMenu::ndsFrameTexAccented() {
+ 
+ // Decode a PNG embedded in the binary (no file dependency) -> RGBA texture. Used for the
+ // status-bar glyphs so they never depend on /data or /system being readable at render time.
++// monoWhite=true: they are white shapes tinted at draw, and their transparent pixels are black in the
++// file, which GL_LINEAR mixed into every edge: a dimmed icon got an outline darker than itself.
+ GLuint NanoMenu::ndsLoadTexMem(const unsigned char* data, int len) {
+     if (!data || len < 8) return 0;
+     std::vector<uint8_t> px; int w = 0, h = 0;
+-    if (!decodeRGBA(nullptr, data, len, &w, &h, &px, false)) return 0;
++    if (!decodeRGBA(nullptr, data, len, &w, &h, &px, true)) return 0;
+     if (w < 2 || h < 2) return 0;
+     return uploadRGBA(px.data(), w, h);
+ }
+@@ -534,48 +550,20 @@ GLuint NanoMenu::mpJacket() {
      return mMpJacketTex;
  }
  
@@ -10974,7 +10988,7 @@ index a778ea7da0d..135d9ef5974 100644
      stbi_image_free(data);
      return true;
  }
-@@ -645,62 +631,36 @@ GLuint NanoMenu::mpTrackArt(int ti) {
+@@ -645,62 +633,36 @@ GLuint NanoMenu::mpTrackArt(int ti) {
  // Two changes: this is off the render thread, and the probe is now ONE directory listing matched
  // in memory instead of dozens of speculative opens. That is both faster everywhere and, on a
  // share, the difference between one request and eighty.
@@ -11055,7 +11069,7 @@ index a778ea7da0d..135d9ef5974 100644
  }
  
  void NanoMenu::mpStartArtWorker() {
-@@ -726,13 +686,14 @@ void NanoMenu::mpStartArtWorker() {
+@@ -726,13 +688,14 @@ void NanoMenu::mpStartArtWorker() {
              r.photoIdx = job.photoIdx;
              r.cacheFile = job.cacheFile;
              r.wpSlot = job.wpSlot;
@@ -11074,7 +11088,7 @@ index a778ea7da0d..135d9ef5974 100644
                  }
                  continue;
              }
-@@ -740,19 +701,21 @@ void NanoMenu::mpStartArtWorker() {
+@@ -740,19 +703,21 @@ void NanoMenu::mpStartArtWorker() {
                  // job.track holds the photo's path; decode to the cover size off-thread.
                  if (photoDecodeCoverPixels(job.track, kPhotoCoverPx, &r.px)) {
                      r.w = kPhotoCoverPx; r.h = kPhotoCoverPx;
@@ -11099,7 +11113,7 @@ index a778ea7da0d..135d9ef5974 100644
              }
          }
      });
-@@ -760,12 +723,30 @@ void NanoMenu::mpStartArtWorker() {
+@@ -760,12 +725,30 @@ void NanoMenu::mpStartArtWorker() {
  
  void NanoMenu::mpStopArtWorker() {
      if (!mMpArtStarted) return;
@@ -11131,7 +11145,7 @@ index a778ea7da0d..135d9ef5974 100644
  void NanoMenu::mpRequestAlbumArt(const std::string& albumName) {
      // Resolve the first track on the render thread: it is a pure in-memory lookup, and it keeps
      // the worker from having to touch mMusicTracks (which the scanner rewrites under its own lock).
-@@ -779,14 +760,28 @@ void NanoMenu::mpRequestAlbumArt(const std::string& albumName) {
+@@ -779,14 +762,28 @@ void NanoMenu::mpRequestAlbumArt(const std::string& albumName) {
      {
          std::lock_guard<std::mutex> lk(mMpArtLock);
          if (!mMpArtPending.insert(albumName).second) return;   // already queued or in flight
@@ -11163,7 +11177,7 @@ index a778ea7da0d..135d9ef5974 100644
      std::vector<MpArtResult> done;
      {
          std::lock_guard<std::mutex> lk(mMpArtLock);
-@@ -795,7 +790,11 @@ void NanoMenu::mpDrainAlbumArt() {
+@@ -795,7 +792,11 @@ void NanoMenu::mpDrainAlbumArt() {
          for (const auto& r : done) mMpArtPending.erase(r.album);
      }
      for (auto& r : done) {
@@ -11175,7 +11189,7 @@ index a778ea7da0d..135d9ef5974 100644
              GLuint wt = 0;
              if (r.w > 0 && r.h > 0 && !r.px.empty()) wt = photoUploadCover(r.px.data(), r.w, r.h);
              if (r.wpSlot == 0) {
-@@ -818,16 +817,22 @@ void NanoMenu::mpDrainAlbumArt() {
+@@ -818,16 +819,22 @@ void NanoMenu::mpDrainAlbumArt() {
                  // keeps all the cache bookkeeping on one thread.
                  if (!r.cacheFile.empty()) photoWriteCoverCache(r.cacheFile, r.px.data(), r.w, r.h);
              }
@@ -11200,7 +11214,7 @@ index a778ea7da0d..135d9ef5974 100644
                  if (mMpArtTex) glDeleteTextures(1, &mMpArtTex);
                  mMpArtTex = tex;
              } else if (tex) {
-@@ -837,6 +842,9 @@ void NanoMenu::mpDrainAlbumArt() {
+@@ -837,6 +844,9 @@ void NanoMenu::mpDrainAlbumArt() {
              mMpAlbumArt[r.album] = tex;   // 0 = tried, none found
          }
      }
@@ -11210,7 +11224,7 @@ index a778ea7da0d..135d9ef5974 100644
      mDisplayDirty = true;
  }
  
-@@ -852,20 +860,14 @@ GLuint NanoMenu::mpAlbumArt(const std::string& albumName) {
+@@ -852,20 +862,14 @@ GLuint NanoMenu::mpAlbumArt(const std::string& albumName) {
  void NanoMenu::mpClearAlbumArt() {
      for (auto& kv : mMpAlbumArt) if (kv.second) glDeleteTextures(1, &kv.second);
      mMpAlbumArt.clear();
@@ -11238,7 +11252,7 @@ index a778ea7da0d..135d9ef5974 100644
  }
  
  // Framework/SystemUI vector icons, rasterised to mono-white silhouettes and
-@@ -975,7 +977,7 @@ GLuint NanoMenu::bevelFromRGBA(const uint8_t* px, int w, int h) {
+@@ -975,7 +979,7 @@ GLuint NanoMenu::bevelFromRGBA(const uint8_t* px, int w, int h) {
              if (w >= h) { dw = cap; dh = (int)((long)h * cap / w); }
              else        { dh = cap; dw = (int)((long)w * cap / h); }
              if (dw < 4) dw = 4; if (dh < 4) dh = 4;
@@ -11247,7 +11261,7 @@ index a778ea7da0d..135d9ef5974 100644
              px = capped.data(); w = dw; h = dh;
          }
      }
-@@ -1078,6 +1080,41 @@ void NanoMenu::ensureHeartIcon() {
+@@ -1078,6 +1082,41 @@ void NanoMenu::ensureHeartIcon() {
      mHeartNmapTex = bevelFromRGBA(px.data(), N, N);
  }
  
@@ -11289,7 +11303,7 @@ index a778ea7da0d..135d9ef5974 100644
  // Procedural bevel normal map for a gamepad-tester button shape, cached by shape +
  // aspect bucket so the Test Controller / Calibration buttons get the identical glass
  // relight as the console icons (bevelFromRGBA), refracting the live XMB wave. round =
-@@ -1144,7 +1181,8 @@ GLuint NanoMenu::bevelForIconIdx(int iconIdx) {
+@@ -1144,7 +1183,8 @@ GLuint NanoMenu::bevelForIconIdx(int iconIdx) {
  //   retroarch:<name>       -> /system/etc/nano_xmb/icons_retroarch/<name>.png (dev override
  //                             /data/system/nano_xmb/icons_retroarch/) mono-white + bevelFromRGBA
  //   core:<name>            -> /data/system/nano_icons/<name>.png
@@ -11299,7 +11313,7 @@ index a778ea7da0d..135d9ef5974 100644
  //   empty / unresolved     -> generic cartridge (icon 16)
  void NanoMenu::resolveSystemIcon(const std::string& ref, GLuint* outTex, GLuint* outNmap) {
      if (outTex) *outTex = 0;
-@@ -1173,6 +1211,7 @@ void NanoMenu::resolveSystemIcon(const std::string& ref, GLuint* outTex, GLuint*
+@@ -1173,6 +1213,7 @@ void NanoMenu::resolveSystemIcon(const std::string& ref, GLuint* outTex, GLuint*
  
      // Build the candidate file path(s) for this ref.
      std::vector<uint8_t> px; int w = 0, h = 0; bool ok = false;
@@ -11307,7 +11321,7 @@ index a778ea7da0d..135d9ef5974 100644
      char path[512];
      if (ref.compare(0, 10, "retroarch:") == 0) {
          std::string name = ref.substr(10);
-@@ -1187,8 +1226,11 @@ void NanoMenu::resolveSystemIcon(const std::string& ref, GLuint* outTex, GLuint*
+@@ -1187,8 +1228,11 @@ void NanoMenu::resolveSystemIcon(const std::string& ref, GLuint* outTex, GLuint*
          snprintf(path, sizeof(path), "/data/system/nano_icons/%s.png", name.c_str());
          ok = decodeRGBA(path, nullptr, 0, &w, &h, &px, true);
      } else if (ref.compare(0, 5, "file:") == 0) {
@@ -11321,7 +11335,7 @@ index a778ea7da0d..135d9ef5974 100644
      }
  
      if (!ok || w < 4 || h < 4) {
-@@ -1200,7 +1242,7 @@ void NanoMenu::resolveSystemIcon(const std::string& ref, GLuint* outTex, GLuint*
+@@ -1200,7 +1244,7 @@ void NanoMenu::resolveSystemIcon(const std::string& ref, GLuint* outTex, GLuint*
          return;
      }
      GLuint tex  = uploadRGBA(px.data(), w, h, /*wantMipmap=*/true);
@@ -11330,7 +11344,7 @@ index a778ea7da0d..135d9ef5974 100644
      mPs3IconRefCache[ref] = std::make_pair(tex, nmap);
      if (outTex)  *outTex  = tex;
      if (outNmap) *outNmap = nmap;
-@@ -1219,6 +1261,46 @@ bool NanoMenu::decodeRetroIconRGBA(const std::string& name, std::vector<uint8_t>
+@@ -1219,6 +1263,46 @@ bool NanoMenu::decodeRetroIconRGBA(const std::string& name, std::vector<uint8_t>
      return decodeRGBA(path, nullptr, 0, w, h, outPx, true);
  }
  
