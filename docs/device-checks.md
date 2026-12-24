@@ -143,6 +143,13 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **A card pulled and put back unseen (R-208).** Linux, ARC-D or ARC-S, computer connected with File Transfer: kill thimsy-session, pull
+  the card and put it back at once, then copy a file to it from the computer and eject: the file is on the card. Unplug and plug the cable
+  again within a second during a copy, and switch USB Debugging during one: File Transfer is back within about 10 seconds each time.
+- [ ] **Two disc swaps at once (R-207).** Linux, RetroArch, a 3-disc `.m3u` on disc 1: function + left twice quickly: disc 3 is in, the tray
+  is closed and the game goes on. Then function + left and function + R1 at once: the disc changes and the state is saved.
+- [ ] **The KTC H27S17's own 1440p (R-206).** TODO.md, step 9a: the 297 MHz short-blanking EDID override on the Cube. A picture points at the
+  241.5 MHz clock rate as the cause, none at the blanking or the monitor.
 - [ ] **Two rows on one button (R-204).** Set Save State to B, switch ABXY Swap on, then set Load State to B: Save State shows L1 and Button
   Map shows Right (A). In Japanese, open the Button Map over a SNES game: the D-pad has its Japanese name in both columns.
 - [ ] **A share at the wrong kind of server (R-205).** In a language other than English, point an FTP share at a web server's port: the
