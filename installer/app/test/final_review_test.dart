@@ -2,6 +2,8 @@
 // installs and cleans, download mode again, Linux device access, picked
 // files in the space check, freeing space before a build, deleting
 // backups, the Review partitions row and "Copy details".
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -604,6 +606,32 @@ void main() {
       expect(s.space, isNull);
     });
 
+    test('Free up again while the list is read anew does nothing', () async {
+      final engine = _HeldListEngine();
+      final s = AppState(engine, onAndroid: false, workspace: '/ws');
+      await s.loadCleanItems();
+      const work = ['/ws/jobs/$cube-medium/work'];
+      final gate = engine.listGate = Completer<void>();
+      final cleaning = s.cleanPaths(work);
+      while (!engine.listHeld) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      // Removed, but still in the list shown.
+      expect(s.cleanItems!.map((i) => i.path), contains(work.single));
+      expect(s.busy, isTrue);
+      expect(await s.cleanPaths(work), isFalse);
+      gate.complete();
+      expect(await cleaning, isTrue);
+      expect(s.busy, isFalse);
+      expect(s.cleanError, isNull);
+      expect(s.freedBytes, greaterThan(0));
+      expect(s.cleanItems!.map((i) => i.path), isNot(contains(work.single)));
+      expect(
+        engine.calls.where((c) => c.startsWith('clean --path')),
+        hasLength(1),
+      );
+    });
+
     testWidgets('FAT32: says so, and offers no Free up space', (tester) async {
       final engine = FakeEngine(step: Duration.zero)..spaceReason = 'fat32';
       await start(tester, engine);
@@ -632,8 +660,8 @@ void main() {
   });
 
   group('C-8 deleting backups', () {
-    Future<FakeEngine> toDone(WidgetTester tester) async {
-      final engine = FakeEngine(step: Duration.zero);
+    Future<FakeEngine> toDone(WidgetTester tester, [FakeEngine? fake]) async {
+      final engine = fake ?? FakeEngine(step: Duration.zero);
       await start(tester, engine);
       await toReview(tester);
       await install(tester);
@@ -731,6 +759,36 @@ void main() {
       expect(key('free-up-space'), findsOneWidget);
     });
 
+    testWidgets('no button works until the list is read again', (tester) async {
+      final engine = _HeldListEngine();
+      await toDone(tester, engine);
+      await tap(tester, key('delete-backups'));
+      await tap(tester, key('backup-1'));
+      final gate = engine.listGate = Completer<void>();
+      await tester.tap(key('delete-backups-confirm'));
+      // Not pumpAndSettle: the progress bar never settles.
+      for (var i = 0; i < 50 && !engine.listHeld; i++) {
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      await tester.pump();
+      // The backup is gone, the list shown still has it.
+      expect(engine.listHeld, isTrue);
+      expect(key('backup-1'), findsOneWidget);
+      await tester.tap(key('delete-backups-cancel'));
+      await tester.tap(key('delete-backups-confirm'));
+      await tester.pump();
+      expect(key('delete-backups-dialog'), findsOneWidget);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(key('delete-backups-dialog'), findsNothing);
+      expect(key('free-up-space'), findsOneWidget);
+      expect(key('clean-error'), findsNothing);
+      expect(
+        engine.calls.where((c) => c.startsWith('clean --path')),
+        hasLength(1),
+      );
+    });
+
     testWidgets('Cancel deletes nothing', (tester) async {
       final engine = await toDone(tester);
       await tap(tester, key('delete-backups'));
@@ -826,6 +884,42 @@ void main() {
       expect(find.text(en.detailsCopied), findsOneWidget);
     });
   });
+}
+
+/// The list of what can be removed takes until [listGate] completes.
+class _HeldListEngine extends FakeEngine {
+  _HeldListEngine() : super(step: Duration.zero);
+
+  Completer<void>? listGate;
+
+  /// A list is waiting for [listGate].
+  bool listHeld = false;
+
+  @override
+  Future<ResultEvent> clean({
+    required String workspace,
+    bool dryRun = false,
+    bool downloads = false,
+    bool image = false,
+    bool scratch = false,
+    bool backup = false,
+    List<String> paths = const [],
+  }) async {
+    final gate = listGate;
+    if (dryRun && gate != null) {
+      listHeld = true;
+      await gate.future;
+    }
+    return super.clean(
+      workspace: workspace,
+      dryRun: dryRun,
+      downloads: downloads,
+      image: image,
+      scratch: scratch,
+      backup: backup,
+      paths: paths,
+    );
+  }
 }
 
 /// The engine process dies during the build.
