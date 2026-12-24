@@ -513,7 +513,7 @@ class TestCheckRcsFaults(unittest.TestCase):
         cases = ['if [[ -e /x ]]; then :; fi\n', 'function f { :; }\n', 'x=${y:1:2}\n',
                  'x=${y//a/b}\n', 'cat <<< "$x"\n', 'cmd &> /dev/null\n', 'a=(1 2)\n',
                  'echo -e "x"\n', 'source /etc/x\n', '[ "$a" == b ]\n', 'read -a x\n',
-                 'x=$RANDOM\n', 'echo {a,b}\n']
+                 'x=$RANDOM\n', 'echo {a,b}\n', '((x = 1))\n', 'if ((x)); then :; fi\n']
         for text in cases:
             with self.subTest(text=text):
                 p = self.initd / "S03modules"
@@ -527,8 +527,60 @@ class TestCheckRcsFaults(unittest.TestCase):
         self.append(self.initd / "rcK", "# [[ a == b ]] in a comment\ncat <<EOF\n[[ x ]]\nEOF\n")
         self.assertEqual(self.check(), [])
 
+    def test_every_line_outside_a_heredoc_is_looked_at(self) -> None:
+        """A shift is no here-document: one in D60firstboot, the script that formats a partition,
+        kept the rest of it (570 lines) from the checks."""
+        d60 = self.initd / "deferred" / "D60firstboot"
+        text = d60.read_text(encoding="utf-8")
+        self.assertIn("(_b << _sh)", text)
+        write_lf(d60, text + "ls /dev/block/by-name\n")
+        self.assertTrue(any("D60firstboot" in m and "by-name" in m for m in self.check()))
+        write_lf(d60, text)
+        rck = self.initd / "rcK"
+        orig = rck.read_text(encoding="utf-8")
+        for start in ("x=$((y + ((y - 2) << z)))\n", "cat <<EOF $((1 << y))\n[[ x ]]\n EOF\nEOF\n",
+                      "cat <<-EOF\n\t[[ x ]]\n\tEOF\n"):
+            with self.subTest(start=start):
+                write_lf(rck, orig + start)
+                self.assertEqual(self.check(), [])
+                write_lf(rck, orig + start + "echo {a,b}\n")
+                probs = self.check()
+                self.assertEqual(len(probs), 1, probs)
+                self.assertIn("brace expansion", probs[0])
+        write_lf(rck, orig + "echo '<<EOF'\necho {a,b}\n")
+        self.assertTrue(any("here-document EOF never ends" in m for m in self.check()))
+
+    def test_script_outside_the_known_ones(self) -> None:
+        """Each of these would be in the image, and rcS runs the S scripts it finds."""
+        for rel in ("board/rk3566/common/rootfs-overlay/etc/init.d/S99extra",
+                    "board/common/rootfs-overlay-dev/etc/init.d/rcS",
+                    "board/common/rootfs-overlay/usr/libexec/thimsy/new-helper"):
+            with self.subTest(rel=rel):
+                p = self.linux / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                write_lf(p, "#!/bin/sh\nsleep 1\n")
+                probs = self.check()
+                p.unlink()
+                self.assertEqual(len(probs), 1, probs)
+                self.assertIn(rel, probs[0])
+        tab = self.linux / "board/rk3566/common/rootfs-overlay/etc/inittab"
+        write_lf(tab, "ttyS2::respawn:/bin/sh\n")
+        self.assertTrue(any("replaces" in m for m in self.check()))
+
+    def test_card_library_is_checked(self) -> None:
+        """The build's own shell (dash) takes "if [[ ... ]]" for a command that failed and goes on
+        with the else branch; a [[:space:]] in a pattern is none."""
+        card = self.linux / "board/common/post-image.d/lib/card.sh"
+        self.assertIn("[[:space:]]", card.read_text(encoding="utf-8"))
+        for p in (card, self.linux / "board/rk3566/card.conf"):
+            self.append(p, "if [[ -e /x ]]; then :; fi\n")
+        probs = self.check()
+        self.assertTrue(any("card.sh" in m for m in probs), probs)
+        self.assertTrue(any("card.conf" in m for m in probs), probs)
+
     def test_forbidden_on_sync_path(self) -> None:
-        for text in ("sleep 1\n", 'ntpd -p pool.ntp.org &\n', '"$SFDISK" --dump /dev/x\n',
+        for text in ("sleep 1\n", '"$FSYNC" /x\n', 'flock 9\n', "thimsy_tool NAP sleep\n",
+                     'ntpd -p pool.ntp.org &\n', '"$SFDISK" --dump /dev/x\n',
                      "/usr/sbin/wpa_supplicant -B\n", "mkfs.ext4 /dev/x\n", "fsck -p /dev/x\n",
                      "thimsy_persist persist.x 0\n", '"$READFILE" /x\n'):
             with self.subTest(text=text):
@@ -588,6 +640,7 @@ class TestCheckRcsFaults(unittest.TestCase):
                     pristine.replace("::respawn:/usr/libexec", "::once:/usr/libexec"),
                     pristine.replace("::shutdown:/etc/init.d/rcK\n", ""),
                     pristine + "::shutdown:/sbin/swapoff -a\n",
+                    pristine.replace("\n", "\r\n"),
                     pristine + "ttyS2::respawn:/bin/sh\n"):
             with self.subTest(bad=bad[-60:]):
                 self.assertNotEqual(bad, pristine)

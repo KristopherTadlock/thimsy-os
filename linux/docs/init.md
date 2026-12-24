@@ -144,8 +144,12 @@ folder is missing, and it stops 300 s after `deferred-start` while
   hooks), every program in its `FORBIDDEN_SYNC` list: network and time
   daemons, SSH, D-Bus, Bluetooth, `alsactl`, `sleep`, `mdev`/`udevadm`,
   `fsck`/`mkfs`/partitioning tools, `find`, `ldconfig`, `depmod`, `sync`,
-  `wait`, `sha256sum` (the firmware pack's hashes are `D62fwcheck`'s). One exception is marked in place with `# rcs-allow:`: `e2fsck -p`
-  on the data partition, run only when its mount has failed.
+  `fsync`, `flock`, `wait`, `sha256sum` (the firmware pack's hashes are
+  `D62fwcheck`'s). The exceptions at boot are marked in place with
+  `# rcs-allow:`: `e2fsck -p` on the data partition, run only when its mount
+  has failed, and the `fsync` of RetroArch's first settings file, run only when
+  that file is made. A script in an overlay that the checker does not know is
+  an error, so a new helper goes into its `HELPERS`.
 
 ## The charge screen (FEATURE-GAPS Y-10; DECISIONS.md CU-CHARGE-SCREEN)
 
