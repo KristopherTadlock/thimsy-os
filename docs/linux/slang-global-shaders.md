@@ -343,7 +343,7 @@ A path that resolves outside them is refused with `parse_fail`, reason `<path>: 
 | `Rotation` | uint | `rotation` | 0, because every chain runs in the picture's logical orientation (`GS:145-155`) |
 | `OriginalAspect` | float | `original-aspect` | `Original` width / height |
 | `OriginalAspectRotated` | float | `original-aspect-rotated` | The same as `OriginalAspect`, because `Rotation` is 0 |
-| `OriginalFPS` | float | `original-fps` | The game's measured present rate, a 1 s average, with 60 until measured *(unverified that games' rates measure stably)* |
+| `OriginalFPS` | float | `original-fps` | The game's measured present rate, a 1 s average, with 60 until measured; a gap of a second or more (the Quick Menu, sleep) is left out of it *(unverified that games' rates measure stably)* |
 | `FrameTimeDelta` | uint | `frame-time-delta` | Microseconds between the game's last two presents |
 | `TotalSubFrames`, `CurrentSubFrame` | uint | `subframes` | 1 and 1 |
 | `Original`, `OriginalSize` | sampler2D, vec4 | `original` | The input (3.4) |
@@ -397,7 +397,7 @@ The bind table records the vec2 form, so the runner sets two components.
 | a format that is colour-renderable and filterable, for `mipmap_input` on that input (for example a 32-bit float target without `OES_texture_float_linear`) | `glGenerateMipmap` raises `INVALID_OPERATION` | no mipmaps for that input: plain linear (or nearest, by the row above) |
 | rendering to an integer format | — | none: `compile_fail` |
 
-  Integer formats are never filterable in GLES, so a preset that asks for linear filtering of an integer target gets nearest, as on any GL driver.
+  Integer formats are never filterable in GLES, so a pass that asks for linear filtering of an integer input gets nearest for that input, as on any GL driver. Its own target's format changes nothing about how it reads its inputs.
 
 #### 4.5.4 LUTs
 

@@ -120,7 +120,8 @@ typedef struct {
     int version;        /* the GLSL ES version the pass is compiled at: 100, 300 or 310 */
     unsigned variant;   /* format 2: the SB_VARIANT_* file to load; format 1: 0 (its one file) */
     sb_format format;   /* the target format after the fallbacks */
-    int filter_linear;  /* the pass samples its inputs linearly (unspec is linear) */
+    int filter_linear;  /* the pass samples its inputs linearly (unspec is linear), whatever it draws into;
+                         * scp_input_linear says which inputs can be */
     sb_wrap wrap;       /* after the border fallback */
     int mipmap;         /* mipmap_input, kept when the context has glGenerateMipmap (ES 3) */
 } scp_pass_load;
@@ -268,7 +269,6 @@ static inline int scp_plan_load(const sb_manifest* m, const scp_caps* c, scp_loa
             pl->format = SB_FMT_RGBA8;
         }
         pl->filter_linear = p->filter != SB_FILTER_NEAREST; /* unspec is linear (4.5.3) */
-        if (scp_format_family(pl->format) == SCP_FAM_INT) pl->filter_linear = 0;
         pl->wrap = p->wrap;
         if (p->wrap == SB_WRAP_BORDER && !c->border_clamp) {
             snprintf(what, sizeof(what), "pass %d: no border clamp, edge used", i);
@@ -505,7 +505,9 @@ static inline void scp_history_push(scp_history* h, int slot) {
 
 /* OriginalFPS and FrameTimeDelta (4.5.2): the game's present rate as an average over windows of at
  * least a second (60 until the first window closes), and the microseconds between its last two
- * presents (0 before the second). Fed once per new game frame, never per re-run of the chain. */
+ * presents (0 before the second). Fed once per new game frame, never per re-run of the chain. A gap of a
+ * second or more is the game standing still (the Quick Menu, sleep), not its rate: the window starts over
+ * after it and the rate stays. */
 typedef struct {
     int64_t last_ns;
     int64_t window_start_ns;
@@ -520,12 +522,14 @@ static inline void scp_timing_init(scp_timing* t) {
 }
 
 static inline void scp_timing_present(scp_timing* t, int64_t now_ns) {
+    int paused;
     if (t->last_ns > 0 && now_ns > t->last_ns) {
         const int64_t d = (now_ns - t->last_ns) / 1000;
         t->delta_us = d > 0xffffffffLL ? 0xffffffffu : (uint32_t)d;
     }
+    paused = t->last_ns > 0 && now_ns - t->last_ns >= 1000000000LL;
     t->last_ns = now_ns;
-    if (t->window_start_ns == 0 || now_ns < t->window_start_ns) {
+    if (t->window_start_ns == 0 || now_ns < t->window_start_ns || paused) {
         t->window_start_ns = now_ns;
         t->window_frames = 0;
         return;
