@@ -19,7 +19,7 @@ post-build and post-image runners, their parts and what the parts source:
   * the S and D scripts are exactly those of E.5, in that order, and
     inittab holds its four entries and nothing else;
   * no overlay holds a script this file does not know (a new helper goes into
-    HELPERS), or a second inittab;
+    HELPERS), or a second init library, init.conf or inittab;
   * the synchronous part (rcS, S*, the library, the family hooks) starts no
     service, waits, scans or disk tool from FORBIDDEN_SYNC: plan 9.3 keeps
     rcS near 0.1 s. A line may allow one name with "# rcs-allow: NAME";
@@ -81,6 +81,7 @@ FORBIDDEN_SYNC_VARS = [
     "DBUS_UUIDGEN", "BLUETOOTHD", "SHA256SUM", "READFILE",
 ]
 
+ARITHMETIC_COMMAND = "(( )) command"  # looked for outside $((...)), which may hold "(("
 BASHISMS: List[Tuple[str, str]] = [
     (r"\[\[(?!:)", "[[ ]] test"),  # not [[:space:]], a pattern's
     (r"(?:^|[\s;&|(])function\s+\w+", "'function' keyword"),
@@ -95,7 +96,7 @@ BASHISMS: List[Tuple[str, str]] = [
     (r"(?:^|[\s;&|(])(?:declare|typeset|let|shopt|pushd|popd|mapfile|"
      r"readarray|source|select|disown|enable)(?=\s|$)", "bash builtin"),
     (r"(?:^|[\s;&|(])\w+=\(", "array assignment"),
-    (r"(?:^|[;&|!{]|\b(?:for|if|elif|while|until|then|do|else)\b)\s*\(\(", "(( )) command"),
+    (r"(?<![$(])\(\(", ARITHMETIC_COMMAND),
     (r"(?:^|[\s;&|(])echo\s+-[neE]+\b", "echo with flags (use printf)"),
     (r"(?<![$\w\\])\{\w+\.\.\w+\}", "{a..b} brace range"),
     (r"(?<![$\w\\])\{[^{}\s$\\]*,[^{}\s\\]*\}", "{a,b} brace expansion"),
@@ -229,7 +230,7 @@ class UnendedHereDoc(ValueError):
 
 
 def without_arithmetic(code: str) -> str:
-    """code without its $((...)), whose << is a shift and starts no here-document."""
+    """code without its $((...)): a << there is a shift, not a here-document, and a (( no command."""
     out = ""
     while "$((" in code:
         head, _, code = code.partition("$((")
@@ -323,7 +324,7 @@ def check_text(linux: Path, path: Path, rep: Report, *, sync: bool, executable: 
                 rep.problem(f"{name}:{lineno}: thimsy_persist_rcs off the rcS path (use thimsy_persist): "
                             f"{code.strip()}")
             for rx, msg in _BASHISMS:
-                if rx.search(code):
+                if rx.search(without_arithmetic(code) if msg == ARITHMETIC_COMMAND else code):
                     rep.problem(f"{name}:{lineno}: bashism: {msg}: {code.strip()}")
             if "/dev/block/by-name" in code and "rootfs-overlay" in name:
                 rep.problem(f"{name}:{lineno}: names /dev/block/by-name (IMPLEMENTATION B.5)")
@@ -390,8 +391,11 @@ def check_strays(linux: Path, rep: Report, known: Sequence[Path]) -> None:
             script = f.read(2) == b"#!"
         if script or (p.parent.name == "init.d" and p.parent.parent.name == "etc"):
             rep.problem(f"{rel(linux, p)}: a script check_rcs.py does not know (a helper goes into HELPERS)")
-        elif p.name == "inittab" and p != linux / INITTAB:
-            rep.problem(f"{rel(linux, p)}: replaces {INITTAB}")
+            continue
+        # The library and init.conf have no "#!": they are sourced.
+        common = OVERLAY + re.sub(r"^.*?/rootfs-overlay[^/]*", "", rel(linux, p))
+        if common in (LIB, CONF, INITTAB) and p != linux / common:
+            rep.problem(f"{rel(linux, p)}: replaces {common}")
 
 
 def git_modes(linux: Path) -> Optional[Dict[str, str]]:

@@ -513,7 +513,9 @@ class TestCheckRcsFaults(unittest.TestCase):
         cases = ['if [[ -e /x ]]; then :; fi\n', 'function f { :; }\n', 'x=${y:1:2}\n',
                  'x=${y//a/b}\n', 'cat <<< "$x"\n', 'cmd &> /dev/null\n', 'a=(1 2)\n',
                  'echo -e "x"\n', 'source /etc/x\n', '[ "$a" == b ]\n', 'read -a x\n',
-                 'x=$RANDOM\n', 'echo {a,b}\n', '((x = 1))\n', 'if ((x)); then :; fi\n']
+                 'x=$RANDOM\n', 'echo {a,b}\n', '((x = 1))\n', 'if ((x)); then :; fi\n',
+                 'case "$1" in\nup) ((n = n + 1)) ;;\nesac\n', '( ((n = 1)) )\n',
+                 'x=$((1 + ((2)))) && ((x))\n']
         for text in cases:
             with self.subTest(text=text):
                 p = self.initd / "S03modules"
@@ -563,9 +565,25 @@ class TestCheckRcsFaults(unittest.TestCase):
                 p.unlink()
                 self.assertEqual(len(probs), 1, probs)
                 self.assertIn(rel, probs[0])
-        tab = self.linux / "board/rk3566/common/rootfs-overlay/etc/inittab"
-        write_lf(tab, "ttyS2::respawn:/bin/sh\n")
-        self.assertTrue(any("replaces" in m for m in self.check()))
+
+    def test_overlay_that_replaces_a_sourced_file(self) -> None:
+        """The init library, init.conf and inittab have no "#!" line to know them by."""
+        for overlay in ("board/rk3566/common/rootfs-overlay", "board/common/rootfs-overlay-dev"):
+            for name, text in (("usr/share/thimsy/init/lib.sh", "sleep 5\n"),
+                               ("etc/thimsy/init.conf", "sleep 5\n"),
+                               ("etc/inittab", "ttyS2::respawn:/bin/sh\n")):
+                with self.subTest(overlay=overlay, name=name):
+                    p = self.linux / overlay / name
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    write_lf(p, text)
+                    probs = self.check()
+                    p.unlink()
+                    self.assertEqual(probs, [f"{overlay}/{name}: replaces {check_rcs.OVERLAY}/{name}"])
+        # A file of the same name elsewhere is another file.
+        other = self.linux / "board/rk3566/common/rootfs-overlay/usr/share/other/lib.sh"
+        other.parent.mkdir(parents=True, exist_ok=True)
+        write_lf(other, "sleep 5\n")
+        self.assertEqual(self.check(), [])
 
     def test_card_library_is_checked(self) -> None:
         """The build's own shell (dash) takes "if [[ ... ]]" for a command that failed and goes on
