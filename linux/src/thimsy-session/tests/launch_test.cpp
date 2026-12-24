@@ -409,6 +409,21 @@ class Lessor : public Module {
     int overlay_ = -1;
 };
 
+// The DisplayRoute module, as the Launch module sees it: told each game's screen before the game has a
+// pid ("" for the built-in one).
+class ScreenWatcher : public Module {
+ public:
+    explicit ScreenWatcher(std::vector<std::string>* told) : told_(told) {}
+    const char* name() const override { return "ScreenWatcher"; }
+    void onLaunchScreen(Context& ctx, const std::string& output) override {
+        told_->push_back(output);
+        EXPECT_EQ(ctx.store().get("sys.thimsy.game.pid"), "");
+    }
+
+ private:
+    std::vector<std::string>* told_;
+};
+
 class LaunchTest : public ::testing::Test {
  protected:
     void SetUp() override {
@@ -1426,7 +1441,8 @@ struct SwitchFixture {
 
 TEST_F(LaunchTest, NextStartsTheNewGameInTheSameLaunch) {
     installStage();
-    startHost();
+    std::vector<std::string> screens;
+    startHost(std::unique_ptr<Module>(new ScreenWatcher(&screens)));
     EXPECT_EQ(send("1:launch"), "");
     host->launchReady();
     const pid_t stage = services.spawnedPids[0];
@@ -1451,6 +1467,7 @@ TEST_F(LaunchTest, NextStartsTheNewGameInTheSameLaunch) {
     ASSERT_TRUE(stageSend("spawn"));
     host->fdReady(chan);
     ASSERT_EQ(services.spawned.size(), 3u);
+    EXPECT_EQ(screens, (std::vector<std::string>{"DSI-1", ""}));   // each launch.json's own
     EXPECT_EQ(services.spawned[2].argv[0], "/usr/bin/PPSSPPSDL");
     const pid_t game2 = services.spawnedPids[2];
     EXPECT_EQ(stageRecv(), "spawned " + std::to_string(game2));
@@ -2188,12 +2205,13 @@ class KeepRunningTest : public LaunchTest {
 
     void meminfo(const std::string& text) { writeAt(services.root() + "/proc/meminfo", text); }
 
-    void startKeep() {
+    void startKeep(std::unique_ptr<Module> other = nullptr) {
         LaunchIo io;
         io.open = [](const std::string&) { return ::open("/dev/null", O_RDWR | O_CLOEXEC); };
         io.ioctl = kms.fn();
         std::vector<std::unique_ptr<Module>> mods;
         mods.push_back(makeLaunchModuleWith(io));
+        if (other) mods.push_back(std::move(other));
         host.reset(new ModuleHost(std::move(mods)));
         services.host = host.get();
         host->start(services);
@@ -3327,7 +3345,8 @@ TEST(KeepRunning, TheBuiltInScreensConnectors) {
 
 // The TV went while the game was parked: it comes back on the built-in screen, which the stage hears.
 TEST_F(KeepRunningTest, AGameFromTheTvComesBackOnTheBuiltInScreen) {
-    startKeep();
+    std::vector<std::string> screens;
+    startKeep(std::unique_ptr<Module>(new ScreenWatcher(&screens)));
     const std::string launchJson = services.root() + "/run/thimsy/launch.json";
     writeAt(launchJson, kPpssppTv);
     const Run a = run("1");
@@ -3340,6 +3359,7 @@ TEST_F(KeepRunningTest, AGameFromTheTvComesBackOnTheBuiltInScreen) {
     host->launchReady();
     bool gotFd = false;
     EXPECT_EQ(stageRecvOn(a.end, &gotFd), "unpark - 270");
+    EXPECT_EQ(screens, (std::vector<std::string>{"HDMI-A-1", ""}));   // where it comes back, not where it was
     EXPECT_TRUE(gotFd);
     EXPECT_EQ(lastLease(kms), "170");
     launch::Spec now;

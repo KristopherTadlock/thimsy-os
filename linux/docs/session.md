@@ -429,7 +429,11 @@ uncompiled). The `DisplayRoute` module (`src/modules/DisplayRoute.{h,cpp}`, the 
 
 It publishes `sys.thimsy.display.hdmi` and `.external` at start and at each change, and `.docked`
 and `.output` when the route changes, except while a game runs: the game keeps the screen it opened,
-and the route is published when it ends. The module also decides as the session builds each Nano's
+and the route is published when it ends. This holds from the moment a game is started or brought back,
+before it has a pid (`onLaunchScreen`): the route is then the screen `launch.json` names, so a monitor
+plugged in while Nano exits, or during a kept app that a switch parks, does not take the sound of a game
+that shows on the built-in screen. Between two games of one launch nothing holds it, and the next game
+gets the screen of that moment. The module also decides as the session builds each Nano's
 environment (`nanoEnvironment`), before the spawn and before the session picks the sound card, so the
 Nano started after the game reads the new output and gets the matching card (CU-DISP-OUT-6). It reads the
 connectors after a drm uevent (`HOTPLUG=1`, a connector added or removed) has settled for 1 s
@@ -1088,6 +1092,8 @@ module holds Nano at a time; the Launch module is the one that does.
 - hold back an eject (`releaseDrive(id)`, W40-D8d): the session asks every module before it
   unmounts a mounted drive, and a module that still uses the drive lets go of it first or answers
   why it can't, which becomes the eject's `error:` answer. The `Usb` module is the one that does.
+- hear which screen the game about to start or come back is for (`onLaunchScreen(output)`), before it has
+  a pid. `DisplayRoute` is the one that does (Docked output, above).
 - give a launch's children a descriptor (`launchFds(GameInfo, LaunchFds&)`, DUAL-1): once Nano has
   gone for a launch, the module holding Nano asks every module (`Context::launchFds`), and each may
   add one descriptor for the game and one for the overlay. The Launch module has the game inherit

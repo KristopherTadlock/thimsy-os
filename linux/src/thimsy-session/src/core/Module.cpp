@@ -202,6 +202,10 @@ void Context::launchFollows() {
     host_->giveBackLaunch();
 }
 
+void Context::launchScreen(const std::string& output) {
+    if (host_->launchOwner_ == index_) host_->launchScreen(output);
+}
+
 LaunchFds Context::launchFds(const GameInfo& game) {
     if (host_->launchOwner_ != index_) return {};
     return host_->launchFds(game);
@@ -512,6 +516,12 @@ void ModuleHost::launchReady() {
             launchOwner_ = kNoOwner;
             endLaunch();
         }
+    }
+}
+
+void ModuleHost::launchScreen(const std::string& output) {
+    for (size_t i = 0; i < entries_.size(); ++i) {
+        call(i, "launch screen", [&] { entries_[i].module->onLaunchScreen(*entries_[i].ctx, output); });
     }
 }
 

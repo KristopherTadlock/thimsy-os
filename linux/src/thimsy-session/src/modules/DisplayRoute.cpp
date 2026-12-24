@@ -8,7 +8,7 @@
 
 #include "core/AudioRoute.h"
 #include "core/DisplayRoute.h"
-#include "core/DualScreen.h"  // kKeyDisplayMainNow
+#include "core/DualScreen.h"  // kKeyDisplayMainNow, isPanelConnectorName
 #include "core/Module.h"
 #include "io/Sysfs.h"
 #include "thimsy/json.h"
@@ -119,6 +119,26 @@ class DisplayRouteModule : public Module {
     // the new .docked (CU-DISP-OUT-6, -10).
     void nanoEnvironment(Context& ctx, Env&) override { evaluate(ctx, false); }
 
+    // A game starts or comes back, and has no pid yet. It runs on the screen launch.json names, which
+    // Nano read before it exited: a monitor that came or went since is not this game's, and a route that
+    // moved to it would send the game's sound to a TV that shows nothing.
+    void onLaunchScreen(Context& ctx, const std::string& output) override {
+        starting_ = true;
+        const std::string mode = ctx.store().get(kKeyDisplayMode);
+        if (dualArranged(mode, ctx.store().get(kKeyDisplayMainNow))) return;
+        const bool panel = output.empty() || output == kDisplayPanel || isPanelConnectorName(output);
+        DisplayRoute route;
+        if (!panel) route.output = output;
+        if (route.output == published_.output) return;
+        route.docked = !panel && displayModeDocked(mode);
+        ctx.log("the game starts on " + route.output + ", where it was asked for: Nano's output was " +
+                published_.output);
+        publishRoute(ctx, route, false);
+    }
+
+    // The launch is over, or its game never started. The next Nano's environment reads the route anew.
+    void onLaunchEnded(Context&) override { starting_ = false; }
+
     // The panel asked for or given back (a dock notice), the mode, a game's start or end. A Nano at
     // its home follows a new .output itself, in place (CU-W40-D7-3): nothing is asked of it here.
     void onKeyChanged(Context& ctx, const std::string&, const std::string&) override { evaluate(ctx, false); }
@@ -133,6 +153,11 @@ class DisplayRouteModule : public Module {
     }
 
  private:
+    // Dual Screen has the screens: its module leases the game its main one, whatever launch.json names.
+    static bool dualArranged(const std::string& mode, const std::string& mainNow) {
+        return mode == "dual" && !mainNow.empty();
+    }
+
     DisplayFacts read(Context& ctx) const {
         DisplayFacts f;
         f.mode = ctx.store().get(kKeyDisplayMode);
@@ -144,7 +169,8 @@ class DisplayRouteModule : public Module {
     }
 
     void evaluate(Context& ctx, bool force) {
-        const DisplayRoute route = chooseDisplayRoute(read(ctx));
+        const DisplayFacts facts = read(ctx);
+        const DisplayRoute route = chooseDisplayRoute(facts);
         // The facts at once: STAGE-2's unplug ladder reads .hdmi during a game, and Nano's
         // ghost-on-wake rule reads .connected (SYNC54 slice 6) before the route itself moves.
         std::string connected;
@@ -154,7 +180,9 @@ class DisplayRouteModule : public Module {
         setKey(ctx, kKeyDisplayHdmi, route.hdmi ? "1" : "0", force);
         setKey(ctx, kKeyDisplayExternal, route.external ? "1" : "0", force);
         const bool changed = route.docked != published_.docked || route.output != published_.output;
-        if (ctx.gamePgid() > 0) {
+        const bool runs = ctx.gamePgid() > 0;
+        if (runs) starting_ = false;   // from here its pid holds the route; between two games nothing does
+        if (runs || (starting_ && !dualArranged(facts.mode, facts.dualMain))) {
             if (changed && !holding_) ctx.log("held while the game runs: " + route.why);
             holding_ = changed;
             if (force) publishRoute(ctx, published_, true);   // keys a respawned session found, kept
@@ -185,6 +213,7 @@ class DisplayRouteModule : public Module {
     int pollMs_ = 0;
     DisplayRoute published_;   // .docked and .output as published
     bool holding_ = false;     // a route waits for the game to end
+    bool starting_ = false;    // a game is on its way (onLaunchScreen) and has no pid yet
 };
 
 }  // namespace
