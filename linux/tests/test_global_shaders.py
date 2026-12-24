@@ -5,9 +5,8 @@ C is compiled (OA-36), each on numbers that do not come from the code under test
 - The crop projection and the four rotations: the shared fixtures in
   linux/src/libthimsy-shade/tests/fixtures/ against a Python reference written from Android's rules
   (the filters README's cases, gammaCropProjection's stated sizes, the device trees' panel
-  rotations). The C core's tests (tests/core_test.c, make check) and Android's own
-  gammaCropProjection (tests/android_crop_test.cpp, make check) read the same tables, so this
-  reference matters only until they run.
+  rotations). The C core's tests (tests/core_test.c, make check) read the same tables. Android's own
+  crop is now gammaCropScale, which tests/android_crop_test.cpp holds to crop_scale_cases.txt.
 - The built-in bundles against the shared model (nano/shade/GlobalShaderModel.h and
   GlobalShaderParams.inc, which Nano and libthimsy-shade both compile): each built-in type has a
   bundle, its manifest binds the type (builtin <type>) instead of listing its parameters, and every
@@ -32,7 +31,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 HERE = Path(__file__).resolve().parent
 LINUX = HERE.parent
@@ -247,7 +246,7 @@ def normalize(deg: int) -> int:
 
 
 class Fixtures(unittest.TestCase):
-    """The shared fixtures against the Python reference (until core_test.c and android_crop_test run)."""
+    """The shared fixtures against the Python reference; core_test.c reads the same rows."""
 
     def test_crop_cases(self):
         n_proj = n_unif = 0
@@ -558,28 +557,14 @@ class ShaderSources(unittest.TestCase):
                 self.assertTrue("uOriginalFromLogical" in frag or "uOriginalFromPanel" in frag, path)
 
 
-def _validator() -> Optional[List[str]]:
-    exe = shutil.which("glslangValidator")
-    if exe:
-        return [exe]
-    try:  # an installed Python binding, if one is
-        import glslang  # type: ignore  # noqa: F401
-        return ["python-glslang"]
-    except ImportError:
-        return None
-
-
 class GlslValidator(unittest.TestCase):
     """Each pass as GLSL ES 1.00 and 3.00, both stages, with the runner's preamble."""
 
     def test_compile_every_pass(self):
-        tool = _validator()
+        tool = shutil.which("glslangValidator")
         if tool is None:
-            self.skipTest("no GLSL validator installed (glslangValidator or the Python glslang module); the "
-                          "structural checks in ShaderSources still ran")
-        if tool == ["python-glslang"]:
-            self.skipTest("the Python glslang module is installed but its API is not wired here; install "
-                          "glslangValidator to run this test")
+            self.skipTest("no glslangValidator; the structural checks in ShaderSources still ran, and make "
+                          "check-gl, which GitHub runs, compiles every bundle")
         with tempfile.TemporaryDirectory() as tmp:
             for bundle, _m, i, path in pass_files():
                 src = path.read_text(encoding="utf-8")
@@ -587,7 +572,7 @@ class GlslValidator(unittest.TestCase):
                     for stage, frag in (("vert", False), ("frag", True)):
                         f = Path(tmp) / ("%s.%d.%d.%s" % (bundle, i, version, stage))
                         f.write_text(preamble(version, frag) + src, encoding="utf-8")
-                        r = subprocess.run(tool + ["-S", stage, str(f)], capture_output=True, text=True, timeout=60)
+                        r = subprocess.run([tool, "-S", stage, str(f)], capture_output=True, text=True, timeout=60)
                         self.assertEqual(r.returncode, 0, "%s as ES %d %s:\n%s%s" % (path, version, stage, r.stdout,
                                                                                     r.stderr))
 
