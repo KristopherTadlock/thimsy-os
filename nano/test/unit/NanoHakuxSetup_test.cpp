@@ -554,3 +554,72 @@ TEST_F(HakuxSync, StartedDuringTheWriteIsLookedAtAgain) {
   EXPECT_EQ(Outcome::kDone, sync(env, defaults(false)));
   EXPECT_EQ(std::vector<std::string>{kInternal}, prefsLines(get(prefs()), "gamesFolders"));
 }
+
+// The folder above picked in hakuX (the card's own "Roms"): hakuX lists the games in it from there, in the
+// card's spelling, so Thimsy's folder beside it showed each of them twice.
+TEST(HakuxSetup, AFolderInsideOneTheUserPickedIsNotListedToo) {
+  const std::string roms = std::string(kTree) + "1A2B-3C4D%3ARoms";
+  auto picked = [](const std::string& folder) {
+    return prefsWith("    <string name=\"gamesFolders\">" + folder + "</string>\n"
+                     "    <string name=\"gamesFolderUri\">" + folder + "</string>\n"
+                     "    <boolean name=\"setup_complete\" value=\"true\" />\n");
+  };
+  EXPECT_FALSE(planSync(picked(roms), {kCard}).write);
+  EXPECT_FALSE(planSync(picked(std::string(kTree) + "1A2B-3C4D%3A"), {kCard}).write);   // the whole card
+  // Not inside it: another volume's, and a folder whose name only starts the same.
+  EXPECT_EQ(std::vector<std::string>{kInternal}, planSync(picked(roms), {kInternal, kCard}).grant);
+  EXPECT_EQ(std::vector<std::string>{kCard}, planSync(picked(std::string(kTree) + "1A2B-3C4D%3ARoms%2Fxb"), {kCard}).grant);
+  // Listed beside it by an earlier build: Thimsy's goes and is taken back, the user's stays.
+  const Plan p = planSync(prefsWith("    <string name=\"gamesFolders\">" + kCard + "&#10;" + roms + "</string>\n"
+                                    "    <string name=\"gamesFolderUri\">" + kCard + "</string>\n"
+                                    "    <boolean name=\"setup_complete\" value=\"true\" />\n"
+                                    "    <string name=\"thimsy_folders\">" + kCard + "</string>\n"), {kCard});
+  ASSERT_TRUE(p.write);
+  EXPECT_EQ(std::vector<std::string>{roms}, prefsLines(p.prefs, "gamesFolders"));
+  EXPECT_EQ(roms, prefsText(p.prefs, "gamesFolderUri"));
+  EXPECT_TRUE(p.grant.empty());
+  EXPECT_EQ(std::vector<std::string>{kCard}, p.revoke);
+  EXPECT_FALSE(planSync(p.prefs, {kCard}).write);
+}
+
+// hakuX's data cleared in Android's settings, then opened there before Nano looked: its settings are there
+// again, without the folders (LauncherActivity's dropStale commits at every start).
+TEST_F(HakuxSync, ClearedAndStartedBeforeTheNextLookIsGivenAgain) {
+  LastRun last;
+  auto now = [this] { return get(prefs()); };
+  EXPECT_FALSE(last.covers("k", ""));   // none made yet
+  ASSERT_EQ(Outcome::kDone, sync(env, defaults(false)));
+  last.finished("k", now());
+  EXPECT_TRUE(last.covers("k", now()));
+  put(prefs(), std::string(kHeader) + "<map />\n");
+  EXPECT_FALSE(last.covers("k", now()));
+  granted.clear();
+  ASSERT_EQ(Outcome::kDone, sync(env, defaults(false)));
+  EXPECT_EQ(std::vector<std::string>{kInternal}, granted);
+  // Cleared again right after that run, which had started without the folders.
+  last.finished("k", now());
+  EXPECT_FALSE(last.covers("k", ""));
+}
+
+// A run that does not finish leaves no older one to match: the folders changed and changed back meanwhile.
+TEST(HakuxSetup, AnUnfinishedRunForgetsTheOneBefore) {
+  const std::string prefs = planSync("", {kInternal}).prefs;
+  LastRun last;
+  last.finished("a", prefs);
+  EXPECT_FALSE(last.covers("b", prefs));   // this run ends in kWait or kFailed
+  EXPECT_FALSE(last.covers("a", prefs));
+}
+
+// The user's own changes in hakuX make no new run (one of its folders removed stays away until something else
+// changes), but the last folder removed does: hakuX would ask for one at its next start.
+TEST(HakuxSetup, TheUsersChangesInHakuxMakeNoRun) {
+  LastRun last;
+  last.finished("k", planSync("", {kInternal}).prefs);
+  EXPECT_TRUE(last.covers("k", prefsWith("    <string name=\"gamesFolders\">" + kMine + "</string>\n"
+                                         "    <string name=\"app_theme\">dark</string>\n"
+                                         "    <boolean name=\"setup_complete\" value=\"true\" />\n"
+                                         "    <string name=\"thimsy_folders\">" + kInternal + "</string>\n")));
+  EXPECT_FALSE(last.covers("k", prefsWith("    <string name=\"gamesFolders\"></string>\n"
+                                          "    <boolean name=\"setup_complete\" value=\"true\" />\n"
+                                          "    <string name=\"thimsy_folders\">" + kInternal + "</string>\n")));
+}

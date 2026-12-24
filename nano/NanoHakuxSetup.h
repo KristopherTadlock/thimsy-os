@@ -85,9 +85,25 @@ struct Plan {
 };
 // gamesFolders = Thimsy's folders, then the user's (every other one hakuX lists); gamesFolderUri the
 // first; kThimsyKey Thimsy's, less any the user had picked in hakuX before Thimsy named it (those are
-// never revoked, and are kept in the user's spelling, in another case too); setup_complete true while
-// Thimsy has one. No write when all is so already.
+// never revoked, and are kept in the user's spelling, in another case too) and any inside a folder the
+// user picked (hakuX lists its games from there); setup_complete true while Thimsy has one to give. No
+// write when all is so already.
 Plan planSync(const std::string& prefs, const std::vector<std::string>& thimsy);
+
+// The last finished run, so a repeat of it is not made: key is all the folders follow, prefs hakuX's
+// settings. hakuX's data cleared in Android's settings takes what the run wrote and the grants, and hakuX,
+// once started, makes its settings anew without them: that is what is looked at, not whether they are there.
+class LastRun {
+public:
+    // Nothing to do for key. When false the last run is forgotten: the one that follows may not finish, and
+    // then the next look must not find an older one that fits.
+    bool covers(const std::string& key, const std::string& prefs);
+    void finished(const std::string& key, const std::string& prefs);   // the settings as the run left them
+
+private:
+    bool mDone = false;
+    std::string mKey, mMark;
+};
 
 // pkg has a process ("<pkg>" or "<pkg>:<name>"), read from procRoot's <pid>/cmdline.
 bool packageRunning(const std::string& pkg, const std::string& procRoot = "/proc");

@@ -80,6 +80,14 @@ std::string folderKey(const Folder& f) { return f.volume + ":" + nanobios::lower
 // The same for a folder as hakuX lists it, a user's pick included.
 std::string uriKey(const std::string& uri) { return nanobios::lowerStr(sdUriDecode(uri)); }
 
+// child is a folder somewhere in parent. A whole volume's URI ends with its ':'.
+bool isInside(const std::string& child, const std::string& parent) {
+    std::string p = uriKey(parent);
+    if (p.empty()) return false;
+    if (p.back() != ':') p += '/';
+    return uriKey(child).compare(0, p.size(), p) == 0;
+}
+
 bool contains(const std::vector<std::string>& v, const std::string& s) {
     return std::find(v.begin(), v.end(), s) != v.end();
 }
@@ -252,14 +260,20 @@ Plan planSync(const std::string& prefs, const std::vector<std::string>& thimsyIn
     if (listed.empty()) listed = prefsLines(prefs, "gamesFolderUri");   // as hakuX reads them
     // A folder the user picked in hakuX is named in the picker's spelling, the card's own ("Roms/Xbox", where
     // folderOf says "ROMs/Xbox"). hakuX compares spellings: listed in both, every game in it shows twice.
+    // So it does with a folder above it picked (the card's "Roms"): hakuX lists what is in that one too, in
+    // the card's spelling of every name below it, which can't be told from the URIs. Thimsy's is left out.
     std::vector<std::string> thimsy;
     for (std::string t : thimsyIn) {
+        bool inside = false;
         for (const auto& g : listed) {
-            if (contains(before, g) || uriKey(g) != uriKey(t)) continue;
-            t = g;
-            break;
+            if (contains(before, g)) continue;
+            if (uriKey(g) == uriKey(t)) {
+                t = g;
+                break;
+            }
+            inside = inside || isInside(t, g);
         }
-        if (!contains(thimsy, t)) thimsy.push_back(t);
+        if (!inside && !contains(thimsy, t)) thimsy.push_back(t);
     }
     std::vector<std::string> next = thimsy;
     for (const auto& g : listed)
@@ -273,7 +287,7 @@ Plan planSync(const std::string& prefs, const std::vector<std::string>& thimsyIn
     Plan plan;
     const std::string first = next.empty() ? std::string() : next[0];
     plan.write = prefsText(prefs, "gamesFolders") != joinLines(next) || prefsText(prefs, "gamesFolderUri") != first
-                 || before != owned || (!thimsy.empty() && nanobios::prefsGetBool(prefs, "setup_complete") != 1);
+                 || before != owned || (!thimsyIn.empty() && nanobios::prefsGetBool(prefs, "setup_complete") != 1);
     if (!plan.write) return plan;
     for (const auto& t : owned)
         if (!contains(before, t) || !contains(listed, t)) plan.grant.push_back(t);
@@ -294,6 +308,31 @@ Plan planSync(const std::string& prefs, const std::vector<std::string>& thimsyIn
         plan.revoke.clear();
     }
     return plan;
+}
+
+namespace {
+
+// What of a run's work hakuX's settings show: Thimsy's list (an empty one too), the setup done and a folder
+// listed (with none, hakuX asks for one). Not which folders: one of several that the user removed in hakuX
+// stays away until something else changes.
+std::string runMark(const std::string& prefs) {
+    return std::string(prefs.find(std::string("<string name=\"") + kThimsyKey + "\"") != std::string::npos ? "folders" : "")
+           + (nanobios::prefsGetBool(prefs, "setup_complete") == 1 ? "+setup" : "")
+           + (prefsLines(prefs, "gamesFolders").empty() ? "" : "+listed");
+}
+
+}  // namespace
+
+bool LastRun::covers(const std::string& key, const std::string& prefs) {
+    if (mDone && key == mKey && runMark(prefs) == mMark) return true;
+    mDone = false;
+    return false;
+}
+
+void LastRun::finished(const std::string& key, const std::string& prefs) {
+    mDone = true;
+    mKey = key;
+    mMark = runMark(prefs);
 }
 
 bool packageRunning(const std::string& pkg, const std::string& procRoot) {
