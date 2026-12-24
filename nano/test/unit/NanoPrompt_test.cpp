@@ -768,3 +768,36 @@ TEST(Prompt, ALongFooterCountsInTheFit) {
     t.footer = std::string(200, 'f');
     EXPECT_FALSE(layout(t, 640, 480, measure).fits);
 }
+
+// An app says its toast again while Nano's own notice waits (Battery low, said once): the notice still comes,
+// 2 s after the banner on screen started, also when the app takes its toast back.
+TEST(Prompt, AWaitingNoticeComesThoughTheToastIsSaidAgain) {
+    for (const bool takenBack : {false, true}) {
+        BannerSlot s;
+        Banner toast;
+        toast.gen = 1;
+        toast.text = "Press back again to exit";
+        toast.durationMs = 2000;
+        EXPECT_TRUE(s.offer(toast, 1000));
+        Banner low;
+        low.gen = 2;
+        low.notice = true;
+        low.key = "battery_low";
+        low.text = "Battery low: 15% left";
+        low.durationMs = 4000;
+        EXPECT_FALSE(s.offer(low, 1500));
+        toast.gen = 3;
+        EXPECT_FALSE(s.offer(toast, 2000));
+        EXPECT_EQ(s.cur.gen, 3);
+        if (takenBack) {
+            EXPECT_TRUE(s.hide(3, 2500));
+            EXPECT_FALSE(s.up);
+        }
+        EXPECT_FALSE(s.tick(2999));
+        EXPECT_TRUE(s.tick(3000));
+        EXPECT_TRUE(s.up);
+        EXPECT_EQ(s.cur.text, "Battery low: 15% left");
+        EXPECT_EQ(s.untilMs, 7000);
+        EXPECT_FALSE(s.hasPending);
+    }
+}

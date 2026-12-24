@@ -102,8 +102,8 @@ inline bool shownAtStart(const Banner& b, bool overlay, const std::string& lastS
 bool parseToastProp(const std::string& v, int64_t* gen, bool* hide);
 
 // One banner on screen at a time: the same text again while it shows keeps that banner up, under the
-// newer generation, and a new one starts at least kBannerGapMs after the one before (the newest
-// waiting one wins).
+// newer generation (a toast that waited goes, a notice still comes), and a new one starts at least
+// kBannerGapMs after the one before (the newest waiting one wins).
 constexpr int64_t kBannerGapMs = 2000;
 struct BannerSlot {
     Banner cur;            // text: what is drawn (a notice's resolved text)
