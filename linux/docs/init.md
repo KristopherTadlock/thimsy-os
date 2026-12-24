@@ -189,7 +189,8 @@ a card's first boot: `D60firstboot` then gives the card random GPT GUIDs
 Then, **on that disk only**: the partition whose GPT name is `data`
 (`PARTNAME=` in its uevent) is mounted at `/storage` (ext4,
 `noatime,nosuid,nodev`). A second card's `data` partition and the eMMC's are
-never looked at. If the boot disk is an eMMC (`device/type` is `MMC`), none
+never looked at. If the user added a partition of the same name to the boot
+card, the lowest entry number wins: the image's own. If the boot disk is an eMMC (`device/type` is `MMC`), none
 of its partitions is used. If there is no data partition, or it won't mount
 even after `e2fsck -p`, `/storage` is a tmpfs for this boot and a warning
 goes to the kernel log. The partition is left as it is. Nano's home says it

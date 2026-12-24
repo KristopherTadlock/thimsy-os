@@ -394,19 +394,26 @@ thimsy_resolve_boot_disk() {
 }
 
 # thimsy_find_part DISK NAME: FOUND_PART is DISK's partition whose GPT name
-# is NAME. Only DISK is searched.
+# is NAME. Only DISK is searched. Of several, the one with the lowest number:
+# the image's own entries come first (E.6), and one the user added on a PC may
+# have the same name. The glob's order is the names', p10 before p4.
 thimsy_find_part() {
 	FOUND_PART=
+	_num=
+	_same=0
 	for _ue in "$R/sys/class/block/$1/$1"*/uevent; do
 		thimsy_uevent "$_ue" || continue
 		[ "$UE_PARTNAME" = "$2" ] || continue
-		_p=${_ue%/uevent}
-		if [ -n "$FOUND_PART" ]; then
-			thimsy_warn boot-disk "two partitions named $2 on $1; using $FOUND_PART"
-			break
+		_same=$((_same + 1))
+		if [ -z "$FOUND_PART" ] || [ "${UE_PARTN:-0}" -lt "$_num" ]; then
+			_p=${_ue%/uevent}
+			FOUND_PART=${_p##*/}
+			_num=${UE_PARTN:-0}
 		fi
-		FOUND_PART=${_p##*/}
 	done
+	if [ "$_same" -gt 1 ]; then
+		thimsy_warn boot-disk "$_same partitions named $2 on $1; using $FOUND_PART"
+	fi
 	[ -n "$FOUND_PART" ]
 }
 
