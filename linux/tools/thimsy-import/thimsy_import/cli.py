@@ -137,6 +137,10 @@ def build(args) -> Result:
     patch_arch = opts.get("TARGET_KERNEL_PATCH_ARCH") or arch
     for line in opts.ignored:
         res.say("options: ignored shell line: %s" % line)
+    # A value the shell computes reads as absent: no firmware packages, another CPU in a patch.
+    for key in ("LINUX", "TARGET_CPU", "TARGET_KERNEL_PATCH_ARCH", "KERNEL_TARGET", "FIRMWARE"):
+        if key in opts.dynamic:
+            raise ImportError_("options: %s=%s needs the shell: port it by hand" % (key, opts.raw(key)))
 
     # -- config.xml --------------------------------------------------------------------
     cx_path = tree.project / "config.xml"
@@ -157,7 +161,11 @@ def build(args) -> Result:
     cfg_rel = tree.rel(cfg)
     base_text = tree.read_text(cfg)
     base = kconfig.parse(base_text)
-    cfg80211 = base.get("CONFIG_CFG80211") == "y"
+    # The kernel Thimsy builds: ROCKNIX's config, then our fragments.
+    thimsy_frag, res.fragment_used = _thimsy_fragment(args, fam)
+    merged = OrderedDict(base)
+    merged.update(thimsy_frag or {})
+    cfg80211 = merged.get("CONFIG_CFG80211") == "y"
 
     # -- guards ----------------------------------------------------------------------------
     blocks = mk.guard_blocks(family, cfg80211)
@@ -187,8 +195,9 @@ def build(args) -> Result:
     elif recorded_rj.is_file():
         try:
             was = json.loads(recorded_rj.read_text(encoding="utf-8")).get("linux", {}).get("refreshed")
-        except ValueError:
-            was = None
+        except ValueError as e:
+            raise ImportError_("%s cannot be read (%s): restore it first, it says whether the series was "
+                               "refreshed (BUILD-12)" % (recorded_rj, e))
         if was:
             raise ImportError_("%s's series was refreshed to zero fuzz on %s (BUILD-12): pass --kernel-tarball "
                                "with that tarball" % (family, was.get("on", "the pinned kernel")))
@@ -244,9 +253,18 @@ def build(args) -> Result:
         n = dts.facts(oot.files[name][0]).get("joypad", {}).get("name")
         if n:
             family_joy.add(n)
-    ksrc = None
+    # The kernel's own device trees, the patches' over them, ROCKNIX's folder over both, as the
+    # build lays them: a board file in one may include a file of another.
+    trees = dts.DtsSource()
+    for src in (oot, from_patches):
+        for name, (text, origin) in src.files.items():
+            trees.add(name, text, origin)
     if args.kernel_src:
         ksrc = Path(args.kernel_src) / "arch" / "arm64" / "boot" / "dts" / prefix
+        if not ksrc.is_dir():
+            raise ImportError_("--kernel-src: %s is not a directory" % ksrc)
+        for q in sorted(ksrc.glob("*.dts*")):
+            trees.add(q.name, q.read_text(encoding="utf-8", errors="replace"), None)
     res.add("%s/PROVENANCE" % gpl, "\n".join(prov) + "\n")
 
     # -- model resolution ----------------------------------------------------------------------
@@ -263,28 +281,17 @@ def build(args) -> Result:
     for c in sorted(candidates):
         by_norm.setdefault(_norm_name(c), []).append(c)
 
-    # The model, where it came from, the device tree's facts, the tree's origin, and the expanded
-    # device tree text the model was read from (for a name match, a tree the importer has, or ""),
-    # which the LED scan reads too.
+    # The model, where its device tree came from, the tree's facts, its origin, and its expanded
+    # text (for a name match, a tree the importer has, or ""), which the LED scan reads too.
     def resolve_model(dtb: str):
-        for src, kind in ((oot, "dts"), (from_patches, "patch")):
-            text = src.expanded(dtb + ".dts")
-            if text:
-                f = dts.facts(text)
-                if f.get("model"):
-                    return f["model"], kind, f, src.files[dtb + ".dts"][1], text
-        if ksrc is not None and (ksrc / (dtb + ".dts")).is_file():
-            ks = dts.DtsSource()
-            for q in sorted(ksrc.glob("*.dts*")):
-                ks.add(q.name, q.read_text(encoding="utf-8", errors="replace"), "kernel-src")
-            text = ks.expanded(dtb + ".dts") or ""
-            f = dts.facts(text)
-            if f.get("model"):
-                return f["model"], "kernel-src", f, None, text
+        name = dtb + ".dts"
+        text = trees.expanded(name) or ""
+        f = dts.facts(text)
+        if f.get("model"):
+            kind = "dts" if name in oot.files else "patch" if name in from_patches.files else "kernel-src"
+            return f["model"], kind, f, trees.files[name][1], text
         hits = by_norm.get(_norm_name(product_id(dtb)), [])
         if len(hits) == 1:
-            # No model line in any tree: the LED scan still reads a tree the importer has.
-            text = oot.expanded(dtb + ".dts") or from_patches.expanded(dtb + ".dts") or ""
             return hits[0], "name-match", OrderedDict(), None, text
         return None, None, OrderedDict(), None, ""
 
@@ -311,10 +318,6 @@ def build(args) -> Result:
     efd = Path(args.extra_firmware) if args.extra_firmware else None
     if efd is not None and not efd.is_dir():
         raise ImportError_("--extra-firmware %s is not a directory" % efd)
-    merged = OrderedDict(base)
-    thimsy_frag, _frag_used = _thimsy_fragment(args, fam)
-    if thimsy_frag is not None:
-        merged.update(thimsy_frag)
     col = firmware.collect(tree, family, arch, builtin, cfg_block, opt_fw, whence, efd, merged)
     fw_doc = firmware.document(fam, tree.tag, tree.commit, arch, whence is not None, col)
     res.add("%s/firmware.json" % gen, _jdump(fw_doc))
@@ -342,6 +345,9 @@ def build(args) -> Result:
     unresolved = []
     for dtb, images in cfam.dtbs():
         pid = product_id(dtb)
+        twin = next((p["dtb"] for p in products if p["id"] == pid), None)
+        if twin:
+            raise ImportError_("%s and %s both get the id %s: one would replace the other" % (twin, dtb, pid))
         model, msrc, dfacts, dts_origin, dts_text = resolve_model(dtb)
         entry = OrderedDict([("id", pid), ("dtb", "%s/%s.dtb" % (prefix, dtb) if prefix else dtb + ".dtb"),
                              ("images", [i for i in images if i]), ("model", model), ("model_source", msrc)])
@@ -426,7 +432,9 @@ def build(args) -> Result:
         entry["device_json"] = "devices/%s.json" % pid
         res.add("%s/devices/%s.json" % (gen, pid), devicejson.dumps(doc))
     for d in unresolved:
-        res.say("catalog: no model for %s (no device tree source; pass --kernel-src)" % d)
+        res.say("catalog: no model for %s, so no device.json (%s)" % (
+            d, "its device tree is not in --kernel-src either" if args.kernel_src
+            else "its device tree, or one it includes, is the kernel's: pass --kernel-src"))
     cat = OrderedDict([("family", fam), ("rocknix_tag", tree.tag), ("rocknix_commit", tree.commit),
                        ("dtb_prefix", prefix), ("images", [i.to_json() for i in cfam.images]),
                        ("products", products)])
@@ -501,8 +509,7 @@ def build(args) -> Result:
 
     # -- conformance -----------------------------------------------------------------------
     critical = kconfig.read_critical_set(Path(args.critical) if args.critical else CRITICAL, family)
-    fragment, res.fragment_used = _thimsy_fragment(args, fam)
-    res.conformance = kconfig.conformance(base, fragment, critical)
+    res.conformance = kconfig.conformance(base, thimsy_frag, critical)
     for v in res.conformance["violations"]:
         res.say("conformance: %s want %s, base %s%s (%s)" % (
             v["option"], v["want"], v["base"],
@@ -529,6 +536,8 @@ def _thimsy_fragment(args, fam: str):
             path = board / "linux.fragment"
     files = kconfig.fragment_files(path)
     if not files:
+        if args.fragment:
+            raise ImportError_("--fragment %s: no kernel fragment there" % args.fragment)
         return None, None
     return kconfig.read_fragments(files), str(path)
 
