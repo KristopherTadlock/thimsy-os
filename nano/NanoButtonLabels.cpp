@@ -316,6 +316,26 @@ bool itemIsOf(const njson::Value& it, const std::string& game, const std::string
     return std::find(names.begin(), names.end(), sys) != names.end();
 }
 
+// Whether a key's system is only what the file's folders say, as over a Quick Resume boot (resolveContext):
+// the nearest system's folder, or the file's own.
+bool isFoldersKey(const std::string& key, const std::string& rom) {
+    const std::string path = withoutMember(rom);
+    const std::vector<std::string> names = nanosys::romFolderAliases(key.substr(0, key.find(':')));
+    const std::string system = nearestFolder(path, nanosys::isSystemFolder);
+    const std::string own = nearestFolder(path, [](const std::string& f) { return !f.empty(); });
+    return std::any_of(names.begin(), names.end(),
+                       [&](const std::string& n) { return !n.empty() && (n == system || n == own); });
+}
+
+// Whether an edited item keeps its own key: the edit's is only the folders', the item's is its list's, which
+// also finds the game after a move and its other discs. A system an older build named wrongly ("gb:x" for
+// gbc/Hacks/x.gbc) goes.
+bool keepsKey(const njson::Value& it, const Edit& e) {
+    const std::string own = itemKey(it);
+    if (own == e.game || !isFoldersKey(e.game, e.rom) || isFoldersKey(own, it.getString("rom"))) return false;
+    return !nanosys::isSystemFolder(own.substr(0, own.find(':'))) || !itemIsOf(it, e.game, std::string());
+}
+
 }  // namespace
 
 std::string gameKey(const ReaderEnv& env, const Context& ctx, const Catalog* cat) {
@@ -414,6 +434,7 @@ Status applyEdit(const std::string& text, bool exists, const Edit& e, std::strin
     // card froze the menu for minutes); the copies are dropped together afterwards.
     njson::Value* item = nullptr;
     size_t first = 0;
+    std::string key = e.game;
     std::vector<bool> drop;
     std::vector<std::pair<std::string, njson::Value>> folded;
     std::map<std::string, size_t> at;
@@ -429,6 +450,7 @@ Status applyEdit(const std::string& text, bool exists, const Edit& e, std::strin
     for (size_t i = 0; i < items.arr.size(); i++) {
         njson::Value& it = items.arr[i];
         if (!it.isObject() || !itemIsOf(it, e.game, e.rom)) continue;
+        if (key == e.game && keepsKey(it, e)) key = itemKey(it);
         fold(it);
         if (!item) { item = &it; first = i; continue; }
         if (drop.empty()) drop.assign(items.arr.size(), false);
@@ -455,7 +477,7 @@ Status applyEdit(const std::string& text, bool exists, const Edit& e, std::strin
         items.arr.push_back(std::move(o));
         item = &items.arr.back();
     }
-    item->set("game") = njson::Value::makeString(e.game);   // (itemIsOf: it may have been saved under another)
+    item->set("game") = njson::Value::makeString(key);   // (itemIsOf: it may have been saved under another)
     if (!e.title.empty()) item->set("title") = njson::Value::makeString(e.title);
     if (!e.rom.empty()) item->set("rom") = njson::Value::makeString(e.rom);
     item->set("updated") = njson::Value::makeNumber((double)e.now);

@@ -118,8 +118,9 @@ Status parseLabels(const std::string& text, const std::string& game, LabelMap* o
                    const std::string& rom = std::string());
 // The file's text with one game's labels changed: set (or, with an empty cleaned text, removed) the
 // label of control; an item with no label left is removed. title is written for people (never a key), rom
-// also finds the game's item (parseLabels); unknown fields of the file and its items are kept. exists:
-// whether there was a file (text is then its content). kOk with *out the new text.
+// also finds the game's item (parseLabels), which keeps its list's key when game is only the folders' (a
+// Quick Resume boot); unknown fields of the file and its items are kept. exists: whether there was a file
+// (text is then its content). kOk with *out the new text.
 struct Edit {
     std::string game, control, text, title, rom;
     int64_t now = 0;               // seconds since the epoch ("updated")

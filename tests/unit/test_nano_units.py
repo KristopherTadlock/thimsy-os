@@ -589,6 +589,7 @@ class HostTests(util.TestCase):
                      "ButtonLabels.LabelsSavedUnderAnOldSystemOrMemberStayTheirGames", "ButtonLabels.ItemKey",
                      "ButtonLabels.DoubledControlsAndGamesEditWhatIsShown",
                      "ButtonLabels.OneFileFromItsListAndFromAQuickResumeBoot",
+                     "ButtonLabels.AnItemHasItsListsKeyWhereverItIsEdited",
                      "ButtonLabels.ASaveThatFailsKeepsTheFile"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         proc = self.build_and_run_plain("labeledit")
