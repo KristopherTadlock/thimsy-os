@@ -116,6 +116,27 @@ bool connectionChanged(const ShareConfig& a, const ShareConfig& b);
 // share whose old settings cannot be put back either stays off.
 bool saveShareEdit(const ShareConfig& before, const ShareConfig& after);
 
+// Save an edit after which the share is not to come back by itself: a rename (its folder is its name) or
+// another type (the other fields were typed for the old one). A share that is switched on is switched off
+// first and stays off. False as in saveShareEdit: a share whose edit was not saved is on as it was.
+bool saveShareSwitchedOff(const ShareConfig& before, const ShareConfig& after);
+
+// What Add Share makes in a free slot: a share of this type named "Share <slot>", or the first such name no
+// other share has. Not stored yet.
+ShareConfig newShare(int slot, ShareType type);
+
+// Whether a and b are set up the same, name included (not whether they are on). A new share for which this
+// still holds against newShare() is one nobody typed anything into.
+bool sameSettings(const ShareConfig& a, const ShareConfig& b);
+
+// Text typed into a field, without the blanks around it: a server address with one is never found, and
+// nothing on the screen shows why. Not for a password.
+std::string trimmed(const std::string& s);
+
+// A port as typed: blank or 0 is the protocol's default (0). False, with *port as it was, for anything but
+// a number up to 65535, so that a slip is not stored as the default.
+bool parsePort(const std::string& text, int* port);
+
 // Clear a slot completely, stopping its mount first.
 void deleteShare(int slot);
 
@@ -127,8 +148,8 @@ int firstFreeSlot();
 int otherShareNamed(const std::string& name, int slot, bool onlyOn);
 
 // Set the enabled flag, which is what starts or stops the mount (init's trigger on Android,
-// thimsy-session's key watch on Linux).
-void setShareEnabled(int slot, bool enabled);
+// thimsy-session's key watch on Linux). False when it could not be written.
+bool setShareEnabled(int slot, bool enabled);
 
 // Where a share appears: the platform's mount root (ShareSecrets.h, /mnt/shares on both builds),
 // then the share's name.

@@ -147,25 +147,68 @@ bool connectionChanged(const ShareConfig& a, const ShareConfig& b) {
            a.allowSelfSigned != b.allowSelfSigned;
 }
 
+// The slot after, written while the switched-on share before is off. False: before is on again.
+static bool saveWhileOff(const ShareConfig& before, const ShareConfig& after) {
+    if (!shareTooLong(after).empty()) return false;   // refused before the connection is touched
+    if (!setShareEnabled(after.slot, false)) return false;
+    if (saveShare(after)) return true;
+    if (saveShare(before)) setShareEnabled(before.slot, true);
+    return false;
+}
+
 bool saveShareEdit(const ShareConfig& before, const ShareConfig& after) {
     if (before.slot != after.slot) return false;
     if (!before.enabled || !connectionChanged(before, after)) return saveShare(after);
-    if (!shareTooLong(after).empty()) return false;   // refused before the connection is touched
-    setShareEnabled(after.slot, false);
-    if (!saveShare(after)) {
-        if (saveShare(before)) setShareEnabled(before.slot, true);
-        return false;
-    }
+    if (!saveWhileOff(before, after)) return false;
     if (shareProblem(after).empty()) setShareEnabled(after.slot, true);
     return true;
 }
 
-void setShareEnabled(int slot, bool enabled) {
-    if (slot < 1 || slot > kMaxShares) return;
+bool saveShareSwitchedOff(const ShareConfig& before, const ShareConfig& after) {
+    if (before.slot != after.slot) return false;
+    return before.enabled ? saveWhileOff(before, after) : saveShare(after);
+}
+
+ShareConfig newShare(int slot, ShareType type) {
+    ShareConfig c;
+    c.slot = slot;
+    c.type = type;
+    // One of the kMaxShares names after the slot's own is always free.
+    for (int n = 0; n <= kMaxShares; n++) {
+        c.name = "Share " + std::to_string(n == 0 ? slot : n);
+        if (otherShareNamed(c.name, slot, false) == 0) break;
+    }
+    return c;
+}
+
+bool sameSettings(const ShareConfig& a, const ShareConfig& b) {
+    return a.name == b.name && !connectionChanged(a, b);
+}
+
+std::string trimmed(const std::string& s) {
+    static const char kBlanks[] = " \t\r\n";
+    const size_t first = s.find_first_not_of(kBlanks);
+    if (first == std::string::npos) return std::string();
+    return s.substr(first, s.find_last_not_of(kBlanks) - first + 1);
+}
+
+bool parsePort(const std::string& text, int* port) {
+    int p = 0;
+    for (const char ch : trimmed(text)) {
+        if (ch < '0' || ch > '9') return false;
+        p = p * 10 + (ch - '0');
+        if (p > 65535) return false;
+    }
+    *port = p;
+    return true;
+}
+
+bool setShareEnabled(int slot, bool enabled) {
+    if (slot < 1 || slot > kMaxShares) return false;
     // The property is the whole mechanism: Android's init has an "on property:...enabled=1" trigger
     // per slot that starts or stops the daemon, and Linux's session watches the key. Nothing here
     // needs permission to control a service.
-    setShareProp(slot, "enabled", enabled ? "1" : "0");
+    return setShareProp(slot, "enabled", enabled ? "1" : "0");
 }
 
 void deleteShare(int slot) {

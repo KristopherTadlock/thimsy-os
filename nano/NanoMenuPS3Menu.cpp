@@ -14429,6 +14429,7 @@ void NanoMenu::closePs3Dialog(bool apply) {
             // wifi-radio, delete-playlist).
             switch (committedKey) {
                 case 6: case 22: case 23: case 30: case 31: case 32:
+                case 35:                                     // a share's type: its row says it, or why not
                 case 36: case 43: case 44: case 45: case 46: case 47: case 48: case 49: case 60:
                 case 61: case 62: case 63: case 64: case 65: case 66: case 67:
                 case 68: case 70:                            // a monitor mode: its own messages
