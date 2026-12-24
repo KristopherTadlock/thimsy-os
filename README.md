@@ -2689,7 +2689,10 @@ uninstalls Dolphin, installs Thimsy's and puts everything back with the new
 install's owner and SELinux labels. It needs room on internal storage for
 the copy (plus 256 MB), else Dolphin is left as it is. A run cut off
 anywhere is finished by the next setup run; the copy is deleted only once
-everything is back. Android's own records for the app are not kept: a
+everything is back. If Dolphin was played in between, what it saved
+is never overwritten: a Dolphin that had all its saves goes on with them,
+and otherwise the data from before comes back and the newer saves are kept in
+`/data/thimsy_replace/org.dolphinemu.dolphinemu.new-<time>`. Android's own records for the app are not kept: a
 folder picked by hand in Dolphin must be picked again (Nano gives back the
 folders it set up), and so must permissions given by hand. Setup runs on a
 fresh install and when switching between Nano and Android mode, not after
