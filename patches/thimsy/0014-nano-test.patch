@@ -16883,10 +16883,10 @@ index 00000000000..4e401487212
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json
 new file mode 100644
-index 00000000000..b1a7d772c4f
+index 00000000000..6363e181c3e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,216 @@
 +{
 +  "table": "table.json",
 +  "cases": [
@@ -17096,6 +17096,7 @@ index 00000000000..b1a7d772c4f
 +    {"name": "Universal Hotkeys off: held 10 s is the emergency", "hotkeys": false, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 3000, "tick": true}, {"t": 9999, "tick": true}, {"t": 10000, "tick": true}, {"t": 10100, "key": "function", "down": false}], "want": ["emergency"]},
 +    {"name": "Universal Hotkeys off: no hold to quit, and a tap within 10 s opens the Quick Menu", "hotkeys": false, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 5000, "tick": true}, {"t": 9000, "key": "function", "down": false}], "want": ["summon 1"]},
 +    {"name": "a key held before the function button passes; the tap still opens the Quick Menu", "steps": [{"t": 0, "key": "r1", "down": true}, {"t": 100, "key": "function", "down": true}, {"t": 200, "key": "r1", "down": false}, {"t": 300, "key": "function", "down": false}], "want": ["summon 1"], "to_game": ["r1"]},
++    {"name": "a key held before the function button does not stop its hold to quit", "steps": [{"t": 0, "key": "r1", "down": true}, {"t": 100, "key": "function", "down": true}, {"t": 200, "key": "r1", "down": false}, {"t": 3099, "tick": true}, {"t": 3100, "tick": true}, {"t": 3500, "key": "function", "down": false}], "want": ["quit"], "to_game": ["r1"]},
 +    {"name": "menu shown: a tap closes it", "menu": true, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 200, "key": "function", "down": false}], "want": ["summon 1"]},
 +    {"name": "menu shown: held 10 s is the emergency, never a quit", "menu": true, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 3000, "tick": true}, {"t": 10000, "tick": true}, {"t": 10500, "key": "function", "down": false}], "want": ["emergency"]},
 +    {"name": "menu shown: a key with the function button goes to the menu, and the release opens nothing", "menu": true, "steps": [{"t": 0, "key": "function", "down": true}, {"t": 100, "key": "r1", "down": true}, {"t": 150, "key": "r1", "down": false}, {"t": 300, "key": "function", "down": false}], "want": []},
