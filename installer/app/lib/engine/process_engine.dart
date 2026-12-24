@@ -301,6 +301,8 @@ class _ProcessRun implements EngineRun {
   ) async {
     var sawResult = false;
     ErrorEvent? lastError;
+    String? logPath;
+    final sinceStart = Stopwatch()..start();
     // Ends the run with an error and a failed result, unless it already
     // has its result.
     void fail(ErrorEvent e) {
@@ -331,6 +333,7 @@ class _ProcessRun implements EngineRun {
             (e) {
               if (e is ResultEvent) sawResult = true;
               if (e is ErrorEvent) lastError = e;
+              if (e is LogFileEvent) logPath ??= e.path;
               _out.add(e);
             },
             onError: (Object e, StackTrace st) {
@@ -359,6 +362,12 @@ class _ProcessRun implements EngineRun {
       if (!sawResult) {
         if (_cancelled) {
           fail(const ErrorEvent(code: 'cancelled', message: '', local: true));
+          // Killed before it could end its log: always on Windows; elsewhere
+          // it ends the log itself unless a signal killed it outright.
+          final log = logPath;
+          if (log != null && (Platform.isWindows || code < 0)) {
+            await _endLog(log, sinceStart.elapsed);
+          }
         } else if (lastError == null) {
           fail(
             ErrorEvent(
@@ -398,6 +407,20 @@ class _ProcessRun implements EngineRun {
       await err?.cancel();
       await _out.close();
       if (!_ended.isCompleted) _ended.complete();
+    }
+  }
+
+  /// Says in the run's log file [path] that the run was stopped here, so the
+  /// log doesn't look as if the engine had crashed.
+  static Future<void> _endLog(String path, Duration after) async {
+    final seconds = (after.inMilliseconds / 1000).toStringAsFixed(1);
+    try {
+      await File(path).writeAsString(
+        'Finished: stopped from the app after $seconds s\n',
+        mode: FileMode.append,
+      );
+    } on FileSystemException {
+      // The log is only a help.
     }
   }
 

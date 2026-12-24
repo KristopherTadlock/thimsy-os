@@ -468,6 +468,73 @@ fn a_failed_write_warns_once() {
     assert_eq!(ev.len(), 3, "{ev:?}");
 }
 
+/// The drive fills up and has room again later (a failed run removes what it
+/// was writing): the log goes on with the next step, and it ends with the
+/// error and the footer. A full socket stands in for the drive.
+#[cfg(unix)]
+#[test]
+fn a_log_goes_on_when_there_is_room_again() {
+    use std::io::{ErrorKind, Read, Write};
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+    let (mut reader, mut writer) = UnixStream::pair().unwrap();
+    reader.set_nonblocking(true).unwrap();
+    writer.set_nonblocking(true).unwrap();
+    let file = std::fs::File::from(OwnedFd::from(writer.try_clone().unwrap()));
+    let mut full = || {
+        while writer.write_all(&[b'x'; 4096]).is_ok() {}
+        while writer.write_all(b"x").is_ok() {}
+    };
+    // Empties it; what was written since it was full is after the x's.
+    let mut empty = || {
+        let mut got = Vec::new();
+        let e = reader.read_to_end(&mut got).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::WouldBlock);
+        let text = String::from_utf8(got).unwrap();
+        text.trim_start_matches('x').to_string()
+    };
+    let sink = Arc::new(MemorySink::default());
+    let log = Arc::new(RunLog::from_file(file, "a.log".into(), sink.clone()));
+    let rep = runlog::reporter(&Reporter::new(sink.clone()), &log);
+
+    full();
+    rep.info("one");
+    assert_eq!(empty(), "");
+    // Room again: tried at the next step, not for every line.
+    rep.info("two");
+    assert_eq!(empty(), "");
+    rep.stage("flash", "Installing Thimsy");
+    rep.info("three");
+    let text = empty();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 4, "{text}");
+    assert_eq!(lines[0], "", "{text}");
+    assert!(lines[1].starts_with("(lines are missing here"), "{text}");
+    assert!(lines[2].ends_with("== Installing Thimsy [flash]"), "{text}");
+    assert!(lines[3].ends_with("[info] three"), "{text}");
+
+    // Full until the run has failed.
+    full();
+    rep.info("four");
+    assert_eq!(empty(), "");
+    rep.error(&anyhow::anyhow!("the drive is full"));
+    log.finish(1);
+    let text = empty();
+    assert!(
+        text.contains("error (internal): the drive is full"),
+        "{text}"
+    );
+    let last = text.lines().last().unwrap();
+    assert!(last.contains("Finished: exit code 1 after"), "{text}");
+
+    let ev = sink.0.lock().unwrap();
+    let warns = ev
+        .iter()
+        .filter(|e| matches!(e, Event::Log { level, .. } if level == "warn"))
+        .count();
+    assert_eq!(warns, 1, "{ev:?}");
+}
+
 fn run(g: &Global, cmd: Command) -> (i32, Vec<Value>) {
     let cap = Arc::new(MemorySink::default());
     let rep = Reporter::new(cap.clone());

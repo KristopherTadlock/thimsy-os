@@ -33,6 +33,13 @@ case "$1" in
       echo $! > "$(dirname "$0")/bg.pid"
       exec sleep 30
     fi
+    if [ "$3" = logged ]; then
+      # Dies at once when it's stopped, as on Windows: its log just ends.
+      log="$(dirname "$0")/run.log"
+      echo '[+00:00.0] == Checking [check]' > "$log"
+      echo "{\"type\":\"log_file\",\"path\":\"$log\"}"
+      exec sleep 30
+    fi
     echo '{"type":"error","code":"unsupported_host","message":"Needs Windows","hint":"Use a Windows PC"}'
     echo '{"type":"result","ok":false}'
     ;;
@@ -274,6 +281,23 @@ void main() {
     expect(events.first, isA<StageEvent>());
     expect(events.whereType<ErrorEvent>().single.code, 'cancelled');
     expect((events.last as ResultEvent).ok, isFalse);
+  });
+
+  test('a stopped run ends its log when the engine could not', () async {
+    final run = engine.flash(job: 'logged');
+    final logged = Completer<void>();
+    run.events.listen((e) {
+      if (e is LogFileEvent) logged.complete();
+    });
+    await logged.future.timeout(const Duration(seconds: 10));
+    await run.cancel();
+    final lines = await File('${dir.path}/run.log').readAsLines();
+    expect(lines, hasLength(2));
+    expect(lines.first, '[+00:00.0] == Checking [check]');
+    expect(
+      lines.last,
+      matches(RegExp(r'^Finished: stopped from the app after \d+\.\d s$')),
+    );
   });
 
   test(
