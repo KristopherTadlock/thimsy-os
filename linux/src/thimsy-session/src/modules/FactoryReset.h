@@ -32,6 +32,11 @@ constexpr const char* kFlag = "/storage/.factory-reset";
 // The flag's text: S00base's RESET_ORDER. An earlier version's order ("1") is dropped, not carried out.
 constexpr const char* kOrder = "erase-2\n";
 
+// Makes the flag at `path`, durably. A full data partition (nothing on it is reserved for root) has no
+// room for a file's text, and that is when a player may well want the reset: the flag is then a link
+// whose target is the order, which ext4 keeps in the link itself. False with *err set when neither works.
+bool writeFlag(const std::string& path, std::string* err);
+
 // The filesystem type /proc/mounts gives for the mount point, or "" when it is not listed.
 std::string mountType(const std::string& procMounts, const std::string& mountPoint);
 

@@ -2,6 +2,11 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "modules/FactoryReset.h"
 
+#include <errno.h>
+#include <fcntl.h>
+#include <string.h>
+#include <unistd.h>
+
 #include <sstream>
 #include <string>
 
@@ -22,6 +27,26 @@ std::string mountType(const std::string& procMounts, const std::string& mountPoi
         if (mnt == mountPoint) type = fs;   // the last mount on a point is the one in use
     }
     return type;
+}
+
+bool writeFlag(const std::string& path, std::string* err) {
+    AtomicWriteOptions opts;
+    opts.mode = 0600;
+    opts.durable = true;
+    if (writeFileAtomic(path, kOrder, opts, err)) return true;
+    std::string target = kOrder;
+    target.pop_back();   // its newline
+    ::unlink(path.c_str());   // an order still there: it is given again
+    if (::symlink(target.c_str(), path.c_str()) != 0) {
+        *err += std::string("; link: ") + strerror(errno);
+        return false;
+    }
+    const int dir = ::open(path.substr(0, path.rfind('/')).c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir >= 0) {
+        (void)fsync(dir);   // as writeFileAtomic's: a failure only weakens the durability
+        ::close(dir);
+    }
+    return true;
 }
 
 }  // namespace factoryreset
@@ -53,10 +78,7 @@ class FactoryResetModule : public Module {
             if (type.empty() || type == "tmpfs") return "error:the data partition is not mounted";
         }
         std::string err;
-        AtomicWriteOptions opts;
-        opts.mode = 0600;
-        opts.durable = true;
-        if (!writeFileAtomic(ctx.path(factoryreset::kFlag), factoryreset::kOrder, opts, &err)) {
+        if (!factoryreset::writeFlag(ctx.path(factoryreset::kFlag), &err)) {
             ctx.log("cannot write " + std::string(factoryreset::kFlag) + ": " + err);
             return "error:" + err;
         }

@@ -275,6 +275,17 @@ class TestFactoryReset(WorldCase):
                 self.assertFalse((self.w.root / "storage/.factory-reset").exists())
                 self.assertIn("Restore Default Settings asks again", self.w.boot_log())
 
+    def test_an_order_kept_as_a_link_erases_too(self) -> None:
+        """The session's order on a full data partition, which has no room for a file's text."""
+        for target, erased in ((ORDER.strip(), True), ("erase-1", False), (".config/thimsy/persist.props", False)):
+            with self.subTest(target=target):
+                self.fill()
+                os.symlink(target, str(self.w.root / "storage/.factory-reset"))
+                self.w.reboot()
+                self.w.run(INITD + "/S00base", "start")
+                self.assertEqual((self.w.root / "storage/.config/retroarch/retroarch.cfg").exists(), not erased)
+                self.assertFalse(os.path.lexists(str(self.w.root / "storage/.factory-reset")))
+
     def test_a_power_cut_erases_again(self) -> None:
         """Cut anywhere before the order goes: what is left is a store in part erased and the order."""
         self.fill()

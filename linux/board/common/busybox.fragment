@@ -56,6 +56,8 @@ CONFIG_CP=y
 CONFIG_FSYNC=y
 # S00base: Restore Default Settings clears the mount points' immutable flag.
 CONFIG_CHATTR=y
+# S00base: its order can be a link (a full data partition).
+CONFIG_READLINK=y
 
 # portmaster-prepare: "tar cf - . | tar xf -" copies PortMaster to its folder.
 CONFIG_TAR=y

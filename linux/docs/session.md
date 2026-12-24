@@ -1325,7 +1325,8 @@ the confirm names) and `/storage/emulated/0`.
 The games drive is kept, as Android keeps the microSD card (owner question OQ-RESET, answered with
 its recommendation by OA-83). The first-boot tree and the default settings are made again; the flag
 goes last, so a power cut erases again, and after one full pass even when a name stayed (logged). The
-flag's text is the order's version (`erase-2`); S00base drops another version's, and any order while a
+flag's text is the order's version (`erase-2`; on a full data partition, which has no room for a file's
+text, the flag is a link with that target); S00base drops another version's, and any order while a
 drive is mounted under `/storage`, and erases nothing then (CU-FIRST-IMAGE-4).
 The row shows with the marker `/usr/share/thimsy/features/factory-reset` (`Cap::FactoryReset`).
 

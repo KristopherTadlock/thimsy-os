@@ -331,13 +331,20 @@ mount_info() {
 # drive is mounted under /storage (none is, this early) or while the mounts
 # cannot be read, so a drive's files are never reached; that order is dropped as
 # well, not kept for a day the user no longer expects it.
+#
+# The order is the file's first line, or a link's target: a full data
+# partition has no room for a file's text, but a link that short needs none.
 RESET_ORDER=erase-2
 factory_reset() {
 	flag=$R/storage/.factory-reset
 	[ -e "$flag" ] || [ -L "$flag" ] || return 0
 	[ "$STORAGE_VOLATILE" = 0 ] || return 0
 	_order=
-	[ -f "$flag" ] && [ ! -L "$flag" ] && { IFS= read -r _order < "$flag" || :; }
+	if [ -L "$flag" ]; then
+		_order=$(readlink "$flag") || :
+	elif [ -f "$flag" ]; then
+		IFS= read -r _order < "$flag" || :
+	fi
 	if [ "$_order" != "$RESET_ORDER" ]; then
 		reset_dropped "the order is an earlier image's"
 		return 0
