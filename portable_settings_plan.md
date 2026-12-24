@@ -211,7 +211,7 @@ Evidence is file:line at `linux` HEAD. "Row" means a settings-table row: it is w
 
 | Setting | Key(s) | Read | Written | Class |
 |---|---|---|---|---|
-| IPTV and radio on/off and playlist URLs; search engine | `nano.iptv(.url)`, `nano.radio(.url)`, `nano.search_engine` | `NanoMenuIptv.cpp:61`, `:340`; `NanoMenuRadio.cpp:68`, `:351`; `NanoMenuPS3Menu.cpp:5928` | rows `NanoMenuPS3Menu.cpp:9643`, `:10037-10040` | **P** |
+| IPTV and radio on/off and playlist URLs; search engine | `nano.iptv(.url)`, `nano.radio(.url)`, `nano.search_engine` | `NanoMenuIptv.cpp:61`, `:340`; `NanoMenuRadio.cpp:68`, `:351`; `NanoMenuPS3Menu.cpp:5928` | rows `NanoMenuPS3Menu.cpp:9643`, `:10037-10040` | **P**; the two playlist URLs **S** (a provider's address holds the account's name and password) |
 | IPTV and radio disclaimers accepted | `nano.iptv.agreed`, `nano.radio.agreed` | `NanoMenuPS3Menu.cpp:6574`, `:6601` | `NanoMenuPS3Menu.cpp:6138`, `:6145` | **D** (asked once per device) |
 | System (network) name | `nano.system_name` | `NanoMenuPS3Menu.cpp:10638`, `:10763` | row `NanoMenuPS3Menu.cpp:9640` | **D** (two devices with one name collide on the network) |
 | Kiosk Mode | `nano.kiosk` | `NanoMenuPS3Menu.cpp:2337`, `:12675` | row `NanoMenuPS3Menu.cpp:9875` | **D** (a restriction the card must not be able to lift) |
