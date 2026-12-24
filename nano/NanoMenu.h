@@ -46,6 +46,7 @@
 
 #include "NanoThreadPriority.h"   // nanoThreadNormalPriority
 #include "NanoWorkerExit.h"
+#include "NanoStreamList.h"   // the lists of Internet Radio and IPTV
 
 #include "NanoMenuSettingsTree.h"
 #include "NanoOsk.h"
@@ -2124,12 +2125,12 @@ private:
         PS3_VIDEO_PLAYLIST, // a video playlist -> its file submenu (a = playlist idx)
         PS3_VIDEO_PL_NEW,   // "Create New Playlist" row in the video playlists screen (OSK name)
         // ---- IPTV (live channels from iptv-org index.m3u; nano addition) ----
-        PS3_IPTV_GROUP,     // a category -> country submenu or channels (a = mIptvCats idx)
-        PS3_IPTV_COUNTRY,   // a country within a category -> channel submenu (a = cat idx, b = country idx)
+        PS3_IPTV_GROUP,     // a category -> country submenu or channels (its title is the label)
+        PS3_IPTV_COUNTRY,   // a country within a category -> channel submenu (b = its place; payloadStr = "category\ncountry")
         PS3_IPTV_CHANNEL,   // a channel -> open the live stream player (a = mIptvChannels idx; payloadStr = stream URL)
         // ---- Internet Radio (live audio stations m3u; nano addition, Music category) ----
-        PS3_RADIO_GROUP,    // a station group -> bucket submenu or stations (a = mRadioCats idx)
-        PS3_RADIO_BUCKET,   // an alpha bucket within a group -> station submenu (a = cat idx, b = bucket idx)
+        PS3_RADIO_GROUP,    // a station group -> bucket submenu or stations (its title is the label)
+        PS3_RADIO_BUCKET,   // an alpha bucket within a group -> station submenu (b = its place; payloadStr = "group\nbucket")
         PS3_RADIO_STATION,  // a station -> open the audio stream in the music player (a = mRadioStations idx; payloadStr = URL)
         // ---- File Explorer (Settings > File Explorer; nano addition) ----
         PS3_FE_DIR,         // a directory row in the file explorer (payloadStr = full path) -> navigate into it
@@ -5835,30 +5836,23 @@ private:
     // Two-level hierarchy: Group (the m3u group-title - a country or content group) ->
     // Sub (an alphabetical bucket, only when a group is large) -> Channels. A group small
     // enough to list directly has a single unnamed sub and skips straight to its channels.
-    struct IptvChannel { std::string name; std::string url; std::string group; };
-    struct IptvCountry { std::string name; std::vector<int> channels; };  // a sub-bucket (indices into mIptvChannels)
-    struct IptvCat     { std::string title; std::vector<IptvCountry> countries; int total = 0; };
-    std::vector<IptvChannel> mIptvChannels;          // published flat list (UI reads under mIptvMutex)
-    std::vector<IptvCat>     mIptvCats;              // category -> country -> channels (sorted)
+    std::vector<streamlist::Entry> mIptvChannels;    // published flat list (UI reads under mIptvMutex)
+    std::vector<streamlist::Group> mIptvCats;        // category -> bucket -> channels (sorted)
     std::mutex mIptvMutex;                            // guards the published channels/cats + status
     std::atomic<bool> mIptvScanRunning{false};       // a fetch/parse worker is in flight
     std::atomic<bool> mIptvReady{false};             // channels are loaded + usable
     std::atomic<bool> mIptvDirty{false};             // worker finished -> rebuild the open IPTV screen
+    std::atomic<bool> mIptvRefused{false};           // the player's new address gave no list: the old one stays, and they are told
     std::string mIptvStatus;                          // "Loading..."/error text (guarded by mIptvMutex)
     int mIptvEnabledCache = -1;                       // last-seen persist.gammaos.nano.iptv (live toggle-hide)
     void iptvOpen();                                  // disclaimer-passed entry: load + push the categories screen
-    void iptvEnsureLoaded();                          // lazy: kick the (24h) refresh worker (async publish)
     void iptvFetchAsync();                            // spawn the download/parse worker (guarded)
-    void iptvFetchThreadFunc();                       // worker: 24h-gated download -> parse -> publish (keep cache on fail)
-    bool iptvDownloadIndex(const std::string& dst);   // curl the index.m3u to a temp file (true on non-empty success)
-    bool iptvParseM3u(const std::string& path,
-                      std::vector<IptvChannel>& outCh,
-                      std::vector<IptvCat>& outCat);
-    void iptvPublish(std::vector<IptvChannel>& ch, std::vector<IptvCat>& cat);
+    void iptvFetchThreadFunc(const std::function<bool()>& quit);   // worker: streamlist::refresh (keeps the saved list on a failure)
+    void iptvPublish(streamlist::List& list);
     void iptvDrain();                                 // render thread: rebuild the open IPTV screen; live toggle-hide
+    void iptvRows(const streamlist::Group& g, int bucket, Ps3Level& out);   // a group's buckets (-1), or one bucket's rows
     void buildIptvCategoriesScreen(Ps3Level& out);    // IPTV -> category list (screenKind IPTV_GROUPS)
-    void buildIptvCountrySubmenu(int catIdx, Ps3Level& out);          // category -> country list
-    void buildIptvChannelSubmenu(int catIdx, int countryIdx, Ps3Level& out);  // (category,country) -> channels
+    void buildIptvSubmenu(const Ps3Item& row, Ps3Level& out);         // a category's or bucket's row -> its buckets or channels
     void openIptvStream(const std::vector<VidStreamRef>& queue, int startIdx);  // play a channel (queue = the group)
     // (vidOpenStream/vidOpenTitle are now the worker-thread vidOpenStreamRun/vidOpenTitleRun above)
 
@@ -5871,30 +5865,24 @@ private:
     // group-title; lists with no groups become one "All Stations" group split into alpha buckets.
     // Activating a station streams its URL through the MUSIC player (openRadioStation) so it gets
     // the Now-Playing screen, visualizers, clock-bar indicator and background playback.
-    struct RadioStation { std::string name; std::string url; std::string group; };
-    struct RadioBucket  { std::string name; std::vector<int> stations; };  // a sub-bucket (indices into mRadioStations)
-    struct RadioCat     { std::string title; std::vector<RadioBucket> buckets; int total = 0; };
+    using RadioStation = streamlist::Entry;
     std::vector<RadioStation> mRadioStations;         // published flat list (UI reads under mRadioMutex)
-    std::vector<RadioCat>     mRadioCats;             // group -> bucket -> stations (sorted)
+    std::vector<streamlist::Group> mRadioCats;        // group -> bucket -> stations (sorted)
     std::mutex mRadioMutex;                            // guards the published stations/cats + status
     std::atomic<bool> mRadioScanRunning{false};       // a fetch/parse worker is in flight
     std::atomic<bool> mRadioReady{false};             // stations are loaded + usable
     std::atomic<bool> mRadioDirty{false};             // worker finished -> rebuild the open radio screen
+    std::atomic<bool> mRadioRefused{false};           // the player's new address gave no list: the old one stays, and they are told
     std::string mRadioStatus;                          // "Loading..."/error text (guarded by mRadioMutex)
     int mRadioEnabledCache = -1;                       // last-seen persist.gammaos.nano.radio (live toggle-hide)
     void radioOpen();                                  // disclaimer-passed entry: load + push the stations screen
-    void radioEnsureLoaded();                          // lazy: kick the (24h) refresh worker (async publish)
     void radioFetchAsync();                            // spawn the download/parse worker (guarded)
-    void radioFetchThreadFunc();                       // worker: 24h-gated download -> parse -> publish (keep cache on fail)
-    bool radioDownloadIndex(const std::string& dst);   // curl the m3u to a temp file (true on non-empty success)
-    bool radioParseM3u(const std::string& path,
-                       std::vector<RadioStation>& outSt,
-                       std::vector<RadioCat>& outCat);
-    void radioPublish(std::vector<RadioStation>& st, std::vector<RadioCat>& cat);
+    void radioFetchThreadFunc(const std::function<bool()>& quit);   // worker: streamlist::refresh (keeps the saved list on a failure)
+    void radioPublish(streamlist::List& list);
     void radioDrain();                                 // render thread: rebuild the open radio screen; live toggle-hide
+    void radioRows(const streamlist::Group& g, int bucket, Ps3Level& out);   // a group's buckets (-1), or one bucket's rows
     void buildRadioRootScreen(Ps3Level& out);          // Internet Radio -> group/bucket/station list (screenKind RADIO_STATIONS)
-    void buildRadioBucketSubmenu(int catIdx, Ps3Level& out);                 // group -> bucket list
-    void buildRadioStationSubmenu(int catIdx, int bucketIdx, Ps3Level& out); // (group,bucket) -> stations
+    void buildRadioSubmenu(const Ps3Item& row, Ps3Level& out);   // a group's or bucket's row -> its buckets or stations
     void openRadioStation(const std::vector<Ps3Item>& list, int listSel);    // play a station in the music player (queue = surrounding stations)
 
     // ---- Video player screen (R4 V2) - the full-screen 1:1 player (web drawVideoPlayer)

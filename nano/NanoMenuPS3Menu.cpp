@@ -7494,17 +7494,9 @@ void NanoMenu::ps3XmbSelect() {
             mOskPasswordMode = false; mOskPlaintext = true;   // a playlist name is plain text, not masked
             return;
         }
-        case PS3_IPTV_GROUP: {   // a category -> country submenu, or straight to channels if single-country
-            int nCountries;
-            { std::lock_guard<std::mutex> lk(mIptvMutex);
-              nCountries = (it.a >= 0 && it.a < (int)mIptvCats.size()) ? (int)mIptvCats[it.a].countries.size() : 0; }
-            Ps3Level lvl;
-            if (nCountries <= 1) buildIptvChannelSubmenu(it.a, 0, lvl);
-            else                 buildIptvCountrySubmenu(it.a, lvl);
-            mPs3Stack.push_back(lvl); break;
-        }
-        case PS3_IPTV_COUNTRY: {   // a country within a category -> its channel submenu
-            Ps3Level lvl; buildIptvChannelSubmenu(it.a, it.b, lvl); mPs3Stack.push_back(lvl); break;
+        case PS3_IPTV_GROUP:       // a category -> its buckets, or straight to its channels when it is small
+        case PS3_IPTV_COUNTRY: {   // a bucket within a category -> its channels
+            Ps3Level lvl; buildIptvSubmenu(it, lvl); mPs3Stack.push_back(lvl); break;
         }
         case PS3_IPTV_CHANNEL: {
             // Stream this channel. Queue = the surrounding channel list so prev/next steps
@@ -7519,17 +7511,9 @@ void NanoMenu::ps3XmbSelect() {
             openIptvStream(q, startIdx);
             return;
         }
-        case PS3_RADIO_GROUP: {   // a station group -> bucket submenu, or straight to stations if one bucket
-            int nBuckets;
-            { std::lock_guard<std::mutex> lk(mRadioMutex);
-              nBuckets = (it.a >= 0 && it.a < (int)mRadioCats.size()) ? (int)mRadioCats[it.a].buckets.size() : 0; }
-            Ps3Level lvl;
-            if (nBuckets <= 1) buildRadioStationSubmenu(it.a, 0, lvl);
-            else               buildRadioBucketSubmenu(it.a, lvl);
-            mPs3Stack.push_back(lvl); break;
-        }
-        case PS3_RADIO_BUCKET: {   // an alpha bucket within a group -> its station submenu
-            Ps3Level lvl; buildRadioStationSubmenu(it.a, it.b, lvl); mPs3Stack.push_back(lvl); break;
+        case PS3_RADIO_GROUP:      // a station group -> its buckets, or straight to its stations when it is small
+        case PS3_RADIO_BUCKET: {   // an alpha bucket within a group -> its stations
+            Ps3Level lvl; buildRadioSubmenu(it, lvl); mPs3Stack.push_back(lvl); break;
         }
         case PS3_RADIO_STATION: {
             // Play this station in the music player. Queue = the surrounding station list so

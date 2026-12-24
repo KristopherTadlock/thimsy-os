@@ -141,6 +141,7 @@ NanoPreviewRules_test	-	-
 menu_rows_caps_test	-	-
 NanoSetupTzLookup_test	-	-
 NanoSetupRules_test	-	-
+NanoStreamList_test	-	-
 NanoAppLaunch_test	NanoLaunch.cpp platform/firmware/StorageNames.cpp	-
 NanoButtonLabelEdit_test	NanoButtonLabelEdit.cpp	-
 NanoButtonLabels_test	NanoJson.cpp NanoBiosCatalog.cpp NanoEsdeSystemName.cpp NanoAppFiles.cpp NanoBiosUtil.cpp NanoButtonMap.cpp NanoButtonMapReaders.cpp NanoButtonMapArcade.cpp NanoSystemsHeal.cpp NanoButtonLabels.cpp	openssl/evp.h openssl/sha.h zlib.h

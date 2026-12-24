@@ -1,0 +1,3 @@
+# The lists of Internet Radio and IPTV: read, grouped and refreshed (NanoStreamList.h).
+[test-unit]
+test/unit/NanoStreamList_test.cpp
