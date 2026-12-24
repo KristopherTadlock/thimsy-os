@@ -37,8 +37,14 @@ CONFIG_CMD_MEMORY=y
 CONFIG_CMD_POWEROFF=y
 CONFIG_FIT=y
 
-# The most a kernel may unpack to for bootm: U-Boot's default for arm64, set here so that it stays
-# what tools/fit.py checks each kernel against (FAMILIES, "bootm_len").
+# The boot FIT's kernel is zstd (tools/fit.py). Mainline's rgxx3 defconfig leaves the decoder out,
+# and bootm then ends in "Unimplemented compression type" on every card. As in FlipBase's
+# uboot.config, without the smaller, slower build of it (about 50 KB saved).
+CONFIG_ZSTD=y
+# CONFIG_ZSTD_LIB_MINIFY is not set
+
+# The most a kernel may unpack to for bootm: FlipBase's 64 MiB (U-Boot's own default for arm64 is
+# 128), and what tools/fit.py checks each kernel against (FAMILIES, "bootm_len").
 CONFIG_SYS_BOOTM_LEN=0x4000000
 
 # Charging while off (boot.cmd; gpl/board/rk3566/uboot/patches/0900): mainline's

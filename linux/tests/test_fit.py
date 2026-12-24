@@ -441,6 +441,18 @@ class MapTest(unittest.TestCase):
         with open(frag, encoding="utf-8") as f:
             self.assertIn("CONFIG_SYS_BOOTM_LEN=0x%x\n" % self.cfg["bootm_len"], f.read())
 
+    def test_uboot_can_unpack_the_kernel(self):
+        """The board's U-Boot is built with the decoder for the compression the .its names: mainline's
+        defconfig has none for zstd, and bootm then refuses every kernel."""
+        its = fit.write_its(fit.resolve("rk3566", "x", "x.dtb", None))
+        kernel = its[its.index("\t\tkernel {"):its.index("\t\tfdt {")]
+        option = {'compression = "zstd";': "CONFIG_ZSTD=y"}
+        want = [option[line.strip()] for line in kernel.splitlines() if "compression" in line]
+        self.assertEqual(len(want), 1)
+        frag = os.path.join(os.path.dirname(HERE), "board", "rk3566", "uboot", "uboot.fragment")
+        with open(frag, encoding="utf-8") as f:
+            self.assertIn(want[0], f.read().splitlines())
+
 
 BOARD_ID = os.path.join(os.path.dirname(HERE), "board", "rk3566", "devices", "anbernic-rg-arc-d.board-id")
 BOARD = {"device": "anbernic-rg-arc-d", "model": "Anbernic RG ARC-D",

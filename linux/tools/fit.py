@@ -95,15 +95,11 @@ class ToolMissing(Exception):
 def make_header(fit_len: int, magic: bytes) -> bytes:
     """The sector in front of the FIT.
 
-    Read from FlipBase's boot script (board/my355/uboot.env): the script reads
-    the partition's first sector, compares the u32 words at +0 and +4 with the
-    magic (`MY355FIT` there) and reads `*(u32 *)(hdr + 8)` sectors of FIT from
-    the next sector.
-
-    TODO(verify against FlipBase tools/mkfit.py at subtree merge): that the
-    rest of the sector is zero (no length in bytes, checksum or version), and
-    that the count is rounded up to whole sectors. Thimsy's magic differs
-    from FlipBase's (its boot script is the family's own).
+    boot.cmd reads the partition's first sector, compares the u32 words at +0
+    and +4 with the magic, and reads `*(u32 *)(hdr + 8)` sectors of FIT from
+    the next sector. The rest is zero. The layout is FlipBase's (tools/mkfit.py,
+    `boot`), which also puts the length in bytes at +12 and a version at +16;
+    no boot script reads those, and Thimsy's magic is its own.
     """
     if len(magic) != 8:
         raise FitError("the header magic must be 8 bytes")
@@ -119,7 +115,6 @@ def parse_header(blob: bytes) -> Tuple[bytes, int]:
     magic = blob[:8]
     (sectors,) = struct.unpack_from("<I", blob, 8)
     if any(blob[12:SECTOR]):
-        # TODO(verify against FlipBase tools/mkfit.py): may carry more fields.
         raise FitError("header bytes 12-511 are not zero")
     return magic, sectors
 
