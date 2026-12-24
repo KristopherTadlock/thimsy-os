@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <linux/fs.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -66,6 +67,8 @@ void Disk::close() {
     if (fd_ >= 0) ::close(fd_);
     fd_ = -1;
 }
+
+bool Disk::lock() { return fd_ >= 0 && (flock(fd_, LOCK_EX | LOCK_NB) == 0 || errno != EWOULDBLOCK); }
 
 bool Disk::read(uint64_t offset, void* buf, size_t len, std::string* err) const {
     if (fd_ < 0) {
