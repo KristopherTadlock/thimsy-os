@@ -143,6 +143,8 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **The installer's Linux card page (R-266).** On a Linux PC, with a real card: the help under image and drive reads in full in a normal window. Check, tick erase,
+  mount the card and run Prepare storage: "Erase and write card" stays off until a new check and tick.
 - [ ] **A TV plugged in before a second game (R-264).** RG ARC, Linux: keep an app running on the built-in screen, plug in a TV, start another game from the Quick Menu.
   Picture and sound both stay on the handheld; after closing the game, the home is on the TV. Also plug the TV in just as a game starts.
 - [ ] **The CPU Quick Menu's warnings (R-263).** With the CPU Quick Menu on: Close, Restart and Power Off show the whole warning in Japanese, and in German, Polish and
