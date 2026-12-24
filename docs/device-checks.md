@@ -143,6 +143,11 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Cropped shaders in RetroArch (R-317).** Linux, RG ARC-D or ARC-S, Aspect Ratio Full, `thimsy_4_3_cropped.glslp`: upright, round circles, edges slightly cropped. Repeat docked. Then a
+  vertical arcade game docked, on both builds: is it squashed? (Suspected from reading, not shown.) Connect a pad during a RetroArch game: it works within a second.
+- [ ] **The DSi look's status bar icons (R-316).** Light theme, no music playing, Bluetooth off: the note and the Bluetooth icon are an even light grey, with no darker outline.
+- [ ] **Button labels of a player's own list (R-315).** Label a game from an added folder in Game Options, Quick Resume into it: the map shows the label. Add one there: Game Options shows both and
+  resets both. Label it again, move the ROM to its system's folder: Game Options still shows the labels.
 - [ ] **Internet Radio after the router restarts (R-314).** Linux: play a station and restart the router. Sound returns, or the station ends, within about 3 minutes.
 - [ ] **Downloads with the wrong time.** Linux, network time off and the year 1970: note what the theme downloader, IPTV and Internet Radio say. With the right time the theme downloader's list loads.
 - [ ] **The GPU Lock Test's log (R-313, with R-137).** Build the app from `refactoring`. `probe`, then `hang`: if the picture stops, logcat goes on with "held in frame", and "a real lock" from 30 s.
