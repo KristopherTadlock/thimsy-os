@@ -478,6 +478,103 @@ TEST(MonitorModes, BeforeAnySplash) {
     EXPECT_TRUE(env.files.empty());
 }
 
+// The way back from a kept mode that shows no picture, as Forget Monitor Resolutions says it: unplug the
+// monitor, choose Forget, plug it in again. The device was restarted without the monitor (or a game was
+// played on the panel) in between, so this Nano has held no monitor yet.
+TEST(MonitorModes, ForgetWorksInANanoThatStartedOnThePanels) {
+    FakeEnv env;
+    env.files[mm::edidPath("HDMI-A-1")] = edid();
+    {
+        Output o(&env);
+        o.pick("HDMI-A-1", modes());
+        o.lit(true);
+        int picked = -1;
+        tryWithResplash(o, "1280 720 60", &picked);
+        EXPECT_EQ("kept 1280x720@60\n", cmd(o, "keep"));
+        o.cleanExit();
+    }
+    ASSERT_TRUE(env.has(mm::kStoreFile));
+    Output panel(&env);
+    panel.panels();
+    bool ok = false;
+    EXPECT_EQ("forgot 1 monitor\n", cmd(panel, "forget", &ok));
+    EXPECT_TRUE(ok);
+    EXPECT_FALSE(env.has(mm::kStoreFile));
+    EXPECT_FALSE(env.has(mm::kRunningFile));
+    EXPECT_FALSE(panel.busy());
+    // Plugged in again: Auto.
+    EXPECT_EQ(0, panel.pick("HDMI-A-1", modes()));
+    EXPECT_EQ("2560x1440@59.95;auto", env.prop(mm::kMonitorModeProp));
+    panel.cleanExit();
+}
+
+// And in the Nano that held the monitor until it was unplugged.
+TEST(MonitorModes, ForgetWorksAfterALiveUnplug) {
+    FakeEnv env;
+    env.files[mm::edidPath("HDMI-A-1")] = edid();
+    env.files[mm::statusPath("HDMI-A-1")] = "connected\n";
+    Output o(&env);
+    o.pick("HDMI-A-1", modes());
+    o.lit(true);
+    int picked = -1;
+    tryWithResplash(o, "1280 720 60", &picked);
+    EXPECT_EQ("kept 1280x720@60\n", cmd(o, "keep"));
+    env.writeFile(mm::statusPath("HDMI-A-1"), "disconnected\n");
+    o.panels();
+    bool ok = false;
+    EXPECT_EQ("forgot 1 monitor\n", cmd(o, "forget", &ok));
+    EXPECT_TRUE(ok);
+    env.writeFile(mm::statusPath("HDMI-A-1"), "connected\n");
+    EXPECT_EQ(0, o.pick("HDMI-A-1", modes()));
+    EXPECT_EQ("2560x1440@59.95;auto", env.prop(mm::kMonitorModeProp));
+    o.cleanExit();
+}
+
+// The same after a Nano that died while its mode was settling: Auto still learns to skip the native size.
+TEST(MonitorModes, ForgetOnThePanelsSettlesACrashFirst) {
+    const std::string key(16, 'a');
+    FakeEnv env;
+    env.files[mm::kStoreFile] = "mode " + key + " 1280x720@60\napplying " + key + "\n";
+    env.files[mm::kRunningFile] = "1\n";
+    Output panel(&env);
+    panel.panels();
+    bool ok = false;
+    EXPECT_EQ("forgot 0 monitors\n", cmd(panel, "forget", &ok));   // the crash had dropped its mode
+    EXPECT_TRUE(ok);
+    EXPECT_EQ("nonative " + key + "\n", env.file(mm::kStoreFile));
+}
+
+// In the overlay over an app on the monitor: the kept modes go, a mode kept until unplugged too, and what
+// the monitor runs at stays published, as it does not change before the home is back.
+TEST(MonitorModes, ForgetInTheOverlayLeavesThePublishedMode) {
+    FakeEnv env;
+    env.files[mm::kStoreFile] = "mode " + std::string(16, 'a') + " 1280x720@60\n";
+    env.files[mm::kSessionFile] = "HDMI-A-1:none 1280x720@60\n";
+    env.props[mm::kMonitorModeProp] = "1280x720@60;user";
+    Output overlay(&env);
+    bool ok = false;
+    EXPECT_EQ("forgot 1 monitor\n", cmd(overlay, "forget", &ok));
+    EXPECT_TRUE(ok);
+    EXPECT_FALSE(env.has(mm::kStoreFile));
+    EXPECT_FALSE(env.has(mm::kSessionFile));
+    EXPECT_EQ("1280x720@60;user", env.prop(mm::kMonitorModeProp));
+}
+
+// A full card: the store keeps its modes, and the player is told.
+TEST(MonitorModes, ForgetOnThePanelsThatCannotBeWritten) {
+    const std::string a(16, 'a'), b(16, 'b');
+    const std::string store = "mode " + a + " 1280x720@60\nnonative " + b + "\n";
+    FakeEnv env;
+    env.files[mm::kStoreFile] = store;
+    env.refused = mm::kStoreFile;
+    Output panel(&env);
+    panel.panels();
+    bool ok = true;
+    EXPECT_EQ("Error: the change could not be saved\n", cmd(panel, "forget", &ok));
+    EXPECT_FALSE(ok);
+    EXPECT_EQ(store, env.file(mm::kStoreFile));
+}
+
 // thimsy-session ends Nano with SIGTERM (its stop, and every power-off): an orderly end, so the
 // running marker goes as at an exit and the next Nano does not count it as a crash. The first pick
 // asks for it; the device's Env removes the file in the signal's handler and the process still ends

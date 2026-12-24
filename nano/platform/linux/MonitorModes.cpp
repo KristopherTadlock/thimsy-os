@@ -188,7 +188,9 @@ class Output::HolderPlatform : public android::monhold::Platform {
         std::string left;
         return !env_->readFile(kStoreFile, &left);
     }
-    void publish(const std::string& value) override { env_->setProp(kMonitorModeProp, value); }
+    void publish(const std::string& value) override {
+        if (!quiet) env_->setProp(kMonitorModeProp, value);
+    }
     void apply() override { applyAsked = true; }
     // ro.gammaos.display.uhd as nano-144's SystemProperties.getBoolean reads it.
     bool uhd() override {
@@ -200,6 +202,7 @@ class Output::HolderPlatform : public android::monhold::Platform {
     bool dual() override { return env_->prop(kDisplayModeProp) == "dual" && env_->prop(kDualCapProp) == "1"; }
 
     std::atomic<bool> applyAsked{false};
+    bool quiet = false;   // the store alone is wanted (forgetStoredLocked): the property stays as it is
 
  private:
     Env* env_;
@@ -308,6 +311,7 @@ bool Output::command(const std::string& verb, const std::string& args, std::stri
         std::lock_guard<std::mutex> lk(mu_);
         if (!started_) {
             // The overlay (it never splashes), or a home whose splash named no output.
+            if (args == "forget") return forgetStoredLocked(out);
             *out = "Error: no monitor\n";
             return false;
         }
@@ -317,6 +321,21 @@ bool Output::command(const std::string& verb, const std::string& args, std::stri
     std::lock_guard<std::mutex> lk(mu_);
     saveSessionLocked();
     return status == 0;
+}
+
+// A Holder for this one command, on the store as the Nano before left it: its marks are settled first, as
+// the first pick would. This process's own Holder is not started, so the running marker stays as it is.
+bool Output::forgetStoredLocked(std::string* out) {
+    HolderPlatform platform(env_);
+    platform.quiet = true;
+    android::monhold::Holder holder(&platform);
+    std::string running;
+    holder.start(!env_->readFile(kRunningFile, &running));
+    int status = 1;
+    *out = holder.command("forget", &status);
+    if (status != 0) return false;
+    env_->removeFile(kSessionFile);
+    return true;
 }
 
 bool Output::tick() {
