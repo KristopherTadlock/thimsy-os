@@ -110,7 +110,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 
 ## File management + setup
 
-- `NanoMenuFileExplorer.cpp` — generic file browser.
+- `NanoMenuFileExplorer.cpp`, `NanoFileExplorerRules.h` — the File Explorer, and its rules for what is never deleted and where a paste goes (host-tested).
 - `NanoMenuSetupWizard.cpp` — first-boot wizard.
 
 ## Strings + i18n

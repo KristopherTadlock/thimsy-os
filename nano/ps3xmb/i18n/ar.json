@@ -305,6 +305,7 @@
  "Cancelled": "ملغى",
  "Cannot open folder": "تعذّر فتح المجلد",
  "Cannot paste a folder into itself.": "لا يمكن لصق مجلد داخل نفسه.",
+ "It is already in this folder.": "إنه موجود بالفعل في هذا المجلد.",
  "Centre frequency for the widener (Hz).": "التردد المركزي للموسّع (Hz).",
  "Centre frequency of the crystalizer band.": "التردد المركزي لنطاق المُبلوِر.",
  "Change Password": "تغيير كلمة المرور",

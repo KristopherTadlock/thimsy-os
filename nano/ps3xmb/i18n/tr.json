@@ -305,6 +305,7 @@
  "Cancelled": "İptal Edildi",
  "Cannot open folder": "Klasör açılamıyor",
  "Cannot paste a folder into itself.": "Bir klasör kendi içine yapıştırılamaz.",
+ "It is already in this folder.": "Zaten bu klasörde.",
  "Centre frequency for the widener (Hz).": "Genişletici için merkez frekans (Hz).",
  "Centre frequency of the crystalizer band.": "Kristalizör bandının merkez frekansı.",
  "Change Password": "Şifreyi Değiştir",

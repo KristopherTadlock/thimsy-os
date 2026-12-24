@@ -48,6 +48,7 @@
 #include "NanoLaunch.h"    // nanolaunch::urlEncode for the search URL, internalRawPath
 #include "NanoMoveApp.h"   // Move to Other Screen's rows
 #include "NanoMenuShaders.h" // kEffectNames/kActiveEffects/sActiveEffectIdx for the Wallpaper picker
+#include "NanoFileExplorerRules.h" // fexp: what the File Explorer's side menu offers on a row
 #include "NanoMenuDrm.h"   // sDrmGlRotation / sDrmRotationDeg for ticker scissor
 #include "NanoMenuUtils.h" // setLaunchRomPath for the Applications launch
 #include "NanoLaunchCommit.h" // commitLaunch: the launch handshake's writes
@@ -14956,6 +14957,14 @@ void NanoMenu::openXmbOpt() {
             add("Information", "photofolderinfo", false); break;
         }
         case PS3_FE_DIR: {   // File Explorer folder: Open (default), then file ops + Information
+            const bool paste = !mFeClipPath.empty() && !fexp::holdsDrives(mFeBrowsePath);
+            const bool drive = fexp::isDriveTop(it.payloadStr);   // a card, a share, the internal storage
+            if (it.a == FE_ROW_UP) {   // "..", the way up: nothing here changes the folder above
+                add("Open", "feopen", true);
+                if (feInArchive()) break;
+                if (paste) add("Paste Here", "fepaste", false);
+                add("Information", "feinfo", false); break;
+            }
             if (feInArchive()) {   // inside an archive (read-only): open, extract, inspect
                 add("Open", "feopen", true);
                 add("Extract", "feextract", false);
@@ -14968,14 +14977,19 @@ void NanoMenu::openXmbOpt() {
                 add("Extract To...", "feextractto", false);
             }
             add("Copy", "fecopy", false);
-            add("Move", "femove", false);
-            if (!mFeClipPath.empty()) add("Paste Here", "fepaste", false);
-            add("Rename", "ferename", false);
-            add("Delete", "fedelete", false);
+            if (!drive) add("Move", "femove", false);
+            if (paste) add("Paste Here", "fepaste", false);
+            if (!drive) add("Rename", "ferename", false);
+            if (!drive) add("Delete", "fedelete", false);
             if (feCanCompress(it.payloadStr)) add("Compress to Zip", "fecompress", false);
             add("Information", "feinfo", false); break;
         }
         case PS3_FE_FILE: {   // File Explorer file: Copy (default), then the rest + Information
+            const bool paste = !mFeClipPath.empty() && !fexp::holdsDrives(mFeBrowsePath);
+            if (it.payloadStr.empty()) {   // "(empty folder)", "Loading...": not a file
+                if (!feInArchive() && paste) add("Paste Here", "fepaste", true);
+                break;
+            }
             if (feInArchive()) {
                 add("Extract", "feextract", true);
                 add("Extract To...", "feextractto", false);
@@ -14983,7 +14997,7 @@ void NanoMenu::openXmbOpt() {
             }
             add("Copy", "fecopy", true);
             add("Move", "femove", false);
-            if (!mFeClipPath.empty()) add("Paste Here", "fepaste", false);
+            if (paste) add("Paste Here", "fepaste", false);
             add("Rename", "ferename", false);
             add("Delete", "fedelete", false);
             if (feCanCompress(it.payloadStr)) add("Compress to Zip", "fecompress", false);

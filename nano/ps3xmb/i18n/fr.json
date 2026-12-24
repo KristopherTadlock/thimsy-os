@@ -305,6 +305,7 @@
  "Cancelled": "Annulé",
  "Cannot open folder": "Impossible d'ouvrir le dossier",
  "Cannot paste a folder into itself.": "Impossible de coller un dossier dans lui-même.",
+ "It is already in this folder.": "Il se trouve déjà dans ce dossier.",
  "Centre frequency for the widener (Hz).": "Fréquence centrale de l'élargisseur (Hz).",
  "Centre frequency of the crystalizer band.": "Fréquence centrale de la bande du cristalliseur.",
  "Change Password": "Modifier le mot de passe",

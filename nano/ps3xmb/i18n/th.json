@@ -476,6 +476,7 @@
  "Cannot Connect Yet": "ยังเชื่อมต่อไม่ได้",
  "Cannot open folder": "เปิดโฟลเดอร์ไม่ได้",
  "Cannot paste a folder into itself.": "วางโฟลเดอร์ลงในตัวเองไม่ได้",
+ "It is already in this folder.": "อยู่ในโฟลเดอร์นี้อยู่แล้ว",
  "Canyon": "หุบเขา",
  "Centre": "กึ่งกลาง",
  "Centre frequency for the widener (Hz).": "ความถี่กลางของตัวขยายความกว้างเสียง (Hz)",

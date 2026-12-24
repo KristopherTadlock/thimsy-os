@@ -1,0 +1,156 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// The File Explorer's rules that keep a player's files safe (NanoMenuFileExplorer.cpp), without the menu:
+// which rows are a whole drive, and where a paste goes or why it does not. No Android headers, so the host
+// tests run them.
+#pragma once
+
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+
+#include <algorithm>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "NanoAppFiles.h"  // sdCanon, sdUnder
+
+namespace android {
+namespace fexp {
+
+inline std::string baseName(const std::string& p) {
+    const size_t sl = p.find_last_of('/');
+    return sl == std::string::npos ? p : p.substr(sl + 1);
+}
+inline std::string parentDir(const std::string& p) {
+    const size_t sl = p.find_last_of('/');
+    if (sl == std::string::npos) return "";
+    return sl == 0 ? std::string("/") : p.substr(0, sl);
+}
+// Without doubling the slash at the root ("/" + "x" -> "/x").
+inline std::string join(const std::string& dir, const std::string& name) {
+    return (dir == "/" ? dir : dir + "/") + name;
+}
+
+// A folder that holds a whole drive, or several: the internal storage, a card, a network share, what they
+// are mounted in, and the folders of the root. Never moved, renamed or deleted: Nano is root on Android,
+// and nothing would be left of the drive. By its path alone, so a share that does not answer costs nothing.
+inline bool isDriveTop(const std::string& path) {
+    std::vector<std::string> parts;
+    for (size_t a = 0; a < path.size();) {
+        const size_t b = std::min(path.find('/', a), path.size());
+        if (b > a) parts.push_back(path.substr(a, b - a));
+        a = b + 1;
+    }
+    const size_t n = parts.size();
+    if (n <= 1) return true;                                             // /, /storage, /data, /sdcard
+    if (parts[0] == "storage")                                           // <card>, emulated/0, self/primary
+        return n == 2 || (n == 3 && (parts[1] == "emulated" || parts[1] == "self"));
+    if (parts[0] == "data") return parts[1] == "media" && n <= 3;        // media/0
+    if (parts[0] == "mnt") {
+        if (n == 2) return true;
+        if (parts[1] == "media_rw" || parts[1] == "shares") return n == 3;
+        return n <= 4 || (n == 5 && parts[3] == "emulated");             // Android's other views: user/0/<card>, user/0/emulated/0
+    }
+    return false;
+}
+
+// A folder that only holds drives (/storage, /mnt/shares). On Android it is in memory: what is pasted there
+// is gone after a restart, and a Move would have deleted the original.
+inline bool holdsDrives(const std::string& dir) { return isDriveTop(join(dir, "x")); }
+
+// A folder whatever its spelling: a share is at /mnt/shares/<name> and, for apps, at /storage/<name>.
+struct FolderId {
+    dev_t dev = 0;
+    ino_t ino = 0;
+    bool operator==(const FolderId& o) const { return dev == o.dev && ino == o.ino; }
+};
+using IdOf = std::function<bool(const std::string& dir, FolderId* out)>;   // false: not a folder, or not known
+inline bool folderId(const std::string& dir, FolderId* out) {
+    struct stat st;
+    if (stat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_ino == 0) return false;
+    out->dev = st.st_dev;
+    out->ino = st.st_ino;
+    return true;
+}
+// dir, or a folder above it, is the folder `id`. dir has no links in it (realpath).
+inline bool inFolder(std::string dir, const FolderId& id, const IdOf& idOf) {
+    while (!dir.empty() && dir[0] == '/') {
+        FolderId at;
+        if (idOf(dir, &at) && at == id) return true;
+        if (dir == "/") break;
+        dir = parentDir(dir);
+    }
+    return false;
+}
+
+// dst, or with " copy" / " copy N" before its extension while something has the name (a link to nothing
+// too), so a paste never lands on another file. Empty when none is free.
+inline std::string freeName(const std::string& dst) {
+    struct stat st;
+    if (lstat(dst.c_str(), &st) != 0) return dst;
+    const std::string base = baseName(dst);
+    std::string stem = base, ext;
+    const size_t dot = base.find_last_of('.');
+    if (dot != std::string::npos && dot != 0) { stem = base.substr(0, dot); ext = base.substr(dot); }
+    for (int i = 1; i < 1000; i++) {
+        char suf[24];
+        if (i == 1) snprintf(suf, sizeof(suf), " copy");
+        else        snprintf(suf, sizeof(suf), " copy %d", i);
+        const std::string cand = join(parentDir(dst), stem + suf + ext);
+        if (lstat(cand.c_str(), &st) != 0) return cand;
+    }
+    return std::string();
+}
+
+enum class Paste {
+    Ok,
+    Gone,         // the source is not there any more
+    NotHere,      // a folder that only holds drives
+    SameFolder,   // a move to the folder it is in
+    IntoItself,   // a folder into itself or below itself: the copy would copy itself until the drive is full
+    NoName,
+};
+// Where a copy or move of src to the folder dir goes (*dst). Asks the drives, so never on the render thread.
+// Folders are compared by their real path and by what they are: internal storage, a card or a share is
+// reached through several paths, and through links.
+inline Paste planPaste(const std::string& src, const std::string& dir, bool move, std::string* dst,
+                       const IdOf& idOf = folderId) {
+    struct stat st;
+    if (holdsDrives(dir)) return Paste::NotHere;
+    if (lstat(src.c_str(), &st) != 0) return Paste::Gone;
+    const std::string from = parentDir(src), here = sdCanon(dir);
+    if (move) {
+        FolderId a, b;
+        if (here == sdCanon(from) || (idOf(from, &a) && idOf(dir, &b) && a == b)) return Paste::SameFolder;
+    }
+    if (S_ISDIR(st.st_mode)) {   // a link is copied as a link, so it may go anywhere
+        if (sdUnder(here, sdCanon(src))) return Paste::IntoItself;
+        char buf[PATH_MAX];
+        const std::string real = realpath(dir.c_str(), buf) ? std::string(buf) : dir;
+        FolderId id;
+        if (idOf(src, &id) && (inFolder(real, id, idOf) || inFolder(here, id, idOf))) return Paste::IntoItself;
+    }
+    *dst = freeName(join(dir, baseName(src)));
+    return dst->empty() ? Paste::NoName : Paste::Ok;
+}
+
+}  // namespace fexp
+}  // namespace android

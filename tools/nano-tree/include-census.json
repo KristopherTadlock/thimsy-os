@@ -532,6 +532,11 @@
     "nano:NanoSlots.h"
    ]
   },
+  "NanoFileExplorerRules.h": {
+   "includes": [
+    "nano:NanoAppFiles.h"
+   ]
+  },
   "NanoFileJob.cpp": {
    "includes": [
     "nano:NanoAppFiles.h",
@@ -962,6 +967,7 @@
   "NanoMenuFileExplorer.cpp": {
    "includes": [
     "nano:NanoAppFiles.h",
+    "nano:NanoFileExplorerRules.h",
     "nano:NanoFileJob.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
@@ -1377,6 +1383,7 @@
     "nano:NanoCloseLabel.h",
     "nano:NanoDeviceKeys.h",
     "nano:NanoDsLayout.h",
+    "nano:NanoFileExplorerRules.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoImageCap.h",
@@ -6286,6 +6293,13 @@
     "nano:NanoFedQueue.h"
    ]
   },
+  "test/unit/NanoFileExplorerRules_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoFileExplorerRules.h",
+    "nano:test/unit/nano_test_fs.h"
+   ]
+  },
   "test/unit/NanoFocus_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10340,6 +10354,12 @@
    "needs": {}
   },
   "test/unit/NanoFedQueue_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoFileExplorerRules_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

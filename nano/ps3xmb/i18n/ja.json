@@ -305,6 +305,7 @@
  "Cancelled": "キャンセルしました",
  "Cannot open folder": "フォルダを開けません",
  "Cannot paste a folder into itself.": "フォルダを自身の中に貼り付けることはできません。",
+ "It is already in this folder.": "すでにこのフォルダにあります。",
  "Centre frequency for the widener (Hz).": "ワイドナーの中心周波数 (Hz)。",
  "Centre frequency of the crystalizer band.": "クリスタライザーバンドの中心周波数。",
  "Change Password": "パスワード変更",

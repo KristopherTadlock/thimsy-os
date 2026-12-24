@@ -305,6 +305,7 @@
  "Cancelled": "취소됨",
  "Cannot open folder": "폴더를 열 수 없음",
  "Cannot paste a folder into itself.": "폴더를 자기 자신 안에 붙여넣을 수 없습니다.",
+ "It is already in this folder.": "이미 이 폴더에 있습니다.",
  "Centre frequency for the widener (Hz).": "확장기의 중심 주파수 (Hz).",
  "Centre frequency of the crystalizer band.": "크리스탈라이저 대역의 중심 주파수입니다.",
  "Change Password": "암호 변경",

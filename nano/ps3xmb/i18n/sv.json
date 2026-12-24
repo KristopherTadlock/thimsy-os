@@ -476,6 +476,7 @@
  "Cannot Connect Yet": "Kan inte ansluta ännu",
  "Cannot open folder": "Det går inte att öppna mappen",
  "Cannot paste a folder into itself.": "Det går inte att klistra in en mapp i sig själv.",
+ "It is already in this folder.": "Den finns redan i den här mappen.",
  "Canyon": "Canyon",
  "Centre": "Mitt",
  "Centre frequency for the widener (Hz).": "Mittfrekvens för breddaren (Hz).",
