@@ -10,7 +10,8 @@
 // Pass B's tap tables (exactTaps, exactTapCount, axisTaps, tapCount, packTaps, floatToHalf) on the
 // same inputs. nano-144 3ba12d96 (grids from 1.1 to 1.5 texels per pixel) brought the fine cases;
 // builds 49 and 50 the sharp grids, fractions, grids inside a wider union, overlays and snap-back,
-// and the verified lock (its overlay and suspect flags are compared after every frame too).
+// and the verified lock (its overlay and suspect flags are compared after every frame too); test 58
+// (gridpsp57) the grid of 4/3 that looks like one of 2, and the lock made under a menu.
 //
 // The Makefile (make check) extracts ThimsyPixelGrid.h, ThimsyPixelGrid.cpp and
 // ThimsyPixelGrid_test.cpp from the Thimsy patch series (patches/thimsy/series), turns the Android tests into unused
@@ -105,7 +106,7 @@ bool same(const AxisFrame& a, const pg_axis_frame& b) {
            a.span.start == b.span.start && a.span.end == b.span.end && a.mirrored == (b.mirrored != 0) &&
            same(a.grid, b.grid) && a.rho == b.rho && a.fitRms == b.fit_rms && a.offGrid == b.off_grid &&
            static_cast<int>(a.confidence) == static_cast<int>(b.confidence) && a.edgeFar == (b.edge_far != 0) &&
-           a.fineCandidates == (b.fine_candidates != 0);
+           a.fineCandidates == (b.fine_candidates != 0) && a.pairsDark == (b.pairs_dark != 0);
 }
 
 bool same(const AxisProfile& a, const pg_profile& b) {
@@ -680,6 +681,142 @@ TEST(PixelGridParity, ToastsAndSnapBack) {
     Pair two;
     now = 0;
     run(two, half, 2200, 34, 1, &now, "nearest at 2.5");
+}
+
+// Test 58 (Android's PspOnA640ScreenLocksItsOwnGrid): 480x272 across 640 columns, 4/3 texels per pixel,
+// alternates between columns like a grid of exactly 2 and used to lock as 320 columns. With the raw
+// lines on every frame, and only on the frames that asked for them, as the hook reads them.
+TEST(PixelGridParity, APspPictureOn640Columns) {
+    const double rows = 272 * 640.0 / 480;
+    for (Scale m : {Scale::Bilinear, Scale::Nearest, Scale::Sharp, Scale::SharpSmooth}) {
+        for (bool asked : {false, true}) {
+            const std::string label = std::string("PSP on 640 ") + name(m) + (asked ? " asked" : "");
+            Game g = game(480, 272, m, 640, rows);
+            g.fw = 640;
+            g.fh = 480;
+            g.vx = 0;
+            g.vy = (480 - rows) / 2;
+            Pair pair;
+            pair.onlyAsked = asked;
+            int64_t now = 0;
+            run(pair, g, 9600, 12, 1, &now, label);
+            const pg_axis_lock& x = pair.c->x.lock;
+            const pg_axis_lock& y = pair.c->y.lock;
+            EXPECT_TRUE(x.locked && x.grid.n == 480) << label << ": x " << describe(x);
+            EXPECT_TRUE(y.locked && y.grid.n == 272) << label << ": y " << describe(y);
+            EXPECT_NEAR(x.grid.s, 640.0 / 480, 1e-3) << label;
+            EXPECT_NEAR(y.grid.s, 640.0 / 480, 1e-3) << label;
+        }
+    }
+}
+
+// CU-REVIEW58-5 (Android's PspGridOf2FromADarkSceneIsCheckedOnDetail and GridOf2FromADarkSceneHolds): a
+// game that opens on a scene with too little detail to tell 4/3 from 2. A PSP game's false lock at 2 is
+// refused by the first detailed frames; a game that really is at 2 keeps its lock.
+TEST(PixelGridParity, ALockFromADarkSceneIsCheckedOnDetail) {
+    const double rows = 272 * 640.0 / 480;
+    bool falseX = false, falseY = false;
+    for (bool asked : {false, true}) {
+        for (uint32_t seed : {169u, 258u, 103u, 195u}) {
+            const std::string label = "PSP dark scene " + std::to_string(seed) + (asked ? " asked" : "");
+            Pair pair;
+            pair.onlyAsked = asked;
+            int64_t now = 0;
+            runFrames(pair, [&](int i) {
+                falseX |= i <= 8 && pair.c->x.lock.locked && pair.c->x.lock.grid.n == 320;
+                falseY |= i <= 8 && pair.c->y.lock.locked && pair.c->y.lock.grid.n == 181;
+                Frame f = blank(640, 480);
+                draw(f, i < 8 ? flatScene(480, 272, seed, 3 * i) : pixelArt(480, 272, 9950 + i), Scale::Bilinear, 0,
+                     (480 - rows) / 2, 640, rows);
+                return f;
+            }, 28, &now, label);
+            const pg_axis_lock& x = pair.c->x.lock;
+            const pg_axis_lock& y = pair.c->y.lock;
+            EXPECT_TRUE(x.locked && x.grid.n == 480) << label << ": x " << describe(x);
+            EXPECT_TRUE(y.locked && y.grid.n == 272) << label << ": y " << describe(y);
+        }
+    }
+    EXPECT_TRUE(falseX) << "no false grid of 320 columns ever locked, so nothing was checked";
+    EXPECT_TRUE(falseY) << "no false grid of 181 rows ever locked, so nothing was checked";
+
+    for (uint32_t seed : {2u, 4u, 5u}) {
+        const std::string label = "320x240 dark scene " + std::to_string(seed);
+        Pair pair;
+        int64_t now = 0;
+        runFrames(pair, [&](int i) {
+            const pg_axis_lock& x = pair.c->x.lock;
+            const pg_axis_lock& y = pair.c->y.lock;
+            if (i >= 8) {
+                EXPECT_TRUE(x.locked && x.grid.n == 320 && y.locked && y.grid.n == 240)
+                        << label << " before frame " << i << ": x " << describe(x) << " y " << describe(y);
+            }
+            Frame f = blank(640, 480);
+            draw(f, i < 8 ? flatScene(320, 240, seed, 3 * i) : pixelArt(320, 240, 9970 + i), Scale::Bilinear, 0, 0,
+                 640, 480);
+            return f;
+        }, 24, &now, label);
+    }
+}
+
+// CU-REVIEW58-5 (Android's MenuOverAPausedGameLeavesNoWrongGrid): over a paused game the first frame
+// that differs from the one the alias locked on may be the first without the menu. The coherence the
+// lock is compared with is that of its own frame.
+TEST(PixelGridParity, AMenuOverAPausedGame) {
+    for (int nw : {320, 400}) {
+        const int nh = nw * 3 / 4;
+        const std::string label = "menu over a paused " + std::to_string(nw);
+        const Game g = game(nw, nh, Scale::Bilinear);
+        Pair pair;
+        int64_t now = 0;
+        int closedAt = -1;
+        bool locked = false;
+        const auto frame = [&](int i) {
+            locked |= closedAt < 0 && pair.c->x.lock.locked && std::abs(pair.c->x.lock.grid.s - 1.8) < 0.01;
+            if (closedAt < 0 && (locked || i == 24)) closedAt = i;
+            if (closedAt >= 0) return g.frame(9904 + i);
+            Frame f = i < 4 ? blank(720, 720) : g.frame(9866 + i);
+            if (i < 4)
+                drawMenu(f, 9860 + i, 0, 0, 720, 720);
+            else
+                drawMenu(f, 9886 + i, 200, 300, 240, 96);
+            return f;
+        };
+        for (int i = 0; closedAt < 0 || i < closedAt + 10; i++) {
+            now += kFrameNs;
+            if (!pair.push(frame(i), now, label + " frame " + std::to_string(i))) break;
+        }
+        EXPECT_TRUE(locked) << label << ": the grid of 1.8 never locked, so nothing was checked";
+        const pg_axis_lock& x = pair.c->x.lock;
+        const pg_axis_lock& y = pair.c->y.lock;
+        EXPECT_TRUE(x.locked && x.grid.n == nw) << label << ": x " << describe(x);
+        EXPECT_TRUE(y.locked && y.grid.n == nh) << label << ": y " << describe(y);
+    }
+}
+
+// Test 58 (Android's MenuDuringTheLockLeavesNoWrongGrid): a menu in the picture (an emulator's own, a
+// game's window) hides the 2.25 of a 320-column game, whose alias 1.8 locks. When the menu closes the
+// lock is checked again and the game's own grid replaces it; a game of 1.8 keeps its own.
+TEST(PixelGridParity, AMenuOverAGameThatLocks) {
+    for (int nw : {320, 400}) {
+        const int nh = nw * 3 / 4;
+        const std::string label = "menu over " + std::to_string(nw);
+        const Game g = game(nw, nh, Scale::Bilinear);
+        Pair pair;
+        int64_t now = 0;
+        bool alias = false;
+        runFrames(pair, [&](int i) {
+            alias |= pair.c->x.lock.locked && std::abs(pair.c->x.lock.grid.s - 1.8) < 0.01;
+            Frame f = i < 4 ? blank(720, 720) : g.frame(i < 16 ? 9866 + i : 9904 + i);
+            if (i < 4) drawMenu(f, 9860 + i, 0, 0, 720, 720);
+            if (i >= 4 && i < 16) drawMenu(f, 9886 + i, 200, 300, 240, 96);
+            return f;
+        }, 19, &now, label);
+        EXPECT_TRUE(alias) << label << ": the grid of 1.8 never locked, so nothing was checked";
+        const pg_axis_lock& x = pair.c->x.lock;
+        const pg_axis_lock& y = pair.c->y.lock;
+        EXPECT_TRUE(x.locked && x.grid.n == nw) << label << ": x " << describe(x);
+        EXPECT_TRUE(y.locked && y.grid.n == nh) << label << ": y " << describe(y);
+    }
 }
 
 // SYNC54 slice 8 (nano-144 96912f2c): the shared C lock's reach past its ends is

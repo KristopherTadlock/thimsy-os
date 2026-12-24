@@ -36,7 +36,8 @@ TESTS = ("DolphinWiiData.TheTableAndItsProfilesLoad", "DolphinWiiData.EveryGameN
          "DolphinWiiRun.ADeletedCoStarTakesTheGalaxyFiles", "DolphinWiiRun.AnEarlierGalaxyFileGetsTheCoStar",
          "DolphinWiiRun.AnEarlierGalaxyCopyGetsTheCoStar", "DolphinWiiRun.Slots56GivesAUsersGalaxyFileTheCoStar",
          "DolphinWiiRun.EveryFileIsRecorded", "DolphinWiiRun.ARunCutShortIsRecordedByTheNext",
-         "DolphinWiiRun.ASwitchOffCutShortLosesNoGame",
+         "DolphinWiiRun.ASwitchOffCutShortLosesNoGame", "DolphinWiiRun.AMoveKeepsTheUsersDeletions",
+         "DolphinWiiRun.ASwitchOffNotRecordedDeletesNothing", "DolphinWiiRun.AnUnusedCoStarCopyTakesNothing",
          "DolphinWiiLint.MetroidPrime3", "DolphinWiiLint.MetroidOtherM", "DolphinWiiLint.Gestures",
          "DolphinWiiLint.NunchukPlus", "DolphinWiiLint.Sluggers", "DolphinWiiLint.ThePositionRule",
          "DolphinWiiRun.AMissingProfileIsWrittenWhole", "DolphinWiiRun.AProfileTheUserSavedIsKept",
@@ -99,7 +100,8 @@ class NanoStep(util.TestCase):
                                                      data=("test/fixtures/dolphinwii",), env_extra=env)
         for name in TESTS:
             if name in ("DolphinWiiRun.AFailedUpdateKeepsTheGameFiles",
-                        "DolphinWiiRun.ASwitchOffCutShortLosesNoGame") and "[  SKIPPED ] " + name + "\n" in proc.stdout:
+                        "DolphinWiiRun.ASwitchOffCutShortLosesNoGame",
+                        "DolphinWiiRun.ASwitchOffNotRecordedDeletesNothing") and "[  SKIPPED ] " + name + "\n" in proc.stdout:
                 continue   # a file system that cannot make a folder unwritable
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 

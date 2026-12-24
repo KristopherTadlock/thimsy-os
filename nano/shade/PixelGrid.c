@@ -284,9 +284,11 @@ static pg_coherence coherence_default(void) {
     return c;
 }
 
-/* pairCoherence(). windows_agree is left as it was when there is no energy on either parity. */
+/* pairCoherence(). windows_agree says whether every window of the span picks the same pairs, mismatch
+ * (may be NULL) the share of the pairs' energy by which their two halves differ; both are left as they
+ * were when there is no energy on either parity. */
 static pg_coherence pair_coherence(const pg_profile* p, pg_span span, double hint, const pg_tuning* t,
-                                   int* windows_agree) {
+                                   int* windows_agree, double* mismatch) {
     pg_coherence c = coherence_default();
     const int w = tuning_windows(t);
     double diff[2 * PG_MAX_WINDOWS], sum[2 * PG_MAX_WINDOWS];
@@ -316,6 +318,7 @@ static pg_coherence pair_coherence(const pg_profile* p, pg_span span, double hin
     sigma[1] = 1.0 - d[1] / s2[1];
     best = sigma[1] > sigma[0] ? 1 : 0;
     other = sigma[1 - best];
+    if (mismatch) *mismatch = 1.0 - sigma[best];
     c.rho = other < 1.0 ? pg_clampd((sigma[best] - other) / (1.0 - other), 0.0, 1.0) : 0.0;
     /* Pairs (j, j + 1) with j of the best parity straddle the knot at j + 1 = origin + 2k + 1. */
     c.origin = best + 2.0 * round((hint - best) / 2.0);
@@ -1589,7 +1592,7 @@ pg_coherence pg_measure(const pg_profile* p, pg_span span, pg_grid_type type, do
                         const pg_tuning* t, pg_workspace* ws) {
     if (is_double_bilinear(type, s)) {
         int agree = 0;
-        pg_coherence c = pair_coherence(p, span, origin, t, &agree);
+        pg_coherence c = pair_coherence(p, span, origin, t, &agree, NULL);
         if (!agree) c.rho = pg_mind(c.rho, t->rho_hold * 0.99);
         return c;
     }
@@ -1620,6 +1623,7 @@ static void axis_frame_init(pg_axis_frame* f) {
     f->confidence = PG_CONFIDENCE_NORMAL;
     f->edge_far = 0;
     f->fine_candidates = 0;
+    f->pairs_dark = 0;
 }
 
 /* The refine lambda of estimate(): a peak's phase fit and coherence, for grids of s_lo to s_hi. Under
@@ -1776,6 +1780,56 @@ static int doubled_on_screen(const pg_fit_lines* screen, const pg_grid* b, pg_wo
     return 0;
 }
 
+/* When a bilinear grid of 2 found by its pairs is refused (pair_alias): a score over kPairAliasMax, to
+ * which an origin far from both edges of the span adds kPairFarShare. True grids of 2 score 0.03 in
+ * the middle and up to 0.21, grids of 4/3 score 0.46 in the middle and from 0.23 up. Two kinds of true
+ * 2 score as high and are left alone: dark pictures, where the rounding to 8 bits sets the halves
+ * apart (the knots' energy per texel under kPairDarkEnergy), and pictures of half the resolution made
+ * twice as large before (a beat over kPairHalfBeat with halves that differ by less than
+ * kPairHalfMismatch). */
+static const double kPairAliasMax = 0.26;
+static const double kPairFarShare = 0.04;
+static const double kPairDarkEnergy = 0.0025;
+static const double kPairHalfBeat = 0.36;
+static const double kPairHalfMismatch = 0.05;
+
+/* pairsDark(): whether the knots are too weak for pair_alias to tell a grid of 2 from one of 4/3. */
+static int pairs_dark(const pg_spectrum* knots, pg_span span) {
+    return knots->n == 0 || knots->total < kPairDarkEnergy * span_length(span);
+}
+
+/* pairAlias(): whether the pairs `pc` come from a grid of 4/3 texels per pixel, whose detail falls the
+ * same way on every fourth texel and so alternates like a grid of 2 (a PSP picture on 640 columns). At
+ * 2 the halves of a pair are equal and only the picture's own detail repeats every four texels; at 4/3
+ * the halves differ, the knots beat at a quarter of the texel frequency, and the pairs mostly sit one
+ * texel off the picture's edge. Everything it reads is computed already. */
+static int pair_alias(const pg_profile* p, pg_span span, const pg_coherence* pc, double mismatch,
+                      const pg_spectrum* knots) {
+    double beat, da, db;
+    pg_span mirrored;
+    if (pairs_dark(knots, span)) return 0;
+    beat = sqrt(knots->power[knots->n / 4]) / knots->total;
+    if (beat > kPairHalfBeat && mismatch < kPairHalfMismatch) return 0;
+    mirrored = pg_mirror_span(span, p->n);
+    da = fabs(wrap((pc->origin - span.start) / 2.0));
+    db = fabs(wrap((pc->origin - mirrored.start) / 2.0));
+    return beat + mismatch + (pg_mind(da, db) > 0.35 ? kPairFarShare : 0.0) > kPairAliasMax;
+}
+
+/* heldPairAlias(): pair_alias on a frame of a held grid of 2: 1 refused, 0 not, -1 for a frame too dark
+ * to tell (which costs one look over the span). */
+static int held_pair_alias(const pg_profile* p, pg_span span, const pg_tuning* t, pg_workspace* ws) {
+    int agree = 0;
+    double mismatch = 0.0;
+    pg_coherence pc;
+    pg_spectrum knots;
+    events_of(p, span, PG_BILINEAR, &ws->scratch);
+    if (ws->scratch.total < kPairDarkEnergy * span_length(span)) return -1;
+    knots = spectrum_of(&ws->scratch, span, ws, ws->power_bilinear);
+    pc = pair_coherence(p, span, span.start, t, &agree, &mismatch);
+    return pair_alias(p, span, &pc, mismatch, &knots);
+}
+
 void pg_estimate(const pg_profile* p, pg_span span, const pg_tuning* t, int fine, pg_workspace* ws,
                  pg_axis_frame* out) {
     const pg_events* plateau = &ws->plateau;
@@ -1837,10 +1891,11 @@ void pg_estimate(const pg_profile* p, pg_span span, const pg_tuning* t, int fine
         nacc = candidates_of(freqs, nfreq, coarse_min, t->s_max, coarse_min, at, t, ws, 1, accepted, 0);
         if (coarse_min <= 2.0 && t->s_max >= 2.0) {
             int pagree = 0;
-            const pg_coherence pc = pair_coherence(p, span, span.start, t, &pagree);
+            double mismatch = 0.0;
+            const pg_coherence pc = pair_coherence(p, span, span.start, t, &pagree, &mismatch);
             if (pagree && pc.rho >= t->rho_acquire) {
                 const pg_coherence steps = measure_events(plateau, span, PG_PLATEAU, 2.0, span.start);
-                if (steps.rho < t->rho_acquire) {
+                if (steps.rho < t->rho_acquire && !pair_alias(p, span, &pc, mismatch, &bilinear_spectrum)) {
                     pg_candidate c = candidate_default();
                     c.grid = make_grid(2.0, pc.origin, 0, PG_BILINEAR);
                     c.rho = pc.rho;
@@ -2268,6 +2323,7 @@ void pg_estimate(const pg_profile* p, pg_span span, const pg_tuning* t, int fine
     out->rho = best.rho;
     out->fit_rms = best.rms;
     out->off_grid = best.off_grid;
+    out->pairs_dark = is_double_bilinear(best.grid.type, best.grid.s) && pairs_dark(&bilinear_spectrum, span);
     if (!agree || out->edge_far || best.rho < t->rho_decisive)
         out->confidence = PG_CONFIDENCE_DOUBTFUL;
     else if (best.rms <= t->fit_rms_decisive)
@@ -2315,6 +2371,7 @@ void pg_axis_tracker_init(pg_axis_tracker* a, int vertical, const pg_tuning* tun
     a->candidate_frames = 0;
     a->candidate_doubtful = 0;
     a->candidate_decisive = 0;
+    a->candidate_dark = 0;
     a->duplicate_used = 0;
     for (i = 0; i < 3; i++) {
         a->hold[i].good = 1;
@@ -2338,6 +2395,8 @@ void pg_axis_tracker_init(pg_axis_tracker* a, int vertical, const pg_tuning* tun
     a->verify = 0;
     a->verify_frames = 0;
     a->verify_grid = grid_default();
+    a->lock_rho = -1.0;
+    a->pair_checks = 0;
 }
 
 void pg_axis_tracker_reset(pg_axis_tracker* a) {
@@ -2360,6 +2419,24 @@ static void lock_to(pg_axis_tracker* a, pg_grid g) {
     a->moved_fits = 0;
     a->shrink_since = -1;
     a->verify_frames = 0;
+    a->lock_rho = -1.0;
+    a->pair_checks = 0;
+}
+
+/* lockToCandidate(). */
+static void lock_to_candidate(pg_axis_tracker* a) {
+    const int dark = a->candidate_dark;
+    lock_to(a, a->candidate);
+    if (dark) a->pair_checks = a->t.verify_frames;
+}
+
+/* lockToMoved(): the lock's own grid with its bounds moved keeps the checks it is still owed. */
+static void lock_to_moved(pg_axis_tracker* a) {
+    const double rho = a->lock_rho;
+    const int checks = a->pair_checks;
+    lock_to(a, a->moved_grid);
+    a->lock_rho = rho;
+    a->pair_checks = checks;
 }
 
 static void unlock_axis(pg_axis_tracker* a) {
@@ -2385,6 +2462,15 @@ static void push_phase(pg_axis_tracker* a, pg_grid g) {
 /* linesGrid(): grids only the raw lines confirm, and that are checked on them: under exact_below, and
  * sharp ones. */
 static int lines_grid(const pg_grid* g, const pg_tuning* t) { return g->s < t->exact_below || g->type == PG_SHARP; }
+
+/* noteLockRho(): a new lock's coherence on the frame it was made on (or its repeat). Not the next
+ * distinct frame's: over a paused game that may be the first one without the menu. */
+static void note_lock_rho(pg_axis_tracker* a, const pg_profile* p, pg_workspace* ws) {
+    const pg_grid g = a->lock.grid;
+    if (!a->lock.locked || a->lock_rho >= 0.0) return;
+    if (g.type != PG_BILINEAR || g.s >= 2.0 - 1e-3 || lines_grid(&g, &a->t)) return;
+    a->lock_rho = pg_measure(p, a->uni, g.type, g.s, g.origin, &a->t, ws).rho;
+}
 
 /* The grid's own texels in the span (evaluateLock, exactAgainst), or the span when they are none. */
 static pg_span grid_own_span(pg_span span, const pg_grid* g) {
@@ -2421,6 +2507,11 @@ static void fine_tried(pg_axis_tracker* a, int found) {
                    : a->fine_tries < PG_FINE_TRIES_BEFORE_BACKOFF ? PG_FINE_EVERY - 1
                                                                   : PG_FINE_BACKOFF_EVERY - 1;
 }
+
+/* How much more coherent than when it was last checked a bilinear lock under 2 texels per pixel must
+ * become to be checked again (kClearerRho). An alias of 2.25 went from 1.0 to 1.9 as the menu over it
+ * closed; the same grid's own frames differ by 0.1. */
+static const double kClearerRho = 0.25;
 
 /* evaluateLock(). */
 static int evaluate_lock(pg_axis_tracker* a, const pg_profile* p, pg_span span, int fine_turn, int* against,
@@ -2476,6 +2567,24 @@ static int evaluate_lock(pg_axis_tracker* a, const pg_profile* p, pg_span span, 
     if (c.rho < a->t.rho_hold || fabs(c.phase_error) > phase_tolerance) {
         a->refine_factor = 0;
         return 0;
+    }
+    /* A grid of 2 locked on frames too dark to tell it from one of 4/3 is checked on the first ones
+     * that can: refused there, the frame does not hold it. */
+    if (a->pair_checks > 0) {
+        const int alias = held_pair_alias(p, span, &a->t, ws);
+        if (alias >= 0) a->pair_checks--;
+        if (alias > 0) {
+            a->refine_factor = 0;
+            return 0;
+        }
+    }
+    /* A lock under 2 made while something covered the picture may be the alias of the coarser grid the
+     * cover hid. Its coherence jumps when the cover goes: the lock is checked again then, not before. */
+    if (g.type == PG_BILINEAR && g.s < 2.0 - 1e-3) {
+        if (a->lock_rho >= 0.0 && c.rho > a->lock_rho + kClearerRho) {
+            a->lock_rho = c.rho;
+            a->verify = a->t.verify_frames;
+        }
     }
     /* The measured phase, for the bob detector. */
     measured = g;
@@ -2604,26 +2713,29 @@ int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t now, p
         if (!a->duplicate_used && a->prev_scored) {
             if (!a->lock.locked && !a->lock.bob && a->candidate_frames == 1 && a->candidate_decisive) {
                 a->duplicate_used = 1;
-                lock_to(a, a->candidate);
+                lock_to_candidate(a);
             } else if (a->lock.locked && a->span_changes >= 1 && a->span_changes + 1 >= t->span_change_frames &&
                        ((a->candidate_frames >= 1 && a->candidate_decisive) || a->moved_fits)) {
                 /* The picture moved or resized: to the grid its frame was decisive about, or to the
                  * lock's own grid on the new span. */
-                const pg_grid g = a->candidate_frames >= 1 && a->candidate_decisive ? a->candidate : a->moved_grid;
                 a->duplicate_used = 1;
-                lock_to(a, g);
+                if (a->candidate_frames >= 1 && a->candidate_decisive)
+                    lock_to_candidate(a);
+                else
+                    lock_to_moved(a);
                 a->uni = measured;
             } else if (a->lock.locked && a->last_against && a->hold_count >= 1 && !a->hold[0].good) {
                 a->duplicate_used = 1;
                 if (a->candidate_frames >= 1 && a->candidate_decisive &&
                     !pg_same_grid(&a->candidate, &a->lock.grid, t)) {
-                    lock_to(a, a->candidate);
+                    lock_to_candidate(a);
                 } else {
                     unlock_axis(a);
                     a->uni = measured;
                 }
             }
         }
+        note_lock_rho(a, p, ws);
         return !pg_axis_lock_equal(&a->lock, &before);
     }
 
@@ -2721,8 +2833,10 @@ int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t now, p
             } else {
                 a->candidate_frames = 1;
                 a->candidate_doubtful = 0;
+                a->candidate_dark = 0;
             }
             a->candidate = est.grid;
+            a->candidate_dark |= est.pairs_dark;
             a->candidate_doubtful |= est.confidence == PG_CONFIDENCE_DOUBTFUL;
             a->candidate_decisive = est.confidence == PG_CONFIDENCE_DECISIVE;
         } else if (!(est.fine_candidates && a->candidate_frames > 0 && lines_grid(&a->candidate, t) &&
@@ -2768,9 +2882,9 @@ int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t now, p
             /* Straight to a confirmed grid, else to the lock's own grid when it fits the new span: no
              * bilinear frames either way. */
             if (a->candidate_frames >= need) {
-                lock_to(a, a->candidate);
+                lock_to_candidate(a);
             } else if (a->moved_fits) {
-                lock_to(a, a->moved_grid);
+                lock_to_moved(a);
             } else if (lock_good && a->candidate_frames >= 1 && pg_same_grid(&a->candidate, &a->lock.grid, t)) {
                 /* The lock still holds and the frame's own estimate is the lock's grid: the content
                  * reaches a little past its ends (an edge ramp, a part-lit row), not a new picture.
@@ -2785,7 +2899,7 @@ int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t now, p
             a->uni = measured;
         } else if (bad >= 2) {
             if (a->candidate_frames >= need && !pg_same_grid(&a->candidate, &a->lock.grid, t)) {
-                lock_to(a, a->candidate);
+                lock_to_candidate(a);
             } else {
                 unlock_axis(a);
                 a->uni = measured;
@@ -2794,13 +2908,14 @@ int pg_axis_tracker_push(pg_axis_tracker* a, const pg_profile* p, int64_t now, p
             lock_to(a, a->refine_grid);
         }
     } else if (a->candidate_frames >= need) {
-        lock_to(a, a->candidate);
+        lock_to_candidate(a);
     }
     if (a->verify > 0) {
         a->verify--;
         if (a->lock.locked && lock_good && !moved && pg_axis_lock_equal(&a->lock, &before))
             verify_lock(a, p, fine_turn, ws);
     }
+    note_lock_rho(a, p, ws);
     return !pg_axis_lock_equal(&a->lock, &before);
 }
 
@@ -2830,6 +2945,7 @@ static void verify_lock(pg_axis_tracker* a, const pg_profile* p, int fine_turn, 
     if (a->verify_frames >= a->t.lock_frames) {
         const pg_grid g = a->verify_grid;
         lock_to(a, g);
+        if (v.pairs_dark) a->pair_checks = a->t.verify_frames;
         a->verify = 0;
     }
 }

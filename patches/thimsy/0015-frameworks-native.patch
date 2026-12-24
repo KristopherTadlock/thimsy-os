@@ -3220,10 +3220,10 @@ index 00000000000..79050369411
 +}  // namespace android::renderengine::skia::pixelgrid::record
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
 new file mode 100644
-index 00000000000..26446709491
+index 00000000000..819427fd858
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
-@@ -0,0 +1,3011 @@
+@@ -0,0 +1,3119 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -3385,13 +3385,14 @@ index 00000000000..26446709491
 +// centres, so its two second differences are equal and cancel in the comb (the grid sits at the
 +// texels' Nyquist frequency). Measured instead by how equal the second differences are within the
 +// pairs that straddle the knots, against the pairs that don't. `windowsAgree` says whether every
-+// window of the span picks the same pairs.
++// window of the span picks the same pairs, `mismatch` (may be null) the share of the pairs' energy by
++// which their two halves differ; neither is set when there is no energy on either parity.
 +bool isDoubleBilinear(GridType type, double s) {
 +    return type == GridType::Bilinear && std::abs(s - 2.0) <= 0.002;
 +}
 +
 +Coherence pairCoherence(const AxisProfile& p, const Span& span, double hint, const Tuning& t,
-+                        bool* windowsAgree) {
++                        bool* windowsAgree, double* mismatch) {
 +    Coherence c;
 +    const int w = std::max(2, t.windows);
 +    std::vector<double> diff(2 * w, 0.0), sum(2 * w, 0.0);
@@ -3416,6 +3417,7 @@ index 00000000000..26446709491
 +    const double sigma[2] = {1.0 - d[0] / s2[0], 1.0 - d[1] / s2[1]};
 +    const int best = sigma[1] > sigma[0] ? 1 : 0;
 +    const double other = sigma[1 - best];
++    if (mismatch) *mismatch = 1.0 - sigma[best];
 +    c.rho = other < 1.0 ? std::clamp((sigma[best] - other) / (1.0 - other), 0.0, 1.0) : 0.0;
 +    // Pairs (j, j + 1) with j of the best parity straddle the knot at j + 1 = origin + 2k + 1.
 +    c.origin = best + 2.0 * std::round((hint - best) / 2.0);
@@ -3978,7 +3980,7 @@ index 00000000000..26446709491
 +                  const Tuning& t) {
 +    if (isDoubleBilinear(type, s)) {
 +        bool agree = false;
-+        Coherence c = pairCoherence(p, span, origin, t, &agree);
++        Coherence c = pairCoherence(p, span, origin, t, &agree, nullptr);
 +        if (!agree) c.rho = std::min(c.rho, t.rhoHold * 0.99);
 +        return c;
 +    }
@@ -4499,6 +4501,52 @@ index 00000000000..26446709491
 +    return r;
 +}
 +
++// When a bilinear grid of 2 found by its pairs is refused (pairAlias): a score over kPairAliasMax, to
++// which an origin far from both edges of the span adds kPairFarShare. True grids of 2 score 0.03 in
++// the middle and up to 0.21, grids of 4/3 score 0.46 in the middle and from 0.23 up. Two kinds of true
++// 2 score as high and are left alone: dark pictures, where the rounding to 8 bits sets the halves
++// apart (the knots' energy per texel under kPairDarkEnergy), and pictures of half the resolution made
++// twice as large before (a beat over kPairHalfBeat with halves that differ by less than
++// kPairHalfMismatch).
++constexpr double kPairAliasMax = 0.26;
++constexpr double kPairFarShare = 0.04;
++constexpr double kPairDarkEnergy = 0.0025;
++constexpr double kPairHalfBeat = 0.36;
++constexpr double kPairHalfMismatch = 0.05;
++
++// Whether the knots are too weak for pairAlias to tell a grid of 2 from one of 4/3.
++bool pairsDark(const Spectrum& knots, const Span& span) {
++    return knots.n == 0 || knots.total < kPairDarkEnergy * span.length();
++}
++
++// Whether the pairs `pc` come from a grid of 4/3 texels per pixel, whose detail falls the same way on
++// every fourth texel and so alternates like a grid of 2 (a PSP picture on 640 columns). At 2 the
++// halves of a pair are equal and only the picture's own detail repeats every four texels; at 4/3 the
++// halves differ, the knots beat at a quarter of the texel frequency, and the pairs mostly sit one
++// texel off the picture's edge. Everything it reads is computed already.
++bool pairAlias(const AxisProfile& p, const Span& span, const Coherence& pc, double mismatch,
++               const Spectrum& knots) {
++    if (pairsDark(knots, span)) return false;
++    const double beat = std::sqrt(knots.power[knots.n / 4]) / knots.total;
++    if (beat > kPairHalfBeat && mismatch < kPairHalfMismatch) return false;
++    const Span mirrored = mirrorSpan(span, p.size());
++    const double da = std::abs(wrap((pc.origin - span.start) / 2.0));
++    const double db = std::abs(wrap((pc.origin - mirrored.start) / 2.0));
++    return beat + mismatch + (std::min(da, db) > 0.35 ? kPairFarShare : 0.0) > kPairAliasMax;
++}
++
++// pairAlias on a frame of a held grid of 2: 1 refused, 0 not, -1 for a frame too dark to tell (which
++// costs one look over the span).
++int heldPairAlias(const AxisProfile& p, const Span& span, const Tuning& t) {
++    const Events ev = events(p, span, GridType::Bilinear);
++    if (ev.total < kPairDarkEnergy * span.length()) return -1;
++    const Spectrum knots = spectrum(ev, span);
++    bool agree = false;
++    double mismatch = 0.0;
++    const Coherence pc = pairCoherence(p, span, span.start, t, &agree, &mismatch);
++    return pairAlias(p, span, pc, mismatch, knots) ? 1 : 0;
++}
++
 +} // namespace
 +
 +ExactFit exactFit(const AxisProfile& p, const Span& span, const Grid& g, const Tuning& t,
@@ -4609,11 +4657,13 @@ index 00000000000..26446709491
 +        candidates(freqs, coarseMin, t.sMax, &accepted);
 +        if (coarseMin <= 2.0 && t.sMax >= 2.0) {
 +            bool agree = false;
-+            const Coherence pc = pairCoherence(p, span, span.start, t, &agree);
++            double mismatch = 0.0;
++            const Coherence pc = pairCoherence(p, span, span.start, t, &agree, &mismatch);
 +            if (agree && pc.rho >= t.rhoAcquire) {
 +                const Coherence steps =
 +                        measureEvents(plateau, span, GridType::Plateau, 2.0, span.start);
-+                if (steps.rho < t.rhoAcquire) {
++                if (steps.rho < t.rhoAcquire &&
++                    !pairAlias(p, span, pc, mismatch, bilinearSpectrum)) {
 +                    Candidate c;
 +                    c.grid = Grid{2.0, pc.origin, 0, GridType::Bilinear};
 +                    c.rho = pc.rho;
@@ -5122,6 +5172,8 @@ index 00000000000..26446709491
 +    out.rho = best.rho;
 +    out.fitRms = best.rms;
 +    out.offGrid = best.offGrid;
++    out.pairsDark =
++            isDoubleBilinear(best.grid.type, best.grid.s) && pairsDark(bilinearSpectrum, span);
 +    if (!agree || out.edgeFar || best.rho < t.rhoDecisive) {
 +        out.confidence = Confidence::Doubtful;
 +    } else if (best.rms <= t.fitRmsDecisive) {
@@ -5182,6 +5234,32 @@ index 00000000000..26446709491
 +    mMovedFits = false;
 +    mShrinkSince = -1;
 +    mVerifyFrames = 0;
++    mLockRho = -1.0;
++    mPairChecks = 0;
++}
++
++void AxisTracker::lockToCandidate() {
++    const bool dark = mCandidateDark;
++    lockTo(mCandidate);
++    if (dark) mPairChecks = mT.verifyFrames;
++}
++
++// The lock's own grid with its bounds moved keeps the checks it is still owed.
++void AxisTracker::lockToMoved() {
++    const double rho = mLockRho;
++    const int checks = mPairChecks;
++    lockTo(mMovedGrid);
++    mLockRho = rho;
++    mPairChecks = checks;
++}
++
++// A new lock's coherence on the frame it was made on (or its repeat). Not the next distinct frame's:
++// over a paused game that may be the first one without the menu.
++void AxisTracker::noteLockRho(const AxisProfile& p) {
++    const Grid& g = mLock.grid;
++    if (!mLock.locked || mLockRho >= 0.0) return;
++    if (g.type != GridType::Bilinear || g.s >= 2.0 - 1e-3 || linesGrid(g, mT)) return;
++    mLockRho = measure(p, mUnion, g.type, g.s, g.origin, mT).rho;
 +}
 +
 +void AxisTracker::unlock() {
@@ -5215,6 +5293,11 @@ index 00000000000..26446709491
 +            : mFineTries < kFineTriesBeforeBackoff ? kFineEvery - 1
 +                                                  : kFineBackoffEvery - 1;
 +}
++
++// How much more coherent than when it was last checked a bilinear lock under 2 texels per pixel must
++// become to be checked again. An alias of 2.25 went from 1.0 to 1.9 as the menu over it closed; the
++// same grid's own frames differ by 0.1.
++constexpr double kClearerRho = 0.25;
 +
 +bool AxisTracker::evaluateLock(const AxisProfile& p, const Span& span, bool fineTurn,
 +                               bool* against) {
@@ -5266,6 +5349,24 @@ index 00000000000..26446709491
 +    if (c.rho < mT.rhoHold || std::abs(c.phaseError) > phaseTolerance) {
 +        mRefineFactor = 0;
 +        return false;
++    }
++    // A grid of 2 locked on frames too dark to tell it from one of 4/3 is checked on the first ones
++    // that can: refused there, the frame doesn't hold it.
++    if (mPairChecks > 0) {
++        const int alias = heldPairAlias(p, span, mT);
++        if (alias >= 0) mPairChecks--;
++        if (alias > 0) {
++            mRefineFactor = 0;
++            return false;
++        }
++    }
++    // A lock under 2 made while something covered the picture may be the alias of the coarser grid the
++    // cover hid. Its coherence jumps when the cover goes: the lock is checked again then, not before.
++    if (g.type == GridType::Bilinear && g.s < 2.0 - 1e-3) {
++        if (mLockRho >= 0.0 && c.rho > mLockRho + kClearerRho) {
++            mLockRho = c.rho;
++            mVerify = mT.verifyFrames;
++        }
 +    }
 +    // The measured phase, for the bob detector.
 +    Grid measured = g;
@@ -5378,27 +5479,31 @@ index 00000000000..26446709491
 +        if (!mDuplicateUsed && mPrevScored) {
 +            if (!mLock.locked && !mLock.bob && mCandidateFrames == 1 && mCandidateDecisive) {
 +                mDuplicateUsed = true;
-+                lockTo(mCandidate);
++                lockToCandidate();
 +            } else if (mLock.locked && mSpanChanges >= 1 &&
 +                       mSpanChanges + 1 >= mT.spanChangeFrames &&
 +                       ((mCandidateFrames >= 1 && mCandidateDecisive) || mMovedFits)) {
 +                // The picture moved or resized: to the grid its frame was decisive about, or to the
 +                // lock's own grid on the new span.
 +                mDuplicateUsed = true;
-+                const Grid g = mCandidateFrames >= 1 && mCandidateDecisive ? mCandidate : mMovedGrid;
-+                lockTo(g);
++                if (mCandidateFrames >= 1 && mCandidateDecisive) {
++                    lockToCandidate();
++                } else {
++                    lockToMoved();
++                }
 +                mUnion = measured;
 +            } else if (mLock.locked && mLastAgainst && mHoldCount >= 1 && !mHold[0].good) {
 +                mDuplicateUsed = true;
 +                if (mCandidateFrames >= 1 && mCandidateDecisive &&
 +                    !sameGrid(mCandidate, mLock.grid, mT)) {
-+                    lockTo(mCandidate);
++                    lockToCandidate();
 +                } else {
 +                    unlock();
 +                    mUnion = measured;
 +                }
 +            }
 +        }
++        noteLockRho(p);
 +        return mLock != before;
 +    }
 +
@@ -5509,8 +5614,10 @@ index 00000000000..26446709491
 +            } else {
 +                mCandidateFrames = 1;
 +                mCandidateDoubtful = false;
++                mCandidateDark = false;
 +            }
 +            mCandidate = est.grid;
++            mCandidateDark |= est.pairsDark;
 +            mCandidateDoubtful |= est.confidence == Confidence::Doubtful;
 +            mCandidateDecisive = est.confidence == Confidence::Decisive;
 +        } else if (!(est.fineCandidates && mCandidateFrames > 0 && linesGrid(mCandidate, mT) &&
@@ -5556,10 +5663,9 @@ index 00000000000..26446709491
 +            // Straight to a confirmed grid, else to the lock's own grid when it fits the new span:
 +            // no bilinear frames either way.
 +            if (mCandidateFrames >= need) {
-+                lockTo(mCandidate);
++                lockToCandidate();
 +            } else if (mMovedFits) {
-+                const Grid g = mMovedGrid;
-+                lockTo(g);
++                lockToMoved();
 +            } else if (lockGood && mCandidateFrames >= 1 && sameGrid(mCandidate, mLock.grid, mT)) {
 +                // The lock still holds and the frame's own estimate is the lock's grid: the content
 +                // reaches a little past its ends (an edge ramp, a part-lit row), not a new picture.
@@ -5573,7 +5679,7 @@ index 00000000000..26446709491
 +            mUnion = measured;
 +        } else if (bad >= 2) {
 +            if (mCandidateFrames >= need && !sameGrid(mCandidate, mLock.grid, mT)) {
-+                lockTo(mCandidate);
++                lockToCandidate();
 +            } else {
 +                unlock();
 +                mUnion = measured;
@@ -5583,12 +5689,13 @@ index 00000000000..26446709491
 +            lockTo(fine);
 +        }
 +    } else if (mCandidateFrames >= need) {
-+        lockTo(mCandidate);
++        lockToCandidate();
 +    }
 +    if (mVerify > 0) {
 +        mVerify--;
 +        if (mLock.locked && lockGood && !moved && !(mLock != before)) verifyLock(p, fineTurn);
 +    }
++    noteLockRho(p);
 +    return mLock != before;
 +}
 +
@@ -5616,6 +5723,7 @@ index 00000000000..26446709491
 +    if (mVerifyFrames >= mT.lockFrames) {
 +        const Grid g = mVerifyGrid;
 +        lockTo(g);
++        if (v.pairsDark) mPairChecks = mT.verifyFrames;
 +        mVerify = 0;
 +    }
 +}
@@ -6237,10 +6345,10 @@ index 00000000000..26446709491
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h
 new file mode 100644
-index 00000000000..89f989a937a
+index 00000000000..e4ee074f560
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h
-@@ -0,0 +1,580 @@
+@@ -0,0 +1,595 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -6332,7 +6440,9 @@ index 00000000000..89f989a937a
 +    // estimate finds decisively on lockFrames of them replaces it; one that finds the lock's own
 +    // grid ends the check, not the suspicion (a notification over the picture can't be seen, and
 +    // may still be up). A finer grid always explains a picture's edges too, so the lock's own check
-+    // holds one locked on a notification's text.
++    // holds one locked on a notification's text. Also when a bilinear lock under 2 texels per pixel
++    // becomes much more coherent than the frames it was made on: a menu that hid the grid it is the
++    // alias of has closed.
 +    int verifyFrames = 6;
 +};
 +
@@ -6410,6 +6520,9 @@ index 00000000000..89f989a937a
 +    // No grid from exactBelow up, but grids under it to try (on a frame given to them, with the
 +    // raw lines).
 +    bool fineCandidates = false;
++    // The grid is one of 2 whose pairs were too dark to tell it from one of 4/3 (a PSP picture on 640
++    // columns): a lock made on it is checked on the first frames that can tell.
++    bool pairsDark = false;
 +};
 +
 +// Coherence of one grid hypothesis.
@@ -6543,6 +6656,9 @@ index 00000000000..89f989a937a
 +    };
 +
 +    void lockTo(const Grid& g);
++    void lockToCandidate();
++    void lockToMoved();
++    void noteLockRho(const AxisProfile& p);
 +    void unlock();
 +    void noteBob(int64_t timeNs);
 +    bool evaluateLock(const AxisProfile& p, const Span& span, bool fineTurn, bool* againstOut);
@@ -6576,6 +6692,12 @@ index 00000000000..89f989a937a
 +    int mVerify = 0;        // distinct frames left to check the lock on
 +    int mVerifyFrames = 0;  // frames a coarser decisive grid was found on, in a row
 +    Grid mVerifyGrid;
++    // A bilinear lock from exactBelow to 2 texels per pixel: the coherence it was last checked at (on
++    // the frame it was made on, then that of each check), or -1.
++    double mLockRho = -1.0;
++    // A lock at 2 made on frames too dark to tell it from 4/3: the frames that can tell it is still
++    // checked on (verifyFrames of them).
++    int mPairChecks = 0;
 +    Span mMeasured;
 +    Span mLockSpan;
 +    Grid mMovedGrid;
@@ -6585,6 +6707,7 @@ index 00000000000..89f989a937a
 +    int mCandidateFrames = 0;
 +    bool mCandidateDoubtful = false;
 +    bool mCandidateDecisive = false;
++    bool mCandidateDark = false;  // one of its frames was pairsDark
 +    bool mDuplicateUsed = false;
 +
 +    // Holding: the last 3 distinct frames
@@ -6823,10 +6946,10 @@ index 00000000000..89f989a937a
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
 new file mode 100644
-index 00000000000..e5006ad0656
+index 00000000000..f6b094d0af2
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid_test.cpp
-@@ -0,0 +1,2505 @@
+@@ -0,0 +1,2648 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -6952,6 +7075,40 @@ index 00000000000..e5006ad0656
 +            const float g = static_cast<float>(x) / w;
 +            c = {0.5f * c.r + 0.5f * g, 0.5f * c.g + 0.25f, 0.5f * c.b + 0.5f * (1.f - g)};
 +        }
++    return n;
++}
++
++// A low-detail 3D scene: a few flat polygons with soft gradients, seen `pan` pixels further right and
++// down (at most 28). Its edges are few and weak: at 480x272 on 640x480 some of these pass for a grid
++// of 2, under the energy the detector can tell 4/3 from 2 at.
++Native flatScene(int w, int h, uint32_t seed, int pan) {
++    std::mt19937 rng(seed);
++    auto u = [&] { return rng() / 4294967296.0; };
++    const int sw = w + 40, sh = h + 28;
++    Native n{w, h, std::vector<Rgb>(static_cast<size_t>(w) * h, Rgb{0.1f, 0.1f, 0.1f})};
++    for (int i = 0; i < 14; i++) {
++        const double angle = 6.283185307179586 * u();
++        const double x0 = sw * u();
++        const double y0 = sh * u();
++        const double gx = u() - 0.5;
++        const double gy = u() - 0.5;
++        const double r = 0.1 + 0.8 * u();
++        const double g = 0.1 + 0.8 * u();
++        const double b = 0.1 + 0.8 * u();
++        const double ca = std::cos(angle), sa = std::sin(angle);
++        for (int y = 0; y < h; y++)
++            for (int x = 0; x < w; x++) {
++                const double sx = x + pan, sy = y + pan;
++                if (ca * (sx - x0) + sa * (sy - y0) <= 0.0) continue;
++                const double shade = (sx / sw - 0.5) * gx + (sy / sh - 0.5) * gy;
++                Rgb& c = n.at(x, y);
++                c = Rgb{static_cast<float>(0.4 * c.r + 0.6 * (r + shade)),
++                        static_cast<float>(0.4 * c.g + 0.6 * (g + shade)),
++                        static_cast<float>(0.4 * c.b + 0.6 * (b + shade))};
++            }
++    }
++    for (Rgb& c : n.px)
++        c = Rgb{std::clamp(c.r, 0.02f, 1.f), std::clamp(c.g, 0.02f, 1.f), std::clamp(c.b, 0.02f, 1.f)};
 +    return n;
 +}
 +
@@ -9327,6 +9484,115 @@ index 00000000000..e5006ad0656
 +        const Profiles p = profilesOf(g.frame(2210 + i));
 +        t.push(p.x, p.y, (10 + i) * kFrameNs);
 +        EXPECT_EQ(lockText(t), "256x224") << "frame " << i;
++    }
++}
++
++TEST(ThimsyPixelGrid, PspOnA640ScreenLocksItsOwnGrid) {
++    // 480x272 across 640 columns is 4/3 texels per pixel: the detail alternates between columns as at
++    // exactly 2, and locked 320 columns of 2 until pairAlias refused them.
++    const double rows = 272 * 640.0 / 480;
++    for (Scale m : {Scale::Bilinear, Scale::Nearest, Scale::Sharp, Scale::SharpSmooth}) {
++        SCOPED_TRACE(name(m));
++        Game g = game(480, 272, m, 640, rows);
++        g.fw = 640;
++        g.fh = 480;
++        g.vx = 0;
++        g.vy = (480 - rows) / 2;
++        PixelGridTracker t;
++        EXPECT_LE(runUntilLocked(t, g, 9600, 12), 3);
++        EXPECT_EQ(lockText(t), "480x272");
++        EXPECT_NEAR(t.horizontal().grid.s, 640.0 / 480, 1e-3);
++        EXPECT_NEAR(t.vertical().grid.s, 640.0 / 480, 1e-3);
++    }
++}
++
++TEST(ThimsyPixelGrid, PspGridOf2FromADarkSceneIsCheckedOnDetail) {
++    // A PSP game that opens on a scene with too little detail to tell 4/3 from 2 (pairsDark) may lock
++    // 320 columns, or 181 rows, of 2. The first detailed frames refuse it and the game's own grid
++    // locks.
++    const double rows = 272 * 640.0 / 480;
++    bool falseX = false, falseY = false;
++    for (uint32_t seed : {169u, 258u, 103u, 195u}) {
++        SCOPED_TRACE(seed);
++        PixelGridTracker t;
++        for (int i = 0; i < 28; i++) {
++            Frame f = blank(640, 480);
++            draw(f, i < 8 ? flatScene(480, 272, seed, 3 * i) : pixelArt(480, 272, 9950 + i),
++                 Scale::Bilinear, 0, (480 - rows) / 2, 640, rows);
++            const Profiles p = profilesOf(f);
++            t.push(p.x, p.y, (i + 1) * kFrameNs);
++            if (i >= 8) continue;
++            falseX |= t.horizontal().locked && t.horizontal().grid.n == 320;
++            falseY |= t.vertical().locked && t.vertical().grid.n == 181;
++        }
++        EXPECT_EQ(lockText(t), "480x272");
++    }
++    // Else nothing was checked.
++    EXPECT_TRUE(falseX);
++    EXPECT_TRUE(falseY);
++}
++
++TEST(ThimsyPixelGrid, GridOf2FromADarkSceneHolds) {
++    // The same check on a game that really is at 2 never drops its lock.
++    for (uint32_t seed : {2u, 4u, 5u}) {
++        SCOPED_TRACE(seed);
++        PixelGridTracker t;
++        for (int i = 0; i < 24; i++) {
++            Frame f = blank(640, 480);
++            draw(f, i < 8 ? flatScene(320, 240, seed, 3 * i) : pixelArt(320, 240, 9970 + i),
++                 Scale::Bilinear, 0, 0, 640, 480);
++            const Profiles p = profilesOf(f);
++            t.push(p.x, p.y, (i + 1) * kFrameNs);
++            if (i >= 7) {
++                EXPECT_EQ(lockText(t), "320x240") << "frame " << i;
++            }
++        }
++    }
++}
++
++TEST(ThimsyPixelGrid, MenuOverAPausedGameLeavesNoWrongGrid) {
++    // As MenuDuringTheLockLeavesNoWrongGrid, but nothing moves between the frame the alias locks on
++    // and the first one without the menu: the lock's coherence is its own frame's, not that one's.
++    for (int nw : {320, 400}) {
++        const int nh = nw * 3 / 4;
++        SCOPED_TRACE(nw);
++        const Game g = game(nw, nh, Scale::Bilinear);
++        PixelGridTracker t;
++        int open = 0, closed = 0;
++        bool locked = false;
++        while (closed < 10) {
++            locked |= closed == 0 && t.horizontal().locked &&
++                    std::abs(t.horizontal().grid.s - 1.8) < 0.01;
++            const bool menu = closed == 0 && !locked && open < 24;
++            const int i = open + closed;
++            Frame f = menu && i < 4 ? blank(720, 720) : g.frame(menu ? 9866 + i : 9904 + i);
++            if (menu && i < 4) drawMenu(f, 9860 + i, 0, 0, 720, 720);
++            if (menu && i >= 4) drawMenu(f, 9886 + i, 200, 300, 240, 96);
++            const Profiles p = profilesOf(f);
++            t.push(p.x, p.y, (i + 1) * kFrameNs);
++            (menu ? open : closed)++;
++        }
++        EXPECT_TRUE(locked) << "the grid of 1.8 never locked, so nothing was checked";
++        EXPECT_EQ(lockText(t), std::to_string(nw) + "x" + std::to_string(nh));
++    }
++}
++
++TEST(ThimsyPixelGrid, MenuDuringTheLockLeavesNoWrongGrid) {
++    // A menu over a bilinear game hides its 2.25, so the alias 1.8 locks. When the menu closes the
++    // lock is checked again and the game's own grid replaces it; a game of 1.8 keeps its own.
++    for (int nw : {320, 400}) {
++        const int nh = nw * 3 / 4;
++        SCOPED_TRACE(nw);
++        const Game g = game(nw, nh, Scale::Bilinear);
++        PixelGridTracker t;
++        for (int i = 0; i < 19; i++) {
++            Frame f = i < 4 ? blank(720, 720) : g.frame(i < 16 ? 9866 + i : 9904 + i);
++            if (i < 4) drawMenu(f, 9860 + i, 0, 0, 720, 720);
++            if (i >= 4 && i < 16) drawMenu(f, 9886 + i, 200, 300, 240, 96);
++            const Profiles p = profilesOf(f);
++            t.push(p.x, p.y, (i + 1) * kFrameNs);
++        }
++        EXPECT_EQ(lockText(t), std::to_string(nw) + "x" + std::to_string(nh));
 +    }
 +}
 +

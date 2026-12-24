@@ -177,6 +177,11 @@ bool migrateDeviceLines(std::string* text, const std::string& oldName);
 struct Root {
     std::string config;         // Dolphin's Config folder, as root reaches it (through Move's links)
     std::string gameSettings;   // its GameSettings folder, the same way
+    // The same folders before Move Emulator Files' links ("" or the same: not moved). The records of the
+    // files written there before a move count for the moved folder (review58-5: a profile the user
+    // deleted is not written again on the card).
+    std::string configBefore;
+    std::string gameSettingsBefore;
 };
 struct Places {
     std::vector<Root> roots;

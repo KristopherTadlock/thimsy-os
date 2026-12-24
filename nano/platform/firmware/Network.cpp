@@ -902,7 +902,7 @@ class FirmwareNetwork : public nanoplat::Network {
 
     // btWizConnectAsync()'s worker.
     bool btWizConnect(const std::string& a) override {
-        // The helper waits until the device is really connected (about 32 s at most): without the
+        // The helper waits until the device is really connected (about 36 s at most): without the
         // shared lock, which render-path helper calls need.
         std::string r = runCmdUnlocked("gammaos-net bt connect " + a, 50);
         return r.find("OK") != std::string::npos;
