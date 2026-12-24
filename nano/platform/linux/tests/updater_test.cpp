@@ -239,3 +239,33 @@ TEST_F(UpdaterLinuxTest, TheResultAfterTheRestartIsShownOnce) {
     property_set(kResultKey, "");
     EXPECT_EQ(UpdateResult::None, nanoseam::updateResult(&v));
 }
+
+// The refusals a person can act on are said when the file is chosen, in thimsy-update's words: a whole file
+// for the other model is not "incomplete or invalid", and copying it again would not help.
+TEST_F(UpdaterLinuxTest, AFileForAnotherDeviceOrANewerSystemIsNamedAsSuch) {
+    const std::string pkg = dir_ / "pkg";
+    const std::string f = file("u.update.tar", archive("manifest", kManifest));
+    std::string why = "x";
+    EXPECT_EQ(nano::OtaUnpackResult::Invalid, prepare(f, pkg, "anbernic-rg-arc-s", "rk3566", &why));
+    EXPECT_EQ("device", why);
+    std::string signedOne = kManifest;
+    signedOne.replace(signedOne.find("signature=none"), 14, "signature=ed25519");
+    EXPECT_EQ(nano::OtaUnpackResult::Invalid,
+              prepare(file("s.update.tar", archive("manifest", signedOne)), pkg, "anbernic-rg-arc-d", "rk3566", &why));
+    EXPECT_EQ("signature", why);
+    std::string two = kManifest;
+    two.replace(two.find("format=1"), 8, "format=2");
+    EXPECT_EQ(nano::OtaUnpackResult::Invalid,
+              prepare(file("f.update.tar", archive("manifest", two)), pkg, "anbernic-rg-arc-d", "rk3566", &why));
+    EXPECT_EQ("signature", why);
+    // Not an update file at all: Nano's own sentence.
+    EXPECT_EQ(nano::OtaUnpackResult::Invalid,
+              prepare(file("z.update.tar", std::string(2048, 'z')), pkg, "anbernic-rg-arc-d", "rk3566", &why));
+    EXPECT_EQ("", why);
+    EXPECT_EQ(nano::OtaUnpackResult::Ok, prepare(f, pkg, "anbernic-rg-arc-d", "rk3566", &why));
+    EXPECT_EQ("", why);
+    // Through the seam (no ro.thimsy.device.id in the scratch store: no file is for this unit).
+    const nano::OtaUnpackStatus st = nanoseam::updatePrepare(f, nullptr, nullptr);
+    EXPECT_EQ(nano::OtaUnpackResult::Invalid, st.result);
+    EXPECT_EQ("This update file is for another device.", st.error);
+}

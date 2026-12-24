@@ -47,7 +47,8 @@ three more GPT entries while it waits for its trial:
    time). Nothing is copied: an update file is hundreds of MiB and the data partition 256 MiB, and
    `thimsy-update` checks every image as it writes it, so what boots is what the file's manifest
    promised. (Android copies its zip into a private folder first, since its flasher reads the
-   package later.)
+   package later.) A file for another device, or of a format or signature scheme this system does not
+   know, is refused here with the reason's sentence (`device`, `signature`), before any confirm.
 3. **Install.** A file whose size or time is no longer the one in `source` is another file than the
    one confirmed: Nano shows `changed` and asks the session for nothing. Otherwise Nano writes
    `sys.gammaos.ota.package` (the file; empty when the path is longer than a key's 91 bytes),

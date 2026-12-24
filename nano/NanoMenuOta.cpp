@@ -529,6 +529,8 @@ void NanoMenu::otaBrowseSelect() {
             snprintf(b, sizeof(b), trDyn("Not enough space to verify the update: %s needed, %s free."),
                      humanSize(st.needBytes).c_str(), humanSize(st.freeBytes).c_str());
             err = b;
+        } else if (st.result == nano::OtaUnpackResult::Invalid && !st.error.empty()) {
+            err = trDyn(st.error.c_str());   // Linux: a whole file, but for another device
         }
         const bool ok = st.result == nano::OtaUnpackResult::Ok &&
                         peekOtaManifest(nanoseam::updatePackageDir(), ver, parts);

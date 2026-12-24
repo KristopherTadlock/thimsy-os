@@ -274,13 +274,20 @@ std::string confirmJson(const std::map<std::string, std::string>& kv) {
 }
 
 nano::OtaUnpackResult prepare(const std::string& file, const std::string& dir, const std::string& device,
-                              const std::string& family) {
+                              const std::string& family, std::string* reason) {
+    if (reason) reason->clear();
     clearDir(dir);
     const std::string identity = fileIdentity(file);   // before the manifest: a change while it is read counts
     std::map<std::string, std::string> kv;
     std::string err;
     if (!readManifest(file, &kv, &err)) {
         ALOGW("%s: %s", file.c_str(), err.c_str());
+        return nano::OtaUnpackResult::Invalid;
+    }
+    // What thimsy-update would refuse after the confirm for a reason a person can act on is said now.
+    if ((!kv["format"].empty() && kv["format"] != "1") || (!kv["signature"].empty() && kv["signature"] != "none")) {
+        ALOGW("%s: format %s, signature %s: not known here", file.c_str(), kv["format"].c_str(), kv["signature"].c_str());
+        if (reason) *reason = "signature";
         return nano::OtaUnpackResult::Invalid;
     }
     if (kv["format"] != "1" || kv["version"].empty() || kv["image.boot.file"].empty() || kv["image.root.file"].empty()) {
@@ -290,6 +297,7 @@ nano::OtaUnpackResult prepare(const std::string& file, const std::string& dir, c
     if (device.empty() || kv["device"] != device || kv["family"] != family) {
         ALOGW("%s: for %s (%s), this unit is %s (%s)", file.c_str(), kv["device"].c_str(), kv["family"].c_str(),
               device.c_str(), family.c_str());
+        if (reason) *reason = "device";
         return nano::OtaUnpackResult::Invalid;
     }
     if (mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST) {
@@ -404,7 +412,9 @@ nano::OtaUnpackStatus updatePrepare(const std::string& file, const std::function
         return st;
     }
     if (progress) progress(0);
-    st.result = prepare(file, kPackageDir, getProp("ro.thimsy.device.id"), getProp("ro.thimsy.family"));
+    std::string reason;
+    st.result = prepare(file, kPackageDir, getProp("ro.thimsy.device.id"), getProp("ro.thimsy.family"), &reason);
+    if (!reason.empty()) st.error = reasonText(reason);
     if (st.result == nano::OtaUnpackResult::Ok && progress) progress(100);
     return st;
 }
