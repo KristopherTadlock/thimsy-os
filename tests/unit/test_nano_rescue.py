@@ -25,7 +25,7 @@ NANO = units.NANO
 HEADERS = ("NanoFocus.h", "NanoCloseLabel.h", "NanoConfirm.h", "NanoOverlayPause.h", "NanoPackageMatch.h",
            "NanoRetroArchCmd.h", "NanoRescueShm.h", "NanoGpuStall.h", "NanoRescueMenu.h", "NanoRescueInput.h",
            "NanoCpuRaster.h", "NanoBitmapFont.h", "NanoRescueCore.h", "NanoRescueAsyncSurface.h",
-           "NanoRescueProcs.h")
+           "NanoRescueProcs.h", "NanoTextWrap.h")
 PROGRAMS = {
     "focus": ((), "test/unit/NanoFocus_test.cpp"),
     "closelabel": ((), "test/unit/NanoCloseLabel_test.cpp"),
@@ -36,8 +36,9 @@ PROGRAMS = {
     "rescuemenu": ((), "test/unit/NanoRescueMenu_test.cpp"),
     "rescueinput": ((), "test/unit/NanoRescueInput_test.cpp"),
     "rescueprocs": ((), "test/unit/NanoRescueProcs_test.cpp"),
-    "cpuraster": (("NanoCpuRaster.cpp",), "test/unit/NanoCpuRaster_test.cpp"),
-    "rescue_e2e": (("NanoCpuRaster.cpp", "NanoRescueCore.cpp"), "test/e2e/NanoRescue_e2e_test.cpp"),
+    "cpuraster": (("NanoCpuRaster.cpp", "NanoTextWrap.cpp"), "test/unit/NanoCpuRaster_test.cpp"),
+    "rescue_e2e": (("NanoCpuRaster.cpp", "NanoRescueCore.cpp", "NanoTextWrap.cpp"),
+                   "test/e2e/NanoRescue_e2e_test.cpp"),
 }
 RC = NANO + "/gammaos-nano.rc"
 BP = NANO + "/Android.bp"
@@ -491,6 +492,11 @@ class Wiring(util.TestCase):
             self.assertIn(f'"{src}"', unit)
         e2e = self.module(bp, "gammaos_nano_rescue_e2e_tests")
         self.assertIn('"test/e2e/NanoRescue_e2e_test.cpp"', e2e)
+        # NanoCpuRaster.cpp breaks its lines with NanoTextWrap.cpp: each module that builds one needs both.
+        for name in ("nano-rescue", "gammaos_nano_rescue_e2e_tests", "gammaos_nano_unit_tests"):
+            body = self.module(bp, name)
+            self.assertIn('"NanoCpuRaster.cpp"', body, name)
+            self.assertIn('"NanoTextWrap.cpp"', body, name)
 
     def test_init_starts_it_in_nano_mode(self):
         rc = self.shipped(RC)
@@ -570,7 +576,8 @@ class Wiring(util.TestCase):
 
     def test_phone_window_manager_summons_over_any_app(self):
         """An app opened outside Nano gets the Quick Menu too (section 2.0, D13), not only app_launched."""
-        text = self.shipped(PWM)
+        from tests.unit import test_nano_app_control as appctl
+        text = appctl.added(util.thimsy_patch(text=True), PWM)   # AOSP's own file, which the patch changes
         self.assertIn("NanoAppSuspendPolicy.appHasFocus(", text)
         self.assertIn("sys.gammaos.nano.rescue_active", text)
 

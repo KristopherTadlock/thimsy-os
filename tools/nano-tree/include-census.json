@@ -384,7 +384,8 @@
   "NanoCpuRaster.cpp": {
    "includes": [
     "nano:NanoBitmapFont.h",
-    "nano:NanoCpuRaster.h"
+    "nano:NanoCpuRaster.h",
+    "nano:NanoTextWrap.h"
    ]
   },
   "NanoDeviceKeys.cpp": {
@@ -9454,7 +9455,9 @@
   "NanoTextWrap.cpp": {
    "modules": [
     "gammaos-nano",
-    "gammaos_nano_unit_tests"
+    "gammaos_nano_rescue_e2e_tests",
+    "gammaos_nano_unit_tests",
+    "nano-rescue"
    ],
    "needs": {}
   },

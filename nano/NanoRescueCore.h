@@ -177,6 +177,13 @@ using Translate = std::function<std::string(const char*)>;
 // Replaces the first %s (or %1$s) in fmt with arg.
 std::string format1(const std::string& fmt, const std::string& arg);
 
+// The lines of a dialog's body: fmt with name in it, wrapped to maxW. When that takes more than
+// kDialogBodyLines, the name is shortened with "...", never the sentence: it says that unsaved
+// progress is lost.
+constexpr int kDialogBodyLines = 3;
+std::vector<std::string> dialogBody(nanoraster::TextRasterizer& text, const std::string& fmt,
+                                    const std::string& name, int maxW, int pxHeight);
+
 class Core {
 public:
     Core(Clock& clock, Surface& surface, Env& env, Actions& actions, nanoraster::TextRasterizer& text,

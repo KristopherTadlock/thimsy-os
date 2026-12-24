@@ -436,6 +436,7 @@ cc_binary {
         "NanoRescueCore.cpp",
         "NanoRescueText.cpp",
         "NanoCpuRaster.cpp",
+        "NanoTextWrap.cpp",
         "NanoAppSuspendClient.cpp",
         "NanoDeviceKeys.cpp",
         "NanoDisplayTarget.cpp",
@@ -937,6 +938,7 @@ cc_test_host {
         "test/e2e/NanoRescue_e2e_test.cpp",
         "NanoRescueCore.cpp",
         "NanoCpuRaster.cpp",
+        "NanoTextWrap.cpp",
     ],
 }
 

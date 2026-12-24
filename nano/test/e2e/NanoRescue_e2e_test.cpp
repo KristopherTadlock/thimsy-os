@@ -384,20 +384,19 @@ nanofocus::FocusInputs romInRetroArch() {
 }
 
 // Whether label is drawn in rect the way the menu draws text (left inset by margin/2, centred
-// vertically, white), on background bg: every fully covered pixel of the glyphs is white and every
-// empty one is bg.
+// vertically, white unless color says otherwise), on background bg: every fully covered pixel of the
+// glyphs has that color and every empty one is bg.
 bool showsText(nanoraster::Canvas c, const nanoraster::Rect& r, int inset, const std::string& label, int textH,
-               nanoraster::Pixel bg) {
+               nanoraster::Pixel bg, nanoraster::Pixel color = nanoraster::Theme().text) {
     nanoraster::BitmapText bt;
     const nanoraster::AlphaImage img = bt.render(label, textH);
     const int x0 = r.x + inset, y0 = r.y + (r.h - img.h) / 2;
-    const nanoraster::Theme th;
     int checked = 0;
     for (int y = 0; y < img.h; y++)
         for (int x = 0; x < img.w && x0 + x < r.right() - inset; x++) {
             const uint8_t a = img.at(x, y);
             const nanoraster::Pixel p = *c.at(x0 + x, y0 + y);
-            if (a == 255 && p != th.text) return false;
+            if (a == 255 && p != color) return false;
             if (a == 0 && p != bg) return false;
             checked++;
         }
@@ -1207,6 +1206,46 @@ TEST(RescueE2E, TheSmallestPanelFitsTheMenuAndDialog) {
     EXPECT_TRUE(l.screen.contains(l.panel));
     rig.core.key(Key::A);
     EXPECT_TRUE(l.screen.contains(rig.core.dialogLayout().box));
+}
+
+TEST(RescueE2E, ALongNameNeverPushesOutThatProgressIsLost) {
+    // 640x480: 34 characters a line, three lines.
+    const struct { const char* rom; std::vector<std::string> body; } cases[] = {
+        {"Super Mario World (USA)",
+         {"Super Mario World (USA) will be", "closed. Anything you haven't saved", "will be lost."}},
+        {"The Legend of Zelda - A Link to the Past & Four Swords (USA, Australia)",
+         {"The Legend of Zelda - A Link to...", "will be closed. Anything you", "haven't saved will be lost."}},
+        {"Shin_Megami_Tensei_Digital_Devil_Saga_2_USA_Undub_v1.1",
+         {"Shin_Megami_Tensei_Digital_Devi...", "will be closed. Anything you", "haven't saved will be lost."}},
+    };
+    for (const auto& k : cases) {
+        SCOPED_TRACE(k.rom);
+        Rig rig(640, 480, 0);
+        rig.env.in.romPath = std::string("/sdcard/ROMs/snes/") + k.rom + ".sfc";
+        rig.overlay.raiseAndWedge();
+        rig.summon();
+        rig.run(850);
+        ASSERT_TRUE(rig.core.shown());
+        rig.core.key(Key::A);
+        const nanoraster::DialogLayout& d = rig.core.dialogLayout();
+        ASSERT_EQ(d.body.size(), k.body.size());
+        const nanoraster::Theme th;
+        for (size_t i = 0; i < k.body.size(); i++)
+            EXPECT_TRUE(showsText(rig.surface.canvas(), d.body[i], rig.core.layout().s * 4, k.body[i],
+                                  rig.core.layout().textH, th.dialog, th.dimText)) << k.body[i];
+    }
+}
+
+TEST(RescueE2E, AJapaneseDialogKeepsItsWarning) {
+    nanoraster::BitmapText bt;   // 8 pixels a character at 16
+    const std::string fmt = "%sを閉じます。保存していない内容は失われます。";
+    EXPECT_EQ(nanorescuecore::dialogBody(bt, fmt, "大乱闘スマッシュブラザーズDX", 21 * 8, 16),
+              (std::vector<std::string>{"大乱闘スマッシュブラザーズDXを閉じます。", "保存していない内容は失われます。"}));
+    // A name of several lines is cut, not the warning after it.
+    std::string name;
+    for (int i = 0; i < 8; i++) name += "ぼくのなつやすみ";
+    EXPECT_EQ(nanorescuecore::dialogBody(bt, fmt, name, 21 * 8, 16),
+              (std::vector<std::string>{"ぼくのなつやすみぼくのなつやすみぼく...", "を閉じます。保存していない内容は失われま", "す。"}));
 }
 
 TEST(RescueE2E, ADisplayStuckInABufferCallStillTakesTheClose) {
