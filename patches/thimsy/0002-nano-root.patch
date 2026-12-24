@@ -42925,10 +42925,10 @@ index 00000000000..83ad68a996e
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
 new file mode 100644
-index 00000000000..dc4edd4597f
+index 00000000000..1b19e9110de
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
-@@ -0,0 +1,1568 @@
+@@ -0,0 +1,1666 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -43633,32 +43633,42 @@ index 00000000000..dc4edd4597f
 +    }
 +}
 +
-+// How many other controls a chip's leader runs over (its line touches their circle, a pixel of line
-+// width included: the line cuts through them and reads as pointing at them; review 2026-12-16, half
-+// the radius let a face button's line cut its neighbour). A control that overlaps the chip's own is
-+// part of it (a D-pad's arrows) and a touch screen is a surface. A number keypad's middle keys are
-+// reached only over a neighbour: the checks allow one key under a key's line, but it still counts here
-+// so the layout keeps to the fewest. middle: only the leaders through a control's middle half.
 +// Two arrows of one D-pad or stick (dpad-up, dpad-left): one control, its chips' lines may cross it.
 +bool sameControl(const bmap::Anchor& a, const bmap::Anchor& b) {
 +    if (a.kind != "dpad-dir" || b.kind != "dpad-dir") return false;
 +    return a.id.substr(0, a.id.find('-')) == b.id.substr(0, b.id.find('-'));
 +}
 +
-+int oversOf(const Lab& l, const bmap::Drawing& dr, float s, bool middle = false) {
-+    float sx, sy, ex, ey;
-+    leaderOf(l, dr, s, &sx, &sy, &ex, &ey);
-+    const float ax = (l.a->x - dr.vb[0]) * s, ay = (l.a->y - dr.vb[1]) * s;
-+    const float vx = sx - ex, vy = sy - ey, vv = vx * vx + vy * vy;
++// How many other controls a chip's leader runs over (its line touches their circle, a pixel of line
++// width included: the line cuts through them and reads as pointing at them; review 2026-12-16, half
++// the radius let a face button's line cut its neighbour). A control that overlaps the chip's own is
++// part of it (a D-pad's arrows) and a touch screen is a surface. A number keypad's middle keys are
++// reached only over a neighbour: the checks allow one key under a key's line, but it still counts here
++// so the layout keeps to the fewest. middle: only the leaders through a control's middle half.
++// own: the leader's control; dx, dy: the drawing's corner; keys gets how many of them are keys under a key's
++// line.
++int oversOn(const bmap::Anchor& own, const Leader& line, const bmap::Drawing& dr, float s, float dx, float dy,
++            bool middle, int* keys = nullptr) {
++    const float ax = dx + (own.x - dr.vb[0]) * s, ay = dy + (own.y - dr.vb[1]) * s;
++    const float vx = line.x0 - line.x1, vy = line.y0 - line.y1, vv = vx * vx + vy * vy;
 +    int n = 0;
 +    for (const auto& b : dr.anchors) {
-+        if (&b == l.a || b.kind == "touch" || sameControl(*l.a, b)) continue;
-+        const float bx = (b.x - dr.vb[0]) * s, by = (b.y - dr.vb[1]) * s, br = b.r * s;
-+        if (hypotf(bx - ax, by - ay) < br + l.a->r * s) continue;
-+        const float t = vv > 0 ? std::clamp(((bx - ex) * vx + (by - ey) * vy) / vv, 0.0f, 1.0f) : 0.0f;
-+        if (hypotf(ex + t * vx - bx, ey + t * vy - by) < (middle ? br * 0.5f : br + kLeaderOverPx)) n++;
++        if (&b == &own || b.kind == "touch" || sameControl(own, b)) continue;
++        const float bx = dx + (b.x - dr.vb[0]) * s, by = dy + (b.y - dr.vb[1]) * s, br = b.r * s;
++        if (hypotf(bx - ax, by - ay) < br + own.r * s) continue;
++        const float t = vv > 0 ? std::clamp(((bx - line.x1) * vx + (by - line.y1) * vy) / vv, 0.0f, 1.0f) : 0.0f;
++        if (hypotf(line.x1 + t * vx - bx, line.y1 + t * vy - by) >= (middle ? br * 0.5f : br + kLeaderOverPx)) continue;
++        n++;
++        if (keys && own.kind == "key" && b.kind == "key") ++*keys;
 +    }
 +    return n;
++}
++
++// The same for a chip where the layout has it, the drawing's corner at 0, 0.
++int oversOf(const Lab& l, const bmap::Drawing& dr, float s, bool middle = false) {
++    Leader line;
++    leaderOf(l, dr, s, &line.x0, &line.y0, &line.x1, &line.y1);
++    return oversOn(*l.a, line, dr, s, 0, 0, middle);
 +}
 +
 +// How many pairs of these leaders cross (as drawn; two chips of one control never count).
@@ -43922,6 +43932,104 @@ index 00000000000..dc4edd4597f
 +    return out;
 +}
 +
++// A chip's leader as drawn: from the chip where it stands to its button's edge, not its centre. ox, oy: the
++// drawing's corner before it is rounded.
++Leader drawnLine(const Lab& l, const Rect& chip, const bmap::Drawing& dr, float s, float ox, float oy) {
++    const float ax = ox + (l.a->x - dr.vb[0]) * s, ay = oy + (l.a->y - dr.vb[1]) * s;
++    float sx, sy;
++    switch (l.side) {
++        case 'w': sx = chip.r(); sy = chip.y + chip.h / 2.0f; break;
++        case 'e': sx = chip.x; sy = chip.y + chip.h / 2.0f; break;
++        case 'n': sx = chip.x + chip.w / 2.0f; sy = chip.b(); break;
++        default: sx = chip.x + chip.w / 2.0f; sy = chip.y; break;
++    }
++    const float dx = sx - ax, dy = sy - ay, d = sqrtf(dx * dx + dy * dy);
++    const float rr = std::min(l.a->r * s, d);
++    const float ex = d > 0 ? ax + dx / d * rr : ax, ey = d > 0 ? ay + dy / d * rr : ay;
++    return {sx, sy, ex, ey};
++}
++
++// The chips and the drawing stand on whole pixels, which moves a line by up to one from where place() weighed
++// it: enough to put it on a control it passed (the original Xbox's A on Black, the Wii U's Touch screen on -,
++// not mapped). A chip whose line runs over a control now (with labels: through its middle half; a number
++// keypad's key line may pass one other key), or which lies on another chip, moves by at most kSettlePx along
++// its side, the chips in its way along with it, where that leaves fewer such chips and no more lines that
++// cross a line or a chip. ox, oy: the drawing's corner before the rounding; box: where it stands; band: the
++// room of the drawing and its chips. Once at layout, never per frame, and nothing where no chip is wrong.
++void settle(const std::vector<Lab>& labs, const bmap::Drawing& dr, float s, float ox, float oy, const Rect& box,
++            const Rect& band, int gap, bool labelled, std::vector<Rect>* chips) {
++    const size_t n = labs.size();
++    std::vector<Rect>& c = *chips;
++    auto line = [&](size_t i) { return drawnLine(labs[i], c[i], dr, s, ox, oy); };
++    auto wrong = [&](size_t i) {
++        int keys = 0;
++        int k = oversOn(*labs[i].a, line(i), dr, s, (float)box.x, (float)box.y, labelled, &keys);
++        if (keys > 0) k--;
++        for (size_t j = 0; j < n; j++) k += j != i && c[i].intersects(c[j]);
++        return k;
++    };
++    auto allWrong = [&] {
++        int k = 0;
++        for (size_t i = 0; i < n; i++) k += wrong(i);
++        return k;
++    };
++    auto clashes = [&] {
++        int k = 0;
++        for (size_t i = 0; i < n; i++) {
++            const Leader a = line(i);
++            for (size_t j = 0; j < n; j++) {
++                k += j != i && segHitsRect(a.x0, a.y0, a.x1, a.y1, c[j]);
++                if (j <= i || (labs[i].a->x == labs[j].a->x && labs[i].a->y == labs[j].a->y)) continue;
++                const Leader b = line(j);
++                k += segsCross(a.x0, a.y0, a.x1, a.y1, b.x0, b.y0, b.x1, b.y1);
++            }
++        }
++        return k;
++    };
++    int now = allWrong();
++    if (now == 0) return;
++    const int clash = clashes();
++    for (char side : {'w', 'e', 'n', 's'}) {
++        const bool vertical = side == 'w' || side == 'e';
++        const int lo = vertical ? band.y : band.x, hi = vertical ? band.b() : band.r();
++        auto at = [&](size_t i) -> int& { return vertical ? c[i].y : c[i].x; };
++        auto len = [&](size_t i) { return vertical ? c[i].h : c[i].w; };
++        std::vector<size_t> g;
++        for (size_t i = 0; i < n; i++) if (labs[i].side == side) g.push_back(i);
++        std::sort(g.begin(), g.end(), [&](size_t a, size_t b) { return at(a) < at(b); });
++        // The side's chip p moved by d, and the ones in its way; false when one would leave the band.
++        auto shove = [&](size_t p, int d) {
++            at(g[p]) += d;
++            size_t q = p;
++            if (d > 0) {
++                for (; q + 1 < g.size() && at(g[q + 1]) < at(g[q]) + len(g[q]) + gap; q++)
++                    at(g[q + 1]) = at(g[q]) + len(g[q]) + gap;
++            } else {
++                for (; q > 0 && at(g[q - 1]) > at(g[q]) - gap - len(g[q - 1]); q--)
++                    at(g[q - 1]) = at(g[q]) - gap - len(g[q - 1]);
++            }
++            return at(g[q]) >= lo && at(g[q]) + len(g[q]) <= hi;
++        };
++        for (size_t p = 0; p < g.size(); p++) {
++            if (wrong(g[p]) == 0) continue;
++            const std::vector<Rect> was = c;
++            std::vector<Rect> best = c;
++            for (int step = 1; step <= kSettlePx; step++)
++                for (int d : {-step, step}) {
++                    if (shove(p, d)) {
++                        const int k = allWrong();
++                        if (k < now && clashes() <= clash) {
++                            now = k;
++                            best = c;
++                        }
++                    }
++                    c = was;
++                }
++            c = best;
++        }
++    }
++}
++
 +// The chips' text is px (the panel's own size before the hotkeys' wrapping shrank it: readable on the
 +// 720x720 screen, owner 2026-12-16). In-game labels are shortened only as far as the drawing needs,
 +// the widest chips first (review 2026-12-16: a fixed share of the width cut every stick label to 4
@@ -44011,25 +44119,15 @@ index 00000000000..dc4edd4597f
 +    it->y = y;
 +    it->h = (int)ceilf(bh);
 +    const int lh = lineH(f, px);
-+    for (const Lab& l : labs) {
-+        const Rect chip{(int)lroundf(ox + l.x), (int)lroundf(oy + l.y), l.cw, l.ch};
-+        it->chips.push_back(chip);
++    for (const Lab& l : labs) it->chips.push_back({(int)lroundf(ox + l.x), (int)lroundf(oy + l.y), l.cw, l.ch});
++    settle(labs, dr, s, ox, oy, it->drawBox, {x0, y, availW, it->h}, gap, anyLabel, &it->chips);
++    for (size_t i = 0; i < labs.size(); i++) {
++        const Lab& l = labs[i];
++        const Rect& chip = it->chips[i];
 +        TextBox t = textBox(f, l.text, px, Role::kChip, chip.x + cpad, chip.y + (chip.h - lh) / 2, l.cw - 2 * cpad, 1,
 +                            sc.rows[l.row].dim);
 +        it->texts.push_back(t);
-+        const float ax = ox + (l.a->x - dr.vb[0]) * s, ay = oy + (l.a->y - dr.vb[1]) * s;
-+        float sx, sy;
-+        switch (l.side) {
-+            case 'w': sx = chip.r(); sy = chip.y + chip.h / 2.0f; break;
-+            case 'e': sx = chip.x; sy = chip.y + chip.h / 2.0f; break;
-+            case 'n': sx = chip.x + chip.w / 2.0f; sy = chip.b(); break;
-+            default: sx = chip.x + chip.w / 2.0f; sy = chip.y; break;
-+        }
-+        // To the button's edge, not its centre.
-+        const float dx = sx - ax, dy = sy - ay, d = sqrtf(dx * dx + dy * dy);
-+        const float rr = std::min(l.a->r * s, d);
-+        const float ex = d > 0 ? ax + dx / d * rr : ax, ey = d > 0 ? ay + dy / d * rr : ay;
-+        it->lines.push_back({sx, sy, ex, ey});
++        it->lines.push_back(drawnLine(l, chip, dr, s, ox, oy));
 +        it->anchors.push_back(l.a->id);
 +        if (!sc.rows[l.row].dim) it->lit.push_back(l.a->id);
 +    }
@@ -44499,10 +44597,10 @@ index 00000000000..dc4edd4597f
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.h
 new file mode 100644
-index 00000000000..fcc90fd484a
+index 00000000000..6edbf105c2c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.h
-@@ -0,0 +1,194 @@
+@@ -0,0 +1,197 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -44568,6 +44666,9 @@ index 00000000000..fcc90fd484a
 +std::string chipLabel(const std::string& label, size_t chars = kChipLabelChars);
 +// A leader runs over a control when it passes within the control's radius plus this (the line's width).
 +constexpr float kLeaderOverPx = 1.0f;
++// How far a chip may move on the whole pixels it is drawn on, to keep its leader off a control the rounding
++// put it on.
++constexpr int kSettlePx = 2;
 +
 +struct SceneRow {
 +    std::string anchor;    // the drawing's anchor ("btn-a", "stick-l:up"), "" for a text row
