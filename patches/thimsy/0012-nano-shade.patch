@@ -1,9 +1,9 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
 new file mode 100644
-index 00000000000..b1f43ce577f
+index 00000000000..ec115b1038c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/rescue/nano_rescue.cpp
-@@ -0,0 +1,925 @@
+@@ -0,0 +1,931 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -98,6 +98,7 @@ index 00000000000..b1f43ce577f
 +#include "NanoAppSuspendClient.h"
 +#include "NanoDeviceKeys.h"
 +#include "NanoDisplayTargetSf.h"
++#include "NanoOtaRules.h"
 +#include "NanoRescueAsyncSurface.h"
 +#include "NanoRescueCore.h"
 +#include "NanoRescueInput.h"
@@ -439,7 +440,11 @@ index 00000000000..b1f43ce577f
 +        in.focus.fgPkg = nanofocus::frontPkg(in.focus.fgPkg, in.fgPublished, in.appLaunched,
 +                                             GetProperty("sys.gammaos.nano.launch_app", ""));
 +        in.screenOn = !propBool("sys.gammaos.nano.screenoff");
-+        in.setupActive = propBool("sys.gammaos.nano.setup_active");
++        // Neither over the first-boot setup nor over the system update's own screens: the overlay is
++        // not running then on purpose (main.cpp), nor just after them, and would count as dead.
++        const bool flasher = nanoota::flasherHasScreen(GetProperty("init.svc.gammaos-ota", ""),
++                                                       propBool("sys.gammaos.ota.staged"));
++        in.setupActive = mFlasherScreen.overlayAway(flasher, monoMs()) || propBool("sys.gammaos.nano.setup_active");
 +        in.forced = propBool("persist.gammaos.nano.rescue.always");
 +        in.overlayAlive = overlayAlive();
 +        // RootWindowContainer.nanoOverlayHomeActive, once the overlay has run.
@@ -530,6 +535,7 @@ index 00000000000..b1f43ce577f
 +
 +    InputState& mInput;
 +    Packages& mPackages;
++    nanoota::FlasherScreen mFlasherScreen;
 +    nanorescue::OverlayHeartbeat* mHb = nullptr;
 +    int64_t mLastMapMs = -1000000;
 +    int64_t mAliveCheckMs = -1000000;
