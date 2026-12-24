@@ -143,6 +143,10 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **The installer's Stop (R-249).** Windows. Start an install with no device connected and press Stop while it waits: `spd_dump.exe` is gone from Task
+  Manager within a few seconds, and a new install starts normally.
+- [ ] **RG DS, sleep and wake (R-247).** Android. Quick Menu open over a game, sleep and wake ten times: the menu is on the top screen as soon as it
+  lights. The same in the home with a theme that draws on both screens: both pictures return together.
 - [ ] **An update with the same U-Boot (R-246).** Linux. Install an update whose U-Boot is unchanged (entry 7 stays empty): U-Boot still finds entries 8
   and 9 and starts the new system.
 - [ ] **A monitor's kept resolution (R-244).** Linux. Keep a resolution, play a game, return, start another within 20 s, return: still kept. Docked on
