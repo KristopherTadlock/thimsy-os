@@ -160,6 +160,26 @@ class TestD30Net(NetCase):
         self.assertEqual((self.w.root / WPA_CONF).stat().st_mode & 0o777, 0o600)
         self.assertFalse((self.w.root / (WPA_CONF + ".tmp")).exists())
 
+    # The power went, or the storage was full, as the list was seeded: an empty file. wpa_supplicant
+    # starts with it but opens no control socket, so Nano would never see a network again.
+    def test_a_list_without_the_socket_line_gets_it_back(self) -> None:
+        self.props(**{"persist.thimsy.wifi.enabled": "1"})
+        seeded = "ctrl_interface=DIR=/run/wpa_supplicant GROUP=nano\nupdate_config=1\n"
+        networks = "network={\n\tssid=\"home\"\n}\n"
+        for had, now in (("", seeded), ("update_config=1\n" + networks, seeded + networks)):
+            with self.subTest(had=had):
+                self.w.write(WPA_CONF, had)
+                self.w.run(D30, "start")
+                self.assertEqual(self.w.read(WPA_CONF), now)
+
+    def test_a_list_that_cannot_be_written_starts_nothing(self) -> None:
+        self.props(**{"persist.thimsy.wifi.enabled": "1"})
+        r = self.w.run(D30, "start", env={"THIMSY_FAKE_FAIL": "fsync"}, check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.args_of("wpa_supplicant"), [])
+        self.assertEqual(os.listdir((self.w.root / WPA_CONF).parent), [])
+        self.assertIn("wpa_supplicant.conf could not be written", self.w.boot_log())
+
     # CU-REVIEW-48 (PR #107 review): the list the config folder itself held (before the review
     # fix for #58 to #60) is not moved into wifi/, however root's it looks: a hard link nano
     # planted there to persist.lock (root:nano 0660, the same folder) passes the owner test,
@@ -354,6 +374,18 @@ class TestD30NetInterfaces(NetCase):
         self.w.run(D30, "follow")
         self.assertEqual(self.ran_on(), ["wlan1", "wlan0"])
 
+    def test_a_pid_that_is_another_programs_now_is_left_alone(self) -> None:
+        # wpa_supplicant crashed and its number went to a game: stop runs as root and must not end it.
+        self.plug("wlan0", 5)
+        self.w.run(D30, "follow")
+        pid = self.pids()[0]
+        self.w.write("proc/%s/comm" % pid, "retroarch\n")
+        self.w.run(D30, "stop")
+        r = subprocess.run(SH + ["-c", "kill -0 " + pid], stderr=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 0)
+        subprocess.run(SH + ["-c", "kill " + pid], stderr=subprocess.DEVNULL)
+        self.assertFalse((self.w.root / "run/wpa_supplicant.pid").exists())
+
     def test_follow_with_the_switch_off_ends_what_runs(self) -> None:
         self.plug("wlan0", 5)
         self.w.run(D30, "follow")
@@ -496,6 +528,10 @@ class TestWpaAction(NetCase):
         active = self.w.read("run/thimsy/net/active")
         self.assertIn("ip=dhcp\n", active)
         self.assertIn("dns1=8.8.8.8\n", active)
+        # and the script, as udhcpc runs it, takes it from there
+        self.w.run(DHCP_SCRIPT, "bound", env=TestUdhcpcScript.LEASE)
+        self.assertEqual([l for l in self.w.read("etc/resolv.conf").splitlines() if l.startswith("nameserver")],
+                         ["nameserver 8.8.8.8"])
 
     def test_apply_does_nothing_when_already_applied(self) -> None:
         self.conf(HOME_HEX, ip="static", address="10.0.0.9", prefix="8")
@@ -513,6 +549,27 @@ class TestWpaAction(NetCase):
         n = len(self.ip_calls())
         self.action("wlan0", "CONNECTED", env={"WPA_ID_STR": HOME_HEX})
         self.assertGreater(len(self.ip_calls()), n)
+
+    def test_apply_after_a_failed_run_applies_again(self) -> None:
+        # The wizard's second try on a network that is connected sees no new connection, only APPLY.
+        self.conf(HOME_HEX, ip="static", address="10.0.0.9", prefix="8")
+        r = self.w.run(ACTION, "wlan0", "CONNECTED", check=False,
+                       env={"WPA_ID_STR": HOME_HEX, "THIMSY_FAKE_FAIL": "ip"})
+        self.assertEqual(r.returncode, 1)
+        self.w.clear_calls()
+        self.action("wlan0", "APPLY", HOME_HEX)
+        self.assertIn(["addr", "add", "10.0.0.9/8", "broadcast", "+", "dev", "wlan0"], self.ip_calls())
+        self.assertNotIn("already applied", self.w.boot_log())
+        self.w.clear_calls()
+        self.action("wlan0", "APPLY", HOME_HEX)
+        self.assertEqual(self.ip_calls(), [])
+        self.assertIn("already applied", self.w.boot_log())
+
+    def test_a_network_without_a_proxy_clears_the_last_ones(self) -> None:
+        # The proxy of the last place would leave every download without a connection.
+        self.props(**{"persist.thimsy.net.proxy": "proxy.lan:3128"})
+        self.action("wlan0", "CONNECTED")
+        self.assertIn(["set", "persist.thimsy.net.proxy", ""], self.args_of("thimsy-prop"))
 
     def test_hand_edited_values_are_left_out(self) -> None:
         self.conf(HOME_HEX, ip="static", address="10.0.0.9; reboot", mtu="70000", proxy="a b")
@@ -640,6 +697,14 @@ class TestUdhcpcScript(NetCase):
         self.assertNotIn(["link", "set", "dev", "wlan0", "mtu", "1492"], ip)
         self.assertEqual([l for l in self.w.read("etc/resolv.conf").splitlines() if l.startswith("nameserver")],
                          ["nameserver 8.8.8.8"])
+
+    def test_an_mtu_android_would_not_take_is_left_out(self) -> None:
+        # 576 (some routers offer it) makes every transfer slow; Android takes 1280 to 1500.
+        for mtu in ("576", "1279", "1501", "9000", ""):
+            with self.subTest(mtu=mtu):
+                self.w.clear_calls()
+                self.script("bound", mtu=mtu)
+                self.assertEqual([a for a in self.args_of("ip") if "mtu" in a], [])
 
     def test_deconfig_flushes(self) -> None:
         self.script("deconfig")
