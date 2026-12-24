@@ -186,9 +186,11 @@ bool plan(int fd, const thimsy::kms::IoctlFn& io, const std::string& connector, 
     }
     const uint32_t crtc = thimsy::kms::freeCrtc(card, connector, lit, why);
     if (crtc == 0) return false;
-    std::vector<thimsy::kms::Mode> modes;
-    if (!thimsy::kms::readModes(fd, io, c->id, &modes, why)) return false;
+    // A monitor's list is read from the monitor now, as the main output's is (drmOutputMode): one that was
+    // plugged in while Nano holds the card has none yet, or the last monitor's. A panel's never changes.
     const bool monitor = isMonitor(connector);
+    std::vector<thimsy::kms::Mode> modes;
+    if (!thimsy::kms::readModes(fd, io, c->id, /*probe=*/monitor, &modes, why)) return false;
     const int pick = pickMode(modes, monitor);
     if (pick < 0) {
         if (why) *why = connector + (modes.empty() ? " lists no mode" : " lists no mode that fits");

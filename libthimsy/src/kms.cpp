@@ -366,10 +366,20 @@ bool planLeases(const Card& card, const std::vector<std::string>& connectors, st
     return true;
 }
 
-bool readModes(int fd, const IoctlFn& io, uint32_t connectorId, std::vector<Mode>* out, std::string* err) {
+bool readModes(int fd, const IoctlFn& io, uint32_t connectorId, bool probe, std::vector<Mode>* out,
+               std::string* err) {
     // One mode asked for in the first call, so the kernel does not probe (as readConnector), then the
     // list at its count; asked again if it grew between the calls.
     std::vector<struct drm_mode_modeinfo> modes(1);
+    if (probe) {
+        struct drm_mode_get_connector c;
+        memset(&c, 0, sizeof(c));
+        c.connector_id = connectorId;   // count_modes 0: the kernel reads the connector anew
+        if (io(fd, DRM_IOCTL_MODE_GETCONNECTOR, &c) != 0) {
+            return fail(err, "GETCONNECTOR " + std::to_string(connectorId));
+        }
+        if (c.count_modes > 1) modes.assign(c.count_modes, drm_mode_modeinfo());
+    }
     for (int tries = 0; tries < 4; ++tries) {
         const uint32_t asked = static_cast<uint32_t>(modes.size());
         struct drm_mode_get_connector c;

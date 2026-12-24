@@ -106,6 +106,7 @@ int panelTurn(const std::string& rotationSource, const std::string& panelOrienta
 
 // Reads the card on fd and plans the connector: false with *why when it is not on the card, not
 // connected, has no CRTC left or no mode. The turn is the caller's (panelTurn) and left 0.
+// A monitor's modes are read from it now (an EDID read), as it may have come since the splash.
 // lease: fd is a lease of the second screen's objects (the overlay's), so every CRTC it lists is the
 // caller's own, lit or not: an overlay the stage started again finds the CRTC still lit by the one
 // before it (the stage holds the lease open), and lights it again. On the whole card (the home) a

@@ -173,6 +173,26 @@ TEST(SecondScreen, PlansTheMonitorBesideThePanel) {
     EXPECT_TRUE(p.monitor);
 }
 
+// Main Screen on the built-in screen and a monitor plugged in while the home runs: the kernel lists its
+// modes only when asked, or still has those of the monitor that was there before.
+TEST(SecondScreen, PlansAMonitorPluggedInWhileTheHomeRuns) {
+    FakeKms k = litHandheld();
+    k.crtcState.clear();
+    k.crtcState[85].fb = 4;   // the panel is the main screen
+    k.conns[1].modes.clear();
+    k.probeFinds[172] = {FakeKms::mode(1920, 1080, 60, true)};
+    ss::Plan p;
+    std::string why;
+    ASSERT_TRUE(ss::plan(3, k.fn(), "HDMI-A-1", &p, &why)) << why;
+    EXPECT_EQ(p.crtcId, 68u);
+    EXPECT_EQ(p.mode.width, 1920u);
+    EXPECT_EQ(k.probes, 1);
+    // Another monitor in its place, which cannot show 1920x1080.
+    k.probeFinds[172] = {FakeKms::mode(1366, 768, 60, true), FakeKms::mode(1280, 720, 60, false)};
+    ASSERT_TRUE(ss::plan(3, k.fn(), "HDMI-A-1", &p, &why)) << why;
+    EXPECT_EQ(p.mode.width, 1366u);
+}
+
 TEST(SecondScreen, PlanRefusals) {
     FakeKms k = litHandheld();
     ss::Plan p;
