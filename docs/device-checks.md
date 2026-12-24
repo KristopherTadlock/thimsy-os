@@ -143,6 +143,10 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Saves on FTP and WebDAV shares (R-296).** Linux, with copies of saves only. Overwrite a save and cut Wi-Fi during the send: the old save stays whole. Save in RetroArch from a
+  share with Wi-Fi off for 5 s as the game closes: the save arrives. Paste a save over one a running game has open: the pasted one is there after the game ends. Copy a game larger
+  than the free data space: refused, and the device stays usable. Save on a full share (btrfs or ZFS with snapshots, if there is one): the old save stays. No `.thimsy-part` file
+  stays on the server after normal saves. Nextcloud: save twice, older versions are kept and the trash stays empty.
 - [ ] **Button labels stay with their game (R-295).** Two Dreamcast games as `<Game>/disc.gdi`: a label on one does not show on the other. A label on one `EBOOT.PBP` homebrew shows on no
   other. With Scan ROM Subfolders on, label a game in `gbc/Hacks`, Quick Resume into it after a reboot: the label shows. Labels typed on the old build over such a game still show
   after the update. The same game labelled on the device and the card, then Move ES-DE to microSD: `Nano Backup/ES-DE/nano/button_labels.json.internal` exists.
