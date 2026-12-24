@@ -66,6 +66,7 @@
 #include "NanoSyncthingWorker.h"  // the thread that talks to it
 #include "NanoNdsBanner.h"   // DS ROM banner icon + title (DSi theme)   // ES-DE theme engine model (fourth home theme)
 #include "NanoArchive.h"     // File Explorer archive browse / extract / compress
+#include "NanoManual.h"      // a game's manual: what its viewer keeps of the pages
 #include "NanoBiosWorker.h"  // BIOS installer worker state
 #include "NanoFileJob.h"     // copy engine (folder copies, microSD moves)
 #include "NanoMoveGate.h"    // what waits while emulator files move
@@ -2503,7 +2504,7 @@ private:
     void esdeViewerMediaHelp(std::vector<std::pair<std::string, std::string>>& prompts) const;
     // PDF reader (NanoMenuPdf.cpp) for game manuals, over the media viewer.
     struct PdfShared;
-    struct PdfTex { int page = -1, zoom = -1; GLuint tex = 0; int w = 0, h = 0; uint64_t used = 0; bool lowMemory = false; };
+    struct PdfTex { nanomanual::PageView view; GLuint tex = 0; int w = 0, h = 0; uint64_t used = 0; bool lowMemory = false; };
     bool mPdfActive = false;
     std::shared_ptr<PdfShared> mPdf;      // shared with the page worker, which keeps its own reference
     int mPdfPage = 0, mPdfZoom = 0;       // zoom: 0 fit page, 1 fit width, 2 twice the width
@@ -2516,7 +2517,7 @@ private:
     void pdfClose();
     void renderPdf();
     void pdfViewBox(float* w, float* h) const;
-    const PdfTex* pdfCurrentTex() const;
+    nanomanual::PageView pdfView() const;  // the page, zoom and box on screen
     int pdfPageCount() const;
     void pdfTurn(int dir, bool toBottom);
     bool pdfNav(NavDir dir);

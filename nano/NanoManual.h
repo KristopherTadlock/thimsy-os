@@ -76,7 +76,68 @@ bool pageDecodable(int iw, int ih);
 
 // The size a page of iw x ih pixels is decoded at for the viewer's zoom (0 fits the page in the box,
 // 1 fits its width, 2 is twice the width), as PDF pages are rendered: never over kMaxPageDim on
-// either side, at least 1.
+// either side, at least 1. Also the size a picture of the page is drawn at: its own when it was made
+// for this zoom and box, else scaled to it.
 void pageSize(int iw, int ih, int zoom, int boxW, int boxH, int* w, int* h);
+
+// What the viewer shows of a manual: a page, at a zoom, in the box pages are laid out in, which changes
+// with the screen (a monitor plugged in or out, a rotation).
+struct PageView {
+    int page = 0, zoom = 0, boxW = 0, boxH = 0;
+};
+inline bool sameView(const PageView& a, const PageView& b) {
+    return a.page == b.page && a.zoom == b.zoom && a.boxW == b.boxW && a.boxH == b.boxH;
+}
+
+// The pages the viewer keeps. A Slot has view (the PageView it was made for), tex (its texture, 0 for a
+// page that could not be drawn) and used (when it was last shown or came). Each gives an index or -1.
+
+// The slot made for exactly this view, drawn or not: it need not be asked for.
+template <class Slot>
+int findPage(const std::vector<Slot>& slots, const PageView& v) {
+    for (size_t i = 0; i < slots.size(); i++)
+        if (sameView(slots[i].view, v)) return (int)i;
+    return -1;
+}
+
+// The picture to show for v: the one made for it, else the last used of the same page.
+template <class Slot>
+int pageToShow(const std::vector<Slot>& slots, const PageView& v) {
+    int best = -1;
+    for (size_t i = 0; i < slots.size(); i++) {
+        if (!slots[i].tex || slots[i].view.page != v.page) continue;
+        if (sameView(slots[i].view, v)) return (int)i;
+        if (best < 0 || slots[i].used > slots[(size_t)best].used) best = (int)i;
+    }
+    return best;
+}
+
+// The slot to let go for another page: never the picture on screen; the page at v and its neighbours
+// only when nothing else is left; of the rest the one longest unused.
+template <class Slot>
+int pageToDrop(const std::vector<Slot>& slots, const PageView& v) {
+    const int shown = pageToShow(slots, v);
+    int victim = -1;
+    bool victimWanted = false;
+    for (size_t i = 0; i < slots.size(); i++) {
+        if ((int)i == shown) continue;
+        PageView here = v;
+        here.page = slots[i].view.page;
+        const bool wanted = here.page >= v.page - 1 && here.page <= v.page + 1 && sameView(slots[i].view, here);
+        if (victim < 0 || (victimWanted && !wanted) ||
+            (victimWanted == wanted && slots[i].used < slots[(size_t)victim].used)) {
+            victim = (int)i;
+            victimWanted = wanted;
+        }
+    }
+    return victim;
+}
+
+// Forgets that a page could not be drawn, so that it is asked for again.
+template <class Slot>
+void forgetFailed(std::vector<Slot>* slots, int page) {
+    for (size_t i = slots->size(); i-- > 0;)
+        if (!(*slots)[i].tex && (*slots)[i].view.page == page) slots->erase(slots->begin() + (long)i);
+}
 
 }  // namespace nanomanual
