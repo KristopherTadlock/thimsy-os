@@ -19,7 +19,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 - `NanoMenuXmb.cpp` — XMB nav bindings + the `XmbSystem` model (systems/ROMs persistence).
 - `NanoDisplayTarget.cpp` / `.h`, `NanoDisplayTargetSf.h` — the display Nano draws on:
   one screen at a time, display 0 (see ARCHITECTURE.md).
-- `NanoScreenCal.cpp` / `.h`, `NanoBaseparam.h` � the RG DS's Screen Calibration, and its records in
+- `NanoScreenCal.cpp` / `.h`, `NanoBaseparam.h` — the RG DS's Screen Calibration, and its records in
   Rockchip's baseparameter partition.
 - `NanoScummvmList.cpp` / `.h` — the one system not scanned from ROM folders: while ScummVM's
   player is the ScummVM app, its games are ScummVM's own game list (see ARCHITECTURE.md).

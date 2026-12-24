@@ -456,7 +456,13 @@ void scheduleBaseparameter() {
             }
             const bool changed = writeBaseparameter(cal, ports);
             if (everStored()) mirrorComposerProps(cal);
-            else if (changed) submitLive(cal, true);   // one from before a factory reset is on the panels still
+            else if (changed) {
+                // One from before a factory reset is on the panels still, and the composer may set it again on
+                // screen-on from what it read at boot. Stored as reset, so that every wake puts neutral back.
+                store(kTop, Cal());
+                store(kBottom, Cal());
+                submitLive(cal, true);
+            }
             lk.lock();
             if (gen == gBpGen) { gBpThread = false; return; }
         }

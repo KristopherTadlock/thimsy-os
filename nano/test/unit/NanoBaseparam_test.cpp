@@ -51,7 +51,8 @@ struct Both {
     }
 };
 
-std::string apply(Image* m, const Both& b) {
+// Not `apply`: with an Image* argument, std::apply is found too and is the better match.
+std::string applyCal(Image* m, const Both& b) {
     std::string note;
     update(m, b.s, &note);
     return note;
@@ -84,7 +85,7 @@ bool sameOutside(const Image& was, const Image& now, int a, int b, int major) {
 TEST(NanoBaseparam, AStockImageStaysAsItIsUntilSomethingIsSet) {
     const Image was = stock();
     Image m = was;
-    EXPECT_EQ("", apply(&m, Both()));
+    EXPECT_EQ("", applyCal(&m, Both()));
     EXPECT_TRUE(m == was);
 
     // A maker's DSI record with a mode and untouched colours is no calibration either.
@@ -93,7 +94,7 @@ TEST(NanoBaseparam, AStockImageStaysAsItIsUntilSomethingIsSet) {
     put32(r + kOffScreen, kDsi);
     for (size_t f = 0; f < 4; f++) put16(r + kOffBcsh + 2 * f, 50);
     const Image filledWas = filled;
-    EXPECT_EQ("", apply(&filled, Both()));
+    EXPECT_EQ("", applyCal(&filled, Both()));
     EXPECT_TRUE(filled == filledWas);
 }
 
@@ -103,7 +104,7 @@ TEST(NanoBaseparam, OnlyTheTwoScreensRecordsChange) {
     Both b;
     b.s[0].bcsh[0] = 60;
     b.s[1].bcsh[3] = 40;
-    EXPECT_EQ("", apply(&m, b));
+    EXPECT_EQ("", applyCal(&m, b));
     EXPECT_TRUE(sameOutside(was, m, 1, 2, 3));   // the bottom in DSI 0's slot, the top in the first free one
 
     const size_t bottom = recordAt(1, 3), top = recordAt(2, 3);
@@ -123,7 +124,7 @@ TEST(NanoBaseparam, OnlyTheTwoScreensRecordsChange) {
 
     // The same settings again change nothing, so nothing is written.
     const Image once = m;
-    apply(&m, b);
+    applyCal(&m, b);
     EXPECT_TRUE(m == once);
 }
 
@@ -132,7 +133,7 @@ TEST(NanoBaseparam, LevelsGoInTheTableTheScreenUses) {
     Both b;
     b.s[0].levels[0] = 80;
     b.s[1].levels[2] = 80;
-    apply(&m, b);
+    applyCal(&m, b);
     const uint8_t* top = &m[recordAt(2, 3)];
     EXPECT_EQ(1024, get16(top + kOffGamma));
     EXPECT_EQ(0, get16(top + kOffCubic));
@@ -150,14 +151,14 @@ TEST(NanoBaseparam, UntouchedSettingsClearAnEarlierCalibration) {
     Image m = stock();
     Both set;
     set.s[0].levels[0] = 80;
-    apply(&m, set);
+    applyCal(&m, set);
     const Image was = m;
-    EXPECT_EQ("", apply(&m, Both()));
+    EXPECT_EQ("", applyCal(&m, Both()));
     EXPECT_TRUE(sameOutside(was, m, 1, 2, 3));
     EXPECT_EQ(0, get16(&m[recordAt(2, 3) + kOffGamma]));
     EXPECT_TRUE(crcGood(m, recordAt(2, 3), true));
     const Image cleared = m;
-    apply(&m, Both());
+    applyCal(&m, Both());
     EXPECT_TRUE(m == cleared);
 }
 
@@ -167,19 +168,19 @@ TEST(NanoBaseparam, AnUnknownImageIsLeftAlone) {
     for (int minor : { 1, 2 }) {
         const Image was = stock(3, minor);
         Image m = was;
-        EXPECT_NE("", apply(&m, b)) << minor;
+        EXPECT_NE("", applyCal(&m, b)) << minor;
         EXPECT_TRUE(m == was) << minor;
     }
     Image noMagic = stock();
     noMagic[0] = 0;
     const Image noMagicWas = noMagic;
-    EXPECT_NE("", apply(&noMagic, b));
+    EXPECT_NE("", applyCal(&noMagic, b));
     EXPECT_TRUE(noMagic == noMagicWas);
 
     // Every 2.x has the shorter record with one CRC.
     const Image was = stock(2, 1);
     Image m = was;
-    EXPECT_EQ("", apply(&m, b));
+    EXPECT_EQ("", applyCal(&m, b));
     EXPECT_TRUE(sameOutside(was, m, 1, 2, 2));
     EXPECT_EQ(60, bcsh(m, recordAt(2, 2), 0));
     EXPECT_TRUE(crcGood(m, recordAt(2, 2), false));
@@ -194,7 +195,7 @@ TEST(NanoBaseparam, ARecordInAnothersPlaceIsNotWritten) {
         Image was = stock();
         setHeader(&was, 1, kDsi, 0, at);
         Image m = was;
-        EXPECT_NE("", apply(&m, b)) << at;
+        EXPECT_NE("", applyCal(&m, b)) << at;
         EXPECT_TRUE(sameOutside(was, m, 2, 2, 3)) << at;   // the top screen's only
         EXPECT_EQ(60, bcsh(m, recordAt(2, 3), 0)) << at;
     }
@@ -202,7 +203,7 @@ TEST(NanoBaseparam, ARecordInAnothersPlaceIsNotWritten) {
     Image shared = stock();
     setHeader(&shared, 2, 0, 0, recordAt(1, 3));
     const Image was = shared;
-    EXPECT_EQ("", apply(&shared, b));
+    EXPECT_EQ("", applyCal(&shared, b));
     EXPECT_TRUE(sameOutside(was, shared, 1, 3, 3));
     EXPECT_EQ(1u, slotId(shared, 3));
 }
@@ -212,11 +213,11 @@ TEST(NanoBaseparam, AScreenThatWasNotFoundKeepsItsRecord) {
     Both b;
     b.s[0].bcsh[0] = 60;
     b.s[1].bcsh[0] = 60;
-    apply(&m, b);
+    applyCal(&m, b);
     const Image was = m;
     b.s[0].known = false;
     b.s[0].bcsh[0] = b.s[1].bcsh[0] = 70;
-    EXPECT_NE("", apply(&m, b));
+    EXPECT_NE("", applyCal(&m, b));
     EXPECT_TRUE(sameOutside(was, m, 1, 1, 3));
     EXPECT_EQ(70, bcsh(m, recordAt(1, 3), 0));
 
@@ -224,7 +225,7 @@ TEST(NanoBaseparam, AScreenThatWasNotFoundKeepsItsRecord) {
     Image same = was;
     b.s[0].known = true;
     b.s[0].id = 0;
-    EXPECT_NE("", apply(&same, b));
+    EXPECT_NE("", applyCal(&same, b));
     EXPECT_TRUE(same == was);
 }
 
@@ -233,7 +234,7 @@ TEST(NanoBaseparam, OnlyChangedBlocksAreWrittenTheHeadersLast) {
     Image m = was;
     Both b;
     b.s[0].levels[0] = 80;
-    apply(&m, b);
+    applyCal(&m, b);
     const std::vector<Range> blocks = changedBlocks(was, m);
     ASSERT_FALSE(blocks.empty());
     EXPECT_EQ((size_t)0, blocks.back().at);
