@@ -158,6 +158,29 @@ TEST(SdTooBroad, StorageRootsAndStandardFolders) {
   EXPECT_FALSE(sdTooBroad("/storage/emulated/0/RetroArch", false));
 }
 
+// ES-DE's media folder is typed by hand, and internal storage takes "android/data" for Android/data: moved
+// to the card, every app's files would go with it.
+TEST(SdTooBroad, FolderNamesInAnyCase) {
+  EXPECT_TRUE(sdTooBroad("/storage/emulated/0/android/data", false));
+  EXPECT_TRUE(sdTooBroad("/storage/emulated/0/ANDROID/Obb/", false));
+  EXPECT_TRUE(sdTooBroad("/storage/1234-ABCD/android/media", false));
+  EXPECT_TRUE(sdTooBroad("/storage/emulated/0/nano backup", false));
+  EXPECT_TRUE(sdTooBroad("/storage/emulated/0/es-de", false));
+  EXPECT_FALSE(sdTooBroad("/storage/emulated/0/es-de", true));
+  EXPECT_FALSE(sdTooBroad("/storage/emulated/0/es-de/downloaded_media", false));
+  EXPECT_FALSE(sdTooBroad("/storage/emulated/0/Covers/android/art", false));
+}
+
+TEST(SdSourceRoot, InternalAppFoldersInAnyCase) {
+  const char* pkg = "com.armsx2";
+  EXPECT_EQ("", sdSourceRoot("/storage/emulated/0/android/data", pkg));
+  EXPECT_EQ("", sdSourceRoot("/storage/emulated/0/android/data/org.ppsspp.ppsspp/files", pkg));
+  EXPECT_EQ("", sdSourceRoot("/storage/emulated/0/ANDROID/obb/com.armsx2", pkg));
+  EXPECT_EQ("", sdSourceRoot("/storage/emulated/0/Android/data/com.armsx2", pkg));   // its folder itself
+  EXPECT_EQ("/data/media/0/android/data/com.armsx2", sdSourceRoot("/storage/emulated/0/android/data/com.armsx2/files", pkg));
+  EXPECT_EQ("/data/media/0", sdSourceRoot("/storage/emulated/0/Android Games/x", pkg));
+}
+
 TEST(SdCanon, MapsAppSpellings) {
   EXPECT_EQ("/data/media/0/x", sdCanon("/storage/emulated/0/x"));
   EXPECT_EQ("/data/media/0/x", sdCanon("/sdcard/x/"));
@@ -175,6 +198,12 @@ TEST(Parsers, Flycast) {
             flycastHomeFrom("<map><string name=\"home_directory\">/storage/emulated/0/Flycast/</string></map>"));
   EXPECT_EQ("", flycastHomeFrom("<map><string name=\"home_directory\">content://x</string></map>"));
   EXPECT_EQ("", flycastHomeFrom("<map><string name=\"home_directory\"></string></map>"));
+  // Android writes the & of a folder's name as &amp;: taken as it stands, the home is a folder that is not
+  // there, so the move to the card leaves Flycast out and a BIOS goes where Flycast does not look.
+  EXPECT_EQ("/storage/emulated/0/Games & Saves",
+            flycastHomeFrom("<map><string name=\"home_directory\">/storage/emulated/0/Games &amp; Saves/</string></map>"));
+  // Cut short: not known, and not the rest of the file.
+  EXPECT_EQ("", flycastHomeFrom("<map><string name=\"home_directory\">/storage/emulated/0/Fly"));
 }
 
 TEST(Parsers, Mupen) {
