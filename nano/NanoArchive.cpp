@@ -227,8 +227,9 @@ struct RawEntry {
 class Source {
   public:
     virtual ~Source() = default;
-    // prog (may be null) lets a long read be cancelled.
+    // prog (may be null) lets a long read be cancelled. Without one, the flag given to stopOn before open does.
     virtual Err open(const std::string& path, Progress* prog) = 0;
+    void stopOn(const std::atomic<bool>* stop) { mStop = stop; }
     // Bytes held in memory at once to produce this entry (7z: its whole solid block).
     virtual uint64_t blockSize(const RawEntry&) const { return 0; }
     // The largest of them this archive may use, set when it was opened.
@@ -248,6 +249,7 @@ class Source {
         mEntries.push_back(std::move(e));
         return true;
     }
+    const std::atomic<bool>* mStop = nullptr;
 
   private:
     std::vector<RawEntry> mEntries;
@@ -416,11 +418,11 @@ long memTotalNow() {
 struct CancelStream {
     ISeekInStream vt;
     const ISeekInStream* inner;
-    Progress* prog;
+    const std::atomic<bool>* cancel;
 };
 SRes cancelRead(const ISeekInStream* p, void* buf, size_t* size) {
     const CancelStream* s = reinterpret_cast<const CancelStream*>(p);
-    if (s->prog && s->prog->cancel.load(std::memory_order_relaxed)) return SZ_ERROR_PROGRESS;
+    if (s->cancel && s->cancel->load(std::memory_order_relaxed)) return SZ_ERROR_PROGRESS;
     return s->inner->Read(s->inner, buf, size);
 }
 SRes cancelSeek(const ISeekInStream* p, Int64* pos, ESzSeek origin) {
@@ -474,7 +476,7 @@ class SevenZSource final : public Source {
         mCancel.vt.Read = cancelRead;
         mCancel.vt.Seek = cancelSeek;
         mCancel.inner = &mFile.vt;
-        mCancel.prog = prog;
+        mCancel.cancel = prog ? &prog->cancel : mStop;
         LookToRead2_CreateVTable(&mLook, False);
         mLookBuf.resize(1 << 18);
         mLook.buf = mLookBuf.data();
@@ -637,7 +639,7 @@ class RarSource final : public Source {
         if (prog) return Err::Rar;
         std::vector<rar::Item> items;
         Err err = Err::Open;
-        mReader = rar::open(path, &items, &err);
+        mReader = rar::open(path, &items, &err, mStop);
         if (!mReader) return err == Err::None ? Err::Open : err;
         for (size_t i = 0; i < items.size(); i++) {
             RawEntry e;
@@ -794,10 +796,11 @@ Index readIndex(const std::string& archive, Format fmt) {
     return idx;
 }
 
-Archive* openArchive(const std::string& archive, Format fmt, Index* idx) {
+Archive* openArchive(const std::string& archive, Format fmt, Index* idx, const std::atomic<bool>* stop) {
     *idx = Index();
     std::unique_ptr<Archive> a(new Archive());
     if ((idx->err = makeSource(fmt, &a->src)) != Err::None) return nullptr;
+    a->src->stopOn(stop);
     if ((idx->err = a->src->open(archive, nullptr)) != Err::None) return nullptr;
     for (const RawEntry& e : a->src->entries()) {
         Entry out;
