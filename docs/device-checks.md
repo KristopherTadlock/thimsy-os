@@ -143,6 +143,7 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **The installer on a Linux PC without libusb (R-302).** With libusb-1.0 not installed (or its file renamed), start an install: spd_dump waits for the device and finds it.
 - [ ] **Unplugging a docked, sleeping handheld (R-300).** Linux, docked to a TV on outside power for more than 20 s, battery below 95 %, asleep. Pull the power, and in a second run the whole
   dock: the screen comes on about 10 s later. With the power back within 10 s it stays dark.
 - [ ] **ovz-sample (R-301).** Dev image. `ovz-sample kmsg display --secs 60`, Ctrl-C after 5 s: the match count, then NOT FINISHED, and no `cat` or `sleep` left running. On the RK3566,
