@@ -37227,7 +37227,7 @@ index 6a4a89c92ff..1ff12983be9 100644
 +
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
-index f9a33380b54..2797fb6652e 100644
+index f9a33380b54..2b7dd207a74 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
 @@ -33,6 +33,7 @@
@@ -39496,7 +39496,7 @@ index f9a33380b54..2797fb6652e 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -2019,54 +1674,100 @@ void NanoMenu::connectBtDevice(const std::string& mac) {
+@@ -2019,54 +1674,104 @@ void NanoMenu::connectBtDevice(const std::string& mac) {
  // ---------------------------------------------------------------------------
  void NanoMenu::btWizRefreshBondedAsync() {
      if (mBtWizToggling) return;   // a radio toggle owns the state until it settles
@@ -39602,9 +39602,13 @@ index f9a33380b54..2797fb6652e 100644
 +    mDisplayDirty = true;
 +}
 +
-+// Reads the paired devices again (blocks), for the wizard's lists.
++// Reads the paired devices again (blocks), for the wizard's lists. Not while the radio is off or being
++// switched: bondedBt() turns it on (Android), and a Connect left with Cancel gets here up to 32 s
++// later, when the player may have turned Bluetooth off.
 +bool NanoMenu::btWizReadBonded(const std::string& addr) {
++    if (!nanoplat::get().net->btRadioOn() || mBtWizToggling) return false;
 +    auto devs = toMenu(nanoplat::get().net->bondedBt());
++    if (mBtWizToggling) return false;   // switched meanwhile: that worker shows the state
 +    bool bonded = false;
 +    for (const auto& d : devs) if (d.address == addr) { bonded = true; break; }
 +    { std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizBonded.swap(devs); }
@@ -39625,7 +39629,7 @@ index f9a33380b54..2797fb6652e 100644
              std::lock_guard<std::mutex> lk(mBtWizMutex);
              for (auto& s : devs) {
                  bool found = false;
-@@ -2085,148 +1786,113 @@ void NanoMenu::btWizScanAsync() {
+@@ -2085,148 +1790,113 @@ void NanoMenu::btWizScanAsync() {
          if (nanoNetBridgeCmd("bt_scan_start", "")) {
              // Bridge runs BluetoothAdapter.startDiscovery() and streams found devices into
              // nano_bt_list.txt; read + merge each second so they appear live over ~15s.
@@ -39834,7 +39838,7 @@ index f9a33380b54..2797fb6652e 100644
      if (mBtEntries.empty()) return;
      if (mBtEntrySelected + 1 < (int)mBtEntries.size()) mBtEntrySelected++;
      mDisplayDirty = true;
-@@ -2274,8 +1940,7 @@ void NanoMenu::handleBtScreenSelect() {
+@@ -2274,8 +1944,7 @@ void NanoMenu::handleBtScreenSelect() {
          d = mBtEntries[mBtEntrySelected];
      }
      if (d.address == "__TOGGLE__") {
@@ -39844,7 +39848,7 @@ index f9a33380b54..2797fb6652e 100644
          return;
      }
      if (!d.bonded) {
-@@ -2385,6 +2050,14 @@ void NanoMenu::renderWifiScreen() {
+@@ -2385,6 +2054,14 @@ void NanoMenu::renderWifiScreen() {
      int visibleRows = (int)((mHeight - listTop - 60.0f * sf) / rowH);
      if (visibleRows < 4) visibleRows = 4;
  
@@ -39859,7 +39863,7 @@ index f9a33380b54..2797fb6652e 100644
      if (entries.empty()) {
          drawText(themeButtonText(trDyn("No Wi-Fi networks. Press Triangle to rescan.")).c_str(),
                   pad, listTop, rowScale, 0.6f, 0.6f, 0.65f, 0.85f);
-@@ -2403,6 +2076,13 @@ void NanoMenu::renderWifiScreen() {
+@@ -2403,6 +2080,13 @@ void NanoMenu::renderWifiScreen() {
              float y = listTop + (i - mWifiScrollTop) * rowH;
              bool sel = (i == mWifiEntrySelected);
              bool isToggle = (e.bssid == "__TOGGLE__");
@@ -39873,7 +39877,7 @@ index f9a33380b54..2797fb6652e 100644
  
              if (sel) {
                  drawQuad(pad - 6.0f * sf, y - 4.0f * sf,
-@@ -2419,7 +2099,8 @@ void NanoMenu::renderWifiScreen() {
+@@ -2419,7 +2103,8 @@ void NanoMenu::renderWifiScreen() {
                           sel ? 1.0f : 0.90f,
                           sel ? 1.0f : 0.90f,
                           sel ? 1.0f : 0.92f, 1.0f);
@@ -39883,7 +39887,7 @@ index f9a33380b54..2797fb6652e 100644
                  float pScale = rowScale * 0.9f;
                  float pw = measureText(pill, pScale);
                  drawText(pill, mWidth - pw - pad, y + rowH * 0.18f,
-@@ -2431,7 +2112,7 @@ void NanoMenu::renderWifiScreen() {
+@@ -2431,7 +2116,7 @@ void NanoMenu::renderWifiScreen() {
              }
  
              // Signal bars (left side)
@@ -39892,7 +39896,7 @@ index f9a33380b54..2797fb6652e 100644
              if (e.rssi == -127 && e.savedNetId >= 0) bars = 0; // saved but not in range
              drawWifiIcon(pad + 4.0f * sf, y + rowH * 0.22f, sf * 1.1f, bars,
                           sel ? 0.95f : 0.85f,
-@@ -2474,8 +2155,9 @@ void NanoMenu::renderWifiScreen() {
+@@ -2474,8 +2159,9 @@ void NanoMenu::renderWifiScreen() {
      if (!mSetupWizardActive) {
          // Offer "Y: Forget" only when a saved network is selected.
          bool selSaved = false;
@@ -39904,7 +39908,7 @@ index f9a33380b54..2797fb6652e 100644
              selSaved = (se.bssid != "__TOGGLE__" && se.savedNetId >= 0);
          }
          std::string footer = themeButtonText(trDyn(selSaved
-@@ -2485,6 +2167,11 @@ void NanoMenu::renderWifiScreen() {
+@@ -2485,6 +2171,11 @@ void NanoMenu::renderWifiScreen() {
          drawText(footer.c_str(), (mWidth - fw) / 2.0f,
                   mHeight - FONT_CHAR_H * footScale - 12.0f * sf,
                   footScale, 0.60f, 0.60f, 0.65f, 0.90f);
@@ -39916,7 +39920,7 @@ index f9a33380b54..2797fb6652e 100644
      }
  
      // Manage dialog (Connect / Change Password / Forget) for a saved network,
-@@ -2515,16 +2202,20 @@ void NanoMenu::renderBtScreen() {
+@@ -2515,16 +2206,20 @@ void NanoMenu::renderBtScreen() {
          drawText(trDyn("Bluetooth"), pad, pad, titleScale, 0.95f, 0.95f, 1.0f, 1.0f);
  
      std::vector<BtDevEntry> devs;
@@ -39939,7 +39943,7 @@ index f9a33380b54..2797fb6652e 100644
                   footScale, 0.80f, 0.75f, 0.15f, 0.95f);
      } else if (mBtDiscoveryInProgress) {
          drawText(trDyn("Scanning for devices..."), pad, statusY,
-@@ -2562,14 +2253,15 @@ void NanoMenu::renderBtScreen() {
+@@ -2562,14 +2257,15 @@ void NanoMenu::renderBtScreen() {
                           rowH, 0.15f, 0.35f, 0.70f, 0.65f);
              }
              if (isToggle) {
