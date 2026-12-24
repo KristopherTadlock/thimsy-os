@@ -45,6 +45,21 @@ class SharedSequence(util.TestCase):
         self.assertLess(w.index("emuSettingsSyncLaunch(pkg);"), start)
         self.assertNotIn("system(finalCmd.c_str())", self.overlay)
 
+    def test_a_launch_waits_for_a_close_of_the_same_app_still_under_way(self):
+        """Close Game shows the home before the close is through: a RetroArch game picked there meanwhile
+        starts after it, or the late force-stop ends it. Back held during the wait still gives the launch up.
+        The wait itself: ClosesUnderWay in nano/test/unit/NanoOverlayPause_test.cpp."""
+        w = self.worker
+        wait = w.index("if (startsApp) nanoplat::get().pause->waitClosed(pkg, overlaypause::kCloseBeforeLaunchMs);")
+        self.assertLess(w.index("std::thread([this, old, oldFromProps"), wait)   # never on the render thread
+        self.assertLess(wait, w.index("if (mGoHomeCount.load() != goHomeAtStart) {"))
+        self.assertLess(wait, w.index("nanoseam::overlaylaunch::start(pkg, finalCmd"))
+        pause = read("nano", "platform", "firmware", "GamePause.cpp")
+        close = pause[pause.index("    void closeGame("):pause.index("    bool waitClosed(")]
+        self.assertLess(close.index("closing_.begin(package);"), close.index("postAndWait("))
+        self.assertLess(close.index("terminate(package, madeNs);"), close.index("closing_.end(package);"))
+        self.assertNotIn("return", close[close.index("closing_.begin(package);"):])   # every begin has its end
+
     def test_a_launch_that_is_over_clears_one_set_of_signals(self):
         """clearLaunchSignals is the one list; every way a launch ends with nothing running uses it."""
         clear = body(self.overlay, "static void clearLaunchSignals() {")

@@ -3108,6 +3108,9 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
                     return;
             }
         }
+        // Close Game brings the home up before the close is through. A game of the same app picked there
+        // meanwhile (the next RetroArch game) starts after it, or the close would end the new game.
+        if (startsApp) nanoplat::get().pause->waitClosed(pkg, overlaypause::kCloseBeforeLaunchMs);
         const int cleanCloseMs = startsApp ? nanoseam::overlaylaunch::cleanCloseMs(pkg) : 0;
         if (cleanCloseMs > 0 && !backgroundHas(pkg)) overlayWaitCleanClose(pkg, cleanCloseMs);
         // review50: Back held 3 s while the old app was closing (an ESC save waits up to 10 s) ended this

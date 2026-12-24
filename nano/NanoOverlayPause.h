@@ -40,9 +40,12 @@
 
 #include <stdint.h>
 
+#include <chrono>
+#include <condition_variable>
 #include <deque>
 #include <set>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -856,6 +859,36 @@ class PauseQueue {
     std::set<uint64_t> mSettledAhead;   // settled out of order (a cancelled retry ahead of its resume)
     uint64_t mPosted = 0;
     uint64_t mDoneWatermark = 0;
+};
+
+// How long the launch of an app waits for a Close Game of the same app that is still under way.
+constexpr int kCloseBeforeLaunchMs = 8000;
+
+// The apps Close Game is ending now (GamePause::closeGame, off the render thread, while the home is up
+// already). The next game picked there is often one of the same app (RetroArch): started before the close
+// is through, it would be ended by it, so its launch waits (GamePause::waitClosed). Any thread.
+class ClosesUnderWay {
+ public:
+    void begin(const std::string& pkg) {
+        std::lock_guard<std::mutex> lk(mMutex);
+        mPkgs.insert(pkg);
+    }
+    void end(const std::string& pkg) {
+        std::lock_guard<std::mutex> lk(mMutex);
+        const auto it = mPkgs.find(pkg);
+        if (it != mPkgs.end()) mPkgs.erase(it);   // one of them: a second close of pkg still counts
+        mEnded.notify_all();
+    }
+    // True once no close of pkg is under way, at once when there is none; false after timeoutMs.
+    bool waitEnded(const std::string& pkg, int timeoutMs) {
+        std::unique_lock<std::mutex> lk(mMutex);
+        return mEnded.wait_for(lk, std::chrono::milliseconds(timeoutMs), [&] { return mPkgs.count(pkg) == 0; });
+    }
+
+ private:
+    std::mutex mMutex;
+    std::condition_variable mEnded;
+    std::multiset<std::string> mPkgs;   // guarded by mMutex
 };
 
 // What the worker does to the game, one driver at a time: the firmware's binder calls, am start,

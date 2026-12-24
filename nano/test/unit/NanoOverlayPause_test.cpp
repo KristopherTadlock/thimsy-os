@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "NanoOverlayPause.h"
@@ -1654,4 +1655,29 @@ TEST(OverlayPauseWorker, LetRunContinuesAStoppedGame) {
     EXPECT_EQ(Outcome::kLetRun, w.handle(req(Kind::kLetRun)).what);
     EXPECT_EQ(d.calls, (std::vector<std::string>{"undo sigstop g", "forget sigstop"}));
     EXPECT_FALSE(w.held());
+}
+
+// ---- Close Game, and the next game of the same app ----
+
+TEST(ClosesUnderWay, TheNextGameOfTheSameAppWaitsForTheClose) {
+    ClosesUnderWay c;
+    EXPECT_TRUE(c.waitEnded("com.retroarch", 0));   // nothing closes: no launch is held up
+    c.begin("com.retroarch");
+    EXPECT_FALSE(c.waitEnded("com.retroarch", 0));
+    EXPECT_TRUE(c.waitEnded("org.ppsspp.ppsspp", 0));   // another app starts at once
+    std::thread closer([&c] { c.end("com.retroarch"); });
+    EXPECT_TRUE(c.waitEnded("com.retroarch", 60000));
+    closer.join();
+    EXPECT_TRUE(c.waitEnded("com.retroarch", 0));
+}
+
+TEST(ClosesUnderWay, EachCloseOfTheAppCounts) {
+    // Closed, started again and closed again while the first close still waits for system_server.
+    ClosesUnderWay c;
+    c.begin("com.retroarch");
+    c.begin("com.retroarch");
+    c.end("com.retroarch");
+    EXPECT_FALSE(c.waitEnded("com.retroarch", 0));
+    c.end("com.retroarch");
+    EXPECT_TRUE(c.waitEnded("com.retroarch", 0));
 }

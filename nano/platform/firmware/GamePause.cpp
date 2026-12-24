@@ -96,6 +96,7 @@ namespace android {
 namespace {
 
 using overlaypause::Choice;
+using overlaypause::ClosesUnderWay;
 using overlaypause::Driver;
 using overlaypause::Kind;
 using overlaypause::Outcome;
@@ -329,10 +330,17 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
         r.target = target(package);
         if (!r.target.valid()) return;
         const int64_t madeNs = r.madeNs;
+        closing_.begin(package);   // a launch of the same app waits for it (waitClosed)
         postAndWait(std::move(r), kCloseWaitMs, "closeGame");
         // An app that saves as it ends takes up to kCleanCloseMs: waited for here, on the caller's
         // thread, so the pause of a game started meanwhile is not held up behind it on the worker.
         if (nanoappctl::closesCleanly(package)) terminate(package, madeNs);
+        closing_.end(package);
+    }
+    bool waitClosed(const std::string& package, int timeoutMs) override {
+        if (closing_.waitEnded(package, timeoutMs)) return true;
+        ALOGW("pause: the close of %s is still under way after %d ms", package.c_str(), timeoutMs);
+        return false;
     }
     void recover() override { post(request(Kind::kRecover)); }
 
@@ -647,6 +655,7 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
     Target heldMenu_;             // guarded by mu_: publishHeld's snapshot, for held()
     Target heldClock_;            // guarded by mu_
     Target pending_;              // guarded by mu_: a suspend scheduled to be tried again
+    ClosesUnderWay closing_;      // has its own lock
     // The worker thread's alone (it reads core_.remembers() under mu_ for queue_.take).
     PauseWorker core_;
     bool toggled_ = false;        // retroarch_cmd: Nano sent PAUSE_TOGGLE
