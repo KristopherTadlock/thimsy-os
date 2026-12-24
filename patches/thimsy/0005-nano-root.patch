@@ -31702,10 +31702,10 @@ index 00000000000..44a1a3d353a
 +}  // namespace nanoshade
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoShareConfig.cpp b/frameworks/base/cmds/gammaos-nano/NanoShareConfig.cpp
 new file mode 100644
-index 00000000000..8aa8e60d60e
+index 00000000000..4c3ae145669
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoShareConfig.cpp
-@@ -0,0 +1,352 @@
+@@ -0,0 +1,395 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -31855,25 +31855,68 @@ index 00000000000..8aa8e60d60e
 +           a.allowSelfSigned != b.allowSelfSigned;
 +}
 +
++// The slot after, written while the switched-on share before is off. False: before is on again.
++static bool saveWhileOff(const ShareConfig& before, const ShareConfig& after) {
++    if (!shareTooLong(after).empty()) return false;   // refused before the connection is touched
++    if (!setShareEnabled(after.slot, false)) return false;
++    if (saveShare(after)) return true;
++    if (saveShare(before)) setShareEnabled(before.slot, true);
++    return false;
++}
++
 +bool saveShareEdit(const ShareConfig& before, const ShareConfig& after) {
 +    if (before.slot != after.slot) return false;
 +    if (!before.enabled || !connectionChanged(before, after)) return saveShare(after);
-+    if (!shareTooLong(after).empty()) return false;   // refused before the connection is touched
-+    setShareEnabled(after.slot, false);
-+    if (!saveShare(after)) {
-+        if (saveShare(before)) setShareEnabled(before.slot, true);
-+        return false;
-+    }
++    if (!saveWhileOff(before, after)) return false;
 +    if (shareProblem(after).empty()) setShareEnabled(after.slot, true);
 +    return true;
 +}
 +
-+void setShareEnabled(int slot, bool enabled) {
-+    if (slot < 1 || slot > kMaxShares) return;
++bool saveShareSwitchedOff(const ShareConfig& before, const ShareConfig& after) {
++    if (before.slot != after.slot) return false;
++    return before.enabled ? saveWhileOff(before, after) : saveShare(after);
++}
++
++ShareConfig newShare(int slot, ShareType type) {
++    ShareConfig c;
++    c.slot = slot;
++    c.type = type;
++    // One of the kMaxShares names after the slot's own is always free.
++    for (int n = 0; n <= kMaxShares; n++) {
++        c.name = "Share " + std::to_string(n == 0 ? slot : n);
++        if (otherShareNamed(c.name, slot, false) == 0) break;
++    }
++    return c;
++}
++
++bool sameSettings(const ShareConfig& a, const ShareConfig& b) {
++    return a.name == b.name && !connectionChanged(a, b);
++}
++
++std::string trimmed(const std::string& s) {
++    static const char kBlanks[] = " \t\r\n";
++    const size_t first = s.find_first_not_of(kBlanks);
++    if (first == std::string::npos) return std::string();
++    return s.substr(first, s.find_last_not_of(kBlanks) - first + 1);
++}
++
++bool parsePort(const std::string& text, int* port) {
++    int p = 0;
++    for (const char ch : trimmed(text)) {
++        if (ch < '0' || ch > '9') return false;
++        p = p * 10 + (ch - '0');
++        if (p > 65535) return false;
++    }
++    *port = p;
++    return true;
++}
++
++bool setShareEnabled(int slot, bool enabled) {
++    if (slot < 1 || slot > kMaxShares) return false;
 +    // The property is the whole mechanism: Android's init has an "on property:...enabled=1" trigger
 +    // per slot that starts or stops the daemon, and Linux's session watches the key. Nothing here
 +    // needs permission to control a service.
-+    setShareProp(slot, "enabled", enabled ? "1" : "0");
++    return setShareProp(slot, "enabled", enabled ? "1" : "0");
 +}
 +
 +void deleteShare(int slot) {
@@ -32060,10 +32103,10 @@ index 00000000000..8aa8e60d60e
 +}  // namespace nanoshare
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoShareConfig.h b/frameworks/base/cmds/gammaos-nano/NanoShareConfig.h
 new file mode 100644
-index 00000000000..9c2c319df77
+index 00000000000..e37d8e25af7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoShareConfig.h
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,193 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -32182,6 +32225,27 @@ index 00000000000..9c2c319df77
 +// share whose old settings cannot be put back either stays off.
 +bool saveShareEdit(const ShareConfig& before, const ShareConfig& after);
 +
++// Save an edit after which the share is not to come back by itself: a rename (its folder is its name) or
++// another type (the other fields were typed for the old one). A share that is switched on is switched off
++// first and stays off. False as in saveShareEdit: a share whose edit was not saved is on as it was.
++bool saveShareSwitchedOff(const ShareConfig& before, const ShareConfig& after);
++
++// What Add Share makes in a free slot: a share of this type named "Share <slot>", or the first such name no
++// other share has. Not stored yet.
++ShareConfig newShare(int slot, ShareType type);
++
++// Whether a and b are set up the same, name included (not whether they are on). A new share for which this
++// still holds against newShare() is one nobody typed anything into.
++bool sameSettings(const ShareConfig& a, const ShareConfig& b);
++
++// Text typed into a field, without the blanks around it: a server address with one is never found, and
++// nothing on the screen shows why. Not for a password.
++std::string trimmed(const std::string& s);
++
++// A port as typed: blank or 0 is the protocol's default (0). False, with *port as it was, for anything but
++// a number up to 65535, so that a slip is not stored as the default.
++bool parsePort(const std::string& text, int* port);
++
 +// Clear a slot completely, stopping its mount first.
 +void deleteShare(int slot);
 +
@@ -32193,8 +32257,8 @@ index 00000000000..9c2c319df77
 +int otherShareNamed(const std::string& name, int slot, bool onlyOn);
 +
 +// Set the enabled flag, which is what starts or stops the mount (init's trigger on Android,
-+// thimsy-session's key watch on Linux).
-+void setShareEnabled(int slot, bool enabled);
++// thimsy-session's key watch on Linux). False when it could not be written.
++bool setShareEnabled(int slot, bool enabled);
 +
 +// Where a share appears: the platform's mount root (ShareSecrets.h, /mnt/shares on both builds),
 +// then the share's name.
