@@ -200,13 +200,17 @@ Result upgrade(const Env& env) {
                && nanobios::appFileWrite(dir + "/" + kMeta, np.meta, env.run, env.root);
     };
     // The driver unpacked in dir has a release's meta.json but another library: one the user built from that
-    // release's source, not Thimsy's. (The new library beside the old meta.json is a run cut off part way; no
-    // library, or none that can be read, is not the user's.) Asked last: it reads the library, about 13 MB.
+    // release's source, not Thimsy's. (The new library beside the old meta.json is a run cut off part way; with
+    // no library there, it is put back.) Asked last: it reads the library, about 13 MB.
     auto usersBuild = [&](const std::string& dir) {
         std::string l;
-        if (!nanobios::appFileRead(dir + "/" + kLib, &l, env.root)
-            || shippedLib((uint32_t)crc32(0L, (const Bytef*)l.data(), (uInt)l.size()), np))
-            return false;
+        if (!nanobios::appFileRead(dir + "/" + kLib, &l, env.root)) {
+            // appFileRead takes no file of 64 MiB or more, as a build with its debug information can be.
+            if (!isFile(dir + "/" + kLib)) return false;
+            r.notes.push_back(dir + " has a library that could not be read: left as it is");
+            return true;
+        }
+        if (shippedLib((uint32_t)crc32(0L, (const Bytef*)l.data(), (uInt)l.size()), np)) return false;
         r.notes.push_back(dir + " has a library Thimsy never shipped: left as it is");
         return true;
     };

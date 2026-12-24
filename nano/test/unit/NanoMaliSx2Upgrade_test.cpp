@@ -626,6 +626,18 @@ TEST(MaliSx2Upgrade, AUsersOwnBuildOfAnEarlierReleaseStays) {
     EXPECT_EQ(zip, get(d.gpuDrivers() + "/malisx2-0.6.1.zip"));
     EXPECT_FALSE(exists(d.hakuxStore() + "/malisx2-0.7.1.zip"));
     EXPECT_FALSE(exists(d.gpuDrivers() + "/malisx2-0.7.1.zip"));
+    // Built with its debug information, so larger than Nano reads (64 MiB): left too.
+    const off_t big = (off_t)64 << 20;
+    for (const std::string& dir : {d.dolphin(), d.armsx2(kOldId), d.hakuxDrv()})
+        ASSERT_EQ(0, truncate((dir + "/libvulkan_malisx2.so").c_str(), big)) << dir;   // sparse: no real bytes written
+    EXPECT_EQ(Outcome::kNothing, d.run().outcome);
+    for (const std::string& dir : {d.dolphin(), d.armsx2(kOldId), d.hakuxDrv()}) {
+        struct stat st;
+        ASSERT_EQ(0, stat((dir + "/libvulkan_malisx2.so").c_str(), &st)) << dir;
+        EXPECT_EQ(big, st.st_size) << dir;
+        EXPECT_EQ(realMeta061(), get(dir + "/meta.json")) << dir;
+    }
+    EXPECT_EQ("malisx2-0.6.1.zip", get(d.hakuxDrv() + "/.hakux_package"));
     // The release's own library packed again with a changed meta.json: the user's too.
     zipAt(d.gpuDrivers() + "/malisx2-0.6.1.zip", metaOf("0.6.1+9fbc7da290"), kOldLib);
     EXPECT_EQ(Outcome::kNothing, d.run().outcome);
