@@ -1537,7 +1537,7 @@ index 00000000000..74ab4c5131c
 +SOFTWARE.
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/controllers/controllers.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/controllers/controllers.json
 new file mode 100644
-index 00000000000..6dc02c8317f
+index 00000000000..35e1da54ada
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/controllers/controllers.json
 @@ -0,0 +1,11870 @@
@@ -4621,7 +4621,7 @@ index 00000000000..6dc02c8317f
 +    },
 +    {
 +     "id": "dpad",
-+     "name": "Left D-Pad",
++     "name": "Left D-pad",
 +     "kind": "dpad",
 +     "x": 206.6,
 +     "y": 221.0,
@@ -4634,7 +4634,7 @@ index 00000000000..6dc02c8317f
 +    },
 +    {
 +     "id": "dpad-up",
-+     "name": "Left D-Pad Up",
++     "name": "Left D-pad Up",
 +     "kind": "dpad-dir",
 +     "x": 206.6,
 +     "y": 172.6,
@@ -4647,7 +4647,7 @@ index 00000000000..6dc02c8317f
 +    },
 +    {
 +     "id": "dpad-down",
-+     "name": "Left D-Pad Down",
++     "name": "Left D-pad Down",
 +     "kind": "dpad-dir",
 +     "x": 206.6,
 +     "y": 269.4,
@@ -4660,7 +4660,7 @@ index 00000000000..6dc02c8317f
 +    },
 +    {
 +     "id": "dpad-left",
-+     "name": "Left D-Pad Left",
++     "name": "Left D-pad Left",
 +     "kind": "dpad-dir",
 +     "x": 158.2,
 +     "y": 221.0,
@@ -4673,7 +4673,7 @@ index 00000000000..6dc02c8317f
 +    },
 +    {
 +     "id": "dpad-right",
-+     "name": "Left D-Pad Right",
++     "name": "Left D-pad Right",
 +     "kind": "dpad-dir",
 +     "x": 255.0,
 +     "y": 221.0,
@@ -4686,7 +4686,7 @@ index 00000000000..6dc02c8317f
 +    },
 +    {
 +     "id": "rpad",
-+     "name": "Right D-Pad",
++     "name": "Right D-pad",
 +     "kind": "dpad",
 +     "x": 793.4,
 +     "y": 221.0,
@@ -4699,7 +4699,7 @@ index 00000000000..6dc02c8317f
 +    },
 +    {
 +     "id": "rpad-up",
-+     "name": "Right D-Pad Up",
++     "name": "Right D-pad Up",
 +     "kind": "dpad-dir",
 +     "x": 793.4,
 +     "y": 172.6,
@@ -4712,7 +4712,7 @@ index 00000000000..6dc02c8317f
 +    },
 +    {
 +     "id": "rpad-down",
-+     "name": "Right D-Pad Down",
++     "name": "Right D-pad Down",
 +     "kind": "dpad-dir",
 +     "x": 793.4,
 +     "y": 269.4,
@@ -4725,7 +4725,7 @@ index 00000000000..6dc02c8317f
 +    },
 +    {
 +     "id": "rpad-left",
-+     "name": "Right D-Pad Left",
++     "name": "Right D-pad Left",
 +     "kind": "dpad-dir",
 +     "x": 745.0,
 +     "y": 221.0,
@@ -4738,7 +4738,7 @@ index 00000000000..6dc02c8317f
 +    },
 +    {
 +     "id": "rpad-right",
-+     "name": "Right D-Pad Right",
++     "name": "Right D-pad Right",
 +     "kind": "dpad-dir",
 +     "x": 841.8,
 +     "y": 221.0,
@@ -19267,7 +19267,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..9e59e6d4740 100644
+index 41460c4134e..1f2174030b2 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -1,4 +1,8 @@
@@ -20315,7 +20315,7 @@ index 41460c4134e..9e59e6d4740 100644
   "This Device": "هذا الجهاز",
   "This build does not include the Syncthing service.": "هذا الإصدار لا يتضمن خدمة Syncthing.",
   "Transferred": "المنقول",
-@@ -1822,82 +1756,2119 @@
+@@ -1822,82 +1756,2140 @@
   "{1} devices": "{1} أجهزة",
   "{1}, {2} files": "{1}، {2} ملفات",
   "Choose a folder on internal storage or on an SD card.": "اختر مجلداً في وحدة التخزين الداخلية أو على بطاقة SD.",
@@ -22486,6 +22486,27 @@ index 41460c4134e..9e59e6d4740 100644
 + "Nunchuk tilt back": "إمالة Nunchuk (للخلف)",
 + "Nunchuk tilt left": "إمالة Nunchuk (لليسار)",
 + "Nunchuk tilt right": "إمالة Nunchuk (لليمين)",
++ "Left D-pad": "D-Pad الأيسر",
++ "Right D-pad": "D-Pad الأيمن",
++ "Analog nub": "عصا تناظرية",
++ "Touch screen": "شاشة اللمس",
++ "Circle Pad": "Circle Pad",
++ "Capture": "لقطة شاشة",
++ "Left button": "الزر الأيسر",
++ "Right button": "الزر الأيمن",
++ "Upper left": "أعلى اليسار",
++ "Upper right": "أعلى اليمين",
++ "Lower left": "أسفل اليسار",
++ "Lower right": "أسفل اليمين",
++ "Left soft key": "المفتاح الأيسر",
++ "Right soft key": "المفتاح الأيمن",
++ "Stick / disc": "عصا / قرص",
++ "Wheel / middle": "العجلة / الأوسط",
++ "Upper fire": "إطلاق علوي",
++ "Lower fire": "إطلاق سفلي",
++ "Left fire": "إطلاق أيسر",
++ "Right fire": "إطلاق أيمن",
++ "Select (centre)": "اختيار (المركز)",
 + "It is still running.": "لا يزال قيد التشغيل.",
 + "Set an SSH password for root": "عيّن كلمة مرور SSH للمستخدم root",
 + "The password was not set; debugging stays off": "لم يتم تعيين كلمة المرور؛ يبقى التصحيح متوقفًا",
@@ -22499,10 +22520,10 @@ index 41460c4134e..9e59e6d4740 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..59cc3acf0e8
+index 00000000000..464e133e212
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3874 @@
+@@ -0,0 +1,3895 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne controller",
@@ -26366,6 +26387,27 @@ index 00000000000..59cc3acf0e8
 + "Nunchuk tilt back": "Vip Nunchuk (tilbage)",
 + "Nunchuk tilt left": "Vip Nunchuk (venstre)",
 + "Nunchuk tilt right": "Vip Nunchuk (højre)",
++ "Left D-pad": "Venstre D-Pad",
++ "Right D-pad": "Højre D-Pad",
++ "Analog nub": "Analog stick",
++ "Touch screen": "Touchskærm",
++ "Circle Pad": "Circle Pad",
++ "Capture": "Skærmbillede",
++ "Left button": "Venstre knap",
++ "Right button": "Højre knap",
++ "Upper left": "Øvre venstre",
++ "Upper right": "Øvre højre",
++ "Lower left": "Nedre venstre",
++ "Lower right": "Nedre højre",
++ "Left soft key": "Venstre valgtast",
++ "Right soft key": "Højre valgtast",
++ "Stick / disc": "Stick / skive",
++ "Wheel / middle": "Musehjul / midte",
++ "Upper fire": "Skyd øverst",
++ "Lower fire": "Skyd nederst",
++ "Left fire": "Skyd venstre",
++ "Right fire": "Skyd højre",
++ "Select (centre)": "Select (midten)",
 + "It is still running.": "Det kører stadig.",
 + "Set an SSH password for root": "Angiv en SSH-adgangskode til root",
 + "The password was not set; debugging stays off": "Adgangskoden blev ikke angivet; fejlfinding forbliver slået fra",
@@ -26378,7 +26420,7 @@ index 00000000000..59cc3acf0e8
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheden oprettede ikke forbindelse.\nTænd den med dens egen knap, og vælg Forbind igen.\nHvis den siden har været i parringstilstand, skal du slette den her og parre den igen."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..84893c701b5 100644
+index 807f860d69d..93592452554 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -1,4 +1,8 @@
@@ -27426,7 +27468,7 @@ index 807f860d69d..84893c701b5 100644
   "This Device": "Dieses Gerät",
   "This build does not include the Syncthing service.": "Dieser Build enthält den Syncthing-Dienst nicht.",
   "Transferred": "Übertragen",
-@@ -1820,82 +1754,2121 @@
+@@ -1820,82 +1754,2142 @@
   "{1} devices": "{1} Geräte",
   "{1}, {2} files": "{1}, {2} Dateien",
   "Choose a folder on internal storage or on an SD card.": "Wähle einen Ordner im internen Speicher oder auf einer SD-Karte.",
@@ -29599,6 +29641,27 @@ index 807f860d69d..84893c701b5 100644
 + "Nunchuk tilt back": "Nunchuk neigen (zurück)",
 + "Nunchuk tilt left": "Nunchuk neigen (links)",
 + "Nunchuk tilt right": "Nunchuk neigen (rechts)",
++ "Left D-pad": "Linkes D-Pad",
++ "Right D-pad": "Rechtes D-Pad",
++ "Analog nub": "Analogstick",
++ "Touch screen": "Touchscreen",
++ "Circle Pad": "Schiebepad",
++ "Capture": "Aufnahme",
++ "Left button": "Linke Taste",
++ "Right button": "Rechte Taste",
++ "Upper left": "Oben links",
++ "Upper right": "Oben rechts",
++ "Lower left": "Unten links",
++ "Lower right": "Unten rechts",
++ "Left soft key": "Linker Softkey",
++ "Right soft key": "Rechter Softkey",
++ "Stick / disc": "Stick / Scheibe",
++ "Wheel / middle": "Mausrad / Mitte",
++ "Upper fire": "Feuer oben",
++ "Lower fire": "Feuer unten",
++ "Left fire": "Feuer links",
++ "Right fire": "Feuer rechts",
++ "Select (centre)": "Auswählen (Mitte)",
 + "It is still running.": "Es läuft noch.",
 + "Set an SSH password for root": "SSH-Passwort für root festlegen",
 + "The password was not set; debugging stays off": "Das Passwort wurde nicht festgelegt; Debugging bleibt aus",
@@ -29612,10 +29675,10 @@ index 807f860d69d..84893c701b5 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..7dacbb2d792
+index 00000000000..b1467e92b76
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3874 @@
+@@ -0,0 +1,3895 @@
 +{
 + "Player %d": "Παίκτης %d",
 + "This controller": "Αυτό το χειριστήριο",
@@ -33479,6 +33542,27 @@ index 00000000000..7dacbb2d792
 + "Nunchuk tilt back": "Κλίση Nunchuk (πίσω)",
 + "Nunchuk tilt left": "Κλίση Nunchuk (αριστερά)",
 + "Nunchuk tilt right": "Κλίση Nunchuk (δεξιά)",
++ "Left D-pad": "Αριστερό D-Pad",
++ "Right D-pad": "Δεξί D-Pad",
++ "Analog nub": "Αναλογικός μοχλός",
++ "Touch screen": "Οθόνη αφής",
++ "Circle Pad": "Circle Pad",
++ "Capture": "Στιγμιότυπο",
++ "Left button": "Αριστερό κουμπί",
++ "Right button": "Δεξί κουμπί",
++ "Upper left": "Πάνω αριστερά",
++ "Upper right": "Πάνω δεξιά",
++ "Lower left": "Κάτω αριστερά",
++ "Lower right": "Κάτω δεξιά",
++ "Left soft key": "Αριστερό softkey",
++ "Right soft key": "Δεξί softkey",
++ "Stick / disc": "Μοχλός / δίσκος",
++ "Wheel / middle": "Ροδέλα / μεσαίο",
++ "Upper fire": "Βολή πάνω",
++ "Lower fire": "Βολή κάτω",
++ "Left fire": "Βολή αριστερά",
++ "Right fire": "Βολή δεξιά",
++ "Select (centre)": "Select (κέντρο)",
 + "It is still running.": "Εξακολουθεί να εκτελείται.",
 + "Set an SSH password for root": "Ορίστε κωδικό SSH για τον root",
 + "The password was not set; debugging stays off": "Ο κωδικός δεν ορίστηκε· ο εντοπισμός σφαλμάτων παραμένει ανενεργός",
@@ -33491,7 +33575,7 @@ index 00000000000..7dacbb2d792
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Η συσκευή δεν συνδέθηκε.\nΕνεργοποιήστε την με το δικό της κουμπί και επιλέξτε ξανά Σύνδεση.\nΑν στο μεταξύ μπήκε σε λειτουργία σύζευξης, διαγράψτε την εδώ και κάντε ξανά σύζευξη."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..23b0ea305f2 100644
+index 8735fdbe40f..0033168b972 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -1,4 +1,8 @@
@@ -34570,7 +34654,7 @@ index 8735fdbe40f..23b0ea305f2 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilación no incluye el servicio Syncthing.",
   "Transferred": "Transferido",
-@@ -1834,82 +1754,2121 @@
+@@ -1834,82 +1754,2142 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} archivos",
   "Choose a folder on internal storage or on an SD card.": "Elige una carpeta en el almacenamiento interno o en una tarjeta SD.",
@@ -36743,6 +36827,27 @@ index 8735fdbe40f..23b0ea305f2 100644
 + "Nunchuk tilt back": "Inclinar Nunchuk (atrás)",
 + "Nunchuk tilt left": "Inclinar Nunchuk (izquierda)",
 + "Nunchuk tilt right": "Inclinar Nunchuk (derecha)",
++ "Left D-pad": "Cruceta izquierda",
++ "Right D-pad": "Cruceta derecha",
++ "Analog nub": "Stick analógico",
++ "Touch screen": "Pantalla táctil",
++ "Circle Pad": "Botón deslizante",
++ "Capture": "Captura",
++ "Left button": "Botón izquierdo",
++ "Right button": "Botón derecho",
++ "Upper left": "Arriba izquierda",
++ "Upper right": "Arriba derecha",
++ "Lower left": "Abajo izquierda",
++ "Lower right": "Abajo derecha",
++ "Left soft key": "Softkey izquierda",
++ "Right soft key": "Softkey derecha",
++ "Stick / disc": "Stick / disco",
++ "Wheel / middle": "Rueda / central",
++ "Upper fire": "Disparo superior",
++ "Lower fire": "Disparo inferior",
++ "Left fire": "Disparo izquierdo",
++ "Right fire": "Disparo derecho",
++ "Select (centre)": "Seleccionar (centro)",
 + "It is still running.": "Sigue en ejecución.",
 + "Set an SSH password for root": "Establece una contraseña SSH para root",
 + "The password was not set; debugging stays off": "No se estableció la contraseña; la depuración sigue desactivada",
@@ -36756,10 +36861,10 @@ index 8735fdbe40f..23b0ea305f2 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..167f37c9bdc
+index 00000000000..56e715ba47c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3874 @@
+@@ -0,0 +1,3895 @@
 +{
 + "Player %d": "Pelaaja %d",
 + "This controller": "Tämä ohjain",
@@ -40623,6 +40728,27 @@ index 00000000000..167f37c9bdc
 + "Nunchuk tilt back": "Nunchukin kallistus (taakse)",
 + "Nunchuk tilt left": "Nunchukin kallistus (vasemmalle)",
 + "Nunchuk tilt right": "Nunchukin kallistus (oikealle)",
++ "Left D-pad": "Vasen D-Pad",
++ "Right D-pad": "Oikea D-Pad",
++ "Analog nub": "Analoginen sauva",
++ "Touch screen": "Kosketusnäyttö",
++ "Circle Pad": "Circle Pad",
++ "Capture": "Kuvakaappaus",
++ "Left button": "Vasen painike",
++ "Right button": "Oikea painike",
++ "Upper left": "Vasen ylä",
++ "Upper right": "Oikea ylä",
++ "Lower left": "Vasen ala",
++ "Lower right": "Oikea ala",
++ "Left soft key": "Vasen softkey",
++ "Right soft key": "Oikea softkey",
++ "Stick / disc": "Sauva / kiekko",
++ "Wheel / middle": "Rulla / keski",
++ "Upper fire": "Tuli ylä",
++ "Lower fire": "Tuli ala",
++ "Left fire": "Tuli vasen",
++ "Right fire": "Tuli oikea",
++ "Select (centre)": "Valitse (keskellä)",
 + "It is still running.": "Se on yhä käynnissä.",
 + "Set an SSH password for root": "Aseta SSH-salasana root-käyttäjälle",
 + "The password was not set; debugging stays off": "Salasanaa ei asetettu; virheenkorjaus pysyy pois päältä",
@@ -40635,7 +40761,7 @@ index 00000000000..167f37c9bdc
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Laite ei muodostanut yhteyttä.\nKytke se päälle sen omalla painikkeella ja valitse uudelleen Yhdistä.\nJos se on sen jälkeen ollut pariliitostilassa, poista se täältä ja muodosta pariliitos uudelleen."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..e3370b5951d 100644
+index 0ced4d0cba7..02d6f5333b3 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -1,4 +1,8 @@
@@ -41684,7 +41810,7 @@ index 0ced4d0cba7..e3370b5951d 100644
   "This Device": "Cet appareil",
   "This build does not include the Syncthing service.": "Cette version n'inclut pas le service Syncthing.",
   "Transferred": "Transféré",
-@@ -1820,82 +1754,2121 @@
+@@ -1820,82 +1754,2142 @@
   "{1} devices": "{1} appareils",
   "{1}, {2} files": "{1}, {2} fichiers",
   "Choose a folder on internal storage or on an SD card.": "Choisissez un dossier sur le stockage interne ou sur une carte SD.",
@@ -43857,6 +43983,27 @@ index 0ced4d0cba7..e3370b5951d 100644
 + "Nunchuk tilt back": "Incliner le Nunchuk (arrière)",
 + "Nunchuk tilt left": "Incliner le Nunchuk (gauche)",
 + "Nunchuk tilt right": "Incliner le Nunchuk (droite)",
++ "Left D-pad": "D-Pad gauche",
++ "Right D-pad": "D-Pad droit",
++ "Analog nub": "Stick analogique",
++ "Touch screen": "Écran tactile",
++ "Circle Pad": "Pad circulaire",
++ "Capture": "Capture",
++ "Left button": "Bouton gauche",
++ "Right button": "Bouton droit",
++ "Upper left": "Haut gauche",
++ "Upper right": "Haut droite",
++ "Lower left": "Bas gauche",
++ "Lower right": "Bas droite",
++ "Left soft key": "Softkey gauche",
++ "Right soft key": "Softkey droite",
++ "Stick / disc": "Stick / disque",
++ "Wheel / middle": "Molette / milieu",
++ "Upper fire": "Tir haut",
++ "Lower fire": "Tir bas",
++ "Left fire": "Tir gauche",
++ "Right fire": "Tir droit",
++ "Select (centre)": "Sélectionner (centre)",
 + "It is still running.": "Toujours en cours d'exécution.",
 + "Set an SSH password for root": "Définir un mot de passe SSH pour root",
 + "The password was not set; debugging stays off": "Le mot de passe n'a pas été défini ; le débogage reste désactivé",
@@ -43870,10 +44017,10 @@ index 0ced4d0cba7..e3370b5951d 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..2b558117e5e
+index 00000000000..3aa31721811
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3874 @@
+@@ -0,0 +1,3895 @@
 +{
 + "Player %d": "שחקן %d",
 + "This controller": "הבקר הזה",
@@ -47737,6 +47884,27 @@ index 00000000000..2b558117e5e
 + "Nunchuk tilt back": "הטיית Nunchuk (אחורה)",
 + "Nunchuk tilt left": "הטיית Nunchuk (שמאלה)",
 + "Nunchuk tilt right": "הטיית Nunchuk (ימינה)",
++ "Left D-pad": "D-Pad שמאלי",
++ "Right D-pad": "D-Pad ימני",
++ "Analog nub": "מקל אנלוגי",
++ "Touch screen": "מסך מגע",
++ "Circle Pad": "Circle Pad",
++ "Capture": "צילום מסך",
++ "Left button": "כפתור שמאלי",
++ "Right button": "כפתור ימני",
++ "Upper left": "למעלה משמאל",
++ "Upper right": "למעלה מימין",
++ "Lower left": "למטה משמאל",
++ "Lower right": "למטה מימין",
++ "Left soft key": "מקש בחירה שמאלי",
++ "Right soft key": "מקש בחירה ימני",
++ "Stick / disc": "סטיק / דיסק",
++ "Wheel / middle": "גלגלת / אמצעי",
++ "Upper fire": "ירי עליון",
++ "Lower fire": "ירי תחתון",
++ "Left fire": "ירי שמאלי",
++ "Right fire": "ירי ימני",
++ "Select (centre)": "Select (מרכז)",
 + "It is still running.": "עדיין פועל.",
 + "Set an SSH password for root": "הגדר סיסמת SSH עבור root",
 + "The password was not set; debugging stays off": "הסיסמה לא הוגדרה; ניפוי הבאגים נשאר כבוי",

@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..a19b904da2d 100644
+index fabc43cd0d8..62eb143ba96 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -1,4 +1,8 @@
@@ -1067,7 +1067,7 @@ index fabc43cd0d8..a19b904da2d 100644
   "This Device": "Questo dispositivo",
   "This build does not include the Syncthing service.": "Questa build non include il servizio Syncthing.",
   "Transferred": "Trasferito",
-@@ -1827,82 +1754,2121 @@
+@@ -1827,82 +1754,2142 @@
   "{1} devices": "{1} dispositivi",
   "{1}, {2} files": "{1}, {2} file",
   "Choose a folder on internal storage or on an SD card.": "Scegli una cartella nella memoria interna o su una scheda SD.",
@@ -3240,6 +3240,27 @@ index fabc43cd0d8..a19b904da2d 100644
 + "Nunchuk tilt back": "Inclina Nunchuk (indietro)",
 + "Nunchuk tilt left": "Inclina Nunchuk (sinistra)",
 + "Nunchuk tilt right": "Inclina Nunchuk (destra)",
++ "Left D-pad": "D-Pad sinistro",
++ "Right D-pad": "D-Pad destro",
++ "Analog nub": "Stick analogico",
++ "Touch screen": "Touchscreen",
++ "Circle Pad": "Pad scorrevole",
++ "Capture": "Cattura",
++ "Left button": "Tasto sinistro",
++ "Right button": "Tasto destro",
++ "Upper left": "Alto sinistra",
++ "Upper right": "Alto destra",
++ "Lower left": "Basso sinistra",
++ "Lower right": "Basso destra",
++ "Left soft key": "Softkey sinistro",
++ "Right soft key": "Softkey destro",
++ "Stick / disc": "Stick / disco",
++ "Wheel / middle": "Rotella / centrale",
++ "Upper fire": "Fuoco superiore",
++ "Lower fire": "Fuoco inferiore",
++ "Left fire": "Fuoco sinistro",
++ "Right fire": "Fuoco destro",
++ "Select (centre)": "Select (centro)",
 + "It is still running.": "È ancora in esecuzione.",
 + "Set an SSH password for root": "Imposta una password SSH per root",
 + "The password was not set; debugging stays off": "La password non è stata impostata; il debug resta disattivato",
@@ -3252,7 +3273,7 @@ index fabc43cd0d8..a19b904da2d 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Il dispositivo non si è connesso.\nAccendilo con il suo pulsante e seleziona di nuovo Connetti.\nSe nel frattempo è stato messo in modalità di associazione, eliminalo qui e associalo di nuovo."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..4deee21b9d1 100644
+index 727476b8ab2..b068c00719a 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -1,4 +1,8 @@
@@ -4300,7 +4321,7 @@ index 727476b8ab2..4deee21b9d1 100644
   "This Device": "このデバイス",
   "This build does not include the Syncthing service.": "このビルドには Syncthing サービスが含まれていません。",
   "Transferred": "転送量",
-@@ -1820,82 +1754,2121 @@
+@@ -1820,82 +1754,2142 @@
   "{1} devices": "{1} 台のデバイス",
   "{1}, {2} files": "{1}、{2} ファイル",
   "Choose a folder on internal storage or on an SD card.": "内部ストレージまたは SD カード上のフォルダーを選んでください。",
@@ -6473,6 +6494,27 @@ index 727476b8ab2..4deee21b9d1 100644
 + "Nunchuk tilt back": "ヌンチャクの傾き (後ろ)",
 + "Nunchuk tilt left": "ヌンチャクの傾き (左)",
 + "Nunchuk tilt right": "ヌンチャクの傾き (右)",
++ "Left D-pad": "左十字キー",
++ "Right D-pad": "右十字キー",
++ "Analog nub": "アナログスティック",
++ "Touch screen": "タッチスクリーン",
++ "Circle Pad": "スライドパッド",
++ "Capture": "キャプチャー",
++ "Left button": "左ボタン",
++ "Right button": "右ボタン",
++ "Upper left": "左上",
++ "Upper right": "右上",
++ "Lower left": "左下",
++ "Lower right": "右下",
++ "Left soft key": "左ソフトキー",
++ "Right soft key": "右ソフトキー",
++ "Stick / disc": "スティック / ディスク",
++ "Wheel / middle": "ホイール / 中央",
++ "Upper fire": "上ファイア",
++ "Lower fire": "下ファイア",
++ "Left fire": "左ファイア",
++ "Right fire": "右ファイア",
++ "Select (centre)": "選択 (中央)",
 + "It is still running.": "まだ実行中です。",
 + "Set an SSH password for root": "root の SSH パスワードを設定",
 + "The password was not set; debugging stays off": "パスワードは設定されませんでした。デバッグはオフのままです",
@@ -6485,7 +6527,7 @@ index 727476b8ab2..4deee21b9d1 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "デバイスは接続されませんでした。\nデバイス本体のボタンで電源を入れて、もう一度「接続」を選択してください。\nその後ペアリングモードにした場合は、ここで削除してからもう一度ペアリングしてください。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..9551398adc5 100644
+index 88e9a1716f1..cad51302849 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -1,4 +1,8 @@
@@ -7533,7 +7575,7 @@ index 88e9a1716f1..9551398adc5 100644
   "This Device": "이 기기",
   "This build does not include the Syncthing service.": "이 빌드에는 Syncthing 서비스가 포함되어 있지 않습니다.",
   "Transferred": "전송량",
-@@ -1820,82 +1754,2121 @@
+@@ -1820,82 +1754,2142 @@
   "{1} devices": "기기 {1}대",
   "{1}, {2} files": "{1}, 파일 {2}개",
   "Choose a folder on internal storage or on an SD card.": "내부 저장소 또는 SD 카드의 폴더를 선택하세요.",
@@ -9706,6 +9748,27 @@ index 88e9a1716f1..9551398adc5 100644
 + "Nunchuk tilt back": "눈차크 기울이기 (뒤)",
 + "Nunchuk tilt left": "눈차크 기울이기 (왼쪽)",
 + "Nunchuk tilt right": "눈차크 기울이기 (오른쪽)",
++ "Left D-pad": "왼쪽 D-Pad",
++ "Right D-pad": "오른쪽 D-Pad",
++ "Analog nub": "아날로그 스틱",
++ "Touch screen": "터치스크린",
++ "Circle Pad": "슬라이드 패드",
++ "Capture": "캡처",
++ "Left button": "왼쪽 버튼",
++ "Right button": "오른쪽 버튼",
++ "Upper left": "왼쪽 위",
++ "Upper right": "오른쪽 위",
++ "Lower left": "왼쪽 아래",
++ "Lower right": "오른쪽 아래",
++ "Left soft key": "왼쪽 소프트키",
++ "Right soft key": "오른쪽 소프트키",
++ "Stick / disc": "스틱 / 디스크",
++ "Wheel / middle": "휠 / 가운데",
++ "Upper fire": "위쪽 발사",
++ "Lower fire": "아래쪽 발사",
++ "Left fire": "왼쪽 발사",
++ "Right fire": "오른쪽 발사",
++ "Select (centre)": "선택 (중앙)",
 + "It is still running.": "아직 실행 중입니다.",
 + "Set an SSH password for root": "root의 SSH 비밀번호 설정",
 + "The password was not set; debugging stays off": "비밀번호가 설정되지 않았습니다. 디버깅은 꺼진 상태로 유지됩니다",
@@ -9719,10 +9782,10 @@ index 88e9a1716f1..9551398adc5 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..a7290f48a7f
+index 00000000000..76897248d7b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3874 @@
+@@ -0,0 +1,3895 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne kontrolleren",
@@ -13586,6 +13649,27 @@ index 00000000000..a7290f48a7f
 + "Nunchuk tilt back": "Vipp Nunchuk (tilbake)",
 + "Nunchuk tilt left": "Vipp Nunchuk (venstre)",
 + "Nunchuk tilt right": "Vipp Nunchuk (høyre)",
++ "Left D-pad": "Venstre D-Pad",
++ "Right D-pad": "Høyre D-Pad",
++ "Analog nub": "Analog spak",
++ "Touch screen": "Berøringsskjerm",
++ "Circle Pad": "Circle Pad",
++ "Capture": "Skjermbilde",
++ "Left button": "Venstre knapp",
++ "Right button": "Høyre knapp",
++ "Upper left": "Øvre venstre",
++ "Upper right": "Øvre høyre",
++ "Lower left": "Nedre venstre",
++ "Lower right": "Nedre høyre",
++ "Left soft key": "Venstre valgtast",
++ "Right soft key": "Høyre valgtast",
++ "Stick / disc": "Stikke / skive",
++ "Wheel / middle": "Musehjul / midt",
++ "Upper fire": "Skyt øverst",
++ "Lower fire": "Skyt nederst",
++ "Left fire": "Skyt venstre",
++ "Right fire": "Skyt høyre",
++ "Select (centre)": "Select (midten)",
 + "It is still running.": "Det kjører fortsatt.",
 + "Set an SSH password for root": "Angi et SSH-passord for root",
 + "The password was not set; debugging stays off": "Passordet ble ikke angitt; feilsøking forblir av",
@@ -13598,7 +13682,7 @@ index 00000000000..a7290f48a7f
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheten koblet seg ikke til.\nSlå den på med dens egen knapp, og velg Koble til på nytt.\nHvis den har vært i paringsmodus siden, sletter du den her og parer den på nytt."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..bf47665dad9 100644
+index 4b29a41811b..53be9905416 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -1,4 +1,8 @@
@@ -14646,7 +14730,7 @@ index 4b29a41811b..bf47665dad9 100644
   "This Device": "Dit apparaat",
   "This build does not include the Syncthing service.": "Deze build bevat de Syncthing-service niet.",
   "Transferred": "Overgedragen",
-@@ -1820,82 +1754,2121 @@
+@@ -1820,82 +1754,2142 @@
   "{1} devices": "{1} apparaten",
   "{1}, {2} files": "{1}, {2} bestanden",
   "Choose a folder on internal storage or on an SD card.": "Kies een map op de interne opslag of op een SD-kaart.",
@@ -16819,6 +16903,27 @@ index 4b29a41811b..bf47665dad9 100644
 + "Nunchuk tilt back": "Nunchuk kantelen (achteruit)",
 + "Nunchuk tilt left": "Nunchuk kantelen (links)",
 + "Nunchuk tilt right": "Nunchuk kantelen (rechts)",
++ "Left D-pad": "Linker D-Pad",
++ "Right D-pad": "Rechter D-Pad",
++ "Analog nub": "Analoge stick",
++ "Touch screen": "Aanraakscherm",
++ "Circle Pad": "Schuifpad",
++ "Capture": "Opname",
++ "Left button": "Linkerknop",
++ "Right button": "Rechterknop",
++ "Upper left": "Linksboven",
++ "Upper right": "Rechtsboven",
++ "Lower left": "Linksonder",
++ "Lower right": "Rechtsonder",
++ "Left soft key": "Linker softkey",
++ "Right soft key": "Rechter softkey",
++ "Stick / disc": "Stick / schijf",
++ "Wheel / middle": "Muiswiel / midden",
++ "Upper fire": "Vuur boven",
++ "Lower fire": "Vuur onder",
++ "Left fire": "Vuur links",
++ "Right fire": "Vuur rechts",
++ "Select (centre)": "Selecteren (midden)",
 + "It is still running.": "Het draait nog.",
 + "Set an SSH password for root": "Stel een SSH-wachtwoord in voor root",
 + "The password was not set; debugging stays off": "Het wachtwoord is niet ingesteld; foutopsporing blijft uit",
@@ -16831,7 +16936,7 @@ index 4b29a41811b..bf47665dad9 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Het apparaat heeft geen verbinding gemaakt.\nZet het aan met de eigen knop en selecteer opnieuw Verbinden.\nAls het intussen in de koppelingsmodus is gezet, verwijder het dan hier en koppel het opnieuw."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..80de3a244bc 100644
+index 15afaff1086..70e741f1b8c 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -1,4 +1,8 @@
@@ -17880,7 +17985,7 @@ index 15afaff1086..80de3a244bc 100644
   "This Device": "To urządzenie",
   "This build does not include the Syncthing service.": "Ta kompilacja nie zawiera usługi Syncthing.",
   "Transferred": "Przesłano",
-@@ -1820,82 +1754,2121 @@
+@@ -1820,82 +1754,2142 @@
   "{1} devices": "{1} urządzeń",
   "{1}, {2} files": "{1}, {2} plików",
   "Choose a folder on internal storage or on an SD card.": "Wybierz folder w pamięci wewnętrznej lub na karcie SD.",
@@ -20053,6 +20158,27 @@ index 15afaff1086..80de3a244bc 100644
 + "Nunchuk tilt back": "Przechylenie Nunchuka (do tyłu)",
 + "Nunchuk tilt left": "Przechylenie Nunchuka (w lewo)",
 + "Nunchuk tilt right": "Przechylenie Nunchuka (w prawo)",
++ "Left D-pad": "Lewy D-Pad",
++ "Right D-pad": "Prawy D-Pad",
++ "Analog nub": "Joystick analogowy",
++ "Touch screen": "Ekran dotykowy",
++ "Circle Pad": "Circle Pad",
++ "Capture": "Zrzut ekranu",
++ "Left button": "Lewy przycisk",
++ "Right button": "Prawy przycisk",
++ "Upper left": "Lewy górny",
++ "Upper right": "Prawy górny",
++ "Lower left": "Lewy dolny",
++ "Lower right": "Prawy dolny",
++ "Left soft key": "Lewy softkey",
++ "Right soft key": "Prawy softkey",
++ "Stick / disc": "Gałka / dysk",
++ "Wheel / middle": "Kółko / środkowy",
++ "Upper fire": "Ogień górny",
++ "Lower fire": "Ogień dolny",
++ "Left fire": "Ogień lewy",
++ "Right fire": "Ogień prawy",
++ "Select (centre)": "Select (środek)",
 + "It is still running.": "Nadal działa.",
 + "Set an SSH password for root": "Ustaw hasło SSH dla użytkownika root",
 + "The password was not set; debugging stays off": "Hasło nie zostało ustawione; debugowanie pozostaje wyłączone",
@@ -20065,7 +20191,7 @@ index 15afaff1086..80de3a244bc 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Urządzenie nie połączyło się.\nWłącz je jego własnym przyciskiem i ponownie wybierz Połącz.\nJeśli od tego czasu było w trybie parowania, usuń je tutaj i sparuj ponownie."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..96afa816ce5 100644
+index 319c4a507b1..e65a7c652da 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -1,4 +1,8 @@
@@ -21113,7 +21239,7 @@ index 319c4a507b1..96afa816ce5 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilação não inclui o serviço Syncthing.",
   "Transferred": "Transferido",
-@@ -1820,82 +1754,2121 @@
+@@ -1820,82 +1754,2142 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} ficheiros",
   "Choose a folder on internal storage or on an SD card.": "Escolha uma pasta no armazenamento interno ou num cartão SD.",
@@ -23286,6 +23412,27 @@ index 319c4a507b1..96afa816ce5 100644
 + "Nunchuk tilt back": "Inclinar Nunchuk (trás)",
 + "Nunchuk tilt left": "Inclinar Nunchuk (esquerda)",
 + "Nunchuk tilt right": "Inclinar Nunchuk (direita)",
++ "Left D-pad": "D-Pad esquerdo",
++ "Right D-pad": "D-Pad direito",
++ "Analog nub": "Analógico",
++ "Touch screen": "Tela de toque",
++ "Circle Pad": "Botão Deslizante",
++ "Capture": "Captura",
++ "Left button": "Botão esquerdo",
++ "Right button": "Botão direito",
++ "Upper left": "Superior esquerdo",
++ "Upper right": "Superior direito",
++ "Lower left": "Inferior esquerdo",
++ "Lower right": "Inferior direito",
++ "Left soft key": "Softkey esquerda",
++ "Right soft key": "Softkey direita",
++ "Stick / disc": "Analógico / disco",
++ "Wheel / middle": "Roda / meio",
++ "Upper fire": "Tiro superior",
++ "Lower fire": "Tiro inferior",
++ "Left fire": "Tiro esquerdo",
++ "Right fire": "Tiro direito",
++ "Select (centre)": "Selecionar (centro)",
 + "It is still running.": "Ainda está em execução.",
 + "Set an SSH password for root": "Definir uma senha SSH para root",
 + "The password was not set; debugging stays off": "A senha não foi definida; a depuração continua desligada",
@@ -23298,7 +23445,7 @@ index 319c4a507b1..96afa816ce5 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "O dispositivo não se conectou.\nLigue-o com o próprio botão e selecione Conectar novamente.\nSe ele foi colocado em modo de pareamento desde então, exclua-o aqui e pareie-o novamente."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..d70f91391dd 100644
+index 82805fed7da..ab704003dc9 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -1,4 +1,8 @@
@@ -24346,7 +24493,7 @@ index 82805fed7da..d70f91391dd 100644
   "This Device": "Это устройство",
   "This build does not include the Syncthing service.": "Эта сборка не содержит службу Syncthing.",
   "Transferred": "Передано",
-@@ -1820,82 +1754,2121 @@
+@@ -1820,82 +1754,2142 @@
   "{1} devices": "{1} устройств",
   "{1}, {2} files": "{1}, файлов: {2}",
   "Choose a folder on internal storage or on an SD card.": "Выберите папку во внутренней памяти или на SD-карте.",
@@ -26519,6 +26666,27 @@ index 82805fed7da..d70f91391dd 100644
 + "Nunchuk tilt back": "Наклон нунчака (назад)",
 + "Nunchuk tilt left": "Наклон нунчака (влево)",
 + "Nunchuk tilt right": "Наклон нунчака (вправо)",
++ "Left D-pad": "Левый D-Pad",
++ "Right D-pad": "Правый D-Pad",
++ "Analog nub": "Аналоговый стик",
++ "Touch screen": "Сенсорный экран",
++ "Circle Pad": "Circle Pad",
++ "Capture": "Скриншот",
++ "Left button": "Левая кнопка",
++ "Right button": "Правая кнопка",
++ "Upper left": "Верхняя левая",
++ "Upper right": "Верхняя правая",
++ "Lower left": "Нижняя левая",
++ "Lower right": "Нижняя правая",
++ "Left soft key": "Левый софткей",
++ "Right soft key": "Правый софткей",
++ "Stick / disc": "Стик / диск",
++ "Wheel / middle": "Колесо / средняя",
++ "Upper fire": "Огонь сверху",
++ "Lower fire": "Огонь снизу",
++ "Left fire": "Огонь слева",
++ "Right fire": "Огонь справа",
++ "Select (centre)": "Select (центр)",
 + "It is still running.": "Всё ещё работает.",
 + "Set an SSH password for root": "Задайте пароль SSH для root",
 + "The password was not set; debugging stays off": "Пароль не задан; отладка остаётся выключенной",
@@ -26532,10 +26700,10 @@ index 82805fed7da..d70f91391dd 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..9edc8ba03ef
+index 00000000000..5472f213f7c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3874 @@
+@@ -0,0 +1,3895 @@
 +{
 + "Player %d": "Spelare %d",
 + "This controller": "Den här handkontrollen",
@@ -30399,6 +30567,27 @@ index 00000000000..9edc8ba03ef
 + "Nunchuk tilt back": "Luta Nunchuk (bakåt)",
 + "Nunchuk tilt left": "Luta Nunchuk (vänster)",
 + "Nunchuk tilt right": "Luta Nunchuk (höger)",
++ "Left D-pad": "Vänster D-Pad",
++ "Right D-pad": "Höger D-Pad",
++ "Analog nub": "Analog spak",
++ "Touch screen": "Pekskärm",
++ "Circle Pad": "Circle Pad",
++ "Capture": "Skärmdump",
++ "Left button": "Vänster knapp",
++ "Right button": "Höger knapp",
++ "Upper left": "Övre vänster",
++ "Upper right": "Övre höger",
++ "Lower left": "Nedre vänster",
++ "Lower right": "Nedre höger",
++ "Left soft key": "Vänster valknapp",
++ "Right soft key": "Höger valknapp",
++ "Stick / disc": "Spak / skiva",
++ "Wheel / middle": "Mushjul / mitten",
++ "Upper fire": "Eld övre",
++ "Lower fire": "Eld nedre",
++ "Left fire": "Eld vänster",
++ "Right fire": "Eld höger",
++ "Select (centre)": "Select (mitten)",
 + "It is still running.": "Det körs fortfarande.",
 + "Set an SSH password for root": "Ange ett SSH-lösenord för root",
 + "The password was not set; debugging stays off": "Lösenordet angavs inte; felsökning förblir avstängd",
@@ -30412,10 +30601,10 @@ index 00000000000..9edc8ba03ef
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..ddb174a6c5c
+index 00000000000..c64a04174e7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3874 @@
+@@ -0,0 +1,3895 @@
 +{
 + "Player %d": "ผู้เล่น %d",
 + "This controller": "คอนโทรลเลอร์ตัวนี้",
@@ -34279,6 +34468,27 @@ index 00000000000..ddb174a6c5c
 + "Nunchuk tilt back": "เอียง Nunchuk (ถอยหลัง)",
 + "Nunchuk tilt left": "เอียง Nunchuk (ซ้าย)",
 + "Nunchuk tilt right": "เอียง Nunchuk (ขวา)",
++ "Left D-pad": "D-Pad ด้านซ้าย",
++ "Right D-pad": "D-Pad ด้านขวา",
++ "Analog nub": "ก้านอนาล็อก",
++ "Touch screen": "หน้าจอสัมผัส",
++ "Circle Pad": "Circle Pad",
++ "Capture": "ภาพหน้าจอ",
++ "Left button": "ปุ่มซ้าย",
++ "Right button": "ปุ่มขวา",
++ "Upper left": "บนซ้าย",
++ "Upper right": "บนขวา",
++ "Lower left": "ล่างซ้าย",
++ "Lower right": "ล่างขวา",
++ "Left soft key": "ปุ่มเลือกซ้าย",
++ "Right soft key": "ปุ่มเลือกขวา",
++ "Stick / disc": "สติก / แป้นกลม",
++ "Wheel / middle": "ล้อเมาส์ / กลาง",
++ "Upper fire": "ยิงบน",
++ "Lower fire": "ยิงล่าง",
++ "Left fire": "ยิงซ้าย",
++ "Right fire": "ยิงขวา",
++ "Select (centre)": "Select (กลาง)",
 + "It is still running.": "ยังทำงานอยู่",
 + "Set an SSH password for root": "ตั้งรหัสผ่าน SSH สำหรับ root",
 + "The password was not set; debugging stays off": "ไม่ได้ตั้งรหัสผ่าน การดีบักยังคงปิดอยู่",

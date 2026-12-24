@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..4d9b39014df 100644
+index 858e735ad3e..c6ed39998e0 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -1,4 +1,8 @@
@@ -1047,7 +1047,7 @@ index 858e735ad3e..4d9b39014df 100644
   "This Device": "Bu Cihaz",
   "This build does not include the Syncthing service.": "Bu derleme Syncthing hizmetini içermiyor.",
   "Transferred": "Aktarılan",
-@@ -1820,82 +1754,2121 @@
+@@ -1820,82 +1754,2142 @@
   "{1} devices": "{1} cihaz",
   "{1}, {2} files": "{1}, {2} dosya",
   "Choose a folder on internal storage or on an SD card.": "Dahili depolamada veya bir SD kartta bir klasör seçin.",
@@ -3220,6 +3220,27 @@ index 858e735ad3e..4d9b39014df 100644
 + "Nunchuk tilt back": "Nunchuk eğme (geri)",
 + "Nunchuk tilt left": "Nunchuk eğme (sola)",
 + "Nunchuk tilt right": "Nunchuk eğme (sağa)",
++ "Left D-pad": "Sol D-Tuş",
++ "Right D-pad": "Sağ D-Tuş",
++ "Analog nub": "Analog çubuk",
++ "Touch screen": "Dokunmatik ekran",
++ "Circle Pad": "Circle Pad",
++ "Capture": "Ekran görüntüsü",
++ "Left button": "Sol düğme",
++ "Right button": "Sağ düğme",
++ "Upper left": "Sol üst",
++ "Upper right": "Sağ üst",
++ "Lower left": "Sol alt",
++ "Lower right": "Sağ alt",
++ "Left soft key": "Sol seçim tuşu",
++ "Right soft key": "Sağ seçim tuşu",
++ "Stick / disc": "Çubuk / disk",
++ "Wheel / middle": "Tekerlek / orta",
++ "Upper fire": "Üst ateş",
++ "Lower fire": "Alt ateş",
++ "Left fire": "Sol ateş",
++ "Right fire": "Sağ ateş",
++ "Select (centre)": "Seç (orta)",
 + "It is still running.": "Hâlâ çalışıyor.",
 + "Set an SSH password for root": "root için bir SSH parolası belirleyin",
 + "The password was not set; debugging stays off": "Parola belirlenmedi; hata ayıklama kapalı kalıyor",
@@ -3232,7 +3253,7 @@ index 858e735ad3e..4d9b39014df 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Cihaz bağlanmadı.\nCihazı kendi düğmesiyle açın ve yeniden Bağlan öğesini seçin.\nO zamandan beri eşleştirme moduna alındıysa buradan silip yeniden eşleştirin."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..7fe044614b0 100644
+index cfdda019e0b..e8e16d106bc 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -1,4 +1,8 @@
@@ -4313,7 +4334,7 @@ index cfdda019e0b..7fe044614b0 100644
   "This Device": "本设备",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服务。",
   "Transferred": "已传输",
-@@ -1836,82 +1754,2121 @@
+@@ -1836,82 +1754,2142 @@
   "{1} devices": "{1} 台设备",
   "{1}, {2} files": "{1}，{2} 个文件",
   "Choose a folder on internal storage or on an SD card.": "请选择内部存储或 SD 卡上的文件夹。",
@@ -6486,6 +6507,27 @@ index cfdda019e0b..7fe044614b0 100644
 + "Nunchuk tilt back": "双节棍倾斜 (后)",
 + "Nunchuk tilt left": "双节棍倾斜 (左)",
 + "Nunchuk tilt right": "双节棍倾斜 (右)",
++ "Left D-pad": "左十字键",
++ "Right D-pad": "右十字键",
++ "Analog nub": "模拟摇杆",
++ "Touch screen": "触摸屏",
++ "Circle Pad": "圆形滑垫",
++ "Capture": "截图",
++ "Left button": "左按键",
++ "Right button": "右按键",
++ "Upper left": "左上",
++ "Upper right": "右上",
++ "Lower left": "左下",
++ "Lower right": "右下",
++ "Left soft key": "左软键",
++ "Right soft key": "右软键",
++ "Stick / disc": "摇杆 / 圆盘",
++ "Wheel / middle": "滚轮 / 中键",
++ "Upper fire": "上开火",
++ "Lower fire": "下开火",
++ "Left fire": "左开火",
++ "Right fire": "右开火",
++ "Select (centre)": "选择 (中间)",
 + "It is still running.": "仍在运行。",
 + "Set an SSH password for root": "为 root 设置 SSH 密码",
 + "The password was not set; debugging stays off": "未设置密码；调试保持关闭",
@@ -6498,7 +6540,7 @@ index cfdda019e0b..7fe044614b0 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "设备未连接。\n请用设备自身的按钮将其打开，然后再次选择“连接”。\n如果设备此后进入过配对模式，请在此处将其删除并重新配对。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..97a593b013b 100644
+index dfca5685285..3140d073796 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -1,4 +1,8 @@
@@ -7579,7 +7621,7 @@ index dfca5685285..97a593b013b 100644
   "This Device": "本裝置",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服務。",
   "Transferred": "已傳輸",
-@@ -1836,82 +1754,2121 @@
+@@ -1836,82 +1754,2142 @@
   "{1} devices": "{1} 台裝置",
   "{1}, {2} files": "{1}，{2} 個檔案",
   "Choose a folder on internal storage or on an SD card.": "請選擇內部儲存空間或 SD 卡上的資料夾。",
@@ -9752,6 +9794,27 @@ index dfca5685285..97a593b013b 100644
 + "Nunchuk tilt back": "雙節棍傾斜 (後)",
 + "Nunchuk tilt left": "雙節棍傾斜 (左)",
 + "Nunchuk tilt right": "雙節棍傾斜 (右)",
++ "Left D-pad": "左方向鍵",
++ "Right D-pad": "右方向鍵",
++ "Analog nub": "類比搖桿",
++ "Touch screen": "觸控螢幕",
++ "Circle Pad": "類比滑墊",
++ "Capture": "截圖",
++ "Left button": "左按鍵",
++ "Right button": "右按鍵",
++ "Upper left": "左上",
++ "Upper right": "右上",
++ "Lower left": "左下",
++ "Lower right": "右下",
++ "Left soft key": "左軟鍵",
++ "Right soft key": "右軟鍵",
++ "Stick / disc": "搖桿 / 圓盤",
++ "Wheel / middle": "滾輪 / 中鍵",
++ "Upper fire": "上開火",
++ "Lower fire": "下開火",
++ "Left fire": "左開火",
++ "Right fire": "右開火",
++ "Select (centre)": "選擇 (中間)",
 + "It is still running.": "仍在執行。",
 + "Set an SSH password for root": "為 root 設定 SSH 密碼",
 + "The password was not set; debugging stays off": "未設定密碼；偵錯保持關閉",

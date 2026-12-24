@@ -39009,10 +39009,10 @@ index 00000000000..521e00e990b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..3099419e784
+index 00000000000..2fc51c15195
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,2188 @@
+@@ -0,0 +1,2229 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -41055,15 +41055,42 @@ index 00000000000..3099419e784
 +    return true;
 +}
 +
++// The drawings' sticks and D-pads (controllers.json) whose directions are no keys of their own. C-Stick is the
++// printed name: only its direction is a word.
++const char* const kDirected[] = {"Left D-pad", "Right D-pad", "Stick", "Circle Pad", "Analog nub", "Stick / disc",
++                                 "C-Stick"};
++
++bool isDirection(const std::string& word) { return isUiKey("Left stick " + word); }
++
++// What the language puts after a name in "<name> Up": its word for the direction there, after a space or, in
++// Japanese and Chinese, none.
++std::string directionEnding(const std::string& name, const std::string& dir, const Translator& tr) {
++    const std::string base = translate(name, tr), whole = translate(name + " " + dir, tr);
++    if (whole.size() > base.size() && whole.compare(0, base.size(), base) == 0) return whole.substr(base.size());
++    return " " + trKey(dir, tr);
++}
++
++// "Analog nub Up" (a drawing's name, or makeRows'): the name, then the ending of "Left stick Up".
++bool trDirection(const std::string& english, const Translator& tr, std::string* out) {
++    const size_t sp = english.rfind(' ');
++    if (sp == std::string::npos) return false;
++    const std::string name = english.substr(0, sp), dir = english.substr(sp + 1);
++    if (std::find(std::begin(kDirected), std::end(kDirected), name) == std::end(kDirected)) return false;
++    if (!isDirection(dir)) return false;
++    *out = trKey(name, tr) + directionEnding("Left stick", dir, tr);
++    return true;
++}
++
 +}  // namespace
 +
 +std::string translate(const std::string& english, const Translator& tr) {
 +    if (english.empty() || !tr) return english;
 +    if (isUiKey(english)) return trKey(english, tr);
++    std::string out;
++    if (trDirection(english, tr, &out)) return out;
 +    // Composed text: alternatives, then chords, then the badge's parts.
 +    for (const char* sep : {" \xC2\xB7 ", " / ", " + "}) {
 +        if (english.find(sep) == std::string::npos) continue;
-+        std::string out;
 +        size_t i = 0;
 +        const size_t n = strlen(sep);
 +        while (true) {
@@ -41075,9 +41102,18 @@ index 00000000000..3099419e784
 +        }
 +        return out;
 +    }
-+    std::string out;
 +    if (trFormat(english, tr, &out)) return out;
 +    return english;
++}
++
++std::string directionWord(const std::string& english, const Translator& tr) {
++    const size_t sp = english.rfind(' ');
++    const std::string dir = sp == std::string::npos ? english : english.substr(sp + 1);
++    if (!isDirection(dir)) return std::string();
++    if (sp == std::string::npos) return trKey(dir, tr);
++    const std::string end = directionEnding(english.substr(0, sp), dir, tr);
++    const size_t at = end.find_first_not_of(' ');
++    return at == std::string::npos ? trKey(dir, tr) : end.substr(at);
 +}
 +
 +const std::vector<const char*>& uiStrings() {
@@ -41190,6 +41226,11 @@ index 00000000000..3099419e784
 +        "Not on this device", "Not in this browser",
 +        // the first Xbox's two buttons known by their colour (controllers.json)
 +        "Black", "White",
++        // the drawings' other names that are words, not print (controllers.json; tools/nano-tree/tests/
++        // test_i18n.py lists the printed ones); with a direction, kDirected
++        "Left D-pad", "Right D-pad", "Analog nub", "Circle Pad", "Touch screen", "Capture", "Left button", "Right button",
++        "Upper left", "Upper right", "Lower left", "Lower right", "Upper fire", "Lower fire", "Left fire", "Right fire",
++        "Left soft key", "Right soft key", "Select (centre)", "Stick / disc", "Wheel / middle",
 +        "Swing up", "Swing down", "Swing left", "Swing right", "Swing forward", "Swing back",
 +        "Tilt forward", "Tilt back", "Tilt left", "Tilt right",
 +        "Nunchuk swing up", "Nunchuk swing down", "Nunchuk swing left", "Nunchuk swing right",
@@ -41203,10 +41244,10 @@ index 00000000000..3099419e784
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..97f62ead7a0
+index 00000000000..5f5759c1c99
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,718 @@
+@@ -0,0 +1,722 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -41919,6 +41960,10 @@ index 00000000000..97f62ead7a0
 +// "D-pad / Left stick" part by part. Text no key matches is returned as it is.
 +using Translator = std::function<const char*(const char*)>;
 +std::string translate(const std::string& english, const Translator& tr);
++// Only the direction of a control's English name, as the language says it in the whole name: "Up" for
++// "Right D-pad Up" (a chip that stands at the D-pad's arrow). From the English name, as a translation need
++// not have a space before the direction. "" for a name with none.
++std::string directionWord(const std::string& english, const Translator& tr);
 +
 +// Every English string this module and NanoButtonMapArt can show, for the translation pass.
 +const std::vector<const char*>& uiStrings();
@@ -42925,10 +42970,10 @@ index 00000000000..83ad68a996e
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
 new file mode 100644
-index 00000000000..1b19e9110de
+index 00000000000..6358508d346
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.cpp
-@@ -0,0 +1,1666 @@
+@@ -0,0 +1,1670 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -43097,6 +43142,7 @@ index 00000000000..1b19e9110de
 +    // A row's label (wiibmap53) is looked up only when it is an arcade game's own name (below).
 +    for (auto& n : s->notes) t(n);
 +    for (auto& r : s->rows) {
++        r.dir = bmap::directionWord(r.console, tr);   // from the English name, so before it is translated
 +        t(r.console);
 +        t(r.keys);
 +        // Thimsy's arcade names, as the console column translated them before wiibmap53; the user's own
@@ -43865,7 +43911,10 @@ index 00000000000..1b19e9110de
 +    return true;
 +}
 +
-+std::string dirWord(const std::string& console) {
++// The direction on a chip: translateScene's, else (a scene in English) the name's last word.
++std::string dirWord(const SceneRow& r) {
++    if (!r.dir.empty()) return r.dir;
++    const std::string& console = r.console;
 +    const size_t sp = console.find_last_of(' ');
 +    return sp == std::string::npos ? console : console.substr(sp + 1);
 +}
@@ -44053,7 +44102,7 @@ index 00000000000..1b19e9110de
 +        if (!a) { strip->push_back((int)i); continue; }
 +        std::string keys = r.keys;
 +        const bool dir = colon != std::string::npos || a->kind == "dpad-dir";
-+        if (dir) keys = dirWord(r.console) + ": " + r.keys;
++        if (dir) keys = dirWord(r) + ": " + r.keys;
 +        // Not mapped: the control's name with the dash, not a dash alone ("ZL: —").
 +        else if (r.keys == "\xE2\x80\x94" && !r.console.empty()) keys = r.console + ": " + r.keys;
 +        Texts t{a, a->side.empty() ? 'e' : a->side[0], {}};
@@ -44597,10 +44646,10 @@ index 00000000000..1b19e9110de
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.h
 new file mode 100644
-index 00000000000..6edbf105c2c
+index 00000000000..4055d3fea2a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapArt.h
-@@ -0,0 +1,197 @@
+@@ -0,0 +1,198 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -44684,6 +44733,7 @@ index 00000000000..6edbf105c2c
 +    std::string control;
 +    bool labelTranslatable = false;   // Thimsy's label is a word translateScene looks up (an arcade name)
 +    std::vector<std::string> aliases;   // the row's other ids (Row.aliases: the edit mode's resets)
++    std::string dir;       // translateScene: the direction of "Right D-pad Up" alone, for its chip; "" none
 +};
 +struct SceneHotkey { std::string keys, action; };
 +

@@ -1811,10 +1811,10 @@ index 00000000000..c3fb5034524
 +b1d0202d8fed536d2c68908386cd72780a0648579f3f0e753bc6777ad8c7e2ec
 diff --git a/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp b/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp
 new file mode 100644
-index 00000000000..43bf4b188f6
+index 00000000000..fa3a96df68d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/buttonmap/NanoButtonMapLayout_test.cpp
-@@ -0,0 +1,1408 @@
+@@ -0,0 +1,1438 @@
 +// The button map panel's layout at every screen size Thimsy meets (button_map_overlay_plan.md §9.2
 +// T5), and the navigation over it: the D-pad, the stick, L1/R1 pages and touch (§6.5). The scenes
 +// are the golden test's (test/buttonmap/scenes), laid out with the real font and art.
@@ -2765,6 +2765,36 @@ index 00000000000..43bf4b188f6
 +    EXPECT_EQ("Pause", s.rows[3].label);          // the user's, over an arcade name
 +    EXPECT_EQ("Springen", s.rows[3].labelDefault);
 +    EXPECT_EQ("Im Spiel", s.labelHeader);
++}
++
++// The Virtual Boy's right D-pad has a chip at each arrow (RetroArch puts other controls on each): the
++// direction alone, also in a language that writes it without a space ("RPADue: L2" had the whole name).
++TEST(ButtonMapLabelsLayout, ArrowChipsSayTheDirectionAlone) {
++    Scene s;
++    s.title = "Virtual Boy";
++    s.drawing = "virtualboy";
++    s.rows.push_back({"rpad-up", "Right D-pad Up", "L2"});
++    s.rows.push_back({"rpad-down", "Right D-pad Down", "L3"});
++    const Translator tr = [](const char* k) -> const char* {
++        if (!strcmp(k, "Left stick")) return "STICK";
++        if (!strcmp(k, "Left stick Up")) return "STICKue";
++        if (!strcmp(k, "Left stick Down")) return "STICKshita";
++        if (!strcmp(k, "Right D-pad")) return "RPAD";
++        return k;
++    };
++    auto chips = [](const Scene& scene) {
++        Layout L;
++        EXPECT_TRUE(layout(scene, assets(), 720, 720, &L));
++        std::set<std::string> texts;
++        for (const auto& it : L.items)
++            for (const auto& t : it.texts)
++                if (t.role == Role::kChip) texts.insert(t.text);
++        return texts;
++    };
++    EXPECT_EQ((std::set<std::string>{"Up: L2", "Down: L3"}), chips(s));
++    translateScene(&s, tr);
++    EXPECT_EQ("RPADue", s.rows[0].console);   // the table has the whole name
++    EXPECT_EQ((std::set<std::string>{"ue: L2", "shita: L3"}), chips(s));
 +}
 +
 +// ---- callouts (the owner's 3DS map, 2026-12-16: "unreadable") ----
@@ -39980,10 +40010,10 @@ index 00000000000..2eaec9d0acc
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapNano_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapNano_test.cpp
 new file mode 100644
-index 00000000000..5b1f86d2ac0
+index 00000000000..441a52c9a9a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapNano_test.cpp
-@@ -0,0 +1,696 @@
+@@ -0,0 +1,770 @@
 +// The button map's pure pieces Nano and PhoneWindowManager feed (button_map_overlay_plan.md
 +// phases 3-5): the handheld's pad table, the chord button per device (the same cases as
 +// ThimsyDeviceKeys.buttonMapKeycode), the "no two hotkeys share a button" rule with the Button Map row,
@@ -40660,6 +40690,80 @@ index 00000000000..5b1f86d2ac0
 +        }
 +    }
 +    EXPECT_EQ(7u, found.size());
++}
++
++// A drawing's stick or D-pad with a direction ("Analog nub Up", which makeRows puts together) is said as the
++// language says "Left stick Up": with its word for the direction there, after a space or without.
++TEST(ButtonMapTranslate, DirectionsOfADrawingsStick) {
++    const Translator french = [](const char* s) -> const char* {
++        static const std::map<std::string, const char*> t = {
++            {"Left stick", "Stick gauche"}, {"Left stick Up", "Stick gauche Haut"}, {"Up", "En haut"},
++            {"Stick", "Manche"}, {"Analog nub", "Stick analogique"}, {"Left D-pad", "Croix gauche"},
++            {"Stick / disc", "Manche ou disque"}, {"Wheel / middle", "Molette"}, {"Wheel", "Volant"}};
++        const auto it = t.find(s);
++        return it == t.end() ? s : it->second;
++    };
++    EXPECT_EQ("Manche Haut", translate("Stick Up", french));
++    EXPECT_EQ("Stick analogique Haut", translate("Analog nub Up", french));
++    EXPECT_EQ("Croix gauche Haut", translate("Left D-pad Up", french));
++    // A name with " / " in it is one name, not two texts.
++    EXPECT_EQ("Manche ou disque", translate("Stick / disc", french));
++    EXPECT_EQ("Manche ou disque Haut", translate("Stick / disc Up", french));
++    EXPECT_EQ("Molette", translate("Wheel / middle", french));
++    // The C-Stick is called so in every language; a printed name or a key of the keyboard has no direction.
++    EXPECT_EQ("C-Stick Haut", translate("C-Stick Up", french));
++    EXPECT_EQ("C Up", translate("C Up", french));
++    EXPECT_EQ("Page Up", translate("Page Up", french));
++
++    const Translator japanese = [](const char* s) -> const char* {
++        if (!strcmp(s, "Left stick")) return "\xE5\xB7\xA6stick";
++        if (!strcmp(s, "Left stick Up")) return "\xE5\xB7\xA6stick\xE4\xB8\x8A";
++        if (!strcmp(s, "Stick")) return "stick";
++        return s;
++    };
++    EXPECT_EQ("stick\xE4\xB8\x8A", translate("Stick Up", japanese));
++
++    // A language whose "Left stick Up" does not begin with its "Left stick": the direction's own word.
++    EXPECT_EQ("<Stick> <Up>", translate("Stick Up", marker));
++    // Every stick and D-pad of the drawings, all four ways.
++    for (const auto& kv : cat().drawings)
++        for (const auto& a : kv.second.anchors)
++            if (a.kind == "stick" || a.kind == "dpad")
++                for (const char* dir : {" Up", " Down", " Left", " Right"})
++                    EXPECT_NE(a.name + dir, translate(a.name + dir, marker)) << kv.first;
++}
++
++// A chip at one of a D-pad's arrows shows the direction alone. It is not the translated name's last word:
++// Japanese and Chinese have no space there (the chip said the whole name), Polish has two words.
++TEST(ButtonMapTranslate, DirectionAlone) {
++    const Translator japanese = [](const char* s) -> const char* {
++        static const std::map<std::string, const char*> t = {
++            {"Left stick", "\xE5\xB7\xA6stick"}, {"Left stick Up", "\xE5\xB7\xA6stick\xE4\xB8\x8A"},
++            {"D-pad", "pad"}, {"D-pad Up", "pad\xE4\xB8\x8A"}, {"Right D-pad", "\xE5\x8F\xB3pad"}};
++        const auto it = t.find(s);
++        return it == t.end() ? s : it->second;
++    };
++    for (const char* name : {"Right D-pad Up", "D-pad Up", "Left stick Up", "C-Stick Up"})
++        EXPECT_EQ("\xE4\xB8\x8A", directionWord(name, japanese)) << name;
++
++    const Translator polish = [](const char* s) -> const char* {
++        static const std::map<std::string, const char*> t = {
++            {"Left stick", "Lewa"}, {"Left stick Up", "Lewa w g\xC3\xB3r\xC4\x99"}, {"Up", "W g\xC3\xB3r\xC4\x99"},
++            {"D-pad Up", "D-pad w g\xC3\xB3r\xC4\x99"}, {"Right D-pad", "Prawy D-pad"}};
++        const auto it = t.find(s);
++        return it == t.end() ? s : it->second;
++    };
++    for (const char* name : {"Right D-pad Up", "D-pad Up", "Left stick Up"})
++        EXPECT_EQ("w g\xC3\xB3r\xC4\x99", directionWord(name, polish)) << name;
++
++    // The Switch's left buttons are called only "Up": the whole name.
++    EXPECT_EQ("W g\xC3\xB3r\xC4\x99", directionWord("Up", polish));
++
++    // No common beginning: the direction's own word. English, and a name without a direction.
++    EXPECT_EQ("<Up>", directionWord("D-pad Up", marker));
++    EXPECT_EQ("Up", directionWord("Right D-pad Up", nullptr));
++    EXPECT_EQ("", directionWord("Touch screen", marker));
++    EXPECT_EQ("", directionWord("", marker));
 +}
 +
 +TEST(ButtonMapTranslate, EveryChordRowIsTranslatable) {
@@ -46110,7 +46214,7 @@ index 00000000000..b72ebec40a5
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..ed4f6729a86
+index 00000000000..71dffeb7357
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 @@ -0,0 +1,1950 @@
@@ -47699,11 +47803,11 @@ index 00000000000..ed4f6729a86
 +        const std::string svg = slurp(nanoDir() + "/ps3xmb/controllers/" + d->file);
 +        for (const auto& a : d->anchors)
 +            if (a.kind != "dpad-dir") EXPECT_NE(std::string::npos, svg.find("id=\"" + a.id + "\"")) << p.first << " " << a.id;
-+        // Every name the panel shows can be translated.
-+        std::set<std::string> ui(uiStrings().begin(), uiStrings().end());
++        // Every name the panel shows is translated, "Stick Up" too.
 +        for (const auto& a : d->anchors)
-+            if (a.name.size() > 1) EXPECT_TRUE(ui.count(a.name) || ui.count(a.name.substr(0, a.name.rfind(' '))))
-+                << p.first << " " << a.name;
++            if (a.name.size() > 1)
++                EXPECT_NE(a.name, translate(a.name, [](const char*) -> const char* { return "x"; }))
++                    << p.first << " " << a.name;
 +    }
 +}
 +
