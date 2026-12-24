@@ -14,13 +14,14 @@
     <application android:label="GPU Lock Test" android:allowBackup="false">
         <!-- singleTask: a second `am start` with a mode extra reaches the
              running activity (onNewIntent) instead of stacking a new one.
-             configChanges: a rotation or a display change keeps the mode. -->
+             configChanges: a rotation or a display change (a monitor plugged in
+             may change the colours and the touchscreen too) keeps the mode. -->
         <activity
             android:name=".Main"
             android:exported="true"
             android:launchMode="singleTask"
             android:screenOrientation="unspecified"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|touchscreen|colorMode"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

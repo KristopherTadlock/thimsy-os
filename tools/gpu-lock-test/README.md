@@ -18,7 +18,9 @@ test unit.
 `hang` also puts a fence after every draw and logs, about every second, how soon the last draw
 was seen finished and how many are pending; the status line shows the age of the oldest pending
 draw. A fence signals when its job ends for any reason, so an "endless" draw seen finished within
-milliseconds had its job ended early (by the driver, or a fault), not run to its end. `stall` logs,
+milliseconds had its job ended early (by the driver, or a fault), not run to its end. When the GPU is
+really stuck, the screen and the GL thread stop with it; a thread of its own then goes on logging
+`hang: the GL thread has been held in frame #… for … s`, and from 30 s on `a real lock`. `stall` logs,
 when its fence wait returns, whether its draw wrote the centre pixel. Every draw writes its own tag
 in blue, so a pixel an earlier draw left is never counted as this draw's. On the RG Cube (test 47)
 `hang` and `stall` draws ended within milliseconds and the Quick Menu opened normally over them.
@@ -27,6 +29,8 @@ may never have been longer than 32767 steps. The result says nothing about the d
 with a build whose shader has `precision highp int;` (`probe` says where a draw stops).
 
 Choosing the mode that is running starts it afresh: a finished `probe` runs again, `hog` tunes again.
+A mode begins when the GL thread is free for its next frame; until then the status line says `not begun`
+and which mode still holds it. `stall` takes the buttons away only once its draw is submitted.
 
 While it can still draw it shows the mode, the frame counter, the last per-draw time, N, and the
 context count and losses. It logs under the tag `GpuLockTest` (the mode, the tuned N, the per-draw
