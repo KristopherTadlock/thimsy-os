@@ -45,8 +45,10 @@ class Backend {
     virtual int list(const std::string& dir, std::vector<Entry>* out) = 0;
     // Up to len bytes from offset off into *out (fewer at the end of the file; none past it).
     virtual int read(const std::string& path, uint64_t off, size_t len, std::string* out) = 0;
-    // Replaces (or makes) the file with size bytes read from fd from its start.
-    virtual int upload(const std::string& path, int fd, uint64_t size) = 0;
+    // Replaces (or makes) the file with size bytes read from fd from its start. keepOld: a file is
+    // there, and it stays as it is until the new content is on the server whole. Not for a link: its
+    // target is written.
+    virtual int upload(const std::string& path, int fd, uint64_t size, bool keepOld) = 0;
     virtual int makeDir(const std::string& path) = 0;
     virtual int removeFile(const std::string& path) = 0;
     // An empty folder only: the caller checks (a WebDAV DELETE would take everything in it).

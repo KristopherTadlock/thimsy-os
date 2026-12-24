@@ -96,14 +96,25 @@ order (`nano/NanoShareConfig.h` `ShareError`, the names the session writes into
   before the file's end is a read error, never a shorter file.
 - **Writing**: a file opened for writing is kept in an unlinked file in the spool folder (the data
   partition), filled from the server first unless truncated, and sent whole on close or fsync. A
-  failed send is close's error. A new file is visible in the mount from its creation; opening a file
-  that another handle is still writing first sends what that handle has. A temporary
-  file renamed over the old one (how ES-DE and Nano save) replaces it.
+  failed send is close's error. The last one, after which the content is gone, is tried again for
+  about 10 s when the server does not answer (files up to 64 MiB; not again until a send has worked).
+  Past 16 MiB a spool file leaves 128 MiB of the partition free: what does not fit is refused
+  (ENOSPC), before it is fetched. A new file is visible in the mount from its creation; opening a
+  file that another handle is still writing first sends what that handle has. A temporary file
+  renamed over the old one (how ES-DE and Nano save) replaces it; what was still open under that name
+  no longer reaches the server.
+- **An existing file on FTP** is not stored over, as a broken connection would leave a part of the
+  new content in place of the old: it goes to `.<name>.thimsy-part` beside it, which is then renamed.
+  A link is written through instead, and a server that refuses the other name or the rename is
+  written to in place. A PUT carries its length, so WebDAV needs none of this.
+- **Renaming onto a name the server does not list** never takes a file away: where the server does
+  not tell capitals apart, the file in the way is the one being renamed.
 - **Removing a folder** that is not empty is refused (ENOTEMPTY): WebDAV's DELETE would take its
-  contents.
+  contents. A file in it that is still being written counts.
 - **Ownership**: files are nano's, 0664, folders 0775 (0444 and 0555 on a read-only share).
   chmod, chown and utimens succeed and change nothing.
-- **Free space**: the server's quota, else 1 TiB (never 0, which programs read as "full").
+- **Free space**: the server's quota, else 1 TiB (never 0, which programs read as "full"). When it
+  does not answer later, what it said last.
 - One thread, as Android's daemon: a slow request holds the others.
 
 ## Building and tests

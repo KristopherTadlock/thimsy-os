@@ -122,7 +122,8 @@ class DavBackend : public Backend {
         return 0;
     }
 
-    int upload(const std::string& path, int fd, uint64_t size) override {
+    // keepOld is the server's to do: a PUT carries its length, so it knows a broken one.
+    int upload(const std::string& path, int fd, uint64_t size, bool) override {
         Curl::Request q;
         q.url = urlOf(ep_, path, false);
         q.uploadFd = fd;

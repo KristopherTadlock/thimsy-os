@@ -334,11 +334,11 @@ struct Client {
         EXPECT_EQ(b->read(path, off, len, &out), 0) << path << " at " << off;
         return out;
     }
-    int upload(const std::string& path, const std::string& data) {
+    int upload(const std::string& path, const std::string& data, bool keepOld = false) {
         FILE* f = tmpfile();
         if (f == nullptr) return -errno;
         const bool ok = fwrite(data.data(), 1, data.size(), f) == data.size() && fflush(f) == 0;
-        const int r = ok ? b->upload(path, fileno(f), data.size()) : -EIO;
+        const int r = ok ? b->upload(path, fileno(f), data.size(), keepOld) : -EIO;
         fclose(f);
         return r;
     }
@@ -486,8 +486,9 @@ void writes(Share& s) {
     ASSERT_EQ(c.probe(), "");
     EXPECT_EQ(c.upload("/saves/new #1.sav", "new"), 0);
     EXPECT_EQ(get(s.root() + "/saves/new #1.sav"), "new");
-    EXPECT_EQ(c.upload("/saves/old.sav", "shorter"), 0);
+    EXPECT_EQ(c.upload("/saves/old.sav", "shorter", true), 0);
     EXPECT_EQ(get(s.root() + "/saves/old.sav"), "shorter");
+    EXPECT_FALSE(there(s.root() + "/saves/.old.sav.thimsy-part"));
     EXPECT_EQ(c.upload("/saves/empty.sav", ""), 0);
     EXPECT_TRUE(there(s.root() + "/saves/empty.sav"));
     const std::string big = content(3 * 1024 * 1024 + 1);
@@ -539,6 +540,11 @@ void changes(Share& s) {
     c.list("/strict");
     EXPECT_EQ(c->rename("/strict/y.tmp", "/strict/y.sav", false, true), 0);
     EXPECT_EQ(get(s.root() + "/strict/y.sav"), "new");
+    // Stored onto a file there, with a part left from an earlier store that broke.
+    put(s.root() + "/strict/.y.sav.thimsy-part", "ha");
+    EXPECT_EQ(c.upload("/strict/y.sav", "newer", true), 0);
+    EXPECT_EQ(get(s.root() + "/strict/y.sav"), "newer");
+    EXPECT_EQ(there(s.root() + "/strict/.y.sav.thimsy-part"), s.dav());   // WebDAV needs none
     uint64_t total = 0;
     uint64_t available = 0;
     const int r = c->space(&total, &available);
