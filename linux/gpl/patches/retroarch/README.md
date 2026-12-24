@@ -12,7 +12,7 @@ the design is `docs/linux/overlay.md` 2A.2, 3.3 and 5.3, and the decisions are
 | `0003` | `gfx/common/drm_common.c` | `drm_get_connector()` takes the connector `THIMSY_OUTPUT` names (`HDMI-A-1` while docked, the kernel's spelling) when it is connected and has modes; otherwise the monitor index picks, as upstream. |
 | `0004` | `frontend/drivers/platform_unix.c` | The default shader folder is `$(ASSETS_DIR)/shaders` (`/usr/share/retroarch/shaders`) when it exists, as the assets and filters already are. The image's one shader set lives there (OA-75 Q7). |
 | `0005` | `gfx/common/drm_common.c`, `.h`; `gfx/drivers_context/drm_ctx.c`; `gfx/drivers/drm_gfx.c` | Dual Screen (DUAL-1b1, CU-DUAL-8): the KMS context and the DRM driver open the card with `drm_thimsy_open_card()`, which asks the linked hook's `thimsy_plane_open_card()` first. In Dual Screen that is a copy of the game's display lease, master of its own screen alone; otherwise, or without the hook, the card is opened as upstream. The hook's own `open()` answers only while patch `0001` keeps the hook ahead of libc in `DT_NEEDED`; the explicit call does not depend on the link order. |
-| `0006` | `command.c` | Per-app Screen Orientation's live turn (parity item 20, DECISIONS.md ORIENT-APP-3): `THIMSY_ROTATION <0-3>` on stdin sets `video_rotation` and re-applies `retroarch_get_rotation()` through `video_driver_set_rotation()`, so a Quick Menu orientation change turns a running game as the menu closes. Nano sends it through thimsy-stage's `ra` verb. Not yet applied to a v1.22.2 checkout (OA-36); the first build checks the hunk. |
+| `0006` | `command.c` | Per-app Screen Orientation's live turn (parity item 20, DECISIONS.md ORIENT-APP-3): `THIMSY_ROTATION <0-3>` on stdin sets `video_rotation` and re-applies `retroarch_get_rotation()` through `video_driver_set_rotation()`, so a Quick Menu orientation change turns a running game as the menu closes. Nano sends it through thimsy-stage's `ra` verb. |
 | `0007` | `gfx/common/drm_common.c`, `.h`; `gfx/drivers_context/drm_ctx.c`; `command.c`; `configuration.c`; `retroarch.c`; `gfx/video_driver.c`; `input/input_driver.c` | A panel mounted sideways (DECISIONS.md CU-TURN-5): where a display plane can turn a buffer, the KMS context gives the plane hook the turn (`thimsy_plane_turn_fd`, `PLANE_ONLY`) before it reads the connector. RetroArch then sees a landscape panel with `video_rotation` 0, and its own menu, widgets, messages and input overlays are upright too. Its buffers take the modifiers that plane can turn. If the buffers or the first mode set are refused, or no plane turns, `video_rotation` turns the picture as before, and RetroArch leaves its widgets, messages and input overlays out while it does, whatever the user's settings say. `THIMSY_ROTATION` goes to the hook while the hook has the turn. An override saved from the menu keeps the user's own `video_rotation`, never the 0 in memory nor a turn made while playing. |
 | `0008` | `input/drivers_joypad/udev_joypad.c` | A pad RetroArch's user may read and not write is opened for reading (ROOT-ORDERS-5: only padd's pads are writable, for their rumble), and one connected during a game is tried for 300 ms until the session has opened its node to the input group. |
 
@@ -21,10 +21,12 @@ Nothing here is per frame: `0001` changes the link, `0002` runs when a core sets
 `THIMSY_ROTATION`. `0008` runs once for each pad connected. With `video_rotation` 0 (every output that
 is not turned) `0007` changes nothing.
 
-**Not compiled (OA-36).** Each hunk's context lines were read from RetroArch's `v1.22.2` tag
-through a web reader, line by line, not from a checkout, and the line numbers are estimates.
-The first `make retroarch-patch` checks that every hunk applies with no fuzz; a hunk that needs
-an offset is fine, a hunk that needs fuzz or fails is fixed then (TODO.md, "Catch-up RA-PATCH").
-On 2026-12-13 (step W40-later-dual) the series was applied to a `v1.22.2` checkout with no fuzz
-(offsets only), and `0005` was written there and its three files compile against it
-(`-fsyntax-only` with libdrm's headers); the whole program is still unbuilt.
+**What was built.** On GitHub Actions on 2026-12-22 RetroArch with `0001` to `0007` was cross-built for
+aarch64 by Buildroot, and run on the kernel's virtual display with `0007` as it is now (DECISIONS.md
+CU-TURN-10). No build with `0008` is recorded yet, and no run on a device. Buildroot applies a patch with an
+offset but never with fuzz, so a hunk whose context is wrong stops the build (`make retroarch-patch` tries the
+series alone).
+
+All patches lie in this folder. Buildroot reads a folder named after the version (`1.22.2/`) in place of it,
+not beside it: a patch put there alone would leave these eight out, and the recipe's check of the hook's place
+in `DT_NEEDED` would then stop the build.
