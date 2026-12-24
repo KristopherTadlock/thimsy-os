@@ -5,7 +5,7 @@
 //
 //   persist.*  one file (Roots::persistFile, mode 0600): sorted "key=value" lines, values escaped
 //              (\n, \\); read-modify-write under flock on "persist.lock" beside it, then an
-//              atomic, durable replace.
+//              atomic, durable replace. A set that changes nothing leaves the file alone.
 //   ro.*       <runDir>/ro/<key>, written once at boot (thimsy-prop boot), then sealed: any later
 //              set is refused, as on Android.
 //   others     <runDir>/<key>, one file per key (tmpfs), replaced atomically, no lock; mode 0660,
@@ -41,8 +41,9 @@ bool isValidKey(std::string_view key);
 constexpr size_t kMaxValueLength = 91;
 
 // The largest persist file the store reads (1 MiB: thousands of keys at kMaxValueLength). The file
-// is nano's and root reads it (review round 2, what CU-REVIEW-26 left); a bigger one reads like a link
-// or a FIFO at its name: get() gives the defaults and a write returns IoError, until it is smaller.
+// is nano's and root reads it (review round 2, what CU-REVIEW-26 left); a bigger one is not read, like
+// a link or a FIFO at its name: a store opened then gives the defaults, one that was open before keeps
+// the values it read last, and a write returns IoError, until the file is smaller.
 constexpr size_t kMaxPersistFileBytes = 1u << 20;
 
 // The largest file a runtime or read-only key's value is read from. Values are at most kMaxValueLength

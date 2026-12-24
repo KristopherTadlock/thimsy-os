@@ -178,6 +178,56 @@ TEST_F(StoreTest, PersistFileToleratesHandEdits) {
     EXPECT_EQ(s->list().size(), 1u);
 }
 
+// Nano clears its Quick Resume keys at every launch and exit, mostly when they are clear already:
+// that must not cost a new file and its fsyncs each time.
+TEST_F(StoreTest, ASetThatChangesNothingLeavesThePersistFileAlone) {
+    // No file yet, and nothing to remove from it: none is made.
+    EXPECT_EQ(store->trySet("persist.gammaos.nano.qr_core", ""), ConfigStore::SetResult::Ok);
+    struct stat before, after;
+    EXPECT_NE(stat(roots.persistFile.c_str(), &before), 0);
+
+    ASSERT_TRUE(store->set("persist.gammaos.nano.qr_prepared", "0"));
+    // Held open, so its inode number cannot be given to a new file.
+    const int held = ::open(roots.persistFile.c_str(), O_RDONLY | O_CLOEXEC);
+    ASSERT_GE(held, 0);
+    ASSERT_EQ(fstat(held, &before), 0);
+    EXPECT_EQ(store->trySet("persist.gammaos.nano.qr_prepared", "0"), ConfigStore::SetResult::Ok);
+    EXPECT_EQ(store->trySet("persist.gammaos.nano.qr_core", ""), ConfigStore::SetResult::Ok);
+    ASSERT_EQ(stat(roots.persistFile.c_str(), &after), 0);
+    EXPECT_EQ(after.st_ino, before.st_ino);
+    EXPECT_EQ(store->get("persist.gammaos.nano.qr_prepared"), "0");
+
+    // A change is still written, and so is a removal.
+    EXPECT_EQ(store->trySet("persist.gammaos.nano.qr_prepared", "1"), ConfigStore::SetResult::Ok);
+    ASSERT_EQ(stat(roots.persistFile.c_str(), &after), 0);
+    EXPECT_NE(after.st_ino, before.st_ino);
+    ::close(held);
+    EXPECT_EQ(store->trySet("persist.gammaos.nano.qr_prepared", ""), ConfigStore::SetResult::Ok);
+    auto fresh = open();
+    ASSERT_TRUE(fresh != nullptr);
+    EXPECT_FALSE(fresh->has("persist.gammaos.nano.qr_prepared"));
+}
+
+// Nano's home, which watches the store, sets a key to the value its overlay stored a moment ago,
+// before the watcher told of it: there is nothing to write, but get() must not go on giving the old one.
+TEST_F(StoreTest, ASetOfAValueAnotherProcessJustStoredIsSeenAtOnce) {
+    ASSERT_TRUE(store->set("persist.gammaos.nano.quick_resume", "0"));
+    int calls = 0;
+    store->addObserver("persist.gammaos.nano.quick_resume", [&](std::string_view, std::string_view v) {
+        EXPECT_EQ(v, "1");
+        ++calls;
+    });
+    ASSERT_TRUE(store->startWatching(std::make_unique<thimsy::FakeWatcher>()));
+    auto overlay = open();
+    ASSERT_TRUE(overlay != nullptr);
+    ASSERT_TRUE(overlay->set("persist.gammaos.nano.quick_resume", "1"));
+    ASSERT_EQ(store->get("persist.gammaos.nano.quick_resume"), "0");  // no event has come
+    EXPECT_EQ(store->trySet("persist.gammaos.nano.quick_resume", "1"), ConfigStore::SetResult::Ok);
+    EXPECT_EQ(store->get("persist.gammaos.nano.quick_resume"), "1");
+    EXPECT_EQ(calls, 1);
+    store->stopWatching();
+}
+
 TEST_F(StoreTest, WriterKilledBeforeRenameLeavesTheOldFile) {
     ASSERT_TRUE(store->set("persist.crash", "old"));
     ASSERT_TRUE(store->set("sys.crash", "old"));
