@@ -23,6 +23,8 @@
 namespace android {
 
 static NanoLocale sCurrentLocale = LOCALE_EN;
+// persist.sys.locale as this process last read or stored it (render thread): nanoFollowSystemLocale.
+static std::string sLocaleSeen;
 
 // Locale metadata for the language picker.
 static const LocaleInfo kLocaleInfo[LOCALE_COUNT] = {
@@ -610,6 +612,7 @@ const LocaleInfo& nanoGetLocaleInfo(NanoLocale locale) {
 void nanoInitLocaleFromSystem() {
     char locale[PROPERTY_VALUE_MAX] = {};
     property_get("persist.sys.locale", locale, "en-US");
+    sLocaleSeen = locale;
 
     // The choice whose translation file the locale names (NanoLocaleCode.h); English for a language
     // that is not one of them.
@@ -626,14 +629,34 @@ void nanoInitLocaleFromSystem() {
     ALOGI("NanoMenu: locale defaulting to English (system=%s)", locale);
 }
 
-void nanoApplyLocaleToSystem() {
+bool nanoFollowSystemLocale() {
+    char locale[PROPERTY_VALUE_MAX] = {};
+    property_get("persist.sys.locale", locale, "en-US");
+    if (sLocaleSeen == locale) return false;
+    nanoInitLocaleFromSystem();
+    return true;
+}
+
+bool nanoApplyLocaleToSystem() {
+    char stored[PROPERTY_VALUE_MAX] = {};
+    property_get("persist.sys.locale", stored, "");
+    if (nanolocale::namesChoice(stored, i18nResCode(sCurrentLocale))) {
+        sLocaleSeen = stored;
+        ALOGI("NanoMenu: system locale stays %s", stored);
+        return true;
+    }
     const LocaleInfo& info = kLocaleInfo[sCurrentLocale];
     char locale[32];
     snprintf(locale, sizeof(locale), "%s-%s", info.code, info.regionCode);
     char cmd[128];
     snprintf(cmd, sizeof(cmd), "setprop persist.sys.locale %s", locale);
-    system(cmd);
+    if (system(cmd) != 0) {
+        ALOGW("NanoMenu: system locale %s was not stored", locale);
+        return false;
+    }
+    sLocaleSeen = locale;
     ALOGI("NanoMenu: applied system locale %s", locale);
+    return true;
 }
 
 } // namespace android

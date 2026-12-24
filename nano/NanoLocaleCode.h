@@ -66,5 +66,15 @@ inline std::string i18nCodeForLocale(const std::string& persistSysLocale) {
     return lang;
 }
 
+// Whether a stored locale already means this choice of System Language (i18nCodeForLocale's code), so
+// choosing the language again keeps the region the player has ("en-GB" for English, "es-MX" for
+// Spanish, "zh-HK" for Traditional Chinese). Nothing stored, and what only falls back to English,
+// is not a choice.
+inline bool namesChoice(const std::string& stored, const std::string& code) {
+    if (i18nCodeForLocale(stored) != code) return false;
+    const std::vector<std::string> tags = subtags(stored);
+    return code != "en" || (!tags.empty() && tags[0] == "en");
+}
+
 }  // namespace nanolocale
 }  // namespace android

@@ -161,8 +161,13 @@ const LocaleInfo& nanoGetLocaleInfo(NanoLocale locale);
 // Initialize locale from system property (persist.sys.locale)
 void nanoInitLocaleFromSystem();
 
-// Apply the current locale to the Android system
-void nanoApplyLocaleToSystem();
+// Read persist.sys.locale again when it changed since this process last read or stored it (Android's
+// own Settings, the other Nano process). True when it did. Render thread.
+bool nanoFollowSystemLocale();
+
+// Store the current locale as the system's (persist.sys.locale). One that already names this language
+// stays as it is, its region included. False when it could not be stored.
+bool nanoApplyLocaleToSystem();
 
 } // namespace android
 

@@ -783,6 +783,18 @@ void NanoMenu::ensureEsdeTheme() {
     mEsdeLoadedSysIdx = -1;   // force a per-focused-system re-resolve on the next render
 }
 
+// System Language changed: a theme with texts in several languages is loaded again in the new one, by
+// the next ensureEsdeTheme. One without them has nothing to change.
+void NanoMenu::esdeLanguageChanged() {
+    if (!mEsdeLoaded || mEsdeDoc.capabilities().languages.empty()) return;
+    char loc[PROPERTY_VALUE_MAX] = {0};
+    property_get("persist.sys.locale", loc, "");
+    if (!loc[0]) property_get("ro.product.locale", loc, "en-US");
+    if (esdeNormLocale(loc) == mEsdeDoc.locale()) return;
+    mEsdeLoaded = false;
+    mDisplayDirty = true;
+}
+
 // OA-37: look for the chosen theme set again (why: what prompted the look, for the log). While the
 // default stands in for it, the set is loaded once it is back; while the set itself is up, the
 // default is brought in once its folder has gone (its card was pulled, or swapped for one without

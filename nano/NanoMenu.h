@@ -2744,6 +2744,7 @@ private:
     void renderEsde();
     void renderEsdeSecondary();
     void ensureEsdeTheme();
+    void esdeLanguageChanged();                   // the theme's own texts in the new system language
     void esdeSdcardThemesTick();                  // watch /sdcard/ES-DE/themes for user-dropped themes
     void esdeMissingSetRecheck(const char* why);  // OA-37: load the chosen set once it is back
     void esdeRebuildSysList();
@@ -7068,6 +7069,7 @@ private:
     // persist.sys.locale applied on confirm. mPs3LangActive gates the XMB view.
     void openLanguagePicker();             // open from the System Language item
     void closeLanguagePicker(bool apply);  // close (apply = persist + keep the locale)
+    void followSystemLanguage();           // changed elsewhere while the overlay was hidden (overlayShow)
     void langPickerNav(int dir);           // move the highlighted language (clamped)
     void renderLanguagePicker();           // XMB entry: live preview + the shared list
     void renderLanguageList(const char* title, float alpha);  // shared chrome (wizard + XMB)
