@@ -29,6 +29,9 @@ on a Linux computer (below). Design:
   (one permission prompt) when it's missing. The Windows build bundles
   Unisoc's driver and `Channel9.dll` from GammaOS's UnisocTools (see
   `UNISOC-NOTICE.txt` next to the tools).
+- The Linux download needs a desktop with GTK 3 and glibc 2.35 or newer
+  (Ubuntu 22.04, Debian 12, Fedora 36 and later): on an older one the app
+  doesn't start. It brings its own libusb.
 - Light and Medium are defined but their system images aren't published yet.
 - Other devices are listed as candidates. Devices that need Windows-only
   vendor tools say so on other computers.

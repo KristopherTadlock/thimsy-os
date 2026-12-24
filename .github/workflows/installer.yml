@@ -15,6 +15,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch (or pull request) takes the place of a run that is still going.
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
+
 # Every action is pinned to a full commit SHA (its tag in the comment), so
 # a moved tag can't change what runs; the "Pinned actions" job checks it.
 # To update one: gh api repos/OWNER/REPO/commits/TAG -q .sha
@@ -39,6 +44,7 @@ jobs:
   pins:
     name: Pinned actions
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -59,6 +65,7 @@ jobs:
   engine:
     name: Engine (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -89,15 +96,20 @@ jobs:
       - name: Clippy
         if: runner.os == 'Linux'
         run: cargo clippy --locked --all-targets -- -D warnings
+      # The test steps have limits of their own: a job that reaches its own limit counts as cancelled,
+      # like one without a Mac, and would not hold the packages back. A step that does fails the job.
       - name: apply_pack tests
         if: runner.os == 'Linux'
+        timeout-minutes: 10
         run: python3 -I ../tools/test_apply_pack.py
       - name: systems.yaml is current
         if: runner.os == 'Linux'
         run: python3 -I ../tools/gen_systems.py --check
       - name: Test
+        timeout-minutes: 30
         run: cargo test --workspace --locked
       - name: Test (with test hooks)
+        timeout-minutes: 30
         run: cargo test --workspace --locked --features test-hooks
       - name: Build
         # The shipped engine: release, from Cargo.lock, and without the
@@ -119,10 +131,12 @@ jobs:
           path: |
             installer/engine/target/release/thimsy-installer
             installer/engine/target/release/thimsy-installer.exe
+          if-no-files-found: error
 
   tools-unix:
     name: spd_dump (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -170,8 +184,15 @@ jobs:
               LIBS="$PWD/../usb/libusb-1.0.0.dylib"
             codesign --force -s - spd_dump
             cp ../usb/libusb-1.0.0.dylib ../out/
+            cp ../libusb-arm64/COPYING ../out/libusb-LICENSE
           else
-            make
+            # Its libusb comes along too, found next to the tool. On a PC without one, spd_dump could
+            # not start, which the user learned only after the whole download and build, as "the device
+            # never answered in download mode".
+            make LIBS='-lusb-1.0 -Wl,-rpath,\$$ORIGIN'
+            cp -L "$(ldd spd_dump | awk '$1 == "libusb-1.0.so.0" {print $3}')" ../out/libusb-1.0.so.0
+            # Debian's file names the authors and only points to the licence's text: both go in.
+            cat /usr/share/doc/libusb-1.0-0/copyright /usr/share/common-licenses/LGPL-2.1 > ../out/libusb-LICENSE
           fi
           cp spd_dump ../out/ && cp LICENSE ../out/spd_dump-LICENSE
       - name: Check spd_dump starts
@@ -198,15 +219,21 @@ jobs:
             done
             if arch -x86_64 /usr/bin/true 2>/dev/null; then check arch -x86_64 out/spd_dump
             else echo "Rosetta not available: the Intel half isn't run here"; fi
+          else
+            libs=$(ldd out/spd_dump); echo "$libs"
+            # The bundled libusb, not the runner's own.
+            case "$libs" in *"/out/libusb-1.0.so.0 "*) ;; *) echo "::error::spd_dump doesn't load the bundled libusb"; exit 1 ;; esac
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: tools-${{ runner.os }}
           path: out/*
+          if-no-files-found: error
 
   tools-windows:
     name: spd_dump + Unisoc driver (Windows)
     runs-on: windows-latest
+    timeout-minutes: 45
     defaults:
       run:
         shell: msys2 {0}
@@ -256,7 +283,9 @@ jobs:
           tr -d '\r' < ../thimsy/installer/tools/spd_dump.patch | git apply
           make CFLAGS="-O2 -Wall -Wextra -std=c99 -pedantic -DUSE_LIBUSB=1 -I$USB/include" \
             LIBS="-static-libgcc -L$USB/lib -Wl,-Bstatic -lusb-1.0 -Wl,-Bdynamic -lsetupapi -lcfgmgr32"
-          mkdir -p ../out && cp spd_dump.exe ../out/ && cp LICENSE ../out/spd_dump-LICENSE
+          mkdir -p ../out
+          cp ../libusb32/COPYING ../out/libusb-LICENSE   # linked into spd_dump.exe
+          cp spd_dump.exe ../out/ && cp LICENSE ../out/spd_dump-LICENSE
       - name: Unisoc's driver and Channel9.dll
         run: |
           curl -fL "$UNISOC_TOOLS_URL" -o UnisocTools.7z
@@ -331,12 +360,14 @@ jobs:
         with:
           name: tools-Windows
           path: out/*
+          if-no-files-found: error
 
   # Waits for no other job: GitHub cancels one that finds no free Mac for 15 minutes, and with it goes
   # every job that needs it.
   app-tests:
     name: App tests
     runs-on: ubuntu-22.04
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: installer/app
@@ -357,7 +388,13 @@ jobs:
   app:
     name: App (${{ matrix.os }})
     needs: [engine, tools-unix, tools-windows]
+    # A job that failed holds every package back, a test that hangs included (its step's limit fails the
+    # job). One that was cancelled, for want of a free Mac or at the job's own limit, holds back only its
+    # own system's: without this the Windows and Linux ones were skipped with the Mac's. (Each leg
+    # downloads its own system's engine and tools, and fails where they are missing.)
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -422,14 +459,17 @@ jobs:
           cp dl/engine/* "$ENG/" && cp -R dl/tools/. "$ENG/tools/"
           chmod +x "$ENG"/thimsy-installer* "$ENG"/tools/* 2>/dev/null || true
           cp ../../LICENSE ../../NOTICE "$ENG/"
+          # libusb comes with every package: its licence too, in full and not just by name.
+          grep -q 'TERMS AND CONDITIONS FOR COPYING' "$ENG/tools/libusb-LICENSE" || { echo "::error::no full libusb licence in the package"; exit 1; }
           # Everything the engine runs must be there and executable.
           X=""; [ "$RUNNER_OS" = Windows ] && X=.exe
           need=("$ENG/thimsy-installer$X" "$ENG/tools/spd_dump$X")
           [ "$RUNNER_OS" = Windows ] && need+=("$ENG/tools/Channel9.dll" "$ENG/tools/unisoc-driver/sprdvcom.inf")
           [ "$RUNNER_OS" = macOS ] && need+=("$ENG/tools/libusb-1.0.0.dylib")
+          [ "$RUNNER_OS" = Linux ] && need+=("$ENG/tools/libusb-1.0.so.0")
           for f in "${need[@]}"; do
             # (Libraries and driver files needn't be executable.)
-            [ -f "$f" ] && { [ -x "$f" ] || case "${f##*.}" in dylib|dll|inf) true ;; *) false ;; esac; } || { echo "::error::missing or not executable: $f"; exit 1; }
+            [ -f "$f" ] && { [ -x "$f" ] || case "$f" in *.dylib|*.dll|*.inf|*.so.0) true ;; *) false ;; esac; } || { echo "::error::missing or not executable: $f"; exit 1; }
           done
           if [ "$RUNNER_OS" = macOS ]; then
             # Everything that runs is universal, like the app itself.
@@ -501,3 +541,5 @@ jobs:
         with:
           name: app-${{ runner.os }}
           path: dist/*
+          if-no-files-found: error
+          overwrite: true   # "Re-run failed jobs", after a Mac was missing, packages all three again
