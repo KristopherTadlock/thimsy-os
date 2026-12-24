@@ -297,10 +297,9 @@ class FirstRun(FirstRunRoot):
         self.assertEqual([p.name for p in self.ds.parent.iterdir()], [self.ds.name])
 
     def test_a_controls_file_that_cannot_be_written_is_made_at_the_next_start(self):
-        """A full storage: no half-written file, which would count as the player's own, and the profile stays unused."""
+        """A failing card: no half-written file, which would count as the player's own, and the profile stays unused."""
         self.boot_card()
-        full = ("fsync() { case $1 in */hotkeys.json.thimsy-seed) return 1;; esac; }\n"
-                "sync() { return 1; }\n")
+        full = "fsync() { case $1 in */hotkeys.json.thimsy-seed) return 1;; esac; }\n"
         self.assertNotEqual(self.run_seed(stubs=full).returncode, 0)
         self.assertFalse(self.ds.exists())
         self.assertFalse((self.files / "controls/hotkeys.json").exists())
@@ -308,6 +307,16 @@ class FirstRun(FirstRunRoot):
         self.assertEqual(self.run_seed().returncode, 0)
         self.assertTrue(self.ds.is_file())
         self.assertEqual(json.loads((self.files / "controls/hotkeys.json").read_text(encoding="utf-8"))["version"], 5)
+
+    def test_without_an_fsync_command_everything_is_synced(self):
+        """joey64_write asks the shell whether there is an fsync; here it answers no."""
+        self.boot_card()
+        log = self.root / "synced"
+        proc = self.run_seed(stubs="command() { return 1; }\nfsync() { return 127; }\n"
+                                   "sync() { echo x >>'%s'; }\n" % log.as_posix())
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(self.ds.is_file())
+        self.assertEqual(len(log.read_text(encoding="utf-8").split()), 6)   # four controls files, settings, data folder
 
     def test_a_used_profile_is_never_touched(self):
         self.boot_card()

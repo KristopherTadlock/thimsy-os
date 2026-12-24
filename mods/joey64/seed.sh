@@ -53,11 +53,13 @@ joey64_pb_put() {
 # joey64_write FILE: FILE made from stdin, whole or not at all, mode 0660. It is written under another name beside
 # it, put on the storage, then renamed: a file cut short by a power cut would count as the user's own for good, and
 # the file system writes a file's data later than its name. Never through a link: the other name is removed first
-# and made new. fsync is toybox's and BusyBox's; without it, everything is synced.
+# and made new. fsync is toybox's and BusyBox's; only where there is none is everything synced instead, as sync
+# does not say when a write failed: an fsync that fails (a failing card) means the file is not whole.
 joey64_write() {
     local tmp="$1.thimsy-seed"
     rm -f "$tmp"
-    if (set -C; cat >"$tmp") && chmod 0660 "$tmp" && { fsync "$tmp" 2>/dev/null || sync; } &&
+    if (set -C; cat >"$tmp") && chmod 0660 "$tmp" &&
+        if command -v fsync >/dev/null 2>&1; then fsync "$tmp"; else sync; fi &&
         mv -f "$tmp" "$1"; then
         return 0
     fi

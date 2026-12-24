@@ -746,14 +746,13 @@ public class PbCheck {
                 self.assertEqual(len(box.grants()), 2 if asked else 1)
 
     def test_a_file_that_cannot_be_written_is_not_answered_for(self):
-        """A full disk: without data_folder.xml the data folder's question stays open (answered, Joey64 would keep the
-        saves inside and never ask), and without the controls or the settings file the next setup tries again."""
+        """A failing disk. Without data_folder.xml the data folder's question stays open (answered, Joey64 would keep
+        the saves inside and never ask), and without the controls or the settings file the next setup tries again."""
         for name, keys in (("data_folder.xml", {"rom_folders", "import_asked"}), ("hotkeys.json", None),
                            ("launcher_settings.preferences_pb.answers", None)):
             with self.subTest(name=name):
                 box = self.box("1234-ABCD")
-                full = (f'fsync() {{ case $1 in */{name}.thimsy-seed) return 1;; esac; }}\n'
-                        'sync() { return 1; }\n')
+                full = f'fsync() {{ case $1 in */{name}.thimsy-seed) return 1;; esac; }}\n'
                 box.run(extra=full, rc=0 if keys else 1)
                 self.assertFalse([p for p in box.tree() if p.endswith((name, ".thimsy-seed"))])
                 self.assertTrue(os.path.isfile(f"{box.files}/controls/all.json"))
