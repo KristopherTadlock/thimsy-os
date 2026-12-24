@@ -10,14 +10,15 @@
 #   add there (libs/, config/, themes) stay. .thimsy-pin is one of the files
 #   copied, so it is there before the copy ends: .thimsy-copying, made before
 #   the first file and removed after the last is on the card, marks a copy that
-#   was cut (a power cut, the port closed), and the next start copies again;
+#   was cut (a power cut, the port closed), and the next start copies again.
+#   So does a folder whose PortMaster.sh or control.txt is gone or empty;
 # - gptokeyb, gptokeyb2, libinterpose and 7-Zip there are links to the image's
 #   own builds (packages thimsy-gptokeyb, thimsy-gptokeyb2, 7zip), made again
 #   at every start: the copies in PortMaster.zip are not in the image, and a
 #   PortMaster the user updated from its own menu brings them back;
 # - mod_Thimsy.txt, Thimsy's platform file, which a port sources after
 #   control.txt because CFW_NAME is Thimsy (/etc/os-release's NAME; research
-#   note 3.3), is copied from the image at every start for the same reason:
+#   note 3.3), is put back from the image at any start that finds another there:
 #   the zip has no such file, a self-update may drop or stale the one on the
 #   card, and a control folder copied before Thimsy shipped one never gets
 #   it from the pin-gated copy above. An image without it only logs: ports
@@ -37,7 +38,7 @@ PM_CONTROL="$PM_PORTS/PortMaster"
 pm_log() { echo "portmaster: $*" >&2; }
 
 prepare() {
-	local src="$PM_SHARE/PortMaster" want have
+	local src="$PM_SHARE/PortMaster" want have need
 	if [ ! -f "$src/.thimsy-pin" ]; then
 		pm_log "the image has no PortMaster in $src"
 		return 1
@@ -51,6 +52,15 @@ prepare() {
 		pm_log "the last copy to $PM_CONTROL did not end"
 		have=
 	fi
+	# The files nothing starts without, gone or empty under a pin that is right:
+	# deleted by hand, or PortMaster's own update cut by a power cut. Without
+	# this the folder stays broken until the image brings another release.
+	for need in PortMaster.sh control.txt; do
+		if [ -n "$have" ] && [ -s "$src/$need" ] && [ ! -s "$PM_CONTROL/$need" ]; then
+			pm_log "$PM_CONTROL/$need is missing or empty"
+			have=
+		fi
+	done
 	if [ "$have" != "$want" ]; then
 		pm_log "copying PortMaster $want to $PM_CONTROL (was: ${have:-none})"
 		# Made before anything is copied and removed last: the pin is copied
@@ -107,7 +117,13 @@ prepare() {
 	# through a link planted there; a folder left under the name, or a link
 	# to one, goes first, or the rename would put the file inside that folder
 	# and no port would source it (mv into a folder, real or linked).
-	if [ -f "$PM_SHARE/mod_Thimsy.txt" ]; then
+	# One that is the image's already is left as it is: writing it again would
+	# fail on a full card, and no port would start.
+	if [ -f "$PM_SHARE/mod_Thimsy.txt" ] && [ -f "$PM_CONTROL/mod_Thimsy.txt" ] &&
+		[ ! -L "$PM_CONTROL/mod_Thimsy.txt" ] &&
+		[ "$(cat "$PM_CONTROL/mod_Thimsy.txt")" = "$(cat "$PM_SHARE/mod_Thimsy.txt")" ]; then
+		:
+	elif [ -f "$PM_SHARE/mod_Thimsy.txt" ]; then
 		local tmp="$PM_CONTROL/.mod_Thimsy.txt.tmp.$$"
 		rm -rf "$tmp" || return 1
 		cp "$PM_SHARE/mod_Thimsy.txt" "$tmp" || { rm -f "$tmp"; return 1; }

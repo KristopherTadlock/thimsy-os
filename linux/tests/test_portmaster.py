@@ -188,6 +188,36 @@ class PortMasterScripts(unittest.TestCase):
         self.assertTrue((self.control / "gptokeyb").is_symlink())
         self.assertEqual(self.syncs(), ["marked"])
 
+    def test_a_missing_or_empty_program_is_copied_again(self) -> None:
+        # The release is right and a file nothing starts without is not: deleted by hand, or
+        # PortMaster's own update cut by a power cut.
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        (self.control / "libs").mkdir()
+        (self.control / "libs" / "a-port.squashfs").write_text("runtime")
+        for name, breaks in (("PortMaster.sh", Path.unlink),
+                             ("control.txt", lambda p: p.write_text(""))):
+            with self.subTest(name):
+                breaks(self.control / name)
+                r = self.run_script("start", "--prepare")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual((self.control / name).read_text(),
+                                 (self.share / "PortMaster" / name).read_text())
+                self.assertFalse((self.control / ".thimsy-copying").exists())
+        self.assertEqual((self.control / "libs" / "a-port.squashfs").read_text(), "runtime")
+
+    def test_a_full_card_still_starts_what_is_ready(self) -> None:
+        # Nothing has to be written when the folder is ready, so a cp that finds no room is not
+        # a reason to refuse every port.
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        fake = self.root / "fakebin"
+        fake.mkdir()
+        (fake / "cp").write_text("#!/bin/sh\necho 'cp: No space left on device' >&2\nexit 1\n")
+        os.chmod(fake / "cp", 0o755)
+        r = self.run_script("start", "--prepare", path=str(fake))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.control / "mod_Thimsy.txt").read_text(),
+                         (PKG / "mod_Thimsy.txt").read_text())
+
     def test_a_failed_writer_fails_the_copy(self) -> None:
         # The archive's writer fails and its reader sees only an end: the copy does not count.
         real = shutil.which("tar")
@@ -512,8 +542,8 @@ class GamelistMerge(unittest.TestCase):
 
     def merge(self):
         import subprocess as sp
-        return sp.run(["python3", str(PKG / "gamelist-merge.py"), str(self.ports)],
-                      capture_output=True, text=True)
+        return sp.run([sys.executable, str(PKG / "gamelist-merge.py"), str(self.ports)],
+                      capture_output=True, text=True, timeout=30)
 
     def games(self):
         import xml.etree.ElementTree as ET
@@ -541,6 +571,65 @@ class GamelistMerge(unittest.TestCase):
         self.assertEqual(game.findtext("name"), "Celeste Classic")
         self.assertEqual(game.findtext("favorite"), "true")
         self.assertEqual(game.findtext("playcount"), "7")
+
+    def test_an_entry_whose_script_is_gone_is_kept(self) -> None:
+        # A port taken off for a while: what the player marked is there when it comes back.
+        (self.ports / "gamelist.xml").write_text(
+            "<gameList><game><path>./Gone.sh</path><name>My Name</name>"
+            "<favorite>true</favorite><playcount>7</playcount></game></gameList>")
+        self.assertEqual(self.merge().returncode, 0)
+        games = self.games()
+        self.assertEqual(list(games), ["./Gone.sh", "./Bare.sh", "./Celeste.sh"])
+        self.assertEqual({el.tag: el.text for el in games["./Gone.sh"]},
+                         {"path": "./Gone.sh", "name": "My Name", "favorite": "true", "playcount": "7"})
+
+    def test_a_port_with_several_scripts_gives_each_its_own_game(self) -> None:
+        # The folder has one script's name, and another script's game comes first in its file.
+        for script in ("Quake 2.sh", "The Reckoning.sh", "Ground Zero.sh"):
+            (self.ports / script).write_text("#!/bin/bash\n")
+        (self.ports / "quake2").mkdir()
+        (self.ports / "quake2" / "gameinfo.xml").write_text(
+            "<gameList>"
+            "<game><path>./The Reckoning.sh</path><name>Quake II: The Reckoning</name></game>"
+            "<game><path>./Quake 2.sh</path><name>Quake II</name><genre>Shooter</genre></game>"
+            "</gameList>")
+        self.assertEqual(self.merge().returncode, 0)
+        games = self.games()
+        self.assertEqual(games["./Quake 2.sh"].findtext("name"), "Quake II")
+        self.assertEqual(games["./Quake 2.sh"].findtext("genre"), "Shooter")
+        self.assertEqual(games["./The Reckoning.sh"].findtext("name"), "Quake II: The Reckoning")
+        self.assertEqual(games["./Ground Zero.sh"].findtext("name"), "Ground Zero")
+        # A script the file does not name gets no other script's name, though its folder matches.
+        (self.ports / "quake2" / "gameinfo.xml").write_text(
+            "<gameList><game><path>./A.sh</path><name>A</name></game>"
+            "<game><path>./B.sh</path><name>B</name></game></gameList>")
+        (self.ports / "gamelist.xml").unlink()
+        self.assertEqual(self.merge().returncode, 0)
+        self.assertEqual(self.games()["./Quake 2.sh"].findtext("name"), "Quake 2")
+
+    @unittest.skipUnless(sys.platform == "linux", "needs file names of any bytes")
+    def test_a_name_xml_cannot_hold_does_not_spoil_the_list(self) -> None:
+        # Latin-1 from an old FTP server, and a control character: written as they are, the list
+        # could not be read again and no later port would get into it.
+        for name in (b"Pok\xe9mon.sh", b"Bell\x07.sh"):
+            with open(os.path.join(os.fsencode(self.ports), name), "wb"):
+                pass
+        # A folder's name comes into the list with a cover spelled against the folder.
+        folder = os.path.join(os.fsencode(self.ports), b"caf\xe9")
+        os.mkdir(folder)
+        with open(os.path.join(folder, b"cover.png"), "wb"):
+            pass
+        with open(os.path.join(folder, b"gameinfo.xml"), "wb") as f:
+            f.write(b"<game><path>./Bare.sh</path><name>Bare Bones</name><image>./cover.png</image></game>")
+        r = self.merge()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stderr.count("left out"), 2, r.stderr)
+        self.assertEqual(self.games()["./Bare.sh"].findtext("name"), "Bare Bones")
+        self.assertIsNone(self.games()["./Bare.sh"].find("image"))
+        self.assertEqual(list(self.games()), ["./Bare.sh", "./Celeste.sh"])
+        (self.ports / "Later.sh").write_text("#!/bin/bash\n")
+        self.assertEqual(self.merge().returncode, 0)
+        self.assertIn("./Later.sh", self.games())
 
     def test_a_broken_gameinfo_still_lists_its_port(self) -> None:
         (self.ports / "celeste" / "gameinfo.xml").write_text("<game><name>Cel")
@@ -631,8 +720,8 @@ class GamelistMerge(unittest.TestCase):
 
     def test_too_many_arguments_prints_the_usage(self) -> None:
         import subprocess as sp
-        r = sp.run(["python3", str(PKG / "gamelist-merge.py"), str(self.ports), "extra"],
-                   capture_output=True, text=True)
+        r = sp.run([sys.executable, str(PKG / "gamelist-merge.py"), str(self.ports), "extra"],
+                   capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 2)
         self.assertIn("Usage: gamelist-merge.py", r.stderr)
         self.assertFalse((self.ports / "gamelist.xml").exists())

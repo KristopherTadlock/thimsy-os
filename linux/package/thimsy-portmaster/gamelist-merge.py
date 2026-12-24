@@ -35,6 +35,9 @@ ALIASES = ("/roms/ports", "/storage/ports")
 # spend the card's memory on a downloaded port's XML.
 MAX_GAMEINFO = 1 << 20
 MAX_GAMELIST = 8 << 20
+# What XML cannot hold: control characters, and the stand-ins Python gives a
+# file name's bytes that are not UTF-8 (a file from an old FTP server, say).
+NOT_XML = re.compile("[\x00-\x1f\ud800-\udfff\ufffe\uffff]")
 
 
 def parse_xml(path: Path, limit: int):
@@ -78,6 +81,21 @@ def child(game, field):
     return None
 
 
+def games_in(root):
+    """A gameinfo.xml's games: its root, or the root's children. A port with
+    several scripts gives one for each."""
+    if local(root.tag) == "game":
+        return [root]
+    return [el for el in root if local(el.tag) == "game"]
+
+
+def script_named(game):
+    """The script a gameinfo.xml's game names in its <path>, or ""."""
+    path = child(game, "path")
+    text = (path.text or "").strip() if path is not None else ""
+    return Path(text).name
+
+
 def squashed(name):
     """A script or folder name for matching a port to its folder:
     "Stardew Valley" and "stardewvalley" are the same port."""
@@ -106,12 +124,10 @@ def gameinfo_index(ports: Path):
             root = parse_xml(info, MAX_GAMEINFO)
         except (ET.ParseError, OSError):
             continue
-        game = root if local(root.tag) == "game" else None
-        if game is None:
-            game = next((el for el in root if local(el.tag) == "game"), None)
-        path = child(game, "path") if game is not None else None
-        if path is not None and path.text and path.text.strip():
-            by_path.setdefault(Path(path.text.strip()).name, info)
+        for game in games_in(root):
+            name = script_named(game)
+            if name:
+                by_path.setdefault(name, info)
     return by_folder, by_path
 
 
@@ -179,16 +195,18 @@ def _inside(candidate: Path, ports: Path) -> bool:
     return True
 
 
-def fields_from(info: Path, ports: Path):
+def fields_from(info: Path, script: Path, ports: Path):
     """The fields gameinfo.xml owns: a value, or None for one it gives
     empty (cleared). A field it does not mention is not in the dict, so
-    the existing entry keeps it."""
-    root = parse_xml(info, MAX_GAMEINFO)
-    game = root if local(root.tag) == "game" else None
-    if game is None:
-        game = next((el for el in root if local(el.tag) == "game"), None)
-    if game is None:
+    the existing entry keeps it. Of several games it is the one that names
+    the script, else one that names none: never another script's."""
+    games = games_in(parse_xml(info, MAX_GAMEINFO))
+    if len(games) > 1:
+        games = ([g for g in games if script_named(g) == script.name]
+                 or [g for g in games if not script_named(g)])
+    if not games:
         return {}
+    game = games[0]
     out = {}
     for field in FIELDS:
         el = child(game, field)
@@ -198,7 +216,9 @@ def fields_from(info: Path, ports: Path):
         if not value:
             out[field] = None
         elif field == "image":
-            out[field] = image_value(value, info, ports)
+            cover = image_value(value, info, ports)
+            # The folder's name can come into it, and be one XML cannot hold.
+            out[field] = None if cover and NOT_XML.search(cover) else cover
         else:
             out[field] = value
     return out
@@ -275,12 +295,18 @@ def merge(ports: Path) -> int:
         print(f"gamelist-merge: {ports} unreadable ({e})", file=sys.stderr)
         return 1
     for script in scripts:
+        if NOT_XML.search(script.name):
+            # Written, it would leave a list no later merge can read. Nano
+            # still finds the port itself, by its file.
+            print(f"gamelist-merge: {script.name!r} cannot be written in a "
+                  "gamelist; left out", file=sys.stderr)
+            continue
         rel = "./" + script.name
         info = gameinfo_for(ports, script, index)
         fields = {}
         if info is not None:
             try:
-                fields = fields_from(info, ports)
+                fields = fields_from(info, script, ports)
             except (ET.ParseError, OSError) as e:
                 # The port is still listed, bare or as it was: a broken
                 # gameinfo.xml must not hide an installed port.
