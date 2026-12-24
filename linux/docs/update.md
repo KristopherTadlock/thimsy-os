@@ -59,11 +59,15 @@ three more GPT entries while it waits for its trial:
    `thimsy-update apply <file>`. It:
    - checks the manifest again (device, family, `signature`), refuses a trial boot that is not yet
      the card's, an eMMC boot, a card that is not in the A/B layout, and an image larger than its
-     entry;
+     entry, and refuses while another `thimsy-update` holds the card (one whose session ended goes
+     on writing; `commit` and `settle` then do nothing);
    - never writes a half the running root is in (`/sys/class/block/<ROOT_PART>/start`);
-   - drops an earlier trial that never booted (record first, then entries 7 to 9);
+   - opens the file, then drops an earlier trial that never booted (record first, then entries 7
+     to 9);
    - streams each image from the archive into its spare half while hashing it (SHA-256 against the
      manifest), flushes, drops the cached copy and reads every half back, comparing the hash again;
+   - reads the GPT again, since `D60firstboot` may have finished the games entry in those minutes,
+     and an older table written back would have that entry formatted at a later boot;
    - names the new halves in entries 7 to 9 (fresh random GUIDs, the active entries' types), writes
      both GPT copies (primary array, primary header, backup array, backup header, flushed between
      copies), then writes the record: a trial with three boots.
@@ -84,7 +88,9 @@ three more GPT entries while it waits for its trial:
    so `root=PARTUUID=` of entry 3 now finds the new root), entries 7 to 9 go, the record is
    cleared, and `sys.thimsy.update.result=installed:<version>`. The copy comes before the table, so
    a copy that fails leaves the trial and `uboot_next` in place and the next trial boot tries it
-   again; a power cut after the copy gives another trial boot, which copies the same bytes again.
+   again; a power cut after the copy gives another trial boot, which finds nothing left to copy.
+   The copy reads the whole source first, writes only what differs, and writes again, three times at
+   most, what does not read back right. The table is read again before it is changed, as in `apply`.
 7. **Settle.** At Nano's first frame on any other boot the session runs `thimsy-update settle`: a
    failed trial, or one that was never booted, is cleared (entries 7 to 9 and the record) and
    `sys.thimsy.update.result=rolled-back:<version>`. A trial written in this same boot (the record
@@ -154,7 +160,7 @@ changed."
 | `signature` | it carries a signature scheme this updater does not know |
 | `nodisk`, `emmc` | no boot disk in `/run/thimsy/bootdisk`, or the system runs from eMMC |
 | `layout` | the card is not in the A/B layout, or entries 7 to 9 are in other use |
-| `busy` | a trial boot not yet committed, or the running root in a spare half; the Update module also refuses with `busy` while the boot's commit or settle still runs |
+| `busy` | a trial boot not yet committed, the running root in a spare half, or another `thimsy-update` writing the card; the Update module also refuses with `busy` while the boot's commit or settle still runs |
 | `space` | an image larger than its entry |
 | `io`, `readback` | a write failed, or a half reads back different |
 | `crashed` | the session's Update module: `thimsy-update` ended without a state of its own |
@@ -192,7 +198,9 @@ The plan's alternatives for the counter, GPT attribute bits or U-Boot's environm
 
 - `linux/src/thimsy-update/tests/updater_test.cpp`: checksums, the record and the boot script's
   check word, both GPT copies, the manifest's refusals, apply, an unchanged and a new U-Boot,
-  commit, three failed boots and the roll-back, two updates alternating the halves, a stale record;
+  commit, three failed boots and the roll-back, two updates alternating the halves, a stale record,
+  a games entry finished while an update is written or committed, a file that goes away, two
+  programs at once, a grown card's other partitions;
   on image files with a fake GPT under a temporary root. `test_mkupdate.py`: the archive at the
   byte level the readers rely on, a byte-identical rebuild, `--read`, the size limits.
   `make -C linux/src/thimsy-update check`.

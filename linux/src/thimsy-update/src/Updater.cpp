@@ -215,6 +215,53 @@ void clearNextEntries(Gpt& g) {
     }
 }
 
+// The table as it is now, read again just before it is changed and written back whole. D60firstboot
+// writes it too (the games entry made, then typed basic data once it has its filesystem): an older
+// copy written over that would undo it, and D60firstboot formats a games entry that is not typed
+// basic data. False when an entry the update rests on (1 to 3, 7 to 9) is no longer what *gpt says.
+bool rereadTable(const Disk& d, Gpt* gpt, std::string* err) {
+    Gpt now;
+    if (!now.load(d, err)) return false;
+    bool same = now.count() == gpt->count();
+    for (size_t n = 1; same && n <= kRootNextEntry; n++) {
+        if (n > 3 && n < kUbootNextEntry) continue;
+        const GptEntry& a = gpt->entry(n);
+        const GptEntry& b = now.entry(n);
+        if (!a.used() && !b.used()) continue;
+        same = a.type == b.type && a.firstLba == b.firstLba && a.lastLba == b.lastLba && a.name == b.name;
+    }
+    if (!same) {
+        *err = "layout: the system's entries changed meanwhile";
+        return false;
+    }
+    *gpt = now;
+    return true;
+}
+
+// Copies the new U-Boot over the running one. A copy left unfinished is a card that does not start,
+// so the source is read whole before the first write, only what differs is written (nothing, when a
+// power cut came after an earlier copy), and what does not read back right from the card is written
+// again, three times at most.
+bool copyUboot(Disk& disk, uint64_t from, uint64_t to, uint64_t bytes, size_t chunk, std::string* err) {
+    std::vector<uint8_t> want((size_t)bytes), have(chunk);
+    if (!disk.read(from, want.data(), want.size(), err)) return false;
+    bool flushed = true;   // false: what is read may be the kernel's copy of a write the card never got
+    for (int pass = 0; pass <= 3; pass++) {
+        bool same = true;
+        for (uint64_t off = 0; off < bytes; off += chunk) {
+            const size_t n = (size_t)std::min<uint64_t>(chunk, bytes - off);
+            if (flushed && disk.read(to + off, have.data(), n, err) && memcmp(have.data(), want.data() + off, n) == 0) {
+                continue;
+            }
+            same = false;
+            if (pass < 3) (void)disk.write(to + off, want.data() + off, n, err);
+        }
+        if (same) return true;
+        if (pass < 3) flushed = disk.flush(err);
+    }
+    return false;
+}
+
 uint64_t toSysfs(uint64_t lba, uint32_t ss) { return lba * (ss / 512); }
 
 }  // namespace
@@ -324,6 +371,8 @@ Outcome apply(const Options& o, const std::string& file) {
     Disk disk;
     std::string err;
     if (!disk.open(path, true, &err)) return failed("io", err, m.version);
+    // An apply whose session ended goes on writing, and the new session knows nothing of it.
+    if (!disk.lock()) return failed("busy", "another thimsy-update is writing the card", m.version);
     Gpt gpt;
     if (!gpt.load(disk, &err)) return failed("layout", err, m.version);
     std::vector<Slot> slots;
@@ -369,6 +418,14 @@ Outcome apply(const Options& o, const std::string& file) {
     uint64_t total = 0;
     for (const Job& j : jobs) total += 2 * j.spec->size;
 
+    // Before the first write: a file that went away with its drive costs no waiting trial.
+    const int fd = open(file.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return failed("nofile", std::string("cannot open the file: ") + strerror(errno), m.version);
+    std::unique_ptr<int, void (*)(int*)> closer(new int(fd), [](int* p) {
+        close(*p);
+        delete p;
+    });
+
     // An earlier trial that never booted goes first, so a power cut from here on leaves a card that
     // boots its current system: the record, then the entries.
     Record old;
@@ -382,12 +439,6 @@ Outcome apply(const Options& o, const std::string& file) {
         say(o, "an earlier update that had not been started was dropped");
     }
 
-    const int fd = open(file.c_str(), O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return failed("nofile", std::string("cannot open the file: ") + strerror(errno), m.version);
-    std::unique_ptr<int, void (*)(int*)> closer(new int(fd), [](int* p) {
-        close(*p);
-        delete p;
-    });
     uint64_t progressed = 0;
     int lastPct = -1;
     auto step = [&](uint64_t n, const char* state) {
@@ -427,7 +478,8 @@ Outcome apply(const Options& o, const std::string& file) {
         if (back != j.spec->sha256) return failed("readback", j.slot->name + "'s spare half reads back different", m.version);
     }
 
-    // Name the new halves, then start the trial.
+    // Name the new halves in the table as it is after these minutes, then start the trial.
+    if (!rereadTable(disk, &gpt, &err)) return failed("layout", err, m.version);
     uint32_t flags = 0;
     for (const Job& j : jobs) {
         const GptEntry& active = gpt.entry(j.slot->entry);
@@ -462,6 +514,7 @@ Outcome commit(const Options& o) {
     Disk disk;
     std::string err;
     if (!disk.open(path, true, &err)) return failed("io", err);
+    if (!disk.lock()) return done("none", "another thimsy-update is at work");
     Gpt gpt;
     if (!gpt.load(disk, &err)) return failed("layout", err);
     std::vector<Slot> slots;
@@ -483,30 +536,21 @@ Outcome commit(const Options& o) {
     // Otherwise a changed U-Boot is copied over the running one first, before the table changes,
     // the one step with no way back: a copy that fails leaves the trial and uboot_next in place, so
     // the next trial boot's first frame tries it again; a power cut after the copy and before the
-    // table is saved gives another trial boot, whose commit copies the same bytes again.
+    // table is saved gives another trial boot, whose commit finds nothing left to copy.
     const bool newUboot = hasOurName(gpt.entry(kUbootNextEntry), 0);
     const GptEntry ubootNext = gpt.entry(kUbootNextEntry);
     const Slot& ub = slots[0];
     if (newUboot && !o.splFollowsUbootEntry) {
         say(o, "copying the new U-Boot over the running one");
-        const uint64_t bytes = ub.sectors * ss;
-        std::vector<uint8_t> buf(o.chunk);
-        for (uint64_t off = 0; off < bytes; off += buf.size()) {
-            const size_t n = (size_t)std::min<uint64_t>(buf.size(), bytes - off);
-            if (!disk.read(ubootNext.firstLba * ss + off, buf.data(), n, &err) ||
-                !disk.write(ub.activeFirst * ss + off, buf.data(), n, &err)) {
-                return failed("io", err, r.version);
-            }
+        err.clear();
+        if (!copyUboot(disk, ubootNext.firstLba * ss, ub.activeFirst * ss, ub.sectors * ss, o.chunk, &err)) {
+            if (!err.empty()) return failed("io", err, r.version);
+            return failed("readback", "the copied U-Boot reads back different", r.version);
         }
-        std::string a, b;
-        if (!disk.flush(&err) || !hashDisk(disk, ubootNext.firstLba * ss, bytes, o.chunk, &a, nullptr, &err) ||
-            !hashDisk(disk, ub.activeFirst * ss, bytes, o.chunk, &b, nullptr, &err)) {
-            return failed("io", err, r.version);
-        }
-        if (a != b) return failed("readback", "the copied U-Boot reads back different", r.version);
     }
 
     // Then the table: from now on the card boots the new system by its plain names.
+    if (!rereadTable(disk, &gpt, &err)) return failed("layout", err, r.version);
     for (size_t i = 1; i < 3; i++) {
         GptEntry& active = gpt.entry(slots[i].entry);
         const GptEntry& next = gpt.entry(kNextEntries[i]);
@@ -536,6 +580,7 @@ Outcome settle(const Options& o) {
     Disk disk;
     std::string err;
     if (!disk.open(path, true, &err)) return failed("io", err);
+    if (!disk.lock()) return done("none", "another thimsy-update is at work");
     Record r;
     if (!readRecord(disk, &r, &err)) return failed("io", err);
     Gpt gpt;

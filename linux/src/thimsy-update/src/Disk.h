@@ -30,6 +30,8 @@ class Disk {
     bool open(const std::string& path, bool writable, std::string* err);
     void close();
     bool isOpen() const { return fd_ >= 0; }
+    // Takes the disk for this program until close(). False when another program holds it so.
+    bool lock();
     const std::string& path() const { return path_; }
 
     // The logical sector size: BLKSSZGET for a block device, 512 for a file.
