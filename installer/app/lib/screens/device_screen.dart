@@ -1,3 +1,5 @@
+import 'dart:math' show min;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -147,21 +149,27 @@ class _DeviceScreenState extends State<DeviceScreen> {
           const SizedBox(height: 8),
         ];
         final list = _deviceList(l, s, shown, hostName, width);
-        final details = _details(s);
+        final chosen = _chosen(s, min(180, box.maxHeight / 3));
 
-        // Short windows: everything scrolls together.
-        if (box.maxHeight < 560) {
-          return ListView(
-            padding: pad,
+        // Short windows, or large text that leaves the list no room: the
+        // search box scrolls with the list.
+        final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        if (box.maxHeight < 560 * textScale) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ...header,
-              list,
-              if (details != null) ...[const SizedBox(height: 20), details],
+              Expanded(
+                child: ListView(padding: pad, children: [...header, list]),
+              ),
+              if (chosen != null)
+                Padding(
+                  padding: pad.copyWith(top: 0, bottom: 0),
+                  child: chosen,
+                ),
             ],
           );
         }
-        // Otherwise the search box stays at the top and the selected
-        // device's notes stay at the bottom; only the list scrolls.
+        // Otherwise the search box stays at the top; only the list scrolls.
         return Padding(
           padding: pad.copyWith(bottom: 0),
           child: Column(
@@ -175,16 +183,7 @@ class _DeviceScreenState extends State<DeviceScreen> {
                   child: list,
                 ),
               ),
-              if (details != null) ...[
-                const Divider(height: 1),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 180),
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.only(top: 12, bottom: 12),
-                    child: details,
-                  ),
-                ),
-              ],
+              ?chosen,
             ],
           ),
         );
@@ -376,25 +375,61 @@ class _DeviceScreenState extends State<DeviceScreen> {
     );
   }
 
-  /// The selected device's catalog notes and blocks, if any.
-  Widget? _details(AppState s) {
+  /// The chosen device's name, with its catalog notes and blocks; null until
+  /// one is chosen. Stays at the bottom, by the Next button: a search or the
+  /// works-here filter can hide the device's card, and the dropdown can hold
+  /// half-typed text, but Next goes on with this device all the same.
+  Widget? _chosen(AppState s, double maxHeight) {
     final d = s.device;
-    if (d == null || (d.notes.isEmpty && d.blocks.isEmpty)) return null;
+    if (d == null) return null;
+    final theme = Theme.of(context);
     return Column(
       key: const ValueKey('device-details'),
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final n in d.notes)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: Text('• $n'),
+        const Divider(height: 1),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 12, bottom: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.check_circle,
+                      size: 18,
+                      color: theme.colorScheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        d.name,
+                        key: const ValueKey('chosen-device'),
+                        style: theme.textTheme.titleSmall,
+                      ),
+                    ),
+                  ],
+                ),
+                if (d.notes.isNotEmpty || d.blocks.isNotEmpty)
+                  const SizedBox(height: 8),
+                for (final n in d.notes)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text('• $n'),
+                  ),
+                for (final b in d.blocks)
+                  Notice(
+                    icon: Icons.block,
+                    title: b,
+                    color: theme.colorScheme.error,
+                  ),
+              ],
+            ),
           ),
-        for (final b in d.blocks)
-          Notice(
-            icon: Icons.block,
-            title: b,
-            color: Theme.of(context).colorScheme.error,
-          ),
+        ),
       ],
     );
   }
