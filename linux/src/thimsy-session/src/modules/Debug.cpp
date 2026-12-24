@@ -67,6 +67,35 @@ std::vector<std::string> split(const std::string& value, char sep) {
         i = j + 1;
     }
 }
+int hexValue(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+// STATUS writes a network's name escaped (wpa_supplicant's printf_encode): \" and \\, and \xNN for
+// each byte of a letter that is not ASCII. Those are undone; an escaped control character stays as
+// written, so none reaches the question or the log.
+std::string networkName(const std::string& s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '\\' && i + 1 < s.size()) {
+            const char c = s[i + 1];
+            if (c == '\\' || c == '"') {
+                out += c;
+                i += 1;
+                continue;
+            }
+            if (c == 'x' && i + 3 < s.size() && hexValue(s[i + 2]) >= 8 && hexValue(s[i + 3]) >= 0) {
+                out += static_cast<char>(hexValue(s[i + 2]) * 16 + hexValue(s[i + 3]));
+                i += 3;
+                continue;
+            }
+        }
+        out += s[i];
+    }
+    return out;
+}
 Hooks& hooks() { static Hooks h; return h; }
 
 }  // namespace
@@ -169,7 +198,7 @@ std::pair<std::string, std::string> parseWpaStatus(const std::string& reply) {
         size_t j = reply.find('\n', i);
         if (j == std::string::npos) j = reply.size();
         const std::string line = reply.substr(i, j - i);
-        if (line.compare(0, 5, "ssid=") == 0) out.first = line.substr(5);
+        if (line.compare(0, 5, "ssid=") == 0) out.first = networkName(line.substr(5));
         else if (line.compare(0, 6, "bssid=") == 0) out.second = line.substr(6);
         else if (line == "wpa_state=COMPLETED") completed = true;
         i = j + 1;

@@ -185,6 +185,18 @@ TEST(DebugPure, NoncePasswordLineAndWpaStatus) {
     EXPECT_TRUE(debug::parseWpaStatus("wpa_state=DISCONNECTED\n").second.empty());
 }
 
+// The question names the network as the user knows it: STATUS escapes every letter that is not ASCII.
+TEST(DebugPure, TheNetworksNameIsReadable) {
+    const auto name = [](const std::string& escaped) {
+        return debug::parseWpaStatus("bssid=aa:bb:cc:dd:ee:ff\nssid=" + escaped + "\nwpa_state=COMPLETED\n").first;
+    };
+    EXPECT_EQ(name("Caf\\xc3\\xa9 \\\"5G\\\""), "Caf\xc3\xa9 \"5G\"");
+    EXPECT_EQ(name("a\\\\xc3"), "a\\xc3");       // a backslash in the name itself
+    EXPECT_EQ(name("a\\x00\\n\\x1b"), "a\\x00\\n\\x1b");   // control characters stay escaped
+    EXPECT_EQ(name("a\\xc"), "a\\xc");           // cut short: as it was
+    EXPECT_EQ(name("a\\"), "a\\");
+}
+
 // ---- the module ----------------------------------------------------------------------------------
 
 TEST(DebugModule, SshFollowsTheSwitchesOneActionAtATime) {

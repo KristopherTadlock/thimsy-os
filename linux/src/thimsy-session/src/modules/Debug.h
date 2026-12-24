@@ -93,7 +93,7 @@ bool validNonce(const std::string& s);
 // empty, or the file held a NUL.
 bool passwordLine(const std::string& fileText, std::string* line);
 // wpa_supplicant's STATUS reply: the joined network's (ssid, bssid) while wpa_state=COMPLETED,
-// else empty.
+// else empty. The ssid is as the user knows it, not as STATUS escapes it.
 std::pair<std::string, std::string> parseWpaStatus(const std::string& reply);
 
 // What the tests replace.
