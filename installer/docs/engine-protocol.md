@@ -476,7 +476,8 @@ Before anything is written:
   the one `build` recorded (size, sha256 and every PAC
   entry's sha256; progress label `Checking the image`, skipped with a
   `log` when `prepare` checked it and the file is unchanged since);
-  otherwise `hash_mismatch` (after an installer update: build again).
+  otherwise `hash_mismatch` (after an installer update: build again). The
+  size is compared before the image is read, in a dry run too.
 - Partitions are unpacked into `DIR/flash` (reused only if they came from
   this exact image), then every file `spd_dump` will write is checked
   against its PAC entry's sha256 (`Checking the partitions`; files

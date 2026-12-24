@@ -627,6 +627,34 @@ fn a_finished_build_moves_with_its_workspace() {
     assert!(r.files > 0);
 }
 
+/// A finished image cut short (its workspace copied to a drive that was full)
+/// or gone is told as that, not as a fault inside the firmware.
+#[test]
+fn an_image_cut_short_after_the_build_is_told_as_changed() {
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let (rep, _) = quiet();
+    let rec = job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    let dir = job::job_dir(&ws, "testdev", "heavy");
+    let bytes = std::fs::read(&rec.image).unwrap();
+    // Within its last partition, its entry table and its header.
+    for left in [bytes.len() - 100, 3000, 100, 0] {
+        std::fs::write(&rec.image, &bytes[..left]).unwrap();
+        let err = flash::prepare(&fx.catalog, &dir, flash::Mode::Full, &rep).unwrap_err();
+        let (code, hint) = crate::error::code_of(&err);
+        assert_eq!(code, Code::HashMismatch, "{left}: {err:#}");
+        assert!(hint.unwrap().contains("build again"), "{left}: {err:#}");
+        let want = format!("changed since it was built ({left} bytes; expected");
+        assert!(err.to_string().contains(&want), "{err:#}");
+    }
+    std::fs::remove_file(&rec.image).unwrap();
+    let err = flash::prepare(&fx.catalog, &dir, flash::Mode::Full, &rep).unwrap_err();
+    assert!(err.to_string().contains("is missing"), "{err:#}");
+    // The whole file again: ready to install.
+    std::fs::write(&rec.image, &bytes).unwrap();
+    flash::prepare(&fx.catalog, &dir, flash::Mode::Full, &rep).unwrap();
+}
+
 /// `dev source` needs no download when the firmware is there already.
 #[test]
 fn a_prepared_source_is_used_without_downloading() {
