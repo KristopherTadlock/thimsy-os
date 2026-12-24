@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -20,7 +21,8 @@ import uuid
 from contextlib import redirect_stderr, redirect_stdout
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
+LINUX_DIR = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(LINUX_DIR, "tools"))
 
 import gpt_check  # noqa: E402
 
@@ -633,6 +635,55 @@ class GptCheckTest(unittest.TestCase):
                      slot_of={"boot_next": 10})
         self.assertFails(self.check(mode="card"), "table slot 10", "at entry 8",
                          "takes boot's type")
+
+    def test_real_card_after_an_update(self):
+        """The regions of a real card differ in size (8, 40 and 1024 MiB; the images here have
+        1 MiB each): board/rk3566/genimage.cfg's table with games after it, on a trial from the
+        first halves and, one update later, from the second."""
+        with open(os.path.join(LINUX_DIR, "board", "rk3566", "genimage.cfg"),
+                  encoding="utf-8") as f:
+            images, problems = gpt_check.genimage_layout(f.read())
+        self.assertEqual(problems, [])
+        table = [(p["name"], p["type"], p["offset"] // SS, p["size"] // SS)
+                 for p in images[0]["partitions"] if p["in_table"]]
+
+        def card(active, other):
+            """Boot and root in half active (0 or 1) of their pairs, the trial in half other."""
+            parts = []
+            for i, (n, t, first, size) in enumerate(table, 1):
+                at = first + active * size if n in ("boot", "root") else first
+                parts.append(gpt_check.Part(i, n, t, at, at + size - 1))
+            parts[4].type_guid = RESERVED       # info, retired
+            parts.append(gpt_check.Part(6, "games", BASIC, 2474 * MIB_S, 4000 * MIB_S - 1))
+            for index, (n, t, first, size) in ((8, table[1]), (9, table[2])):
+                parts.append(gpt_check.Part(index, n + "_next", t, first + other * size,
+                                            first + (other + 1) * size - 1))
+            rep = gpt_check.Report()
+            gpt_check.check_layout(parts, SS, rep, mode="card", family=None, thimsy=True,
+                                   sniffed=False, info_mib=64)
+            return rep
+
+        for active in (0, 1):
+            with self.subTest(active=active):
+                self.assertEqual(card(active, 1 - active).errors, [])
+                self.assertFails(card(active, active), "boot's spare half", "root's spare half")
+
+    def test_trial_entry_numbers_are_the_updaters_and_u_boots(self):
+        """thimsy-update writes the trial's entries by number and boot.cmd takes the new root by
+        number: should they come apart, no update ever starts."""
+        def read(*rel):
+            with open(os.path.join(LINUX_DIR, *rel), encoding="utf-8") as f:
+                return f.read()
+
+        header = read("src", "thimsy-update", "src", "Updater.h")
+        numbers = {}
+        for region in ("Uboot", "Boot", "Root"):
+            m = re.search(r"^constexpr size_t k%sNextEntry = (\d+);$" % region, header, re.M)
+            self.assertIsNotNone(m, region)
+            numbers[region.lower() + "_next"] = int(m.group(1))
+        self.assertEqual({n: v[0] for n, v in gpt_check.NEXT_NAMES.items()}, numbers)
+        self.assertIn("then if part uuid mmc ${thimsy_dev}:%d thimsy_root;" % numbers["root_next"],
+                      read("board", "rk3566", "uboot", "boot.cmd"))
 
     def test_written_image_has_no_trial(self):
         parts = GOOD + [("boot_next", RESERVED, GOOD[1][2] + MIB_S, MIB_S)]
