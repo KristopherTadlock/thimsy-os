@@ -143,6 +143,11 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **The next Android build (R-289).** `scripts/build.sh` passes its check of `SYSTEM_IMG`, ends with "built ..." and the right version, release and commit, and the .pac has its
+  own name, not `.pac.partial`.
+- [ ] **ROM folders after setup and after an install (R-288).** Android. Fresh install with N64, DS and Saturn games: finish setup, wait a minute, open SeedlessDS and YabaSanshiro 2 from
+  Applications first: both list their games. Then play a game, uninstall YabaSanshiro 2 in Nano, install it again from a store without going home, return and open it: Saturn games
+  are listed. The same with hakuX and Xbox games. (Back up the emulators' saves first: uninstalling can delete them.)
 - [ ] **Bluetooth headphones during a game (R-287).** Linux. Connect them in the middle of a game: the sound moves there and stays. Walk out of range: the speaker plays after 3 to 5 s; walk
   back: the headphones again. Connect a second pair at another volume: it takes the sound at the volume that is set; switch it off: the first plays within about a second, at the
   same set volume. Take a phone call on headphones connected to both: the speaker, then the headphones again. After 3 s of silence, how much of the first sound is lost. Sleep and
