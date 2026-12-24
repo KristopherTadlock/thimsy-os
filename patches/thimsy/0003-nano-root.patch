@@ -26273,7 +26273,7 @@ index dcd7bbaf475..8779cca8ab8 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..d4712034f84 100644
+index 88e7cae6699..396e36c8284 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,12 +20,14 @@
@@ -31074,7 +31074,7 @@ index 88e7cae6699..d4712034f84 100644
      std::string mBtStatusMsg;
  
      // Accessory Settings Bluetooth wizard (PS3 UI). Reuses the net-wizard
-@@ -5085,7 +7289,14 @@ private:
+@@ -5085,7 +7289,13 @@ private:
      int  mBtWizInVariant = -1;                // inbound pairing variant (0 = classic PIN)
      std::string mBtWizInPasskey;              // inbound passkey to display for confirmation
      std::atomic<bool> mBtWizRadioOn{true};    // cached real radio state (dumpsys enabled:)
@@ -31086,11 +31086,10 @@ index 88e7cae6699..d4712034f84 100644
 +    void btWizJobEnd(int job, bool ok);
 +    bool btWizReadBonded(const std::string& addr);   // blocks; whether addr is paired
 +    std::atomic<int>  mBtWizBondedGen{0};     // bumped each time mBtWizBonded is replaced
-+    std::atomic<int>  mBtWizOpSeq{0};         // bumped as each busy screen opens: one backed out of must not end a later one
      float mBtWizManageRefreshT = -999.0f;     // last live-refresh time while sitting on Manage
      void btWizToggleRadioAsync(bool on);      // enable/disable the radio + settle + refresh
  
-@@ -5106,7 +7317,7 @@ private:
+@@ -5106,7 +7316,7 @@ private:
      // with the raw string and the overlay closes. Reusing mOskActive so the
      // existing render path still handles dismissal + keyboard grid.
      bool mOskPasswordMode;
@@ -31099,7 +31098,7 @@ index 88e7cae6699..d4712034f84 100644
      std::string mOskPasswordPrompt;
      std::function<void(const std::string&)> mOskPasswordCallback;
      // Numeric field auto-formatting: 0 = free text, 1 = date (YYYY/MM/DD),
-@@ -5121,9 +7332,17 @@ private:
+@@ -5121,9 +7331,17 @@ private:
      int mSettingsTreeSelected;
      int mSettingsTreeScrollTop;
      int mSettingsEditNodeIdx;
@@ -31118,7 +31117,7 @@ index 88e7cae6699..d4712034f84 100644
  
      // Icon rendering
      void initIconTextures();
-@@ -5144,7 +7363,7 @@ private:
+@@ -5144,7 +7362,7 @@ private:
                         float saturation, float brightness, float cornerRadius = 0.0f,
                         const float* gradEnd = nullptr, bool gradHoriz = true,
                         bool flipH = false, bool flipV = false);
@@ -31127,7 +31126,7 @@ index 88e7cae6699..d4712034f84 100644
  
      // On-screen keyboard. mOskActive + mOskQuery are the keep-stable members
      // external code reads/writes directly; all new runtime state is in mOsk.
-@@ -5168,6 +7387,7 @@ private:
+@@ -5168,6 +7386,7 @@ private:
      int   mTouchMinX = 0, mTouchMaxX = 0;   // digitizer X range (max<=min = unread)
      int   mTouchMinY = 0, mTouchMaxY = 0;   // digitizer Y range
      int   mTouchRawX = -1, mTouchRawY = -1; // last raw ABS_MT position (slot 0)
@@ -31135,7 +31134,7 @@ index 88e7cae6699..d4712034f84 100644
      bool  mTouchDown = false, mTouchWasDown = false;
      // Mouse/keyboard support for the nano UI. The cursor is accumulated from EV_REL in
      // logical-pixel space and drawn on top each frame; a left click is routed through the
-@@ -5176,35 +7396,93 @@ private:
+@@ -5176,35 +7395,93 @@ private:
      bool    mCursorVisible = false;             // shown while recently moved/clicked
      int64_t mLastPointerMs = 0;                 // last pointer activity (auto-hide timer)
      bool    mTouchFromPointer = false;          // current touch frame is a mouse click, not a finger
@@ -31245,7 +31244,7 @@ index 88e7cae6699..d4712034f84 100644
      std::vector<SearchResult> mSearchResults;
      int mSearchSelectedIndex;
      bool mSearchActive;        // Search results being displayed
-@@ -5229,7 +7507,11 @@ private:
+@@ -5229,7 +7506,11 @@ private:
      // font off EROFS every frame (a sustained decompress storm -> kernel OOM).
      // render() clears this at the top of each frame.
      bool mGlyphAtlasReset = false;
@@ -31257,7 +31256,7 @@ index 88e7cae6699..d4712034f84 100644
      // Currently-set atlas MIN_FILTER (texture-object state). setGlyphAtlasAA()
      // flips this to GL_LINEAR_MIPMAP_NEAREST only around the home-XMB menu
      // content and back to GL_LINEAR everywhere else, skipping redundant GL sets.
-@@ -5239,7 +7521,9 @@ private:
+@@ -5239,7 +7520,9 @@ private:
      std::unordered_map<uint64_t, GlyphInfo> mGlyphCache;
      // Scale-independent text widths keyed by string (see measureText). Never
      // invalidated: the font size is fixed at init and glyphs only get added.
@@ -31268,7 +31267,7 @@ index 88e7cae6699..d4712034f84 100644
      // Logical UTF-8 -> visual (Arabic-shaped / bidi-reordered) strings for
      // textForDisplay. Only strings whose bytes can carry RTL or zero-width
      // codepoints land here. Cleared wholesale past a size backstop because
-@@ -5252,7 +7536,7 @@ private:
+@@ -5252,7 +7535,7 @@ private:
      GLint  mTextLocTexCoord;
      GLint  mTextLocColor;
      GLint  mTextLocTexture;
@@ -31277,7 +31276,7 @@ index 88e7cae6699..d4712034f84 100644
      GLint  mTextLocSharp = -1;   // uSharp uniform: crisp analytic edge AA amount
      GLint  mTextLocSharpUp = -1;   // uSharpUp: sharp-bilinear upscale source size (texels), 0=off
      // ES-DE cover FX program (brightness/saturation); 0 if it failed to link (drawIconTexFx then
-@@ -5273,29 +7557,29 @@ private:
+@@ -5273,29 +7556,29 @@ private:
      float  mTextSharp = 0.0f;    // current uSharp value (set by setGlyphAtlasAA), uploaded by drawText
  
      // Rounded-rect shader (OSK keys)
@@ -31328,7 +31327,7 @@ index 88e7cae6699..d4712034f84 100644
      // Dual-Kawase downsample blur for the frosted panel: render the full-res
      // capture down through box-filter passes into progressively smaller FBO
      // textures, then upsample with a tent filter in the panel pass. Every source
-@@ -5400,22 +7684,53 @@ private:
+@@ -5400,22 +7683,53 @@ private:
                                    // globe on black until ready so the one-time texture
                                    // load spike isn't charged against the 360ms fade
      int mTzSelOnOpen = 0;         // mTzSelected when the globe opened (restore on cancel)
@@ -31386,7 +31385,7 @@ index 88e7cae6699..d4712034f84 100644
      // Defer startSetupScript() until the enter-transition into the installing step
      // has fully faded in AND a short grace period has passed, so setup.sh's CPU
      // spike does not stutter the animation or its final presented frame.
-@@ -5424,7 +7739,171 @@ private:
+@@ -5424,7 +7738,171 @@ private:
      int64_t mSetupScriptDoneMs = 0;    // when setup.sh finished (uptime ms); the installing step auto-advances 10 s later
      std::thread mSetupLogThread;
      std::mutex mSetupLogMutex;

@@ -16421,81 +16421,6 @@ index 00000000000..a25bbfb63fe
 +    EXPECT_EQ(1, runs);
 +    EXPECT_EQ(1u, d.offeredKeys[kM64Pkg].size());
 +}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRowFit_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRowFit_test.cpp
-new file mode 100644
-index 00000000000..e5af17e360c
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRowFit_test.cpp
-@@ -0,0 +1,69 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// The Bluetooth device list's rows (test 57: the name and the type were drawn over each other).
-+// Widths are the Cube's (720x720, Rodin, Font Size 1.0), in device pixels.
-+#include <gtest/gtest.h>
-+
-+#include "NanoRowFit.h"
-+
-+using android::rowfit::fit;
-+using android::rowfit::Scales;
-+using android::rowfit::shrink;
-+
-+namespace {
-+constexpr float kRoom = 627.9f, kGap = 25.7f;   // Minima: x 57.9 to 685.7, 12 units between the texts
-+
-+void expectApart(float nameW, float detailW) {
-+    const Scales s = fit(kRoom, kGap, nameW, detailW);
-+    EXPECT_LE(nameW * s.name + kGap + detailW * s.detail, kRoom + 0.01f);
-+    EXPECT_GT(s.name, 0.0f);
-+    EXPECT_GT(s.detail, 0.0f);
-+}
-+}  // namespace
-+
-+TEST(NanoRowFit, XboxControllerAndItsTypeNoLongerOverlap) {
-+    // "Xbox Wireless Controller" 412 px, "Human Interface Device" 310 px: 94 px over each other in test 57.
-+    expectApart(412.0f, 310.0f);
-+    const Scales s = fit(kRoom, kGap, 412.0f, 310.0f);
-+    EXPECT_NEAR(s.name, 0.877f, 0.01f);
-+    EXPECT_NEAR(s.detail, 0.777f, 0.01f);
-+}
-+
-+TEST(NanoRowFit, PairedControllerKeepsItsSize) {
-+    const Scales s = fit(kRoom, kGap, 412.0f, 103.0f);   // "(Paired)"
-+    EXPECT_NEAR(s.name, 1.0f, 0.0001f);
-+    EXPECT_NEAR(s.detail, 1.0f, 0.0001f);
-+}
-+
-+TEST(NanoRowFit, LongNameAndLongTranslationStayApart) {
-+    expectApart(655.0f, 310.0f);   // "8BitDo Ultimate 2C Wireless Controller"
-+    expectApart(655.0f, 103.0f);   // the same pad, paired
-+    expectApart(412.0f, 592.0f);   // the Russian type
-+    expectApart(655.0f, 592.0f);
-+}
-+
-+TEST(NanoRowFit, ShortNameLeavesItsRoomToTheDetail) {
-+    const Scales s = fit(kRoom, kGap, 236.0f, 421.0f);   // "Pro Controller", the Portuguese type
-+    EXPECT_NEAR(s.name, 1.0f, 0.0001f);
-+    EXPECT_NEAR(s.detail, (kRoom - kGap - 236.0f) / 421.0f, 0.001f);
-+}
-+
-+TEST(NanoRowFit, NoRoomOrNoTextChangesNothing) {
-+    EXPECT_NEAR(fit(10.0f, 20.0f, 100.0f, 100.0f).name, 1.0f, 0.0001f);
-+    EXPECT_NEAR(shrink(0.0f, 100.0f), 1.0f, 0.0001f);
-+    EXPECT_NEAR(shrink(100.0f, 0.0f), 1.0f, 0.0001f);
-+}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRumbleRoute_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRumbleRoute_test.cpp
 new file mode 100644
 index 00000000000..ff54f6a51b1
@@ -24038,10 +23963,10 @@ index 00000000000..c32f2639c27
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerPins_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerPins_test.cpp
 new file mode 100644
-index 00000000000..7388555e089
+index 00000000000..7c00dd0c7eb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTriggerPins_test.cpp
-@@ -0,0 +1,1041 @@
+@@ -0,0 +1,1050 @@
 +// Xbox-style triggers (NanoTriggerPins.h): the emulators' saved L2/R2 key pins (104/105) moved to the
 +// trigger axes, each case on its own, with the owner's Cube files of 2026-12-15 (the l2dump) where
 +// there is one; then the run over a scratch folder: once per emulator (recorded in the sidecar),
@@ -24881,13 +24806,24 @@ index 00000000000..7388555e089
 +    EXPECT_TRUE(r.dolphin == trigpins::Ran::kDone);
 +    EXPECT_NE(std::string::npos, slurp(t / "card/dolphin/Config/GCPadNew.ini").find("Triggers/L = `Axis 17+`\n"));
 +    EXPECT_TRUE(trigpins::run(p).dolphin == trigpins::Ran::kAlreadyDone);
-+    // An install where an earlier build recorded its one step for all folders: left alone.
-+    nanotest::TempDir u("trigpins");
-+    trigpins::Places q = places(u);
-+    put(u / "dolphin/Config/GCPadNew.ini", kGcPad);
-+    ASSERT_TRUE(nanoowned::recordMigration(q.sidecar, trigpins::kDolphinId, {}));
-+    EXPECT_TRUE(trigpins::run(q).dolphin == trigpins::Ran::kAlreadyDone);
-+    EXPECT_EQ(kGcPad, slurp(u / "dolphin/Config/GCPadNew.ini"));
++}
++
++// The one step for all folders of test 57 and before, and of test 58: a folder it did not see (the card out)
++// or whose files still named the old pad is under the same record, so every folder is done once more.
++TEST(TriggerPinsRun, DolphinsStepForAllFoldersIsDoneOnceMoreForEach) {
++    for (const char* recorded : {"xbox_triggers_dolphin", "xbox_triggers_dolphin_v2"}) {
++        SCOPED_TRACE(recorded);
++        nanotest::TempDir t("trigpins");
++        const trigpins::Places p = places(t);
++        const std::string file = t / "dolphin/Config/GCPadNew.ini";
++        put(file, kGcPad);
++        ASSERT_TRUE(nanoowned::recordMigration(p.sidecar, recorded, {}));
++        EXPECT_TRUE(trigpins::run(p).dolphin == trigpins::Ran::kDone);
++        EXPECT_NE(std::string::npos, slurp(file).find("Triggers/L = `Axis 17+`\n"));
++        put(file, kGcPad);   // put back by the player since: theirs
++        EXPECT_TRUE(trigpins::run(p).dolphin == trigpins::Ran::kAlreadyDone);
++        EXPECT_EQ(kGcPad, slurp(file));
++    }
 +}
 +
 +// The pad's new name could not be written into Dolphin's files yet (slots56, a full card): the pins would not
@@ -25055,33 +24991,31 @@ index 00000000000..7388555e089
 +}
 +
 +// The ids are on players' devices: with one renamed the step would run again and move the binds the player has
-+// put back since. Written out here as the builds have recorded them, Dolphin's in its two forms.
++// put back since. Written out here as the builds record them (Dolphin's older ids: the test above).
 +TEST(TriggerPinsRun, WhatAnEarlierBuildRecordedIsNotRunAgain) {
-+    for (const bool perFolder : {false, true}) {
-+        nanotest::TempDir t("trigpins");
-+        const trigpins::Places p = places(t);
-+        const std::string dolphin = perFolder ? "xbox_triggers_dolphin:" + (t / "dolphin/Config") : "xbox_triggers_dolphin";
-+        std::string recorded = "{\"version\":1,\"migrations\":{";
-+        for (const std::string& id : {"xbox_triggers_retroarch:" + (t / "ra/files/retroarch.cfg"), dolphin,
-+                                      std::string("xbox_triggers_ppsspp"), std::string("xbox_triggers_seedlessds")})
-+            recorded += "\"" + id + "\":{\"files\":[]},";
-+        recorded += "\"xbox_triggers_yabasanshiro2\":{\"files\":[]}}}";
-+        const std::vector<std::pair<std::string, std::string>> files = {
-+            {"ra/files/retroarch.cfg", kRaOwner},
-+            {"dolphin/Config/GCPadNew.ini", kGcPad},
-+            {"PSP/SYSTEM/controls.ini", "[ControlMapping]\nPause = 10-104\n"},
-+            {"seedless/keymap.xml", "<map>\n    <int name=\"k_8\" value=\"104\" />\n</map>\n"},
-+            {"yaba/keymap_v2.json", "{\"BUTTON_LEFT_TRIGGER\":104}"},
-+            {"owned.json", recorded},
-+        };
-+        for (const auto& f : files) put(t / f.first, f.second);
-+        bool usable = false;   // a sidecar that cannot be read counts as recording everything
-+        EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, "xbox_triggers_other", &usable));
-+        ASSERT_TRUE(usable);
-+        const trigpins::Result r = trigpins::run(p);
-+        EXPECT_TRUE(r.changed.empty());
-+        for (const auto& f : files) EXPECT_EQ(f.second, slurp(t / f.first)) << f.first;
-+    }
++    nanotest::TempDir t("trigpins");
++    const trigpins::Places p = places(t);
++    std::string recorded = "{\"version\":1,\"migrations\":{";
++    for (const std::string& id : {"xbox_triggers_retroarch:" + (t / "ra/files/retroarch.cfg"),
++                                  "xbox_triggers_dolphin_v2:" + (t / "dolphin/Config"),
++                                  std::string("xbox_triggers_ppsspp"), std::string("xbox_triggers_seedlessds")})
++        recorded += "\"" + id + "\":{\"files\":[]},";
++    recorded += "\"xbox_triggers_yabasanshiro2\":{\"files\":[]}}}";
++    const std::vector<std::pair<std::string, std::string>> files = {
++        {"ra/files/retroarch.cfg", kRaOwner},
++        {"dolphin/Config/GCPadNew.ini", kGcPad},
++        {"PSP/SYSTEM/controls.ini", "[ControlMapping]\nPause = 10-104\n"},
++        {"seedless/keymap.xml", "<map>\n    <int name=\"k_8\" value=\"104\" />\n</map>\n"},
++        {"yaba/keymap_v2.json", "{\"BUTTON_LEFT_TRIGGER\":104}"},
++        {"owned.json", recorded},
++    };
++    for (const auto& f : files) put(t / f.first, f.second);
++    bool usable = false;   // a sidecar that cannot be read counts as recording everything
++    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, "xbox_triggers_other", &usable));
++    ASSERT_TRUE(usable);
++    const trigpins::Result r = trigpins::run(p);
++    EXPECT_TRUE(r.changed.empty());
++    for (const auto& f : files) EXPECT_EQ(f.second, slurp(t / f.first)) << f.first;
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoTsRead_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoTsRead_test.cpp
 new file mode 100644

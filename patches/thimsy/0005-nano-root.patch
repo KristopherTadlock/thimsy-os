@@ -20690,57 +20690,6 @@ index 00000000000..e7fd6febb50
 +
 +}  // namespace nanoromseed
 +}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoRowFit.h b/frameworks/base/cmds/gammaos-nano/NanoRowFit.h
-new file mode 100644
-index 00000000000..0062fdb3a90
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoRowFit.h
-@@ -0,0 +1,45 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// How a list row shares its width between a name at its left and a detail at its right edge, so one
-+// is never drawn over the other. No Android code: host tested.
-+#pragma once
-+
-+#include <cmath>
-+
-+namespace android {
-+namespace rowfit {
-+
-+// What to multiply a text's size by so its width fits in room (1 when it already fits).
-+inline float shrink(float room, float width) {
-+    return room > 0.0f && width > room ? room / width : 1.0f;
-+}
-+
-+struct Scales { float name = 1.0f, detail = 1.0f; };
-+
-+// room: from the name's left edge to the detail's right edge. Both keep their size when they fit with
-+// gap between them. Else the detail gets what the name leaves, at least two fifths, and the name the rest.
-+inline Scales fit(float room, float gap, float nameW, float detailW) {
-+    Scales s;
-+    const float usable = room - gap;
-+    if (usable <= 0.0f || nameW + detailW <= usable) return s;
-+    s.detail = shrink(std::fmax(usable * 0.4f, usable - nameW), detailW);
-+    s.name = shrink(usable - detailW * s.detail, nameW);
-+    return s;
-+}
-+
-+}  // namespace rowfit
-+}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRumbleRoute.h b/frameworks/base/cmds/gammaos-nano/NanoRumbleRoute.h
 new file mode 100644
 index 00000000000..0cedfac6281
@@ -40657,10 +40606,10 @@ index 00000000000..e626491ff55
 +}  // namespace nanotrig
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.cpp b/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.cpp
 new file mode 100644
-index 00000000000..c472f02c2c4
+index 00000000000..cb069164c91
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.cpp
-@@ -0,0 +1,881 @@
+@@ -0,0 +1,877 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -41425,35 +41374,31 @@ index 00000000000..c472f02c2c4
 +    const std::string pad = p.padName;
 +    // MMJR shares the dolphin-emu folder (mods/hotkeys/dolphin.json names both).
 +    const bool dolphinRunning = anyRunning(p, {"org.dolphinemu.dolphinemu", "org.dolphinemu.mmjr"});
-+    if (nanoowned::migrationDone(p.sidecar, kDolphinId)) {
-+        r.dolphin = Ran::kAlreadyDone;   // by a build that had one step for all the folders
-+    } else {
-+        std::vector<std::string> dirs;
-+        struct stat st;
-+        for (const auto& dir : p.dolphinConfigDirs)
-+            if (lstat(dir.c_str(), &st) == 0 && std::find(dirs.begin(), dirs.end(), dir) == dirs.end()) dirs.push_back(dir);
-+        if (!dirs.empty()) r.dolphin = Ran::kAlreadyDone;
-+        for (const auto& dir : dirs) {
-+            const Ran one = once(p, dolphinStepId(dir), dolphinRunning,
-+                                 [&p, &dir, &r](bool* complete) {
-+                                     std::vector<std::string> dol;
-+                                     // Files that may still name the old pad: their pins would not be seen.
-+                                     if (!p.dolphinRenameId.empty()
-+                                         && !nanoowned::migrationDone(p.sidecar, p.dolphinRenameId + dir)) {
-+                                         *complete = false;
-+                                         return dol;
-+                                     }
-+                                     dol.push_back(dir + "/GCPadNew.ini");
-+                                     dol.push_back(dir + "/WiimoteNew.ini");
-+                                     for (const char* sub : {"/Profiles/GCPad", "/Profiles/Wiimote"}) {
-+                                         r.looked++;
-+                                         for (const auto& f : listed(dir + sub, false, ".ini", complete)) dol.push_back(f);
-+                                     }
++    std::vector<std::string> dirs;
++    struct stat st;
++    for (const auto& dir : p.dolphinConfigDirs)
++        if (lstat(dir.c_str(), &st) == 0 && std::find(dirs.begin(), dirs.end(), dir) == dirs.end()) dirs.push_back(dir);
++    if (!dirs.empty()) r.dolphin = Ran::kAlreadyDone;
++    for (const auto& dir : dirs) {
++        const Ran one = once(p, dolphinStepId(dir), dolphinRunning,
++                             [&p, &dir, &r](bool* complete) {
++                                 std::vector<std::string> dol;
++                                 // Files that may still name the old pad: their pins would not be seen.
++                                 if (!p.dolphinRenameId.empty()
++                                     && !nanoowned::migrationDone(p.sidecar, p.dolphinRenameId + dir)) {
++                                     *complete = false;
 +                                     return dol;
-+                                 },
-+                                 [&pad](const std::string&, std::string* t) { return dolphinPins(t, pad); }, &r);
-+            r.dolphin = worse(r.dolphin, one);
-+        }
++                                 }
++                                 dol.push_back(dir + "/GCPadNew.ini");
++                                 dol.push_back(dir + "/WiimoteNew.ini");
++                                 for (const char* sub : {"/Profiles/GCPad", "/Profiles/Wiimote"}) {
++                                     r.looked++;
++                                     for (const auto& f : listed(dir + sub, false, ".ini", complete)) dol.push_back(f);
++                                 }
++                                 return dol;
++                             },
++                             [&pad](const std::string&, std::string* t) { return dolphinPins(t, pad); }, &r);
++        r.dolphin = worse(r.dolphin, one);
 +    }
 +
 +    // PPSSPP: controls.ini and the per-game settings beside it.
@@ -41544,7 +41489,7 @@ index 00000000000..c472f02c2c4
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.h b/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.h
 new file mode 100644
-index 00000000000..f24b10579e0
+index 00000000000..17ee7aae77f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.h
 @@ -0,0 +1,174 @@
@@ -41627,11 +41572,11 @@ index 00000000000..f24b10579e0
 +// path as root reaches it, Places::raConfigs), one for each config.
 +inline constexpr const char* kRetroArchId = "xbox_triggers_retroarch";
 +std::string retroarchStepId(const std::string& config);
-+// Dolphin's is a prefix too, "xbox_triggers_dolphin_v2:<Config folder>". Test 58 had one step for all the
-+// folders under the bare id: where that is recorded, none runs again. v2: up to test 57 the bare
-+// "xbox_triggers_dolphin" was recorded done on a Dolphin moved to the card whose files still named the old pad
-+// (slots56 had passed the linked folder by), so its L2/R2 pins never moved. Done once more there: it changes
-+// only pins on keys the pad does not have.
++// Dolphin's is a prefix too, "xbox_triggers_dolphin_v2:<Config folder>". Earlier builds had one step for all
++// the folders, and their records do not say which folders were there: up to test 57 "xbox_triggers_dolphin",
++// also recorded on a Dolphin moved to the card whose files still named the old pad (slots56 had passed the
++// linked folder by); in test 58 the bare "xbox_triggers_dolphin_v2". So neither counts, and each folder is
++// done once more: that changes only pins on keys the pad does not have.
 +inline constexpr const char* kDolphinId = "xbox_triggers_dolphin_v2";
 +std::string dolphinStepId(const std::string& configDir);
 +inline constexpr const char* kPpssppId = "xbox_triggers_ppsspp";

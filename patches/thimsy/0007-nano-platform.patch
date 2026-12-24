@@ -3385,10 +3385,10 @@ index 00000000000..96575e26573
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp
 new file mode 100644
-index 00000000000..22fc72303ad
+index 00000000000..76aef61905a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp
-@@ -0,0 +1,658 @@
+@@ -0,0 +1,661 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -3948,7 +3948,10 @@ index 00000000000..22fc72303ad
 +        }
 +    }
 +
++    // Not for an app that closes cleanly: at Close Game nobody has told it to end yet (closeGame does,
++    // after this), and a force-stop of one has waited for its end already.
 +    void waitGone(const Target& t) override {
++        if (nanoappctl::closesCleanly(t.pkg)) return;
 +        const int64_t until = uptimeMillis() + kGoneWaitMs;
 +        while (!pidsOf(t.pkg).empty() && uptimeMillis() < until) usleep(50000);
 +    }
