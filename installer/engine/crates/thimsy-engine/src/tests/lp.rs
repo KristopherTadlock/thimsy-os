@@ -1,5 +1,7 @@
 use crate::lp::{Extent, Super};
 use crate::testutil::*;
+use crate::util;
+use sha2::{Digest, Sha256};
 use std::io::{Read, Seek, SeekFrom, Write};
 
 const MIB: u64 = 1 << 20;
@@ -190,4 +192,120 @@ fn crafted_extents_are_errors_not_overflows() {
     s.write_metadata_for_test(&m).unwrap();
     assert!(s.partitions().is_err());
     assert!(s.grow("odm_a", None).is_err());
+}
+
+/// The start of the RG Cube's `super` as GammaOS Next 1.2 has it, up to the
+/// end of the metadata slots: a 10.2 header of 256 bytes, three slots, and
+/// `_b` partitions without extents. Laid out by hand, not with the writer
+/// under test.
+fn rg_cube_super() -> Vec<u8> {
+    let mut tables: Vec<u8> = Vec::new();
+    // Name, first extent, number of extents, group.
+    for (name, first, count, group) in [
+        ("system_a", 0, 1, 1),
+        ("system_b", 1, 0, 2),
+        ("system_ext_a", 1, 0, 1),
+        ("system_ext_b", 1, 0, 2),
+        ("vendor_a", 1, 1, 1),
+        ("vendor_b", 2, 0, 2),
+        ("product_a", 2, 0, 1),
+        ("product_b", 2, 0, 2),
+        ("odm_a", 2, 1, 1),
+        ("odm_b", 3, 0, 2),
+        ("vendor_dlkm_a", 3, 1, 1),
+        ("vendor_dlkm_b", 4, 0, 2),
+    ] {
+        tables.extend(name36(name));
+        for v in [1u32, first, count, group] {
+            tables.extend(v.to_le_bytes());
+        }
+    }
+    // Sectors, first sector.
+    for (sectors, at) in [
+        (8_203_128u64, 2_048u64),
+        (1_920_000, 8_206_336),
+        (478_488, 10_127_360),
+        (15_936, 10_606_592),
+    ] {
+        tables.extend(sectors.to_le_bytes());
+        tables.extend(0u32.to_le_bytes());
+        tables.extend(at.to_le_bytes());
+        tables.extend(0u32.to_le_bytes());
+    }
+    for (name, max) in [
+        ("default", 0u64),
+        ("group_unisoc_a", 5_867_831_296),
+        ("group_unisoc_b", 5_867_831_296),
+    ] {
+        tables.extend(name36(name));
+        tables.extend(0u32.to_le_bytes());
+        tables.extend(max.to_le_bytes());
+    }
+    tables.extend(2_048u64.to_le_bytes());
+    tables.extend((1u32 << 20).to_le_bytes());
+    tables.extend(0u32.to_le_bytes());
+    tables.extend(RG_CUBE_SUPER.to_le_bytes());
+    tables.extend(name36("super"));
+    tables.extend(0u32.to_le_bytes());
+
+    let mut header = vec![0u8; 256];
+    let mut put = |at: usize, v: u32| header[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    put(0, 0x414C_5030);
+    put(4, 0x0002_000A); // version 10.2
+    put(8, 256);
+    put(44, tables.len() as u32);
+    // Offset, count and entry size of the four tables.
+    let tabs = [0, 12, 52, 624, 4, 24, 720, 3, 48, 864, 1, 64];
+    for (i, v) in tabs.into_iter().enumerate() {
+        put(80 + i * 4, v);
+    }
+    put(128, 1); // virtual A/B
+    header[48..80].copy_from_slice(&Sha256::digest(&tables));
+    let sum = Sha256::digest(&header);
+    header[12..44].copy_from_slice(&sum);
+
+    let mut slot = header;
+    slot.extend(tables);
+    slot.resize(65536, 0);
+    let mut img = vec![0u8; 4096 * 3];
+    for (at, v) in [(0, 0x616C_4467u32), (40, 65536), (44, 3), (48, 4096)] {
+        img[4096 + at..4100 + at].copy_from_slice(&v.to_le_bytes());
+    }
+    for _ in 0..6 {
+        img.extend_from_slice(&slot);
+    }
+    img
+}
+
+/// Bytes of the RG Cube's `super`.
+const RG_CUBE_SUPER: u64 = 5_872_025_600;
+
+/// The other images here are simpler than a real one. This is the layout
+/// every install edits, and the result is held to the metadata of a Thimsy
+/// build for the RG Cube (tests/unit/test_lptool.py names the same sha256).
+#[test]
+fn grows_the_rg_cubes_super_as_its_builds_have_it() {
+    let mut f = file_with(&rg_cube_super(), 0);
+    let mut s = Super::new(&mut f, 0, RG_CUBE_SUPER);
+    assert_eq!(s.partitions().unwrap().len(), 12);
+    assert!(s.extents("system_b").unwrap().is_empty());
+    assert_eq!(s.grow("system_a", None).unwrap(), 430_964_736);
+    assert_eq!(
+        s.extents("system_a").unwrap()[1],
+        Extent {
+            offset: 5_438_963_712,
+            len: 430_964_736
+        }
+    );
+    let mut all = Vec::new();
+    f.seek(SeekFrom::Start(0)).unwrap();
+    f.read_to_end(&mut all).unwrap();
+    assert_eq!(all.len(), 4096 * 3 + 6 * 65536);
+    for (i, slot) in all[4096 * 3..].chunks(65536).enumerate() {
+        assert_eq!(
+            util::sha256_hex(slot),
+            "2b8640320ce2ccbd9cdfc9541f0b2e318ce9d8de0758477d4dfc01b8dd9a17d8",
+            "slot {i}"
+        );
+    }
 }
