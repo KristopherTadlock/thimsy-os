@@ -143,6 +143,11 @@
     "stub:compat/stubs/include/media/NdkMediaFormat.h"
    ]
   },
+  "NanoBaseparam.h": {
+   "includes": [
+    "lib:zlib:zlib.h"
+   ]
+  },
   "NanoBidi.cpp": {
    "includes": [
     "nano:NanoBidi.h",
@@ -2144,9 +2149,10 @@
    "includes": [
     "lib:libdrm:drm.h",
     "lib:libdrm:drm_mode.h",
-    "lib:zlib:zlib.h",
+    "nano:NanoBaseparam.h",
     "nano:NanoScreenCal.h",
     "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/sys/system_properties.h",
     "shim:compat/include/utils/Log.h"
    ]
   },
@@ -6088,6 +6094,13 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoAudioCore.h"
+   ]
+  },
+  "test/unit/NanoBaseparam_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "lib:zlib:zlib.h",
+    "nano:NanoBaseparam.h"
    ]
   },
   "test/unit/NanoBidi_test.cpp": {
@@ -10225,6 +10238,16 @@
     "gammaos_nano_unit_tests"
    ],
    "needs": {}
+  },
+  "test/unit/NanoBaseparam_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {
+    "lib:zlib": [
+     "zlib.h"
+    ]
+   }
   },
   "test/unit/NanoBidi_test.cpp": {
    "modules": [

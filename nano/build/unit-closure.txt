@@ -107,6 +107,7 @@ ShadeCompile_test	-	-
 NanoArchiveMem_test	-	-
 NanoAtomicFile_test	-	-
 NanoAudioCore_test	-	-
+NanoBaseparam_test	-	zlib.h
 NanoLowMem_test	-	-
 NanoSearchEngines_test	-	-
 NanoCanyonGround_test	-	-
