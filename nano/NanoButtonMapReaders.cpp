@@ -89,8 +89,8 @@ bool parseInt(const std::string& s, int* out) {
     return true;
 }
 
-// Device paths as root reads them: shared storage and a card at their raw folders (NanoMenu's
-// rawStoragePath), /data/user/0 as /data/data. Any other /storage path gives "" (nothing read).
+}  // namespace
+
 std::string rawPath(const std::string& p) {
     static const std::pair<const char*, const char*> kMap[] = {
         {"/storage/emulated/0", "/data/media/0"}, {"/sdcard", "/data/media/0"},
@@ -111,6 +111,8 @@ std::string rawPath(const std::string& p) {
                          });
     return card ? "/mnt/media_rw/" + p.substr(kStorage.size()) : std::string();
 }
+
+namespace {
 
 // rawPath under the test root; "" (which no read accepts) for a path rawPath refuses. With plain
 // paths (Linux) the path itself, absolute only.

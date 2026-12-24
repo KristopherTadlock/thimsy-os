@@ -925,16 +925,8 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
 
 bool sameRomPath(const std::string& a, const std::string& b) {
     auto norm = [](const std::string& path) {
-        static const char* const kAlias[][2] = {{"/sdcard/", "/storage/emulated/0/"},
-                                                {"/storage/self/primary/", "/storage/emulated/0/"},
-                                                {"/data/media/0/", "/storage/emulated/0/"},
-                                                {"/mnt/media_rw/", "/storage/"}};
-        const std::string p = labels::withoutMember(path);
-        for (const auto& a : kAlias) {
-            const size_t n = strlen(a[0]);
-            if (p.compare(0, n, a[0]) == 0) return a[1] + p.substr(n);
-        }
-        return p;
+        const std::string p = labels::withoutMember(path), raw = rawPath(p);
+        return raw.empty() ? p : raw;   // a /storage folder that is no card's: as it is written
     };
     return !a.empty() && !b.empty() && norm(a) == norm(b);
 }
