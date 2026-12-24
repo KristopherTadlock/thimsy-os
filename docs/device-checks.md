@@ -132,6 +132,8 @@ device tests we need and we can do them later"). New ones are added here as the 
 - [ ] **Sound over a sleep (R-157, Linux).** Sleep and wake several times during a RetroArch game and during PPSSPP: the sound
   goes on. Plug HDMI in at the home and during a game, with Audio Output on Monitor: the TV has sound within seconds, and
   unplugged the speaker has it again.
+- [ ] **A Cube's card on Linux (R-169).** Edit a game's title on Linux, then on the Cube: ES-DE's emulator labels and the other
+  games in that system's list are still there.
 - [ ] **Sound in Dual Screen (R-167, RG ARC-D with a TV).** Audio Output on Monitor, start a RetroArch game. Main Screen on the
   monitor: the TV has the sound, Built-in Speakers moves it to the handheld, and so does unplugging. Main Screen on the
   built-in screen: the handheld has it.
