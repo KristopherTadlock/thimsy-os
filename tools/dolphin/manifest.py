@@ -64,6 +64,20 @@ def signers(text):
     return out
 
 
+def submodules(text):
+    """{path: commit} from git submodule status --recursive: " <commit> <path> (<describe>)" a line, with "+"
+    or "U" for the space when it is not at the recorded commit, "-" when it was not fetched (left out). The
+    first line's space may be gone (git() strips what git says)."""
+    found = {}
+    for line in text.splitlines():
+        m = re.match(r"[ +U]?([0-9a-f]{40}) (.+?)(?: \([^()]*\))?$", line)
+        if m:
+            found[m.group(2)] = m.group(1)
+        elif not line.startswith("-"):
+            raise ValueError(f"git submodule status: {line!r}")
+    return found
+
+
 def fetched_libraries(src):
     """What Dolphin's CMake would fetch while it configures (dolphin_fetchcontent_declare in
     Externals/*/CMakeLists.txt; build.sh fetches each first): {name: {repository, commit, patched}},
@@ -99,11 +113,6 @@ def main():
             name, source = line.split(None, 1)
             patches.append({"file": name, "sha256": sha256(os.path.join(here, "patches", name)),
                             "source": source.strip()})
-    submodules = {}
-    for line in git("-C", src, "submodule", "status", "--recursive").splitlines():
-        if not line.startswith("-"):
-            sha, path = line[1:].split()[:2]
-            submodules[path] = sha
     fetched = fetched_libraries(src)
     apk = badging(open(badging_file, encoding="utf-8").read())
     cmake = os.environ.get("ANDROID_CMAKE", "")
@@ -119,7 +128,7 @@ def main():
             "signers": signers(open(certs_file, encoding="utf-8").read()),
         },
         "patches": patches,
-        "submodules": submodules,
+        "submodules": submodules(git("-C", src, "submodule", "status", "--recursive")),
         "submodules_skipped": skipped,
         "fetched": fetched,
         "toolchain": {
