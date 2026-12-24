@@ -2,6 +2,7 @@
 mod bl31_cli;
 mod build;
 mod catalog;
+mod clean_cli;
 mod events;
 mod fetch_http;
 mod flash;

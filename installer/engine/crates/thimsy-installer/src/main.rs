@@ -92,9 +92,12 @@ enum Cmd {
         scratch: bool,
         #[arg(long)]
         backup: bool,
-        /// Remove only these items (paths `clean --dry-run` listed).
+        /// Remove only these items (paths `clean --dry-run` listed). Not
+        /// together with the kinds above.
         #[arg(long)]
         path: Vec<PathBuf>,
+        /// Remove nothing: list what the same command would remove, or
+        /// everything `clean` can remove when nothing is chosen.
         #[arg(long)]
         dry_run: bool,
     },
