@@ -1302,8 +1302,11 @@ bool zipDashboard(const std::vector<ZipEntry>& dir, std::string* prefix, bool* x
         const size_t base = sl == std::string::npos ? 0 : sl + 1;
         if (strcasecmp(n.c_str() + base, "xboxdash.xbe") == 0) folders.push_back(n.substr(0, base));
     }
-    std::stable_sort(folders.begin(), folders.end(),
-                     [](const std::string& a, const std::string& b) { return a.size() < b.size(); });
+    // The fewest folders down first; of those equally deep the shortest path ("C/" before "C - Copy/").
+    std::stable_sort(folders.begin(), folders.end(), [](const std::string& a, const std::string& b) {
+        const auto da = std::count(a.begin(), a.end(), '/'), db = std::count(b.begin(), b.end(), '/');
+        return da != db ? da < db : a.size() < b.size();
+    });
     for (const auto& f : folders)
         for (const auto& n : names) {   // its data folder beside it
             if (n.size() <= f.size() || strncasecmp(n.c_str(), f.c_str(), f.size()) != 0) continue;

@@ -893,6 +893,14 @@ TEST(BiosMatchers, ZipDashboardWhoseFirstXbeStandsAlone) {
   EXPECT_TRUE(zipDashboard(entries({"a/b/xboxdash.xbe", "a/b/xboxdashdata.1/a.xip", "c/xboxdash.xbe",
                                     "c/xboxdashdata.2/a.xip"}), &prefix));
   EXPECT_EQ("c/", prefix);
+  // Folders are counted, not letters: an older copy two folders down has the shorter path here.
+  EXPECT_TRUE(zipDashboard(entries({"C/old/xboxdash.xbe", "C/old/xboxdashdata.1/a.xip", "C drive/xboxdash.xbe",
+                                    "C drive/xboxdashdata.185ead00/a.xip"}), &prefix));
+  EXPECT_EQ("C drive/", prefix);
+  // Equally deep, the shorter name: a PC's copy of the folder stands before it in the zip.
+  EXPECT_TRUE(zipDashboard(entries({"C - Copy/xboxdash.xbe", "C - Copy/xboxdashdata.1/a.xip", "C/xboxdash.xbe",
+                                    "C/xboxdashdata.1/a.xip"}), &prefix));
+  EXPECT_EQ("C/", prefix);
 }
 
 // A dump that broke off and was padded to 2 MiB can still hold the first of the two fonts.
