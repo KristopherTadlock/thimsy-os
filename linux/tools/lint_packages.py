@@ -14,7 +14,8 @@ For every package directory under package/ and gpl/package/ that has a Config.in
   sets no variable twice (make would take the last value, and this tool and its tests
   read the first; the branches of an ifeq are apart),
   sets _VERSION, _SITE, _LICENSE and _LICENSE_FILES (a package with _REDISTRIBUTE = NO
-  may leave _LICENSE_FILES out until its archive is read: pending), and ends with one
+  may leave _LICENSE_FILES out until its archive is read: pending), names its own
+  _VERSION in a $(call github,...) site, and ends with one
   $(eval $(<infrastructure>)) line of a known infrastructure; it includes no other
   makefile (Buildroot names the package after the folder of the last makefile read,
   pkg-utils.mk's pkgdir: read another file with $(eval $(file <FILE)); BUILD-14), and
@@ -403,6 +404,15 @@ def lint(linux: Path = LINUX, repo: Optional[Path] = REPO, rep: Optional[Report]
                     continue
                 rep.error("%s: %s_%s is not set" % (rel_mk, prefix, field))
 
+        # Buildroot names the download after _VERSION, whatever the site asks GitHub for. A commit
+        # written out in the site would stay behind when the pin moves, and --fetch would pin the
+        # old source's hash under the new name.
+        for value in recipe.values.get(prefix + "_SITE", []):
+            mo = GITHUB_RE.match(value)
+            if mo and "$(%s_VERSION)" % prefix not in value[mo.end():]:
+                rep.error("%s: _SITE's $(call github,...) must ask for $(%s_VERSION), the version the "
+                          "download is named after" % (rel_mk, prefix))
+
         version = recipe.vars.get(prefix + "_VERSION", "")
         site = recipe.vars.get(prefix + "_SITE", "")
         method = recipe.vars.get(prefix + "_SITE_METHOD", "")
@@ -593,10 +603,14 @@ def check_package_tool(rep: Report, linux: Path, buildroot: Path) -> None:
     files.append(str(linux / "package" / "libretro" / "libretro.mk"))
     proc = subprocess.run([sys.executable, str(tool), "--br2-external"] + files,
                           cwd=str(linux), capture_output=True, text=True)
+    before = len(rep.errors)
     for line in (proc.stdout + proc.stderr).splitlines():
         if line.strip() and not line.startswith(("0 lines processed", "lines processed", "warnings generated")) \
                 and re.search(r":\d+:|: ", line) and "warnings generated" not in line:
             rep.error("check-package: %s" % line)
+    if proc.returncode and len(rep.errors) == before:
+        rep.error("check-package: exit status %d: %s"
+                  % (proc.returncode, (proc.stdout + proc.stderr).strip() or "it said nothing"))
 
 
 def sync_cores(linux: Path, repo: Path) -> int:
