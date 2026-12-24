@@ -102,6 +102,12 @@ bool neverEmpty(const std::string& path);
 // An Android preferences file (shared_prefs/*.xml) without its end, cut short by a write or a card: Android
 // reads it as no settings at all, so it never goes into an app either. rel: below the app's data folder.
 bool prefsCutShort(const std::string& rel, const std::string& text);
+// A settings file (rel: below the app's data folder) its emulator could not read: empty (neverEmpty), an
+// Android preferences file without its end (prefsCutShort), or a .json file that is not one whole object or
+// list (cut short, a ',' missing after an edit on a PC). Joey64, hakuX and WatermelonDS start with their
+// defaults then, and their next save would go over the card's copy too. So a card copy like that stays on
+// the card and out of the app, and counts as never synced.
+bool settingsBroken(const std::string& rel, const std::string& text);
 Act decide(bool haveBase, int64_t baseApp, int64_t baseCard, int64_t app, int64_t card, bool preferApp = false);
 
 // What the last sync left, per card, emulator and file ("<card>\x1f<emu>\x1f<rel>"): the app side's

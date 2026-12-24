@@ -836,3 +836,47 @@ TEST(EmuSync, ABrokenCardCopyIsKeptUntilTheAppHasAList) {
     EXPECT_TRUE(emusync::cardListBroken(*layouts, bad, app));
     EXPECT_EQ(Act::ToCard, emusync::decide(true, 100, 200, 150, 200));   // with a record: over it, unchecked
 }
+
+// Joey64's controls (org.json, indented by one) and hakuX's (compact), broken on the card: both emulators
+// read such a file as none, start with their defaults and save those.
+TEST(EmuSync, ABrokenSettingsFileOnTheCardStaysOut) {
+    const std::string joey =
+        "{\n \"version\": 1,\n \"players\": [\n  {\n   \"device\": \"auto\",\n   \"deadzone\": 0.15,\n"
+        "   \"buttons\": {\n    \"A\": [\n     96\n    ]\n   }\n  }\n ]\n}";
+    const std::string haku = "{\"slots\":[{\"mode\":\"auto\",\"key\":\"\",\"name\":\"\"}],\"profiles\":{},\"names\":{}}";
+    const std::vector<std::pair<std::string, std::string>> files = {
+        {"files/controls/all.json", joey}, {"files/controllers.json", haku}, {"files/controller_config.json", haku}};
+    for (const auto& f : files) {
+        const std::string& whole = f.second;
+        for (const std::string& good : {whole, whole + "\r\n", "\xEF\xBB\xBF" + whole, std::string("{}"), std::string("[]")})
+            EXPECT_FALSE(emusync::settingsBroken(f.first, good)) << good;
+        for (size_t n = 0; n < whole.size(); n++)   // cut short anywhere
+            EXPECT_TRUE(emusync::settingsBroken(f.first, whole.substr(0, n))) << n;
+        std::string comma = whole;
+        comma.erase(comma.find(','), 1);
+        for (const std::string& bad : {comma, whole + "}", whole + std::string(4, '\0'), std::string(whole.size(), '\0'),
+                                       std::string("null"), std::string(" \n")})
+            EXPECT_TRUE(emusync::settingsBroken(f.first, bad)) << bad;
+    }
+    // Preferences and the empty files as before; what has no form to check goes in as it is.
+    EXPECT_TRUE(emusync::settingsBroken("shared_prefs/a.xml", "<map>\n"));
+    EXPECT_FALSE(emusync::settingsBroken("shared_prefs/a.xml", "<map>\n</map>\n"));
+    EXPECT_TRUE(emusync::settingsBroken("files/scummvm.ini", ""));
+    EXPECT_FALSE(emusync::settingsBroken("files/scummvm.ini", "[scummvm]\n"));
+    EXPECT_FALSE(emusync::settingsBroken("files/Profiles/controller.cfg", ""));   // M64Plus FZ with no profiles
+    EXPECT_FALSE(emusync::settingsBroken("files/controls/seen.txt", "pad"));
+}
+
+// The player deletes the broken file on the card to be rid of it. Its record went when it was refused, so
+// the emulator's own copy goes to the card; with the record, that would be deleted as well.
+TEST(EmuSync, DeletingTheBrokenCardCopyKeepsTheApps) {
+    const std::string key = emusync::baseKey("1234-ABCD", "joey64", "files/controls/all.json");
+    emusync::Base b;
+    b[key] = {100, 200, 9};
+    EXPECT_EQ(Act::ToApp, emusync::decide(true, b[key].app, b[key].card, 100, 300));   // broken on a PC: refused
+    EXPECT_EQ(Act::DeleteApp, emusync::decide(true, b[key].app, b[key].card, 100, -1));
+    b.erase(key);
+    EXPECT_EQ(0u, b.count(key));
+    EXPECT_EQ(Act::ToCard, emusync::decide(b.count(key) != 0, -1, -1, 100, -1));
+    EXPECT_EQ(Act::ToApp, emusync::decide(b.count(key) != 0, -1, -1, 100, 400));   // mended instead: it goes in
+}

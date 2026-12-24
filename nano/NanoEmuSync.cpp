@@ -707,6 +707,17 @@ bool isJsonList(const std::string& t) {
     return jsonList(t, &items, &close);
 }
 
+bool settingsBroken(const std::string& rel, const std::string& text) {
+    if (text.empty()) return neverEmpty(rel);
+    static const std::string ext = ".json";
+    if (rel.size() <= ext.size() || rel.compare(rel.size() - ext.size(), ext.size(), ext) != 0)
+        return prefsCutShort(rel, text);
+    const size_t p = jsonSkipSpace(text, text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0);
+    if (p >= text.size() || (text[p] != '{' && text[p] != '[')) return true;
+    const size_t end = jsonValueEnd(text, p);
+    return end == std::string::npos || jsonSkipSpace(text, end) != text.size();
+}
+
 bool cardListBroken(const Item& it, const std::string& card, const std::string& app) {
     return it.byId && !isJsonList(card) && isJsonList(app);
 }
