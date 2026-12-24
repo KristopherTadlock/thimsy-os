@@ -33,7 +33,6 @@
 
 #include <cutils/properties.h>
 #include <stdio.h>
-#include <stdlib.h>   // atoi, for the port field
 #include <string.h>
 #include <utils/Log.h>
 
@@ -77,6 +76,13 @@ static std::vector<ShareType> nsOfferedTypes() {
     for (ShareType t : kNsTypeOrder)
         if (nsTypeOffered(t)) out.push_back(t);
     return out;
+}
+
+// The type a new share starts with: the first one offered. That is SMB wherever any is, by far the most
+// common on a home network.
+static ShareType nsFirstType() {
+    const std::vector<ShareType> offered = nsOfferedTypes();
+    return offered.empty() ? ShareType::kSmb : offered.front();
 }
 
 // What the list's Add Share row says it connects to, naming only the offered protocols.
@@ -226,14 +232,16 @@ void NanoMenu::buildShareEditor(Ps3Level& out) {
     };
 
     // Enabled sits at the top but is only meaningful once the share is complete; say why when it
-    // is not, instead of letting the user turn on a mount that cannot succeed.
+    // is not, instead of letting the user turn on a mount that cannot succeed. The value is the switch
+    // itself also then: a press on a share that is on (Android's own Settings edits the same keys)
+    // switches it off.
     const std::string problem = nsProblem(c);
     { Ps3Item it; it.label = "Enabled"; it.kind = PS3_NS_FIELD; it.a = NSF_ENABLED;
       it.value = c.enabled ? "On" : "Off";
-      if (!problem.empty()) { it.value = "Off"; it.desc = problem; }
+      it.desc = problem;
       it.iconTex = 0; it.nmapTex = 0;
-      // Grey the row while the share is incomplete so it reads as unavailable, not broken.
-      float g = problem.empty() ? 1.0f : 0.55f;
+      // Grey the row while the share cannot be switched on so it reads as unavailable, not broken.
+      float g = (problem.empty() || c.enabled) ? 1.0f : 0.55f;
       it.iconR = it.iconG = it.iconB = g;
       out.items.push_back(it); }
 
@@ -331,19 +339,12 @@ void NanoMenu::nsAddShare() {
     int slot = nanoshare::firstFreeSlot();
     if (slot == 0) return;   // the list screen already says why; nothing to do
     // Seed the slot with a sensible default so the editor has something to show and the share has
-    // an identity from the moment it exists. SMB is the overwhelmingly common case on a home LAN
-    // (the first type the platform offers, which is SMB wherever any is).
-    ShareConfig c;
-    c.slot = slot;
-    // "Share <slot>", or the first such name no other share has: one of the four is always free.
-    for (int n = 0; n <= kMaxShares; n++) {
-        char b[32]; snprintf(b, sizeof(b), "Share %d", n == 0 ? slot : n);
-        c.name = b;
-        if (nanoshare::otherShareNamed(c.name, slot, false) == 0) break;
+    // an identity from the moment it exists. Not stored, every row of the editor would do nothing.
+    if (!nanoshare::saveShare(nanoshare::newShare(slot, nsFirstType()))) {
+        nanoshare::deleteShare(slot);
+        feInfoDialog(trDyn("Cannot Save"), trDyn("The share settings could not be saved."));
+        return;
     }
-    const std::vector<ShareType> offered = nsOfferedTypes();
-    c.type = offered.empty() ? ShareType::kSmb : offered.front();
-    nanoshare::saveShare(c);
     ALOGI("shares: created slot %d", slot);
     nsOpenEditor(slot, true);
 }
@@ -352,9 +353,9 @@ void NanoMenu::nsDiscardIfUnconfigured() {
     if (!mNsEditIsNew || mNsEditSlot < 1) return;
     ShareConfig c;
     if (nanoshare::loadShare(mNsEditSlot, &c)) {
-        // "Untouched" means the server was never entered, which is the one field a share is
-        // useless without. Anything the user did type is worth keeping, even if incomplete.
-        if (c.host.empty()) {
+        // Untouched: still what Add Share made. Anything the user did type is worth keeping, even if
+        // incomplete.
+        if (nanoshare::sameSettings(c, nanoshare::newShare(mNsEditSlot, nsFirstType()))) {
             ALOGI("shares: discarding unconfigured slot %d", mNsEditSlot);
             nanoshare::deleteShare(mNsEditSlot);
         }
@@ -421,8 +422,10 @@ void NanoMenu::nsToggleEnabled() {
             return;
         }
     }
-    nanoshare::setShareEnabled(mNsEditSlot, !c.enabled);
-    ALOGI("shares: slot %d %s", mNsEditSlot, c.enabled ? "disabled" : "enabled");
+    if (nanoshare::setShareEnabled(mNsEditSlot, !c.enabled))
+        ALOGI("shares: slot %d %s", mNsEditSlot, c.enabled ? "disabled" : "enabled");
+    else
+        feInfoDialog(trDyn("Cannot Save"), trDyn("The share settings could not be saved."));
     nsRefreshStackLevels();
 }
 
@@ -434,15 +437,19 @@ void NanoMenu::nsSetType(int typeIdx) {
     if (!nanoshare::loadShare(mNsEditSlot, &c)) return;
     ShareType want = offered[typeIdx];
     if (want == c.type) return;
+    const ShareConfig before = c;
     c.type = want;
     // A port that was the old protocol's default is meaningless under the new one, and the fields
     // themselves change shape (NFS drops the credentials), so reset the port to "default" rather
     // than leaving 445 on an FTP share.
     c.port = 0;
     // The other fields were typed for the old protocol, so it does not reconnect by itself as other
-    // edits do: take it down first, and let the user turn it back on when the details are right.
-    if (c.enabled) nanoshare::setShareEnabled(c.slot, false);
-    nanoshare::saveShare(c);
+    // edits do: it is switched off, and the user turns it back on when the details are right. What the
+    // new type does not use (NFS a password) stays stored, so a wrong pick can be taken back.
+    if (!nanoshare::saveShareSwitchedOff(before, c)) {
+        feInfoDialog(trDyn("Cannot Save"), trDyn("The share settings could not be saved."));
+        mPs3DlgKeepOpen = true;   // the chooser that called this is closing: the message stays up
+    }
     nsRefreshStackLevels();
 }
 
@@ -474,8 +481,10 @@ void NanoMenu::nsRemoveShare() {
 
 // An edit of a connected share reconnects it, which ends what is being read and written there: a copy
 // would go on on another server or fail half way, and a game would lose its files (Android) or find
-// another server's (Linux). So while one of them uses the share the edit is refused, with the reason.
-// Nano's own copies and the game it started are what it knows of. True when it was refused.
+// another server's (Linux). A rename or another type takes the share down for good: the save a game
+// writes beside its file would have nowhere to go. So while one of them uses the share the edit is
+// refused, with the reason. Nano's own copies and the game it started are what it knows of. True when it
+// was refused.
 bool NanoMenu::nsRefusedInUse(const std::string& name) {
     if (!nanoshare::isShareMounted(name)) return false;
     const std::string root = nanoshare::shareMountPoint(name);
@@ -504,10 +513,11 @@ void NanoMenu::nsEditField(int field) {
     ShareConfig cur;
     if (!nanoshare::loadShare(mNsEditSlot, &cur)) return;
     // Asked before the keyboard opens, so nothing is typed for nothing, and again when it is saved.
-    const bool reconnects = field == NSF_HOST || field == NSF_PORT || field == NSF_PATH ||
-                            field == NSF_USER || field == NSF_PASS || field == NSF_DOMAIN ||
-                            field == NSF_TLS || field == NSF_SELFSIGNED || field == NSF_READONLY;
-    if (reconnects && cur.enabled && nsRefusedInUse(cur.name)) return;
+    const bool takesDown = field == NSF_NAME || field == NSF_TYPE ||
+                           field == NSF_HOST || field == NSF_PORT || field == NSF_PATH ||
+                           field == NSF_USER || field == NSF_PASS || field == NSF_DOMAIN ||
+                           field == NSF_TLS || field == NSF_SELFSIGNED || field == NSF_READONLY;
+    if (takesDown && cur.enabled && nsRefusedInUse(cur.name)) return;
 
     switch (field) {
         case NSF_ENABLED:  nsToggleEnabled(); return;
@@ -596,20 +606,14 @@ void NanoMenu::nsEditField(int field) {
     openOskForPassword(prompt, [this, slot, field](const std::string& val) {
         auto cannotSave = [this](const char* why) { feInfoDialog(trDyn("Cannot Save"), trDyn(why)); };
         ShareConfig c;
-        if (!nanoshare::loadShare(slot, &c)) {
-            // A new share whose name has not been committed yet has no stored record to load.
-            c = ShareConfig();
-            c.slot = slot;
-        }
+        if (!nanoshare::loadShare(slot, &c)) return;   // removed meanwhile (Android's own Settings)
         const ShareConfig before = c;
         switch (field) {
             case NSF_NAME: {
-                std::string v = val;
+                std::string v = nanoshare::trimmed(val);
                 // The name is a directory under /mnt/shares, so it cannot contain a separator.
                 // Fix it quietly rather than rejecting the whole edit.
                 for (char& ch : v) if (ch == '/') ch = '_';
-                while (!v.empty() && v.front() == ' ') v.erase(v.begin());
-                while (!v.empty() && v.back() == ' ') v.pop_back();
                 if (v.empty() || v == "." || v == "..") return;   // keep the old name
                 if (v == c.name) return;
                 if (v.size() > nanoshare::kMaxPropValue) { cannotSave("The name is too long."); return; }
@@ -617,32 +621,27 @@ void NanoMenu::nsEditField(int field) {
                     cannotSave("Another share already has this name.");
                     return;
                 }
-                // The mount point is derived from the name, so a rename has to take the old mount
-                // down; the user turns it back on and it comes up under the new folder.
-                if (c.enabled) nanoshare::setShareEnabled(slot, false);
                 c.name = v;
                 break;
             }
-            case NSF_HOST:   c.host = val; break;
-            case NSF_PATH:   c.path = val; break;
-            case NSF_USER:   c.user = val; break;
+            case NSF_HOST:   c.host = nanoshare::trimmed(val); break;
+            case NSF_PATH:   c.path = nanoshare::trimmed(val); break;
+            case NSF_USER:   c.user = nanoshare::trimmed(val); break;
             case NSF_PASS:   c.password = val; break;
-            case NSF_DOMAIN: c.domain = val; break;
-            case NSF_PORT: {
-                int p = atoi(val.c_str());
-                // Anything outside a real port number means "use the protocol default" rather than
-                // storing a value that could only ever fail to connect.
-                c.port = (p > 0 && p <= 65535) ? p : 0;
+            case NSF_DOMAIN: c.domain = nanoshare::trimmed(val); break;
+            case NSF_PORT:
+                if (!nanoshare::parsePort(val, &c.port)) { cannotSave("Port must be 1-65535"); return; }
                 break;
-            }
             default: return;
         }
         // A property silently drops a value over 91 bytes, so say so instead of losing the edit.
         const std::string tooLong = nanoshare::shareTooLong(c);
         if (!tooLong.empty()) { cannotSave(tooLong.c_str()); return; }
-        // A switched-on share reconnects with the new settings at once.
-        if (before.enabled && nanoshare::connectionChanged(before, c) && nsRefusedInUse(before.name)) return;
-        if (!nanoshare::saveShareEdit(before, c)) cannotSave("The share settings could not be saved.");
+        if (before.enabled && !nanoshare::sameSettings(before, c) && nsRefusedInUse(before.name)) return;
+        // A switched-on share reconnects with the new settings at once. Its folder is its name, so a rename
+        // takes it down instead; the user turns it back on and it comes up under the new folder.
+        if (!(field == NSF_NAME ? nanoshare::saveShareSwitchedOff(before, c) : nanoshare::saveShareEdit(before, c)))
+            cannotSave("The share settings could not be saved.");
         nsRefreshStackLevels();
     });
     mOskPasswordMode = masked; mOskPlaintext = !masked;

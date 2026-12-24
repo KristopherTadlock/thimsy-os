@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <functional>
 #include <memory>
@@ -349,4 +350,107 @@ TEST_F(SharesTest, AnotherShareOfTheSameName) {
     EXPECT_EQ(otherShareNamed("", 2, false), 0);      // the free slots have no name either
     deleteShare(1);
     EXPECT_EQ(otherShareNamed("NAS", 2, false), 0);
+}
+
+// A rename or another type: a switched-on share is switched off first and stays off.
+TEST_F(SharesTest, ARenameLeavesTheShareOff) {
+    ASSERT_TRUE(saveShare(nas()));
+    ASSERT_TRUE(setShareEnabled(1, true));
+    ShareConfig before;
+    ASSERT_TRUE(loadShare(1, &before));
+    ShareConfig after = before;
+    after.name = "Media";
+    std::vector<std::string> writes;
+    const int id = nanocompat::addPropertyObserver(
+            "persist.gammaos.share.1.", [&writes](std::string_view key, std::string_view value) {
+                writes.push_back(std::string(key) + "=" + std::string(value));
+            });
+    const bool ok = saveShareSwitchedOff(before, after);
+    nanocompat::removePropertyObserver(id);
+    EXPECT_TRUE(ok);
+    ASSERT_FALSE(writes.empty());
+    EXPECT_EQ(writes.front(), "persist.gammaos.share.1.enabled=0");
+    EXPECT_EQ(prop("persist.gammaos.share.1.name"), "Media");
+    EXPECT_EQ(prop("persist.gammaos.share.1.enabled"), "0");
+}
+
+// The settings cannot be written (a full partition): the share stays as it was, on, under its old name.
+// It used to be switched off before anybody knew.
+TEST_F(SharesTest, ARenameThatCannotBeSavedLeavesTheShareOn) {
+    ASSERT_TRUE(saveShare(nas()));
+    ASSERT_TRUE(setShareEnabled(1, true));
+    ShareConfig before;
+    ASSERT_TRUE(loadShare(1, &before));
+    ShareConfig after = before;
+    after.name = "Media";
+    // The store writes nothing over a link that has its file's name.
+    const std::string file = dir_ / "persist.props", aside = dir_ / "aside.props";
+    ASSERT_EQ(rename(file.c_str(), aside.c_str()), 0);
+    ASSERT_EQ(symlink(aside.c_str(), file.c_str()), 0);
+    EXPECT_FALSE(saveShareSwitchedOff(before, after));
+    EXPECT_FALSE(setShareEnabled(1, false));   // what the Enabled row tells the user
+    ASSERT_EQ(unlink(file.c_str()), 0);
+    ASSERT_EQ(rename(aside.c_str(), file.c_str()), 0);
+    EXPECT_EQ(prop("persist.gammaos.share.1.name"), "NAS");
+    EXPECT_EQ(prop("persist.gammaos.share.1.enabled"), "1");
+    // A value too long for its key is refused before the share is touched, too.
+    after.host = std::string(kMaxPropValue + 1, 'h');
+    EXPECT_FALSE(saveShareSwitchedOff(before, after));
+    EXPECT_EQ(prop("persist.gammaos.share.1.enabled"), "1");
+}
+
+// Backing out of a new share drops it only while it is what Add Share made: a name, a user or a password
+// typed before the server is kept.
+TEST_F(SharesTest, OnlyAnUntouchedNewShareIsDropped) {
+    ASSERT_TRUE(saveShare(newShare(1, ShareType::kSmb)));
+    ShareConfig c;
+    ASSERT_TRUE(loadShare(1, &c));
+    EXPECT_EQ(c.name, "Share 1");
+    EXPECT_TRUE(sameSettings(c, newShare(1, ShareType::kSmb)));   // its own name is not another share's
+    const std::vector<std::function<void(ShareConfig&)>> typed = {
+        [](ShareConfig& s) { s.name = "NAS"; },
+        [](ShareConfig& s) { s.type = ShareType::kFtp; },
+        [](ShareConfig& s) { s.path = "media"; },
+        [](ShareConfig& s) { s.user = "kris"; },
+        [](ShareConfig& s) { s.password = "pw"; },
+    };
+    for (size_t i = 0; i < typed.size(); i++) {
+        ShareConfig edited = c;
+        typed[i](edited);
+        ASSERT_TRUE(saveShare(edited));
+        ShareConfig stored;
+        ASSERT_TRUE(loadShare(1, &stored));
+        EXPECT_FALSE(sameSettings(stored, newShare(1, ShareType::kSmb))) << i;
+    }
+}
+
+TEST_F(SharesTest, ANewShareGetsAFreeName) {
+    ShareConfig c = nas();
+    c.name = "Share 2";   // the user's name for the share in slot 1
+    ASSERT_TRUE(saveShare(c));
+    EXPECT_EQ(newShare(2, ShareType::kSmb).name, "Share 1");
+    EXPECT_EQ(newShare(3, ShareType::kNfs).name, "Share 3");
+}
+
+// A slip in the port used to be stored as the default without a word ("80800"), or as part of itself.
+TEST(ShareConfigText, APortAsTyped) {
+    int port = 7;
+    EXPECT_TRUE(parsePort("", &port));
+    EXPECT_EQ(port, 0);
+    EXPECT_TRUE(parsePort(" 5006 ", &port));
+    EXPECT_EQ(port, 5006);
+    EXPECT_TRUE(parsePort("65535", &port));
+    EXPECT_EQ(port, 65535);
+    for (const char* bad : {"65536", "80800", "99999999999999999999", "-1", "445abc", "80 80", ":445"}) {
+        EXPECT_FALSE(parsePort(bad, &port)) << bad;
+        EXPECT_EQ(port, 65535) << bad;
+    }
+}
+
+TEST(ShareConfigText, BlanksAroundAFieldGo) {
+    EXPECT_EQ(trimmed("192.168.1.10 "), "192.168.1.10");
+    EXPECT_EQ(trimmed(" \tnas.local\r\n"), "nas.local");
+    EXPECT_EQ(trimmed("My Music"), "My Music");
+    EXPECT_EQ(trimmed("  "), "");
+    EXPECT_EQ(trimmed(""), "");
 }
