@@ -497,12 +497,6 @@ int NanoAviFile::audioPlace(int track, double sec, int from) const {
     return best;
 }
 
-int NanoAviFile::audioLast(int track) const {
-    int i = (int)mSamples.size() - 1;
-    while (i >= 0 && mSamples[i].track != track) i--;
-    return i;
-}
-
 NanoAviFile::SoundStart NanoAviFile::soundStart(int track, double sec, int from) const {
     SoundStart s;
     s.first = audioPlace(track, sec, from);

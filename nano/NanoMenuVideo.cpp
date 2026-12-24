@@ -2548,7 +2548,7 @@ bool NanoMenu::vidOpenTitleRun() {
                     mVidAudTracks.push_back(t);
                 }
             }
-            // One worker feeds the picture + (when present) the decoded audio from one read pointer.
+            // One worker feeds the picture + (when present) the decoded audio.
             mVidAviDemux.start(mVideoTest, audioOn ? &mVidAudio : nullptr, 0.0);
             if (mVidOpenCancelReq) return false;   // demuxer started; vidAbortOpen closes it
             // Sound the demuxer does not decode (AAC, MP2, E-AC-3): on Linux the extractor reads .avi and

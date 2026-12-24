@@ -16,8 +16,9 @@
 
 // NanoVideoGuard: what NanoVideo decides about a decoder without touching it: how often a clip's
 // decoder may be built again, when a silent decoder counts as stalled, whether the sound's clock can be
-// followed, whether a picture waits for its time, and how much of a decoded picture its memory really
-// holds. Header only, host-tested (test/unit/NanoVideoGuard_test.cpp).
+// followed, whether a picture waits for its time, when a film is over, and how much of a
+// decoded picture its memory really holds. Header only, host-tested
+// (test/unit/NanoVideoGuard_test.cpp).
 #pragma once
 
 #include <stdint.h>
@@ -138,7 +139,6 @@ private:
 class PicturePace {
 public:
     static constexpr double kJumpSec = 0.5;                  // from one picture to the next
-    static constexpr double kQuietSec = 0.25;                // shorter than the player's wait for its buffering sign
     static constexpr int64_t kLateNs = kSecNs / 2;
     static constexpr int64_t kLongestWaitNs = 3 * kSecNs / 2;   // the decoder's few pictures are far less
 
@@ -169,13 +169,10 @@ public:
     }
     // A wait this long is a still scene: the film goes on in it, and it can be paused.
     bool still(int64_t waitNs) const { return filmTime_ && waitNs > (int64_t)(kJumpSec * 1e9); }
-    // The film's place while the next picture is not even there: one thread reads sound and pictures in turn,
-    // and in a still scene it stops with its seconds of sound full. POS: the place so far. CLOCK: the sound's,
-    // below zero without one; until a picture came after a seek it can still be at the old place.
-    double between(double pos, double clock, double endSec) const {
-        if (!filmTime_ || !shown_ || clock < last_ + kQuietSec) return pos;
-        return std::max(pos, std::min(clock, endSec));
-    }
+    // The film's time at the moment the picture for PTS is the first one to be paced again (after a pause, a
+    // seek or a new decoder). POS: the film's place. In a still scene that was paused, or sought while paused,
+    // the picture is far ahead of it. Ask before next(). The first one after a seek is shown at once.
+    double anchor(double pts, double pos) const { return filmTime_ && shown_ ? std::min(pts, pos) : pts; }
     double last() const { return last_; }   // the last picture's time; below zero: none yet
 
 private:
@@ -191,6 +188,30 @@ private:
     double last_;
     bool shown_ = false;    // a picture came since the start or the last seek
     double gapSec_ = 0.0;   // left out before a picture, and not waited out yet
+};
+
+// A film (.avi) after its last picture: that one stays for its own time, a slide for as long as the others,
+// and sound that is longer than the picture plays to its end.
+class FilmEnd {
+public:
+    // POS: the film's place at the last picture. ENDSEC: the film's length.
+    FilmEnd(double pos, double endSec) : place_(pos), endSec_(endSec) {}
+
+    // Whether the film is over. CLOCK: the sound's, below zero when there is none to follow (any longer);
+    // then PASSEDSEC, the time since the last call, counts.
+    bool over(double clock, double passedSec) {
+        if (clock >= 0.0) {
+            place_ = std::max(place_, clock);
+            return false;
+        }
+        if (place_ < endSec_) place_ += passedSec;
+        return place_ >= endSec_;
+    }
+    double place() const { return place_; }
+
+private:
+    double place_;
+    double endSec_;
 };
 
 // The part of a picture's plane that its memory holds: of COLS x ROWS samples from (OX, OY), in a plane

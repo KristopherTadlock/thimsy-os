@@ -455,8 +455,6 @@ TEST_F(NanoAviFileTest, ASeekHasAPlaceForTheSoundToo) {
 
     EXPECT_EQ(avi.audioPlace(0, 3.2, 70), 77);                    // another track, from where the reading is
     EXPECT_EQ(avi.audioPlace(1, 3.2, 0), -1);
-    EXPECT_EQ(avi.audioLast(0), 77);                              // after it the sound is over
-    EXPECT_EQ(avi.audioLast(1), -1);
 }
 
 // Pictures 0 to 3, sixteen that were dropped, and a cut: a key picture at 0.80 s.
@@ -500,7 +498,7 @@ TEST_F(NanoAviFileTest, BeforeAFilmThatStartsLateThereIsNoPictureToHold) {
 }
 
 // Two tracks in chunks of half a second. The first one's decoder still held the chunk from 1.0 s when the other
-// was chosen, so the sink has the sound up to 1.0 s only, and the reading is past the chunks from there.
+// was chosen, so the sink has the sound up to 1.0 s only: the other starts with its own chunk from there.
 TEST_F(NanoAviFileTest, AnotherSoundTrackGoesOnWhereTheSinkIs) {
     Movi m;
     for (int n = 0; n < 4; n++) {
@@ -510,11 +508,15 @@ TEST_F(NanoAviFileTest, AnotherSoundTrackGoesOnWhereTheSinkIs) {
     }
     ASSERT_TRUE(open(film({picture({1, 2, 0, 0}), mp3(), mp3()}, m)));
     ASSERT_EQ(tracks(), "01v01v01v01v");
-    NanoAviFile::SoundStart s = avi.soundStart(1, 1.0, 9);        // its next chunk is the one from 1.5 s
+    NanoAviFile::SoundStart s = avi.soundStart(1, 1.0, 0);
+    EXPECT_EQ(s.first, 7);
+    EXPECT_EQ(s.skipFrames, 0);
+    EXPECT_NEAR(s.silenceSec, 0.0, 1e-9);
+    s = avi.soundStart(1, 1.0, 9);                                // had the one from 1.5 s been its first
     EXPECT_EQ(s.first, 10);
     EXPECT_EQ(s.skipFrames, 0);
     EXPECT_NEAR(s.silenceSec, 0.5, 1e-9);                         // left out, it would be 0.5 s early for good
-    s = avi.soundStart(1, 1.2, 7);                                // the chunk with the place in it is still to come
+    s = avi.soundStart(1, 1.2, 0);                                // in the middle of that chunk
     EXPECT_EQ(s.first, 7);
     EXPECT_EQ(s.skipFrames, 8820);
     EXPECT_NEAR(s.silenceSec, 0.0, 1e-9);

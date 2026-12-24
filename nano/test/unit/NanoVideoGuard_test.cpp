@@ -15,11 +15,12 @@
  */
 
 // nano/NanoVideoGuard.h: how often a video's decoder is built again, when it counts as stalled, whether a
-// picture waits for the sound, and what of a picture its memory holds.
+// picture waits for the sound, when a film is over, and what of a picture its memory holds.
 #include <gtest/gtest.h>
 
 #include "NanoVideoGuard.h"
 
+using nanovideo::FilmEnd;
 using nanovideo::kSecNs;
 using nanovideo::PicturePace;
 using nanovideo::PlaneFit;
@@ -220,29 +221,55 @@ TEST(NanoVideoPace, APausedSeekIntoAStillScene) {
     EXPECT_TRUE(p.still(3 * kSecNs));
 }
 
-// Ten seconds of a still scene from 0:10 on: the picture after it is read when the sound is at 0:17.
-TEST(NanoVideoPace, TheFilmGoesOnWhileAStillScenesNextPictureIsNotThere) {
+// Paused at 0:32 in a still scene, by a seek or while it played, with the next picture at 0:45: playing on
+// has 13 s to go until then. Taken for the start of its own time, that picture came at once.
+TEST(NanoVideoPace, PlayingOnInAStillSceneWaitsForTheNextPicture) {
     PicturePace p(true);
-    p.next(10.0, 0, PicturePace::kRuns, false);
-    EXPECT_EQ(p.between(10.0, 10.2, 60.0), 10.0);            // the next picture may only be a little late
-    EXPECT_EQ(p.between(10.0, 10.3, 60.0), 10.3);
-    EXPECT_EQ(p.between(16.0, 17.0, 60.0), 17.0);
-    EXPECT_EQ(p.between(17.0, 16.9, 60.0), 17.0);            // never back
-    EXPECT_EQ(p.between(17.0, -1.0, 60.0), 17.0);            // no clock
-    EXPECT_EQ(p.between(59.0, 61.0, 60.0), 60.0);            // the sound is longer than the film
-    EXPECT_EQ(p.next(20.0, 3 * kSecNs, PicturePace::kRuns, false), PicturePace::kWait);
+    p.seek(32.0);
+    p.passed(32.0);
+    EXPECT_EQ(p.anchor(45.0, 32.0), 32.0);
+    EXPECT_EQ(p.next(45.0, 13 * kSecNs, PicturePace::kNoClock, false), PicturePace::kWait);
+    EXPECT_EQ(p.anchor(45.04, 45.0), 45.0);                  // an ordinary pause: a picture's time
 }
 
-TEST(NanoVideoPace, AfterASeekTheOldClockDoesNotMoveTheFilm) {
+TEST(NanoVideoPace, TheFirstPictureStartsTheTime) {
     PicturePace p(true);
-    p.next(100.0, 0, PicturePace::kRuns, false);
-    p.seek(12.0);
-    EXPECT_EQ(p.between(12.0, 100.5, 200.0), 12.0);          // the sound is not at the new place yet
-    p.next(12.0, 0, PicturePace::kNoClock, true);
-    EXPECT_EQ(p.between(12.0, 15.0, 200.0), 15.0);
+    EXPECT_EQ(p.anchor(2.0, 0.0), 2.0);                      // the film's first one
+    p.next(2.0, 0, PicturePace::kNoClock, false);
+    p.seek(100.0);
+    EXPECT_EQ(p.anchor(101.0, 100.0), 101.0);                // and the one after a seek
     PicturePace broadcast(false);
-    broadcast.next(100.0, 0, PicturePace::kRuns, false);
-    EXPECT_EQ(broadcast.between(100.0, 103.0, 200.0), 100.0);
+    broadcast.next(5000.0, 0, PicturePace::kNoClock, false);
+    EXPECT_EQ(broadcast.anchor(5060.0, 5000.0), 5060.0);     // its times can jump
+}
+
+// A slide show without sound, a slide every 15 s: the last one from 0:45 stays as long as the others.
+TEST(NanoVideoFilmEnd, TheLastPictureStaysForItsTime) {
+    FilmEnd e(45.0, 60.0);
+    EXPECT_FALSE(e.over(-1.0, 14.0));
+    EXPECT_NEAR(e.place(), 59.0, 1e-9);
+    EXPECT_TRUE(e.over(-1.0, 1.5));
+    FilmEnd past(60.5, 60.0);
+    EXPECT_TRUE(past.over(-1.0, 0.016));
+    EXPECT_EQ(past.place(), 60.5);                           // never back
+}
+
+TEST(NanoVideoFilmEnd, LongerSoundPlaysToItsEnd) {
+    FilmEnd e(59.96, 60.0);
+    EXPECT_FALSE(e.over(59.5, 0.016));                       // the sound is a little behind
+    EXPECT_EQ(e.place(), 59.96);
+    EXPECT_FALSE(e.over(63.0, 3.5));
+    EXPECT_EQ(e.place(), 63.0);
+    EXPECT_TRUE(e.over(-1.0, 0.016));                        // now it ended
+}
+
+// The sound ended or stands before the film's end: the rest goes by the time that passes.
+TEST(NanoVideoFilmEnd, ShorterSoundDoesNotEndTheFilm) {
+    FilmEnd e(45.0, 60.0);
+    EXPECT_FALSE(e.over(50.0, 5.0));
+    EXPECT_FALSE(e.over(-1.0, 5.0));
+    EXPECT_NEAR(e.place(), 55.0, 1e-9);
+    EXPECT_TRUE(e.over(-1.0, 5.0));
 }
 
 // The sound ended a minute before the picture. Its clock stands: followed, it would count as stalled and the

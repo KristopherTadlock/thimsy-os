@@ -131,10 +131,8 @@ public:
     // shared demux worker never wedges on a full ring / the stream stays at the live edge. drain=false
     // (mp4/.mov separate decoder, .avi): HOLD the audio (let the decoder back-pressure) so it begins at
     // content time 0 in lock-step with the picture's first frame instead of being skipped ahead by
-    // a long cold start (the bbb desync). drainPreroll(): the .avi worker's way out when the ring is
-    // full before there is a picture; it changes nothing once the audio plays.
+    // a long cold start (the bbb desync). The .avi worker feeds pictures while the ring is full.
     void   setPrerollMute(bool m, bool drain = true) { mPrerollMute.store(m); mPrerollDrain.store(drain); }
-    void   drainPreroll() { mPrerollDrain.store(true); }
     void   armOrigin(double originPtsSec);      // un-mute + set the shared PTS origin
     bool   clockArmed() const { return mClockArmed.load(); }  // real PCM has flowed (clock is live)
 

@@ -88,6 +88,8 @@ public:
     // the bounded input queue is full (back-pressure paces the demuxer); returns false if
     // the player is tearing down. Call from the demuxer worker.
     bool feedVideo(const uint8_t* es, size_t len, int64_t ptsUs);
+    // The same without waiting: false when the picture was not taken, as the queue is full (NanoAviDemux).
+    bool tryFeedVideo(const uint8_t* es, size_t len, int64_t ptsUs);
     void feedVideoEos();            // no more access units are coming
     void flushFed(double newBaseSec); // drop queued input + flush the codec + re-anchor (seek)
     bool isFed() const { return mFed; }

@@ -103,8 +103,7 @@ public:
     Place seekPlace(double sec, int track, const std::atomic<bool>* cancel = nullptr);
     // The last piece of `track` from sample `from` on that begins by `sec`, else the first one from there; -1.
     int audioPlace(int track, double sec, int from) const;
-    int audioLast(int track) const;  // the last piece of `track`; -1: it has none
-    // How the sound of `track` starts at `sec` when the reading is at sample `from`.
+    // How the sound of `track` starts at `sec`; its pieces before sample `from` are not looked at.
     struct SoundStart {
         int first = -1;              // the first piece to decode; -1: none is left
         int64_t skipFrames = 0;      // of what it decodes to, from before `sec`
