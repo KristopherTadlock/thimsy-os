@@ -27,8 +27,9 @@
 // After a wake, thimsy-session's BtSleep module writes sys.thimsy.bt.resume: the agent powers the
 // controllers on and connects the paired, trusted input devices that are not connected, one at a
 // time, at most kMaxReconnect, then the headphones or speaker that were connected when the device
-// went to sleep; each bounded by kConnectTimeoutMs and all by kResumeMaxMs. One that is not reached in
-// that time still comes back when it is switched on: BlueZ lets a paired pad connect. A Bluetooth
+// went to sleep; each bounded by kConnectTimeoutMs and all by kResumeMaxMs, of which the headphones'
+// own try is kept for them. A pad that is not reached in that time still comes back when it is
+// switched on: BlueZ lets a paired pad connect. A Bluetooth
 // controller of the device's own that is not back yet (one that starts again after a suspend is gone
 // for a moment) is asked again every kPowerRetryMs, kPowerTries times in all.
 #pragma once
@@ -222,6 +223,7 @@ class Agent {
     Ms powerAgainAt_ = -1;                      // the next try, or -1
     std::string soundAtSleep_;                  // address: the headphones or speaker connected at the last sleep
     std::deque<std::string> reconnect_;
+    bool soundWaits_ = false;                   // reconnect_ ends with the headphones or speaker
     std::string connecting_;
 };
 
