@@ -12,7 +12,8 @@
 #   - the build lock /mnt/wsl/thimsy-build.lock is held (flock -n); /mnt/wsl is
 #     shared by every WSL2 distro, so builds that take it exclude each other;
 #   - MemAvailable in /proc/meminfo is under 9 GB (9000000 kB);
-#   - docker ps lists a container named like the Android build's (thimsy-*build*);
+#   - docker ps lists a container named like the Android build's (thimsy-*build*),
+#     which linux/build.sh's own is too: it can outlive the script and its lock;
 #   - wsl.exe -l --running lists thimsy-aosp, where the Android build runs
 #     natively and neither the lock nor docker can see it; or wsl.exe can't run;
 #   - the one-minute load in /proc/loadavg is above 8 (half the threads).
@@ -67,7 +68,7 @@ while [ $# -gt 0 ]; do
       say "refused: --force needs its typed confirmation: --force=$FORCE_WORDS"
       exit 3 ;;
     --) shift; have_cmd=1; break ;;
-    -h | --help) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) say "unknown option: $1"; usage ;;
   esac
   shift

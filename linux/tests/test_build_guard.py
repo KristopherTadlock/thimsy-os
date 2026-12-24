@@ -10,6 +10,7 @@ build.sh is run only with --help, --dry-run and refusals, never a build.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -190,6 +191,14 @@ class Guard(unittest.TestCase):
     def test_android_build_container(self):
         self.set_docker(["buildroot-cache", "thimsy-aosp-build-1"])
         self.assertRefused(self.guard(), "docker container thimsy-aosp-build-1 is running")
+
+    def test_the_linux_builds_own_container(self):
+        # It can outlive build.sh, and the lock goes with the script: its name keeps the next build away.
+        text = BUILD.read_text(encoding="utf-8")
+        name = text.split('\nCONTAINER="', 1)[1].split('"', 1)[0]
+        self.assertIn('docker run --rm --init --name "$CONTAINER"', text)
+        self.set_docker([name])
+        self.assertRefused(self.guard(FORCE), "docker container %s is running" % name)
 
     def test_docker_that_does_not_answer_is_only_noted(self):
         self.write("docker.rc", "1")
@@ -553,6 +562,66 @@ class BuildSh(unittest.TestCase):
                                         lambda a: seen.setdefault("out", a.out) and 0):
             nano_tree.main(["export-assets"] + [a.strip('"') for a in args])
         self.assertEqual(seen["out"], args[0].strip('"'))
+
+    def stamp(self, target, sha):
+        d = self.dir / "build" / ("output-" + target) / "images"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "thimsy-build.stamp").write_text("sha=%s\nversion=v\ntarget=%s\npublish=0\ndirty=0\n" % (sha, target))
+
+    def test_cards_need_a_finished_tier(self):
+        # A failed tier build leaves the older root in its images folder and no stamp.
+        refused = "check: would refuse: thimsy_v8_0 has no finished build"
+        for args in (("thimsy_qemu_aarch64_hw",), ("card", "qemu-virt")):
+            with self.subTest(args=args):
+                self.assertIn(refused, self.build("--dry-run", *args)[1])
+        # One package of the pack makes no card; a fetch run only downloads.
+        self.assertNotIn(refused, self.build("--dry-run", "thimsy_qemu_aarch64_hw", "linux-rebuild")[1])
+        self.assertNotIn(refused, self.build("--dry-run", "--fetch", "thimsy_qemu_aarch64_hw")[1])
+        self.stamp("thimsy_v8_0", "a" * 40)
+        self.assertNotIn(refused, self.build("--dry-run", "thimsy_qemu_aarch64_hw")[1])
+
+    def test_card_needs_a_pack_finished_at_this_commit(self):
+        self.stamp("thimsy_v8_0", "a" * 40)
+        out = self.build("--dry-run", "card", "qemu-virt")[1]
+        self.assertIn("last finished build is from no commit", out)
+        head = out.split("HEAD is ", 1)[1].split(":", 1)[0]
+        self.stamp("thimsy_qemu_aarch64_hw", "b" * 40)
+        self.assertIn("last finished build is from " + "b" * 40, self.build("--dry-run", "card", "qemu-virt")[1])
+        self.stamp("thimsy_qemu_aarch64_hw", head)
+        self.assertNotIn("last finished build", self.build("--dry-run", "card", "qemu-virt")[1])
+
+    def test_a_tree_of_unknown_origin_needs_clean(self):
+        # Built before build.sh recorded what its packages are made from: going on would call it up to date.
+        refused = "check: would refuse: output-thimsy_v8_0 has no record of what its packages were built from"
+        out = self.dir / "build/output-thimsy_v8_0"
+        out.mkdir(parents=True)
+        (out / ".config").write_text("")     # a run that stopped before it built anything
+        self.assertNotIn(refused, self.build("--dry-run", "thimsy_v8_0")[1])
+        (out / "per-package").mkdir()
+        self.assertIn(refused, self.build("--dry-run", "thimsy_v8_0")[1])
+        for args in (("--clean", "thimsy_v8_0"), ("--fetch", "thimsy_v8_0")):
+            with self.subTest(args=args):
+                self.assertNotIn(refused, self.build("--dry-run", *args)[1])
+        # Buildroot's version moved: what it changed in its own packages is followed by nothing.
+        (out / "thimsy-tree.json").write_text('{\n "buildroot": "2026.08.1",\n "packages": {}\n}\n')
+        other = "check: would refuse: output-thimsy_v8_0 was built with another Buildroot"
+        now = self.build("--dry-run", "thimsy_v8_0")[1]
+        self.assertNotIn(refused, now)
+        self.assertIn(other, now)
+        self.assertNotIn(other, self.build("--dry-run", "--clean", "thimsy_v8_0")[1])
+        version = re.search(r'(?m)^BR_VERSION="(.*)"$', BUILD.read_text(encoding="utf-8")).group(1)
+        archives = self.dir / "archives"
+        archives.write_text("")
+        subprocess.run([sys.executable, str(LINUX / "tools/tree_changes.py"), "--linux", str(self.dir), "--archives",
+                        str(archives), "--buildroot", version, "--out", str(out / "thimsy-tree.json")], check=True)
+        now = self.build("--dry-run", "thimsy_v8_0")[1]
+        self.assertNotIn(refused, now)
+        self.assertNotIn(other, now)
+
+    def test_words_that_only_set_variables_keep_the_default_targets(self):
+        self.assertIn("then make BR2_JLEVEL=4 all sdk (log:", self.build("--dry-run", "thimsy_v8_0", "BR2_JLEVEL=4")[1])
+        self.assertIn("then make BR2_JLEVEL=4 linux-rebuild (log:",
+                      self.build("--dry-run", "thimsy_v8_0", "BR2_JLEVEL=4", "linux-rebuild")[1])
 
     def test_help(self):
         code, out, _ = self.build("--help")
