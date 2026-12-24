@@ -20,6 +20,7 @@
 
 #include "NanoAppFiles.h"   // the settings parsers (sdPrefsGet, sdTrimDir, vita3kPrefPath, azaharDir, ...)
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -41,5 +42,8 @@ int runArgv(const std::vector<std::string>& args, std::string* out = nullptr, in
 bool sdPkgRunning(const std::string& pkg);       // it has a process (pkg, or pkg:name)
 void sdStopIfRunning(const std::string& pkg);    // am force-stop, only when it runs
 bool emuMoveRunning();   // a move of emulator files, in either Nano
+namespace nanofilejob { struct Mark; }
+nanofilejob::Mark sdMoveMark(const std::string& card, bool esde);   // the marker of ES-DE's or the emulators' move to card
+void esdeCardOrigBack(const std::string& card, const std::function<void()>& step);   // after a Move ES-DE that did not go through
 
 }  // namespace android

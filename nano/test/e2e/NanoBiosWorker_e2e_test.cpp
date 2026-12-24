@@ -1708,6 +1708,33 @@ TEST_F(BiosE2e, AFullCardKeepsNothingFromInternalStorage) {
   EXPECT_FALSE(hasLine(p, "Not enough space")) << allLines(p);
 }
 
+// After a move of the emulators' files to a card with no room left: tried again at the next start.
+TEST_F(BiosE2e, AReinstallWithoutRoomStaysPending) {
+  put(raCfg, "system_directory = \"/storage/TEST-0001/RetroArch/system\"\n");
+  auto onCard = [this](const std::string& p) { return p.compare(0, card.size(), card) == 0; };
+  uint64_t cardFree = 1ull << 34;
+  env.device = [&](const std::string& p) { return (dev_t)(onCard(p) ? 2 : 1); };
+  env.freeSpace = [&](const std::string& p, uint64_t* bsize, uint64_t* avail) {
+    *bsize = 4096;
+    *avail = onCard(p) ? cardFree : 1ull << 34;
+    return true;
+  };
+  install();
+  const std::string there = card + "/RetroArch/system/lynxboot.img";
+  ASSERT_EQ(lynx, get(there));
+  ASSERT_EQ(0, unlink(there.c_str()));
+  put(root + kReinstallMarker, "");
+  cardFree = 1 << 20;   // less than the 8 MB kept free
+  install(true);
+  EXPECT_FALSE(exists(there));
+  EXPECT_TRUE(exists(root + kReinstallMarker));
+
+  cardFree = 1ull << 34;
+  install(true);
+  EXPECT_EQ(lynx, get(there));
+  EXPECT_FALSE(exists(root + kReinstallMarker));
+}
+
 // Linux: the card is /storage/<id>, and is called the microSD card there too.
 TEST_F(BiosE2e, AFullCardIsNamedOnLinux) {
   mkdirs(root + "/storage/.config/thimsy");

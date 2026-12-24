@@ -40,9 +40,11 @@
 #include "NanoSetupRules.h"   // when the moves can be cancelled
 
 #include <cutils/properties.h>
+#include <fcntl.h>
 #include <linux/input.h>
 #include <log/log.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 #include <utils/SystemClock.h>
 
@@ -1227,14 +1229,35 @@ void NanoMenu::setupSdMoveTick() {
     mDisplayDirty = true;
 }
 
-// B on the moves' page: a slow card or many files must not hold the user here. The copy stops after the
-// files it is at; the page goes on once it has put the card back as it was (sdMoveFinish).
+// The card a cancelled move waits on: its drive's stat file, and what it said.
+static std::string sMoveCardStat;
+static setuprules::CardWatch sMoveCard;
+
+static void moveCardLook() {
+    char buf[256];
+    writebuf::DiskStat disk;
+    const int fd = sMoveCardStat.empty() ? -1 : open(sMoveCardStat.c_str(), O_RDONLY | O_CLOEXEC);
+    const ssize_t n = fd >= 0 ? read(fd, buf, sizeof(buf) - 1) : -1;
+    if (fd >= 0) close(fd);
+    buf[n > 0 ? n : 0] = '\0';
+    sMoveCard.look(n > 0 && writebuf::parseDiskStat(buf, disk) ? disk.sectorsWritten : -1, elapsedRealtime());
+}
+
+// B on the moves' page: a slow card or many files must not hold the user here. The copy stops where it
+// is; the page goes on once it has put the card back as it was (sdMoveFinish).
 void NanoMenu::setupSdMoveCancel() {
     bool committed;
     { std::lock_guard<std::mutex> lk(mScrapeMutex); committed = mFileJobCommitted; }
     if (!setupPageSettled() || !setuprules::mayCancelMove(mSetupMovePhase, committed, mSetupMoveCancel)) return;
     ALOGI("sdmove: setup: cancelled at step %d", mSetupMovePhase);
     mSetupMoveCancel = true;
+    mSetupMoveCancelMs = elapsedRealtime();
+    sMoveCard = {};
+    sMoveCardStat.clear();
+    struct stat st;
+    const std::string card = sdCardRoot();
+    if (!card.empty() && stat(rawStoragePath(card).c_str(), &st) == 0 && major(st.st_dev) != 0)
+        sMoveCardStat = "/sys/dev/block/" + std::to_string(major(st.st_dev)) + ":" + std::to_string(minor(st.st_dev)) + "/stat";
     if (mSetupMovePhase == setuprules::kMoveEsde || mSetupMovePhase == setuprules::kMoveEmulators) scraperCancel();
     mDisplayDirty = true;
 }
@@ -1255,10 +1278,10 @@ void NanoMenu::renderSetupSdMove() {
 
     const bool done = mSetupMovePhase == 4;   // 5: the settings sync before the emulator move
     if (!done) {
-        int d, t; std::string status; bool committed;
+        int d, t; std::string status; bool committed; int64_t beat;
         {
             std::lock_guard<std::mutex> lk(mScrapeMutex);
-            d = mScrapeDone; t = mScrapeTotal; status = mScrapeStatus; committed = mFileJobCommitted;
+            d = mScrapeDone; t = mScrapeTotal; status = mScrapeStatus; committed = mFileJobCommitted; beat = mFileJobBeatMs;
         }
         const char* what = mSetupMovePhase <= 1 ? "Moving ES-DE..." : "Moving emulator files...";
         if (mSetupMovePhase == 2 || mSetupMovePhase == 5) {   // the settings sync: no file job's counts yet
@@ -1290,6 +1313,17 @@ void NanoMenu::renderSetupSdMove() {
         } else {
             ps3DlgText(mSetupMoveCancel ? "Cancelling..." : tr(STR_SETUP_INSTALL_WAIT), fr.XC(VW * 0.5f), fr.Y(916.0f),
                        fr.FS(20.0f), 0.9f, 0.9f, 0.95f, 0.9f * alpha, 1);
+        }
+        // A dead card can hold the cancel for good (the kernel waits on it): what the player can do then.
+        if (mSetupMoveCancel && sMoveCard.due(elapsedRealtime())) moveCardLook();
+        if (setuprules::cardNotAnswering(mSetupMovePhase, committed, mSetupMoveCancel,
+                                         elapsedRealtime() - std::max({mSetupMoveCancelMs, beat, sMoveCard.movedMs}))) {
+            float fs = fr.FS(22.0f), y = fr.Y(650.0f), lineH = (float)FONT_CHAR_H * fs * 1.35f;
+            for (const auto& l : wrapTextToFit(trDyn("The microSD card is not answering. You can turn the device off safely: your files are not lost."),
+                                               fs, lineH, fr.S * (VW - 400.0f), fr.Y(860.0f) - y, fs * 0.5f)) {
+                drawText(l.c_str(), fr.XC(VW * 0.5f) - measureText(l.c_str(), fs) * 0.5f, y, fs, 1.0f, 0.85f, 0.45f, alpha);
+                y += lineH;
+            }
         }
     } else {
         // What the moves said (or that there was nothing to move), then on by itself.

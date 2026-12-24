@@ -44,6 +44,7 @@
 #include <set>
 #include <thread>
 #include <utils/Log.h>
+#include <utils/SystemClock.h>
 #include <cutils/properties.h>   // property_get / property_set
 
 namespace android {
@@ -971,6 +972,8 @@ bool NanoMenu::fileCopyStart(int kind, const char* title, std::vector<FileCopyPa
     mFileJobKind = kind;
     mFileJobCommitted = false;
     mFileJobIncomplete = false;
+    mFileJobEarlierCut = false;
+    mFileJobKeptCut = 0;
     mScrapeJobTitle = title;
     mScrapeCopyMode = true;
     mScrapeMoveMode = false;
@@ -995,7 +998,9 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
     nanofilejob::Hooks h;
     h.cancelled = [this]() { std::lock_guard<std::mutex> lk(mScrapeMutex); return (bool)mScrapeCancel; };
     h.progress = [this](const nanofilejob::Counters& c) {
+        const int64_t now = elapsedRealtime();
         std::lock_guard<std::mutex> lk(mScrapeMutex);
+        mFileJobBeatMs = now;
         mScrapeTotal = c.total; mScrapeDone = c.done; mScrapeHits = c.hits; mScrapeSkip = c.skip; mScrapeFail = c.fail;
         mScrapeBytesTotal = c.bytesTotal; mScrapeBytesDone = c.bytesDone;
         mScrapeError = c.error;
@@ -1046,12 +1051,20 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
     };
     h.committed = [this]() { std::lock_guard<std::mutex> lk(mScrapeMutex); mFileJobCommitted = true; };
     h.relocate = [this](int group) { return fileJobRelocate(group); };
+    h.rewrites = [this](int group, const std::string& dst) { return fileJobRewrites(group, dst); };
     h.restorecon = [](const std::string& path) {
         system(("restorecon " + nanolaunch::shellQuote(path) + " >/dev/null 2>&1").c_str());
     };
     h.rawPath = [](const std::string& p) { return rawStoragePath(p); };
     h.groupsApart = mFileJobKind == 4;   // Move Emulator Files: one emulator that cannot move stops no other
+    if (mFileJobKind == 3 || mFileJobKind == 4) h.mark = sdMoveMark(mSdMoveRoot, mFileJobKind == 3);
     nanofilejob::Result r = nanofilejob::run(std::move(pairs), h);
+    if (mFileJobKind == 3 && !r.committed)
+        esdeCardOrigBack(mSdMoveCard, [this]() {
+            const int64_t now = elapsedRealtime();
+            std::lock_guard<std::mutex> lk(mScrapeMutex);
+            mFileJobBeatMs = now;
+        });
     std::lock_guard<std::mutex> lk(mScrapeMutex);
     const nanofilejob::Counters& c = r.counters;
     mScrapeTotal = c.total; mScrapeDone = c.done; mScrapeHits = c.hits; mScrapeSkip = c.skip; mScrapeFail = c.fail;
@@ -1062,6 +1075,8 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
     mFileJobProblems = std::move(r.problems);
     mFileJobAllOut = r.allGroupsOut;
     mFileJobIncomplete = r.incomplete;
+    mFileJobEarlierCut = r.earlierCut;
+    mFileJobKeptCut = r.keptCut;
     mFileJobCommitted = r.committed;   // not when no emulator could be pointed at its files: nothing moved
     mScrapeRunning = false;
     mScrapeDoneFlag = true;

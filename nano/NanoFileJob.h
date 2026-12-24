@@ -66,6 +66,7 @@ struct Pair {
     // planning runs on the render thread, which must not wait for that. One that cannot be removed
     // fails the pair as a source that cannot be read: its old files would pass for new copies.
     std::vector<std::string> removeFirst;
+    bool flush = false;                  // each file is flushed before it takes its name: a few small ones, over the only copy of what they replace
 };
 
 // sameJob: the card's copy came from this move. dstSize: the card's copy's size when it was kept,
@@ -90,6 +91,28 @@ struct CopyIo {
     mutable bool noReplaceUnsupported = false;
     // Set: copyFd adds the bytes it writes, as it writes them (run() sets it for its copy threads).
     std::atomic<uint64_t>* copied = nullptr;
+    // Set: copyFd stops part way once it is true (ECANCELED, nothing left behind).
+    const std::atomic<bool>* stop = nullptr;
+    // Not 0: the modification time copyFd gives the copy (a move with a marker, Mark).
+    int64_t stamp = 0;
+};
+
+// A move's marker: a file on its card from before the first copy until the programs use them, so the
+// next try knows that a power cut (or a card pulled out) ended this one, and which of the card's files
+// are its copies, perhaps torn. Every copy it writes to the card gets one modification time, which no
+// file it could meet there has; the marker holds that time and the folders. The next try lets an
+// original win only over a file in such a folder that still has exactly that time: whatever a program
+// saved since, on this device or another, has another one and is kept as ever. Before a program is
+// pointed at its folder, once the copies are flushed, the marker says so of that folder: cut short from then
+// on, only an emulator's original written since wins there, and the card's copy is kept. Once the program's
+// settings are flushed too, the next change of the marker takes the folder out: the card's files are the
+// program's own. A copy flushed by itself (Pair::flush) is whole and keeps its own
+// time. id: this device's; a marker with another id (the card was in another device) changes nothing but
+// Result::earlierCut.
+struct Mark {
+    std::string root;   // the card; "" (or no id): no marker
+    std::string name;   // the file's, without the id; one per kind of move
+    std::string id;
 };
 
 // Files run() copies at once. Small files cost mostly their opens, creates and closes, which overlap;
@@ -105,6 +128,9 @@ struct Hooks {
     std::function<bool()> stopPrograms;                                  // before copying; true: they were, look again
     std::function<void()> committed;                                     // past the copy: no cancelling it now
     std::function<bool(int group)> relocate;                             // point a group's program at the copy
+    // A copy relocate changes (a settings file that now names the new folders): another size than its
+    // original's does not mean it is not whole.
+    std::function<bool(int group, const std::string& dst)> rewrites;
     std::function<void(const std::string& path)> restorecon;             // a link just made
     std::function<std::string(const std::string&)> rawPath;              // a path by its backing mount
     // A move past its relocations flushes every drive (the programs' settings and links just changed):
@@ -118,6 +144,7 @@ struct Hooks {
     // move; so do the ones on another drive than one that filled up. Else one such problem stops the
     // whole job.
     bool groupsApart = false;
+    Mark mark;
 };
 
 // Why a group was left as it was. need and avail: the room it needed on its drive, and what was free.
@@ -137,9 +164,21 @@ struct Result {
     // A move that left originals which are not safely at the destination or in the backup. (One that is,
     // but could not be deleted, only counts in counters.fail, named in counters.error.)
     bool incomplete = false;
+    // The card had a marker (Hooks::mark) when the job began: a move to it was cut short, by this device
+    // or another, so a file of its own that an original clashed with may be torn. The backup is kept.
+    bool earlierCut = false;
+    // Copies of such a move that an original written since replaced: they are in the backup (Pair::backup).
+    size_t keptCut = 0;
 };
 
 Result run(std::vector<Pair> pairs, const Hooks& hooks);
+
+// For a move's planning, which looks at the card's files itself: whether one is a copy that a move of this
+// device left when it was cut short, not written since. It may be torn, and an original wins over it.
+std::function<bool(const std::string& path)> cutCopies(const Mark& mark);
+// Whether a move of this device to the card was cut short and is not made good yet: what is in its folders
+// there may be half of it, or torn.
+bool cutShort(const Mark& mark);
 
 std::string sizeText(uint64_t bytes);   // "133.69 GB", "5.0 MB", "12 KB"
 
@@ -173,7 +212,7 @@ std::string realParent(const std::string& p);   // its folder with links resolve
 // to its drive before it counts as done.
 bool treeCopy(const std::string& src, const std::string& dst, const CopyIo* io = nullptr);
 // The same, then what was copied is deleted from src (never through a link; what was left out, or
-// has no whole copy there any more, stays).
+// has no whole copy there any more or was written again meanwhile, stays).
 bool treeMove(const std::string& src, const std::string& dst, const CopyIo* io = nullptr);
 bool treeRemove(const std::string& p);   // never through a link
 // name in the folder dfd and everything under it, removed by descriptor (never through a link): for

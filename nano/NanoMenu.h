@@ -4685,7 +4685,11 @@ private:
     std::vector<std::string> mFileJobStopPkgs;             // closed before the job's files are copied
     bool mFileJobCommitted = false;                        // a move past its copy: no cancelling it now (under mScrapeMutex)
     bool mFileJobIncomplete = false;   // a move whose backup or deletion stopped part way (under mScrapeMutex)
+    bool mFileJobEarlierCut = false;   // the card had the marker of a move that was cut short (under mScrapeMutex)
+    size_t mFileJobKeptCut = 0;        // copies of such a move that went to the backup (under mScrapeMutex)
+    int64_t mFileJobBeatMs = 0;        // when the job last got on (elapsed ms, under mScrapeMutex)
     bool fileJobRelocate(int group);                       // worker: point a group's program at the copy
+    bool fileJobRewrites(int group, const std::string& dst) const;   // worker: a settings file that changes with it
     // Move ES-DE / Emulator Settings to microSD (NanoSdMove.cpp).
     static std::string sdCardRoot();
     void esdeMoveOffer();
@@ -7800,6 +7804,7 @@ private:
     int  mSetupMovePhase = 0;               // 0 ES-DE, 1 its job, 2 emulators, 3 their job, 4 done
     int64_t mSetupMoveDoneMs = 0;
     bool mSetupMoveCancel = false;          // B: what is left of the moves is not done (setupSdMoveCancel)
+    int64_t mSetupMoveCancelMs = 0;         // when (elapsed ms)
     void renderSetupSdCard();
     void renderSetupSdMove();
     // The setup pages' footer (NanoBiosUi.cpp): one or two button hints on the footer line, in

@@ -78,6 +78,32 @@ inline bool mayCancelMove(int step, bool committed, bool asked) {
     return !committed || (step != kMoveEsde && step != kMoveEmulators);
 }
 
+// A cancelled move that has not got on for this long waits on the card, not on its files.
+constexpr int64_t kCardQuietMs = 60 * 1000;
+// The page then says that the card is not answering and that the device can be turned off. Only while
+// that is so: before a move is committed every original is in its place and the marker on the card
+// (nanofilejob::Mark) tells the next try which copies may be torn; the settings sync replaces one whole
+// file at a time. quietMs: since the cancel, or since the move or the card (CardWatch) last got on if
+// that was later.
+inline bool cardNotAnswering(int step, bool committed, bool asked, int64_t quietMs) {
+    if (!asked || quietMs < kCardQuietMs) return false;
+    return step == kMoveSettings || ((step == kMoveEsde || step == kMoveEmulators) && !committed);
+}
+
+// Whether the card still writes for a cancelled move, by its drive's count of sectors written (the
+// kernel's own, so a look never waits on the card): while one long flush or a big file is written the move
+// reports nothing, though it goes on well.
+struct CardWatch {
+    int64_t sectors = -1, movedMs = 0, lookedMs = 0;
+    bool due(int64_t nowMs) const { return nowMs - lookedMs >= 2000; }
+    void look(int64_t written, int64_t nowMs) {   // -1: not known
+        lookedMs = nowMs;
+        if (written < 0 || written == sectors) return;
+        sectors = written;
+        movedMs = nowMs;
+    }
+};
+
 // The install log's bytes as lines: a line is given out once its end is there, so one read while it is
 // being written is not shown in two halves. Empty lines are left out.
 class LogLines {

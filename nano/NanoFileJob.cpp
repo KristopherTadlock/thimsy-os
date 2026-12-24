@@ -32,6 +32,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -40,6 +41,7 @@
 #include <condition_variable>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <thread>
@@ -90,8 +92,8 @@ std::string sameFileKey(std::string p) {
     return p;
 }
 
-// The same bytes (a move tried before copied it already).
-bool sameContent(int in, const std::string& b) {
+// The same bytes (a move tried before copied it already). false too once *stop is set.
+bool sameContent(int in, const std::string& b, const std::atomic<bool>* stop) {
     struct stat sa, sb;
     if (fstat(in, &sa) != 0 || stat(b.c_str(), &sb) != 0 || sa.st_size != sb.st_size) return false;
     const int fb = open(b.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
@@ -99,6 +101,7 @@ bool sameContent(int in, const std::string& b) {
     static thread_local char ba[64 * 1024], bb[64 * 1024];
     bool same = true;
     for (off_t off = 0; same;) {
+        if (stop && stop->load(std::memory_order_relaxed)) { same = false; break; }
         const ssize_t ra = pread(in, ba, sizeof(ba), off), rb = pread(fb, bb, sizeof(bb), off);
         if (ra != rb || ra < 0) { same = false; break; }
         if (ra == 0) break;
@@ -183,8 +186,11 @@ bool linkFolder(std::string* path, const std::string& linkTo, const Hooks& h) {
     return true;
 }
 
+// What treeCopyRec copied: its relative path, and a file's modification time when its copy began.
+struct TreeCopied { std::string rel; bool folder = false; int64_t mtime = 0; };
+
 bool treeCopyRec(const std::string& src, const std::string& dst, const std::string& rel, const CopyIo* io,
-                 std::vector<std::pair<std::string, bool>>* copied) {
+                 std::vector<TreeCopied>* copied) {
     const std::string from = join(src, rel), to = join(dst, rel);
     struct stat st;
     if (lstat(from.c_str(), &st) != 0) return false;
@@ -193,7 +199,7 @@ bool treeCopyRec(const std::string& src, const std::string& dst, const std::stri
             struct stat tst;   // a folder there already is used, never a link to one (or a file)
             if (errno != EEXIST || lstat(to.c_str(), &tst) != 0 || !S_ISDIR(tst.st_mode)) return false;
         }
-        if (copied) copied->emplace_back(rel, true);
+        if (copied) copied->push_back({rel, true, 0});
         const int fd = open(from.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
         DIR* d = fd >= 0 ? fdopendir(fd) : nullptr;
         if (!d) { if (fd >= 0) close(fd); return false; }
@@ -217,18 +223,216 @@ bool treeCopyRec(const std::string& src, const std::string& dst, const std::stri
         if (n < 0) return false;
         buf[n] = '\0';
         if (symlink(buf, to.c_str()) != 0) return false;
-        if (copied) copied->emplace_back(rel, false);
+        if (copied) copied->push_back({rel, false, (int64_t)st.st_mtime});
         return true;
     }
     if (S_ISREG(st.st_mode)) {
         if (!copyFile(from, to, COPY_EXCL_DIRECT, io)) return false;
-        if (copied) copied->emplace_back(rel, false);
+        if (copied) copied->push_back({rel, false, (int64_t)st.st_mtime});
         return true;
     }
     return true;   // a socket, FIFO or device: left out (and so never deleted by a Move)
 }
 
+// The oldest time a move gives its copies (2020): that of a move whose clock was never set.
+constexpr int64_t kOldestStamp = 1577836800;
+
+// A move's marker on its card (Mark).
+class CardMark {
+public:
+    // The markers on the card: this device's, of a move that was cut short, and other devices'.
+    void read(const Mark& m) {
+        if (m.root.empty() || m.name.empty() || m.id.empty()) return;
+        struct stat st;
+        mCard = sdCanon(m.root);
+        mDir = stat(mCard.c_str(), &st) == 0 && S_ISDIR(st.st_mode) ? mCard : m.root;
+        const std::string prefix = m.name + "-", own = prefix + m.id;
+        mPath = join(mDir, own);
+        DIR* d = opendir(mDir.c_str());
+        if (!d) return;
+        while (dirent* e = readdir(d)) {
+            if (strncmp(e->d_name, prefix.c_str(), prefix.size()) != 0
+                || fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode))
+                continue;
+            mTaken.insert((int64_t)st.st_mtime);
+            mEarlier = true;
+            if (own == e->d_name) load((int64_t)st.st_mtime);
+            else ALOGI("ps3menu: move: a move from another device to this card was cut short (%s)", e->d_name);
+        }
+        closedir(d);
+    }
+    bool earlier() const { return mEarlier; }
+    bool earlierHere() const { return !mWas.empty(); }   // this device's, and it names folders
+    bool on() const { return mStamp != 0; }              // the job's own is on the card
+    bool onCard(const std::string& dst) const { return !mPath.empty() && under(dst, mCard); }
+    // A copy of this device's move that was cut short, which nothing has written since. *began: when that
+    // move began (about), by this device's clock. *pointing: it was cut while the program was pointed there
+    // (settle): a whole copy, and the program may use it.
+    bool cut(const std::string& dst, const struct stat& st, int64_t* began, bool* pointing) const {
+        if (!S_ISREG(st.st_mode)) return false;
+        for (const auto& e : mWas) {
+            if (e.time != (int64_t)st.st_mtime || !covers(e.rel, dst)) continue;
+            *began = e.began;
+            *pointing = e.pointing;
+            return true;
+        }
+        return false;
+    }
+    void taken(int64_t mtime) { if (!mPath.empty()) mTaken.insert(mtime); }   // the time of a file on the card
+    // On the card, flushed, before anything is copied to these places (in sdCanon's spelling); those
+    // that are not on it are left out. 0, or the errno when it could not be written.
+    int begin(const std::vector<std::string>& dsts, const CopyIo* io) {
+        if (mPath.empty()) return 0;
+        std::set<std::string> rels;
+        for (const auto& d : dsts)
+            if (under(d, mCard) && d.find('\n') == std::string::npos) rels.insert(d.substr(mCard.size() + 1));
+        if (rels.empty()) return 0;   // everything goes back to internal storage
+        auto inside = [&](const std::string& r) {   // one of the others holds it (a cover's own place, in ES-DE's folder)
+            for (size_t sl = r.rfind('/'); sl != std::string::npos && sl > 0; sl = r.rfind('/', sl - 1))
+                if (rels.count(r.substr(0, sl))) return true;
+            return false;
+        };
+        // A minute ago, so nothing written from now on gets it, and even: a FAT card counts in twos.
+        int64_t t = std::max<int64_t>((int64_t)time(nullptr) - 60, kOldestStamp) & ~(int64_t)1;
+        for (const auto& e : mWas) mTaken.insert(e.time);
+        while (mTaken.count(t)) t -= 2;
+        for (const auto& r : rels) if (!inside(r)) mNew.push_back({t, r, t});
+        std::vector<Entry> all = mWas;
+        all.insert(all.end(), mNew.begin(), mNew.end());
+        errno = 0;
+        int err = write(all, t) ? 0 : errno ? errno : EIO;
+        if (err == 0 && (err = syncDir(mDir, io)) != 0 && mWas.empty()) unlink(mPath.c_str());
+        if (err != 0) mNew.clear();
+        else mStamp = t;
+        return err;
+    }
+    // The time of the copies that go here; 0: not on the card, or no marker.
+    int64_t stampFor(const std::string& dst) const { return mStamp && under(dst, mCard) ? mStamp : 0; }
+    // Before a program is pointed at its copies, which are flushed: the marker says so of these places, so
+    // that only an original written since wins there if this is where the move ends (the program may or may
+    // not use the card then). It leaves out the places whose program is pointed there for good (pointed()):
+    // a program's new files (after it was installed again, say) must not one day take the place of saves
+    // nobody has written since. The marker itself stays until end(), so what clashes after a power cut
+    // before that is still kept (Result::earlierCut). false: the card did not take it, and the program must
+    // not be pointed there.
+    bool settle(const std::function<bool(const std::string& dst)>& which, const CopyIo* io) {
+        bool any = false;
+        std::vector<Entry> rest;
+        for (auto* list : {&mWas, &mNew})
+            for (auto& e : *list) {
+                if (!e.settled && which(join(mCard, e.rel))) e.settled = any = true;
+                if (!e.done) rest.push_back(e);
+            }
+        if (!any) return true;
+        if (!mStamp) return false;   // begin() could not change an earlier marker, which names one of them
+        if (write(rest, mStamp) && syncDir(mDir, io) == 0) return true;
+        ALOGW("ps3menu: move: the marker %s could not be changed: %s", mPath.c_str(), strerror(errno));
+        return false;
+    }
+    // The program of these places uses them, and its settings that say so are on their drive: the next write
+    // of the marker leaves them out.
+    void pointed(const std::function<bool(const std::string& dst)>& which) {
+        for (auto* list : {&mWas, &mNew})
+            for (auto& e : *list) e.done = e.done || (e.settled && which(join(mCard, e.rel)));
+    }
+    // The marker goes, or keeps only the places that may still hold a copy that is not to win: those
+    // gone() does not name. fresh: named by this job, else by the one before it. settled: settle() took it.
+    void end(const std::function<bool(const std::string& dst, bool fresh, bool settled)>& gone, const CopyIo* io) {
+        if (!mStamp) return;
+        std::vector<Entry> rest;
+        for (const auto& e : mWas)
+            if (!gone(join(mCard, e.rel), false, e.settled)) rest.push_back(e);
+        for (const auto& e : mNew)
+            if (!gone(join(mCard, e.rel), true, e.settled)) rest.push_back(e);
+        for (auto& e : rest) e.settled = false;   // one that stays: its program was not pointed there
+        const bool ok = rest.empty() ? unlink(mPath.c_str()) == 0 || errno == ENOENT : write(rest, mStamp);
+        if (!ok) ALOGW("ps3menu: move: the marker %s could not be changed: %s", mPath.c_str(), strerror(errno));
+        syncDir(mDir, io);
+        mStamp = 0;
+    }
+    // This job took its copies back: the marker is again what it was before. A card that does not take
+    // the deletions keeps it, as its files may come back.
+    void undo(const CopyIo* io) {
+        if (mStamp && syncDir(mDir, io) == 0) end([](const std::string&, bool fresh, bool) { return fresh; }, io);
+    }
+
+private:
+    // time: its copies' as the card shows it now. began: the same by this device's clock (load()).
+    // pointing: as the marker had it. settled and done: this job's settle() and pointed().
+    struct Entry { int64_t time; std::string rel; int64_t began; bool pointing = false, settled = false, done = false; };
+
+    bool covers(const std::string& rel, const std::string& dst) const {
+        const std::string dir = join(mCard, rel);
+        return dst == dir || under(dst, dir);
+    }
+    // "time <seconds>": the marker's own modification time, then "to <seconds> <folder>" lines, or
+    // "pointing <seconds> <folder>" (settle). A FAT card keeps local time, so after a change of time zone
+    // all its files' times read shifted alike: the marker's own says by how much. Any other difference,
+    // and its times say nothing.
+    void load(int64_t mtime) {
+        std::string text;
+        const int fd = nanoshared::openRead(mPath);   // (Linux: the card's own mount is reached through a link)
+        if (fd < 0) return;
+        char buf[4096];
+        for (ssize_t n; text.size() < (1u << 20) && (n = ::read(fd, buf, sizeof(buf))) > 0;) text.append(buf, (size_t)n);
+        close(fd);
+        int64_t shift = 0;
+        bool known = false;
+        for (size_t pos = 0; pos < text.size();) {
+            const size_t eol = text.find('\n', pos);
+            if (eol == std::string::npos) break;   // a line without its end is not whole
+            const std::string line = text.substr(pos, eol - pos);
+            pos = eol + 1;
+            char* end = nullptr;
+            if (line.compare(0, 5, "time ") == 0) {
+                shift = mtime - (int64_t)strtoll(line.c_str() + 5, &end, 10);
+                known = shift % 900 == 0 && shift >= -26 * 3600 && shift <= 26 * 3600;
+            } else if (const bool pointing = line.compare(0, 9, "pointing ") == 0; known && (pointing || line.compare(0, 3, "to ") == 0)) {
+                const int64_t t = (int64_t)strtoll(line.c_str() + (pointing ? 9 : 3), &end, 10);
+                if (end && *end == ' ' && end[1]) mWas.push_back({t + shift, end + 1, t, pointing});
+            }
+        }
+        ALOGI("ps3menu: move: an earlier move to this card was cut short (%zu folders)", mWas.size());
+    }
+    bool write(const std::vector<Entry>& entries, int64_t t) const {
+        std::string text = "Thimsy OS is moving files here. It removes this file when all of them are copied.\ntime "
+                           + std::to_string(t) + "\n";
+        for (const auto& e : entries)
+            text += (e.pointing || e.settled ? "pointing " : "to ") + std::to_string(e.time) + " " + e.rel + "\n";
+        nanoshared::NewFile f(mPath, 0664);
+        if (!f.ok() || !f.write(text)) return false;
+        struct timespec ts[2] = {};
+        ts[0].tv_nsec = UTIME_OMIT;
+        ts[1].tv_sec = (time_t)t;
+        if (futimens(f.fd(), ts) != 0) ALOGW("ps3menu: move: %s keeps its own time: %s", mPath.c_str(), strerror(errno));
+        return f.commit(true, true);
+    }
+
+    std::string mCard, mDir, mPath;   // the card in sdCanon's spelling, the folder the marker is in, the marker
+    bool mEarlier = false;
+    std::vector<Entry> mWas, mNew;    // what this device's leftover marker names, and this job's places
+    std::set<int64_t> mTaken;         // times of files on the card, which the job's own must not be
+    int64_t mStamp = 0;               // not 0: the marker is on the card
+};
+
 }  // namespace
+
+std::function<bool(const std::string&)> cutCopies(const Mark& m) {
+    auto mark = std::make_shared<CardMark>();
+    mark->read(m);
+    return [mark](const std::string& path) {
+        struct stat st;
+        int64_t began = 0;
+        bool pointing = false;
+        return lstat(path.c_str(), &st) == 0 && mark->cut(sdCanon(path), st, &began, &pointing) && !pointing;
+    };
+}
+
+bool cutShort(const Mark& m) {
+    CardMark mark;
+    mark.read(m);
+    return mark.earlierHere();
+}
 
 bool isTempName(const char* name) {   // copyFd's
     const size_t n = strlen(name), k = sizeof(".nanocopy") - 1;
@@ -346,6 +550,7 @@ bool copyFd(int in, const std::string& dst, int flags, const CopyIo* io) {
     int err = 0;
     uint64_t total = 0;
     for (off_t off = 0; ok;) {
+        if (io && io->stop && io->stop->load(std::memory_order_relaxed)) { ok = false; err = ECANCELED; break; }
         const ssize_t rd = pread(in, buf, sizeof(buf), off);
         if (rd < 0 && errno == EINTR) continue;
         if (rd < 0) { ok = false; err = errno; break; }
@@ -359,6 +564,12 @@ bool copyFd(int in, const std::string& dst, int flags, const CopyIo* io) {
         off += rd;
         total += (uint64_t)rd;
         if (io && io->copied) io->copied->fetch_add((uint64_t)rd, std::memory_order_relaxed);
+    }
+    if (ok && io && io->stamp) {   // before the flush below, which takes it along
+        struct timespec ts[2] = {};
+        ts[0].tv_nsec = UTIME_OMIT;
+        ts[1].tv_sec = (time_t)io->stamp;
+        if (futimens(out, ts) != 0) ALOGW("ps3menu: copy: %s keeps its own time: %s", dst.c_str(), strerror(errno));
     }
     // A full card or a write error often shows only when the data is flushed. Each file flushed alone
     // would flush a card's cache once per file: the caller flushes the whole filesystem once instead
@@ -410,7 +621,7 @@ bool treeCopy(const std::string& src, const std::string& dst, const CopyIo* io) 
 
 bool treeMove(const std::string& src, const std::string& dst, const CopyIo* io) {
     const std::string real = realParent(src);
-    std::vector<std::pair<std::string, bool>> copied;   // relative path, a folder (in the order made)
+    std::vector<TreeCopied> copied;   // in the order made
     if (!treeCopyRec(real, dst, std::string(), io, &copied)) return false;
     // The copies on the drive before any source goes.
     if (const int err = syncDir(dst, io)) {
@@ -419,19 +630,22 @@ bool treeMove(const std::string& src, const std::string& dst, const CopyIo* io) 
     }
     bool ok = true;
     for (auto it = copied.rbegin(); it != copied.rend(); ++it) {
-        // A file goes only while its copy is there, whole (the card pulled out meanwhile?).
+        // A file goes only while its copy is there, whole (the card pulled out meanwhile?), and it is still
+        // what was copied: one a program wrote again since has its newest contents only here (2 seconds
+        // are a FAT card's own rounding, as in run()).
         struct stat from, to;
-        if (!it->second
-            && (lstat(join(real, it->first).c_str(), &from) != 0 || lstat(join(dst, it->first).c_str(), &to) != 0
-                || (from.st_mode & S_IFMT) != (to.st_mode & S_IFMT) || (S_ISREG(from.st_mode) && from.st_size != to.st_size))) {
-            ALOGW("fe: move: the copy of %s is not there; it is kept", join(real, it->first).c_str());
+        if (!it->folder
+            && (lstat(join(real, it->rel).c_str(), &from) != 0 || lstat(join(dst, it->rel).c_str(), &to) != 0
+                || (from.st_mode & S_IFMT) != (to.st_mode & S_IFMT) || (S_ISREG(from.st_mode) && from.st_size != to.st_size)
+                || (int64_t)from.st_mtime > it->mtime + 2 || (int64_t)from.st_mtime < it->mtime - 2)) {
+            ALOGW("fe: move: the copy of %s is not there, or it changed since; it is kept", join(real, it->rel).c_str());
             ok = false;
             continue;
         }
-        if (unlinkNoFollow(join(real, it->first), it->second ? AT_REMOVEDIR : 0)) continue;
+        if (unlinkNoFollow(join(real, it->rel), it->folder ? AT_REMOVEDIR : 0)) continue;
         // A folder still holding what was left out (a FIFO, say) stays with it.
-        if (it->second && (errno == ENOTEMPTY || errno == EEXIST)) continue;
-        ALOGW("fe: move: %s could not be removed: %s", join(real, it->first).c_str(), strerror(errno));
+        if (it->folder && (errno == ENOTEMPTY || errno == EEXIST)) continue;
+        ALOGW("fe: move: %s could not be removed: %s", join(real, it->rel).c_str(), strerror(errno));
         ok = false;
     }
     return ok;
@@ -486,7 +700,9 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
     // simply skipped. Each source is walked by descriptor from its real folder, links never followed.
     // result: 0 copied, 1 already there (a different file), 2 failed, 3 merged, 4 already there (the same)
     // -1: not started. mtime: the original's when it was copied.
-    struct Item { size_t pair; std::string rel; int result = -1; int err = 0; bool created = false; uint64_t size = 0; int64_t mtime = 0; };
+    // rewritten: relocate changed the copy (Hooks::rewrites), which was whole before.
+    // keptCut: it replaced a copy of a move that was cut short, which is in the backup (Result::keptCut).
+    struct Item { size_t pair; std::string rel; int result = -1; int err = 0; bool created = false; uint64_t size = 0; int64_t mtime = 0; bool rewritten = false, keptCut = false; };
     std::vector<Item> items;
     std::vector<std::pair<size_t, std::string>> emptyDirs;   // recreated at the destination
     std::vector<std::pair<size_t, std::string>> junk;        // a move's leftover temporary files
@@ -632,6 +848,36 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
         return gone;
     };
     if (h.groupsApart) dropGroups(unreadableGroups());
+    CardMark mark;
+    mark.read(h.mark);
+    res.earlierCut = mark.earlier();
+
+    // Whether what is at dst is a copy of a move that was cut short, which the original goes over. *keep: the
+    // original was written since: a save played on, or a new file of a program that was installed again
+    // meanwhile. It wins, but only this copy may have what was there before, so it goes to the backup first.
+    // (Emulators only: ES-DE's folder stays when it is installed again, and what is staged for its move is
+    // always new.) By the time its inode changed too: a file put back from somewhere keeps an old date. With
+    // a clock that was not right then or is not now, no time tells, and the copy is kept.
+    // Cut while the program was pointed at the card, the copy is whole: only an original written since wins.
+    auto cutCopy = [&](const Pair& pr, const std::string& dst, const struct stat& there, const struct stat& original, bool* keep) {
+        int64_t began = 0;
+        bool pointing = false;
+        if (!mark.cut(dst, there, &began, &pointing)) return false;
+        const bool since = (int64_t)std::max(original.st_mtime, original.st_ctime) > began
+                           || began <= kOldestStamp || (int64_t)time(nullptr) < began;
+        *keep = since && h.groupsApart && !pr.backup.empty();
+        return !pointing || *keep;
+    };
+    // What becomes of a file that is at the destination, before anything is copied (copyOne decides the same).
+    struct Existing { bool newer = false, hollow = false, cut = false, keepCut = false, stays = false; };
+    auto existing = [&](const Pair& pr, const std::string& dst, const struct stat& there, const struct stat& original) {
+        Existing e;
+        e.newer = !pr.move && pr.replaceOlder && original.st_mtime > there.st_mtime;
+        e.hollow = S_ISREG(there.st_mode) && there.st_size == 0 && original.st_size > 0;
+        e.cut = cutCopy(pr, dst, there, original, &e.keepCut);
+        e.stays = !pr.overwrite && !e.newer && !e.hollow && !e.cut;
+        return e;
+    };
 
     // Room for what will be copied, on each destination drive, before anything is closed or copied:
     // every file the job writes (not the ones it leaves because one is there or it is left out),
@@ -737,9 +983,9 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
                 struct stat sst, dstSt;
                 if (lstat(src.c_str(), &sst) != 0) continue;
                 const bool exists = lstat(dst.c_str(), &dstSt) == 0;
-                const bool newer = exists && !pr.move && pr.replaceOlder && sst.st_mtime > dstSt.st_mtime;
-                const bool hollow = exists && S_ISREG(dstSt.st_mode) && dstSt.st_size == 0 && sst.st_size > 0;   // as copyOne's
-                if (exists && !pr.overwrite && !newer && !hollow) {
+                if (exists) mark.taken((int64_t)dstSt.st_mtime);
+                const Existing old = exists ? existing(pr, dst, dstSt, sst) : Existing();
+                if (old.stays) {
                     // It stays. A move's original that is not the same file goes to the backup.
                     struct stat raw;
                     if (pr.move && !pr.backup.empty() && sst.st_size != dstSt.st_size && stat(dirOf(rawPath(src)).c_str(), &raw) == 0)
@@ -747,7 +993,7 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
                     continue;
                 }
                 files.insert(dst);
-                if (newer && pr.saveReplaced && !pr.backup.empty() && S_ISREG(dstSt.st_mode))
+                if (old.cut ? old.keepCut : old.newer && pr.saveReplaced && !pr.backup.empty() && S_ISREG(dstSt.st_mode))
                     toBackup(pr, it.rel, dstSt.st_size, nullptr);
                 const Place& pl = place(dirOf(dst), true);
                 if (pl.parent.size() <= 1) continue;
@@ -757,9 +1003,9 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
                 n.spare = std::max(n.spare, pr.spare);
                 const uint64_t size = ((uint64_t)sst.st_size + d.cluster - 1) / d.cluster * d.cluster;
                 if (exists && S_ISREG(dstSt.st_mode)) {
-                    const uint64_t old = ((uint64_t)dstSt.st_size + d.cluster - 1) / d.cluster * d.cluster;
-                    if (size > old) n.want += size - old;
-                    addBeside(&n, std::min(size, old));
+                    const uint64_t had = ((uint64_t)dstSt.st_size + d.cluster - 1) / d.cluster * d.cluster;
+                    if (size > had) n.want += size - had;
+                    addBeside(&n, std::min(size, had));
                 } else {
                     n.want += size;
                 }
@@ -849,13 +1095,41 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
         c.error = trDyn("Some folders could not be read.");
     }
     report();
-    const std::string errorBefore = c.error;   // groupsApart: a group's failed copies are its problem below
-    std::vector<std::string> madeDirs;   // folders this job made, for a move given back
-    bool stopped = false;
     auto isMerged = [&](const Item& it) {
         const Pair& pr = pairs[it.pair];
         return !pr.merged.empty() && std::find(pr.merged.begin(), pr.merged.end(), it.rel) != pr.merged.end();
     };
+    // Whether a file will be written to the marker's card.
+    auto writesToCard = [&]() {
+        return std::any_of(items.begin(), items.end(), [&](const Item& it) {
+            const std::string dst = join(canonDst[it.pair], it.rel);
+            struct stat sst, dstSt;
+            if (isMerged(it) || !mark.onCard(dst) || lstat(join(srcReal[it.pair], it.rel).c_str(), &sst) != 0) return false;
+            return lstat(dst.c_str(), &dstSt) != 0 || !existing(pairs[it.pair], dst, dstSt, sst).stays;
+        });
+    };
+    // The marker, before the first copy (Mark). Without it a power cut could leave torn files that the
+    // next try would keep, so nothing is copied then.
+    // (Also without a file to copy, when an earlier marker is there: settle() has to be able to change it.)
+    // A card without room for even that, whose own files all stay: no copy needs the marker, and the
+    // programs are pointed at the card as they are.
+    int noMark = 0;
+    if ((!items.empty() || mark.earlierHere()) && !cancelled()) noMark = mark.begin(canonDst, io);
+    if (noMark == ENOSPC && !writesToCard()) {
+        ALOGI("ps3menu: move: no room for the marker on the card, and nothing to copy there");
+        noMark = 0;
+    }
+    if (noMark != 0) {
+        ALOGW("ps3menu: move: no marker could be written to the card (%s); nothing was copied", strerror(noMark));
+        c.fail++;
+        c.error = trDyn("Some files could not be copied.");
+        res.failedGroups = failedGroups;
+        report();
+        return res;
+    }
+    const std::string errorBefore = c.error;   // groupsApart: a group's failed copies are its problem below
+    std::vector<std::string> madeDirs;   // folders this job made, for a move given back
+    bool stopped = false;
     // Each folder made once, under a lock, so madeDirs keeps every folder after its parent.
     std::mutex dirMu;
     std::set<std::string> dirsReady;
@@ -866,9 +1140,10 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
         struct stat st;
         if (stat(dir.c_str(), &st) == 0) dirsReady.insert(dir);
     };
-    // One file, on a copy thread: sets its result, err, created and mtime. alone: no other file of the job
-    // goes where it goes. taken: another file the user chose to put there (overwrite) already did.
-    auto copyOne = [&](Item& it, const CopyIo* wio, bool alone, bool taken) {
+    // One file, on a copy thread: sets its result, err, created and mtime. mine: the file that is there
+    // is this job's (another of its files went there, or the user's choice will). taken: another file the
+    // user chose to put there (overwrite) already did.
+    auto copyOne = [&](Item& it, const CopyIo* wio, const std::function<bool()>& mine, bool taken) {
         if (isMerged(it)) { it.result = 3; return; }   // its data is in another file of the job
         const Pair& pr = pairs[it.pair];
         const std::string src = join(srcReal[it.pair], it.rel);
@@ -884,7 +1159,34 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
         if (readable) it.mtime = (int64_t)sst.st_mtime;
         // An empty file in the place of one that is not: what a power cut can leave of an earlier copy.
         // Kept as the card's own, it would win over the only whole one.
-        const bool hollow = readable && alone && exists && S_ISREG(st.st_mode) && st.st_size == 0 && sst.st_size > 0;
+        bool hollow = readable && exists && S_ISREG(st.st_mode) && st.st_size == 0 && sst.st_size > 0;
+        // A copy of a move that was cut short, untouched since: it may be torn, so the original goes over it.
+        bool keepCut = false;
+        bool cut = readable && exists && cutCopy(pr, join(canonDst[it.pair], it.rel), st, sst, &keepCut);
+        if ((hollow || cut) && mine()) hollow = cut = false;
+        const int fsyncEach = pr.flush ? COPY_FSYNC : 0;
+        // What this file replaces, kept in the backup first; false (and err): it could not be. An earlier
+        // backup is never overwritten: the file goes beside it under the next free name (a.sav,
+        // a.sav.nanosave1, ...), so a second merge cannot lose what the first kept.
+        auto keepReplaced = [&]() {
+            const std::string bak0 = join(pr.backup, it.rel);
+            ensureDirs(dirOf(bak0));
+            std::string bak;
+            for (int k = 0; k < 100 && bak.empty(); k++) {
+                const std::string cand = k == 0 ? bak0 : bak0 + ".nanosave" + std::to_string(k);
+                struct stat bst;
+                if (lstat(cand.c_str(), &bst) != 0) bak = cand;
+            }
+            if (bak.empty()) {
+                err = EEXIST;   // no free name: the card file stays as it is
+                return false;
+            }
+            const int old = open(dst.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+            const bool kept = old >= 0 && copyFd(old, bak, COPY_NEW | COPY_FSYNC, wio);
+            if (!kept) err = errno == ENOSPC ? EIO : errno;   // (the backup's drive is full, not the destination)
+            if (old >= 0) close(old);
+            return kept;
+        };
         if (!readable) {
             result = 2;
         } else if (exists && pr.move && !hollow) {
@@ -892,45 +1194,36 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
             struct stat b;
             const bool one = stat(rawPath(dst).c_str(), &b) == 0 && sst.st_dev == b.st_dev && sst.st_ino == b.st_ino;
             if (one) result = 2;
-            else if (pr.overwrite && !taken) { result = copyFd(in, dst, COPY_REPLACE, wio) ? 0 : 2; err = errno; }
-            else result = S_ISREG(st.st_mode) && sameContent(in, dst) ? 4 : 1;
-        } else if (exists && !hollow && !pr.overwrite && !(checkAge && sst.st_mtime > st.st_mtime)) {
+            else if (pr.overwrite && !taken) { result = copyFd(in, dst, COPY_REPLACE | fsyncEach, wio) ? 0 : 2; err = errno; }
+            else if (S_ISREG(st.st_mode) && sameContent(in, dst, wio->stop)) result = 4;
+            else if (wio->stop && wio->stop->load()) { result = 2; err = ECANCELED; }
+            else if (cut && keepCut && !keepReplaced()) result = 2;
+            else if (cut) {
+                result = copyFd(in, dst, COPY_REPLACE | fsyncEach, wio) ? 0 : 2;
+                err = errno;
+                it.created = result == 0;
+                it.keptCut = it.created && keepCut;
+            }
+            else result = 1;
+        } else if (exists && !hollow && !cut && !pr.overwrite && !(checkAge && sst.st_mtime > st.st_mtime)) {
             result = 1;
         } else {
             ensureDirs(dirOf(dst));
-            bool kept = true;   // a file this replaces is kept first (saveReplaced); else it stays as it is
-            if (checkAge && pr.saveReplaced && !pr.backup.empty()) {
-                const std::string bak0 = join(pr.backup, it.rel);
-                ensureDirs(dirOf(bak0));
-                // An earlier backup is never overwritten: the file goes beside it under the next free
-                // name (a.sav, a.sav.nanosave1, ...), so a second merge cannot lose what the first kept.
-                std::string bak;
-                for (int k = 0; k < 100 && bak.empty(); k++) {
-                    const std::string cand = k == 0 ? bak0 : bak0 + ".nanosave" + std::to_string(k);
-                    struct stat bst;
-                    if (lstat(cand.c_str(), &bst) != 0) bak = cand;
-                }
-                kept = false;
-                if (bak.empty()) {
-                    err = EEXIST;   // no free name: the card file stays as it is
-                } else {
-                    const int old = open(dst.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-                    kept = old >= 0 && copyFd(old, bak, COPY_NEW | COPY_FSYNC, wio);
-                    if (!kept) err = errno == ENOSPC ? EIO : errno;   // (the backup's drive is full, not the destination)
-                    if (old >= 0) close(old);
-                }
-            }
-            if (!kept) {
+            // A file this replaces is kept first (saveReplaced, keepCut); else it stays as it is.
+            const bool keep = cut ? !hollow && keepCut : checkAge && pr.saveReplaced && !pr.backup.empty();
+            if (keep && !keepReplaced()) {
                 result = 2;
-            } else if (copyFd(in, dst, exists ? COPY_REPLACE : COPY_NEW, wio)) {
+            } else if (copyFd(in, dst, (exists ? COPY_REPLACE : COPY_NEW) | fsyncEach, wio)) {
                 result = 0;
-                it.created = !exists || hollow;
+                it.created = !exists || hollow || cut;
+                it.keptCut = cut && keep;
             } else {
                 err = errno;
                 result = !exists && err == EEXIST ? 1 : 2;   // one appeared meanwhile: kept
             }
         }
         if (in >= 0) close(in);
+        if (result == 2 && err == ECANCELED) result = -1;   // stopped part way by the cancel: no failure
         it.result = result;
         it.err = err;
     };
@@ -959,16 +1252,15 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
     // Copies with one file's destination (by two pairs, or two names a card sees as one) run one
     // after the other: never two writers on one .nanocopy.
     const size_t n = items.size();
-    std::vector<size_t> after(n, SIZE_MAX);
-    std::vector<char> shared(n, 0);   // another item may have the same destination
+    std::vector<size_t> after(n, SIZE_MAX), before(n, SIZE_MAX);   // the ones it may share its destination with
     {
         std::unordered_map<std::string, size_t> last;
         for (size_t i = 0; i < n; i++) {
             if (isMerged(items[i])) continue;
             auto ins = last.emplace(sameFileKey(join(canonDst[items[i].pair], items[i].rel)), i);
             if (!ins.second) {
-                shared[i] = shared[ins.first->second] = 1;
                 after[i] = ins.first->second;
+                before[ins.first->second] = i;
                 ins.first->second = i;
             }
         }
@@ -983,11 +1275,13 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
     const int threads = (int)std::max<size_t>(1, std::min<size_t>(n, h.copyThreads > 0 ? h.copyThreads : kCopyThreads));
     // Each thread's io: the same functions, its own noReplaceUnsupported.
     std::vector<CopyIo> ios(threads);
+    std::atomic<bool> giveUp{false};   // cancelled: the files being copied stop part way
     for (auto& w : ios) {
         if (h.io.write) w.write = [&h](int fd, const void* b, size_t len) { return h.io.write(fd, b, len); };
         if (h.io.fsync) w.fsync = [&h](int fd) { return h.io.fsync(fd); };
         if (h.io.syncfs) w.syncfs = [&h](int fd) { return h.io.syncfs(fd); };
         w.copied = &copiedBytes;
+        w.stop = &giveUp;
     }
     std::atomic<size_t> next{0};
     std::atomic<bool> halt{false};   // cancelled or a full destination: no new file is started
@@ -1022,7 +1316,20 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
             if (pairs[items[i].pair].overwrite)
                 for (size_t j = after[i]; j != SIZE_MAX && !taken; j = after[j])
                     taken = items[j].result == 0 && pairs[items[j].pair].overwrite && oneFile(itemDst(items[j]), itemDst(items[i]));
-            if (!driveFull(items[i])) copyOne(items[i], wio, !shared[i], taken);
+            // Whole as soon as it has its name, one with flush is none of those that may be torn.
+            wio->stamp = pairs[items[i].pair].flush ? 0 : mark.stampFor(itemDst(items[i]));
+            // Looked at only when it matters: sameFileKey also puts files together that are not one (all
+            // Japanese names of one length).
+            auto mine = [&]() {
+                for (size_t j = after[i]; j != SIZE_MAX; j = after[j])
+                    if ((items[j].result == 0 || items[j].result == 4 || pairs[items[j].pair].overwrite)
+                        && oneFile(itemDst(items[j]), itemDst(items[i])))
+                        return true;
+                for (size_t j = before[i]; j != SIZE_MAX; j = before[j])
+                    if (pairs[items[j].pair].overwrite && oneFile(itemDst(items[j]), itemDst(items[i]))) return true;
+                return false;
+            };
+            if (!driveFull(items[i])) copyOne(items[i], wio, mine, taken);
             if (items[i].result == 2 && items[i].err == ENOSPC) {
                 if (h.groupsApart) {
                     const dev_t dev = driveOf(items[i]);
@@ -1056,7 +1363,7 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
             }
             for (; counted < ready && !stopped; counted++) stopped = count(items[counted]) && !h.groupsApart;
             if (stopped || counted == n) break;
-            if (cancelled()) { stopped = true; break; }
+            if (cancelled()) { stopped = true; giveUp = true; break; }
             // A big file's bytes as it copies (looked at about every 100 ms).
             if (const uint64_t b = bytesNow(); b != c.bytesDone) { c.bytesDone = b; report(); }
             const Item& cur = items[counted];   // the file being copied that the count waits on
@@ -1067,11 +1374,11 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
         }
         halt = true;
         for (auto& t : pool) t.join();
-        // Cancelled: the files that were being copied finished, and count. Past a full destination
-        // nothing does, as when one file was copied at a time (their copies still go back with a move).
+        // Cancelled: the files that were being copied stopped part way, or finished and count. Past a full
+        // destination nothing does, as when one file was copied at a time (their copies still go back with a move).
         const bool full = !h.groupsApart && counted > 0 && items[counted - 1].result == 2 && items[counted - 1].err == ENOSPC;
         for (; !full && counted < n && finished[counted]; counted++)
-            if (count(items[counted]) && !h.groupsApart) break;
+            if (items[counted].err != ECANCELED && count(items[counted]) && !h.groupsApart) break;
         for (const auto& w : ios)
             if (w.noReplaceUnsupported) io->noReplaceUnsupported = true;
     }
@@ -1143,7 +1450,10 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
                 err = errno ? errno : ENOENT;   // gone since the copy: the card was pulled out
             } else {
                 const auto drive = flushed.emplace(st.st_dev, 0);
-                if (drive.second) drive.first->second = syncDir(d, io);
+                // By the drive's own mount: Android's shared storage (/storage) is a FUSE mount, whose
+                // syncfs reaches no card.
+                const std::string raw = rawPath(d);
+                if (drive.second) drive.first->second = syncDir(access(raw.c_str(), F_OK) == 0 ? raw : d, io);
                 err = drive.first->second;
             }
             if (err == 0) continue;
@@ -1165,6 +1475,22 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
         }
         if (cancelled()) clean = false;   // asked for during the flush, which can take long
     }
+    // The marker's places a group's files went to (or every group's: they are pointed at the card at once).
+    auto placesOf = [&](int g) {
+        return [&, g](const std::string& dst) {
+            for (size_t i = 0; i < pairs.size(); i++)
+                if ((!h.groupsApart || pairs[i].group == g)
+                    && (canonDst[i] == dst || under(dst, canonDst[i]) || under(canonDst[i], dst)))
+                    return true;
+            return false;
+        };
+    };
+    if (clean && anyMove && !h.groupsApart && !mark.settle(placesOf(0), io)) {
+        c.fail++;
+        if (c.error.empty()) c.error = trDyn("Some files could not be copied.");
+        report();
+        clean = false;
+    }
     // A move: point each group's program at the copy, then take the originals away (the ones of a
     // group whose program could not be pointed at it stay where they were). Once that starts the
     // job can no longer be cancelled.
@@ -1184,12 +1510,18 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
     };
     if (anyMove && !clean) {
         // Cancelled or failed: the card gets back what it had (the files and folders this job made there).
-        for (const auto& it : items) takeBack(it);
+        // (Reported as it goes: the cancelled page tells a card that is slow from one that is gone.)
+        for (const auto& it : items) {
+            takeBack(it);
+            if (it.created) report();
+        }
         for (auto d = madeDirs.rbegin(); d != madeDirs.rend(); ++d) rmdir(d->c_str());
+        if (leftOver.empty()) mark.undo(io);   // else a copy is still there, and the originals are the whole ones
     }
     if (clean && anyMove) {
         res.committed = true;
         if (h.committed) h.committed();
+        auto flushAll = [&]() { if (h.syncAll) h.syncAll(); else sync(); };   // settings and links that just changed
         std::set<int> groups;
         for (const auto& p : pairs) if (p.group >= 0) groups.insert(p.group);
         auto relink = [&](size_t i) {   // a source renamed: its real path again
@@ -1208,11 +1540,14 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
                 makeDirs(p.linkTo, nullptr);
                 ok = ok && stat(p.linkTo.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
             }
+            ok = ok && (!h.groupsApart || mark.settle(placesOf(g), io));
             if (!ok || (h.relocate && !h.relocate(g))) {
                 failedGroups.push_back(g);
                 res.problems.push_back({g, kGroupNotSet});
                 continue;
             }
+            for (auto& it : items)
+                if (h.rewrites && pairs[it.pair].group == g) it.rewritten = h.rewrites(g, join(pairs[it.pair].dst, it.rel));
             // A folder its program has no setting for: set aside (emptied below like any original) and
             // replaced by a link to its copy. Any of the group's links failing puts them all back.
             std::vector<std::pair<size_t, std::string>> linked;   // pair, its original's own path
@@ -1233,6 +1568,9 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
                 }
                 failedGroups.push_back(g);
                 res.problems.push_back({g, kGroupNotSet});
+            } else if (h.groupsApart && mark.on()) {
+                flushAll();   // it uses the card for good before the marker stops naming its folder
+                mark.pointed(placesOf(g));
             }
         }
         auto failed = [&](int group) { return std::find(failedGroups.begin(), failedGroups.end(), group) != failedGroups.end(); };
@@ -1256,7 +1594,20 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
         }
         c.status = trDyn("Removing moved files...");
         report();
-        if (h.syncAll) h.syncAll(); else sync();   // the settings and links just changed (the copies were flushed above)
+        flushAll();   // (the copies were flushed above)
+        // The programs' settings are on their drives too, so the marker goes. What it names of a group left
+        // as it was stays while a copy may still be there. (Still there because the card failed just now:
+        // the marker cannot be changed either then, and says what settle() wrote.)
+        mark.end([&](const std::string& dst, bool fresh, bool settled) {
+            bool covered = settled;
+            for (size_t i = 0; i < pairs.size(); i++) {
+                const std::string& d = canonDst[i];
+                const bool here = d == dst || under(dst, d);
+                if (failed(pairs[i].group) && (here || under(d, dst))) return fresh && leftOver.empty();
+                covered = covered || here;
+            }
+            return covered;
+        }, io);
         auto skipped = [&](const Pair& pr) { return !pr.move || failed(pr.group); };
         std::unordered_map<std::string, std::vector<std::string>> written;   // what this job put on the card, by sameFileKey
         for (const auto& it : items)
@@ -1335,7 +1686,8 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
                 // since (Syncthing, a computer): 2 seconds are a FAT card's own rounding.
                 struct stat st, sst;
                 if (lstat(join(pr.dst, it.rel).c_str(), &st) != 0 || lstat(src.c_str(), &sst) != 0
-                    || !S_ISREG(st.st_mode) || (S_ISREG(sst.st_mode) && st.st_size != sst.st_size)
+                    || !S_ISREG(st.st_mode)
+                    || (S_ISREG(sst.st_mode) && (it.rewritten ? st.st_size == 0 && sst.st_size > 0 : st.st_size != sst.st_size))
                     || (int64_t)sst.st_mtime > it.mtime + 2 || (int64_t)sst.st_mtime < it.mtime - 2) {
                     dstMissing = true;
                     continue;
@@ -1395,6 +1747,7 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
     res.conflicts = std::move(conflicts);
     res.failedGroups = std::move(failedGroups);
     res.incomplete = backupFailed || dstMissing || notTaken;
+    res.keptCut = (size_t)std::count_if(items.begin(), items.end(), [](const Item& it) { return it.keptCut; });
     return res;
 }
 

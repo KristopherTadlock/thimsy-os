@@ -1339,7 +1339,8 @@
     "nano:platform/seams/Apps.h",
     "nano:platform/seams/EmulatorPaths.h",
     "shim:compat/include/cutils/properties.h",
-    "shim:compat/include/utils/Log.h"
+    "shim:compat/include/utils/Log.h",
+    "shim:compat/include/utils/SystemClock.h"
    ]
   },
   "NanoMenuPS3Globe.cpp": {
