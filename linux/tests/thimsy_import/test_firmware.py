@@ -110,6 +110,12 @@ class ListsTest(unittest.TestCase):
         self.assertEqual(firmware.parse_dat("# WIFI\n  brcm/*\n\n   \n#x\nrt*/*\n"),
                          [("WIFI", "brcm/*"), ("x", "rt*/*")])
 
+    def test_a_last_line_without_a_line_end_is_read(self):
+        """ROCKNIX's read loop drops it: at tag 20261202 SM6450's only Wi-Fi line (this one) and
+        SM8750's gen80000_aqe.fw. The device needs the file, so the import keeps it."""
+        self.assertEqual(firmware.parse_dat("# WCN3990\nath10k/WCN3990/hw1.0/*.bin"),
+                         [("WCN3990", "ath10k/WCN3990/hw1.0/*.bin")])
+
     def test_only_a_kconfig_symbol_comment_is_a_driver(self):
         for comment in ("RTW_88", "DRM_MSM", "RTL_8821CS", "BRCMFMAC"):
             self.assertEqual(firmware.dat_driver(comment), comment)

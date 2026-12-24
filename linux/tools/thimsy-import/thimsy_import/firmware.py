@@ -159,7 +159,11 @@ def licence_files(text) -> list:
 
 def parse_dat(text: str) -> list:
     """[(comment, pattern)] from a kernel-firmware .dat file, as ROCKNIX reads it: each
-    pattern with the nearest "#" line above it ("" when there is none)."""
+    pattern with the nearest "#" line above it ("" when there is none).
+
+    One difference, on purpose: a last line without a line end is read. ROCKNIX's `while
+    read` drops it, and so its SM8750 and SM6450 images lack a file their list names (the
+    Adreno 830's gen80000_aqe.fw, OA-65; the SM6450's Wi-Fi, ath10k/WCN3990)."""
     out = []
     comment = ""
     for line in text.splitlines():
