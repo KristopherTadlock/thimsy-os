@@ -240,6 +240,29 @@ class Broken : public Module {
     void onUevent(Context&, const Uevent&) override { ADD_FAILURE() << "a module that did not start got a uevent"; }
 };
 
+// Tells of its start, its stop and its timers in a list it shares with others of its kind. The test
+// sets its timers through ctx.
+class Teller : public Module {
+ public:
+    Teller(const char* name, std::vector<std::string>* told, bool starts = true)
+        : name_(name), told_(told), starts_(starts) {}
+    const char* name() const override { return name_; }
+    bool start(Context& c) override {
+        ctx = &c;
+        told_->push_back(std::string("start ") + name_);
+        return starts_;
+    }
+    void stop(Context&) override { told_->push_back(std::string("stop ") + name_); }
+    void onTimer(Context&, int id) override { told_->push_back(std::string(name_) + " " + std::to_string(id)); }
+
+    Context* ctx = nullptr;
+
+ private:
+    const char* name_;
+    std::vector<std::string>* told_;
+    bool starts_;
+};
+
 Uevent event(const std::string& action, const std::string& subsystem) {
     Uevent ev;
     ev.action = action;
@@ -379,6 +402,8 @@ TEST(Env, SetAppendAndEntries) {
     EXPECT_EQ(e.get("ALSA_CARD"), "");
     EXPECT_TRUE(isEnvName("_X1"));
     EXPECT_FALSE(isEnvName(""));
+    EXPECT_TRUE(e.setEntry("OPTS=a=1,b=2"));   // the name ends at the first '='
+    EXPECT_EQ(e.get("OPTS"), "a=1,b=2");
 }
 
 TEST(KeyPatterns, KeysAndPrefixes) {
@@ -634,6 +659,53 @@ TEST_F(ModuleHostTest, NothingRunsAfterStop) {
     EXPECT_TRUE(seen.keys.empty());
     EXPECT_TRUE(seen.timers.empty());
     EXPECT_EQ(host->dozeReason(), "");
+}
+
+TEST(ModuleHost, StopsInReverseOrderPastAFailedStart) {
+    // Launch counts on it: it ends the game before DualScreen takes back the game's screens. A start
+    // that fails is an everyday case: Leds on each device without RGB LEDs.
+    FakeServices services;
+    std::vector<std::string> told;
+    std::vector<std::unique_ptr<Module>> mods;
+    mods.emplace_back(new Teller("C", &told));
+    mods.emplace_back(new Teller("B", &told, /*starts=*/false));
+    mods.emplace_back(new Teller("A", &told));
+    ModuleHost host(std::move(mods));
+    host.start(services);
+    EXPECT_EQ(told, (std::vector<std::string>{"start A", "start B", "start C"}));
+    told.clear();
+    host.stop();
+    host.stop();   // once only
+    EXPECT_EQ(told, (std::vector<std::string>{"stop C", "stop A"}));
+}
+
+TEST(ModuleHost, ATimerSetAgainMovesAndTheEarliestIsNext) {
+    // Launch, Shares and Syncthing have several timers at once; AudioCard and DualScreen set theirs
+    // again at each uevent, to act once the events have settled.
+    FakeServices services;   // its clock starts at 10000
+    std::vector<std::string> told;
+    std::vector<std::unique_ptr<Module>> mods;
+    Teller* a = new Teller("A", &told);
+    mods.emplace_back(a);
+    Teller* b = new Teller("B", &told);
+    mods.emplace_back(b);
+    ModuleHost host(std::move(mods));
+    host.start(services);
+    told.clear();
+    a->ctx->setTimer(1, 11000);
+    a->ctx->setTimer(2, 10500);
+    b->ctx->setTimer(1, 10800);
+    EXPECT_EQ(host.nextDeadline(), 10500);
+    a->ctx->setTimer(2, 12000);   // moved before it fired
+    a->ctx->cancelTimer(1);
+    EXPECT_EQ(host.nextDeadline(), 10800);
+    services.clock = 10799;
+    host.tick();
+    EXPECT_TRUE(told.empty());
+    services.clock = 12000;   // both are due: by their time, not by their module's name
+    host.tick();
+    EXPECT_EQ(told, (std::vector<std::string>{"B 1", "A 2"}));
+    EXPECT_EQ(host.nextDeadline(), kNever);
 }
 
 TEST(ModuleList, TheBuildsListIsSortedAndNamed) {
