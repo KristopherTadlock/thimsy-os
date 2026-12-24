@@ -1977,6 +1977,7 @@
   "NanoScrapeQueue.cpp": {
    "includes": [
     "nano:NanoJson.h",
+    "nano:NanoScrapePlan.h",
     "nano:NanoScrapeQueue.h",
     "nano:NanoScraperDevCreds.h",
     "shim:compat/include/cutils/properties.h",

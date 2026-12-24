@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Lists the installed Android games as games in GammaOS Nano, and starts
      them from there. Target SDK 25 keeps the package broadcasts (a game
-     installed or removed) and plain /sdcard file access. -->
+     installed or removed) and plain file access to /sdcard and the card. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.thimsy.androidgames"
     android:versionCode="1"
@@ -30,6 +30,10 @@
                 <action android:name="android.intent.action.PACKAGE_REMOVED" />
                 <action android:name="android.intent.action.PACKAGE_REPLACED" />
                 <data android:scheme="package" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_MOUNTED" />
+                <data android:scheme="file" />
             </intent-filter>
         </receiver>
     </application>

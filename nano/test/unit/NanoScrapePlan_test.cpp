@@ -325,3 +325,23 @@ TEST(ScrapePlan, AHandPickedCoverStaysManual) {
     EXPECT_EQ(resultScraper("", true, false, "thegamesdb"), std::string("thegamesdb"));
     EXPECT_EQ(resultScraper("thegamesdb", true, false, "screenscraper"), std::string("screenscraper"));
 }
+
+// The start of a PNG: signature, IHDR (25 bytes), then a tEXt chunk of this text.
+static std::string pngHead(const std::string& text) {
+    return std::string(8 + 25 + 4, '\x01') + "tEXt" + text + std::string(40, '\x02');
+}
+
+TEST(ScrapePlan, AnAndroidGamesIconIsKnownByItsMark) {
+    const std::string now = pngHead(std::string("Software") + '\0' + "org.thimsy.androidgames");
+    const std::string before = pngHead(std::string("Software") + '\0' + "org.gammaosnextimproved.androidgames");
+    EXPECT_LE(before.size() - 40, kAndroidGamesHead);   // what isAndroidGamesIcon reads holds it
+    EXPECT_TRUE(androidGamesMark(now.data(), now.size()));
+    EXPECT_TRUE(androidGamesMark(before.data(), before.size()));   // an older build's icon
+    // A picture some other program made, one without a text chunk, and one cut off in the mark.
+    const std::string other = pngHead(std::string("Software") + '\0' + "org.thimsy.launcher and more text");
+    EXPECT_FALSE(androidGamesMark(other.data(), other.size()));
+    const std::string plain(96, '\x01');
+    EXPECT_FALSE(androidGamesMark(plain.data(), plain.size()));
+    EXPECT_FALSE(androidGamesMark(now.data(), now.size() - 41));
+    EXPECT_FALSE(androidGamesMark(now.data(), 0));
+}

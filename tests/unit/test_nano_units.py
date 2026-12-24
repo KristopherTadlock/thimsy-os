@@ -1455,7 +1455,7 @@ class HostTests(util.TestCase):
                      "ScrapePlan.OverwriteIgnoresMissingMetadata", "ScrapePlan.WhatCountsAsMetadata",
                      "ScrapePlan.MetadataCountsWhereverItIs", "ScrapePlan.KeptArtJoinsAfterAFailedMetadataLookup",
                      "ScrapePlan.AHandPickedCoverStaysManual", "ScrapePlan.MissingExtraMediaWaits24Hours",
-                     "ScrapePlan.TheScrapeServiceStaysAwake"):
+                     "ScrapePlan.TheScrapeServiceStaysAwake", "ScrapePlan.AnAndroidGamesIconIsKnownByItsMark"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertNotIn("FAILED", proc.stdout)
 

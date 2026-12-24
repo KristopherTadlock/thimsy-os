@@ -1956,8 +1956,7 @@ bool NanoMenu::esdeMediaStems(const std::string& romPath, int sysIdx, std::strin
     return true;
 }
 
-// tools/android-games marks its icons with a tEXt chunk ("Software" = its package) right after the
-// PNG signature and IHDR (8 + 25 bytes).
+// tools/android-games marks its icons (androidGamesMark, NanoScrapePlan.h).
 bool NanoMenu::androidGamesIcon(const std::string& path) {
     return nanoscraper::isAndroidGamesIcon(path);
 }
@@ -2042,12 +2041,13 @@ std::string NanoMenu::esdeGameMediaPath(const std::string& romPath, const std::s
         mEsdeMediaPath[cacheKey] = std::string();
         return std::string();
     }
-    // An Android game's icon gives way to a cover scraped or picked in Nano.
-    const ScrapeEntry* se = romPath.size() > 4 && romPath.compare(romPath.size() - 4, 4, ".app") == 0
-                                ? scrapeEntryFor(romPath) : nullptr;
+    // An Android game's icon gives way to a cover scraped or picked in Nano, and to a picture of any
+    // other type listed, file type or media folder: it is shown only when the game has none of them.
+    const bool androidGame = romPath.size() > 4 && romPath.compare(romPath.size() - 4, 4, ".app") == 0;
+    const ScrapeEntry* se = androidGame ? scrapeEntryFor(romPath) : nullptr;
     const bool skipIcons = se && !se->box.empty();
     // Try each imageType token in order (ES-DE tries the list left-to-right); first present file wins.
-    std::string found;
+    std::string found, icon;
     const std::vector<std::string>& roots = esdeMediaRoots();
     auto tokens = imageType;
     size_t start = 0;
@@ -2070,7 +2070,11 @@ std::string NanoMenu::esdeGameMediaPath(const std::string& romPath, const std::s
                         std::string stem = root + sd + "/" + it->second + "/" + nm;
                         for (const char* const* ext = esdeMediaExts(it->second); *ext; ext++) {
                             std::string p = stem + *ext;
-                            if (access(p.c_str(), R_OK) != 0 || (skipIcons && androidGamesIcon(p))) continue;
+                            if (access(p.c_str(), R_OK) != 0) continue;
+                            if (androidGame && androidGamesIcon(p)) {
+                                if (!skipIcons && icon.empty()) icon = p;
+                                continue;
+                            }
                             if (manuals && !esdeManualOpens(p)) {
                                 if (unopenable.empty()) unopenable = p;
                                 continue;
@@ -2089,6 +2093,7 @@ std::string NanoMenu::esdeGameMediaPath(const std::string& romPath, const std::s
         if (comma == std::string::npos) break;
         start = comma + 1;
     }
+    if (found.empty()) found = icon;
     mEsdeMediaPath[cacheKey] = found;   // cache the hit or the miss
     return found;
 }

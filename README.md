@@ -1763,9 +1763,13 @@ Nano also gets an **Android Games** system listing the installed Android
 games: the apps that declare themselves games, apart from the emulators and
 tools setup installs. A small helper app built into the image
 (`tools/android-games`) keeps one `.app` file per game in
-`/sdcard/ROMs/androidgames`, with the game's icon as its art in
-`/sdcard/ES-DE/downloaded_media/androidgames`, updated at boot and when an
-app is installed or removed, and starts the game when Nano opens its file.
+`/sdcard/ROMs/androidgames`, updated at boot, when an app is installed or
+removed and when a card comes in, and starts the game when Nano opens its
+file. A game without art gets its app icon as its box image: the helper saves
+it in `downloaded_media/androidgames` of the ES-DE folder Nano uses (on the
+card once ES-DE is there), else of the ES-DE Media Folder, else of
+`/sdcard/ES-DE`. It never writes over or beside a picture of yours, and a
+scraped cover takes an icon's place.
 Nano shows new games after its next scan (at boot, or **Rescan Games**).
 Building it needs a JDK 17 (`javac`, `keytool`), the Android build tools
 `aapt2`, `d8`, `zipalign` and `apksigner`, and `ANDROID_JAR` set to an API 34

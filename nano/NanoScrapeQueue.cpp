@@ -16,6 +16,7 @@
 
 #include "NanoScrapeQueue.h"
 #include "NanoJson.h"
+#include "NanoScrapePlan.h"        // androidGamesMark
 #include "NanoScraperDevCreds.h"   // compiled-in (obfuscated) ScreenScraper dev creds
 
 #include <algorithm>
@@ -538,18 +539,15 @@ bool extraMediaPresent(const QueueJob& j, int type) {
     return false;
 }
 
-// The mark is a tEXt chunk ("Software" = its package) right after the PNG signature and IHDR
-// (8 + 25 bytes).
+// The mark: androidGamesMark (NanoScrapePlan.h).
 bool isAndroidGamesIcon(const std::string& path) {
-    static const char kMark[] = "tEXtSoftware\0org.thimsy.androidgames";
-    const size_t at = 8 + 25 + 4, len = sizeof(kMark) - 1;
     if (path.size() < 4 || strcasecmp(path.c_str() + path.size() - 4, ".png") != 0) return false;
     int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) return false;
-    char head[8 + 25 + 4 + sizeof(kMark)];
-    const ssize_t n = pread(fd, head, at + len, 0);
+    char head[kAndroidGamesHead];
+    const ssize_t n = pread(fd, head, sizeof(head), 0);
     close(fd);
-    return n == (ssize_t)(at + len) && memcmp(head + at, kMark, len) == 0;
+    return n > 0 && androidGamesMark(head, (size_t)n);
 }
 
 std::string romStamp(const std::string& path) {

@@ -55,6 +55,24 @@ constexpr const char* kScrapeWakeLock = "nano_scrape";
 constexpr long long kScrapeWakeLockMs = 60000;
 constexpr long long kScrapeWakeRearmMs = 15000;
 
+// The Android Games helper (tools/android-games, Art.java) marks the icons it saves as a game's art
+// with a PNG tEXt chunk, "Software" = its package, right after the PNG signature and IHDR (8 + 25
+// bytes; the chunk's length comes first). They stand in for art a game has not got, so a scrape
+// replaces them. The package, and so the mark, had another name until 2026-11-11.
+constexpr size_t kAndroidGamesMarkAt = 8 + 25 + 4;
+constexpr const char* kAndroidGamesPackages[] = {"org.thimsy.androidgames", "org.gammaosnextimproved.androidgames"};
+constexpr size_t kAndroidGamesHead = 96;   // bytes from the start of the file that hold either mark
+
+// Whether a PNG file that starts with these n bytes carries the helper's mark.
+inline bool androidGamesMark(const char* head, size_t n) {
+    for (const char* pkg : kAndroidGamesPackages) {
+        const std::string mark = std::string("tEXtSoftware") + '\0' + pkg;
+        if (n >= kAndroidGamesMarkAt + mark.size() && mark.compare(0, mark.size(), head + kAndroidGamesMarkAt, mark.size()) == 0)
+            return true;
+    }
+    return false;
+}
+
 // What the service writes to /sys/power/wake_lock: the name and the timeout in nanoseconds.
 inline std::string scrapeWakeLockLine() {
     return std::string(kScrapeWakeLock) + " " + std::to_string(kScrapeWakeLockMs * 1000000LL);
