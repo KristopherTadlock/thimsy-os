@@ -14,7 +14,11 @@ usage: wii_layouts.py --write [NANO_DIR]   writes mods/dolphin-wii/profiles/*.in
                                            the pad's Android name (default "Thimsy Player 1", player 1's slot
                                            device; players 2-4 are always "Thimsy Player N").
                                            --wiimote: a copy of the device's WiimoteNew.ini, written
-                                           back with Wii Remote 1 filled as Nano's step fills it
+                                           back with Wii Remote 1 filled as Nano's step fills it; one
+                                           that binds something is refused before anything is written.
+                                           Android only (no Linux image has Dolphin). Copying the files
+                                           over replaces those of the same name, the player's too:
+                                           Nano's own step, which looks first, is the usual way
 
 The profiles are Dolphin Wii Remote profiles ([Profile], keys as WiimoteNew.ini spells them). The
 three bases are written out whole; each game variant is a base with lines changed, removed and
@@ -158,6 +162,8 @@ def variant(base, remove=(), change=(), add=()):
     """base with the keys in remove dropped, those in change given a new value in place, and add's
     lines after the rest (before Rumble/Motor, which stays last)."""
     change = dict(change)
+    unknown = set(remove) - {k for k, _ in base}   # a misspelled one would stay bound, unseen
+    assert not unknown, "removed keys the base lacks: %s" % sorted(unknown)
     out = [(k, change.pop(k, v)) for k, v in base if k not in remove]
     assert not change, "changed keys the base lacks: %s" % sorted(change)
     rumble = [kv for kv in out if kv[0] == "Rumble/Motor"]
@@ -613,26 +619,32 @@ def fill_wiimote1(text, pad="Thimsy Player 1"):
     """WiimoteNew.ini with Wii Remote 1 given the Thimsy Nunchuk layout, as NanoDolphinWii.cpp
     fillWiimote1 does: only when it binds nothing; the pad's name and rumble lines kept, the
     extension made the Nunchuk in its place, the orientation options dropped; the motion-sensor
-    lines dropped where they are Dolphin's default text. None when it binds something."""
+    lines dropped where they are Dolphin's default text. None when it binds something, or when a file
+    edited by hand has the section twice. A byte order mark and letter case are read past, as Dolphin
+    and Nano do: a bind behind them is the player's too."""
+    text = text.removeprefix("\ufeff")
     eol = "\r\n" if "\r\n" in text.split("\n", 1)[0] + "\n" else "\n"
     lines = [l[:-1] if l.endswith("\r") else l for l in text.split("\n")]
     if lines and lines[-1] == "":
         lines.pop()
-    head = next((i for i, l in enumerate(lines) if l.strip() == "[Wiimote1]"), None)
-    if head is None:
+    heads = [i for i, l in enumerate(lines) if re.match(r"\s*\[wiimote1\]", l, re.I)]
+    if len(heads) > 1:
+        return None
+    if not heads:
         lines.append("[Wiimote1]")
-        head = len(lines) - 1
+    head = heads[0] if heads else len(lines) - 1
     end = next((i for i in range(head + 1, len(lines)) if lines[i].strip().startswith("[")), len(lines))
     kept, has = [], set()
     for l in lines[head + 1:end]:
         k, eq, v = l.partition("=")
         k, v = k.strip(), v.strip()
         if eq and k and not k.startswith(("#", ";")):
-            if k.startswith(BIND_PREFIXES) and v:
+            bind = k.lower().startswith(tuple(p.lower() for p in BIND_PREFIXES))
+            if bind and v:
                 return None
             if k in IMU_DEFAULT and v == "`Android/0/Device Sensors:%s`" % IMU_DEFAULT[k]:
                 continue
-            if k.startswith(BIND_PREFIXES) and not v:
+            if bind:
                 continue
             if k in ("Options/Sideways Wiimote", "Options/Upright Wiimote"):
                 continue
@@ -657,6 +669,11 @@ def apply_files(out_dir, card, pad="Thimsy Player 1", wiimote=None):
     games = load_games()
     base = "/storage/%s/emulator_config/dolphin" % card
     lines = []
+    if wiimote:   # first: a refusal leaves out_dir as it was
+        with open(wiimote, encoding="utf-8", newline="") as f:
+            filled = fill_wiimote1(f.read(), pad)
+        if filled is None:
+            sys.exit("%s: Wii Remote 1 binds something already, or is there twice; nothing written" % wiimote)
     os.makedirs(os.path.join(out_dir, "Profiles", "Wiimote"), exist_ok=True)
     os.makedirs(os.path.join(out_dir, "GameSettings"), exist_ok=True)
     for name in PROFILES:
@@ -675,10 +692,6 @@ def apply_files(out_dir, card, pad="Thimsy Player 1", wiimote=None):
             f.write(game_text(g))
         lines.append("%s\t%s/GameSettings/%s.ini" % (local.replace(os.sep, "/"), base, g["id3"]))
     if wiimote:
-        with open(wiimote, encoding="utf-8", newline="") as f:
-            filled = fill_wiimote1(f.read(), pad)
-        if filled is None:
-            sys.exit("%s: Wii Remote 1 binds something already; left as it is" % wiimote)
         with open(os.path.join(out_dir, "WiimoteNew.ini"), "w", encoding="utf-8", newline="") as f:
             f.write(filled)
         lines.append("WiimoteNew.ini\t%s/Config/WiimoteNew.ini" % base)
