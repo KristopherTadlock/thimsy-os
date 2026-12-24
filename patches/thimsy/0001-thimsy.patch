@@ -297793,10 +297793,11 @@ diff --git a/frameworks/native/libs/renderengine/Android.bp b/frameworks/native/
 index d8cac0c21e4..b73f7a43732 100644
 --- a/frameworks/native/libs/renderengine/Android.bp
 +++ b/frameworks/native/libs/renderengine/Android.bp
-@@ -105,9 +105,23 @@ filegroup {
+@@ -105,9 +105,36 @@ filegroup {
          "skia/filters/GammaCustomShader.cpp",
          "skia/filters/GammaVulkanShaderChain.cpp",
          "skia/filters/GammaGLSLShaderChain.cpp",
++        "skia/filters/ThimsyGridBorder.c",
 +        "skia/filters/ThimsyPixelGrid.cpp",
 +        "skia/filters/ThimsySurfaceScaler.cpp",
      ],
@@ -297811,6 +297812,18 @@ index d8cac0c21e4..b73f7a43732 100644
 +        "skia/filters/ThimsyPixelGrid.cpp",
 +        "skia/filters/ThimsyPixelGrid_test.cpp",
 +    ],
++    test_suites: ["general-tests"],
++}
++
++// And the reader of an emulator's border ring, plain C.
++cc_test {
++    name: "thimsy_grid_border_test",
++    host_supported: true,
++    srcs: [
++        "skia/filters/ThimsyGridBorder.c",
++        "skia/filters/ThimsyGridBorder_test.cpp",
++    ],
++    cflags: ["-Wall", "-Wextra", "-Werror"],
 +    test_suites: ["general-tests"],
 +}
 +
@@ -300755,6 +300768,3311 @@ index 6707406864c..da356378d55 100644
          └── README.md                   # this file
  
  frameworks/native/services/surfaceflinger/
+diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder.c b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder.c
+new file mode 100644
+index 00000000000..5bc08589919
+--- /dev/null
++++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder.c
+@@ -0,0 +1,1327 @@
++/*
++ * Copyright 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "ThimsyGridBorder.h"
++
++#include <string.h>
++
++// --- The lines of a readback ---------------------------------------------------------------------
++
++typedef struct {
++    const tgb_plan* plan;
++    const uint8_t* rgba;
++    size_t row_bytes;
++    int32_t width, height;
++} line_set;
++
++static int32_t min_i(int32_t a, int32_t b) { return a < b ? a : b; }
++static int32_t max_i(int32_t a, int32_t b) { return a > b ? a : b; }
++static int32_t abs_i(int32_t a) { return a < 0 ? -a : a; }
++
++// The digit a ring pixel carries, or -1 for any other pixel. Exact: a blended ring isn't one.
++static int32_t ring_digit(const uint8_t* p) {
++    return p[2] == 1 && p[1] == 0 && p[0] >= 1 && p[0] <= 4 ? p[0] - 1 : -1;
++}
++
++static const uint8_t* slot_pixels(const line_set* in, int32_t slot) {
++    return in->rgba + (size_t)slot * in->row_bytes;
++}
++
++// Row (or column) `at`, where a run of ring lines has it; NULL otherwise.
++static const uint8_t* ring_line(const line_set* in, int32_t columns, int32_t at) {
++    int32_t slot = 0;
++    for (int32_t r = 0; r < in->plan->run_count; r++) {
++        const tgb_run* run = &in->plan->run[r];
++        for (int32_t k = 0; k < run->count; k++, slot++) {
++            if (run->role == TGB_RING && run->columns == columns && run->first + k * run->step == at) {
++                return slot_pixels(in, slot);
++            }
++        }
++    }
++    return NULL;
++}
++
++// A plan this reader could have made: few enough lines, all of them in the buffer.
++static int plan_fits(const tgb_plan* plan, int32_t width, int32_t height) {
++    int32_t lines = 0;
++    if (plan->run_count < 1 || plan->run_count > TGB_MAX_RUNS) return 0;
++    for (int32_t r = 0; r < plan->run_count; r++) {
++        const tgb_run* run = &plan->run[r];
++        const int32_t side = run->columns ? width : height;
++        if (run->count < 1 || run->count > TGB_MAX_LINES || run->step < 0 || run->step > TGB_MAX_SIDE ||
++            run->first < 0 || run->first + (run->count - 1) * run->step >= side) {
++            return 0;
++        }
++        lines += run->count;
++    }
++    return lines <= TGB_MAX_LINES;
++}
++
++// --- The format ----------------------------------------------------------------------------------
++
++uint32_t tgb_check(const int32_t* data) {
++    uint32_t h = 0;
++    for (int32_t k = 0; k < TGB_DATA; k++) h = (h * 31u + (uint32_t)data[k] + 1u) % 65521u;
++    return h;
++}
++
++static void put_field(int32_t* digits, int32_t count, int32_t v) {
++    for (int32_t i = 0; i < count; i++, v /= 4) digits[i] = v % 4;
++}
++
++static int32_t get_field(const int32_t* digits, int32_t count) {
++    int32_t v = 0;
++    for (int32_t i = count - 1; i >= 0; i--) v = v * 4 + digits[i];
++    return v;
++}
++
++// A whole tile as the shader draws it.
++static void encode_tile(int32_t frame_width, int32_t frame_height, int32_t view_width, int32_t view_height,
++                        int32_t edge, int32_t tile, int32_t inset, int32_t out[TGB_TILE]) {
++    int32_t* data = out + TGB_SYNC;
++    for (int32_t k = 0; k < TGB_SYNC; k++) out[k] = (k & 1) == 0 ? 3 : 0;
++    put_field(data, 7, frame_width & 0x3FFF);
++    put_field(data + 7, 7, frame_height & 0x3FFF);
++    put_field(data + 14, 7, view_width & 0x3FFF);
++    put_field(data + 21, 7, view_height & 0x3FFF);
++    data[28] = edge & 3;
++    put_field(data + 29, 5, tile & 0x3FF);
++    put_field(data + 34, 7, inset & 0x3FFF);
++    const uint32_t check = tgb_check(data);
++    for (int32_t i = 0; i < 8; i++) data[TGB_DATA + i] = (int32_t)((check >> (2 * i)) & 3u);
++}
++
++int tgb_encode_digit(int frame_width, int frame_height, int view_width, int view_height, int edge, int i,
++                     int len, int inset) {
++    int32_t digits[TGB_TILE];
++    const int32_t tile = i / TGB_TILE;
++    if ((tile + 1) * TGB_TILE > len) return 0;
++    encode_tile(frame_width, frame_height, view_width, view_height, edge, tile, inset, digits);
++    return digits[i - tile * TGB_TILE];
++}
++
++typedef struct {
++    int32_t frame_width, frame_height, view_width, view_height, edge, tile, inset;
++} tile_fields;
++
++// The data and check digits to the tile's fields; 0 when the check fails.
++static int decode_tile(const int32_t* digits, tile_fields* f) {
++    uint32_t check = 0;
++    for (int32_t i = 0; i < 8; i++) check |= (uint32_t)digits[TGB_DATA + i] << (2 * i);
++    if (check != tgb_check(digits)) return 0;
++    f->frame_width = get_field(digits, 7);
++    f->frame_height = get_field(digits + 7, 7);
++    f->view_width = get_field(digits + 14, 7);
++    f->view_height = get_field(digits + 21, 7);
++    f->edge = digits[28];
++    f->tile = get_field(digits + 29, 5);
++    f->inset = get_field(digits + 34, 7);
++    return f->frame_width > 0 && f->frame_height > 0 && f->view_width > 0 && f->view_height > 0;
++}
++
++// --- Placements ----------------------------------------------------------------------------------
++
++// The shader's u (along its rows) and v (down its columns) axes in the buffer, for a picture turned
++// clockwise by rotation * 90 degrees (y down).
++static const int32_t kU[4][2] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
++static const int32_t kV[4][2] = {{0, 1}, {-1, 0}, {0, -1}, {1, 0}};
++
++// A border with the shader's axes: its pixel (0, 0) at ox, oy, its viewport w * h.
++typedef struct {
++    tgb_border border;
++    int32_t ux, uy, vx, vy, ox, oy, w, h;
++} placement;
++
++static int same_place(const tgb_border* a, const tgb_border* b) {
++    return a->valid && b->valid && a->x == b->x && a->y == b->y && a->width == b->width &&
++            a->height == b->height && a->frame_width == b->frame_width &&
++            a->frame_height == b->frame_height && a->rotation == b->rotation &&
++            a->mirrored == b->mirrored;
++}
++
++static placement place_of(const tgb_border* b) {
++    placement p;
++    const int32_t sign = b->mirrored ? -1 : 1;
++    p.border = *b;
++    p.ux = kU[b->rotation & 3][0];
++    p.uy = kU[b->rotation & 3][1];
++    p.vx = sign * kV[b->rotation & 3][0];
++    p.vy = sign * kV[b->rotation & 3][1];
++    p.ox = p.ux + p.vx > 0 ? b->x : b->x + b->width - 1;
++    p.oy = p.uy + p.vy > 0 ? b->y : b->y + b->height - 1;
++    p.w = b->rotation & 1 ? b->height : b->width;
++    p.h = b->rotation & 1 ? b->width : b->height;
++    return p;
++}
++
++// One line of a placement's ring in the buffer: the viewport's own edge, or, where that is off the
++// buffer, the buffer's outermost line, on which the shader may have drawn it (`inset` in).
++typedef struct {
++    int32_t columns, at;           // the row or column
++    int32_t edge, inset, len;      // as in the tiles; len: digits along it
++    int32_t start, dir;            // digit i is at start + dir * i along the line
++    int32_t cut_first, cut_last;   // a shader column: the line's first, last pixel may be a row's
++} ring_edge;
++
++static int32_t ring_edges(const placement* p, int32_t width, int32_t height, ring_edge out[4]) {
++    int32_t n = 0;
++    for (int32_t columns = 0; columns <= 1; columns++) {
++        const int32_t lines = columns ? width : height;
++        const int32_t a = columns ? p->border.x : p->border.y;
++        const int32_t size = columns ? p->border.width : p->border.height;
++        const int32_t first = max_i(a, 0), last = min_i(a + size, lines) - 1;
++        if (first > last) continue;  // the viewport is off the buffer
++        const int32_t along = columns ? p->border.y : p->border.x;
++        const int32_t along_end = along + (columns ? p->border.height : p->border.width);
++        // Which shader axis crosses this line: v crosses the shader's rows, u its columns.
++        const int32_t u_across = columns ? p->ux : p->uy, v_across = columns ? p->vx : p->vy;
++        const int32_t shader_column = u_across != 0;
++        const int32_t across = shader_column ? p->w : p->h;
++        const int32_t origin = columns ? p->ox : p->oy;
++        for (int32_t side = 0; side <= 1; side++) {
++            const int32_t at = side ? last : first;
++            if (side && last == first) break;
++            const int32_t c = (at - origin) * (shader_column ? u_across : v_across);
++            const int32_t high = 2 * c >= across;
++            ring_edge* e = &out[n++];
++            e->columns = columns;
++            e->at = at;
++            e->edge = (shader_column ? 2 : 0) + high;
++            e->inset = high ? across - 1 - c : c;
++            e->len = shader_column ? p->h - 2 : p->w;
++            e->dir = shader_column ? (columns ? p->vy : p->vx) : (columns ? p->uy : p->ux);
++            e->start = (columns ? p->oy : p->ox) + (shader_column ? e->dir : 0);
++            e->cut_first = shader_column && along < 0;
++            e->cut_last = shader_column && along_end > (columns ? height : width);
++        }
++    }
++    return n;
++}
++
++static void edge_tile(const placement* p, const ring_edge* e, int32_t tile, int32_t out[TGB_TILE]) {
++    if ((tile + 1) * TGB_TILE > e->len) {  // the last tile, cut short: the shader draws 0s
++        memset(out, 0, sizeof(int32_t) * TGB_TILE);
++        return;
++    }
++    encode_tile(p->border.frame_width, p->border.frame_height, p->w, p->h, e->edge, tile, e->inset, out);
++}
++
++// The digit of edge e at position i, as the line shows it; -1 off the buffer or not the ring's colour.
++static int32_t shown_digit(const line_set* in, const ring_edge* e, const uint8_t* line, int32_t i) {
++    const int32_t at = e->start + e->dir * i, side = e->columns ? in->height : in->width;
++    if (at < 0 || at >= side || (e->cut_first && at == 0) || (e->cut_last && at == side - 1)) return -1;
++    return ring_digit(line + 4 * (size_t)at);
++}
++
++// How much of a placement's ring the lines show: a tile's stretch counts its matching pixels when
++// nearly all of its ring-coloured ones (90 %, at least 16) carry the predicted digits. Picture, black
++// and overlays count nothing either way.
++static int32_t agreement(const line_set* in, const placement* p) {
++    ring_edge edges[4];
++    int32_t digits[TGB_TILE];
++    int32_t score = 0;
++    const int32_t count = ring_edges(p, in->width, in->height, edges);
++    for (int32_t k = 0; k < count; k++) {
++        const ring_edge* e = &edges[k];
++        const uint8_t* line = ring_line(in, e->columns, e->at);
++        if (!line) continue;
++        for (int32_t start = 0; start < e->len; start += TGB_TILE) {
++            int32_t ring = 0, matches = 0;
++            edge_tile(p, e, start / TGB_TILE, digits);
++            for (int32_t i = start; i < min_i(e->len, start + TGB_TILE); i++) {
++                const int32_t d = shown_digit(in, e, line, i);
++                if (d < 0) continue;
++                ring++;
++                matches += d == digits[i - start];
++            }
++            if (matches >= 16 && 10 * matches >= 9 * ring) score += matches;
++        }
++    }
++    return score;
++}
++
++// Whether the lines show one whole tile of the placement's ring (parts 0), or (parts 1) of one whole
++// tile's stretch at least the 28 digits of the four sizes, and nothing ring-coloured that is wrong.
++// Less proves nothing: the other digits are the same for every frame size in the viewport. Tiles cut
++// short are all 0s, which a flat (1, 0, 1) area shows too: they never count.
++static int shows_tile(const line_set* in, const placement* p, int parts) {
++    ring_edge edges[4];
++    int32_t digits[TGB_TILE];
++    const int32_t count = ring_edges(p, in->width, in->height, edges);
++    for (int32_t k = 0; k < count; k++) {
++        const ring_edge* e = &edges[k];
++        const uint8_t* line = ring_line(in, e->columns, e->at);
++        if (!line) continue;
++        for (int32_t tile = 0; (tile + 1) * TGB_TILE <= e->len; tile++) {
++            const int32_t start = tile * TGB_TILE;
++            int32_t sizes = 0, wrong = 0;
++            // The first size digit has to be there either way.
++            if (shown_digit(in, e, line, start + TGB_SYNC) != (p->border.frame_width & 3)) continue;
++            edge_tile(p, e, tile, digits);
++            for (int32_t i = 0; i < TGB_TILE && !wrong; i++) {
++                const int32_t d = shown_digit(in, e, line, start + i);
++                if (d == digits[i]) {
++                    sizes += i >= TGB_SYNC && i < TGB_SYNC + 28;
++                } else {
++                    wrong = d >= 0 || !parts;
++                }
++            }
++            if (!wrong && sizes == 28) return 1;
++        }
++    }
++    return 0;
++}
++
++// Whether the lines include every line of the placement's ring, so that not seeing it means it's gone.
++static int covers(const line_set* in, const placement* p) {
++    ring_edge edges[4];
++    const int32_t count = ring_edges(p, in->width, in->height, edges);
++    for (int32_t k = 0; k < count; k++) {
++        if (!ring_line(in, edges[k].columns, edges[k].at)) return 0;
++    }
++    return count > 0;
++}
++
++// --- Tiles vote on the placement -----------------------------------------------------------------
++
++typedef struct {
++    placement at[TGB_MAX_PLACES];
++    int32_t votes[TGB_MAX_PLACES];
++    int32_t pair[TGB_MAX_PLACES][TGB_MAX_PLACES];  // tiles that allow both
++    int32_t places, tiles, overflow;
++} ballot;
++
++static int32_t ballot_place(ballot* b, const placement* p) {
++    for (int32_t k = 0; k < b->places; k++) {
++        if (same_place(&b->at[k].border, &p->border)) return k;
++    }
++    if (b->places == TGB_MAX_PLACES) {
++        b->overflow = 1;
++        return -1;
++    }
++    b->at[b->places] = *p;
++    return b->places++;
++}
++
++// The rotation whose axis points along (dx, dy).
++static int32_t rotation_of(const int32_t axes[4][2], int32_t dx, int32_t dy) {
++    for (int32_t r = 0; r < 4; r++) {
++        if (axes[r][0] == dx && axes[r][1] == dy) return r;
++    }
++    return 0;
++}
++
++// One buffer row or column, read for tiles in both directions. A tile alone fixes the axis its edge
++// runs along, and which way, but not which way the other axis runs: a picture turned after the shader
++// (RetroArch's vertical games) and one whose ring is drawn upside down (Joey64, ScummVM) look the same
++// on one line. So each tile votes for both placements.
++static void read_tiles(const line_set* in, const uint8_t* line, int32_t columns, int32_t at,
++                       ballot* votes) {
++    const int32_t len = columns ? in->height : in->width;
++    const int32_t buffer_lines = columns ? in->width : in->height;
++    int32_t t[TGB_TILE];
++    for (int32_t dir = 1; dir >= -1; dir -= 2) {
++        const int32_t from = dir > 0 ? 0 : TGB_TILE - 1, to = dir > 0 ? len - TGB_TILE : len - 1;
++        for (int32_t i = from; i <= to;) {
++            tile_fields f;
++            int32_t k = 0;
++            while (k < TGB_TILE && (t[k] = ring_digit(line + 4 * (size_t)(i + dir * k))) >= 0 &&
++                   (k >= TGB_SYNC || t[k] == ((k & 1) == 0 ? 3 : 0))) {
++                k++;
++            }
++            if (k < TGB_TILE || !decode_tile(&t[TGB_SYNC], &f)) {
++                i++;
++                continue;
++            }
++            const int32_t w = f.view_width, h = f.view_height;
++            const int32_t row_edge = f.edge <= 1;
++            const int32_t across = row_edge ? h : w;
++            // Where the shader could have drawn it; a tile it couldn't have is not one:
++            // - a whole tile lies inside its edge (rows run w, columns h - 2 from the second row);
++            // - an inset is under half the viewport, and drawn on the buffer's outermost line.
++            if (TGB_TILE * (f.tile + 1) > (row_edge ? w : h - 2) ||
++                (f.inset > 0 && (2 * f.inset >= across || (at != 0 && at != buffer_lines - 1)))) {
++                i++;
++                continue;
++            }
++            const int32_t along = TGB_TILE * f.tile + (row_edge ? 0 : 1);
++            const int32_t u = row_edge ? along : (f.edge == 2 ? f.inset : w - 1 - f.inset);
++            const int32_t v = row_edge ? (f.edge == 0 ? f.inset : h - 1 - f.inset) : along;
++            const int32_t dx = columns ? 0 : dir, dy = columns ? dir : 0;
++            const int32_t px = columns ? at : i, py = columns ? i : at;
++            int32_t place[2];
++            for (int32_t mirrored = 0; mirrored <= 1; mirrored++) {
++                const int32_t sign = mirrored ? -1 : 1;
++                const int32_t r = row_edge ? rotation_of(kU, dx, dy)
++                                           : rotation_of(kV, sign * dx, sign * dy);
++                placement q;
++                memset(&q, 0, sizeof(q));
++                q.ux = kU[r][0];
++                q.uy = kU[r][1];
++                q.vx = sign * kV[r][0];
++                q.vy = sign * kV[r][1];
++                q.w = w;
++                q.h = h;
++                q.ox = px - u * q.ux - v * q.vx;
++                q.oy = py - u * q.uy - v * q.vy;
++                const int32_t ex = q.ox + (w - 1) * q.ux + (h - 1) * q.vx;
++                const int32_t ey = q.oy + (w - 1) * q.uy + (h - 1) * q.vy;
++                q.border.valid = 1;
++                q.border.x = min_i(q.ox, ex);
++                q.border.y = min_i(q.oy, ey);
++                q.border.width = abs_i(ex - q.ox) + 1;
++                q.border.height = abs_i(ey - q.oy) + 1;
++                q.border.frame_width = f.frame_width;
++                q.border.frame_height = f.frame_height;
++                q.border.rotation = r;
++                q.border.mirrored = mirrored;
++                q.border.mx.factor = q.border.my.factor = 1;
++                place[mirrored] = ballot_place(votes, &q);
++            }
++            votes->tiles++;
++            for (int32_t m = 0; m <= 1; m++) {
++                if (place[m] >= 0) votes->votes[place[m]]++;
++            }
++            if (place[0] >= 0 && place[1] >= 0) {
++                votes->pair[place[0]][place[1]]++;
++                votes->pair[place[1]][place[0]]++;
++            }
++            i += TGB_TILE;
++        }
++    }
++}
++
++typedef enum {
++    READ_NOTHING,  // no tile, or tiles that contradict each other
++    READ_TIED,     // several placements fit equally
++    READ_SINGLE,   // one placement, from one tile: a second sighting is needed
++    READ_SURE,
++} read_result;
++
++// The placement most tiles allow. Between placements the votes can't tell apart (tiles on one line
++// allow two), the one that explains a whole tile's worth more of the ring wins; closer than that,
++// they're tied (marked in is_tied).
++static read_result judge(const line_set* in, const ballot* votes, int32_t* winner,
++                         int32_t is_tied[TGB_MAX_PLACES]) {
++    int32_t most = 0, best = -1, tied = 0;
++    int32_t score[TGB_MAX_PLACES];
++    int32_t leaders = 0;
++    memset(is_tied, 0, sizeof(int32_t) * TGB_MAX_PLACES);
++    if (votes->overflow || votes->places == 0) return READ_NOTHING;
++    for (int32_t k = 0; k < votes->places; k++) most = max_i(most, votes->votes[k]);
++    for (int32_t k = 0; k < votes->places; k++) leaders += votes->votes[k] == most;
++    for (int32_t k = 0; k < votes->places; k++) {
++        score[k] = -1;
++        if (votes->votes[k] != most) continue;
++        score[k] = leaders == 1 ? 0 : agreement(in, &votes->at[k]);
++        best = max_i(best, score[k]);
++    }
++    for (int32_t k = 0; k < votes->places; k++) {
++        if (score[k] < 0 || score[k] <= best - TGB_TILE) continue;
++        is_tied[k] = 1;
++        tied++;
++        *winner = k;
++    }
++    if (tied != 1) return READ_TIED;
++    // A second placement with two tiles of its own: another ring. Neither is used.
++    for (int32_t k = 0; k < votes->places; k++) {
++        if (k != *winner && votes->votes[k] - votes->pair[*winner][k] >= 2) return READ_NOTHING;
++    }
++    return most >= 2 ? READ_SURE : READ_SINGLE;
++}
++
++// --- Plans ---------------------------------------------------------------------------------------
++
++static void add_run(tgb_plan* p, tgb_role role, int32_t columns, int32_t first, int32_t step,
++                    int32_t count) {
++    if (count <= 0 || p->run_count == TGB_MAX_RUNS) return;
++    tgb_run* run = &p->run[p->run_count++];
++    run->columns = columns;
++    run->first = first;
++    run->step = count > 1 ? step : 1;
++    run->count = count;
++    run->role = role;
++}
++
++// The probe lines: rows and columns a tile apart, so that any whole tile in view crosses one, dealt
++// out over `phases` plans.
++static int32_t probe_lines(int32_t side) {
++    return side <= TGB_TILE / 2 ? 0 : (side - TGB_TILE / 2 - 1) / TGB_TILE + 1;
++}
++
++static int32_t probe_phases(int32_t width, int32_t height) {
++    return max_i(5, (probe_lines(width) + probe_lines(height) + 7) / 8);
++}
++
++static void add_probe(tgb_plan* p, int32_t width, int32_t height, int32_t phase) {
++    const int32_t phases = probe_phases(width, height);
++    for (int32_t columns = 0; columns <= 1; columns++) {
++        const int32_t lines = probe_lines(columns ? width : height);
++        add_run(p, TGB_PROBE, columns, TGB_TILE / 2 + TGB_TILE * phase, TGB_TILE * phases,
++                (lines - phase + phases - 1) / phases);
++    }
++}
++
++// A border's ring lines in the buffer: a run of rows and one of columns.
++static void add_ring(tgb_plan* p, const tgb_border* b, int32_t width, int32_t height) {
++    const placement at = place_of(b);
++    ring_edge e[4];
++    const int32_t count = ring_edges(&at, width, height, e);
++    for (int32_t k = 0; k < count; k++) {
++        const int32_t both = k + 1 < count && e[k + 1].columns == e[k].columns;
++        add_run(p, TGB_RING, e[k].columns, e[k].at, both ? e[k + 1].at - e[k].at : 1, both ? 2 : 1);
++        k += both;
++    }
++}
++
++static int reads_buffer(int width, int height) {
++    return width >= TGB_TILE && height >= TGB_TILE && width <= TGB_MAX_SIDE && height <= TGB_MAX_SIDE;
++}
++
++void tgb_first_plan(int width, int height, tgb_plan* out) {
++    memset(out, 0, sizeof(*out));
++    out->detector = 1;
++    if (!reads_buffer(width, height)) return;
++    out->serial = 1;
++    add_probe(out, width, height, 0);
++}
++
++static int same_runs(const tgb_plan* a, const tgb_plan* b) {
++    if (a->run_count != b->run_count || a->every != b->every || a->still != b->still ||
++        a->detector != b->detector) {
++        return 0;
++    }
++    for (int32_t r = 0; r < a->run_count; r++) {
++        const tgb_run *x = &a->run[r], *y = &b->run[r];
++        if (x->columns != y->columns || x->first != y->first || x->step != y->step ||
++            x->count != y->count || x->role != y->role) {
++            return 0;
++        }
++    }
++    return 1;
++}
++
++// A repeating plan that wants the same lines as the current one stays the current one (unless
++// `again`: its lines are wanted now); a one-shot plan is always a new one.
++static int publish(tgb_reader* r, tgb_plan* p, int again) {
++    if (p->every > 0 && !again && same_runs(p, &r->plan)) return 0;
++    p->serial = r->plan.serial + 1u;
++    if (p->serial == 0) p->serial = 1;
++    r->plan = *p;
++    return 1;
++}
++
++// --- Searching and reading -----------------------------------------------------------------------
++
++// The search's next plan. A fresh one goes through the probe's phases back to back, then on every 8th
++// frame until frame 64, then on every 32nd. After a loss the lost border's own lines are looked at too:
++// with a phase each time at first, then on every 8th frame, every 4th time with a phase.
++static void search_next(tgb_reader* r) {
++    tgb_plan p;
++    memset(&p, 0, sizeof(p));
++    p.detector = 1;
++    const int32_t n = r->probes, first = n < r->phases;
++    int probe = 1;
++    if (r->lost.valid) {
++        add_ring(&p, &r->lost, r->width, r->height);
++        p.wait = first ? 0 : 7;
++        probe = first || (n - r->phases) % 4 == 3;
++    } else {
++        p.wait = first ? 0 : (r->frames < 64 ? 7 : 31);
++    }
++    if (probe) {
++        add_probe(&p, r->width, r->height, r->phase);
++        r->phase = (r->phase + 1) % r->phases;
++    }
++    r->probes = n < 0x3FFFFFFF ? n + 1 : r->phases;
++    r->frames = min_i(r->frames + p.wait + 1, 1 << 20);
++    r->state = TGB_SEARCH;
++    r->reads = 0;
++    r->pending.valid = 0;
++    publish(r, &p, 1);
++}
++
++static void search_start(tgb_reader* r) {
++    r->probes = r->phase = r->frames = 0;
++    search_next(r);
++}
++
++static int bit_get(const uint32_t* bits, int32_t k) { return (bits[k >> 5] >> (k & 31)) & 1u; }
++static void bit_set(uint32_t* bits, int32_t k) { bits[k >> 5] |= 1u << (k & 31); }
++
++// Reads the plan's lines next: at most three times running, then the search goes on. A confirming
++// read waits for a new frame.
++static void read_next(tgb_reader* r, tgb_plan* p) {
++    if (r->reads >= 3 || p->run_count == 0) {
++        search_next(r);
++        return;
++    }
++    r->reads++;
++    r->state = TGB_READ;
++    p->detector = 1;
++    p->still = !r->pending.valid;
++    publish(r, p, 1);
++}
++
++static void read_ring(tgb_reader* r, const tgb_border* b) {
++    tgb_plan p;
++    memset(&p, 0, sizeof(p));
++    add_ring(&p, b, r->width, r->height);
++    read_next(r, &p);
++}
++
++// The lines the tied placements predict, as far as they fit: with all of them in view, only the true
++// placement's ring is there.
++static void read_tied(tgb_reader* r, const ballot* votes, const int32_t is_tied[TGB_MAX_PLACES]) {
++    tgb_plan p;
++    memset(&p, 0, sizeof(p));
++    for (int32_t k = 0; k < votes->places; k++) {
++        ring_edge e[4];
++        if (!is_tied[k]) continue;
++        const int32_t count = ring_edges(&votes->at[k], r->width, r->height, e);
++        for (int32_t i = 0; i < count; i++) {
++            int32_t have = 0;
++            for (int32_t q = 0; q < p.run_count; q++) {
++                have |= p.run[q].columns == e[i].columns && p.run[q].first == e[i].at;
++            }
++            if (!have) add_run(&p, TGB_RING, e[i].columns, e[i].at, 1, 1);
++        }
++    }
++    read_next(r, &p);
++}
++
++// Counts the ring-coloured pixels on the probe's lines, each naming the line that crosses there.
++// Returns how many there are off the lines of `known` (NULL: all).
++static int32_t count_hits(tgb_reader* r, const line_set* in, const tgb_border* known) {
++    ring_edge e[4];
++    int32_t edges = 0, total = 0, any = 0, slot = 0;
++    if (known) {
++        const placement at = place_of(known);
++        edges = ring_edges(&at, r->width, r->height, e);
++    }
++    for (int32_t k = 0; k < in->plan->run_count; k++) {
++        const tgb_run* run = &in->plan->run[k];
++        if (run->role != TGB_PROBE) {
++            slot += run->count;
++            continue;
++        }
++        const int32_t len = run->columns ? r->height : r->width;
++        for (int32_t q = 0; q < run->count; q++, slot++) {
++            const int32_t at = run->first + q * run->step;
++            const uint8_t* line = slot_pixels(in, slot);
++            for (int32_t i = 0; i < len; i++) {
++                int32_t own = 0;
++                if (ring_digit(line + 4 * (size_t)i) < 0) continue;
++                if (!any) {
++                    memset(r->hits, 0, sizeof(r->hits));
++                    any = 1;
++                }
++                r->hits[!run->columns][i]++;  // a probed column names rows
++                for (int32_t m = 0; m < edges; m++) {
++                    own |= e[m].columns == run->columns ? e[m].at == at : e[m].at == i;
++                }
++                total += !own;
++            }
++        }
++    }
++    return total;
++}
++
++// Reads the lines the probe named: per direction the best 4, by hits, then by nearness to the buffer's
++// edge. Lines read before without finding a tile come again only once all have been, or after 8 such
++// reads, so a picture that uses the ring's colours only delays the search.
++static void read_hits(tgb_reader* r) {
++    tgb_plan p;
++    memset(&p, 0, sizeof(p));
++    if (r->failed >= 8) {
++        memset(r->tried, 0, sizeof(r->tried));
++        r->failed = 0;
++    }
++    for (int32_t columns = 0; columns <= 1; columns++) {
++        const int32_t side = columns ? r->width : r->height;
++        int32_t best[4] = {-1, -1, -1, -1}, rank[4] = {0, 0, 0, 0};
++        for (int32_t pass = 0; pass <= 1 && best[0] < 0; pass++) {
++            if (pass) memset(r->tried[columns], 0, sizeof(r->tried[columns]));
++            for (int32_t k = 0; k < side; k++) {
++                if (!r->hits[columns][k] || bit_get(r->tried[columns], k)) continue;
++                const int32_t v = r->hits[columns][k] * 2 * TGB_MAX_SIDE - min_i(k, side - 1 - k);
++                int32_t at = 4;
++                while (at > 0 && (best[at - 1] < 0 || rank[at - 1] < v)) at--;
++                if (at == 4) continue;
++                for (int32_t m = 3; m > at; m--) {
++                    best[m] = best[m - 1];
++                    rank[m] = rank[m - 1];
++                }
++                best[at] = k;
++                rank[at] = v;
++            }
++        }
++        for (int32_t m = 0; m < 4 && best[m] >= 0; m++) add_run(&p, TGB_RING, columns, best[m], 1, 1);
++    }
++    read_next(r, &p);
++}
++
++static void mark_tried(tgb_reader* r, const tgb_plan* plan) {
++    for (int32_t k = 0; k < plan->run_count; k++) {
++        const tgb_run* run = &plan->run[k];
++        for (int32_t q = 0; run->role == TGB_RING && q < run->count; q++) {
++            bit_set(r->tried[run->columns ? 1 : 0], run->first + q * run->step);
++        }
++    }
++    r->failed++;
++}
++
++// --- Multiples -----------------------------------------------------------------------------------
++
++// The order the scan lines are taken in, centre out: the middle is the likeliest to be filled.
++static const int32_t kScanOrder[TGB_SCANS] = {4, 5, 3, 6, 2, 7, 1, 8, 0, 9};
++static const int32_t kPrimes[6] = {2, 3, 5, 7, 11, 13};
++
++enum {
++    MIN_CELLS = 16,   // a smaller picture this narrow isn't looked for
++    ENOUGH = 2000,    // summed change before deciding (about 30 clear edges)
++    CLEAR_EDGE = 24,  // summed |dR| + |dG| + |dB| of a clear edge
++    SURE = 20,        // boundaries with a clear edge on the winning position
++    LINE_SURE = 5,    // clear edges on it that make one scan line show the multiple
++};
++#define ONE_EDGE 3.0   // a multiple: its edge position this far above any other
++#define NO_EDGE 1.5    // no multiple: every factor's top two positions this close
++#define LINE_LEAD 2.0  // on one line: the edge position this far above the others
++
++// Measuring one buffer axis: frame pixels along it, and the lines scanned across it.
++typedef struct {
++    int32_t frame;        // frame pixels along the axis
++    int32_t view, at;     // the viewport along it
++    int32_t first, step;  // the scan lines
++    int32_t v0, v1;       // the lines across it that show the picture: v0 < line < v1 - 1
++    int32_t lo, hi;       // positions that may be used: on the buffer, not the ring's
++} scan_axis;
++
++// Returns 0 where no multiple is looked for.
++static int scan_axis_of(const tgb_reader* r, int32_t axis, scan_axis* s) {
++    const tgb_border* b = &r->border;
++    const int32_t odd = b->rotation & 1;
++    const int32_t across_frame = (axis == 0) == !odd ? b->frame_height : b->frame_width;
++    const int32_t a = axis == 0 ? b->y : b->x, across = axis == 0 ? b->height : b->width;
++    const int32_t across_side = axis == 0 ? r->height : r->width, side = axis == 0 ? r->width : r->height;
++    const int32_t v0 = max_i(a, 0), v1 = min_i(a + across, across_side);
++    s->frame = (axis == 0) == !odd ? b->frame_width : b->frame_height;
++    s->view = axis == 0 ? b->width : b->height;
++    s->at = axis == 0 ? b->x : b->y;
++    s->v0 = v0;
++    s->v1 = v1;
++    s->step = (v1 - v0) / TGB_SCANS;
++    s->first = v0 + s->step / 2;
++    s->lo = max_i(s->at, 0) + 1;
++    s->hi = min_i(s->at + s->view, side) - 1;
++    return s->frame >= 2 * MIN_CELLS && s->frame <= s->view && s->frame <= TGB_MAX_SIDE &&
++            across_frame >= 4 && s->step >= 2;
++}
++
++// The boundaries one scan line shows: k lies between frame pixels k - 1 and k, taken at their centres.
++typedef struct {
++    int32_t from, to;  // from <= k < to: the same for every line of an axis
++    uint32_t total;    // summed change
++} scan_span;
++
++static scan_span scan_line(tgb_reader* r, const uint8_t* line, const scan_axis* s, uint32_t* hash) {
++    const double sf = (double)s->view / s->frame;
++    scan_span span = {0, 0, 0};
++    int32_t before = s->at + (int32_t)(1.5 * sf);
++    for (int32_t k = 2; k < s->frame - 1; k++) {
++        const int32_t pos = s->at + (int32_t)((k + 0.5) * sf);
++        if (before >= s->lo && pos < s->hi) {
++            const uint8_t *a = line + 4 * (size_t)before, *p = line + 4 * (size_t)pos;
++            const int32_t diff = abs_i(a[0] - p[0]) + abs_i(a[1] - p[1]) + abs_i(a[2] - p[2]);
++            if (span.to == 0) span.from = k;
++            span.to = k + 1;
++            span.total += (uint32_t)diff;
++            r->change[k] = (uint16_t)diff;
++            *hash = (*hash ^ (uint32_t)(p[0] | p[1] << 8 | p[2] << 16)) * 16777619u;
++        }
++        before = pos;
++    }
++    return span;
++}
++
++// The change at the boundaries k with k mod f == q: its sum, how many there are, and the clear edges.
++typedef struct {
++    uint32_t energy;
++    int32_t count, clear;
++} position_sum;
++
++static position_sum sum_position(const tgb_reader* r, const scan_span* span, int32_t f, int32_t q) {
++    position_sum s = {0, 0, 0};
++    for (int32_t k = span->from + ((q - span->from) % f + f) % f; k < span->to; k += f) {
++        s.energy += r->change[k];
++        s.count++;
++        s.clear += r->change[k] > CLEAR_EDGE;
++    }
++    return s;
++}
++
++static double mean_of(uint32_t energy, int32_t count) { return count ? (double)energy / count : 0.0; }
++
++// The two highest of a set, and where the highest was.
++typedef struct {
++    double first, second;
++    int32_t at;
++} top_two;
++
++static void add_mean(top_two* t, double mean, int32_t at) {
++    if (mean > t->first) {
++        t->second = t->first;
++        t->first = mean;
++        t->at = at;
++    } else if (mean > t->second) {
++        t->second = mean;
++    }
++}
++
++typedef enum {
++    SCAN_FLAT,     // too little change to tell
++    SCAN_UNCLEAR,  // detail enough, no clear answer: the frame's own grid
++    SCAN_NONE,     // every position alike: the frame is the picture
++    SCAN_FACTOR,
++} scan_result;
++
++// Boundaries on a position where any of the lines had a clear edge: evidence counts places, not
++// sightings (every line across a box sees the same two edges).
++static int32_t edges_on(const uint8_t* seen, int32_t n, int32_t f, int32_t q) {
++    int32_t e = 0;
++    for (int32_t k = q; k < n; k += f) e += seen[k];
++    return e;
++}
++
++// Measures the multiple along an axis from all its scan lines. A true multiple puts the change on one
++// position; the largest factor that does wins. A multiple of f is one of each factor of f with its
++// edges on the same positions, so f counts only if those all show it; and two scan lines have to
++// show it, so one line along a dashed line or a fence can't make one.
++static scan_result measure_axis(tgb_reader* r, const line_set* in, int32_t slot, const scan_axis* s,
++                                int32_t* factor, int32_t* phase, uint32_t* hash) {
++    const int32_t n = s->frame, max_f = min_i(TGB_MAX_FACTOR, n / MIN_CELLS);
++    uint32_t energy[TGB_MAX_FACTOR + 1][TGB_MAX_FACTOR];   // summed over the lines
++    uint8_t showing[TGB_MAX_FACTOR + 1][TGB_MAX_FACTOR];   // lines that show f on a position
++    int32_t top[TGB_MAX_FACTOR + 1];
++    double lead[TGB_MAX_FACTOR + 1];
++    uint32_t total = 0;
++    memset(energy, 0, sizeof(energy));
++    memset(showing, 0, sizeof(showing));
++    memset(r->edge, 0, (size_t)n);
++    *hash = 2166136261u;
++    for (int32_t i = 0; i < TGB_SCANS; i++) {
++        const scan_span span = scan_line(r, slot_pixels(in, slot + kScanOrder[i]), s, hash);
++        total += span.total;
++        for (int32_t k = span.from; k < span.to; k++) r->edge[k] |= r->change[k] > CLEAR_EDGE;
++        for (int32_t f = 2; f <= max_f; f++) {
++            top_two mine = {0, 0, 0}, all = {0, 0, 0};
++            int32_t clear = 0;
++            for (int32_t q = 0; q < f; q++) {
++                const position_sum p = sum_position(r, &span, f, q);
++                energy[f][q] += p.energy;
++                add_mean(&mine, mean_of(p.energy, p.count), q);
++                if (mine.at == q) clear = p.clear;
++                add_mean(&all, mean_of(energy[f][q], p.count), q);
++            }
++            if (clear >= LINE_SURE && mine.first >= LINE_LEAD * mine.second) showing[f][mine.at]++;
++            top[f] = all.at;
++            lead[f] = all.second > 0 ? all.first / all.second : (all.first > 0 ? 1e9 : 1);
++        }
++        if (total < ENOUGH) continue;  // too flat yet: another line
++        for (int32_t f = max_f; f >= 2; f--) {
++            int ok = showing[f][top[f]] >= 2;
++            for (int32_t d = 2; d <= f && ok; d++) {
++                if (f % d == 0) {
++                    ok = lead[d] >= ONE_EDGE && top[d] == top[f] % d &&
++                            edges_on(r->edge, n, d, top[d]) >= SURE;
++                }
++            }
++            if (ok) {
++                *factor = f;
++                *phase = top[f];
++                return SCAN_FACTOR;
++            }
++        }
++        // No multiple: edges enough, and every prime factor (so every factor) spreads them evenly.
++        int none = edges_on(r->edge, n, 1, 0) >= 2 * SURE;
++        for (int32_t k = 0; k < 6; k++) {
++            if (kPrimes[k] <= max_f && lead[kPrimes[k]] > NO_EDGE) none = 0;
++        }
++        if (none) return SCAN_NONE;
++    }
++    return total >= 4 * ENOUGH ? SCAN_UNCLEAR : SCAN_FLAT;
++}
++
++// Whether one scan line speaks against a held multiple: 10 or more clear edges off its phase, and the
++// change on it not clearly above another position's.
++static int speaks_against(tgb_reader* r, const line_set* in, int32_t slot, const scan_axis* s,
++                          const tgb_multiple* m) {
++    uint32_t hash = 0;
++    const scan_span span = scan_line(r, slot_pixels(in, slot), s, &hash);
++    const position_sum on = sum_position(r, &span, m->factor, m->phase);
++    int32_t off = 0;
++    double worst = 0;
++    for (int32_t q = 0; q < m->factor; q++) {
++        if (q == m->phase) continue;
++        const position_sum p = sum_position(r, &span, m->factor, q);
++        const double mean = mean_of(p.energy, p.count);
++        off += p.clear;
++        if (mean > worst) worst = mean;
++    }
++    return off >= 10 && mean_of(on.energy, on.count) < 1.5 * worst;
++}
++
++static void set_multiple(tgb_multiple* m, int32_t factor, int32_t phase) {
++    m->decided = 1;
++    m->factor = factor;
++    m->phase = phase;
++}
++
++// A held multiple that no longer fits: the frame's own grid, which is never wrong. Each time doubles
++// how many measurements it takes to go up again, so it can't swing.
++static void fall(tgb_meter* m, tgb_multiple* held) {
++    set_multiple(held, 1, 0);
++    m->up = 0;
++    m->need = min_i(24, 2 * m->need);
++}
++
++// One measurement's answer. Undecided: a multiple is taken after 3 different frames that agree, or 8;
++// anything else decides 1. Held: only a contradiction counts. From 1: `need` measurements in a row.
++static void meter_answer(tgb_meter* m, tgb_multiple* held, scan_result result, int32_t factor, int32_t phase,
++                         uint32_t hash) {
++    const int32_t again = result == SCAN_FACTOR && m->factor == factor && m->phase == phase;
++    if (result == SCAN_FLAT) return;
++    if (held->decided && held->factor > 1) {
++        // A multiple of the held one on the same edges contradicts nothing. An unclear picture
++        // doesn't either: the scan line of every frame is there for that.
++        if (result == SCAN_NONE ||
++            (result == SCAN_FACTOR &&
++             (factor % held->factor != 0 || phase % held->factor != held->phase))) {
++            fall(m, held);
++        }
++        return;
++    }
++    if (held->decided) {
++        if (result != SCAN_FACTOR) {
++            m->up = 0;
++            return;
++        }
++        m->up = again && m->up > 0 ? m->up + 1 : 1;
++        m->factor = factor;
++        m->phase = phase;
++        if (m->up >= m->need) set_multiple(held, factor, phase);
++        return;
++    }
++    if (result != SCAN_FACTOR || (m->agree > 0 && !again)) {
++        set_multiple(held, 1, 0);
++        m->burst = m->up = 0;
++        return;
++    }
++    if (!m->burst) {  // too flat until now: measured on every frame again
++        m->burst = 1;
++        m->tries = 0;
++    }
++    m->factor = factor;
++    m->phase = phase;
++    m->agree++;
++    int32_t seen = 0;
++    for (int32_t k = 0; k < m->distinct; k++) seen |= m->hash[k] == hash;
++    if (!seen && m->distinct < 3) m->hash[m->distinct++] = hash;
++    if (m->distinct >= 3 || m->agree >= 8) {
++        set_multiple(held, factor, phase);
++        m->burst = m->up = 0;
++    }
++}
++
++// The scan lines of a readback that showed the held ring.
++static void measure(tgb_reader* r, const line_set* in) {
++    const int32_t every_frame = r->use == TGB_USE_LOCKED;
++    int32_t slot = 0, measured = 0, stepped = 0;
++    // On an odd distance, so that it meets both fields of a bobbing picture.
++    r->since = min_i(r->since + 1, 1 << 20);
++    const int32_t due = every_frame ? r->since >= 29 && (r->since & 1) : r->since >= 3;
++    for (int32_t k = 0; k < in->plan->run_count; slot += in->plan->run[k].count, k++) {
++        const tgb_run* run = &in->plan->run[k];
++        const int32_t axis = run->columns;
++        tgb_meter* m = &r->meter[axis];
++        tgb_multiple* held = axis ? &r->border.my : &r->border.mx;
++        scan_axis s;
++        if (run->role != TGB_SCAN || !m->eligible || !scan_axis_of(r, axis, &s)) continue;
++        // Lines of an older border's plan may lie outside this one's picture.
++        if (run->first <= s.v0 || run->first + (run->count - 1) * run->step >= s.v1 - 1) continue;
++        if (held->factor > 1) {
++            const int32_t line = run->count == TGB_SCANS ? kScanOrder[r->scan] : 0;
++            stepped = 1;
++            if (speaks_against(r, in, slot + line, &s, held)) {
++                fall(m, held);
++                continue;
++            }
++        }
++        if (run->count == TGB_SCANS && (m->burst || due)) {
++            int32_t factor = 1, phase = 0;
++            uint32_t hash = 0;
++            const int32_t burst = m->burst;
++            const scan_result result = measure_axis(r, in, slot, &s, &factor, &phase, &hash);
++            meter_answer(m, held, result, factor, phase, hash);
++            if (burst && ++m->tries >= 8) m->burst = 0;
++            measured = 1;
++        }
++    }
++    if (measured) r->since = 0;
++    if (stepped && ++r->turn >= 8) {
++        r->turn = 0;
++        r->scan = (r->scan + 1) % TGB_SCANS;
++    }
++}
++
++// --- Holding -------------------------------------------------------------------------------------
++
++static void held_plan(tgb_reader* r, int again) {
++    tgb_plan p;
++    const int32_t every_frame = r->use == TGB_USE_LOCKED;
++    const int32_t due = r->since >= (every_frame ? 26 : 3);
++    int32_t burst = 0, full = 0;
++    memset(&p, 0, sizeof(p));
++    add_ring(&p, &r->border, r->width, r->height);
++    for (int32_t axis = 0; axis <= 1; axis++) {
++        const tgb_multiple* held = axis ? &r->border.my : &r->border.mx;
++        scan_axis s;
++        if (!r->meter[axis].eligible || !scan_axis_of(r, axis, &s)) continue;
++        if (r->meter[axis].burst || due) {
++            add_run(&p, TGB_SCAN, axis, s.first, s.step, TGB_SCANS);
++            burst |= r->meter[axis].burst;
++            full = 1;
++        } else if (held->factor > 1) {
++            add_run(&p, TGB_SCAN, axis, s.first + kScanOrder[r->scan] * s.step, 1, 1);
++        }
++    }
++    p.every = every_frame || burst ? 1 : 8;
++    // The lines were just looked at: the next check is due a whole step later.
++    p.wait = p.every == 1 || full || again ? 0 : p.every - 1;
++    p.detector = !every_frame;
++    publish(r, &p, again);
++}
++
++static void lost_plan(tgb_reader* r) {
++    tgb_plan p;
++    memset(&p, 0, sizeof(p));
++    add_ring(&p, &r->border, r->width, r->height);
++    add_probe(&p, r->width, r->height, r->phase);
++    r->phase = (r->phase + 1) % r->phases;
++    p.every = 1;
++    p.detector = 1;
++    publish(r, &p, 0);
++}
++
++// Takes a border that was read. One that comes back keeps the multiples it had.
++static void take(tgb_reader* r, const tgb_border* b) {
++    const int32_t back = same_place(b, &r->lost);
++    const tgb_multiple mx = r->lost.mx, my = r->lost.my;
++    r->border = *b;
++    r->lost.valid = r->pending.valid = 0;
++    r->misses = r->reads = r->failed = 0;
++    memset(r->tried, 0, sizeof(r->tried));
++    r->state = TGB_HELD;
++    if (back) {
++        r->border.mx = mx;
++        r->border.my = my;
++    } else {
++        memset(r->meter, 0, sizeof(r->meter));
++        r->since = r->turn = r->scan = 0;
++        for (int32_t axis = 0; axis <= 1; axis++) {
++            scan_axis s;
++            tgb_multiple* m = axis ? &r->border.my : &r->border.mx;
++            m->decided = m->phase = 0;
++            m->factor = 1;
++            r->meter[axis].need = 3;
++            r->meter[axis].eligible = r->meter[axis].burst = scan_axis_of(r, axis, &s);
++            // A frame larger than its viewport: the screen can't show a smaller picture inside it.
++            if (s.view < s.frame) m->decided = 1;
++        }
++    }
++    r->use = tgb_same_size(&r->border) ? TGB_USE_SAME_SIZE : TGB_USE_LOCKED;
++    held_plan(r, 1);
++}
++
++// The held border goes; its lines are looked at again during the search.
++static void drop(tgb_reader* r) {
++    r->lost = r->border;
++    r->border.valid = 0;
++    r->misses = r->reads = 0;
++    r->probes = r->phase = r->frames = 0;
++}
++
++// --- The reader ----------------------------------------------------------------------------------
++
++void tgb_init(tgb_reader* r, int width, int height) {
++    memset(r, 0, sizeof(*r));
++    r->width = width;
++    r->height = height;
++    r->state = TGB_SEARCH;
++    r->use = TGB_USE_LOCKED;
++    tgb_first_plan(width, height, &r->plan);
++    if (!r->plan.serial) return;
++    r->phases = probe_phases(width, height);
++    r->probes = r->phase = r->frames = 1;
++}
++
++const tgb_border* tgb_border_of(const tgb_reader* r) { return &r->border; }
++const tgb_plan* tgb_plan_of(const tgb_reader* r) { return &r->plan; }
++tgb_state tgb_state_of(const tgb_reader* r) { return r->state; }
++
++static read_result read_all(const line_set* in, ballot* votes, int32_t* winner,
++                            int32_t is_tied[TGB_MAX_PLACES]) {
++    int32_t slot = 0;
++    memset(votes, 0, sizeof(*votes));
++    for (int32_t k = 0; k < in->plan->run_count; k++) {
++        const tgb_run* run = &in->plan->run[k];
++        for (int32_t q = 0; q < run->count; q++, slot++) {
++            if (run->role != TGB_RING) continue;
++            read_tiles(in, slot_pixels(in, slot), run->columns, run->first + q * run->step, votes);
++        }
++    }
++    return judge(in, votes, winner, is_tied);
++}
++
++// Whether a border read just now may be taken: from two tiles, in space or in time. `still`: the
++// readback may show the same picture as the one before.
++static int confirmed(tgb_reader* r, read_result result, tgb_border* b, int still) {
++    if (result == READ_SURE) return 1;
++    if (result != READ_SINGLE) return 0;
++    if (!still && same_place(b, &r->pending)) return 1;
++    r->pending = *b;
++    return 0;
++}
++
++static void push_held(tgb_reader* r, const line_set* in) {
++    const placement held = place_of(&r->border);
++    const int32_t current = in->plan->serial == r->plan.serial;
++    int32_t is_tied[TGB_MAX_PLACES], winner = 0;
++    ballot votes;
++    read_result result = READ_NOTHING;
++    int seen = shows_tile(in, &held, 0);
++    if (!seen) {
++        result = read_all(in, &votes, &winner, is_tied);
++        // A whole tile of another ring outranks part of one of this.
++        if (votes.tiles == 0) seen = shows_tile(in, &held, 1);
++    }
++    if (seen) {
++        r->state = TGB_HELD;
++        r->misses = 0;
++        r->pending.valid = 0;
++        measure(r, in);
++        held_plan(r, 0);
++        return;
++    }
++    if (result == READ_SURE || result == READ_SINGLE) {
++        tgb_border b = votes.at[winner].border;
++        b.tiles = votes.votes[winner];
++        b.conflicting = votes.tiles - b.tiles;
++        if (confirmed(r, result, &b, in->plan->still)) {
++            take(r, &b);
++            return;
++        }
++    }
++    if (!covers(in, &held)) return;  // an older plan's lines: they say nothing about this ring
++    if (result != READ_SINGLE) r->pending.valid = 0;
++    r->misses++;
++    if (r->state == TGB_HELD) {
++        r->state = TGB_LOST;
++        r->phase = 0;
++        lost_plan(r);
++        return;
++    }
++    if (result == READ_TIED) {  // tiles of another ring, and none of this one
++        drop(r);
++        read_tied(r, &votes, is_tied);
++        return;
++    }
++    // Ring pixels away from the old ring: the picture has moved, its grid is wrong now.
++    if (current && count_hits(r, in, &r->border) >= 3) {
++        drop(r);
++        read_hits(r);
++        return;
++    }
++    if (r->misses >= 3) {
++        const tgb_border pending = r->pending;
++        drop(r);
++        if (pending.valid) {
++            read_ring(r, &pending);
++        } else {
++            search_start(r);
++        }
++        return;
++    }
++    if (current) lost_plan(r);
++}
++
++static void push_search(tgb_reader* r, const line_set* in) {
++    const int32_t current = in->plan->serial == r->plan.serial, reading = r->state == TGB_READ;
++    int32_t is_tied[TGB_MAX_PLACES], winner = 0;
++    ballot votes;
++    const read_result result = read_all(in, &votes, &winner, is_tied);
++    if (result == READ_SURE || result == READ_SINGLE) {
++        tgb_border b = votes.at[winner].border;
++        b.tiles = votes.votes[winner];
++        b.conflicting = votes.tiles - b.tiles;
++        if (confirmed(r, result, &b, in->plan->still)) {
++            take(r, &b);
++        } else if (current || !reading) {  // else a read is on its way already
++            read_ring(r, &b);
++        }
++        return;
++    }
++    if (reading && !current) return;
++    if (result == READ_TIED) {
++        r->pending.valid = 0;
++        read_tied(r, &votes, is_tied);
++        return;
++    }
++    if (!current) return;
++    r->pending.valid = 0;
++    if (reading) {
++        if (votes.tiles == 0) mark_tried(r, in->plan);
++        search_next(r);
++    } else if (count_hits(r, in, NULL) > 0) {
++        read_hits(r);
++    } else {
++        search_next(r);
++    }
++}
++
++static int same_multiple(const tgb_multiple* a, const tgb_multiple* b) {
++    return a->decided == b->decided && a->factor == b->factor && a->phase == b->phase;
++}
++
++int tgb_push(tgb_reader* r, const tgb_plan* plan, const uint8_t* rgba, size_t row_bytes) {
++    line_set in;
++    const uint32_t serial = r->plan.serial;
++    const tgb_border before = r->border;
++    if (!serial || !plan || !rgba || !plan->serial || !plan_fits(plan, r->width, r->height)) return 0;
++    in.plan = plan;
++    in.rgba = rgba;
++    in.row_bytes = row_bytes;
++    in.width = r->width;
++    in.height = r->height;
++    if (r->border.valid) {
++        push_held(r, &in);
++    } else {
++        push_search(r, &in);
++    }
++    return r->plan.serial != serial || r->border.valid != before.valid ||
++            (before.valid && (!same_place(&before, &r->border) || !same_multiple(&before.mx, &r->border.mx) ||
++                              !same_multiple(&before.my, &r->border.my)));
++}
++
++int tgb_set_use(tgb_reader* r, tgb_use use) {
++    const uint32_t serial = r->plan.serial;
++    const int32_t now = use == TGB_USE_CHECK_NOW;
++    if (now) use = TGB_USE_DETAIL;
++    if (!serial || (r->use == use && !now)) return 0;
++    r->use = use;
++    if (r->state == TGB_HELD) held_plan(r, now);
++    return r->plan.serial != serial;
++}
++
++// --- Pacing --------------------------------------------------------------------------------------
++
++int tgb_due(tgb_pace* p, const tgb_plan* plan, int new_frame, int can_issue) {
++    int bits = plan->detector && new_frame ? TGB_DUE_DETECTOR : 0;
++    if (!plan->serial || plan->run_count == 0) return bits;
++    if (p->serial != plan->serial) {
++        p->serial = plan->serial;
++        p->frames = p->issued = 0;
++    }
++    if (new_frame) p->frames = min_i(p->frames + 1, 1 << 20);
++    int due;
++    if (p->issued > 0) {
++        due = plan->every > 0 && new_frame && p->frames >= plan->every;
++    } else if (p->issued < 0) {  // tgb_not_issued
++        due = new_frame && p->frames >= 32;
++    } else {
++        due = new_frame ? p->frames > plan->wait : plan->still && p->frames >= plan->wait;
++    }
++    if (!due || !can_issue) return bits;
++    p->frames = 0;
++    p->issued = 1;
++    return bits | TGB_DUE_LINES;
++}
++
++void tgb_not_issued(tgb_pace* p) {
++    p->frames = 0;
++    p->issued = -1;
++}
++
++// --- From border to grid -------------------------------------------------------------------------
++
++static int32_t floor_div(double v, double s) {
++    const double q = v / s;
++    const int32_t i = (int32_t)q;
++    return i - (q < i);
++}
++
++void tgb_axis_of(const tgb_border* b, int along_x, int lo, int hi, int len, tgb_axis* out) {
++    memset(out, 0, sizeof(*out));  // TGB_NONE
++    if (!b->valid) return;
++    const int32_t v = along_x ? b->width : b->height, a = along_x ? b->x : b->y;
++    const int32_t f = !along_x == !(b->rotation & 1) ? b->frame_height : b->frame_width;
++    const tgb_multiple* m = along_x ? &b->mx : &b->my;
++    const int32_t first = max_i(a, max_i(lo, 0)), last = min_i(a + v, min_i(hi, len));
++    const int32_t tap_lo = max_i(max_i(a, 0) + 1, lo), tap_hi = min_i(min_i(a + v, len) - 1, hi);
++    if (f <= 0 || v <= 0 || last - first < 2 || tap_hi - tap_lo < 2) return;
++    const double sf = (double)v / f;           // one frame pixel
++    const int32_t prescale = max_i(1, v / f);  // the shader's
++    double s = sf, origin = a, ramp = 0;
++    if (v < f) {  // the screen can't show the frame's pixels, nor a smaller picture inside it
++        out->kind = TGB_SCREEN;
++    } else if (m->factor > 1) {
++        const int32_t lead = (m->factor - m->phase) % m->factor;  // frame pixels of a cell cut by the edge
++        out->kind = TGB_SHARP;
++        s = m->factor * sf;
++        origin = a - lead * sf;
++        ramp = sf / prescale;
++    } else if ((int64_t)10 * v < (int64_t)11 * f) {
++        out->kind = TGB_SCREEN;
++    } else if (prescale < 2) {
++        out->kind = TGB_BILINEAR;
++    } else {
++        out->kind = TGB_SHARP;
++        ramp = sf / prescale;
++    }
++    if (out->kind == TGB_SCREEN) s = 1;
++    // Only the native pixels that are on the screen.
++    const int32_t k0 = floor_div(first + 0.5 - origin, s), k1 = floor_div(last - 0.5 - origin, s);
++    out->n = k1 - k0 + 1;
++    out->s = s;
++    out->origin = origin + k0 * s - lo;
++    out->ramp = ramp;
++    out->tap_lo = tap_lo - lo;
++    out->tap_hi = tap_hi - lo;
++}
++
++int tgb_same_size(const tgb_border* b) {
++    const int32_t odd = b->rotation & 1;
++    return b->valid && b->width == (odd ? b->frame_height : b->frame_width) &&
++            b->height == (odd ? b->frame_width : b->frame_height) &&
++            !(b->mx.factor > 1 && b->my.factor > 1);
++}
++
++int tgb_fits(int nx, int ny, int taps_x, int taps_y, int tables, int region_w, int region_h, int custom) {
++    const int64_t fetches = (int64_t)nx * ny * (tables ? taps_x * taps_y + 4 : 4);
++    const int64_t limit = (int64_t)768 * max_i(region_w, region_h) +
++            (custom ? (int64_t)4 * region_w * region_h : 0);
++    return fetches <= limit;
++}
+diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder.h b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder.h
+new file mode 100644
+index 00000000000..03b2b26e47d
+--- /dev/null
++++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder.h
+@@ -0,0 +1,212 @@
++/*
++ * Copyright 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The pixel grid from an emulator's border ring.
++//
++// Thimsy's emulator shader (thimsy-border: sharp bilinear in one pass) writes the viewport's outermost
++// screen pixel on each side as (1 + d, 0, 1) / 255, d a 2-bit digit: a near-black ring. Its digits
++// (format 5) form 53-pixel tiles end to end along each edge: the sync 3 0 3 0, then 41 data digits,
++// then 8 check digits. Data, each field least significant digit first: the frame's width (7 digits),
++// its height (7), the viewport's width (7), its height (7), the edge (1: top row, bottom row, left
++// column, right column), the tile's number along it (5), the inset (7). Check (tgb_check): h = 0, then
++// h = (h * 31 + d + 1) mod 65521 for each data digit d; 8 digits. Rows run along x and own the corners;
++// columns run along y from the second row; a tile cut short at an edge's end is 0s. Where the viewport
++// runs past the window's first row or column, the shader draws that edge there instead, inset pixels
++// in from the viewport's edge.
++//
++// The reader never sees the whole picture. It publishes a plan (which rows and columns of the game's
++// buffer it wants, and how often), the caller copies those lines and pushes them, and the reader
++// answers with the border it holds and the next plan. A ring found gives the viewport and the
++// emulator's frame, so the native grid is exact; nothing is ever guessed: what the lines leave open
++// (a picture turned or mirrored on one line, two rings) is read again or reported as no border.
++//
++// Plain C11 that also compiles as C++17: no heap, threads, GPU, clock, I/O or globals but constant
++// tables, so Android's SurfaceFlinger and the Linux build carry this file and ThimsyGridBorder.c byte
++// for byte. One thread at a time per reader. Positions are whole-buffer pixels, never the layer's
++// region. Time is counted in new game frames: a game that stands still shows no new picture, so
++// nothing expires.
++
++#pragma once
++
++#include <stddef.h>
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define TGB_TILE 53       // sync 4 + data 41 + check 8
++#define TGB_SYNC 4
++#define TGB_DATA 41
++#define TGB_MAX_SIDE 4096 // larger buffers: the reader stays off
++#define TGB_MAX_RUNS 8    // reading asks for 4 rows and 4 columns anywhere, a run each
++#define TGB_MAX_LINES 32  // slots of the line surface
++#define TGB_MAX_PLACES 16 // placements told apart in one set of lines
++#define TGB_MAX_FACTOR 16
++#define TGB_SCANS 10      // scan lines per axis when a multiple is measured
++
++typedef enum {
++    TGB_PROBE, // looked at for ring pixels, which name the lines to read
++    TGB_RING,  // read for tiles
++    TGB_SCAN,  // measured for a multiple
++} tgb_role;
++
++typedef struct {     // line k is row (or column) first + k * step
++    int32_t columns; // 0: rows, read along x; 1: columns, read along y
++    int32_t first, step, count;
++    int32_t role;    // a tgb_role; nothing the caller needs
++} tgb_run;
++
++typedef struct {
++    uint32_t serial;           // changes with every new plan; 0: no lines wanted
++    int32_t run_count;         // slots are the runs' lines in order
++    tgb_run run[TGB_MAX_RUNS];
++    int32_t every;             // 0: once; N: on every Nth new frame until the plan changes
++    int32_t wait;              // new frames to let pass first
++    int32_t still;             // may also run on a composition without a new frame; never set on a plan
++                               // that confirms a tile or measures: it would read the same picture again
++    int32_t detector;          // the picture's own detector (Pass A, the tracker) runs too
++} tgb_plan;
++
++// Along one buffer axis: whether the frame is a whole multiple of a smaller picture, each pixel of
++// which is drawn factor times, and where its pixels start: the edges between them fall before frame
++// pixels phase, phase + factor, ...
++typedef struct {
++    int32_t decided, factor, phase;
++} tgb_multiple;
++
++typedef struct {
++    int32_t valid;
++    int32_t x, y, width, height;       // the viewport in the buffer (as shown); may run past it
++    int32_t frame_width, frame_height; // the emulator's frame, before rotation
++    int32_t rotation;                  // turned clockwise by rotation * 90 degrees after the shader
++    int32_t mirrored;                  // the ring drawn mirrored (GL apps that count rows from below)
++    tgb_multiple mx, my;               // along the buffer's x and y
++    int32_t tiles, conflicting;        // when it was read: tiles that agreed, and that didn't
++} tgb_border;
++
++typedef enum {
++    TGB_SEARCH, // no ring known
++    TGB_READ,   // ring-coloured lines found: reading them
++    TGB_HELD,   // a border is known and was there in the last lines
++    TGB_LOST,   // it is still in use, but the last lines didn't show it
++} tgb_state;
++
++// What the caller does with the held border (tgb_same_size, tgb_fits).
++typedef enum {
++    TGB_USE_LOCKED,    // its grid is used and the detector is off: the ring is checked on every frame
++    TGB_USE_DETAIL,    // the detector decides when to lock: every 8th frame
++    TGB_USE_SAME_SIZE, // not used, the detector does it all: every 8th frame
++    TGB_USE_CHECK_NOW, // as TGB_USE_DETAIL, and on the next frame too
++} tgb_use;
++
++// Measuring one buffer axis (private to the reader).
++typedef struct {
++    int32_t eligible;
++    int32_t burst, tries;                   // measured on every frame, this many so far
++    int32_t factor, phase, agree, distinct; // a multiple seen, not taken yet: frames, different ones
++    uint32_t hash[3];
++    int32_t up, need;                       // from factor 1: measurements that agree, and wanted
++} tgb_meter;
++
++// One per layer; private, defined here so that callers can embed it.
++typedef struct {
++    int32_t width, height, phases;
++    tgb_state state;
++    tgb_use use;
++    tgb_plan plan;
++    tgb_border border;
++    tgb_border lost;                        // the last border dropped: its lines are looked at again
++    tgb_border pending;                     // seen from a single tile, waiting for a second sighting
++    int32_t misses, reads, failed;
++    int32_t probes, phase, frames;          // this search: plans made, the next phase, frames passed
++    int32_t since, turn, scan;              // measuring: checks since the last one, the scan line held
++    tgb_meter meter[2];
++    uint32_t tried[2][TGB_MAX_SIDE / 32];   // rows, columns already read without finding a tile
++    uint8_t hits[2][TGB_MAX_SIDE];          // ring pixels a probe saw on each row, column
++    uint8_t edge[TGB_MAX_SIDE];             // measuring: boundaries where a clear edge was seen
++    uint16_t change[TGB_MAX_SIDE];          // and the change there on one line
++} tgb_reader;
++
++// The first plan for a buffer of this size, as tgb_init sets it: for the render thread, before the
++// reader has answered for a new buffer.
++void tgb_first_plan(int width, int height, tgb_plan* out);
++// A new buffer, region or orientation: everything starts over.
++void tgb_init(tgb_reader* r, int width, int height);
++
++// One readback: the pixels of `plan`'s lines (the plan it was issued with, not necessarily the current
++// one), RGBA8888, slot k at rgba + k * row_bytes. Pushed in the order issued. Returns 1 when the border
++// or the plan changed.
++int tgb_push(tgb_reader* r, const tgb_plan* plan, const uint8_t* rgba, size_t row_bytes);
++
++const tgb_border* tgb_border_of(const tgb_reader* r); // valid in TGB_HELD, and in TGB_LOST
++const tgb_plan* tgb_plan_of(const tgb_reader* r);
++tgb_state tgb_state_of(const tgb_reader* r);
++
++// Sets the plan's detector flag and how often the ring is checked. A new border starts as
++// TGB_USE_SAME_SIZE or TGB_USE_LOCKED. Returns 1 when the plan changed.
++int tgb_set_use(tgb_reader* r, tgb_use use);
++
++// Pacing on the render thread, zeroed for a new generation. tgb_due is called once per composition.
++typedef struct {
++    uint32_t serial;
++    int32_t frames, issued;
++} tgb_pace;
++#define TGB_DUE_LINES 1    // issue the plan's lines
++#define TGB_DUE_DETECTOR 2 // run the detector
++// can_issue: 0 while the readbacks in flight are at their cap; the lines are then not due yet, and a
++// plan that was due stays due (a one-shot plan isn't used up).
++int tgb_due(tgb_pace* p, const tgb_plan* plan, int new_frame, int can_issue);
++// The lines tgb_due asked for couldn't be drawn or read back: due again in 32 new frames.
++void tgb_not_issued(tgb_pace* p);
++
++typedef enum {
++    TGB_NONE,
++    TGB_SCREEN,   // the screen's own pixels: a frame larger than its viewport, or within 1.1 of it
++    TGB_BILINEAR, // the shader's integer prescale is 1
++    TGB_SHARP,    // steps between native pixels over `ramp` buffer pixels
++} tgb_kind;
++
++// One buffer axis's grid: native pixel k, 0 <= k < n, spans [origin + k * s, origin + (k + 1) * s).
++typedef struct {
++    tgb_kind kind;
++    int32_t n;              // only the pixels on the screen
++    double s, origin, ramp; // origin relative to lo
++    int32_t tap_lo, tap_hi; // relative to lo: the texels that may be sampled, the ring left out
++} tgb_axis;
++
++// The border's grid on the buffer's x (along_x) or y. lo, hi: the layer's region on it; len: the
++// buffer's side.
++void tgb_axis_of(const tgb_border* b, int along_x, int lo, int hi, int len, tgb_axis* out);
++
++// Whether the border says nothing about the grid: the frame is exactly the viewport's size (an
++// emulator that scaled the picture before the shader, or a true 1:1 one) and isn't a multiple on both
++// axes. The detector decides then.
++int tgb_same_size(const tgb_border* b);
++
++// Whether rebuilding nx * ny native pixels costs no more than the detector's passes did, so that the
++// border may lock outright. taps: texels per axis (1 or 2, or the exact taps' count, with tables).
++int tgb_fits(int nx, int ny, int taps_x, int taps_y, int tables, int region_w, int region_h, int custom);
++
++// The format, for tests and synthetic frames: the check of a tile's TGB_DATA digits, and the digit at
++// position i of an edge len pixels long.
++uint32_t tgb_check(const int32_t* data);
++int tgb_encode_digit(int frame_width, int frame_height, int view_width, int view_height, int edge, int i,
++                     int len, int inset);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder_test.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder_test.cpp
+new file mode 100644
+index 00000000000..aa050b4aa63
+--- /dev/null
++++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder_test.cpp
+@@ -0,0 +1,1748 @@
++/*
++ * Copyright 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Host tests for ThimsyGridBorder: synthetic frames as Thimsy's emulator shader draws them (the ring
++// around a picture), cut into the lines the reader's plans ask for and handed back some frames later,
++// as the GPU readback does. No test gives the reader more than its plans asked for.
++//
++// THIMSY_BORDER_FUZZ=<cases> and THIMSY_BORDER_SEED=<first seed> make the fuzz test longer.
++
++#include "ThimsyGridBorder.h"
++
++#include <gtest/gtest.h>
++
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <deque>
++#include <functional>
++#include <random>
++#include <set>
++#include <string>
++#include <utility>
++#include <vector>
++
++namespace {
++
++// --- Synthetic frames ----------------------------------------------------------------------------
++
++struct Frame {
++    int w = 720, h = 720;
++    std::vector<uint8_t> px;
++    explicit Frame(int w_ = 720, int h_ = 720) : w(w_), h(h_), px(static_cast<size_t>(w_) * h_ * 4, 0) {
++        for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
++    }
++    uint8_t* at(int x, int y) { return &px[4 * (static_cast<size_t>(y) * w + x)]; }
++    const uint8_t* at(int x, int y) const { return &px[4 * (static_cast<size_t>(y) * w + x)]; }
++};
++
++int digitOf(const uint8_t* p) { return p[1] == 0 && p[2] == 1 && p[0] >= 1 && p[0] <= 4 ? p[0] - 1 : -1; }
++
++void writeDigit(uint8_t* p, int d) {
++    p[0] = static_cast<uint8_t>(1 + d);
++    p[1] = 0;
++    p[2] = 1;
++}
++
++// The picture in the frame: a smaller one, each pixel drawn mulX * mulY times, the first cell cut to
++// start at the phase; 1: the frame is the picture.
++struct Pic {
++    int mulX = 1, phX = 0, mulY = 1, phY = 0;
++    bool flat = false;
++    bool coarse = false; // blocks of 8 buffer pixels, quick to draw, for tests of the ring alone
++    bool sharp = false;  // as the shader's sharp bilinear; else the frame pixel under the centre
++    double level = 1.0;  // contrast
++};
++
++// Frame pixel (fx, fy)'s colour: the smaller picture's pixel, random, some black.
++void colourOf(const Pic& pic, uint32_t seed, int fx, int fy, float out[3]) {
++    const int nx = (fx + pic.mulX - pic.phX) / pic.mulX, ny = (fy + pic.mulY - pic.phY) / pic.mulY;
++    uint32_t h = (static_cast<uint32_t>(nx) * 73856093u) ^ (static_cast<uint32_t>(ny) * 19349663u) ^ seed;
++    h ^= h >> 13;
++    h *= 0x5bd1e995u;
++    h ^= h >> 15;
++    for (int i = 0; i < 3; i++) {
++        out[i] = (h & 7) == 0 ? 0.0f : static_cast<float>(pic.level * static_cast<double>((h >> (8 * (i + 1))) & 0xFF));
++    }
++}
++
++// Where output pixel p's centre samples a frame of f pixels in a viewport of v: texels a and b, and
++// b's weight.
++struct Tap {
++    int a, b;
++    double t;
++};
++Tap tapOf(int p, int f, int v, bool sharp) {
++    const double u = (p + 0.5) * f / v;
++    if (!sharp && f <= v) return {static_cast<int>(u), static_cast<int>(u), 0.0};
++    const double pre = std::max(1.0, std::floor(static_cast<double>(v) / f));
++    const double r = 0.5 - 0.5 / pre, c = u - std::floor(u) - 0.5;
++    const double q = std::floor(u) + (c - std::min(r, std::max(-r, c))) * pre + 0.5 - 0.5;
++    const int i = static_cast<int>(std::floor(q));
++    return {std::min(f - 1, std::max(0, i)), std::min(f - 1, std::max(0, i + 1)), q - i};
++}
++
++// The shader's output: the ring around a colourful picture in the viewport.
++Frame bordered(int x0, int y0, int vw, int vh, int fw, int fh, uint32_t seed = 1, int W = 720, int H = 720,
++               const Pic& pic = Pic()) {
++    Frame f(W, H);
++    std::vector<Tap> tx(static_cast<size_t>(vw)), ty(static_cast<size_t>(vh));
++    // As the shader: a frame larger than the viewport on either axis is drawn bilinear on both.
++    const bool smooth = pic.sharp || fw > vw || fh > vh;
++    for (int i = 0; i < vw; i++) tx[static_cast<size_t>(i)] = tapOf(i, fw, vw, smooth);
++    for (int i = 0; i < vh; i++) ty[static_cast<size_t>(i)] = tapOf(i, fh, vh, smooth);
++    // The digits of a line, an inset for each edge.
++    auto line = [&](int edge, int len, int inset) {
++        std::vector<int> d(static_cast<size_t>(std::max(len, 0)));
++        for (int t = 0; t * TGB_TILE < len; t++) {
++            for (int k = 0; k < TGB_TILE && t * TGB_TILE + k < len; k++) {
++                const int i = t * TGB_TILE + k;
++                // Only a whole tile's digits need the check: one call gives the tile when it's cut.
++                d[static_cast<size_t>(i)] = tgb_encode_digit(fw, fh, vw, vh, edge, i, len, inset);
++            }
++        }
++        return d;
++    };
++    // The viewport's edges, or the window's first row and column where the viewport runs past them.
++    const int topRow = y0 >= 0 ? 0 : (2 * -y0 < vh ? -y0 : -1);
++    const int lowRow = y0 < 0 && 2 * -y0 >= vh ? -y0 : -1;
++    const int leftCol = x0 >= 0 ? 0 : (2 * -x0 < vw ? -x0 : -1);
++    const int rightCol = x0 < 0 && 2 * -x0 >= vw ? -x0 : -1;
++    std::vector<std::pair<int, std::vector<int>>> rows, cols;
++    rows.emplace_back(0, line(0, vw, 0));
++    rows.emplace_back(vh - 1, line(1, vw, 0));
++    if (topRow > 0) rows.emplace_back(topRow, line(0, vw, topRow));
++    if (lowRow > 0 && lowRow < vh - 1) rows.emplace_back(lowRow, line(1, vw, vh - 1 - lowRow));
++    cols.emplace_back(0, line(2, vh - 2, 0));
++    cols.emplace_back(vw - 1, line(3, vh - 2, 0));
++    if (leftCol > 0) cols.emplace_back(leftCol, line(2, vh - 2, leftCol));
++    if (rightCol > 0 && rightCol < vw - 1) cols.emplace_back(rightCol, line(3, vh - 2, vw - 1 - rightCol));
++    for (int y = std::max(0, y0); y < std::min(H, y0 + vh); y++) {
++        const int py = y - y0;
++        const std::vector<int>* row = nullptr;
++        for (const auto& r : rows) if (r.first == py && !row) row = &r.second;
++        for (int x = std::max(0, x0); x < std::min(W, x0 + vw); x++) {
++            const int px = x - x0;
++            uint8_t* p = f.at(x, y);
++            if (row) {
++                writeDigit(p, (*row)[static_cast<size_t>(px)]);
++                continue;
++            }
++            const std::vector<int>* col = nullptr;
++            for (const auto& c : cols) if (c.first == px && !col) col = &c.second;
++            if (col) {
++                writeDigit(p, (*col)[static_cast<size_t>(py - 1)]);
++                continue;
++            }
++            if (pic.flat) {
++                p[0] = 90; p[1] = 120; p[2] = 200;
++                continue;
++            }
++            if (pic.coarse) {
++                if (x > 0 && px > 1 && (px & 7) && digitOf(p - 4) < 0) {
++                    std::memcpy(p, p - 4, 4);
++                } else {
++                    float c[3];
++                    colourOf(pic, seed, px >> 3, py >> 3, c);
++                    for (int i = 0; i < 3; i++) p[i] = static_cast<uint8_t>(c[i]);
++                }
++                continue;
++            }
++            const Tap& u = tx[static_cast<size_t>(px)];
++            const Tap& v = ty[static_cast<size_t>(py)];
++            float c[4][3];
++            colourOf(pic, seed, u.a, v.a, c[0]);
++            if (u.t > 0 || v.t > 0) {
++                colourOf(pic, seed, u.b, v.a, c[1]);
++                colourOf(pic, seed, u.a, v.b, c[2]);
++                colourOf(pic, seed, u.b, v.b, c[3]);
++                const float s = static_cast<float>(u.t), t = static_cast<float>(v.t);
++                for (int i = 0; i < 3; i++) {
++                    c[0][i] = (1 - t) * ((1 - s) * c[0][i] + s * c[1][i]) + t * ((1 - s) * c[2][i] + s * c[3][i]);
++                }
++            }
++            for (int i = 0; i < 3; i++) p[i] = static_cast<uint8_t>(c[0][i] + 0.5f);
++        }
++    }
++    return f;
++}
++
++// Pictures that differ, taken in turn, so that a long run doesn't draw each of its frames.
++struct Pool {
++    std::vector<Frame> frames;
++    size_t next = 0;
++    Pool(int fw, int fh, const Pic& pic, uint32_t seed, int n = 6) {
++        for (int i = 0; i < n; i++) {
++            frames.push_back(bordered(0, 90, 720, 540, fw, fh, seed + static_cast<uint32_t>(i), 720, 720, pic));
++        }
++    }
++    const Frame& take() { return frames[next++ % frames.size()]; }
++};
++
++// Hides ring pixels (a bright overlay) except where keep(x, y).
++void hide(Frame& f, const std::function<bool(int, int)>& keep) {
++    for (int y = 0; y < f.h; y++) {
++        for (int x = 0; x < f.w; x++) {
++            uint8_t* p = f.at(x, y);
++            if (digitOf(p) >= 0 && !keep(x, y)) p[0] = p[1] = p[2] = 200;
++        }
++    }
++}
++
++void hideAll(Frame& f) {
++    hide(f, [](int, int) { return false; });
++}
++
++// The shader's output turned clockwise by r * 90 degrees after it (as RetroArch turns vertical games),
++// placed at (bx, by) in a W * H buffer.
++Frame turned(int r, int bx, int by, int vw, int vh, int fw, int fh, int W = 720, int H = 720) {
++    const Frame s = bordered(0, 0, vw, vh, fw, fh, 5, vw, vh);
++    Frame f(W, H);
++    for (int v = 0; v < vh; v++) {
++        for (int u = 0; u < vw; u++) {
++            const int x = r == 0 ? u : r == 1 ? vh - 1 - v : r == 2 ? vw - 1 - u : v;
++            const int y = r == 0 ? v : r == 1 ? u : r == 2 ? vh - 1 - v : vw - 1 - u;
++            std::memcpy(f.at(bx + x, by + y), s.at(u, v), 4);
++        }
++    }
++    return f;
++}
++
++Frame mirrored(const Frame& f, bool vertical) {
++    Frame m(f.w, f.h);
++    for (int y = 0; y < f.h; y++) {
++        for (int x = 0; x < f.w; x++) {
++            std::memcpy(m.at(x, y), f.at(vertical ? x : f.w - 1 - x, vertical ? f.h - 1 - y : y), 4);
++        }
++    }
++    return m;
++}
++
++// The whole buffer turned clockwise a quarter: (x, y) -> (H - 1 - y, x).
++Frame turnedBuffer(const Frame& f) {
++    Frame r(f.h, f.w);
++    for (int y = 0; y < f.h; y++) {
++        for (int x = 0; x < f.w; x++) std::memcpy(r.at(f.h - 1 - y, x), f.at(x, y), 4);
++    }
++    return r;
++}
++
++// --- The caller ----------------------------------------------------------------------------------
++
++int linesOf(const tgb_plan& p) {
++    int n = 0;
++    for (int r = 0; r < p.run_count; r++) n += p.run[r].count;
++    return n;
++}
++
++int linesOf(const tgb_plan& p, tgb_role role) {
++    int n = 0;
++    for (int r = 0; r < p.run_count; r++) n += p.run[r].role == role ? p.run[r].count : 0;
++    return n;
++}
++
++// What the line pass draws: the plan's lines, a slot each.
++std::vector<uint8_t> cut(const Frame& f, const tgb_plan& p) {
++    const size_t bytes = 4 * static_cast<size_t>(std::max(f.w, f.h));
++    std::vector<uint8_t> out(bytes * static_cast<size_t>(linesOf(p)), 0);
++    size_t slot = 0;
++    for (int r = 0; r < p.run_count; r++) {
++        for (int k = 0; k < p.run[r].count; k++, slot++) {
++            const int at = p.run[r].first + k * p.run[r].step;
++            uint8_t* o = &out[slot * bytes];
++            if (p.run[r].columns) {
++                for (int y = 0; y < f.h; y++) std::memcpy(o + 4 * y, f.at(at, y), 4);
++            } else {
++                std::memcpy(o, f.at(0, at), 4 * static_cast<size_t>(f.w));
++            }
++        }
++    }
++    return out;
++}
++
++// The render thread and the worker: an answer arrives before the composition `latency` after the one
++// that issued it (0: at once).
++struct Sim {
++    tgb_reader r;
++    tgb_pace pace = {0, 0, 0};
++    int latency;
++    long composition = 0;
++    int newFrames = 0, issues = 0, detector = 0, changes = 0, most = 0;
++    struct Flight {
++        long due;
++        tgb_plan plan;
++        std::vector<uint8_t> pixels;
++        size_t bytes;
++    };
++    std::deque<Flight> flight;
++
++    explicit Sim(int w = 720, int h = 720, int latency_ = 2) : latency(latency_) { tgb_init(&r, w, h); }
++
++    void deliver() {
++        while (!flight.empty() && flight.front().due <= composition) {
++            const Flight f = std::move(flight.front());
++            flight.pop_front();
++            changes += tgb_push(&r, &f.plan, f.pixels.data(), f.bytes);
++        }
++    }
++    int step(const Frame& f, bool newFrame = true) {
++        deliver();
++        const tgb_plan plan = *tgb_plan_of(&r);
++        const size_t cap = plan.every ? 3 : 1;
++        const int bits = tgb_due(&pace, &plan, newFrame, flight.size() < cap);
++        if (bits & TGB_DUE_LINES) {
++            issues++;
++            most = std::max(most, linesOf(plan));
++            flight.push_back({composition + latency, plan, cut(f, plan), 4 * static_cast<size_t>(std::max(f.w, f.h))});
++        }
++        newFrames += newFrame;
++        detector += (bits & TGB_DUE_DETECTOR) != 0;
++        if (latency == 0) deliver();
++        composition++;
++        return bits;
++    }
++    void steps(const Frame& f, int n) {
++        for (int i = 0; i < n; i++) step(f);
++    }
++    // Frames until the reader is in a state, at most `limit`; -1: never.
++    int until(const Frame& f, tgb_state want, int limit) {
++        for (int i = 0; i <= limit; i++) {
++            if (tgb_state_of(&r) == want) return i;
++            if (i < limit) step(f);
++        }
++        return -1;
++    }
++    const tgb_border& border() const { return *tgb_border_of(&r); }
++    const tgb_plan& plan() const { return *tgb_plan_of(&r); }
++    tgb_state state() const { return tgb_state_of(&r); }
++    bool is(int x, int y, int w, int h, int fw, int fh) const {
++        const tgb_border& b = border();
++        return b.valid && b.x == x && b.y == y && b.width == w && b.height == h && b.frame_width == fw &&
++                b.frame_height == fh;
++    }
++    std::string text() const {
++        static const char* const kStates[] = {"search", "read", "held", "lost"};
++        const tgb_border& b = border();
++        char s[240];
++        std::snprintf(s, sizeof(s),
++                      "%s valid %d at %d,%d %dx%d frame %dx%d turn %d mirrored %d x %dx/%d%s y %dx/%d%s, %d tiles %d "
++                      "conflicting", kStates[state()], b.valid, b.x, b.y, b.width, b.height, b.frame_width,
++                      b.frame_height, b.rotation, b.mirrored, b.mx.factor, b.mx.phase, b.mx.decided ? "" : "?",
++                      b.my.factor, b.my.phase, b.my.decided ? "" : "?", b.tiles, b.conflicting);
++        return s;
++    }
++};
++
++// A reader that holds the frame's border.
++Sim holding(const Frame& f, int latency = 2) {
++    Sim s(f.w, f.h, latency);
++    s.until(f, TGB_HELD, 60);
++    s.steps(f, 12);
++    return s;
++}
++
++// --- The format ----------------------------------------------------------------------------------
++
++TEST(ThimsyGridBorder, EncodedTiles) {
++    // A tile by hand: sync, sizes least digit first, edge, tile, inset, check.
++    int32_t d[TGB_TILE];
++    for (int k = 0; k < TGB_TILE; k++) d[k] = tgb_encode_digit(256, 240, 720, 593, 1, 2 * TGB_TILE + k, 720, 0);
++    const int want[TGB_SYNC + 28 + 1 + 5 + 7] = {3, 0, 3, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 3, 3, 0, 0, 0, 0, 0, 1,
++                                                 3, 2, 0, 0, 1, 0, 1, 1, 2, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0,
++                                                 0, 0, 0};
++    for (int k = 0; k < TGB_SYNC + TGB_DATA; k++) EXPECT_EQ(d[k], want[k]) << "digit " << k;
++    uint32_t check = 0;
++    for (int i = 0; i < 8; i++) check |= static_cast<uint32_t>(d[TGB_SYNC + TGB_DATA + i]) << (2 * i);
++    EXPECT_EQ(check, tgb_check(&d[TGB_SYNC]));
++    // The last tile, cut short, is 0s; an inset is in the data.
++    EXPECT_EQ(tgb_encode_digit(256, 240, 720, 593, 1, 13 * TGB_TILE, 720, 0), 0);
++    EXPECT_EQ(tgb_encode_digit(256, 240, 720, 593, 0, TGB_SYNC + 34, 720, 7), 3);
++    EXPECT_EQ(tgb_encode_digit(256, 240, 720, 593, 0, TGB_SYNC + 35, 720, 7), 1);
++}
++
++TEST(ThimsyGridBorder, RingBytesSurviveEveryBufferFormat) {
++    // As the line pass does it: read the stored value, multiply by 255 and round.
++    for (int k = 0; k < 256; k++) {
++        const float unorm8 = static_cast<float>(k) / 255.0f;
++        int e = 0;
++        const float mantissa = std::frexp(unorm8, &e);
++        const float half = std::ldexp(std::round(std::ldexp(mantissa, 11)), e - 11);
++        EXPECT_EQ(static_cast<int>(std::floor(unorm8 * 255.0f + 0.5f)), k);
++        EXPECT_EQ(static_cast<int>(std::floor(half * 255.0f + 0.5f)), k);
++    }
++    for (int k = 0; k <= 4; k++) {
++        const float ten = std::round(1023.0f * static_cast<float>(k) / 255.0f) / 1023.0f;
++        EXPECT_EQ(static_cast<int>(std::floor(ten * 255.0f + 0.5f)), k);
++    }
++}
++
++TEST(ThimsyGridBorder, OnlyTheExactColoursAreARing) {
++    const Frame ring = bordered(0, 64, 720, 593, 256, 240);
++    struct C { int dr, dg, db; const char* what; } cs[] = {
++            {1, 0, 0, "red one up"}, {0, 1, 0, "green one up"}, {0, 0, 1, "blue one up"},
++            {0, 0, -1, "blue lost, as a 565 buffer loses it"}, {3, 3, 3, "blended with the picture"}};
++    for (const C& c : cs) {
++        Frame f = ring;
++        for (int y = 0; y < f.h; y++) {
++            for (int x = 0; x < f.w; x++) {
++                uint8_t* p = f.at(x, y);
++                if (digitOf(p) < 0) continue;
++                p[0] = static_cast<uint8_t>(p[0] + c.dr);
++                p[1] = static_cast<uint8_t>(p[1] + c.dg);
++                p[2] = static_cast<uint8_t>(p[2] + c.db);
++            }
++        }
++        Sim s;
++        s.steps(f, 80);
++        EXPECT_FALSE(s.border().valid) << c.what << ": " << s.text();
++    }
++}
++
++// --- Finding a ring ------------------------------------------------------------------------------
++
++struct Layout {
++    int W, H, x, y, w, h, fw, fh;
++    const char* what;
++};
++const Layout kLayouts[] = {
++        {720, 720, 0, 64, 720, 593, 256, 240, "PCE, core aspect"},
++        {720, 720, 0, 90, 720, 540, 256, 240, "PCE, 4:3"},
++        {720, 720, 68, 120, 584, 480, 256, 240, "PCE, integer rows"},
++        {720, 720, 0, 0, 720, 720, 320, 224, "the whole screen"},
++        {720, 720, 40, 0, 640, 720, 640, 480, "pillarbox"},
++        {720, 720, 0, 129, 720, 463, 224, 144, "WonderSwan"},
++        {720, 720, 0, 18, 720, 684, 160, 152, "Neo Geo Pocket"},
++        {720, 720, 0, 0, 720, 720, 4095, 4095, "a large frame"},
++        {720, 720, 280, 288, 160, 144, 160, 144, "a Game Boy at 1x"},
++        {640, 480, 0, 0, 640, 480, 320, 240, "an H700 panel"},
++        {1920, 1080, 240, 0, 1440, 1080, 256, 224, "a 1080p monitor"},
++        {2560, 1440, 320, 0, 1920, 1440, 256, 240, "a 1440p monitor"},
++        {3840, 2160, 480, 0, 2880, 2160, 320, 224, "a 4K monitor, Genesis"},
++        {3840, 2160, 0, 0, 3840, 2160, 3840, 2160, "a 4K monitor, 84 tiles a row"},
++};
++
++TEST(ThimsyGridBorder, FindsEveryLayout) {
++    for (const Layout& l : kLayouts) {
++        SCOPED_TRACE(l.what);
++        const Frame f = bordered(l.x, l.y, l.w, l.h, l.fw, l.fh, 3, l.W, l.H);
++        for (int latency : {0, 2}) {
++            Sim s(l.W, l.H, latency);
++            const int phases = s.r.phases;
++            const int frames = s.until(f, TGB_HELD, 200);
++            EXPECT_TRUE(s.is(l.x, l.y, l.w, l.h, l.fw, l.fh)) << s.text();
++            EXPECT_EQ(s.border().conflicting, 0);
++            EXPECT_EQ(s.border().rotation, 0);
++            EXPECT_EQ(s.border().mirrored, 0);
++            // A phase and its answer, then a read or two.
++            EXPECT_LE(frames, (phases + 2) * (latency + 1)) << "latency " << latency;
++            EXPECT_LE(s.most, TGB_MAX_LINES);
++            // A ring taller or wider than the first phase's spacing is found by the first phase.
++            if (std::max(l.w, l.h) > TGB_TILE * phases) EXPECT_LE(frames, 3 * (latency + 1));
++        }
++    }
++}
++
++TEST(ThimsyGridBorder, ProbePhasesCoverEveryTile) {
++    const int sizes[][2] = {{720, 720}, {640, 480}, {1920, 1080}, {2560, 1440}, {3840, 2160}, {53, 53}, {4096, 4096}, {4096, 53}};
++    const int phases[] = {5, 5, 7, 10, 15, 5, 20, 10};
++    for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
++        const int w = sizes[i][0], h = sizes[i][1];
++        SCOPED_TRACE(w);
++        Sim s(w, h, 0);
++        const Frame empty(w, h);
++        EXPECT_EQ(s.r.phases, phases[i]);
++        std::set<int> rows, columns;
++        for (int p = 0; p < s.r.phases; p++) {
++            const tgb_plan plan = s.plan();
++            EXPECT_LE(linesOf(plan), 9);
++            EXPECT_EQ(linesOf(plan, TGB_PROBE), linesOf(plan));
++            for (int r = 0; r < plan.run_count; r++) {
++                for (int k = 0; k < plan.run[r].count; k++) {
++                    (plan.run[r].columns ? columns : rows).insert(plan.run[r].first + k * plan.run[r].step);
++                }
++            }
++            s.step(empty);
++        }
++        for (int at = 0; at + TGB_TILE <= w; at++) {
++            const auto it = columns.lower_bound(at);
++            ASSERT_TRUE(it != columns.end() && *it < at + TGB_TILE) << "no column in " << at << "..." << at + TGB_TILE;
++        }
++        for (int at = 0; at + TGB_TILE <= h; at++) {
++            const auto it = rows.lower_bound(at);
++            ASSERT_TRUE(it != rows.end() && *it < at + TGB_TILE) << "no row in " << at << "..." << at + TGB_TILE;
++        }
++        EXPECT_EQ(static_cast<int>(columns.size()), (w - 27) / TGB_TILE + 1);
++        EXPECT_LT(*columns.rbegin(), w);
++        EXPECT_LT(*rows.rbegin(), h);
++    }
++}
++
++TEST(ThimsyGridBorder, OffForBuffersItCannotRead) {
++    const int sizes[][2] = {{52, 720}, {720, 52}, {4097, 100}, {100, 4097}, {0, 0}};
++    for (const auto& z : sizes) {
++        tgb_plan p;
++        tgb_first_plan(z[0], z[1], &p);
++        EXPECT_EQ(p.serial, 0u);
++        EXPECT_EQ(p.run_count, 0);
++        tgb_pace pace = {0, 0, 0};
++        EXPECT_EQ(tgb_due(&pace, &p, 1, 1), TGB_DUE_DETECTOR);
++        EXPECT_EQ(tgb_due(&pace, &p, 0, 1), 0);
++        Sim s(z[0], z[1]);
++        EXPECT_EQ(s.plan().serial, 0u);
++        EXPECT_EQ(tgb_set_use(&s.r, TGB_USE_CHECK_NOW), 0);
++    }
++    // The first plan is the one a new reader starts with.
++    tgb_plan p;
++    tgb_first_plan(720, 720, &p);
++    Sim s;
++    EXPECT_EQ(std::memcmp(&p, &s.plan(), sizeof(p)), 0);
++    EXPECT_EQ(linesOf(p), 6);
++    EXPECT_EQ(p.detector, 1);
++}
++
++TEST(ThimsyGridBorder, SearchSlowsDown) {
++    // No ring: the first phases back to back, then every 8th frame until 64, then every 32nd; the
++    // detector runs on every frame.
++    Sim s(720, 720, 0);
++    Frame f(720, 720);
++    std::vector<int> at;
++    for (int i = 0; i < 400; i++) {
++        const int bits = s.step(f);
++        if (bits & TGB_DUE_LINES) at.push_back(i);
++        EXPECT_TRUE(bits & TGB_DUE_DETECTOR);
++    }
++    const std::vector<int> first(at.begin(), at.begin() + 7);
++    EXPECT_TRUE((first == std::vector<int>{0, 1, 2, 3, 4, 12, 20}));
++    for (size_t i = 13; i < at.size(); i++) EXPECT_EQ(at[i] - at[i - 1], 32);
++    EXPECT_LE(at.size(), 24u);
++    EXPECT_EQ(s.most, 6);
++}
++
++// A set of lines alone, in the picture with the PCE layout: what a fresh reader finds, and whether one
++// that holds the border keeps it.
++TEST(ThimsyGridBorder, PartsOfTheRing) {
++    const int x0 = 0, y0 = 64, vw = 720, vh = 593, x1 = 719, y1 = 656;
++    struct M {
++        const char* what;
++        std::function<bool(int, int)> keep;
++        bool found, kept;
++    } ms[] = {
++            {"only the top row", [&](int, int y) { return y == y0; }, false, true},
++            {"only the bottom row", [&](int, int y) { return y == y1; }, false, true},
++            {"only the left column", [&](int x, int y) { return x == x0 && y != y0 && y != y1; }, false, true},
++            {"bottom row and lower corners hidden", [&](int, int y) { return y <= y1 - 60; }, true, true},
++            {"one tile window of the top row", [&](int x, int y) { return y == y0 && x >= 265 && x < 320; }, false, true},
++            {"one tile window of the right column", [&](int x, int y) { return x == x1 && y >= y0 + 212 && y < y0 + 268; }, false, true},
++            {"one tile of the top row and the corners",
++             [&](int x, int y) { return (y == y0 && x >= 265 && x < 320) || ((x == x0 || x == x1) && (y == y0 || y == y1)); }, false, true},
++            {"one tile of the top row, pieces of both columns",
++             [&](int x, int y) { return (y == y0 && x >= 265 && x < 320) || ((x == x0 || x == x1) && y >= y0 + 22 && y < y0 + 74); }, true, true},
++            {"every tile cut in its sizes", [&](int x, int y) { return y == y0 || y == y1 ? x % TGB_TILE != 20 : (y - y0 - 1) % TGB_TILE != 20; }, false, false},
++            {"every tile cut after its sizes", [&](int x, int y) { return y == y0 || y == y1 ? x % TGB_TILE != 40 : (y - y0 - 1) % TGB_TILE != 40; }, false, true},
++            {"one tile's sizes", [&](int x, int y) { return y == y0 && x >= 269 && x < 297; }, false, true},
++            {"one tile's sizes but one digit", [&](int x, int y) { return y == y0 && x >= 269 && x < 296; }, false, false},
++            {"three sides hidden", [&](int x, int) { return x == x1; }, false, true},
++            {"the whole ring hidden", [&](int, int) { return false; }, false, false},
++    };
++    const Frame whole = bordered(x0, y0, vw, vh, 256, 240);
++    for (const M& m : ms) {
++        SCOPED_TRACE(m.what);
++        Frame f = whole;
++        hide(f, m.keep);
++        Sim fresh;
++        fresh.steps(f, 120);
++        EXPECT_EQ(fresh.border().valid != 0, m.found) << fresh.text();
++        if (m.found) EXPECT_TRUE(fresh.is(x0, y0, vw, vh, 256, 240)) << fresh.text();
++        Sim held = holding(whole);
++        ASSERT_EQ(held.state(), TGB_HELD);
++        held.steps(f, 40);
++        EXPECT_EQ(held.state() == TGB_HELD, m.kept) << held.text();
++        EXPECT_EQ(held.border().valid != 0, m.kept);
++        if (m.kept) EXPECT_TRUE(held.is(x0, y0, vw, vh, 256, 240)) << held.text();
++    }
++}
++
++TEST(ThimsyGridBorder, TurnedPictures) {
++    for (int r = 0; r < 4; r++) {
++        SCOPED_TRACE(r);
++        const bool odd = r & 1;
++        const int w = odd ? 540 : 720, h = odd ? 720 : 540, bx = odd ? 90 : 0, by = odd ? 0 : 90;
++        const Frame f = turned(r, bx, by, 720, 540, 256, 224);
++        Sim s = holding(f);
++        EXPECT_TRUE(s.is(bx, by, w, h, 256, 224) && s.border().rotation == r && s.border().conflicting == 0) << s.text();
++        tgb_axis x, y;
++        tgb_axis_of(&s.border(), 1, 0, 720, 720, &x);
++        tgb_axis_of(&s.border(), 0, 0, 720, 720, &y);
++        EXPECT_EQ(x.n, odd ? 224 : 256);
++        EXPECT_EQ(y.n, odd ? 256 : 224);
++        // One tile alone fits its mirror too: nothing; a held border stays. With pieces of the two
++        // edges across its line (no whole tile) it's settled, on the second frame.
++        const int x1 = bx + w - 1, y1 = by + h - 1;
++        auto window = [&](int px, int py) { return odd ? px == bx && py >= 300 && py < 420 : py == by && px >= 300 && px < 420; };
++        Frame lone = f, pieces = f;
++        hide(lone, window);
++        hide(pieces, [&](int px, int py) {
++            return window(px, py) || (odd ? (py == by || py == y1) && px >= bx + 22 && px < bx + 74
++                                          : (px == bx || px == x1) && py >= by + 22 && py < by + 74);
++        });
++        s.steps(lone, 40);
++        EXPECT_TRUE(s.state() == TGB_HELD && s.is(bx, by, w, h, 256, 224)) << s.text();
++        Sim a, b;
++        a.steps(lone, 120);
++        EXPECT_FALSE(a.border().valid) << a.text();
++        b.steps(pieces, 120);
++        EXPECT_TRUE(b.is(bx, by, w, h, 256, 224) && b.border().rotation == r) << b.text();
++    }
++    const Frame wide = turned(3, 660, 60, 960, 600, 384, 224, 1920, 1080);
++    Sim s = holding(wide);
++    EXPECT_TRUE(s.is(660, 60, 600, 960, 384, 224) && s.border().rotation == 3) << s.text();
++}
++
++TEST(ThimsyGridBorder, MirroredRings) {
++    // The ring drawn upside down (Joey64, ScummVM): every turn, both mirrors.
++    for (int r = 0; r < 4; r++) {
++        for (int vertical = 0; vertical <= 1; vertical++) {
++            const bool odd = r & 1;
++            const int w = odd ? 540 : 720, h = odd ? 720 : 540, bx = odd ? 90 : 0, by = odd ? 0 : 90;
++            Sim s = holding(mirrored(turned(r, bx, by, 720, 540, 640, 480), vertical));
++            EXPECT_TRUE(s.is(vertical ? bx : 720 - bx - w, vertical ? 720 - by - h : by, w, h, 640, 480) &&
++                        s.border().mirrored && (s.border().rotation & 1) == (r & 1) && s.border().conflicting == 0)
++                    << "turn " << r << " vertical " << vertical << ": " << s.text();
++        }
++    }
++    // A small viewport's lone tile: turned and mirrored placements both fit, with its corners too.
++    // Pieces of both columns settle it.
++    const Frame f = bordered(280, 288, 160, 144, 160, 144);
++    auto tile = [](int x, int y) { return y == 288 && x >= 280 && x < 335; };
++    Frame lone = f, corners = f, little = f, pieces = f;
++    hide(lone, tile);
++    hide(corners, [&](int x, int y) { return tile(x, y) || ((x == 280 || x == 439) && (y == 288 || y == 431)); });
++    // 30 pixels more than its mirror explains: less than a tile's worth, still open.
++    hide(little, [&](int x, int y) { return tile(x, y) || (x == 280 && y >= 310 && y < 340); });
++    hide(pieces, [&](int x, int y) { return tile(x, y) || ((x == 280 || x == 439) && y >= 310 && y < 362); });
++    Sim a, b, c, d;
++    d.steps(little, 200);
++    EXPECT_FALSE(d.border().valid) << d.text();
++    a.steps(lone, 200);
++    b.steps(corners, 200);
++    c.steps(pieces, 200);
++    EXPECT_FALSE(a.border().valid) << a.text();
++    EXPECT_FALSE(b.border().valid) << b.text();
++    EXPECT_TRUE(c.is(280, 288, 160, 144, 160, 144) && !c.border().mirrored) << c.text();
++}
++
++TEST(ThimsyGridBorder, ViewportsPastTheScreen) {
++    struct O { int x, y, w, h; const char* what; } os[] = {
++            {-120, 0, 960, 720, "past left and right"}, {0, -60, 720, 840, "past top and bottom"},
++            {-200, 100, 960, 540, "past the left"}, {0, 100, 960, 540, "past the right"},
++            {0, -200, 720, 800, "past the top"}, {0, 100, 720, 800, "past the bottom"},
++            {-60, -60, 840, 840, "past all four"}, {-300, -200, 1440, 1080, "zoomed 2x past every edge"},
++            {-700, 90, 960, 540, "only its right part in view"}, {-10, -10, 740, 740, "10 pixels past every edge"}};
++    for (const O& o : os) {
++        const Frame f = bordered(o.x, o.y, o.w, o.h, 320, 240, 9);
++        // As GL counts rows (the window's first row is the bottom one) and as Vulkan does.
++        for (int flipped = 0; flipped <= 1; flipped++) {
++            SCOPED_TRACE(std::string(o.what) + (flipped ? ", GL" : ", Vulkan"));
++            const Frame g = flipped ? mirrored(f, true) : f;
++            Sim s(720, 720, 2);
++            EXPECT_GE(s.until(g, TGB_HELD, 60), 0) << s.text();
++            s.steps(g, 60);
++            EXPECT_TRUE(s.state() == TGB_HELD && s.is(o.x, flipped ? 720 - o.y - o.h : o.y, o.w, o.h, 320, 240)) << s.text();
++            EXPECT_EQ(s.border().mirrored, flipped);
++            EXPECT_TRUE(s.border().mx.decided && s.border().mx.factor == 1 && s.border().my.decided && s.border().my.factor == 1)
++                    << s.text();
++            // An overlay over everything but 28 size digits on the window's own first line, whose
++            // tiles carry the inset.
++            if (o.y < 0 && o.x <= 0) {
++                Frame h = g;
++                const int row = flipped ? 719 : 0, tileStart = o.x + ((-o.x + 2 * TGB_TILE) / TGB_TILE) * TGB_TILE;
++                hide(h, [&](int x, int y) { return y == row && x >= tileStart + 4 && x < tileStart + 32; });
++                s.steps(h, 20);
++                EXPECT_EQ(s.state(), TGB_HELD) << s.text();
++            }
++        }
++    }
++}
++
++// Pushes the rows and columns given, as a read's answer to the reader's current plan.
++int pushLines(Sim& s, const Frame& f, const std::vector<int>& rows, const std::vector<int>& columns, bool still) {
++    tgb_plan p;
++    std::memset(&p, 0, sizeof(p));
++    p.serial = s.plan().serial;
++    p.still = still;
++    for (int y : rows) p.run[p.run_count++] = {0, y, 1, 1, TGB_RING};
++    for (int x : columns) p.run[p.run_count++] = {1, x, 1, 1, TGB_RING};
++    const std::vector<uint8_t> px = cut(f, p);
++    return tgb_push(&s.r, &p, px.data(), 4 * static_cast<size_t>(std::max(f.w, f.h)));
++}
++
++// One row tile drawn alone from (x0, y), with the fields given: tiles the shader could and couldn't
++// have drawn.
++TEST(ThimsyGridBorder, TilesTheShaderCouldNotHaveDrawn) {
++    struct T { int y, W, H, tile, inset; bool ok; const char* what; } ts[] = {
++            {90, 720, 540, 2, 0, true, "where the shader draws one"},
++            {90, 120, 540, 2, 0, false, "tile 2 of a 120-pixel edge"},
++            {90, 158, 540, 2, 0, false, "one pixel past its edge's end"},
++            {90, 159, 540, 2, 0, true, "ending on its edge's last pixel"},
++            {300, 720, 540, 2, 50, false, "an inset tile away from the buffer's edge"},
++            {0, 720, 540, 2, 50, true, "an inset tile on the first row"},
++            {0, 720, 540, 2, 270, false, "an inset of half the viewport"},
++            {0, 720, 540, 2, 269, true, "an inset just under half"}};
++    for (const T& t : ts) {
++        Frame f;
++        for (int j = 0; j < TGB_TILE; j++) {
++            writeDigit(f.at(2 * TGB_TILE + j, t.y), tgb_encode_digit(256, 224, t.W, t.H, 0, TGB_TILE * t.tile + j, 16000, t.inset));
++        }
++        // The row alone, handed over as a read's answer: a tile that counts asks for more lines, one
++        // that doesn't leaves the search going.
++        Sim s(720, 720, 0);
++        pushLines(s, f, {t.y}, {}, false);
++        EXPECT_EQ(s.state(), t.ok ? TGB_READ : TGB_SEARCH) << t.what;
++        EXPECT_FALSE(s.border().valid) << t.what;
++        s.steps(f, 60);
++        EXPECT_FALSE(s.border().valid && !t.ok) << t.what << ": " << s.text();
++    }
++}
++
++TEST(ThimsyGridBorder, SingleTileNeedsASecondSighting) {
++    // A lone tile with pieces of both columns (no whole tile in them): its placement is settled, but
++    // it's one tile.
++    Frame lone = bordered(0, 90, 720, 540, 256, 224);
++    hide(lone, [](int x, int y) {
++        return (y == 90 && x >= 2 * TGB_TILE && x < 3 * TGB_TILE) || ((x == 0 || x == 719) && y >= 112 && y < 164);
++    });
++    const Frame none(720, 720);
++    // Seen once, then gone: the reader asks for a new frame's lines and takes nothing.
++    Sim s(720, 720, 0);
++    int guard = 0;
++    while (!s.r.pending.valid && guard++ < 100) s.step(lone);
++    ASSERT_TRUE(s.r.pending.valid);
++    EXPECT_EQ(s.state(), TGB_READ);
++    EXPECT_EQ(s.plan().still, 0);
++    EXPECT_FALSE(s.border().valid);
++    // The same picture composed again doesn't count.
++    EXPECT_EQ(s.step(lone, false), 0);
++    EXPECT_FALSE(s.border().valid);
++    s.step(none);
++    EXPECT_FALSE(s.border().valid);
++    EXPECT_FALSE(s.r.pending.valid);
++    EXPECT_EQ(s.state(), TGB_SEARCH);
++    // Seen on two frames running: taken.
++    guard = 0;
++    while (!s.r.pending.valid && guard++ < 100) s.step(lone);
++    s.step(lone);
++    EXPECT_TRUE(s.state() == TGB_HELD && s.is(0, 90, 720, 540, 256, 224)) << s.text();
++    // A readback that may show the same picture isn't a second sighting.
++    Sim v(720, 720, 0);
++    const std::vector<int> rows = {90, 629}, columns = {0, 719};
++    EXPECT_EQ(pushLines(v, lone, rows, columns, false), 1);
++    EXPECT_EQ(v.state(), TGB_READ);
++    pushLines(v, lone, rows, columns, true);
++    EXPECT_FALSE(v.border().valid) << v.text();
++    pushLines(v, lone, rows, columns, false);
++    EXPECT_TRUE(v.is(0, 90, 720, 540, 256, 224)) << v.text();
++    // One different tile, once: the held border stays; on two frames running it's taken.
++    const Frame full = bordered(0, 64, 720, 593, 256, 240);
++    Frame other = bordered(0, 64, 720, 593, 320, 224);
++    hide(other, [](int x, int y) { return (y == 64 && x >= 2 * TGB_TILE && x < 3 * TGB_TILE) || ((x == 0 || x == 719) && y >= 86 && y < 138); });
++    Sim u = holding(full, 0);
++    u.step(other);
++    EXPECT_TRUE(u.is(0, 64, 720, 593, 256, 240)) << u.text();
++    u.step(full);
++    u.step(other);
++    EXPECT_TRUE(u.is(0, 64, 720, 593, 256, 240)) << u.text();
++    u.step(other);
++    EXPECT_TRUE(u.state() == TGB_HELD && u.is(0, 64, 720, 593, 320, 224)) << u.text();
++}
++
++TEST(ThimsyGridBorder, ThreeReadsThenTheSearchGoesOn) {
++    // One line of the ring: every read is tied.
++    Frame f = bordered(0, 64, 720, 593, 256, 240);
++    hide(f, [](int, int y) { return y == 64; });
++    Sim s(720, 720, 0);
++    int run = 0, longest = 0;
++    for (int i = 0; i < 400; i++) {
++        s.step(f);
++        run = s.state() == TGB_READ ? run + 1 : 0;
++        longest = std::max(longest, run);
++        ASSERT_FALSE(s.border().valid);
++        ASSERT_EQ(s.plan().detector, 1);
++    }
++    EXPECT_LE(longest, 3);
++    // It goes on at its own pace: not a read on every frame.
++    EXPECT_LE(s.issues, 400 / 4);
++}
++
++TEST(ThimsyGridBorder, TwoRingsAreNone) {
++    // Two DS screens, a ring each, one above the other and side by side.
++    for (int beside = 0; beside <= 1; beside++) {
++        Frame f(720, 720);
++        for (int i = 0; i < 2; i++) {
++            const int x = beside ? 360 * i : 120, y = beside ? 200 : 360 * i;
++            const Frame one = bordered(x, y, beside ? 360 : 480, beside ? 270 : 360, 256, 192, 3);
++            for (size_t k = 0; k < f.px.size(); k += 4) {
++                if (one.px[k] | one.px[k + 1] | one.px[k + 2]) std::memcpy(&f.px[k], &one.px[k], 4);
++            }
++        }
++        for (int latency : {0, 1, 2}) {
++            Sim s(720, 720, latency);
++            for (int i = 0; i < 300; i++) {
++                s.step(f);
++                ASSERT_FALSE(s.border().valid) << "beside " << beside << ": " << s.text();
++            }
++        }
++    }
++}
++
++TEST(ThimsyGridBorder, AMajorityDoesNotOutvoteAnotherRing) {
++    // A wide ring and a small one, all their lines in one readback: 13 tiles a row against 5.
++    Frame f = bordered(0, 0, 720, 300, 320, 240, 3);
++    const Frame small = bordered(200, 400, 300, 250, 256, 192, 3);
++    for (int y = 400; y < 650; y++) std::memcpy(f.at(200, y), small.at(200, y), 4 * 300);
++    Sim s(720, 720, 0), one(720, 720, 0), fakes(720, 720, 0), few(720, 720, 0);
++    pushLines(s, f, {0, 299, 400, 649}, {0, 719, 200, 499}, false);
++    EXPECT_FALSE(s.border().valid) << s.text();
++    // One tile that says something else doesn't stop a ring; eight, each its own viewport, are more
++    // placements than are told apart.
++    pushLines(one, f, {0, 299}, {0, 719}, false);
++    EXPECT_TRUE(one.is(0, 0, 720, 300, 320, 240)) << one.text();
++    for (int n : {1, 8}) {
++        Frame g = bordered(0, 0, 720, 300, 320, 240, 3);
++        for (int t = 0; t < n; t++) {
++            for (int k = 0; k < TGB_TILE; k++) {
++                writeDigit(g.at(t * TGB_TILE + k, 500), tgb_encode_digit(256, 224, 700 + t, 600, 0, t * TGB_TILE + k, 700 + t, 0));
++            }
++        }
++        Sim& w = n == 1 ? few : fakes;
++        pushLines(w, g, {0, 299, 500}, {0, 719}, false);
++        EXPECT_EQ(w.border().valid, n == 1) << w.text();
++        EXPECT_EQ(w.border().conflicting, n == 1);
++    }
++}
++
++TEST(ThimsyGridBorder, ManyFakeTilesAreNone) {
++    // Tiles that pass their check, each of another viewport: more placements than are told apart, and
++    // with each viewport's tiles in pairs.
++    for (int pairs = 0; pairs <= 1; pairs++) {
++        Frame f;
++        for (int row = 0; row < 4; row++) {
++            for (int t = 0; t < 13; t++) {
++                const int id = pairs ? (row / 2) * 13 + t : row * 13 + t;
++                for (int k = 0; k < TGB_TILE; k++) {
++                    writeDigit(f.at(t * TGB_TILE + k, 100 + 150 * row),
++                               tgb_encode_digit(256, 224, 700 + id, 600, row & 1, t * TGB_TILE + k, 700 + id, 0));
++                }
++            }
++        }
++        for (int latency : {0, 2}) {
++            Sim s(720, 720, latency);
++            for (int i = 0; i < 200; i++) {
++                s.step(f);
++                ASSERT_FALSE(s.border().valid) << s.text();
++            }
++        }
++    }
++}
++
++TEST(ThimsyGridBorder, PicturesWithoutARing) {
++    std::mt19937 rng(7);
++    struct K { const char* what; std::function<void(Frame&)> fill; } ks[] = {
++            {"random colours", [&](Frame& f) { for (auto& v : f.px) v = static_cast<uint8_t>(rng()); }},
++            {"near-black noise", [&](Frame& f) {
++                 for (size_t i = 0; i < f.px.size(); i += 4) {
++                     f.px[i] = static_cast<uint8_t>(rng() % 5);
++                     f.px[i + 1] = static_cast<uint8_t>(rng() % 2);
++                     f.px[i + 2] = static_cast<uint8_t>(rng() % 3);
++                 }
++             }},
++            {"random ring digits, a sync on every tile", [&](Frame& f) {
++                 for (int y = 0; y < f.h; y++) {
++                     for (int x = 0; x < f.w; x++) {
++                         const int k = x % TGB_TILE;
++                         writeDigit(f.at(x, y), k < 4 ? (k & 1 ? 0 : 3) : static_cast<int>(rng() % 4));
++                     }
++                 }
++             }},
++            {"a flat (1, 0, 1) screen", [&](Frame& f) { for (int i = 0; i < f.w * f.h; i++) writeDigit(&f.px[4 * static_cast<size_t>(i)], 0); }}};
++    for (const K& k : ks) {
++        SCOPED_TRACE(k.what);
++        Sim s;
++        for (int i = 0; i < 12; i++) {
++            Frame f;
++            k.fill(f);
++            s.steps(f, 6);
++            EXPECT_FALSE(s.border().valid) << s.text();
++        }
++    }
++}
++
++TEST(ThimsyGridBorder, RingColouredLinesOnlyDelayTheSearch) {
++    // Eight busy lines each way, all ring colours, nearer the buffer's edge than the ring and crossed
++    // by every probe line.
++    Frame f = bordered(100, 100, 520, 520, 256, 224);
++    std::mt19937 rng(5);
++    for (int i = 0; i < 8; i++) {
++        for (int k = 0; k < 720; k++) {
++            writeDigit(f.at(k, 3 + 9 * i), static_cast<int>(rng() % 4));
++            writeDigit(f.at(3 + 9 * i, k), static_cast<int>(rng() % 4));
++        }
++    }
++    Sim s;
++    const int frames = s.until(f, TGB_HELD, 400);
++    EXPECT_GE(frames, 0) << s.text();
++    EXPECT_LE(frames, 60);
++    EXPECT_TRUE(s.is(100, 100, 520, 520, 256, 224)) << s.text();
++}
++
++// --- Holding -------------------------------------------------------------------------------------
++
++TEST(ThimsyGridBorder, HeldPlanReadsTheRingAndNothingElse) {
++    const Frame f = bordered(0, 64, 720, 593, 256, 240);
++    Sim s = holding(f);
++    const tgb_plan p = s.plan();
++    EXPECT_EQ(linesOf(p), 4);
++    EXPECT_EQ(p.run_count, 2);
++    EXPECT_EQ(p.every, 1);
++    EXPECT_EQ(p.detector, 0);
++    EXPECT_TRUE(p.run[0].columns == 0 && p.run[0].first == 64 && p.run[0].step == 592 && p.run[0].count == 2);
++    EXPECT_TRUE(p.run[1].columns == 1 && p.run[1].first == 0 && p.run[1].step == 719 && p.run[1].count == 2);
++    // The detector stays off, the ring is looked at on every frame, and the whole measurement comes
++    // back about every 29th.
++    int detector = 0, lines = 0, issues = 0, changes = s.changes;
++    for (int i = 0; i < 290; i++) {
++        const int n = linesOf(s.plan());
++        const int bits = s.step(f);
++        detector += (bits & TGB_DUE_DETECTOR) != 0;
++        issues += (bits & TGB_DUE_LINES) != 0;
++        lines += (bits & TGB_DUE_LINES) ? n : 0;
++    }
++    EXPECT_EQ(detector, 0);
++    EXPECT_EQ(issues, 290);
++    EXPECT_LE(lines, 290 * 4 + 10 * 4 * 20);
++    EXPECT_GT(s.changes, changes);
++    EXPECT_EQ(s.state(), TGB_HELD);
++}
++
++TEST(ThimsyGridBorder, AFlatRingColouredAreaIsNotTheRing) {
++    // The cut tiles at the edges' ends are 0s: a flat (1, 0, 1) screen shows all of those.
++    for (int fw : {256, 1024, 4096}) {  // sizes whose low digits are 0 too
++        const Frame f = bordered(0, 64, 720, 593, fw, 1024);
++        Sim s = holding(f);
++        ASSERT_EQ(s.state(), TGB_HELD);
++        Frame flat;
++        for (int i = 0; i < 720 * 720; i++) writeDigit(&flat.px[4 * static_cast<size_t>(i)], 0);
++        s.steps(flat, 12);
++        EXPECT_FALSE(s.border().valid) << s.text();
++    }
++}
++
++TEST(ThimsyGridBorder, AnotherFrameSizeIsNotStillThere) {
++    // 27 pixels of a tile are the same for the old and the new frame size (sync and viewport): not
++    // enough to keep the old one.
++    const Frame before = bordered(0, 90, 720, 540, 320, 240);
++    Frame after = bordered(0, 90, 720, 540, 320, 224);
++    hide(after, [](int x, int y) { return y == 90 && x >= 2 * TGB_TILE + 18 && x < 2 * TGB_TILE + 45; });
++    Sim s = holding(before);
++    s.steps(after, 12);
++    EXPECT_FALSE(s.border().valid) << s.text();
++    // Whole frame heights whose tiles are nearly alike.
++    Frame close = bordered(0, 90, 720, 540, 320, 241);
++    Sim t = holding(before);
++    t.steps(close, 8);
++    EXPECT_TRUE(t.is(0, 90, 720, 540, 320, 241)) << t.text();
++}
++
++TEST(ThimsyGridBorder, GoneForThreeFrames) {
++    const Frame f = bordered(0, 64, 720, 593, 256, 240);
++    Frame menu = f;
++    hideAll(menu);
++    for (int gone = 1; gone <= 4; gone++) {
++        SCOPED_TRACE(gone);
++        Sim s = holding(f, 0);
++        for (int i = 0; i < gone; i++) {
++            s.step(menu);
++            EXPECT_EQ(s.state(), i < 2 ? TGB_LOST : TGB_SEARCH);
++            EXPECT_EQ(s.border().valid, i < 2);
++            EXPECT_EQ(s.plan().detector, 1);
++        }
++        s.step(f);
++        EXPECT_TRUE(s.state() == TGB_HELD && s.is(0, 64, 720, 593, 256, 240)) << s.text();
++        s.step(f);
++        EXPECT_EQ(s.plan().detector, 0);
++    }
++    // With readbacks in flight: dropped by the checks already under way.
++    Sim s = holding(f, 2);
++    int frames = 0;
++    while (s.border().valid && frames < 20) {
++        s.step(menu);
++        frames++;
++    }
++    EXPECT_LE(frames, 6);
++}
++
++TEST(ThimsyGridBorder, RecallAfterAMenu) {
++    const Frame f = bordered(0, 64, 720, 593, 256, 240);
++    Frame menu = f;
++    hideAll(menu);
++    for (int length : {8, 60, 131, 500}) {
++        for (int latency : {0, 2}) {
++            Sim s = holding(f, latency);
++            s.steps(menu, length);
++            ASSERT_FALSE(s.border().valid);
++            const int frames = s.until(f, TGB_HELD, 60);
++            EXPECT_TRUE(frames >= 0 && frames <= 8 + 2 * latency) << length << " frames, back after " << frames;
++            EXPECT_TRUE(s.is(0, 64, 720, 593, 256, 240)) << s.text();
++        }
++    }
++    // The search after a loss: the lost ring's lines with each phase, then on every 8th frame.
++    Sim s = holding(f, 0);
++    s.steps(menu, 3);
++    int probes = 0, issues = 0;
++    for (int i = 0; i < 5 + 8 * 40; i++) {
++        const tgb_plan p = s.plan();
++        const int bits = s.step(menu);
++        if (!(bits & TGB_DUE_LINES)) continue;
++        issues++;
++        EXPECT_EQ(linesOf(p, TGB_RING), 4);
++        probes += linesOf(p, TGB_PROBE) > 0;
++    }
++    EXPECT_EQ(issues, 5 + 40);
++    EXPECT_EQ(probes, 5 + 10);
++}
++
++TEST(ThimsyGridBorder, APausedGameKeepsItsBorder) {
++    const Frame f = bordered(0, 64, 720, 593, 256, 240);
++    Frame menu = f;
++    hideAll(menu);
++    Sim s = holding(f);
++    s.steps(f, 1);
++    for (int i = 0; i < 500; i++) EXPECT_EQ(s.step(menu, false), 0);
++    EXPECT_TRUE(s.state() == TGB_HELD && s.is(0, 64, 720, 593, 256, 240)) << s.text();
++    // A read still wanted when the game pauses runs on the picture that is there.
++    Sim t(720, 720, 1);
++    while (t.state() != TGB_READ) t.step(f);
++    for (int i = 0; i < 6; i++) t.step(f, false);
++    EXPECT_TRUE(t.is(0, 64, 720, 593, 256, 240)) << t.text();
++}
++
++TEST(ThimsyGridBorder, TheRingMoves) {
++    struct A { Layout from, to; int frames; } as[] = {
++            {{720, 720, 0, 64, 720, 593, 256, 240, "core aspect to 4:3"}, {720, 720, 0, 90, 720, 540, 256, 240, ""}, 3},
++            {{720, 720, 0, 90, 720, 540, 256, 240, "4:3 to integer scale"}, {720, 720, 104, 120, 512, 480, 256, 240, ""}, 12},
++            {{720, 720, 104, 120, 512, 480, 256, 240, "integer scale to full"}, {720, 720, 0, 0, 720, 720, 256, 240, ""}, 12},
++            {{720, 720, 0, 90, 720, 540, 320, 240, "240p to 480i"}, {720, 720, 0, 90, 720, 540, 640, 480, ""}, 3},
++            {{720, 720, 0, 90, 720, 540, 256, 224, "256 to 320 columns"}, {720, 720, 0, 90, 720, 540, 320, 224, ""}, 3},
++            {{720, 720, 0, 90, 720, 540, 256, 224, "a Game Boy in the middle"}, {720, 720, 280, 288, 160, 144, 160, 144, ""}, 30}};
++    for (const A& a : as) {
++        const Frame before = bordered(a.from.x, a.from.y, a.from.w, a.from.h, a.from.fw, a.from.fh);
++        const Frame after = bordered(a.to.x, a.to.y, a.to.w, a.to.h, a.to.fw, a.to.fh);
++        for (int latency : {0, 2}) {
++            SCOPED_TRACE(a.from.what);
++            Sim s = holding(before, latency);
++            ASSERT_TRUE(s.is(a.from.x, a.from.y, a.from.w, a.from.h, a.from.fw, a.from.fh)) << s.text();
++            int frames = 0, stale = 0;
++            while (!s.is(a.to.x, a.to.y, a.to.w, a.to.h, a.to.fw, a.to.fh) && frames < 100) {
++                s.step(after);
++                frames++;
++                stale += s.border().valid != 0;
++                // Only ever the old border or the new one.
++                ASSERT_TRUE(!s.border().valid || s.is(a.from.x, a.from.y, a.from.w, a.from.h, a.from.fw, a.from.fh) ||
++                            s.is(a.to.x, a.to.y, a.to.w, a.to.h, a.to.fw, a.to.fh)) << s.text();
++            }
++            EXPECT_LE(frames, a.frames + (a.frames > 3 ? 3 * latency : latency)) << "latency " << latency;
++            EXPECT_LE(stale, 4 + latency);
++        }
++    }
++}
++
++TEST(ThimsyGridBorder, AnswersToOldPlans) {
++    // Every plan's answer arrives 5 frames late, across changes of picture: the borders reported are
++    // always one that was drawn.
++    const Frame a = bordered(0, 64, 720, 593, 256, 240), b = bordered(104, 120, 512, 480, 256, 240);
++    Frame menu(720, 720);
++    std::mt19937 rng(11);
++    for (int latency : {3, 5}) {
++        Sim s(720, 720, latency);
++        for (int k = 0; k < 60; k++) {
++            const Frame& f = k % 3 == 0 ? a : k % 3 == 1 ? b : menu;
++            const int n = 1 + static_cast<int>(rng() % 40);
++            for (int i = 0; i < n; i++) {
++                s.step(f);
++                ASSERT_TRUE(!s.border().valid || s.is(0, 64, 720, 593, 256, 240) || s.is(104, 120, 512, 480, 256, 240)) << s.text();
++            }
++        }
++        EXPECT_GE(s.until(a, TGB_HELD, 60), 0);
++        s.steps(a, 30);
++        EXPECT_TRUE(s.is(0, 64, 720, 593, 256, 240)) << s.text();
++    }
++    // Lines that don't include the held ring's say nothing about it.
++    Sim h = holding(a, 0);
++    tgb_plan probe;
++    tgb_first_plan(720, 720, &probe);
++    const std::vector<uint8_t> lines = cut(menu, probe);
++    for (int i = 0; i < 5; i++) EXPECT_EQ(tgb_push(&h.r, &probe, lines.data(), 4 * 720), 0);
++    pushLines(h, menu, {64}, {0}, false);
++    EXPECT_EQ(h.state(), TGB_HELD);
++    // Plans that aren't this reader's, or point off the buffer, are ignored.
++    Sim s;
++    std::vector<uint8_t> px(4 * 720 * TGB_MAX_LINES, 0);
++    tgb_plan p = s.plan();
++    p.run[0].first = 700;
++    EXPECT_EQ(tgb_push(&s.r, &p, px.data(), 4 * 720), 0);
++    p = s.plan();
++    p.run_count = 0;
++    EXPECT_EQ(tgb_push(&s.r, &p, px.data(), 4 * 720), 0);
++    EXPECT_EQ(tgb_push(&s.r, nullptr, px.data(), 4 * 720), 0);
++}
++
++TEST(ThimsyGridBorder, UseSetsTheCadence) {
++    const Frame f = bordered(0, 90, 720, 540, 640, 440);
++    Sim s = holding(f, 0);
++    EXPECT_EQ(s.r.use, TGB_USE_LOCKED);
++    // Detail: the detector runs on every frame, the ring is checked on every 8th.
++    EXPECT_EQ(tgb_set_use(&s.r, TGB_USE_DETAIL), 1);
++    EXPECT_EQ(tgb_set_use(&s.r, TGB_USE_DETAIL), 0);
++    EXPECT_TRUE(s.plan().detector == 1 && s.plan().every == 8);
++    const int detector = s.detector, issues = s.issues;
++    s.steps(f, 160);
++    EXPECT_EQ(s.detector - detector, 160);
++    EXPECT_TRUE(s.issues - issues >= 19 && s.issues - issues <= 27) << s.issues - issues;
++    // A check now: on the next frame.
++    EXPECT_EQ(tgb_set_use(&s.r, TGB_USE_CHECK_NOW), 1);
++    EXPECT_TRUE(s.step(f) & TGB_DUE_LINES);
++    EXPECT_EQ(s.r.use, TGB_USE_DETAIL);
++    // Back to locked: every frame, no detector.
++    EXPECT_EQ(tgb_set_use(&s.r, TGB_USE_LOCKED), 1);
++    EXPECT_TRUE(s.plan().detector == 0 && s.plan().every == 1);
++    // A lost ring is looked for on every frame whatever the use.
++    EXPECT_EQ(tgb_set_use(&s.r, TGB_USE_DETAIL), 1);
++    Frame menu = f;
++    hideAll(menu);
++    while (s.state() == TGB_HELD) s.step(menu);
++    EXPECT_TRUE(s.plan().every == 1 && s.plan().detector == 1);
++    s.step(f);
++    EXPECT_TRUE(s.state() == TGB_HELD && s.plan().every == 8);
++}
++
++TEST(ThimsyGridBorder, SameSizeFrames) {
++    // Dolphin on the Cube, 2026-12-23: the frame is exactly the viewport's size.
++    const Frame f = bordered(0, 84, 720, 553, 720, 553);
++    Sim s = holding(f);
++    EXPECT_TRUE(s.is(0, 84, 720, 553, 720, 553)) << s.text();
++    EXPECT_EQ(tgb_same_size(&s.border()), 1);
++    EXPECT_EQ(s.r.use, TGB_USE_SAME_SIZE);
++    EXPECT_TRUE(s.plan().detector == 1 && s.plan().every == 8);
++    tgb_border b = s.border();
++    b.mx = {1, 2, 0};
++    EXPECT_EQ(tgb_same_size(&b), 1);  // a multiple on one axis: the other would lock to the screen
++    b.my = {1, 3, 0};
++    EXPECT_EQ(tgb_same_size(&b), 0);
++    b.my = {1, 1, 0};
++    b.frame_width = 640;
++    EXPECT_EQ(tgb_same_size(&b), 0);
++    b.valid = 0;
++    EXPECT_EQ(tgb_same_size(&b), 0);
++    // Turned: the frame's axes are swapped.
++    Sim t = holding(turned(1, 90, 0, 720, 540, 720, 540));
++    EXPECT_EQ(tgb_same_size(&t.border()), 1) << t.text();
++}
++
++// --- Multiples -----------------------------------------------------------------------------------
++
++bool multiplesAre(const Sim& s, int fx, int px, int fy, int py) {
++    const tgb_border& b = s.border();
++    return b.valid && b.mx.decided && b.my.decided && b.mx.factor == fx && b.my.factor == fy &&
++            (fx == 1 || b.mx.phase == px) && (fy == 1 || b.my.phase == py);
++}
++
++TEST(ThimsyGridBorder, Multiples) {
++    struct M { int fw, fh, mx, px, my, py; const char* what; } ms[] = {
++            {640, 480, 2, 0, 2, 0, "320x240 doubled (N64 video)"},
++            {618, 464, 2, 1, 2, 0, "Mario 64: columns from pixel 1"},
++            {640, 480, 1, 0, 1, 0, "its own detail"},
++            {320, 240, 1, 0, 1, 0, "the frame is the picture"},
++            {640, 480, 2, 0, 1, 0, "only columns doubled"},
++            {640, 480, 1, 0, 2, 1, "only rows doubled"},
++            {480, 432, 3, 0, 3, 0, "160x144 at 3x"},
++            {480, 432, 3, 2, 3, 1, "160x144 at 3x with phases"},
++            {640, 448, 4, 0, 2, 0, "160 columns at 4x"}};
++    for (const M& m : ms) {
++        for (int sharp = 0; sharp <= 1; sharp++) {
++            SCOPED_TRACE(std::string(m.what) + (sharp ? ", blended" : ""));
++            Pic pic;
++            pic.mulX = m.mx; pic.phX = m.px; pic.mulY = m.my; pic.phY = m.py;
++            pic.sharp = sharp;
++            std::vector<Frame> fs;
++            for (uint32_t k = 0; k < 4; k++) fs.push_back(bordered(0, 90, 720, 540, m.fw, m.fh, 11 + k, 720, 720, pic));
++            Sim s;
++            int frames = 0, held = 0;
++            while (!multiplesAre(s, m.mx, m.px, m.my, m.py) && frames < 40) {
++                s.step(fs[static_cast<size_t>(frames++ % 4)]);
++                held += s.state() == TGB_HELD;
++                // Until it's known, the frame's own grid: finer, never wrong.
++                if (s.border().valid) {
++                    ASSERT_TRUE(s.border().mx.factor == 1 || s.border().mx.factor == m.mx);
++                    ASSERT_TRUE(s.border().my.factor == 1 || s.border().my.factor == m.my);
++                }
++            }
++            EXPECT_LE(held, 6) << s.text();
++            // It stays, over many frames that differ.
++            for (int i = 0; i < 100; i++) {
++                s.step(fs[static_cast<size_t>(frames++ % 4)]);
++                ASSERT_TRUE(multiplesAre(s, m.mx, m.px, m.my, m.py)) << "frame " << i << ": " << s.text();
++            }
++            const int scans = (m.mx > 1) + (m.my > 1);
++            if (linesOf(s.plan(), TGB_SCAN) < 10) EXPECT_EQ(linesOf(s.plan(), TGB_SCAN), scans);
++        }
++    }
++}
++
++TEST(ThimsyGridBorder, MultiplesOnMonitorsTurnedAndCut) {
++    Pic pic;
++    pic.mulX = pic.mulY = 2;
++    pic.sharp = true;
++    // A 1080p monitor, and a viewport past every edge.
++    const Layout ls[] = {{1920, 1080, 240, 0, 1440, 1080, 640, 480, "1080p"}, {720, 720, -120, -90, 960, 900, 640, 480, "zoomed"}};
++    for (const Layout& l : ls) {
++        SCOPED_TRACE(l.what);
++        Sim s(l.W, l.H);
++        std::vector<Frame> fs;
++        for (uint32_t k = 0; k < 3; k++) fs.push_back(bordered(l.x, l.y, l.w, l.h, l.fw, l.fh, k + 1, l.W, l.H, pic));
++        for (size_t k = 0; k < 16; k++) s.step(fs[k % 3]);
++        EXPECT_TRUE(multiplesAre(s, 2, 0, 2, 0)) << s.text();
++    }
++    // Turned a quarter: rows doubled in the frame are columns in the buffer.
++    pic.mulX = 1;
++    Sim s;
++    Pool pool(640, 480, pic, 1, 3);
++    for (int k = 0; k < 16; k++) s.step(turnedBuffer(pool.take()));
++    EXPECT_TRUE(multiplesAre(s, 2, 0, 1, 0)) << s.text();
++}
++
++TEST(ThimsyGridBorder, StillDoubledPictureTakesEightFrames) {
++    Pic pic;
++    pic.mulX = pic.mulY = 2;
++    const Frame f = bordered(0, 90, 720, 540, 640, 480, 11, 720, 720, pic);
++    Sim s(720, 720, 0);
++    s.until(f, TGB_HELD, 20);
++    for (int i = 0; i < 7; i++) {
++        s.step(f);
++        EXPECT_TRUE(s.border().mx.factor == 1 && !s.border().mx.decided) << i;
++    }
++    s.step(f);
++    EXPECT_TRUE(multiplesAre(s, 2, 0, 2, 0)) << s.text();
++}
++
++TEST(ThimsyGridBorder, FlatPictureIsUndecided) {
++    Pic flat, doubled;
++    flat.flat = true;
++    doubled.mulX = doubled.mulY = 2;
++    Sim s = holding(bordered(0, 90, 720, 540, 640, 480, 1, 720, 720, flat));
++    EXPECT_TRUE(!s.border().mx.decided && !s.border().my.decided && s.border().mx.factor == 1) << s.text();
++    // After 8 frames only the ring is read, then a measurement about every 29th.
++    EXPECT_EQ(linesOf(s.plan()), 4);
++    int frames = 0;
++    Pool pool(640, 480, doubled, 100);
++    while (!multiplesAre(s, 2, 0, 2, 0) && frames < 80) {
++        s.step(pool.take());
++        frames++;
++    }
++    EXPECT_LE(frames, 29 + 4 + 2 * 3);
++}
++
++TEST(ThimsyGridBorder, ADashedLineIsNoMultiple) {
++    // One scan line along a dashed line of two on, two off, in an otherwise plain picture.
++    Pic flat;
++    flat.flat = true;
++    Frame f = bordered(0, 0, 640, 480, 320, 240, 1, 640, 480, flat);
++    const int row = 24 + 4 * 48;  // a scan line
++    for (int y = row - 2; y <= row + 2; y++) {
++        for (int x = 1; x < 639; x++) {
++            uint8_t* p = f.at(x, y);
++            p[0] = p[1] = p[2] = (x / 2 / 2) % 2 ? 250 : 10;
++        }
++    }
++    Sim s(640, 480);
++    for (int i = 0; i < 80; i++) {
++        s.step(f);
++        ASSERT_TRUE(!s.border().valid || s.border().mx.factor == 1) << s.text();
++    }
++}
++
++TEST(ThimsyGridBorder, BobbingPictureIsNoMultiple) {
++    // Rows doubled with the phase alternating from frame to frame, as a bobbing 480i picture shows it.
++    Pic even, odd;
++    even.mulY = odd.mulY = 2;
++    odd.phY = 1;
++    Pool evens(640, 480, even, 40), odds(640, 480, odd, 40);
++    for (int latency : {0, 1, 2, 3}) {
++        Sim s(720, 720, latency);
++        for (int i = 0; i < 260; i++) {
++            s.step(i & 1 ? odds.take() : evens.take());
++            ASSERT_TRUE(!s.border().valid || s.border().my.factor == 1) << "latency " << latency << " frame " << i << ": " << s.text();
++        }
++    }
++}
++
++TEST(ThimsyGridBorder, FullDetailEndsAMultiple) {
++    Pic doubled, full;
++    doubled.mulX = doubled.mulY = 2;
++    doubled.sharp = full.sharp = true;
++    Sim s(720, 720, 0);
++    Pool doubledFrames(640, 480, doubled, 1), fullFrames(640, 480, full, 50);
++    auto go = [&](Pool& pool, int n) {
++        for (int i = 0; i < n; i++) s.step(pool.take());
++    };
++    go(doubledFrames, 20);
++    ASSERT_TRUE(multiplesAre(s, 2, 0, 2, 0)) << s.text();
++    // The first frame of full detail ends it on both axes, by the one line per axis read each frame.
++    EXPECT_EQ(linesOf(s.plan()), 6);
++    go(fullFrames, 1);
++    EXPECT_TRUE(multiplesAre(s, 1, 0, 1, 0)) << s.text();
++    // It comes back only after measurements in a row that agree, twice as many after each fall.
++    int wait[2] = {0, 0};
++    for (int round = 0; round < 2; round++) {
++        while (!multiplesAre(s, 2, 0, 2, 0) && wait[round] < 1000) {
++            go(doubledFrames, 1);
++            wait[round]++;
++        }
++        go(fullFrames, 1);
++        EXPECT_TRUE(multiplesAre(s, 1, 0, 1, 0)) << s.text();
++    }
++    EXPECT_TRUE(wait[0] >= 5 * 29 && wait[0] <= 7 * 31) << wait[0];
++    EXPECT_TRUE(wait[1] >= 11 * 29 && wait[1] <= 13 * 31) << wait[1];
++}
++
++TEST(ThimsyGridBorder, ABootScreenDoesNotDecideForTheGame) {
++    Pic full, doubled;
++    doubled.mulX = doubled.mulY = 2;
++    Sim s;
++    Pool boot(640, 480, full, 1), game(640, 480, doubled, 50);
++    for (int i = 0; i < 40; i++) s.step(boot.take());
++    ASSERT_TRUE(multiplesAre(s, 1, 0, 1, 0)) << s.text();
++    int frames = 0;
++    while (!multiplesAre(s, 2, 0, 2, 0) && frames < 400) {
++        s.step(game.take());
++        frames++;
++    }
++    EXPECT_TRUE(frames > 58 && frames <= 3 * 31 + 4) << frames;
++}
++
++TEST(ThimsyGridBorder, MultiplesAreKeptOverAMenuAndForgottenForANewFrame) {
++    Pic doubled;
++    doubled.mulX = doubled.mulY = 2;
++    const Frame a = bordered(0, 90, 720, 540, 640, 480, 1, 720, 720, doubled), b = bordered(0, 90, 720, 540, 640, 480, 2, 720, 720, doubled);
++    Frame menu = a;
++    hideAll(menu);
++    Sim s(720, 720, 0);
++    for (int i = 0; i < 20; i++) s.step(i & 1 ? a : b);
++    ASSERT_TRUE(multiplesAre(s, 2, 0, 2, 0)) << s.text();
++    s.steps(menu, 1);
++    EXPECT_TRUE(multiplesAre(s, 2, 0, 2, 0)) << s.text();  // still in use
++    s.steps(menu, 40);
++    ASSERT_FALSE(s.border().valid);
++    s.until(a, TGB_HELD, 30);
++    EXPECT_TRUE(multiplesAre(s, 2, 0, 2, 0)) << s.text();
++    // Another frame size in the same viewport starts over.
++    s.step(bordered(0, 90, 720, 540, 640, 448, 3));
++    EXPECT_TRUE(s.is(0, 90, 720, 540, 640, 448) && s.border().mx.factor == 1 && !s.border().mx.decided) << s.text();
++}
++
++TEST(ThimsyGridBorder, FrameLargerThanItsViewport) {
++    // Nothing is measured: the screen's own pixels are the grid.
++    Pic tripled;
++    tripled.mulX = tripled.mulY = 3;
++    struct F { int fw, fh, nx, ny; } fs[] = {{960, 720, 720, 540}, {1280, 960, 720, 540}, {1440, 1080, 720, 540}, {960, 240, 720, 240}};
++    for (const F& z : fs) {
++        Sim s = holding(bordered(0, 90, 720, 540, z.fw, z.fh, 11, 720, 720, z.fh == 240 ? Pic() : tripled));
++        EXPECT_TRUE(s.is(0, 90, 720, 540, z.fw, z.fh) && s.border().mx.factor == 1 && s.border().mx.decided) << s.text();
++        tgb_axis x, y;
++        tgb_axis_of(&s.border(), 1, 0, 720, 720, &x);
++        tgb_axis_of(&s.border(), 0, 90, 630, 720, &y);
++        EXPECT_TRUE(x.kind == TGB_SCREEN && x.n == 720 && x.s == 1.0 && x.origin == 0.0);
++        EXPECT_TRUE(y.n == z.ny && y.kind == (z.fh > 540 ? TGB_SCREEN : TGB_SHARP) && y.origin == 0.0);
++    }
++}
++
++TEST(ThimsyGridBorder, FramesLargerThanAnyBufferAreNotMeasured) {
++    // A viewport zoomed far past the buffer can hold a frame of more pixels than a buffer has.
++    Pic coarse;
++    coarse.coarse = true;
++    Sim s = holding(bordered(-4000, -4000, 9000, 9000, 8000, 4096, 1, 720, 720, coarse));
++    EXPECT_TRUE(s.is(-4000, -4000, 9000, 9000, 8000, 4096)) << s.text();
++    EXPECT_TRUE(!s.r.meter[0].eligible && s.r.meter[1].eligible) << s.text();
++}
++
++// --- Pacing --------------------------------------------------------------------------------------
++
++tgb_plan planOf(uint32_t serial, int every, int wait, int still, int detector) {
++    tgb_plan p;
++    std::memset(&p, 0, sizeof(p));
++    p.serial = serial;
++    p.run_count = 1;
++    p.run[0] = {0, 0, 1, 1, TGB_RING};
++    p.every = every;
++    p.wait = wait;
++    p.still = still;
++    p.detector = detector;
++    return p;
++}
++
++TEST(ThimsyGridBorder, Due) {
++    auto pattern = [](const tgb_plan& p, int n, const std::function<int(int)>& isNew, const std::function<int(int)>& can) {
++        tgb_pace pace = {0, 0, 0};
++        std::string s;
++        for (int i = 0; i < n; i++) s += static_cast<char>('0' + tgb_due(&pace, &p, isNew(i), can(i)));
++        return s;
++    };
++    auto yes = [](int) { return 1; };
++    EXPECT_EQ(pattern(planOf(1, 1, 0, 0, 0), 5, yes, yes), "11111");
++    EXPECT_EQ(pattern(planOf(1, 1, 0, 0, 1), 5, yes, yes), "33333");
++    EXPECT_EQ(pattern(planOf(1, 4, 0, 0, 1), 9, yes, yes), "322232223");
++    EXPECT_EQ(pattern(planOf(1, 4, 2, 0, 0), 9, yes, yes), "001000100");
++    EXPECT_EQ(pattern(planOf(1, 0, 0, 0, 1), 5, yes, yes), "32222");
++    EXPECT_EQ(pattern(planOf(1, 0, 3, 0, 0), 6, yes, yes), "000100");
++    // Compositions without a new frame: nothing, but a still plan runs on one.
++    auto second = [](int i) { return i & 1; };
++    auto never = [](int) { return 0; };
++    EXPECT_EQ(pattern(planOf(1, 1, 0, 0, 1), 6, second, yes), "030303");
++    EXPECT_EQ(pattern(planOf(1, 0, 0, 0, 1), 4, never, yes), "0000");
++    EXPECT_EQ(pattern(planOf(1, 0, 0, 1, 1), 4, never, yes), "1000");
++    // Readbacks at their cap: a one-shot plan isn't used up, and is issued on the next new frame.
++    auto third = [](int i) { return i >= 3; };
++    EXPECT_EQ(pattern(planOf(1, 0, 0, 0, 1), 6, yes, third), "222322");
++    EXPECT_EQ(pattern(planOf(1, 0, 0, 0, 1), 6, [](int i) { return i == 0 || i == 5; }, third), "200003");
++    EXPECT_EQ(pattern(planOf(1, 0, 0, 1, 0), 6, never, third), "000100");
++    EXPECT_EQ(pattern(planOf(1, 4, 0, 0, 0), 10, yes, [](int i) { return i < 3 || i > 5; }), "1000001000");
++    // A new serial starts over.
++    tgb_pace pace = {0, 0, 0};
++    tgb_plan p = planOf(1, 0, 0, 0, 0);
++    EXPECT_EQ(tgb_due(&pace, &p, 1, 1), 1);
++    EXPECT_EQ(tgb_due(&pace, &p, 1, 1), 0);
++    p.serial = 2;
++    EXPECT_EQ(tgb_due(&pace, &p, 1, 1), 1);
++    // Lines that couldn't be drawn: again after 32 new frames.
++    tgb_not_issued(&pace);
++    int frames = 1;
++    while (!(tgb_due(&pace, &p, 1, 1) & 1) && frames < 100) frames++;
++    EXPECT_EQ(frames, 32);
++    EXPECT_EQ(tgb_due(&pace, &p, 1, 1), 0);
++}
++
++TEST(ThimsyGridBorder, AReadIsNeverLostToFullReadbacks) {
++    // LOST's lines are still in flight when a read is published, and a one-shot plan may only run
++    // alone: it's issued later, not dropped.
++    const Frame before = bordered(0, 90, 720, 540, 256, 240), after = bordered(280, 288, 160, 144, 160, 144);
++    for (int latency = 0; latency <= 4; latency++) {
++        Sim s = holding(before, latency);
++        EXPECT_GE(s.until(after, TGB_READ, 60), 0);
++        for (int i = 0; i < 60 && !s.is(280, 288, 160, 144, 160, 144); i++) s.step(after);
++        EXPECT_TRUE(s.is(280, 288, 160, 144, 160, 144)) << "latency " << latency << ": " << s.text();
++    }
++}
++
++// --- From border to grid -------------------------------------------------------------------------
++
++tgb_border borderOf(int x, int y, int w, int h, int fw, int fh, int rotation = 0) {
++    tgb_border b;
++    std::memset(&b, 0, sizeof(b));
++    b.valid = 1;
++    b.x = x; b.y = y; b.width = w; b.height = h;
++    b.frame_width = fw; b.frame_height = fh;
++    b.rotation = rotation;
++    b.mx.factor = b.my.factor = 1;
++    return b;
++}
++
++TEST(ThimsyGridBorder, AxisKinds) {
++    tgb_axis a;
++    // The PCE layout, both axes sharp.
++    const tgb_border pce = borderOf(0, 64, 720, 593, 256, 240);
++    tgb_axis_of(&pce, 1, 0, 720, 720, &a);
++    EXPECT_TRUE(a.kind == TGB_SHARP && a.n == 256 && a.s == 2.8125 && a.origin == 0 && a.ramp == 1.40625);
++    EXPECT_TRUE(a.tap_lo == 1 && a.tap_hi == 719);
++    tgb_axis_of(&pce, 0, 0, 720, 720, &a);
++    EXPECT_TRUE(a.kind == TGB_SHARP && a.n == 240 && a.origin == 64 && a.tap_lo == 65 && a.tap_hi == 656);
++    EXPECT_NEAR(a.s, 593.0 / 240, 1e-12);
++    EXPECT_NEAR(a.ramp, 593.0 / 480, 1e-12);
++    struct K { int v, f, m, ph; tgb_kind kind; int n; double s, origin, ramp; } ks[] = {
++            {720, 721, 1, 0, TGB_SCREEN, 720, 1, 0, 0},           // larger than its viewport
++            {720, 1440, 2, 0, TGB_SCREEN, 720, 1, 0, 0},          // a multiple doesn't matter then
++            {720, 720, 1, 0, TGB_SCREEN, 720, 1, 0, 0},
++            {720, 655, 1, 0, TGB_SCREEN, 720, 1, 0, 0},           // 1.0992
++            {720, 654, 1, 0, TGB_BILINEAR, 654, 720.0 / 654, 0, 0},  // 1.1009
++            {550, 500, 1, 0, TGB_BILINEAR, 500, 1.1, 0, 0},       // exactly 1.1
++            {720, 361, 1, 0, TGB_BILINEAR, 361, 720.0 / 361, 0, 0},
++            {720, 360, 1, 0, TGB_SHARP, 360, 2, 0, 1},
++            {720, 80, 1, 0, TGB_SHARP, 80, 9, 0, 1},              // over the detector's limit of 8
++            {720, 640, 2, 0, TGB_SHARP, 320, 2.25, 0, 1.125},
++            {720, 720, 2, 0, TGB_SHARP, 360, 2, 0, 1},
++            {720, 640, 2, 1, TGB_SHARP, 321, 2.25, -1.125, 1.125},
++            {720, 618, 2, 1, TGB_SHARP, 310, 1440.0 / 618, -720.0 / 618, 720.0 / 618},
++            {720, 480, 3, 2, TGB_SHARP, 161, 4.5, -1.5, 1.5},
++            {720, 480, 3, 1, TGB_SHARP, 161, 4.5, -3.0, 1.5}};
++    for (const K& k : ks) {
++        tgb_border b = borderOf(0, 0, k.v, 720, k.f, 240);
++        b.mx = {1, k.m, k.ph};
++        tgb_axis_of(&b, 1, 0, 720, 720, &a);
++        EXPECT_TRUE(a.kind == k.kind && a.n == k.n) << k.v << "/" << k.f << " x" << k.m << ": kind " << a.kind << " n " << a.n;
++        EXPECT_NEAR(a.s, k.s, 1e-9);
++        EXPECT_NEAR(a.origin, k.origin, 1e-9);
++        EXPECT_NEAR(a.ramp, k.ramp, 1e-9);
++        // One texel per native pixel is exact on a sharp grid: each has a flat part of 1 or more.
++        if (a.kind == TGB_SHARP) EXPECT_GE(a.s - a.ramp, 1.0 - 1e-9);
++    }
++}
++
++TEST(ThimsyGridBorder, AxisOfATurnedPicture) {
++    tgb_axis x, y;
++    for (int r = 0; r < 4; r++) {
++        const tgb_border b = borderOf(90, 0, 540, 720, 256, 224, r);
++        tgb_axis_of(&b, 1, 0, 720, 720, &x);
++        tgb_axis_of(&b, 0, 0, 720, 720, &y);
++        EXPECT_EQ(x.n, r & 1 ? 224 : 256);
++        EXPECT_EQ(y.n, r & 1 ? 256 : 224);
++        EXPECT_TRUE(x.origin == 90 && y.origin == 0);
++    }
++}
++
++TEST(ThimsyGridBorder, AxisCoversOnlyWhatIsVisible) {
++    tgb_axis a;
++    // Zoomed past the buffer on both sides: the cells on the screen, the first one cut.
++    const tgb_border zoomed = borderOf(-121, 0, 960, 720, 320, 240);
++    tgb_axis_of(&zoomed, 1, 0, 720, 720, &a);
++    EXPECT_TRUE(a.kind == TGB_SHARP && a.s == 3 && a.origin == -1 && a.n == 241) << a.origin << " " << a.n;
++    // The ring may be on the buffer's outermost lines.
++    EXPECT_TRUE(a.tap_lo == 1 && a.tap_hi == 719);
++    // A layer that shows part of the buffer: positions from its region.
++    tgb_axis_of(&zoomed, 1, 60, 660, 720, &a);
++    EXPECT_TRUE(a.origin == -1 && a.n == 201 && a.tap_lo == 0 && a.tap_hi == 600) << a.origin << " " << a.n;
++    const tgb_border pce = borderOf(0, 64, 720, 593, 256, 240);
++    tgb_axis_of(&pce, 0, 64, 657, 720, &a);
++    EXPECT_TRUE(a.origin == 0 && a.n == 240 && a.tap_lo == 1 && a.tap_hi == 592);
++    // Larger than its viewport, cut: the visible screen pixels.
++    const tgb_border fine = borderOf(-100, 0, 900, 720, 1280, 960);
++    tgb_axis_of(&fine, 1, 0, 720, 720, &a);
++    EXPECT_TRUE(a.kind == TGB_SCREEN && a.n == 720 && a.origin == 0 && a.s == 1);
++    // Nothing to see, or no border.
++    tgb_axis_of(&pce, 0, 0, 65, 720, &a);
++    EXPECT_EQ(a.kind, TGB_NONE);
++    tgb_axis_of(&pce, 0, 660, 720, 720, &a);
++    EXPECT_EQ(a.kind, TGB_NONE);
++    tgb_border none = pce;
++    none.valid = 0;
++    tgb_axis_of(&none, 1, 0, 720, 720, &a);
++    EXPECT_EQ(a.kind, TGB_NONE);
++}
++
++TEST(ThimsyGridBorder, EveryVisiblePixelIsInOneCell) {
++    // Over sizes, positions, multiples and phases: the cells cover the visible viewport, the first and
++    // last ones with at least a pixel centre in it, and their edges are the shader's.
++    long cells = 0;
++    for (int f = 32; f <= 720; f += 7) {
++        for (int v : {160, 463, 540, 593, 640, 720, 1080}) {
++            for (int at : {-131, -1, 0, 37}) {
++                for (int m : {1, 2, 3, 5}) {
++                    tgb_border b = borderOf(at, 0, v, 720, f, 240);
++                    b.mx = {1, m, m > 1 ? f % m : 0};
++                    tgb_axis a;
++                    tgb_axis_of(&b, 1, 0, 720, 720, &a);
++                    if (a.kind == TGB_NONE) continue;
++                    const int first = std::max(at, 0), last = std::min(at + v, 720);
++                    ASSERT_TRUE(a.origin <= first + 0.5 && a.origin + a.s > first + 0.5) << f << " " << v << " " << at << " " << m;
++                    const double end = a.origin + a.n * a.s;
++                    ASSERT_TRUE(end >= last - 0.5 && end - a.s <= last - 0.5) << f << " " << v << " " << at << " " << m;
++                    if (a.kind != TGB_SCREEN) {
++                        const double edge = (a.origin - at) * f / v;  // in frame pixels: whole, on the phase
++                        ASSERT_TRUE(std::fabs(edge - std::round(edge)) < 1e-6);
++                        ASSERT_EQ(((static_cast<int>(std::lround(edge)) - b.mx.phase) % m + m) % m, 0);
++                    }
++                    ASSERT_TRUE(a.tap_lo > first - 1 && a.tap_hi < last + 1 && a.tap_hi - a.tap_lo >= 2);
++                    cells += a.n;
++                }
++            }
++        }
++    }
++    EXPECT_GT(cells, 100000);
++}
++
++TEST(ThimsyGridBorder, Fits) {
++    // DESIGN 5.4: up to 138,240 native pixels at 720, tables count their taps, a preset gets its own
++    // fetches back.
++    EXPECT_EQ(tgb_fits(320, 432, 1, 1, 0, 720, 720, 0), 1);
++    EXPECT_EQ(tgb_fits(321, 432, 1, 1, 0, 720, 720, 0), 0);
++    EXPECT_EQ(tgb_fits(352, 240, 1, 1, 0, 720, 720, 0), 1);
++    EXPECT_EQ(tgb_fits(640, 480, 2, 2, 0, 720, 720, 0), 0);
++    EXPECT_EQ(tgb_fits(640, 480, 2, 2, 0, 1440, 1080, 0), 0);
++    EXPECT_EQ(tgb_fits(640, 480, 2, 2, 0, 1920, 1080, 0), 1);
++    EXPECT_EQ(tgb_fits(640, 480, 2, 2, 0, 720, 720, 1), 1);
++    EXPECT_EQ(tgb_fits(640, 480, 5, 5, 1, 720, 720, 1), 0);
++    EXPECT_EQ(tgb_fits(4096, 4096, 6, 6, 1, 4096, 4096, 0), 0);  // no overflow
++}
++
++// --- Fuzz ----------------------------------------------------------------------------------------
++
++struct Truth {
++    int x, y, w, h, fw, fh;
++    bool odd;
++};
++
++// A random ring, turned, mirrored and damaged at random.
++Frame fuzzFrame(uint64_t seed, Truth* t, int* kind) {
++    std::mt19937_64 rng(seed);
++    auto R = [&](int lo, int hi) { return lo + static_cast<int>(rng() % static_cast<uint64_t>(hi - lo + 1)); };
++    const int W = R(96, 1100), H = R(96, 1100);
++    const int vw = R(TGB_TILE + 3, std::max(TGB_TILE + 3, W * 3 / 2)), vh = R(TGB_TILE + 3, std::max(TGB_TILE + 3, H * 3 / 2));
++    // Mostly inside the window; a third of the cases run past one or more edges.
++    int x0 = 0, y0 = 0;
++    if (R(0, 2) == 0) {
++        x0 = R(-vw / 2, W - 2);
++        y0 = R(-vh / 2, H - 2);
++    } else {
++        x0 = vw <= W ? R(0, W - vw) : -R(0, vw - W);
++        y0 = vh <= H ? R(0, H - vh) : -R(0, vh - H);
++    }
++    int fw = 0, fh = 0;
++    switch (R(0, 3)) {
++        case 0: fw = R(1, vw); fh = R(1, vh); break;            // below the screen
++        case 1: fw = R(1, 16383); fh = R(1, 16383); break;      // anything the format holds
++        case 2: fw = vw; fh = vh; break;                        // 1:1
++        default: fw = R(vw, 4 * vw); fh = R(vh, 4 * vh); break; // above the screen
++    }
++    fw = std::min(fw, 16383);
++    fh = std::min(fh, 16383);
++    Pic coarse;
++    coarse.coarse = true;
++    Frame f = bordered(x0, y0, vw, vh, fw, fh, static_cast<uint32_t>(seed), W, H, coarse);
++    *t = Truth{x0, y0, vw, vh, fw, fh, false};
++    for (int k = R(0, 3); k > 0; k--) {
++        const Truth o = *t;
++        *t = Truth{f.h - (o.y + o.h), o.x, o.h, o.w, o.fw, o.fh, !o.odd};
++        f = turnedBuffer(f);
++    }
++    if (R(0, 2) == 0) {
++        const bool vertical = R(0, 1);
++        f = mirrored(f, vertical);
++        if (vertical) t->y = f.h - (t->y + t->h); else t->x = f.w - (t->x + t->w);
++    }
++    *kind = R(0, 6);
++    std::vector<std::pair<int, int>> ring;
++    for (int y = 0; y < f.h; y++) {
++        for (int x = 0; x < f.w; x++) if (digitOf(f.at(x, y)) >= 0) ring.emplace_back(x, y);
++    }
++    auto change = [&]() {
++        if (ring.empty()) return;
++        const auto at = ring[rng() % ring.size()];
++        uint8_t* p = f.at(at.first, at.second);
++        if (digitOf(p) >= 0) writeDigit(p, (digitOf(p) + R(1, 3)) % 4);
++    };
++    switch (*kind) {
++        case 1: {  // most of the ring hidden: a few short runs left
++            const double keep = 0.002 + static_cast<double>(rng() % 1000) / 1000.0 * 0.05;
++            hide(f, [&](int x, int y) { return ((x * 7 + y * 13) % 997) / 997.0 < keep; });
++            break;
++        }
++        case 2:  // single ring digits changed to other valid digits
++            for (int n = R(1, 40); n > 0; n--) change();
++            break;
++        case 3:  // rectangles of random ring digits over the picture and the ring
++            for (int n = R(1, 12); n > 0; n--) {
++                const int rx = R(0, f.w - 1), ry = R(0, f.h - 1), rw = R(1, 200), rh = R(1, 200);
++                for (int y = ry; y < std::min(f.h, ry + rh); y++) {
++                    for (int x = rx; x < std::min(f.w, rx + rw); x++) writeDigit(f.at(x, y), R(0, 3));
++                }
++            }
++            break;
++        case 4:  // fake tiles: lines starting with a sync, then random digits
++            for (int n = R(1, 60); n > 0; n--) {
++                const bool alongX = R(0, 1);
++                const int len = R(TGB_TILE, 3 * TGB_TILE), sx = R(0, f.w - 1), sy = R(0, f.h - 1);
++                for (int i = 0; i < len; i++) {
++                    const int x = alongX ? sx + i : sx, y = alongX ? sy : sy + i;
++                    if (x >= f.w || y >= f.h) break;
++                    writeDigit(f.at(x, y), i % TGB_TILE < 4 ? ((i % TGB_TILE) % 2 == 0 ? 3 : 0) : R(0, 3));
++                }
++            }
++            break;
++        case 5:  // digits changed in pairs, and a stretch of a line copied somewhere else
++            for (int n = R(1, 20); n > 0; n--) {
++                change();
++                change();
++            }
++            if (f.w > 2 * TGB_TILE && f.h > 4) {
++                const int sy = R(0, f.h - 1), dy = R(0, f.h - 1), dx = R(0, f.w - TGB_TILE - 1);
++                for (int i = 0; i < TGB_TILE; i++) std::memcpy(f.at(dx + i, dy), f.at(i, sy), 4);
++            }
++            break;
++        case 6:  // half the ring hidden and digits changed
++            hide(f, [&](int x, int y) { return ((x / 37 + y / 41) % 2) == 0; });
++            for (int n = R(1, 30); n > 0; n--) change();
++            break;
++        default: break;
++    }
++    return f;
++}
++
++bool isTruth(const tgb_border& b, const Truth& t) {
++    return b.x == t.x && b.y == t.y && b.width == t.w && b.height == t.h && b.frame_width == t.fw &&
++            b.frame_height == t.fh && ((b.rotation & 1) == 1) == t.odd;
++}
++
++TEST(ThimsyGridBorder, Fuzz) {
++    // A border reported is the one that was drawn, always; reporting none is allowed.
++    const char* const cases = std::getenv("THIMSY_BORDER_FUZZ");
++    const char* const first = std::getenv("THIMSY_BORDER_SEED");
++    const long n = cases && *cases ? std::atol(cases) : 300;
++    const uint64_t base = first && *first ? std::strtoull(first, nullptr, 10) : 1;
++    long found[7] = {}, count[7] = {}, wrong = 0;
++    uint32_t digest = 2166136261u;
++    for (long i = 0; i < n; i++) {
++        const uint64_t seed = base + static_cast<uint64_t>(i);
++        Truth t;
++        int kind = 0;
++        const Frame f = fuzzFrame(seed, &t, &kind);
++        Sim s(f.w, f.h, static_cast<int>(seed % 3));
++        for (int k = 0; k < 45; k++) {
++            s.step(f);
++            if (s.border().valid && !isTruth(s.border(), t)) break;
++        }
++        count[kind]++;
++        const tgb_border& b = s.border();
++        for (int v : {b.valid, b.x, b.y, b.width, b.height, b.frame_width, b.frame_height, b.mx.factor, b.mx.phase,
++                      b.my.factor, b.my.phase, static_cast<int>(s.plan().serial), static_cast<int>(s.state())}) {
++            digest = (digest ^ static_cast<uint32_t>(v)) * 16777619u;
++        }
++        if (!b.valid) continue;
++        if (isTruth(b, t)) {
++            found[kind]++;
++        } else {
++            wrong++;
++            EXPECT_TRUE(false) << "seed " << seed << " kind " << kind << ": " << s.text() << "; truth " << t.x << "," << t.y
++                               << " " << t.w << "x" << t.h << " frame " << t.fw << "x" << t.fh << " odd " << t.odd;
++        }
++    }
++    std::printf("fuzz: %ld frames, %ld wrong; found by kind of damage:", n, wrong);
++    for (int k = 0; k < 7; k++) std::printf(" %ld/%ld", found[k], count[k]);
++    std::printf("; digest %08x\n", digest);
++    std::fflush(stdout);
++    // An undamaged ring is found; the few that aren't have less than a tile and a half on the screen.
++    if (n >= 100) EXPECT_GE(found[0] * 10, count[0] * 8);
++}
++
++}  // namespace
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyGridRecord.h b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridRecord.h
 new file mode 100644
 index 00000000000..79050369411
