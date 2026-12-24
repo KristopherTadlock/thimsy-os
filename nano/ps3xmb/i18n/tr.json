@@ -2824,6 +2824,8 @@
  "The server did not accept the user name or password.": "Sunucu kullanıcı adını veya şifreyi kabul etmedi.",
  "The server does not export this path to this device. Allow this device's address in the server's export settings.": "Sunucu bu yolu bu cihaza dışa aktarmıyor. Sunucunun dışa aktarma ayarlarında bu cihazın adresine izin verin.",
  "The server has no folder at this path.": "Sunucuda bu yolda klasör yok.",
+ "Something answered at this address, but it is not a server of this share type. Check the port.": "Bu adreste bir şey yanıt verdi, ancak bu paylaşım türünde bir sunucu değil. Bağlantı noktasını kontrol edin.",
+ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "Bu adreste bir şey yanıt verdi, ancak bu paylaşım türünde bir sunucu değil. Bağlantı noktasını ve şifreleme ayarını kontrol edin.",
  "The server has no share by that name.": "Sunucuda bu adda bir paylaşım yok.",
  "The server refused access to this share or folder.": "Sunucu bu paylaşıma veya klasöre erişimi reddetti.",
  "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "Sunucunun sertifikası kendinden imzalı veya başka bir ad için düzenlenmiş. Bu sunucuya güveniyorsanız Kendinden İmzalı Sertifikaya İzin Ver'i açın.",

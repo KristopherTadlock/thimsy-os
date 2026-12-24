@@ -2189,6 +2189,8 @@
  "The server did not accept the user name or password.": "השרת לא קיבל את שם המשתמש או הסיסמה.",
  "The server does not export this path to this device. Allow this device's address in the server's export settings.": "השרת לא מייצא את הנתיב הזה להתקן הזה. אפשר את כתובת ההתקן הזה בהגדרות הייצוא של השרת.",
  "The server has no folder at this path.": "אין בשרת תיקייה בנתיב הזה.",
+ "Something answered at this address, but it is not a server of this share type. Check the port.": "משהו ענה בכתובת הזו, אבל זה לא שרת מסוג השיתוף הזה. בדוק את היציאה.",
+ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "משהו ענה בכתובת הזו, אבל זה לא שרת מסוג השיתוף הזה. בדוק את היציאה ואת הגדרת ההצפנה.",
  "The server has no share by that name.": "אין בשרת שיתוף בשם הזה.",
  "The server refused access to this share or folder.": "השרת סירב לגישה לשיתוף או לתיקייה הזו.",
  "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "האישור של השרת חתום עצמית או הונפק לשם אחר. הפעל \"אפשר אישור בחתימה עצמית\" אם אתה סומך על השרת הזה.",

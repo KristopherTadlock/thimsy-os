@@ -2824,6 +2824,8 @@
  "The server did not accept the user name or password.": "De server heeft de gebruikersnaam of het wachtwoord niet geaccepteerd.",
  "The server does not export this path to this device. Allow this device's address in the server's export settings.": "De server exporteert dit pad niet naar dit apparaat. Sta het adres van dit apparaat toe in de exportinstellingen van de server.",
  "The server has no folder at this path.": "De server heeft geen map op dit pad.",
+ "Something answered at this address, but it is not a server of this share type. Check the port.": "Er antwoordde iets op dit adres, maar het is geen server van dit sharetype. Controleer de poort.",
+ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "Er antwoordde iets op dit adres, maar het is geen server van dit sharetype. Controleer de poort en de versleutelingsinstelling.",
  "The server has no share by that name.": "De server heeft geen share met die naam.",
  "The server refused access to this share or folder.": "De server heeft de toegang tot deze share of map geweigerd.",
  "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "Het certificaat van de server is zelfondertekend of voor een andere naam uitgegeven. Zet Zelfondertekend certificaat toestaan aan als je deze server vertrouwt.",

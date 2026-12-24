@@ -3577,8 +3577,8 @@ ReadResult readMupen64plusLinux(const ReaderEnv& env, const Context&) {
             if (score > bestScore) { bestScore = score; best = &s; }
         }
         if (!best) {
+            // Mupen64Plus reads the keyboard then. It has no screen to map it in, so no place is named.
             res.source = Source::kNotMapped;
-            res.notMappedWhere = "Mupen64Plus uses the keyboard for this controller";
             return res;
         }
         binds = best;

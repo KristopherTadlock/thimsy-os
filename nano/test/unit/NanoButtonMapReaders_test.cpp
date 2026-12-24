@@ -4983,7 +4983,7 @@ TEST(ButtonMapLinux, Mupen64plusNoProfileIsKeyboard) {
     e.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};
     const ReadResult rr = readM64PlusFz(e, game("mupen64plus-fz", "n64"));
     EXPECT_EQ(Source::kNotMapped, rr.source);
-    EXPECT_EQ("Mupen64Plus uses the keyboard for this controller", rr.notMappedWhere);
+    EXPECT_EQ("", rr.notMappedWhere);   // shown as "Map it in %s", and Mupen64Plus has no such place
 }
 
 // input-sdl's name rule: OS prefix, every word present in any order and case, best score wins.

@@ -2824,6 +2824,8 @@
  "The server did not accept the user name or password.": "서버가 사용자 이름 또는 비밀번호를 받아들이지 않았습니다.",
  "The server does not export this path to this device. Allow this device's address in the server's export settings.": "서버가 이 경로를 이 기기에 내보내지 않습니다. 서버의 내보내기 설정에서 이 기기의 주소를 허용하세요.",
  "The server has no folder at this path.": "서버의 이 경로에 폴더가 없습니다.",
+ "Something answered at this address, but it is not a server of this share type. Check the port.": "이 주소에서 응답이 있었지만 이 공유 유형의 서버가 아닙니다. 포트를 확인하세요.",
+ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "이 주소에서 응답이 있었지만 이 공유 유형의 서버가 아닙니다. 포트와 암호화 설정을 확인하세요.",
  "The server has no share by that name.": "서버에 해당 이름의 공유가 없습니다.",
  "The server refused access to this share or folder.": "서버가 이 공유 또는 폴더에 대한 접근을 거부했습니다.",
  "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "서버의 인증서가 자체 서명되었거나 다른 이름으로 만들어졌습니다. 이 서버를 신뢰한다면 \"자체 서명 인증서 허용\"을 켜세요.",

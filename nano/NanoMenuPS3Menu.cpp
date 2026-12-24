@@ -2361,11 +2361,6 @@ static const char* const kAbxySwapDesc =
 static const char* const kControllerEnableDesc =
     "Off: controllers are passed to apps as they are. No players and no Merge; apps number controllers in the order they see them.";
 
-// Merge Controllers (NanoPadMerge.h), in External Controllers; NanoMenuPS3Data.h's Gamepad Settings
-// row says the same.
-static const char* const kMergeControllersDesc =
-    "On: the built-in controls and one external controller play together as player 1, and other controllers are players 2 and up. Off: the built-in controls are player 1 alone and every external controller is its own player. Applies in every display mode.";
-
 // Quick Menu > Controller.
 void NanoMenu::buildQuickControllerSubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Controller";

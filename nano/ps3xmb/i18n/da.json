@@ -2189,6 +2189,8 @@
  "The server did not accept the user name or password.": "Serveren accepterede ikke brugernavnet eller adgangskoden.",
  "The server does not export this path to this device. Allow this device's address in the server's export settings.": "Serveren eksporterer ikke denne sti til denne enhed. Tillad denne enheds adresse i serverens eksportindstillinger.",
  "The server has no folder at this path.": "Serveren har ingen mappe på denne sti.",
+ "Something answered at this address, but it is not a server of this share type. Check the port.": "Noget svarede på denne adresse, men det er ikke en server af denne delingstype. Tjek porten.",
+ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "Noget svarede på denne adresse, men det er ikke en server af denne delingstype. Tjek porten og krypteringsindstillingen.",
  "The server has no share by that name.": "Serveren har ingen deling med det navn.",
  "The server refused access to this share or folder.": "Serveren nægtede adgang til denne deling eller mappe.",
  "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "Serverens certifikat er selvsigneret eller udstedt til et andet navn. Slå Tillad selvsigneret certifikat til, hvis du stoler på denne server.",

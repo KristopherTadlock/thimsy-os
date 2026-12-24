@@ -300,6 +300,16 @@ TEST(ShareConfigText, ProblemsAndMountInfo) {
     EXPECT_STREQ(shareTypeKey(ShareType::kNfs), "nfs");
 }
 
+// A server of another kind: the hint is one whole sentence, as only a whole one has a translation. A
+// share type with an encryption setting names it, and no other does.
+TEST(ShareConfigText, AWrongServerHintIsAWholeSentence) {
+    const std::string start = "Something answered at this address, but it is not a server of this share type. ";
+    for (ShareType t : {ShareType::kSmb, ShareType::kNfs})
+        EXPECT_EQ(shareErrorHint(ShareError::kProtocol, t), start + "Check the port.");
+    for (ShareType t : {ShareType::kWebdav, ShareType::kFtp})
+        EXPECT_EQ(shareErrorHint(ShareError::kProtocol, t), start + "Check the port and the encryption setting.");
+}
+
 // settings.d/shares.inc: the slot keys are Linux settings where the image mounts shares.
 TEST_F(SharesTest, TheSettingsRowFollowsTheMarker) {
     const std::string features = dir_ / "features";

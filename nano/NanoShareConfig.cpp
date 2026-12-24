@@ -337,9 +337,12 @@ std::string shareErrorHint(ShareError e, ShareType type) {
                           : "The secure connection could not be set up. Check that the server "
                             "offers FTP over TLS on this port.";
         case ShareError::kProtocol:
-            return std::string("Something answered at this address, but not as a ") +
-                   shareTypeName(type) + " server. Check the port" +
-                   (webdav || type == ShareType::kFtp ? " and the encryption setting." : ".");
+            // Whole sentences: one put together from pieces has no translation.
+            return webdav || type == ShareType::kFtp
+                       ? "Something answered at this address, but it is not a server of this share "
+                         "type. Check the port and the encryption setting."
+                       : "Something answered at this address, but it is not a server of this share "
+                         "type. Check the port.";
         case ShareError::kFailed:
             break;
     }

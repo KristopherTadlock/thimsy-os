@@ -344,7 +344,7 @@ static const Ps3DataItem kDevOptionsCh[] = {
 };
 static const Ps3DataItem kGamepadCh[] = {
   {"Controller Enable",22,"Enable the Thimsy gamepad input layer.","Off",1,nullptr,0},
-  {"Merge Controllers",22,"On: the built-in controls and one external controller play together as player 1, and other controllers are players 2 and up. Off: the built-in controls are player 1 alone and every external controller is its own player. Applies in every display mode.","On",1,nullptr,0},
+  {"Merge Controllers",22,"On: the first controller you connect plays as player 1 together with the built-in controls, and later ones are players 2 and up. Off: the built-in controls are player 1 alone and the first controller you connect is player 2.","On",1,nullptr,0},
   {"Hide Source Device",22,"Hide the original controller device from apps.","On",1,nullptr,0},
   {"ABXY Swap",22,"Swap the A/B and X/Y face buttons.","Off",1,nullptr,0},
   {"Invert Left Stick",22,"Invert the left analog stick axes.","Off",1,nullptr,0},
