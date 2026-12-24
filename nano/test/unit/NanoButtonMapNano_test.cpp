@@ -257,6 +257,23 @@ TEST(ButtonMapTake, HotkeysAmongThemselvesAndTheMapsOnlyButtons) {
     EXPECT_TRUE(takeButton(hotkeyRows("FACE_SOUTH"), 9, "BUTTON_A", m).empty());
 }
 
+// ABXY Swap moves the hotkeys, which are keycodes, and not the rows by position: Save set to the right
+// button is on the bottom one, the Button Map's, once the swap is on.
+TEST(ButtonMapTake, RowsTheSwapPutOnOneButtonPartWays) {
+    const PadModel m = builtin(true, true);
+    const auto rows = hotkeyRows("FACE_SOUTH", "BUTTON_B");
+    ASSERT_TRUE(sameButton(rows[0].value, rows[5].value, m));
+    using Takes = std::vector<std::pair<int, std::string>>;
+    // Load takes that button: Save gets Load's L1, and the map a free face button, not L1 too.
+    EXPECT_EQ((Takes{{0, "BUTTON_L1"}, {5, "FACE_EAST"}}), takeButton(rows, 1, "BUTTON_B", m));
+    // Save leaves it for Load's L1: Load gets it, and the map moves off it.
+    EXPECT_EQ((Takes{{1, "BUTTON_B"}, {5, "FACE_EAST"}}), takeButton(rows, 0, "BUTTON_L1", m));
+    // The map leaves it for Load's L1: Save has it still, so Load is off.
+    EXPECT_EQ((Takes{{1, "NONE"}}), takeButton(rows, 5, "BUTTON_L1", m));
+    // Neither for a button nothing holds.
+    EXPECT_TRUE(takeButton(rows, 0, "BUTTON_THUMBL", m).empty());
+}
+
 TEST(ButtonMapTake, MigrationAtStart) {
     // A Save hotkey already on the bottom button keeps it; the map moves to the right button.
     std::string log;
@@ -626,6 +643,29 @@ TEST(ButtonMapTranslate, EveryRetropadLabelIsTranslatable) {
     EXPECT_EQ("<Turbo %s>", std::string(marker("Turbo %s")));
     EXPECT_EQ("<Turbo A+B>", translate("Turbo A+B", marker));
     EXPECT_EQ("<C-Up (hold R2)>", translate("C-Up (hold R2)", marker));
+}
+
+// The drawings' names for a D-pad and the two sticks are the words the pad's side of the panel uses
+// ("D-pad", not "D-Pad"): keys, so both columns are in the user's language.
+TEST(ButtonMapTranslate, DrawingsNameTheDpadAndSticksAsThePadDoes) {
+    auto lower = [](std::string v) {
+        for (char& c : v) if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        return v;
+    };
+    std::set<std::string> found;
+    for (const auto& kv : cat().drawings) {
+        for (const auto& a : kv.second.anchors) {
+            for (const char* word : {"D-pad", "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Left stick",
+                                     "Right stick"}) {
+                const std::string k = word;
+                if (lower(a.name) != lower(k)) continue;
+                EXPECT_EQ(k, a.name) << kv.first;
+                EXPECT_EQ("<" + k + ">", translate(a.name, marker)) << kv.first;
+                found.insert(k);
+            }
+        }
+    }
+    EXPECT_EQ(7u, found.size());
 }
 
 TEST(ButtonMapTranslate, EveryChordRowIsTranslatable) {

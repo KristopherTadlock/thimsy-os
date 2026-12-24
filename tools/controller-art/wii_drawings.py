@@ -62,7 +62,7 @@ class Drawing:
         pts = [(x - a, y - s), (x + a, y - s), (x + a, y - a), (x + s, y - a), (x + s, y + a), (x + a, y + a),
                (x + a, y + s), (x - a, y + s), (x - a, y + a), (x - s, y + a), (x - s, y - a), (x - a, y - a)]
         self.el('<polygon id="dpad" points="%s" fill="%s"/>' % (" ".join("%g,%g" % p for p in pts), INK))
-        self.anchor("dpad", "D-Pad", "dpad", x, y, r1(s * 0.95), side)
+        self.anchor("dpad", "D-pad", "dpad", x, y, r1(s * 0.95), side)
         ux, uy = up
         dirs = {"up": (ux, uy), "down": (-ux, -uy), "left": (uy, -ux), "right": (-uy, ux)}
         for name, (dx, dy) in dirs.items():
@@ -73,7 +73,7 @@ class Drawing:
             b2 = (cx - dx * 4 - dy * 9, cy - dy * 4 + dx * 9)
             self.el('<polygon id="dpad-%s" points="%g,%g %g,%g %g,%g" fill="%s"/>' % (name, tip[0], tip[1], b1[0], b1[1],
                                                                                     b2[0], b2[1], BODY))
-            self.anchor("dpad-" + name, "D-Pad " + name.capitalize(), "dpad-dir", r1(x + dx * (s - 26)),
+            self.anchor("dpad-" + name, "D-pad " + name.capitalize(), "dpad-dir", r1(x + dx * (s - 26)),
                         r1(y + dy * (s - 26)), 24.2, side)
 
     def stick(self, ident, name, x, y, side):
@@ -197,8 +197,8 @@ def wii_classic():
     # on the left, + above.
     d.label_at = {"btn-b": (575, 598), "btn-y": (1038, 287), "btn-minus": (-38, 112), "btn-home": (-38, 436),
                   "btn-plus": (445, 22)}
-    d.stick("stick-l", "Left Stick", 330, 420, "s")
-    d.stick("stick-r", "Right Stick", 670, 420, "s")
+    d.stick("stick-l", "Left stick", 330, 420, "s")
+    d.stick("stick-r", "Right stick", 670, 420, "s")
     return d
 
 

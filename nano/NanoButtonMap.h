@@ -658,7 +658,9 @@ int buttonMapEvdev(const std::string& setting, const PadModel& m);
 // Setting rows[row] to value: the rows that held the same button and the value each takes now, the
 // changed row's old button in that row's own words (a FACE_* becomes the keycode it sends, a face
 // keycode its FACE_*). A button the Button Map row can't take (a D-pad direction) leaves it the first
-// face button no hotkey holds.
+// face button no hotkey holds. Two rows on one button (a hotkey on the right button, then ABXY Swap
+// switched on: it is the bottom one now, the Button Map's) never both move to the same button: the
+// hotkey takes the old one and the Button Map row a free face button.
 struct ButtonRow { std::string value; bool buttonMap = false; };
 std::vector<std::pair<int, std::string>> takeButton(const std::vector<ButtonRow>& rows, int row,
                                                     const std::string& value, const PadModel& m);
