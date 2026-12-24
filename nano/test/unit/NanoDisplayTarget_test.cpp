@@ -595,6 +595,9 @@ TEST(DisplayTarget, NanosLayerIsNeverMovedToABlankedStack) {
     EXPECT_EQ(1, c.target);
     EXPECT_TRUE(c.shown);
     EXPECT_FALSE(followStack(2, ds[c.target].layerStack));
+    // The other way round: Nano's shows, the bottom one is blanked. Nano's bottom layer stays on layer stack 0.
+    const std::vector<Display> other = {switchedOff(panel(10, 0, 0)), panel(11, 1, 2)};
+    EXPECT_FALSE(followStack(0, other[0].layerStack));
     // Back on the same stack: nothing to move, it shows at once. On another one: moved there.
     EXPECT_FALSE(followStack(2, 2));
     EXPECT_TRUE(followStack(1, 2));
