@@ -1072,6 +1072,15 @@ class GamePause {
     // game's cgroup; no QUIT, Esc or SIGTERM, so no save; not the ladder the other exits use). Blocks
     // until it is sent (the firmware: a few seconds at most), so call it off the render thread.
     virtual void closeGame(const std::string& package) = 0;
+    // A close of `package` that does not go through closeGame, around all of it: the overlay's quit to
+    // its launcher (overlayQuitToHome). waitClosed waits for it too. Linux: nothing.
+    virtual void closeBegins(const std::string& /*package*/) {}
+    virtual void closeEnds(const std::string& /*package*/) {}
+    // Before `package` is started: blocks, at most timeoutMs, while a close of it is still under way
+    // (the home is up before the close is through), or that close would end the game just started. True
+    // when none is, at once as a rule. Off the render thread. Linux: always true, its switch joins the
+    // stage's close (nanoseam::overlaylaunch::closeForSwitch).
+    virtual bool waitClosed(const std::string& /*package*/, int /*timeoutMs*/) { return true; }
 
     // Keep Running in Background (KEEPRUN, parity item 19): freeze the kept app behind the home
     // instead of leaving it running. True once the stage says it is frozen (Linux: the stage's `park`,

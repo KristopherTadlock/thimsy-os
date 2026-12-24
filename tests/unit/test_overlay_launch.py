@@ -10,6 +10,7 @@ nano/platform/linux/tests/overlay_launch_test.cpp, the stage's and the session's
 headless scenario nano/test/host/scenarios/overlay_launch_switch.jsonl.
 """
 import os
+import re
 
 from tests import util
 
@@ -44,6 +45,46 @@ class SharedSequence(util.TestCase):
                         w.index("if (!arcadeCore.empty()) nanohotkeys::arcadeRemap(arcadeCore, arcadeRom);"))
         self.assertLess(w.index("emuSettingsSyncLaunch(pkg);"), start)
         self.assertNotIn("system(finalCmd.c_str())", self.overlay)
+
+    def test_a_launch_waits_for_a_close_of_the_same_app_still_under_way(self):
+        """Close Game shows the home before the close is through: a RetroArch game picked there meanwhile
+        starts after it, or the late force-stop ends it. Back held during the wait still gives the launch up.
+        The wait itself: ClosesUnderWay in nano/test/unit/NanoOverlayPause_test.cpp."""
+        w = self.worker
+        wait = w.index("if (startsApp) nanoplat::get().pause->waitClosed(pkg, overlaypause::kCloseBeforeLaunchMs);")
+        self.assertLess(w.index("std::thread([this, old, oldFromProps"), wait)   # never on the render thread
+        self.assertLess(wait, w.index("if (mGoHomeCount.load() != goHomeAtStart) {"))
+        self.assertLess(wait, w.index("nanoseam::overlaylaunch::start(pkg, finalCmd"))
+        pause = read("nano", "platform", "firmware", "GamePause.cpp")
+        close = pause[pause.index("    void closeGame("):pause.index("    bool waitClosed(")]
+        self.assertLess(close.index("closing_.begin(package);"), close.index("postAndWait("))
+        self.assertLess(close.index("terminate(package, madeNs);"), close.index("closing_.end(package);"))
+        self.assertNotIn("return", close[close.index("closing_.begin(package);"):])   # every begin has its end
+
+    def test_a_launch_waits_for_a_quit_to_the_launcher_too(self):
+        """Home held over a game shows the launcher at once and closes on a thread: the next game of the same
+        app starts after a PPSSPP's force-stop, or after RetroArch has saved and gone."""
+        quit_ = body(self.overlay, "void NanoMenu::overlayQuitToHome(bool keepApp) {")
+        begins = quit_.index("nanoplat::get().pause->closeBegins(p);")
+        thread = quit_.index("std::thread([this, p, isGame, held, heldTarget, launchGen]() {")
+        ends = quit_.index("~CloseEnds() { nanoplat::get().pause->closeEnds(pkg); }")
+        self.assertLess(begins, thread)   # on the menu's thread: no launch can come before it
+        self.assertLess(thread, ends)
+        self.assertNotIn("return", quit_[thread:ends])   # every way out ends it
+        self.assertLess(ends, quit_.index("nanoseam::apps::forceStop(p);"))
+        # RetroArch's save is waited out though a launch has begun; that launch gets no ESC and no force-stop.
+        esc = quit_[quit_.index("for (int i = 0; i < nanolaunchguard::kEscWaitMs / 100"):]
+        self.assertIn("overlayAnyAlive(pids); i++) {", esc[:esc.index("\n")])
+        self.assertIn("if ((i == 15 || i == 35) && mLaunchGen.load() == launchGen)", esc)
+        self.assertLess(esc.index("if (mLaunchGen.load() != launchGen) return;"),
+                        esc.index("nanoseam::apps::forceStop(p);"))
+        # The launch waits longer than the quit can take over that save.
+        ms = lambda text, name: int(re.search(r"constexpr int %s = (\d+);" % name, text).group(1))
+        self.assertGreater(ms(read("nano", "NanoOverlayPause.h"), "kCloseBeforeLaunchMs"),
+                           ms(read("nano", "NanoLaunchGuard.h"), "kEscWaitMs"))
+        pause = read("nano", "platform", "firmware", "GamePause.cpp")
+        self.assertIn("void closeBegins(const std::string& package) override { closing_.begin(package); }", pause)
+        self.assertIn("void closeEnds(const std::string& package) override { closing_.end(package); }", pause)
 
     def test_a_launch_that_is_over_clears_one_set_of_signals(self):
         """clearLaunchSignals is the one list; every way a launch ends with nothing running uses it."""
