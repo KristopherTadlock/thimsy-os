@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/Android.bp b/frameworks/base/cmds/gammaos-nano/Android.bp
-index 0f747c9a45c..6fa44c77167 100644
+index 0f747c9a45c..c256249bf1b 100644
 --- a/frameworks/base/cmds/gammaos-nano/Android.bp
 +++ b/frameworks/base/cmds/gammaos-nano/Android.bp
 @@ -45,8 +45,18 @@ cc_binary {
@@ -536,7 +536,7 @@ index 0f747c9a45c..6fa44c77167 100644
      sub_dir: "nano_xmb/nds",
  }
  
-@@ -558,20 +733,440 @@ prebuilt_etc {
+@@ -558,20 +733,439 @@ prebuilt_etc {
      sub_dir: "nano_xmb/daijishou",
  }
  
@@ -678,7 +678,6 @@ index 0f747c9a45c..6fa44c77167 100644
 +    ],
 +    static_libs: [
 +        "libtinyxml2",
-+        "libziparchive",
 +        "libft2.nodep",   // NanoRescueText.cpp
 +    ],
 +    shared_libs: [
