@@ -263,6 +263,9 @@ Run before `build`; don't start the build when `ok` is false.
            "time":"2026-11-12T17:14:43Z","mode":"full","engine":"0.1.0"}}]}
 ```
 - `items` lists what was there before cleaning; `freed` is bytes removed.
+  `--dry-run` removes nothing: with a kind or `--path` it lists just what
+  the same command without it would remove, with neither everything `clean`
+  can remove.
 - Only what the engine made is ever listed or removed: in `cache/`, files
   the catalog names (and their `.partial`, `.partial.json`, `.import`,
   `.ok`, `.tmp` leftovers), and in `jobs/`, folders named
@@ -282,7 +285,9 @@ Run before `build`; don't start the build when `ok` is false.
   name (not `run-…`, not a partition's `.img`) are never listed.
 - `--path PATH` (repeatable): remove exactly these items (paths from
   `items`), e.g. after the user confirmed one backup run. A path that isn't
-  a listed item fails with `bad_input` and nothing is removed.
+  a listed item fails with `bad_input` and nothing is removed, and so does
+  `--path` together with a kind (`--backup --path RUN` would remove every
+  backup, not the one named).
 - An item that can't be removed doesn't stop the others: the run ends in an
   error that names it and says how much was removed.
 - Without `--dry-run`, `clean` holds the workspace lock (see `busy`).
@@ -769,8 +774,9 @@ A failed `drivers` ends with the current state:
   card is; nothing was written to the card.
 - `bad_input`: the command line asked for something this version can't do
   (e.g. `build --set`), picked package parts with one missing, a folder with
-  two packages, a `clean --path` that isn't a cleanable item, or a
-  workspace on a FAT32 drive or one whose free space can't be checked.
+  two packages, a `clean --path` that isn't a cleanable item or comes with a
+  kind, or a workspace on a FAT32 drive or one whose free space can't be
+  checked.
 - `bad_package`: the Thimsy package (picked, found or downloaded) can't be
   used: it isn't one (not a tar, cut short, no `pack.json`, a malformed
   manifest), it's for another device, profile or official firmware, or it

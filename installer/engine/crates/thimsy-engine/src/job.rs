@@ -1302,6 +1302,29 @@ fn remove_item(it: &CleanItem) -> Result<()> {
     Ok(())
 }
 
+/// Which of `items` ([`cleanable`]'s) `clean` removes: those of `kinds`, and
+/// those listed in `paths`. A path that isn't one of them is `bad_input`.
+pub fn choose(
+    mut items: Vec<CleanItem>,
+    kinds: &[&str],
+    paths: &[PathBuf],
+) -> Result<Vec<CleanItem>> {
+    for p in paths {
+        if !items.iter().any(|it| same_path(&it.path, p)) {
+            return Err(EngineError::new(
+                Code::BadInput,
+                format!(
+                    "{} isn't something clean can remove (see clean --dry-run); nothing was removed",
+                    p.display()
+                ),
+            )
+            .into());
+        }
+    }
+    items.retain(|it| kinds.contains(&it.kind) || paths.iter().any(|p| same_path(&it.path, p)));
+    Ok(items)
+}
+
 /// Removes the chosen kinds, and the items listed in `paths` (each must be
 /// an item [`cleanable`] lists; otherwise nothing is removed and the
 /// command fails with `bad_input`). Returns bytes freed. An item that can't
@@ -1316,28 +1339,15 @@ pub fn clean(cat: &Catalog, workspace: &Path, kinds: &[&str], paths: &[PathBuf])
     } else {
         None
     };
-    let mut items = cleanable(cat, workspace);
+    let mut items = choose(cleanable(cat, workspace), kinds, paths)?;
     // Backups first: one left in the scratch folder is moved to the backup
     // folder when that goes, and would be missed here.
     items.sort_by_key(|it| it.kind != "backup");
-    for p in paths {
-        if !items.iter().any(|it| same_path(&it.path, p)) {
-            return Err(EngineError::new(
-                Code::BadInput,
-                format!(
-                    "{} isn't something clean can remove (see clean --dry-run); nothing was removed",
-                    p.display()
-                ),
-            )
-            .into());
-        }
-    }
     let mut freed = 0;
     let mut kept = Vec::new();
     for it in items {
-        let listed = paths.iter().any(|p| same_path(&it.path, p));
-        if !(kinds.contains(&it.kind) || listed) || fs::symlink_metadata(&it.path).is_err() {
-            continue; // not chosen, or gone with another item
+        if fs::symlink_metadata(&it.path).is_err() {
+            continue; // gone with another item
         }
         match remove_item(&it) {
             Ok(()) => freed += it.bytes,

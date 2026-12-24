@@ -348,9 +348,23 @@ fn dispatch(
                     kinds.push(k);
                 }
             }
+            // `--backup --path RUN` reads as "this backup", and would remove
+            // them all: what can't be made again isn't left to a guess.
+            if !kinds.is_empty() && !paths.is_empty() {
+                return Err(EngineError::new(
+                    Code::BadInput,
+                    "--path removes only the items it names and can't be used together with \
+                     --downloads, --image, --scratch or --backup; nothing was removed",
+                )
+                .into());
+            }
             // What was there before cleaning.
-            let items = job::cleanable(&cat, &workspace);
+            let mut items = job::cleanable(&cat, &workspace);
             let freed = if dry_run {
+                // With a choice, just what the real run would remove.
+                if !kinds.is_empty() || !paths.is_empty() {
+                    items = job::choose(items, &kinds, &paths)?;
+                }
                 0
             } else {
                 job::clean(&cat, &workspace, &kinds, &paths)?
