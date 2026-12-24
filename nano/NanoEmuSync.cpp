@@ -319,11 +319,14 @@ bool neverEmpty(const std::string& path) {
     return false;
 }
 
-bool prefsCutShort(const std::string& rel, const std::string& text) {
+static bool isPrefs(const std::string& rel) {
     static const std::string dir = "shared_prefs/", ext = ".xml";
-    if (rel.compare(0, dir.size(), dir) != 0 || rel.size() < ext.size() ||
-        rel.compare(rel.size() - ext.size(), ext.size(), ext) != 0)
-        return false;
+    return rel.compare(0, dir.size(), dir) == 0 && rel.size() >= ext.size() &&
+           rel.compare(rel.size() - ext.size(), ext.size(), ext) == 0;
+}
+
+bool prefsCutShort(const std::string& rel, const std::string& text) {
+    if (!isPrefs(rel)) return false;
     const size_t end = text.find_last_not_of(" \t\r\n") + 1;   // 0 when there is nothing else
     for (const char* last : {"</map>", "<map />", "<map/>"}) {
         const size_t n = strlen(last);
@@ -360,6 +363,21 @@ uint64_t hash(const std::string& data) {   // FNV-1a
     uint64_t h = 1469598103934665603ULL;
     for (unsigned char c : data) { h ^= c; h *= 1099511628211ULL; }
     return h ? h : 1;
+}
+
+void cardContents(State* s, int64_t card, const std::string& text) {
+    if (s->hash != 0 && hash(text) == s->hash) s->card = card;
+}
+
+void cardRefused(Base* b, const std::string& key, bool haveBase) {
+    auto it = b->find(key);
+    if (it == b->end()) return;
+    if (haveBase && it->second.hash != 0) it->second.card = -1;
+    else b->erase(it);
+}
+
+bool recordCounts(const State& s, int64_t card) {
+    return card >= 0 || s.card >= 0 || s.hash == 0;
 }
 
 static bool isHex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
@@ -705,6 +723,142 @@ bool isJsonList(const std::string& t) {
     std::vector<std::pair<size_t, size_t>> items;
     size_t close = 0;
     return jsonList(t, &items, &close);
+}
+
+// Whether Android can read v as the value of a <tag> in a preferences file, as Java's parseInt, parseLong and
+// parseFloat take a number (a float of any size, NaN and Infinity too; but not one with spaces around it or in
+// hex, which Android never writes).
+static bool prefsValueReads(const std::string& tag, const std::string& v) {
+    if (tag == "boolean") return lowerAscii(v) == "true" || lowerAscii(v) == "false";
+    const bool minus = v[0] == '-';   // v[0] of an empty one is 0
+    size_t p = minus || v[0] == '+' ? 1 : 0;
+    auto digits = [&] {
+        const size_t from = p;
+        while (p < v.size() && v[p] >= '0' && v[p] <= '9') p++;
+        return p - from;
+    };
+    if (tag == "float") {
+        if (v.compare(p, std::string::npos, "NaN") == 0 || v.compare(p, std::string::npos, "Infinity") == 0) return true;
+        size_t n = digits();
+        if (p < v.size() && v[p] == '.') {
+            p++;
+            n += digits();
+        }
+        if (n == 0) return false;
+        if (p < v.size() && (v[p] == 'e' || v[p] == 'E')) {
+            p++;
+            if (p < v.size() && (v[p] == '+' || v[p] == '-')) p++;
+            if (digits() == 0) return false;
+        }
+        if (p < v.size() && (v[p] == 'f' || v[p] == 'F' || v[p] == 'd' || v[p] == 'D')) p++;   // 1.5f, as in Java
+        return p == v.size();
+    }
+    if (digits() == 0 || p != v.size()) return false;
+    const size_t from = std::min(v.find_first_not_of("+-0"), v.size());
+    std::string most = tag == "int" ? "2147483647" : "9223372036854775807";
+    if (minus) most.back()++;
+    const size_t n = v.size() - from;
+    return n < most.size() || (n == most.size() && v.compare(from, n, most) <= 0);
+}
+
+// Whether t is one <map> with every element closed in its turn, attributes in quotes, no bare '<' or '&',
+// and in it only the elements Android writes there, each with a value of its type: what Android's parser
+// asks of a preferences file (XmlUtils). One slip, and it reads none of the settings.
+static bool prefsWhole(const std::string& t) {
+    const size_t npos = std::string::npos;
+    const char* const space = " \t\r\n";
+    auto valued = [](const std::string& tag) {
+        return tag == "int" || tag == "long" || tag == "float" || tag == "boolean";
+    };
+    auto nameEnd = [&](size_t p) {
+        while (p < t.size() && (isalnum((unsigned char)t[p]) || t[p] == '-' || t[p] == '_')) p++;
+        return p;
+    };
+    auto entities = [&](size_t from, size_t to) {   // each '&' there starts one XML knows: &amp; &#10; &#xA;
+        for (size_t i = t.find('&', from); i < to; i = t.find('&', i + 1)) {
+            const size_t e = t.find(';', i);
+            if (e >= to) return false;
+            const std::string n = t.substr(i + 1, e - i - 1);
+            const bool hex = n.compare(0, 2, "#x") == 0;
+            if (n.compare(0, 1, "#") == 0) {
+                const size_t num = hex ? 2 : 1;
+                if (n.size() == num || n.find_first_not_of(hex ? "0123456789abcdefABCDEF" : "0123456789", num) != npos)
+                    return false;
+            } else if (n != "amp" && n != "lt" && n != "gt" && n != "quot" && n != "apos") {
+                return false;
+            }
+        }
+        return true;
+    };
+    std::vector<std::string> open;
+    bool seen = false;   // the <map>
+    for (size_t p = t.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0; p < t.size();) {
+        const size_t lt = std::min(t.find('<', p), t.size());
+        if (open.empty() ? t.find_first_not_of(space, p) < lt : !entities(p, lt)) return false;
+        if (lt > p && !open.empty() && (valued(open.back()) || open.back() == "null")) return false;   // text in one
+        if (lt == t.size()) break;
+        const bool comment = t.compare(lt, 4, "<!--") == 0;
+        if (comment || t.compare(lt, 2, "<?") == 0) {
+            const size_t end = t.find(comment ? "-->" : "?>", lt + (comment ? 4 : 2));
+            if (end == npos) return false;
+            p = end + (comment ? 3 : 2);
+            continue;
+        }
+        if (t.compare(lt, 2, "</") == 0) {
+            const size_t e = nameEnd(lt + 2), gt = t.find_first_not_of(space, e);
+            if (open.empty() || t.substr(lt + 2, e - lt - 2) != open.back() || gt == npos || t[gt] != '>') return false;
+            open.pop_back();
+            p = gt + 1;
+            continue;
+        }
+        size_t e = nameEnd(lt + 1);
+        const std::string tag = t.substr(lt + 1, e - lt - 1);
+        if (open.empty()) {
+            if (seen || tag != "map") return false;
+        } else if ((open.back() != "map" && open.back() != "set")
+                   || (!valued(tag) && tag != "string" && tag != "set" && tag != "null")) {
+            return false;
+        }
+        seen = true;
+        bool value = !valued(tag);   // it has the one it needs
+        for (;;) {   // its attributes, up to '>' or '/>'
+            const size_t a = t.find_first_not_of(space, e);
+            if (a == npos) return false;
+            if (!value && (t[a] == '>' || t[a] == '/')) return false;
+            if (t[a] == '>') {
+                open.push_back(tag);
+                p = a + 1;
+                break;
+            }
+            if (t.compare(a, 2, "/>") == 0) {
+                p = a + 2;
+                break;
+            }
+            const size_t ae = nameEnd(a), eq = t.find_first_not_of(space, ae);
+            if (ae == a || eq == npos || t[eq] != '=') return false;
+            const size_t q = t.find_first_not_of(space, eq + 1);
+            if (q == npos || (t[q] != '"' && t[q] != '\'')) return false;
+            const size_t end = t.find(t[q], q + 1);
+            if (end == npos || t.find('<', q) < end || !entities(q + 1, end)) return false;
+            if (valued(tag) && t.compare(a, ae - a, "value") == 0) {
+                if (!prefsValueReads(tag, t.substr(q + 1, end - q - 1))) return false;
+                value = true;
+            }
+            e = end + 1;
+        }
+    }
+    return seen && open.empty();
+}
+
+bool settingsBroken(const std::string& rel, const std::string& text) {
+    if (text.empty()) return neverEmpty(rel);
+    if (isPrefs(rel)) return prefsCutShort(rel, text) || !prefsWhole(text);
+    static const std::string ext = ".json";
+    if (rel.size() <= ext.size() || rel.compare(rel.size() - ext.size(), ext.size(), ext) != 0) return false;
+    const size_t p = jsonSkipSpace(text, text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0);
+    if (p >= text.size() || (text[p] != '{' && text[p] != '[')) return true;
+    const size_t end = jsonValueEnd(text, p);
+    return end == std::string::npos || jsonSkipSpace(text, end) != text.size();
 }
 
 bool cardListBroken(const Item& it, const std::string& card, const std::string& app) {
