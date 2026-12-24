@@ -218,10 +218,16 @@ static const char* const kVert =
     "    gl_Position = vec4(aPos, 0.0, 1.0);\n"
     "}\n";
 
+/* The position is highp: a 16-bit one, all mediump promises, blurs a one-to-one copy through a LINEAR
+ * texture (linux/tests/test_menu_copies.py). */
 static const char* const kFrag =
     "precision mediump float;\n"
     "uniform sampler2D uTex;\n"
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
+    "varying highp vec2 vUv;\n"
+    "#else\n"
     "varying vec2 vUv;\n"
+    "#endif\n"
     "void main() { gl_FragColor = texture2D(uTex, vUv); }\n";
 
 static GLuint compile(GLenum type, const char* src) {
