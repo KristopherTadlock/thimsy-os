@@ -871,3 +871,39 @@ TEST(BiosMatchers, IsVitaPupSaysWhenItIsCutShort) {
   nanotest::put32(odd, 0x18, 0);
   EXPECT_FALSE(cut(odd));
 }
+
+// An xboxdash.xbe alone (a replacement kept beside a copy of the console's C: drive) does not hide the whole
+// dashboard in another folder of the zip; unpacked, the same files are installed too.
+TEST(BiosMatchers, ZipDashboardWhoseFirstXbeStandsAlone) {
+  auto entries = [](std::vector<std::string> names) {
+    std::vector<ZipEntry> out;
+    for (auto& n : names) { ZipEntry e; e.name = n; out.push_back(e); }
+    return out;
+  };
+  std::string prefix = "unset";
+  bool xbeOnly = true;
+  EXPECT_TRUE(zipDashboard(entries({"xboxdash.xbe", "readme.txt", "Backup/C/xboxdash.xbe",
+                                    "Backup/C/xboxdashdata.185ead00/default.xip"}), &prefix, &xbeOnly));
+  EXPECT_EQ("Backup/C/", prefix);
+  EXPECT_FALSE(xbeOnly);
+  // Two folders equally deep, the first with no data.
+  EXPECT_TRUE(zipDashboard(entries({"new/xboxdash.xbe", "old/xboxdash.xbe", "old/xboxdashdata.185ead00/a.xip"}), &prefix));
+  EXPECT_EQ("old/", prefix);
+  // Of two whole ones the shallower, wherever it stands in the zip.
+  EXPECT_TRUE(zipDashboard(entries({"a/b/xboxdash.xbe", "a/b/xboxdashdata.1/a.xip", "c/xboxdash.xbe",
+                                    "c/xboxdashdata.2/a.xip"}), &prefix));
+  EXPECT_EQ("c/", prefix);
+}
+
+// A dump that broke off and was padded to 2 MiB can still hold the first of the two fonts.
+TEST(BiosMatchers, GcIplCheckWantsBothFonts) {
+  TempDir d("bios");
+  bool pal = false;
+  for (const uint8_t pad : {(uint8_t)0x00, (uint8_t)0xff}) {
+    SCOPED_TRACE((int)pad);
+    auto rom = makeIpl(kIplNtsc);
+    std::fill(rom.begin() + 0x1c0000, rom.end(), pad);   // past the Shift JIS font, before the Windows-1252 one
+    ASSERT_TRUE(nanotest::writeFile(d / "cut.bin", rom));
+    EXPECT_FALSE(gcIplCheck(d / "cut.bin", &pal));
+  }
+}

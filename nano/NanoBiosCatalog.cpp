@@ -1293,28 +1293,26 @@ bool isDashDataName(const std::string& name) {
 
 bool zipDashboard(const std::vector<ZipEntry>& dir, std::string* prefix, bool* xbeOnly) {
     if (xbeOnly) *xbeOnly = false;
-    bool found = false;
-    std::string best;
+    std::vector<std::string> names, folders;   // every member; the folders with an xboxdash.xbe
+    names.reserve(dir.size());
     for (const auto& e : dir) {
-        const std::string n = zipSlashes(e.name);
+        names.push_back(zipSlashes(e.name));
+        const std::string& n = names.back();
         const size_t sl = n.find_last_of('/');
-        const std::string base = sl == std::string::npos ? n : n.substr(sl + 1);
-        if (strcasecmp(base.c_str(), "xboxdash.xbe") != 0) continue;
-        const std::string p = n.substr(0, n.size() - base.size());
-        if (!found || p.size() < best.size()) { best = p; found = true; }
+        const size_t base = sl == std::string::npos ? 0 : sl + 1;
+        if (strcasecmp(n.c_str() + base, "xboxdash.xbe") == 0) folders.push_back(n.substr(0, base));
     }
-    if (!found) return false;
-    for (const auto& e : dir) {   // its data folder beside it
-        const std::string n = zipSlashes(e.name);
-        if (n.size() <= best.size() || strncasecmp(n.c_str(), best.c_str(), best.size()) != 0) continue;
-        const std::string rest = n.substr(best.size());
-        const size_t sl = rest.find('/');
-        if (sl != std::string::npos && isDashDataName(rest.substr(0, sl))) {
-            if (prefix) *prefix = best;
+    std::stable_sort(folders.begin(), folders.end(),
+                     [](const std::string& a, const std::string& b) { return a.size() < b.size(); });
+    for (const auto& f : folders)
+        for (const auto& n : names) {   // its data folder beside it
+            if (n.size() <= f.size() || strncasecmp(n.c_str(), f.c_str(), f.size()) != 0) continue;
+            const size_t sl = n.find('/', f.size());
+            if (sl == std::string::npos || !isDashDataName(n.substr(f.size(), sl - f.size()))) continue;
+            if (prefix) *prefix = f;
             return true;
         }
-    }
-    if (xbeOnly) *xbeOnly = true;
+    if (xbeOnly) *xbeOnly = !folders.empty();
     return false;
 }
 
