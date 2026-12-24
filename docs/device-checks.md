@@ -143,6 +143,15 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **MaliSX2 drivers (R-243).** Android. Update over a build with MaliSX2 0.6.1, the emulators closed: Dolphin, ARMSX2 and hakuX show 0.7.1 after the
+  first home start. The same with ARMSX2's 0.4.0 (a build before 2026-11-23). A 0.6.1 built by hand and imported in Dolphin stays after a restart.
+- [ ] **Screen Calibration (R-242).** RG DS, Android. Red 60 on both screens, sleep, wake: both stay tinted, also with an Android app in front. Set Red in
+  the home, change it in the Quick Menu, then set the first value again in the home: the panel follows each time. Calibrate and restart: the log says
+  "baseparameter updated (N blocks)" once, and the boot logo has the colours. Strong Red and Hue, then a factory reset: neutral after the first boot and
+  after a sleep. Never calibrated: `getprop | grep persist.vendor.brightness` is the same after a restart.
+- [ ] **Odd file names and song tags (R-241).** Linux. A ROM with a Latin-1 name on an ext4 drive starts, and comes back after Keep Running. An MP3 with only
+  a Latin-1 ID3v1 tag, over Bluetooth: the title shows, with a replacement sign for the letter. A user's emulator definition saved as "UTF-8 with BOM"
+  is listed and starts.
 - [ ] **Syncthing options and device IDs (R-240).** Set Minimum Free Space to 5 GB in the web interface: the menu shows "5 GB", and confirming the empty
   field keeps it. Type "0,5": 0.5%. Type "10 GB": the row stays as it was. Add Device with one wrong character: refused at once; Add Device again shows
   the typed ID; cancel, open again: the field is empty. The right ID opens New Device.
