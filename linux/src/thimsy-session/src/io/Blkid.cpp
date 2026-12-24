@@ -318,7 +318,8 @@ bool readPartTable(const Reader& r, uint32_t sectorSize, PartTable* out, std::st
     out->scheme = "mbr";
     for (int i = 0; i < 4; ++i) {
         const uint8_t* e = mbr + 446 + 16 * i;
-        if (e[4] == 0) continue;
+        // Type 00 with a length is a partition to the kernel too: an installer's ISO written to a stick has one.
+        if (e[4] == 0 && le32(e + 12) == 0) continue;
         PartEntry pe;
         pe.index = i + 1;
         char t[4];

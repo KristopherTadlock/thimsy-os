@@ -832,6 +832,8 @@ class CardWithAnOldTable(SessionCase):
         for name in ("mmcblk3p5", "mmcblk3p6"):
             self.uevent("remove", name, "partition")
         wait_for(lambda: "wrong_table" not in self.volumes(), what="the card forgotten")
+        # No Nano has shown it (the fake one does not): the next home must not.
+        wait_for(lambda: self.prop("sys.gammaos.prompt.toast") == "1|hide", what="the notice taken back")
 
 
 class TwoClones(SessionCase):

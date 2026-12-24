@@ -118,7 +118,8 @@ Classification classify(const BlockDev& dev, const BootDisk& boot, const PolicyC
     } else if (dev.table == "mbr" && dev.partition) {
         if (dev.partType == "05" || dev.partType == "0f" || dev.partType == "85") return ignore("an extended partition");
         if (dev.partType == "ee") return ignore("a protective MBR entry");
-        static const char* const kNotData[][2] = {{"ef", "an EFI system partition"},
+        static const char* const kNotData[][2] = {{"00", "a partition with no type (an ISO image's)"},
+                                                  {"ef", "an EFI system partition"},
                                                   {"12", "a PC maker's recovery partition"},
                                                   {"27", "a Windows recovery partition"},
                                                   {"82", "a swap partition"},

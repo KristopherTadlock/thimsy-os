@@ -250,7 +250,7 @@ TEST(Classify, APcsOwnPartitionsOnAnMbrDiskAreNotDrives) {
     usb.table = "mbr";
     usb.partType = "07";
     EXPECT_TRUE(isDrive(usb));
-    for (const char* type : {"ef", "12", "27", "82", "8e", "fd"}) {
+    for (const char* type : {"00", "ef", "12", "27", "82", "8e", "fd"}) {
         usb.partType = type;
         EXPECT_FALSE(isDrive(usb)) << type;
     }
@@ -1227,7 +1227,7 @@ TEST(WrongTable, NeverTheSystemsOwnDisks) {
 TEST(WrongTable, NotForPartitionsThatAreNeverDrives) {
     // Another system's card, all of it where its table has it: nothing is wrong with the table.
     VolumeManager m;
-    for (const char* type : {"ef", "12", "27", "82", "8e", "fd"}) {
+    for (const char* type : {"00", "ef", "12", "27", "82", "8e", "fd"}) {
         BlockDev d = part("mmcblk2", 1, "", type);
         d.table = "mbr";
         ASSERT_FALSE(isDrive(d)) << type;

@@ -173,7 +173,7 @@ listed under System modules.
 | `sys.thimsy.launch.next_kind` | Nano (Launcher) | `game` or `app`: what a switch from the Quick Menu is about to start, written before its `next`, or what the home could not hand over, before its `launch:failed`. The Launch module reads it for the `launch_failed` notice's words and clears it at the launch's end. |
 | `sys.thimsy.launch.autosave` | Nano (Launcher) | `1` when the launch starting now has RetroArch's auto save (a RetroArch launch with Quick Resume on and `Cap::QuickResume`), else `0`; read and cleared by the Launch module at the launch's end for `persist.thimsy.qr.closed` (parity-07). |
 | `sys.thimsy.launch.resume` | Nano (the boot resume) | `1` just before the boot resume's hand-off; the Launcher reads and clears it, and that launch alone gets `savestate_auto_load` (parity-07, CU-QUICK-RESUME-6). |
-| `sys.gammaos.prompt.toast` | session (Battery, VolatileStorage and CardNotice modules) | The banner generation Nano's shared banner code reads, with `toast.json` in `/storage/.config/thimsy/data/system/nano_prompt/` (Android's `/data/system/nano_prompt`): `{"v":1,"gen":N,"kind":"notice","key":"battery_low","arg":"<percent>","duration_ms":4000}`. VolatileStorage's key is `storage_volatile` and CardNotice's `wrong_table`, with no `arg` and 10000 ms. |
+| `sys.gammaos.prompt.toast` | session (Battery, VolatileStorage and CardNotice modules) | The banner generation Nano's shared banner code reads, with `toast.json` in `/storage/.config/thimsy/data/system/nano_prompt/` (Android's `/data/system/nano_prompt`): `{"v":1,"gen":N,"kind":"notice","key":"battery_low","arg":"<percent>","duration_ms":4000}`. VolatileStorage's key is `storage_volatile` and CardNotice's `wrong_table`, with no `arg` and 10000 ms. `<gen>\|hide` takes a banner back: CardNotice sets it when the card is out and `sys.gammaos.prompt.toast_start` (Nano: the last such notice it showed) does not have the generation. |
 | `persist.thimsy.sound.charging`, `persist.thimsy.sound.lock` | Nano (Settings > Sound Settings, `settings.d/sounds.inc`) | Charging Sounds and Screen Lock Sounds; `0` is off, anything else (unset included) on. Read by the Sounds module when it would play (Modules). The lock key is read only behind the `lock-sounds` marker, which is not installed: Android's Nano mode plays no lock sounds (CU-PARITY-12-2). |
 | `persist.gammaos.display.audio` | Nano (External Display > Audio Output) | `monitor` (the default) or `speakers`: read at each Nano start to choose Nano's sound card, and by the `AudioCard` module on each change (Sound card, below). |
 | `persist.gammaos.display.mode` | Nano (External Display's Docked, Dual Screen, Mirror rows) | `docked` (unset, or any value but `dual` and `mirror`), `dual` or `mirror`: the session docks Nano on a monitor only for docked (Docked output, below). |
@@ -953,7 +953,8 @@ partition:
 - on the boot disk only the partition named `games` typed basic data. `D60firstboot` retypes it and
   writes `change` to its uevent; the session reads the GPT again on that event and mounts it;
 - on an MBR disk not a PC's own partitions: EFI system (`ef`; a Ventoy stick has one), recovery (`12`,
-  `27`), swap (`82`) and members of an LVM or RAID set (`8e`, `fd`);
+  `27`), swap (`82`) and members of an LVM or RAID set (`8e`, `fd`), nor one with no type (`00`; an
+  installer's ISO image on a stick has one);
 - no partition of a disk whose table it can't read, and none that the table does not have at the place
   where the kernel shows it (`start` in sysfs), on an MBR disk also with the length it shows
   (`size`). The kernel runs with `gpt`, so a card that was a Thimsy card and then got another system's MBR
@@ -1323,7 +1324,8 @@ partitions was refused because today's table does not have it there, or there is
 partition of it is listed in `volumes`. A disk with a listed drive, in any state, the boot disk, the eMMC,
 partitions that are never drives (EFI, swap, LVM, a vendor's), an empty reader and a card that cannot be
 read are not named. The module writes one `wrong_table` notice for 10 s once the list has been still for
-2 s, once for each time the card is put in; the home also shows it when it finds it at its first look.
+2 s, once for each time the card is put in; the home also shows it when it finds it at its first look, and
+one that no Nano has shown by the time the card is out is taken back.
 Formatting the partition alone does not cure such a card, as the old GPT stays at its end: the card needs a
 new partition table (GParted: Create Partition Table; Windows: `diskpart`, `clean`), after its files are
 copied off. A drive that is damaged, unsupported or held has no notice; `volumes.json` has its `error`.
