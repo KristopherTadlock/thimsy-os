@@ -143,6 +143,11 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **A copy over USB, then the card pulled (R-281).** Linux, exFAT card with nothing on it that matters. Copy 200 MB from a computer, unplug at "done", pull the card within 5 s
+  and compare the files on a computer. Eject right after unplugging: it succeeds, never "busy". Unplug and power off or sleep at once: the files are whole. Unplug during a
+  game: no new stutter.
+- [ ] **The installer and a FAT32 or ext4 games drive (R-282).** A spare Linux card. Format its games drive as FAT32 on a PC, add a game, write the card again with the installer: the
+  check and the write say that the library is kept, and the game is listed after the start. The same with ext4 made on a Linux PC.
 - [ ] **A 768p TV on Linux (R-279).** RG ARC with a 1366x768 TV that also takes 1080p: Auto shows 1366 x 768, sharp and full screen, also after a game. Cut the power within 20 s
   of Nano's start: Auto then gives 1080p, and Output Resolution offers "1366 x 768 at ... Hz (native)"; kept, it stays after a restart. An ultrawide monitor still gets its 16:9 size.
 - [ ] **A games drive on FAT32 or ext4 (R-277).** Linux, with a spare card and nothing on it that matters. Format the games drive as FAT32 on a PC, add a game, write the image again
