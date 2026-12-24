@@ -56,6 +56,7 @@
 #include "NanoMenu.h"   // nanoThreadNormalPriority
 #include "NanoPlatform.h"
 #include "Power.h"
+#include "platform/firmware/SystemLocale.h"
 
 namespace android {
 
@@ -331,6 +332,8 @@ class FirmwarePower : public nanoplat::Power {
             const int st = nanoappctl::call(nanoappctl::kTerminate, pkg, nanoappctl::closeTimeoutMs(pkg, 1500));
             ALOGI("NanoMenu: closed %s before the power action: %s", pkg, nanoappctl::statusName(st));
         }
+        // A language picked a moment ago: the apps take it from the list at the next start.
+        if (!nanofirmware::finishLanguageList(3000)) ALOGW("NanoMenu: Android's languages were not brought in line");
     }
 
     void powerAction(const char* action) override {

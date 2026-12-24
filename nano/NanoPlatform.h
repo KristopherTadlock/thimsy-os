@@ -321,7 +321,8 @@ class Power {
     // prepareShutdown, before powerAction and only where powerActionClosesGame is false: closes an app that
     // writes the end of a save only as it ends, and waits for it (a few seconds at most, on the caller's
     // thread, as the wait for RetroArch's save does). The firmware: Flycast, through thimsy_app_control's
-    // terminate (ThimsyCleanClose). Elsewhere nothing.
+    // terminate (ThimsyCleanClose), and a language list still being written (platform/firmware/SystemLocale.h).
+    // Elsewhere nothing.
     virtual void closeBeforePowerAction() {}
 
     // The chargers, as NanoMenuMtp.cpp reads them (W37-storage). Small sysfs reads: any thread, no

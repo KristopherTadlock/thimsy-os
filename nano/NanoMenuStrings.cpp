@@ -19,6 +19,7 @@
 #include "NanoMenuStrings.h"
 #include "NanoI18n.h"
 #include "NanoLocaleCode.h"
+#include "platform/seams/SystemLocale.h"
 
 namespace android {
 
@@ -643,6 +644,7 @@ bool nanoApplyLocaleToSystem() {
     if (nanolocale::namesChoice(stored, i18nResCode(sCurrentLocale))) {
         sLocaleSeen = stored;
         ALOGI("NanoMenu: system locale stays %s", stored);
+        nanoseam::syslocale::languagePicked(stored);
         return true;
     }
     const LocaleInfo& info = kLocaleInfo[sCurrentLocale];
@@ -656,6 +658,7 @@ bool nanoApplyLocaleToSystem() {
     }
     sLocaleSeen = locale;
     ALOGI("NanoMenu: applied system locale %s", locale);
+    nanoseam::syslocale::languagePicked(locale);
     return true;
 }
 

@@ -22,6 +22,7 @@
 #include <gtest/gtest.h>
 
 using android::nanolocale::i18nCodeForLocale;
+using android::nanolocale::localeListFor;
 using android::nanolocale::namesChoice;
 using android::nanolocale::subtags;
 using android::nanolocale::themeLocale;
@@ -106,4 +107,39 @@ TEST(LocaleCode, TheThemesChineseIsTheMenus) {
     EXPECT_EQ(themeLocale("pt_PT"), "pt_PT");
     EXPECT_EQ(themeLocale("id-ID"), "id_ID");   // a language only the theme has
     EXPECT_EQ(themeLocale(""), "en_US");
+}
+
+// Android's list after a pick of System Language: the picked language first, the player's others after it.
+TEST(LocaleList, ThePickedLanguageComesFirst) {
+    EXPECT_EQ(localeListFor("en-US", "de-DE"), "de-DE,en-US");
+    EXPECT_EQ(localeListFor("en-GB,fr-FR", "de-DE"), "de-DE,en-GB,fr-FR");
+}
+
+TEST(LocaleList, AListThatStartsWithItStays) {
+    EXPECT_EQ(localeListFor("de-DE,en-US", "de-DE"), "de-DE,en-US");
+    EXPECT_EQ(localeListFor("en-GB,de-DE", "en-US"), "en-GB,de-DE");   // the player's region
+    EXPECT_EQ(localeListFor("iw-IL,en-US", "he-IL"), "iw-IL,en-US");   // the older spelling
+}
+
+TEST(LocaleList, ALanguageFurtherDownMovesUpAndIsNotDoubled) {
+    EXPECT_EQ(localeListFor("en-GB,fr-FR,de-DE", "de-DE"), "de-DE,en-GB,fr-FR");
+    EXPECT_EQ(localeListFor("en-GB,de-AT,fr-FR", "de-DE"), "de-AT,en-GB,fr-FR");   // with the player's region
+    EXPECT_EQ(localeListFor("fr-FR,de-AT,de-CH", "de-DE"), "de-AT,fr-FR,de-CH");   // both are the player's
+}
+
+TEST(LocaleList, TheTwoChineseAreTwoLanguages) {
+    EXPECT_EQ(localeListFor("zh-Hans-CN,en-US", "zh-TW"), "zh-TW,zh-Hans-CN,en-US");
+    EXPECT_EQ(localeListFor("zh-Hans-CN,zh-Hant-HK", "zh-TW"), "zh-Hant-HK,zh-Hans-CN");
+    EXPECT_EQ(localeListFor("zh-Hant-TW,en-US", "zh-TW"), "zh-Hant-TW,en-US");
+}
+
+// Never set: Android takes persist.sys.locale, and writes the list itself when it needs one.
+TEST(LocaleList, AnEmptyListStaysEmpty) {
+    EXPECT_EQ(localeListFor("", "de-DE"), "");
+    EXPECT_EQ(localeListFor("en-US", ""), "en-US");   // nothing picked
+}
+
+// A language Nano has no translation for shows English in Nano, but is not English.
+TEST(LocaleList, AnotherLanguageIsNotTakenForEnglish) {
+    EXPECT_EQ(localeListFor("id-ID", "en-US"), "en-US,id-ID");
 }

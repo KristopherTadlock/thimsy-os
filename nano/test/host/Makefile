@@ -423,12 +423,14 @@ hl_objs_firmware_menufeed_test := $(HL_O)/obj/platform/firmware/MenuFeed.o
 # run their commands through the record-only shell gate (Clock.cpp's with NanoLaunch.cpp's shellQuote).
 HL_TESTS += fake_sys_test firmware_sys_test
 hl_extra_fake_sys_test := $(patsubst %,$(HL_O)/obj/platform/host/%.o,FakePerfMode FakeFactoryReset FakeRadios FakeClock \
-	UsbTransfer)
+	SystemLocale UsbTransfer)
 hl_extra_firmware_sys_test := $(patsubst %,$(HL_O)/obj/platform/firmware/%.o,PerfMode FactoryReset Radios Clock \
 	UsbTransfer) $(HL_O)/obj/NanoLaunch.o
-# System Language (NanoMenuStrings.cpp) against the property shims and the record-only shell gate.
+# System Language (NanoMenuStrings.cpp) against the property shims and the record-only shell gate, with the
+# firmware's SystemLocale (its `settings` commands).
 HL_TESTS += menu_locale_test
-hl_extra_menu_locale_test := $(patsubst %,$(HL_O)/obj/%.o,NanoMenuStrings NanoI18n NanoJson)
+hl_extra_menu_locale_test := $(patsubst %,$(HL_O)/obj/%.o,NanoMenuStrings NanoI18n NanoJson NanoLaunch \
+	platform/firmware/SystemLocale)
 $(HL_O)/obj/NanoMenuStrings.o $(HL_O)/obj/NanoI18n.o: HL_WARN := $(UNIT_WARN)
 # The storage names (CU-W40-C1-6): NanoLaunch.cpp, linked into the firmware tests below, respells
 # through the seam, so every program here links the host's names.
