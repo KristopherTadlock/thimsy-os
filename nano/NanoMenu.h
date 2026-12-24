@@ -5738,7 +5738,7 @@ private:
     // 2 = per-file resume position ("pos"); 3-5 = re-probe TS so the descramble path replaces stale "SCRAMBLED"
     // codec labels; 6 = re-probe .avi only (the length of films over 1 GB, and of recordings that were cut off)
     static const int kVideoMetaVersion = 6;
-    int  mVideoCfgVersion = 0;
+    int  mVideoCfgVersion = 0;              // the one mVideos was read by; raised when a scan's result is taken
     bool mVideoLoaded = false;              // library parsed once (lazy, first Video entry)
     bool mVideoCatsStale = false;           // a scan finished -> rebuild the Video column
     int  mVideoSortField = 0;               // 0 = name, 1 = date (mtime), 2 = duration

@@ -238,7 +238,7 @@ void NanoMenu::saveVideoConfig() {
         return;
     }
     njson::Value root = njson::Value::makeObject();
-    root.set("version") = njson::Value::makeNumber(kVideoMetaVersion);
+    root.set("version") = njson::Value::makeNumber(mVideoCfgVersion);   // of the list, which can still be an older one's
     njson::Value folders = njson::Value::makeArray();
     for (const auto& f : mVideoFolders) folders.arr.push_back(njson::Value::makeString(f));
     root.set("folders") = std::move(folders);
@@ -292,7 +292,6 @@ void NanoMenu::saveVideoConfig() {
     if (!atomicfile::writeFile(path, text)) { VLOGW("NanoMenu: cannot write %s (errno %d)", path, errno); return; }
     (void)chown(path, 0, 0);
     (void)chmod(path, 0644);
-    mVideoCfgVersion = kVideoMetaVersion;
     mVideoCfgStamp = videoConfigStamp();
     VLOGI("NanoMenu: wrote nano_video.json (%zu videos)", mVideos.size());
 }
@@ -530,6 +529,7 @@ void NanoMenu::videoDrainScanResults() {
         if (b.second->resumeSec > 0.0) mVideoResumeAway[b.first] = b.second->resumeSec;
     while (mVideoResumeAway.size() > 500) mVideoResumeAway.erase(mVideoResumeAway.begin());
     videoSortApply();
+    mVideoCfgVersion = kVideoMetaVersion;   // only now: a scan that is cut short is due again
     saveVideoConfig();
     mVideoCatsStale = true;
     videoThumbEnqueueMissing();   // fresh library -> queue a one-off poster decode for any video with no 'v' cache yet
