@@ -72,6 +72,10 @@ std::string preparedSource(const std::string& dir);
 // when there is none: the session says that.
 bool sourceChanged(const std::string& dir);
 
+// Whether thimsy-update is writing another file than this one: state and package are
+// sys.thimsy.update.state and sys.gammaos.ota.package as they are before file is staged.
+bool otherBeingWritten(const std::string& state, const std::string& package, const std::string& file);
+
 // The install's progress from the session's keys. queuedForMs: how long ago Nano asked.
 nanoseam::UpdateStageState stageState(const std::string& state, const std::string& progress, long long queuedForMs,
                                       int* percent, std::string* error);

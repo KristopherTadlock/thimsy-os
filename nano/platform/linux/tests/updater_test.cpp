@@ -269,3 +269,36 @@ TEST_F(UpdaterLinuxTest, AFileForAnotherDeviceOrANewerSystemIsNamedAsSuch) {
     EXPECT_EQ(nano::OtaUnpackResult::Invalid, st.result);
     EXPECT_EQ("This update file is for another device.", st.error);
 }
+
+// Nano ended while an update was written, came back, and another file was confirmed: the running one's
+// progress and "ready" are not this one's.
+TEST_F(UpdaterLinuxTest, ASecondFileIsRefusedWhileAnotherIsWritten) {
+    const std::string a = "/storage/1234-ABCD/a.update.tar", b = "/storage/1234-ABCD/b.update.tar";
+    const std::string longPath = "/storage/emulated/0/Download/" + std::string(80, 'x') + ".update.tar";
+    for (const char* s : {"checking", "writing", "verifying"}) {
+        EXPECT_TRUE(otherBeingWritten(s, a, b)) << s;
+        EXPECT_FALSE(otherBeingWritten(s, a, a)) << s;
+        EXPECT_TRUE(otherBeingWritten(s, "", longPath)) << "a path no key holds cannot be compared";
+    }
+    for (const char* s : {"", "queued", "ready", "failed:io"}) EXPECT_FALSE(otherBeingWritten(s, a, b)) << s;
+
+    property_set(kPackageKey, a.c_str());
+    property_set(kStateKey, "writing");
+    property_set(kProgressKey, "40");
+    nanoseam::updateStage("", b.c_str());
+    EXPECT_EQ(a, get(kPackageKey)) << "the running update keeps its keys";
+    EXPECT_EQ("writing", get(kStateKey));
+    EXPECT_EQ("", get(kPrestageKey)) << "the session is not asked";
+    int pct = -1;
+    std::string err;
+    EXPECT_EQ(nanoseam::UpdateStageState::Failed, nanoseam::updateStageState(&pct, &err));
+    EXPECT_EQ("Restart the system before installing an update.", err);
+    // The first file again: its progress is shown.
+    nanoseam::updateStage("", a.c_str());
+    EXPECT_EQ("queued", get(kStateKey));
+    EXPECT_EQ("1", get(kPrestageKey));
+    property_set(kStateKey, "writing");
+    property_set(kProgressKey, "41");
+    EXPECT_EQ(nanoseam::UpdateStageState::Running, nanoseam::updateStageState(&pct, &err));
+    EXPECT_EQ(41, pct);
+}

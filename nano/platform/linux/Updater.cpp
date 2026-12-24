@@ -174,6 +174,11 @@ long long monotonicMs() {
 }
 
 std::atomic<long long> gQueuedAtMs{-1};
+std::atomic<bool> gOtherWriting{false};   // the last updateStage was refused for otherBeingWritten
+
+// A path as sys.gammaos.ota.package holds it. One longer than a key holds (91 bytes) is left out: the
+// session then reads the prepared folder's "source" (linux/docs/update.md, "Nano's side").
+std::string packageKeyFor(const std::string& file) { return file.size() <= 91 ? file : std::string(); }
 
 // The images a manifest names, in the card's order, with what the confirm calls each.
 struct ImageName {
@@ -320,6 +325,12 @@ bool sourceChanged(const std::string& dir) {
     return !now.empty() && now != lineOf(dir + "/source", 1);
 }
 
+bool otherBeingWritten(const std::string& state, const std::string& package, const std::string& file) {
+    if (state != "checking" && state != "writing" && state != "verifying") return false;
+    const std::string key = packageKeyFor(file);
+    return key.empty() || key != package;   // a path the key cannot hold cannot be compared
+}
+
 nanoseam::UpdateStageState stageState(const std::string& state, const std::string& progress, long long queuedForMs,
                                       int* percent, std::string* error) {
     int pct = 0;
@@ -435,6 +446,7 @@ bool updateDownload(const nano::OtaUpdateInfo&, const std::function<void(int, co
 const char* updateDownloadedPackage() { return kPackageDir; }
 
 void updateStage(const char* /*theme*/, const char* package) {
+    gOtherWriting.store(false);
     // The prepared folder names the file; a path that is not a folder is the file itself.
     std::string file = package ? package : "";
     if (file == kPackageDir) {
@@ -447,18 +459,29 @@ void updateStage(const char* /*theme*/, const char* package) {
             return;
         }
     }
+    // A Nano that ended while an update was being written comes back to the home, and the writing goes
+    // on. The session takes no second file then, and the first one's progress and "ready" would pass for
+    // this one's: the device would restart into a version nobody confirmed here. The same file again
+    // just shows how far it is. The running update keeps its keys.
+    if (otherBeingWritten(getProp(kStateKey), getProp(kPackageKey), file)) {
+        gOtherWriting.store(true);
+        ALOGW("another update is being written: %s is not installed", file.c_str());
+        return;
+    }
     gQueuedAtMs.store(monotonicMs());
     property_set(kStateKey, "queued");
     property_set(kProgressKey, "0");
-    // A path longer than a key holds (91 bytes) is left out: the session then reads the prepared
-    // folder's "source" (linux/docs/update.md, "Nano's side").
-    property_set(kPackageKey, file.size() <= 91 ? file.c_str() : "");
+    property_set(kPackageKey, packageKeyFor(file).c_str());
     // Last, as on Android: the control-key row turns it into the session's "update" request.
     property_set(kPrestageKey, "1");
     ALOGI("system update queued: %s", file.c_str());
 }
 
 UpdateStageState updateStageState(int* percent, std::string* error) {
+    if (gOtherWriting.load()) {
+        if (error) *error = reasonText("busy");
+        return UpdateStageState::Failed;
+    }
     const long long at = gQueuedAtMs.load();
     const long long waited = at < 0 ? 0 : monotonicMs() - at;
     return stageState(getProp(kStateKey), getProp(kProgressKey), waited, percent, error);
