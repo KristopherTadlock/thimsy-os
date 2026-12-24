@@ -15,6 +15,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch (or pull request) takes the place of a run that is still going.
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
+
 # Every action is pinned to a full commit SHA (its tag in the comment), so
 # a moved tag can't change what runs; the "Pinned actions" job checks it.
 # To update one: gh api repos/OWNER/REPO/commits/TAG -q .sha
@@ -39,6 +44,7 @@ jobs:
   pins:
     name: Pinned actions
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -59,6 +65,7 @@ jobs:
   engine:
     name: Engine (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -119,10 +126,12 @@ jobs:
           path: |
             installer/engine/target/release/thimsy-installer
             installer/engine/target/release/thimsy-installer.exe
+          if-no-files-found: error
 
   tools-unix:
     name: spd_dump (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -213,10 +222,12 @@ jobs:
         with:
           name: tools-${{ runner.os }}
           path: out/*
+          if-no-files-found: error
 
   tools-windows:
     name: spd_dump + Unisoc driver (Windows)
     runs-on: windows-latest
+    timeout-minutes: 45
     defaults:
       run:
         shell: msys2 {0}
@@ -343,12 +354,14 @@ jobs:
         with:
           name: tools-Windows
           path: out/*
+          if-no-files-found: error
 
   # Waits for no other job: GitHub cancels one that finds no free Mac for 15 minutes, and with it goes
   # every job that needs it.
   app-tests:
     name: App tests
     runs-on: ubuntu-22.04
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: installer/app
@@ -369,7 +382,12 @@ jobs:
   app:
     name: App (${{ matrix.os }})
     needs: [engine, tools-unix, tools-windows]
+    # A job that failed holds every package back. One that was cancelled for want of a free Mac holds
+    # back only the Mac's own: without this the Windows and Linux ones were skipped with it. (Each leg
+    # downloads its own system's engine and tools, and fails where they are missing.)
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -514,3 +532,5 @@ jobs:
         with:
           name: app-${{ runner.os }}
           path: dist/*
+          if-no-files-found: error
+          overwrite: true   # "Re-run failed jobs", after a Mac was missing, packages all three again
