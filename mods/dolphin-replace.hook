@@ -28,23 +28,32 @@
 #    folders (Dolphin uses neither), and its device-encrypted folder /data/user_de/0/<pkg>
 #    (for apps that run before the first unlock; Dolphin does not, TODO.md device check).
 #
-# Safe to cut off anywhere (power loss, a reboot): the copy is deleted only after everything is back,
-# and the next setup run finishes the job. What the next step relies on is flushed to storage first (sync):
-# the copy and its markers before the uninstall, what was put back before the copy goes. A copy no longer
-# needed is renamed (<pkg>.done) before it is deleted, so a half-deleted one is never put back. A copy made
-# while the old Dolphin is still installed is made again (Dolphin may have changed its data since), unless
-# its uninstall had started (the marker "uninstalling"): Android deletes the data first, so that copy is the
-# whole one and is put back. If the old Dolphin is gone but another one was installed by hand meanwhile,
-# the copy is kept aside (/data/thimsy_replace/<pkg>.kept-<time>), never deleted, and the log says so.
-# The same when putting the data back fails (an error, not a run cut off): Dolphin is then used, and its
-# newer saves must never be overwritten by the old copy at a later setup run, so the copy is kept aside,
-# not put back again.
+# Safe to cut off anywhere (power loss, a reboot): the copy is deleted only after everything is back, and the
+# next setup run finishes the job. That run can be weeks later (the next Nano/Android switch), and Dolphin is
+# played until then, so:
+# - What the next step relies on is flushed to storage first (sync): the copy before the marker "uninstalling"
+#   calls it whole, the marker before the uninstall, an entry put back before "back" lists it.
+# - A copy without that marker is made again, as Dolphin may have changed its data since. With it, the uninstall
+#   may have deleted a part of Dolphin's data, which a Dolphin played since fills with new files of the same names:
+#   names prove nothing. So empty marks (.thimsy_replace) are put in Dolphin's folders before the uninstall, which
+#   deletes them with the rest. Only with every mark and every file still there was nothing deleted: Dolphin's own
+#   data, if it changed since, is the newer whole one, and the copy is kept aside. Otherwise the copy is put back.
+# - An entry put back is never put back again (the list "back"; a mark in the new install's folder says that the
+#   list is about that install). Where Dolphin wrote to its Android/data folder before its data was back, the data
+#   from before comes back and that folder is kept as it was in /data/thimsy_replace/<pkg>.new-<time>.
+# - A copy no longer needed is renamed (<pkg>.done) before it is deleted, so a half-deleted one is never put back.
+# If the old Dolphin is gone but another one was installed by hand meanwhile, the copy is kept aside
+# (/data/thimsy_replace/<pkg>.kept-<time>), never deleted, and the log says so. The same when putting the data
+# back fails (an error, not a run cut off).
 
 DOLPHIN_REPLACE_PKG=org.dolphinemu.dolphinemu
 DOLPHIN_REPLACE_APK=@APK@
 DOLPHIN_REPLACE_DIR=/data/thimsy_replace/org.dolphinemu.dolphinemu
 DOLPHIN_REPLACE_DATA=/data/data/org.dolphinemu.dolphinemu
 DOLPHIN_REPLACE_EXT=/data/media/0/Android/data/org.dolphinemu.dolphinemu
+# The marks: a file of this name in each of these folders ("data": the app folder, "ext": Android/data).
+DOLPHIN_REPLACE_MARK=.thimsy_replace
+DOLPHIN_REPLACE_MARKED="data ext ext/files ext/files/GC ext/files/Wii ext/files/StateSaves"
 # Free space kept on /data beyond the copy, in KiB.
 DOLPHIN_REPLACE_MARGIN_KB=262144
 
@@ -61,13 +70,32 @@ dolphin_replace_running() {
     pidof $DOLPHIN_REPLACE_PKG >/dev/null 2>&1
 }
 
-# Deletes the copy. Renamed first: a run cut off while it is deleted leaves a part of it under a name
+# The marks in Dolphin's folders. "set" makes them, in the folders the copy has (a link to the card is none);
+# "whole" is true when they are all still there; "clear" removes them.
+dolphin_replace_marks() {
+    local r=$DOLPHIN_REPLACE_DIR d m
+    for d in $DOLPHIN_REPLACE_MARKED; do
+        case "$d" in
+            data) m=$DOLPHIN_REPLACE_DATA/$DOLPHIN_REPLACE_MARK ;;
+            *) m=$DOLPHIN_REPLACE_EXT${d#ext}/$DOLPHIN_REPLACE_MARK ;;
+        esac
+        if [ "$1" = clear ]; then
+            [ ! -e "$m" ] || rm -f "$m"
+        elif [ -d "$r/$d" ] && [ ! -L "$r/$d" ]; then
+            if [ "$1" = set ]; then echo >"$m" || return 1; fi
+            [ -e "$m" ] || return 1
+        fi
+    done
+    return 0
+}
+
+# Deletes the copy and the marks. Renamed first: a run cut off while it is deleted leaves a part of it under a name
 # nothing is put back from, and the next run deletes the rest. Without "stashed" it is not put back either.
 dolphin_replace_drop() {
     local r=$DOLPHIN_REPLACE_DIR
     rm -rf "$r.done"
-    [ -e "$r" ] || return 0
-    mv "$r" "$r.done" || rm -f "$r/stashed"
+    if [ -e "$r" ]; then mv "$r" "$r.done" || rm -f "$r/stashed"; fi
+    dolphin_replace_marks clear
     rm -rf "$r.done"
 }
 
@@ -75,7 +103,7 @@ dolphin_replace_drop() {
 # written last, so a copy without it is incomplete and made again.
 dolphin_replace_stash() {
     local r=$DOLPHIN_REPLACE_DIR need free uid
-    dolphin_replace_drop
+    dolphin_replace_drop  # the marks too: they must not get into the copy
     mkdir -p "$r" && chmod 700 "${r%/*}" "$r" || return 1
     need=$(du -sk $DOLPHIN_REPLACE_DATA $DOLPHIN_REPLACE_EXT 2>/dev/null | awk '{ s += $1 } END { print s + 0 }')
     free=$(df -k /data 2>/dev/null | awk 'NR == 2 { print $4 }')
@@ -93,39 +121,107 @@ dolphin_replace_stash() {
     echo "$uid" >"$r/stashed"
 }
 
-# Puts the copy SRC in place of DEST: copied beside it first, so DEST is whole at every moment
-# but one rename, and SRC is untouched.
-dolphin_replace_put() {
-    rm -rf "$2.thimsy" && cp -a "$1" "$2.thimsy" && rm -rf "$2" && mv "$2.thimsy" "$2"
+# Moves the copy aside, under a name nothing is put back from. WHY starts the log's line.
+dolphin_replace_aside() {
+    local r=$DOLPHIN_REPLACE_DIR kept
+    kept="$r.kept-$(date +%s)"
+    if ! mv "$r" "$kept"; then
+        dolphin_replace_log "warning: $1 the data kept from before stays in $r."
+        return 1
+    fi
+    dolphin_replace_marks clear
+    dolphin_replace_log "warning: $1 the data kept from before is in $kept and is not put back by itself."
 }
+
+# Whether the folder IN (Dolphin's app folder, its Android/data folder, or the copy of one) lacks a file or link of
+# FROM: by name, and with a third argument by contents too. What Dolphin makes again or empties by itself (caches,
+# logs, the Wii's /tmp) does not count. Usage: dolphin_replace_lacks IN FROM [same]
+dolphin_replace_lacks() {
+    local f to
+    [ -d "$2" ] || return 1
+    { find "$2" -type f -o -type l || echo "$2/unreadable"; } | while IFS= read -r f; do
+        to="$1${f#"$2"}"
+        case "${f#"$2"}" in
+            /cache/*|/code_cache/*|/files/Cache/*|/files/Logs/*|/files/Wii/tmp/*|*/$DOLPHIN_REPLACE_MARK) continue ;;
+        esac
+        if [ -L "$f" ]; then
+            [ -L "$to" ] || exit 1
+        elif [ -n "$3" ]; then
+            cmp -s "$f" "$to" || exit 1
+        else
+            [ -e "$to" ] || exit 1
+        fi
+    done && return 1
+    return 0
+}
+
+# Whether Dolphin's own data is the newer whole one after an uninstall that was cut off: nothing was deleted (every
+# mark and every file of the copy is there), and something changed since.
+dolphin_replace_went_on() {
+    local r=$DOLPHIN_REPLACE_DIR data=$DOLPHIN_REPLACE_DATA ext=$DOLPHIN_REPLACE_EXT
+    dolphin_replace_marks whole || return 1
+    if dolphin_replace_lacks $data "$r/data" || dolphin_replace_lacks $ext "$r/ext"; then return 1; fi
+    dolphin_replace_lacks "$r/data" $data same || dolphin_replace_lacks "$r/ext" $ext same
+}
+
+# Copies Dolphin's Android/data folder aside when it holds files the copy does not have (saves, states, settings):
+# it was written to after a run that was cut off, and the copy is about to come back in its place.
+dolphin_replace_keep_new() {
+    local r=$DOLPHIN_REPLACE_DIR new
+    dolphin_replace_lacks "$r/ext" $DOLPHIN_REPLACE_EXT same || return 0
+    new="$r.new-$(date +%s)"
+    if ! (cd "$r" && rm -rf ./new.part && cp -a $DOLPHIN_REPLACE_EXT ./new.part && sync && mv ./new.part "$new"); then
+        (cd "$r" && rm -rf ./new.part)
+        return 1
+    fi
+    dolphin_replace_log "warning: Dolphin's files changed after its replace was cut off: its data from before comes" \
+        "back, and its Android/data folder with the newer files is in $new."
+}
+
+# Brings the entries of the copy's folder PART (data, ext) back into DEST, owned by OWNER. Each is made ready beside
+# its place, so DEST is whole at every moment but one rename, and the copy is untouched. "back" lists what is back,
+# for a later run after a cut. In a subshell inside DEST: what is deleted is always a ./name in it.
+dolphin_replace_put() (
+    r=$DOLPHIN_REPLACE_DIR part=$1 owner=$3
+    ls -A "$r/$part" >"$r/list" && cd "$2" || exit 1
+    while IFS= read -r e; do
+        # The new install's own caches stay (their group is its cache group).
+        case "$part/$e" in data/cache|data/code_cache|*/) continue ;; esac
+        if { [ -e "./$e" ] || [ -L "./$e" ]; } && grep -qxF "$part/$e" "$r/back" 2>/dev/null; then continue; fi
+        rm -rf "./$e.thimsy"
+        if [ "$part/$e" = ext/files ]; then dolphin_replace_keep_new || exit 1; fi
+        cp -a "$r/$part/$e" "./$e.thimsy" && chown -R -h "$owner" "./$e.thimsy" && sync || exit 1
+        rm -rf "./$e" && mv "./$e.thimsy" "./$e" || exit 1
+        echo "$part/$e" >>"$r/back" && sync || exit 1
+    done <"$r/list"
+)
 
 # Brings the copies back into the new install's folders.
 dolphin_replace_restore() {
-    local r=$DOLPHIN_REPLACE_DIR data=$DOLPHIN_REPLACE_DATA ext=$DOLPHIN_REPLACE_EXT u e
+    local r=$DOLPHIN_REPLACE_DIR data=$DOLPHIN_REPLACE_DATA ext=$DOLPHIN_REPLACE_EXT u
     u=$(stat -c %u $data 2>/dev/null)
     case "$u" in ''|*[!0-9]*) return 1 ;; esac
     [ "$u" -ge 10000 ] || return 1
-    ls -A "$r/data" | while IFS= read -r e; do
-        # The new install's own caches stay (their group is its cache group).
-        case "$e" in cache|code_cache) continue ;; esac
-        dolphin_replace_put "$r/data/$e" "$data/$e" && chown -R -h "$u:$u" "$data/$e" || exit 1
-    done || return 1
+    # Without the mark this is another install than the one "back" is about. The APK's path cannot tell: it changes
+    # when the same APK is installed over itself, as setup does at every run on the 1.2 base.
+    if [ ! -e "$data/$DOLPHIN_REPLACE_MARK" ]; then
+        rm -f "$r/back" && sync && echo >"$data/$DOLPHIN_REPLACE_MARK" || return 1
+    fi
+    dolphin_replace_put data $data "$u:$u" || return 1
     # -D: labels inside /data/data too (from seapp_contexts and the new user id), -F: all of each label.
     restorecon -RFD $data || return 1
     [ -d "$r/ext" ] || return 0
-    if [ ! -d $ext ]; then
-        mkdir -p $ext && chown "$u:ext_data_rw" $ext && chmod 2770 $ext || return 1
-    fi
-    ls -A "$r/ext" | while IFS= read -r e; do
-        dolphin_replace_put "$r/ext/$e" "$ext/$e" && chown -R -h "$u:ext_data_rw" "$ext/$e" || exit 1
-    done || return 1
-    chown "$u:ext_data_rw" $ext && restorecon -R $ext
+    mkdir -p $ext && chown "$u:ext_data_rw" $ext && chmod 2770 $ext || return 1
+    dolphin_replace_put ext $ext "$u:ext_data_rw" && restorecon -R $ext
 }
 
 dolphin_replace() {
     local r=$DOLPHIN_REPLACE_DIR apk=$DOLPHIN_REPLACE_APK cur out
     [ -f $apk ] || return 0
-    [ ! -e "$r.done" ] || rm -rf "$r.done"
+    if [ -e "$r.done" ]; then
+        dolphin_replace_marks clear
+        rm -rf "$r.done"
+    fi
     cur=$(dolphin_replace_installed)
     if [ -n "$cur" ] && ! cmp -s "$cur" $apk; then
         # Another Dolphin build is installed.
@@ -136,26 +232,29 @@ dolphin_replace() {
         local resume=
         if [ -e "$r/uninstalled" ]; then
             # The old Dolphin was uninstalled by an earlier run, and another one installed since.
-            mv "$r" "$r.kept-$(date +%s)"
-            dolphin_replace_log "warning: a Dolphin was installed by hand while Thimsy replaced it;" \
-                "the data kept from before is in $r.kept-*."
+            dolphin_replace_aside "a Dolphin was installed by hand while Thimsy replaced it;" || return 0
         elif [ -e "$r/uninstalling" ] && [ -e "$r/stashed" ]; then
             # An uninstall cut off (power loss): Android deletes the app's data before it forgets the
             # package, so the old Dolphin can still be listed with part of its data gone. The copy is
-            # the whole data: never made again or deleted here, it is what comes back. Only for that
-            # same install: its APK file (the marker holds its path; a new install gets a new folder
-            # under /data/app, while a user id can be handed out again after a reboot) and its user
-            # id. One installed by hand after the uninstall went through has its own data, and the
-            # copy is kept aside as above.
+            # the whole data: never made again or deleted here, it is what comes back, unless Android
+            # had deleted nothing yet and Dolphin's data changed since. Only for that same install: its
+            # APK file (the marker holds its path; a new install gets a new folder under /data/app, while
+            # a user id can be handed out again after a reboot) and its user id. One installed by hand
+            # after the uninstall went through has its own data, and the copy is kept aside as above.
             local u
             u=$(stat -c %u $DOLPHIN_REPLACE_DATA 2>/dev/null)
             if [ "$(cat "$r/uninstalling" 2>/dev/null)" = "$cur" ] \
                     && { [ -z "$u" ] || [ "$u" = "$(cat "$r/stashed" 2>/dev/null)" ]; }; then
-                resume=1
+                if dolphin_replace_went_on; then
+                    dolphin_replace_aside "Dolphin was used since its replace was cut off; its newer data is taken," \
+                        || return 0
+                else
+                    resume=1
+                    # Decided for good: files made after another cut must not turn it round.
+                    dolphin_replace_marks clear
+                fi
             else
-                mv "$r" "$r.kept-$(date +%s)"
-                dolphin_replace_log "warning: a Dolphin was installed by hand while Thimsy replaced it;" \
-                    "the data kept from before is in $r.kept-*."
+                dolphin_replace_aside "a Dolphin was installed by hand while Thimsy replaced it;" || return 0
             fi
         fi
         # A copy left by a run cut off before the uninstall: older than Dolphin's data now.
@@ -163,11 +262,7 @@ dolphin_replace() {
         out=$(pm install -r $apk 2>&1)
         case "$out" in
             *Success*)
-                if [ -n "$resume" ]; then
-                    mv "$r" "$r.kept-$(date +%s)"
-                    dolphin_replace_log "warning: Dolphin's data from before an uninstall that was cut off" \
-                        "is kept in $r.kept-* and is not put back by itself."
-                fi
+                [ -z "$resume" ] || dolphin_replace_aside "an uninstall of Dolphin was cut off before;"
                 dolphin_replace_log "Dolphin updated to the image's build."
                 return 0 ;;
             *INSTALL_FAILED_UPDATE_INCOMPATIBLE*) ;;
@@ -186,11 +281,18 @@ dolphin_replace() {
         else
             dolphin_replace_log "Replacing Dolphin with Thimsy's build again (its uninstall was cut off);" \
                 "its data comes back from the copy."
+            if ! dolphin_replace_keep_new; then
+                dolphin_replace_log "warning: what Dolphin saved since could not be copied; Dolphin is left as it is" \
+                    "(its data from before is in $r)."
+                return 0
+            fi
         fi
         # Before the uninstall starts deleting Dolphin's data: from here the copy is the only whole one.
-        # The marker names the install being uninstalled (its APK file). Copy and marker are on storage
-        # before Android deletes anything.
-        if ! { echo "$cur" >"$r/uninstalling" && sync; }; then
+        # The marker names the install being uninstalled (its APK file). The copy is on storage before the
+        # marker says that it is whole (storage may keep a new file's name before its contents), the marks
+        # with it, and the marker before Android deletes anything.
+        if ! { { [ -n "$resume" ] || dolphin_replace_marks set; } && sync \
+                && { [ -n "$resume" ] || echo "$cur" >"$r/uninstalling"; } && sync; }; then
             # Nothing was uninstalled: the marker must not say so, or a later run would put this copy over
             # what Dolphin saves until then. A copy from an uninstall that was cut off stays the only whole one.
             [ -n "$resume" ] || dolphin_replace_drop
@@ -202,7 +304,9 @@ dolphin_replace() {
         case "$out" in
             *Success*) : >"$r/uninstalled" ;;
             *)
-                if [ -n "$resume" ]; then
+                # Refused, or broken off half way (Android's system process died): then part of the data can be gone,
+                # and the copy is the only whole one, as after a cut.
+                if [ -n "$resume" ] || ! dolphin_replace_marks whole; then
                     dolphin_replace_log "warning: Dolphin could not be uninstalled ($out); its data is kept" \
                         "in $r and the next setup run tries again."
                     return 0
@@ -233,11 +337,13 @@ dolphin_replace() {
     if ! dolphin_replace_restore; then
         # Not tried again: Dolphin is used from now on, and a later run would put the old copy over
         # newer saves. Half copies beside the entries go; the copy is kept aside, never deleted.
-        local kept="$r.kept-$(date +%s)"
         rm -rf "$DOLPHIN_REPLACE_DATA"/*.thimsy "$DOLPHIN_REPLACE_EXT"/*.thimsy
-        mv "$r" "$kept"
-        dolphin_replace_log "warning: Dolphin's data was not all put back; the copy from before the" \
-            "replace is kept in $kept and is not put back by itself."
+        # What is back is labelled, so that Dolphin can use it.
+        restorecon -RFD $DOLPHIN_REPLACE_DATA
+        dolphin_replace_aside "Dolphin's data was not all put back;" || {
+            rm -f "$r/stashed"
+            dolphin_replace_marks clear
+        }
         return 0
     fi
     sync
