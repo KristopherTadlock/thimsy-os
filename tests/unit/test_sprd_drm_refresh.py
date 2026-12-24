@@ -60,8 +60,9 @@ def edid_modes(edid):
     """[(hdisplay, vdisplay, clock, htotal, vtotal)] of the modes drm_add_edid_modes lists for EDID
     that a gate can see: detailed timings (base and CTA blocks), standard timings (a GTF-like
     timing at their rate), the CTA video data block's and YCbCr 4:2:0 video data block's VICs. The
-    modes kernel 5.4 infers from a range descriptor are all 60 Hz (DMT), so none opens a refresh
-    gate; established timings are all smaller than 1920x1080."""
+    1920x1080 modes kernel 5.4 infers from a range descriptor are all 60 Hz, so none opens a refresh
+    gate; established timings are all smaller than 1920x1080. No more than the tests' own EDIDs need:
+    no DisplayID, not every VIC."""
     assert sum(edid[:128]) % 256 == 0 and sum(edid[128:256]) % 256 == 0
     out = []
 
@@ -128,7 +129,10 @@ def word(out, addr):
 
 class Machine:
     """The patched module's code and records, a connector with its probed-mode list, and
-    drm_mode_create and drm_mode_probed_add (as test_vendor_patches.py's test_mode_table_code)."""
+    drm_mode_create and drm_mode_probed_add (as test_vendor_patches.py's test_mode_table_code).
+    drm_mode_probed_add only appends: equal modes, such as the H27S17's own VIC 31 and 64 and the
+    records', become one later, in drm_connector_list_update (their timings are equal word for word, and
+    GET_MODES clears the picture aspect ratios)."""
 
     def __init__(m, out, y420=True):
         m.out, m.mem, m.modes = out, {}, []
