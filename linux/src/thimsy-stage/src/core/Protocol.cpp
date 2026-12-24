@@ -105,7 +105,12 @@ Verb parseAny(std::string_view packet, bool channel) {
             v.kind = VerbKind::CloseKeep;
             return v;
         }
-        return invalid("close takes nothing, \"now\" or \"keep\"");
+        if (rest == "save" && channel) {
+            v.kind = VerbKind::CloseSave;
+            return v;
+        }
+        return invalid(channel ? "close takes nothing, \"now\" or \"save\""
+                               : "close takes nothing, \"now\" or \"keep\"");
     }
     if (word == "ra") {
         if (!validRaCommand(rest)) return invalid("not a RetroArch command");
@@ -194,6 +199,7 @@ const char* toString(VerbKind k) {
         case VerbKind::Resume: return "resume";
         case VerbKind::Close: return "close";
         case VerbKind::CloseNow: return "close now";
+        case VerbKind::CloseSave: return "close save";
         case VerbKind::CloseKeep: return "close keep";
         case VerbKind::Next: return "next";
         case VerbKind::Ra: return "ra";
@@ -274,6 +280,7 @@ ChanMsg parseChannel(std::string_view packet) {
     switch (v.kind) {
         case VerbKind::Close:
         case VerbKind::CloseNow:
+        case VerbKind::CloseSave:
         case VerbKind::Unpark:
         case VerbKind::FreezeSleep:
         case VerbKind::ThawSleep:
@@ -287,9 +294,9 @@ ChanMsg parseChannel(std::string_view packet) {
     }
 }
 
-std::string closedMessage(std::string_view how) {
+std::string closedMessage(std::string_view how, bool saved) {
     if (how != "graceful" && how != "term" && how != "killed") return std::string();
-    return "closed " + std::string(how);
+    return "closed " + std::string(how) + (saved ? " saved" : "");
 }
 
 std::string signalMessage(int sig) {

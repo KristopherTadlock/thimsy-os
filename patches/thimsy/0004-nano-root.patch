@@ -40577,7 +40577,7 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..7de2fdbca54
+index 00000000000..6b0aa5f42f0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 @@ -0,0 +1,1174 @@
@@ -41246,8 +41246,8 @@ index 00000000000..7de2fdbca54
 +    // (the firmware: yes; Linux: no, LibretroRunner is firmware-only, so the splash alone shows).
 +    virtual bool quickResumePreview() = 0;
 +    // quickResumeAllowed: the armed prime may resume. The firmware: always. Linux: only when
-+    // persist.thimsy.qr.closed is "graceful" (the session recorded that this arm's state was
-+    // saved at the close), so a forced power-off, a close that did not save, and a prime left
++    // persist.thimsy.qr.closed is "saved" (nanoautostate::resumeAllowed: the session recorded that
++    // RetroArch wrote this arm's state at the power off), so a forced power-off, a close that did not save, and a prime left
 +    // by an older image never resume an older state; Nano clears qr_prepared and stays home.
 +    virtual bool quickResumeAllowed() = 0;
 +    // quickResumeReady(rom): boot and the ROM's storage are ready for the handoff. The firmware:
@@ -47889,10 +47889,10 @@ index 00000000000..a542c9f2fd3
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRetroArchCmd.h b/frameworks/base/cmds/gammaos-nano/NanoRetroArchCmd.h
 new file mode 100644
-index 00000000000..3873f8a2a26
+index 00000000000..f7bd1e4716a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRetroArchCmd.h
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,63 @@
 +// SPDX-License-Identifier: MIT
 +// Copyright (c) 2026 Thimsy OS contributors
 +//
@@ -47936,6 +47936,24 @@ index 00000000000..3873f8a2a26
 +inline bool raToggleAtPause(RaStatus now) { return now == RaStatus::kPlaying; }
 +// PAUSE_TOGGLE back at the close only when Thimsy toggled it and RetroArch is still paused.
 +inline bool raToggleAtResume(bool toggledByUs, RaStatus now) { return toggledByUs && now == RaStatus::kPaused; }
++
++// Quick Resume with RetroArch's Auto Save State off (docs/linux/DECISIONS.md CU-AUTOSAVE-OFF-2, patch
++// 0009 of linux/gpl/patches/retroarch): this command, sent before the quit, makes that one quit write
++// the auto state. No setting changes. The quit then prints what came of it on a line of its own:
++// "THIMSY_STATE saved", or "THIMSY_STATE none" (a core without states, a failed write, another game
++// than the one RetroArch was started with).
++constexpr const char* kRaSaveOnQuit = "THIMSY_SAVE_ON_QUIT";
++
++enum class RaState { kNotOne, kNone, kSaved };
++
++inline RaState parseRaState(const std::string& line) {
++    std::size_t end = line.size();
++    while (end > 0 && (line[end - 1] == '\n' || line[end - 1] == '\r')) end--;
++    const std::string s = line.substr(0, end);
++    if (s == "THIMSY_STATE saved") return RaState::kSaved;
++    if (s == "THIMSY_STATE none") return RaState::kNone;
++    return RaState::kNotOne;
++}
 +
 +}  // namespace thimsyra
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoReturnPlace.h b/frameworks/base/cmds/gammaos-nano/NanoReturnPlace.h

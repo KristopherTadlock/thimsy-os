@@ -118,6 +118,10 @@ include $(sort $(wildcard $(PLAT_TEST_DIR)/mk.d/*.mk))
 PLAT_STORAGE_NAMES_USERS := NanoLaunch.cpp NanoM64Library.cpp NanoRomSeed.cpp
 $(foreach t,$(PLAT_TESTS),$(if $(filter $(PLAT_STORAGE_NAMES_USERS),$(PLAT_NANO_SRCS_$(t))),\
     $(if $(filter StorageNames.cpp,$(PLAT_SRCS_$(t))),,$(eval PLAT_SRCS_$(t) += StorageNames.cpp))))
+# Launcher.cpp finds a game's auto state with NanoDiscs.cpp (CU-AUTOSAVE-OFF-4), which needs zlib: the same way.
+$(foreach t,$(PLAT_TESTS),$(if $(filter Launcher.cpp,$(PLAT_SRCS_$(t))),\
+    $(eval PLAT_NANO_SRCS_$(t) += $(filter-out $(PLAT_NANO_SRCS_$(t)),NanoDiscs.cpp))\
+    $(eval PLAT_LDLIBS_$(t) := -lz)))
 PLAT_TEST_BINS := $(PLAT_TESTS:%=$(PLAT_O)/test/%)
 # volumes_test reads thimsy-session's own volumes.json files from data/.
 PLAT_TEST_DEFS := -DPLAT_TEST_DATA_DIR='"$(PLAT_TEST_DIR)/data"'
@@ -140,7 +144,7 @@ define PLAT_TEST_RULE
 $(PLAT_O)/test/$(1): $(PLAT_O)/test-obj/$(1).o $(PLAT_SRCS_$(1):%.cpp=$(PLAT_O)/obj/%.o) \
 		$(PLAT_NANO_SRCS_$(1):%.cpp=$(PLAT_O)/nano-obj/%.o) $(COMPAT_ASAN_LIB) $(COMPAT_LIBTHIMSY_ASAN) | compat-guard
 	@mkdir -p $$(@D)
-	$$(COMPAT_CC_RUN) $$(CXX) $$(COMPAT_ASAN_FLAGS) $$(PLAT_WRAP_LDFLAGS) $$(filter %.o,$$^) $$(NANOCOMPAT_ASAN_LIBS) -o $$@
+	$$(COMPAT_CC_RUN) $$(CXX) $$(COMPAT_ASAN_FLAGS) $$(PLAT_WRAP_LDFLAGS) $$(filter %.o,$$^) $$(NANOCOMPAT_ASAN_LIBS) $$(PLAT_LDLIBS_$(1)) -o $$@
 endef
 $(foreach t,$(PLAT_TESTS),$(eval $(call PLAT_TEST_RULE,$(t))))
 

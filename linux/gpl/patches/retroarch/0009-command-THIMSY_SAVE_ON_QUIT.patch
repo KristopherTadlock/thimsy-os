@@ -1,0 +1,322 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+Thimsy-Provenance: written for Thimsy (Auto Save State off by default, 2026-12-23) against RetroArch v1.22.2 with 0001-0008; applied to the v1.22.2 files, not yet compiled or run; docs/linux/DECISIONS.md CU-AUTOSAVE-OFF-2
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] command: THIMSY_SAVE_ON_QUIT writes the auto state at this quit
+
+The owner's rule: Auto Save State is off by default, and Quick Resume
+brings a game back where it was left after a power off or a restart. So
+an ordinary quit writes no state, and the quit a power off asks for does.
+
+RetroArch 1.22.2 writes "<content>.state.auto" at a quit only with
+savestate_auto_save on, and no command changes a setting or writes that
+file. THIMSY_SAVE_ON_QUIT on stdin sets a flag. retroarch_main_quit()
+then writes the auto state with the setting or the flag. The setting
+itself is never touched: config_save_on_exit would write it into the
+user's file. The quit is the same one in play, paused and with the menu
+open, and SIGTERM's.
+
+The quit says on stdout what came of it, for thimsy-stage:
+"THIMSY_STATE saved" once the file is closed and reads back whole, else
+"THIMSY_STATE none" (a core without states, no game, a failed write).
+Nothing is said when no state was asked for. It is read back because the
+VFS layer drops fclose()'s error, which is how a full card shows for the
+file's last blocks.
+
+"saved" speaks of the game on RetroArch's command line alone, the one
+Quick Resume starts again. With another one loaded from RetroArch's menu
+the answer is "none", and only the user's own Auto Save State writes it.
+
+A state that is still loading goes into the core first: a power off as a
+game starts would otherwise save its beginning over the place it was
+about to load. content_wait_for_load_state_task() is not enough: the task
+queue's worker takes the finished task off one list and puts it on the
+other under two locks, and a wait that ends between them has not run the
+callback that gives the state to the core. So loads are counted from the
+push to that callback; a load that does not get there within 1 s of the
+wait means "none", and nothing is written.
+
+Upstream: not sent (Thimsy-specific)
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+ command.c         | 56 +++++++++++++++++++++++++++++++++++++++++++++
+ command.h         | 21 +++++++++++++++++
+ content.h         |  4 ++++
+ retroarch.c       |  8 ++++---
+ tasks/task_save.c | 68 +++++++++++++++++++++++++++++++++++++++++++++++++++++--
+ 5 files changed, 152 insertions(+), 5 deletions(-)
+
+diff --git a/command.c b/command.c
+--- a/command.c
++++ b/command.c
+@@ -169,6 +169,13 @@ static void command_parse_sub_msg(command_t *handle, const char *tok)
+       }
+       return;
+    }
++   /* Thimsy: only a flag. This can run inside the core's own retro_run,
++    * where nothing may be saved. */
++   if (string_is_equal(tok, "THIMSY_SAVE_ON_QUIT"))
++   {
++      command_thimsy_save_on_quit();
++      return;
++   }
+ 
+    const char *arg = NULL;
+    unsigned index  = 0;
+@@ -1405,12 +1412,61 @@ size_t command_event_save_auto_state(void)
+ 			   msg_hash_to_str(MSG_AUTO_SAVE_STATE_TO),
+ 			   savestate_name_auto, "succeeded");
+    else
++   {
+ 	   RARCH_LOG("[State] %s \"%s\" %s.\n",
+ 			   msg_hash_to_str(MSG_AUTO_SAVE_STATE_TO),
+ 			   savestate_name_auto, "failed");
++      _len = 0;
++   }
+    return _len;
+ }
+ 
++/* Thimsy: never a setting, so it cannot reach the user's config file. */
++static bool thimsy_save_on_quit = false;
++/* The game on RetroArch's own command line; "" for none. */
++static char thimsy_launched[PATH_MAX_LENGTH];
++
++void command_thimsy_save_on_quit(void)
++{
++   thimsy_save_on_quit = true;
++}
++
++void command_thimsy_launched(const char *path)
++{
++   static bool seen = false;
++
++   /* A game loaded from the menu comes this way too: only the first counts. */
++   if (seen)
++      return;
++   seen = true;
++   if (path)
++      strlcpy(thimsy_launched, path, sizeof(thimsy_launched));
++}
++
++void command_thimsy_quit_state(bool user_setting, bool has_core)
++{
++   const char *path = path_get(RARCH_PATH_CONTENT);
++   bool saved       = false;
++   /* Quick Resume brings back the game it started, no other. */
++   bool launched    = !string_is_empty(thimsy_launched)
++         && !string_is_empty(path)
++         && string_is_equal(thimsy_launched, path);
++
++   if (!user_setting && !thimsy_save_on_quit)
++      return;
++
++   /* Closed as it starts: a state that still loads goes into the core
++    * first, or the game's beginning would be saved over that place. */
++   if (has_core && (user_setting || launched)
++         && content_thimsy_finish_loads())
++      saved = command_event_save_auto_state() > 0 && launched;
++   thimsy_save_on_quit = false;
++
++   /* A core may have printed half a line before it. */
++   printf("\nTHIMSY_STATE %s\n", saved ? "saved" : "none");
++   fflush(stdout);
++}
++
+ #ifdef HAVE_CHEATS
+ void command_event_init_cheats(
+       bool apply_cheats_after_load,
+diff --git a/command.h b/command.h
+--- a/command.h
++++ b/command.h
+@@ -362,8 +362,29 @@ void command_event_set_mixer_volume(
+ bool command_event_resize_windowed_scale(settings_t *settings,
+       unsigned window_scale);
+ 
++/* Thimsy: 0 also when the state could not be written. */
+ size_t command_event_save_auto_state(void);
+ 
++/* Thimsy: THIMSY_SAVE_ON_QUIT came in: the next quit writes the auto state,
++ * whatever savestate_auto_save says. */
++void command_thimsy_save_on_quit(void);
++
++/* Thimsy: the game on RetroArch's own command line (NULL: none). Called at
++ * every start of a game; only the first call counts. */
++void command_thimsy_launched(const char *path);
++
++/**
++ * command_thimsy_quit_state:
++ * @user_setting         : savestate_auto_save.
++ * @has_core             : A real core is loaded, not the dummy one.
++ *
++ * Thimsy: the quit's auto state, when the user's setting or
++ * THIMSY_SAVE_ON_QUIT asks for one. Says on stdout whether the state of the
++ * game RetroArch was started with is written: "THIMSY_STATE saved" or
++ * "THIMSY_STATE none".
++ **/
++void command_thimsy_quit_state(bool user_setting, bool has_core);
++
+ /**
+  * event_set_volume:
+  * @gain      : amount of gain to be applied to current volume level.
+diff --git a/content.h b/content.h
+--- a/content.h
++++ b/content.h
+@@ -77,6 +77,10 @@ void content_wait_for_save_state_task(void);
+ /* Waits for any in-progress load state tasks to finish */
+ void content_wait_for_load_state_task(void);
+ 
++/* Thimsy: waits until a state that is still loading is in the core.
++ * False when it did not get there: the core is not where it should be. */
++bool content_thimsy_finish_loads(void);
++
+ /* Copy a save state. */
+ bool content_rename_state(const char *origin, const char *dest);
+ 
+diff --git a/retroarch.c b/retroarch.c
+--- a/retroarch.c
++++ b/retroarch.c
+@@ -7710,6 +7710,8 @@ static bool retroarch_parse_input_and_config(
+    #endif
+ 
+ 
++   command_thimsy_launched(optind < argc ? argv[optind] : NULL);
++
+    /* Check whether a core has been set via the
+     * command line interface */
+    cli_core_set = (runloop_st->current_core_type != CORE_TYPE_DUMMY);
+@@ -8623,9 +8625,9 @@ bool retroarch_main_quit(void)
+ 
+    if (!(runloop_st->flags & RUNLOOP_FLAG_SHUTDOWN_INITIATED))
+    {
+-      if (   settings->bools.savestate_auto_save
+-          && runloop_st->current_core_type != CORE_TYPE_DUMMY)
+-         command_event_save_auto_state();
++      /* Thimsy: the user's Auto Save State, or this one quit's */
++      command_thimsy_quit_state(settings->bools.savestate_auto_save,
++            runloop_st->current_core_type != CORE_TYPE_DUMMY);
+ 
+       /* If any save states are in progress, wait
+        * until all tasks are complete (otherwise
+diff --git a/tasks/task_save.c b/tasks/task_save.c
+--- a/tasks/task_save.c
++++ b/tasks/task_save.c
+@@ -27,6 +27,7 @@
+ #include <rthreads/rthreads.h>
+ #include <file/file_path.h>
+ #include <retro_miscellaneous.h>
++#include <retro_timers.h>
+ #include <string/stdstring.h>
+ #include <time/rtime.h>
+ 
+@@ -972,6 +973,10 @@ bool content_deserialize_state(const void *s, size_t len)
+    return true;
+ }
+ 
++/* Thimsy: states given to the task queue to load that content_load_state_cb()
++ * has not seen yet. Main thread only. */
++static int thimsy_loads = 0;
++
+ /**
+  * content_load_state_cb:
+  * @path      : path that state will be loaded from.
+@@ -991,6 +996,10 @@ static void content_load_state_cb(retro_task_t *task,
+    struct sram_block *blocks   = NULL;
+    struct string_list *savefile_list = (struct string_list*)savefile_ptr_get();
+ 
++   /* Not a save's own load (content_load_and_save_state_cb) */
++   if (task->callback == content_load_state_cb)
++      thimsy_loads--;
++
+ #ifdef HAVE_CHEEVOS
+    if (rcheevos_hardcore_active())
+       goto error;
+@@ -1318,6 +1327,36 @@ static void task_push_load_and_save_state(const char *path, void *data,
+    }
+ }
+ 
++/* Thimsy: whether the state file at @path holds @data, compressed or not. */
++static bool content_state_file_holds(const char *path,
++      const uint8_t *data, size_t len)
++{
++   uint8_t buf[16384];
++   size_t at          = 0;
++   intfstream_t *file = NULL;
++
++#if defined(HAVE_ZLIB)
++   file = intfstream_open_rzip_file(path, RETRO_VFS_FILE_ACCESS_READ);
++#else
++   file = intfstream_open_file(path, RETRO_VFS_FILE_ACCESS_READ,
++                               RETRO_VFS_FILE_ACCESS_HINT_NONE);
++#endif
++   if (!file)
++      return false;
++
++   while (at < len)
++   {
++      int64_t n = intfstream_read(file, buf, MIN(sizeof(buf), len - at));
++      if (n <= 0 || memcmp(buf, data + at, (size_t)n) != 0)
++         break;
++      at += (size_t)n;
++   }
++
++   intfstream_close(file);
++   free(file);
++   return at == len;
++}
++
+ /**
+  * content_auto_save_state:
+  * @path      : path of saved state that shall be written to.
+@@ -1372,9 +1411,17 @@ bool content_auto_save_state(const char *path)
+    }
+ 
+    intfstream_close(file);
+-   free(serial_data);
+    free(file);
+ 
++   /* Thimsy: the file's end reaches the card only as it is closed, and an
++    * error there (a full card) is told to nobody: it is read back. */
++   if (!content_state_file_holds(path, (const uint8_t*)serial_data, _len))
++   {
++      free(serial_data);
++      return false;
++   }
++   free(serial_data);
++
+ #ifdef HAVE_SCREENSHOTS
+    if (settings->bools.savestate_thumbnail_enable)
+    {
+@@ -1537,6 +1584,22 @@ void content_wait_for_load_state_task(void)
+    task_queue_wait(content_load_state_in_progress, NULL);
+ }
+ 
++/* Thimsy: the wait above can end between the worker's two lists, with the
++ * state read and its callback, which gives it to the core, still to run. */
++bool content_thimsy_finish_loads(void)
++{
++   int left;
++
++   content_wait_for_load_state_task();
++   for (left = 1000; thimsy_loads > 0 && left > 0; left--)
++   {
++      task_queue_check();
++      if (thimsy_loads > 0)
++         retro_sleep(1);
++   }
++   return thimsy_loads <= 0;
++}
++
+ /**
+  * content_load_state:
+  * @path                  : path that state will be loaded from.
+@@ -1592,7 +1655,8 @@ bool content_load_state(const char *path,
+    else
+       task->flags               &= ~RETRO_TASK_FLG_MUTE;
+ 
+-   task_queue_push(task);
++   if (task_queue_push(task))
++      thimsy_loads++;
+ 
+    return true;
+ 
+-- 
+2.43.0

@@ -188,8 +188,8 @@ NANO_REQUESTS_AUTOSAVE = NANO_REQUESTS.replace(
     "\tset_prop sys.gammaos.nano.app_launched 1\n",
     "\tset_prop sys.thimsy.launch.autosave 1\n\tset_prop sys.gammaos.nano.app_launched 1\n")
 
-# The stage for a power-off: at the session's `close` the game quits (as RetroArch does on QUIT: its
-# group ends), and the stage reports `closed graceful` only half a second after the game has gone
+# The stage for a power-off: at the session's `close save` the game quits (as RetroArch does on QUIT: its
+# group ends), and the stage reports `closed graceful saved` only half a second after the game has gone
 # (StageCore::finish stops the overlay and thimsy-rescue before the stage exits), then exits.
 FAKE_STAGE_CLOSE = r"""#!/usr/bin/env python3
 import array, os, signal, socket, sys, time
@@ -214,13 +214,13 @@ while True:
     note("stage-got " + text)
     if text.startswith("spawned "):
         game = int(text.split()[1])
-    elif text == "close" and game > 0:
+    elif text == "close save" and game > 0:
         os.killpg(game, signal.SIGTERM)
     elif text.startswith("exited "):
         break
 time.sleep(0.5)
-s.send(b"closed graceful")
-note("stage-sent closed graceful")
+s.send(b"closed graceful saved")
+note("stage-sent closed graceful saved")
 sys.exit(0)
 """
 
@@ -233,7 +233,7 @@ echo "poweroff-read" >> "$THIMSY_ROOT/commands.log"
 
 class APowerOffWaitsForTheStagesReport(LaunchCase):
     """parity-07: a power-off during a launch the stage runs. The game ends on the stage's close well
-    before the stage reports `closed graceful` and exits; the shutdown waits for the launch's end, so
+    before the stage reports `closed graceful saved` and exits; the shutdown waits for the launch's end, so
     the Quick Resume record is in persist.props when the power-off tool runs, and the prime stays."""
 
     @classmethod
@@ -251,13 +251,13 @@ class APowerOffWaitsForTheStagesReport(LaunchCase):
         self.set_prop("sys.powerctl", "shutdown,userrequested")
         wait_for(lambda: self.ran("poweroff-read"), what="poweroff")
         cmds = self.commands()
-        self.assertIn("stage-got close", cmds)
-        self.assertIn("stage-sent closed graceful", cmds)
+        self.assertIn("stage-got close save", cmds)
+        self.assertIn("stage-sent closed graceful saved", cmds)
         off = next(i for i, c in enumerate(cmds) if c.split(" ")[0] == "poweroff")
-        self.assertLess(cmds.index("stage-sent closed graceful"), off)
-        self.assertIn("poweroff-persist persist.thimsy.qr.closed=graceful", cmds)
+        self.assertLess(cmds.index("stage-sent closed graceful saved"), off)
+        self.assertIn("poweroff-persist persist.thimsy.qr.closed=saved", cmds)
         self.assertIn("poweroff-persist persist.gammaos.nano.qr_prepared=1", cmds)
-        self.assertIn("Launch: the stage closed the game: graceful", self.log())
+        self.assertIn("Launch: the stage closed the game: graceful, its state saved", self.log())
         self.assertEqual(len(self.ran("thimsy-nano")), 1)   # nothing starts again in a shutdown
 
 

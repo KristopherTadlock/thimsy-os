@@ -111,13 +111,15 @@ TEST_F(LinuxBootTest, SoundSystemNeedsNoService) {
 }
 
 TEST_F(LinuxBootTest, QuickResumeAnswers) {
-    // parity-07: no preview; allowed only with the graceful-close record; ready only after
+    // parity-07: no preview; allowed only with the record of a saved power off; ready only after
     // boot_completed, and for a ROM on a removable volume only while that drive is present.
     EXPECT_FALSE(boot->quickResumePreview());
     EXPECT_FALSE(boot->quickResumeAllowed());
     property_set("persist.thimsy.qr.closed", "term");
     EXPECT_FALSE(boot->quickResumeAllowed());
-    property_set("persist.thimsy.qr.closed", "graceful");
+    property_set("persist.thimsy.qr.closed", "graceful");   // an older image's: a clean exit, saved or not
+    EXPECT_FALSE(boot->quickResumeAllowed());
+    property_set("persist.thimsy.qr.closed", "saved");
     EXPECT_TRUE(boot->quickResumeAllowed());
     EXPECT_FALSE(boot->quickResumeReady("/storage/emulated/0/ROMs/snes/a.smc"));
     property_set("sys.boot_completed", "1");

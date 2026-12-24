@@ -22,6 +22,18 @@ TEST(RetroArchCmd, ParsesGetStatus) {
     EXPECT_EQ(RaStatus::kNoAnswer, parseRaStatus("VERSION 1.22.2"));
 }
 
+// Only the whole line counts: a core's own message about a state is no saved state.
+TEST(RetroArchCmd, ParsesTheQuitsStateLine) {
+    EXPECT_EQ(RaState::kSaved, parseRaState("THIMSY_STATE saved"));
+    EXPECT_EQ(RaState::kSaved, parseRaState("THIMSY_STATE saved\r\n"));
+    EXPECT_EQ(RaState::kNone, parseRaState("THIMSY_STATE none"));
+    EXPECT_EQ(RaState::kNotOne, parseRaState(""));
+    EXPECT_EQ(RaState::kNotOne, parseRaState("THIMSY_STATE"));
+    EXPECT_EQ(RaState::kNotOne, parseRaState("THIMSY_STATE saved?"));
+    EXPECT_EQ(RaState::kNotOne, parseRaState("core: THIMSY_STATE saved"));
+    EXPECT_EQ(RaState::kNotOne, parseRaState("GET_STATUS PLAYING a,THIMSY_STATE saved"));
+}
+
 TEST(RetroArchCmd, APlayerPausedRetroArchStaysPaused) {
     EXPECT_TRUE(raToggleAtPause(RaStatus::kPlaying));
     EXPECT_FALSE(raToggleAtPause(RaStatus::kPaused));        // the player paused it: left as it is

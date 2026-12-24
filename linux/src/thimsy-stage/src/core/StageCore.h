@@ -156,6 +156,8 @@ class StageCore {
     Answer verb(Ms now, const Verb& v, bool fromChannel);
 
     Acts raStatus(Ms now, thimsyra::RaStatus status);
+    // What RetroArch said of the state its quit wrote (thimsyra::parseRaState). Before gameExited().
+    void raState(bool saved) { stateSaved_ = saved; }
     Acts outputChanged(Ms now, bool connected);
     // SIGTERM or SIGINT to the stage.
     Acts terminate(Ms now);
@@ -183,7 +185,7 @@ class StageCore {
     void setHasLease(bool on) { hasLease_ = on; }
 
  private:
-    enum class Pending { None, Close, CloseNow };
+    enum class Pending { None, Close, CloseSave, CloseNow };
 
     Acts startOverlay(Ms now);
     Acts resetOverlay(Ms now, const std::string& why);
@@ -198,7 +200,8 @@ class StageCore {
     // finish(): SIGTERM to every child that runs; true when one does.
     bool stopChildren(Ms now, Acts* out);
     // own: the stage closes the game by itself, so the overlay does not know (an unplugged output, SIGTERM).
-    Acts close(Ms now, bool own = false);
+    // save: `close save`.
+    Acts close(Ms now, bool own = false, bool save = false);
     Acts closeNow(Ms now, bool own = false);
     // Before the program is asked to end: kills the menus that hold it in the hook's gate (the CPU Quick
     // Menu, and the overlay when it holds the game under that or at a close of the stage's own). They are
@@ -229,10 +232,11 @@ class StageCore {
     bool keepOverlay_ = false;      // close keep: enter Between when the game is gone, not finish()
     bool switched_ = false;         // a switch's next game: its spawn failure is status 4
     Ms betweenUntil_ = kNever;      // Between's deadline
-    // A `close` from the session: finish() reports `closed <how>`. During a switch's `close keep` too: the
+    // A `close` or `close save` from the session: finish() reports `closed <how>`. During a switch's `close keep` too: the
     // game that is closing is the one Quick Resume's prime still names (Nano primes the next game only as it
     // starts), so its graceful end is what the session records. In Between no game ends: nothing is reported.
     bool sessionClose_ = false;
+    bool stateSaved_ = false;       // this game's RetroArch said its auto state is written
     // The ladder step the game ended in: at its main process's exit (gameExited, before the sweep-up
     // kill), else when the cgroup emptied (finish).
     Ladder::Step closedStep_ = Ladder::Step::Idle;

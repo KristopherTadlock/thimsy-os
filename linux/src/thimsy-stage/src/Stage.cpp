@@ -692,6 +692,7 @@ void Stage::onChannel() {
                 execute(core_->spawnFailed(now, m.text));
                 break;
             case ChanKind::Exited:
+                if (raOut_ >= 0) onRaOut();   // its last words first
                 log("the session reports the game's exit: " + std::string(m.signaled ? "signal " : "code ") +
                     std::to_string(m.code));
                 execute(core_->gameExited(now));
@@ -828,6 +829,7 @@ void Stage::onPidfd() {
     delFd(pidfd_);
     ::close(pidfd_);
     pidfd_ = -1;
+    if (raOut_ >= 0) onRaOut();   // its last words (THIMSY_STATE) before its end is acted on
     execute(core_->gameExited(monotonicMs()));
     checkCgroup();
 }
@@ -842,7 +844,9 @@ void Stage::checkCgroup() {
     bool populated = true, frozen = false;
     if (!cgroup_->events(&populated, &frozen)) return;
     if (frozen) execute(core_->cgroupFrozen(monotonicMs(), true));   // a park's wait
-    if (!exit_ && !populated) execute(core_->cgroupEmptied(monotonicMs()));
+    if (exit_ || populated) return;
+    if (raOut_ >= 0) onRaOut();
+    execute(core_->cgroupEmptied(monotonicMs()));
 }
 
 void Stage::gameLog(const char* data, size_t len) {
@@ -855,6 +859,11 @@ void Stage::handleRaLine(const std::string& line) {
     if (line.compare(0, 11, "GET_STATUS ") == 0) {
         execute(core_->raStatus(monotonicMs(), thimsyra::parseRaStatus(line)));
         return;
+    }
+    const thimsyra::RaState state = thimsyra::parseRaState(line);
+    if (state != thimsyra::RaState::kNotOne) {
+        log("RetroArch at its quit: " + line);
+        core_->raState(state == thimsyra::RaState::kSaved);
     }
     gameLog(line.data(), line.size());
     gameLog("\n", 1);

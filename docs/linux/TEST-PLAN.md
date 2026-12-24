@@ -791,3 +791,23 @@ With 4:3 Cropped and Sharpen Pixels on, or a surface preset on Just Games, and `
 - [ ] 4. Save, Close Game, and press the power button at once: after the wake the home comes and the save is whole.
 - [ ] 5. Flycast parked by Keep Running (where the image has it): start another Dreamcast game, and once power off: the parked game's save is whole.
 - [ ] 6. `cat /sys/fs/cgroup/thimsy/launch-*/game/cpu.stat` during a game, as `nano`: it has a `usage_usec` line.
+
+### Auto Save State off, Quick Resume saves at the power off (CU-AUTOSAVE-OFF): host-tested, RetroArch not compiled, device checks owed
+
+RetroArch's settings on a new image: Auto Save State and Auto Load State off, Quick Resume on. `game.log` is `/run/thimsy/log/nano/game.log`; the stage's log has "RetroArch at its quit: THIMSY_STATE ...".
+
+- [ ] 1. The first RetroArch build applies patch 0009 with no fuzz, and a game starts.
+- [ ] 2. Play a SNES game, leave it with the quit hotkey, with Close Game and by starting another game: no `<name>.state.auto` appears, and starting it again begins at the title. One press of the hotkey quits.
+- [ ] 3. Power Off from the Quick Menu during the game; the same with Restart, from the CPU Quick Menu, from Nano's power menu, with power held for 7 s, and with an empty battery. Each time the next start is in the game at that place, and the log says `THIMSY_STATE saved`.
+- [ ] 4. The same with the game paused, with RetroArch's own menu open, and with fast forward on.
+- [ ] 5. After the resume, leave the game and start it again: it begins at the title. RetroArch's Settings > Saving shows both settings off.
+- [ ] 6. Several times: power off during the resume, while "Quick Resuming..." has just ended: the next start is still at the old place, not at the game's beginning.
+- [ ] 7. A core without states, and a card with no free space: the next start is the home, not an older place.
+- [ ] 8. A large state (Nintendo 64, Dreamcast in a RetroArch core) on a slow card: how long from Power Off to `THIMSY_STATE saved`; it must be well inside the ladder (RetroArch's grace and 3 s).
+- [ ] 9. Turn Auto Save State on in RetroArch: leaving a game writes the state again, and it stays on after a power off and a resume. Turn it off: it stays off.
+- [ ] 10. Turn only Auto Load State on, power off in a game, let it resume, leave it, start it again: it begins at the title, and the state is beside the game as `<name>.nano-resume.state.auto`.
+- [ ] 11. Turn on "Press Quit Twice" in RetroArch, then power off in a game: it saves and resumes; Close Game and a switch still end the game without the 5 s wait.
+- [ ] 12. Update a device from an image before this one, with a RetroArch game left by a power off: the first start is the home, both settings are off, every state file is still there.
+- [ ] 13. Docked, pull the cable during a game: no state is written.
+- [ ] 14. Start a game from Nano, load another one from RetroArch's own menu, power off: the log says `THIMSY_STATE none`, the next start is the home, and the first game's older `<name>.state.auto`, if there is one, is unchanged.
+- [ ] 15. Auto Load State on for one game by a game override alone, power off in it, let it resume, leave it, start it again: it begins at the title.

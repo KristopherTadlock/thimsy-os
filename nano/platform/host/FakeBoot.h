@@ -22,7 +22,7 @@
 // settings are loaded, and the fake audio needs no service. Every call is recorded.
 // Quick Resume at boot (parity-07) answers as the firmware does (a preview, always allowed, always
 // ready), or, with the config's "quick_resume_boot": "linux", as Linux's does: no preview, allowed
-// only while persist.thimsy.qr.closed is "graceful" (the session's record of a saved close), and
+// only while persist.thimsy.qr.closed is "saved" (the session's record of a saved close), and
 // ready at once (Linux's drive check is platform/linux/Boot.cpp's, tested by boot_test).
 #pragma once
 

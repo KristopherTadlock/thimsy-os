@@ -4,6 +4,10 @@
 
 #include <signal.h>
 
+#include <utility>
+
+#include "NanoRetroArchCmd.h"
+
 namespace thimsy {
 namespace stage {
 
@@ -32,10 +36,24 @@ Acts Ladder::close(Ms now) {
     if (retroarchStdin_) {
         out.push_back(Act::log("close: QUIT on RetroArch's stdin"));
         out.push_back(Act::writeRa("QUIT"));
+        quits_ = 1;
+        quitAgainAt_ = now + config_.quitAgainMs;
     } else {
         out.push_back(Act::log("close: SIGTERM to the game's process group"));
         out.push_back(Act::signalGame(SIGTERM));
     }
+    return out;
+}
+
+Acts Ladder::closeSave(Ms now) {
+    Acts out;
+    const bool reads = step_ == Step::Idle || step_ == Step::Graceful || step_ == Step::Term;
+    if (retroarchStdin_ && reads && !saveAsked_) {
+        saveAsked_ = true;
+        out.push_back(Act::log("close save: RetroArch writes its auto state at this quit"));
+        out.push_back(Act::writeRa(thimsyra::kRaSaveOnQuit));   // before the QUIT: read in order
+    }
+    for (Act& a : close(now)) out.push_back(std::move(a));
     return out;
 }
 
@@ -105,6 +123,7 @@ void Ladder::hold(Ms now, bool frozen) {
     askedAt_ += stood;
     workedAt_ += stood;
     deadline_ += stood;
+    if (quitAgainAt_ != kNever) quitAgainAt_ += stood;
 }
 
 Acts Ladder::mainExited(Ms now) {
@@ -128,6 +147,10 @@ Acts Ladder::onTick(Ms now) {
     if (now < nextDeadline()) return {};
     switch (step_) {
         case Step::Graceful: {
+            if (now < deadline_) {
+                quitAgainAt_ = ++quits_ < kQuits ? now + config_.quitAgainMs : kNever;
+                return {Act::log("close: still there; QUIT again"), Act::writeRa("QUIT")};
+            }
             step_ = Step::Term;
             deadline_ = now + config_.termMs;
             return {Act::log("close: no exit after the graceful step; SIGCONT and SIGTERM to the group"),

@@ -40,11 +40,12 @@
 //                                                   without stdout its stdout is the stderr fd
 //                     "frozen sleep" | "freeze-failed sleep <why>"   the answer to freeze sleep
 //                     "thawed sleep" | "thaw-failed sleep <why>"     the answer to thaw sleep
-//                     "closed graceful" | "closed term" | "closed killed"
-//                                                   how a `close` from the session ended (the ladder
-//                                                   step the game ended in; parity-07 Quick Resume:
-//                                                   only graceful saved), sent before the stage exits;
-//                                                   `close now` sends none
+//                     "closed graceful|term|killed[ saved]"
+//                                                   how a `close` or `close save` from the session ended
+//                                                   (the ladder step the game ended in), sent before the
+//                                                   stage exits; "saved" only when RetroArch said that
+//                                                   its auto state is written (parity-07 Quick Resume
+//                                                   needs it); `close now` sends none
 //                     "signal term" | "signal cont" | "signal kill"
 //                                                   signal the launch's game: it runs as another user
 //                                                   (ROOT-ORDERS-1), so the stage's own kill() fails
@@ -57,6 +58,9 @@
 //                     "exited <pid> code <n>" | "exited <pid> signal <n>"
 //                     "freeze sleep" | "thaw sleep"
 //                     "close" | "close now"         the session closes the game (power, STAGE-2)
+//                     "close save"                  `close` at a power off with Quick Resume on:
+//                                                   RetroArch writes its auto state at this quit. On this
+//                                                   channel alone
 //                     "next"                      start the new game launch.json names (Between only)
 //                     "unpark"                      (+ the game's new display lease, or no fd) a parked
 //                                                   launch comes back: the stage serves stage.sock
@@ -94,6 +98,7 @@ enum class VerbKind {
     Resume,
     Close,
     CloseNow,
+    CloseSave,  // the launch channel only
     CloseKeep,
     Next,  // the launch channel only
     Ra,
@@ -139,7 +144,7 @@ struct ChanMsg {
     bool signaled = false;  // Exited: by a signal
     int code = 0;         // Exited: the exit code or the signal
     std::string text;     // SpawnFailed: why; Invalid: why
-    Verb verb;            // ChanKind::Verb: close, close now, freeze sleep, thaw sleep, unpark
+    Verb verb;            // ChanKind::Verb: close, close now, close save, freeze sleep, thaw sleep, unpark
 };
 
 // A packet from the session.
@@ -166,8 +171,8 @@ enum class PeerClass { Trusted, Launch, Refused };
 PeerClass classifyPeer(uid_t uid, uid_t self);
 bool launchMaySend(VerbKind k);
 
-// "closed <how>" for how "graceful", "term" or "killed"; "" for anything else.
-std::string closedMessage(std::string_view how);
+// "closed <how>", and " saved" after it, for how "graceful", "term" or "killed"; "" for anything else.
+std::string closedMessage(std::string_view how, bool saved);
 
 }  // namespace stage
 }  // namespace thimsy

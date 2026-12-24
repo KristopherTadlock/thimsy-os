@@ -59,6 +59,15 @@ class TestShippedFile(unittest.TestCase):
     def test_in_game_saves_are_written_every_ten_seconds(self) -> None:
         self.assertEqual(self.v["autosave_interval"], "10")
 
+    def test_one_press_quits_as_on_android(self) -> None:
+        # CU-AUTOSAVE-OFF-3: RetroArch's own default (true) asks for a second press of the quit hotkey.
+        self.assertEqual(self.v["quit_press_twice"], "false")
+
+    def test_auto_save_and_auto_load_stay_retroarch_s_defaults(self) -> None:
+        # CU-AUTOSAVE-OFF-1: both off, which is RetroArch's own default; the launch passes the user's own.
+        self.assertNotIn("savestate_auto_save", self.v)
+        self.assertNotIn("savestate_auto_load", self.v)
+
     def test_the_resampler_is_android_s(self) -> None:
         self.assertEqual(self.v["audio_resampler_quality"], "2")   # RESAMPLER_QUALITY_LOWER
 

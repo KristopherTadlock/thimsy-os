@@ -2969,6 +2969,7 @@
   },
   "platform/host/FakeBoot.cpp": {
    "includes": [
+    "nano:NanoAutoState.h",
     "nano:platform/host/FakeBoot.h",
     "nano:platform/host/HostControl.h",
     "shim:compat/include/cutils/properties.h",
@@ -3408,6 +3409,7 @@
   },
   "platform/linux/Boot.cpp": {
    "includes": [
+    "nano:NanoAutoState.h",
     "nano:NanoPlatform.h",
     "nano:platform/linux/Boot.h",
     "nano:platform/linux/Launcher.h",
@@ -3688,6 +3690,7 @@
   },
   "platform/linux/Launcher.cpp": {
    "includes": [
+    "nano:NanoDiscs.h",
     "nano:NanoJson.h",
     "nano:NanoKeepRule.h",
     "nano:NanoLaunch.h",
@@ -3714,6 +3717,7 @@
   "platform/linux/Launcher.h": {
    "includes": [
     "libthimsy:thimsy/padd_protocol.h",
+    "nano:NanoAutoState.h",
     "nano:NanoEmuDefs.h",
     "nano:NanoJson.h",
     "nano:NanoPlatform.h",
@@ -5814,6 +5818,12 @@
     "nano:NanoArcadeRemap.h",
     "nano:NanoOwnedFiles.h",
     "nano:test/unit/nano_test_fs.h"
+   ]
+  },
+  "test/unit/NanoAutoState_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoAutoState.h"
    ]
   },
   "test/unit/NanoBidi_test.cpp": {
@@ -9695,6 +9705,12 @@
    "needs": {}
   },
   "test/unit/NanoArcadeRemap_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoAutoState_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

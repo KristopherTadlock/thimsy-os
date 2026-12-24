@@ -70,6 +70,8 @@ PROGRAMS = {
     "moveapp": ("NanoMoveApp.h", None, "test/unit/NanoMoveApp_test.cpp"),
     "launchguard": ("NanoLaunchGuard.h", None, "test/unit/NanoLaunchGuard_test.cpp"),
     "keeprule": ("NanoKeepRule.h", None, "test/unit/NanoKeepRule_test.cpp"),
+    # The user's own auto save and load told from Thimsy's, and what may Quick Resume (CU-AUTOSAVE-OFF).
+    "autostate": ("NanoAutoState.h", None, "test/unit/NanoAutoState_test.cpp"),
     "returnplace": ("NanoReturnPlace.h", None, "test/unit/NanoReturnPlace_test.cpp"),
     "searchhome": ("NanoSearchHome.h", None, "test/unit/NanoSearchHome_test.cpp"),
     "wifiresult": ("NanoWifiResult.h", None, "test/unit/NanoWifiResult_test.cpp"),

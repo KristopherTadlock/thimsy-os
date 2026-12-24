@@ -909,7 +909,10 @@ It also changes Nano:
   Keys, and the blind A, Right, A close: [HOTKEYS.md](HOTKEYS.md#when-a-game-locks-up-the-graphics-the-cpu-quick-menu).
 - **Quick Resume** (Game Settings, and Device in the Quick Menu) is On by
   default (`persist.gammaos.nano.quick_resume`): a game still running when the
-  console is shut down or restarted starts again at the next boot.
+  console is shut down or restarted starts again at the next boot. On Thimsy
+  for Linux a RetroArch game is saved for this only at the shutdown or
+  restart, so RetroArch's own Auto Save State and Auto Load State are off
+  there unless you turn them on, and leaving a game writes no state.
 - **Settings lists:** a setting's name too long for its row wraps onto a second
   line, and a choice too wide for the side panel is drawn smaller to fit.
   **System Information** (Settings → System Settings, and the last row of

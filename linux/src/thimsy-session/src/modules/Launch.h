@@ -55,7 +55,7 @@
 //
 // MIT, like the rest of the session (I5): the definition's kind and the launch.json fields are read
 // as data; of Nano's code only the shared rules under Apache-2.0 OR MIT are used (NanoKeepRule.h,
-// NanoLowMem.h).
+// NanoLowMem.h, NanoAutoState.h).
 #pragma once
 
 #include <sys/types.h>
@@ -120,11 +120,13 @@ constexpr const char* kKeyGameDefinition = "sys.thimsy.game.definition";
 // "1" while the launch is a browser (CU-BROWSER), from the definition's "browser": true.
 constexpr const char* kKeyGameBrowser = "sys.thimsy.game.browser";
 constexpr const char* kKeySafeMode = "sys.thimsy.safe_mode";
-// Quick Resume (parity-07): Nano's prime, and the record that its state was saved at the close.
+// Quick Resume (parity-07): the user's switch (on unless "0"), Nano's prime, and the record that its
+// state was saved at the power off (nanoautostate::kSavedRecord).
+constexpr const char* kKeyQuickResume = "persist.gammaos.nano.quick_resume";
 constexpr const char* kKeyQrPrepared = "persist.gammaos.nano.qr_prepared";
 constexpr const char* kKeyQrClosed = "persist.thimsy.qr.closed";
-// "1" when Nano's Launcher gave this launch RetroArch's auto save (Quick Resume on, a RetroArch
-// launch; nano/platform/linux/Launcher.cpp), "0" otherwise; only then can a graceful close save.
+// "1" for a RetroArch launch with Quick Resume on (nano/platform/linux/Launcher.cpp), "0" otherwise: only
+// then does a power off ask for a state (kCloseSaveVerb) and record it.
 constexpr const char* kKeyLaunchAutosave = "sys.thimsy.launch.autosave";
 constexpr const char* kKeyShutdownStarted = "sys.thimsy.shutdown_started";
 // "app" or "game": what Nano's switch is starting, by Nano's own rule, for the launch_failed notice's
@@ -274,19 +276,22 @@ std::vector<std::string> stageArgv(const std::string& program, const Spec& spec,
 // SOCK_SEQPACKET packet, a trailing "\n" ignored.
 //   stage -> session   hello <version> | between | next-failed <why> | spawn [stdin] [stdout] [stderr] (fds
 //                      in that order) | frozen sleep | freeze-failed sleep <why> | thawed sleep |
-//                      thaw-failed sleep <why> | closed graceful | closed term | closed killed
-//                      (how the session's `close` ended; `close now` sends none)
+//                      thaw-failed sleep <why> | closed graceful|term|killed[ saved]
+//                      (how the session's `close` or `close save` ended, and whether RetroArch wrote its
+//                      auto state; `close now` sends none)
 //                      signal term|cont|kill (for the game, which the stage's user may not signal) |
 //                      parked (Keep Running: the game is frozen, the overlay and rescue stopped) |
 //                      unparked | unpark-failed <why>
 //   session -> stage   spawned <pid> (with the game's pidfd, or none) | spawn-failed <why> |
 //                      exited <pid> code <n> | exited <pid> signal <n> | freeze sleep | thaw sleep |
-//                      close | close now (the session's power-off or reboot, Module::closeGame) |
+//                      close | close save | close now (Module::closeGame; `close save` is a power-off's
+//                      or reboot's with Quick Resume on: RetroArch writes its auto state at this quit) |
 //                      unpark (with the game's new display lease, or none)
 
 constexpr int kChannelVersion = 1;
 // The session closes the game (STAGE-2, W40-D1): the stage's ladder, or Close Game's kill at once.
 constexpr const char* kCloseVerb = "close";
+constexpr const char* kCloseSaveVerb = "close save";
 constexpr const char* kCloseNowVerb = "close now";
 // How long a power-off waits once the stage has the close: thimsy-stage's ladder (src/core/Ladder.h:
 // graceMs, which is the launch's close_grace_ms, then termMs 3000, then cgroup.kill) and a second for
@@ -314,6 +319,7 @@ struct ChanIn {
     std::vector<std::string> names;
     int signal = 0;    // Signal: SIGTERM, SIGCONT or SIGKILL
     std::string why;   // FreezeFailed, ThawFailed, NextFailed, UnparkFailed; Invalid: what was wrong; Closed: graceful|term|killed
+    bool saved = false;   // Closed: RetroArch said that its auto state is written
 };
 
 ChanIn parseChannel(std::string_view packet);

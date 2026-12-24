@@ -1,5 +1,5 @@
 # Linux: Quick Resume for RetroArch games
-> Implemented in this PR. Part of the Linux parity plan of 2026-12-20 (plan item 7 of 20). What was built, with the review's fixes, is in `docs/linux/DECISIONS.md` CU-QUICK-RESUME-1 to 6.
+> Implemented in this PR. Part of the Linux parity plan of 2026-12-20 (plan item 7 of 20). What was built, with the review's fixes, is in `docs/linux/DECISIONS.md` CU-QUICK-RESUME-1 to 6. **Changed on 2026-12-23 (CU-AUTOSAVE-OFF-1 to 6):** RetroArch's Auto Save State is no longer turned on for Quick Resume. A power off asks for the state (`close save`), the stage reports `closed <step> saved`, and the record is `persist.thimsy.qr.closed=saved`. Steps 2, 4, 5 and 6 below describe the first version.
 
 ## Problem
 

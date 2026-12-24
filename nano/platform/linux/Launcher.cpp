@@ -48,6 +48,7 @@
 
 #include "Emulators.h"        // emulatorDefinitions, deviceFacts
 #include "GamePause.h"        // stagePath, sendStageVerb: a failed switch closes the launch
+#include "NanoDiscs.h"        // where RetroArch keeps a game's auto state
 #include "NanoJson.h"
 #include "NanoKeepRule.h"     // Keep Running's list, and what a launch means for a parked app
 #include "NanoLaunch.h"       // readLaunchFileId
@@ -209,6 +210,8 @@ bool readSmallFile(const std::string& path, std::string* out, size_t maxBytes = 
 
 // RetroArch's main config is read whole (nanoprovision's limit is 16 MB too; a real one is ~100 KB).
 constexpr size_t kMaxRetroarchConfig = 16u << 20;
+// nanoautostate::kMaxStates lines of a path each.
+constexpr size_t kMaxAutoStatesFile = 4u << 20;
 
 // path's last change ("<seconds>.<nanoseconds> <size>"), "" when it is not there.
 std::string fileStamp(const std::string& path) {
@@ -748,6 +751,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
         c.quickResume = android::menurows::quickResumeOn(property_get_bool(kQuickResumeKey, true), caps);
         c.resumeLoad = getProp(kLaunchResumeKey) == "1";
         if (c.resumeLoad) property_set(kLaunchResumeKey, "");
+        if (android::nanoautostate::resumeAllowed(getProp(kQrClosedKey))) noteSavedState();
         property_set(kQrClosedKey, "");
         c.searchEngine = getProp("persist.gammaos.nano.search_engine");
         return c;
@@ -761,7 +765,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
     // since that program would write its own over it.
     bool prepareRun(const Queued& q, bool filesFree, GameFacts* facts, std::string* error) {
         *facts = gameFactsNow();
-        // parity-07: whether this launch auto-saves, for the session's Quick Resume record.
+        // parity-07: whether a power off in this launch saves it for Quick Resume (thimsy-session asks).
         property_set(kLaunchAutosaveKey, q.plan.retroarch && q.plan.quickResume ? "1" : "0");
         facts->orientToken = orientTokenFor(q.plan.package, q.plan.kind == "app" || q.plan.rom.empty());
         if (q.plan.rotationMode == "config" && filesFree) {
@@ -773,7 +777,9 @@ class LinuxLauncherImpl : public LinuxLauncher {
                       why.c_str());
         }
         if (!q.plan.retroarch) return true;
-        facts->userAutoState = keepUserAutoState(q.plan);
+        std::string cfg;
+        facts->userAutoState = keepUserAutoState(q.plan, &cfg);
+        settleQuickResumeState(q.plan, facts->userAutoState, cfg);
         const std::string autoconfig = options_.runDir + "/" + kAutoconfigDir;
         std::string why;
         if (!prepareAutoconfig(autoconfig, options_.shippedAutoconfigDir,
@@ -786,22 +792,109 @@ class LinuxLauncherImpl : public LinuxLauncher {
 
     // The user's own savestate_auto_save and _load for this launch, and the record the next launch reads
     // them back with (CU-GROUP-PARITY-A-2): one small file read and one key, once a RetroArch launch.
-    AutoState keepUserAutoState(const LaunchPlan& plan) const {
+    // *cfgText: the settings file it read.
+    AutoState keepUserAutoState(const LaunchPlan& plan, std::string* cfgText) const {
+        namespace autostate = android::nanoautostate;
         const std::string cfg = plan.configMain.empty() ? options_.retroarchConfig : plan.configMain;
-        std::string text;
-        readSmallFile(cfg, &text, kMaxRetroarchConfig);   // no file yet: RetroArch's defaults, both off
+        readSmallFile(cfg, cfgText, kMaxRetroarchConfig);   // no file yet: RetroArch's defaults, both off
         const std::string stamp = fileStamp(cfg);
-        const AutoState user = userAutoState(autoStateIn(text), stamp, parseAutoStateRecord(getProp(kRetroarchAutoStateKey)));
-        AutoStateRecord next;
+        const AutoState user = autostate::userAutoState(
+            autostate::autoStateIn(*cfgText), stamp, autostate::parseAutoStateRecord(getProp(kRetroarchAutoStateKey)));
+        autostate::AutoStateRecord next;
         next.present = true;
         next.user = user;
-        next.appended = appendedAutoState(plan, user);
+        next.appended = autostate::appendedAutoState(user, plan.resumeLoad);
         next.stamp = stamp;
-        const std::string value = autoStateRecordText(next);
+        const std::string value = autostate::autoStateRecordText(next);
         if (getProp(kRetroarchAutoStateKey) != value && property_set(kRetroarchAutoStateKey, value.c_str()) != 0)
             ALOGW("%s could not be kept; RetroArch's own Auto Save and Auto Load may read as Quick Resume's",
                   kRetroarchAutoStateKey);
         return user;
+    }
+
+    // ---- The auto states Quick Resume made (NanoAutoState.h; CU-AUTOSAVE-OFF-4) ----
+
+    android::nanoautostate::QuickResumeStates readQuickResumeStates() const {
+        std::string text;
+        readSmallFile(options_.autoStatesFile, &text, kMaxAutoStatesFile);
+        return android::nanoautostate::quickResumeStatesIn(text);
+    }
+    void writeQuickResumeStates(const android::nanoautostate::QuickResumeStates& states) const {
+        std::string error;
+        if (!writeFileAtomic(options_.autoStatesFile, android::nanoautostate::quickResumeStatesText(states), &error))
+            ALOGW("Quick Resume's states: %s; one may load again by RetroArch's Auto Load State", error.c_str());
+    }
+
+    // The session recorded that the last power off saved the game: the state there now is Quick Resume's.
+    // Once after such a boot, before RetroArch runs again.
+    void noteSavedState() const {
+        android::nanoautostate::QuickResumeStates states = readQuickResumeStates();
+        if (states.pending.empty()) return;
+        android::nanoautostate::noteSaved(&states, fileStamp(states.pending));
+        writeQuickResumeStates(states);
+    }
+
+    // Whether an override of the user's turns Auto Load State on for this game: a core's, the content folder's
+    // or the game's own file (config/<core>/<name>.cfg), which RetroArch reads over the append config. The
+    // core's library name is not known here, so every core's folder counts: at worst a state that a launch has
+    // loaded already is put aside. Read only where Quick Resume's state lies at the game (stateUseFor).
+    bool overrideLoadsState(const LaunchPlan& plan, const std::string& cfgText) const {
+        namespace autostate = android::nanoautostate;
+        if (autostate::valueIn(cfgText, "auto_overrides_enable") == "false") return false;
+        const nanoplat::RetroArchFiles files = retroarchFilesFor(options_);
+        std::string dir = autostate::valueIn(cfgText, "rgui_config_directory");
+        dir = dir.empty() || dir == "default" ? files.defaultConfigDir : files.raw(dir);
+        DIR* d = opendir(dir.c_str());
+        if (d == nullptr) return false;
+        bool loads = false;
+        while (dirent* e = loads ? nullptr : readdir(d)) {
+            const std::string core = e->d_name;
+            if (core[0] == '.') continue;
+            for (const std::string& name : {core, baseName(dirName(plan.rom)), stemOf(baseName(plan.rom))}) {
+                std::string text;
+                if (!name.empty() && readSmallFile(dir + "/" + core + "/" + name + ".cfg", &text, kMaxRetroarchConfig) &&
+                    autostate::autoStateIn(text).load)
+                    loads = true;
+            }
+        }
+        closedir(d);
+        return loads;
+    }
+
+    // Before a RetroArch launch: a state Quick Resume made loads once, at the resume or by the user's Auto Load
+    // State, and is put aside at the next launch that would load it again (stateUseFor); and where this game's
+    // state would be is noted, with the file there now. cfgText: retroarch.cfg. A core's or a game's own
+    // override of the state folder is not read, nor a folder sorted by core (its library name is not known
+    // here): such a state is not found, and stays where it is.
+    void settleQuickResumeState(const LaunchPlan& plan, const AutoState& user, const std::string& cfgText) const {
+        namespace autostate = android::nanoautostate;
+        std::string path;
+        if (!plan.rom.empty()) {
+            android::nanodiscs::SaveDir dir;
+            dir.sortByCore = false;   // RetroArch's default for states
+            dir.defaultDir = retroarchDefaultDirFor(definitionsOf(options_), /*state=*/true);
+            android::nanodiscs::readStateSettings(cfgText, &dir);
+            path = android::nanodiscs::statePath(android::nanodiscs::saveFolder(dir, plan.rom), plan.rom);
+        }
+        autostate::QuickResumeStates states = readQuickResumeStates();
+        const std::string before = autostate::quickResumeStatesText(states);
+        const autostate::StateUse use =
+            autostate::stateUseFor(states, user, plan.resumeLoad, path, fileStamp(path),
+                                   [&] { return overrideLoadsState(plan, cfgText); });
+        if (use == autostate::StateUse::Use) autostate::noteUsed(&states, path);
+        if (use == autostate::StateUse::PutAside) {
+            const std::string aside = autostate::asidePath(path);
+            if (!aside.empty() && rename(path.c_str(), aside.c_str()) == 0) {
+                rename((path + ".png").c_str(), (aside + ".png").c_str());   // its picture, when there is one
+                autostate::forget(&states, path);
+                ALOGI("Quick Resume's state is put aside: %s", aside.c_str());
+            } else {
+                ALOGW("%s could not be put aside (%s); Auto Load State loads it", path.c_str(), strerror(errno));
+            }
+        }
+        states.pending = autostate::pendingFor(plan.quickResume, user, path);
+        states.pendingStamp = states.pending.empty() ? std::string() : fileStamp(path);
+        if (autostate::quickResumeStatesText(states) != before) writeQuickResumeStates(states);
     }
 
     void sendRequest(const std::string& verb) {
@@ -1388,55 +1481,6 @@ bool acceptsContent(const emudefs::Definition& def, const emudefs::LinuxLaunch& 
 
 // ---- The files a launch writes ----
 
-AutoState autoStateIn(const std::string& cfgText) {
-    AutoState s;
-    for (const std::string& raw : android::nanoprovision::toLines(cfgText)) {
-        const std::string line = android::nanoprovision::trim(raw);
-        const size_t eq = line.find('=');
-        if (line.empty() || line[0] == '#' || eq == std::string::npos) continue;
-        const std::string key = android::nanoprovision::trim(line.substr(0, eq));
-        if (key != "savestate_auto_save" && key != "savestate_auto_load") continue;
-        std::string value = android::nanoprovision::trim(line.substr(eq + 1));
-        if (value.size() >= 2 && value.front() == '"' && value.back() == '"') value = value.substr(1, value.size() - 2);
-        (key == "savestate_auto_save" ? s.save : s.load) = value == "true" || value == "1";
-    }
-    return s;
-}
-
-AutoState appendedAutoState(const LaunchPlan& plan, const AutoState& user) {
-    AutoState s;
-    s.save = plan.quickResume || user.save;
-    s.load = plan.resumeLoad || user.load;
-    return s;
-}
-
-AutoState userAutoState(const AutoState& file, const std::string& stamp, const AutoStateRecord& last) {
-    if (!last.present) return file;
-    // Untouched since that launch (RetroArch saved nothing): what it said then still holds.
-    if (!stamp.empty() && stamp == last.stamp) return last.user;
-    AutoState s;
-    s.save = file.save == last.appended.save ? last.user.save : file.save;
-    s.load = file.load == last.appended.load ? last.user.load : file.load;
-    return s;
-}
-
-std::string autoStateRecordText(const AutoStateRecord& r) {
-    if (!r.present) return std::string();
-    std::string t;
-    for (bool b : {r.user.save, r.user.load, r.appended.save, r.appended.load}) t += b ? '1' : '0';
-    return t + " " + r.stamp;
-}
-
-AutoStateRecord parseAutoStateRecord(const std::string& text) {
-    AutoStateRecord r;
-    if (text.size() < 5 || text[4] != ' ' || text.find_first_not_of("01") != 4) return r;
-    r.present = true;
-    r.user = AutoState{text[0] == '1', text[1] == '1'};
-    r.appended = AutoState{text[2] == '1', text[3] == '1'};
-    r.stamp = text.substr(5);
-    return r;
-}
-
 std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, const std::string& autoconfigDir) {
     std::string out =
             "# Thimsy Nano's settings for this launch only (LAUNCH-NANO; LIBRARY-FORMAT.md 4.17), read after\n"
@@ -1446,11 +1490,12 @@ std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, cons
     cfgLine(&out, "joypad_autoconfig_dir", autoconfigDir);
     if (!plan.systemDirectory.empty()) cfgLine(&out, "system_directory", plan.systemDirectory);
     // W40-D2b (CU-W40-D2-4): the keys the image's RetroArch relies on, every launch.
-    // Quick Resume (parity-07, CU-QUICK-RESUME-2): both keys at every launch, "false" too, since
-    // config_save_on_exit may keep a value in retroarch.cfg; a kept auto load would load an older
-    // state at a normal launch (LIBRARY-FORMAT.md 4.17). RetroArch's own Auto Save and Auto Load
-    // stay the user's: on when the user has them on (CU-GROUP-PARITY-A-2).
-    const AutoState autoState = appendedAutoState(plan, facts.userAutoState);
+    // RetroArch's Auto Save State and Auto Load State are the user's own, off by default
+    // (CU-AUTOSAVE-OFF-1); a Quick Resume launch alone loads for itself. Both keys at every launch, "false"
+    // too, since config_save_on_exit may keep a value in retroarch.cfg: a kept auto load would load an older
+    // state at a normal launch (LIBRARY-FORMAT.md 4.17). Quick Resume's own save is the session's `close
+    // save` at a power off, which changes no setting.
+    const AutoState autoState = android::nanoautostate::appendedAutoState(facts.userAutoState, plan.resumeLoad);
     cfgLine(&out, "savestate_auto_save", autoState.save ? "true" : "false");
     cfgLine(&out, "savestate_auto_load", autoState.load ? "true" : "false");
     cfgLine(&out, "stdin_cmd_enable", "true");
