@@ -271,3 +271,23 @@ TEST(NanoSyncthingRules, TypedFreeSpaceIsAPercentage) {
     EXPECT_EQ(R"({"value":100,"unit":"%"})", sent(freeSpaceChange("1%", "250")));
     EXPECT_EQ(R"({"value":0,"unit":"%"})", sent(freeSpaceChange("1%", "0")));   // the player's own word
 }
+
+// "0,5" was sent as 0, which switches the limit off.
+TEST(NanoSyncthingRules, TypedFreeSpaceMayHaveACommaAndAPercentSign) {
+    EXPECT_EQ(R"({"value":0.5,"unit":"%"})", sent(freeSpaceChange("1%", "0,5")));
+    EXPECT_EQ("{}", sent(freeSpaceChange("0.5%", "0,5")));
+    EXPECT_EQ(R"({"value":2,"unit":"%"})", sent(freeSpaceChange("1%", "2%")));
+    EXPECT_EQ(R"({"value":2,"unit":"%"})", sent(freeSpaceChange("1%", "2 % ")));
+    EXPECT_EQ("{}", sent(freeSpaceChange("1%", "1%")));
+}
+
+// "10 GB" was sent as 10%, on a large drive far more than 10 GB.
+TEST(NanoSyncthingRules, TypedFreeSpaceThatIsNoPercentageIsNotSent) {
+    EXPECT_EQ("{}", sent(freeSpaceChange("5 GB", "10 GB")));
+    EXPECT_EQ("{}", sent(freeSpaceChange("1%", "10GB")));
+    EXPECT_EQ("{}", sent(freeSpaceChange("1%", "0x10")));
+    EXPECT_EQ("{}", sent(freeSpaceChange("1%", "1.2.3")));
+    EXPECT_EQ("{}", sent(freeSpaceChange("1%", ".")));
+    EXPECT_EQ("{}", sent(freeSpaceChange("1%", "%")));
+    EXPECT_EQ("{}", sent(freeSpaceChange("1%", "-1")));
+}

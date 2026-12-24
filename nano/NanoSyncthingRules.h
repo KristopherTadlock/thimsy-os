@@ -250,11 +250,21 @@ inline std::string freeSpacePercent(const std::string& text) {
 }
 
 // What to send when `typed` was entered over the free space shown as `was`: an empty object when it was
-// left as it was or is no number, so confirming the field never turns 5 GB into 5%.
+// left as it was or is no percentage, so 5 GB never becomes 5%, typed or only confirmed. The decimals may
+// follow a comma, and the % may be typed too.
 inline njson::Value freeSpaceChange(const std::string& was, const std::string& typed) {
     njson::Value change = njson::Value::makeObject();
-    if (typed.empty() || typed[0] < '0' || typed[0] > '9' || typed == freeSpacePercent(was)) return change;
-    change.set("value") = njson::Value::makeNumber(std::min(strtod(typed.c_str(), nullptr), 100.0));
+    std::string number = typed;
+    std::replace(number.begin(), number.end(), ',', '.');
+    while (!number.empty() && number.back() == ' ') number.pop_back();
+    if (!number.empty() && number.back() == '%') number.pop_back();
+    while (!number.empty() && number.back() == ' ') number.pop_back();
+    if (number.empty() || number == freeSpacePercent(was)) return change;
+    if (number.find_first_not_of("0123456789.") != std::string::npos) return change;
+    char* end = nullptr;
+    const double percent = strtod(number.c_str(), &end);
+    if (*end != '\0') return change;   // "." or "1.2.3"
+    change.set("value") = njson::Value::makeNumber(std::min(percent, 100.0));
     change.set("unit") = njson::Value::makeString("%");
     return change;
 }

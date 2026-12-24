@@ -603,14 +603,16 @@ void NanoMenu::stAddDevice(const std::string& presetId, const std::string& prese
         Ps3Level lvl; buildStDevice(lvl); stPush(lvl);
     };
     if (!presetId.empty()) { open(presetId, presetName, presetAddress); return; }
-    openOskForPassword("Device ID of the other device (shown in its Syncthing)", [this, open](const std::string& val) {
+    // A refused ID is there again the next time, once, to be corrected: it is long to type.
+    const std::string refused = mStRefusedId;
+    mStRefusedId.clear();
+    stOpenText("Device ID of the other device (shown in its Syncthing)", refused, [this, open](const std::string& val) {
         std::string id;
-        if (!nanost::normaliseDeviceId(val, id)) { feInfoDialog(trDyn("Syncthing"), trDyn("That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.")); return; }
+        if (!nanost::normaliseDeviceId(val, id)) { mStRefusedId = val; feInfoDialog(trDyn("Syncthing"), trDyn("That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.")); return; }
         for (const DeviceCfg& d : mStShown.devices) if (d.id == id) { feInfoDialog(trDyn("Syncthing"), trDyn("That device is already added.")); return; }
         if (id == mStShown.myID) { feInfoDialog(trDyn("Syncthing"), trDyn("That is this device's own ID.")); return; }
         open(id, "", "");
     });
-    mOskPasswordMode = false; mOskPlaintext = true; mOskQuery.clear(); mOsk.caret = 0;
 }
 
 void NanoMenu::buildStDevice(Ps3Level& out) {
@@ -1180,10 +1182,10 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
         // Usage reporting: -1 declines, a positive value is the accepted report version (3 = current).
         case STR_OPT_UR:       { nanost::Options o = s.options; bool& v = o.urAccepted; v = !v; stCommitOption(o, "urAccepted", njson::Value::makeNumber(v ? 3 : -1)); break; }
         case STR_OPT_MINFREE:
-            stOpenText("Minimum free space in percent", nanost::freeSpacePercent(s.options.minHomeDiskFree), [this](const std::string& v) {
-                nanost::Options o = mStShown.options;
-                const njson::Value space = nanost::freeSpaceChange(o.minHomeDiskFree, v);
+            stOpenText("Minimum free space in percent", nanost::freeSpacePercent(s.options.minHomeDiskFree), [this, was = s.options.minHomeDiskFree](const std::string& v) {
+                const njson::Value space = nanost::freeSpaceChange(was, v);
                 if (space.obj.empty()) return;
+                nanost::Options o = mStShown.options;
                 o.minHomeDiskFree = nanost::freeSpaceText(&space);
                 stCommitOption(o, "minHomeDiskFree", space); stRefreshStackLevels();
             });
