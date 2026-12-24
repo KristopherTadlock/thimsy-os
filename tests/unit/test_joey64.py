@@ -278,20 +278,25 @@ class SeedBox:
             body = body.replace(old, f"{self.root}{old}")
         return stubs + body + "\npost_joey64\n"
 
-    def run(self, stubs=None):
+    def stubs(self):
+        """The device's commands: the bridge that answers a grant, the volumes' devices."""
+        return (f'stat() {{ if [ "$2" = %d ]; then cat "{self.root}/dev/${{3##*/}}"; else command stat "$@"; fi; }}\n'
+                f'step() {{ echo "step $*" >>"{self.log}"; }}\n'
+                f'restorecon() {{ echo "restorecon $*" >>"{self.log}"; }}\n'
+                f'setprop() {{ echo "setprop $*" >>"{self.log}"; case "$2" in *"|uri_grant|"*) '
+                f'a=${{2#*|uri_grant|}}; case $a in *"|@"*) '
+                f'a=$(cat "{self.root}/data/system/nano_uri_grant_${{a##*@}}.txt");; esac; '
+                f'echo "grant $a" >>"{self.log}";; esac; }}\n'
+                'sleep() { :; }\nfsync() { :; }\n'
+                'getprop() { case "$1" in sys.gammaos.nano.net_generation) echo 1;; '
+                f'sys.gammaos.nano.uri_grant) echo "{self.grant}|{PACKAGE}";; esac; }}\n')
+
+    def run(self, stubs=None, extra="", rc=0):
+        """STUBS stand in for the device's commands (stubs() by default); EXTRA is put after them."""
         if stubs is None:
-            stubs = (f'stat() {{ if [ "$2" = %d ]; then cat "{self.root}/dev/${{3##*/}}"; else command stat "$@"; fi; }}\n'
-                     f'step() {{ echo "step $*" >>"{self.log}"; }}\n'
-                     f'restorecon() {{ echo "restorecon $*" >>"{self.log}"; }}\n'
-                     f'setprop() {{ echo "setprop $*" >>"{self.log}"; case "$2" in *"|uri_grant|"*) '
-                     f'a=${{2#*|uri_grant|}}; case $a in *"|@"*) '
-                     f'a=$(cat "{self.root}/data/system/nano_uri_grant_${{a##*@}}.txt");; esac; '
-                     f'echo "grant $a" >>"{self.log}";; esac; }}\n'
-                     'sleep() { :; }\n'
-                     'getprop() { case "$1" in sys.gammaos.nano.net_generation) echo 1;; '
-                     f'sys.gammaos.nano.uri_grant) echo "{self.grant}|{PACKAGE}";; esac; }}\n')
-        proc = subprocess.run(["sh", "-c", self.script(stubs)], capture_output=True, text=True)
-        self.case.assertEqual(proc.returncode, 0, proc.stderr)
+            stubs = self.stubs()
+        proc = subprocess.run(["sh", "-c", self.script(stubs + extra)], capture_output=True, text=True)
+        self.case.assertEqual(proc.returncode, rc, proc.stderr)
         return proc
 
     def calls(self):
@@ -541,7 +546,7 @@ public class PbCheck {
         box = self.box("1234-ABCD")
         # The ROMs grant answers ok, the card's does not: only the ROMs folder is set.
         stubs = (f'stat() {{ if [ "$2" = %d ]; then cat "{box.root}/dev/${{3##*/}}"; else command stat "$@"; fi; }}\n'
-                 f'step() {{ echo "step $*" >>"{box.log}"; }}\nrestorecon() {{ :; }}\nsleep() {{ :; }}\n'
+                 f'step() {{ echo "step $*" >>"{box.log}"; }}\nrestorecon() {{ :; }}\nsleep() {{ :; }}\nfsync() {{ :; }}\n'
                  f'setprop() {{ case "$2" in *"|1234-ABCD|"*) echo fail >"{box.root}/answer";; '
                  f'*) echo ok >"{box.root}/answer";; esac; }}\n'
                  'getprop() { case "$1" in sys.gammaos.nano.net_generation) echo 1;; sys.gammaos.nano.uri_grant) '
@@ -609,8 +614,8 @@ public class PbCheck {
 
     def test_the_writers_and_the_guard_are_defined_only_in_seed_sh(self):
         """One copy of the writers for both builds (CU-JOEY64-LINUX-4): the hook calls them, Linux's joey64-run too."""
-        for fn in ("joey64_byte", "joey64_vlen", "joey64_varint", "joey64_pb_put", "joey64_player", "joey64_controls",
-                   "joey64_seed_guard"):
+        for fn in ("joey64_byte", "joey64_vlen", "joey64_varint", "joey64_pb_put", "joey64_write", "joey64_player",
+                   "joey64_controls", "joey64_seed_guard"):
             with self.subTest(fn=fn):
                 self.assertRegex(text(SEED), rf"(?m)^{fn}\(\) \{{")
                 self.assertNotRegex(text(HOOK), rf"(?m)^{fn}\(\)")
@@ -668,6 +673,96 @@ public class PbCheck {
         self.assertFalse(os.path.exists(f"{box.files}/controls/hotkeys.json"))
         self.assertFalse(os.path.exists(f"{box.files}/datastore"))
         self.assertTrue(any("not a file or a folder" in c for c in box.calls()))
+
+    def test_a_setup_cut_short_is_made_whole_by_the_next_one(self):
+        """The power goes at any rename, owner or label step: no file is there half written, the settings file (which
+        marks the profile as used, for good) is not there yet, and the next setup ends as one that was never cut."""
+        box = self.box("1234-ABCD")
+        box.run()
+        whole = box.tree()
+        self.assertEqual(len(box.settings()), 4)
+        count = self.path("count")
+        for command, least in (("mv", 7), ("chown", 6), ("restorecon", 2)):
+            for n in range(1, 30):
+                with self.subTest(command=command, n=n):
+                    box = self.box("1234-ABCD")
+                    if os.path.exists(count):
+                        os.unlink(count)
+                    # The Nth COMMAND ends the whole shell instead of running.
+                    cut = (f'{command}() {{ echo x >>"{count}"; if [ "$(wc -l <"{count}")" -ge {n} ]; then '
+                           f'kill -9 $$; exit 1; fi; command {command} "$@"; }}\n')
+                    if command == "restorecon":
+                        cut = cut.replace("command restorecon", ": ")
+                    proc = subprocess.run(["sh", "-c", box.script(box.stubs() + cut)], capture_output=True, text=True)
+                    if proc.returncode == 0:
+                        break
+                    left = {p: data for p, data in box.tree().items() if not p.endswith((".thimsy-seed", ".answers"))}
+                    self.assertEqual(left, {p: whole.get(p) for p in left})
+                    self.assertFalse(os.path.exists(f"{box.files}/datastore/launcher_settings.preferences_pb"))
+                    box.run()
+                    self.assertEqual(box.tree(), whole)
+            self.assertGreater(n, least, command)
+
+    def test_everything_is_stored_and_joey64s_own_before_the_settings_file_is_there(self):
+        """Each file is on the storage before it gets its name, and every folder and file, also a folder a setup cut
+        short left root's, has Joey64's owner and label before the file that keeps the next setup away."""
+        box = self.box("1234-ABCD")
+        for d in ("files/controls", "files/datastore", "shared_prefs"):
+            os.makedirs(f"{box.app}/{d}")
+        box.run(extra="".join(f'{c}() {{ echo "{c} $*" >>"{box.log}"; {then}; }}\n' for c, then in (
+            ("fsync", ":"), ("mv", 'command mv "$@"'), ("chown", ":"))))
+        calls = box.calls()
+        moves = [(i, c.split(" ")[2]) for i, c in enumerate(calls) if c.startswith("mv ")]
+        self.assertEqual(len(moves), 7)
+        for i, source in moves[:-1]:
+            self.assertIn(f"fsync {source}", calls[:i])
+        last, source = moves[-1]
+        settings = f"{box.files}/datastore/launcher_settings.preferences_pb"
+        self.assertEqual(source, f"{settings}.answers")
+        mine = os.stat(box.app)
+        owner = f"{mine.st_uid}:{mine.st_gid}"
+        for p in (box.files, f"{box.files}/datastore", f"{settings}.answers", f"{box.app}/shared_prefs",
+                  f"{box.app}/shared_prefs/data_folder.xml"):
+            self.assertIn(f"chown {owner} {p}", calls[:last])
+        self.assertIn(f"chown -hR {owner} {box.files}/controls", calls[:last])
+        for p in (box.files, f"{box.app}/shared_prefs"):
+            self.assertIn(f"restorecon -R {p}", calls[:last])
+
+    def test_a_data_folder_that_is_already_set_is_kept(self):
+        """Nano may have brought data_folder.xml back from a card before setup answers the questions. The player's own
+        folder stays and Joey64 asks about it; the folder setup would give is simply answered."""
+        tree = "content://com.android.externalstorage.documents/tree/1234-ABCD%3A"
+        for folder, asked in (("My%20saves", False), ("emulator_config%2Fjoey64", True)):
+            with self.subTest(folder=folder):
+                box = self.box("1234-ABCD")
+                os.makedirs(f"{box.app}/shared_prefs")
+                xml = f'<map>\n    <string name="tree">{tree}{folder}</string>\n</map>\n'.encode()
+                with open(f"{box.app}/shared_prefs/data_folder.xml", "wb") as f:
+                    f.write(xml)
+                box.run()
+                self.assertEqual(util.slurp(f"{box.app}/shared_prefs/data_folder.xml"), xml)
+                self.assertEqual("data_asked" in box.settings(), asked)
+                self.assertEqual("data_folder" in box.settings(), asked)
+                self.assertEqual(len(box.grants()), 2 if asked else 1)
+
+    def test_a_file_that_cannot_be_written_is_not_answered_for(self):
+        """A failing disk. Without data_folder.xml the data folder's question stays open (answered, Joey64 would keep
+        the saves inside and never ask), and without the controls or the settings file the next setup tries again."""
+        for name, keys in (("data_folder.xml", {"rom_folders", "import_asked"}), ("hotkeys.json", None),
+                           ("launcher_settings.preferences_pb.answers", None)):
+            with self.subTest(name=name):
+                box = self.box("1234-ABCD")
+                full = f'fsync() {{ case $1 in */{name}.thimsy-seed) return 1;; esac; }}\n'
+                box.run(extra=full, rc=0 if keys else 1)
+                self.assertFalse([p for p in box.tree() if p.endswith((name, ".thimsy-seed"))])
+                self.assertTrue(os.path.isfile(f"{box.files}/controls/all.json"))
+                if keys:
+                    self.assertEqual(set(box.settings()), keys)
+                    continue
+                self.assertTrue(any("could not all be written" in c for c in box.calls()))
+                box.run()
+                self.assertEqual(len(box.settings()), 4)
+                self.assertTrue(os.path.isfile(f"{box.files}/controls/hotkeys.json"))
 
     def test_the_mod_script_hooks_joey64_on_the_nano_base_only(self):
         script = text(f"{M}/49-joey64-first-run.sh")
