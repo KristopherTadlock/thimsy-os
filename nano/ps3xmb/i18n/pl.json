@@ -3203,6 +3203,7 @@
  "The destination ran out of space. The incomplete file was deleted.": "W lokalizacji docelowej zabrakło miejsca. Niekompletny plik został usunięty.",
  "Could not write %s": "Nie można zapisać %s",
  "Not enough space: %s needed, %s free. Nothing was extracted.": "Za mało miejsca: potrzeba %s, wolne %s. Nic nie zostało rozpakowane.",
+ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "To archiwum 7z pakuje %s w jeden ciągły blok. Przy obecnie wolnej pamięci można rozpakować najwyżej %s. Zamknij gry i aplikacje, a potem spróbuj ponownie. Niczego nie wypakowano.",
  "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "To archiwum 7z pakuje %s w jeden blok ciągły, więcej niż %s, które można bezpiecznie rozpakować. Nic nie zostało rozpakowane.",
  "This archive is password-protected, which isn't supported.": "To archiwum jest chronione hasłem, co nie jest obsługiwane.",
  "This archive uses a compression method that isn't supported.": "To archiwum używa nieobsługiwanej metody kompresji.",

@@ -3205,6 +3205,7 @@
  "The destination ran out of space. The incomplete file was deleted.": "نفدت المساحة في الوجهة. تم حذف الملف غير المكتمل.",
  "Could not write %s": "تعذرت كتابة %s",
  "Not enough space: %s needed, %s free. Nothing was extracted.": "لا توجد مساحة كافية: المطلوب %s، والمتاح %s. لم يُستخرج أي شيء.",
+ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "يضم أرشيف 7z هذا %s في كتلة متصلة واحدة. وبالذاكرة الحرة حاليًا يمكن فك %s كحد أقصى. أغلق الألعاب والتطبيقات ثم حاول مرة أخرى. لم يُستخرج أي شيء.",
  "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "يحزم أرشيف 7z هذا %s في كتلة متصلة واحدة، وهذا أكثر من %s التي يمكن فك ضغطها بأمان. لم يُستخرج أي شيء.",
  "This archive is password-protected, which isn't supported.": "هذا الأرشيف محمي بكلمة مرور، وهذا غير مدعوم.",
  "This archive uses a compression method that isn't supported.": "يستخدم هذا الأرشيف طريقة ضغط غير مدعومة.",

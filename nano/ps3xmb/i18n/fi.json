@@ -3203,6 +3203,7 @@
  "The destination ran out of space. The incomplete file was deleted.": "Kohteesta loppui tila. Keskeneräinen tiedosto poistettiin.",
  "Could not write %s": "Kohdetta %s ei voitu kirjoittaa",
  "Not enough space: %s needed, %s free. Nothing was extracted.": "Tila ei riitä: tarvitaan %s, vapaana %s. Mitään ei purettu.",
+ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "Tämä 7z-arkisto pakkaa %s yhteen kiinteään lohkoon. Nyt vapaana olevalla muistilla voidaan purkaa enintään %s. Sulje pelejä ja sovelluksia ja yritä uudelleen. Mitään ei purettu.",
  "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "Tämä 7z-arkisto pakkaa %s yhteen kiinteään lohkoon, mikä ylittää turvallisesti purettavan %s. Mitään ei purettu.",
  "This archive is password-protected, which isn't supported.": "Arkisto on suojattu salasanalla, mitä ei tueta.",
  "This archive uses a compression method that isn't supported.": "Arkisto käyttää pakkausmenetelmää, jota ei tueta.",

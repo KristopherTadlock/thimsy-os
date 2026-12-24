@@ -103,6 +103,8 @@
     "lib:lzma-sdk:7zCrc.h",
     "lib:lzma-sdk:7zFile.h",
     "nano:NanoArchive.h",
+    "nano:NanoArchiveMem.h",
+    "nano:NanoLowMem.h",
     "nano:NanoSharedFiles.h",
     "shim:compat/include/android-base/unique_fd.h",
     "shim:compat/include/log/log.h"
@@ -962,6 +964,7 @@
   "NanoMenuFileExplorer.cpp": {
    "includes": [
     "nano:NanoAppFiles.h",
+    "nano:NanoArchiveMem.h",
     "nano:NanoFileJob.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
@@ -5528,6 +5531,7 @@
     "gtest:gtest/gtest.h",
     "lib:zlib:zlib.h",
     "nano:NanoArchive.h",
+    "nano:NanoArchiveMem.h",
     "nano:NanoManual.h",
     "nano:test/unit/nano_test_util.h"
    ]
@@ -5576,6 +5580,7 @@
   "test/fuzz/archive_fuzzer.cpp": {
    "includes": [
     "nano:NanoArchive.h",
+    "nano:NanoArchiveMem.h",
     "nano:test/fuzz/fuzz_util.h"
    ]
   },
@@ -5994,6 +5999,12 @@
     "nano:NanoArcadeRemap.h",
     "nano:NanoOwnedFiles.h",
     "nano:test/unit/nano_test_fs.h"
+   ]
+  },
+  "test/unit/NanoArchiveMem_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoArchiveMem.h"
    ]
   },
   "test/unit/NanoAtomicFile_test.cpp": {
@@ -10082,6 +10093,12 @@
    "needs": {}
   },
   "test/unit/NanoArcadeRemap_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoArchiveMem_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

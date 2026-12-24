@@ -3203,6 +3203,7 @@
  "The destination ran out of space. The incomplete file was deleted.": "נגמר המקום ביעד. הקובץ החלקי נמחק.",
  "Could not write %s": "לא ניתן לכתוב את %s",
  "Not enough space: %s needed, %s free. Nothing was extracted.": "אין מספיק מקום: נדרשים %s, פנויים %s. דבר לא חולץ.",
+ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "ארכיון 7z זה אורז %s בבלוק רציף אחד. עם הזיכרון הפנוי כעת אפשר לפרוס %s לכל היותר. סגרו משחקים ואפליקציות ונסו שוב. דבר לא חולץ.",
  "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "ארכיון 7z זה אורז %s בבלוק רציף אחד, יותר מ-%s שניתן לחלץ בבטחה. דבר לא חולץ.",
  "This archive is password-protected, which isn't supported.": "ארכיון זה מוגן בסיסמה, ואין לכך תמיכה.",
  "This archive uses a compression method that isn't supported.": "ארכיון זה משתמש בשיטת דחיסה שאינה נתמכת.",

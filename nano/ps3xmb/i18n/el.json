@@ -3203,6 +3203,7 @@
  "The destination ran out of space. The incomplete file was deleted.": "Ο προορισμός έμεινε χωρίς χώρο. Το ημιτελές αρχείο διαγράφηκε.",
  "Could not write %s": "Δεν ήταν δυνατή η εγγραφή του %s",
  "Not enough space: %s needed, %s free. Nothing was extracted.": "Δεν υπάρχει αρκετός χώρος: χρειάζονται %s, ελεύθερα %s. Δεν εξήχθη τίποτα.",
+ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "Αυτό το αρχείο 7z περιέχει %s σε ένα ενιαίο μπλοκ. Με τη μνήμη που είναι ελεύθερη τώρα μπορούν να αποσυμπιεστούν το πολύ %s. Κλείστε παιχνίδια και εφαρμογές και δοκιμάστε ξανά. Δεν έγινε εξαγωγή.",
  "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "Αυτό το αρχείο 7z συσκευάζει %s σε ένα ενιαίο μπλοκ, περισσότερα από τα %s που μπορούν να αποσυμπιεστούν με ασφάλεια. Δεν εξήχθη τίποτα.",
  "This archive is password-protected, which isn't supported.": "Αυτό το συμπιεσμένο αρχείο προστατεύεται με κωδικό πρόσβασης, κάτι που δεν υποστηρίζεται.",
  "This archive uses a compression method that isn't supported.": "Αυτό το συμπιεσμένο αρχείο χρησιμοποιεί μέθοδο συμπίεσης που δεν υποστηρίζεται.",

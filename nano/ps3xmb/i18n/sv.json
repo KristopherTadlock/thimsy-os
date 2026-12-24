@@ -3203,6 +3203,7 @@
  "The destination ran out of space. The incomplete file was deleted.": "Målet fick slut på utrymme. Den ofullständiga filen togs bort.",
  "Could not write %s": "Det gick inte att skriva %s",
  "Not enough space: %s needed, %s free. Nothing was extracted.": "Inte tillräckligt med utrymme: %s krävs, %s ledigt. Inget extraherades.",
+ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "Det här 7z-arkivet packar %s i ett enda solitt block. Med det minne som är ledigt nu kan högst %s packas upp. Stäng spel och appar och försök igen. Inget packades upp.",
  "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "Det här 7z-arkivet packar %s i ett enda solitt block, mer än de %s som kan packas upp säkert. Inget extraherades.",
  "This archive is password-protected, which isn't supported.": "Arkivet är lösenordsskyddat, vilket inte stöds.",
  "This archive uses a compression method that isn't supported.": "Arkivet använder en komprimeringsmetod som inte stöds.",

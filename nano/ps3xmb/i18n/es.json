@@ -3203,6 +3203,7 @@
  "The destination ran out of space. The incomplete file was deleted.": "El destino se quedó sin espacio. Se eliminó el archivo incompleto.",
  "Could not write %s": "No se pudo escribir %s",
  "Not enough space: %s needed, %s free. Nothing was extracted.": "No hay espacio suficiente: se necesitan %s y hay %s libres. No se extrajo nada.",
+ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "Este archivo 7z agrupa %s en un solo bloque sólido. Con la memoria libre en este momento se pueden descomprimir como máximo %s. Cierra juegos y aplicaciones e inténtalo de nuevo. No se ha extraído nada.",
  "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "Este archivo 7z empaqueta %s en un único bloque sólido, más de los %s que se pueden descomprimir con seguridad. No se extrajo nada.",
  "This archive is password-protected, which isn't supported.": "Este archivo comprimido está protegido con contraseña, algo que no es compatible.",
  "This archive uses a compression method that isn't supported.": "Este archivo comprimido usa un método de compresión no compatible.",

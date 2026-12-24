@@ -3203,6 +3203,7 @@
  "The destination ran out of space. The incomplete file was deleted.": "대상 위치의 공간이 부족해졌습니다. 불완전한 파일은 삭제되었습니다.",
  "Could not write %s": "%s을(를) 쓸 수 없습니다",
  "Not enough space: %s needed, %s free. Nothing was extracted.": "공간이 부족합니다: 필요 %s, 여유 %s. 아무것도 추출되지 않았습니다.",
+ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "이 7z 압축 파일은 %s를 하나의 솔리드 블록으로 묶고 있습니다. 현재 남은 메모리로는 최대 %s까지 풀 수 있습니다. 게임과 앱을 닫고 다시 시도하세요. 아무것도 풀지 않았습니다.",
  "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "이 7z 압축 파일은 %s을(를) 하나의 솔리드 블록으로 묶고 있어, 안전하게 풀 수 있는 %s을(를) 초과합니다. 아무것도 추출되지 않았습니다.",
  "This archive is password-protected, which isn't supported.": "이 압축 파일은 암호로 보호되어 있으며, 이는 지원되지 않습니다.",
  "This archive uses a compression method that isn't supported.": "이 압축 파일은 지원되지 않는 압축 방식을 사용합니다.",

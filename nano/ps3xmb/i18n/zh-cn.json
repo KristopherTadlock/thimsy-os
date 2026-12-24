@@ -3203,6 +3203,7 @@
  "The destination ran out of space. The incomplete file was deleted.": "目标位置空间不足。已删除不完整的文件。",
  "Could not write %s": "无法写入%s",
  "Not enough space: %s needed, %s free. Nothing was extracted.": "空间不足：需要 %s，可用 %s。未解压任何内容。",
+ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "此 7z 压缩包将 %s 打包在一个固实块中。以当前可用内存，最多只能解压 %s。请关闭游戏和应用后重试。未解压任何内容。",
  "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "此7z压缩包将%s打包为一个固实块，超过了可安全解压的%s。未解压任何内容。",
  "This archive is password-protected, which isn't supported.": "此压缩包受密码保护，不支持。",
  "This archive uses a compression method that isn't supported.": "此压缩包使用了不支持的压缩方法。",

@@ -8,6 +8,7 @@
 // declared solid block) and trunc.7z (cut short).
 
 #include "NanoArchive.h"
+#include "NanoArchiveMem.h"
 #include "NanoManual.h"
 
 #include <dirent.h>
@@ -139,7 +140,10 @@ protected:
         tmp = nanotest::makeTempDir("arc");
         ASSERT_FALSE(tmp.empty());
     }
-    void TearDown() override { removeTree(tmp); }
+    void TearDown() override {
+        nanoarc::testMemAvailableKb() = -1;
+        removeTree(tmp);
+    }
     std::string zip(const std::string& name, const std::vector<ZEntry>& entries) {
         const std::string p = tmp + "/" + name;
         writeFile(p, buildZip(entries));
@@ -479,10 +483,17 @@ TEST_F(ArchiveTest, SevenZipEncrypted) {
 }
 
 TEST_F(ArchiveTest, SevenZipOversizedBlockIsRefusedUpFront) {
+    nanoarc::testMemAvailableKb() = 1 << 20;   // 1 GiB free: a block of 448 MiB at most
     ExtractResult r = extractAll(nanotest::fixture("archive/huge.7z"), tmp + "/huge");
     EXPECT_EQ(r.err, Err::BlockTooBig);
-    EXPECT_GT(r.needBytes, nanoarc::k7zBlockCap);
+    EXPECT_EQ(r.freeBytes, 448ull << 20);
+    EXPECT_GT(r.needBytes, r.freeBytes);
     EXPECT_FALSE(exists(tmp + "/huge"));
+}
+
+TEST_F(ArchiveTest, SevenZipOpensWithLittleMemoryFree) {
+    nanoarc::testMemAvailableKb() = 1024;   // 1 MiB: a small archive is unpacked all the same
+    EXPECT_EQ(extractAll(nanotest::fixture("archive/good.7z"), tmp + "/small").err, Err::None);
 }
 
 // ---- comic book manuals: one entry read into memory ---------------------------------------------
@@ -579,8 +590,9 @@ TEST_F(ArchiveTest, ReadEntryFromSevenZipRefusals) {
     ASSERT_FALSE(secret.empty());
     EXPECT_EQ(nanoarc::readEntry(aes, Format::SevenZip, secret, kMiB, kMiB).err, Err::Encrypted);
 
-    // A solid block over the caller's cap, or over k7zBlockCap whatever the caller allows, is refused
-    // before anything is decoded.
+    // A solid block over the caller's cap, or over what the free memory allows whatever the caller says,
+    // is refused before anything is decoded.
+    nanoarc::testMemAvailableKb() = 1 << 20;
     const std::string huge = nanotest::fixture("archive/huge.7z");
     const std::string big = firstFile(huge, Format::SevenZip);
     ASSERT_FALSE(big.empty());

@@ -3203,6 +3203,7 @@
  "The destination ran out of space. The incomplete file was deleted.": "В месте назначения закончилось место. Незавершённый файл удалён.",
  "Could not write %s": "Не удалось записать %s",
  "Not enough space: %s needed, %s free. Nothing was extracted.": "Недостаточно места: нужно %s, свободно %s. Ничего не распаковано.",
+ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "Этот архив 7z упаковывает %s в один непрерывный блок. При свободной сейчас памяти можно распаковать не более %s. Закройте игры и приложения и повторите попытку. Ничего не извлечено.",
  "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "Этот архив 7z упаковывает %s в один непрерывный блок — больше, чем %s, которые можно безопасно распаковать. Ничего не распаковано.",
  "This archive is password-protected, which isn't supported.": "Этот архив защищён паролем, это не поддерживается.",
  "This archive uses a compression method that isn't supported.": "Этот архив использует неподдерживаемый метод сжатия.",

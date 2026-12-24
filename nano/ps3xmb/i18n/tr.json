@@ -3203,6 +3203,7 @@
  "The destination ran out of space. The incomplete file was deleted.": "Hedefte yer kalmadı. Yarım kalan dosya silindi.",
  "Could not write %s": "Yazılamadı: %s",
  "Not enough space: %s needed, %s free. Nothing was extracted.": "Yeterli alan yok: %s gerekli, %s boş. Hiçbir şey ayıklanmadı.",
+ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "Bu 7z arşivi %s veriyi tek bir katı blokta topluyor. Şu anda boş olan bellekle en fazla %s açılabilir. Oyunları ve uygulamaları kapatıp yeniden deneyin. Hiçbir şey çıkarılmadı.",
  "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "Bu 7z arşivi %s veriyi tek bir katı blokta topluyor; bu, güvenle açılabilecek %s sınırını aşıyor. Hiçbir şey ayıklanmadı.",
  "This archive is password-protected, which isn't supported.": "Bu arşiv parola korumalı; bu desteklenmiyor.",
  "This archive uses a compression method that isn't supported.": "Bu arşiv desteklenmeyen bir sıkıştırma yöntemi kullanıyor.",

@@ -7,8 +7,8 @@
 // Archives are untrusted input. Entry names that are absolute or contain ".." are skipped, links
 // are skipped, files are only ever created (O_CREAT|O_EXCL|O_NOFOLLOW) through directories opened
 // without following links, an entry is never written past its declared size, and a 7z solid block
-// (which the SDK decodes whole into memory) larger than k7zBlockCap is refused up front, and the
-// decoder's memory as a whole is capped just above that.
+// (which the SDK decodes whole into memory) larger than the memory free at the opening allows
+// (NanoArchiveMem.h) is refused up front, and the decoder's memory as a whole is capped just above that.
 
 #pragma once
 
@@ -43,7 +43,7 @@ enum class Err {
     Rar,
     Encrypted,     // every selected file is password-protected
     Method,        // every selected file uses an unsupported compression method
-    BlockTooBig,   // a 7z solid block over k7zBlockCap; nothing was written
+    BlockTooBig,   // a 7z solid block over what the free memory allows; nothing was written
     NoMemory,      // the 7z decoder hit its overall memory cap part way
     NoSpaceCheck,  // the free-space pre-check failed; nothing was written
     NoSpace,       // the destination filled up part way
@@ -58,8 +58,6 @@ enum class Err {
     Cancelled,
     Nothing,       // extract: no file or folder of the selection could be extracted, or none is there
 };
-
-constexpr uint64_t k7zBlockCap = 512ull << 20;
 
 // Shared between the worker and the UI. total stays 0 until the work is sized.
 struct Progress {
@@ -79,8 +77,8 @@ Index readIndex(const std::string& archive, Format fmt);
 
 // One file entry (a path as readIndex gives it) read into memory, for a caller that shows it rather
 // than extracting it: a comic book manual's page. Nothing is read when the entry is over maxBytes
-// (TooBig) or a 7z would decode a solid block over maxBlock to reach it (BlockTooBig; k7zBlockCap
-// applies too). Link for a link, Encrypted or Method for an entry the decoder can't read, Open when
+// (TooBig) or a 7z would decode a solid block over maxBlock to reach it (BlockTooBig; the
+// limit by the memory free when the archive was opened applies too). Link for a link, Encrypted or Method for an entry the decoder can't read, Open when
 // there is no such file, Corrupt when it does not match its declared size; data is empty then.
 struct EntryData { Err err = Err::None; std::vector<uint8_t> data; };
 EntryData readEntry(const std::string& archive, Format fmt, const std::string& inner, uint64_t maxBytes,
@@ -110,7 +108,7 @@ struct ExtractResult {
     int extracted = 0, existing = 0, unsafe = 0, links = 0, encrypted = 0, unsupported = 0;
     int badNames = 0;          // names the destination refuses (exFAT "a:b"), or too long for a path
     bool rolledBack = false;   // newFolder: a failure or cancel removed everything this run wrote
-    uint64_t needBytes = 0, freeBytes = 0;   // NoSpaceCheck; BlockTooBig puts the block size in needBytes
+    uint64_t needBytes = 0, freeBytes = 0;   // NoSpaceCheck; BlockTooBig: the block's size, and the limit
 };
 
 // Extracts `inner` (an entry path from readIndex, file or folder; "" = everything) from the archive.
