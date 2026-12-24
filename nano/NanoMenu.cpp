@@ -4150,12 +4150,13 @@ bool NanoMenu::threadLoop() {
                 // scans out a stack that has no layer, and the bottom
                 // screen goes blank. Detect the drift and re-route our
                 // wallpaper SurfaceControl to whatever stack the secondary
-                // display is currently on. Same shape as the primary's
-                // self-healing layer-stack reapply a few dozen lines up.
+                // display is currently on, never to a blanked one
+                // (nanodisplay::followStack), as followDisplay0 does for
+                // the primary's.
                 if (i < mSecondaryAppliedLayerStacks.size()
                         && i < mSecondaryWallpaperControls.size()
                         && mSecondaryWallpaperControls[i] != nullptr
-                        && state.layerStack.id != mSecondaryAppliedLayerStacks[i]) {
+                        && nanodisplay::followStack(mSecondaryAppliedLayerStacks[i], state.layerStack.id)) {
                     SurfaceComposerClient::Transaction lt;
                     lt.setLayerStack(mSecondaryWallpaperControls[i],
                                      state.layerStack);

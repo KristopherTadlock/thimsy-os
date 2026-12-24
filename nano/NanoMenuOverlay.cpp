@@ -4404,7 +4404,7 @@ void NanoMenu::followDisplay0() {
         mDisplayToken = token;
         displayMoved();
     }
-    if (state.layerStack.id != mAppliedLayerStack) {
+    if (nanodisplay::followStack(mAppliedLayerStack, state.layerStack.id)) {   // never a blanked one
         displayMoved();
         SurfaceComposerClient::Transaction t;
         t.setLayerStack(mFlingerSurfaceControl, state.layerStack);

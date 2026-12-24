@@ -27,6 +27,13 @@ Display monitor(uint64_t id, int port, int stack) {
     return d;
 }
 
+// Its state reported, its layer stack blanked: panel() and monitor() take a negative stack for no state at all.
+Display switchedOff(Display d) {
+    d.hasLayerStack = true;
+    d.layerStack = kBlankLayerStack;
+    return d;
+}
+
 }  // namespace
 
 TEST(DisplayTarget, NoDisplays) {
@@ -227,6 +234,8 @@ TEST(DisplayTarget, PanelForADockNotice) {
     EXPECT_TRUE(panelForNotice(true, true, true, true, false));
     // Asked: the panel is the target now (panelsOff false). Nano keeps asking while the notice is up.
     EXPECT_TRUE(panelForNotice(true, true, true, false, true));
+    // Asked and not arranged yet (system_server takes up to a second): the panel is still off. Still asked.
+    EXPECT_TRUE(panelForNotice(true, true, true, true, true));
     // The notice closed or no longer true, a game or an app in front: no more.
     EXPECT_FALSE(panelForNotice(false, true, true, false, true));
     EXPECT_FALSE(panelForNotice(true, false, true, false, true));
@@ -421,7 +430,8 @@ TEST(DisplayTarget, TheCpuQuickMenuGoesToTheMonitorWhileNanosUiIsThereAsTheSecon
     std::vector<Display> blanked = ds;
     blanked[1].layerStack = kBlankLayerStack;
     p = rescuePlace(blanked, choose(blanked, 0, true), true, 0, true);
-    EXPECT_NE(1, p.display);
+    EXPECT_EQ(0, p.display);
+    EXPECT_EQ(0u, p.layerStack);
 }
 
 TEST(DisplayTarget, TheBuiltInTouchscreenIsTheGamesWhileTheUiIsOnTheMonitorAsTheSecondScreen) {
@@ -521,7 +531,7 @@ TEST(DisplayTarget, TheMonitorUnpluggedAsleepWithThePanelAsTheMainScreen) {
 
 TEST(DisplayTarget, ADisplayThatIsGoneIsNeverTheTargetEvenWhileTheScreensAreOff) {
     // Everything blanked: nothing shows, as asleep; the target is the panel all the same.
-    std::vector<Display> ds = {panel(1, 0, kBlankLayerStack), ghostMonitor(2, 1, kBlankLayerStack)};
+    std::vector<Display> ds = {switchedOff(panel(1, 0, 0)), switchedOff(ghostMonitor(2, 1, 0))};
     Choice c = choose(ds, 0, true);
     EXPECT_FALSE(c.shown);
     EXPECT_EQ(0, c.target);
@@ -539,7 +549,7 @@ TEST(DisplayTarget, ADisplayThatIsGoneIsNeverTheTargetEvenWhileTheScreensAreOff)
 
 TEST(DisplayTarget, ThePanelThatIsBlankedWhileTheMonitorIsGoneIsNotChosenAsDisplay0) {
     // Docked: the panel was switched off; nothing to show Nano on until DisplayManager hears of the unplug.
-    const std::vector<Display> ds = {panel(1, 0, kBlankLayerStack), ghostMonitor(2, 1, 0)};
+    const std::vector<Display> ds = {switchedOff(panel(1, 0, 0)), ghostMonitor(2, 1, 0)};
     const Choice c = choose(ds, 0, false);
     EXPECT_FALSE(c.shown);
     EXPECT_EQ(0, c.target);
@@ -573,4 +583,25 @@ TEST(DisplayTarget, TheMonitorSystemServerRemovedIsNamedByItsId) {
     EXPECT_FALSE(ghostNamed("12x", 12));
     EXPECT_FALSE(ghostNamed("-12", static_cast<uint64_t>(-12)));
     EXPECT_FALSE(ghostNamed("99999999999999999999999", 0));
+}
+
+// The RG DS: Nano on port 1 (the top panel), the bottom panel display 0. Around sleep the panels go off and come
+// on one after the other.
+TEST(DisplayTarget, NanosLayerIsNeverMovedToABlankedStack) {
+    EXPECT_EQ(4294967295u, kBlankLayerStack);   // what SurfaceFlinger reports for a blanked display (test 47's log)
+    // The bottom panel shows, Nano's is blanked: still Nano's panel, and its layer stays on the stack it had.
+    const std::vector<Display> ds = {panel(10, 0, 0), switchedOff(panel(11, 1, 2))};
+    const Choice c = choose(ds, 1);
+    EXPECT_EQ(1, c.target);
+    EXPECT_TRUE(c.shown);
+    EXPECT_FALSE(followStack(2, ds[c.target].layerStack));
+    // The other way round: Nano's shows, the bottom one is blanked. Nano's bottom layer stays on layer stack 0.
+    const std::vector<Display> other = {switchedOff(panel(10, 0, 0)), panel(11, 1, 2)};
+    EXPECT_FALSE(followStack(0, other[0].layerStack));
+    // Back on the same stack: nothing to move, it shows at once. On another one: moved there.
+    EXPECT_FALSE(followStack(2, 2));
+    EXPECT_TRUE(followStack(1, 2));
+    // Nano started while its panel was blanked: its layer was made on no screen and moves as the panel shows.
+    EXPECT_TRUE(followStack(kBlankLayerStack, 2));
+    EXPECT_TRUE(followStack(kBlankLayerStack, 0));
 }
