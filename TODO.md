@@ -3197,4 +3197,5 @@ nano-144 1db06f9f merged (owner54, owner54-7, bmapsize56; DECISIONS.md CU-SYNC56
 - [ ] 3. Quick Menu > Bluetooth: Disconnect a controller, its row stays; Connect with it switched on; Connect with it off, then switch it on within 30 s; leave it off (the "did not connect" page after about 32 s).
 - [ ] 4. Pair Device: long names and "(Paired)" side by side in the Thimsy, DSi and Minima menu styles.
 - [ ] 5. A keyboard, a mouse and headphones still connect, reconnect and sound as before.
-- [ ] 6. Linux: the same list, Connect and controller timing (BlueZ).
+- [ ] 6. Linux: the same list, Connect and controller timing (BlueZ): `docs/linux/TEST-PLAN.md`, "Controllers and Bluetooth from padmerge56, Linux's part".
+- [ ] 7. Linux, only if that measuring shows pads at about 27 reports a second: a BlueZ patch that leaves a game controller's list of preferred connection parameters alone (`profiles/gap/gas.c`, `read_ppcp_cb`), as the Android build does (DECISIONS.md CU-SYNC58-BT-4).
