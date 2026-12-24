@@ -16944,10 +16944,10 @@ index 00000000000..af4f4acbb14
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoLaunch.cpp b/frameworks/base/cmds/gammaos-nano/NanoLaunch.cpp
 new file mode 100644
-index 00000000000..dbc860551a6
+index 00000000000..97f3f20b934
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoLaunch.cpp
-@@ -0,0 +1,635 @@
+@@ -0,0 +1,639 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -17455,6 +17455,10 @@ index 00000000000..dbc860551a6
 +           "-c android.intent.category.LAUNCHER " + shellQuote(pkg) + " 2>/dev/null | tail -1); ";
 +}
 +
++std::string plainAppStartCommand(const std::string& pkg) {
++    return plainAppActCommand(pkg) + "case \"$ACT\" in */*) am start -n \"$ACT\" 2>/dev/null;; esac";
++}
++
 +bool migrateYaba2Intent(std::string* t) {
 +    static const std::string kComp = "org.devmiyax.yabasanshioro2/org.uoyabause.android.Yabause";
 +    static const std::string kOld = "-e org.uoyabause.android.FileNameUri {file.path}";
@@ -17585,10 +17589,10 @@ index 00000000000..dbc860551a6
 +}  // namespace nanolaunch
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoLaunch.h b/frameworks/base/cmds/gammaos-nano/NanoLaunch.h
 new file mode 100644
-index 00000000000..b39b647dbe5
+index 00000000000..bef07a2ecd2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoLaunch.h
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,214 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -17759,6 +17763,12 @@ index 00000000000..b39b647dbe5
 +// component, or what Android resolves for the package's launcher activity (empty when it has none).
 +// Every `am start` that opens an app itself follows it with `case "$ACT" in */*) am start ... -n "$ACT"`.
 +std::string plainAppActCommand(const std::string& pkg);
++
++// The whole command that opens pkg itself, for the overlay's launches (which add their --display): the
++// Applications list, and a game whose system has neither an Intent Template nor Launch Args (a Custom
++// Package with only its Package filled in). The framework does the same for that game started from the
++// home, where the intent file is empty: the app opens on its own screen and the player picks the game.
++std::string plainAppStartCommand(const std::string& pkg);
 +
 +// YabaSanshiro 2's free app (org.devmiyax.yabasanshioro2) takes a game as a path, FileNameEx; before
 +// build 52 Nano's catalog entry for it passed FileNameUri, which the free app refuses from another app

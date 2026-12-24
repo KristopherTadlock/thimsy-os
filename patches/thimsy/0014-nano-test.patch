@@ -34692,10 +34692,10 @@ index 00000000000..b55174cad34
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppLaunch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppLaunch_test.cpp
 new file mode 100644
-index 00000000000..ea89bb90f1e
+index 00000000000..680f23dd3ee
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppLaunch_test.cpp
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,104 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -34749,6 +34749,15 @@ index 00000000000..ea89bb90f1e
 +    const std::string c = plainAppActCommand("com.flycast.emulator");
 +    EXPECT_EQ(c, "ACT='com.flycast.emulator/com.flycast.emulator.MainActivity'; ");
 +    EXPECT_EQ(c.find("resolve-activity"), std::string::npos);
++}
++
++// The overlay's start of an app itself: the Applications list, and a game of a Custom Package with neither
++// an Intent Template nor Launch Args, which opens the app's own screen as it does from the home.
++TEST(NanoPlainApp, TheStartCommandStartsWhatTheLookupNames) {
++    const std::string start = "case \"$ACT\" in */*) am start -n \"$ACT\" 2>/dev/null;; esac";
++    EXPECT_EQ(plainAppStartCommand("com.flycast.emulator"),
++              "ACT='com.flycast.emulator/com.flycast.emulator.MainActivity'; " + start);
++    EXPECT_EQ(plainAppStartCommand("org.ppsspp.ppsspp"), plainAppActCommand("org.ppsspp.ppsspp") + start);
 +}
 +
 +// review52: a YabaSanshiro 2 choice saved before build 52 (a system's intentTemplate, a game's own
@@ -62609,10 +62618,10 @@ index 00000000000..ccb13b2d661
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunch_test.cpp
 new file mode 100644
-index 00000000000..7eaa155664f
+index 00000000000..eb3ed5b7b6d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunch_test.cpp
-@@ -0,0 +1,1040 @@
+@@ -0,0 +1,1059 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -63652,6 +63661,25 @@ index 00000000000..7eaa155664f
 +        EXPECT_EQ(buildLaunchIntent(c.tmpl, c.args, v, toks, &why), c.why == LaunchRefusal::None);
 +        EXPECT_TRUE(why == c.why) << (int)why;
 +    }
++}
++
++// A Custom Package with only its Package filled in (Intent Template "(default)", Launch Args "(none)") is no
++// mistake: there are no tokens, and the app opens on its own screen (from the home by the framework, from
++// the Quick Menu by plainAppStartCommand). Launch Args alone can hold the whole line.
++TEST(NanoLaunchIntent, WithoutATemplateThereAreNoTokensAndNoRefusal) {
++    LaunchVars v;
++    v.filePath = "/sdcard/ROMs/psx/Game.chd";
++    for (const char* blank : {"", "  \t "}) {
++        std::vector<std::string> toks = {"stale"};
++        LaunchRefusal why = LaunchRefusal::Template;
++        EXPECT_TRUE(buildLaunchIntent(blank, "", v, toks, &why));
++        EXPECT_TRUE(toks.empty());
++        EXPECT_TRUE(why == LaunchRefusal::None) << (int)why;
++        EXPECT_EQ(joinTabbed(toks), "");
++    }
++    std::vector<std::string> toks;
++    ASSERT_TRUE(buildLaunchIntent("", "-n a.b/.C -d {file.path}", v, toks));
++    EXPECT_EQ(toks, (std::vector<std::string>{"-n", "a.b/.C", "-d", "/sdcard/ROMs/psx/Game.chd"}));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoListMove_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoListMove_test.cpp
 new file mode 100644
