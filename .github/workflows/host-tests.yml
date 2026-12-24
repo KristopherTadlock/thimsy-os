@@ -139,17 +139,21 @@ jobs:
 
       # How the session gives up root for Nano, a game and the helpers can only be tested by root, so the
       # suite above skips those cases. Each drops its rights in a child of its own; nothing is mounted
-      # and nothing outside the test is changed.
-      - name: The session's tests that need root
+      # and nothing outside the test is changed. thimsy-btagent is root too, and reads a file in a folder
+      # of Nano's: that it follows no link of Nano's is seen only as root.
+      - name: The session's and the Bluetooth agent's tests that need root
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         run: |
           set -o pipefail
-          t=$(ls -d "$HOME"/.cache/thimsy/cxx-*/thimsy-session/test/privileges_test)
-          sudo setarch "$(uname -m)" -R "$t" | tee "$RUNNER_TEMP/privileges_test.log"
-          if grep -q SKIPPED "$RUNNER_TEMP/privileges_test.log"; then
-            echo "a test that needs root was skipped as root" >&2
-            exit 1
-          fi
+          for t in thimsy-session/test/privileges_test thimsy-btagent/test/media_test; do
+            p=$(ls -d "$HOME"/.cache/thimsy/cxx-*/"$t")
+            log="$RUNNER_TEMP/$(basename "$t").log"
+            sudo setarch "$(uname -m)" -R "$p" | tee "$log"
+            if grep -q SKIPPED "$log"; then
+              echo "a test that needs root was skipped as root" >&2
+              exit 1
+            fi
+          done
 
       - name: Nano's Linux program (CMake, the image's switches but zip/7z)
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
