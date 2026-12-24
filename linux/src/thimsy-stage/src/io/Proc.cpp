@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <sstream>
 
 #include "thimsy/atomic_file.h"
 
@@ -134,6 +135,27 @@ std::string connectorStatusPath(const std::string& sysfsRoot, const std::string&
     if (names.empty()) return {};
     std::sort(names.begin(), names.end());
     return dir + "/" + names.front() + "/status";
+}
+
+int64_t parseStatTicks(const std::string& text) {
+    const size_t close = text.rfind(')');
+    if (close == std::string::npos) return -1;
+    std::istringstream in(text.substr(close + 1));
+    std::string skipped;
+    for (int field = 3; field < 14; ++field) {   // state (3) to cmajflt (13)
+        if (!(in >> skipped)) return -1;
+    }
+    int64_t utime = -1, stime = -1;
+    if (!(in >> utime >> stime) || utime < 0 || stime < 0) return -1;
+    return utime + stime;
+}
+
+int64_t processCpuUsec(pid_t pid) {
+    std::string text;
+    if (pid <= 0 || !readFile("/proc/" + std::to_string(pid) + "/stat", &text)) return -1;
+    const int64_t ticks = parseStatTicks(text);
+    const long hz = sysconf(_SC_CLK_TCK);
+    return ticks < 0 || hz <= 0 ? -1 : ticks * (1000000 / hz);
 }
 
 bool connectorConnected(const std::string& statusPath) {

@@ -55160,10 +55160,10 @@ index 00000000000..3406fa6c45e
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
 new file mode 100644
-index 00000000000..2d31207417a
+index 00000000000..38515b5ebef
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
-@@ -0,0 +1,911 @@
+@@ -0,0 +1,923 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -55634,7 +55634,7 @@ index 00000000000..2d31207417a
 +        out->firstFrameTimeoutS = t;
 +    }
 +    if (const njson::Value* c = e.find("close")) {
-+        if (!c->isObject() || !onlyKeys(*c, {"step", "key", "grace_ms"}, "close", why)) {
++        if (!c->isObject() || !onlyKeys(*c, {"step", "key", "grace_ms", "clean"}, "close", why)) {
 +            if (why->empty()) *why = "close is not an object";
 +            *why = where + *why;
 +            return false;
@@ -55660,6 +55660,18 @@ index 00000000000..2d31207417a
 +                return false;
 +            }
 +            out->close.graceMs = ms;
++        }
++        if (const njson::Value* v = c->find("clean")) {
++            if (!v->isBool()) {
++                *why = where + "close clean is not true or false";
++                return false;
++            }
++            out->close.clean = v->b;
++        }
++        // RetroArch ends without its save on Close Game (OA-80), so it is never asked there.
++        if (out->close.clean && out->close.step == CloseStep::RetroarchQuit) {
++            *why = where + "close clean is for a program that ends on SIGTERM";
++            return false;
 +        }
 +    }
 +    if (!readString(e, "exit_key", &out->exitKey, why)) return false;
@@ -56077,10 +56089,10 @@ index 00000000000..2d31207417a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
 new file mode 100644
-index 00000000000..9b92e169c67
+index 00000000000..49309178991
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
-@@ -0,0 +1,228 @@
+@@ -0,0 +1,231 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -56167,6 +56179,9 @@ index 00000000000..9b92e169c67
 +    CloseStep step = CloseStep::Sigterm;
 +    std::string key;    // CloseStep::Key: the evdev key name (KEY_ESC)
 +    int graceMs = 3000; // this step's wait; then SIGTERM, 3 s more and the kill (thimsy-stage's ladder)
++    // The program writes the end of a finished save only as it ends: Close Game too asks it to end and
++    // waits while it works, up to 6 s (Android's nanoappctl::kCleanClosePackages; CU-CLOSE58-1).
++    bool clean = false;
 +};
 +
 +// One launch.linux entry.

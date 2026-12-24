@@ -39,8 +39,8 @@
 //     (`next:park`), then has the stage park the old app; the session starts the next one instead
 //     of the home. The stage ends this overlay with the park.
 //   cleanCloseMs: Android's is nanoappctl's list (Flycast, up to 6 s; ThimsyCleanClose.java is what
-//     lets it end itself). Linux: 0, a game under the overlay is gone before closeForSwitch answers
-//     and Close Game sends `close now`, which waits for no save.
+//     lets it end itself). Linux: 0, the stage lets it end itself at `close now` (launch.json's
+//     close_clean) and a game under the overlay is gone before closeForSwitch answers.
 //   The host (platform/host/OverlayLaunch.cpp): scripted by sys.thimsy.host.overlay_launch_close
 //     (shared|gone|refused|ended, default gone) and sys.thimsy.host.overlay_launch_start (ok|fail),
 //     and records each call; startedDrawn and startedInFront answer as the firmware's, from the

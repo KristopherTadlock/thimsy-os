@@ -51,7 +51,8 @@
         "first_frame_timeout_s": 30,
         "close": {
           "step": "sigterm",
-          "grace_ms": 5000
+          "grace_ms": 5000,
+          "clean": true
         },
         "exit_key": "hotkey+start"
       },
@@ -72,7 +73,8 @@
         "first_frame_timeout_s": 30,
         "close": {
           "step": "sigterm",
-          "grace_ms": 5000
+          "grace_ms": 5000,
+          "clean": true
         },
         "exit_key": "hotkey+start"
       }

@@ -65,6 +65,12 @@ bool parseLaunchInfo(const std::string& text, LaunchInfo* out, std::string* err)
             info.closeGraceMs = static_cast<int>(g->asInt());
         }
     }
+    if (const json::Value* c = doc.find("close_clean")) {
+        if (!c->isNull()) {
+            if (!c->isBool()) return fail(err, "launch.json: \"close_clean\" is not true or false");
+            info.closeClean = c->asBool();
+        }
+    }
     if (!readString(doc, "output", &info.output, err)) return false;
     if (const json::Value* a = doc.find("argv")) {
         if (!a->isNull()) {

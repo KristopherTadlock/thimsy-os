@@ -1166,3 +1166,147 @@ TEST(StageCore, AParkedLaunchThatEndsLeavesTheNextLaunchsKeys) {
         EXPECT_EQ(count(end, ActKind::SetKey, kKeyGameStartMs), cleared);
     }
 }
+
+// ---- The clean close (CU-CLOSE58-1): Close Game over a program that writes a save's end as it ends ----
+
+namespace {
+
+StageSetup flycast() {
+    StageSetup s = setupFor(false);
+    s.launch.definition = "flycast";
+    s.launch.closeGraceMs = 5000;
+    s.launch.closeClean = true;
+    return s;
+}
+
+struct Flycast : Running {
+    Flycast() : Running(false, flycast(), true) {}
+};
+
+}  // namespace
+
+TEST(StageCoreClean, CloseNowAsksAndTheGamesEndEndsTheLaunch) {
+    Flycast r;
+    r.verb(0, "pause");
+    Acts a = r.verb(1000, "close now");
+    EXPECT_EQ(count(a, ActKind::SignalGame, SIGTERM), 1);
+    EXPECT_EQ(count(a, ActKind::CgroupKill), 0);
+    EXPECT_FALSE(r.core.runState().held());
+    EXPECT_NE(r.reply(1100, "status").find("ladder=clean"), std::string::npos);
+    a = r.core.gameExited(1200);
+    EXPECT_EQ(count(a, ActKind::CgroupKill), 1);   // a child it forked goes with it
+    r.core.cgroupEmptied(1210);
+    a = r.core.overlayExited(1300);
+    EXPECT_EQ(count(a, ActKind::Exit, kExitDone), 1);
+}
+
+TEST(StageCoreClean, ItIsKilledOnceItDoesNothing) {
+    Flycast r;
+    r.verb(0, "close now");
+    r.core.gameWork(0, 1000000);
+    EXPECT_LE(r.core.nextDeadline(), 100);
+    int reads = 0;
+    Ms killed = -1;
+    for (Ms t = 100; t <= 7000 && killed < 0; t += 100) {
+        reads += count(r.core.onTick(t), ActKind::ReadWork);
+        if (count(r.core.gameWork(t, 1000000), ActKind::CgroupKill) > 0) killed = t;
+    }
+    EXPECT_EQ(killed, 1500);
+    EXPECT_EQ(reads, 15);
+    // The readings stop with it.
+    EXPECT_EQ(count(r.core.onTick(2000), ActKind::ReadWork), 0);
+}
+
+TEST(StageCoreClean, NothingIsReadBeforeAClose) {
+    Flycast r;
+    EXPECT_EQ(r.core.nextDeadline(), kNever);
+    r.verb(0, "close");   // nor in the ladder every program has
+    EXPECT_EQ(count(r.core.onTick(5000), ActKind::ReadWork), 0);
+}
+
+TEST(StageCoreClean, AFrozenGameIsThawedBeforeItIsAsked) {
+    Flycast r;
+    r.channel(0, "freeze sleep");
+    Acts a = r.verb(100, "close now");
+    const int thaw = indexOf(a, ActKind::CgroupFreeze);
+    const int term = indexOf(a, ActKind::SignalGame);
+    ASSERT_GE(thaw, 0);
+    ASSERT_GE(term, 0);
+    EXPECT_EQ(a[thaw].num, 0);
+    EXPECT_LT(thaw, term);
+}
+
+TEST(StageCoreClean, AParkedOneIsThawedBeforeItIsAsked) {
+    for (const char* verb : {"close", "close now"}) {
+        SCOPED_TRACE(verb);
+        Flycast r;
+        r.core.verb(0, parseVerb("park"), false);
+        r.core.cgroupFrozen(10, true);
+        ASSERT_TRUE(r.core.parked());
+        Acts a = r.channel(100, verb);
+        const int thaw = indexOf(a, ActKind::CgroupFreeze);
+        const int term = indexOf(a, ActKind::SignalGame);
+        ASSERT_GE(thaw, 0);
+        ASSERT_GE(term, 0);
+        EXPECT_EQ(a[thaw].num, 0);
+        EXPECT_LT(thaw, term);
+        EXPECT_EQ(count(a, ActKind::CgroupKill), 0);
+        EXPECT_FALSE(r.core.parked());
+    }
+}
+
+TEST(StageCoreClean, ASleepDuringTheCloseDoesNotCount) {
+    Flycast r;
+    r.verb(0, "close now");
+    r.core.gameWork(0, 0);
+    r.channel(1000, "freeze sleep");
+    EXPECT_EQ(count(r.core.onTick(500000), ActKind::CgroupKill), 0);
+    r.channel(500000, "thaw sleep");
+    r.core.onTick(500400);
+    EXPECT_EQ(count(r.core.gameWork(500400, 0), ActKind::CgroupKill), 0);
+    r.core.onTick(500500);
+    EXPECT_EQ(count(r.core.gameWork(500500, 0), ActKind::CgroupKill), 1);
+}
+
+TEST(StageCoreClean, ALaunchAskedForDuringTheCloseWaitsForItAndThenStarts) {
+    Flycast r;
+    r.verb(0, "close now");
+    EXPECT_EQ(r.reply(500, "close keep"), "ok");
+    EXPECT_EQ(r.core.ladder().step(), Ladder::Step::Clean);   // the same close goes on
+    EXPECT_EQ(r.core.state(), StageCore::GameState::Running);
+    r.core.gameExited(900);
+    Acts a = r.core.cgroupEmptied(910);
+    EXPECT_EQ(r.core.state(), StageCore::GameState::Between);
+    EXPECT_EQ(count(a, ActKind::ChannelSend, "between"), 1);
+    LaunchInfo next;
+    next.definition = "ppsspp";
+    next.kind = "standalone";
+    EXPECT_EQ(count(r.core.nextGame(1000, next, 0), ActKind::SpawnGame), 1);
+    r.core.gameSpawned(1100, 200);
+    // The next one is stopped at once: the clean close was Flycast's.
+    EXPECT_EQ(count(r.verb(1200, "close now"), ActKind::CgroupKill), 1);
+}
+
+TEST(StageCoreClean, APowerOffDuringTheCloseWaitsForItAndReportsNoSave) {
+    Flycast r;
+    r.verb(0, "close now");
+    Acts a = r.channel(500, "close");   // Session::power()
+    EXPECT_EQ(count(a, ActKind::SignalGame), 0);
+    EXPECT_EQ(count(a, ActKind::CgroupKill), 0);
+    r.core.gameExited(900);
+    a = r.core.cgroupEmptied(910);
+    for (const Act& x : a) {
+        if (x.kind == ActKind::ChannelSend) {
+            EXPECT_NE(x.text.compare(0, 6, "closed"), 0) << x.text;
+        }
+    }
+}
+
+TEST(StageCoreClean, ACloseNowBeforeTheSpawnIsTheCleanOne) {
+    StageCore c(StageConfig(), flycast());
+    c.start(0);
+    c.verb(10, parseVerb("close now"), false);
+    Acts a = c.gameSpawned(20, 100);
+    EXPECT_EQ(count(a, ActKind::SignalGame, SIGTERM), 1);
+    EXPECT_EQ(count(a, ActKind::CgroupKill), 0);
+}

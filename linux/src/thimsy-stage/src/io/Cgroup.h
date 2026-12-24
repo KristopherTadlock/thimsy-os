@@ -11,6 +11,7 @@
 // tree of plain files in tests: a test writes "populated 0" itself when it has killed its fake game.
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <utility>
 
@@ -20,6 +21,10 @@ namespace stage {
 // The game's cgroup directory from /proc/self/cgroup's text ("0::/thimsy/launch-3/stage" ->
 // "<mount>/thimsy/launch-3/game"); "" when the stage is not in a `stage` cgroup of v2.
 std::string gameCgroupFromSelf(const std::string& procSelfCgroup, const std::string& mount = "/sys/fs/cgroup");
+
+// cpu.stat's text: the processor time used, in microseconds (its usage_usec line, which every cgroup v2
+// directory but the root has with or without the cpu controller); -1 when it is not there.
+int64_t parseCpuStat(const std::string& text);
 
 // cgroup.events' text: "populated 0|1" and "frozen 0|1" lines. False when a field is missing.
 bool parseCgroupEvents(const std::string& text, bool* populated, bool* frozen);
@@ -36,6 +41,8 @@ class Cgroup {
     bool present() const;
     // Reads cgroup.events. False when it cannot be read or parsed.
     bool events(bool* populated, bool* frozen) const;
+    // The processor time every process of it, ended ones too, has used (cpu.stat); -1 when it cannot be read.
+    int64_t cpuUsec() const;
     bool freeze(bool on, std::string* err);
     // "1" into cgroup.kill: SIGKILL to every process in it and below (Linux 5.14).
     bool kill(std::string* err);
