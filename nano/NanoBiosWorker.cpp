@@ -1524,8 +1524,10 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
 
     for (const auto& l : report) ALOGI("bios: %s", l.c_str());
     // A reinstall that found every emulator's folder is done; one that did not (a card not in yet), or
-    // whose copy failed (a card pulled out) or whose emulator was open, stays pending for the next start.
-    const bool copyFailed = std::any_of(ops.begin(), ops.end(), [](const BiosOp& op) { return op.state == 5 && !op.dashXbe; });
+    // whose copy failed (a card pulled out) or had no room (the player makes some), or whose emulator was
+    // open, stays pending for the next start.
+    const bool copyFailed = std::any_of(ops.begin(), ops.end(),
+                                        [](const BiosOp& op) { return (op.state == 4 || op.state == 5) && !op.dashXbe; });
     if (fromManifest && noFolder.empty() && leftOpen.empty() && !copyFailed && !cancelled())
         unlink((R + L.manifestDir + "/" + kReinstallMarkerName).c_str());
     bool again = false;
