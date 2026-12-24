@@ -31,8 +31,10 @@
 //   Nano exits at every launch), and a running marker for the Holder's start: present at start means
 //   the Nano before it ended without its exit path (a crash, or the device's power), which the
 //   Holder's settle takes as an unclean end.
-// The overlay process never splashes, so it never makes the Holder: its commands answer that the
-// home holds the mode.
+// The overlay process never splashes, and a home that starts on the panels lights no monitor: neither
+// starts the Holder, and commands answer "no monitor". Forget alone works there too, on the files (home
+// and overlay never run at once): it is the way back from a kept mode that shows no picture, chosen
+// with the monitor unplugged.
 //
 // Threads: pick, lit and renderTick on the render thread; command on Nano's worker thread (try waits
 // for the render thread's re-splash). One lock inside; the Holder has its own.
@@ -149,6 +151,7 @@ class Output {
  private:
     class HolderPlatform;
     void saveSessionLocked();
+    bool forgetStoredLocked(std::string* out);   // `forget` before any pick
 
     Env* env_;
     std::mutex mu_;
