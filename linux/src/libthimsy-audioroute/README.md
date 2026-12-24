@@ -59,20 +59,28 @@ this program is bluealsa's one client:
 
 | Part | Files | What |
 |---|---|---|
-| Core (pure, host-tested) | `src/btaudio_core.{h,c}` | which bluez-alsa controls mean a connected sink, silence, the clock keeping, the store key it writes |
+| Core (pure, host-tested) | `src/btaudio_core.{h,c}` | which bluez-alsa controls mean a connected sink and which one is new, where the sound goes (`tb_link`), silence, the clock keeping, the store key it writes |
 | The program | `src/thimsy_btaudio.c` | bluez-alsa's control device and its events, the two PCMs, the copy |
 
 - It watches bluez-alsa's control device (`bluealsa`, every connected device): an `A2DP` control
   means a sink is connected. It hears of each change through the device's events and counts again
   then; nothing is read while nothing changes.
-- With a sink connected it opens the loopback's capture side and the sink's PCM (`thimsy_bt`,
-  `/etc/alsa/conf.d/25-bluealsa.conf`: plug over `bluealsa:DEV=00:00:00:00:00:00,PROFILE=a2dp`, the
-  sink connected last), then sets `sys.thimsy.audio.a2dp=1`. thimsy-session's AudioCard module then
+- With a sink connected it opens the sink's PCM (`thimsy_bt`, `/etc/alsa/conf.d/25-bluealsa.conf`:
+  plug over `bluealsa:DEV=00:00:00:00:00:00,PROFILE=a2dp`, the sink connected last), then the
+  loopback's capture side, then sets `sys.thimsy.audio.a2dp=1`. thimsy-session's AudioCard module then
   gives every stream card 7 (the routing PCM moves the open ones); the key's removal gives them back
   the card they had.
 - It copies each 20 ms period. After 3 s of silence (every sample 0) it closes the sink, so bluealsa
   can suspend the link, as Android's A2DP stream suspends; the first sound opens it again. One frame
   per period at most is dropped or repeated to keep the loopback's clock and the link's together.
+- Another sink connected meanwhile takes the sound, as on Android: the sink's PCM is opened again, on
+  the one connected last. The key is written again (`1` as before), and the session then sets the
+  volume of the new one. When one of two sinks goes, the other has the sound: its PCM is opened after
+  the write to the first fails, and the key is written again too.
+- A sink that will not open, fails or takes nothing while bluez-alsa still lists it is tried again
+  after 250 ms, and every 2 s once 3 s have passed. After those 3 s the key is removed, so the wired
+  card plays; it is set again once the sink has taken what is written for 1 s. A shorter gap moves
+  nothing.
 - `SIGTERM` (`D35bluetooth stop`): the key is removed and everything closed.
 
 Cost: nothing while no sink is connected (it sleeps on the control device). While one is: a read, a
@@ -124,8 +132,9 @@ and, when alsa-lib's headers are there, `tests/ioplug_test.c`, the plugin agains
 PCM: each "card" is a file PCM over `null`, and the test checks which card each written chunk
 reached as the key moves (a card that is missing, one that opens late, `follow false`, the key
 unset). `tests/sleeper_pcm.c` is a card that a sleep suspends while the program waits to write.
-`tests/btaudio_test.c` checks thimsy-btaudio's core (no alsa-lib: the controls, silence, the clock
-keeping, the key written into a temporary directory).
+`tests/btaudio_test.c` checks thimsy-btaudio's core (no alsa-lib: the controls, where the sound goes
+when a sink comes, fails or stalls, silence, the clock keeping, the key written into a temporary
+directory) and, where the program was built, that it removes a key left over and ends on `SIGTERM`.
 `tests/run.sh cxx` runs the same suite (guard target `libthimsy-audioroute`, a small target in
 `linux/tools/build_guard.sh`).
 
