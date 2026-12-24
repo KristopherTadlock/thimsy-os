@@ -10,17 +10,21 @@
 // and a temporary config store (the error keys it publishes, an attempt that never answers, the
 // sleep steps, a WebDAV share and its client's loss). Of the device's own ShareIo (io/ShareIo.h): the
 // spool folder made without following links, the network read from its files, an unmount whose server has
-// gone, and, in a mount namespace of the test's own, the tmpfs for the shares and the lazy unmount. The rest of it runs in
-// tests/e2e (the attempts, the client) and tests/privileges_test.cpp (nano's rights).
+// gone, a server's address picked, and, in a mount namespace of the test's own, the tmpfs for the shares
+// and the lazy unmount. The rest of it runs in tests/e2e (the attempts, the client) and
+// tests/privileges_test.cpp (nano's rights).
+#include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -496,6 +500,8 @@ TEST(ShareCalls, ErrnoClassesAndTheNextCall) {
     EXPECT_EQ(classifyMountErrno(Kind::Smb, EACCES), Error::SignIn);
     EXPECT_EQ(classifyMountErrno(Kind::Nfs, EACCES), Error::Denied);
     EXPECT_EQ(classifyMountErrno(Kind::Smb, EKEYEXPIRED), Error::SignIn);
+    // A Windows PC whose firewall drops the connection: cifs gives up its connect with this one.
+    EXPECT_EQ(classifyMountErrno(Kind::Smb, EINPROGRESS), Error::Unreachable);
     EXPECT_EQ(classifyMountErrno(Kind::Smb, ENOENT), Error::NotFound);
     EXPECT_EQ(classifyMountErrno(Kind::Nfs, EPERM), Error::Denied);
     EXPECT_EQ(classifyMountErrno(Kind::Smb, EHOSTUNREACH), Error::Unreachable);
@@ -1855,6 +1861,30 @@ TEST(ShareSystemIo, AnUnmountTheKernelRefusesSaysWhy) {
     // Nothing mounted: nothing to do, and no child for it.
     EXPECT_TRUE(detachAside([] { return 0; }, [] { return EPERM; }, &err));
     EXPECT_EQ(waitpid(-1, nullptr, WNOHANG), -1);
+}
+
+// A name with two addresses, of which the first is another network's or an old one.
+TEST(ShareSystemIo, TheServersAddressThatAnswersIsTaken) {
+    const int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    ASSERT_GE(fd, 0);
+    struct sockaddr_in at;
+    memset(&at, 0, sizeof at);
+    at.sin_family = AF_INET;
+    at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t len = sizeof at;
+    ASSERT_EQ(bind(fd, reinterpret_cast<const struct sockaddr*>(&at), sizeof at), 0);
+    ASSERT_EQ(listen(fd, 4), 0);
+    ASSERT_EQ(getsockname(fd, reinterpret_cast<struct sockaddr*>(&at), &len), 0);
+    const int port = ntohs(at.sin_port);
+    // 127.0.0.2 is this computer too, but the server listens on 127.0.0.1 alone.
+    EXPECT_EQ(firstAnswering({"127.0.0.2", "127.0.0.1"}, port, 2000), "127.0.0.1");
+    EXPECT_EQ(firstAnswering({"::1", "127.0.0.1"}, port, 2000), "127.0.0.1");
+    EXPECT_EQ(firstAnswering({"127.0.0.1", "127.0.0.2"}, port, 2000), "127.0.0.1");
+    close(fd);
+    // None answers: the first, whose mount then gives the error to show.
+    EXPECT_EQ(firstAnswering({"127.0.0.2", "127.0.0.1"}, port, 2000), "127.0.0.2");
+    EXPECT_EQ(firstAnswering({"192.0.2.1"}, port, 2000), "192.0.2.1");
+    EXPECT_EQ(firstAnswering({}, port, 2000), "");
 }
 
 // The device's own mounts, made by the kernel in a namespace of the test's own.

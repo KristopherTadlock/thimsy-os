@@ -40,6 +40,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "core/ShareMounts.h"
 
@@ -102,6 +103,10 @@ bool makePrivateDir(const std::string& path, uid_t uid, gid_t gid, std::string* 
 // goodbye. A child still waiting is left to end by itself. mounts: how many mounts the folder has now;
 // detach: takes the top one off (in the child), 0 or an errno. False with *err when one stays.
 bool detachAside(const std::function<int()>& mounts, const std::function<int()>& detach, std::string* err);
+
+// Of a server's addresses, in order, the first where something accepts a connection on port within
+// timeoutMs; the first of all when none does, or when there is only one (then nothing is asked).
+std::string firstAnswering(const std::vector<std::string>& addresses, int port, int timeoutMs);
 
 // The device's (mount(2), umount2) or, with ctx.fakeHw(), the fake hardware's (the tool directory's
 // mount and umount). ctx must outlive it.

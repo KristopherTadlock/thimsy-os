@@ -1346,7 +1346,8 @@ follows the documented key layout and shares no code with Nano or thimsy-sharefs
 
 **Mounting.** The module watches `persist.gammaos.share.*`. A switched-on slot is mounted 500 ms
 after its keys last changed (Nano writes them one after another), in a child the session reaps, so
-the loop never waits: the child resolves the server (getaddrinfo), then calls `mount(2)`:
+the loop never waits: the child resolves the server (getaddrinfo; of several addresses the first that
+accepts a connection, IPv4 before IPv6), then calls `mount(2)`:
 
 | Type | Calls, in order | Options |
 |---|---|---|

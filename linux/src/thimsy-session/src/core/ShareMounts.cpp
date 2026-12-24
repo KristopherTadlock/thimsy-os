@@ -381,7 +381,7 @@ std::vector<MountCall> mountCalls(const Config& c, const std::string& address) {
     if (c.kind == Kind::Smb) {
         const std::string source = "//" + c.host + "/" + smbSharePath(c.path);
         // Owned by nano and group library, files 0664 and folders 0775, as Nano writes the drives; names in UTF-8.
-        std::string opts = "ip=" + address + ",port=" + std::to_string(c.port > 0 ? c.port : 445) +
+        std::string opts = "ip=" + address + ",port=" + std::to_string(servicePort(c)) +
                            ",uid=" + std::to_string(kNanoUid) + ",forceuid,gid=" + std::to_string(kLibraryGid) +
                            ",forcegid,file_mode=0664,dir_mode=0775,iocharset=utf8";
         if (!c.domain.empty()) opts += ",domain=" + c.domain;
@@ -422,6 +422,11 @@ std::vector<MountCall> mountCalls(const Config& c, const std::string& address) {
         out.push_back(v4);
     }
     return out;
+}
+
+int servicePort(const Config& c) {
+    if (c.kind == Kind::Nfs) return 2049;
+    return c.port > 0 ? c.port : 445;
 }
 
 std::string redactData(const std::string& data) {
@@ -501,6 +506,7 @@ Error classifyMountErrno(Kind kind, int err) {
         case EHOSTDOWN:
         case ECONNREFUSED:
         case ETIMEDOUT:
+        case EINPROGRESS:   // cifs: nothing answered its connect in 5 s (a firewall that drops it)
             return Error::Unreachable;
         case ENOENT:
         case ENOTDIR:

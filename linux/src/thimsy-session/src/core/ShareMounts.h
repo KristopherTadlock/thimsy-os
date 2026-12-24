@@ -125,6 +125,9 @@ struct MountCall {
 // getaddrinfo gave it). Empty when configProblem(c) is not "".
 std::vector<MountCall> mountCalls(const Config& c, const std::string& address);
 
+// The TCP port an SMB or NFS server answers on: the slot's, else the protocol's own (445, 2049).
+int servicePort(const Config& c);
+
 // The data with the password's value replaced by "<redacted>", for logs and fake hardware.
 std::string redactData(const std::string& data);
 
