@@ -58,7 +58,7 @@
     "/system": 80
   },
   "device_literals": {
-    "baseparameter": 7,
+    "baseparameter": 4,
     "lcd-backlight": 3,
     "panel0-backlight": 1,
     "rfkill0": 1,

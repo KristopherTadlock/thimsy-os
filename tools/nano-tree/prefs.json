@@ -431,7 +431,7 @@
     {"match": "persist.bootanim.skip_nano", "class": "D", "note": "Android boot animation switch."},
     {"match": "persist.gsf.rot.%d", "class": "D", "note": "Per-display rotation of this unit's panels (NanoMenuDrm.cpp:231)."},
     {"match": "persist.gsf.sec_rot", "class": "D", "note": "Secondary panel rotation of this unit."},
-    {"match": "persist.vendor.*", "class": "D", "note": "Rockchip composer BCSH per display, persist.vendor.<brightness|contrast|saturation|hue>.<main|aux> (NanoScreenCal.cpp:517-523): a mirror of this unit's screen calibration."},
+    {"match": "persist.vendor.*", "class": "D", "note": "Rockchip composer BCSH per display, persist.vendor.<brightness|contrast|saturation|hue>.<main|aux> (NanoScreenCal.cpp, mirrorComposerProps): a mirror of this unit's screen calibration."},
     {"match": "persist.sys.device_provisioned", "class": "R", "note": "Android set-up state."},
     {"match": "persist.gammaos.setupwizard_done", "class": "R", "note": "Set-up wizard state (plan §1.9)."},
     {"match": "persist.gammaos.setupwizard_exit_code", "class": "R", "note": "Set-up wizard state."},
