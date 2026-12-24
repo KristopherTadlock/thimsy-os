@@ -19267,7 +19267,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..1f2174030b2 100644
+index 41460c4134e..f5ba48ac0dc 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -1,4 +1,8 @@
@@ -20026,7 +20026,7 @@ index 41460c4134e..1f2174030b2 100644
 - "Restore GammaOS System": "استعادة نظام GammaOS",
 + "Restore Thimsy System": "استعادة نظام Thimsy",
   "Restore PS3\" System": "استعادة نظام PS3",
-+ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "يمحو الإعدادات والبيانات المخزنة على هذا النظام، ثم يعيد تشغيله.\n\nيشمل ذلك شبكات Wi-Fi وأجهزة Bluetooth المقترنة وكلمات المرور وإعدادات المحاكيات ومنافذ PortMaster مع ملفاتها المحفوظة والملفات المحفوظة والملفات في وحدة التخزين الداخلية. يتم الاحتفاظ بالألعاب الموجودة على قسم الألعاب أو على بطاقة وبالملفات المحفوظة بجانبها.\nهل تريد المتابعة؟",
++ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, the saves of PPSSPP, Flycast, YabaSanshiro 2, ScummVM and Mupen64Plus, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "يمحو الإعدادات والبيانات المخزنة على هذا النظام، ثم يعيد تشغيله.\n\nيشمل ذلك شبكات Wi-Fi وأجهزة Bluetooth المقترنة وكلمات المرور وإعدادات المحاكيات والملفات المحفوظة في PPSSPP وFlycast وYabaSanshiro 2 وScummVM وMupen64Plus ومنافذ PortMaster مع ملفاتها المحفوظة والملفات المحفوظة والملفات في وحدة التخزين الداخلية. يتم الاحتفاظ بالألعاب الموجودة على قسم الألعاب أو على بطاقة وبالملفات المحفوظة بجانبها.\nهل تريد المتابعة؟",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "استعادة برنامج النظام إلى إعداداته الافتراضية.\n\nسيتم استعادة جميع إعدادات النظام إلى قيمها الافتراضية.\nهل تريد المتابعة؟",
   "Resume": "استئناف",
   "Resume Audio Player": "استئناف مشغّل الصوت",
@@ -22520,7 +22520,7 @@ index 41460c4134e..1f2174030b2 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..464e133e212
+index 00000000000..7e54cd2d89d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 @@ -0,0 +1,3895 @@
@@ -24235,7 +24235,7 @@ index 00000000000..464e133e212
 + "Restore Default Settings": "Gendan standardindstillinger",
 + "Restore Thimsy System": "Gendan Thimsy-system",
 + "Restore Natural": "Gendan naturlig",
-+ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Sletter indstillingerne og dataene på dette system og genstarter det.\n\nDet gælder også Wi-Fi-netværk, parrede Bluetooth-enheder, adgangskoder, emulatorindstillinger, PortMaster-porte med deres gemte spil samt gemte spil og filer på det interne lager. Spil på spildrevet eller et kort og de gemte spil ved siden af dem bevares.\nVil du fortsætte?",
++ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, the saves of PPSSPP, Flycast, YabaSanshiro 2, ScummVM and Mupen64Plus, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Sletter indstillingerne og dataene på dette system og genstarter det.\n\nDet gælder også Wi-Fi-netværk, parrede Bluetooth-enheder, adgangskoder, emulatorindstillinger, gemte spil i PPSSPP, Flycast, YabaSanshiro 2, ScummVM og Mupen64Plus, PortMaster-porte med deres gemte spil samt gemte spil og filer på det interne lager. Spil på spildrevet eller et kort og de gemte spil ved siden af dem bevares.\nVil du fortsætte?",
 + "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Gendanner systemsoftwaren til standardindstillingerne.\n\nAlle systemindstillinger gendannes til deres standardværdier.\nVil du fortsætte?",
 + "Resume": "Genoptag",
 + "Resume Audio Player": "Genoptag lydafspiller",
@@ -26420,7 +26420,7 @@ index 00000000000..464e133e212
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheden oprettede ikke forbindelse.\nTænd den med dens egen knap, og vælg Forbind igen.\nHvis den siden har været i parringstilstand, skal du slette den her og parre den igen."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..93592452554 100644
+index 807f860d69d..5b37290e96b 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -1,4 +1,8 @@
@@ -27179,7 +27179,7 @@ index 807f860d69d..93592452554 100644
 - "Restore GammaOS System": "GammaOS-System wiederherstellen",
 + "Restore Thimsy System": "Thimsy-System wiederherstellen",
   "Restore PS3\" System": "PS3\"-System wiederherstellen",
-+ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Löscht die auf diesem System gespeicherten Einstellungen und Daten und startet es neu.\n\nDazu gehören WLAN-Netzwerke, gekoppelte Bluetooth-Geräte, Passwörter, Emulatoreinstellungen, PortMaster-Ports mit ihren Spielständen sowie Spielstände und Dateien im internen Speicher. Spiele auf dem Spielelaufwerk oder einer Karte und die Spielstände daneben bleiben erhalten.\nMöchten Sie fortfahren?",
++ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, the saves of PPSSPP, Flycast, YabaSanshiro 2, ScummVM and Mupen64Plus, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Löscht die auf diesem System gespeicherten Einstellungen und Daten und startet es neu.\n\nDazu gehören WLAN-Netzwerke, gekoppelte Bluetooth-Geräte, Passwörter, Emulatoreinstellungen, die Spielstände von PPSSPP, Flycast, YabaSanshiro 2, ScummVM und Mupen64Plus, PortMaster-Ports mit ihren Spielständen sowie Spielstände und Dateien im internen Speicher. Spiele auf dem Spielelaufwerk oder einer Karte und die Spielstände daneben bleiben erhalten.\nMöchten Sie fortfahren?",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Stellt die Systemsoftware auf ihre Standardeinstellungen zurück.\n\nAlle Systemeinstellungen werden auf ihre Standardwerte zurückgesetzt.\nMöchten Sie fortfahren?",
   "Resume": "Fortsetzen",
   "Resume Audio Player": "Audioplayer fortsetzen",
@@ -29675,7 +29675,7 @@ index 807f860d69d..93592452554 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..b1467e92b76
+index 00000000000..4697836070d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 @@ -0,0 +1,3895 @@
@@ -31390,7 +31390,7 @@ index 00000000000..b1467e92b76
 + "Restore Default Settings": "Επαναφορά προεπιλεγμένων ρυθμίσεων",
 + "Restore Thimsy System": "Επαναφορά συστήματος Thimsy",
 + "Restore Natural": "Επαναφορά φυσικού",
-+ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Διαγράφει τις ρυθμίσεις και τα δεδομένα που είναι αποθηκευμένα σε αυτό το σύστημα και μετά το επανεκκινεί.\n\nΠεριλαμβάνονται δίκτυα Wi-Fi, συζευγμένες συσκευές Bluetooth, κωδικοί πρόσβασης, ρυθμίσεις εξομοιωτών, τα ports του PortMaster με τις αποθηκεύσεις τους, καθώς και αποθηκευμένα παιχνίδια και αρχεία στον εσωτερικό χώρο. Τα παιχνίδια στη μονάδα παιχνιδιών ή σε κάρτα και οι αποθηκεύσεις δίπλα τους διατηρούνται.\nΘέλετε να συνεχίσετε;",
++ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, the saves of PPSSPP, Flycast, YabaSanshiro 2, ScummVM and Mupen64Plus, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Διαγράφει τις ρυθμίσεις και τα δεδομένα που είναι αποθηκευμένα σε αυτό το σύστημα και μετά το επανεκκινεί.\n\nΠεριλαμβάνονται δίκτυα Wi-Fi, συζευγμένες συσκευές Bluetooth, κωδικοί πρόσβασης, ρυθμίσεις εξομοιωτών, οι αποθηκεύσεις των PPSSPP, Flycast, YabaSanshiro 2, ScummVM και Mupen64Plus, τα ports του PortMaster με τις αποθηκεύσεις τους, καθώς και αποθηκευμένα παιχνίδια και αρχεία στον εσωτερικό χώρο. Τα παιχνίδια στη μονάδα παιχνιδιών ή σε κάρτα και οι αποθηκεύσεις δίπλα τους διατηρούνται.\nΘέλετε να συνεχίσετε;",
 + "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Επαναφέρει το λογισμικό συστήματος στις προεπιλεγμένες ρυθμίσεις.\n\nΌλες οι ρυθμίσεις συστήματος θα επανέλθουν στις προεπιλεγμένες τιμές.\nΘέλετε να συνεχίσετε;",
 + "Resume": "Συνέχιση",
 + "Resume Audio Player": "Συνέχιση αναπαραγωγής ήχου",
@@ -33575,7 +33575,7 @@ index 00000000000..b1467e92b76
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Η συσκευή δεν συνδέθηκε.\nΕνεργοποιήστε την με το δικό της κουμπί και επιλέξτε ξανά Σύνδεση.\nΑν στο μεταξύ μπήκε σε λειτουργία σύζευξης, διαγράψτε την εδώ και κάντε ξανά σύζευξη."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..0033168b972 100644
+index 8735fdbe40f..31c6a43e8aa 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -1,4 +1,8 @@
@@ -34354,7 +34354,7 @@ index 8735fdbe40f..0033168b972 100644
 - "Restore GammaOS System": "Restaurar sistema GammaOS",
 + "Restore Thimsy System": "Restaurar sistema Thimsy",
   "Restore PS3\" System": "Restaurar sistema PS3\"",
-+ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Borra los ajustes y los datos guardados en este sistema y después lo reinicia.\n\nEsto incluye las redes Wi-Fi, los dispositivos Bluetooth emparejados, las contraseñas, los ajustes de los emuladores, los ports de PortMaster con sus partidas, y las partidas y archivos del almacenamiento interno. Los juegos de la unidad de juegos o de una tarjeta, y las partidas guardadas junto a ellos, se conservan.\n¿Desea continuar?",
++ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, the saves of PPSSPP, Flycast, YabaSanshiro 2, ScummVM and Mupen64Plus, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Borra los ajustes y los datos guardados en este sistema y después lo reinicia.\n\nEsto incluye las redes Wi-Fi, los dispositivos Bluetooth emparejados, las contraseñas, los ajustes de los emuladores, las partidas de PPSSPP, Flycast, YabaSanshiro 2, ScummVM y Mupen64Plus, los ports de PortMaster con sus partidas, y las partidas y archivos del almacenamiento interno. Los juegos de la unidad de juegos o de una tarjeta, y las partidas guardadas junto a ellos, se conservan.\n¿Desea continuar?",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Restaura el software del sistema a su configuración predeterminada.\n\nTodos los ajustes del sistema se restaurarán a sus valores predeterminados.\n¿Desea continuar?",
   "Resume": "Reanudar",
   "Resume Audio Player": "Reanudar reproductor de audio",
@@ -36861,7 +36861,7 @@ index 8735fdbe40f..0033168b972 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..56e715ba47c
+index 00000000000..85a741f6431
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 @@ -0,0 +1,3895 @@
@@ -38576,7 +38576,7 @@ index 00000000000..56e715ba47c
 + "Restore Default Settings": "Palauta oletusasetukset",
 + "Restore Thimsy System": "Palauta Thimsy-järjestelmä",
 + "Restore Natural": "Palauta luonnollinen",
-+ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Poistaa tähän järjestelmään tallennetut asetukset ja tiedot ja käynnistää sen uudelleen.\n\nTämä koskee myös Wi-Fi-verkkoja, laiteparina olevia Bluetooth-laitteita, salasanoja, emulaattorien asetuksia, PortMaster-portteja tallennuksineen sekä sisäisen tallennustilan tallennuksia ja tiedostoja. Peliaseman tai kortin pelit ja niiden vieressä olevat tallennukset säilyvät.\nHaluatko jatkaa?",
++ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, the saves of PPSSPP, Flycast, YabaSanshiro 2, ScummVM and Mupen64Plus, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Poistaa tähän järjestelmään tallennetut asetukset ja tiedot ja käynnistää sen uudelleen.\n\nTämä koskee myös Wi-Fi-verkkoja, laiteparina olevia Bluetooth-laitteita, salasanoja, emulaattorien asetuksia, PPSSPP:n, Flycastin, YabaSanshiro 2:n, ScummVM:n ja Mupen64Plusin tallennuksia, PortMaster-portteja tallennuksineen sekä sisäisen tallennustilan tallennuksia ja tiedostoja. Peliaseman tai kortin pelit ja niiden vieressä olevat tallennukset säilyvät.\nHaluatko jatkaa?",
 + "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Palauttaa järjestelmäohjelmiston oletusasetuksiin.\n\nKaikki järjestelmäasetukset palautetaan oletusarvoihinsa.\nHaluatko jatkaa?",
 + "Resume": "Jatka",
 + "Resume Audio Player": "Jatka äänisoitinta",
@@ -40761,7 +40761,7 @@ index 00000000000..56e715ba47c
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Laite ei muodostanut yhteyttä.\nKytke se päälle sen omalla painikkeella ja valitse uudelleen Yhdistä.\nJos se on sen jälkeen ollut pariliitostilassa, poista se täältä ja muodosta pariliitos uudelleen."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..02d6f5333b3 100644
+index 0ced4d0cba7..71b44d595d0 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -1,4 +1,8 @@
@@ -41521,7 +41521,7 @@ index 0ced4d0cba7..02d6f5333b3 100644
 - "Restore PS3\" System": "Restaurer le système PS3\" ",
 + "Restore Thimsy System": "Restaurer le système Thimsy",
 + "Restore PS3\" System": "Restaurer le système PS3\"",
-+ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Efface les paramètres et les données enregistrés sur ce système, puis le redémarre.\n\nCela comprend les réseaux Wi-Fi, les appareils Bluetooth associés, les mots de passe, les réglages des émulateurs, les ports PortMaster et leurs sauvegardes, ainsi que les sauvegardes et les fichiers du stockage interne. Les jeux du lecteur de jeux ou d'une carte, et les sauvegardes placées à côté, sont conservés.\nVoulez-vous continuer ?",
++ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, the saves of PPSSPP, Flycast, YabaSanshiro 2, ScummVM and Mupen64Plus, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "Efface les paramètres et les données enregistrés sur ce système, puis le redémarre.\n\nCela comprend les réseaux Wi-Fi, les appareils Bluetooth associés, les mots de passe, les réglages des émulateurs, les sauvegardes de PPSSPP, Flycast, YabaSanshiro 2, ScummVM et Mupen64Plus, les ports PortMaster et leurs sauvegardes, ainsi que les sauvegardes et les fichiers du stockage interne. Les jeux du lecteur de jeux ou d'une carte, et les sauvegardes placées à côté, sont conservés.\nVoulez-vous continuer ?",
   "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "Restaure le logiciel système à ses paramètres par défaut.\n\nTous les paramètres système seront restaurés à leurs valeurs par défaut.\nVoulez-vous continuer ?",
   "Resume": "Reprendre",
   "Resume Audio Player": "Reprendre le lecteur audio",
@@ -44017,7 +44017,7 @@ index 0ced4d0cba7..02d6f5333b3 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..3aa31721811
+index 00000000000..5e71e61d7f7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 @@ -0,0 +1,3895 @@
@@ -45732,7 +45732,7 @@ index 00000000000..3aa31721811
 + "Restore Default Settings": "שחזר הגדרות ברירת מחדל",
 + "Restore Thimsy System": "שחזר את מערכת Thimsy",
 + "Restore Natural": "שחזר טבעי",
-+ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "מוחק את ההגדרות והנתונים השמורים במערכת זו ואז מפעיל אותה מחדש.\n\nזה כולל רשתות Wi-Fi, התקני Bluetooth משויכים, סיסמאות, הגדרות אמולטורים, פורטים של PortMaster והשמירות שלהם, ושמירות וקבצים באחסון הפנימי. משחקים בכונן המשחקים או בכרטיס, והשמירות שלצדם, נשמרים.\nלהמשיך?",
++ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, the saves of PPSSPP, Flycast, YabaSanshiro 2, ScummVM and Mupen64Plus, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "מוחק את ההגדרות והנתונים השמורים במערכת זו ואז מפעיל אותה מחדש.\n\nזה כולל רשתות Wi-Fi, התקני Bluetooth משויכים, סיסמאות, הגדרות אמולטורים, השמירות של PPSSPP, Flycast, YabaSanshiro 2, ScummVM ו-Mupen64Plus, פורטים של PortMaster והשמירות שלהם, ושמירות וקבצים באחסון הפנימי. משחקים בכונן המשחקים או בכרטיס, והשמירות שלצדם, נשמרים.\nלהמשיך?",
 + "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "משחזר את תוכנת המערכת להגדרות ברירת המחדל.\n\nכל הגדרות המערכת ישוחזרו לערכי ברירת המחדל.\nלהמשיך?",
 + "Resume": "המשך",
 + "Resume Audio Player": "המשך נגן אודיו",

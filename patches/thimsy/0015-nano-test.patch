@@ -36860,10 +36860,10 @@ index 00000000000..3240e889634
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/menu_a_sys_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/menu_a_sys_test.cpp
 new file mode 100644
-index 00000000000..a9bd8ea33f6
+index 00000000000..3433bdd0c3a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/menu_a_sys_test.cpp
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,82 @@
 +// The menus' system rules MENU-A moved onto the seams (docs/linux/DECISIONS.md CU-MENU-A): the
 +// performance mode nanoApplyPerfClock validated (now platform/seams/PerfMode.h's parseMode), the XMB
 +// Restore Default Settings confirm (NanoMenuSysRules.h, OQ-RESET, OA-83) and the calibration wizard's
@@ -36922,6 +36922,7 @@ index 00000000000..a9bd8ea33f6
 +    EXPECT_STREQ(menusys::restoreDefaultsText(tmpl, false), tmpl);
 +    const std::string text = menusys::restoreDefaultsText(tmpl, true);
 +    for (const char* part : {"Erases", "restarts", "Wi-Fi networks", "Bluetooth devices", "passwords", "emulator settings",
++                             "the saves of PPSSPP, Flycast, YabaSanshiro 2, ScummVM and Mupen64Plus",
 +                             "PortMaster ports with their saves", "saves and files in internal storage", "games drive", "are kept", "Do you want to continue?"})
 +        EXPECT_NE(text.find(part), std::string::npos) << part;
 +}
