@@ -313,7 +313,7 @@ struct LaunchPlan {
     std::string definition;           // the definition's id
     bool userDefinition = false;      // it is the user's own file, not the image's
     std::string kind;                 // retroarch, standalone, port or app (nanoemudefs::kindName)
-    std::string package;              // Nano's id for it: the request's package, else the definition's
+    std::string package;              // Nano's id for it (definitionId), however the request named it
     std::string entry;                // the launch.linux entry's id
     std::vector<std::string> argv;    // the template filled (planFor)
     std::vector<EnvVar> env;          // the entry's environment, filled
