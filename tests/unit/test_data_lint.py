@@ -117,6 +117,14 @@ class Lists(util.TestCase):
                    if re.match(r"^apk .*  game=1( |$)", m)]
         self.assertEqual(len(pattern), len(games))
 
+    def test_the_installer_lists_every_added_emulator(self):
+        """The installer's Heavy profile says what the full build holds: SeedlessDS was missing from it."""
+        heavy = util.slurp(f"{util.ROOT}/installer/catalog/profiles/heavy.yaml", text=True)
+        shown = re.findall(r"^  - \{ id: [^,]+, name: ([^,]+), systems:", heavy, re.M)
+        for n, kind, _, f in added_apps():
+            if kind == "apk" and f.get("game") != "1":
+                self.assertTrue(any(f["name"].startswith(s) for s in shown), f"added-apps.txt:{n}: {f['name']}")
+
     def test_the_license_texts_nano_ships_are_here(self):
         """50-nano.sh installs Nano's notices and license texts from the repository, the GPL's among them."""
         mod = util.slurp(f"{M}/50-nano.sh", text=True)

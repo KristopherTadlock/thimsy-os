@@ -10,6 +10,7 @@ emulators:
   - { id: joey64, name: Joey64, systems: "Nintendo 64" }
   - { id: m64plus-fz, name: M64Plus FZ, systems: "Nintendo 64" }
   - { id: watermelonds, name: WatermelonDS, systems: "Nintendo DS" }
+  - { id: seedlessds, name: SeedlessDS, systems: "Nintendo DS" }
   - { id: azahar, name: Azahar, systems: "Nintendo 3DS", requires: { vulkan: true } }
   - { id: dolphin, name: Dolphin, systems: "GameCube, Wii", requires: { vulkan: true } }
   - { id: armsx2, name: ARMSX2, systems: "PlayStation 2", requires: { android_api: 33, armv82: true } }
