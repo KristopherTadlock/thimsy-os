@@ -1055,7 +1055,8 @@ void NanoMenu::esdeMoveStart() {
     // Nano's own files: one the card has already gets the entries it lacks (by game).
     // A damaged card copy does not stop the move: it is set aside, never written over. One that
     // cannot be read at all (not shown to be damaged) stops it, and is kept as it is.
-    auto stageItems = [&](const std::string& rel, const std::string& text, const char* key) {
+    auto stageItems = [&](const std::string& rel, const std::string& text, const char* key,
+                          std::string (*keyOf)(const njson::Value&) = nullptr) {
         if (!onCard(rel)) return stage(rel, text);
         std::string cardText, merged;
         if (!sdReadFileTwice(card + "/" + rel, &cardText)) {
@@ -1066,7 +1067,7 @@ void NanoMenu::esdeMoveStart() {
         // internal copy is removed after the move. A scrape index fills again.
         bool gaveWay = false;
         const bool typed = rel != "nano/index.json";
-        const sdadopt::Merge m = sdadopt::mergeItems(cardText, text, key, &merged, typed ? &gaveWay : nullptr);
+        const sdadopt::Merge m = sdadopt::mergeItems(cardText, text, key, &merged, typed ? &gaveWay : nullptr, keyOf);
         if (m == sdadopt::Merge::Merged) {
             if (gaveWay && !sdWriteFile(backup + "/" + rel + ".internal", text, atomicfile::Sync::Folder)) return false;
             return stage(rel, merged);
@@ -1111,7 +1112,7 @@ void NanoMenu::esdeMoveStart() {
         // lose the guard that keeps this Thimsy from writing it (wiibmap53 review).
         if (sdReadFile(bmap::labels::kInternalPath, &labels) && sdadopt::itemsReadable(labels) &&
             bmap::labels::fileMovable(labels))
-            staged = stageItems(bmap::labels::kEsdeRel, labels, "game") && staged;
+            staged = stageItems(bmap::labels::kEsdeRel, labels, "game", bmap::labels::itemKey) && staged;
         else if (access(bmap::labels::kInternalPath, F_OK) == 0)
             ALOGW("sdmove: %s does not read or is a newer Thimsy's; left where it is", bmap::labels::kInternalPath);
     }

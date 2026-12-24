@@ -875,6 +875,7 @@ class HostTests(util.TestCase):
         layouts.json.bak) never goes over an earlier one that holds something else."""
         proc = self.build_and_run_plain("sdadopt")
         for name in ("SdAdopt.ButtonLabelsMergeByGame",   # wiibmap53
+                     "SdAdopt.EntriesOfOneNameAndTwoGamesAreBothKept",
                      "SdAdopt.SetAsideNameIsBesideTheFile", "SdAdopt.SetAsideKeepsTheBytesAndNeverWritesOverAFile",
                      "SdAdopt.SetAsideLeavesWhatIsNotAFile", "SdAdopt.SetAsideIfSameLeavesAFileWrittenSince",
                      "SdAdopt.MergeKeepsTheCardsEntries", "SdAdopt.ADamagedCardCopyIsNotMerged", "SdAdopt.IndexVerdict",

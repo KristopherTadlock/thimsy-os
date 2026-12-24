@@ -23,6 +23,7 @@
 
 #include <map>
 #include <utility>
+#include <vector>
 
 namespace android {
 namespace sdadopt {
@@ -105,27 +106,30 @@ bool itemsReadable(const std::string& text) {
 }
 
 Merge mergeItems(const std::string& cardText, const std::string& mineText, const char* key, std::string* out,
-                 bool* gaveWay) {
+                 bool* gaveWay, std::string (*keyOf)(const njson::Value&)) {
     if (gaveWay) *gaveWay = false;
     njson::Value cardRoot, mine;
     if (!njson::parse(cardText, &cardRoot) || !cardRoot.isObject()) return Merge::CardDamaged;
     if (!njson::parse(mineText, &mine)) return Merge::MineBad;
+    auto keyIs = [&](const njson::Value& it) { return keyOf ? keyOf(it) : it.getString(key); };
     njson::Value items = njson::Value::makeArray();
+    std::vector<njson::Value> added;
     std::map<std::string, std::string> have;   // the card's keys, with their entries when gaveWay is asked
     if (const njson::Value* ci = cardRoot.find("items"))
         if (ci->isArray())
             for (const auto& it : ci->arr) {
-                if (it.isObject()) have.emplace(it.getString(key), gaveWay ? njson::serialize(it, false) : std::string());
+                if (it.isObject()) have.emplace(keyIs(it), gaveWay ? njson::serialize(it, false) : std::string());
                 items.arr.push_back(it);
             }
     if (const njson::Value* mi = mine.find("items"))
         if (mi->isArray())
             for (const auto& it : mi->arr) {
                 if (!it.isObject()) continue;
-                const auto card = have.find(it.getString(key));
-                if (card == have.end()) items.arr.push_back(it);
+                const auto card = have.find(keyIs(it));
+                if (card == have.end()) added.push_back(it);
                 else if (gaveWay && card->second != njson::serialize(it, false)) *gaveWay = true;
             }
+    items.arr.insert(keyOf ? items.arr.begin() : items.arr.end(), added.begin(), added.end());
     cardRoot.set("items") = std::move(items);
     *out = njson::serialize(cardRoot, true);
     return Merge::Merged;
