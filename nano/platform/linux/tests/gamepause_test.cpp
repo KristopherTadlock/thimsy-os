@@ -324,6 +324,26 @@ TEST_F(GamePauseTest, NoStageMeansNoPauseAndNoGate) {
     EXPECT_TRUE(gated.empty());   // an ungated game, as with no stage at all
 }
 
+TEST_F(GamePauseTest, AGameThatWasAskedToEndIsNotHeld) {
+    // The Quick Menu opened again after Close Game over Flycast, or after the exit chord, while the game
+    // writes its save: at the gate it would stand still until the stage kills it.
+    Stage stage(stagePath);
+    ASSERT_TRUE(stage.ok());
+    Wire wire(stage);
+    std::unique_ptr<LinuxGamePause> p = make(wire.gate());
+    ASSERT_EQ(property_set("sys.thimsy.game.ending", "1"), 0);   // the stage's key (StageCore.h)
+    p->pause("flycast", kMenu);
+    EXPECT_FALSE(p->paused());
+    EXPECT_FALSE(p->held("flycast"));
+    p->resume();   // the menu closes again: nothing to undo
+    EXPECT_TRUE(wire.events().empty());
+    // The next game of a switch: the stage cleared the key.
+    ASSERT_EQ(property_set("sys.thimsy.game.ending", ""), 0);
+    p->pause("ppsspp", kMenu);
+    EXPECT_TRUE(p->held("ppsspp"));
+    EXPECT_EQ(wire.events(), (std::vector<std::string>{"stage pause", "pause on"}));
+}
+
 // Connections that fill the backlog of the stage at path, until a connect would wait.
 void fillBacklog(const std::string& path, std::vector<int>* fillers) {
     const struct sockaddr_un addr = unixAddr(path);

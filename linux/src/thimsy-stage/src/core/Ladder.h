@@ -82,12 +82,12 @@ class Ladder {
     Ms nextDeadline() const { return held_ && waiting() ? kNever : deadline_; }
     Step step() const { return step_; }
     bool running() const { return waiting() || step_ == Step::Killed; }
+    // The program was asked to end and may still be at it.
+    bool waiting() const { return step_ == Step::Graceful || step_ == Step::Term || step_ == Step::Clean; }
     // `close now` asks the program first.
     bool clean() const { return config_.clean && !retroarchStdin_; }
 
  private:
-    // The program was asked to end and may still be at it.
-    bool waiting() const { return step_ == Step::Graceful || step_ == Step::Term || step_ == Step::Clean; }
     Acts kill(Ms now, const char* why);
 
     LadderConfig config_;

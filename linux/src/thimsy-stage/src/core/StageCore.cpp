@@ -76,6 +76,8 @@ Acts StageCore::start(Ms now) {
     // The launch guard's start (C3): nothing drawn yet, and when this launch began.
     out.push_back(Act::setKey(kKeyGameDrawn, ""));
     if (setup_.bootMs > 0) out.push_back(Act::setKey(kKeyGameStartMs, std::to_string(setup_.bootMs)));
+    // A "1" left by a stage that was killed would leave this game running under every menu.
+    out.push_back(Act::setKey(kKeyGameEnding, ""));
     // overlay.md 4.4 step 4: the overlay first, parked, then the game.
     if (setup_.overlay) {
         // The overlay leaves a raise to the CPU Quick Menu only while this reads "running": a value
@@ -377,6 +379,7 @@ Acts StageCore::nextGame(Ms now, const LaunchInfo& info, long long bootMs) {
     runState_.resetForNext(info.retroarch());
     unplug_.reset(isExternalConnector(info.output));
     Acts out{Act::log("next game: " + info.definition + " (rotation " + std::to_string(info.rotation) + ")")};
+    setEnding(false, &out);
     out.push_back(Act::setKey(kKeyGameDrawn, ""));
     if (setup_.bootMs > 0) out.push_back(Act::setKey(kKeyGameStartMs, std::to_string(setup_.bootMs)));
     out.push_back(Act::setKey(kKeyOverlayPath, ""));
@@ -408,6 +411,12 @@ void StageCore::endMenus(bool own, Acts* out) {
     }
 }
 
+void StageCore::setEnding(bool on, Acts* out) {
+    if (on == ending_ || (on && keysGivenUp_)) return;
+    ending_ = on;
+    out->push_back(Act::setKey(kKeyGameEnding, on ? "1" : ""));
+}
+
 Acts StageCore::close(Ms now, bool own) {
     if (state_ == GameState::Between) return finish(now, kExitSwitchFailed);
     keepOverlay_ = false;
@@ -418,6 +427,7 @@ Acts StageCore::close(Ms now, bool own) {
         case GameState::Running: {
             Acts out;
             if (parkPending_) append(&out, parkFailed(now, "error the game is closing"));
+            setEnding(true, &out);
             endMenus(own, &out);
             if (parked_) out.push_back(Act::log("a parked launch closes: thawed for its ladder"));
             parked_ = false;   // dropHolds thaws it: QUIT or SIGTERM must reach it
@@ -444,7 +454,10 @@ Acts StageCore::closeNow(Ms now, bool own) {
         case GameState::Ending: {
             Acts out;
             if (parkPending_) append(&out, parkFailed(now, "error the game is closing"));
-            if (ladder_.clean()) endMenus(own, &out);   // a kill needs nobody's leave
+            if (ladder_.clean()) {   // a kill needs nobody's leave
+                setEnding(true, &out);
+                endMenus(own, &out);
+            }
             parked_ = false;
             // cgroup.kill kills a frozen cgroup too; a program that is asked first must run to end itself.
             append(&out, runState_.dropHolds(ladder_.clean()));
@@ -467,7 +480,9 @@ Acts StageCore::closeKeep(Ms now) {
         exitStatus_ = kExitDone;
         return {Act::log("close keep: the game is ending itself; the next one starts once it has")};
     }
-    Acts out = runState_.dropHolds(true);
+    Acts out;
+    setEnding(true, &out);
+    append(&out, runState_.dropHolds(true));
     ladder_.hold(now, false);
     append(&out, ladder_.close(now));
     return out;
@@ -524,6 +539,7 @@ Acts StageCore::exitNow() {
         out.push_back(Act::setKey(kKeyGameDrawn, ""));
         if (setup_.bootMs > 0) out.push_back(Act::setKey(kKeyGameStartMs, ""));
     }
+    setEnding(false, &out);
     if (rescueActive_) {   // the stage stopped waiting for the rescue to exit
         rescueActive_ = false;
         out.push_back(Act::setKey(kKeyRescueActive, "0"));
@@ -609,6 +625,8 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
                 break;
             }
             a.acts = setRescueActive(v.arg == "1");
+            // Opened over a game that was asked to end: it would hold it in the gate (endMenus).
+            if (rescueActive_ && ladder_.waiting()) endMenus(false, &a.acts);
             break;
         case VerbKind::Path:
             if (state_ == GameState::Between) break;  // no game: nothing drew
