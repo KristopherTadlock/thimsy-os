@@ -720,8 +720,8 @@ void Session::loadDeviceFacts() {
 // AudioCard module (modules/AudioCard.h) chooses again on each change and publishes
 // sys.thimsy.audio.card; this choice is Nano's ALSA_CARD at its start. A plug-in or unplug at the
 // home starts Nano again (the DisplayRoute module, CU-DISP-OUT-3), so the card follows. The HDMI
-// card only while Docked shows Nano on the monitor (kKeyDisplayDocked, which the DisplayRoute
-// module sets): a TV with no picture gets no sound.
+// card only while Nano shows on the monitor, Docked (kKeyDisplayDocked, which the DisplayRoute module
+// sets) or as Dual Screen's main screen: a TV with no picture gets no sound.
 std::string Session::chooseAudioCard() {
     AudioRoute r = chooseAudioRoute(audioCards_, readAudioFacts(*store_, sysfs_, audioCards_));
     log("sound for Nano: card " + r.card + " (" + r.why + ")");

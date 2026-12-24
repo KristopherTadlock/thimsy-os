@@ -143,7 +143,9 @@ TODO items). Nothing on the device reads or writes a BL31.
   is `audio.hdmi_card_index` 0 in both files: External Display > Audio Output
   gives Nano that card while HDMI is connected (`thimsy-session`, W38-audio).
   `audio.hdmi_card` (its id) is left out until the same Phase 0 check reads
-  it; set it then, and the session also checks the id. Mainline names
+  it; set it then, and the session also checks the id. A USB sound card never
+  gets number 0 or 1 (`snd_usb_audio.index` in `tools/fit.py`'s bootargs), so
+  one that is plugged in at power-on does not move these two. Mainline names
   the output selector `Playback Path` with values including `OFF`, `SPK`,
   `HP`, `HP_NO_MIC`, `SPK_HP` *(from ROCKNIX's RK3566 quirks and the driver;
   check on the unit)*.

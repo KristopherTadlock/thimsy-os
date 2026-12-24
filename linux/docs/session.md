@@ -342,18 +342,22 @@ Each time the session starts Nano it chooses Nano's `ALSA_CARD` (`core/AudioRout
   `audio.card_index` (0 without one).
 - Otherwise (`monitor`, the default, unset, or any other value, as on Android): the HDMI card,
   `audio.hdmi_card_index`, when a `/sys/class/drm/card*-HDMI-*/status` reads `connected`,
-  `sys.thimsy.display.docked` reads `1` (Nano's picture is on the monitor) and
+  the monitor has the picture (`sys.thimsy.display.docked` reads `1`, or it is Dual Screen's main
+  screen: `sys.gammaos.display.main_now` reads `monitor`) and
   `/proc/asound/card<N>` exists (with the id `audio.hdmi_card` names, when it names one). Else the
   built-in card. A device.json without `audio.hdmi_card_index` always gets the built-in card.
   The `DisplayRoute` module sets `sys.thimsy.display.docked` (Docked output, below), so a TV gets
   the sound when it gets the picture, and not before (W38-audio-7, CU-DISP-OUT-10).
+  With the built-in screen as Dual Screen's main screen the sound stays on the handheld: the monitor
+  is dark beside a game until the Quick Menu opens there (CU-DUAL-12), and HDMI carries no sound
+  without a picture.
 - The value is trimmed first, as Android's `value.trim()`: ` speakers` is Built-in Speakers too.
 
 The `AudioCard` module (AUDIO-ROUTE, `src/modules/AudioCard.h`, `DECISIONS.md` CU-AUDIO-ROUTE;
 written, uncompiled) makes the card follow a change while the system runs:
 
-- It chooses the card again with the same rule when `persist.gammaos.display.audio` or
-  `sys.thimsy.display.docked` changes, 300 ms after a `drm` or `sound` uevent (an HDMI plug, an HDMI
+- It chooses the card again with the same rule when `persist.gammaos.display.audio`,
+  `sys.thimsy.display.docked` or `sys.gammaos.display.main_now` changes, 300 ms after a `drm` or `sound` uevent (an HDMI plug, an HDMI
   sound card registering; a burst is read once), at each Nano start and at each launch, and writes
   `sys.thimsy.audio.card` when the choice changes (`AudioCard: card N (why), after <what>` in the
   log).
