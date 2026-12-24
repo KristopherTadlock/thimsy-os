@@ -540,6 +540,15 @@ TEST(ShadeBundle, TablesTheCallerGaveAreLimits) {
     std::string err;
     EXPECT_EQ(SB_PARSE_FAIL, parse(text, &small, &err));
     EXPECT_NE(std::string::npos, err.find("too many binds"));
+    // thimsy-shaderc reads each manifest back into tables of just its size before it publishes the
+    // bundle, so an exact fit is read; one param slot fewer is not.
+    const int params = good.m->param_count, binds = good.m->bind_count;
+    Tables exact(params, binds);
+    ASSERT_EQ(SB_PARSE_OK, parse(text, &exact, &err)) << err;
+    expectSameManifest(good.m.get(), exact.m.get());
+    Tables fewer(params - 1, binds);
+    EXPECT_EQ(SB_PARSE_FAIL, parse(text, &fewer, &err));
+    EXPECT_NE(std::string::npos, err.find("too many params"));
     Tables none(1, 0);
     EXPECT_EQ(SB_PARSE_FAIL, parse(text, &none, &err));
 }
