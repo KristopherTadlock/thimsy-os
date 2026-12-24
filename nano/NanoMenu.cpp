@@ -2575,6 +2575,9 @@ bool NanoMenu::threadLoop() {
                 // overlay-hidden branch sends the step and turns identify off) would not run again until
                 // the next raise (NM-4). Two flag tests while nothing is pending.
                 if (mExtPadStep.active || mExtPadsIdentifyOn) extPadsTick();
+                // A playlist's file written after the menu was closed: recorded now, as this process ends
+                // without a last save (SIGTERM), and the next Nano would make the change a second time.
+                if (!musicWriterIdle()) musicWriterTick();
                 // Parked behind a foreground app: the overlay renders nothing here, so
                 // release its mlockall pin (~122MB) and let those idle pages swap to zram
                 // for the running game (this is the single biggest RAM lever for in-game

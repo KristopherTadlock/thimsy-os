@@ -4965,6 +4965,7 @@ private:
         uint64_t editSeq = 0;             // the last change's number (mMusicEditSeq), 0 = none since the load
         bool saveFailed = false;          // the .m3u did not take them at the last try
         bool saveTold = false;            // the player has been shown that (kept in nano_music.json)
+        bool deleting = false;            // in mMusicDeleting
     };
     struct MusicLibrary {                 // what nano_music.json holds
         std::vector<std::string> folders;
@@ -4991,6 +4992,9 @@ private:
     uint64_t mMusicEditSeq = 0;            // counts the changes to .m3u playlists
     uint64_t mMusicScanEditSeq = 0;        // its value when the scan began whose results wait above
     std::map<std::string, uint64_t> mMusicDeleted;   // .m3u playlists deleted since: a scan may have read them
+    std::vector<MusicPlaylist> mMusicDeleting;       // whose file is being deleted: out of the menu, but in
+                                                     // nano_music.json until the file is gone
+    std::set<std::string> mMusicDeleteUnsure;        // .m3u paths Nano ended on before it knew that
     // The library is written on one thread, the .m3u playlists on another: a share that has stopped
     // answering holds up the playlists only. What waits is replaced by a newer state, so many quick
     // changes make few writes. Each is made at its first write.
@@ -4998,7 +5002,7 @@ private:
         std::mutex mu;
         std::unique_ptr<MusicLibrary> library;
         std::map<std::string, std::vector<nanom3u::Edit>> m3u;   // by the file's path
-        std::map<std::string, uint64_t> written;                 // the last change that is in each file
+        std::map<std::string, nanom3u::Written> written;         // what each file has of the changes
     };
     std::shared_ptr<MusicWrites> mMusicWrites = std::make_shared<MusicWrites>();
     std::unique_ptr<nanost::Worker<int>> mMusicWriter;      // nano_music.json
@@ -5638,7 +5642,8 @@ private:
     bool musicRemoveFile(const std::string& path);   // delete one file, never a folder
     void musicPlaylistEdited(int plIdx, nanom3u::Edit edit);   // after a change to its files: save it, in its .m3u too
     void musicWriteM3u(const MusicPlaylist& pl);               // ask for its unsaved changes to be written
-    void musicM3uWritten(const std::string& m3uPath, bool ok);
+    void musicM3uWritten(const std::string& m3uPath);
+    void musicM3uDeleted(uint64_t seq, bool ok);               // seq: the delete's number, its playlist's editSeq
     void musicDeletePlaylist(int plIdx);   // erase a playlist (user JSON entry; m3u-derived also unlinks the .m3u) + save + rebuild
     // The audio engine instance (decode + AAudio + FFT). Lazy: init() on first Music
     // entry; open()/play() on first track play.

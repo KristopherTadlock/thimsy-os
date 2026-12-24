@@ -24,6 +24,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -33,10 +34,13 @@
 #include "nano_test_fs.h"
 
 using android::nanom3u::Edit;
+using android::nanom3u::layOver;
 using android::nanom3u::mergeScan;
+using android::nanom3u::modeWithout;
 using android::nanom3u::Playlist;
 using android::nanom3u::removeFile;
-using android::nanom3u::writeEdits;
+using android::nanom3u::settle;
+using android::nanom3u::Written;
 
 namespace {
 
@@ -70,6 +74,25 @@ std::string after(const std::string& text, const std::vector<Edit>& edits) {
     return list.text();
 }
 std::string song(const char* name) { return std::string(kCard) + name; }
+
+// writeEdits, for changes the file can hold all of.
+int writeEdits(const std::string& path, const std::vector<Edit>& edits,
+               const std::function<void()>& beforeCheck = nullptr) {
+    std::vector<Edit> left;
+    const int err = android::nanom3u::writeEdits(path, edits, &left, beforeCheck);
+    EXPECT_TRUE(left.empty());
+    return err;
+}
+// The changes with their numbers, from `first` on.
+std::vector<Edit> numbered(uint64_t first, std::vector<Edit> edits) {
+    for (Edit& e : edits) e.seq = first++;
+    return edits;
+}
+std::vector<uint64_t> numbersOf(const std::vector<Edit>& edits) {
+    std::vector<uint64_t> out;
+    for (const Edit& e : edits) out.push_back(e.seq);
+    return out;
+}
 
 std::string slurp(const std::string& path) {
     std::string s;
@@ -182,6 +205,88 @@ TEST(M3u, TwoSongsChangePlacesWithTheirLines) {
     EXPECT_EQ("a.mp3\n", after("a.mp3\n", {moved(song("a.mp3"), song("b.mp3"), 1)}));
 }
 
+TEST(M3u, WhatNamesASongTheFileCannotHoldIsLeftUntilTheSongIsRemoved) {
+    const std::string odd = song("AC\\DC.mp3");
+    const std::vector<Edit> edits = numbered(
+        1, {add(odd), moved(odd, song("b.mp3"), -1), moved(song("a.mp3"), odd, 1), removed(song("c.mp3"))});
+    Playlist list("a.mp3\nb.mp3\nc.mp3\n", kList);
+    const std::vector<Edit> left = list.applyAll(edits);
+    EXPECT_EQ((std::vector<uint64_t>{1, 2, 3}), numbersOf(left));
+    EXPECT_EQ("a.mp3\nb.mp3\n", list.text());
+
+    std::vector<Edit> more = edits;
+    more.push_back(removed(odd));
+    Playlist again("a.mp3\nb.mp3\nc.mp3\n", kList);
+    EXPECT_TRUE(again.applyAll(more).empty());
+}
+
+TEST(M3u, ASongTheFileCannotHoldIsShownInItsPlace) {
+    const std::string odd = song("AC\\DC.mp3"), a = song("a.mp3"), b = song("b.mp3");
+    std::vector<std::string> files = {a, b};
+    layOver(&files, {add(odd)});
+    EXPECT_EQ((std::vector<std::string>{a, b, odd}), files);
+    layOver(&files, {add(odd), moved(odd, b, -1)});
+    EXPECT_EQ((std::vector<std::string>{a, odd, b}), files);
+    layOver(&files, {add(odd), moved(a, odd, 1)});   // a moved down past it
+    EXPECT_EQ((std::vector<std::string>{odd, a, b}), files);
+    // The file's own songs changed places since: they stay as the file has them.
+    files = {b, a};
+    layOver(&files, {add(odd), moved(odd, b, -1), moved(odd, a, -1)});
+    EXPECT_EQ((std::vector<std::string>{odd, b, a}), files);
+}
+
+TEST(M3uWritten, ATurnWithNothingToDoDoesNotHideAFailure) {
+    // Five quick moves on a share that may only be read: turn 1 has change 1, turn 2 all, 3 to 5 nothing.
+    List list = listOf("/m/mix.m3u", {});
+    list.unsaved = numbered(1, {add("/m/1"), add("/m/2"), add("/m/3"), add("/m/4"), add("/m/5")});
+    Written w;
+    w.tried({list.unsaved[0]}, EACCES, {});
+    EXPECT_FALSE(settle(&list, w));
+    w.tried(list.unsaved, EACCES, {});
+    for (int turn = 2; turn <= 5; turn++) {
+        EXPECT_FALSE(settle(&list, w));
+        EXPECT_TRUE(list.saveFailed) << turn;
+    }
+    EXPECT_EQ(5u, list.unsaved.size());
+    // The share may be written again.
+    list.saveTold = true;
+    w.tried(list.unsaved, 0, {});
+    EXPECT_TRUE(settle(&list, w));
+    EXPECT_TRUE(list.unsaved.empty());
+    EXPECT_FALSE(list.saveFailed || list.saveTold);
+}
+
+TEST(M3uWritten, OnlyWhatTheFileCannotHoldIsMadeAgain) {
+    List list = listOf("/m/mix.m3u", {});
+    list.unsaved = numbered(1, {add("/m/AC\\DC"), removed("/m/b")});
+    Written w;
+    w.tried(list.unsaved, 0, {list.unsaved[0]});
+    EXPECT_TRUE(settle(&list, w));
+    EXPECT_EQ(std::vector<uint64_t>{1}, numbersOf(list.unsaved));   // b may come back into the file
+    EXPECT_TRUE(list.saveFailed);
+    // The song is removed again: nothing is left.
+    Edit gone = removed("/m/AC\\DC");
+    gone.seq = 3;
+    list.unsaved.push_back(gone);
+    std::vector<Edit> turn = list.unsaved;
+    w.dropWritten(&turn);
+    EXPECT_EQ((std::vector<uint64_t>{1, 3}), numbersOf(turn));
+    w.tried(turn, 0, {});
+    EXPECT_TRUE(settle(&list, w));
+    EXPECT_TRUE(list.unsaved.empty());
+    EXPECT_FALSE(list.saveFailed);
+}
+
+TEST(M3uWritten, AChangeMadeSinceTheWriteWaits) {
+    List list = listOf("/m/mix.m3u", {});
+    list.unsaved = numbered(1, {add("/m/1"), add("/m/2")});
+    Written w;
+    w.tried({list.unsaved[0]}, 0, {});
+    EXPECT_TRUE(settle(&list, w));
+    EXPECT_EQ(std::vector<uint64_t>{2}, numbersOf(list.unsaved));
+    EXPECT_FALSE(list.saveFailed);
+}
+
 TEST(M3uFile, ChangesTheFileAsItIsNow) {
     const nanotest::TempDir dir("m3u");
     const std::string list = dir / "mix.m3u";
@@ -241,8 +346,18 @@ TEST(M3uFile, OneChangeTheFileCannotHoldDoesNotStopTheOthers) {
     const nanotest::TempDir dir("m3u");
     const std::string list = dir / "mix.m3u";
     put(list, "a.mp3\n");
-    EXPECT_EQ(EINVAL, writeEdits(list, {add(dir / "two\nlines.mp3"), add(dir / "b.mp3")}));
+    std::vector<Edit> left;
+    EXPECT_EQ(0, android::nanom3u::writeEdits(
+                     list, numbered(1, {add(dir / "two\nlines.mp3"), add(dir / "b.mp3")}), &left));
     EXPECT_EQ("a.mp3\nb.mp3\n", slurp(list));
+    EXPECT_EQ(std::vector<uint64_t>{1}, numbersOf(left));
+}
+
+TEST(M3uFile, AnOwnerThatCannotBeKeptCanStillWriteTheFile) {
+    EXPECT_EQ(0664u, (unsigned)modeWithout(0100644, false, true));   // through the group they share
+    EXPECT_EQ(0646u, (unsigned)modeWithout(0100644, false, false));  // or as anybody
+    EXPECT_EQ(0644u, (unsigned)modeWithout(0100640, true, false));   // the old group reads it still
+    EXPECT_EQ(0640u, (unsigned)modeWithout(0100640, true, true));
 }
 
 TEST(M3uFile, WhatAnotherProgramWritesWhileTheNewFileGoesToTheDiskStays) {

@@ -57,12 +57,19 @@ inline int readFile(const std::string& path, std::string* text, struct stat* st,
     return err;
 }
 
+// The mode of a file whose owner or group could not be kept: who had the old one as its owner or through
+// its group reads and writes the new one through its group, or else as anybody.
+inline mode_t modeWithout(mode_t was, bool ownerKept, bool groupKept) {
+    const mode_t lost = (ownerKept ? 0u : (was >> 6) & 06u) | (groupKept ? 0u : (was >> 3) & 06u);
+    return (was & 0777) | (groupKept ? lost << 3 : lost);
+}
+
 // Makes the changes in the file as it is now, not as the last scan saw it. The old file stays until the
 // new one is whole and on the disk; the new one has its owner and mode, and a link to a playlist stays a
-// link. 0, also when there was nothing to change, or the errno: EINVAL when the file cannot hold one of
-// the changes (the others are in it), else with the file as it was. beforeCheck is for the tests: what
-// another program does while the new file goes to the disk.
-inline int writeEdits(const std::string& path, const std::vector<Edit>& edits,
+// link. 0, also when there was nothing to change, or the errno, with the file as it was. *left: the
+// changes the file cannot hold, which do not keep the others out of it. beforeCheck is for the tests:
+// what another program does while the new file goes to the disk.
+inline int writeEdits(const std::string& path, const std::vector<Edit>& edits, std::vector<Edit>* left,
                       const std::function<void()>& beforeCheck = nullptr) {
     for (int tries = 0; tries < 3; tries++) {
         std::string text, real;
@@ -70,18 +77,21 @@ inline int writeEdits(const std::string& path, const std::vector<Edit>& edits,
         if (const int err = readFile(path, &text, &was, &real)) return err;
         if (real.empty()) return EIO;
         Playlist list(text, path);
-        int left = 0;   // one the file cannot hold does not keep the others out of it
-        for (const Edit& e : edits) if (!list.apply(e)) left = EINVAL;
+        *left = list.applyAll(edits);
         const std::string now = list.text();
-        if (now == text) return left;
+        if (now == text) return 0;
 
         nanoshared::NewFile f(real, was.st_mode & 0777);
         if (!f.ok()) return errno;
         struct stat made;
         if (fstat(f.fd(), &made) != 0) return errno;
-        // Another owner would lock out the program that made the playlist.
-        if ((made.st_uid != was.st_uid || made.st_gid != was.st_gid) && fchown(f.fd(), was.st_uid, was.st_gid) != 0)
-            return errno;
+        // Another owner would lock out the program that made the playlist. Without root (Linux) no file can
+        // be given away, and an NFS share shows the server's owners: the mode lets the old one in then.
+        if ((made.st_uid != was.st_uid || made.st_gid != was.st_gid) && fchown(f.fd(), was.st_uid, was.st_gid) != 0) {
+            if (errno != EPERM || geteuid() == 0) return errno;
+            const bool group = made.st_gid == was.st_gid || fchown(f.fd(), (uid_t)-1, was.st_gid) == 0;
+            if (fchmod(f.fd(), modeWithout(was.st_mode, made.st_uid == was.st_uid, group)) != 0) return errno;
+        }
         // To the disk before the look at the old file: on a slow card or a share that takes seconds, and
         // only the rename may come between the look and the new file.
         if (!f.write(now) || fsync(f.fd()) != 0) return errno != 0 ? errno : EIO;
@@ -91,7 +101,7 @@ inline int writeEdits(const std::string& path, const std::vector<Edit>& edits,
         if (cur.st_size != was.st_size || cur.st_mtim.tv_sec != was.st_mtim.tv_sec ||
             cur.st_mtim.tv_nsec != was.st_mtim.tv_nsec)
             continue;   // another program wrote it meanwhile: its changes count too
-        return f.commit(false, true) ? left : (errno != 0 ? errno : EIO);
+        return f.commit(false, true) ? 0 : (errno != 0 ? errno : EIO);
     }
     return EBUSY;
 }

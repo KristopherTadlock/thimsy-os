@@ -126,6 +126,28 @@ public:
         return true;
     }
 
+    // Makes the changes one after another and gives the ones the file cannot hold: a song whose name it
+    // cannot, and the moves that name such a song. They are over when that song is removed again.
+    std::vector<Edit> applyAll(const std::vector<Edit>& edits) {
+        std::vector<Edit> left;
+        for (const Edit& e : edits) {
+            const bool held = apply(e);
+            if (e.kind == Edit::Kind::Remove)
+                left.erase(std::remove_if(left.begin(), left.end(), [&e](const Edit& l) {
+                    return l.file == e.file || (l.kind == Edit::Kind::Move && l.other == e.file);
+                }), left.end());
+            else if (!held || (e.kind == Edit::Kind::Move && (isAdded(left, e.file) || isAdded(left, e.other))))
+                left.push_back(e);
+        }
+        return left;
+    }
+
+    // Whether these changes add the song.
+    static bool isAdded(const std::vector<Edit>& edits, const std::string& file) {
+        return std::any_of(edits.begin(), edits.end(),
+                           [&file](const Edit& e) { return e.kind == Edit::Kind::Add && e.file == file; });
+    }
+
     std::string text() const {
         std::string out = mBom ? "\xEF\xBB\xBF" : "";
         // Without a line it would be an empty file, which no scan takes for a playlist.
@@ -234,6 +256,60 @@ private:
     bool mBom = false;
     bool mLastHasEol = true;
 };
+
+// Shows the changes a file cannot hold (applyAll) over the list of its entries. The songs it does not have
+// go to their places; the file's own keep their order.
+inline void layOver(std::vector<std::string>* files, const std::vector<Edit>& left) {
+    for (const Edit& e : left) {
+        const auto at = std::find(files->begin(), files->end(), e.file);
+        if (e.kind == Edit::Kind::Add) {
+            if (at == files->end()) files->push_back(e.file);
+            continue;
+        }
+        const auto with = std::find(files->begin(), files->end(), e.other);
+        if (at == files->end() || with == files->end() || (e.dir < 0) == (at < with)) continue;
+        // On the wrong side: the one the file does not have moves past the other.
+        const bool own = Playlist::isAdded(left, e.file);
+        const std::string song = own ? e.file : e.other, past = own ? e.other : e.file;
+        const bool before = own == (e.dir < 0);
+        files->erase(own ? at : with);
+        files->insert(std::find(files->begin(), files->end(), past) + (before ? 0 : 1), song);
+    }
+}
+
+// How far one playlist's file has the changes made to it.
+struct Written {
+    uint64_t upTo = 0;            // the last change it was written with
+    std::vector<uint64_t> left;   // the ones up to there that it cannot hold
+    bool failed = false;          // the last try left it as it was
+
+    // Takes out the changes that are in the file.
+    void dropWritten(std::vector<Edit>* edits) const {
+        edits->erase(std::remove_if(edits->begin(), edits->end(), [this](const Edit& e) {
+            return e.seq <= upTo && std::find(left.begin(), left.end(), e.seq) == left.end();
+        }), edits->end());
+    }
+    // A try to write these (not none), with writeEdits' answer.
+    void tried(const std::vector<Edit>& edits, int err, const std::vector<Edit>& notHeld) {
+        failed = err != 0;
+        if (failed) return;
+        upTo = std::max(upTo, edits.back().seq);
+        left.clear();
+        for (const Edit& e : notHeld) left.push_back(e.seq);
+    }
+};
+
+// Takes over into the playlist what its file has now. True when it has more than the playlist knew.
+// Several changes can wait behind one slow write; the turns that then find nothing to do say nothing
+// about the file, so the last real try counts.
+template <typename P>
+bool settle(P* p, const Written& w) {
+    const size_t before = p->unsaved.size();
+    w.dropWritten(&p->unsaved);
+    p->saveFailed = !p->unsaved.empty() && (w.failed || !w.left.empty());
+    if (p->unsaved.empty()) p->saveTold = false;
+    return p->unsaved.size() != before;
+}
 
 // Puts what a scan found in the .m3u files in the place of the playlists it is to replace. Kept as they
 // are: the ones made in Nano, one the player changed since the scan began (scanSeq, as Edit::seq counts),

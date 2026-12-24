@@ -64,7 +64,7 @@ reload, mirror `nano_systems.json`):
 { "version":1,
   "folders":[ "<abs path>" ],
   "tracks":[ {"file","n","a","st","dur","codec","album","mtime","track"} ],
-  "playlists":[ {"name","files":[ "<file>" ],"m3u","m3uChanges":[ {"kind","file","other","dir"} ],"m3uTold"} ] }
+  "playlists":[ {"name","files":[ "<file>" ],"m3u","m3uChanges":[ {"kind","file","other","dir"} ],"m3uTold","m3uDeleting"} ] }
 ```
 The library is written on a thread of its own (`mMusicWriter`), the newest state last, and the `.m3u`
 files on another (`mMusicM3uWriter`): a share that has stopped answering never holds up the library.
@@ -77,8 +77,15 @@ removed or moved in Nano is changed in that file (`NanoM3u.h`, `NanoM3uFile.h`):
 renamed. `"m3uChanges"` holds the changes the file does not have yet. When it cannot be written (a
 read-only card or share) they stay there, the player is told once in a dialog (after Now Playing, another
 dialog or a game; then `"m3uTold"`), each scan lays them over the file's list, and the next change or scan
-tries to write them again. Deleting such a playlist deletes the file, on the same thread, so after a write
-that runs; the question names it, and a playlist whose file cannot be deleted comes back.
+tries to write them again. A change the format cannot hold (a song with a line break or a backslash in its
+name) is the only one that stays there when the file could be written; the song is shown in Nano only.
+Where Nano is not root (Linux) and the file has another owner (an NFS share), the new file is Nano's, and
+its mode lets the old owner write it.
+
+Deleting such a playlist deletes the file, on the same thread, so after a write that runs; the question
+names it, and a playlist whose file cannot be deleted comes back. Until the file is gone the library keeps
+the playlist with `"m3uDeleting"`: a Nano that ended before it knew shows it again at the next start, and
+says that the delete failed if the scan finds the file. It does not delete by itself a second time.
 
 ## Lazy-load
 - Nothing at boot. `musicEnsureLoaded()` (guarded) runs on first Music entry: parse
