@@ -148,6 +148,10 @@ std::string discLabel(const std::string& path) {
     return stem(path);
 }
 
+bool namesAFile(const Disc& disc) {
+    return disc.line.find_first_of("|#") == std::string::npos;
+}
+
 std::vector<Disc> parsePlaylist(const std::string& text, const std::string& m3uPath) {
     std::vector<Disc> out;
     const std::string folder = folderOf(m3uPath);

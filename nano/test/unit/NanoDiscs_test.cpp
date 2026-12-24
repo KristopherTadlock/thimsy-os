@@ -808,3 +808,23 @@ TEST(Discs, AReplacedStatesThumbnailGoesWithIt) {
     EXPECT_EQ(readFile(a), "new state");
     EXPECT_FALSE(exists(a + ".png"));
 }
+
+// Two discs of one file name, one of them in a folder below the playlist's: each keeps its own path when the
+// disc index file spells their storage another way.
+TEST(Discs, ADiscInAFolderBelowKeepsItsPath) {
+    const auto discs = nanodiscs::parsePlaylist("G.chd\nsub/G.chd\n", "/sdcard/ROMs/psx/G.m3u");
+    const std::string seen = nanodiscs::ldciText(1, "/storage/emulated/0/ROMs/psx/sub/G.chd");
+    EXPECT_EQ(nanodiscs::ldciImagePath(seen, discs, 0), "/storage/emulated/0/ROMs/psx/G.chd");
+    EXPECT_EQ(nanodiscs::ldciImagePath(seen, discs, 1), "/storage/emulated/0/ROMs/psx/sub/G.chd");
+}
+
+// Only a line that is a file's name says that its disc is missing: a label or an archive's member is the core's.
+TEST(Discs, ALineWithALabelIsForTheCore) {
+    const auto discs = nanodiscs::parsePlaylist("G (Disk 1).adf\nG (Disk 2).adf|Save disk\nG.zip#disk3.adf\n"
+                                                "discs/G (Disc 4).chd\n", "/sdcard/ROMs/amiga/G.m3u");
+    ASSERT_EQ(discs.size(), 4u);
+    EXPECT_TRUE(nanodiscs::namesAFile(discs[0]));
+    EXPECT_FALSE(nanodiscs::namesAFile(discs[1]));
+    EXPECT_FALSE(nanodiscs::namesAFile(discs[2]));
+    EXPECT_TRUE(nanodiscs::namesAFile(discs[3]));
+}
