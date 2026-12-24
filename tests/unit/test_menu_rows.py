@@ -1,6 +1,8 @@
-"""Every row of the home menu's own table (nano/NanoMenuPS3Data.h) does something when A is pressed. A row is
-known by its English name alone, so a renamed or new row without code behind it still builds, and then does
-nothing or opens "This feature is not yet implemented.", as System Settings > Storage did on both platforms.
+"""Every row of the home menu's own table (nano/NanoMenuPS3Data.h) has a setting, a branch or a page behind it.
+A row is known by its English name alone, so a renamed or new row without code behind it still builds, and then
+does nothing or opens "This feature is not yet implemented.", as System Settings > Storage did on both platforms.
+What a page's answers do is not checked: on Android, Yes on Restore Default Settings only closes the page until
+the check on the Cube (CU-SEAM-SYS-10).
 
 The menu needs the Android tree to build, so the table and what answers each row are read from the source.
 """
