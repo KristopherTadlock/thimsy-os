@@ -66,7 +66,8 @@ const char* updatePackageDir();
 
 // Makes the chosen file safe to confirm and install (worker thread; blocks for as long as it
 // takes, polling cancelled). Android unpacks it into updatePackageDir(); Linux reads its manifest
-// and writes updatePackageDir()'s manifest.json. On anything but Ok the folder is left empty.
+// and writes updatePackageDir()'s manifest.json. On anything but Ok the folder is left empty; Invalid
+// may come with the sentence to show (OtaUnpackStatus::error).
 nano::OtaUnpackStatus updatePrepare(const std::string& file, const std::function<bool()>& cancelled,
                                     const std::function<void(int)>& progress);
 // Empties updatePackageDir() (a worker thread; NanoMenuOta.cpp serialises it with updatePrepare).

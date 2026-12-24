@@ -174,6 +174,11 @@ long long monotonicMs() {
 }
 
 std::atomic<long long> gQueuedAtMs{-1};
+std::atomic<bool> gOtherWriting{false};   // the last updateStage was refused for otherBeingWritten
+
+// A path as sys.gammaos.ota.package holds it. One longer than a key holds (91 bytes) is left out: the
+// session then reads the prepared folder's "source" (linux/docs/update.md, "Nano's side").
+std::string packageKeyFor(const std::string& file) { return file.size() <= 91 ? file : std::string(); }
 
 // The images a manifest names, in the card's order, with what the confirm calls each.
 struct ImageName {
@@ -274,13 +279,20 @@ std::string confirmJson(const std::map<std::string, std::string>& kv) {
 }
 
 nano::OtaUnpackResult prepare(const std::string& file, const std::string& dir, const std::string& device,
-                              const std::string& family) {
+                              const std::string& family, std::string* reason) {
+    if (reason) reason->clear();
     clearDir(dir);
     const std::string identity = fileIdentity(file);   // before the manifest: a change while it is read counts
     std::map<std::string, std::string> kv;
     std::string err;
     if (!readManifest(file, &kv, &err)) {
         ALOGW("%s: %s", file.c_str(), err.c_str());
+        return nano::OtaUnpackResult::Invalid;
+    }
+    // What thimsy-update would refuse after the confirm for a reason a person can act on is said now.
+    if ((!kv["format"].empty() && kv["format"] != "1") || (!kv["signature"].empty() && kv["signature"] != "none")) {
+        ALOGW("%s: format %s, signature %s: not known here", file.c_str(), kv["format"].c_str(), kv["signature"].c_str());
+        if (reason) *reason = "signature";
         return nano::OtaUnpackResult::Invalid;
     }
     if (kv["format"] != "1" || kv["version"].empty() || kv["image.boot.file"].empty() || kv["image.root.file"].empty()) {
@@ -290,6 +302,7 @@ nano::OtaUnpackResult prepare(const std::string& file, const std::string& dir, c
     if (device.empty() || kv["device"] != device || kv["family"] != family) {
         ALOGW("%s: for %s (%s), this unit is %s (%s)", file.c_str(), kv["device"].c_str(), kv["family"].c_str(),
               device.c_str(), family.c_str());
+        if (reason) *reason = "device";
         return nano::OtaUnpackResult::Invalid;
     }
     if (mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST) {
@@ -310,6 +323,12 @@ std::string preparedSource(const std::string& dir) { return lineOf(dir + "/sourc
 bool sourceChanged(const std::string& dir) {
     const std::string now = fileIdentity(preparedSource(dir));
     return !now.empty() && now != lineOf(dir + "/source", 1);
+}
+
+bool otherBeingWritten(const std::string& state, const std::string& package, const std::string& file) {
+    if (state != "checking" && state != "writing" && state != "verifying") return false;
+    const std::string key = packageKeyFor(file);
+    return key.empty() || key != package;   // a path the key cannot hold cannot be compared
 }
 
 nanoseam::UpdateStageState stageState(const std::string& state, const std::string& progress, long long queuedForMs,
@@ -404,7 +423,9 @@ nano::OtaUnpackStatus updatePrepare(const std::string& file, const std::function
         return st;
     }
     if (progress) progress(0);
-    st.result = prepare(file, kPackageDir, getProp("ro.thimsy.device.id"), getProp("ro.thimsy.family"));
+    std::string reason;
+    st.result = prepare(file, kPackageDir, getProp("ro.thimsy.device.id"), getProp("ro.thimsy.family"), &reason);
+    if (!reason.empty()) st.error = reasonText(reason);
     if (st.result == nano::OtaUnpackResult::Ok && progress) progress(100);
     return st;
 }
@@ -425,6 +446,7 @@ bool updateDownload(const nano::OtaUpdateInfo&, const std::function<void(int, co
 const char* updateDownloadedPackage() { return kPackageDir; }
 
 void updateStage(const char* /*theme*/, const char* package) {
+    gOtherWriting.store(false);
     // The prepared folder names the file; a path that is not a folder is the file itself.
     std::string file = package ? package : "";
     if (file == kPackageDir) {
@@ -437,18 +459,29 @@ void updateStage(const char* /*theme*/, const char* package) {
             return;
         }
     }
+    // A Nano that ended while an update was being written comes back to the home, and the writing goes
+    // on. The session takes no second file then, and the first one's progress and "ready" would pass for
+    // this one's: the device would restart into a version nobody confirmed here. The same file again
+    // just shows how far it is. The running update keeps its keys.
+    if (otherBeingWritten(getProp(kStateKey), getProp(kPackageKey), file)) {
+        gOtherWriting.store(true);
+        ALOGW("another update is being written: %s is not installed", file.c_str());
+        return;
+    }
     gQueuedAtMs.store(monotonicMs());
     property_set(kStateKey, "queued");
     property_set(kProgressKey, "0");
-    // A path longer than a key holds (91 bytes) is left out: the session then reads the prepared
-    // folder's "source" (linux/docs/update.md, "Nano's side").
-    property_set(kPackageKey, file.size() <= 91 ? file.c_str() : "");
+    property_set(kPackageKey, packageKeyFor(file).c_str());
     // Last, as on Android: the control-key row turns it into the session's "update" request.
     property_set(kPrestageKey, "1");
     ALOGI("system update queued: %s", file.c_str());
 }
 
 UpdateStageState updateStageState(int* percent, std::string* error) {
+    if (gOtherWriting.load()) {
+        if (error) *error = reasonText("busy");
+        return UpdateStageState::Failed;
+    }
     const long long at = gQueuedAtMs.load();
     const long long waited = at < 0 ? 0 : monotonicMs() - at;
     return stageState(getProp(kStateKey), getProp(kProgressKey), waited, percent, error);

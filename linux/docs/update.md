@@ -47,7 +47,8 @@ three more GPT entries while it waits for its trial:
    time). Nothing is copied: an update file is hundreds of MiB and the data partition 256 MiB, and
    `thimsy-update` checks every image as it writes it, so what boots is what the file's manifest
    promised. (Android copies its zip into a private folder first, since its flasher reads the
-   package later.)
+   package later.) A file for another device, or of a format or signature scheme this system does not
+   know, is refused here with the reason's sentence (`device`, `signature`), before any confirm.
 3. **Install.** A file whose size or time is no longer the one in `source` is another file than the
    one confirmed: Nano shows `changed` and asks the session for nothing. Otherwise Nano writes
    `sys.gammaos.ota.package` (the file; empty when the path is longer than a key's 91 bytes),
@@ -55,7 +56,9 @@ three more GPT entries while it waits for its trial:
    control key turns that into the session request `update`. The Update module refuses a second
    request while an apply runs (the running apply keeps the state). It answers a path that is not
    an update file under `/storage`, or a missing file, with `failed:nofile`, and a request while the
-   last update is still being settled with `failed:busy`. Otherwise it runs
+   last update is still being settled with `failed:busy`. Nano asks for nothing either when the state
+   says that another file is being written (it ended meanwhile and was started again, and a second file
+   was chosen): it shows `busy`, and the running update keeps its keys. Otherwise it runs
    `thimsy-update apply <file>`. It:
    - checks the manifest again (device, family, `signature`), refuses a trial boot that is not yet
      the card's, an eMMC boot, a card that is not in the A/B layout, and an image larger than its
@@ -161,7 +164,7 @@ changed."
 | `signature` | it carries a signature scheme this updater does not know |
 | `nodisk`, `emmc` | no boot disk in `/run/thimsy/bootdisk`, or the system runs from eMMC |
 | `layout` | the card is not in the A/B layout, or entries 7 to 9 are in other use |
-| `busy` | a trial boot not yet committed, the running root in a spare half, or another `thimsy-update` writing the card; the Update module also refuses with `busy` while the boot's commit or settle still runs |
+| `busy` | a trial boot not yet committed, the running root in a spare half, or another `thimsy-update` writing the card; Nano's own while another file is being written; the Update module also refuses with `busy` while the boot's commit or settle still runs |
 | `space` | an image larger than its entry |
 | `io`, `readback` | a write failed, or a half reads back different |
 | `crashed` | the session's Update module: `thimsy-update` ended without a state of its own |

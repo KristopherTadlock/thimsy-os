@@ -61,15 +61,20 @@ std::string confirmJson(const std::map<std::string, std::string>& kv);
 
 // Reads file's manifest, checks it is format 1 for this device and family, and writes dir's
 // manifest.json and its "source" (the file's path, then its size and time). Invalid when it is
-// not; Failed when dir cannot be written.
+// not, with thimsy-update's reason in *reason ("" when the file cannot be read as an update file);
+// Failed when dir cannot be written.
 nano::OtaUnpackResult prepare(const std::string& file, const std::string& dir, const std::string& device,
-                              const std::string& family);
+                              const std::string& family, std::string* reason = nullptr);
 
 // The file the prepared folder names ("" when none).
 std::string preparedSource(const std::string& dir);
 // Whether another file is at that path now than when it was prepared (its size or time differs). False
 // when there is none: the session says that.
 bool sourceChanged(const std::string& dir);
+
+// Whether thimsy-update is writing another file than this one: state and package are
+// sys.thimsy.update.state and sys.gammaos.ota.package as they are before file is staged.
+bool otherBeingWritten(const std::string& state, const std::string& package, const std::string& file);
 
 // The install's progress from the session's keys. queuedForMs: how long ago Nano asked.
 nanoseam::UpdateStageState stageState(const std::string& state, const std::string& progress, long long queuedForMs,

@@ -99,6 +99,8 @@ struct OtaUnpackStatus {
     OtaUnpackResult result = OtaUnpackResult::Failed;
     uint64_t needBytes = 0;   // NoSpace: what the unpacked package needs
     uint64_t freeBytes = 0;   // NoSpace: what /data has
+    std::string error;        // Invalid: the sentence to show (in English), when the platform knows more
+                              // than that the package could not be read
 };
 
 // Unpack zip into kOtaPackageDir, replacing what is there. progress gets 0..100; cancelled is
