@@ -467,10 +467,12 @@ GLuint NanoMenu::ndsFrameTexAccented() {
 
 // Decode a PNG embedded in the binary (no file dependency) -> RGBA texture. Used for the
 // status-bar glyphs so they never depend on /data or /system being readable at render time.
+// monoWhite=true: they are white shapes tinted at draw, and their transparent pixels are black in the
+// file, which GL_LINEAR mixed into every edge: a dimmed icon got an outline darker than itself.
 GLuint NanoMenu::ndsLoadTexMem(const unsigned char* data, int len) {
     if (!data || len < 8) return 0;
     std::vector<uint8_t> px; int w = 0, h = 0;
-    if (!decodeRGBA(nullptr, data, len, &w, &h, &px, false)) return 0;
+    if (!decodeRGBA(nullptr, data, len, &w, &h, &px, true)) return 0;
     if (w < 2 || h < 2) return 0;
     return uploadRGBA(px.data(), w, h);
 }
