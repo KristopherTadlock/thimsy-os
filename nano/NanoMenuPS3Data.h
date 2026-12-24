@@ -453,7 +453,7 @@ static const Ps3DataItem kEqCrystCh[] = {
 };
 static const Ps3DataItem kEqLbpCh[] = {
   {"Bass Limiter",22,"Limit excessive bass to protect the speakers.","Off",1,nullptr,0},
-  {"Bass Threshold",22,"Level at which the bass limiter engages.","0.85",1,nullptr,0},
+  {"Bass Threshold",22,"Level at which the bass limiter engages. At 0 there may be almost no sound.","0.85",1,nullptr,0},
   {"Bass Attack",22,"How quickly the bass limiter responds (ms).","4",1,nullptr,0},
   {"Bass Release",22,"How quickly the bass limiter recovers (ms).","60",1,nullptr,0},
   {"Bass Frequency",22,"Crossover frequency for the bass limiter (Hz).","120",1,nullptr,0},
@@ -462,7 +462,7 @@ static const Ps3DataItem kEqMpCh[] = {
   {"Mid Protector",22,"Protect the midrange from distortion.","Off",1,nullptr,0},
   {"Mid High-Pass",22,"High-pass corner for the midrange protector (Hz).","200",1,nullptr,0},
   {"Mid Low-Pass",22,"Low-pass corner for the midrange protector (Hz).","6000",1,nullptr,0},
-  {"Mid Threshold",22,"Level at which the midrange protector engages.","0.90",1,nullptr,0},
+  {"Mid Threshold",22,"Level at which the midrange protector engages. At 0 there may be almost no sound.","0.90",1,nullptr,0},
   {"Mid Attack",22,"How quickly the midrange protector responds (ms).","3",1,nullptr,0},
   {"Mid Release",22,"How quickly the midrange protector recovers (ms).","80",1,nullptr,0},
 };
