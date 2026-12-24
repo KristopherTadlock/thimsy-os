@@ -412,10 +412,11 @@ bool poll(State* out) {
     // A monitor the session still names whose connector the DRM facts say is gone (the dock
     // removed while asleep, before the session's settle re-reads it): a ghost, and Dual Screen
     // is over (NanoDockState.h's shared rule; the session supplies the facts, Dock seam).
-    {
+    // Asked only with such a monitor wanted: facts() reads four properties, and this runs every frame.
+    if (want.on && !want.builtInPanel) {
         const nanoseam::dock::Facts f = nanoseam::dock::facts();
         const android::nanodock::WakeFacts wake{f.known, f.monitorNamed, f.monitorConnected};
-        if (want.on && !want.builtInPanel && android::nanodock::ghostMonitor(wake)) {
+        if (android::nanodock::ghostMonitor(wake)) {
             ALOGI("second screen: %s is named but not connected (a ghost): a single screen",
                   f.monitor.c_str());
             want.on = false;
@@ -434,7 +435,7 @@ bool poll(State* out) {
                          now.mainIsMonitor != sLast.mainIsMonitor || now.builtInPanel != sLast.builtInPanel;
     sLast = now;
     sHaveLast = true;
-    if (out) *out = now;
+    if (out && changed) *out = now;
     return changed;
 }
 
