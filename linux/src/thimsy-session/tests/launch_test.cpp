@@ -583,6 +583,28 @@ TEST(LaunchSpec, ParsesTheContract) {
     EXPECT_EQ(s.extra["rom"], "/storage/G/snes/a.sfc");
 }
 
+// An old rip on an ext4 drive or a network share can have a Latin-1 name. Nano lists it and writes the name
+// as it is; the game starts, comes back on another screen and stands in the parked list under those bytes.
+TEST(LaunchSpec, AFileNameThatIsNoUtf8Starts) {
+    const std::string rom = "/storage/G/gb/Pok\xe9mon.gb";
+    launch::Spec s;
+    std::string err;
+    ASSERT_TRUE(launch::parseSpec("{\"definition\": \"x\", \"argv\": [\"/a\", \"" + rom + "\"], \"rom\": \"" + rom + "\"}",
+                                  &s, &err)) << err;
+    ASSERT_EQ(s.argv.size(), 2u);
+    EXPECT_EQ(s.argv[1], rom);
+    EXPECT_EQ(s.rom, rom);
+    launch::moveSpec(&s, "HDMI-A-1");
+    launch::Spec back;
+    ASSERT_TRUE(launch::parseSpec(s.text, &back, &err)) << err;
+    EXPECT_EQ(back.output, "HDMI-A-1");
+    EXPECT_EQ(back.argv, s.argv);
+    std::vector<launch::ParkedEntry> parked(1);
+    parked[0].n = 1;
+    parked[0].rom = rom;
+    EXPECT_NE(launch::parkedJson(parked).find("\"" + rom + "\""), std::string::npos);
+}
+
 // The stage's ladder is the launch's close_grace_ms, 3 s more and the kill (thimsy-stage's Ladder.h).
 TEST(LaunchSpec, TheCloseWaitsFollowTheLaunchsGrace) {
     launch::Spec s;

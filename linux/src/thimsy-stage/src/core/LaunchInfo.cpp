@@ -46,7 +46,9 @@ std::string LaunchInfo::script() const {
 bool parseLaunchInfo(const std::string& text, LaunchInfo* out, std::string* err) {
     json::Value doc;
     std::string why;
-    if (!json::parse(text, &doc, &why)) return fail(err, "launch.json: " + why);
+    json::ParseOptions names;
+    names.anyBytes = true;   // a ROM's name is as the drive has it, not always UTF-8
+    if (!json::parse(text, &doc, &why, names)) return fail(err, "launch.json: " + why);
     if (!doc.isObject()) return fail(err, "launch.json: not an object");
     LaunchInfo info;
     if (!readString(doc, "definition", &info.definition, err)) return false;
