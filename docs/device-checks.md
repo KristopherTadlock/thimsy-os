@@ -143,6 +143,10 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Bluetooth headphones during a game (R-287).** Linux. Connect them in the middle of a game: the sound moves there and stays. Walk out of range: the speaker plays after 3 to 5 s; walk
+  back: the headphones again. Connect a second pair at another volume: it takes the sound at the volume that is set; switch it off: the first plays within about a second, at the
+  same set volume. Take a phone call on headphones connected to both: the speaker, then the headphones again. After 3 s of silence, how much of the first sound is lost. Sleep and
+  wake with headphones connected. Bluetooth off while playing: no wait of 2 s.
 - [ ] **Gamepad Settings on Linux (R-286).** Settings > Gamepad Settings opens, and Controllers lists its rows (it ended Nano before). Put the Disc Swap Button on Top and restart: it is
   still Top.
 - [ ] **Captured devices in the lists (R-286).** Android and Linux. Tick a USB keyboard in Devices to Capture, leave, open the list again: it is there, ticked. Untick it: the row stays under
