@@ -302321,10 +302321,10 @@ index 00000000000..03b2b26e47d
 +#endif
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder_test.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder_test.cpp
 new file mode 100644
-index 00000000000..aa050b4aa63
+index 00000000000..e9df1fd9f49
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder_test.cpp
-@@ -0,0 +1,1748 @@
+@@ -0,0 +1,1751 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -302482,6 +302482,9 @@ index 00000000000..aa050b4aa63
 +                continue;
 +            }
 +            if (pic.coarse) {
++                // Never a copy of the ring's own column: the shader draws each line once. A picture with
++                // copies of a ring line beside it, and its other lines hidden or cut off, can be read as a
++                // mirrored ring that ends there (seeds 30000635 and 30010273 without this check).
 +                if (x > 0 && px > 1 && (px & 7) && digitOf(p - 4) < 0) {
 +                    std::memcpy(p, p - 4, 4);
 +                } else {
