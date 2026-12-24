@@ -143,6 +143,9 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **A games drive on FAT32 or ext4 (R-277).** Linux, with a spare card and nothing on it that matters. Format the games drive as FAT32 on a PC, add a game, write the image again
+  with Etcher, start: the game is still there and `boot.log` says "keeping it as entry 6". The same with ext4. Then write the card with the installer, format the games drive as
+  ext4 on a Linux PC, copy a game on, write the image again with Etcher, start: the games drive is mounted and the game is listed.
 - [ ] **Scraping (R-276).** Pull the card in the middle of a scrape: it ends quickly and names the box art folder. Scrape to a card with less than 8 MB free: it says that there is
   not enough space. A wrong ScreenScraper password: it stops after about three games with the login message. Cut the Wi-Fi between a cover and its fan art and scrape again: only
   the missing picture is fetched. A device with 1 GB of RAM, more than 1000 games, videos and manuals on: it finishes. A game without pictures scraped under a wrong title: empty
