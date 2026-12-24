@@ -91,27 +91,31 @@ WALLPAPER_KEYS = frozenset("""
 # and states sit beside the ROM, one for every core and device, in any folder below the system folder;
 # the files and folders a core keeps itself sit there too. retroarch/saves/ and retroarch/states/ hold
 # only what RetroArch's own settings send there, in its own layout. The standalone emulators keep theirs
-# in their own shared folders.
-SAVE_EXT = r"\.(?:srm|rtc|sav|state\d*|state\.auto)"
+# in their own shared folders. .ldci is RetroArch's disc index file; a state can have its picture (.png).
+SAVE_EXT = r"\.(?:srm|rtc|sav|ldci|state(?:\d*|\.auto)(?:\.png)?)"
 BESIDE_ROM = re.compile(r"^ROMs/(?P<system>[^/]+)/(?P<folders>(?:[^/]+/)*)(?P<game>[^/]+)" + SAVE_EXT + "$")
 CORE_KEPT = re.compile(r"^ROMs/[^/]+/(?:[^/]+/)*(?:(?:opera|yabasanshiro|mame|fbneo|cdata)/(?:[^/]+/)*[^/]+"
                        r"|scd_[A-Za-z]+\.brm)$")
-SHARED_SAVES = re.compile(
-    r"^(?:emulator_config/retroarch/(?:saves|states)/(?:[^/]+/)*[^/]+$"
-    r"|emulator_config/ppsspp/PSP/(?:SAVEDATA|PPSSPP_STATE)/"
-    r"|emulator_config/scummvm/saves/)")
 
 # A set id (OA-55 Q8): <platform>-<serial>, <platform>-random-<hex>, or a collision id.
 SET_ID = r"[a-z0-9._-]+"
 
-# What a Linux visit may add to a card (LIBRARY-FORMAT.md 3, 4.13 to 4.26).
+# Where the BIOS installer puts files on the card on Linux (4.14): the {card} folders of the "bios"
+# blocks in mods/emulators/*.json.
+BIOS_DIRS = r"emulator_config/(?:retroarch/system|joey64/bios|ppsspp/PSP/flash0/font)"
+
+# What a Linux visit may add to a card (LIBRARY-FORMAT.md 3, 4.1 to 4.26).
 LINUX_MAY_ADD = re.compile(
-    r"^(?:ES-DE/nano/format\.json$"
+    r"^(?:ES-DE/nano/(?:format|systems|names|index)\.json$"
+    r"|ES-DE/nano/index\.json\.damaged-[0-9-]+$"
+    r"|ES-DE/settings/es_settings\.xml$"
+    r"|ES-DE/custom_systems/es_systems\.xml$"
     r"|emulator_config/card\.json$"
     r"|emulator_config/devices/linux-" + SET_ID + "/"
     r"|emulator_config/retroarch/(?:saves|states)/(?:[^/]+/)*[^/]+$"
     r"|emulator_config/ppsspp/PSP/(?:SAVEDATA|PPSSPP_STATE)/"
     r"|emulator_config/scummvm/saves/"
+    r"|" + BIOS_DIRS + "/"
     r"|ROMs/[^/]+/(?:[^/]+/)*[^/]+" + SAVE_EXT + "$"
     r"|ROMs/[^/]+/(?:[^/]+/)*(?:(?:opera|yabasanshiro|mame|fbneo|cdata)/(?:[^/]+/)*[^/]+|scd_[A-Za-z]+\.brm)$"
     r"|Thimsy/theme\.json$"
@@ -184,6 +188,11 @@ class Schemas(unittest.TestCase):
             for where, node in schema_nodes(load(name)):
                 with self.subTest(schema=name, at=where):
                     self.assertEqual(set(node) - known, set())
+
+    def test_every_reference_resolves(self):
+        for name in CARD_SCHEMAS:
+            with self.subTest(schema=name):
+                self.assertEqual(devicejson.unresolved_refs(load(name)), [])
 
     def test_shared_definitions_agree(self):
         seen = {}
@@ -425,6 +434,28 @@ class Vectors(unittest.TestCase):
                 self.assertRegex(rel, LINUX_MAY_ADD)
         self.assertTrue(any(SET_DIR.match(r) for r in added), "the visit made Linux's own set")
 
+    def test_no_file_the_card_had_is_gone(self):
+        before = {rel for rel, _p in files_under(ANDROID)}
+        self.assertEqual(before - {rel for rel, _p in files_under(LINUXW)}, set())
+
+    def test_what_linux_nano_writes_is_in_the_contract(self):
+        """Files today's code writes on a card that this visit did not need: a card without Nano's files,
+        a damaged scrape index, a game with several discs (NanoDiscs.h), a BIOS install."""
+        for rel in ("ES-DE/nano/systems.json", "ES-DE/nano/names.json", "ES-DE/nano/index.json",
+                    "ES-DE/nano/index.json.damaged-20261223-101500", "ES-DE/settings/es_settings.xml",
+                    "ES-DE/custom_systems/es_systems.xml", "ROMs/psx/Game.ldci",
+                    "ROMs/psx/Game.nano-disc2.state.auto", "ROMs/psx/Game.nano-prev.state.auto.png",
+                    "ROMs/psx/Game.nano-prev2.state.auto"):
+            with self.subTest(file=rel):
+                self.assertRegex(rel, LINUX_MAY_ADD)
+        folders = set()
+        for p in sorted((REPO / "mods" / "emulators").glob("*.json")):
+            folders |= set(re.findall(r'"dir": "\{card\}/([^"]+)"', p.read_text(encoding="utf-8")))
+        self.assertTrue(folders)
+        for folder in sorted(folders):
+            with self.subTest(bios=folder):
+                self.assertRegex(folder, "^" + BIOS_DIRS + "$")
+
     def test_no_retired_file_is_written(self):
         """OA-46, OA-47, OA-53, OA-55: no shared settings, no settings.ini, no systems.linux.json, no linux/
         folder, no save-family or per-core folder."""
@@ -612,8 +643,8 @@ class Vectors(unittest.TestCase):
             with self.subTest(game=path):
                 self.assertIn(path, lgames)
                 self.assertTrue(path.startswith("./"), "gamelist paths are relative")
-                for child in g:
-                    if child.tag in ("altemulator", "mainlineOnlyTag", "hidden", "favorite", "name"):
+                for child in g:   # every tag, but the two a play changes (test_play_stats_only_move_forward)
+                    if child.tag not in ("playcount", "lastplayed"):
                         self.assertEqual(lgames[path].findtext(child.tag), child.text, child.tag)
 
     def test_play_stats_only_move_forward(self):
@@ -665,6 +696,11 @@ class Vectors(unittest.TestCase):
         picks = card_json(LINUXW, "emulator_config/devices/linux-9c1d0e7a42b35f86/picks.json")
         emus = {i["game"] for i in card_json(LINUXW, "ES-DE/nano/emulators.json")["items"]}
         self.assertTrue(set(picks.get("games", {})) & emus)
+
+    def test_the_theme_keys_match_the_settings_table(self):
+        """tools/nano-tree/prefs.json marks the settings that go into theme.json with "card": "theme"."""
+        rows = json.loads((REPO / "tools/nano-tree/prefs.json").read_text(encoding="utf-8"))["rows"]
+        self.assertEqual({r["ini"] for r in rows if r.get("card") == "theme"}, set(THEME_KEYS))
 
     def test_theme_json_holds_only_theme_keys(self):
         """What this build writes to theme.json is the 31 theme keys and, for an image on the library card,

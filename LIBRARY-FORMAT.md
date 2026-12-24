@@ -224,7 +224,7 @@ Nothing in the layout is device specific except `devices/<id>/`: every device th
   - `CollectionSystemsCustom`: comma list of enabled custom collections.
   - `MediaDirectory`: cleared in store mode (the media is `<store>/downloaded_media`).
   - **The theme mirror** (OA-51, OA-55 Q4, plan §2.4): the theme set, `ThemeVariant`, `ThemeColorScheme` and `ThemeFontSize`, copied from `Thimsy/theme.json` (4.26) so the standalone ES-DE app shows the same theme. Written only into the store on the card whose theme is shown, after "Yes" for that card, and only when the chosen set exists in `<store>/themes`; a card with no store mirrors nothing, and the device's own store is never written by a card's theme (OA-56). ES-DE 3.x names the set key `Theme`, older versions `ThemeSet`; Nano updates whichever the file has, and with neither, writes the name the bundled ES-DE version uses **(verify which name 3.5.0 writes)**. This is a display copy: `theme.json` is the truth. A theme change made in the ES-DE app is taken back into `theme.json` only under plan §2.4's checks against ES-DE's stale rewrites (OA-55 Q4). Nano never writes `ThemeAspectRatio`: aspect ratio stays local to each device (OA-51, W7-INTEROP-9).
-- **The 12 scraper keys** (`Scraper`, `ScraperRegion`, `ScraperOverwriteData`, `ScrapeScreenshots`, `ScrapeTitleScreens`, `ScrapeBackCovers`, `Scrape3DBoxes`, `ScrapePhysicalMedia`, `ScrapeMarquees`, `MiximageGenerate`, `ScrapeManuals`, `ScrapeVideos`, `kEsdeSettingProps`): shipped Android builds copy them from this file into local properties in store mode and write them back on a change. They are Thimsy settings, so under OA-47 they become local only: from the per-device change on, Nano neither adopts them from this file nor writes them, and the card keeps what the ES-DE app wrote last (OA-55 Q14, plan §2.6). Linux never writes them.
+- **The 12 scraper keys** (`Scraper`, `ScraperRegion`, `ScraperOverwriteData`, `ScrapeScreenshots`, `ScrapeTitleScreens`, `ScrapeBackCovers`, `Scrape3DBoxes`, `ScrapePhysicalMedia`, `ScrapeMarquees`, `MiximageGenerate`, `ScrapeManuals`, `ScrapeVideos`, `kEsdeSettingProps`): shipped Android builds copy them from this file into local properties in store mode and write them back on a change. They are Thimsy settings, so under OA-47 they become local only: from the per-device change on, Nano neither adopts them from this file nor writes them, and the card keeps what the ES-DE app wrote last (OA-55 Q14, plan §2.6). That is not built yet: until it is, the code both platforms share still does both, on Linux too (section 9, `docs/linux/PARITY.md` PA-63).
 - **No other Thimsy key is ever written here** (OA-20).
 - **Version:** none; ES-DE's format.
 
@@ -280,7 +280,7 @@ Read by both as a theme root. Downloaded themes go to the theme card's `ES-DE/th
   - *A system only on the device* (in its local `nano_systems.json`, not in this list) is shown beside this list's; edits to it, and to the device's own system shown beside one here, are saved on the device (OA-60 Q30). A system the user adds while the card is in use is written here, as changes go to the card.
   - *The moves:* "Move ES-DE to microSD" and "Move Emulator Files" are unchanged: they copy the internal files to the card, overwriting nothing, then ask Keep Files, Backup or Delete Internal Copies, so the systems in the device's internal store reach this list the way the move always copied them. This replaces OA-56's coordinator note that a system only on the device is never written here (`step/w12-picks`'s exclusion from the move is reverted).
 - **Format:** `{"version": 1, "systems": [...]}`. Schema: `linux/schema/systems.schema.json`. Android rebuilds the file from structs; a field only Linux knows is lost on the next Android save.
-- **Linux writing it:** only with every system's launch fields byte-identical to what it read, and every system kept, used or not. Until Linux's code does that, Linux does not write this file at all (***proposed***, W7-INTEROP-4, still holds).
+- **Linux writing it:** only with every system's launch fields byte-identical to what it read, and every system kept, used or not. The code both platforms share does that (`esdeSystemsJson`, `keepCardLaunchFields`), so Linux writes this file; an entry it cannot use is written back as it was, and a file it cannot read is left alone (W7-INTEROP-4).
 - **Android, from the floor:** never replaces a launch tuple it does not know with its own (android_launcher_plan.md §3 item 4).
 
 ### 4.9 `ES-DE/nano/systems.linux.json` (retired)
@@ -307,12 +307,13 @@ Read by both as a theme root. Downloaded themes go to the theme card's `ES-DE/th
 ### 4.12 Other files in `ES-DE/nano/`
 
 - `not-in-a-system-folder.txt`: the move's report of favourites, hidden games, titles and emulators it could not place, as tab-separated absolute paths. Informational; readers do not act on it.
+- `<name>.damaged-<date>-<time>`: a file Nano could not read (`index.json`; at a move also `names.json` and others), renamed so that a new one can be written (`sdadopt::setAside`). Never deleted.
 - Temporary files: rule 1.2.
 
 ### 4.13 `ROMs/<es-de system name>/`
 
 - Folder names are ES-DE system names. Aliases are read (`esdeCanonSystemName`), never written.
-- **RetroArch's in-game saves and save states sit beside the ROM** (OA-55, 4.17): shipped Android builds put them here (their `retroarch.cfg` has `savefiles_in_content_dir` and `savestates_in_content_dir` true), and builds with this contract keep them here on both platforms. Every core and every device uses the one save beside the ROM. The files and folders a core keeps itself in its save folder (`opera/per_game/`, `yabasanshiro/backup.bin`, `mame/`, Sega CD's `scd_U.brm`) are here too.
+- **RetroArch's in-game saves and save states sit beside the ROM** (OA-55, 4.17): shipped Android builds put them here (their `retroarch.cfg` has `savefiles_in_content_dir` and `savestates_in_content_dir` true), and builds with this contract keep them here on both platforms. Every core and every device uses the one save beside the ROM. The files and folders a core keeps itself in its save folder (`opera/per_game/`, `yabasanshiro/backup.bin`, `mame/`, Sega CD's `scd_U.brm`) are here too. So are the files of a game with several discs: RetroArch's disc index file, `<game>.ldci`, which Nano writes too when a disc is picked, and the resume points Nano puts aside for the other discs, `<game>.nano-disc<N>.state.auto`, or `<game>.nano-prev.state.auto` and `<game>.nano-prev<N>.state.auto` (N from 2 to 99) for one whose disc is not known or whose disc's place is in use (`NanoDiscs.h`, `NanoDiscs.cpp`), each with its `.png` when it has one.
 - **No screenshot is written here by a Linux launch:** Linux screenshots go to internal storage (W7-INTEROP-10). Shipped Android builds write screenshots here (`screenshots_in_content_dir` true).
 - `ROMs/androidgames/<name>.app` holds one package name per file (Android only). `ROMs/scummvm/*.scummvm` holds a ScummVM game id on its first line. `ROMs/ports/` is Android ES-DE's `ports` system; Linux's PortMaster ports are not here but in `Thimsy/PortMaster.img` (4.20).
 - Both scan by extension, so `.srm`, `.state*` and screenshot files are never listed as games.
@@ -443,7 +444,7 @@ The same emulator on both platforms shares one `SAVEDATA` and one `PPSSPP_STATE`
 
 ### 4.22 Music playlists (OA-48)
 
-- Music files and any `.m3u` or `.m3u8` already in the user's music folders are on the card as they are; Nano rebuilds those playlists from each scan.
+- Music files and any `.m3u` or `.m3u8` already in the user's music folders are on the card as they are; Nano rebuilds those playlists from each scan. A change the user makes to one in Nano goes into that file, only the entry in question, every other line kept, and deleting it in Nano deletes the file (REFACTORING-165).
 - **User-created playlists are on the card** as `.m3u8` files: UTF-8, first line `#EXTM3U`, optional `#EXTINF` lines, one entry per line, each entry a path relative to the playlist file's own folder with forward slashes. No absolute paths, no tokens, no URLs. A PC can edit them.
 - **Where:** `Thimsy/playlists/<name>.m3u8` on the library's volume: the card in use, and the device's own on internal storage (Android `/storage/emulated/0`; on Linux the boot card's when slot 2 is in use) (OA-40, W7-INTEROP-13, OA-56, plan §2.5). The playlist's name is its file name, cleaned of the characters FAT forbids.
 - **No device mirror; the card always wins** (OA-48). Playlists are not device specific: every device using the card shows the same ones. While the card is in use, the device's own playlists show beside them, the card's winning a name both hold, and new or changed playlists go to the card (OA-56). The device's `nano_music.json` is only a cache of the scan (track metadata), never the playlists' home.
@@ -635,8 +636,9 @@ Between any two devices that use one card, whatever their platform:
 - labels and unknown tags survive;
 - play counts only grow;
 - collection lines are kept verbatim;
+- no file the card had is gone;
 - no `emulator_config/conflicts/` or `emulator_config/fallback/` folder is written (OA-56);
-- every file Linux added is one this contract lets Linux write: its own set, `card.json`, `format.json`, `theme.json`, playlists, `Thimsy/PortMaster.img`, saves and states beside the ROM and the files a core keeps itself there, and shared storage in the per-emulator folders (4.17 to 4.20);
+- every file Linux added is one this contract lets Linux write: the library files (`es_settings.xml`, gamelists, collections, `downloaded_media/`, `es_systems.xml`, `format.json`, `systems.json`, `names.json`, `index.json` and a damaged `index.json` set aside; 4.1 to 4.4, 4.6 to 4.8, 4.11, 4.12), its own set, `card.json`, `theme.json`, playlists, `Thimsy/PortMaster.img` or its fallback folder, saves and states beside the ROM with the disc files (4.13) and the files a core keeps itself there, the BIOS folders the emulator definitions name (4.14), and shared storage in the per-emulator folders (4.17 to 4.20);
 - each RetroArch save and state Linux added sits beside its own ROM (4.17), and none is in a save-family or per-core folder;
 - nothing Thimsy owns holds an absolute card path;
 - every Cube prefix in the card's files is in `card.json`'s aliases;
@@ -646,7 +648,7 @@ Between any two devices that use one card, whatever their platform:
 
 `multi-device/` holds a card with two Android sets (one with a random id), one Linux set, one partial set and a `theme.json` with a key from a newer writer; the test checks each set's folder name against its id and platform.
 
-The vectors are hand-written: no build produced them.
+The vectors are hand-written: no build produced them. The real writers are checked on their own: the host scenario `esde_store_cube_card.jsonl` plays a Linux visit to a Cube's card (its collection, `names.json`, `es_settings.xml` and a gamelist with tags Nano does not know), and Nano's unit tests cover `systems.json`'s launch fields (`NanoSystemsHeal_test`), the disc files (`NanoDiscs_test`) and the `.m3u` playlists (`NanoM3u_test`).
 
 **Later** (interop-2026-11-26/contract.md §4, plan §8.5, `linux_handheld_plan.md` Phase 3):
 
@@ -706,7 +708,7 @@ Proposed in wave 7 (W7-INTEROP), and where each stands now:
 - **W7-INTEROP-1:** this file lives at the repository root, as the plans list it. Holds.
 - **W7-INTEROP-2:** Linux's per-game choices in `systems.linux.json` `games`. **Replaced**, first by OA-38, then by OA-46: picks are per device, in `devices/<id>/picks.json` (4.25); `systems.linux.json` is retired (4.9).
 - **W7-INTEROP-3:** Linux never writes, changes or deletes `<altemulator>` or `<alternativeEmulator>`. **Replaced** by OA-38, then by OA-46. Its effect returns for both builds, for a new reason: labels are no longer picks, so no build writes them after migration (OA-55 Q5).
-- **W7-INTEROP-4:** Linux does not write `systems.json` until its writer keeps the launch fields verbatim. Holds, and the same rule now binds Android (4.8).
+- **W7-INTEROP-4:** Linux does not write `systems.json` until its writer keeps the launch fields verbatim. Met: the shared writer keeps them, on both platforms (4.8).
 - **W7-INTEROP-5:** `format.json` stays at major 1 until the floor. Holds as "stays at major 1": the per-device files are additive, and with no floor (OA-64 A30) nothing waits for it.
 - **W7-INTEROP-6:** `card.json` aliases are objects, and a writer's `contract` field marks the floor. Holds.
 - **W7-INTEROP-7:** in compatibility mode, Linux's scrape index stays internal. *Replaced by OA-64 A30:* no compatibility mode; Linux writes its scrape data into `names.json` and `index.json` normally (4.11).
