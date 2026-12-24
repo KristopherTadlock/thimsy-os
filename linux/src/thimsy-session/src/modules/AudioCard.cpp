@@ -6,6 +6,7 @@
 #include <string_view>
 
 #include "core/AudioRoute.h"
+#include "core/DualScreen.h"  // kKeyDisplayMainNow
 #include "io/Sysfs.h"
 #include "thimsy/config.h"
 #include "thimsy/uevent.h"
@@ -31,6 +32,7 @@ class AudioCardModule : public Module {
     void declare(Declarations& d) override {
         d.watch(kKeyDisplayAudio)
             .watch(kKeyDisplayDocked)
+            .watch(kKeyDisplayMainNow)   // Dual Screen arranged or not (core/DualScreen.h)
             .watch(kKeyAudioRouteMode)
             .watch(kKeyBtAudio)   // AUDIO-BT: thimsy-btaudio's "a sink is connected"
             .uevents("drm")

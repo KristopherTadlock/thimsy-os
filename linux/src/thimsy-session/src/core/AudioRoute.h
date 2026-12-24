@@ -10,18 +10,20 @@
 //   persist.gammaos.display.audio
 //     "speakers"                    the built-in card;
 //     "monitor" (the default), unset, or any other value
-//                                   the HDMI card when an HDMI connector reads "connected", Nano
-//                                   shows its picture there (sys.thimsy.display.docked is "1") and
-//                                   the HDMI card device.json names is there; else the built-in card.
+//                                   the HDMI card when an HDMI connector reads "connected", the
+//                                   monitor has a picture (sys.thimsy.display.docked is "1", or the
+//                                   screens are arranged as Dual Screen) and the HDMI card
+//                                   device.json names is there; else the built-in card.
 //
 // A connected Bluetooth sink comes first (AUDIO-BT, below): its loopback card, whatever the key says.
 //
 // The same rule as Android's GammaosMonitorAudio.register(present, value): only "speakers" keeps the
 // sound off a monitor in the display arrangement, and the value is trimmed first (Java's trim(): every
 // char <= ' ' at either end), so " speakers" and "speakers\n" are Built-in Speakers too. A connected
-// monitor counts only while Docked shows the picture on it (the DisplayRoute module sets the key,
-// DISP-OUT; W38-audio-7, CU-DISP-OUT-10). Android likewise registers the
-// monitor's sound only while the monitor is in the arrangement. device.json's audio.card_index is the
+// monitor counts only while it has a picture: Docked (the DisplayRoute module sets the key,
+// DISP-OUT; W38-audio-7, CU-DISP-OUT-10) or Dual Screen, whichever screen is the main one (the
+// DualScreen module names it in sys.gammaos.display.main_now, empty while not arranged so; .docked is
+// "0" then). Android plays on the monitor in both. device.json's audio.card_index is the
 // built-in card (0 without one);
 // audio.hdmi_card_index the HDMI card (none without one: such a device always uses the built-in card),
 // and audio.hdmi_card, when given, the card's name, which /proc/asound/card<N>/id must match.
@@ -42,8 +44,8 @@ namespace session {
 class Sysfs;
 
 constexpr const char kKeyDisplayAudio[] = "persist.gammaos.display.audio";
-// "1" while Nano shows its picture on the HDMI monitor (Docked, FEATURE-GAPS D-2). D-2's Docked code
-// sets it; nothing sets it yet.
+// "1" while Nano shows its picture on the HDMI monitor (Docked, FEATURE-GAPS D-2): the DisplayRoute
+// module's.
 constexpr const char kKeyDisplayDocked[] = "sys.thimsy.display.docked";
 
 // device.json's audio cards.
@@ -62,6 +64,7 @@ struct AudioFacts {
     std::string value;             // persist.gammaos.display.audio
     bool hdmiConnected = false;    // an HDMI connector's status reads "connected"
     bool docked = false;           // sys.thimsy.display.docked is "1": the monitor shows Nano
+    bool dualScreen = false;       // arranged as Dual Screen: the monitor is one of the two screens
     bool hdmiCardFound = false;    // /proc/asound/card<hdmi> exists
     std::string hdmiCardId;        // its id file's first line ("" when unread)
     // AUDIO-BT: a Bluetooth sink is connected and thimsy-btaudio forwards to it.
@@ -101,11 +104,11 @@ std::string alsaCardId(std::string_view name);
 // both read them through this.
 AudioCards audioCardsFromDevice(const json::Value& device);
 
-// The facts the rule needs, read now: persist.gammaos.display.audio and sys.thimsy.display.docked
-// from the store, the HDMI connectors' status under /sys/class/drm, and /proc/asound/card<hdmi> and
-// its id (through fs, so a test reads a fake root); while sys.thimsy.audio.a2dp is "1", also
-// thimsy-btaudio's pidfile and /proc/<pid>/comm, and the Bluetooth card's id. Session::chooseAudioCard
-// and the AudioCard module both call it.
+// The facts the rule needs, read now: persist.gammaos.display.audio, sys.thimsy.display.docked and
+// sys.gammaos.display.main_now from the store, the HDMI connectors' status under /sys/class/drm, and
+// /proc/asound/card<hdmi> and its id (through fs, so a test reads a fake root); while
+// sys.thimsy.audio.a2dp is "1", also thimsy-btaudio's pidfile and /proc/<pid>/comm, and the Bluetooth
+// card's id. Session::chooseAudioCard and the AudioCard module both call it.
 AudioFacts readAudioFacts(const ConfigStore& store, const Sysfs& fs, const AudioCards& cards);
 
 // ---- Following the card (AUDIO-ROUTE; DECISIONS.md CU-AUDIO-ROUTE) ------------------------------

@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "core/AudioRoute.h"
+#include "core/DualScreen.h"
 #include "core/Module.h"
 #include "gtest/gtest.h"
 #include "io/Sysfs.h"
@@ -704,4 +705,73 @@ TEST_F(AudioCardTest, ABluetoothSinkMovesTheCardAndEachGame) {
     // The sink goes: back to the wired rule (docked on HDMI now).
     setRun(kKeyBtAudio, "");
     EXPECT_EQ(card(), std::string("0"));
+}
+
+// Dual Screen: the monitor has a picture, but sys.thimsy.display.docked is "0" (core/DisplayRoute.h).
+// Audio Output's default plays on it, whichever screen is the main one, as on Android.
+TEST_F(AudioCardTest, DualScreenPlaysOnTheMonitor) {
+    services.write("/sys/class/drm/card0-HDMI-A-1/status", "connected\n");
+    services.store().set(kKeyDisplayDocked, "0");
+    start();
+    EXPECT_EQ(card(), std::string("1"));   // connected, but no picture on it
+    setRun(kKeyDisplayMainNow, kMainMonitor);
+    EXPECT_EQ(card(), std::string("0"));
+    EXPECT_TRUE(services.logged("HDMI is one of Dual Screen's screens"));
+    EXPECT_EQ(game().get("ALSA_CARD"), std::string("0"));
+    setRun(kKeyDisplayMainNow, kMainPanel);
+    EXPECT_EQ(card(), std::string("0"));
+    setPersist(kKeyDisplayAudio, "speakers");
+    EXPECT_EQ(card(), std::string("1"));
+    setPersist(kKeyDisplayAudio, "monitor");
+    EXPECT_EQ(card(), std::string("0"));
+    // The monitor is unplugged during a game: the arrangement stays the game's, the sound comes back.
+    services.write("/sys/class/drm/card0-HDMI-A-1/status", "disconnected\n");
+    hotplug("drm");
+    EXPECT_EQ(card(), std::string("1"));
+    services.write("/sys/class/drm/card0-HDMI-A-1/status", "connected\n");
+    hotplug("drm");
+    EXPECT_EQ(card(), std::string("0"));
+    setRun(kKeyDisplayMainNow, "");   // no longer arranged
+    EXPECT_EQ(card(), std::string("1"));
+}
+
+// thimsy-btaudio dies and its key stays "1": no key and no uevent says so, only the 5 s check.
+TEST_F(AudioCardTest, ADeadBluetoothForwarderGivesTheSoundBack) {
+    services.setDevice("{\"bluetooth\": true, \"audio\": {\"card_index\": 1, \"hdmi_card_index\": 0}}");
+    services.write(kBtAudioPidFile, "321\n");
+    services.write("/proc/321/comm", "thimsy-btaudio\n");
+    services.write("/proc/asound/card7/id", "ThimsyBt\n");
+    start();
+    setRun(kKeyBtAudio, "1");
+    EXPECT_EQ(card(), std::string("7"));
+    services.clock += 5000;
+    host->tick();
+    EXPECT_EQ(card(), std::string("7"));   // alive: the sound stays, and the check goes on
+    services.remove("/proc/321");
+    services.clock += 5000;
+    host->tick();
+    EXPECT_EQ(card(), std::string("1"));
+    EXPECT_TRUE(services.logged("after the Bluetooth forwarder check"));
+    // Started again with the key still "1": it gets the sound back the same way.
+    services.write(kBtAudioPidFile, "400\n");
+    services.write("/proc/400/comm", "thimsy-btaudio\n");
+    services.clock += 5000;
+    host->tick();
+    EXPECT_EQ(card(), std::string("7"));
+    // No sink: no check, so an idle handheld is not woken for it.
+    setRun(kKeyBtAudio, "");
+    EXPECT_EQ(card(), std::string("1"));
+    EXPECT_EQ(host->nextDeadline(), kNever);
+}
+
+// Nano starts after a dock the module has not heard of yet: the key names the card Nano is given.
+TEST_F(AudioCardTest, NanosStartPublishesTheCardOfThatMoment) {
+    services.write("/sys/class/drm/card0-HDMI-A-1/status", "connected\n");
+    start();
+    EXPECT_EQ(card(), std::string("1"));
+    services.store().set(kKeyDisplayDocked, "1");
+    Env nano;
+    host->nanoEnvironment(nano);
+    EXPECT_EQ(card(), std::string("0"));
+    EXPECT_TRUE(services.logged("after Nano starts"));
 }
