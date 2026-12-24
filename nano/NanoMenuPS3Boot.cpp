@@ -434,8 +434,9 @@ void NanoMenu::ps3EarlyAudioTick() {
     if (mNdsTheme) {
         // A LIVE PS3->DSi theme switch (the Home Theme row flips mNdsTheme in-memory without a
         // restart) during the hold window would leak our hold; release it so ndsAmbianceTick
-        // cleanly owns the direct engine from here.
-        if (mPs3DirectHolding) { nanoDirectHoldOpen(false); mPs3DirectHolding = false; }
+        // cleanly owns the direct engine from here. Its own hold is already on (it takes one in every
+        // theme, before this runs), and both are the engine's one switch: off only without that one.
+        if (mPs3DirectHolding) { if (!mDirectWarmHold) nanoDirectHoldOpen(false); mPs3DirectHolding = false; }
         return;                                              // DSi uses ndsAmbianceTick's own hold
     }
     const bool direct = earlyAudioDirect();
