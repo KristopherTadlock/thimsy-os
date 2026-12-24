@@ -46,7 +46,7 @@
 #include "NanoI18n.h"
 #include "NanoLaunch.h"
 #include "NanoMonitorMode.h"
-#include "NanoPlatform.h"     // GamePause::waitSent before a revert
+#include "NanoPlatform.h"     // GamePause::waitSent before the screens swap
 #include "NanoScreenChoice.h"
 #include "platform/seams/MonitorModes.h"
 
@@ -555,9 +555,11 @@ bool NanoMenu::mainScreenCall(int call, const std::string& args) {
     ALOGI("main screen: %s", args.c_str());
     std::thread([this, call, args] {
         nanoThreadNormalPriority();
-        // A revert swaps the screens under the game: it waits until the suspend of the game that was just
-        // asked for (swapRefreeze) has been carried out, so the game is frozen before its display changes.
-        if (call == MSC_REVERT) nanoplat::get().pause->waitSent(nanoscreen::kSwapFreezeWaitMs);
+        // A swap and a revert change the screens under the game: they wait until the suspend that was just
+        // asked for (swapFreezeGame, swapRefreeze) has been carried out, its retries too when the game was too
+        // busy to be frozen at once, so the game is frozen before its display changes.
+        if (call == MSC_TRY || call == MSC_REVERT)
+            nanoplat::get().pause->waitSent(nanoscreen::kSwapFreezeWaitMs);
         std::string out;
         const bool ok = nanoseam::monitormodes::displayCommand("gammaos-main", args, &out);
         // No answer: the screens may have been swapped all the same, or be swapped now, with nobody asked to keep

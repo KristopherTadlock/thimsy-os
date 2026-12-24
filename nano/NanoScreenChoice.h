@@ -134,8 +134,8 @@ inline constexpr long kSwapRefreezeLeadMs = 1500;
 // A game that would run for less than this between the settling and the refreeze is held through instead:
 // a suspend and a resume that close together gain nothing (a trial much shorter than the usual 15 s).
 inline constexpr long kSwapMinRunMs = 2000;
-// How long Nano's revert waits for the suspend it has just asked for to be carried out, so the screens never
-// swap back before the game is frozen.
+// How long Nano's swap and its revert wait for the suspend just asked for to be carried out, so the screens do
+// not change before the game is frozen. A game too busy to be frozen for longer than this is swapped running.
 inline constexpr int kSwapFreezeWaitMs = 1500;
 
 // Until when the game is held after the Keep This Main Screen? answer: Keep changes nothing more, so
