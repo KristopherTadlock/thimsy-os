@@ -143,6 +143,10 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **A TV with 1080i and no 1080p (R-229).** RG Cube, Docked, on a TV that lists 720p and 1080i but no 1080p, if one turns up: a picture should
+  come up. Save its EDID (`/sys/class/drm/card0-DP-1/edid`) either way.
+- [ ] **No line down the earth (R-228).** Music player, Square to Globe, wait about 1:45 for the fifth scene: no thin line down the earth. Time
+  zone globe on Auckland, then Honolulu: no line, and the city's region is in the middle.
 - [ ] **Playlist addresses are hidden (R-227).** Linux: set an IPTV Playlist URL, then `thimsy-prop list` over SSH: the address shows as
   `<redacted>`, and the channels still load.
 - [ ] **A Bluetooth pad without an id (R-226).** If one turns up (`0000:0000` in its Information): Button Map shows its own name and Bottom, Right,
