@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "core/NanoJail.h"
+#include "io/Mounter.h"
 #include "io/Privileges.h"
 #include "io/Proc.h"
 #include "io/RunPaths.h"
@@ -260,14 +261,12 @@ class SystemUsbIo : public UsbIo {
     bool bindSlot(size_t slot, const SlotFill& fill, std::string* err) override {
         const std::string to = ctx_.path(slotPath(slot));
         if (fake_) return fakeLog("bind " + fill.path + " " + slotPath(slot) + (fill.readOnly ? " ro" : " rw"), err);
-        const unsigned long safe = MS_NOSUID | MS_NODEV | MS_NOEXEC;
         if (mount(fill.path.c_str(), to.c_str(), nullptr, MS_BIND, nullptr) != 0) {
             *err = "bind " + fill.path + " on " + to + ": " + strerror(errno);
             return false;
         }
         // A bind takes its flags only on a remount.
-        const unsigned long ro = fill.readOnly ? static_cast<unsigned long>(MS_RDONLY) : 0UL;  // an unsigned enum in newer glibc
-        if (mount(nullptr, to.c_str(), nullptr, MS_REMOUNT | MS_BIND | safe | ro, nullptr) != 0) {
+        if (mount(nullptr, to.c_str(), nullptr, MS_REMOUNT | MS_BIND | slotMountFlags(fill.readOnly), nullptr) != 0) {
             *err = "remount " + to + ": " + strerror(errno);
             umount2(to.c_str(), MNT_DETACH);
             return false;
@@ -534,6 +533,13 @@ class SystemUsbIo : public UsbIo {
 };
 
 }  // namespace
+
+unsigned long slotMountFlags(bool readOnly) {
+    unsigned long f = MS_NOSUID | MS_NODEV | MS_NOEXEC;
+    f |= kNoSymFollow;
+    if (readOnly) f |= MS_RDONLY;
+    return f;
+}
 
 std::unique_ptr<UsbIo> makeUsbIo(Context& ctx) { return std::unique_ptr<UsbIo>(new SystemUsbIo(ctx)); }
 

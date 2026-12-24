@@ -15,8 +15,8 @@
 //   - bind and unbind write the gadget's UDC file: the UDC's name, or "" (an empty write unbinds).
 //     The kernel answers EBUSY while umtprd has not written its descriptors yet.
 //   - The slots: a slot's drive is bind-mounted from its /storage path onto the slot's folder
-//     (nosuid, nodev, noexec; read-only for a read-only drive) and detached lazily (MNT_DETACH: the
-//     drive may already be gone). Binds exist only while a connection does (CU-W40-D8-3).
+//     (slotMountFlags; read-only for a read-only drive) and detached lazily (MNT_DETACH: the drive may
+//     already be gone). Binds exist only while a connection does (CU-W40-D8-3).
 //   - The responder: umtprd.conf written, any old /umtprd queue removed (mq_unlink: a queue left by
 //     a crashed responder would replay its messages, and one made by root before the responder
 //     could refuse it), then umtprd started in its own process group, in the eMMC jail Nano gets
@@ -59,6 +59,11 @@ constexpr const char kFakeLog[] = "/run/fake-hw/usb.log";
 constexpr const char kFakeBusy[] = "/run/fake-hw/usb-busy";
 
 enum class SendResult { Ok, Again, Error };
+
+// The mount(2) flags of a slot's bind. The bind's remount replaces every flag it took from the drive's
+// own mount but the atime ones, so these say again what VolumePolicy's mountOptions gives a drive:
+// nosuid, nodev, noexec and nosymfollow (a link on an ext4 card leads umtprd nowhere, ROOT-ORDERS-2).
+unsigned long slotMountFlags(bool readOnly);
 
 class UsbIo {
  public:

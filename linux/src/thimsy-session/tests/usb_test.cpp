@@ -7,6 +7,7 @@
 // told to the responder, a full queue is tried again; unplug, the responder's end, sleep and
 // usb:transfer:on; an eject that lets the slot go first, or finds it busy; a connection a session
 // before left, adopted; a gadget that is not there yet, looked for a while and at each event.
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -15,7 +16,9 @@
 #include <utility>
 #include <vector>
 
+#include "core/VolumePolicy.h"
 #include "gtest/gtest.h"
+#include "io/Mounter.h"
 #include "modules/Usb.h"
 #include "session_sys_fake.h"
 
@@ -828,4 +831,19 @@ TEST(UsbModule, TheDebugLinkIsAdoptedWithItsConnection) {
     none.svc.store().set(usb::kDebugKey, "1");
     none.startAdopting("", "configured", "USB=1\nSDP=1\n");
     EXPECT_TRUE(none.io->count("debuglink up"));
+}
+
+// The slot's bind is as strict as the drive's own mount: its remount drops what it does not name, and a
+// link on an ext4 card was followed off the card through File Transfer.
+TEST(UsbSlotMount, IsAsStrictAsTheDrivesOwnMount) {
+    const unsigned long strict = MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC | kNoSymFollow;
+    for (const char* fs : {"vfat", "exfat", "ext4"}) {
+        for (const bool readOnly : {false, true}) {
+            unsigned long flags = 0;
+            std::string data;
+            splitMountOptions(mountOptions(fs, readOnly), &flags, &data);
+            EXPECT_EQ(flags & strict & ~usb::slotMountFlags(readOnly), 0ul) << fs;
+        }
+    }
+    EXPECT_EQ(usb::slotMountFlags(false) & MS_RDONLY, 0ul);
 }
