@@ -286,6 +286,10 @@ class SystemUsbIo : public UsbIo {
         }
     }
 
+    bool slotIsCurrent(size_t slot, const std::string& path) override {
+        return fake_ || bindIsOf(ctx_.path(slotPath(slot)), ctx_.path(path));
+    }
+
     pid_t startResponder(const std::string& conf, Services::ExitFn onExit) override {
         const std::string confPath = ctx_.path(kConfFile);
         AtomicWriteOptions o;
@@ -539,6 +543,12 @@ unsigned long slotMountFlags(bool readOnly) {
     f |= kNoSymFollow;
     if (readOnly) f |= MS_RDONLY;
     return f;
+}
+
+bool bindIsOf(const std::string& bind, const std::string& source) {
+    struct stat b, s;
+    if (stat(source.c_str(), &s) != 0) return true;
+    return stat(bind.c_str(), &b) == 0 && b.st_dev == s.st_dev;
 }
 
 std::unique_ptr<UsbIo> makeUsbIo(Context& ctx) { return std::unique_ptr<UsbIo>(new SystemUsbIo(ctx)); }

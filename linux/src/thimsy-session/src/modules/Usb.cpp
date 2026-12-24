@@ -275,9 +275,19 @@ void UsbModule::readDrives(Context& ctx) {
 }
 
 void UsbModule::applyDrives(Context& ctx) {
+    // A card pulled and put in again before this module looked (the session was busy, or was started
+    // again meanwhile) reads the same in volumes.json, but its slot still shows the filesystem of the
+    // card that was pulled: what a computer copied there would be lost without an error.
+    std::array<bool, kSlotCount> replaced{};
+    for (size_t s = 0; s < kSlotCount; ++s) {
+        replaced[s] = bound_[s] != 0 && !io_->slotIsCurrent(s, table_.at(s).path);
+    }
     std::vector<std::string> unplaced;
-    const std::vector<SlotTable::Change> changes = table_.update(drives_, &unplaced);
+    const std::vector<SlotTable::Change> changes = table_.update(drives_, &unplaced, replaced);
     for (const std::string& id : unplaced) ctx.log("drive " + id + " is not offered: every slot of its kind is full");
+    for (const SlotTable::Change& c : changes) {
+        if (replaced[c.slot] && c.after.id == c.before.id) ctx.log("drive " + c.after.id + " was put in again");
+    }
     if (pid_ <= 0) return;   // no connection: the next one binds from the table
     // Emptyings first: the computer is told, then the bind is detached (lazily: the drive may be gone).
     for (const SlotTable::Change& c : changes) {

@@ -1694,7 +1694,10 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
 - **Drives that change.** While a connection exists, a drive that goes is told to `umtprd` first
   (`unmount:<name>` on the `/umtprd` queue, once the host has configured the device) and its bind
   detached after; a drive that comes is bound, then told (`mount:<name>`). A full queue is tried
-  again at the next look.
+  again at the next look. A card pulled and put in again unseen (the session was busy, or was started
+  again meanwhile) reads the same in `volumes.json`: at each change of that file a slot whose bind is
+  on another device than the drive's mount is emptied and filled again, so the computer never writes
+  to the card that was pulled.
 - **Eject** (W40-D8d; `mtp_plan.md` 4.4). Before the session unmounts a drive that sits in a slot,
   the `Usb` module lets it go (the `Module::releaseDrive` hook): `unmount:<name>` on the queue, then
   the slot's bind detached with a plain unmount, tried again every 100 ms for 2 s while it is busy.

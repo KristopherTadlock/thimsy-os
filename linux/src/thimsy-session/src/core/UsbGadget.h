@@ -238,7 +238,10 @@ class SlotTable {
     // The drives mounted now: a drive still mounted (same id, path and read-only flag) keeps its
     // slot, one that went empties its slot, a new one takes the lowest free slot of its kind. The
     // changes in slot order, emptyings before fillings; *unplaced gets the ids that found no slot.
-    std::vector<Change> update(const std::vector<Drive>& drives, std::vector<std::string>* unplaced = nullptr);
+    // replaced: the slots whose drive is mounted anew at the same path (a card pulled and put in
+    // again unseen, UsbIo::slotIsCurrent): a new filling, though nothing in volumes.json differs.
+    std::vector<Change> update(const std::vector<Drive>& drives, std::vector<std::string>* unplaced = nullptr,
+                               const std::array<bool, kSlotCount>& replaced = {});
     const SlotFill& at(size_t slot) const { return fill_[slot]; }
     // A session that adopts a live connection puts back what the slot held (renderKept): the
     // filling's new generation.

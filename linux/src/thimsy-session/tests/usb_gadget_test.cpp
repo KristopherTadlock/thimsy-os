@@ -6,6 +6,7 @@
 // change needs, umtprd.conf, the hashed serial, and the connection's life: after Nano's first
 // frame, one responder per connection, the bind window, the back-off, unplug, chargers and sleep.
 #include <algorithm>
+#include <array>
 #include <string>
 #include <vector>
 
@@ -186,6 +187,24 @@ TEST(UsbSlots, ARemountedDriveIsANewFilling) {
     EXPECT_EQ(ch[0].before.gen, first);
     EXPECT_NE(ch[0].after.gen, first);
     EXPECT_TRUE(t.at(5).readOnly);
+}
+
+// A card pulled and put in again unseen reads the same in volumes.json; its new mount is a new filling
+// in the same slot, and the other drives keep theirs.
+TEST(UsbSlots, ADriveMountedAnewAtTheSamePathIsANewFilling) {
+    SlotTable t;
+    const std::vector<Drive> d = drives({volume("G", "sd", true), volume("S", "sd", false)});
+    t.update(d);
+    const uint64_t game = t.at(0).gen, card = t.at(1).gen;
+    std::array<bool, kSlotCount> replaced{};
+    replaced[1] = true;
+    const auto ch = t.update(d, nullptr, replaced);
+    ASSERT_EQ(ch.size(), 1u);
+    EXPECT_EQ(ch[0].slot, 1u);
+    EXPECT_EQ(ch[0].before.gen, card);
+    EXPECT_EQ(ch[0].after.id, "S");
+    EXPECT_NE(ch[0].after.gen, card);
+    EXPECT_EQ(t.at(0).gen, game);
 }
 
 // OA-29: an ext4 drive the session mounted read-only for nano (no decision yet, declined, or a
