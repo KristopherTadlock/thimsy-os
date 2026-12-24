@@ -460,7 +460,8 @@ Size parseSize(const std::string& text) {
 
 std::string sizeText(const Size& s) { return std::to_string(s.w) + "x" + std::to_string(s.h); }
 
-Size predictSize(const std::string& drmSysfs, const std::string& output, const std::string& monitorMode) {
+Size predictSize(const std::string& drmSysfs, const std::string& output, const std::string& monitorMode,
+                 bool firstMode) {
     std::string want = trimmed(output);
     if (want == display::kPanelOutput) want.clear();
     std::vector<std::string> entries;
@@ -505,7 +506,7 @@ Size predictSize(const std::string& drmSysfs, const std::string& output, const s
     const std::vector<display::OutputMode> modes = readModes(drmSysfs + "/" + pick);
     if (modes.empty()) return s;
     int i = 0;
-    if (!want.empty() && connectorOfEntry(pick) == want) {
+    if (!firstMode && !want.empty() && connectorOfEntry(pick) == want) {
         // "2560x1440@59.95;auto": the size the home holds the monitor at.
         const size_t at = monitorMode.find('@');
         const Size held = at == std::string::npos ? Size() : parseSize(monitorMode.substr(0, at));
@@ -518,6 +519,13 @@ Size predictSize(const std::string& drmSysfs, const std::string& output, const s
     s.w = static_cast<int>(modes[static_cast<size_t>(i)].width);
     s.h = static_cast<int>(modes[static_cast<size_t>(i)].height);
     return s;
+}
+
+bool launchTakesFirstMode(const std::string& launchJsonPath) {
+    std::string text;
+    android::njson::Value root;
+    return readSmallFile(launchJsonPath, &text, 1024 * 1024) && android::njson::parse(text, &root) &&
+           root.getString("kind") == "retroarch";
 }
 
 int firstFrameTimeoutMs(const std::string& launchJsonPath) {

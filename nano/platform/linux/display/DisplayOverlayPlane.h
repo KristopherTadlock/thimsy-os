@@ -80,7 +80,7 @@ namespace overlayplane {
 
 constexpr const char* kOverlaySockEnv = "THIMSY_OVERLAY_SOCK";   // set by thimsy-stage (overlay.md 4.4)
 constexpr const char* kDefaultOverlaySock = "/run/thimsy/overlay.sock";
-constexpr const char* kLaunchJson = "/run/thimsy/launch.json";   // LAUNCH-NANO's, read for the timeout
+constexpr const char* kLaunchJson = "/run/thimsy/launch.json";   // LAUNCH-NANO's: the timeout, and whether it is RetroArch
 constexpr const char* kLaunchJsonEnv = "THIMSY_LAUNCH_JSON";     // tests
 
 // The keys (overlay.md 4.2; global-shaders.md 6.1).
@@ -234,10 +234,16 @@ std::string sizeText(const Size& s);
 // `monitorMode` is what the home holds that monitor at (sys.gammaos.display.monitor_mode,
 // "WxH@HZ;why"): the player's Output Resolution, or Auto, which runs a 1440p monitor at 1440p.
 // Without one, or with one the connector does not list, it is display::pickOutputMode's choice, as the
-// home falls back too. 640x480 when nothing is found. The hook's buffers, at the game's CRTC mode, are
-// the truth: a different size relayouts the overlay (CU-OVERLAY-NANO-4).
+// home falls back too. `firstMode` is for a program that sets the connector's first mode whatever the
+// home holds (launchTakesFirstMode). 640x480 when nothing is found. The hook's buffers, at the game's
+// CRTC mode, are the truth: a different size relayouts the overlay (CU-OVERLAY-NANO-4).
 Size predictSize(const std::string& drmSysfs, const std::string& output,
-                 const std::string& monitorMode = std::string());
+                 const std::string& monitorMode = std::string(), bool firstMode = false);
+
+// Whether launch.json's program is RetroArch: its KMS driver takes the connector's first mode (1.22.2's
+// gfx_ctx_drm_set_video_mode, with no fullscreen size set, and Nano sets none), so neither the player's
+// Output Resolution nor Auto reaches it. False without the file.
+bool launchTakesFirstMode(const std::string& launchJsonPath);
 
 // launch.json's first_frame_timeout_s in ms, by the definitions' rule (NanoEmuDefs.h: 20 s without the
 // file or field, 300 s at most). Only this process waits for it.

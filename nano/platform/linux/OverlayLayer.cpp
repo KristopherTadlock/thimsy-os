@@ -166,9 +166,12 @@ bool create(const Spec& spec, Created* out) {
     // of the output the game runs on (CU-OVERLAY-NANO-3). A later difference lays the overlay out again.
     plane::Size size = p->bufferSize();
     if (size.w <= 0 || size.h <= 0) size = p->carriedSize();
-    if (size.w <= 0 || size.h <= 0)
+    if (size.w <= 0 || size.h <= 0) {
+        const char* launch = getenv(plane::kLaunchJsonEnv);
         size = plane::predictSize(kDrmSysfs, storeValue(nanolinux::display::kOutputKey),
-                                  storeValue(nanolinux::monitormodes::kMonitorModeProp));
+                                  storeValue(nanolinux::monitormodes::kMonitorModeProp),
+                                  plane::launchTakesFirstMode(launch && *launch ? launch : plane::kLaunchJson));
+    }
     plane::GpuFactory factory = plane::processGpuFactory();
     std::unique_ptr<plane::Gpu> gpu = factory ? factory(spec.eglDisplay, spec.eglContext) : nullptr;
     if (!gpu || !p->attach(std::move(gpu), size.w, size.h)) {
