@@ -154,7 +154,9 @@ pub fn base64(data: &[u8]) -> String {
     out
 }
 
-/// Copies `len` bytes from `src` (at its current position) to `dst`.
+/// Copies `len` bytes from `src` (at its current position) to `dst`. An error
+/// tells a short input from one that can't be read; the files are the
+/// caller's to name.
 pub fn copy_exact(
     src: &mut dyn Read,
     dst: &mut dyn Write,
@@ -165,8 +167,14 @@ pub fn copy_exact(
     let mut left = len;
     while left > 0 {
         let n = (left as usize).min(buf.len());
-        src.read_exact(&mut buf[..n])
-            .context("unexpected end of input")?;
+        if let Err(e) = src.read_exact(&mut buf[..n]) {
+            let what = if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                "unexpected end of input"
+            } else {
+                "reading the input"
+            };
+            return Err(e).context(what);
+        }
         dst.write_all(&buf[..n])?;
         left -= n as u64;
         progress(len - left);
@@ -356,7 +364,25 @@ pub fn human_bytes(n: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::strip_pid_tmp;
+    use super::{copy_exact, strip_pid_tmp};
+
+    /// A drive that stops reading isn't reported as a file that is too short.
+    #[test]
+    fn a_copy_tells_a_short_input_from_an_unreadable_one() {
+        struct Unplugged;
+        impl std::io::Read for Unplugged {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("unplugged"))
+            }
+        }
+        let copy = |src: &mut dyn std::io::Read| {
+            let err = copy_exact(src, &mut Vec::<u8>::new(), 10, &mut |_| {}).unwrap_err();
+            format!("{err:#}")
+        };
+        assert_eq!(copy(&mut Unplugged), "reading the input: unplugged");
+        let short = copy(&mut &b"short"[..]);
+        assert!(short.starts_with("unexpected end of input"), "{short}");
+    }
 
     #[test]
     fn a_temporarys_name_gives_the_file_it_stands_for() {

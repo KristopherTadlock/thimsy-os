@@ -8,7 +8,9 @@
 //! matches the selected device: the catalog pins no build. A package isn't
 //! signed; what protects the device is that the build only takes typed steps,
 //! every patch checks the firmware it is applied to, and the result must be
-//! the reference firmware the manifest names before it can be flashed.
+//! the reference firmware the manifest names before it can be flashed. That
+//! catches damage, mix-ups and other firmware, not a package made in bad
+//! faith (`universal_installer.md`, section 10.1).
 
 use crate::archive::{MultiVolume, Span};
 use crate::bundle::Bundle;
