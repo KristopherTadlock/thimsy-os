@@ -2189,6 +2189,8 @@
  "The server did not accept the user name or password.": "Servern godkände inte användarnamnet eller lösenordet.",
  "The server does not export this path to this device. Allow this device's address in the server's export settings.": "Servern exporterar inte den här sökvägen till den här enheten. Tillåt den här enhetens adress i serverns exportinställningar.",
  "The server has no folder at this path.": "Servern har ingen mapp på den här sökvägen.",
+ "Something answered at this address, but it is not a server of this share type. Check the port.": "Något svarade på den här adressen, men det är inte en server av den här resurstypen. Kontrollera porten.",
+ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "Något svarade på den här adressen, men det är inte en server av den här resurstypen. Kontrollera porten och krypteringsinställningen.",
  "The server has no share by that name.": "Servern har ingen resurs med det namnet.",
  "The server refused access to this share or folder.": "Servern nekade åtkomst till den här resursen eller mappen.",
  "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "Serverns certifikat är självsignerat eller utfärdat för ett annat namn. Aktivera Tillåt självsignerat certifikat om du litar på den här servern.",

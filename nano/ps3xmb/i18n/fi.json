@@ -2189,6 +2189,8 @@
  "The server did not accept the user name or password.": "Palvelin ei hyväksynyt käyttäjätunnusta tai salasanaa.",
  "The server does not export this path to this device. Allow this device's address in the server's export settings.": "Palvelin ei vie tätä polkua tälle laitteelle. Salli tämän laitteen osoite palvelimen vientiasetuksissa.",
  "The server has no folder at this path.": "Palvelimella ei ole kansiota tässä polussa.",
+ "Something answered at this address, but it is not a server of this share type. Check the port.": "Tässä osoitteessa vastasi jokin, mutta se ei ole tämän jakotyypin palvelin. Tarkista portti.",
+ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "Tässä osoitteessa vastasi jokin, mutta se ei ole tämän jakotyypin palvelin. Tarkista portti ja salausasetus.",
  "The server has no share by that name.": "Palvelimella ei ole tämännimistä jakoa.",
  "The server refused access to this share or folder.": "Palvelin esti pääsyn tähän jakoon tai kansioon.",
  "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "Palvelimen varmenne on itse allekirjoitettu tai tehty toiselle nimelle. Ota käyttöön Salli itse allekirjoitettu varmenne, jos luotat tähän palvelimeen.",

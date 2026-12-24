@@ -2824,6 +2824,8 @@
  "The server did not accept the user name or password.": "伺服器不接受該使用者名稱或密碼。",
  "The server does not export this path to this device. Allow this device's address in the server's export settings.": "伺服器未向此裝置匯出該路徑。請在伺服器的匯出設定中允許此裝置的位址。",
  "The server has no folder at this path.": "伺服器上此路徑沒有資料夾。",
+ "Something answered at this address, but it is not a server of this share type. Check the port.": "此位址有回應，但不是此共用類型的伺服器。請檢查連接埠。",
+ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "此位址有回應，但不是此共用類型的伺服器。請檢查連接埠和加密設定。",
  "The server has no share by that name.": "伺服器上沒有該名稱的共用。",
  "The server refused access to this share or folder.": "伺服器拒絕存取此共用或資料夾。",
  "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "伺服器的憑證是自行簽署的，或是為其他名稱簽發的。如果您信任此伺服器，請開啟「允許自行簽署的憑證」。",

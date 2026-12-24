@@ -2824,6 +2824,8 @@
  "The server did not accept the user name or password.": "Der Server hat Benutzername oder Passwort nicht akzeptiert.",
  "The server does not export this path to this device. Allow this device's address in the server's export settings.": "Der Server exportiert diesen Pfad nicht an dieses Gerät. Erlauben Sie die Adresse dieses Geräts in den Export-Einstellungen des Servers.",
  "The server has no folder at this path.": "Der Server hat an diesem Pfad keinen Ordner.",
+ "Something answered at this address, but it is not a server of this share type. Check the port.": "Unter dieser Adresse hat etwas geantwortet, aber es ist kein Server dieses Freigabetyps. Prüfen Sie den Port.",
+ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "Unter dieser Adresse hat etwas geantwortet, aber es ist kein Server dieses Freigabetyps. Prüfen Sie den Port und die Verschlüsselungseinstellung.",
  "The server has no share by that name.": "Der Server hat keine Freigabe mit diesem Namen.",
  "The server refused access to this share or folder.": "Der Server hat den Zugriff auf diese Freigabe oder diesen Ordner verweigert.",
  "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "Das Zertifikat des Servers ist selbstsigniert oder auf einen anderen Namen ausgestellt. Schalten Sie Selbstsigniertes Zertifikat zulassen ein, wenn Sie diesem Server vertrauen.",

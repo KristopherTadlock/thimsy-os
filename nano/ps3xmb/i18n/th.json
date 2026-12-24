@@ -2189,6 +2189,8 @@
  "The server did not accept the user name or password.": "เซิร์ฟเวอร์ไม่ยอมรับชื่อผู้ใช้หรือรหัสผ่าน",
  "The server does not export this path to this device. Allow this device's address in the server's export settings.": "เซิร์ฟเวอร์ไม่ส่งออกพาธนี้ให้อุปกรณ์นี้ ให้อนุญาตที่อยู่ของอุปกรณ์นี้ในการตั้งค่าการส่งออกของเซิร์ฟเวอร์",
  "The server has no folder at this path.": "เซิร์ฟเวอร์ไม่มีโฟลเดอร์ที่พาธนี้",
+ "Something answered at this address, but it is not a server of this share type. Check the port.": "มีการตอบกลับจากที่อยู่นี้ แต่ไม่ใช่เซิร์ฟเวอร์ของประเภทแชร์นี้ ตรวจสอบพอร์ต",
+ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "มีการตอบกลับจากที่อยู่นี้ แต่ไม่ใช่เซิร์ฟเวอร์ของประเภทแชร์นี้ ตรวจสอบพอร์ตและการตั้งค่าการเข้ารหัส",
  "The server has no share by that name.": "เซิร์ฟเวอร์ไม่มีแชร์ชื่อนั้น",
  "The server refused access to this share or folder.": "เซิร์ฟเวอร์ปฏิเสธการเข้าถึงแชร์หรือโฟลเดอร์นี้",
  "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "ใบรับรองของเซิร์ฟเวอร์เซ็นเองหรือออกให้ชื่ออื่น เปิดอนุญาตใบรับรองที่เซ็นเองหากคุณเชื่อถือเซิร์ฟเวอร์นี้",

@@ -2826,6 +2826,8 @@
  "The server did not accept the user name or password.": "لم يقبل الخادم اسم المستخدم أو كلمة المرور.",
  "The server does not export this path to this device. Allow this device's address in the server's export settings.": "لا يصدّر الخادم هذا المسار إلى هذا الجهاز. اسمح بعنوان هذا الجهاز في إعدادات التصدير على الخادم.",
  "The server has no folder at this path.": "لا يوجد مجلد في هذا المسار على الخادم.",
+ "Something answered at this address, but it is not a server of this share type. Check the port.": "ردّ شيء ما على هذا العنوان، لكنه ليس خادمًا من نوع المشاركة هذا. تحقق من المنفذ.",
+ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "ردّ شيء ما على هذا العنوان، لكنه ليس خادمًا من نوع المشاركة هذا. تحقق من المنفذ وإعداد التشفير.",
  "The server has no share by that name.": "لا توجد مشاركة بهذا الاسم على الخادم.",
  "The server refused access to this share or folder.": "رفض الخادم الوصول إلى هذه المشاركة أو المجلد.",
  "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "شهادة الخادم موقّعة ذاتيا أو صادرة لاسم آخر. فعّل «السماح بالشهادة الموقّعة ذاتيا» إذا كنت تثق بهذا الخادم.",

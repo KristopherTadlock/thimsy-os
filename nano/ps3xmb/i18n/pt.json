@@ -2824,6 +2824,8 @@
  "The server did not accept the user name or password.": "O servidor não aceitou o nome de usuário ou a senha.",
  "The server does not export this path to this device. Allow this device's address in the server's export settings.": "O servidor não exporta este caminho para este dispositivo. Permita o endereço deste dispositivo nas definições de exportação do servidor.",
  "The server has no folder at this path.": "O servidor não tem nenhuma pasta neste caminho.",
+ "Something answered at this address, but it is not a server of this share type. Check the port.": "Algo respondeu neste endereço, mas não é um servidor deste tipo de compartilhamento. Verifique a porta.",
+ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "Algo respondeu neste endereço, mas não é um servidor deste tipo de compartilhamento. Verifique a porta e a configuração de criptografia.",
  "The server has no share by that name.": "O servidor não tem nenhum compartilhamento com esse nome.",
  "The server refused access to this share or folder.": "O servidor recusou o acesso a este compartilhamento ou pasta.",
  "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "O certificado do servidor é autoassinado ou emitido para outro nome. Ative Permitir certificado autoassinado se você confia neste servidor.",

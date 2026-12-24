@@ -2189,6 +2189,8 @@
  "The server did not accept the user name or password.": "Ο διακομιστής δεν αποδέχτηκε το όνομα χρήστη ή τον κωδικό.",
  "The server does not export this path to this device. Allow this device's address in the server's export settings.": "Ο διακομιστής δεν εξάγει αυτή τη διαδρομή σε αυτή τη συσκευή. Επιτρέψτε τη διεύθυνση της συσκευής στις ρυθμίσεις εξαγωγής του διακομιστή.",
  "The server has no folder at this path.": "Ο διακομιστής δεν έχει φάκελο σε αυτή τη διαδρομή.",
+ "Something answered at this address, but it is not a server of this share type. Check the port.": "Κάτι απάντησε σε αυτή τη διεύθυνση, αλλά δεν είναι διακομιστής αυτού του τύπου κοινόχρηστου δίσκου. Ελέγξτε τη θύρα.",
+ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "Κάτι απάντησε σε αυτή τη διεύθυνση, αλλά δεν είναι διακομιστής αυτού του τύπου κοινόχρηστου δίσκου. Ελέγξτε τη θύρα και τη ρύθμιση κρυπτογράφησης.",
  "The server has no share by that name.": "Ο διακομιστής δεν έχει κοινόχρηστο δίσκο με αυτό το όνομα.",
  "The server refused access to this share or folder.": "Ο διακομιστής αρνήθηκε την πρόσβαση σε αυτόν τον κοινόχρηστο δίσκο ή φάκελο.",
  "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "Το πιστοποιητικό του διακομιστή είναι αυτο-υπογεγραμμένο ή έχει εκδοθεί για άλλο όνομα. Ενεργοποιήστε την Αποδοχή αυτο-υπογεγραμμένου πιστοποιητικού αν εμπιστεύεστε αυτόν τον διακομιστή.",

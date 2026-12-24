@@ -2824,6 +2824,8 @@
  "The server did not accept the user name or password.": "Сервер не принял имя пользователя или пароль.",
  "The server does not export this path to this device. Allow this device's address in the server's export settings.": "Сервер не экспортирует этот путь для этого устройства. Разрешите адрес этого устройства в настройках экспорта сервера.",
  "The server has no folder at this path.": "На сервере нет папки по этому пути.",
+ "Something answered at this address, but it is not a server of this share type. Check the port.": "По этому адресу что-то ответило, но это не сервер ресурсов этого типа. Проверьте порт.",
+ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "По этому адресу что-то ответило, но это не сервер ресурсов этого типа. Проверьте порт и настройку шифрования.",
  "The server has no share by that name.": "На сервере нет ресурса с таким именем.",
  "The server refused access to this share or folder.": "Сервер отказал в доступе к этому ресурсу или папке.",
  "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "Сертификат сервера самоподписан или выдан на другое имя. Включите «Разрешить самоподписанный сертификат», если доверяете этому серверу.",
