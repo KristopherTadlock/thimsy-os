@@ -15,7 +15,9 @@ Two parts:
   programs link with empty logs; framebuffers are complete; `glGetIntegerv` reports plausible
   limits and the bindings, viewport and pack alignment last set; `glGetString` names a GLES 2.0
   "thimsy-glstub" with no extensions; `glReadPixels` fills exactly the requested rectangle with
-  zeros (honouring `GL_PACK_ALIGNMENT`); `glDrawArrays` and `glDrawElements` (and the instanced
+  zeros (honouring `GL_PACK_ALIGNMENT`); `glTexImage2D` and `glTexSubImage2D` read the picture they
+  are given as a driver does (honouring `GL_UNPACK_ALIGNMENT`), so AddressSanitizer reports one
+  shorter than its size; `glDrawArrays` and `glDrawElements` (and the instanced
   forms) count draws, which `DrmHost.cpp` adds to every `present` event; buffers map to scratch
   memory; fences are signalled.
 - The generic stubs, generated at link time by `gen.py` from `nm` of the objects being linked:
