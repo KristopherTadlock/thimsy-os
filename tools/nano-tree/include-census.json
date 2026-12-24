@@ -1491,6 +1491,7 @@
     "nano:NanoMenuPS3Bg.h",
     "nano:NanoMenuPS3ParticleCloud.h",
     "nano:NanoMenuPS3Particles.h",
+    "nano:NanoWaveRules.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/utils/Log.h"
    ]

@@ -15,7 +15,8 @@
  */
 
 // The XMB wave's decisions that need no GL (NanoMenuPS3Bg.cpp): which files it takes, when a failed
-// load is tried again, and when the frozen picture behind the menu can be shown as it is.
+// load is tried again, when the frozen picture behind the menu can be shown as it is, and when the
+// glitter over it moves.
 #pragma once
 
 #include <math.h>
@@ -88,6 +89,38 @@ inline bool sceneCurrent(const Scene& built, const Scene& now, bool fading, floa
 inline float shownWidth(float fitHere, float fitBuilt) {
     return (fitHere > 0.0f && fitHere < fitBuilt) ? fitHere / fitBuilt : 1.0f;
 }
+
+// ---- the glitter over the wave (NanoMenuPS3Particles.cpp) ----
+// When its points move, and when they are projected and uploaded again, which is most of its cost: every
+// other frame, once for all screens. Counted by frame, not by draw: with two screens a frame the first
+// one projected every time.
+class GlitterClock {
+public:
+    // Once per frame, before it is drawn. False when no screen drew the glitter since the last one:
+    // behind another wallpaper, or switched off, it stands still.
+    bool newFrame() {
+        mFrame++;
+        const bool drawn = mDrawn;
+        mDrawn = false;
+        return drawn;
+    }
+    // A screen draws it; extra: with the music player's second field. True: project first.
+    bool draw(bool extra) {
+        mDrawn = true;
+        if (mBuilt && extra == mExtra && mFrame - mBuiltFrame < 2u) return false;
+        mBuilt = true;
+        mBuiltFrame = mFrame;
+        mExtra = extra;
+        return true;
+    }
+
+private:
+    uint32_t mFrame = 0;
+    uint32_t mBuiltFrame = 0;
+    bool mBuilt = false;
+    bool mDrawn = false;
+    bool mExtra = false;
+};
 
 } // namespace waverules
 } // namespace android

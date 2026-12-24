@@ -101,3 +101,49 @@ TEST(WaveRules, ASecondScreenShowsTheMiddleOfAWiderPicture) {
     EXPECT_EQ(0.5625f, shownWidth(0.5625f, 1.0f));               // a square panel beside a 16:9 monitor
     EXPECT_EQ(1.0f, shownWidth(1.0f, 0.5625f));                  // wider than the picture: all of it
 }
+
+TEST(WaveRules, TheGlitterIsProjectedEveryOtherFrame) {
+    GlitterClock c;
+    c.newFrame();
+    EXPECT_TRUE(c.draw(false));                                  // nothing uploaded yet
+    for (int i = 0; i < 4; i++) {
+        c.newFrame();
+        EXPECT_FALSE(c.draw(false));
+        c.newFrame();
+        EXPECT_TRUE(c.draw(false));
+    }
+}
+
+TEST(WaveRules, TwoScreensShareOneProjectionOfTheGlitter) {
+    GlitterClock c;
+    int projected = 0;
+    for (int frame = 0; frame < 8; frame++) {
+        c.newFrame();
+        projected += c.draw(false) ? 1 : 0;                      // the second panel's wallpaper
+        EXPECT_FALSE(c.draw(false));                             // the main one, in the same frame
+    }
+    EXPECT_EQ(4, projected);                                     // as with one screen
+}
+
+TEST(WaveRules, TheMusicPlayersGlitterComesAndGoesAtOnce) {
+    GlitterClock c;
+    c.newFrame();
+    EXPECT_TRUE(c.draw(false));
+    c.newFrame();
+    EXPECT_TRUE(c.draw(true));                                   // the buffer holds only the first field
+    c.newFrame();
+    EXPECT_TRUE(c.draw(false));                                  // the second field was just freed
+    c.newFrame();
+    EXPECT_FALSE(c.draw(false));
+}
+
+TEST(WaveRules, GlitterNobodyDrawsStandsStill) {
+    GlitterClock c;
+    EXPECT_FALSE(c.newFrame());                                  // never drawn
+    c.draw(false);
+    EXPECT_TRUE(c.newFrame());
+    EXPECT_FALSE(c.newFrame());                                  // another wallpaper since
+    EXPECT_FALSE(c.newFrame());
+    EXPECT_TRUE(c.draw(false));                                  // back: a fresh projection
+    EXPECT_TRUE(c.newFrame());
+}

@@ -19,9 +19,11 @@
 #include "NanoMenuPS3Particles.h"
 #include "NanoMenuPS3ParticleCloud.h"
 #include "NanoMenuPS3Bg.h"   // ps3bg::waveDisplacementAt - couple the glitter to the real silk surface
+#include "NanoWaveRules.h"
 
 #include <math.h>
 #include <stdint.h>
+#include <chrono>
 #include <vector>
 #include <android-base/properties.h>   // defer the particle cloud during the SetupWizard
 
@@ -71,7 +73,7 @@ struct Particle {
     bool  edge;
 };
 static std::vector<Particle> sParts;
-static std::vector<Particle> sPartsExtra;   // music "XMB Waves" doubled pool (lazy, kept warm)
+static std::vector<Particle> sPartsExtra;   // music "XMB Waves" doubled pool (lazy, freed when it has faded out)
 static std::vector<float> sBuf;     // GPU buffer scratch: 8 floats/particle (sized 2x once extras exist)
 static double sAccumMs = 0.0;
 static float sMvBlend = 0.0f;       // music-vis morph: extra-pool brightness fade (0 = menu only)
@@ -80,7 +82,14 @@ static float sMvBlend = 0.0f;       // music-vis morph: extra-pool brightness fa
 static GLuint sProg = 0, sVBO = 0;
 static GLint  sLocPos = -1, sLocSize = -1, sLocBright = -1, sLocColor = -1, sLocSpark = -1;
 static GLint  sLocScaleX = -1, sLocScaleY = -1, sLocYFlip = -1, sLocFrameN = -1, sLocRot = -1;
-static bool   sReady = false, sTried = false;
+static bool   sReady = false;
+static waverules::Retry sRetry;        // the program, as the wave's own (NanoMenuPS3Bg.cpp)
+static waverules::GlitterClock sClock;
+
+static int64_t nowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
 static const char* VS_PART =
     "attribute vec2 aPos;\n"        // projectEye NDC (16:9 firmware projection)
@@ -191,7 +200,7 @@ static void step() {
     for (Particle& p : sParts) stepOne(p);
     // Only animate the doubled music pool while the morph is active. Once it settles
     // back to 0 the extras are invisible (brightScale 0), so stepping them every frame
-    // for the rest of the session (the pool stays warm) is pure waste - this kept ~1400
+    // for the rest of the session is pure waste - this kept ~1400
     // extra particles updating forever on the home menu after the first track played.
     // They thaw from their last positions on the next morph (unseen while faded out).
     if (sMvBlend > 0.0001f) for (Particle& p : sPartsExtra) stepOne(p);
@@ -207,8 +216,7 @@ bool init() {
     // not draw particles, so don't carry the pool/GL buffers through the 1GB setup memory storm.
     // Loads lazily once setup finishes (sys.gammaos.nano.setup_active clears).
     if (android::base::GetBoolProperty("sys.gammaos.nano.setup_active", false)) return false;
-    if (!sTried) {
-        sTried = true;
+    if (sRetry.due(nowMs())) {
         float l0x = 4.16f, l0y = 2.63f, l0z = -7.6f;
         float ll = sqrtf(l0x*l0x + l0y*l0y + l0z*l0z);
         sLx = l0x/ll; sLy = l0y/ll; sLz = l0z/ll;
@@ -240,13 +248,15 @@ bool init() {
             sBuf.resize((size_t)kNumParticles * 8);
             sReady = true;
             ALOGI("ps3part: ready (%d particles, %d-pt cloud)", kNumParticles, kPartCloudCount);
+        } else {
+            sRetry.failed(nowMs());
         }
     }
     return sReady;
 }
 
 void update(float dt) {
-    if (!sReady) return;
+    if (!sClock.newFrame() || !sReady) return;
     sAccumMs += (double)dt * 1000.0;
     const double PART_DT = 1000.0 / 60.0;
     int n = 0;
@@ -267,7 +277,7 @@ void render(float scaleX, float scaleY, float yFlip, float frameH,
     const float FOCUS_Z = 5.8f;
 
     // Music "XMB Waves" doubled pool: lazily spawn the extra field (same size as the
-    // menu field, kept warm) the first time the morph runs, and double sBuf so both
+    // menu field) when the morph starts, and double sBuf so both
     // pools fit (index.html activeParticlePool).
     bool useExtra = (sMvBlend > 0.0001f);
     if (useExtra && sPartsExtra.empty()) {
@@ -284,17 +294,13 @@ void render(float scaleX, float scaleY, float yFlip, float frameH,
         std::vector<float>((size_t)kNumParticles * 8).swap(sBuf);
     }
 
-    // Re-project the particle cloud at ~30Hz (every other frame): the loop below
+    // Re-project the particle cloud at ~30Hz (every other frame, for all screens): the loop below
     // runs several transcendentals per particle plus a 45KB upload, and a 30Hz
     // glint refresh over the animating wave is imperceptible. update() still
     // advances the motion every frame; the off-frames redraw the cached VBO. Force
     // a rebuild when the extra pool toggles so the VBO matches the draw count.
-    static unsigned sPartFrame = 0;
-    static bool sLastUseExtra = false;
     static int sDrawCount = kNumParticles;
-    bool rebuild = ((sPartFrame++ & 1u) == 0u) || (useExtra != sLastUseExtra);
-    static const float kRotIdent[4] = {1.f, 0.f, 0.f, 1.f};
-    const float* R = rotMat ? rotMat : kRotIdent;   // wave-coupling rotation (same as the shader's)
+    const bool rebuild = sClock.draw(useExtra);
     // Project one particle into dst[0..7]. brightScale dims the doubled music pool so
     // it fades in/out with the wallpaper morph (index.html buildParticleData _mvExtra).
     auto project = [&](const Particle& p, float brightScale, float* dst) {
@@ -302,23 +308,12 @@ void render(float scaleX, float scaleY, float yFlip, float frameH,
         if (w <= 0.001f) { dst[3] = 0.0f; return; }
         float ndcX = kProjFx * p.ex / w;
         float ndcY = kProjFy * p.ey / w;
-        // Wave-undulation coupling, orientation-correct on 0/90/180/270. The
-        // (ndcX,ndcY) point is frame-remapped then rotated by rotMat in the
-        // shader, so the wave's VISUAL vertical motion D must be injected through
-        // that rotation, not added straight to ndcY. visualX is the x AFTER the
-        // rotation (so D samples the wave at the right column); D is then mapped
-        // back to a pre-rotation offset (m1*D, m3*D) - rotMat is orthonormal so
-        // its inverse is its transpose. On a 180-degree panel this flips both the
-        // sign and the x-phase, which is what stops the glitter mirroring the
-        // wave; on 0 degrees it reduces to the old ndcY += D.
-        float visualX = R[0] * ndcX + R[2] * ndcY;
-        // Ride the REAL silk surface: sample the wave's per-column vertical displacement (from its
-        // temporal mean) at this screen column, so the glitter follows the actual keyframe undulation
-        // instead of a coarse sinusoid. Returned in the shared pre-transform NDC-Y space (the particle
-        // shader then applies the same uYFlip*uScaleY as the wave), so they move in lockstep.
-        float D = ps3bg::waveDisplacementAt(visualX) * kWaveCouple;
-        ndcX += R[1] * D;
-        ndcY += R[3] * D;
+        // Ride the REAL silk surface: the wave's vertical displacement (from its temporal mean) at this
+        // column, so the glitter follows the actual keyframe undulation. Both are in the unturned frame
+        // here, as the wave is in its work texture; the composite and this shader then turn the two by
+        // the same matrix. So the panel's turn has no part in it: taking it in sent the glitter against
+        // the wave on a direct-scanout home, and sideways on a panel mounted at 90 degrees.
+        ndcY += ps3bg::waveDisplacementAt(ndcX) * kWaveCouple;
         if (fabsf(ndcX) > 1.15f || fabsf(ndcY) > 1.15f) { dst[3] = 0.0f; return; }
         float pl = sqrtf(p.ex*p.ex + p.ey*p.ey + p.ez*p.ez); if (pl < 1e-4f) pl = 1.0f;
         float vx = -p.ex/pl, vy = -p.ey/pl, vz = -p.ez/pl;
@@ -399,7 +394,6 @@ void render(float scaleX, float scaleY, float yFlip, float frameH,
             for (int k = 0; k < nExtra; k++) { project(sPartsExtra[(size_t)k], sMvBlend, d + o); o += 8; }
         }
         sDrawCount = o / 8;
-        sLastUseExtra = useExtra;
     }
 
     glUseProgram(sProg);
@@ -435,13 +429,6 @@ void render(float scaleX, float scaleY, float yFlip, float frameH,
 
 void setMusicVisBlend(float blend) {
     sMvBlend = (blend < 0.0f) ? 0.0f : (blend > 1.0f ? 1.0f : blend);
-}
-
-void shutdown() {
-    if (sProg) glDeleteProgram(sProg);
-    if (sVBO) glDeleteBuffers(1, &sVBO);
-    sProg = 0; sVBO = 0; sReady = false; sTried = false;
-    sParts.clear(); sPartsExtra.clear(); sBuf.clear(); sAccumMs = 0.0; sMvBlend = 0.0f;
 }
 
 } // namespace ps3part
