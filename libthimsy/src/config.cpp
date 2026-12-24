@@ -138,7 +138,8 @@ bool isSecretKey(std::string_view key) {
     for (char& c : lower) {
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
     }
-    static const char* const kWords[] = {"pw", "pass", "token", "secret", "ssdev", "psk", "apikey", "credential"};
+    static const char* const kWords[] = {"pw",  "pass",   "token",   "secret",    "ssdev",
+                                         "psk", "apikey", "tgdbkey", "credential"};
     for (const char* w : kWords) {
         if (lower.find(w) != std::string::npos) return true;
     }
@@ -352,7 +353,7 @@ struct ConfigStore::Impl {
 
     // One read-modify-write of the persist file, under persistWriteMu and the flock: edit(&map)
     // changes the file's current content and returns false when there is nothing to write (then
-    // the file is left as it is).
+    // the file is left as it is, and only the cache is brought up to date with it).
     template <class Edit>
     SetResult updatePersist(Edit edit, std::vector<Change>* changes) {
         std::lock_guard<std::mutex> plock(persistWriteMu);
@@ -376,6 +377,12 @@ struct ConfigStore::Impl {
             return SetResult::IoError;
         }
         if (!edit(&m)) {
+            {
+                // The file may be newer than the cache: another process stored this very value, and
+                // the watcher has not told of it yet. get() must give it once this set returned.
+                std::unique_lock<std::shared_mutex> lock(mu);
+                refreshPersistLocked(changes);
+            }
             ::close(lfd);  // releases the flock
             return SetResult::Ok;
         }
@@ -393,13 +400,18 @@ struct ConfigStore::Impl {
         return ok ? SetResult::Ok : SetResult::IoError;
     }
 
+    // A value the file already holds is not written again. Nano clears its Quick Resume keys at every
+    // launch and exit, on the menu's thread, mostly when they are clear already; each write is the
+    // whole file anew, with two fsyncs on the card.
     SetResult writePersist(std::string_view key, std::string_view value, std::vector<Change>* changes) {
         return updatePersist(
             [&](Map* m) {
+                const auto it = m->find(key);
                 if (value.empty()) {
-                    auto it = m->find(key);
-                    if (it != m->end()) m->erase(it);
+                    if (it == m->end()) return false;
+                    m->erase(it);
                 } else {
+                    if (it != m->end() && it->second == value) return false;
                     (*m)[std::string(key)] = std::string(value);
                 }
                 return true;
