@@ -148,7 +148,7 @@ endif
 UNIT_CPPFLAGS := $(NANO_CPPFLAGS) -I$(NANO)/test/unit $(GTEST_CPPFLAGS)
 # The libraries behind the outside headers a program needs.
 unit_ldlibs = $(strip $(if $(filter zlib.h,$(1)),-lz) $(if $(filter openssl/%,$(1)),-lcrypto) \
-	$(if $(filter tinyxml2.h,$(1)),-ltinyxml2) $(if $(filter ziparchive/%,$(1)),-lziparchive) \
+	$(if $(filter tinyxml2.h,$(1)),-ltinyxml2) \
 	$(if $(filter ft2build.h,$(1)),-lfreetype))
 
 # Header probes, with the include flags the library packages need. A probe runs only for a goal
@@ -567,4 +567,4 @@ clean:
 -include $(wildcard $(UNIT_O)/obj/*.d $(UNIT_O)/obj/*/*.d $(UNIT_O)/obj/*/*/*.d \
 	$(UNIT_O)/obj-fastmath/*.d $(UNIT_O)/obj-fastmath/*/*/*.d $(HEADLESS_O)/obj/*.d \
 	$(HEADLESS_O)/obj/*/*.d $(HEADLESS_O)/obj/*/*/*.d $(HEADLESS_O)/obj/*/*/*/*.d \
-	$(HL_O)/obj/*.d $(HL_O)/obj/*/*/*.d $(HL_O)/obj/*/*/*/*/*.d)
+	$(HL_O)/obj/*.d $(HL_O)/obj/*/*/*.d $(HL_O)/obj/*/*/*/*.d $(HL_O)/obj/*/*/*/*/*.d)

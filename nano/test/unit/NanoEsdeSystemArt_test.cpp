@@ -15,8 +15,8 @@
  */
 
 // The themes' art for the systems of Nano's catalog, looked up in the theme zips under the names
-// NanoEsdeSystemName_test.cpp tests. Apart from that file because it needs AOSP's libziparchive, which a
-// Linux host has not: there this program alone is skipped, and the names are tested.
+// NanoEsdeSystemName_test.cpp tests. Apart from that file because it needs zlib and the base's theme:
+// check-unit-0 tests the names without either.
 
 #include "NanoEsdeSystemName.h"
 
@@ -28,9 +28,9 @@
 #include <vector>
 
 #include <gtest/gtest.h>
-#include <ziparchive/zip_archive.h>
 
 #include "nano_test_catalog.h"
+#include "nano_test_unzip.h"
 
 using namespace android::esdesys;
 using nanotest::catalogPlatforms;
@@ -42,16 +42,7 @@ namespace {
 // The member names of a zip, relative to the theme set (the folder holding capabilities.xml).
 std::set<std::string> zipNames(const std::string& zip) {
     std::vector<std::string> all;
-    ZipArchiveHandle za = nullptr;
-    if (OpenArchive(zip.c_str(), &za) != 0) { CloseArchive(za); return {}; }
-    void* cookie = nullptr;
-    if (StartIteration(za, &cookie) == 0) {
-        ZipEntry64 e;
-        std::string name;
-        while (Next(cookie, &e, &name) == 0) all.push_back(name);
-        EndIteration(cookie);
-    }
-    CloseArchive(za);
+    for (const auto& e : nanotest::zipEntries(nanotest::readZipFile(zip))) all.push_back(e.name);
     std::string top;
     for (const auto& n : all) {
         const size_t sl = n.find('/');

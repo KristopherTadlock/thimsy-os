@@ -384,7 +384,7 @@ Round 2 (2026-12-14):
 ### Catch-up ARCHIVE: zip and 7z in the File Explorer on Linux (N-8, 2026-12-08): written, uncompiled
 
 - [ ] Build check (G10): a tier image with the fragment. `thimsy-ziparchive` and `lzma-sdk` link with `--no-undefined`, so a libbase function the stand-ins lack, or a missing SDK file, fails there: add it to `shim/` (CU-ARCHIVE-2). Then Nano configures with `ziparchive.pc` and `lzma-sdk.pc` and links.
-- [ ] G10: `nano-headless` and `syntax-core` compile `NanoArchive.cpp` (it is `[core]`): give them `archive.mk`'s include folders, and the headless link the two libraries and `-lz`. The two unit programs that include `ziparchive/zip_archive.h` (NanoEsdeSystemArt, NanoEsdeTheme) can link `archive.mk`'s `libziparchive.a` the same way.
+- [ ] G10: `nano-headless` and `syntax-core` compile `NanoArchive.cpp` (it is `[core]`): give them `archive.mk`'s include folders, and the headless link the two libraries and `-lz`.
 - [ ] On a unit: open, extract and Extract To a zip and a 7z on the card; Compress to Zip a folder; a RAR shows "RAR archives aren't supported."
 - [ ] Phase 0 (CU-ARCHIVE-5, REFACTORING-158): on an RG ARC-S (1 GB), extract a 7z with one solid block of about 400 MiB while Nano runs. The limit follows the free memory: it unpacks or is refused in words, and Nano is not killed.
 
