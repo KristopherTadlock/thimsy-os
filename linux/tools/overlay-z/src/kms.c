@@ -131,6 +131,17 @@ int ovz_plane_props_load(int fd, uint32_t plane_id, ovz_plane_props* p) {
     return p->fb_id && p->crtc_id ? 0 : -1;
 }
 
+int ovz_kms_plane_props(const ovz_kms* k, uint32_t plane_id, ovz_plane_props* p) {
+    int fd, rc = -1;
+    if (k->atomic) return ovz_plane_props_load(k->fd, plane_id, p);
+    memset(p, 0, sizeof(*p));
+    fd = open(k->path, O_RDWR | O_CLOEXEC);
+    if (fd < 0) return -1;
+    if (drmSetClientCap(fd, DRM_CLIENT_CAP_ATOMIC, 1) == 0) rc = ovz_plane_props_load(fd, plane_id, p);
+    close(fd);
+    return rc;
+}
+
 int ovz_plane_type(int fd, uint32_t plane_id) {
     uint64_t v = 0;
     if (!ovz_prop(fd, plane_id, DRM_MODE_OBJECT_PLANE, "type", &v, NULL)) return -1;
