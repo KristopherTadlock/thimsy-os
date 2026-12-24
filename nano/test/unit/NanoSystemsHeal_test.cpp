@@ -660,6 +660,73 @@ TEST(NanoSystemsSplitHeal, FolderHasRom) {
     EXPECT_FALSE(folderHasRom(t / "missing", ".bs"));
 }
 
+// Only the first 12 subfolders were looked in, in the file system's order.
+TEST(NanoSystemsSplitHeal, FolderHasRomLooksInEverySubfolder) {
+    nanotest::TempDir t("splitheal");
+    for (int i = 10; i < 50; i++) {
+        const std::string dir = t / ("psx/Game " + std::to_string(i));
+        mkdirs(dir);
+        touch(dir + "/readme.txt");
+    }
+    EXPECT_FALSE(folderHasRom(t / "psx", ".cue"));
+    // In each in turn: which 12 come first is the file system's choice.
+    for (int i = 10; i < 50; i++) {
+        const std::string game = t / ("psx/Game " + std::to_string(i) + "/Game.cue");
+        touch(game);
+        EXPECT_TRUE(folderHasRom(t / "psx", ".cue")) << game;
+        unlink(game.c_str());
+    }
+}
+
+// Disc games sorted by region or letter, each in a folder of its own.
+TEST(NanoSystemsSplitHeal, FolderHasRomTwoFoldersDown) {
+    nanotest::TempDir t("splitheal");
+    mkdirs(t / "psx/Europe");
+    mkdirs(t / "psx/USA/Game");
+    touch(t / "psx/USA/Game/Game.cue");
+    EXPECT_TRUE(folderHasRom(t / "psx", ".cue"));
+    mkdirs(t / "saturn/USA/Game/Extras");
+    touch(t / "saturn/USA/Game/Extras/Demo.cue");
+    EXPECT_FALSE(folderHasRom(t / "saturn", ".cue"));
+}
+
+// A Linux handheld's ports: scripts, each port's files in a folder beside its script. Two folders down only
+// the platform's own types count, or the port's data would make a Ports system.
+TEST(NanoSystemsSplitHeal, FolderHasRomTakesNoGamesDataForGames) {
+    nanotest::TempDir t("splitheal");
+    mkdirs(t / "ports/port/data");
+    touch(t / "ports/Port.sh");
+    touch(t / "ports/port/data/x.bin");
+    touch(t / "ports/port/data/x.zip");
+    EXPECT_FALSE(folderHasRom(t / "ports", ".port", autoAddExts(".port")));
+    touch(t / "ports/port/data/x.port");
+    EXPECT_TRUE(folderHasRom(t / "ports", ".port", autoAddExts(".port")));
+    // An archive two folders down is a game where the platform's games come in archives.
+    mkdirs(t / "nes/USA/A");
+    touch(t / "nes/USA/A/Game.zip");
+    EXPECT_TRUE(folderHasRom(t / "nes", ".nes,.zip", autoAddExts(".nes,.zip")));
+    // One folder down both count, as before.
+    mkdirs(t / "gb/USA");
+    touch(t / "gb/USA/Game.zip");
+    EXPECT_TRUE(folderHasRom(t / "gb", ".gb", autoAddExts(".gb")));
+    mkdirs(t / "saturn/Game");
+    touch(t / "saturn/Game/Game.bin");
+    EXPECT_TRUE(folderHasRom(t / "saturn", ".cue", autoAddExts(".cue")));
+}
+
+// What the ROM scan would not list makes no system.
+TEST(NanoSystemsSplitHeal, FolderHasRomCountsWhatTheScanLists) {
+    nanotest::TempDir t("splitheal");
+    mkdirs(t / "psx/Game.cue");             // a folder named like a game
+    touch(t / "psx/Game.cue/readme.txt");
+    mkdirs(t / "psx/.hidden");
+    touch(t / "psx/.hidden/Game.cue");
+    touch(t / "real.cue");
+    ASSERT_EQ(symlink((t / "real.cue").c_str(), (t / "psx/Link.cue").c_str()), 0);
+    ASSERT_EQ(symlink(t.path().c_str(), (t / "psx/Loop").c_str()), 0);
+    EXPECT_FALSE(folderHasRom(t / "psx", ".cue"));
+}
+
 TEST(NanoSystemsSplitHeal, FindsSplitOffFoldersWithGames) {
     nanotest::TempDir internal("splitint"), card("splitcard");
     mkdirs(internal / "satellaview");

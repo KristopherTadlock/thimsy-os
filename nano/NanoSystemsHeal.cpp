@@ -161,51 +161,59 @@ const std::vector<std::string>& splitOffFolders() {
     return kFolders;
 }
 
-bool folderHasRom(const std::string& path, const std::string& acceptExts) {
+bool folderHasRom(const std::string& path, const std::string& ownExts, const std::string& moreExts) {
     auto low = [](std::string v) {
         for (auto& c : v) if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
         return v;
     };
-    std::vector<std::string> exts;
-    { std::string t;
-      for (char c : acceptExts) {
-          if (c == ',') { if (!t.empty()) exts.push_back(low(t)); t.clear(); }
-          else t += c;
-      }
-      if (!t.empty()) exts.push_back(low(t)); }
-    exts.push_back(".zip"); exts.push_back(".7z"); exts.push_back(".chd");
-    auto fileMatches = [&](const char* nm) {
+    auto split = [&low](const std::string& list) {
+        std::vector<std::string> out;
+        std::string t;
+        for (char c : list) {
+            if (c == ',') { if (!t.empty()) out.push_back(low(t)); t.clear(); }
+            else t += c;
+        }
+        if (!t.empty()) out.push_back(low(t));
+        return out;
+    };
+    const std::vector<std::string> own = split(ownExts);
+    const std::vector<std::string> any = split(mergeExts(mergeExts(ownExts, moreExts), ".zip,.7z,.chd"));
+    auto fileMatches = [&low](const char* nm, const std::vector<std::string>& exts) {
         const char* dot = strrchr(nm, '.');
         if (!dot) return false;
         const std::string e = low(dot);
         for (const auto& x : exts) if (x == e) return true;
         return false;
     };
-    std::vector<std::string> subdirs;
-    DIR* d = opendir(path.c_str());
-    if (!d) return false;
-    int examined = 0;
-    for (struct dirent* de; (de = readdir(d)) != nullptr && examined < 4000;) {
-        if (de->d_name[0] == '.') continue;
-        examined++;
-        const std::string full = path + "/" + de->d_name;
-        struct stat st;
-        if (stat(full.c_str(), &st) != 0) continue;
-        if (S_ISREG(st.st_mode)) { if (fileMatches(de->d_name)) { closedir(d); return true; } }
-        else if (S_ISDIR(st.st_mode) && subdirs.size() < 12) subdirs.push_back(full);
-    }
-    closedir(d);
-    // One level deep (per-game-folder layouts, e.g. some disc systems), bounded.
-    for (const auto& sd : subdirs) {
-        DIR* sdd = opendir(sd.c_str());
-        if (!sdd) continue;
-        int n2 = 0;
-        for (struct dirent* se; (se = readdir(sdd)) != nullptr && n2 < 400;) {
-            if (se->d_name[0] == '.') continue;
-            n2++;
-            if (fileMatches(se->d_name)) { closedir(sdd); return true; }
+    // Folder by folder, a level at a time and in name order, so the answer is not the file system's order.
+    // What counts is what the ROM scan lists (scanSystemDir): no hidden name, no link, no folder named like a game.
+    int folders = 200, entries = 8800;
+    std::vector<std::string> level = {path};
+    for (int depth = 0; depth <= 2 && !level.empty(); depth++) {
+        std::vector<std::string> next;
+        for (const auto& dir : level) {
+            if (folders-- <= 0 || entries <= 0) return false;
+            DIR* d = opendir(dir.c_str());
+            if (!d) continue;
+            int here = depth == 0 ? 4000 : 400;   // a folder of pictures leaves some for the others
+            for (struct dirent* de; here > 0 && entries > 0 && (de = readdir(d)) != nullptr;) {
+                if (de->d_name[0] == '.') continue;
+                here--;
+                entries--;
+                const std::string full = dir + "/" + de->d_name;
+                bool isDir = de->d_type == DT_DIR, isFile = de->d_type == DT_REG;
+                struct stat st;
+                if (de->d_type == DT_UNKNOWN && lstat(full.c_str(), &st) == 0) {
+                    isDir = S_ISDIR(st.st_mode);
+                    isFile = S_ISREG(st.st_mode);
+                }
+                if (isDir) next.push_back(full);
+                else if (isFile && fileMatches(de->d_name, depth < 2 ? any : own)) { closedir(d); return true; }
+            }
+            closedir(d);
         }
-        closedir(sdd);
+        std::sort(next.begin(), next.end());
+        level.swap(next);
     }
     return false;
 }

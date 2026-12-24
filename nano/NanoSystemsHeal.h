@@ -61,18 +61,21 @@ int autoAddPlatform(const std::string& folder, const std::vector<std::string>& p
 // its own (its own catalog platform's), with the names of those groups.
 const std::vector<std::string>& splitOffFolders();
 
-// True when the folder holds, directly or one folder down, a file with one of acceptExts
-// (comma-separated, dotted: ".sfc,.bs", any case) or a common ROM archive (.zip, .7z, .chd). Bounded,
-// so a large or networked folder cannot stall: ES-DE's rule that a folder is a system only when it
-// holds games.
-bool folderHasRom(const std::string& path, const std::string& acceptExts);
+// True when the folder holds a game: ES-DE's rule that a folder is a system only when it does. That is a
+// file with one of ownExts, its platform's types (comma-separated, dotted: ".sfc,.bs", any case), directly
+// or up to two folders down (psx/USA/Game/Game.cue), or one of moreExts or a common ROM archive (.zip,
+// .7z, .chd) directly or one folder down. Deeper, those are as often a game's own data
+// (ports/<port>/data/x.bin), and a system made for them stays in the list. Bounded (200 folders, 8800
+// names), as the folder can be large or on a network; run on a worker.
+bool folderHasRom(const std::string& path, const std::string& ownExts, const std::string& moreExts = std::string());
 
 // Two comma-separated lists of file types as one: a's, then those of b it does not have.
 std::string mergeExts(const std::string& a, const std::string& b);
 
 // The file types that make a ROM folder the auto-add knows (platformForFolder) a system: the common ones,
 // and platformExts, those of the folder's own platform (".wua" of a Wii U folder), which the common ones
-// lack for many. Broad on purpose: a system whose folder holds nothing it lists does not show.
+// lack for many. Broad, so only for folderHasRom's moreExts: a system made for a folder that holds
+// nothing it lists stays in the list with no games.
 std::string autoAddExts(const std::string& platformExts);
 
 // Every drive vold has mounted (a folder in mediaRw, /mnt/media_rw) is mounted for apps too: its

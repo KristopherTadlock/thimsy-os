@@ -2030,7 +2030,8 @@ void NanoMenu::gsAutoAddFromRoot(const std::string& root, bool quiet) {
                 const int ci = pi < 0 ? -1 : catIds[pi].second;
                 if (ci < 0) continue;   // not a recognised system folder (media / gamelists / etc.)
                 const auto types = exts.find(ids[pi]);
-                if (!nanosys::folderHasRom(full, nanosys::autoAddExts(types == exts.end() ? std::string() : types->second)))
+                const std::string own = types == exts.end() ? std::string() : types->second;
+                if (!nanosys::folderHasRom(full, own, nanosys::autoAddExts(own)))
                     continue;   // empty -> skip
 
                 BulkAddCand c; c.folder = full; c.catIdx = ci; cands.push_back(std::move(c));
