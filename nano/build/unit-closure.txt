@@ -160,6 +160,7 @@ NanoSyncthingRules_test	NanoJson.cpp	-
 NanoSyncthingWorker_test	-	-
 NanoTriggerGate_test	NanoJson.cpp	-
 NanoOtaRules_test	NanoJson.cpp	-
+NanoAviFile_test	NanoAviFile.cpp	-
 NanoDvbSub_test	NanoDvbSub.cpp	-
 NanoFedQueue_test	-	-
 NanoLogUrl_test	-	-

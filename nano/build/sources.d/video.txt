@@ -3,9 +3,12 @@
 # NanoVideo's own rules, header-only too: its input queue (NanoFedQueue.h) and when a decoder is built
 # again, counts as stalled, and what a picture's memory holds (NanoVideoGuard.h).
 # NanoDvbSub.cpp ([core]) is plain C++: its test reads small recordings it makes. NanoTsRead.h, header-only,
-# is how it and NanoTsDemux read a broadcast.
+# is how it and NanoTsDemux read a broadcast. NanoAviFile.cpp ([core]) is plain C++ too: its test makes small
+# .avi files.
 [test-unit]
+NanoAviFile.cpp
 NanoDvbSub.cpp
+test/unit/NanoAviFile_test.cpp
 test/unit/NanoDvbSub_test.cpp
 test/unit/NanoFedQueue_test.cpp
 test/unit/NanoLogUrl_test.cpp

@@ -3375,8 +3375,10 @@ private:
     std::atomic<bool> mVidOpenOk{false};          // worker result (stored before mVidOpenDone)
     std::atomic<bool> mVidTeardownExempt{false};  // scoped watchdog exemption around a blocking teardown join
     std::thread mVidOpenThread;                    // per-open worker (never move-assigned while joinable)
-    float  mVidOpenStartT = 0.0f;                  // mEffectTime at open begin (spinner delay + 30s deadline)
-    bool   mVidOpenCancelReq = false;             // Back/sleep/occlusion/deadline asked to cancel
+    float  mVidOpenStartT = 0.0f;                  // mEffectTime at open begin (spinner delay)
+    float  mVidOpenLimitT = 0.0f;                 // the 30s deadline counts from here
+    std::atomic<bool> mVidOpenReading{false};     // the worker reads an .avi's chunks: no deadline meanwhile
+    std::atomic<bool> mVidOpenCancelReq{false};   // Back/sleep/occlusion/deadline asked to cancel
     bool   mVidStepActive = false;                // a next/prev/auto-advance step-retry chain is running
     int    mVidStepDir = 0;                        // its direction
     int    mVidStepTries = 0;                      // candidates left to try
@@ -5733,8 +5735,10 @@ private:
     std::map<std::string, double> mVideoResumeAway;   // Resume positions of files no scan finds now (a card that is out)
     std::vector<VideoPlaylist> mVideoPlaylists;
     int64_t mVideoCfgStamp = -1;
-    static const int kVideoMetaVersion = 5;   // 2 = per-file resume position ("pos"); 3-5 = re-probe TS so the descramble path replaces stale "SCRAMBLED" codec labels
-    int  mVideoCfgVersion = 0;
+    // 2 = per-file resume position ("pos"); 3-5 = re-probe TS so the descramble path replaces stale "SCRAMBLED"
+    // codec labels; 6 = re-probe .avi only (the length of films over 1 GB, and of recordings that were cut off)
+    static const int kVideoMetaVersion = 6;
+    int  mVideoCfgVersion = 0;              // the one mVideos was read by; raised when a scan's result is taken
     bool mVideoLoaded = false;              // library parsed once (lazy, first Video entry)
     bool mVideoCatsStale = false;           // a scan finished -> rebuild the Video column
     int  mVideoSortField = 0;               // 0 = name, 1 = date (mtime), 2 = duration
@@ -5753,7 +5757,7 @@ private:
     void videoOnCatFocus();                 // lazy-load when the Video category is focused
     void videoScanAsync();
     void videoScanThreadFunc(const std::vector<std::string>& folders, const std::vector<VideoItem>& cacheVec,
-                             bool forceReprobe);
+                             int cfgVersion);
     void videoDrainScanResults();           // render-thread: swap in finished results + rebuild
     void videoRefresh();                    // user-triggered rescan
     void videoOpenFolders();                // push the video folders screen (import)
@@ -5946,6 +5950,7 @@ private:
     std::atomic<bool> mVidAudSwitchDone{true};   // false while a switch worker is in flight
     void vidAudioSwitchJoin();                    // wait out an in-flight async audio-track switch (watchdog-exempt)
     float  mVidAudioResyncT = 0.0f;         // last A/V resync time (cooldown so resync never tight-loops)
+    int    mVidAudioBrokeOff = 0;           // how often this title's sound was fetched again after it broke off
     // .ts runs through the in-process single-pass demuxer: ONE read pointer feeds both the
     // HW video codec (NanoVideo fed mode) and the audio (liba52 -> mVidAudio fed ring), so
     // A/V stay in lockstep with no system extractor. Everything else uses the normal path.
@@ -5953,7 +5958,7 @@ private:
     bool   mVidTsMode = false;              // current title's PICTURE is fed by mVidTsDemux
     bool   mVidTsAudio = false;             // current title's audio is fed by mVidTsDemux
     NanoAviDemux mVidAviDemux;              // RIFF/AVI demuxer (NDK extractor has no AVI support)
-    bool   mVidAviMode = false;            // current title's PICTURE is fed by mVidAviDemux (audio TODO)
+    bool   mVidAviMode = false;            // current title's picture and audio are fed by mVidAviDemux
     // The .ts video track's real AMediaFormat (captured by vidBuildTracks from the system
     // extractor): handed to NanoVideo's openAsyncRunFed so the HW decoder gets the full format (csd,
     // colour aspects) and cold-starts reliably. Owned here until then.

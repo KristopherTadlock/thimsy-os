@@ -53,13 +53,20 @@ public:
         waiting_ = false;
         if (closed_) return false;
         if (gen_ != gen) return true;   // a seek came while it waited: this picture is from before it
-        FedUnit u;
-        u.es.assign(es, es + len);
-        u.ptsUs = ptsUs;
-        u.gen = gen;
-        bytes_ += len;
-        q_.push_back(std::move(u));
+        appendLocked(es, len, ptsUs);
         lk.unlock();
+        cv_.notify_all();
+        return true;
+    }
+
+    // Demuxer: the same without waiting, for one that has sound to feed too. False: not taken, there is no
+    // room now or the player is going away.
+    bool tryPush(const uint8_t* es, size_t len, int64_t ptsUs) {
+        {
+            std::lock_guard<std::mutex> lk(mx_);
+            if (closed_ || !room()) return false;
+            appendLocked(es, len, ptsUs);
+        }
         cv_.notify_all();
         return true;
     }
@@ -156,6 +163,14 @@ public:
 
 private:
     bool room() const { return q_.empty() || (q_.size() < kMaxUnits && bytes_ < kMaxBytes); }
+    void appendLocked(const uint8_t* es, size_t len, int64_t ptsUs) {
+        FedUnit u;
+        u.es.assign(es, es + len);
+        u.ptsUs = ptsUs;
+        u.gen = gen_;
+        bytes_ += len;
+        q_.push_back(std::move(u));
+    }
     void clearLocked() {
         q_.clear();
         bytes_ = 0;

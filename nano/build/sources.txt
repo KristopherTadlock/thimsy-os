@@ -100,6 +100,7 @@ NanoDvbSub.cpp
 NanoTsDescramble.cpp
 NanoTsDemux.cpp
 NanoAviDemux.cpp
+NanoAviFile.cpp
 NanoMenuVideo.cpp
 NanoMenuIptv.cpp
 NanoMenuRadio.cpp

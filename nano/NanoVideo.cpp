@@ -374,11 +374,12 @@ bool NanoVideo::openAsyncRunUrl(const std::string& url) {
 // from openBegin. On ANY failure after createFedDecoder, delete+null mCodec and clear mFed
 // BEFORE returning so a fed->normal fallback (resetForReopen + openAsyncRun on the same
 // object) starts from a clean state. Spawns the decode worker only on full success.
-bool NanoVideo::openAsyncRunFed(const std::string& mime, int width, int height, AMediaFormat* srcFmt) {
+bool NanoVideo::openAsyncRunFed(const std::string& mime, int width, int height, AMediaFormat* srcFmt,
+                                double filmSec) {
     if (mCodec || mEx || mFed) resetForReopen();
     if (mFedFmt) AMediaFormat_delete(mFedFmt);
     mFedFmt = srcFmt;
-    mFed = true; mFedMime = mime;
+    mFed = true; mFedMime = mime; mFilmSec = filmSec;
     // MPEG-2 .ts presents video behind audio: the HW MPEG-2 decode pipeline + GLConsumer latch + DRM
     // scanout land the picture later than the AAudio HAL renders the (already-consumed) audio the master
     // clock counts, a constant offset that 480i29.97 on a 60Hz panel makes visible. Pull the picture
@@ -431,6 +432,10 @@ bool NanoVideo::openAsyncRunFed(const std::string& mime, int width, int height, 
 bool NanoVideo::feedVideo(const uint8_t* es, size_t len, int64_t ptsUs) {
     if (!mFed || len == 0) return !mQuit.load();
     return mFedQ.push(es, len, ptsUs);
+}
+
+bool NanoVideo::tryFeedVideo(const uint8_t* es, size_t len, int64_t ptsUs) {
+    return mFed && mFedQ.tryPush(es, len, ptsUs);
 }
 
 void NanoVideo::feedVideoEos() { mFedQ.pushEos(); }
@@ -561,10 +566,8 @@ void NanoVideo::decodeLoop() {
     nanovideo::RebuildBudget budget;         // how often it may be built again
     int inFail = 0;                  // consecutive loops with NO progress at EITHER stage (never-primed wedge)
     int64_t firstFeedNs = monoNs();  // (re)start wall time; bounds the never-primed recovery
-    double prevPts = -1.0;           // last rendered frame PTS; detects genuine stream PTS jumps vs ahead-of-audio
-    double lastAclkVal = -1.0;       // audio-clock velocity sample anchor (value); detects a stalled/crawling clock
-    int64_t lastAclkAdvNs = monoNs();// wall time of the last velocity sample
-    bool   aclkStalled = false;      // audio clock frozen OR crawling (<0.25x) = the inline-audio worker is starved
+    nanovideo::PicturePace pace(mFed && mFilmSec > 0.0);   // tells genuine stream PTS jumps from ahead-of-audio
+    nanovideo::SoundClock soundClock;    // audio clock frozen OR crawling = the inline-audio worker is starved
     int64_t seekGraceUntilNs = 0;    // after a seek the audio ring drains + re-buffers (legitimately >250ms);
                                      // suppress the stall guard until then so it does not misread the re-buffer
                                      // as a stalled clock and race the picture ahead. 0 at open so the initial-open
@@ -596,6 +599,7 @@ void NanoVideo::decodeLoop() {
             if (mFed ? recreateFedCodec(attempt) : recreateExtractorCodec(attempt)) {
                 if (mFed) mFedQ.drop();
                 decoderEmptied(); hardErr = 0;
+                pace.seek(mPosSec.load());         // the next key picture is shown at once, as after a seek
                 std::lock_guard<std::mutex> lk(mClockMx);
                 mClockBaseNs = 0;
                 return true;
@@ -622,6 +626,7 @@ void NanoVideo::decodeLoop() {
             stillUntilNs = 0;
             { std::lock_guard<std::mutex> lk(mClockMx); mClockBaseNs = 0; }   // re-anchor on resume
             firstFeedNs = monoNs(); stall.paused(firstFeedNs);                // a pause is no stall
+            soundClock.restart();                                             // nor a clock that stands
             usleep(8000);
             continue;
         }
@@ -633,7 +638,7 @@ void NanoVideo::decodeLoop() {
                 decoderEmptied();                         // need fresh input before output again
                 if (!mPlaying.load()) armStill(base);
                 { std::lock_guard<std::mutex> lk(mClockMx); mClockBaseNs = 0; mClockBasePts = base; }
-                lastAclkVal = -1.0; lastAclkAdvNs = monoNs(); aclkStalled = false;
+                pace.seek(base); soundClock.restart();
                 seekGraceUntilNs = monoNs() + 6000000000LL;   // audio re-buffers after the seek (cue-less MKV audio seek is slow); hold the picture, do not race it
             }
         } else if (mSeekPending.exchange(false)) {
@@ -659,15 +664,16 @@ void NanoVideo::decodeLoop() {
             decoderEmptied();
             if (still) armStill(t); else stillUntilNs = 0;
             { std::lock_guard<std::mutex> lk(mClockMx); mClockBaseNs = 0; }
-            lastAclkVal = -1.0; lastAclkAdvNs = monoNs(); aclkStalled = false;
+            soundClock.restart();
             seekGraceUntilNs = monoNs() + 6000000000LL;       // audio re-buffers after the seek (cue-less MKV audio seek is slow); hold the picture, do not race it
         }
 
         // Feed one input access unit (fed: from the demuxer queue; else: from the extractor).
         if (!sawInputEos && mCodec) {
             if (mFed) {
+                const bool allFed = mFedQ.eos();          // asked first: the last picture can come during the wait
                 nanovideo::FedUnit au; bool have = mFedQ.pop(au, 3);
-                const bool eos = !have && mFedQ.eos();
+                const bool eos = !have && allFed;
                 stall.input(have || eos, monoNs());
                 if (have || eos) {
                     ssize_t inIdx = AMediaCodec_dequeueInputBuffer(mCodec, 2000);
@@ -745,7 +751,7 @@ void NanoVideo::decodeLoop() {
                 // A paused seek, on its way to the picture that was asked for.
                 render = pts >= stillPts - 0.02 || monoNs() > stillUntilNs;
                 if (render) { stillUntilNs = 0; markFirstFrame(pts); }
-                prevPts = pts;
+                pace.passed(pts);
             } else if (render) {
                 // Step 1 start-together: record the first decoded frame + its PTS so the host
                 // can un-mute audio anchored to this origin. The frame is still rendered normally
@@ -754,9 +760,10 @@ void NanoVideo::decodeLoop() {
                 int64_t now = monoNs();
                 int64_t waitNs = 0;
                 int64_t dbgWaitNs = 0; int dbgReason = 0; double dbgPrev = -1.0;  // clkdbg pacing detail
+                bool gapWait = false;                   // the wait for the picture after a still scene
                 double dbgAclk = -1.0, dbgBase = 0.0;   // taken under the lock: the clock may go away at any time
                 { std::lock_guard<std::mutex> lk(mClockMx);
-                  if (mClockBaseNs == 0) { mClockBaseNs = now; mClockBasePts = pts; dbgReason = 1; }
+                  if (mClockBaseNs == 0) { mClockBaseNs = now; mClockBasePts = pace.anchor(pts, mPosSec.load()); dbgReason = 1; }
                   // Frames pace to the wall clock by PTS delta (smooth, native frame rate). When an
                   // audio clock is present (A/V), SLEW the video timeline to it - the audio is the
                   // master - by re-anchoring only when the wall-clock-predicted position diverges
@@ -770,6 +777,7 @@ void NanoVideo::decodeLoop() {
                   // than the audio HAL). Gated on mFed so a reused decoder opening a later non-fed
                   // (.mp4/.mov) title can never inherit it; 0 for every non-mpeg2 fed open.
                   if (aclk >= 0.0 && mFed) aclk += mMpeg2AvOffsetSec;
+                  nanovideo::PicturePace::Sound sound = aclk >= 0.0 ? nanovideo::PicturePace::kRuns : nanovideo::PicturePace::kNoClock;
                   if (aclk >= 0.0) {
                       // Audio-clock stall/crawl guard. Sample the clock VELOCITY over ~1s: a clock
                       // advancing far slower than wall time (frozen 0x OR crawling, e.g. the inline-audio
@@ -780,13 +788,8 @@ void NanoVideo::decodeLoop() {
                       // the clock recovers; the slew below re-locks once it advances at ~1x. A legit cold-
                       // start backlog keeps a HEALTHY ~1x clock (vel ~1) so this does NOT fire there - it
                       // only catches a genuinely stalled clock. Healthy A/V is unaffected (.ts/.mov/.mp4).
-                      if (lastAclkVal < 0.0) { lastAclkVal = aclk; lastAclkAdvNs = now; }   // first sample
-                      else if (now - lastAclkAdvNs > 1000000000LL) {                        // re-sample ~1s
-                          double vel = (aclk - lastAclkVal) / ((double)(now - lastAclkAdvNs) / 1e9);
-                          aclkStalled = (vel < 0.25);
-                          lastAclkVal = aclk; lastAclkAdvNs = now;
-                      }
-                      if (aclkStalled && now > seekGraceUntilNs) {
+                      if (soundClock.stalled(aclk, now) && now > seekGraceUntilNs) {
+                          sound = nanovideo::PicturePace::kStalled;
                           aclk = -1.0; mClockBaseNs = now; mClockBasePts = pts;   // render now, pace wall-clock
                       }
                   }
@@ -804,7 +807,7 @@ void NanoVideo::decodeLoop() {
                   // POSITIVE waitNs with a CONTINUOUS PTS just means the picture decoded ahead of the
                   // audio (cold-start backlog): it must WAIT for the audio, not render now. Rendering
                   // an ahead frame immediately is exactly what raced the picture to ~2x the audio.
-                  bool ptsJump = (prevPts >= 0.0 && (pts - prevPts > 0.5 || prevPts - pts > 0.5));
+                  // (An .avi's times do not jump: there it is a still scene, which is waited out.)
                   // A frame should never be held more than ~1.5s for the audio: the decode
                   // backlog is at most the codec's few output buffers (< 0.5s). A far larger
                   // positive wait means the audio clock is in the WRONG DOMAIN - a seek or an
@@ -820,22 +823,29 @@ void NanoVideo::decodeLoop() {
                   // ahead, A/V desync when audio finally arrives" bug. Hold the picture for the audio while
                   // the grace is live; only once it expires (audio genuinely not coming) does wildAhead
                   // unfreeze to video-only, so a truly wrong-domain clock still can't freeze forever.
-                  bool wildAhead = waitNs > 1500000000LL && now > seekGraceUntilNs;
-                  dbgWaitNs = waitNs; dbgPrev = prevPts;
-                  if (ptsJump || waitNs < -500000000LL || wildAhead) {
-                      dbgReason = ptsJump ? 2 : (wildAhead ? 4 : 3);
+                  dbgWaitNs = waitNs; dbgPrev = pace.last();
+                  const auto verdict = pace.next(pts, waitNs, sound, now <= seekGraceUntilNs);
+                  if (verdict != nanovideo::PicturePace::kWait) {
+                      dbgReason = verdict;
                       mClockBaseNs = now; mClockBasePts = pts; waitNs = 0;
                   }
+                  gapWait = pace.still(waitNs);
                   dbgBase = mClockBasePts;
                 }
-                prevPts = pts;
                 // Hold an early frame for the audio in short steps so quit/seek/flush stay responsive.
                 // Steady state waits ~one frame; a one-time cold-start backlog may hold a bit longer,
                 // then the audio catches up and pacing settles to 1x (no race).
                 while (waitNs > 0 && !mQuit.load() && !mSeekPending.load() && !mFedQ.flushPending()) {
+                    if (gapWait && !mPlaying.load()) {     // paused in a still scene: the next picture stays away
+                        soundClock.restart();
+                        { std::lock_guard<std::mutex> lk(mClockMx); mClockBaseNs = 0; }   // re-anchor on resume
+                        usleep(8000);
+                        continue;
+                    }
                     int64_t step = waitNs > 30000000LL ? 30000000LL : waitNs;
                     usleep((useconds_t)(step / 1000));
                     waitNs -= step;
+                    if (gapWait) mPosSec = pts - (double)waitNs / 1e9;   // the film goes on: subtitles, no spinner
                 }
                 // A seek (or the end) cut the wait short: this picture is from before it. Showing it would
                 // flash the old place and set the position back.
@@ -857,7 +867,25 @@ void NanoVideo::decodeLoop() {
                 // Reached by a paused seek near the end: it ends when it is played on, not before.
                 while (!mQuit.load() && !mPlaying.load() && !mSeekPending.load() && !mFedQ.flushPending()) usleep(16000);
                 stillUntilNs = 0;
-                mEnded = true;
+                if (mFed && mFilmSec > 0.0) {
+                    // The pictures are read ahead of the sound, so the film itself is not over yet.
+                    nanovideo::FilmEnd end(mPosSec.load(), mFilmSec);
+                    int64_t lastNs = monoNs();
+                    while (!mQuit.load() && !mFedQ.flushPending()) {
+                        usleep(16000);
+                        const int64_t now = monoNs();
+                        const double passed = (double)(now - lastNs) / 1e9;
+                        lastNs = now;
+                        if (!mPlaying.load()) { soundClock.restart(); continue; }
+                        double clock = -1.0;
+                        { std::lock_guard<std::mutex> lk(mClockMx); if (mClockFn) clock = mClockFn(); }
+                        if (clock >= 0.0 && soundClock.stalled(clock, now) && now > seekGraceUntilNs) clock = -1.0;
+                        const bool over = end.over(clock, passed);
+                        mPosSec = end.place();
+                        if (over) break;
+                    }
+                }
+                if (!mSeekPending.load() && !mFedQ.flushPending()) mEnded = true;
                 while (!mQuit.load() && mEnded.load() && !mSeekPending.load() && !mFedQ.flushPending()) usleep(16000);
             }
         } else if (outIdx == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {

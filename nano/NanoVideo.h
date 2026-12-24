@@ -60,7 +60,8 @@ public:
     bool openBegin(int wHint, int hHint);
     bool openAsyncRun(const std::string& path);
     bool openAsyncRunUrl(const std::string& url);
-    bool openAsyncRunFed(const std::string& mime, int width, int height, AMediaFormat* srcFmt = nullptr);
+    bool openAsyncRunFed(const std::string& mime, int width, int height, AMediaFormat* srcFmt = nullptr,
+                         double filmSec = 0.0);
     // Render-thread cancel lever for an in-flight openAsyncRun*: sets mCancel (checked between
     // blocking steps) and unblocks an in-flight NanoHls network read. Race-free against the
     // worker publishing mHls (atomic acquire/release).
@@ -79,11 +80,16 @@ public:
     // path does - makes the Allwinner MPEG-2 decoder cold-start reliably; a bare
     // mime+size format intermittently wedges it. NanoVideo takes it over, also when the open
     // fails: a decoder that has to be built again needs the csd as much as the first one.
+    // filmSec: the film's length, when the pictures' times count from its start and are right (.avi): a gap
+    // between two is then a still scene and is waited out. 0: they can jump, as a broadcast's do
+    // (nanovideo::PicturePace).
 
     // Push one coded picture (elementary-stream access unit) + its PTS (us). Blocks while
     // the bounded input queue is full (back-pressure paces the demuxer); returns false if
     // the player is tearing down. Call from the demuxer worker.
     bool feedVideo(const uint8_t* es, size_t len, int64_t ptsUs);
+    // The same without waiting: false when the picture was not taken, as the queue is full (NanoAviDemux).
+    bool tryFeedVideo(const uint8_t* es, size_t len, int64_t ptsUs);
     void feedVideoEos();            // no more access units are coming
     void flushFed(double newBaseSec); // drop queued input + flush the codec + re-anchor (seek)
     bool isFed() const { return mFed; }
@@ -266,6 +272,7 @@ private:
 
     // ---- fed mode (demuxer-driven .ts video) ----
     bool mFed = false;
+    double mFilmSec = 0.0;                    // openAsyncRunFed's filmSec; read only while mFed
     std::string mFedMime;                     // codec mime (for recreate-on-fault)
     AMediaFormat* mFedFmt = nullptr;          // openAsyncRunFed's srcFmt, owned; null: mime and size only
     AMediaCodec* createFedDecoder(bool forceSw); // pick SW (MPEG-2) or HW (AVC/HEVC) decoder by mime

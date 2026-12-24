@@ -70,6 +70,38 @@ TEST(NanoFedQueue, AFullQueueHoldsTheDemuxer) {
     EXPECT_TRUE(q.size() == FedQueue::kMaxUnits);
 }
 
+// The .avi demuxer feeds the sound too: a full queue must not hold it.
+TEST(NanoFedQueue, APictureIsNotTakenWhileThereIsNoRoom) {
+    FedQueue q;
+    const uint8_t es[4] = {9, 9, 9, 9};
+    for (size_t i = 0; i < FedQueue::kMaxUnits; i++) EXPECT_TRUE(q.tryPush(es, sizeof(es), 0));
+    EXPECT_FALSE(q.tryPush(es, sizeof(es), 0));
+    FedUnit u;
+    ASSERT_TRUE(q.pop(u, 0));
+    EXPECT_TRUE(push(q, 7));
+    q.giveBack(std::move(u));          // the decoder had no buffer for it: one more than fits
+    EXPECT_EQ(pop(q), 9);
+    EXPECT_FALSE(q.tryPush(es, sizeof(es), 0));
+    EXPECT_EQ(pop(q), 9);
+    EXPECT_TRUE(q.tryPush(es, sizeof(es), 0));
+    q.close();
+    EXPECT_FALSE(q.tryPush(es, sizeof(es), 0));
+}
+
+TEST(NanoFedQueue, APictureTakenWithoutWaitingBelongsToTheNewestSeek) {
+    FedQueue q;
+    const uint8_t es[4] = {3, 3, 3, 3};
+    q.flush(30.0);
+    EXPECT_TRUE(q.tryPush(es, sizeof(es), 30000000));
+    double base = 0.0;
+    ASSERT_TRUE(q.takeFlush(&base));
+    FedUnit u;
+    ASSERT_TRUE(q.pop(u, 0));
+    EXPECT_TRUE(u.ptsUs == 30000000);
+    q.giveBack(std::move(u));
+    EXPECT_EQ(pop(q), 3);
+}
+
 TEST(NanoFedQueue, LargePicturesFillItSooner) {
     FedQueue q;
     const std::vector<uint8_t> big(FedQueue::kMaxBytes / 2, 5);

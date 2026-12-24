@@ -259,7 +259,7 @@ class ScreenTimeout(util.TestCase):
         for state in ("st.scrapeRunning = mScrapeRunning;", "st.otaInProgress = otaInProgress();",
                       "st.otaCopying = otaCopying();",
                       "st.mtpActive = nanoplat::get().power->fileTransferActive();",
-                      "st.videoPlaying = mVidActive && mVidPlaying && !mVidStopped;",
+                      "st.videoPlaying = mVidActive && ((mVidPlaying && !mVidStopped) || mVidOpenReading);",
                       "st.launchInFlight = mLaunchFadeStart != 0 || mOverlayLaunchPending || mShowLaunchBusy "
                       "|| mWaitForRelease;",
                       "st.powerPress = mPowerPressTime != 0;", "st.setupWizard = mSetupWizardActive;",

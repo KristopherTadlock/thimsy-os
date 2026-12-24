@@ -12,6 +12,7 @@
 #include "NanoMenuPS3.h"
 #include "NanoMenuDrm.h"    // sDrmRotMat for the video quad's panel rotation
 #include "NanoVideo.h"
+#include "NanoVideoGuard.h"   // when broken-off or late sound is fetched to the picture
 #include "NanoDvbSub.h"
 #include "NanoTsDescramble.h"
 #include "NanoHls.h"
@@ -87,6 +88,11 @@ static bool vidFileIsAvi(const std::string& path) {
     for (auto& c : l) if (c >= 'A' && c <= 'Z') c += 32;
     size_t dot = l.rfind('.');
     return dot != std::string::npos && l.substr(dot) == ".avi";
+}
+// The time the picture follows: the sound's while it plays, else below zero. Sound that is over is no clock:
+// it can end minutes before the picture, which then goes by itself.
+static double vidSoundClock(NanoAudioPlayer& a) {
+    return a.isPlaying() && a.clockArmed() && !a.ended() ? a.position() : -1.0;
 }
 // Friendly audio-track label from an ISO-639 language code (the .ts carries no track name).
 static std::string vidLangName(const std::string& code, size_t idx) {
@@ -233,7 +239,7 @@ void NanoMenu::saveVideoConfig() {
         return;
     }
     njson::Value root = njson::Value::makeObject();
-    root.set("version") = njson::Value::makeNumber(kVideoMetaVersion);
+    root.set("version") = njson::Value::makeNumber(mVideoCfgVersion);   // of the list, which can still be an older one's
     njson::Value folders = njson::Value::makeArray();
     for (const auto& f : mVideoFolders) folders.arr.push_back(njson::Value::makeString(f));
     root.set("folders") = std::move(folders);
@@ -287,7 +293,6 @@ void NanoMenu::saveVideoConfig() {
     if (!atomicfile::writeFile(path, text)) { VLOGW("NanoMenu: cannot write %s (errno %d)", path, errno); return; }
     (void)chown(path, 0, 0);
     (void)chmod(path, 0644);
-    mVideoCfgVersion = kVideoMetaVersion;
     mVideoCfgStamp = videoConfigStamp();
     VLOGI("NanoMenu: wrote nano_video.json (%zu videos)", mVideos.size());
 }
@@ -394,8 +399,8 @@ void NanoMenu::videoScanAsync() {
     mVideoScanRunning = true;
     // On copies: the library is the render thread's. User folders + default media dirs.
     std::thread([this, running = mWorkerExit.enter(), folders = nanoMediaScanDirs(1, mVideoFolders),
-                 known = mVideos, reprobe = mVideoCfgVersion < kVideoMetaVersion] {
-        videoScanThreadFunc(folders, known, reprobe);
+                 known = mVideos, version = mVideoCfgVersion] {
+        videoScanThreadFunc(folders, known, version);
     }).detach();
 }
 
@@ -408,15 +413,17 @@ void NanoMenu::videoRefresh() {
 }
 
 void NanoMenu::videoScanThreadFunc(const std::vector<std::string>& folders, const std::vector<VideoItem>& cacheVec,
-                                   bool forceReprobe) {
+                                   int cfgVersion) {
+    // What an older version found is read again: every file before 5, then only .avi (see kVideoMetaVersion).
     std::map<std::string, const VideoItem*> cache;
-    if (!forceReprobe) for (const auto& v : cacheVec) cache[v.file] = &v;
-    // Resume positions must survive a re-probe / metaVersion bump (cache is empty
-    // when forceReprobe), so carry them by path unconditionally.
+    for (const auto& v : cacheVec)
+        if (cfgVersion >= 6 || (cfgVersion == 5 && !vidFileIsAvi(v.file))) cache[v.file] = &v;
+    // Resume positions must survive a re-probe / metaVersion bump (the file is not in
+    // the cache then), so carry them by path unconditionally.
     std::map<std::string, double> resumeCarry;
     for (const auto& v : cacheVec) if (v.resumeSec > 0.0) resumeCarry[v.file] = v.resumeSec;
-    // A custom Change-Icon poster must likewise survive a re-probe (the cache is empty on a
-    // metaVersion bump), so carry the flag by path. The icon blob itself is keyed by path in
+    // A custom Change-Icon poster must likewise survive a re-probe (the file is not in the
+    // cache then), so carry the flag by path. The icon blob itself is keyed by path in
     // the thumb cache, so it stays valid.
     std::set<std::string> iconCarry;
     for (const auto& v : cacheVec) if (v.hasIcon) iconCarry.insert(v.file);
@@ -466,7 +473,7 @@ void NanoMenu::videoScanThreadFunc(const std::vector<std::string>& folders, cons
         } else if (vidFileIsAvi(path)) {
             // The NDK extractor cannot probe AVI; use our own demuxer for the metadata.
             NanoAviDemux ad;
-            if (ad.open(path)) {
+            if (ad.open(path, &mWorkerExit.quitFlag())) {
                 v.durationSec = ad.durationSec();
                 v.w = ad.video().width; v.h = ad.video().height;
                 if (ad.video().present) v.vcodec = ad.video().fourcc;
@@ -523,6 +530,7 @@ void NanoMenu::videoDrainScanResults() {
         if (b.second->resumeSec > 0.0) mVideoResumeAway[b.first] = b.second->resumeSec;
     while (mVideoResumeAway.size() > 500) mVideoResumeAway.erase(mVideoResumeAway.begin());
     videoSortApply();
+    mVideoCfgVersion = kVideoMetaVersion;   // only now: a scan that is cut short is due again
     saveVideoConfig();
     mVideoCatsStale = true;
     videoThumbEnqueueMissing();   // fresh library -> queue a one-off poster decode for any video with no 'v' cache yet
@@ -2394,7 +2402,8 @@ const std::vector<NanoMenu::VidCue>* NanoMenu::vidActiveSubCues() const {
 }
 
 // Open audio for a NON-.ts title via mVidAudio's own extractor (called by vidOpenTitle for
-// the normal path). The .ts path opens audio through the demuxer in vidOpenTitle instead.
+// the normal path, and for an .avi whose sound the demuxer does not decode). The .ts path opens
+// audio through the demuxer in vidOpenTitle instead.
 void NanoMenu::vidOpenTitleAudio(const std::string& file) {
     mVidHasAudio = false;
     if (!mVidAudTracks.empty()) {
@@ -2448,7 +2457,10 @@ bool NanoMenu::vidOpenTitleRun() {
     // fall through to the normal open() (which will simply fail for AVI, as today).
     bool isAvi = false;
     if (!isTs && !noFed && vidFileIsAvi(file)) {
-        if (mVidAviDemux.open(file) && mVidAviDemux.video().present && mVidAviDemux.videoMime() != nullptr)
+        mVidOpenReading = true;   // minutes, for a long one without an index on a slow card
+        const bool read = mVidAviDemux.open(file, &mVidOpenCancelReq);
+        mVidOpenReading = false;
+        if (read && mVidAviDemux.video().present && mVidAviDemux.videoMime() != nullptr)
             isAvi = true;
         else
             mVidAviDemux.close();
@@ -2512,7 +2524,7 @@ bool NanoMenu::vidOpenTitleRun() {
         std::vector<uint8_t> csd;
         if (mVidAviDemux.videoCsd(csd) && !csd.empty())
             AMediaFormat_setBuffer(fmt, "csd-0", csd.data(), csd.size());
-        bool fedOk = mVideoTest->openAsyncRunFed(mime, vw, vh, fmt);   // takes fmt over
+        bool fedOk = mVideoTest->openAsyncRunFed(mime, vw, vh, fmt, mVidAviDemux.durationSec());   // takes fmt over
         if (mVidOpenCancelReq) { mVidAviDemux.close(); return false; }
         if (!fedOk) {
             mVidAviDemux.close();
@@ -2522,24 +2534,32 @@ bool NanoMenu::vidOpenTitleRun() {
             // Audio: open the fed ring (always stereo, like the .ts path) at the stream rate and
             // let the demux worker decode the audio chunks (PCM / MP3 / AC-3) into it.
             bool audioOn = false;
-            if (mVidAviDemux.audioDecodable() && mVidAudio.openFed(mVidAviDemux.audioFedRate(), 2)) {
+            const int tracks = mVidAviDemux.audioTrackCount();
+            if (tracks > 0) mVidAudTracks.clear();   // then only what the demuxer plays can be chosen
+            if (tracks > 0 && mVidAudio.openFed(mVidAviDemux.audioFedRate(), 2)) {
                 mVidAudio.setVolume(mVidVolume);
-                mVidAudio.setPrerollMute(true);   // start-together: silent until the first frame
+                mVidAudio.setPrerollMute(true, /*drain=*/false);   // start-together: held until the first frame
                 mVidHasAudio = true; audioOn = true;
-                int tag = mVidAviDemux.audioFormatTag();
-                const char* ac = tag == 0x0055 ? "MP3" : tag == 0x2000 ? "AC-3" : "PCM";
-                mVidAudTracks.clear();
-                VidAudTrk t; t.idx = 0; t.name = std::string(trDyn("Audio")) + "  " + ac;
-                mVidAudTracks.push_back(t);
+                for (int k = 0; k < tracks; k++) {
+                    const int tag = mVidAviDemux.audioTrack(k).formatTag;
+                    const char* ac = tag == 0x0055 ? "MP3" : tag == 0x2000 ? "AC-3" : "PCM";
+                    VidAudTrk t; t.idx = k; t.name = trDyn("Audio");
+                    if (tracks > 1) t.name += " " + std::to_string(k + 1);
+                    t.name += std::string("  ") + ac;
+                    mVidAudTracks.push_back(t);
+                }
             }
-            // One worker feeds the picture + (when present) the decoded audio from one read pointer.
+            // One worker feeds the picture + (when present) the decoded audio.
             mVidAviDemux.start(mVideoTest, audioOn ? &mVidAudio : nullptr, 0.0);
             if (mVidOpenCancelReq) return false;   // demuxer started; vidAbortOpen closes it
+            // Sound the demuxer does not decode (AAC, MP2, E-AC-3): on Linux the extractor reads .avi and
+            // plays it beside the picture. Android's does not, so there are no tracks and there is no sound.
+            if (tracks == 0) { vidOpenTitleAudio(file); audioOn = mVidHasAudio; }
             // Audio-master pacing: the picture slews to the audio clock so A/V stay locked (and
             // re-sync after a seek). Gated on isPlaying so scan/seek/pause fall back to wall-clock.
             if (audioOn) {
                 NanoAudioPlayer* a = &mVidAudio;
-                mVideoTest->setClockFn([a]{ return (a->isPlaying() && a->clockArmed()) ? a->position() : -1.0; });
+                mVideoTest->setClockFn([a]{ return vidSoundClock(*a); });
             }
         }
     }
@@ -2550,7 +2570,7 @@ bool NanoMenu::vidOpenTitleRun() {
         // the audio clock). Gated on isPlaying so scan/seek/pause fall back to wall-clock pacing.
         if (mVidHasAudio && mVideoTest) {
             NanoAudioPlayer* a = &mVidAudio;
-            mVideoTest->setClockFn([a]{ return (a->isPlaying() && a->clockArmed()) ? a->position() : -1.0; });
+            mVideoTest->setClockFn([a]{ return vidSoundClock(*a); });
         }
     }
     if (mVidOpenCancelReq) return false;   // cancel after audio open
@@ -2605,7 +2625,10 @@ void NanoMenu::vidAudioSeek(double sec) {
         // re-arms it to the new origin once the post-seek audio is flowing.
         if (mVidTsAudio) { mVidAudio.setPrerollMute(true, /*drain=*/true); mVidAudioStarted = false; }
     }
-    else if (mVidAviMode) mVidAviDemux.seekWorker(sec);
+    else if (mVidAviMode) {
+        mVidAviDemux.seekWorker(sec);
+        if (mVidHasAudio && mVidAviDemux.audioTrackCount() == 0) mVidAudio.seek(sec);   // its own extractor's
+    }
     else if (mVidHasAudio) mVidAudio.seek(sec);
 }
 
@@ -2618,7 +2641,8 @@ double NanoMenu::vidDuration() const {
 }
 
 // Switch the active audio track. For .ts this is an O(1) PID re-route on the demuxer's
-// shared PCR clock; otherwise re-open mVidAudio on that extractor track (web vidSetAudioTrack).
+// shared PCR clock, and for .avi the demuxer takes the other track's chunks, when the sound is its own;
+// otherwise re-open mVidAudio on that extractor track (web vidSetAudioTrack).
 void NanoMenu::vidSetAudioTrack(int ordinal) {
     if (ordinal < 0 || ordinal >= (int)mVidAudTracks.size()) return;
     if (mVidTsAudio) {
@@ -2628,6 +2652,10 @@ void NanoMenu::vidSetAudioTrack(int ordinal) {
         mVidAudCur = ordinal;
         mVidTsDemux.selectAudio(ordinal);
         mVidAudio.setVolume(mVidVolume);
+    } else if (mVidAviMode && mVidAviDemux.audioTrackCount() > 0) {
+        // The same for .avi: its demuxer feeds mVidAudio, which must stay open.
+        mVidAudCur = ordinal;
+        mVidAviDemux.selectAudio(mVidAudTracks[ordinal].idx);
     } else {
         if (mVidList.empty() || mVidIdx < 0 || mVidIdx >= (int)mVidList.size()) return;
         int vi = mVidList[mVidIdx];
@@ -2773,8 +2801,10 @@ void NanoMenu::vidBeginOpen(const VidPending& p) {
     mVidResumeDirty = false; mVidResumeSaveT = mEffectTime;
     mVidDlgActive = false; mVidDlgBusyUntil = 0.0f;
     mVidAudioStarted = false;
+    mVidAudioBrokeOff = 0;
 
-    mVidOpenStartT = mEffectTime;
+    mVidOpenStartT = mVidOpenLimitT = mEffectTime;
+    mVidOpenReading = false;
     mVidOpenCancelReq = false;
     mVidOpenOk.store(false, std::memory_order_relaxed);
     mVidOpenDone.store(false, std::memory_order_relaxed);
@@ -3431,9 +3461,9 @@ void NanoMenu::vidClockTick() {
     const float prev = mVidClockPrev;
     mVidClockPrev = mEffectTime;
     if (mEffectTime >= prev) return;
-    for (float* t : {&mVidHintUntil, &mVidTransientUntil, &mVidDispModeUntil, &mVidOpenStartT, &mVidLastPosT,
-                     &mVidDlgBusyUntil, &mVidAudioResyncT, &mVidScrubInputT, &mVidCpAnimStart, &mVidCpFocusStart,
-                     &mVidCpCloseStart, &mVidCpPressStart, &mVidSceneAnimStart, &mVidSceneCloseStart,
+    for (float* t : {&mVidHintUntil, &mVidTransientUntil, &mVidDispModeUntil, &mVidOpenStartT, &mVidOpenLimitT,
+                     &mVidLastPosT, &mVidDlgBusyUntil, &mVidAudioResyncT, &mVidScrubInputT, &mVidCpAnimStart,
+                     &mVidCpFocusStart, &mVidCpCloseStart, &mVidCpPressStart, &mVidSceneAnimStart, &mVidSceneCloseStart,
                      &mVidSceneFocusStart})
         if (*t > 0.0f) *t -= 500.0f;
     for (double* t : {&mVidThumbDeadline, &mVidPreviewSettleT, &mVidResumeSaveT, &mVidScanLastTick,
@@ -3747,7 +3777,8 @@ void NanoMenu::videoTick() {
     // is translated to requestOpenCancel here; the 30s deadline forces an abort on the eventual
     // done. We NEVER join before done on this path - a wedged binder just keeps the spinner up.
     if (mVidOpenInProgress.load(std::memory_order_relaxed)) {
-        bool overDeadline = (mEffectTime - mVidOpenStartT) > 30.0f;
+        if (mVidOpenReading) mVidOpenLimitT = mEffectTime;   // it goes on for as long as the user waits
+        bool overDeadline = (mEffectTime - mVidOpenLimitT) > 30.0f;
         if ((mVidOpenCancelReq || overDeadline) && mVideoTest) {
             mVideoTest->requestOpenCancel();
             mVidTsDemux.cancelOpen();
@@ -3871,7 +3902,10 @@ void NanoMenu::videoTick() {
             bool audioArmable = !mVidTsAudio || (mVidTsDemux.liveAudioReady() && tsOriginReady);
             if (!mVidAudioStarted && audioArmable && mVideoTest && mVideoTest->firstFrameReady()) {
                 double org = (mVidTsAudio && tsOriginReady) ? tsAudioOrigin : mVideoTest->firstFramePts();
-                mVidAudio.armOrigin(org);   // un-mute + share the one PTS origin
+                // .avi: the audio's clock is the time in the film already, also after a Resume, where the
+                // first frame can still be the one from the start.
+                if (mVidAviMode) { org = 0.0; mVidAudio.setPrerollMute(false); }
+                else mVidAudio.armOrigin(org);   // un-mute + share the one PTS origin
                 mVidAudioStarted = true;
                 VLOGI("vidStartTogether: armed audio origin=%.3f (tsAudio=%d) at t=%.3f",
                       org, (int)(mVidTsAudio && tsOriginReady), (double)mEffectTime);
@@ -3899,15 +3933,20 @@ void NanoMenu::videoTick() {
     // and the picture "rushes" to reconcile. Instead, once the audio is genuinely playing but has fallen
     // >3s behind the picture, pull the AUDIO forward to the picture (a forward read from its just-landed
     // position is far cheaper than the original cold scan) so they realign without the picture speeding up.
-    // Cooldown so it never tight-loops; only for the separate-extractor (mp4/mkv) path.
+    // Cooldown so it never tight-loops; only for sound with an extractor of its own (mp4/mkv, and an .avi whose
+    // sound the demuxer does not decode). Sound that broke off, at a damaged part, is fetched in the same way a
+    // few times; sound that is over is not.
     if (mVidPlaying && mVidRate == 1.0 && !mVidStopped && mVidHasAudio && mVidAudioStarted
-        && !mVidTsMode && !mVidAviMode && mVidChapPreState == 0
+        && !mVidTsMode && (!mVidAviMode || mVidAviDemux.audioTrackCount() == 0) && mVidChapPreState == 0
         && mVidAudSwitchDone.load(std::memory_order_acquire)) {
         double vp = mVideoTest->position();
         double ap = mVidAudio.position();
-        if (mVidAudio.isPlaying() && ap > 0.5 && (vp - ap) > 3.0 && (mEffectTime - mVidAudioResyncT) > 6.0f) {
+        const bool over = mVidAudio.ended();
+        if (mVidAudio.isPlaying() && (mEffectTime - mVidAudioResyncT) > 6.0f
+            && nanovideo::soundRejoins(vp, ap, over, over ? mVidAudio.duration() : 0.0, mVidAudioBrokeOff)) {
             mVidAudioResyncT = mEffectTime;
-            vidAudioSeek(vp);   // realign audio up to the picture (async; the seek grace holds the picture)
+            if (over) mVidAudioBrokeOff++;
+            mVidAudio.seek(vp);   // realign audio up to the picture, which stays (async; the seek grace holds the picture)
         }
     }
 

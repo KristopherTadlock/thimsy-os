@@ -54,6 +54,7 @@ class NanoWorkerExit {
     }
 
     bool quitting() const { return mQuit.load(std::memory_order_acquire); }
+    const std::atomic<bool>& quitFlag() const { return mQuit; }   // quitting(), for a long read that is given a flag
     void quit() {
         mQuit.store(true, std::memory_order_release);
         {
