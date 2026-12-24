@@ -48,7 +48,7 @@ TESTS = ("MtpEp0.OnlyTheMtpClassRequestsAreAnswered", "MtpEp0.TheStatusIsFourByt
          "MtpReadAhead.ACancelKeepsAHeldCommandThatEndsARead", "MtpReadAhead.StopInterruptsAReadInFlight",
          "MtpReadAhead.AnEndpointHeldByAnotherReadIsWaitedOut")
 # AOSP's MtpFfsHandle_test, both handles where it types them for both.
-AOSP_TESTS = 54
+AOSP_TESTS = 55
 
 
 class MtpEp0(util.TestCase):
@@ -150,6 +150,15 @@ class MtpEp0(util.TestCase):
                       self.removed("MtpFfsCompatHandle.cpp"))
         self.assertNotIn("::read(", cpp)
 
+    def test_a_failed_last_write_is_reported(self):
+        """sendFile's loop looks at a failed write only when it comes round again, so the last
+        piece's (all of a file under 3 MB) was lost and the host's cancel was answered with OK:
+        it is looked at after the loop, before the empty packet that ends the object."""
+        body = self.after("MtpFfsCompatHandle.cpp")
+        self.assertIn("            write = false;\n        }\n    }\n", body)
+        check = body.index("    if (error == -1) {\n        return -1;\n    }\n")
+        self.assertLess(check, body.index("        // If the last packet wasn't short, send a final empty packet"))
+
     def test_the_server_reads_the_data_phase_ahead(self):
         """SendObject tells the handle the rest of the data phase before the create (the same length
         receiveFile reads), ends it whatever happened, logs slow storage steps, and gives no response
@@ -189,7 +198,8 @@ class MtpEp0(util.TestCase):
                      "testWithoutReadAheadTheHostWaits", "testReadAheadWhileStorageIsBusy",
                      "testCancelWhileStorageIsBusy", "testUntakenDataPhaseIsDrained",
                      "testDisableEndsAWaitingRead", "testReadAheadOver4GShortTail",
-                     "testReadAheadKnownLengthPacketBoundaryTail"):
+                     "testReadAheadKnownLengthPacketBoundaryTail",
+                     "testCancelInTheLastPieceSent"):
             self.assertIn(name + ")", t)
 
     @util.slow
