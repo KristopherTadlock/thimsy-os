@@ -201,10 +201,15 @@ The plan's alternatives for the counter, GPT attribute bits or U-Boot's environm
   check word, both GPT copies, the manifest's refusals, apply, an unchanged and a new U-Boot,
   commit, three failed boots and the roll-back, two updates alternating the halves, a stale record,
   a games entry finished while an update is written, dropped or committed, a file that goes away,
-  two programs at once, a grown card's other partitions;
+  two programs at once, a grown card's other partitions, a file that the real `mkupdate.py` wrote;
   on image files with a fake GPT under a temporary root. `test_mkupdate.py`: the archive at the
   byte level the readers rely on, a byte-identical rebuild, `--read`, the size limits.
   `make -C linux/src/thimsy-update check`.
+- `linux/tests/test_update_trial.py`: the real `boot.cmd` on a trial (three boots and the fall back, a
+  charger's power-on, a record that cannot be written, has no entries or is damaged). The record's
+  sector, its bytes after each boot, the entries and the kernel argument come from
+  `linux/src/thimsy-update/tests/fixtures/trial.txt`, which `updater_test.cpp` reads too: change one
+  side and a test fails.
 - `linux/src/thimsy-session/tests/update_test.cpp` and the E2E's `SystemUpdate` case: the module.
 - `nano/platform/linux/tests/updater_test.cpp`: Nano's Linux half.
 - `linux/tests/test_gpt_check.py`: `gpt_check.py --mode card` on an updated card (either half of

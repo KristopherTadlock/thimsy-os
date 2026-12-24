@@ -25,7 +25,7 @@
 // spare and copied over the running one at commit, after the new kernel and root proved they
 // boot; an unchanged U-Boot is not written at all.
 //
-// Pure apart from the files it is given (Options), so tests/update_test.cpp runs every step on an
+// Pure apart from the files it is given (Options), so tests/updater_test.cpp runs every step on an
 // image file with a fake GPT under a temporary root.
 #pragma once
 
@@ -46,7 +46,7 @@ constexpr uint64_t kLayoutBaseBytes = 8ull << 20;
 // The record's sector: the last sector before the first slotted region, inside the idbloader's
 // reserved area, which the idbloader never fills (22-uboot.sh caps it at 16320 sectors from sector
 // 64, and the RK3566 idbloader is far smaller). boot.cmd reads and writes the same sector
-// (thimsy_rec, 3fff).
+// (3fff); tests/fixtures/trial.txt holds both to it.
 // TODO(Phase 0, check U2 in linux/docs/update.md): the bootrom, the SPL and U-Boot never read or
 // write sector 16383, and boot.cmd's "mmc write" there works on the SD slot.
 constexpr uint64_t kRecordOffset = kLayoutBaseBytes - kRecordBytes;

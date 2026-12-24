@@ -4,10 +4,10 @@
 // The card's GPT, read and written whole (UEFI 2.10, section 5.3): the primary header at LBA 1 and
 // its entry array, the backup entry array and the backup header in the disk's last sectors, each
 // with its CRC-32. load() takes the primary when its header and array check out, else the backup
-// (as U-Boot and the kernel do); save() writes the primary array, the primary header, the backup
-// array and the backup header, in that order, flushing after each copy, so a power cut leaves at
-// least one valid copy that is either the old table or the new one (both readers prefer the
-// primary).
+// (as U-Boot does, and the kernel with the `gpt` argument that fit.py gives it); save() writes the
+// primary array, the primary header, the backup array and the backup header, in that order, flushing
+// after each copy, so a power cut leaves at least one valid copy that is either the old table or the
+// new one (both readers prefer the primary).
 #pragma once
 
 #include <array>
