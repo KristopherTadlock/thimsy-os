@@ -162,7 +162,8 @@ variant takes explicit arguments.
 EDID1440 (on since the build 44 test; THIMSY_DP_EDID1440=0, build.sh
 EDID_1440=0, turns it off) keeps the EDID's own 2560x1440 instead of the
 table's; off, the module is TABLE1440_SHA256's (2afb8274..., build 43's timing).
-It has not run on a Cube.
+The EDID's timing was not stable on the owner's Cube with the KTC H27S17
+(2026-12-16; TODO.md, "1440p timing").
 REFRESH (off by default; THIMSY_DP_REFRESH=1, build.sh REFRESH_MODES=1) adds CEA
 1080p50 and 1080p100 for a monitor whose EDID lists them: a test module
 (REFRESH_SHA256) that has not run on a Cube (refresh_matching_plan.md phase 2).

@@ -183,7 +183,8 @@ esac
 # EDID_1440=0 gives the DisplayPort driver's 2560x1440 the mode table's own timing again (59.93 Hz,
 # 297 MHz: build 43's module, sprd_drm.py's TABLE1440_SHA256). 1 keeps a 2560x1440 at about 60 Hz
 # that the monitor's EDID lists instead, when the Cube can drive it (sprd_drm.py's EDID1440,
-# display_modes_plan.md section 10; not run on a Cube yet). Unset, the default, follows EDID1440,
+# display_modes_plan.md section 10). That timing was not stable on the owner's Cube with the KTC
+# H27S17 (2026-12-16; TODO.md, "1440p timing"). Unset, the default, follows EDID1440,
 # which is on by default in build 44. Without SYSTEM_IMG (no mode table) it changes nothing.
 EDID_1440="${EDID_1440:-}"
 case "$EDID_1440" in

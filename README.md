@@ -2166,8 +2166,9 @@ system partition, and writes `out/RG_Cube_Thimsy_OS_v1.0.pac`
   fix G, `47ad1bd2...` before it). Unset, the
   default, follows `EDID1440`, which is on by default in build 44
   (`3576c5d6...` with fix G, `a26a8f82...` before it): a 2560x1440 at 59 to 61 Hz that the monitor's EDID lists is
-  used instead, when the Cube can drive it. It has not run on an RG Cube yet
-  (TODO.md, 1440p from the EDID (build 44 test)). It is the default, so the
+  used instead, when the Cube can drive it. It was not stable on the owner's
+  RG Cube with the KTC H27S17 (2026-12-16; TODO.md, 1440p timing), where the
+  table's timing had been. It is the default, so the
   build keeps the release's name, with or without `EDID_1440=0`.
   With `REFRESH_MODES=1` the pins are `REFRESH_SHA256` and
   `REFRESH_TABLE1440_SHA256`. The build log names the module it must write.
