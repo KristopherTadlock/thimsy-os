@@ -190,7 +190,8 @@ class Services {
     // The running game's process group (sys.thimsy.game.pid), 0 for none.
     virtual int gamePgid() const = 0;
     virtual bool nanoRunning() const = 0;
-    // A module's doze reason ended (or began): the session ends a doze no one holds any more.
+    // A module's doze reason ended (or began): the session ends a doze no one holds any more, from its
+    // loop and not inside this call, so every module hears an event before the device suspends for it.
     virtual void dozeReasonsChanged() = 0;
     // The environment a game gets from the session: the GPU pack's environment, then every
     // module's gameEnvironment contribution. SESSION-LAUNCH adds overlay.md 4.2's own variables.

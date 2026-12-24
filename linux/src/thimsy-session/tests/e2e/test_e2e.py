@@ -1551,6 +1551,36 @@ class DockedDozeWake(SessionCase):
         wait_for(lambda: self.prop("sys.thimsy.dock.idle") == "1", what="the next doze")
 
 
+class DockedDozeUnplugged(SessionCase):
+    """The power pulled while the device dozes docked: Doze lets the doze go and PlugWake, which hears
+    the same uevent after it, holds it for 10 s and then lights the screen (OWNER_DECISIONS_43
+    fix-plugwake-2). The session must not suspend between the two."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/sys/class/power_supply/ac/type", "Mains\n")
+        r.write("/sys/class/power_supply/ac/online", "1\n")
+
+    def test_the_screen_comes_on_when_the_power_stays_out(self):
+        self.set_prop("sys.thimsy.display.hdmi", "1")
+        wait_for(lambda: "docked on outside power: a sleep dozes" in self.log(), what="the doze reason")
+        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
+        wait_for(lambda: self.prop("sys.thimsy.dock.idle") == "1", what="the docked doze")
+        # An unplug counts only once the power was in for 20 s, here since the session's start.
+        sleep_until(time.monotonic() + 20.2)
+
+        self.r.write("/sys/class/power_supply/ac/online", "0\n")
+        fd = os.open(self.r.p("/run/fake-hw/uevent"), os.O_WRONLY | os.O_NONBLOCK)
+        os.write(fd, b"change@/devices/fake/ac\nACTION=change\nSUBSYSTEM=power_supply\n\n")
+        os.close(fd)
+        self.logs("PlugWake: unplug: the screen comes on if the power is still out in 10 s")
+        self.assertEqual(self.prop("sys.thimsy.power.state"), "sleeping")
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="the screen on")
+        self.assertIn("the power is still out 10 s after the unplug", self.log())
+        self.assertNotIn("nothing holds the device up any more", self.log())
+        self.assertEqual(self.r.read("/sys/power/state"), "freeze mem\n")   # as made: no suspend
+
+
 class TwoBacklights(SessionCase):
     """A device with two panels has two backlights (the RG DS: backlight and backlight1). The session
     sets, blanks and lights them together, each on its own scale, as nano-144's NanoBacklight.h

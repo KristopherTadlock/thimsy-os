@@ -141,11 +141,14 @@ class FakeServices : public Services {
     std::string family_ = "rk3566";
 };
 
-// One module in a host, started on the fake.
+// One module in a host (or several that hear the same events), started on the fake.
 struct Rig {
     explicit Rig(std::unique_ptr<Module> m, const std::string& deviceJson = "{}") : services(deviceJson) {
         std::vector<std::unique_ptr<Module>> mods;
         mods.push_back(std::move(m));
+        host.reset(new ModuleHost(std::move(mods)));
+    }
+    explicit Rig(std::vector<std::unique_ptr<Module>> mods) {
         host.reset(new ModuleHost(std::move(mods)));
     }
     void start() { host->start(services); }

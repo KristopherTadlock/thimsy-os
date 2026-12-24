@@ -7,11 +7,14 @@
 // awake; device.json power.dock_wake false turns it off.
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "core/AudioRoute.h"
 #include "core/DisplayRoute.h"
 #include "gtest/gtest.h"
 #include "modules/Doze.h"
+#include "modules/PlugWake.h"
 #include "session_power_fakes.h"
 #include "thimsy/padd_protocol.h"
 
@@ -124,4 +127,27 @@ TEST(DozeModule, DeviceJsonTurnsItOff) {
     EXPECT_EQ(r.host->dozeReason(), "");
     r.setKey(pp::kPowerStateKey, "sleeping");
     EXPECT_EQ(idle(&r), "0");
+}
+
+// Doze hears an unplug before PlugWake (name order) and lets go; PlugWake then holds the doze for its
+// look 10 s later. The session asks who holds it once both have heard (the e2e DockedDozeUnplugged).
+TEST(DozeModule, AnUnplugWhileDozingIsPlugWakesToCheck) {
+    std::vector<std::unique_ptr<Module>> mods;
+    mods.push_back(makePlugWakeModule());
+    mods.push_back(makeDozeModule());
+    Rig r(std::move(mods));
+    power(&r, true);
+    r.services.store().set(kKeyDisplayHdmi, "1");
+    r.start();
+    r.setKey(pp::kPowerStateKey, "sleeping");
+    r.advance(30000);
+    EXPECT_EQ(r.host->dozeReason(), "Doze: docked on outside power: a controller's button wakes it");
+    power(&r, false);
+    r.uevent();
+    EXPECT_EQ(r.host->dozeReason(), "PlugWake: an unplug is being checked");
+    r.advance(9999);
+    EXPECT_TRUE(r.services.wakes.empty());
+    r.advance(1);
+    EXPECT_EQ(r.services.wakes.size(), 1u);
+    EXPECT_EQ(r.host->dozeReason(), "");
 }
