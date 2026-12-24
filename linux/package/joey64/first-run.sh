@@ -6,10 +6,10 @@
 # and folder made here is the game user's own and Joey64 can rewrite it, and no root write ever goes through a
 # name the game user could plant (CU-REVIEW-48). It runs before Joey64 starts, so it never races a first launch.
 #
-# The writers and the used-profile guard are mods/joey64/seed.sh's, which Android's setup hook uses too
-# (installed beside this file as seed.sh): the same players 1-4 and buttons in controls/all.json, the same
-# hotkeys.json, connecting.json (the new-controller question answered Never) and toggleface.done bytes, and the
-# same DataStore protobuf writer. Android binds the players to gammapad's slot devices, Linux to thimsy-padd's
+# The writers (each file whole or not at all) and the used-profile guard are mods/joey64/seed.sh's, which
+# Android's setup hook uses too (installed beside this file as seed.sh): the same players 1-4 and buttons in
+# controls/all.json, the same hotkeys.json, connecting.json (the new-controller question answered Never) and
+# toggleface.done bytes, and the same DataStore protobuf writer. Android binds the players to gammapad's slot devices, Linux to thimsy-padd's
 # (OA-86): only the devices' descriptors and player 1's name differ. What Linux adds is the folders, as plain paths under Android's own key
 # names, which Joey64's Linux build reads (SettingsStore.kt and DataFolder.kt at the pinned release,
 # v0.2.18-linux1; Android's hold content:// URIs there):
@@ -68,17 +68,6 @@ joey64_games_drive() {
 joey64_mkdir() {
 	[ -d "$1" ] && return 0
 	mkdir -p "$1" && chmod 0771 "$1"
-}
-
-# FILE written whole from stdin: into a new name beside it (never an existing one, never through a link), then
-# moved over FILE, mode 0660.
-joey64_write() {
-	local tmp="$1.thimsy-seed.$$"
-	if ! (set -C; cat >"$tmp"); then
-		rm -f "$tmp"
-		return 1
-	fi
-	chmod 0660 "$tmp" && mv -f "$tmp" "$1" || { rm -f "$tmp"; return 1; }
 }
 
 joey64_linux_first_run() {

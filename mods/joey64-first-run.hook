@@ -110,65 +110,89 @@ joey64_card() {
 }
 
 joey64_first_run() {
-    local app=/data/data/$JOEY64_PKG u g files made_files=0 made_ds=0 card rom_uri data_uri ds
+    local app=/data/data/$JOEY64_PKG u g files prefs card rom_uri data_uri ds ok=
     [ -d "$app" ] || return 0
     ds=$app/files/datastore/launcher_settings.preferences_pb
     files=$app/files
+    prefs=$app/shared_prefs
     # A Joey64 that has run has written its launcher settings: a used profile is never touched. Root never
     # writes through a link the app's own folder holds: a folder the app could have made a link (a run that quit
     # before its DataStore) leaves the profile to Joey64 (review51). mods/joey64/seed.sh's guard, shared with Linux.
     joey64_seed_guard "$ds" step "$app" "$files" "$files/controls" "$files/controls/all.json" \
         "$files/controls/hotkeys.json" "$files/controls/toggleface.done" "$files/controls/connecting.json" \
-        "$files/datastore" "$app/shared_prefs" "$app/shared_prefs/data_folder.xml" || return 0
+        "$files/datastore" "$prefs" "$prefs/data_folder.xml" || return 0
     u=$(stat -c %u "$app") && g=$(stat -c %g "$app") || return 1
     echo "Answering Joey64's first-run questions."
-    [ -d "$files" ] || made_files=1
-    mkdir -p "$files/controls" || return 1
-    joey64_controls "$files/controls" slots || return 1
-    # Joey64 has no storage permission: it lists only folders it was given. Grant the N64 ROMs folder, and the
-    # card's emulator_config/joey64 as its data folder when a card is in; keep the questions the grant did not answer.
-    mkdir -p "/sdcard/ROMs/$JOEY64_ROMS"
-    rom_uri="content://com.android.externalstorage.documents/tree/primary%3AROMs%2F$JOEY64_ROMS"
-    if joey64_uri_grant primary "ROMs/$JOEY64_ROMS"; then
-        card=$(joey64_card) || card=
-        data_uri=
-        if [ -n "$card" ] && mkdir -p "/storage/$card/emulator_config/joey64" &&
-            joey64_uri_grant "$card" emulator_config/joey64; then
+    # The settings file is written under another name and gets its own last: once it is there the profile counts as
+    # used, so a setup cut short before that (the power, a full disk) is made whole by the next one.
+    rm -f "$ds.answers"
+    mkdir -p "$files/controls" &&
+        joey64_controls "$files/controls" slots && ok=1
+    if [ -n "$ok" ]; then
+        # Joey64 has no storage permission: it lists only folders it was given. Grant the N64 ROMs folder, and the
+        # card's emulator_config/joey64 as its data folder when a card is in; keep the questions the grant did not answer.
+        mkdir -p "/sdcard/ROMs/$JOEY64_ROMS"
+        rom_uri="content://com.android.externalstorage.documents/tree/primary%3AROMs%2F$JOEY64_ROMS"
+        if joey64_uri_grant primary "ROMs/$JOEY64_ROMS"; then
+            card=$(joey64_card) || card=
             data_uri="content://com.android.externalstorage.documents/tree/$card%3Aemulator_config%2Fjoey64"
-        fi
-        [ -d "$files/datastore" ] || made_ds=1
-        mkdir -p "$files/datastore" || return 1
-        {
-            joey64_pb_put rom_folders set "$rom_uri"
-            joey64_pb_put import_asked bool
-            if [ -n "$data_uri" ]; then
-                joey64_pb_put data_folder str "$data_uri"
-                joey64_pb_put data_asked bool
+            # A data folder that is already set and is another one (Nano brought Joey64's settings back from a card,
+            # or a setup was cut short with another card in) stays, and Joey64 asks: the two records of the folder
+            # must not disagree with the question answered.
+            if [ -e "$prefs/data_folder.xml" ] && ! grep -qF ">$data_uri<" "$prefs/data_folder.xml"; then card=; fi
+            if [ -z "$card" ] || ! mkdir -p "/storage/$card/emulator_config/joey64" ||
+                ! joey64_uri_grant "$card" emulator_config/joey64; then
+                data_uri=
             fi
-        } >"$files/datastore/launcher_settings.preferences_pb"
-        chown "$u:$g" "$files/datastore/launcher_settings.preferences_pb" 2>/dev/null
-        chmod 660 "$files/datastore/launcher_settings.preferences_pb"
-        [ "$made_ds" = 1 ] && { chown "$u:$g" "$files/datastore" 2>/dev/null; chmod 771 "$files/datastore"; }
-        # The folder Joey64 really keeps its data in is its SharedPreferences data_folder.xml, key "tree"
-        # (DataFolders.treeUri, 0.2.14); the DataStore's data_folder is only its copy, and data_asked skips the
-        # question that would set it. Both, as Joey64's own Data folder picker writes them (DataFolderMove).
-        if [ -n "$data_uri" ] && [ ! -e "$app/shared_prefs/data_folder.xml" ]; then
-            [ -d "$app/shared_prefs" ] || { mkdir -p "$app/shared_prefs" && chown "$u:$g" "$app/shared_prefs" 2>/dev/null &&
-                chmod 771 "$app/shared_prefs"; }
-            printf "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    <string name=\"tree\">%s</string>\n</map>\n" \
-                "$data_uri" >"$app/shared_prefs/data_folder.xml"
-            chown "$u:$g" "$app/shared_prefs/data_folder.xml" 2>/dev/null
-            chmod 660 "$app/shared_prefs/data_folder.xml"
-            restorecon -R "$app/shared_prefs" 2>/dev/null
+            # The folder Joey64 really keeps its data in is its SharedPreferences data_folder.xml, key "tree"
+            # (DataFolders.treeUri, 0.2.14); the DataStore's data_folder is only its copy, and data_asked skips the
+            # question that would set it. Both, as Joey64's own Data folder picker writes them (DataFolderMove), or
+            # neither: with the answer alone Joey64 would keep its saves inside and never ask.
+            if [ -n "$data_uri" ] && [ ! -e "$prefs/data_folder.xml" ]; then
+                { mkdir -p "$prefs" &&
+                    printf "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    <string name=\"tree\">%s</string>\n</map>\n" \
+                        "$data_uri" | joey64_write "$prefs/data_folder.xml"; } || data_uri=
+            fi
+            mkdir -p "$files/datastore" && {
+                joey64_pb_put rom_folders set "$rom_uri"
+                joey64_pb_put import_asked bool
+                if [ -n "$data_uri" ]; then
+                    joey64_pb_put data_folder str "$data_uri"
+                    joey64_pb_put data_asked bool
+                fi
+            } | joey64_write "$ds.answers" || ok=
         fi
     fi
-    # Joey64's own owner on what this made, as an app's files need.
-    chown -hR "$u:$g" "$files/controls" 2>/dev/null
-    chmod 771 "$files/controls"
-    find "$files/controls" -maxdepth 1 -type f -exec chmod 660 {} + 2>/dev/null
-    [ "$made_files" = 1 ] && { chown "$u:$g" "$files" 2>/dev/null; chmod 771 "$files"; }
-    restorecon -R "$files" 2>/dev/null
-    return 0
+    # Joey64's own owner, modes and labels on all of it, as an app's files need: also on a folder that was there
+    # already, which a setup cut short left root's, and before the settings file has its name.
+    if [ -d "$prefs" ]; then
+        chown "$u:$g" "$prefs" 2>/dev/null
+        chmod 771 "$prefs"
+        if [ -f "$prefs/data_folder.xml" ]; then
+            chown "$u:$g" "$prefs/data_folder.xml" 2>/dev/null
+            chmod 660 "$prefs/data_folder.xml"
+        fi
+        restorecon -R "$prefs" 2>/dev/null
+    fi
+    if [ -d "$files/controls" ]; then
+        chown -hR "$u:$g" "$files/controls" 2>/dev/null
+        chmod 771 "$files/controls"
+        find "$files/controls" -maxdepth 1 -type f -exec chmod 660 {} + 2>/dev/null
+    fi
+    if [ -d "$files/datastore" ]; then
+        chown "$u:$g" "$files/datastore" 2>/dev/null
+        chmod 771 "$files/datastore"
+    fi
+    if [ -f "$ds.answers" ]; then chown "$u:$g" "$ds.answers" 2>/dev/null; fi
+    if [ -d "$files" ]; then
+        chown "$u:$g" "$files" 2>/dev/null
+        chmod 771 "$files"
+        restorecon -R "$files" 2>/dev/null
+    fi
+    if [ -n "$ok" ] && [ -f "$ds.answers" ]; then mv -f "$ds.answers" "$ds" || ok=; fi
+    [ -n "$ok" ] && return 0
+    step "warning: Joey64's first-run answers could not all be written; it asks the rest itself."
+    return 1
 }
 
 post_joey64() {
