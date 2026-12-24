@@ -1688,6 +1688,7 @@
  "The folder on this device. Cannot be changed once created.": "Folder na tym urządzeniu. Nie można go zmienić po utworzeniu.",
  "The web interface needs a password of at least 8 characters when it is open to the network.": "Interfejs WWW wymaga hasła o długości co najmniej 8 znaków, gdy jest dostępny w sieci.",
  "A folder with that ID already exists.": "Folder o tym ID już istnieje.",
+ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "Interfejs WWW jest ustawiony na HTTPS lub na jeden adres sieciowy, czego to menu nie może używać. W przeglądarce wyłącz HTTPS lub ustaw adres na 0.0.0.0:8384.",
  "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "Gdy jest włączony, każdy w Twojej sieci może otworzyć stronę logowania, a połączenie nie jest szyfrowane. Używaj go tylko w sieci, której ufasz.",
  "This Device": "To urządzenie",
  "This build does not include the Syncthing service.": "Ta kompilacja nie zawiera usługi Syncthing.",

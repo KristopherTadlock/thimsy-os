@@ -363,7 +363,8 @@ void NanoMenu::buildStRoot(Ps3Level& out) {
     std::string status, statusDesc;
     if (!enabled)            { status = "Stopped"; }
     else if (!s.apiOk) {
-        status = "Starting...";
+        // It runs, but its web interface's settings keep this menu out.
+        status = s.error == nanost::Client::kWebGuiElsewhere ? "Unavailable" : "Starting...";
         // The platform's reason when it has one (Linux: the session could not start the daemon),
         // else the client's.
         statusDesc = nanoseam::syncthingpaths::serviceProblem();
@@ -402,7 +403,7 @@ void NanoMenu::buildStRoot(Ps3Level& out) {
         out.items.push_back(stRow("Options", STR_OPTIONS, "", "Device name, discovery, relays, bandwidth limits."));
         const bool lanGui = nanost::openToNetwork(s.gui.address);
         out.items.push_back(stRow("Web Interface", STR_WEBGUI, lanGui ? "On" : "Off",
-                                  lanGui ? stFmt("Open {1} from a browser on your network (sign-in required).", "http://" + stDeviceIp() + ":8384")
+                                  lanGui ? stFmt("Open {1} from a browser on your network (sign-in required).", "http://" + stDeviceIp() + ":" + std::to_string(nanost::guiPort(s.gui.address)))
                                          : "Turn on to manage Syncthing from a browser on your network."));
         out.items.push_back(stRow("Restart Syncthing", STR_RESTART, ""));
         out.items.push_back(stRow("Logs", STR_LOG, ""));
@@ -945,18 +946,19 @@ bool NanoMenu::stDialogResult(int key, int sel) {
                 }, "Could not update the folder: ");
             }
             break;
-        case ST_DLG_WEBGUI:
-            // 0 = Off (loopback only), 1 = On (all interfaces, sign-in required)
+        case ST_DLG_WEBGUI: {
+            // 0 = Off (loopback only), 1 = On (all interfaces, sign-in required), on the port it has
+            const std::string port = ":" + std::to_string(nanost::guiPort(mStShown.gui.address));
             if (sel == 0) {
-                stPost([change = stChange("address", stText("127.0.0.1:8384"))](nanost::Client& c, std::string& err) {
+                stPost([change = stChange("address", stText("127.0.0.1" + port))](nanost::Client& c, std::string& err) {
                     return stMoveWebGui(c, change, err);
                 }, "Could not change the web interface: ");
             } else if (sel == 1) {
-                stOpenText("Username for the web interface", mStShown.gui.user.empty() ? "gammaos" : mStShown.gui.user, [this](const std::string& user) {
+                stOpenText("Username for the web interface", mStShown.gui.user.empty() ? "gammaos" : mStShown.gui.user, [this, port](const std::string& user) {
                     if (user.empty()) return;
-                    stOpenText("Password for the web interface", "", [this, user](const std::string& pw) {
+                    stOpenText("Password for the web interface", "", [this, user, port](const std::string& pw) {
                         if (pw.size() < 8) { feInfoDialog(trDyn("Syncthing"), trDyn("The web interface needs a password of at least 8 characters when it is open to the network.")); return; }
-                        njson::Value change = stChange("address", stText("0.0.0.0:8384"));
+                        njson::Value change = stChange("address", stText("0.0.0.0" + port));
                         change.set("user") = stText(user);
                         change.set("password") = stText(pw);   // the daemon hashes it
                         stPost([change](nanost::Client& c, std::string& err) { return stMoveWebGui(c, change, err); },
@@ -966,6 +968,7 @@ bool NanoMenu::stDialogResult(int key, int sel) {
                 });
             }
             break;
+        }
         case ST_DLG_IGNORE_ROW:
             // 0 Edit, 1 Remove, 2 Cancel for the pattern the chooser was opened on
             if (sel == 0) {

@@ -2203,6 +2203,7 @@
  "The wallpaper has been set.": "ตั้งวอลเปเปอร์แล้ว",
  "The web interface needs a password of at least 8 characters when it is open to the network.": "อินเทอร์เฟซเว็บต้องใช้รหัสผ่านอย่างน้อย 8 ตัวอักษรเมื่อเปิดให้เครือข่ายเข้าถึง",
  "A folder with that ID already exists.": "มีโฟลเดอร์ที่ใช้ ID นี้อยู่แล้ว",
+ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "เว็บอินเทอร์เฟซตั้งเป็น HTTPS หรือที่อยู่เครือข่ายเดียว ซึ่งเมนูนี้ใช้ไม่ได้ ในเบราว์เซอร์ ให้ปิด HTTPS หรือตั้งที่อยู่เป็น 0.0.0.0:8384",
  "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "เมื่อเปิดใช้งาน ทุกคนในเครือข่ายของคุณสามารถเปิดหน้าลงชื่อเข้าใช้ได้ และการเชื่อมต่อไม่ได้เข้ารหัส ใช้เฉพาะในเครือข่ายที่คุณเชื่อถือเท่านั้น",
  "TheGamesDB API Key": "API key ของ TheGamesDB",
  "TheGamesDB images request failed": "คำขอภาพจาก TheGamesDB ไม่สำเร็จ",

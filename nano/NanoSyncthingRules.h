@@ -56,6 +56,54 @@ inline bool openToNetwork(const std::string& address) {
     return host.rfind("127.", 0) != 0 && host != "localhost" && host != "::1";
 }
 
+// The port of the web interface's address; the daemon's own, 8384, when it names none.
+inline int guiPort(const std::string& address) {
+    const size_t colon = address.rfind(':');
+    const std::string digits = colon == std::string::npos ? std::string() : address.substr(colon + 1);
+    int port = 0;
+    if (digits.size() <= 5) {
+        for (char c : digits) {
+            if (c < '0' || c > '9') return 8384;
+            port = port * 10 + (c - '0');
+        }
+    }
+    return port >= 1 && port <= 65535 ? port : 8384;
+}
+
+// How the client reaches the daemon, from its config.xml. The web interface can move it to another
+// port, which is followed. Set to HTTPS, or to one address of the network, it does not answer plain
+// HTTP on 127.0.0.1, and the client goes nowhere else: its key would go along.
+struct GuiAccess {
+    std::string apiKey;      // "" when the file has none (yet)
+    int port = 8384;
+    bool reachable = true;
+};
+
+// Only the <gui> block counts: a device has an <address> as well.
+inline GuiAccess guiAccess(const std::string& configXml) {
+    GuiAccess out;
+    size_t at = configXml.find("<gui>");
+    if (at == std::string::npos) at = configXml.find("<gui ");
+    const size_t open = at == std::string::npos ? at : configXml.find('>', at);
+    const size_t end = open == std::string::npos ? open : configXml.find("</gui>", open);
+    if (end == std::string::npos) return out;
+    const std::string tag = configXml.substr(at, open - at);
+    const std::string block = configXml.substr(open + 1, end - open - 1);
+    const auto text = [&block](const std::string& name) {
+        const std::string start = "<" + name + ">";
+        const size_t a = block.find(start);
+        const size_t b = a == std::string::npos ? a : block.find("</" + name + ">", a);
+        return b == std::string::npos ? std::string() : block.substr(a + start.size(), b - a - start.size());
+    };
+    out.apiKey = text("apikey");
+    const std::string address = text("address");
+    const std::string host = address.substr(0, address.rfind(':'));
+    out.port = guiPort(address);
+    out.reachable = tag.find(" tls=\"true\"") == std::string::npos &&
+                    (host.empty() || host == "0.0.0.0" || host == "[::]" || host == "127.0.0.1" || host == "localhost");
+    return out;
+}
+
 // Where a new folder goes: base, or "base 2", "base 3" and so on when another folder has it, so two
 // offers of the same name don't mix their files. Case doesn't count: cards and Android's storage
 // don't tell "Saves" from "saves".

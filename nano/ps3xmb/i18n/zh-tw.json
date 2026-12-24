@@ -1688,6 +1688,7 @@
  "The folder on this device. Cannot be changed once created.": "此裝置上的資料夾。建立後無法變更。",
  "The web interface needs a password of at least 8 characters when it is open to the network.": "網頁介面對網路開放時需要至少 8 個字元的密碼。",
  "A folder with that ID already exists.": "已有使用該 ID 的資料夾。",
+ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "網頁介面設定為 HTTPS 或單一網路位址，此選單無法使用。請在瀏覽器中關閉 HTTPS，或將位址設為 0.0.0.0:8384。",
  "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "開啟後，網路中的任何人都可以開啟登入頁面，且連線未加密。請僅在您信任的網路中使用。",
  "This Device": "本裝置",
  "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服務。",

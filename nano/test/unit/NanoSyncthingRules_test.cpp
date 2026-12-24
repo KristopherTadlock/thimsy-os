@@ -62,6 +62,49 @@ TEST(NanoSyncthingRules, OnlyThisDevicesOwnAddressesKeepTheWebInterfaceOffTheNet
     EXPECT_TRUE(openToNetwork("localhost.example:8384"));
 }
 
+TEST(NanoSyncthingRules, TheWebInterfacesPortIsKept) {
+    EXPECT_EQ(8384, guiPort("127.0.0.1:8384"));
+    EXPECT_EQ(9000, guiPort("0.0.0.0:9000"));
+    EXPECT_EQ(8385, guiPort("[::]:8385"));
+    EXPECT_EQ(8384, guiPort(""));
+    EXPECT_EQ(8384, guiPort("127.0.0.1:"));
+    EXPECT_EQ(8384, guiPort("127.0.0.1:0"));
+    EXPECT_EQ(8384, guiPort("127.0.0.1:70000"));
+    EXPECT_EQ(8384, guiPort("127.0.0.1:123456"));
+}
+
+// The daemon's config.xml: the devices come before the web interface, each with an <address>.
+static std::string configWith(const std::string& tls, const std::string& address) {
+    return "<configuration version=\"51\">\n"
+           "    <device id=\"AAAAAAA\" name=\"PC\">\n        <address>tcp://192.168.1.9:22000</address>\n    </device>\n"
+           "    <gui enabled=\"true\" tls=\"" + tls + "\" sendBasicAuthPrompt=\"false\">\n"
+           "        <address>" + address + "</address>\n        <apikey>k3y</apikey>\n        <theme>default</theme>\n"
+           "    </gui>\n</configuration>\n";
+}
+
+// Another port chosen in the web interface left the Status row at "Starting..." for good.
+TEST(NanoSyncthingRules, TheClientFollowsTheWebInterfaceToAnotherPort) {
+    const GuiAccess a = guiAccess(configWith("false", "0.0.0.0:9000"));
+    EXPECT_EQ("k3y", a.apiKey);
+    EXPECT_EQ(9000, a.port);
+    EXPECT_TRUE(a.reachable);
+    EXPECT_TRUE(guiAccess(configWith("false", "127.0.0.1:8384")).reachable);
+    EXPECT_TRUE(guiAccess(configWith("false", "[::]:8384")).reachable);
+    EXPECT_TRUE(guiAccess(configWith("false", ":8384")).reachable);
+}
+
+// It cannot speak HTTPS, and its key is for this device only.
+TEST(NanoSyncthingRules, HttpsOrOneNetworkAddressKeepsTheClientOut) {
+    EXPECT_FALSE(guiAccess(configWith("true", "0.0.0.0:8384")).reachable);
+    EXPECT_FALSE(guiAccess(configWith("false", "192.168.1.5:8384")).reachable);
+    EXPECT_EQ("k3y", guiAccess(configWith("true", "0.0.0.0:8384")).apiKey);
+}
+
+TEST(NanoSyncthingRules, AConfigWithoutAWebInterfaceHasNoKey) {
+    EXPECT_EQ("", guiAccess("").apiKey);
+    EXPECT_EQ("", guiAccess("<configuration><gui enabled=\"true\" tls=\"false\"><apikey>k3").apiKey);   // cut off
+}
+
 // Auto Accept Folders put them in the daemon's home, where the player cannot reach them.
 TEST(NanoSyncthingRules, FoldersAcceptedByThemselvesGoIntoTheSyncthingFolder) {
     const std::string root = "/data/media/0/Syncthing";

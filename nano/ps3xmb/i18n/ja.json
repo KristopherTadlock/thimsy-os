@@ -1688,6 +1688,7 @@
  "The folder on this device. Cannot be changed once created.": "このデバイス上のフォルダー。作成後は変更できません。",
  "The web interface needs a password of at least 8 characters when it is open to the network.": "Web インターフェースをネットワークに公開するには 8 文字以上のパスワードが必要です。",
  "A folder with that ID already exists.": "その ID のフォルダーはすでに存在します。",
+ "The web interface is set to HTTPS or to one network address, which this menu cannot use. In a browser, turn HTTPS off or set the address to 0.0.0.0:8384.": "Web インターフェースが HTTPS または特定のネットワークアドレスに設定されているため、このメニューからは使用できません。ブラウザーで HTTPS をオフにするか、アドレスを 0.0.0.0:8384 に設定してください。",
  "When it is on, anyone on your network can open the sign-in page, and the connection is not encrypted. Use it only on a network you trust.": "オンにすると、ネットワーク上の誰でもサインインページを開くことができ、接続は暗号化されません。信頼できるネットワークでのみ使用してください。",
  "This Device": "このデバイス",
  "This build does not include the Syncthing service.": "このビルドには Syncthing サービスが含まれていません。",
