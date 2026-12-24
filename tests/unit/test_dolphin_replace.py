@@ -76,6 +76,11 @@ pm() {
         fi ;;
     uninstall)
         if [ -e $st/uninstall_fails ]; then echo "Failure [DELETE_FAILED_INTERNAL_ERROR]"; return 0; fi
+        # state/uninstall_breaks: Android's system process dies after the app folder is gone; pm has no answer.
+        if [ -e $st/uninstall_breaks ]; then
+            command rm -rf @ROOT@/data/data/@PKG@
+            echo "cmd: Failure calling service package: Broken pipe (32)"; return 224
+        fi
         # state/cut_uninstall: power lost with only these paths deleted yet.
         if [ -e $st/cut_uninstall ]; then
             for d in $(cat $st/cut_uninstall); do command rm -rf "@ROOT@/$d"; done
@@ -334,6 +339,16 @@ class DolphinReplace(util.TestCase):
         self.assertEqual(tree(box.data), OLD_DATA)
         self.assertFalse(os.path.exists(box.stash))
         self.assertTrue(any(s.startswith("warning: Dolphin could not be uninstalled") for s in box.steps()))
+
+    def test_an_uninstall_that_breaks_off_half_way_keeps_the_copy(self):
+        box = Box(self).old_dolphin()
+        box.flag("uninstall_breaks")
+        box.run()
+        self.assertEqual(tree(f"{box.stash}/data"), OLD_DATA)
+        self.assertTrue(any("the next setup run tries again" in s for s in box.steps()), box.steps())
+        box.unflag("uninstall_breaks")
+        box.run()
+        self.assertReplaced(box)
 
     def test_install_failing_keeps_the_copy_for_the_next_run(self):
         """The old Dolphin is gone and the new one did not install: the data waits in the copy, and the next

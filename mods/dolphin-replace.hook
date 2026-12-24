@@ -304,7 +304,9 @@ dolphin_replace() {
         case "$out" in
             *Success*) : >"$r/uninstalled" ;;
             *)
-                if [ -n "$resume" ]; then
+                # Refused, or broken off half way (Android's system process died): then part of the data can be gone,
+                # and the copy is the only whole one, as after a cut.
+                if [ -n "$resume" ] || ! dolphin_replace_marks whole; then
                     dolphin_replace_log "warning: Dolphin could not be uninstalled ($out); its data is kept" \
                         "in $r and the next setup run tries again."
                     return 0
