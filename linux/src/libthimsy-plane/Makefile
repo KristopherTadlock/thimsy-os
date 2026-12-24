@@ -5,7 +5,8 @@
 #
 #   make            libthimsy-plane.so (needs libdrm, gbm, EGL and GLES headers and libraries)
 #   make check      the core's tests with AddressSanitizer and UBSan (no libdrm or GL needed):
-#                   core_test (framebuffers, the shader's decisions) and menu_test (overlay.sock's
+#                   core_test (framebuffers, the shader's decisions, turned and stacked panels, Black
+#                   Frame Insertion, the display lease and its re-target), menu_test (overlay.sock's
 #                   lines, the plane picker with the docked ARC, the menu's state machine on an
 #                   injected clock) and osk_test (Nano's keyboard: the bridge's client over a
 #                   temporary store)
