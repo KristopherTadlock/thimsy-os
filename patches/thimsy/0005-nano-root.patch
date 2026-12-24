@@ -22257,10 +22257,10 @@ index 00000000000..33b47c50ec1
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapeQueue.cpp b/frameworks/base/cmds/gammaos-nano/NanoScrapeQueue.cpp
 new file mode 100644
-index 00000000000..4bb05f62e2a
+index 00000000000..68bec4d9b3f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScrapeQueue.cpp
-@@ -0,0 +1,577 @@
+@@ -0,0 +1,573 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -22404,15 +22404,6 @@ index 00000000000..4bb05f62e2a
 +    return c;
 +}
 +
-+size_t jobKey(const Queue& q, const QueueJob& j, const Credentials& c) {
-+    const size_t account = std::hash<std::string>{}(c.ssUser + '\x1f' + c.ssPass + '\x1f' + c.tgdbKey);
-+    std::string k = j.romPath + '\x1f' + j.queryName + '\x1f' + std::to_string(j.engine) + '\x1f' +
-+                    std::to_string(account) + '\x1f' +
-+                    char('0' + (q.wantBox && j.wantBox)) + char('0' + (q.wantFan && j.wantFan));
-+    for (const auto& x : j.extras) k += ',' + std::to_string(x.type);
-+    return std::hash<std::string>{}(k);   // a large library keeps 8 bytes a game
-+}
-+
 +bool validRunToken(const std::string& run) {
 +    if (run == "none") return true;
 +    if (run.empty() || run.size() > 20) return false;
@@ -22456,12 +22447,14 @@ index 00000000000..4bb05f62e2a
 +        }
 +    }
 +    const Credentials base = globalCredentials();
++    q.region = base.region;   // the service scrapes them with it, and so names them by the same keys
 +    std::string added;
 +    std::vector<QueueJob> fresh;
 +    for (auto& j : q.jobs) {
-+        const size_t key = jobKey(q, j, jobCredentials(j, base));
++        const Credentials c = jobCredentials(j, base);
++        const size_t key = jobKey(q, j, c, j.art.keep);
 +        // Only against what the run had before: one game in two systems (one folder) is a job for each.
-+        if (q.jobs.size() > 1 && have.count(key)) continue;
++        if (q.jobs.size() > 1 && runHasJob(have, key, q, j, c)) continue;
 +        added += std::to_string(key) + "\n";
 +        fresh.push_back(std::move(j));
 +    }
@@ -22491,7 +22484,8 @@ index 00000000000..4bb05f62e2a
 +
 +bool readClaimed(const std::string& path, Queue* q) {
 +    std::string text;
-+    if (readFile(path.c_str(), &text, 64 * 1024 * 1024) && parseQueue(text, q)) return true;
++    // About 2 KB a game with every kind of extra media on: 100,000 games fit.
++    if (readFile(path.c_str(), &text, 256 * 1024 * 1024) && parseQueue(text, q)) return true;
 +    ALOGW("queue: dropped unreadable request %s", path.c_str());
 +    return false;
 +}
@@ -22555,6 +22549,7 @@ index 00000000000..4bb05f62e2a
 +    njson::Value root = njson::Value::makeObject();
 +    root.set("run") = njson::Value::makeString(q.run);
 +    root.set("dir") = njson::Value::makeString(q.cacheDir);
++    root.set("region") = njson::Value::makeString(q.region);
 +    root.set("box") = njson::Value::makeBool(q.wantBox);
 +    root.set("fan") = njson::Value::makeBool(q.wantFan);
 +    njson::Value jobs = njson::Value::makeArray();
@@ -22597,6 +22592,7 @@ index 00000000000..4bb05f62e2a
 +    if (!njson::parse(text, &root) || !root.isObject()) return false;
 +    q->run = root.getString("run");
 +    q->cacheDir = root.getString("dir");
++    q->region = root.getString("region");
 +    q->wantBox = root.getBool("box", true);
 +    q->wantFan = root.getBool("fan", true);
 +    q->jobs.clear();
@@ -22840,10 +22836,10 @@ index 00000000000..4bb05f62e2a
 +} // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapeQueue.h b/frameworks/base/cmds/gammaos-nano/NanoScrapeQueue.h
 new file mode 100644
-index 00000000000..32b3d9dda4c
+index 00000000000..8a5f9a7244a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScrapeQueue.h
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,211 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -22875,6 +22871,7 @@ index 00000000000..32b3d9dda4c
 +
 +#include "NanoScraper.h"
 +
++#include <functional>
 +#include <string>
 +#include <vector>
 +
@@ -22896,7 +22893,7 @@ index 00000000000..32b3d9dda4c
 +    std::string queryName;             // user title override as the search query ("" = filename)
 +    int engine = 0;                    // Engine
 +    // The system's own account, over the global one ("" = the global one). The rest of the
-+    // credentials the service reads itself (globalCredentials).
++    // credentials the service reads itself (globalCredentials), but for the region (Queue::region).
 +    std::string ssUser, ssPass, tgdbKey;
 +    PlatformIds plat;
 +    bool wantBox = true, wantFan = true;   // false: the game has art; fetch only missing extras
@@ -22912,6 +22909,9 @@ index 00000000000..32b3d9dda4c
 +struct Queue {
 +    std::string run;
 +    std::string cacheDir;              // where covers and fan art go
++    // The Scrape Region as it was when the games were queued (addRequest sets it): a request can wait
++    // for hours, and the setting may be another by then.
++    std::string region;
 +    bool wantBox = true, wantFan = true;
 +    std::vector<QueueJob> jobs;
 +};
@@ -22932,15 +22932,47 @@ index 00000000000..32b3d9dda4c
 +// With the lock held: add a request (to run q.run), claim the run's oldest (set aside so nothing
 +// else takes it; "" when none is left), drop the run's, drop every other run's.
 +// addRequest leaves out the jobs the run already has (waiting, being scraped or done and not
-+// failed: the same game, search name, service, account and media), so q.jobs is what was added
++// failed: the same game, asked for the same way, runHasJob), so q.jobs is what was added
 +// (none: no request). A request of one game always goes in: one game is asked for on purpose.
 +bool addRequest(Queue& q);
 +// A run token as the home makes it (a decimal sequence number, or "none"): it names files in
 +// kQueueDir, so anything else (a property any root process can set) is refused.
 +bool validRunToken(const std::string& run);
-+// A job's account (the system's own, else the shared one) and what makes two jobs the same scrape.
++// A job's account (the system's own, else the shared one).
 +Credentials jobCredentials(const QueueJob& j, const Credentials& base);
-+size_t jobKey(const Queue& q, const QueueJob& j, const Credentials& c);
++// The shared credentials for request q: base, with the region the games were queued with.
++inline Credentials requestCredentials(const Queue& q, Credentials base) {
++    if (!q.region.empty()) base.region = q.region;
++    return base;
++}
++// What makes two jobs of a run the same scrape: all that changes what is asked for or where it goes.
++// So a system queued again after its platform, the region or Overwrite was changed goes in, as does a
++// folder's second system. Not the system's name, nor needMeta: a lookup for the art brings the
++// metadata too. keep: the job's own art.keep (Overwrite off), or false for the job that would do all
++// of this one's work and more (runHasJob).
++inline std::string jobKeyText(const Queue& q, const QueueJob& j, const Credentials& c, bool keep) {
++    constexpr char kSep = '\x1f';
++    const size_t account = std::hash<std::string>{}(c.ssUser + kSep + c.ssPass + kSep + c.tgdbKey);
++    std::string k = j.romPath + kSep + j.queryName + kSep + std::to_string(j.engine) + kSep + std::to_string(account) +
++                    kSep + c.region + kSep + std::to_string(j.plat.ss) + kSep + std::to_string(j.plat.tgdb) + kSep +
++                    j.art.box + kSep + j.art.fan + kSep;
++    k += q.wantBox && j.wantBox ? '1' : '0';
++    k += q.wantFan && j.wantFan ? '1' : '0';
++    k += keep ? '1' : '0';
++    for (const auto& x : j.extras) k += kSep + std::to_string(x.type) + kSep + x.stem;
++    return k;
++}
++inline size_t jobKey(const Queue& q, const QueueJob& j, const Credentials& c, bool keep) {
++    return std::hash<std::string>{}(jobKeyText(q, j, c, keep));   // a large library keeps 8 bytes a game
++}
++// The run already has job j (key: its own jobKey) among keys, the jobs it was given and that did not
++// fail: the same one, or with Overwrite off the same one with Overwrite on, which fetches all that j
++// would. The other way round is a new job: Overwrite turned on asks again.
++template <class Keys>
++bool runHasJob(const Keys& keys, size_t key, const Queue& q, const QueueJob& j, const Credentials& c) {
++    if (keys.empty()) return false;
++    return keys.count(key) > 0 || (j.art.keep && keys.count(jobKey(q, j, c, false)) > 0);
++}
 +// The worker, for a job that failed: queued again, it is tried again.
 +void ledgerForget(const std::string& run, size_t key);
 +std::string claimRequest(const std::string& run);
@@ -23021,10 +23053,10 @@ index 00000000000..32b3d9dda4c
 +#endif // GAMMAOS_NANO_SCRAPE_QUEUE_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScrapeWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoScrapeWorker.cpp
 new file mode 100644
-index 00000000000..043c4391e43
+index 00000000000..ed718f8d919
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScrapeWorker.cpp
-@@ -0,0 +1,528 @@
+@@ -0,0 +1,525 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -23107,7 +23139,7 @@ index 00000000000..043c4391e43
 +    std::string token;                // the run: the first request's
 +    Queue q;                          // the request scraping now
 +    std::vector<Credentials> creds;   // per job
-+    std::unordered_set<size_t> seen; // the jobs the run had and did not fail (scrapeKey)
++    std::unordered_set<size_t> seen; // the jobs the run had and did not fail (jobKey)
 +    std::vector<size_t> keys;         // per job
 +    int before = 0;                   // the games of the earlier requests
 +
@@ -23136,21 +23168,18 @@ index 00000000000..043c4391e43
 +        changed = true;
 +    }
 +
-+    // A game asked for the same way again (the same system queued twice) is scraped once; one
-+    // that failed, or is asked for another way (another service or account), is scraped again.
-+    size_t scrapeKey(const QueueJob& j, const Credentials& c) const { return jobKey(q, j, c); }
-+
 +    // Takes the request's games (under m), without the ones the run already had, and works out
-+    // each game's account.
++    // each game's account. A game asked for the same way again (the same system queued twice) is
++    // scraped once; one that failed, or is asked for another way (runHasJob), is scraped again.
 +    void prepare() {
-+        const Credentials base = globalCredentials();
++        const Credentials base = requestCredentials(q, globalCredentials());
 +        std::vector<QueueJob> jobs;
 +        creds.clear();
 +        keys.clear();
 +        for (auto& j : q.jobs) {
 +            Credentials c = jobCredentials(j, base);   // the system's own account, else the shared one
-+            const size_t key = scrapeKey(j, c);
-+            if (q.jobs.size() > 1 && seen.count(key)) continue;   // one game is asked for on purpose
++            const size_t key = jobKey(q, j, c, j.art.keep);
++            if (q.jobs.size() > 1 && runHasJob(seen, key, q, j, c)) continue;   // one game is asked for on purpose
 +            jobs.push_back(std::move(j));
 +            creds.push_back(std::move(c));
 +            keys.push_back(key);
