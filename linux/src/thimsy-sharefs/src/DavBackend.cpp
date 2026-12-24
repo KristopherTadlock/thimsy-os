@@ -192,18 +192,23 @@ class DavBackend : public Backend, private StoreSteps {
         return {httpMayRefuseName(r.status) ? Step::Refused : Step::Failed, failure(r)};
     }
 
-    // One behind a proxy often answers 502 to every MOVE.
+    // One behind a proxy often answers 502 to every MOVE. After a 504 the server may still be at it.
     Answer moveOver(const std::string& from, const std::string& to) override {
         const Curl::Response r = move(from, to, false, true);
         if (success(r) && r.status != kMultiStatus) return {Step::Done, 0};   // 207 lists what failed
-        return {r.code == CURLE_OK ? Step::Refused : Step::Failed, failure(r)};
+        if (r.code != CURLE_OK || httpNotNow(r.status)) return {Step::Failed, failure(r)};
+        uint64_t size = 0;
+        if (r.status == 404 && look(from, &size) != 0) return {Step::Failed, -EIO};   // done by an earlier one
+        return {Step::Refused, failure(r)};
     }
 
     Answer drop(const std::string& path) override {
         const Curl::Response r = simple("DELETE", urlOf(ep_, path, false), {});
         if (r.code != CURLE_OK) return {Step::Failed, failure(r)};
         if ((success(r) && r.status != kMultiStatus) || r.status == 404 || r.status == 410) return {Step::Done, 0};
-        return {Step::Refused, failure(r)};
+        // A 5xx is a server in trouble, but for "not implemented".
+        const bool forGood = !httpNotNow(r.status) && (r.status < 500 || r.status == 501);
+        return {forGood ? Step::Refused : Step::Failed, failure(r)};
     }
 
     // By its folder's listing where the server says neither yes nor no: some refuse every request for a

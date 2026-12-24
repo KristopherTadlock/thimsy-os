@@ -96,7 +96,12 @@ bool ftpSaysFull(const std::string& replies) {
 }
 
 bool httpMayRefuseName(long status) {
+    if (httpNotNow(status)) return false;
     return (status >= 400 && status < 500 && status != 413) || status == 500 || status == 501;
+}
+
+bool httpNotNow(long status) {
+    return status == 408 || status == 423 || status == 429 || status == 503 || status == 504;
 }
 
 int monthIndex(const char* name) {

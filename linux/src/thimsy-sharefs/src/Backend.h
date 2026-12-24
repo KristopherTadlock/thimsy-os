@@ -37,7 +37,6 @@ struct Upload {
     uint64_t size = 0;
     bool keepOld = false;    // a file is there, and stays as it is until the new content is on the server
                              // whole (StoreBeside.h). Not for a link: its target is written.
-    uint64_t oldSize = 0;    // with keepOld: that file's size
     uint64_t content = 0;    // the same number for the same content sent again; 0: not known
 };
 

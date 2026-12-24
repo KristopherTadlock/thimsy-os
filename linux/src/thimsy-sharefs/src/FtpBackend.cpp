@@ -206,7 +206,9 @@ class FtpBackend : public Backend, private StoreSteps {
     Answer drop(const std::string& path) override {
         Curl::Response last;
         const int r = commands({"DELE " + ftpCommandPath(ep_, path)}, &last);
-        return answered(r, last);
+        Answer a = answered(r, last);
+        if (a.step == Step::Refused && last.status < 500) a.step = Step::Failed;   // a 4xx: not now
+        return a;
     }
 
     // SIZE first: some servers' listings leave out names that begin with a dot (vsftpd). The listing

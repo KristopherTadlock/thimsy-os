@@ -64,12 +64,16 @@ int errnoForHttpStatus(long status);
 // the one the program chose, so that storing over the old file is worth its risk. FTP: a refusal for
 // good; a 4xx is for now ("cannot open the data connection", "busy") and is tried again with the old
 // file still whole. HTTP: servers use the same statuses for the name and for content they could not
-// write, so the caller still has to look whether something was stored. Never for a full disk.
+// write, so the caller still has to look whether something was stored, and whether the name is refused
+// for an empty file too. Never for a full disk.
 bool ftpRefusesName(long reply);
 // Whether the last of an FTP server's reply lines says that the disk or the quota is full: some say so
 // with the reply of a refused name (550). Known by whole phrases, as a reply names the file too.
 bool ftpSaysFull(const std::string& replies);
 bool httpMayRefuseName(long status);
+// Whether an HTTP server only said "not now" (408, 423 locked, 429, 503), or a proxy gave up waiting for
+// it (504): what was asked for may still be done, or work later.
+bool httpNotNow(long status);
 
 // Dates in listings: a month's three-letter English name (any case) as 0..11, -1 for none; and a UTC
 // time from its parts (month 0..11), 0 when a part is out of range or before 1970.

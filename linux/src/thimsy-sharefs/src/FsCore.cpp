@@ -446,7 +446,6 @@ int FsCore::truncate(const std::string& path, uint64_t size, uint64_t fh) {
         u.fd = fd;
         u.size = size;
         u.keepOld = !e.link;
-        u.oldSize = e.size;
         u.content = ++contents_;
         r = backend_.upload(path, u);
         if (r == 0) {
@@ -492,7 +491,6 @@ int FsCore::send(Handle& h) {
     u.fd = h.spool;
     u.size = size;
     u.keepOld = !h.unsent && !h.link;   // the save there now stays whole until this one is
-    u.oldSize = h.size;
     u.content = h.content;
     const int r = backend_.upload(h.path, u);
     if (r != 0) {
@@ -503,7 +501,6 @@ int FsCore::send(Handle& h) {
     }
     h.dirty = false;
     h.unsent = false;
-    h.size = size;
     waitedInVain_ = false;
     noteWritten(h.path, size, h.link);
     return 0;

@@ -110,17 +110,20 @@ order (`nano/NanoShareConfig.h` `ShareError`, the names the session writes into
 - **An existing file** is not stored over, as a broken connection would leave a part of the new
   content in place of the old (every FTP server; the WebDAV servers that empty a file before they
   write to it): it goes to `.<name>.thimsy-part` beside it, which is then renamed (`StoreBeside.h`). It
-  is written to in place only on a server that refuses the other name for good with nothing there
-  under it, that refuses the rename, or that has no room for both, if the new content is no longer
-  than the old. One that refuses for now, or has the part still in use, is tried again, and a part
-  that is there whole is not stored a second time. Where the server neither renames nor deletes, one
-  part stays per folder and mount, and everything after it is written in place. An FTP link is written
-  through instead. On Nextcloud, ownCloud and OpenCloud (a folder below `/remote.php/` or `/public.php/`,
+  is written to in place only on a server that refuses the other name for good, for an empty file too,
+  or that refuses the rename. One that has no room for both keeps the old file, and the save fails with
+  "no space" (or an input/output error, where the server does not say why): emptying the old file first
+  would give no room back on a server with snapshots. One that refuses for now, or has the part still in
+  use, is tried again, and a part that is there whole is not stored a second time. Where the server
+  neither renames nor deletes, the parts of the first two saves in a folder stay, and what follows is
+  written in place for as long as the last of them cannot be deleted. An FTP link is written through
+  instead. On Nextcloud, ownCloud and OpenCloud (a folder below `/remote.php/` or `/public.php/`,
   or an address of `/dav/spaces/`, `/dav/public-files/` or `/dav/files/<user>/`) the file is PUT in
   place: they do this themselves and keep its older versions.
 - **What is left to chance**: on an FTP server that does not rename onto a file, the old one is deleted
   just before the rename. If the connection breaks right there and stays away, the server has the new
-  content under the part's name only.
+  content under the part's name only. A full server that refuses even an empty new file, without saying
+  that it is full, looks like one that refuses the name: there the old file is written over.
 - **What the rename costs**: the file on the server is a new one after each save, as with a program
   that saves beside and renames. It has the permissions the server gives new files (vsftpd: readable
   by its owner alone, unless `local_umask` says otherwise), and a link that the server does not show

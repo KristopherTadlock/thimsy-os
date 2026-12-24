@@ -20,20 +20,21 @@
 //
 // The content goes to partPath() beside the old file and takes its name when it is whole. The old
 // file is stored over only where nothing else can work:
-//   - the server takes no other name: it refuses the part, and none is there. One that is there and
-//     cannot be removed is in use (Windows servers, while the connection that broke is still open to
-//     them): busy, tried again.
-//   - it renames nothing. The whole content stays beside until the store in place has worked.
-//   - it has no room for a second copy, and the new content fits in the room of the old. It says so,
-//     or it ends the store itself twice at the same length, which a poor connection does not.
+//   - the server takes no other name: it refuses the part, even an empty one, and none is there. One
+//     that is there and cannot be removed is in use (Windows servers, while the connection that broke
+//     is still open to them): busy, tried again.
+//   - it renames nothing. The whole content stays beside until the store in place has worked, unless
+//     the part takes the room that store needs.
+// Never for want of room: a server with snapshots gets none back from the file it empties.
 //
 // A part that is whole is used again when the same content is sent again: by then it can be the only
-// whole copy on the server.
+// whole copy on the server. For the same reason it gets its name before newer content is stored, when
+// the old file is gone.
 #pragma once
 
 #include <stdint.h>
 
-#include <set>
+#include <map>
 #include <string>
 
 #include "Backend.h"
@@ -44,7 +45,7 @@ enum class Step {
     Done,
     Failed,     // no answer, or not now: what the server has is not known, or it is tried again later
     Refused,    // for good, without a change
-    CutShort,   // a store the server ended itself: it is there, and may be full without saying so
+    CutShort,   // a store the server ended itself: a part of it can be there
     NoRoom,
 };
 
@@ -73,15 +74,24 @@ class StoreBeside {
     int store(const std::string& path, const Upload& u);
 
  private:
+    // Parts that could neither be renamed nor deleted, one store after the other: a virus scanner that
+    // has a new file open does that once or twice, a server that allows neither does it every time.
+    struct Left {
+        std::string part;   // the last of them
+        int times = 0;
+    };
+    static constexpr int kTimesLeft = 2;
+
     // Stores the part. True: it is there whole. False: nothing is left to do, *result says how it ended.
     bool putPart(const std::string& path, const std::string& part, const Upload& u, int* result);
+    // Whether a part would stay beside every file of the folder. Asked of the server each time, by the
+    // part that was left there: once it can be deleted, the safe way is taken again.
+    bool onlyInPlace(const std::string& dir);
+    bool isThere(const std::string& path);
 
     StoreSteps& steps_;
-    // The part last stored whole and not renamed yet, and which content it is.
-    std::string wholePart_;
-    uint64_t wholeContent_ = 0;
-    // Folders whose files are neither renamed nor deleted: a part would stay beside each of them.
-    std::set<std::string> inPlaceIn_;
+    std::map<std::string, uint64_t> whole_;   // parts stored whole and not renamed yet, and their content
+    std::map<std::string, Left> left_;        // by folder
 };
 
 }  // namespace thimsysharefs

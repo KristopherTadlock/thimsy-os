@@ -118,7 +118,7 @@ class FsCore {
                                  // program's file, and is not sent
         uint64_t lostFrom = 0;   // with broken: from where on
         uint64_t content = 0;    // another number after every change
-        uint64_t size = 0;       // the server's file's size, as last heard
+        uint64_t size = 0;       // reading: the file's size, as last heard
         uint64_t bufStart = 0;   // reading: what was read ahead
         std::string buf;
         bool bufValid = false;
