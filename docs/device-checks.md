@@ -143,6 +143,11 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **An update with the same U-Boot (R-246).** Linux. Install an update whose U-Boot is unchanged (entry 7 stays empty): U-Boot still finds entries 8
+  and 9 and starts the new system.
+- [ ] **A monitor's kept resolution (R-244).** Linux. Keep a resolution, play a game, return, start another within 20 s, return: still kept. Docked on
+  power, sleep, move to another TV's dock, wake: that TV's own mode. The same with HDMI only, on battery (open point: may keep the old mode). Storage
+  full, Keep: an error shows and the old mode is back.
 - [ ] **MaliSX2 drivers (R-243).** Android. Update over a build with MaliSX2 0.6.1, the emulators closed: Dolphin, ARMSX2 and hakuX show 0.7.1 after the
   first home start. The same with ARMSX2's 0.4.0 (a build before 2026-11-23). A 0.6.1 built by hand and imported in Dolphin stays after a restart.
 - [ ] **Screen Calibration (R-242).** RG DS, Android. Red 60 on both screens, sleep, wake: both stay tinted, also with an Android app in front. Set Red in
