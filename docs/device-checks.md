@@ -143,6 +143,11 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Forget during a Wi-Fi connect (R-232).** Linux, two saved networks, one out of range: connect that one and Forget it within 25 s: the other
+  connects by itself within seconds. Again, and right after the Forget turn Wi-Fi off and on, or restart: the other still connects by itself, and
+  the forgotten one stays gone. Where there are over 60 access points: the list shows your own network, and no name is garbled.
+- [ ] **A page in the Linux browser (R-231).** Image with the browser: Internet Search opens Cog on the results; Cog from Applications opens its own
+  tabs.
 - [ ] **A TV with 1080i and no 1080p (R-229).** RG Cube, Docked, on a TV that lists 720p and 1080i but no 1080p, if one turns up: a picture should
   come up. Save its EDID (`/sys/class/drm/card0-DP-1/edid`) either way.
 - [ ] **No line down the earth (R-228).** Music player, Square to Globe, wait about 1:45 for the fifth scene: no thin line down the earth. Time
