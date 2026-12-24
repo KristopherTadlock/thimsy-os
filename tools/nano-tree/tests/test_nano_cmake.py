@@ -736,10 +736,17 @@ class Targets(Base):
         self.assertEqual(sorted(c.args[1] for c in calls), ["host", "linux"])
         for c in calls:
             self.assertEqual(c.args[-1], "${NANO_STUBGEN_FROM}")
-            archives = c.args[c.args.index("ARCHIVES") + 1:c.args.index("FROM")]
+            archives = c.args[c.args.index("ARCHIVES") + 1:]
             for a in ("nano_core", "nano_stubs", "nano_compat"):
                 self.assertIn(a, archives)
+        # The image's program may only get the stubs that nano/build/linux-stubs.txt names, and those of a
+        # feature it does not offer; nano-headless, which no player runs, takes them as they come.
+        linux = [c for c in calls if c.args[1] == "linux"][0].args
+        at = linux.index("EXPECTED")
+        self.assertEqual(linux[at:at + 4], ["EXPECTED", "${NANO_DIR}/build/linux-stubs.txt", "SWITCHED_OFF",
+                                            "${NANO_SWITCHED_OFF}"])
         stubgen = _read(os.path.join(CMAKE_DIR, "stubgen.cmake"))
+        self.assertIn('list(APPEND _from_args --expected "${S_EXPECTED}")', stubgen)
         self.assertIn("test/host/stubgen/gen.py", stubgen)
         self.assertTrue(os.path.isfile(os.path.join(NANO, "test", "host", "stubgen", "gen.py")))
 
@@ -805,7 +812,7 @@ class LinuxPlatform(Base):
 
     def test_stubgen_reads_every_linux_archive(self):
         call = [c for c in self.cmds if c.name == "nano_dropped_stubs" and c.args[1] == "linux"][0]
-        archives = call.args[call.args.index("ARCHIVES") + 1:call.args.index("FROM")]
+        archives = call.args[call.args.index("ARCHIVES") + 1:call.args.index("EXPECTED")]
         self.assertEqual(archives, ["nano_linux_main", "nano_platform_linux", "nano_shellgate", "nano_core",
                                     "nano_stubs", "nano_compat"])
         self.assertIn('add_executable(thimsy-nano "${_linux_stubs}")', self.text)

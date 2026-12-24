@@ -13,10 +13,13 @@ After a deliberate change, rewrite a baseline with one of
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import os
 import re
 import sys
+import tempfile
 import unittest
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -27,12 +30,14 @@ sys.path.insert(0, TOOL_DIR)
 import include_census  # noqa: E402
 from nanotree.config import NanoTreeError, Upstream  # noqa: E402
 from nanotree.ratchets import lex, read_list, shared_sources, write_list  # noqa: E402
+from nanotree.sources import SourceList  # noqa: E402
 
 NANO = os.path.join(ROOT, "nano")
 STUBS = os.path.join(NANO, "compat", "stubs")
 STUBS_INCLUDE = os.path.join(STUBS, "include")
 SHIMS_INCLUDE = os.path.join(NANO, "compat", "include")
 STUBGEN_DIR = os.path.join(NANO, "test", "host", "stubgen")
+LINUX_STUBS = os.path.join(NANO, "build", "linux-stubs.txt")
 BUDGET = os.path.join(TOOL_DIR, "stubs-budget.txt")
 BIONIC = os.path.join(TOOL_DIR, "bionic-identifiers.txt")
 BLOCK = os.path.join(TOOL_DIR, "block-paths.txt")
@@ -671,6 +676,94 @@ class StubGen(unittest.TestCase):
         amb = gen.DeclFile("amb.h", "namespace android {\nint twice(int);\nnamespace x { float twice(int); }\n}\n")
         _t, _d, errors = gen.generate(["android::twice(int)"], [amb], set(), ["android::"], None)
         self.assertIn("ambiguous", errors[0])
+
+    def run_main(self, nm, dropped, decls, expected, off=()):
+        """gen.main() as the Linux build calls it: (exit code, its messages, the stubs' text or None)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = {}
+            for name, text in (("link.nm", nm), ("expected.txt", expected)):
+                paths[name] = os.path.join(tmp, name)
+                with open(paths[name], "w", encoding="utf-8", newline="\n") as f:
+                    f.write(text)
+            out = os.path.join(tmp, "stubs.cpp")
+            argv = ["--nm", paths["link.nm"], "--expected", paths["expected.txt"], "--out", out]
+            for flag, files in (("--from", dropped), ("--decls", decls), ("--off", off)):
+                for p in files:
+                    argv += [flag, p]
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = self.gen.main(argv)
+            return rc, err.getvalue(), _read(out) if os.path.isfile(out) else None
+
+    def run_linux(self, undefined, dropped, headers):
+        """The same over Nano's own files and the shipped list, with UNDEFINED still missing."""
+        return self.run_main("".join("                 U %s\n" % u for u in undefined),
+                             [os.path.join(NANO, d) for d in dropped], [os.path.join(NANO, h) for h in headers],
+                             _read(LINUX_STUBS))
+
+    def test_the_linux_programs_own_stubs_pass(self):
+        """What the image's thimsy-nano lacks today, as GCC's nm prints it."""
+        text = "std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&"
+        rc, err, out = self.run_linux(
+            ["LibretroRunner::LibretroRunner()", "LibretroRunner::~LibretroRunner()", "LibretroRunner::abandon()",
+             "LibretroRunner::init(%s)" % ", ".join([text] * 4), "LibretroRunner::runFrame(int, int, float, float)",
+             "LibretroRunner::saveSRAM(%s)" % text, "LibretroRunner::saveState(%s)" % text,
+             "LibretroRunner::setAnalog(unsigned int, unsigned int, unsigned int, short)",
+             "LibretroRunner::setAnalogButton(unsigned int, unsigned int, short)",
+             "LibretroRunner::setButton(unsigned int, unsigned int, bool)", "LibretroRunner::shutdown()",
+             "LibretroRunner::trySafeFirstFrame()", "nanoDirectAudioUsable()", "nanoDirectHoldOpen(bool)",
+             "nanoDirectPlayOneShot(%s, float)" % text, "nanoDirectSetGain(float)", "nanoDirectShutdown()",
+             "nanoDirectStartLoop(%s, float)" % text, "nanoDirectStopLoop()", "android::nanoStartBtStability()"],
+            ["LibretroRunner.cpp", "NanoBootChime.cpp", "NanoBtStable.cpp"],
+            ["LibretroRunner.h", "NanoBootChime.h", "NanoBtStable.h"])
+        self.assertEqual((rc, err), (0, "stubgen: 20 stub(s)\n"))
+        self.assertEqual(len(self.gen.read_expected(_read(LINUX_STUBS))), 20)
+        self.assertIn("auto LibretroRunner::init(", out)
+
+    def test_a_lost_linux_definition_stops_the_build(self):
+        """DrmBuffersGbm.cpp's drmAllocAhbTarget: a stub says no, and Nano copies every picture with the CPU."""
+        want = ("android::drmAllocAhbTarget(void*, unsigned int, unsigned int, android::AhbRenderTarget*, "
+                "char const*)")
+        rc, err, out = self.run_linux([want], ["NanoMenuDrmBuffers.cpp"], ["NanoMenuDrm.h"])
+        self.assertEqual((rc, out), (1, None))
+        self.assertIn("stubgen: %s: this build has no such function" % want, err)
+
+    def test_a_new_call_into_a_left_out_file_stops_the_build(self):
+        rc, err, out = self.run_linux(["nanoDirectStopLoop()", "nanoDirectActive()"], ["NanoBootChime.cpp"],
+                                      ["NanoBootChime.h"])
+        self.assertEqual((rc, out), (1, None))
+        self.assertIn("nanoDirectActive()", err)
+        self.assertNotIn("nanoDirectStopLoop()", err)
+
+    def test_the_whole_name_is_compared(self):
+        """Another class's function with the same ending is not the listed one."""
+        hdr = os.path.join(self.td, "fake.h")
+        rc, err, _out = self.run_main("                 U android::nanoRgbFollowSample()\n",
+                                      [os.path.join(self.td, "dropped.cpp")], [hdr], "nanoRgbFollowSample\n")
+        self.assertEqual(rc, 1)
+        self.assertIn("android::nanoRgbFollowSample()", err)
+
+    def test_a_switched_off_features_stubs_need_no_line(self):
+        dropped = os.path.join(self.td, "dropped.cpp")
+        rc, err, out = self.run_main(_read(os.path.join(self.td, "core.nm")), [dropped],
+                                     [os.path.join(self.td, "fake.h")], "# none\n", off=[dropped])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("nanoRgbFollowSample", out)
+
+    def test_a_damaged_list_is_refused(self):
+        for text in ("nanoDirectStopLoop()\n", "a::b\na::b  # again\n", "two names\n"):
+            with self.assertRaises(self.gen.GenError):
+                self.gen.read_expected(text)
+
+    def test_the_list_names_only_what_linux_leaves_out(self):
+        """A line whose file came to Linux must go, or losing the function later would pass."""
+        listed = set(self.gen.read_expected(_read(LINUX_STUBS)))
+        src = SourceList.load(os.path.join(NANO, "build", "sources.txt")).sections
+
+        def defined(section):
+            return set().union(*(self.gen.dropped_definitions(_read(os.path.join(NANO, p))) for p in src[section]))
+        self.assertEqual(sorted(listed - defined("dropped-linux")), [])
+        self.assertEqual(sorted(listed & (defined("linux") | defined("core") | defined("drm"))), [])
 
 
 @unittest.skipUnless(os.path.isdir(NANO), "no nano/ in this checkout")

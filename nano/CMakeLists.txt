@@ -149,6 +149,9 @@ endforeach()
 # The files of [core] each OFF feature leaves out (cmake/features.cmake), and with [dropped-linux]
 # the files whose definitions the Linux and host links stub.
 set(NANO_LEFT_OUT "")
+# Of those, the files of the features this build does not offer at all. A feature another file
+# provides (AC-3 through FFmpeg: NANO_FEATURE_AC3 is defined) must not end up as stubs.
+set(NANO_SWITCHED_OFF "")
 foreach(_f IN LISTS NANO_FEATURES)
     foreach(_file IN LISTS NANO_FEATURE_FILES_${_f})
         if(NOT _file IN_LIST NANO_SRC_core)
@@ -157,6 +160,9 @@ foreach(_f IN LISTS NANO_FEATURES)
     endforeach()
     if(NOT NANO_WITH_${_f})
         list(APPEND NANO_LEFT_OUT ${NANO_FEATURE_FILES_${_f}})
+        if(NOT "NANO_FEATURE_${_f}" IN_LIST NANO_FEATURE_DEFINES)
+            list(APPEND NANO_SWITCHED_OFF ${NANO_FEATURE_FILES_${_f}})
+        endif()
     endif()
 endforeach()
 set(NANO_CORE_SOURCES ${NANO_SRC_core})
@@ -477,6 +483,7 @@ if(NANO_BUILD_LINUX)
 
     nano_dropped_stubs(_linux_stubs linux
         ARCHIVES nano_linux_main nano_platform_linux nano_shellgate nano_core nano_stubs nano_compat
+        EXPECTED "${NANO_DIR}/build/linux-stubs.txt" SWITCHED_OFF ${NANO_SWITCHED_OFF}
         FROM ${NANO_STUBGEN_FROM})
     add_executable(thimsy-nano "${_linux_stubs}")
     target_link_libraries(thimsy-nano PRIVATE nano_linux_main nano_flags)
