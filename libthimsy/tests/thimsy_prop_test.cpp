@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -537,4 +538,68 @@ TEST_F(PropTool, WatchPrintsAChange) {
     EXPECT_EQ(r.out.rfind("sys.thimsy.w=", 0), 0u) << r.out;
     EXPECT_EQ(std::count(r.out.begin(), r.out.end(), '\n'), 1);
     EXPECT_EQ(secret.out, "sys.thimsy.wpass=<redacted>\n");
+}
+
+// install.json is on the card: whatever is under its name, the boot goes on and the device's own
+// keys are written. A FIFO held it for good, and a huge file was read whole.
+TEST_F(PropTool, ABadInstallJsonIsLeftOut) {
+    const std::string install = dir / "install.json";
+    struct Case {
+        const char* name;
+        std::function<void()> make;
+        const char* error;
+    };
+    const std::vector<Case> cases = {
+        {"empty", [&] { thimsy_test::spit(install, ""); }, "install.json: "},
+        {"cut short", [&] { thimsy_test::spit(install, "{\"device\": \"x\", \"prof"); }, "install.json: "},
+        {"a FIFO", [&] { ASSERT_EQ(mkfifo(install.c_str(), 0644), 0); }, "install.json: ignored"},
+        {"a folder", [&] { ASSERT_EQ(mkdir(install.c_str(), 0755), 0); }, "install.json: ignored"},
+        {"too big",
+         [&] { thimsy_test::spit(install, "{\"profile\": \"small\"}" + std::string(64u << 10, ' ')); },
+         "install.json: ignored"},
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        writeBootFiles();
+        ASSERT_EQ(unlink(install.c_str()), 0);
+        c.make();
+        // A boot of its own: ro.* is sealed once per run dir.
+        ScratchDir boot;
+        ConfigStore::Roots own = roots;
+        own.runDir = boot / "props";
+        for (auto& e : env) {
+            if (e.rfind("THIMSY_RUN_DIR=", 0) == 0) e = "THIMSY_RUN_DIR=" + own.runDir;
+        }
+        const auto r = run({"boot"});
+        EXPECT_EQ(r.code(), 2) << r.err;
+        EXPECT_NE(r.err.find(c.error), std::string::npos) << r.err;
+        auto s = ConfigStore::open(own);
+        ASSERT_TRUE(s != nullptr);
+        EXPECT_TRUE(s->readOnlySealed());
+        EXPECT_EQ(s->get("ro.thimsy.family"), "rk3566");
+        EXPECT_EQ(s->get("ro.thimsy.modules"), "joypad rumble");
+        EXPECT_EQ(s->list("ro.thimsy.install.").size(), 0u);
+        thimsy_test::removeTree(install);
+    }
+}
+
+// A worn card that only reads: the defaults can't be stored, but the device is still known, with its
+// modules, so the menu comes up as usual.
+TEST_F(PropTool, AReadOnlyDataPartitionStillGetsTheDevicesKeys) {
+    if (geteuid() == 0) GTEST_SKIP() << "root writes into a read-only directory";
+    writeBootFiles();
+    thimsy_test::spit(dir / "defaults.props", "persist.gammaos.nano.ndstheme=3\n");
+    const std::string config = dir / "storage/.config/thimsy";
+    ASSERT_TRUE(thimsy::makeDirs(config));
+    ASSERT_EQ(chmod(config.c_str(), 0555), 0);
+    const auto r = run({"boot", "--defaults", dir / "defaults.props"});
+    chmod(config.c_str(), 0755);
+    EXPECT_EQ(r.code(), 1);
+    EXPECT_NE(r.err.find("the defaults were not stored"), std::string::npos) << r.err;
+    auto s = store();
+    ASSERT_TRUE(s != nullptr);
+    EXPECT_TRUE(s->readOnlySealed());
+    EXPECT_EQ(s->get("ro.thimsy.family"), "rk3566");
+    EXPECT_EQ(s->get("ro.thimsy.modules"), "joypad rumble");
+    EXPECT_EQ(s->get("persist.gammaos.nano.ndstheme"), "");
 }
