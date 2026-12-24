@@ -18795,7 +18795,7 @@ index 00000000000..a3b6174cc90
 +}  // namespace nanoimage
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoJson.cpp b/frameworks/base/cmds/gammaos-nano/NanoJson.cpp
-index 8855bbccefd..5f9a030403b 100644
+index 8855bbccefd..740225e3dfb 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoJson.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoJson.cpp
 @@ -3,6 +3,7 @@
@@ -18924,7 +18924,7 @@ index 8855bbccefd..5f9a030403b 100644
          char buf[32];
          snprintf(buf, sizeof(buf), "%lld", (long long)n);
          out += buf;
-@@ -283,10 +298,10 @@ void serializeTo(std::string& out, const Value& v, bool pretty, int depth) {
+@@ -283,10 +298,11 @@ void serializeTo(std::string& out, const Value& v, bool pretty, int depth) {
  
  } // namespace
  
@@ -18934,11 +18934,37 @@ index 8855bbccefd..5f9a030403b 100644
      *out = Value();
 -    Parser parser(text);
 +    Parser parser(text, maxValues);
++    if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) parser.p += 3;   // a UTF-8 byte order mark
      if (!parser.parseValue(out)) return false;
      // Allow trailing whitespace only.
      parser.skipWs();
+@@ -300,5 +316,24 @@ std::string serialize(const Value& v, bool pretty) {
+     return out;
+ }
+ 
++std::string utf8Text(const std::string& s) {
++    std::string out;
++    out.reserve(s.size());
++    for (size_t i = 0; i < s.size();) {
++        const unsigned char c = (unsigned char)s[i];
++        const size_t n = c < 0x80 ? 1 : c >= 0xC2 && c <= 0xDF ? 2 : (c & 0xF0) == 0xE0 ? 3 : c >= 0xF0 && c <= 0xF4 ? 4 : 0;
++        bool ok = n > 0 && s.size() - i >= n;
++        for (size_t k = 1; ok && k < n; k++) ok = ((unsigned char)s[i + k] & 0xC0) == 0x80;
++        if (ok && n > 2) {
++            // Longer than needed, half a surrogate pair, or above the last code point.
++            const unsigned char d = (unsigned char)s[i + 1];
++            ok = !((c == 0xE0 && d < 0xA0) || (c == 0xED && d > 0x9F) || (c == 0xF0 && d < 0x90) || (c == 0xF4 && d > 0x8F));
++        }
++        if (ok) { out.append(s, i, n); i += n; }
++        else { out += "\xEF\xBF\xBD"; i++; }
++    }
++    return out;
++}
++
+ } // namespace njson
+ } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoJson.h b/frameworks/base/cmds/gammaos-nano/NanoJson.h
-index fb225e75288..6a535285798 100644
+index fb225e75288..44615594934 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoJson.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoJson.h
 @@ -9,9 +9,13 @@
@@ -18994,7 +19020,7 @@ index fb225e75288..6a535285798 100644
      }
      bool asBool(bool def = false) const {
          if (type == Type::Bool)   return b;
-@@ -93,11 +118,13 @@ public:
+@@ -93,12 +118,20 @@ public:
  };
  
  // Parse JSON text into *out. Returns true on success, false on any syntax
@@ -19003,14 +19029,21 @@ index fb225e75288..6a535285798 100644
 +// error (out may be left partially populated; callers should discard on false)
 +// or when the text holds more than maxValues values: a Value is about 100
 +// bytes, so "[0,0,..." of a few MB from another app's file would take hundreds.
++// A UTF-8 byte order mark in front is skipped (Windows editors write one).
 +bool parse(const std::string& text, Value* out, size_t maxValues = SIZE_MAX);
  
  // Serialize a Value to JSON text. pretty => 2-space indented, one member/element
 -// per line; otherwise compact.
-+// per line; otherwise compact. A non-finite number (no JSON form) is written as null.
++// per line; otherwise compact. A non-finite number (no JSON form) is written as null. A string's bytes
++// are written as they are, so a file name that is not UTF-8 stays the name of its file.
  std::string serialize(const Value& v, bool pretty = true);
  
++// s with each byte that is no part of a UTF-8 character replaced by U+FFFD: for text another program
++// shows and reads strictly (a song's old Latin-1 tag), never for a file's path.
++std::string utf8Text(const std::string& s);
++
  } // namespace njson
+ } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoKeepRule.h b/frameworks/base/cmds/gammaos-nano/NanoKeepRule.h
 new file mode 100644
 index 00000000000..af4f4acbb14
@@ -46251,19 +46284,53 @@ index 00000000000..d420efc6f9e
 +}  // namespace malisx2up
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMedia.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMedia.cpp
-index 78cc078e59c..c86f79c084f 100644
+index 78cc078e59c..9cb0652fa06 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMedia.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMedia.cpp
-@@ -39,6 +39,7 @@
+@@ -39,7 +39,9 @@
  #include <log/log.h>
  
  #include "NanoMenu.h"
 +#include "NanoAtomicFile.h"
  #include "NanoAudio.h"
++#include "NanoJson.h"
  #include "NanoVideo.h"
  
-@@ -116,18 +117,10 @@ void NanoMenu::writeMediaMetaJson(const std::string& title, const std::string& a
-                        "\",\"dur\":" + durbuf + "}";
+ namespace android {
+@@ -97,37 +99,26 @@ void NanoMenu::nanoMediaDispatch(const char* cmd) {
+ // pattern as nano_music.json.
+ void NanoMenu::writeMediaMetaJson(const std::string& title, const std::string& artist,
+                                   const std::string& album, const char* kind, double dur) {
+-    auto esc = [](const std::string& s) {
+-        std::string o;
+-        o.reserve(s.size() + 8);
+-        for (char c : s) {
+-            if (c == '"' || c == '\\') { o += '\\'; o += c; }
+-            else if (c == '\n' || c == '\r' || c == '\t') o += ' ';
+-            else o += c;
+-        }
+-        return o;
++    // Valid JSON whatever the tag or file name holds: Linux's reader (thimsy-btagent) refuses the whole
++    // file for one Latin-1 letter or control character, and the headphone or car then shows no title.
++    auto line = [](std::string s) {
++        for (char& c : s)
++            if (c == '\n' || c == '\r' || c == '\t') c = ' ';
++        return njson::Value::makeString(njson::utf8Text(s));
+     };
+-    char durbuf[24];
+-    snprintf(durbuf, sizeof durbuf, "%d", (int)(dur + 0.5));
+-    std::string text = "{\"title\":\"" + esc(title) +
+-                       "\",\"artist\":\"" + esc(artist) +
+-                       "\",\"album\":\"" + esc(album) +
+-                       "\",\"kind\":\"" + esc(kind) +
+-                       "\",\"dur\":" + durbuf + "}";
++    njson::Value meta = njson::Value::makeObject();
++    meta.set("title") = line(title);
++    meta.set("artist") = line(artist);
++    meta.set("album") = line(album);
++    meta.set("kind") = line(kind);
++    meta.set("dur") = njson::Value::makeNumber((int)(dur + 0.5));
++    const std::string text = njson::serialize(meta, false);
  
      const char* path = "/data/system/nano_media_meta.json";
 -    const char* tmp  = "/data/system/nano_media_meta.json.tmp";
@@ -46284,7 +46351,7 @@ index 78cc078e59c..c86f79c084f 100644
      (void)chown(path, 0, 0);
      (void)chmod(path, 0644);
  }
-@@ -143,7 +136,8 @@ void NanoMenu::mediaMetaWriter() {
+@@ -143,7 +134,8 @@ void NanoMenu::mediaMetaWriter() {
          MediaMetaReq req;
          {
              std::unique_lock<std::mutex> lk(mMediaWriteMutex);
@@ -46294,7 +46361,7 @@ index 78cc078e59c..c86f79c084f 100644
              req = mMediaWritePending;
              mMediaWriteHasPending = false;
          }
-@@ -160,7 +154,7 @@ void NanoMenu::queueMediaMetaWrite(const std::string& title, const std::string&
+@@ -160,7 +152,7 @@ void NanoMenu::queueMediaMetaWrite(const std::string& title, const std::string&
                                     const std::string& album, const char* kind, double dur, unsigned gen) {
      if (!mMediaWriteStarted) {
          mMediaWriteStarted = true;
@@ -46303,7 +46370,7 @@ index 78cc078e59c..c86f79c084f 100644
      }
      {
          std::lock_guard<std::mutex> lk(mMediaWriteMutex);
-@@ -208,7 +202,7 @@ void NanoMenu::nanoPublishMediaState() {
+@@ -208,7 +200,7 @@ void NanoMenu::nanoPublishMediaState() {
      // GammaOS Nano: pin the display on while the in-process video / stream player is
      // actively playing. The player has no framework window and gets no input during a
      // clip, so without this the home would idle off mid-video (PowerManagerService

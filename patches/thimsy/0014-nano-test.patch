@@ -62476,10 +62476,10 @@ index 00000000000..9db41da7cd2
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoJson_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoJson_test.cpp
 new file mode 100644
-index 00000000000..6c1f7242088
+index 00000000000..6f176009f57
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoJson_test.cpp
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,172 @@
 +#include "NanoJson.h"
 +
 +#include <climits>
@@ -62618,6 +62618,39 @@ index 00000000000..6c1f7242088
 +    many += "]";
 +    EXPECT_FALSE(parse(many, &v, 100000));
 +    EXPECT_TRUE(parse(many, &v));   // no limit unless asked for
++}
++
++// An emulator definition or hotkey profile saved by a Windows editor.
++TEST(NanoJson, AByteOrderMarkIsSkipped) {
++    Value v;
++    ASSERT_TRUE(parse("\xEF\xBB\xBF{\"id\":\"x\"}\r\n", &v));
++    EXPECT_EQ(v.getString("id"), "x");
++    EXPECT_FALSE(parses("\xEF\xBB\xBF"));
++    EXPECT_FALSE(parses("\xEF\xBB\xBF\xEF\xBB\xBF{}"));
++}
++
++// launch.json and Nano's own lists: a ROM's Latin-1 name must stay the name of its file.
++TEST(NanoJson, AFileNameKeepsItsBytes) {
++    const std::string rom = "/r/Pok\xe9mon.gb";
++    EXPECT_EQ(serialize(Value::makeString(rom), false), "\"" + rom + "\"");
++    Value v;
++    ASSERT_TRUE(parse("\"" + rom + "\"", &v));
++    EXPECT_EQ(v.str, rom);
++}
++
++// A song's tag on its way to the headphone's or car's display.
++TEST(NanoJson, Utf8TextReplacesOnlyWhatIsNoUtf8) {
++    using android::njson::utf8Text;
++    const std::string bad = "\xEF\xBF\xBD";
++    const std::string good = "caf\xC3\xA9 \xE3\x83\x86 \xF0\x9F\x98\x80 \xF4\x8F\xBF\xBF \xED\x9F\xBF";
++    EXPECT_EQ(utf8Text(good), good);
++    EXPECT_EQ(utf8Text(""), "");
++    EXPECT_EQ(utf8Text("Beyonc\xe9"), "Beyonc" + bad);
++    EXPECT_EQ(utf8Text("\xe9t\xe9"), bad + "t" + bad);
++    EXPECT_EQ(utf8Text("a\xe3\x83"), "a" + bad + bad);            // cut in the middle of a letter
++    EXPECT_EQ(utf8Text("\xC0\x80"), bad + bad);                  // longer than needed
++    EXPECT_EQ(utf8Text("\xED\xA0\x80"), bad + bad + bad);        // half a surrogate pair
++    EXPECT_EQ(utf8Text("\xF4\x90\x80\x80"), bad + bad + bad + bad);   // above U+10FFFF
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeepRule_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoKeepRule_test.cpp
 new file mode 100644
@@ -64304,52 +64337,4 @@ index 00000000000..94897a75831
 +// A language Nano has no translation for shows English in Nano, but is not English.
 +TEST(LocaleList, AnotherLanguageIsNotTakenForEnglish) {
 +    EXPECT_EQ(localeListFor("id-ID", "en-US"), "en-US,id-ID");
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLogUrl_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLogUrl_test.cpp
-new file mode 100644
-index 00000000000..eeb7fe9bafd
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLogUrl_test.cpp
-@@ -0,0 +1,42 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// nano/NanoLogUrl.h: nothing of a stream's login or token reaches the log.
-+
-+#include "NanoLogUrl.h"
-+
-+#include <gtest/gtest.h>
-+
-+TEST(NanoLogUrl, KeepsTheSchemeAndTheHost) {
-+    EXPECT_EQ("http://tv.example.com", logUrl("http://tv.example.com/live/anna/secret/12.m3u8"));
-+    EXPECT_EQ("https://tv.example.com:8443", logUrl("https://tv.example.com:8443/get.php?username=anna&password=secret"));
-+    EXPECT_EQ("https://tv.example.com", logUrl("https://tv.example.com?token=secret"));
-+    EXPECT_EQ("https://tv.example.com", logUrl("https://tv.example.com#secret"));
-+    EXPECT_EQ("http://tv.example.com", logUrl("http://tv.example.com"));
-+    EXPECT_EQ("http://[2001:db8::1]:80", logUrl("http://[2001:db8::1]:80/x"));
-+}
-+
-+TEST(NanoLogUrl, DropsTheLogin) {
-+    EXPECT_EQ("http://tv.example.com", logUrl("http://anna:secret@tv.example.com/a.ts"));
-+    EXPECT_EQ("http://tv.example.com", logUrl("http://anna:se@cret@tv.example.com/a.ts"));
-+    EXPECT_EQ("http://tv.example.com", logUrl("http://tv.example.com/a?next=http://anna:secret@x"));
-+}
-+
-+TEST(NanoLogUrl, AFileIsNamedAndAnythingElseIsNot) {
-+    EXPECT_EQ("/storage/emulated/0/Music/a b.mp3", logUrl("/storage/emulated/0/Music/a b.mp3"));
-+    EXPECT_EQ("(address without a scheme)", logUrl("anna:secret@tv.example.com/a"));
-+    EXPECT_EQ("(address without a scheme)", logUrl(""));
 +}
