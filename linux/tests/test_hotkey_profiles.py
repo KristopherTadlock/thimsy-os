@@ -41,6 +41,10 @@ class ShippedProfiles(unittest.TestCase):
     def setUp(self):
         self.profiles = hp.build(str(BASE), str(OVERLAY))
 
+    @staticmethod
+    def definitions():
+        return [json.loads(f.read_text(encoding="utf-8")) for f in sorted(DEFS.glob("*.json"))]
+
     def test_every_linux_definition_has_a_profile(self):
         served = {d: n for n, p in self.profiles.items() for d in p.get("definitions", [])}
         fallback = [n for n, p in self.profiles.items() if "*" in p.get("packages", [])]
@@ -56,13 +60,31 @@ class ShippedProfiles(unittest.TestCase):
         self.assertEqual(sorted(self.profiles),
                          sorted(p.name for p in OVERLAY.glob("*.json")))
 
-    def test_no_android_provision_ships(self):
+    def test_every_rule_writes_a_file_its_emulator_reads(self):
+        # A rule for Android's file, or another emulator's, never reaches the player.
+        homes = {d["id"]: d.get("config", {}).get("home") for d in self.definitions()}
         for name, p in self.profiles.items():
             for rule in p.get("provision", []):
-                with self.subTest(profile=name, file=rule.get("file")):
-                    # Joey64's one root is outside /storage/.config (CU-JOEY64-LINUX-2).
-                    root = "/storage/.local/share/joey64/" if name == "joey64.json" else "/storage/.config/"
-                    self.assertTrue(rule.get("file", "").startswith(root), rule.get("file"))
+                with self.subTest(profile=name, file=rule["file"]):
+                    self.assertTrue(hp._clean(rule["file"]))
+                    self.assertTrue(any(rule["file"].startswith(homes[d] + "/") for d in p["definitions"] if homes[d]))
+
+    def test_every_launch_finds_its_emulators_rules(self):
+        # Nano picks the rules by package, padd the profile by definition. Nano's name for a Linux
+        # emulator is its definition's first package, else "emu:<id>" (Launcher.cpp definitionId): one
+        # the profile does not list gets no rules at its launch, and has them written while it runs.
+        # RetroArch's cores start through retroarch.json (planFor), whose package the profile lists.
+        definitions = {d["id"]: d for d in self.definitions()}
+        for name, p in self.profiles.items():
+            if not p.get("provision"):
+                continue
+            for d in p["definitions"]:
+                definition = definitions[d]
+                if definition["kind"] == "retroarch" and d != "retroarch":
+                    continue
+                with self.subTest(profile=name, definition=d):
+                    launched = (definition.get("packages") or ["emu:" + d])[0]
+                    self.assertIn(launched, p["packages"])
 
     def test_no_shared_provision_state_leaks(self):
         # SYNC54 slices 3-4: the shared rules' Android state must not reach Linux through an
