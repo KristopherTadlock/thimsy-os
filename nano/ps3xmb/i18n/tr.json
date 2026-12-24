@@ -790,6 +790,7 @@
  "Internal memory card for PS/PS2 saved data.": "PS/PS2 kaydedilmiş verileri için iç hafıza kartı.",
  "Internal storage": "Dahili depolama",
  "Internal storage failed. Changes made now are lost at restart.": "Dahili depolama arızalı. Değişiklikler yeniden başlatınca kaybolur.",
+ "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Kart/sürücü kullanılamıyor: bölüm tablosu yanlış. Dosyaları bilgisayara kopyalayın, sonra yeniden bölümlendirin.",
  "Internet Browser": "İnternet Tarayıcı",
  "Internet Browser Start Control": "İnternet Tarayıcı Başlat Denetimi",
  "Internet Connection": "İnternet Bağlantısı",

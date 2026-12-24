@@ -356,6 +356,32 @@ TEST(Blkid, AnOlderGptBesideAnMbrIsNotTheCardsTable) {
     EXPECT_FALSE(readPartTable(img.reader(), 512, &t, nullptr, img.b.size()));
 }
 
+TEST(Blkid, ACardThatCannotBeReadIsNotAWrongTable) {
+    PartTable t;
+    EXPECT_FALSE(readPartTableFile("/dev/thimsy-no-such-device", 512, &t));
+    EXPECT_TRUE(t.unread);
+    char path[] = "/tmp/thimsy-table-XXXXXX";
+    const int fd = mkstemp(path);
+    ASSERT_GE(fd, 0);
+    // No length: a reader whose card was just pulled.
+    EXPECT_FALSE(readPartTableFile(path, 512, &t));
+    EXPECT_TRUE(t.unread);
+    // Read, and no table there.
+    ASSERT_EQ(ftruncate(fd, 128 * 512), 0);
+    EXPECT_FALSE(readPartTableFile(path, 512, &t));
+    EXPECT_FALSE(t.unread);
+    // A GPT whose entries would lie past the card's end: read, and wrong.
+    Image img = gpt(kTypeBasicData);
+    img.u64(512 + 72, 1000000);
+    img.u32(512 + 16, 0);
+    img.u32(512 + 16, crc32(&img.b[512], 92));
+    ASSERT_EQ(pwrite(fd, img.b.data(), img.b.size(), 0), static_cast<ssize_t>(img.b.size()));
+    EXPECT_FALSE(readPartTableFile(path, 512, &t));
+    EXPECT_FALSE(t.unread);
+    close(fd);
+    unlink(path);
+}
+
 TEST(Blkid, WhereATablesPartitionsAre) {
     PartTable t;
     ASSERT_TRUE(readPartTable(gpt(kTypeBasicData).reader(), 512, &t));
@@ -379,6 +405,25 @@ TEST(Blkid, WhereATablesPartitionsAre) {
     EXPECT_FALSE(partitionIsWhereListed(t, 3, 104096, 0, 512));
     EXPECT_TRUE(partitionIsWhereListed(t, 5, 104096, 2952, 512));      // up to the extended one's end
     EXPECT_FALSE(partitionIsWhereListed(t, 5, 104096, 2953, 512));     // an old one that goes on past it
+}
+
+TEST(Blkid, AnIsoImagesPartitionWithNoTypeIsInItsTable) {
+    // A Linux installer written to a stick: the whole image is a partition of type 00 from sector 0, which
+    // the kernel shows, and its EFI files are a second one inside it.
+    Image img(4096);
+    img.u16(510, 0xAA55);
+    img.u8(446, 0x80);
+    img.u32(446 + 12, 1000000);
+    img.u8(446 + 16 + 4, 0xEF);
+    img.u32(446 + 16 + 8, 4000);
+    img.u32(446 + 16 + 12, 9000);
+    PartTable t;
+    ASSERT_TRUE(readPartTable(img.reader(), 512, &t));
+    ASSERT_EQ(t.entries.size(), 2u);   // the two empty entries, type 00 with no length, are none
+    EXPECT_EQ(t.entry(1)->type, "00");
+    EXPECT_TRUE(partitionIsWhereListed(t, 1, 0, 1000000, 512));
+    EXPECT_TRUE(partitionIsWhereListed(t, 2, 4000, 9000, 512));
+    EXPECT_FALSE(partitionIsWhereListed(t, 1, 16384, 8192, 512));   // an older table's first
 }
 
 TEST(Blkid, AnMbrPartitionPastTheCardsEndIsStillTheCardsOwn) {

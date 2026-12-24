@@ -790,6 +790,7 @@
  "Internal memory card for PS/PS2 saved data.": "Встроенная карта памяти для сохранённых данных PS/PS2.",
  "Internal storage": "Внутренняя память",
  "Internal storage failed. Changes made now are lost at restart.": "Сбой внутренней памяти. Изменения пропадут при перезапуске.",
+ "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Карта или диск с неверной таблицей разделов. Скопируйте файлы на ПК и создайте разделы заново.",
  "Internet Browser": "Интернет-браузер",
  "Internet Browser Start Control": "Управление запуском интернет-браузера",
  "Internet Connection": "Подключение к Интернету",

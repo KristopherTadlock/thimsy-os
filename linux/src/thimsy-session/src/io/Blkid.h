@@ -36,6 +36,7 @@ struct PartEntry {
 struct PartTable {
     std::string scheme;  // "gpt", "mbr" or empty (none found)
     std::vector<PartEntry> entries;
+    bool unread = false;  // readPartTableFile: none found, as the card could not be read (pulled, worn out)
     const PartEntry* entry(int index) const;
 };
 

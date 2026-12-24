@@ -803,6 +803,39 @@ class BootDrivesKeysAndRequests(SessionCase):
         self.assertIn("thimsy-session: poweroff requested", self.r.read("/dev/kmsg"))
 
 
+class CardWithAnOldTable(SessionCase):
+    """A card another system's MBR image was written over, with the partitions of the GPT before it still
+    shown by the kernel (REFACTORING-197): none is mounted, and Nano's banner says why, once."""
+
+    SLOT3 = "platform/fe000000.mmc/mmc_host/mmc3/mmc3:dddd"
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        mbr = bytearray(64 * 512)
+        mbr[446 + 4] = 0x0C
+        struct.pack_into("<II", mbr, 446 + 8, 8192, 100000)
+        mbr[510:512] = b"\x55\xaa"
+        r.disk(cls.SLOT3, "mmcblk3", "SD", [(5, "data"), (6, "games")])
+        r.write("/dev/mmcblk3", bytes(mbr))
+        r.write("/dev/mmcblk3p6", exfat_image(0x9602C755, "THIMSY"))
+
+    def test_nano_is_told_once(self):
+        for name in ("mmcblk3p5", "mmcblk3p6"):
+            self.uevent("add", name, "partition")
+        wait_for(lambda: self.prop("sys.gammaos.prompt.toast") == "1", what="the notice")
+        toast = json.loads(self.r.read("/storage/.config/thimsy/data/system/nano_prompt/toast.json"))
+        self.assertEqual(toast, {"v": 1, "gen": 1, "kind": "notice", "key": "wrong_table", "arg": "",
+                                 "duration_ms": 10000})
+        self.assertEqual(self.volumes()["wrong_table"], ["mmcblk3"])
+        self.assertEqual(self.volumes()["volumes"], [])
+        self.assertEqual(self.ran("mount "), [])
+        for name in ("mmcblk3p5", "mmcblk3p6"):
+            self.uevent("remove", name, "partition")
+        wait_for(lambda: "wrong_table" not in self.volumes(), what="the card forgotten")
+        # No Nano has shown it (the fake one does not): the next home must not.
+        wait_for(lambda: self.prop("sys.gammaos.prompt.toast") == "1|hide", what="the notice taken back")
+
+
 class TwoClones(SessionCase):
     """A card and a copy of it, both in: the one attached first is used (OA-64 A54). Its name sorts
     after its copy's here, and an eject by the id they share still acts on the one in use and

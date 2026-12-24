@@ -318,7 +318,8 @@ bool readPartTable(const Reader& r, uint32_t sectorSize, PartTable* out, std::st
     out->scheme = "mbr";
     for (int i = 0; i < 4; ++i) {
         const uint8_t* e = mbr + 446 + 16 * i;
-        if (e[4] == 0) continue;
+        // Type 00 with a length is a partition to the kernel too: an installer's ISO written to a stick has one.
+        if (e[4] == 0 && le32(e + 12) == 0) continue;
         PartEntry pe;
         pe.index = i + 1;
         char t[4];
@@ -358,10 +359,21 @@ bool readPartTableFile(const std::string& node, uint32_t sectorSize, PartTable* 
     if (fd < 0) {
         if (err) *err = std::string("open: ") + strerror(errno);
         *out = PartTable();
+        out->unread = true;
         return false;
     }
     const off_t size = lseek(fd, 0, SEEK_END);   // a block device's too
-    bool ok = readPartTable(fileReader(fd), sectorSize, out, err, size > 0 ? static_cast<uint64_t>(size) : 0);
+    const uint64_t bytes = size > 0 ? static_cast<uint64_t>(size) : 0;
+    const Reader read = fileReader(fd);
+    // A read past the card's end is a table that says so; any other that fails is the card's fault.
+    bool unread = bytes == 0;
+    const Reader noting = [&read, &unread, bytes](uint64_t off, void* buf, size_t len) {
+        if (read(off, buf, len)) return true;
+        if (off <= bytes && len <= bytes - off) unread = true;
+        return false;
+    };
+    bool ok = readPartTable(noting, sectorSize, out, err, bytes);
+    out->unread = !ok && unread;
     close(fd);
     return ok;
 }

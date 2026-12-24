@@ -76,6 +76,7 @@ with no breadcrumbs folder it does not wait, and it stops waiting 300 s after `d
 | `size_bytes` | The partition's size. |
 | `ownership` | Only for a mounted ext2/3/4 drive that is not read-only (OA-29, below): `nano` (its top folder belongs to `nano`, uid and gid 1000: as it was made, or after `take-ownership`), `idmapped` (an idmapped mount shows the drive's owner as `nano`; the drive itself is unchanged), `needs_decision` (no idmapped mount could be made: the drive is mounted read-only until the user agrees to `take-ownership`; Nano should ask, and send `keep-read-only` if the user declines), `declined` (read-only: the user declined, and the session keeps that per drive id, so Nano does not ask again at each insert; `take-ownership` still works when the user asks for it), `fs_error` (the filesystem went read-only by itself, as ext4's `errors=remount-ro` does: read-only, nothing to ask; `error` says so). |
 | `error` | Present when there is something to say: why a check or mount failed, which drive a duplicate is a clone of, that an eject failed because the drive is busy. |
+| `wrong_table` (beside `volumes`) | Only when there are any: the disks that show nothing because of their partition table (CardNotice, below), by kernel name. |
 
 ### Requests: `sys.thimsy.session.request` and `sys.thimsy.session.done`
 
@@ -172,7 +173,7 @@ listed under System modules.
 | `sys.thimsy.launch.next_kind` | Nano (Launcher) | `game` or `app`: what a switch from the Quick Menu is about to start, written before its `next`, or what the home could not hand over, before its `launch:failed`. The Launch module reads it for the `launch_failed` notice's words and clears it at the launch's end. |
 | `sys.thimsy.launch.autosave` | Nano (Launcher) | `1` when the launch starting now has RetroArch's auto save (a RetroArch launch with Quick Resume on and `Cap::QuickResume`), else `0`; read and cleared by the Launch module at the launch's end for `persist.thimsy.qr.closed` (parity-07). |
 | `sys.thimsy.launch.resume` | Nano (the boot resume) | `1` just before the boot resume's hand-off; the Launcher reads and clears it, and that launch alone gets `savestate_auto_load` (parity-07, CU-QUICK-RESUME-6). |
-| `sys.gammaos.prompt.toast` | session (Battery and VolatileStorage modules) | The banner generation Nano's shared banner code reads, with `toast.json` in `/storage/.config/thimsy/data/system/nano_prompt/` (Android's `/data/system/nano_prompt`): `{"v":1,"gen":N,"kind":"notice","key":"battery_low","arg":"<percent>","duration_ms":4000}`. VolatileStorage's key is `storage_volatile`, with no `arg` and 10000 ms. |
+| `sys.gammaos.prompt.toast` | session (Battery, VolatileStorage and CardNotice modules) | The banner generation Nano's shared banner code reads, with `toast.json` in `/storage/.config/thimsy/data/system/nano_prompt/` (Android's `/data/system/nano_prompt`): `{"v":1,"gen":N,"kind":"notice","key":"battery_low","arg":"<percent>","duration_ms":4000}`. VolatileStorage's key is `storage_volatile` and CardNotice's `wrong_table`, with no `arg` and 10000 ms. `<gen>\|hide` takes a banner back: CardNotice sets it when the card is out and `sys.gammaos.prompt.toast_start` (Nano: the last such notice it showed) does not have the generation. |
 | `persist.thimsy.sound.charging`, `persist.thimsy.sound.lock` | Nano (Settings > Sound Settings, `settings.d/sounds.inc`) | Charging Sounds and Screen Lock Sounds; `0` is off, anything else (unset included) on. Read by the Sounds module when it would play (Modules). The lock key is read only behind the `lock-sounds` marker, which is not installed: Android's Nano mode plays no lock sounds (CU-PARITY-12-2). |
 | `persist.gammaos.display.audio` | Nano (External Display > Audio Output) | `monitor` (the default) or `speakers`: read at each Nano start to choose Nano's sound card, and by the `AudioCard` module on each change (Sound card, below). |
 | `persist.gammaos.display.mode` | Nano (External Display's Docked, Dual Screen, Mirror rows) | `docked` (unset, or any value but `dual` and `mirror`), `dual` or `mirror`: the session docks Nano on a monitor only for docked (Docked output, below). |
@@ -952,7 +953,8 @@ partition:
 - on the boot disk only the partition named `games` typed basic data. `D60firstboot` retypes it and
   writes `change` to its uevent; the session reads the GPT again on that event and mounts it;
 - on an MBR disk not a PC's own partitions: EFI system (`ef`; a Ventoy stick has one), recovery (`12`,
-  `27`), swap (`82`) and members of an LVM or RAID set (`8e`, `fd`);
+  `27`), swap (`82`) and members of an LVM or RAID set (`8e`, `fd`), nor one with no type (`00`; an
+  installer's ISO image on a stick has one);
 - no partition of a disk whose table it can't read, and none that the table does not have at the place
   where the kernel shows it (`start` in sysfs), on an MBR disk also with the length it shows
   (`size`). The kernel runs with `gpt`, so a card that was a Thimsy card and then got another system's MBR
@@ -1314,6 +1316,20 @@ start, before the first Nano's; on such a boot it writes the `storage_volatile` 
 The home shows that notice though it finds it at its first look (as `launch_failed`:
 `nanoprompt::shownAtStart`), so a slow start, or a Nano that ends before the look, does not lose it. A
 session that starts again after Nano's first frame does not repeat it. Written, uncompiled.
+
+**A card that shows nothing because of its partition table (CardNotice).** The kernel can show the
+partitions of an earlier use of a card (an old GPT behind another system's MBR image); the session mounts
+none of them (REFACTORING-197). `volumes.json` names such a disk in `wrong_table`: at least one of its
+partitions was refused because today's table does not have it there, or there is no valid table, and no
+partition of it is listed in `volumes`. A disk with a listed drive, in any state, the boot disk, the eMMC,
+partitions that are never drives (EFI, swap, LVM, a vendor's), an empty reader and a card that cannot be
+read are not named. The module writes one `wrong_table` notice for 10 s once the list has been still for
+2 s, once for each time the card is put in; the home also shows it when it finds it at its first look, and
+one that no Nano has shown by the time the card is out is taken back.
+Formatting the partition alone does not cure such a card, as the old GPT stays at its end: the card needs a
+new partition table (GParted: Create Partition Table; Windows: `diskpart`, `clean`), after its files are
+copied off. A drive that is damaged, unsupported or held has no notice; `volumes.json` has its `error`.
+Written, uncompiled.
 
 ### Shader preload (`ShaderPreload`, SHADER-PKG)
 
@@ -1837,8 +1853,9 @@ Nothing per frame: a timer runs only while a command runs. Fake hardware runs th
 | `/mnt/shares/<name>` | network shares (Network shares, above): a tmpfs over the root's empty `/mnt/shares`, made by the Shares module before its first share; `/run/thimsy/log/shares.log` has each mount attempt and thimsy-sharefs's lines |
 | `/storage/.cache/thimsy-sharefs/<n>` | a WebDAV or FTP share's spool (CU-WEBDAV-6): nano's, 0700, made before its client starts; the files being written to the share, unlinked as soon as they are made |
 | `/run/thimsy/session/deferred-started` | written when it starts `rcD`: a respawned session does not start it again (the Perf module applies the profile at its start when it is there) |
+| `/run/thimsy/session/wrong-table-told` | the disks CardNotice has told of, a line each: a respawned session does not tell again |
 | `/run/thimsy/session/emergency` | fake hardware only: written where a device would power off from the kernel 60 s into a stalled shutdown (Keys) |
-| `/storage/.config/thimsy/data/system/nano_prompt/toast.json` | the Battery and VolatileStorage modules' notices for Nano's banner (`sys.gammaos.prompt.toast`) |
+| `/storage/.config/thimsy/data/system/nano_prompt/toast.json` | the Battery, VolatileStorage and CardNotice modules' notices for Nano's banner (`sys.gammaos.prompt.toast`) |
 | `/usr/share/thimsy/sounds/charging.wav` | read: the Sounds module's charging sound (AOSP `android-15.0.0_r1`, `ATTRIBUTION.md` there; parity-12), not while the charge screen shows (CU-PARITY-12-4). No `lock.wav` or `unlock.wav` ships (CU-PARITY-12-2) |
 | `/storage/.factory-reset` | written by the FactoryReset module before its reboot; `S00base` erases the settings and removes it (System modules) |
 | `/storage/.config/thimsy/root/swapfile`, `root/swapfile.mb` | Virtual Memory's swap file and the size `D15swap` made it |

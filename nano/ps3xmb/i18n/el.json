@@ -1148,6 +1148,7 @@
  "Internal copies kept in Nano Backup": "Τα εσωτερικά αντίγραφα διατηρήθηκαν στο Nano Backup",
  "Internal storage": "Εσωτερικός χώρος",
  "Internal storage failed. Changes made now are lost at restart.": "Σφάλμα εσωτερικού χώρου. Οι αλλαγές θα χαθούν στην επανεκκίνηση.",
+ "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Κάρτα ή δίσκος με λάθος πίνακα διαμερισμάτων. Αντιγράψτε τα αρχεία σε υπολογιστή και κάντε νέα διαμέριση.",
  "Internet Browser": "Πρόγραμμα περιήγησης",
  "Internet Connection": "Σύνδεση στο Διαδίκτυο",
  "Internet Connection Settings": "Ρυθμίσεις σύνδεσης στο Διαδίκτυο",

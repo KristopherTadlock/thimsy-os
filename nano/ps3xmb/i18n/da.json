@@ -1148,6 +1148,7 @@
  "Internal copies kept in Nano Backup": "Interne kopier gemt i Nano Backup",
  "Internal storage": "Internt lager",
  "Internal storage failed. Changes made now are lost at restart.": "Fejl i internt lager. Ændringer går tabt ved genstart.",
+ "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Kort eller drev kan ikke bruges: forkert partitionstabel. Kopiér filerne til en computer, og partitionér så igen.",
  "Internet Browser": "Internetbrowser",
  "Internet Connection": "Internetforbindelse",
  "Internet Connection Settings": "Indstillinger for internetforbindelse",

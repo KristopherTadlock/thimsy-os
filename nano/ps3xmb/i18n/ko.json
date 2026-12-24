@@ -790,6 +790,7 @@
  "Internal memory card for PS/PS2 saved data.": "PS/PS2 저장 데이터용 내부 메모리 카드입니다.",
  "Internal storage": "내부 저장소",
  "Internal storage failed. Changes made now are lost at restart.": "내부 저장소 오류입니다. 지금 변경한 내용은 다시 시작하면 사라집니다.",
+ "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "카드나 드라이브를 쓸 수 없습니다: 파티션 테이블 오류. 파일을 컴퓨터에 복사한 뒤 파티션을 다시 만드세요.",
  "Internet Browser": "인터넷 브라우저",
  "Internet Browser Start Control": "인터넷 브라우저 시작 제어",
  "Internet Connection": "인터넷 연결",

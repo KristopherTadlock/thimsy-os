@@ -634,6 +634,18 @@ TEST(Prompt, TheStorageNoticeWaitsForTheHomesFirstLook) {
     EXPECT_FALSE(shownAtStart(b, true, ""));       // the overlay is not the home
 }
 
+// A card whose partition table is wrong, in at boot: found about when the home first looks, so the home
+// shows it either way, once; one put in later comes as any notice.
+TEST(Prompt, TheCardNoticeOfABootIsShownAtTheHomesFirstLook) {
+    Banner b;
+    ASSERT_EQ(parseToast("{\"v\":1,\"gen\":3,\"kind\":\"notice\",\"key\":\"wrong_table\",\"arg\":\"\","
+                         "\"duration_ms\":10000}", 3, &b), ParseResult::Ok);
+    EXPECT_EQ(b.key, kWrongTableKey);
+    EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, ""));
+    EXPECT_FALSE(shownAtStart(b, false, "3"));     // shown by the last start
+    EXPECT_FALSE(shownAtStart(b, true, ""));       // the overlay is not the home
+}
+
 // A pop-up whose first frame never comes (the presentation stalled) still ends, as a deny: its time
 // counts from its opening. Its first frame starts the time anew.
 TEST(Prompt, OneThatIsNeverShownExpiresToo) {

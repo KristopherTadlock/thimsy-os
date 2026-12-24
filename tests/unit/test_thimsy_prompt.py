@@ -58,6 +58,7 @@ NOTICES = ("Screen capture isn't available in Nano mode", "Not available in Nano
            "The microphone or camera is blocked. Unblock it in Android mode.",
            "An app can't read the system log in Nano mode", "Battery low: %d%% left",
            "Internal storage failed. Changes made now are lost at restart.",
+           "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.",
            "The app did not start", "The game did not start",
            "All 16 players are taken. This controller waits for a free player.")
 NEW_KEYS = USBPERM + SAVER + SCHEDULE + BRIGHT + NOTICES

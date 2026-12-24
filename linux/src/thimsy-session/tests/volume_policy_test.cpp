@@ -250,7 +250,7 @@ TEST(Classify, APcsOwnPartitionsOnAnMbrDiskAreNotDrives) {
     usb.table = "mbr";
     usb.partType = "07";
     EXPECT_TRUE(isDrive(usb));
-    for (const char* type : {"ef", "12", "27", "82", "8e", "fd"}) {
+    for (const char* type : {"00", "ef", "12", "27", "82", "8e", "fd"}) {
         usb.partType = type;
         EXPECT_FALSE(isDrive(usb)) << type;
     }
@@ -1121,4 +1121,134 @@ TEST(VolumeManager, ALabelCutInTheMiddleOfALetterHidesNoDrive) {
     ASSERT_EQ(root["volumes"].size(), 2u);
     EXPECT_EQ(root["volumes"][size_t{0}]["id"].asString(), "1234-ABCD");
     EXPECT_EQ(root["volumes"][size_t{1}]["label"].asString(), letters + "\xEF\xBF\xBD");
+}
+
+// --- The disks that show nothing because of their partition table (volumes.json's wrong_table) ---
+
+namespace {
+
+using Disks = std::vector<std::string>;
+
+// A partition the kernel shows from an older table: not where the card's own has it.
+BlockDev leftOver(const std::string& disk, int n) {
+    BlockDev d = withFs(part(disk, n, "games", ""), "exfat", "9602-C755");
+    d.table = "mbr";
+    d.whereListed = false;
+    return d;
+}
+
+}  // namespace
+
+TEST(WrongTable, ACardWithOnlyLeftOverPartitionsIsNamedOnce) {
+    VolumeManager m;
+    EXPECT_TRUE(m.wrongTableDisks().empty());
+    EXPECT_EQ(m.toJson().find("wrong_table"), nullptr);   // a reader sees no difference on any other card
+    m.onDevice(leftOver("mmcblk2", 1), bootCard());
+    EXPECT_TRUE(m.takeChanged());
+    m.onDevice(leftOver("mmcblk2", 6), bootCard());
+    EXPECT_FALSE(m.takeChanged());                 // its second partition says nothing new
+    m.onDevice(leftOver("mmcblk2", 1), bootCard());
+    EXPECT_FALSE(m.takeChanged());                 // nor does another scan
+    EXPECT_EQ(m.wrongTableDisks(), Disks{"mmcblk2"});
+    const json::Value j = m.toJson();
+    ASSERT_EQ(j["wrong_table"].size(), 1u);
+    EXPECT_EQ(j["wrong_table"][size_t{0}].asString(), "mmcblk2");
+    EXPECT_EQ(j["volumes"].size(), 0u);
+}
+
+TEST(WrongTable, ATableThatIsNoneOrBrokenCountsToo) {
+    VolumeManager m;
+    BlockDev d = part("mmcblk2", 1, "games", "");
+    d.table = "";
+    m.onDevice(d, bootCard());
+    EXPECT_EQ(m.wrongTableDisks(), Disks{"mmcblk2"});
+}
+
+TEST(WrongTable, ACardThatCouldNotBeReadDoesNot) {
+    VolumeManager m;
+    BlockDev d = part("mmcblk2", 1, "games", "");
+    d.table = "";
+    d.tableUnread = true;
+    EXPECT_FALSE(isDrive(d));
+    m.onDevice(d, bootCard());
+    EXPECT_TRUE(m.wrongTableDisks().empty());
+}
+
+TEST(WrongTable, NotWithAPartitionThatIsListedInAnyState) {
+    // Whichever comes first.
+    for (const bool driveFirst : {true, false}) {
+        VolumeManager m;
+        const BlockDev drive = withFs(part("mmcblk2", 1, "", kTypeBasicData), "vfat", "1234-ABCD");
+        if (driveFirst) m.onDevice(drive, bootCard());
+        m.onDevice(leftOver("mmcblk2", 6), bootCard());
+        if (!driveFirst) m.onDevice(drive, bootCard());
+        EXPECT_TRUE(m.wrongTableDisks().empty()) << driveFirst;
+    }
+    // One that is still being checked, and then failed: its own reason is the one to know.
+    VolumeManager m;
+    const std::vector<VolAction> a =
+        m.onDevice(withFs(part("mmcblk2", 1, "", kTypeBasicData), "exfat", "1234-ABCD"), bootCard());
+    ASSERT_EQ(count(a, VolActKind::Fsck), 1);
+    m.onDevice(leftOver("mmcblk2", 6), bootCard());
+    EXPECT_TRUE(m.wrongTableDisks().empty());
+    m.onFsckDone(a[0].job, kDriveStillHeld);
+    EXPECT_EQ(stateOf(m, "mmcblk2p1"), VolState::CheckFailed);
+    EXPECT_TRUE(m.wrongTableDisks().empty());
+    // One with a filesystem Thimsy does not know.
+    VolumeManager n;
+    n.onDevice(part("mmcblk2", 1, "", kTypeBasicData), bootCard());
+    EXPECT_EQ(stateOf(n, "mmcblk2p1"), VolState::Unsupported);
+    n.onDevice(leftOver("mmcblk2", 6), bootCard());
+    EXPECT_TRUE(n.wrongTableDisks().empty());
+}
+
+TEST(WrongTable, AnotherDisksDriveDoesNotHideIt) {
+    VolumeManager m;
+    m.onDevice(withFs(part("mmcblk1", 5, "games", kTypeBasicData), "vfat", "9602-C755"), bootCard());
+    m.onDevice(leftOver("mmcblk2", 6), bootCard());
+    BlockDev usb = usbPart("sda1", "exfat", "4E21-0000");
+    usb.table = "mbr";
+    usb.whereListed = false;
+    m.onDevice(usb, bootCard());
+    EXPECT_EQ(m.wrongTableDisks(), (Disks{"mmcblk2", "sda"}));
+}
+
+TEST(WrongTable, NeverTheSystemsOwnDisks) {
+    VolumeManager m;
+    m.onDevice(leftOver("mmcblk1", 6), bootCard());   // the boot card
+    BlockDev emmc = leftOver("mmcblk0", 6);
+    emmc.emmc = true;
+    m.onDevice(emmc, bootCard());
+    EXPECT_TRUE(m.wrongTableDisks().empty());
+    m.onDevice(leftOver("mmcblk2", 6), BootDisk());   // which one is the boot card is not known
+    EXPECT_TRUE(m.wrongTableDisks().empty());
+}
+
+TEST(WrongTable, NotForPartitionsThatAreNeverDrives) {
+    // Another system's card, all of it where its table has it: nothing is wrong with the table.
+    VolumeManager m;
+    for (const char* type : {"00", "ef", "12", "27", "82", "8e", "fd"}) {
+        BlockDev d = part("mmcblk2", 1, "", type);
+        d.table = "mbr";
+        ASSERT_FALSE(isDrive(d)) << type;
+        m.onDevice(d, bootCard());
+        EXPECT_TRUE(m.wrongTableDisks().empty()) << type;
+    }
+    m.onDevice(part("mmcblk2", 2, "uboot", kTypeLinuxReserved), bootCard());
+    EXPECT_TRUE(m.wrongTableDisks().empty());
+}
+
+TEST(WrongTable, ACardTakenOutIsForgottenAndNamedAgainWhenItIsBack) {
+    VolumeManager m;
+    m.onDevice(leftOver("mmcblk2", 1), bootCard());
+    m.onDevice(leftOver("mmcblk2", 6), bootCard());
+    m.takeChanged();
+    m.onRemoved("mmcblk2p1");
+    EXPECT_FALSE(m.takeChanged());
+    m.onRemoved("mmcblk2p6");
+    EXPECT_TRUE(m.takeChanged());
+    EXPECT_TRUE(m.wrongTableDisks().empty());
+    m.onDevice(leftOver("mmcblk2", 6), bootCard());
+    EXPECT_TRUE(m.takeChanged());
+    EXPECT_EQ(m.wrongTableDisks(), Disks{"mmcblk2"});
 }

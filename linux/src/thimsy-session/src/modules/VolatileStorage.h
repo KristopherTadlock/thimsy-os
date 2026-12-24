@@ -7,7 +7,7 @@
 // next restart. Only the kernel log said so.
 //
 // Once per boot the shared banner says it (the storage_volatile notice; Battery.h has the format). The
-// notice is written here, before the boot's first Nano starts, and waits: it is one of the two the home
+// notice is written here, before the boot's first Nano starts, and waits: it is one of those the home
 // shows though it finds them at its first look (nanoprompt::shownAtStart), so a slow start, or a Nano that
 // ends before that look, does not lose it. With the data partition mounted the module does nothing.
 #pragma once
