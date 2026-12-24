@@ -8295,10 +8295,10 @@ index 00000000000..41da0c88435
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp b/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp
 new file mode 100644
-index 00000000000..3f721b40ec4
+index 00000000000..d4e31a7cf77
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdeStore.cpp
-@@ -0,0 +1,2229 @@
+@@ -0,0 +1,2231 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -8475,7 +8475,9 @@ index 00000000000..3f721b40ec4
 +    const size_t sl = dir.find('/', 9);
 +    const std::string vol = dir.substr(9, sl == std::string::npos ? std::string::npos : sl - 9);
 +    const std::string rel = sl == std::string::npos ? std::string() : dir.substr(sl);
-+    if (vol.empty() || vol == "emulated" || vol == "self" || nanoplat::get().volumes->present(vol)) {
++    // A card still being checked is not out: a large one put back, or in at a start after the power was
++    // cut, can take minutes, and the other drive would stay the store once it is mounted.
++    if (vol.empty() || vol == "emulated" || vol == "self" || !nanoplat::get().volumes->absent(vol)) {
 +        mEsdeCardGoneMs = 0;
 +        return false;
 +    }
