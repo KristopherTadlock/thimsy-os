@@ -22,6 +22,8 @@ What it does:
   `sys.thimsy.game.drawn`, which it sets to the launch's definition at the hook's first `path` (the
   game's first frame; the overlay's `path none no-hook` is not one). Both are cleared at its exit
   (or at a park, after which they are the next launch's and a parked launch's end leaves them alone).
+  `sys.thimsy.game.ending` is `1` while a game that was asked to end is still there: the Quick Menu then
+  opens without holding it, and a CPU Quick Menu opened over it is ended, so that the game can save.
 - **Supervises the game** through the pidfd the session sends with `spawned`, and its cgroup
   (`/sys/fs/cgroup/thimsy/launch-<n>/game`, found as the sibling of the stage's own cgroup):
   `cgroup.events` is watched with inotify, `cgroup.freeze` and `cgroup.kill` are written. When the

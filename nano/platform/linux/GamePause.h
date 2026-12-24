@@ -50,6 +50,10 @@
 // or SIGTERM, so the game does not save (a SIGTERM step would let RetroArch and SDL games save as they
 // quit). Android's terminate is a hard kill too. The other exits keep the stage's `close`, its ladder.
 //
+// A game that was asked to end is not held (kGameEndingKey): the Quick Menu opened over it while it saves
+// shows with the game running. At the gate it would stand still until the stage's ladder kills it, and
+// what it had not written yet would be lost.
+//
 // Every verb goes out without waiting, from the caller's thread (the render thread), so a busy stage
 // never stalls a frame: a stage connect or send that would wait (its backlog is full) drops the
 // request with a log line. A dropped `pause` leaves the game running, ungated, as it does with no
@@ -70,6 +74,9 @@ namespace gamepause {
 
 constexpr const char* kDefaultStagePath = "/run/thimsy/stage.sock";
 constexpr const char* kStageEnv = "THIMSY_STAGE_SOCK";
+// The stage's key: "1" from the moment it asks the game to end, whoever wanted that, until the next game of
+// a switch starts or the launch is over (StageCore.h, kKeyGameEnding).
+constexpr const char* kGameEndingKey = "sys.thimsy.game.ending";
 
 // The stage's socket: Options::stagePath when set, else $THIMSY_STAGE_SOCK, else kDefaultStagePath.
 std::string stagePath(const std::string& configured = std::string());

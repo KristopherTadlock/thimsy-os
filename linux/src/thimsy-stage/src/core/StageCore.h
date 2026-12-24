@@ -55,7 +55,9 @@
 //                 shutdown. The CPU Quick Menu stays up at a power action, and the stuck overlay
 //                 under it keeps its own hold; at the stage's own closes (an unplugged output,
 //                 SIGTERM) nobody told the overlay. There the stage ends the menu, and the hook
-//                 lets the game go with the menu's socket (endMenus, CU-CLOSE58-6).
+//                 lets the game go with the menu's socket (endMenus, CU-CLOSE58-6). A Quick Menu
+//                 opened after the game was asked opens without holding it: the overlay reads
+//                 kKeyGameEnding. The CPU Quick Menu always holds the game, so it is ended again.
 //   SIGTERM       the stage's own: `close`; a second one: `close now`.
 #pragma once
 
@@ -91,6 +93,9 @@ constexpr const char* kKeyRescueSvc = "init.svc.nano-rescue";
 // LaunchWatch (nano/platform/linux/LaunchWatch.cpp) reads them with sys.thimsy.game.definition.
 constexpr const char* kKeyGameStartMs = "sys.thimsy.game.start_ms";
 constexpr const char* kKeyGameDrawn = "sys.thimsy.game.drawn";
+// "1" from the moment the running game is asked to end (not at a kill) until the next game of a switch
+// starts or the stage exits. Nano's game pause (nano/platform/linux/GamePause.cpp) holds no game then.
+constexpr const char* kKeyGameEnding = "sys.thimsy.game.ending";
 // The overlay's own `path none no-hook`: no hook connected by first_frame_timeout_s, so no frame.
 // Any other `path` comes from the hook, which connects at the game's first flip.
 constexpr const char* kNoHookWhy = "no-hook";
@@ -220,6 +225,9 @@ class StageCore {
     // Menu, and the overlay when it holds the game under that or at a close of the stage's own). They are
     // not started again for this game. Call it before the holds are dropped.
     void endMenus(bool own, Acts* out);
+    // kKeyGameEnding: written before the program is asked. Never for a parked launch, whose keys are the
+    // next launch's.
+    void setEnding(bool on, Acts* out);
     Acts closeKeep(Ms now);
     Acts enterBetween(Ms now);
     // The launch is over (or given up): stop the overlay and the rescue, then exit with status.
@@ -243,6 +251,7 @@ class StageCore {
     bool rescueActive_ = false;     // thimsy-rescue said its menu is up
     bool rescueSvcRunning_ = false; // kKeyRescueSvc reads "running"
     bool drawn_ = false;            // the game's first frame was reported (kKeyGameDrawn)
+    bool ending_ = false;           // kKeyGameEnding reads "1"
     bool keepOverlay_ = false;      // close keep: enter Between when the game is gone, not finish()
     bool switched_ = false;         // a switch's next game: its spawn failure is status 4
     Ms betweenUntil_ = kNever;      // Between's deadline
