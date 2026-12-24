@@ -2851,6 +2851,8 @@
  "This permanently deletes 1 photo from storage.": "Isso exclui permanentemente 1 foto do armazenamento.",
  "This permanently deletes the photo from storage.": "Isso exclui permanentemente a foto do armazenamento.",
  "This permanently deletes the video file from storage.": "Isso exclui permanentemente o arquivo de vídeo do armazenamento.",
+ "The playlist file could not be changed. Nano keeps your changes.": "Não foi possível alterar o arquivo da playlist. O Nano mantém suas alterações.",
+ "This deletes the playlist and its file %s. Your music files are not deleted.": "Isso exclui a playlist e o arquivo %s dela. Seus arquivos de música não são excluídos.",
  "This removes the playlist. Your music files are not deleted.": "Isso remove a playlist. Seus arquivos de música não são excluídos.",
  "This removes the playlist. Your photo files are not deleted.": "Isso remove a playlist. Seus arquivos de foto não são excluídos.",
  "This removes the playlist. Your video files are not deleted.": "Isso remove a playlist. Seus arquivos de vídeo não são excluídos.",

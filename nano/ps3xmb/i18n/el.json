@@ -2234,6 +2234,8 @@
  "This permanently deletes 1 photo from storage.": "Αυτό διαγράφει οριστικά 1 φωτογραφία από τον αποθηκευτικό χώρο.",
  "This permanently deletes the photo from storage.": "Αυτό διαγράφει οριστικά τη φωτογραφία από τον αποθηκευτικό χώρο.",
  "This permanently deletes the video file from storage.": "Αυτό διαγράφει οριστικά το αρχείο βίντεο από τον αποθηκευτικό χώρο.",
+ "The playlist file could not be changed. Nano keeps your changes.": "Δεν ήταν δυνατή η αλλαγή του αρχείου της λίστας. Το Nano κρατά τις αλλαγές σας.",
+ "This deletes the playlist and its file %s. Your music files are not deleted.": "Αυτό διαγράφει τη λίστα και το αρχείο της %s. Τα αρχεία μουσικής σας δεν διαγράφονται.",
  "This removes the playlist. Your music files are not deleted.": "Αυτό αφαιρεί τη λίστα. Τα αρχεία μουσικής σας δεν διαγράφονται.",
  "This removes the playlist. Your photo files are not deleted.": "Αυτό αφαιρεί τη λίστα. Τα αρχεία φωτογραφιών σας δεν διαγράφονται.",
  "This removes the playlist. Your video files are not deleted.": "Αυτό αφαιρεί τη λίστα. Τα αρχεία βίντεο σας δεν διαγράφονται.",

@@ -2851,6 +2851,8 @@
  "This permanently deletes 1 photo from storage.": "Cela supprime définitivement 1 photo du stockage.",
  "This permanently deletes the photo from storage.": "Cela supprime définitivement la photo du stockage.",
  "This permanently deletes the video file from storage.": "Cela supprime définitivement le fichier vidéo du stockage.",
+ "The playlist file could not be changed. Nano keeps your changes.": "Le fichier de la liste de lecture n'a pas pu être modifié. Nano conserve vos modifications.",
+ "This deletes the playlist and its file %s. Your music files are not deleted.": "Cela supprime la liste de lecture et son fichier %s. Vos fichiers musicaux ne sont pas supprimés.",
  "This removes the playlist. Your music files are not deleted.": "Cela retire la liste de lecture. Vos fichiers musicaux ne sont pas supprimés.",
  "This removes the playlist. Your photo files are not deleted.": "Cela retire la liste de lecture. Vos fichiers photo ne sont pas supprimés.",
  "This removes the playlist. Your video files are not deleted.": "Cela retire la liste de lecture. Vos fichiers vidéo ne sont pas supprimés.",

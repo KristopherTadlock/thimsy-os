@@ -2851,6 +2851,8 @@
  "This permanently deletes 1 photo from storage.": "Безвозвратно удаляет 1 фото из хранилища.",
  "This permanently deletes the photo from storage.": "Безвозвратно удаляет фото из хранилища.",
  "This permanently deletes the video file from storage.": "Безвозвратно удаляет видеофайл из хранилища.",
+ "The playlist file could not be changed. Nano keeps your changes.": "Не удалось изменить файл плейлиста. Nano сохраняет ваши изменения.",
+ "This deletes the playlist and its file %s. Your music files are not deleted.": "Плейлист и его файл %s будут удалены. Ваши музыкальные файлы не удаляются.",
  "This removes the playlist. Your music files are not deleted.": "Плейлист будет удалён. Ваши музыкальные файлы не удаляются.",
  "This removes the playlist. Your photo files are not deleted.": "Плейлист будет удалён. Ваши файлы фото не удаляются.",
  "This removes the playlist. Your video files are not deleted.": "Плейлист будет удалён. Ваши видеофайлы не удаляются.",

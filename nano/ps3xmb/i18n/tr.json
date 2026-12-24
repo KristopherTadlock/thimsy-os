@@ -2851,6 +2851,8 @@
  "This permanently deletes 1 photo from storage.": "Bu, 1 fotoğrafı depolamadan kalıcı olarak siler.",
  "This permanently deletes the photo from storage.": "Bu, fotoğrafı depolamadan kalıcı olarak siler.",
  "This permanently deletes the video file from storage.": "Bu, video dosyasını depolamadan kalıcı olarak siler.",
+ "The playlist file could not be changed. Nano keeps your changes.": "Oynatma listesinin dosyası değiştirilemedi. Nano değişikliklerinizi saklıyor.",
+ "This deletes the playlist and its file %s. Your music files are not deleted.": "Bu, oynatma listesini ve %s dosyasını siler. Müzik dosyalarınız silinmez.",
  "This removes the playlist. Your music files are not deleted.": "Bu, oynatma listesini kaldırır. Müzik dosyalarınız silinmez.",
  "This removes the playlist. Your photo files are not deleted.": "Bu, oynatma listesini kaldırır. Fotoğraf dosyalarınız silinmez.",
  "This removes the playlist. Your video files are not deleted.": "Bu, oynatma listesini kaldırır. Video dosyalarınız silinmez.",

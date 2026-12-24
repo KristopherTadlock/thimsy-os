@@ -2851,6 +2851,8 @@
  "This permanently deletes 1 photo from storage.": "사진 1장을 저장 공간에서 영구적으로 삭제합니다.",
  "This permanently deletes the photo from storage.": "이 사진을 저장 공간에서 영구적으로 삭제합니다.",
  "This permanently deletes the video file from storage.": "이 비디오 파일을 저장 공간에서 영구적으로 삭제합니다.",
+ "The playlist file could not be changed. Nano keeps your changes.": "재생 목록 파일을 변경할 수 없습니다. 변경 사항은 Nano에 보관됩니다.",
+ "This deletes the playlist and its file %s. Your music files are not deleted.": "재생 목록과 해당 파일 %s을(를) 삭제합니다. 음악 파일은 삭제되지 않습니다.",
  "This removes the playlist. Your music files are not deleted.": "재생 목록을 제거합니다. 음악 파일은 삭제되지 않습니다.",
  "This removes the playlist. Your photo files are not deleted.": "재생 목록을 제거합니다. 사진 파일은 삭제되지 않습니다.",
  "This removes the playlist. Your video files are not deleted.": "재생 목록을 제거합니다. 비디오 파일은 삭제되지 않습니다.",

@@ -2234,6 +2234,8 @@
  "This permanently deletes 1 photo from storage.": "การดำเนินการนี้จะลบรูปภาพ 1 รูปออกจากที่เก็บข้อมูลถาวร",
  "This permanently deletes the photo from storage.": "การดำเนินการนี้จะลบรูปภาพออกจากที่เก็บข้อมูลถาวร",
  "This permanently deletes the video file from storage.": "การดำเนินการนี้จะลบไฟล์วิดีโอออกจากที่เก็บข้อมูลถาวร",
+ "The playlist file could not be changed. Nano keeps your changes.": "เปลี่ยนไฟล์เพลย์ลิสต์ไม่ได้ Nano เก็บการเปลี่ยนแปลงของคุณไว้",
+ "This deletes the playlist and its file %s. Your music files are not deleted.": "การดำเนินการนี้จะลบเพลย์ลิสต์และไฟล์ %s ของเพลย์ลิสต์ ไฟล์เพลงของคุณจะไม่ถูกลบ",
  "This removes the playlist. Your music files are not deleted.": "การดำเนินการนี้จะนำเพลย์ลิสต์ออก ไฟล์เพลงของคุณจะไม่ถูกลบ",
  "This removes the playlist. Your photo files are not deleted.": "การดำเนินการนี้จะนำเพลย์ลิสต์ออก ไฟล์รูปภาพของคุณจะไม่ถูกลบ",
  "This removes the playlist. Your video files are not deleted.": "การดำเนินการนี้จะนำเพลย์ลิสต์ออก ไฟล์วิดีโอของคุณจะไม่ถูกลบ",

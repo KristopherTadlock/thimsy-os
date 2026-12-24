@@ -2851,6 +2851,8 @@
  "This permanently deletes 1 photo from storage.": "1 枚の写真をストレージから完全に削除します。",
  "This permanently deletes the photo from storage.": "この写真をストレージから完全に削除します。",
  "This permanently deletes the video file from storage.": "このビデオファイルをストレージから完全に削除します。",
+ "The playlist file could not be changed. Nano keeps your changes.": "プレイリストのファイルを変更できませんでした。変更は Nano に保存されています。",
+ "This deletes the playlist and its file %s. Your music files are not deleted.": "プレイリストとそのファイル %s を削除します。音楽ファイルは削除されません。",
  "This removes the playlist. Your music files are not deleted.": "プレイリストを削除します。音楽ファイルは削除されません。",
  "This removes the playlist. Your photo files are not deleted.": "プレイリストを削除します。写真ファイルは削除されません。",
  "This removes the playlist. Your video files are not deleted.": "プレイリストを削除します。ビデオファイルは削除されません。",

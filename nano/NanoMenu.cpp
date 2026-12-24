@@ -282,6 +282,7 @@ NanoMenu::~NanoMenu() {
     // on a share whose server has stopped answering, which is exactly why the exemption above is
     // already in force by this point.
     mpStopArtWorker();
+    musicWriterFinish();   // a playlist changed just before the exit is written
     // The detached workers waiting on this object's condition variables: ended before those go, which
     // on Linux waits for the last waiter (NanoWorkerExit.h). Idle ones end at once; one in the middle
     // of a job is given 300 ms and ends with the process.
@@ -2570,6 +2571,9 @@ bool NanoMenu::threadLoop() {
                 // overlay-hidden branch sends the step and turns identify off) would not run again until
                 // the next raise (NM-4). Two flag tests while nothing is pending.
                 if (mExtPadStep.active || mExtPadsIdentifyOn) extPadsTick();
+                // A playlist's file written after the menu was closed: recorded now, as this process ends
+                // without a last save (SIGTERM), and the next Nano would make the change a second time.
+                if (!musicWriterIdle()) musicWriterTick();
                 // Parked behind a foreground app: the overlay renders nothing here, so
                 // release its mlockall pin (~122MB) and let those idle pages swap to zram
                 // for the running game (this is the single biggest RAM lever for in-game
@@ -4460,7 +4464,7 @@ bool NanoMenu::threadLoop() {
                     // writes to it over MTP: it waits for the copy, as the ROM rescan does).
                     if (mMusicScanPending && !mMusicScanRunning && musicStorageReady() && !mtpWritingNow())
                         musicScanAsync();
-                    if (mMusicLoaded && !mMusicScanRunning
+                    if (mMusicLoaded && !mMusicScanRunning && musicWriterIdle()   // not our own write
                         && musicConfigStamp() != mMusicCfgStamp) {
                         loadMusicConfig();
                         mMusicCatsStale = true;
