@@ -32143,10 +32143,10 @@ index 00000000000..1c4a2c36d09
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoWaveRules_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoWaveRules_test.cpp
 new file mode 100644
-index 00000000000..b959d346ae5
+index 00000000000..5fe3e8db0f1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoWaveRules_test.cpp
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,149 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -32249,6 +32249,52 @@ index 00000000000..b959d346ae5
 +    EXPECT_EQ(1.0f, shownWidth(0.75f, 0.75f));
 +    EXPECT_EQ(0.5625f, shownWidth(0.5625f, 1.0f));               // a square panel beside a 16:9 monitor
 +    EXPECT_EQ(1.0f, shownWidth(1.0f, 0.5625f));                  // wider than the picture: all of it
++}
++
++TEST(WaveRules, TheGlitterIsProjectedEveryOtherFrame) {
++    GlitterClock c;
++    c.newFrame();
++    EXPECT_TRUE(c.draw(false));                                  // nothing uploaded yet
++    for (int i = 0; i < 4; i++) {
++        c.newFrame();
++        EXPECT_FALSE(c.draw(false));
++        c.newFrame();
++        EXPECT_TRUE(c.draw(false));
++    }
++}
++
++TEST(WaveRules, TwoScreensShareOneProjectionOfTheGlitter) {
++    GlitterClock c;
++    int projected = 0;
++    for (int frame = 0; frame < 8; frame++) {
++        c.newFrame();
++        projected += c.draw(false) ? 1 : 0;                      // the second panel's wallpaper
++        EXPECT_FALSE(c.draw(false));                             // the main one, in the same frame
++    }
++    EXPECT_EQ(4, projected);                                     // as with one screen
++}
++
++TEST(WaveRules, TheMusicPlayersGlitterComesAndGoesAtOnce) {
++    GlitterClock c;
++    c.newFrame();
++    EXPECT_TRUE(c.draw(false));
++    c.newFrame();
++    EXPECT_TRUE(c.draw(true));                                   // the buffer holds only the first field
++    c.newFrame();
++    EXPECT_TRUE(c.draw(false));                                  // the second field was just freed
++    c.newFrame();
++    EXPECT_FALSE(c.draw(false));
++}
++
++TEST(WaveRules, GlitterNobodyDrawsStandsStill) {
++    GlitterClock c;
++    EXPECT_FALSE(c.newFrame());                                  // never drawn
++    c.draw(false);
++    EXPECT_TRUE(c.newFrame());
++    EXPECT_FALSE(c.newFrame());                                  // another wallpaper since
++    EXPECT_FALSE(c.newFrame());
++    EXPECT_TRUE(c.draw(false));                                  // back: a fresh projection
++    EXPECT_TRUE(c.newFrame());
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoWifiResult_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoWifiResult_test.cpp
 new file mode 100644
