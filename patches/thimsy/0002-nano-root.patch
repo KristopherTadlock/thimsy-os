@@ -38715,10 +38715,10 @@ index 00000000000..521e00e990b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..a819d632d84
+index 00000000000..3099419e784
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,2187 @@
+@@ -0,0 +1,2188 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -40439,7 +40439,8 @@ index 00000000000..a819d632d84
 +PadModel padModelFor(const DeviceId& dev, const std::vector<PadSpec>& specs, const GamepadState& gp) {
 +    GamepadState off = gp;
 +    off.running = false;
-+    const bool known = dev.vendor || dev.product;
++    // A Bluetooth pad that tells no id is 0000:0000 with a name: a pad of its own, not the built-in one.
++    const bool known = dev.vendor || dev.product || !dev.name.empty();
 +    // A slot device (or, for a caller with no name, the fixed identity while
 +    // gammapad runs): the built-in controls' model until padModelForSlot
 +    // resolves the slot's members. A raw pad that happens to share the
@@ -40908,7 +40909,7 @@ index 00000000000..a819d632d84
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..5d9e96f08c8
+index 00000000000..97f62ead7a0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 @@ -0,0 +1,718 @@
@@ -41515,8 +41516,8 @@ index 00000000000..5d9e96f08c8
 +GamepadState gamepadStateFrom(const std::function<std::string(const std::string&)>& prop);
 +// The pad that sent an event: the built-in pad by its own codes (gammapad grabs it while running),
 +// gammapad's virtual device as the built-in pad through gammapad (swap, remap_btn, Generic.kl), any
-+// other pad by the Linux convention and its own labels. An unknown device (no bmap_dev) is the
-+// built-in pad as apps see it now.
++// other pad by the Linux convention and its own labels, one with a name and no id (0000:0000) too. An
++// unknown device (no bmap_dev: no id and no name) is the built-in pad as apps see it now.
 +// The chords (Button Map, Switch Screen) take their wanted code from this model, not
 +// from padModelForSlot: nanoabxy::modelCode names every pad's face buttons by position in the built-in
 +// pad's codes, whichever of the slot's members pressed.
