@@ -49,12 +49,20 @@ class RomSeedTriggers(util.TestCase):
                       "                romSeedFollow();\n", menu)
 
     def test_only_those_places_and_never_per_frame(self):
-        names = ["NanoEsdeStore.cpp", "NanoMenuXmb.cpp", "NanoMenu.cpp", "NanoMenuRomSeed.cpp", "NanoSdMove.cpp",
-                 "NanoMenuPS3Menu.cpp", "NanoMenuHakux.cpp"]
+        names = ["NanoEsdeStore.cpp", "NanoMenuXmb.cpp", "NanoMenu.cpp", "NanoMenuRomSeed.cpp",
+                 "NanoMenuSetupWizard.cpp"]
         texts = dict(zip(names, shipped(self, *names)))
         calls = {n: t.count("romSeedFollow(") for n, t in texts.items()}
-        self.assertEqual({"NanoEsdeStore.cpp": 2, "NanoMenuXmb.cpp": 2, "NanoMenu.cpp": 3, "NanoMenuRomSeed.cpp": 1,
-                          "NanoSdMove.cpp": 0, "NanoMenuPS3Menu.cpp": 0, "NanoMenuHakux.cpp": 0}, calls)
+        self.assertEqual({"NanoEsdeStore.cpp": 2, "NanoMenuXmb.cpp": 2, "NanoMenu.cpp": 4, "NanoMenuRomSeed.cpp": 1,
+                          "NanoMenuSetupWizard.cpp": 1}, calls)
+        # Nor from any other file: a call from a drawing one would run per frame.
+        if os.path.isdir(units.NANO_FILES):
+            callers = set()
+            for folder, _, files in os.walk(units.NANO_FILES):
+                for name in files:
+                    if name.endswith(".cpp") and "romSeedFollow(" in util.slurp(os.path.join(folder, name), text=True):
+                        callers.add(os.path.relpath(os.path.join(folder, name), units.NANO_FILES).replace(os.sep, "/"))
+            self.assertEqual(set(names), callers)
         # The work runs on a worker thread and a repeat is stopped by the key before one starts.
         glue = texts["NanoMenuRomSeed.cpp"]
         body = function_body(glue, "void NanoMenu::romSeedFollow() {")
@@ -78,6 +86,25 @@ class RomSeedTriggers(util.TestCase):
         # After the scan's lock is let go.
         self.assertLess(menu.index("mXmbRomScanDone = true;\n                    }\n                }\n", gained),
                         menu.index("if (newGameFolder) romSeedFollow();"))
+
+    def test_emulators_installed_by_the_first_setup_are_seeded_when_it_ends(self):
+        """PR 160 (comment 8036315087): setup installs the emulators after the home's start looked for them, and
+        nothing looked again before the first closed game or app: SeedlessDS and YabaSanshiro 2, whose settings
+        Nano makes, listed no games the first time they were opened."""
+        (wizard,) = shipped(self, "NanoMenuSetupWizard.cpp")
+        body = function_body(wizard, "void NanoMenu::finishSetupWizard() {")
+        self.assertLess(body.index("mSetupWizardActive = false;"), body.index("    hakuxFoldersFollow();\n    romSeedFollow();\n"))
+
+    def test_an_emulator_installed_with_the_home_in_front_is_seeded(self):
+        """The same for one a store installs in the background after the user went back to the home. Not at the
+        app list's first load, during setup, or with a game or app open (closing it runs the follower)."""
+        (menu,) = shipped(self, "NanoMenu.cpp")
+        start = menu.index("apps_generation bumped, refreshing Applications")
+        handler = menu[start:menu.index("// GammaOS: Late-display re-probe.", start)]
+        self.assertIn("if (!newPkg.empty() && !prevPkgs.empty() && !mSetupWizardActive\n"
+                      "                                && !property_get_bool(\"sys.gammaos.nano.app_launched\", false)) {\n"
+                      "                            hakuxFoldersFollow();\n"
+                      "                            romSeedFollow();\n", handler)
 
 
 class RomSeedGlue(util.TestCase):
@@ -135,9 +162,13 @@ class RomSeedGlue(util.TestCase):
         self.assertIn("if (nanoseam::romSeedReady()) return true;", ready)
         self.assertIn("for (int i = 0; i < 120; i++) {", ready)   # the wait itself is shared, as before
         self.assertIn("sleep(1);", ready)
-        for android_only in ("isPrimaryStorageReady", "nanoNetBridgeUp", "/mnt/media_rw\", readSelfMounts",
-                             "sys.boot_completed", "ext_storage_ready"):
+        for android_only in ("isPrimaryStorageReady", "nanoNetBridgeUp", "drivesServed", "sys.boot_completed",
+                             "ext_storage_ready"):
             self.assertNotIn(android_only, glue)
+        # The glue has these two for other things: the mounts in the key, and the link of Dolphin's Config.
+        for elsewhere in ("/mnt/media_rw", "readSelfMounts"):
+            self.assertNotIn(elsewhere, ready)
+            self.assertEqual(1, glue.count(elsewhere), elsewhere)
         self.assertIn("bool romSeedReady();", seam)
         self.assertIn(
             'bool romSeedReady() {\n'
@@ -221,13 +252,19 @@ class RomSeedGrantList(util.TestCase):
         """NanoUriGrant.APPS holds exactly the apps Nano gives folders: hakuX, ScummVM, Joey64 (its first-run hook) and the writers with a grant;
         RetroArch (a path) is not in it. Dolphin is, so a tree URI in its ISOPath is readable."""
         patch = util.thimsy_patch(text=True)
-        (engine,) = shipped(self, "NanoRomSeed.cpp")
+        engine, header = shipped(self, "NanoRomSeed.cpp", "NanoRomSeed.h")
         java = arrangement.shipped_text(patch, f"{GAMMAOS}/NanoUriGrant.java")
         self.assertIsNotNone(java)
-        apps = set(re.findall(r'"([a-z0-9_.]+)"', re.search(r"APPS = \{(.*?)\};", java, re.S).group(1)))
-        rows = re.findall(r'\{(?:"([a-z0-9_.]+)"|kRetroarchPkg),\s*(true|false), (?:true|false), (?:true|false), (?:merge|nullptr)', engine,
-                          re.S)
-        self.assertEqual(9, len(rows), rows)   # Yaba2 included (mergeYaba2)
+        listed = re.sub(r"//[^\n]*", "", re.search(r"APPS = \{(.*?)\};", java, re.S).group(1))
+        apps = set(re.findall(r'"([a-z0-9_.]+)"', listed))
+        table = engine[engine.index("static const std::vector<Writer> kWriters = {"):]
+        table = table[:table.index("\n    };")]
+        named = dict(re.findall(r'constexpr const char\* (k\w+Pkg) = "([^"]+)";', header))
+        rows = [(pkg or named[name], grant) for pkg, name, grant in
+                re.findall(r'^        \{(?:"([^"]+)"|(k\w+Pkg)), (true|false), ', table, re.M)]
+        self.assertEqual(len(re.findall(r"^        \{", table, re.M)), len(rows), rows)   # every row is read
+        for pkg in (named["kRetroarchPkg"], named["kFlycastPkg"], named["kPpssppPkg"]):   # plain paths
+            self.assertIn((pkg, "false"), rows)
         needs = {pkg for pkg, grant in rows if grant == "true"}
         # romseed53-7: YabaSanshiro 2 reads its folders by path (All files access): no grant, not in the list.
         self.assertIn(("org.devmiyax.yabasanshioro2", "false"), rows)
@@ -238,6 +275,11 @@ class RomSeedGrantList(util.TestCase):
         self.assertEqual({"com.rfandango.haku_x", "org.scummvm.scummvm", "com.joeysretro.joey64"} | needs, apps)
         (files,) = shipped(self, "platform/firmware/EmulatorPaths.cpp")
         self.assertIn('"/data/data/com.joeysretro.joey64/files/datastore/launcher_settings.preferences_pb"', files)
+        # A writer with no settings file named here never writes (RetroArch's is the launcher's).
+        names = {pkg: name for name, pkg in named.items()}
+        for pkg, _ in rows:
+            if pkg != named["kRetroarchPkg"]:
+                self.assertTrue(f'{{"{pkg}"' in files or f"package == nanoromseed::{names.get(pkg)})" in files, pkg)
 
     def test_flycast_is_seeded_in_its_own_emu_cfg(self):
         """flycastlib52 (owner build 51: "The dreamcast roms folder is not preset when flycast opens"): Flycast's

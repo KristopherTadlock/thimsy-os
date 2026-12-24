@@ -261,6 +261,10 @@ void NanoMenu::finishSetupWizard() {
     loadInstalledApps();
     mPs3CatsStale = true;
     forceRescanAllSystems();
+    // The emulators were installed while the wizard ran, after the home's start had looked for them: they get
+    // their ROM folders now, not after the first closed game or app.
+    hakuxFoldersFollow();
+    romSeedFollow();
 
     ALOGI("NanoMenu: setup wizard finished, device provisioned");
 }

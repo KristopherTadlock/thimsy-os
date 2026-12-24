@@ -20,7 +20,8 @@
 //    (gsAutoAddTick), the ES-DE card's systems were imported and scanned (esdeStoreTick);
 //  - the home started, a game or app closed (an emulator that was running is tried again), the
 //    systems were saved (hakuxFoldersFollow's three places);
-//  - the background scan found a system's games in a folder that had none (copied in over USB, a card put in).
+//  - the background scan found a system's games in a folder that had none (copied in over USB, a card put in);
+//  - the first setup finished (it installs the emulators), an app was installed with the home in front.
 // Nothing runs per frame: the key of the last finished run stops a repeat before any thread starts.
 
 #define LOG_TAG "NanoMenu"
