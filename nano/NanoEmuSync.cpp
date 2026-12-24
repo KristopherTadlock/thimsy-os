@@ -319,20 +319,26 @@ bool neverEmpty(const std::string& path) {
     return false;
 }
 
+// A line that is not whole (cut short, or damaged) is left out: its file counts as never synced and is
+// copied. Read as some state, it could say a file was there last time, and the other side's be deleted.
 Base baseLoad(const std::string& text) {
     // An earlier build's state with the top bit set (fileStamp): the same file's now. -1 is no file.
     auto state = [](int64_t v) { return v < -1 ? v & INT64_MAX : v; };
     Base b;
     for (size_t p = 0; p < text.size();) {
-        size_t nl = text.find('\n', p);
-        if (nl == std::string::npos) nl = text.size();
+        const size_t nl = text.find('\n', p);
+        if (nl == std::string::npos) break;   // baseSave ends every line
         const std::string l = text.substr(p, nl - p);
         p = nl + 1;
         const size_t t1 = l.find('\t'), t2 = t1 == std::string::npos ? t1 : l.find('\t', t1 + 1);
         const size_t t3 = t2 == std::string::npos ? t2 : l.find('\t', t2 + 1);
         if (t3 == std::string::npos || t1 == 0) continue;
-        b[l.substr(0, t1)] = {state(atoll(l.c_str() + t1 + 1)), state(atoll(l.c_str() + t2 + 1)),
-                              strtoull(l.c_str() + t3 + 1, nullptr, 10)};
+        const std::string app = l.substr(t1 + 1, t2 - t1 - 1), card = l.substr(t2 + 1, t3 - t2 - 1), sum = l.substr(t3 + 1);
+        const int64_t a = strtoll(app.c_str(), nullptr, 10), c = strtoll(card.c_str(), nullptr, 10);
+        const uint64_t h = strtoull(sum.c_str(), nullptr, 10);
+        // Whole: each number written again is the text it was read from.
+        if (std::to_string(a) != app || std::to_string(c) != card || std::to_string(h) != sum) continue;
+        b[l.substr(0, t1)] = {state(a), state(c), h};
     }
     return b;
 }
@@ -506,48 +512,83 @@ size_t jsonSkipSpace(const std::string& t, size_t p) {
     return p;
 }
 
-// The end of the value at p (a string, an object or list with its brackets matched, a number or a
-// word), or npos when there is none.
-size_t jsonValueEnd(const std::string& t, size_t p) {
-    if (p >= t.size()) return std::string::npos;
-    if (t[p] == '"') {
+// Lists and objects inside one another deeper than this are not read (a layout has about ten levels).
+constexpr int kJsonDepth = 64;
+
+// The end of the JSON value at p, or npos when there is none or it is not written as JSON has it
+// (a ',' or quote missing in an entry edited on a PC, zeros where a card lost part of the file).
+size_t jsonValueEnd(const std::string& t, size_t p, int depth = 0) {
+    const size_t npos = std::string::npos;
+    if (p >= t.size()) return npos;
+    const char c = t[p];
+    if (c == '"') {
         for (size_t i = p + 1; i < t.size(); i++) {
-            if (t[i] == '\\') i++;
-            else if (t[i] == '"') return i + 1;
-        }
-        return std::string::npos;
-    }
-    if (t[p] == '{' || t[p] == '[') {
-        std::string open;   // the brackets not closed yet
-        for (size_t i = p; i < t.size(); i++) {
-            const char c = t[i];
-            if (c == '"') {
-                const size_t e = jsonValueEnd(t, i);
-                if (e == std::string::npos) return e;
-                i = e - 1;
-            } else if (c == '{' || c == '[') {
-                open += c;
-            } else if (c == '}' || c == ']') {
-                if (open.empty() || open.back() != (c == '}' ? '{' : '[')) return std::string::npos;
-                open.pop_back();
-                if (open.empty()) return i + 1;
+            if (t[i] == '"') return i + 1;
+            if ((unsigned char)t[i] < 0x20) return npos;
+            if (t[i] != '\\') continue;
+            if (++i >= t.size()) return npos;
+            if (t[i] == 'u') {
+                for (int n = 0; n < 4; n++)
+                    if (++i >= t.size() || !isHex(t[i])) return npos;
+            } else if (t[i] == '\0' || !strchr("\"\\/bfnrt", t[i])) {
+                return npos;
             }
         }
-        return std::string::npos;
+        return npos;
     }
-    size_t e = p;
-    while (e < t.size() && !strchr(",]}: \t\r\n", t[e])) e++;
-    return e > p ? e : std::string::npos;
+    if (c == '{' || c == '[') {
+        const char close = c == '{' ? '}' : ']';
+        if (depth >= kJsonDepth) return npos;
+        p = jsonSkipSpace(t, p + 1);
+        if (p < t.size() && t[p] == close) return p + 1;
+        while (true) {
+            if (c == '{') {   // "name":
+                if (p >= t.size() || t[p] != '"') return npos;
+                p = jsonValueEnd(t, p);
+                if (p == npos) return npos;
+                p = jsonSkipSpace(t, p);
+                if (p >= t.size() || t[p] != ':') return npos;
+                p = jsonSkipSpace(t, p + 1);
+            }
+            p = jsonValueEnd(t, p, depth + 1);
+            if (p == npos) return npos;
+            p = jsonSkipSpace(t, p);
+            if (p >= t.size()) return npos;
+            if (t[p] == close) return p + 1;
+            if (t[p] != ',') return npos;
+            p = jsonSkipSpace(t, p + 1);
+        }
+    }
+    for (const char* word : {"true", "false", "null"})
+        if (t.compare(p, strlen(word), word) == 0) return p + strlen(word);
+    auto digits = [&]() {
+        const size_t from = p;
+        while (p < t.size() && t[p] >= '0' && t[p] <= '9') p++;
+        return p > from;
+    };
+    if (c == '-') p++;
+    if (p < t.size() && t[p] == '0') p++;
+    else if (!digits()) return npos;
+    if (p < t.size() && t[p] == '.') {
+        p++;
+        if (!digits()) return npos;
+    }
+    if (p < t.size() && (t[p] == 'e' || t[p] == 'E')) {
+        p++;
+        if (p < t.size() && (t[p] == '+' || t[p] == '-')) p++;
+        if (!digits()) return npos;
+    }
+    return p;
 }
 
 // The entries of the JSON list t is (spaces and a BOM around it aside): where each starts and ends,
-// and where the list's ']' is. false when t is not one list.
+// and where the list's ']' is. false when t is not one list of objects, whole.
 bool jsonList(const std::string& t, std::vector<std::pair<size_t, size_t>>* items, size_t* close) {
     size_t p = jsonSkipSpace(t, t.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0);
     if (p >= t.size() || t[p] != '[') return false;
     p = jsonSkipSpace(t, p + 1);
     while (p < t.size() && t[p] != ']') {
-        const size_t e = jsonValueEnd(t, p);
+        const size_t e = t[p] == '{' ? jsonValueEnd(t, p) : std::string::npos;
         if (e == std::string::npos) return false;
         items->push_back({p, e});
         p = jsonSkipSpace(t, e);

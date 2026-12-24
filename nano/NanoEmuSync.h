@@ -113,7 +113,7 @@ struct State {
 using Base = std::map<std::string, State>;
 std::string baseKey(const std::string& cardId, const std::string& emu, const std::string& rel);
 std::string baseSave(const Base& b);
-Base baseLoad(const std::string& text);
+Base baseLoad(const std::string& text);   // without the lines that are not whole: those files count as never synced
 uint64_t hash(const std::string& data);   // never 0
 
 // A card volume id as Android names it (XXXX-XXXX, 32 hex digits, or a UUID's 8-4-4-4-12 as the
@@ -159,8 +159,9 @@ std::string mergeById(const std::string& card, const std::string& app, bool* rep
 // the card's copy.
 bool keepsAppEntries(const Item& it, bool haveBase, int64_t baseApp, int64_t app, bool fromOtherCard);
 
-// Whether t is one JSON list (spaces and a BOM around it aside). WatermelonDS reads anything else
-// in layouts.json as no layouts at all, and its next save writes only what is new.
+// Whether t is one JSON list of objects, every entry whole (spaces and a BOM around it aside).
+// WatermelonDS reads anything else in layouts.json as no layouts at all, and its next save writes only
+// what is new.
 bool isJsonList(const std::string& t);
 
 // For a file merged by id, a card copy (card) that is not a JSON list (empty, cut short, broken on

@@ -743,3 +743,66 @@ TEST(EmuSyncStamp, SettingsFilesThatAreNeverEmpty) {
     for (const char* p : {"/a/b.xml", "/a/layouts.json", "/a/scummvm.ini", "/a/config.yml"}) EXPECT_TRUE(emusync::neverEmpty(p)) << p;
     for (const char* p : {"/a/b.opt", "/a/.ini", "/a/b", ""}) EXPECT_EQ(std::string(p) == "/a/.ini", emusync::neverEmpty(p)) << p;
 }
+
+// The record of the last sync, damaged: read as "both sides had this file", a line would have the side
+// that still has it deleted. Its file is copied instead, and the lines around it still count.
+TEST(EmuSync, ADamagedRecordIsNeverSyncedNotDeleted) {
+    const std::string key = emusync::baseKey("1234-ABCD", "ppsspp", "shared_prefs/a.xml");
+    const std::string good = emusync::baseKey("1234-ABCD", "ppsspp", "shared_prefs/b.xml") + "\t10\t20\t30\n";
+    const std::vector<std::string> damaged = {
+        "\tx\ty\tz\n",                                  // no numbers
+        "\t12x\t5\t9\n", "\t12\t5\t9x\n",               // a number with something after it
+        "\t\t5\t9\n", "\t12\t\t9\n", "\t12\t5\t\n",     // one missing
+        "\t12\t5\t9\tmore\t1\t2\t3\n",                  // two lines run together
+        "\t99999999999999999999\t5\t9\n",               // more digits than a state has
+        "\t12\t5\t-9\n",
+        std::string("\t12\t5\t9\0\0\0\n", 11),          // zeros where a read stopped
+        "\t12\t5\t9",                                   // cut short, perhaps inside the number
+    };
+    for (const auto& d : damaged) {
+        const emusync::Base b = emusync::baseLoad(good + key + d);
+        EXPECT_EQ(1u, b.size()) << d;
+        EXPECT_EQ(0u, b.count(key)) << d;
+        // Only the emulator has the file: it goes to the card, and is not deleted.
+        EXPECT_EQ(Act::ToCard, emusync::decide(b.count(key) != 0, 0, 0, 100, -1)) << d;
+    }
+    const emusync::Base b = emusync::baseLoad(key + "\tx\ty\tz\n" + good);   // a line after the damaged one
+    EXPECT_EQ(1u, b.size());
+}
+
+// A card copy of the layouts broken inside an entry (edited on a PC, or part of it lost by the card) has
+// its brackets matched, and WatermelonDS still reads none of it: its own copy goes to the card instead.
+TEST(EmuSync, ACardCopyBrokenInsideALayoutStaysOut) {
+    const emusync::Item* layouts = nullptr;
+    for (const auto& it : emusync::items())
+        if (std::string(it.rel) == "files/layouts.json") layouts = &it;
+    ASSERT_TRUE(layouts);
+    const std::string id = "0b3f7c1e-6c1a-4a39-9d55-2f5a8e7c4d10";
+    const std::string app = "[" + layout(id, "Thimsy", 480) + "]";
+    std::string zeros = app;
+    zeros.replace(zeros.find("\"insets\""), 8, 8, '\0');
+    const std::vector<std::string> broken = {
+        "[{\"id\":\"q\" \"name\":\"a\"}]",       // a ',' missing
+        "[{\"id\":\"q\",}]",                     // one too many
+        "[{\"id\" \"q\"}]", "[{\"id\":}]",       // no ':', no value
+        "[{\"id\":\"q}]", "[{id:\"q\"}]",        // a quote missing, a name without any
+        "[{\"id\":\"q\",\"opacity\":5O}]", "[{\"id\":\"q\",\"onTop\":flase}]", "[{\"id\":\"q\",\"x\":01}]",
+        "[{\"id\":\"q\",\"name\":\"a\\q\"}]", "[{\"id\":\"q\",\"name\":\"a\nb\"}]",
+        "[{\"id\":\"q\",\"folds\":[1,2,]}]",
+        zeros,
+        "[1,2]", "[null]", "[\"q\"]", "[[]]",    // a list, but not of layouts
+        "[{\"a\":" + std::string(100000, '['),   // never read deeper than a layout goes
+    };
+    for (const auto& bad : broken) {
+        const std::string shown = bad.substr(0, 60);
+        EXPECT_FALSE(emusync::isJsonList(bad)) << shown;
+        EXPECT_TRUE(emusync::cardListBroken(*layouts, bad, app)) << shown;
+    }
+    // Everything JSON allows in an entry is still a list, and is merged.
+    const std::string good =
+        "[ {\"id\" : \"q\",\r\n\t\"a\": [ ], \"b\": { }, \"c\": [-1, 0, 0.5, -0.0, 1.0E-5, 2e+3],\r\n"
+        "\t\"d\": [true, false, null], \"e\": \"\\u003d \\\" \\\\ \\/ \\n\"} ]";
+    EXPECT_TRUE(emusync::isJsonList(good));
+    EXPECT_FALSE(emusync::cardListBroken(*layouts, good, app));
+    EXPECT_EQ(good.substr(0, good.size() - 1) + "," + layout(id, "Thimsy", 480) + "]", emusync::mergeById(good, app));
+}
