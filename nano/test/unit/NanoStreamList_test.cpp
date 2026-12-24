@@ -242,3 +242,19 @@ TEST(NanoStreamList, ARowOpensItsOwnGroupAfterANewListCame) {
     EXPECT_EQ(sl::placeOf(now, "Pop", "T - Z", 4).bucket, 1);
     EXPECT_EQ(sl::placeOf(now, "Gone", "", 0).group, -1);
 }
+
+// A player's own list of bare addresses on one server: every station, and so every part, has the same name.
+TEST(NanoStreamList, EveryPartOpensWhenAllHaveTheSameName) {
+    std::string text;
+    for (int i = 1; i <= 6; i++) text += "http://stream.example/" + std::to_string(i) + "\n";
+    const sl::List l = sl::parse(text, kRadio);
+    ASSERT_EQ(l.groups.size(), 1u);
+    ASSERT_EQ(parts(l.groups[0]), Names({"stream.example", "stream.example", "stream.example"}));
+    for (int row = 0; row < 3; row++) {
+        const sl::Place at = sl::placeOf(l.groups, "All Stations", "stream.example", row);
+        EXPECT_EQ(at.group, 0);
+        EXPECT_EQ(at.bucket, row);
+    }
+    // A shorter list came since: the row past its end opens a part that is there.
+    EXPECT_EQ(sl::placeOf(l.groups, "All Stations", "stream.example", 7).bucket, 0);
+}

@@ -310,7 +310,8 @@ Result refresh(const Files& f, const Rules& rules, const std::string& url, time_
 }
 
 // Where a row of an open menu points now: a new list may have come since the menu was made. GROUP is -1
-// when its group is gone; a part whose name is gone is the one at its old place.
+// when its group is gone. A part is the one at its old place when that has its name (cut() can give
+// several one name), else the first with its name, else again the one at its old place.
 struct Place { int group = -1, bucket = -1; };
 inline Place placeOf(const std::vector<Group>& groups, const std::string& title, const std::string& part, int was) {
     Place p;
@@ -319,6 +320,7 @@ inline Place placeOf(const std::vector<Group>& groups, const std::string& title,
     }
     if (p.group < 0) return p;
     const std::vector<Bucket>& in = groups[(size_t)p.group].buckets;
+    if (was >= 0 && was < (int)in.size() && in[(size_t)was].name == part) p.bucket = was;
     for (size_t k = 0; k < in.size() && p.bucket < 0; k++) {
         if (in[k].name == part) p.bucket = (int)k;
     }

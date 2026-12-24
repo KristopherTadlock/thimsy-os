@@ -42,10 +42,15 @@ private:
 };
 
 // The row of a list built again that the highlight goes to: the one with the game KEEP (PATHOF(row) is a
-// row's game, "" for none), else the row it was on, or the last. FOUND (may be null): whether KEEP is there.
+// row's game, "" for none), else the row it was on, or the last. When several rows have it, the one it was
+// on stays. FOUND (may be null): whether KEEP is there.
 template <typename Rows, typename PathOf>
 int highlightedRow(const Rows& rows, PathOf pathOf, const std::string& keep, int was, bool* found = nullptr) {
     if (found != nullptr) *found = false;
+    if (was >= 0 && was < (int)rows.size() && !keep.empty() && pathOf(rows[(size_t)was]) == keep) {
+        if (found != nullptr) *found = true;
+        return was;
+    }
     for (size_t i = 0; i < rows.size() && !keep.empty(); i++) {
         if (pathOf(rows[i]) != keep) continue;
         if (found != nullptr) *found = true;
