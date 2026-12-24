@@ -23,7 +23,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <algorithm>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "platform/seams/StorageNames.h"
@@ -231,6 +234,47 @@ private:
     bool mBom = false;
     bool mLastHasEol = true;
 };
+
+// Puts what a scan found in the .m3u files in the place of the playlists it is to replace. Kept as they
+// are: the ones made in Nano, one the player changed since the scan began (scanSeq, as Edit::seq counts),
+// and one whose file is away with changes it could not take. One deleted since then (deleted: path and
+// count) stays away, though the scan read its file. True when the outcome is not just what the scan found.
+// P is NanoMenu::MusicPlaylist.
+template <typename P>
+bool mergeScan(std::vector<P>* now, std::vector<P> found, uint64_t scanSeq,
+               const std::map<std::string, uint64_t>& deleted) {
+    std::vector<P> merged, before;
+    for (auto& p : *now) (p.m3uPath.empty() ? merged : before).push_back(std::move(p));
+    bool differs = false;
+    for (auto& p : found) {
+        const auto gone = deleted.find(p.m3uPath);
+        if (gone != deleted.end() && gone->second > scanSeq) {
+            differs = true;
+            continue;
+        }
+        const auto was = std::find_if(before.begin(), before.end(),
+                                      [&p](const P& b) { return b.m3uPath == p.m3uPath; });
+        if (was != before.end()) {
+            if (was->editSeq > scanSeq) {
+                p = std::move(*was);
+                differs = true;
+            } else {
+                p.unsaved = std::move(was->unsaved);
+                p.saveFailed = was->saveFailed;
+                p.saveTold = was->saveTold;
+            }
+            before.erase(was);
+        }
+        merged.push_back(std::move(p));
+    }
+    for (auto& p : before) {
+        if (p.unsaved.empty() && p.editSeq <= scanSeq) continue;
+        merged.push_back(std::move(p));
+        differs = true;
+    }
+    *now = std::move(merged);
+    return differs;
+}
 
 }  // namespace nanom3u
 }  // namespace android

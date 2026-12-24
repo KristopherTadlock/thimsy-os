@@ -202,7 +202,7 @@ bool NanoMenu::loadMusicConfig() {
                     ed.seq = ++mMusicEditSeq;
                     pl.unsaved.push_back(std::move(ed));
                 }
-            pl.saveTold = !pl.unsaved.empty();
+            pl.saveTold = p.getInt("m3uTold", 0) != 0;
             mMusicPlaylists.push_back(std::move(pl));
         }
     ALOGI("NanoMenu: loaded music library (%zu folders, %zu tracks, %zu playlists)",
@@ -253,6 +253,7 @@ std::string NanoMenu::musicLibraryText(const MusicLibrary& lib) {
                 es.arr.push_back(std::move(c));
             }
             v.set("m3uChanges") = std::move(es);
+            if (p.saveTold) v.set("m3uTold") = njson::Value::makeNumber(1);
         }
         pls.arr.push_back(std::move(v));
     }
@@ -260,20 +261,62 @@ std::string NanoMenu::musicLibraryText(const MusicLibrary& lib) {
     return njson::serialize(root, true);
 }
 
-void NanoMenu::musicWriterPost(nanost::Worker<int>::Change write, nanost::Worker<int>::Then then) {
-    if (!mMusicWriter) {
+void NanoMenu::musicWriterPost(std::unique_ptr<nanost::Worker<int>>& writer, nanost::Worker<int>::Change write,
+                               nanost::Worker<int>::Then then) {
+    if (!writer) {
         // It has nothing to read; after each write it wakes the frame that tells the outcome.
-        mMusicWriter = std::make_unique<nanost::Worker<int>>(
+        writer = std::make_unique<nanost::Worker<int>>(
             [](int&, const std::function<bool()>&) { FrameFlag::wake(); },
             std::chrono::hours(24), [] { nanoThreadNormalPriority(); });
     }
-    mMusicWriter->post(std::move(write), std::move(then));
+    writer->post(std::move(write), std::move(then));
 }
 
+void NanoMenu::musicWriterTick() {
+    while (mMusicWriter && mMusicWriter->deliver()) {}
+    while (mMusicM3uWriter && mMusicM3uWriter->deliver()) {}
+    if (mMusicListStale) {
+        mMusicListStale = false;
+        // The video playlists' screen has the same title, not the same first row.
+        if (!mPs3Stack.empty() && !mPs3Stack.back().items.empty()
+            && mPs3Stack.back().items[0].kind == PS3_MUSIC_PL_NEW) {
+            const int sel = mPs3Stack.back().sel;
+            buildMusicPlaylistsScreen(mPs3Stack.back());
+            mPs3Stack.back().sel = sel;   // the row that came back is the last one
+            mDisplayDirty = true;
+        }
+    }
+    if (mMusicTellUnsaved) musicTellUnsaved();
+}
+
+// Says once that a playlist's file did not take the player's changes. It waits for the player, a dialog or
+// a running game to be out of the way: it is told when it can be read.
+void NanoMenu::musicTellUnsaved() {
+    if (ndsInModal() || mPs3DlgClosing || mPs3OptClosing || mSetupWizardActive || quickMenuOpen()
+        || (mOverlayMode ? !(mOverlayShown && mOverlayWallpaper) : mLaunchFadeStart != 0)) return;
+    for (auto& pl : mMusicPlaylists) {
+        if (!pl.saveFailed || pl.saveTold) continue;
+        pl.saveTold = true;
+        feInfoDialog(pl.name, trDyn("The playlist file could not be changed. Nano keeps your changes."));
+        mDisplayDirty = true;
+        saveMusicConfig();
+        return;   // another one has its turn after this dialog
+    }
+    mMusicTellUnsaved = false;
+}
+
+// The playlists first: the library then has what became of them, and the changes a file did not take or
+// a share holds up are in it.
 void NanoMenu::musicWriterFinish() {
-    if (!mMusicWriter) return;
-    mMusicWriter->stop();
-    if (!mMusicWriter->waitEnded(3000)) ALOGW("NanoMenu: the music library is still being written; leaving it");
+    if (mMusicM3uWriter) {
+        mMusicM3uWriter->stop();
+        if (!mMusicM3uWriter->waitEnded(3000)) ALOGW("NanoMenu: a music playlist is still being written; leaving it");
+        while (mMusicM3uWriter->deliver()) {}
+    }
+    if (mMusicWriter) {
+        mMusicWriter->stop();
+        if (!mMusicWriter->waitEnded(3000)) ALOGW("NanoMenu: the music library is still being written; leaving it");
+    }
 }
 
 // The library is copied here and made into text and written on the writer's thread: with thousands of
@@ -292,7 +335,7 @@ void NanoMenu::saveMusicConfig() {
     }
     mMusicCfgVersion = kMusicMetaVersion;   // the file will match the current parser
     auto stamp = std::make_shared<int64_t>(0);
-    musicWriterPost(
+    musicWriterPost(mMusicWriter,
         [writes = mMusicWrites, stamp](std::string&) {
             std::unique_ptr<MusicLibrary> lib;
             {
@@ -453,13 +496,13 @@ void NanoMenu::musicScanAsync() {
     }
     mMusicScanPending = false;
     mMusicScanRunning = true;
-    mMusicScanEditSeq = mMusicEditSeq;
     MusicM3uEdits unsaved;
     for (const auto& p : mMusicPlaylists) if (!p.unsaved.empty()) unsaved[p.m3uPath] = p.unsaved;
     // On copies, so the worker never races the render thread. User folders + default media dirs.
     std::thread([this, running = mWorkerExit.enter(), folders = nanoMediaScanDirs(2, mMusicFolders),
-                 known = mMusicTracks, unsaved, reprobe = mMusicCfgVersion < kMusicMetaVersion] {
-        musicScanThreadFunc(folders, known, unsaved, reprobe);
+                 known = mMusicTracks, unsaved, seq = mMusicEditSeq,
+                 reprobe = mMusicCfgVersion < kMusicMetaVersion] {
+        musicScanThreadFunc(folders, known, unsaved, seq, reprobe);
     }).detach();
 }
 
@@ -473,7 +516,7 @@ void NanoMenu::musicRefresh() {
 }
 
 void NanoMenu::musicScanThreadFunc(const std::vector<std::string>& folders, const std::vector<MusicTrack>& cacheVec,
-                                   const MusicM3uEdits& unsaved, bool forceReprobe) {
+                                   const MusicM3uEdits& unsaved, uint64_t editSeq, bool forceReprobe) {
     // mtime cache: path -> existing track (carry metadata over if unchanged). When
     // the on-disk library predates the current metadata-parser version, drop the
     // cache so every track re-probes once and picks up the real container tags.
@@ -553,6 +596,7 @@ void NanoMenu::musicScanThreadFunc(const std::vector<std::string>& folders, cons
         std::lock_guard<std::mutex> lk(mMusicScanMutex);
         mMusicScanResults = std::move(results);
         mMusicScanPlaylists = std::move(m3uPlaylists);
+        mMusicScanEditSeq = editSeq;
         mMusicScanReady = true;
     }
     mMusicScanRunning = false;
@@ -560,37 +604,23 @@ void NanoMenu::musicScanThreadFunc(const std::vector<std::string>& folders, cons
 }
 
 void NanoMenu::musicDrainScanResults() {
-    musicWriterTick();   // the home that draws no frame has no musicTick
+    musicWriterTick();   // the home that draws no frame tells them here
     if (!mMusicScanReady) return;
     std::vector<MusicPlaylist> m3uPlaylists;
+    uint64_t scanSeq = 0;
     {
         std::lock_guard<std::mutex> lk(mMusicScanMutex);
+        scanSeq = mMusicScanEditSeq;
         mMusicTracks = std::move(mMusicScanResults);
         mMusicScanResults.clear();
         m3uPlaylists = std::move(mMusicScanPlaylists);
         mMusicScanPlaylists.clear();
         mMusicScanReady = false;
     }
-    // Keep the user-created playlists; replace the m3u-derived ones with this scan's, but for one the
-    // player changed while the scan ran, and one whose file is away (its card is out) with changes it
-    // could not take.
-    std::vector<MusicPlaylist> merged, before;
-    for (auto& p : mMusicPlaylists) (p.m3uPath.empty() ? merged : before).push_back(std::move(p));
-    bool kept = false;
-    for (auto& p : m3uPlaylists) {
-        const auto was = std::find_if(before.begin(), before.end(),
-                                      [&p](const MusicPlaylist& b) { return b.m3uPath == p.m3uPath; });
-        if (was != before.end()) {
-            if (was->editSeq > mMusicScanEditSeq) { p = std::move(*was); kept = true; }
-            else { p.unsaved = std::move(was->unsaved); p.saveTold = was->saveTold; }
-            before.erase(was);
-        }
-        merged.push_back(std::move(p));
-    }
-    for (auto& p : before)
-        if (!p.unsaved.empty() || p.editSeq > mMusicScanEditSeq) { merged.push_back(std::move(p)); kept = true; }
-    mMusicPlaylists = std::move(merged);
-    if (kept) musicHideInAlbums(mMusicTracks, mMusicPlaylists);
+    if (nanom3u::mergeScan(&mMusicPlaylists, std::move(m3uPlaylists), scanSeq, mMusicDeleted))
+        musicHideInAlbums(mMusicTracks, mMusicPlaylists);
+    for (auto it = mMusicDeleted.begin(); it != mMusicDeleted.end();)   // the next scan began after these
+        it = it->second <= scanSeq ? mMusicDeleted.erase(it) : std::next(it);
     saveMusicConfig();
     for (const auto& p : mMusicPlaylists) musicWriteM3u(p);   // once more: the card may take them now
     // Drop the resolved album art along with the library it belonged to. The cache stores "tried
@@ -927,7 +957,7 @@ void NanoMenu::musicWriteM3u(const MusicPlaylist& pl) {
         mMusicWrites->m3u[path] = pl.unsaved;
     }
     mMusicM3uWrites++;
-    musicWriterPost(
+    musicWriterPost(mMusicM3uWriter,
         [writes = mMusicWrites, path](std::string&) {
             std::vector<nanom3u::Edit> edits;
             {
@@ -957,7 +987,8 @@ void NanoMenu::musicWriteM3u(const MusicPlaylist& pl) {
 }
 
 // The writer is through with a playlist's file. What it has now is no longer kept here; what it could not
-// take (a read-only card or share) stays, the player is told once, and the next change or scan tries again.
+// take (a read-only card or share) stays, the player is told once (musicTellUnsaved), and the next change or
+// scan tries again.
 void NanoMenu::musicM3uWritten(const std::string& m3uPath, bool ok) {
     uint64_t in = 0;
     {
@@ -969,11 +1000,9 @@ void NanoMenu::musicM3uWritten(const std::string& m3uPath, bool ok) {
         const size_t before = pl.unsaved.size();
         pl.unsaved.erase(std::remove_if(pl.unsaved.begin(), pl.unsaved.end(),
                                         [in](const nanom3u::Edit& e) { return e.seq <= in; }), pl.unsaved.end());
+        pl.saveFailed = !ok && !pl.unsaved.empty();
         if (pl.unsaved.empty()) pl.saveTold = false;
-        if (!ok && !pl.saveTold) {
-            pl.saveTold = true;
-            mpShowMsg(trDyn("The playlist file could not be changed. Nano keeps your changes."), 2600.0f, 0);
-        }
+        if (pl.saveFailed && !pl.saveTold) mMusicTellUnsaved = true;
         if (pl.unsaved.size() != before) saveMusicConfig();
         return;
     }
@@ -981,24 +1010,38 @@ void NanoMenu::musicM3uWritten(const std::string& m3uPath, bool ok) {
 
 void NanoMenu::musicDeletePlaylist(int plIdx) {
     if (plIdx < 0 || plIdx >= (int)mMusicPlaylists.size()) return;
-    // An m3u-derived playlist is regenerated from its .m3u on every rescan
-    // (musicDrainScanResults keeps only empty-m3uPath rows and re-adds the scan's
-    // m3u playlists), so erasing the in-memory row alone lets it reappear; unlink the
-    // backing file too. A user-created playlist has no m3uPath and lives solely in
-    // nano_music.json, so erase + save is enough.
-    const std::string m3u = mMusicPlaylists[plIdx].m3uPath;
-    if (!m3u.empty() && !musicRemoveFile(m3u)) {
-        photoShowBanner(trDyn("Delete failed."));
-        return;
-    }
-    {
-        std::lock_guard<std::mutex> lk(mMusicWrites->mu);
-        mMusicWrites->m3u.erase(m3u);   // changes that wait for a file that is gone
-    }
+    // A playlist made in Nano is only in nano_music.json. One that comes from an .m3u is read from it at
+    // each scan, so the file goes too: on the playlists' writer, after a write that runs, which would make
+    // the file again, and because a share may take long to answer.
+    auto gone = std::make_shared<MusicPlaylist>(std::move(mMusicPlaylists[plIdx]));
     mMusicPlaylists.erase(mMusicPlaylists.begin() + plIdx);
+    const std::string m3u = gone->m3uPath;
     if (!m3u.empty()) {
+        {
+            std::lock_guard<std::mutex> lk(mMusicWrites->mu);
+            mMusicWrites->m3u.erase(m3u);   // changes that wait to be written
+        }
+        mMusicDeleted[m3u] = ++mMusicEditSeq;   // a scan under way or finished may have read the file
         musicHideInAlbums(mMusicTracks, mMusicPlaylists);   // its songs are back in their albums
-        if (mMusicScanRunning) mMusicScanPending = true;    // that scan may have read the file before
+        mMusicM3uWrites++;
+        musicWriterPost(mMusicM3uWriter,
+            [m3u](std::string&) {
+                const int err = nanom3u::removeFile(m3u);
+                if (err != 0) ALOGW("NanoMenu: cannot delete the playlist %s: %s", m3u.c_str(), strerror(err));
+                return err == 0;
+            },
+            [this, gone](bool ok, const std::string&) {
+                mMusicM3uWrites--;
+                if (ok) return;
+                // Back with the changes its file does not have; at the end, as screens hold places in the list.
+                mMusicDeleted.erase(gone->m3uPath);
+                mMusicPlaylists.push_back(std::move(*gone));
+                musicHideInAlbums(mMusicTracks, mMusicPlaylists);
+                saveMusicConfig();
+                musicWriteM3u(mMusicPlaylists.back());
+                mMusicCatsStale = mMusicListStale = true;
+                mpShowMsg(trDyn("Delete failed."), 1600.0f, 0);
+            });
     }
     saveMusicConfig();
     mMusicCatsStale = true;   // rebuild the Music column (Playlists count) at the settled root
@@ -1355,7 +1398,6 @@ void NanoMenu::mpAutoAdvance() {
 }
 
 void NanoMenu::musicTick() {
-    musicWriterTick();
     // Drive the XMB Waves background morph: target the music visualizer only while the
     // player is open on the Waves visualizer (vis 0). ps3bg ramps the blend internally
     // (~1s) so the leave transition still plays after the player closes; setting it

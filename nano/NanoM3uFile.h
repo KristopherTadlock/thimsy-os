@@ -23,6 +23,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -59,8 +60,10 @@ inline int readFile(const std::string& path, std::string* text, struct stat* st,
 // Makes the changes in the file as it is now, not as the last scan saw it. The old file stays until the
 // new one is whole and on the disk; the new one has its owner and mode, and a link to a playlist stays a
 // link. 0, also when there was nothing to change, or the errno: EINVAL when the file cannot hold one of
-// the changes (the others are in it), else with the file as it was.
-inline int writeEdits(const std::string& path, const std::vector<Edit>& edits) {
+// the changes (the others are in it), else with the file as it was. beforeCheck is for the tests: what
+// another program does while the new file goes to the disk.
+inline int writeEdits(const std::string& path, const std::vector<Edit>& edits,
+                      const std::function<void()>& beforeCheck = nullptr) {
     for (int tries = 0; tries < 3; tries++) {
         std::string text, real;
         struct stat was = {};
@@ -79,15 +82,26 @@ inline int writeEdits(const std::string& path, const std::vector<Edit>& edits) {
         // Another owner would lock out the program that made the playlist.
         if ((made.st_uid != was.st_uid || made.st_gid != was.st_gid) && fchown(f.fd(), was.st_uid, was.st_gid) != 0)
             return errno;
-        if (!f.write(now)) return errno != 0 ? errno : EIO;
+        // To the disk before the look at the old file: on a slow card or a share that takes seconds, and
+        // only the rename may come between the look and the new file.
+        if (!f.write(now) || fsync(f.fd()) != 0) return errno != 0 ? errno : EIO;
+        if (beforeCheck) beforeCheck();
         struct stat cur;
         if (stat(real.c_str(), &cur) != 0) return errno;   // deleted meanwhile: it stays deleted
         if (cur.st_size != was.st_size || cur.st_mtim.tv_sec != was.st_mtim.tv_sec ||
             cur.st_mtim.tv_nsec != was.st_mtim.tv_nsec)
             continue;   // another program wrote it meanwhile: its changes count too
-        return f.commit(true, true) ? left : (errno != 0 ? errno : EIO);
+        return f.commit(false, true) ? left : (errno != 0 ? errno : EIO);
     }
     return EBUSY;
+}
+
+// Deletes the playlist's file for good, never a folder. 0 when it is gone, or the errno.
+inline int removeFile(const std::string& path) {
+    struct stat st;
+    if (lstat(path.c_str(), &st) != 0) return errno == ENOENT ? 0 : errno;
+    if (S_ISDIR(st.st_mode)) return EISDIR;
+    return (unlink(path.c_str()) == 0 || errno == ENOENT) ? 0 : errno;
 }
 
 }  // namespace nanom3u

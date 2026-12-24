@@ -24,6 +24,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -32,7 +33,9 @@
 #include "nano_test_fs.h"
 
 using android::nanom3u::Edit;
+using android::nanom3u::mergeScan;
 using android::nanom3u::Playlist;
+using android::nanom3u::removeFile;
 using android::nanom3u::writeEdits;
 
 namespace {
@@ -90,6 +93,27 @@ int filesIn(const std::string& dir) {
         closedir(d);
     }
     return n;
+}
+
+// NanoMenu::MusicPlaylist, as far as a scan's results go.
+struct List {
+    std::string m3uPath;
+    std::vector<std::string> files;
+    std::vector<Edit> unsaved;
+    uint64_t editSeq = 0;
+    bool saveFailed = false, saveTold = false;
+};
+List listOf(const std::string& m3u, const std::vector<std::string>& files, uint64_t editSeq = 0) {
+    List l;
+    l.m3uPath = m3u;
+    l.files = files;
+    l.editSeq = editSeq;
+    return l;
+}
+std::vector<std::string> pathsOf(const std::vector<List>& lists) {
+    std::vector<std::string> out;
+    for (const List& l : lists) out.push_back(l.m3uPath);
+    return out;
 }
 
 }  // namespace
@@ -219,4 +243,81 @@ TEST(M3uFile, OneChangeTheFileCannotHoldDoesNotStopTheOthers) {
     put(list, "a.mp3\n");
     EXPECT_EQ(EINVAL, writeEdits(list, {add(dir / "two\nlines.mp3"), add(dir / "b.mp3")}));
     EXPECT_EQ("a.mp3\nb.mp3\n", slurp(list));
+}
+
+TEST(M3uFile, WhatAnotherProgramWritesWhileTheNewFileGoesToTheDiskStays) {
+    const nanotest::TempDir dir("m3u");
+    const std::string list = dir / "mix.m3u";
+    put(list, "a.mp3\n");
+    int looks = 0;
+    EXPECT_EQ(0, writeEdits(list, {add(dir / "b.mp3")}, [&] {
+        if (looks++ == 0) put(list, "a.mp3\nsynced1.mp3\nsynced2.mp3\n");
+    }));
+    EXPECT_EQ(2, looks);
+    EXPECT_EQ("a.mp3\nsynced1.mp3\nsynced2.mp3\nb.mp3\n", slurp(list));
+    EXPECT_EQ(1, filesIn(dir.path()));
+}
+
+TEST(M3uFile, AFileThatNeverRestsIsLeftToTheOtherProgram) {
+    const nanotest::TempDir dir("m3u");
+    const std::string list = dir / "mix.m3u";
+    put(list, "a.mp3\n");
+    std::string text = "a.mp3\n";
+    EXPECT_EQ(EBUSY, writeEdits(list, {add(dir / "b.mp3")}, [&] { put(list, text += "more.mp3\n"); }));
+    EXPECT_EQ(text, slurp(list));
+    EXPECT_EQ(1, filesIn(dir.path()));
+}
+
+TEST(M3uFile, AFileDeletedWhileTheNewOneGoesToTheDiskIsNotMadeAgain) {
+    const nanotest::TempDir dir("m3u");
+    const std::string list = dir / "mix.m3u";
+    put(list, "a.mp3\n");
+    EXPECT_EQ(ENOENT, writeEdits(list, {add(dir / "b.mp3")}, [&] { EXPECT_EQ(0, removeFile(list)); }));
+    EXPECT_EQ(0, filesIn(dir.path()));
+}
+
+TEST(M3uFile, DeletesAFileOrALinkButNeverAFolder) {
+    const nanotest::TempDir dir("m3u");
+    ASSERT_EQ(0, mkdir((dir / "folder.m3u").c_str(), 0755));
+    EXPECT_EQ(EISDIR, removeFile(dir / "folder.m3u"));
+    put(dir / "real.m3u", "a.mp3\n");
+    ASSERT_EQ(0, symlink((dir / "real.m3u").c_str(), (dir / "mix.m3u").c_str()));
+    EXPECT_EQ(0, removeFile(dir / "mix.m3u"));
+    EXPECT_EQ("a.mp3\n", slurp(dir / "real.m3u"));   // the link went, not what it points to
+    EXPECT_EQ(0, removeFile(dir / "mix.m3u"));       // gone already
+    EXPECT_EQ(2, filesIn(dir.path()));
+}
+
+TEST(M3uScan, APlaylistDeletedAfterTheScanReadItStaysAway) {
+    // The scan began at change 4 and read mix; mix was deleted as change 5, before its results were taken.
+    std::vector<List> now = {listOf("/m/other.m3u", {"a"})};
+    const std::vector<List> found = {listOf("/m/mix.m3u", {"b"}), listOf("/m/other.m3u", {"a"})};
+    EXPECT_TRUE(mergeScan(&now, found, 4, {{"/m/mix.m3u", 5}}));
+    EXPECT_EQ(std::vector<std::string>{"/m/other.m3u"}, pathsOf(now));
+    // A scan that began after it found a new file of that name.
+    EXPECT_FALSE(mergeScan(&now, found, 5, {{"/m/mix.m3u", 5}}));
+    EXPECT_EQ((std::vector<std::string>{"/m/mix.m3u", "/m/other.m3u"}), pathsOf(now));
+}
+
+TEST(M3uScan, WhatThePlayerChangedSinceItBeganIsKept) {
+    std::vector<List> now = {listOf("", {"own"}), listOf("/m/mix.m3u", {"a", "new"}, 5), listOf("/m/old.m3u", {"x"}, 3)};
+    EXPECT_TRUE(mergeScan(&now, {listOf("/m/mix.m3u", {"a"}), listOf("/m/old.m3u", {"y"})}, 4, {}));
+    ASSERT_EQ(3u, now.size());
+    EXPECT_EQ(std::vector<std::string>{"own"}, now[0].files);   // made in Nano: no scan finds it
+    EXPECT_EQ((std::vector<std::string>{"a", "new"}), now[1].files);
+    EXPECT_EQ(std::vector<std::string>{"y"}, now[2].files);
+}
+
+TEST(M3uScan, ChangesAFileCouldNotTakeStayWithIt) {
+    List locked = listOf("/m/locked.m3u", {"a"}, 2), away = listOf("/m/away.m3u", {"b"}, 3);
+    locked.unsaved = {add("/m/a")};
+    locked.saveFailed = locked.saveTold = true;
+    away.unsaved = {add("/m/b")};
+    std::vector<List> now = {locked, away, listOf("/m/gone.m3u", {"c"}, 1)};
+    EXPECT_TRUE(mergeScan(&now, {listOf("/m/locked.m3u", {"a"})}, 4, {}));
+    // away's card is out; gone was deleted by another program and had nothing to keep.
+    ASSERT_EQ((std::vector<std::string>{"/m/locked.m3u", "/m/away.m3u"}), pathsOf(now));
+    EXPECT_EQ(1u, now[0].unsaved.size());
+    EXPECT_TRUE(now[0].saveFailed && now[0].saveTold);   // not told again at each scan
+    EXPECT_EQ(1u, now[1].unsaved.size());
 }

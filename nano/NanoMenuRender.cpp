@@ -7430,6 +7430,7 @@ void NanoMenu::render() {
     } else if (mPs3Xmb) {
         externalDisplayTick();   // every theme: the DSi and Minima homes skip renderPs3Xmb
         extPadsTick();           // External Controllers: lights, answers, list (same reason)
+        musicWriterTick();       // the music library and playlists: what became of a save (same reason)
         // PS3 XMB layout (NanoMenuPS3Menu.cpp). renderPs3Xmb() draws the Wi-Fi /
         // Bluetooth sub-screens itself when mMenuState is MENU_WIFI / MENU_BT.
         // The DSi System Menu theme (persist.gammaos.nano.ndstheme) swaps the home

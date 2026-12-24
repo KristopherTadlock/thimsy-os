@@ -4963,7 +4963,8 @@ private:
         std::vector<nanom3u::Edit> unsaved;   // changes made here that are not in the .m3u yet, or could
                                               // not be written: a scan lays them over the file's list
         uint64_t editSeq = 0;             // the last change's number (mMusicEditSeq), 0 = none since the load
-        bool saveTold = false;            // the player knows that the .m3u cannot be written
+        bool saveFailed = false;          // the .m3u did not take them at the last try
+        bool saveTold = false;            // the player has been shown that (kept in nano_music.json)
     };
     struct MusicLibrary {                 // what nano_music.json holds
         std::vector<std::string> folders;
@@ -4988,9 +4989,11 @@ private:
     std::vector<MusicTrack> mMusicScanResults;
     std::vector<MusicPlaylist> mMusicScanPlaylists;   // m3u-derived playlists from the last scan
     uint64_t mMusicEditSeq = 0;            // counts the changes to .m3u playlists
-    uint64_t mMusicScanEditSeq = 0;        // its value when the last scan began
-    // The library and the .m3u playlists are written on a thread of their own, in order. What waits is
-    // replaced by a newer state, so many quick changes make few writes. Made at the first save.
+    uint64_t mMusicScanEditSeq = 0;        // its value when the scan began whose results wait above
+    std::map<std::string, uint64_t> mMusicDeleted;   // .m3u playlists deleted since: a scan may have read them
+    // The library is written on one thread, the .m3u playlists on another: a share that has stopped
+    // answering holds up the playlists only. What waits is replaced by a newer state, so many quick
+    // changes make few writes. Each is made at its first write.
     struct MusicWrites {
         std::mutex mu;
         std::unique_ptr<MusicLibrary> library;
@@ -4998,11 +5001,16 @@ private:
         std::map<std::string, uint64_t> written;                 // the last change that is in each file
     };
     std::shared_ptr<MusicWrites> mMusicWrites = std::make_shared<MusicWrites>();
-    std::unique_ptr<nanost::Worker<int>> mMusicWriter;
+    std::unique_ptr<nanost::Worker<int>> mMusicWriter;      // nano_music.json
+    std::unique_ptr<nanost::Worker<int>> mMusicM3uWriter;   // the playlists' files, their deleting too
     int mMusicM3uWrites = 0;               // asked for and not answered yet
-    void musicWriterPost(nanost::Worker<int>::Change write, nanost::Worker<int>::Then then);
-    void musicWriterTick() { while (mMusicWriter && mMusicWriter->deliver()) {} }   // tells the outcomes
-    bool musicWriterIdle() const { return !mMusicWriter || mMusicWriter->idle(); }
+    bool mMusicTellUnsaved = false;        // a playlist may have saveFailed and not saveTold
+    bool mMusicListStale = false;          // a playlist is back whose file could not be deleted
+    static void musicWriterPost(std::unique_ptr<nanost::Worker<int>>& writer, nanost::Worker<int>::Change write,
+                                nanost::Worker<int>::Then then);
+    void musicWriterTick();                // tells the outcomes; every frame, in every theme
+    void musicTellUnsaved();
+    bool musicWriterIdle() const { return (!mMusicWriter || mMusicWriter->idle()) && (!mMusicM3uWriter || mMusicM3uWriter->idle()); }
     void musicWriterFinish();              // ~NanoMenu: what waits is written first
     std::atomic<bool> mMusicScanReady{false};
     std::atomic<bool> mMusicScanRunning{false};
@@ -5598,7 +5606,7 @@ private:
     void musicScanAsync();                 // detached worker over mMusicFolders
     using MusicM3uEdits = std::map<std::string, std::vector<nanom3u::Edit>>;   // by the .m3u's path
     void musicScanThreadFunc(const std::vector<std::string>& folders, const std::vector<MusicTrack>& cacheVec,
-                             const MusicM3uEdits& unsaved, bool forceReprobe);   // the worker body, on copies
+                             const MusicM3uEdits& unsaved, uint64_t editSeq, bool forceReprobe);   // the worker body, on copies
     static bool parseM3u(const std::string& m3uPath, MusicPlaylist& out);  // .m3u/.m3u8 -> playlist, out.unsaved laid over it
     static bool musicHideInAlbums(std::vector<MusicTrack>& tracks, const std::vector<MusicPlaylist>& playlists);
     void musicDrainScanResults();          // render-thread: swap in finished results + rebuild
