@@ -31,7 +31,9 @@ STUBS = os.path.join(util.TESTS, "fixtures", "gammapad")
 # What AOSP compiles every module with (BASE build/soong/cc/config/global.go): no exceptions (a try/catch does not
 # compile, std::sto* aborts), gnu++20. The host checks use them too, so a mistake that only the AOSP flags catch
 # fails here as it fails in the tree (padmerge56 GP-1: jsonmini's try/catch compiled on the host).
-AOSP_CXX = ["-std=gnu++20", "-fno-exceptions"]
+# <cstdint>: the base's KeyLayoutParser.h and VirtualGamepad.h use uint16_t without it; AOSP's libc++ brings it
+# with their other headers, GCC's library does not.
+AOSP_CXX = ["-std=gnu++20", "-fno-exceptions", "-include", "cstdint"]
 # Each program: the sources it needs (headers and helpers) and its test.
 PROGRAMS = {
     "rumble": (("RumbleRoute.h",), "test/RumbleRoute_test.cpp"),
@@ -223,11 +225,15 @@ class HostTests(util.TestCase):
             planner = arrangement.new_file(util.thimsy_patch(text=True), PLANNER)
             self.assertIsNotNone(planner, "the patch creates the planner header")
             write_all(work, ["NanoPadMerge.h"], [planner])
+            failed = []   # every file's errors in one run
             for rel in DAEMON:
                 # The device's logging.h brings strerror, which MouseMode.cpp uses.
-                self.assertOk(util.run([gxx] + AOSP_CXX + ["-Wall", "-Werror", "-Wno-unused-parameter", "-include",
-                                        "cstring", "-fsyntax-only", "-I", STUBS, "-I", work, os.path.join(work, rel)],
-                                       timeout=300))
+                proc = util.run([gxx] + AOSP_CXX + ["-Wall", "-Werror", "-Wno-unused-parameter", "-include",
+                                 "cstring", "-fsyntax-only", "-I", STUBS, "-I", work, os.path.join(work, rel)],
+                                timeout=300)
+                if proc.returncode != 0:
+                    failed.append(f"{rel}:\n{proc.stdout}{proc.stderr}")
+            self.assertFalse(failed, "\n".join(failed))
         finally:
             util.rmtree(work)
 
