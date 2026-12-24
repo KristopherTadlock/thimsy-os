@@ -38,7 +38,8 @@
 # KEY_PROPERTIES=<file in the checkout> (storeFile, storePassword, keyAlias,
 # keyPassword; a relative storeFile is next to that file), with
 # VARIANT=release, signs the release with that key instead, as
-# dolphin-<version>-<commit>-thimsy<N>.apk. Keep the key outside
+# dolphin-<version>-<commit>-thimsy<N>.apk; it must be Thimsy's Dolphin key
+# (DOLPHIN_CERT), or the build stops. Keep the key outside
 # tools/dolphin, which the source tarball packs (the build refuses one there),
 # for example in keys/; .gitignore keeps key.properties and keystores out of
 # git. The passwords reach apksigner through its environment, never a file.
@@ -64,6 +65,11 @@ DOLPHIN_VERSION=2609-382
 # 2609-382, no state save before a game has started (patches/0002), VSync kept
 # on while the speed limit is off (patches/0003), mGBA fetched before the build.
 THIMSY_BUILD=3
+# The certificate (SHA-256) of Thimsy's own Dolphin release key (README, "Dolphin
+# from source"). Android updates an installed Dolphin only from an APK signed with
+# the same key, and the owner holds a key per app: a release signed with another
+# one stops the build ("== check").
+DOLPHIN_CERT=1f7911be9580bde27d1214b593ebfad308b94d73dc7037b07fccc3b5e131d037
 # Submodules only Windows builds use (Qt, FFmpeg binaries, WIL): not fetched.
 SKIP_SUBMODULES=(Externals/Qt Externals/FFmpeg-bin Externals/wil)
 
@@ -90,6 +96,8 @@ export GIT_CEILING_DIRECTORIES="$WORK"
 mkdir -p "$WORK" "$OUT" "$ANDROID_USER_HOME"
 if [[ -n "${KEY_PROPERTIES:-}" ]]; then
   [[ "$VARIANT" == release ]] || { echo "KEY_PROPERTIES signs the release: add -e VARIANT=release" >&2; exit 1; }
+  # Now, not once everything is built.
+  [[ -f "$KEY_PROPERTIES" ]] || { echo "KEY_PROPERTIES: no file $KEY_PROPERTIES" >&2; exit 1; }
   case "$(realpath "$KEY_PROPERTIES")/" in
     "$HERE"/*) echo "KEY_PROPERTIES: keep the key outside tools/dolphin, which the source tarball packs" >&2; exit 1 ;;
   esac
@@ -242,6 +250,13 @@ grep -q "versionName='$want_version'" "$WORK/badging.txt" \
   || { echo "the APK's versionName is not $want_version:" >&2; head -n 1 "$WORK/badging.txt" >&2; exit 1; }
 grep -qx "native-code: 'arm64-v8a'" "$WORK/badging.txt" \
   || { echo "the APK has native code for more than arm64-v8a:" >&2; grep native-code "$WORK/badging.txt" >&2; exit 1; }
+if [[ -n "${KEY_PROPERTIES:-}" ]] && ! grep -q "certificate SHA-256 digest: $DOLPHIN_CERT\$" "$WORK/certs.txt"; then
+  rm -f "$apk"   # it has the name of the APK Thimsy ships
+  echo "the APK was signed with another key than Thimsy's Dolphin key ($DOLPHIN_CERT), so Android would not" \
+    "update an installed Dolphin from it: deleted. KEY_PROPERTIES names the wrong key:" >&2
+  grep "certificate SHA-256 digest" "$WORK/certs.txt" >&2 || true
+  exit 1
+fi
 # Dolphin's Sys folder, as Data/Sys has it: without it GameCube games have no
 # fonts and Dolphin no game settings (see "== app").
 unzip -Z1 "$apk" > "$WORK/apk-files.txt"

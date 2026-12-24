@@ -2657,7 +2657,8 @@ same key, or it will not update installed copies. To build: copy the key and
 its properties into a plain clone's `keys/` (gitignored; a git worktree does
 not work, as the source tarball step reads the checkout with git inside the
 container), run the release build with `KEY_PROPERTIES` (the build refuses a
-key inside `tools/dolphin`), then delete the copy. 2609-382 thimsy3 is in
+key inside `tools/dolphin`, and an APK whose certificate is not the one
+above), then delete the copy. 2609-382 thimsy3 is in
 `app-mirror-2`.
 
 Earlier Thimsy builds shipped upstream's 2609-197, signed with Dolphin's

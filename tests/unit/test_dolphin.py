@@ -18,6 +18,8 @@ from tests import util
 
 DOLPHIN = os.path.join(util.ROOT, "tools", "dolphin")
 PATCHES = os.path.join(DOLPHIN, "patches")
+# By its path: Windows starts WSL for the bare name.
+BASH = shutil.which("bash") or "bash"
 
 
 def build_sh():
@@ -91,6 +93,25 @@ class DolphinPins(util.TestCase):
         # The file names carry the commit's first 9 characters, as added-apps.txt's line does.
         self.assertIn('name="dolphin-$version-${DOLPHIN_COMMIT:0:9}-thimsy$THIMSY_BUILD"', build_sh())
 
+    def test_a_new_build_is_never_older_than_a_shipped_one(self):
+        """The APK's versionCode is the commit's place on Dolphin's master, and Android refuses to install a
+        lower one over an installed Dolphin (dolphin-replace.hook then leaves it as it is): going back to an
+        older commit would reach nobody who has the newer build. Add each shipped version at the end; the same
+        version with a higher THIMSY_BUILD installs over the last."""
+        shipped = ["2609-197", "2609-382"]
+        order = [tuple(map(int, v.split("-"))) for v in shipped]
+        self.assertEqual(order, sorted(set(order)))
+        self.assertEqual(var("DOLPHIN_VERSION"), shipped[-1])
+
+    def test_the_patches_are_those_of_the_shipped_build(self):
+        """What build 3, the APK added-apps.txt installs, was built with. A patch changed under the same
+        THIMSY_BUILD would never reach a player: the image goes on installing the APK without it. So a changed
+        patch set gets a new THIMSY_BUILD (test_added_apps_entry_is_this_build then waits for its APK) and its
+        digest here. The owner decided that Dolphin gets no further patches (2026-12-20)."""
+        digest = hashlib.sha256(b"".join(util.slurp(os.path.join(PATCHES, name)) for name, _ in series())).hexdigest()
+        self.assertEqual((var("THIMSY_BUILD"), digest),
+                         ("3", "54ad761bfe2cd2aa596284237c0369055868c8137eb3b39e22e27b66bf7a4512"))
+
     def test_added_apps_entry_is_this_build(self):
         """Thimsy ships this build: Dolphin's line in mods/added-apps.txt is build.sh's release APK
         (dolphin-<version>-<commit>-thimsy<N>.apk) from this repo's mirror release, with its source
@@ -115,11 +136,11 @@ class DolphinPins(util.TestCase):
         guard = mod.index('if [[ "$line" == *TO-FILL-AFTER-BUILD* ]]; then')
         self.assertLess(guard, mod.index('curl -fsSL'))
         step = mod[guard:mod.index("fi\n", guard) + 3]
-        proc = util.run(["bash", "-c", 'line="$1"; file=x.apk\n' + step + "echo passed", "-",
+        proc = util.run([BASH, "-c", 'line="$1"; file=x.apk\n' + step + "echo passed", "-",
                          "apk  x.apk  sha256=TO-FILL-AFTER-BUILD"])
         self.assertEqual(proc.returncode, 1)
         self.assertIn("x.apk still has values TO FILL AFTER BUILD", proc.stderr)
-        proc = util.run(["bash", "-c", 'line="$1"; file=x.apk\n' + step + "echo passed", "-", "apk  x.apk  sha256=" + "a" * 64])
+        proc = util.run([BASH, "-c", 'line="$1"; file=x.apk\n' + step + "echo passed", "-", "apk  x.apk  sha256=" + "a" * 64])
         self.assertEqual(proc.stdout, "passed\n")
 
     def test_signed_with_the_project_key_by_the_owner(self):
@@ -408,6 +429,19 @@ class DolphinManifestParsing(util.TestCase):
         self.assertEqual(load("manifest").signers(""), [])
 
 
+    def test_submodules(self):
+        """Every fetched submodule with its whole commit, the first line too: git() strips what git says, so
+        that line can lack the space the others start with, and its commit lost its first digit."""
+        lines = (f" {'a' * 40} Externals/SDL/SDL (release-3.2.0)\n"
+                 f"-{'b' * 40} Externals/Qt\n"
+                 f"+{'c' * 40} Externals/curl/curl (heads/master)\n"
+                 f" {'d' * 40} Externals/fmt/fmt\n")
+        want = {"Externals/SDL/SDL": "a" * 40, "Externals/curl/curl": "c" * 40, "Externals/fmt/fmt": "d" * 40}
+        for text in (lines, lines.strip()):
+            self.assertEqual(load("manifest").submodules(text), want)
+        self.assertEqual(load("manifest").submodules(""), {})
+
+
 @unittest.skipUnless(shutil.which("git"), "needs git")
 class DolphinManifest(util.TestCase):
     def test_manifest(self):
@@ -458,7 +492,7 @@ class DolphinManifest(util.TestCase):
 
 class DolphinScripts(util.TestCase):
     def test_build_script(self):
-        self.assertOk(util.run(["bash", "-n", os.path.join(DOLPHIN, "build.sh")]))
+        self.assertOk(util.run([BASH, "-n", os.path.join(DOLPHIN, "build.sh")]))
         text = build_sh()
         self.assertIn("\nset -euo pipefail\n", text)
         # git in work/dolphin never falls through to Thimsy's own repository.
@@ -481,7 +515,7 @@ class DolphinScripts(util.TestCase):
         log = self.path("git.log")
         # git logs what it is asked; mkdir and the checks run for real.
         stub = f'git() {{ echo "git $*" >>"{log}"; }}\n'
-        proc = util.run(["bash", "-c", "set -euo pipefail\n" + stub + self.fetch_step()], env={"SRC": src})
+        proc = util.run([BASH, "-c", "set -euo pipefail\n" + stub + self.fetch_step()], env={"SRC": src})
         calls = util.slurp(log, text=True).replace(src, "SRC").splitlines() if os.path.exists(log) else []
         return proc, calls
 
@@ -516,13 +550,123 @@ class DolphinScripts(util.TestCase):
                 self.assertNotEqual(proc.returncode, 0)
                 self.assertIn(message, proc.stderr)
 
-    def test_refuses_a_key_in_tools_dolphin(self):
-        self.assertIn('"$HERE"/*) echo "KEY_PROPERTIES: keep the key outside tools/dolphin', build_sh())
+    def test_key_is_checked_before_the_build(self):
+        """A key inside tools/dolphin, a file that is not there and a key for the debug build are refused before
+        anything is fetched or built."""
+        text = build_sh()
+        start = text.index('if [[ -n "${KEY_PROPERTIES:-}" ]]; then\n')
+        self.assertLess(start, text.index('echo "== source"'))
+        step = text[start:text.index("\nfi\n", start) + 4]
+        self.write("co/tools/dolphin/key.properties", "x\n")
+        self.write("co/keys/key.properties", "x\n")
+        for variant, key, message in (("release", "keys/key.properties", None),
+                                      ("release", "tools/dolphin/key.properties", "keep the key outside tools/dolphin"),
+                                      ("release", "keys/key.propertis", "no file keys/key.propertis"),
+                                      ("debug", "keys/key.properties", "add -e VARIANT=release")):
+            with self.subTest(variant=variant, key=key):
+                proc = util.run([BASH, "-c", 'set -euo pipefail\nHERE="$(realpath tools/dolphin)"\n' + step + "echo passed"],
+                                cwd=self.path("co"), env={"VARIANT": variant, "KEY_PROPERTIES": key})
+                if message:
+                    self.assertFails(proc, message)
+                else:
+                    self.assertOk(proc)
+                self.assertEqual(proc.stdout, "" if message else "passed\n")
 
     def test_keys_stay_out_of_git(self):
         ignored = util.slurp(os.path.join(util.ROOT, ".gitignore"), text=True).splitlines()
         for pattern in ("key.properties", "*.jks", "*.keystore", "/work/", "/out/"):
             self.assertIn(pattern, ignored)
+
+
+# Stands in for Gradle: the APK of the build type asked for, with the app's assets.
+GRADLEW = r"""#!/usr/bin/env bash
+case "${@: -1}" in
+  :app:assembleRelease) apk=release/app-release-unsigned.apk ;;
+  :app:assembleDebug) apk=debug/app-debug.apk ;;
+esac
+mkdir -p "app/build/outputs/apk/${apk%/*}"
+"$PYTHON" -I "$ZIP_ASSETS" "app/build/outputs/apk/$apk"
+"""
+ZIP_ASSETS = """import os, sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("AndroidManifest.xml", "x")
+    for folder, _, names in os.walk("app/src/main/assets"):
+        for name in names:
+            path = os.path.join(folder, name)
+            z.write(path, os.path.relpath(path, "app/src/main").replace(os.sep, "/"))
+"""
+# Copies the APK it is told to sign; "verify" answers as apksigner does for one signing scheme.
+APKSIGNER = r"""#!/usr/bin/env bash
+if [[ "$1" == verify ]]; then
+  printf 'V2 Signer: certificate DN: CN=t\nV2 Signer: certificate SHA-256 digest: %s\n' "$SIGNED_WITH"
+  exit
+fi
+while [[ $# -gt 0 && "$1" != --out ]]; do shift; done
+cp "$3" "$2"
+"""
+
+
+@unittest.skipUnless(shutil.which("unzip"), "needs unzip")
+class DolphinAppSteps(util.TestCase):
+    """build.sh from "== app" to its checks of the finished APK, run on a small Data/Sys with stand-ins for
+    Gradle and the build tools: which APK it takes, and what stops it."""
+
+    def run_steps(self, variant, change=("", ""), **env):
+        text = build_sh()
+        step = text[text.index('echo "== app ('):text.index('echo "== manifest"\n')]
+        self.assertIn(change[0], step)
+        if change[0]:
+            step = step.replace(*change)
+        for folder in ("work", "out"):
+            util.rmtree(self.path(folder))
+        os.makedirs(self.path("out"))
+        for name in ("GC/font_western.bin", "GC/font_japanese.bin", "GC/dsp_rom.bin", "GC/dsp_coef.bin",
+                     "GameSettings/G.ini", "Themes/Clean/logo.png"):
+            self.write("work/dolphin/Data/Sys/" + name, "x")
+        self.write("work/dolphin/Source/Android/gradlew", GRADLEW, 0o755)
+        self.write("work/testkey.jks", "x")
+        self.write("badging", "package: name='x' versionCode='1' versionName='2609-382%s'\nnative-code: 'arm64-v8a'\n"
+                   % ("-debug" if variant == "debug" else ""))
+        self.write("bt/aapt2", '#!/usr/bin/env bash\ncat badging\n', 0o755)
+        self.write("bt/zipalign", '#!/usr/bin/env bash\ncp "$4" "$5"\n', 0o755)
+        self.write("bt/apksigner", APKSIGNER, 0o755)
+        proc = util.run([BASH, "-c", "set -euo pipefail\n" + step], cwd=self.tmp, env={
+            "VARIANT": variant, "SRC": self.path("work/dolphin"), "WORK": self.path("work"), "OUT": self.path("out"),
+            "HERE": DOLPHIN, "ANDROID_HOME": "/sdk", "ANDROID_CMAKE": "/sdk/cmake", "PYTHON": sys.executable,
+            "ZIP_ASSETS": self.write("zip_assets.py", ZIP_ASSETS), "ANDROID_BUILD_TOOLS": self.path("bt"),
+            "name": "dx", "version": "2609-382", "KEY_PROPERTIES": "", "DOLPHIN_CERT": var("DOLPHIN_CERT"),
+            "SIGNED_WITH": "0" * 64, **env})
+        return proc, sorted(os.listdir(self.path("out")))
+
+    def test_each_variant_gives_its_own_apk(self):
+        for variant, files in (("debug", ["dx-debug.apk"]), ("release", ["dx-testkey.apk", "dx-unsigned.apk"])):
+            with self.subTest(variant=variant):
+                proc, out = self.run_steps(variant)
+                self.assertOk(proc)
+                self.assertEqual(out, files)
+
+    def test_a_release_is_never_the_debug_apk(self):
+        proc, out = self.run_steps("release", ('task="assemble${VARIANT^}"', "task=assembleDebug"))
+        self.assertFails(proc, "app-release-unsigned.apk")
+        self.assertEqual(out, [])
+
+    def test_an_apk_without_the_sys_folder_stops_the_build(self):
+        """The first test build had none, and its GameCube games no fonts."""
+        proc, _out = self.run_steps("debug", ('cp -r "$SRC/Data/Sys" "$assets/"\n', "\n"))
+        self.assertFails(proc, "the APK has no assets/Sys/GC/font_western.bin")
+
+    def test_only_thimsys_key_signs_the_shipped_apk(self):
+        """An APK signed with another app's key would get the shipped name, and Android would refuse it over an
+        installed Dolphin; nothing later looks at the signer."""
+        self.assertIn(f"`{var('DOLPHIN_CERT')}`", util.slurp(os.path.join(util.ROOT, "README.md"), text=True))
+        self.write("keys/key.properties", "storeFile=d.jks\nstorePassword=t\nkeyAlias=t\nkeyPassword=t\n")
+        key = {"KEY_PROPERTIES": "keys/key.properties"}
+        proc, out = self.run_steps("release", SIGNED_WITH=var("DOLPHIN_CERT"), **key)
+        self.assertOk(proc)
+        self.assertEqual(out, ["dx.apk"])
+        proc, out = self.run_steps("release", SIGNED_WITH="ab" * 32, **key)
+        self.assertFails(proc, "KEY_PROPERTIES names the wrong key", "digest: " + "ab" * 32)
+        self.assertEqual(out, [])
 
 
 @unittest.skipUnless(shutil.which("git") and shutil.which("xz") and shutil.which("tar"), "needs git, tar and xz")
@@ -553,7 +697,7 @@ class DolphinSourceTarball(util.TestCase):
         self.write("co/work/dolphin/dolphin/Externals/fmt/fmt/format.h", "int x;\n")
         self.write("co/out/dolphin/dolphin-old-debug.apk", b"old")
         step = "set -euo pipefail\n" + self.tarball_step()
-        proc = util.run(["bash", "-c", step], cwd=root, env={
+        proc = util.run([BASH, "-c", step], cwd=root, env={
             "ROOT": root, "WORK": work, "OUT": out, "name": "dx", "describe": "2609-332-gc241bf33a3",
             "count": "22839", "DOLPHIN_COMMIT": "c" * 40})
         self.assertOk(proc)
