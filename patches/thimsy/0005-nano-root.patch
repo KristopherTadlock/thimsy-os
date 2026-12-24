@@ -5157,10 +5157,10 @@ index 00000000000..68f69305099
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMonitorHolder.cpp b/frameworks/base/cmds/gammaos-nano/NanoMonitorHolder.cpp
 new file mode 100644
-index 00000000000..5f9e06c1787
+index 00000000000..cd9969dbf85
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMonitorHolder.cpp
-@@ -0,0 +1,488 @@
+@@ -0,0 +1,490 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -5574,7 +5574,9 @@ index 00000000000..5f9e06c1787
 +    const size_t n = store_.modes.size();
 +    store_.modes.clear();
 +    store_.applying.clear();
-+    if (!saveLocked() && n > 0) {
++    // None in memory is not enough: after a crash on a full card start() dropped a mode that the file still
++    // holds, and the next Nano reads the file.
++    if (!saveLocked() && (n > 0 || !monpolicy::Store::parse(platform_->readStore()).modes.empty())) {
 +        store_ = before;
 +        return "error: the change could not be saved";
 +    }
