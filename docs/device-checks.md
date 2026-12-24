@@ -31,6 +31,14 @@ device tests we need and we can do them later"). New ones are added here as the 
   moving. Delete a large photo folder and start a game at once: refused, then it works. Server unplugged during that:
   "Delete failed." after about 30 s, then games start. On a read-only share, delete the song that plays: "Delete failed.",
   and the playlists still have it.
+- [ ] **Music playlists from an `.m3u` file (R-165).** On the card: add, move and remove a song, then Refresh: the change stays,
+  and the file's comments and other entries are as they were. Also right before leaving Nano for a game. With a playlist of
+  thousands of songs: no stutter. Delete one: the question names the file, and it stays away, also when deleted during the
+  first scan.
+- [ ] **The same on a share, and where Nano may not write (R-165).** Write-protected card or read-only share: one dialog, and the
+  change is still in Nano after a restart. Server off after a change, then make another playlist and start a game: the new
+  one is there afterwards. Remove a song on a slow share, close the Quick Menu at once, put it back on the PC, end the game:
+  it stays. Linux, NFS, a playlist that belongs to another user: a song added is in the file, and the PC can still edit it.
 - [ ] **WatermelonDS's layouts (R-160).** With emulator files on the card, remove a comma inside a layout in
   `emulator_config/watermelonds/app/files/layouts.json` on a PC, then start WatermelonDS: all layouts are there, and the
   broken file is beside it as `.bak`.
@@ -139,6 +147,8 @@ device tests we need and we can do them later"). New ones are added here as the 
   DSi theme, at the home and in the Quick Menu. Turned on and off over a game: the bottom panel, its brightness and the game's
   buttons and touches come back, also with an app open on the bottom screen. An app opened there, the game quit, the switch
   turned off: the app closes. A game then started in that same app stays open.
+- [ ] **An ES-DE home whose Settings Theme is not Minima (R-164, Android).** ES-DE menu > Applications, highlight an app, install
+  one over adb that sorts above it: the highlight stays on the app, and A starts it.
 - [ ] **A 640x480 device:** long descriptions (R-124) and PSP games with the pixel grid.
 - [ ] **A Qualcomm handheld:** a cold boot (R-53).
 
