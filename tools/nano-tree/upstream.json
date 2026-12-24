@@ -24,5 +24,8 @@
   "siblings": [
     "frameworks/base/cmds/gammaos-sharefs/share_config.h",
     "frameworks/native/services/surfaceflinger/gammargb/GammaRgbProcess.h"
+  ],
+  "test_dirs": [
+    "frameworks/native/services/gammapad"
   ]
 }

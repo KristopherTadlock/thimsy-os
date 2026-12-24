@@ -245,6 +245,7 @@ class Base(unittest.TestCase):
             "repo": pathlib.Path(self.u.dir).as_uri(), "base": self.u.base, "path": NANO,
             "assets": ["ps3xmb/**"], "abbrev": 11, "deleted": [],
             "fork_only": ["platform/linux/**", "build/**", "CMakeLists.txt"], "siblings": [SIB],
+            "test_dirs": ["other"],
         }
         import json
         write(os.path.join(f, "tools", "nano-tree", "upstream.json"), json.dumps(cfg, indent=2).encode())
@@ -698,6 +699,10 @@ class Regen(Base):
         rc, out, err = self.tool("fetch")
         self.assertEqual(rc, 0, err + out)
         self.assertIn("(0 blobs missing)", out)
+        # The sibling and the test folder's files came with Nano's.
+        held = git(cache, "cat-file", "--batch-all-objects", "--batch-check=%(objectname) %(objecttype)").decode()
+        for path in (SIB, "other/file.txt"):
+            self.assertIn(git(self.u.dir, "rev-parse", "%s:%s" % (self.u.base, path)).decode().strip() + " blob", held)
         self.assertEqual(self.tool("regen", "--check")[0], 0)
         rc, out, err = self.tool("fetch", "--offline")  # complete: nothing to do
         self.assertEqual(rc, 0, err)

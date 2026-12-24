@@ -57,6 +57,8 @@
 # development files) or lack an encoder; without it they are left out or skipped.
 # THIMSY_NEED_SHARE_SERVERS=1 (as on GitHub) fails cxx where thimsy-sharefs's requests cannot be tried
 # against real servers (Ubuntu's apache2-bin and proftpd-core); without it that test is skipped.
+# THIMSY_NEED_NANO_BASE=1 (as on GitHub) fails gammapad's tests where a file of its base is missing
+# (tools/nano-tree/nano_tree.py fetch gets them); without it those tests are skipped.
 # THIMSY_PYTHON picks the interpreter of the nano and linux modes (default python3; "py -3.12" on
 # Windows).
 # AOSP=<tree>, THIMSY_TEST_AOSP=1, AOSP_GIT=<checkout>, THIMSY_REQUIRE_AOSP=1: the AOSP tree some tests read, see below.

@@ -77,16 +77,58 @@ def nano_file(rel):
     return util.slurp(path).decode("utf-8")
 
 
+def section(patch, rel):
+    """REL's section of PATCH, from its `diff --git` line to the next one, or None."""
+    head = f"diff --git a/{rel} b/{rel}\n"
+    at = 0 if patch.startswith(head) else patch.find("\n" + head) + 1
+    if at == 0 and not patch.startswith(head):
+        return None
+    end = patch.find("\ndiff --git ", at)
+    return patch[at:] if end < 0 else patch[at:end + 1]
+
+
+_FROM_BASE = {}
+
+
+def from_base(patch, rel):
+    """The text of REL, a file AOSP has in one of upstream.json's test_dirs, as PATCH leaves it: the base's file
+    from the cache `nano_tree.py fetch` makes (work/nano-base; GitHub's jobs have it, but no AOSP tree) with
+    PATCH's section applied. None without the cache or the file, or when PATCH deletes it; a section that does
+    not apply to the base is an error."""
+    util.thimsy_patch()   # puts tools/nano-tree on sys.path
+    from nanotree.compose import patched_file
+    from nanotree.config import Layout, Upstream
+    from nanotree.gitcache import Cache
+    from nanotree.patchfile import Section
+    cfg = Upstream.load(util.ROOT)
+    if not rel.startswith(tuple(d + "/" for d in cfg.test_dirs)):
+        return None
+    cache = Cache(Layout(util.ROOT).cache)
+    text = section(patch, rel)
+    key = (cache.path, rel, text)
+    if key not in _FROM_BASE:
+        made = None
+        if cache.exists() and cache.has_commit(cfg.base):
+            blob = cache.ls_tree(f"{cfg.base}:{os.path.dirname(rel)}").get(os.path.basename(rel))
+            if blob is not None and cache.has_object(blob[1]):
+                made = patched_file(cfg, cache, rel, Section(rel, text.encode("utf-8")) if text else None)
+        _FROM_BASE[key] = None if made is None else made[1].decode("utf-8")
+    return _FROM_BASE[key]
+
+
 def shipped_text(patch, rel):
     """The text of REL (relative to the AOSP tree) as the release ships it: nano/'s copy of one of
-    Nano's files (nano_file, the fork's linux branch); else the file PATCH creates; else the AOSP
-    tree's copy, but only when it is exactly what PATCH leaves there (its git blob matches the
+    Nano's files (nano_file, the fork's linux branch); else the file PATCH creates; else the base's
+    file with PATCH's section applied (from_base); else the AOSP tree's copy, but only when it is exactly what PATCH leaves there (its git blob matches the
     section's index line) or PATCH doesn't touch REL; else None. A tree synced to an older patch,
     or edited since, is never used in place of the patch."""
     text = nano_file(rel)
     if text is not None:
         return text
     text = new_file(patch, rel)
+    if text is not None:
+        return text
+    text = from_base(patch, rel)
     if text is not None:
         return text
     path = os.path.join(util.AOSP, rel)
@@ -192,6 +234,41 @@ class ScreenArrangement(util.TestCase):
         finally:
             NANO_FILES = old_files
             util.rmtree(files)
+
+    def test_from_base_applies_the_hunks_whatever_the_index_line_says(self):
+        """A file of gammapad's that AOSP has is read from the base cache with the patch's section applied:
+        GitHub has no AOSP tree, and a section edited by hand keeps its old index line (GamepadManager.cpp's
+        did, so every check that reads the whole file skipped, with a synced AOSP tree too)."""
+        util.thimsy_patch()   # nanotree on sys.path
+        from nanotree import config, gitcache
+        rel = "x/pad/Mod.cpp"
+        root = tempfile.mkdtemp(prefix="thimsy-base-")
+        old_root, old_aosp = util.ROOT, util.AOSP
+        try:
+            cache = gitcache.init_cache(config.Layout(root).cache)
+            blob = cache.git("hash-object", "-w", "--stdin", input=b"one\ntwo\nthree\n").decode().strip()
+            index = cache.temp_index()
+            cache.index_info(index, [("100644", blob, rel), ("100644", blob, "x/other/Mod.cpp")])
+            tree = cache.git("write-tree", index=index).decode().strip()
+            cache.cleanup()
+            base = cache.git("commit-tree", tree, "-m", "base").decode().strip()
+            os.makedirs(os.path.join(root, "tools", "nano-tree"))
+            with open(os.path.join(root, "tools", "nano-tree", "upstream.json"), "w") as f:
+                json.dump({"repo": "none", "base": base, "path": "x/nano", "test_dirs": ["x/pad"]}, f)
+            util.ROOT, util.AOSP = root, os.path.join(root, "no-aosp")
+
+            def patch(path, old="two"):
+                return (f"diff --git a/{path} b/{path}\nindex 2222222..3333333 100644\n--- a/{path}\n"
+                        f"+++ b/{path}\n@@ -1,3 +1,3 @@\n one\n-{old}\n+2\n three\n")
+            other = patch("x/pad/Else.cpp")
+            self.assertEqual(shipped_text(other + patch(rel) + other, rel), "one\n2\nthree\n")
+            self.assertEqual(shipped_text(other, rel), "one\ntwo\nthree\n")   # not in the patch: the base's
+            self.assertIsNone(shipped_text(patch("x/other/Mod.cpp"), "x/other/Mod.cpp"))
+            with self.assertRaises(config.NanoTreeError):
+                shipped_text(patch(rel, old="not there"), rel)
+        finally:
+            util.ROOT, util.AOSP = old_root, old_aosp
+            util.rmtree(root)
 
 
 def section_post(patch, rel):

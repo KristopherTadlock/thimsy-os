@@ -92,6 +92,8 @@ def rmtree(path):
             # An unreadable folder: shutil could not list it, so its contents are still there.
             shutil.rmtree(p, onerror=fix if func is not os.rmdir else None)
         else:
+            if os.name == "nt":   # Windows deletes no read-only file, and git's objects are read-only
+                os.chmod(p, 0o600)
             func(p)
     if os.path.lexists(path):
         shutil.rmtree(path, onerror=fix)

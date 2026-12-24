@@ -98,8 +98,8 @@ def fetch_from_cache(cache: Cache, src: str, base: str) -> None:
 
 def fetch_network(cache: Cache, cfg: Upstream, base: str, offline: bool = False) -> None:
     """As fetch_nano.sh did: a blob-filtered, depth-1 fetch of BASE, then only the blobs of Nano's
-    folder and the siblings. Nothing is downloaded when the cache already has them; OFFLINE (or
-    NANO_TREE_OFFLINE=1) never downloads and only reports what is missing."""
+    folder, the siblings and the test folders. Nothing is downloaded when the cache already has them;
+    OFFLINE (or NANO_TREE_OFFLINE=1) never downloads and only reports what is missing."""
     init_cache(cache.path)
     g = cache.git
     # The cache is a partial clone only while fetching (the -c settings below). Left in its config,
@@ -131,10 +131,11 @@ def _not_partial(cache: Cache) -> None:
 def _fetch_blobs(cache: Cache, cfg: Upstream, base: str, offline: bool, promisor: list) -> None:
     g = cache.git
     want = sorted({e[1] for e in cache.ls_tree("%s:%s" % (base, cfg.path)).values()})
-    for sib in cfg.siblings:
-        code, out, _ = cache.git_rc("ls-tree", "-z", base, "--", sib)
-        if code == 0 and out.strip(b"\0"):
-            want.append(out.strip(b"\0").split(b"\t")[0].split()[2].decode())
+    for path in cfg.siblings + cfg.test_dirs:
+        code, out, _ = cache.git_rc("ls-tree", "-r", "-z", base, "--", path)
+        for rec in out.split(b"\0") if code == 0 else ():
+            if rec:
+                want.append(rec.split(b"\t")[0].split()[2].decode())
     missing = cache.missing_objects(want)
     if missing and offline:
         print("fetch: %d blob(s) missing; not downloaded (offline)" % len(missing), file=sys.stderr)
