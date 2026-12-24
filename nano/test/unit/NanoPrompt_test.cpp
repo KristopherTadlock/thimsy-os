@@ -225,13 +225,13 @@ TEST(Prompt, TheBoxTogglesAndCountsOnlyWithAllow) {
     Dialog d = shown();
     d.key(Key::Up, 0, 1, 1100);
     EXPECT_EQ(d.focus, Focus::Checkbox);
-    d.key(Key::Confirm, A, 1, 1200);
-    d.key(Key::Confirm, A, 0, 1250);
+    d.key(Key::Confirm, A, 1, 1700);
+    d.key(Key::Confirm, A, 0, 1750);
     EXPECT_TRUE(d.checked);
     EXPECT_FALSE(d.answered);
-    d.key(Key::Down, 0, 1, 1300);
+    d.key(Key::Down, 0, 1, 1800);
     EXPECT_EQ(d.focus, Focus::Deny);
-    d.key(Key::Confirm, A, 1, 1400);
+    d.key(Key::Confirm, A, 1, 1900);
     EXPECT_TRUE(d.answered);
     EXPECT_FALSE(d.allowed);
     EXPECT_NE(replyAnswer(7, 1, d.req.nonce, d.shownMs, d.allowed, d.pressMs, d.checked).find("always=0"),
@@ -651,4 +651,40 @@ TEST(Prompt, OneThatIsNeverShownExpiresToo) {
     const Request again = d.req;
     d.open(again, 2);                   // opened again: nothing left of the last time
     EXPECT_EQ(d.openedMs, 0);
+}
+
+// Keys hammered in a game as the pop-up comes up: Up and A within the arming time must not leave
+// "Always allow" ticked for the Allow that follows.
+TEST(Prompt, TheBoxTakesNoKeyBeforeArming) {
+    Dialog d = shown();
+    d.key(Key::Up, 0, 1, 1050);
+    d.key(Key::Confirm, A, 1, 1100);
+    d.key(Key::Confirm, A, 0, 1150);
+    EXPECT_EQ(d.focus, Focus::Checkbox);
+    EXPECT_FALSE(d.checked);
+    d.key(Key::Confirm, A, 1, 1600);   // armed
+    EXPECT_TRUE(d.checked);
+}
+
+// At "0 s left" what asked may have given up: Allow no longer answers, by key or touch, though Nano takes
+// the pop-up down only 2 s later. A deny still counts.
+TEST(Prompt, AllowDoesNothingOnceItsTimeIsUp) {
+    Dialog d = shown();   // from 1000, for 60 s
+    d.key(Key::Right, 0, 1, 2000);
+    d.key(Key::Confirm, A, 1, 60999);
+    EXPECT_FALSE(d.key(Key::Confirm, A, 0, 61000));   // pressed in time, released too late
+    EXPECT_FALSE(d.key(Key::Confirm, A, 1, 61100));
+    EXPECT_FALSE(d.key(Key::Confirm, A, 0, 61200));
+    d.touchDown(Target::Allow, 61300);
+    EXPECT_FALSE(d.touchUp(Target::Allow, 61400));
+    EXPECT_FALSE(d.answered);
+    EXPECT_FALSE(d.expired(61400));
+    d.touchDown(Target::Deny, 61500);
+    EXPECT_TRUE(d.touchUp(Target::Deny, 61600));
+    EXPECT_FALSE(d.allowed);
+    Dialog e = shown();
+    e.key(Key::Right, 0, 1, 2000);
+    e.key(Key::Confirm, A, 1, 60900);
+    EXPECT_TRUE(e.key(Key::Confirm, A, 0, 60999));    // the last moment
+    EXPECT_TRUE(e.allowed);
 }

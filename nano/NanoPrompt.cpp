@@ -436,17 +436,17 @@ bool Dialog::key(Key k, int code, int value, int64_t now) {
         if (value == 1) {
             allowCode = -1;
             if (focus == Focus::Checkbox) {
-                if (hasCheckbox()) checked = !checked;
+                if (hasCheckbox() && armed(now)) checked = !checked;   // as a touch: not before arming
             } else if (focus == Focus::Deny) {
                 answer(false, now);
-            } else if (armed(now)) {
+            } else if (mayAllow(now)) {
                 allowCode = code;   // Allow on its release
             }
             return answered;
         }
         if (value == 0 && code == allowCode) {
             allowCode = -1;
-            if (focus == Focus::Allow && armed(now)) answer(true, now);
+            if (focus == Focus::Allow && mayAllow(now)) answer(true, now);
             return answered;
         }
         return false;
@@ -470,6 +470,7 @@ bool Dialog::touchUp(Target t, int64_t now) {
     const Target was = touchTarget;
     touchTarget = Target::None;
     if (answered || was == Target::None || t != was || !armed(now)) return false;
+    if (t == Target::Allow && !mayAllow(now)) return false;
     allowCode = -1;
     if (t == Target::Checkbox) {
         if (hasCheckbox()) {
