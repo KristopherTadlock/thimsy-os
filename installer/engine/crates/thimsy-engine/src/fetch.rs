@@ -1154,7 +1154,8 @@ fn copy_with_progress(
     let mut o = File::create(dst)?;
     util::copy_exact(&mut i, &mut o, n, &mut |d| {
         rep.progress_for("Importing {file}", file, d, n)
-    })?;
+    })
+    .with_context(|| format!("copying {} to {}", src.display(), dst.display()))?;
     o.sync_all()?;
     Ok(())
 }
@@ -1448,6 +1449,21 @@ mod tests {
         let none = art("c.bin", b"x", vec![]);
         let err = cache.get(&none, &rep).unwrap_err();
         assert_eq!(crate::error::code_of(&err).0, Code::DownloadFailed);
+    }
+
+    /// A folder stands for a file on a drive that stops reading: Windows
+    /// refuses to open it, the others to read it.
+    #[test]
+    fn an_import_that_cannot_be_read_is_named() {
+        let ws = tempfile::tempdir().unwrap();
+        let rep = Reporter::new(Arc::new(MemorySink::default()));
+        let src = ws.path().join("fw.7z.001");
+        std::fs::create_dir(&src).unwrap();
+        let dst = ws.path().join("copy");
+        let err = copy_with_progress(&src, &dst, "fw.7z.001", Some(100), &rep).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains(&src.display().to_string()), "{msg}");
+        assert!(!msg.contains("unexpected end of input"), "{msg}");
     }
 
     /// The mark that a file was checked is for the file under its final

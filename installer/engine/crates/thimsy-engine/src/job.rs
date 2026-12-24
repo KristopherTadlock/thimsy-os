@@ -619,12 +619,13 @@ fn unpack_source(
     match (unpacked, src.kind.as_str()) {
         (Some(from), _) => {
             rep.info(format!("Using {}", from.display()));
-            let mut i = File::open(from)?;
+            let mut i = File::open(from).with_context(|| format!("opening {}", from.display()))?;
             let mut o = File::create(tmp)?;
             let n = src.container.size;
             util::copy_exact(&mut i, &mut o, n, &mut |d| {
                 rep.progress("Copying the firmware", d, n)
-            })?;
+            })
+            .with_context(|| format!("copying {} to {}", from.display(), tmp.display()))?;
         }
         (None, "archive7z") => {
             archive::extract_one(
@@ -639,12 +640,13 @@ fn unpack_source(
             let part = parts
                 .first()
                 .context("the catalog names no file for this firmware")?;
-            let mut i = File::open(part)?;
+            let mut i = File::open(part).with_context(|| format!("opening {}", part.display()))?;
             let mut o = File::create(tmp)?;
             let n = i.metadata()?.len();
             util::copy_exact(&mut i, &mut o, n, &mut |d| {
                 rep.progress("Copying the firmware", d, n)
-            })?;
+            })
+            .with_context(|| format!("copying {} to {}", part.display(), tmp.display()))?;
         }
         (None, k) => bail!("unknown source kind {k}"),
     }
@@ -1550,7 +1552,38 @@ fn run_op(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::Container;
+    use crate::events::MemorySink;
     use crate::testutil::{build_pac, pattern, E};
+
+    /// The user's own unpacked firmware, on a drive that stops reading. A
+    /// folder stands for it: Windows refuses to open it, the others to read
+    /// it.
+    #[test]
+    fn an_unpacked_firmware_that_cannot_be_read_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("official.pac");
+        std::fs::create_dir(&from).unwrap();
+        let src = Source {
+            id: "fw".into(),
+            name: "Firmware".into(),
+            kind: "archive7z".into(),
+            password: None,
+            parts: Vec::new(),
+            contains: "official.pac".into(),
+            container: Container {
+                format: "pac".into(),
+                size: 100,
+                sha256: "0".repeat(64),
+            },
+        };
+        let rep = Reporter::new(std::sync::Arc::new(MemorySink::default()));
+        let tmp = dir.path().join("working.partial");
+        let err = unpack_source(&src, Some(from.as_path()), &[], &tmp, &rep).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains(&from.display().to_string()), "{msg}");
+        assert!(!msg.contains("unexpected end of input"), "{msg}");
+    }
 
     #[test]
     fn a_patch_goes_to_the_entry_it_was_made_from() {
