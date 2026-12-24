@@ -205,6 +205,9 @@ bool applyOwnerFd(int fd, bool dir, const Owner& o, const Packages& pk, int pare
             if (stat((root + "/data/data/" + o.pkg).c_str(), &ast) != 0) return false;
             if (fchown(fd, ast.st_uid, ast.st_gid) != 0) ALOGW("bios: chown failed: %s", strerror(errno));
             fchmod(fd, dir ? 0771 : 0660);
+            // restorecon -R of the topmost path made labels only that one: it does not go into an app's data
+            // folders. Without the app's label, an app on a device that enforces SELinux cannot open the rest.
+            label();
             break;
         }
         case OWN_SHARED:
@@ -559,8 +562,14 @@ bool appFileRead(const std::string& path, std::string* out, const std::string& r
     return ok;
 }
 
+// Whether Android would restore path's .bak over it, as SharedPreferences does in its own folder. Beside any
+// other file (scummvm.ini, config.yml, Joey64's DataStore) a .bak is a copy somebody made: not read, and kept.
+static bool restoresBackup(const std::string& path) { return baseName(dirName(path)) == "shared_prefs"; }
+
+bool prefsBackupThere(const std::string& path) { return restoresBackup(path) && pathExists(path + ".bak"); }
+
 bool appPrefsRead(const std::string& path, std::string* out, const std::string& root) {
-    return pathExists(path + ".bak") ? appFileRead(path + ".bak", out, root) : appFileRead(path, out, root);
+    return appFileRead(prefsBackupThere(path) ? path + ".bak" : path, out, root);
 }
 
 #ifndef RENAME_NOREPLACE
@@ -643,7 +652,7 @@ static bool appFileWriteAs(const std::string& path, const std::string& text, con
         close(dfd);
         return false;
     }
-    if (!create) unlinkat(dfd, (name + ".bak").c_str(), 0);   // SharedPreferences would restore its backup over it
+    if (!create && restoresBackup(path)) unlinkat(dfd, (name + ".bak").c_str(), 0);
     close(dfd);
     if (run && run({"/system/bin/restorecon", path}, nullptr, 60000) != 0) ALOGW("appfile: restorecon %s failed", path.c_str());
     return true;

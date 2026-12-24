@@ -2953,7 +2953,9 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
             if (!dirOk) { skipped = true; held.insert(appRoot); continue; }   // a synced folder is a link now
             f.sa = sdSyncStamp(f.a);
             f.sc = sdSyncStamp(f.c);
-            // SharedPreferences sets the old file aside as .bak while it writes: neither there nor gone.
+            // SharedPreferences sets the old file aside as .bak while it writes: neither there nor gone. Any other
+            // file too: Vita3K's config.yml renamed by the player is not taken for lost and brought back from the
+            // card, so Vita3K makes a new one, and that goes to the card.
             if (f.sa < 0 && access((f.a + ".bak").c_str(), F_OK) == 0) { skipped = true; held.insert(appRoot); continue; }
             auto b = base.find(f.key);
             if (b != base.end()) { baseApp += b->second.app >= 0; baseCard += b->second.card >= 0; }
@@ -3065,8 +3067,9 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
                     continue;
                 }
             }
-            // SharedPreferences sets the old file aside as .bak while it writes: not read meanwhile.
-            if (act == emusync::Act::ToCard && access((f.a + ".bak").c_str(), F_OK) == 0) {
+            // SharedPreferences sets the old file aside as .bak while it writes: not read meanwhile. A player's
+            // own copy beside another file (Vita3K's config.yml.bak) stays there for good, and holds nothing up.
+            if (act == emusync::Act::ToCard && nanobios::prefsBackupThere(f.a)) {
                 skipped = true;
                 held.insert(appRoot);
                 continue;
@@ -3173,7 +3176,7 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
                 case emusync::Act::DeleteApp:
                     // Not one made again since it was looked at.
                     ok = sdAppPathSafe(appRoot, f.a) && sdSyncStamp(f.a) == f.sa && (unlink(f.a.c_str()) == 0 || errno == ENOENT);
-                    if (ok) unlink((f.a + ".bak").c_str());   // else SharedPreferences brings it back
+                    if (ok && nanobios::prefsBackupThere(f.a)) unlink((f.a + ".bak").c_str());   // else it comes back
                     break;
                 case emusync::Act::DeleteCard:
                     ok = sdSyncStamp(f.c) == f.sc && (unlink(f.c.c_str()) == 0 || errno == ENOENT) && cardThere();

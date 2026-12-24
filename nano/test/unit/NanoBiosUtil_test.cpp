@@ -204,6 +204,36 @@ TEST_F(AppFiles, ReadsAndWritesAPlainFile) {
   EXPECT_EQ(1, runCount);                // restorecon
 }
 
+TEST_F(AppFiles, ABackupThatIsNotPreferencesIsKept) {
+  // A copy somebody made before editing: no emulator restores it, so it is not Nano's to remove.
+  const std::string dir = root + "/storage/.config/scummvm", ini = dir + "/scummvm.ini";
+  mkdirs(dir);
+  put(ini, "[scummvm]\n");
+  put(ini + ".bak", "[scummvm]\n[monkey]\n");
+  std::string text;
+  ASSERT_TRUE(appPrefsRead(ini, &text, root));
+  EXPECT_EQ("[scummvm]\n", text);   // the file itself: an old copy never stands for it
+  ASSERT_TRUE(appFileWrite(ini, iniMainSet(text, "extrapath", "/e"), fakeRun, root));
+  EXPECT_EQ("[scummvm]\nextrapath=/e\n", get(ini));
+  EXPECT_EQ("[scummvm]\n[monkey]\n", get(ini + ".bak"));
+}
+
+TEST_F(AppFiles, OnlyPreferencesWaitForTheirBackup) {
+  // The settings sync sends no file to the card while this says so. A player's copy of Vita3K's settings stays
+  // there for good: taken for a write in progress, it would keep config.yml from the card for good too.
+  const std::string dir = root + "/data/media/0/Android/data/org.vita3k.emulator/files", yml = dir + "/config.yml";
+  mkdirs(dir);
+  put(yml, "a: 1\n");
+  put(yml + ".bak", "a: 0\n");
+  EXPECT_FALSE(prefsBackupThere(yml));
+  put(prefs, "<map />\n");
+  EXPECT_FALSE(prefsBackupThere(prefs));
+  put(prefs + ".bak", "<map />\n");
+  EXPECT_TRUE(prefsBackupThere(prefs));
+  ASSERT_EQ(0, unlink(prefs.c_str()));   // set aside, the new one not written yet
+  EXPECT_TRUE(prefsBackupThere(prefs));
+}
+
 TEST_F(AppFiles, MakesTheFolderAnAppNeverMade) {
   const std::string ini = root + "/data/data/org.scummvm.scummvm/files/scummvm.ini";
   mkdirs(root + "/data/data/org.scummvm.scummvm");
