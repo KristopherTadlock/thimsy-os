@@ -586,7 +586,8 @@ fn dispatch(
                 };
                 // What a real write would keep and still owe, so the app
                 // can say both before anything is erased: an old library
-                // re-adopted at its own extent, and the BL31 swap.
+                // re-adopted (an exFAT at its own extent, a FAT or ext2/3/4
+                // up to the last usable sector), and the BL31 swap.
                 let mut disk = sdcard::open_drive(&drive, &target, false)?;
                 let adopted = sdcard::kept_library(&mut disk, first, last)?;
                 let (games_last, games_adopted) = match adopted {
