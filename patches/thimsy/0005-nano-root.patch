@@ -6956,10 +6956,10 @@ index 00000000000..2e1ceabd287
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp
 new file mode 100644
-index 00000000000..28efaa14b80
+index 00000000000..dbd3d8dcf0d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.cpp
-@@ -0,0 +1,1180 @@
+@@ -0,0 +1,1330 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6980,6 +6980,7 @@ index 00000000000..28efaa14b80
 +
 +#include "NanoJson.h"
 +#include "NanoOwnedFiles.h"
++#include "NanoSharedFiles.h"
 +
 +#include <dirent.h>
 +#include <errno.h>
@@ -7117,19 +7118,34 @@ index 00000000000..28efaa14b80
 +    return err;
 +}
 +
++// openParent for a file or folder that is written, made or removed. Whoever can write RetroArch's config
++// chooses the folders in it, and its folders may hold links: none of them leads into Nano's own places
++// (NanoSharedFiles.h: Linux's settings store and /run; Android has none there). ELOOP then.
++int openParentToWrite(const std::string& path, std::string* name) {
++    const int dfd = openParent(path, name);
++    if (dfd < 0) return -1;
++    std::string real = nanoshared::realPathOf(dfd);
++    if (real != "/") real += '/';
++    if (!nanoshared::isPrivate(real + *name)) return dfd;
++    close(dfd);
++    errno = ELOOP;
++    return -1;
++}
++
 +// text put in the file's place, with the owner and mode of `old` (the file itself, or for a fresh one its
 +// folder): the old file stays until the new one is complete on disk.
 +// durable false: no fsync of the file (a batch of files is flushed once by the caller, as the multitap
 +// writer does); the rename still replaces the old text only with a complete new file.
-+// was: the text the new one was made from. The file is read once more just before the rename, and one the
-+// app saved meanwhile stays as it is (ECANCELED): writing and flushing the new one takes a while on a card.
++// was: the text the new one was made from ("" for a fresh one). The file is read once more just before the
++// rename, and one the app saved meanwhile stays as it is (ECANCELED): writing and flushing the new one takes
++// a while on a card, and an app that was only half through saving when it was read is seen here too.
 +int putAt(int dfd, const std::string& name, const std::string& text, const struct stat& old, bool fresh, bool durable,
-+          const std::string* was) {
++          const std::string& was) {
 +    const std::string tmp = name + ".nanotmp";
 +    unlinkat(dfd, tmp.c_str(), 0);
 +    const int fd = openat(dfd, tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
 +    if (fd < 0) return errno;
-+    bool ok = writeAll(fd, text) && (!durable || fsync(fd) == 0);
++    bool ok = writeAll(fd, text);
 +    // Root's new file (umask 077) would lock RetroArch out of the config in its own folder: it would
 +    // start with its defaults and fail to save. Only what differs is set: on a card every file has
 +    // the same owner and mode, which cannot be changed.
@@ -7137,11 +7153,16 @@ index 00000000000..28efaa14b80
 +    ok = ok && fstat(fd, &st) == 0;
 +    if (ok && (st.st_uid != old.st_uid || st.st_gid != old.st_gid) && fchown(fd, old.st_uid, old.st_gid) != 0) ok = false;
 +    if (ok && (st.st_mode & 0777) != (old.st_mode & 0777) && fchmod(fd, old.st_mode & 0777) != 0) ok = false;
++    if (ok && durable && fsync(fd) != 0) ok = false;   // last: its owner and mode are on disk with it
 +    int err = ok ? 0 : (errno ? errno : EIO);
 +    if (close(fd) != 0 && !err) err = errno ? errno : EIO;
 +    struct stat now;
 +    std::string cur;
-+    if (!err && was && !fresh && (readAt(dfd, name, &cur, &now) != 0 || cur != *was)) err = ECANCELED;
++    if (!err && !fresh) {
++        const int again = readAt(dfd, name, &cur, &now);
++        if (again && again != ENOENT) err = again;   // a drive that fails is not a file saved meanwhile
++        else if (again || cur != was) err = ECANCELED;
++    }
 +    if (!err && fresh && fstatat(dfd, name.c_str(), &now, AT_SYMLINK_NOFOLLOW) == 0) err = EEXIST;   // made meanwhile
 +    if (!err && renameat(dfd, tmp.c_str(), dfd, name.c_str()) != 0) err = errno;
 +    if (err) unlinkat(dfd, tmp.c_str(), 0);
@@ -7163,8 +7184,9 @@ index 00000000000..28efaa14b80
 +    } else if (err) {
 +        return err;
 +    }
++    const std::string was = text;
 +    if (!edit(&text) && !fresh) return 0;
-+    return putAt(dfd, name, text, old, fresh, true, nullptr);
++    return putAt(dfd, name, text, old, fresh, true, was);
 +}
 +
 +// Android's other spellings of a storage folder, as the /storage path apps use.
@@ -7304,27 +7326,90 @@ index 00000000000..28efaa14b80
 +    return false;
 +}
 +
-+// dfd is closed.
-+void rewriteTreeAt(int dfd, const PathMap& map, int depth) {
++// One raRewriteTree, and what it could not do.
++struct TreeRun {
++    const PathMap& map;
++    const RaTreeFail& fail;
++    std::string dir, from;   // the folder rewritten, and where it was copied from ("": not said)
++    std::vector<std::string>* files = nullptr;
++    int err = 0;   // the first error the caller must not go on after
++
++    int failed(RaTreeStep step, const std::string& path) const { return fail ? fail(step, path) : 0; }
++    // path stays as it was. stops: such an error leaves something of the move itself behind.
++    void add(const std::string& path, int e, bool stops) {
++        if (e == 0 || e == ENOENT) return;   // gone meanwhile: nothing is left behind
++        if (!err && stops && (e == ENOSPC || e == EDQUOT || e == EIO || e == EROFS || e == ECANCELED)) err = e;
++        if (files) files->push_back(path + " (" + strerror(e) + ")");
++    }
++    // path cannot be read: it stops the move only when it came with it. What the drive had before, RetroArch
++    // cannot read either, and it would stop every later try too. st: the file, nullptr for a folder.
++    void unread(const std::string& path, int e, const struct stat* st) {
++        bool came = true;
++        struct stat was;
++        if (!from.empty()) {
++            if (lstat((from + path.substr(dir.size())).c_str(), &was) != 0) came = errno != ENOENT && errno != ENOTDIR;
++            else if (st) came = S_ISREG(was.st_mode) && was.st_size == st->st_size;
++        }
++        add(path, e, came);
++    }
++};
++
++// A file of the tree. One saved while its new text was written is read and rewritten again.
++void rewriteTreeFile(int dfd, const std::string& name, const std::string& path, const struct stat& st, bool playlist,
++                     TreeRun* run) {
++    int err = 0;
++    for (int tries = 0; tries < 3; tries++) {
++        std::string text;
++        struct stat old;
++        err = run->failed(RaTreeStep::kRead, path);
++        if (!err) err = readAt(dfd, name, &text, &old);
++        if (err && tries == 0) return run->unread(path, err, &st);
++        if (err) break;
++        const std::string was = text;
++        if (!rewriteText(&text, run->map, nullptr, playlist)) return;
++        err = run->failed(RaTreeStep::kWrite, path);
++        if (!err) err = putAt(dfd, name, text, old, false, true, was);
++        if (err != ECANCELED) break;
++    }
++    run->add(path, err, true);
++}
++
++// dfd is closed. dir: its path.
++void rewriteTreeAt(int dfd, const std::string& dir, int depth, TreeRun* run) {
 +    DIR* d = fdopendir(dfd);
 +    if (!d) {
++        run->unread(dir, errno, nullptr);
 +        close(dfd);
 +        return;
 +    }
-+    while (dirent* e = readdir(d)) {
-+        if (e->d_name[0] == '.') continue;
++    for (;;) {
++        errno = 0;
++        const dirent* e = readdir(d);
++        if (!e) {   // the end, or a listing that broke off: what follows in the folder is not known
++            int err = errno;
++            if (!err) err = run->failed(RaTreeStep::kListed, dir);
++            if (err) run->unread(dir, err, nullptr);
++            break;
++        }
++        const std::string name = e->d_name, path = dir + "/" + name;
++        // A game's own file may start with a dot (".hack - Infection Part 1 (USA).cfg"); "._" is what a Mac leaves.
++        if (name == "." || name == ".." || name.compare(0, 2, "._") == 0) continue;
 +        struct stat st;
-+        if (fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
++        if (fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
++            run->unread(path, errno, nullptr);
++            continue;
++        }
 +        if (S_ISDIR(st.st_mode)) {
-+            if (depth >= kRaMaxTreeDepth) continue;
++            if (name[0] == '.' || depth >= kRaMaxTreeDepth) continue;
 +            const int sub = openat(dirfd(d), e->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-+            if (sub >= 0) rewriteTreeAt(sub, map, depth + 1);
++            if (sub >= 0) rewriteTreeAt(sub, path, depth + 1, run);
++            else run->unread(path, errno, nullptr);
 +            continue;
 +        }
 +        if (!S_ISREG(st.st_mode)) continue;   // never written through a link
 +        const bool playlist = extIs(e->d_name, {".lpl"});
 +        if (playlist || extIs(e->d_name, {".cfg", ".opt", ".slangp", ".glslp", ".cgp"}))
-+            editAt(dirfd(d), e->d_name, [&](std::string* t) { return rewriteText(t, map, nullptr, playlist); }, false);
++            rewriteTreeFile(dirfd(d), name, path, st, playlist, run);
 +    }
 +    closedir(d);
 +}
@@ -7368,7 +7453,7 @@ index 00000000000..28efaa14b80
 +
 +int raEditFile(const std::string& path, const std::function<bool(std::string*)>& edit) {
 +    std::string name;
-+    const int dfd = openParent(path, &name);
++    const int dfd = openParentToWrite(path, &name);
 +    if (dfd < 0) return errno;
 +    const int err = editAt(dfd, name, edit, false);
 +    close(dfd);
@@ -7378,7 +7463,7 @@ index 00000000000..28efaa14b80
 +int raReplaceFile(const std::string& path, const std::string& text,
 +                  const std::function<bool(bool exists, const std::string& current)>& may, bool durable) {
 +    std::string name, cur;
-+    const int dfd = openParent(path, &name);
++    const int dfd = openParentToWrite(path, &name);
 +    if (dfd < 0) return errno;
 +    struct stat st;
 +    int err = readAt(dfd, name, &cur, &st);
@@ -7396,14 +7481,14 @@ index 00000000000..28efaa14b80
 +        if (fstat(dfd, &st) != 0) err = errno;
 +        st.st_mode = S_IFREG | 0660;
 +    }
-+    if (!err && (fresh || cur != text)) err = putAt(dfd, name, text, st, fresh, durable, &cur);
++    if (!err && (fresh || cur != text)) err = putAt(dfd, name, text, st, fresh, durable, cur);
 +    close(dfd);
 +    return err;
 +}
 +
 +int raRemoveFileIf(const std::string& path, const std::function<bool(const std::string& current)>& may) {
 +    std::string name, cur;
-+    const int dfd = openParent(path, &name);
++    const int dfd = openParentToWrite(path, &name);
 +    if (dfd < 0) return errno;
 +    struct stat st;
 +    int err = readAt(dfd, name, &cur, &st);
@@ -7415,7 +7500,7 @@ index 00000000000..28efaa14b80
 +
 +int raMakeDirLike(const std::string& path) {
 +    std::string name;
-+    const int pfd = openParent(path, &name);
++    const int pfd = openParentToWrite(path, &name);
 +    if (pfd < 0) return errno;
 +    struct stat parent, now;
 +    int err = 0;
@@ -7448,7 +7533,7 @@ index 00000000000..28efaa14b80
 +int raRewriteFileEx(const std::string& path, const PathMap& map, const PathMap* forceKeys, bool create) {
 +    RaConfigLock lock;
 +    std::string name;
-+    const int dfd = openParent(path, &name);
++    const int dfd = openParentToWrite(path, &name);
 +    if (dfd < 0) return errno;
 +    const int err = editAt(dfd, name, [&](std::string* t) { return rewriteText(t, map, forceKeys, false); }, create);
 +    close(dfd);
@@ -7459,10 +7544,71 @@ index 00000000000..28efaa14b80
 +    return raRewriteFileEx(path, map, forceKeys) == 0;
 +}
 +
-+void raRewriteTree(const std::string& dir, const PathMap& map) {
++int raRewriteTree(const std::string& dir, const PathMap& map, std::vector<std::string>* left, const std::string& from,
++                  const RaTreeFail& fail) {
++    if (left) left->clear();
++    TreeRun run{map, fail, dir, from, left, 0};
 +    RaConfigLock lock;
 +    const int dfd = open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-+    if (dfd >= 0) rewriteTreeAt(dfd, map, 0);
++    if (dfd >= 0) rewriteTreeAt(dfd, dir, 0, &run);
++    else run.unread(dir, errno, nullptr);
++    return run.err;
++}
++
++std::string raJoin(const std::vector<std::string>& v) {
++    std::string out;
++    for (size_t i = 0; i < v.size() && i < 8; i++) out += (i ? ", " : "") + v[i];
++    if (v.size() > 8) out += ", ...";
++    return out;
++}
++
++bool raRewriteMoved(const RaFolderMove& m, std::vector<std::string>* notes, const RaTreeFail& fail) {
++    const PathMap map = raPrefixMap(m.from, m.to);
++    const PathMap keys = raMoveKeys(m.from, m.to);
++    const std::string cfg = raCfgDir(m.to) + "/retroarch.cfg";
++    auto stale = [&](const std::string& f) {
++        std::vector<std::string> keysLeft;
++        const int err = raStaleKeysIn(f, map, &keys, &keysLeft);
++        if (err) notes->push_back("reading " + f + " back: " + strerror(err));
++        else if (!keysLeft.empty()) notes->push_back(f + " still names the old folders (" + raJoin(keysLeft) + ")");
++        return err || !keysLeft.empty();
++    };
++    // Per-core and per-game overrides, core options, shader presets, and playlists of content kept in
++    // RetroArch's folder.
++    auto trees = [&]() {
++        for (const char* part : {"/config", "/playlists"}) {
++            std::vector<std::string> left;
++            const int err = raRewriteTree(raPart(m.to, "") + part, map, &left, raPart(m.from, "") + part, fail);
++            if (!left.empty()) notes->push_back("not rewritten: " + raJoin(left));
++            if (err) return false;
++        }
++        return true;
++    };
++    // First, while nothing else has changed: on a full or failing card some would still name the old folders,
++    // whose files go after this (a game's saves among them), and the move is called off.
++    if (!m.inUse && !trees()) return false;
++    // The new location's config (made from the folder settings when RetroArch never had one), read
++    // back before anything else changes.
++    int err = raRewriteFileEx(cfg, map, &keys, true);
++    if (err) {
++        notes->push_back("rewriting " + cfg + ": " + strerror(err));
++        return false;   // the other configs keep the old folders too
++    }
++    if (stale(cfg)) return false;
++    // The default one, which RetroArch opens when started from its icon and other frontends pass. None
++    // yet is fine: RetroArch makes it on its first start and the heal (retroarchHealStart) points it.
++    if (!m.to.empty()) {
++        err = raRewriteFileEx(m.def, map, &keys);
++        if (err && err != ENOENT) {
++            notes->push_back("rewriting " + m.def + ": " + strerror(err));
++            return false;
++        }
++        if (!err && stale(m.def)) {
++            raRewriteFileEx(m.def, raPrefixMap(m.to, m.from), nullptr);   // the move is called off: back to the old folders
++            return false;
++        }
++    }
++    return !m.inUse || trees();
 +}
 +
 +std::vector<std::string> raStaleKeys(const std::string& text, const PathMap& map, const PathMap* forceKeys) {
@@ -7721,10 +7867,14 @@ index 00000000000..28efaa14b80
 +        std::string name, text;
 +        struct stat st;
 +        const int dfd = openParent(cfg, &name);
-+        if (dfd < 0) continue;
-+        const int err = readAt(dfd, name, &text, &st);
-+        close(dfd);
-+        if (err) continue;   // no config yet: RetroArch's own folder settings are its defaults
++        const int err = dfd < 0 ? errno : readAt(dfd, name, &text, &st);
++        if (dfd >= 0) close(dfd);
++        if (err) {   // none yet: RetroArch's own folder settings are its defaults
++            // One that is there and cannot be read (a card pulled out just now) may name another folder:
++            // nothing is written or recorded without it.
++            if (err != ENOENT && err != ENOTDIR) return MameMigrated::kFailed;
++            continue;
++        }
 +        const std::string opt = mameOptFor(text, m.defaultDir, m.raw);
 +        if (std::find(opts.begin(), opts.end(), opt) == opts.end()) opts.push_back(opt);
 +    }
@@ -8142,10 +8292,10 @@ index 00000000000..28efaa14b80
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h
 new file mode 100644
-index 00000000000..6db9d773a4a
+index 00000000000..8c8ab920532
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoRaConfig.h
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,305 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -8200,11 +8350,27 @@ index 00000000000..6db9d773a4a
 +// any letter case (storage is case-insensitive), and is written in the /storage form apps use.
 +// The file keeps its owner, group and mode. 0 (also when nothing changed), or the errno: ENOENT for
 +// a missing file (created from forceKeys alone when `create`), ELOOP for a link in the file's place
-+// or its folder's, EINVAL for anything but a file, EFBIG for one over 16 MiB.
++// or its folder's, EINVAL for anything but a file, EFBIG for one over 16 MiB, ECANCELED when the file
++// changed while the new one was written (RetroArch saved it) or went: it stays as saved. ELOOP too for a path
++// that leads into Nano's own places (NanoSharedFiles.h), here and for all that write, make or remove below.
 +int raRewriteFileEx(const std::string& path, const PathMap& map, const PathMap* forceKeys, bool create = false);
 +bool raRewriteFile(const std::string& path, const PathMap& map, const PathMap* forceKeys);
-+// Every config, preset, core options file and playlist (its content paths) under dir.
-+void raRewriteTree(const std::string& dir, const PathMap& map);
++// For tests: asked before each step of raRewriteTree on a file or folder; the errno it returns makes the
++// step fail (0: it goes on).
++enum class RaTreeStep : uint8_t {
++    kListed,   // the end of a folder's listing
++    kRead,     // a file is read
++    kWrite,    // its new text is put in its place
++};
++using RaTreeFail = std::function<int(RaTreeStep step, const std::string& path)>;
++// Every config, preset, core options file and playlist (its content paths) under dir. 0, or the errno when
++// the drive is full or fails, or a file was saved again each time it was rewritten (ECANCELED): it may still
++// name the old folder, so the caller must not go on as if all had moved. *left (when given) gets every file
++// or folder that stays as it was, with the reason. These are no error: a file that could never be rewritten
++// (over 16 MiB), and one that cannot be read and did not come from `from`, the folder dir was copied from
++// (not there, or a file of another size there). Without `from` every one that cannot be read is an error.
++int raRewriteTree(const std::string& dir, const PathMap& map, std::vector<std::string>* left = nullptr,
++                  const std::string& from = std::string(), const RaTreeFail& fail = nullptr);
 +// The keys of a config that still name a folder the map moves, and (forceKeys) the folder settings
 +// that are missing, empty or "default". Empty once raRewriteFileEx has run with the same arguments.
 +std::vector<std::string> raStaleKeys(const std::string& text, const PathMap& map, const PathMap* forceKeys);
@@ -8214,6 +8380,19 @@ index 00000000000..6db9d773a4a
 +// not read it saved RetroArch's defaults there, say) pointed at `dir` again. 0 or the errno; *fixed
 +// gets the keys that were stale.
 +int raHealConfig(const std::string& path, const std::string& dir, std::vector<std::string>* fixed);
++// The first few, for a log line.
++std::string raJoin(const std::vector<std::string>& v);
++// RetroArch's folder copied from one place to another ("": its defaults), before the originals go.
++struct RaFolderMove {
++    std::string from, to;
++    std::string def;      // RetroArch's default config
++    bool inUse = false;   // RetroArch uses `to` already (Overwrite on SD Card, files that join it later)
++};
++// Points everything of RetroArch's at `to`: the trees of overrides, presets and playlists, the config there and
++// the default one. false: not all could be, and the move must not go on. The trees come first, so that then
++// nothing else has changed; with inUse the configs do, as RetroArch goes on with them whatever this returns.
++// *notes gets lines for the log.
++bool raRewriteMoved(const RaFolderMove& m, std::vector<std::string>* notes, const RaTreeFail& fail = nullptr);
 +// A setting's line, as RetroArch's own reader takes it (libretro-common's config_file.c): blanks before the
 +// key, the value in quotes up to the next quote or without them up to the next blank or #, what follows it
 +// ignored. A line that starts with # is a comment, but for #reference and #include, which name a file: their
@@ -8334,7 +8513,8 @@ index 00000000000..6db9d773a4a
 +};
 +// The migration on MAME/MAME.opt in the config folder of the default config and of the launch
 +// config (on the card when RetroArch's folder is there), through raEditFile; recorded in the
-+// sidecar once at least one file was there and none failed. A per-game or folder .opt is never
++// sidecar once at least one file was there and none failed. With a config that is there but cannot be
++// read (it may name another folder) nothing is written (kFailed). A per-game or folder .opt is never
 +// touched. The caller holds kRaConfigLock.
 +MameMigrated migrateMameProfiles(const MameMigration& m, std::vector<std::string>* changed);
 +
