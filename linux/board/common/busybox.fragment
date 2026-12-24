@@ -57,6 +57,10 @@ CONFIG_FSYNC=y
 # S00base: Restore Default Settings clears the mount points' immutable flag.
 CONFIG_CHATTR=y
 
+# portmaster-prepare: "tar cf - . | tar xf -" copies PortMaster to its folder.
+CONFIG_TAR=y
+CONFIG_FEATURE_TAR_CREATE=y
+
 # D60firstboot reads the old library's exFAT boot sector and root directory
 # ("dd if=DISK bs=512 skip=N count=M", "od -A n -t u1 -v -j OFF -N LEN";
 # od's -A, -t, -j and -N need the full od, CONFIG_DESKTOP).

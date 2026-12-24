@@ -7,6 +7,8 @@ folder in place of /usr/share/thimsy/portmaster, /usr/lib/thimsy/portmaster and 
     the image's release (.thimsy-pin) changes; what the ports added there stays;
   * a copy that was cut is made again at the next start, though the pin (one of the files copied)
     is already there: .thimsy-copying marks it, and goes only after the sync;
+  * a file that PortMaster (start) or a port (run-port) cannot do without, gone or empty, is put
+    back alone, so that a card with no room never costs a port that is whole;
   * gptokeyb, gptokeyb2, libinterpose and 7-Zip are links to the image's own builds, made at every
     start, and left out when the image lacks one;
   * mod_Thimsy.txt, Thimsy's platform file (CFW_NAME is Thimsy from /etc/os-release, research
@@ -187,6 +189,99 @@ class PortMasterScripts(unittest.TestCase):
         self.assertFalse((self.control / ".thimsy-copying").exists())
         self.assertTrue((self.control / "gptokeyb").is_symlink())
         self.assertEqual(self.syncs(), ["marked"])
+
+    def test_a_missing_or_empty_program_is_put_back(self) -> None:
+        # The release is right and a file nothing starts without is not: deleted by hand, or
+        # PortMaster's own update cut by a power cut.
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        (self.control / "libs").mkdir()
+        (self.control / "libs" / "a-port.squashfs").write_text("runtime")
+        for name, breaks in (("PortMaster.sh", Path.unlink),
+                             ("control.txt", lambda p: p.write_text(""))):
+            with self.subTest(name):
+                breaks(self.control / name)
+                r = self.run_script("start", "--prepare")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual((self.control / name).read_text(),
+                                 (self.share / "PortMaster" / name).read_text())
+                self.assertFalse((self.control / ".thimsy-copying").exists())
+        self.assertEqual((self.control / "libs" / "a-port.squashfs").read_text(), "runtime")
+
+    def test_mending_puts_back_only_what_is_missing(self) -> None:
+        # An update cut by a power cut empties more than one file; what is there, updated from
+        # PortMaster's own menu, stays.
+        (self.share / "PortMaster" / "utils").mkdir()
+        (self.share / "PortMaster" / "utils" / "pm_launch.txt").write_text("launch\n")
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        (self.control / "control.txt").write_text("updated\n")
+        (self.control / "PortMaster.sh").write_text("")
+        shutil.rmtree(self.control / "utils")
+        r = self.run_script("start", "--prepare")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.control / "PortMaster.sh").read_text(),
+                         (self.share / "PortMaster" / "PortMaster.sh").read_text())
+        self.assertEqual((self.control / "utils" / "pm_launch.txt").read_text(), "launch\n")
+        self.assertEqual((self.control / "control.txt").read_text(), "updated\n")
+        self.assertEqual(list(self.control.glob(".thimsy-mend*")), [])
+
+    def no_room(self) -> str:
+        """A folder for PATH whose cp and extracting tar find no room, each leaving a cut file."""
+        fake = self.root / "noroom"
+        fake.mkdir()
+        (fake / "cp").write_text("#!/bin/sh\nfor to; do :; done\n: > \"$to\"\n"
+                                 "echo 'cp: No space left on device' >&2\nexit 1\n")
+        (fake / "tar").write_text("#!/bin/sh\n[ \"$1\" = xf ] || exec \"%s\" \"$@\"\n"
+                                  ": > control.txt\ncat > /dev/null\n"
+                                  "echo 'tar: No space left on device' >&2\nexit 1\n" % shutil.which("tar"))
+        for n in ("cp", "tar"):
+            os.chmod(fake / n, 0o755)
+        return str(fake)
+
+    def test_a_port_starts_without_portmasters_program(self) -> None:
+        # PortMaster's own update ran out of room: PortMaster.sh is empty, control.txt is good. A
+        # port never runs PortMaster.sh, so it starts, also after PortMaster itself could not.
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        port = self.storage / "ports" / "Game.sh"
+        port.write_text("echo the port runs\n")
+        (self.control / "PortMaster.sh").write_text("")
+        full = self.no_room()
+        r = self.run_script("run-port", str(port), path=full)
+        self.assertEqual((r.returncode, r.stdout), (0, "the port runs\n"), r.stderr)
+        r = self.run_script("start", path=full)
+        self.assertEqual((r.returncode, r.stdout), (1, ""), r.stderr)
+        self.assertIn("cannot put", r.stderr)
+        self.assertEqual((self.control / "control.txt").read_text(), "echo control 1\n")
+        self.assertEqual(list(self.control.glob(".thimsy-mend*")), [])
+        r = self.run_script("run-port", str(port), path=full)
+        self.assertEqual((r.returncode, r.stdout), (0, "the port runs\n"), r.stderr)
+        # Room again: PortMaster mends itself.
+        r = self.run_script("start", "--prepare")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertGreater((self.control / "PortMaster.sh").stat().st_size, 0)
+
+    def test_a_port_needs_control_txt(self) -> None:
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        port = self.storage / "ports" / "Game.sh"
+        port.write_text("echo the port runs\n")
+        (self.control / "control.txt").unlink()
+        r = self.run_script("run-port", str(port), path=self.no_room())
+        self.assertEqual((r.returncode, r.stdout), (1, ""), r.stderr)
+        r = self.run_script("run-port", str(port))
+        self.assertEqual((r.returncode, r.stdout), (0, "the port runs\n"), r.stderr)
+        self.assertEqual((self.control / "control.txt").read_text(), "echo control 1\n")
+
+    def test_a_full_card_still_starts_what_is_ready(self) -> None:
+        # Nothing has to be written when the folder is ready, so a cp that finds no room is not
+        # a reason to refuse every port.
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        fake = self.root / "fakebin"
+        fake.mkdir()
+        (fake / "cp").write_text("#!/bin/sh\necho 'cp: No space left on device' >&2\nexit 1\n")
+        os.chmod(fake / "cp", 0o755)
+        r = self.run_script("start", "--prepare", path=str(fake))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.control / "mod_Thimsy.txt").read_text(),
+                         (PKG / "mod_Thimsy.txt").read_text())
 
     def test_a_failed_writer_fails_the_copy(self) -> None:
         # The archive's writer fails and its reader sees only an end: the copy does not count.
@@ -512,8 +607,8 @@ class GamelistMerge(unittest.TestCase):
 
     def merge(self):
         import subprocess as sp
-        return sp.run(["python3", str(PKG / "gamelist-merge.py"), str(self.ports)],
-                      capture_output=True, text=True)
+        return sp.run([sys.executable, str(PKG / "gamelist-merge.py"), str(self.ports)],
+                      capture_output=True, text=True, timeout=30)
 
     def games(self):
         import xml.etree.ElementTree as ET
@@ -541,6 +636,65 @@ class GamelistMerge(unittest.TestCase):
         self.assertEqual(game.findtext("name"), "Celeste Classic")
         self.assertEqual(game.findtext("favorite"), "true")
         self.assertEqual(game.findtext("playcount"), "7")
+
+    def test_an_entry_whose_script_is_gone_is_kept(self) -> None:
+        # A port taken off for a while: what the player marked is there when it comes back.
+        (self.ports / "gamelist.xml").write_text(
+            "<gameList><game><path>./Gone.sh</path><name>My Name</name>"
+            "<favorite>true</favorite><playcount>7</playcount></game></gameList>")
+        self.assertEqual(self.merge().returncode, 0)
+        games = self.games()
+        self.assertEqual(list(games), ["./Gone.sh", "./Bare.sh", "./Celeste.sh"])
+        self.assertEqual({el.tag: el.text for el in games["./Gone.sh"]},
+                         {"path": "./Gone.sh", "name": "My Name", "favorite": "true", "playcount": "7"})
+
+    def test_a_port_with_several_scripts_gives_each_its_own_game(self) -> None:
+        # The folder has one script's name, and another script's game comes first in its file.
+        for script in ("Quake 2.sh", "The Reckoning.sh", "Ground Zero.sh"):
+            (self.ports / script).write_text("#!/bin/bash\n")
+        (self.ports / "quake2").mkdir()
+        (self.ports / "quake2" / "gameinfo.xml").write_text(
+            "<gameList>"
+            "<game><path>./The Reckoning.sh</path><name>Quake II: The Reckoning</name></game>"
+            "<game><path>./Quake 2.sh</path><name>Quake II</name><genre>Shooter</genre></game>"
+            "</gameList>")
+        self.assertEqual(self.merge().returncode, 0)
+        games = self.games()
+        self.assertEqual(games["./Quake 2.sh"].findtext("name"), "Quake II")
+        self.assertEqual(games["./Quake 2.sh"].findtext("genre"), "Shooter")
+        self.assertEqual(games["./The Reckoning.sh"].findtext("name"), "Quake II: The Reckoning")
+        self.assertEqual(games["./Ground Zero.sh"].findtext("name"), "Ground Zero")
+        # A script the file does not name gets no other script's name, though its folder matches.
+        (self.ports / "quake2" / "gameinfo.xml").write_text(
+            "<gameList><game><path>./A.sh</path><name>A</name></game>"
+            "<game><path>./B.sh</path><name>B</name></game></gameList>")
+        (self.ports / "gamelist.xml").unlink()
+        self.assertEqual(self.merge().returncode, 0)
+        self.assertEqual(self.games()["./Quake 2.sh"].findtext("name"), "Quake 2")
+
+    @unittest.skipUnless(sys.platform == "linux", "needs file names of any bytes")
+    def test_a_name_xml_cannot_hold_does_not_spoil_the_list(self) -> None:
+        # Latin-1 from an old FTP server, and a control character: written as they are, the list
+        # could not be read again and no later port would get into it.
+        for name in (b"Pok\xe9mon.sh", b"Bell\x07.sh"):
+            with open(os.path.join(os.fsencode(self.ports), name), "wb"):
+                pass
+        # A folder's name comes into the list with a cover spelled against the folder.
+        folder = os.path.join(os.fsencode(self.ports), b"caf\xe9")
+        os.mkdir(folder)
+        with open(os.path.join(folder, b"cover.png"), "wb"):
+            pass
+        with open(os.path.join(folder, b"gameinfo.xml"), "wb") as f:
+            f.write(b"<game><path>./Bare.sh</path><name>Bare Bones</name><image>./cover.png</image></game>")
+        r = self.merge()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stderr.count("left out"), 2, r.stderr)
+        self.assertEqual(self.games()["./Bare.sh"].findtext("name"), "Bare Bones")
+        self.assertIsNone(self.games()["./Bare.sh"].find("image"))
+        self.assertEqual(list(self.games()), ["./Bare.sh", "./Celeste.sh"])
+        (self.ports / "Later.sh").write_text("#!/bin/bash\n")
+        self.assertEqual(self.merge().returncode, 0)
+        self.assertIn("./Later.sh", self.games())
 
     def test_a_broken_gameinfo_still_lists_its_port(self) -> None:
         (self.ports / "celeste" / "gameinfo.xml").write_text("<game><name>Cel")
@@ -631,8 +785,8 @@ class GamelistMerge(unittest.TestCase):
 
     def test_too_many_arguments_prints_the_usage(self) -> None:
         import subprocess as sp
-        r = sp.run(["python3", str(PKG / "gamelist-merge.py"), str(self.ports), "extra"],
-                   capture_output=True, text=True)
+        r = sp.run([sys.executable, str(PKG / "gamelist-merge.py"), str(self.ports), "extra"],
+                   capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 2)
         self.assertIn("Usage: gamelist-merge.py", r.stderr)
         self.assertFalse((self.ports / "gamelist.xml").exists())
