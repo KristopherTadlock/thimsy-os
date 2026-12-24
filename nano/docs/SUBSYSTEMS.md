@@ -54,6 +54,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 ## Media library + playback
 
 - `NanoMenuMusic.cpp`, `NanoMenuMedia.cpp` — music library + generic async media scanner.
+- `NanoM3u.h`, `NanoM3uFile.h` — a music playlist that is the player's `.m3u` file, read and changed.
 - `NanoMenuMusicCanyon.cpp` / `.h`, `NanoMenuMusicGlobe.cpp` / `.h`,
   `NanoMenuMusicGlobeScenes.h` — music visualizers.
 - `NanoCanyonGround.h` — how wide Canyon's ground is and how it moves while landscapes fade.

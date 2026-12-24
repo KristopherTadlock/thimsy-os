@@ -651,6 +651,17 @@
     "nano:NanoKeepRule.h"
    ]
   },
+  "NanoM3u.h": {
+   "includes": [
+    "nano:platform/seams/StorageNames.h"
+   ]
+  },
+  "NanoM3uFile.h": {
+   "includes": [
+    "nano:NanoM3u.h",
+    "nano:NanoSharedFiles.h"
+   ]
+  },
   "NanoM64Library.cpp": {
    "includes": [
     "lib:zlib:zlib.h",
@@ -789,6 +800,7 @@
     "nano:NanoHudPark.h",
     "nano:NanoJson.h",
     "nano:NanoLaunchGuard.h",
+    "nano:NanoM3u.h",
     "nano:NanoMenuRowRules.h",
     "nano:NanoMenuSettingsTree.h",
     "nano:NanoMonitorMode.h",
@@ -1094,6 +1106,7 @@
     "nano:NanoAtomicFile.h",
     "nano:NanoI18n.h",
     "nano:NanoJson.h",
+    "nano:NanoM3uFile.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuMusicCanyon.h",
@@ -6413,6 +6426,14 @@
     "nano:NanoLowMem.h"
    ]
   },
+  "test/unit/NanoM3u_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoM3u.h",
+    "nano:NanoM3uFile.h",
+    "nano:test/unit/nano_test_fs.h"
+   ]
+  },
   "test/unit/NanoM64Library_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10461,6 +10482,12 @@
    "needs": {}
   },
   "test/unit/NanoLowMem_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoM3u_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

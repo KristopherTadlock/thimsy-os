@@ -2230,6 +2230,8 @@
  "This permanently deletes 1 photo from storage.": "Detta tar permanent bort 1 foto från lagringen.",
  "This permanently deletes the photo from storage.": "Detta tar permanent bort fotot från lagringen.",
  "This permanently deletes the video file from storage.": "Detta tar permanent bort videofilen från lagringen.",
+ "The playlist file could not be changed. Nano keeps your changes.": "Spellistans fil kunde inte ändras. Nano behåller dina ändringar.",
+ "This deletes the playlist and its file %s. Your music files are not deleted.": "Detta tar bort spellistan och dess fil %s. Dina musikfiler tas inte bort.",
  "This removes the playlist. Your music files are not deleted.": "Detta tar bort spellistan. Dina musikfiler tas inte bort.",
  "This removes the playlist. Your photo files are not deleted.": "Detta tar bort spellistan. Dina fotofiler tas inte bort.",
  "This removes the playlist. Your video files are not deleted.": "Detta tar bort spellistan. Dina videofiler tas inte bort.",

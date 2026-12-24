@@ -64,8 +64,18 @@ reload, mirror `nano_systems.json`):
 { "version":1,
   "folders":[ "<abs path>" ],
   "tracks":[ {"file","n","a","st","dur","codec","album","mtime","track"} ],
-  "playlists":[ {"name","files":[ "<file>" ]} ] }
+  "playlists":[ {"name","files":[ "<file>" ],"m3u","m3uChanges":[ {"kind","file","other","dir"} ]} ] }
 ```
+The library is written on a thread of its own (`musicWriterPost`), the newest state last; `~NanoMenu`
+waits up to 3 s for it.
+
+A playlist with `"m3u"` is the player's own `.m3u`/`.m3u8` file, read at each scan. A song added,
+removed or moved in Nano is changed in that file (`NanoM3u.h`, `NanoM3uFile.h`): only its entry and the
+`#EXTINF` / `#EXTVLCOPT` lines about it, in the file as it is at that moment, written beside it and
+renamed. `"m3uChanges"` holds the changes the file does not have yet. When it cannot be written (a
+read-only card or share) they stay there, the player is told once, each scan lays them over the file's
+list, and the next change or scan tries to write them again. Deleting such a playlist deletes the file;
+the question names it.
 
 ## Lazy-load
 - Nothing at boot. `musicEnsureLoaded()` (guarded) runs on first Music entry: parse

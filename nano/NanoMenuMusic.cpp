@@ -24,6 +24,7 @@
 
 #include "NanoMenu.h"
 #include "NanoAtomicFile.h"
+#include "NanoM3uFile.h"      // the player's .m3u playlists, read and changed
 #include "NanoPhotoRules.h"   // file times in JSON, ages on mEffectTime
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuPS3.h"
@@ -100,16 +101,19 @@ static std::string stripExt(const std::string& name) {
 // nano_music.json persistence (mirrors nano_systems.json: atomic write, mtime
 // cross-process reload).
 // ---------------------------------------------------------------------------
-int64_t NanoMenu::musicConfigStamp() const {
+static const char* const kMusicLibraryFile = "/data/system/nano_music.json";
+
+static int64_t musicLibraryStamp() {
     struct stat st;
-    if (stat("/data/system/nano_music.json", &st) != 0) return -1;
+    if (stat(kMusicLibraryFile, &st) != 0) return -1;
     return (int64_t)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
 }
 
+int64_t NanoMenu::musicConfigStamp() const { return musicLibraryStamp(); }
+
 bool NanoMenu::loadMusicConfig() {
-    const char* path = "/data/system/nano_music.json";
     mMusicCfgLoadErr = false;
-    int fd = open(path, O_RDONLY);
+    int fd = open(kMusicLibraryFile, O_RDONLY);
     if (fd < 0) {   // absent: clean start, safe to save; there but not readable: never written over
         mMusicCfgStamp = -1;
         mMusicCfgLoadErr = errno != ENOENT;
@@ -186,6 +190,19 @@ bool NanoMenu::loadMusicConfig() {
             if (const njson::Value* fs = p.find("files"); fs && fs->isArray())
                 for (const auto& f : fs->arr) if (f.isString()) pl.files.push_back(f.str);
             pl.m3uPath = p.getString("m3u");
+            if (const njson::Value* es = p.find("m3uChanges"); es && es->isArray() && !pl.m3uPath.empty())
+                for (const auto& e : es->arr) {
+                    const int kind = e.isObject() ? e.getInt("kind", -1) : -1;
+                    if (kind < 0 || kind > (int)nanom3u::Edit::Kind::Move) continue;
+                    nanom3u::Edit ed;
+                    ed.kind = (nanom3u::Edit::Kind)kind;
+                    ed.file = e.getString("file");
+                    ed.other = e.getString("other");
+                    ed.dir = e.getInt("dir", 0);
+                    ed.seq = ++mMusicEditSeq;
+                    pl.unsaved.push_back(std::move(ed));
+                }
+            pl.saveTold = !pl.unsaved.empty();
             mMusicPlaylists.push_back(std::move(pl));
         }
     ALOGI("NanoMenu: loaded music library (%zu folders, %zu tracks, %zu playlists)",
@@ -194,20 +211,14 @@ bool NanoMenu::loadMusicConfig() {
     return true;
 }
 
-void NanoMenu::saveMusicConfig() {
-    // Never clobber good on-disk data if the last load failed (see saveScrapeIndex).
-    if (mMusicCfgLoadErr) {
-        ALOGW("NanoMenu: NOT saving nano_music.json - prior load failed (avoiding data loss)");
-        photoShowBanner(trDyn("Save failed"));
-        return;
-    }
+std::string NanoMenu::musicLibraryText(const MusicLibrary& lib) {
     njson::Value root = njson::Value::makeObject();
     root.set("version") = njson::Value::makeNumber(kMusicMetaVersion);
     njson::Value folders = njson::Value::makeArray();
-    for (const auto& f : mMusicFolders) folders.arr.push_back(njson::Value::makeString(f));
+    for (const auto& f : lib.folders) folders.arr.push_back(njson::Value::makeString(f));
     root.set("folders") = std::move(folders);
     njson::Value tracks = njson::Value::makeArray();
-    for (const auto& t : mMusicTracks) {
+    for (const auto& t : lib.tracks) {
         njson::Value v = njson::Value::makeObject();
         v.set("file") = njson::Value::makeString(t.file);
         v.set("n") = njson::Value::makeString(t.title);
@@ -222,29 +233,87 @@ void NanoMenu::saveMusicConfig() {
     }
     root.set("tracks") = std::move(tracks);
     njson::Value pls = njson::Value::makeArray();
-    for (const auto& p : mMusicPlaylists) {
+    for (const auto& p : lib.playlists) {
         njson::Value v = njson::Value::makeObject();
         v.set("name") = njson::Value::makeString(p.name);
         njson::Value fs = njson::Value::makeArray();
         for (const auto& f : p.files) fs.arr.push_back(njson::Value::makeString(f));
         v.set("files") = std::move(fs);
         if (!p.m3uPath.empty()) v.set("m3u") = njson::Value::makeString(p.m3uPath);
+        if (!p.unsaved.empty()) {
+            njson::Value es = njson::Value::makeArray();
+            for (const auto& e : p.unsaved) {
+                njson::Value c = njson::Value::makeObject();
+                c.set("kind") = njson::Value::makeNumber((int)e.kind);
+                c.set("file") = njson::Value::makeString(e.file);
+                if (e.kind == nanom3u::Edit::Kind::Move) {
+                    c.set("other") = njson::Value::makeString(e.other);
+                    c.set("dir") = njson::Value::makeNumber(e.dir);
+                }
+                es.arr.push_back(std::move(c));
+            }
+            v.set("m3uChanges") = std::move(es);
+        }
         pls.arr.push_back(std::move(v));
     }
     root.set("playlists") = std::move(pls);
-    std::string text = njson::serialize(root, true);
+    return njson::serialize(root, true);
+}
 
-    const char* path = "/data/system/nano_music.json";
-    if (!atomicfile::writeFile(path, text)) {
-        ALOGW("NanoMenu: cannot write %s (errno %d)", path, errno);
+void NanoMenu::musicWriterPost(nanost::Worker<int>::Change write, nanost::Worker<int>::Then then) {
+    if (!mMusicWriter) {
+        // It has nothing to read; after each write it wakes the frame that tells the outcome.
+        mMusicWriter = std::make_unique<nanost::Worker<int>>(
+            [](int&, const std::function<bool()>&) { FrameFlag::wake(); },
+            std::chrono::hours(24), [] { nanoThreadNormalPriority(); });
+    }
+    mMusicWriter->post(std::move(write), std::move(then));
+}
+
+void NanoMenu::musicWriterFinish() {
+    if (!mMusicWriter) return;
+    mMusicWriter->stop();
+    if (!mMusicWriter->waitEnded(3000)) ALOGW("NanoMenu: the music library is still being written; leaving it");
+}
+
+// The library is copied here and made into text and written on the writer's thread: with thousands of
+// tracks that takes long enough to be seen. Only the newest copy is written.
+void NanoMenu::saveMusicConfig() {
+    // Never clobber good on-disk data if the last load failed (see saveScrapeIndex).
+    if (mMusicCfgLoadErr) {
+        ALOGW("NanoMenu: NOT saving nano_music.json - prior load failed (avoiding data loss)");
         photoShowBanner(trDyn("Save failed"));
         return;
     }
-    (void)chown(path, 0, 0);
-    (void)chmod(path, 0644);
-    mMusicCfgVersion = kMusicMetaVersion;   // on-disk now matches the current parser
-    mMusicCfgStamp = musicConfigStamp();
-    ALOGD("NanoMenu: wrote nano_music.json (%zu tracks)", mMusicTracks.size());
+    auto copy = std::make_unique<MusicLibrary>(MusicLibrary{mMusicFolders, mMusicTracks, mMusicPlaylists});
+    {
+        std::lock_guard<std::mutex> lk(mMusicWrites->mu);
+        mMusicWrites->library = std::move(copy);
+    }
+    mMusicCfgVersion = kMusicMetaVersion;   // the file will match the current parser
+    auto stamp = std::make_shared<int64_t>(0);
+    musicWriterPost(
+        [writes = mMusicWrites, stamp](std::string&) {
+            std::unique_ptr<MusicLibrary> lib;
+            {
+                std::lock_guard<std::mutex> lk(writes->mu);
+                lib = std::move(writes->library);
+            }
+            if (!lib) return true;   // the turn before wrote this one's state
+            if (!atomicfile::writeFile(kMusicLibraryFile, musicLibraryText(*lib))) {
+                ALOGW("NanoMenu: cannot write %s (errno %d)", kMusicLibraryFile, errno);
+                return false;
+            }
+            (void)chown(kMusicLibraryFile, 0, 0);
+            (void)chmod(kMusicLibraryFile, 0644);
+            *stamp = musicLibraryStamp();
+            ALOGD("NanoMenu: wrote nano_music.json (%zu tracks)", lib->tracks.size());
+            return true;
+        },
+        [this, stamp](bool ok, const std::string&) {
+            if (!ok) mpShowMsg(trDyn("Save failed"), 1600.0f, 0);
+            else if (*stamp != 0) mMusicCfgStamp = *stamp;
+        });
 }
 
 // ---------------------------------------------------------------------------
@@ -311,34 +380,43 @@ static void scanDirRecursive(const std::string& dir,
     for (const auto& s : subdirs) scanDirRecursive(s, outFiles, depth + 1, outM3u);
 }
 
-// Parse an .m3u/.m3u8 into a playlist. Resolves each entry relative to the m3u's
-// directory (absolute paths kept as-is), keeps only entries that exist on disk and
-// are audio. Skips blank lines and #EXTM3U/#EXTINF comment lines.
+// Parse an .m3u/.m3u8 into a playlist, with the changes in out.unsaved that its file could not take.
+// Keeps only entries that exist on disk and are audio. False for a list without any (a game's discs,
+// streams), but not for an empty one: the player may have taken the last song out.
 bool NanoMenu::parseM3u(const std::string& m3uPath, NanoMenu::MusicPlaylist& out) {
-    FILE* f = fopen(m3uPath.c_str(), "rb");
-    if (!f) return false;
-    std::string dir = m3uPath.substr(0, m3uPath.rfind('/') + 1);
-    char line[4096];
-    while (fgets(line, sizeof(line), f)) {
-        std::string s(line);
-        // trim trailing CR/LF/space and leading space
-        while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ' || s.back() == '\t')) s.pop_back();
-        size_t b = s.find_first_not_of(" \t");
-        if (b == std::string::npos) continue;
-        s = s.substr(b);
-        if (s.empty() || s[0] == '#') continue;      // comment / directive
-        for (auto& c : s) if (c == '\\') c = '/';     // windows separators
-        std::string path = (s[0] == '/') ? s : (dir + s);
+    std::string text, real;
+    struct stat st = {};
+    if (nanom3u::readFile(m3uPath, &text, &st, &real) != 0) return false;
+    nanom3u::Playlist list(text, m3uPath);
+    for (const auto& e : out.unsaved) list.apply(e);
+    const std::vector<std::string> entries = list.entries();
+    for (const auto& path : entries) {
         std::string lower = path; for (auto& c : lower) if (c >= 'A' && c <= 'Z') c += 32;
         if (!isAudioExt(lower)) continue;
-        struct stat st;
         if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
         out.files.push_back(path);
     }
-    fclose(f);
     out.m3uPath = m3uPath;
     out.name = stripExt(baseName(m3uPath));
-    return !out.files.empty();
+    return !out.files.empty() || entries.empty();
+}
+
+// A track in the folder of an .m3u that lists it is shown by that playlist, not in its album too. Tracks
+// the playlist leaves out stay in their album, or they could not be reached at all. True when one changed.
+bool NanoMenu::musicHideInAlbums(std::vector<MusicTrack>& tracks, const std::vector<MusicPlaylist>& playlists) {
+    std::set<std::string> dirs, listed;
+    for (const auto& p : playlists) {
+        if (p.m3uPath.empty()) continue;
+        dirs.insert(parentDir(p.m3uPath));
+        listed.insert(p.files.begin(), p.files.end());
+    }
+    bool changed = false;
+    for (auto& t : tracks) {
+        const bool hide = listed.count(t.file) > 0 && dirs.count(parentDir(t.file)) > 0;
+        changed = changed || t.albumHidden != hide;
+        t.albumHidden = hide;
+    }
+    return changed;
 }
 
 // True when the imported music folders are actually reachable. External storage
@@ -367,6 +445,7 @@ bool NanoMenu::musicStorageReady() const {
 
 void NanoMenu::musicScanAsync() {
     if (mMusicScanRunning) { mMusicScanPending = true; return; }   // folders changed meanwhile: once more after it
+    if (mMusicM3uWrites > 0) { mMusicScanPending = true; return; }   // it reads the playlists being written
     if (!musicStorageReady()) {   // defer until external storage mounts (retried each frame)
         mMusicScanPending = true;
         ALOGI("NanoMenu: music scan deferred (storage not ready yet)");
@@ -374,10 +453,13 @@ void NanoMenu::musicScanAsync() {
     }
     mMusicScanPending = false;
     mMusicScanRunning = true;
+    mMusicScanEditSeq = mMusicEditSeq;
+    MusicM3uEdits unsaved;
+    for (const auto& p : mMusicPlaylists) if (!p.unsaved.empty()) unsaved[p.m3uPath] = p.unsaved;
     // On copies, so the worker never races the render thread. User folders + default media dirs.
     std::thread([this, running = mWorkerExit.enter(), folders = nanoMediaScanDirs(2, mMusicFolders),
-                 known = mMusicTracks, reprobe = mMusicCfgVersion < kMusicMetaVersion] {
-        musicScanThreadFunc(folders, known, reprobe);
+                 known = mMusicTracks, unsaved, reprobe = mMusicCfgVersion < kMusicMetaVersion] {
+        musicScanThreadFunc(folders, known, unsaved, reprobe);
     }).detach();
 }
 
@@ -391,7 +473,7 @@ void NanoMenu::musicRefresh() {
 }
 
 void NanoMenu::musicScanThreadFunc(const std::vector<std::string>& folders, const std::vector<MusicTrack>& cacheVec,
-                                   bool forceReprobe) {
+                                   const MusicM3uEdits& unsaved, bool forceReprobe) {
     // mtime cache: path -> existing track (carry metadata over if unchanged). When
     // the on-disk library predates the current metadata-parser version, drop the
     // cache so every track re-probes once and picks up the real container tags.
@@ -456,26 +538,17 @@ void NanoMenu::musicScanThreadFunc(const std::vector<std::string>& folders, cons
         if (tr.album.empty()) { tr.album = parentName(path); if (tr.album.empty()) tr.album = "Unknown Album"; }
         results.push_back(std::move(tr));
     }
-    // Parse .m3u/.m3u8 into playlists (regenerated each scan) and note their directories
-    // so the folder-fallback album is suppressed for those dirs (shown via the playlist).
+    // Parse .m3u/.m3u8 into playlists (regenerated each scan). What their albums show is worked out anew,
+    // as an .m3u may have been added or removed.
     std::sort(m3uFiles.begin(), m3uFiles.end());
     m3uFiles.erase(std::unique(m3uFiles.begin(), m3uFiles.end()), m3uFiles.end());
     std::vector<MusicPlaylist> m3uPlaylists;
-    std::set<std::string> m3uDirs, m3uTracks;
     for (const auto& mp : m3uFiles) {
         MusicPlaylist pl;
-        if (parseM3u(mp, pl)) {
-            m3uDirs.insert(mp.substr(0, mp.rfind('/') + 1));
-            m3uTracks.insert(pl.files.begin(), pl.files.end());
-            m3uPlaylists.push_back(std::move(pl));
-        }
+        if (const auto it = unsaved.find(mp); it != unsaved.end()) pl.unsaved = it->second;
+        if (parseM3u(mp, pl)) m3uPlaylists.push_back(std::move(pl));
     }
-    // Recompute albumHidden fresh each scan (an m3u may have been added or removed). Tracks its
-    // playlist leaves out stay in their album, or they could not be reached at all.
-    for (auto& tr : results) {
-        std::string d = tr.file.substr(0, tr.file.rfind('/') + 1);
-        tr.albumHidden = m3uDirs.count(d) > 0 && m3uTracks.count(tr.file) > 0;
-    }
+    musicHideInAlbums(results, m3uPlaylists);
     {
         std::lock_guard<std::mutex> lk(mMusicScanMutex);
         mMusicScanResults = std::move(results);
@@ -487,6 +560,7 @@ void NanoMenu::musicScanThreadFunc(const std::vector<std::string>& folders, cons
 }
 
 void NanoMenu::musicDrainScanResults() {
+    musicWriterTick();   // the home that draws no frame has no musicTick
     if (!mMusicScanReady) return;
     std::vector<MusicPlaylist> m3uPlaylists;
     {
@@ -497,12 +571,28 @@ void NanoMenu::musicDrainScanResults() {
         mMusicScanPlaylists.clear();
         mMusicScanReady = false;
     }
-    // Keep the user-created playlists; replace the m3u-derived ones with this scan's.
-    std::vector<MusicPlaylist> merged;
-    for (auto& p : mMusicPlaylists) if (p.m3uPath.empty()) merged.push_back(std::move(p));
-    for (auto& p : m3uPlaylists) merged.push_back(std::move(p));
+    // Keep the user-created playlists; replace the m3u-derived ones with this scan's, but for one the
+    // player changed while the scan ran, and one whose file is away (its card is out) with changes it
+    // could not take.
+    std::vector<MusicPlaylist> merged, before;
+    for (auto& p : mMusicPlaylists) (p.m3uPath.empty() ? merged : before).push_back(std::move(p));
+    bool kept = false;
+    for (auto& p : m3uPlaylists) {
+        const auto was = std::find_if(before.begin(), before.end(),
+                                      [&p](const MusicPlaylist& b) { return b.m3uPath == p.m3uPath; });
+        if (was != before.end()) {
+            if (was->editSeq > mMusicScanEditSeq) { p = std::move(*was); kept = true; }
+            else { p.unsaved = std::move(was->unsaved); p.saveTold = was->saveTold; }
+            before.erase(was);
+        }
+        merged.push_back(std::move(p));
+    }
+    for (auto& p : before)
+        if (!p.unsaved.empty() || p.editSeq > mMusicScanEditSeq) { merged.push_back(std::move(p)); kept = true; }
     mMusicPlaylists = std::move(merged);
+    if (kept) musicHideInAlbums(mMusicTracks, mMusicPlaylists);
     saveMusicConfig();
+    for (const auto& p : mMusicPlaylists) musicWriteM3u(p);   // once more: the card may take them now
     // Drop the resolved album art along with the library it belonged to. The cache stores "tried
     // and found nothing" as 0 so a missing cover is not re-searched every frame, but on a network
     // share that 0 may only mean the server was unreachable at that moment; without this a single
@@ -809,7 +899,84 @@ void NanoMenu::musicAddTrackToPlaylist(int plIdx, const std::string& file) {
     auto& files = mMusicPlaylists[plIdx].files;
     for (const auto& f : files) if (f == file) return;   // dedup
     files.push_back(file);
+    nanom3u::Edit e;
+    e.kind = nanom3u::Edit::Kind::Add;
+    e.file = file;
+    musicPlaylistEdited(plIdx, std::move(e));
+}
+
+// Saves a change just made to a playlist's files. One that comes from an .m3u is changed in that file too:
+// the change is kept in nano_music.json first, until the file has it.
+void NanoMenu::musicPlaylistEdited(int plIdx, nanom3u::Edit edit) {
+    MusicPlaylist& pl = mMusicPlaylists[plIdx];
+    if (!pl.m3uPath.empty()) {
+        const bool moved = edit.kind == nanom3u::Edit::Kind::Move;
+        edit.seq = pl.editSeq = ++mMusicEditSeq;
+        pl.unsaved.push_back(std::move(edit));
+        if (!moved && musicHideInAlbums(mMusicTracks, mMusicPlaylists)) mMusicCatsStale = true;
+    }
     saveMusicConfig();
+    musicWriteM3u(pl);
+}
+
+void NanoMenu::musicWriteM3u(const MusicPlaylist& pl) {
+    if (pl.unsaved.empty()) return;
+    const std::string path = pl.m3uPath;
+    {
+        std::lock_guard<std::mutex> lk(mMusicWrites->mu);
+        mMusicWrites->m3u[path] = pl.unsaved;
+    }
+    mMusicM3uWrites++;
+    musicWriterPost(
+        [writes = mMusicWrites, path](std::string&) {
+            std::vector<nanom3u::Edit> edits;
+            {
+                std::lock_guard<std::mutex> lk(writes->mu);
+                const auto it = writes->m3u.find(path);
+                if (it == writes->m3u.end()) return true;   // the turn before took them all
+                edits = std::move(it->second);
+                writes->m3u.erase(it);
+                const uint64_t in = writes->written[path];
+                edits.erase(std::remove_if(edits.begin(), edits.end(),
+                                           [in](const nanom3u::Edit& e) { return e.seq <= in; }), edits.end());
+            }
+            if (edits.empty()) return true;
+            const int err = nanom3u::writeEdits(path, edits);
+            if (err != 0) {
+                ALOGW("NanoMenu: cannot change the playlist %s: %s", path.c_str(), strerror(err));
+                return false;
+            }
+            std::lock_guard<std::mutex> lk(writes->mu);
+            writes->written[path] = edits.back().seq;
+            return true;
+        },
+        [this, path](bool ok, const std::string&) {
+            mMusicM3uWrites--;
+            musicM3uWritten(path, ok);
+        });
+}
+
+// The writer is through with a playlist's file. What it has now is no longer kept here; what it could not
+// take (a read-only card or share) stays, the player is told once, and the next change or scan tries again.
+void NanoMenu::musicM3uWritten(const std::string& m3uPath, bool ok) {
+    uint64_t in = 0;
+    {
+        std::lock_guard<std::mutex> lk(mMusicWrites->mu);
+        in = mMusicWrites->written[m3uPath];
+    }
+    for (auto& pl : mMusicPlaylists) {
+        if (pl.m3uPath != m3uPath) continue;
+        const size_t before = pl.unsaved.size();
+        pl.unsaved.erase(std::remove_if(pl.unsaved.begin(), pl.unsaved.end(),
+                                        [in](const nanom3u::Edit& e) { return e.seq <= in; }), pl.unsaved.end());
+        if (pl.unsaved.empty()) pl.saveTold = false;
+        if (!ok && !pl.saveTold) {
+            pl.saveTold = true;
+            mpShowMsg(trDyn("The playlist file could not be changed. Nano keeps your changes."), 2600.0f, 0);
+        }
+        if (pl.unsaved.size() != before) saveMusicConfig();
+        return;
+    }
 }
 
 void NanoMenu::musicDeletePlaylist(int plIdx) {
@@ -824,7 +991,15 @@ void NanoMenu::musicDeletePlaylist(int plIdx) {
         photoShowBanner(trDyn("Delete failed."));
         return;
     }
+    {
+        std::lock_guard<std::mutex> lk(mMusicWrites->mu);
+        mMusicWrites->m3u.erase(m3u);   // changes that wait for a file that is gone
+    }
     mMusicPlaylists.erase(mMusicPlaylists.begin() + plIdx);
+    if (!m3u.empty()) {
+        musicHideInAlbums(mMusicTracks, mMusicPlaylists);   // its songs are back in their albums
+        if (mMusicScanRunning) mMusicScanPending = true;    // that scan may have read the file before
+    }
     saveMusicConfig();
     mMusicCatsStale = true;   // rebuild the Music column (Playlists count) at the settled root
 }
@@ -837,12 +1012,15 @@ bool NanoMenu::musicRemoveFile(const std::string& path) {
 }
 
 // Remove one track (matched by file path) from a playlist. Non-destructive: the audio file is
-// untouched, only the playlist membership. Persist to nano_music.json.
+// untouched, only the playlist membership.
 void NanoMenu::musicRemoveTrackFromPlaylist(int plIdx, const std::string& file) {
     if (plIdx < 0 || plIdx >= (int)mMusicPlaylists.size() || file.empty()) return;
     auto& files = mMusicPlaylists[plIdx].files;
     files.erase(std::remove(files.begin(), files.end(), file), files.end());
-    saveMusicConfig();
+    nanom3u::Edit e;
+    e.kind = nanom3u::Edit::Kind::Remove;
+    e.file = file;
+    musicPlaylistEdited(plIdx, std::move(e));
 }
 
 // Reorder a track within a playlist by swapping it with its neighbour (dir -1 = up, +1 = down).
@@ -856,8 +1034,14 @@ void NanoMenu::musicMoveInPlaylist(int plIdx, const std::string& file, int dir) 
     if (i < 0) return;
     int j = i + (dir < 0 ? -1 : 1);
     if (j < 0 || j >= (int)files.size()) return;
+    if (files[i] == files[j]) return;
+    nanom3u::Edit e;
+    e.kind = nanom3u::Edit::Kind::Move;
+    e.file = files[i];
+    e.other = files[j];
+    e.dir = j - i;
     std::swap(files[i], files[j]);
-    saveMusicConfig();
+    musicPlaylistEdited(plIdx, std::move(e));
 }
 
 // ---------------------------------------------------------------------------
@@ -1171,6 +1355,7 @@ void NanoMenu::mpAutoAdvance() {
 }
 
 void NanoMenu::musicTick() {
+    musicWriterTick();
     // Drive the XMB Waves background morph: target the music visualizer only while the
     // player is open on the Waves visualizer (vis 0). ps3bg ramps the blend internally
     // (~1s) so the leave transition still plays after the player closes; setting it
@@ -2135,7 +2320,8 @@ void NanoMenu::mpDeleteFile(const std::string& f) {
             before++;
         }
     }
-    // drop from the playlists, and from the in-memory library, so no rescan is needed
+    // drop from the playlists, and from the in-memory library, so no rescan is needed. An .m3u keeps its
+    // entry: a scan passes over a file that is missing, and shows it again when the song is copied back.
     for (auto& p : mMusicPlaylists) p.files.erase(std::remove(p.files.begin(), p.files.end(), f), p.files.end());
     int ti = -1;
     for (int i = 0; i < (int)mMusicTracks.size() && ti < 0; i++) if (mMusicTracks[i].file == f) ti = i;

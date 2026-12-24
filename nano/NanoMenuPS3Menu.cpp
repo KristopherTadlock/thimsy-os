@@ -16299,8 +16299,11 @@ void NanoMenu::xmbOptAction(const std::string& act) {
         if (mPs3OptCtxA >= 0 && mPs3OptCtxA < (int)mMusicPlaylists.size()) {
             mMusicDelPlIdx = mPs3OptCtxA;
             // Reuse the exact media Cancel/Delete confirm styling; only the routing key differs.
+            const std::string& m3u = mMusicPlaylists[mPs3OptCtxA].m3uPath;   // the player's own file goes too
             mediaDeleteConfirm(ps3Fmt(trDyn("Delete %s"), mPs3OptCtxLabel.c_str()),
-                               "This removes the playlist. Your music files are not deleted.");
+                               m3u.empty() ? std::string("This removes the playlist. Your music files are not deleted.")
+                                           : ps3Fmt(trDyn("This deletes the playlist and its file %s. Your music files are not deleted."),
+                                                    m3u.substr(m3u.rfind('/') + 1).c_str()));
             mPs3DlgThemeKey = 46;   // override 43 (file-unlink path) -> the playlist path
         }
         return;

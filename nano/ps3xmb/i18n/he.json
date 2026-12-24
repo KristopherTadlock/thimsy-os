@@ -2230,6 +2230,8 @@
  "This permanently deletes 1 photo from storage.": "פעולה זו מוחקת לצמיתות תמונה אחת מהאחסון.",
  "This permanently deletes the photo from storage.": "פעולה זו מוחקת לצמיתות את התמונה מהאחסון.",
  "This permanently deletes the video file from storage.": "פעולה זו מוחקת לצמיתות את קובץ הסרטון מהאחסון.",
+ "The playlist file could not be changed. Nano keeps your changes.": "לא ניתן היה לשנות את קובץ רשימת ההשמעה. Nano שומר את השינויים שלך.",
+ "This deletes the playlist and its file %s. Your music files are not deleted.": "פעולה זו מוחקת את רשימת ההשמעה ואת הקובץ שלה %s. קובצי המוזיקה שלך לא נמחקים.",
  "This removes the playlist. Your music files are not deleted.": "פעולה זו מסירה את רשימת ההשמעה. קובצי המוזיקה שלך לא נמחקים.",
  "This removes the playlist. Your photo files are not deleted.": "פעולה זו מסירה את רשימת ההשמעה. קובצי התמונות שלך לא נמחקים.",
  "This removes the playlist. Your video files are not deleted.": "פעולה זו מסירה את רשימת ההשמעה. קובצי הסרטונים שלך לא נמחקים.",

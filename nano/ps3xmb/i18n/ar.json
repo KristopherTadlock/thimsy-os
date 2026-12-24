@@ -2849,6 +2849,8 @@
  "This permanently deletes 1 photo from storage.": "سيؤدي هذا إلى حذف صورة واحدة نهائيا من التخزين.",
  "This permanently deletes the photo from storage.": "سيؤدي هذا إلى حذف الصورة نهائيا من التخزين.",
  "This permanently deletes the video file from storage.": "سيؤدي هذا إلى حذف ملف الفيديو نهائيا من التخزين.",
+ "The playlist file could not be changed. Nano keeps your changes.": "تعذّر تغيير ملف قائمة التشغيل. يحتفظ Nano بتغييراتك.",
+ "This deletes the playlist and its file %s. Your music files are not deleted.": "سيؤدي هذا إلى حذف قائمة التشغيل وملفها %s. لا يتم حذف ملفاتك الموسيقية.",
  "This removes the playlist. Your music files are not deleted.": "سيؤدي هذا إلى إزالة قائمة التشغيل. لا يتم حذف ملفاتك الموسيقية.",
  "This removes the playlist. Your photo files are not deleted.": "سيؤدي هذا إلى إزالة قائمة التشغيل. لا يتم حذف ملفات صورك.",
  "This removes the playlist. Your video files are not deleted.": "سيؤدي هذا إلى إزالة قائمة التشغيل. لا يتم حذف ملفات الفيديو الخاصة بك.",

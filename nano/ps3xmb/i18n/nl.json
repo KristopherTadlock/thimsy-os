@@ -2847,6 +2847,8 @@
  "This permanently deletes 1 photo from storage.": "Hiermee wordt 1 foto definitief uit de opslag verwijderd.",
  "This permanently deletes the photo from storage.": "Hiermee wordt de foto definitief uit de opslag verwijderd.",
  "This permanently deletes the video file from storage.": "Hiermee wordt het videobestand definitief uit de opslag verwijderd.",
+ "The playlist file could not be changed. Nano keeps your changes.": "Het bestand van de afspeellijst kon niet worden gewijzigd. Nano bewaart je wijzigingen.",
+ "This deletes the playlist and its file %s. Your music files are not deleted.": "Hiermee worden de afspeellijst en het bestand %s verwijderd. Je muziekbestanden worden niet verwijderd.",
  "This removes the playlist. Your music files are not deleted.": "Hiermee wordt de afspeellijst verwijderd. Je muziekbestanden worden niet verwijderd.",
  "This removes the playlist. Your photo files are not deleted.": "Hiermee wordt de afspeellijst verwijderd. Je fotobestanden worden niet verwijderd.",
  "This removes the playlist. Your video files are not deleted.": "Hiermee wordt de afspeellijst verwijderd. Je videobestanden worden niet verwijderd.",

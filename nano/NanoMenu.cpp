@@ -282,6 +282,7 @@ NanoMenu::~NanoMenu() {
     // on a share whose server has stopped answering, which is exactly why the exemption above is
     // already in force by this point.
     mpStopArtWorker();
+    musicWriterFinish();   // a playlist changed just before the exit is written
     // The detached workers waiting on this object's condition variables: ended before those go, which
     // on Linux waits for the last waiter (NanoWorkerExit.h). Idle ones end at once; one in the middle
     // of a job is given 300 ms and ends with the process.
@@ -4448,7 +4449,7 @@ bool NanoMenu::threadLoop() {
                     // writes to it over MTP: it waits for the copy, as the ROM rescan does).
                     if (mMusicScanPending && !mMusicScanRunning && musicStorageReady() && !mtpWritingNow())
                         musicScanAsync();
-                    if (mMusicLoaded && !mMusicScanRunning
+                    if (mMusicLoaded && !mMusicScanRunning && musicWriterIdle()   // not our own write
                         && musicConfigStamp() != mMusicCfgStamp) {
                         loadMusicConfig();
                         mMusicCatsStale = true;

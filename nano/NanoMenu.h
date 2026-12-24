@@ -84,6 +84,7 @@
 #include "NanoHotkeyCombo.h" // the hotkey combo (Start + Select by default)
 #include "NanoUsbGuard.h"    // the USB link to a computer kept steady under a file transfer
 #include "NanoWriteBuffer.h" // the kernel's write buffer sized for the storage being written
+#include "NanoM3u.h"         // a music playlist that is the player's .m3u file: changes to it
 #include "NanoDiscs.h"       // multi-disc games: an .m3u's discs and the disc a launch starts on
 #include "NanoLaunchGuard.h" // what a launch does about the app that runs, and a launch that never drew
 #include "NanoReturnPlace.h" // find a launched ROM again in the lists, so the menu returns to its game
@@ -4959,6 +4960,15 @@ private:
         std::vector<std::string> files;   // references MusicTrack.file
         std::string m3uPath;              // non-empty: derived from this .m3u (regenerated on scan);
                                           // empty: user-created (preserved across scans)
+        std::vector<nanom3u::Edit> unsaved;   // changes made here that are not in the .m3u yet, or could
+                                              // not be written: a scan lays them over the file's list
+        uint64_t editSeq = 0;             // the last change's number (mMusicEditSeq), 0 = none since the load
+        bool saveTold = false;            // the player knows that the .m3u cannot be written
+    };
+    struct MusicLibrary {                 // what nano_music.json holds
+        std::vector<std::string> folders;
+        std::vector<MusicTrack> tracks;
+        std::vector<MusicPlaylist> playlists;
     };
     int mFolderPickTarget = 0;             // 0 = Game Systems scan source, 1 = Music library, 2 = Photo library, 3 = Video library, 4 = ES-DE bulk auto-add root, 6 = Syncthing folder path, 7 = boxart folder, 9 = system icon file (lists images), 10 = ES-DE media folder, 11 = RetroArch folder, 13 = File Explorer Extract To...
     std::vector<std::string> mMusicFolders;
@@ -4977,6 +4987,23 @@ private:
     std::mutex mMusicScanMutex;
     std::vector<MusicTrack> mMusicScanResults;
     std::vector<MusicPlaylist> mMusicScanPlaylists;   // m3u-derived playlists from the last scan
+    uint64_t mMusicEditSeq = 0;            // counts the changes to .m3u playlists
+    uint64_t mMusicScanEditSeq = 0;        // its value when the last scan began
+    // The library and the .m3u playlists are written on a thread of their own, in order. What waits is
+    // replaced by a newer state, so many quick changes make few writes. Made at the first save.
+    struct MusicWrites {
+        std::mutex mu;
+        std::unique_ptr<MusicLibrary> library;
+        std::map<std::string, std::vector<nanom3u::Edit>> m3u;   // by the file's path
+        std::map<std::string, uint64_t> written;                 // the last change that is in each file
+    };
+    std::shared_ptr<MusicWrites> mMusicWrites = std::make_shared<MusicWrites>();
+    std::unique_ptr<nanost::Worker<int>> mMusicWriter;
+    int mMusicM3uWrites = 0;               // asked for and not answered yet
+    void musicWriterPost(nanost::Worker<int>::Change write, nanost::Worker<int>::Then then);
+    void musicWriterTick() { while (mMusicWriter && mMusicWriter->deliver()) {} }   // tells the outcomes
+    bool musicWriterIdle() const { return !mMusicWriter || mMusicWriter->idle(); }
+    void musicWriterFinish();              // ~NanoMenu: what waits is written first
     std::atomic<bool> mMusicScanReady{false};
     std::atomic<bool> mMusicScanRunning{false};
     std::atomic<bool> mMusicScanPending{false};   // scan again: storage was not mounted yet, or folders changed during one
@@ -5563,14 +5590,17 @@ private:
     // persistence + lazy load
     int64_t musicConfigStamp() const;
     bool loadMusicConfig();
-    void saveMusicConfig();
+    static std::string musicLibraryText(const MusicLibrary& lib);
+    void saveMusicConfig();                // asks the writer thread; a failure is told later
     void musicEnsureLoaded();              // parse JSON + NanoAudio init + kick a stale scan (guarded)
     void musicOnCatFocus();                // lazy-load the library when the Music category is focused
     // scan
     void musicScanAsync();                 // detached worker over mMusicFolders
+    using MusicM3uEdits = std::map<std::string, std::vector<nanom3u::Edit>>;   // by the .m3u's path
     void musicScanThreadFunc(const std::vector<std::string>& folders, const std::vector<MusicTrack>& cacheVec,
-                             bool forceReprobe);   // the worker body, on copies
-    static bool parseM3u(const std::string& m3uPath, MusicPlaylist& out);  // .m3u/.m3u8 -> playlist
+                             const MusicM3uEdits& unsaved, bool forceReprobe);   // the worker body, on copies
+    static bool parseM3u(const std::string& m3uPath, MusicPlaylist& out);  // .m3u/.m3u8 -> playlist, out.unsaved laid over it
+    static bool musicHideInAlbums(std::vector<MusicTrack>& tracks, const std::vector<MusicPlaylist>& playlists);
     void musicDrainScanResults();          // render-thread: swap in finished results + rebuild
     // folder import (Search for Media Servers)
     void musicOpenFolders();               // push the music folders screen
@@ -5598,6 +5628,9 @@ private:
     void musicRemoveTrackFromPlaylist(int plIdx, const std::string& file);   // drop a track from a playlist + save
     void musicMoveInPlaylist(int plIdx, const std::string& file, int dir);   // reorder a track within a playlist (dir -1/+1) + save
     bool musicRemoveFile(const std::string& path);   // delete one file, never a folder
+    void musicPlaylistEdited(int plIdx, nanom3u::Edit edit);   // after a change to its files: save it, in its .m3u too
+    void musicWriteM3u(const MusicPlaylist& pl);               // ask for its unsaved changes to be written
+    void musicM3uWritten(const std::string& m3uPath, bool ok);
     void musicDeletePlaylist(int plIdx);   // erase a playlist (user JSON entry; m3u-derived also unlinks the .m3u) + save + rebuild
     // The audio engine instance (decode + AAudio + FFT). Lazy: init() on first Music
     // entry; open()/play() on first track play.

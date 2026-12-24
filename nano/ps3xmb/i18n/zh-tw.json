@@ -2847,6 +2847,8 @@
  "This permanently deletes 1 photo from storage.": "這會從儲存空間中永久刪除 1 張相片。",
  "This permanently deletes the photo from storage.": "這會從儲存空間中永久刪除該相片。",
  "This permanently deletes the video file from storage.": "這會從儲存空間中永久刪除該影片檔案。",
+ "The playlist file could not be changed. Nano keeps your changes.": "無法變更播放清單檔案。Nano 會保留您的變更。",
+ "This deletes the playlist and its file %s. Your music files are not deleted.": "這會刪除播放清單及其檔案 %s。您的音樂檔案不會被刪除。",
  "This removes the playlist. Your music files are not deleted.": "這會移除播放清單。您的音樂檔案不會被刪除。",
  "This removes the playlist. Your photo files are not deleted.": "這會移除播放清單。您的相片檔案不會被刪除。",
  "This removes the playlist. Your video files are not deleted.": "這會移除播放清單。您的影片檔案不會被刪除。",

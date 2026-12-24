@@ -2230,6 +2230,8 @@
  "This permanently deletes 1 photo from storage.": "Tämä poistaa 1 valokuvan pysyvästi tallennustilasta.",
  "This permanently deletes the photo from storage.": "Tämä poistaa valokuvan pysyvästi tallennustilasta.",
  "This permanently deletes the video file from storage.": "Tämä poistaa videotiedoston pysyvästi tallennustilasta.",
+ "The playlist file could not be changed. Nano keeps your changes.": "Soittolistan tiedostoa ei voitu muuttaa. Nano säilyttää muutoksesi.",
+ "This deletes the playlist and its file %s. Your music files are not deleted.": "Tämä poistaa soittolistan ja sen tiedoston %s. Musiikkitiedostojasi ei poisteta.",
  "This removes the playlist. Your music files are not deleted.": "Tämä poistaa soittolistan. Musiikkitiedostojasi ei poisteta.",
  "This removes the playlist. Your photo files are not deleted.": "Tämä poistaa soittolistan. Valokuvatiedostojasi ei poisteta.",
  "This removes the playlist. Your video files are not deleted.": "Tämä poistaa soittolistan. Videotiedostojasi ei poisteta.",
