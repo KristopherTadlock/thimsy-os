@@ -1464,7 +1464,12 @@ It also changes Nano:
   emulator just before it starts, never writing into one that is running.
   What changed on one side goes to the other, deletions included; changed on
   both, the card's copy wins, so editing a file on the card changes the
-  emulator. When the card's WatermelonDS layouts win over ones changed in
+  emulator. A file you delete on the card is deleted in the emulator too,
+  unless its contents changed there since the last sync: then the emulator's
+  copy is kept and comes back on the card. Delete it again once it is back,
+  and it goes in the emulator too. A setting that is one file (`scummvm.ini`,
+  `layouts.json`), and a folder of settings with nothing left in it, always
+  come back. When the card's WatermelonDS layouts win over ones changed in
   WatermelonDS too (or a card it never synced with), the layouts only
   WatermelonDS has are kept. Where the card's version of a layout goes over
   WatermelonDS's, WatermelonDS's copy as it was is saved beside the card's,

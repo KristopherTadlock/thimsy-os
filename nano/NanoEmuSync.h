@@ -88,7 +88,8 @@ bool staleLocalKey(const std::string& pkg, const std::string& rel, const std::st
 
 // A file's state on one side: -1 when it is not there, else its modification time and size in one number.
 // haveBase: both sides as the last sync left them (none: never synced on this card, when the card's
-// copy wins, or with preferApp this device's).
+// copy wins, or with preferApp this device's). A file deleted on the card is deleted in the app
+// (DeleteApp) only while the app's copy is as synced; one changed since goes back to the card (ToCard).
 enum class Act { None, ToApp, ToCard, DeleteApp, DeleteCard };
 // That number, never negative (only a file that is not there is): the sum in 64 bits without its top bit.
 // Builds before kept the top bit, which a time from February 2017 to July 2026 sets (a clock that was
@@ -114,7 +115,8 @@ Act decide(bool haveBase, int64_t baseApp, int64_t baseCard, int64_t app, int64_
 
 // What the last sync left, per card, emulator and file ("<card>\x1f<emu>\x1f<rel>"): the app side's
 // state, the card side's, and the card copy's contents hash (0: not known), which tells a card file
-// whose time alone moved (a FAT card's times are local time) from one that was edited.
+// whose time alone moved (a FAT card's times are local time) from one that was edited. The hash is of the
+// text without its local keys (dropLocalKeys); builds before took it with them.
 struct State {
     int64_t app = -1, card = -1;
     uint64_t hash = 0;
@@ -129,6 +131,11 @@ uint64_t hash(const std::string& data);   // never 0
 
 // The card's copy, read: with the contents last synced it is unchanged, whatever its time says.
 void cardContents(State* s, int64_t card, const std::string& text);
+// The app's copy, read: with the contents last synced it is unchanged, whatever its time says (an emulator
+// that saves its settings as they were). Asked before decide when the card's copy was deleted. Where the
+// app's copy was never the card's word for word (this card's id in it, a folder setting of the app's own),
+// one saved again reads as changed: it is kept, the safe side.
+void appContents(State* s, int64_t app, const std::string& text);
 // The card's copy was refused (settingsBroken). Its record keeps the app's state and the hash of what was
 // last synced, and says the card has no copy (card -1; no other record of a file has a hash then). So the
 // contents last synced, put back, are unchanged and do not go over what the emulator changed since, and

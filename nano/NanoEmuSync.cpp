@@ -10,6 +10,9 @@
 // other side (a file deleted on one side is deleted on the other); changed on both, or never synced
 // on this card (a reinstall, another card), the card's copy wins. So the card is the master: a file
 // edited on it is what the emulator gets, and a reinstalled Thimsy gets its settings back from it.
+// But a file deleted on the card whose copy in the emulator changed since the last sync is kept, and
+// goes back to the card (owner decision 2026-12-24): changed by its contents (appContents), not only
+// written again as it was. What Nano itself wrote there since counts as a change too, but for a local key.
 // ScummVM's scummvm.ini holds your games too: when the card's copy wins over a ScummVM copy that
 // changed as well (or was never synced on this card, and is not another card's), the games only
 // ScummVM's copy has are kept. WatermelonDS's layouts likewise keep the ones only its copy has;
@@ -20,7 +23,8 @@
 // next copy gets a dated name beside it (.bak-<YYYYMMDD-HHMMSS>, sdadopt::keepName).
 // What looks like a mass deletion (an emulator installed again, a card folder deleted or unreadable)
 // is taken as never synced, so what is left is copied back rather than deleted; an app copy another
-// card's sync wrote, unchanged since, gives way to this card's.
+// card's sync wrote, unchanged since, gives way to this card's. An item that is one file (scummvm.ini,
+// layouts.json), or a folder with one file in it, is such a case too: deleted, it always comes back.
 // Settings that name the emulator_config folder of a card that is out (a copy of the card with
 // another id, the card this one replaced) are pointed at this card when they come in.
 // Nano syncs when a card is adopted, every few seconds at the home screen, and for an emulator just
@@ -292,7 +296,8 @@ Act decide(bool haveBase, int64_t baseApp, int64_t baseCard, int64_t app, int64_
     const bool appChanged = app != baseApp, cardChanged = card != baseCard;
     if (cardChanged) {
         if (card >= 0) return Act::ToApp;   // also when both changed: the card wins
-        return app >= 0 ? Act::DeleteApp : Act::None;
+        if (app < 0) return Act::None;
+        return appChanged ? Act::ToCard : Act::DeleteApp;   // deleted there: what the emulator changed is kept
     }
     if (appChanged) return app >= 0 ? Act::ToCard : (card >= 0 ? Act::DeleteCard : Act::None);
     return Act::None;
@@ -367,6 +372,10 @@ uint64_t hash(const std::string& data) {   // FNV-1a
 
 void cardContents(State* s, int64_t card, const std::string& text) {
     if (s->hash != 0 && hash(text) == s->hash) s->card = card;
+}
+
+void appContents(State* s, int64_t app, const std::string& text) {
+    if (s->hash != 0 && hash(text) == s->hash) s->app = app;
 }
 
 void cardRefused(Base* b, const std::string& key, bool haveBase) {

@@ -1792,6 +1792,25 @@ class EmuSyncLocalKeys(util.TestCase):
         self.assertIn("&& emusync::recordCounts(b->second, f.sc);", move[:at])
         self.assertLess(at, move.index("nanoseam::apps::forceStopWithin(it.pkg, 15000);", at))
 
+    def test_a_file_deleted_on_the_card_is_looked_at_before_the_emulators_goes(self):
+        """Deleted on the card: the emulator's copy is read before decide, so one only written again is deleted
+        and one with other contents goes back (NanoEmuSync_test), and either only when the card's is gone for
+        sure. A side emptied whole, or a folder gone from the card, loses its records before the first file is
+        filled again: a sync cut off there would else have the rest deleted by the next one."""
+        move, = nano_sources(["NanoSdMove.cpp"], util.thimsy_patch(text=True))
+        loop = move[move.index("struct File {"):move.index("// An app folder made again counts as this card's")]
+        look = loop.index("emusync::appContents(&b->second, f.sa, emusync::dropLocalKeys(it.pkg, rel, ta));")
+        act = loop.index("emusync::Act act = emusync::decide(")
+        self.assertLess(loop.index("const bool goneThere = haveBase && f.sc < 0 && b->second.card >= 0;"), look)
+        self.assertLess(look, act)
+        gate = loop.index("if (act == emusync::Act::DeleteApp || (act == emusync::Act::ToCard && goneThere)) {")
+        self.assertIn("if (!missing(f.c) || !cardThere()", loop[gate:gate + 300])
+        self.assertLess(gate, loop.index("switch (act) {"))
+        self.assertIn("st.hash = emusync::hash(emusync::dropLocalKeys(it.pkg, rel, cardText));", loop)
+        forget = loop.index("if (!forget.empty() && cardThere()) {")
+        self.assertLess(forget, loop.index("saveBase();", forget))
+        self.assertLess(loop.index("saveBase();", forget), loop.index("bool haveBase = "))
+
 
 class MonitorModeDialogs(util.TestCase):
     def test_dialogs_clear_what_an_earlier_one_left(self):
