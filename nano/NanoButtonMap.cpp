@@ -1057,8 +1057,9 @@ std::string wholeKeys(std::string keys, int dir, const PadModel& pad) {
 // The four rows of one d-pad or stick, when each direction is pressed by the same group(s) of
 // physical directions and has the same label (wiibmap53: a direction with an action of its own, Twilight
 // Princess's Midna on D-pad Up, keeps its rows apart): one row on the whole control, whose label id is
-// the group's ("D-Pad", "Nunchuk/Stick", "dpad", "stick-l"). Directions that differ in their keys (a chord
-// of its own each), note or greying keep their rows too: one row has room for one of each.
+// the group's ("D-Pad", "Nunchuk/Stick", "dpad", "stick-l"). Directions that differ in their keys but for
+// the direction (a chord of its own each), note or greying keep their rows too: one row has room for one of
+// each.
 void collapseGroup(std::vector<Row>* rows, const std::string dirIds[4], const std::string& whole,
                    const std::string& wholeName, const PadModel& pad) {
     int at[4];
@@ -1076,7 +1077,7 @@ void collapseGroup(std::vector<Row>* rows, const std::string dirIds[4], const st
         if (r.phys.empty() || !r.offPad.empty()) return;
         const Row& up = (*rows)[at[0]];
         if (r.labelDefault != up.labelDefault || r.labelUser != up.labelUser) return;
-        if (r.keys != up.keys || r.note != up.note || r.dim != up.dim) return;
+        if (r.note != up.note || r.dim != up.dim) return;
         int g = 0;
         for (Phys p : r.phys) {
             DirOf o;
