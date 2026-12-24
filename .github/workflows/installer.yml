@@ -186,7 +186,8 @@ jobs:
             # never answered in download mode".
             make LIBS='-lusb-1.0 -Wl,-rpath,\$$ORIGIN'
             cp -L "$(ldd spd_dump | awk '$1 == "libusb-1.0.so.0" {print $3}')" ../out/libusb-1.0.so.0
-            cp /usr/share/doc/libusb-1.0-0/copyright ../out/libusb-LICENSE
+            # Debian's file names the authors and only points to the licence's text: both go in.
+            cat /usr/share/doc/libusb-1.0-0/copyright /usr/share/common-licenses/LGPL-2.1 > ../out/libusb-LICENSE
           fi
           cp spd_dump ../out/ && cp LICENSE ../out/spd_dump-LICENSE
       - name: Check spd_dump starts
@@ -452,6 +453,8 @@ jobs:
           cp dl/engine/* "$ENG/" && cp -R dl/tools/. "$ENG/tools/"
           chmod +x "$ENG"/thimsy-installer* "$ENG"/tools/* 2>/dev/null || true
           cp ../../LICENSE ../../NOTICE "$ENG/"
+          # libusb comes with every package: its licence too, in full and not just by name.
+          grep -q 'TERMS AND CONDITIONS FOR COPYING' "$ENG/tools/libusb-LICENSE" || { echo "::error::no full libusb licence in the package"; exit 1; }
           # Everything the engine runs must be there and executable.
           X=""; [ "$RUNNER_OS" = Windows ] && X=.exe
           need=("$ENG/thimsy-installer$X" "$ENG/tools/spd_dump$X")
