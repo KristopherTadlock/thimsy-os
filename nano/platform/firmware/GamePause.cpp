@@ -557,7 +557,10 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
         }
     }
 
+    // Not for an app that closes cleanly: at Close Game nobody has told it to end yet (closeGame does,
+    // after this), and a force-stop of one has waited for its end already.
     void waitGone(const Target& t) override {
+        if (nanoappctl::closesCleanly(t.pkg)) return;
         const int64_t until = uptimeMillis() + kGoneWaitMs;
         while (!pidsOf(t.pkg).empty() && uptimeMillis() < until) usleep(50000);
     }
