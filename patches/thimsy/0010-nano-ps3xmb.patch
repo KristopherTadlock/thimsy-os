@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..3059aaf4096 100644
+index 858e735ad3e..4d9b39014df 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -1,4 +1,8 @@
@@ -801,7 +801,7 @@ index 858e735ad3e..3059aaf4096 100644
   "Scanning...": "Taranıyor...",
   "Scanning...\nPlease wait.": "Taraniyor...\nLütfen bekleyin.",
 - "Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the GammaOS system.": "Ağı tarar ve bir ortam sunucusuna bağlanır. Bu işlevi kullanmak için GammaOS sisteminden bağlantılara izin verecek şekilde bir ortam sunucusu ayarlanmalıdır.",
-+ "Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the Thimsy system.": "Ağı tarar ve bir ortam sunucusuna bağlanır. Bu işlevi kullanmak için Thimsy sisteminden bağlantılara izin verecek şekilde bir ortam sunucusu ayarlanmalıdır.",
++ "Add or remove the folders shown here, including folders on a connected network share. The standard media folders are always included.": "Burada gösterilen klasörleri ekleyin veya kaldırın; bağlı bir ağ paylaşımındaki klasörler de olur. Standart medya klasörleri her zaman dahildir.",
   "Scene Search": "Sahne Arama",
   "Scrape All Systems": "Tüm Sistemleri Tara",
   "Scrape Region": "Tarama Bölgesi",
@@ -814,14 +814,16 @@ index 858e735ad3e..3059aaf4096 100644
   "Screen Timeout": "Ekran Zaman Aşımı",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "ScreenScraper Parolası",
-@@ -1265,7 +1206,6 @@
+@@ -1265,8 +1206,7 @@
   "Seam Follow Brightness": "Dikiş Takip Parlaklığı",
   "Search": "Ara",
   "Search Results": "Arama Sonuçları",
 - "Search cheats": "Hile ara",
-  "Search for Media Servers": "Ortam Sunucuları Ara",
+- "Search for Media Servers": "Ortam Sunucuları Ara",
++ "Media Folders": "Medya Klasörleri",
   "Search the Internet": "İnternette Ara",
   "Search the Internet.": "İnternette arayın.",
+  "Search:": "Ara:",
 @@ -1284,6 +1224,7 @@
   "Secondary Home Package": "İkincil Ana Ekran Paketi",
   "Security": "Güvenlik",
@@ -3230,7 +3232,7 @@ index 858e735ad3e..3059aaf4096 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Cihaz bağlanmadı.\nCihazı kendi düğmesiyle açın ve yeniden Bağlan öğesini seçin.\nO zamandan beri eşleştirme moduna alındıysa buradan silip yeniden eşleştirin."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..72af63c6e35 100644
+index cfdda019e0b..7fe044614b0 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -1,4 +1,8 @@
@@ -4054,7 +4056,7 @@ index cfdda019e0b..72af63c6e35 100644
   "Scanning...": "正在扫描...",
   "Scanning...\nPlease wait.": "正在扫描...\n请稍候。",
 - "Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the GammaOS system.": "扫描网络并连接到媒体服务器。要使用此功能,必须设置媒体服务器以允许来自GammaOS系统的连接。",
-+ "Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the Thimsy system.": "扫描网络并连接到媒体服务器。要使用此功能,必须设置媒体服务器以允许来自Thimsy系统的连接。",
++ "Add or remove the folders shown here, including folders on a connected network share. The standard media folders are always included.": "添加或移除此处显示的文件夹，包括已连接的网络共享中的文件夹。标准媒体文件夹始终包含在内。",
   "Scene Search": "场景搜索",
   "Scrape All Systems": "刮削所有系统",
   "Scrape Region": "刮削地区",
@@ -4067,14 +4069,16 @@ index cfdda019e0b..72af63c6e35 100644
   "Screen Timeout": "屏幕超时",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "ScreenScraper密码",
-@@ -1278,7 +1206,6 @@
+@@ -1278,8 +1206,7 @@
   "Seam Follow Brightness": "接缝跟随亮度",
   "Search": "搜索",
   "Search Results": "搜索结果",
 - "Search cheats": "搜索金手指",
-  "Search for Media Servers": "搜索媒体服务器",
+- "Search for Media Servers": "搜索媒体服务器",
++ "Media Folders": "媒体文件夹",
   "Search the Internet": "搜索互联网",
   "Search the Internet.": "搜索互联网。",
+  "Search:": "搜索:",
 @@ -1297,6 +1224,7 @@
   "Secondary Home Package": "副屏主页应用包",
   "Security": "安全",
@@ -6494,7 +6498,7 @@ index cfdda019e0b..72af63c6e35 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "设备未连接。\n请用设备自身的按钮将其打开，然后再次选择“连接”。\n如果设备此后进入过配对模式，请在此处将其删除并重新配对。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..2acdb04eb1f 100644
+index dfca5685285..97a593b013b 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -1,4 +1,8 @@
@@ -7318,7 +7322,7 @@ index dfca5685285..2acdb04eb1f 100644
   "Scanning...": "掃描中...",
   "Scanning...\nPlease wait.": "掃描中...\n請稍候。",
 - "Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the GammaOS system.": "掃描網路並連線至媒體伺服器。若要使用此功能，必須設定媒體伺服器以允許來自 GammaOS 系統的連線。",
-+ "Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the Thimsy system.": "掃描網路並連線至媒體伺服器。若要使用此功能，必須設定媒體伺服器以允許來自 Thimsy 系統的連線。",
++ "Add or remove the folders shown here, including folders on a connected network share. The standard media folders are always included.": "新增或移除此處顯示的資料夾，包括已連線的網路共用中的資料夾。標準媒體資料夾一律包含在內。",
   "Scene Search": "場景搜尋",
   "Scrape All Systems": "擷取所有系統",
   "Scrape Region": "擷取地區",
@@ -7331,14 +7335,16 @@ index dfca5685285..2acdb04eb1f 100644
   "Screen Timeout": "螢幕逾時",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "ScreenScraper 密碼",
-@@ -1278,7 +1206,6 @@
+@@ -1278,8 +1206,7 @@
   "Seam Follow Brightness": "接縫跟隨亮度",
   "Search": "搜尋",
   "Search Results": "搜尋結果",
 - "Search cheats": "搜尋秘技",
-  "Search for Media Servers": "搜尋媒體伺服器",
+- "Search for Media Servers": "搜尋媒體伺服器",
++ "Media Folders": "媒體資料夾",
   "Search the Internet": "搜尋網際網路",
   "Search the Internet.": "搜尋網際網路。",
+  "Search:": "搜尋：",
 @@ -1297,6 +1224,7 @@
   "Secondary Home Package": "次要顯示器主畫面套件",
   "Security": "安全性",

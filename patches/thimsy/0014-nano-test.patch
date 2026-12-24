@@ -30358,7 +30358,7 @@ index 00000000000..967834ff16e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/i18n_check.py b/frameworks/base/cmds/gammaos-nano/test/i18n_check.py
 new file mode 100644
-index 00000000000..9a389131ea5
+index 00000000000..305ca5a8fca
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/i18n_check.py
 @@ -0,0 +1,777 @@
@@ -30690,7 +30690,7 @@ index 00000000000..9a389131ea5
 +# stand-in) and a saved hide id from before the row was renamed.
 +BRAND_ALLOWED = {
 +    ('NanoDeviceKeys.cpp', 'Anbernic'),
-+    ('NanoMenuPS3Menu.cpp', '/Anbernic Button Opens Quick Menu'),
++    ('NanoMenuRowRules.h', '/Anbernic Button Opens Quick Menu'),
 +}
 +
 +

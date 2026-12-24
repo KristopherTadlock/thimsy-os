@@ -26522,7 +26522,7 @@ index dcd7bbaf475..8779cca8ab8 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..32fda835986 100644
+index 88e7cae6699..c9df14fd7f2 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,12 +20,14 @@
@@ -26886,6 +26886,15 @@ index 88e7cae6699..32fda835986 100644
      // Home category order + visibility (/data/system/nano_categories.json, DE
      // storage). Each entry is a stable kPs3DataCats id ("settings","photo",...)
      // paired with its shown/hidden flag. buildPs3Cats iterates this instead of
+@@ -457,7 +591,7 @@ private:
+     // category). Stored in the SAME nano_categories.json (a "hiddenItems" string array), so it
+     // shares the atomic write + cross-process stamp reload. The compound id is
+     // "<catId>/<parentPath>/<itemName>" using the static Ps3DataItem.name of every ancestor,
+-    // which is stable (never relabelled) and unique within its sibling list. Applied at the two
++    // which is stable (a renamed row: menurows::currentRowId) and unique within its sibling list. Applied at the two
+     // choke points buildPs3Cats (first-level rows) + buildDataSubmenu (nested rows), so a hide
+     // covers all three home themes (XMB / DSi / Minima) with no per-theme render change.
+     std::unordered_set<std::string> mHiddenItems;
 @@ -468,22 +602,36 @@ private:
      // 0 = top level only (toggle off = the legacy one-level behavior).
      // (kRomScanMaxDepth is a file-static const in NanoMenuXmb.cpp - only the scanners need it.)
@@ -28058,6 +28067,15 @@ index 88e7cae6699..32fda835986 100644
          PS3_GS_SCANSRC,   // a configured scan-folder row (a = scanSources index; Y removes it)
          PS3_GS_DEFFOLDER,     // an active default scan folder (Y removes it; payloadStr = alias)
          PS3_GS_DEFFOLDER_OFF, // a removed default scan folder (Y restores it; payloadStr = alias)
+@@ -1451,7 +2147,7 @@ private:
+     };
+     // Game Systems editor screen kinds (Ps3Level.screenKind). Used to route the
+     // X / L1 / R1 / Y buttons contextually while a GS screen is on the nav stack.
+-    // MUSIC_FOLDER = the music library's folder-list screen (Search for Media Servers).
++    // MUSIC_FOLDER = the music library's folder-list screen (Media Folders).
+     enum GsScreenKind { GS_NONE = 0, GS_LIST = 1, GS_EDITOR = 2, GS_FOLDER = 3,
+                         GS_ICONGRID = 4, GS_EMUPICK = 5, GS_FOLDERBROWSE = 6,
+                         MUSIC_FOLDER = 7, PHOTO_FOLDER = 8, PHOTO_GRID = 9,
 @@ -1461,7 +2157,8 @@ private:
                          CAT_ORDER = 20, ITEM_HIDE = 21,
                          ST_ROOT = 22, ST_FOLDERS = 23, ST_FOLDER = 24, ST_DEVICES = 25, ST_DEVICE = 26,
@@ -30479,7 +30497,7 @@ index 88e7cae6699..32fda835986 100644
      std::atomic<bool> mSaDecStop{false};
      std::atomic<bool> mSaDecStarted{false};
      std::atomic<uint64_t> mSaDecGen{0};          // bumped on teardown to drop stale results
-@@ -3505,13 +5619,17 @@ private:
+@@ -3505,15 +5619,19 @@ private:
      // persistence + lazy load
      int64_t musicConfigStamp() const;
      bool loadMusicConfig();
@@ -30498,8 +30516,11 @@ index 88e7cae6699..32fda835986 100644
 +    static bool parseM3u(const std::string& m3uPath, MusicPlaylist& out);  // .m3u/.m3u8 -> playlist, out.unsaved laid over it
 +    static bool musicHideInAlbums(std::vector<MusicTrack>& tracks, const std::vector<MusicPlaylist>& playlists);
      void musicDrainScanResults();          // render-thread: swap in finished results + rebuild
-     // folder import (Search for Media Servers)
+-    // folder import (Search for Media Servers)
++    // folder import (Media Folders)
      void musicOpenFolders();               // push the music folders screen
+     void buildMusicFoldersScreen(Ps3Level& out);
+     void musicFolderSelect(const std::string& path);
 @@ -3530,7 +5648,7 @@ private:
      // stays on-disk by file path, deliberately - user 2026-06-15).
      int  mMusicSortField = 0;               // 0 = name, 1 = date (newest album track mtime), 2 = track count
@@ -30963,7 +30984,7 @@ index 88e7cae6699..32fda835986 100644
  
      // VIDEO (R4) - the HW decoder instance for the player. Lazily created in
      // openVideoPlayer, fully torn down in closeVideoPlayer/videoTick so an idle launcher
-@@ -4467,26 +6625,28 @@ private:
+@@ -4467,29 +6625,31 @@ private:
      // scan worker
      std::mutex mPhotoScanMutex;
      std::vector<PhotoItem> mPhotoScanResults;
@@ -30998,7 +31019,11 @@ index 88e7cae6699..32fda835986 100644
 +    // An MP3's ID3v2 APIC cover as pixels, for the art worker: GL belongs to the render thread.
      static bool musicEmbeddedArtPixels(const std::string& mp3path, int maxDim,
                                         int* outW, int* outH, std::vector<uint8_t>* out);
-     // folder import (Search for Media Servers; mFolderPickTarget = 2)
+-    // folder import (Search for Media Servers; mFolderPickTarget = 2)
++    // folder import (Media Folders; mFolderPickTarget = 2)
+     void photoOpenFolders();
+     void buildPhotoFoldersScreen(Ps3Level& out);
+     void photoFolderSelect(const std::string& path);
 @@ -4507,21 +6667,20 @@ private:
      int  mPhotoGridCursor = 0;
      int  mPhotoGridTop = 0;               // top visible row (scroll, kept in sync with the pixel scroll)
@@ -48617,9 +48642,18 @@ index 8c9eff8851b..363ed20b27c 100644
  
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMusic.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMusic.cpp
-index f5bd39a714d..9845e90f8a3 100644
+index f5bd39a714d..607bf01e733 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMusic.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMusic.cpp
+@@ -15,7 +15,7 @@
+  */
+ 
+ // NanoMenu music glue: the nano_music.json library model + persist + scan, the
+-// "Search for Media Servers" folder import (reusing the Game Systems folder
++// "Media Folders" folder import (reusing the Game Systems folder
+ // picker), and the Music-column content (albums / playlists / tracks). The
+ // Now-Playing screen + control panel live further down (Phase 3). 1:1 source of
+ // truth: /work/ps3/xmb-app/index.html (mpPlaylists, the music DATA category).
 @@ -23,6 +23,9 @@
  #define LOG_TAG "GammaOSNano"
  

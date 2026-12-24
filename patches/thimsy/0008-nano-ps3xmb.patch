@@ -19267,7 +19267,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..d4122c9a20f 100644
+index 41460c4134e..9e59e6d4740 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -1,4 +1,8 @@
@@ -20069,7 +20069,7 @@ index 41460c4134e..d4122c9a20f 100644
   "Scanning...": "جاري المسح...",
   "Scanning...\nPlease wait.": "جاري المسح...\nيرجى الانتظار.",
 - "Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the GammaOS system.": "يفحص الشبكة ويتصل بخادم وسائط. لاستخدام هذه الميزة، يجب إعداد خادم الوسائط للسماح بالاتصالات من نظام GammaOS.",
-+ "Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the Thimsy system.": "يفحص الشبكة ويتصل بخادم وسائط. لاستخدام هذه الميزة، يجب إعداد خادم الوسائط للسماح بالاتصالات من نظام Thimsy.",
++ "Add or remove the folders shown here, including folders on a connected network share. The standard media folders are always included.": "أضف أو أزل المجلدات المعروضة هنا، بما فيها مجلدات مشاركة شبكة متصلة. مجلدات الوسائط القياسية مضمّنة دائمًا.",
   "Scene Search": "البحث عن المشاهد",
   "Scrape All Systems": "استخراج كل الأنظمة",
   "Scrape Region": "منطقة الاستخراج",
@@ -20082,14 +20082,16 @@ index 41460c4134e..d4122c9a20f 100644
   "Screen Timeout": "مهلة الشاشة",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "كلمة مرور ScreenScraper",
-@@ -1267,7 +1208,6 @@
+@@ -1267,8 +1208,7 @@
   "Seam Follow Brightness": "سطوع تتبع خط الالتحام",
   "Search": "بحث",
   "Search Results": "نتائج البحث",
 - "Search cheats": "البحث عن الخدع",
-  "Search for Media Servers": "البحث عن خوادم الوسائط",
+- "Search for Media Servers": "البحث عن خوادم الوسائط",
++ "Media Folders": "مجلدات الوسائط",
   "Search the Internet": "البحث في الإنترنت",
   "Search the Internet.": "البحث في الإنترنت.",
+  "Search:": "بحث:",
 @@ -1286,6 +1226,7 @@
   "Secondary Home Package": "حزمة الشاشة الرئيسية الثانوية",
   "Security": "الأمان",
@@ -22497,7 +22499,7 @@ index 41460c4134e..d4122c9a20f 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..2dedc99e410
+index 00000000000..59cc3acf0e8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 @@ -0,0 +1,3874 @@
@@ -24291,7 +24293,7 @@ index 00000000000..2dedc99e410
 + "Scanning for games...": "Scanner efter spil...",
 + "Scanning...": "Scanner...",
 + "Scanning...\nPlease wait.": "Scanner...\nVent venligst.",
-+ "Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the Thimsy system.": "Scanner netværket og opretter forbindelse til en medieserver. For at bruge denne funktion skal en medieserver være sat op til at tillade forbindelser fra Thimsy-systemet.",
++ "Add or remove the folders shown here, including folders on a connected network share. The standard media folders are always included.": "Tilføj eller fjern de mapper, der vises her, også mapper på en tilsluttet netværksdeling. Standardmapperne til medier er altid med.",
 + "Scene Search": "Scenesøgning",
 + "Scrape - Search Name": "Scrape - søgenavn",
 + "Scrape All Systems": "Scrape alle systemer",
@@ -24351,7 +24353,7 @@ index 00000000000..2dedc99e410
 + "Search Results": "Søgeresultater",
 + "Search every emulator for every platform, installed or not.": "Søg i alle emulatorer for alle platforme, installerede eller ej.",
 + "Search every game system.": "Søg i alle spilsystemer.",
-+ "Search for Media Servers": "Søg efter medieservere",
++ "Media Folders": "Mediemapper",
 + "Search for this game's box art under a name you type.": "Søg efter dette spils boxart under et navn, du skriver.",
 + "Search the Internet": "Søg på internettet",
 + "Search the Internet.": "Søg på internettet.",
@@ -26376,7 +26378,7 @@ index 00000000000..2dedc99e410
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheden oprettede ikke forbindelse.\nTænd den med dens egen knap, og vælg Forbind igen.\nHvis den siden har været i parringstilstand, skal du slette den her og parre den igen."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..a1e53e13ab2 100644
+index 807f860d69d..84893c701b5 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -1,4 +1,8 @@
@@ -27178,7 +27180,7 @@ index 807f860d69d..a1e53e13ab2 100644
   "Scanning...": "Suche...",
   "Scanning...\nPlease wait.": "Scanvorgang wird durchgeführt...\nBitte warten Sie.",
 - "Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the GammaOS system.": "Scannt das Netzwerk und stellt eine Verbindung zu einem Medienserver her. Um diese Funktion zu nutzen, muss ein Medienserver für Verbindungen vom GammaOS-System konfiguriert werden.",
-+ "Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the Thimsy system.": "Scannt das Netzwerk und stellt eine Verbindung zu einem Medienserver her. Um diese Funktion zu nutzen, muss ein Medienserver für Verbindungen vom Thimsy-System konfiguriert werden.",
++ "Add or remove the folders shown here, including folders on a connected network share. The standard media folders are always included.": "Hier angezeigte Ordner hinzufügen oder entfernen, auch Ordner auf einer verbundenen Netzwerkfreigabe. Die Standard-Medienordner sind immer enthalten.",
   "Scene Search": "Szenensuche",
   "Scrape All Systems": "Alle Systeme scrapen",
   "Scrape Region": "Scrape-Region",
@@ -27191,14 +27193,16 @@ index 807f860d69d..a1e53e13ab2 100644
   "Screen Timeout": "Bildschirm-Timeout",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "ScreenScraper-Passwort",
-@@ -1265,7 +1206,6 @@
+@@ -1265,8 +1206,7 @@
   "Seam Follow Brightness": "Naht-Folgehelligkeit",
   "Search": "Suche",
   "Search Results": "Suchergebnisse",
 - "Search cheats": "Cheats durchsuchen",
-  "Search for Media Servers": "Nach Medienservern suchen",
+- "Search for Media Servers": "Nach Medienservern suchen",
++ "Media Folders": "Medienordner",
   "Search the Internet": "Im Internet suchen",
   "Search the Internet.": "Durchsuchen Sie das Internet.",
+  "Search:": "Suche:",
 @@ -1284,6 +1224,7 @@
   "Secondary Home Package": "Sekundäres Home-Paket",
   "Security": "Sicherheit",
@@ -29608,7 +29612,7 @@ index 807f860d69d..a1e53e13ab2 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..1564f1f48af
+index 00000000000..7dacbb2d792
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 @@ -0,0 +1,3874 @@
@@ -31402,7 +31406,7 @@ index 00000000000..1564f1f48af
 + "Scanning for games...": "Σάρωση για παιχνίδια...",
 + "Scanning...": "Σάρωση...",
 + "Scanning...\nPlease wait.": "Σάρωση...\nΠεριμένετε.",
-+ "Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the Thimsy system.": "Σαρώνει το δίκτυο και συνδέεται με έναν διακομιστή πολυμέσων. Για να χρησιμοποιήσετε αυτή τη λειτουργία, ο διακομιστής πολυμέσων πρέπει να έχει ρυθμιστεί ώστε να επιτρέπει συνδέσεις από το σύστημα Thimsy.",
++ "Add or remove the folders shown here, including folders on a connected network share. The standard media folders are always included.": "Προσθέστε ή αφαιρέστε τους φακέλους που εμφανίζονται εδώ, ακόμη και από συνδεδεμένο κοινόχρηστο δίσκο δικτύου. Οι τυπικοί φάκελοι πολυμέσων περιλαμβάνονται πάντα.",
 + "Scene Search": "Αναζήτηση σκηνής",
 + "Scrape - Search Name": "Λήψη - Όνομα αναζήτησης",
 + "Scrape All Systems": "Λήψη για όλα τα συστήματα",
@@ -31462,7 +31466,7 @@ index 00000000000..1564f1f48af
 + "Search Results": "Αποτελέσματα αναζήτησης",
 + "Search every emulator for every platform, installed or not.": "Αναζήτηση σε κάθε εξομοιωτή για κάθε πλατφόρμα, εγκατεστημένο ή όχι.",
 + "Search every game system.": "Αναζήτηση σε κάθε σύστημα παιχνιδιών.",
-+ "Search for Media Servers": "Αναζήτηση διακομιστών πολυμέσων",
++ "Media Folders": "Φάκελοι πολυμέσων",
 + "Search for this game's box art under a name you type.": "Αναζήτηση εξωφύλλου αυτού του παιχνιδιού με όνομα που πληκτρολογείτε.",
 + "Search the Internet": "Αναζήτηση στο Διαδίκτυο",
 + "Search the Internet.": "Αναζήτηση στο Διαδίκτυο.",
@@ -33487,7 +33491,7 @@ index 00000000000..1564f1f48af
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Η συσκευή δεν συνδέθηκε.\nΕνεργοποιήστε την με το δικό της κουμπί και επιλέξτε ξανά Σύνδεση.\nΑν στο μεταξύ μπήκε σε λειτουργία σύζευξης, διαγράψτε την εδώ και κάντε ξανά σύζευξη."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..0c056c85249 100644
+index 8735fdbe40f..23b0ea305f2 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -1,4 +1,8 @@
@@ -34309,7 +34313,7 @@ index 8735fdbe40f..0c056c85249 100644
   "Scanning...": "Escaneando...",
   "Scanning...\nPlease wait.": "Escaneando...\nPor favor, espere.",
 - "Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the GammaOS system.": "Explora la red y se conecta a un servidor de medios. Para usar esta función, se debe configurar un servidor de medios que permita conexiones desde el sistema GammaOS.",
-+ "Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the Thimsy system.": "Explora la red y se conecta a un servidor de medios. Para usar esta función, se debe configurar un servidor de medios que permita conexiones desde el sistema Thimsy.",
++ "Add or remove the folders shown here, including folders on a connected network share. The standard media folders are always included.": "Añade o quita las carpetas que se muestran aquí, también las de un recurso compartido de red conectado. Las carpetas de medios estándar siempre se incluyen.",
   "Scene Search": "Búsqueda de escenas",
   "Scrape All Systems": "Rastrear todos los sistemas",
   "Scrape Region": "Región de rastreo",
@@ -34322,14 +34326,16 @@ index 8735fdbe40f..0c056c85249 100644
   "Screen Timeout": "Tiempo de espera de pantalla",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "Contraseña de ScreenScraper",
-@@ -1276,7 +1206,6 @@
+@@ -1276,8 +1206,7 @@
   "Seam Follow Brightness": "Brillo de seguimiento de costura",
   "Search": "Buscar",
   "Search Results": "Resultados de búsqueda",
 - "Search cheats": "Buscar trampas",
-  "Search for Media Servers": "Buscar servidores de medios",
+- "Search for Media Servers": "Buscar servidores de medios",
++ "Media Folders": "Carpetas de medios",
   "Search the Internet": "Buscar en Internet",
   "Search the Internet.": "Busca en Internet.",
+  "Search:": "Buscar:",
 @@ -1295,6 +1224,7 @@
   "Secondary Home Package": "Paquete de inicio secundario",
   "Security": "Seguridad",
@@ -36750,7 +36756,7 @@ index 8735fdbe40f..0c056c85249 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..c8fb4276305
+index 00000000000..167f37c9bdc
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 @@ -0,0 +1,3874 @@
@@ -38544,7 +38550,7 @@ index 00000000000..c8fb4276305
 + "Scanning for games...": "Etsitään pelejä...",
 + "Scanning...": "Skannataan...",
 + "Scanning...\nPlease wait.": "Skannataan...\nOdota.",
-+ "Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the Thimsy system.": "Skannaa verkon ja yhdistää mediapalvelimeen. Tämän toiminnon käyttö edellyttää, että mediapalvelin on määritetty sallimaan yhteydet Thimsy-järjestelmästä.",
++ "Add or remove the folders shown here, including folders on a connected network share. The standard media folders are always included.": "Lisää tai poista tässä näytettäviä kansioita, myös yhdistetyn verkkojaon kansioita. Vakiomediakansiot ovat aina mukana.",
 + "Scene Search": "Kohtaushaku",
 + "Scrape - Search Name": "Hae - hakunimi",
 + "Scrape All Systems": "Hae kaikki järjestelmät",
@@ -38604,7 +38610,7 @@ index 00000000000..c8fb4276305
 + "Search Results": "Hakutulokset",
 + "Search every emulator for every platform, installed or not.": "Etsi kaikista emulaattoreista kaikille alustoille, asennetuista tai ei.",
 + "Search every game system.": "Etsi kaikista pelijärjestelmistä.",
-+ "Search for Media Servers": "Etsi mediapalvelimia",
++ "Media Folders": "Mediakansiot",
 + "Search for this game's box art under a name you type.": "Etsi tämän pelin kansikuvaa kirjoittamallasi nimellä.",
 + "Search the Internet": "Hae Internetistä",
 + "Search the Internet.": "Hae Internetistä.",
@@ -40629,7 +40635,7 @@ index 00000000000..c8fb4276305
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Laite ei muodostanut yhteyttä.\nKytke se päälle sen omalla painikkeella ja valitse uudelleen Yhdistä.\nJos se on sen jälkeen ollut pariliitostilassa, poista se täältä ja muodosta pariliitos uudelleen."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..e001d3622b5 100644
+index 0ced4d0cba7..e3370b5951d 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -1,4 +1,8 @@
@@ -41432,7 +41438,7 @@ index 0ced4d0cba7..e001d3622b5 100644
   "Scanning...": "Analyse...",
   "Scanning...\nPlease wait.": "Analyse en cours...\nVeuillez patienter.",
 - "Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the GammaOS system.": "Analyse le réseau et se connecte à un serveur média. Pour utiliser cette fonction, un serveur média doit être configuré pour autoriser les connexions du système GammaOS.",
-+ "Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the Thimsy system.": "Analyse le réseau et se connecte à un serveur média. Pour utiliser cette fonction, un serveur média doit être configuré pour autoriser les connexions du système Thimsy.",
++ "Add or remove the folders shown here, including folders on a connected network share. The standard media folders are always included.": "Ajoutez ou retirez les dossiers affichés ici, y compris ceux d'un partage réseau connecté. Les dossiers de médias standard sont toujours inclus.",
   "Scene Search": "Recherche de scène",
   "Scrape All Systems": "Récupérer tous les systèmes",
   "Scrape Region": "Région de récupération",
@@ -41445,14 +41451,16 @@ index 0ced4d0cba7..e001d3622b5 100644
   "Screen Timeout": "Délai d'expiration de l'écran",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "Mot de passe ScreenScraper",
-@@ -1265,7 +1206,6 @@
+@@ -1265,8 +1206,7 @@
   "Seam Follow Brightness": "Suivi de luminosité de la jonction",
   "Search": "Recherche",
   "Search Results": "Résultats de recherche",
 - "Search cheats": "Rechercher des codes",
-  "Search for Media Servers": "Rechercher des serveurs média",
+- "Search for Media Servers": "Rechercher des serveurs média",
++ "Media Folders": "Dossiers de médias",
   "Search the Internet": "Rechercher sur Internet",
   "Search the Internet.": "Rechercher sur Internet.",
+  "Search:": "Recherche:",
 @@ -1284,6 +1224,7 @@
   "Secondary Home Package": "Paquet d'accueil secondaire",
   "Security": "Sécurité",
@@ -43862,7 +43870,7 @@ index 0ced4d0cba7..e001d3622b5 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..c8959c129b9
+index 00000000000..2b558117e5e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 @@ -0,0 +1,3874 @@
@@ -45656,7 +45664,7 @@ index 00000000000..c8959c129b9
 + "Scanning for games...": "סורק משחקים...",
 + "Scanning...": "סורק...",
 + "Scanning...\nPlease wait.": "סורק...\nנא להמתין.",
-+ "Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the Thimsy system.": "סורק את הרשת ומתחבר לשרת מדיה. כדי להשתמש בפונקציה זו, יש להגדיר שרת מדיה שיאפשר חיבורים ממערכת Thimsy.",
++ "Add or remove the folders shown here, including folders on a connected network share. The standard media folders are always included.": "הוסף או הסר את התיקיות שמוצגות כאן, כולל תיקיות בשיתוף רשת מחובר. תיקיות המדיה הרגילות נכללות תמיד.",
 + "Scene Search": "חיפוש סצנה",
 + "Scrape - Search Name": "סקרייפ - חיפוש לפי שם",
 + "Scrape All Systems": "סקרייפ לכל המערכות",
@@ -45716,7 +45724,7 @@ index 00000000000..c8959c129b9
 + "Search Results": "תוצאות חיפוש",
 + "Search every emulator for every platform, installed or not.": "חפש בכל האמולטורים לכל פלטפורמה, מותקנים או לא.",
 + "Search every game system.": "חפש בכל מערכות המשחק.",
-+ "Search for Media Servers": "חפש שרתי מדיה",
++ "Media Folders": "תיקיות מדיה",
 + "Search for this game's box art under a name you type.": "חפש את אמנות הקופסה של המשחק הזה לפי שם שתקליד.",
 + "Search the Internet": "חפש באינטרנט",
 + "Search the Internet.": "חיפוש באינטרנט.",
