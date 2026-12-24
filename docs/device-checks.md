@@ -143,6 +143,12 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Questions and banners (R-212).** Linux, in a game: switch Cursor mode on, off and on within 2 seconds: "Cursor mode ON" stays about
+  2 seconds and "OFF" does not follow. Wireless Debugging question: press Up and A at once as it appears: the box stays unticked. Leave the
+  question until "0 s left" and press Allow: it is dimmed, nothing is allowed, and the question closes as a deny.
+- [ ] **Home menu rows (R-211).** Settings > System Settings > Storage: the sizes match System Information; on Linux also with a games
+  drive. Music > Internet Radio shows no On or Off, and Music Settings' switch still hides and shows it. Quick Menu over a game, System
+  Language: "Close the game first.", and the game keeps running.
 - [ ] **A settings file deleted on the card (R-209).** Android, Joey64 with two or more files in `files/controls`: change the controls, power
   off at once, delete `emulator_config/joey64/app/files/controls/all.json` on a PC: it comes back with the change. The same without a
   change: it is gone in Joey64 too. Delete RetroArch's `autoconfig` copy on the card and start a game while it is filled again: all
