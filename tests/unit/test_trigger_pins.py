@@ -49,7 +49,8 @@ TESTS = ("TriggerPinsRetroArch.TheOwnersPinsAndStateHotkeys", "TriggerPinsRetroA
          "TriggerPinsRun.ThePadIsAnalogOnlyWithoutBothTriggerKeys",
          "TriggerPinsRun.EveryFileOfEveryEmulatorIsMoved", "TriggerPinsRun.AStepWaitsForEveryPackageOfItsEmulator",
          "TriggerPinsRun.WhatAnEarlierBuildRecordedIsNotRunAgain")
-HEADERS = ("NanoJson.h", "NanoOwnedFiles.h", "NanoRaConfig.h", "NanoTriggerPins.h", "test/unit/nano_test_fs.h",
+HEADERS = ("NanoJson.h", "NanoOwnedFiles.h", "NanoRaConfig.h", "NanoTriggerPins.h",
+           "NanoSharedFiles.h", "platform/seams/PrivatePlaces.h", "test/unit/nano_test_fs.h",
            "test/unit/nano_test_util.h")
 HELPERS = ("NanoJson.cpp", "NanoOwnedFiles.cpp", "NanoRaConfig.cpp", "NanoTriggerPins.cpp")
 SEEDLESS_CONFIG = "/data/data/com.seedlessds.app/shared_prefs/seedless_config.xml"

@@ -1995,7 +1995,8 @@
    "includes": [
     "nano:NanoJson.h",
     "nano:NanoOwnedFiles.h",
-    "nano:NanoRaConfig.h"
+    "nano:NanoRaConfig.h",
+    "nano:NanoSharedFiles.h"
    ]
   },
   "NanoRescueAsyncSurface.h": {
@@ -6656,6 +6657,7 @@
     "nano:NanoHotkeys.h",
     "nano:NanoJson.h",
     "nano:NanoRaConfig.h",
+    "nano:NanoSharedFiles.h",
     "nano:test/unit/nano_test_fs.h",
     "nano:test/unit/nano_test_util.h"
    ]

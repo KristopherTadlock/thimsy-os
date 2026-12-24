@@ -53,7 +53,8 @@ PathMap raPrefixMap(const std::string& from, const std::string& to);
 // The file keeps its owner, group and mode. 0 (also when nothing changed), or the errno: ENOENT for
 // a missing file (created from forceKeys alone when `create`), ELOOP for a link in the file's place
 // or its folder's, EINVAL for anything but a file, EFBIG for one over 16 MiB, ECANCELED when the file
-// changed while the new one was written (RetroArch saved it): it stays as saved.
+// changed while the new one was written (RetroArch saved it): it stays as saved. ELOOP too for a path
+// that leads into Nano's own places (NanoSharedFiles.h), here and for all that write, make or remove below.
 int raRewriteFileEx(const std::string& path, const PathMap& map, const PathMap* forceKeys, bool create = false);
 bool raRewriteFile(const std::string& path, const PathMap& map, const PathMap* forceKeys);
 // Every config, preset, core options file and playlist (its content paths) under dir. 0, or the errno when

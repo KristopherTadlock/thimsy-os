@@ -18,6 +18,7 @@
 
 #include "NanoJson.h"
 #include "NanoOwnedFiles.h"
+#include "NanoSharedFiles.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -153,6 +154,20 @@ int readAt(int dfd, const std::string& name, std::string* text, struct stat* st)
     }
     close(in);
     return err;
+}
+
+// openParent for a file or folder that is written, made or removed. Whoever can write RetroArch's config
+// chooses the folders in it, and its folders may hold links: none of them leads into Nano's own places
+// (NanoSharedFiles.h: Linux's settings store and /run; Android has none there). ELOOP then.
+int openParentToWrite(const std::string& path, std::string* name) {
+    const int dfd = openParent(path, name);
+    if (dfd < 0) return -1;
+    std::string real = nanoshared::realPathOf(dfd);
+    if (real != "/") real += '/';
+    if (!nanoshared::isPrivate(real + *name)) return dfd;
+    close(dfd);
+    errno = ELOOP;
+    return -1;
 }
 
 // text put in the file's place, with the owner and mode of `old` (the file itself, or for a fresh one its
@@ -427,7 +442,7 @@ RaConfigLock::~RaConfigLock() {
 
 int raEditFile(const std::string& path, const std::function<bool(std::string*)>& edit) {
     std::string name;
-    const int dfd = openParent(path, &name);
+    const int dfd = openParentToWrite(path, &name);
     if (dfd < 0) return errno;
     const int err = editAt(dfd, name, edit, false);
     close(dfd);
@@ -437,7 +452,7 @@ int raEditFile(const std::string& path, const std::function<bool(std::string*)>&
 int raReplaceFile(const std::string& path, const std::string& text,
                   const std::function<bool(bool exists, const std::string& current)>& may, bool durable) {
     std::string name, cur;
-    const int dfd = openParent(path, &name);
+    const int dfd = openParentToWrite(path, &name);
     if (dfd < 0) return errno;
     struct stat st;
     int err = readAt(dfd, name, &cur, &st);
@@ -462,7 +477,7 @@ int raReplaceFile(const std::string& path, const std::string& text,
 
 int raRemoveFileIf(const std::string& path, const std::function<bool(const std::string& current)>& may) {
     std::string name, cur;
-    const int dfd = openParent(path, &name);
+    const int dfd = openParentToWrite(path, &name);
     if (dfd < 0) return errno;
     struct stat st;
     int err = readAt(dfd, name, &cur, &st);
@@ -474,7 +489,7 @@ int raRemoveFileIf(const std::string& path, const std::function<bool(const std::
 
 int raMakeDirLike(const std::string& path) {
     std::string name;
-    const int pfd = openParent(path, &name);
+    const int pfd = openParentToWrite(path, &name);
     if (pfd < 0) return errno;
     struct stat parent, now;
     int err = 0;
@@ -507,7 +522,7 @@ int raMakeDirLike(const std::string& path) {
 int raRewriteFileEx(const std::string& path, const PathMap& map, const PathMap* forceKeys, bool create) {
     RaConfigLock lock;
     std::string name;
-    const int dfd = openParent(path, &name);
+    const int dfd = openParentToWrite(path, &name);
     if (dfd < 0) return errno;
     const int err = editAt(dfd, name, [&](std::string* t) { return rewriteText(t, map, forceKeys, false); }, create);
     close(dfd);

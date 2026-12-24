@@ -6,7 +6,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -23,6 +25,7 @@
 #include "NanoHotkeys.h"
 #include "NanoJson.h"
 #include "NanoRaConfig.h"
+#include "NanoSharedFiles.h"
 #include "nano_test_fs.h"
 #include "nano_test_util.h"
 
@@ -1008,4 +1011,64 @@ TEST(RaConfig, TreeNamesWhatItLeaves) {
   EXPECT_EQ("savefile_directory = \"" + kCard + "/saves\"\n", slurp(t / "game.cfg"));
   EXPECT_EQ(0, raRewriteTree(t / "none", raPrefixMap("", kCard), &left));
   EXPECT_TRUE(left.empty());
+}
+
+namespace {
+
+// Nano's own place for one test: Linux's settings store.
+class PrivatePlace {
+ public:
+  explicit PrivatePlace(const std::string& dir) { nanoshared::privateRoots().push_back(dir); }
+  ~PrivatePlace() { nanoshared::privateRoots().pop_back(); }
+};
+
+}  // namespace
+
+// A game on Linux can write RetroArch's config and its folders: neither a link there nor a folder the
+// config names leads Nano's writes into the settings store.
+TEST(RaConfig, NothingIsWrittenInNanosOwnPlaces) {
+  TempDir t("racfg");
+  char real[PATH_MAX];
+  ASSERT_NE(nullptr, realpath(t.path().c_str(), real));
+  const std::string root = real, store = root + "/store";
+  for (const char* d : {"/store", "/store/MAME", "/ra"}) ASSERT_EQ(0, mkdir((root + d).c_str(), 0755));
+  writeFile(store + "/MAME/MAME.opt", "old\n");
+  ASSERT_EQ(0, symlink(store.c_str(), (root + "/ra/config").c_str()));
+  PrivatePlace own(store);
+  for (const std::string& dir : {root + "/ra/config", store}) {
+    EXPECT_EQ(ELOOP, raEditFile(dir + "/MAME/MAME.opt", [](std::string* s) { *s = "new\n"; return true; }));
+    EXPECT_EQ(ELOOP, raReplaceFile(dir + "/MAME/game.opt", "new\n", [](bool, const std::string&) { return true; }));
+    EXPECT_EQ(ELOOP, raRemoveFileIf(dir + "/MAME/MAME.opt", [](const std::string&) { return true; }));
+    EXPECT_EQ(ELOOP, raMakeDirLike(dir + "/MAME/Core"));
+  }
+  EXPECT_EQ(ELOOP, raMakeDirLike(store));   // itself, though it is there
+  EXPECT_EQ("old\n", slurp(store + "/MAME/MAME.opt"));
+  EXPECT_NE(0, access((store + "/MAME/game.opt").c_str(), F_OK));
+  EXPECT_NE(0, access((store + "/MAME/Core").c_str(), F_OK));
+  EXPECT_EQ(0, raMakeDirLike(root + "/ra/Core"));
+}
+
+// The same through a provisioning run, with the store's file as RetroArch's one core options file.
+TEST(RaConfig, CoreOptionsNeverGoIntoNanosOwnPlaces) {
+  LinuxHost l;
+  char real[PATH_MAX];
+  ASSERT_NE(nullptr, realpath(l.t.path().c_str(), real));
+  const std::string store = std::string(real) + "/store", settings = store + "/settings";
+  ASSERT_EQ(0, mkdir(store.c_str(), 0755));
+  writeFile(settings, "volume=5\n");
+  const std::string elsewhere = std::string(real) + "/all.cfg";
+  android::nanohotkeys::Host h = l.host();
+  h.coreOptions = [] {
+    CoreOptions o;
+    o.library = "Core";
+    o.options.emplace_back("core_renderer", "gl");
+    return std::vector<CoreOptions>{o};
+  };
+  PrivatePlace own(store);
+  for (const std::string& file : {settings, elsewhere}) {
+    writeFile(l.ra() + "/retroarch.cfg", "global_core_options = \"true\"\ncore_options_path = \"" + file + "\"\n");
+    android::nanohotkeys::provisionWith(h, "");
+  }
+  EXPECT_EQ("volume=5\n", slurp(settings));
+  EXPECT_NE(std::string::npos, slurp(elsewhere).find("core_renderer = \"gl\""));
 }
