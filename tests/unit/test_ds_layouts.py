@@ -22,6 +22,14 @@ SEEDLESS_TYPES = {"_DsKeepRatio": "boolean", "_DsSameSize": "boolean", "_Default
                   "_ScreenLayout2": "int", "_ExtDisplayDelay": "int"}
 
 
+def installed_apks(apps, pkg):
+    """The checksums of the package's APKs that added-apps.txt puts in the image. As in
+    mods/40-added-apps.sh, a line that starts with # is left out and fields are two spaces apart."""
+    lines = [re.split(r" {2,}", line) for line in apps.splitlines() if not line.startswith("#")]
+    return [field[len("sha256="):] for line in lines if line[0] == "apk" and "package=" + pkg in line
+            for field in line if field.startswith("sha256=")]
+
+
 def profile(name):
     with open(os.path.join(HOTKEYS, name + ".json"), encoding="utf-8") as f:
         return json.load(f)
@@ -384,10 +392,19 @@ class ScreenProfiles(util.TestCase):
                 ("kSeedlessVersionCode", "com.seedlessds.app", 111,   # 1.0.1
                  "33052ab120a4ad0af28c9f72c50d0c45841353268f614652da5d1df6eb5d0dd0")):
             self.assertIn("%s = %d;" % (const, code), header)
-            # Also the line of an app somebody left out of their build (commented out).
-            line = re.search(r"^(?:#\s*)?apk\s.*\spackage=%s\s.*$" % re.escape(pkg), apps, re.M)
-            self.assertIsNotNone(line, pkg)
-            self.assertIn("sha256=" + sha, line.group(0).split(), "%s: is its versionCode still %d?" % (pkg, code))
+            # An app somebody left out of their build has only a commented-out line: nothing to compare.
+            self.assertIn("  package=%s  " % pkg, apps)
+            for installed in installed_apks(apps, pkg):
+                self.assertEqual(installed, sha, "%s: is its versionCode still %d?" % (pkg, code))
+
+    def test_an_old_line_kept_as_a_comment_does_not_hide_the_new_apk(self):
+        line = "apk  Ds-%s.apk  name=A DS emulator  package=a.ds  url=https://x/  sha256=%s  source=https://x/\n"
+        old, new = line % ("1", "0" * 64), line % ("2", "f" * 64)
+        self.assertEqual(installed_apks(old, "a.ds"), ["0" * 64])
+        self.assertEqual(installed_apks("# " + old + new, "a.ds"), ["f" * 64])
+        self.assertEqual(installed_apks(new + "#" + old, "a.ds"), ["f" * 64])
+        self.assertEqual(installed_apks(old + new, "a.ds"), ["0" * 64, "f" * 64])
+        self.assertEqual(installed_apks("# " + old, "a.ds"), [])
 
     def test_waits_for_a_provisioning_pass(self):
         """beforeLaunch as shipped (apply_test.cpp, the model's launch step and SurfaceFlinger faked): the
