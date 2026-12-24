@@ -143,6 +143,10 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **The installer after a crash (R-258).** Windows, device page open, no handheld connected: end the app in Task Manager. `thimsy-installer.exe` is gone within
+  about 2 s and the installer's folder can be deleted.
+- [ ] **A moving shader after the Quick Menu (R-257).** Linux, a custom preset that uses `OriginalFPS`: open the Quick Menu for ten seconds and close it. The
+  motion goes on at its normal speed at once.
 - [ ] **Changing the main screen under a busy game (R-255; adds to R-56).** Android, Dual Screen, a heavy Dolphin game on the monitor, touch-only Quick Menu: Main
   Screen > Built-in Screen. The game survives, and the log shows its suspend before "system_server answered the swap".
 - [ ] **Button Map names in other languages (R-253).** German, a Virtual Boy game: both D-pads and their directions are in German. Japanese, the same game: the
