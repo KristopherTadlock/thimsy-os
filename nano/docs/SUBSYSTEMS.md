@@ -33,7 +33,8 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 - `NanoMenuPS3Layout.cpp` — the adaptive `LAYOUT_*` model (virtual space -> any panel).
 - `NanoMenuPS3Bg.cpp` / `.h` — per-month gradient + cloth wave (cached FBO, tonemap).
 - `NanoMenuPS3Particles.cpp` / `.h`, `NanoMenuPS3ParticleCloud.h` — glitter particle field.
-- `NanoMenuPS3Icons.cpp`, `NanoMenuSbIcons.h` — glass icon relight (normal map, fresnel).
+- `NanoMenuPS3Icons.cpp` — glass icon relight (normal map, fresnel).
+- `NanoMenuSbIcons.h` — the DSi status bar's five pictures, embedded.
 - `NanoMenuPS3IconGrid.cpp` — responsive icon/cover grid, lazy atlases.
 - `NanoMenuPS3Globe.cpp` / `.h` — 3D Earth for the timezone screen.
 - `NanoMenuPS3Menu.cpp` — the XMB home render, the shared model builders, the nav verbs,
