@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..070624cb8b5 100644
+index 858e735ad3e..9e14ca30e92 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -1,4 +1,8 @@
@@ -1044,7 +1044,7 @@ index 858e735ad3e..070624cb8b5 100644
   "This Device": "Bu Cihaz",
   "This build does not include the Syncthing service.": "Bu derleme Syncthing hizmetini içermiyor.",
   "Transferred": "Aktarılan",
-@@ -1820,82 +1753,2119 @@
+@@ -1820,82 +1753,2121 @@
   "{1} devices": "{1} cihaz",
   "{1}, {2} files": "{1}, {2} dosya",
   "Choose a folder on internal storage or on an SD card.": "Dahili depolamada veya bir SD kartta bir klasör seçin.",
@@ -2181,6 +2181,8 @@ index 858e735ad3e..070624cb8b5 100644
 + "The server did not accept the user name or password.": "Sunucu kullanıcı adını veya şifreyi kabul etmedi.",
 + "The server does not export this path to this device. Allow this device's address in the server's export settings.": "Sunucu bu yolu bu cihaza dışa aktarmıyor. Sunucunun dışa aktarma ayarlarında bu cihazın adresine izin verin.",
 + "The server has no folder at this path.": "Sunucuda bu yolda klasör yok.",
++ "Something answered at this address, but it is not a server of this share type. Check the port.": "Bu adreste bir şey yanıt verdi, ancak bu paylaşım türünde bir sunucu değil. Bağlantı noktasını kontrol edin.",
++ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "Bu adreste bir şey yanıt verdi, ancak bu paylaşım türünde bir sunucu değil. Bağlantı noktasını ve şifreleme ayarını kontrol edin.",
 + "The server has no share by that name.": "Sunucuda bu adda bir paylaşım yok.",
 + "The server refused access to this share or folder.": "Sunucu bu paylaşıma veya klasöre erişimi reddetti.",
 + "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "Sunucunun sertifikası kendinden imzalı veya başka bir ad için düzenlenmiş. Bu sunucuya güveniyorsanız Kendinden İmzalı Sertifikaya İzin Ver'i açın.",
@@ -3227,7 +3229,7 @@ index 858e735ad3e..070624cb8b5 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Cihaz bağlanmadı.\nCihazı kendi düğmesiyle açın ve yeniden Bağlan öğesini seçin.\nO zamandan beri eşleştirme moduna alındıysa buradan silip yeniden eşleştirin."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..c9ba23ef9ae 100644
+index cfdda019e0b..0ee8e9f225f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -1,4 +1,8 @@
@@ -4305,7 +4307,7 @@ index cfdda019e0b..c9ba23ef9ae 100644
   "This Device": "本设备",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服务。",
   "Transferred": "已传输",
-@@ -1836,82 +1753,2119 @@
+@@ -1836,82 +1753,2121 @@
   "{1} devices": "{1} 台设备",
   "{1}, {2} files": "{1}，{2} 个文件",
   "Choose a folder on internal storage or on an SD card.": "请选择内部存储或 SD 卡上的文件夹。",
@@ -5442,6 +5444,8 @@ index cfdda019e0b..c9ba23ef9ae 100644
 + "The server did not accept the user name or password.": "服务器不接受该用户名或密码。",
 + "The server does not export this path to this device. Allow this device's address in the server's export settings.": "服务器未向此设备导出该路径。请在服务器的导出设置中允许此设备的地址。",
 + "The server has no folder at this path.": "服务器上此路径没有文件夹。",
++ "Something answered at this address, but it is not a server of this share type. Check the port.": "此地址有响应，但不是此共享类型的服务器。请检查端口。",
++ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "此地址有响应，但不是此共享类型的服务器。请检查端口和加密设置。",
 + "The server has no share by that name.": "服务器上没有该名称的共享。",
 + "The server refused access to this share or folder.": "服务器拒绝访问此共享或文件夹。",
 + "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "服务器的证书是自签名的，或是为其他名称签发的。如果您信任此服务器，请开启“允许自签名证书”。",
@@ -6488,7 +6492,7 @@ index cfdda019e0b..c9ba23ef9ae 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "设备未连接。\n请用设备自身的按钮将其打开，然后再次选择“连接”。\n如果设备此后进入过配对模式，请在此处将其删除并重新配对。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..0bb019c9b8d 100644
+index dfca5685285..0ec0a818f06 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -1,4 +1,8 @@
@@ -7566,7 +7570,7 @@ index dfca5685285..0bb019c9b8d 100644
   "This Device": "本裝置",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服務。",
   "Transferred": "已傳輸",
-@@ -1836,82 +1753,2119 @@
+@@ -1836,82 +1753,2121 @@
   "{1} devices": "{1} 台裝置",
   "{1}, {2} files": "{1}，{2} 個檔案",
   "Choose a folder on internal storage or on an SD card.": "請選擇內部儲存空間或 SD 卡上的資料夾。",
@@ -8703,6 +8707,8 @@ index dfca5685285..0bb019c9b8d 100644
 + "The server did not accept the user name or password.": "伺服器不接受該使用者名稱或密碼。",
 + "The server does not export this path to this device. Allow this device's address in the server's export settings.": "伺服器未向此裝置匯出該路徑。請在伺服器的匯出設定中允許此裝置的位址。",
 + "The server has no folder at this path.": "伺服器上此路徑沒有資料夾。",
++ "Something answered at this address, but it is not a server of this share type. Check the port.": "此位址有回應，但不是此共用類型的伺服器。請檢查連接埠。",
++ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "此位址有回應，但不是此共用類型的伺服器。請檢查連接埠和加密設定。",
 + "The server has no share by that name.": "伺服器上沒有該名稱的共用。",
 + "The server refused access to this share or folder.": "伺服器拒絕存取此共用或資料夾。",
 + "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "伺服器的憑證是自行簽署的，或是為其他名稱簽發的。如果您信任此伺服器，請開啟「允許自行簽署的憑證」。",

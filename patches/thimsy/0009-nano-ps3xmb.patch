@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..6ade0a9bbd1 100644
+index fabc43cd0d8..cb00d500e5e 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -1,4 +1,8 @@
@@ -1064,7 +1064,7 @@ index fabc43cd0d8..6ade0a9bbd1 100644
   "This Device": "Questo dispositivo",
   "This build does not include the Syncthing service.": "Questa build non include il servizio Syncthing.",
   "Transferred": "Trasferito",
-@@ -1827,82 +1753,2119 @@
+@@ -1827,82 +1753,2121 @@
   "{1} devices": "{1} dispositivi",
   "{1}, {2} files": "{1}, {2} file",
   "Choose a folder on internal storage or on an SD card.": "Scegli una cartella nella memoria interna o su una scheda SD.",
@@ -2201,6 +2201,8 @@ index fabc43cd0d8..6ade0a9bbd1 100644
 + "The server did not accept the user name or password.": "Il server non ha accettato il nome utente o la password.",
 + "The server does not export this path to this device. Allow this device's address in the server's export settings.": "Il server non esporta questo percorso verso questo dispositivo. Consenti l'indirizzo di questo dispositivo nelle impostazioni di esportazione del server.",
 + "The server has no folder at this path.": "Il server non ha nessuna cartella a questo percorso.",
++ "Something answered at this address, but it is not a server of this share type. Check the port.": "Qualcosa ha risposto a questo indirizzo, ma non è un server di questo tipo di condivisione. Controlla la porta.",
++ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "Qualcosa ha risposto a questo indirizzo, ma non è un server di questo tipo di condivisione. Controlla la porta e l'impostazione di crittografia.",
 + "The server has no share by that name.": "Il server non ha nessuna condivisione con quel nome.",
 + "The server refused access to this share or folder.": "Il server ha rifiutato l'accesso a questa condivisione o cartella.",
 + "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "Il certificato del server è autofirmato o emesso per un altro nome. Attiva Consenti certificato autofirmato se ti fidi di questo server.",
@@ -3247,7 +3249,7 @@ index fabc43cd0d8..6ade0a9bbd1 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Il dispositivo non si è connesso.\nAccendilo con il suo pulsante e seleziona di nuovo Connetti.\nSe nel frattempo è stato messo in modalità di associazione, eliminalo qui e associalo di nuovo."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..094887e4402 100644
+index 727476b8ab2..55b4be80467 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -1,4 +1,8 @@
@@ -4292,7 +4294,7 @@ index 727476b8ab2..094887e4402 100644
   "This Device": "このデバイス",
   "This build does not include the Syncthing service.": "このビルドには Syncthing サービスが含まれていません。",
   "Transferred": "転送量",
-@@ -1820,82 +1753,2119 @@
+@@ -1820,82 +1753,2121 @@
   "{1} devices": "{1} 台のデバイス",
   "{1}, {2} files": "{1}、{2} ファイル",
   "Choose a folder on internal storage or on an SD card.": "内部ストレージまたは SD カード上のフォルダーを選んでください。",
@@ -5429,6 +5431,8 @@ index 727476b8ab2..094887e4402 100644
 + "The server did not accept the user name or password.": "サーバーがユーザー名またはパスワードを受け付けませんでした。",
 + "The server does not export this path to this device. Allow this device's address in the server's export settings.": "サーバーはこのパスをこのデバイスにエクスポートしていません。サーバーのエクスポート設定で、このデバイスのアドレスを許可してください。",
 + "The server has no folder at this path.": "サーバーのこのパスにフォルダーがありません。",
++ "Something answered at this address, but it is not a server of this share type. Check the port.": "このアドレスから応答がありましたが、この共有タイプのサーバーではありません。ポートを確認してください。",
++ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "このアドレスから応答がありましたが、この共有タイプのサーバーではありません。ポートと暗号化の設定を確認してください。",
 + "The server has no share by that name.": "サーバーにその名前の共有がありません。",
 + "The server refused access to this share or folder.": "サーバーがこの共有またはフォルダーへのアクセスを拒否しました。",
 + "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "サーバーの証明書は自己署名か、別の名前で作られています。このサーバーを信頼できる場合は、「自己署名証明書を許可」をオンにしてください。",
@@ -6475,7 +6479,7 @@ index 727476b8ab2..094887e4402 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "デバイスは接続されませんでした。\nデバイス本体のボタンで電源を入れて、もう一度「接続」を選択してください。\nその後ペアリングモードにした場合は、ここで削除してからもう一度ペアリングしてください。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..a5ce36b0496 100644
+index 88e9a1716f1..7ba01cfec68 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -1,4 +1,8 @@
@@ -7520,7 +7524,7 @@ index 88e9a1716f1..a5ce36b0496 100644
   "This Device": "이 기기",
   "This build does not include the Syncthing service.": "이 빌드에는 Syncthing 서비스가 포함되어 있지 않습니다.",
   "Transferred": "전송량",
-@@ -1820,82 +1753,2119 @@
+@@ -1820,82 +1753,2121 @@
   "{1} devices": "기기 {1}대",
   "{1}, {2} files": "{1}, 파일 {2}개",
   "Choose a folder on internal storage or on an SD card.": "내부 저장소 또는 SD 카드의 폴더를 선택하세요.",
@@ -8657,6 +8661,8 @@ index 88e9a1716f1..a5ce36b0496 100644
 + "The server did not accept the user name or password.": "서버가 사용자 이름 또는 비밀번호를 받아들이지 않았습니다.",
 + "The server does not export this path to this device. Allow this device's address in the server's export settings.": "서버가 이 경로를 이 기기에 내보내지 않습니다. 서버의 내보내기 설정에서 이 기기의 주소를 허용하세요.",
 + "The server has no folder at this path.": "서버의 이 경로에 폴더가 없습니다.",
++ "Something answered at this address, but it is not a server of this share type. Check the port.": "이 주소에서 응답이 있었지만 이 공유 유형의 서버가 아닙니다. 포트를 확인하세요.",
++ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "이 주소에서 응답이 있었지만 이 공유 유형의 서버가 아닙니다. 포트와 암호화 설정을 확인하세요.",
 + "The server has no share by that name.": "서버에 해당 이름의 공유가 없습니다.",
 + "The server refused access to this share or folder.": "서버가 이 공유 또는 폴더에 대한 접근을 거부했습니다.",
 + "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "서버의 인증서가 자체 서명되었거나 다른 이름으로 만들어졌습니다. 이 서버를 신뢰한다면 \"자체 서명 인증서 허용\"을 켜세요.",
@@ -9704,10 +9710,10 @@ index 88e9a1716f1..a5ce36b0496 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..91bcd13d392
+index 00000000000..479bb89bf04
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3871 @@
+@@ -0,0 +1,3873 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne kontrolleren",
@@ -11899,6 +11905,8 @@ index 00000000000..91bcd13d392
 + "The server did not accept the user name or password.": "Serveren godtok ikke brukernavnet eller passordet.",
 + "The server does not export this path to this device. Allow this device's address in the server's export settings.": "Serveren eksporterer ikke denne stien til denne enheten. Tillat denne enhetens adresse i serverens eksportinnstillinger.",
 + "The server has no folder at this path.": "Serveren har ingen mappe på denne stien.",
++ "Something answered at this address, but it is not a server of this share type. Check the port.": "Noe svarte på denne adressen, men det er ikke en server av denne ressurstypen. Sjekk porten.",
++ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "Noe svarte på denne adressen, men det er ikke en server av denne ressurstypen. Sjekk porten og krypteringsinnstillingen.",
 + "The server has no share by that name.": "Serveren har ingen ressurs med det navnet.",
 + "The server refused access to this share or folder.": "Serveren nektet tilgang til denne ressursen eller mappen.",
 + "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "Serverens sertifikat er selvsignert eller utstedt for et annet navn. Slå på Tillat selvsignert sertifikat hvis du stoler på denne serveren.",
@@ -13580,7 +13588,7 @@ index 00000000000..91bcd13d392
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheten koblet seg ikke til.\nSlå den på med dens egen knapp, og velg Koble til på nytt.\nHvis den har vært i paringsmodus siden, sletter du den her og parer den på nytt."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..fe49c373040 100644
+index 4b29a41811b..ba09afdf491 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -1,4 +1,8 @@
@@ -14625,7 +14633,7 @@ index 4b29a41811b..fe49c373040 100644
   "This Device": "Dit apparaat",
   "This build does not include the Syncthing service.": "Deze build bevat de Syncthing-service niet.",
   "Transferred": "Overgedragen",
-@@ -1820,82 +1753,2119 @@
+@@ -1820,82 +1753,2121 @@
   "{1} devices": "{1} apparaten",
   "{1}, {2} files": "{1}, {2} bestanden",
   "Choose a folder on internal storage or on an SD card.": "Kies een map op de interne opslag of op een SD-kaart.",
@@ -15762,6 +15770,8 @@ index 4b29a41811b..fe49c373040 100644
 + "The server did not accept the user name or password.": "De server heeft de gebruikersnaam of het wachtwoord niet geaccepteerd.",
 + "The server does not export this path to this device. Allow this device's address in the server's export settings.": "De server exporteert dit pad niet naar dit apparaat. Sta het adres van dit apparaat toe in de exportinstellingen van de server.",
 + "The server has no folder at this path.": "De server heeft geen map op dit pad.",
++ "Something answered at this address, but it is not a server of this share type. Check the port.": "Er antwoordde iets op dit adres, maar het is geen server van dit sharetype. Controleer de poort.",
++ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "Er antwoordde iets op dit adres, maar het is geen server van dit sharetype. Controleer de poort en de versleutelingsinstelling.",
 + "The server has no share by that name.": "De server heeft geen share met die naam.",
 + "The server refused access to this share or folder.": "De server heeft de toegang tot deze share of map geweigerd.",
 + "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "Het certificaat van de server is zelfondertekend of voor een andere naam uitgegeven. Zet Zelfondertekend certificaat toestaan aan als je deze server vertrouwt.",
@@ -16808,7 +16818,7 @@ index 4b29a41811b..fe49c373040 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Het apparaat heeft geen verbinding gemaakt.\nZet het aan met de eigen knop en selecteer opnieuw Verbinden.\nAls het intussen in de koppelingsmodus is gezet, verwijder het dan hier en koppel het opnieuw."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..53484b91244 100644
+index 15afaff1086..18f9f6c8464 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -1,4 +1,8 @@
@@ -17854,7 +17864,7 @@ index 15afaff1086..53484b91244 100644
   "This Device": "To urządzenie",
   "This build does not include the Syncthing service.": "Ta kompilacja nie zawiera usługi Syncthing.",
   "Transferred": "Przesłano",
-@@ -1820,82 +1753,2119 @@
+@@ -1820,82 +1753,2121 @@
   "{1} devices": "{1} urządzeń",
   "{1}, {2} files": "{1}, {2} plików",
   "Choose a folder on internal storage or on an SD card.": "Wybierz folder w pamięci wewnętrznej lub na karcie SD.",
@@ -18991,6 +19001,8 @@ index 15afaff1086..53484b91244 100644
 + "The server did not accept the user name or password.": "Serwer nie zaakceptował nazwy użytkownika lub hasła.",
 + "The server does not export this path to this device. Allow this device's address in the server's export settings.": "Serwer nie eksportuje tej ścieżki dla tego urządzenia. Zezwól na adres tego urządzenia w ustawieniach eksportu serwera.",
 + "The server has no folder at this path.": "Serwer nie ma folderu w tej ścieżce.",
++ "Something answered at this address, but it is not a server of this share type. Check the port.": "Coś odpowiedziało pod tym adresem, ale nie jest to serwer tego typu zasobu. Sprawdź port.",
++ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "Coś odpowiedziało pod tym adresem, ale nie jest to serwer tego typu zasobu. Sprawdź port i ustawienie szyfrowania.",
 + "The server has no share by that name.": "Serwer nie ma zasobu o takiej nazwie.",
 + "The server refused access to this share or folder.": "Serwer odmówił dostępu do tego zasobu lub folderu.",
 + "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "Certyfikat serwera ma własny podpis lub został wystawiony na inną nazwę. Włącz Zezwalaj na certyfikat z własnym podpisem, jeśli ufasz temu serwerowi.",
@@ -20037,7 +20049,7 @@ index 15afaff1086..53484b91244 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Urządzenie nie połączyło się.\nWłącz je jego własnym przyciskiem i ponownie wybierz Połącz.\nJeśli od tego czasu było w trybie parowania, usuń je tutaj i sparuj ponownie."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..a63cb96bd53 100644
+index 319c4a507b1..30414d0c39a 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -1,4 +1,8 @@
@@ -21082,7 +21094,7 @@ index 319c4a507b1..a63cb96bd53 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilação não inclui o serviço Syncthing.",
   "Transferred": "Transferido",
-@@ -1820,82 +1753,2119 @@
+@@ -1820,82 +1753,2121 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} ficheiros",
   "Choose a folder on internal storage or on an SD card.": "Escolha uma pasta no armazenamento interno ou num cartão SD.",
@@ -22219,6 +22231,8 @@ index 319c4a507b1..a63cb96bd53 100644
 + "The server did not accept the user name or password.": "O servidor não aceitou o nome de usuário ou a senha.",
 + "The server does not export this path to this device. Allow this device's address in the server's export settings.": "O servidor não exporta este caminho para este dispositivo. Permita o endereço deste dispositivo nas definições de exportação do servidor.",
 + "The server has no folder at this path.": "O servidor não tem nenhuma pasta neste caminho.",
++ "Something answered at this address, but it is not a server of this share type. Check the port.": "Algo respondeu neste endereço, mas não é um servidor deste tipo de compartilhamento. Verifique a porta.",
++ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "Algo respondeu neste endereço, mas não é um servidor deste tipo de compartilhamento. Verifique a porta e a configuração de criptografia.",
 + "The server has no share by that name.": "O servidor não tem nenhum compartilhamento com esse nome.",
 + "The server refused access to this share or folder.": "O servidor recusou o acesso a este compartilhamento ou pasta.",
 + "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "O certificado do servidor é autoassinado ou emitido para outro nome. Ative Permitir certificado autoassinado se você confia neste servidor.",
@@ -23265,7 +23279,7 @@ index 319c4a507b1..a63cb96bd53 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "O dispositivo não se conectou.\nLigue-o com o próprio botão e selecione Conectar novamente.\nSe ele foi colocado em modo de pareamento desde então, exclua-o aqui e pareie-o novamente."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..99492392bb8 100644
+index 82805fed7da..ee1682d5451 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -1,4 +1,8 @@
@@ -24310,7 +24324,7 @@ index 82805fed7da..99492392bb8 100644
   "This Device": "Это устройство",
   "This build does not include the Syncthing service.": "Эта сборка не содержит службу Syncthing.",
   "Transferred": "Передано",
-@@ -1820,82 +1753,2119 @@
+@@ -1820,82 +1753,2121 @@
   "{1} devices": "{1} устройств",
   "{1}, {2} files": "{1}, файлов: {2}",
   "Choose a folder on internal storage or on an SD card.": "Выберите папку во внутренней памяти или на SD-карте.",
@@ -25447,6 +25461,8 @@ index 82805fed7da..99492392bb8 100644
 + "The server did not accept the user name or password.": "Сервер не принял имя пользователя или пароль.",
 + "The server does not export this path to this device. Allow this device's address in the server's export settings.": "Сервер не экспортирует этот путь для этого устройства. Разрешите адрес этого устройства в настройках экспорта сервера.",
 + "The server has no folder at this path.": "На сервере нет папки по этому пути.",
++ "Something answered at this address, but it is not a server of this share type. Check the port.": "По этому адресу что-то ответило, но это не сервер ресурсов этого типа. Проверьте порт.",
++ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "По этому адресу что-то ответило, но это не сервер ресурсов этого типа. Проверьте порт и настройку шифрования.",
 + "The server has no share by that name.": "На сервере нет ресурса с таким именем.",
 + "The server refused access to this share or folder.": "Сервер отказал в доступе к этому ресурсу или папке.",
 + "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "Сертификат сервера самоподписан или выдан на другое имя. Включите «Разрешить самоподписанный сертификат», если доверяете этому серверу.",
@@ -26494,10 +26510,10 @@ index 82805fed7da..99492392bb8 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..51c7af84b99
+index 00000000000..245b3abfc6a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3871 @@
+@@ -0,0 +1,3873 @@
 +{
 + "Player %d": "Spelare %d",
 + "This controller": "Den här handkontrollen",
@@ -28689,6 +28705,8 @@ index 00000000000..51c7af84b99
 + "The server did not accept the user name or password.": "Servern godkände inte användarnamnet eller lösenordet.",
 + "The server does not export this path to this device. Allow this device's address in the server's export settings.": "Servern exporterar inte den här sökvägen till den här enheten. Tillåt den här enhetens adress i serverns exportinställningar.",
 + "The server has no folder at this path.": "Servern har ingen mapp på den här sökvägen.",
++ "Something answered at this address, but it is not a server of this share type. Check the port.": "Något svarade på den här adressen, men det är inte en server av den här resurstypen. Kontrollera porten.",
++ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "Något svarade på den här adressen, men det är inte en server av den här resurstypen. Kontrollera porten och krypteringsinställningen.",
 + "The server has no share by that name.": "Servern har ingen resurs med det namnet.",
 + "The server refused access to this share or folder.": "Servern nekade åtkomst till den här resursen eller mappen.",
 + "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "Serverns certifikat är självsignerat eller utfärdat för ett annat namn. Aktivera Tillåt självsignerat certifikat om du litar på den här servern.",
@@ -30371,10 +30389,10 @@ index 00000000000..51c7af84b99
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..dfe03c3f2f7
+index 00000000000..81eef304c96
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3871 @@
+@@ -0,0 +1,3873 @@
 +{
 + "Player %d": "ผู้เล่น %d",
 + "This controller": "คอนโทรลเลอร์ตัวนี้",
@@ -32566,6 +32584,8 @@ index 00000000000..dfe03c3f2f7
 + "The server did not accept the user name or password.": "เซิร์ฟเวอร์ไม่ยอมรับชื่อผู้ใช้หรือรหัสผ่าน",
 + "The server does not export this path to this device. Allow this device's address in the server's export settings.": "เซิร์ฟเวอร์ไม่ส่งออกพาธนี้ให้อุปกรณ์นี้ ให้อนุญาตที่อยู่ของอุปกรณ์นี้ในการตั้งค่าการส่งออกของเซิร์ฟเวอร์",
 + "The server has no folder at this path.": "เซิร์ฟเวอร์ไม่มีโฟลเดอร์ที่พาธนี้",
++ "Something answered at this address, but it is not a server of this share type. Check the port.": "มีการตอบกลับจากที่อยู่นี้ แต่ไม่ใช่เซิร์ฟเวอร์ของประเภทแชร์นี้ ตรวจสอบพอร์ต",
++ "Something answered at this address, but it is not a server of this share type. Check the port and the encryption setting.": "มีการตอบกลับจากที่อยู่นี้ แต่ไม่ใช่เซิร์ฟเวอร์ของประเภทแชร์นี้ ตรวจสอบพอร์ตและการตั้งค่าการเข้ารหัส",
 + "The server has no share by that name.": "เซิร์ฟเวอร์ไม่มีแชร์ชื่อนั้น",
 + "The server refused access to this share or folder.": "เซิร์ฟเวอร์ปฏิเสธการเข้าถึงแชร์หรือโฟลเดอร์นี้",
 + "The server's certificate is self-signed or made for another name. Turn on Allow Self-Signed Certificate if you trust this server.": "ใบรับรองของเซิร์ฟเวอร์เซ็นเองหรือออกให้ชื่ออื่น เปิดอนุญาตใบรับรองที่เซ็นเองหากคุณเชื่อถือเซิร์ฟเวอร์นี้",

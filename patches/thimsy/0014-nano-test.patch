@@ -30358,10 +30358,10 @@ index 00000000000..967834ff16e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/i18n_check.py b/frameworks/base/cmds/gammaos-nano/test/i18n_check.py
 new file mode 100644
-index 00000000000..fb708d88672
+index 00000000000..9a389131ea5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/i18n_check.py
-@@ -0,0 +1,680 @@
+@@ -0,0 +1,777 @@
 +#!/usr/bin/env python3
 +"""Consistency check for Nano's translation files (ps3xmb/i18n/*.json).
 +
@@ -30630,7 +30630,8 @@ index 00000000000..fb708d88672
 +# {"id", SEC_..., listed, "system", "emulators", "qualifier", "note"}
 +BIOS_CATALOG = 'NanoBiosCatalog.cpp'
 +_LIT = r'"(?:[^"\\\n]|\\.)*"'
-+BIOS_ROW = re.compile(r'\{"[a-z0-9_]+", SEC_[A-Z_]+, (?:true|false), %s, %s, "(?P<qual>(?:[^"\\\n]|\\.)*)", '
++BIOS_ROW = re.compile(r'\{"[a-z0-9_]+",\s*SEC_[A-Z_]+,\s*(?:true|false),\s*%s,\s*%s,\s*'
++                      r'"(?P<qual>(?:[^"\\\n]|\\.)*)",\s*'
 +                      r'"(?P<note>(?:[^"\\\n]|\\.)*)"\}' % (_LIT, _LIT))
 +
 +
@@ -30646,9 +30647,21 @@ index 00000000000..fb708d88672
 +    return _STRIPPED[key]
 +
 +
++# Folders whose code shows a player nothing: the tests and the host stand-in, tools, libraries of others,
++# and the shader compiler. platform/ and the rest are read: a text may be made there and shown by the menu.
++SKIP_DIRS = ('test', 'tests', 'tools', 'host', 'compat', 'shaderc', 'liba52', 'nanosvg', 'build', 'cmake', 'docs',
++             'ps3xmb')
++
++
 +def source_files(nano):
-+    return sorted(f for f in os.listdir(nano)
-+                  if f.endswith(('.cpp', '.h', '.inc')) and not any(x in f for x in EXCL))
++    """Nano's source files, those of its subfolders too, as paths from nano with forward slashes."""
++    found = []
++    for folder, dirs, files in os.walk(nano):
++        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
++        rel = os.path.relpath(folder, nano).replace(os.sep, '/')
++        found += [f if rel == '.' else rel + '/' + f for f in files
++                  if f.endswith(('.cpp', '.h', '.inc')) and not any(x in f for x in EXCL)]
++    return sorted(found)
 +
 +
 +# The settings tree's rows: a name or description with a %s is shown through fnText.
@@ -30682,14 +30695,13 @@ index 00000000000..fb708d88672
 +
 +
 +# The two settings lists' rows, translated as they are drawn from a variable, so source_keys does not see
-+# them: DATA_TREE's names and descriptions, and the labels of the old list's builder. Left out: sample
-+# rows, a product name, and two texts of the External Controllers work, whose branch translates them.
++# them: DATA_TREE's names and descriptions, and the labels of the old list's builder. Left out: a sample
++# row and a product name.
 +OLD_TREE = 'NanoMenuSettingsTree.cpp'
 +DATA_ROW = re.compile(r'^\s*\{"((?:[^"\\\n]|\\.)*)",\d+,(?:"((?:[^"\\\n]|\\.)*)"|nullptr),', re.M)
 +OLD_ROW = re.compile(r'\bb\.(?:beginCategory|toggle|text|list|action|screen|info)\(\s*(?:"[^"]*"|\w+),\s*'
 +                     r'"((?:[^"\\\n]|\\.)*)"')
-+SETTINGS_NOT_KEYS = ('*User', 'LiveDisplay', 'External Controllers')
-+SETTINGS_WAITING = ('On: the built-in controls and one external controller play together',)
++SETTINGS_NOT_KEYS = ('*User', 'LiveDisplay')
 +
 +
 +def settings_texts(nano):
@@ -30700,7 +30712,7 @@ index 00000000000..fb708d88672
 +        for m in rows.finditer(src):
 +            for body in m.groups():
 +                text = decode_c_literal(body or '').decode('utf-8', 'replace')
-+                if text.strip() and text not in SETTINGS_NOT_KEYS and not text.startswith(SETTINGS_WAITING):
++                if text.strip() and text not in SETTINGS_NOT_KEYS:
 +                    found.setdefault(text, '%s:%d' % (f, src.count('\n', 0, m.start()) + 1))
 +    return found
 +
@@ -30742,11 +30754,11 @@ index 00000000000..fb708d88672
 +# row's description, a text chosen into a variable and translated where it is drawn), so every
 +# literal of this kind is held to a translation, not only the ones a call names.
 +CARD_WORDS = re.compile(r'micro ?SD|\bSD card|internal storage|\bcard\b', re.I)
-+# Files whose card words are not shown text: only the BIOS catalogue, whose folder paths (slotWhere)
-+# and the "Game Express CD Card" slot name are not shown on screen (its qualifier and note are, and
-+# are checked as catalogue rows). /proc paths and lower-case log text elsewhere (the sound driver's
++# Files whose card words are not shown text: a graphics card's (log text), and the BIOS catalogue, whose
++# folder paths (slotWhere) and the "Game Express CD Card" slot name are not shown on screen (its qualifier
++# and note are, and are checked as catalogue rows). /proc paths and lower-case log text elsewhere (the sound driver's
 +# card%d, the shaders' logs) are already left out by card_literals.
-+CARD_NOT_SHOWN = ('NanoBiosCatalog.cpp',)
++CARD_NOT_SHOWN = ('NanoBiosCatalog.cpp', 'platform/linux/display/SecondScreen.cpp')
 +
 +
 +def call_spans(src, call_re):
@@ -30769,6 +30781,23 @@ index 00000000000..fb708d88672
 +    return spans
 +
 +
++def texts_of(src):
++    """(where it starts, text) of every string literal of src, adjacent ones joined as the compiler does."""
++    pos, cur, start = 0, None, 0
++    groups = []
++    for lm in LIT.finditer(src):
++        if cur is not None and src[pos:lm.start()].strip() == '':
++            cur += decode_c_literal(lm.group(1))
++        else:
++            if cur is not None:
++                groups.append((start, cur))
++            cur, start = decode_c_literal(lm.group(1)), lm.start()
++        pos = lm.end()
++    if cur is not None:
++        groups.append((start, cur))
++    return [(at, raw.decode('utf-8', 'replace')) for at, raw in groups]
++
++
 +def card_literals(nano):
 +    """Texts about the card or internal storage the sources hold outside log lines (adjacent literals
 +    joined, as the compiler does): text -> 'file:line'. Three words at least, not a path, a command or
@@ -30779,22 +30808,75 @@ index 00000000000..fb708d88672
 +            continue
 +        src = stripped_source(nano, f)
 +        logs = call_spans(src, LOG_CALL)
-+        pos, cur, start = 0, None, 0
-+        groups = []
-+        for lm in LIT.finditer(src):
-+            if cur is not None and src[pos:lm.start()].strip() == '':
-+                cur += decode_c_literal(lm.group(1))
-+            else:
-+                if cur is not None:
-+                    groups.append((start, cur))
-+                cur, start = decode_c_literal(lm.group(1)), lm.start()
-+            pos = lm.end()
-+        if cur is not None:
-+            groups.append((start, cur))
-+        for at, raw in groups:
-+            text = raw.decode('utf-8', 'replace')
++        for at, text in texts_of(src):
 +            if (not CARD_WORDS.search(text) or len(text.split()) < 3 or text[:1].islower() or text[:1] in '/.~'
 +                    or any(x in text for x in (';', '{', '/proc', '/sys', '/data')) or any(a <= at < b for a, b in logs)):
++                continue
++            found.setdefault(text, '%s:%d' % (f, src.count('\n', 0, at) + 1))
++    return found
++
++
++# ---- sentences --------------------------------------------------------------------------------
++
++# A sentence may be made far from the screen (a function that says why a share failed, a file of
++# platform/) and be translated where it is drawn, so no call names it here. So every text that reads as
++# one is held to a translation: it starts with a capital and has three words with a sentence's end, or
++# five words. A sentence put together from pieces is found as well, as its first piece has no key.
++SENTENCE_END = re.compile(r'[a-z)][.!?](?:\s|$)')
++# Not for the player: log lines (each file's own log macros too), and what the compiler says.
++NOT_SHOWN_CALL = re.compile(r'\b(?:[A-Z_]*LOG[A-Z_]*|NOC_[A-Z]|NBC_[A-Z]|[tk]log|log|f?printf|(?:_S|s)tatic_assert)\s*\(')
++# (file, start of the text; '' is the whole file): what no player reads, or what is no sentence of Nano's.
++SENTENCES_NOT_SHOWN = (
++    ('stb_image.h', ''),                               # another project's
++    ('NanoMenuStrings.cpp', ''),                       # has its own languages beside the English
++    ('NanoEsdeEmulators.inc', ''),                     # ES-DE's names of emulators
++    ('platform/linux/Capabilities.cpp', ''),           # notes on each feature
++    ('platform/linux/MonitorModes.cpp', 'Error: '),    # a command's answers
++    ('NanoMonitorHolder.cpp', 'Error: '),
++    ('platform/linux/actions/Network.cpp', 'Mozilla/5.0'),
++    ('platform/linux/Updater.cpp', 'Online updates are off.'),        # not reached while they are off
++    ('platform/linux/display/SecondScreen.cpp', 'GETRESOURCES'),
++    ('NanoMenuDrm.cpp', 'Nano shows on the output alone'),
++    ('NanoBiosCatalog.cpp', "Azahar's folder"),                       # slotWhere: for the documents
++    ('NanoBiosCatalog.cpp', "Joey64's data folder"),
++    ('NanoBiosCatalog.cpp', "ScummVM's extra path"),
++    ('NanoBiosCatalog.cpp', "YabaSanshiro 2's BIOS folder"),
++    ('NanoButtonMapReaders.cpp', 'M64Plus FZ > '),                    # the way through that app's own screens
++    ('NanoScraper.cpp', 'ScreenScraper developer credentials not set'),   # the menu has its own text for these
++    ('NanoScraper.cpp', 'TheGamesDB API key not set'),
++    ('NanoOtaCheck.cpp', 'The update server '),                       # otaErrorShown reads the number back
++    ('NanoMenuOta.cpp', 'The update server returned an error (HTTP %d).'),
++    ('NanoMenuShares.cpp', 'This system cannot connect to '),         # an image with shares has all four types
++    ('NanoFileJob.cpp', 'Thimsy OS is moving files here.'),           # in a file, for a computer
++    # Notes for the log.
++    ('NanoArcadeRemap.cpp', ''),
++    ('NanoDolphinWii.cpp', 'Wii Remote 1 had '),
++    ('NanoDsLayout.cpp', "Azahar's Cycle Layout"),
++    ('NanoDsLayout.cpp', 'SeedlessDS in Dual Screen: '),
++    ('NanoM64Library.cpp', 'M64Plus FZ stops reading '),
++    ('NanoMenuRomSeed.cpp', "Nano's record cannot be read"),
++    ('NanoRaConfig.cpp', "RetroArch's per-game remap"),
++    ('NanoRomSeed.cpp', 'ISOPaths is not a count'),
++    ('NanoTriggerPins.cpp', 'DS L/R keep '),
++)
++
++
++def sentence_literals(nano):
++    """The sentences the sources hold: text -> 'file:line'."""
++    found = {}
++    for f in source_files(nano):
++        src = stripped_source(nano, f)
++        spans = None
++        for at, text in texts_of(src):
++            words = len(text.split())
++            if (not text[:1].isupper() or words < 3 or (words < 5 and not SENTENCE_END.search(text))
++                    or not re.search(r'[a-z]{2} [a-z]', text)
++                    or any(x in text for x in ('/data', '/proc', '/sys', '$('))
++                    or any(f == g and text.startswith(start) for g, start in SENTENCES_NOT_SHOWN)):
++                continue
++            if spans is None:
++                spans = call_spans(src, NOT_SHOWN_CALL)
++            if any(a <= at < b for a, b in spans):
 +                continue
 +            found.setdefault(text, '%s:%d' % (f, src.count('\n', 0, at) + 1))
 +    return found
@@ -30949,6 +31031,21 @@ index 00000000000..fb708d88672
 +                langs = 'every language' if len(missing) == len(self.t.langs) else ','.join(missing)
 +                probs.append('%r (%s) missing in %s' % (k, where, langs))
 +        self.assertFalse(probs, report(probs, 'card texts with no translation'))
++
++    def test_sentences_translated(self):
++        """Every sentence the sources hold, those of platform/ too, has a translation in every language."""
++        nano = find_source_dir(NANO_ARG)
++        if not nano:
++            self.skipTest('Nano sources not reachable')
++        probs = []
++        for k, where in sorted(sentence_literals(nano).items()):
++            missing = [lang for lang in self.t.langs
++                       if not (isinstance(self.t.tables[lang].get(k), str) and self.t.tables[lang].get(k))]
++            if missing:
++                langs = 'every language' if len(missing) == len(self.t.langs) else ','.join(missing)
++                probs.append('%r (%s) missing in %s' % (k, where, langs))
++        self.assertFalse(probs, report(probs, 'sentences with no translation (translate them, or name them in '
++                                              'SENTENCES_NOT_SHOWN if no player reads them)'))
 +
 +    def test_card_texts_are_whole_sentences(self):
 +        """A card text is one key, never English pieces put together at run time: a trDyn() argument
@@ -40138,7 +40235,7 @@ index 00000000000..7a617d1f3f7
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 new file mode 100644
-index 00000000000..24e23a46034
+index 00000000000..b72ebec40a5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapReaders_test.cpp
 @@ -0,0 +1,5205 @@
@@ -45127,7 +45224,7 @@ index 00000000000..24e23a46034
 +    e.paths.padAbs = {0x00, 0x01, 0x03, 0x04, 0x10, 0x11};
 +    const ReadResult rr = readM64PlusFz(e, game("mupen64plus-fz", "n64"));
 +    EXPECT_EQ(Source::kNotMapped, rr.source);
-+    EXPECT_EQ("Mupen64Plus uses the keyboard for this controller", rr.notMappedWhere);
++    EXPECT_EQ("", rr.notMappedWhere);   // shown as "Map it in %s", and Mupen64Plus has no such place
 +}
 +
 +// input-sdl's name rule: OS prefix, every word present in any order and case, best score wins.

@@ -44896,7 +44896,7 @@ index 00000000000..419374c70ba
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..51ebec2c677
+index 00000000000..cab83896cdf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 @@ -0,0 +1,4522 @@
@@ -48479,8 +48479,8 @@ index 00000000000..51ebec2c677
 +            if (score > bestScore) { bestScore = score; best = &s; }
 +        }
 +        if (!best) {
++            // Mupen64Plus reads the keyboard then. It has no screen to map it in, so no place is named.
 +            res.source = Source::kNotMapped;
-+            res.notMappedWhere = "Mupen64Plus uses the keyboard for this controller";
 +            return res;
 +        }
 +        binds = best;

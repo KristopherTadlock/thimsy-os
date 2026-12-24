@@ -31090,10 +31090,10 @@ index 00000000000..44a1a3d353a
 +}  // namespace nanoshade
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoShareConfig.cpp b/frameworks/base/cmds/gammaos-nano/NanoShareConfig.cpp
 new file mode 100644
-index 00000000000..e6f06ca8ae1
+index 00000000000..8aa8e60d60e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoShareConfig.cpp
-@@ -0,0 +1,349 @@
+@@ -0,0 +1,352 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -31433,9 +31433,12 @@ index 00000000000..e6f06ca8ae1
 +                          : "The secure connection could not be set up. Check that the server "
 +                            "offers FTP over TLS on this port.";
 +        case ShareError::kProtocol:
-+            return std::string("Something answered at this address, but not as a ") +
-+                   shareTypeName(type) + " server. Check the port" +
-+                   (webdav || type == ShareType::kFtp ? " and the encryption setting." : ".");
++            // Whole sentences: one put together from pieces has no translation.
++            return webdav || type == ShareType::kFtp
++                       ? "Something answered at this address, but it is not a server of this share "
++                         "type. Check the port and the encryption setting."
++                       : "Something answered at this address, but it is not a server of this share "
++                         "type. Check the port.";
 +        case ShareError::kFailed:
 +            break;
 +    }
