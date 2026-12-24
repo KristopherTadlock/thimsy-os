@@ -9867,7 +9867,7 @@ index 6cf1e0b845d..2b15e9d26fd 100644
  ## Documentation map
  
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
-index 040ddf286f1..e8a6fbff4c4 100644
+index 040ddf286f1..3171ccac4c9 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
 @@ -1,6 +1,6 @@
@@ -9957,7 +9957,7 @@ index 040ddf286f1..e8a6fbff4c4 100644
  - `NanoMenuSetupWizard.cpp` — first-boot wizard.
  
  ## Strings + i18n
-@@ -112,10 +121,9 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+@@ -112,10 +121,10 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
  - `NanoMenuStrings.cpp` / `.h` — UI string table.
  - `NanoI18n.cpp` / `.h` — runtime translation loader (per-language JSON).
  
@@ -9967,10 +9967,11 @@ index 040ddf286f1..e8a6fbff4c4 100644
 -- `NanoBootChime.cpp` / `.h` — RG-DS direct-ALSA boot chime.
 -- `NanoHalChime.cpp` / `.h` — SPRD vendor audio-HAL boot chime.
 +- `NanoBootChime.cpp` / `.h` — direct-ALSA early menu audio (before boot completes).
++- `NanoEarlyAudio.h` — when that audio may have the sound card (on the ES-DE home only until the audio service is up, never in the overlay) and how loud it is.
  - `NanoBtStable.cpp` / `.h` — A2DP stability monitor.
  - `NanoBacklight.h`, `NanoSliderHud.h` — backlight + slider HUD helpers.
  
-@@ -129,8 +137,8 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+@@ -129,8 +138,8 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
  ## Build
  
  `Android.bp` defines the `gammaos-nano` binary (ThinLTO, Cortex-A55 tuning, `-O3`

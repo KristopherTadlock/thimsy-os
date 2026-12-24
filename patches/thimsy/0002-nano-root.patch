@@ -39261,7 +39261,7 @@ index 00000000000..9f0e90d4dd5
 +}  // namespace nanofont
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBootChime.cpp b/frameworks/base/cmds/gammaos-nano/NanoBootChime.cpp
-index c3cbcf256f6..df68ba13b61 100644
+index c3cbcf256f6..a4c4fdb0dce 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoBootChime.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBootChime.cpp
 @@ -1,5 +1,5 @@
@@ -39280,6 +39280,15 @@ index c3cbcf256f6..df68ba13b61 100644
  };
  
  struct DEngine {
+@@ -106,7 +105,7 @@ struct DEngine {
+     bool   shutdown = false;
+     bool   workerRunning = false;
+     std::atomic<bool> pcmOwned{false};     // true while the worker holds the substream
+-    std::atomic<bool> failed{false};       // set on the first pcm_open failure -> callers fall back to AAudio
++    std::atomic<bool> failed{false};       // set on the first pcm_open or pcm_write failure -> callers fall back to AAudio
+     std::atomic<bool> holdOpen{false};     // keep the PCM open (writing silence) when idle, so one-shots
+                                            // mix in without a re-open (PS3 early-boot card0 hold)
+ };
 @@ -139,7 +138,7 @@ const int64_t kDirectMaxLoopMs = 60000;    // hard cap: never hold the card past
  // The ALSA card the direct engine drives. Card 0 is the SoC codec on every device so far, and on
  // most of them it also feeds the speaker. On the RG DS Plus the loudspeaker hangs off a separate
@@ -39298,16 +39307,46 @@ index c3cbcf256f6..df68ba13b61 100644
      // The engine used to PREEMPT the loop for a one-shot (the BGM cut out); it now MIXES them - every
      // active voice is summed into the period and clipped to S16 - so the DSi carousel music and its
      // nav / enter / back / launch effects sound together during the pre-boot-complete window, 1:1 with
-@@ -330,7 +329,6 @@ void directWorker() {
+@@ -302,6 +301,15 @@ void directWorker() {
+     std::vector<Shot> shots;
+     int64_t holdSilenceStart = 0;   // when a voice-less hold-open period began (wall-capped below)
+ 
++    // This card cannot be used directly: from now on callers use the AAudio path, and nothing asked for is
++    // left to try the card again.
++    auto giveUp = [] {
++        gEng.failed.store(true);
++        std::lock_guard<std::mutex> lk(gEng.m);
++        gEng.queue.clear();
++        gEng.haveLoop = false;
++    };
++
+     for (;;) {
+         {
+             std::unique_lock<std::mutex> lk(gEng.m);
+@@ -330,10 +338,7 @@ void directWorker() {
              if (!pcm || !pcm_is_ready(pcm)) {          // EBUSY / unsupported -> this device can't do direct
                  NBC_W("direct: pcm_open failed: %s -> fall back to AAudio", pcm ? pcm_get_error(pcm) : "(null)");
                  if (pcm) { pcm_close(pcm); pcm = nullptr; }
 -                for (auto& s : shots) if (s.v.inFlight) s.v.inFlight->store(false);
-                 shots.clear(); loopActive = false;
-                 gEng.failed.store(true);               // callers use the AAudio path from now on
-                 std::lock_guard<std::mutex> lk(gEng.m); gEng.queue.clear(); gEng.haveLoop = false;
-@@ -375,12 +373,10 @@ void directWorker() {
-             break;                                     // someone else wants the card / hw error: yield
+-                shots.clear(); loopActive = false;
+-                gEng.failed.store(true);               // callers use the AAudio path from now on
+-                std::lock_guard<std::mutex> lk(gEng.m); gEng.queue.clear(); gEng.haveLoop = false;
++                giveUp();
+                 break;                                 // exit the worker; a later play respawns it (and re-checks)
+             }
+             gEng.pcmOwned.store(true);
+@@ -371,16 +376,18 @@ void directWorker() {
+         }
+ 
+         if (pcm_write(pcm, period.data(), (unsigned)(period.size() * 2)) != 0) {
+-            NBC_W("direct: pcm_write error %s -> yield", pcm_get_error(pcm));
+-            break;                                     // someone else wants the card / hw error: yield
++            // A card whose stream has no way to an output opens and then refuses the first write (the
++            // MediaTek note above; other phone chips are built the same way). Every menu sound tried it
++            // again and none was heard until the boot was complete.
++            NBC_W("direct: pcm_write error %s -> fall back to AAudio", pcm_get_error(pcm));
++            giveUp();
++            break;
          }
  
 -        // Retire finished one-shots (clear their in-flight flags).
@@ -39322,7 +39361,7 @@ index c3cbcf256f6..df68ba13b61 100644
          }
          if (loopActive && (monoMs() - loopStartMs) > kDirectMaxLoopMs) {
              NBC_W("direct: loop wall-cap hit -> release");
-@@ -396,7 +392,6 @@ void directWorker() {
+@@ -396,7 +403,6 @@ void directWorker() {
              holdSilenceStart = 0;
          }
      }
@@ -39330,7 +39369,7 @@ index c3cbcf256f6..df68ba13b61 100644
      closePcm();
      std::lock_guard<std::mutex> lk(gEng.m);
      gEng.workerRunning = false;
-@@ -411,25 +406,10 @@ void ensureWorkerLocked() {                            // caller holds gEng.m
+@@ -411,25 +417,10 @@ void ensureWorkerLocked() {                            // caller holds gEng.m
  
  }  // namespace
  
@@ -39358,7 +39397,7 @@ index c3cbcf256f6..df68ba13b61 100644
  // pre-boot-complete direct-ALSA window is not usable here: the DAC plays into a powered-down amp
  // (silent), and driving the amp from nano contends with the HAL's concurrent codec init and stalls
  // the audio worker. Detect it so early-boot audio takes the AAudio path instead, which plays the
-@@ -487,20 +467,6 @@ bool nanoDirectAudioUsable() {
+@@ -487,20 +478,6 @@ bool nanoDirectAudioUsable() {
      return hasNode == 1;
  }
  
@@ -39379,11 +39418,20 @@ index c3cbcf256f6..df68ba13b61 100644
  void nanoDirectPlayOneShot(const std::string& wavPath, float gain) {
      if (gain <= 0.0009f) return;                       // muted -> nothing
      DVoice v; v.gain = gain;
+@@ -531,7 +508,7 @@ void nanoDirectSetGain(float gain) {
+ void nanoDirectStopLoop() {
+     std::lock_guard<std::mutex> lk(gEng.m);
+     gEng.haveLoop = false;
+-    gEng.loopVoice.pcm.clear();
++    std::vector<int16_t>().swap(gEng.loopVoice.pcm);   // about 6 MB for the DSi menu music: give it back
+     gEng.cv.notify_one();
+ }
+ 
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBootChime.h b/frameworks/base/cmds/gammaos-nano/NanoBootChime.h
-index e7eb3c14744..05ffbc7b30e 100644
+index e7eb3c14744..ad9f9f227ce 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoBootChime.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBootChime.h
-@@ -1,50 +1,31 @@
+@@ -1,50 +1,32 @@
 -// Direct-to-ALSA boot chime for the DSi boot animation on the RG DS (Rockchip RK3568 / rk817).
 +// Direct-to-ALSA early audio (the menu sound effects and the DSi ambiance before boot completes).
  //
@@ -39413,7 +39461,8 @@ index e7eb3c14744..05ffbc7b30e 100644
 -// True only on the RG DS: ALSA card 0 id == "rockchiprk817". Cached after the first probe.
 -bool nanoBootChimeIsRkDevice();
 -
- // True if the direct-PCM path should be attempted on THIS device: a card 0 playback node exists and
+-// True if the direct-PCM path should be attempted on THIS device: a card 0 playback node exists and
++// True if the direct-PCM path should be attempted on THIS device: a playback node of its card exists and
  // the direct path has not already failed this session. Works on any ALSA device, not just the rk817
  // (the speaker-route mixer step is best-effort). The engine marks itself unusable on the first
  // pcm_open/pcm_write failure so callers cleanly fall back to the normal AAudio path.
@@ -39433,10 +39482,13 @@ index e7eb3c14744..05ffbc7b30e 100644
 -// active. Voices are sequential (the DSi/PS3 boot never overlaps them): a small one-shot queue plus
 -// one optional looping voice. `gain` is the FINAL linear scalar (per-voice master * dB-mapped system
 -// volume), already computed by the caller. All calls are non-blocking and render-thread safe. The
+-// worker self-paces on pcm_write, yields on EBUSY / write error with no retry, and enforces a hard
+-// wall-time cap on the loop so it can never hold the card indefinitely.
 +// active: a small one-shot queue plus one optional looping voice, mixed. `gain` is the FINAL linear
-+// scalar (per-voice master * dB-mapped system volume), already computed by the caller. All calls are non-blocking and render-thread safe. The
- // worker self-paces on pcm_write, yields on EBUSY / write error with no retry, and enforces a hard
- // wall-time cap on the loop so it can never hold the card indefinitely.
++// scalar (per-voice master * dB-mapped system volume), already computed by the caller. All calls are
++// render-thread safe; the two that start a sound read its file first, and nanoDirectShutdown waits for the
++// card (1 s at most). The worker self-paces on pcm_write, yields on EBUSY / write error with no retry, and
++// lets the card go after a minute of the loop or of silence; the next sound takes it again.
  void nanoDirectPlayOneShot(const std::string& wavPath, float gain);  // queue a one-shot
  void nanoDirectStartLoop  (const std::string& wavPath, float gain);  // set/replace the looping voice
 -void nanoDirectSetGain    (float gain);   // live-update the active loop gain (volume changed mid-boot)
