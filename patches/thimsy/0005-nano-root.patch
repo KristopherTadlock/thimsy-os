@@ -11141,7 +11141,7 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..c8a34961a74
+index 00000000000..bf54cce6c52
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 @@ -0,0 +1,1197 @@
@@ -12205,8 +12205,8 @@ index 00000000000..c8a34961a74
 +    virtual bool letRun(int timeoutMs) = 0;
 +
 +    // Blocks, at most timeoutMs, until every pause request made so far has been carried out
-+    // (nano-144's client waitSent, CU-SYNC54): before a main screen revert swaps the screens
-+    // under a game that was just suspended. True when nothing waits or is in flight in time.
++    // (nano-144's client waitSent, CU-SYNC54): before a main screen swap or revert changes
++    // the screens under a game that was just suspended. True when nothing waits or is in flight in time.
 +    virtual bool waitSent(int timeoutMs) = 0;
 +
 +    // Close Game / Close App (the Quick Menu's first row) closes at once on both builds (DECISIONS.md
@@ -25293,7 +25293,7 @@ index 89eb0dee48b..3e470984812 100644
  //   Brightness, contrast, saturation, hue: the per-port BCSH block, on both screens
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScreenChoice.h b/frameworks/base/cmds/gammaos-nano/NanoScreenChoice.h
 new file mode 100644
-index 00000000000..8d68394f360
+index 00000000000..fbe1c4938bd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScreenChoice.h
 @@ -0,0 +1,259 @@
@@ -25433,8 +25433,8 @@ index 00000000000..8d68394f360
 +// A game that would run for less than this between the settling and the refreeze is held through instead:
 +// a suspend and a resume that close together gain nothing (a trial much shorter than the usual 15 s).
 +inline constexpr long kSwapMinRunMs = 2000;
-+// How long Nano's revert waits for the suspend it has just asked for to be carried out, so the screens never
-+// swap back before the game is frozen.
++// How long Nano's swap and its revert wait for the suspend just asked for to be carried out, so the screens do
++// not change before the game is frozen. A game too busy to be frozen for longer than this is swapped running.
 +inline constexpr int kSwapFreezeWaitMs = 1500;
 +
 +// Until when the game is held after the Keep This Main Screen? answer: Keep changes nothing more, so
