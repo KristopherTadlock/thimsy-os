@@ -300,10 +300,8 @@ def sh() -> str:
 class SampleTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)  # last: the runs a test started are killed before
         self.root = Path(self.tmp.name)
-
-    def tearDown(self):
-        self.tmp.cleanup()
 
     def put(self, rel, text):
         p = self.root / rel
@@ -370,6 +368,9 @@ class SampleTest(unittest.TestCase):
         self.assertIn("FAIL: more than one SDL", self.run_sample("maps", "--pid", "202", rc=1))
         # sdl2-compat is SDL3 answering SDL2's names.
         self.put("proc/202/maps", "7f00 r-xp 0 b3:02 1 /usr/lib/libSDL2-2.0.so.0.3200.74\n" + sdl3)
+        self.assertIn("one SDL: ok", self.run_sample("maps", "--pid", "202"))
+        # A new build of it was installed while the program runs.
+        self.put("proc/202/maps", "7f00 r-xp 0 b3:02 1 /usr/lib/libSDL2-2.0.so.0.3200.74 (deleted)\n" + sdl3)
         self.assertIn("one SDL: ok", self.run_sample("maps", "--pid", "202"))
 
     def test_maps_satellites_are_not_sdl(self):
@@ -467,12 +468,15 @@ class SampleTest(unittest.TestCase):
 
     def start(self, *args, interval="0.2"):
         """A timed run; its output goes to a file, its shell's pid to another (Git's sh on Windows has its own)."""
+        return self.spawn('exec sh "$@"', (OVZ / "scripts" / "ovz-sample").as_posix(), *args,
+                          *(["--interval", interval] if interval else []), out="out")
+
+    def spawn(self, script, *args, out):
         env = dict(os.environ, OVZ_ROOT=self.root.as_posix(), TMPDIR=self.root.as_posix())
         pid = self.root / ("pid%d" % len(list(self.root.glob("pid*"))))
-        with open(self.root / "out", "wb") as out:
-            run = subprocess.Popen([sh(), "-c", 'echo $$ >"$1"; shift; exec sh "$@"', "sh", pid.as_posix(),
-                                    (OVZ / "scripts" / "ovz-sample").as_posix(), *args, "--interval", interval],
-                                   env=env, stdout=out, stderr=subprocess.STDOUT)
+        with open(self.root / out, "wb") as f:
+            run = subprocess.Popen([sh(), "-c", 'echo $$ >"$1"; shift; ' + script, "sh", pid.as_posix(), *args],
+                                   env=env, stdout=f, stderr=subprocess.STDOUT)
         run.pid_file = pid
         self.addCleanup(self.kill, run)
         return run
@@ -520,6 +524,43 @@ class SampleTest(unittest.TestCase):
                 self.assertIn("result: NOT FINISHED (stopped by hand)", out)
                 self.assertEqual(run.returncode, 1)
                 self.assertEqual(list(self.root.glob("ovz-*")), [], "the temporary file is gone")
+
+    def kmsg_device(self):
+        """A kernel log that stays open after its records, as the device's does (a FIFO), until this process ends."""
+        self.kmsg()
+        (self.root / "dev/kmsg").rename(self.root / "records")
+        dev = self.spawn('mkfifo "$1"; exec 5<>"$1"; cat "$2" >&5; : >"$3"; exec sleep 60',
+                         *((self.root / p).as_posix() for p in ("dev/kmsg", "records", "ready")), out="dev.out")
+        end = time.monotonic() + 30
+        while not (self.root / "ready").exists():
+            self.assertLess(time.monotonic(), end, "no FIFO")
+            time.sleep(0.05)
+        return dev
+
+    def test_a_signal_ends_a_kmsg_run(self):
+        self.kmsg_device()
+        run = self.start("kmsg", "display", "--secs", "50", interval=None)
+        self.output(until="irq err at vp1")  # the record, not the pass rule
+        self.signal(run, "TERM")
+        out = self.output(run)
+        self.assertIn("matches: 1\nresult: NOT FINISHED (stopped by hand)", out)
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(list(self.root.glob("ovz-*")), [], "the FIFO is gone")
+
+    def test_a_kmsg_run_over_its_whole_time(self):
+        self.kmsg_device()
+        out = self.run_sample("kmsg", "display", "--secs", "1")
+        self.assertIn("matches: 1", out)
+        self.assertNotIn("NOT FINISHED", out)
+
+    def test_a_kmsg_reader_that_ends_early(self):
+        dev = self.kmsg_device()
+        run = self.start("kmsg", "display", "--secs", "4", interval=None)
+        self.output(until="irq err at vp1")  # the record, not the pass rule
+        self.kill(dev)
+        out = self.output(run)
+        self.assertIn("matches: 1\nresult: NOT FINISHED (the kernel log could not be read to the end)", out)
+        self.assertEqual(run.returncode, 1)
 
     def test_a_process_that_ends_ends_the_run(self):
         self.put("proc/uptime", "100.00 50.00\n")

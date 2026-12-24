@@ -68,7 +68,7 @@ static const ovz_check kChecks[] = {
     {"S5", "the launch path",
      "cgroup v2 with cgroup.freeze and cgroup.kill, delegated to nano; RLIMIT_RTPRIO 2 for the overlay; "
      "Nano's exit to the game's first frame under 200 ms",
-     "ovz-sample launch"},
+     "ovz-sample launch --pid PID (the overlay's)"},
     {"S6", "input",
      "no button held at the game's start (Q4, 20 launches); each press reaches the game",
      "ovz-game --input /dev/input/eventN"},
