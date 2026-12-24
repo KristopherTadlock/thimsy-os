@@ -591,7 +591,7 @@ private:
     // category). Stored in the SAME nano_categories.json (a "hiddenItems" string array), so it
     // shares the atomic write + cross-process stamp reload. The compound id is
     // "<catId>/<parentPath>/<itemName>" using the static Ps3DataItem.name of every ancestor,
-    // which is stable (never relabelled) and unique within its sibling list. Applied at the two
+    // which is stable (a renamed row: menurows::currentRowId) and unique within its sibling list. Applied at the two
     // choke points buildPs3Cats (first-level rows) + buildDataSubmenu (nested rows), so a hide
     // covers all three home themes (XMB / DSi / Minima) with no per-theme render change.
     std::unordered_set<std::string> mHiddenItems;
@@ -2147,7 +2147,7 @@ private:
     };
     // Game Systems editor screen kinds (Ps3Level.screenKind). Used to route the
     // X / L1 / R1 / Y buttons contextually while a GS screen is on the nav stack.
-    // MUSIC_FOLDER = the music library's folder-list screen (Search for Media Servers).
+    // MUSIC_FOLDER = the music library's folder-list screen (Media Folders).
     enum GsScreenKind { GS_NONE = 0, GS_LIST = 1, GS_EDITOR = 2, GS_FOLDER = 3,
                         GS_ICONGRID = 4, GS_EMUPICK = 5, GS_FOLDERBROWSE = 6,
                         MUSIC_FOLDER = 7, PHOTO_FOLDER = 8, PHOTO_GRID = 9,
@@ -5631,7 +5631,7 @@ private:
     static bool parseM3u(const std::string& m3uPath, MusicPlaylist& out);  // .m3u/.m3u8 -> playlist, out.unsaved laid over it
     static bool musicHideInAlbums(std::vector<MusicTrack>& tracks, const std::vector<MusicPlaylist>& playlists);
     void musicDrainScanResults();          // render-thread: swap in finished results + rebuild
-    // folder import (Search for Media Servers)
+    // folder import (Media Folders)
     void musicOpenFolders();               // push the music folders screen
     void buildMusicFoldersScreen(Ps3Level& out);
     void musicFolderSelect(const std::string& path);
@@ -6649,7 +6649,7 @@ private:
     // An MP3's ID3v2 APIC cover as pixels, for the art worker: GL belongs to the render thread.
     static bool musicEmbeddedArtPixels(const std::string& mp3path, int maxDim,
                                        int* outW, int* outH, std::vector<uint8_t>* out);
-    // folder import (Search for Media Servers; mFolderPickTarget = 2)
+    // folder import (Media Folders; mFolderPickTarget = 2)
     void photoOpenFolders();
     void buildPhotoFoldersScreen(Ps3Level& out);
     void photoFolderSelect(const std::string& path);

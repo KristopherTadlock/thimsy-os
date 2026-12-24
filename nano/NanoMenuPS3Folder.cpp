@@ -695,7 +695,7 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
             addDir(folderFmt(trDyn("Removable: %s"), e->d_name), std::string("/mnt/media_rw/") + e->d_name);
         } closedir(d); }
         // Mounted network shares, so a media folder can live on a NAS. Listing them here is what
-        // puts them behind "Search for Media Servers" in Photos/Music/Video as well, since all of
+        // puts them behind "Media Folders" in Photos/Music/Video as well, since all of
         // those open this same browser.
         for (const std::string& s : shareNames)
             addDir(folderFmt(trDyn("Share: %s"), s), std::string(kSharesDir) + s);

@@ -326,7 +326,7 @@ LOG_CALL = re.compile(r'\b(ALOG[VDIWE]|SLOG[VDIWE]|LOG_ALWAYS_FATAL(?:_IF)?|LOG_
 # stand-in) and a saved hide id from before the row was renamed.
 BRAND_ALLOWED = {
     ('NanoDeviceKeys.cpp', 'Anbernic'),
-    ('NanoMenuPS3Menu.cpp', '/Anbernic Button Opens Quick Menu'),
+    ('NanoMenuRowRules.h', '/Anbernic Button Opens Quick Menu'),
 }
 
 

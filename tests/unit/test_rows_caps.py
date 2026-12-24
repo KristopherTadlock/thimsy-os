@@ -40,7 +40,7 @@ class Rules(util.TestCase):
         test builds on both builds."""
         rules = read(RULES)
         includes = re.findall(r'^#include\s+[<"]([^>"]+)[>"]', rules, re.M)
-        self.assertEqual(includes, ["string.h"])
+        self.assertEqual(includes, ["string.h", "string"])
         self.assertIn("namespace menurows {", rules)
 
     def test_unit_test_registered(self):

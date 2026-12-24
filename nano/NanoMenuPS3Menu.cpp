@@ -1720,19 +1720,7 @@ void NanoMenu::loadCatOrder() {
         if (hidden && hidden->isArray()) {
             for (const auto& hv : hidden->arr) {
                 if (!hv.isString()) continue;
-                std::string id = hv.asString();
-                // Ids saved before these rows were renamed still name the old rows.
-                static const std::pair<const char*, const char*> kRenamedRows[] = {
-                    {"/GammaOS Toolbox", "/Thimsy Toolbox"},
-                    {"/Saved Data Utility (GammaOS)", "/Saved Data Utility (Thimsy)"},
-                    {"/Anbernic Button Opens Quick Menu", "/%s Button Opens Quick Menu"},
-                };
-                for (const auto& rn : kRenamedRows) {
-                    const size_t n = strlen(rn.first);
-                    const size_t at = id.find(rn.first);
-                    if (at != std::string::npos && (at + n == id.size() || id[at + n] == '/'))
-                        id.replace(at, n, rn.second);
-                }
+                const std::string id = menurows::currentRowId(hv.asString());   // saved under a row's old name too
                 if (!id.empty()) mHiddenItems.insert(id);
             }
         }
@@ -1911,7 +1899,7 @@ void NanoMenu::buildPs3Cats() {
     }
 
     // Music library: append the scanned album folders BELOW the firmware
-    // "Search for Media Servers" / "Playlists" items (user request: folders at the
+    // "Media Folders" / "Playlists" items (user request: folders at the
     // bottom, not the top). Only when the library is loaded (lazy); empty until the
     // user imports a folder.
     if (musicCatRuntimeIdx >= 0 && mMusicLoaded && !mMusicTracks.empty()) {
@@ -1922,7 +1910,7 @@ void NanoMenu::buildPs3Cats() {
     }
 
     // Photo library: append the scanned photo group-folders (By Month / Year /
-    // Album / All) below the firmware "Search for Media Servers" / "Photo Gallery"
+    // Album / All) below the firmware "Media Folders" / "Photo Gallery"
     // / "Playlists" items, mirroring the Music column. Lazy: empty until import.
     if (photoCatRuntimeIdx >= 0 && mPhotoLoaded && !mPhotos.empty()) {
         std::vector<Ps3Item> groups;
@@ -1932,7 +1920,7 @@ void NanoMenu::buildPs3Cats() {
     }
 
     // Video library: append the scanned video files below the firmware stub items
-    // (BD Data Utility / Search for Media Servers / Video Editor & Uploader), mirroring
+    // (IPTV / Media Folders / Video Editor & Uploader), mirroring
     // the Music column. Lazy: empty until the user imports a folder.
     if (videoCatRuntimeIdx >= 0 && mVideoLoaded && !mVideos.empty()) {
         std::vector<Ps3Item> vids;
@@ -7620,17 +7608,16 @@ void NanoMenu::ps3XmbSelect() {
             if (it.label == "Bottom Wallpaper")  { openWallpaperPicker(1); return; }
             if (it.label == "Video Wallpaper")   { openVideoWallpaperPicker(); return; }
             if (it.label == "Clear Wallpaper")   { clearWallpaper(); return; }
-            // Music category: "Search for Media Servers" manages the imported music
-            // folders (reusing the Game Systems folder picker); "Playlists" opens the
-            // playlists screen. Gated to the Music column so Photo/Video keep their
-            // inert "Search for Media Servers" items.
+            // Photo, Music and Video: "Media Folders" manages that column's imported folders
+            // (reusing the Game Systems folder picker); "Playlists" opens its playlists screen.
+            // The rows share their names, so the column decides whose page opens.
             bool inMusicCat = (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3Cats.size()
                                && mPs3Cats[mPs3CatIdx].name == "Music");
             bool inPhotoCat = (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3Cats.size()
                                && mPs3Cats[mPs3CatIdx].name == "Photo");
             bool inVideoCat = (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3Cats.size()
                                && mPs3Cats[mPs3CatIdx].name == "Video");
-            if (inVideoCat && it.label == "Search for Media Servers") { videoOpenFolders(); return; }
+            if (inVideoCat && it.label == "Media Folders") { videoOpenFolders(); return; }
             if (inVideoCat && it.label == "IPTV") {
                 // First use requires accepting the iptv-org content disclaimer; afterwards
                 // it goes straight to the channel browser.
@@ -7647,7 +7634,7 @@ void NanoMenu::ps3XmbSelect() {
                 mPs3AnimItem = 0.0f; mPs3ItemAnimStart = -1.0f;
                 return;
             }
-            if (inPhotoCat && it.label == "Search for Media Servers") { photoOpenFolders(); return; }
+            if (inPhotoCat && it.label == "Media Folders") { photoOpenFolders(); return; }
             if (inPhotoCat && it.label == "Photo Gallery") { return; }   // info item (no-op)
             if (inPhotoCat && it.label == "Playlists") {
                 photoEnsureLoaded();
@@ -7665,7 +7652,7 @@ void NanoMenu::ps3XmbSelect() {
                 else openPs3Dialog(it);   // disclaimer (kPs3DlgTemplates "Internet Radio"); accept -> radioOpen()
                 return;
             }
-            if (inMusicCat && it.label == "Search for Media Servers") { musicOpenFolders(); return; }
+            if (inMusicCat && it.label == "Media Folders") { musicOpenFolders(); return; }
             if (inMusicCat && it.label == "Playlists") {
                 musicEnsureLoaded();
                 std::vector<Ps3Item> ps = ps3CurItems(); int pSel = ps3CurSel();
@@ -15008,7 +14995,7 @@ void NanoMenu::openXmbOpt() {
             if (feCanCompress(it.payloadStr)) add("Compress to Zip", "fecompress", false);
             add("Information", "feinfo", false); break;
         }
-        // Imported media folders ("Search for Media Servers") and game scan
+        // Imported media folders ("Media Folders") and game scan
         // sources: surface the removal that was previously only on the hidden Y
         // shortcut, so it is discoverable in the option menu like everything else.
         case PS3_MUSIC_FOLDER_ROW: add("Remove Folder", "rmmusicfolder", true); break;
