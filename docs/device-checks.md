@@ -143,6 +143,14 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Button labels stay with their game (R-295).** Two Dreamcast games as `<Game>/disc.gdi`: a label on one does not show on the other. A label on one `EBOOT.PBP` homebrew shows on no
+  other. With Scan ROM Subfolders on, label a game in `gbc/Hacks`, Quick Resume into it after a reboot: the label shows. Labels typed on the old build over such a game still show
+  after the update. The same game labelled on the device and the card, then Move ES-DE to microSD: `Nano Backup/ES-DE/nano/button_labels.json.internal` exists.
+- [ ] **hakuX's folders (R-294).** Android. Pick the card's `Roms/<Xbox folder>` in hakuX, restart: each game shows once. The same with the card's `Roms` itself. An NTFS drive with
+  `ROMs/xbox`: hakuX still lists the internal games. After closing a game, clear hakuX's data, tap Open on its App info page, close hakuX, start and close another game, open
+  hakuX: it lists the Xbox games.
+- [ ] **A dock that comes back without its monitor (R-293).** RG Cube, fresh boot, before any game: sleep docked with a monitor, unplug the dock, wait 15 s, plug it back without the
+  monitor, wake, start a game. `getprop sys.gammaos.dock.dpalt` stays `1@...`, there is no `monitor back` line, and the game is on the Cube's screen.
 - [ ] **Equalizer values at 0 (R-292).** Either build, sound playing at a low volume, EQ and Parametric EQ 1 on: PEQ1 Band 0 at 0 is silent, back at 1.0 the sound returns at once.
   The help texts of Band 0, Bass Threshold and Mid Threshold wrap cleanly at 640x480.
 - [ ] **A monitor beside the running home (R-291).** ARC-D, Linux: Dual Screen on, Main Screen on the built-in screen. Plug a monitor in at the home, then swap it for one with another
