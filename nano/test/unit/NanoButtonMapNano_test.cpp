@@ -768,3 +768,19 @@ TEST(ButtonMapTranslate, EveryChordRowIsTranslatable) {
             EXPECT_NE(r.keys, k) << r.keys;
     }
 }
+
+// Linux has no Switch Screen Button: its row holds no button (hotkeyTakeButton and bmapMigrateSetting
+// give "NONE" for it), so the Disc Swap Button may be the top one and stays there at the next start.
+TEST(ButtonMapTake, DiscSwapKeepsTheTopButtonWithoutASwitchScreenRow) {
+    const PadModel m = builtin(false);
+    EXPECT_TRUE(takeButton(rowsWithDisc("FACE_WEST", "BUTTON_R1", "NONE"), 7, "FACE_NORTH", m).empty());
+    const std::vector<std::string> others = {"BUTTON_R1", "BUTTON_L1", "BUTTON_R2", "BUTTON_L2", "NONE", "FACE_SOUTH"};
+    std::string log;
+    EXPECT_EQ("NONE", migrateButtonMap("NONE", others, m, &log));
+    std::vector<std::string> rows = others;
+    rows.push_back("NONE");
+    EXPECT_EQ("FACE_NORTH", migrateButtonMap("FACE_NORTH", rows, m, &log));
+    // With the row, as on Android, it is moved off the top button.
+    rows.back() = "FACE_NORTH";
+    EXPECT_EQ("FACE_EAST", migrateButtonMap("FACE_NORTH", rows, m, &log));
+}

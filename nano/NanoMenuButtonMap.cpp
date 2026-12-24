@@ -1589,7 +1589,9 @@ void NanoMenu::bmapMigrateSetting() {
     }
     // The Switch Screen Button the same way, off the hotkeys' and the Button Map Button's.
     static const char* const kScreenProp = "persist.gammaos.hotkeys.screen";
-    const std::string screen = android::base::GetProperty(kScreenProp, "FACE_NORTH");
+    // A platform without the row (Linux) has none to keep a button from the Disc Swap Button.
+    const std::string screen = settingSupported(SettingSource::kProp, kScreenProp)
+            ? android::base::GetProperty(kScreenProp, "FACE_NORTH") : std::string("NONE");
     hotkeys.push_back(next);
     const std::string screenNext = bmap::migrateButtonMap(screen, hotkeys, pad, &log);
     if (screenNext != screen) {
