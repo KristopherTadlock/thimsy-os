@@ -126,12 +126,14 @@ public:
     // origin while the ring keeps draining (so the shared .ts/.avi demux worker never wedges on
     // a full audio ring). When the picture has its first frame the host calls armOrigin(pts):
     // it un-mutes and shifts position() into the video's PTS domain so both clocks agree.
-    // drain=true (fed .ts/.avi shared worker, live edge): discard ring audio while muted so the
+    // drain=true (fed .ts shared worker, live edge): discard ring audio while muted so the
     // shared demux worker never wedges on a full ring / the stream stays at the live edge. drain=false
-    // (mp4/.mov separate decoder): HOLD the audio (let the decoder back-pressure) so it begins at
+    // (mp4/.mov separate decoder, .avi): HOLD the audio (let the decoder back-pressure) so it begins at
     // content time 0 in lock-step with the picture's first frame instead of being skipped ahead by
-    // a long cold start (the bbb desync).
+    // a long cold start (the bbb desync). drainPreroll(): the .avi worker's way out when the ring is
+    // full before there is a picture; it changes nothing once the audio plays.
     void   setPrerollMute(bool m, bool drain = true) { mPrerollMute.store(m); mPrerollDrain.store(drain); }
+    void   drainPreroll() { mPrerollDrain.store(true); }
     void   armOrigin(double originPtsSec);      // un-mute + set the shared PTS origin
     bool   clockArmed() const { return mClockArmed.load(); }  // real PCM has flowed (clock is live)
 

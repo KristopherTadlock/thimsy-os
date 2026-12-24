@@ -75,10 +75,15 @@ void NanoAviDemux::feedPcmBlocking(const int16_t* pcm, size_t nSamples) {
         mSkipFrames -= (int64_t) frames;
         off = frames * 2;
     }
+    int full = 0;
     while (off < nSamples && !mStop.load() && mPendSeek.load() < 0.0) {
         size_t w = mAudioSink->feedPcm(pcm + off, nSamples - off);
         off += w;
-        if (w == 0) usleep(2000);          // ring full: let the AAudio callback drain
+        if (w != 0) { full = 0; continue; }
+        usleep(2000);                      // ring full: let the AAudio callback drain
+        // The ring is held until the first picture. A file with seconds of audio before the pictures
+        // the decoder still needs for it would wait here for ever.
+        if (++full == 1000) mAudioSink->drainPreroll();
     }
 }
 

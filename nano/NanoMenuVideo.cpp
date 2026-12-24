@@ -2526,7 +2526,7 @@ bool NanoMenu::vidOpenTitleRun() {
             mVidAudTracks.clear();   // only what the demuxer plays can be chosen
             if (tracks > 0 && mVidAudio.openFed(mVidAviDemux.audioFedRate(), 2)) {
                 mVidAudio.setVolume(mVidVolume);
-                mVidAudio.setPrerollMute(true);   // start-together: silent until the first frame
+                mVidAudio.setPrerollMute(true, /*drain=*/false);   // start-together: held until the first frame
                 mVidHasAudio = true; audioOn = true;
                 for (int k = 0; k < tracks; k++) {
                     const int tag = mVidAviDemux.audioTrack(k).formatTag;
