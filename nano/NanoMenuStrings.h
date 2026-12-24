@@ -166,7 +166,8 @@ void nanoInitLocaleFromSystem();
 bool nanoFollowSystemLocale();
 
 // Store the current locale as the system's (persist.sys.locale). One that already names this language
-// stays as it is, its region included. False when it could not be stored.
+// stays as it is, its region included. Android's own list of languages follows in the background
+// (platform/seams/SystemLocale.h). False when the locale could not be stored.
 bool nanoApplyLocaleToSystem();
 
 } // namespace android

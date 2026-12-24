@@ -1750,6 +1750,7 @@
     "nano:NanoI18n.h",
     "nano:NanoLocaleCode.h",
     "nano:NanoMenuStrings.h",
+    "nano:platform/seams/SystemLocale.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
@@ -2929,6 +2930,7 @@
     "nano:NanoMenu.h",
     "nano:NanoPlatform.h",
     "nano:platform/firmware/Power.h",
+    "nano:platform/firmware/SystemLocale.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
     "stub:compat/stubs/include/aidl/android/hardware/light/HwLight.h",
@@ -3018,6 +3020,17 @@
   "platform/firmware/SystemActions.h": {
    "includes": [
     "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/firmware/SystemLocale.cpp": {
+   "includes": [
+    "nano:NanoLaunch.h",
+    "nano:NanoLocaleCode.h",
+    "nano:NanoThreadPriority.h",
+    "nano:platform/firmware/SystemLocale.h",
+    "nano:platform/seams/SystemLocale.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h"
    ]
   },
   "platform/firmware/TouchViz.cpp": {
@@ -3517,6 +3530,12 @@
     "nano:platform/linux/SyncthingPathsRules.h",
     "nano:platform/seams/SyncthingPaths.h",
     "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/host/SystemLocale.cpp": {
+   "includes": [
+    "nano:platform/host/FakeSys.h",
+    "nano:platform/seams/SystemLocale.h"
    ]
   },
   "platform/host/TouchViz.cpp": {
@@ -4217,6 +4236,11 @@
     "nano:NanoPlatform.h",
     "nano:platform/linux/actions/Run.h",
     "nano:platform/seams/PerfMode.h"
+   ]
+  },
+  "platform/linux/SystemLocale.cpp": {
+   "includes": [
+    "nano:platform/seams/SystemLocale.h"
    ]
   },
   "platform/linux/TouchViz.cpp": {
@@ -5840,6 +5864,7 @@
     "nano:platform/seams/FactoryReset.h",
     "nano:platform/seams/PerfMode.h",
     "nano:platform/seams/Radios.h",
+    "nano:platform/seams/SystemLocale.h",
     "nano:platform/seams/UsbTransfer.h",
     "nano:test/host/headless/tests/headless_test_util.h"
    ]
@@ -5978,6 +6003,7 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoMenuStrings.h",
+    "nano:platform/firmware/SystemLocale.h",
     "nano:platform/host/HostControl.h",
     "nano:platform/host/ShellGateHost.h",
     "nano:test/host/headless/tests/headless_test_util.h",
@@ -10002,6 +10028,12 @@
    ],
    "needs": {}
   },
+  "platform/firmware/SystemLocale.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/TouchViz.cpp": {
    "modules": [
     "gammaos-nano"
@@ -11361,6 +11393,7 @@
    "platform/firmware/StorePaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SyncthingPaths.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SystemActions.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/SystemLocale.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/TouchViz.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Updater.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/UsbTransfer.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

@@ -76,6 +76,29 @@ inline bool namesChoice(const std::string& stored, const std::string& code) {
     return code != "en" || (!tags.empty() && tags[0] == "en");
 }
 
+// Android's list of languages (Settings.System system_locales: "en-GB,fr-FR"; the first one Android has is
+// the apps') once `picked` was chosen as System Language. A list that starts with that language stays, its
+// region included. Else the player's own entry for it moves to the front, or `picked` is put there when
+// there is none; the others keep their order. An empty list stays empty: Android then takes persist.sys.locale.
+inline std::string localeListFor(const std::string& list, const std::string& picked) {
+    std::vector<std::string> tags(1);
+    for (char c : list) {
+        if (c == ',') tags.emplace_back();
+        else tags.back() += c;
+    }
+    tags.erase(std::remove(tags.begin(), tags.end(), std::string()), tags.end());
+    if (tags.empty() || picked.empty()) return list;
+    const std::string code = i18nCodeForLocale(picked);
+    const auto own = std::find_if(tags.begin(), tags.end(),
+                                  [&code](const std::string& tag) { return namesChoice(tag, code); });
+    if (own == tags.begin()) return list;
+    if (own == tags.end()) tags.insert(tags.begin(), picked);
+    else std::rotate(tags.begin(), own, own + 1);
+    std::string out;
+    for (const std::string& tag : tags) out += (out.empty() ? "" : ",") + tag;
+    return out;
+}
+
 // The locale as an ES-DE theme names its languages ("en_GB", "zh_TW"). ES-DE has two Chinese ones, told
 // apart by region alone, so every Chinese tag becomes the one Nano's own texts are in: "zh-Hant-TW" and
 // "zh-HK" match neither, and the theme would take the first Chinese it declares. Nothing stored is en_US.

@@ -278,6 +278,8 @@ platform/firmware/StorePaths.cpp
 platform/firmware/SyncthingPaths.cpp
 # platform/firmware/SystemActions.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/SystemActions.cpp
+# platform/firmware/SystemLocale.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/SystemLocale.cpp
 # platform/firmware/TouchViz.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/TouchViz.cpp
 # platform/firmware/Updater.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)

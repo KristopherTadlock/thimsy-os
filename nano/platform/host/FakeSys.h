@@ -29,6 +29,7 @@
 //   "overlayLaunch start <pkg>" and          item 4): the scripted close's answer, the start with
 //   "overlayLaunch command <cmd>",           Android's command on a line of its own, and the
 //   "overlayLaunch giveUp <pkg>"             give-up
+//   "language <locale>"                      SystemLocale's languagePicked (SystemLocale.cpp)
 //   "game-menu menu"                         GameMenu's runGameMenuAction (GameMenu.cpp, parity item 21)
 //
 // restoreDefaultsErases answers true, as Linux. setFromInternet answers what setFakeInternetTime

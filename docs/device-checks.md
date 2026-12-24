@@ -178,10 +178,16 @@ device tests we need and we can do them later"). New ones are added here as the 
   file back: the changed setting stays.
 - [ ] **M64Plus FZ after a reinstall (seen with R-190).** Install it again with the card in and start it: `files/mupen64plus.ini` exists.
 - [ ] **System Language (R-191).** Android Settings to English (UK), then confirm English in Nano: `getprop persist.sys.locale` stays `en-GB`.
-  Change the language in Android Settings and raise Nano: the new language without a restart. Pick one in Nano and restart: an Android app
-  follows it (`settings get system system_locales`). Linux: with a game kept in the background, change System Language and go back to the
-  game: the Quick Menu is in the new language. The Linear theme's texts change right after the pick. With Traditional Chinese and a theme
-  that has both Chinese languages, the theme's texts are Traditional.
+  Change the language in Android Settings and raise Nano: the new language without a restart. Linux: with a game kept in the background,
+  change System Language and go back to the game: the Quick Menu is in the new language. The Linear theme's texts change right after the
+  pick. With Traditional Chinese and a theme that has both Chinese languages, the theme's texts are Traditional.
+- [ ] **System Language in Android's apps (R-191).** Look at `settings get system system_locales` each time.
+  - After a fresh setup in German it says `null`. Restart: Android's Settings app is in German, and it still says `null`.
+  - Set English (UK) and French in Android Settings, pick German in Nano: within a few seconds `de-DE,en-GB,fr-FR`. Restart from the Quick
+    Menu: Android's Settings app is in German. Pick English: `en-GB,de-DE,fr-FR`; after a restart it is in British English.
+  - Pick a language and restart from the Quick Menu at once: the apps have it after the start.
+  - With an empty list (`settings delete system system_locales`, then restart), pick a language and change Font Size before the next
+    restart: note what the list says and which language the apps have (expected: the old one; choosing the language again cures it).
 - [ ] **A first setup of Joey64 cut short (R-193).** Fresh setup with a card in: Joey64 asks for no ROM or data folder and saves to
   `emulator_config/joey64`. Cut the power during "Configuring Thimsy..." and set up again: the same, with the controls by position.
 - [ ] **The next game of the same app (R-188).** Android: close a RetroArch game and pick another at once: it starts and stays. The same
