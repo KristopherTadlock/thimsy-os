@@ -1,3 +1,492 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOrientToken_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOrientToken_test.cpp
+new file mode 100644
+index 00000000000..ccb8d11b3f8
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOrientToken_test.cpp
+@@ -0,0 +1,171 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// nano/NanoOrientToken.h (parity item 20): every rule and precedence, the ROM game, and the old
++// Android answer for apps and the home over every input combination.
++
++#include "NanoOrientToken.h"
++
++#include <map>
++#include <string>
++
++#include <gtest/gtest.h>
++
++namespace ot = android::orienttoken;
++
++namespace {
++
++ot::Lookup entries(std::map<std::string, std::string> m) {
++    return [m](const std::string& pkg) {
++        auto it = m.find(pkg);
++        return it == m.end() ? std::string() : it->second;
++    };
++}
++
++// orientationTick's answer before parity item 20, for the combinations it could see.
++std::string oldResolve(bool nanoInFront, const std::string& mode, const std::string& nanoSetting,
++                       const std::string& launchedPkg, const ot::Lookup& entry) {
++    const std::string nano = nanoSetting.empty() ? "landscape" : nanoSetting;
++    if (nanoInFront) return nano;
++    if (mode == "force_landscape") return "landscape";
++    if (mode == "force_portrait") return "portrait";
++    if (mode == "force_rev_landscape") return "rev_landscape";
++    if (mode == "force_rev_portrait") return "rev_portrait";
++    if (launchedPkg.empty()) return nano;
++    const std::string e = entry(launchedPkg);
++    return e.empty() ? "none" : e;
++}
++
++}  // namespace
++
++TEST(OrientToken, RulesAndPrecedence) {
++    const auto look = entries({{"app.a", "portrait"}, {"com.retroarch.aarch64", "rev_portrait"}});
++    ot::Inputs in;
++    in.nanoSetting = "rev_landscape";
++    in.orientMode = "force_portrait";
++    in.launchedPkg = "app.a";
++    in.nanoInFront = true;
++    EXPECT_EQ(ot::resolve(in, look), "rev_landscape");  // rule 1 beats force and per-app
++    in.nanoInFront = false;
++    EXPECT_EQ(ot::resolve(in, look), "portrait");       // rule 2 beats per-app
++    in.orientMode = "normal";
++    EXPECT_EQ(ot::resolve(in, look), "portrait");       // rule 3: the app's entry
++    in.launchedPkg = "app.b";
++    EXPECT_EQ(ot::resolve(in, look), "none");           // rule 3, no entry: the app's own request
++    in.launchedPkg.clear();
++    EXPECT_EQ(ot::resolve(in, look), "rev_landscape");  // rule 4, nothing in front
++    in.nanoSetting.clear();
++    EXPECT_EQ(ot::resolve(in, look), "landscape");      // unset reads as landscape
++}
++
++TEST(OrientToken, ForceModes) {
++    ot::Inputs in;
++    in.launchedPkg = "app.a";
++    const auto look = entries({{"app.a", "landscape"}});
++    for (const auto& c : {std::pair<const char*, const char*>{"force_landscape", "landscape"},
++                          {"force_portrait", "portrait"}, {"force_rev_landscape", "rev_landscape"},
++                          {"force_rev_portrait", "rev_portrait"}}) {
++        in.orientMode = c.first;
++        EXPECT_EQ(ot::resolve(in, look), c.second) << c.first;
++    }
++    in.orientMode = "force_sideways";  // unknown: not a force, falls through
++    EXPECT_EQ(ot::resolve(in, look), "landscape");
++}
++
++TEST(OrientToken, RomGame) {
++    const auto look = entries({{"com.retroarch.aarch64", "portrait"}});
++    ot::Inputs in;
++    in.nanoSetting = "landscape";
++    in.appLaunched = true;
++    in.launchApp = "com.retroarch.aarch64";
++    EXPECT_EQ(ot::resolve(in, look), "portrait");  // the emulator's entry turns its games
++    EXPECT_EQ(ot::targetPackage(in), "com.retroarch.aarch64");
++    in.launchApp = "org.ppsspp.ppsspp";            // no entry: Nano's own setting, as before
++    EXPECT_EQ(ot::resolve(in, look), "landscape");
++    in.appLaunched = false;                        // no game in front
++    in.launchApp = "com.retroarch.aarch64";
++    EXPECT_EQ(ot::resolve(in, look), "landscape");
++    EXPECT_EQ(ot::targetPackage(in), "");
++    in.launchedPkg = "app.a";                      // an app wins over the ROM fields
++    in.appLaunched = true;
++    EXPECT_EQ(ot::targetPackage(in), "app.a");
++    EXPECT_EQ(ot::resolve(in, look), "none");
++}
++
++TEST(OrientToken, AndroidUnchangedForAppsAndHome) {
++    const auto look = entries({{"app.a", "auto"}});
++    for (bool front : {false, true})
++        for (const char* mode : {"", "normal", "force_landscape", "force_portrait",
++                                 "force_rev_landscape", "force_rev_portrait", "junk"})
++            for (const char* nano : {"", "landscape", "portrait", "auto"})
++                for (const char* pkg : {"", "app.a", "app.b"}) {
++                    ot::Inputs in;
++                    in.nanoInFront = front;
++                    in.orientMode = mode;
++                    in.nanoSetting = nano;
++                    in.launchedPkg = pkg;
++                    // appLaunched/launchApp unset: the old code's whole world.
++                    EXPECT_EQ(ot::resolve(in, look), oldResolve(front, mode, nano, pkg, look))
++                        << front << " " << mode << " " << nano << " " << pkg;
++                }
++}
++
++TEST(OrientToken, TurnFor) {
++    EXPECT_EQ(ot::turnFor("landscape"), 0);
++    EXPECT_EQ(ot::turnFor("rev_landscape"), 180);
++    EXPECT_EQ(ot::turnFor("portrait"), 270);
++    EXPECT_EQ(ot::turnFor("rev_portrait"), 90);
++    EXPECT_EQ(ot::turnFor("none"), 0);
++    EXPECT_EQ(ot::turnFor("auto"), 0);  // Auto without the accelerometer's turn
++    EXPECT_EQ(ot::turnFor(""), 0);
++    EXPECT_EQ(ot::turnFor("sideways"), 0);
++}
++
++TEST(OrientToken, TurnForAutoTakesTheAccelerometer) {
++    EXPECT_EQ(ot::turnFor("auto", 90), 90);
++    EXPECT_EQ(ot::turnFor("auto", 180), 180);
++    EXPECT_EQ(ot::turnFor("auto", 270), 270);
++    EXPECT_EQ(ot::turnFor("auto", 0), 0);
++    EXPECT_EQ(ot::turnFor("auto", -1), 0);   // nothing published: Landscape, as the home's Auto
++    EXPECT_EQ(ot::turnFor("auto", 45), 0);
++    // Every other token ignores the sensor.
++    for (const char* token : {"landscape", "rev_landscape", "portrait", "rev_portrait", "none", "", "x"})
++        EXPECT_EQ(ot::turnFor(token, 90), ot::turnFor(token)) << token;
++}
++
++TEST(OrientToken, GameTurn) {
++    EXPECT_EQ(ot::gameTurn(0, "landscape", 0), 0);
++    EXPECT_EQ(ot::gameTurn(90, "landscape", 0), 90);
++    EXPECT_EQ(ot::gameTurn(90, "portrait", 90), 0);         // only Auto reads the sensor
++    EXPECT_EQ(ot::gameTurn(270, "rev_landscape", 0), 90);   // past a whole turn
++    EXPECT_EQ(ot::gameTurn(270, "auto", 180), 90);
++    EXPECT_EQ(ot::gameTurn(90, "auto", 45), 90);            // no turn of the four: Landscape
++    EXPECT_EQ(ot::gameTurn(45, "portrait", 0), 270);        // a panel turned by none of the four: unturned
++    EXPECT_EQ(ot::gameTurn(-90, "landscape", 0), 0);
++}
++
++TEST(OrientToken, ParseApps) {
++    const auto m = ot::parseApps(
++        R"({"version":1,"apps":{"app.a":"portrait","app.b":"","app.c":3,"app.d":"auto"}})");
++    EXPECT_EQ(m.size(), 2u);
++    EXPECT_EQ(m.at("app.a"), "portrait");
++    EXPECT_EQ(m.at("app.d"), "auto");
++    EXPECT_TRUE(ot::parseApps("").empty());
++    EXPECT_TRUE(ot::parseApps("{bad json").empty());
++    EXPECT_TRUE(ot::parseApps(R"({"apps":[]})").empty());
++    EXPECT_TRUE(ot::parseApps(R"([1,2])").empty());
++    EXPECT_TRUE(ot::parseApps(R"({"version":1})").empty());
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOskFiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOskFiles_test.cpp
+new file mode 100644
+index 00000000000..948d79f16be
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOskFiles_test.cpp
+@@ -0,0 +1,148 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// NanoOskFiles.h: the keyboard bridge's text files, in a folder the asking program may write.
++
++#include "../../NanoOskFiles.h"
++
++#include <gtest/gtest.h>
++
++#include <errno.h>
++#include <stdlib.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <string>
++
++namespace {
++
++class OskFiles : public ::testing::Test {
++ protected:
++    void SetUp() override {
++        const char* t = getenv("TMPDIR");
++        std::string tmpl = std::string(t != nullptr && *t != 0 ? t : "/tmp") + "/nano-osk-XXXXXX";
++        ASSERT_NE(mkdtemp(&tmpl[0]), nullptr);
++        base_ = tmpl;
++        dir_ = base_ + "/osk";
++        ASSERT_EQ(mkdir(dir_.c_str(), 0770), 0);
++    }
++    void TearDown() override {
++        const std::string rm = "rm -rf '" + base_ + "'";
++        if (system(rm.c_str()) != 0) perror("rm");
++    }
++    void put(const std::string& path, const std::string& text) {
++        FILE* f = fopen(path.c_str(), "wb");
++        ASSERT_NE(f, nullptr);
++        EXPECT_EQ(fwrite(text.data(), 1, text.size(), f), text.size());
++        fclose(f);
++    }
++    std::string slurp(const std::string& path) {
++        std::string s;
++        if (FILE* f = fopen(path.c_str(), "rb")) {
++            int c;
++            while ((c = fgetc(f)) != EOF) s.push_back(static_cast<char>(c));
++            fclose(f);
++        }
++        return s;
++    }
++    unsigned modeOf(const std::string& path) {
++        struct stat st;
++        return lstat(path.c_str(), &st) == 0 ? static_cast<unsigned>(st.st_mode & 07777) : 0u;
++    }
++    std::string base_, dir_;
++};
++
++}  // namespace
++
++TEST_F(OskFiles, WhatIsWrittenIsReadBack) {
++    const std::string text("two\nlines \xc3\xa9 and a \0 byte", 25);
++    ASSERT_TRUE(nanoosk::writeText(dir_, "osk_out", text));
++    std::string got = "old";
++    ASSERT_TRUE(nanoosk::readText(dir_, "osk_out", &got));
++    EXPECT_EQ(got, text);
++    ASSERT_TRUE(nanoosk::writeText(dir_, "osk_out", ""));   // an emptied field is an answer too
++    ASSERT_TRUE(nanoosk::readText(dir_, "osk_out", &got));
++    EXPECT_EQ(got, "");
++    EXPECT_NE(access((dir_ + "/osk_out.tmp").c_str(), F_OK), 0);
++}
++
++TEST_F(OskFiles, AMissingFileOrFolderIsNoText) {
++    std::string got = "old";
++    EXPECT_FALSE(nanoosk::readText(dir_, "osk_text", &got));
++    EXPECT_EQ(got, "");
++    EXPECT_FALSE(nanoosk::readText(base_ + "/none", "osk_text", &got));
++    EXPECT_FALSE(nanoosk::readText("", "osk_text", &got));
++    EXPECT_FALSE(nanoosk::writeText(base_ + "/none", "osk_out", "x"));
++    EXPECT_FALSE(nanoosk::writeText("", "osk_out", "x"));
++}
++
++TEST_F(OskFiles, ALinkIsNeitherReadNorWrittenThrough) {
++    put(base_ + "/secret", "theirs");
++    ASSERT_EQ(symlink((base_ + "/secret").c_str(), (dir_ + "/osk_text").c_str()), 0);
++    ASSERT_EQ(symlink((base_ + "/secret").c_str(), (dir_ + "/osk_out").c_str()), 0);
++    ASSERT_EQ(symlink((base_ + "/secret").c_str(), (dir_ + "/osk_out.tmp").c_str()), 0);
++    std::string got;
++    EXPECT_FALSE(nanoosk::readText(dir_, "osk_text", &got));
++    ASSERT_TRUE(nanoosk::writeText(dir_, "osk_out", "typed"));
++    EXPECT_EQ(slurp(base_ + "/secret"), "theirs");
++    EXPECT_EQ(slurp(dir_ + "/osk_out"), "typed");
++    struct stat st;
++    ASSERT_EQ(lstat((dir_ + "/osk_out").c_str(), &st), 0);
++    EXPECT_TRUE(S_ISREG(st.st_mode));
++    nanoosk::removeText(dir_, "osk_text");
++    EXPECT_EQ(slurp(base_ + "/secret"), "theirs");
++    EXPECT_NE(lstat((dir_ + "/osk_text").c_str(), &st), 0);
++}
++
++TEST_F(OskFiles, AHardLinkIsReplacedAndNotWrittenInto) {
++    put(base_ + "/theirs", "theirs");
++    ASSERT_EQ(link((base_ + "/theirs").c_str(), (dir_ + "/osk_out").c_str()), 0);
++    ASSERT_TRUE(nanoosk::writeText(dir_, "osk_out", "typed"));
++    EXPECT_EQ(slurp(base_ + "/theirs"), "theirs");
++}
++
++TEST_F(OskFiles, AFifoHoldsNobody) {
++    ASSERT_EQ(mkfifo((dir_ + "/osk_text").c_str(), 0600), 0);
++    std::string got;
++    EXPECT_FALSE(nanoosk::readText(dir_, "osk_text", &got));
++    EXPECT_EQ(errno, EINVAL);
++}
++
++TEST_F(OskFiles, AFolderUnderTheNameIsNoText) {
++    ASSERT_EQ(mkdir((dir_ + "/osk_text").c_str(), 0700), 0);
++    std::string got;
++    EXPECT_FALSE(nanoosk::readText(dir_, "osk_text", &got));
++    EXPECT_EQ(errno, EINVAL);
++}
++
++TEST_F(OskFiles, ATextOverTheLimitIsNotRead) {
++    put(dir_ + "/osk_text", std::string(nanoosk::kMaxTextBytes, 'a'));
++    std::string got;
++    EXPECT_TRUE(nanoosk::readText(dir_, "osk_text", &got));
++    EXPECT_EQ(got.size(), nanoosk::kMaxTextBytes);
++    put(dir_ + "/osk_text", std::string(nanoosk::kMaxTextBytes + 1, 'a'));
++    EXPECT_FALSE(nanoosk::readText(dir_, "osk_text", &got));
++    EXPECT_EQ(errno, EFBIG);
++    EXPECT_EQ(got, "");
++}
++
++TEST_F(OskFiles, WhoMayReadTheAnswer) {
++    ASSERT_TRUE(nanoosk::writeText(dir_, "osk_out", "typed"));
++    EXPECT_EQ(modeOf(dir_ + "/osk_out"), 0644u);   // the app's own folder: the app is another user
++    ASSERT_EQ(chmod(dir_.c_str(), 02770), 0);      // Linux's bridge: its group alone
++    ASSERT_TRUE(nanoosk::writeText(dir_, "osk_out", "typed"));
++    EXPECT_EQ(modeOf(dir_ + "/osk_out"), 0640u);
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOskText_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOskText_test.cpp
+new file mode 100644
+index 00000000000..2a5ac806915
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOskText_test.cpp
+@@ -0,0 +1,152 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Tests the on-screen keyboard's text rules (NanoOskText.h).
++
++#include <gtest/gtest.h>
++
++#include <string>
++
++#include "NanoOskText.h"
++
++namespace android {
++namespace {
++
++using namespace nanoosk;
++
++TEST(NanoOskText, TheCaretStepsOverWholeCharacters) {
++    const std::string s = "a\xc3\xa9\xe0\xb8\x81";   // a é ก
++    EXPECT_EQ(nextStart(s, 0), 1);
++    EXPECT_EQ(nextStart(s, 1), 3);
++    EXPECT_EQ(nextStart(s, 3), 6);
++    EXPECT_EQ(nextStart(s, 6), 6);
++    EXPECT_EQ(prevStart(s, 6), 3);
++    EXPECT_EQ(prevStart(s, 3), 1);
++    EXPECT_EQ(prevStart(s, 0), 0);
++    EXPECT_EQ(prevStart(s, 99), 3);   // a caret left past a text that got shorter
++}
++
++TEST(NanoOskText, TypingGoesInAtTheCaret) {
++    std::string s = "ac";
++    int caret = 1;
++    insertAtCaret(s, caret, "\xc3\xa9");
++    EXPECT_EQ(s, "a\xc3\xa9""c");
++    EXPECT_EQ(caret, 3);
++    caret = 50;
++    insertAtCaret(s, caret, "d");
++    EXPECT_EQ(s, "a\xc3\xa9""cd");
++    EXPECT_EQ(caret, 5);
++}
++
++TEST(NanoOskText, TextPastTheLimitIsCutBetweenCharacters) {
++    std::string s(kTextCap - 3, 'x');
++    int caret = (int)s.size();
++    insertAtCaret(s, caret, "\xc3\xa9\xc3\xa9");   // four bytes, room for three
++    EXPECT_EQ(s.size(), kTextCap - 1);
++    EXPECT_EQ(s.substr(s.size() - 2), "\xc3\xa9");
++    EXPECT_EQ(caret, (int)s.size());
++    insertAtCaret(s, caret, "yz");
++    EXPECT_EQ(s.size(), kTextCap);
++    insertAtCaret(s, caret, "!");
++    EXPECT_EQ(s.size(), kTextCap);
++    EXPECT_EQ(s.back(), 'y');
++}
++
++TEST(NanoOskText, APastedPasswordLosesItsLineEnd) {
++    EXPECT_EQ(cleanPaste("hunter2\r\n", 100), "hunter2");
++    EXPECT_EQ(cleanPaste("\n\thunter2", 100), "hunter2");
++    EXPECT_EQ(cleanPaste(" two words ", 100), " two words ");   // spaces are the text's own
++}
++
++TEST(NanoOskText, APasteOfSeveralLinesBecomesOneLine) {
++    EXPECT_EQ(cleanPaste("one\r\n\ttwo\nthree", 100), "one two three");
++}
++
++TEST(NanoOskText, APasteBringsNoInvisibleOrBrokenCharacters) {
++    EXPECT_EQ(cleanPaste("a\x1b[0mb\x7f", 100), "a[0mb");
++    EXPECT_EQ(cleanPaste("\xef\xbb\xbf""a\xe2\x80\xae""b\xe2\x80\x8b""c", 100), "abc");   // BOM, RLO, ZWSP
++    EXPECT_EQ(cleanPaste("a\xff\xc3", 100), "a");
++    EXPECT_EQ(cleanPaste("a\xc0\xaf""b", 100), "ab");           // an overlong slash
++    EXPECT_EQ(cleanPaste("a\xed\xa0\x80""b", 100), "ab");       // a surrogate
++    EXPECT_EQ(cleanPaste(std::string("ab\0cd", 5), 100), "ab");
++    // The joiners that Persian and Indic text need stay.
++    EXPECT_EQ(cleanPaste("a\xe2\x80\x8c""b", 100), "a\xe2\x80\x8c""b");
++}
++
++TEST(NanoOskText, APasteIsCutBetweenCharacters) {
++    EXPECT_EQ(cleanPaste("ab\xc3\xa9", 3), "ab");
++    EXPECT_EQ(cleanPaste("ab\xc3\xa9", 4), "ab\xc3\xa9");
++    EXPECT_EQ(cleanPaste("ab\nc", 3), "ab");
++}
++
++TEST(NanoOskText, WipingOverwritesTheText) {
++    std::string s = "a password that is too long to be kept inside the string object";
++    const char* p = s.data();
++    const size_t n = s.size();
++    wipe(s);
++    EXPECT_TRUE(s.empty());
++    ASSERT_EQ(s.data(), p);   // the same memory, still the string's own
++    for (size_t i = 0; i < n; i++) EXPECT_EQ(p[i], '\0') << i;
++}
++
++float ten(int, int) { return 10.0f; }
++
++TEST(NanoOskText, AShortTextIsShownWhole) {
++    int start = -1, end = -1;
++    float before = -1.0f;
++    visibleText("abcde", 2, 100.0f, ten, &start, &end, &before);
++    EXPECT_EQ(start, 0);
++    EXPECT_EQ(end, 5);
++    EXPECT_FLOAT_EQ(before, 20.0f);
++}
++
++TEST(NanoOskText, ALongTextIsShownAroundTheCaret) {
++    const std::string s(50, 'a');
++    int start = -1, end = -1;
++    float before = -1.0f;
++    visibleText(s, 25, 100.0f, ten, &start, &end, &before);
++    EXPECT_EQ(start, 17);
++    EXPECT_EQ(end, 27);
++    EXPECT_FLOAT_EQ(before, 80.0f);
++    visibleText(s, 50, 100.0f, ten, &start, &end, &before);   // at the end the room is used up
++    EXPECT_EQ(start, 40);
++    EXPECT_EQ(end, 50);
++    visibleText(s, 0, 100.0f, ten, &start, &end, &before);
++    EXPECT_EQ(start, 0);
++    EXPECT_EQ(end, 10);
++}
++
++TEST(NanoOskText, ALongTextIsMeasuredOnlyWhereItIsShown) {
++    const std::string s(100000, 'a');
++    int start = 0, end = 0, asked = 0;
++    float before = 0.0f;
++    visibleText(s, 50000, 100.0f, [&](int, int) { asked++; return 10.0f; }, &start, &end, &before);
++    EXPECT_LE(asked, 12);
++}
++
++float thirty(int) { return 30.0f; }
++
++TEST(NanoOskText, TheFocusedCandidateIsInView) {
++    EXPECT_EQ(firstCandidate(0, -1, 9, 100.0f, thirty), 0);
++    EXPECT_EQ(firstCandidate(0, 2, 9, 100.0f, thirty), 0);   // three fit
++    EXPECT_EQ(firstCandidate(0, 3, 9, 100.0f, thirty), 1);
++    EXPECT_EQ(firstCandidate(4, 3, 9, 100.0f, thirty), 3);
++    EXPECT_EQ(firstCandidate(8, -1, 4, 100.0f, thirty), 0);  // the list got shorter
++    EXPECT_EQ(firstCandidate(0, 5, 9, 10.0f, thirty), 5);    // one wider than the bar
++}
++
++}  // namespace
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOtaRules_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOtaRules_test.cpp
 new file mode 100644
 index 00000000000..27a57cb6e7b

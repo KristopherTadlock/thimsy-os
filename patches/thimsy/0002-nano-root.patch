@@ -20721,10 +20721,40 @@ index 4dd56c762e6..3e28d30fd07 100644
      // Singleton for static callbacks
      static LibretroRunner* sInstance;
 diff --git a/frameworks/base/cmds/gammaos-nano/MUSIC_PLAYER.md b/frameworks/base/cmds/gammaos-nano/MUSIC_PLAYER.md
-index a3436ab84fa..5d5ef542f33 100644
+index a3436ab84fa..f33d2d9727d 100644
 --- a/frameworks/base/cmds/gammaos-nano/MUSIC_PLAYER.md
 +++ b/frameworks/base/cmds/gammaos-nano/MUSIC_PLAYER.md
-@@ -273,6 +273,10 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
+@@ -64,8 +64,28 @@ reload, mirror `nano_systems.json`):
+ { "version":1,
+   "folders":[ "<abs path>" ],
+   "tracks":[ {"file","n","a","st","dur","codec","album","mtime","track"} ],
+-  "playlists":[ {"name","files":[ "<file>" ]} ] }
++  "playlists":[ {"name","files":[ "<file>" ],"m3u","m3uChanges":[ {"kind","file","other","dir"} ],"m3uTold","m3uDeleting"} ] }
+ ```
++The library is written on a thread of its own (`mMusicWriter`), the newest state last, and the `.m3u`
++files on another (`mMusicM3uWriter`): a share that has stopped answering never holds up the library.
++`~NanoMenu` waits up to 3 s for the playlists, then up to 3 s for the library, which has the changes a
++playlist's file did not take.
++
++A playlist with `"m3u"` is the player's own `.m3u`/`.m3u8` file, read at each scan. A song added,
++removed or moved in Nano is changed in that file (`NanoM3u.h`, `NanoM3uFile.h`): only its entry and the
++`#EXTINF` / `#EXTVLCOPT` lines about it, in the file as it is at that moment, written beside it and
++renamed. `"m3uChanges"` holds the changes the file does not have yet. When it cannot be written (a
++read-only card or share) they stay there, the player is told once in a dialog (after Now Playing, another
++dialog or a game; then `"m3uTold"`), each scan lays them over the file's list, and the next change or scan
++tries to write them again. A change the format cannot hold (a song with a line break or a backslash in its
++name) is the only one that stays there when the file could be written; the song is shown in Nano only.
++Where Nano is not root (Linux) and the file has another owner (an NFS share), the new file is Nano's, and
++its mode lets the old owner write it.
++
++Deleting such a playlist deletes the file, on the same thread, so after a write that runs; the question
++names it, and a playlist whose file cannot be deleted comes back. Until the file is gone the library keeps
++the playlist with `"m3uDeleting"`: a Nano that ended before it knew shows it again at the next start, and
++says that the delete failed if the scan finds the file. It does not delete by itself a second time.
+ 
+ ## Lazy-load
+ - Nothing at boot. `musicEnsureLoaded()` (guarded) runs on first Music entry: parse
+@@ -273,6 +293,10 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
    over ~0.5s while the wave morph ramps the opposite way, so they dissolve. Lazy init
    on first switch (ps3canyon::init/reset in mpCycleVis); freed on leaving Now-Playing
    (ps3canyon::shutdown in closeMusicPlayer). Lattice 160x192 (web is 200x256).
@@ -20735,7 +20765,7 @@ index a3436ab84fa..5d5ef542f33 100644
  - Globe visualizer (vis 2): SQUARE cycles Waves -> Canyon -> Globe. A compact port of
    the REAL XMB web globe (globe_mp.js / MPGlobe) in NanoMenuMusicGlobe.cpp (ps3mpglobe).
    The firmware globe ships 2.1GB of captured DXT1 patch tiles + HDR LUTs + per-scene
-@@ -398,7 +402,7 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
+@@ -398,7 +422,7 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
    (index) + persist.gammaos.nano.volmax (range); the nano launcher syncs its slider from
    those so the nano HUD and PWM HUD always show the same value. nano injects the volume
    keyevent (devices are EVIOCGRAB'd) so PWM does the real change.

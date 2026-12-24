@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..f4766892915 100644
+index fabc43cd0d8..fd4d5af1fcd 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -1,4 +1,8 @@
@@ -1055,7 +1055,7 @@ index fabc43cd0d8..f4766892915 100644
   "This Device": "Questo dispositivo",
   "This build does not include the Syncthing service.": "Questa build non include il servizio Syncthing.",
   "Transferred": "Trasferito",
-@@ -1827,82 +1751,2113 @@
+@@ -1827,82 +1751,2115 @@
   "{1} devices": "{1} dispositivi",
   "{1}, {2} files": "{1}, {2} file",
   "Choose a folder on internal storage or on an SD card.": "Scegli una cartella nella memoria interna o su una scheda SD.",
@@ -2221,6 +2221,8 @@ index fabc43cd0d8..f4766892915 100644
 + "This permanently deletes 1 photo from storage.": "Questo elimina definitivamente 1 foto dalla memoria.",
 + "This permanently deletes the photo from storage.": "Questo elimina definitivamente la foto dalla memoria.",
 + "This permanently deletes the video file from storage.": "Questo elimina definitivamente il file video dalla memoria.",
++ "The playlist file could not be changed. Nano keeps your changes.": "Impossibile modificare il file della playlist. Nano conserva le tue modifiche.",
++ "This deletes the playlist and its file %s. Your music files are not deleted.": "Questo elimina la playlist e il suo file %s. I tuoi file musicali non vengono eliminati.",
 + "This removes the playlist. Your music files are not deleted.": "Questo rimuove la playlist. I tuoi file musicali non vengono eliminati.",
 + "This removes the playlist. Your photo files are not deleted.": "Questo rimuove la playlist. I tuoi file foto non vengono eliminati.",
 + "This removes the playlist. Your video files are not deleted.": "Questo rimuove la playlist. I tuoi file video non vengono eliminati.",
@@ -3232,7 +3234,7 @@ index fabc43cd0d8..f4766892915 100644
 + "%s Menu": "Menu di %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..6a449480a24 100644
+index 727476b8ab2..56addc38784 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -1,4 +1,8 @@
@@ -4268,7 +4270,7 @@ index 727476b8ab2..6a449480a24 100644
   "This Device": "このデバイス",
   "This build does not include the Syncthing service.": "このビルドには Syncthing サービスが含まれていません。",
   "Transferred": "転送量",
-@@ -1820,82 +1751,2113 @@
+@@ -1820,82 +1751,2115 @@
   "{1} devices": "{1} 台のデバイス",
   "{1}, {2} files": "{1}、{2} ファイル",
   "Choose a folder on internal storage or on an SD card.": "内部ストレージまたは SD カード上のフォルダーを選んでください。",
@@ -5434,6 +5436,8 @@ index 727476b8ab2..6a449480a24 100644
 + "This permanently deletes 1 photo from storage.": "1 枚の写真をストレージから完全に削除します。",
 + "This permanently deletes the photo from storage.": "この写真をストレージから完全に削除します。",
 + "This permanently deletes the video file from storage.": "このビデオファイルをストレージから完全に削除します。",
++ "The playlist file could not be changed. Nano keeps your changes.": "プレイリストのファイルを変更できませんでした。変更は Nano に保存されています。",
++ "This deletes the playlist and its file %s. Your music files are not deleted.": "プレイリストとそのファイル %s を削除します。音楽ファイルは削除されません。",
 + "This removes the playlist. Your music files are not deleted.": "プレイリストを削除します。音楽ファイルは削除されません。",
 + "This removes the playlist. Your photo files are not deleted.": "プレイリストを削除します。写真ファイルは削除されません。",
 + "This removes the playlist. Your video files are not deleted.": "プレイリストを削除します。ビデオファイルは削除されません。",
@@ -6445,7 +6449,7 @@ index 727476b8ab2..6a449480a24 100644
 + "%s Menu": "%sメニュー"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..91454cb1f08 100644
+index 88e9a1716f1..83f61dfaf19 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -1,4 +1,8 @@
@@ -7481,7 +7485,7 @@ index 88e9a1716f1..91454cb1f08 100644
   "This Device": "이 기기",
   "This build does not include the Syncthing service.": "이 빌드에는 Syncthing 서비스가 포함되어 있지 않습니다.",
   "Transferred": "전송량",
-@@ -1820,82 +1751,2113 @@
+@@ -1820,82 +1751,2115 @@
   "{1} devices": "기기 {1}대",
   "{1}, {2} files": "{1}, 파일 {2}개",
   "Choose a folder on internal storage or on an SD card.": "내부 저장소 또는 SD 카드의 폴더를 선택하세요.",
@@ -8647,6 +8651,8 @@ index 88e9a1716f1..91454cb1f08 100644
 + "This permanently deletes 1 photo from storage.": "사진 1장을 저장 공간에서 영구적으로 삭제합니다.",
 + "This permanently deletes the photo from storage.": "이 사진을 저장 공간에서 영구적으로 삭제합니다.",
 + "This permanently deletes the video file from storage.": "이 비디오 파일을 저장 공간에서 영구적으로 삭제합니다.",
++ "The playlist file could not be changed. Nano keeps your changes.": "재생 목록 파일을 변경할 수 없습니다. 변경 사항은 Nano에 보관됩니다.",
++ "This deletes the playlist and its file %s. Your music files are not deleted.": "재생 목록과 해당 파일 %s을(를) 삭제합니다. 음악 파일은 삭제되지 않습니다.",
 + "This removes the playlist. Your music files are not deleted.": "재생 목록을 제거합니다. 음악 파일은 삭제되지 않습니다.",
 + "This removes the playlist. Your photo files are not deleted.": "재생 목록을 제거합니다. 사진 파일은 삭제되지 않습니다.",
 + "This removes the playlist. Your video files are not deleted.": "재생 목록을 제거합니다. 비디오 파일은 삭제되지 않습니다.",
@@ -9659,10 +9665,10 @@ index 88e9a1716f1..91454cb1f08 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..3fb2b14dd01
+index 00000000000..3ad2fd26bda
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3863 @@
+@@ -0,0 +1,3865 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne kontrolleren",
@@ -11899,6 +11905,8 @@ index 00000000000..3fb2b14dd01
 + "This permanently deletes 1 photo from storage.": "Dette sletter 1 bilde permanent fra lagringen.",
 + "This permanently deletes the photo from storage.": "Dette sletter bildet permanent fra lagringen.",
 + "This permanently deletes the video file from storage.": "Dette sletter videofilen permanent fra lagringen.",
++ "The playlist file could not be changed. Nano keeps your changes.": "Spillelistens fil kunne ikke endres. Nano beholder endringene dine.",
++ "This deletes the playlist and its file %s. Your music files are not deleted.": "Dette sletter spillelisten og filen %s. Musikkfilene dine slettes ikke.",
 + "This removes the playlist. Your music files are not deleted.": "Dette fjerner spillelisten. Musikkfilene dine slettes ikke.",
 + "This removes the playlist. Your photo files are not deleted.": "Dette fjerner spillelisten. Bildefilene dine slettes ikke.",
 + "This removes the playlist. Your video files are not deleted.": "Dette fjerner spillelisten. Videofilene dine slettes ikke.",
@@ -13527,7 +13535,7 @@ index 00000000000..3fb2b14dd01
 + "%s Menu": "%s-meny"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..e34708aa03e 100644
+index 4b29a41811b..a31fb86f342 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -1,4 +1,8 @@
@@ -14563,7 +14571,7 @@ index 4b29a41811b..e34708aa03e 100644
   "This Device": "Dit apparaat",
   "This build does not include the Syncthing service.": "Deze build bevat de Syncthing-service niet.",
   "Transferred": "Overgedragen",
-@@ -1820,82 +1751,2113 @@
+@@ -1820,82 +1751,2115 @@
   "{1} devices": "{1} apparaten",
   "{1}, {2} files": "{1}, {2} bestanden",
   "Choose a folder on internal storage or on an SD card.": "Kies een map op de interne opslag of op een SD-kaart.",
@@ -15729,6 +15737,8 @@ index 4b29a41811b..e34708aa03e 100644
 + "This permanently deletes 1 photo from storage.": "Hiermee wordt 1 foto definitief uit de opslag verwijderd.",
 + "This permanently deletes the photo from storage.": "Hiermee wordt de foto definitief uit de opslag verwijderd.",
 + "This permanently deletes the video file from storage.": "Hiermee wordt het videobestand definitief uit de opslag verwijderd.",
++ "The playlist file could not be changed. Nano keeps your changes.": "Het bestand van de afspeellijst kon niet worden gewijzigd. Nano bewaart je wijzigingen.",
++ "This deletes the playlist and its file %s. Your music files are not deleted.": "Hiermee worden de afspeellijst en het bestand %s verwijderd. Je muziekbestanden worden niet verwijderd.",
 + "This removes the playlist. Your music files are not deleted.": "Hiermee wordt de afspeellijst verwijderd. Je muziekbestanden worden niet verwijderd.",
 + "This removes the playlist. Your photo files are not deleted.": "Hiermee wordt de afspeellijst verwijderd. Je fotobestanden worden niet verwijderd.",
 + "This removes the playlist. Your video files are not deleted.": "Hiermee wordt de afspeellijst verwijderd. Je videobestanden worden niet verwijderd.",
@@ -16740,7 +16750,7 @@ index 4b29a41811b..e34708aa03e 100644
 + "%s Menu": "%s-menu"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..449bf204238 100644
+index 15afaff1086..90683275cdb 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -1,4 +1,8 @@
@@ -17777,7 +17787,7 @@ index 15afaff1086..449bf204238 100644
   "This Device": "To urządzenie",
   "This build does not include the Syncthing service.": "Ta kompilacja nie zawiera usługi Syncthing.",
   "Transferred": "Przesłano",
-@@ -1820,82 +1751,2113 @@
+@@ -1820,82 +1751,2115 @@
   "{1} devices": "{1} urządzeń",
   "{1}, {2} files": "{1}, {2} plików",
   "Choose a folder on internal storage or on an SD card.": "Wybierz folder w pamięci wewnętrznej lub na karcie SD.",
@@ -18943,6 +18953,8 @@ index 15afaff1086..449bf204238 100644
 + "This permanently deletes 1 photo from storage.": "To trwale usuwa 1 zdjęcie z pamięci.",
 + "This permanently deletes the photo from storage.": "To trwale usuwa zdjęcie z pamięci.",
 + "This permanently deletes the video file from storage.": "To trwale usuwa plik wideo z pamięci.",
++ "The playlist file could not be changed. Nano keeps your changes.": "Nie udało się zmienić pliku playlisty. Nano zachowuje Twoje zmiany.",
++ "This deletes the playlist and its file %s. Your music files are not deleted.": "To usuwa playlistę i jej plik %s. Twoje pliki muzyczne nie zostaną usunięte.",
 + "This removes the playlist. Your music files are not deleted.": "To usuwa playlistę. Twoje pliki muzyczne nie zostaną usunięte.",
 + "This removes the playlist. Your photo files are not deleted.": "To usuwa playlistę. Twoje pliki zdjęć nie zostaną usunięte.",
 + "This removes the playlist. Your video files are not deleted.": "To usuwa playlistę. Twoje pliki wideo nie zostaną usunięte.",
@@ -19954,7 +19966,7 @@ index 15afaff1086..449bf204238 100644
 + "%s Menu": "Menu %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..86addd0b7d9 100644
+index 319c4a507b1..7a13cacaefb 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -1,4 +1,8 @@
@@ -20990,7 +21002,7 @@ index 319c4a507b1..86addd0b7d9 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilação não inclui o serviço Syncthing.",
   "Transferred": "Transferido",
-@@ -1820,82 +1751,2113 @@
+@@ -1820,82 +1751,2115 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} ficheiros",
   "Choose a folder on internal storage or on an SD card.": "Escolha uma pasta no armazenamento interno ou num cartão SD.",
@@ -22156,6 +22168,8 @@ index 319c4a507b1..86addd0b7d9 100644
 + "This permanently deletes 1 photo from storage.": "Isso exclui permanentemente 1 foto do armazenamento.",
 + "This permanently deletes the photo from storage.": "Isso exclui permanentemente a foto do armazenamento.",
 + "This permanently deletes the video file from storage.": "Isso exclui permanentemente o arquivo de vídeo do armazenamento.",
++ "The playlist file could not be changed. Nano keeps your changes.": "Não foi possível alterar o arquivo da playlist. O Nano mantém suas alterações.",
++ "This deletes the playlist and its file %s. Your music files are not deleted.": "Isso exclui a playlist e o arquivo %s dela. Seus arquivos de música não são excluídos.",
 + "This removes the playlist. Your music files are not deleted.": "Isso remove a playlist. Seus arquivos de música não são excluídos.",
 + "This removes the playlist. Your photo files are not deleted.": "Isso remove a playlist. Seus arquivos de foto não são excluídos.",
 + "This removes the playlist. Your video files are not deleted.": "Isso remove a playlist. Seus arquivos de vídeo não são excluídos.",
@@ -23167,7 +23181,7 @@ index 319c4a507b1..86addd0b7d9 100644
 + "%s Menu": "Menu do %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..15038fb0906 100644
+index 82805fed7da..09cb47e595b 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -1,4 +1,8 @@
@@ -24203,7 +24217,7 @@ index 82805fed7da..15038fb0906 100644
   "This Device": "Это устройство",
   "This build does not include the Syncthing service.": "Эта сборка не содержит службу Syncthing.",
   "Transferred": "Передано",
-@@ -1820,82 +1751,2113 @@
+@@ -1820,82 +1751,2115 @@
   "{1} devices": "{1} устройств",
   "{1}, {2} files": "{1}, файлов: {2}",
   "Choose a folder on internal storage or on an SD card.": "Выберите папку во внутренней памяти или на SD-карте.",
@@ -25369,6 +25383,8 @@ index 82805fed7da..15038fb0906 100644
 + "This permanently deletes 1 photo from storage.": "Безвозвратно удаляет 1 фото из хранилища.",
 + "This permanently deletes the photo from storage.": "Безвозвратно удаляет фото из хранилища.",
 + "This permanently deletes the video file from storage.": "Безвозвратно удаляет видеофайл из хранилища.",
++ "The playlist file could not be changed. Nano keeps your changes.": "Не удалось изменить файл плейлиста. Nano сохраняет ваши изменения.",
++ "This deletes the playlist and its file %s. Your music files are not deleted.": "Плейлист и его файл %s будут удалены. Ваши музыкальные файлы не удаляются.",
 + "This removes the playlist. Your music files are not deleted.": "Плейлист будет удалён. Ваши музыкальные файлы не удаляются.",
 + "This removes the playlist. Your photo files are not deleted.": "Плейлист будет удалён. Ваши файлы фото не удаляются.",
 + "This removes the playlist. Your video files are not deleted.": "Плейлист будет удалён. Ваши видеофайлы не удаляются.",
@@ -26381,10 +26397,10 @@ index 82805fed7da..15038fb0906 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..67d23a90f51
+index 00000000000..9b1d395ebd7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3863 @@
+@@ -0,0 +1,3865 @@
 +{
 + "Player %d": "Spelare %d",
 + "This controller": "Den här handkontrollen",
@@ -28621,6 +28637,8 @@ index 00000000000..67d23a90f51
 + "This permanently deletes 1 photo from storage.": "Detta tar permanent bort 1 foto från lagringen.",
 + "This permanently deletes the photo from storage.": "Detta tar permanent bort fotot från lagringen.",
 + "This permanently deletes the video file from storage.": "Detta tar permanent bort videofilen från lagringen.",
++ "The playlist file could not be changed. Nano keeps your changes.": "Spellistans fil kunde inte ändras. Nano behåller dina ändringar.",
++ "This deletes the playlist and its file %s. Your music files are not deleted.": "Detta tar bort spellistan och dess fil %s. Dina musikfiler tas inte bort.",
 + "This removes the playlist. Your music files are not deleted.": "Detta tar bort spellistan. Dina musikfiler tas inte bort.",
 + "This removes the playlist. Your photo files are not deleted.": "Detta tar bort spellistan. Dina fotofiler tas inte bort.",
 + "This removes the playlist. Your video files are not deleted.": "Detta tar bort spellistan. Dina videofiler tas inte bort.",
@@ -30250,10 +30268,10 @@ index 00000000000..67d23a90f51
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..f5ce9d77de2
+index 00000000000..5c1042e5253
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3863 @@
+@@ -0,0 +1,3865 @@
 +{
 + "Player %d": "ผู้เล่น %d",
 + "This controller": "คอนโทรลเลอร์ตัวนี้",
@@ -32490,6 +32508,8 @@ index 00000000000..f5ce9d77de2
 + "This permanently deletes 1 photo from storage.": "การดำเนินการนี้จะลบรูปภาพ 1 รูปออกจากที่เก็บข้อมูลถาวร",
 + "This permanently deletes the photo from storage.": "การดำเนินการนี้จะลบรูปภาพออกจากที่เก็บข้อมูลถาวร",
 + "This permanently deletes the video file from storage.": "การดำเนินการนี้จะลบไฟล์วิดีโอออกจากที่เก็บข้อมูลถาวร",
++ "The playlist file could not be changed. Nano keeps your changes.": "เปลี่ยนไฟล์เพลย์ลิสต์ไม่ได้ Nano เก็บการเปลี่ยนแปลงของคุณไว้",
++ "This deletes the playlist and its file %s. Your music files are not deleted.": "การดำเนินการนี้จะลบเพลย์ลิสต์และไฟล์ %s ของเพลย์ลิสต์ ไฟล์เพลงของคุณจะไม่ถูกลบ",
 + "This removes the playlist. Your music files are not deleted.": "การดำเนินการนี้จะนำเพลย์ลิสต์ออก ไฟล์เพลงของคุณจะไม่ถูกลบ",
 + "This removes the playlist. Your photo files are not deleted.": "การดำเนินการนี้จะนำเพลย์ลิสต์ออก ไฟล์รูปภาพของคุณจะไม่ถูกลบ",
 + "This removes the playlist. Your video files are not deleted.": "การดำเนินการนี้จะนำเพลย์ลิสต์ออก ไฟล์วิดีโอของคุณจะไม่ถูกลบ",
@@ -34118,7 +34138,7 @@ index 00000000000..f5ce9d77de2
 + "%s Menu": "เมนู %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..6fa6562cd45 100644
+index 858e735ad3e..037c0e3d099 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -1,4 +1,8 @@
@@ -35154,7 +35174,7 @@ index 858e735ad3e..6fa6562cd45 100644
   "This Device": "Bu Cihaz",
   "This build does not include the Syncthing service.": "Bu derleme Syncthing hizmetini içermiyor.",
   "Transferred": "Aktarılan",
-@@ -1820,82 +1751,2113 @@
+@@ -1820,82 +1751,2115 @@
   "{1} devices": "{1} cihaz",
   "{1}, {2} files": "{1}, {2} dosya",
   "Choose a folder on internal storage or on an SD card.": "Dahili depolamada veya bir SD kartta bir klasör seçin.",
@@ -36320,6 +36340,8 @@ index 858e735ad3e..6fa6562cd45 100644
 + "This permanently deletes 1 photo from storage.": "Bu, 1 fotoğrafı depolamadan kalıcı olarak siler.",
 + "This permanently deletes the photo from storage.": "Bu, fotoğrafı depolamadan kalıcı olarak siler.",
 + "This permanently deletes the video file from storage.": "Bu, video dosyasını depolamadan kalıcı olarak siler.",
++ "The playlist file could not be changed. Nano keeps your changes.": "Oynatma listesinin dosyası değiştirilemedi. Nano değişikliklerinizi saklıyor.",
++ "This deletes the playlist and its file %s. Your music files are not deleted.": "Bu, oynatma listesini ve %s dosyasını siler. Müzik dosyalarınız silinmez.",
 + "This removes the playlist. Your music files are not deleted.": "Bu, oynatma listesini kaldırır. Müzik dosyalarınız silinmez.",
 + "This removes the playlist. Your photo files are not deleted.": "Bu, oynatma listesini kaldırır. Fotoğraf dosyalarınız silinmez.",
 + "This removes the playlist. Your video files are not deleted.": "Bu, oynatma listesini kaldırır. Video dosyalarınız silinmez.",
