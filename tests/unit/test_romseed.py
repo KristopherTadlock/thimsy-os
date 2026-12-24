@@ -111,13 +111,25 @@ class RomSeedTriggers(util.TestCase):
         """hakuX, or YabaSanshiro 2 (no grants), removed and installed again with no run between: systems and mounts
         are as at the last finished run, so its key stopped the new one and the emulator had no folders until a
         restart. The count of app changes is in both keys, before they are compared."""
-        for name, signature in (("NanoMenuHakux.cpp", "void NanoMenu::hakuxFoldersFollow() {"),
-                                ("NanoMenuRomSeed.cpp", "void NanoMenu::romSeedFollow() {")):
+        for name, signature, compared in (
+                ("NanoMenuHakux.cpp", "void NanoMenu::hakuxFoldersFollow() {", "if (!sLast.covers(req.key, settingsNow())"),
+                ("NanoMenuRomSeed.cpp", "void NanoMenu::romSeedFollow() {", "if (req.key == sDoneKey")):
             (text,) = shipped(self, name)
             body = function_body(text, signature)
             self.assertLess(
                 body.index('req.key += "\\n" + std::to_string(property_get_int32("sys.gammaos.nano.apps_generation", 0));'),
-                body.index("if (req.key == sDoneKey"), name)
+                body.index(compared), name)
+
+    def test_hakux_with_its_data_cleared_is_not_taken_for_done(self):
+        """hakuX's data cleared in Android's settings: its settings and grants are gone with nothing else changed, so it
+        asked for a games folder until a restart. What a finished run left in the settings is looked at
+        (nanohakux::LastRun, NanoHakuxSetup_test.cpp), before each run and as the run left it, on the worker."""
+        (text,) = shipped(self, "NanoMenuHakux.cpp")
+        body = function_body(text, "void NanoMenu::hakuxFoldersFollow() {")
+        looked = body.index("if (!sLast.covers(req.key, settingsNow()) && readyForFolders()) {")
+        self.assertLess(body.index("std::thread("), looked)
+        self.assertLess(body.index("nanohakux::sync(env, settings);"), body.index("sLast.finished(req.key, settingsNow());"))
+        self.assertEqual(2, body.count("sLast."))
 
 
 class RomSeedGlue(util.TestCase):

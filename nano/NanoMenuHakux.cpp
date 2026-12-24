@@ -54,7 +54,7 @@ std::mutex sLock;
 bool sBusy = false;            // guarded by sLock
 bool sPending = false;         // a request came while one ran: sNext runs after it
 Request sNext;
-std::string sDoneKey;          // the settings last followed in this process
+nanohakux::LastRun sLast;      // only the one worker uses it (sBusy)
 
 // What the folders follow of a system: an edit to any of it changes the key.
 std::string systemKey(const NanoMenu::XmbSystem& s) {
@@ -85,6 +85,13 @@ bool readyForFolders() {
     return false;
 }
 
+// hakuX's settings as they are now; "" when there are none, or they cannot be read.
+std::string settingsNow() {
+    std::string prefs;
+    if (!sdReadPrefs(nanohakux::kPrefs, &prefs)) prefs.clear();
+    return prefs;
+}
+
 }  // namespace
 
 void NanoMenu::hakuxFoldersFollow() {
@@ -102,7 +109,6 @@ void NanoMenu::hakuxFoldersFollow() {
     req.key += "\n" + std::to_string(property_get_int32("sys.gammaos.nano.apps_generation", 0));
     {
         std::lock_guard<std::mutex> lk(sLock);
-        if (req.key == sDoneKey) return;
         if (sBusy) {
             sNext = std::move(req);
             sPending = true;
@@ -113,7 +119,8 @@ void NanoMenu::hakuxFoldersFollow() {
     std::thread([this, req]() mutable {
         nanoThreadNormalPriority();
         for (;;) {
-            if (readyForFolders()) {
+            // hakuX's settings are read here, on the worker: a run made already ends at once.
+            if (!sLast.covers(req.key, settingsNow()) && readyForFolders()) {
                 nanohakux::Settings settings;
                 for (const auto& s : req.systems) {
                     for (const auto& c : buildScanCandidates(s)) settings.candidates.push_back(c);
@@ -139,10 +146,8 @@ void NanoMenu::hakuxFoldersFollow() {
                 const nanohakux::Outcome r = nanohakux::sync(env, settings);
                 // Done or not installed: nothing more until the settings or the drives change. hakuX
                 // open, or a failure: the next save or home start tries again.
-                if (r == nanohakux::Outcome::kDone || r == nanohakux::Outcome::kNotInstalled) {
-                    std::lock_guard<std::mutex> lk(sLock);
-                    sDoneKey = req.key;
-                }
+                if (r == nanohakux::Outcome::kDone || r == nanohakux::Outcome::kNotInstalled)
+                    sLast.finished(req.key, settingsNow());
             }
             std::lock_guard<std::mutex> lk(sLock);
             if (!sPending) {
