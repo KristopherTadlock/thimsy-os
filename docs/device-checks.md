@@ -143,6 +143,9 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **The settings file is not rewritten for nothing (R-183).** Quick Resume off: note the inode and time of
+  `/storage/.config/thimsy/persist.props` (`stat`), start and leave a game that is already in Recently Played: both unchanged,
+  unless another setting changed. With a TheGamesDB key set, `thimsy-prop list` shows `<redacted>` and `get` still prints it.
 - [ ] **Internal storage that does not mount (R-182).** A card (a spare one) with a damaged data partition: "Internal storage failed"
   appears once as the home or first setup appears, for 10 s, fits on the screen, and not again after a game; the partition
   is unchanged afterwards.
