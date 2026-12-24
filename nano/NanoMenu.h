@@ -5688,6 +5688,7 @@ private:
     // is still initialising, play the effect on the direct-ALSA one-shot path (mixed over any early
     // BGM) instead of blocked AAudio. Returns true if queued to the direct mixer, false -> use AAudio.
     bool earlySfxOneShot(const char* wavName, float master);
+    bool earlyAudioDirect() const;           // the menu sounds go straight to the sound card now (NanoEarlyAudio.h)
     void ndsSfxPlay(int which);              // trigger a DSi interactive SFX (NDS_SFX_* id, NanoMenuPS3Boot.cpp)
     void ndsSfxTick();                       // per-frame: diff menu state -> fire nav/drill/back/launch SFX
     // PS3 XMB cursor/enter sound (SE02_Cursor.wav): a dedicated low-latency SFX player, decoded once

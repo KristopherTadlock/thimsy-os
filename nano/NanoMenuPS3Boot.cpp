@@ -8,6 +8,7 @@
 
 #include "NanoMenu.h"
 #include "NanoBootChime.h"     // direct-ALSA early-audio engine (bypasses AudioFlinger)
+#include "NanoEarlyAudio.h"    // when that engine may have the card, and how loud
 #include "NanoPlatform.h"      // nanoplat::get().boot: the boot sound's wait for the sound system
 
 #include <math.h>
@@ -42,28 +43,21 @@ static bool dsiBootCompleted() {
     return v[0] == '1';
 }
 
-// Final early-audio gain = per-voice web master * the user's saved system music volume, mapped through
-// the SAME curve audioserver applies to STREAM_MUSIC, so the direct-PCM loudness equals what the user
-// hears from media at that setting (the old linear map made the early audio disproportionately loud).
-// Curve = AOSP default speaker MUSIC table (1,-58)(20,-40)(60,-17)(100,0) dB; DbToAmpl = 10^(dB/20).
-// persist.gammaos.nano.volume is the route-resolved index (PhoneWindowManager writes it, persist props
-// load in first-stage init). index 0 -> mute (skip); no saved volume (first boot) -> full master.
+// Is the direct-ALSA path the one to use now (earlyaudio::cardIsOurs)? The ES-DE home whose settings are lent
+// to Minima is still the ES-DE home.
+bool NanoMenu::earlyAudioDirect() const {
+    return nanoDirectAudioUsable()
+        && earlyaudio::cardIsOurs(mOverlayMode, mEsdeTheme || mEsdeSettingsMinima, mSetupWizardActive, dsiBootCompleted());
+}
+
+// Final early-audio gain = per-voice web master * the user's saved system music volume (earlyaudio::gain), so the
+// direct-PCM loudness equals what the user hears from media at that setting. PhoneWindowManager writes the props
+// (the volume is the route-resolved index); persist props load in first-stage init.
 static float dsiEarlyAudioGain(float master) {
     char vmax[PROPERTY_VALUE_MAX] = {}, vcur[PROPERTY_VALUE_MAX] = {};
     property_get("persist.gammaos.nano.volmax", vmax, "");
     property_get("persist.gammaos.nano.volume", vcur, "");
-    int mx = vmax[0] ? atoi(vmax) : 0;
-    int cv = vcur[0] ? atoi(vcur) : -1;
-    if (cv == 0) return 0.0f;                          // muted -> silent
-    if (mx <= 0 || cv < 0) return master;              // first boot, no saved volume -> full
-    if (cv > mx) cv = mx;
-    int volIdx = (100 * cv) / mx;                      // rescale to the curve's 0..100 domain
-    float db;
-    if      (volIdx <= 1)  db = -58.0f;
-    else if (volIdx <= 20) db = -58.0f + (volIdx - 1)  * (18.0f / 19.0f);
-    else if (volIdx <= 60) db = -40.0f + (volIdx - 20) * (23.0f / 40.0f);
-    else                   db = -17.0f + (volIdx - 60) * (17.0f / 40.0f);
-    return master * expf(db * 0.115129f);              // 10^(dB/20)
+    return earlyaudio::gain(master, vmax, vcur);
 }
 
 // ---- DSi interactive SFX (nav_blip / app_launch / settings_nav / settings_back / settings_enter) ----
@@ -84,7 +78,7 @@ static std::atomic<bool> gNdsSfxOpening[NDS_SFX_COUNT] = {};   // per-clip open-
 // early BGM bed. Lives here because dsiBootCompleted / dsiEarlyAudioGain / dsiAudioPath are file-local.
 // Returns true if it was queued to the direct mixer (caller done); false -> the caller uses AAudio.
 bool NanoMenu::earlySfxOneShot(const char* wavName, float master) {
-    if (!(nanoDirectAudioUsable() && !dsiBootCompleted())) return false;
+    if (!earlyAudioDirect()) return false;
     nanoDirectPlayOneShot(dsiAudioPath(wavName), dsiEarlyAudioGain(master));
     return true;
 }
@@ -340,7 +334,7 @@ void NanoMenu::ndsSfxTick() {
 // Per-frame carousel background ambiance: loop menu_ambiance.wav while the DSi home is up,
 // stopped otherwise. Looped by seeking back to 0 when the track ends. Independent player instance.
 void NanoMenu::ndsAmbianceTick(bool wantOnHome) {
-    const bool direct = nanoDirectAudioUsable() && !dsiBootCompleted();
+    const bool direct = earlyAudioDirect();
 
     // ---- Phase A: pre-boot-complete -> DIRECT PCM loop (audio server not up yet) ----
     if (direct) {
@@ -400,7 +394,8 @@ void NanoMenu::ndsAmbianceTick(bool wantOnHome) {
 // SFX onto the still-blocked AAudio path -> silence until boot_completed. Fix: hold card0 open with
 // SILENCE through the pre-boot-complete window (nav one-shots mix in), then hand it to the HAL at
 // boot_completed so post-boot audio is unaffected. DSi is handled by ndsAmbianceTick; this is the
-// PS3 (!mNdsTheme) equivalent. Called once per frame from render().
+// PS3 (!mNdsTheme) equivalent. Not on the ES-DE home: its startup sound plays through the audio HAL before
+// boot_completed, and the hold kept the card from it. Called once per frame from render().
 void NanoMenu::ps3EarlyAudioTick() {
     if (mNdsTheme) {
         // A LIVE PS3->DSi theme switch (the Home Theme row flips mNdsTheme in-memory without a
@@ -409,7 +404,7 @@ void NanoMenu::ps3EarlyAudioTick() {
         if (mPs3DirectHolding) { nanoDirectHoldOpen(false); mPs3DirectHolding = false; }
         return;                                              // DSi uses ndsAmbianceTick's own hold
     }
-    const bool direct = nanoDirectAudioUsable() && !dsiBootCompleted();
+    const bool direct = earlyAudioDirect();
     if (direct) {
         if (!mPs3DirectHolding) { nanoDirectHoldOpen(true); mPs3DirectHolding = true; }
         return;
