@@ -143,6 +143,16 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Hold to quit with a trigger held (R-184).** Linux, in a game: hold R2, then hold the function button 3 s: the game quits. A
+  short tap with R2 held opens the Quick Menu.
+- [ ] **Bluetooth stays off after a cancelled Connect (SYNC58-R1).** Android: Quick Menu > Bluetooth, Connect to a pad that is
+  switched off, Cancel, then Bluetooth Off: it is still off a minute later.
+- [ ] **Waking with pads and headphones (SYNC58-R1).** Linux, five or more pads registered and off, headphones on: after a wake
+  the headphones connect within about 40 s.
+- [ ] **Close Game on Flycast (SYNC58).** Save in a Dreamcast game and close it from the Quick Menu, also with Freeze App Under Clock
+  on: it closes within a few seconds and the save is there.
+- [ ] **Dolphin's trigger step after test 58 (SYNC58-R1).** A device with two Dolphin folders: both open R2 and L2 correctly, and
+  settings changed by hand are kept.
 - [ ] **The settings file is not rewritten for nothing (R-183).** Quick Resume off: note the inode and time of
   `/storage/.config/thimsy/persist.props` (`stat`), start and leave a game that is already in Recently Played: both unchanged,
   unless another setting changed. With a TheGamesDB key set, `thimsy-prop list` shows `<redacted>` and `get` still prints it.
