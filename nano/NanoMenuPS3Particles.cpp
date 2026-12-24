@@ -293,8 +293,6 @@ void render(float scaleX, float scaleY, float yFlip, float frameH,
     static bool sLastUseExtra = false;
     static int sDrawCount = kNumParticles;
     bool rebuild = ((sPartFrame++ & 1u) == 0u) || (useExtra != sLastUseExtra);
-    static const float kRotIdent[4] = {1.f, 0.f, 0.f, 1.f};
-    const float* R = rotMat ? rotMat : kRotIdent;   // wave-coupling rotation (same as the shader's)
     // Project one particle into dst[0..7]. brightScale dims the doubled music pool so
     // it fades in/out with the wallpaper morph (index.html buildParticleData _mvExtra).
     auto project = [&](const Particle& p, float brightScale, float* dst) {
@@ -302,23 +300,12 @@ void render(float scaleX, float scaleY, float yFlip, float frameH,
         if (w <= 0.001f) { dst[3] = 0.0f; return; }
         float ndcX = kProjFx * p.ex / w;
         float ndcY = kProjFy * p.ey / w;
-        // Wave-undulation coupling, orientation-correct on 0/90/180/270. The
-        // (ndcX,ndcY) point is frame-remapped then rotated by rotMat in the
-        // shader, so the wave's VISUAL vertical motion D must be injected through
-        // that rotation, not added straight to ndcY. visualX is the x AFTER the
-        // rotation (so D samples the wave at the right column); D is then mapped
-        // back to a pre-rotation offset (m1*D, m3*D) - rotMat is orthonormal so
-        // its inverse is its transpose. On a 180-degree panel this flips both the
-        // sign and the x-phase, which is what stops the glitter mirroring the
-        // wave; on 0 degrees it reduces to the old ndcY += D.
-        float visualX = R[0] * ndcX + R[2] * ndcY;
-        // Ride the REAL silk surface: sample the wave's per-column vertical displacement (from its
-        // temporal mean) at this screen column, so the glitter follows the actual keyframe undulation
-        // instead of a coarse sinusoid. Returned in the shared pre-transform NDC-Y space (the particle
-        // shader then applies the same uYFlip*uScaleY as the wave), so they move in lockstep.
-        float D = ps3bg::waveDisplacementAt(visualX) * kWaveCouple;
-        ndcX += R[1] * D;
-        ndcY += R[3] * D;
+        // Ride the REAL silk surface: the wave's vertical displacement (from its temporal mean) at this
+        // column, so the glitter follows the actual keyframe undulation. Both are in the unturned frame
+        // here, as the wave is in its work texture; the composite and this shader then turn the two by
+        // the same matrix. So the panel's turn has no part in it: taking it in sent the glitter against
+        // the wave on a direct-scanout home, and sideways on a panel mounted at 90 degrees.
+        ndcY += ps3bg::waveDisplacementAt(ndcX) * kWaveCouple;
         if (fabsf(ndcX) > 1.15f || fabsf(ndcY) > 1.15f) { dst[3] = 0.0f; return; }
         float pl = sqrtf(p.ex*p.ex + p.ey*p.ey + p.ez*p.ez); if (pl < 1e-4f) pl = 1.0f;
         float vx = -p.ex/pl, vy = -p.ey/pl, vz = -p.ez/pl;
