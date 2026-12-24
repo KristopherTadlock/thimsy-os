@@ -577,6 +577,33 @@ void main() {
       expect(engine.calls.any((c) => c.startsWith('build')), isFalse);
     });
 
+    testWidgets('room made, then Cancel: the notice goes too', (tester) async {
+      final engine = FakeEngine(step: Duration.zero, freeBytes: 15000000000);
+      await start(tester, engine);
+      await toBuildStep(tester);
+      await tap(tester, key('space-notice-free-up'));
+      await tap(tester, key('free-up-run'));
+      expect(key('free-up-freed'), findsOneWidget);
+      await tap(tester, key('free-up-close'));
+      expect(key('space-notice'), findsNothing);
+      expect(key('space-summary'), findsOneWidget);
+      expect(engine.calls.any((c) => c.startsWith('build')), isFalse);
+    });
+
+    test('space freed on another step: Build asks for it again', () async {
+      final engine = FakeEngine(step: Duration.zero);
+      final s = AppState(engine, onAndroid: false, workspace: '/ws');
+      await s.loadCatalog();
+      await s.selectDevice(cube);
+      s.deviceNext();
+      await s.loadPlans();
+      await s.checkSpace();
+      expect(s.space, isNotNull);
+      await s.loadCleanItems();
+      expect(await s.cleanPaths(['/ws/jobs/$cube-medium/work']), isTrue);
+      expect(s.space, isNull);
+    });
+
     testWidgets('FAT32: says so, and offers no Free up space', (tester) async {
       final engine = FakeEngine(step: Duration.zero)..spaceReason = 'fat32';
       await start(tester, engine);

@@ -1638,6 +1638,13 @@ class AppState extends ChangeNotifier {
       cleanBusy = false;
       notifyListeners();
     }
+    // What was said about the drive's free space is old now, also after an
+    // error (the rest was removed). Other steps leave it to Build to ask.
+    if (step == WizardStep.build) {
+      checkSpace();
+    } else {
+      _dropSpace();
+    }
     final listed = await loadCleanItems(keepResult: true);
     // An item that couldn't be removed doesn't stop the others, so after an
     // error the image can be gone all the same.
