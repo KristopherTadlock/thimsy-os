@@ -17,7 +17,8 @@
 // hakuX's games folders kept to Game Settings (NanoHakuxSetup.h). First-boot setup gives hakuX its
 // Xbox folder (the build's mods/47-hakux-folder.sh); this follows the Xbox system's folders after:
 // after every systems save, and when the home starts (at boot and after every game: a card put in
-// or taken out since), as retroarchHealStart does for RetroArch's config.
+// or taken out since), as retroarchHealStart does for RetroArch's config; and when an app was installed
+// with the home in front, or the first setup finished.
 
 #define LOG_TAG "NanoMenu"
 
@@ -96,6 +97,9 @@ void NanoMenu::hakuxFoldersFollow() {
         req.key += systemKey(s);
     }
     req.key += readSelfMounts();   // a card put in or taken out since
+    // An app installed or removed since: hakuX installed again starts with no settings and no grants, and
+    // nothing else here changes.
+    req.key += "\n" + std::to_string(property_get_int32("sys.gammaos.nano.apps_generation", 0));
     {
         std::lock_guard<std::mutex> lk(sLock);
         if (req.key == sDoneKey) return;
