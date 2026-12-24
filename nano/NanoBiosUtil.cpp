@@ -205,6 +205,9 @@ bool applyOwnerFd(int fd, bool dir, const Owner& o, const Packages& pk, int pare
             if (stat((root + "/data/data/" + o.pkg).c_str(), &ast) != 0) return false;
             if (fchown(fd, ast.st_uid, ast.st_gid) != 0) ALOGW("bios: chown failed: %s", strerror(errno));
             fchmod(fd, dir ? 0771 : 0660);
+            // restorecon -R of the topmost path made labels only that one: it does not go into an app's data
+            // folders. Without the app's label, an app on a device that enforces SELinux cannot open the rest.
+            label();
             break;
         }
         case OWN_SHARED:

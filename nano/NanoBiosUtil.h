@@ -57,7 +57,8 @@ bool admit(uint64_t* admitted, uint64_t n, uint64_t spare, uint64_t avail);
 
 // ---- ownership ----
 // Android/data/<pkg> (the slot's own app only): the app, group ext_data_rw. /data/data/<pkg> (the
-// slot's own app only): as that folder, then restorecon. Other shared storage: as the parent folder.
+// slot's own app only): as that folder, with the parent's SELinux label. Other shared storage: as the parent
+// folder.
 // A card (/mnt/media_rw): nothing.
 // Anything in another app's folders, and anywhere else: refused.
 enum { OWN_NONE = 0, OWN_APPEXT, OWN_APPDATA, OWN_SHARED, OWN_REFUSED };
