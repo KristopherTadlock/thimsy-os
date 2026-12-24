@@ -1142,7 +1142,8 @@ It also changes Nano:
   `persist.gammaos.shader.crop.debug=1` logs what it locks to in
   `sys.gammaos.shader.crop.state` (for example `x=320/2.250/bilinear
   y=240/2.250/bilinear`, or `x=off y=off` while the filter isn't applied).
-  In an emulator that runs Thimsy's own shader the grid isn't searched for but
+  In an emulator that runs Thimsy's own border shader (no emulator does by
+  default) the grid isn't searched for but
   read, exactly, from the near-black ring that shader draws round its picture
   (`persist.gammaos.shader.crop.border`, on by default; `off` always
   searches); the state then ends in `border=held`, `border=detail` or

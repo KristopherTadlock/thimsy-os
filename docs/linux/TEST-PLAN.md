@@ -775,6 +775,19 @@ With 4:3 Cropped and Sharpen Pixels on, or a surface preset on Just Games, and `
 - [ ] 1. A PSP game at 1x on a 640x480 device: `x=480/1.333/... y=272/1.333/...` in PPSSPP's nearest, linear and sharp bilinear, and the picture shows whole PSP pixels. `x=320/2.000` or `y=181/2.000` may show on an opening scene with little detail (sky, fog, flat polygons), and is gone within a few frames of the first detailed one, for good (CU-REVIEW58-5).
 - [ ] 2. A 320x240 game at bilinear on a 720-wide screen, its emulator's own menu open from the start until the picture has locked: a wrong grid (`400/1.800`) may show under the menu; after the menu closes it is `320/2.250` within a few frames. The same with the game paused under the menu: move once or twice in the menu, then close it. A game of 640 columns at 2 on a device with 1280 columns still locks at 2.
 
+### The border ring (CU-BORDER59-5 to -8): host-tested, device checks owed
+
+The image does not carry the ring's shader, and no emulator uses it by itself: copy `thimsy-border.glsl` and `.glslp` to the device and choose the preset in RetroArch (Shaders > Load), alone, with no other shader after it. Then 4:3 Cropped with Sharpen Pixels on and `persist.gammaos.shader.crop.debug` on; `sys.gammaos.shader.crop.state` shows the grid. On an H700 device at 640x480 first, then the ARC (its panel is mounted turned) and an RK3566 device.
+
+- [ ] 1. RetroArch with a SNES game: the state is `x=256/... y=224/... border=held` within half a second of the picture, on path S1 and on path S2 (import disabled). The same with a Mega Drive, a Game Boy Advance and a vertical arcade game.
+- [ ] 2. Nothing of the ring shows in 4:3 Cropped and 8:7 Cropped: no dark line at the picture's edges.
+- [ ] 3. RetroArch's menu, a save-state message and the Quick Menu over the running game: the grid stays or comes back within a second, and never changes to a wrong one. Change the aspect ratio and integer scaling while the game runs: the right grid within a few frames.
+- [ ] 4. PPSSPP and YabaSanshiro 2 with the shader as their own: the state of each. RetroArch's video driver on `gl` and on `glcore`. If a frame is RGB565, no `border=` comes and the detector's grid stays.
+- [ ] 5. The switch: `persist.gammaos.shader.crop.border` to `off` in a game with a ring: the state loses `border=` and the detector finds the grid; `on` brings it back. Both without a restart.
+- [ ] 6. A game without the ring: locks and looks as before this change, no `border=` in the state.
+- [ ] 7. **Speed on the H700 device,** against an image from before this change on the same scene, and with `crop.border` off and on: a game with a ring, one without, and a PSP game (480x272) with a ring. No more missed frames in any, and no hitch at the start of a game on path S2, where the line shader is compiled in the game's own context.
+- [ ] 8. A custom preset on Just Games (a scanline preset) over a game with a ring: one scanline per native row at once, in dark scenes too.
+
 ### A cancelled copy (CU-BORDER59-3): read in uMTP-Responder's source, device check owed
 
 - [ ] 1. File Transfer to a computer: copy a file of about 2 MB and one of a few hundred MB from the device, and cancel each as near its end as you can, on Windows and on Linux. The computer keeps no whole-looking file and says it was cancelled, and the next copy starts at once and is complete.

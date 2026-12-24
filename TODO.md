@@ -3218,4 +3218,4 @@ SurfaceFlinger reads the ring Thimsy's shader draws in the emulators and takes t
 - [ ] 12. A monitor at 1080p and at 1440p, docked and in Dual Screen: steps 2 and 5 again.
 - [ ] 13. Record a session (`sys.gammaos.shader.crop.record`) with step 6 in it, pull it with `tools/pixel_grid/grid_pull.sh`: the `--border` replay reports `0 differ`.
 - [ ] 14. Owner: Dolphin's Output Resampling, the probe's cost without a ring, and fine grids (pixel_grid_plan.md section 19, the end).
-- [ ] 15. Linux: carry `ThimsyGridBorder.{h,c}` byte for byte and join it to its own detector.
+- [x] 15. Linux: carry `ThimsyGridBorder.{h,c}` byte for byte and join it to its own detector. Written and host-tested 2026-12-24 (docs/linux/DECISIONS.md CU-BORDER59-5 to -8); its device checks are in docs/linux/TEST-PLAN.md, "The border ring".
