@@ -505,6 +505,35 @@ TEST_F(MediaTest, NanoAc3DecodesWholeFrames) {
     EXPECT_FALSE(ac3.ready());
 }
 
+TEST_F(MediaTest, NanoAc3TakesATvStreamInPieces) {
+    // NanoTsDemux gives decode() what has arrived and keeps what it left for the next call. Frames cut
+    // anywhere sound as they do whole, in AC-3 and in E-AC-3 (DVB has both).
+    for (const char* name : {"ac3", "eac3"}) {
+        const std::string path = dir_ / (std::string("tv.") + name);
+        if (!writeTone(path, {name}, 48000, 6)) GTEST_SKIP();
+        const std::vector<uint8_t> data = readAll(path);
+        android::NanoAc3 whole, live;
+        ASSERT_TRUE(whole.init());
+        ASSERT_TRUE(live.init());
+        std::vector<int16_t> atOnce, inPieces;
+        int rate = 0;
+        EXPECT_EQ(whole.decode(data.data(), (int)data.size(), atOnce, rate), (int)data.size());
+        rate = 0;
+        std::vector<uint8_t> rest;
+        for (size_t at = 0; at < data.size(); at += 1000) {
+            const size_t end = std::min(at + 1000, data.size());
+            rest.insert(rest.end(), data.data() + at, data.data() + end);
+            const int used = live.decode(rest.data(), (int)rest.size(), inPieces, rate);
+            rest.erase(rest.begin(), rest.begin() + used);
+        }
+        EXPECT_TRUE(rest.empty()) << name;
+        EXPECT_EQ(rate, 48000) << name;
+        ASSERT_GE((double)inPieces.size() / 2, 48000 * kSeconds * 0.9) << name;
+        EXPECT_GT(*std::max_element(inPieces.begin(), inPieces.end()), 3000) << name;   // the tone, not silence
+        EXPECT_TRUE(inPieces == atOnce) << name;
+    }
+}
+
 TEST_F(MediaTest, NanoAc3KeepsEac3GroupsWhole) {
     // An E-AC-3 independent frame and the dependent substreams after it (7.1) are one group: a
     // buffer that cuts the group short decodes nothing and is left whole for the next call.
@@ -577,10 +606,10 @@ TEST_F(MediaTest, H264SamplesAreAnnexB) {
     EXPECT_EQ(buf[1], 0);
     EXPECT_TRUE(buf[2] == 1 || (buf[2] == 0 && buf[3] == 1));   // a start code, as Android's extractor gives
     EXPECT_EQ(AMediaExtractor_getSampleTime(ex), 0);
-    // A seek lands on a key frame at or before the target.
+    // A seek lands on a key frame at or before the target: the one at 200 ms, or one the encoder added after it.
     EXPECT_EQ(AMediaExtractor_seekTo(ex, 300000, AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC), AMEDIA_OK);
     const int64_t landed = AMediaExtractor_getSampleTime(ex);
-    EXPECT_GE(landed, 0);
+    EXPECT_GE(landed, 199000);
     EXPECT_LE(landed, 300000);
     AMediaExtractor_delete(ex);
 }
