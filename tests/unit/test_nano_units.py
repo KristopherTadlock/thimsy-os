@@ -1911,6 +1911,8 @@ class UsbDockWiring(util.TestCase):
         self.assertIn("        const int64_t wait = now + step.nextMs - mtpNowMs();\n", loop)
         self.assertIn("                ctl.writeFailed();", loop)
         self.assertIn('pollfd p = {mounts, POLLPRI, 0};', loop)
+        # The mount table is watched before the devices are first looked for: a card mounted in between is seen.
+        self.assertLess(loop.index('open("/proc/self/mountinfo"'), loop.index("disks = wbufFindDisks();"))
         # Started only from the USB-C thread once it holds the lock: nowhere else in Nano.
         texts = [nano_side(patch, rel) for rel in self.nano_files(patch)]
         self.assertIn("NanoMenuMtp.cpp", self.nano_files(patch))
