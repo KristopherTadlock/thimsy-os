@@ -9,6 +9,7 @@ is in (a tree synced to an older patch would otherwise test the old code and pas
 and generates the patch's Nano block from them.
 """
 import hashlib
+import json
 import os
 import re
 import tempfile
@@ -371,3 +372,18 @@ class NanoSide(util.TestCase):
         # second: the game stays held until then, or the screens swap under it while it draws.
         self.assertLessEqual(self.java_number("SWAP_GAP_MS") + 1000,
                              self.cpp_number(self.nano("NanoScreenChoice.h"), "kSwapAfterRevertMs"))
+
+    def test_the_texts_name_the_seconds_of_the_trial(self):
+        # Output Resolution's and Main Screen's descriptions say how long the change shows: the number
+        # is part of the text, so in every language it has to follow TRIAL_MS.
+        said = r"(?<!\d)%d(?!\d)" % (self.java_number("TRIAL_MS") / 1000)
+        folder = os.path.join(util.ROOT, "nano", "ps3xmb", "i18n")
+        files = [n for n in sorted(os.listdir(folder)) if n.endswith(".json")]
+        self.assertTrue(files)
+        for name in files:
+            table = json.loads(util.slurp(os.path.join(folder, name), text=True))
+            keys = [k for k in table if re.search(r"shows for \d+ s; choose Keep", k)]
+            self.assertEqual(len(keys), 2, name)
+            for key in keys:
+                self.assertRegex(key, said, name)
+                self.assertRegex(table[key], said, (name, key))
