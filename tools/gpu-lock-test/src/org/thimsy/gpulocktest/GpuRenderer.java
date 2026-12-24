@@ -105,7 +105,9 @@ final class GpuRenderer implements GLSurfaceView.Renderer {
     /** Main.onResume counts these: a new context right after a resume is not a context loss. */
     volatile int resumes;
 
-    // Read by the UI thread for the status line.
+    // Read by the UI thread for the status line, some by Main's watch thread.
+    /** The request the running mode came from; the GL thread takes a new one when it begins a frame. */
+    private volatile int[] requestSeen = request;
     volatile long frames;
     volatile double lastDrawMs;
     volatile int iterations = FIRST_ITERATIONS;
@@ -125,7 +127,6 @@ final class GpuRenderer implements GLSurfaceView.Renderer {
     volatile long oldestPendingNanos;
 
     // GL thread only.
-    private int[] requestSeen = request;
     private int resumesSeen;
     private int program, uIters, uExit, uSeed, uTag;
     /** The tag (1 to 250) the last draw wrote in blue; a pixel with another one is not its. */
@@ -154,6 +155,11 @@ final class GpuRenderer implements GLSurfaceView.Renderer {
     /** UI thread: starts a mode; the one running starts afresh (a finished probe runs again). */
     void request(int newMode) {
         request = new int[] {newMode};
+    }
+
+    /** Whether the GL thread has yet to take the last request: it is still in a frame of `mode`. */
+    boolean requestWaits() {
+        return request != requestSeen;
     }
 
     @Override

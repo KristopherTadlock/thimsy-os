@@ -140,6 +140,31 @@ class Sources(util.TestCase):
         in_order(body("public void onDrawFrame("), "if (want != requestSeen) {", "enter(want[0]);",
                  "if (lossReported) {", "switch (mode) {")
 
+    def test_the_screen_and_the_buttons_say_what_runs(self):
+        """stall blocks the app once its draw is submitted, not when it is chosen; the tag it reads back needs
+        eight bits of blue; a button closes the question an intent asked; a monitor does not end the mode."""
+        main = java_sources()[os.path.join("org", "thimsy", "gpulocktest", "Main.java")]
+        choose = main[main.index("    void choose(String name) {"):main.index("    private void showBlocking() {")]
+        stall = choose[choose.index('case "stall":'):choose.index('case "probe":')]
+        self.assertNotIn("blocking = true;", stall)
+        submitted = main[main.index("public void onStallSubmitted() {"):main.index("private void afterDrawn(")]
+        self.assertLess(submitted.index("blocking = true;"), submitted.index("afterDrawn(this::waitOnGlThread)"))
+        freeze = choose[choose.index("default:"):]
+        self.assertLess(freeze.index("RENDERMODE_WHEN_DIRTY"), freeze.index("glView.requestRender();"))
+        # The status that stays on a frozen screen is the one from after the GL thread left the mode before.
+        self.assertIn("freezeOnceBegun(0);", freeze)
+        self.assertNotIn("freezeForever", freeze)
+        begun = main[main.index("private void freezeOnceBegun("):main.index("private void freezeForever(")]
+        self.assertLess(begun.index("mayFreeze(renderer.requestWaits(), waited)"), begun.index("showStatus();"))
+        self.assertLess(begun.index("showStatus();"), begun.index("afterDrawn(this::freezeForever);"))
+        self.assertIn("glView.setEGLConfigChooser(8, 8, 8, 0, 0, 0);", main)
+        button = main[main.index("b.setOnClickListener("):main.index("row.addView(b,")]
+        self.assertLess(button.index("hidePending();"), button.index("choose(name);"))
+        manifest = ET.parse(os.path.join(APP, "AndroidManifest.xml")).getroot()
+        changes = manifest.find("application/activity").get(ANDROID + "configChanges").split("|")
+        for change in ("screenSize", "density", "touchscreen", "colorMode"):
+            self.assertIn(change, changes)
+
     def test_build_script(self):
         script = util.slurp(SCRIPT, text=True)
         self.assertIn("\nset -euo pipefail\n", script)
@@ -166,6 +191,66 @@ def java_major(javac):
         return 0
     major = int(m.group(1))
     return int(m.group(2) or 0) if major == 1 else major
+
+
+WATCH_CHECK = """package org.thimsy.gpulocktest;
+
+public class GlThreadWatchCheck {
+    static void same(String what, int got, int want) {
+        if (got != want) {
+            throw new AssertionError(what + ": " + got + ", not " + want);
+        }
+    }
+
+    public static void main(String[] args) {
+        // A stuck frame: seen first, then told after 2 s, 5 s, 10 s and so on.
+        GlThreadWatch w = new GlThreadWatch();
+        same("first seen", w.tick(true, 7), 0);
+        for (int s = 1; s <= 30; s++) {
+            same("stuck " + s, w.tick(true, 7), s == 2 || s % 5 == 0 ? s : 0);
+        }
+        // The GL thread comes round: counted from there.
+        same("new frame", w.tick(true, 8), 0);
+        same("new frame 1", w.tick(true, 8), 0);
+        same("new frame 2", w.tick(true, 8), 2);
+        // Paused, or another mode: the old frame is no lock when hang goes on.
+        same("paused", w.tick(false, 8), 0);
+        same("resumed", w.tick(true, 8), 0);
+        same("resumed 1", w.tick(true, 8), 0);
+        // No frame yet.
+        for (int s = 0; s < 6; s++) {
+            same("no frame", w.tick(true, 0), 0);
+        }
+        // After a loss, on (new context, gone, paused, how long ago the last frame began):
+        long ms = 1_000_000L;
+        same("new context", GlThreadWatch.afterLoss(true, false, false, 5 * ms), GlThreadWatch.DONE);
+        same("gone", GlThreadWatch.afterLoss(false, true, true, 5 * ms), GlThreadWatch.DONE);
+        same("paused", GlThreadWatch.afterLoss(false, false, true, 5 * ms), GlThreadWatch.WAIT);
+        same("held in the loss's swap", GlThreadWatch.afterLoss(false, false, false, 1000 * ms), GlThreadWatch.WAIT);
+        // Two more frames began after the loss, then the swap held the thread.
+        same("held in a later swap", GlThreadWatch.afterLoss(false, false, false, 960 * ms), GlThreadWatch.WAIT);
+        same("comes round", GlThreadWatch.afterLoss(false, false, false, 16 * ms), GlThreadWatch.FORCE);
+        // ui-freeze, on (the GL thread is still in the mode before, ms waited):
+        same("idle has begun", GlThreadWatch.mayFreeze(false, 0) ? 1 : 0, 1);
+        same("still in hog", GlThreadWatch.mayFreeze(true, 300) ? 1 : 0, 0);
+        same("a hang holds it", GlThreadWatch.mayFreeze(true, 10_000) ? 1 : 0, 1);
+    }
+}
+"""
+
+
+class Watch(util.TestCase):
+    def test_what_the_gl_threads_silence_means(self):
+        javac, java = util.java_tools()
+        if not javac:
+            self.skipTest("no JDK on PATH, in JAVA_HOME or in the AOSP tree's prebuilts")
+        check, classes = self.path("GlThreadWatchCheck.java"), self.path("classes")
+        with open(check, "w", encoding="utf-8") as f:
+            f.write(WATCH_CHECK)
+        os.makedirs(classes)
+        watch = os.path.join(APP, "src", "org", "thimsy", "gpulocktest", "GlThreadWatch.java")
+        self.assertOk(util.run([javac, "-encoding", "UTF-8", "-d", classes, watch, check], timeout=300))
+        self.assertOk(util.run([java, "-cp", classes, "org.thimsy.gpulocktest.GlThreadWatchCheck"], timeout=60))
 
 
 @util.slow

@@ -43,6 +43,7 @@ public class Main extends Activity implements GpuRenderer.Listener {
     static final String WARNING =
             "Test app: locks up the graphics. Press the function button for the Quick Menu (the CPU Quick Menu when the graphics are stuck) and choose Close App.";
     private static final long REFRESH_MS = 250;
+    private static final int FREEZE_LOOK_MS = 50;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private GLSurfaceView glView;
@@ -51,7 +52,7 @@ public class Main extends Activity implements GpuRenderer.Listener {
     private final Button[] buttons = new Button[MODES.length];
     private String mode = "none";
     private String note = "Pick a mode: D-pad and A, touch, or the keys 1 to 5.";
-    /** stall or ui-freeze was picked: the UI thread is about to block for good. */
+    /** stall's draw is submitted, or ui-freeze was picked: the UI thread is about to block for good. */
     private boolean blocking;
     /** The window has drawn once; until then afterFirstDraw waits for it. */
     private boolean drawn;
@@ -63,6 +64,8 @@ public class Main extends Activity implements GpuRenderer.Listener {
     private Button startButton;
     private Button cancelButton;
     private int swallowUp = -1;
+    /** The GLSurfaceView has taken the pause (not merely been asked to: a stuck GL thread holds that). */
+    private volatile boolean paused;
 
     private final Runnable refresh = new Runnable() {
         @Override
@@ -80,7 +83,9 @@ public class Main extends Activity implements GpuRenderer.Listener {
         renderer = new GpuRenderer(this);
         glView = new GLSurfaceView(this);
         glView.setEGLContextClientVersion(3);   // the config chooser asks for ES 3 configs
-        glView.setEGLConfigChooser(false);
+        // Eight bits of blue: stall compares a pixel's blue with its draw's tag. (The chooser of
+        // setEGLConfigChooser(false) asks for the same; its documentation still speaks of 16-bit RGB.)
+        glView.setEGLConfigChooser(8, 8, 8, 0, 0, 0);
         glView.setEGLContextFactory(renderer.contextFactory);
         glView.setPreserveEGLContextOnPause(true);
         glView.setRenderer(renderer);
@@ -113,7 +118,12 @@ public class Main extends Activity implements GpuRenderer.Listener {
             Button b = new Button(this);
             b.setText((i + 1) + "  " + name);
             b.setAllCaps(false);
-            b.setOnClickListener(v -> choose(name));
+            b.setOnClickListener(v -> {
+                if (pendingMode != null) {
+                    hidePending();   // as the number keys do: a later Start would switch modes
+                }
+                choose(name);
+            });
             row.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             buttons[i] = b;
         }
@@ -154,6 +164,9 @@ public class Main extends Activity implements GpuRenderer.Listener {
         });
         buttons[0].requestFocus();
         showStatus();
+        Thread watch = new Thread(this::watchHang, "hang-watch");
+        watch.setDaemon(true);
+        watch.start();
         // A recreated activity (the process came back) does not ask again for the intent it had.
         if (state == null) {
             askFromIntent(getIntent());
@@ -172,6 +185,7 @@ public class Main extends Activity implements GpuRenderer.Listener {
         super.onResume();
         renderer.resumes++;
         renderer.pausing = false;
+        paused = false;
         glView.onResume();
         ui.removeCallbacks(refresh);
         ui.post(refresh);
@@ -185,6 +199,25 @@ public class Main extends Activity implements GpuRenderer.Listener {
         // for the GL thread to take the pause. A probe draw is left (and tried again on resume).
         renderer.pausing = true;
         glView.onPause();
+        paused = true;
+    }
+
+    /** Watch thread: HANG's result when the GPU is stuck and neither the screen nor the GL thread can tell it. */
+    private void watchHang() {
+        GlThreadWatch watch = new GlThreadWatch();
+        while (!isDestroyed()) {
+            try {
+                Thread.sleep(1000);
+            } catch (InterruptedException e) {
+                return;
+            }
+            int s = watch.tick(renderer.mode == GpuRenderer.HANG && !paused, renderer.lastFrameNanos);
+            if (s > 0) {
+                Log.w(TAG, "hang: the GL thread has been held in frame #" + renderer.frames + " for " + s
+                        + " s; " + renderer.pendingDraws + " draws not seen finished"
+                        + (s >= GlThreadWatch.LOCK_SECONDS ? ": a real lock" : ""));
+            }
+        }
     }
 
     /**
@@ -261,10 +294,10 @@ public class Main extends Activity implements GpuRenderer.Listener {
                 startRendering(GpuRenderer.HANG);
                 break;
             case "stall":
-                blocking = true;
                 note = "One endless draw; the GL thread waits on it, the UI thread on the GL thread.";
                 // The UI thread blocks in onStallSubmitted, once the GL thread is in its wait: not
-                // before, since the GL thread needs a surface and the UI thread makes it.
+                // before, since the GL thread needs a surface and the UI thread makes it. Until then
+                // (a hang may hold the GL thread, or the shader not compile) another mode can be chosen.
                 startRendering(GpuRenderer.STALL);
                 break;
             case "probe":
@@ -277,10 +310,14 @@ public class Main extends Activity implements GpuRenderer.Listener {
                 note = "The UI thread sleeps forever. No GPU work.";
                 renderer.request(GpuRenderer.IDLE);
                 glView.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
-                // Late enough for a frame with this status to reach the screen.
-                afterDrawn(this::freezeForever);
+                glView.requestRender();   // the frame in which the GL thread leaves the mode before
+                freezeOnceBegun(0);
                 break;
         }
+        showBlocking();
+    }
+
+    private void showBlocking() {
         for (Button b : buttons) {
             b.setEnabled(!blocking);
         }
@@ -296,7 +333,12 @@ public class Main extends Activity implements GpuRenderer.Listener {
     /** GL thread (STALL): its fence wait starts now; it goes back to GLSurfaceView only for a new context. */
     @Override
     public void onStallSubmitted() {
-        ui.post(() -> afterDrawn(this::waitOnGlThread));
+        ui.post(() -> {
+            mode = "stall";   // whatever was chosen since: the GL thread is in stall for good
+            blocking = true;
+            showBlocking();
+            afterDrawn(this::waitOnGlThread);
+        });
     }
 
     /** Runs R on the UI thread 300 ms after the window's first draw (or 300 ms from now). */
@@ -326,6 +368,17 @@ public class Main extends Activity implements GpuRenderer.Listener {
         }
     }
 
+    /** UI thread (ui-freeze): freezes when the GL thread has left the mode before, or WAITED too long for it. */
+    private void freezeOnceBegun(int waited) {
+        if (!GlThreadWatch.mayFreeze(renderer.requestWaits(), waited)) {
+            ui.postDelayed(() -> freezeOnceBegun(waited + FREEZE_LOOK_MS), FREEZE_LOOK_MS);
+            return;
+        }
+        showStatus();
+        // Late enough for a frame with this status to reach the screen.
+        afterDrawn(this::freezeForever);
+    }
+
     /** UI thread (ui-freeze). */
     private void freezeForever() {
         Log.i(TAG, "ui-freeze: the UI thread now sleeps forever");
@@ -341,21 +394,29 @@ public class Main extends Activity implements GpuRenderer.Listener {
     /**
      * GL thread: the context says it was reset. With a robust context eglSwapBuffers reports
      * EGL_CONTEXT_LOST and GLSurfaceView makes a new context by itself; if none came within a
-     * second, drop the context with a pause and a resume that don't keep it.
+     * second, drop the context with a pause and a resume that don't keep it (GlThreadWatch.afterLoss
+     * says when that is safe).
      */
     @Override
     public void onContextLost() {
-        final int contexts = renderer.contexts;
+        lookAfterLoss(renderer.contexts);
+    }
+
+    private void lookAfterLoss(int contexts) {
         ui.postDelayed(() -> {
-            if (renderer.contexts != contexts || blocking || isFinishing()) {
-                return;
+            int todo = GlThreadWatch.afterLoss(renderer.contexts != contexts,
+                    blocking || isFinishing() || isDestroyed(), paused,
+                    System.nanoTime() - renderer.lastFrameNanos);
+            if (todo == GlThreadWatch.WAIT) {
+                lookAfterLoss(contexts);
+            } else if (todo == GlThreadWatch.FORCE) {
+                Log.w(TAG, "no new context a second after the loss: forcing one");
+                glView.setPreserveEGLContextOnPause(false);
+                glView.onPause();
+                renderer.resumes++;
+                glView.onResume();
+                glView.setPreserveEGLContextOnPause(true);
             }
-            Log.w(TAG, "no new context a second after the loss: forcing one");
-            glView.setPreserveEGLContextOnPause(false);
-            glView.onPause();
-            renderer.resumes++;
-            glView.onResume();
-            glView.setPreserveEGLContextOnPause(true);
         }, 1000);
     }
 
@@ -416,6 +477,10 @@ public class Main extends Activity implements GpuRenderer.Listener {
         StringBuilder s = new StringBuilder();
         s.append("mode: ").append(mode);
         int glMode = renderer.mode;
+        if (renderer.requestWaits()) {
+            // What follows is still the mode before's.
+            s.append(" (not begun: the GL thread is still in ").append(GpuRenderer.MODE_NAMES[glMode]).append(')');
+        }
         if (glMode == GpuRenderer.HOG) {
             s.append(renderer.tuning ? " (tuning)" : " (tuned)");
         }
