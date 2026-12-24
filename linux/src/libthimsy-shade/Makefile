@@ -13,7 +13,8 @@
 #                   AddressSanitizer and UBSan, with Android's own tests from the patch series; then what
 #                   joins it to the tracker (nano/shade/BorderGrid.c) under Android's tests of its
 #                   ThimsyBorderGrid, in step with Android's C++ and required to be the same after every
-#                   readback and frame (tests/border/, CU-BORDER59-2, -4, -5)
+#                   readback and frame (tests/border/, CU-BORDER59-2, -4, -5), and the two in step
+#                   through random sequences (THIMSY_BORDER_STEPS_SEEDS of them, default 24)
 #   make check-core   the core's tests with AddressSanitizer and UBSan (since SHADE-CHAIN also the
 #                   manifest through the shared nano/shade/ShadeBundle.h, the published bundle value,
 #                   the effective target and the shared planner nano/shade/ShadeChainPlan.h), and the
@@ -141,9 +142,11 @@ check: check-grid check-border check-core check-crop
 check-grid: guard $(O)/test/PixelGrid_cxx.o $(O)/test/pixel_grid_parity
 	$(TEST_RUN) $(O)/test/pixel_grid_parity
 
-check-border: guard $(O)/test/ThimsyGridBorder_cxx.o $(O)/test/BorderGrid_cxx.o $(O)/test/grid_border_test $(O)/test/border_grid_test
+check-border: guard $(O)/test/ThimsyGridBorder_cxx.o $(O)/test/BorderGrid_cxx.o $(O)/test/grid_border_test $(O)/test/border_grid_test \
+		$(O)/test/border_steps_test
 	$(BORDER_ENV) $(TEST_RUN) $(O)/test/grid_border_test
 	$(BORDER_ENV) $(TEST_RUN) $(O)/test/border_grid_test
+	$(BORDER_ENV) $(TEST_RUN) $(O)/test/border_steps_test
 
 check-core: guard $(O)/test/core_test $(O)/test/shade_chain_cxx.o
 	$(TEST_ENV) $(TEST_RUN) $(O)/test/core_test
@@ -243,6 +246,14 @@ $(O)/test/border_grid_test: $(O)/test/border/ThimsyBorderGrid_test.cpp $(SRC)/te
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CXX) -std=c++17 $(GRID_FLAGS) -I$(SRC)/tests/border -I$(GTEST_DIR) -I$(SRC)/tests -I$(O)/android \
 		-I$(O)/android/pixelgrid -I$(NANO_SHADE) $(wordlist 1,6,$^) -o $@
+
+# The two in step through random sequences too: the rules that no scripted test reaches.
+$(O)/test/border_steps_test: $(SRC)/tests/border/random_steps_test.cpp $(SRC)/tests/border/android_border_grid.cpp \
+		$(O)/android/pixelgrid/ThimsyPixelGrid.cpp $(O)/test/PixelGrid_c.o $(O)/test/BorderGrid_c.o \
+		$(O)/rel/nano/ThimsyGridBorder.o $(O)/test/border_grid_test
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CXX) -std=c++17 $(GRID_FLAGS) -I$(SRC)/tests/border -I$(O)/test/border -I$(GTEST_DIR) -I$(SRC)/tests \
+		-I$(O)/android -I$(O)/android/pixelgrid -I$(NANO_SHADE) $(wordlist 1,6,$^) -o $@
 
 # Android's ThimsySurfaceFilter.h and the ThimsyShaderTarget.h it includes, new files in the patch, as
 # the AOSP tree has them.

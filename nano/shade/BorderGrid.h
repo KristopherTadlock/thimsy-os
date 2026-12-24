@@ -103,6 +103,12 @@ typedef struct {
     bg_change change_x, change_y;
     int asked;            /* a check of the ring was asked for, for a lock changed on asked_frame */
     uint32_t asked_frame;
+    /* A held multiple ended where a message can't be told from the frame's own detail (under 1.1 screen
+     * pixels per frame pixel): the tracker was given its grid, on x (1), y (2) or both, to hold and to
+     * judge. Over when it drops one of them, the reader sees nothing of the multiple any more
+     * (tgb_multiple_gone), the multiple is back or the ring changes. */
+    int handed;
+    int seed;             /* view.x and view.y are that grid, the tracker has yet to take it */
     bg_workspace ws;
 } bg_layer;
 
@@ -111,9 +117,10 @@ void bg_layer_init(bg_layer* l, const pg_tuning* tuning);
 
 /* Pass A's result. frame counts the generation's new game frames, for both kinds of readback. 0: not
  * used (an old generation's, or late, after the detector stopped). *reset (may be NULL): the tracker
- * was started over before it. */
-int bg_push_profiles(bg_layer* l, const bg_buffer* buffer, uint32_t frame, const pg_profile* horizontal,
-                     const pg_profile* vertical, int64_t time_ns, int* reset);
+ * was started over before it. While there is a border its lines are taken out of the two profiles, so
+ * that the picture is measured as if the emulator drew none. */
+int bg_push_profiles(bg_layer* l, const bg_buffer* buffer, uint32_t frame, pg_profile* horizontal,
+                     pg_profile* vertical, int64_t time_ns, int* reset);
 /* The lines of plan, as tgb_push takes them. 0 for an old generation's. */
 int bg_push_lines(bg_layer* l, const bg_buffer* buffer, uint32_t frame, int custom_preset, const tgb_plan* plan,
                   const uint8_t* rgba, size_t row_bytes);

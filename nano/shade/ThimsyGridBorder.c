@@ -701,6 +701,7 @@ enum {
     CLEAR_EDGE = 24,    // summed |dR| + |dG| + |dB| of a clear edge
     SURE = 20,          // places with a clear edge between two of its pixels that a multiple needs
     LINE_SURE = 5,      // clear edges on one position that make a scan line show a multiple
+    LINES_STILL = 3,    // scan lines of a measurement that show a multiple that ended is still there
     LINES_TELL = 4,     // scan lines with detail and without a multiple that settle it
     MISFIT = 16,        // summed difference between a buffer pixel and what a picture would draw there
     FOREIGN = 60,       // the same between the two ways of working out one of the frame's pixels
@@ -1061,6 +1062,9 @@ static void set_multiple(tgb_multiple* m, int32_t factor, int32_t phase) {
 // soon as its picture does, so that a message over it is over when it closes; one that keeps ending
 // takes twice as long each time, so that it can't swing.
 static void fall(tgb_reader* r, tgb_meter* m, tgb_multiple* held, int32_t rounds) {
+    m->ended = held->factor;
+    m->ended_phase = held->phase;
+    m->gone = 0;
     set_multiple(held, 1, 0);
     m->need = m->steady >= SETTLED ? rounds : max_i(rounds, min_i(MOST_NEEDED, 2 * m->need));
     m->steady = m->clean = m->burst = m->doubt = 0;
@@ -1091,7 +1095,24 @@ static void meter_answer(tgb_meter* m, tgb_multiple* held, scan_result result, i
     m->burst = 1;
     if (++m->clean < m->need || (m->doubt > 0 && m->calm < m->need)) return;
     set_multiple(held, factor, phase);
-    m->clean = m->burst = m->steady = m->doubt = 0;
+    m->clean = m->burst = m->steady = m->doubt = m->ended = m->gone = 0;
+}
+
+// Looks for the multiple that ended on a measurement's lines: one that something was laid over is still on
+// the others.
+static void look_for_ended(tgb_reader* r, tgb_meter* m, const line_set* in, int32_t slot, const scan_axis* s) {
+    uint32_t total = 0;
+    int32_t showing = 0;
+    for (int32_t i = 0; i < TGB_SCANS && showing < LINES_STILL; i++) {
+        const scan_span span = scan_line(r, slot_pixels(in, slot + i), s);
+        total += span.total;
+        showing += span.total > 0 && edge_position(r, &span, m->ended) == m->ended_phase;
+    }
+    if (showing >= LINES_STILL) {
+        m->gone = 0;
+    } else if (total >= ENOUGH) {
+        m->gone = min_i(m->gone + 1, 1 << 20);
+    }
 }
 
 // How many checks of the ring lie between two measurements where no multiple is held: about half a
@@ -1130,6 +1151,7 @@ static void measure(tgb_reader* r, const line_set* in) {
         } else if (run->count == TGB_SCANS && (m->burst || due)) {
             int32_t factor = m->factor, phase = m->phase;
             scan_result result;
+            if (m->ended) look_for_ended(r, m, in, slot, &s);
             if (m->clean == 0) {
                 result = measure_axis(r, in, slot, &s, &factor, &phase);
             } else {  // once seen, it needs no more edges of its own, but nothing may speak against it
@@ -1247,6 +1269,7 @@ void tgb_init(tgb_reader* r, int width, int height) {
 const tgb_border* tgb_border_of(const tgb_reader* r) { return &r->border; }
 const tgb_plan* tgb_plan_of(const tgb_reader* r) { return &r->plan; }
 tgb_state tgb_state_of(const tgb_reader* r) { return r->state; }
+int tgb_multiple_gone(const tgb_reader* r, int along_x) { return r->meter[along_x ? 0 : 1].gone >= 2; }
 int tgb_seen(const tgb_reader* r) { return r->border.valid && r->seen; }
 
 static read_result read_all(const line_set* in, ballot* votes, int32_t* winner,

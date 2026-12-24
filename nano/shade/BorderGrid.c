@@ -17,12 +17,17 @@ static int bg_same_multiple(const tgb_multiple* a, const tgb_multiple* b) {
     return a->factor == b->factor && a->phase == b->phase;
 }
 
+/* sameRing(): whether two borders are one ring: the same viewport and frame. */
+static int bg_same_ring(const tgb_border* a, const tgb_border* b) {
+    return a->valid && b->valid && a->x == b->x && a->y == b->y && a->width == b->width && a->height == b->height &&
+           a->frame_width == b->frame_width && a->frame_height == b->frame_height && a->rotation == b->rotation &&
+           a->mirrored == b->mirrored;
+}
+
 /* sameBorder(): whether two borders give the same grid. */
 static int bg_same_border(const tgb_border* a, const tgb_border* b) {
     if (!a->valid || !b->valid) return !a->valid && !b->valid;
-    return a->x == b->x && a->y == b->y && a->width == b->width && a->height == b->height &&
-           a->frame_width == b->frame_width && a->frame_height == b->frame_height && a->rotation == b->rotation &&
-           a->mirrored == b->mirrored && bg_same_multiple(&a->mx, &b->mx) && bg_same_multiple(&a->my, &b->my);
+    return bg_same_ring(a, b) && bg_same_multiple(&a->mx, &b->mx) && bg_same_multiple(&a->my, &b->my);
 }
 
 /* borderLock() */
@@ -148,6 +153,7 @@ void bg_layer_init(bg_layer* l, const pg_tuning* tuning) {
     l->custom = 0;
     l->seen = l->asked = 0;
     l->seen_frame = l->asked_frame = 0;
+    l->handed = l->seed = 0;
     bg_no_changes(l);
 }
 
@@ -160,6 +166,7 @@ static int bg_begin(bg_layer* l, const bg_buffer* b) {
     tgb_init(&l->reader, b->image_w, b->image_h);
     l->stale = 1;
     l->seen = l->asked = 0;
+    l->handed = l->seed = 0;
     bg_no_changes(l);
     bg_view_init(&l->view);
     l->view.generation = b->generation;
@@ -202,12 +209,64 @@ static void bg_update(bg_layer* l) {
     if (!v->plan.detector) {
         /* The border's grid is used: the tracker's is over, and it starts afresh if it is needed. */
         l->stale = 1;
+        l->handed = l->seed = 0;
         bg_no_changes(l);
         pg_axis_lock_init(&v->x);
         pg_axis_lock_init(&v->y);
         v->shown_x = v->shown_y = 0;
         v->want_lines = 1;
     }
+}
+
+/* seedOf(): a border's lock as the tracker would have it: a multiple at under 1.1 texels per frame pixel
+ * steps from texel to texel, a plateau grid, sampled over the whole region. As a sharp one its raw lines
+ * would be held to it exactly, which a message fails. The screen's own pixels are no grid to hold. */
+static pg_axis_lock bg_seed_of(const pg_axis_lock* border) {
+    pg_axis_lock l;
+    pg_axis_lock_init(&l);
+    if (pg_screen_pixels(border)) return l;
+    l = *border;
+    l.grid.type = PG_PLATEAU;
+    l.grid.ramp = 0.0;
+    l.tap_lo = l.tap_hi = 0;
+    return l;
+}
+
+/* LayerGrids::newGrids(): the border's grids after a change of it, and who holds them. A multiple that
+ * ends where the lines can't tell a message from the frame's own detail may only be covered: its grid goes
+ * to the tracker, which keeps it or drops it by the picture, as it would have its own. */
+static void bg_new_grids(bg_layer* l, const tgb_border* now) {
+    bg_view* const v = &l->view;
+    const bg_grids was = v->grids;
+    const int same = bg_same_ring(now, &v->border);
+    const int ended_x = same && v->border.mx.factor > 1 && now->mx.factor == 1;
+    const int ended_y = same && v->border.my.factor > 1 && now->my.factor == 1;
+    v->grids = bg_border_grids(now, &l->buffer.region, l->buffer.image_w, l->buffer.image_h, &l->ws);
+    if ((ended_x && pg_screen_pixels(&v->grids.x)) || (ended_y && pg_screen_pixels(&v->grids.y))) {
+        /* With the detector on the tracker has its own locks. */
+        if (!v->plan.detector) {
+            v->x = bg_seed_of(&was.x);
+            v->y = bg_seed_of(&was.y);
+            l->handed = (v->x.locked ? 1 : 0) | (v->y.locked ? 2 : 0);
+            l->seed = 1;
+        }
+    } else if (!same || ((!(l->handed & 1) || now->mx.factor > 1) && (!(l->handed & 2) || now->my.factor > 1))) {
+        l->handed = 0;
+    }
+    if (l->handed) v->grids.crop = v->grids.custom = BG_SAME_SIZE;
+}
+
+/* LayerGrids::takeBack(): what the tracker was given isn't the grid of this picture. A tracker that holds
+ * it on for want of evidence against it has it from the ring alone, so it starts from nothing. */
+static void bg_take_back(bg_layer* l) {
+    bg_view* const v = &l->view;
+    l->handed = l->seed = 0;
+    l->stale = 1;
+    bg_no_changes(l);
+    pg_axis_lock_init(&v->x);
+    pg_axis_lock_init(&v->y);
+    v->want_lines = 1;
+    v->grids = bg_border_grids(&v->border, &l->buffer.region, l->buffer.image_w, l->buffer.image_h, &l->ws);
 }
 
 /* The note lambda of LayerGrids::pushProfiles(). */
@@ -219,17 +278,55 @@ static void bg_note(const bg_layer* l, const pg_axis_lock* before, const pg_axis
     }
 }
 
+/* withoutLine(): texel j of a profile, one of the ring's, as its neighbour `pic`, the picture's first or
+ * last texel: the step between them goes to j's other side. Else the near-black line would be an edge of
+ * the picture that no grid of 2 texels a pixel or under explains. */
+static void bg_without_line(pg_profile* p, int j, int pic) {
+    const int n = p->n, start = pic > j;
+    int k;
+    float step;
+    if (j < 0 || pic < 0 || j >= n || pic >= n || n < 4) return;
+    step = p->f[start ? j : pic];
+    p->f[start ? j : pic] = 0.f;
+    p->e[pic] = p->f[start ? pic : pic - 1];
+    if (start ? j > 0 : j < n - 1) {
+        p->f[start ? j - 1 : j] = p->e[j] = p->e[start ? j - 1 : j + 1] = step;
+    } else {
+        p->e[j] = 0.f;
+    }
+    p->max_r[j] = p->max_r[pic];
+    p->max_g[j] = p->max_g[pic];
+    p->max_b[j] = p->max_b[pic];
+    p->range[j] = p->range[pic];
+    if (p->lines == NULL) return;
+    for (k = 0; k < p->line_count * 3; k++) p->lines[(size_t)k * n + j] = p->lines[(size_t)k * n + pic];
+}
+
+/* withoutRing(): the viewport's outermost texels on the buffer, on an axis whose region starts at lo. */
+static void bg_without_ring(pg_profile* p, int at, int length, int side, int lo) {
+    const int first = (at > 0 ? at : 0) - lo, last = (at + length < side ? at + length : side) - 1 - lo;
+    if (last - first < 4) return;
+    bg_without_line(p, first, first + 1);
+    bg_without_line(p, last, last - 1);
+}
+
 /* LayerGrids::pushProfiles() */
-int bg_push_profiles(bg_layer* l, const bg_buffer* b, uint32_t frame, const pg_profile* horizontal,
-                     const pg_profile* vertical, int64_t time_ns, int* reset) {
+int bg_push_profiles(bg_layer* l, const bg_buffer* b, uint32_t frame, pg_profile* horizontal, pg_profile* vertical,
+                     int64_t time_ns, int* reset) {
+    const tgb_border* const ring = &l->view.border;
     pg_axis_lock x, y;
     if (reset != NULL) *reset = 0;
     if (!bg_begin(l, b) || !l->view.plan.detector) return 0;
     if (l->stale) {
         pg_tracker_set_turned(&l->tracker, b->turned);
         pg_tracker_reset(&l->tracker);
-        l->stale = 0;
+        if (l->seed) pg_tracker_hold(&l->tracker, &l->view.x, &l->view.y);
+        l->stale = l->seed = 0;
         if (reset != NULL) *reset = 1;
+    }
+    if (ring->valid) {
+        bg_without_ring(horizontal, ring->x, ring->width, b->image_w, b->region.left);
+        bg_without_ring(vertical, ring->y, ring->height, b->image_h, b->region.top);
     }
     x = l->tracker.x.lock;
     y = l->tracker.y.lock;
@@ -239,6 +336,7 @@ int bg_push_profiles(bg_layer* l, const bg_buffer* b, uint32_t frame, const pg_p
     l->view.want_lines = pg_tracker_wants_lines(&l->tracker);
     l->view.x = l->tracker.x.lock;
     l->view.y = l->tracker.y.lock;
+    if (((l->handed & 1) && !l->view.x.locked) || ((l->handed & 2) && !l->view.y.locked)) bg_take_back(l);
     bg_update(l);
     return 1;
 }
@@ -257,9 +355,10 @@ int bg_push_lines(bg_layer* l, const bg_buffer* b, uint32_t frame, int custom_pr
     } else if (!border->valid) {
         l->seen = 0;
     }
-    if (!bg_same_border(border, &l->view.border))
-        l->view.grids = bg_border_grids(border, &b->region, b->image_w, b->image_h, &l->ws);
+    if (!bg_same_border(border, &l->view.border)) bg_new_grids(l, border);
     l->view.border = *border;
+    if (((l->handed & 1) && tgb_multiple_gone(&l->reader, 1)) || ((l->handed & 2) && tgb_multiple_gone(&l->reader, 0)))
+        bg_take_back(l);
     bg_update(l);
     return 1;
 }

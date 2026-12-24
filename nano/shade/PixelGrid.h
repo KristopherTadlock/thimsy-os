@@ -448,6 +448,9 @@ int pg_tracker_push(pg_tracker* t, const pg_profile* horizontal, const pg_profil
 /* Whether Pass A should read the raw lines for the next frames (either axis wants them). */
 int pg_tracker_wants_lines(const pg_tracker* t);
 void pg_tracker_reset(pg_tracker* t);
+/* Starts from these locks (after a reset; an unlocked axis stays so): grids known from elsewhere, held and
+ * judged from here on as the tracker's own. */
+void pg_tracker_hold(pg_tracker* t, const pg_axis_lock* x, const pg_axis_lock* y);
 
 /* sys.gammaos.shader.crop.state, for example "x=320/2.250/bilinear y=unlocked(bob)". texel_x and
  * texel_y say an unlocked axis uses its texel baseline. Returns snprintf's count. */

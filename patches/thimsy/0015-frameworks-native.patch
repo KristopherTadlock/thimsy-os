@@ -3041,10 +3041,10 @@ index 6707406864c..da356378d55 100644
  frameworks/native/services/surfaceflinger/
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.cpp
 new file mode 100644
-index 00000000000..150ef19e706
+index 00000000000..e73d3184124
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.cpp
-@@ -0,0 +1,281 @@
+@@ -0,0 +1,379 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -3063,6 +3063,7 @@ index 00000000000..150ef19e706
 +
 +#include "ThimsyBorderGrid.h"
 +
++#include <algorithm>
 +#include <cstdio>
 +#include <vector>
 +
@@ -3079,13 +3080,61 @@ index 00000000000..150ef19e706
 +    return a.factor == b.factor && a.phase == b.phase;
 +}
 +
++// Whether two borders are one ring: the same viewport and frame.
++bool sameRing(const tgb_border& a, const tgb_border& b) {
++    return a.valid && b.valid && a.x == b.x && a.y == b.y && a.width == b.width &&
++            a.height == b.height && a.frame_width == b.frame_width && a.frame_height == b.frame_height &&
++            a.rotation == b.rotation && a.mirrored == b.mirrored;
++}
++
 +// Whether two borders give the same grid.
 +bool sameBorder(const tgb_border& a, const tgb_border& b) {
 +    if (!a.valid || !b.valid) return !a.valid && !b.valid;
-+    return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height &&
-+            a.frame_width == b.frame_width && a.frame_height == b.frame_height &&
-+            a.rotation == b.rotation && a.mirrored == b.mirrored && sameMultiple(a.mx, b.mx) &&
-+            sameMultiple(a.my, b.my);
++    return sameRing(a, b) && sameMultiple(a.mx, b.mx) && sameMultiple(a.my, b.my);
++}
++
++// Texel j of a profile, one of the ring's, as its neighbour `pic`, the picture's first or last texel: the
++// step between them goes to j's other side. Else the near-black line would be an edge of the picture that
++// no grid of 2 texels a pixel or under explains.
++void withoutLine(AxisProfile& p, int j, int pic) {
++    const int n = p.size();
++    if (j < 0 || pic < 0 || j >= n || pic >= n || n < 4) return;
++    const bool start = pic > j;
++    auto at = [](std::vector<float>& v, int i) -> float& { return v[static_cast<size_t>(i)]; };
++    const float step = at(p.f, start ? j : pic);
++    at(p.f, start ? j : pic) = 0.f;
++    at(p.e, pic) = at(p.f, start ? pic : pic - 1);
++    if (start ? j > 0 : j < n - 1) {
++        at(p.f, start ? j - 1 : j) = at(p.e, j) = at(p.e, start ? j - 1 : j + 1) = step;
++    } else {
++        at(p.e, j) = 0.f;
++    }
++    at(p.maxR, j) = at(p.maxR, pic);
++    at(p.maxG, j) = at(p.maxG, pic);
++    at(p.maxB, j) = at(p.maxB, pic);
++    at(p.range, j) = at(p.range, pic);
++    for (int k = 0; k < p.lineCount() * 3; k++) at(p.lines, k * n + j) = at(p.lines, k * n + pic);
++}
++
++// A profile without the viewport's outermost texels on the buffer, on an axis whose region starts at lo.
++AxisProfile withoutRing(AxisProfile p, int at, int length, int side, int lo) {
++    const int first = std::max(at, 0) - lo, last = std::min(at + length, side) - 1 - lo;
++    if (last - first < 4) return p;
++    withoutLine(p, first, first + 1);
++    withoutLine(p, last, last - 1);
++    return p;
++}
++
++// A border's lock as the tracker would have it: a multiple at under 1.1 texels per frame pixel steps from
++// texel to texel, a plateau grid, sampled over the whole region. As a sharp one its raw lines would be
++// held to it exactly, which a message fails. The screen's own pixels are no grid to hold.
++AxisLock seedOf(const AxisLock& border) {
++    if (screenPixels(border)) return AxisLock();
++    AxisLock l = border;
++    l.grid.type = GridType::Plateau;
++    l.grid.ramp = 0.0;
++    l.tapLo = l.tapHi = 0;
++    return l;
 +}
 +
 +} // namespace
@@ -3172,6 +3221,8 @@ index 00000000000..150ef19e706
 +    tgb_init(&mReader, b.imageW, b.imageH);
 +    mStale = true;
 +    mSeen = mAsked = false;
++    mHanded = 0;
++    mSeed = false;
 +    mChangeX = mChangeY = Change();
 +    const bool wantLines = mView.wantLines;  // as the tracker left it, until it has seen a frame
 +    mView = GridView();
@@ -3179,6 +3230,41 @@ index 00000000000..150ef19e706
 +    mView.wantLines = wantLines;
 +    mView.plan = *tgb_plan_of(&mReader);
 +    return true;
++}
++
++// The border's grids after a change of it, and who holds them. A multiple that ends where the lines can't
++// tell a message from the frame's own detail may only be covered: its grid goes to the tracker, which
++// keeps it or drops it by the picture, as it would have its own.
++void LayerGrids::newGrids(const tgb_border& now) {
++    const BorderGrids was = mView.grids;
++    const bool same = sameRing(now, mView.border);
++    const bool endedX = same && mView.border.mx.factor > 1 && now.mx.factor == 1;
++    const bool endedY = same && mView.border.my.factor > 1 && now.my.factor == 1;
++    mView.grids = borderGrids(now, mBuffer.region, mBuffer.imageW, mBuffer.imageH);
++    if ((endedX && screenPixels(mView.grids.x)) || (endedY && screenPixels(mView.grids.y))) {
++        // With the detector on the tracker has its own locks.
++        if (!mView.plan.detector) {
++            mView.x = seedOf(was.x);
++            mView.y = seedOf(was.y);
++            mHanded = (mView.x.locked ? 1 : 0) | (mView.y.locked ? 2 : 0);
++            mSeed = true;
++        }
++    } else if (!same || ((!(mHanded & 1) || now.mx.factor > 1) && (!(mHanded & 2) || now.my.factor > 1))) {
++        mHanded = 0;
++    }
++    if (mHanded) mView.grids.crop = mView.grids.custom = BorderCase::SameSize;
++}
++
++// What the tracker was given isn't the grid of this picture. A tracker that holds it on for want of
++// evidence against it has it from the ring alone, so it starts from nothing.
++void LayerGrids::takeBack() {
++    mHanded = 0;
++    mSeed = false;
++    mStale = true;
++    mChangeX = mChangeY = Change();
++    mView.x = mView.y = AxisLock();
++    mView.wantLines = true;
++    mView.grids = borderGrids(mView.border, mBuffer.region, mBuffer.imageW, mBuffer.imageH);
 +}
 +
 +LayerGrids::Analysed LayerGrids::pushProfiles(const LayerBuffer& b, uint32_t frame,
@@ -3190,11 +3276,18 @@ index 00000000000..150ef19e706
 +    if (mStale) {
 +        mTracker.setTurned(b.turned);
 +        mTracker.reset();
-+        mStale = false;
++        if (mSeed) mTracker.hold(mView.x, mView.y);
++        mStale = mSeed = false;
 +        result.reset = true;
 +    }
 +    const AxisLock x = mTracker.horizontal(), y = mTracker.vertical();
-+    mTracker.push(horizontal, vertical, timeNs);
++    const tgb_border& ring = mView.border;
++    if (ring.valid) {
++        mTracker.push(withoutRing(horizontal, ring.x, ring.width, b.imageW, b.region.left),
++                      withoutRing(vertical, ring.y, ring.height, b.imageH, b.region.top), timeNs);
++    } else {
++        mTracker.push(horizontal, vertical, timeNs);
++    }
 +    auto note = [&](const AxisLock& before, const AxisLock& now, Change* change) {
 +        if (now.locked && !(before.locked && sameGrid(before.grid, now.grid, Tuning()))) {
 +            *change = {true, frame};
@@ -3205,6 +3298,7 @@ index 00000000000..150ef19e706
 +    mView.wantLines = mTracker.wantsLines();
 +    mView.x = mTracker.horizontal();
 +    mView.y = mTracker.vertical();
++    if (((mHanded & 1) && !mView.x.locked) || ((mHanded & 2) && !mView.y.locked)) takeBack();
 +    update();
 +    return result;
 +}
@@ -3221,10 +3315,12 @@ index 00000000000..150ef19e706
 +    } else if (!border.valid) {
 +        mSeen = false;
 +    }
-+    if (!sameBorder(border, mView.border)) {
-+        mView.grids = borderGrids(border, b.region, b.imageW, b.imageH);
-+    }
++    if (!sameBorder(border, mView.border)) newGrids(border);
 +    mView.border = border;
++    if (((mHanded & 1) && tgb_multiple_gone(&mReader, 1)) ||
++        ((mHanded & 2) && tgb_multiple_gone(&mReader, 0))) {
++        takeBack();
++    }
 +    update();
 +    return true;
 +}
@@ -3264,6 +3360,8 @@ index 00000000000..150ef19e706
 +    if (!mView.plan.detector) {
 +        // The border's grid is used: the tracker's is over, and it starts afresh if it is needed.
 +        mStale = true;
++        mHanded = 0;
++        mSeed = false;
 +        mChangeX = mChangeY = Change();
 +        mView.x = mView.y = AxisLock();
 +        mView.shownX = mView.shownY = false;
@@ -3328,10 +3426,10 @@ index 00000000000..150ef19e706
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.h b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.h
 new file mode 100644
-index 00000000000..29c3eb2f4b3
+index 00000000000..68231ea34ac
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.h
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,162 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -3428,6 +3526,7 @@ index 00000000000..29c3eb2f4b3
 +        bool reset = false;  // the tracker was started over before it
 +    };
 +    // Pass A's result. `frame` counts the generation's new game frames, for both kinds of readback.
++    // While there is a border the picture is measured as if the emulator drew none.
 +    Analysed pushProfiles(const LayerBuffer& buffer, uint32_t frame, const AxisProfile& horizontal,
 +                          const AxisProfile& vertical, int64_t timeNs);
 +    // The lines of `plan`, as tgb_push takes them. False for an old generation's.
@@ -3445,6 +3544,8 @@ index 00000000000..29c3eb2f4b3
 +        uint32_t frame = 0;
 +    };
 +    bool begin(const LayerBuffer& buffer);
++    void newGrids(const tgb_border& now);
++    void takeBack();
 +    void update();
 +
 +    PixelGridTracker mTracker;
@@ -3458,6 +3559,12 @@ index 00000000000..29c3eb2f4b3
 +    Change mChangeX, mChangeY;
 +    bool mAsked = false;   // a check of the ring was asked for, for a lock changed on mAskedFrame
 +    uint32_t mAskedFrame = 0;
++    // A held multiple ended where a message can't be told from the frame's own detail (under 1.1 screen
++    // pixels per frame pixel): the tracker was given its grid, on x (1), y (2) or both, to hold and to
++    // judge. Over when it drops one of them, the reader sees nothing of the multiple any more
++    // (tgb_multiple_gone), the multiple is back or the ring changes.
++    int mHanded = 0;
++    bool mSeed = false;    // the view's x and y are that grid, the tracker has yet to take it
 +};
 +
 +// What the render thread does for one composition of a layer that is analysed.
@@ -3487,10 +3594,10 @@ index 00000000000..29c3eb2f4b3
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid_test.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid_test.cpp
 new file mode 100644
-index 00000000000..1691eb11243
+index 00000000000..759c0a873dc
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid_test.cpp
-@@ -0,0 +1,1583 @@
+@@ -0,0 +1,1782 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -4589,6 +4696,81 @@ index 00000000000..1691eb11243
 +    }
 +}
 +
++TEST(ThimsyBorderGrid, AMessageAtOneScreenPixelAPixelKeepsTheGrid) {
++    // Under 1.1 screen pixels per frame pixel the lines can't tell a message from the frame's own detail:
++    // the ring lets go of the doubled picture, and the tracker holds its grid on.
++    struct Case {
++        const char* what;
++        int w, h, fw, fh, by;
++        Placed at;
++        bool wide, custom;
++    } cases[] = {
++            {"640x480", 640, 480, 640, 480, 2, {0, 0, 640, 480}, false, false},
++            {"640x480, across the picture", 640, 480, 640, 480, 2, {0, 0, 640, 480}, true, true},
++            {"640x448 in 480 rows", 640, 480, 640, 448, 2, {0, 0, 640, 480}, false, false},
++            {"720x544, bars", 720, 720, 720, 544, 2, {0, 88, 720, 544}, true, false},
++            {"960x720 tripled", 960, 720, 960, 720, 3, {0, 0, 960, 720}, false, false},
++    };
++    for (const Case& c : cases) {
++        std::vector<Image> v, o;
++        for (uint32_t i = 0; i < 4; i++) {
++            v.push_back(shot(enlarged(art(c.fw / c.by, c.fh / c.by, 450 + i), c.fw, c.fh, c.by, 0, c.by, 0), c.at,
++                             c.w, c.h));
++            o.push_back(v.back());
++            message(o.back(), 16, c.at.y + 10, c.wide ? c.w - 20 : 260, c.at.y + 40);
++        }
++        Sim s(c.w, c.h);
++        s.custom = c.custom;
++        const FramePlan before = s.steps(cycle(v), 30);
++        ASSERT_EQ(static_cast<int>(s.use()), static_cast<int>(BorderCase::Locked)) << c.what << s.state();
++        ASSERT_TRUE(before.x.grid.n == c.fw / c.by && before.y.grid.n == c.fh / c.by) << s.state();
++        bool handed = false;
++        for (int i = 0; i < 140; i++) {
++            const FramePlan p = s.step((i < 80 ? o : v)[static_cast<size_t>(i % 4)]);
++            ASSERT_TRUE(p.x.locked && p.y.locked && p.x.grid.n == before.x.grid.n &&
++                        p.y.grid.n == before.y.grid.n && std::abs(p.x.grid.s - before.x.grid.s) < 1e-9 &&
++                        std::abs(p.y.grid.origin - before.y.grid.origin) < 1e-9)
++                    << c.what << ", frame " << i << " " << s.state();
++            handed |= s.use() == BorderCase::SameSize;
++        }
++        EXPECT_TRUE(handed) << c.what;
++        // Closed, the ring has it again.
++        EXPECT_EQ(static_cast<int>(s.use()), static_cast<int>(BorderCase::Locked)) << c.what << s.state();
++    }
++}
++
++TEST(ThimsyBorderGrid, FullDetailAtOneScreenPixelAPixelEndsADoubledPicturesGrid) {
++    // The same frames, but the picture has really changed: the grid the tracker was given goes. With
++    // sharp detail everywhere at once; with one polygon on smooth shading, which the tracker would hold on
++    // to for want of evidence, once the reader's lines no longer show a doubled picture.
++    for (int fh : {480, 448}) {
++        const Placed at{0, 0, 640, 480};
++        std::vector<Image> doubled, full, sparse;
++        for (uint32_t i = 0; i < 4; i++) {
++            doubled.push_back(shot(enlarged(art(320, fh / 2, 460 + i), 640, fh, 2, 0, 2, 0), at, 640, 480));
++            full.push_back(shot(art(640, fh, 470 + i), at, 640, 480));
++            Image f = smooth(640, fh, i);
++            for (int y = 101; y < 350; y++) {
++                for (int x = 151 + static_cast<int>(2 * i); x < 500; x++) std::memset(f.at(x, y), 30, 3);
++            }
++            sparse.push_back(shot(f, at, 640, 480));
++        }
++        for (const auto* scene : {&full, &sparse}) {
++            Sim s(640, 480);
++            FramePlan p = s.steps(cycle(doubled), 40);
++            ASSERT_TRUE(p.x.locked && p.x.grid.n == 320 && p.y.grid.n == fh / 2) << s.state();
++            int last = 0;
++            for (int i = 0; i < 200; i++) {
++                p = s.step((*scene)[static_cast<size_t>(i % 4)]);
++                if ((p.x.locked && p.x.grid.n == 320) || (p.y.locked && p.y.grid.n == fh / 2)) last = i + 1;
++            }
++            // The polygons: the line of every frame has to meet one, then two measurements.
++            const int most = scene == &full ? 8 : 60;
++            EXPECT_LE(last, most) << fh << " " << s.state();
++        }
++    }
++}
++
 +TEST(ThimsyBorderGrid, SpritesFinerThanThePictureAreKept) {
 +    // A C64's multicolour picture, its pixels two of the frame's, under sprites of single ones: the
 +    // frame's grid, with every pixel of them.
@@ -4777,6 +4959,46 @@ index 00000000000..1691eb11243
 +    EXPECT_TRUE(isGrid(locksOf(g.view(), false).y, 448, 540.0 / 448, 90));
 +}
 +
++TEST(ThimsyBorderGrid, ALockChangedOnOneAxisAloneAsksForTheRing) {
++    // Each axis by itself: the other's lock stays as it is, so only this one can ask for the check.
++    const Placed at{0, 90, 720, 540};
++    const LayerBuffer buffer{1, 720, 720, kRegion, false};
++    for (const bool across : {true, false}) {
++        LayerGrids g;
++        uint32_t frame = 1;
++        auto ring = [&] {
++            size_t bytes = 0;
++            const tgb_plan plan = g.view().plan;
++            const std::vector<uint8_t> px = copyLines(shot(art(512, 448, 600 + frame), at), plan, &bytes);
++            g.pushLines(buffer, frame++, false, plan, px.data(), bytes);
++        };
++        while (frame < 30) ring();
++        ASSERT_EQ(static_cast<int>(g.view().use(false)), static_cast<int>(BorderCase::Detail));
++        // Both axes locked and confirmed.
++        for (uint32_t i = 0; i < 12; i++, frame++) {
++            const auto [x, y] = profilesOf(shot(art(512, 448, 640 + i), at));
++            g.pushProfiles(buffer, frame, x, y, frame * kFrameNs);
++        }
++        ring();
++        ASSERT_TRUE(g.view().shownX && g.view().shownY) << formatState(g.view(), false, false, false);
++        // Then one of them on another picture's grid.
++        const AxisLock x0 = g.view().x, y0 = g.view().y;
++        auto changed = [&] { return across ? !(g.view().x == x0) && g.view().x.locked : !(g.view().y == y0) && g.view().y.locked; };
++        uint32_t serial = 0;
++        for (uint32_t i = 0; i < 30 && !changed(); i++, frame++) {
++            const auto [x, y] = profilesOf(shot(art(512, 448, 660 + i), at));
++            const auto [u, v] = profilesOf(shot(art(400, 350, 700 + i), at));
++            serial = g.view().plan.serial;
++            g.pushProfiles(buffer, frame, across ? u : x, across ? y : v, frame * kFrameNs);
++        }
++        ASSERT_TRUE(changed()) << across;
++        EXPECT_TRUE(across ? g.view().y == y0 : g.view().x == x0);
++        EXPECT_TRUE(across ? !g.view().shownX && g.view().shownY : g.view().shownX && !g.view().shownY);
++        EXPECT_NE(g.view().plan.serial, serial) << across;
++        EXPECT_EQ(g.view().plan.wait, 0) << across;
++    }
++}
++
 +TEST(ThimsyBorderGrid, SameSizeFramesAreTheDetectors) {
 +    // Dolphin with its own resampling: the ring says 720x553 in 720x553, the picture is 320x240.
 +    const Placed inner{0, 0, 720, 553}, at{0, 83, 720, 553};
@@ -4792,6 +5014,38 @@ index 00000000000..1691eb11243
 +    EXPECT_TRUE(p.x.locked && p.x.grid.n == 320 && p.x.tapHi == 0) << s.state();
 +    EXPECT_TRUE(p.y.locked && p.y.grid.n == 240) << s.state();
 +    EXPECT_EQ(s.passA, 60);
++}
++
++TEST(ThimsyBorderGrid, TheRingsLinesAreNoEdgesToTheDetector) {
++    // An emulator that scales the picture before the shader, here in nearest steps at 4/3: the ring says
++    // nothing, and the detector finds the grid, the same one with the ring's near-black lines round the
++    // picture as without them. Taken for edges, they lost it the columns or the rows.
++    struct Case {
++        int nw, nh, w, h;
++    } cases[] = {{480, 270, 640, 360}, {360, 270, 480, 360}};
++    for (const Case& c : cases) {
++        const Placed at{40, (720 - c.h) / 2, c.w, c.h};
++        Placed bare = at;
++        bare.ring = false;
++        for (const uint32_t seed : {500u, 900u, 1300u}) {
++            std::vector<Image> v, plain;
++            for (uint32_t i = 0; i < 4; i++) {
++                const Image a = art(c.nw, c.nh, seed + i);
++                Image f(c.w, c.h);
++                for (int y = 0; y < c.h; y++) {
++                    for (int x = 0; x < c.w; x++) std::memcpy(f.at(x, y), a.at(x * 3 / 4, y * 3 / 4), 3);
++                }
++                v.push_back(shot(f, at));
++                plain.push_back(shot(f, bare));
++            }
++            Sim s, t;
++            const FramePlan p = s.steps(cycle(v), 60), q = t.steps(cycle(plain), 60);
++            EXPECT_EQ(static_cast<int>(s.use()), static_cast<int>(BorderCase::SameSize)) << s.state();
++            ASSERT_TRUE(q.x.locked && q.y.locked && q.x.grid.n == c.nw && q.y.grid.n == c.nh) << t.state();
++            EXPECT_TRUE(p.x.locked && p.x.grid.n == c.nw && std::abs(p.x.grid.s - q.x.grid.s) < 1e-3) << s.state();
++            EXPECT_TRUE(p.y.locked && p.y.grid.n == c.nh && std::abs(p.y.grid.s - q.y.grid.s) < 1e-3) << s.state();
++        }
++    }
 +}
 +
 +TEST(ThimsyBorderGrid, TheOtherKindOfShaderHasItsOwnCase) {
@@ -4857,6 +5111,58 @@ index 00000000000..1691eb11243
 +    EXPECT_TRUE(g.view().wantLines);
 +    const LayerGrids::Analysed a = g.pushProfiles(second, 50, x, y, 50 * kFrameNs);
 +    EXPECT_TRUE(a.used && a.reset);
++}
++
++TEST(ThimsyBorderGrid, ANewGenerationKeepsWhatTheTrackerWantsRead) {
++    // The first Pass A of a new buffer reads the raw lines as the last one of the old did, until the
++    // tracker has seen a frame of it.
++    Placed at{0, 90, 720, 540};
++    at.ring = false;
++    const std::vector<Image> v = shotsOf(320, 240, at, 750);
++    Sim s;
++    s.steps(cycle(v), 30);
++    ASSERT_TRUE(s.published.x.locked && !s.published.wantLines) << s.state();
++    const LayerBuffer next{s.buffer.generation + 1, 720, 720, kRegion, false};
++    size_t bytes = 0;
++    tgb_plan plan;
++    tgb_first_plan(720, 720, &plan);
++    const std::vector<uint8_t> px = copyLines(v[0], plan, &bytes);
++    EXPECT_TRUE(s.worker.pushLines(next, 1, false, plan, px.data(), bytes));
++    EXPECT_FALSE(s.worker.view().x.locked);
++    EXPECT_FALSE(s.worker.view().wantLines);
++}
++
++TEST(ThimsyBorderGrid, GenerationsAndFramesWrap) {
++    // Past the largest number comes 1 (0 is none), which is newer, not older.
++    const Placed at{0, 90, 720, 540};
++    const Image image = shot(art(512, 448, 760), at);
++    LayerGrids g;
++    auto ring = [&](uint32_t generation, uint32_t frame) {
++        size_t bytes = 0;
++        const LayerBuffer buffer{generation, 720, 720, kRegion, false};
++        const tgb_plan plan = g.view().plan;
++        const std::vector<uint8_t> px = copyLines(image, plan, &bytes);
++        return g.pushLines(buffer, frame, false, plan, px.data(), bytes);
++    };
++    EXPECT_TRUE(ring(0xFFFFFFFFu, 1));
++    EXPECT_TRUE(ring(1, 1));
++    EXPECT_EQ(g.view().generation, 1u);
++    EXPECT_FALSE(ring(0xFFFFFFFFu, 2));
++    EXPECT_FALSE(ring(0xFFFFFFF0u, 2));
++    // Frames: a lock made just after the wrap isn't confirmed by a ring read just before it.
++    uint32_t frame = 0xFFFFFFE0u;
++    while (frame != 0xFFFFFFFFu) ring(1, frame++);
++    ASSERT_EQ(static_cast<int>(g.view().use(false)), static_cast<int>(BorderCase::Detail));
++    const LayerBuffer buffer{1, 720, 720, kRegion, false};
++    frame = 2;
++    for (int i = 0; i < 12 && !(g.view().x.locked && g.view().y.locked); i++, frame++) {
++        const auto [x, y] = profilesOf(shot(art(512, 448, 770 + static_cast<uint32_t>(i)), at));
++        g.pushProfiles(buffer, frame, x, y, i * kFrameNs);
++    }
++    ASSERT_TRUE(g.view().x.locked && g.view().y.locked);
++    EXPECT_FALSE(g.view().shownX || g.view().shownY);
++    ring(1, frame);
++    EXPECT_TRUE(g.view().shownX && g.view().shownY);
 +}
 +
 +TEST(ThimsyBorderGrid, TheRenderThreadsPlan) {
@@ -5076,10 +5382,10 @@ index 00000000000..1691eb11243
 +}  // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder.c b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder.c
 new file mode 100644
-index 00000000000..bbc89cc549c
+index 00000000000..4176cc3641a
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder.c
-@@ -0,0 +1,1519 @@
+@@ -0,0 +1,1542 @@
 +/* SPDX-License-Identifier: Apache-2.0 OR MIT
 + * Copyright (C) 2026 The Thimsy OS Project
 + */
@@ -5783,6 +6089,7 @@ index 00000000000..bbc89cc549c
 +    CLEAR_EDGE = 24,    // summed |dR| + |dG| + |dB| of a clear edge
 +    SURE = 20,          // places with a clear edge between two of its pixels that a multiple needs
 +    LINE_SURE = 5,      // clear edges on one position that make a scan line show a multiple
++    LINES_STILL = 3,    // scan lines of a measurement that show a multiple that ended is still there
 +    LINES_TELL = 4,     // scan lines with detail and without a multiple that settle it
 +    MISFIT = 16,        // summed difference between a buffer pixel and what a picture would draw there
 +    FOREIGN = 60,       // the same between the two ways of working out one of the frame's pixels
@@ -6143,6 +6450,9 @@ index 00000000000..bbc89cc549c
 +// soon as its picture does, so that a message over it is over when it closes; one that keeps ending
 +// takes twice as long each time, so that it can't swing.
 +static void fall(tgb_reader* r, tgb_meter* m, tgb_multiple* held, int32_t rounds) {
++    m->ended = held->factor;
++    m->ended_phase = held->phase;
++    m->gone = 0;
 +    set_multiple(held, 1, 0);
 +    m->need = m->steady >= SETTLED ? rounds : max_i(rounds, min_i(MOST_NEEDED, 2 * m->need));
 +    m->steady = m->clean = m->burst = m->doubt = 0;
@@ -6173,7 +6483,24 @@ index 00000000000..bbc89cc549c
 +    m->burst = 1;
 +    if (++m->clean < m->need || (m->doubt > 0 && m->calm < m->need)) return;
 +    set_multiple(held, factor, phase);
-+    m->clean = m->burst = m->steady = m->doubt = 0;
++    m->clean = m->burst = m->steady = m->doubt = m->ended = m->gone = 0;
++}
++
++// Looks for the multiple that ended on a measurement's lines: one that something was laid over is still on
++// the others.
++static void look_for_ended(tgb_reader* r, tgb_meter* m, const line_set* in, int32_t slot, const scan_axis* s) {
++    uint32_t total = 0;
++    int32_t showing = 0;
++    for (int32_t i = 0; i < TGB_SCANS && showing < LINES_STILL; i++) {
++        const scan_span span = scan_line(r, slot_pixels(in, slot + i), s);
++        total += span.total;
++        showing += span.total > 0 && edge_position(r, &span, m->ended) == m->ended_phase;
++    }
++    if (showing >= LINES_STILL) {
++        m->gone = 0;
++    } else if (total >= ENOUGH) {
++        m->gone = min_i(m->gone + 1, 1 << 20);
++    }
 +}
 +
 +// How many checks of the ring lie between two measurements where no multiple is held: about half a
@@ -6212,6 +6539,7 @@ index 00000000000..bbc89cc549c
 +        } else if (run->count == TGB_SCANS && (m->burst || due)) {
 +            int32_t factor = m->factor, phase = m->phase;
 +            scan_result result;
++            if (m->ended) look_for_ended(r, m, in, slot, &s);
 +            if (m->clean == 0) {
 +                result = measure_axis(r, in, slot, &s, &factor, &phase);
 +            } else {  // once seen, it needs no more edges of its own, but nothing may speak against it
@@ -6329,6 +6657,7 @@ index 00000000000..bbc89cc549c
 +const tgb_border* tgb_border_of(const tgb_reader* r) { return &r->border; }
 +const tgb_plan* tgb_plan_of(const tgb_reader* r) { return &r->plan; }
 +tgb_state tgb_state_of(const tgb_reader* r) { return r->state; }
++int tgb_multiple_gone(const tgb_reader* r, int along_x) { return r->meter[along_x ? 0 : 1].gone >= 2; }
 +int tgb_seen(const tgb_reader* r) { return r->border.valid && r->seen; }
 +
 +static read_result read_all(const line_set* in, ballot* votes, int32_t* winner,
@@ -6601,10 +6930,10 @@ index 00000000000..bbc89cc549c
 +}
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder.h b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder.h
 new file mode 100644
-index 00000000000..e7331ec4548
+index 00000000000..89a33a41f0f
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder.h
-@@ -0,0 +1,222 @@
+@@ -0,0 +1,229 @@
 +/* SPDX-License-Identifier: Apache-2.0 OR MIT
 + * Copyright (C) 2026 The Thimsy OS Project
 + */
@@ -6720,6 +7049,8 @@ index 00000000000..e7331ec4548
 +    int32_t last;           // the scan lines of the last one counted (their first)
 +    int32_t steady;         // frames a multiple has been held
 +    int32_t doubt, calm;    // frame pixels that didn't fit it, and measurements without any since
++    int32_t ended, ended_phase;  // the last multiple held that ended, 0 when there is none
++    int32_t gone;           // measurements in a row whose lines no longer show it
 +} tgb_meter;
 +
 +// Where the shader samples the frame for one buffer pixel: between the centres of frame pixels `at` and
@@ -6772,6 +7103,11 @@ index 00000000000..e7331ec4548
 +// Whether the last push showed the ring of the border held (one read from it included). An answer to an
 +// older plan, without that ring's lines, shows nothing and leaves the state as it was.
 +int tgb_seen(const tgb_reader* r);
++
++// Whether the multiple that was held along the buffer's x (along_x) or y, and ended, isn't in the picture any
++// more: twice in a row hardly a scan line showed it. 0 while most of the picture still shows it, so that
++// only something over it can have ended it, and while there is too little detail to tell.
++int tgb_multiple_gone(const tgb_reader* r, int along_x);
 +
 +// Sets the plan's detector flag and how often the ring is checked. A new border starts as
 +// TGB_USE_SAME_SIZE or TGB_USE_LOCKED. Returns 1 when the plan changed.
@@ -9375,10 +9711,10 @@ index 00000000000..1949f6eb1d2
 +}  // namespace android::renderengine::skia::pixelgrid::record
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
 new file mode 100644
-index 00000000000..93103cc5a96
+index 00000000000..1c94c820158
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
-@@ -0,0 +1,3147 @@
+@@ -0,0 +1,3152 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -11913,6 +12249,11 @@ index 00000000000..93103cc5a96
 +    mY.reset();
 +}
 +
++void PixelGridTracker::hold(const AxisLock& horizontal, const AxisLock& vertical) {
++    if (horizontal.locked) mX.hold(horizontal.grid);
++    if (vertical.locked) mY.hold(vertical.grid);
++}
++
 +std::string formatState(const AxisLock& x, const AxisLock& y, bool texelX, bool texelY) {
 +    auto axis = [](const AxisLock& l, bool texel) {
 +        char buf[64];
@@ -12528,10 +12869,10 @@ index 00000000000..93103cc5a96
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h
 new file mode 100644
-index 00000000000..b6d07d4712d
+index 00000000000..b7a43fdc170
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h
-@@ -0,0 +1,607 @@
+@@ -0,0 +1,612 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -12826,6 +13167,8 @@ index 00000000000..b6d07d4712d
 +    // Whether this frame's content had a notification in a bar left out (withoutOverlay).
 +    bool overlay() const { return mOverlay; }
 +    void reset();
++    // Starts from a grid known from elsewhere (PixelGridTracker::hold).
++    void hold(const Grid& g) { lockTo(g); }
 +
 +    // Whether the next frames' profiles should have the raw lines: a lock under exactBelow is
 +    // checked on them on every frame, and grids under it are tried on the frames given to them.
@@ -12939,6 +13282,9 @@ index 00000000000..b6d07d4712d
 +    // Returns true when either axis's lock changed.
 +    bool push(const AxisProfile& horizontal, const AxisProfile& vertical, int64_t timeNs);
 +    void reset();
++    // Starts from these locks (after a reset; an unlocked axis stays so): grids known from elsewhere,
++    // held and judged from here on as the tracker's own.
++    void hold(const AxisLock& horizontal, const AxisLock& vertical);
 +
 +    // Whether Pass A should read the raw lines for the next frames (either axis wants them).
 +    bool wantsLines() const { return mX.wantsLines() || mY.wantsLines(); }

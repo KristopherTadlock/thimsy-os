@@ -113,6 +113,8 @@ typedef struct {
     int32_t last;           // the scan lines of the last one counted (their first)
     int32_t steady;         // frames a multiple has been held
     int32_t doubt, calm;    // frame pixels that didn't fit it, and measurements without any since
+    int32_t ended, ended_phase;  // the last multiple held that ended, 0 when there is none
+    int32_t gone;           // measurements in a row whose lines no longer show it
 } tgb_meter;
 
 // Where the shader samples the frame for one buffer pixel: between the centres of frame pixels `at` and
@@ -165,6 +167,11 @@ tgb_state tgb_state_of(const tgb_reader* r);
 // Whether the last push showed the ring of the border held (one read from it included). An answer to an
 // older plan, without that ring's lines, shows nothing and leaves the state as it was.
 int tgb_seen(const tgb_reader* r);
+
+// Whether the multiple that was held along the buffer's x (along_x) or y, and ended, isn't in the picture any
+// more: twice in a row hardly a scan line showed it. 0 while most of the picture still shows it, so that
+// only something over it can have ended it, and while there is too little detail to tell.
+int tgb_multiple_gone(const tgb_reader* r, int along_x);
 
 // Sets the plan's detector flag and how often the ring is checked. A new border starts as
 // TGB_USE_SAME_SIZE or TGB_USE_LOCKED. Returns 1 when the plan changed.

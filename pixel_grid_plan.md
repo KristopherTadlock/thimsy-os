@@ -931,11 +931,15 @@ covers the picture, and 12 frame pixels that don't fit end it, on one line or se
 wholly made of larger pixels (C64 and Atari 2600 sprites, a Sierra text window, SNES high-resolution text) keep
 the frame's own grid. What an emulator draws over the picture on the *screen's* pixels, a message or an FPS counter,
 is told from the frame's own detail, as the frame couldn't have drawn it either, and changes nothing. That needs
-at least 1.1 screen pixels per frame pixel. Under it (640x480 on a 640x480 screen) a message ends the multiple
-and it is back 15 to 40 frames after the message closes. A multiple that keeps ending takes twice as long to come back
+at least 1.1 screen pixels per frame pixel. Under it (640x480 on a 640x480 screen) a message ends the multiple, and
+the tracker is given its grid to hold (`border=same-size` meanwhile), so the picture stays on it; the ring has it
+again 15 to 40 frames after the message closes. The tracker loses it when it drops an axis by the picture, or when
+two measurements find the multiple on hardly any of their lines (`tgb_multiple_gone`). It gets it as a plateau grid:
+as a sharp one it would be held to an exact fit, which a message fails. A multiple that keeps ending takes twice as long to come back
 each time, up to 64 measurements.
 
-**The ring's own pixels are not the picture's.** Pass B's taps stop one texel inside it. From about 1.67
+**The ring's own pixels are not the picture's.** The tracker doesn't see them either: while a border is known they
+are replaced in its profiles by the lines beside them. Pass B's taps stop one texel inside it. From about 1.67
 texels per native pixel (most consoles on the Cube) the picture's outermost native pixels still come out
 exact. Under it the ring covers too much of them: at 1.5 (PSP) the outermost pixel is the nearest texel's
 colour, at 1.1 to 1.4 it and up to three beside it are approximate. On hard-edged test art that is visible in

@@ -2991,6 +2991,11 @@ void pg_tracker_reset(pg_tracker* t) {
     pg_axis_tracker_reset(&t->y);
 }
 
+void pg_tracker_hold(pg_tracker* t, const pg_axis_lock* x, const pg_axis_lock* y) {
+    if (x->locked) lock_to(&t->x, x->grid);
+    if (y->locked) lock_to(&t->y, y->grid);
+}
+
 static int format_axis(const pg_axis_lock* l, int texel, char* out, size_t cap) {
     if (l->locked && l->grid.type == PG_SHARP) /* sharp(ramp width in texels, smooth for a smoothstep ramp) */
         return snprintf(out, cap, "%d/%.3f/sharp(%.3f%s)", l->grid.n, l->grid.s, l->grid.ramp,
