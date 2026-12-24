@@ -653,6 +653,9 @@ void SyncthingModule::startDaemon(Context& ctx) {
         scheduleStart(ctx, restartDelay(failures_));
         return;
     }
+    // Here too: the timer never fires for a daemon that keeps ending within kLogCheckMs, and /run is
+    // memory.
+    io_->trimLog();
     const pid_t pid = io_->start([this, &ctx](pid_t p, int st) { daemonEnded(ctx, p, st); });
     if (pid < 0) {
         ctx.log("the daemon could not be started");
