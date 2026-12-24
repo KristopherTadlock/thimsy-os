@@ -20,6 +20,12 @@
 //     a connection: the slots' drives bound, umtprd.conf rendered, umtprd started, the UDC bound
 //     (core/UsbGadget.h). Unplug, a charger, sleep (a step before the sync) or the session's stop
 //     end it: unbind, SIGTERM, the binds detached, sys.thimsy.usb.serial bumped.
+//   - What a computer copied is written out when it goes: once the UDC no longer reads "configured"
+//     (cable out, the gadget unbound, umtprd's end, the computer off or asleep with the cable in),
+//     each writable drive in a slot gets a child that writes it out (UsbIo::writeOut), so a card
+//     pulled soon after holds the last files. The session never waits for it. One child a drive at a
+//     time; a computer that goes again meanwhile has the drive written once more after it. Not at a
+//     sleep (its own sync comes right after) nor at the session's stop (rcK writes everything).
 //   - Nano's request usb:transfer:on (the File Transfer row): "ok", keeping a connection that is up
 //     and trying a failed one again now; "error:unsupported" where the gadget is not.
 //   - The drives: at each sys.thimsy.volumes.serial the module reads volumes.json and moves the slot
@@ -36,6 +42,7 @@
 #pragma once
 
 #include <array>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -90,6 +97,8 @@ class UsbModule : public Module {
     void run(Context& ctx);
     void startResponder(Context& ctx);
     void detachAll();
+    void writeOutDrives(Context& ctx);
+    void writeOut(Context& ctx, const std::string& dev);
     void flush(Context& ctx);
     void publish(Context& ctx);
 
@@ -101,6 +110,8 @@ class UsbModule : public Module {
     std::array<uint64_t, usb::kSlotCount> bound_{};   // the filling bound on each slot's folder (0: none)
     pid_t pid_ = 0;                                    // the responder this module started (or adopted) last
     std::vector<usb::Drive> drives_;                   // volumes.json's mounted drives, as last read
+    bool shown_ = false;                               // a computer has the drives, not written out since
+    std::map<std::string, bool> writing_;              // devices being written out; true: once more after
     int exitFd_ = -1;                                  // the adopted responder's pidfd
     std::string kept_;                                 // what writeKept wrote last
     bool debug_ = false;                               // USB Debugging (persist.thimsy.usb.debug)

@@ -33,6 +33,10 @@
 //     with writeKept after each change). Anything less is a leftover: clearLeftover unbinds the
 //     UDC, sends SIGTERM to a live umtprd the pid file names, detaches the slots and removes the
 //     kept file (W40-D8d, mtp_plan.md 4.2).
+//   - writeOut: a child the session does not wait for writes out what the kernel still holds of a
+//     drive's files (writeOutDrive). It opens the drive's block device, never a folder of the drive,
+//     so an eject's plain umount does not find the drive busy; an umount meanwhile waits only for
+//     what it would write itself, and returns when all of it is written.
 //   - An eject: releaseSlot unmounts the slot's bind with a plain umount (no MNT_DETACH), so it
 //     fails with EBUSY while the responder has a file of the drive open; the module retries it
 //     with pause between tries.
@@ -40,7 +44,8 @@
 // On fake hardware (--fake-hw) configfs, FunctionFS and the tmpfs are folders under the root, the
 // binds and the queue's messages are lines in <root>/run/fake-hw/usb.log, mq_unlink is skipped, the
 // responder is the tool directory's umtprd (no jail), and the UDC file is a plain file. A slot's
-// release is busy while <root>/run/fake-hw/usb-busy exists, and pause does not sleep.
+// release is busy while <root>/run/fake-hw/usb-busy exists, and pause does not sleep. A write-out is a
+// line too, and its child ends at once.
 #pragma once
 
 #include <sys/types.h>
@@ -68,6 +73,11 @@ unsigned long slotMountFlags(bool readOnly);
 // Whether the folder bind is on the same filesystem as the folder source (their device number), which it
 // was bound from. True when source cannot be looked at: there is nothing better to bind then.
 bool bindIsOf(const std::string& bind, const std::string& source);
+
+// Writes out what the filesystem on the block device dev (/dev/<name>) still holds in memory, and what
+// the drive holds in its own cache. Waits for it: a slow card can take a minute. False (with *err)
+// when dev is no block device or the kernel says it failed (the drive was pulled).
+bool writeOutDrive(const std::string& dev, std::string* err);
 
 class UsbIo {
  public:
@@ -106,6 +116,9 @@ class UsbIo {
     // An eject's plain unmount of the slot (above); Ok when nothing is mounted there.
     virtual ReleaseResult releaseSlot(size_t slot) = 0;
     virtual void pause(Ms ms) = 0;
+    // Starts writeOutDrive(dev) in a child (above); onExit runs on the session's loop when it is
+    // reaped, exit 0 for true. Its pid, or -1.
+    virtual pid_t writeOut(const std::string& dev, Services::ExitFn onExit) = 0;
 
     // Writes conf, removes the old queue, starts umtprd; onExit runs on the session's loop when it
     // is reaped. Its pid, or -1.

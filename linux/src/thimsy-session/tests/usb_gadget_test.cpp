@@ -124,6 +124,17 @@ TEST(UsbSlots, OnlyMountedDrivesAreOffered) {
     EXPECT_TRUE(bad.empty());
 }
 
+TEST(UsbSlots, ADrivesBlockDeviceIsReadFromVolumesJson) {
+    const std::vector<Drive> d = mountedDrives(parsed(
+        R"({"volumes":[{"id":"A","state":"mounted","path":"/storage/A","dev":"/dev/mmcblk1p6"},)"
+        R"({"id":"B","state":"mounted","path":"/storage/B","dev":"/dev/../etc/x"},)"
+        R"({"id":"C","state":"mounted","path":"/storage/C"}]})"));
+    ASSERT_EQ(d.size(), 3u);
+    EXPECT_EQ(d[0].dev, "/dev/mmcblk1p6");
+    EXPECT_EQ(d[1].dev, "");
+    EXPECT_EQ(d[2].dev, "");
+}
+
 TEST(UsbSlots, EachKindTakesTheLowestFreeSlotAndKeepsIt) {
     SlotTable t;
     std::vector<std::string> unplaced;

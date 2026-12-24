@@ -109,6 +109,7 @@ void UsbModule::adopt(Context& ctx, pid_t pid) {
     }
     sync_.adopt(have, bound_);
     conn_.adopt(pid, ctx.now());
+    shown_ = true;   // that session's computer may have gone since
     conn_.setUdcState(io_->udcState(gadget_.udc), ctx.now());
     // The debug link of that session too: run() keeps it, or ends it when USB Debugging went off.
     debugLinkUp_ = io_->adoptDebugLink();
@@ -176,6 +177,7 @@ std::string UsbModule::releaseDrive(Context& ctx, const std::string& id) {
 
 void UsbModule::stop(Context& ctx) {
     conn_.stop(ctx.now());
+    shown_ = false;   // no child at a shutdown: rcK writes everything
     run(ctx);
 }
 
@@ -244,6 +246,7 @@ void UsbModule::onSleepStep(Context& ctx, SleepPhase phase, const std::string& i
     if (phase == SleepPhase::PreSuspend && id == kStepOff) {
         // The computer sees an unplug, before the sync; umtprd is never frozen while bound.
         conn_.sleep(ctx.now());
+        shown_ = false;   // that sync writes the drives out
     } else if (phase == SleepPhase::PostWake && id == kStepOn) {
         readCable(ctx);
         conn_.wake(ctx.now());
@@ -354,6 +357,34 @@ void UsbModule::detachAll() {
     }
 }
 
+// The drives a computer could write to, each in a child of its own: a drive that stopped answering
+// does not keep the others waiting.
+void UsbModule::writeOutDrives(Context& ctx) {
+    for (const Drive& d : drives_) {
+        if (d.readOnly || d.dev.empty() || table_.slotOf(d.id) >= kSlotCount) continue;
+        const auto running = writing_.find(d.dev);
+        if (running != writing_.end()) {
+            running->second = true;   // it may have passed what was copied since it started
+        } else {
+            writeOut(ctx, d.dev);
+        }
+    }
+}
+
+void UsbModule::writeOut(Context& ctx, const std::string& dev) {
+    writing_[dev] = false;
+    Context* c = &ctx;
+    const pid_t pid = io_->writeOut(dev, [this, c, dev](pid_t, int status) {
+        const bool again = writing_[dev];
+        writing_.erase(dev);
+        const int code = exitCodeOf(status);
+        if (code != 0) c->log(dev + " was not written out (exit " + std::to_string(code) + ")");
+        const bool there = std::any_of(drives_.begin(), drives_.end(), [&](const Drive& d) { return d.dev == dev; });
+        if (again && there) writeOut(*c, dev);
+    });
+    if (pid <= 0) writing_.erase(dev);   // the kernel writes it by itself, later
+}
+
 void UsbModule::flush(Context& ctx) {
     // A slot that changed drive takes two rounds (unmount, then mount).
     for (int round = 0; round < 3; ++round) {
@@ -401,6 +432,12 @@ void UsbModule::run(Context& ctx) {
         io_->debugLink(wantLink);
     }
     if (!conn_.active() && pid_ <= 0) detachAll();
+    if (conn_.configured()) {
+        shown_ = true;
+    } else if (shown_) {
+        shown_ = false;
+        writeOutDrives(ctx);
+    }
     if (conn_.configured()) flush(ctx);
     // What a session that restarts needs to take the connection over.
     const std::string kept = pid_ > 0 ? renderKept(table_, bound_, sync_.have()) : "";

@@ -214,6 +214,7 @@ struct Drive {
     // Read-only for Nano: "read_only" (the device), or "ownership" needs_decision, declined or
     // fs_error (an ext4 drive mounted read-only for nano). The computer gets no more than Nano.
     bool readOnly = false;
+    std::string dev{};    // its block device, /dev/<name>; "" when volumes.json gives none
 };
 std::vector<Drive> mountedDrives(const json::Value& volumes);
 // The boot card's drive is the game card; another sd drive is an SD card; anything else a USB drive.
