@@ -26,6 +26,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <map>
@@ -428,6 +429,85 @@ TEST(Chain, ClampsAtFullScale) {
     EXPECT_EQ(x[1], -32768);
     EXPECT_EQ(x[2], 200);   // 6 dB is 1.9953: 199.53 rounds to 200
     EXPECT_EQ(x[3], -200);
+}
+
+TEST(Chain, ParametricBand0AtZeroIsSilent) {
+    // The menu's PEQ1 Band 0 goes down to 0, and its help text says there may be no sound. At 1 the
+    // sound is the input again.
+    std::map<std::string, std::string> kv = {{"persist.sys.spk.peq", "1"}, {"persist.sys.spk.peq.b0", "0"}};
+    const std::vector<int16_t> in = {12000, -9000, -32768, 32767, 1, -1, 250, 31000};
+    const std::vector<int16_t> silence(in.size(), 0);
+    EqChain chain;
+    chain.load(snapOf(kv), 48000);
+    std::vector<int16_t> x = in;
+    chain.process(x.data(), x.size() / 2);
+    EXPECT_TRUE(x == silence);
+    kv["persist.sys.spk.peq.b0"] = "1";
+    chain.load(snapOf(kv), 48000);
+    x = in;
+    chain.process(x.data(), x.size() / 2);
+    EXPECT_TRUE(x == in);
+}
+
+TEST(Chain, AParametricBandChangedWhileSoundPlaysLeavesTheFilterAfterOneFrame) {
+    // Band 1 at 0.5 holds half of the last frame for the next one. Set back to 0, that half is still
+    // heard once (the state is kept, so there is no gap), and then the sound is the input.
+    std::map<std::string, std::string> kv = {{"persist.sys.spk.peq", "1"}, {"persist.sys.spk.peq.b1", "0.5"}};
+    const std::vector<int16_t> in = {12000, -9000, -32768, 32767, 1, -1, 250, 31000};
+    EqChain chain;
+    chain.load(snapOf(kv), 48000);
+    std::vector<int16_t> x = in;
+    chain.process(x.data(), x.size() / 2);
+    kv["persist.sys.spk.peq.b1"] = "0";
+    chain.load(snapOf(kv), 48000);
+    x = in;
+    chain.process(x.data(), x.size() / 2);
+    std::vector<int16_t> want = in;
+    want[0] = 12125;   // 12000 + 250 / 2
+    want[1] = 6500;    // -9000 + 31000 / 2
+    EXPECT_TRUE(x == want);
+}
+
+// The loudest sample of x.
+static int peakOf(const std::vector<int16_t>& x) {
+    int peak = 0;
+    for (const int16_t v : x) peak = std::max(peak, abs(static_cast<int>(v)));
+    return peak;
+}
+
+TEST(Chain, AThresholdAtZeroLeavesAlmostNoSound) {
+    // Bass Threshold and Mid Threshold go down to 0, and their help texts say there may be almost no
+    // sound: only a low-pass at about 40 Hz is left. The Mid Protector does it to what both channels
+    // share and leaves the rest alone. Raised again, the sound is the input again.
+    std::vector<int16_t> same, opposite;   // a 1 kHz square wave, alike in both channels, and not
+    for (int i = 0; i < 960; i++) {
+        const int16_t v = i % 48 < 24 ? 10000 : -10000;
+        same.push_back(v);
+        same.push_back(v);
+        opposite.push_back(v);
+        opposite.push_back(static_cast<int16_t>(-v));
+    }
+    for (const char* stage : {"persist.sys.spk.lbp", "persist.sys.spk.mp"}) {
+        const std::string thr = std::string(stage) + ".thr";
+        EqChain chain, other;
+        chain.load(snapOf({{stage, "1"}, {thr, "0"}}), 48000);
+        std::vector<int16_t> x = same;
+        chain.process(x.data(), x.size() / 2);
+        EXPECT_LT(peakOf(x), 2000) << stage;
+        chain.load(snapOf({{stage, "1"}, {thr, "0.85"}}), 48000);
+        x = same;
+        chain.process(x.data(), x.size() / 2);
+        EXPECT_TRUE(x == same) << stage;
+
+        other.load(snapOf({{stage, "1"}, {thr, "0"}}), 48000);
+        x = opposite;
+        other.process(x.data(), x.size() / 2);
+        if (thr == "persist.sys.spk.mp.thr") {
+            EXPECT_TRUE(x == opposite);
+        } else {
+            EXPECT_LT(peakOf(x), 2000);
+        }
+    }
 }
 
 // ---- The store watch ----------------------------------------------------------------------------
