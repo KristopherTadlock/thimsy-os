@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..cb00d500e5e 100644
+index fabc43cd0d8..c6bad7a1530 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -1,4 +1,8 @@
@@ -566,15 +566,16 @@ index fabc43cd0d8..cb00d500e5e 100644
   "IP Address": "Indirizzo IP",
   "IP Address Setting": "Impostazione indirizzo IP",
   "IPTV": "IPTV",
-@@ -810,6 +789,7 @@
+@@ -810,6 +789,8 @@
   "Internal Memory Card": "Scheda di Memoria Interna",
   "Internal memory card for PS/PS2 saved data.": "Scheda di memoria interna per i dati salvati PS/PS2.",
   "Internal storage": "Memoria interna",
 + "Internal storage failed. Changes made now are lost at restart.": "Errore della memoria interna. Le modifiche andranno perse al riavvio.",
++ "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Scheda o unità non utilizzabile: tabella delle partizioni errata. Copia i file su un computer, poi ripartiziona.",
   "Internet Browser": "Browser Internet",
   "Internet Browser Start Control": "Controllo Avvio Browser Internet",
   "Internet Connection": "Connessione Internet",
-@@ -819,7 +799,6 @@
+@@ -819,7 +800,6 @@
   "Internet Radio Playlist URL": "URL playlist Radio Internet",
   "Internet Search": "Ricerca Internet",
   "Internet connection settings have been completed.\n\nSave completed.": "Le impostazioni della connessione Internet sono state completate.\n\nSalvataggio completato.",
@@ -582,7 +583,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Invert Left Stick": "Inverti joystick sinistro",
   "Invert Right Stick": "Inverti joystick destro",
   "Invert the left analog stick axes.": "Inverti gli assi del joystick analogico sinistro.",
-@@ -836,10 +815,8 @@
+@@ -836,10 +816,8 @@
   "Kill All Apps": "Termina tutte le app",
   "Kill Background Apps": "Termina app in background",
   "Kill Packages": "Termina pacchetti",
@@ -593,7 +594,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "LED Brightness": "Luminosità LED",
   "LED Colour": "Colore LED",
   "Language": "Lingua",
-@@ -851,8 +828,6 @@
+@@ -851,8 +829,6 @@
   "Launch Type": "Tipo di avvio",
   "Launch args (am tokens)": "Argomenti di avvio (token am)",
   "Layer": "Livello",
@@ -602,7 +603,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Left Colour": "Colore sinistro",
   "Length": "Durata",
   "Level at which the bass limiter engages.": "Livello al quale si attiva il limitatore di bassi.",
-@@ -868,23 +843,14 @@
+@@ -868,23 +844,14 @@
   "Linear PCM": "Linear PCM",
   "List of Registered PS Vita Systems": "Elenco dei sistemi PS Vita registrati",
   "Live": "In diretta",
@@ -626,7 +627,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "London": "Londra",
   "Low-pass corner for the midrange protector (Hz).": "Frequenza di taglio passa-basso per la protezione dei medi (Hz).",
   "Luma Threshold": "Soglia luma",
-@@ -895,7 +861,7 @@
+@@ -895,7 +862,7 @@
   "Manage Bluetooth® Devices": "Gestisci Dispositivi Bluetooth®",
   "Manage Bluetooth® devices.": "Gestisci i dispositivi Bluetooth®.",
   "Manage apps from full Android Settings": "Gestisci le app dalle impostazioni complete di Android",
@@ -635,7 +636,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "Gestisce le schede di memoria interne per l'uso con software in formato PlayStation® e PlayStation®2.",
   "Manual": "Manuale",
   "Map the D-Pad to the analog stick.": "Mappa il D-Pad al joystick analogico.",
-@@ -908,7 +874,6 @@
+@@ -908,7 +875,6 @@
   "Memory Card Utility (PS/PS2)": "Utilità Scheda di Memoria (PS/PS2)",
   "Menu": "Menu",
   "Merge Controllers": "Unisci controller",
@@ -643,7 +644,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Microphone": "Microfono",
   "Microphone Level": "Livello microfono",
   "Mid Attack": "Attacco medi",
-@@ -941,7 +906,6 @@
+@@ -941,7 +907,6 @@
   "Never": "Mai",
   "New Playlist...": "Nuova playlist...",
   "New System": "Nuovo sistema",
@@ -651,7 +652,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Night": "Notte",
   "Nintendo DS": "Nintendo DS",
   "No": "No",
-@@ -952,15 +916,11 @@
+@@ -952,15 +917,11 @@
   "No Wi-Fi networks. Press X to rescan.": "Nessuna rete Wi-Fi trovata. Premi X per ripetere la scansione.",
   "No channels": "Nessun canale",
   "No chapters": "Nessun capitolo",
@@ -667,7 +668,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "No matches for \"": "Nessuna corrispondenza per \"",
   "No music folders added yet": "Nessuna cartella musicale aggiunta",
   "No networks found. Press Triangle to rescan.": "Nessuna rete trovata. Premi Triangle per ripetere la scansione.",
-@@ -986,7 +946,6 @@
+@@ -986,7 +947,6 @@
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.": "Ottiene la data e l'ora corrette automaticamente tramite Internet e le imposta nel tuo sistema.",
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.\n\nA network connection is required for this feature.": "Ottiene la data e l'ora corrette automaticamente tramite Internet e le imposta nel tuo sistema.\n\nÈ necessaria una connessione di rete per questa funzione.",
   "Off": "Off",
@@ -675,7 +676,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "On": "On",
   "Online Instruction Manuals": "Manuali di Istruzioni Online",
   "Open": "Apri",
-@@ -998,7 +957,6 @@
+@@ -998,7 +958,6 @@
   "Screen Calibration": "Calibrazione schermo",
   "Screen Orientation": "Orientamento schermo",
   "Original": "Originale",
@@ -683,7 +684,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Out Frames": "Fotogrammi in uscita",
   "Output Device": "Dispositivo di output",
   "Output gain applied after the equalizer.": "Guadagno di uscita applicato dopo l'equalizzatore.",
-@@ -1045,7 +1003,6 @@
+@@ -1045,7 +1004,6 @@
   "Paste Here": "Incolla qui",
   "Path": "Percorso",
   "Pattern": "Sequenza",
@@ -691,7 +692,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Performance": "Prestazioni",
   "Performance Mode": "Modalità prestazioni",
   "Permissions": "Autorizzazioni",
-@@ -1054,8 +1011,6 @@
+@@ -1054,8 +1012,6 @@
   "Photo": "Foto",
   "Photo Folders": "Cartelle foto",
   "Photo Gallery": "Galleria Foto",
@@ -700,7 +701,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Pick a trigger sensitivity": "Scegli una sensibilità del grilletto",
   "Pick the AXIS (e.g. a trigger)": "Scegli l'ASSE (es. un grilletto)",
   "Pin IME to Display": "Fissa IME al display",
-@@ -1080,8 +1035,7 @@
+@@ -1080,8 +1036,7 @@
   "Pop": "Pop",
   "Port Number": "Numero porta",
   "Port must be 1-65535": "La porta deve essere 1-65535",
@@ -710,7 +711,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Postgain (dB)": "Post-guadagno (dB)",
   "Power": "Alimentazione",
   "Power & Performance": "Alimentazione e prestazioni",
-@@ -1089,7 +1043,6 @@
+@@ -1089,7 +1044,6 @@
   "Power Off": "Spegni",
   "Power Save Settings": "Impostazioni Risparmio Energetico",
   "Power Saver": "Risparmio energetico",
@@ -718,7 +719,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Powersave": "Risparmio energetico",
   "Pre-FX Sampling": "Campionamento pre-effetti",
   "Preamp (dB)": "Pre-guadagno (dB)",
-@@ -1103,14 +1056,11 @@
+@@ -1103,14 +1057,11 @@
   "Press X or O to close": "Premi X o O per chiudere",
   "Press and hold the \"AOSS Button\" of the access point until the AOSS indicator starts blinking.\nIf you don't press the button within 2 minutes, the operation will be canceled.": "Premi e tieni premuto il \"Pulsante AOSS\" del punto di accesso finché l'indicatore AOSS non inizia a lampeggiare.\nSe non premi il pulsante entro 2 minuti, l'operazione verrà annullata.",
   "Press and hold the \"Rakuraku Start Button\" of the access point until the \"POWER\" LED blinks in [Green].\nIf you don't press the button within 1 minute, the operation will be canceled.": "Premi e tieni premuto il \"Pulsante Rakuraku Start\" del punto di accesso finche il LED \"POWER\" non lampeggia in [Verde].\nSe non premi il pulsante entro 1 minuto, l'operazione verra' annullata.",
@@ -733,7 +734,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Protect the midrange from distortion.": "Proteggi i medi dalla distorsione.",
   "Proxy Server": "Server proxy",
   "QS Blacklist": "Lista nera QS",
-@@ -1119,7 +1069,6 @@
+@@ -1119,7 +1070,6 @@
   "Quick Resume": "Ripresa veloce",
   "Quick Resuming...": "Ripresa veloce in corso...",
   "Quick Settings": "Impostazioni rapide",
@@ -741,7 +742,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "RGB Blue": "RGB blu",
   "RGB Full Range (HDMI)": "Intervallo Completo RGB (HDMI)",
   "RGB Green": "RGB verde",
-@@ -1129,7 +1078,6 @@
+@@ -1129,7 +1079,6 @@
   "Re-download art for games that have already been scraped.": "Riscarica le immagini per i giochi già elaborati.",
   "Reassign Controllers": "Riassegna controller",
   "Reboot": "Riavvia",
@@ -749,7 +750,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Receive Registration Request": "Ricevi richiesta di registrazione",
   "Recently Played": "Giocati di recente",
   "Reconnecting...": "Riconnessione in corso...",
-@@ -1146,7 +1094,7 @@
+@@ -1146,7 +1095,7 @@
   "Register Device": "Registra dispositivo",
   "Register New Device": "Registra nuovo dispositivo",
   "Register PlayStation®Vita": "Registra PlayStation®Vita",
@@ -758,7 +759,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "Registra un telecomando BD per l'uso con il sistema PS3\".\n\nPremi il pulsante START e il pulsante ENTER del telecomando BD che desideri registrare contemporaneamente e tieni premuto finche lo schermo non cambia.",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Registra un dispositivo (come un PS Vita o un sistema PSP\") da utilizzare per il remote play con questo sistema. Seleziona questa opzione per registrare un dispositivo per il remote play se lo utilizzi per la prima volta.\n\nInserisci il numero seguente sul dispositivo remoto:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Registra un dispositivo (come un PS Vita o un sistema PSP™) da utilizzare per il gioco remoto con questo sistema. Seleziona questa opzione per registrare un dispositivo per il gioco remoto se lo utilizzi per la prima volta.\n\nInserisci il seguente numero nel dispositivo remoto:\n\n12345678",
-@@ -1183,23 +1131,15 @@
+@@ -1183,23 +1132,15 @@
   "Resolution Scale": "Scala risoluzione",
   "Response Time": "Tempo di risposta",
   "Restart": "Riavvia",
@@ -784,7 +785,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "RetroArch & Emulation": "RetroArch ed emulazione",
   "RetroArch Back Button Override": "Sostituisci pulsante indietro RetroArch",
   "RetroArch Intent": "Intent RetroArch",
-@@ -1212,7 +1152,6 @@
+@@ -1212,7 +1153,6 @@
   "Rounded": "Arrotondato",
   "Run desktop applications in fullscreen.": "Esegui applicazioni desktop a schermo intero.",
   "SD: ": "SD: ",
@@ -792,7 +793,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "SSID": "SSID",
   "START": "START",
   "Safe Mode": "Modalita' provvisoria",
-@@ -1221,15 +1160,12 @@
+@@ -1221,15 +1161,12 @@
   "Sampling FPS": "FPS di campionamento",
   "Saturation": "Saturazione",
   "Saturation Boost": "Aumento saturazione",
@@ -809,7 +810,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Saves your game when you power off or restart, and resumes it automatically on the next boot.": "Salva la tua partita quando spegni o riavvii e la riprende automaticamente al successivo avvio.",
   "Scale the LED brightness together with the display brightness.": "Adatta la luminosità dei LED a quella del display.",
   "Scale with Brightness": "Adatta alla luminosità",
-@@ -1244,7 +1180,7 @@
+@@ -1244,7 +1181,7 @@
   "Scanning for devices...": "Scansione dei dispositivi in corso...",
   "Scanning...": "Scansione in corso...",
   "Scanning...\nPlease wait.": "Scansione in corso...\nAttendi.",
@@ -818,7 +819,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Scene Search": "Ricerca scena",
   "Scrape All Systems": "Elabora tutti i sistemi",
   "Scrape Region": "Regione scraper",
-@@ -1258,8 +1194,6 @@
+@@ -1258,8 +1195,6 @@
   "Screen Lock Sounds": "Suoni blocco schermo",
   "Screen Map": "Mappa schermo",
   "Screen Saver": "Salvaschermo",
@@ -827,7 +828,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Screen Timeout": "Timeout schermo",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "Password ScreenScraper",
-@@ -1271,7 +1205,6 @@
+@@ -1271,7 +1206,6 @@
   "Seam Follow Brightness": "Giunzione segue luminosità",
   "Search": "Ricerca",
   "Search Results": "Risultati della ricerca",
@@ -835,7 +836,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Search for Media Servers": "Cerca Server Multimediali",
   "Search the Internet": "Cerca su Internet",
   "Search the Internet.": "Cerca su Internet.",
-@@ -1290,6 +1223,7 @@
+@@ -1290,6 +1224,7 @@
   "Secondary Home Package": "Pacchetto home secondario",
   "Security": "Sicurezza",
   "Security Settings": "Impostazioni di Sicurezza",
@@ -843,7 +844,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Select": "Select",
   "Select All": "Seleziona tutto",
   "Select This Folder": "Seleziona questa cartella",
-@@ -1307,8 +1241,6 @@
+@@ -1307,8 +1242,6 @@
   "Select the operation mode of the network device.": "Seleziona la modalita' operativa del dispositivo di rete.",
   "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "Seleziona la modalita' operativa del dispositivo di rete.\nNella maggior parte dei casi, seleziona Rilevamento automatico.",
   "Select...": "Seleziona...",
@@ -852,7 +853,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Set": "Imposta",
   "Set Manually": "Imposta manualmente",
   "Set how far the stick must move to register as a D-Pad press.": "Imposta quanto il joystick deve muoversi per registrarsi come pressione del D-Pad.",
-@@ -1366,17 +1298,14 @@
+@@ -1366,17 +1299,14 @@
   "Sets whether or not to turn on this system automatically when a registered device is connected for remote play.": "Imposta se accendere automaticamente questo sistema quando un dispositivo registrato è collegato per il gioco remoto.",
   "Sets whether or not to use key tones in the menu.": "Imposta se utilizzare i toni dei tasti nel menu o meno.",
   "Sets whether or not to use the vibration function. This setting will be applied to all controllers that support the vibration function.": "Imposta se utilizzare la funzione vibrazione o meno. Questa impostazione verrà applicata a tutti i controller che supportano la funzione vibrazione.",
@@ -870,7 +871,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Show Touches": "Mostra tocchi",
   "Show scraped cover art in place of the generic game icon in the Game menu.": "Mostra le copertine recuperate al posto dell'icona generica del gioco nel menu Giochi.",
   "Show the IPTV live channel browser in the Video menu.": "Mostra il browser dei canali IPTV in diretta nel menu Video.",
-@@ -1388,18 +1317,15 @@
+@@ -1388,18 +1318,15 @@
   "Show visual feedback for taps on the screen.": "Mostra feedback visivo per i tocchi sullo schermo.",
   "Sidecar": "Sidecar",
   "Sigma": "Sigma",
@@ -889,7 +890,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Software Instruction Manuals": "Manuali di Istruzioni del Software",
   "Solid colour for the left LED zone when Split Colours is on.": "Colore fisso per la zona LED sinistra quando Colori divisi è attivo.",
   "Solid colour for the right LED zone when Split Colours is on.": "Colore fisso per la zona LED destra quando Colori divisi è attivo.",
-@@ -1433,7 +1359,6 @@
+@@ -1433,7 +1360,6 @@
   "Strength": "Intensità",
   "Strength of the crystalizer enhancement.": "Intensità del miglioramento del cristallizzatore.",
   "Strength of the stereo widening.": "Intensità dell'allargamento stereo.",
@@ -897,7 +898,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Subframe Cadence Min": "Cadenza minima subframe",
   "Subframe Enable": "Abilita subframe",
   "Subframe Phase Step": "Passo di fase subframe",
-@@ -1444,7 +1369,6 @@
+@@ -1444,7 +1370,6 @@
   "SurfaceView Only": "Solo SurfaceView",
   "Swap Displays": "Scambia display",
   "Swap IME": "Scambia IME",
@@ -905,7 +906,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Swap the A/B and X/Y face buttons.": "Scambia i pulsanti facciali A/B e X/Y.",
   "Switch the USB port between host and device mode for controllers.": "Cambia la porta USB tra modalita' host e dispositivo per i controller.",
   "System": "Sistema",
-@@ -1455,28 +1379,25 @@
+@@ -1455,28 +1380,25 @@
   "System Language": "Lingua Sistema",
   "System Name": "Nome Sistema",
   "System Settings": "Impostazioni Sistema",
@@ -937,7 +938,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "The solid LED colour used by the Solid effect.": "Il colore LED fisso usato dall'effetto Fisso.",
   "The system and devices connected via HDMI can operate each other.": "Il sistema e i dispositivi collegati tramite HDMI possono azionarsi a vicenda.",
   "The wallpaper has been set.": "Lo sfondo è stato impostato.",
-@@ -1492,9 +1413,6 @@
+@@ -1492,9 +1414,6 @@
   "There are no titles": "Non ci sono titoli",
   "This application requests no adjustable permissions.": "Questa applicazione non richiede autorizzazioni regolabili.",
   "This feature is not yet implemented.": "Questa funzione non e' ancora implementata.",
@@ -947,7 +948,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Time (HH:MM)": "Ora (HH:MM)",
   "Time Format": "Formato ora",
   "Time Zone": "Fuso orario",
-@@ -1505,7 +1423,7 @@
+@@ -1505,7 +1424,7 @@
   "Track": "Traccia",
   "Track No.": "N. traccia",
   "Tracks": "Tracce",
@@ -956,7 +957,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "Trasferisce i dati salvati su un sistema PS3\" a un altro sistema PS3\". Puoi utilizzare questa funzione quando sostituisci il sistema PS3\" che di solito utilizzi con un altro sistema PS3\".",
   "Transition Animation Scale": "Scala animazione transizione",
   "Triangle: Control Panel": "Triangle: Pannello di controllo",
-@@ -1513,7 +1431,9 @@
+@@ -1513,7 +1432,9 @@
   "Turn Bluetooth Off": "Spegni Bluetooth",
   "Turn Bluetooth On": "Accendi Bluetooth",
   "Turn Off System Automatically After Background Download": "Spegni Sistema Automaticamente Dopo Download in Background",
@@ -967,7 +968,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Turn on the power of the connected device.": "Accendi l'alimentazione del dispositivo collegato.",
   "Type": "Tipo",
   "UPnP": "UPnP",
-@@ -1521,6 +1441,8 @@
+@@ -1521,6 +1442,8 @@
   "USB Controller Switch": "Cambio controller USB",
   "USB Debugging": "Debug USB",
   "USB Headset": "Cuffia USB",
@@ -976,7 +977,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "Risparmio energia ultra basso",
   "Unavailable": "Non disponibile",
-@@ -1530,11 +1452,10 @@
+@@ -1530,11 +1453,10 @@
   "Unknown Album": "Album sconosciuto",
   "Unknown Artist": "Artista sconosciuto",
   "Unlocked": "Sbloccato",
@@ -989,7 +990,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Update via Internet": "Aggiorna tramite Internet",
   "Update via Storage Media": "Aggiorna tramite supporto di archiviazione",
   "Updated": "Aggiornato",
-@@ -1558,13 +1479,11 @@
+@@ -1558,13 +1480,11 @@
   "Video Output Settings": "Impostazioni uscita video",
   "Video Settings": "Impostazioni Video",
   "View": "Visualizza",
@@ -1003,7 +1004,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Virtual Device Name": "Nome dispositivo virtuale",
   "Voice Changer": "Cambiavoce",
   "Volume": "Volume",
-@@ -1590,7 +1509,9 @@
+@@ -1590,7 +1510,9 @@
   "Watch": "Guarda",
   "Wearable": "Indossabile",
   "White": "Bianco",
@@ -1013,7 +1014,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Widen the stereo image.": "Allarga l'immagine stereo.",
   "Widener Amount": "Quantità allargatore",
   "Widener Centre": "Centro allargatore",
-@@ -1602,7 +1523,10 @@
+@@ -1602,7 +1524,10 @@
   "Wired Connection": "Connessione cablata",
   "Wireless": "Wireless",
   "Wireless (Wi-Fi)": "Wireless (Wi-Fi)",
@@ -1024,7 +1025,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "Giallo",
   "Yes": "Sì",
-@@ -1616,17 +1540,15 @@
+@@ -1616,17 +1541,15 @@
   "filter": "filtro",
   "icons": "icone",
   "of": "di",
@@ -1044,7 +1045,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "1 day": "1 giorno",
   "1 hour": "1 ora",
   "Accept folders this device offers without asking.": "Accetta senza chiedere le cartelle offerte da questo dispositivo.",
-@@ -1644,6 +1566,7 @@
+@@ -1644,6 +1567,7 @@
   "Apply Limits on LAN": "Applica i limiti sulla LAN",
   "Auto Accept Folders": "Accetta cartelle automaticamente",
   "Choose a path for the folder first.": "Scegli prima un percorso per la cartella.",
@@ -1052,7 +1053,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "Cleaning": "Pulizia",
   "Completion": "Avanzamento",
   "Compression": "Compressione",
-@@ -1763,7 +1686,10 @@
+@@ -1763,7 +1687,10 @@
   "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "Questo ID dispositivo non è valido. È composto da 56 lettere e cifre, di solito in gruppi di 7.",
   "That is this device's own ID.": "Questo è l'ID di questo stesso dispositivo.",
   "The folder on this device. Cannot be changed once created.": "La cartella su questo dispositivo. Non può essere cambiata dopo la creazione.",
@@ -1064,7 +1065,7 @@ index fabc43cd0d8..cb00d500e5e 100644
   "This Device": "Questo dispositivo",
   "This build does not include the Syncthing service.": "Questa build non include il servizio Syncthing.",
   "Transferred": "Trasferito",
-@@ -1827,82 +1753,2121 @@
+@@ -1827,82 +1754,2121 @@
   "{1} devices": "{1} dispositivi",
   "{1}, {2} files": "{1}, {2} file",
   "Choose a folder on internal storage or on an SD card.": "Scegli una cartella nella memoria interna o su una scheda SD.",
@@ -3249,7 +3250,7 @@ index fabc43cd0d8..cb00d500e5e 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Il dispositivo non si è connesso.\nAccendilo con il suo pulsante e seleziona di nuovo Connetti.\nSe nel frattempo è stato messo in modalità di associazione, eliminalo qui e associalo di nuovo."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..55b4be80467 100644
+index 727476b8ab2..61faa562928 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -1,4 +1,8 @@
@@ -3802,15 +3803,16 @@ index 727476b8ab2..55b4be80467 100644
   "IP Address": "IP アドレス",
   "IP Address Setting": "IP アドレス設定",
   "IPTV": "IPTV",
-@@ -804,6 +789,7 @@
+@@ -804,6 +789,8 @@
   "Internal Memory Card": "内部メモリーカード",
   "Internal memory card for PS/PS2 saved data.": "PS/PS2 セーブデータ用内部メモリーカード。",
   "Internal storage": "内部ストレージ",
 + "Internal storage failed. Changes made now are lost at restart.": "内部ストレージの異常です。変更内容は再起動すると失われます。",
++ "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "カードかドライブを使えません：パーティション表が不正です。ファイルをPCに保存し、パーティションを再作成してください。",
   "Internet Browser": "インターネット ブラウザ",
   "Internet Browser Start Control": "インターネット ブラウザ起動制限",
   "Internet Connection": "インターネット接続",
-@@ -813,7 +799,6 @@
+@@ -813,7 +800,6 @@
   "Internet Radio Playlist URL": "インターネットラジオ プレイリスト URL",
   "Internet Search": "インターネット検索",
   "Internet connection settings have been completed.\n\nSave completed.": "インターネット接続設定が完了しました。\n\n保存が完了しました。",
@@ -3818,7 +3820,7 @@ index 727476b8ab2..55b4be80467 100644
   "Invert Left Stick": "左スティック反転",
   "Invert Right Stick": "右スティック反転",
   "Invert the left analog stick axes.": "左アナログスティック軸を反転します。",
-@@ -830,10 +815,8 @@
+@@ -830,10 +816,8 @@
   "Kill All Apps": "すべてのアプリを終了",
   "Kill Background Apps": "バックグラウンドアプリを終了",
   "Kill Packages": "パッケージを終了",
@@ -3829,7 +3831,7 @@ index 727476b8ab2..55b4be80467 100644
   "LED Brightness": "LED 輝度",
   "LED Colour": "LED カラー",
   "Language": "言語",
-@@ -845,8 +828,6 @@
+@@ -845,8 +829,6 @@
   "Launch Type": "起動タイプ",
   "Launch args (am tokens)": "起動引数(am トークン)",
   "Layer": "レイヤー",
@@ -3838,7 +3840,7 @@ index 727476b8ab2..55b4be80467 100644
   "Left Colour": "左のカラー",
   "Length": "長さ",
   "Level at which the bass limiter engages.": "低音リミッターが作動するレベル。",
-@@ -862,23 +843,14 @@
+@@ -862,23 +844,14 @@
   "Linear PCM": "リニアPCM",
   "List of Registered PS Vita Systems": "登録された PS Vita システムのリスト",
   "Live": "ライブ",
@@ -3862,7 +3864,7 @@ index 727476b8ab2..55b4be80467 100644
   "London": "ロンドン",
   "Low-pass corner for the midrange protector (Hz).": "中音プロテクターのローパスコーナー (Hz)。",
   "Luma Threshold": "輝度しきい値",
-@@ -889,7 +861,7 @@
+@@ -889,7 +862,7 @@
   "Manage Bluetooth® Devices": "Bluetooth® デバイスを管理",
   "Manage Bluetooth® devices.": "Bluetooth® デバイスを管理します。",
   "Manage apps from full Android Settings": "完全な Android 設定でアプリを管理します。",
@@ -3871,7 +3873,7 @@ index 727476b8ab2..55b4be80467 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "PlayStation® および PlayStation®2 形式のソフトウェアで使用する内部メモリーカードを管理します。",
   "Manual": "手動",
   "Map the D-Pad to the analog stick.": "十字キーをアナログスティックにマップします。",
-@@ -902,7 +874,6 @@
+@@ -902,7 +875,6 @@
   "Memory Card Utility (PS/PS2)": "メモリーカード ユーティリティ (PS/PS2)",
   "Menu": "メニュー",
   "Merge Controllers": "コントローラを統合",
@@ -3879,7 +3881,7 @@ index 727476b8ab2..55b4be80467 100644
   "Microphone": "マイク",
   "Microphone Level": "マイクレベル",
   "Mid Attack": "中音アタック",
-@@ -935,7 +906,6 @@
+@@ -935,7 +907,6 @@
   "Never": "なし",
   "New Playlist...": "新しいプレイリスト...",
   "New System": "新しいシステム",
@@ -3887,7 +3889,7 @@ index 727476b8ab2..55b4be80467 100644
   "Night": "夜",
   "Nintendo DS": "ニンテンドーDS",
   "No": "いいえ",
-@@ -946,15 +916,11 @@
+@@ -946,15 +917,11 @@
   "No Wi-Fi networks. Press X to rescan.": "Wi-Fi ネットワークが見つかりません。X を押して再スキャンしてください。",
   "No channels": "チャンネルがありません",
   "No chapters": "チャプターがありません",
@@ -3903,7 +3905,7 @@ index 727476b8ab2..55b4be80467 100644
   "No matches for \"": "一致するものがありません \"",
   "No music folders added yet": "音楽フォルダはまだ追加されていません",
   "No networks found. Press Triangle to rescan.": "ネットワークが見つかりません。Triangle を押して再スキャンしてください。",
-@@ -980,7 +946,6 @@
+@@ -980,7 +947,6 @@
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.": "インターネット経由で正しい日付と時刻を自動的に取得し、システムに設定します。",
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.\n\nA network connection is required for this feature.": "インターネット経由で正しい日付と時刻を自動的に取得し、システムに設定します。\n\nこの機能にはネットワーク接続が必要です。",
   "Off": "オフ",
@@ -3911,7 +3913,7 @@ index 727476b8ab2..55b4be80467 100644
   "On": "オン",
   "Online Instruction Manuals": "オンラインマニュアル",
   "Open": "開く",
-@@ -992,7 +957,6 @@
+@@ -992,7 +958,6 @@
   "Screen Calibration": "画面キャリブレーション",
   "Screen Orientation": "画面の向き",
   "Original": "オリジナル",
@@ -3919,7 +3921,7 @@ index 727476b8ab2..55b4be80467 100644
   "Out Frames": "アウトフレーム",
   "Output Device": "出力デバイス",
   "Output gain applied after the equalizer.": "イコライザーの後に適用する出力ゲイン。",
-@@ -1039,7 +1003,6 @@
+@@ -1039,7 +1004,6 @@
   "Paste Here": "ここに貼り付け",
   "Path": "パス",
   "Pattern": "パターン",
@@ -3927,7 +3929,7 @@ index 727476b8ab2..55b4be80467 100644
   "Performance": "パフォーマンス",
   "Performance Mode": "パフォーマンスモード",
   "Permissions": "権限",
-@@ -1048,8 +1011,6 @@
+@@ -1048,8 +1012,6 @@
   "Photo": "フォト",
   "Photo Folders": "写真フォルダ",
   "Photo Gallery": "フォト ギャラリー",
@@ -3936,7 +3938,7 @@ index 727476b8ab2..55b4be80467 100644
   "Pick a trigger sensitivity": "トリガー感度を選択",
   "Pick the AXIS (e.g. a trigger)": "軸を選択 (例: トリガー)",
   "Pin IME to Display": "IME をディスプレイに固定",
-@@ -1074,8 +1035,7 @@
+@@ -1074,8 +1036,7 @@
   "Pop": "ポップ",
   "Port Number": "ポート番号",
   "Port must be 1-65535": "ポートは 1-65535 である必要があります",
@@ -3946,7 +3948,7 @@ index 727476b8ab2..55b4be80467 100644
   "Postgain (dB)": "ポストゲイン (dB)",
   "Power": "電源",
   "Power & Performance": "電源とパフォーマンス",
-@@ -1083,7 +1043,6 @@
+@@ -1083,7 +1044,6 @@
   "Power Off": "電源オフ",
   "Power Save Settings": "省電力設定",
   "Power Saver": "省電力",
@@ -3954,7 +3956,7 @@ index 727476b8ab2..55b4be80467 100644
   "Powersave": "省電力",
   "Pre-FX Sampling": "エフェクト前サンプリング",
   "Preamp (dB)": "プリアンプ (dB)",
-@@ -1097,14 +1056,11 @@
+@@ -1097,14 +1057,11 @@
   "Press X or O to close": "X または O を押して閉じる",
   "Press and hold the \"AOSS Button\" of the access point until the AOSS indicator starts blinking.\nIf you don't press the button within 2 minutes, the operation will be canceled.": "アクセスポイントの「AOSS ボタン」を AOSS インジケーターが点滅し始めるまで押し続けてください。\n2 分以内にボタンを押さない場合、操作はキャンセルされます。",
   "Press and hold the \"Rakuraku Start Button\" of the access point until the \"POWER\" LED blinks in [Green].\nIf you don't press the button within 1 minute, the operation will be canceled.": "アクセスポイントの「らくらくスタートボタン」を「POWER」LED が[緑]で点滅するまで押し続けてください。\n1 分以内にボタンを押さない場合、操作はキャンセルされます。",
@@ -3969,7 +3971,7 @@ index 727476b8ab2..55b4be80467 100644
   "Protect the midrange from distortion.": "中音域を歪みから保護します。",
   "Proxy Server": "プロキシサーバー",
   "QS Blacklist": "QS ブラックリスト",
-@@ -1113,7 +1069,6 @@
+@@ -1113,7 +1070,6 @@
   "Quick Resume": "クイックレジューム",
   "Quick Resuming...": "クイックレジューム中...",
   "Quick Settings": "クイック設定",
@@ -3977,7 +3979,7 @@ index 727476b8ab2..55b4be80467 100644
   "RGB Blue": "RGB 青",
   "RGB Full Range (HDMI)": "RGB フルレンジ (HDMI)",
   "RGB Green": "RGB 緑",
-@@ -1123,7 +1078,6 @@
+@@ -1123,7 +1079,6 @@
   "Re-download art for games that have already been scraped.": "すでにスクレイプ済みのゲームのアートを再ダウンロードします。",
   "Reassign Controllers": "コントローラを再割り当て",
   "Reboot": "再起動",
@@ -3985,7 +3987,7 @@ index 727476b8ab2..55b4be80467 100644
   "Receive Registration Request": "登録リクエストを受信",
   "Recently Played": "最近プレイ",
   "Reconnecting...": "再接続中...",
-@@ -1140,7 +1094,7 @@
+@@ -1140,7 +1095,7 @@
   "Register Device": "デバイスを登録",
   "Register New Device": "新しいデバイスを登録",
   "Register PlayStation®Vita": "PlayStation®Vita を登録",
@@ -3994,7 +3996,7 @@ index 727476b8ab2..55b4be80467 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "PS3 システムで使用する BD リモコンを登録します。\n\n登録する BD リモコンの START ボタンと ENTER ボタンを同時に押して、画面が変わるまで押し続けてください。",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "このシステムでリモートプレイに使用するデバイス(PS Vita や PSP システムなど)を登録します。初めてリモートプレイに使用する場合は、このオプションを選択してデバイスを登録してください。\n\nリモートデバイスに次の番号を入力してください:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "このシステムでリモートプレイに使用するデバイス (PS Vita や PSP™ システムなど) を登録します。初めてデバイスを使用する場合は、このオプションを選択してリモートプレイ用のデバイスを登録します。\n\nリモートデバイスで以下の番号を入力してください:\n\n12345678",
-@@ -1177,23 +1131,15 @@
+@@ -1177,23 +1132,15 @@
   "Resolution Scale": "解像度スケール",
   "Response Time": "応答速度",
   "Restart": "再起動",
@@ -4020,7 +4022,7 @@ index 727476b8ab2..55b4be80467 100644
   "RetroArch & Emulation": "RetroArch とエミュレーション",
   "RetroArch Back Button Override": "RetroArch 戻るボタンオーバーライド",
   "RetroArch Intent": "RetroArch インテント",
-@@ -1206,7 +1152,6 @@
+@@ -1206,7 +1153,6 @@
   "Rounded": "丸ゴシック",
   "Run desktop applications in fullscreen.": "デスクトップアプリケーションをフルスクリーンで実行します。",
   "SD: ": "SD: ",
@@ -4028,7 +4030,7 @@ index 727476b8ab2..55b4be80467 100644
   "SSID": "SSID",
   "START": "START",
   "Safe Mode": "セーフモード",
-@@ -1215,15 +1160,12 @@
+@@ -1215,15 +1161,12 @@
   "Sampling FPS": "サンプリング FPS",
   "Saturation": "彩度",
   "Saturation Boost": "彩度ブースト",
@@ -4045,7 +4047,7 @@ index 727476b8ab2..55b4be80467 100644
   "Saves your game when you power off or restart, and resumes it automatically on the next boot.": "電源を切るか再起動するときにゲームを保存し、次回の起動時に自動的に再開します。",
   "Scale the LED brightness together with the display brightness.": "LED の明るさをディスプレイの明るさに合わせて調整します。",
   "Scale with Brightness": "明るさに合わせて調整",
-@@ -1238,7 +1180,7 @@
+@@ -1238,7 +1181,7 @@
   "Scanning for devices...": "デバイスをスキャン中...",
   "Scanning...": "スキャン中...",
   "Scanning...\nPlease wait.": "スキャン中...\nお待ちください。",
@@ -4054,7 +4056,7 @@ index 727476b8ab2..55b4be80467 100644
   "Scene Search": "シーンサーチ",
   "Scrape All Systems": "すべてのシステムをスクレイプ",
   "Scrape Region": "スクレイプ地域",
-@@ -1252,8 +1194,6 @@
+@@ -1252,8 +1195,6 @@
   "Screen Lock Sounds": "画面ロック音",
   "Screen Map": "スクリーンマップ",
   "Screen Saver": "スクリーンセーバー",
@@ -4063,7 +4065,7 @@ index 727476b8ab2..55b4be80467 100644
   "Screen Timeout": "スクリーンタイムアウト",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "ScreenScraper パスワード",
-@@ -1265,7 +1205,6 @@
+@@ -1265,7 +1206,6 @@
   "Seam Follow Brightness": "シーム輝度追従",
   "Search": "検索",
   "Search Results": "検索結果",
@@ -4071,7 +4073,7 @@ index 727476b8ab2..55b4be80467 100644
   "Search for Media Servers": "メディア サーバーを検索",
   "Search the Internet": "インターネットで検索",
   "Search the Internet.": "インターネットを検索します。",
-@@ -1284,6 +1223,7 @@
+@@ -1284,6 +1224,7 @@
   "Secondary Home Package": "セカンダリホームパッケージ",
   "Security": "セキュリティ",
   "Security Settings": "セキュリティ設定",
@@ -4079,7 +4081,7 @@ index 727476b8ab2..55b4be80467 100644
   "Select": "選択",
   "Select All": "すべて選択",
   "Select This Folder": "このフォルダを選択",
-@@ -1301,8 +1241,6 @@
+@@ -1301,8 +1242,6 @@
   "Select the operation mode of the network device.": "ネットワークデバイスの動作モードを選択してください。",
   "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "ネットワークデバイスの動作モードを選択してください。\nほとんどの場合、自動検出を選択してください。",
   "Select...": "選択...",
@@ -4088,7 +4090,7 @@ index 727476b8ab2..55b4be80467 100644
   "Set": "設定",
   "Set Manually": "手動で設定",
   "Set how far the stick must move to register as a D-Pad press.": "十字キー押下として認識されるまでスティックを動かす距離を設定します。",
-@@ -1360,17 +1298,14 @@
+@@ -1360,17 +1299,14 @@
   "Sets whether or not to turn on this system automatically when a registered device is connected for remote play.": "リモートプレイ用に登録されたデバイスが接続されたときに、このシステムを自動的にオンにするかどうかを設定します。",
   "Sets whether or not to use key tones in the menu.": "メニューでキートーンを使用するかどうかを設定します。",
   "Sets whether or not to use the vibration function. This setting will be applied to all controllers that support the vibration function.": "バイブレーション機能を使用するかどうかを設定します。この設定は、バイブレーション機能をサポートするすべてのコントローラに適用されます。",
@@ -4106,7 +4108,7 @@ index 727476b8ab2..55b4be80467 100644
   "Show Touches": "タッチを表示",
   "Show scraped cover art in place of the generic game icon in the Game menu.": "ゲームメニューで汎用のゲームアイコンの代わりにスクレイプしたカバーアートを表示します。",
   "Show the IPTV live channel browser in the Video menu.": "ビデオメニューに IPTV ライブチャンネルブラウザを表示します。",
-@@ -1382,18 +1317,15 @@
+@@ -1382,18 +1318,15 @@
   "Show visual feedback for taps on the screen.": "画面上のタップの視覚的フィードバックを表示します。",
   "Sidecar": "サイドカー",
   "Sigma": "シグマ",
@@ -4125,7 +4127,7 @@ index 727476b8ab2..55b4be80467 100644
   "Software Instruction Manuals": "ソフトウェア取扱説明書",
   "Solid colour for the left LED zone when Split Colours is on.": "カラー分割がオンのときの左 LED ゾーンの単色。",
   "Solid colour for the right LED zone when Split Colours is on.": "カラー分割がオンのときの右 LED ゾーンの単色。",
-@@ -1427,7 +1359,6 @@
+@@ -1427,7 +1360,6 @@
   "Strength": "強度",
   "Strength of the crystalizer enhancement.": "クリスタライザー拡張の強さ。",
   "Strength of the stereo widening.": "ステレオ拡張の強さ。",
@@ -4133,7 +4135,7 @@ index 727476b8ab2..55b4be80467 100644
   "Subframe Cadence Min": "サブフレームケイデンス最小",
   "Subframe Enable": "サブフレーム有効化",
   "Subframe Phase Step": "サブフレーム位相ステップ",
-@@ -1438,7 +1369,6 @@
+@@ -1438,7 +1370,6 @@
   "SurfaceView Only": "SurfaceView のみ",
   "Swap Displays": "ディスプレイを入れ替え",
   "Swap IME": "IME を入れ替え",
@@ -4141,7 +4143,7 @@ index 727476b8ab2..55b4be80467 100644
   "Swap the A/B and X/Y face buttons.": "A/B と X/Y ボタンを入れ替えます。",
   "Switch the USB port between host and device mode for controllers.": "コントローラの USB ポートをホストモードとデバイスモード間で切り替えます。",
   "System": "システム",
-@@ -1449,28 +1379,25 @@
+@@ -1449,28 +1380,25 @@
   "System Language": "システム言語",
   "System Name": "システム名",
   "System Settings": "システム設定",
@@ -4173,7 +4175,7 @@ index 727476b8ab2..55b4be80467 100644
   "The solid LED colour used by the Solid effect.": "単色効果で使用する LED の単色。",
   "The system and devices connected via HDMI can operate each other.": "システムと HDMI 経由で接続されたデバイスは相互に動作できます。",
   "The wallpaper has been set.": "壁紙を設定しました。",
-@@ -1486,9 +1413,6 @@
+@@ -1486,9 +1414,6 @@
   "There are no titles": "タイトルがありません",
   "This application requests no adjustable permissions.": "このアプリケーションは調整可能な権限を要求していません。",
   "This feature is not yet implemented.": "この機能はまだ実装されていません。",
@@ -4183,7 +4185,7 @@ index 727476b8ab2..55b4be80467 100644
   "Time (HH:MM)": "時刻(HH:MM)",
   "Time Format": "時刻フォーマット",
   "Time Zone": "タイムゾーン",
-@@ -1499,7 +1423,7 @@
+@@ -1499,7 +1424,7 @@
   "Track": "トラック",
   "Track No.": "トラック番号",
   "Tracks": "トラック",
@@ -4192,7 +4194,7 @@ index 727476b8ab2..55b4be80467 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "ある PS3 システムに保存されたデータを別の PS3 システムに転送します。通常使用している PS3 システムを別の PS3 システムに置き換えるときにこの機能を使用できます。",
   "Transition Animation Scale": "遷移アニメーションスケール",
   "Triangle: Control Panel": "Triangle: コントロールパネル",
-@@ -1507,7 +1431,9 @@
+@@ -1507,7 +1432,9 @@
   "Turn Bluetooth Off": "Bluetooth をオフ",
   "Turn Bluetooth On": "Bluetooth をオン",
   "Turn Off System Automatically After Background Download": "バックグラウンドダウンロード後にシステムを自動的にオフにする",
@@ -4203,7 +4205,7 @@ index 727476b8ab2..55b4be80467 100644
   "Turn on the power of the connected device.": "接続されたデバイスの電源をオンにしてください。",
   "Type": "タイプ",
   "UPnP": "UPnP",
-@@ -1515,6 +1441,8 @@
+@@ -1515,6 +1442,8 @@
   "USB Controller Switch": "USB コントローラスイッチ",
   "USB Debugging": "USB デバッグ",
   "USB Headset": "USB ヘッドセット",
@@ -4212,7 +4214,7 @@ index 727476b8ab2..55b4be80467 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "ウルトラ省電力",
   "Unavailable": "利用不可",
-@@ -1524,11 +1452,10 @@
+@@ -1524,11 +1453,10 @@
   "Unknown Album": "不明なアルバム",
   "Unknown Artist": "不明なアーティスト",
   "Unlocked": "解除済み",
@@ -4225,7 +4227,7 @@ index 727476b8ab2..55b4be80467 100644
   "Update via Internet": "インターネット経由で更新",
   "Update via Storage Media": "ストレージメディア経由で更新",
   "Updated": "更新日",
-@@ -1552,7 +1479,6 @@
+@@ -1552,7 +1480,6 @@
   "Video Output Settings": "ビデオ出力設定",
   "Video Settings": "ビデオ設定",
   "View": "表示",
@@ -4233,7 +4235,7 @@ index 727476b8ab2..55b4be80467 100644
   "View Mode (PSP Remasters)": "表示モード (PSP リマスター)",
   "View Web pages on the Internet.": "インターネット上の Web ページを表示します。",
   "View the online instruction manuals.\nThe latest version of the manual will be available.": "オンライン取扱説明書を表示します。\nマニュアルの最新バージョンがご利用いただけます。",
-@@ -1583,7 +1509,9 @@
+@@ -1583,7 +1510,9 @@
   "Watch": "視聴",
   "Wearable": "ウェアラブル",
   "White": "白",
@@ -4243,7 +4245,7 @@ index 727476b8ab2..55b4be80467 100644
   "Widen the stereo image.": "ステレオイメージを拡張します。",
   "Widener Amount": "ワイドナー量",
   "Widener Centre": "ワイドナー中心",
-@@ -1595,7 +1523,10 @@
+@@ -1595,7 +1524,10 @@
   "Wired Connection": "有線接続",
   "Wireless": "ワイヤレス",
   "Wireless (Wi-Fi)": "無線 (Wi-Fi)",
@@ -4254,7 +4256,7 @@ index 727476b8ab2..55b4be80467 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "黄色",
   "Yes": "はい",
-@@ -1609,17 +1540,15 @@
+@@ -1609,17 +1541,15 @@
   "filter": "フィルター",
   "icons": "アイコン",
   "of": "/",
@@ -4274,7 +4276,7 @@ index 727476b8ab2..55b4be80467 100644
   "1 day": "1日",
   "1 hour": "1時間",
   "Accept folders this device offers without asking.": "このデバイスが提供するフォルダーを確認なしで受け入れます。",
-@@ -1637,6 +1566,7 @@
+@@ -1637,6 +1567,7 @@
   "Apply Limits on LAN": "LAN でも制限を適用",
   "Auto Accept Folders": "フォルダーを自動的に受け入れる",
   "Choose a path for the folder first.": "先にフォルダーのパスを選んでください。",
@@ -4282,7 +4284,7 @@ index 727476b8ab2..55b4be80467 100644
   "Cleaning": "クリーンアップ中",
   "Completion": "完了率",
   "Compression": "圧縮",
-@@ -1756,7 +1686,10 @@
+@@ -1756,7 +1687,10 @@
   "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "有効なデバイス ID ではありません。56 文字の英数字で、通常 7 文字ずつ区切って表示されます。",
   "That is this device's own ID.": "それはこのデバイス自身の ID です。",
   "The folder on this device. Cannot be changed once created.": "このデバイス上のフォルダー。作成後は変更できません。",
@@ -4294,7 +4296,7 @@ index 727476b8ab2..55b4be80467 100644
   "This Device": "このデバイス",
   "This build does not include the Syncthing service.": "このビルドには Syncthing サービスが含まれていません。",
   "Transferred": "転送量",
-@@ -1820,82 +1753,2121 @@
+@@ -1820,82 +1754,2121 @@
   "{1} devices": "{1} 台のデバイス",
   "{1}, {2} files": "{1}、{2} ファイル",
   "Choose a folder on internal storage or on an SD card.": "内部ストレージまたは SD カード上のフォルダーを選んでください。",
@@ -6479,7 +6481,7 @@ index 727476b8ab2..55b4be80467 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "デバイスは接続されませんでした。\nデバイス本体のボタンで電源を入れて、もう一度「接続」を選択してください。\nその後ペアリングモードにした場合は、ここで削除してからもう一度ペアリングしてください。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..7ba01cfec68 100644
+index 88e9a1716f1..26e05eb7b1d 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -1,4 +1,8 @@
@@ -7032,15 +7034,16 @@ index 88e9a1716f1..7ba01cfec68 100644
   "IP Address": "IP 주소",
   "IP Address Setting": "IP 주소 설정",
   "IPTV": "IPTV",
-@@ -804,6 +789,7 @@
+@@ -804,6 +789,8 @@
   "Internal Memory Card": "내부 메모리 카드",
   "Internal memory card for PS/PS2 saved data.": "PS/PS2 저장 데이터용 내부 메모리 카드입니다.",
   "Internal storage": "내부 저장소",
 + "Internal storage failed. Changes made now are lost at restart.": "내부 저장소 오류입니다. 지금 변경한 내용은 다시 시작하면 사라집니다.",
++ "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "카드나 드라이브를 쓸 수 없습니다: 파티션 테이블 오류. 파일을 컴퓨터에 복사한 뒤 파티션을 다시 만드세요.",
   "Internet Browser": "인터넷 브라우저",
   "Internet Browser Start Control": "인터넷 브라우저 시작 제어",
   "Internet Connection": "인터넷 연결",
-@@ -813,7 +799,6 @@
+@@ -813,7 +800,6 @@
   "Internet Radio Playlist URL": "인터넷 라디오 재생 목록 URL",
   "Internet Search": "인터넷 검색",
   "Internet connection settings have been completed.\n\nSave completed.": "인터넷 연결 설정이 완료되었습니다.\n\n저장이 완료되었습니다.",
@@ -7048,7 +7051,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Invert Left Stick": "왼쪽 스틱 반전",
   "Invert Right Stick": "오른쪽 스틱 반전",
   "Invert the left analog stick axes.": "왼쪽 아날로그 스틱 축을 반전합니다.",
-@@ -830,10 +815,8 @@
+@@ -830,10 +816,8 @@
   "Kill All Apps": "모든 앱 종료",
   "Kill Background Apps": "백그라운드 앱 종료",
   "Kill Packages": "패키지 종료",
@@ -7059,7 +7062,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "LED Brightness": "LED 밝기",
   "LED Colour": "LED 색상",
   "Language": "언어",
-@@ -845,8 +828,6 @@
+@@ -845,8 +829,6 @@
   "Launch Type": "시작 유형",
   "Launch args (am tokens)": "시작 인자 (am 토큰)",
   "Layer": "레이어",
@@ -7068,7 +7071,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Left Colour": "왼쪽 색상",
   "Length": "길이",
   "Level at which the bass limiter engages.": "베이스 리미터가 작동하는 레벨입니다.",
-@@ -862,23 +843,14 @@
+@@ -862,23 +844,14 @@
   "Linear PCM": "Linear PCM",
   "List of Registered PS Vita Systems": "등록된 PS Vita 시스템 목록",
   "Live": "라이브",
@@ -7092,7 +7095,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "London": "London",
   "Low-pass corner for the midrange protector (Hz).": "중역 보호기의 로우패스 코너 (Hz).",
   "Luma Threshold": "휘도 임계값",
-@@ -889,7 +861,7 @@
+@@ -889,7 +862,7 @@
   "Manage Bluetooth® Devices": "Bluetooth® 기기 관리",
   "Manage Bluetooth® devices.": "Bluetooth® 기기를 관리합니다.",
   "Manage apps from full Android Settings": "전체 Android 설정에서 앱 관리",
@@ -7101,7 +7104,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "PlayStation® 및 PlayStation®2 형식 소프트웨어 사용을 위한 내부 메모리 카드를 관리합니다.",
   "Manual": "수동",
   "Map the D-Pad to the analog stick.": "D-Pad를 아날로그 스틱으로 매핑합니다.",
-@@ -902,7 +874,6 @@
+@@ -902,7 +875,6 @@
   "Memory Card Utility (PS/PS2)": "메모리 카드 유틸리티 (PS/PS2)",
   "Menu": "메뉴",
   "Merge Controllers": "컨트롤러 병합",
@@ -7109,7 +7112,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Microphone": "마이크",
   "Microphone Level": "마이크 레벨",
   "Mid Attack": "중역 어택",
-@@ -935,7 +906,6 @@
+@@ -935,7 +907,6 @@
   "Never": "안 함",
   "New Playlist...": "새 재생 목록...",
   "New System": "새 시스템",
@@ -7117,7 +7120,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Night": "밤",
   "Nintendo DS": "Nintendo DS",
   "No": "아니요",
-@@ -946,15 +916,11 @@
+@@ -946,15 +917,11 @@
   "No Wi-Fi networks. Press X to rescan.": "Wi-Fi 네트워크가 없습니다. 다시 스캔하려면 X를 누르세요.",
   "No channels": "채널 없음",
   "No chapters": "챕터 없음",
@@ -7133,7 +7136,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "No matches for \"": "일치하는 항목 없음 \"",
   "No music folders added yet": "아직 추가된 음악 폴더가 없습니다",
   "No networks found. Press Triangle to rescan.": "네트워크를 찾을 수 없습니다. 다시 스캔하려면 Triangle을 누르세요.",
-@@ -980,7 +946,6 @@
+@@ -980,7 +947,6 @@
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.": "인터넷을 통해 정확한 날짜와 시간을 자동으로 얻은 후 시스템에 설정합니다.",
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.\n\nA network connection is required for this feature.": "인터넷을 통해 정확한 날짜와 시간을 자동으로 얻은 후 시스템에 설정합니다.\n\n이 기능에는 네트워크 연결이 필요합니다.",
   "Off": "끄기",
@@ -7141,7 +7144,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "On": "켜기",
   "Online Instruction Manuals": "온라인 사용 설명서",
   "Open": "열기",
-@@ -992,7 +957,6 @@
+@@ -992,7 +958,6 @@
   "Screen Calibration": "화면 보정",
   "Screen Orientation": "화면 방향",
   "Original": "원본",
@@ -7149,7 +7152,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Out Frames": "아웃 프레임",
   "Output Device": "출력 장치",
   "Output gain applied after the equalizer.": "이퀄라이저 이후에 적용되는 출력 게인입니다.",
-@@ -1039,7 +1003,6 @@
+@@ -1039,7 +1004,6 @@
   "Paste Here": "여기에 붙여넣기",
   "Path": "경로",
   "Pattern": "패턴",
@@ -7157,7 +7160,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Performance": "성능",
   "Performance Mode": "성능 모드",
   "Permissions": "권한",
-@@ -1048,8 +1011,6 @@
+@@ -1048,8 +1012,6 @@
   "Photo": "사진",
   "Photo Folders": "사진 폴더",
   "Photo Gallery": "사진 갤러리",
@@ -7166,7 +7169,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Pick a trigger sensitivity": "트리거 감도를 선택하세요",
   "Pick the AXIS (e.g. a trigger)": "축을 선택하세요 (예: 트리거)",
   "Pin IME to Display": "IME를 디스플레이에 고정",
-@@ -1074,8 +1035,7 @@
+@@ -1074,8 +1036,7 @@
   "Pop": "팝",
   "Port Number": "포트 번호",
   "Port must be 1-65535": "포트는 1-65535여야 합니다",
@@ -7176,7 +7179,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Postgain (dB)": "포스트 게인 (dB)",
   "Power": "전원",
   "Power & Performance": "전원 & 성능",
-@@ -1083,7 +1043,6 @@
+@@ -1083,7 +1044,6 @@
   "Power Off": "전원 끄기",
   "Power Save Settings": "절전 설정",
   "Power Saver": "절전",
@@ -7184,7 +7187,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Powersave": "절전",
   "Pre-FX Sampling": "FX 이전 샘플링",
   "Preamp (dB)": "프리앰프 (dB)",
-@@ -1097,14 +1056,11 @@
+@@ -1097,14 +1057,11 @@
   "Press X or O to close": "닫으려면 X 또는 O를 누르세요",
   "Press and hold the \"AOSS Button\" of the access point until the AOSS indicator starts blinking.\nIf you don't press the button within 2 minutes, the operation will be canceled.": "AOSS 표시기가 깜박이기 시작할 때까지 액세스 포인트의 \"AOSS 버튼\"을 길게 누르세요.\n2분 이내에 버튼을 누르지 않으면 작업이 취소됩니다.",
   "Press and hold the \"Rakuraku Start Button\" of the access point until the \"POWER\" LED blinks in [Green].\nIf you don't press the button within 1 minute, the operation will be canceled.": "\"POWER\" LED가 [녹색]으로 깜박이기 시작할 때까지 액세스 포인트의 \"Rakuraku Start Button\"을 길게 누르세요.\n1분 이내에 버튼을 누르지 않으면 작업이 취소됩니다.",
@@ -7199,7 +7202,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Protect the midrange from distortion.": "중역을 왜곡으로부터 보호합니다.",
   "Proxy Server": "프록시 서버",
   "QS Blacklist": "QS 블랙리스트",
-@@ -1113,7 +1069,6 @@
+@@ -1113,7 +1070,6 @@
   "Quick Resume": "빠른 재개",
   "Quick Resuming...": "빠른 재개 중...",
   "Quick Settings": "빠른 설정",
@@ -7207,7 +7210,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "RGB Blue": "RGB 파란색",
   "RGB Full Range (HDMI)": "RGB 풀 레인지 (HDMI)",
   "RGB Green": "RGB 녹색",
-@@ -1123,7 +1078,6 @@
+@@ -1123,7 +1079,6 @@
   "Re-download art for games that have already been scraped.": "이미 스크랩된 게임의 아트를 다시 다운로드합니다.",
   "Reassign Controllers": "컨트롤러 다시 할당",
   "Reboot": "재부팅",
@@ -7215,7 +7218,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Receive Registration Request": "등록 요청 수신",
   "Recently Played": "최근 플레이",
   "Reconnecting...": "재연결 중...",
-@@ -1140,7 +1094,7 @@
+@@ -1140,7 +1095,7 @@
   "Register Device": "기기 등록",
   "Register New Device": "새 기기 등록",
   "Register PlayStation®Vita": "PlayStation®Vita 등록",
@@ -7224,7 +7227,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "PS3\" 시스템에서 사용할 BD 리모컨을 등록합니다.\n\n등록하려는 BD 리모컨의 START 버튼과 ENTER 버튼을 동시에 누르고 화면이 변할 때까지 누르고 있으세요.",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "이 시스템에서 리모트 플레이에 사용할 기기 (예: PS Vita 또는 PSP\" 시스템)를 등록하세요. 처음 사용하는 경우 이 옵션을 선택하여 리모트 플레이 기기를 등록하세요.\n\n원격 기기에 다음 번호를 입력하세요:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "이 시스템에서 리모트 플레이에 사용할 기기 (예: PS Vita 또는 PSP™ 시스템)를 등록하세요. 처음 사용하는 경우 이 옵션을 선택하여 리모트 플레이 기기를 등록하세요.\n\n원격 기기에 다음 번호를 입력하세요:\n\n12345678",
-@@ -1177,23 +1131,15 @@
+@@ -1177,23 +1132,15 @@
   "Resolution Scale": "해상도 배율",
   "Response Time": "응답 시간",
   "Restart": "다시 시작",
@@ -7250,7 +7253,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "RetroArch & Emulation": "RetroArch & 에뮬레이션",
   "RetroArch Back Button Override": "RetroArch 뒤로 가기 버튼 재정의",
   "RetroArch Intent": "RetroArch 인텐트",
-@@ -1206,7 +1152,6 @@
+@@ -1206,7 +1153,6 @@
   "Rounded": "둥근",
   "Run desktop applications in fullscreen.": "데스크톱 응용 프로그램을 전체 화면으로 실행합니다.",
   "SD: ": "SD: ",
@@ -7258,7 +7261,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "SSID": "SSID",
   "START": "START",
   "Safe Mode": "안전 모드",
-@@ -1215,15 +1160,12 @@
+@@ -1215,15 +1161,12 @@
   "Sampling FPS": "샘플링 FPS",
   "Saturation": "채도",
   "Saturation Boost": "채도 부스트",
@@ -7275,7 +7278,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Saves your game when you power off or restart, and resumes it automatically on the next boot.": "전원을 끄거나 다시 시작할 때 게임을 저장하고 다음 부팅 시 자동으로 이어서 진행합니다.",
   "Scale the LED brightness together with the display brightness.": "LED 밝기를 디스플레이 밝기와 함께 조절합니다.",
   "Scale with Brightness": "밝기에 따라 조절",
-@@ -1238,7 +1180,7 @@
+@@ -1238,7 +1181,7 @@
   "Scanning for devices...": "기기 검색 중...",
   "Scanning...": "스캔 중...",
   "Scanning...\nPlease wait.": "스캔 중입니다...\n잠시 기다려주세요.",
@@ -7284,7 +7287,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Scene Search": "장면 검색",
   "Scrape All Systems": "모든 시스템 스크랩",
   "Scrape Region": "스크랩 지역",
-@@ -1252,8 +1194,6 @@
+@@ -1252,8 +1195,6 @@
   "Screen Lock Sounds": "화면 잠금 소리",
   "Screen Map": "화면 매핑",
   "Screen Saver": "스크린 세이버",
@@ -7293,7 +7296,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Screen Timeout": "화면 시간 제한",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "ScreenScraper 비밀번호",
-@@ -1265,7 +1205,6 @@
+@@ -1265,7 +1206,6 @@
   "Seam Follow Brightness": "이음매 추적 밝기",
   "Search": "검색",
   "Search Results": "검색 결과",
@@ -7301,7 +7304,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Search for Media Servers": "미디어 서버 검색",
   "Search the Internet": "인터넷 검색",
   "Search the Internet.": "인터넷을 검색하세요.",
-@@ -1284,6 +1223,7 @@
+@@ -1284,6 +1224,7 @@
   "Secondary Home Package": "보조 홈 패키지",
   "Security": "보안",
   "Security Settings": "보안 설정",
@@ -7309,7 +7312,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Select": "선택",
   "Select All": "모두 선택",
   "Select This Folder": "이 폴더 선택",
-@@ -1301,8 +1241,6 @@
+@@ -1301,8 +1242,6 @@
   "Select the operation mode of the network device.": "네트워크 장치의 작동 모드를 선택하세요.",
   "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "네트워크 장치의 작동 모드를 선택하세요.\n대부분의 경우 자동 감지를 선택하세요.",
   "Select...": "선택...",
@@ -7318,7 +7321,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Set": "설정",
   "Set Manually": "수동으로 설정",
   "Set how far the stick must move to register as a D-Pad press.": "D-Pad 누름으로 감지되도록 스틱이 움직여야 할 거리를 설정합니다.",
-@@ -1360,17 +1298,14 @@
+@@ -1360,17 +1299,14 @@
   "Sets whether or not to turn on this system automatically when a registered device is connected for remote play.": "등록된 기기가 리모트 플레이를 위해 연결될 때 이 시스템을 자동으로 켤지 여부를 설정합니다.",
   "Sets whether or not to use key tones in the menu.": "메뉴에서 키 톤을 사용할지 여부를 설정합니다.",
   "Sets whether or not to use the vibration function. This setting will be applied to all controllers that support the vibration function.": "진동 기능을 사용할지 여부를 설정합니다. 이 설정은 진동 기능을 지원하는 모든 컨트롤러에 적용됩니다.",
@@ -7336,7 +7339,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Show Touches": "터치 표시",
   "Show scraped cover art in place of the generic game icon in the Game menu.": "게임 메뉴에서 일반 게임 아이콘 대신 스크랩된 커버 아트를 표시합니다.",
   "Show the IPTV live channel browser in the Video menu.": "비디오 메뉴에 IPTV 라이브 채널 브라우저를 표시합니다.",
-@@ -1382,18 +1317,15 @@
+@@ -1382,18 +1318,15 @@
   "Show visual feedback for taps on the screen.": "화면의 탭에 대한 시각적 피드백을 표시합니다.",
   "Sidecar": "사이드카",
   "Sigma": "시그마",
@@ -7355,7 +7358,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Software Instruction Manuals": "소프트웨어 사용 설명서",
   "Solid colour for the left LED zone when Split Colours is on.": "색상 분할이 켜져 있을 때 왼쪽 LED 구역의 단색입니다.",
   "Solid colour for the right LED zone when Split Colours is on.": "색상 분할이 켜져 있을 때 오른쪽 LED 구역의 단색입니다.",
-@@ -1427,7 +1359,6 @@
+@@ -1427,7 +1360,6 @@
   "Strength": "강도",
   "Strength of the crystalizer enhancement.": "크리스탈라이저 향상의 강도입니다.",
   "Strength of the stereo widening.": "스테레오 확장의 강도입니다.",
@@ -7363,7 +7366,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Subframe Cadence Min": "서브프레임 케이던스 최소값",
   "Subframe Enable": "서브프레임 활성화",
   "Subframe Phase Step": "서브프레임 위상 단계",
-@@ -1438,7 +1369,6 @@
+@@ -1438,7 +1370,6 @@
   "SurfaceView Only": "SurfaceView 전용",
   "Swap Displays": "디스플레이 바꾸기",
   "Swap IME": "IME 교체",
@@ -7371,7 +7374,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Swap the A/B and X/Y face buttons.": "A/B 및 X/Y 버튼을 서로 바꿉니다.",
   "Switch the USB port between host and device mode for controllers.": "컨트롤러의 USB 포트를 호스트 모드와 기기 모드 사이에서 전환합니다.",
   "System": "시스템",
-@@ -1449,28 +1379,25 @@
+@@ -1449,28 +1380,25 @@
   "System Language": "시스템 언어",
   "System Name": "시스템 이름",
   "System Settings": "시스템 설정",
@@ -7403,7 +7406,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "The solid LED colour used by the Solid effect.": "단색 효과에 사용되는 LED 단색입니다.",
   "The system and devices connected via HDMI can operate each other.": "시스템과 HDMI를 통해 연결된 기기가 서로를 제어할 수 있습니다.",
   "The wallpaper has been set.": "배경화면이 설정되었습니다.",
-@@ -1486,9 +1413,6 @@
+@@ -1486,9 +1414,6 @@
   "There are no titles": "타이틀이 없습니다",
   "This application requests no adjustable permissions.": "이 애플리케이션은 조정 가능한 권한을 요청하지 않습니다.",
   "This feature is not yet implemented.": "이 기능은 아직 구현되지 않았습니다.",
@@ -7413,7 +7416,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Time (HH:MM)": "시간 (HH:MM)",
   "Time Format": "시간 형식",
   "Time Zone": "시간대",
-@@ -1499,7 +1423,7 @@
+@@ -1499,7 +1424,7 @@
   "Track": "트랙",
   "Track No.": "트랙 번호",
   "Tracks": "트랙",
@@ -7422,7 +7425,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "한 PS3\" 시스템에 저장된 데이터를 다른 PS3\" 시스템으로 전송합니다. 일반적으로 사용하는 PS3\" 시스템을 다른 PS3\" 시스템으로 교체할 때 이 기능을 사용할 수 있습니다.",
   "Transition Animation Scale": "전환 애니메이션 스케일",
   "Triangle: Control Panel": "Triangle: 제어판",
-@@ -1507,7 +1431,9 @@
+@@ -1507,7 +1432,9 @@
   "Turn Bluetooth Off": "Bluetooth 끄기",
   "Turn Bluetooth On": "Bluetooth 켜기",
   "Turn Off System Automatically After Background Download": "백그라운드 다운로드 후 자동으로 시스템 끄기",
@@ -7433,7 +7436,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Turn on the power of the connected device.": "연결된 장치의 전원을 켜세요.",
   "Type": "유형",
   "UPnP": "UPnP",
-@@ -1515,6 +1441,8 @@
+@@ -1515,6 +1442,8 @@
   "USB Controller Switch": "USB 컨트롤러 전환",
   "USB Debugging": "USB 디버깅",
   "USB Headset": "USB 헤드셋",
@@ -7442,7 +7445,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "초저전력 절약",
   "Unavailable": "사용할 수 없음",
-@@ -1524,11 +1452,10 @@
+@@ -1524,11 +1453,10 @@
   "Unknown Album": "알 수 없는 앨범",
   "Unknown Artist": "알 수 없는 아티스트",
   "Unlocked": "잠금 해제됨",
@@ -7455,7 +7458,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Update via Internet": "인터넷을 통해 업데이트",
   "Update via Storage Media": "저장 매체를 통해 업데이트",
   "Updated": "업데이트일",
-@@ -1552,7 +1479,6 @@
+@@ -1552,7 +1480,6 @@
   "Video Output Settings": "비디오 출력 설정",
   "Video Settings": "비디오 설정",
   "View": "보기",
@@ -7463,7 +7466,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "View Mode (PSP Remasters)": "보기 모드 (PSP 리마스터)",
   "View Web pages on the Internet.": "인터넷에서 웹 페이지를 보세요.",
   "View the online instruction manuals.\nThe latest version of the manual will be available.": "온라인 사용 설명서를 보세요.\n최신 버전의 설명서를 사용할 수 있습니다.",
-@@ -1583,7 +1509,9 @@
+@@ -1583,7 +1510,9 @@
   "Watch": "시청",
   "Wearable": "웨어러블",
   "White": "흰색",
@@ -7473,7 +7476,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Widen the stereo image.": "스테레오 이미지를 확장합니다.",
   "Widener Amount": "확장기 양",
   "Widener Centre": "확장기 중심",
-@@ -1595,7 +1523,10 @@
+@@ -1595,7 +1524,10 @@
   "Wired Connection": "유선 연결",
   "Wireless": "무선",
   "Wireless (Wi-Fi)": "무선 (Wi-Fi)",
@@ -7484,7 +7487,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr 슈퍼 화이트 (HDMI)",
   "Yellow": "노란색",
   "Yes": "예",
-@@ -1609,17 +1540,15 @@
+@@ -1609,17 +1541,15 @@
   "filter": "필터",
   "icons": "아이콘",
   "of": "중",
@@ -7504,7 +7507,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "1 day": "1일",
   "1 hour": "1시간",
   "Accept folders this device offers without asking.": "이 기기가 제공하는 폴더를 묻지 않고 수락합니다.",
-@@ -1637,6 +1566,7 @@
+@@ -1637,6 +1567,7 @@
   "Apply Limits on LAN": "LAN에서도 제한 적용",
   "Auto Accept Folders": "폴더 자동 수락",
   "Choose a path for the folder first.": "먼저 폴더 경로를 선택하세요.",
@@ -7512,7 +7515,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "Cleaning": "정리 중",
   "Completion": "완료율",
   "Compression": "압축",
-@@ -1756,7 +1686,10 @@
+@@ -1756,7 +1687,10 @@
   "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "올바른 기기 ID가 아닙니다. 56자의 영문과 숫자로 되어 있으며 보통 7자씩 묶어 표시됩니다.",
   "That is this device's own ID.": "이 기기 자신의 ID입니다.",
   "The folder on this device. Cannot be changed once created.": "이 기기의 폴더입니다. 만든 후에는 변경할 수 없습니다.",
@@ -7524,7 +7527,7 @@ index 88e9a1716f1..7ba01cfec68 100644
   "This Device": "이 기기",
   "This build does not include the Syncthing service.": "이 빌드에는 Syncthing 서비스가 포함되어 있지 않습니다.",
   "Transferred": "전송량",
-@@ -1820,82 +1753,2121 @@
+@@ -1820,82 +1754,2121 @@
   "{1} devices": "기기 {1}대",
   "{1}, {2} files": "{1}, 파일 {2}개",
   "Choose a folder on internal storage or on an SD card.": "내부 저장소 또는 SD 카드의 폴더를 선택하세요.",
@@ -9710,10 +9713,10 @@ index 88e9a1716f1..7ba01cfec68 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..479bb89bf04
+index 00000000000..d9729a46878
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3873 @@
+@@ -0,0 +1,3874 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne kontrolleren",
@@ -10864,6 +10867,7 @@ index 00000000000..479bb89bf04
 + "Internal copies kept in Nano Backup": "Interne kopier beholdt i Nano Backup",
 + "Internal storage": "Intern lagring",
 + "Internal storage failed. Changes made now are lost at restart.": "Feil i intern lagring. Endringer går tapt ved omstart.",
++ "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Kort eller stasjon kan ikke brukes: feil partisjonstabell. Kopier filene til en datamaskin, og partisjoner på nytt.",
 + "Internet Browser": "Internett-nettleser",
 + "Internet Connection": "Internett-tilkobling",
 + "Internet Connection Settings": "Innstillinger for Internett-tilkobling",
@@ -13588,7 +13592,7 @@ index 00000000000..479bb89bf04
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheten koblet seg ikke til.\nSlå den på med dens egen knapp, og velg Koble til på nytt.\nHvis den har vært i paringsmodus siden, sletter du den her og parer den på nytt."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..ba09afdf491 100644
+index 4b29a41811b..ccdce9a86ae 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -1,4 +1,8 @@
@@ -14141,15 +14145,16 @@ index 4b29a41811b..ba09afdf491 100644
   "IP Address": "IP-adres",
   "IP Address Setting": "IP-adresinstelling",
   "IPTV": "IPTV",
-@@ -804,6 +789,7 @@
+@@ -804,6 +789,8 @@
   "Internal Memory Card": "Interne geheugenkaart",
   "Internal memory card for PS/PS2 saved data.": "Interne geheugenkaart voor PS/PS2-opgeslagen gegevens.",
   "Internal storage": "Interne opslag",
 + "Internal storage failed. Changes made now are lost at restart.": "Interne opslag defect. Wijzigingen gaan verloren bij opnieuw starten.",
++ "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Kaart of schijf niet bruikbaar: foute partitietabel. Kopieer de bestanden naar een pc en partitioneer opnieuw.",
   "Internet Browser": "Internetbrowser",
   "Internet Browser Start Control": "Controle voor starten internetbrowser",
   "Internet Connection": "Internetverbinding",
-@@ -813,7 +799,6 @@
+@@ -813,7 +800,6 @@
   "Internet Radio Playlist URL": "Internetradio-afspeellijst-URL",
   "Internet Search": "Internet zoeken",
   "Internet connection settings have been completed.\n\nSave completed.": "Instellingen voor internetverbinding zijn voltooid.\n\nOpslaan voltooid.",
@@ -14157,7 +14162,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Invert Left Stick": "Linker stick omkeren",
   "Invert Right Stick": "Rechter stick omkeren",
   "Invert the left analog stick axes.": "Keer de assen van de linker analoge stick om.",
-@@ -830,10 +815,8 @@
+@@ -830,10 +816,8 @@
   "Kill All Apps": "Alle apps afsluiten",
   "Kill Background Apps": "Apps op achtergrond afsluiten",
   "Kill Packages": "Pakketten afsluiten",
@@ -14168,7 +14173,7 @@ index 4b29a41811b..ba09afdf491 100644
   "LED Brightness": "LED-helderheid",
   "LED Colour": "LED-kleur",
   "Language": "Taal",
-@@ -845,8 +828,6 @@
+@@ -845,8 +829,6 @@
   "Launch Type": "Starttype",
   "Launch args (am tokens)": "Startargumenten (am tokens)",
   "Layer": "Laag",
@@ -14177,7 +14182,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Left Colour": "Linkerkleur",
   "Length": "Lengte",
   "Level at which the bass limiter engages.": "Niveau waarop de Basbegrenzer inschakelt.",
-@@ -862,23 +843,14 @@
+@@ -862,23 +844,14 @@
   "Linear PCM": "Linear PCM",
   "List of Registered PS Vita Systems": "Lijst met geregistreerde PS Vita-systemen",
   "Live": "Live",
@@ -14201,7 +14206,7 @@ index 4b29a41811b..ba09afdf491 100644
   "London": "Londen",
   "Low-pass corner for the midrange protector (Hz).": "Laagdoorlaat-kantelfrequentie voor de Mid-beschermer (Hz).",
   "Luma Threshold": "Luma-drempel",
-@@ -889,7 +861,7 @@
+@@ -889,7 +862,7 @@
   "Manage Bluetooth® Devices": "Bluetooth®-apparaten beheren",
   "Manage Bluetooth® devices.": "Beheer Bluetooth®-apparaten.",
   "Manage apps from full Android Settings": "Beheer apps via de volledige Android-instellingen",
@@ -14210,7 +14215,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "Beheert interne geheugenkaarten voor gebruik met PlayStation® en PlayStation®2-software.",
   "Manual": "Handmatig",
   "Map the D-Pad to the analog stick.": "Wijs D-Pad toe aan de analoge stick.",
-@@ -902,7 +874,6 @@
+@@ -902,7 +875,6 @@
   "Memory Card Utility (PS/PS2)": "Geheugenkaarthulpprogramma (PS/PS2)",
   "Menu": "Menu",
   "Merge Controllers": "Controllers samenvoegen",
@@ -14218,7 +14223,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Microphone": "Microfoon",
   "Microphone Level": "Microfoonvolume",
   "Mid Attack": "Mid-attack",
-@@ -935,7 +906,6 @@
+@@ -935,7 +907,6 @@
   "Never": "Nooit",
   "New Playlist...": "Nieuwe afspeellijst...",
   "New System": "Nieuw systeem",
@@ -14226,7 +14231,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Night": "Nacht",
   "Nintendo DS": "Nintendo DS",
   "No": "Nee",
-@@ -946,15 +916,11 @@
+@@ -946,15 +917,11 @@
   "No Wi-Fi networks. Press X to rescan.": "Geen Wi-Fi-netwerken. Druk op X om opnieuw te scannen.",
   "No channels": "Geen kanalen",
   "No chapters": "Geen hoofdstukken",
@@ -14242,7 +14247,7 @@ index 4b29a41811b..ba09afdf491 100644
   "No matches for \"": "Geen overeenkomsten voor \"",
   "No music folders added yet": "Nog geen muziekmappen toegevoegd",
   "No networks found. Press Triangle to rescan.": "Geen netwerken gevonden. Druk op Triangle om opnieuw te scannen.",
-@@ -980,7 +946,6 @@
+@@ -980,7 +947,6 @@
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.": "Haalt de juiste datum en tijd automatisch via internet op en stelt deze in op uw systeem.",
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.\n\nA network connection is required for this feature.": "Haalt de juiste datum en tijd automatisch via internet op en stelt deze in op uw systeem.\n\nEen netwerkverbinding is vereist voor deze functie.",
   "Off": "Uit",
@@ -14250,7 +14255,7 @@ index 4b29a41811b..ba09afdf491 100644
   "On": "Aan",
   "Online Instruction Manuals": "Online handleidingen",
   "Open": "Openen",
-@@ -992,7 +957,6 @@
+@@ -992,7 +958,6 @@
   "Screen Calibration": "Schermkalibratie",
   "Screen Orientation": "Schermoriëntatie",
   "Original": "Origineel",
@@ -14258,7 +14263,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Out Frames": "Uitgaande frames",
   "Output Device": "Uitvoerapparaat",
   "Output gain applied after the equalizer.": "Uitgangsversterking toegepast na de equalizer.",
-@@ -1039,7 +1003,6 @@
+@@ -1039,7 +1004,6 @@
   "Paste Here": "Hier plakken",
   "Path": "Pad",
   "Pattern": "Patroon",
@@ -14266,7 +14271,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Performance": "Prestaties",
   "Performance Mode": "Prestatiemodus",
   "Permissions": "Machtigingen",
-@@ -1048,8 +1011,6 @@
+@@ -1048,8 +1012,6 @@
   "Photo": "Foto",
   "Photo Folders": "Fotomappen",
   "Photo Gallery": "Fotogalerij",
@@ -14275,7 +14280,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Pick a trigger sensitivity": "Kies een triggergevoeligheid",
   "Pick the AXIS (e.g. a trigger)": "Kies de AS (bijv. een trigger)",
   "Pin IME to Display": "IME vastzetten op scherm",
-@@ -1074,8 +1035,7 @@
+@@ -1074,8 +1036,7 @@
   "Pop": "Pop",
   "Port Number": "Poortnummer",
   "Port must be 1-65535": "Poort moet 1-65535 zijn",
@@ -14285,7 +14290,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Postgain (dB)": "Naversterking (dB)",
   "Power": "Stroom",
   "Power & Performance": "Energie en prestaties",
-@@ -1083,7 +1043,6 @@
+@@ -1083,7 +1044,6 @@
   "Power Off": "Uitschakelen",
   "Power Save Settings": "Instellingen stroomsparing",
   "Power Saver": "Energiebesparing",
@@ -14293,7 +14298,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Powersave": "Energiebesparing",
   "Pre-FX Sampling": "Pre-FX-sampling",
   "Preamp (dB)": "Voorversterking (dB)",
-@@ -1097,14 +1056,11 @@
+@@ -1097,14 +1057,11 @@
   "Press X or O to close": "Druk op X of O om te sluiten",
   "Press and hold the \"AOSS Button\" of the access point until the AOSS indicator starts blinking.\nIf you don't press the button within 2 minutes, the operation will be canceled.": "Houd de \"AOSS-knop\" van het toegangspunt ingedrukt totdat de AOSS-indicator gaat knipperen.\nAls u de knop niet binnen 2 minuten indrukt, wordt de bewerking geannuleerd.",
   "Press and hold the \"Rakuraku Start Button\" of the access point until the \"POWER\" LED blinks in [Green].\nIf you don't press the button within 1 minute, the operation will be canceled.": "Houd de \"Rakuraku Start-knop\" van het toegangspunt ingedrukt totdat de \"POWER\" LED in het [Groen] knippert.\nAls u de knop niet binnen 1 minuut indrukt, wordt de bewerking geannuleerd.",
@@ -14308,7 +14313,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Protect the midrange from distortion.": "Bescherm het middenbereik tegen vervorming.",
   "Proxy Server": "Proxyserver",
   "QS Blacklist": "QS-zwarte lijst",
-@@ -1113,7 +1069,6 @@
+@@ -1113,7 +1070,6 @@
   "Quick Resume": "Snel hervatten",
   "Quick Resuming...": "Snel hervatten...",
   "Quick Settings": "Snelle instellingen",
@@ -14316,7 +14321,7 @@ index 4b29a41811b..ba09afdf491 100644
   "RGB Blue": "RGB Blauw",
   "RGB Full Range (HDMI)": "RGB volledig bereik (HDMI)",
   "RGB Green": "RGB Groen",
-@@ -1123,7 +1078,6 @@
+@@ -1123,7 +1079,6 @@
   "Re-download art for games that have already been scraped.": "Download afbeeldingen opnieuw voor games die al zijn gescrapet.",
   "Reassign Controllers": "Controllers opnieuw toewijzen",
   "Reboot": "Opnieuw opstarten",
@@ -14324,7 +14329,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Receive Registration Request": "Registratieverzoek ontvangen",
   "Recently Played": "Recent gespeeld",
   "Reconnecting...": "Opnieuw verbinden...",
-@@ -1140,7 +1094,7 @@
+@@ -1140,7 +1095,7 @@
   "Register Device": "Apparaat registreren",
   "Register New Device": "Nieuw apparaat registreren",
   "Register PlayStation®Vita": "PlayStation®Vita registreren",
@@ -14333,7 +14338,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "Registreer een BD-afstandsbediening voor gebruik met het PS3\"-systeem.\n\nDruk tegelijkertijd op de START- en ENTER-knop van de BD-afstandsbediening die u wilt registreren en houd ingedrukt totdat het scherm verandert.",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Registreer een apparaat (zoals een PS Vita of een PSP\"-systeem) voor remote play met dit systeem. Selecteer deze optie om een apparaat voor remote play te registreren als u het voor het eerst gebruikt.\n\nVoer het volgende nummer op het remote apparaat in:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Registreer een apparaat (zoals een PS Vita of een PSP™-systeem) voor Remote Play met dit systeem. Selecteer deze optie om een apparaat voor Remote Play te registreren wanneer u dit voor het eerst gebruikt.\n\nVoer het volgende nummer in op het afstandsbedieningsapparaat:\n\n12345678",
-@@ -1177,23 +1131,15 @@
+@@ -1177,23 +1132,15 @@
   "Resolution Scale": "Resolutieschaal",
   "Response Time": "Reactietijd",
   "Restart": "Opnieuw starten",
@@ -14359,7 +14364,7 @@ index 4b29a41811b..ba09afdf491 100644
   "RetroArch & Emulation": "RetroArch en emulatie",
   "RetroArch Back Button Override": "RetroArch-terugknopoverschrijving",
   "RetroArch Intent": "RetroArch Intent",
-@@ -1206,7 +1152,6 @@
+@@ -1206,7 +1153,6 @@
   "Rounded": "Afgerond",
   "Run desktop applications in fullscreen.": "Voer bureaubladtoepassingen in volledig scherm uit.",
   "SD: ": "SD: ",
@@ -14367,7 +14372,7 @@ index 4b29a41811b..ba09afdf491 100644
   "SSID": "SSID",
   "START": "START",
   "Safe Mode": "Veilige modus",
-@@ -1215,15 +1160,12 @@
+@@ -1215,15 +1161,12 @@
   "Sampling FPS": "Bemonsterings-FPS",
   "Saturation": "Verzadiging",
   "Saturation Boost": "Verzadigingsversterking",
@@ -14384,7 +14389,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Saves your game when you power off or restart, and resumes it automatically on the next boot.": "Slaat je game op wanneer je het apparaat uitschakelt of opnieuw opstart en hervat deze automatisch bij de volgende keer opstarten.",
   "Scale the LED brightness together with the display brightness.": "Schaal de LED-helderheid samen met de schermhelderheid.",
   "Scale with Brightness": "Schalen met helderheid",
-@@ -1238,7 +1180,7 @@
+@@ -1238,7 +1181,7 @@
   "Scanning for devices...": "Scannen naar apparaten...",
   "Scanning...": "Scannen...",
   "Scanning...\nPlease wait.": "Scannen...\nEven geduld.",
@@ -14393,7 +14398,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Scene Search": "Scènezoeken",
   "Scrape All Systems": "Alle systemen scrapen",
   "Scrape Region": "Scrape-regio",
-@@ -1252,8 +1194,6 @@
+@@ -1252,8 +1195,6 @@
   "Screen Lock Sounds": "Schermvergrendelingsgeluiden",
   "Screen Map": "Schermtoewijzing",
   "Screen Saver": "Schermbeveiliging",
@@ -14402,7 +14407,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Screen Timeout": "Time-out scherm",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "ScreenScraper-wachtwoord",
-@@ -1265,7 +1205,6 @@
+@@ -1265,7 +1206,6 @@
   "Seam Follow Brightness": "Naad-volghelderheid",
   "Search": "Zoeken",
   "Search Results": "Zoekresultaten",
@@ -14410,7 +14415,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Search for Media Servers": "Zoeken naar mediaservers",
   "Search the Internet": "Op internet zoeken",
   "Search the Internet.": "Doorzoek het internet.",
-@@ -1284,6 +1223,7 @@
+@@ -1284,6 +1224,7 @@
   "Secondary Home Package": "Secundair startpakket",
   "Security": "Beveiliging",
   "Security Settings": "Beveiligingsinstellingen",
@@ -14418,7 +14423,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Select": "Selecteren",
   "Select All": "Alles selecteren",
   "Select This Folder": "Deze map selecteren",
-@@ -1301,8 +1241,6 @@
+@@ -1301,8 +1242,6 @@
   "Select the operation mode of the network device.": "Selecteer de bedrijfsmodus van het netwerkapparaat.",
   "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "Selecteer de bedrijfsmodus van het netwerkapparaat.\nSelecteer in de meeste gevallen Automatisch detecteren.",
   "Select...": "Selecteren...",
@@ -14427,7 +14432,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Set": "Instellen",
   "Set Manually": "Handmatig instellen",
   "Set how far the stick must move to register as a D-Pad press.": "Stel in hoe ver de stick moet bewegen om als D-Pad druk te worden geregistreerd.",
-@@ -1360,17 +1298,14 @@
+@@ -1360,17 +1299,14 @@
   "Sets whether or not to turn on this system automatically when a registered device is connected for remote play.": "Hiermee bepaalt u of dit systeem automatisch wordt ingeschakeld wanneer een geregistreerd apparaat voor Remote Play is verbonden.",
   "Sets whether or not to use key tones in the menu.": "Hiermee bepaalt u of u toetssignalen in het menu wilt gebruiken.",
   "Sets whether or not to use the vibration function. This setting will be applied to all controllers that support the vibration function.": "Hiermee bepaalt u of u de trillingsfunctie wilt gebruiken. Deze instelling wordt toegepast op alle controllers die de trillingsfunctie ondersteunen.",
@@ -14445,7 +14450,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Show Touches": "Aanraakingen weergeven",
   "Show scraped cover art in place of the generic game icon in the Game menu.": "Toon de opgehaalde hoesafbeelding in plaats van het algemene gamepictogram in het Game-menu.",
   "Show the IPTV live channel browser in the Video menu.": "Toon de IPTV live-kanaalbrowser in het Video-menu.",
-@@ -1382,18 +1317,15 @@
+@@ -1382,18 +1318,15 @@
   "Show visual feedback for taps on the screen.": "Toon visuele feedback voor tikken op het scherm.",
   "Sidecar": "Sidecar",
   "Sigma": "Sigma",
@@ -14464,7 +14469,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Software Instruction Manuals": "Handleidingen voor software",
   "Solid colour for the left LED zone when Split Colours is on.": "Effen kleur voor de linker-LED-zone wanneer Kleuren splitsen aan staat.",
   "Solid colour for the right LED zone when Split Colours is on.": "Effen kleur voor de rechter-LED-zone wanneer Kleuren splitsen aan staat.",
-@@ -1427,7 +1359,6 @@
+@@ -1427,7 +1360,6 @@
   "Strength": "Sterkte",
   "Strength of the crystalizer enhancement.": "Sterkte van de Crystalizer-verbetering.",
   "Strength of the stereo widening.": "Sterkte van de stereoverbreding.",
@@ -14472,7 +14477,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Subframe Cadence Min": "Subframe-cadans min",
   "Subframe Enable": "Subframe inschakelen",
   "Subframe Phase Step": "Subframe-fasestap",
-@@ -1438,7 +1369,6 @@
+@@ -1438,7 +1370,6 @@
   "SurfaceView Only": "Alleen SurfaceView",
   "Swap Displays": "Schermen wisselen",
   "Swap IME": "IME wisselen",
@@ -14480,7 +14485,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Swap the A/B and X/Y face buttons.": "Wissel de A/B en X/Y-gezichtsknoppen uit.",
   "Switch the USB port between host and device mode for controllers.": "Schakel de USB-poort tussen host- en apparaatmodus voor controllers.",
   "System": "Systeem",
-@@ -1449,28 +1379,25 @@
+@@ -1449,28 +1380,25 @@
   "System Language": "Systeemtaal",
   "System Name": "Systeemnaam",
   "System Settings": "Systeeminstellingen",
@@ -14512,7 +14517,7 @@ index 4b29a41811b..ba09afdf491 100644
   "The solid LED colour used by the Solid effect.": "De effen LED-kleur die door het Effen-effect wordt gebruikt.",
   "The system and devices connected via HDMI can operate each other.": "Het systeem en apparaten die via HDMI zijn aangesloten, kunnen elkaar bedienen.",
   "The wallpaper has been set.": "De achtergrond is ingesteld.",
-@@ -1486,9 +1413,6 @@
+@@ -1486,9 +1414,6 @@
   "There are no titles": "Er zijn geen titels",
   "This application requests no adjustable permissions.": "Deze applicatie vraagt geen aanpasbare machtigingen aan.",
   "This feature is not yet implemented.": "Deze functie is nog niet geïmplementeerd.",
@@ -14522,7 +14527,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Time (HH:MM)": "Tijd (UU:MM)",
   "Time Format": "Tijdnotatie",
   "Time Zone": "Tijdzone",
-@@ -1499,7 +1423,7 @@
+@@ -1499,7 +1424,7 @@
   "Track": "Spoor",
   "Track No.": "Tracknr.",
   "Tracks": "Sporen",
@@ -14531,7 +14536,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "Brengt gegevens over die op een PS3\"-systeem zijn opgeslagen naar een ander PS3\"-systeem. U kunt deze functie gebruiken wanneer u het PS3\"-systeem dat u meestal gebruikt, vervangt door een ander PS3\"-systeem.",
   "Transition Animation Scale": "Overgangsanimatieschaal",
   "Triangle: Control Panel": "Triangle: Bedieningspaneel",
-@@ -1507,7 +1431,9 @@
+@@ -1507,7 +1432,9 @@
   "Turn Bluetooth Off": "Bluetooth uitschakelen",
   "Turn Bluetooth On": "Bluetooth inschakelen",
   "Turn Off System Automatically After Background Download": "Systeem automatisch uitschakelen na achtergronddownload",
@@ -14542,7 +14547,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Turn on the power of the connected device.": "Schakel de stroom van het aangesloten apparaat in.",
   "Type": "Type",
   "UPnP": "UPnP",
-@@ -1515,6 +1441,8 @@
+@@ -1515,6 +1442,8 @@
   "USB Controller Switch": "USB-controllerschakelaar",
   "USB Debugging": "USB-foutopsporing",
   "USB Headset": "USB-headset",
@@ -14551,7 +14556,7 @@ index 4b29a41811b..ba09afdf491 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "Ultralage stroombesparingsmodus",
   "Unavailable": "Niet beschikbaar",
-@@ -1524,11 +1452,10 @@
+@@ -1524,11 +1453,10 @@
   "Unknown Album": "Onbekend album",
   "Unknown Artist": "Onbekende artiest",
   "Unlocked": "Ontgrendeld",
@@ -14564,7 +14569,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Update via Internet": "Update via internet",
   "Update via Storage Media": "Update via opslagmedia",
   "Updated": "Bijgewerkt",
-@@ -1552,7 +1479,6 @@
+@@ -1552,7 +1480,6 @@
   "Video Output Settings": "Video-uitvoerinstellingen",
   "Video Settings": "Video-instellingen",
   "View": "Weergeven",
@@ -14572,7 +14577,7 @@ index 4b29a41811b..ba09afdf491 100644
   "View Mode (PSP Remasters)": "Weergavemodus (PSP Remasters)",
   "View Web pages on the Internet.": "Bekijk webpagina's op het internet.",
   "View the online instruction manuals.\nThe latest version of the manual will be available.": "Bekijk de online handleidingen.\nDe nieuwste versie van de handleiding is beschikbaar.",
-@@ -1583,7 +1509,9 @@
+@@ -1583,7 +1510,9 @@
   "Watch": "Bekijken",
   "Wearable": "Draagbaar",
   "White": "Wit",
@@ -14582,7 +14587,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Widen the stereo image.": "Verbreed het stereobeeld.",
   "Widener Amount": "Verbreder-hoeveelheid",
   "Widener Centre": "Verbreder-midden",
-@@ -1595,7 +1523,10 @@
+@@ -1595,7 +1524,10 @@
   "Wired Connection": "Bedrade verbinding",
   "Wireless": "Draadloos",
   "Wireless (Wi-Fi)": "Draadloos (Wi-Fi)",
@@ -14593,7 +14598,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "Geel",
   "Yes": "Ja",
-@@ -1609,17 +1540,15 @@
+@@ -1609,17 +1541,15 @@
   "filter": "filter",
   "icons": "pictogrammen",
   "of": "van",
@@ -14613,7 +14618,7 @@ index 4b29a41811b..ba09afdf491 100644
   "1 day": "1 dag",
   "1 hour": "1 uur",
   "Accept folders this device offers without asking.": "Mappen die dit apparaat aanbiedt zonder te vragen accepteren.",
-@@ -1637,6 +1566,7 @@
+@@ -1637,6 +1567,7 @@
   "Apply Limits on LAN": "Limieten ook op LAN toepassen",
   "Auto Accept Folders": "Mappen automatisch accepteren",
   "Choose a path for the folder first.": "Kies eerst een pad voor de map.",
@@ -14621,7 +14626,7 @@ index 4b29a41811b..ba09afdf491 100644
   "Cleaning": "Opruimen",
   "Completion": "Voortgang",
   "Compression": "Compressie",
-@@ -1756,7 +1686,10 @@
+@@ -1756,7 +1687,10 @@
   "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "Dat is geen geldige apparaat-ID. Die bestaat uit 56 letters en cijfers, meestal in groepen van 7.",
   "That is this device's own ID.": "Dat is de ID van dit apparaat zelf.",
   "The folder on this device. Cannot be changed once created.": "De map op dit apparaat. Kan na het aanmaken niet worden gewijzigd.",
@@ -14633,7 +14638,7 @@ index 4b29a41811b..ba09afdf491 100644
   "This Device": "Dit apparaat",
   "This build does not include the Syncthing service.": "Deze build bevat de Syncthing-service niet.",
   "Transferred": "Overgedragen",
-@@ -1820,82 +1753,2121 @@
+@@ -1820,82 +1754,2121 @@
   "{1} devices": "{1} apparaten",
   "{1}, {2} files": "{1}, {2} bestanden",
   "Choose a folder on internal storage or on an SD card.": "Kies een map op de interne opslag of op een SD-kaart.",
@@ -16818,7 +16823,7 @@ index 4b29a41811b..ba09afdf491 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Het apparaat heeft geen verbinding gemaakt.\nZet het aan met de eigen knop en selecteer opnieuw Verbinden.\nAls het intussen in de koppelingsmodus is gezet, verwijder het dan hier en koppel het opnieuw."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..18f9f6c8464 100644
+index 15afaff1086..8f4efb7fe38 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -1,4 +1,8 @@
@@ -17371,15 +17376,16 @@ index 15afaff1086..18f9f6c8464 100644
   "IP Address": "Adres IP",
   "IP Address Setting": "Ustawienie Adresu IP",
   "IPTV": "IPTV",
-@@ -804,6 +789,7 @@
+@@ -804,6 +789,8 @@
   "Internal Memory Card": "Karta pamięci wewnętrznej",
   "Internal memory card for PS/PS2 saved data.": "Karta pamięci wewnętrznej dla zapisanych danych PS/PS2.",
   "Internal storage": "Pamięć wewnętrzna",
 + "Internal storage failed. Changes made now are lost at restart.": "Awaria pamięci wewnętrznej. Zmiany przepadną po ponownym uruchomieniu.",
++ "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Nie można użyć karty lub dysku: błędna tablica partycji. Skopiuj pliki na komputer, potem utwórz nowe partycje.",
   "Internet Browser": "Przeglądarka internetowa",
   "Internet Browser Start Control": "Sterowanie startem przeglądarki internetowej",
   "Internet Connection": "Polaczenie Internetowe",
-@@ -813,7 +799,6 @@
+@@ -813,7 +800,6 @@
   "Internet Radio Playlist URL": "Adres URL playlisty radia internetowego",
   "Internet Search": "Wyszukiwanie internetowe",
   "Internet connection settings have been completed.\n\nSave completed.": "Ustawienia polaczenia internetowego zostaly ukonczone.\n\nZapis ukończony.",
@@ -17387,7 +17393,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Invert Left Stick": "Odwróć lewy joystyk",
   "Invert Right Stick": "Odwróć prawy joystyk",
   "Invert the left analog stick axes.": "Odwróć osie lewego analogowego joystyka.",
-@@ -830,10 +815,8 @@
+@@ -830,10 +816,8 @@
   "Kill All Apps": "Zabij Wszystkie Aplikacje",
   "Kill Background Apps": "Zabij Aplikacje w Tle",
   "Kill Packages": "Zabij pakiety",
@@ -17398,7 +17404,7 @@ index 15afaff1086..18f9f6c8464 100644
   "LED Brightness": "Jasność LED",
   "LED Colour": "Kolor LED",
   "Language": "Język",
-@@ -845,8 +828,6 @@
+@@ -845,8 +829,6 @@
   "Launch Type": "Typ Uruchomienia",
   "Launch args (am tokens)": "Argumenty uruchomienia (tokeny am)",
   "Layer": "Warstwa",
@@ -17407,7 +17413,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Left Colour": "Lewy kolor",
   "Length": "Długość",
   "Level at which the bass limiter engages.": "Poziom, przy którym włącza się limiter basu.",
-@@ -862,23 +843,14 @@
+@@ -862,23 +844,14 @@
   "Linear PCM": "Liniowy PCM",
   "List of Registered PS Vita Systems": "Lista Zarejestrowanych Systemow PS Vita",
   "Live": "Na żywo",
@@ -17431,7 +17437,7 @@ index 15afaff1086..18f9f6c8464 100644
   "London": "Londyn",
   "Low-pass corner for the midrange protector (Hz).": "Częstotliwość graniczna filtra dolnoprzepustowego dla ochrony średnich tonów (Hz).",
   "Luma Threshold": "Próg luminancji",
-@@ -889,7 +861,7 @@
+@@ -889,7 +862,7 @@
   "Manage Bluetooth® Devices": "Zarządzaj urządzeniami Bluetooth®",
   "Manage Bluetooth® devices.": "Zarządzaj urządzeniami Bluetooth®.",
   "Manage apps from full Android Settings": "Zarządzaj aplikacjami w pełnych ustawieniach Androida",
@@ -17440,7 +17446,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "Zarządza kartami pamięci wewnętrznej do użytku z oprogramowaniem formatu PlayStation® i PlayStation®2.",
   "Manual": "Ręcznie",
   "Map the D-Pad to the analog stick.": "Mapuj D-Pad na analogowy joystyk.",
-@@ -902,7 +874,6 @@
+@@ -902,7 +875,6 @@
   "Memory Card Utility (PS/PS2)": "Narzędzie karty pamięci (PS/PS2)",
   "Menu": "Menu",
   "Merge Controllers": "Połącz kontrolery",
@@ -17448,7 +17454,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Microphone": "Mikrofon",
   "Microphone Level": "Poziom Mikrofonu",
   "Mid Attack": "Atak średnich",
-@@ -935,7 +906,6 @@
+@@ -935,7 +907,6 @@
   "Never": "Nigdy",
   "New Playlist...": "Nowa playlista...",
   "New System": "Nowy system",
@@ -17456,7 +17462,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Night": "Noc",
   "Nintendo DS": "Nintendo DS",
   "No": "Nie",
-@@ -946,15 +916,11 @@
+@@ -946,15 +917,11 @@
   "No Wi-Fi networks. Press X to rescan.": "Brak sieci Wi-Fi. Naciśnij X, aby skanować ponownie.",
   "No channels": "Brak kanałów",
   "No chapters": "Brak rozdziałów",
@@ -17472,7 +17478,7 @@ index 15afaff1086..18f9f6c8464 100644
   "No matches for \"": "Brak wyników dla \"",
   "No music folders added yet": "Nie dodano jeszcze folderów muzyki",
   "No networks found. Press Triangle to rescan.": "Nie znaleziono sieci. Naciśnij Triangle, aby skanować ponownie.",
-@@ -980,7 +946,6 @@
+@@ -980,7 +947,6 @@
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.": "Uzyskuje prawidłową datę i godzinę automatycznie przez Internet i ustawia je w systemie.",
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.\n\nA network connection is required for this feature.": "Uzyskuje prawidłową datę i godzinę automatycznie przez Internet i ustawia je w systemie.\n\nDo tej funkcji wymagane jest połączenie sieciowe.",
   "Off": "Wyłącz",
@@ -17480,7 +17486,7 @@ index 15afaff1086..18f9f6c8464 100644
   "On": "Włącz",
   "Online Instruction Manuals": "Instrukcje online",
   "Open": "Otwórz",
-@@ -992,7 +957,6 @@
+@@ -992,7 +958,6 @@
   "Screen Calibration": "Kalibracja ekranu",
   "Screen Orientation": "Orientacja Ekranu",
   "Original": "Oryginalny",
@@ -17488,7 +17494,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Out Frames": "Klatki wyjściowe",
   "Output Device": "Urzadzenie Wyjsciowe",
   "Output gain applied after the equalizer.": "Wzmocnienie wyjściowe stosowane po korektorze.",
-@@ -1039,7 +1003,6 @@
+@@ -1039,7 +1004,6 @@
   "Paste Here": "Wklej tutaj",
   "Path": "Ścieżka",
   "Pattern": "Wzór",
@@ -17496,7 +17502,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Performance": "Wydajność",
   "Performance Mode": "Tryb Wydajnosci",
   "Permissions": "Uprawnienia",
-@@ -1048,8 +1011,6 @@
+@@ -1048,8 +1012,6 @@
   "Photo": "Zdjęcie",
   "Photo Folders": "Foldery zdjęć",
   "Photo Gallery": "Galeria zdjęć",
@@ -17505,7 +17511,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Pick a trigger sensitivity": "Wybierz czułość spustu",
   "Pick the AXIS (e.g. a trigger)": "Wybierz OŚ (np. spust)",
   "Pin IME to Display": "Przypnij IME do wyświetlacza",
-@@ -1074,8 +1035,7 @@
+@@ -1074,8 +1036,7 @@
   "Pop": "Pop",
   "Port Number": "Numer Portu",
   "Port must be 1-65535": "Port musi być 1-65535",
@@ -17515,7 +17521,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Postgain (dB)": "Wzmocnienie końcowe (dB)",
   "Power": "Zasilanie",
   "Power & Performance": "Zasilanie i wydajność",
-@@ -1083,7 +1043,6 @@
+@@ -1083,7 +1044,6 @@
   "Power Off": "Wyłącz",
   "Power Save Settings": "Ustawienia oszczędzania energii",
   "Power Saver": "Oszczędzanie energii",
@@ -17523,7 +17529,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Powersave": "Oszczędzanie energii",
   "Pre-FX Sampling": "Próbkowanie Pre-FX",
   "Preamp (dB)": "Przedwzmacniacz (dB)",
-@@ -1097,14 +1056,11 @@
+@@ -1097,14 +1057,11 @@
   "Press X or O to close": "Naciśnij X lub O, aby zamknąć",
   "Press and hold the \"AOSS Button\" of the access point until the AOSS indicator starts blinking.\nIf you don't press the button within 2 minutes, the operation will be canceled.": "Przytrzymaj przycisk \"AOSS\" punktu dostepowego, az wskaznik AOSS zacznie migac.\nJesli nie nacisniesz przycisku w ciagu 2 minut, operacja zostanie anulowana.",
   "Press and hold the \"Rakuraku Start Button\" of the access point until the \"POWER\" LED blinks in [Green].\nIf you don't press the button within 1 minute, the operation will be canceled.": "Przytrzymaj przycisk \"Rakuraku Start\" punktu dostepowego, az dioda \"POWER\" mignie na [Zielono].\nJesli nie nacisniesz przycisku w ciagu 1 minuty, operacja zostanie anulowana.",
@@ -17538,7 +17544,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Protect the midrange from distortion.": "Chroń średnie tony przed zniekształceniami.",
   "Proxy Server": "Serwer Proxy",
   "QS Blacklist": "Czarna lista QS",
-@@ -1113,7 +1069,6 @@
+@@ -1113,7 +1070,6 @@
   "Quick Resume": "Szybkie wznowienie",
   "Quick Resuming...": "Szybkie wznawianie...",
   "Quick Settings": "Szybkie ustawienia",
@@ -17546,7 +17552,7 @@ index 15afaff1086..18f9f6c8464 100644
   "RGB Blue": "RGB Niebieski",
   "RGB Full Range (HDMI)": "Pełny zakres RGB (HDMI)",
   "RGB Green": "RGB Zielony",
-@@ -1123,7 +1078,6 @@
+@@ -1123,7 +1079,6 @@
   "Re-download art for games that have already been scraped.": "Pobierz ponownie grafikę dla gier, dla których już ją pobrano.",
   "Reassign Controllers": "Ponownie Przypisz Kontrolery",
   "Reboot": "Uruchom ponownie",
@@ -17554,7 +17560,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Receive Registration Request": "Otrzymaj Zgloszenie Rejestracji",
   "Recently Played": "Ostatnio Grane",
   "Reconnecting...": "Ponowne łączenie...",
-@@ -1140,7 +1094,7 @@
+@@ -1140,7 +1095,7 @@
   "Register Device": "Zarejestruj Urządzenie",
   "Register New Device": "Zarejestruj Nowe Urządzenie",
   "Register PlayStation®Vita": "Zarejestruj PlayStation®Vita",
@@ -17563,7 +17569,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "Zarejestuj pilot BD do uzytku z systemem PS3.\n\nNacisnij jednoczesnie przyciski START i ENTER pilota BD, ktory chcesz zarejestrowac, i przytrzymaj, az ekran sie zmieni.",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Zarejestuj urzadzenie (takie jak PS Vita lub system PSP) do zdalnej gry z tym systemem. Wybierz ta opcje, aby zarejestrowac urzadzenie do zdalnej gry, jesli uzywasz go po raz pierwszy.\n\nWpisz nastepujacy numer na urzadzeniu zdalnym:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Zarejestruj urządzenie (takie jak PS Vita lub system PSP™) do użytku zdalnej gry z tym systemem. Wybierz tę opcję, aby zarejestrować urządzenie do zdalnej gry, jeśli używasz go po raz pierwszy.\n\nWprowadź następujący numer na urządzeniu zdalnym:\n\n12345678",
-@@ -1177,23 +1131,15 @@
+@@ -1177,23 +1132,15 @@
   "Resolution Scale": "Skala rozdzielczości",
   "Response Time": "Czas reakcji",
   "Restart": "Uruchom Ponownie",
@@ -17590,7 +17596,7 @@ index 15afaff1086..18f9f6c8464 100644
   "RetroArch & Emulation": "RetroArch i emulacja",
   "RetroArch Back Button Override": "Zastępowanie przycisku wstecz RetroArch",
   "RetroArch Intent": "Intencja RetroArch",
-@@ -1206,7 +1152,6 @@
+@@ -1206,7 +1153,6 @@
   "Rounded": "Zaokraglony",
   "Run desktop applications in fullscreen.": "Uruchamiaj aplikacje desktopowe w pełnym ekranie.",
   "SD: ": "SD: ",
@@ -17598,7 +17604,7 @@ index 15afaff1086..18f9f6c8464 100644
   "SSID": "SSID",
   "START": "START",
   "Safe Mode": "Tryb Bezpieczny",
-@@ -1215,15 +1160,12 @@
+@@ -1215,15 +1161,12 @@
   "Sampling FPS": "FPS próbkowania",
   "Saturation": "Nasycenie",
   "Saturation Boost": "Wzmocnienie nasycenia",
@@ -17615,7 +17621,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Saves your game when you power off or restart, and resumes it automatically on the next boot.": "Zapisuje twoją grę podczas wyłączania lub ponownego uruchamiania i automatycznie wznawia ją przy następnym uruchomieniu.",
   "Scale the LED brightness together with the display brightness.": "Skaluj jasność LED razem z jasnością wyświetlacza.",
   "Scale with Brightness": "Skaluj z jasnością",
-@@ -1238,7 +1180,7 @@
+@@ -1238,7 +1181,7 @@
   "Scanning for devices...": "Skanowanie w poszukiwaniu urządzeń...",
   "Scanning...": "Skanowanie...",
   "Scanning...\nPlease wait.": "Skanowanie...\nProsze czekaj.",
@@ -17624,7 +17630,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Scene Search": "Wyszukiwanie scen",
   "Scrape All Systems": "Pobierz dla wszystkich systemów",
   "Scrape Region": "Region pobierania",
-@@ -1252,8 +1194,6 @@
+@@ -1252,8 +1195,6 @@
   "Screen Lock Sounds": "Dźwięki blokady ekranu",
   "Screen Map": "Mapa ekranu",
   "Screen Saver": "Wygaszacz ekranu",
@@ -17633,7 +17639,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Screen Timeout": "Limit czasu ekranu",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "Hasło ScreenScraper",
-@@ -1265,7 +1205,6 @@
+@@ -1265,7 +1206,6 @@
   "Seam Follow Brightness": "Śledzenie jasności szwu",
   "Search": "Szukaj",
   "Search Results": "Wyniki wyszukiwania",
@@ -17641,7 +17647,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Search for Media Servers": "Wyszukaj serwery mediów",
   "Search the Internet": "Wyszukaj w Internecie",
   "Search the Internet.": "Wyszukaj w Internecie.",
-@@ -1284,6 +1223,7 @@
+@@ -1284,6 +1224,7 @@
   "Secondary Home Package": "Pakiet startowy dodatkowego wyświetlacza",
   "Security": "Bezpieczenstwo",
   "Security Settings": "Ustawienia bezpieczeństwa",
@@ -17649,7 +17655,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Select": "Select",
   "Select All": "Zaznacz wszystko",
   "Select This Folder": "Wybierz ten folder",
-@@ -1301,8 +1241,6 @@
+@@ -1301,8 +1242,6 @@
   "Select the operation mode of the network device.": "Wybierz tryb pracy urzadzenia sieciowego.",
   "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "Wybierz tryb pracy urzadzenia sieciowego.\nW wiekszości przypadkow wybierz Auto-Wykrywanie.",
   "Select...": "Wybierz...",
@@ -17658,7 +17664,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Set": "Ustaw",
   "Set Manually": "Ustaw Recznie",
   "Set how far the stick must move to register as a D-Pad press.": "Ustal, jak daleko musi się przesunąć joystyk, aby został zarejestrowany jako naciśnięcie D-Pad.",
-@@ -1360,17 +1298,14 @@
+@@ -1360,17 +1299,14 @@
   "Sets whether or not to turn on this system automatically when a registered device is connected for remote play.": "Ustawia, czy automatycznie włączać ten system, gdy zarejestrowane urządzenie jest podłączone do zdalnej gry.",
   "Sets whether or not to use key tones in the menu.": "Ustawia, czy używać tonów klawisza w menu.",
   "Sets whether or not to use the vibration function. This setting will be applied to all controllers that support the vibration function.": "Ustawia, czy używać funkcji wibracji. To ustawienie będzie stosowane do wszystkich kontrolerów obsługujących funkcję wibracji.",
@@ -17676,7 +17682,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Show Touches": "Pokaż dotyki",
   "Show scraped cover art in place of the generic game icon in the Game menu.": "Pokaż pobrane okładki zamiast standardowej ikony gry w menu Gry.",
   "Show the IPTV live channel browser in the Video menu.": "Pokaż przeglądarkę kanałów IPTV na żywo w menu Wideo.",
-@@ -1382,18 +1317,15 @@
+@@ -1382,18 +1318,15 @@
   "Show visual feedback for taps on the screen.": "Pokaż wizualną informację zwrotną dla dotknięć na ekranie.",
   "Sidecar": "Plik towarzyszący",
   "Sigma": "Sigma",
@@ -17695,7 +17701,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Software Instruction Manuals": "Instrukcje oprogramowania",
   "Solid colour for the left LED zone when Split Colours is on.": "Jednolity kolor lewej strefy LED, gdy Podział kolorów jest włączony.",
   "Solid colour for the right LED zone when Split Colours is on.": "Jednolity kolor prawej strefy LED, gdy Podział kolorów jest włączony.",
-@@ -1427,7 +1359,6 @@
+@@ -1427,7 +1360,6 @@
   "Strength": "Siła",
   "Strength of the crystalizer enhancement.": "Siła ulepszenia krystalizatora.",
   "Strength of the stereo widening.": "Siła poszerzania stereo.",
@@ -17703,7 +17709,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Subframe Cadence Min": "Min. kadencja podklatki",
   "Subframe Enable": "Włącz podklatki",
   "Subframe Phase Step": "Krok fazy podklatki",
-@@ -1438,7 +1369,6 @@
+@@ -1438,7 +1370,6 @@
   "SurfaceView Only": "Tylko SurfaceView",
   "Swap Displays": "Zamień wyświetlacze",
   "Swap IME": "Zamień IME",
@@ -17711,7 +17717,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Swap the A/B and X/Y face buttons.": "Zamień przyciski twarzy A/B i X/Y.",
   "Switch the USB port between host and device mode for controllers.": "Przełącz port USB między trybem hosta a trybem urządzenia dla kontrolerów.",
   "System": "System",
-@@ -1449,28 +1379,25 @@
+@@ -1449,28 +1380,25 @@
   "System Language": "Język systemu",
   "System Name": "Nazwa systemu",
   "System Settings": "Ustawienia systemu",
@@ -17743,7 +17749,7 @@ index 15afaff1086..18f9f6c8464 100644
   "The solid LED colour used by the Solid effect.": "Jednolity kolor LED używany przez efekt jednolitego koloru.",
   "The system and devices connected via HDMI can operate each other.": "System i urządzenia podłączone przez HDMI mogą obsługiwać się nawzajem.",
   "The wallpaper has been set.": "Tapeta została ustawiona.",
-@@ -1486,9 +1413,6 @@
+@@ -1486,9 +1414,6 @@
   "There are no titles": "Nie ma tytułow",
   "This application requests no adjustable permissions.": "Ta aplikacja nie wymaga żadnych regulowanych uprawnień.",
   "This feature is not yet implemented.": "Ta funkcja nie zostala jeszcze zaimplementowana.",
@@ -17753,7 +17759,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Time (HH:MM)": "Czas (HH:MM)",
   "Time Format": "Format Czasu",
   "Time Zone": "Strefa Czasowa",
-@@ -1499,7 +1423,7 @@
+@@ -1499,7 +1424,7 @@
   "Track": "Ścieżka",
   "Track No.": "Nr ścieżki",
   "Tracks": "Ścieżki",
@@ -17762,7 +17768,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "Przenosi dane zapisane na jednym systemie PS3 na inny system PS3. Mozesz uzyc tej funkcji podczas zamiany systemu PS3, ktorego zwykle uzywasz, na inny system PS3.",
   "Transition Animation Scale": "Skala animacji przejścia",
   "Triangle: Control Panel": "Triangle: Panel sterowania",
-@@ -1507,7 +1431,9 @@
+@@ -1507,7 +1432,9 @@
   "Turn Bluetooth Off": "Wylacz Bluetooth",
   "Turn Bluetooth On": "Wlacz Bluetooth",
   "Turn Off System Automatically After Background Download": "Automatycznie wyłącz system po pobraniu w tle",
@@ -17773,7 +17779,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Turn on the power of the connected device.": "Wlacz zasilanie podlaczonego urzadzenia.",
   "Type": "Typ",
   "UPnP": "UPnP",
-@@ -1515,6 +1441,8 @@
+@@ -1515,6 +1442,8 @@
   "USB Controller Switch": "Przełącznik USB kontrolera",
   "USB Debugging": "Debugowanie USB",
   "USB Headset": "Sluchawki USB",
@@ -17782,7 +17788,7 @@ index 15afaff1086..18f9f6c8464 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "Ultra niskie oszczędzanie energii",
   "Unavailable": "Niedostępne",
-@@ -1524,11 +1452,10 @@
+@@ -1524,11 +1453,10 @@
   "Unknown Album": "Nieznany album",
   "Unknown Artist": "Nieznany wykonawca",
   "Unlocked": "Odblokowane",
@@ -17795,7 +17801,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Update via Internet": "Aktualizuj przez Internet",
   "Update via Storage Media": "Aktualizuj poprzez Nosnik Pamieciowy",
   "Updated": "Zaktualizowano",
-@@ -1552,7 +1479,6 @@
+@@ -1552,7 +1480,6 @@
   "Video Output Settings": "Ustawienia Wyjscia Video",
   "Video Settings": "Ustawienia wideo",
   "View": "Wyświetl",
@@ -17803,7 +17809,7 @@ index 15afaff1086..18f9f6c8464 100644
   "View Mode (PSP Remasters)": "Tryb widoku (Remastry PSP)",
   "View Web pages on the Internet.": "Wyświetl strony internetowe w Internecie.",
   "View the online instruction manuals.\nThe latest version of the manual will be available.": "Wyświetl instrukcje online.\nDostępna będzie najnowsza wersja instrukcji.",
-@@ -1583,7 +1509,9 @@
+@@ -1583,7 +1510,9 @@
   "Watch": "Oglądaj",
   "Wearable": "Urządzenie do noszenia",
   "White": "Bialy",
@@ -17813,7 +17819,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Widen the stereo image.": "Poszerz obraz stereo.",
   "Widener Amount": "Poszerz. ilość",
   "Widener Centre": "Poszerz. środek",
-@@ -1595,7 +1523,10 @@
+@@ -1595,7 +1524,10 @@
   "Wired Connection": "Polaczenie Przewodowe",
   "Wireless": "Bezprzewodowe",
   "Wireless (Wi-Fi)": "Bezprzewodowe (Wi-Fi)",
@@ -17824,7 +17830,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "Żółty",
   "Yes": "Tak",
-@@ -1609,17 +1540,15 @@
+@@ -1609,17 +1541,15 @@
   "filter": "filtr",
   "icons": "ikony",
   "of": "z",
@@ -17844,7 +17850,7 @@ index 15afaff1086..18f9f6c8464 100644
   "1 day": "1 dzień",
   "1 hour": "1 godzina",
   "Accept folders this device offers without asking.": "Akceptuj foldery oferowane przez to urządzenie bez pytania.",
-@@ -1637,6 +1566,7 @@
+@@ -1637,6 +1567,7 @@
   "Apply Limits on LAN": "Stosuj limity w sieci LAN",
   "Auto Accept Folders": "Automatycznie akceptuj foldery",
   "Choose a path for the folder first.": "Najpierw wybierz ścieżkę folderu.",
@@ -17852,7 +17858,7 @@ index 15afaff1086..18f9f6c8464 100644
   "Cleaning": "Czyszczenie",
   "Completion": "Postęp",
   "Compression": "Kompresja",
-@@ -1756,7 +1686,10 @@
+@@ -1756,7 +1687,10 @@
   "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "To nie jest prawidłowe ID urządzenia. Składa się z 56 liter i cyfr, zwykle w grupach po 7.",
   "That is this device's own ID.": "To jest ID tego urządzenia.",
   "The folder on this device. Cannot be changed once created.": "Folder na tym urządzeniu. Nie można go zmienić po utworzeniu.",
@@ -17864,7 +17870,7 @@ index 15afaff1086..18f9f6c8464 100644
   "This Device": "To urządzenie",
   "This build does not include the Syncthing service.": "Ta kompilacja nie zawiera usługi Syncthing.",
   "Transferred": "Przesłano",
-@@ -1820,82 +1753,2121 @@
+@@ -1820,82 +1754,2121 @@
   "{1} devices": "{1} urządzeń",
   "{1}, {2} files": "{1}, {2} plików",
   "Choose a folder on internal storage or on an SD card.": "Wybierz folder w pamięci wewnętrznej lub na karcie SD.",
@@ -20049,7 +20055,7 @@ index 15afaff1086..18f9f6c8464 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Urządzenie nie połączyło się.\nWłącz je jego własnym przyciskiem i ponownie wybierz Połącz.\nJeśli od tego czasu było w trybie parowania, usuń je tutaj i sparuj ponownie."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..30414d0c39a 100644
+index 319c4a507b1..2feaa69983d 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -1,4 +1,8 @@
@@ -20602,15 +20608,16 @@ index 319c4a507b1..30414d0c39a 100644
   "IP Address": "Endereço IP",
   "IP Address Setting": "Configuração de Endereço IP",
   "IPTV": "IPTV",
-@@ -804,6 +789,7 @@
+@@ -804,6 +789,8 @@
   "Internal Memory Card": "Cartão de Memória Interna",
   "Internal memory card for PS/PS2 saved data.": "Cartão de memória interna para dados guardados de PS/PS2.",
   "Internal storage": "Armazenamento interno",
 + "Internal storage failed. Changes made now are lost at restart.": "Falha no armazenamento interno. As alterações serão perdidas ao reiniciar.",
++ "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Cartão ou unidade inutilizável: tabela de partições errada. Copie os arquivos para um computador e reparticione.",
   "Internet Browser": "Navegador da Internet",
   "Internet Browser Start Control": "Controle de Início do Navegador da Internet",
   "Internet Connection": "Conexão com a Internet",
-@@ -813,7 +799,6 @@
+@@ -813,7 +800,6 @@
   "Internet Radio Playlist URL": "URL da Lista de Reprodução da Rádio pela Internet",
   "Internet Search": "Pesquisa na Internet",
   "Internet connection settings have been completed.\n\nSave completed.": "As configurações de conexão com a Internet foram concluídas.\n\nSalvamento concluído.",
@@ -20618,7 +20625,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Invert Left Stick": "Inverter Analógico Esquerdo",
   "Invert Right Stick": "Inverter Analógico Direito",
   "Invert the left analog stick axes.": "Inverte os eixos do comando analógico esquerdo.",
-@@ -830,10 +815,8 @@
+@@ -830,10 +816,8 @@
   "Kill All Apps": "Encerrar Todos os Apps",
   "Kill Background Apps": "Encerrar Apps em Segundo Plano",
   "Kill Packages": "Encerrar pacotes",
@@ -20629,7 +20636,7 @@ index 319c4a507b1..30414d0c39a 100644
   "LED Brightness": "Brilho do LED",
   "LED Colour": "Cor do LED",
   "Language": "Idioma",
-@@ -845,8 +828,6 @@
+@@ -845,8 +829,6 @@
   "Launch Type": "Tipo de Lançamento",
   "Launch args (am tokens)": "Argumentos de lançamento (tokens am)",
   "Layer": "Camada",
@@ -20638,7 +20645,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Left Colour": "Cor Esquerda",
   "Length": "Duração",
   "Level at which the bass limiter engages.": "Nível em que o limitador de graves é acionado.",
-@@ -862,23 +843,14 @@
+@@ -862,23 +844,14 @@
   "Linear PCM": "Linear PCM",
   "List of Registered PS Vita Systems": "Lista de Sistemas PS Vita Registrados",
   "Live": "Ao Vivo",
@@ -20662,7 +20669,7 @@ index 319c4a507b1..30414d0c39a 100644
   "London": "Londres",
   "Low-pass corner for the midrange protector (Hz).": "Frequência de corte passa-baixas do protetor de médios (Hz).",
   "Luma Threshold": "Limiar de luminância",
-@@ -889,7 +861,7 @@
+@@ -889,7 +862,7 @@
   "Manage Bluetooth® Devices": "Gerenciar Dispositivos Bluetooth®",
   "Manage Bluetooth® devices.": "Gerenciar dispositivos Bluetooth®.",
   "Manage apps from full Android Settings": "Gerenciar apps nas configurações completas do Android",
@@ -20671,7 +20678,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "Gerencia os cartões de memória interna para uso com software no formato PlayStation® e PlayStation®2.",
   "Manual": "Manual",
   "Map the D-Pad to the analog stick.": "Mapeia o D-Pad para o comando analógico.",
-@@ -902,7 +874,6 @@
+@@ -902,7 +875,6 @@
   "Memory Card Utility (PS/PS2)": "Utilitário de Cartão de Memória (PS/PS2)",
   "Menu": "Menu",
   "Merge Controllers": "Combinar Controles",
@@ -20679,7 +20686,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Microphone": "Microfone",
   "Microphone Level": "Nível de Microfone",
   "Mid Attack": "Ataque de Médios",
-@@ -935,7 +906,6 @@
+@@ -935,7 +907,6 @@
   "Never": "Nunca",
   "New Playlist...": "Nova Lista de Reprodução...",
   "New System": "Novo Sistema",
@@ -20687,7 +20694,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Night": "Noite",
   "Nintendo DS": "Nintendo DS",
   "No": "Não",
-@@ -946,15 +916,11 @@
+@@ -946,15 +917,11 @@
   "No Wi-Fi networks. Press X to rescan.": "Nenhuma rede Wi-Fi. Pressione X para verificar novamente.",
   "No channels": "Nenhum canal",
   "No chapters": "Nenhum capítulo",
@@ -20703,7 +20710,7 @@ index 319c4a507b1..30414d0c39a 100644
   "No matches for \"": "Sem correspondências para \"",
   "No music folders added yet": "Nenhuma pasta de música adicionada ainda",
   "No networks found. Press Triangle to rescan.": "Nenhuma rede encontrada. Pressione Triangle para verificar novamente.",
-@@ -980,7 +946,6 @@
+@@ -980,7 +947,6 @@
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.": "Obtém a data e hora corretas automaticamente através da Internet, e define-as no seu sistema.",
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.\n\nA network connection is required for this feature.": "Obtém a data e hora corretas automaticamente através da Internet, e define-as no seu sistema.\n\nUma conexão de rede é necessária para este recurso.",
   "Off": "Desligado",
@@ -20711,7 +20718,7 @@ index 319c4a507b1..30414d0c39a 100644
   "On": "Ligado",
   "Online Instruction Manuals": "Manuais de Instruções Online",
   "Open": "Abrir",
-@@ -992,7 +957,6 @@
+@@ -992,7 +958,6 @@
   "Screen Calibration": "Calibração da tela",
   "Screen Orientation": "Orientação da Tela",
   "Original": "Original",
@@ -20719,7 +20726,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Out Frames": "Quadros de saída",
   "Output Device": "Dispositivo de Saída",
   "Output gain applied after the equalizer.": "Ganho de saída aplicado após o equalizador.",
-@@ -1039,7 +1003,6 @@
+@@ -1039,7 +1004,6 @@
   "Paste Here": "Colar Aqui",
   "Path": "Caminho",
   "Pattern": "Padrão",
@@ -20727,7 +20734,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Performance": "Desempenho",
   "Performance Mode": "Modo de Desempenho",
   "Permissions": "Permissões",
-@@ -1048,8 +1011,6 @@
+@@ -1048,8 +1012,6 @@
   "Photo": "Foto",
   "Photo Folders": "Pastas de Fotos",
   "Photo Gallery": "Galeria de Fotografias",
@@ -20736,7 +20743,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Pick a trigger sensitivity": "Escolha uma sensibilidade de gatilho",
   "Pick the AXIS (e.g. a trigger)": "Escolha o EIXO (ex.: um gatilho)",
   "Pin IME to Display": "Fixar IME na tela",
-@@ -1074,8 +1035,7 @@
+@@ -1074,8 +1036,7 @@
   "Pop": "Pop",
   "Port Number": "Número da Porta",
   "Port must be 1-65535": "A porta deve ser 1-65535",
@@ -20746,7 +20753,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Postgain (dB)": "Pós-ganho (dB)",
   "Power": "Energia",
   "Power & Performance": "Energia e desempenho",
-@@ -1083,7 +1043,6 @@
+@@ -1083,7 +1044,6 @@
   "Power Off": "Desligar",
   "Power Save Settings": "Definições de Poupança de Energia",
   "Power Saver": "Economia de Energia",
@@ -20754,7 +20761,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Powersave": "Economia de Energia",
   "Pre-FX Sampling": "Amostragem pré-FX",
   "Preamp (dB)": "Pré-amplificação (dB)",
-@@ -1097,14 +1056,11 @@
+@@ -1097,14 +1057,11 @@
   "Press X or O to close": "Pressione X ou O para fechar",
   "Press and hold the \"AOSS Button\" of the access point until the AOSS indicator starts blinking.\nIf you don't press the button within 2 minutes, the operation will be canceled.": "Pressione e segure o \"Botão AOSS\" do ponto de acesso até o indicador AOSS começar a piscar.\nSe você não pressionar o botão em 2 minutos, a operação será cancelada.",
   "Press and hold the \"Rakuraku Start Button\" of the access point until the \"POWER\" LED blinks in [Green].\nIf you don't press the button within 1 minute, the operation will be canceled.": "Pressione e segure o \"Botão Rakuraku Start\" do ponto de acesso até que o LED \"POWER\" pisque em [Verde].\nSe você não pressionar o botão em 1 minuto, a operação será cancelada.",
@@ -20769,7 +20776,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Protect the midrange from distortion.": "Protege os médios contra distorção.",
   "Proxy Server": "Servidor Proxy",
   "QS Blacklist": "Lista de bloqueio do QS",
-@@ -1113,7 +1069,6 @@
+@@ -1113,7 +1070,6 @@
   "Quick Resume": "Retomada Rápida",
   "Quick Resuming...": "Retomando Rapidamente...",
   "Quick Settings": "Configurações Rápidas",
@@ -20777,7 +20784,7 @@ index 319c4a507b1..30414d0c39a 100644
   "RGB Blue": "RGB azul",
   "RGB Full Range (HDMI)": "Intervalo RGB Completo (HDMI)",
   "RGB Green": "RGB verde",
-@@ -1123,7 +1078,6 @@
+@@ -1123,7 +1079,6 @@
   "Re-download art for games that have already been scraped.": "Baixa novamente a arte dos jogos que já foram coletados.",
   "Reassign Controllers": "Reatribuir Controles",
   "Reboot": "Reiniciar",
@@ -20785,7 +20792,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Receive Registration Request": "Receber Solicitação de Registro",
   "Recently Played": "Reproduzido Recentemente",
   "Reconnecting...": "Reconectando...",
-@@ -1140,7 +1094,7 @@
+@@ -1140,7 +1095,7 @@
   "Register Device": "Registrar Dispositivo",
   "Register New Device": "Registrar Novo Dispositivo",
   "Register PlayStation®Vita": "Registrar PlayStation®Vita",
@@ -20794,7 +20801,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "Registre um controle remoto BD para uso com o sistema PS3\".\n\nPressione os botões START e ENTER do controle remoto BD que deseja registrar ao mesmo tempo e segure até a tela mudar.",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Registre um dispositivo (como um PS Vita ou um sistema PSP\") para ser usado para reprodução remota com este sistema. Selecione esta opção para registrar um dispositivo para reprodução remota se estiver usando pela primeira vez.\n\nDigite o seguinte número no dispositivo remoto:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Registar um dispositivo (como um PS Vita ou sistema PSP™) para ser utilizado para jogo remoto com este sistema. Selecione esta opção para registar um dispositivo para jogo remoto se o estiver a utilizar pela primeira vez.\n\nIntroduza o seguinte número no dispositivo remoto:\n\n12345678",
-@@ -1177,23 +1131,15 @@
+@@ -1177,23 +1132,15 @@
   "Resolution Scale": "Escala de resolução",
   "Response Time": "Tempo de resposta",
   "Restart": "Reiniciar",
@@ -20820,7 +20827,7 @@ index 319c4a507b1..30414d0c39a 100644
   "RetroArch & Emulation": "RetroArch e emulação",
   "RetroArch Back Button Override": "Substituição do Botão Voltar do RetroArch",
   "RetroArch Intent": "Intenção RetroArch",
-@@ -1206,7 +1152,6 @@
+@@ -1206,7 +1153,6 @@
   "Rounded": "Arredondado",
   "Run desktop applications in fullscreen.": "Executa aplicações de ambiente de trabalho em ecrã inteiro.",
   "SD: ": "SD: ",
@@ -20828,7 +20835,7 @@ index 319c4a507b1..30414d0c39a 100644
   "SSID": "SSID",
   "START": "START",
   "Safe Mode": "Modo Seguro",
-@@ -1215,15 +1160,12 @@
+@@ -1215,15 +1161,12 @@
   "Sampling FPS": "FPS de Amostragem",
   "Saturation": "Saturação",
   "Saturation Boost": "Aumento de saturação",
@@ -20845,7 +20852,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Saves your game when you power off or restart, and resumes it automatically on the next boot.": "Salva seu jogo ao desligar ou reiniciar e o retoma automaticamente na próxima inicialização.",
   "Scale the LED brightness together with the display brightness.": "Ajusta o brilho do LED junto com o brilho da tela.",
   "Scale with Brightness": "Ajustar com o Brilho",
-@@ -1238,7 +1180,7 @@
+@@ -1238,7 +1181,7 @@
   "Scanning for devices...": "Procurando dispositivos...",
   "Scanning...": "Verificando...",
   "Scanning...\nPlease wait.": "Verificando...\nPor favor, aguarde.",
@@ -20854,7 +20861,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Scene Search": "Busca de Cena",
   "Scrape All Systems": "Coletar Artes de Todos os Sistemas",
   "Scrape Region": "Região de Coleta",
-@@ -1252,8 +1194,6 @@
+@@ -1252,8 +1195,6 @@
   "Screen Lock Sounds": "Sons de Bloqueio de Tela",
   "Screen Map": "Mapa de Tela",
   "Screen Saver": "Protetor de Tela",
@@ -20863,7 +20870,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Screen Timeout": "Tempo Limite da Tela",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "Senha do ScreenScraper",
-@@ -1265,7 +1205,6 @@
+@@ -1265,7 +1206,6 @@
   "Seam Follow Brightness": "Brilho de acompanhamento da costura",
   "Search": "Buscar",
   "Search Results": "Resultados da Busca",
@@ -20871,7 +20878,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Search for Media Servers": "Procurar Servidores Multimédia",
   "Search the Internet": "Pesquisar na Internet",
   "Search the Internet.": "Pesquisar a Internet.",
-@@ -1284,6 +1223,7 @@
+@@ -1284,6 +1224,7 @@
   "Secondary Home Package": "Pacote de início secundário",
   "Security": "Segurança",
   "Security Settings": "Definições de Segurança",
@@ -20879,7 +20886,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Select": "Selecionar",
   "Select All": "Selecionar Tudo",
   "Select This Folder": "Selecionar Esta Pasta",
-@@ -1301,8 +1241,6 @@
+@@ -1301,8 +1242,6 @@
   "Select the operation mode of the network device.": "Selecione o modo de operação do dispositivo de rede.",
   "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "Selecione o modo de operação do dispositivo de rede.\nNa maioria dos casos, selecione Detecção Automática.",
   "Select...": "Selecionar...",
@@ -20888,7 +20895,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Set": "Definir",
   "Set Manually": "Definir Manualmente",
   "Set how far the stick must move to register as a D-Pad press.": "Define a distância que o direcional deve se mover para ser registrado como um toque de D-Pad.",
-@@ -1360,17 +1298,14 @@
+@@ -1360,17 +1299,14 @@
   "Sets whether or not to turn on this system automatically when a registered device is connected for remote play.": "Define se liga ou não este sistema automaticamente quando um dispositivo registado está ligado para jogo remoto.",
   "Sets whether or not to use key tones in the menu.": "Define se utiliza ou não tons de tecla no menu.",
   "Sets whether or not to use the vibration function. This setting will be applied to all controllers that support the vibration function.": "Define se utiliza ou não a função de vibração. Esta definição será aplicada a todos os controladores que suportam a função de vibração.",
@@ -20906,7 +20913,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Show Touches": "Mostrar Toques",
   "Show scraped cover art in place of the generic game icon in the Game menu.": "Mostra a arte de capa coletada no lugar do ícone genérico do jogo no menu de Jogos.",
   "Show the IPTV live channel browser in the Video menu.": "Mostra o navegador de canais ao vivo IPTV no menu de Vídeo.",
-@@ -1382,18 +1317,15 @@
+@@ -1382,18 +1318,15 @@
   "Show visual feedback for taps on the screen.": "Mostra reação visual para toques no ecrã.",
   "Sidecar": "Sidecar",
   "Sigma": "Sigma",
@@ -20925,7 +20932,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Software Instruction Manuals": "Manuais de Instruções de Software",
   "Solid colour for the left LED zone when Split Colours is on.": "Cor sólida para a zona de LED esquerda quando a opção Cores Separadas está ativada.",
   "Solid colour for the right LED zone when Split Colours is on.": "Cor sólida para a zona de LED direita quando a opção Cores Separadas está ativada.",
-@@ -1427,7 +1359,6 @@
+@@ -1427,7 +1360,6 @@
   "Strength": "Intensidade",
   "Strength of the crystalizer enhancement.": "Intensidade da melhoria do cristalizador.",
   "Strength of the stereo widening.": "Intensidade da ampliação estéreo.",
@@ -20933,7 +20940,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Subframe Cadence Min": "Cadência mínima do subframe",
   "Subframe Enable": "Ativar subframe",
   "Subframe Phase Step": "Passo de fase do subframe",
-@@ -1438,7 +1369,6 @@
+@@ -1438,7 +1370,6 @@
   "SurfaceView Only": "Somente SurfaceView",
   "Swap Displays": "Trocar telas",
   "Swap IME": "Trocar IME",
@@ -20941,7 +20948,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Swap the A/B and X/Y face buttons.": "Troca os botões de face A/B e X/Y.",
   "Switch the USB port between host and device mode for controllers.": "Alterna a porta USB entre o modo anfitrião e dispositivo para controles.",
   "System": "Sistema",
-@@ -1449,28 +1379,25 @@
+@@ -1449,28 +1380,25 @@
   "System Language": "Idioma do Sistema",
   "System Name": "Nome do Sistema",
   "System Settings": "Definições do Sistema",
@@ -20973,7 +20980,7 @@ index 319c4a507b1..30414d0c39a 100644
   "The solid LED colour used by the Solid effect.": "A cor sólida do LED usada pelo efeito Sólido.",
   "The system and devices connected via HDMI can operate each other.": "O sistema e dispositivos ligados via HDMI podem operar um ao outro.",
   "The wallpaper has been set.": "O papel de parede foi definido.",
-@@ -1486,9 +1413,6 @@
+@@ -1486,9 +1414,6 @@
   "There are no titles": "Não há títulos",
   "This application requests no adjustable permissions.": "Este aplicativo não solicita permissões ajustáveis.",
   "This feature is not yet implemented.": "Este recurso ainda não foi implementado.",
@@ -20983,7 +20990,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Time (HH:MM)": "Hora (HH:MM)",
   "Time Format": "Formato de Hora",
   "Time Zone": "Fuso Horário",
-@@ -1499,7 +1423,7 @@
+@@ -1499,7 +1424,7 @@
   "Track": "Faixa",
   "Track No.": "Nº da Faixa",
   "Tracks": "Faixas",
@@ -20992,7 +20999,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "Transfere dados salvos em um sistema PS3\" para outro sistema PS3\". Você pode usar este recurso ao substituir o sistema PS3\" que você normalmente usa por outro sistema PS3\".",
   "Transition Animation Scale": "Escala de Animação de Transição",
   "Triangle: Control Panel": "Triangle: Painel de controle",
-@@ -1507,7 +1431,9 @@
+@@ -1507,7 +1432,9 @@
   "Turn Bluetooth Off": "Desligar Bluetooth",
   "Turn Bluetooth On": "Ligar Bluetooth",
   "Turn Off System Automatically After Background Download": "Desligar o Sistema Automaticamente Após Transferência em Segundo Plano",
@@ -21003,7 +21010,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Turn on the power of the connected device.": "Ligue a energia do dispositivo conectado.",
   "Type": "Tipo",
   "UPnP": "UPnP",
-@@ -1515,6 +1441,8 @@
+@@ -1515,6 +1442,8 @@
   "USB Controller Switch": "Comutador de Controle USB",
   "USB Debugging": "Depuração USB",
   "USB Headset": "Fone de Ouvido USB",
@@ -21012,7 +21019,7 @@ index 319c4a507b1..30414d0c39a 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "Poupança Ultra Baixa de Energia",
   "Unavailable": "Indisponível",
-@@ -1524,11 +1452,10 @@
+@@ -1524,11 +1453,10 @@
   "Unknown Album": "Álbum Desconhecido",
   "Unknown Artist": "Artista Desconhecido",
   "Unlocked": "Desbloqueado",
@@ -21025,7 +21032,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Update via Internet": "Atualizar via Internet",
   "Update via Storage Media": "Atualizar via Mídia de Armazenamento",
   "Updated": "Atualizado",
-@@ -1552,7 +1479,6 @@
+@@ -1552,7 +1480,6 @@
   "Video Output Settings": "Configurações de Saída de Vídeo",
   "Video Settings": "Definições de Vídeo",
   "View": "Visualizar",
@@ -21033,7 +21040,7 @@ index 319c4a507b1..30414d0c39a 100644
   "View Mode (PSP Remasters)": "Modo de Visualização (Remasterizações de PSP)",
   "View Web pages on the Internet.": "Ver páginas Web na Internet.",
   "View the online instruction manuals.\nThe latest version of the manual will be available.": "Ver os manuais de instruções online.\nA versão mais recente do manual estará disponível.",
-@@ -1583,7 +1509,9 @@
+@@ -1583,7 +1510,9 @@
   "Watch": "Assistir",
   "Wearable": "Vestível",
   "White": "Branco",
@@ -21043,7 +21050,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Widen the stereo image.": "Amplia a imagem estéreo.",
   "Widener Amount": "Quantidade do Ampliador",
   "Widener Centre": "Centro do Ampliador",
-@@ -1595,7 +1523,10 @@
+@@ -1595,7 +1524,10 @@
   "Wired Connection": "Conexão com Fio",
   "Wireless": "Sem Fio",
   "Wireless (Wi-Fi)": "Sem Fio (Wi-Fi)",
@@ -21054,7 +21061,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "Amarelo",
   "Yes": "Sim",
-@@ -1609,17 +1540,15 @@
+@@ -1609,17 +1541,15 @@
   "filter": "filtro",
   "icons": "ícones",
   "of": "de",
@@ -21074,7 +21081,7 @@ index 319c4a507b1..30414d0c39a 100644
   "1 day": "1 dia",
   "1 hour": "1 hora",
   "Accept folders this device offers without asking.": "Aceitar sem perguntar as pastas que este dispositivo oferecer.",
-@@ -1637,6 +1566,7 @@
+@@ -1637,6 +1567,7 @@
   "Apply Limits on LAN": "Aplicar limites na LAN",
   "Auto Accept Folders": "Aceitar pastas automaticamente",
   "Choose a path for the folder first.": "Escolha primeiro um caminho para a pasta.",
@@ -21082,7 +21089,7 @@ index 319c4a507b1..30414d0c39a 100644
   "Cleaning": "A limpar",
   "Completion": "Progresso",
   "Compression": "Compressão",
-@@ -1756,7 +1686,10 @@
+@@ -1756,7 +1687,10 @@
   "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "Esse ID de dispositivo não é válido. Tem 56 letras e dígitos, normalmente em grupos de 7.",
   "That is this device's own ID.": "Esse é o ID deste próprio dispositivo.",
   "The folder on this device. Cannot be changed once created.": "A pasta neste dispositivo. Não pode ser alterada depois de criada.",
@@ -21094,7 +21101,7 @@ index 319c4a507b1..30414d0c39a 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilação não inclui o serviço Syncthing.",
   "Transferred": "Transferido",
-@@ -1820,82 +1753,2121 @@
+@@ -1820,82 +1754,2121 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} ficheiros",
   "Choose a folder on internal storage or on an SD card.": "Escolha uma pasta no armazenamento interno ou num cartão SD.",
@@ -23279,7 +23286,7 @@ index 319c4a507b1..30414d0c39a 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "O dispositivo não se conectou.\nLigue-o com o próprio botão e selecione Conectar novamente.\nSe ele foi colocado em modo de pareamento desde então, exclua-o aqui e pareie-o novamente."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..ee1682d5451 100644
+index 82805fed7da..e578c84e142 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -1,4 +1,8 @@
@@ -23832,15 +23839,16 @@ index 82805fed7da..ee1682d5451 100644
   "IP Address": "IP-адрес",
   "IP Address Setting": "Параметры IP-адреса",
   "IPTV": "IPTV",
-@@ -804,6 +789,7 @@
+@@ -804,6 +789,8 @@
   "Internal Memory Card": "Встроенная карта памяти",
   "Internal memory card for PS/PS2 saved data.": "Встроенная карта памяти для сохранённых данных PS/PS2.",
   "Internal storage": "Внутренняя память",
 + "Internal storage failed. Changes made now are lost at restart.": "Сбой внутренней памяти. Изменения пропадут при перезапуске.",
++ "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Карта или диск с неверной таблицей разделов. Скопируйте файлы на ПК и создайте разделы заново.",
   "Internet Browser": "Интернет-браузер",
   "Internet Browser Start Control": "Управление запуском интернет-браузера",
   "Internet Connection": "Подключение к Интернету",
-@@ -813,7 +799,6 @@
+@@ -813,7 +800,6 @@
   "Internet Radio Playlist URL": "URL плейлиста интернет-радио",
   "Internet Search": "Поиск в Интернете",
   "Internet connection settings have been completed.\n\nSave completed.": "Параметры подключения к Интернету завершены.\n\nСохранение завершено.",
@@ -23848,7 +23856,7 @@ index 82805fed7da..ee1682d5451 100644
   "Invert Left Stick": "Инвертировать левый стик",
   "Invert Right Stick": "Инвертировать правый стик",
   "Invert the left analog stick axes.": "Инвертировать оси левого аналогового стика.",
-@@ -830,10 +815,8 @@
+@@ -830,10 +816,8 @@
   "Kill All Apps": "Завершить все приложения",
   "Kill Background Apps": "Завершить приложения в фоне",
   "Kill Packages": "Завершить пакеты",
@@ -23859,7 +23867,7 @@ index 82805fed7da..ee1682d5451 100644
   "LED Brightness": "Яркость LED",
   "LED Colour": "Цвет LED",
   "Language": "Язык",
-@@ -845,8 +828,6 @@
+@@ -845,8 +829,6 @@
   "Launch Type": "Тип запуска",
   "Launch args (am tokens)": "Аргументы запуска (токены am)",
   "Layer": "Слой",
@@ -23868,7 +23876,7 @@ index 82805fed7da..ee1682d5451 100644
   "Left Colour": "Левый цвет",
   "Length": "Длительность",
   "Level at which the bass limiter engages.": "Уровень, при котором срабатывает лимитер баса.",
-@@ -862,23 +843,14 @@
+@@ -862,23 +844,14 @@
   "Linear PCM": "Linear PCM",
   "List of Registered PS Vita Systems": "Список зарегистрированных систем PS Vita",
   "Live": "Прямой эфир",
@@ -23892,7 +23900,7 @@ index 82805fed7da..ee1682d5451 100644
   "London": "Лондон",
   "Low-pass corner for the midrange protector (Hz).": "Частота среза ФНЧ защиты средних (Hz).",
   "Luma Threshold": "Порог яркости",
-@@ -889,7 +861,7 @@
+@@ -889,7 +862,7 @@
   "Manage Bluetooth® Devices": "Управление устройствами Bluetooth®",
   "Manage Bluetooth® devices.": "Управляйте устройствами Bluetooth®.",
   "Manage apps from full Android Settings": "Управление приложениями через полные настройки Android",
@@ -23901,7 +23909,7 @@ index 82805fed7da..ee1682d5451 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "Управляет встроенными картами памяти для использования с программным обеспечением формата PlayStation® и PlayStation®2.",
   "Manual": "Вручную",
   "Map the D-Pad to the analog stick.": "Назначить D-Pad на аналоговый стик.",
-@@ -902,7 +874,6 @@
+@@ -902,7 +875,6 @@
   "Memory Card Utility (PS/PS2)": "Утилита карты памяти (PS/PS2)",
   "Menu": "Меню",
   "Merge Controllers": "Объединить контроллеры",
@@ -23909,7 +23917,7 @@ index 82805fed7da..ee1682d5451 100644
   "Microphone": "Микрофон",
   "Microphone Level": "Уровень микрофона",
   "Mid Attack": "Атака средних",
-@@ -935,7 +906,6 @@
+@@ -935,7 +907,6 @@
   "Never": "Никогда",
   "New Playlist...": "Новый плейлист...",
   "New System": "Новая система",
@@ -23917,7 +23925,7 @@ index 82805fed7da..ee1682d5451 100644
   "Night": "Ночь",
   "Nintendo DS": "Nintendo DS",
   "No": "Нет",
-@@ -946,15 +916,11 @@
+@@ -946,15 +917,11 @@
   "No Wi-Fi networks. Press X to rescan.": "Нет сетей Wi-Fi. Нажмите X для повторного сканирования.",
   "No channels": "Нет каналов",
   "No chapters": "Нет глав",
@@ -23933,7 +23941,7 @@ index 82805fed7da..ee1682d5451 100644
   "No matches for \"": "Нет совпадений для \"",
   "No music folders added yet": "Папки музыки ещё не добавлены",
   "No networks found. Press Triangle to rescan.": "Сети не найдены. Нажмите Triangle для повторного сканирования.",
-@@ -980,7 +946,6 @@
+@@ -980,7 +947,6 @@
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.": "Автоматически получает правильную дату и время через Интернет и устанавливает их в вашей системе.",
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.\n\nA network connection is required for this feature.": "Автоматически получает правильную дату и время через Интернет и устанавливает их в вашей системе.\n\nДля этой функции требуется подключение к сети.",
   "Off": "Выключено",
@@ -23941,7 +23949,7 @@ index 82805fed7da..ee1682d5451 100644
   "On": "Включено",
   "Online Instruction Manuals": "Инструкции в Интернете",
   "Open": "Открыть",
-@@ -992,7 +957,6 @@
+@@ -992,7 +958,6 @@
   "Screen Calibration": "Калибровка экрана",
   "Screen Orientation": "Ориентация экрана",
   "Original": "Оригинальный",
@@ -23949,7 +23957,7 @@ index 82805fed7da..ee1682d5451 100644
   "Out Frames": "Кадры выхода",
   "Output Device": "Устройство вывода",
   "Output gain applied after the equalizer.": "Выходное усиление после эквалайзера.",
-@@ -1039,7 +1003,6 @@
+@@ -1039,7 +1004,6 @@
   "Paste Here": "Вставить сюда",
   "Path": "Путь",
   "Pattern": "Шаблон",
@@ -23957,7 +23965,7 @@ index 82805fed7da..ee1682d5451 100644
   "Performance": "Производительность",
   "Performance Mode": "Режим производительности",
   "Permissions": "Разрешения",
-@@ -1048,8 +1011,6 @@
+@@ -1048,8 +1012,6 @@
   "Photo": "Фото",
   "Photo Folders": "Папки фото",
   "Photo Gallery": "Фотогалерея",
@@ -23966,7 +23974,7 @@ index 82805fed7da..ee1682d5451 100644
   "Pick a trigger sensitivity": "Выберите чувствительность триггера",
   "Pick the AXIS (e.g. a trigger)": "Выберите ОСЬ (напр. триггер)",
   "Pin IME to Display": "Закрепить IME за дисплеем",
-@@ -1074,8 +1035,7 @@
+@@ -1074,8 +1036,7 @@
   "Pop": "Pop",
   "Port Number": "Номер порта",
   "Port must be 1-65535": "Порт должен быть 1-65535",
@@ -23976,7 +23984,7 @@ index 82805fed7da..ee1682d5451 100644
   "Postgain (dB)": "Пост-усиление (dB)",
   "Power": "Питание",
   "Power & Performance": "Питание и производительность",
-@@ -1083,7 +1043,6 @@
+@@ -1083,7 +1044,6 @@
   "Power Off": "Выключить",
   "Power Save Settings": "Параметры экономии питания",
   "Power Saver": "Энергосбережение",
@@ -23984,7 +23992,7 @@ index 82805fed7da..ee1682d5451 100644
   "Powersave": "Экономия энергии",
   "Pre-FX Sampling": "Сэмплирование перед эффектами",
   "Preamp (dB)": "Предусиление (dB)",
-@@ -1097,14 +1056,11 @@
+@@ -1097,14 +1057,11 @@
   "Press X or O to close": "Нажмите X или O для закрытия",
   "Press and hold the \"AOSS Button\" of the access point until the AOSS indicator starts blinking.\nIf you don't press the button within 2 minutes, the operation will be canceled.": "Нажмите и удерживайте кнопку \"AOSS\" точки доступа, пока индикатор AOSS не начнет мигать.\nЕсли вы не нажмете кнопку в течение 2 минут, операция будет отменена.",
   "Press and hold the \"Rakuraku Start Button\" of the access point until the \"POWER\" LED blinks in [Green].\nIf you don't press the button within 1 minute, the operation will be canceled.": "Нажмите и удерживайте кнопку \"Rakuraku Start\" точки доступа, пока светодиод \"POWER\" не начнет мигать [зеленым].\nЕсли вы не нажмете кнопку в течение 1 минуты, операция будет отменена.",
@@ -23999,7 +24007,7 @@ index 82805fed7da..ee1682d5451 100644
   "Protect the midrange from distortion.": "Защищает средние частоты от искажений.",
   "Proxy Server": "Прокси-сервер",
   "QS Blacklist": "Чёрный список QS",
-@@ -1113,7 +1069,6 @@
+@@ -1113,7 +1070,6 @@
   "Quick Resume": "Быстрое возобновление",
   "Quick Resuming...": "Быстрое возобновление...",
   "Quick Settings": "Быстрые настройки",
@@ -24007,7 +24015,7 @@ index 82805fed7da..ee1682d5451 100644
   "RGB Blue": "RGB Синий",
   "RGB Full Range (HDMI)": "RGB Full Range (HDMI)",
   "RGB Green": "RGB Зелёный",
-@@ -1123,7 +1078,6 @@
+@@ -1123,7 +1079,6 @@
   "Re-download art for games that have already been scraped.": "Повторно загружает изображения для игр, которые уже прошли скрапинг.",
   "Reassign Controllers": "Переназначить контроллеры",
   "Reboot": "Перезагрузка",
@@ -24015,7 +24023,7 @@ index 82805fed7da..ee1682d5451 100644
   "Receive Registration Request": "Получить запрос регистрации",
   "Recently Played": "Недавно сыгранные",
   "Reconnecting...": "Повторное подключение...",
-@@ -1140,7 +1094,7 @@
+@@ -1140,7 +1095,7 @@
   "Register Device": "Зарегистрировать устройство",
   "Register New Device": "Зарегистрировать новое устройство",
   "Register PlayStation®Vita": "Зарегистрировать PlayStation®Vita",
@@ -24024,7 +24032,7 @@ index 82805fed7da..ee1682d5451 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "Зарегистрируйте пульт BD для использования с системой PS3.\n\nНажмите кнопку START и кнопку ENTER пульта BD, который вы хотите зарегистрировать, одновременно и удерживайте, пока экран не изменится.",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Зарегистрируйте устройство (такое как PS Vita или система PSP) для использования в удаленной игре с этой системой. Выберите этот вариант для регистрации устройства для удаленной игры, если вы используете его впервые.\n\nВведите следующий номер на удаленном устройстве:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Зарегистрируйте устройство (такое как PS Vita или система PSP™) для использования удалённой игры с этой системой. Выберите этот параметр, чтобы зарегистрировать устройство для удалённой игры, если вы используете его в первый раз.\n\nВведите следующий номер на удалённом устройстве:\n\n12345678",
-@@ -1177,23 +1131,15 @@
+@@ -1177,23 +1132,15 @@
   "Resolution Scale": "Масштаб разрешения",
   "Response Time": "Время отклика",
   "Restart": "Перезагрузить",
@@ -24050,7 +24058,7 @@ index 82805fed7da..ee1682d5451 100644
   "RetroArch & Emulation": "RetroArch и эмуляция",
   "RetroArch Back Button Override": "Переопределение кнопки назад RetroArch",
   "RetroArch Intent": "Намерение RetroArch",
-@@ -1206,7 +1152,6 @@
+@@ -1206,7 +1153,6 @@
   "Rounded": "Закруглённый",
   "Run desktop applications in fullscreen.": "Запускайте приложения рабочего стола в полноэкранном режиме.",
   "SD: ": "SD: ",
@@ -24058,7 +24066,7 @@ index 82805fed7da..ee1682d5451 100644
   "SSID": "SSID",
   "START": "START",
   "Safe Mode": "Безопасный режим",
-@@ -1215,15 +1160,12 @@
+@@ -1215,15 +1161,12 @@
   "Sampling FPS": "Частота выборки (FPS)",
   "Saturation": "Насыщенность",
   "Saturation Boost": "Усиление насыщенности",
@@ -24075,7 +24083,7 @@ index 82805fed7da..ee1682d5451 100644
   "Saves your game when you power off or restart, and resumes it automatically on the next boot.": "Сохраняет вашу игру при выключении или перезагрузке и автоматически возобновляет её при следующем запуске.",
   "Scale the LED brightness together with the display brightness.": "Масштабирует яркость LED вместе с яркостью дисплея.",
   "Scale with Brightness": "Масштабировать с яркостью",
-@@ -1238,7 +1180,7 @@
+@@ -1238,7 +1181,7 @@
   "Scanning for devices...": "Сканирование устройств...",
   "Scanning...": "Сканирование...",
   "Scanning...\nPlease wait.": "Сканирование...\nПодождите.",
@@ -24084,7 +24092,7 @@ index 82805fed7da..ee1682d5451 100644
   "Scene Search": "Поиск сцены",
   "Scrape All Systems": "Скрапинг всех систем",
   "Scrape Region": "Регион скрапинга",
-@@ -1252,8 +1194,6 @@
+@@ -1252,8 +1195,6 @@
   "Screen Lock Sounds": "Звуки блокировки экрана",
   "Screen Map": "Отображение экрана",
   "Screen Saver": "Экранная заставка",
@@ -24093,7 +24101,7 @@ index 82805fed7da..ee1682d5451 100644
   "Screen Timeout": "Время ожидания экрана",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "Пароль ScreenScraper",
-@@ -1265,7 +1205,6 @@
+@@ -1265,7 +1206,6 @@
   "Seam Follow Brightness": "Яркость следования за швом",
   "Search": "Поиск",
   "Search Results": "Результаты поиска",
@@ -24101,7 +24109,7 @@ index 82805fed7da..ee1682d5451 100644
   "Search for Media Servers": "Поиск медиа-серверов",
   "Search the Internet": "Искать в Интернете",
   "Search the Internet.": "Поиск в Интернете.",
-@@ -1284,6 +1223,7 @@
+@@ -1284,6 +1224,7 @@
   "Secondary Home Package": "Домашний пакет вторичного дисплея",
   "Security": "Безопасность",
   "Security Settings": "Параметры безопасности",
@@ -24109,7 +24117,7 @@ index 82805fed7da..ee1682d5451 100644
   "Select": "Select",
   "Select All": "Выбрать всё",
   "Select This Folder": "Выбрать эту папку",
-@@ -1301,8 +1241,6 @@
+@@ -1301,8 +1242,6 @@
   "Select the operation mode of the network device.": "Выберите режим работы сетевого устройства.",
   "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "Выберите режим работы сетевого устройства.\nВ большинстве случаев выберите Автоматическое определение.",
   "Select...": "Выберите...",
@@ -24118,7 +24126,7 @@ index 82805fed7da..ee1682d5451 100644
   "Set": "Установить",
   "Set Manually": "Установить вручную",
   "Set how far the stick must move to register as a D-Pad press.": "Установите, насколько далеко должен двигаться стик для регистрации нажатия D-Pad.",
-@@ -1360,17 +1298,14 @@
+@@ -1360,17 +1299,14 @@
   "Sets whether or not to turn on this system automatically when a registered device is connected for remote play.": "Устанавливает, включается ли эта система автоматически при подключении зарегистрированного устройства для удалённой игры.",
   "Sets whether or not to use key tones in the menu.": "Устанавливает, использовать ли звуки клавиш в меню.",
   "Sets whether or not to use the vibration function. This setting will be applied to all controllers that support the vibration function.": "Устанавливает, использовать ли функцию вибрации. Этот параметр будет применён ко всем контроллерам, поддерживающим функцию вибрации.",
@@ -24136,7 +24144,7 @@ index 82805fed7da..ee1682d5451 100644
   "Show Touches": "Показать касания",
   "Show scraped cover art in place of the generic game icon in the Game menu.": "Показывать загруженные обложки вместо стандартного значка игры в меню «Игры».",
   "Show the IPTV live channel browser in the Video menu.": "Показывать браузер каналов IPTV в меню «Видео».",
-@@ -1382,18 +1317,15 @@
+@@ -1382,18 +1318,15 @@
   "Show visual feedback for taps on the screen.": "Показывать визуальную обратную связь при касании экрана.",
   "Sidecar": "Sidecar",
   "Sigma": "Сигма",
@@ -24155,7 +24163,7 @@ index 82805fed7da..ee1682d5451 100644
   "Software Instruction Manuals": "Инструкции по программному обеспечению",
   "Solid colour for the left LED zone when Split Colours is on.": "Сплошной цвет для левой зоны LED, когда включено разделение цветов.",
   "Solid colour for the right LED zone when Split Colours is on.": "Сплошной цвет для правой зоны LED, когда включено разделение цветов.",
-@@ -1427,7 +1359,6 @@
+@@ -1427,7 +1360,6 @@
   "Strength": "Интенсивность",
   "Strength of the crystalizer enhancement.": "Сила улучшения кристаллизатора.",
   "Strength of the stereo widening.": "Сила расширения стерео.",
@@ -24163,7 +24171,7 @@ index 82805fed7da..ee1682d5451 100644
   "Subframe Cadence Min": "Мин. частота субкадра",
   "Subframe Enable": "Включение субкадра",
   "Subframe Phase Step": "Шаг фазы субкадра",
-@@ -1438,7 +1369,6 @@
+@@ -1438,7 +1370,6 @@
   "SurfaceView Only": "Только SurfaceView",
   "Swap Displays": "Поменять местами дисплеи",
   "Swap IME": "Поменять местами IME",
@@ -24171,7 +24179,7 @@ index 82805fed7da..ee1682d5451 100644
   "Swap the A/B and X/Y face buttons.": "Поменяйте местами кнопки A/B и X/Y на лице.",
   "Switch the USB port between host and device mode for controllers.": "Переключайте USB-порт между режимом хоста и режимом устройства для контроллеров.",
   "System": "Система",
-@@ -1449,28 +1379,25 @@
+@@ -1449,28 +1380,25 @@
   "System Language": "Язык системы",
   "System Name": "Имя системы",
   "System Settings": "Параметры системы",
@@ -24203,7 +24211,7 @@ index 82805fed7da..ee1682d5451 100644
   "The solid LED colour used by the Solid effect.": "Сплошной цвет LED, используемый эффектом «Сплошной».",
   "The system and devices connected via HDMI can operate each other.": "Система и устройства, подключённые через HDMI, могут управлять друг другом.",
   "The wallpaper has been set.": "Обои установлены.",
-@@ -1486,9 +1413,6 @@
+@@ -1486,9 +1414,6 @@
   "There are no titles": "Нет названий",
   "This application requests no adjustable permissions.": "Это приложение не запрашивает настраиваемых разрешений.",
   "This feature is not yet implemented.": "Эта функция еще не реализована.",
@@ -24213,7 +24221,7 @@ index 82805fed7da..ee1682d5451 100644
   "Time (HH:MM)": "Время (HH:MM)",
   "Time Format": "Формат времени",
   "Time Zone": "Часовой пояс",
-@@ -1499,7 +1423,7 @@
+@@ -1499,7 +1424,7 @@
   "Track": "Дорожка",
   "Track No.": "Трек №",
   "Tracks": "Дорожки",
@@ -24222,7 +24230,7 @@ index 82805fed7da..ee1682d5451 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "Передает данные, сохраненные на одной системе PS3, на другую систему PS3. Вы можете использовать эту функцию при замене обычно используемой системы PS3 на другую систему PS3.",
   "Transition Animation Scale": "Масштаб анимации переходов",
   "Triangle: Control Panel": "Triangle: Панель управления",
-@@ -1507,7 +1431,9 @@
+@@ -1507,7 +1432,9 @@
   "Turn Bluetooth Off": "Выключить Bluetooth",
   "Turn Bluetooth On": "Включить Bluetooth",
   "Turn Off System Automatically After Background Download": "Автоматически отключать систему после фоновой загрузки",
@@ -24233,7 +24241,7 @@ index 82805fed7da..ee1682d5451 100644
   "Turn on the power of the connected device.": "Включите питание подключенного устройства.",
   "Type": "Тип",
   "UPnP": "UPnP",
-@@ -1515,6 +1441,8 @@
+@@ -1515,6 +1442,8 @@
   "USB Controller Switch": "Переключатель USB-контроллера",
   "USB Debugging": "Отладка USB",
   "USB Headset": "USB-наушники",
@@ -24242,7 +24250,7 @@ index 82805fed7da..ee1682d5451 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "Ультра-низкое энергосбережение",
   "Unavailable": "Недоступно",
-@@ -1524,11 +1452,10 @@
+@@ -1524,11 +1453,10 @@
   "Unknown Album": "Неизвестный альбом",
   "Unknown Artist": "Неизвестный исполнитель",
   "Unlocked": "Разблокировано",
@@ -24255,7 +24263,7 @@ index 82805fed7da..ee1682d5451 100644
   "Update via Internet": "Обновить через Интернет",
   "Update via Storage Media": "Обновить через носитель",
   "Updated": "Обновлено",
-@@ -1552,7 +1479,6 @@
+@@ -1552,7 +1480,6 @@
   "Video Output Settings": "Параметры выхода видео",
   "Video Settings": "Параметры видео",
   "View": "Просмотр",
@@ -24263,7 +24271,7 @@ index 82805fed7da..ee1682d5451 100644
   "View Mode (PSP Remasters)": "Режим просмотра (PSP Remasters)",
   "View Web pages on the Internet.": "Просмотрите веб-страницы в Интернете.",
   "View the online instruction manuals.\nThe latest version of the manual will be available.": "Просмотрите инструкции в Интернете.\nБудет доступна последняя версия инструкции.",
-@@ -1583,7 +1509,9 @@
+@@ -1583,7 +1510,9 @@
   "Watch": "Смотреть",
   "Wearable": "Носимое устройство",
   "White": "Белый",
@@ -24273,7 +24281,7 @@ index 82805fed7da..ee1682d5451 100644
   "Widen the stereo image.": "Расширяет стереообраз.",
   "Widener Amount": "Расшир. степень",
   "Widener Centre": "Расшир. центр",
-@@ -1595,7 +1523,10 @@
+@@ -1595,7 +1524,10 @@
   "Wired Connection": "Проводное подключение",
   "Wireless": "Беспроводной",
   "Wireless (Wi-Fi)": "Беспроводное (Wi-Fi)",
@@ -24284,7 +24292,7 @@ index 82805fed7da..ee1682d5451 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "Жёлтый",
   "Yes": "Да",
-@@ -1609,17 +1540,15 @@
+@@ -1609,17 +1541,15 @@
   "filter": "фильтр",
   "icons": "значки",
   "of": "из",
@@ -24304,7 +24312,7 @@ index 82805fed7da..ee1682d5451 100644
   "1 day": "1 день",
   "1 hour": "1 час",
   "Accept folders this device offers without asking.": "Принимать папки, предлагаемые этим устройством, без подтверждения.",
-@@ -1637,6 +1566,7 @@
+@@ -1637,6 +1567,7 @@
   "Apply Limits on LAN": "Применять лимиты в локальной сети",
   "Auto Accept Folders": "Автоматически принимать папки",
   "Choose a path for the folder first.": "Сначала выберите путь к папке.",
@@ -24312,7 +24320,7 @@ index 82805fed7da..ee1682d5451 100644
   "Cleaning": "Очистка",
   "Completion": "Готовность",
   "Compression": "Сжатие",
-@@ -1756,7 +1686,10 @@
+@@ -1756,7 +1687,10 @@
   "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "Это недопустимый ID устройства. Он состоит из 56 букв и цифр, обычно группами по 7.",
   "That is this device's own ID.": "Это ID самого этого устройства.",
   "The folder on this device. Cannot be changed once created.": "Папка на этом устройстве. Нельзя изменить после создания.",
@@ -24324,7 +24332,7 @@ index 82805fed7da..ee1682d5451 100644
   "This Device": "Это устройство",
   "This build does not include the Syncthing service.": "Эта сборка не содержит службу Syncthing.",
   "Transferred": "Передано",
-@@ -1820,82 +1753,2121 @@
+@@ -1820,82 +1754,2121 @@
   "{1} devices": "{1} устройств",
   "{1}, {2} files": "{1}, файлов: {2}",
   "Choose a folder on internal storage or on an SD card.": "Выберите папку во внутренней памяти или на SD-карте.",
@@ -26510,10 +26518,10 @@ index 82805fed7da..ee1682d5451 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..245b3abfc6a
+index 00000000000..ada764ca23d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3873 @@
+@@ -0,0 +1,3874 @@
 +{
 + "Player %d": "Spelare %d",
 + "This controller": "Den här handkontrollen",
@@ -27664,6 +27672,7 @@ index 00000000000..245b3abfc6a
 + "Internal copies kept in Nano Backup": "Interna kopior behölls i Nano Backup",
 + "Internal storage": "Internminne",
 + "Internal storage failed. Changes made now are lost at restart.": "Fel på internminnet. Ändringar går förlorade vid omstart.",
++ "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Kortet eller enheten kan inte användas: fel partitionstabell. Kopiera filerna till en dator och partitionera om.",
 + "Internet Browser": "Webbläsare",
 + "Internet Connection": "Internetanslutning",
 + "Internet Connection Settings": "Inställningar för internetanslutning",
@@ -30389,10 +30398,10 @@ index 00000000000..245b3abfc6a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..81eef304c96
+index 00000000000..11794dc3aee
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3873 @@
+@@ -0,0 +1,3874 @@
 +{
 + "Player %d": "ผู้เล่น %d",
 + "This controller": "คอนโทรลเลอร์ตัวนี้",
@@ -31543,6 +31552,7 @@ index 00000000000..81eef304c96
 + "Internal copies kept in Nano Backup": "เก็บสำเนาภายในไว้ใน Nano Backup",
 + "Internal storage": "ที่เก็บข้อมูลภายใน",
 + "Internal storage failed. Changes made now are lost at restart.": "ที่เก็บข้อมูลภายในขัดข้อง การเปลี่ยนแปลงจะหายไปเมื่อรีสตาร์ท",
++ "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "ใช้การ์ดหรือไดรฟ์นี้ไม่ได้: ตารางพาร์ติชันไม่ถูกต้อง คัดลอกไฟล์ไปยังคอมพิวเตอร์ แล้วแบ่งพาร์ติชันใหม่",
 + "Internet Browser": "เบราว์เซอร์อินเทอร์เน็ต",
 + "Internet Connection": "การเชื่อมต่ออินเทอร์เน็ต",
 + "Internet Connection Settings": "การตั้งค่าการเชื่อมต่ออินเทอร์เน็ต",

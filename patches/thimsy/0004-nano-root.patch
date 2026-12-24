@@ -27249,10 +27249,10 @@ index 0fe8f2e31e5..58d7c37eee8 100644
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPrompt.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPrompt.cpp
 new file mode 100644
-index 00000000000..e2d506e478d
+index 00000000000..6ff493272d0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPrompt.cpp
-@@ -0,0 +1,888 @@
+@@ -0,0 +1,890 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -28090,6 +28090,8 @@ index 00000000000..e2d506e478d
 +    if (b.key == "log_access") return trDyn("An app can't read the system log in Nano mode");
 +    if (b.key == "launch_failed") return trDyn(b.arg == "app" ? "The app did not start" : "The game did not start");
 +    if (b.key == nanoprompt::kStorageVolatileKey) return trDyn("Internal storage failed. Changes made now are lost at restart.");
++    if (b.key == nanoprompt::kWrongTableKey)
++        return trDyn("Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.");
 +    if (b.key == "battery_low") {
 +        char buf[160];
 +        snprintf(buf, sizeof(buf), trDyn("Battery low: %d%% left"), atoi(b.arg.c_str()));

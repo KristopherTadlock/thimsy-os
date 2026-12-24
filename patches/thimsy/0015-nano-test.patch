@@ -9576,10 +9576,10 @@ index 00000000000..cd2818a2d29
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp
 new file mode 100644
-index 00000000000..be18b9e0c01
+index 00000000000..640ce666767
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp
-@@ -0,0 +1,803 @@
+@@ -0,0 +1,815 @@
 +// Nano mode's pop-ups (NanoPrompt): the request and its checks, the replies, the press rule and the
 +// 640x480 layout (nano_systemui_plan.md 5.2.4, 5.2.5).
 +#include <gtest/gtest.h>
@@ -10213,6 +10213,18 @@ index 00000000000..be18b9e0c01
 +                         "\"duration_ms\":10000}", 1, &b), ParseResult::Ok);
 +    EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, ""));
 +    EXPECT_FALSE(shownAtStart(b, false, "1"));     // shown by the last start
++    EXPECT_FALSE(shownAtStart(b, true, ""));       // the overlay is not the home
++}
++
++// A card whose partition table is wrong, in at boot: found about when the home first looks, so the home
++// shows it either way, once; one put in later comes as any notice.
++TEST(Prompt, TheCardNoticeOfABootIsShownAtTheHomesFirstLook) {
++    Banner b;
++    ASSERT_EQ(parseToast("{\"v\":1,\"gen\":3,\"kind\":\"notice\",\"key\":\"wrong_table\",\"arg\":\"\","
++                         "\"duration_ms\":10000}", 3, &b), ParseResult::Ok);
++    EXPECT_EQ(b.key, kWrongTableKey);
++    EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, ""));
++    EXPECT_FALSE(shownAtStart(b, false, "3"));     // shown by the last start
 +    EXPECT_FALSE(shownAtStart(b, true, ""));       // the overlay is not the home
 +}
 +
