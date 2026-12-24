@@ -85,7 +85,9 @@ void biosLayoutFor(const std::string& cardRoot, const std::vector<emudefs::Defin
                                          d.configHome);
             if (dir.empty()) continue;
             if (t.slot == "scummvm") {
-                layout->scummvmExtraDefault = dir;   // used while ScummVM's settings set no extrapath
+                // Used while ScummVM's settings set no extrapath. The first definition's too: it goes into
+                // the first one's settings (scummvmIni below), so never a user's second ScummVM's folder.
+                if (layout->scummvmExtraDefault.empty()) layout->scummvmExtraDefault = dir;
                 continue;
             }
             layout->slotDirs[t.slot] = dir;

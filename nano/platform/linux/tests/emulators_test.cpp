@@ -571,6 +571,31 @@ TEST(BiosLayout, Yaba2sSettingsFileIsItsOwnDefinitions) {
     EXPECT_EQ(l.yaba2Ini, "");   // never another definition's file
 }
 
+// A user's own second ScummVM, loaded after the shipped one: the extra folder and the settings file it is
+// written into are both the first one's.
+TEST(BiosLayout, ASecondScummvmDoesNotMoveTheFirstOnesExtraFolder) {
+    auto def = [](const char* id, const char* main, const char* extra) {
+        emudefs::Definition d;
+        d.id = id;
+        d.configMain = main;
+        d.gameList = "scummvm_ini";
+        emudefs::BiosTarget t;
+        t.slot = "scummvm";
+        t.dir = extra;
+        d.bios.push_back(t);
+        return d;
+    };
+    const auto shipped = def("scummvm", "/storage/.config/scummvm/scummvm.ini", "/storage/.local/share/scummvm/extra");
+    const auto mine = def("scummvm-git", "/storage/.config/scummvm-git/scummvm.ini", "/storage/.config/scummvm-git/extra");
+    android::nanobios::Layout l;
+    nanolinux::biosLayoutFor("", {shipped, mine}, {"rk3566", 1024}, "", &l);
+    EXPECT_EQ(l.scummvmIni, "/storage/.config/scummvm/scummvm.ini");
+    EXPECT_EQ(l.scummvmExtraDefault, "/storage/.local/share/scummvm/extra");
+    nanolinux::biosLayoutFor("", {mine}, {"rk3566", 1024}, "", &l);   // the same layout again: nothing left over
+    EXPECT_EQ(l.scummvmIni, "/storage/.config/scummvm-git/scummvm.ini");
+    EXPECT_EQ(l.scummvmExtraDefault, "/storage/.config/scummvm-git/extra");
+}
+
 // Joey64's 64DD IPL (CU-JOEY64-LINUX-6): its data folder's bios/ on the card in use, else Joey64's own files/bios.
 TEST_F(DefinitionsTest, Joey64sBiosSlotWithAndWithoutACard) {
     define(emudefs::kImageDir, "joey64", kJoey64Def);
@@ -1529,6 +1554,23 @@ TEST_F(DefinitionsTest, DsLayoutFilesKeepModesAndFollowNoLink) {
     EXPECT_FALSE(io.isDir("/storage/x/y/z"));
     ASSERT_TRUE(io.read("/storage/x/y/a.xml", &t));
     EXPECT_EQ(t, "two");
+}
+
+// A settings file too large to be read is not written over either: what is in it stays.
+TEST_F(DefinitionsTest, DsLayoutFilesLeaveOneTooLargeToRead) {
+    const android::nanodsl::Io io = android::nanodsl::fileIo(root);
+    ASSERT_EQ(io.mkdirs("/storage/x"), 0);
+    ASSERT_EQ(io.create("/storage/x/a.xml", "the player's"), 0);
+    const std::string file = root + "/storage/x/a.xml";
+    const off_t size = (16 << 20) + 1;
+    ASSERT_EQ(truncate(file.c_str(), size), 0);
+    std::string t;
+    EXPECT_FALSE(io.read("/storage/x/a.xml", &t));
+    EXPECT_EQ(io.write("/storage/x/a.xml", "short"), EFBIG);
+    EXPECT_EQ(io.create("/storage/x/a.xml", "short"), EFBIG);
+    struct stat st;
+    ASSERT_EQ(stat(file.c_str(), &st), 0);
+    EXPECT_EQ(st.st_size, size);
 }
 
 namespace {
