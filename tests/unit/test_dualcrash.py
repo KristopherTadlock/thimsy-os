@@ -66,7 +66,8 @@ class HoldTheGame(dual.Sections):
         chosen = dual.function(self.left(MONITOR_MODE), "void NanoMenu::mainScreenChosen(int sel) {")
         # Any app with focus on the main screen, also one Nano cannot name (an emulator opened from
         # Applications running a game from its own list); swapFreezeGame itself skips the home and the wallpaper.
-        # The two lines together, under no condition: a swap over a game that still draws is the crash.
+        # The two lines together, under no condition: a swap over a game that still draws is the crash. The first
+        # only asks for the suspend; the call waits until it is carried out (the test of the waits below).
         self.assertIn("\n    swapFreezeGame();\n"
                       "    if (!mainScreenCall(MSC_TRY, nanoscreen::mainTryArgs(panel, game))) swapRefused();", chosen)
         self.assertEqual(chosen.count("mainScreenCall("), 1)
@@ -284,14 +285,17 @@ class HoldOnlyWhileTheSwapSettles(dual.Sections):
         self.assertIn("mSwapTarget = overlaypause::Target();", refused)
         self.assertIn("swapDisarmRefreeze();", refused)
 
-    def test_nano_holds_the_game_before_its_own_revert_and_the_revert_waits_for_it(self):
+    def test_the_swap_and_the_revert_wait_until_the_game_is_frozen(self):
         mm = self.left(MONITOR_MODE)
         revert = dual.function(mm, "void NanoMenu::mainScreenRevert() {")
         self.assertIn("\n    swapDisarmRefreeze();\n    swapRefreeze(", revert)   # under no condition
         self.assertLess(revert.index("swapRefreeze("), revert.index("mainScreenCall(MSC_REVERT"))
         call = dual.function(mm, "bool NanoMenu::mainScreenCall(int call, const std::string& args) {")
-        # In the call's own thread (the render thread never waits), before the screens are asked to change back.
-        self.assertIn("if (call == MSC_REVERT) nanoplat::get().pause->waitSent(nanoscreen::kSwapFreezeWaitMs);", call)
+        # In the call's own thread (the render thread never waits), before the screens are asked to change: the
+        # first swap too, as a busy game (Dolphin under load) is frozen only by a later try of its suspend.
+        self.assertIn("if (call == MSC_TRY || call == MSC_REVERT) "
+                      "nanoplat::get().pause->waitSent(nanoscreen::kSwapFreezeWaitMs);", " ".join(call.split()))
+        self.assertLess(call.index("std::thread([this, call, args] {"), call.index("waitSent("))
         self.assertLess(call.index("waitSent("), call.index("nanoseam::monitormodes::displayCommand("))
         # The wait is the GamePause seam's (CU-SYNC54): the firmware posts a wait ticket behind the
         # freeze, Linux sends synchronously. nano-144's queue settledBy is the worker's own order.

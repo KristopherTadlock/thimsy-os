@@ -1058,8 +1058,8 @@ class GamePause {
     virtual bool letRun(int timeoutMs) = 0;
 
     // Blocks, at most timeoutMs, until every pause request made so far has been carried out
-    // (nano-144's client waitSent, CU-SYNC54): before a main screen revert swaps the screens
-    // under a game that was just suspended. True when nothing waits or is in flight in time.
+    // (nano-144's client waitSent, CU-SYNC54): before a main screen swap or revert changes
+    // the screens under a game that was just suspended. True when nothing waits or is in flight in time.
     virtual bool waitSent(int timeoutMs) = 0;
 
     // Close Game / Close App (the Quick Menu's first row) closes at once on both builds (DECISIONS.md
