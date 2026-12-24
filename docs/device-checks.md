@@ -143,6 +143,10 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **A stick let go while the menu hangs (R-186).** Linux, Quick Menu over a game: scroll a long list with the stick and let go while
+  the menu stands still for a few seconds: the list stops by itself once the menu moves again.
+- [ ] **A cancelled copy to the PC (R-185, fault open for nano-144).** Copy a folder of files under 3 MB from the Cube to the PC and
+  cancel; then open another folder and copy a file to the Cube: both work without unplugging. The same with a large file.
 - [ ] **Hold to quit with a trigger held (R-184).** Linux, in a game: hold R2, then hold the function button 3 s: the game quits. A
   short tap with R2 held opens the Quick Menu.
 - [ ] **Bluetooth stays off after a cancelled Connect (SYNC58-R1).** Android: Quick Menu > Bluetooth, Connect to a pad that is
