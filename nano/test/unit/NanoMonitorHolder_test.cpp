@@ -390,3 +390,24 @@ TEST(NanoMonitorHolder, AStoreThatCannotBeWritten) {
     EXPECT_EQ("auto 1920x1080@60;auto\n", run(h, "auto", &status));
     EXPECT_EQ("", p.stored());
 }
+
+// A crash on a full card: start() drops the mode in memory, but the file keeps it, and a Nano that starts
+// after a clean end would hold it again. Forget says that it could not be saved.
+TEST(NanoMonitorHolder, ForgetAfterACrashOnAFullCard) {
+    const std::string left = "mode " + kKey + " 1280x720@60\napplying " + kKey + "\n";
+    FakePlatform p;
+    p.store = left;
+    p.full = true;
+    Holder h(&p);
+    h.start(false);
+    h.connected(monitor(kKey));
+    int status = -1;
+    EXPECT_EQ("Error: the change could not be saved\n", run(h, "forget", &status));
+    EXPECT_EQ(1, status);
+    EXPECT_EQ(left, p.stored());
+    // Room again: Forget goes through, and Auto still skips the native step.
+    p.full = false;
+    EXPECT_EQ("forgot 0 monitors\n", run(h, "forget", &status));
+    EXPECT_EQ(0, status);
+    EXPECT_EQ("nonative " + kKey + "\n", p.stored());
+}

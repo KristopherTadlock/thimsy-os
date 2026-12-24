@@ -575,6 +575,31 @@ TEST(MonitorModes, ForgetOnThePanelsThatCannotBeWritten) {
     EXPECT_EQ(store, env.file(mm::kStoreFile));
 }
 
+// A full card after a crash in the mode's first seconds: the settle drops the mode in memory only, so the
+// file still holds it and the player is told, not "forgotten". A mode kept until unplugged stays too.
+TEST(MonitorModes, ForgetOnThePanelsAfterACrashThatCannotBeWritten) {
+    const std::string key(16, 'a');
+    const std::string store = "mode " + key + " 1280x720@60\napplying " + key + "\n";
+    const std::string session = "HDMI-A-1:none 1280x720@60\n";
+    FakeEnv env;
+    env.files[mm::kStoreFile] = store;
+    env.files[mm::kSessionFile] = session;
+    env.files[mm::kRunningFile] = "1\n";
+    env.refused = mm::kStoreFile;
+    Output overlay(&env);
+    bool ok = true;
+    EXPECT_EQ("Error: the change could not be saved\n", cmd(overlay, "forget", &ok));
+    EXPECT_FALSE(ok);
+    EXPECT_EQ(store, env.file(mm::kStoreFile));
+    EXPECT_EQ(session, env.file(mm::kSessionFile));
+    // Room again: it goes through.
+    env.refused.clear();
+    EXPECT_EQ("forgot 0 monitors\n", cmd(overlay, "forget", &ok));
+    EXPECT_TRUE(ok);
+    EXPECT_EQ("nonative " + key + "\n", env.file(mm::kStoreFile));
+    EXPECT_FALSE(env.has(mm::kSessionFile));
+}
+
 // thimsy-session ends Nano with SIGTERM (its stop, and every power-off): an orderly end, so the
 // running marker goes as at an exit and the next Nano does not count it as a crash. The first pick
 // asks for it; the device's Env removes the file in the signal's handler and the process still ends

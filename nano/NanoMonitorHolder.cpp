@@ -411,7 +411,9 @@ std::string Holder::forgetLocked() {
     const size_t n = store_.modes.size();
     store_.modes.clear();
     store_.applying.clear();
-    if (!saveLocked() && n > 0) {
+    // None in memory is not enough: after a crash on a full card start() dropped a mode that the file still
+    // holds, and the next Nano reads the file.
+    if (!saveLocked() && (n > 0 || !monpolicy::Store::parse(platform_->readStore()).modes.empty())) {
         store_ = before;
         return "error: the change could not be saved";
     }
