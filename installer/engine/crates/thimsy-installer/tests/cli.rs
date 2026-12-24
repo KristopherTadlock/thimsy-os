@@ -2,7 +2,7 @@
 //! error codes.
 
 use serde_json::Value;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 fn run(args: &[&str]) -> (bool, Vec<Value>) {
     let out = Command::new(env!("CARGO_BIN_EXE_thimsy-installer"))
@@ -328,6 +328,36 @@ fn a_device_watch_ends_when_its_app_is_gone() {
     });
     let ended = rx.recv_timeout(std::time::Duration::from_secs(30));
     assert_eq!(ended, Ok(true), "the watch is still running");
+}
+
+/// The same with the closed pipe as the only sign, as on Windows, and no
+/// device that comes or goes: the test itself, the watch's parent, lives on.
+#[test]
+fn a_device_watch_ends_when_nobody_reads_it() {
+    use std::io::{BufRead, BufReader};
+    use std::time::{Duration, Instant};
+    let mut watch = Command::new(env!("CARGO_BIN_EXE_thimsy-installer"))
+        .args(["--json", "detect", "--watch"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = BufReader::new(watch.stdout.take().unwrap());
+    let mut first = String::new();
+    pipe.read_line(&mut first).unwrap();
+    drop(pipe);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut ended = false;
+    while !ended && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+        ended = watch.try_wait().unwrap().is_some();
+    }
+    // No effect on one that ended.
+    let _ = watch.kill();
+    let _ = watch.wait();
+    // Not an `error`, which would end the watch by itself.
+    let first: Value = serde_json::from_str(&first).unwrap();
+    assert_eq!(first["type"], "devices", "{first}");
+    assert!(ended, "the watch is still running");
 }
 
 /// `flash` erases and writes, `prepare` touches no device: the help must not
