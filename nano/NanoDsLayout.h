@@ -58,6 +58,9 @@ inline constexpr const char* kSeedlessPkg = "com.seedlessds.app";
 // (115) changed its layout system (Q11), so another version is left alone.
 inline constexpr long long kSeedlessVersionCode = 111;
 inline constexpr const char* kAzaharPkg = "org.azahar_emu.azahar";
+// The versionCode of `pkg` in what Android's "cmd package list packages --show-versioncode <pkg>" printed
+// ("package:<name> versionCode:<n>", a line for every package whose name contains <pkg>); -1 not listed.
+long long listedVersionCode(const std::string& listing, const std::string& pkg);
 inline constexpr const char* kDataDir = "/system/etc/nano_ds_layouts";   // mods/ds-layouts
 // Thimsy's sharp-bilinear shader in WatermelonDS (video_filtering=retroarch): on unless this is "0"
 // (owner54-6).

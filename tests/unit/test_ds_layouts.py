@@ -354,7 +354,10 @@ class ScreenProfiles(util.TestCase):
             self.assertIn(want, src)
         fw = shipped("platform/firmware/EmulatorPaths.cpp")
         for want in ("p->running = nanodsl::runningPackages();", "nanodisplay::sfChoose(displays)",
-                     '"cmd package list packages --show-versioncode " + pkg',
+                     # asked with a limit: the home asks on its render thread
+                     'runArgv({"/system/bin/cmd", "package", "list", "packages", "--show-versioncode", pkg}, &listing,\n'
+                     '                kVersionAskMs) == 0)',
+                     "code = listedVersionCode(listing, pkg);",
                      "p->melonVersion = pkg == nanodsl::kMelonPkg ? nanodsl::versionCode(nanodsl::kMelonPkg) : -1;",
                      "p->seedlessVersion = pkg == nanodsl::kSeedlessPkg ? nanodsl::versionCode(nanodsl::kSeedlessPkg) : -1;",
                      # Dual with the panel as the main screen, and two built-in screens (AYN Thor class)
@@ -370,6 +373,7 @@ class ScreenProfiles(util.TestCase):
         for want in ("nanora::raEditFile(", "nanora::raReplaceFile(", "nanora::raMakeDirLike(", "O_NOFOLLOW"):
             self.assertIn(want, files)
         self.assertNotIn("mkdirsLike", fw)
+        self.assertNotIn("popen(", fw)   # waits without end, at the render thread's priority
         header = shipped("NanoDsLayout.h")
         for want in ('kMelonShaderProp = "persist.gammaos.ds.melon_sharp"',
                      'kAzaharShaderProp = "persist.gammaos.ds.azahar_sharp"',

@@ -2325,3 +2325,21 @@ TEST(DsLayoutMelon, AnotherFoldersGameOfTheSameName) {
     ASSERT_TRUE(melonGameLayout(file("home%3AROMs%2FGame%20One.nds"), "/sdcard/Documents/ROMs/Game One.nds", &id));
     EXPECT_EQ(id, side);
 }
+
+// The package manager lists every package whose name contains the one asked for: a beta installed beside
+// the app is another app, whichever comes first.
+TEST(DsLayoutVersion, ABetaBesideTheAppIsAnotherApp) {
+    const std::string beta = "package:com.seedlessds.app.beta versionCode:115\n";
+    const std::string app = "package:com.seedlessds.app versionCode:111\n";
+    EXPECT_EQ(listedVersionCode(beta + app, kSeedlessPkg), 111);
+    EXPECT_EQ(listedVersionCode(app + beta, kSeedlessPkg), 111);
+    EXPECT_EQ(listedVersionCode(beta, kSeedlessPkg), -1);
+}
+
+// No answer, or none that names a version, is "not known" and never version 0.
+TEST(DsLayoutVersion, NoAnswerIsNotKnown) {
+    EXPECT_EQ(listedVersionCode("", kMelonPkg), -1);
+    EXPECT_EQ(listedVersionCode("cmd: Can't find service: package\n", kMelonPkg), -1);
+    EXPECT_EQ(listedVersionCode("package:me.magnum.melondualds versionCode:", kMelonPkg), -1);
+    EXPECT_EQ(listedVersionCode("package:me.magnum.melondualds versionCode:41", kMelonPkg), 41);
+}

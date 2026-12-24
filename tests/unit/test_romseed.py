@@ -576,6 +576,17 @@ class RomSeedSeedlessAndYaba(util.TestCase):
         self.assertIn("RENAME_NOREPLACE", sec)
 
 
+class ScummvmGone(util.TestCase):
+
+    def test_a_locked_device_does_not_empty_scummvms_games(self):
+        """/data/data's folders have no readable names until user 0 is unlocked: a scan then took ScummVM for
+        uninstalled and removed its games' files."""
+        (firmware,) = shipped(self, "platform/firmware/EmulatorPaths.cpp")
+        body = function_body(firmware, "bool scummvmGone(const std::string& package) {")
+        self.assertLess(body.index('if (!property_get_bool("sys.user.0.ce_available", false)) return false;'),
+                        body.index("errno == ENOENT"))
+
+
 class RomSeedBuildAndDocs(util.TestCase):
     def test_android_bp_lists_the_sources_and_the_test_runs(self):
         bp = arrangement.shipped_text(util.thimsy_patch(text=True), f"{NANO}/Android.bp")
