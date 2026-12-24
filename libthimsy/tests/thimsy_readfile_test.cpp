@@ -22,7 +22,8 @@ class ReadFileTool : public ::testing::Test {
  protected:
     void SetUp() override {
         const char* p = getenv("THIMSY_READFILE");
-        if (!p || !*p) GTEST_SKIP() << "THIMSY_READFILE is not set";
+        // Not a skip: both builds set it, and a skipped suite still counts as passed.
+        ASSERT_TRUE(p && *p) << "THIMSY_READFILE is not set";
         tool = p;
     }
     thimsy_test::ToolResult run(std::vector<std::string> args) {

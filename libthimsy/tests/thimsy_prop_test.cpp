@@ -28,7 +28,8 @@ class PropTool : public ::testing::Test {
  protected:
     void SetUp() override {
         const char* p = getenv("THIMSY_PROP");
-        if (!p || !*p) GTEST_SKIP() << "THIMSY_PROP is not set";
+        // Not a skip: both builds set it, and a skipped suite still counts as passed.
+        ASSERT_TRUE(p && *p) << "THIMSY_PROP is not set";
         tool = p;
         roots.persistFile = dir / "storage/.config/thimsy/persist.props";
         roots.runDir = dir / "run/thimsy/props";
@@ -521,6 +522,7 @@ TEST_F(PropTool, WatchPrintsAChange) {
     fflush(stdout);
     fflush(stderr);
     const pid_t writer = fork();
+    ASSERT_GE(writer, 0);  // kill(-1) below would end every process of this user
     if (writer == 0) {
         auto s = ConfigStore::open(roots);
         for (int i = 0; s && i < 400; ++i) {
