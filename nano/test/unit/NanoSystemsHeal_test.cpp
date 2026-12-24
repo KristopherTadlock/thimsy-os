@@ -321,6 +321,11 @@ TEST(NanoSystemsHeal, AliasesKeepTheGivenFolderFirst) {
     EXPECT_NE(std::find(a.begin(), a.end(), "3ds"), a.end());
 }
 
+TEST(NanoSystemsHeal, SystemFoldersAreWholeNamesOfAGroup) {
+    for (const char* f : {"gbc", "MegaDrive", "n3ds", "wii", "microvsn", "neogeo"}) EXPECT_TRUE(isSystemFolder(f)) << f;
+    for (const char* f : {"", "Hacks", "ROMs", "gb,gameboy", "mega", "drive", "eogeo"}) EXPECT_FALSE(isSystemFolder(f)) << f;
+}
+
 namespace {
 
 // WonderSwan's catalog players (ps3xmb/daijishou/WonderSwan.json) as Nano keeps them: the 64-bit

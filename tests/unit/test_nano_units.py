@@ -586,6 +586,7 @@ class HostTests(util.TestCase):
                      # a label never on another game, nor an older one back after an edit
                      "ButtonLabels.GenericFileNamesGoByTheirFolder", "ButtonLabels.AnArchivesMemberIsTheArchive",
                      "ButtonLabels.LabelsSavedUnderAGenericNameStayTheirGames",
+                     "ButtonLabels.LabelsSavedUnderAnOldSystemOrMemberStayTheirGames", "ButtonLabels.ItemKey",
                      "ButtonLabels.DoubledControlsAndGamesEditWhatIsShown"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         proc = self.build_and_run_plain("labeledit")

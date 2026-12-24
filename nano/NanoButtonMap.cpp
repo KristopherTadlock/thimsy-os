@@ -788,6 +788,19 @@ std::string coreSystem(const CoreMap& cm, const std::string& systemId) {
     return std::string();
 }
 
+std::string nearestFolder(const std::string& path, const std::function<bool(const std::string&)>& is) {
+    size_t slash = path.find_last_of('/');
+    while (slash != std::string::npos && slash > 0) {
+        const size_t prev = path.find_last_of('/', slash - 1);
+        if (prev == std::string::npos) break;
+        std::string folder = path.substr(prev + 1, slash - prev - 1);
+        for (char& ch : folder) ch = (char)tolower((unsigned char)ch);
+        if (is(folder)) return folder;
+        slash = prev;
+    }
+    return std::string();
+}
+
 Context resolveContext(const ContextInputs& in, const Catalog& cat) {
     Context c;
     c.browserTabs = in.browserTabs;
@@ -888,19 +901,10 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
             c.keySystem = in.launchSystem;
         } else {
             const std::string p = c.romPath.substr(0, c.romPath.find('#'));
-            size_t slash = p.find_last_of('/');
-            while (slash != std::string::npos && slash > 0) {
-                const size_t prev = p.find_last_of('/', slash - 1);
-                if (prev == std::string::npos) break;
-                std::string folder = p.substr(prev + 1, slash - prev - 1);
-                for (char& ch : folder) ch = (char)tolower((unsigned char)ch);
-                if (c.keySystem.empty()) c.keySystem = folder;
-                if (!(cm ? coreSystem(*cm, folder) : knownSystem(cat, folder)).empty()) {
-                    c.keySystem = folder;
-                    break;
-                }
-                slash = prev;
-            }
+            c.keySystem = nearestFolder(p, [&](const std::string& f) {
+                return !(cm ? coreSystem(*cm, f) : knownSystem(cat, f)).empty();
+            });
+            if (c.keySystem.empty()) c.keySystem = nearestFolder(p, [](const std::string& f) { return !f.empty(); });
         }
         return c;
     }

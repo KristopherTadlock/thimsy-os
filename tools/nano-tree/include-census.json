@@ -6166,6 +6166,7 @@
     "gtest:gtest/gtest.h",
     "nano:NanoButtonLabels.h",
     "nano:NanoButtonMapReaders.h",
+    "nano:NanoJson.h",
     "nano:test/unit/nano_test_fs.h"
    ]
   },

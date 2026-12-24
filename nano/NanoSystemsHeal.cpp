@@ -35,8 +35,8 @@
 namespace android {
 namespace nanosys {
 
-std::vector<std::string> romFolderAliases(const std::string& romDir) {
-    static const char* const kGroups[] = {
+// The groups of folder names that are one system each (romFolderAliases), in lowercase.
+static const char* const kGroups[] = {
         "nes,famicom",
         // Add-ons and enhanced games with catalog platforms of their own (each its own group, never
         // merged into the console's): Satellaview, Sufami Turbo, Super Game Boy, 64DD, Sega CD 32X.
@@ -101,7 +101,9 @@ std::vector<std::string> romFolderAliases(const std::string& romDir) {
         "fm7,fm77av", "fmtowns,fmtownsmarty,fmtmarty", "gamate", "gamecom", "gmaster,gamemaster", "oric,orica",
         "pv1000", "samcoupe", "supracan,superacan", "ti99,ti994a,ti99_4a", "trs-80,trs80", "vsmile",
         "studio2", "advision,adventurevision", "apf,apfm1000", "microvision,microvsn",
-    };
+};
+
+std::vector<std::string> romFolderAliases(const std::string& romDir) {
     auto low = [](const std::string& in) {
         std::string o; for (char c : in) o += (char)((c >= 'A' && c <= 'Z') ? c + 32 : c); return o;
     };
@@ -122,6 +124,18 @@ std::vector<std::string> romFolderAliases(const std::string& romDir) {
         }
     }
     return out;
+}
+
+bool isSystemFolder(const std::string& folder) {
+    std::string name;
+    for (char c : folder) name += (char)((c >= 'A' && c <= 'Z') ? c + 32 : c);
+    if (name.empty() || name.find(',') != std::string::npos) return false;
+    for (const char* g : kGroups)
+        for (const char* p = strstr(g, name.c_str()); p; p = strstr(p + 1, name.c_str())) {
+            const char after = p[name.size()];
+            if ((p == g || p[-1] == ',') && (after == '\0' || after == ',')) return true;
+        }
+    return false;
 }
 
 int platformForFolder(const std::string& folder, const std::vector<std::string>& platformIds) {

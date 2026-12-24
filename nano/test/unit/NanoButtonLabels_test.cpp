@@ -16,6 +16,7 @@
 
 #include "NanoButtonLabels.h"
 #include "NanoButtonMapReaders.h"
+#include "NanoJson.h"
 #include "nano_test_fs.h"
 
 using namespace android;
@@ -226,6 +227,66 @@ TEST(ButtonLabels, LabelsSavedUnderAGenericNameStayTheirGames) {
     ASSERT_EQ(L::Status::kOk, L::applyEdit(old, true, e, &out));
     L::parseLabels(out, "dreamcast:crazy taxi", &m);
     EXPECT_EQ(L::LabelMap({{"btn-a", "Drive"}}), m);
+}
+
+// Labels typed over a running game while its key had the ROM's own folder or the core's first system for a
+// system, or an archive's member for a name: that game still shows them, and an edit or a reset reaches them.
+TEST(ButtonLabels, LabelsSavedUnderAnOldSystemOrMemberStayTheirGames) {
+    struct Case { const char* game; const char* rom; const char* now; };
+    const Case cases[] = {
+        {"hacks:pokemon gold", "/storage/ABCD-1234/ROMs/gbc/Hacks/Pokemon Gold.gbc", "gbc:pokemon gold"},
+        {"gb:pokemon gold", "/storage/ABCD-1234/ROMs/gbc/Hacks/Pokemon Gold.gbc", "gbc:pokemon gold"},
+        {"final fantasy vii:final fantasy vii", "/sdcard/ROMs/psx/Final Fantasy VII/Final Fantasy VII.cue", "psx:final fantasy vii"},
+        {"hacks:sonic", "/sdcard/ROMs/MegaDrive/Hacks/Sonic.md", "genesis:sonic"},   // the catalogue's name of the folder
+        {"snes:game.zip#game", "/sdcard/ROMs/snes/Game.zip#Game.sfc", "snes:game"},
+        {"snes:other", "/sdcard/ROMs/snes/Game.7z#folder/other.sfc", "snes:game"},
+        {"hacks:game.zip#game", "/sdcard/ROMs/snes/Hacks/Game.zip#Game.sfc", "snes:game"},
+        {"crazy taxi:disc", "/sdcard/ROMs/dreamcast/Crazy Taxi/disc.gdi", "dreamcast:crazy taxi"},
+    };
+    for (const Case& c : cases) {
+        const std::string old = std::string("{\"version\":1,\"items\":[{\"game\":\"") + c.game + "\",\"rom\":\"" + c.rom +
+                                "\",\"labels\":{\"btn-a\":\"Jump\"}}]}";
+        L::LabelMap m;
+        ASSERT_EQ(L::Status::kOk, L::parseLabels(old, c.now, &m)) << c.game;
+        EXPECT_EQ(L::LabelMap({{"btn-a", "Jump"}}), m) << c.game;
+        L::Edit e;
+        e.game = c.now;
+        e.resetGame = true;
+        std::string out;
+        ASSERT_EQ(L::Status::kOk, L::applyEdit(old, true, e, &out)) << c.game;
+        EXPECT_EQ(std::string::npos, out.find("Jump")) << c.game;
+    }
+    // Not another system's game of the same name, whose folder merely holds this one's.
+    const std::string other = "{\"items\":["
+        "{\"game\":\"sega32x:doom\",\"rom\":\"/sdcard/ROMs/genesis/sega32x/Doom.32x\",\"labels\":{\"btn-a\":\"Fire\"}},"
+        "{\"game\":\"arcade:sf2\",\"rom\":\"/sdcard/ROMs/mame/sf2.zip\",\"labels\":{\"button1\":\"Jab\"}},"
+        "{\"game\":\"dolphin:RMG\",\"rom\":\"/sdcard/ROMs/wii/RMG.iso\",\"labels\":{\"Shake\":\"Spin\"}}]}";
+    L::LabelMap m;
+    for (const char* key : {"genesis:doom", "mame:sf2", "wii:rmg"}) {
+        L::parseLabels(other, key, &m);
+        EXPECT_TRUE(m.empty()) << key;
+    }
+    // A list made of the subfolder itself keeps the key it has.
+    const std::string own = "{\"items\":[{\"game\":\"hacks:x\",\"rom\":\"/sdcard/ROMs/gbc/Hacks/X.gbc\",\"labels\":{\"btn-a\":\"Jump\"}}]}";
+    L::parseLabels(own, "hacks:x", &m);
+    EXPECT_EQ(L::LabelMap({{"btn-a", "Jump"}}), m);
+}
+
+// The key two label files are merged by (Move ES-DE to microSD): two games' old "dreamcast:disc" are two games.
+TEST(ButtonLabels, ItemKey) {
+    auto key = [](const std::string& game, const std::string& rom) {
+        njson::Value it = njson::Value::makeObject();
+        it.set("game") = njson::Value::makeString(game);
+        if (!rom.empty()) it.set("rom") = njson::Value::makeString(rom);
+        return L::itemKey(it);
+    };
+    EXPECT_EQ("dreamcast:crazy taxi", key("dreamcast:disc", "/sdcard/ROMs/dreamcast/Crazy Taxi/disc.gdi"));
+    EXPECT_EQ("dreamcast:shenmue", key("dreamcast:disc", "/sdcard/ROMs/dreamcast/Shenmue/disc.gdi"));
+    EXPECT_EQ("dreamcast:disc", key("dreamcast:disc", ""));
+    EXPECT_EQ("snes:game", key("snes:game.zip#game", "/sdcard/ROMs/snes/Game.zip#Game.sfc"));
+    EXPECT_EQ("dolphin:RMG", key("dolphin:RMG", "/sdcard/ROMs/wii/Super Mario Galaxy.iso"));
+    EXPECT_EQ("arcade:sf2", key("arcade:sf2", "/sdcard/ROMs/mame/sf2.zip"));
+    EXPECT_EQ("app:com.example.game", key("app:com.example.game", ""));
 }
 
 // A label as stored (case 2).

@@ -43,6 +43,8 @@ inline constexpr const char* kBundledSystems = "/system/etc/gammaos/nano_systems
 // group in lowercase. (Folder list from retrogamecorps/ES-DE-Directories + the libretro/Daijishou
 // conventions.)
 std::vector<std::string> romFolderAliases(const std::string& romDir);
+// Whether a folder's name is in one of those groups ("gbc", "MegaDrive"; not "Hacks").
+bool isSystemFolder(const std::string& folder);
 
 // The catalog platform the folder auto-add makes of a ROM folder: the platform named like the folder,
 // else the first (in platformIds order) of its romFolderAliases. platformIds are lowercase; the

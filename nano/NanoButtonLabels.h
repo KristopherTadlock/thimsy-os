@@ -37,6 +37,9 @@
 #include "NanoButtonMap.h"
 
 namespace android {
+namespace njson {
+class Value;
+}  // namespace njson
 namespace bmap {
 namespace labels {
 
@@ -77,13 +80,17 @@ const std::string* lookup(const LabelMap& m, const std::string& control,
 //                    list's folder, the same from Game Options and over the running game), else the
 //                    context's. A file name every game's folder has ("EBOOT.PBP", "disc.gdi",
 //                    "Disc 1.chd") says nothing: the game's folder then names it. An item saved under
-//                    such a name before that is read as the game's its "rom" names
+//                    such a name before that is read as the game's its "rom" names (the
+//                    last one edited: the file kept no more)
 //   "app:<package>"  an app with no ROM
 // cat may be nullptr (the system id is then the context's, lower-cased).
 std::string gameKey(const ReaderEnv& env, const Context& ctx, const Catalog* cat);
 // The file part of rule 5 ("Final Fantasy VII (Disc 2).chd" -> "final fantasy vii"); an archive's member
 // ("Game.zip#Game.sfc", RetroArch's history) is the archive.
 std::string romStem(const std::string& romPath);
+// The key of an item of the file: its "game", with the file part as gameKey makes it now ("dreamcast:disc"
+// is "dreamcast:crazy taxi" by the item's "rom", "snes:game.zip#game" is "snes:game").
+std::string itemKey(const njson::Value& item);
 
 // Where the labels file is: <esdeDir>/nano/button_labels.json when esdeDir (the property) is set,
 // else kInternalPath.
