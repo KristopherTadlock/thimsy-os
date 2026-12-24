@@ -15,7 +15,7 @@
  */
 
 // NanoMenu music glue: the nano_music.json library model + persist + scan, the
-// "Search for Media Servers" folder import (reusing the Game Systems folder
+// "Media Folders" folder import (reusing the Game Systems folder
 // picker), and the Music-column content (albums / playlists / tracks). The
 // Now-Playing screen + control panel live further down (Phase 3). 1:1 source of
 // truth: /work/ps3/xmb-app/index.html (mpPlaylists, the music DATA category).

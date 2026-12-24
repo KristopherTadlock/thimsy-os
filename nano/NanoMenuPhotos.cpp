@@ -15,7 +15,7 @@
  */
 
 // NanoMenu photo glue: the nano_photo.json library model + persist + scan, the
-// "Search for Media Servers" folder import (reusing the Game Systems folder
+// "Media Folders" folder import (reusing the Game Systems folder
 // picker, target = 2), the Photo-column groups (By Month / Year / Album / All),
 // the in-album thumbnail grid, the full-screen photo viewer and its control
 // panel. The control panel mirrors the Music player's MP_CP look (icon spacing,
@@ -731,7 +731,7 @@ void NanoMenu::photoDrainScanResults() {
 }
 
 // ---------------------------------------------------------------------------
-// Folder import (Search for Media Servers) - reuses the Game Systems folder
+// Folder import (Media Folders) - reuses the Game Systems folder
 // picker by setting mFolderPickTarget = 2.
 // ---------------------------------------------------------------------------
 void NanoMenu::photoOpenFolders() {

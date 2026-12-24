@@ -549,7 +549,7 @@ static const Ps3DataItem kSettingsItems[] = {
 
 // ---- Photo --------------------------------------------------------------
 static const Ps3DataItem kPhotoItems[] = {
-  {"Search for Media Servers",35,"Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the Thimsy system.",nullptr,0,nullptr,0},
+  {"Media Folders",35,"Add or remove the folders shown here, including folders on a connected network share. The standard media folders are always included.",nullptr,0,nullptr,0},
 #if !NANO_XMB_HIDE_LEGACY
   {"Photo Gallery",64,"",nullptr,0,nullptr,0},   // no subtitle: the cinfo hover overlay provides the description (1:1 with the web, whose Photo Gallery item has no description)
 #endif
@@ -559,14 +559,14 @@ static const Ps3DataItem kPhotoItems[] = {
 // ---- Music --------------------------------------------------------------
 static const Ps3DataItem kMusicItems[] = {
   {"Internet Radio",3,"Browse and listen to free live Internet radio stations from a community station list. Streams play over the Internet and are not hosted or verified by Thimsy.",nullptr,0,nullptr,0},
-  {"Search for Media Servers",35,"Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the Thimsy system.",nullptr,0,nullptr,0},
+  {"Media Folders",35,"Add or remove the folders shown here, including folders on a connected network share. The standard media folders are always included.",nullptr,0,nullptr,0},
   {"Playlists",37,nullptr,nullptr,0,nullptr,0},
 };
 
 // ---- Video --------------------------------------------------------------
 static const Ps3DataItem kVideoItems[] = {
   {"IPTV",4,"Browse and watch free live IPTV channels from the community Free-TV/IPTV project. Channels are streamed over the Internet and are not hosted or verified by Thimsy.",nullptr,0,nullptr,0},
-  {"Search for Media Servers",35,"Scans the network and connects to a media server. To use this function, a media server must be set up to allow connections from the Thimsy system.",nullptr,0,nullptr,0},
+  {"Media Folders",35,"Add or remove the folders shown here, including folders on a connected network share. The standard media folders are always included.",nullptr,0,nullptr,0},
 #if !NANO_XMB_HIDE_LEGACY
   {"Video Editor & Uploader",67,"You can edit a video that you like, upload it to a video sharing website, and then invite your friends to view the video.",nullptr,0,nullptr,0},
 #endif

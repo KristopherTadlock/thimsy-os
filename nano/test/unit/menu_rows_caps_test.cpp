@@ -191,3 +191,27 @@ TEST(MenuRowsCaps, ReorderStepsOverAnUnlistedCategory) {
     EXPECT_EQ(reorderTarget(n, n, -1, none), -1);
     EXPECT_EQ(reorderTarget(n, 1, 0, none), -1);
 }
+
+// ---- Rows the user hid, saved under an old name (hiddenItems in nano_categories.json) ----
+
+// "Search for Media Servers" is "Media Folders": it stays hidden in each category it was hidden in.
+TEST(MenuRowsCaps, HiddenMediaServersRowIsMediaFolders) {
+    EXPECT_EQ(currentRowId("photo/Search for Media Servers"), "photo/Media Folders");
+    EXPECT_EQ(currentRowId("music/Search for Media Servers"), "music/Media Folders");
+    EXPECT_EQ(currentRowId("video/Search for Media Servers"), "video/Media Folders");
+}
+
+// The rows renamed before it, one of them a submenu with a hidden row of its own.
+TEST(MenuRowsCaps, RowsRenamedEarlierStayHidden) {
+    EXPECT_EQ(currentRowId("settings/GammaOS Toolbox"), "settings/Thimsy Toolbox");
+    EXPECT_EQ(currentRowId("settings/GammaOS Toolbox/Anbernic Button Opens Quick Menu"),
+              "settings/Thimsy Toolbox/%s Button Opens Quick Menu");
+    EXPECT_EQ(currentRowId("game/Saved Data Utility (GammaOS)"), "game/Saved Data Utility (Thimsy)");
+}
+
+// Today's ids, and one that only begins like an old name, stay as they are.
+TEST(MenuRowsCaps, OtherHiddenRowsKeepTheirIds) {
+    for (const char* id : {"photo/Media Folders", "video/Playlists", "settings/Theme Settings",
+                           "photo/Search for Media Servers Nearby", ""})
+        EXPECT_EQ(currentRowId(id), id);
+}

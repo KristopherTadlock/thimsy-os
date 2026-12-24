@@ -25,6 +25,8 @@
 
 #include <string.h>
 
+#include <string>
+
 namespace android {
 namespace menurows {
 
@@ -105,6 +107,24 @@ inline bool slideBehaviourShown(bool noSlideProp, const RowCaps& caps) {
 inline bool browserActions(const RowCaps& caps) { return caps.webBrowser; }
 
 // ---- Home Categories ----
+
+// The id of a row the user hid ("<category>/<submenu>/<row>", in English: hiddenItems in
+// nano_categories.json) as the row is named today: an id saved before a row was renamed names the old
+// row. A new name for a row goes here too, or the row comes back for everyone who hid it.
+inline std::string currentRowId(std::string id) {
+    static const char* const kRenamedRows[][2] = {
+        {"/GammaOS Toolbox", "/Thimsy Toolbox"},
+        {"/Saved Data Utility (GammaOS)", "/Saved Data Utility (Thimsy)"},
+        {"/Anbernic Button Opens Quick Menu", "/%s Button Opens Quick Menu"},
+        {"/Search for Media Servers", "/Media Folders"},   // in Photo, Music and Video
+    };
+    for (const auto& row : kRenamedRows) {
+        const size_t n = strlen(row[0]);
+        const size_t at = id.find(row[0]);
+        if (at != std::string::npos && (at + n == id.size() || id[at + n] == '/')) id.replace(at, n, row[1]);
+    }
+    return id;
+}
 
 // Whether the platform leaves the static data category `id` no row at all. `itemCount` is its static
 // rows; `rowLeft(i)` answers whether the platform checks (ps3DataRowAvailable, a supported binding, a

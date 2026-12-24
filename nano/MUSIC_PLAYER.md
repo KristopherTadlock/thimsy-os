@@ -7,7 +7,7 @@ reference for the music subsystem; keep it current as the code changes.
 Source of truth: the web app. Implement exactly what it does.
 
 ## Scope
-- Music library populated from user-imported folders (the "Search for Media Servers"
+- Music library populated from user-imported folders (the "Media Folders"
   item in the Music category), reusing the Settings > Game Systems native folder
   picker + scan + JSON-persist + cross-process reload pattern.
 - Audio playback of mp3/flac/m4a/aac/ogg/opus/wav.
@@ -209,7 +209,7 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
 
 ## Verification
 - Build with `buildtv.sh`, EROFS, flash the Brick.
-- Import a folder via Music > Search for Media Servers; confirm scan + `nano_music.json`.
+- Import a folder via Music > Media Folders; confirm scan + `nano_music.json`.
 - Play each format; check the Now-Playing layout, control panel, repeat/shuffle/auto-advance, playlists.
 - Waves enter/leave morph (in and out); Canyon dissolve + flythrough + bass-reactive speed.
 - Confirm lazy-load (no audio/decoder/scan/canyon at boot or on the home XMB).
@@ -221,8 +221,8 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
   extractor outputs PCM -> c2.android.raw.decoder), OGG/Vorbis (c2.android.vorbis.decoder),
   WAV/PCM (c2.android.raw.decoder), M4A/AAC (the AAC decoder). The Now-Playing UI renders
   for every format.
-- Library + folder import: DONE, verified end to end on the Brick: Music > Search for
-  Media Servers > Add Folder > pick a folder -> recursive scan (mtime-cached) ->
+- Library + folder import: DONE, verified end to end on the Brick: Music > Media
+  Folders > Add Folder > pick a folder -> recursive scan (mtime-cached) ->
   nano_music.json persisted (with metadata) -> the album appears in the Music column
   -> album -> track list -> select a track -> audio plays. Folder picker is the Game
   Systems one, routed via mFolderPickTarget. Scan results drain + the column rebuilds

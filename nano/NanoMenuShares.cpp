@@ -20,7 +20,7 @@
 // once thimsy-sharefs ships, WEBDAV). The Syncthing row needs Cap::Syncthing.
 //
 // Once a share is mounted it appears at /mnt/shares/<name>, which is an ordinary path: the folder
-// picker behind "Search for Media Servers" lists it (see NanoMenuPS3Folder.cpp), the File Explorer
+// picker behind "Media Folders" lists it (see NanoMenuPS3Folder.cpp), the File Explorer
 // copies to and from it, and the media players stream off it with no protocol knowledge at all.
 
 #define LOG_TAG "GammaOSNano"
