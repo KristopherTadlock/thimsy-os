@@ -161,7 +161,7 @@ public:
 
     static constexpr double kNoEnd = 1e18;
 
-    // `pages`: the page numbers to read, or -1 for all.
+    // `pages`: the track's own page number and the one it may share, or -1 for all.
     DvbSubDecoder(const int (&pages)[2], const std::atomic<bool>* abort)
         : mPageIds{pages[0], pages[1]}, mAbort(abort) {
         defaultClutInit();
@@ -275,7 +275,11 @@ private:
         if (size > bs.left()) return false;
         BitReader seg(bs.here(), size);
         bs.skipBytes(size);
-        if (mPageIds[0] >= 0 && page != mPageIds[0] && page != mPageIds[1]) return true;   // another language
+        if (mPageIds[0] >= 0 && page != mPageIds[0]) {
+            // Another language, unless it is the page they share: objects and colours. parsePmt sees to it that
+            // this is no language's own. Which regions show, and where, is never said there.
+            if (page != mPageIds[1] || type == ST_PAGE_COMPOSITION) return true;
+        }
 
         switch (type) {
             case ST_PAGE_COMPOSITION:   if (decodePageComposition(seg)) news = true; break;
@@ -772,27 +776,39 @@ void eachPacket(int fd, int64_t budget, const std::atomic<bool>* abort, Fn&& fn)
     }
 }
 
-// What the PMT says of the program.
+// What a PMT says of its program.
 struct Program {
-    int videoPid = -1;            // the one NanoTsDemux plays: the first
+    int number = -1;
+    int videoPid = -1;            // the one the player shows: the first
     std::vector<int> audioPids;
-    int subPid = -1;
-    int subPages[2] = {-1, -1};   // when the stream has several languages: the first one's two pages
+    std::vector<NanoDvbSub::Track> subs;
 };
 
-// Parse a PMT section. The subtitle PID is that of the stream (stream_type 0x06) with a DVB
-// subtitling_descriptor (tag 0x59); without one, that of the first such stream that no descriptor says
-// is something else. With wantPid only that PID's stream counts. Returns whether the section was a PMT.
-bool parsePmt(const std::vector<uint8_t>& s, int wantPid, Program& prog) {
+// The three letters of a language code at `p`, in lower case; empty when they are none or say "undetermined".
+std::string languageAt(const uint8_t* p) {
+    std::string code;
+    for (int k = 0; k < 3; k++) {
+        const int c = p[k] | 0x20;
+        if (c < 'a' || c > 'z') return {};
+        code += (char)c;
+    }
+    return code == "und" ? std::string() : code;
+}
+
+// Parse a PMT section. The subtitles are the streams (stream_type 0x06) with a DVB subtitling_descriptor
+// (tag 0x59), one track for each language in it; without any, the first such stream that no descriptor says
+// is something else. Returns whether the section was a PMT.
+bool parsePmt(const std::vector<uint8_t>& s, Program& prog) {
     if (s.size() < 12 || s[0] != 0x02 || !(s[5] & 0x01)) return false;   // table_id, current_next
     prog = Program();
+    prog.number = (s[3] << 8) | s[4];
     int sectionLen = ((s[1] & 0x0f) << 8) | s[2];
     int end = 3 + sectionLen - 4;  // minus CRC32
     if (end > (int)s.size()) end = (int)s.size();
     int programInfoLen = ((s[10] & 0x0f) << 8) | s[11];
     int i = 12 + programInfoLen;
 
-    int unnamed = -1;             // the first private stream that may be subtitles
+    NanoDvbSub::Track unnamed;    // the first private stream that may be subtitles
     while (i + 5 <= end) {
         int streamType = s[i];
         int pid = ((s[i + 1] & 0x1f) << 8) | s[i + 2];
@@ -806,59 +822,115 @@ bool parsePmt(const std::vector<uint8_t>& s, int wantPid, Program& prog) {
             if (prog.videoPid < 0) prog.videoPid = pid;
         } else if (streamType == 0x06) {
             bool subtitles = false, other = false;
-            int pages[2] = {-1, -1};
+            std::string lang;                 // the stream's, from a descriptor that is not the subtitles' own
+            std::vector<NanoDvbSub::Track> found;
             for (int d = i + 5; d + 2 <= descEnd; d += 2 + s[d + 1]) {
                 const int tag = s[d];
+                const int body = d + 2, bodyEnd = std::min(body + s[d + 1], descEnd);
                 if (tag == 0x59) {
                     subtitles = true;
                     // Eight bytes a language: its code, its type, its own page and the one it shares.
-                    const int body = d + 2, bodyEnd = std::min(body + s[d + 1], descEnd);
-                    for (int e = body + 8; e + 8 <= bodyEnd; e += 8) {
-                        if (s[e + 4] == s[body + 4] && s[e + 5] == s[body + 5]) continue;
-                        pages[0] = (s[body + 4] << 8) | s[body + 5];
-                        pages[1] = (s[body + 6] << 8) | s[body + 7];
+                    for (int e = body; e + 8 <= bodyEnd; e += 8) {
+                        NanoDvbSub::Track t;
+                        t.pid = pid;
+                        t.pages[0] = (s[e + 4] << 8) | s[e + 5];
+                        t.pages[1] = (s[e + 6] << 8) | s[e + 7];
+                        t.lang = languageAt(&s[e]);
+                        const auto same = std::find_if(found.begin(), found.end(), [&](const NanoDvbSub::Track& f) {
+                            return f.pages[0] == t.pages[0];
+                        });
+                        if (same == found.end()) found.push_back(t);          // else the same pictures again
+                        else if (same->lang.empty()) same->lang = t.lang;
                     }
                 } else if (tag == 0x6a || tag == 0x7a || tag == 0x7b || tag == 0x7c) {
                     audio = true;             // AC-3, E-AC-3, DTS, AAC
-                } else if (tag != 0x0a && tag != 0x52) {
-                    other = true;             // teletext and the like; a language or a stream number says nothing
+                } else if (tag == 0x0a) {     // a language
+                    if (body + 3 <= bodyEnd && lang.empty()) lang = languageAt(&s[body]);
+                } else if (tag != 0x52) {
+                    other = true;             // teletext and the like; a stream number says nothing
                 }
             }
-            if (wantPid >= 0 && pid != wantPid) {
-                // not the one asked for
-            } else if (subtitles) {
-                if (prog.subPid < 0) {
-                    prog.subPid = pid;
-                    prog.subPages[0] = pages[0];
-                    prog.subPages[1] = pages[1];
+            if (subtitles) {
+                if (found.empty()) {          // the descriptor names none
+                    found.emplace_back();
+                    found[0].pid = pid;
                 }
-            } else if (!audio && !other && unnamed < 0) {
-                unnamed = pid;
+                if (found.size() == 1) {      // all there is in the stream, whatever number its pages have
+                    found[0].pages[0] = found[0].pages[1] = -1;
+                    if (found[0].lang.empty()) found[0].lang = lang;
+                }
+                // A page that is another language's own is not a shared one: its regions and objects have the
+                // same numbers, and would be drawn over this language's.
+                for (NanoDvbSub::Track& t : found) {
+                    if (std::any_of(found.begin(), found.end(),
+                                    [&](const NanoDvbSub::Track& f) { return f.pages[0] == t.pages[1]; }))
+                        t.pages[1] = t.pages[0];
+                }
+                const bool listed = std::any_of(prog.subs.begin(), prog.subs.end(),
+                                                [&](const NanoDvbSub::Track& t) { return t.pid == pid; });
+                if (!listed) prog.subs.insert(prog.subs.end(), found.begin(), found.end());
+            } else if (!audio && !other && unnamed.pid < 0) {
+                unnamed.pid = pid;
+                unnamed.lang = lang;
             }
         }
         if (audio) prog.audioPids.push_back(pid);
         i = descEnd;
     }
-    if (prog.subPid < 0) prog.subPid = unnamed;
+    if (prog.subs.empty() && unnamed.pid >= 0) prog.subs.push_back(unnamed);
     return true;
 }
 
-// The first program's streams, from the file's head: read until its PMT names subtitles.
-void findProgram(int fd, int wantPid, const std::atomic<bool>* abort, Program& prog) {
-    int pmtPid = -1;
-    SectionAssembler patAsm, pmtAsm;
+// The streams of the program the player shows, from the file's head: the first in the PAT's order that is in
+// the recording and has a picture (a PAT often still names every channel the broadcaster sent). Reads until
+// its PMT names subtitles. A damaged table counts only as long as no whole one came.
+void findProgram(int fd, const std::atomic<bool>* abort, Program& prog) {
+    struct Table {
+        int pid = -1;
+        SectionAssembler parts;
+        bool seen = false, whole = false;
+        Program program;
+    };
+    std::vector<int> pids;                       // what the PAT lists, and a table for each
+    std::vector<Table> tables;
+    SectionAssembler patParts;
     std::vector<uint8_t> section;
     eachPacket(fd, kHeadBudget, abort, [&](const TsPacket& p) {
         if (p.pid == 0) {
-            if (patAsm.feed(p.payload, p.len, p.start, section)) {
-                const std::vector<int> found = nanots::patPrograms(section);
-                if (!found.empty() && found[0] != pmtPid) { pmtPid = found[0]; pmtAsm = SectionAssembler(); }
-            }
-        } else if (p.pid == pmtPid && pmtAsm.feed(p.payload, p.len, p.start, section)) {
-            parsePmt(section, wantPid, prog);
+            if (!patParts.feed(p.payload, p.len, p.start, section)) return true;
+            const std::vector<int> now = nanots::patPrograms(section);
+            if (now.empty() || now == pids || !(pids.empty() || nanots::sectionIntact(section))) return true;
+            pids = now;
+            tables.assign(pids.size(), Table());
+            for (size_t k = 0; k < pids.size(); k++) tables[k].pid = pids[k];
+            return true;
         }
-        return prog.subPid < 0;
+        bool news = false;
+        for (Table& t : tables) {
+            if (t.pid != p.pid || !t.parts.feed(p.payload, p.len, p.start, section)) continue;
+            const bool whole = nanots::sectionIntact(section);
+            if (t.whole ? !whole || !t.program.subs.empty() : t.seen && !whole) continue;
+            Program now;
+            if (!parsePmt(section, now)) continue;
+            if (t.whole && now.number != t.program.number) continue;   // two programs' tables on one PID
+            t.program = now;
+            t.seen = true;
+            t.whole = whole;
+            news = true;
+        }
+        if (!news) return true;
+        for (const Table& t : tables) {
+            if (!t.whole) return true;           // it may still come
+            if (t.program.videoPid >= 0) return t.program.subs.empty();
+        }
+        return true;
     });
+
+    const Table* best = nullptr;
+    for (const Table& t : tables) {
+        if (t.seen && (!best || (best->program.videoPid < 0 && t.program.videoPid >= 0))) best = &t;
+    }
+    if (best) prog = best->program;
 }
 
 // The PTS the player calls 0 (NanoDvbSub::Zero). False when the head has none.
@@ -984,31 +1056,29 @@ void NanoDvbSub::close() {
     mOpen = false;
 }
 
-bool NanoDvbSub::probe(const std::string& path, int& outPid) {
-    outPid = -1;
+std::vector<NanoDvbSub::Track> NanoDvbSub::probe(const std::string& path) {
     const int fd = ::open(path.c_str(), O_RDONLY);
-    if (fd < 0) return false;
+    if (fd < 0) return {};
     Program prog;
-    findProgram(fd, -1, nullptr, prog);
+    findProgram(fd, nullptr, prog);
     ::close(fd);
-    outPid = prog.subPid;
-    return outPid >= 0;
+    return prog.subs;
 }
 
-bool NanoDvbSub::open(const std::string& path, int pid, const std::atomic<bool>* abort, Zero zero) {
+bool NanoDvbSub::open(const std::string& path, const Track& track, const std::atomic<bool>* abort, Zero zero) {
     close();
     const int fd = ::open(path.c_str(), O_RDONLY);
     if (fd < 0) return false;
 
     Program prog;
-    findProgram(fd, pid, abort, prog);
-    const int subPid = pid >= 0 ? pid : prog.subPid;
-    if (subPid < 0) { ::close(fd); return false; }
+    findProgram(fd, abort, prog);
+    const Track sub = track.pid < 0 && !prog.subs.empty() ? prog.subs[0] : track;
+    if (sub.pid < 0) { ::close(fd); return false; }
     int64_t zeroPts = 0;
     const bool haveZero = findZero(fd, prog, zero, abort, zeroPts);
 
     // Each PES is decoded as it is complete, so only the timeline stays in memory.
-    DvbSubDecoder dec(prog.subPages, abort);
+    DvbSubDecoder dec(sub.pages, abort);
     std::vector<DvbSubDecoder::DisplaySet> sets;
     PesAssembler pesAsm;
     double lastPts = 0;
@@ -1025,7 +1095,7 @@ bool NanoDvbSub::open(const std::string& path, int pid, const std::atomic<bool>*
         if (haveLastPts) dec.decode(payload, payloadLen, lastPts, sets);   // without a PTS: goes with the last
     };
     eachPacket(fd, -1, abort, [&](const TsPacket& p) {
-        if (p.pid != subPid) return true;
+        if (p.pid != sub.pid) return true;
         pesAsm.feed(p, whole);
         return !dec.done();
     });

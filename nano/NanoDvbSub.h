@@ -54,11 +54,18 @@ public:
     NanoDvbSub(const NanoDvbSub&) = delete;
     NanoDvbSub& operator=(const NanoDvbSub&) = delete;
 
-    // Cheap detection: does this file carry a DVB subtitle elementary stream?
+    // One language's subtitles. A stream (PID) can hold several, told apart by their page numbers.
+    struct Track {
+        int pid = -1;
+        int pages[2] = {-1, -1};   // its own page and the one it may share; -1: the stream has no other
+        std::string lang;          // "eng", or empty when the recording does not say
+    };
+
+    // The subtitles of the program the player shows, in the recording's order; none when it has none.
     // Parses only PAT/PMT from a bounded prefix (no subtitle decode, no whole-file
-    // load), filling outPid with the subtitle PID. Use for track listing so the
-    // full timeline is only decoded when the user actually selects the track.
-    static bool probe(const std::string& path, int& outPid);
+    // load). Use for track listing so the full timeline is only decoded when the
+    // user actually selects a track.
+    static std::vector<Track> probe(const std::string& path);
 
     // What the player's position 0 is. A broadcast's clock (PTS) starts anywhere (19300 s, say), and
     // each player takes its own zero off; the regions' times are on the same scale.
@@ -67,12 +74,11 @@ public:
         EarliestStream,   // the earliest first time of picture and sound: the system's extractor
     };
 
-    // Decode the whole file. If pid >= 0 it is used as the subtitle PID directly;
-    // otherwise the PAT/PMT name the DVB subtitle stream. Returns false if no DVB
-    // subtitle track could be decoded.
+    // Decode one track of the whole file: `track` as probe() gave it, or without a
+    // PID the file's first. Returns false if it has no subtitles.
     // If abort is non-null it is polled during the (potentially long) streaming
     // read of a large .ts; once set, the decode bails out early and returns false.
-    bool open(const std::string& path, int pid = -1, const std::atomic<bool>* abort = nullptr,
+    bool open(const std::string& path, const Track& track, const std::atomic<bool>* abort = nullptr,
               Zero zero = Zero::FirstVideo);
 
     // Release every buffer. After this the object holds no allocated memory.
