@@ -13,13 +13,27 @@ import re
 import shutil
 import sys
 import unittest
+from unittest import mock
 
 from tests import util
 
 DOLPHIN = os.path.join(util.ROOT, "tools", "dolphin")
 PATCHES = os.path.join(DOLPHIN, "patches")
-# By its path: Windows starts WSL for the bare name.
-BASH = shutil.which("bash") or "bash"
+
+
+def find_bash():
+    """bash by its path, or None. On Windows only Git's own: the bare name, and the first bash on PATH outside
+    Git Bash (System32's), start WSL. bin/bash.exe puts Git's grep, cp and the rest on PATH itself."""
+    if os.name != "nt":
+        return shutil.which("bash")
+    for path in (r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files\Git\usr\bin\bash.exe"):
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+BASH = find_bash()
+needs_bash = unittest.skipUnless(BASH, "needs bash (on Windows, Git's)")
 
 
 def build_sh():
@@ -76,6 +90,21 @@ def load(name):
     return module
 
 
+class FindBash(util.TestCase):
+    def find(self, system, *files):
+        """find_bash() on SYSTEM (os.name) with FILES there, and WSL's bash the first on PATH."""
+        with mock.patch.object(os, "name", system), \
+                mock.patch.object(os.path, "isfile", lambda path: path in files), \
+                mock.patch.object(shutil, "which", lambda name: r"C:\Windows\system32\bash.EXE"):
+            return find_bash()
+
+    def test_windows_never_takes_wsls(self):
+        """PowerShell's PATH has System32's bash.exe, not Git's: running it would start WSL."""
+        git = r"C:\Program Files\Git\bin\bash.exe"
+        self.assertEqual(self.find("nt", git, r"C:\Windows\system32\bash.EXE"), git)
+        self.assertIsNone(self.find("nt", r"C:\Windows\system32\bash.EXE"))
+
+
 class DolphinPins(util.TestCase):
     def test_commit(self):
         sha = commit()
@@ -130,6 +159,7 @@ class DolphinPins(util.TestCase):
         self.assertRegex(fields["sha256"], r"^[0-9a-f]{64}$")
         self.assertEqual(fields["source"], fields["url"][:-len(".apk")] + "-source.tar.xz")
 
+    @needs_bash
     def test_placeholder_stops_the_image_build(self):
         """40-added-apps.sh refuses a line still TO FILL AFTER BUILD before it downloads anything."""
         mod = util.slurp(f"{util.MODS}/40-added-apps.sh", text=True)
@@ -491,6 +521,7 @@ class DolphinManifest(util.TestCase):
 
 
 class DolphinScripts(util.TestCase):
+    @needs_bash
     def test_build_script(self):
         self.assertOk(util.run([BASH, "-n", os.path.join(DOLPHIN, "build.sh")]))
         text = build_sh()
@@ -519,6 +550,7 @@ class DolphinScripts(util.TestCase):
         calls = util.slurp(log, text=True).replace(src, "SRC").splitlines() if os.path.exists(log) else []
         return proc, calls
 
+    @needs_bash
     def test_fetches_each_fetchcontent_library(self):
         """Every library Dolphin's CMake would clone (cubeb, mGBA since 8a4bd4bc21) is fetched into
         .FetchContent/<name> at its pinned commit before the build, so the source tarball has it; a
@@ -537,6 +569,7 @@ class DolphinScripts(util.TestCase):
             "git -C SRC/.FetchContent/mgba fetch -q --depth 1 origin " + "e" * 40,
             "git -C SRC/.FetchContent/mgba checkout -q --detach FETCH_HEAD"])
 
+    @needs_bash
     def test_fetch_step_refuses_what_it_does_not_know(self):
         """A declaration with no full commit, or patched another way, stops the build; so does no cubeb."""
         for lists, message in (
@@ -550,6 +583,7 @@ class DolphinScripts(util.TestCase):
                 self.assertNotEqual(proc.returncode, 0)
                 self.assertIn(message, proc.stderr)
 
+    @needs_bash
     def test_key_is_checked_before_the_build(self):
         """A key inside tools/dolphin, a file that is not there and a key for the debug build are refused before
         anything is fetched or built."""
@@ -606,6 +640,7 @@ cp "$3" "$2"
 """
 
 
+@needs_bash
 @unittest.skipUnless(shutil.which("unzip"), "needs unzip")
 class DolphinAppSteps(util.TestCase):
     """build.sh from "== app" to its checks of the finished APK, run on a small Data/Sys with stand-ins for
@@ -669,6 +704,7 @@ class DolphinAppSteps(util.TestCase):
         self.assertEqual(out, [])
 
 
+@needs_bash
 @unittest.skipUnless(shutil.which("git") and shutil.which("xz") and shutil.which("tar"), "needs git, tar and xz")
 class DolphinSourceTarball(util.TestCase):
     """build.sh's source tarball step, run on a fixture: what git tracks in tools/dolphin, the patched
