@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "core/AudioRoute.h"
 
-#include "core/DualScreen.h"  // kKeyDisplayMainNow
+#include "core/DualScreen.h"  // kKeyDisplayMainNow, kMainMonitor
 #include "io/Sysfs.h"
 #include "thimsy/config.h"
 
@@ -63,7 +63,7 @@ namespace {
 AudioRoute wiredRoute(const AudioCards& cards, const AudioFacts& facts) {
     if (trimLikeJava(facts.value) == "speakers") return builtin(cards, "Audio Output is Built-in Speakers");
     if (!facts.hdmiConnected) return builtin(cards, "no HDMI connector is connected");
-    if (!facts.docked && !facts.dualScreen) {
+    if (!facts.docked && !facts.dualMonitor) {
         return builtin(cards, "the HDMI monitor shows no picture from Nano (Docked, D-2)");
     }
     if (cards.hdmi.empty()) return builtin(cards, "device.json names no HDMI sound card");
@@ -77,7 +77,7 @@ AudioRoute wiredRoute(const AudioCards& cards, const AudioFacts& facts) {
     r.out = AudioOut::Hdmi;
     r.card = cards.hdmi;
     r.why = facts.docked ? "Audio Output is Monitor and Nano is docked on HDMI"
-                         : "Audio Output is Monitor and HDMI is one of Dual Screen's screens";
+                         : "Audio Output is Monitor and HDMI is Dual Screen's main screen";
     return r;
 }
 
@@ -134,8 +134,7 @@ AudioFacts readAudioFacts(const ConfigStore& store, const Sysfs& fs, const Audio
     AudioFacts f;
     f.value = store.get(kKeyDisplayAudio);
     f.docked = store.get(kKeyDisplayDocked) == "1";
-    const std::string mainNow = store.get(kKeyDisplayMainNow);
-    f.dualScreen = mainNow == kMainMonitor || mainNow == kMainPanel;
+    f.dualMonitor = store.get(kKeyDisplayMainNow) == kMainMonitor;
     for (const std::string& n : fs.list("/sys/class/drm")) {
         std::string status;
         if (isHdmiConnector(n) && fs.readLine("/sys/class/drm/" + n + "/status", &status) &&

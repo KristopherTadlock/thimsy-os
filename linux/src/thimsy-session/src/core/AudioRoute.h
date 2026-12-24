@@ -11,20 +11,21 @@
 //     "speakers"                    the built-in card;
 //     "monitor" (the default), unset, or any other value
 //                                   the HDMI card when an HDMI connector reads "connected", the
-//                                   monitor has a picture (sys.thimsy.display.docked is "1", or the
-//                                   screens are arranged as Dual Screen) and the HDMI card
-//                                   device.json names is there; else the built-in card.
+//                                   monitor has the picture (sys.thimsy.display.docked is "1", or it
+//                                   is Dual Screen's main screen) and the HDMI card device.json names
+//                                   is there; else the built-in card.
 //
 // A connected Bluetooth sink comes first (AUDIO-BT, below): its loopback card, whatever the key says.
 //
 // The same rule as Android's GammaosMonitorAudio.register(present, value): only "speakers" keeps the
 // sound off a monitor in the display arrangement, and the value is trimmed first (Java's trim(): every
 // char <= ' ' at either end), so " speakers" and "speakers\n" are Built-in Speakers too. A connected
-// monitor counts only while it has a picture: Docked (the DisplayRoute module sets the key,
-// DISP-OUT; W38-audio-7, CU-DISP-OUT-10) or Dual Screen, whichever screen is the main one (the
-// DualScreen module names it in sys.gammaos.display.main_now, empty while not arranged so; .docked is
-// "0" then). Android plays on the monitor in both. device.json's audio.card_index is the
-// built-in card (0 without one);
+// monitor counts only while Nano and the games show on it: Docked (the DisplayRoute module sets the
+// key, DISP-OUT; W38-audio-7, CU-DISP-OUT-10), or Dual Screen with the monitor as the main screen (the
+// DualScreen module's sys.gammaos.display.main_now reads "monitor"; .docked is "0" then). With the
+// built-in screen as the main one the sound stays on the handheld, unlike Android: the monitor is dark
+// beside a game until the Quick Menu opens there (CU-DUAL-12), and HDMI carries no sound without a
+// picture. device.json's audio.card_index is the built-in card (0 without one);
 // audio.hdmi_card_index the HDMI card (none without one: such a device always uses the built-in card),
 // and audio.hdmi_card, when given, the card's name, which /proc/asound/card<N>/id must match.
 #pragma once
@@ -64,7 +65,7 @@ struct AudioFacts {
     std::string value;             // persist.gammaos.display.audio
     bool hdmiConnected = false;    // an HDMI connector's status reads "connected"
     bool docked = false;           // sys.thimsy.display.docked is "1": the monitor shows Nano
-    bool dualScreen = false;       // arranged as Dual Screen: the monitor is one of the two screens
+    bool dualMonitor = false;      // arranged as Dual Screen with the monitor as the main screen
     bool hdmiCardFound = false;    // /proc/asound/card<hdmi> exists
     std::string hdmiCardId;        // its id file's first line ("" when unread)
     // AUDIO-BT: a Bluetooth sink is connected and thimsy-btaudio forwards to it.

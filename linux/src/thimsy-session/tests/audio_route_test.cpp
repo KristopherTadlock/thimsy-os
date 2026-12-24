@@ -707,18 +707,22 @@ TEST_F(AudioCardTest, ABluetoothSinkMovesTheCardAndEachGame) {
     EXPECT_EQ(card(), std::string("0"));
 }
 
-// Dual Screen: the monitor has a picture, but sys.thimsy.display.docked is "0" (core/DisplayRoute.h).
-// Audio Output's default plays on it, whichever screen is the main one, as on Android.
-TEST_F(AudioCardTest, DualScreenPlaysOnTheMonitor) {
+// Dual Screen: sys.thimsy.display.docked is "0" (core/DisplayRoute.h), but the main screen has the game.
+// Audio Output's default plays on the monitor while that is the main screen. With the built-in screen
+// as the main one the monitor is dark beside a game (CU-DUAL-12): the sound stays on the handheld.
+TEST_F(AudioCardTest, DualScreenPlaysOnTheMainScreen) {
     services.write("/sys/class/drm/card0-HDMI-A-1/status", "connected\n");
     services.store().set(kKeyDisplayDocked, "0");
     start();
     EXPECT_EQ(card(), std::string("1"));   // connected, but no picture on it
     setRun(kKeyDisplayMainNow, kMainMonitor);
     EXPECT_EQ(card(), std::string("0"));
-    EXPECT_TRUE(services.logged("HDMI is one of Dual Screen's screens"));
+    EXPECT_TRUE(services.logged("HDMI is Dual Screen's main screen"));
     EXPECT_EQ(game().get("ALSA_CARD"), std::string("0"));
     setRun(kKeyDisplayMainNow, kMainPanel);
+    EXPECT_EQ(card(), std::string("1"));
+    EXPECT_EQ(game().get("ALSA_CARD"), std::string("1"));
+    setRun(kKeyDisplayMainNow, kMainMonitor);
     EXPECT_EQ(card(), std::string("0"));
     setPersist(kKeyDisplayAudio, "speakers");
     EXPECT_EQ(card(), std::string("1"));
