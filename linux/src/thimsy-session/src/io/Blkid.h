@@ -30,7 +30,7 @@ struct PartEntry {
     std::string name;       // GPT name (UTF-8)
     std::string partUuid;   // GPT unique GUID, lower case
     uint64_t firstLba = 0;
-    uint64_t lastLba = 0;
+    uint64_t lastLba = 0;   // an MBR entry's: not past the disk's end, when that is known
 };
 
 struct PartTable {
@@ -46,11 +46,13 @@ struct PartTable {
 bool readPartTable(const Reader& r, uint32_t sectorSize, PartTable* out, std::string* err = nullptr,
                    uint64_t diskBytes = 0);
 bool readPartTableFile(const std::string& node, uint32_t sectorSize, PartTable* out, std::string* err = nullptr);
-// Whether the kernel's partition partn, starting at startSector (of 512 bytes; 0: not known), is the one
-// the table has under that number. The images start the kernel with `gpt`, so it takes a GPT an earlier
-// use left at the card's end for the card's table, whatever the MBR says: its partitions then lie
-// anywhere in today's. A logical partition (5 and up on an MBR) must lie in an extended one.
-bool partitionIsWhereListed(const PartTable& table, int partn, uint64_t startSector, uint32_t sectorSize);
+// Whether the kernel's partition partn, starting at startSector and sectors long (both of 512 bytes; 0:
+// not known), is the one the table has under that number. The images start the kernel with `gpt`, so it
+// takes a GPT an earlier use left at the card's end for the card's table, whatever the MBR says: its
+// partitions then lie anywhere in today's, or start where today's starts and end inside its filesystem.
+// A logical partition (5 and up on an MBR) must lie in an extended one.
+bool partitionIsWhereListed(const PartTable& table, int partn, uint64_t startSector, uint64_t sectors,
+                            uint32_t sectorSize);
 
 // Whether something holds the block device: a mount, one that was detached but still has files open
 // included, or a program that opened it for itself alone. Free also when the device is not there.

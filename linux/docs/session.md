@@ -954,10 +954,12 @@ partition:
 - on an MBR disk not a PC's own partitions: EFI system (`ef`; a Ventoy stick has one), recovery (`12`,
   `27`), swap (`82`) and members of an LVM or RAID set (`8e`, `fd`);
 - no partition of a disk whose table it can't read, and none that the table does not have at the place
-  where the kernel shows it (`start` in sysfs). The kernel runs with `gpt`, so a card that was a Thimsy
-  card and then got another system's MBR image still shows the partitions of the old GPT at its end;
-  they lie across the new system's, and a mount or a repair would destroy its files. Such a card shows
-  no drive until its old table is erased on a computer.
+  where the kernel shows it (`start` in sysfs), on an MBR disk also with the length it shows
+  (`size`). The kernel runs with `gpt`, so a card that was a Thimsy card and then got another system's MBR
+  image still shows the partitions of the old GPT at its end; they lie across the new system's, and a mount
+  or a repair would destroy its files. One that starts where the new one starts can end inside its
+  filesystem: files past that can't be read or written. Such a card shows no drive until its old table is
+  erased on a computer.
 
 A drive is checked, then mounted at `/storage/<id>` with plan 7.3's options:
 

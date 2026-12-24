@@ -344,9 +344,12 @@ TEST(Blkid, AnOlderGptBesideAnMbrIsNotTheCardsTable) {
     ASSERT_TRUE(readPartTable(img.reader(), 512, &t, nullptr, img.b.size()));
     EXPECT_EQ(t.scheme, "mbr");
     ASSERT_EQ(t.entries.size(), 1u);
-    EXPECT_TRUE(partitionIsWhereListed(t, 1, 8192, 512));
-    EXPECT_FALSE(partitionIsWhereListed(t, 1, 16384, 512));     // the old uboot
-    EXPECT_FALSE(partitionIsWhereListed(t, 5, 4931584, 512));   // the old games
+    EXPECT_TRUE(partitionIsWhereListed(t, 1, 8192, 0, 512));
+    EXPECT_FALSE(partitionIsWhereListed(t, 1, 16384, 0, 512));     // the old uboot
+    EXPECT_FALSE(partitionIsWhereListed(t, 5, 4931584, 0, 512));   // the old games
+    // An old partition that starts where the new one does, but ends inside its filesystem.
+    EXPECT_TRUE(partitionIsWhereListed(t, 1, 8192, 100000, 512));
+    EXPECT_FALSE(partitionIsWhereListed(t, 1, 8192, 16384, 512));
     // A filesystem with no table at all, on a card that had one: its boot code is where an MBR's
     // entries are.
     img.u8(446, 0x20);
@@ -356,11 +359,11 @@ TEST(Blkid, AnOlderGptBesideAnMbrIsNotTheCardsTable) {
 TEST(Blkid, WhereATablesPartitionsAre) {
     PartTable t;
     ASSERT_TRUE(readPartTable(gpt(kTypeBasicData).reader(), 512, &t));
-    EXPECT_TRUE(partitionIsWhereListed(t, 5, 4931584, 512));
-    EXPECT_TRUE(partitionIsWhereListed(t, 5, 0, 512));          // the kernel's start not known
-    EXPECT_FALSE(partitionIsWhereListed(t, 5, 4931585, 512));
-    EXPECT_FALSE(partitionIsWhereListed(t, 6, 4931584, 512));
-    EXPECT_TRUE(partitionIsWhereListed(t, 5, 4931584ull * 8, 4096));   // a drive with 4096-byte sectors
+    EXPECT_TRUE(partitionIsWhereListed(t, 5, 4931584, 0, 512));
+    EXPECT_TRUE(partitionIsWhereListed(t, 5, 0, 0, 512));          // the kernel's start not known
+    EXPECT_FALSE(partitionIsWhereListed(t, 5, 4931585, 0, 512));
+    EXPECT_FALSE(partitionIsWhereListed(t, 6, 4931584, 0, 512));
+    EXPECT_TRUE(partitionIsWhereListed(t, 5, 4931584ull * 8, 0, 4096));   // a drive with 4096-byte sectors
     // Logical partitions, which the table read does not list, lie in the extended one.
     Image img(4096);
     img.u16(510, 0xAA55);
@@ -371,9 +374,24 @@ TEST(Blkid, WhereATablesPartitionsAre) {
     img.u32(446 + 16 + 8, 102048);
     img.u32(446 + 16 + 12, 5000);
     ASSERT_TRUE(readPartTable(img.reader(), 512, &t));
-    EXPECT_TRUE(partitionIsWhereListed(t, 5, 104096, 512));
-    EXPECT_FALSE(partitionIsWhereListed(t, 5, 4931584, 512));
-    EXPECT_FALSE(partitionIsWhereListed(t, 3, 104096, 512));
+    EXPECT_TRUE(partitionIsWhereListed(t, 5, 104096, 0, 512));
+    EXPECT_FALSE(partitionIsWhereListed(t, 5, 4931584, 0, 512));
+    EXPECT_FALSE(partitionIsWhereListed(t, 3, 104096, 0, 512));
+    EXPECT_TRUE(partitionIsWhereListed(t, 5, 104096, 2952, 512));      // up to the extended one's end
+    EXPECT_FALSE(partitionIsWhereListed(t, 5, 104096, 2953, 512));     // an old one that goes on past it
+}
+
+TEST(Blkid, AnMbrPartitionPastTheCardsEndIsStillTheCardsOwn) {
+    // Some cameras write such an entry; the kernel cuts the partition at the card's end.
+    Image img(128 * 512);
+    img.u16(510, 0xAA55);
+    img.u8(446 + 4, 0x0C);
+    img.u32(446 + 8, 32);
+    img.u32(446 + 12, 1000);
+    PartTable t;
+    ASSERT_TRUE(readPartTable(img.reader(), 512, &t, nullptr, img.b.size()));
+    EXPECT_TRUE(partitionIsWhereListed(t, 1, 32, 96, 512));
+    EXPECT_FALSE(partitionIsWhereListed(t, 1, 32, 48, 512));
 }
 
 TEST(Blkid, AFileOrAMissingNodeIsHeldByNothing) {

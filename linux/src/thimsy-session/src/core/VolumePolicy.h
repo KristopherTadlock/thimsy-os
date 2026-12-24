@@ -20,10 +20,11 @@
 //   - a partition named "info" of at most 2 MiB is never a drive, whether or not the table was
 //     read: a never-booted Thimsy card's README stub (OA-33, W8-SMALL-10), basic data until its
 //     first boot retypes it. A larger partition that happens to be named info is not a stub;
-//   - when the disk's table can't be read, or has the partition somewhere else or not at all, no
-//     partition of it. The kernel is started with `gpt`: on a card that was a GPT card once and then got
-//     another system's MBR image, it finds the old GPT at the card's end and shows the old partitions,
-//     which lie across the new ones. Mounting or repairing one would destroy what is there now.
+//   - when the disk's table can't be read, or has the partition somewhere else, with another length or
+//     not at all, no partition of it. The kernel is started with `gpt`: on a card that was a GPT card
+//     once and then got another system's MBR image, it finds the old GPT at the card's end and shows
+//     the old partitions, which lie across the new ones. Mounting or repairing one would destroy what
+//     is there now.
 // A drive's id is its filesystem serial: FAT and exFAT "XXXX-XXXX" (upper case, as vold and blkid
 // print it), ext4 its UUID (lower case, dashed). An all-zero serial is no id (plan 7.3). Drives
 // with the same id are clones of one card and count as that card (OA-64 A54, replacing decision
@@ -80,7 +81,7 @@ struct BlockDev {
     std::string table;           // "gpt", "mbr" or "" when unread
     std::string partType;        // GPT: type GUID upper case; MBR: two hex digits
     uint64_t startSector = 0;    // where the kernel has the partition, in 512-byte sectors; 0 when unknown
-    bool whereListed = true;     // the table read has this partition, at that place (io/Blkid.h)
+    bool whereListed = true;     // the table read has this partition, there and as long (io/Blkid.h)
     bool emmc = false;           // the disk's device/type is MMC
     bool diskHasPartitions = false;
     uint64_t sizeBytes = 0;

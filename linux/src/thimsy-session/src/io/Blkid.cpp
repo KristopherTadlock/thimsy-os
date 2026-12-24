@@ -326,18 +326,29 @@ bool readPartTable(const Reader& r, uint32_t sectorSize, PartTable* out, std::st
         pe.type = t;
         pe.firstLba = le32(e + 8);
         pe.lastLba = pe.firstLba + le32(e + 12) - 1;
+        // Some cameras write an entry past the card's end; the kernel cuts the partition there.
+        const uint64_t lbas = diskBytes / sectorSize;
+        if (lbas > pe.firstLba) pe.lastLba = std::min(pe.lastLba, lbas - 1);
         out->entries.push_back(pe);
     }
     return true;
 }
 
-bool partitionIsWhereListed(const PartTable& table, int partn, uint64_t startSector, uint32_t sectorSize) {
+bool partitionIsWhereListed(const PartTable& table, int partn, uint64_t startSector, uint64_t sectors,
+                            uint32_t sectorSize) {
     const uint64_t perLba = sectorSize / 512;
-    if (const PartEntry* e = table.entry(partn)) return startSector == 0 || e->firstLba * perLba == startSector;
+    if (const PartEntry* e = table.entry(partn)) {
+        if (startSector == 0) return true;
+        if (e->firstLba * perLba != startSector) return false;
+        // On a GPT card the kernel has read the same entry.
+        return table.scheme != "mbr" || sectors == 0 || (e->lastLba + 1) * perLba == startSector + sectors;
+    }
     if (table.scheme != "mbr" || partn < 5) return false;
     for (const PartEntry& e : table.entries) {
         if (e.type != "05" && e.type != "0f" && e.type != "85") continue;
-        if (startSector == 0 || (startSector > e.firstLba * perLba && startSector <= e.lastLba * perLba)) return true;
+        if (startSector == 0) return true;
+        const uint64_t end = startSector + std::max<uint64_t>(sectors, 1);
+        if (startSector > e.firstLba * perLba && end <= (e.lastLba + 1) * perLba) return true;
     }
     return false;
 }
