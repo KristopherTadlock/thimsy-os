@@ -476,7 +476,7 @@ TEST(RouterMouseMode, CursorModeOutlivesTheMenuOverTheBrowser) {
 namespace {
 
 // A pad with a stick, merged into Thimsy Gamepad (Merge Controllers is on by default).
-void plug(Arc* a) {
+void plug(Arc* a, const std::vector<uint16_t>& axes = {ABS_X, ABS_Y}) {
     NodeInfo n;
     n.name = "Pad";
     n.bus = BUS_USB;
@@ -484,7 +484,7 @@ void plug(Arc* a) {
     n.product = 1;
     SourceCaps c;
     c.keys = {BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR, BTN_SELECT, BTN_START};
-    for (uint16_t axis : {ABS_X, ABS_Y}) c.abs[axis] = AbsInfo{0, kStickMin, kStickMax, 0, 0, 0};
+    for (uint16_t axis : axes) c.abs[axis] = AbsInfo{0, kStickMin, kStickMax, 0, 0, 0};
     a->router->padArrived(0, n, c, 0);
     ASSERT_EQ(a->router->playerOf(0), Players::kBuiltIn);
 }
@@ -540,6 +540,67 @@ TEST(RouterMouseMode, AStickPushedInTheBrowserIsThePointersWhenItCloses) {
     ASSERT_TRUE(a.router->mouse().active());
     EXPECT_EQ(stickX(a.host), "0");
     EXPECT_EQ(a.router->mouse().nextDeadlineNs(), 20 * kMs);   // and the pointer moves with it
+}
+
+TEST(RouterMouseMode, AControllersSticksAreAndroidsInTheBrowserOnAHandheldWithNone) {
+    // The ARC has no sticks: a controller plugged into it has the right one for the cursor and the left
+    // one for the wheel.
+    Arc a;
+    plug(&a, {ABS_X, ABS_Y, ABS_RX, ABS_RY});
+    a.set(pp::kStagePidKey, "4242", 1);
+    a.set(pp::kGameBrowserKey, "1", 2);
+    ASSERT_TRUE(a.router->browser().active());
+    send(&a, EV_ABS, ABS_RX, kStickMax, 10);
+    a.router->tick(10 * kMs);
+    EXPECT_TRUE(a.host.has("mouse REL_X 12"));
+    send(&a, EV_ABS, ABS_RX, 0, 20);
+    a.host.calls.clear();
+    send(&a, EV_ABS, ABS_Y, kStickMax, 30);
+    for (int64_t ms : {30, 46, 62}) a.router->tick(ms * kMs);
+    EXPECT_TRUE(a.host.has("mouse REL_WHEEL -1"));
+    EXPECT_FALSE(a.host.has("mouse REL_Y 12"));
+}
+
+TEST(RouterMouseMode, ADevicesOnlyStickIsTheCursorInTheBrowser) {
+    PadSpec s;
+    std::string err;
+    ASSERT_TRUE(padd_test::parseSpec(
+        R"({"pad": {"producer": "padd",
+            "sources": [{"id": "p", "role": "buttons+sticks", "match": {"name": "p"}}],
+            "buttons": [{"source": "p", "code": "BTN_SOUTH", "to": "BTN_SOUTH"},
+                        {"source": "p", "code": "BTN_MODE", "to": "BTN_MODE"}],
+            "sticks": [{"source": "p", "x": {"code": "ABS_X", "to": "ABS_X"},
+                        "y": {"code": "ABS_Y", "to": "ABS_Y"}}],
+            "hotkey": {"button": "BTN_MODE"}}})",
+        &s, &err)) << err;
+    Host host;
+    Router router(s, &host);
+    SourceCaps c;
+    c.keys = {BTN_SOUTH, BTN_MODE};
+    for (uint16_t axis : {ABS_X, ABS_Y}) c.abs[axis] = AbsInfo{0, kStickMin, kStickMax, 0, 0, 0};
+    std::vector<std::optional<SourceCaps>> caps(1);
+    caps[0] = c;
+    router.begin(0);
+    router.attachPad(caps);
+    router.padReady("event9", 0);
+    host.store[pp::kStagePidKey] = "4242";
+    host.store[pp::kGameBrowserKey] = "1";
+    router.applySettings(1 * kMs);
+    ASSERT_TRUE(router.browser().active());
+    SourceEvent e;
+    e.source = 0;
+    e.type = EV_ABS;
+    e.code = ABS_X;
+    e.value = kStickMax;
+    router.padEvent(e, 10 * kMs);
+    SourceEvent syn;
+    syn.source = 0;
+    syn.type = EV_SYN;
+    syn.code = SYN_REPORT;
+    router.padEvent(syn, 10 * kMs);
+    for (int64_t ms : {10, 26, 42}) router.tick(ms * kMs);
+    EXPECT_TRUE(host.has("mouse REL_X 12"));
+    EXPECT_FALSE(host.has("mouse REL_HWHEEL 1"));
 }
 
 TEST(RouterMouseMode, WhatWasLetGoInTheBrowserIsNotHeldAfterIt) {
