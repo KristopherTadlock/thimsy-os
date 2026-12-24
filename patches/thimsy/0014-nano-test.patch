@@ -56691,10 +56691,10 @@ index 00000000000..e1824607779
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
 new file mode 100644
-index 00000000000..ee522418094
+index 00000000000..64c4fee7891
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
-@@ -0,0 +1,838 @@
+@@ -0,0 +1,992 @@
 +#include <gtest/gtest.h>
 +
 +#include <algorithm>
@@ -57532,6 +57532,160 @@ index 00000000000..ee522418094
 +    EXPECT_EQ(Act::ToApp, emusync::decide(false, -1, -1, 150, 200));   // the app has one: checked again
 +    EXPECT_TRUE(emusync::cardListBroken(*layouts, bad, app));
 +    EXPECT_EQ(Act::ToCard, emusync::decide(true, 100, 200, 150, 200));   // with a record: over it, unchecked
++}
++
++// Joey64's controls (org.json, indented by one) and hakuX's (compact), broken on the card: both emulators
++// read such a file as none, start with their defaults and save those.
++TEST(EmuSync, ABrokenSettingsFileOnTheCardStaysOut) {
++    const std::string joey =
++        "{\n \"version\": 1,\n \"players\": [\n  {\n   \"device\": \"auto\",\n   \"deadzone\": 0.15,\n"
++        "   \"buttons\": {\n    \"A\": [\n     96\n    ]\n   }\n  }\n ]\n}";
++    const std::string haku = "{\"slots\":[{\"mode\":\"auto\",\"key\":\"\",\"name\":\"\"}],\"profiles\":{},\"names\":{}}";
++    const std::vector<std::pair<std::string, std::string>> files = {
++        {"files/controls/all.json", joey}, {"files/controllers.json", haku}, {"files/controller_config.json", haku}};
++    for (const auto& f : files) {
++        const std::string& whole = f.second;
++        for (const std::string& good : {whole, whole + "\r\n", "\xEF\xBB\xBF" + whole, std::string("{}"), std::string("[]")})
++            EXPECT_FALSE(emusync::settingsBroken(f.first, good)) << good;
++        for (size_t n = 0; n < whole.size(); n++)   // cut short anywhere
++            EXPECT_TRUE(emusync::settingsBroken(f.first, whole.substr(0, n))) << n;
++        std::string comma = whole;
++        comma.erase(comma.find(','), 1);
++        for (const std::string& bad : {comma, whole + "}", whole + std::string(4, '\0'), std::string(whole.size(), '\0'),
++                                       std::string("null"), std::string(" \n")})
++            EXPECT_TRUE(emusync::settingsBroken(f.first, bad)) << bad;
++    }
++    // Preferences and the empty files as before; what has no form to check goes in as it is.
++    EXPECT_TRUE(emusync::settingsBroken("shared_prefs/a.xml", "<map>\n"));
++    EXPECT_FALSE(emusync::settingsBroken("shared_prefs/a.xml", "<map>\n</map>\n"));
++    EXPECT_TRUE(emusync::settingsBroken("files/scummvm.ini", ""));
++    EXPECT_FALSE(emusync::settingsBroken("files/scummvm.ini", "[scummvm]\n"));
++    EXPECT_FALSE(emusync::settingsBroken("files/Profiles/controller.cfg", ""));   // M64Plus FZ with no profiles
++    EXPECT_FALSE(emusync::settingsBroken("files/controls/seen.txt", "pad"));
++}
++
++// A slip in an edit of an emulator's Android preferences on a PC: one of them, and Android reads no setting.
++TEST(EmuSync, PreferencesWithASlipStayOut) {
++    const std::string rel = "shared_prefs/org.dolphinemu.dolphinemu_preferences.xml";
++    const std::string head = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n";
++    const std::string whole = head +
++        "<map>\n    <string name=\"path\">/storage/1234-ABCD/Tom &amp; Co&#10;&quot;x&quot;</string>\n"
++        "    <boolean name=\"on\" value=\"true\" />\n    <set name=\"dirs\">\n        <string>a &gt; b</string>\n"
++        "    </set>\n    <set name=\"none\" />\n    <null name=\"n\" />\n    <string name=\"e\"></string>\n</map>\n";
++    for (const std::string& good : {whole, "\xEF\xBB\xBF" + whole, head + "<map />\n", std::string("<map></map>"),
++                                    head + "<!-- <mine> & -->\n<map>\n  <!-- a -->\n  <int name = 'a' value='1'/>\n</map>"})
++        EXPECT_FALSE(emusync::settingsBroken(rel, good)) << good;
++    auto edited = [&](const std::string& from, const std::string& to) {
++        std::string t = whole;
++        const size_t at = t.find(from);
++        EXPECT_NE(std::string::npos, at) << from;
++        return t.replace(at, from.size(), to);
++    };
++    const std::vector<std::string> slips = {
++        edited("\"path\">", "\"path>"), edited("\"path\"", "path\""), edited("\"true\"", "\"true"),   // a quote missing
++        edited("\"true\"", "true"), edited("=\"true\"", "\"true\""),
++        edited("\"on\" value=\"true\" />", "\"on\" value=\"true\" >"),   // the '/', the '>'
++        edited("\"true\" />", "\"true\" /"), edited("</string>", "</string"), edited("</string>", "<string>"),
++        edited("</set>", ""), edited("</set>", "</sett>"), edited("<map>", ""), edited("<map>", "<map"),
++        edited("&amp;", "&"), edited("&amp;", "&amp"), edited("a &gt; b", "a < b"),   // written bare
++        edited("<map>", "<maps>"), edited("<map>", "x<map>"), whole + "<map />", edited("?>", ">"),
++    };
++    for (const auto& bad : slips) EXPECT_TRUE(emusync::settingsBroken(rel, bad)) << bad;
++    EXPECT_FALSE(emusync::settingsBroken("files/keymap.xml", slips[0]));   // not Android's: its form is not known
++}
++
++// A value changed on a PC to one Android cannot read: it reads no setting then either.
++TEST(EmuSync, PreferencesWithAValueAndroidCannotReadStayOut) {
++    const std::string rel = "shared_prefs/org.dolphinemu.dolphinemu_preferences.xml";
++    auto prefs = [](const std::string& in) {
++        return "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    " + in + "\n</map>\n";
++    };
++    auto valued = [&](const char* tag, const std::string& v) {
++        return prefs(std::string("<") + tag + " name=\"a\" value=\"" + v + "\" />");
++    };
++    const std::vector<std::pair<const char*, std::vector<std::string>>> good = {
++        {"int", {"0", "-1", "+5", "007", "2147483647", "-2147483648"}},
++        {"long", {"4102444800000", "9223372036854775807", "-9223372036854775808"}},
++        {"float", {"1.0", "-0.5", "1.0E10", "1.4E-45", "3.4028235E38", "NaN", "Infinity", "-Infinity", "2", ".5", "1.",
++                   "1.5f"}},
++        {"boolean", {"true", "false", "True"}},
++    };
++    const std::vector<std::pair<const char*, std::vector<std::string>>> bad = {
++        {"int", {"", "-", "1.5", "1O", "0x10", " 1", "1 ", "true", "2147483648", "-2147483649", "4102444800000"}},
++        {"long", {"", "1.5", "10L", "9223372036854775808", "-9223372036854775809", "10000000000000000000"}},
++        {"float", {"", ".", "0,5", "1.0.0", "1E", "1e+", "nan", "on", "-"}},
++        {"boolean", {"", "1", "0", "yes", "on", "true "}},
++    };
++    for (const auto& g : good)
++        for (const auto& v : g.second) EXPECT_FALSE(emusync::settingsBroken(rel, valued(g.first, v))) << g.first << " " << v;
++    for (const auto& b : bad)
++        for (const auto& v : b.second) EXPECT_TRUE(emusync::settingsBroken(rel, valued(b.first, v))) << b.first << " " << v;
++    for (const char* in : {"<int name=\"a\" value=\"1\"></int>", "<null name=\"a\"></null>", "<string name=\"a\">1O</string>",
++                           "<string name=\"a\">&lt;&apos;&#xE9;</string>", "<set name=\"a\"><null /><string>b</string></set>"})
++        EXPECT_FALSE(emusync::settingsBroken(rel, prefs(in))) << in;
++    for (const char* in : {"<bool name=\"a\" value=\"true\" />", "<Int name=\"a\" value=\"1\" />", "<int name=\"a\" />",
++                           "<boolean name=\"a\"></boolean>", "<int name=\"a\" Value=\"1\" />", "<int name=\"a\">1</int>",
++                           "<int name=\"a\" value=\"1\">1</int>", "<string name=\"a\"><b>c</b></string>",
++                           "<string name=\"a\">&eacute;</string>", "<string name=\"a\">&#;</string>",
++                           "<string name=\"a\">&#xZ;</string>"})
++        EXPECT_TRUE(emusync::settingsBroken(rel, prefs(in))) << in;
++}
++
++// A file in step on both sides (the app's state 100, the card's 200) whose card copy is then broken and
++// refused, and what a later sync does, as emuSettingsSync asks it.
++namespace {
++struct Refused {
++    const std::string key = emusync::baseKey("1234-ABCD", "scummvm", "files/scummvm.ini");
++    const std::string synced = "[scummvm]\n[a]\n[b]\n";
++    emusync::Base base;
++    explicit Refused(bool haveBase = true) {
++        base[key] = {100, 200, emusync::hash(synced)};
++        EXPECT_EQ(Act::ToApp, look(100, 300, ""));   // refused where this stands
++        for (int i = 0; i < 2; i++) emusync::cardRefused(&base, key, haveBase);   // at every sync
++        base = emusync::baseLoad(emusync::baseSave(base));
++    }
++    bool have = false;
++    Act look(int64_t app, int64_t card, const std::string& text) {
++        auto b = base.find(key);
++        have = b != base.end() && emusync::recordCounts(b->second, card);
++        if (have && card >= 0) emusync::cardContents(&b->second, card, text);
++        return emusync::decide(have, have ? b->second.app : -1, have ? b->second.card : -1, app, card);
++    }
++};
++}  // namespace
++
++TEST(EmuSync, ARefusedCardCopyDeletedGetsTheApps) {
++    EXPECT_EQ(Act::ToCard, Refused().look(100, -1, ""));   // not DeleteApp, and not None
++    EXPECT_EQ(Act::ToCard, Refused().look(150, -1, ""));
++    EXPECT_EQ(Act::None, Refused().look(-1, -1, ""));
++}
++
++TEST(EmuSync, ARefusedCardCopyPutBackKeepsWhatTheEmulatorChanged) {
++    Refused r;
++    EXPECT_EQ(Act::ToCard, r.look(150, 400, r.synced));   // the player went on using the emulator
++    EXPECT_EQ(Act::None, Refused().look(100, 400, r.synced));
++    EXPECT_EQ(Act::ToCard, Refused().look(150, 200, r.synced));   // with its old time
++}
++
++TEST(EmuSync, ARefusedCardCopyMendedIsAnEditOnTheCard) {
++    const emusync::Item* ini = nullptr;
++    for (const auto& it : emusync::items())
++        if (it.games) ini = &it;
++    ASSERT_TRUE(ini);
++    Refused r;
++    EXPECT_EQ(Act::ToApp, r.look(100, 400, "[scummvm]\n[a]\n"));   // game b taken out on the PC
++    EXPECT_FALSE(emusync::keepsAppGames(*ini, r.have, r.base[r.key].app, 100, false));   // and not put back
++    EXPECT_EQ(Act::ToApp, r.look(150, 400, "[scummvm]\n[a]\n"));
++    EXPECT_TRUE(emusync::keepsAppGames(*ini, r.have, r.base[r.key].app, 150, false));   // ScummVM changed too
++}
++
++// The emulator was installed again (or its copy is another card's): what was synced before is not its copy,
++// so the good file put back is not "unchanged" and goes in, rather than the new install's defaults over it.
++TEST(EmuSync, ARefusedCardCopyOfANewInstallLeavesNoRecord) {
++    Refused r(false);
++    EXPECT_TRUE(r.base.empty());
++    EXPECT_EQ(Act::ToApp, r.look(150, 400, r.synced));
++    EXPECT_EQ(Act::ToCard, r.look(150, -1, ""));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeFiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeFiles_test.cpp
 new file mode 100644
