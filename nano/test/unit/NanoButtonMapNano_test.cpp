@@ -676,6 +676,47 @@ TEST(ButtonMapTranslate, DrawingsNameTheDpadAndSticksAsThePadDoes) {
     EXPECT_EQ(7u, found.size());
 }
 
+// A drawing's stick or D-pad with a direction ("Analog nub Up", which makeRows puts together) is said as the
+// language says "Left stick Up": with its word for the direction there, after a space or without.
+TEST(ButtonMapTranslate, DirectionsOfADrawingsStick) {
+    const Translator french = [](const char* s) -> const char* {
+        static const std::map<std::string, const char*> t = {
+            {"Left stick", "Stick gauche"}, {"Left stick Up", "Stick gauche Haut"}, {"Up", "En haut"},
+            {"Stick", "Manche"}, {"Analog nub", "Stick analogique"}, {"Left D-pad", "Croix gauche"},
+            {"Stick / disc", "Manche ou disque"}, {"Wheel / middle", "Molette"}, {"Wheel", "Volant"}};
+        const auto it = t.find(s);
+        return it == t.end() ? s : it->second;
+    };
+    EXPECT_EQ("Manche Haut", translate("Stick Up", french));
+    EXPECT_EQ("Stick analogique Haut", translate("Analog nub Up", french));
+    EXPECT_EQ("Croix gauche Haut", translate("Left D-pad Up", french));
+    // A name with " / " in it is one name, not two texts.
+    EXPECT_EQ("Manche ou disque", translate("Stick / disc", french));
+    EXPECT_EQ("Manche ou disque Haut", translate("Stick / disc Up", french));
+    EXPECT_EQ("Molette", translate("Wheel / middle", french));
+    // The C-Stick is called so in every language; a printed name or a key of the keyboard has no direction.
+    EXPECT_EQ("C-Stick Haut", translate("C-Stick Up", french));
+    EXPECT_EQ("C Up", translate("C Up", french));
+    EXPECT_EQ("Page Up", translate("Page Up", french));
+
+    const Translator japanese = [](const char* s) -> const char* {
+        if (!strcmp(s, "Left stick")) return "\xE5\xB7\xA6stick";
+        if (!strcmp(s, "Left stick Up")) return "\xE5\xB7\xA6stick\xE4\xB8\x8A";
+        if (!strcmp(s, "Stick")) return "stick";
+        return s;
+    };
+    EXPECT_EQ("stick\xE4\xB8\x8A", translate("Stick Up", japanese));
+
+    // A language whose "Left stick Up" does not begin with its "Left stick": the direction's own word.
+    EXPECT_EQ("<Stick> <Up>", translate("Stick Up", marker));
+    // Every stick and D-pad of the drawings, all four ways.
+    for (const auto& kv : cat().drawings)
+        for (const auto& a : kv.second.anchors)
+            if (a.kind == "stick" || a.kind == "dpad")
+                for (const char* dir : {" Up", " Down", " Left", " Right"})
+                    EXPECT_NE(a.name + dir, translate(a.name + dir, marker)) << kv.first;
+}
+
 TEST(ButtonMapTranslate, EveryChordRowIsTranslatable) {
     ReaderEnv env;
     const std::map<std::string, std::string> actions = {{"save_state", "retroarch"}, {"load_state", "retroarch"},

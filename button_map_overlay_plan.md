@@ -826,6 +826,7 @@ Built from the emulator's hotkey profile (`nanohotkeys::loadProfiles`, `nano/Nan
 
 - New strings go through `trDyn` (`nano/NanoI18n.h:31`): the title words ("Button Map", "Controls", "Hotkeys", "Browser Controls"), the badge texts, the hint words, the generic button names ("D-pad", "Left stick", "Right stick", "Start", "Select", "Up/Down/Left/Right"), the action names (Save state …) and the browser actions (§8).
 - Console button *letters and symbols* (A, B, C-Up, Cross, L2, Z) aren't translated. They are printed on the hardware.
+- A drawing's name that is a word (Touch screen, Left button, Analog nub) is translated: `tools/nano-tree/tests/test_i18n.py` reads `controllers.json` and names the printed ones that stay. With a direction ("Stick Up", "Analog nub Up"), `bmap::translate` puts the language's ending of "Left stick Up" after the name.
 - Every key goes into all 21 `nano/ps3xmb/i18n/*.json`. `gammaos_nano_i18n_check` enforces this (`nano/Android.bp:841-850`).
 - RTL (ar, he): the text goes through `NanoBidi` (already in `drastic_nano_shared_srcs` and the unit tests). In table mode the columns mirror. In drawing mode the gutters keep their side, because they point at physical places.
 - CJK, Thai, Arabic and Hebrew use the same face fallback chain Nano uses for `drawText` (`nano/NanoMenuRender.cpp:4700-4728`).
