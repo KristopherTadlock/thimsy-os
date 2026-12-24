@@ -511,32 +511,6 @@ bool Client::fetchLog(std::vector<std::string>& lines, int maxLines, std::string
     return true;
 }
 
-std::string Client::newFolderId() {
-    // Same shape as the web GUI's generated IDs: xxxxx-xxxxx from a lower-case alphanumeric alphabet.
-    static const char* alphabet = "abcdefghijkmnpqrstuvwxyz23456789";
-    unsigned seed = (unsigned)time(nullptr) ^ (unsigned)getpid();
-    std::string id;
-    for (int i = 0; i < 11; i++) {
-        if (i == 5) { id += '-'; continue; }
-        seed = seed * 1103515245u + 12345u;
-        id += alphabet[(seed >> 16) % 32];
-    }
-    return id;
-}
-
-bool Client::normaliseDeviceId(const std::string& in, std::string& out) {
-    std::string s;
-    for (char c : in) {
-        if (c == '-' || c == ' ' || c == '\n' || c == '\r') continue;
-        s += (char)toupper((unsigned char)c);
-    }
-    if (s.size() != 56) return false;
-    for (char c : s) if (!((c >= 'A' && c <= 'Z') || (c >= '2' && c <= '7'))) return false;
-    out.clear();
-    for (size_t i = 0; i < 56; i += 7) { if (i) out += '-'; out += s.substr(i, 7); }
-    return true;
-}
-
 // ---- formatting ---------------------------------------------------------------
 
 std::string fmtBytes(int64_t b) {

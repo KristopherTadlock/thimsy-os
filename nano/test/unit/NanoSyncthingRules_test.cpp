@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -201,4 +202,42 @@ TEST(NanoSyncthingRules, TheHighlightOfARowThatWentMovesUp) {
     EXPECT_EQ(0, kept(had, 0, {{5, "b"}, {5, "c"}, {6, ""}}));
     EXPECT_EQ(0, kept(had, 3, {}));
     EXPECT_EQ(0, kept({}, 0, had));
+}
+
+// The example of Syncthing's documentation, typed without its dashes.
+static const char kDeviceId[] = "P56IOI7-MZJNU2Y-IQGDREY-DM2MGTI-MGL3BXN-PQ6W5BM-TBBZ4TJ-XZWICQ2";
+
+TEST(NanoSyncthingRules, ATypedDeviceIdGetsItsUsualForm) {
+    std::string id;
+    EXPECT_TRUE(normaliseDeviceId("p56ioi7mzjnu2yiqgdreydm2mgtimgl3bxnpq6w5bmtbbz4tjxzwicq2", id));
+    EXPECT_EQ(kDeviceId, id);
+    EXPECT_TRUE(normaliseDeviceId(kDeviceId, id));
+    EXPECT_EQ(kDeviceId, id);
+}
+
+// 56 characters typed with a controller: the wrong one is told before the rest of the screen.
+TEST(NanoSyncthingRules, OneWrongCharacterInADeviceIdIsNoticed) {
+    std::string id;
+    const std::string right = kDeviceId;
+    for (size_t i = 0; i < right.size(); i++) {
+        if (right[i] == '-') continue;
+        std::string typed = right;
+        typed[i] = right[i] == 'A' ? 'B' : 'A';
+        EXPECT_FALSE(normaliseDeviceId(typed, id)) << typed;
+    }
+    std::string swapped = right;
+    std::swap(swapped[0], swapped[1]);
+    EXPECT_FALSE(normaliseDeviceId(swapped, id));
+    EXPECT_FALSE(normaliseDeviceId(right.substr(0, right.size() - 1), id));
+    EXPECT_FALSE(normaliseDeviceId("", id));
+}
+
+// The IDs came from the clock, with two million of them in all.
+TEST(NanoSyncthingRules, NewFolderIdsAreNotRepeated) {
+    std::set<std::string> ids;
+    for (int i = 0; i < 1000; i++) ids.insert(newFolderId());
+    EXPECT_EQ(1000u, ids.size());
+    const std::string& one = *ids.begin();
+    ASSERT_EQ(11u, one.size());
+    EXPECT_EQ('-', one[5]);
 }

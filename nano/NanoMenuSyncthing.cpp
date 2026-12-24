@@ -458,7 +458,7 @@ void NanoMenu::stOpenFolder(const std::string& id) {
 
 void NanoMenu::stAddFolder(const std::string& presetId, const std::string& presetLabel, const std::string& sharedWith) {
     mStFolderDraft = FolderCfg();
-    mStFolderDraft.id = presetId.empty() ? nanost::Client::newFolderId() : presetId;
+    mStFolderDraft.id = presetId.empty() ? nanost::newFolderId() : presetId;
     mStFolderDraft.label = presetLabel;
     mStFolderDraft.type = "sendreceive";
     std::vector<std::string> used;
@@ -605,7 +605,7 @@ void NanoMenu::stAddDevice(const std::string& presetId, const std::string& prese
     if (!presetId.empty()) { open(presetId, presetName, presetAddress); return; }
     openOskForPassword("Device ID of the other device (shown in its Syncthing)", [this, open](const std::string& val) {
         std::string id;
-        if (!nanost::Client::normaliseDeviceId(val, id)) { feInfoDialog(trDyn("Syncthing"), trDyn("That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.")); return; }
+        if (!nanost::normaliseDeviceId(val, id)) { feInfoDialog(trDyn("Syncthing"), trDyn("That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.")); return; }
         for (const DeviceCfg& d : mStShown.devices) if (d.id == id) { feInfoDialog(trDyn("Syncthing"), trDyn("That device is already added.")); return; }
         if (id == mStShown.myID) { feInfoDialog(trDyn("Syncthing"), trDyn("That is this device's own ID.")); return; }
         open(id, "", "");

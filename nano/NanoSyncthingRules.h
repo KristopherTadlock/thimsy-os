@@ -2,7 +2,8 @@
 // Copyright (C) 2026 The Thimsy OS Project
 //
 // What the Syncthing screens and their client decide without the daemon or the menu: a new folder's
-// path, what is sent when one thing changed, which row stays highlighted when a list is built again.
+// path and ID, whether a typed device ID can be one, what is sent when one thing changed, which row
+// stays highlighted when a list is built again.
 // Header only and plain C++, for the unit tests.
 #pragma once
 
@@ -10,6 +11,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -119,6 +121,48 @@ inline std::string freePath(const std::string& base, const std::vector<std::stri
     std::string path = base;
     for (int n = 2; taken(path); n++) path = base + " " + std::to_string(n);
     return path;
+}
+
+// A new folder's ID, in the web interface's form: xxxxx-xxxxx. Two devices join their folders by it, so
+// two folders with the same one would mix their files.
+inline std::string newFolderId() {
+    static const char alphabet[] = "abcdefghijkmnpqrstuvwxyz23456789";
+    std::random_device rnd;
+    std::string id;
+    for (int i = 0; i < 11; i++) id += i == 5 ? '-' : alphabet[rnd() % 32];
+    return id;
+}
+
+// The device ID the user typed, with or without dashes, in its usual form (8 groups of 7). False when it
+// is none. The last of every 14 characters checks the 13 before it (Luhn's rule, in base 32), so one
+// wrong character is told here: the daemon would refuse it only after the whole screen was filled in.
+inline bool normaliseDeviceId(const std::string& in, std::string& out) {
+    std::string s;
+    for (char c : in) {
+        if (c == '-' || c == ' ' || c == '\n' || c == '\r') continue;
+        s += c >= 'a' && c <= 'z' ? (char)(c - 'a' + 'A') : c;
+    }
+    if (s.size() != 56) return false;
+    int sum = 0;
+    for (size_t i = 0; i < s.size(); i++) {
+        const char c = s[i];
+        const int v = c >= 'A' && c <= 'Z' ? c - 'A' : c >= '2' && c <= '7' ? c - '2' + 26 : -1;
+        if (v < 0) return false;
+        const size_t at = i % 14;
+        if (at == 13) {
+            if ((sum + v) % 32 != 0) return false;
+            sum = 0;
+        } else {
+            const int add = at % 2 == 0 ? v : 2 * v;
+            sum += add / 32 + add % 32;
+        }
+    }
+    out.clear();
+    for (size_t i = 0; i < s.size(); i += 7) {
+        if (i > 0) out += '-';
+        out += s.substr(i, 7);
+    }
+    return true;
 }
 
 // What to change in the daemon's defaults for a new folder, so that the folders it accepts by itself
