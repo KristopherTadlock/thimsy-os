@@ -225,13 +225,13 @@ TEST(Prompt, TheBoxTogglesAndCountsOnlyWithAllow) {
     Dialog d = shown();
     d.key(Key::Up, 0, 1, 1100);
     EXPECT_EQ(d.focus, Focus::Checkbox);
-    d.key(Key::Confirm, A, 1, 1200);
-    d.key(Key::Confirm, A, 0, 1250);
+    d.key(Key::Confirm, A, 1, 1700);
+    d.key(Key::Confirm, A, 0, 1750);
     EXPECT_TRUE(d.checked);
     EXPECT_FALSE(d.answered);
-    d.key(Key::Down, 0, 1, 1300);
+    d.key(Key::Down, 0, 1, 1800);
     EXPECT_EQ(d.focus, Focus::Deny);
-    d.key(Key::Confirm, A, 1, 1400);
+    d.key(Key::Confirm, A, 1, 1900);
     EXPECT_TRUE(d.answered);
     EXPECT_FALSE(d.allowed);
     EXPECT_NE(replyAnswer(7, 1, d.req.nonce, d.shownMs, d.allowed, d.pressMs, d.checked).find("always=0"),
@@ -554,7 +554,7 @@ TEST(Prompt, OneBannerAtATime) {
     EXPECT_TRUE(s.up);
     Banner dup = a;
     dup.gen = 2;
-    EXPECT_FALSE(s.offer(dup, 1100));                // the same text again: dropped
+    EXPECT_FALSE(s.offer(dup, 1100));                // the same text again: no second banner
     EXPECT_FALSE(s.hasPending);
     Banner b = a;
     b.gen = 3;
@@ -651,4 +651,153 @@ TEST(Prompt, OneThatIsNeverShownExpiresToo) {
     const Request again = d.req;
     d.open(again, 2);                   // opened again: nothing left of the last time
     EXPECT_EQ(d.openedMs, 0);
+}
+
+// Keys hammered in a game as the pop-up comes up: Up and A within the arming time must not leave
+// "Always allow" ticked for the Allow that follows.
+TEST(Prompt, TheBoxTakesNoKeyBeforeArming) {
+    Dialog d = shown();
+    d.key(Key::Up, 0, 1, 1050);
+    d.key(Key::Confirm, A, 1, 1100);
+    d.key(Key::Confirm, A, 0, 1150);
+    EXPECT_EQ(d.focus, Focus::Checkbox);
+    EXPECT_FALSE(d.checked);
+    d.key(Key::Confirm, A, 1, 1600);   // armed
+    EXPECT_TRUE(d.checked);
+}
+
+// At "0 s left" what asked may have given up: Allow no longer answers, by key or touch, though Nano takes
+// the pop-up down only 2 s later. A deny still counts.
+TEST(Prompt, AllowDoesNothingOnceItsTimeIsUp) {
+    Dialog d = shown();   // from 1000, for 60 s
+    d.key(Key::Right, 0, 1, 2000);
+    d.key(Key::Confirm, A, 1, 60999);
+    EXPECT_FALSE(d.key(Key::Confirm, A, 0, 61000));   // pressed in time, released too late
+    EXPECT_FALSE(d.key(Key::Confirm, A, 1, 61100));
+    EXPECT_FALSE(d.key(Key::Confirm, A, 0, 61200));
+    d.touchDown(Target::Allow, 61300);
+    EXPECT_FALSE(d.touchUp(Target::Allow, 61400));
+    EXPECT_FALSE(d.answered);
+    EXPECT_FALSE(d.expired(61400));
+    d.touchDown(Target::Deny, 61500);
+    EXPECT_TRUE(d.touchUp(Target::Deny, 61600));
+    EXPECT_FALSE(d.allowed);
+    Dialog e = shown();
+    e.key(Key::Right, 0, 1, 2000);
+    e.key(Key::Confirm, A, 1, 60900);
+    EXPECT_TRUE(e.key(Key::Confirm, A, 0, 60999));    // the last moment
+    EXPECT_TRUE(e.allowed);
+}
+
+// An app may name itself with spaces or characters that show nothing: its package stands in, as for no name.
+TEST(Prompt, AnAppWithABlankNameIsNamedByItsPackage) {
+    auto labelled = [](const std::string& label) {
+        std::string j = usbPermJson(57, "a.b");
+        const std::string old = "Dolphin\\u000a\\u202eEmu";
+        j.replace(j.find(old), old.size(), label);
+        Request r;
+        EXPECT_EQ(parseRequest(j, 57, &r), ParseResult::Ok);
+        return r.appLabel;
+    };
+    EXPECT_EQ(labelled(""), "a.b");
+    EXPECT_EQ(labelled("   "), "a.b");
+    EXPECT_EQ(labelled("\\u3164"), "a.b");          // the Hangul filler, the usual "invisible name"
+    EXPECT_EQ(labelled(" \\u200b\\u00a0"), "a.b");
+    EXPECT_EQ(labelled("\\u200bX"), "\xe2\x80\x8bX");
+    EXPECT_EQ(labelled("\\u00e9"), "\xc3\xa9");
+}
+
+// Cursor mode switched on, off and on again within two seconds: "on" is what is true, so "off", which still
+// waited, must not come up after it.
+TEST(Prompt, AWaitingBannerGoesWhenTheOneOnScreenIsSaidAgain) {
+    BannerSlot s;
+    Banner on;
+    on.gen = 1;
+    on.text = "Cursor mode ON";
+    on.durationMs = 2000;
+    EXPECT_TRUE(s.offer(on, 1000));
+    Banner off = on;
+    off.gen = 2;
+    off.text = "Cursor mode OFF";
+    EXPECT_FALSE(s.offer(off, 1500));
+    on.gen = 3;
+    EXPECT_FALSE(s.offer(on, 2000));
+    EXPECT_FALSE(s.tick(3000));
+    EXPECT_TRUE(s.up);
+    EXPECT_EQ(s.cur.text, "Cursor mode ON");
+    EXPECT_TRUE(s.tick(4000));        // its own 2 s after it was said again
+    EXPECT_FALSE(s.up);
+    EXPECT_FALSE(s.hasPending);
+}
+
+// An app cancels its toast and shows the same text again: the banner is the new toast's, so its hide ends it,
+// on screen or still waiting, and a shorter one cuts nothing.
+TEST(Prompt, TheSameTextAgainIsHiddenByItsNewerNumber) {
+    BannerSlot s;
+    Banner a;
+    a.gen = 1;
+    a.text = "Saved";
+    a.durationMs = 3500;
+    s.offer(a, 1000);
+    a.gen = 2;
+    a.durationMs = 2000;
+    s.offer(a, 1200);
+    EXPECT_EQ(s.untilMs, 4500);
+    EXPECT_FALSE(s.hide(1, 1300));
+    EXPECT_TRUE(s.hide(2, 1400));
+    EXPECT_FALSE(s.up);
+    a.gen = 3;
+    s.offer(a, 1500);                 // waits for the 2 s gap
+    a.gen = 4;
+    s.offer(a, 1600);
+    s.hide(4, 1700);
+    EXPECT_FALSE(s.tick(3000));
+    EXPECT_FALSE(s.up);
+}
+
+// The line under the buttons is never cut or wrapped: a long translation of it makes the dialog smaller, and
+// one that is too long even so is reported (tests/unit/test_thimsy_prompt.py measures every language).
+TEST(Prompt, ALongFooterCountsInTheFit) {
+    Texts t;
+    t.title = "Brightness";
+    t.deny = "Done";
+    t.footer = std::string(80, 'f');
+    const Layout L = layout(t, 640, 480, measure);
+    EXPECT_TRUE(L.fits);
+    EXPECT_NEAR(L.scale, 0.85f, 0.001f);
+    t.footer = std::string(200, 'f');
+    EXPECT_FALSE(layout(t, 640, 480, measure).fits);
+}
+
+// An app says its toast again while Nano's own notice waits (Battery low, said once): the notice still comes,
+// 2 s after the banner on screen started, also when the app takes its toast back.
+TEST(Prompt, AWaitingNoticeComesThoughTheToastIsSaidAgain) {
+    for (const bool takenBack : {false, true}) {
+        BannerSlot s;
+        Banner toast;
+        toast.gen = 1;
+        toast.text = "Press back again to exit";
+        toast.durationMs = 2000;
+        EXPECT_TRUE(s.offer(toast, 1000));
+        Banner low;
+        low.gen = 2;
+        low.notice = true;
+        low.key = "battery_low";
+        low.text = "Battery low: 15% left";
+        low.durationMs = 4000;
+        EXPECT_FALSE(s.offer(low, 1500));
+        toast.gen = 3;
+        EXPECT_FALSE(s.offer(toast, 2000));
+        EXPECT_EQ(s.cur.gen, 3);
+        if (takenBack) {
+            EXPECT_TRUE(s.hide(3, 2500));
+            EXPECT_FALSE(s.up);
+        }
+        EXPECT_FALSE(s.tick(2999));
+        EXPECT_TRUE(s.tick(3000));
+        EXPECT_TRUE(s.up);
+        EXPECT_EQ(s.cur.text, "Battery low: 15% left");
+        EXPECT_EQ(s.untilMs, 7000);
+        EXPECT_FALSE(s.hasPending);
+    }
 }

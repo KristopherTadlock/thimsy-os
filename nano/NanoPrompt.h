@@ -20,7 +20,8 @@
 //
 // Nothing is allowed without a fresh press: the dialog arms kArmMs after its first fully visible
 // frame, focus starts on Deny and the box unticked, and Allow needs a key press and its release
-// (or a touch and its lift) both after arming, with Allow focused. B, Back or a timeout deny.
+// (or a touch and its lift) both after arming and before its time is up, with Allow focused. The box
+// takes no press before arming either. B, Back or a timeout deny.
 #pragma once
 
 #include <cstdint>
@@ -100,8 +101,9 @@ inline bool shownAtStart(const Banner& b, bool overlay, const std::string& lastS
 // sys.gammaos.prompt.toast: "<gen>" (show) or "<gen>|hide" (gone before its time). False if bad.
 bool parseToastProp(const std::string& v, int64_t* gen, bool* hide);
 
-// One banner on screen at a time: the same text again while it shows is dropped, and a new one
-// starts at least kBannerGapMs after the one before (the newest waiting one wins).
+// One banner on screen at a time: the same text again while it shows keeps that banner up, under the
+// newer generation (a toast that waited goes, a notice still comes), and a new one starts at least
+// kBannerGapMs after the one before (the newest waiting one wins).
 constexpr int64_t kBannerGapMs = 2000;
 struct BannerSlot {
     Banner cur;            // text: what is drawn (a notice's resolved text)
@@ -178,6 +180,9 @@ struct Dialog {
 
     void open(const Request& r, int64_t s);
     bool armed(int64_t now) const { return shownMs > 0 && now - shownMs >= kArmMs; }
+    // Allow counts from arming until its time is up ("0 s left"): what asked may have given up by then,
+    // and Nano's own expiry comes kOwnExpiryGraceMs later.
+    bool mayAllow(int64_t now) const { return armed(now) && now - shownMs < req.timeoutMs; }
     float armFraction(int64_t now) const;
     // Its time counts from its first frame, or from its opening while it has none: a pop-up that never
     // reaches the screen must not hold the controller for good.

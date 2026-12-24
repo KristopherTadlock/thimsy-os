@@ -723,7 +723,7 @@ void NanoMenu::renderPrompt() {
         float cr = 1.0f, cg = 1.0f, cb = 1.0f;
         if (mNdsTheme) { cr = cg = 0.12f; cb = 0.18f; }
         else if (mMinimaTheme && focused) { cr = cg = cb = 0.05f; }
-        const float alpha = (isAllow && !mPromptDlg.armed(now)) ? 0.55f : 1.0f;
+        const float alpha = (isAllow && !mPromptDlg.mayAllow(now)) ? 0.55f : 1.0f;
         drawText(label.c_str(), b.x + (b.w - tw) * 0.5f, b.y + (b.h - em) * 0.5f, em / unit, cr, cg, cb, alpha);
     };
     button(L.deny, t.deny, mPromptDlg.focus == nanoprompt::Focus::Deny, false);
