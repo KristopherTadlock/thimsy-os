@@ -16,7 +16,8 @@
 //   does it for a missing link while files are moving.
 // - The USB-C monitor fix (NanoTypec.cpp) is guarded on its own side.
 //
-// Reads, ADB, PTP and Android mode do not use these.
+// Only a copy to the Cube is watched for a stall. Linux's session owns its gadget: there Nano uses
+// only MtpCount, Activity and Writing, on the session's responder (NanoMenu::mtpResponderLook).
 //
 // Build 43 found more on the Cube (new_bugs_2026-11-29.md, device evidence 2 and 4):
 //
@@ -355,9 +356,12 @@ bool Stall::update(const StallLook& look, int64_t nowMs) {
     // again, but is no new stop.
     if (!told_ && nowMs - quietMs_ >= kStallNoticeMs) told_ = notice_ = true;
     if (nowMs - quietMs_ < kStallMs) return false;
+    // Stuck. Reset not long ago, or the caller cannot do it at this look: the watch goes on and the reset
+    // waits, as nothing else ends this stop (files do not move again by themselves, so it would never be
+    // armed again). Any progress meanwhile starts the count again, and a copy that ends ends the watch.
     const bool again = resetMs_ != 0 && nowMs >= resetMs_ && nowMs - resetMs_ < kStallRetryMs;
+    if (again || !look.canReset) return false;
     disarm();
-    if (again) return false;   // reset not long ago: not again so soon
     resetMs_ = nowMs;
     return true;
 }

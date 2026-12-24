@@ -1349,6 +1349,9 @@ void NanoMenu::mtpActivityTick() {
     usbguard::StallLook look;
     look.up = up && pid > 0;
     look.bytes = moved;
+    // Known from usbModeTick, which does not run yet while a Nano restarted mid-copy still reads its lists
+    // from the card (NanoMenu::readyToRun): a reset due before that waits for it.
+    look.canReset = mUsbOnline && mUsbRoleOk && !mUsbApplying;
     if (look.up && mMtpStall.needsDetail(moved)) {
         look.detail = true;
         look.files = mtpHostWriteFiles(pid, &look.filesUnread);
@@ -1358,13 +1361,9 @@ void NanoMenu::mtpActivityTick() {
     if (mMtpStall.update(look, now)) {
         // Whether Android's app freezer froze the host says why it stopped (only for the log).
         const char* frozen = mtpHostFrozen(pid) ? "frozen by Android" : "not frozen";
-        if (mUsbOnline && mUsbRoleOk) {
-            ALOGW("usb: mtp transfer stuck (no progress for %lld s, the computer quiet, host pid %d %s); setting File Transfer up again",
-                  (long long)(usbguard::kStallMs / 1000), pid, frozen);
-            usbApplyAsync(usbModeProp());
-        } else {
-            ALOGW("usb: mtp transfer stuck (host pid %d %s), but no computer is seen here; not set up again", pid, frozen);
-        }
+        ALOGW("usb: mtp transfer stuck (no progress for %lld s, the computer quiet, host pid %d %s); setting File Transfer up again",
+              (long long)(usbguard::kStallMs / 1000), pid, frozen);
+        usbApplyAsync(usbModeProp());
     } else if (mMtpStall.takeStopNotice()) {
         // Not on every watch: a copy the card throttles starts one at each pause (Stall::takeStopNotice).
         ALOGI("usb: mtp transfer stopped with a file half received (no progress for %lld s, the card idle, host pid %d); watching it",
