@@ -804,7 +804,7 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
                 walk(i, fd, std::string());
                 close(fd);
             } else if (S_ISREG(st.st_mode)) {
-                if (!skipExt(i, nameOf(real).c_str()))   // a single file
+                if (!skipExt(i, nameOf(real).c_str(), false))   // a single file
                     items.push_back({i, std::string(), -1, 0, false, (uint64_t)st.st_size});
             }
         }
