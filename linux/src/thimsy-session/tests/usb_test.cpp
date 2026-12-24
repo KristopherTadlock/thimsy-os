@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <array>
 #include <memory>
 #include <string>
 #include <utility>
@@ -52,8 +53,10 @@ class FakeUsbIo : public usb::UsbIo {
     bool bindSlot(size_t slot, const usb::SlotFill& f, std::string*) override {
         calls.push_back("bindslot " + std::to_string(slot) + " " + f.path);
         boundReadOnly[slot] = f.readOnly;
+        mountedAnew[slot] = false;
         return true;
     }
+    bool slotIsCurrent(size_t slot, const std::string&) override { return !mountedAnew[slot]; }
     void unbindSlot(size_t slot) override { calls.push_back("unbindslot " + std::to_string(slot)); }
     usb::ReleaseResult releaseSlot(size_t slot) override {
         calls.push_back("release " + std::to_string(slot));
@@ -123,6 +126,7 @@ class FakeUsbIo : public usb::UsbIo {
     std::string conf;
     std::vector<std::string> calls;
     std::array<bool, usb::kSlotCount> boundReadOnly{};   // as the last bindSlot of each slot asked
+    std::array<bool, usb::kSlotCount> mountedAnew{};     // the drive has another mount than the slot's bind
 
  private:
     FakeServices* svc_;
@@ -455,6 +459,23 @@ TEST(UsbModule, DrivesThatComeAndGoWhileConnected) {
     EXPECT_EQ(r.io->calls, (std::vector<std::string>{"send unmount:USB drive 1", "unbindslot 5"}));
 }
 
+// A card pulled and put in again while the session was busy: volumes.json reads as before, but the slot
+// shows the card that was pulled, and what the computer copied to it was lost without an error.
+TEST(UsbModule, ACardPutInAgainUnseenIsBoundAgain) {
+    UsbRig r;
+    r.startModule();
+    const std::string list = vol("9602-C755", "sd", true) + "," + vol("1234-ABCD", "sd", false);
+    r.volumes(list);
+    r.connect();
+    r.io->calls.clear();
+    r.volumes(list);
+    EXPECT_TRUE(r.io->calls.empty());   // the same mounts: a copy goes on undisturbed
+    r.io->mountedAnew[1] = true;
+    r.volumes(list);
+    EXPECT_EQ(r.io->calls, (std::vector<std::string>{"send unmount:SD card", "unbindslot 1",
+                                                     "bindslot 1 /storage/1234-ABCD", "send mount:SD card"}));
+}
+
 TEST(UsbModule, AFullQueueIsTriedAgainAtTheNextLook) {
     UsbRig r;
     r.startModule();
@@ -702,6 +723,22 @@ TEST(UsbModule, AnAdoptedConnectionWhoseDriveWentIsToldSo) {
     EXPECT_EQ(r.io->kept, "");
 }
 
+// The card was pulled and put in again while no session ran: the kept slot names it, but its bind is of
+// the card that was pulled.
+TEST(UsbModule, AnAdoptedConnectionWhoseCardWasPutInAgainIsBoundAgain) {
+    AdoptRig r;
+    const std::string list = vol("1234-ABCD", "sd", false);
+    r.svc.write(usb::kVolumesJson, "{\"version\":1,\"volumes\":[" + list + "]}");
+    r.startAdopting("1\t1\tsame\t0\t1234-ABCD\t/storage/1234-ABCD\n", "configured", "SDP=1\n");
+    EXPECT_FALSE(r.io->count("unbindslot 1"));
+    r.io->calls.clear();
+    r.io->mountedAnew[1] = true;   // the session has looked at the drives: the card has its new mount
+    r.volumes(list);
+    EXPECT_EQ(r.io->calls, (std::vector<std::string>{"send unmount:SD card", "unbindslot 1",
+                                                     "bindslot 1 /storage/1234-ABCD", "send mount:SD card"}));
+    EXPECT_EQ(r.key(usb::kResponderKey), "4242");   // the computer's connection stays
+}
+
 TEST(UsbModule, AnAdoptedConnectionWithNoComputerEnds) {
     AdoptRig r;
     r.startAdopting("", "configured", "USB=0\n");
@@ -866,6 +903,13 @@ TEST(UsbModule, AResponderThatCannotStartLetsTheDrivesGoAndIsTriedAgain) {
     r.advance(usb::retryDelay(1));
     EXPECT_EQ(r.svc.spawned.size(), 1u);
     EXPECT_EQ(r.key(usb::kStateKey), "connecting");
+}
+
+TEST(UsbSlotMount, AnotherFilesystemIsToldByItsDevice) {
+    EXPECT_TRUE(usb::bindIsOf("/proc", "/proc"));
+    EXPECT_FALSE(usb::bindIsOf("/proc", "/"));
+    EXPECT_FALSE(usb::bindIsOf("/no-such-folder", "/"));   // a slot that cannot be read is bound again
+    EXPECT_TRUE(usb::bindIsOf("/proc", "/no-such-folder"));   // nothing to bind it from
 }
 
 // The slot's bind is as strict as the drive's own mount: its remount drops what it does not name, and a

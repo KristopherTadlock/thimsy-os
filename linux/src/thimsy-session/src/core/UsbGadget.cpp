@@ -173,14 +173,15 @@ SlotKind slotKindFor(const Drive& d) {
     return SlotKind::Usb;
 }
 
-std::vector<SlotTable::Change> SlotTable::update(const std::vector<Drive>& drives, std::vector<std::string>* unplaced) {
+std::vector<SlotTable::Change> SlotTable::update(const std::vector<Drive>& drives, std::vector<std::string>* unplaced,
+                                                 const std::array<bool, kSlotCount>& replaced) {
     std::vector<Change> gone, added;
     std::vector<bool> placed(drives.size(), false);
-    // Keep what stays; empty what went (or changed path or read-only flag: a new filling).
+    // Keep what stays; empty what went (or changed path, read-only flag or mount: a new filling).
     for (size_t s = 0; s < kSlotCount; ++s) {
         if (fill_[s].empty()) continue;
         bool kept = false;
-        for (size_t i = 0; i < drives.size(); ++i) {
+        for (size_t i = 0; i < drives.size() && !replaced[s]; ++i) {
             const Drive& d = drives[i];
             if (!placed[i] && d.id == fill_[s].id && d.path == fill_[s].path && d.readOnly == fill_[s].readOnly &&
                 slotKindFor(d) == slots()[s].kind) {

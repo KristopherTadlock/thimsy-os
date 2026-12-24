@@ -65,6 +65,10 @@ enum class SendResult { Ok, Again, Error };
 // nosuid, nodev, noexec and nosymfollow (a link on an ext4 card leads umtprd nowhere, ROOT-ORDERS-2).
 unsigned long slotMountFlags(bool readOnly);
 
+// Whether the folder bind is on the same filesystem as the folder source (their device number), which it
+// was bound from. True when source cannot be looked at: there is nothing better to bind then.
+bool bindIsOf(const std::string& bind, const std::string& source);
+
 class UsbIo {
  public:
     virtual ~UsbIo() = default;
@@ -95,6 +99,10 @@ class UsbIo {
 
     virtual bool bindSlot(size_t slot, const SlotFill& fill, std::string* err) = 0;
     virtual void unbindSlot(size_t slot) = 0;
+    // Whether the slot's bind still shows the drive mounted at path (/storage/<id>). False when the
+    // card was pulled and put in again: the bind keeps the old filesystem, whose device is gone, and
+    // the card's new mount has another device number while it does.
+    virtual bool slotIsCurrent(size_t slot, const std::string& path) = 0;
     // An eject's plain unmount of the slot (above); Ok when nothing is mounted there.
     virtual ReleaseResult releaseSlot(size_t slot) = 0;
     virtual void pause(Ms ms) = 0;
