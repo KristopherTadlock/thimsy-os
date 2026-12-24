@@ -58,7 +58,7 @@ std::string discLabel(const std::string& path);
 
 // Whether a disc's line is a file's name and no more, so that a file that is not there is a missing disc.
 // Some cores (Amiga, C64) take more in a line, "Game 2.adf|Save disk" or "Game.zip#disk2.adf": whether
-// those are there only the core can tell.
+// those are there only the core can tell. Any other # is part of the name ("Game #2.chd").
 bool namesAFile(const Disc& disc);
 
 // ---- RetroArch's disc index file (.ldci) ----

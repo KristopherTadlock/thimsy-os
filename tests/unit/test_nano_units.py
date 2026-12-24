@@ -984,7 +984,7 @@ class HostTests(util.TestCase):
                      "Discs.RecordKeepsTheStateDiscAcrossDiscWrites", "Discs.PickerRowsAreAFingertipTall",
                      "Discs.PickerWindowFollowsTheSelection", "Discs.AMovedGamesDiscIndexFileNamesItsNewPlace",
                      "Discs.AReplacedStatesThumbnailGoesWithIt", "Discs.ADiscInAFolderBelowKeepsItsPath",
-                     "Discs.ALineWithALabelIsForTheCore"):
+                     "Discs.ALineWithALabelIsForTheCore", "Discs.AHashInADiscsNameIsNotAnArchivesMember"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_app_settings_files_have_one_limit(self):

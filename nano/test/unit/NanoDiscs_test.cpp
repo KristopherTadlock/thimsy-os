@@ -828,3 +828,14 @@ TEST(Discs, ALineWithALabelIsForTheCore) {
     EXPECT_FALSE(nanodiscs::namesAFile(discs[2]));
     EXPECT_TRUE(nanodiscs::namesAFile(discs[3]));
 }
+
+// A # is part of a file's name unless an archive's extension stands right before it: such a disc can be missing.
+TEST(Discs, AHashInADiscsNameIsNotAnArchivesMember) {
+    const auto discs = nanodiscs::parsePlaylist("Game #2.chd\nGame.zip #2.chd\nGame #1.ZIP#disk #2.adf\nGame.7z#a.adf\n",
+                                                "/sdcard/ROMs/psx/G.m3u");
+    ASSERT_EQ(discs.size(), 4u);
+    EXPECT_TRUE(nanodiscs::namesAFile(discs[0]));
+    EXPECT_TRUE(nanodiscs::namesAFile(discs[1]));
+    EXPECT_FALSE(nanodiscs::namesAFile(discs[2]));
+    EXPECT_FALSE(nanodiscs::namesAFile(discs[3]));
+}
