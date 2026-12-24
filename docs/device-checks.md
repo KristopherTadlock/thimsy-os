@@ -143,6 +143,10 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **A settings file deleted on the card (R-209).** Android, Joey64 with two or more files in `files/controls`: change the controls, power
+  off at once, delete `emulator_config/joey64/app/files/controls/all.json` on a PC: it comes back with the change. The same without a
+  change: it is gone in Joey64 too. Delete RetroArch's `autoconfig` copy on the card and start a game while it is filled again: all
+  profiles are back later.
 - [ ] **A card pulled and put back unseen (R-208).** Linux, ARC-D or ARC-S, computer connected with File Transfer: kill thimsy-session, pull
   the card and put it back at once, then copy a file to it from the computer and eject: the file is on the card. Unplug and plug the cable
   again within a second during a copy, and switch USB Debugging during one: File Transfer is back within about 10 seconds each time.
@@ -181,7 +185,7 @@ device tests we need and we can do them later"). New ones are added here as the 
   Change the language in Android Settings and raise Nano: the new language without a restart. Linux: with a game kept in the background,
   change System Language and go back to the game: the Quick Menu is in the new language. The Linear theme's texts change right after the
   pick. With Traditional Chinese and a theme that has both Chinese languages, the theme's texts are Traditional.
-- [ ] **System Language in Android's apps (R-191).** Look at `settings get system system_locales` each time.
+- [ ] **System Language in Android's apps (R-210).** Look at `settings get system system_locales` each time.
   - After a fresh setup in German it says `null`. Restart: Android's Settings app is in German, and it still says `null`.
   - Set English (UK) and French in Android Settings, pick German in Nano: within a few seconds `de-DE,en-GB,fr-FR`. Restart from the Quick
     Menu: Android's Settings app is in German. Pick English: `en-GB,de-DE,fr-FR`; after a restart it is in British English.
