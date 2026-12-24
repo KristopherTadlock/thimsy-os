@@ -1020,31 +1020,49 @@ fn not_connected(d: &Device, host: Host, seen: &SpdConnect, e: anyhow::Error) ->
     }
 }
 
-/// The image must be exactly the one the build produced. Returns each data
-/// entry's sha256, read in the same pass.
-fn verify_image(rec: &JobRecord, rep: &Reporter) -> Result<Vec<job::EntryHash>> {
+/// The answer when the image isn't the file the build recorded any more.
+fn image_changed(rec: &JobRecord, found: &str, recorded: &str) -> anyhow::Error {
+    EngineError::new(
+        Code::HashMismatch,
+        format!(
+            "{} changed since it was built ({found}; expected {recorded})",
+            rec.image.display()
+        ),
+    )
+    .hint("Build again; report it if it persists.")
+    .into()
+}
+
+/// The image is there, at the size it was built with. Looked at before the
+/// PAC is read: one cut short (a workspace copied to a drive that was full)
+/// would be told as a fault inside the firmware.
+fn check_size(rec: &JobRecord) -> Result<()> {
     let len = fs::metadata(&rec.image)
         .with_context(|| format!("{} is missing", rec.image.display()))?
         .len();
-    let (sha, entries) = if len == rec.bytes {
-        job::hash_image(&rec.image, &mut |d, t| {
-            rep.progress("Checking the image", d, t)
-        })?
-    } else {
-        (String::new(), Vec::new())
-    };
-    if len != rec.bytes || sha != rec.sha256 {
-        return Err(EngineError::new(
-            Code::HashMismatch,
-            format!(
-                "{} changed since it was built ({len} bytes, sha256 {sha}; expected {} bytes, sha256 {})",
-                rec.image.display(),
-                rec.bytes,
-                rec.sha256
-            ),
-        )
-        .hint("Delete the workspace's jobs folder and build again; report it if it persists.")
-        .into());
+    if len != rec.bytes {
+        return Err(image_changed(
+            rec,
+            &format!("{len} bytes"),
+            &format!("{} bytes", rec.bytes),
+        ));
+    }
+    Ok(())
+}
+
+/// The image must be exactly the one the build produced. Returns each data
+/// entry's sha256, read in the same pass.
+fn verify_image(rec: &JobRecord, rep: &Reporter) -> Result<Vec<job::EntryHash>> {
+    check_size(rec)?;
+    let (sha, entries) = job::hash_image(&rec.image, &mut |d, t| {
+        rep.progress("Checking the image", d, t)
+    })?;
+    if sha != rec.sha256 {
+        return Err(image_changed(
+            rec,
+            &format!("sha256 {sha}"),
+            &format!("sha256 {}", rec.sha256),
+        ));
     }
     if !rec.entries.is_empty() && rec.entries != entries {
         return Err(EngineError::new(
@@ -1054,7 +1072,7 @@ fn verify_image(rec: &JobRecord, rep: &Reporter) -> Result<Vec<job::EntryHash>> 
                 rec.image.display()
             ),
         )
-        .hint("Delete the workspace's jobs folder and build again; report it if it persists.")
+        .hint("Build again; report it if it persists.")
         .into());
     }
     Ok(entries)
@@ -1833,6 +1851,7 @@ fn load_for(
         )
         .into());
     }
+    check_size(&rec)?;
     let p = Pac::open(&rec.image)?;
     let plan = spd_plan(d, &p, mode)?;
     Ok((rec, p, plan))
