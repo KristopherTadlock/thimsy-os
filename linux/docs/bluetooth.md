@@ -57,13 +57,19 @@ kinds of request:
    Only while Receive Registration Request is open (`sys.gammaos.bt.inbound_open=1`): the request
    goes to `sys.gammaos.bt.inbound` (`<mac>\t<name>\t<variant>\t<key>`), the wizard asks "Accept
    this device?", and its Yes or No comes back in `sys.thimsy.bt.inbound_reply`. A PIN request is
-   answered 0000, as Android's accept does. At other times the request is refused at once.
+   answered 0000, as Android's accept does. At other times the request is refused at once. A device
+   that wants a code typed on it (a keyboard) keeps its pairing while the player types after the Yes:
+   BlueZ gives the agent the code again for every key.
 3. **A profile of a device** (`AuthorizeService`, an untrusted device connecting a service):
    allowed for a paired device, the one being paired and one the user just accepted; refused
-   otherwise.
+   otherwise. The Yes only bridges the time until BlueZ says the device is paired: it ends then, when
+   Receive is opened again, or a minute after it (or after the last key typed on the device). A device
+   that was deleted is refused.
 
 A question waits a minute for its answer (Android's prompt gives up then too), then is refused. One
-question at a time: a second device asking meanwhile is refused as busy.
+question at a time: a second device asking meanwhile is refused as busy, Nano's own pairing too when
+Receive shows another device's question. After Back, every later question of that pairing is refused. A
+code of a request that was refused or withdrawn leaves the screen with it.
 
 ### The variants
 
@@ -167,7 +173,8 @@ stops) `bluetoothctl power off`, bounded at 900 ms; after the wake (after Wi-Fi 
 powers every controller on and connects the paired, trusted input devices that are not connected, one
 at a time, at most 16 (as many as players), then the headphones or speaker that were connected when the
 device went to sleep (Android's stack brings back the last ones too), 8 s each, 40 s in all. With many
-pads switched off, the headphones' 8 s are kept for them. It stops if the device sleeps again. A controller of the device's own that is not back yet is asked again every 2 s,
+pads switched off, the headphones' 8 s are kept for them. It stops if the device sleeps again; an answer that
+comes later is not taken for the next wake's. A controller of the device's own that is not back yet is asked again every 2 s,
 five times in all. The agent counts
 when `sys.thimsy.btagent.ready` is 1 and `/run/thimsy-btagent.pid` names a live `thimsy-btagent` (a
 killed agent leaves its key at 1). Without it the session runs `bluetoothctl power on` alone. With Bluetooth off nothing runs. The doze (a sleep

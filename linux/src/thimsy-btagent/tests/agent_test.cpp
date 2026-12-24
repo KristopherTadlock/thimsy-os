@@ -321,7 +321,7 @@ TEST_F(AgentTest, InboundYesClosesTheScreenBeforeTheAccept) {
     agent.tick();
     nano(keys::kInboundReply, kPhoneMac + " accept");
     EXPECT_EQ(bus.answer(1), "ok");
-    EXPECT_EQ(agent.nextDeadline(), -1);
+    EXPECT_EQ(agent.nextDeadline(), now + Agent::kAskTimeoutMs);   // the acceptance ends by itself
 }
 
 TEST_F(AgentTest, InboundPinIsTheDefault0000) {
@@ -549,6 +549,7 @@ TEST_F(AgentTest, WakeReconnectsTheHeadphonesConnectedAtTheSleep) {
     EXPECT_EQ(bus.calls.back(), "connect " + kPad);
     // Asleep again before their turn: they are still the ones to bring back.
     nano(keys::kPowerState, "sleeping");
+    agent.connectDone(kPad, false);   // the first wake's try, ended by the sleep
     nano(keys::kResume, "2");
     agent.poweredDone(true);
     nano(keys::kPowerState, "awake");
@@ -602,4 +603,168 @@ TEST_F(AgentTest, WakeKeepsTimeForTheHeadphones) {
     tried = wake("2");
     EXPECT_EQ(tried.size(), 5u);
     for (const std::string& path : tried) EXPECT_NE(path, kBuds);
+}
+
+// Registering a pad was left running (Home held), Receive was opened and shows a phone's question when the
+// pad asks: the phone keeps its question, and each of the two calls gets one answer.
+TEST_F(AgentTest, APadsQuestionDoesNotReplaceThePhonesOnScreen) {
+    agent.start();
+    startPairing("ask");
+    nano(keys::kInboundOpen, "1");
+    agent.requestConfirmation(1, kPhone, 123456);
+    agent.requestConfirmation(2, kPad, 5);
+    EXPECT_EQ(bus.answer(2), "rejected");
+    EXPECT_EQ(key(keys::kPairRequest), "");
+    nano(keys::kInboundReply, kPhoneMac + " accept");
+    EXPECT_EQ(bus.answer(1), "ok");
+}
+
+TEST_F(AgentTest, ASecondQuestionOfOnePairingAnswersTheFirst) {
+    agent.start();
+    startPairing("ask");
+    agent.requestPinCode(1, kPad);
+    agent.requestConfirmation(2, kPad, 5);
+    EXPECT_EQ(bus.answer(1), "rejected");
+    EXPECT_EQ(key(keys::kPairRequest), "2\t2\t000005");
+    nano(keys::kPairReply, "2 confirm");
+    EXPECT_EQ(bus.answer(2), "ok");
+}
+
+// Back, then the device's next question: refused in every mode, and none of its services connects.
+TEST_F(AgentTest, NothingIsAnsweredForAPairingAfterBack) {
+    agent.start();
+    uint64_t seq = 0;
+    for (const char* mode : {"ask", "pin", "auto"}) {
+        const uint64_t call = 10 * ++seq;
+        startPairing(mode, std::string(mode) == "pin" ? "1234" : "", seq);
+        nano(keys::kPairReply, "cancel");
+        agent.requestPinCode(call, kPad);
+        agent.requestPasskey(call + 1, kPad);
+        agent.requestConfirmation(call + 2, kPad, 5);
+        agent.requestAuthorization(call + 3, kPad);
+        for (uint64_t c = call; c < call + 4; ++c) EXPECT_EQ(bus.answer(c), "canceled") << mode << " " << c;
+        agent.authorizeService(call + 4, kPad, "x");
+        EXPECT_EQ(bus.answer(call + 4), "rejected") << mode;
+        agent.displayPasskey(kPad, 77);
+        EXPECT_FALSE(agent.displayPinCode(kPad, "1234"));
+        EXPECT_EQ(key(keys::kPasskey), "") << mode;
+        agent.pairDone(kPad, false, "org.bluez.Error.AuthenticationCanceled");
+    }
+    startPairing("auto", "", 9);   // the next registration is not touched by it
+    agent.requestAuthorization(90, kPad);
+    EXPECT_EQ(bus.answer(90), "ok");
+}
+
+// A keyboard registered through Receive: BlueZ shows its code again for each key typed on it.
+TEST_F(AgentTest, TypingTheCodeOnAnAcceptedKeyboardKeepsItsPairing) {
+    agent.start();
+    nano(keys::kInboundOpen, "1");
+    agent.displayPasskey(kPhone, 42);
+    keys.values[keys::kInbound] = "";
+    nano(keys::kInboundOpen, "0");
+    nano(keys::kInboundReply, kPhoneMac + " accept");
+    for (int typed = 0; typed < 6; ++typed) {
+        now += 20000;   // a slow typist: two minutes in all
+        agent.tick();
+        agent.displayPasskey(kPhone, 42);
+    }
+    EXPECT_EQ(bus.calls, (std::vector<std::string>{"trust " + kPhone}));   // no cancel
+    EXPECT_EQ(key(keys::kPasskey), "000042");
+    EXPECT_EQ(key(keys::kInbound), "");   // not asked about again
+    // Over: its code does not stay for the next registration's screen.
+    now += Agent::kAskTimeoutMs;
+    agent.tick();
+    EXPECT_EQ(key(keys::kPasskey), "");
+    EXPECT_EQ(key(keys::kPkVariant), "");
+    EXPECT_EQ(agent.nextDeadline(), -1);
+}
+
+// The keyboard's pairing failed and the player opens Receive again within the minute: asked about anew.
+TEST_F(AgentTest, ReceiveOpenedAgainAsksAboutTheSameDevice) {
+    agent.start();
+    nano(keys::kInboundOpen, "1");
+    agent.displayPasskey(kPhone, 42);
+    nano(keys::kInboundOpen, "0");
+    nano(keys::kInboundReply, kPhoneMac + " accept");
+    nano(keys::kInboundOpen, "1");
+    agent.displayPasskey(kPhone, 43);
+    EXPECT_EQ(key(keys::kInbound), kPhoneMac + "\tPhone\t4\t000043");
+    EXPECT_TRUE(agent.asking());
+}
+
+// A phone the player accepted and deleted later is not let in on the old Yes.
+TEST_F(AgentTest, AnAcceptedDeviceThatWasDeletedIsRefused) {
+    agent.start();
+    nano(keys::kInboundOpen, "1");
+    agent.requestConfirmation(1, kPhone, 123456);
+    nano(keys::kInboundOpen, "0");
+    nano(keys::kInboundReply, kPhoneMac + " accept");
+    bus.devices[kPhone].paired = true;
+    agent.authorizeService(2, kPhone, "x");
+    EXPECT_EQ(bus.answer(2), "ok");
+    bus.devices[kPhone].paired = false;
+    agent.authorizeService(3, kPhone, "x");
+    EXPECT_EQ(bus.answer(3), "rejected");
+
+    // Accepted, but its pairing never went through: the Yes ends after a minute.
+    nano(keys::kInboundOpen, "1");
+    agent.requestConfirmation(4, kPhone, 123456);
+    nano(keys::kInboundOpen, "0");
+    nano(keys::kInboundReply, kPhoneMac + " accept");
+    now += Agent::kAskTimeoutMs - 1;
+    agent.tick();
+    agent.authorizeService(5, kPhone, "x");
+    EXPECT_EQ(bus.answer(5), "ok");
+    now += 1;
+    agent.tick();
+    agent.authorizeService(6, kPhone, "x");
+    EXPECT_EQ(bus.answer(6), "rejected");
+}
+
+// "Enter this pass key on the device" must not show a refused or withdrawn device's code.
+TEST_F(AgentTest, ARefusedDevicesCodeGoesWithIt) {
+    agent.start();
+    nano(keys::kInboundOpen, "1");
+    agent.displayPasskey(kPhone, 42);
+    nano(keys::kInboundReply, kPhoneMac + " reject");
+    EXPECT_EQ(key(keys::kPasskey), "");
+    agent.displayPasskey(kPhone, 43);
+    agent.cancel();
+    EXPECT_EQ(key(keys::kPasskey), "");
+    agent.displayPasskey(kPhone, 44);
+    now += Agent::kAskTimeoutMs;
+    agent.tick();
+    EXPECT_EQ(key(keys::kPasskey), "");
+    EXPECT_EQ(key(keys::kPkVariant), "");
+}
+
+TEST_F(AgentTest, StartClearsWhatAKilledAgentLeftOnScreen) {
+    keys.values[keys::kInbound] = kPhoneMac + "\tPhone\t4\t000042";
+    keys.values[keys::kPasskey] = "000042";
+    keys.values[keys::kPkVariant] = "4";
+    keys.values[keys::kPairReply] = "1 confirm";
+    agent.start();
+    for (const char* k : {keys::kInbound, keys::kPasskey, keys::kPkVariant, keys::kPairReply}) EXPECT_EQ(key(k), "") << k;
+}
+
+// Two sleeps in quick succession: what the first wake asked for is answered during the second.
+TEST_F(AgentTest, AnEarlierWakesAnswersDoNotCountForTheNext) {
+    agent.start();
+    bus.devices[kPad] = dev(kPadMac, "Pad", true, true, true, false);
+    nano(keys::kResume, "1");
+    nano(keys::kPowerState, "sleeping");
+    nano(keys::kResume, "2");
+    agent.poweredDone(true);    // the first wake's: the controller is not on yet
+    EXPECT_EQ(bus.calls, (std::vector<std::string>{"power on", "power on"}));
+    agent.poweredDone(true);
+    EXPECT_EQ(bus.calls.back(), "connect " + kPad);
+    nano(keys::kPowerState, "awake");
+    nano(keys::kPowerState, "sleeping");
+    nano(keys::kResume, "3");
+    agent.poweredDone(true);
+    EXPECT_EQ(bus.calls.size(), 5u);
+    agent.connectDone(kPad, false);   // the second wake's: the third's try goes on
+    EXPECT_NE(agent.nextDeadline(), -1);
+    agent.connectDone(kPad, true);
+    EXPECT_EQ(agent.nextDeadline(), -1);
 }

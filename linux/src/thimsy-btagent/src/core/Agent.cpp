@@ -52,7 +52,10 @@ void Agent::start() {
     for (const char* k : kWatched) seen_[k] = keys_.get(k);
     // A question or an answer a previous agent left behind belongs to no pairing now.
     if (!keys_.get(keys::kPairRequest).empty()) setKey(keys::kPairRequest, "");
+    if (!seen_[keys::kPairReply].empty()) setKey(keys::kPairReply, "");
+    if (!keys_.get(keys::kInbound).empty()) setKey(keys::kInbound, "");
     if (!seen_[keys::kInboundReply].empty()) setKey(keys::kInboundReply, "");
+    clearPasskey();
     // Not the default agent until BlueZ says so (a previous agent may have died with it set).
     if (!keys_.get(keys::kReady).empty()) setKey(keys::kReady, "");
 }
@@ -68,6 +71,10 @@ bool Agent::ours(const std::string& path) const {
     return pairing_.active && !path.empty() && path == pairing_.path;
 }
 
+bool Agent::accepted(const std::string& path) const {
+    return !accepted_.path.empty() && path == accepted_.path;
+}
+
 void Agent::publishPasskey(int variant, const std::string& key) {
     setKey(keys::kPasskey, key);
     setKey(keys::kPkVariant, std::to_string(variant));
@@ -78,11 +85,21 @@ void Agent::clearPasskey() {
     if (!keys_.get(keys::kPkVariant).empty()) setKey(keys::kPkVariant, "");
 }
 
+void Agent::clearCode(const std::string& key) {
+    if (!key.empty() && keys_.get(keys::kPasskey) == key) clearPasskey();
+}
+
+void Agent::dropAccepted() {
+    clearCode(accepted_.key);
+    accepted_ = Accepted();
+}
+
 void Agent::clearPending() {
     if (pending_.active && !pending_.inbound) setKey(keys::kPairRequest, "");
     // Nano clears sys.gammaos.bt.inbound once it has read it; a request it never read goes.
     if (pending_.active && pending_.inbound && keys_.get(keys::kInbound) == pending_.published)
         setKey(keys::kInbound, "");
+    if (pending_.active && pending_.inbound) clearCode(pending_.key);
     pending_ = Pending();
 }
 
@@ -97,15 +114,24 @@ void Agent::refusePending(const std::string& why, bool canceled) {
     clearPending();
 }
 
+// Back was pressed before this question of Nano's own pairing came: it is refused, in every mode.
+bool Agent::refusedByBack(uint64_t call) {
+    if (!pairing_.declined && keys_.get(keys::kPairReply) != "cancel") return false;
+    bus_.reject(call, "the user cancelled", true);
+    setKey(keys::kPairReply, "");
+    pairing_.declined = true;
+    return true;
+}
+
 // A question about Nano's own pairing, for the wizard.
 void Agent::ask(uint64_t call, const std::string& path, Kind kind, int variant, const std::string& key) {
-    if (pairing_.declined || keys_.get(keys::kPairReply) == "cancel") {
-        // Back was pressed before this question came.
-        bus_.reject(call, "the user cancelled", true);
-        setKey(keys::kPairReply, "");
-        pairing_.declined = true;
+    if (pending_.active && pending_.inbound) {
+        // The wizard was closed on this pairing and opened again on Receive, which shows the other device.
+        bus_.reject(call, "busy with another request");
+        log("refused " + macOfPath(path) + ": busy with another request");
         return;
     }
+    refusePending("another question came", false);
     pending_ = Pending();
     pending_.active = true;
     pending_.call = call;
@@ -131,6 +157,7 @@ void Agent::inbound(uint64_t call, const std::string& path, Kind kind, int varia
     if (pending_.active) {
         if (kind == Kind::Display && pending_.inbound && pending_.path == path) {
             publishPasskey(variant, key);   // the same request's code, now shown
+            pending_.key = key;
             return;
         }
         refuse("busy with another request");
@@ -163,6 +190,7 @@ void Agent::requestPinCode(uint64_t call, const std::string& path) {
         inbound(call, path, Kind::PinCode, variant::kPin, "");
         return;
     }
+    if (refusedByBack(call)) return;
     if (pairing_.mode == "ask") {
         ask(call, path, Kind::PinCode, variant::kPin, "");
     } else {
@@ -175,6 +203,7 @@ void Agent::requestPasskey(uint64_t call, const std::string& path) {
         inbound(call, path, Kind::Passkey, variant::kPasskey, "");
         return;
     }
+    if (refusedByBack(call)) return;
     if (pairing_.mode == "ask") {
         ask(call, path, Kind::Passkey, variant::kPasskey, "");
         return;
@@ -194,6 +223,7 @@ void Agent::requestConfirmation(uint64_t call, const std::string& path, uint32_t
         inbound(call, path, Kind::Confirm, variant::kConfirm, key);
         return;
     }
+    if (refusedByBack(call)) return;
     if (pairing_.mode == "ask") {
         ask(call, path, Kind::Confirm, variant::kConfirm, key);
     } else {
@@ -203,15 +233,19 @@ void Agent::requestConfirmation(uint64_t call, const std::string& path, uint32_t
 
 void Agent::requestAuthorization(uint64_t call, const std::string& path) {
     if (ours(path)) {
-        bus_.replyOk(call);
+        if (!refusedByBack(call)) bus_.replyOk(call);
         return;
     }
     inbound(call, path, Kind::Consent, variant::kConsent, "");
 }
 
 void Agent::authorizeService(uint64_t call, const std::string& path, const std::string& uuid) {
-    bool allow = ours(path) || accepted_.count(path) != 0;
-    if (!allow) allow = bus_.device(path).paired;
+    bool allow = ours(path) && !pairing_.declined;
+    if (!allow && bus_.device(path).paired) {
+        allow = true;
+        if (accepted(path)) dropAccepted();   // its pairing is through: from now on Paired decides
+    }
+    if (!allow) allow = accepted(path);
     if (allow) {
         bus_.replyOk(call);
     } else {
@@ -223,7 +257,14 @@ void Agent::authorizeService(uint64_t call, const std::string& path, const std::
 void Agent::displayPasskey(const std::string& path, uint32_t passkey) {
     const std::string key = passkeyText(passkey);
     if (ours(path)) {
+        if (!pairing_.declined) publishPasskey(variant::kDisplayPasskey, key);
+        return;
+    }
+    if (accepted(path)) {
+        // BlueZ shows the code again for each key typed on the device: the registration goes on.
         publishPasskey(variant::kDisplayPasskey, key);
+        accepted_.key = key;
+        accepted_.until = now_() + kAskTimeoutMs;
         return;
     }
     inbound(0, path, Kind::Display, variant::kDisplayPasskey, key);
@@ -231,6 +272,7 @@ void Agent::displayPasskey(const std::string& path, uint32_t passkey) {
 
 bool Agent::displayPinCode(const std::string& path, const std::string& pin) {
     if (ours(path)) {
+        if (pairing_.declined) return false;
         publishPasskey(variant::kDisplayPin, pin);
         return true;
     }
@@ -252,6 +294,7 @@ void Agent::cancel() {
 
 void Agent::released() {
     if (pending_.active) clearPending();
+    dropAccepted();
     setRegistered(false);
 }
 
@@ -355,7 +398,10 @@ void Agent::onPairReply(const std::string& value) {
 }
 
 void Agent::onInboundOpen(const std::string& value) {
-    if (value == "1") return;
+    if (value == "1") {
+        dropAccepted();   // Receive again: the last registration is over, and that device is asked about anew
+        return;
+    }
     // The wizard left Receive Registration Request. Its Yes leaves it too, just before the accept
     // (btWizStopReceive, then btConfirmInbound on a worker thread), so a request still waiting is
     // refused only if no answer comes within kLeaveGraceMs (tick).
@@ -398,7 +444,9 @@ void Agent::onInboundReply(const std::string& value) {
         case Kind::Display:
             break;   // nothing to answer: the pairing goes on
     }
-    accepted_.insert(path);
+    accepted_.path = path;
+    accepted_.key = pending_.kind == Kind::Display ? pending_.key : "";
+    accepted_.until = now_() + kAskTimeoutMs;
     bus_.setTrusted(path);   // a device the user registered reconnects without asking
     log("accepted " + mac);
     pending_ = Pending();    // Nano read sys.gammaos.bt.inbound already; the pass key stays shown
@@ -439,6 +487,10 @@ void Agent::rememberSound() {
 }
 
 void Agent::poweredDone(bool ok) {
+    if (stalePowers_ > 0) {   // an earlier wake's answer says nothing about this one
+        --stalePowers_;
+        return;
+    }
     if (!resuming_ || !powering_) return;
     powering_ = false;
     std::vector<DeviceInfo> devices;
@@ -478,6 +530,11 @@ void Agent::nextConnect() {
 }
 
 void Agent::connectDone(const std::string& path, bool ok) {
+    const auto stale = staleConnects_.find(path);
+    if (stale != staleConnects_.end()) {   // an earlier wake's
+        if (--stale->second == 0) staleConnects_.erase(stale);
+        return;
+    }
     if (!resuming_ || path != connecting_) return;
     log(std::string("wake: ") + (ok ? "connected " : "could not connect ") + macOfPath(path));
     nextConnect();
@@ -485,6 +542,9 @@ void Agent::connectDone(const std::string& path, bool ok) {
 
 void Agent::endResume(const std::string& why) {
     if (!why.empty()) log("wake: stopped (" + why + ")");
+    // An answer still due belongs to this wake, not to the next one.
+    if (powering_) ++stalePowers_;
+    if (!connecting_.empty()) ++staleConnects_[connecting_];
     resuming_ = false;
     powering_ = false;
     powerAgainAt_ = -1;
@@ -510,6 +570,7 @@ void Agent::tick() {
         if (!pending_.inbound) pairing_.declined = true;   // as Android: no retry after a timeout
         refusePending("no answer in time", false);
     }
+    if (!accepted_.path.empty() && now >= accepted_.until) dropAccepted();
     if (resuming_ && now >= resumeDeadline_) endResume("it took too long");
     if (powerAgainAt_ >= 0 && now >= powerAgainAt_) {
         powerAgainAt_ = -1;
@@ -521,6 +582,7 @@ void Agent::tick() {
 Ms Agent::nextDeadline() const {
     Ms next = -1;
     if (pending_.active) next = pending_.deadline;
+    if (!accepted_.path.empty() && (next < 0 || accepted_.until < next)) next = accepted_.until;
     if (resuming_ && (next < 0 || resumeDeadline_ < next)) next = resumeDeadline_;
     if (powerAgainAt_ >= 0 && (next < 0 || powerAgainAt_ < next)) next = powerAgainAt_;
     return next;
