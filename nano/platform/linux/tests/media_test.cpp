@@ -77,6 +77,8 @@ bool encodeAndWrite(AVCodecContext* enc, AVFormatContext* oc, AVStream* st, AVFr
             ok = false;
             break;
         }
+        // One frame. An MP4's edit list ends before a last sample without a length: the demuxer drops it.
+        if (enc->codec_type == AVMEDIA_TYPE_VIDEO && pkt->duration <= 0) pkt->duration = 1;
         av_packet_rescale_ts(pkt, enc->time_base, st->time_base);
         pkt->stream_index = st->index;
         if (av_interleaved_write_frame(oc, pkt) < 0) ok = false;
