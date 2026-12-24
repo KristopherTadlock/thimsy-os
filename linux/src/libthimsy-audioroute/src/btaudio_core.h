@@ -2,8 +2,9 @@
  * Copyright (c) 2026 Thimsy OS contributors
  *
  * thimsy-btaudio's decisions without alsa-lib (AUDIO-BT; docs/linux/DECISIONS.md CU-AUDIO-BT), so
- * `make check` tests them on any host: which bluez-alsa controls mean "a sink is connected", when a
- * period is silence, how the forwarder keeps the two clocks together, and the store key it writes.
+ * `make check` tests them on any host: which bluez-alsa controls mean "a sink is connected" and which
+ * one is new, when a period is silence, when the sound goes to the sink and when back to the wired
+ * card, how the forwarder keeps the two clocks together, and the store key it writes.
  * thimsy_btaudio.c is the alsa-lib side.
  */
 #ifndef THIMSY_BTAUDIO_CORE_H
@@ -36,8 +37,15 @@ extern "C" {
 /* Silence this long closes the sink, so bluealsa can suspend the link, as Android's A2DP stream
  * suspends when nothing plays. The first sound after it opens the sink again. */
 #define TB_IDLE_CLOSE_MS 3000
-/* Retries: bluez-alsa's control device or a PCM that would not open. */
+/* Retries: bluez-alsa's control device, a PCM that would not open, the key's file. */
 #define TB_RETRY_MS 2000
+/* A sink that failed is tried again this soon at first, for TB_LOST_MS; then every TB_RETRY_MS. */
+#define TB_REOPEN_MS 250
+/* A sink that would not open, or took no sound, for this long: the sound goes back to the wired
+ * card, so a game is never silent for as long as bluez-alsa still lists the sink. */
+#define TB_LOST_MS 3000
+/* A sink that failed must take sound (or silence) this long before the sound goes to it again. */
+#define TB_SETTLE_MS 1000
 /* A control device that gives no poll descriptors (no events) is counted again this often. */
 #define TB_RECHECK_MS 5000
 /* A blocked write to the sink waits at most this long, this many times, before the period is
@@ -49,6 +57,51 @@ extern "C" {
  * "A2DP" (bluez-alsa names a device's controls "<alias> A2DP ..."; thimsy-btaudio's bluealsa runs
  * the a2dp-source profile only, so every one is a sink's). 0 otherwise, NULL included. */
 int tb_is_a2dp_element(const char* name);
+
+/* The sinks bluez-alsa shows, one entry for each device: its control's name up to the last "A2DP" and
+ * the control's index, which tells two devices with one name apart. A device's volume and its switch
+ * are one entry. */
+#define TB_MAX_SINKS 16
+#define TB_SINK_ID 64
+typedef struct {
+    int count;
+    char id[TB_MAX_SINKS][TB_SINK_ID];
+} tb_sinks;
+
+/* Adds a control's device; not an A2DP control, or already there: nothing. */
+void tb_sinks_add(tb_sinks* set, const char* name, unsigned int idx);
+
+/* 1 when now has a sink that was has not: one was connected since. */
+int tb_sinks_fresh(const tb_sinks* was, const tb_sinks* now);
+
+/* Where the sound goes. The key follows one rule: it says "1" while the sink is open and takes what
+ * is written, or is closed only because nothing plays. A sink in trouble keeps the sound for
+ * TB_LOST_MS (a short gap in the link moves nothing), then the wired card has it until the sink has
+ * worked for TB_SETTLE_MS again. Times are monotonic milliseconds. */
+typedef struct {
+    int connected;            /* bluez-alsa shows a sink */
+    int up;                   /* both PCMs are open, or the sink is closed because nothing plays */
+    int routed;               /* what the key should say */
+    long long up_since;       /* open, and taking sound, since */
+    long long failing_since;  /* in trouble since; -1: not */
+    long long retry_at;       /* while not up: when to open again */
+} tb_link;
+
+void tb_link_init(tb_link* l);
+/* A sink was connected, the first or another one: open the one connected last, now. */
+void tb_link_connected(tb_link* l, long long now);
+/* No sink is connected. */
+void tb_link_gone(tb_link* l);
+/* Both PCMs are open. */
+void tb_link_opened(tb_link* l, long long now);
+/* A PCM would not open, or failed: it is closed now, and retry_at says when to try again. */
+void tb_link_failed(tb_link* l, long long now);
+/* The sink is open and took nothing for as long as a write waits (out of range, for example). */
+void tb_link_stalled(tb_link* l, long long now);
+/* 1 when the PCMs are to be opened now. */
+int tb_link_open_due(const tb_link* l, long long now);
+/* What the key should say now: 1 or 0. Keeps it in routed. */
+int tb_link_route(tb_link* l, long long now);
 
 /* 1 when every sample is 0: what the dmix plays while no stream writes. */
 int tb_is_silent(const int16_t* samples, size_t count);

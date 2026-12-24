@@ -196,14 +196,18 @@ while a game opens its own. So the Bluetooth output is a sound card of its own:
   bluealsa that exits at once is started again with SBC only. Stop ends them first and removes the
   key.
 - `thimsy-btaudio` watches bluez-alsa's control device: an `A2DP` control means a sink is
-  connected. It then opens the loopback's capture side and the sink's PCM (`thimsy_bt`, plug over
+  connected. It then opens the sink's PCM (`thimsy_bt`, plug over
   `bluealsa:DEV=00:00:00:00:00:00,PROFILE=a2dp`, the sink connected last;
-  `/etc/alsa/conf.d/25-bluealsa.conf`) and sets `sys.thimsy.audio.a2dp=1`. After 3 s of silence it
+  `/etc/alsa/conf.d/25-bluealsa.conf`) and the loopback's capture side, and sets `sys.thimsy.audio.a2dp=1`. After 3 s of silence it
   closes the sink so the link can suspend; the first sound opens it again.
 - thimsy-session's card rule picks card 7 while the key is `1` and the forwarder runs, before
   Audio Output and the dock (`session.md`, Sound card). The routing PCM moves open streams there;
   when the sink goes, the key goes and the streams move back. A forwarder that dies leaves the key
   at `1`: the session's check every 5 s, while the key says `1`, moves the streams back then.
+- A second pair of headphones takes the sound when it connects; when it goes, the first has it again
+  within a second.
+- Headphones that stay connected but fail, or take no sound (out of range), keep the streams for 3 to
+  5 s; then the wired card plays until they have worked for a second again.
 - The volume keys set bluez-alsa's `A2DP` control of the sink (`session.md`, Volume per output);
   with Multi-Volume on the sink keeps a level of its own.
 
@@ -211,7 +215,7 @@ while a game opens its own. So the Bluetooth output is a sound card of its own:
 
 | Key | Written by | Read by | Value |
 |---|---|---|---|
-| `sys.thimsy.audio.a2dp` | `thimsy-btaudio` | thimsy-session's `AudioCard` module | `1` while a sink is connected and forwarded to; removed otherwise |
+| `sys.thimsy.audio.a2dp` | `thimsy-btaudio` | thimsy-session's `AudioCard` module | `1` while a sink is connected and takes the sound; removed otherwise. Written again, still `1`, when another sink takes over |
 
 ### Limits
 

@@ -1,16 +1,20 @@
 /* SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Thimsy OS contributors
  *
- * thimsy-btaudio's core tests (make check): which controls mean a connected sink, silence, the
- * clock keeping, and the store key it writes (into a temporary directory). No alsa-lib.
+ * thimsy-btaudio's core tests (make check): which controls mean a connected sink and which one is
+ * new, where the sound goes when a sink comes, fails or stalls, silence, the clock keeping, and the
+ * store key it writes (into a temporary directory). No alsa-lib. With THIMSY_BTAUDIO, the program
+ * itself too: its start over a key a killed one left, and its end.
  */
 #define _GNU_SOURCE
 
 #include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "btaudio_core.h"
@@ -38,6 +42,142 @@ static void test_a2dp_elements(void) {
     CHECK(!tb_is_a2dp_element("a2dp"), "the profile is upper case");
     CHECK(!tb_is_a2dp_element(""), "empty");
     CHECK(!tb_is_a2dp_element(NULL), "null");
+}
+
+static void test_sinks(void) {
+    tb_sinks none, one, two;
+    memset(&none, 0, sizeof(none));
+    memset(&one, 0, sizeof(one));
+    memset(&two, 0, sizeof(two));
+    tb_sinks_add(&one, "WH-1000XM4 A2DP Playback Volume", 0);
+    tb_sinks_add(&one, "WH-1000XM4 A2DP Playback Switch", 0);
+    tb_sinks_add(&one, "WH-1000XM4 | Battery Playback Volume", 0);
+    CHECK(one.count == 1, "a device's volume and switch are one sink, its battery is none: %d", one.count);
+    CHECK(tb_sinks_fresh(&none, &one), "the first sink is new");
+    CHECK(!tb_sinks_fresh(&one, &one), "a volume change: the same sink");
+    two = one;
+    tb_sinks_add(&two, "Buds A2DP Playback Volume", 0);
+    CHECK(two.count == 2 && tb_sinks_fresh(&one, &two), "a second pair is new though one was there");
+    CHECK(!tb_sinks_fresh(&two, &one), "one of two leaving brings no new one");
+    /* Two pairs of the same model: bluez-alsa numbers the second one's controls. */
+    two = one;
+    tb_sinks_add(&two, "WH-1000XM4 A2DP Playback Volume", 1);
+    CHECK(two.count == 2 && tb_sinks_fresh(&one, &two), "a second pair of the same model");
+    /* One pair replaced by another between two looks: still one sink, but a new one. */
+    memset(&two, 0, sizeof(two));
+    tb_sinks_add(&two, "Buds A2DP Playback Volume", 0);
+    CHECK(tb_sinks_fresh(&one, &two), "a replacement");
+    /* A device with A2DP in its own name. */
+    memset(&two, 0, sizeof(two));
+    tb_sinks_add(&two, "My A2DP box A2DP Playback Volume", 0);
+    tb_sinks_add(&two, "My A2DP car A2DP Playback Volume", 0);
+    CHECK(two.count == 2, "the name ends at the last A2DP: %d", two.count);
+}
+
+/* A sink connects and opens: the sound goes there at once, and back when it goes. */
+static void test_link_connect(void) {
+    tb_link l;
+    tb_link_init(&l);
+    CHECK(!tb_link_open_due(&l, 1000) && !tb_link_route(&l, 1000), "no sink: nothing to open");
+    tb_link_connected(&l, 1000);
+    CHECK(tb_link_open_due(&l, 1000) && !tb_link_route(&l, 1000), "connected, not open yet");
+    tb_link_opened(&l, 1100);
+    CHECK(tb_link_route(&l, 1100) == 1, "open: the sound goes to it at once");
+    CHECK(!tb_link_open_due(&l, 9000), "nothing more to open");
+    CHECK(tb_link_route(&l, 90000) == 1, "closed for silence it is still up: the key stays");
+    tb_link_gone(&l);
+    CHECK(tb_link_route(&l, 90001) == 0 && !tb_link_open_due(&l, 99999), "the sink went");
+}
+
+/* A sink that does not open at first (the link is still being made): soon again, then every 2 s. */
+static void test_link_first_open_fails(void) {
+    tb_link l;
+    tb_link_init(&l);
+    tb_link_connected(&l, 1000);
+    tb_link_failed(&l, 1000);
+    CHECK(l.retry_at == 1000 + TB_REOPEN_MS, "again soon");
+    CHECK(!tb_link_open_due(&l, l.retry_at - 1) && tb_link_open_due(&l, l.retry_at), "on the timer");
+    CHECK(tb_link_route(&l, 1100) == 0, "never open: no key");
+    tb_link_failed(&l, 1000 + TB_LOST_MS);
+    CHECK(l.retry_at == 1000 + TB_LOST_MS + TB_RETRY_MS, "then every 2 s, with sound or without");
+}
+
+/* The sink fails while a game plays. */
+static void test_link_fails_while_playing(void) {
+    const long long t = 50000;
+    tb_link l;
+    tb_link_init(&l);
+    tb_link_connected(&l, 1000);
+    tb_link_opened(&l, 1000);
+    CHECK(tb_link_route(&l, 1000) == 1, "playing");
+    /* A gap: it opens again in time, and nothing moves. */
+    tb_link_failed(&l, t);
+    CHECK(tb_link_route(&l, t) == 1, "a failure alone moves nothing");
+    tb_link_opened(&l, t + 300);
+    CHECK(tb_link_route(&l, t + 300) == 1 && l.failing_since == t, "open again, not trusted yet");
+    CHECK(tb_link_route(&l, t + 300 + TB_SETTLE_MS) == 1 && l.failing_since == -1, "it works again");
+    /* It stays broken: the wired card gets the sound. */
+    tb_link_failed(&l, 2 * t);
+    CHECK(tb_link_route(&l, 2 * t + TB_LOST_MS - 1) == 1, "not before the time is over");
+    CHECK(tb_link_route(&l, 2 * t + TB_LOST_MS) == 0, "the wired card plays");
+    CHECK(l.connected, "and the sink is still tried");
+    /* It opens, but must take sound for a while first. */
+    tb_link_opened(&l, 2 * t + 10000);
+    CHECK(tb_link_route(&l, 2 * t + 10000) == 0, "open alone does not take the sound back");
+    CHECK(tb_link_route(&l, 2 * t + 10000 + TB_SETTLE_MS) == 1, "working, it does");
+}
+
+/* A sink that opens each time and fails at its first write: the sound must not go back and forth. */
+static void test_link_opens_and_fails(void) {
+    long long now = 1000;
+    int i, on = 0;
+    tb_link l;
+    tb_link_init(&l);
+    tb_link_connected(&l, now);
+    tb_link_opened(&l, now);
+    tb_link_route(&l, now);
+    for (i = 0; i < 40; i++) {
+        tb_link_failed(&l, now + 100);
+        if (now + 100 - 1100 >= TB_LOST_MS && tb_link_route(&l, now + 100)) on++;
+        now = l.retry_at;
+        tb_link_opened(&l, now);
+        if (now - 1100 >= TB_LOST_MS && tb_link_route(&l, now)) on++;
+    }
+    CHECK(on == 0, "it stays on the wired card: %d", on);
+}
+
+/* Out of range: the sink stays open and takes nothing until the link is given up, or comes back. */
+static void test_link_stalls(void) {
+    long long now;
+    tb_link l;
+    tb_link_init(&l);
+    tb_link_connected(&l, 1000);
+    tb_link_opened(&l, 1000);
+    tb_link_route(&l, 1000);
+    tb_link_stalled(&l, 20000);
+    CHECK(tb_link_route(&l, 20000) == 1, "one stall moves nothing");
+    for (now = 21020; now < 30000; now += 1020) {
+        tb_link_stalled(&l, now);
+        CHECK(tb_link_route(&l, now) == (now - 20000 < TB_LOST_MS), "at %lld", now);
+    }
+    CHECK(l.up && !tb_link_open_due(&l, now), "the sink stays open: nothing to open again");
+    CHECK(tb_link_route(&l, l.up_since + TB_SETTLE_MS) == 1, "back in range");
+}
+
+/* Another pair connects while the first one plays, or while the first one is in trouble. */
+static void test_link_second_sink(void) {
+    tb_link l;
+    tb_link_init(&l);
+    tb_link_connected(&l, 1000);
+    tb_link_opened(&l, 1000);
+    tb_link_route(&l, 1000);
+    tb_link_connected(&l, 5000);
+    CHECK(tb_link_open_due(&l, 5000) && tb_link_route(&l, 5000) == 1, "opened again, the key stays");
+    tb_link_failed(&l, 5000);
+    CHECK(tb_link_route(&l, 5000 + TB_LOST_MS) == 0, "the new one does not open: the wired card");
+    tb_link_connected(&l, 20000);
+    tb_link_opened(&l, 20100);
+    CHECK(tb_link_route(&l, 20100) == 1, "a new one starts afresh");
 }
 
 static void test_silence(void) {
@@ -154,13 +294,61 @@ static void test_write_key_does_not_follow_a_planted_link(void) {
     rmdir(made);
 }
 
+/* The program with no bluealsa on this machine: a key a killed forwarder left is removed at the start
+ * (the session would believe it), and SIGTERM ends it cleanly at once. */
+static void test_program(const char* program) {
+    char dir[] = "/tmp/thimsy-btaudio-run-XXXXXX";
+    char path[256];
+    struct stat st;
+    char* made = mkdtemp(dir);
+    pid_t pid, got = 0;
+    int i, status = 0;
+    CHECK(made != NULL, "mkdtemp");
+    if (!made) return;
+    snprintf(path, sizeof(path), "%s/%s", made, TB_DEFAULT_KEY);
+    CHECK(tb_write_key(made, TB_DEFAULT_KEY, "1") == 0, "the key left");
+    pid = fork();
+    if (pid == 0) {
+        execl(program, program, "--run-dir", made, "--ctl", "thimsy_no_such_ctl", (char*)NULL);
+        _exit(127);
+    }
+    CHECK(pid > 0, "fork");
+    if (pid > 0) {
+        for (i = 0; i < 500 && stat(path, &st) == 0; i++) usleep(20000);
+        CHECK(stat(path, &st) != 0 && errno == ENOENT, "the key left is removed");
+        kill(pid, SIGTERM);
+        for (i = 0; i < 500 && (got = waitpid(pid, &status, WNOHANG)) == 0; i++) usleep(20000);
+        CHECK(got == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0, "SIGTERM: exit 0 (status %d)",
+              status);
+        if (got == 0) {
+            kill(pid, SIGKILL);
+            waitpid(pid, &status, 0);
+        }
+    }
+    unlink(path);
+    rmdir(made);
+}
+
 int main(void) {
+    const char* program = getenv("THIMSY_BTAUDIO");
     test_a2dp_elements();
+    test_sinks();
+    test_link_connect();
+    test_link_first_open_fails();
+    test_link_fails_while_playing();
+    test_link_opens_and_fails();
+    test_link_stalls();
+    test_link_second_sink();
     test_silence();
     test_drift();
     test_keys();
     test_write_key();
     test_write_key_does_not_follow_a_planted_link();
+    if (program && *program) {
+        test_program(program);
+    } else {
+        fprintf(stderr, "btaudio_test: no THIMSY_BTAUDIO: the program itself is not run\n");
+    }
     printf("%d tests, %d failed\n", s_tests, s_failed);
     return s_failed ? 1 : 0;
 }

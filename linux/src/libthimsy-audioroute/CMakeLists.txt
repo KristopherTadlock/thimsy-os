@@ -60,6 +60,7 @@ if(THIMSY_BUILD_TESTS)
     target_compile_options(btaudio_test PRIVATE -Wall -Wextra -Werror ${_sanitize})
     target_link_options(btaudio_test PRIVATE ${_sanitize})
     add_test(NAME btaudio_test COMMAND btaudio_test)
+    set_tests_properties(btaudio_test PROPERTIES ENVIRONMENT "THIMSY_BTAUDIO=$<TARGET_FILE:thimsy-btaudio>")
 
     add_library(asound_module_pcm_thimsy_test_sleeper MODULE tests/sleeper_pcm.c)
     target_compile_definitions(asound_module_pcm_thimsy_test_sleeper PRIVATE PIC)

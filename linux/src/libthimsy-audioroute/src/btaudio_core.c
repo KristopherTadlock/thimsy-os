@@ -14,6 +14,77 @@
 
 int tb_is_a2dp_element(const char* name) { return name != NULL && strstr(name, "A2DP") != NULL; }
 
+void tb_sinks_add(tb_sinks* set, const char* name, unsigned int idx) {
+    char id[TB_SINK_ID];
+    const char* end = NULL;
+    const char* p;
+    int i, n;
+    if (!tb_is_a2dp_element(name)) return;
+    /* The last one: a device's own name may hold "A2DP" too. */
+    for (p = strstr(name, "A2DP"); p; p = strstr(p + 1, "A2DP")) end = p;
+    n = snprintf(id, sizeof(id), "%u:%.*s", idx, (int)(end - name), name);
+    if (n < 0 || (size_t)n >= sizeof(id)) return;   /* a control's name is under 44 bytes */
+    for (i = 0; i < set->count; i++) {
+        if (strcmp(set->id[i], id) == 0) return;
+    }
+    if (set->count < TB_MAX_SINKS) memcpy(set->id[set->count++], id, sizeof(id));
+}
+
+int tb_sinks_fresh(const tb_sinks* was, const tb_sinks* now) {
+    int i, k;
+    for (i = 0; i < now->count; i++) {
+        for (k = 0; k < was->count; k++) {
+            if (strcmp(now->id[i], was->id[k]) == 0) break;
+        }
+        if (k == was->count) return 1;
+    }
+    return 0;
+}
+
+void tb_link_init(tb_link* l) {
+    memset(l, 0, sizeof(*l));
+    l->failing_since = -1;
+}
+
+void tb_link_connected(tb_link* l, long long now) {
+    l->connected = 1;
+    l->up = 0;
+    l->failing_since = -1;
+    l->retry_at = now;
+}
+
+void tb_link_gone(tb_link* l) { tb_link_init(l); }
+
+void tb_link_opened(tb_link* l, long long now) {
+    l->up = 1;
+    l->up_since = now;
+}
+
+void tb_link_failed(tb_link* l, long long now) {
+    l->up = 0;
+    if (l->failing_since < 0) l->failing_since = now;
+    l->retry_at = now + (now - l->failing_since < TB_LOST_MS ? TB_REOPEN_MS : TB_RETRY_MS);
+}
+
+void tb_link_stalled(tb_link* l, long long now) {
+    if (l->failing_since < 0) l->failing_since = now;
+    l->up_since = now;
+}
+
+int tb_link_open_due(const tb_link* l, long long now) { return l->connected && !l->up && now >= l->retry_at; }
+
+int tb_link_route(tb_link* l, long long now) {
+    if (!l->connected) {
+        l->routed = 0;
+    } else if (l->up && (l->failing_since < 0 || now - l->up_since >= TB_SETTLE_MS)) {
+        l->failing_since = -1;
+        l->routed = 1;
+    } else if (l->failing_since >= 0 && now - l->failing_since >= TB_LOST_MS) {
+        l->routed = 0;
+    }
+    return l->routed;
+}
+
 int tb_is_silent(const int16_t* samples, size_t count) {
     size_t i;
     if (!samples) return 1;
