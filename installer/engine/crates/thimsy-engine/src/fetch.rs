@@ -643,7 +643,8 @@ impl Cache {
 
     /// Downloads the package `pkg` although one is here. That one stays until
     /// the new one is complete and `check` accepts it: a download that fails,
-    /// or a package this installer can't use, takes nothing away. One in parts
+    /// or a package this installer can't use, takes nothing away. (One for a
+    /// newer installer stays beside it, as a finished `.partial`.) One in parts
     /// goes first, so that parts of two releases never lie here as one package.
     pub fn replace_package(
         &self,
@@ -670,6 +671,19 @@ impl Cache {
         rep: &Reporter,
         check: &dyn Fn(&Path) -> Result<()>,
     ) -> Result<PathBuf> {
+        // All of it may be here from a try that ended because it needs a
+        // newer installer. It's used unless the server has another by now:
+        // that one may be for this installer.
+        let partial = self.dir.join(format!("{file}.partial"));
+        let known = read_sidecar(&partial);
+        let complete = known.size > 0 && file_len(&partial) == Some(known.size);
+        let another = |now: PartialInfo| differs(known.size, &known, &now);
+        if complete && self.ask_server(urls, &known, pkg).is_ok_and(another) {
+            rep.info(format!(
+                "{file} is from another release than the server has now; downloading it again"
+            ));
+            discard(&partial);
+        }
         let f = Fetch {
             file: file.to_string(),
             size: None,
@@ -852,6 +866,11 @@ impl Cache {
                             return Ok((dest, info));
                         }
                         Err(e) => {
+                            // Nothing is wrong with one for a newer
+                            // installer: that one goes on from what is here.
+                            if crate::package::is_for_newer_installer(&e) {
+                                return Err(e);
+                            }
                             discard(&partial);
                             // Not one this installer can use: the same bytes
                             // again won't be either.

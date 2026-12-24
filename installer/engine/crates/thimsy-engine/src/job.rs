@@ -807,8 +807,12 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
             let what = describe_package(&paths, from, &[]);
             open(&paths, &what)
                 .and_then(|p| p.verify(&what, true, rep).map(|()| (p, what)))
-                .inspect_err(|_| {
-                    let _ = cache.forget_package(pkg);
+                .inspect_err(|e| {
+                    // One for a newer installer stays: that installer uses
+                    // it, and until then no try downloads it again.
+                    if !package::is_for_newer_installer(e) {
+                        let _ = cache.forget_package(pkg);
+                    }
                 })
         }
     };

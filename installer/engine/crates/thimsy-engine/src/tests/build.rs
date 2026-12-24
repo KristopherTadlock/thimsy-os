@@ -2310,6 +2310,10 @@ fn a_newer_package_for_a_newer_installer_does_not_replace_the_cached_one() {
     let (code, hint) = crate::error::code_of(&err);
     assert_eq!(code, Code::BadPackage, "{err:#}");
     assert!(hint.unwrap().contains("newer Thimsy Installer"));
+    // Kept for that installer, not downloaded for nothing.
+    let kept = ws.join("cache").join(format!("{PACKAGE}.partial"));
+    let newer = std::fs::read(&fx.package).unwrap();
+    assert!(std::fs::read(kept).unwrap() == newer);
     o.package = PackageChoice::Cached;
     let rec = job::build(&fx.catalog, &o, &rep).unwrap();
     assert_eq!(rec.release.as_deref(), Some("Thimsy Test"));
