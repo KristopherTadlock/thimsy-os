@@ -964,7 +964,6 @@
   "NanoMenuFileExplorer.cpp": {
    "includes": [
     "nano:NanoAppFiles.h",
-    "nano:NanoArchiveMem.h",
     "nano:NanoFileJob.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",

@@ -18,7 +18,6 @@
 #include "NanoMenu.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoAppFiles.h"  // sdCanon
-#include "NanoArchiveMem.h"  // k7zMaxBlockCap
 #include "NanoFileJob.h"
 
 #include <stdarg.h>
@@ -122,8 +121,7 @@ static std::string feExtractMessage(const nanoarc::ExtractResult& r) {
             return feFmt(trDyn("Not enough space: %s needed, %s free. Nothing was extracted."),
                          feSize(r.needBytes).c_str(), feSize(r.freeBytes).c_str());
         case Err::BlockTooBig:
-            // Closing games helps only where the free memory set the limit.
-            return feFmt(r.freeBytes < nanoarc::k7zMaxBlockCap && r.needBytes <= nanoarc::k7zMaxBlockCap
+            return feFmt(r.fitsWhenFree
                              ? trDyn("This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.")
                              : trDyn("This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted."),
                          feSize(r.needBytes).c_str(), feSize(r.freeBytes).c_str());

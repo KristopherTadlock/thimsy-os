@@ -51,6 +51,16 @@ TEST(NanoArchiveMem, MuchFreeEndsAtFourGiB) {
     EXPECT_EQ(solidBlockCap(mib(16384)), 4096 * k7zMiB);
 }
 
+TEST(NanoArchiveMem, AManualsPageMayTakeHalf) {
+    EXPECT_EQ(readBlockCap(mib(450)), 225 * k7zMiB);   // its 128 MiB, where an extraction gets 64
+    EXPECT_EQ(readBlockCap(mib(256)), 128 * k7zMiB);
+    EXPECT_EQ(readBlockCap(mib(190)), 95 * k7zMiB);
+    EXPECT_EQ(readBlockCap(mib(100)), k7zMinBlockCap);
+    EXPECT_EQ(readBlockCap(-1), k7zMinBlockCap);
+    EXPECT_EQ(readBlockCap(mib(2048)), solidBlockCap(mib(2048)));   // never under the other rule
+    EXPECT_EQ(readBlockCap(mib(16384)), k7zMaxBlockCap);
+}
+
 TEST(NanoArchiveMem, TheOthersKeepTheirPart) {
     // Block and decoder together leave the shader compile's 256 MiB and a quarter of the rest.
     for (long m = 600; m <= 16384; m += 100) {

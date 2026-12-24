@@ -2500,7 +2500,7 @@ private:
     void esdeViewerMediaHelp(std::vector<std::pair<std::string, std::string>>& prompts) const;
     // PDF reader (NanoMenuPdf.cpp) for game manuals, over the media viewer.
     struct PdfShared;
-    struct PdfTex { int page = -1, zoom = -1; GLuint tex = 0; int w = 0, h = 0; uint64_t used = 0; };
+    struct PdfTex { int page = -1, zoom = -1; GLuint tex = 0; int w = 0, h = 0; uint64_t used = 0; bool lowMemory = false; };
     bool mPdfActive = false;
     std::shared_ptr<PdfShared> mPdf;      // shared with the page worker, which keeps its own reference
     int mPdfPage = 0, mPdfZoom = 0;       // zoom: 0 fit page, 1 fit width, 2 twice the width

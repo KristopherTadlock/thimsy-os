@@ -232,6 +232,7 @@ class Source {
     virtual uint64_t blockSize(const RawEntry&) const { return 0; }
     // The largest of them this archive may use, set when it was opened.
     virtual uint64_t blockCap() const { return UINT64_MAX; }
+    virtual uint64_t readCap() const { return UINT64_MAX; }   // the same for readEntry
     // Writes the entry to fd; never more than e.size bytes. Method = skip this one, carry on.
     virtual Err write(const RawEntry& e, int fd, Progress& prog, int* sysErr) = 0;
     // The entry into memory, never more than e.size bytes (readEntry).
@@ -386,16 +387,23 @@ void szFree(ISzAllocPtr p, void* addr) {
     free(b);
 }
 
-// /proc/meminfo's MemAvailable in kB, -1 when it can't be read.
-long memAvailableNow() {
-    const long test = testMemAvailableKb().load(std::memory_order_relaxed);
-    if (test >= 0) return test;
+// The start of /proc/meminfo (MemTotal is its first line, MemAvailable the third), "" when unreadable.
+std::string meminfo() {
     FILE* f = fopen("/proc/meminfo", "re");
-    if (!f) return -1;
-    char buf[1024];   // it is the third line
+    if (!f) return std::string();
+    char buf[1024];
     const size_t n = fread(buf, 1, sizeof(buf), f);
     fclose(f);
-    return android::lowmem::memAvailableKb(std::string(buf, n));
+    return std::string(buf, n);
+}
+// In kB, -1 when not known.
+long memAvailableNow() {
+    const long test = testMemAvailableKb().load(std::memory_order_relaxed);
+    return test >= 0 ? test : android::lowmem::memAvailableKb(meminfo());
+}
+long memTotalNow() {
+    const long test = testMemTotalKb().load(std::memory_order_relaxed);
+    return test >= 0 ? test : android::lowmem::memTotalKb(meminfo());
 }
 
 // Sits under the look-ahead buffer so Cancel also stops a solid block mid-decode, which for a
@@ -479,7 +487,9 @@ class SevenZSource final : public Source {
                                              : Err::Corrupt;
         }
         mDbOpen = true;
-        mBlockCap = solidBlockCap(memAvailableNow());
+        const long freeKb = memAvailableNow();
+        mBlockCap = solidBlockCap(freeKb);
+        mReadCap = readBlockCap(freeKb);
         mMem.cap = mBlockCap + k7zBesideBlock;
         mFolderState.assign(mDb.db.NumFolders, -1);
         std::vector<UInt16> name;
@@ -513,6 +523,7 @@ class SevenZSource final : public Source {
         return fo == k7zNoFolder ? 0 : SzAr_GetFolderUnpackSize(&mDb.db, fo);
     }
     uint64_t blockCap() const override { return mBlockCap; }
+    uint64_t readCap() const override { return mReadCap; }
 
     Err write(const RawEntry& e, int fd, Progress& prog, int* sysErr) override {
         // An empty file has no folder to decode, and asking for one would drop the cached block.
@@ -533,6 +544,7 @@ class SevenZSource final : public Source {
     Err load(const RawEntry& e, std::vector<uint8_t>* out) override {
         out->clear();
         if (e.size == 0) return Err::None;   // as write: no folder to decode
+        mMem.cap = mReadCap + k7zBesideBlock;
         const uint8_t* p = nullptr;
         const Err d = decode(e, &p);
         if (d != Err::None) return d;
@@ -603,7 +615,7 @@ class SevenZSource final : public Source {
     std::vector<Byte> mLookBuf;
     bool mFileOpen = false, mDbOpen = false;
     std::vector<int8_t> mFolderState;
-    uint64_t mBlockCap = 0;
+    uint64_t mBlockCap = 0, mReadCap = 0;
     UInt32 mBlockIndex = k7zNoFolder;
     Byte* mBlock = nullptr;
     size_t mBlockSize = 0;
@@ -810,8 +822,9 @@ EntryData readEntry(Archive* a, const std::string& inner, uint64_t maxBytes, uin
         else if (e.encrypted) res.err = Err::Encrypted;
         else if (e.unsupported) res.err = Err::Method;
         else if (e.size > maxBytes) res.err = Err::TooBig;
-        else if (src.blockSize(e) > std::min(maxBlock, src.blockCap())) res.err = Err::BlockTooBig;
+        else if (src.blockSize(e) > std::min(maxBlock, src.readCap())) res.err = Err::BlockTooBig;
         else if ((res.err = src.load(e, &res.data)) != Err::None) res.data.clear();
+        res.lowMemory = res.err == Err::NoMemory || (res.err == Err::BlockTooBig && src.blockSize(e) <= maxBlock);
         return res;
     }
     res.err = Err::Open;
@@ -869,6 +882,7 @@ ExtractResult extract(const std::string& archive, const std::string& inner, cons
     if (res.needBytes > src->blockCap()) {
         res.err = Err::BlockTooBig;
         res.freeBytes = src->blockCap();
+        res.fitsWhenFree = res.needBytes <= solidBlockCap(memTotalNow());
         return res;
     }
     res.needBytes = 0;

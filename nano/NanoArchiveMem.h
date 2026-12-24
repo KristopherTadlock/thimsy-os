@@ -31,8 +31,8 @@ constexpr uint64_t k7zBesideBlock = 64 * k7zMiB;
 // Left for the others: a shader compile takes up to 256 MiB (shade::memoryLimitMb), and a quarter of
 // what is free is for a game in the background and the files being written.
 constexpr uint64_t k7zLeaveFree = 256 * k7zMiB;
-// Taken however little is free, so that small archives and comic books always open. With what is beside
-// the block, no more than the file list alone may use.
+// Taken however little is free, so that small archives always open. With what is beside the block, no
+// more than the file list alone may use.
 constexpr uint64_t k7zMinBlockCap = 64 * k7zMiB;
 constexpr uint64_t k7zMaxBlockCap = 4096 * k7zMiB;
 
@@ -45,8 +45,21 @@ constexpr uint64_t solidBlockCap(long memAvailableKb) {
     return cap < k7zMinBlockCap ? k7zMinBlockCap : cap > k7zMaxBlockCap ? k7zMaxBlockCap : cap;
 }
 
-// For the tests: MemAvailable in kB in place of the device's; -1 reads the device's.
+// The same for one entry that is shown and not extracted (readEntry: a comic book manual's page). Its
+// caller has a limit of its own, made for small devices (nanomanual::kMaxBlockBytes, 128 MiB), so half of
+// what is free will do: such a manual opens from 256 MiB free.
+constexpr uint64_t readBlockCap(long memAvailableKb) {
+    const uint64_t half = memAvailableKb > 0 ? ((uint64_t)memAvailableKb << 10) / 2 : 0;
+    const uint64_t cap = solidBlockCap(memAvailableKb);
+    return half <= cap ? cap : half > k7zMaxBlockCap ? k7zMaxBlockCap : half;
+}
+
+// For the tests: MemAvailable and MemTotal in kB in place of the device's; -1 reads the device's.
 inline std::atomic<long>& testMemAvailableKb() {
+    static std::atomic<long> kb{-1};
+    return kb;
+}
+inline std::atomic<long>& testMemTotalKb() {
     static std::atomic<long> kb{-1};
     return kb;
 }

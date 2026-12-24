@@ -77,10 +77,16 @@ Index readIndex(const std::string& archive, Format fmt);
 
 // One file entry (a path as readIndex gives it) read into memory, for a caller that shows it rather
 // than extracting it: a comic book manual's page. Nothing is read when the entry is over maxBytes
-// (TooBig) or a 7z would decode a solid block over maxBlock to reach it (BlockTooBig; the
-// limit by the memory free when the archive was opened applies too). Link for a link, Encrypted or Method for an entry the decoder can't read, Open when
-// there is no such file, Corrupt when it does not match its declared size; data is empty then.
-struct EntryData { Err err = Err::None; std::vector<uint8_t> data; };
+// (TooBig) or a 7z would decode a solid block over maxBlock to reach it, or over what the memory free
+// when the archive was opened allows (BlockTooBig; lowMemory tells the second, or a decoder that ran out
+// of memory, where closing games can help). Link for a link, Encrypted or Method for an entry the
+// decoder can't read, Open when there is no such file, Corrupt when it does not match its declared
+// size; data is empty then.
+struct EntryData {
+    Err err = Err::None;
+    std::vector<uint8_t> data;
+    bool lowMemory = false;
+};
 EntryData readEntry(const std::string& archive, Format fmt, const std::string& inner, uint64_t maxBytes,
                     uint64_t maxBlock);
 
@@ -109,6 +115,7 @@ struct ExtractResult {
     int badNames = 0;          // names the destination refuses (exFAT "a:b"), or too long for a path
     bool rolledBack = false;   // newFolder: a failure or cancel removed everything this run wrote
     uint64_t needBytes = 0, freeBytes = 0;   // NoSpaceCheck; BlockTooBig: the block's size, and the limit
+    bool fitsWhenFree = false;   // BlockTooBig: with games and apps closed this device might unpack it
 };
 
 // Extracts `inner` (an entry path from readIndex, file or folder; "" = everything) from the archive.
