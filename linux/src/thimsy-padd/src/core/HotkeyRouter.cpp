@@ -642,7 +642,13 @@ bool HotkeyRouter::tapKey(uint16_t code, int64_t nowNs, std::vector<HotkeyOut>* 
 }
 
 void HotkeyRouter::tick(int64_t nowNs, std::vector<HotkeyOut>* out) {
+    const size_t down = taps_.size();
     releaseTaps(nowNs, /*all=*/false, out);
+    if (seq_.active && seq_.next >= seq_.keys.size() && taps_.size() < down) {
+        // The sequence's last key goes up now, perhaps late: what waits for its end (another disc swap
+        // starts with the same key) still comes as long after the release as when the timer is on time.
+        seq_.nextAt = std::max(seq_.nextAt, nowNs + std::max<int64_t>(0, seq_.gapNs - kTapNs));
+    }
     if (!thaw_.action.empty() && thaw_.at >= 0 && thaw_.at <= nowNs) {
         const std::string action = thaw_.action;
         thaw_ = Thaw();

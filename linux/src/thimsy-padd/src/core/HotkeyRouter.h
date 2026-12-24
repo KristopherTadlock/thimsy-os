@@ -25,11 +25,12 @@
 //   key_hold         down when toggled on, up when toggled off. Another hold starting, the menu
 //                    opening (a summon), quit, another app or the game ending, and the device going
 //                    to sleep let it go.
-//   key_sequence     taps each of "keys" in turn, "gap_ms" apart (press to press, default 150),
-//                    never closer, however late the timer. It ends a gap after its last key. A
-//                    key name not known sends nothing at all. Another action pressed while it runs
-//                    waits for it to end (quit and the menu action never wait). The menu, quit or
-//                    sleep holds back the keys still to come; they go kThawNs after the menu closes
+//   key_sequence     taps each of "keys" in turn, "gap_ms" apart (press to press, default 150), never
+//                    closer, however late the timer. It ends a gap after its last key, and never at
+//                    the instant a late timer lets that key go: the next sequence may start with the
+//                    same one. A key name not known sends nothing at all. Another action pressed while
+//                    it runs waits for it to end (quit and the menu action never wait). The menu, quit
+//                    or sleep holds back the keys still to come; they go kThawNs after the menu closes
 //                    or the device wakes (the stage resumes the game first), or after a quit that only
 //                    pressed the emulator's own key, and a press of the same action before then sends
 //                    them at once. Once the game is told to close they wait; another app or launch

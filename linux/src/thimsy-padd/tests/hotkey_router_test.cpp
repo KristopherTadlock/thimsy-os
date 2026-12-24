@@ -446,6 +446,29 @@ TEST(HotkeyRouter, TwoDiscSwapsAreTwoWholeSequences) {
     }
 }
 
+TEST(HotkeyRouter, ALateTimerKeepsTwoDiscSwapsApart) {
+    // padd stood still from before the last Page Up's release (due 1400) until after the swap's end (due
+    // 1450). The second swap's Page Up still comes 50 ms after the release, not in the same instant.
+    for (bool pressedBefore : {true, false}) {  // the second press before the stall, or read after it
+        Fixture f;
+        f.run("disc_next", 1000);
+        f.tick(1100);
+        f.tick(1150);
+        f.tick(1250);
+        f.tick(1300);
+        if (pressedBefore) {
+            EXPECT_EQ(f.run("disc_next", 1350), Strings{});
+        }
+        EXPECT_EQ(f.tick(1500), (Strings{"keys KEY_PAGEUP 0"})) << pressedBefore;
+        if (!pressedBefore) {
+            EXPECT_EQ(f.run("disc_next", 1500), Strings{});
+        }
+        EXPECT_EQ(f.r.nextDeadlineNs(), 1550 * kMs) << pressedBefore;
+        EXPECT_EQ(f.tick(1549), Strings{}) << pressedBefore;
+        EXPECT_EQ(f.tick(1550), (Strings{"keys KEY_PAGEUP 1"})) << pressedBefore;
+    }
+}
+
 TEST(HotkeyRouter, ASwapAskedAsTheMenuOpensAfterTheLastKeyIsNotLost) {
     // Every key of the first has gone when the menu opens: the next press is a swap of its own, not
     // "the waiting keys now".
@@ -616,7 +639,8 @@ TEST(HotkeyRouter, AQuitTheEmulatorAsksAboutLeavesTheHotkeysWorking) {
     EXPECT_EQ(f.run("disc_next", 5000), (Strings{"keys KEY_PAGEUP 1"}));
     EXPECT_EQ(f.run("save_state", 5010), Strings{});
     EXPECT_EQ(f.tick(5150), (Strings{"keys KEY_PAGEUP 0", "keys KEY_PAGEDOWN 1"}));
-    EXPECT_EQ(f.tick(5300), (Strings{"keys KEY_PAGEDOWN 0", "keys KEY_F2 1"}));
+    EXPECT_EQ(f.tick(5250), (Strings{"keys KEY_PAGEDOWN 0"}));
+    EXPECT_EQ(f.tick(5300), (Strings{"keys KEY_F2 1"}));
 }
 
 TEST(HotkeyRouter, ASequenceWaitsWhileTheGameCloses) {
