@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..971b35de5d5 100644
+index 858e735ad3e..879cef1086b 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -1,4 +1,8 @@
@@ -430,14 +430,16 @@ index 858e735ad3e..971b35de5d5 100644
   "Fetch box art and background art for every enabled game system now.": "Etkin her oyun sistemi için kutu resmi ve arka plan resmini şimdi getirir.",
   "File": "Dosya",
   "File Explorer": "Dosya Gezgini",
-@@ -594,6 +587,7 @@
+@@ -594,7 +587,8 @@
   "Film Date": "Film Tarihi",
   "Filter Emulators": "Emülatörleri Filtrele",
   "Filter Icons": "Simgeleri Filtrele",
+- "First parametric EQ b0 coefficient.": "İlk parametrik EQ b0 katsayısı.",
 + "Finds the game's own pixels in what the emulator drew and keeps each one sharp. Off scales the picture smoothly.": "Emülatörün çizdiği görüntüde oyunun kendi piksellerini bulur ve her birini keskin tutar. Kapalı, görüntüyü yumuşak ölçekler.",
-  "First parametric EQ b0 coefficient.": "İlk parametrik EQ b0 katsayısı.",
++ "First parametric EQ b0 coefficient. At 0 there may be no sound.": "İlk parametrik EQ b0 katsayısı. 0 değerinde ses çıkmayabilir.",
   "First parametric EQ b1 coefficient.": "İlk parametrik EQ b1 katsayısı.",
   "First parametric EQ b2 coefficient.": "İlk parametrik EQ b2 katsayısı.",
+  "First parametric EQ band.": "İlk parametrik EQ bandı.",
 @@ -615,15 +609,9 @@
   "Format Utility": "Biçimlendirme Aracı",
   "Formats the system storage and restores the system software to its default settings.\n\nAll data on the hard disk will be deleted, and the system software will be reinstalled.\nDo you want to continue?": "Sistem depolamasını biçimlendirir ve sistem yazılımını varsayılan ayarlarına geri yükler.\n\nSabit diskteki tüm veriler silinecek ve sistem yazılımı yeniden yüklenecektir.\nDevam etmek istiyor musunuz?",
@@ -580,7 +582,7 @@ index 858e735ad3e..971b35de5d5 100644
   "LED Brightness": "LED Parlaklığı",
   "LED Colour": "LED Rengi",
   "Language": "Dil",
-@@ -845,8 +829,6 @@
+@@ -845,12 +829,10 @@
   "Launch Type": "Başlatma Türü",
   "Launch args (am tokens)": "Başlatma parametreleri (am belirteçleri)",
   "Layer": "Katman",
@@ -588,7 +590,13 @@ index 858e735ad3e..971b35de5d5 100644
 - "Leaderboards": "Liderlik Tabloları",
   "Left Colour": "Sol Renk",
   "Length": "Süre",
-  "Level at which the bass limiter engages.": "Bas sınırlayıcının devreye girdiği seviye.",
+- "Level at which the bass limiter engages.": "Bas sınırlayıcının devreye girdiği seviye.",
+- "Level at which the midrange protector engages.": "Orta bant koruyucunun devreye girdiği seviye.",
++ "Level at which the bass limiter engages. At 0 there may be almost no sound.": "Bas sınırlayıcının devreye girdiği seviye. 0 değerinde neredeyse hiç ses çıkmayabilir.",
++ "Level at which the midrange protector engages. At 0 there may be almost no sound.": "Orta bant koruyucunun devreye girdiği seviye. 0 değerinde neredeyse hiç ses çıkmayabilir.",
+  "Libretro Core": "Libretro Çekirdeği",
+  "License": "Lisans",
+  "Light (press at 50%)": "Hafif (%50'de basın)",
 @@ -862,23 +844,14 @@
   "Linear PCM": "Linear PCM",
   "List of Registered PS Vita Systems": "Kayıtlı PS Vita Sistemlerinin Listesi",
@@ -814,7 +822,7 @@ index 858e735ad3e..971b35de5d5 100644
   "Screen Timeout": "Ekran Zaman Aşımı",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "ScreenScraper Parolası",
-@@ -1265,8 +1206,7 @@
+@@ -1265,13 +1206,12 @@
   "Seam Follow Brightness": "Dikiş Takip Parlaklığı",
   "Search": "Ara",
   "Search Results": "Arama Sonuçları",
@@ -824,6 +832,12 @@ index 858e735ad3e..971b35de5d5 100644
   "Search the Internet": "İnternette Ara",
   "Search the Internet.": "İnternette arayın.",
   "Search:": "Ara:",
+  "Search: ": "Ara: ",
+- "Second parametric EQ b0 coefficient.": "İkinci parametrik EQ b0 katsayısı.",
++ "Second parametric EQ b0 coefficient. At 0 there may be no sound.": "İkinci parametrik EQ b0 katsayısı. 0 değerinde ses çıkmayabilir.",
+  "Second parametric EQ b1 coefficient.": "İkinci parametrik EQ b1 katsayısı.",
+  "Second parametric EQ b2 coefficient.": "İkinci parametrik EQ b2 katsayısı.",
+  "Second parametric EQ band.": "İkinci parametrik EQ bandı.",
 @@ -1284,6 +1224,7 @@
   "Secondary Home Package": "İkincil Ana Ekran Paketi",
   "Security": "Güvenlik",
@@ -3254,7 +3268,7 @@ index 858e735ad3e..971b35de5d5 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Cihaz bağlanmadı.\nCihazı kendi düğmesiyle açın ve yeniden Bağlan öğesini seçin.\nO zamandan beri eşleştirme moduna alındıysa buradan silip yeniden eşleştirin."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..901e1b2f7b0 100644
+index cfdda019e0b..72c7c2afc5d 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -1,4 +1,8 @@
@@ -3698,14 +3712,16 @@ index cfdda019e0b..901e1b2f7b0 100644
   "Fetch box art and background art for every enabled game system now.": "立即为每个已启用的游戏系统获取封面图和背景图。",
   "File": "文件",
   "File Explorer": "文件浏览器",
-@@ -599,6 +587,7 @@
+@@ -599,7 +587,8 @@
   "Film Date": "拍摄日期",
   "Filter Emulators": "筛选模拟器",
   "Filter Icons": "筛选图标",
+- "First parametric EQ b0 coefficient.": "第一个参数EQ的b0系数。",
 + "Finds the game's own pixels in what the emulator drew and keeps each one sharp. Off scales the picture smoothly.": "在模拟器绘制的画面中找出游戏本身的像素，并保持每个像素清晰。关闭时平滑缩放画面。",
-  "First parametric EQ b0 coefficient.": "第一个参数EQ的b0系数。",
++ "First parametric EQ b0 coefficient. At 0 there may be no sound.": "第一个参数EQ的b0系数。设为0时可能没有声音。",
   "First parametric EQ b1 coefficient.": "第一个参数EQ的b1系数。",
   "First parametric EQ b2 coefficient.": "第一个参数EQ的b2系数。",
+  "First parametric EQ band.": "第一个参数EQ频段。",
 @@ -620,15 +609,9 @@
   "Format Utility": "格式化实用程序",
   "Formats the system storage and restores the system software to its default settings.\n\nAll data on the hard disk will be deleted, and the system software will be reinstalled.\nDo you want to continue?": "格式化系统存储并将系统软件恢复为默认设置。\n\n硬盘上的所有数据将被删除，系统软件将被重新安装。\n您要继续吗？",
@@ -3857,7 +3873,7 @@ index cfdda019e0b..901e1b2f7b0 100644
   "LED Brightness": "LED亮度",
   "LED Colour": "LED颜色",
   "Language": "语言",
-@@ -858,8 +829,6 @@
+@@ -858,12 +829,10 @@
   "Launch Type": "启动类型",
   "Launch args (am tokens)": "启动参数(am token)",
   "Layer": "图层",
@@ -3865,7 +3881,13 @@ index cfdda019e0b..901e1b2f7b0 100644
 - "Leaderboards": "排行榜",
   "Left Colour": "左侧颜色",
   "Length": "时长",
-  "Level at which the bass limiter engages.": "低音限制器启动的电平。",
+- "Level at which the bass limiter engages.": "低音限制器启动的电平。",
+- "Level at which the midrange protector engages.": "中频保护器启动的电平。",
++ "Level at which the bass limiter engages. At 0 there may be almost no sound.": "低音限制器启动的电平。设为0时可能几乎没有声音。",
++ "Level at which the midrange protector engages. At 0 there may be almost no sound.": "中频保护器启动的电平。设为0时可能几乎没有声音。",
+  "Libretro Core": "Libretro核心",
+  "License": "许可证",
+  "Light (press at 50%)": "轻(在50%时按下)",
 @@ -875,23 +844,14 @@
   "Linear PCM": "Linear PCM",
   "List of Registered PS Vita Systems": "已注册PS Vita系统列表",
@@ -4091,7 +4113,7 @@ index cfdda019e0b..901e1b2f7b0 100644
   "Screen Timeout": "屏幕超时",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "ScreenScraper密码",
-@@ -1278,8 +1206,7 @@
+@@ -1278,13 +1206,12 @@
   "Seam Follow Brightness": "接缝跟随亮度",
   "Search": "搜索",
   "Search Results": "搜索结果",
@@ -4101,6 +4123,12 @@ index cfdda019e0b..901e1b2f7b0 100644
   "Search the Internet": "搜索互联网",
   "Search the Internet.": "搜索互联网。",
   "Search:": "搜索:",
+  "Search: ": "搜索: ",
+- "Second parametric EQ b0 coefficient.": "第二个参数EQ的b0系数。",
++ "Second parametric EQ b0 coefficient. At 0 there may be no sound.": "第二个参数EQ的b0系数。设为0时可能没有声音。",
+  "Second parametric EQ b1 coefficient.": "第二个参数EQ的b1系数。",
+  "Second parametric EQ b2 coefficient.": "第二个参数EQ的b2系数。",
+  "Second parametric EQ band.": "第二个参数EQ频段。",
 @@ -1297,6 +1224,7 @@
   "Secondary Home Package": "副屏主页应用包",
   "Security": "安全",
@@ -6542,7 +6570,7 @@ index cfdda019e0b..901e1b2f7b0 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "设备未连接。\n请用设备自身的按钮将其打开，然后再次选择“连接”。\n如果设备此后进入过配对模式，请在此处将其删除并重新配对。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..f61272de220 100644
+index dfca5685285..0037f085e0c 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -1,4 +1,8 @@
@@ -6986,14 +7014,16 @@ index dfca5685285..f61272de220 100644
   "Fetch box art and background art for every enabled game system now.": "立即為所有已啟用的遊戲系統擷取封面圖與背景圖。",
   "File": "檔案",
   "File Explorer": "檔案總管",
-@@ -599,6 +587,7 @@
+@@ -599,7 +587,8 @@
   "Film Date": "拍攝日期",
   "Filter Emulators": "篩選模擬器",
   "Filter Icons": "篩選圖示",
+- "First parametric EQ b0 coefficient.": "第一個參數式 EQ 的 b0 係數。",
 + "Finds the game's own pixels in what the emulator drew and keeps each one sharp. Off scales the picture smoothly.": "在模擬器繪製的畫面中找出遊戲本身的像素，並保持每個像素清晰。關閉時平滑縮放畫面。",
-  "First parametric EQ b0 coefficient.": "第一個參數式 EQ 的 b0 係數。",
++ "First parametric EQ b0 coefficient. At 0 there may be no sound.": "第一個參數式 EQ 的 b0 係數。設為 0 時可能沒有聲音。",
   "First parametric EQ b1 coefficient.": "第一個參數式 EQ 的 b1 係數。",
   "First parametric EQ b2 coefficient.": "第一個參數式 EQ 的 b2 係數。",
+  "First parametric EQ band.": "第一個參數式 EQ 頻帶。",
 @@ -620,15 +609,9 @@
   "Format Utility": "格式化工具",
   "Formats the system storage and restores the system software to its default settings.\n\nAll data on the hard disk will be deleted, and the system software will be reinstalled.\nDo you want to continue?": "格式化系統儲存空間並將系統軟體還原為預設設定。\n\n硬碟上的所有資料將被刪除，系統軟體將重新安裝。\n您要繼續嗎？",
@@ -7145,7 +7175,7 @@ index dfca5685285..f61272de220 100644
   "LED Brightness": "LED 亮度",
   "LED Colour": "LED 顏色",
   "Language": "語言",
-@@ -858,8 +829,6 @@
+@@ -858,12 +829,10 @@
   "Launch Type": "啟動類型",
   "Launch args (am tokens)": "啟動引數（am 代碼）",
   "Layer": "圖層",
@@ -7153,7 +7183,13 @@ index dfca5685285..f61272de220 100644
 - "Leaderboards": "排行榜",
   "Left Colour": "左側顏色",
   "Length": "長度",
-  "Level at which the bass limiter engages.": "低音限幅器啟動的電平。",
+- "Level at which the bass limiter engages.": "低音限幅器啟動的電平。",
+- "Level at which the midrange protector engages.": "中頻保護器啟動的電平。",
++ "Level at which the bass limiter engages. At 0 there may be almost no sound.": "低音限幅器啟動的電平。設為 0 時可能幾乎沒有聲音。",
++ "Level at which the midrange protector engages. At 0 there may be almost no sound.": "中頻保護器啟動的電平。設為 0 時可能幾乎沒有聲音。",
+  "Libretro Core": "Libretro 核心",
+  "License": "授權",
+  "Light (press at 50%)": "輕（在 50% 按下）",
 @@ -875,23 +844,14 @@
   "Linear PCM": "Linear PCM",
   "List of Registered PS Vita Systems": "已註冊 PS Vita 系統的清單",
@@ -7379,7 +7415,7 @@ index dfca5685285..f61272de220 100644
   "Screen Timeout": "螢幕逾時",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "ScreenScraper 密碼",
-@@ -1278,8 +1206,7 @@
+@@ -1278,13 +1206,12 @@
   "Seam Follow Brightness": "接縫跟隨亮度",
   "Search": "搜尋",
   "Search Results": "搜尋結果",
@@ -7389,6 +7425,12 @@ index dfca5685285..f61272de220 100644
   "Search the Internet": "搜尋網際網路",
   "Search the Internet.": "搜尋網際網路。",
   "Search:": "搜尋：",
+  "Search: ": "搜尋： ",
+- "Second parametric EQ b0 coefficient.": "第二個參數式 EQ 的 b0 係數。",
++ "Second parametric EQ b0 coefficient. At 0 there may be no sound.": "第二個參數式 EQ 的 b0 係數。設為 0 時可能沒有聲音。",
+  "Second parametric EQ b1 coefficient.": "第二個參數式 EQ 的 b1 係數。",
+  "Second parametric EQ b2 coefficient.": "第二個參數式 EQ 的 b2 係數。",
+  "Second parametric EQ band.": "第二個參數式 EQ 頻帶。",
 @@ -1297,6 +1224,7 @@
   "Secondary Home Package": "次要顯示器主畫面套件",
   "Security": "安全性",

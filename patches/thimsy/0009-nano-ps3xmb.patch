@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..7defd2e5a34 100644
+index fabc43cd0d8..6d646fe7d86 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -1,4 +1,8 @@
@@ -441,14 +441,16 @@ index fabc43cd0d8..7defd2e5a34 100644
   "Fetch box art and background art for every enabled game system now.": "Recupera ora le copertine e le immagini di sfondo per ogni sistema di gioco abilitato.",
   "File": "File",
   "File Explorer": "Esplora file",
-@@ -597,6 +587,7 @@
+@@ -597,7 +587,8 @@
   "Film Date": "Data del film",
   "Filter Emulators": "Filtra emulatori",
   "Filter Icons": "Filtra icone",
+- "First parametric EQ b0 coefficient.": "Coefficiente b0 della prima EQ parametrica.",
 + "Finds the game's own pixels in what the emulator drew and keeps each one sharp. Off scales the picture smoothly.": "Trova i pixel propri del gioco in ciò che l'emulatore ha disegnato e mantiene nitido ciascuno. Off ridimensiona l'immagine in modo morbido.",
-  "First parametric EQ b0 coefficient.": "Coefficiente b0 della prima EQ parametrica.",
++ "First parametric EQ b0 coefficient. At 0 there may be no sound.": "Coefficiente b0 della prima EQ parametrica. A 0 potrebbe non sentirsi alcun suono.",
   "First parametric EQ b1 coefficient.": "Coefficiente b1 della prima EQ parametrica.",
   "First parametric EQ b2 coefficient.": "Coefficiente b2 della prima EQ parametrica.",
+  "First parametric EQ band.": "Prima banda EQ parametrica.",
 @@ -618,15 +609,9 @@
   "Format Utility": "Utilità di formattazione",
   "Formats the system storage and restores the system software to its default settings.\n\nAll data on the hard disk will be deleted, and the system software will be reinstalled.\nDo you want to continue?": "Formatta la memoria di sistema e ripristina il software di sistema alle impostazioni predefinite.\n\nTutti i dati sul disco rigido verranno eliminati e il software di sistema verrà reinstallato.\nDesideri continuare?",
@@ -594,7 +596,7 @@ index fabc43cd0d8..7defd2e5a34 100644
   "LED Brightness": "Luminosità LED",
   "LED Colour": "Colore LED",
   "Language": "Lingua",
-@@ -851,8 +829,6 @@
+@@ -851,12 +829,10 @@
   "Launch Type": "Tipo di avvio",
   "Launch args (am tokens)": "Argomenti di avvio (token am)",
   "Layer": "Livello",
@@ -602,7 +604,13 @@ index fabc43cd0d8..7defd2e5a34 100644
 - "Leaderboards": "Classifiche",
   "Left Colour": "Colore sinistro",
   "Length": "Durata",
-  "Level at which the bass limiter engages.": "Livello al quale si attiva il limitatore di bassi.",
+- "Level at which the bass limiter engages.": "Livello al quale si attiva il limitatore di bassi.",
+- "Level at which the midrange protector engages.": "Livello al quale si attiva la protezione dei medi.",
++ "Level at which the bass limiter engages. At 0 there may be almost no sound.": "Livello al quale si attiva il limitatore di bassi. A 0 potrebbe non sentirsi quasi alcun suono.",
++ "Level at which the midrange protector engages. At 0 there may be almost no sound.": "Livello al quale si attiva la protezione dei medi. A 0 potrebbe non sentirsi quasi alcun suono.",
+  "Libretro Core": "Core Libretro",
+  "License": "Licenza",
+  "Light (press at 50%)": "Leggera (pressione al 50%)",
 @@ -868,23 +844,14 @@
   "Linear PCM": "Linear PCM",
   "List of Registered PS Vita Systems": "Elenco dei sistemi PS Vita registrati",
@@ -828,7 +836,7 @@ index fabc43cd0d8..7defd2e5a34 100644
   "Screen Timeout": "Timeout schermo",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "Password ScreenScraper",
-@@ -1271,8 +1206,7 @@
+@@ -1271,13 +1206,12 @@
   "Seam Follow Brightness": "Giunzione segue luminosità",
   "Search": "Ricerca",
   "Search Results": "Risultati della ricerca",
@@ -838,6 +846,12 @@ index fabc43cd0d8..7defd2e5a34 100644
   "Search the Internet": "Cerca su Internet",
   "Search the Internet.": "Cerca su Internet.",
   "Search:": "Ricerca:",
+  "Search: ": "Ricerca: ",
+- "Second parametric EQ b0 coefficient.": "Coefficiente b0 della seconda EQ parametrica.",
++ "Second parametric EQ b0 coefficient. At 0 there may be no sound.": "Coefficiente b0 della seconda EQ parametrica. A 0 potrebbe non sentirsi alcun suono.",
+  "Second parametric EQ b1 coefficient.": "Coefficiente b1 della seconda EQ parametrica.",
+  "Second parametric EQ b2 coefficient.": "Coefficiente b2 della seconda EQ parametrica.",
+  "Second parametric EQ band.": "Seconda banda EQ parametrica.",
 @@ -1290,6 +1224,7 @@
   "Secondary Home Package": "Pacchetto home secondario",
   "Security": "Sicurezza",
@@ -3274,7 +3288,7 @@ index fabc43cd0d8..7defd2e5a34 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Il dispositivo non si è connesso.\nAccendilo con il suo pulsante e seleziona di nuovo Connetti.\nSe nel frattempo è stato messo in modalità di associazione, eliminalo qui e associalo di nuovo."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..9aeee72317a 100644
+index 727476b8ab2..d91aa63ed4b 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -1,4 +1,8 @@
@@ -3705,14 +3719,16 @@ index 727476b8ab2..9aeee72317a 100644
   "Fetch box art and background art for every enabled game system now.": "有効なすべてのゲームシステムのボックスアートと背景アートを今すぐ取得します。",
   "File": "ファイル",
   "File Explorer": "ファイルエクスプローラー",
-@@ -594,6 +587,7 @@
+@@ -594,7 +587,8 @@
   "Film Date": "公開日",
   "Filter Emulators": "エミュレーターをフィルター",
   "Filter Icons": "アイコンをフィルター",
+- "First parametric EQ b0 coefficient.": "1 番目のパラメトリック EQ の b0 係数。",
 + "Finds the game's own pixels in what the emulator drew and keeps each one sharp. Off scales the picture smoothly.": "エミュレーターが描いた画像からゲーム本来のピクセルを見つけ、一つひとつをくっきり保ちます。オフでは画像をなめらかに拡大します。",
-  "First parametric EQ b0 coefficient.": "1 番目のパラメトリック EQ の b0 係数。",
++ "First parametric EQ b0 coefficient. At 0 there may be no sound.": "1 番目のパラメトリック EQ の b0 係数。0 にすると音が出なくなることがあります。",
   "First parametric EQ b1 coefficient.": "1 番目のパラメトリック EQ の b1 係数。",
   "First parametric EQ b2 coefficient.": "1 番目のパラメトリック EQ の b2 係数。",
+  "First parametric EQ band.": "1 番目のパラメトリック EQ バンド。",
 @@ -615,15 +609,9 @@
   "Format Utility": "フォーマットユーティリティ",
   "Formats the system storage and restores the system software to its default settings.\n\nAll data on the hard disk will be deleted, and the system software will be reinstalled.\nDo you want to continue?": "システムストレージをフォーマットし、システムソフトウェアをデフォルト設定に復元します。\n\nハードディスク上のすべてのデータが削除され、システムソフトウェアが再インストールされます。\n続行しますか?",
@@ -3855,7 +3871,7 @@ index 727476b8ab2..9aeee72317a 100644
   "LED Brightness": "LED 輝度",
   "LED Colour": "LED カラー",
   "Language": "言語",
-@@ -845,8 +829,6 @@
+@@ -845,12 +829,10 @@
   "Launch Type": "起動タイプ",
   "Launch args (am tokens)": "起動引数(am トークン)",
   "Layer": "レイヤー",
@@ -3863,7 +3879,13 @@ index 727476b8ab2..9aeee72317a 100644
 - "Leaderboards": "リーダーボード",
   "Left Colour": "左のカラー",
   "Length": "長さ",
-  "Level at which the bass limiter engages.": "低音リミッターが作動するレベル。",
+- "Level at which the bass limiter engages.": "低音リミッターが作動するレベル。",
+- "Level at which the midrange protector engages.": "中音プロテクターが作動するレベル。",
++ "Level at which the bass limiter engages. At 0 there may be almost no sound.": "低音リミッターが作動するレベル。0 にすると音がほとんど出なくなることがあります。",
++ "Level at which the midrange protector engages. At 0 there may be almost no sound.": "中音プロテクターが作動するレベル。0 にすると音がほとんど出なくなることがあります。",
+  "Libretro Core": "Libretro コア",
+  "License": "ライセンス",
+  "Light (press at 50%)": "軽い (50% で反応)",
 @@ -862,23 +844,14 @@
   "Linear PCM": "リニアPCM",
   "List of Registered PS Vita Systems": "登録された PS Vita システムのリスト",
@@ -4089,7 +4111,7 @@ index 727476b8ab2..9aeee72317a 100644
   "Screen Timeout": "スクリーンタイムアウト",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "ScreenScraper パスワード",
-@@ -1265,8 +1206,7 @@
+@@ -1265,13 +1206,12 @@
   "Seam Follow Brightness": "シーム輝度追従",
   "Search": "検索",
   "Search Results": "検索結果",
@@ -4099,6 +4121,12 @@ index 727476b8ab2..9aeee72317a 100644
   "Search the Internet": "インターネットで検索",
   "Search the Internet.": "インターネットを検索します。",
   "Search:": "検索:",
+  "Search: ": "検索: ",
+- "Second parametric EQ b0 coefficient.": "2 番目のパラメトリック EQ の b0 係数。",
++ "Second parametric EQ b0 coefficient. At 0 there may be no sound.": "2 番目のパラメトリック EQ の b0 係数。0 にすると音が出なくなることがあります。",
+  "Second parametric EQ b1 coefficient.": "2 番目のパラメトリック EQ の b1 係数。",
+  "Second parametric EQ b2 coefficient.": "2 番目のパラメトリック EQ の b2 係数。",
+  "Second parametric EQ band.": "2 番目のパラメトリック EQ バンド。",
 @@ -1284,6 +1224,7 @@
   "Secondary Home Package": "セカンダリホームパッケージ",
   "Security": "セキュリティ",
@@ -6529,7 +6557,7 @@ index 727476b8ab2..9aeee72317a 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "デバイスは接続されませんでした。\nデバイス本体のボタンで電源を入れて、もう一度「接続」を選択してください。\nその後ペアリングモードにした場合は、ここで削除してからもう一度ペアリングしてください。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..c6ea6aedf5e 100644
+index 88e9a1716f1..ee0ea407c49 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -1,4 +1,8 @@
@@ -6960,14 +6988,16 @@ index 88e9a1716f1..c6ea6aedf5e 100644
   "Fetch box art and background art for every enabled game system now.": "지금 활성화된 모든 게임 시스템의 박스 아트와 배경 아트를 가져옵니다.",
   "File": "파일",
   "File Explorer": "파일 탐색기",
-@@ -594,6 +587,7 @@
+@@ -594,7 +587,8 @@
   "Film Date": "촬영 날짜",
   "Filter Emulators": "에뮬레이터 필터",
   "Filter Icons": "아이콘 필터",
+- "First parametric EQ b0 coefficient.": "첫 번째 파라메트릭 EQ b0 계수입니다.",
 + "Finds the game's own pixels in what the emulator drew and keeps each one sharp. Off scales the picture smoothly.": "에뮬레이터가 그린 화면에서 게임 고유의 픽셀을 찾아 각 픽셀을 선명하게 유지합니다. 끄면 화면을 부드럽게 확대합니다.",
-  "First parametric EQ b0 coefficient.": "첫 번째 파라메트릭 EQ b0 계수입니다.",
++ "First parametric EQ b0 coefficient. At 0 there may be no sound.": "첫 번째 파라메트릭 EQ b0 계수입니다. 0이면 소리가 나지 않을 수 있습니다.",
   "First parametric EQ b1 coefficient.": "첫 번째 파라메트릭 EQ b1 계수입니다.",
   "First parametric EQ b2 coefficient.": "첫 번째 파라메트릭 EQ b2 계수입니다.",
+  "First parametric EQ band.": "첫 번째 파라메트릭 EQ 대역입니다.",
 @@ -615,15 +609,9 @@
   "Format Utility": "포맷 유틸리티",
   "Formats the system storage and restores the system software to its default settings.\n\nAll data on the hard disk will be deleted, and the system software will be reinstalled.\nDo you want to continue?": "시스템 저장소를 포맷하고 시스템 소프트웨어를 기본 설정으로 복원합니다.\n\n하드 디스크의 모든 데이터가 삭제되고 시스템 소프트웨어가 다시 설치됩니다.\n계속하시겠습니까?",
@@ -7110,7 +7140,7 @@ index 88e9a1716f1..c6ea6aedf5e 100644
   "LED Brightness": "LED 밝기",
   "LED Colour": "LED 색상",
   "Language": "언어",
-@@ -845,8 +829,6 @@
+@@ -845,12 +829,10 @@
   "Launch Type": "시작 유형",
   "Launch args (am tokens)": "시작 인자 (am 토큰)",
   "Layer": "레이어",
@@ -7118,7 +7148,13 @@ index 88e9a1716f1..c6ea6aedf5e 100644
 - "Leaderboards": "리더보드",
   "Left Colour": "왼쪽 색상",
   "Length": "길이",
-  "Level at which the bass limiter engages.": "베이스 리미터가 작동하는 레벨입니다.",
+- "Level at which the bass limiter engages.": "베이스 리미터가 작동하는 레벨입니다.",
+- "Level at which the midrange protector engages.": "중역 보호기가 작동하는 레벨입니다.",
++ "Level at which the bass limiter engages. At 0 there may be almost no sound.": "베이스 리미터가 작동하는 레벨입니다. 0이면 소리가 거의 나지 않을 수 있습니다.",
++ "Level at which the midrange protector engages. At 0 there may be almost no sound.": "중역 보호기가 작동하는 레벨입니다. 0이면 소리가 거의 나지 않을 수 있습니다.",
+  "Libretro Core": "Libretro 코어",
+  "License": "라이선스",
+  "Light (press at 50%)": "가볍게 (50%에서 눌림)",
 @@ -862,23 +844,14 @@
   "Linear PCM": "Linear PCM",
   "List of Registered PS Vita Systems": "등록된 PS Vita 시스템 목록",
@@ -7344,7 +7380,7 @@ index 88e9a1716f1..c6ea6aedf5e 100644
   "Screen Timeout": "화면 시간 제한",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "ScreenScraper 비밀번호",
-@@ -1265,8 +1206,7 @@
+@@ -1265,13 +1206,12 @@
   "Seam Follow Brightness": "이음매 추적 밝기",
   "Search": "검색",
   "Search Results": "검색 결과",
@@ -7354,6 +7390,12 @@ index 88e9a1716f1..c6ea6aedf5e 100644
   "Search the Internet": "인터넷 검색",
   "Search the Internet.": "인터넷을 검색하세요.",
   "Search:": "검색:",
+  "Search: ": "검색: ",
+- "Second parametric EQ b0 coefficient.": "두 번째 파라메트릭 EQ b0 계수입니다.",
++ "Second parametric EQ b0 coefficient. At 0 there may be no sound.": "두 번째 파라메트릭 EQ b0 계수입니다. 0이면 소리가 나지 않을 수 있습니다.",
+  "Second parametric EQ b1 coefficient.": "두 번째 파라메트릭 EQ b1 계수입니다.",
+  "Second parametric EQ b2 coefficient.": "두 번째 파라메트릭 EQ b2 계수입니다.",
+  "Second parametric EQ band.": "두 번째 파라메트릭 EQ 대역입니다.",
 @@ -1284,6 +1224,7 @@
   "Secondary Home Package": "보조 홈 패키지",
   "Security": "보안",
@@ -9785,7 +9827,7 @@ index 88e9a1716f1..c6ea6aedf5e 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..1a47aa499e4
+index 00000000000..814352a146d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 @@ -0,0 +1,3896 @@
@@ -10722,7 +10764,7 @@ index 00000000000..1a47aa499e4
 + "Fine-tunes the red, green and blue levels of the panel.": "Finjusterer rød-, grønn- og blånivåene i panelet.",
 + "Fire": "Ild",
 + "Fireflies": "Ildfluer",
-+ "First parametric EQ b0 coefficient.": "Første parametriske EQ b0-koeffisient.",
++ "First parametric EQ b0 coefficient. At 0 there may be no sound.": "Første parametriske EQ b0-koeffisient. Ved 0 kan det hende at det ikke er lyd.",
 + "First parametric EQ b1 coefficient.": "Første parametriske EQ b1-koeffisient.",
 + "First parametric EQ b2 coefficient.": "Første parametriske EQ b2-koeffisient.",
 + "First parametric EQ band.": "Første parametriske EQ-bånd.",
@@ -11013,8 +11055,8 @@ index 00000000000..1a47aa499e4
 + "Length": "Lengde",
 + "Lens focal length": "Linsens brennvidde",
 + "Let's get your device set up": "La oss gjøre enheten klar",
-+ "Level at which the bass limiter engages.": "Nivået der bassbegrenseren slår inn.",
-+ "Level at which the midrange protector engages.": "Nivået der midtregisterbeskytteren slår inn.",
++ "Level at which the bass limiter engages. At 0 there may be almost no sound.": "Nivået der bassbegrenseren slår inn. Ved 0 kan det hende at det nesten ikke er lyd.",
++ "Level at which the midrange protector engages. At 0 there may be almost no sound.": "Nivået der midtregisterbeskytteren slår inn. Ved 0 kan det hende at det nesten ikke er lyd.",
 + "Libretro Core": "Libretro-kjerne",
 + "Lid": "Lokk",
 + "Light (press at 50%)": "Lett (trykk ved 50 %)",
@@ -11649,7 +11691,7 @@ index 00000000000..1a47aa499e4
 + "Searches your ROM folders again and rebuilds the game list. Games you have deleted are removed, including from Recently Played.": "Søker gjennom ROM-mappene dine på nytt og bygger spillisten på nytt. Spill du har slettet fjernes, også fra Nylig spilt.",
 + "Searching for networks...": "Søker etter nettverk ...",
 + "Searching...": "Søker ...",
-+ "Second parametric EQ b0 coefficient.": "Andre parametriske EQ b0-koeffisient.",
++ "Second parametric EQ b0 coefficient. At 0 there may be no sound.": "Andre parametriske EQ b0-koeffisient. Ved 0 kan det hende at det ikke er lyd.",
 + "Second parametric EQ b1 coefficient.": "Andre parametriske EQ b1-koeffisient.",
 + "Second parametric EQ b2 coefficient.": "Andre parametriske EQ b2-koeffisient.",
 + "Second parametric EQ band.": "Andre parametriske EQ-bånd.",
@@ -13686,7 +13728,7 @@ index 00000000000..1a47aa499e4
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheten koblet seg ikke til.\nSlå den på med dens egen knapp, og velg Koble til på nytt.\nHvis den har vært i paringsmodus siden, sletter du den her og parer den på nytt."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..09b490d6f52 100644
+index 4b29a41811b..30fc93fbadf 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -1,4 +1,8 @@
@@ -14117,14 +14159,16 @@ index 4b29a41811b..09b490d6f52 100644
   "Fetch box art and background art for every enabled game system now.": "Haal nu hoesafbeeldingen en achtergrondafbeeldingen op voor elk ingeschakeld gamesysteem.",
   "File": "Bestand",
   "File Explorer": "Bestandsverkenner",
-@@ -594,6 +587,7 @@
+@@ -594,7 +587,8 @@
   "Film Date": "Filmdatum",
   "Filter Emulators": "Emulators filteren",
   "Filter Icons": "Pictogrammen filteren",
+- "First parametric EQ b0 coefficient.": "b0-coëfficiënt van de eerste parametrische EQ.",
 + "Finds the game's own pixels in what the emulator drew and keeps each one sharp. Off scales the picture smoothly.": "Vindt de eigen pixels van de game in wat de emulator tekende en houdt elke pixel scherp. Uit schaalt het beeld vloeiend.",
-  "First parametric EQ b0 coefficient.": "b0-coëfficiënt van de eerste parametrische EQ.",
++ "First parametric EQ b0 coefficient. At 0 there may be no sound.": "b0-coëfficiënt van de eerste parametrische EQ. Bij 0 is er mogelijk geen geluid.",
   "First parametric EQ b1 coefficient.": "b1-coëfficiënt van de eerste parametrische EQ.",
   "First parametric EQ b2 coefficient.": "b2-coëfficiënt van de eerste parametrische EQ.",
+  "First parametric EQ band.": "Eerste parametrische EQ-band.",
 @@ -615,15 +609,9 @@
   "Format Utility": "Formatteerprogramma",
   "Formats the system storage and restores the system software to its default settings.\n\nAll data on the hard disk will be deleted, and the system software will be reinstalled.\nDo you want to continue?": "Formatteert het systeemgeheugen en herstelt de systeemsoftware naar de standaardinstellingen.\n\nAlle gegevens op de harde schijf worden verwijderd en de systeemsoftware wordt opnieuw geïnstalleerd.\nWilt u doorgaan?",
@@ -14267,7 +14311,7 @@ index 4b29a41811b..09b490d6f52 100644
   "LED Brightness": "LED-helderheid",
   "LED Colour": "LED-kleur",
   "Language": "Taal",
-@@ -845,8 +829,6 @@
+@@ -845,12 +829,10 @@
   "Launch Type": "Starttype",
   "Launch args (am tokens)": "Startargumenten (am tokens)",
   "Layer": "Laag",
@@ -14275,7 +14319,13 @@ index 4b29a41811b..09b490d6f52 100644
 - "Leaderboards": "Ranglijsten",
   "Left Colour": "Linkerkleur",
   "Length": "Lengte",
-  "Level at which the bass limiter engages.": "Niveau waarop de Basbegrenzer inschakelt.",
+- "Level at which the bass limiter engages.": "Niveau waarop de Basbegrenzer inschakelt.",
+- "Level at which the midrange protector engages.": "Niveau waarop de Mid-beschermer inschakelt.",
++ "Level at which the bass limiter engages. At 0 there may be almost no sound.": "Niveau waarop de Basbegrenzer inschakelt. Bij 0 is er mogelijk bijna geen geluid.",
++ "Level at which the midrange protector engages. At 0 there may be almost no sound.": "Niveau waarop de Mid-beschermer inschakelt. Bij 0 is er mogelijk bijna geen geluid.",
+  "Libretro Core": "Libretro Core",
+  "License": "Licentie",
+  "Light (press at 50%)": "Licht (indrukken bij 50%)",
 @@ -862,23 +844,14 @@
   "Linear PCM": "Linear PCM",
   "List of Registered PS Vita Systems": "Lijst met geregistreerde PS Vita-systemen",
@@ -14501,7 +14551,7 @@ index 4b29a41811b..09b490d6f52 100644
   "Screen Timeout": "Time-out scherm",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "ScreenScraper-wachtwoord",
-@@ -1265,8 +1206,7 @@
+@@ -1265,13 +1206,12 @@
   "Seam Follow Brightness": "Naad-volghelderheid",
   "Search": "Zoeken",
   "Search Results": "Zoekresultaten",
@@ -14511,6 +14561,12 @@ index 4b29a41811b..09b490d6f52 100644
   "Search the Internet": "Op internet zoeken",
   "Search the Internet.": "Doorzoek het internet.",
   "Search:": "Zoeken:",
+  "Search: ": "Zoeken: ",
+- "Second parametric EQ b0 coefficient.": "b0-coëfficiënt van de tweede parametrische EQ.",
++ "Second parametric EQ b0 coefficient. At 0 there may be no sound.": "b0-coëfficiënt van de tweede parametrische EQ. Bij 0 is er mogelijk geen geluid.",
+  "Second parametric EQ b1 coefficient.": "b1-coëfficiënt van de tweede parametrische EQ.",
+  "Second parametric EQ b2 coefficient.": "b2-coëfficiënt van de tweede parametrische EQ.",
+  "Second parametric EQ band.": "Tweede parametrische EQ-band.",
 @@ -1284,6 +1224,7 @@
   "Secondary Home Package": "Secundair startpakket",
   "Security": "Beveiliging",
@@ -16941,7 +16997,7 @@ index 4b29a41811b..09b490d6f52 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Het apparaat heeft geen verbinding gemaakt.\nZet het aan met de eigen knop en selecteer opnieuw Verbinden.\nAls het intussen in de koppelingsmodus is gezet, verwijder het dan hier en koppel het opnieuw."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..ed08f86c66f 100644
+index 15afaff1086..6e06e5a919e 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -1,4 +1,8 @@
@@ -17372,14 +17428,16 @@ index 15afaff1086..ed08f86c66f 100644
   "Fetch box art and background art for every enabled game system now.": "Pobierz teraz okładki i grafiki tła dla każdego włączonego systemu gier.",
   "File": "Plik",
   "File Explorer": "Eksplorator plików",
-@@ -594,6 +587,7 @@
+@@ -594,7 +587,8 @@
   "Film Date": "Data filmu",
   "Filter Emulators": "Filtruj emulatory",
   "Filter Icons": "Filtruj ikony",
+- "First parametric EQ b0 coefficient.": "Współczynnik b0 pierwszego korektora parametrycznego.",
 + "Finds the game's own pixels in what the emulator drew and keeps each one sharp. Off scales the picture smoothly.": "Znajduje własne piksele gry w tym, co narysował emulator, i utrzymuje każdy z nich ostry. Wyłącz skaluje obraz płynnie.",
-  "First parametric EQ b0 coefficient.": "Współczynnik b0 pierwszego korektora parametrycznego.",
++ "First parametric EQ b0 coefficient. At 0 there may be no sound.": "Współczynnik b0 pierwszego korektora parametrycznego. Przy 0 dźwięk może być niesłyszalny.",
   "First parametric EQ b1 coefficient.": "Współczynnik b1 pierwszego korektora parametrycznego.",
   "First parametric EQ b2 coefficient.": "Współczynnik b2 pierwszego korektora parametrycznego.",
+  "First parametric EQ band.": "Pierwsze pasmo korektora parametrycznego.",
 @@ -615,15 +609,9 @@
   "Format Utility": "Narzędzie formatowania",
   "Formats the system storage and restores the system software to its default settings.\n\nAll data on the hard disk will be deleted, and the system software will be reinstalled.\nDo you want to continue?": "Formatuje pamiec systemowa i przywraca oprogramowanie systemowe do ustawien domyslnych.\n\nWszystkie dane na dysku twardym zostana usuniete, a oprogramowanie systemowe zostanie ponownie zainstalowane.\nCzy chcesz kontynuowac?",
@@ -17522,7 +17580,7 @@ index 15afaff1086..ed08f86c66f 100644
   "LED Brightness": "Jasność LED",
   "LED Colour": "Kolor LED",
   "Language": "Język",
-@@ -845,8 +829,6 @@
+@@ -845,12 +829,10 @@
   "Launch Type": "Typ Uruchomienia",
   "Launch args (am tokens)": "Argumenty uruchomienia (tokeny am)",
   "Layer": "Warstwa",
@@ -17530,7 +17588,13 @@ index 15afaff1086..ed08f86c66f 100644
 - "Leaderboards": "Tabele wyników",
   "Left Colour": "Lewy kolor",
   "Length": "Długość",
-  "Level at which the bass limiter engages.": "Poziom, przy którym włącza się limiter basu.",
+- "Level at which the bass limiter engages.": "Poziom, przy którym włącza się limiter basu.",
+- "Level at which the midrange protector engages.": "Poziom, przy którym włącza się ochrona średnich tonów.",
++ "Level at which the bass limiter engages. At 0 there may be almost no sound.": "Poziom, przy którym włącza się limiter basu. Przy 0 dźwięk może być prawie niesłyszalny.",
++ "Level at which the midrange protector engages. At 0 there may be almost no sound.": "Poziom, przy którym włącza się ochrona średnich tonów. Przy 0 dźwięk może być prawie niesłyszalny.",
+  "Libretro Core": "Rdzen Libretro",
+  "License": "Licencja",
+  "Light (press at 50%)": "Lekki (naciśnięcie przy 50%)",
 @@ -862,23 +844,14 @@
   "Linear PCM": "Liniowy PCM",
   "List of Registered PS Vita Systems": "Lista Zarejestrowanych Systemow PS Vita",
@@ -17757,7 +17821,7 @@ index 15afaff1086..ed08f86c66f 100644
   "Screen Timeout": "Limit czasu ekranu",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "Hasło ScreenScraper",
-@@ -1265,8 +1206,7 @@
+@@ -1265,13 +1206,12 @@
   "Seam Follow Brightness": "Śledzenie jasności szwu",
   "Search": "Szukaj",
   "Search Results": "Wyniki wyszukiwania",
@@ -17767,6 +17831,12 @@ index 15afaff1086..ed08f86c66f 100644
   "Search the Internet": "Wyszukaj w Internecie",
   "Search the Internet.": "Wyszukaj w Internecie.",
   "Search:": "Szukaj:",
+  "Search: ": "Szukaj: ",
+- "Second parametric EQ b0 coefficient.": "Współczynnik b0 drugiego korektora parametrycznego.",
++ "Second parametric EQ b0 coefficient. At 0 there may be no sound.": "Współczynnik b0 drugiego korektora parametrycznego. Przy 0 dźwięk może być niesłyszalny.",
+  "Second parametric EQ b1 coefficient.": "Współczynnik b1 drugiego korektora parametrycznego.",
+  "Second parametric EQ b2 coefficient.": "Współczynnik b2 drugiego korektora parametrycznego.",
+  "Second parametric EQ band.": "Drugie pasmo korektora parametrycznego.",
 @@ -1284,6 +1224,7 @@
   "Secondary Home Package": "Pakiet startowy dodatkowego wyświetlacza",
   "Security": "Bezpieczenstwo",
@@ -20197,7 +20267,7 @@ index 15afaff1086..ed08f86c66f 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Urządzenie nie połączyło się.\nWłącz je jego własnym przyciskiem i ponownie wybierz Połącz.\nJeśli od tego czasu było w trybie parowania, usuń je tutaj i sparuj ponownie."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..4ef41b49cde 100644
+index 319c4a507b1..b3f26537933 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -1,4 +1,8 @@
@@ -20628,14 +20698,16 @@ index 319c4a507b1..4ef41b49cde 100644
   "Fetch box art and background art for every enabled game system now.": "Obtém agora as artes de capa e de fundo para cada sistema de jogos ativado.",
   "File": "Arquivo",
   "File Explorer": "Explorador de Arquivos",
-@@ -594,6 +587,7 @@
+@@ -594,7 +587,8 @@
   "Film Date": "Data do Filme",
   "Filter Emulators": "Filtrar Emuladores",
   "Filter Icons": "Filtrar Ícones",
+- "First parametric EQ b0 coefficient.": "Coeficiente b0 do primeiro EQ paramétrico.",
 + "Finds the game's own pixels in what the emulator drew and keeps each one sharp. Off scales the picture smoothly.": "Encontra os pixels do próprio jogo no que o emulador desenhou e mantém cada um nítido. Desligado redimensiona a imagem de forma suave.",
-  "First parametric EQ b0 coefficient.": "Coeficiente b0 do primeiro EQ paramétrico.",
++ "First parametric EQ b0 coefficient. At 0 there may be no sound.": "Coeficiente b0 do primeiro EQ paramétrico. Com 0, pode não haver som.",
   "First parametric EQ b1 coefficient.": "Coeficiente b1 do primeiro EQ paramétrico.",
   "First parametric EQ b2 coefficient.": "Coeficiente b2 do primeiro EQ paramétrico.",
+  "First parametric EQ band.": "Primeira banda do EQ paramétrico.",
 @@ -615,15 +609,9 @@
   "Format Utility": "Utilitário de Formatação",
   "Formats the system storage and restores the system software to its default settings.\n\nAll data on the hard disk will be deleted, and the system software will be reinstalled.\nDo you want to continue?": "Formata o armazenamento do sistema e restaura o software do sistema para suas configurações padrão.\n\nTodos os dados no disco rígido serão excluídos e o software do sistema será reinstalado.\nDeseja continuar?",
@@ -20778,7 +20850,7 @@ index 319c4a507b1..4ef41b49cde 100644
   "LED Brightness": "Brilho do LED",
   "LED Colour": "Cor do LED",
   "Language": "Idioma",
-@@ -845,8 +829,6 @@
+@@ -845,12 +829,10 @@
   "Launch Type": "Tipo de Lançamento",
   "Launch args (am tokens)": "Argumentos de lançamento (tokens am)",
   "Layer": "Camada",
@@ -20786,7 +20858,13 @@ index 319c4a507b1..4ef41b49cde 100644
 - "Leaderboards": "Quadros de Líderes",
   "Left Colour": "Cor Esquerda",
   "Length": "Duração",
-  "Level at which the bass limiter engages.": "Nível em que o limitador de graves é acionado.",
+- "Level at which the bass limiter engages.": "Nível em que o limitador de graves é acionado.",
+- "Level at which the midrange protector engages.": "Nível em que o protetor de médios é acionado.",
++ "Level at which the bass limiter engages. At 0 there may be almost no sound.": "Nível em que o limitador de graves é acionado. Com 0, pode não haver quase nenhum som.",
++ "Level at which the midrange protector engages. At 0 there may be almost no sound.": "Nível em que o protetor de médios é acionado. Com 0, pode não haver quase nenhum som.",
+  "Libretro Core": "Núcleo Libretro",
+  "License": "Licença",
+  "Light (press at 50%)": "Leve (pressionar a 50%)",
 @@ -862,23 +844,14 @@
   "Linear PCM": "Linear PCM",
   "List of Registered PS Vita Systems": "Lista de Sistemas PS Vita Registrados",
@@ -21012,7 +21090,7 @@ index 319c4a507b1..4ef41b49cde 100644
   "Screen Timeout": "Tempo Limite da Tela",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "Senha do ScreenScraper",
-@@ -1265,8 +1206,7 @@
+@@ -1265,13 +1206,12 @@
   "Seam Follow Brightness": "Brilho de acompanhamento da costura",
   "Search": "Buscar",
   "Search Results": "Resultados da Busca",
@@ -21022,6 +21100,12 @@ index 319c4a507b1..4ef41b49cde 100644
   "Search the Internet": "Pesquisar na Internet",
   "Search the Internet.": "Pesquisar a Internet.",
   "Search:": "Buscar:",
+  "Search: ": "Buscar: ",
+- "Second parametric EQ b0 coefficient.": "Coeficiente b0 do segundo EQ paramétrico.",
++ "Second parametric EQ b0 coefficient. At 0 there may be no sound.": "Coeficiente b0 do segundo EQ paramétrico. Com 0, pode não haver som.",
+  "Second parametric EQ b1 coefficient.": "Coeficiente b1 do segundo EQ paramétrico.",
+  "Second parametric EQ b2 coefficient.": "Coeficiente b2 do segundo EQ paramétrico.",
+  "Second parametric EQ band.": "Segunda banda do EQ paramétrico.",
 @@ -1284,6 +1224,7 @@
   "Secondary Home Package": "Pacote de início secundário",
   "Security": "Segurança",
@@ -23452,7 +23536,7 @@ index 319c4a507b1..4ef41b49cde 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "O dispositivo não se conectou.\nLigue-o com o próprio botão e selecione Conectar novamente.\nSe ele foi colocado em modo de pareamento desde então, exclua-o aqui e pareie-o novamente."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..3406b9076f4 100644
+index 82805fed7da..50da4650528 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -1,4 +1,8 @@
@@ -23883,14 +23967,16 @@ index 82805fed7da..3406b9076f4 100644
   "Fetch box art and background art for every enabled game system now.": "Загружает обложки и фоновые изображения для всех включённых игровых систем сейчас.",
   "File": "Файл",
   "File Explorer": "Проводник",
-@@ -594,6 +587,7 @@
+@@ -594,7 +587,8 @@
   "Film Date": "Дата фильма",
   "Filter Emulators": "Фильтровать эмуляторы",
   "Filter Icons": "Фильтровать значки",
+- "First parametric EQ b0 coefficient.": "Коэффициент b0 первого параметрического EQ.",
 + "Finds the game's own pixels in what the emulator drew and keeps each one sharp. Off scales the picture smoothly.": "Находит собственные пиксели игры в том, что нарисовал эмулятор, и сохраняет каждый из них чётким. Выключено масштабирует изображение плавно.",
-  "First parametric EQ b0 coefficient.": "Коэффициент b0 первого параметрического EQ.",
++ "First parametric EQ b0 coefficient. At 0 there may be no sound.": "Коэффициент b0 первого параметрического EQ. При 0 звука может не быть.",
   "First parametric EQ b1 coefficient.": "Коэффициент b1 первого параметрического EQ.",
   "First parametric EQ b2 coefficient.": "Коэффициент b2 первого параметрического EQ.",
+  "First parametric EQ band.": "Первая полоса параметрического EQ.",
 @@ -615,15 +609,9 @@
   "Format Utility": "Утилита форматирования",
   "Formats the system storage and restores the system software to its default settings.\n\nAll data on the hard disk will be deleted, and the system software will be reinstalled.\nDo you want to continue?": "Форматирует память системы и восстанавливает системное программное обеспечение до параметров по умолчанию.\n\nВсе данные на жестком диске будут удалены, и системное программное обеспечение будет переустановлено.\nВы хотите продолжить?",
@@ -24033,7 +24119,7 @@ index 82805fed7da..3406b9076f4 100644
   "LED Brightness": "Яркость LED",
   "LED Colour": "Цвет LED",
   "Language": "Язык",
-@@ -845,8 +829,6 @@
+@@ -845,12 +829,10 @@
   "Launch Type": "Тип запуска",
   "Launch args (am tokens)": "Аргументы запуска (токены am)",
   "Layer": "Слой",
@@ -24041,7 +24127,13 @@ index 82805fed7da..3406b9076f4 100644
 - "Leaderboards": "Таблицы лидеров",
   "Left Colour": "Левый цвет",
   "Length": "Длительность",
-  "Level at which the bass limiter engages.": "Уровень, при котором срабатывает лимитер баса.",
+- "Level at which the bass limiter engages.": "Уровень, при котором срабатывает лимитер баса.",
+- "Level at which the midrange protector engages.": "Уровень, при котором срабатывает защита средних.",
++ "Level at which the bass limiter engages. At 0 there may be almost no sound.": "Уровень, при котором срабатывает лимитер баса. При 0 звука может почти не быть.",
++ "Level at which the midrange protector engages. At 0 there may be almost no sound.": "Уровень, при котором срабатывает защита средних. При 0 звука может почти не быть.",
+  "Libretro Core": "Ядро Libretro",
+  "License": "Лицензия",
+  "Light (press at 50%)": "Лёгкая (нажатие на 50%)",
 @@ -862,23 +844,14 @@
   "Linear PCM": "Linear PCM",
   "List of Registered PS Vita Systems": "Список зарегистрированных систем PS Vita",
@@ -24267,7 +24359,7 @@ index 82805fed7da..3406b9076f4 100644
   "Screen Timeout": "Время ожидания экрана",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "Пароль ScreenScraper",
-@@ -1265,8 +1206,7 @@
+@@ -1265,13 +1206,12 @@
   "Seam Follow Brightness": "Яркость следования за швом",
   "Search": "Поиск",
   "Search Results": "Результаты поиска",
@@ -24277,6 +24369,12 @@ index 82805fed7da..3406b9076f4 100644
   "Search the Internet": "Искать в Интернете",
   "Search the Internet.": "Поиск в Интернете.",
   "Search:": "Поиск:",
+  "Search: ": "Поиск: ",
+- "Second parametric EQ b0 coefficient.": "Коэффициент b0 второго параметрического EQ.",
++ "Second parametric EQ b0 coefficient. At 0 there may be no sound.": "Коэффициент b0 второго параметрического EQ. При 0 звука может не быть.",
+  "Second parametric EQ b1 coefficient.": "Коэффициент b1 второго параметрического EQ.",
+  "Second parametric EQ b2 coefficient.": "Коэффициент b2 второго параметрического EQ.",
+  "Second parametric EQ band.": "Вторая полоса параметрического EQ.",
 @@ -1284,6 +1224,7 @@
   "Secondary Home Package": "Домашний пакет вторичного дисплея",
   "Security": "Безопасность",
@@ -26708,7 +26806,7 @@ index 82805fed7da..3406b9076f4 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..236aa078ce5
+index 00000000000..7f6b2274df3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 @@ -0,0 +1,3896 @@
@@ -27645,7 +27743,7 @@ index 00000000000..236aa078ce5
 + "Fine-tunes the red, green and blue levels of the panel.": "Finjusterar panelens röda, gröna och blå nivåer.",
 + "Fire": "Eld",
 + "Fireflies": "Eldflugor",
-+ "First parametric EQ b0 coefficient.": "Första parametriska EQ-koefficienten b0.",
++ "First parametric EQ b0 coefficient. At 0 there may be no sound.": "Första parametriska EQ-koefficienten b0. Vid 0 kanske inget ljud hörs.",
 + "First parametric EQ b1 coefficient.": "Första parametriska EQ-koefficienten b1.",
 + "First parametric EQ b2 coefficient.": "Första parametriska EQ-koefficienten b2.",
 + "First parametric EQ band.": "Första parametriska EQ-bandet.",
@@ -27936,8 +28034,8 @@ index 00000000000..236aa078ce5
 + "Length": "Längd",
 + "Lens focal length": "Objektivets brännvidd",
 + "Let's get your device set up": "Nu ställer vi in din enhet",
-+ "Level at which the bass limiter engages.": "Nivå där basbegränsaren aktiveras.",
-+ "Level at which the midrange protector engages.": "Nivå där mellanregisterskyddet aktiveras.",
++ "Level at which the bass limiter engages. At 0 there may be almost no sound.": "Nivå där basbegränsaren aktiveras. Vid 0 hörs kanske nästan inget ljud.",
++ "Level at which the midrange protector engages. At 0 there may be almost no sound.": "Nivå där mellanregisterskyddet aktiveras. Vid 0 hörs kanske nästan inget ljud.",
 + "Libretro Core": "Libretro-kärna",
 + "Lid": "Lock",
 + "Light (press at 50%)": "Lätt (tryck vid 50 %)",
@@ -28572,7 +28670,7 @@ index 00000000000..236aa078ce5
 + "Searches your ROM folders again and rebuilds the game list. Games you have deleted are removed, including from Recently Played.": "Söker igenom dina ROM-mappar igen och bygger om spellistan. Spel som du har tagit bort tas bort, även från Nyligen spelade.",
 + "Searching for networks...": "Söker efter nätverk...",
 + "Searching...": "Söker...",
-+ "Second parametric EQ b0 coefficient.": "Andra parametriska EQ-koefficienten b0.",
++ "Second parametric EQ b0 coefficient. At 0 there may be no sound.": "Andra parametriska EQ-koefficienten b0. Vid 0 kanske inget ljud hörs.",
 + "Second parametric EQ b1 coefficient.": "Andra parametriska EQ-koefficienten b1.",
 + "Second parametric EQ b2 coefficient.": "Andra parametriska EQ-koefficienten b2.",
 + "Second parametric EQ band.": "Andra parametriska EQ-bandet.",
@@ -30610,7 +30708,7 @@ index 00000000000..236aa078ce5
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..8d56f22196a
+index 00000000000..5df28ee0cf5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 @@ -0,0 +1,3896 @@
@@ -31547,7 +31645,7 @@ index 00000000000..8d56f22196a
 + "Fine-tunes the red, green and blue levels of the panel.": "ปรับระดับสีแดง เขียว และน้ำเงินของแผงอย่างละเอียด",
 + "Fire": "ไฟ",
 + "Fireflies": "หิ่งห้อย",
-+ "First parametric EQ b0 coefficient.": "สัมประสิทธิ์ b0 ของ EQ พาราเมตริกแถบแรก",
++ "First parametric EQ b0 coefficient. At 0 there may be no sound.": "สัมประสิทธิ์ b0 ของ EQ พาราเมตริกแถบแรก ที่ 0 อาจไม่มีเสียง",
 + "First parametric EQ b1 coefficient.": "สัมประสิทธิ์ b1 ของ EQ พาราเมตริกแถบแรก",
 + "First parametric EQ b2 coefficient.": "สัมประสิทธิ์ b2 ของ EQ พาราเมตริกแถบแรก",
 + "First parametric EQ band.": "EQ พาราเมตริกแถบแรก",
@@ -31838,8 +31936,8 @@ index 00000000000..8d56f22196a
 + "Length": "ความยาว",
 + "Lens focal length": "ความยาวโฟกัสเลนส์",
 + "Let's get your device set up": "มาตั้งค่าอุปกรณ์ของคุณกันเถอะ",
-+ "Level at which the bass limiter engages.": "ระดับที่ตัวจำกัดเบสเริ่มทำงาน",
-+ "Level at which the midrange protector engages.": "ระดับที่ตัวป้องกันมิดเรนจ์เริ่มทำงาน",
++ "Level at which the bass limiter engages. At 0 there may be almost no sound.": "ระดับที่ตัวจำกัดเบสเริ่มทำงาน ที่ 0 อาจแทบไม่มีเสียง",
++ "Level at which the midrange protector engages. At 0 there may be almost no sound.": "ระดับที่ตัวป้องกันมิดเรนจ์เริ่มทำงาน ที่ 0 อาจแทบไม่มีเสียง",
 + "Libretro Core": "คอร์ Libretro",
 + "Lid": "ฝาพับ",
 + "Light (press at 50%)": "เบา (กดที่ 50%)",
@@ -32474,7 +32572,7 @@ index 00000000000..8d56f22196a
 + "Searches your ROM folders again and rebuilds the game list. Games you have deleted are removed, including from Recently Played.": "ค้นหาในโฟลเดอร์ ROM ของคุณอีกครั้งและสร้างรายการเกมใหม่ เกมที่คุณลบไปแล้วจะถูกนำออก รวมถึงจากเล่นล่าสุด",
 + "Searching for networks...": "กำลังค้นหาเครือข่าย...",
 + "Searching...": "กำลังค้นหา...",
-+ "Second parametric EQ b0 coefficient.": "สัมประสิทธิ์ b0 ของ EQ พาราเมตริกแถบที่สอง",
++ "Second parametric EQ b0 coefficient. At 0 there may be no sound.": "สัมประสิทธิ์ b0 ของ EQ พาราเมตริกแถบที่สอง ที่ 0 อาจไม่มีเสียง",
 + "Second parametric EQ b1 coefficient.": "สัมประสิทธิ์ b1 ของ EQ พาราเมตริกแถบที่สอง",
 + "Second parametric EQ b2 coefficient.": "สัมประสิทธิ์ b2 ของ EQ พาราเมตริกแถบที่สอง",
 + "Second parametric EQ band.": "EQ พาราเมตริกแถบที่สอง",
