@@ -959,3 +959,53 @@ TEST(RaConfig, ReplaceFileKeepsWhatWasSavedMeanwhile) {
   EXPECT_EQ(0, raReplaceFile(f, "nano's\n", [](bool, const std::string&) { return true; }));
   EXPECT_EQ("nano's\n", slurp(f));
 }
+
+// The same for a file edited in place: RetroArch saves its settings while Nano writes the new text.
+TEST(RaConfig, EditFileKeepsWhatWasSavedMeanwhile) {
+  TempDir t("racfg");
+  const std::string f = t / "retroarch.cfg";
+  writeFile(f, "a = \"1\"\n");
+  const std::string saved = "a = \"1\"\nb = \"the player's\"\n";
+  EXPECT_EQ(ECANCELED, raEditFile(f, [&](std::string* text) {
+    writeFile(f, saved);
+    *text = "a = \"nano's\"\n";
+    return true;
+  }));
+  EXPECT_EQ(saved, slurp(f));
+  EXPECT_NE(0, access((f + ".nanotmp").c_str(), F_OK));
+  EXPECT_EQ(0, raEditFile(f, [](std::string* text) { *text += "c = \"3\"\n"; return true; }));
+  EXPECT_EQ(saved + "c = \"3\"\n", slurp(f));
+}
+
+// A game whose name starts with a dot has its own override; what a Mac or Syncthing leaves is not RetroArch's.
+TEST(RaConfig, TreeRewritesAGameThatStartsWithADot) {
+  TempDir t("racfg");
+  const std::string core = t / "Play!";
+  ASSERT_EQ(0, mkdir(core.c_str(), 0755));
+  ASSERT_EQ(0, mkdir((t / ".stversions").c_str(), 0755));
+  const std::string old = "savefile_directory = \"/storage/emulated/0/RetroArch/saves\"\n";
+  const std::string game = core + "/.hack - Infection Part 1 (USA).cfg";
+  for (const std::string& f : {game, core + "/._Play!.cfg", t / ".stversions/Play!.cfg"}) writeFile(f, old);
+  std::vector<std::string> left = {"stale"};
+  EXPECT_EQ(0, raRewriteTree(t.path(), raPrefixMap("", kCard), &left));
+  EXPECT_TRUE(left.empty());
+  EXPECT_EQ("savefile_directory = \"" + kCard + "/saves\"\n", slurp(game));
+  EXPECT_EQ(old, slurp(core + "/._Play!.cfg"));
+  EXPECT_EQ(old, slurp(t / ".stversions/Play!.cfg"));
+}
+
+// A file that can never be rewritten is named and does not stop the rest, nor the move; no folder is no error.
+TEST(RaConfig, TreeNamesWhatItLeaves) {
+  TempDir t("racfg");
+  const std::string old = "savefile_directory = \"/storage/emulated/0/RetroArch/saves\"\n";
+  writeFile(t / "huge.cfg", old);
+  ASSERT_EQ(0, truncate((t / "huge.cfg").c_str(), 64 << 20));   // sparse
+  writeFile(t / "game.cfg", old);
+  std::vector<std::string> left;
+  EXPECT_EQ(0, raRewriteTree(t.path(), raPrefixMap("", kCard), &left));
+  ASSERT_EQ(1u, left.size());
+  EXPECT_EQ(0u, left[0].find(t / "huge.cfg (")) << left[0];
+  EXPECT_EQ("savefile_directory = \"" + kCard + "/saves\"\n", slurp(t / "game.cfg"));
+  EXPECT_EQ(0, raRewriteTree(t / "none", raPrefixMap("", kCard), &left));
+  EXPECT_TRUE(left.empty());
+}

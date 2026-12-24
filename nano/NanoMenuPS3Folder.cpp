@@ -1355,9 +1355,20 @@ bool NanoMenu::retroarchFolderRewrite() {
         else if (!keysLeft.empty()) ALOGW("ps3menu: RetroArch folder: %s still names the old folders (%s)", f.c_str(), raJoin(keysLeft).c_str());
         return err || !keysLeft.empty();
     };
+    // First the copies' own files: per-core and per-game overrides, core options, shader presets, and
+    // playlists of content kept in RetroArch's folder. On a full or failing card some would still name
+    // the old folders, whose files go after this (a game's saves among them): the move is called off
+    // while nothing else has changed. A file that can never be rewritten is only named in the log.
+    int err = 0;
+    for (const char* part : {"/config", "/playlists"}) {
+        std::vector<std::string> left;
+        err = raRewriteTree(raPart(to, "") + part, map, &left);
+        if (!left.empty()) ALOGW("ps3menu: RetroArch folder: not rewritten: %s", raJoin(left).c_str());
+        if (err) return false;
+    }
     // The new location's config (made from the folder settings when RetroArch never had one), read
     // back before anything else changes.
-    int err = nanora::raRewriteFileEx(cfg, map, &keys, true);
+    err = nanora::raRewriteFileEx(cfg, map, &keys, true);
     if (err) {
         ALOGW("ps3menu: RetroArch folder: rewriting %s: %s", cfg.c_str(), strerror(err));
         return false;   // the other configs keep the old folders too
@@ -1376,8 +1387,6 @@ bool NanoMenu::retroarchFolderRewrite() {
             return false;
         }
     }
-    raRewriteTree(raPart(to, "") + "/config", map);      // per-core overrides, core options, shader presets
-    raRewriteTree(raPart(to, "") + "/playlists", map);   // content kept in RetroArch's folder
     return true;
 }
 

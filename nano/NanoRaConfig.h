@@ -52,11 +52,15 @@ PathMap raPrefixMap(const std::string& from, const std::string& to);
 // any letter case (storage is case-insensitive), and is written in the /storage form apps use.
 // The file keeps its owner, group and mode. 0 (also when nothing changed), or the errno: ENOENT for
 // a missing file (created from forceKeys alone when `create`), ELOOP for a link in the file's place
-// or its folder's, EINVAL for anything but a file, EFBIG for one over 16 MiB.
+// or its folder's, EINVAL for anything but a file, EFBIG for one over 16 MiB, ECANCELED when the file
+// changed while the new one was written (RetroArch saved it): it stays as saved.
 int raRewriteFileEx(const std::string& path, const PathMap& map, const PathMap* forceKeys, bool create = false);
 bool raRewriteFile(const std::string& path, const PathMap& map, const PathMap* forceKeys);
-// Every config, preset, core options file and playlist (its content paths) under dir.
-void raRewriteTree(const std::string& dir, const PathMap& map);
+// Every config, preset, core options file and playlist (its content paths) under dir. 0, or the errno when
+// the drive is full or fails: what follows such a file may still name the old folder, so the caller must not
+// go on as if all had moved. *left (when given) gets every file or folder that stays as it was, with the
+// reason, also one that could never be rewritten (over 16 MiB), which is no error.
+int raRewriteTree(const std::string& dir, const PathMap& map, std::vector<std::string>* left = nullptr);
 // The keys of a config that still name a folder the map moves, and (forceKeys) the folder settings
 // that are missing, empty or "default". Empty once raRewriteFileEx has run with the same arguments.
 std::vector<std::string> raStaleKeys(const std::string& text, const PathMap& map, const PathMap* forceKeys);
@@ -186,7 +190,8 @@ enum class MameMigrated : uint8_t {
 };
 // The migration on MAME/MAME.opt in the config folder of the default config and of the launch
 // config (on the card when RetroArch's folder is there), through raEditFile; recorded in the
-// sidecar once at least one file was there and none failed. A per-game or folder .opt is never
+// sidecar once at least one file was there and none failed. With a config that is there but cannot be
+// read (it may name another folder) nothing is written (kFailed). A per-game or folder .opt is never
 // touched. The caller holds kRaConfigLock.
 MameMigrated migrateMameProfiles(const MameMigration& m, std::vector<std::string>* changed);
 
