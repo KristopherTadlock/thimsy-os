@@ -159,7 +159,12 @@ def licence_files(text) -> list:
 
 def parse_dat(text: str) -> list:
     """[(comment, pattern)] from a kernel-firmware .dat file, as ROCKNIX reads it: each
-    pattern with the nearest "#" line above it ("" when there is none)."""
+    pattern with the nearest "#" line above it ("" when there is none).
+
+    One difference, on purpose: a last line without a line end is read. ROCKNIX's `while
+    read` drops it. Its SM6450 image so lacks the files of its only Wi-Fi line
+    (ath10k/WCN3990); SM8750's gen80000_aqe.fw is left out of /lib/firmware, but its kernel
+    has the file built in (CONFIG_EXTRA_FIRMWARE)."""
     out = []
     comment = ""
     for line in text.splitlines():
