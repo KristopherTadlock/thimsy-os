@@ -6,6 +6,7 @@ import re
 import zipfile
 
 from tests import util
+from tests.unit import test_screen_arrangement as arrangement
 
 br = util.load_script("bundled_roms")
 esde = util.load_script("esde_config")
@@ -13,11 +14,9 @@ ns = util.load_script("nano_systems")
 M = util.MODS
 # What a line of added-apps.txt prepared before its build carries until it is filled in.
 PLACEHOLDER = "TO-FILL-AFTER-BUILD"
-SHA = re.compile(r"[0-9a-f]{64}")
+SHA = re.compile(r"\A[0-9a-f]{64}\Z")   # assertRegex searches: without the anchors 65 digits passed
+HTTPS = re.compile(r"\Ahttps://\S+\Z")
 CATALOG = os.path.join(util.AOSP, "frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou")
-HOTKEY_ACTIONS = {"save_state", "load_state", "fast_forward", "rewind", "quit", "disc_next"}
-HOTKEY_DRIVERS = {"key", "key_toggle", "key_hold", "key_sequence", "retroarch_cmd", "intent", "exit", "force_stop",
-                  "none"}
 
 
 def added_apps():
@@ -29,6 +28,22 @@ def added_apps():
         kind, file, *pairs = re.split(r" {2,}", line)
         out.append((n, kind, file, dict(p.split("=", 1) for p in pairs)))
     return out
+
+
+def hotkey_words():
+    """(actions, drivers, modifiers, key names) an Android hotkey profile may use: the first three are the cases of
+    ThimsyHotkeyController.java in the patch, the names thimsy-padd's table of Android's key names."""
+    java = arrangement.new_file(util.thimsy_patch(text=True), "frameworks/base/services/core/java/com/android/server/"
+                                "policy/ThimsyHotkeyController.java")
+
+    def cases(method):
+        return set(re.findall(r'case "(\w+)":', re.search(method + r"\(.*?\n    }\n", java, re.S).group(0)))
+
+    actions = set(re.findall(r'^    static final String [A-Z_]+ = "(\w+)";', java, re.M))
+    router = util.slurp(f"{util.ROOT}/linux/src/thimsy-padd/src/core/HotkeyRouter.cpp", text=True)
+    keys = re.search(r"kKeyNames\[\] = \{(.*?)\n\};", router, re.S).group(1)
+    return (actions, cases("private void run"), cases("private static int metaState"),
+            set(re.findall(r'\{"(\w+)", KEY_\w+\}', keys)))
 
 
 def dolphin_commit(file, fields):
@@ -52,12 +67,44 @@ def wanted_cores_awk(path):
     return proc.stdout.splitlines()
 
 
+def hotkey_profiles():
+    """{path: profile} of the Android hotkey profiles."""
+    return {p: json.loads(util.slurp(p, text=True)) for p in sorted(glob.glob(f"{M}/hotkeys/*.json"))}
+
+
 class Lists(util.TestCase):
+    def assertOnce(self, names, what):
+        self.assertTrue(names, what)
+        self.assertEqual(sorted({n for n in names if names.count(n) > 1}), [], f"{what}: named twice")
+
     def test_every_list_has_a_parser(self):
         # A new list needs a check here too.
         self.assertEqual(sorted(os.path.basename(p) for p in glob.glob(f"{M}/*.txt")),
                          ["added-apps.txt", "bundled-roms.txt", "esde-emulators.txt", "nano-systems.txt",
                           "pack-in-media.txt", "retroarch-cores.txt"])
+
+    def test_nothing_is_named_twice(self):
+        """A new version's line added without taking the old one out: the readers keep one of the two and say
+        nothing (two emulators for an ES-DE system, two pictures for a game, two hotkey profiles for an app)."""
+        apps = added_apps()
+        self.assertOnce([file for _, _, file, _ in apps], "added-apps.txt's files")
+        self.assertOnce([f["package"] for _, kind, _, f in apps if kind == "apk"], "added-apps.txt's packages")
+        roms = br.parse(f"{M}/bundled-roms.txt")
+        for base in ("nano", "1.2"):
+            self.assertOnce([t.rstrip("/") for _, t, f in roms if f.get("base", base) == base],
+                            f"bundled-roms.txt for {base}")
+        section, names = "", []
+        for line in util.slurp(f"{M}/pack-in-media.txt", text=True).splitlines():
+            if line.startswith("["):
+                section = line.strip()
+                names.append(section)
+            elif line.strip() and not line.startswith("#"):
+                names.append(f"{section} {line.partition('=')[0].strip()}")
+        self.assertOnce(names, "pack-in-media.txt")
+        lines = [line.split("#")[0].split() for line in util.slurp(f"{M}/esde-emulators.txt", text=True).splitlines()]
+        self.assertOnce([words[0] for words in lines if words], "esde-emulators.txt")
+        self.assertOnce([p for profile in hotkey_profiles().values() for p in profile["packages"]],
+                        "the hotkey profiles' packages")
 
     def test_bundled_roms(self):
         entries = br.parse(f"{M}/bundled-roms.txt")
@@ -72,7 +119,7 @@ class Lists(util.TestCase):
             if "sha256" in fields:
                 self.assertRegex(fields["sha256"], SHA, target)
             if "url" in fields:
-                self.assertRegex(fields["url"], r"^https://", target)
+                self.assertRegex(fields["url"], HTTPS, target)
 
     def test_pack_in_media(self):
         games = {t for k, t, _ in br.parse(f"{M}/bundled-roms.txt") if k != "folder"}
@@ -101,12 +148,14 @@ class Lists(util.TestCase):
             if PLACEHOLDER not in f.get("sha256", ""):
                 # A line prepared before its build fails its own test until filled (test_dolphin).
                 self.assertRegex(f.get("sha256", ""), SHA, where)
-            self.assertRegex(f.get("url", ""), r"^https://", where)
+            self.assertRegex(f.get("url", ""), HTTPS, where)
             self.assertIn("source", f, where)
             self.assertNotIn("/", file, where)
             if kind == "apk":
                 self.assertTrue({"name", "package"} <= f.keys(), where)
                 self.assertTrue(file.endswith(".apk"), where)
+                # One space before game=1 made it part of the package: a game missing from Android Games.
+                self.assertRegex(f["package"], r"\A\w+(\.\w+)+\Z", where)
             else:
                 self.assertIn("dest", f, where)
             if f.get("game") == "1":
@@ -204,7 +253,6 @@ class Lists(util.TestCase):
         0.6.1), each with the zip name, packageVersion and ARMSX2 folder that build used (makeId, as above), and
         never the release added-apps.txt ships now (that would move a driver onto itself). When the MaliSX2 line
         of added-apps.txt changes, the release it replaces goes into that table."""
-        from tests.unit import test_screen_arrangement as arrangement
         src = arrangement.new_file(util.thimsy_patch(text=True),
                                    "frameworks/base/cmds/gammaos-nano/NanoMaliSx2Upgrade.cpp")
         self.assertIsNotNone(src)
@@ -353,23 +401,26 @@ class Lists(util.TestCase):
 class Assets(util.TestCase):
     def test_hotkeys(self):
         ids = set()
-        paths = sorted(glob.glob(f"{M}/hotkeys/*.json"))
-        self.assertTrue(paths)
-        for path in paths:
-            with open(path) as f:
-                profile = json.load(f)
+        profiles = hotkey_profiles()
+        self.assertTrue(profiles)
+        known_actions, drivers, modifiers, key_names = hotkey_words()
+        self.assertIn("disc_next", known_actions)
+        self.assertIn("exit", drivers)
+        for path, profile in profiles.items():
             self.assertIsInstance(profile, dict, path)
             self.assertIn("id", profile, path)
             self.assertNotIn(profile["id"], ids, path)
             ids.add(profile["id"])
-            # Every action ThimsyHotkeyController runs, each with a driver it knows (HOTKEYS.md, Drivers).
+            # Every action ThimsyHotkeyController runs, each with a driver, keys and modifiers it knows (HOTKEYS.md,
+            # Drivers): a wrong name sends nothing, or the key without its modifier, and only the log says so.
             actions = profile.get("actions", {})
-            self.assertEqual(set(actions), HOTKEY_ACTIONS, path)
+            self.assertEqual(set(actions), known_actions, path)
             for name, spec in actions.items():
                 where = f"{path} {name}"
-                self.assertIn(spec.get("driver"), HOTKEY_DRIVERS, where)
+                self.assertIn(spec.get("driver"), drivers, where)
                 if spec["driver"] in ("key", "key_toggle", "key_hold"):
-                    self.assertRegex(spec.get("key", ""), r"^[A-Z0-9_]+$", where)
+                    self.assertIn(spec.get("key"), key_names, where)
+                self.assertLessEqual(set(spec.get("mods", [])), modifiers, where)
                 # The key-down's repeat count (m64hk53): the key driver's only.
                 if "repeat" in spec:
                     self.assertEqual(spec["driver"], "key", where)
@@ -379,32 +430,30 @@ class Assets(util.TestCase):
                     keys = spec.get("keys")
                     self.assertTrue(isinstance(keys, list) and keys, where)
                     for key in keys:
-                        self.assertRegex(key, r"^[A-Z0-9_]+$", where)
+                        self.assertIn(key, key_names, where)
                     self.assertIsInstance(spec.get("gap_ms", 150), int, where)
                 if "then" in spec:
-                    self.assertIn(spec["then"], HOTKEY_DRIVERS, where)
+                    # It gets no fields of its own, so a driver that needs a key would send nothing.
+                    self.assertIn(spec["then"], ("exit", "force_stop"), where)
 
     def test_button_map_emulators_have_profiles(self):
         """The button map finds the emulator in front by these profiles' packages (NanoButtonMap.cpp
         emulatorForPackage): an emulator with a reader but no profile never gets a map."""
-        readers = os.path.join(util.AOSP, "frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp")
-        if not os.path.isfile(readers):
-            self.skipTest(f"no {readers}")
-        fn = re.search(r"ReadResult readEmulator\(.*?\n}\n", util.slurp(readers, text=True), re.S)
+        readers = util.slurp(os.path.join(util.ROOT, "nano", "NanoButtonMapReaders.cpp"), text=True)
+        fn = re.search(r"ReadResult readEmulator\(.*?\n}\n", readers, re.S)
         self.assertIsNotNone(fn)
         emulators = set(re.findall(r'if \(e == "([a-z0-9-]+)"\)', fn.group(0)))
         self.assertIn("retroarch", emulators)
-        packages = {}
-        for path in glob.glob(f"{M}/hotkeys/*.json"):
-            with open(path) as f:
-                profile = json.load(f)
-            packages[profile["id"]] = profile.get("packages", [])
+        emulators.remove("portmaster")   # Linux only, known by its system (NanoButtonMap.cpp), not by a package
+        packages = {profile["id"]: profile.get("packages", []) for profile in hotkey_profiles().values()}
         for e in sorted(emulators):
             self.assertTrue(packages.get(e), e)
 
     def test_button_map_covers_every_nano_system(self):
         """Each Nano system has a drawing in controllers.json, and its player leads to a reader: a
-        RetroArch core whose retropad.json entry plays the system, or an app with a hotkey profile."""
+        RetroArch core whose retropad.json entry plays the system, or an app with a hotkey profile. GitHub has no
+        AOSP tree and skips this and test_nano_players_in_catalog; NanoButtonMap_test's EveryShippedSystemHasAMap
+        checks both there, with Nano's own code."""
         nano = os.path.join(util.AOSP, "frameworks/base/cmds/gammaos-nano")
         if not os.path.isdir(CATALOG):
             self.skipTest(f"no Nano catalog at {CATALOG}")
