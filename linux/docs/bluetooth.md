@@ -257,6 +257,8 @@ same keys, and Nano's side (`NanoMenuMedia.cpp`) is the same code on both.
   another thread, so the length comes first; told at once, it went out with the old title, and a remote
   still asking about that first change missed the second and kept the old title. A length that comes
   alone waits for the title, 1 s at most (`MediaBridge::kTitleWaitMs`).
+  Nano tells neither while it opens a song: until then its player has the last song's tags and length.
+  A radio station is told at once, with no length.
 - The title is what Now Playing shows: a song without tags has its file's name, a radio station its
   own (`nano/NanoMediaKeys.h`, Android too).
 - The generation in `.meta` counts from 1 again in every Nano process, and Nano exits at each game

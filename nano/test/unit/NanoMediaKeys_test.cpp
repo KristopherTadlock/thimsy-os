@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "NanoJson.h"
 #include "NanoMediaKeys.h"
@@ -66,6 +67,76 @@ TEST(MediaKeys, ASongWithoutTagsHasATitle) {
     EXPECT_EQ(mediakeys::songTitle("", "", "/sdcard/Music/01. Intro.mp3"), "01. Intro");
     EXPECT_EQ(mediakeys::songTitle("", "", "noext"), "noext");
     EXPECT_EQ(mediakeys::songTitle("", "", ""), "");
+}
+
+// Nano's player going from song to song: the queue's place moves at once, the tags and the length when
+// the audio worker has opened the file. `told` is each change of what the remote is told.
+namespace {
+struct Player {
+    mediakeys::Track meta;
+    std::string file;
+    bool opened = true, failed = false;
+    std::vector<std::string> told;
+    void look() {
+        mediakeys::Track t = meta;
+        if (!mediakeys::songTrack(t, opened, failed, "", file)) return;
+        const std::string now = t.title + "|" + t.artist + "|" + std::to_string((int)t.dur);
+        if (told.empty() || told.back() != now) told.push_back(now);
+    }
+    void step(const std::string& f) { file = f; opened = false; failed = false; look(); }
+    void done(const std::string& title, const std::string& artist, double dur) {
+        meta.title = title;
+        meta.artist = artist;
+        meta.dur = dur;
+        look();   // open() has the tags a moment before the worker says it is through
+        opened = true;
+        look();
+    }
+    void fail() { opened = true; failed = true; look(); }   // the last song's tags stay
+};
+}  // namespace
+
+TEST(MediaKeys, ASongWithoutTagsIsToldWithItsOwnLength) {
+    Player p;
+    p.step("/sdcard/Music/a.mp3");
+    p.done("", "", 200);
+    p.step("/sdcard/Music/b.mp3");
+    p.done("", "", 90);
+    p.step("/sdcard/Music/c.mp3");
+    p.done("C", "Al", 60);
+    p.step("/sdcard/Music/d.mp3");
+    p.done("", "", 30);
+    EXPECT_EQ(p.told, (std::vector<std::string>{"a||200", "b||90", "C|Al|60", "d||30"}));
+}
+
+// The player's tags are those of the last session's song until the first one of this session is open.
+TEST(MediaKeys, TheFirstSongIsNotToldAsTheLastSessions) {
+    Player p;
+    p.meta.title = "Old";
+    p.meta.dur = 200;
+    p.step("/sdcard/Music/a.mp3");
+    EXPECT_TRUE(p.told.empty());
+    p.done("", "", 90);
+    EXPECT_EQ(p.told, (std::vector<std::string>{"a||90"}));
+}
+
+TEST(MediaKeys, ASongThatDoesNotOpenIsNotToldWithTheLastOnesLength) {
+    Player p;
+    p.step("/sdcard/Music/a.mp3");
+    p.done("", "", 200);
+    p.step("/sdcard/Music/broken.mp3");
+    p.fail();
+    p.step("/sdcard/Music/c.mp3");
+    p.done("", "", 90);
+    EXPECT_EQ(p.told, (std::vector<std::string>{"a||200", "c||90"}));
+}
+
+TEST(MediaKeys, AStationHasItsNameAndNoLength) {
+    const mediakeys::Track t = mediakeys::stationTrack("Radio One", "Jazz");
+    EXPECT_EQ(t.title, "Radio One");
+    EXPECT_EQ(t.artist, "Jazz");
+    EXPECT_EQ(t.album, "");
+    EXPECT_EQ(t.dur, 0.0);
 }
 
 TEST(MediaKeys, TheMetadataFileIsValidWhateverATagHolds) {

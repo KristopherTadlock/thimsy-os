@@ -156,6 +156,7 @@ void NanoMenu::nanoPublishMediaState() {
     const char* kind  = "none";
     double pos = 0.0, dur = 0.0;
     std::string title, artist, album;
+    bool trackKnown = true;   // false: a song is opening; its length and title come together after that
 
     if (mVidActive && mVideoTest) {
         state = mVidStopped ? "stopped" : (mVidPlaying ? "playing" : "paused");
@@ -176,23 +177,25 @@ void NanoMenu::nanoPublishMediaState() {
                   : (mMusicPlayer.isStopped() ? "stopped" : "paused");
             kind  = mMpIsRadio ? "radio" : "music";
             pos = mMusicPlayer.position();
-            dur = mMusicPlayer.duration();
             // As Now Playing shows it: a station by its name, a song without tags by its file's.
+            mediakeys::Track t;
             if (mMpIsRadio) {
-                if (mMpIdx >= 0 && mMpIdx < (int)mMpRadioQueue.size()) {
-                    title = mMpRadioQueue[mMpIdx].name;
-                    artist = mMpRadioQueue[mMpIdx].group;
-                }
+                if (mMpIdx >= 0 && mMpIdx < (int)mMpRadioQueue.size())
+                    t = mediakeys::stationTrack(mMpRadioQueue[mMpIdx].name, mMpRadioQueue[mMpIdx].group);
             } else {
-                auto m = mMusicPlayer.meta();
-                title = m.title; artist = m.artist; album = m.album;
-                if (title.empty() && mMpIdx >= 0 && mMpIdx < (int)mMpQueueFiles.size()) {
-                    const int ti = mMpIdx < (int)mMpQueue.size() ? mMpQueue[mMpIdx] : -1;
-                    title = mediakeys::songTitle(title, ti >= 0 && ti < (int)mMusicTracks.size()
-                                                            ? mMusicTracks[ti].title : std::string(),
-                                                 mMpQueueFiles[mMpIdx]);
-                }
+                const bool opened = mpOpened();   // before meta(), which the audio worker fills first
+                NanoAudioPlayer::Meta m = mMusicPlayer.meta();
+                t.title = std::move(m.title); t.artist = std::move(m.artist); t.album = std::move(m.album);
+                t.dur = m.durationSec;
+                static const std::string kNone;
+                const bool inQueue = mMpIdx >= 0 && mMpIdx < (int)mMpQueueFiles.size();
+                const int ti = mMpIdx >= 0 && mMpIdx < (int)mMpQueue.size() ? mMpQueue[mMpIdx] : -1;
+                trackKnown = mediakeys::songTrack(t, opened, mMusicPlayer.openFailed(),
+                        ti >= 0 && ti < (int)mMusicTracks.size() ? mMusicTracks[ti].title : kNone,
+                        inQueue ? mMpQueueFiles[mMpIdx] : kNone);
             }
+            title = std::move(t.title); artist = std::move(t.artist); album = std::move(t.album);
+            dur = t.dur;
         }
     }
 
@@ -209,6 +212,7 @@ void NanoMenu::nanoPublishMediaState() {
     char buf[24];
     snprintf(buf, sizeof buf, "%d", (int)(pos + 0.5));
     setPropIfChanged(mMediaLastPos, "sys.gammaos.nano.media.pos", buf);
+    if (!trackKnown) return;
     snprintf(buf, sizeof buf, "%d", (int)(dur + 0.5));
     setPropIfChanged(mMediaLastDur, "sys.gammaos.nano.media.dur", buf);
 

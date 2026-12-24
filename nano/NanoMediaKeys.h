@@ -38,6 +38,32 @@ inline std::string songTitle(const std::string& tag, const std::string& library,
     return dot == std::string::npos || dot == 0 ? name : name.substr(0, dot);
 }
 
+// What the remote is told of a track: all of it from one moment, as a remote still busy with one change
+// can miss the next (thimsy-btagent's MediaBridge.h).
+struct Track {
+    std::string title, artist, album;
+    double dur = 0.0;   // seconds; 0: none
+};
+
+// Makes `t`, which holds what the player says, what the remote is told of a song. False: tell nothing,
+// what was told last stands. While the player opens a song (`opened` false), and after one it could not
+// open, its tags and length still are those of the song before, but the queue's place has moved on: a
+// song without tags then went out by its name with that song's artist and length.
+inline bool songTrack(Track& t, bool opened, bool failed, const std::string& library, const std::string& file) {
+    if (!opened || failed) return false;
+    if (t.title.empty()) t.title = songTitle(t.title, library, file);
+    return true;
+}
+
+// A station is told at once, by its own name. It has no length: the player's is the last song's until
+// the station answers, and for good when it does not.
+inline Track stationTrack(const std::string& name, const std::string& group) {
+    Track t;
+    t.title = name;
+    t.artist = group;
+    return t;
+}
+
 // The metadata file. Valid JSON whatever the tag or file name holds: Linux's reader (thimsy-btagent)
 // refuses the whole file for one Latin-1 letter or control character, and the headphone or car then
 // shows no title.

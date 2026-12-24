@@ -522,7 +522,9 @@ TEST(Media, TheFirstTrackIsToldOnceWithItsTitle) {
     r.bridge.keysChanged();
     r.keys.values[mediakeys::kKind] = "music";
     r.keys.values[mediakeys::kState] = "playing";
-    r.keys.values[mediakeys::kDur] = "200";
+    r.bridge.keysChanged();
+    r.now += 40;
+    r.keys.values[mediakeys::kDur] = "200";   // the song is open
     r.bridge.keysChanged();
     ASSERT_EQ(r.bus.changes.size(), 1u);
     EXPECT_TRUE(r.bus.changes[0].status);
