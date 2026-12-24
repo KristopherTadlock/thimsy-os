@@ -16,7 +16,10 @@ from typing import Dict, List, NamedTuple, Set
 NANO = Path(__file__).resolve().parents[2] / "nano"
 
 # sSceneProg = linkProgram(FULL_VS, SCENE_FS), with a name first for buildProgram.
-BUILT = re.compile(r'\b(\w+)\s*=\s*(?:buildProgram\("[^"]*", |linkProgram\()([A-Z]\w*), ([A-Z]\w*)\)')
+BUILT = re.compile(r'\b(\w+)\s*=\s*(?:buildProgram\("[^"]*", |linkProgram\()(k?[A-Z]\w*), (k?[A-Z]\w*)\)')
+# vs = compile(GL_VERTEX_SHADER, VS_PART); fs = compile(GL_FRAGMENT_SHADER, FS_PART); ... sProg = glCreateProgram();
+BY_HAND = re.compile(r"\(GL_VERTEX_SHADER, (k?[A-Z]\w*)\);\s*GLuint \w+ = \w+\(GL_FRAGMENT_SHADER, (k?[A-Z]\w*)\);"
+                     r".*?\b(\w+) = glCreateProgram\(\);", re.S)
 # `uniform vec3 uEye, uFwd;`
 DECLARED = re.compile(r"\b(?:attribute|uniform)\s+(?:(?:lowp|mediump|highp)\s+)?\w+\s+(\w+(?:\s*,\s*\w+)*)\s*;")
 
@@ -43,17 +46,33 @@ def literal(text: str, at: int) -> str:
 
 def sources() -> Dict[str, str]:
     """Nano's files that build a program from two constants."""
-    texts = {p.name: p.read_text(encoding="utf-8") for p in sorted(NANO.glob("NanoMenu*.cpp"))}
-    return {name: text for name, text in texts.items() if BUILT.search(text)}
+    texts = {p.name: p.read_text(encoding="utf-8") for p in sorted(NANO.glob("*.cpp"))}
+    return {name: text for name, text in texts.items() if BUILT.search(text) or BY_HAND.search(text)}
+
+
+def constant(text: str, name: str, before: int) -> str:
+    """The shader `name` as the code at `before` sees it: two functions may each have their own VS."""
+    found = list(re.compile(r"^\s*(?:static )?const char\s?\*?\s?%s(?:\[\])?\s*=" % name, re.M).finditer(text, 0, before))
+    if not found:
+        raise ValueError("no constant %s" % name)
+    return literal(text, found[-1].end())
 
 
 def programs(name: str, text: str) -> List[Program]:
-    shaders = {m.group(1): literal(text, m.end())
-               for m in re.finditer(r"^(?:static )?const char\s?\*?\s?(\w+)(?:\[\])?\s*=(?=\s*(?:R?\"|//))", text, re.M)}
-    return [Program(name, m.group(1), shaders[m.group(2)], shaders[m.group(3)]) for m in BUILT.finditer(text)]
+    found = [(m.start(), m.group(1), m.group(2), m.group(3)) for m in BUILT.finditer(text)]
+    found += [(m.start(), m.group(3), m.group(1), m.group(2)) for m in BY_HAND.finditer(text)]
+    return [Program(name, variable, constant(text, vertex, at), constant(text, fragment, at))
+            for at, variable, vertex, fragment in found]
 
 
 class MenuShaders(unittest.TestCase):
+
+    def test_programs_built_by_hand_are_found(self):
+        """The glass icons, the sparkles, the film, the game behind the menu and the turned panel."""
+        found = {(p.where, p.variable) for name, text in sources().items() for p in programs(name, text)}
+        self.assertLessEqual({("NanoMenuPS3Icons.cpp", "mIconGlassProgram"), ("NanoMenuPS3Particles.cpp", "sProg"),
+                              ("NanoVideo.cpp", "mProg"), ("NanoVideo.cpp", "mYuvProg"),
+                              ("LibretroRunner.cpp", "mVideoProgram"), ("NanoMenuDrm.cpp", "prog")}, found)
 
     def test_every_name_asked_for_is_in_the_shaders(self):
         """A uniform or attribute renamed on one side only gives location -1, and GL ignores what is set there."""
