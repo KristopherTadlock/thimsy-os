@@ -80,7 +80,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoSoc.h"   // isUnisoc: nanoForceSfPath
 // Shared utility functions (path helpers, containsInsensitive)
 #include "NanoMenuUtils.h"
-#include "NanoListMove.h"   // listmove::gained
+#include "NanoListMove.h"   // listmove::gained, highlightedRow
 
 #include <aidl/android/hardware/light/ILights.h>
 #include <aidl/android/hardware/light/HwLight.h>
@@ -4052,6 +4052,14 @@ bool NanoMenu::threadLoop() {
                             else { if (keep < 0) keep = 0; if (keep > n - 1) keep = n - 1;
                                    mPs3Stack.back().sel = keep; }
                             if (minimaAppGridActive()) minimaAppGridSync();   // input before the next draw
+                        }
+                        // The ES-DE menu's Applications page: its highlight is a place in mAppEntries,
+                        // so it follows its app, or A would start the one that took the place.
+                        if (mEsdeMenuPage == ESDE_PG_APPS) {
+                            const int was = mEsdeMenuSel;
+                            mEsdeMenuSel = listmove::highlightedRow(
+                                    mAppEntries, [](const AppEntry& a) { return a.packageName; },
+                                    was >= 0 && was < (int)prevPkgs.size() ? prevPkgs[was] : std::string(), was);
                         }
                         // Legacy (non-ps3xmb) Applications list: same jump-to-new-app, else clamp.
                         if (mMenuState == MENU_APPS) {
