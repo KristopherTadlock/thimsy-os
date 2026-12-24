@@ -1,3 +1,242 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOtaRules_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOtaRules_test.cpp
+new file mode 100644
+index 00000000000..27a57cb6e7b
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOtaRules_test.cpp
+@@ -0,0 +1,233 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// System Update's file list, and the watch over Android's flasher (NanoOtaRules.h).
++
++#include "NanoOtaRules.h"
++
++#include <gtest/gtest.h>
++
++#include <string>
++#include <vector>
++
++using nanoota::FlasherWatch;
++using nanoota::UpdateFile;
++
++namespace {
++
++UpdateFile file(const std::string& dir, const std::string& name, uint64_t size, int64_t mtime) {
++    UpdateFile f;
++    f.path = dir + "/" + name;
++    f.name = name;
++    f.size = size;
++    f.mtime = mtime;
++    return f;
++}
++
++}  // namespace
++
++TEST(OtaRules, AMacsCompanionFileIsNotOffered) {
++    EXPECT_TRUE(nanoota::offered("thimsy-57.zip", ".zip"));
++    EXPECT_FALSE(nanoota::offered("._thimsy-57.zip", ".zip"));
++    EXPECT_TRUE(nanoota::offered("thimsy-linux-0.2.0.update.tar", ".update.tar"));
++    EXPECT_FALSE(nanoota::offered("._thimsy-linux-0.2.0.update.tar", ".update.tar"));
++    EXPECT_FALSE(nanoota::offered("saves.tar", ".update.tar"));
++    EXPECT_FALSE(nanoota::offered(".zip", ".zip"));
++    EXPECT_FALSE(nanoota::offered("", ".zip"));
++}
++
++TEST(OtaRules, OfTwoFilesWithOneNameAndSizeTheNewerIsListed) {
++    // A test package built again keeps its name, and often its size: the one copied last is meant,
++    // whichever folder is looked at first.
++    const std::vector<UpdateFile> list = nanoota::listed({
++            file("/sdcard", "test.zip", 1000, 10),
++            file("/sdcard", "other.zip", 1000, 20),
++            file("/sdcard/Download", "test.zip", 1000, 30),
++            file("/data/gammaos_ota", "test.zip", 2000, 5),
++    });
++    ASSERT_EQ(3u, list.size());
++    EXPECT_EQ("/sdcard/Download/test.zip", list[0].path);
++    EXPECT_EQ("/sdcard/other.zip", list[1].path);
++    EXPECT_EQ("/data/gammaos_ota/test.zip", list[2].path);   // another size: another package
++}
++
++TEST(OtaRules, AFlasherThatEndsIsNoticed) {
++    const int64_t gone = FlasherWatch::kGoneMs;
++    FlasherWatch w;
++    w.start(1000);
++    EXPECT_FALSE(w.gone(false, 0, 1100));   // init has not started it yet
++    EXPECT_FALSE(w.seen());
++    EXPECT_FALSE(w.gone(true, 0, 2000));
++    EXPECT_FALSE(w.gone(true, 0, 2000 + 10 * gone));   // slow is not gone
++    EXPECT_TRUE(w.seen());
++    const int64_t last = 2000 + 10 * gone;
++    EXPECT_FALSE(w.gone(false, 0, last + gone));
++    EXPECT_TRUE(w.gone(false, 0, last + gone + 1));
++}
++
++TEST(OtaRules, AFlasherThatNeverStartsIsNoticed) {
++    FlasherWatch w;
++    w.start(1000);
++    EXPECT_FALSE(w.gone(false, 0, 1000 + FlasherWatch::kGoneMs));
++    EXPECT_TRUE(w.gone(false, 0, 1001 + FlasherWatch::kGoneMs));
++    EXPECT_FALSE(w.seen());
++    w.start(500000);   // Install again
++    EXPECT_FALSE(w.gone(false, 0, 500100));
++}
++
++TEST(OtaRules, ProgressCountsAsAlive) {
++    // Copied to memory it may run outside init's service: its percentage still speaks for it.
++    FlasherWatch w;
++    w.start(0);
++    EXPECT_FALSE(w.gone(false, 10, 50000));
++    EXPECT_FALSE(w.gone(false, 11, 109000));
++    EXPECT_FALSE(w.gone(false, 11, 109000 + FlasherWatch::kGoneMs));
++    EXPECT_TRUE(w.gone(false, 11, 109001 + FlasherWatch::kGoneMs));
++}
++
++// ---- Android's package while it is unpacked, and the online check's answer ----
++
++TEST(OtaRules, APackageTheFlasherHasIsKeptWhenNanoStarts) {
++    EXPECT_TRUE(nanoota::flasherHasPackage("running", ""));
++    EXPECT_TRUE(nanoota::flasherHasPackage("", "1"));        // asked for, init has not started it yet
++    EXPECT_TRUE(nanoota::flasherHasPackage("stopped", "1"));
++    EXPECT_FALSE(nanoota::flasherHasPackage("", ""));        // after a restart of the device
++    EXPECT_FALSE(nanoota::flasherHasPackage("stopped", ""));
++}
++
++TEST(OtaRules, AMemberStaysInThePackageFolder) {
++    EXPECT_TRUE(nanoota::safeMemberName("manifest.json"));
++    EXPECT_TRUE(nanoota::safeMemberName("images/system..img"));
++    EXPECT_FALSE(nanoota::safeMemberName(""));
++    EXPECT_FALSE(nanoota::safeMemberName("/data/x"));
++    EXPECT_FALSE(nanoota::safeMemberName("../x"));
++    EXPECT_FALSE(nanoota::safeMemberName("images/../../x"));
++    EXPECT_FALSE(nanoota::safeMemberName("images/.."));
++    EXPECT_FALSE(nanoota::safeMemberName("images\\x"));
++    EXPECT_FALSE(nanoota::safeMemberName(std::string("a\0b", 3)));
++}
++
++TEST(OtaRules, SizesThatWouldWrapStayTooBig) {
++    EXPECT_EQ(5u, nanoota::addSizes(2, 3));
++    EXPECT_EQ(UINT64_MAX, nanoota::addSizes(UINT64_MAX - 1, 2));
++    EXPECT_EQ(UINT64_MAX, nanoota::addSizes(UINT64_MAX, 64u << 20));
++    EXPECT_EQ(UINT64_MAX, nanoota::addSizes(UINT64_MAX - 1, 1));
++}
++
++TEST(OtaRules, PercentHoldsForEverySize) {
++    EXPECT_EQ(100, nanoota::percentOf(0, 0));
++    EXPECT_EQ(0, nanoota::percentOf(0, 200));
++    EXPECT_EQ(50, nanoota::percentOf(100, 200));
++    EXPECT_EQ(99, nanoota::percentOf(199, 200));
++    EXPECT_EQ(100, nanoota::percentOf(300, 200));
++    EXPECT_EQ(50, nanoota::percentOf(UINT64_MAX / 2, UINT64_MAX));
++}
++
++TEST(OtaRules, AFileLongerShorterOrOtherThanTheZipSaysIsRefused) {
++    nanoota::MemberCheck good(10, 0x1234);
++    EXPECT_TRUE(good.take(4));
++    EXPECT_FALSE(good.whole(0x1234));   // cut off
++    EXPECT_TRUE(good.take(6));
++    EXPECT_TRUE(good.whole(0x1234));
++    EXPECT_FALSE(good.whole(0x1235));   // whole in length, damaged on the card
++    EXPECT_FALSE(good.take(1));         // more than the space check counted
++    nanoota::MemberCheck empty(0, 0);
++    EXPECT_TRUE(empty.whole(0));
++}
++
++TEST(OtaRules, AnAddressIsNeverAnOptionAndHttpsOnly) {
++    const std::vector<std::string> a = nanoota::fetchArgs({"-fL", "--connect-timeout", "30"}, 77, "/out", "--config=/x");
++    const std::vector<std::string> want = {"-fL", "--connect-timeout", "30", "--proto", "=https", "--proto-redir",
++                                           "=https", "--max-filesize", "77", "-o", "/out", "--", "--config=/x"};
++    EXPECT_EQ(want, a);
++}
++
++namespace {
++
++std::string entry(const std::string& version, const std::string& date, const std::string& file,
++                  const std::string& type = "unofficial") {
++    return "{\"datetime\":" + date + ",\"filename\":\"" + file + "\",\"id\":\"1\",\"romtype\":\"" + type +
++           "\",\"size\":1000,\"url\":\"https:\\/\\/example.test\\/" + file + "\",\"version\":\"" + version + "\"}";
++}
++
++std::string answer(const std::string& entries) { return "{\"response\":[" + entries + "]}"; }
++
++nanoota::InstalledBuild installed() {
++    nanoota::InstalledBuild b;
++    b.version = "1.3.1";
++    b.releaseType = "UNOFFICIAL";
++    b.date = 1000;
++    return b;
++}
++
++}  // namespace
++
++TEST(OtaRules, TheNewestBuildForThisSystemIsOffered) {
++    nanoota::PublishedBuild b;
++    ASSERT_EQ(nanoota::Answer::Update,
++              nanoota::newestBuild(answer(entry("1.3.1", "2000", "a.zip") + "," + entry("1.10", "3000", "b.zip") + "," +
++                                          entry("1.4", "2500", "c.zip") + "," + entry("1.2", "9000", "old.zip") + "," +
++                                          entry("9", "9000", "other.zip", "nightly")),
++                                   installed(), &b));
++    EXPECT_EQ("b.zip", b.filename);
++    EXPECT_EQ("1.10", b.version);
++    EXPECT_EQ("https://example.test/b.zip", b.url);
++    EXPECT_EQ(1000u, b.size);
++    EXPECT_EQ(3000, b.date);
++}
++
++TEST(OtaRules, NothingNewerIsNoUpdate) {
++    nanoota::PublishedBuild b;
++    EXPECT_EQ(nanoota::Answer::NoUpdate, nanoota::newestBuild(answer(""), installed(), &b));
++    EXPECT_EQ(nanoota::Answer::NoUpdate, nanoota::newestBuild(answer(entry("1.3.1", "1000", "a.zip")), installed(), &b));
++    nanoota::InstalledBuild down = installed();
++    down.allowDowngrade = true;
++    EXPECT_EQ(nanoota::Answer::Update, nanoota::newestBuild(answer(entry("1.3.1", "900", "a.zip")), down, &b));
++}
++
++TEST(OtaRules, ABracketInANameSplitsNothingAndOtherListsAreNotRead) {
++    nanoota::PublishedBuild b;
++    ASSERT_EQ(nanoota::Answer::Update,
++              nanoota::newestBuild(answer(entry("1.4", "2000", "a}{].zip")), installed(), &b));
++    EXPECT_EQ("a}{].zip", b.filename);
++    EXPECT_EQ(nanoota::Answer::NoUpdate,
++              nanoota::newestBuild("{\"note\":\"response\",\"response\":[],\"older\":[" + entry("1.4", "2000", "a.zip") + "]}",
++                                   installed(), &b));
++}
++
++TEST(OtaRules, ABrokenAnswerIsNotUpToDate) {
++    nanoota::PublishedBuild b;
++    const std::string whole = answer(entry("1.4", "2000", "a.zip"));
++    for (const std::string& body : {std::string(), std::string("<html>"), std::string("{}"),
++                                    std::string("{\"response\":{}}"), answer("123"), answer("{}"),
++                                    whole.substr(0, whole.size() - 3),
++                                    answer(entry("", "2000", "a.zip")),        // no version
++                                    answer(entry("1.4", "-5", "a.zip")),       // no date
++                                    answer(entry("1.4", "2000.5", "a.zip")),
++                                    answer(entry("1.4", "2000", ""))}) {       // no name
++        EXPECT_EQ(nanoota::Answer::Unreadable, nanoota::newestBuild(body, installed(), &b)) << body;
++    }
++    std::string http = whole;
++    http.replace(http.find("https:"), 6, "http:");
++    EXPECT_EQ(nanoota::Answer::Unreadable, nanoota::newestBuild(http, installed(), &b));
++}
++
++TEST(OtaRules, ABrokenNewestEntryLeavesTheNextOne) {
++    nanoota::PublishedBuild b;
++    ASSERT_EQ(nanoota::Answer::Update,
++              nanoota::newestBuild(answer(entry("1.5", "9000", "") + "," + entry("1.4", "2000", "a.zip")), installed(), &b));
++    EXPECT_EQ("a.zip", b.filename);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOtaVersion_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOtaVersion_test.cpp
 new file mode 100644
 index 00000000000..fc9d037b138
@@ -24675,6 +24914,200 @@ index 00000000000..2135481af08
 +    EXPECT_EQ(s.nextMs, 1000);
 +    EXPECT_FALSE(c.device(2)->written(600000));
 +    EXPECT_FALSE(c.device(2)->busy(600000));
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoZipCheck_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoZipCheck_test.cpp
+new file mode 100644
+index 00000000000..e3d5a9513a0
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoZipCheck_test.cpp
+@@ -0,0 +1,188 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// NanoZipCheck: a zip that says it has files in a list of no bytes, which would end the program in
++// libziparchive, is found; whatever the library answers itself is left to it.
++#include <gtest/gtest.h>
++
++#include <stdint.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <fstream>
++#include <string>
++
++#include "NanoZipCheck.h"
++#include "nano_test_util.h"
++
++using nanoarc::zipFileListMissing;
++using nanoarc::zipListMissing;
++
++namespace {
++
++std::string number(uint64_t v, int bytes) {
++    std::string s;
++    for (int i = 0; i < bytes; i++) s.push_back((char)(uint8_t)(v >> (8 * i)));
++    return s;
++}
++
++std::string endRecord(uint64_t filesHere, uint64_t files, uint64_t listBytes, uint64_t listAt,
++                      const std::string& comment = "") {
++    return "PK\x05\x06" + number(0, 4) + number(filesHere, 2) + number(files, 2) + number(listBytes, 4) +
++           number(listAt, 4) + number(comment.size(), 2) + comment;
++}
++
++// The zip64 end record and its locator, for a file where they come at `at`.
++std::string end64(uint64_t files, uint64_t listBytes, uint64_t at) {
++    return "PK\x06\x06" + number(44, 8) + number(45, 2) + number(45, 2) + number(0, 8) + number(files, 8) +
++           number(files, 8) + number(listBytes, 8) + number(0, 8) +
++           "PK\x06\x07" + number(0, 4) + number(at, 8) + number(1, 4);
++}
++
++bool missing(const std::string& file) {
++    return zipListMissing(file.size(), [&](uint64_t at, uint8_t* buf, size_t bytes) {
++        EXPECT_LE(at + bytes, file.size());   // never past the end
++        if (at + bytes > file.size()) return false;
++        memcpy(buf, file.data() + at, bytes);
++        return true;
++    });
++}
++
++const std::string kList(46, 'L');   // one file's place in the list
++
++}  // namespace
++
++TEST(NanoZipCheck, FilesInAListOfNoBytes) {
++    EXPECT_TRUE(missing(endRecord(1, 1, 0, 0)));                    // all there is of the file
++    EXPECT_TRUE(missing(std::string(4096, 'x') + endRecord(3, 3, 0, 4096)));
++    EXPECT_TRUE(missing(endRecord(0, 1, 0, 0)));                    // the two counts differ
++    EXPECT_TRUE(missing(endRecord(1, 0, 0, 0)));
++}
++
++TEST(NanoZipCheck, AListShorterThanOneFile) {
++    EXPECT_TRUE(missing(std::string(45, 'L') + endRecord(1, 1, 45, 0)));
++    EXPECT_FALSE(missing(kList + endRecord(1, 1, 46, 0)));
++    // Too short for the count, not for one file: the library reads what is there and refuses it.
++    EXPECT_FALSE(missing(kList + endRecord(9, 9, 46, 0)));
++}
++
++TEST(NanoZipCheck, AnEmptyArchiveIsTheLibrarys) {
++    EXPECT_FALSE(missing(endRecord(0, 0, 0, 0)));
++    EXPECT_FALSE(missing(end64(0, 0, 0) + endRecord(0xFFFF, 0xFFFF, 0, 0)));
++}
++
++TEST(NanoZipCheck, Zip64) {
++    const std::string empty = std::string(100, 'x') + end64(1, 0, 100);
++    // Each of the fields that send the library to the zip64 record.
++    EXPECT_TRUE(missing(empty + endRecord(0xFFFF, 1, 46, 0)));
++    EXPECT_TRUE(missing(empty + endRecord(1, 0xFFFF, 46, 0)));
++    EXPECT_TRUE(missing(empty + endRecord(1, 1, 0xFFFFFFFF, 0)));
++    EXPECT_TRUE(missing(empty + endRecord(1, 1, 46, 0xFFFFFFFF)));
++    // A comment of 65,535 bytes: the locator is then outside the end of the file that is read first.
++    EXPECT_TRUE(missing(empty + endRecord(1, 1, 46, 0, std::string(65535, 'c'))));
++    // None of them: the zip64 record does not count.
++    EXPECT_FALSE(missing(empty + endRecord(1, 1, 46, 0)));
++
++    EXPECT_TRUE(missing(std::string(45, 'L') + end64(1, 45, 45) + endRecord(0xFFFF, 0xFFFF, 0, 0)));
++    // The old record's fields do not count beside a good zip64 one.
++    EXPECT_FALSE(missing(kList + end64(1, 46, 46) + endRecord(0xFFFF, 0xFFFF, 0, 0)));
++    EXPECT_FALSE(missing(kList + end64(70000, 70000 * 46, 46) + endRecord(0xFFFF, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF)));
++}
++
++TEST(NanoZipCheck, ADamagedZip64IsTheLibrarys) {
++    const std::string end = endRecord(0xFFFF, 0xFFFF, 0, 0);
++    EXPECT_FALSE(missing(end));                                     // no room for a locator
++    EXPECT_FALSE(missing(std::string(200, 'x') + end));             // none there
++    EXPECT_FALSE(missing(end64(1, 0, 21) + end));                   // names a place with no record
++    EXPECT_FALSE(missing(end64(1, 0, 42) + end));                   // the same, the last place one could be
++    EXPECT_FALSE(missing(end64(1, 0, 43) + end));                   // past the end
++    EXPECT_FALSE(missing(end64(1, 0, UINT64_MAX) + end));
++    const std::string locatorOnly = end64(1, 0, 0).substr(56);
++    EXPECT_FALSE(missing(locatorOnly + end));                       // a file too small to hold a record
++}
++
++TEST(NanoZipCheck, TheLastEndRecordCounts) {
++    const std::string good = kList + endRecord(1, 1, 46, 0, "a comment");
++    EXPECT_FALSE(missing(good));
++    // The library takes the one in the comment, so that is the one to look at.
++    EXPECT_TRUE(missing(kList + endRecord(1, 1, 46, 0, endRecord(1, 1, 0, 0))));
++    EXPECT_FALSE(missing(endRecord(1, 1, 0, 0) + good));
++    // Too close to the end to be a whole one: not looked at.
++    EXPECT_FALSE(missing(kList + endRecord(1, 1, 46, 0, "PK\x05\x06")));
++}
++
++TEST(NanoZipCheck, NoEndRecord) {
++    EXPECT_FALSE(missing(""));
++    EXPECT_FALSE(missing(endRecord(1, 1, 0, 0).substr(0, 21)));     // cut short by one byte
++    EXPECT_FALSE(missing(std::string(22, 'x')));
++    EXPECT_FALSE(missing(std::string(100000, 'x')));
++    // The furthest from the end the library looks, and one byte further.
++    EXPECT_TRUE(missing(endRecord(1, 1, 0, 0) + std::string(65535, 'x')));
++    EXPECT_FALSE(missing(endRecord(1, 1, 0, 0) + std::string(65536, 'x')));
++}
++
++TEST(NanoZipCheck, AFileOfManyGigabytes) {
++    const uint64_t size = (6ull << 30) + 7;
++    const std::string end = end64(1, 0, size - 98) + endRecord(0xFFFF, 0xFFFF, 0, 0);   // 56 + 20 + 22 bytes
++    int reads = 0;
++    EXPECT_TRUE(zipListMissing(size, [&](uint64_t at, uint8_t* buf, size_t bytes) {
++        reads++;
++        EXPECT_GE(at, size - 65557);
++        EXPECT_LE(at + bytes, size);
++        for (size_t i = 0; i < bytes; i++) {
++            const uint64_t fromEnd = size - (at + i);
++            buf[i] = fromEnd <= end.size() ? (uint8_t)end[end.size() - (size_t)fromEnd] : 0;
++        }
++        return true;
++    }));
++    EXPECT_EQ(reads, 3);
++}
++
++TEST(NanoZipCheck, AReadThatFailsIsTheLibrarys) {
++    const std::string file = end64(1, 0, 0) + endRecord(0xFFFF, 0xFFFF, 0, 0);
++    ASSERT_TRUE(missing(file));
++    for (int good = 0; good < 3; good++) {   // the end of the file, the locator, the zip64 record
++        int reads = 0;
++        EXPECT_FALSE(zipListMissing(file.size(), [&](uint64_t at, uint8_t* buf, size_t bytes) {
++            if (reads++ == good) return false;
++            memcpy(buf, file.data() + at, bytes);
++            return true;
++        })) << good;
++        EXPECT_EQ(reads, good + 1);
++    }
++}
++
++TEST(NanoZipCheck, Files) {
++    const std::string dir = nanotest::makeTempDir("zipcheck"), path = dir + "/a.zip", fifo = dir + "/fifo.zip";
++    auto put = [&](const std::string& data) {
++        std::ofstream f(path, std::ios::binary | std::ios::trunc);
++        f << data;
++    };
++    put(std::string(100000, 'x') + endRecord(1, 1, 0, 0));
++    EXPECT_TRUE(zipFileListMissing(path));
++    put(kList + endRecord(1, 1, 46, 0));
++    EXPECT_FALSE(zipFileListMissing(path));
++    put("");
++    EXPECT_FALSE(zipFileListMissing(path));
++    unlink(path.c_str());
++    EXPECT_FALSE(zipFileListMissing(path));   // not there
++    EXPECT_FALSE(zipFileListMissing(dir));    // a folder
++    ASSERT_EQ(mkfifo(fifo.c_str(), 0600), 0);
++    EXPECT_FALSE(zipFileListMissing(fifo));   // and does not wait for a writer
++    unlink(fifo.c_str());
++    rmdir(dir.c_str());
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/OverlayLayer_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/OverlayLayer_test.cpp
 new file mode 100644

@@ -1,3 +1,56 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Bg.h b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Bg.h
+index 25ca944af11..d0340a65ac7 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Bg.h
++++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Bg.h
+@@ -36,9 +36,10 @@
+ namespace android {
+ namespace ps3bg {
+ 
+-// Compile shaders, load wave geometry/sequence + month textures, create FBOs.
+-// Returns true once everything is ready to render. Cheap to call every frame
+-// until ready (it retries asset loads that have not yet succeeded).
++// Compile shaders, load wave geometry/sequence. Returns true once everything is
++// ready to render. Cheap to call every frame: what failed is tried again after
++// 2 s, then ever later up to a minute (waverules::Retry). Also false, until the
++// next try, while there is no memory for the frame textures.
+ bool init();
+ 
+ // Free all GL objects and CPU keyframe buffers.
+@@ -73,11 +74,6 @@ void newFrame();
+ void render(int panelW, int panelH, float dt,
+             const float rotMat2[4], bool rotActive, bool compositeToScreen = true);
+ 
+-// Force the cached gradient to be re-rendered next frame (call on layout change
+-// or a forced day/night refresh; month + time-of-day changes are detected
+-// automatically).
+-void invalidateGradient();
+-
+ // The work texture holding the composited (gradient + additive wave) scene in
+ // LINEAR space, sampled by the glass-icon shader for live-wave refraction. 0
+ // until render() has run at least once. The texture spans ps3::gFrame* exactly:
+@@ -107,18 +103,11 @@ void   upscaleHalfResAlpha(int fullW, int fullH);
+ // source, never composited). setScrimWaveFreeze(true) makes render() build the
+ // work-texture ONCE and reuse it every frame - the wave's animation is imperceptible
+ // in the small glass icons on the dark scrim, so it is visually identical while
+-// removing the entire per-frame wave cost. invalidateScrimWave() forces a single
+-// fresh re-render (call on a fresh overlay show; theme / day-night / resize all
+-// self-invalidate). The home XMB never enables this; any composited (visible) wave
+-// always renders live.
++// removing the entire per-frame wave cost. Theme, day-night, month, size, wave
++// settings and the music player's leaving wave rebuild it by themselves
++// (waverules::sceneCurrent). The home XMB never enables this; any composited
++// (visible) wave always renders live.
+ void setScrimWaveFreeze(bool on);
+-void invalidateScrimWave();
+-
+-// Cold-boot wave brightness multiplier on the silk-wave fade (uFade). 1.0 = the
+-// normal steady wave; the boot intro ramps this 0->1 so the wave emerges from
+-// black, then resets it to 1.0 when the intro ends. Default 1.0 = steady path
+-// byte-identical (no effect unless the boot intro is driving it).
+-void setBootWaveBrightness(float b);
+ 
+ // PSP-clock transition wave surge (spec 5.6): the host sets the clock reveal
+ // scalar each frame; the wave crest swells with a half-sine over reveal
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Boot.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Boot.cpp
 index 95933cb3497..216dcf7d54a 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Boot.cpp
@@ -53186,15 +53239,16 @@ index b6edb203a2d..c1e2dccf998 100644
  // kOskKb[] tables stay confined to the single TU that includes NanoOskLayouts.h.
  enum OskKbId : int {
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.cpp b/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.cpp
-index 58a8a1d6c20..297cca2897d 100644
+index 58a8a1d6c20..aebfe6cb955 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.cpp
-@@ -34,11 +34,14 @@
+@@ -34,11 +34,15 @@
  //   bgN/bvN/bvS build suffix). If either prop is empty the check is skipped, matching Java.
  
  #include "NanoOtaCheck.h"
 +#include "NanoLogUrl.h"
 +#include "NanoOtaRules.h"
++#include "NanoZipCheck.h"
  
  #include <android-base/properties.h>
  #include <android/log.h>
@@ -53204,7 +53258,7 @@ index 58a8a1d6c20..297cca2897d 100644
  #include <sys/types.h>
  #include <sys/wait.h>
  #include <unistd.h>
-@@ -54,6 +57,9 @@
+@@ -54,6 +58,9 @@
  #include <string>
  #include <vector>
  
@@ -53214,7 +53268,7 @@ index 58a8a1d6c20..297cca2897d 100644
  #define NOC_TAG "GammaOSNano"
  #define NOC_I(...) __android_log_print(ANDROID_LOG_INFO, NOC_TAG, __VA_ARGS__)
  #define NOC_W(...) __android_log_print(ANDROID_LOG_WARN, NOC_TAG, __VA_ARGS__)
-@@ -77,11 +83,7 @@ static const char* kDefaultServerUrl =
+@@ -77,11 +84,7 @@ static const char* kDefaultServerUrl =
  
  static const char* kOtaDir      = "/data/gammaos_ota";
  static const char* kPackageDir  = "/data/gammaos_ota/package";
@@ -53227,7 +53281,7 @@ index 58a8a1d6c20..297cca2897d 100644
  
  // Replace every occurrence of `from` in `s` with `to`.
  static void replaceAll(std::string& s, const std::string& from, const std::string& to) {
-@@ -93,80 +95,6 @@ static void replaceAll(std::string& s, const std::string& from, const std::strin
+@@ -93,80 +96,6 @@ static void replaceAll(std::string& s, const std::string& from, const std::strin
      }
  }
  
@@ -53308,7 +53362,7 @@ index 58a8a1d6c20..297cca2897d 100644
  // -----------------------------------------------------------------------------
  // Process helpers (fork + execvp, no shell). Returns child exit status (0 == ok),
  // or -1 on spawn failure.
-@@ -206,7 +134,7 @@ static int runProcess(const std::vector<std::string>& argv) {
+@@ -206,7 +135,7 @@ static int runProcess(const std::vector<std::string>& argv) {
      return -1;
  }
  
@@ -53317,7 +53371,7 @@ index 58a8a1d6c20..297cca2897d 100644
  static bool readFileToString(const std::string& path, std::string* out) {
      FILE* f = fopen(path.c_str(), "rb");
      if (!f) return false;
-@@ -215,8 +143,9 @@ static bool readFileToString(const std::string& path, std::string* out) {
+@@ -215,8 +144,9 @@ static bool readFileToString(const std::string& path, std::string* out) {
      size_t n;
      while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
          out->append(buf, n);
@@ -53328,7 +53382,7 @@ index 58a8a1d6c20..297cca2897d 100644
      fclose(f);
      return ok;
  }
-@@ -252,6 +181,10 @@ static void mkdirs(const std::string& path) {
+@@ -252,6 +182,10 @@ static void mkdirs(const std::string& path) {
  
  bool otaCheckForUpdate(OtaUpdateInfo& info) {
      info = OtaUpdateInfo{};
@@ -53339,7 +53393,7 @@ index 58a8a1d6c20..297cca2897d 100644
  
      // Current build identity.
      std::string device  = android::base::GetProperty(kPropGammaDevice, "");
-@@ -279,6 +212,21 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
+@@ -279,6 +213,21 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
          return false;
      }
  
@@ -53361,7 +53415,7 @@ index 58a8a1d6c20..297cca2897d 100644
      // Build the manifest URL from the template (optionally overridden by the prop).
      std::string tmpl = android::base::GetProperty(kPropUpdaterUri, "");
      // trim
-@@ -299,10 +247,10 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
+@@ -299,10 +248,10 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
          replaceAll(url, "{incr}", android::base::GetProperty(kPropBuildVerIncr, ""));
      }
  
@@ -53375,7 +53429,7 @@ index 58a8a1d6c20..297cca2897d 100644
      std::string tmpFile = std::string(kOtaDir) + "/manifest_check_" +
                            std::to_string(static_cast<long>(getpid())) + ".json";
      mkdirs(kOtaDir);
-@@ -315,14 +263,9 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
+@@ -315,14 +264,9 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
      // into curl exit code 22, which users saw verbatim in the dialog.)
      std::string hdrFile = tmpFile + ".hdr";
      unlink(hdrFile.c_str());
@@ -53393,7 +53447,7 @@ index 58a8a1d6c20..297cca2897d 100644
      int rc = runProcess(curlArgv);
      int httpCode = 0;
      {
-@@ -350,7 +293,7 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
+@@ -350,7 +294,7 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
          case 127: info.error = "The download tool is missing from this system image."; break;
          default: info.error = "The update server could not be reached (network error " + std::to_string(rc) + ")."; break;
          }
@@ -53402,7 +53456,7 @@ index 58a8a1d6c20..297cca2897d 100644
          return false;
      }
      if (httpCode == 404) {
-@@ -363,7 +306,7 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
+@@ -363,7 +307,7 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
      if (httpCode >= 400) {
          unlink(tmpFile.c_str());
          info.error = "The update server returned an error (HTTP " + std::to_string(httpCode) + "). Try again later.";
@@ -53411,7 +53465,7 @@ index 58a8a1d6c20..297cca2897d 100644
          return false;
      }
  
-@@ -376,104 +319,23 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
+@@ -376,104 +320,23 @@ bool otaCheckForUpdate(OtaUpdateInfo& info) {
      }
      unlink(tmpFile.c_str());
  
@@ -53528,7 +53582,7 @@ index 58a8a1d6c20..297cca2897d 100644
      } else {
          NOC_I("ota: no compatible update for %s/%s (current %s)",
                device.c_str(), variant.c_str(), curVersion.c_str());
-@@ -487,8 +349,14 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
+@@ -487,8 +350,14 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
          if (progress) progress(pct, phase);
      };
  
@@ -53545,7 +53599,7 @@ index 58a8a1d6c20..297cca2897d 100644
          report(0, "Invalid update");
          return false;
      }
-@@ -503,7 +371,9 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
+@@ -503,7 +372,9 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
  
      mkdirs(kOtaDir);
  
@@ -53556,7 +53610,7 @@ index 58a8a1d6c20..297cca2897d 100644
      // Start from a clean slate for this download.
      unlink(zipPath.c_str());
  
-@@ -512,13 +382,12 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
+@@ -512,13 +383,12 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
      // Spawn curl in the background so the caller thread can poll the growing file
      // size against info.size and report download progress (0..90). We do NOT rely
      // on curl's own progress meter (it goes to a /dev/null'd stderr).
@@ -53576,7 +53630,7 @@ index 58a8a1d6c20..297cca2897d 100644
  
      // Build argv for a manual fork (we want the pid to poll + waitpid).
      std::vector<char*> cargv;
-@@ -545,39 +414,34 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
+@@ -545,39 +415,34 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
  
      // Parent: poll while curl runs.
      int status = 0;
@@ -53626,7 +53680,7 @@ index 58a8a1d6c20..297cca2897d 100644
      uint64_t got = fileSizeBytes(zipPath);
      if (got == 0) {
          NOC_E("ota: download produced an empty file");
-@@ -585,7 +449,7 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
+@@ -585,7 +450,7 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
          report(0, "Download failed");
          return false;
      }
@@ -53635,7 +53689,7 @@ index 58a8a1d6c20..297cca2897d 100644
          NOC_W("ota: size mismatch (got %llu, expected %llu) for %s",
                (unsigned long long)got, (unsigned long long)info.size,
                info.filename.c_str());
-@@ -597,36 +461,12 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
+@@ -597,36 +462,12 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
      NOC_I("ota: downloaded %s (%llu bytes)", zipPath.c_str(), (unsigned long long)got);
      report(90, "Extracting");
  
@@ -53678,7 +53732,7 @@ index 58a8a1d6c20..297cca2897d 100644
          return false;
      }
  
-@@ -635,4 +475,137 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
+@@ -635,4 +476,142 @@ bool otaDownloadAndStage(const OtaUpdateInfo& info,
      return true;
  }
  
@@ -53718,6 +53772,11 @@ index 58a8a1d6c20..297cca2897d 100644
 +OtaUnpackStatus otaUnpackPackage(const std::string& zip, const std::function<bool()>& cancelled,
 +                                 const std::function<void(int)>& progress) {
 +    OtaUnpackStatus st;
++    if (nanoarc::zipFileListMissing(zip)) {   // libziparchive would end Nano
++        NOC_W("ota: %s has files but no list of them", zip.c_str());
++        st.result = OtaUnpackResult::Invalid;
++        return st;
++    }
 +    ZipArchiveHandle za = nullptr;
 +    // The archive stays open on one descriptor for the whole copy, so a file renamed over the
 +    // chosen path meanwhile is not read.
