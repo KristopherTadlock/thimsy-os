@@ -15,15 +15,17 @@
  */
 
 // thimsy-sharefs's cores (DECISIONS.md CU-WEBDAV): the command line, the error names and exit codes
-// the session reads, URLs and hrefs, PROPFIND's multistatus, FTP listings, the attribute cache, and
-// the file system over a fake server (reads ahead, writes kept and sent whole, a temporary file
-// renamed over the old one, folders that are not empty, read-only shares). No libcurl or libfuse.
+// the session reads, URLs and hrefs, PROPFIND's multistatus, FTP listings, the attribute cache, how new
+// content takes a file's place, and the file system over a fake server (reads ahead, writes kept and
+// sent whole, a temporary file renamed over the old one, folders that are not empty, read-only
+// shares). No libcurl or libfuse.
 
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -42,6 +44,7 @@
 #include "FtpList.h"
 #include "Options.h"
 #include "ShareTypes.h"
+#include "StoreBeside.h"
 #include "Url.h"
 #include "gtest/gtest.h"
 
@@ -141,6 +144,37 @@ TEST(SharefsErrors, HttpStatuses) {
     EXPECT_EQ(errnoForHttpStatus(502), EIO);
 }
 
+// Where a wrong yes stores over the old save, and a wrong no never saves at all.
+TEST(SharefsErrors, WhatARefusedNameLooksLike) {
+    for (long reply : {500L, 501L, 550L, 553L}) EXPECT_TRUE(ftpRefusesName(reply)) << reply;
+    // Not now, or no room.
+    for (long reply : {0L, 226L, 421L, 425L, 450L, 451L, 452L, 552L}) EXPECT_FALSE(ftpRefusesName(reply)) << reply;
+    for (long status : {403L, 404L, 405L, 409L, 500L, 501L}) EXPECT_TRUE(httpMayRefuseName(status)) << status;
+    for (long status : {0L, 201L, 408L, 413L, 423L, 429L, 502L, 503L, 504L, 507L}) {
+        EXPECT_FALSE(httpMayRefuseName(status)) << status;
+    }
+}
+
+// After these a MOVE may still be done: storing over the old name then could empty the new file.
+TEST(SharefsErrors, WhatIsOnlyNotNow) {
+    for (long status : {408L, 423L, 429L, 503L, 504L}) EXPECT_TRUE(httpNotNow(status)) << status;
+    // A proxy's 502 is its answer to every MOVE.
+    for (long status : {0L, 201L, 403L, 404L, 405L, 409L, 500L, 501L, 502L, 507L}) {
+        EXPECT_FALSE(httpNotNow(status)) << status;
+    }
+}
+
+// Some servers refuse a name with the same reply (ProFTPD's 550) when the disk is full.
+TEST(SharefsErrors, AnFtpServerThatSaysItIsFull) {
+    EXPECT_TRUE(ftpSaysFull("550 .state.thimsy-part: No space left on device\r\n"));
+    EXPECT_TRUE(ftpSaysFull("550 x: Disk quota exceeded\r\n"));
+    EXPECT_TRUE(ftpSaysFull("150 go\r\n550 There is not enough space on the disk.\r\n"));
+    EXPECT_FALSE(ftpSaysFull("550 .Space Quota.sav.thimsy-part: Permission denied\r\n"));
+    EXPECT_FALSE(ftpSaysFull("230 Quota exceeded soon, no space left\r\n550 Not allowed\r\n"));   // a welcome
+    EXPECT_FALSE(ftpSaysFull(""));
+    EXPECT_FALSE(ftpSaysFull("\r\n"));
+}
+
 // ---- URLs ------------------------------------------------------------------------------------------
 
 TEST(SharefsUrl, PathsAndEncoding) {
@@ -152,6 +186,8 @@ TEST(SharefsUrl, PathsAndEncoding) {
     EXPECT_EQ(baseName("/"), "");
     EXPECT_EQ(childPath("/", "x"), "/x");
     EXPECT_EQ(childPath("/a", "x"), "/a/x");
+    EXPECT_EQ(partPath("/a/b c.srm"), "/a/.b c.srm.thimsy-part");
+    EXPECT_EQ(partPath("/x"), "/.x.thimsy-part");
     EXPECT_EQ(percentEncodeSegment("a b#?%&+~._-Z9"), "a%20b%23%3F%25%26%2B~._-Z9");
     EXPECT_EQ(percentEncodeSegment("\xc3\xa9"), "%C3%A9");
     EXPECT_EQ(percentDecode("a%20b%c3%A9%2"), "a b\xc3\xa9%2");
@@ -195,6 +231,20 @@ TEST(SharefsUrl, Endpoints) {
     EXPECT_EQ(urlOf(ep, "/", true), "ftps://[fd00::5]:990/");
     EXPECT_EQ(ftpCommandPath(ep, "/"), ".");
     EXPECT_EQ(ftpCommandPath(ep, "/x"), "x");
+}
+
+// Where a file is stored in place, as the server keeps its older versions; elsewhere that risks the old.
+TEST(SharefsUrl, ServersThatKeepVersions) {
+    for (const char* p : {"/remote.php/dav/files/kris/Saves", "/cloud/remote.php/webdav", "/public.php/webdav",
+                          "/public.php/dav/files/Tok3n", "/dav/files/kris", "/dav/files/kris/Saves",
+                          "/dav/spaces/some-id", "/dav/public-files/Tok3n"}) {
+        EXPECT_TRUE(keepsVersions(p, "kris")) << p;
+    }
+    for (const char* p : {"/", "/dav", "/dav/files", "/dav/files/games", "/dav/files/kristin", "/nas/dav/spaces",
+                          "/my remote.php"}) {
+        EXPECT_FALSE(keepsVersions(p, "kris")) << p;
+    }
+    EXPECT_FALSE(keepsVersions("/dav/files/kris", ""));
 }
 
 TEST(SharefsUrl, Hrefs) {
@@ -492,6 +542,320 @@ TEST(SharefsCache, TooManyEntries) {
     EXPECT_TRUE(c.lookup("/big/rom6", 2001, &e) == AttrCache::Lookup::Missing);
 }
 
+// ---- How new content takes a file's place ----------------------------------------------------------
+
+namespace {
+
+bool isPart(const std::string& path) {
+    return path.find(".thimsy-part") != std::string::npos;
+}
+
+// A server's folder and what it allows. The part of /x.sav is /.x.sav.thimsy-part.
+class FakeSteps : public StoreSteps {
+ public:
+    Answer put(const std::string& path, const Upload& u) override {
+        const bool part = isPart(path);
+        ++(part ? partPuts : inPlacePuts);
+        if (away) return {Step::Failed, -EHOSTUNREACH};
+        if (part && refusesParts) return {Step::Refused, -EACCES};
+        if (locked.count(path) != 0) return {Step::Refused, -EACCES};
+        std::string& f = files[path];   // emptied first
+        f.clear();
+        uint64_t others = 0;
+        for (const auto& x : files) others += x.second.size();
+        const uint64_t room = disk - std::min(disk, others);
+        const uint64_t stops = part && !breaksPartAt.empty() ? breaksPartAt.front() : UINT64_MAX;
+        if (part && !breaksPartAt.empty()) breaksPartAt.erase(breaksPartAt.begin());
+        f.assign(static_cast<size_t>(std::min({u.size, room, stops})), static_cast<char>('a' + u.content));
+        if (!part && breaksInPlace) {
+            f.resize(f.size() / 2);
+            return {Step::Failed, -EIO};
+        }
+        if (f.size() == u.size) {
+            if (part && scansParts) locked.insert(path);
+            return {Step::Done, 0};
+        }
+        if (tidiesUp) {
+            files.erase(path);
+            return {Step::Refused, -EIO};
+        }
+        if (saysFull) return {Step::NoRoom, -ENOSPC};
+        return {Step::CutShort, -EIO};
+    }
+    Answer moveOver(const std::string& from, const std::string& to) override {
+        ++moves;
+        if (renamesNothing) return {Step::Refused, -EACCES};
+        if (files.count(from) == 0 || locked.count(from) != 0) return {Step::Refused, -EACCES};
+        if (losesTheOldOne) {   // DELE done, then no answer to what follows
+            files.erase(to);
+            return {Step::Failed, -EIO};
+        }
+        files[to] = files[from];
+        files.erase(from);
+        if (answerLost) return {Step::Failed, -EIO};
+        return {Step::Done, 0};
+    }
+    Answer drop(const std::string& path) override {
+        if (deletesLater) return {Step::Failed, -EBUSY};
+        if (deletesNothing || locked.count(path) != 0) return {Step::Refused, -EACCES};
+        return files.erase(path) != 0 ? Answer{Step::Done, 0} : Answer{Step::Refused, -EACCES};
+    }
+    int look(const std::string& path, uint64_t* size) override {
+        if (lookError != 0) return lookError;
+        const auto it = files.find(path);
+        if (it == files.end()) return -ENOENT;
+        *size = it->second.size();
+        return 0;
+    }
+
+    std::map<std::string, std::string> files;
+    std::set<std::string> locked;            // in use on the server
+    std::vector<uint64_t> breaksPartAt;      // the next stores of a part end after so many bytes
+    uint64_t disk = 1 << 20;                 // bytes for all files
+    bool saysFull = false;
+    bool tidiesUp = false;                   // takes away what it had no room for, and says only "500"
+    bool scansParts = false;                 // a virus scanner opens each part that was stored (locked)
+    bool away = false;
+    bool refusesParts = false;
+    bool renamesNothing = false;
+    bool deletesNothing = false;
+    bool deletesLater = false;
+    bool losesTheOldOne = false;
+    bool answerLost = false;
+    bool breaksInPlace = false;
+    int lookError = 0;
+    int partPuts = 0;
+    int inPlacePuts = 0;
+    int moves = 0;
+};
+
+const char kPart[] = "/.x.sav.thimsy-part";
+
+class SharefsBeside : public testing::Test {
+ protected:
+    void SetUp() override { server.files["/x.sav"] = "old save"; }
+
+    // Content number c is so many of the letter c after 'a'.
+    int store(uint64_t content, uint64_t size, const std::string& path = "/x.sav") {
+        Upload u;
+        u.size = size;
+        u.keepOld = true;
+        u.content = content;
+        return beside.store(path, u);
+    }
+
+    FakeSteps server;
+    StoreBeside beside{server};
+};
+
+}  // namespace
+
+TEST_F(SharefsBeside, TheNewContentTakesTheNameWhenItIsWhole) {
+    EXPECT_EQ(store(1, 12), 0);
+    EXPECT_EQ(server.files["/x.sav"], std::string(12, 'b'));
+    EXPECT_EQ(server.files.size(), 1u);
+    EXPECT_EQ(server.inPlacePuts, 0);
+    server.away = true;
+    EXPECT_EQ(store(2, 5), -EHOSTUNREACH);
+    EXPECT_EQ(server.files["/x.sav"], std::string(12, 'b'));
+}
+
+// Windows' FTP and WebDAV servers, while the connection that broke is still open to them.
+TEST_F(SharefsBeside, APartInUseIsBusyAndTheOldFileStays) {
+    server.files[kPart] = "ha";
+    server.locked = {kPart};
+    EXPECT_EQ(store(1, 5), -EBUSY);
+    EXPECT_EQ(server.inPlacePuts, 0);
+    server.lookError = -EIO;   // not known what is there
+    EXPECT_EQ(store(1, 5), -EIO);
+    EXPECT_EQ(server.inPlacePuts, 0);
+    EXPECT_EQ(server.files["/x.sav"], "old save");
+    server.lookError = 0;
+    server.locked.clear();
+    EXPECT_EQ(store(1, 5), 0);
+    EXPECT_EQ(server.files["/x.sav"], "bbbbb");
+}
+
+TEST_F(SharefsBeside, AServerThatTakesNoOtherNameIsWrittenToInPlace) {
+    server.refusesParts = true;
+    EXPECT_EQ(store(1, 12), 0);
+    EXPECT_EQ(server.files["/x.sav"], std::string(12, 'b'));
+    // One left from another day is taken away first.
+    server.files[kPart] = "ha";
+    EXPECT_EQ(store(2, 5), 0);
+    EXPECT_EQ(server.files["/x.sav"], "ccccc");
+    EXPECT_EQ(server.files.count(kPart), 0u);
+}
+
+// The old file taken away for the rename, and the Wi-Fi gone before the rename.
+TEST_F(SharefsBeside, ATryAgainKeepsTheOnlyWholeCopy) {
+    server.losesTheOldOne = true;
+    EXPECT_EQ(store(1, 12), -EIO);
+    EXPECT_EQ(server.files.count("/x.sav"), 0u);
+    server.lookError = -EHOSTUNREACH;
+    EXPECT_EQ(store(1, 12), -EHOSTUNREACH);
+    server.lookError = 0;
+    server.losesTheOldOne = false;
+    EXPECT_EQ(store(1, 12), 0);
+    EXPECT_EQ(server.partPuts, 1);
+    EXPECT_EQ(server.files["/x.sav"], std::string(12, 'b'));
+    EXPECT_EQ(server.files.size(), 1u);
+}
+
+// The same, and by the next try the program has saved something else, and that breaks too.
+TEST_F(SharefsBeside, TheOnlyWholeCopyGetsItsNameBeforeNewerContentIsStored) {
+    server.losesTheOldOne = true;
+    EXPECT_EQ(store(1, 12), -EIO);
+    EXPECT_EQ(server.files.count("/x.sav"), 0u);
+    server.losesTheOldOne = false;
+    server.breaksPartAt = {2};
+    EXPECT_EQ(store(2, 5), -EIO);
+    EXPECT_EQ(server.files["/x.sav"], std::string(12, 'b'));
+    EXPECT_EQ(store(2, 5), 0);
+    EXPECT_EQ(server.files["/x.sav"], "ccccc");
+    EXPECT_EQ(server.files.size(), 1u);
+    EXPECT_EQ(server.inPlacePuts, 0);
+}
+
+TEST_F(SharefsBeside, AnotherFilesStoreDoesNotMakeItForgetTheOnlyWholeCopy) {
+    server.losesTheOldOne = true;
+    EXPECT_EQ(store(1, 12), -EIO);
+    server.losesTheOldOne = false;
+    EXPECT_EQ(store(2, 5, "/y.sav"), 0);
+    EXPECT_EQ(server.partPuts, 2);
+    EXPECT_EQ(store(1, 12), 0);
+    EXPECT_EQ(server.partPuts, 2);
+    EXPECT_EQ(server.files["/x.sav"], std::string(12, 'b'));
+    EXPECT_EQ(server.files["/y.sav"], "ccccc");
+}
+
+// Renames nothing, and the store in place breaks.
+TEST_F(SharefsBeside, ATryAgainInPlaceLeavesTheWholePartAlone) {
+    server.renamesNothing = true;
+    server.breaksInPlace = true;
+    for (int i = 0; i < 2; i++) {
+        EXPECT_EQ(store(1, 12), -EIO);
+        EXPECT_EQ(server.files[kPart], std::string(12, 'b'));
+    }
+    EXPECT_EQ(server.partPuts, 1);
+    // Something else to save by now.
+    server.breaksInPlace = false;
+    EXPECT_EQ(store(2, 12), 0);
+    EXPECT_EQ(server.partPuts, 2);
+    EXPECT_EQ(server.files["/x.sav"], std::string(12, 'c'));
+    EXPECT_EQ(server.files.size(), 1u);
+}
+
+TEST_F(SharefsBeside, ARenameWhoseAnswerWasLostIsDoneAgainFromTheContent) {
+    server.answerLost = true;
+    EXPECT_EQ(store(1, 12), -EIO);
+    server.answerLost = false;
+    EXPECT_EQ(store(1, 12), 0);
+    EXPECT_EQ(server.partPuts, 2);
+    EXPECT_EQ(server.inPlacePuts, 0);
+    EXPECT_EQ(server.files["/x.sav"], std::string(12, 'b'));
+    EXPECT_EQ(server.files.size(), 1u);
+}
+
+// 3 bytes free beside an old file of 8. Also where the new content is no longer than the old: on a
+// server with snapshots the emptied file would give no room back.
+TEST_F(SharefsBeside, AFullServerKeepsTheOldFile) {
+    server.disk = 11;
+    for (const bool says : {true, false}) {
+        server.saysFull = says;
+        for (const uint64_t size : {uint64_t{9}, uint64_t{8}}) {
+            EXPECT_EQ(store(size, size), says ? -ENOSPC : -EIO);
+            EXPECT_EQ(server.files["/x.sav"], "old save");
+            EXPECT_EQ(server.files.count(kPart), 0u);   // it would take the last room
+        }
+    }
+    EXPECT_EQ(server.inPlacePuts, 0);
+}
+
+// A WebDAV server's 500 is for a name it does not take, or for what it could not finish.
+TEST_F(SharefsBeside, AFullServerThatTidiesUpIsNotOneThatRefusesTheName) {
+    server.tidiesUp = true;
+    server.disk = 11;
+    EXPECT_EQ(store(1, 10), -EIO);
+    EXPECT_EQ(server.inPlacePuts, 0);
+    EXPECT_EQ(server.files["/x.sav"], "old save");
+    EXPECT_EQ(server.files.size(), 1u);
+}
+
+// 11 bytes free beside an old file of 8: enough for the part, not for the content twice.
+TEST_F(SharefsBeside, WhereNothingIsRenamedThePartMakesRoomForTheContent) {
+    server.renamesNothing = true;
+    server.saysFull = true;
+    server.disk = 19;
+    EXPECT_EQ(store(1, 10), 0);
+    EXPECT_EQ(server.files["/x.sav"], std::string(10, 'b'));
+    EXPECT_EQ(server.files.size(), 1u);
+}
+
+TEST_F(SharefsBeside, AStoreThatBreaksLeavesNoPart) {
+    server.breaksPartAt = {4};
+    EXPECT_EQ(store(1, 8), -EIO);
+    EXPECT_EQ(server.files["/x.sav"], "old save");
+    EXPECT_EQ(server.files.size(), 1u);
+    EXPECT_EQ(store(1, 8), 0);
+    EXPECT_EQ(server.inPlacePuts, 0);
+    EXPECT_EQ(server.files["/x.sav"], std::string(8, 'b'));
+}
+
+// Files may be written there, but neither renamed nor deleted.
+TEST_F(SharefsBeside, NoMorePartsAreLeftWhereNothingCanBeDeleted) {
+    server.renamesNothing = true;
+    server.deletesNothing = true;
+    EXPECT_EQ(store(1, 12), 0);
+    EXPECT_EQ(store(2, 5), 0);
+    EXPECT_EQ(server.partPuts, 2);
+    EXPECT_EQ(store(3, 6), 0);
+    EXPECT_EQ(store(4, 7, "/y.sav"), 0);
+    EXPECT_EQ(server.partPuts, 2);
+    EXPECT_EQ(server.files["/x.sav"], "dddddd");
+    EXPECT_EQ(server.files["/y.sav"], "eeeeeee");
+    EXPECT_EQ(server.files.size(), 3u);
+}
+
+// Two saves at once, each part opened by a virus scanner that lets go a moment later.
+TEST_F(SharefsBeside, APartThatWasInUseForAMomentDoesNotEndTheSafeWay) {
+    server.scansParts = true;
+    EXPECT_EQ(store(1, 12), 0);
+    EXPECT_EQ(store(2, 5, "/y.sav"), 0);
+    EXPECT_EQ(server.inPlacePuts, 2);
+    server.scansParts = false;
+    server.locked.clear();
+    EXPECT_EQ(store(3, 6), 0);
+    EXPECT_EQ(server.inPlacePuts, 2);
+    EXPECT_EQ(server.files["/x.sav"], "dddddd");
+    EXPECT_EQ(server.files["/y.sav"], "ccccc");
+    EXPECT_EQ(server.files.size(), 2u);
+}
+
+// The same on a server that renames but deletes nothing: a rename in between shows that it does.
+TEST_F(SharefsBeside, ARenameThatWorksClearsWhatWasInUseBefore) {
+    server.deletesNothing = true;
+    for (const uint64_t content : {uint64_t{1}, uint64_t{3}}) {
+        server.scansParts = true;
+        EXPECT_EQ(store(content, 12), 0);
+        server.scansParts = false;
+        server.locked.clear();
+        EXPECT_EQ(store(content + 1, 5), 0);
+        EXPECT_EQ(server.files.size(), 1u);
+    }
+    EXPECT_EQ(server.inPlacePuts, 2);
+    EXPECT_EQ(server.partPuts, 4);
+}
+
+// "Not now" to every DELETE says nothing about the folder, however often.
+TEST_F(SharefsBeside, ADeleteForLaterDoesNotEndTheSafeWay) {
+    server.renamesNothing = true;
+    server.deletesLater = true;
+    for (uint64_t content = 1; content <= 4; content++) EXPECT_EQ(store(content, 5), 0);
+    EXPECT_EQ(server.partPuts, 4);
+    EXPECT_EQ(server.files["/x.sav"], "eeeee");
+}
+
 // ---- The file system over a fake server ----------------------------------------------------------
 
 namespace {
@@ -520,7 +884,7 @@ class FakeBackend : public Backend {
         if (!it->second.dir) return -ENOTDIR;
         out->clear();
         for (const auto& n : nodes) {
-            if (n.first == "/" || parentPath(n.first) != dir) continue;
+            if (n.first == "/" || parentPath(n.first) != dir || n.first == unlisted) continue;
             out->push_back(entryOf(n.first, n.second));
             out->back().link = links.count(n.first) != 0;
         }
@@ -531,6 +895,10 @@ class FakeBackend : public Backend {
         ++reads;
         auto it = nodes.find(path);
         if (it == nodes.end()) return -ENOENT;
+        if (endless) {
+            out->assign(len, 'e');
+            return 0;
+        }
         const std::string& d = it->second.data;
         const size_t end = std::min(d.size(), stopsAt);
         *out = off >= end ? std::string()
@@ -538,11 +906,16 @@ class FakeBackend : public Backend {
                                      std::min({len, mostPerRead, end - static_cast<size_t>(off)}));
         return 0;
     }
-    int upload(const std::string& path, int fd, uint64_t size) override {
+    int upload(const std::string& path, const Upload& u) override {
         ++uploads;
-        if (failUploads) return -EIO;
-        std::string d(static_cast<size_t>(size), '\0');
-        if (size > 0 && pread(fd, &d[0], d.size(), 0) != static_cast<ssize_t>(size)) return -EIO;
+        last = u;
+        if (onUpload) onUpload();
+        if (failUploads) {
+            if (leavesPart) nodes[path] = Node{false, "ha"};
+            return uploadError;
+        }
+        std::string d(static_cast<size_t>(u.size), '\0');
+        if (u.size > 0 && pread(u.fd, &d[0], d.size(), 0) != static_cast<ssize_t>(u.size)) return -EIO;
         nodes[path] = Node{false, d};
         return 0;
     }
@@ -559,6 +932,17 @@ class FakeBackend : public Backend {
         return nodes.erase(path) != 0 ? 0 : -ENOENT;
     }
     int rename(const std::string& from, const std::string& to, bool, bool replace) override {
+        if (caseBlind && from != to && strcasecmp(from.c_str(), to.c_str()) == 0) {
+            if (replace) nodes.erase(from);   // what is there under the new name goes first
+            return replace ? -ENOENT : -EEXIST;
+        }
+        for (auto it = nodes.begin(); caseBlind && it != nodes.end(); ++it) {
+            if (it->first == to || strcasecmp(it->first.c_str(), to.c_str()) != 0) continue;
+            if (!replace) return -EEXIST;
+            nodes.erase(it);
+            break;
+        }
+        mayReplace = replace;
         if (!replace && nodes.count(to) != 0) return -EEXIST;
         std::map<std::string, Node> moved;
         for (auto it = nodes.begin(); it != nodes.end();) {
@@ -573,7 +957,12 @@ class FakeBackend : public Backend {
         for (auto& m : moved) nodes[m.first] = m.second;
         return 0;
     }
-    int space(uint64_t*, uint64_t*) override { return -ENOSYS; }
+    int space(uint64_t* total, uint64_t* available) override {
+        if (spaceTotal == 0) return -ENOSYS;
+        *total = spaceTotal;
+        *available = spaceFree;
+        return 0;
+    }
 
     static Entry entryOf(const std::string& path, const Node& n) {
         Entry e;
@@ -591,9 +980,19 @@ class FakeBackend : public Backend {
     int uploads = 0;
     int dirRemovals = 0;
     bool failUploads = false;
+    int uploadError = -EIO;          // of a failed upload
+    bool leavesPart = false;         // of a failed upload, as FTP
+    Upload last;                     // what the last upload asked for
+    bool mayReplace = false;         // what the last rename asked for
+    bool endless = false;            // sends as much as it is asked for, wherever
+    bool caseBlind = false;          // for a rename
+    std::string unlisted;            // a file no listing has
+    uint64_t spaceTotal = 0;         // 0: does not say
+    uint64_t spaceFree = 0;
     size_t mostPerRead = SIZE_MAX;   // sends no more than this for one request
     size_t stopsAt = SIZE_MAX;       // sends nothing from here on, whatever the file's size
     std::function<void()> onList;    // as a listing is answered
+    std::function<void()> onUpload;  // as an upload begins
 };
 
 class SharefsFs : public testing::Test {
@@ -617,12 +1016,20 @@ class SharefsFs : public testing::Test {
         o.spoolDir = spool;
         o.uid = 1000;
         o.gid = 1003;
+        o.pause = [this](int64_t) {
+            ++pauses;
+            if (onPause) onPause();
+        };
+        o.spoolFree = [this] { return spoolFree; };
         return FsCore(server, o, [this] { return clock; });
     }
 
     FakeBackend server;
     std::string spool;
     int64_t clock = 0;
+    uint64_t spoolFree = 1ULL << 40;
+    int pauses = 0;
+    std::function<void()> onPause;
 };
 
 }  // namespace
@@ -931,4 +1338,316 @@ TEST_F(SharefsFs, SpaceIsNeverZero) {
     ASSERT_EQ(fs.statfs(&total, &available), 0);
     EXPECT_EQ(total, 1ULL << 40);
     EXPECT_EQ(available, 1ULL << 40);
+}
+
+// The File Explorer replaces a save (written beside it, then renamed over it) while a game has it open.
+TEST_F(SharefsFs, WhatWasOpenUnderAReplacedNameNeitherWritesNorReadsTheNewFile) {
+    FsCore fs = make();
+    uint64_t game = 0;
+    uint64_t reader = 0;
+    uint64_t copy = 0;
+    ASSERT_EQ(fs.open("/es_settings.xml", O_RDWR, &game), 0);
+    ASSERT_EQ(fs.open("/es_settings.xml", O_RDONLY, &reader), 0);
+    ASSERT_EQ(fs.write(game, "game", 4, 0), 4);
+    ASSERT_EQ(fs.create("/copy.tmp", &copy), 0);
+    ASSERT_EQ(fs.write(copy, "pasted", 6, 0), 6);
+    ASSERT_EQ(fs.release(copy), 0);
+    ASSERT_EQ(fs.rename("/copy.tmp", "/es_settings.xml", 0), 0);
+    EXPECT_EQ(fs.release(game), 0);
+    EXPECT_EQ(server.nodes["/es_settings.xml"].data, "pasted");
+    char c = 0;
+    EXPECT_EQ(fs.read(reader, &c, 1, 0), -ENOENT);
+    EXPECT_EQ(fs.release(reader), 0);
+}
+
+TEST_F(SharefsFs, AReaderGoesOnWithWhatWasSentSince) {
+    FsCore fs = make();
+    uint64_t reader = 0;
+    uint64_t writer = 0;
+    char buf[8];
+    ASSERT_EQ(fs.open("/es_settings.xml", O_RDONLY, &reader), 0);
+    ASSERT_EQ(fs.read(reader, buf, sizeof buf, 0), 3);
+    ASSERT_EQ(fs.open("/es_settings.xml", O_WRONLY | O_TRUNC, &writer), 0);
+    ASSERT_EQ(fs.write(writer, "newer", 5, 0), 5);
+    ASSERT_EQ(fs.release(writer), 0);
+    ASSERT_EQ(fs.read(reader, buf, sizeof buf, 0), 5);
+    EXPECT_EQ(std::string(buf, 5), "newer");
+    EXPECT_EQ(fs.release(reader), 0);
+}
+
+// A save written as the Wi-Fi drops: the content is gone after the last close.
+TEST_F(SharefsFs, ALastSendWaitsForTheServer) {
+    FsCore fs = make();
+    uint64_t fh = 0;
+    ASSERT_EQ(fs.open("/es_settings.xml", O_WRONLY | O_TRUNC, &fh), 0);
+    ASSERT_EQ(fs.write(fh, "saved", 5, 0), 5);
+    server.failUploads = true;
+    onPause = [this] { server.failUploads = pauses < 2; };
+    EXPECT_EQ(fs.flush(fh), -EIO);
+    EXPECT_EQ(pauses, 0);   // a program that looks at close's answer has it at once
+    EXPECT_EQ(fs.release(fh), 0);
+    EXPECT_EQ(pauses, 2);
+    EXPECT_EQ(server.nodes["/es_settings.xml"].data, "saved");
+    // A server that stays away holds up one file, not every one after it.
+    onPause = nullptr;
+    server.failUploads = true;
+    pauses = 0;
+    for (int i = 0; i < 2; i++) {
+        ASSERT_EQ(fs.open("/es_settings.xml", O_WRONLY | O_TRUNC, &fh), 0);
+        EXPECT_EQ(fs.release(fh), -EIO);
+        EXPECT_EQ(pauses, 3);
+    }
+}
+
+// A server that is off takes 10 s to say so, each time, and the share answers nothing meanwhile.
+TEST_F(SharefsFs, ALastSendBeginsNoTryAfterTenSeconds) {
+    FsCore fs = make();
+    uint64_t fh = 0;
+    server.failUploads = true;
+    server.uploadError = -EHOSTUNREACH;
+    server.onUpload = [this] { clock += 10000; };
+    ASSERT_EQ(fs.open("/es_settings.xml", O_WRONLY | O_TRUNC, &fh), 0);
+    EXPECT_EQ(fs.release(fh), -EHOSTUNREACH);
+    EXPECT_EQ(server.uploads, 2);
+    EXPECT_EQ(pauses, 1);
+}
+
+TEST_F(SharefsFs, ALastSendIsTriedAgainWhenBusyAndNotWhenRefused) {
+    FsCore fs = make();
+    uint64_t fh = 0;
+    server.failUploads = true;
+    server.uploadError = -EACCES;
+    ASSERT_EQ(fs.open("/es_settings.xml", O_WRONLY | O_TRUNC, &fh), 0);
+    EXPECT_EQ(fs.release(fh), -EACCES);
+    EXPECT_EQ(pauses, 0);
+    server.uploadError = -EBUSY;
+    onPause = [this] { server.failUploads = false; };
+    ASSERT_EQ(fs.open("/es_settings.xml", O_WRONLY | O_TRUNC, &fh), 0);
+    ASSERT_EQ(fs.write(fh, "saved", 5, 0), 5);
+    EXPECT_EQ(fs.release(fh), 0);
+    EXPECT_EQ(pauses, 1);
+    EXPECT_EQ(server.nodes["/es_settings.xml"].data, "saved");
+}
+
+TEST_F(SharefsFs, AfterAFailedSendTheServerIsAsked) {
+    FsCore fs = make();
+    server.failUploads = true;
+    server.leavesPart = true;
+    uint64_t fh = 0;
+    struct stat st;
+    ASSERT_EQ(fs.open("/es_settings.xml", O_WRONLY | O_TRUNC, &fh), 0);
+    EXPECT_EQ(fs.release(fh), -EIO);
+    ASSERT_EQ(fs.getattr("/es_settings.xml", 0, &st), 0);
+    EXPECT_EQ(st.st_size, 2);   // not the 3 of before
+    // A copy that failed removes its new file: the part of it on the server goes too.
+    ASSERT_EQ(fs.create("/copy.tmp", &fh), 0);
+    EXPECT_EQ(fs.flush(fh), -EIO);
+    EXPECT_EQ(server.nodes.count("/copy.tmp"), 1u);
+    EXPECT_EQ(fs.unlink("/copy.tmp"), 0);
+    EXPECT_EQ(server.nodes.count("/copy.tmp"), 0u);
+    EXPECT_EQ(fs.release(fh), 0);
+}
+
+TEST_F(SharefsFs, AnOldFileIsKeptUntilTheNewOneIsThereButALinkIsWrittenThrough) {
+    FsCore fs = make();
+    uint64_t fh = 0;
+    ASSERT_EQ(fs.create("/new.sav", &fh), 0);
+    ASSERT_EQ(fs.release(fh), 0);
+    EXPECT_FALSE(server.last.keepOld);
+    ASSERT_EQ(fs.open("/new.sav", O_WRONLY | O_TRUNC, &fh), 0);
+    ASSERT_EQ(fs.release(fh), 0);
+    EXPECT_TRUE(server.last.keepOld);
+    server.links = {"/es_settings.xml"};
+    clock += 10000;
+    for (int i = 0; i < 2; i++) {   // the second time from what the mount noted of the first
+        ASSERT_EQ(fs.open("/es_settings.xml", O_WRONLY | O_TRUNC, &fh), 0);
+        ASSERT_EQ(fs.release(fh), 0);
+        EXPECT_FALSE(server.last.keepOld);
+    }
+}
+
+TEST_F(SharefsFs, ADownloadStaysWithinTheServersSizeAndTheFreeSpace) {
+    FsCore fs = make();
+    uint64_t fh = 0;
+    server.nodes["/big.bin"] = FakeBackend::Node{false, std::string(17 * 1024 * 1024, 'b')};
+    spoolFree = 130ULL << 20;   // 128 are kept
+    EXPECT_EQ(fs.open("/big.bin", O_RDWR, &fh), -ENOSPC);
+    EXPECT_EQ(server.reads, 0);
+    ASSERT_EQ(fs.truncate("/big.bin", 4, 0), 0);   // only what stays is fetched
+    EXPECT_EQ(server.nodes["/big.bin"].data, "bbbb");
+    // A save is written however full the partition is; a game being copied stops.
+    spoolFree = 0;
+    const std::string piece(1024 * 1024, 'p');
+    ASSERT_EQ(fs.create("/copy.tmp", &fh), 0);
+    for (uint64_t i = 0; i < 16; i++) {
+        ASSERT_EQ(fs.write(fh, piece.data(), piece.size(), i * piece.size()), 1024 * 1024);
+    }
+    EXPECT_EQ(fs.write(fh, piece.data(), piece.size(), 16 * piece.size()), -ENOSPC);
+    ASSERT_EQ(fs.unlink("/copy.tmp"), 0);
+    ASSERT_EQ(fs.release(fh), 0);
+    // Grown since it was looked up: whole. A server that never ends: an error.
+    spoolFree = 1ULL << 40;
+    struct stat st;
+    ASSERT_EQ(fs.getattr("/games/a.bin", 0, &st), 0);
+    server.nodes["/games/a.bin"].data.assign(2 * 1024 * 1024 + 5, 'g');
+    ASSERT_EQ(fs.open("/games/a.bin", O_RDWR, &fh), 0);
+    ASSERT_EQ(fs.getattr("/games/a.bin", fh, &st), 0);
+    EXPECT_EQ(st.st_size, 2 * 1024 * 1024 + 5);
+    ASSERT_EQ(fs.release(fh), 0);
+    server.endless = true;
+    EXPECT_EQ(fs.open("/games/a.bin", O_RDWR, &fh), -EIO);
+    EXPECT_EQ(fs.openHandles(), 0u);
+}
+
+TEST_F(SharefsFs, AListingHasTheSizeOfAFileBeingWritten) {
+    FsCore fs = make();
+    uint64_t fh = 0;
+    ASSERT_EQ(fs.open("/es_settings.xml", O_RDWR, &fh), 0);
+    ASSERT_EQ(fs.write(fh, " and more", 9, 3), 9);
+    std::vector<Entry> l;
+    ASSERT_EQ(fs.readdir("/", &l), 0);
+    ASSERT_EQ(l.size(), 2u);
+    for (const Entry& e : l) {
+        if (!e.dir) {
+            EXPECT_EQ(e.size, 12u);
+        }
+    }
+    ASSERT_EQ(fs.release(fh), 0);
+}
+
+TEST_F(SharefsFs, AFolderWithAFileBeingWrittenIsNotEmpty) {
+    FsCore fs = make();
+    ASSERT_EQ(fs.mkdir("/saves"), 0);
+    ASSERT_EQ(fs.mkdir("/other"), 0);
+    uint64_t fh = 0;
+    ASSERT_EQ(fs.create("/saves/new.sav", &fh), 0);
+    EXPECT_EQ(fs.rmdir("/saves"), -ENOTEMPTY);
+    EXPECT_EQ(fs.rename("/other", "/saves", 0), -ENOTEMPTY);
+    ASSERT_EQ(fs.release(fh), 0);
+    EXPECT_EQ(server.nodes.count("/saves/new.sav"), 1u);
+}
+
+// Windows' FTP servers, and shares on a disk that does not tell capitals apart.
+TEST_F(SharefsFs, ChangingOnlyCapitalsNeverRemovesTheFile) {
+    server.caseBlind = true;
+    FsCore fs = make();
+    EXPECT_EQ(fs.rename("/es_settings.xml", "/ES_settings.xml", 0), -EEXIST);
+    EXPECT_EQ(server.nodes["/es_settings.xml"].data, "old");
+    // The server may know the capitals of other alphabets too.
+    server.nodes["/Pok\xc3\xa9.sav"] = FakeBackend::Node{false, "caught"};
+    clock += 10000;
+    EXPECT_EQ(fs.rename("/Pok\xc3\xa9.sav", "/POK\xc3\x89.sav", 0), 0);
+    EXPECT_FALSE(server.mayReplace);
+}
+
+// A save copied from a PC is "ZELDA.srm" there, and the program here writes "Zelda.srm".
+TEST_F(SharefsFs, ATemporaryFileReplacesTheOldOneUnderOtherCapitals) {
+    server.caseBlind = true;
+    server.nodes["/ES_settings.xml.tmp"] = FakeBackend::Node{false, "new"};
+    FsCore fs = make();
+    EXPECT_EQ(fs.rename("/ES_settings.xml.tmp", "/ES_settings.xml", kRenameNoReplace), -EEXIST);
+    ASSERT_EQ(fs.rename("/ES_settings.xml.tmp", "/ES_settings.xml", 0), 0);
+    EXPECT_EQ(server.nodes["/ES_settings.xml"].data, "new");
+    EXPECT_EQ(server.nodes.count("/es_settings.xml"), 0u);
+}
+
+TEST_F(SharefsFs, AFileThatCameSinceTheListingIsReplaced) {
+    FsCore fs = make();
+    struct stat st;
+    ASSERT_EQ(fs.getattr("/es_settings.xml", 0, &st), 0);
+    server.nodes["/x.sav"] = FakeBackend::Node{false, "from another device"};
+    EXPECT_EQ(fs.rename("/es_settings.xml", "/x.sav", kRenameNoReplace), -EEXIST);
+    ASSERT_EQ(fs.getattr("/es_settings.xml", 0, &st), 0);
+    server.nodes["/y.sav"] = FakeBackend::Node{false, "later still"};
+    ASSERT_EQ(fs.rename("/es_settings.xml", "/y.sav", 0), 0);
+    EXPECT_EQ(server.nodes["/y.sav"].data, "old");
+    // Under a name that could be the file's own, only one that the server lists.
+    ASSERT_EQ(fs.getattr("/y.sav", 0, &st), 0);
+    server.nodes["/Y.sav"] = FakeBackend::Node{false, "another file"};
+    server.unlisted = "/Y.sav";
+    EXPECT_EQ(fs.rename("/y.sav", "/Y.sav", 0), -EEXIST);
+    ASSERT_EQ(fs.getattr("/y.sav", 0, &st), 0);
+    server.unlisted.clear();
+    ASSERT_EQ(fs.rename("/y.sav", "/Y.sav", 0), 0);
+    EXPECT_EQ(server.nodes["/Y.sav"].data, "old");
+}
+
+// 100 MiB free of which 128 are to stay: a state of 30 MiB written over an old one.
+TEST_F(SharefsFs, AFileWithARefusedWriteIsNotSent) {
+    server.nodes["/x.state"] = FakeBackend::Node{false, "old state"};
+    FsCore fs = make();
+    spoolFree = 100ULL << 20;
+    const std::string piece(1024 * 1024, 'p');
+    uint64_t fh = 0;
+    const auto fill = [&] {
+        for (uint64_t i = 0; i < 16; i++) {
+            ASSERT_EQ(fs.write(fh, piece.data(), piece.size(), i * piece.size()), 1024 * 1024);
+        }
+        ASSERT_EQ(fs.write(fh, piece.data(), piece.size(), 16 * piece.size()), -ENOSPC);
+    };
+    ASSERT_EQ(fs.open("/x.state", O_WRONLY | O_TRUNC, &fh), 0);
+    fill();
+    EXPECT_EQ(fs.write(fh, "end", 3, 0), 3);   // that later ones work changes nothing
+    EXPECT_EQ(fs.flush(fh), -ENOSPC);
+    EXPECT_EQ(fs.release(fh), -ENOSPC);
+    EXPECT_EQ(pauses, 0);
+    EXPECT_EQ(server.uploads, 0);
+    EXPECT_EQ(server.nodes["/x.state"].data, "old state");
+    struct stat st;
+    ASSERT_EQ(fs.getattr("/x.state", 0, &st), 0);
+    EXPECT_EQ(st.st_size, 9);
+    // A new one is not renamed over the old, and is gone once it is closed.
+    ASSERT_EQ(fs.create("/x.tmp", &fh), 0);
+    fill();
+    EXPECT_EQ(fs.rename("/x.tmp", "/x.state", 0), -ENOSPC);
+    EXPECT_EQ(fs.release(fh), -ENOSPC);
+    EXPECT_EQ(fs.rename("/x.tmp", "/x.state", 0), -ENOENT);
+    EXPECT_EQ(server.nodes["/x.state"].data, "old state");
+    // Started again, or without what is missing: sent.
+    ASSERT_EQ(fs.open("/x.state", O_WRONLY | O_TRUNC, &fh), 0);
+    fill();
+    ASSERT_EQ(fs.truncate("/x.state", 17 * piece.size(), fh), 0);
+    EXPECT_EQ(fs.flush(fh), -ENOSPC);
+    ASSERT_EQ(fs.truncate("/x.state", 0, fh), 0);
+    ASSERT_EQ(fs.write(fh, "small", 5, 0), 5);
+    EXPECT_EQ(fs.release(fh), 0);
+    EXPECT_EQ(server.nodes["/x.state"].data, "small");
+}
+
+// By this the backend knows a second try.
+TEST_F(SharefsFs, ASendSaysWhichContentItIs) {
+    FsCore fs = make();
+    uint64_t fh = 0;
+    server.failUploads = true;
+    ASSERT_EQ(fs.open("/es_settings.xml", O_WRONLY | O_TRUNC, &fh), 0);
+    ASSERT_EQ(fs.write(fh, "saved", 5, 0), 5);
+    EXPECT_EQ(fs.flush(fh), -EIO);
+    const uint64_t first = server.last.content;
+    EXPECT_NE(first, 0u);
+    EXPECT_EQ(fs.flush(fh), -EIO);
+    EXPECT_EQ(server.last.content, first);
+    ASSERT_EQ(fs.write(fh, "S", 1, 0), 1);
+    server.failUploads = false;
+    EXPECT_EQ(fs.flush(fh), 0);
+    EXPECT_NE(server.last.content, first);
+    EXPECT_EQ(fs.release(fh), 0);
+}
+
+TEST_F(SharefsFs, SpaceStaysWhatTheServerSaidAndIsAskedAgainAfterADelete) {
+    FsCore fs = make();
+    server.spaceTotal = 1000;
+    server.spaceFree = 10;
+    uint64_t total = 0;
+    uint64_t available = 0;
+    ASSERT_EQ(fs.statfs(&total, &available), 0);
+    EXPECT_EQ(available, 10u);
+    server.spaceFree = 500;
+    ASSERT_EQ(fs.unlink("/games/a.bin"), 0);
+    ASSERT_EQ(fs.statfs(&total, &available), 0);
+    EXPECT_EQ(available, 500u);
+    server.spaceTotal = 0;   // no answer
+    clock += 30000;
+    ASSERT_EQ(fs.statfs(&total, &available), 0);
+    EXPECT_EQ(total, 1000u);
+    EXPECT_EQ(available, 500u);
 }

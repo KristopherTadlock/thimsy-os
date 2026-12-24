@@ -96,23 +96,56 @@ order (`nano/NanoShareConfig.h` `ShareError`, the names the session writes into
   before the file's end is a read error, never a shorter file.
 - **Writing**: a file opened for writing is kept in an unlinked file in the spool folder (the data
   partition), filled from the server first unless truncated, and sent whole on close or fsync. A
-  failed send is close's error. A new file is visible in the mount from its creation; opening a file
-  that another handle is still writing first sends what that handle has. A temporary
-  file renamed over the old one (how ES-DE and Nano save) replaces it.
+  failed send is close's error. The last one, after which the content is gone, is tried again for
+  about 10 s when the server does not answer or is busy with the file (files up to 64 MiB; not again
+  until a send has worked). No try begins later than that, but each has its own limits (10 s to
+  connect, 30 s without a byte), and nothing else on the share is answered meanwhile: about half a
+  minute from the close on when the server is off, about a minute and a half when it stops in the
+  middle of each try. Past 16 MiB a spool file leaves 128 MiB of the partition free: what does not
+  fit is refused (ENOSPC), before it is fetched. A file one of whose writes was refused is not sent, and
+  close gives the error again: the server keeps the old one. A new file is visible in the mount from its
+  creation; opening a file that another handle is still writing first sends what that handle has. A
+  temporary file renamed over the old one (how ES-DE and Nano save) replaces it; what was still open
+  under that name no longer reaches the server.
+- **An existing file** is not stored over, as a broken connection would leave a part of the new
+  content in place of the old (every FTP server; the WebDAV servers that empty a file before they
+  write to it): it goes to `.<name>.thimsy-part` beside it, which is then renamed (`StoreBeside.h`). It
+  is written to in place only on a server that refuses the other name for good, for an empty file too,
+  or that refuses the rename. One that has no room for both keeps the old file, and the save fails with
+  "no space" (or an input/output error, where the server does not say why): emptying the old file first
+  would give no room back on a server with snapshots. One that refuses for now, or has the part still in
+  use, is tried again, and a part that is there whole is not stored a second time. Where the server
+  neither renames nor deletes, the parts of the first two saves in a folder stay, and what follows is
+  written in place for as long as the last of them cannot be deleted. An FTP link is written through
+  instead. On Nextcloud, ownCloud and OpenCloud (a folder below `/remote.php/` or `/public.php/`,
+  or an address of `/dav/spaces/`, `/dav/public-files/` or `/dav/files/<user>/`) the file is PUT in
+  place: they do this themselves and keep its older versions.
+- **What is left to chance**: on an FTP server that does not rename onto a file, the old one is deleted
+  just before the rename. If the connection breaks right there and stays away, the server has the new
+  content under the part's name only. A full server that refuses even an empty new file, without saying
+  that it is full, looks like one that refuses the name: there the old file is written over.
+- **What the rename costs**: the file on the server is a new one after each save, as with a program
+  that saves beside and renames. It has the permissions the server gives new files (vsftpd: readable
+  by its owner alone, unless `local_umask` says otherwise), and a link that the server does not show
+  as one (ProFTPD with `ShowSymlinks off`, any WebDAV server) is replaced by it.
+- **Renaming a file only to other capitals** never takes a file away that the server does not list
+  under the new name: where it does not tell capitals apart, the file in the way is the one being
+  renamed. A file renamed from any other name replaces what is there, under whatever capitals.
 - **Removing a folder** that is not empty is refused (ENOTEMPTY): WebDAV's DELETE would take its
-  contents.
+  contents. A file in it that is still being written counts.
 - **Ownership**: files are nano's, 0664, folders 0775 (0444 and 0555 on a read-only share).
   chmod, chown and utimens succeed and change nothing.
-- **Free space**: the server's quota, else 1 TiB (never 0, which programs read as "full").
+- **Free space**: the server's quota, else 1 TiB (never 0, which programs read as "full"). When it
+  does not answer later, what it said last.
 - One thread, as Android's daemon: a slow request holds the others.
 
 ## Building and tests
 
 `CMakeLists.txt` is the image's (Buildroot's `cmake-package`, `linux/package/thimsy-sharefs`), linking
 libcurl and libfuse3. The `Makefile` is the host's: `make check` builds `tests/sharefs_test.cpp` (the
-command line, error codes, URLs and hrefs, PROPFIND parsing, FTP listings, the attribute cache, and
-the file system over a fake server) with AddressSanitizer and UBSan. Where libcurl's and libfuse3's
-headers are installed it also builds the program and runs `tests/servers/servers_test.cpp`: the
+command line, error codes, URLs and hrefs, PROPFIND parsing, FTP listings, the attribute cache, how
+new content takes a file's place, and the file system over a fake server) with AddressSanitizer and
+UBSan. Where libcurl's and libfuse3's headers are installed it also builds the program and runs `tests/servers/servers_test.cpp`: the
 requests themselves (`Curl.cpp`, `DavBackend.cpp`, `FtpBackend.cpp`) against Apache's mod_dav and
 ProFTPD, with and without MLSD, which the test starts on 127.0.0.1 and stops (Ubuntu's `apache2-bin`
 and `proftpd-core`; without them it is skipped, on GitHub it fails). The mount itself

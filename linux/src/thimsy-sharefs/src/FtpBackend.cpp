@@ -19,6 +19,11 @@
 // commands. Paths are relative to the folder the server signs the user in to. A name with a line
 // break is refused (EINVAL): it would end the command early.
 //
+// A file that is there is not stored over: a STOR empties it first, and has no length, so when the
+// connection breaks the server takes the part it got for the whole file. The new content goes into
+// ".<name>.thimsy-part" beside it, which then takes its name (StoreBeside.h). One that never got there
+// whole stays for the next store of that file to write over.
+//
 // A link is shown as what it points to, which takes a request or two for each link and none for
 // anything else. DELE, RNFR and RNTO act on the link itself; RETR and STOR go through it.
 
@@ -33,6 +38,7 @@
 #include "Curl.h"
 #include "FtpLinks.h"
 #include "FtpList.h"
+#include "StoreBeside.h"
 #include "Url.h"
 
 namespace thimsysharefs {
@@ -52,13 +58,14 @@ int errnoForReply(long reply) {
         case 450: return EBUSY;     // file unavailable (busy)
         case 530:
         case 550: return EACCES;    // not signed in; not allowed (or no such file: checked before)
+        case 452:
         case 552: return ENOSPC;    // storage exceeded
         case 553: return EINVAL;    // name not allowed
         default: return EIO;
     }
 }
 
-class FtpBackend : public Backend {
+class FtpBackend : public Backend, private StoreSteps {
  public:
     explicit FtpBackend(const Options& o) : ep_(endpointFor(o)), curl_(o) {}
 
@@ -133,16 +140,9 @@ class FtpBackend : public Backend {
         return 0;
     }
 
-    int upload(const std::string& path, int fd, uint64_t size) override {
+    int upload(const std::string& path, const Upload& u) override {
         if (badPath(path)) return -EINVAL;
-        Curl::Request q;
-        q.url = urlOf(ep_, path, false);
-        q.uploadFd = fd;
-        q.uploadSize = size;
-        const Curl::Response r = curl_.perform(q);
-        if (r.code == CURLE_OK) return 0;
-        if (r.code == CURLE_UPLOAD_FAILED) return -errnoForReply(r.status);
-        return -errnoForCurl(r.code);
+        return u.keepOld ? beside_.store(path, u) : put(path, u).error;
     }
 
     int makeDir(const std::string& path) override {
@@ -162,17 +162,8 @@ class FtpBackend : public Backend {
 
     int rename(const std::string& from, const std::string& to, bool dir, bool replace) override {
         if (badPath(from) || badPath(to)) return -EINVAL;
-        const std::vector<std::string> move = {"RNFR " + ftpCommandPath(ep_, from), "RNTO " + ftpCommandPath(ep_, to)};
         Curl::Response last;
-        const int r = commands(move, &last);
-        if (r == 0 || !replace || dir) return r;
-        // Some servers refuse to rename onto a file that exists: take it away, then rename. If the
-        // rename still fails, the file being renamed is still there under its old name. Only when the
-        // server took the old name (350) and refused the new one: with the old name gone, or no answer
-        // to the rename (it may be done), the file taken away could be the only one.
-        if (last.code != CURLE_QUOTE_ERROR || !hasReply(last.replies, 350)) return r;
-        if (commands({"DELE " + ftpCommandPath(ep_, to)}) != 0) return r;
-        return commands(move);
+        return move(from, to, replace && !dir, &last);
     }
 
     int space(uint64_t*, uint64_t*) override {
@@ -181,6 +172,75 @@ class FtpBackend : public Backend {
 
  private:
     enum class Mlsd { Unknown, Yes, No };
+
+    // STOR.
+    Answer put(const std::string& path, const Upload& u) override {
+        Curl::Request q;
+        q.url = urlOf(ep_, path, false);
+        q.uploadFd = u.fd;
+        q.uploadSize = u.size;
+        q.keepReplies = true;
+        const Curl::Response r = curl_.perform(q);
+        if (r.code == CURLE_OK) return {Step::Done, 0};
+        if (r.code == CURLE_REMOTE_DISK_FULL) return {Step::NoRoom, -ENOSPC};
+        // The server's own no, before the content (CURLE_UPLOAD_FAILED) or after it. When it closes the
+        // data connection in the middle, curl does not wait for the reply that says why.
+        const bool toTheName = r.code == CURLE_UPLOAD_FAILED;
+        const bool toTheContent = r.code == CURLE_PARTIAL_FILE || r.code == CURLE_WEIRD_SERVER_REPLY;
+        if ((toTheName || toTheContent) && (r.status == 452 || r.status == 552 || ftpSaysFull(r.replies))) {
+            return {Step::NoRoom, -ENOSPC};
+        }
+        if (toTheName) {
+            return {ftpRefusesName(r.status) ? Step::Refused : Step::Failed, -errnoForReply(r.status)};
+        }
+        const bool cut = toTheContent || r.code == CURLE_SEND_ERROR;
+        return {cut ? Step::CutShort : Step::Failed, -errnoForCurl(r.code)};
+    }
+
+    Answer moveOver(const std::string& from, const std::string& to) override {
+        Curl::Response last;
+        const int r = move(from, to, true, &last);
+        return answered(r, last);
+    }
+
+    Answer drop(const std::string& path) override {
+        Curl::Response last;
+        const int r = commands({"DELE " + ftpCommandPath(ep_, path)}, &last);
+        Answer a = answered(r, last);
+        if (a.step == Step::Refused && last.status < 500) a.step = Step::Failed;   // a 4xx: not now
+        return a;
+    }
+
+    // SIZE first: some servers' listings leave out names that begin with a dot (vsftpd). The listing
+    // then, as SIZE can fail for a file that is in use.
+    int look(const std::string& path, uint64_t* size) override {
+        Entry e;
+        int r = attributes(path, &e);
+        if (r == -ENOENT) r = stat(path, &e);
+        if (r == 0) *size = e.size;
+        return r;
+    }
+
+    // What commands() came to.
+    static Answer answered(int result, const Curl::Response& last) {
+        if (result == 0) return {Step::Done, 0};
+        return {last.code == CURLE_QUOTE_ERROR ? Step::Refused : Step::Failed, result};
+    }
+
+    // RNFR and RNTO. *last: the answer to the last command that was sent.
+    int move(const std::string& from, const std::string& to, bool replace, Curl::Response* last) {
+        const std::string oldName = "RNFR " + ftpCommandPath(ep_, from);
+        const std::string newName = "RNTO " + ftpCommandPath(ep_, to);
+        const int r = commands({oldName, newName}, last);
+        if (r == 0 || !replace) return r;
+        // Some servers refuse to rename onto a file that exists: take it away, then rename. If the
+        // rename still fails, the file being renamed is still there under its old name. Only when the
+        // server took the old name (350) and refused the new one: with the old name gone, or no answer
+        // to the rename (it may be done), the file taken away could be the only one. All in one go, so
+        // there is no file under that name for as short as can be; a refused command ends it.
+        if (last->code != CURLE_QUOTE_ERROR || !hasReply(last->replies, 350)) return r;
+        return commands({"DELE " + ftpCommandPath(ep_, to), oldName, newName}, last);
+    }
 
     int listing(const std::string& dir, std::vector<Entry>* out, Curl::Response* last) {
         Curl::Request q;
@@ -233,6 +293,12 @@ class FtpBackend : public Backend {
             return 0;
         }
         if (r != -ENOENT) return r;
+        return attributes(path, e);
+    }
+
+    // A file's size and time, asked by its name. -ENOENT: the server has none there, refuses it, or
+    // does not say its size.
+    int attributes(const std::string& path, Entry* e) {
         Curl::Request q;
         q.url = urlOf(ep_, path, false);
         q.noBody = true;
@@ -287,6 +353,7 @@ class FtpBackend : public Backend {
     Curl curl_;
     Mlsd mlsd_ = Mlsd::Unknown;
     FtpLinks links_;
+    StoreBeside beside_{*this};
 };
 
 }  // namespace

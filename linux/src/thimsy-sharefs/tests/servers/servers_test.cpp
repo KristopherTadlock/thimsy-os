@@ -223,19 +223,36 @@ class Share {
     }
 
  private:
+    // Apache: the user may do anything but this.
+    static std::string allBut(const std::string& method) {
+        return "<RequireAll>\nRequire valid-user\nRequire not method " + method + "\n</RequireAll>\n";
+    }
+
     void configure() {
         if (dav()) {
             put(dir_ + "/users", std::string(kUser) + ":" + kApacheHash + "\n");
             const std::string at = "127.0.0.1:" + std::to_string(port_);
             std::string c = "ServerRoot \"" + dir_ + "\"\nServerName " + at + "\nListen " + at + "\n";
             for (const char* m : {"mpm_event", "authn_core", "authn_file", "authz_core", "authz_user", "auth_basic",
-                                  "dav", "dav_fs"}) {
+                                  "dav", "dav_fs", "rewrite"}) {
                 c += "LoadModule " + std::string(m) + "_module " + kApacheModules + "/mod_" + m + ".so\n";
             }
             c += "DefaultRuntimeDir \"" + dir_ + "\"\nPidFile \"" + dir_ + "/pid\"\nErrorLog \"" + dir_ +
                  "/server.log\"\nDocumentRoot \"" + dir_ + "/served\"\nDavLockDB \"" + dir_ + "/locks\"\n" +
                  "<Directory \"" + dir_ + "/served\">\n  Dav On\n  AuthType Basic\n  AuthName test\n" +
-                 "  AuthUserFile \"" + dir_ + "/users\"\n  Require valid-user\n</Directory>\n";
+                 "  AuthUserFile \"" + dir_ + "/users\"\n  Require valid-user\n</Directory>\n" +
+                 // Servers that rename nothing, that take no name of the client's own, and that let no
+                 // file be written over (there only a store beside can work). One behind a proxy that
+                 // gives up waiting for a MOVE.
+                 "<Directory \"" + root() + "/no moves\">\n" + allBut("MOVE") + "</Directory>\n" +
+                 "<Directory \"" + root() + "/no parts\">\n<FilesMatch \"\\.thimsy-part$\">\n" + allBut("PUT") +
+                 "</FilesMatch>\n</Directory>\n" +
+                 "<Directory \"" + root() + "/stuck\">\n<FilesMatch \"\\.thimsy-part$\">\n" + allBut("PUT DELETE") +
+                 "</FilesMatch>\n</Directory>\n" +
+                 "<Directory \"" + root() + "/no puts\">\n<Files \"x.sav\">\n" + allBut("PUT") +
+                 "</Files>\n</Directory>\n" +
+                 "<Directory \"" + root() + "/slow moves\">\nOptions FollowSymLinks\nRewriteEngine On\n" +
+                 "RewriteCond %{REQUEST_METHOD} =MOVE\nRewriteRule ^ - [R=504]\n</Directory>\n";
             put(dir_ + "/config", c);
             return;
         }
@@ -259,7 +276,10 @@ class Share {
                         "<IfModule mod_ctrls.c>\n  ControlsEngine off\n</IfModule>\n"
                         "<IfModule mod_lang.c>\n  UseEncoding off\n</IfModule>\n"
                         // A server that does not rename onto a file that is there.
-                        "<Directory \"" + root() + "/strict\">\n  AllowOverwrite off\n</Directory>\n";
+                        "<Directory \"" + root() + "/strict\">\n  AllowOverwrite off\n</Directory>\n"
+                        // One that lets files be written, but neither renamed nor deleted.
+                        "<Directory \"" + root() + "/keep\">\n  <Limit DELE RNFR RNTO>\n    DenyAll\n"
+                        "  </Limit>\n</Directory>\n";
         if (kind_ == Kind::OldFtp) c += "<Limit MLSD>\n  DenyAll\n</Limit>\n";
         put(dir_ + "/config", c);
     }
@@ -334,11 +354,15 @@ struct Client {
         EXPECT_EQ(b->read(path, off, len, &out), 0) << path << " at " << off;
         return out;
     }
-    int upload(const std::string& path, const std::string& data) {
+    int upload(const std::string& path, const std::string& data, bool keepOld = false) {
         FILE* f = tmpfile();
         if (f == nullptr) return -errno;
         const bool ok = fwrite(data.data(), 1, data.size(), f) == data.size() && fflush(f) == 0;
-        const int r = ok ? b->upload(path, fileno(f), data.size()) : -EIO;
+        Upload u;
+        u.fd = fileno(f);
+        u.size = data.size();
+        u.keepOld = keepOld;
+        const int r = ok ? b->upload(path, u) : -EIO;
         fclose(f);
         return r;
     }
@@ -486,8 +510,9 @@ void writes(Share& s) {
     ASSERT_EQ(c.probe(), "");
     EXPECT_EQ(c.upload("/saves/new #1.sav", "new"), 0);
     EXPECT_EQ(get(s.root() + "/saves/new #1.sav"), "new");
-    EXPECT_EQ(c.upload("/saves/old.sav", "shorter"), 0);
+    EXPECT_EQ(c.upload("/saves/old.sav", "shorter", true), 0);
     EXPECT_EQ(get(s.root() + "/saves/old.sav"), "shorter");
+    EXPECT_FALSE(there(s.root() + "/saves/.old.sav.thimsy-part"));
     EXPECT_EQ(c.upload("/saves/empty.sav", ""), 0);
     EXPECT_TRUE(there(s.root() + "/saves/empty.sav"));
     const std::string big = content(3 * 1024 * 1024 + 1);
@@ -539,10 +564,72 @@ void changes(Share& s) {
     c.list("/strict");
     EXPECT_EQ(c->rename("/strict/y.tmp", "/strict/y.sav", false, true), 0);
     EXPECT_EQ(get(s.root() + "/strict/y.sav"), "new");
+    // Stored onto a file there, with a part left from an earlier store that broke.
+    put(s.root() + "/strict/.y.sav.thimsy-part", "ha");
+    EXPECT_EQ(c.upload("/strict/y.sav", "newer", true), 0);
+    EXPECT_EQ(get(s.root() + "/strict/y.sav"), "newer");
+    EXPECT_FALSE(there(s.root() + "/strict/.y.sav.thimsy-part"));
     uint64_t total = 0;
     uint64_t available = 0;
     const int r = c->space(&total, &available);
     EXPECT_TRUE(r == 0 || r == -ENOSYS) << r;
+}
+
+// How an old save is kept until the new one is whole, on WebDAV servers that allow less than all.
+void oldSaves(Share& s) {
+    for (const char* dir : {"no moves", "no parts", "no puts", "stuck", "slow moves", "remote.php/dav"}) {
+        fs::create_directories(s.root() + "/" + dir);
+        put(s.root() + "/" + dir + "/x.sav", "old");
+    }
+    Client c(s);
+    ASSERT_EQ(c.probe(), "");
+    // Written beside and renamed: nothing else can replace a file that must not be stored over.
+    EXPECT_NE(c.upload("/no puts/x.sav", "new"), 0);
+    EXPECT_EQ(get(s.root() + "/no puts/x.sav"), "old");
+    EXPECT_EQ(c.upload("/no puts/x.sav", "new", true), 0);
+    EXPECT_EQ(get(s.root() + "/no puts/x.sav"), "new");
+    EXPECT_FALSE(there(s.root() + "/no puts/.x.sav.thimsy-part"));
+    // Not renamed: stored in place, and nothing stays beside.
+    EXPECT_EQ(c.upload("/no moves/x.sav", "new", true), 0);
+    EXPECT_EQ(get(s.root() + "/no moves/x.sav"), "new");
+    EXPECT_FALSE(there(s.root() + "/no moves/.x.sav.thimsy-part"));
+    // The name beside is refused: in place, once nothing is there under it.
+    put(s.root() + "/no parts/.x.sav.thimsy-part", "ha");
+    EXPECT_EQ(c.upload("/no parts/x.sav", "new", true), 0);
+    EXPECT_EQ(get(s.root() + "/no parts/x.sav"), "new");
+    EXPECT_FALSE(there(s.root() + "/no parts/.x.sav.thimsy-part"));
+    // What is there cannot be taken away, as while the server has it open: the old file stays.
+    put(s.root() + "/stuck/.x.sav.thimsy-part", "ha");
+    EXPECT_EQ(c.upload("/stuck/x.sav", "new", true), -EBUSY);
+    EXPECT_EQ(get(s.root() + "/stuck/x.sav"), "old");
+    // The MOVE may still be done: not stored over the name it gives.
+    EXPECT_EQ(c.upload("/slow moves/x.sav", "new", true), -EIO);
+    EXPECT_EQ(get(s.root() + "/slow moves/x.sav"), "old");
+    EXPECT_EQ(get(s.root() + "/slow moves/.x.sav.thimsy-part"), "new");
+    // Nextcloud's address: stored in place, so what lies beside is not touched.
+    Options o = s.options();
+    o.path = "My share/remote.php/dav";
+    Client cloud(o);
+    ASSERT_EQ(cloud.probe(), "");
+    put(s.root() + "/remote.php/dav/.x.sav.thimsy-part", "ha");
+    EXPECT_EQ(cloud.upload("/x.sav", "new", true), 0);
+    EXPECT_EQ(get(s.root() + "/remote.php/dav/x.sav"), "new");
+    EXPECT_TRUE(there(s.root() + "/remote.php/dav/.x.sav.thimsy-part"));
+}
+
+// An FTP server on which nothing is renamed or deleted: in place, from the third save on without a part.
+void nothingDeleted(Share& s) {
+    fs::create_directories(s.root() + "/keep");
+    put(s.root() + "/keep/x.sav", "old");
+    Client c(s);
+    ASSERT_EQ(c.probe(), "");
+    EXPECT_EQ(c.upload("/keep/x.sav", "new", true), 0);
+    EXPECT_EQ(get(s.root() + "/keep/x.sav"), "new");
+    EXPECT_EQ(c.upload("/keep/x.sav", "newer", true), 0);
+    EXPECT_EQ(get(s.root() + "/keep/x.sav"), "newer");
+    EXPECT_EQ(c.upload("/keep/x.sav", "the newest", true), 0);
+    EXPECT_EQ(get(s.root() + "/keep/x.sav"), "the newest");
+    EXPECT_EQ(get(s.root() + "/keep/.x.sav.thimsy-part"), "newer");
 }
 
 void bigFolder(Share& s) {
@@ -692,6 +779,8 @@ ON_EVERY_SERVER(Writes, writes)
 ON_EVERY_SERVER(ChangesInAListedFolder, changes)
 ON_EVERY_SERVER(ABigFolder, bigFolder)
 
+TEST(ShareServersDav, AnOldSaveIsKeptUntilTheNewOneIsWhole) { on(Kind::Dav, oldSaves); }
+
 #define ON_EVERY_FTP_SERVER(name, check)                  \
     TEST(ShareServersFtp, name) { on(Kind::Ftp, check); } \
     TEST(ShareServersOldFtp, name) { on(Kind::OldFtp, check); }
@@ -699,6 +788,7 @@ ON_EVERY_SERVER(ABigFolder, bigFolder)
 ON_EVERY_FTP_SERVER(LinksShowWhatTheyPointTo, linksShow)
 ON_EVERY_FTP_SERVER(ChangesToALinkLeaveItsTarget, linksChange)
 ON_EVERY_FTP_SERVER(NoLinksNoQuestions, noLinksNoQuestions)
+ON_EVERY_FTP_SERVER(WhereNothingIsDeletedOnePartStays, nothingDeleted)
 
 TEST(ShareServersOldFtp, ListsWithList) {
     on(Kind::OldFtp, [](Share& s) {
