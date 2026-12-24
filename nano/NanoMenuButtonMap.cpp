@@ -319,9 +319,10 @@ static bool bmapBuild(NanoBmapUi* ui, const bmap::Context& ctx, const bmap::Devi
     bmap::ReaderEnv env;
     // The game's labels (wiibmap53): read once per build (a map open or a label changed), never per frame.
     const std::string path = store.path;
-    env.labelsFor = [path](const std::string& key) {
+    const std::string rom = ctx.romPath;
+    env.labelsFor = [path, rom](const std::string& key) {
         bmap::labels::LabelMap m;
-        if (!path.empty()) bmap::labels::readLabels(path, key, &m);
+        if (!path.empty()) bmap::labels::readLabels(path, key, &m, rom);
         return m;
     };
     env.labelsWritable = store.writable;
@@ -1099,7 +1100,7 @@ void NanoMenu::bmapEditCommand(int c) {
     // The user's labels now (read at the key press, never per frame): what a row's edit must clear.
     auto userLabels = [&]() {
         bmap::labels::LabelMap m;
-        if (!ui->labelsPath.empty()) bmap::labels::readLabels(ui->labelsPath, ui->result.gameKey, &m);
+        if (!ui->labelsPath.empty()) bmap::labels::readLabels(ui->labelsPath, ui->result.gameKey, &m, ui->ctx.romPath);
         return m;
     };
     switch (cmd) {
@@ -1163,7 +1164,7 @@ void NanoMenu::bmapEditSubmit(const std::string& typed) {
     // the row's group would then show instead of it (the typed text is kept as the row's own).
     if (!ui->editGroupLabel && (text == ui->editDefault || text == ui->editDefaultShown)) text.clear();
     bmap::labels::LabelMap user;
-    if (!ui->labelsPath.empty()) bmap::labels::readLabels(ui->labelsPath, ui->result.gameKey, &user);
+    if (!ui->labelsPath.empty()) bmap::labels::readLabels(ui->labelsPath, ui->result.gameKey, &user, ui->ctx.romPath);
     bmap::labels::Edit e;
     e.game = ui->result.gameKey;
     e.control = ui->editControl;

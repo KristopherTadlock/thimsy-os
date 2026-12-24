@@ -587,7 +587,9 @@ class HostTests(util.TestCase):
                      "ButtonLabels.GenericFileNamesGoByTheirFolder", "ButtonLabels.AnArchivesMemberIsTheArchive",
                      "ButtonLabels.LabelsSavedUnderAGenericNameStayTheirGames",
                      "ButtonLabels.LabelsSavedUnderAnOldSystemOrMemberStayTheirGames", "ButtonLabels.ItemKey",
-                     "ButtonLabels.DoubledControlsAndGamesEditWhatIsShown"):
+                     "ButtonLabels.DoubledControlsAndGamesEditWhatIsShown",
+                     "ButtonLabels.OneFileFromItsListAndFromAQuickResumeBoot",
+                     "ButtonLabels.ASaveThatFailsKeepsTheFile"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         proc = self.build_and_run_plain("labeledit")
         for name in ("ButtonLabelEdit.SelectStopsAtTheEnds", "ButtonLabelEdit.RowCommands",

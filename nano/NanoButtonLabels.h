@@ -85,6 +85,9 @@ const std::string* lookup(const LabelMap& m, const std::string& control,
 //   "app:<package>"  an app with no ROM
 // cat may be nullptr (the system id is then the context's, lower-cased).
 std::string gameKey(const ReaderEnv& env, const Context& ctx, const Catalog* cat);
+// A ROM path without the archive member RetroArch's history writes after it ("x.zip#x.sfc" is "x.zip").
+// Only after an archive's extension: a '#' is also part of file names ("Game #2.sfc").
+std::string withoutMember(const std::string& path);
 // The file part of rule 5 ("Final Fantasy VII (Disc 2).chd" -> "final fantasy vii"); an archive's member
 // ("Game.zip#Game.sfc", RetroArch's history) is the archive.
 std::string romStem(const std::string& romPath);
@@ -109,12 +112,14 @@ enum class Status : uint8_t {
 // English text for a failed write, for the editor's hint line ("" for kOk / kMissing).
 const char* statusText(Status s);
 
-// The labels of one game from the file's text. kOk with an empty map when it has none.
-Status parseLabels(const std::string& text, const std::string& game, LabelMap* out);
+// The labels of one game from the file's text. kOk with an empty map when it has none. rom: the game's file
+// when it is known: labels typed for that file from another list are its labels too (Edit.rom likewise).
+Status parseLabels(const std::string& text, const std::string& game, LabelMap* out,
+                   const std::string& rom = std::string());
 // The file's text with one game's labels changed: set (or, with an empty cleaned text, removed) the
-// label of control; an item with no label left is removed. title and rom are written for people (never
-// keys); unknown fields of the file and its items are kept. exists: whether there was a file (text
-// is then its content). kOk with *out the new text.
+// label of control; an item with no label left is removed. title is written for people (never a key), rom
+// also finds the game's item (parseLabels); unknown fields of the file and its items are kept. exists:
+// whether there was a file (text is then its content). kOk with *out the new text.
 struct Edit {
     std::string game, control, text, title, rom;
     int64_t now = 0;               // seconds since the epoch ("updated")
@@ -129,7 +134,8 @@ Status applyEdit(const std::string& text, bool exists, const Edit& e, std::strin
 // folder's fsync), mode 0600. A missing folder is made for the card's nano/ folder only (the caller's
 // ES-DE folder exists). An empty (or blank) file is no file: a write the card lost holds nothing, and
 // the first save starts it again (the names.json rule). An edit that changes nothing writes nothing.
-Status readLabels(const std::string& path, const std::string& game, LabelMap* out);
+Status readLabels(const std::string& path, const std::string& game, LabelMap* out,
+                  const std::string& rom = std::string());
 Status writeEdit(const std::string& path, const Edit& e);
 
 // Whether a labels file's text may be moved to the card (Move ES-DE to microSD): it parses and is not

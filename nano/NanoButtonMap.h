@@ -388,8 +388,9 @@ struct Context {
     bool browserNoBookmarks = false;
 };
 Context resolveContext(const ContextInputs& in, const Catalog& cat);
-// Whether two ROM paths name the same file as RetroArch and Nano write them: /sdcard and
-// /storage/self/primary are /storage/emulated/0, and an archive member ("x.zip#a.bin") is its archive.
+// Whether two ROM paths name the same file as RetroArch and Nano write them: /sdcard, /storage/self/primary
+// and the lists' /data/media/0 are /storage/emulated/0, a card's /mnt/media_rw/X is /storage/X, and an
+// archive member ("x.zip#a.bin") is its archive.
 bool sameRomPath(const std::string& a, const std::string& b);
 // Whether the Quick Menu over what has focus gets its "Button Map" row (wiibmap53): a game (Nano's
 // launch with its package in front), an emulator's app (a profile names its package),
