@@ -7,14 +7,17 @@
 #include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <signal.h>
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
+#include <functional>
 #include <map>
 #include <string>
 #include <utility>
@@ -38,6 +41,11 @@ constexpr int kFakeToolTimeoutMs = 10000;
 constexpr const char kDevFuse[] = "/dev/fuse";
 // Context::watchFd ids of the clients' status pipes: this + the slot.
 constexpr int kStatusFdIdBase = 100;
+// detachAside: how often it looks, how long the kernel has to take a mount off its folder, and how long
+// a server that answers has for its goodbye (before a sleep, Wi-Fi goes off right after).
+constexpr int kDetachStepMs = 5;
+constexpr int kDetachMs = 2000;
+constexpr int kGoodbyeMs = 300;
 
 // One line to the attempt's log (its stdout, the log file). write(2): the child ends with _exit,
 // which would drop anything left in stdio's buffer.
@@ -120,6 +128,12 @@ int openDirsNoFollow(const std::string& path, std::string* err) {
     return fd;
 }
 
+// For a child that never execs: the session's descriptors, which O_CLOEXEC does not close here. A client's
+// /dev/fuse kept open by another share's child would keep a dead client's mount hanging instead of failing.
+void closeInherited() {
+    for (int fd = 3; fd < 1024; ++fd) close(fd);
+}
+
 // The server's numeric address: a literal as it is; else getaddrinfo's first IPv4 answer, or its
 // first answer. *gaiError: getaddrinfo's code when it failed.
 bool resolveHost(const std::string& host, std::string* address, int* gaiError) {
@@ -164,13 +178,13 @@ bool resolveHost(const std::string& host, std::string* address, int* gaiError) {
     return true;
 }
 
-// More mounts than ever stand on one folder: an end for takeDown's loop.
+// More mounts than ever stand on one folder: an end for takeDown's and detachAside's loops.
 constexpr int kMaxStacked = 16;
 
 // Takes down everything mounted at target, lazily (files that are open keep working until they are
-// closed, nothing waits on the server), and removes the folder. All of it: of two mounts on one folder
-// the first would show again under the second. umountTool: fake hardware's umount, given root as
-// THIMSY_ROOT; "" on a device.
+// closed), and removes the folder. All of it: of two mounts on one folder the first would show again
+// under the second. umountTool: fake hardware's umount, given root as THIMSY_ROOT; "" on a device, where
+// umount2 can wait for minutes on a server that has gone (detachAside): only for an attempt's child.
 bool takeDown(const std::string& target, const std::string& umountTool, const std::string& root, std::string* err) {
     if (!umountTool.empty()) {
         SpawnSpec s;
@@ -226,6 +240,7 @@ int fakeMount(const Attempt& a, const MountCall& m) {
 
 // The child's work (ShareIo.h): never returns.
 [[noreturn]] void runAttempt(const Attempt& a) {
+    closeInherited();
     const Config& c = a.config;
     std::string info;
     // A mount the session lost track of (an attempt it gave up on that went through after all, one
@@ -407,7 +422,12 @@ class SystemShareIo : public ShareIo {
         for (auto& e : clients_) {
             if (e.second.mountPoint == mountPoint && e.second.phase == Phase::Mounted) e.second.phase = Phase::Detached;
         }
-        return takeDown(ctx_.path(mountPoint), fake_ ? ctx_.tool("umount") : std::string(), ctx_.sysfs().root(), err);
+        const std::string target = ctx_.path(mountPoint);
+        if (fake_) return takeDown(target, ctx_.tool("umount"), ctx_.sysfs().root(), err);
+        const bool ok = detachAside([this, &mountPoint] { return mountCount(mountInfo(), mountPoint); },
+                                    [&target] { return umount2(target.c_str(), MNT_DETACH) == 0 ? 0 : errno; }, err);
+        if (ok) rmdir(target.c_str());
+        return ok;
     }
 
     bool fuseClientAvailable() override {
@@ -508,7 +528,10 @@ class SystemShareIo : public ShareIo {
         // left by a session before goes now (rmdir takes nothing else).
         if (mountInfoHas(mountInfo(), mountPoint)) {
             std::string err;
-            unmount(mountPoint, &err);
+            if (!unmount(mountPoint, &err)) {   // never mounted over
+                ctx_.log(tag + ": cannot take down what is mounted at " + mountPoint + ": " + err);
+                return -1;
+            }
         } else {
             rmdir(target.c_str());
         }
@@ -693,6 +716,38 @@ bool makePrivateDir(const std::string& path, uid_t uid, gid_t gid, std::string* 
     close(fd);
     if (e != 0) *err = "cannot give " + path + " to user " + std::to_string(uid) + ": " + strerror(e);
     return e == 0;
+}
+
+bool detachAside(const std::function<int()>& mounts, const std::function<int()>& detach, std::string* err) {
+    for (int i = 0; i < kMaxStacked; i++) {
+        const int before = mounts();
+        if (before <= 0) return true;
+        SpawnSpec s;
+        // Never executed: preExec does the work and ends the child.
+        s.argv = {"thimsy-share-umount"};
+        s.preExec = [&detach](std::string*) -> bool {
+            closeInherited();
+            _exit(detach());
+        };
+        const pid_t pid = spawn(s, err);
+        if (pid < 0) return false;
+        int st = 0;
+        bool ended = false;
+        bool off = false;
+        for (int waited = 0;; waited += kDetachStepMs) {
+            ended = waitpid(pid, &st, WNOHANG) == pid;
+            off = mounts() < before;
+            if (ended || waited >= (off ? kGoodbyeMs : kDetachMs)) break;
+            poll(nullptr, 0, kDetachStepMs);
+        }
+        // Not ended: it still waits on the server. The session reaps it whenever it ends.
+        if (off) continue;
+        const int code = ended ? exitCodeOf(st) : -1;
+        *err = code > 0 ? strerror(code) : "the kernel has not let go of it";
+        return false;
+    }
+    *err = "more than " + std::to_string(kMaxStacked) + " mounts on it";
+    return false;
 }
 
 std::unique_ptr<ShareIo> makeShareIo(Context& ctx) {

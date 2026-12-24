@@ -73,7 +73,8 @@ class ShareIo {
     // Ends an attempt that takes too long (SIGKILL to its process group). Its done still runs.
     virtual void cancel(pid_t pid) = 0;
     // Takes everything mounted at mountPoint down at once (MNT_DETACH: open files keep working until
-    // closed, nothing waits on the server) and removes its folder. False with *err when the kernel refused.
+    // closed) and removes its folder, without waiting for the server (detachAside). False with *err when
+    // the kernel refused.
     // A thimsy-sharefs client serving it is left to end on its own once the mount is let go.
     virtual bool unmount(const std::string& mountPoint, std::string* err) = 0;
     // Whether the image can mount WebDAV and FTP shares: thimsy-sharefs and /dev/fuse are there
@@ -93,6 +94,14 @@ class ShareIo {
 // anywhere in the path would have root hand the link's target to that user. False with *err when a
 // part of the path is a link or not a folder; what a link leads to is left as it was.
 bool makePrivateDir(const std::string& path, uid_t uid, gid_t gid, std::string* err);
+
+// Takes every mount off a folder without the session waiting on the server behind it. The caller of a
+// lazy umount2 is the one that says goodbye to the server when nothing has a file open, and for a server
+// that has gone (Wi-Fi lost, a NAS switched off) that lasts minutes. So each call is made in a child,
+// and this returns once the mount is off the folder; it gives a server that answers a moment for its
+// goodbye. A child still waiting is left to end by itself. mounts: how many mounts the folder has now;
+// detach: takes the top one off (in the child), 0 or an errno. False with *err when one stays.
+bool detachAside(const std::function<int()>& mounts, const std::function<int()>& detach, std::string* err);
 
 // The device's (mount(2), umount2) or, with ctx.fakeHw(), the fake hardware's (the tool directory's
 // mount and umount). ctx must outlive it.

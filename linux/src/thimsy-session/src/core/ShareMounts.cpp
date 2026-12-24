@@ -555,11 +555,13 @@ Ms retryDelay(int failures) {
 
 // ---- What the system says --------------------------------------------------------------------------
 
+int mountCount(const std::string& mountinfo, const std::string& mp) {
+    const std::vector<std::string> all = mountPoints(mountinfo);
+    return static_cast<int>(std::count(all.begin(), all.end(), mp));
+}
+
 bool mountInfoHas(const std::string& mountinfo, const std::string& mp) {
-    for (const std::string& p : mountPoints(mountinfo)) {
-        if (p == mp) return true;
-    }
-    return false;
+    return mountCount(mountinfo, mp) > 0;
 }
 
 std::vector<std::string> sharesInMountInfo(const std::string& mountinfo) {
