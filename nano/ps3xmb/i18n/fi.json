@@ -476,6 +476,7 @@
  "Cannot Connect Yet": "Yhdistäminen ei vielä onnistu",
  "Cannot open folder": "Kansiota ei voi avata",
  "Cannot paste a folder into itself.": "Kansiota ei voi liittää itseensä.",
+ "It is already in this folder.": "Se on jo tässä kansiossa.",
  "Canyon": "Kanjoni",
  "Centre": "Keskellä",
  "Centre frequency for the widener (Hz).": "Laajentimen keskitaajuus (Hz).",

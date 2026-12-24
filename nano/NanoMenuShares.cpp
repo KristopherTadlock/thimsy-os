@@ -485,6 +485,10 @@ bool NanoMenu::nsRefusedInUse(const std::string& name) {
         feInfoDialog("Network Shares", trDyn("Files on this share are still being copied or moved. Try again when that is done."));
         return true;
     }
+    if (feRemoteDeletes(onIt)) {   // they would go on on the other server
+        feInfoDialog("Network Shares", trDyn("A file operation is running. Try again when it finishes."));
+        return true;
+    }
     // A game over which this menu is up, or one kept running behind the home.
     char left[PROPERTY_VALUE_MAX] = {};
     property_get("sys.gammaos.nano.left_pkg", left, "");

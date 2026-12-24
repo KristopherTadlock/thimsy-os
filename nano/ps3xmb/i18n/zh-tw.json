@@ -305,6 +305,7 @@
  "Cancelled": "已取消",
  "Cannot open folder": "無法開啟資料夾",
  "Cannot paste a folder into itself.": "無法將資料夾貼上到自身內。",
+ "It is already in this folder.": "它已在此資料夾中。",
  "Centre frequency for the widener (Hz).": "加寬器的中心頻率（Hz）。",
  "Centre frequency of the crystalizer band.": "晶化器頻帶的中心頻率。",
  "Change Password": "變更密碼",

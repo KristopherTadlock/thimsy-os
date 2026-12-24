@@ -305,6 +305,7 @@
  "Cancelled": "Отменено",
  "Cannot open folder": "Не удалось открыть папку",
  "Cannot paste a folder into itself.": "Невозможно вставить папку в саму себя.",
+ "It is already in this folder.": "Уже находится в этой папке.",
  "Centre frequency for the widener (Hz).": "Центральная частота расширителя (Hz).",
  "Centre frequency of the crystalizer band.": "Центральная частота полосы кристаллизатора.",
  "Change Password": "Изменить пароль",

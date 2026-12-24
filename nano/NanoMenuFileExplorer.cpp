@@ -17,7 +17,8 @@
 
 #include "NanoMenu.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
-#include "NanoAppFiles.h"  // sdCanon
+#include "NanoAppFiles.h"  // sdOnShare
+#include "NanoFileExplorerRules.h"
 #include "NanoFileJob.h"
 
 #include <stdarg.h>
@@ -39,24 +40,13 @@
 #include <memory>
 #include <thread>
 #include <utils/Log.h>
+#include <utils/SystemClock.h>   // uptimeMillis
 
 namespace android {
 
 // ---- path helpers ---------------------------------------------------------
-static std::string feBaseName(const std::string& p) {
-    size_t sl = p.find_last_of('/');
-    return (sl == std::string::npos) ? p : p.substr(sl + 1);
-}
-static std::string feParentDir(const std::string& p) {
-    size_t sl = p.find_last_of('/');
-    if (sl == std::string::npos) return "";
-    if (sl == 0) return "/";
-    return p.substr(0, sl);
-}
-// Join a directory and a child name without doubling the slash at root ("/" + "x" -> "/x").
-static std::string feJoin(const std::string& dir, const std::string& name) {
-    return (dir == "/" ? std::string("/") : dir + "/") + name;
-}
+using fexp::baseName;
+using fexp::parentDir;
 static std::string feHumanSize(long long bytes) {
     char b[40];
     double v = (double)bytes;
@@ -81,7 +71,7 @@ static std::string feFmt(const char* fmt, ...) {
 }
 
 // ---- archives -------------------------------------------------------------
-enum { FE_OP_EXTRACT = 4, FE_OP_COMPRESS = 5 };   // FeOp kinds after copy (1) / move (2) / delete (3)
+enum { FE_OP_EXTRACT = 4, FE_OP_COMPRESS = 5, FE_OP_RENAME = 6 };   // FeOp kinds after copy (1) / move (2) / delete (3)
 
 // p is root or inside it ("" contains nothing).
 static bool feUnder(const std::string& p, const std::string& root) {
@@ -147,7 +137,7 @@ static std::string feCompressMessage(const nanoarc::CompressResult& r) {
     using nanoarc::Err;
     switch (r.err) {
         case Err::None: {
-            std::string msg = feFmt(trDyn("Created %s."), feBaseName(r.zipPath).c_str());
+            std::string msg = feFmt(trDyn("Created %s."), baseName(r.zipPath).c_str());
             if (r.links > 0) msg += "\n" + feFmt(trDyn("Symbolic links skipped: %d"), r.links);
             return msg;
         }
@@ -166,30 +156,15 @@ static std::string feCompressMessage(const nanoarc::CompressResult& r) {
 // ---- filesystem ops (worker-thread / non-render only) ---------------------
 // Copy, Move and Delete are nanofilejob's treeCopy / treeMove / treeRemove (NanoFileJob.cpp): every
 // write checked and flushed before a Move deletes anything, and nothing deleted through a link.
-// If `dst` already exists, append " copy" / " copy N" (before the extension) so a paste into the
-// same directory never clobbers the source or an existing file.
-static std::string feUniqueDest(const std::string& dst) {
-    struct stat st;   // lstat: a dangling link holds its name too
-    if (lstat(dst.c_str(), &st) != 0) return dst;
-    std::string dir = feParentDir(dst), base = feBaseName(dst), stem = base, ext;
-    size_t dot = base.find_last_of('.');
-    if (dot != std::string::npos && dot != 0) { stem = base.substr(0, dot); ext = base.substr(dot); }
-    for (int i = 1; i < 1000; i++) {
-        char suf[24];
-        if (i == 1) snprintf(suf, sizeof(suf), " copy");
-        else        snprintf(suf, sizeof(suf), " copy %d", i);
-        std::string cand = dir + "/" + stem + suf + ext;
-        if (lstat(cand.c_str(), &st) != 0) return cand;
-    }
-    return std::string();   // exhausted: caller must NOT proceed (never clobber the original dst)
-}
+// Where a paste goes and what is never touched: NanoFileExplorerRules.h.
 
 // ---- browser screen -------------------------------------------------------
 void NanoMenu::buildFileBrowser(const std::string& path, Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.screenKind = FE_BROWSE;
     // Real-filesystem browser rooted at "/". Open defaults to /storage; ".." climbs the real tree up
     // to "/" (so the user can reach /data etc.), and "/" is the top (no "..", Back exits). nano is
-    // root, so any directory is browsable/writable - the delete confirm is the safety net.
+    // root, so any directory is browsable/writable; whole drives are left alone (fexp::isDriveTop), and the
+    // delete confirm shows the full path.
     std::string cur = path.empty() ? std::string("/storage") : path;
     mFeBrowsePath = cur;
     // Anywhere outside the archive's own subtree (".." from its root, Back, a jump) leaves it.
@@ -205,7 +180,7 @@ void NanoMenu::buildFileBrowser(const std::string& path, Ps3Level& out) {
 
     // ".." up one real level, except at "/" (the top: there is nowhere higher, Back exits there).
     if (cur != "/") {
-        Ps3Item it; it.label = ".."; it.kind = PS3_FE_DIR; it.payloadStr = feParentDir(cur);
+        Ps3Item it; it.label = ".."; it.kind = PS3_FE_DIR; it.a = FE_ROW_UP; it.payloadStr = parentDir(cur);
         it.iconTex = iconTexForIcon(62); it.nmapTex = folderNmap; it.iconR = it.iconG = it.iconB = 1.0f;
         out.items.push_back(it);
     }
@@ -295,7 +270,7 @@ void NanoMenu::feBuildArchiveListing(const std::string& cur, Ps3Level& out) {
     GLuint folderNmap = nmapForIcon(62), fileNmap = nmapForIcon(25);
     {
         // ".." from the archive's root is its real folder, which leaves the archive.
-        Ps3Item it; it.label = ".."; it.kind = PS3_FE_DIR; it.payloadStr = feParentDir(cur);
+        Ps3Item it; it.label = ".."; it.kind = PS3_FE_DIR; it.a = FE_ROW_UP; it.payloadStr = parentDir(cur);
         it.iconTex = iconTexForIcon(62); it.nmapTex = folderNmap; it.iconR = it.iconG = it.iconB = 1.0f;
         out.items.push_back(it);
     }
@@ -343,14 +318,14 @@ void NanoMenu::feBuildArchiveListing(const std::string& cur, Ps3Level& out) {
 // The rows for storage roots and shares live in tmpfs folders, where compressToZip refuses to
 // write; offering Compress there would only lead to that refusal.
 bool NanoMenu::feCanCompress(const std::string& path) {
-    const std::string parent = feParentDir(path);
+    const std::string parent = parentDir(path);
     return !path.empty() && parent != "/storage" && parent != "/mnt/shares" && parent != "/mnt/media_rw"
            && parent != "/mnt";
 }
 
 void NanoMenu::feEnterArchive(const std::string& path) {
     if (nanoarc::formatFromName(path) == nanoarc::Format::Rar) {
-        feInfoDialog(feBaseName(path), trDyn("RAR archives aren't supported."));
+        feInfoDialog(baseName(path), trDyn("RAR archives aren't supported."));
         return;
     }
     // Read afresh on every way in: the archive may have changed since it was last open. Reading
@@ -378,8 +353,8 @@ void NanoMenu::feArcLoadTick() {
     if (failed) {
         mFeArcPath.clear();
         if (!showing) return;
-        buildFileBrowser(feParentDir(job->path), mPs3Stack.back());
-        feInfoDialog(feBaseName(job->path), feArcErrorText(job->index.err));
+        buildFileBrowser(parentDir(job->path), mPs3Stack.back());
+        feInfoDialog(baseName(job->path), feArcErrorText(job->index.err));
         return;
     }
     mFeArcIndex = std::make_shared<const nanoarc::Index>(std::move(job->index));
@@ -394,9 +369,53 @@ void NanoMenu::feArcLoadTick() {
 // Public wrapper so the media option menus (video/photo/music Delete) can perform a real
 // delete through the exact recursive remove the file manager uses - handles a single file or
 // a directory tree, on the FUSE /storage mount or a raw /data/media path (nano runs as root).
+// True only when it is gone: the music player takes the track out of the playlists on that.
 bool NanoMenu::nanoRemovePath(const std::string& p) {
     if (p.empty()) return false;
     return nanofilejob::treeRemove(p);
+}
+
+// The same for the files of the media menus' delete question. What is on a network share goes on a
+// worker, as its server may not answer; feRemoteDelTick says when that failed and scans again.
+void NanoMenu::mediaRemove(const std::vector<std::string>& paths) {
+    const std::vector<std::string> shares = mountedShareNames();
+    for (const std::string& p : paths) {
+        if (sdOnShare(p, shares)) mFeRemoteDel.push_back(p);
+        else nanoRemovePath(p);
+    }
+    if (!mFeRemoteJob && !mFeRemoteDel.empty()) feRemoteDelStart();
+}
+
+void NanoMenu::feRemoteDelStart() {
+    auto job = std::make_shared<fexp::ShareDelete>();
+    job->paths.swap(mFeRemoteDel);
+    job->goneMs.store(uptimeMillis());
+    mFeRemoteJob = job;
+    std::thread([job]() {
+        fexp::runShareDelete(job.get(), nanofilejob::treeRemove, []() -> int64_t { return uptimeMillis(); });
+        FrameFlag::wake();   // feRemoteDelTick reaps it on the next frame
+    }).detach();
+}
+
+bool NanoMenu::feRemoteDeletes(const std::function<bool(const std::string&)>& on) const {
+    return (mFeRemoteJob && std::any_of(mFeRemoteJob->paths.begin(), mFeRemoteJob->paths.end(), on))
+           || std::any_of(mFeRemoteDel.begin(), mFeRemoteDel.end(), on);
+}
+
+void NanoMenu::feRemoteDelTick() {
+    if (!mFeRemoteJob) return;
+    const bool done = mFeRemoteJob->done.load(std::memory_order_acquire);
+    if (!done) {
+        if (!fexp::shareDeleteStuck(*mFeRemoteJob, uptimeMillis())) return;
+        mFeRemoteJob->stop.store(true);   // the server is gone: games and the share's settings wait no longer
+    }
+    const bool ok = done && mFeRemoteJob->ok;
+    mFeRemoteJob.reset();
+    if (!ok) photoShowBanner(trDyn("Delete failed."));
+    if (!mFeRemoteDel.empty()) { feRemoteDelStart(); return; }   // more was deleted meanwhile
+    // The scan the delete asked for may have seen the files still there, or a failed one is back.
+    if (mVideoLoaded) videoScanAsync();
+    if (mPhotoLoaded) photoScanAsync();
 }
 
 void NanoMenu::feOpen() {
@@ -439,19 +458,58 @@ void NanoMenu::feRefresh() {
 bool NanoMenu::feBack() {
     if (mPs3Stack.empty() || mPs3Stack.back().screenKind != FE_BROWSE) return false;
     if (mFeBrowsePath == "/" || mFeBrowsePath.empty()) return false;   // at "/": exit the explorer
-    buildFileBrowser(feParentDir(mFeBrowsePath), mPs3Stack.back());     // climb one real level
+    buildFileBrowser(parentDir(mFeBrowsePath), mPs3Stack.back());     // climb one real level
     return true;
 }
 
-void NanoMenu::feShowInfo(const std::string& path) {
+static void feInfoRow(std::string* body, const char* label, const std::string& v) {
+    if (v.empty()) return;
+    std::string l = label;
+    l.append(l.size() < 12 ? 12 - l.size() : 1, ' ');
+    *body += l; *body += v; *body += "\n";
+}
+
+// The Information page of a file or folder. On a worker: a network share may not answer.
+// cachedCount: how many entries the folder has when its listing is at hand, else -1.
+static std::string feInfoBody(const std::string& path, bool isDir, int cachedCount) {
+    std::string body;
+    struct stat st;
+    const bool haveStat = (stat(path.c_str(), &st) == 0);
+    if (haveStat) isDir = S_ISDIR(st.st_mode);
+    feInfoRow(&body, trDyn("Name"), baseName(path));
+    feInfoRow(&body, trDyn("Type"), isDir ? trDyn("Folder") : trDyn("File"));
+    if (haveStat) {
+        if (isDir) {
+            // Counting the contents means a full listing, which on a network share is a request to
+            // the server for something that is only a nicety: left out there unless it is known.
+            int count = cachedCount;
+            if (count < 0 && path.rfind("/mnt/shares/", 0) == 0) {
+                feInfoRow(&body, trDyn("Contents"), trDyn("(on a network share)"));
+            } else {
+                if (count < 0) {
+                    count = 0;
+                    DIR* d = opendir(path.c_str());
+                    if (d) { struct dirent* e; while ((e = readdir(d)) != nullptr) {
+                        if (e->d_name[0] == '.') continue; count++;
+                    } closedir(d); }
+                }
+                char c[64]; snprintf(c, sizeof(c), count == 1 ? trDyn("%d item") : trDyn("%d items"), count);
+                feInfoRow(&body, trDyn("Contents"), c);
+            }
+        } else {
+            feInfoRow(&body, trDyn("Size"), feHumanSize((long long)st.st_size));
+        }
+        char when[40]; struct tm tmv;
+        time_t mt = (time_t)st.st_mtime;
+        if (localtime_r(&mt, &tmv)) { strftime(when, sizeof(when), "%Y-%m-%d %H:%M", &tmv); feInfoRow(&body, trDyn("Modified"), when); }
+    }
+    feInfoRow(&body, trDyn("Path"), path);
+    return body;
+}
+
+void NanoMenu::feShowInfo(const std::string& path, bool isDir) {
     if (path.empty()) return;
     std::string body;
-    auto row = [&](const char* label, const std::string& v) {
-        if (v.empty()) return;
-        std::string l = label;
-        l.append(l.size() < 12 ? 12 - l.size() : 1, ' ');
-        body += l; body += v; body += "\n";
-    };
     if (path != mFeArcPath && feUnder(path, mFeArcPath)) {   // an entry inside the open archive
         const std::string inner = path.substr(mFeArcPath.size() + 1);
         const nanoarc::Entry* file = nullptr;
@@ -459,66 +517,69 @@ void NanoMenu::feShowInfo(const std::string& path) {
             for (const nanoarc::Entry& e : mFeArcIndex->entries)
                 if (e.path == inner && !e.isDir) { file = &e; break; }
         }
-        row(trDyn("Name"), feBaseName(path));
-        row(trDyn("Type"), file ? trDyn("File") : trDyn("Folder"));
-        if (file) row(trDyn("Size"), feSize(file->size));
-        row(trDyn("Path"), path);
-        feInfoDialog(feBaseName(path), body);
+        feInfoRow(&body, trDyn("Name"), baseName(path));
+        feInfoRow(&body, trDyn("Type"), file ? trDyn("File") : trDyn("Folder"));
+        if (file) feInfoRow(&body, trDyn("Size"), feSize(file->size));
+        feInfoRow(&body, trDyn("Path"), path);
+        feInfoDialog(baseName(path), body);
         return;
     }
-    struct stat st;
-    bool haveStat = (stat(path.c_str(), &st) == 0);
-    bool isDir = haveStat && S_ISDIR(st.st_mode);
-    row(trDyn("Name"), feBaseName(path));
-    row(trDyn("Type"), isDir ? trDyn("Folder") : trDyn("File"));
-    if (haveStat) {
-        if (isDir) {
-            // Counting the contents means a full listing, which on a network share is a request to
-            // the server for something that is only a nicety in an info dialog - and this runs on
-            // the render thread, so a big or slow directory would stall it. If the worker happens
-            // to have this directory cached (the user just browsed it) the count is free; otherwise
-            // it is left out rather than paid for.
-            if (path.rfind("/mnt/shares/", 0) == 0 && !(mFbCacheValid && mFbCachePath == path)) {
-                row(trDyn("Contents"), trDyn("(on a network share)"));
-            } else if (mFbCacheValid && mFbCachePath == path) {
-                const int count = (int)mFbCacheEntries.size();
-                char c[64]; snprintf(c, sizeof(c), count == 1 ? trDyn("%d item") : trDyn("%d items"), count);
-                row(trDyn("Contents"), c);
-            } else {
-                int count = 0;
-                DIR* d = opendir(path.c_str());
-                if (d) { struct dirent* e; while ((e = readdir(d)) != nullptr) {
-                    if (e->d_name[0] == '.') continue; count++;
-                } closedir(d); }
-                char c[64]; snprintf(c, sizeof(c), count == 1 ? trDyn("%d item") : trDyn("%d items"), count);
-                row(trDyn("Contents"), c);
-            }
-        } else {
-            row(trDyn("Size"), feHumanSize((long long)st.st_size));
-        }
-        char when[40]; struct tm tmv;
-        time_t mt = (time_t)st.st_mtime;
-        if (localtime_r(&mt, &tmv)) { strftime(when, sizeof(when), "%Y-%m-%d %H:%M", &tmv); row(trDyn("Modified"), when); }
-    }
-    row(trDyn("Path"), path);
-    if (body.empty()) body = "No information is available.";
-    feInfoDialog(feBaseName(path), body);
+    // What the row says is shown at once; feInfoTick puts the rest in when the drive has answered.
+    feInfoRow(&body, trDyn("Name"), baseName(path));
+    feInfoRow(&body, trDyn("Type"), isDir ? trDyn("Folder") : trDyn("File"));
+    feInfoRow(&body, trDyn("Path"), path);
+    body += trDyn("Loading...");
+    auto job = std::make_shared<FeInfo>();
+    job->shown = body;
+    mFeInfo = job;
+    const int count = (mFbCacheValid && mFbCachePath == path) ? (int)mFbCacheEntries.size() : -1;
+    std::thread([job, path, isDir, count]() {
+        job->body = feInfoBody(path, isDir, count);
+        job->done.store(true, std::memory_order_release);
+        FrameFlag::wake();
+    }).detach();
+    feInfoDialog(baseName(path), body);
 }
 
+void NanoMenu::feInfoTick() {
+    if (!mFeInfo || !mFeInfo->done.load(std::memory_order_acquire)) return;
+    const std::shared_ptr<FeInfo> job = std::move(mFeInfo);
+    mFeInfo.reset();
+    if (!mPs3DlgActive || mPs3DlgBody != job->shown) return;   // closed, or another dialog by now
+    mPs3DlgBody = job->body;
+    mDisplayDirty = true;
+}
+
+// Copy / Move: dst is the folder to paste into. Rename: the new path.
 void NanoMenu::feStartOp(int kind, const std::string& src, const std::string& dst) {
     if (mFeOp) return;   // one op at a time
     auto op = std::make_shared<FeOp>();
-    op->kind = kind; op->name = feBaseName(src);
+    op->kind = kind; op->name = baseName(src);
     op->src = src; op->dst = dst;
     mFeOp = op;
-    bool move = (kind == 2);
     std::string s = src, dt = dst;
     // Worker captures only the shared result block + value strings (no `this`).
-    std::thread([op, s, dt, kind, move]() {
-        bool ok;
-        if (kind == 3) ok = nanofilejob::treeRemove(s);
-        else if (move) ok = nanofilejob::treeMove(s, dt);
-        else ok = nanofilejob::treeCopy(s, dt);
+    std::thread([op, s, dt, kind]() {
+        bool ok = false;
+        if (kind == 3) {
+            ok = nanofilejob::treeRemove(s);
+        } else if (kind == FE_OP_RENAME) {
+            const int err = nanofilejob::renameNoReplace(s, dt);   // never over a file of that name
+            ok = err == 0;
+            if (!ok) op->result = err == EEXIST ? "A file with that name already exists." : "Rename failed.";
+        } else {
+            std::string to;
+            switch (fexp::planPaste(s, dt, kind == 2, &to)) {
+                case fexp::Paste::Ok:
+                    ok = kind == 2 ? nanofilejob::treeMove(s, to) : nanofilejob::treeCopy(s, to);
+                    break;
+                case fexp::Paste::Gone:       // "Copy failed."
+                case fexp::Paste::NotHere:    break;   // neither is offered
+                case fexp::Paste::SameFolder: op->result = trDyn("It is already in this folder."); break;
+                case fexp::Paste::IntoItself: op->result = "Cannot paste a folder into itself."; break;
+                case fexp::Paste::NoName:     op->result = "Could not find a free name in this folder."; break;
+            }
+        }
         op->ok.store(ok, std::memory_order_release);
         op->done.store(true, std::memory_order_release);
         FrameFlag::wake();   // feTick reaps it on the next frame
@@ -530,7 +591,7 @@ void NanoMenu::feStartArchiveOp(int kind, const std::string& src, const std::str
                                 const std::string& dest, bool newFolder) {
     if (mFeOp) return;
     auto op = std::make_shared<FeOp>();
-    op->kind = kind; op->name = feBaseName(inner.empty() ? src : inner);
+    op->kind = kind; op->name = baseName(inner.empty() ? src : inner);
     op->src = src; op->dst = dest;
     op->prog.notify = []() { FrameFlag::wakeThrottled(); };   // feTick redraws the progress, ~4 a second
     mFeOp = op;
@@ -573,6 +634,8 @@ void NanoMenu::feExtractToSelect(const std::string& dir) {
 
 void NanoMenu::feTick() {
     feArcLoadTick();
+    feInfoTick();
+    feRemoteDelTick();
     if (!mFeOp) return;
     // Our progress dialog is the active one only while it still shows what we last put in it.
     const bool progUp = mFeProgDlg && mPs3DlgActive && mPs3DlgBody == mFeProgBody;
@@ -597,13 +660,18 @@ void NanoMenu::feTick() {
     std::shared_ptr<FeOp> op = mFeOp;
     mFeOp.reset();
     bool ok = op->ok.load(std::memory_order_acquire);
-    if (op->kind == 2 && ok) mFeClipPath.clear();   // a Move consumed the clipboard
+    if (op->kind == 2 && ok && mFeClipPath == op->src) mFeClipPath.clear();   // a Move consumed the clipboard
     // An extract can write into a folder other than the one on screen (beside the archive being
     // browsed, or an Extract To... destination), so no cached listing is current any more.
     if (op->kind == FE_OP_EXTRACT || op->kind == FE_OP_COMPRESS) mFbCacheValid = false;
     feRefresh();
     if (op->kind == FE_OP_EXTRACT || op->kind == FE_OP_COMPRESS) {
         feInfoDialog(op->kind == FE_OP_EXTRACT ? "Extract" : "Compress to Zip", op->result);
+        return;
+    }
+    if (op->kind == FE_OP_RENAME && ok) return;   // the list shows it
+    if (!op->result.empty()) {                    // refused, with the reason
+        feInfoDialog(op->kind == FE_OP_RENAME ? "Rename" : "Paste", op->result);
         return;
     }
     const char* verb = (op->kind == 1) ? "Copy" : (op->kind == 2) ? "Move" : "Delete";
@@ -614,9 +682,12 @@ void NanoMenu::feTick() {
 }
 
 void NanoMenu::feAction(const std::string& act) {
-    if (mFeOp) return;   // busy with a copy/move/delete; ignore further ops until it finishes
+    if (mFeOp && act != "feopen" && act != "feinfo") {   // one at a time
+        feInfoDialog("File Explorer", trDyn("A file operation is running. Try again when it finishes."));
+        return;
+    }
     std::string path = mPs3OptCtxPayload;
-    std::string name = feBaseName(path);
+    std::string name = baseName(path);
 
     if (act == "feopen") { if (!path.empty()) feNavigate(path); return; }
 
@@ -626,25 +697,30 @@ void NanoMenu::feAction(const std::string& act) {
         mFeExtractArc = arc; mFeExtractInner = inner;
         mFolderPickTarget = 13;
         std::vector<Ps3Item> ps = ps3CurItems(); int pSel = ps3CurSel();
-        Ps3Level lvl; buildFolderBrowser(feParentDir(arc), lvl); mPs3Stack.push_back(lvl);
+        Ps3Level lvl; buildFolderBrowser(parentDir(arc), lvl); mPs3Stack.push_back(lvl);
         mPs3SubParentItems = ps; mPs3SubParentIdx = pSel; mPs3SubChildItems = mPs3Stack.back().items;
         mPs3SubDir = 1; mPs3SubAnimStart = mEffectTime; mPs3SubAnim = 0.0f;
         mPs3AnimItem = 0.0f; mPs3ItemAnimStart = -1.0f;
     };
     // Extracting the whole archive makes a folder named after it, beside it.
     auto extractHere = [this](const std::string& arc) {
-        feStartArchiveOp(FE_OP_EXTRACT, arc, "", feJoin(feParentDir(arc), feStem(feBaseName(arc))), true);
+        feStartArchiveOp(FE_OP_EXTRACT, arc, "", fexp::join(parentDir(arc), feStem(baseName(arc))), true);
     };
 
     if (feInArchive()) {   // the archive view is read-only: open, extract and inspect only
         if (path.empty() || !feUnder(path, mFeArcPath)) return;   // ".." at the root is outside it
         const std::string inner = (path == mFeArcPath) ? std::string() : path.substr(mFeArcPath.size() + 1);
-        if (act == "feinfo") feShowInfo(path);
+        if (act == "feinfo") feShowInfo(path, false);
         else if (act == "feextractto") openExtractTo(mFeArcPath, inner);
         else if (act == "feextract" && inner.empty()) extractHere(mFeArcPath);
-        else if (act == "feextract") feStartArchiveOp(FE_OP_EXTRACT, mFeArcPath, inner, feParentDir(mFeArcPath), false);
+        else if (act == "feextract") feStartArchiveOp(FE_OP_EXTRACT, mFeArcPath, inner, parentDir(mFeArcPath), false);
         return;
     }
+    // The side menu does not offer these there either: ".." is the way up, not an entry of this folder,
+    // and a drive is never moved, renamed or deleted. A folder that holds the drives is not copied.
+    if (mPs3OptCtxA == FE_ROW_UP && act != "fepaste" && act != "feinfo") return;
+    if ((act == "femove" || act == "ferename" || act == "fedelete") && fexp::isDriveTop(path)) return;
+    if (act == "fecopy" && fexp::holdsDrives(path)) return;
     if (act == "feextracthere" || act == "feextractto") {
         if (mPs3OptCtxA != FE_ROW_ARCHIVE || path.empty()) return;
         if (act == "feextractto") openExtractTo(path, "");
@@ -658,25 +734,14 @@ void NanoMenu::feAction(const std::string& act) {
     if (act == "femove") { if (!path.empty()) { mFeClipPath = path; mFeClipMove = true;  } return; }
 
     if (act == "fepaste") {
-        if (mFeClipPath.empty() || mFeBrowsePath.empty()) return;
-        std::string dst = feJoin(mFeBrowsePath, feBaseName(mFeClipPath));
-        // Refuse to paste a folder into itself or its own subtree (would recurse forever). Compared
-        // as real paths: /storage/emulated/0, /sdcard and /data/media/0 are one folder.
-        const std::string here = sdCanon(mFeBrowsePath), clip = sdCanon(mFeClipPath);
-        if (mFeClipMove && here == sdCanon(feParentDir(mFeClipPath))) { mFeClipPath.clear(); return; }
-        if (sdUnder(here, clip)) {
-            feInfoDialog("Paste", "Cannot paste a folder into itself.");
-            return;
-        }
-        dst = feUniqueDest(dst);
-        if (dst.empty()) { feInfoDialog("Paste", "Could not find a free name in this folder."); return; }
-        feStartOp(mFeClipMove ? 2 : 1, mFeClipPath, dst);
+        if (mFeClipPath.empty() || mFeBrowsePath.empty() || fexp::holdsDrives(mFeBrowsePath)) return;
+        feStartOp(mFeClipMove ? 2 : 1, mFeClipPath, mFeBrowsePath);
         return;
     }
 
     if (act == "ferename") {
         if (path.empty()) return;
-        std::string dir = feParentDir(path);
+        std::string dir = parentDir(path);
         std::string cur = name;
         openOskForPassword("Rename", [this, dir, path](const std::string& typed) {
             std::string nn = typed;
@@ -684,12 +749,8 @@ void NanoMenu::feAction(const std::string& act) {
             // trim spaces
             while (!nn.empty() && nn.front() == ' ') nn.erase(nn.begin());
             while (!nn.empty() && nn.back() == ' ') nn.pop_back();
-            if (nn.empty() || nn == feBaseName(path)) return;
-            std::string ndst = feJoin(dir, nn);
-            const int err = nanofilejob::renameNoReplace(path, ndst);   // never over a file of that name
-            if (err == 0) feRefresh();
-            else if (err == EEXIST) feInfoDialog("Rename", "A file with that name already exists.");
-            else feInfoDialog("Rename", "Rename failed.");
+            if (nn.empty() || nn == baseName(path)) return;
+            feStartOp(FE_OP_RENAME, path, fexp::join(dir, nn));
         });
         mOskPasswordMode = false; mOskPlaintext = true;   // plain text, not masked
         mOskQuery = cur; mOsk.caret = (int)mOskQuery.size();
@@ -700,8 +761,11 @@ void NanoMenu::feAction(const std::string& act) {
         if (path.empty()) return;
         mFeDeleteTarget = path;
         mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
-        mPs3DlgSlider = false; mPs3DlgKind = 1; mPs3DlgThemeKey = 30; mPs3DlgBody.clear();
-        { char t[320]; snprintf(t, sizeof(t), trDyn("Delete %s"), name.c_str()); mPs3DlgTitle = t; }
+        // A full page, not the side panel (kind 1): that one shows neither title nor text in the XMB.
+        mPs3DlgSlider = false; mPs3DlgKind = 0; mPs3DlgType = 1; mPs3DlgThemeKey = 30; mPs3DlgBinding = nullptr;
+        mPs3DlgIllust = 0; mPs3DlgNotice.clear(); mPs3DlgRomInfo = false; mPs3DlgAppInfo = false;
+        mPs3DlgTitle = feFmt(trDyn("Delete %s"), name.c_str());
+        mPs3DlgBody = path;   // the name alone does not say which "0" or "saves" it is
         mPs3DlgOptions.push_back("Cancel");  mPs3DlgSwatch.push_back(-1);
         mPs3DlgOptions.push_back("Delete");  mPs3DlgSwatch.push_back(-1);
         mPs3DlgSel = 0; mPs3DlgOrigSel = 0;
@@ -711,7 +775,10 @@ void NanoMenu::feAction(const std::string& act) {
         return;
     }
 
-    if (act == "feinfo") { feShowInfo(path); return; }
+    if (act == "feinfo") {
+        feShowInfo(path, mPs3OptCtxKind == PS3_FE_DIR && mPs3OptCtxA != FE_ROW_ARCHIVE && mPs3OptCtxA != FE_ROW_RAR);
+        return;
+    }
 }
 
 // Generic XMB info dialog (kind 0), mirrors the "info" action in xmbOptAction.

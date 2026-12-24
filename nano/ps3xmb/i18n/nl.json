@@ -305,6 +305,7 @@
  "Cancelled": "Geannuleerd",
  "Cannot open folder": "Kan map niet openen",
  "Cannot paste a folder into itself.": "Kan een map niet in zichzelf plakken.",
+ "It is already in this folder.": "Het staat al in deze map.",
  "Centre frequency for the widener (Hz).": "Middenfrequentie voor de verbreder (Hz).",
  "Centre frequency of the crystalizer band.": "Middenfrequentie van de Crystalizer-band.",
  "Change Password": "Wachtwoord wijzigen",

@@ -1,0 +1,4 @@
+# The File Explorer's rules for what may be moved or deleted and where a paste goes, header-only
+# (NanoFileExplorerRules.h).
+[test-unit]
+test/unit/NanoFileExplorerRules_test.cpp

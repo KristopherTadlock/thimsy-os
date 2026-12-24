@@ -48,6 +48,7 @@
 #include "NanoLaunch.h"    // nanolaunch::urlEncode for the search URL, internalRawPath
 #include "NanoMoveApp.h"   // Move to Other Screen's rows
 #include "NanoMenuShaders.h" // kEffectNames/kActiveEffects/sActiveEffectIdx for the Wallpaper picker
+#include "NanoFileExplorerRules.h" // fexp: what the File Explorer's side menu offers on a row
 #include "NanoMenuDrm.h"   // sDrmGlRotation / sDrmRotationDeg for ticker scissor
 #include "NanoMenuUtils.h" // setLaunchRomPath for the Applications launch
 #include "NanoLaunchCommit.h" // commitLaunch: the launch handshake's writes
@@ -13853,7 +13854,7 @@ void NanoMenu::applyThemeSetting(int themeKey, int sel) {
                     // for real, drop it from the in-memory library so the column reflects it, and
                     // kick a rescan to reconcile the rest.
             if (sel == 1 && !mMediaDelPaths.empty()) {
-                for (const std::string& p : mMediaDelPaths) nanoRemovePath(p);
+                mediaRemove(mMediaDelPaths);
                 // Remove the deleted paths from the in-memory library NOW. The async rescan only
                 // drains + rebuilds the columns at the fully-settled XMB root (NanoMenu.cpp), which
                 // a delete made from a submenu/player never reaches in time, so the row lingered.
@@ -14959,6 +14960,14 @@ void NanoMenu::openXmbOpt() {
             add("Information", "photofolderinfo", false); break;
         }
         case PS3_FE_DIR: {   // File Explorer folder: Open (default), then file ops + Information
+            const bool paste = !mFeClipPath.empty() && !fexp::holdsDrives(mFeBrowsePath);
+            const bool drive = fexp::isDriveTop(it.payloadStr);   // a card, a share, the internal storage
+            if (it.a == FE_ROW_UP) {   // "..", the way up: nothing here changes the folder above
+                add("Open", "feopen", true);
+                if (feInArchive()) break;
+                if (paste) add("Paste Here", "fepaste", false);
+                add("Information", "feinfo", false); break;
+            }
             if (feInArchive()) {   // inside an archive (read-only): open, extract, inspect
                 add("Open", "feopen", true);
                 add("Extract", "feextract", false);
@@ -14970,25 +14979,31 @@ void NanoMenu::openXmbOpt() {
                 add("Extract Here", "feextracthere", false);
                 add("Extract To...", "feextractto", false);
             }
-            add("Copy", "fecopy", false);
-            add("Move", "femove", false);
-            if (!mFeClipPath.empty()) add("Paste Here", "fepaste", false);
-            add("Rename", "ferename", false);
-            add("Delete", "fedelete", false);
+            if (!fexp::holdsDrives(it.payloadStr)) add("Copy", "fecopy", false);
+            if (!drive) add("Move", "femove", false);
+            if (paste) add("Paste Here", "fepaste", false);
+            if (!drive) add("Rename", "ferename", false);
+            if (!drive) add("Delete", "fedelete", false);
             if (feCanCompress(it.payloadStr)) add("Compress to Zip", "fecompress", false);
             add("Information", "feinfo", false); break;
         }
         case PS3_FE_FILE: {   // File Explorer file: Copy (default), then the rest + Information
+            const bool paste = !mFeClipPath.empty() && !fexp::holdsDrives(mFeBrowsePath);
+            if (it.payloadStr.empty()) {   // "(empty folder)", "Loading...": not a file
+                if (!feInArchive() && paste) add("Paste Here", "fepaste", true);
+                break;
+            }
             if (feInArchive()) {
                 add("Extract", "feextract", true);
                 add("Extract To...", "feextractto", false);
                 add("Information", "feinfo", false); break;
             }
+            const bool fixed = fexp::isDriveTop(it.payloadStr);   // beside the drives (/init): as they are
             add("Copy", "fecopy", true);
-            add("Move", "femove", false);
-            if (!mFeClipPath.empty()) add("Paste Here", "fepaste", false);
-            add("Rename", "ferename", false);
-            add("Delete", "fedelete", false);
+            if (!fixed) add("Move", "femove", false);
+            if (paste) add("Paste Here", "fepaste", false);
+            if (!fixed) add("Rename", "ferename", false);
+            if (!fixed) add("Delete", "fedelete", false);
             if (feCanCompress(it.payloadStr)) add("Compress to Zip", "fecompress", false);
             add("Information", "feinfo", false); break;
         }
@@ -17049,7 +17064,8 @@ void NanoMenu::renderPs3Dialog() {
         // results - have no key and pass through unchanged). themeButtonText maps
         // any canonical Cross/Circle/Square/Triangle token to the active Button
         // Prompts theme (letters A/B/X/Y or the PlayStation glyph names).
-        std::string dlgBody = themeButtonText(trDyn(mPs3DlgBody.c_str()));
+        // The File Explorer's delete question (30) is a path: a folder named Cross stays Cross.
+        std::string dlgBody = mPs3DlgThemeKey == 30 ? mPs3DlgBody : themeButtonText(trDyn(mPs3DlgBody.c_str()));
         int n = (int)mPs3DlgOptions.size();
         if (mPs3DlgRomInfo) {                   // rich ROM Information (cover + metadata + synopsis)
             // FIT-AWARE: every horizontal position uses XC() (= S*XCF(vx)+offX) and
