@@ -143,6 +143,9 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **PortMaster (R-218).** Linux: delete `/roms/ports/PortMaster/PortMaster.sh` and open PortMaster: it opens, and installed ports still
+  start. Fill the storage that holds `/storage/ports` and start an installed port: it starts. Accept PortMaster's own update, close it and
+  open it again: it is still the updated version.
 - [ ] **Add Systems from Folder (R-216).** A game at `ROMs/psx/USA/<game>/<game>.cue` and nothing else in `psx`: PlayStation is added and lists the
   game. Android: only `ROMs/ports/<port>/data/x.bin`: no Ports system appears.
 - [ ] **A Custom Package without a template (R-214).** Android: a system with only Package filled in: a game started from the home, and from the
