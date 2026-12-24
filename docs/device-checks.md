@@ -143,6 +143,12 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Internet Radio after the router restarts (R-314).** Linux: play a station and restart the router. Sound returns, or the station ends, within about 3 minutes.
+- [ ] **Downloads with the wrong time.** Linux, network time off and the year 1970: note what the theme downloader, IPTV and Internet Radio say. With the right time the theme downloader's list loads.
+- [ ] **The GPU Lock Test's log (R-313, with R-137).** Build the app from `refactoring`. `probe`, then `hang`: if the picture stops, logcat goes on with "held in frame", and "a real lock" from 30 s.
+  With `hang` running, plug in a monitor: the mode goes on.
+- [ ] **Forget Monitor Resolutions without the monitor (R-312).** Linux with a TV: keep 1280 x 720, power off, unplug, start, choose Forget Monitor Resolutions ("Monitor resolutions
+  forgotten"), plug in: the TV runs at Auto.
 - [ ] **A partition named like the card's own (R-311).** Linux, a card without anything to lose. On a PC add an ext4 partition numbered 10 and named `data`, then start the device: the settings
   are unchanged, the new partition is still empty, and the kernel log says "2 partitions named data on ...; using ...p4".
 - [ ] **Pairing on Linux (R-309).** Register a keyboard through Receive Registration Request, typing its code slowly after Yes. Back during a registration: nothing is registered. Sleep and wake
