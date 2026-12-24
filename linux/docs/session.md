@@ -1346,7 +1346,8 @@ follows the documented key layout and shares no code with Nano or thimsy-sharefs
 
 **Mounting.** The module watches `persist.gammaos.share.*`. A switched-on slot is mounted 500 ms
 after its keys last changed (Nano writes them one after another), in a child the session reaps, so
-the loop never waits: the child resolves the server (getaddrinfo), then calls `mount(2)`:
+the loop never waits: the child resolves the server (getaddrinfo; of several addresses the first that
+accepts a connection, IPv4 before IPv6), then calls `mount(2)`:
 
 | Type | Calls, in order | Options |
 |---|---|---|
@@ -1377,7 +1378,8 @@ keys tries at once. An edit of a switched-on share is used at once, as on Androi
 share that is mounted is taken down and, once its keys have rested, mounted again with the new ones; an
 attempt that still connects with the old ones is ended and the next one starts when it is gone.
 Taken down means lazily: a program that has a file on it open keeps that file, on the old server, until
-it closes it. Nano writes an edit between `enabled` 0 and 1 (`nanoshare::saveShareEdit`), which the
+it closes it. The unmount's own call can still wait minutes for a server that has gone (its goodbye), so
+a child makes it, and the session goes on once the mount is off its folder. Nano writes an edit between `enabled` 0 and 1 (`nanoshare::saveShareEdit`), which the
 session can see as one unchanged value, so the Planner compares what the share was mounted with (TLS
 and Allow Self-Signed count for WebDAV and FTP only). Nano refuses the edit while a copy of its own or
 the game it started uses the share. It switches a share off for a rename or a new type (the user
@@ -1389,7 +1391,7 @@ kernel's answers, never the password, are in `/run/thimsy/log/shares.log`.
 
 **The network and sleep.** While a share is switched on the module reads `/proc/net/route`,
 `/proc/net/if_inet6` and each interface's `operstate` every 5 s. With no route through a working
-interface every share is taken down (lazily, `MNT_DETACH`: nothing waits on the server) and reports
+interface every share is taken down (lazily, `MNT_DETACH`: the session does not wait on the server) and reports
 `unreachable`; when a route is back they are mounted again. Before Wi-Fi stops at a sleep (rank
 `kWifi - 50`) every share is taken down; after Wi-Fi starts at the wake (`kWakeWifi + 50`) they are
 mounted again. With no share switched on the module does nothing at all.

@@ -125,6 +125,9 @@ struct MountCall {
 // getaddrinfo gave it). Empty when configProblem(c) is not "".
 std::vector<MountCall> mountCalls(const Config& c, const std::string& address);
 
+// The TCP port an SMB or NFS server answers on: the slot's, else the protocol's own (445, 2049).
+int servicePort(const Config& c);
+
 // The data with the password's value replaced by "<redacted>", for logs and fake hardware.
 std::string redactData(const std::string& data);
 
@@ -184,6 +187,8 @@ constexpr Ms kSettleMs = 500;
 // Whether mountinfo text (/proc/self/mountinfo) has a mount at mountPoint. The kernel writes a
 // space, tab, newline and backslash in a path as three octal digits; they are decoded.
 bool mountInfoHas(const std::string& mountinfo, const std::string& mountPoint);
+// How many mounts it has there, one over the other.
+int mountCount(const std::string& mountinfo, const std::string& mountPoint);
 // The mount points one level under /mnt/shares in mountinfo text, decoded, in its order.
 std::vector<std::string> sharesInMountInfo(const std::string& mountinfo);
 
@@ -214,7 +219,7 @@ struct ShareStep {
 // One plan for the four slots. The module feeds it what happens (a slot's keys changed, a mount
 // attempt ended, the network came or went, the device sleeps or wakes) and does the steps due() hands
 // back; a mount attempt then runs in a child until mountDone(). Unmounts are lazy (MNT_DETACH), so
-// they never wait on a server that has gone.
+// the session never waits on a server that has gone (ShareIo::unmount).
 //
 // Rules:
 //   - a slot is mounted while it is enabled, present, without a config problem, the network is up
