@@ -247,10 +247,12 @@ class Volumes {
     // The volume at storagePath (/storage/<id>) is the microSD slot's (an MMC disk), not a USB
     // drive's (NanoSdMove.cpp's sdIsSlot).
     virtual bool isSlot(const std::string& storagePath) = 0;
-    // The volume `id` is in: its /storage/<id> is there (NanoMenu::esdeStoreFollowCard).
+    // The volume `id` is in: its /storage/<id> is there.
     virtual bool present(const std::string& id) = 0;
     // The volume `id` is not in: neither its raw mount nor /storage/<id> is there (NanoSdMove.cpp's
-    // sdVolumeAbsent).
+    // sdVolumeAbsent, NanoMenu::esdeStoreFollowCard). One being checked is not absent; nor is it present
+    // on Linux, while Android's vold makes its folders before the check. A card whose check failed is
+    // absent on Linux; on Android it is not while vold's empty folder for it stays.
     virtual bool absent(const std::string& id) = 0;
     // /storage/<id><rel> for each removable volume but `vol` where that is a folder Nano can write
     // to, in no set order (NanoMenu::esdeStoreFollowCard: the ES-DE folder on another card).

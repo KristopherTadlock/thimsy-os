@@ -1,0 +1,9 @@
+# The store's card (5678-0001) is still being checked, as a large one put back is for minutes, while another
+# drive with an ES-DE folder (1234-ABCD, the jail's) is in: the store stays the card's. Nano waits 10 s before
+# it follows another card; esde_store_card_out.jsonl is the same with the card out.
+{"boot": {"props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.esde.dir": "/storage/5678-0001/ES-DE", "persist.gammaos.scraper.dir": "/storage/5678-0001/ES-DE/nano"}, "volumes": [{"id": "5678-0001", "kind": "sd", "state": "checking"}, {"id": "1234-ABCD", "kind": "sd", "state": "mounted", "boot_disk": true}], "shell": {"unexpected": "allow"}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 14000, "note": "longer than the 10 s a card must be out"}
+{"expect_prop": {"key": "persist.gammaos.nano.esde.dir", "equals": "/storage/5678-0001/ES-DE"}}
+{"expect_prop": {"key": "persist.gammaos.scraper.dir", "equals": "/storage/5678-0001/ES-DE/nano"}}
+{"quit": true, "within_ms": 10000}

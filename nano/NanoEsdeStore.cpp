@@ -174,7 +174,9 @@ bool NanoMenu::esdeStoreFollowCard() {
     const size_t sl = dir.find('/', 9);
     const std::string vol = dir.substr(9, sl == std::string::npos ? std::string::npos : sl - 9);
     const std::string rel = sl == std::string::npos ? std::string() : dir.substr(sl);
-    if (vol.empty() || vol == "emulated" || vol == "self" || nanoplat::get().volumes->present(vol)) {
+    // A card still being checked is not out: a large one put back, or in at a start after the power was
+    // cut, can take minutes, and the other drive would stay the store once it is mounted.
+    if (vol.empty() || vol == "emulated" || vol == "self" || !nanoplat::get().volumes->absent(vol)) {
         mEsdeCardGoneMs = 0;
         return false;
     }
