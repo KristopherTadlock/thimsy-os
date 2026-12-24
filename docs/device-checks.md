@@ -143,6 +143,11 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **A monitor beside the running home (R-291).** ARC-D, Linux: Dual Screen on, Main Screen on the built-in screen. Plug a monitor in at the home, then swap it for one with another
+  resolution. Each lights within about 2 s at a mode it has.
+- [ ] **YabaSanshiro 2's states (R-290).** Linux. Set the clock back a day, press F2 twice, then F4: the last state loads and the folder has no `saving.part`. Fill the data partition and
+  press F2: the log says the drive is full and the older states stay. With `auto_state_save=1`, close from the Quick Menu: exactly one new state. Rename the BIOS file: the game does
+  not start and `game.log` names the file. With `analog_pad=1`: L2 is L.
 - [ ] **The next Android build (R-289).** `scripts/build.sh` passes its check of `SYSTEM_IMG`, ends with "built ..." and the right version, release and commit, and the .pac has its
   own name, not `.pac.partial`.
 - [ ] **ROM folders after setup and after an install (R-288).** Android. Fresh install with N64, DS and Saturn games: finish setup, wait a minute, open SeedlessDS and YabaSanshiro 2 from
