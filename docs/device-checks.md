@@ -143,6 +143,8 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **A 768p TV on Linux (R-279).** RG ARC with a 1366x768 TV that also takes 1080p: Auto shows 1366 x 768, sharp and full screen, also after a game. Cut the power within 20 s
+  of Nano's start: Auto then gives 1080p, and Output Resolution offers "1366 x 768 at ... Hz (native)"; kept, it stays after a restart. An ultrawide monitor still gets its 16:9 size.
 - [ ] **A games drive on FAT32 or ext4 (R-277).** Linux, with a spare card and nothing on it that matters. Format the games drive as FAT32 on a PC, add a game, write the image again
   with Etcher, start: the game is still there and `boot.log` says "keeping it as entry 6". The same with ext4. Then write the card with the installer, format the games drive as
   ext4 on a Linux PC, copy a game on, write the image again with Etcher, start: the games drive is mounted and the game is listed.
