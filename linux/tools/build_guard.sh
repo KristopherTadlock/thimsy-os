@@ -68,7 +68,7 @@ while [ $# -gt 0 ]; do
       say "refused: --force needs its typed confirmation: --force=$FORCE_WORDS"
       exit 3 ;;
     --) shift; have_cmd=1; break ;;
-    -h | --help) sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,/^# Exit status/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) say "unknown option: $1"; usage ;;
   esac
   shift

@@ -51,9 +51,11 @@ class Guard(unittest.TestCase):
         self.set_load("1.50 1.20 1.00 2/300 1234")
         self.set_wsl(["Ubuntu (Default)", "docker-desktop"])
         self.set_docker(["buildroot-cache", "registry"])
-        self.fake("wsl.exe", 'cat "%s"\nexit "$(cat "%s")"\n'
+        # Called in any other way they fail, as the real docker does over a mistyped --format, which
+        # the guard only notes: it would then never see a build's container.
+        self.fake("wsl.exe", '[ "$*" = "-l --running" ] || exit 64\ncat "%s"\nexit "$(cat "%s")"\n'
                   % (self.dir / "wsl.out", self.dir / "wsl.rc"))
-        self.fake("docker", '[ "$1" = ps ] || exit 64\ncat "%s"\nexit "$(cat "%s")"\n'
+        self.fake("docker", '[ "$*" = "ps --format {{.Names}}" ] || exit 64\ncat "%s"\nexit "$(cat "%s")"\n'
                   % (self.dir / "docker.out", self.dir / "docker.rc"))
         self.write("wsl.rc", "0")
         self.write("docker.rc", "0")
@@ -302,6 +304,7 @@ class Guard(unittest.TestCase):
         code, out, _ = self.guard("--help")
         self.assertEqual(code, 0)
         self.assertIn("--light", out)
+        self.assertIn("Exit status", out)  # the last line of the header
 
 
 def posix(path):
@@ -315,17 +318,23 @@ class BuildSh(unittest.TestCase):
         self.addCleanup(shutil.rmtree, str(self.dir), True)
         self.work = self.dir / "work"
 
+    def files(self):
+        """What lies in the work and build folders."""
+        return {p: p.is_file() and p.read_bytes() for d in (self.work, self.dir / "build") if d.exists()
+                for p in (d, *d.rglob("*"))}
+
     def build(self, *args, env=None, script=None):
-        base = dict(os.environ)
-        for k in ("THIMSY_RELEASE", "THIMSY_COMMIT", "THIMSY_OS_VERSION"):
-            base.pop(k, None)
+        base = {k: v for k, v in os.environ.items() if not k.startswith("THIMSY_")}
         base.update({"THIMSY_PYTHON": posix(sys.executable), "THIMSY_WORK": posix(self.work),
                      "THIMSY_BUILD_DIR": posix(self.dir / "build")})
         base.update(env or {})
         env = base
+        before = self.files()
         p = subprocess.run([SH, posix(script or BUILD)] + list(args), env=env,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                            universal_newlines=True, timeout=120)
+        if "--dry-run" in args:
+            self.assertEqual(self.files(), before, "a dry run must write and remove nothing")
         return p.returncode, p.stdout, p.stderr
 
     def test_publish_refused_for_a_target_not_marked_publish(self):
@@ -338,6 +347,10 @@ class BuildSh(unittest.TestCase):
         self.assertFalse(self.work.exists())
 
     def test_dry_run_puts_the_guard_before_any_work(self):
+        # The last release's images, which a real --publish run removes first (build() compares).
+        old = self.work / "images/thimsy_v8_0_release/thimsy-linux-old.img.gz"
+        old.parent.mkdir(parents=True)
+        old.write_text("old")
         code, out, err = self.build("--dry-run", "--publish", "thimsy_v8_0_release")
         self.assertEqual(code, 0, err)
         steps = [line.split(":", 1)[0] for line in out.splitlines()]
@@ -347,7 +360,6 @@ class BuildSh(unittest.TestCase):
         self.assertTrue(all(s == "check" for s in steps[:steps.index("guard")]))
         self.assertIn("make all sdk legal-info", out)
         self.assertIn("(the whole repository, I41)", out)
-        self.assertFalse(self.work.exists(), "a dry run must not write")
 
     def test_dry_run_of_a_hardware_pack(self):
         code, out, err = self.build("--dry-run", "thimsy_qemu_aarch64_hw")
@@ -375,7 +387,6 @@ class BuildSh(unittest.TestCase):
                 self.assertIn("tools/pin_hashes.py --check --dl dl --build $THIMSY_BUILD_DIR/output-%s-fetch/build"
                               % target, out)
                 self.assertNotIn("then make all", out)
-                self.assertFalse(self.work.exists(), "a dry run must not write")
         # A real build's tree and log stay as they were.
         code, out, err = self.build("--dry-run", "thimsy_v8_0")
         self.assertIn("make O=/build/output-thimsy_v8_0 thimsy_v8_0_defconfig, tools/defconfig.py "
@@ -438,7 +449,6 @@ class BuildSh(unittest.TestCase):
         self.assertLess(steps.index("guard"), steps.index("card"))
         self.assertNotIn("archive", steps)  # nothing is rebuilt, so no sources
         self.assertNotIn("buildroot", steps)
-        self.assertFalse(self.work.exists(), "a dry run must not write")
         code, out, err = self.build("--dry-run", "card", "anbernic-rg-arc-s", "anbernic-rg-arc-d",
                                     "anbernic-rg-arc-s")
         self.assertEqual(code, 0, err)
