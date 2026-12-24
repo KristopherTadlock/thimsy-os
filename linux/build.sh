@@ -55,7 +55,8 @@
 # A second run without --clean continues in the same output tree. Buildroot
 # itself never builds a package again because its patches, recipe or our files
 # in it changed, so tools/tree_changes.py names those, and they and what depends
-# on them are cleaned first; a changed option is only named in a warning.
+# on them are cleaned first; a changed option is only named in a warning, in every
+# run until --clean. A tree with no record of what it was built from is refused.
 #
 # THIMSY_WORK (default <repo>/work/linux): dl/ (downloads; dl/thimsy-src/ the
 #   tarballs, dl/colorful-theme/ the theme's), images/<target>/ and build logs.
@@ -324,6 +325,12 @@ if [ -n "$DEVICES" ]; then
   csha="$(sed -n "s/^sha=//p" "$BUILD_DIR/$OUT_NAME/images/$STAMP_NAME" 2>/dev/null | head -n 1)"
   [ "$csha" = "$SHA" ] ||
     check "card: $TARGET's last finished build is from ${csha:-no commit}, HEAD is $SHA: run linux/build.sh $TARGET first"
+fi
+# Nothing says which packages of such a tree are out of date, and going on would
+# record it as made from this commit.
+if [ -z "$DEVICES" ] && [ "$fetch" = 0 ] && [ "$clean" = 0 ] && [ -d "$BUILD_DIR/$OUT_NAME/per-package" ] &&
+  [ ! -f "$BUILD_DIR/$OUT_NAME/thimsy-tree.json" ]; then
+  check "$OUT_NAME has no record of what its packages were built from (thimsy-tree.json): start over with --clean"
 fi
 [ "$publish" = 0 ] || MAKE_TARGETS="$MAKE_TARGETS legal-info"
 
@@ -602,9 +609,6 @@ REBUILD=""
 if [ -z "$DEVICES" ] && [ "$fetch" = 0 ]; then
   step changes "tools/tree_changes.py: the packages whose patches, recipe or files of ours changed since the last build in $OUT_NAME, cleaned with what depends on them"
   if [ "$dry" = 0 ]; then
-    if [ "$clean" = 0 ] && [ -f "$BUILD_DIR/$OUT_NAME/.config" ] && [ ! -f "$BUILD_DIR/$OUT_NAME/thimsy-tree.json" ]; then
-      say "warning: $OUT_NAME has no thimsy-tree.json: whatever changed since it was built is not built again; --clean starts over"
-    fi
     REBUILD="$("$PY" "$TREE/tools/tree_changes.py" --repo "$REPO" --commit "$SHA" --archives "$ARCHIVES" \
       --old "$BUILD_DIR/$OUT_NAME/thimsy-tree.json" --out "$BUILD_DIR/$STATE_NAME")" ||
       die 1 "what changed since the last build could not be worked out (tools/tree_changes.py)"
@@ -661,7 +665,8 @@ docker run --rm --init --name "$CONTAINER" --platform "$PLATFORM" \
     mv "/build/.unpack/buildroot-$BR_VERSION" "$B"
   fi
   O="/build/$OUT_NAME"
-  [ "$CLEAN" = 0 ] || rm -rf "$O"
+  # The record first, then the stamps: a half-emptied tree is refused or built, never trusted.
+  [ "$CLEAN" = 0 ] || rm -rf "$O/thimsy-tree.json" "$O/build" "$O"
   # Seen by the post-build and post-image scripts (20-build-props.sh, card.sh).
   export THIMSY_BUILD_TARGET THIMSY_GIT_SHA THIMSY_VERSION THIMSY_COMMIT THIMSY_RELEASE THIMSY_OS_VERSION
   if [ -n "$THIMSY_DEVICES" ]; then
@@ -689,8 +694,6 @@ docker run --rm --init --name "$CONTAINER" --platform "$PLATFORM" \
     sed -i "/^BR2_DOWNLOAD_FORCE_CHECK_HASHES=/d; /^# BR2_DOWNLOAD_FORCE_CHECK_HASHES is not set/d" /tmp/defconfig
     echo "# BR2_DOWNLOAD_FORCE_CHECK_HASHES is not set" >>/tmp/defconfig
   fi
-  rm -f /tmp/old.config
-  [ ! -f "$O/.config" ] || cp "$O/.config" /tmp/old.config
   # make defconfig drops what it cannot use with at most a warning: the warnings
   # are shown, and every value the defconfig sets must be in the .config (BUILD-7).
   make -C "$B" O="$O" BR2_EXTERNAL=/thimsy BR2_DEFCONFIG=/tmp/defconfig defconfig >/tmp/defconfig.log 2>&1 ||
@@ -723,35 +726,64 @@ docker run --rm --init --name "$CONTAINER" --platform "$PLATFORM" \
   # The stamp says which commit the images are from; it goes first, so a failed
   # build leaves none (build.sh reads a tier stamp before a hardware pack).
   [ -n "${THIMSY_DEVICES:-}" ] || rm -f "$O/images/$STAMP_NAME"
-  if [ -z "${THIMSY_DEVICES:-}" ] && [ -f /tmp/old.config ]; then
-    opts="$(diff /tmp/old.config "$O/.config" | sed -n "s/^[<>] \(# \)\{0,1\}\(BR2_[A-Za-z0-9_]*\).*/\2/p" | sort -u | tr "\n" " ")"
-    [ -z "$opts" ] || echo "build.sh: warning: options changed since the last run in $O; a package built with the old ones is kept (--clean, or make target <package>-dirclean): $opts" >&2
+  if [ -z "${THIMSY_DEVICES:-}" ]; then
+    # Every option that changed between two runs that built something is kept in
+    # thimsy-options: a package made before that is not built again until --clean.
+    [ ! -f "$O/thimsy-tree.config" ] || diff "$O/thimsy-tree.config" "$O/.config" |
+      sed -n "s/^[<>] \(# \)\{0,1\}\(BR2_[A-Za-z0-9_]*\).*/\2/p" >>"$O/thimsy-options"
+    cp "$O/.config" "$O/thimsy-tree.config"
+    if [ -s "$O/thimsy-options" ]; then
+      echo "build.sh: warning: options changed since $O was started; a package built with the old ones is kept, only --clean builds all with the new: $(sort -u "$O/thimsy-options" | tr "\n" " ")" >&2
+    fi
   fi
-  if [ -n "$REBUILD" ]; then
+  # built P: the folders package P has in build/, of every version (dirclean knows only
+  # the present one). Those of a longer name (linux-headers for linux) are another package.
+  built() {
+    for d in "$O/build/$1" "$O/build/$1"-*; do
+      [ -d "$d" ] || continue
+      for l in "$O/per-package/$1"-*; do
+        case "${d##*/}" in "${l##*/}" | "${l##*/}"-*) continue 2 ;; esac
+      done
+      echo "$d"
+    done
+  }
+  # The packages to clean. The list stays in the tree until all are: a run stopped in
+  # between leaves the rest to the next one, whatever commit that builds.
+  again="$O/thimsy-again"
+  for p in $REBUILD; do
+    for q in "$p" "host-$p"; do
+      if [ -d "$O/per-package/$q" ] || [ -n "$(built "$q")" ]; then echo "$q" >>"$again"; fi
+    done
+  done
+  if [ -s "$again" ]; then
     # Each package has its own copy of the files of those it depends on
     # (BR2_PER_PACKAGE_DIRECTORIES), and the image is put together from all the
     # copies: one left in a dependent would bring the old file back.
-    : >/tmp/again
-    for p in $REBUILD; do
-      for q in "$p" "host-$p"; do
-        [ ! -d "$O/per-package/$q" ] || echo "$q" >>/tmp/again
-      done
+    make -s -C "$B" O="$O" THIMSY_GIT_SHA="$THIMSY_GIT_SHA" THIMSY_SRC_DIR=/dl/thimsy-src \
+      $(sort -u "$again" | sed "s/\$/-show-recursive-rdepends/") >/tmp/rdepends
+    set --
+    for p in $(cat "$again" /tmp/rdepends | tr -s " " "\n" | sort -u); do
+      case "$p" in rootfs-*) continue ;; esac
+      if [ -d "$O/per-package/$p" ] || [ -n "$(built "$p")" ]; then set -- "$@" "$p"; fi
     done
-    if [ -s /tmp/again ]; then
-      make -s -C "$B" O="$O" THIMSY_GIT_SHA="$THIMSY_GIT_SHA" THIMSY_SRC_DIR=/dl/thimsy-src \
-        $(sed "s/\$/-show-recursive-rdepends/" /tmp/again) >/tmp/rdepends
-      set --
-      for p in $(cat /tmp/again /tmp/rdepends | tr -s " " "\n" | sort -u); do
-        case "$p" in rootfs-*) continue ;; esac
-        [ ! -d "$O/per-package/$p" ] || set -- "$@" "$p"
-      done
+    if [ $# -gt 0 ]; then
+      printf "%s\n" "$@" >>"$again"
       echo "build.sh: building again: $*" >&2
       make -s -C "$B" O="$O" THIMSY_GIT_SHA="$THIMSY_GIT_SHA" THIMSY_SRC_DIR=/dl/thimsy-src \
         $(printf "%s-dirclean " "$@") >/dev/null
-      for p in "$@"; do rm -rf "$O/per-package/$p"; done
+      # A finished folder of another version left here would count as built when the
+      # tree goes back to that version, with nothing of it left in per-package/.
+      for p in "$@"; do
+        built "$p" | while read -r d; do rm -rf "$d"; done
+        rm -rf "$O/per-package/$p"
+      done
     fi
+    rm -f "$again"
   fi
-  [ -n "${THIMSY_DEVICES:-}" ] || cp "/build/$STATE_NAME" "$O/thimsy-tree.json"
+  if [ -z "${THIMSY_DEVICES:-}" ]; then
+    cp "/build/$STATE_NAME" "$O/thimsy-tree.json.new"
+    mv "$O/thimsy-tree.json.new" "$O/thimsy-tree.json"
+  fi
   # "all" builds the images; only then do they match the tree, and get a stamp.
   full=0
   case " $MAKE_TARGETS " in *" all "*) full=1 ;; esac

@@ -95,10 +95,26 @@ class Changes(unittest.TestCase):
         self.archives["nano-assets"] = "sha256:a2"
         self.assertEqual(self.after(), ["libthimsy-shade", "retroarch", "thimsy-data"])
 
-    def test_a_new_or_removed_package_needs_nothing(self):
-        self.write("package/new/new.mk", "NEW_VERSION = 1\n")
+    def test_our_first_patch_for_a_package_of_buildroots_own(self):
+        # The tree has built zlib and wayland-protocols from Buildroot's recipes alone.
+        self.write("package/wayland-protocols/1.50/wayland-protocols.hash", "h")
+        self.write("gpl/patches/zlib/0001.patch", "z")
+        self.assertEqual(self.after(), ["wayland-protocols", "zlib"])
+        self.old = self.state()
+        self.write("gpl/patches/zlib/0001.patch", "z2")
+        self.assertEqual(self.after(), ["zlib"])
+
+    def test_our_last_patch_for_a_package_of_buildroots_own_goes(self):
+        shutil.rmtree(str(self.dir / "package/mesa3d"))
+        self.assertEqual(self.after(), ["mesa3d"])
+
+    def test_a_removed_package_of_ours_needs_nothing(self):
+        # No recipe is left that could clean it, and the image takes only selected packages.
         shutil.rmtree(str(self.dir / "package/libretro-stella"))
         self.assertEqual(self.after(), [])
+
+    def test_a_tree_nothing_is_known_of_names_nothing(self):
+        self.assertEqual(tree_changes.changed({}, self.state()), [])
 
 
 @unittest.skipIf(GIT is None, "needs git")
@@ -156,7 +172,8 @@ for a in "$@"; do
     defconfig) mkdir -p "$O"; { echo BR2_DOWNLOAD_FORCE_CHECK_HASHES=y; cat "$ROOT/options"; } >"$O/.config" ;;
     libthimsy-plane-show-recursive-rdepends) echo "ppsspp rootfs-erofs thimsy-sdl2" ;;
     *-show-recursive-rdepends) echo ;;
-    *-dirclean) rm -rf "$O/build/${a%-dirclean}-1" ;;
+    *-dirclean) [ ! -e "$ROOT/stop-at-${a%-dirclean}" ] || exit 2
+      rm -rf "$O/per-package/${a%-dirclean}" "$O/build/${a%-dirclean}-$VER" ;;
     all) [ ! -e "$ROOT/fail" ] || exit 2
       mkdir -p "$O/images" "$O/target"; echo new >"$O/images/rootfs.erofs"; ls "$O/target" >"$ROOT/target-before" ;;
   esac
@@ -174,7 +191,8 @@ done
             f.write(body + "\n")
         for d in ("bin", "build/buildroot-1", "images", "tmp", "thimsy/tools"):
             (self.dir / d).mkdir(parents=True)
-        for name, script in (("make", self.MAKE), ("apt-get", "#!/bin/sh\n"), ("python3", "#!/bin/sh\n")):
+        for name, script in (("make", self.MAKE), ("apt-get", "#!/bin/sh\n"),
+                             ("python3", '#!/bin/sh\n[ ! -e "$ROOT/verify-fails" ]\n')):
             with open(str(self.dir / "bin" / name), "w", newline="\n") as f:
                 f.write(script)
             (self.dir / "bin" / name).chmod(0o755)
@@ -190,7 +208,7 @@ done
                     THIMSY_VERSION="v", THIMSY_DIRTY="0", PUBLISH="0", STAMP_NAME="thimsy-build.stamp",
                     THIMSY_COMMIT="0123456", THIMSY_RELEASE="", THIMSY_OS_VERSION="", DEFCONFIG_NAME="defconfig",
                     FETCH="0", OUT_NAME="output-t", LOG_NAME="build.log", SS_CREDS_H="", SS_HEADER="h", REBUILD="",
-                    STATE_NAME="state.json", ROOT=posix(self.dir), LOG=posix(self.dir / "log"))
+                    STATE_NAME="state.json", VER="1", ROOT=posix(self.dir), LOG=posix(self.dir / "log"))
         base["PATH"] = str(self.dir / "bin") + os.pathsep + base.get("PATH", "")
         base.update(env)
         (self.dir / "log").write_text("")
@@ -199,21 +217,49 @@ done
         self.assertEqual(p.returncode == 0, ok, p.stderr)
         return p.stderr, (self.dir / "log").read_text()
 
-    def built(self, *names):
+    def built(self, *names, version="1"):
         for n in names:
-            (self.out / "build" / (n + "-1")).mkdir(parents=True, exist_ok=True)
+            (self.out / "build" / (n + "-" + version)).mkdir(parents=True, exist_ok=True)
             (self.out / "per-package" / n / "target").mkdir(parents=True, exist_ok=True)
 
-    def left(self):
-        return sorted(p.name for p in (self.out / "per-package").iterdir())
+    def left(self, folder="per-package"):
+        return sorted(p.name for p in (self.out / folder).iterdir())
 
     def test_a_changed_library_takes_its_dependents_along(self):
         self.built("libthimsy-plane", "thimsy-sdl2", "ppsspp", "zlib", "rootfs-erofs")
         err, _ = self.run_it(REBUILD="libthimsy-plane scummvm")
         self.assertIn("building again: libthimsy-plane ppsspp thimsy-sdl2\n", err)
         self.assertEqual(self.left(), ["rootfs-erofs", "zlib"])
-        self.assertEqual(sorted(p.name for p in (self.out / "build").iterdir()), ["rootfs-erofs-1", "zlib-1"])
+        self.assertEqual(self.left("build"), ["rootfs-erofs-1", "zlib-1"])
         self.assertTrue((self.out / "thimsy-tree.json").is_file())
+
+    def test_cleaning_leaves_no_folder_of_another_version(self):
+        # ppsspp was built at commit A. Cleaned at B and not built again before a stop, its finished folder
+        # of A would count as built at A again, with nothing of it in per-package/.
+        self.built("libthimsy-plane", "ppsspp", version="a" * 40)
+        self.built("linux-headers", "host-ppsspp-tools")
+        self.run_it(REBUILD="libthimsy-plane linux", VER="b" * 40)
+        self.assertEqual(self.left("build"), ["host-ppsspp-tools-1", "linux-headers-1"])
+        self.assertEqual(self.left(), ["host-ppsspp-tools", "linux-headers"])
+
+    def test_a_finished_folder_without_its_files_is_built_again(self):
+        # Stopped between the two removals of Buildroot's own dirclean.
+        self.built("zlib")
+        shutil.rmtree(str(self.out / "per-package/zlib"))
+        self.assertIn("building again: zlib\n", self.run_it(REBUILD="zlib")[0])
+        self.assertEqual(self.left("build"), [])
+
+    def test_a_stopped_cleaning_is_ended_by_the_next_run(self):
+        # libthimsy-plane is gone, its dependents are not; the next run is at the older commit, where nothing changed.
+        self.built("libthimsy-plane", "thimsy-sdl2", "ppsspp", "zlib")
+        (self.dir / "stop-at-ppsspp").write_text("")
+        self.run_it(REBUILD="libthimsy-plane", ok=False)
+        self.assertEqual(self.left(), ["ppsspp", "thimsy-sdl2", "zlib"])
+        self.assertFalse((self.out / "thimsy-tree.json").exists())
+        (self.dir / "stop-at-ppsspp").unlink()
+        self.run_it()
+        self.assertEqual(self.left(), ["zlib"])
+        self.assertNotIn("building again", self.run_it()[0])
 
     def test_a_changed_package_that_was_never_built_costs_nothing(self):
         self.built("zlib")
@@ -250,10 +296,16 @@ done
     def test_a_changed_option_is_named(self):
         self.run_it()
         (self.dir / "options").write_text("BR2_PACKAGE_FFMPEG_GPL=y\n")
-        err, _ = self.run_it()
-        self.assertIn("options changed since the last run", err)
-        self.assertIn("BR2_PACKAGE_FFMPEG_GPL", err)
-        self.assertNotIn("options changed", self.run_it()[0])
+        warning = "only --clean builds all with the new: BR2_PACKAGE_FFMPEG_GPL \n"
+        (self.dir / "verify-fails").write_text("")
+        self.run_it(ok=False)                # stopped before the warning, with the new .config in place
+        (self.dir / "verify-fails").unlink()
+        (self.dir / "fail").write_text("")
+        self.assertIn(warning, self.run_it(ok=False)[0])
+        (self.dir / "fail").unlink()
+        self.assertIn(warning, self.run_it()[0])
+        self.assertIn(warning, self.run_it()[0])   # ffmpeg is still the old one
+        self.assertNotIn("options changed", self.run_it(CLEAN="1")[0])
 
 
 if __name__ == "__main__":

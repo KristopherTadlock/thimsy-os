@@ -12,8 +12,8 @@ those and what depends on them; Buildroot then builds them again.
 
 A package's inputs: its folder in package/ or gpl/package/, its patches in
 gpl/patches/, every path of this tree its recipe names, and the build.sh
-tarballs it unpacks. A folder in package/ without a recipe (mesa3d) holds our
-patches for Buildroot's own one. The kernel and U-Boot are Buildroot's too, with
+tarballs it unpacks. A folder in package/ without a recipe (mesa3d), or one in
+gpl/patches/ alone, holds our patches for Buildroot's own package. The kernel and U-Boot are Buildroot's too, with
 our patches and device trees (their configuration files Buildroot follows itself).
 
 --archives FILE has a line NAME=DIR for each git archive tarball (its content
@@ -34,6 +34,8 @@ from pathlib import Path
 
 LINUX = Path(__file__).resolve().parents[1]
 OUR_PATH = re.compile(r"\$\(BR2_EXTERNAL_THIMSY_PATH\)/([\w./+-]+)")
+# Marks the digest of a package whose recipe is Buildroot's: it is still there when our folder goes.
+BUILDROOTS = "buildroot:"
 # Where the kernel's and U-Boot's come from (configs/fragments/hw-*.fragment).
 UPSTREAM = {
     "linux": ["gpl/generated/*/linux/patches", "gpl/generated/*/dts", "gpl/board/*/linux",
@@ -89,15 +91,23 @@ def state(linux: Path, archives: dict, tree_id) -> dict:
             src = archives[tar]
             extra.append("%s/%s %s" % (tar, sub, src if src.startswith("sha256:")
                                        else tree_id(src + ("/" + sub if sub else ""))))
-        out[name] = digest(linux, paths, extra)
+        out[name] = ("" if mk.is_file() else BUILDROOTS) + digest(linux, paths, extra)
+    for folder in linux.glob("gpl/patches/*/"):
+        if folder.is_dir() and folder.name not in out:
+            out[folder.name] = BUILDROOTS + digest(linux, [folder])
     for name, globs in UPSTREAM.items():
         out[name] = digest(linux, [p for g in globs for p in linux.glob(g)])
     return out
 
 
 def changed(old: dict, new: dict) -> list:
-    """A package only one side knows needs nothing: a new one was never built, a removed one is not built."""
-    return sorted(p for p in new if p in old and old[p] != new[p])
+    """With nothing known of the tree, nothing. A name only new has counts too: our first patch for a package of
+    Buildroot's own, which the tree may have built without it (build.sh skips one that was never built). One
+    only old has counts when the recipe is Buildroot's, which builds on without our patches."""
+    if not old:
+        return []
+    return sorted([p for p in new if old.get(p) != new[p]] +
+                  [p for p in old if p not in new and old[p].startswith(BUILDROOTS)])
 
 
 def main(argv=None) -> int:

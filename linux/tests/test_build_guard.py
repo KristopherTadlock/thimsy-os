@@ -589,6 +589,21 @@ class BuildSh(unittest.TestCase):
         self.stamp("thimsy_qemu_aarch64_hw", head)
         self.assertNotIn("last finished build", self.build("--dry-run", "card", "qemu-virt")[1])
 
+    def test_a_tree_of_unknown_origin_needs_clean(self):
+        # Built before build.sh recorded what its packages are made from: going on would call it up to date.
+        refused = "check: would refuse: output-thimsy_v8_0 has no record of what its packages were built from"
+        out = self.dir / "build/output-thimsy_v8_0"
+        out.mkdir(parents=True)
+        (out / ".config").write_text("")     # a run that stopped before it built anything
+        self.assertNotIn(refused, self.build("--dry-run", "thimsy_v8_0")[1])
+        (out / "per-package").mkdir()
+        self.assertIn(refused, self.build("--dry-run", "thimsy_v8_0")[1])
+        for args in (("--clean", "thimsy_v8_0"), ("--fetch", "thimsy_v8_0")):
+            with self.subTest(args=args):
+                self.assertNotIn(refused, self.build("--dry-run", *args)[1])
+        (out / "thimsy-tree.json").write_text("{}")
+        self.assertNotIn(refused, self.build("--dry-run", "thimsy_v8_0")[1])
+
     def test_words_that_only_set_variables_keep_the_default_targets(self):
         self.assertIn("then make BR2_JLEVEL=4 all sdk (log:", self.build("--dry-run", "thimsy_v8_0", "BR2_JLEVEL=4")[1])
         self.assertIn("then make BR2_JLEVEL=4 linux-rebuild (log:",
