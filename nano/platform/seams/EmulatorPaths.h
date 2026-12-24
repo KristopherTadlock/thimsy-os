@@ -50,7 +50,7 @@ bool scummvmListsGames(const std::string& package);
 // LIBRARY-FORMAT.md 4.19).
 std::string scummvmIniPath(const std::string& package);
 // The emulator is gone from this device, so its game list is emptied: the firmware's app data
-// folder is missing; on Linux the definition is missing or not installed.
+// folder is missing, with user 0 unlocked; on Linux the definition is missing or not installed.
 bool scummvmGone(const std::string& package);
 
 // ---- SeedlessDS's files (parity-17, DECISIONS.md CU-SEEDLESS-LINUX) ----

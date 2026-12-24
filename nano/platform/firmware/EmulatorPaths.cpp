@@ -274,6 +274,9 @@ bool scummvmListsGames(const std::string& package) { return android::nanoscummvm
 std::string scummvmIniPath(const std::string& package) { return android::nanoscummvm::iniPath(package); }
 
 bool scummvmGone(const std::string& package) {
+    // Until user 0 is unlocked (a screen lock Nano holds no credential for), no app's folder in /data/data
+    // is found by its name: that says nothing about the app, and its games stay listed.
+    if (!property_get_bool("sys.user.0.ce_available", false)) return false;
     struct stat st;
     return stat(("/data/data/" + package).c_str(), &st) != 0 && errno == ENOENT;
 }
