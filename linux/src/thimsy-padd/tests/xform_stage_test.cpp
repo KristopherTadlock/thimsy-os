@@ -229,6 +229,21 @@ TEST(XformStage, ATriggerTargetIsTheDevicesTriggerAxis) {
     EXPECT_EQ(feed(*m, x, {{EV_KEY, BTN_TL, 0}}), (Strings{"pad ABS_Z 0", "pad SYN_REPORT 0"}));
 }
 
+// Axis to Button 9:310 (Right Trigger to L1) on a handheld whose pad has no trigger axes, as every shipped
+// one: an Xbox pad's trigger is the BTN_TR2 key by then, and the rule takes it.
+TEST(XformStage, ATriggerRuleWorksWhereTheTriggersAreKeys) {
+    std::unique_ptr<Merger> m = merger();
+    const int x = m->attachMember(xpad(), 2, android::bmap::PadCodes::XInput);
+    ASSERT_GE(x, 0);
+    std::vector<OutEvent> out;
+    m->setXform(config({{px::kAxisButtonsKey, "9:310:80:60:h"}}), &out);
+    EXPECT_TRUE(out.empty());
+    EXPECT_EQ(feed(*m, x, {{EV_ABS, ABS_RZ, 200}}), (Strings{"pad BTN_TL 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(*m, x, {{EV_ABS, ABS_RZ, 50}}), (Strings{"pad BTN_TL 0", "pad SYN_REPORT 0"}));
+    m->setXform(config({}), &out);
+    EXPECT_EQ(feed(*m, x, {{EV_ABS, ABS_RZ, 200}}), (Strings{"pad BTN_TR2 1", "pad SYN_REPORT 0"}));
+}
+
 TEST(XformStage, NormalisedValuesRoundTrip) {
     XformAxis stick;
     stick.min = -32768;

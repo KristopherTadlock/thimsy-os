@@ -1290,12 +1290,18 @@ PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
         for (auto& r : c.axisButtons) r.axis = gammapadRuleAxis(r.axis);
     }
     if (c.identity()) return pad;
+    // A button that Button Remap made L2 or R2 is no trigger to the rules: it goes in as a stand-in for the key
+    // (the code below 0) and becomes the key in the rules' own Button Remap step.
+    c.remapButtons = {{-BTN_TL2, BTN_TL2}, {-BTN_TR2, BTN_TR2}};
     // The buttons by gammapad's codes, which are Generic.kl's for the keycodes apps get on both builds.
     padxform::Caps caps;
     for (int code = BTN_A; code <= BTN_THUMBR; code++)
         if ((code != BTN_TL2 && code != BTN_TR2) || !pad.physFor(Input::key(genericKl(code))).empty())
             caps.keys.insert(code);
-    for (const RuleAxis& a : kRuleAxes) caps.axes.insert(a.code);
+    // A trigger behind thimsy-padd is its key, also to the rules; gammapad's virtual pad has the axis.
+    for (const RuleAxis& a : kRuleAxes)
+        if (pad.viaGammapad || a.neg != Phys::kCount || !caps.keys.count(a.pos == Phys::L2 ? BTN_TL2 : BTN_TR2))
+            caps.axes.insert(a.code);
     // What a control sends as an axis: all a direction does, and a trigger's pull (with the key Nano makes of it).
     const auto isAxisSend = [&](const std::pair<Input, Phys>& s) {
         if (s.second != Phys::L2 && s.second != Phys::R2)
@@ -1313,11 +1319,13 @@ PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
             if (s.second != p) continue;
             axis = axis || isAxisSend(s);
             for (int code : caps.keys)
-                if (s.first == Input::key(genericKl(code))) in.keys.insert(code);
+                if (s.first == Input::key(genericKl(code)))
+                    in.keys.insert((code == BTN_TL2 && p != Phys::L2) || (code == BTN_TR2 && p != Phys::R2) ? -code : code);
         }
         if (axis)
             for (const RuleAxis& a : kRuleAxes)
-                if (p == a.neg || p == a.pos) in.axes[a.code] = p == a.neg ? padxform::kNormMin : padxform::kNormMax;
+                if (caps.axes.count(a.code) && (p == a.neg || p == a.pos))
+                    in.axes[a.code] = p == a.neg ? padxform::kNormMin : padxform::kNormMax;
         if (in.keys.empty() && in.axes.empty()) {   // nothing the rules name
             for (const auto& s : pad.sends)
                 if (s.second == p) addSend(&m, s.first, p);
@@ -1327,12 +1335,18 @@ PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
         rules.setConfig(c);
         const padxform::State out = rules.apply(in, 0, caps);
         for (int code : out.keys) {
-            const bool own = in.keys.count(code) > 0;
+            const bool own = in.keys.count(code) || in.keys.count(-code);
             const Input key = Input::key(genericKl(code));
             const std::vector<Phys> from = own ? std::vector<Phys>{p} : pad.physFor(key);
             const Input ev = from.empty() ? Input() : pad.input(from[0], Input::kEvKey);
             addSend(own ? &m : &more, key, p);
             addSend(own ? &m : &more, ev.none() ? Input::evKey(code) : ev, p);
+            if ((code != BTN_TL2 && code != BTN_TR2) || caps.axes.count(code == BTN_TL2 ? padxform::kAbsZ : padxform::kAbsRZ))
+                continue;
+            // The trigger as a key: a reader may know it by its axis too.
+            const Phys trigger = own ? p : code == BTN_TL2 ? Phys::L2 : Phys::R2;
+            for (const auto& s : pad.sends)
+                if (s.second == trigger && isAxisSend(s)) addSend(own ? &m : &more, s.first, p);
         }
         for (const RuleAxis& a : kRuleAxes) {
             const auto v = out.axes.find(a.code);
