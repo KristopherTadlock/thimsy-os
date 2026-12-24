@@ -143,6 +143,12 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Restore Default Settings (R-269).** Linux at 640x480, in English and in Greek: the whole question and both answers can be seen. Before it, save in PPSSPP and in
+  Flycast: the saves are under `/storage/.config/ppsspp` and `/storage/.local/share/flycast`, as the question says. Use a card whose data may be lost.
+- [ ] **Sync Now without the Internet (R-269).** Linux: Wi-Fi on, the router without an Internet connection, Sync Now; restore the connection and Sync Now again after
+  25 s: the clock is set.
+- [ ] **A fixed Wi-Fi address saved twice (R-268).** Linux: set a fixed address in the wizard and save it twice: online both times, and `/run/thimsy/net/active` has no
+  `pending=1`. With an empty `wifi/wpa_supplicant.conf`, Wi-Fi off and on: networks are listed. With a router that offers MTU 576, `ip link` still shows 1500.
 - [ ] **The installer's Linux card page (R-266).** On a Linux PC, with a real card: the help under image and drive reads in full in a normal window. Check, tick erase,
   mount the card and run Prepare storage: "Erase and write card" stays off until a new check and tick.
 - [ ] **A TV plugged in before a second game (R-264).** RG ARC, Linux: keep an app running on the built-in screen, plug in a TV, start another game from the Quick Menu.
