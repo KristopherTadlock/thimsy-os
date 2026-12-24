@@ -65,10 +65,10 @@ service gammaos-nano /system/bin/gammaos-nano
 # context (SurfaceFlinger + WindowManager up) as a translucent, background-
 # blurred layer over the running app, created hidden and toggled by
 # sys.gammaos.nano.show_overlay (set by PhoneWindowManager on a power-hold).
-# Opt-in via persist.gammaos.nano.overlay=1, and only meaningful once the system
-# is fully up (SF must exist before readyToRun creates the layer), so it is
-# gated on sys.boot_completed. It is NOT oneshot: it stays alive, hidden, ready
-# to be summoned instantly. Same caps/groups/domain as the home service.
+# On unless persist.gammaos.nano.overlay=0, and only meaningful once the system
+# is fully up (SF must exist before readyToRun creates the layer): the first app
+# launch starts it (below). It is NOT oneshot: it stays alive, hidden, ready
+# to be summoned instantly. The home's groups and domain, and its caps plus KILL.
 service gammaos-nano-overlay /system/bin/gammaos-nano --overlay
     class core animation
     user root
@@ -132,7 +132,10 @@ on property:sys.gammaos.nano.app_launched=1 && property:init.svc.gammaos-nano=st
 # re-acquires the CRTC and the flasher's OtaMenu OFF->ON power transition presents the flash UI with
 # no black gap. We do NOT restart surfaceflinger (that cascaded a zygote/system_server restart via
 # surfaceflinger.rc onrestart, relaunching the nano home over the flasher). prestage is a volatile
-# prop, so it never persists a reboot. gammaos-ota is disabled + oneshot.
+# prop, so it never persists a reboot. gammaos-ota is disabled + oneshot. An overlay that was the
+# home and exited for the flasher is restarted by init (it is not oneshot): main.cpp ends each such
+# start while the flasher has the screen, so the home comes back only if the flasher ends without a
+# reboot. prestage stays 1: setting it again fires this again, and NanoOtaCheck.cpp reads it.
 on property:sys.gammaos.ota.prestage=1
     start gammaos-ota
 

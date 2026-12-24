@@ -108,6 +108,16 @@ TEST(OtaRules, APackageTheFlasherHasIsKeptWhenNanoStarts) {
     EXPECT_FALSE(nanoota::flasherHasPackage("stopped", ""));
 }
 
+TEST(OtaRules, TheOverlayStaysAwayWhileTheFlasherHasTheScreen) {
+    EXPECT_TRUE(nanoota::flasherHasScreen("running", true));
+    EXPECT_FALSE(nanoota::flasherHasScreen("running", false));   // still preparing: Nano shows the progress
+}
+
+TEST(OtaRules, AFlasherThatEndedGivesTheScreenBack) {
+    EXPECT_FALSE(nanoota::flasherHasScreen("stopped", true));    // staged stays set until the next Install
+    EXPECT_FALSE(nanoota::flasherHasScreen("", false));          // no update since the device started
+}
+
 TEST(OtaRules, AMemberStaysInThePackageFolder) {
     EXPECT_TRUE(nanoota::safeMemberName("manifest.json"));
     EXPECT_TRUE(nanoota::safeMemberName("images/system..img"));

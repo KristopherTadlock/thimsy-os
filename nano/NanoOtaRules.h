@@ -98,6 +98,14 @@ inline bool flasherHasPackage(const std::string& service, const std::string& pre
     return service == "running" || prestage == "1";
 }
 
+// ---- Android's screen while the flasher draws (main.cpp, rescue/nano_rescue.cpp) ----
+
+// Whether the flasher has the screen: its service runs and it said it was ready to draw
+// (sys.gammaos.ota.staged). Nano gives it the screen by ending. Init starts the overlay again, which has
+// to stay away: as the home it would lie over the flasher and read the same buttons while the system is
+// written. A flasher that ended has the screen no longer, whatever staged still says.
+inline bool flasherHasScreen(const std::string& service, bool staged) { return service == "running" && staged; }
+
 // A zip member's name that stays inside the package folder.
 inline bool safeMemberName(const std::string& n) {
     if (n.empty() || n[0] == '/' || n.find('\\') != std::string::npos || n.find('\0') != std::string::npos)

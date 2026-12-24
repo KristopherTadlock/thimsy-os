@@ -28,8 +28,9 @@
 //                                                     (THIMSY_STAGE_SOCK and THIMSY_OVERLAY_SOCK
 //                                                     set; OVERLAY-NANO, revises G9-17), else exit 0:
 //                                                     runOverlayInstance() below. Its guards
-//                                                     (skip_nano, app_launched) are Android's: the
-//                                                     stage starts it only for a running game
+//                                                     (skip_nano, app_launched, the flasher that has
+//                                                     the screen) are Android's: the stage starts it
+//                                                     only for a running game
 //   overlay_home stray-instance guard                 left out: no overlay, so no stray
 //   early DRM master grab on /dev/dri/card0           left out: no HWComposer to beat; readyToRun's
 //                                                     drmEarlySplash opens and takes the card itself

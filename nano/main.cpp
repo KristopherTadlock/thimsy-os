@@ -37,6 +37,7 @@
 #include "NanoMenu.h"
 #include "NanoMenuDrm.h"
 #include "NanoMenuUtils.h"
+#include "NanoOtaRules.h"
 #include "NanoPlatform.h"
 #include "NanoSoc.h"
 
@@ -109,6 +110,15 @@ int main(int argc, char** argv) {
             !property_get_bool("sys.gammaos.nano.show_overlay", false)) {
             ALOGI("GammaOS Nano: overlay started while the DRM home owns the display "
                   "(app_launched=0, show_overlay=0) - exiting so only the home runs");
+            return 0;
+        }
+        // System Update started from this overlay as the home: it ended to give the flasher the
+        // screen, and init starts it again as after a crash. Each start ends here until the
+        // flasher does; the next one is then the home again.
+        char flasher[PROPERTY_VALUE_MAX] = {};
+        property_get("init.svc.gammaos-ota", flasher, "");
+        if (nanoota::flasherHasScreen(flasher, property_get_bool("sys.gammaos.ota.staged", false))) {
+            ALOGI("GammaOS Nano: overlay started while the system update has the screen, exiting");
             return 0;
         }
         // The overlay is the in-game power-hold XMB. It is summoned only while
