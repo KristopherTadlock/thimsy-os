@@ -29,6 +29,7 @@
 
 #include "NanoScraper.h"
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -50,7 +51,7 @@ struct QueueJob {
     std::string queryName;             // user title override as the search query ("" = filename)
     int engine = 0;                    // Engine
     // The system's own account, over the global one ("" = the global one). The rest of the
-    // credentials the service reads itself (globalCredentials).
+    // credentials the service reads itself (globalCredentials), but for the region (Queue::region).
     std::string ssUser, ssPass, tgdbKey;
     PlatformIds plat;
     bool wantBox = true, wantFan = true;   // false: the game has art; fetch only missing extras
@@ -66,6 +67,9 @@ struct QueueJob {
 struct Queue {
     std::string run;
     std::string cacheDir;              // where covers and fan art go
+    // The Scrape Region as it was when the games were queued (addRequest sets it): a request can wait
+    // for hours, and the setting may be another by then.
+    std::string region;
     bool wantBox = true, wantFan = true;
     std::vector<QueueJob> jobs;
 };
@@ -86,15 +90,47 @@ private:
 // With the lock held: add a request (to run q.run), claim the run's oldest (set aside so nothing
 // else takes it; "" when none is left), drop the run's, drop every other run's.
 // addRequest leaves out the jobs the run already has (waiting, being scraped or done and not
-// failed: the same game, search name, service, account and media), so q.jobs is what was added
+// failed: the same game, asked for the same way, runHasJob), so q.jobs is what was added
 // (none: no request). A request of one game always goes in: one game is asked for on purpose.
 bool addRequest(Queue& q);
 // A run token as the home makes it (a decimal sequence number, or "none"): it names files in
 // kQueueDir, so anything else (a property any root process can set) is refused.
 bool validRunToken(const std::string& run);
-// A job's account (the system's own, else the shared one) and what makes two jobs the same scrape.
+// A job's account (the system's own, else the shared one).
 Credentials jobCredentials(const QueueJob& j, const Credentials& base);
-size_t jobKey(const Queue& q, const QueueJob& j, const Credentials& c);
+// The shared credentials for request q: base, with the region the games were queued with.
+inline Credentials requestCredentials(const Queue& q, Credentials base) {
+    if (!q.region.empty()) base.region = q.region;
+    return base;
+}
+// What makes two jobs of a run the same scrape: all that changes what is asked for or where it goes.
+// So a system queued again after its platform, the region or Overwrite was changed goes in, as does a
+// folder's second system. Not the system's name, nor needMeta: a lookup for the art brings the
+// metadata too. keep: the job's own art.keep (Overwrite off), or false for the job that would do all
+// of this one's work and more (runHasJob).
+inline std::string jobKeyText(const Queue& q, const QueueJob& j, const Credentials& c, bool keep) {
+    constexpr char kSep = '\x1f';
+    const size_t account = std::hash<std::string>{}(c.ssUser + kSep + c.ssPass + kSep + c.tgdbKey);
+    std::string k = j.romPath + kSep + j.queryName + kSep + std::to_string(j.engine) + kSep + std::to_string(account) +
+                    kSep + c.region + kSep + std::to_string(j.plat.ss) + kSep + std::to_string(j.plat.tgdb) + kSep +
+                    j.art.box + kSep + j.art.fan + kSep;
+    k += q.wantBox && j.wantBox ? '1' : '0';
+    k += q.wantFan && j.wantFan ? '1' : '0';
+    k += keep ? '1' : '0';
+    for (const auto& x : j.extras) k += kSep + std::to_string(x.type) + kSep + x.stem;
+    return k;
+}
+inline size_t jobKey(const Queue& q, const QueueJob& j, const Credentials& c, bool keep) {
+    return std::hash<std::string>{}(jobKeyText(q, j, c, keep));   // a large library keeps 8 bytes a game
+}
+// The run already has job j (key: its own jobKey) among keys, the jobs it was given and that did not
+// fail: the same one, or with Overwrite off the same one with Overwrite on, which fetches all that j
+// would. The other way round is a new job: Overwrite turned on asks again.
+template <class Keys>
+bool runHasJob(const Keys& keys, size_t key, const Queue& q, const QueueJob& j, const Credentials& c) {
+    if (keys.empty()) return false;
+    return keys.count(key) > 0 || (j.art.keep && keys.count(jobKey(q, j, c, false)) > 0);
+}
 // The worker, for a job that failed: queued again, it is tried again.
 void ledgerForget(const std::string& run, size_t key);
 std::string claimRequest(const std::string& run);

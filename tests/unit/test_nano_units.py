@@ -2253,6 +2253,20 @@ class ScrapeSkipWiring(util.TestCase):
         service = rc[rc.index("service gammaos-nano-scrape "):rc.index("on property:sys.gammaos.nano.scrape_run=*")]
         self.assertIn("    capabilities DAC_OVERRIDE DAC_READ_SEARCH BLOCK_SUSPEND\n", service)
 
+    def test_a_waiting_request_keeps_what_it_was_queued_with(self):
+        """The home and the service name a game by the same key (jobKeyText has the region in it): the
+        region goes in the request, and the service scrapes with that one, not with today's setting. Both
+        leave a game out by one rule (runHasJob; NanoScrapeQueue_test has its cases)."""
+        patch = util.thimsy_patch(text=True)
+        worker, queue = (nano_side(patch, rel) for rel in ("NanoScrapeWorker.cpp", "NanoScrapeQueue.cpp"))
+        self.assertIn("    q.region = base.region;", queue)
+        self.assertLess(queue.index("    q.region = base.region;"), queue.index("jobKey(q, j, c, j.art.keep)"))
+        self.assertIn('    root.set("region") = njson::Value::makeString(q.region);\n', queue)
+        self.assertIn('    q->region = root.getString("region");\n', queue)
+        self.assertIn("const Credentials base = requestCredentials(q, globalCredentials());\n", worker)
+        self.assertIn("runHasJob(have, key, q, j, c)", queue)
+        self.assertIn("runHasJob(seen, key, q, j, c)", worker)
+
 
 class ArcadeRemapWiring(util.TestCase):
     """Review44 round 3: Thimsy's arcade remap stands down while RetroArch runs (NanoArcadeRemap.h,

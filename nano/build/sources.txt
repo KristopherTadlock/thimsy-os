@@ -527,6 +527,7 @@ test/unit/NanoRumbleRoute_test.cpp
 test/unit/NanoScrapeFetch_test.cpp
 test/unit/NanoScrapeMatch_test.cpp
 test/unit/NanoScrapePlan_test.cpp
+test/unit/NanoScrapeQueue_test.cpp
 test/unit/NanoScreenChoice_test.cpp
 test/unit/NanoScreenRoles_test.cpp
 test/unit/NanoScummvmList_test.cpp
