@@ -38436,10 +38436,10 @@ index 00000000000..55d3230d4c3
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadeBundle_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadeBundle_test.cpp
 new file mode 100644
-index 00000000000..f79670a27ed
+index 00000000000..aee913f1025
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadeBundle_test.cpp
-@@ -0,0 +1,666 @@
+@@ -0,0 +1,675 @@
 +// SPDX-License-Identifier: Apache-2.0 OR MIT
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -38982,6 +38982,15 @@ index 00000000000..f79670a27ed
 +    std::string err;
 +    EXPECT_EQ(SB_PARSE_FAIL, parse(text, &small, &err));
 +    EXPECT_NE(std::string::npos, err.find("too many binds"));
++    // thimsy-shaderc reads each manifest back into tables of just its size before it publishes the
++    // bundle, so an exact fit is read; one param slot fewer is not.
++    const int params = good.m->param_count, binds = good.m->bind_count;
++    Tables exact(params, binds);
++    ASSERT_EQ(SB_PARSE_OK, parse(text, &exact, &err)) << err;
++    expectSameManifest(good.m.get(), exact.m.get());
++    Tables fewer(params - 1, binds);
++    EXPECT_EQ(SB_PARSE_FAIL, parse(text, &fewer, &err));
++    EXPECT_NE(std::string::npos, err.find("too many params"));
 +    Tables none(1, 0);
 +    EXPECT_EQ(SB_PARSE_FAIL, parse(text, &none, &err));
 +}
