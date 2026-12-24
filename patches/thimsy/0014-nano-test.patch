@@ -55120,10 +55120,10 @@ index 00000000000..fffccd91971
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp
 new file mode 100644
-index 00000000000..60ffc8a0fd3
+index 00000000000..395f5ffb2f6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp
-@@ -0,0 +1,2327 @@
+@@ -0,0 +1,2345 @@
 +// DS and 3DS screen profiles (NanoDsLayout.h, dslayout53): the geometry on every screen size
 +// GammaOS runs at, the choice file, each app's settings text, and the launch step's ownership rule.
 +#include "NanoDsLayout.h"
@@ -57450,6 +57450,24 @@ index 00000000000..60ffc8a0fd3
 +    // The provider's "home" is the Documents folder.
 +    ASSERT_TRUE(melonGameLayout(file("home%3AROMs%2FGame%20One.nds"), "/sdcard/Documents/ROMs/Game One.nds", &id));
 +    EXPECT_EQ(id, side);
++}
++
++// The package manager lists every package whose name contains the one asked for: a beta installed beside
++// the app is another app, whichever comes first.
++TEST(DsLayoutVersion, ABetaBesideTheAppIsAnotherApp) {
++    const std::string beta = "package:com.seedlessds.app.beta versionCode:115\n";
++    const std::string app = "package:com.seedlessds.app versionCode:111\n";
++    EXPECT_EQ(listedVersionCode(beta + app, kSeedlessPkg), 111);
++    EXPECT_EQ(listedVersionCode(app + beta, kSeedlessPkg), 111);
++    EXPECT_EQ(listedVersionCode(beta, kSeedlessPkg), -1);
++}
++
++// No answer, or none that names a version, is "not known" and never version 0.
++TEST(DsLayoutVersion, NoAnswerIsNotKnown) {
++    EXPECT_EQ(listedVersionCode("", kMelonPkg), -1);
++    EXPECT_EQ(listedVersionCode("cmd: Can't find service: package\n", kMelonPkg), -1);
++    EXPECT_EQ(listedVersionCode("package:me.magnum.melondualds versionCode:", kMelonPkg), -1);
++    EXPECT_EQ(listedVersionCode("package:me.magnum.melondualds versionCode:41", kMelonPkg), 41);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDvbSub_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDvbSub_test.cpp
 new file mode 100644
@@ -64303,47 +64321,4 @@ index 00000000000..c74e772bb29
 +    EXPECT_TRUE(stayAwakeSettingOn("2"));    // USB
 +    EXPECT_TRUE(stayAwakeSettingOn("7"));    // all, what Nano writes
 +    EXPECT_TRUE(stayAwakeSettingOn("true"));
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoImageCap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoImageCap_test.cpp
-new file mode 100644
-index 00000000000..9db41da7cd2
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoImageCap_test.cpp
-@@ -0,0 +1,37 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+#include <gtest/gtest.h>
-+
-+#include "NanoImageCap.h"
-+
-+using android::nanoimage::sizeOk;
-+
-+TEST(NanoImageCap, OrdinaryPicturesAreDecoded) {
-+    EXPECT_TRUE(sizeOk(1, 1));
-+    EXPECT_TRUE(sizeOk(1920, 1080));
-+    EXPECT_TRUE(sizeOk(7680, 4320));   // 8K
-+    EXPECT_TRUE(sizeOk(16384, 2000));
-+}
-+
-+TEST(NanoImageCap, SizesThatTakeTooMuchMemoryAreRefused) {
-+    EXPECT_FALSE(sizeOk(0, 100));
-+    EXPECT_FALSE(sizeOk(100, -1));
-+    EXPECT_FALSE(sizeOk(16385, 1));
-+    EXPECT_FALSE(sizeOk(16384, 16384));
-+    EXPECT_FALSE(sizeOk(65535, 65535));             // the largest a JPEG header can state
-+    EXPECT_FALSE(sizeOk(2147483647, 2147483647));   // the product stays in 64 bits
 +}

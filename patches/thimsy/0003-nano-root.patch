@@ -228,10 +228,10 @@ index 00000000000..bf4cb5f481f
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDsLayout.cpp b/frameworks/base/cmds/gammaos-nano/NanoDsLayout.cpp
 new file mode 100644
-index 00000000000..4dffbe0e7cf
+index 00000000000..d15e55144b3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDsLayout.cpp
-@@ -0,0 +1,2171 @@
+@@ -0,0 +1,2186 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -585,6 +585,21 @@ index 00000000000..4dffbe0e7cf
 +}
 +
 +}  // namespace
++
++long long listedVersionCode(const std::string& listing, const std::string& pkg) {
++    const std::string head = "package:" + pkg + " ", key = "versionCode:";
++    for (size_t pos = 0; pos < listing.size();) {
++        const size_t end = std::min(listing.find('\n', pos), listing.size());
++        const std::string line = listing.substr(pos, end - pos);
++        pos = end + 1;
++        if (line.compare(0, head.size(), head) != 0) continue;
++        const size_t at = line.find(key, head.size());
++        if (at == std::string::npos || at + key.size() >= line.size()) continue;
++        if (!std::isdigit((unsigned char)line[at + key.size()])) continue;
++        return strtoll(line.c_str() + at + key.size(), nullptr, 10);
++    }
++    return -1;
++}
 +
 +bool parseChoices(const std::string& text, Choices* out) {
 +    *out = Choices();
@@ -2405,10 +2420,10 @@ index 00000000000..4dffbe0e7cf
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDsLayout.h b/frameworks/base/cmds/gammaos-nano/NanoDsLayout.h
 new file mode 100644
-index 00000000000..8e7d6b162e7
+index 00000000000..2487759f868
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDsLayout.h
-@@ -0,0 +1,403 @@
+@@ -0,0 +1,406 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -2469,6 +2484,9 @@ index 00000000000..8e7d6b162e7
 +// (115) changed its layout system (Q11), so another version is left alone.
 +inline constexpr long long kSeedlessVersionCode = 111;
 +inline constexpr const char* kAzaharPkg = "org.azahar_emu.azahar";
++// The versionCode of `pkg` in what Android's "cmd package list packages --show-versioncode <pkg>" printed
++// ("package:<name> versionCode:<n>", a line for every package whose name contains <pkg>); -1 not listed.
++long long listedVersionCode(const std::string& listing, const std::string& pkg);
 +inline constexpr const char* kDataDir = "/system/etc/nano_ds_layouts";   // mods/ds-layouts
 +// Thimsy's sharp-bilinear shader in WatermelonDS (video_filtering=retroarch): on unless this is "0"
 +// (owner54-6).

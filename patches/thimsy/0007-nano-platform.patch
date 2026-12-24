@@ -2375,7 +2375,7 @@ index 00000000000..eb94aeb3f0c
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/EmulatorPaths.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/EmulatorPaths.cpp
 new file mode 100644
-index 00000000000..28584a8544a
+index 00000000000..7dabc975740
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/EmulatorPaths.cpp
 @@ -0,0 +1,413 @@
@@ -2429,7 +2429,7 @@ index 00000000000..28584a8544a
 +#include "NanoDsLayoutIo.h"
 +#include "NanoRaConfig.h"
 +#include "NanoRomSeed.h"        // the writers' packages and file names (romSeedSettingsFile)
-+#include "NanoSdMove.h"         // runArgv (the DS layout step's restorecon)
++#include "NanoSdMove.h"         // runArgv (the DS layout step's version question and restorecon)
 +#include "NanoMenuUtils.h"      // isPrimaryStorageReady, readSelfMounts (romSeedReady)
 +#include "NanoScummvmList.h"
 +#include "NanoSystemsHeal.h"    // nanosys::drivesServed (romSeedReady)
@@ -2521,6 +2521,7 @@ index 00000000000..28584a8544a
 +}
 +
 +constexpr const char* kVersionCache = "/data/system/nano_ds_versions.txt";
++constexpr int kVersionAskMs = 3000;
 +
 +// An app's versionCode (WatermelonDS, SeedlessDS): asked of the package manager only when its APK
 +// changed (its path, size and time are kept beside the answer, one line per app), so a launch costs
@@ -2562,18 +2563,14 @@ index 00000000000..28584a8544a
 +            if (line.rfind("/data/app/", 0) == 0 && line.find("/" + pkg + "-") == std::string::npos) others += line + "\n";
 +        }
 +    }
++    // The home asks on its render thread, whose watchdog ends Nano after 8 s: runArgv ends a question the
++    // package manager does not answer (the app then keeps its last layout, and the next launch asks again),
++    // and asks at normal priority.
 +    long long code = -1;
-+    const std::string cmd = "cmd package list packages --show-versioncode " + pkg + " 2>/dev/null";
-+    if (FILE* p = popen(cmd.c_str(), "r")) {
-+        char line[512];
-+        while (fgets(line, sizeof line, p)) {
-+            const std::string l = line;
-+            if (l.find("package:" + pkg + " ") != 0) continue;
-+            const size_t at = l.find("versionCode:");
-+            if (at != std::string::npos) code = atoll(l.c_str() + at + 12);
-+        }
-+        pclose(p);
-+    }
++    std::string listing;
++    if (runArgv({"/system/bin/cmd", "package", "list", "packages", "--show-versioncode", pkg}, &listing,
++                kVersionAskMs) == 0)
++        code = listedVersionCode(listing, pkg);
 +    if (code >= 0) {
 +        const std::string text = others + key + "\t" + std::to_string(code) + "\n";
 +        // A fresh temp, never through a link planted in /data/system (Nano writes it as root; review54).
@@ -2658,6 +2655,9 @@ index 00000000000..28584a8544a
 +std::string scummvmIniPath(const std::string& package) { return android::nanoscummvm::iniPath(package); }
 +
 +bool scummvmGone(const std::string& package) {
++    // Until user 0 is unlocked (a screen lock Nano holds no credential for), no app's folder in /data/data
++    // is found by its name: that says nothing about the app, and its games stay listed.
++    if (!property_get_bool("sys.user.0.ce_available", false)) return false;
 +    struct stat st;
 +    return stat(("/data/data/" + package).c_str(), &st) != 0 && errno == ENOENT;
 +}
@@ -9158,10 +9158,10 @@ index 00000000000..1bb13942a1b
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h
 new file mode 100644
-index 00000000000..448be6ba4c9
+index 00000000000..76f0310112f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/EmulatorPaths.h
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,163 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9186,7 +9186,8 @@ index 00000000000..448be6ba4c9
 +// firmware's (platform/host/EmulatorPaths.cpp).
 +//
 +// Every function may be called from any thread. None blocks for long: the Linux answers read the
-+// definitions once per process (at the first call) and a property, never per frame.
++// definitions once per process (at the first call) and a property, never per frame. dsLayoutPlaces alone is
++// for a launch only: the firmware's may ask the package manager for a new APK's version, for 3 s at most.
 +#pragma once
 +
 +#include <string>
@@ -9213,7 +9214,7 @@ index 00000000000..448be6ba4c9
 +// LIBRARY-FORMAT.md 4.19).
 +std::string scummvmIniPath(const std::string& package);
 +// The emulator is gone from this device, so its game list is emptied: the firmware's app data
-+// folder is missing; on Linux the definition is missing or not installed.
++// folder is missing, with user 0 unlocked; on Linux the definition is missing or not installed.
 +bool scummvmGone(const std::string& package);
 +
 +// ---- SeedlessDS's files (parity-17, DECISIONS.md CU-SEEDLESS-LINUX) ----
