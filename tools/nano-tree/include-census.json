@@ -684,6 +684,7 @@
   },
   "NanoMaliSx2Upgrade.cpp": {
    "includes": [
+    "lib:zlib:zlib.h",
     "nano:NanoBiosCatalog.h",
     "nano:NanoJson.h",
     "nano:NanoMaliSx2Upgrade.h",
@@ -7891,7 +7892,11 @@
     "gammaos-nano",
     "gammaos_nano_unit_tests"
    ],
-   "needs": {}
+   "needs": {
+    "lib:zlib": [
+     "zlib.h"
+    ]
+   }
   },
   "NanoManual.cpp": {
    "modules": [

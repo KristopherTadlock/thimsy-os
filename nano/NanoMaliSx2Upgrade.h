@@ -31,7 +31,8 @@
 //   /sdcard/GPU Drivers   Thimsy's copy of the earlier zip replaced by the new one.
 //
 // Only what is exactly a release Thimsy shipped is changed: a driver unpacked in place by its
-// meta.json's packageVersion (with MaliSX2's vendor and library), a zip by its two members' CRC-32s.
+// meta.json's packageVersion (with MaliSX2's vendor and library) and its library's CRC-32 (a build of the
+// user's own from the same source has the same meta.json), a zip by its two members' CRC-32s.
 // Anything else is the user's choice (another driver, a MaliSX2 release they added themselves, the
 // system driver: no driver unpacked, or one unpacked but not picked) and is left as it is; a driver
 // the user picked stays picked, as no setting is written. An app that is running is left until the

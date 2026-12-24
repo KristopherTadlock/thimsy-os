@@ -26,6 +26,7 @@
 #include <log/log.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <zlib.h>
 
 #include "NanoBiosCatalog.h"
 #include "NanoJson.h"
@@ -35,6 +36,8 @@ namespace malisx2up {
 
 const std::vector<Release>& earlierReleases() {
     // Taken from each release's zip (unzip -v): the CRC-32 of meta.json, then of the library.
+    // When 0.7.1 goes in here: setup also puts it in Azahar (45-azahar-malisx2.sh, files/gpu_driver with
+    // .thimsy_package, and gpu_drivers in its user folder), which upgrade() does not move yet.
     static const std::vector<Release> kReleases = {
         // Builds up to 2026-11-23: ARMSX2 only.
         {"0.4.0+63e307e63a", "malisx2-0.4.0.zip", "armsx2libmali-v0.4.0-malisx2-0.4.0-63e307e63a", 0xb2e475bdu,
@@ -80,6 +83,12 @@ bool driverEntries(const std::string& path, nanobios::ZipEntry* meta, nanobios::
 bool isFile(const std::string& p) {
     struct stat st;
     return lstat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
+
+// Whether crc is that of the library of np or of a release an earlier build shipped.
+bool shippedLib(uint32_t crc, const Package& np) {
+    for (const auto& r : earlierReleases()) if (crc == r.libCrc) return true;
+    return crc == np.libCrc;
 }
 
 // The temp files a run cut off part way left in dir (an app's own driver folder) removed: only
@@ -190,6 +199,17 @@ Result upgrade(const Env& env) {
         return nanobios::appFileWrite(dir + "/" + kLib, *l, env.run, env.root)
                && nanobios::appFileWrite(dir + "/" + kMeta, np.meta, env.run, env.root);
     };
+    // The driver unpacked in dir has a release's meta.json but another library: one the user built from that
+    // release's source, not Thimsy's. (The new library beside the old meta.json is a run cut off part way; no
+    // library, or none that can be read, is not the user's.) Asked last: it reads the library, about 13 MB.
+    auto usersBuild = [&](const std::string& dir) {
+        std::string l;
+        if (!nanobios::appFileRead(dir + "/" + kLib, &l, env.root)
+            || shippedLib((uint32_t)crc32(0L, (const Bytef*)l.data(), (uInt)l.size()), np))
+            return false;
+        r.notes.push_back(dir + " has a library Thimsy never shipped: left as it is");
+        return true;
+    };
     // An earlier release unpacked in dir (Dolphin's and ARMSX2's own folders) moved in place.
     auto unpacked = [&](const char* pkg, const std::string& dir) {
         std::string meta;
@@ -198,6 +218,7 @@ Result upgrade(const Env& env) {
             r.notes.push_back(std::string(pkg) + " is running: " + dir + " left for the next run");
             waiting = true;
         } else if (stop(dir)) {
+        } else if (usersBuild(dir)) {
         } else if (replaceUnpacked(dir)) {
             r.changed.push_back(dir);
         } else {
@@ -273,6 +294,7 @@ Result upgrade(const Env& env) {
                 r.notes.push_back(std::string(kHakux) + " is running: " + hakuxDrv + " left for the next run");
                 waiting = true;
             } else if (stop(hakuxDrv)) {
+            } else if (v != np.version && usersBuild(hakuxDrv)) {
             } else if ((listErr = ensureInList()) == EEXIST) {   // another file of that name: the user's
                 r.notes.push_back(inList + " is not " + np.version + ": " + hakuxDrv + " left as it is");
             } else if (listErr != 0) {
