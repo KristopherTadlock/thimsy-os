@@ -1,3 +1,45 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoPackageMatch.h b/frameworks/base/cmds/gammaos-nano/NanoPackageMatch.h
+new file mode 100644
+index 00000000000..746c8245d23
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoPackageMatch.h
+@@ -0,0 +1,36 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// A hotkey profile's package entry (mods/hotkeys/*.json "packages", HOTKEYS.md) against a package:
++// gammapad's rule, the one rule for every reader of the profiles (the button map's emulator and
++// browser lookups, NanoButtonMap.cpp; the game pause's driver, NanoOverlayPause.h). Pure, so the
++// host unit tests reach it without a .cpp (NanoButtonMap_test.cpp tests it through bmap's name).
++#pragma once
++
++#include <string>
++
++namespace android {
++namespace nanopkg {
++
++// Exact, or a prefix ending in '*' ("net.slions.fulguris.*"). An empty entry matches nothing. A bare
++// "*" matches every package; callers that treat it as "the rest" (fallback.json) test for it first.
++inline bool packageMatches(const std::string& entry, const std::string& pkg) {
++    if (!entry.empty() && entry.back() == '*') return pkg.compare(0, entry.size() - 1, entry, 0, entry.size() - 1) == 0;
++    return !entry.empty() && entry == pkg;
++}
++
++}  // namespace nanopkg
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadActions.h b/frameworks/base/cmds/gammaos-nano/NanoPadActions.h
 new file mode 100644
 index 00000000000..89d39f8fcff
@@ -2874,7 +2916,7 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..446f986b5f7
+index 00000000000..6ce4a381035
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 @@ -0,0 +1,1178 @@
@@ -3678,7 +3720,7 @@ index 00000000000..446f986b5f7
 +    // device check of OQ-LEASES; DECISIONS.md CU-DUAL-15).
 +    SecondScreenApps,
 +    // The Control Center: the dashboard on a two-panel device's bottom panel while an app runs on the
-+    // top (NanoControlCenter.cpp) and its rows (Control Centre Double Tap, Control Centre Timeout).
++    // top (NanoControlCenter.cpp) and its rows (Control Centre, Control Centre Double Tap and Timeout).
 +    // The firmware: the overlay draws it on the second panel's SurfaceFlinger surface. Linux: on the
 +    // bottom panel's lease, while the session splits the panels (DECISIONS.md CU-DUAL-PANEL-5, -7).
 +    ControlCenter,

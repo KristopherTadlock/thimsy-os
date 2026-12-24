@@ -254,10 +254,10 @@ index b7a812e4485..9c0389890ec 100644
 +liblog; `tools/esde-parsecheck` loads every theme in a folder across its full capability matrix.
 diff --git a/frameworks/base/cmds/gammaos-nano/test/archive/NanoArchive_test.cpp b/frameworks/base/cmds/gammaos-nano/test/archive/NanoArchive_test.cpp
 new file mode 100644
-index 00000000000..71630f55dbd
+index 00000000000..0750774bd9d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/archive/NanoArchive_test.cpp
-@@ -0,0 +1,1179 @@
+@@ -0,0 +1,1277 @@
 +// Host tests for NanoArchive (zip via libziparchive, 7z via the LZMA SDK), and comic book manual pages
 +// read through it (NanoManual).
 +//
@@ -268,6 +268,7 @@ index 00000000000..71630f55dbd
 +// declared solid block) and trunc.7z (cut short).
 +
 +#include "NanoArchive.h"
++#include "NanoArchiveMem.h"
 +#include "NanoManual.h"
 +
 +#include <dirent.h>
@@ -399,7 +400,11 @@ index 00000000000..71630f55dbd
 +        tmp = nanotest::makeTempDir("arc");
 +        ASSERT_FALSE(tmp.empty());
 +    }
-+    void TearDown() override { removeTree(tmp); }
++    void TearDown() override {
++        nanoarc::testMemAvailableKb() = -1;
++        nanoarc::testMemTotalKb() = -1;
++        removeTree(tmp);
++    }
 +    std::string zip(const std::string& name, const std::vector<ZEntry>& entries) {
 +        const std::string p = tmp + "/" + name;
 +        writeFile(p, buildZip(entries));
@@ -739,10 +744,30 @@ index 00000000000..71630f55dbd
 +}
 +
 +TEST_F(ArchiveTest, SevenZipOversizedBlockIsRefusedUpFront) {
++    nanoarc::testMemAvailableKb() = 1 << 20;   // 1 GiB free: a block of 448 MiB at most
 +    ExtractResult r = extractAll(nanotest::fixture("archive/huge.7z"), tmp + "/huge");
 +    EXPECT_EQ(r.err, Err::BlockTooBig);
-+    EXPECT_GT(r.needBytes, nanoarc::k7zBlockCap);
++    EXPECT_EQ(r.freeBytes, 448ull << 20);
++    EXPECT_GT(r.needBytes, r.freeBytes);
 +    EXPECT_FALSE(exists(tmp + "/huge"));
++}
++
++// Closing games is advised only where it can help: the 600 MiB block needs about 1230 MiB free.
++TEST_F(ArchiveTest, SevenZipRefusalKnowsWhatTheDeviceCanReach) {
++    nanoarc::testMemAvailableKb() = 500 << 10;
++    nanoarc::testMemTotalKb() = 1000 << 10;   // a 1 GB device never has that
++    ExtractResult r = extractAll(nanotest::fixture("archive/huge.7z"), tmp + "/huge");
++    EXPECT_EQ(r.err, Err::BlockTooBig);
++    EXPECT_FALSE(r.fitsWhenFree);
++    nanoarc::testMemTotalKb() = 3000 << 10;
++    r = extractAll(nanotest::fixture("archive/huge.7z"), tmp + "/huge");
++    EXPECT_EQ(r.err, Err::BlockTooBig);
++    EXPECT_TRUE(r.fitsWhenFree);
++}
++
++TEST_F(ArchiveTest, SevenZipOpensWithLittleMemoryFree) {
++    nanoarc::testMemAvailableKb() = 1024;   // 1 MiB: a small archive is unpacked all the same
++    EXPECT_EQ(extractAll(nanotest::fixture("archive/good.7z"), tmp + "/small").err, Err::None);
 +}
 +
 +// ---- comic book manuals: one entry read into memory ---------------------------------------------
@@ -839,13 +864,86 @@ index 00000000000..71630f55dbd
 +    ASSERT_FALSE(secret.empty());
 +    EXPECT_EQ(nanoarc::readEntry(aes, Format::SevenZip, secret, kMiB, kMiB).err, Err::Encrypted);
 +
-+    // A solid block over the caller's cap, or over k7zBlockCap whatever the caller allows, is refused
-+    // before anything is decoded.
++    // A solid block over the caller's cap, or over what the free memory allows whatever the caller says,
++    // is refused before anything is decoded.
++    nanoarc::testMemAvailableKb() = 1 << 20;
 +    const std::string huge = nanotest::fixture("archive/huge.7z");
 +    const std::string big = firstFile(huge, Format::SevenZip);
 +    ASSERT_FALSE(big.empty());
 +    EXPECT_EQ(nanoarc::readEntry(huge, Format::SevenZip, big, UINT64_MAX, kMiB).err, Err::BlockTooBig);
 +    EXPECT_EQ(nanoarc::readEntry(huge, Format::SevenZip, big, UINT64_MAX, UINT64_MAX).err, Err::BlockTooBig);
++}
++
++void putNumber(std::string& s, uint32_t v) {   // a 7z number
++    if (v < 0x80) { s.push_back((char)v); return; }
++    s.push_back((char)0xF0);
++    put32(s, v);
++}
++
++// A 7z of two pages in one solid block of blockSize bytes, stored (method Copy): p1.jpg holds `page`, and
++// p2.jpg is the zeros after it, a hole in the file on the drive.
++bool writeSolidComic(const std::string& path, const std::string& page, uint32_t blockSize) {
++    const std::string zeros(1 << 20, '\0');
++    uLong rest = crc32(0, nullptr, 0);
++    for (uint32_t left = blockSize - (uint32_t)page.size(); left > 0;) {
++        const uint32_t n = std::min<uint32_t>(left, (uint32_t)zeros.size());
++        rest = crc32(rest, (const Bytef*)zeros.data(), n);
++        left -= n;
++    }
++    std::string h("\x01\x04\x06\x00\x01\x09", 6);   // Header, MainStreamsInfo, PackInfo: one stream at 0
++    putNumber(h, blockSize);
++    h += std::string("\x00\x07\x0b\x01\x00\x01\x01\x00\x0c", 9);   // UnpackInfo: one folder, one coder, Copy
++    putNumber(h, blockSize);
++    h += std::string("\x00\x08\x0d\x02\x09", 5);   // SubStreamsInfo: two files; the first one's size
++    putNumber(h, (uint32_t)page.size());
++    h += std::string("\x0a\x01", 2);   // both checksums
++    put32(h, (uint32_t)crc32(0, (const Bytef*)page.data(), (uInt)page.size()));
++    put32(h, (uint32_t)rest);
++    h += std::string("\x00\x00\x05\x02\x11\x1d\x00", 7);   // FilesInfo: two names, 29 bytes
++    for (const char* n : {"p1.jpg", "p2.jpg"}) {
++        for (const char* c = n; *c; c++) put16(h, (uint16_t)*c);
++        put16(h, 0);
++    }
++    h += std::string("\x00\x00", 2);
++
++    std::string start;   // where the header is
++    put32(start, blockSize);
++    put32(start, 0);
++    put32(start, (uint32_t)h.size());
++    put32(start, 0);
++    put32(start, (uint32_t)crc32(0, (const Bytef*)h.data(), (uInt)h.size()));
++    std::string head("7z\xBC\xAF\x27\x1C\x00\x04", 8);
++    put32(head, (uint32_t)crc32(0, (const Bytef*)start.data(), (uInt)start.size()));
++    head += start + page;
++
++    FILE* f = fopen(path.c_str(), "wb");
++    if (!f) return false;
++    const bool ok = fwrite(head.data(), 1, head.size(), f) == head.size() &&
++                    fseek(f, 32 + (long)blockSize, SEEK_SET) == 0 && fwrite(h.data(), 1, h.size(), f) == h.size();
++    return fclose(f) == 0 && ok;
++}
++
++// A .cb7 manual whose pages share a 100 MiB block, by the memory free when it is opened.
++TEST_F(ArchiveTest, SolidComicWithLittleMemoryFree) {
++    const std::string cb7 = tmp + "/Game.cb7", page = "the first page";
++    ASSERT_TRUE(writeSolidComic(cb7, page, 100u << 20));
++    auto read = [&](long freeMiB, uint64_t maxBlock) {
++        nanoarc::testMemAvailableKb() = freeMiB << 10;
++        return nanoarc::readEntry(cb7, Format::SevenZip, "p1.jpg", nanomanual::kMaxPageBytes, maxBlock);
++    };
++    EntryData d = read(450, nanomanual::kMaxBlockBytes);   // a game behind the menu on a 1 GB device
++    ASSERT_EQ(d.err, Err::None);
++    EXPECT_EQ(bytes(d), page);
++    EXPECT_FALSE(d.lowMemory);
++
++    d = read(190, nanomanual::kMaxBlockBytes);   // refused, and the reason is the memory
++    EXPECT_EQ(d.err, Err::BlockTooBig);
++    EXPECT_TRUE(d.lowMemory);
++    EXPECT_TRUE(d.data.empty());
++
++    d = read(450, 64 * kMiB);   // over the caller's own limit: closing games would not help
++    EXPECT_EQ(d.err, Err::BlockTooBig);
++    EXPECT_FALSE(d.lowMemory);
 +}
 +
 +// Refused as an unsupported format without a RAR reader; read, and found to hold nothing, with one.
@@ -24001,10 +24099,10 @@ index 00000000000..4a29798ca06
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fuzz/archive_fuzzer.cpp b/frameworks/base/cmds/gammaos-nano/test/fuzz/archive_fuzzer.cpp
 new file mode 100644
-index 00000000000..30cbdb70771
+index 00000000000..33d94d22869
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fuzz/archive_fuzzer.cpp
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,44 @@
 +// NanoArchive: list and extract a zip or a 7z (by its signature) into a scratch folder.
 +#include <dirent.h>
 +#include <stdint.h>
@@ -24015,6 +24113,7 @@ index 00000000000..30cbdb70771
 +#include <string>
 +
 +#include "NanoArchive.h"
++#include "NanoArchiveMem.h"
 +#include "fuzz_util.h"
 +
 +static void removeTree(const std::string& p) {
@@ -24037,6 +24136,7 @@ index 00000000000..30cbdb70771
 +    const std::string dir = nanofuzz::scratchDir();
 +    const std::string arc = dir + (sevenZip ? "/in.7z" : "/in.zip");
 +    if (!nanofuzz::writeFile(arc, data, size)) return 0;
++    nanoarc::testMemAvailableKb() = 1 << 20;   // 1 GiB, whatever this computer has: blocks to 448 MiB
 +    nanoarc::Index idx = nanoarc::readIndex(arc);
 +    if (idx.err == nanoarc::Err::None) {
 +        const std::string out = dir + "/out";
@@ -29316,6 +29416,82 @@ index 00000000000..16f74badd28
 +        put(f.t / "retroarch.cfg", cfg);
 +        put(f.t / c.file, on);
 +        EXPECT_EQ(c.want, beforeLaunch(f.launch("mamearcade", samRom))) << c.file;
++    }
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoArchiveMem_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoArchiveMem_test.cpp
+new file mode 100644
+index 00000000000..69d1499a45f
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoArchiveMem_test.cpp
+@@ -0,0 +1,70 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// NanoArchiveMem: the largest 7z solid block by the memory free when the archive is opened.
++#include <gtest/gtest.h>
++
++#include "NanoArchiveMem.h"
++
++using namespace nanoarc;
++
++namespace {
++constexpr long mib(long n) { return n << 10; }   // MiB as MemAvailable's kB
++}  // namespace
++
++TEST(NanoArchiveMem, FollowsTheFreeMemory) {
++    // 3/4 of what is free, less the shader compile's 256 MiB and the decoder's own 64.
++    EXPECT_EQ(solidBlockCap(mib(700)), 205 * k7zMiB);
++    EXPECT_EQ(solidBlockCap(mib(1024)), 448 * k7zMiB);
++    EXPECT_EQ(solidBlockCap(mib(2048)), 1216 * k7zMiB);
++    EXPECT_EQ(solidBlockCap(mib(4096)), 2752 * k7zMiB);
++}
++
++TEST(NanoArchiveMem, LittleFreeStillTakesASmallBlock) {
++    EXPECT_EQ(solidBlockCap(mib(516)), 67 * k7zMiB);
++    EXPECT_EQ(solidBlockCap(mib(512)), 64 * k7zMiB);
++    EXPECT_EQ(solidBlockCap(mib(300)), 64 * k7zMiB);
++    EXPECT_EQ(solidBlockCap(1), 64 * k7zMiB);
++}
++
++TEST(NanoArchiveMem, UnknownCountsAsLittle) {
++    EXPECT_EQ(solidBlockCap(-1), k7zMinBlockCap);
++    EXPECT_EQ(solidBlockCap(0), k7zMinBlockCap);
++}
++
++TEST(NanoArchiveMem, MuchFreeEndsAtFourGiB) {
++    EXPECT_EQ(solidBlockCap(mib(5884)), 4093 * k7zMiB);
++    EXPECT_EQ(solidBlockCap(mib(5888)), 4096 * k7zMiB);
++    EXPECT_EQ(solidBlockCap(mib(16384)), 4096 * k7zMiB);
++}
++
++TEST(NanoArchiveMem, AManualsPageMayTakeHalf) {
++    EXPECT_EQ(readBlockCap(mib(450)), 225 * k7zMiB);   // its 128 MiB, where an extraction gets 64
++    EXPECT_EQ(readBlockCap(mib(256)), 128 * k7zMiB);
++    EXPECT_EQ(readBlockCap(mib(190)), 95 * k7zMiB);
++    EXPECT_EQ(readBlockCap(mib(100)), k7zMinBlockCap);
++    EXPECT_EQ(readBlockCap(-1), k7zMinBlockCap);
++    EXPECT_EQ(readBlockCap(mib(2048)), solidBlockCap(mib(2048)));   // never under the other rule
++    EXPECT_EQ(readBlockCap(mib(16384)), k7zMaxBlockCap);
++}
++
++TEST(NanoArchiveMem, TheOthersKeepTheirPart) {
++    // Block and decoder together leave the shader compile's 256 MiB and a quarter of the rest.
++    for (long m = 600; m <= 16384; m += 100) {
++        const uint64_t avail = (uint64_t)m * k7zMiB;
++        EXPECT_GE(avail - solidBlockCap(mib(m)) - k7zBesideBlock, 256 * k7zMiB + avail / 4) << m;
 +    }
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAtomicFile_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAtomicFile_test.cpp
@@ -41946,10 +42122,10 @@ index 00000000000..1b10c749ea8
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoControlCenterRules_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoControlCenterRules_test.cpp
 new file mode 100644
-index 00000000000..215d60c8be4
+index 00000000000..246e227fc88
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoControlCenterRules_test.cpp
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,63 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -42004,6 +42180,14 @@ index 00000000000..215d60c8be4
 +    EXPECT_EQ(nanocc::nextTimeout(600000), 0);
 +    EXPECT_EQ(nanocc::nextTimeout(0), 15000);
 +    EXPECT_EQ(nanocc::nextTimeout(45000), 0);
++}
++
++// The app opened on the bottom screen, closed when the Control Center ends.
++TEST(NanoControlCenterRules, AGameStartedInTheBottomAppIsNotStopped) {
++    EXPECT_TRUE(nanocc::stopsBottomApp("org.ppsspp.ppsspp", "com.retroarch.aarch64", true));   // over another game
++    EXPECT_FALSE(nanocc::stopsBottomApp("org.ppsspp.ppsspp", "org.ppsspp.ppsspp", true));      // it is the game now
++    EXPECT_TRUE(nanocc::stopsBottomApp("org.ppsspp.ppsspp", "org.ppsspp.ppsspp", false));      // a game that was left
++    EXPECT_TRUE(nanocc::stopsBottomApp("org.ppsspp.ppsspp", "", true));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCpuRaster_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCpuRaster_test.cpp
 new file mode 100644
@@ -61502,320 +61686,4 @@ index 00000000000..fc9d037b138
 +    EXPECT_GT(otaCompareVersions("1", ""), 0);
 +    // Parts longer than any integer type compare by their digits.
 +    EXPECT_GT(otaCompareVersions("1.123456789012345678901234567890", "1.99999999999999999999"), 0);
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayGate_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayGate_test.cpp
-new file mode 100644
-index 00000000000..1e1b744549a
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayGate_test.cpp
-@@ -0,0 +1,310 @@
-+// One Nano overlay at a time over a game (NanoOverlayGate.h, single53, owner decision 2026-12-16).
-+#include <gtest/gtest.h>
-+
-+#include <initializer_list>
-+#include <vector>
-+
-+#include "NanoOverlayGate.h"
-+
-+using namespace nanogate;
-+
-+namespace {
-+
-+State over(Up up) {
-+    State s;
-+    s.overGame = true;
-+    s.menuShown = up == Up::QuickMenu || up == Up::Applications || up == Up::OtherMenu;
-+    s.buttonMap = up == Up::ButtonMap;
-+    s.prompt = up == Up::Prompt;
-+    s.keyboard = up == Up::Keyboard;
-+    s.applications = up == Up::Applications;
-+    s.quickMenu = up == Up::QuickMenu;
-+    return s;
-+}
-+
-+// The overlays over a game as the user sees them, with the gate in front of every chord: an open from
-+// nothing raises the layer and suspends the game, a close resumes it (one suspend owner per raise).
-+struct Model {
-+    Up up = Up::None;
-+    bool dualTouchOnly = false;   // Dual Screen: the Quick Menu and Applications never pause the game
-+    int suspends = 0;
-+    int resumes = 0;
-+    int shown = 0;                // overlays on screen now (never more than one)
-+
-+    bool gameRunning() const { return suspends == resumes; }
-+
-+    void chord(Chord c) {
-+        const Verdict v = gate(over(up), c);
-+        if (v == Verdict::Open) {
-+            if (up == Up::OtherMenu && c == Chord::QuickMenu) {   // the same overlay back on its Quick Menu
-+                up = Up::QuickMenu;
-+                return;
-+            }
-+            up = c == Chord::QuickMenu ? Up::QuickMenu : c == Chord::Applications ? Up::Applications : Up::ButtonMap;
-+            shown = 1;
-+            const bool pauses = !(dualTouchOnly && (up == Up::QuickMenu || up == Up::Applications));
-+            if (pauses) suspends++;
-+        } else if (v == Verdict::Close) {
-+            closeIt();
-+        }
-+    }
-+    // B, Back, Start or a tap on the overlay: it closes, and the game resumes.
-+    void closeIt() {
-+        if (up == Up::None) return;
-+        const bool paused = suspends != resumes;
-+        up = Up::None;
-+        shown = 0;
-+        if (paused) resumes++;
-+    }
-+    // Back held 3 s: everything closes and Nano is the home (the game thawed).
-+    void backHold() { closeIt(); }
-+};
-+
-+}  // namespace
-+
-+TEST(OverlayGate, NothingUpOpensEveryChord) {
-+    for (Chord c : {Chord::QuickMenu, Chord::Applications, Chord::ButtonMap})
-+        EXPECT_TRUE(gate(over(Up::None), c) == Verdict::Open);
-+}
-+
-+TEST(OverlayGate, EachOverlaysOwnChordClosesIt) {
-+    EXPECT_TRUE(gate(over(Up::QuickMenu), Chord::QuickMenu) == Verdict::Close);
-+    EXPECT_TRUE(gate(over(Up::Applications), Chord::Applications) == Verdict::Close);
-+    EXPECT_TRUE(gate(over(Up::ButtonMap), Chord::ButtonMap) == Verdict::Close);
-+}
-+
-+TEST(OverlayGate, TheQuickMenuTakesNoOtherOverlay) {
-+    // The owner's case: exit the Quick Menu first to load the Button Map or Applications.
-+    EXPECT_TRUE(gate(over(Up::QuickMenu), Chord::ButtonMap) == Verdict::Swallow);
-+    EXPECT_TRUE(gate(over(Up::QuickMenu), Chord::Applications) == Verdict::Swallow);
-+}
-+
-+TEST(OverlayGate, ApplicationsTakesNoOtherOverlay) {
-+    EXPECT_TRUE(gate(over(Up::Applications), Chord::ButtonMap) == Verdict::Swallow);
-+    // Before single53 the Anbernic button switched Applications for the Quick Menu (owner question Q1).
-+    EXPECT_TRUE(gate(over(Up::Applications), Chord::QuickMenu) == Verdict::Swallow);
-+}
-+
-+TEST(OverlayGate, TheButtonMapTakesNoOtherOverlay) {
-+    EXPECT_TRUE(gate(over(Up::ButtonMap), Chord::QuickMenu) == Verdict::Swallow);
-+    EXPECT_TRUE(gate(over(Up::ButtonMap), Chord::Applications) == Verdict::Swallow);
-+}
-+
-+TEST(OverlayGate, TheKeyboardTakesNoOverlay) {
-+    for (Chord c : {Chord::QuickMenu, Chord::Applications, Chord::ButtonMap})
-+        EXPECT_TRUE(gate(over(Up::Keyboard), c) == Verdict::Swallow);
-+}
-+
-+TEST(OverlayGate, APopUpYieldsToTheQuickMenuOnly) {
-+    EXPECT_TRUE(gate(over(Up::Prompt), Chord::QuickMenu) == Verdict::Yield);
-+    EXPECT_TRUE(gate(over(Up::Prompt), Chord::Applications) == Verdict::Swallow);
-+    EXPECT_TRUE(gate(over(Up::Prompt), Chord::ButtonMap) == Verdict::Swallow);
-+}
-+
-+TEST(OverlayGate, ACloseGameDialogIsPartOfTheQuickMenu) {
-+    // Close Game? is drawn on the Quick Menu: the map chord does nothing, Anbernic cancels it and closes.
-+    State s = over(Up::QuickMenu);
-+    EXPECT_TRUE(current(s) == Up::QuickMenu);
-+    EXPECT_TRUE(gate(s, Chord::ButtonMap) == Verdict::Swallow);
-+    EXPECT_TRUE(gate(s, Chord::QuickMenu) == Verdict::Close);
-+}
-+
-+TEST(OverlayGate, TheSameOverlayMovedToAnotherCategory) {
-+    // The Quick Menu's overlay moved to another of Nano's categories (or Applications reached from there):
-+    // still one overlay. Anbernic brings it back to the Quick Menu; nothing else opens.
-+    State s = over(Up::OtherMenu);
-+    EXPECT_TRUE(current(s) == Up::OtherMenu);
-+    EXPECT_TRUE(gate(s, Chord::QuickMenu) == Verdict::Open);
-+    EXPECT_TRUE(gate(s, Chord::ButtonMap) == Verdict::Swallow);
-+    EXPECT_TRUE(gate(s, Chord::Applications) == Verdict::Swallow);
-+}
-+
-+TEST(OverlayGate, ThePriorityOfWhatIsUp) {
-+    State s = over(Up::QuickMenu);
-+    s.buttonMap = true;   // never both any more, but if so the map decides
-+    EXPECT_TRUE(current(s) == Up::ButtonMap);
-+    s = over(Up::Applications);
-+    s.keyboard = true;
-+    EXPECT_TRUE(current(s) == Up::Keyboard);
-+    s = over(Up::QuickMenu);
-+    s.prompt = true;
-+    EXPECT_TRUE(current(s) == Up::Prompt);
-+}
-+
-+TEST(OverlayGate, NanosOwnHomeIsUnchanged) {
-+    // At the home the menus are the home, not overlays over a game: every chord goes on as before.
-+    State s = over(Up::QuickMenu);
-+    s.overGame = false;
-+    EXPECT_TRUE(current(s) == Up::None);
-+    for (Chord c : {Chord::QuickMenu, Chord::Applications, Chord::ButtonMap})
-+        EXPECT_TRUE(gate(s, c) == Verdict::Open);
-+}
-+
-+TEST(OverlayGate, ALayerUpForAPopUpAloneHasNoMenu) {
-+    // A layer raised for a pop-up or the map alone keeps the last raise's menu state, not drawn: it
-+    // does not count (menuShown false), so a Quick Menu summon on a PSP clock layer still opens.
-+    State s;
-+    s.overGame = true;
-+    s.quickMenu = false;
-+    s.menuShown = false;
-+    EXPECT_TRUE(current(s) == Up::None);
-+    EXPECT_TRUE(gate(s, Chord::QuickMenu) == Verdict::Open);
-+}
-+
-+TEST(OverlayGate, APopUpWaitsForEveryOverlayOverAGame) {
-+    // Review: a pop-up over Applications was two layers, and Anbernic then swapped Applications for the
-+    // Quick Menu under it. It waits for Applications, another category and the map now; the Quick Menu
-+    // and the keyboard have their own waits (quickMenuShowing, mOskActive).
-+    EXPECT_STREQ(popUpWaitsFor(current(over(Up::Applications))), "Applications");
-+    EXPECT_STREQ(popUpWaitsFor(current(over(Up::OtherMenu))), "Nano's menu");
-+    EXPECT_STREQ(popUpWaitsFor(current(over(Up::ButtonMap))), "the button map");
-+    EXPECT_TRUE(popUpWaitsFor(current(over(Up::QuickMenu))) == nullptr);
-+    EXPECT_TRUE(popUpWaitsFor(current(over(Up::Keyboard))) == nullptr);
-+    EXPECT_TRUE(popUpWaitsFor(Up::None) == nullptr);
-+    EXPECT_TRUE(popUpWaitsFor(Up::Prompt) == nullptr);   // a pop-up replacing a pop-up: as before
-+    // At Nano's home nothing waits for the menus (they are the home).
-+    State home = over(Up::Applications);
-+    home.overGame = false;
-+    EXPECT_TRUE(popUpWaitsFor(current(home)) == nullptr);
-+    // A layer up for the PSP clock alone (no menu drawn): no wait.
-+    State clock;
-+    clock.overGame = true;
-+    EXPECT_TRUE(popUpWaitsFor(current(clock)) == nullptr);
-+}
-+
-+TEST(OverlayGate, SummonsMapToChords) {
-+    EXPECT_TRUE(chordForSummon(1) == Chord::QuickMenu);
-+    EXPECT_TRUE(chordForSummon(2) == Chord::Applications);
-+    EXPECT_TRUE(chordForSummon(3) == Chord::ButtonMap);
-+    EXPECT_TRUE(chordForSummon(0) == Chord::QuickMenu);
-+}
-+
-+TEST(OverlaySequences, QuickMenuThenButtonMapThenCloseBoth) {
-+    // Owner, 2026-12-16: "pressing the hotkey for quick menu, and then pressing the hotkey for button map,
-+    // fails to restart the game when both are closed". Now the map chord does nothing and one close resumes.
-+    Model m;
-+    m.chord(Chord::QuickMenu);
-+    EXPECT_TRUE(m.up == Up::QuickMenu);
-+    m.chord(Chord::ButtonMap);
-+    EXPECT_TRUE(m.up == Up::QuickMenu);
-+    EXPECT_EQ(m.shown, 1);
-+    m.chord(Chord::QuickMenu);   // the Anbernic button closes it
-+    EXPECT_TRUE(m.up == Up::None);
-+    EXPECT_TRUE(m.gameRunning());
-+    // A second "close" press (the user expected two overlays) opens the Quick Menu again; it never
-+    // selects Close Game on a menu left underneath.
-+    m.chord(Chord::QuickMenu);
-+    EXPECT_TRUE(m.up == Up::QuickMenu);
-+    m.closeIt();
-+    EXPECT_TRUE(m.gameRunning());
-+}
-+
-+TEST(OverlaySequences, ButtonMapThenQuickMenuThenCloseBoth) {
-+    Model m;
-+    m.chord(Chord::ButtonMap);
-+    m.chord(Chord::QuickMenu);       // swallowed
-+    m.chord(Chord::Applications);    // swallowed
-+    EXPECT_TRUE(m.up == Up::ButtonMap);
-+    m.closeIt();                     // B
-+    EXPECT_TRUE(m.gameRunning());
-+    m.chord(Chord::QuickMenu);       // now it opens
-+    EXPECT_TRUE(m.up == Up::QuickMenu);
-+    m.chord(Chord::QuickMenu);
-+    EXPECT_TRUE(m.gameRunning());
-+}
-+
-+TEST(OverlaySequences, ApplicationsOverTheQuickMenuNeverOpens) {
-+    Model m;
-+    m.chord(Chord::QuickMenu);
-+    m.chord(Chord::Applications);
-+    EXPECT_TRUE(m.up == Up::QuickMenu);
-+    m.closeIt();                     // B at the top
-+    EXPECT_TRUE(m.up == Up::None);
-+    EXPECT_TRUE(m.gameRunning());
-+    m.chord(Chord::Applications);
-+    EXPECT_TRUE(m.up == Up::Applications);
-+    m.chord(Chord::Applications);    // its own chord closes it
-+    EXPECT_TRUE(m.gameRunning());
-+}
-+
-+TEST(OverlaySequences, EveryOrderOfTwoChordsEndsRunningAfterOneClose) {
-+    const Chord all[] = {Chord::QuickMenu, Chord::Applications, Chord::ButtonMap};
-+    for (Chord first : all) {
-+        for (Chord second : all) {
-+            Model m;
-+            m.chord(first);
-+            m.chord(second);
-+            EXPECT_LE(m.shown, 1);
-+            if (first == second) {
-+                EXPECT_TRUE(m.up == Up::None);   // the second press closed it
-+            } else {
-+                EXPECT_FALSE(m.up == Up::None);  // the second press did nothing
-+                m.closeIt();
-+            }
-+            EXPECT_TRUE(m.gameRunning());
-+            EXPECT_EQ(m.suspends, 1);
-+            EXPECT_EQ(m.resumes, 1);
-+        }
-+    }
-+}
-+
-+TEST(OverlaySequences, RapidTogglesNeverStackAndAlwaysEndRunning) {
-+    // Spamming the Quick Menu and the Button Map chords (ARMSX2, 2026-12-16).
-+    Model m;
-+    const Chord pattern[] = {Chord::QuickMenu, Chord::ButtonMap, Chord::QuickMenu, Chord::ButtonMap,
-+                             Chord::ButtonMap, Chord::Applications, Chord::QuickMenu, Chord::Applications};
-+    for (int round = 0; round < 25; round++) {
-+        for (Chord c : pattern) {
-+            m.chord(c);
-+            EXPECT_LE(m.shown, 1);
-+            EXPECT_EQ(m.suspends - m.resumes, m.up == Up::None ? 0 : 1);
-+        }
-+    }
-+    m.closeIt();
-+    EXPECT_TRUE(m.gameRunning());
-+}
-+
-+TEST(OverlaySequences, BackHoldClosesWhateverIsUp) {
-+    for (Chord c : {Chord::QuickMenu, Chord::Applications, Chord::ButtonMap}) {
-+        Model m;
-+        m.chord(c);
-+        m.chord(Chord::ButtonMap);
-+        m.chord(Chord::Applications);
-+        m.backHold();
-+        EXPECT_TRUE(m.up == Up::None);
-+        EXPECT_TRUE(m.gameRunning());
-+    }
-+}
-+
-+TEST(OverlaySequences, DualScreenSameRuleAndTheGameKeepsRunning) {
-+    // Dual Screen over a game: the touch-only Quick Menu and Applications never pause the game (R2); the
-+    // map chord over them opens nothing (before single53 the map opened over a touch-only Quick Menu
-+    // and took the pad).
-+    Model m;
-+    m.dualTouchOnly = true;
-+    m.chord(Chord::QuickMenu);
-+    EXPECT_EQ(m.suspends, 0);
-+    m.chord(Chord::ButtonMap);
-+    EXPECT_TRUE(m.up == Up::QuickMenu);
-+    EXPECT_EQ(m.suspends, 0);
-+    m.chord(Chord::QuickMenu);
-+    EXPECT_TRUE(m.up == Up::None);
-+    EXPECT_TRUE(m.gameRunning());
-+    m.chord(Chord::Applications);
-+    m.chord(Chord::ButtonMap);
-+    EXPECT_TRUE(m.up == Up::Applications);
-+    m.closeIt();
-+    EXPECT_TRUE(m.gameRunning());
-+}
-+
-+TEST(OverlaySequences, ThePopUpStillYieldsToTheQuickMenu) {
-+    State s = over(Up::Prompt);
-+    EXPECT_TRUE(gate(s, Chord::QuickMenu) == Verdict::Yield);
-+    EXPECT_TRUE(gate(s, Chord::ButtonMap) == Verdict::Swallow);
-+}
-+
-+TEST(OverlayGate, NamesForTheLogs) {
-+    EXPECT_STREQ(upName(Up::QuickMenu), "the Quick Menu");
-+    EXPECT_STREQ(upName(Up::ButtonMap), "the button map");
-+    EXPECT_STREQ(chordName(Chord::Applications), "Applications");
 +}

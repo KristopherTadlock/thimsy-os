@@ -23557,13 +23557,15 @@ index 00000000000..4e733e92e77
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoArchive.cpp b/frameworks/base/cmds/gammaos-nano/NanoArchive.cpp
 new file mode 100644
-index 00000000000..fc8ad4118b5
+index 00000000000..72b8ecc68d0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoArchive.cpp
-@@ -0,0 +1,1129 @@
+@@ -0,0 +1,1165 @@
 +#define LOG_TAG "NanoArchive"
 +
 +#include "NanoArchive.h"
++#include "NanoArchiveMem.h"
++#include "NanoLowMem.h"
 +#include "NanoSharedFiles.h"
 +
 +#include <dirent.h>
@@ -23791,6 +23793,9 @@ index 00000000000..fc8ad4118b5
 +    virtual Err open(const std::string& path, Progress* prog) = 0;
 +    // Bytes held in memory at once to produce this entry (7z: its whole solid block).
 +    virtual uint64_t blockSize(const RawEntry&) const { return 0; }
++    // The largest of them this archive may use, set when it was opened.
++    virtual uint64_t blockCap() const { return UINT64_MAX; }
++    virtual uint64_t readCap() const { return UINT64_MAX; }   // the same for readEntry
 +    // Writes the entry to fd; never more than e.size bytes. Method = skip this one, carry on.
 +    virtual Err write(const RawEntry& e, int fd, Progress& prog, int* sysErr) = 0;
 +    // The entry into memory, never more than e.size bytes (readEntry).
@@ -23916,11 +23921,10 @@ index 00000000000..fc8ad4118b5
 +
 +// Every allocation the 7z decoder makes goes through here, and the live total is capped, so a header
 +// that declares absurd sizes (or a BCJ2 folder's extra buffers on top of a big block) gets a clean
-+// SZ_ERROR_MEM instead of an out-of-memory kill. The cap sits above k7zBlockCap so a block that
-+// passes the up-front check still has room for the file list and the decoder state. While the list is
-+// read there is no block yet, and the cap is far lower: the list is packed too, so a small file can
-+// declare a huge one.
-+constexpr uint64_t kSzMemCap = k7zBlockCap + (64ull << 20);
++// SZ_ERROR_MEM instead of an out-of-memory kill. The cap sits above the block's (solidBlockCap) so
++// a block that passes the up-front check still has room for the file list and the decoder state. While
++// the list is read there is no block yet, and the cap is far lower: the list is packed too, so a small
++// file can declare a huge one.
 +constexpr uint64_t kSzOpenCap = 128ull << 20;
 +constexpr size_t kSzHeader = 16;   // keeps malloc's 16-byte alignment for the caller
 +struct SzMem {
@@ -23944,6 +23948,25 @@ index 00000000000..fc8ad4118b5
 +    memcpy(&size, b, sizeof(size));
 +    reinterpret_cast<const SzMem*>(p)->live -= size;
 +    free(b);
++}
++
++// The start of /proc/meminfo (MemTotal is its first line, MemAvailable the third), "" when unreadable.
++std::string meminfo() {
++    FILE* f = fopen("/proc/meminfo", "re");
++    if (!f) return std::string();
++    char buf[1024];
++    const size_t n = fread(buf, 1, sizeof(buf), f);
++    fclose(f);
++    return std::string(buf, n);
++}
++// In kB, -1 when not known.
++long memAvailableNow() {
++    const long test = testMemAvailableKb().load(std::memory_order_relaxed);
++    return test >= 0 ? test : android::lowmem::memAvailableKb(meminfo());
++}
++long memTotalNow() {
++    const long test = testMemTotalKb().load(std::memory_order_relaxed);
++    return test >= 0 ? test : android::lowmem::memTotalKb(meminfo());
 +}
 +
 +// Sits under the look-ahead buffer so Cancel also stops a solid block mid-decode, which for a
@@ -24027,7 +24050,10 @@ index 00000000000..fc8ad4118b5
 +                                             : Err::Corrupt;
 +        }
 +        mDbOpen = true;
-+        mMem.cap = kSzMemCap;
++        const long freeKb = memAvailableNow();
++        mBlockCap = solidBlockCap(freeKb);
++        mReadCap = readBlockCap(freeKb);
++        mMem.cap = mBlockCap + k7zBesideBlock;
 +        mFolderState.assign(mDb.db.NumFolders, -1);
 +        std::vector<UInt16> name;
 +        for (UInt32 i = 0; i < mDb.NumFiles; i++) {
@@ -24059,6 +24085,8 @@ index 00000000000..fc8ad4118b5
 +        const UInt32 fo = mDb.FileToFolder[e.ref];
 +        return fo == k7zNoFolder ? 0 : SzAr_GetFolderUnpackSize(&mDb.db, fo);
 +    }
++    uint64_t blockCap() const override { return mBlockCap; }
++    uint64_t readCap() const override { return mReadCap; }
 +
 +    Err write(const RawEntry& e, int fd, Progress& prog, int* sysErr) override {
 +        // An empty file has no folder to decode, and asking for one would drop the cached block.
@@ -24079,6 +24107,7 @@ index 00000000000..fc8ad4118b5
 +    Err load(const RawEntry& e, std::vector<uint8_t>* out) override {
 +        out->clear();
 +        if (e.size == 0) return Err::None;   // as write: no folder to decode
++        mMem.cap = mReadCap + k7zBesideBlock;
 +        const uint8_t* p = nullptr;
 +        const Err d = decode(e, &p);
 +        if (d != Err::None) return d;
@@ -24149,6 +24178,7 @@ index 00000000000..fc8ad4118b5
 +    std::vector<Byte> mLookBuf;
 +    bool mFileOpen = false, mDbOpen = false;
 +    std::vector<int8_t> mFolderState;
++    uint64_t mBlockCap = 0, mReadCap = 0;
 +    UInt32 mBlockIndex = k7zNoFolder;
 +    Byte* mBlock = nullptr;
 +    size_t mBlockSize = 0;
@@ -24355,8 +24385,9 @@ index 00000000000..fc8ad4118b5
 +        else if (e.encrypted) res.err = Err::Encrypted;
 +        else if (e.unsupported) res.err = Err::Method;
 +        else if (e.size > maxBytes) res.err = Err::TooBig;
-+        else if (src.blockSize(e) > std::min(maxBlock, k7zBlockCap)) res.err = Err::BlockTooBig;
++        else if (src.blockSize(e) > std::min(maxBlock, src.readCap())) res.err = Err::BlockTooBig;
 +        else if ((res.err = src.load(e, &res.data)) != Err::None) res.data.clear();
++        res.lowMemory = res.err == Err::NoMemory || (res.err == Err::BlockTooBig && src.blockSize(e) <= maxBlock);
 +        return res;
 +    }
 +    res.err = Err::Open;
@@ -24411,7 +24442,12 @@ index 00000000000..fc8ad4118b5
 +    }
 +    if (files.empty() && dirs.empty()) { res.err = Err::Nothing; return res; }
 +    for (const Item& it : files) res.needBytes = std::max(res.needBytes, src->blockSize(*it.e));
-+    if (res.needBytes > k7zBlockCap) { res.err = Err::BlockTooBig; return res; }
++    if (res.needBytes > src->blockCap()) {
++        res.err = Err::BlockTooBig;
++        res.freeBytes = src->blockCap();
++        res.fitsWhenFree = res.needBytes <= solidBlockCap(memTotalNow());
++        return res;
++    }
 +    res.needBytes = 0;
 +
 +    // The folder extracted into, or the one the new folder goes in: looked up once, so that a link put in
@@ -24692,10 +24728,10 @@ index 00000000000..fc8ad4118b5
 +}  // namespace nanoarc
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoArchive.h b/frameworks/base/cmds/gammaos-nano/NanoArchive.h
 new file mode 100644
-index 00000000000..63fbbbf22d5
+index 00000000000..c2b7cc93fb6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoArchive.h
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,175 @@
 +// Archive reading, extraction and zip creation for the File Explorer.
 +//
 +// Zip goes through libziparchive (read) and ZipWriter (create, deflate); 7z through the LZMA SDK
@@ -24705,8 +24741,8 @@ index 00000000000..63fbbbf22d5
 +// Archives are untrusted input. Entry names that are absolute or contain ".." are skipped, links
 +// are skipped, files are only ever created (O_CREAT|O_EXCL|O_NOFOLLOW) through directories opened
 +// without following links, an entry is never written past its declared size, and a 7z solid block
-+// (which the SDK decodes whole into memory) larger than k7zBlockCap is refused up front, and the
-+// decoder's memory as a whole is capped just above that.
++// (which the SDK decodes whole into memory) larger than the memory free at the opening allows
++// (NanoArchiveMem.h) is refused up front, and the decoder's memory as a whole is capped just above that.
 +
 +#pragma once
 +
@@ -24741,7 +24777,7 @@ index 00000000000..63fbbbf22d5
 +    Rar,
 +    Encrypted,     // every selected file is password-protected
 +    Method,        // every selected file uses an unsupported compression method
-+    BlockTooBig,   // a 7z solid block over k7zBlockCap; nothing was written
++    BlockTooBig,   // a 7z solid block over what the free memory allows; nothing was written
 +    NoMemory,      // the 7z decoder hit its overall memory cap part way
 +    NoSpaceCheck,  // the free-space pre-check failed; nothing was written
 +    NoSpace,       // the destination filled up part way
@@ -24756,8 +24792,6 @@ index 00000000000..63fbbbf22d5
 +    Cancelled,
 +    Nothing,       // extract: no file or folder of the selection could be extracted, or none is there
 +};
-+
-+constexpr uint64_t k7zBlockCap = 512ull << 20;
 +
 +// Shared between the worker and the UI. total stays 0 until the work is sized.
 +struct Progress {
@@ -24777,10 +24811,16 @@ index 00000000000..63fbbbf22d5
 +
 +// One file entry (a path as readIndex gives it) read into memory, for a caller that shows it rather
 +// than extracting it: a comic book manual's page. Nothing is read when the entry is over maxBytes
-+// (TooBig) or a 7z would decode a solid block over maxBlock to reach it (BlockTooBig; k7zBlockCap
-+// applies too). Link for a link, Encrypted or Method for an entry the decoder can't read, Open when
-+// there is no such file, Corrupt when it does not match its declared size; data is empty then.
-+struct EntryData { Err err = Err::None; std::vector<uint8_t> data; };
++// (TooBig) or a 7z would decode a solid block over maxBlock to reach it, or over what the memory free
++// when the archive was opened allows (BlockTooBig; lowMemory tells the second, or a decoder that ran out
++// of memory, where closing games can help). Link for a link, Encrypted or Method for an entry the
++// decoder can't read, Open when there is no such file, Corrupt when it does not match its declared
++// size; data is empty then.
++struct EntryData {
++    Err err = Err::None;
++    std::vector<uint8_t> data;
++    bool lowMemory = false;
++};
 +EntryData readEntry(const std::string& archive, Format fmt, const std::string& inner, uint64_t maxBytes,
 +                    uint64_t maxBlock);
 +
@@ -24808,7 +24848,8 @@ index 00000000000..63fbbbf22d5
 +    int extracted = 0, existing = 0, unsafe = 0, links = 0, encrypted = 0, unsupported = 0;
 +    int badNames = 0;          // names the destination refuses (exFAT "a:b"), or too long for a path
 +    bool rolledBack = false;   // newFolder: a failure or cancel removed everything this run wrote
-+    uint64_t needBytes = 0, freeBytes = 0;   // NoSpaceCheck; BlockTooBig puts the block size in needBytes
++    uint64_t needBytes = 0, freeBytes = 0;   // NoSpaceCheck; BlockTooBig: the block's size, and the limit
++    bool fitsWhenFree = false;   // BlockTooBig: with games and apps closed this device might unpack it
 +};
 +
 +// Extracts `inner` (an entry path from readIndex, file or folder; "" = everything) from the archive.
@@ -24864,6 +24905,79 @@ index 00000000000..63fbbbf22d5
 +void close(Reader* r);
 +
 +}  // namespace rar
++
++}  // namespace nanoarc
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoArchiveMem.h b/frameworks/base/cmds/gammaos-nano/NanoArchiveMem.h
+new file mode 100644
+index 00000000000..dd39f2b4e1e
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoArchiveMem.h
+@@ -0,0 +1,67 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// How large a 7z solid block may be, which the decoder unpacks whole into memory (NanoArchive.cpp): by
++// the memory free when the archive is opened (the owner, 2026-12-23), so that a device with little left
++// refuses it in words instead of being killed, and one with much takes more than the 512 MiB of before.
++#pragma once
++
++#include <stdint.h>
++
++#include <atomic>
++
++namespace nanoarc {
++
++constexpr uint64_t k7zMiB = 1ull << 20;
++// What the decoder may hold beside the block: the archive's file list and its own state.
++constexpr uint64_t k7zBesideBlock = 64 * k7zMiB;
++// Left for the others: a shader compile takes up to 256 MiB (shade::memoryLimitMb), and a quarter of
++// what is free is for a game in the background and the files being written.
++constexpr uint64_t k7zLeaveFree = 256 * k7zMiB;
++// Taken however little is free, so that small archives always open. With what is beside the block, no
++// more than the file list alone may use.
++constexpr uint64_t k7zMinBlockCap = 64 * k7zMiB;
++constexpr uint64_t k7zMaxBlockCap = 4096 * k7zMiB;
++
++// The largest block taken with this much free (/proc/meminfo's MemAvailable in kB; -1 = not known, which
++// counts as little): 700 MiB give 205, 1 GiB gives 448, 2 GiB give 1216.
++constexpr uint64_t solidBlockCap(long memAvailableKb) {
++    const uint64_t avail = memAvailableKb > 0 ? (uint64_t)memAvailableKb << 10 : 0;
++    const uint64_t others = k7zLeaveFree + avail / 4 + k7zBesideBlock;
++    const uint64_t cap = avail > others ? avail - others : 0;
++    return cap < k7zMinBlockCap ? k7zMinBlockCap : cap > k7zMaxBlockCap ? k7zMaxBlockCap : cap;
++}
++
++// The same for one entry that is shown and not extracted (readEntry: a comic book manual's page). Its
++// caller has a limit of its own, made for small devices (nanomanual::kMaxBlockBytes, 128 MiB), so half of
++// what is free will do: such a manual opens from 256 MiB free.
++constexpr uint64_t readBlockCap(long memAvailableKb) {
++    const uint64_t half = memAvailableKb > 0 ? ((uint64_t)memAvailableKb << 10) / 2 : 0;
++    const uint64_t cap = solidBlockCap(memAvailableKb);
++    return half <= cap ? cap : half > k7zMaxBlockCap ? k7zMaxBlockCap : half;
++}
++
++// For the tests: MemAvailable and MemTotal in kB in place of the device's; -1 reads the device's.
++inline std::atomic<long>& testMemAvailableKb() {
++    static std::atomic<long> kb{-1};
++    return kb;
++}
++inline std::atomic<long>& testMemTotalKb() {
++    static std::atomic<long> kb{-1};
++    return kb;
++}
 +
 +}  // namespace nanoarc
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAtomicFile.h b/frameworks/base/cmds/gammaos-nano/NanoAtomicFile.h
@@ -49765,10 +49879,10 @@ index 00000000000..35546df00b7
 +}  // namespace nanoconfirm
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp b/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
-index 4e5b500403f..9c72d0f19f9 100644
+index 4e5b500403f..dd97ef1e3a3 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoControlCenter.cpp
-@@ -2,20 +2,34 @@
+@@ -2,22 +2,38 @@
  //
  // Shown on the BOTTOM panel of a dual-screen device (RG DS) while a SINGLE-SCREEN
  // (non-dual-stack) app is running fullscreen on the top panel, in nano overlay mode.
@@ -49809,8 +49923,12 @@ index 4e5b500403f..9c72d0f19f9 100644
 +#include "platform/seams/DeviceInfo.h"   // the GPU, temperature and battery readouts
  #include <cutils/properties.h>
  #include <sys/system_properties.h>
++// Exported by libc but declared only in its internal header, as in NanoMenu.cpp.
++extern "C" uint32_t __system_property_serial(const prop_info* __pi);
  #include <GLES2/gl2.h>
-@@ -26,11 +40,24 @@
+ #include <math.h>
+ #include <stdio.h>
+@@ -26,11 +42,24 @@
  #include <unistd.h>
  #include <time.h>
  #include <linux/input.h>
@@ -49835,7 +49953,7 @@ index 4e5b500403f..9c72d0f19f9 100644
  namespace android {
  
  // ---------------------------------------------------------------------------
-@@ -54,7 +81,6 @@ struct CcStat {
+@@ -54,7 +83,6 @@ struct CcStat {
      int   volCur = 0,  volMax = 15,  volMin = 0;   // master (STREAM_MUSIC = max of per-display when multi-volume on)
      int   volTop = 0,  volBot = 0;                 // per-display media volume (display 2 = top, display 0 = bottom)
      bool  multiVol = false;                        // persist.gammaos.audio.multivolume && !dualstack.active
@@ -49843,7 +49961,7 @@ index 4e5b500403f..9c72d0f19f9 100644
      int   hh = 0, mm = 0;
      bool  wifiOn = false;
      int64_t lastPollMs = 0;
-@@ -69,11 +95,44 @@ struct CcStat {
+@@ -69,11 +97,44 @@ struct CcStat {
      int   sVolTop = 0, sVolBot = 0;
      bool  sMultiVol = false;
      bool  sWifiOn = false;
@@ -49888,7 +50006,7 @@ index 4e5b500403f..9c72d0f19f9 100644
  int64_t nowMs() {
      struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
      return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
-@@ -88,38 +147,30 @@ int readIntFile(const char* path, int def) {
+@@ -88,38 +149,30 @@ int readIntFile(const char* path, int def) {
      return v;
  }
  
@@ -49941,7 +50059,7 @@ index 4e5b500403f..9c72d0f19f9 100644
          r = true;
      }
      return bottom ? sBot.c_str() : sTop.c_str();
-@@ -147,10 +198,8 @@ void ccReadCpu() {
+@@ -147,10 +200,8 @@ void ccReadCpu() {
                  unsigned long long tot = u + n + s + idle + io + irq + sirq + st;
                  unsigned long long idl = idle + io;
                  if (sCc.prevTotal && tot > sCc.prevTotal) {
@@ -49954,7 +50072,7 @@ index 4e5b500403f..9c72d0f19f9 100644
                  }
                  sCc.prevTotal = tot;
                  sCc.prevIdle = idl;
-@@ -160,46 +209,14 @@ void ccReadCpu() {
+@@ -160,46 +211,14 @@ void ccReadCpu() {
      }
  }
  
@@ -50008,7 +50126,7 @@ index 4e5b500403f..9c72d0f19f9 100644
  }
  
  void ccReadRam() {
-@@ -216,17 +233,14 @@ void ccReadRam() {
+@@ -216,17 +235,14 @@ void ccReadRam() {
      if (total > 0) { sCc.ramTotalMb = (int)(total / 1024); sCc.ramUsedMb = (int)((total - avail) / 1024); }
  }
  
@@ -50032,7 +50150,7 @@ index 4e5b500403f..9c72d0f19f9 100644
  }
  
  void ccReadBrightness() {
-@@ -239,51 +253,22 @@ void ccReadBrightness() {
+@@ -239,51 +255,22 @@ void ccReadBrightness() {
  // Runs on the detached worker thread. Writes ONLY the staging fields (sVol*); the render thread
  // publishes them to the live volCur/volMin/volMax under its slider guard.
  void ccReadVolume() {
@@ -50098,7 +50216,7 @@ index 4e5b500403f..9c72d0f19f9 100644
  }
  
  void ccReadClock() {
-@@ -292,15 +277,58 @@ void ccReadClock() {
+@@ -292,15 +279,58 @@ void ccReadClock() {
      if (localtime_r(&t, &lt)) { sCc.hh = lt.tm_hour; sCc.mm = lt.tm_min; }
  }
  
@@ -50163,7 +50281,7 @@ index 4e5b500403f..9c72d0f19f9 100644
  } // namespace
  
  void NanoMenu::pollControlCenterStats() {
-@@ -311,12 +339,13 @@ void NanoMenu::pollControlCenterStats() {
+@@ -311,12 +341,13 @@ void NanoMenu::pollControlCenterStats() {
      ccReadGpu();          // gpu% + freq (fast-moving) - kept at 500ms
      ccReadClock();        // trivial
      // Slow-moving values shown as integers / one decimal (temps, battery, watts, RAM, brightness):
@@ -50182,7 +50300,7 @@ index 4e5b500403f..9c72d0f19f9 100644
          ccReadRam();
          ccReadBattery();
          ccReadBrightness();
-@@ -342,15 +371,18 @@ void NanoMenu::pollControlCenterStats() {
+@@ -342,15 +373,18 @@ void NanoMenu::pollControlCenterStats() {
          sCc.lastVolMs = t;
      }
      // Publish staging -> live on the render thread (the sole writer of the live fields). Volume only
@@ -50204,7 +50322,7 @@ index 4e5b500403f..9c72d0f19f9 100644
      }
      sCc.primed = true;
  }
-@@ -360,6 +392,14 @@ void NanoMenu::pollControlCenterStats() {
+@@ -360,6 +394,14 @@ void NanoMenu::pollControlCenterStats() {
  // BOTH the render and the touch hit-test so a tap always matches what is drawn.
  // ---------------------------------------------------------------------------
  namespace {
@@ -50219,7 +50337,7 @@ index 4e5b500403f..9c72d0f19f9 100644
  constexpr float CC_TX0 = 180, CC_TY0 = 58, CC_TW = 106, CC_TH = 70, CC_GX = 114, CC_GY = 82;
  inline void ccTileXY(int i, float& x, float& y) { x = CC_TX0 + (i % 4) * CC_GX; y = CC_TY0 + (i / 4) * CC_GY; }
  enum { A_SLEEP, A_PERF, A_SPLITBRI, A_SHADER, A_EQ, A_MOUSE, A_SHOT, A_WIFI };
-@@ -379,14 +419,36 @@ int ccActState(int act, bool sleeping) {
+@@ -379,14 +421,36 @@ int ccActState(int act, bool sleeping) {
                           if (!strcmp(v, "powersave")) return 1;
                           if (!strcmp(v, "max"))       return 2;
                           return 0;
@@ -50258,7 +50376,7 @@ index 4e5b500403f..9c72d0f19f9 100644
  } // namespace
  
  // ---------------------------------------------------------------------------
-@@ -440,14 +502,7 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -440,14 +504,7 @@ void NanoMenu::renderCcPass(int pass) {
          drawText(s, X(x), Y(topY), TS(px), 0.95f, 0.97f, 1.0f, 1.0f);
      };
      // section header: tiny dim letter-spaced caps
@@ -50274,7 +50392,7 @@ index 4e5b500403f..9c72d0f19f9 100644
  
      // ---- card: single flat rounded body. The thin top-edge highlight pass was dropped to halve
      // ---- the rounded-rect (SDF) draws per card and keep GPU load minimal. ----
-@@ -609,7 +664,7 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -609,7 +666,7 @@ void NanoMenu::renderCcPass(int pass) {
      if (dy) {
          snprintf(buf, sizeof(buf), "%02d:%02d", sCc.hh, sCc.mm);
          textR(buf, 632, 6, 15.0f, 0.92f, 0.94f, 1.0f, 1.0f);
@@ -50283,7 +50401,7 @@ index 4e5b500403f..9c72d0f19f9 100644
          textR(buf, 570, 8, 12.0f, 0.6f, 0.66f, 0.8f, 1.0f);
      }
  
-@@ -628,6 +683,7 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -628,6 +685,7 @@ void NanoMenu::renderCcPass(int pass) {
              float x = px[i] - sw*0.5f;
              if (st) drawRoundedRect(X(x), Y(sy), S(sw), S(sh), S(sw*0.5f), 0.16f, 0.17f, 0.21f, 1.0f);  // track
              if (dy) {
@@ -50291,7 +50409,7 @@ index 4e5b500403f..9c72d0f19f9 100644
                  float fh = sh * frac[i]; if (fh < sw) fh = (frac[i] > 0.01f) ? sw : 0;
                  if (fh > 0) drawRoundedRect(X(x), Y(sy + sh - fh), S(sw), S(fh), S(sw*0.5f), 0.85f, 0.90f, 1.0f, 1.0f);
              }
-@@ -636,8 +692,8 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -636,8 +694,8 @@ void NanoMenu::renderCcPass(int pass) {
          if (st) {
              icoSun(px[0], 200, 8, 0.7f, 0.75f, 0.85f, 1.0f);
              icoSun(px[1], 200, 6.5f, 0.55f, 0.6f, 0.72f, 1.0f);
@@ -50302,7 +50420,7 @@ index 4e5b500403f..9c72d0f19f9 100644
          }
      }
  
-@@ -651,6 +707,7 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -651,6 +709,7 @@ void NanoMenu::renderCcPass(int pass) {
          bool closeTile = !mCcBottomApp.empty();
          for (int i = 0; i < 8; i++) {
              const CcTileDef& t = CC_TILE[i];
@@ -50310,7 +50428,7 @@ index 4e5b500403f..9c72d0f19f9 100644
              int st = ccActState(t.act, mCcSleeping);   // 0 off, 1 on / perf=powersave, 2 perf=max
              bool isClose = (t.act == A_SHOT && closeTile);
              bool on = st > 0 || isClose;
-@@ -676,7 +733,7 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -676,7 +735,7 @@ void NanoMenu::renderCcPass(int pass) {
              const char* lbl = t.label;
              if (t.act == A_PERF)   lbl = (st == 2) ? "Max" : (st == 1) ? "Powersave" : "Stock";
              else if (isClose)      lbl = "Close App";
@@ -50319,7 +50437,7 @@ index 4e5b500403f..9c72d0f19f9 100644
          }
      }
  
-@@ -709,9 +766,9 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -709,9 +768,9 @@ void NanoMenu::renderCcPass(int pass) {
              icoSpeaker(px[0], 392, 9,   0.7f, 0.75f, 0.85f, 1.0f);
              icoSpeaker(px[1], 392, 7.5f, 0.7f, 0.75f, 0.85f, 1.0f);
              icoSpeaker(px[2], 392, 7.5f, 0.7f, 0.75f, 0.85f, 1.0f);
@@ -50332,7 +50450,7 @@ index 4e5b500403f..9c72d0f19f9 100644
          }
      }
  
-@@ -763,7 +820,7 @@ void NanoMenu::renderCcPass(int pass) {
+@@ -763,7 +822,7 @@ void NanoMenu::renderCcPass(int pass) {
              // The label sits on the bottom of the ring. In the arc's own colour it vanished once
              // the arc passed the half-way mark (reported), and baked into the static layer it was
              // painted over by the dynamic arc, so it is white and drawn after the arc every frame.
@@ -50341,7 +50459,7 @@ index 4e5b500403f..9c72d0f19f9 100644
          }
      }
  
-@@ -786,18 +843,38 @@ NanoMenu::CcStaticSig NanoMenu::ccStaticSignature() const {
+@@ -786,18 +845,38 @@ NanoMenu::CcStaticSig NanoMenu::ccStaticSignature() const {
      s.h = mHeight;
      for (int i = 0; i < 8; i++)
          s.tile[i] = (uint8_t)ccActState(CC_TILE[i].act, mCcSleeping);
@@ -50380,7 +50498,7 @@ index 4e5b500403f..9c72d0f19f9 100644
  void NanoMenu::ccEnsureStaticCache() {
      CcStaticSig sig = ccStaticSignature();
      if (mCcStaticValid && mCcStaticFbo && mCcStaticTex && mCcStaticSig == sig) return;
-@@ -857,9 +934,15 @@ void NanoMenu::ccEnsureAppList() {
+@@ -857,9 +936,15 @@ void NanoMenu::ccEnsureAppList() {
      if (!mAppsLoaded || gen != sLastGen) {
          loadInstalledApps();     // fills mAppEntries (pkg + label) from /data/system/packages.list + labels.txt
          sLastGen = gen;
@@ -50396,7 +50514,7 @@ index 4e5b500403f..9c72d0f19f9 100644
  // Page 1: the app-launcher grid. Real APK icons come from /data/system/nano_app_icons/<pkg>.png (written by
  // SystemServer), loaded once per package into the shared mPs3AppIcons cache. Drawn immediate (not in the static
  // cache) - it is icons + labels, cheap at 20fps, and only visible on page 1 / during a slide. mCcPassXoff (set
-@@ -881,12 +964,10 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
+@@ -881,12 +966,10 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
      drawQuad(X(0), Y(0), S(DW), S(DH), 0.015f, 0.017f, 0.028f, 1.0f);   // page background (opaque during slide)
  
      // header (tiny dim letter-spaced caps, matching the dashboard)
@@ -50411,7 +50529,7 @@ index 4e5b500403f..9c72d0f19f9 100644
      const float cellW = 128.0f, rowH = 104.0f, iconSz = 56.0f, gridTop = 54.0f;
      int n = (int)mAppEntries.size();
      for (int i = 0; i < n; i++) {
-@@ -901,25 +982,43 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
+@@ -901,25 +984,43 @@ void NanoMenu::renderCcApps(bool /*st*/, bool /*dy*/) {
          GLuint tex = 0;
          auto it = mPs3AppIcons.find(pkg);
          if (it != mPs3AppIcons.end()) tex = it->second;
@@ -50459,7 +50577,7 @@ index 4e5b500403f..9c72d0f19f9 100644
      const float cellW = 128.0f, rowH = 104.0f, gridTop = 54.0f;
      int n = (int)mAppEntries.size();
      for (int i = 0; i < n; i++) {
-@@ -938,9 +1037,8 @@ int NanoMenu::ccAppAt(float px, float py) {
+@@ -938,9 +1039,8 @@ int NanoMenu::ccAppAt(float px, float py) {
  //   persist.gammaos.nano.cc.doubletapwake (bool)   - require TWO taps to wake the
  //       bottom screen, so brushing it while using the top-screen app does not wake it.
  //   persist.gammaos.nano.cc.sleeptimeout  (int ms) - idle auto-sleep delay, 0 = Never.
@@ -50471,7 +50589,7 @@ index 4e5b500403f..9c72d0f19f9 100644
  static const int   kCcSettingsRows = 2;
  
  // Row rect in the 640x480 design space, shared by the render and the hit-test so
-@@ -963,9 +1061,7 @@ void NanoMenu::renderCcSettings() {
+@@ -963,9 +1063,7 @@ void NanoMenu::renderCcSettings() {
      drawQuad(X(0), Y(0), S(DW), S(DH), 0.015f, 0.017f, 0.028f, 1.0f);   // page background (opaque during slide)
  
      // header (tiny dim letter-spaced caps, matching the dashboard and app grid)
@@ -50482,7 +50600,7 @@ index 4e5b500403f..9c72d0f19f9 100644
  
      const bool dtw = property_get_bool("persist.gammaos.nano.cc.doubletapwake", false);
      const int  tms = property_get_int32("persist.gammaos.nano.cc.sleeptimeout", 30000);
-@@ -976,14 +1072,14 @@ void NanoMenu::renderCcSettings() {
+@@ -976,14 +1074,14 @@ void NanoMenu::renderCcSettings() {
  
          const char* label; const char* desc; std::string valTxt; bool on;
          if (i == 0) {
@@ -50504,7 +50622,7 @@ index 4e5b500403f..9c72d0f19f9 100644
              on = (tms > 0);
          }
  
-@@ -1001,7 +1097,7 @@ void NanoMenu::renderCcSettings() {
+@@ -1001,7 +1099,7 @@ void NanoMenu::renderCcSettings() {
      }
  
      // footer hint
@@ -50513,7 +50631,7 @@ index 4e5b500403f..9c72d0f19f9 100644
        drawText(h, X(320) - measureText(h, sc) * 0.5f, Y(DH - 34.0f), sc, 0.44f, 0.49f, 0.60f, 1.0f); }
  }
  
-@@ -1016,21 +1112,27 @@ void NanoMenu::ccOnSettingsTap(float px, float py) {
+@@ -1016,21 +1114,27 @@ void NanoMenu::ccOnSettingsTap(float px, float py) {
              property_set("persist.gammaos.nano.cc.doubletapwake", dtw ? "0" : "1");
          } else {
              int tms = property_get_int32("persist.gammaos.nano.cc.sleeptimeout", 30000);
@@ -50545,7 +50663,7 @@ index 4e5b500403f..9c72d0f19f9 100644
      if (dualstackHas(pkg)) {
          // Dual-stack app: it spans BOTH panels (the framework DualStackController drives it because the
          // package is in persist.gammaos.dualstack.pkgs and dual-stack is enabled). Unlike a single-panel
-@@ -1043,24 +1145,29 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1043,24 +1147,29 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
          property_set("sys.gammaos.dualstack.enabled", "true");  // ensure dual-stack is on (default already is)
          char topApp[PROPERTY_VALUE_MAX] = {};
          property_get("sys.gammaos.nano.launch_app", topApp, "");
@@ -50584,7 +50702,7 @@ index 4e5b500403f..9c72d0f19f9 100644
          return;
      }
      // Current foreground is a DUAL-STACK app (it spans BOTH panels: DualStackController has forced
-@@ -1086,13 +1193,16 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1086,13 +1195,16 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
      {
          char curTop[PROPERTY_VALUE_MAX] = {};
          property_get("sys.gammaos.nano.launch_app", curTop, "");
@@ -50604,7 +50722,7 @@ index 4e5b500403f..9c72d0f19f9 100644
              property_set("sys.gammaos.nano.app_launched", "1");
              property_set("sys.gammaos.nano.cc.bottomapp", "");
              property_set("sys.gammaos.nano.drop_input", "0");   // let touch reach the new top app + the CC's bottom digitizer
-@@ -1100,22 +1210,16 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1100,22 +1212,16 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
              (void)ccPollTopTapDown();      // flush the top digitizer's backlog so a stale touch does not bounce focus
              mCcPage = 0;                   // when the CC settles it shows the dashboard, not the app grid
              NanoMenu* self = this;
@@ -50631,7 +50749,7 @@ index 4e5b500403f..9c72d0f19f9 100644
              return;
          }
      }
-@@ -1123,9 +1227,12 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1123,9 +1229,12 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
      mCcForceVisible = false;   // launching an app dismisses the KEY_ALL_APPLICATIONS overlay (app owns bottom)
      std::string prev = mCcBottomApp;
      mCcBottomApp = pkg;
@@ -50647,7 +50765,7 @@ index 4e5b500403f..9c72d0f19f9 100644
      mCcBottomWatchMs = nowMs() + 2500;   // grace: first poll lands ~1s later (launch+3.5s), after the app is up
      property_set("sys.gammaos.nano.cc.bottomapp", pkg.c_str());
      // Let InputDispatcher deliver motion to the apps again: with the CC hidden, the bottom digitizer
-@@ -1136,14 +1243,8 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
+@@ -1136,14 +1245,8 @@ void NanoMenu::ccLaunchBottomApp(const std::string& pkg) {
      (void)ccPollTopTapDown();   // flush the top digitizer's backlog so a stale touch does not bounce focus up
      mCcPage = 0;   // when the CC returns it shows the dashboard, not the app grid
  
@@ -50664,7 +50782,7 @@ index 4e5b500403f..9c72d0f19f9 100644
  }
  
  // Detached ~1s poll: is the launched bottom app still present (a visible task OR the resumed activity on
-@@ -1173,21 +1274,18 @@ void NanoMenu::ccPollBottomAppExit() {
+@@ -1173,21 +1276,18 @@ void NanoMenu::ccPollBottomAppExit() {
      uint32_t gen = mCcBottomGen.load(std::memory_order_acquire);
      NanoMenu* self = this;
      std::thread([self, pkg, gen]{
@@ -50696,7 +50814,7 @@ index 4e5b500403f..9c72d0f19f9 100644
              }
          }
          self->mCcBottomPollBusy.store(false, std::memory_order_release);
-@@ -1201,24 +1299,23 @@ void NanoMenu::ccPollBottomAppExit() {
+@@ -1201,24 +1301,31 @@ void NanoMenu::ccPollBottomAppExit() {
  // without this the app would run orphaned and drop_input would stay stuck at 0, killing CC touch for the
  // next session). Render-thread only.
  void NanoMenu::ccEndBottomApp(bool stopApp) {
@@ -50726,10 +50844,18 @@ index 4e5b500403f..9c72d0f19f9 100644
      // and start the returning CC from a clean touch state so no stale edge fires a tile/slider back.
      ccDrainBottomTouch();
 -    mCcTouchDownRaw = false; mCcTouchWas = false; mCcHeldSlider = -1;
++}
++
++void NanoMenu::ccCloseBottomApp() {
++    if (mCcBottomApp.empty()) return;
++    char mainApp[PROPERTY_VALUE_MAX] = {};
++    property_get("sys.gammaos.nano.launch_app", mainApp, "");
++    ccEndBottomApp(nanocc::stopsBottomApp(mCcBottomApp, mainApp,
++                                          property_get_bool("sys.gammaos.nano.app_launched", false)));
  }
  
  // Read and DISCARD everything pending on the bottom digitizer while a bottom app owns the panel. The
-@@ -1226,30 +1323,42 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
+@@ -1226,30 +1333,42 @@ void NanoMenu::ccEndBottomApp(bool stopApp) {
  // fd has its own kernel buffer) would accumulate for the whole session and replay through ccTouchFrame
  // on CC return, firing a spurious tap/slider from a long-stale position. Non-blocking; drains to empty.
  bool NanoMenu::ccDrainBottomTouch() {
@@ -50782,7 +50908,7 @@ index 4e5b500403f..9c72d0f19f9 100644
      if (tfd < 0) return false;
      bool down = false;
      struct input_event ev;
-@@ -1257,10 +1366,12 @@ bool NanoMenu::ccPollTopTapDown() {
+@@ -1257,10 +1376,12 @@ bool NanoMenu::ccPollTopTapDown() {
          if ((ev.type == EV_KEY && ev.code == BTN_TOUCH && ev.value == 1) ||
              (ev.type == EV_ABS && ev.code == ABS_MT_TRACKING_ID && ev.value >= 0)) down = true;
      }
@@ -50796,7 +50922,7 @@ index 4e5b500403f..9c72d0f19f9 100644
  // and report whether KEY_ALL_APPLICATIONS was pressed this poll. The park loop toggles mCcForceVisible on a
  // down-edge to summon/dismiss the Control Center over any running app (a dual-stack app or a grid-launched
  // bottom app). nano holds its own un-grabbed fd, so this peek does not steal the key from the framework -
-@@ -1268,14 +1379,25 @@ bool NanoMenu::ccPollTopTapDown() {
+@@ -1268,14 +1389,25 @@ bool NanoMenu::ccPollTopTapDown() {
  // drains the fd to empty each call so a session-long backlog cannot replay a stale press.
  bool NanoMenu::ccPollAllAppsKey() {
      char dev[PROPERTY_VALUE_MAX] = {};
@@ -50823,7 +50949,7 @@ index 4e5b500403f..9c72d0f19f9 100644
          if (ev.type == EV_KEY && ev.code == kAllApps && ev.value == 1) pressed = true;
      }
      return pressed;
-@@ -1362,20 +1484,14 @@ void NanoMenu::drawFocusRing(float t01) {
+@@ -1362,20 +1494,14 @@ void NanoMenu::drawFocusRing(float t01) {
  // ---------------------------------------------------------------------------
  namespace {
  // writeSysfsInt is an existing NanoMenu member (NanoMenuSystem.cpp) - reused for backlight writes.
@@ -50848,7 +50974,7 @@ index 4e5b500403f..9c72d0f19f9 100644
      if (bfd < 0) return;
      // The digitizer's raw range differs per device (RG DS 640x480, RG DS Plus 1024x768):
      // read it from the device once instead of assuming the RG DS range.
-@@ -1385,22 +1501,44 @@ void NanoMenu::ccPollTouch() {
+@@ -1385,22 +1511,44 @@ void NanoMenu::ccPollTouch() {
          bool oky = ioctl(bfd, EVIOCGABS(ABS_MT_POSITION_Y), &ay) == 0 && ay.maximum > ay.minimum;
          if (!okx) okx = ioctl(bfd, EVIOCGABS(ABS_X), &ax) == 0 && ax.maximum > ax.minimum;
          if (!oky) oky = ioctl(bfd, EVIOCGABS(ABS_Y), &ay) == 0 && ay.maximum > ay.minimum;
@@ -50901,7 +51027,7 @@ index 4e5b500403f..9c72d0f19f9 100644
          }
      }
  }
-@@ -1448,34 +1586,39 @@ void NanoMenu::ccTouchFrame() {
+@@ -1448,34 +1596,39 @@ void NanoMenu::ccTouchFrame() {
              if (wake) { mCcSleeping = false; mCcSleepDir = +1; }
          } else {
              sWokeThisTouch = false;
@@ -50950,7 +51076,7 @@ index 4e5b500403f..9c72d0f19f9 100644
          }
          // Flush the final volume the finger ended on (the drag debounced the intermediate writes).
          // Sliders: 2 = Master, 3 = Top screen, 4 = Bottom screen. When multi-volume is on, all volume
-@@ -1489,30 +1632,28 @@ void NanoMenu::ccTouchFrame() {
+@@ -1489,30 +1642,28 @@ void NanoMenu::ccTouchFrame() {
          // backlight node ccApplySlider writes is VOLATILE: on wake the display framework re-applies the
          // stored brightness and clobbers it. In unified mode both panels follow system screen_brightness
          // (verified 1:1 on this panel); in split mode the top panel (slot d1) is driven+persisted through
@@ -50992,7 +51118,7 @@ index 4e5b500403f..9c72d0f19f9 100644
          }
          mCcHeldSlider = -1;
          sWokeThisTouch = false;
-@@ -1525,6 +1666,7 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1525,6 +1676,7 @@ void NanoMenu::ccOnTap(float px, float py) {
      for (int i = 0; i < 8; i++) {
          float x, y; ccTileXY(i, x, y);
          if (px >= x && px <= x + CC_TW && py >= y && py <= y + CC_TH) {
@@ -51000,7 +51126,7 @@ index 4e5b500403f..9c72d0f19f9 100644
              switch (CC_TILE[i].act) {
                  case A_SLEEP: {
                      if (!mCcSleeping && mCcSleepDir >= 0) {
-@@ -1545,12 +1687,13 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1545,12 +1697,13 @@ void NanoMenu::ccOnTap(float px, float py) {
                      break;
                  }
                  case A_SPLITBRI: {
@@ -51016,7 +51142,7 @@ index 4e5b500403f..9c72d0f19f9 100644
                      property_set("persist.gammaos.shader.enable", on ? "0" : "1");
                      break;
                  }
-@@ -1580,21 +1723,35 @@ void NanoMenu::ccOnTap(float px, float py) {
+@@ -1580,21 +1733,35 @@ void NanoMenu::ccOnTap(float px, float py) {
                          mCcActiveSeeded = false;     // re-seed the idle timer so the returning CC does not auto-sleep
                      } else {
                          // Capture the CONTENT panel (the launched app on the other screen), NOT the
@@ -51064,7 +51190,7 @@ index 4e5b500403f..9c72d0f19f9 100644
              }
              return;
          }
-@@ -1607,7 +1764,7 @@ int NanoMenu::ccSliderAt(float px, float py) {
+@@ -1607,7 +1774,7 @@ int NanoMenu::ccSliderAt(float px, float py) {
      // Brightness sliders (LEFT card): 0 = top screen, 1 = bottom screen.
      { const float sy = 66, sh = 120; const float sx[2] = { 50, 100 };
        for (int i = 0; i < 2; i++)
@@ -51073,7 +51199,7 @@ index 4e5b500403f..9c72d0f19f9 100644
      // Volume sliders (VOLUME card): 2 = master, 3 = top screen, 4 = bottom screen. Top/bottom are only
      // grabbable when multi-volume is enabled (otherwise there is one system volume, driven by master).
      { const float sy = 282, sh = 100; const float sx[3] = { 48, 113, 178 };
-@@ -1618,28 +1775,24 @@ int NanoMenu::ccSliderAt(float px, float py) {
+@@ -1618,28 +1785,24 @@ int NanoMenu::ccSliderAt(float px, float py) {
      return -1;
  }
  
@@ -51110,7 +51236,7 @@ index 4e5b500403f..9c72d0f19f9 100644
      mCcMapLastBot = bot; mCcMapLastTop = top; mCcMapLastSetMs = nowMs();
  }
  
-@@ -1652,10 +1805,10 @@ void NanoMenu::ccApplySlider(int i, float py) {
+@@ -1652,10 +1815,10 @@ void NanoMenu::ccApplySlider(int i, float py) {
          const float sy = 66, sh = 120;
          float frac = 1.0f - (py - sy) / sh; if (frac < 0) frac = 0; if (frac > 1) frac = 1;
          if (i == 0) {
@@ -51123,7 +51249,7 @@ index 4e5b500403f..9c72d0f19f9 100644
              if (v != sCc.briBot) { writeSysfsInt(ccBlBri(true), v); sCc.briBot = v; mCcSleepFromBri = v; }
          }
          return;
-@@ -1686,8 +1839,9 @@ void NanoMenu::ccApplySlider(int i, float py) {
+@@ -1686,8 +1849,9 @@ void NanoMenu::ccApplySlider(int i, float py) {
  // to restore on wake (never a value that is already effectively off).
  void NanoMenu::ccBeginSleep() {
      if (mCcSleeping || mCcSleepDir < 0) return;        // already sleeping / dimming
@@ -51135,7 +51261,7 @@ index 4e5b500403f..9c72d0f19f9 100644
      mCcSleeping = true; mCcSleepDir = -1;              // graceful fade to off
  }
  
-@@ -1700,7 +1854,7 @@ void NanoMenu::ccRestoreBacklightIfSlept() {
+@@ -1700,7 +1864,7 @@ void NanoMenu::ccRestoreBacklightIfSlept() {
      // "awake, nothing to restore" or teardown during the 0.6s wake would leave the panel dimmed.
      if (!mCcSleeping && mCcSleepDir == 0 && mCcSleepRamp >= 1.0f) return;
      int restore = mCcSleepFromBri;
@@ -51144,12 +51270,48 @@ index 4e5b500403f..9c72d0f19f9 100644
      writeSysfsInt(ccBlBri(true), restore);
      mCcSleeping = false; mCcSleepDir = 0; mCcSleepRamp = 1.0f;
  }
-@@ -1724,10 +1878,14 @@ void NanoMenu::ccUpdateSleep() {
+@@ -1716,6 +1880,33 @@ void NanoMenu::ccUpdateSleep() {
+     writeSysfsInt(ccBlBri(true), target);
+ }
+ 
++// The switch (Settings > Thimsy Toolbox > Control Centre), read live: the home's Settings and the Quick
++// Menu's are two processes, and either may turn it. Its serial tells a change without a read by name.
++static bool ccSwitchOn() {
++    static const prop_info* sOnPi = nullptr;
++    static uint32_t sOnSerial = 0;
++    static bool sOnRead = false, sOn = false;
++    if (!sOnPi) sOnPi = __system_property_find("persist.gammaos.nano.ps3xmb.controlcenter");
++    if (!sOnPi) return false;   // never set: off
++    const uint32_t serial = __system_property_serial(sOnPi);
++    if (!sOnRead || serial != sOnSerial) {
++        sOnRead = true;
++        sOnSerial = serial;
++        sOn = property_get_bool("persist.gammaos.nano.ps3xmb.controlcenter", false);
++    }
++    return sOn;
++}
++
++// The overlay is up, over a game or as the home, where the parked loop's end of the Control Center does not
++// run. Switched off here, the app opened from it is closed now: left for later, it would be closed once
++// the next game is in front, and that may be the same app.
++void NanoMenu::ccSwitchedOffTick() {
++    if (mCcBottomApp.empty() || ccSwitchOn()) return;
++    const bool dropped = property_get_bool("sys.gammaos.nano.drop_input", false);
++    ccCloseBottomApp();
++    if (!dropped) property_set("sys.gammaos.nano.drop_input", "0");   // the menu that is up decides it
++}
++
+ // The control center shows while: the feature prop is on, this is the resident overlay instance,
+ // the overlay menu is NOT up (that takes the whole screen), an app IS launched, the device is
+ // dual-screen, and the launched app is NOT a dual-stack app (those already use the bottom panel
+@@ -1723,11 +1914,15 @@ void NanoMenu::ccUpdateSleep() {
+ // the overlay is up (show_overlay=1), which the show_overlay gate below already excludes, so the
  // bottom panel is free for the dashboard during app play in either theme.
  bool NanoMenu::controlCenterActive() {
-     if (!mControlCenterEnabled) return false;
-+    if (!nanoplat::get().has(nanoplat::Cap::ControlCenter)) return false;   // CU-DUAL-PANEL-3
+-    if (!mControlCenterEnabled) return false;
      if (!mOverlayMode) return false;
++    if (!ccSwitchOn()) return false;
++    if (!nanoplat::get().has(nanoplat::Cap::ControlCenter)) return false;   // CU-DUAL-PANEL-3
      if (property_get_bool("sys.gammaos.nano.show_overlay", false)) return false;
      if (!property_get_bool("sys.gammaos.nano.app_launched", false)) return false;
      if (!hasSecondaryDisplay()) return false;
@@ -51161,10 +51323,10 @@ index 4e5b500403f..9c72d0f19f9 100644
      // that reason; a grid-launched bottom app is handled in the park loop (the CC renders over it).
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoControlCenterRules.h b/frameworks/base/cmds/gammaos-nano/NanoControlCenterRules.h
 new file mode 100644
-index 00000000000..bff449aa838
+index 00000000000..32aba31805b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoControlCenterRules.h
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,67 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -51185,6 +51347,7 @@ index 00000000000..bff449aa838
 +#pragma once
 +
 +#include <algorithm>
++#include <string>
 +
 +namespace android {
 +namespace nanocc {
@@ -51220,6 +51383,13 @@ index 00000000000..bff449aa838
 +    for (int i = 0; i < kTimeouts; i++)
 +        if (kTimeoutMs[i] == ms) return kTimeoutMs[(i + 1) % kTimeouts];
 +    return kTimeoutMs[0];
++}
++
++// Whether the app opened on the bottom screen is stopped when the Control Center ends: not when it is the
++// main app by now (sys.gammaos.nano.launch_app, while app_launched), as a game started in the same
++// emulator from the home is.
++inline bool stopsBottomApp(const std::string& bottomApp, const std::string& mainApp, bool appLaunched) {
++    return !(appLaunched && bottomApp == mainApp);
 +}
 +
 +}  // namespace nanocc
@@ -58365,188 +58535,6 @@ index 00000000000..fa25299fa96
 +    for (const auto& f : r.written) ALOGI("ds layouts: wrote %s", f.c_str());
 +    for (const auto& n : r.notes) ALOGW("ds layouts: %s", n.c_str());
 +}
-+
-+}  // namespace nanodsl
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoDsLayoutApply.h b/frameworks/base/cmds/gammaos-nano/NanoDsLayoutApply.h
-new file mode 100644
-index 00000000000..f804b7ad56c
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoDsLayoutApply.h
-@@ -0,0 +1,38 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// The DS and 3DS screen profiles (NanoDsLayout.h) on the device. The places (the displays, the apps'
-+// versions and folders, how files are written) are the platform's: nanoseam::dsLayoutPlaces
-+// (platform/seams/EmulatorPaths.h; on the firmware SurfaceFlinger's displays, WatermelonDS's and
-+// SeedlessDS's versionCode, Azahar's user folder, the files as root writes them; on Linux SeedlessDS
-+// alone, parity-17). Called just
-+// before WatermelonDS, SeedlessDS or Azahar starts, after NanoEmuSync's copy from the card
-+// (NanoMenu::emuSettingsSyncLaunch), so the next sync takes Nano's result to the card rather than an
-+// old card copy undoing it.
-+#pragma once
-+
-+#include <string>
-+
-+namespace android {
-+namespace nanodsl {
-+
-+// Writes the chosen screen profile into the app's settings when pkg is one of the three apps (the
-+// game it starts: sys.gammaos.nano.launch_game). Under the RetroArch config lock (provisioning's),
-+// waited for at most nanohotkeys::kLaunchLockWaitMs; never while the app has a process. Logs "ds layouts: N ms".
-+void beforeLaunch(const std::string& pkg);
-+
-+}  // namespace nanodsl
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoDsLayoutIo.cpp b/frameworks/base/cmds/gammaos-nano/NanoDsLayoutIo.cpp
-new file mode 100644
-index 00000000000..52090203ecb
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoDsLayoutIo.cpp
-@@ -0,0 +1,88 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+#include "NanoDsLayoutIo.h"
-+
-+#include <errno.h>
-+#include <fcntl.h>
-+#include <sys/stat.h>
-+#include <unistd.h>
-+
-+#include <vector>
-+
-+#include "NanoRaConfig.h"
-+
-+namespace android {
-+namespace nanodsl {
-+
-+bool readFile(const std::string& path, std::string* out) {
-+    const int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
-+    if (fd < 0) return false;
-+    struct stat st;
-+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > (16 << 20)) {
-+        close(fd);
-+        return false;
-+    }
-+    out->clear();
-+    char buf[16384];
-+    ssize_t n;
-+    while ((n = read(fd, buf, sizeof buf)) > 0) out->append(buf, (size_t)n);
-+    close(fd);
-+    return n == 0;
-+}
-+
-+namespace {
-+
-+int mkdirsLike(const std::string& path) {
-+    std::vector<std::string> todo;
-+    std::string p = path;
-+    struct stat st;
-+    while (!p.empty() && lstat(p.c_str(), &st) != 0) {
-+        todo.push_back(p);
-+        const size_t slash = p.find_last_of('/');
-+        if (slash == std::string::npos) return EINVAL;
-+        p = p.substr(0, slash);
-+    }
-+    for (auto it = todo.rbegin(); it != todo.rend(); ++it)
-+        if (const int err = nanora::raMakeDirLike(*it)) return err;
-+    return 0;
-+}
-+
-+}  // namespace
-+
-+Io fileIo(const std::string& root) {
-+    Io io;
-+    io.read = [root](const std::string& path, std::string* out) { return readFile(root + path, out); };
-+    io.write = [root](const std::string& path, const std::string& text) {
-+        return nanora::raEditFile(root + path, [&](std::string* t) {
-+            if (*t == text) return false;
-+            *t = text;
-+            return true;
-+        });
-+    };
-+    io.create = [root](const std::string& path, const std::string& text) {
-+        return nanora::raReplaceFile(root + path, text, [](bool, const std::string&) { return true; });
-+    };
-+    io.isDir = [root](const std::string& path) {
-+        struct stat st;
-+        return stat((root + path).c_str(), &st) == 0 && S_ISDIR(st.st_mode);
-+    };
-+    io.mkdirs = [root](const std::string& path) { return mkdirsLike(root + path); };
-+    return io;
-+}
-+
-+}  // namespace nanodsl
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoDsLayoutIo.h b/frameworks/base/cmds/gammaos-nano/NanoDsLayoutIo.h
-new file mode 100644
-index 00000000000..3406fa6c45e
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoDsLayoutIo.h
-@@ -0,0 +1,38 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// The DS screen layout step's files (NanoDsLayout.h's Io), the same on every platform that has them: a
-+// read takes a regular file of at most 16 MiB and follows no link in its place; writes go through
-+// NanoRaConfig.h's raEditFile, raReplaceFile and raMakeDirLike (no link followed, a temporary renamed
-+// over, owner and mode kept, a new file or folder its parent's owner). What differs is the platform's:
-+// the firmware adds its relabel step.
-+
-+#pragma once
-+
-+#include <string>
-+
-+#include "NanoDsLayout.h"
-+
-+namespace android {
-+namespace nanodsl {
-+
-+bool readFile(const std::string& path, std::string* out);
-+
-+// Every path under `root` ("" on a device). relabel is left unset.
-+Io fileIo(const std::string& root = std::string());
 +
 +}  // namespace nanodsl
 +}  // namespace android

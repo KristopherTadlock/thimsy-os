@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..1029138b98a 100644
+index cfdda019e0b..e32c5fa1b6c 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -1,4 +1,8 @@
@@ -1060,7 +1060,7 @@ index cfdda019e0b..1029138b98a 100644
   "This Device": "本设备",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服务。",
   "Transferred": "已传输",
-@@ -1836,82 +1750,2109 @@
+@@ -1836,82 +1750,2113 @@
   "{1} devices": "{1} 台设备",
   "{1}, {2} files": "{1}，{2} 个文件",
   "Choose a folder on internal storage or on an SD card.": "请选择内部存储或 SD 卡上的文件夹。",
@@ -1420,6 +1420,7 @@ index cfdda019e0b..1029138b98a 100644
 + "Connecting to Wi-Fi...": "正在连接Wi-Fi...",
 + "Content Settings": "内容设置",
 + "Continuing in %d s": "%d秒后继续",
++ "Control Centre": "控制中心",
 + "Control Centre Double Tap": "控制中心双击",
 + "Control Centre Timeout": "控制中心超时",
 + "Controller Bindings": "控制器按键绑定",
@@ -1511,6 +1512,7 @@ index cfdda019e0b..1029138b98a 100644
 + "Dual Screen": "双屏",
 + "Dual-Screen App": "双屏应用",
 + "Dual-screen devices only (e.g. the RG DS): how long the Control Centre bottom screen stays lit with no touch before it dims off.": "仅限双屏设备(如RG DS)：控制中心下屏在无触摸后保持亮起多久才熄灭。",
++ "Dual-screen devices only (e.g. the RG DS): while a game or app uses the top screen, shows a touch panel with brightness, volume and system load on the bottom screen. Turning it off also closes an app opened from that panel.": "仅限双屏设备(如RG DS)：当游戏或应用使用上屏时，在下屏显示包含亮度、音量和系统负载的触控面板。关闭后，从该面板打开的应用也会关闭。",
 + "Dual-screen devices only (e.g. the RG DS): require a double tap to wake the Control Centre bottom screen, so an accidental touch while using the top screen does not wake it.": "仅限双屏设备(如RG DS)：需双击才能唤醒控制中心下屏，以免使用上屏时误触将其唤醒。",
 + "Dust": "尘埃",
 + "Dutch": "荷兰语",
@@ -2150,6 +2152,7 @@ index cfdda019e0b..1029138b98a 100644
 + "THIS MANUAL HAS NO PAGES": "此说明书没有页面",
 + "THIS MANUAL IS PASSWORD PROTECTED": "此说明书受密码保护",
 + "THIS PAGE CAN'T BE SHOWN": "无法显示此页面",
++ "THIS PAGE NEEDS MORE FREE MEMORY. CLOSE GAMES AND APPS, THEN OPEN THE MANUAL AGAIN.": "此页面需要更多可用内存。请关闭游戏和应用，然后重新打开说明书。",
 + "UNSUPPORTED MANUAL FORMAT": "不支持此说明书的格式",
 + "THU": "周四",
 + "TOP": "上屏",
@@ -2577,6 +2580,7 @@ index cfdda019e0b..1029138b98a 100644
 + "The destination ran out of space. The incomplete file was deleted.": "目标位置空间不足。已删除不完整的文件。",
 + "Could not write %s": "无法写入%s",
 + "Not enough space: %s needed, %s free. Nothing was extracted.": "空间不足：需要 %s，可用 %s。未解压任何内容。",
++ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "此 7z 压缩包将 %s 打包在一个固实块中。以当前可用内存，最多只能解压 %s。请关闭游戏和应用后重试。未解压任何内容。",
 + "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "此7z压缩包将%s打包为一个固实块，超过了可安全解压的%s。未解压任何内容。",
 + "This archive is password-protected, which isn't supported.": "此压缩包受密码保护，不支持。",
 + "This archive uses a compression method that isn't supported.": "此压缩包使用了不支持的压缩方法。",
@@ -3233,7 +3237,7 @@ index cfdda019e0b..1029138b98a 100644
 + "%s Menu": "%s 菜单"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..074b99c7b37 100644
+index dfca5685285..c2ee76c1c27 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -1,4 +1,8 @@
@@ -4294,7 +4298,7 @@ index dfca5685285..074b99c7b37 100644
   "This Device": "本裝置",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服務。",
   "Transferred": "已傳輸",
-@@ -1836,82 +1750,2109 @@
+@@ -1836,82 +1750,2113 @@
   "{1} devices": "{1} 台裝置",
   "{1}, {2} files": "{1}，{2} 個檔案",
   "Choose a folder on internal storage or on an SD card.": "請選擇內部儲存空間或 SD 卡上的資料夾。",
@@ -4654,6 +4658,7 @@ index dfca5685285..074b99c7b37 100644
 + "Connecting to Wi-Fi...": "正在連線至 Wi-Fi...",
 + "Content Settings": "內容設定",
 + "Continuing in %d s": "%d 秒後繼續",
++ "Control Centre": "控制中心",
 + "Control Centre Double Tap": "控制中心雙擊",
 + "Control Centre Timeout": "控制中心逾時",
 + "Controller Bindings": "控制器按鍵綁定",
@@ -4745,6 +4750,7 @@ index dfca5685285..074b99c7b37 100644
 + "Dual Screen": "雙螢幕",
 + "Dual-Screen App": "雙螢幕應用程式",
 + "Dual-screen devices only (e.g. the RG DS): how long the Control Centre bottom screen stays lit with no touch before it dims off.": "僅限雙螢幕裝置（如 RG DS）：控制中心下螢幕在無觸控後保持亮起多久才熄滅。",
++ "Dual-screen devices only (e.g. the RG DS): while a game or app uses the top screen, shows a touch panel with brightness, volume and system load on the bottom screen. Turning it off also closes an app opened from that panel.": "僅限雙螢幕裝置（如 RG DS）：當遊戲或應用程式使用上螢幕時，在下螢幕顯示包含亮度、音量和系統負載的觸控面板。關閉後，從該面板開啟的應用程式也會關閉。",
 + "Dual-screen devices only (e.g. the RG DS): require a double tap to wake the Control Centre bottom screen, so an accidental touch while using the top screen does not wake it.": "僅限雙螢幕裝置（如 RG DS）：需雙擊才能喚醒控制中心下螢幕，以免使用上螢幕時誤觸而將其喚醒。",
 + "Dust": "塵埃",
 + "Dutch": "荷蘭語",
@@ -5384,6 +5390,7 @@ index dfca5685285..074b99c7b37 100644
 + "THIS MANUAL HAS NO PAGES": "此說明書沒有頁面",
 + "THIS MANUAL IS PASSWORD PROTECTED": "此說明書受密碼保護",
 + "THIS PAGE CAN'T BE SHOWN": "無法顯示此頁面",
++ "THIS PAGE NEEDS MORE FREE MEMORY. CLOSE GAMES AND APPS, THEN OPEN THE MANUAL AGAIN.": "此頁面需要更多可用記憶體。請關閉遊戲和應用程式，然後重新開啟說明書。",
 + "UNSUPPORTED MANUAL FORMAT": "不支援此說明書的格式",
 + "THU": "週四",
 + "TOP": "上方",
@@ -5811,6 +5818,7 @@ index dfca5685285..074b99c7b37 100644
 + "The destination ran out of space. The incomplete file was deleted.": "目的地空間不足。已刪除不完整的檔案。",
 + "Could not write %s": "無法寫入 %s",
 + "Not enough space: %s needed, %s free. Nothing was extracted.": "空間不足：需要 %s，可用 %s。未解壓縮任何內容。",
++ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "此 7z 壓縮檔將 %s 打包在一個固實區塊中。以目前可用的記憶體，最多只能解壓縮 %s。請關閉遊戲和應用程式後再試一次。未解壓縮任何內容。",
 + "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "此 7z 壓縮檔將 %s 封裝為單一固實區塊，超過可安全解壓縮的 %s。未解壓縮任何內容。",
 + "This archive is password-protected, which isn't supported.": "此壓縮檔受密碼保護，不支援。",
 + "This archive uses a compression method that isn't supported.": "此壓縮檔使用了不支援的壓縮方法。",

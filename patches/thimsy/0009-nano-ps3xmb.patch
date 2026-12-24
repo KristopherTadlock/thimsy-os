@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..b05747110db 100644
+index fabc43cd0d8..b3748a9e05c 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -1,4 +1,8 @@
@@ -1047,7 +1047,7 @@ index fabc43cd0d8..b05747110db 100644
   "This Device": "Questo dispositivo",
   "This build does not include the Syncthing service.": "Questa build non include il servizio Syncthing.",
   "Transferred": "Trasferito",
-@@ -1827,82 +1750,2109 @@
+@@ -1827,82 +1750,2113 @@
   "{1} devices": "{1} dispositivi",
   "{1}, {2} files": "{1}, {2} file",
   "Choose a folder on internal storage or on an SD card.": "Scegli una cartella nella memoria interna o su una scheda SD.",
@@ -1407,6 +1407,7 @@ index fabc43cd0d8..b05747110db 100644
 + "Connecting to Wi-Fi...": "Connessione al Wi-Fi...",
 + "Content Settings": "Impostazioni contenuti",
 + "Continuing in %d s": "Continuo tra %d s",
++ "Control Centre": "Centro di controllo",
 + "Control Centre Double Tap": "Doppio tocco Centro di controllo",
 + "Control Centre Timeout": "Timeout Centro di controllo",
 + "Controller Bindings": "Associazioni controller",
@@ -1498,6 +1499,7 @@ index fabc43cd0d8..b05747110db 100644
 + "Dual Screen": "Doppio schermo",
 + "Dual-Screen App": "App a doppio schermo",
 + "Dual-screen devices only (e.g. the RG DS): how long the Control Centre bottom screen stays lit with no touch before it dims off.": "Solo dispositivi a doppio schermo (es. RG DS): per quanto tempo lo schermo inferiore del Centro di controllo resta acceso senza tocchi prima di spegnersi gradualmente.",
++ "Dual-screen devices only (e.g. the RG DS): while a game or app uses the top screen, shows a touch panel with brightness, volume and system load on the bottom screen. Turning it off also closes an app opened from that panel.": "Solo dispositivi a doppio schermo (es. RG DS): mentre un gioco o un'app usa lo schermo superiore, mostra su quello inferiore un pannello touch con luminosità, volume e carico del sistema. Disattivandolo si chiude anche un'app aperta da quel pannello.",
 + "Dual-screen devices only (e.g. the RG DS): require a double tap to wake the Control Centre bottom screen, so an accidental touch while using the top screen does not wake it.": "Solo dispositivi a doppio schermo (es. RG DS): richiede un doppio tocco per riattivare lo schermo inferiore del Centro di controllo, così un tocco accidentale mentre usi lo schermo superiore non lo riattiva.",
 + "Dust": "Polvere",
 + "Dutch": "Olandese",
@@ -2137,6 +2139,7 @@ index fabc43cd0d8..b05747110db 100644
 + "THIS MANUAL HAS NO PAGES": "QUESTO MANUALE NON HA PAGINE",
 + "THIS MANUAL IS PASSWORD PROTECTED": "QUESTO MANUALE È PROTETTO DA PASSWORD",
 + "THIS PAGE CAN'T BE SHOWN": "IMPOSSIBILE MOSTRARE QUESTA PAGINA",
++ "THIS PAGE NEEDS MORE FREE MEMORY. CLOSE GAMES AND APPS, THEN OPEN THE MANUAL AGAIN.": "QUESTA PAGINA RICHIEDE PIÙ MEMORIA LIBERA. CHIUDI GIOCHI E APP, POI RIAPRI IL MANUALE.",
 + "UNSUPPORTED MANUAL FORMAT": "FORMATO DEL MANUALE NON SUPPORTATO",
 + "THU": "GIO",
 + "TOP": "SUP",
@@ -2564,6 +2567,7 @@ index fabc43cd0d8..b05747110db 100644
 + "The destination ran out of space. The incomplete file was deleted.": "Spazio esaurito nella destinazione. Il file incompleto è stato eliminato.",
 + "Could not write %s": "Impossibile scrivere %s",
 + "Not enough space: %s needed, %s free. Nothing was extracted.": "Spazio insufficiente: servono %s, liberi %s. Non è stato estratto nulla.",
++ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "Questo archivio 7z racchiude %s in un unico blocco solido. Con la memoria libera in questo momento si possono decomprimere al massimo %s. Chiudi giochi e app, poi riprova. Non è stato estratto nulla.",
 + "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "Questo archivio 7z racchiude %s in un unico blocco solido, più dei %s che si possono estrarre in sicurezza. Non è stato estratto nulla.",
 + "This archive is password-protected, which isn't supported.": "Questo archivio è protetto da password, il che non è supportato.",
 + "This archive uses a compression method that isn't supported.": "Questo archivio usa un metodo di compressione non supportato.",
@@ -3220,7 +3224,7 @@ index fabc43cd0d8..b05747110db 100644
 + "%s Menu": "Menu di %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..1616054a602 100644
+index 727476b8ab2..5917a1db786 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -1,4 +1,8 @@
@@ -4248,7 +4252,7 @@ index 727476b8ab2..1616054a602 100644
   "This Device": "このデバイス",
   "This build does not include the Syncthing service.": "このビルドには Syncthing サービスが含まれていません。",
   "Transferred": "転送量",
-@@ -1820,82 +1750,2109 @@
+@@ -1820,82 +1750,2113 @@
   "{1} devices": "{1} 台のデバイス",
   "{1}, {2} files": "{1}、{2} ファイル",
   "Choose a folder on internal storage or on an SD card.": "内部ストレージまたは SD カード上のフォルダーを選んでください。",
@@ -4608,6 +4612,7 @@ index 727476b8ab2..1616054a602 100644
 + "Connecting to Wi-Fi...": "Wi-Fi に接続しています...",
 + "Content Settings": "コンテンツ設定",
 + "Continuing in %d s": "%d 秒後に続行します",
++ "Control Centre": "コントロールセンター",
 + "Control Centre Double Tap": "コントロールセンター ダブルタップ",
 + "Control Centre Timeout": "コントロールセンター タイムアウト",
 + "Controller Bindings": "コントローラーバインド",
@@ -4699,6 +4704,7 @@ index 727476b8ab2..1616054a602 100644
 + "Dual Screen": "2 画面",
 + "Dual-Screen App": "2 画面アプリ",
 + "Dual-screen devices only (e.g. the RG DS): how long the Control Centre bottom screen stays lit with no touch before it dims off.": "2 画面デバイス専用 (RG DS など): コントロールセンターの下画面が、タッチなしで暗くなるまで点灯している時間。",
++ "Dual-screen devices only (e.g. the RG DS): while a game or app uses the top screen, shows a touch panel with brightness, volume and system load on the bottom screen. Turning it off also closes an app opened from that panel.": "2 画面デバイス専用 (RG DS など): ゲームやアプリが上画面を使っている間、明るさ、音量、システム負荷を表示するタッチパネルを下画面に表示します。オフにすると、そのパネルから開いたアプリも閉じます。",
 + "Dual-screen devices only (e.g. the RG DS): require a double tap to wake the Control Centre bottom screen, so an accidental touch while using the top screen does not wake it.": "2 画面デバイス専用 (RG DS など): コントロールセンターの下画面を復帰させるのにダブルタップを必要にします。上画面を使用中に誤ってタッチしても復帰しません。",
 + "Dust": "ダスト",
 + "Dutch": "オランダ語",
@@ -5338,6 +5344,7 @@ index 727476b8ab2..1616054a602 100644
 + "THIS MANUAL HAS NO PAGES": "このマニュアルにはページがありません",
 + "THIS MANUAL IS PASSWORD PROTECTED": "このマニュアルはパスワードで保護されています",
 + "THIS PAGE CAN'T BE SHOWN": "このページは表示できません",
++ "THIS PAGE NEEDS MORE FREE MEMORY. CLOSE GAMES AND APPS, THEN OPEN THE MANUAL AGAIN.": "このページを表示するには空きメモリが足りません。ゲームやアプリを終了してから、マニュアルを開き直してください。",
 + "UNSUPPORTED MANUAL FORMAT": "このマニュアルの形式には対応していません",
 + "THU": "木",
 + "TOP": "上",
@@ -5765,6 +5772,7 @@ index 727476b8ab2..1616054a602 100644
 + "The destination ran out of space. The incomplete file was deleted.": "保存先の空き容量がなくなりました。不完全なファイルは削除されました。",
 + "Could not write %s": "%s を書き込めませんでした",
 + "Not enough space: %s needed, %s free. Nothing was extracted.": "空き容量が足りません: 必要 %s、空き %s。何も展開されていません。",
++ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "この 7z アーカイブは %s を 1 つのソリッドブロックにまとめています。現在の空きメモリで展開できるのは最大 %s です。ゲームやアプリを閉じてから、もう一度お試しください。何も展開されていません。",
 + "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "この 7z アーカイブは %s を 1 つのソリッドブロックにまとめており、安全に展開できる %s を超えています。何も展開されていません。",
 + "This archive is password-protected, which isn't supported.": "このアーカイブはパスワードで保護されているため、対応していません。",
 + "This archive uses a compression method that isn't supported.": "このアーカイブは対応していない圧縮方式を使用しています。",
@@ -6421,7 +6429,7 @@ index 727476b8ab2..1616054a602 100644
 + "%s Menu": "%sメニュー"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..f4d1841931a 100644
+index 88e9a1716f1..1377074e792 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -1,4 +1,8 @@
@@ -7449,7 +7457,7 @@ index 88e9a1716f1..f4d1841931a 100644
   "This Device": "이 기기",
   "This build does not include the Syncthing service.": "이 빌드에는 Syncthing 서비스가 포함되어 있지 않습니다.",
   "Transferred": "전송량",
-@@ -1820,82 +1750,2109 @@
+@@ -1820,82 +1750,2113 @@
   "{1} devices": "기기 {1}대",
   "{1}, {2} files": "{1}, 파일 {2}개",
   "Choose a folder on internal storage or on an SD card.": "내부 저장소 또는 SD 카드의 폴더를 선택하세요.",
@@ -7809,6 +7817,7 @@ index 88e9a1716f1..f4d1841931a 100644
 + "Connecting to Wi-Fi...": "Wi-Fi에 연결 중...",
 + "Content Settings": "콘텐츠 설정",
 + "Continuing in %d s": "%d초 후 계속",
++ "Control Centre": "제어 센터",
 + "Control Centre Double Tap": "제어 센터 두 번 탭",
 + "Control Centre Timeout": "제어 센터 시간 제한",
 + "Controller Bindings": "컨트롤러 바인딩",
@@ -7900,6 +7909,7 @@ index 88e9a1716f1..f4d1841931a 100644
 + "Dual Screen": "듀얼 스크린",
 + "Dual-Screen App": "듀얼 스크린 앱",
 + "Dual-screen devices only (e.g. the RG DS): how long the Control Centre bottom screen stays lit with no touch before it dims off.": "듀얼 스크린 기기 전용(예: RG DS): 터치가 없을 때 제어 센터 아래 화면이 어두워지기까지 켜져 있는 시간입니다.",
++ "Dual-screen devices only (e.g. the RG DS): while a game or app uses the top screen, shows a touch panel with brightness, volume and system load on the bottom screen. Turning it off also closes an app opened from that panel.": "듀얼 스크린 기기 전용(예: RG DS): 게임이나 앱이 위 화면을 사용하는 동안 아래 화면에 밝기, 음량, 시스템 부하를 보여 주는 터치 패널을 표시합니다. 끄면 그 패널에서 연 앱도 닫힙니다.",
 + "Dual-screen devices only (e.g. the RG DS): require a double tap to wake the Control Centre bottom screen, so an accidental touch while using the top screen does not wake it.": "듀얼 스크린 기기 전용(예: RG DS): 제어 센터 아래 화면을 깨우려면 두 번 탭해야 합니다. 위 화면을 사용하다가 실수로 터치해도 깨어나지 않습니다.",
 + "Dust": "먼지",
 + "Dutch": "네덜란드어",
@@ -8539,6 +8549,7 @@ index 88e9a1716f1..f4d1841931a 100644
 + "THIS MANUAL HAS NO PAGES": "이 설명서에는 페이지가 없습니다",
 + "THIS MANUAL IS PASSWORD PROTECTED": "이 설명서는 비밀번호로 보호되어 있습니다",
 + "THIS PAGE CAN'T BE SHOWN": "이 페이지를 표시할 수 없습니다",
++ "THIS PAGE NEEDS MORE FREE MEMORY. CLOSE GAMES AND APPS, THEN OPEN THE MANUAL AGAIN.": "이 페이지를 표시하려면 여유 메모리가 더 필요합니다. 게임과 앱을 종료한 후 설명서를 다시 여세요.",
 + "UNSUPPORTED MANUAL FORMAT": "지원되지 않는 설명서 형식입니다",
 + "THU": "목",
 + "TOP": "위",
@@ -8966,6 +8977,7 @@ index 88e9a1716f1..f4d1841931a 100644
 + "The destination ran out of space. The incomplete file was deleted.": "대상 위치의 공간이 부족해졌습니다. 불완전한 파일은 삭제되었습니다.",
 + "Could not write %s": "%s을(를) 쓸 수 없습니다",
 + "Not enough space: %s needed, %s free. Nothing was extracted.": "공간이 부족합니다: 필요 %s, 여유 %s. 아무것도 추출되지 않았습니다.",
++ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "이 7z 압축 파일은 %s를 하나의 솔리드 블록으로 묶고 있습니다. 현재 남은 메모리로는 최대 %s까지 풀 수 있습니다. 게임과 앱을 닫고 다시 시도하세요. 아무것도 풀지 않았습니다.",
 + "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "이 7z 압축 파일은 %s을(를) 하나의 솔리드 블록으로 묶고 있어, 안전하게 풀 수 있는 %s을(를) 초과합니다. 아무것도 추출되지 않았습니다.",
 + "This archive is password-protected, which isn't supported.": "이 압축 파일은 암호로 보호되어 있으며, 이는 지원되지 않습니다.",
 + "This archive uses a compression method that isn't supported.": "이 압축 파일은 지원되지 않는 압축 방식을 사용합니다.",
@@ -9623,10 +9635,10 @@ index 88e9a1716f1..f4d1841931a 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..a7fd96ae8b8
+index 00000000000..76a8d4418f8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3858 @@
+@@ -0,0 +1,3862 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne kontrolleren",
@@ -10206,6 +10218,7 @@ index 00000000000..a7fd96ae8b8
 + "Contrast Pivot": "Kontrastpivot",
 + "Contrast of the bottom screen. 50 leaves it unchanged.": "Kontrast for nedre skjerm. 50 lar den være uendret.",
 + "Contrast of the top screen. 50 leaves it unchanged.": "Kontrast for øvre skjerm. 50 lar den være uendret.",
++ "Control Centre": "Kontrollsenter",
 + "Control Centre Double Tap": "Dobbelttrykk for kontrollsenter",
 + "Control Centre Timeout": "Tidsavbrudd for kontrollsenter",
 + "Controller Bindings": "Kontrollerbindinger",
@@ -10427,6 +10440,7 @@ index 00000000000..a7fd96ae8b8
 + "Dual-Screen App": "App for to skjermer",
 + "Dual-Stack Display": "Dual-stack-skjerm",
 + "Dual-screen devices only (e.g. the RG DS): how long the Control Centre bottom screen stays lit with no touch before it dims off.": "Bare enheter med to skjermer (f.eks. RG DS): hvor lenge nedre skjerm i kontrollsenteret forblir tent uten berøring før den dimmes.",
++ "Dual-screen devices only (e.g. the RG DS): while a game or app uses the top screen, shows a touch panel with brightness, volume and system load on the bottom screen. Turning it off also closes an app opened from that panel.": "Bare enheter med to skjermer (f.eks. RG DS): mens et spill eller en app bruker den øvre skjermen, vises et berøringspanel med lysstyrke, volum og systembelastning på den nedre skjermen. Når det slås av, lukkes også en app som er åpnet fra panelet.",
 + "Dual-screen devices only (e.g. the RG DS): require a double tap to wake the Control Centre bottom screen, so an accidental touch while using the top screen does not wake it.": "Bare enheter med to skjermer (f.eks. RG DS): krev dobbelttrykk for å vekke nedre skjerm i kontrollsenteret, slik at en utilsiktet berøring mens du bruker øvre skjerm ikke vekker den.",
 + "Dusk": "Skumring",
 + "Dust": "Støv",
@@ -11754,6 +11768,7 @@ index 00000000000..a7fd96ae8b8
 + "THIS MANUAL HAS NO PAGES": "DENNE MANUALEN HAR INGEN SIDER",
 + "THIS MANUAL IS PASSWORD PROTECTED": "DENNE MANUALEN ER PASSORDBESKYTTET",
 + "THIS PAGE CAN'T BE SHOWN": "DENNE SIDEN KAN IKKE VISES",
++ "THIS PAGE NEEDS MORE FREE MEMORY. CLOSE GAMES AND APPS, THEN OPEN THE MANUAL AGAIN.": "DENNE SIDEN KREVER MER LEDIG MINNE. LUKK SPILL OG APPER, OG ÅPNE MANUALEN IGJEN.",
 + "UNSUPPORTED MANUAL FORMAT": "MANUALENS FORMAT STØTTES IKKE",
 + "THU": "TOR",
 + "TOP": "OPP",
@@ -12830,6 +12845,7 @@ index 00000000000..a7fd96ae8b8
 + "The destination ran out of space. The incomplete file was deleted.": "Det ble tomt for plass på målet. Den ufullstendige filen ble slettet.",
 + "Could not write %s": "Kunne ikke skrive %s",
 + "Not enough space: %s needed, %s free. Nothing was extracted.": "Ikke nok plass: %s trengs, %s ledig. Ingenting ble pakket ut.",
++ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "Dette 7z-arkivet pakker %s i én solid blokk. Med minnet som er ledig nå, kan høyst %s pakkes ut. Lukk spill og apper, og prøv igjen. Ingenting ble pakket ut.",
 + "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "Dette 7z-arkivet pakker %s i én solid blokk, mer enn de %s som kan pakkes ut trygt. Ingenting ble pakket ut.",
 + "This archive is password-protected, which isn't supported.": "Dette arkivet er passordbeskyttet, noe som ikke støttes.",
 + "This archive uses a compression method that isn't supported.": "Dette arkivet bruker en komprimeringsmetode som ikke støttes.",
@@ -13486,7 +13502,7 @@ index 00000000000..a7fd96ae8b8
 + "%s Menu": "%s-meny"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..3e6285bbef9 100644
+index 4b29a41811b..c41c8dda4a7 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -1,4 +1,8 @@
@@ -14514,7 +14530,7 @@ index 4b29a41811b..3e6285bbef9 100644
   "This Device": "Dit apparaat",
   "This build does not include the Syncthing service.": "Deze build bevat de Syncthing-service niet.",
   "Transferred": "Overgedragen",
-@@ -1820,82 +1750,2109 @@
+@@ -1820,82 +1750,2113 @@
   "{1} devices": "{1} apparaten",
   "{1}, {2} files": "{1}, {2} bestanden",
   "Choose a folder on internal storage or on an SD card.": "Kies een map op de interne opslag of op een SD-kaart.",
@@ -14874,6 +14890,7 @@ index 4b29a41811b..3e6285bbef9 100644
 + "Connecting to Wi-Fi...": "Verbinden met Wi-Fi...",
 + "Content Settings": "Inhoudsinstellingen",
 + "Continuing in %d s": "Doorgaan over %d s",
++ "Control Centre": "Controlecentrum",
 + "Control Centre Double Tap": "Dubbeltik Controlecentrum",
 + "Control Centre Timeout": "Time-out Controlecentrum",
 + "Controller Bindings": "Controllerbindingen",
@@ -14965,6 +14982,7 @@ index 4b29a41811b..3e6285bbef9 100644
 + "Dual Screen": "Dubbel scherm",
 + "Dual-Screen App": "App met dubbel scherm",
 + "Dual-screen devices only (e.g. the RG DS): how long the Control Centre bottom screen stays lit with no touch before it dims off.": "Alleen apparaten met twee schermen (bijv. de RG DS): hoelang het onderste scherm van het Controlecentrum aan blijft zonder aanraking voordat het dimt.",
++ "Dual-screen devices only (e.g. the RG DS): while a game or app uses the top screen, shows a touch panel with brightness, volume and system load on the bottom screen. Turning it off also closes an app opened from that panel.": "Alleen apparaten met twee schermen (bijv. de RG DS): toont op het onderste scherm een aanraakpaneel met helderheid, volume en systeembelasting terwijl een game of app het bovenste scherm gebruikt. Uitschakelen sluit ook een app die vanuit dat paneel is geopend.",
 + "Dual-screen devices only (e.g. the RG DS): require a double tap to wake the Control Centre bottom screen, so an accidental touch while using the top screen does not wake it.": "Alleen apparaten met twee schermen (bijv. de RG DS): vereist een dubbele tik om het onderste scherm van het Controlecentrum te laten ontwaken, zodat een onbedoelde aanraking tijdens gebruik van het bovenste scherm het niet activeert.",
 + "Dust": "Stof",
 + "Dutch": "Nederlands",
@@ -15604,6 +15622,7 @@ index 4b29a41811b..3e6285bbef9 100644
 + "THIS MANUAL HAS NO PAGES": "DEZE HANDLEIDING HEEFT GEEN PAGINA'S",
 + "THIS MANUAL IS PASSWORD PROTECTED": "DEZE HANDLEIDING IS MET EEN WACHTWOORD BEVEILIGD",
 + "THIS PAGE CAN'T BE SHOWN": "DEZE PAGINA KAN NIET WORDEN GETOOND",
++ "THIS PAGE NEEDS MORE FREE MEMORY. CLOSE GAMES AND APPS, THEN OPEN THE MANUAL AGAIN.": "DEZE PAGINA HEEFT MEER VRIJ GEHEUGEN NODIG. SLUIT GAMES EN APPS EN OPEN DE HANDLEIDING OPNIEUW.",
 + "UNSUPPORTED MANUAL FORMAT": "HANDLEIDINGSFORMAAT WORDT NIET ONDERSTEUND",
 + "THU": "DO",
 + "TOP": "BOVN",
@@ -16031,6 +16050,7 @@ index 4b29a41811b..3e6285bbef9 100644
 + "The destination ran out of space. The incomplete file was deleted.": "De bestemming heeft geen ruimte meer. Het onvolledige bestand is verwijderd.",
 + "Could not write %s": "Kan %s niet schrijven",
 + "Not enough space: %s needed, %s free. Nothing was extracted.": "Niet genoeg ruimte: %s nodig, %s vrij. Er is niets uitgepakt.",
++ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "Dit 7z-archief pakt %s in één solide blok. Met het geheugen dat nu vrij is, kan hoogstens %s worden uitgepakt. Sluit games en apps en probeer het opnieuw. Er is niets uitgepakt.",
 + "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "Dit 7z-archief bevat %s in één solide blok, meer dan de %s die veilig kan worden uitgepakt. Er is niets uitgepakt.",
 + "This archive is password-protected, which isn't supported.": "Dit archief is met een wachtwoord beveiligd; dat wordt niet ondersteund.",
 + "This archive uses a compression method that isn't supported.": "Dit archief gebruikt een compressiemethode die niet wordt ondersteund.",
@@ -16687,7 +16707,7 @@ index 4b29a41811b..3e6285bbef9 100644
 + "%s Menu": "%s-menu"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..c6d725b9b86 100644
+index 15afaff1086..23ad95c6ba2 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -1,4 +1,8 @@
@@ -17716,7 +17736,7 @@ index 15afaff1086..c6d725b9b86 100644
   "This Device": "To urządzenie",
   "This build does not include the Syncthing service.": "Ta kompilacja nie zawiera usługi Syncthing.",
   "Transferred": "Przesłano",
-@@ -1820,82 +1750,2109 @@
+@@ -1820,82 +1750,2113 @@
   "{1} devices": "{1} urządzeń",
   "{1}, {2} files": "{1}, {2} plików",
   "Choose a folder on internal storage or on an SD card.": "Wybierz folder w pamięci wewnętrznej lub na karcie SD.",
@@ -18076,6 +18096,7 @@ index 15afaff1086..c6d725b9b86 100644
 + "Connecting to Wi-Fi...": "Łączenie z Wi-Fi...",
 + "Content Settings": "Ustawienia zawartości",
 + "Continuing in %d s": "Kontynuacja za %d s",
++ "Control Centre": "Centrum sterowania",
 + "Control Centre Double Tap": "Dwukrotne dotknięcie Centrum sterowania",
 + "Control Centre Timeout": "Limit czasu Centrum sterowania",
 + "Controller Bindings": "Przypisania kontrolera",
@@ -18167,6 +18188,7 @@ index 15afaff1086..c6d725b9b86 100644
 + "Dual Screen": "Dwa ekrany",
 + "Dual-Screen App": "Aplikacja dwuekranowa",
 + "Dual-screen devices only (e.g. the RG DS): how long the Control Centre bottom screen stays lit with no touch before it dims off.": "Tylko urządzenia z dwoma ekranami (np. RG DS): jak długo dolny ekran Centrum sterowania pozostaje podświetlony bez dotyku, zanim zgaśnie.",
++ "Dual-screen devices only (e.g. the RG DS): while a game or app uses the top screen, shows a touch panel with brightness, volume and system load on the bottom screen. Turning it off also closes an app opened from that panel.": "Tylko urządzenia z dwoma ekranami (np. RG DS): gdy gra lub aplikacja używa górnego ekranu, na dolnym pojawia się panel dotykowy z jasnością, głośnością i obciążeniem systemu. Wyłączenie zamyka też aplikację otwartą z tego panelu.",
 + "Dual-screen devices only (e.g. the RG DS): require a double tap to wake the Control Centre bottom screen, so an accidental touch while using the top screen does not wake it.": "Tylko urządzenia z dwoma ekranami (np. RG DS): wymagaj dwukrotnego dotknięcia, aby wybudzić dolny ekran Centrum sterowania, by przypadkowy dotyk podczas używania górnego ekranu go nie wybudzał.",
 + "Dust": "Kurz",
 + "Dutch": "Niderlandzki",
@@ -18806,6 +18828,7 @@ index 15afaff1086..c6d725b9b86 100644
 + "THIS MANUAL HAS NO PAGES": "TA INSTRUKCJA NIE MA STRON",
 + "THIS MANUAL IS PASSWORD PROTECTED": "TA INSTRUKCJA JEST CHRONIONA HASŁEM",
 + "THIS PAGE CAN'T BE SHOWN": "TEJ STRONY NIE MOŻNA WYŚWIETLIĆ",
++ "THIS PAGE NEEDS MORE FREE MEMORY. CLOSE GAMES AND APPS, THEN OPEN THE MANUAL AGAIN.": "TA STRONA WYMAGA WIĘCEJ WOLNEJ PAMIĘCI. ZAMKNIJ GRY I APLIKACJE, A POTEM OTWÓRZ INSTRUKCJĘ PONOWNIE.",
 + "UNSUPPORTED MANUAL FORMAT": "NIEOBSŁUGIWANY FORMAT INSTRUKCJI",
 + "THU": "CZW",
 + "TOP": "GÓRA",
@@ -19233,6 +19256,7 @@ index 15afaff1086..c6d725b9b86 100644
 + "The destination ran out of space. The incomplete file was deleted.": "W lokalizacji docelowej zabrakło miejsca. Niekompletny plik został usunięty.",
 + "Could not write %s": "Nie można zapisać %s",
 + "Not enough space: %s needed, %s free. Nothing was extracted.": "Za mało miejsca: potrzeba %s, wolne %s. Nic nie zostało rozpakowane.",
++ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "To archiwum 7z pakuje %s w jeden ciągły blok. Przy obecnie wolnej pamięci można rozpakować najwyżej %s. Zamknij gry i aplikacje, a potem spróbuj ponownie. Niczego nie wypakowano.",
 + "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "To archiwum 7z pakuje %s w jeden blok ciągły, więcej niż %s, które można bezpiecznie rozpakować. Nic nie zostało rozpakowane.",
 + "This archive is password-protected, which isn't supported.": "To archiwum jest chronione hasłem, co nie jest obsługiwane.",
 + "This archive uses a compression method that isn't supported.": "To archiwum używa nieobsługiwanej metody kompresji.",
@@ -19889,7 +19913,7 @@ index 15afaff1086..c6d725b9b86 100644
 + "%s Menu": "Menu %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..399b51c007c 100644
+index 319c4a507b1..5d8d8c1681f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -1,4 +1,8 @@
@@ -20917,7 +20941,7 @@ index 319c4a507b1..399b51c007c 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilação não inclui o serviço Syncthing.",
   "Transferred": "Transferido",
-@@ -1820,82 +1750,2109 @@
+@@ -1820,82 +1750,2113 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} ficheiros",
   "Choose a folder on internal storage or on an SD card.": "Escolha uma pasta no armazenamento interno ou num cartão SD.",
@@ -21277,6 +21301,7 @@ index 319c4a507b1..399b51c007c 100644
 + "Connecting to Wi-Fi...": "Conectando ao Wi-Fi...",
 + "Content Settings": "Definições de conteúdo",
 + "Continuing in %d s": "Continuando em %d s",
++ "Control Centre": "Central de controle",
 + "Control Centre Double Tap": "Toque duplo na Central de controle",
 + "Control Centre Timeout": "Tempo limite da Central de controle",
 + "Controller Bindings": "Vinculações do controle",
@@ -21368,6 +21393,7 @@ index 319c4a507b1..399b51c007c 100644
 + "Dual Screen": "Tela dupla",
 + "Dual-Screen App": "App de tela dupla",
 + "Dual-screen devices only (e.g. the RG DS): how long the Control Centre bottom screen stays lit with no touch before it dims off.": "Somente dispositivos de tela dupla (ex.: RG DS): por quanto tempo a tela inferior da Central de controle fica acesa sem toque antes de escurecer.",
++ "Dual-screen devices only (e.g. the RG DS): while a game or app uses the top screen, shows a touch panel with brightness, volume and system load on the bottom screen. Turning it off also closes an app opened from that panel.": "Somente dispositivos de tela dupla (ex.: RG DS): enquanto um jogo ou app usa a tela superior, mostra na tela inferior um painel de toque com brilho, volume e carga do sistema. Desativar também fecha um app aberto por esse painel.",
 + "Dual-screen devices only (e.g. the RG DS): require a double tap to wake the Control Centre bottom screen, so an accidental touch while using the top screen does not wake it.": "Somente dispositivos de tela dupla (ex.: RG DS): exige um toque duplo para ativar a tela inferior da Central de controle, para que um toque acidental ao usar a tela superior não a ative.",
 + "Dust": "Poeira",
 + "Dutch": "Holandês",
@@ -22007,6 +22033,7 @@ index 319c4a507b1..399b51c007c 100644
 + "THIS MANUAL HAS NO PAGES": "ESTE MANUAL NÃO TEM PÁGINAS",
 + "THIS MANUAL IS PASSWORD PROTECTED": "ESTE MANUAL É PROTEGIDO POR SENHA",
 + "THIS PAGE CAN'T BE SHOWN": "ESTA PÁGINA NÃO PODE SER EXIBIDA",
++ "THIS PAGE NEEDS MORE FREE MEMORY. CLOSE GAMES AND APPS, THEN OPEN THE MANUAL AGAIN.": "ESTA PÁGINA PRECISA DE MAIS MEMÓRIA LIVRE. FECHE JOGOS E APLICATIVOS E ABRA O MANUAL NOVAMENTE.",
 + "UNSUPPORTED MANUAL FORMAT": "FORMATO DE MANUAL NÃO SUPORTADO",
 + "THU": "QUI",
 + "TOP": "SUP",
@@ -22434,6 +22461,7 @@ index 319c4a507b1..399b51c007c 100644
 + "The destination ran out of space. The incomplete file was deleted.": "O destino ficou sem espaço. O ficheiro incompleto foi eliminado.",
 + "Could not write %s": "Não foi possível escrever %s",
 + "Not enough space: %s needed, %s free. Nothing was extracted.": "Espaço insuficiente: são precisos %s, estão livres %s. Nada foi extraído.",
++ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "Este arquivo 7z reúne %s em um único bloco sólido. Com a memória livre agora, é possível descompactar no máximo %s. Feche jogos e apps e tente de novo. Nada foi extraído.",
 + "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "Este arquivo 7z junta %s num único bloco sólido, mais do que os %s que se podem extrair em segurança. Nada foi extraído.",
 + "This archive is password-protected, which isn't supported.": "Este arquivo está protegido por palavra-passe, o que não é suportado.",
 + "This archive uses a compression method that isn't supported.": "Este arquivo usa um método de compressão não suportado.",
@@ -23090,7 +23118,7 @@ index 319c4a507b1..399b51c007c 100644
 + "%s Menu": "Menu do %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..8ffd9a2969c 100644
+index 82805fed7da..db18980c93a 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -1,4 +1,8 @@
@@ -24118,7 +24146,7 @@ index 82805fed7da..8ffd9a2969c 100644
   "This Device": "Это устройство",
   "This build does not include the Syncthing service.": "Эта сборка не содержит службу Syncthing.",
   "Transferred": "Передано",
-@@ -1820,82 +1750,2109 @@
+@@ -1820,82 +1750,2113 @@
   "{1} devices": "{1} устройств",
   "{1}, {2} files": "{1}, файлов: {2}",
   "Choose a folder on internal storage or on an SD card.": "Выберите папку во внутренней памяти или на SD-карте.",
@@ -24478,6 +24506,7 @@ index 82805fed7da..8ffd9a2969c 100644
 + "Connecting to Wi-Fi...": "Подключение к Wi-Fi...",
 + "Content Settings": "Параметры контента",
 + "Continuing in %d s": "Продолжение через %d с",
++ "Control Centre": "Центр управления",
 + "Control Centre Double Tap": "Двойное касание Центра управления",
 + "Control Centre Timeout": "Тайм-аут Центра управления",
 + "Controller Bindings": "Привязки контроллера",
@@ -24569,6 +24598,7 @@ index 82805fed7da..8ffd9a2969c 100644
 + "Dual Screen": "Два экрана",
 + "Dual-Screen App": "Приложение для двух экранов",
 + "Dual-screen devices only (e.g. the RG DS): how long the Control Centre bottom screen stays lit with no touch before it dims off.": "Только для устройств с двумя экранами (например, RG DS): как долго нижний экран Центра управления остаётся включённым без касаний, прежде чем погаснуть.",
++ "Dual-screen devices only (e.g. the RG DS): while a game or app uses the top screen, shows a touch panel with brightness, volume and system load on the bottom screen. Turning it off also closes an app opened from that panel.": "Только для устройств с двумя экранами (например, RG DS): пока игра или приложение занимает верхний экран, на нижнем показывается сенсорная панель с яркостью, громкостью и нагрузкой системы. При выключении закрывается и приложение, открытое с этой панели.",
 + "Dual-screen devices only (e.g. the RG DS): require a double tap to wake the Control Centre bottom screen, so an accidental touch while using the top screen does not wake it.": "Только для устройств с двумя экранами (например, RG DS): требовать двойное касание для пробуждения нижнего экрана Центра управления, чтобы случайное касание при работе с верхним экраном его не включало.",
 + "Dust": "Пыль",
 + "Dutch": "Нидерландский",
@@ -25208,6 +25238,7 @@ index 82805fed7da..8ffd9a2969c 100644
 + "THIS MANUAL HAS NO PAGES": "В ЭТОМ РУКОВОДСТВЕ НЕТ СТРАНИЦ",
 + "THIS MANUAL IS PASSWORD PROTECTED": "ЭТО РУКОВОДСТВО ЗАЩИЩЕНО ПАРОЛЕМ",
 + "THIS PAGE CAN'T BE SHOWN": "ЭТУ СТРАНИЦУ НЕ УДАЁТСЯ ПОКАЗАТЬ",
++ "THIS PAGE NEEDS MORE FREE MEMORY. CLOSE GAMES AND APPS, THEN OPEN THE MANUAL AGAIN.": "ДЛЯ ЭТОЙ СТРАНИЦЫ НУЖНО БОЛЬШЕ СВОБОДНОЙ ПАМЯТИ. ЗАКРОЙТЕ ИГРЫ И ПРИЛОЖЕНИЯ И ОТКРОЙТЕ РУКОВОДСТВО СНОВА.",
 + "UNSUPPORTED MANUAL FORMAT": "ФОРМАТ РУКОВОДСТВА НЕ ПОДДЕРЖИВАЕТСЯ",
 + "THU": "ЧТ",
 + "TOP": "ВЕРХ",
@@ -25635,6 +25666,7 @@ index 82805fed7da..8ffd9a2969c 100644
 + "The destination ran out of space. The incomplete file was deleted.": "В месте назначения закончилось место. Незавершённый файл удалён.",
 + "Could not write %s": "Не удалось записать %s",
 + "Not enough space: %s needed, %s free. Nothing was extracted.": "Недостаточно места: нужно %s, свободно %s. Ничего не распаковано.",
++ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "Этот архив 7z упаковывает %s в один непрерывный блок. При свободной сейчас памяти можно распаковать не более %s. Закройте игры и приложения и повторите попытку. Ничего не извлечено.",
 + "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "Этот архив 7z упаковывает %s в один непрерывный блок — больше, чем %s, которые можно безопасно распаковать. Ничего не распаковано.",
 + "This archive is password-protected, which isn't supported.": "Этот архив защищён паролем, это не поддерживается.",
 + "This archive uses a compression method that isn't supported.": "Этот архив использует неподдерживаемый метод сжатия.",
@@ -26292,10 +26324,10 @@ index 82805fed7da..8ffd9a2969c 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..4e0c87c504a
+index 00000000000..35326ab4dbd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3858 @@
+@@ -0,0 +1,3862 @@
 +{
 + "Player %d": "Spelare %d",
 + "This controller": "Den här handkontrollen",
@@ -26875,6 +26907,7 @@ index 00000000000..4e0c87c504a
 + "Contrast Pivot": "Kontrastpivot",
 + "Contrast of the bottom screen. 50 leaves it unchanged.": "Kontrast för undre skärmen. 50 lämnar den oförändrad.",
 + "Contrast of the top screen. 50 leaves it unchanged.": "Kontrast för övre skärmen. 50 lämnar den oförändrad.",
++ "Control Centre": "Kontrollcenter",
 + "Control Centre Double Tap": "Dubbeltryck i Kontrollcenter",
 + "Control Centre Timeout": "Tidsgräns för Kontrollcenter",
 + "Controller Bindings": "Handkontrollstilldelningar",
@@ -27096,6 +27129,7 @@ index 00000000000..4e0c87c504a
 + "Dual-Screen App": "App för två skärmar",
 + "Dual-Stack Display": "Dubbelstaplad skärm",
 + "Dual-screen devices only (e.g. the RG DS): how long the Control Centre bottom screen stays lit with no touch before it dims off.": "Endast enheter med två skärmar (t.ex. RG DS): hur länge Kontrollcenters undre skärm förblir tänd utan beröring innan den dimmas ned.",
++ "Dual-screen devices only (e.g. the RG DS): while a game or app uses the top screen, shows a touch panel with brightness, volume and system load on the bottom screen. Turning it off also closes an app opened from that panel.": "Endast enheter med två skärmar (t.ex. RG DS): medan ett spel eller en app använder den övre skärmen visas en pekpanel med ljusstyrka, volym och systembelastning på den undre skärmen. När det stängs av stängs även en app som öppnats från panelen.",
 + "Dual-screen devices only (e.g. the RG DS): require a double tap to wake the Control Centre bottom screen, so an accidental touch while using the top screen does not wake it.": "Endast enheter med två skärmar (t.ex. RG DS): kräv ett dubbeltryck för att väcka Kontrollcenters undre skärm, så att en oavsiktlig beröring när du använder övre skärmen inte väcker den.",
 + "Dusk": "Skymning",
 + "Dust": "Damm",
@@ -28423,6 +28457,7 @@ index 00000000000..4e0c87c504a
 + "THIS MANUAL HAS NO PAGES": "DEN HÄR MANUALEN HAR INGA SIDOR",
 + "THIS MANUAL IS PASSWORD PROTECTED": "DEN HÄR MANUALEN ÄR LÖSENORDSSKYDDAD",
 + "THIS PAGE CAN'T BE SHOWN": "DEN HÄR SIDAN KAN INTE VISAS",
++ "THIS PAGE NEEDS MORE FREE MEMORY. CLOSE GAMES AND APPS, THEN OPEN THE MANUAL AGAIN.": "DEN HÄR SIDAN KRÄVER MER LEDIGT MINNE. STÄNG SPEL OCH APPAR OCH ÖPPNA MANUALEN IGEN.",
 + "UNSUPPORTED MANUAL FORMAT": "MANUALENS FORMAT STÖDS INTE",
 + "THU": "TOR",
 + "TOP": "ÖVRE",
@@ -29499,6 +29534,7 @@ index 00000000000..4e0c87c504a
 + "The destination ran out of space. The incomplete file was deleted.": "Målet fick slut på utrymme. Den ofullständiga filen togs bort.",
 + "Could not write %s": "Det gick inte att skriva %s",
 + "Not enough space: %s needed, %s free. Nothing was extracted.": "Inte tillräckligt med utrymme: %s krävs, %s ledigt. Inget extraherades.",
++ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "Det här 7z-arkivet packar %s i ett enda solitt block. Med det minne som är ledigt nu kan högst %s packas upp. Stäng spel och appar och försök igen. Inget packades upp.",
 + "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "Det här 7z-arkivet packar %s i ett enda solitt block, mer än de %s som kan packas upp säkert. Inget extraherades.",
 + "This archive is password-protected, which isn't supported.": "Arkivet är lösenordsskyddat, vilket inte stöds.",
 + "This archive uses a compression method that isn't supported.": "Arkivet använder en komprimeringsmetod som inte stöds.",
@@ -30156,10 +30192,10 @@ index 00000000000..4e0c87c504a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..6433a3d795c
+index 00000000000..d5593735b21
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3858 @@
+@@ -0,0 +1,3862 @@
 +{
 + "Player %d": "ผู้เล่น %d",
 + "This controller": "คอนโทรลเลอร์ตัวนี้",
@@ -30739,6 +30775,7 @@ index 00000000000..6433a3d795c
 + "Contrast Pivot": "จุดหมุนคอนทราสต์",
 + "Contrast of the bottom screen. 50 leaves it unchanged.": "คอนทราสต์ของหน้าจอล่าง 50 คือไม่เปลี่ยนแปลง",
 + "Contrast of the top screen. 50 leaves it unchanged.": "คอนทราสต์ของหน้าจอบน 50 คือไม่เปลี่ยนแปลง",
++ "Control Centre": "ศูนย์ควบคุม",
 + "Control Centre Double Tap": "แตะสองครั้งที่ศูนย์ควบคุม",
 + "Control Centre Timeout": "หมดเวลาศูนย์ควบคุม",
 + "Controller Bindings": "การกำหนดปุ่มคอนโทรลเลอร์",
@@ -30960,6 +30997,7 @@ index 00000000000..6433a3d795c
 + "Dual-Screen App": "แอปสองหน้าจอ",
 + "Dual-Stack Display": "จอแสดงผลแบบ Dual-Stack",
 + "Dual-screen devices only (e.g. the RG DS): how long the Control Centre bottom screen stays lit with no touch before it dims off.": "เฉพาะอุปกรณ์สองหน้าจอ (เช่น RG DS): หน้าจอล่างของศูนย์ควบคุมจะสว่างค้างไว้นานเท่าใดเมื่อไม่มีการสัมผัส ก่อนหรี่ลงจนดับ",
++ "Dual-screen devices only (e.g. the RG DS): while a game or app uses the top screen, shows a touch panel with brightness, volume and system load on the bottom screen. Turning it off also closes an app opened from that panel.": "เฉพาะอุปกรณ์สองหน้าจอ (เช่น RG DS): ขณะที่เกมหรือแอปใช้หน้าจอบน จะแสดงแผงสัมผัสที่มีความสว่าง ระดับเสียง และภาระของระบบบนหน้าจอล่าง เมื่อปิด แอปที่เปิดจากแผงนั้นจะถูกปิดด้วย",
 + "Dual-screen devices only (e.g. the RG DS): require a double tap to wake the Control Centre bottom screen, so an accidental touch while using the top screen does not wake it.": "เฉพาะอุปกรณ์สองหน้าจอ (เช่น RG DS): ต้องแตะสองครั้งเพื่อปลุกหน้าจอล่างของศูนย์ควบคุม เพื่อไม่ให้เผลอแตะขณะใช้หน้าจอบนแล้วปลุกขึ้นมา",
 + "Dusk": "พลบค่ำ",
 + "Dust": "ฝุ่น",
@@ -32287,6 +32325,7 @@ index 00000000000..6433a3d795c
 + "THIS MANUAL HAS NO PAGES": "คู่มือนี้ไม่มีหน้า",
 + "THIS MANUAL IS PASSWORD PROTECTED": "คู่มือนี้มีรหัสผ่านป้องกัน",
 + "THIS PAGE CAN'T BE SHOWN": "แสดงหน้านี้ไม่ได้",
++ "THIS PAGE NEEDS MORE FREE MEMORY. CLOSE GAMES AND APPS, THEN OPEN THE MANUAL AGAIN.": "หน้านี้ต้องใช้หน่วยความจำว่างมากกว่านี้ ปิดเกมและแอป แล้วเปิดคู่มืออีกครั้ง",
 + "UNSUPPORTED MANUAL FORMAT": "ไม่รองรับรูปแบบของคู่มือนี้",
 + "THU": "พฤ.",
 + "TOP": "บน",
@@ -33363,6 +33402,7 @@ index 00000000000..6433a3d795c
 + "The destination ran out of space. The incomplete file was deleted.": "พื้นที่ปลายทางเต็ม ลบไฟล์ที่ไม่สมบูรณ์แล้ว",
 + "Could not write %s": "เขียน %s ไม่ได้",
 + "Not enough space: %s needed, %s free. Nothing was extracted.": "พื้นที่ไม่พอ: ต้องการ %s ว่าง %s ไม่ได้แยกสิ่งใด",
++ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "ไฟล์ 7z นี้รวม %s ไว้ในบล็อกต่อเนื่องเดียว ด้วยหน่วยความจำที่ว่างอยู่ตอนนี้ แตกไฟล์ได้สูงสุด %s ปิดเกมและแอป แล้วลองอีกครั้ง ยังไม่มีการแตกไฟล์ใดๆ",
 + "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "ไฟล์ 7z นี้รวม %s ไว้ในบล็อกแบบ solid บล็อกเดียว เกินกว่า %s ที่แยกได้อย่างปลอดภัย ไม่ได้แยกสิ่งใด",
 + "This archive is password-protected, which isn't supported.": "ไฟล์บีบอัดนี้ป้องกันด้วยรหัสผ่าน ซึ่งไม่รองรับ",
 + "This archive uses a compression method that isn't supported.": "ไฟล์บีบอัดนี้ใช้วิธีบีบอัดที่ไม่รองรับ",
@@ -34019,7 +34059,7 @@ index 00000000000..6433a3d795c
 + "%s Menu": "เมนู %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..1bf7ffca777 100644
+index 858e735ad3e..352f191394e 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -1,4 +1,8 @@
@@ -35047,7 +35087,7 @@ index 858e735ad3e..1bf7ffca777 100644
   "This Device": "Bu Cihaz",
   "This build does not include the Syncthing service.": "Bu derleme Syncthing hizmetini içermiyor.",
   "Transferred": "Aktarılan",
-@@ -1820,82 +1750,2109 @@
+@@ -1820,82 +1750,2113 @@
   "{1} devices": "{1} cihaz",
   "{1}, {2} files": "{1}, {2} dosya",
   "Choose a folder on internal storage or on an SD card.": "Dahili depolamada veya bir SD kartta bir klasör seçin.",
@@ -35407,6 +35447,7 @@ index 858e735ad3e..1bf7ffca777 100644
 + "Connecting to Wi-Fi...": "Wi-Fi'ye bağlanılıyor...",
 + "Content Settings": "İçerik Ayarları",
 + "Continuing in %d s": "%d sn içinde devam ediliyor",
++ "Control Centre": "Denetim Merkezi",
 + "Control Centre Double Tap": "Denetim Merkezi Çift Dokunuş",
 + "Control Centre Timeout": "Denetim Merkezi Zaman Aşımı",
 + "Controller Bindings": "Kontrolcü Eşlemeleri",
@@ -35498,6 +35539,7 @@ index 858e735ad3e..1bf7ffca777 100644
 + "Dual Screen": "Çift Ekran",
 + "Dual-Screen App": "Çift Ekranlı Uygulama",
 + "Dual-screen devices only (e.g. the RG DS): how long the Control Centre bottom screen stays lit with no touch before it dims off.": "Yalnızca çift ekranlı cihazlar (ör. RG DS): Denetim Merkezi alt ekranının dokunulmadan ne kadar süre açık kalıp söneceği.",
++ "Dual-screen devices only (e.g. the RG DS): while a game or app uses the top screen, shows a touch panel with brightness, volume and system load on the bottom screen. Turning it off also closes an app opened from that panel.": "Yalnızca çift ekranlı cihazlar (ör. RG DS): bir oyun veya uygulama üst ekranı kullanırken alt ekranda parlaklık, ses düzeyi ve sistem yükünü içeren bir dokunmatik panel gösterir. Kapatmak, o panelden açılan uygulamayı da kapatır.",
 + "Dual-screen devices only (e.g. the RG DS): require a double tap to wake the Control Centre bottom screen, so an accidental touch while using the top screen does not wake it.": "Yalnızca çift ekranlı cihazlar (ör. RG DS): Denetim Merkezi alt ekranını uyandırmak için çift dokunuş iste; böylece üst ekranı kullanırken yanlışlıkla dokunmak onu uyandırmaz.",
 + "Dust": "Toz",
 + "Dutch": "Felemenkçe",
@@ -36137,6 +36179,7 @@ index 858e735ad3e..1bf7ffca777 100644
 + "THIS MANUAL HAS NO PAGES": "BU KILAVUZDA SAYFA YOK",
 + "THIS MANUAL IS PASSWORD PROTECTED": "BU KILAVUZ ŞİFRE İLE KORUNUYOR",
 + "THIS PAGE CAN'T BE SHOWN": "BU SAYFA GÖSTERİLEMİYOR",
++ "THIS PAGE NEEDS MORE FREE MEMORY. CLOSE GAMES AND APPS, THEN OPEN THE MANUAL AGAIN.": "BU SAYFA DAHA FAZLA BOŞ BELLEK GEREKTİRİYOR. OYUNLARI VE UYGULAMALARI KAPATIP KILAVUZU YENİDEN AÇIN.",
 + "UNSUPPORTED MANUAL FORMAT": "DESTEKLENMEYEN KILAVUZ BİÇİMİ",
 + "THU": "PRŞ",
 + "TOP": "ÜST",
@@ -36564,6 +36607,7 @@ index 858e735ad3e..1bf7ffca777 100644
 + "The destination ran out of space. The incomplete file was deleted.": "Hedefte yer kalmadı. Yarım kalan dosya silindi.",
 + "Could not write %s": "Yazılamadı: %s",
 + "Not enough space: %s needed, %s free. Nothing was extracted.": "Yeterli alan yok: %s gerekli, %s boş. Hiçbir şey ayıklanmadı.",
++ "This 7z archive packs %s into one solid block. With the memory free now, at most %s can be unpacked. Close games and apps, then try again. Nothing was extracted.": "Bu 7z arşivi %s veriyi tek bir katı blokta topluyor. Şu anda boş olan bellekle en fazla %s açılabilir. Oyunları ve uygulamaları kapatıp yeniden deneyin. Hiçbir şey çıkarılmadı.",
 + "This 7z archive packs %s into one solid block, more than the %s that can be unpacked safely. Nothing was extracted.": "Bu 7z arşivi %s veriyi tek bir katı blokta topluyor; bu, güvenle açılabilecek %s sınırını aşıyor. Hiçbir şey ayıklanmadı.",
 + "This archive is password-protected, which isn't supported.": "Bu arşiv parola korumalı; bu desteklenmiyor.",
 + "This archive uses a compression method that isn't supported.": "Bu arşiv desteklenmeyen bir sıkıştırma yöntemi kullanıyor.",
