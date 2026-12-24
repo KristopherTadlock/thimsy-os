@@ -52,6 +52,11 @@ bool readPartTableFile(const std::string& node, uint32_t sectorSize, PartTable* 
 // anywhere in today's. A logical partition (5 and up on an MBR) must lie in an extended one.
 bool partitionIsWhereListed(const PartTable& table, int partn, uint64_t startSector, uint32_t sectorSize);
 
+// Whether something holds the block device: a mount, one that was detached but still has files open
+// included, or a program that opened it for itself alone. Free also when the device is not there.
+enum class DeviceHold { Free, Held, Unknown };
+DeviceHold deviceHold(const std::string& node);
+
 // Fills fs with the first filesystem recognised (exFAT, FAT, ext). False when none is.
 bool probeFs(const Reader& r, FsInfo* fs);
 bool probeFsFile(const std::string& node, FsInfo* fs);

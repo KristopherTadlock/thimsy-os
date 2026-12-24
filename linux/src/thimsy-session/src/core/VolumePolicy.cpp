@@ -13,6 +13,8 @@ const char kTypeLinuxData[] = "0FC63DAF-8483-4772-8E79-3D69D8477DE4";
 const char kTypeLinuxReserved[] = "8DA63339-0007-60C0-C436-083AC8230908";
 const char kTypeLinuxHome[] = "933AC7E1-2EB4-4F13-B844-0E14E2AEF915";
 
+const char kStillHeldText[] = "still in use by an earlier mount or check; take it out and put it in again";
+
 namespace {
 
 // A drive's error while its ownership is FsError.
@@ -512,7 +514,9 @@ std::vector<VolAction> VolumeManager::onFsckDone(int job, int exitCode) {
         int okMax = v.fs == "ext4" ? 3 : 1;  // e2fsck 2: fixed, reboot advised (only matters for root)
         if (exitCode < 0 || exitCode > okMax) {
             v.state = VolState::CheckFailed;
-            v.error = exitCode < 0 ? "the check was killed" : "the check failed (exit " + std::to_string(exitCode) + ")";
+            v.error = exitCode == kDriveStillHeld ? std::string(kStillHeldText)
+                      : exitCode < 0              ? std::string("the check was killed")
+                                                  : "the check failed (exit " + std::to_string(exitCode) + ")";
             changed_ = true;
             return resolveDuplicates();  // a clone that waits is used instead
         }

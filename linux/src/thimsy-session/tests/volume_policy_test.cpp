@@ -1081,6 +1081,31 @@ TEST(VolumeManager, AFilesystemGoneReadOnlyIsAnErrorNotADecision) {
     EXPECT_NE(t.byId(kExtId)->error.find("read-only after an error"), std::string::npos);
 }
 
+// --- devices still held, and labels --------------------------------------------------------------
+
+TEST(VolumeManager, ADriveAnEarlierMountStillHoldsIsNotMounted) {
+    // A USB card reader keeps its device when the card is changed. The game still has a file of the card
+    // before open, so that card's mount lives on: no check, no mount, and a copy elsewhere is used.
+    VolumeManager m;
+    std::vector<VolAction> a = m.onDevice(usbPart("sda1", "exfat", "9602-C755"), bootCard());
+    ASSERT_EQ(count(a, VolActKind::Fsck), 1);
+    const int job = a[0].job;
+    m.takeChanged();
+    EXPECT_TRUE(m.onFsckDone(job, kDriveStillHeld).empty());
+    EXPECT_EQ(stateOf(m, "sda1"), VolState::CheckFailed);
+    EXPECT_EQ(m.volumes().at("sda1").error, kStillHeldText);
+    EXPECT_TRUE(m.takeChanged());
+    a = m.onDevice(withFs(part("mmcblk2", 1, "", kTypeBasicData), "vfat", "9602-C755"), bootCard());
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0].kind, VolActKind::Mount);
+    EXPECT_EQ(a[0].dev, "mmcblk2p1");
+    // Taken out and put in again, with the game closed: checked as ever.
+    m.onRemoved("mmcblk2p1");
+    m.onRemoved("sda1");
+    a = m.onDevice(usbPart("sda1", "exfat", "9602-C755"), bootCard());
+    EXPECT_EQ(count(a, VolActKind::Fsck), 1);
+}
+
 TEST(VolumeManager, ALabelCutInTheMiddleOfALetterHidesNoDrive) {
     // An ext4 label has 16 bytes: five of these letters and the first byte of a sixth. A reader refuses
     // a JSON file with that byte in it, and Nano would then have no drive at all.

@@ -1020,7 +1020,11 @@ they are, with no `ownership`: root needs no mapping, and could not create files
 A check that exits above 1 (above 3 for `e2fsck`) leaves the drive `check_failed`; a clone that waits
 is then used in its place, as after a failed mount. A card pulled while
 being checked stops the check and is never mounted; one pulled while mounted is detached
-(`umount -l`). Filesystem serials and labels are read from the superblocks by the session itself
+(`umount -l`). A device that an earlier mount still holds (detached, with a file open: a USB card reader
+stays the same device when its card is changed), or that a check which would not end still runs on, is
+neither checked nor mounted: `check_failed` or `mount_failed` until it is taken out and put in again. A
+session that starts again detaches a `/storage/<id>` whose device no longer knows of the mount (the card
+was pulled while no session ran). Filesystem serials and labels are read from the superblocks by the session itself
 (`src/io/Blkid.cpp`): there is no libblkid.
 
 ## Modules

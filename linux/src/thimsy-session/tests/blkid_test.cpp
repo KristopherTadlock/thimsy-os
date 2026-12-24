@@ -2,7 +2,10 @@
 // Copyright (c) 2026 Thimsy OS contributors
 //
 // Blkid against images built here byte by byte: exFAT, FAT32, FAT16, ext4, GPT and MBR.
+#include <unistd.h>
+
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -371,6 +374,16 @@ TEST(Blkid, WhereATablesPartitionsAre) {
     EXPECT_TRUE(partitionIsWhereListed(t, 5, 104096, 512));
     EXPECT_FALSE(partitionIsWhereListed(t, 5, 4931584, 512));
     EXPECT_FALSE(partitionIsWhereListed(t, 3, 104096, 512));
+}
+
+TEST(Blkid, AFileOrAMissingNodeIsHeldByNothing) {
+    EXPECT_EQ(deviceHold("/dev/thimsy-no-such-device"), DeviceHold::Free);   // a card that was pulled
+    char path[] = "/tmp/thimsy-hold-XXXXXX";
+    const int fd = mkstemp(path);
+    ASSERT_GE(fd, 0);
+    EXPECT_EQ(deviceHold(path), DeviceHold::Free);
+    close(fd);
+    unlink(path);
 }
 
 TEST(Blkid, MbrTypes) {

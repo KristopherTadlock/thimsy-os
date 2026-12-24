@@ -377,5 +377,21 @@ bool probeFsFile(const std::string& node, FsInfo* fs) {
     return ok;
 }
 
+DeviceHold deviceHold(const std::string& node) {
+    int fd = open(node.c_str(), O_RDONLY | O_EXCL | O_NONBLOCK | O_CLOEXEC);
+    if (fd >= 0) {
+        close(fd);
+        return DeviceHold::Free;
+    }
+    switch (errno) {
+        case EBUSY: return DeviceHold::Held;
+        case ENOENT:
+        case ENXIO:
+        case ENODEV:
+        case ENOMEDIUM: return DeviceHold::Free;
+        default: return DeviceHold::Unknown;
+    }
+}
+
 }  // namespace session
 }  // namespace thimsy

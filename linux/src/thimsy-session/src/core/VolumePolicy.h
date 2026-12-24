@@ -132,6 +132,12 @@ bool mountsForNano(const std::string& fsType, bool readOnly);
 enum class VolState { Checking, Mounted, Ejected, CheckFailed, MountFailed, Unsupported, NoId, Duplicate };
 const char* toString(VolState s);
 
+// What onFsckDone takes when there is no exit status.
+constexpr int kCheckKilled = -1;     // ended by a signal, or not started
+constexpr int kDriveStillHeld = -2;  // not started: an earlier mount or check still has the device
+// A drive's error then, and when its mount is refused for the same reason.
+extern const char kStillHeldText[];
+
 // How Nano may use a mounted ext2/3/4 drive (OA-29). None: another filesystem, or not mounted.
 enum class Ownership {
     None,
@@ -208,7 +214,7 @@ class VolumeManager {
     // A device appeared or changed ("add", "change"), already probed.
     std::vector<VolAction> onDevice(const BlockDev& dev, const BootDisk& boot);
     std::vector<VolAction> onRemoved(const std::string& dev);
-    // exitCode: the check's exit status, or -1 when it was killed by a signal.
+    // exitCode: the check's exit status, kCheckKilled or kDriveStillHeld.
     std::vector<VolAction> onFsckDone(int job, int exitCode);
     // own: how the mount came out, for a Mount with forNano (else None).
     std::vector<VolAction> onMountDone(const std::string& dev, bool ok, const std::string& err,
