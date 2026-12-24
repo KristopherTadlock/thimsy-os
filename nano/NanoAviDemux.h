@@ -81,10 +81,13 @@ private:
     void feedPcmBlocking(const int16_t* pcm, size_t nSamples); // feed with back-pressure; the pictures go on
     void audioBegin(double sec, int from);                     // the audio starts at sec; `from`: see soundStart
     void audioSwitch(int track);
+    void audioNewDecoder(int from);                            // in place of an MP3 decoder that died
+    double audioFedTo() const;                                 // the place in the film the sink has the audio up to
     android::NanoAudioPlayer* mAudioSink = nullptr;
     android::NanoAc3* mAc3 = nullptr;    // AC-3 path (heap, lazy)
     std::vector<uint8_t> mAc3Buf;        // AC-3 ES accumulator across chunks
     AMediaCodec* mMp3Codec = nullptr;    // MP3 path
+    int mDeadDecoders = 0;               // MP3 decoders that died one after the other, without any audio
     int mMp3Ch = 0;                      // MP3 output channels (from OUTPUT_FORMAT_CHANGED, else strf)
     int mTrack = 0;
     int mSound = 0;                      // the sample to go on from

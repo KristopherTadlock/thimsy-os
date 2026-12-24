@@ -66,6 +66,17 @@ void NanoAviDemux::audioCloseDecoder() {
     mAc3Buf.clear();
 }
 
+// The MP3 decoder died, mostly of a damaged piece, and nothing brings it back: a new one goes on with sample
+// `from`. What was lost is silence, so that the rest keeps its time. When one after the other dies the sound is
+// over, until a seek or another track.
+void NanoAviDemux::audioNewDecoder(int from) {
+    constexpr int kDeadInARow = 20;
+    const double sec = audioFedTo();
+    audioCloseDecoder();
+    if (++mDeadDecoders < kDeadInARow) audioOpenDecoder();
+    audioBegin(sec, from);
+}
+
 void NanoAviDemux::feedPcmBlocking(const int16_t* pcm, size_t nSamples) {
     if (!mAudioSink) return;
     size_t off = 0;
@@ -135,10 +146,16 @@ void NanoAviDemux::audioDecodeSample(const uint8_t* data, size_t len) {
                 if (ib && put) memcpy(ib, data + inOff, put);
                 inOff += put;
                 AMediaCodec_queueInputBuffer(mMp3Codec, ii, 0, put, 0, 0);
+            } else if (ii != AMEDIACODEC_INFO_TRY_AGAIN_LATER) {
+                audioNewDecoder(inOff == 0 ? mSound - 1 : mSound);   // mSound is already the one after this
+                return;
+            } else {
+                feedPictures();
             }
             AMediaCodecBufferInfo info; ssize_t oi;
             while ((oi = AMediaCodec_dequeueOutputBuffer(mMp3Codec, &info, 0)) >= 0) {
                 if (info.size > 0) {
+                    mDeadDecoders = 0;
                     size_t osz = 0; uint8_t* ob = AMediaCodec_getOutputBuffer(mMp3Codec, oi, &osz);
                     if (ob) audioFeedStereo((const int16_t*)(ob + info.offset), info.size / 2, mMp3Ch);
                 }
@@ -151,6 +168,10 @@ void NanoAviDemux::audioDecodeSample(const uint8_t* data, size_t len) {
             }
         }
     }
+}
+
+double NanoAviDemux::audioFedTo() const {
+    return mFedAt + (double) (mFedSamples / 2) / audioFedRate();
 }
 
 void NanoAviDemux::audioBegin(double sec, int from) {
@@ -170,7 +191,7 @@ void NanoAviDemux::audioBegin(double sec, int from) {
 // its newest chunk, which goes with it, and the sound's clock counts the same way.
 void NanoAviDemux::audioSwitch(int track) {
     if (!mAudioSink || track == mTrack) return;
-    double sec = mFedAt + (double) (mFedSamples / 2) / audioFedRate();
+    double sec = audioFedTo();
     if (mAudioSink->ended()) {                                // silent since then: from the picture on
         if (mVideoSink) sec = std::max(sec, mVideoSink->position());
         mAudioSink->seekFed(sec);
@@ -179,6 +200,7 @@ void NanoAviDemux::audioSwitch(int track) {
     }
     audioCloseDecoder();
     mTrack = track;
+    mDeadDecoders = 0;
     audioOpenDecoder();
     audioBegin(sec, 0);
 }
@@ -234,6 +256,8 @@ void NanoAviDemux::go(double sec) {
     mFrom = sec;
     mPictureData.clear();
     mPicturesEnded = false;
+    mDeadDecoders = 0;
+    if (mAudioSink && !mMp3Codec && !mAc3) audioOpenDecoder();   // it was given up before this place
     audioBegin(sec, at.audio);
 }
 

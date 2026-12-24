@@ -523,6 +523,23 @@ TEST_F(NanoAviFileTest, AnotherSoundTrackGoesOnWhereTheSinkIs) {
     EXPECT_EQ(avi.soundStart(1, 1.9, 11).first, -1);              // nothing left of it
 }
 
+// A damaged piece (0.5 s) ends the MP3 decoder, which shows at the next one: that one goes to a new decoder at its
+// own time, after silence.
+TEST_F(NanoAviFileTest, SoundAfterADamagedPieceKeepsItsTime) {
+    Movi m;
+    for (int n = 0; n < 4; n++) {
+        m.add("01wb", Bytes(8000, 1), true);
+        m.add("00dc", key(), true);
+    }
+    ASSERT_TRUE(open(film({picture({1, 2, 0, 0}), mp3()}, m)));
+    ASSERT_EQ(tracks(), "0v0v0v0v");
+    NanoAviFile::SoundStart s = avi.soundStart(0, 0.5, 4);
+    EXPECT_EQ(s.first, 4);
+    EXPECT_EQ(s.skipFrames, 0);
+    EXPECT_NEAR(s.silenceSec, 0.5, 1e-9);
+    EXPECT_EQ(avi.soundStart(0, 1.5, 7).first, -1);               // the last piece was the damaged one
+}
+
 // ---- time ----
 
 TEST_F(NanoAviFileTest, SoundWithAChangingBitRateKeepsItsTime) {
