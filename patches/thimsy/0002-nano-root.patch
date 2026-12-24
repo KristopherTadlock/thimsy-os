@@ -21393,10 +21393,10 @@ index 9afc67ac773..fe2eef30cef 100644
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppFiles.cpp b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.cpp
 new file mode 100644
-index 00000000000..6a905ae70f0
+index 00000000000..646cabd0fe7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.cpp
-@@ -0,0 +1,672 @@
+@@ -0,0 +1,677 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -21582,6 +21582,11 @@ index 00000000000..6a905ae70f0
 +    if (emulator == "azahar") return {"3ds", "cci", "cia", "cxi", "zcci", "zcia", "zcxi", "bcci", "bcxi", "bcia"};
 +    if (emulator == "ppsspp") return {"iso", "cso", "chd", "zso"};
 +    if (emulator == "armsx2") return {"iso", "chd", "cso", "zso"};
++    return {};
++}
++
++std::vector<std::string> sdTopGameExts(const std::string& emulator) {
++    if (emulator == "armsx2") return {"bin", "cue", "img", "gz", "ciso", "mdf", "mds"};
 +    return {};
 +}
 +
@@ -22071,10 +22076,10 @@ index 00000000000..6a905ae70f0
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppFiles.h b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.h
 new file mode 100644
-index 00000000000..0b915ff85c2
+index 00000000000..66c52b95e11
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAppFiles.h
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,168 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -22184,6 +22189,10 @@ index 00000000000..0b915ff85c2
 +// The game files a move leaves out of an emulator's folders, by extension: "azahar", "ppsspp"
 +// and "armsx2". None for another. Not Azahar's homebrew (.3dsx): it is kept in sdmc/3ds, which moves.
 +std::vector<std::string> sdGameExts(const std::string& emulator);
++// More of them, left out only at the top of the emulator's folder, where the games of a user who gave it the
++// games' folder are. "armsx2": the rest of what Nano lists as PS2 games, with the files that go with a disc
++// image (.cue, .mds). Deeper down a .bin or .img may be a save (a PS2 memory card, a file in one kept as a folder).
++std::vector<std::string> sdTopGameExts(const std::string& emulator);
 +
 +// ---- settings text ----
 +std::string sdPrefsGet(const std::string& prefs, const std::string& name);   // a <string>, "" = not set

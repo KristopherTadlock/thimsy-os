@@ -7875,10 +7875,10 @@ index 00000000000..f5a58db3c12
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
 new file mode 100644
-index 00000000000..e8a6da53dc0
+index 00000000000..8cfcc2a30b8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoFileJob_e2e_test.cpp
-@@ -0,0 +1,2766 @@
+@@ -0,0 +1,2796 @@
 +// The copy engine end to end on a scratch tree: folder copies and microSD moves (nanofilejob::run)
 +// and the File Explorer's copy / move / delete. `m gammaos_nano_filejob_tests`.
 +
@@ -9242,6 +9242,36 @@ index 00000000000..e8a6da53dc0
 +  EXPECT_TRUE(exists(small + "/Game (USA).cci"));   // the games stay, so do their folders
 +  EXPECT_TRUE(exists(small + "/sub/Other.3DS"));
 +  EXPECT_FALSE(exists(small + "/a.sav"));
++}
++
++// ARMSX2 given the PS2 games' folder as its data folder: the games stay where Nano lists them, and its memory
++// cards move, one named .bin and a save file of that name in a card kept as a folder among them.
++TEST_F(EmuMove, Ps2GamesStayAndMemoryCardsMove) {
++  const std::string from = root + "/internal/ROMs/ps2", to = root + "/card/emulator_config/armsx2";
++  for (const char* game : {"/Disc Game.iso", "/CD Game.BIN", "/CD Game.cue", "/Old.mdf", "/Packed.gz"}) put(from + game, "GAME");
++  put(from + "/PCSX2-Android.ini", "[Folders]\n");
++  put(from + "/memcards/Mcd001.ps2", "CARD1");
++  put(from + "/memcards/Mcd002.bin", "CARD2");
++  put(from + "/memcards/Folder.ps2/BASLUS-20000/data.bin", "SAVE");
++  put(from + "/sstates/game.p2s", "STATE");
++  Pair p = emuPair(from, "armsx2", 7);
++  p.skipExts = android::sdGameExts("armsx2");
++  p.skipTopExts = android::sdTopGameExts("armsx2");
++  Hooks h = testHooks();
++  h.groupsApart = true;
++  const Result r = run({p}, h);
++  EXPECT_TRUE(r.committed);
++  EXPECT_TRUE(r.problems.empty());
++  EXPECT_EQ(5, r.counters.total);
++  EXPECT_EQ("CARD1", get(to + "/memcards/Mcd001.ps2"));
++  EXPECT_EQ("CARD2", get(to + "/memcards/Mcd002.bin"));
++  EXPECT_EQ("SAVE", get(to + "/memcards/Folder.ps2/BASLUS-20000/data.bin"));
++  EXPECT_EQ("STATE", get(to + "/sstates/game.p2s"));
++  EXPECT_FALSE(exists(from + "/memcards"));
++  for (const char* game : {"/Disc Game.iso", "/CD Game.BIN", "/CD Game.cue", "/Old.mdf", "/Packed.gz"}) {
++    EXPECT_TRUE(exists(from + game)) << game;
++    EXPECT_FALSE(exists(to + game)) << game;
++  }
 +}
 +
 +// The owner's card (test 42): Azahar's user folder is the card's 3DS games folder, 134 GB of games,
@@ -34117,10 +34147,10 @@ index 00000000000..d085e14554b
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppFiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppFiles_test.cpp
 new file mode 100644
-index 00000000000..b55174cad34
+index 00000000000..1697ecf6a39
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAppFiles_test.cpp
-@@ -0,0 +1,638 @@
+@@ -0,0 +1,669 @@
 +// The microSD move's source allowlist (audit H4) and the emulator settings parsers it reads.
 +
 +#include <gtest/gtest.h>
@@ -34131,6 +34161,7 @@ index 00000000000..b55174cad34
 +#include <unistd.h>
 +
 +#include <algorithm>
++#include <fstream>
 +#include <string>
 +#include <vector>
 +
@@ -34738,6 +34769,36 @@ index 00000000000..b55174cad34
 +  EXPECT_FALSE(has("azahar", "zip"));    // Azahar's gpu_drivers holds drivers as .zip
 +  EXPECT_FALSE(has("ppsspp", "pbp"));    // PSP/GAME's homebrew moves
 +  EXPECT_TRUE(sdGameExts("vita3k").empty());
++}
++
++// ARMSX2's data folder may be the PS2 games' own (ROMs/ps2). Every kind of file Nano lists there as a game stays;
++// a kind the image's list gains and the move does not know would go to the card and out of the game list.
++TEST(Armsx2Move, EveryKindOfPs2GameStays) {
++  const auto anywhere = sdGameExts("armsx2"), top = sdTopGameExts("armsx2");
++  const auto in = [](const std::vector<std::string>& v, const std::string& x) { return std::find(v.begin(), v.end(), x) != v.end(); };
++  // A PS2 memory card may be named .bin, and one kept as a folder holds files of any name: only at the top.
++  for (const char* x : {"bin", "img"}) EXPECT_TRUE(in(top, x) && !in(anywhere, x)) << x;
++  EXPECT_TRUE(in(top, "cue"));   // goes with its .bin
++  EXPECT_FALSE(in(anywhere, "ps2") || in(top, "ps2"));   // memory cards
++  EXPECT_TRUE(sdTopGameExts("ppsspp").empty());
++  const char* const kList = "mods/nano-systems.txt";
++  const std::string repo = nanotest::buildRepo(kList);
++  if (repo.empty()) GTEST_SKIP() << "the build repo's mods/nano-systems.txt is not reachable (THIMSY_DIR)";
++  std::ifstream list(repo + "/" + kList);
++  std::string line, exts;
++  while (std::getline(list, line)) {
++    const size_t at = line.find(" exts=");
++    if (line.compare(0, 4, "ps2 ") == 0 && at != std::string::npos) exts = line.substr(at + 6);
++  }
++  while (!exts.empty() && (exts.back() == '\r' || exts.back() == ' ')) exts.pop_back();
++  ASSERT_FALSE(exts.empty());
++  for (size_t a = 0; a < exts.size();) {   // ".iso,.chd,..."
++    const size_t b = std::min(exts.find(',', a), exts.size());
++    ASSERT_LT(a + 1, b);
++    const std::string x = exts.substr(a + 1, b - a - 1);
++    EXPECT_TRUE(in(anywhere, x) || in(top, x)) << x;
++    a = b + 1;
++  }
 +}
 +
 +TEST(ShareFolder, IsToldByItsSpelling) {

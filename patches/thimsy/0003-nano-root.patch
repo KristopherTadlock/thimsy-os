@@ -10291,10 +10291,10 @@ index 00000000000..4d042010eaf
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp b/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp
 new file mode 100644
-index 00000000000..f587738285e
+index 00000000000..bd76ed92508
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp
-@@ -0,0 +1,1755 @@
+@@ -0,0 +1,1758 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11008,13 +11008,16 @@ index 00000000000..f587738285e
 +    std::vector<int> pairBad(pairs.size());   // each pair's part of unreadable and missingRequired
 +    std::vector<int> pairMissing(pairs.size());   // and of missingRequired alone
 +    auto bad = [&](size_t pi) { unreadable++; pairBad[pi]++; };
-+    // A file left out by its extension (an emulator's games).
-+    auto skipExt = [&](size_t pi, const char* name) {
++    // A file left out by its extension (an emulator's games). top: it is in the pair's folder itself.
++    auto skipExt = [&](size_t pi, const char* name, bool top) {
 +        const char* dot = strrchr(name, '.');
 +        if (!dot || dot == name) return false;
-+        for (const auto& x : pairs[pi].skipExts)
-+            if (strcasecmp(dot + 1, x.c_str()) == 0) return true;
-+        return false;
++        auto in = [dot](const std::vector<std::string>& exts) {
++            for (const auto& x : exts)
++                if (strcasecmp(dot + 1, x.c_str()) == 0) return true;
++            return false;
++        };
++        return in(pairs[pi].skipExts) || (top && in(pairs[pi].skipTopExts));
 +    };
 +    std::function<void(size_t, int, const std::string&)> walk = [&](size_t pi, int fd, const std::string& rel) {
 +        const int dfd = dup(fd);
@@ -11045,7 +11048,7 @@ index 00000000000..f587738285e
 +                walk(pi, child, r);
 +                close(child);
 +            } else if (S_ISREG(st.st_mode)) {
-+                if (!skipExt(pi, e->d_name)) items.push_back({pi, r, -1, 0, false, (uint64_t)st.st_size});
++                if (!skipExt(pi, e->d_name, rel.empty())) items.push_back({pi, r, -1, 0, false, (uint64_t)st.st_size});
 +            } else if (S_ISLNK(st.st_mode) && pairs[pi].move) {
 +                bad(pi);   // would be lost: nothing moves
 +            }
@@ -11098,7 +11101,7 @@ index 00000000000..f587738285e
 +                walk(i, fd, std::string());
 +                close(fd);
 +            } else if (S_ISREG(st.st_mode)) {
-+                if (!skipExt(i, nameOf(real).c_str()))   // a single file
++                if (!skipExt(i, nameOf(real).c_str(), false))   // a single file
 +                    items.push_back({i, std::string(), -1, 0, false, (uint64_t)st.st_size});
 +            }
 +        }
@@ -12052,10 +12055,10 @@ index 00000000000..f587738285e
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFileJob.h b/frameworks/base/cmds/gammaos-nano/NanoFileJob.h
 new file mode 100644
-index 00000000000..8cc4d41c1cf
+index 00000000000..9a7f0ed4fbe
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFileJob.h
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,224 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -12110,6 +12113,7 @@ index 00000000000..8cc4d41c1cf
 +    std::vector<std::string> mergedInto; // where merged's data waits (same relative paths): an original goes once that has
 +    std::vector<std::string> skipDirs;   // folders under src left out (another pair moves them)
 +    std::vector<std::string> skipExts;   // files under src left out by extension, any case, no dot (games)
++    std::vector<std::string> skipTopExts;   // more of them, for the files of src itself, not of its folders
 +    int group = -1;
 +    std::string linkTo;                  // a move: a link to here replaces src (its program has no setting for it)
 +    // (relocate, above, also serves a program's own twin of a folder merged in with replaceOlder: the
