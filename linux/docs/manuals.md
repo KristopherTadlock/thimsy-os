@@ -71,8 +71,9 @@ nothing of Nano). The helper renders at `72 * w / width` by `72 * h / height` do
 
 Timeouts on Nano's side (`PdfLinux.h`): 30 s for the first line, 10 s for a size, 30 s for a page.
 A reply that is late, malformed or of the wrong size ends the helper (`quit`, half a second, then
-SIGKILL, always reaped); that manual's later pages then fail at once and show as pages that can't
-be shown. An `error page` or `error render` fails that page only.
+SIGKILL, always reaped) and fails that page; the next page asked for starts another helper. One that
+ended between two pages (the system ends it first when memory runs out) is replaced without a failed
+page. An `error page` or `error render` fails that page only.
 
 ## Memory and cost
 
