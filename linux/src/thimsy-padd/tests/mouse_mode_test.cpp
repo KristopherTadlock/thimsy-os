@@ -561,6 +561,48 @@ TEST(RouterMouseMode, AControllersSticksAreAndroidsInTheBrowserOnAHandheldWithNo
     EXPECT_FALSE(a.host.has("mouse REL_Y 12"));
 }
 
+TEST(RouterMouseMode, ADevicesOnlyStickIsTheCursorInTheBrowser) {
+    PadSpec s;
+    std::string err;
+    ASSERT_TRUE(padd_test::parseSpec(
+        R"({"pad": {"producer": "padd",
+            "sources": [{"id": "p", "role": "buttons+sticks", "match": {"name": "p"}}],
+            "buttons": [{"source": "p", "code": "BTN_SOUTH", "to": "BTN_SOUTH"},
+                        {"source": "p", "code": "BTN_MODE", "to": "BTN_MODE"}],
+            "sticks": [{"source": "p", "x": {"code": "ABS_X", "to": "ABS_X"},
+                        "y": {"code": "ABS_Y", "to": "ABS_Y"}}],
+            "hotkey": {"button": "BTN_MODE"}}})",
+        &s, &err)) << err;
+    Host host;
+    Router router(s, &host);
+    SourceCaps c;
+    c.keys = {BTN_SOUTH, BTN_MODE};
+    for (uint16_t axis : {ABS_X, ABS_Y}) c.abs[axis] = AbsInfo{0, kStickMin, kStickMax, 0, 0, 0};
+    std::vector<std::optional<SourceCaps>> caps(1);
+    caps[0] = c;
+    router.begin(0);
+    router.attachPad(caps);
+    router.padReady("event9", 0);
+    host.store[pp::kStagePidKey] = "4242";
+    host.store[pp::kGameBrowserKey] = "1";
+    router.applySettings(1 * kMs);
+    ASSERT_TRUE(router.browser().active());
+    SourceEvent e;
+    e.source = 0;
+    e.type = EV_ABS;
+    e.code = ABS_X;
+    e.value = kStickMax;
+    router.padEvent(e, 10 * kMs);
+    SourceEvent syn;
+    syn.source = 0;
+    syn.type = EV_SYN;
+    syn.code = SYN_REPORT;
+    router.padEvent(syn, 10 * kMs);
+    for (int64_t ms : {10, 26, 42}) router.tick(ms * kMs);
+    EXPECT_TRUE(host.has("mouse REL_X 12"));
+    EXPECT_FALSE(host.has("mouse REL_HWHEEL 1"));
+}
+
 TEST(RouterMouseMode, WhatWasLetGoInTheBrowserIsNotHeldAfterIt) {
     Arc a;
     plug(&a);

@@ -157,9 +157,11 @@ const Layout& Router::attachPad(const std::vector<std::optional<SourceCaps>>& ca
     // has no right stick.
     mouse_.configure(merger_->layout(), own.padAbs.count(ABS_RX) > 0);
     // Browser Mode's sticks are Android's, right the cursor and left the wheel, but where the device's one
-    // stick is the left. A device with none (the ARC) has a controller's, which has both.
-    browser_.configure(merger_->layout(), own.padAbs.count(ABS_RX) > 0 || own.padAbs.count(ABS_X) == 0,
-                       browserLowMemory_);
+    // stick is the left. A device with none (the ARC) has a controller's, which has both. device.json says
+    // which it has: every layout declares ABS_X and ABS_Y.
+    const bool ownLeft = std::any_of(spec_.axes.begin(), spec_.axes.end(),
+                                     [](const AxisMap& a) { return a.to == ABS_X; });
+    browser_.configure(merger_->layout(), own.padAbs.count(ABS_RX) > 0 || !ownLeft, browserLowMemory_);
     return merger_->layout();
 }
 
