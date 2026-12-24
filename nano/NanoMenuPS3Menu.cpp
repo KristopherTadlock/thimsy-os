@@ -7691,7 +7691,8 @@ void NanoMenu::ps3XmbSelect() {
             // there - that is where you would normally change the language.
             if (it.label == "System Language") {
                 bool liveAppBehind = mOverlayMode && !mOverlayWallpaper;
-                if (!liveAppBehind) openLanguagePicker();
+                if (liveAppBehind) photoShowBanner(trDyn("Close the game first."));
+                else openLanguagePicker();
                 return;
             }
             if (it.label == "Audio Preview") {   // GammaEQ: toggle the looping preview clip
@@ -11194,7 +11195,8 @@ static const Ps3SettingBinding kPs3Bindings[] = {
      "screenscraper:ScreenScraper,thegamesdb:TheGamesDB"},
     {"IPTV Channels", SettingSource::kProp, "persist.gammaos.nano.iptv", "true", "false:Off,true:On"},
     {"IPTV Playlist URL", SettingSource::kProp, "persist.gammaos.nano.iptv.url", "", "@text"},
-    {"Internet Radio", SettingSource::kProp, "persist.gammaos.nano.radio", "true", "false:Off,true:On"},
+    // By its path: the Music category's own "Internet Radio" row opens the stations and shows no On or Off.
+    {"Music Settings/Internet Radio", SettingSource::kProp, "persist.gammaos.nano.radio", "true", "false:Off,true:On"},
     {"Internet Radio Playlist URL", SettingSource::kProp, "persist.gammaos.nano.radio.url", "", "@text"},
     {"Replace Icons with Boxart", SettingSource::kProp, "persist.gammaos.scraper.boxart", "true", "false:Off,true:On"},
     {"Hover Background Art", SettingSource::kProp, "persist.gammaos.scraper.fanart", "true", "false:Off,true:On"},
@@ -12003,6 +12005,7 @@ static const Ps3DlgTemplate kPs3DlgTemplates[] = {
   {"System Information",0,"System Information",
    "System Software\nThimsy\n\nMAC Address (Wired)\n00:1F:A7:00:00:00\n\nMAC Address (Wi-Fi)\n00:1F:A7:00:00:01\n\nIP Address\n192.168.1.10\n\nSystem Storage\n466 GB free of 500 GB",
    {nullptr,nullptr,nullptr,nullptr},0,nullptr,0},
+  {"Storage",0,"Storage",nullptr,{nullptr,nullptr,nullptr,nullptr},0,nullptr,0},   // buildStorageBody
   {"Format Utility",1,"Format Utility",
    "Formats the system storage. All data on the system storage will be deleted during formatting.\nSelect an option.",
    {"Format System Storage","Cancel",nullptr,nullptr},0,nullptr,0},
@@ -12577,6 +12580,8 @@ void NanoMenu::openPs3Dialog(const Ps3Item& it) {
             // Route into the XMB scrolling info branch (top-anchored, Up/Down + chevrons)
             // so a long body scrolls instead of overflowing the fixed dialog.
             mPs3DlgAppInfo = true; mPs3AppInfoScroll = 0; mPs3AppInfoNonce.clear(); mPs3DlgAppInfoPending = false;
+        } else if (n == "Storage") {
+            mPs3DlgBody = buildStorageBody();            // free and total space of each storage place
         }
     }
     mPs3DlgOrigSel = mPs3DlgSel;

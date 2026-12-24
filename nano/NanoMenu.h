@@ -839,6 +839,7 @@ private:
     // Network Settings dialogs backed by the live system state:
     std::string buildNetStatusBody();    // real SSID/IP/gateway/DNS/MAC for the status list
     std::string buildSysInfoBody();      // real build/model/serial/MAC/IP/storage for System Information
+    std::string buildStorageBody();      // each storage place's free and total space, for Storage
     void startNetTest();                 // async connectivity test (IP / internet / DNS)
     void stopNetTest();                  // the test's thread ends by itself
 

@@ -1326,20 +1326,7 @@ std::string NanoMenu::buildSysInfoBody() {
 
     auto [mac, ip] = nanoplat::get().net->wifiMacAndIp();
 
-    // Each storage place's free space, in the platform's order (the firmware's is /data alone).
-    std::vector<std::pair<const char*, std::string>> storage;
-    for (const nanoseam::deviceinfo::StoragePlace& place : nanoseam::deviceinfo::storagePlaces()) {
-        std::string line;
-        struct statvfs vfs;
-        if (statvfs(place.path.c_str(), &vfs) == 0) {
-            double total = (double)vfs.f_blocks * (double)vfs.f_frsize;
-            double freeb = (double)vfs.f_bavail * (double)vfs.f_frsize;
-            char s[96];
-            snprintf(s, sizeof(s), trDyn("%.1f GB free of %.1f GB"), freeb / 1e9, total / 1e9);
-            line = s;
-        }
-        storage.emplace_back(place.heading, line);
-    }
+    const std::string storage = buildStorageBody();
 
     std::string body;
     auto head = [](const char* label) { return std::string(trDyn(label)) + "\n"; };
@@ -1351,7 +1338,27 @@ std::string NanoMenu::buildSysInfoBody() {
     body += head("Serial Number") + orDash(sys.serial) + "\n\n";
     body += head("MAC Address (Wi-Fi)") + orDash(mac) + "\n\n";
     body += head("IP Address") + orDash(ip);
-    for (const auto& place : storage) body += "\n\n" + head(place.first) + orDash(place.second);
+    if (!storage.empty()) body += "\n\n" + storage;
+    return body;
+}
+
+// System Settings -> Storage, and System Information's last lines: each storage place's free space, in
+// the platform's order (the firmware's is /data alone). A place that cannot be read shows "-".
+std::string NanoMenu::buildStorageBody() {
+    std::string body;
+    for (const nanoseam::deviceinfo::StoragePlace& place : nanoseam::deviceinfo::storagePlaces()) {
+        std::string line = "-";
+        struct statvfs vfs;
+        if (statvfs(place.path.c_str(), &vfs) == 0) {
+            double total = (double)vfs.f_blocks * (double)vfs.f_frsize;
+            double freeb = (double)vfs.f_bavail * (double)vfs.f_frsize;
+            char s[96];
+            snprintf(s, sizeof(s), trDyn("%.1f GB free of %.1f GB"), freeb / 1e9, total / 1e9);
+            line = s;
+        }
+        if (!body.empty()) body += "\n\n";
+        body += std::string(trDyn(place.heading)) + "\n" + line;
+    }
     return body;
 }
 
