@@ -158,7 +158,9 @@ One line:
   `engine`: this engine's version; `host`: `windows|macos|linux|android`.
 - `install` values: `automated`, `guided`, `untested`, `none`.
 - `host_message` (per device): set when this computer can't install the
-  device ("… Run Thimsy Installer on a Windows PC to install it."), else null.
+  device ("… Run Thimsy Installer on a Windows PC to install it.", or for a
+  device installed as a Linux card "… Writing the boot card needs a Linux
+  computer."), else null.
 - `linux`: the device has a Thimsy Linux card image; `linux_profiles`
   lists the profiles its preseed may offer (empty for other devices),
   `linux_bl31_swap` says its card needs the unit's BL31 swapped in
