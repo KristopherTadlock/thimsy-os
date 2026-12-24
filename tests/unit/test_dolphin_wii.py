@@ -386,7 +386,35 @@ class Data(util.TestCase):
         nodev = tool.fill_wiimote1(owner.replace("Device = Android/1/Xbox Wireless Controller\n", "", 1))
         self.assertIn("Device = Android/1/Thimsy Player 1\n", nodev)
         # A Wii Remote 1 with a bind of the user's is refused.
-        self.assertIsNone(tool.fill_wiimote1(owner.replace("Extension = Nunchuk", "Buttons/A = `Button B`\nExtension = Nunchuk")))
+        bound = owner.replace("Extension = Nunchuk", "Buttons/A = `Button B`\nExtension = Nunchuk")
+        self.assertIsNone(tool.fill_wiimote1(bound))
+        # So is one whose bind a file edited by hand hides from a plain look (NanoDolphinWii_test
+        # BindsInASecondSectionOrAfterAByteOrderMarkAreSeen): the layout would be put over it.
+        for name, text in (("byte order mark", "\ufeff" + bound),
+                           ("letter case", bound.replace("[Wiimote1]", "[wiimote1]").replace("Buttons/A", "buttons/a")),
+                           ("second section", owner + "[Wiimote1]\nButtons/A = `Button B`\n")):
+            self.assertIsNone(tool.fill_wiimote1(text), name)
+
+    def test_apply_refuses_before_it_writes(self):
+        """--wiimote with a Wii Remote 1 the player has bound: the folder of an earlier run stays whole, its
+        files and its manifest, and a new one is not begun."""
+        src = self.write("WiimoteNew.ini", "[Wiimote1]\nButtons/A = `Button B`\n")
+        old = self.write("earlier/manifest.txt", "the earlier run's\n")
+        for out in (os.path.dirname(old), self.path("new")):
+            proc = util.run([sys.executable, "-I", TOOL, "--apply", out, "1234-ABCD", "--wiimote", src])
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("nothing written", proc.stderr)
+        self.assertEqual(os.listdir(os.path.dirname(old)), ["manifest.txt"])
+        self.assertEqual(util.slurp(old, text=True), "the earlier run's\n")
+        self.assertFalse(os.path.exists(self.path("new")))
+
+    def test_a_misspelled_removal_is_refused(self):
+        """A layout made from another one by taking a control out: a misspelled name stops the tool, or the
+        control would stay bound with every check passing."""
+        tool = load_tool()
+        self.assertNotIn("Shake/X", dict(tool.variant(tool.NUNCHUK, remove=["Shake/X"])))
+        with self.assertRaises(AssertionError):
+            tool.variant(tool.NUNCHUK, remove=["Shake/x"])
 
 
 class Image(util.TestCase):
