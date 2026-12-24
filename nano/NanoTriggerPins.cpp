@@ -762,35 +762,31 @@ Result run(const Places& p) {
     const std::string pad = p.padName;
     // MMJR shares the dolphin-emu folder (mods/hotkeys/dolphin.json names both).
     const bool dolphinRunning = anyRunning(p, {"org.dolphinemu.dolphinemu", "org.dolphinemu.mmjr"});
-    if (nanoowned::migrationDone(p.sidecar, kDolphinId)) {
-        r.dolphin = Ran::kAlreadyDone;   // by a build that had one step for all the folders
-    } else {
-        std::vector<std::string> dirs;
-        struct stat st;
-        for (const auto& dir : p.dolphinConfigDirs)
-            if (lstat(dir.c_str(), &st) == 0 && std::find(dirs.begin(), dirs.end(), dir) == dirs.end()) dirs.push_back(dir);
-        if (!dirs.empty()) r.dolphin = Ran::kAlreadyDone;
-        for (const auto& dir : dirs) {
-            const Ran one = once(p, dolphinStepId(dir), dolphinRunning,
-                                 [&p, &dir, &r](bool* complete) {
-                                     std::vector<std::string> dol;
-                                     // Files that may still name the old pad: their pins would not be seen.
-                                     if (!p.dolphinRenameId.empty()
-                                         && !nanoowned::migrationDone(p.sidecar, p.dolphinRenameId + dir)) {
-                                         *complete = false;
-                                         return dol;
-                                     }
-                                     dol.push_back(dir + "/GCPadNew.ini");
-                                     dol.push_back(dir + "/WiimoteNew.ini");
-                                     for (const char* sub : {"/Profiles/GCPad", "/Profiles/Wiimote"}) {
-                                         r.looked++;
-                                         for (const auto& f : listed(dir + sub, false, ".ini", complete)) dol.push_back(f);
-                                     }
+    std::vector<std::string> dirs;
+    struct stat st;
+    for (const auto& dir : p.dolphinConfigDirs)
+        if (lstat(dir.c_str(), &st) == 0 && std::find(dirs.begin(), dirs.end(), dir) == dirs.end()) dirs.push_back(dir);
+    if (!dirs.empty()) r.dolphin = Ran::kAlreadyDone;
+    for (const auto& dir : dirs) {
+        const Ran one = once(p, dolphinStepId(dir), dolphinRunning,
+                             [&p, &dir, &r](bool* complete) {
+                                 std::vector<std::string> dol;
+                                 // Files that may still name the old pad: their pins would not be seen.
+                                 if (!p.dolphinRenameId.empty()
+                                     && !nanoowned::migrationDone(p.sidecar, p.dolphinRenameId + dir)) {
+                                     *complete = false;
                                      return dol;
-                                 },
-                                 [&pad](const std::string&, std::string* t) { return dolphinPins(t, pad); }, &r);
-            r.dolphin = worse(r.dolphin, one);
-        }
+                                 }
+                                 dol.push_back(dir + "/GCPadNew.ini");
+                                 dol.push_back(dir + "/WiimoteNew.ini");
+                                 for (const char* sub : {"/Profiles/GCPad", "/Profiles/Wiimote"}) {
+                                     r.looked++;
+                                     for (const auto& f : listed(dir + sub, false, ".ini", complete)) dol.push_back(f);
+                                 }
+                                 return dol;
+                             },
+                             [&pad](const std::string&, std::string* t) { return dolphinPins(t, pad); }, &r);
+        r.dolphin = worse(r.dolphin, one);
     }
 
     // PPSSPP: controls.ini and the per-game settings beside it.
