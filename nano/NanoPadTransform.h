@@ -26,11 +26,13 @@
  *      left stick fully; the d-pad then rests for games. DPAD/Analog Swap sets both, so each drives
  *      the other. Guess: that the converted input rests is read from the rows' names and the Swap.
  *   4. Axis Remap and Button Remap (remap_axis, remap_btn): an input goes to its rule's target
- *      instead of its own code; where two inputs reach one axis, the first off rest (by code) wins.
+ *      instead of its own code; where two inputs reach one axis, the one further from rest wins (a
+ *      stick that lies idle a little off its middle never keeps the other one out).
  *   5. Button to Trigger Axis (btn_axis): the button held sets the axis to the rule's value, and is
  *      kept from games unless the rule keeps it.
  *   6. Axis to Button (axis_btn): the axis past on percent presses the button until it falls below
- *      off percent; h (the default) rests the axis for games, b keeps it.
+ *      off percent; h (the default) rests the axis for games, b keeps it. One rule with h rests it
+ *      for every rule.
  *   7. Button Combo Map (combo_map): two buttons pressed within padremap::kComboWindowMs of each
  *      other give the combo's button instead of the two, while both are held. The first button
  *      is not held back (no added delay): a game sees it for at most the window before the combo
@@ -41,6 +43,9 @@
  *      has one (ABS_GAS and ABS_RZ, ABS_BRAKE and ABS_Z are the same trigger; a trigger with no axis
  *      is its L2 or R2 key, pressed past half travel; the d-pad is the hat, or its BTN_DPAD keys),
  *      else nowhere. Every axis the device has and nothing drives rests.
+ * A trigger a rule of steps 4 to 6 names is the device's the same way: by either name, and where the
+ * device has no trigger axis its L2 or R2 key is the axis (held: full travel), so "Right Trigger" in
+ * Axis to Button means R2 on a handheld whose triggers are keys.
  * User calibration (cal_axis<N>, the Calibrate Analog Sticks wizard) is not part of the pipeline: it
  * rescales the built-in sticks before it (applyUserCal), and the platform skips it while the wizard
  * runs (kCalibratingKey).
@@ -124,6 +129,9 @@ inline int32_t clampNorm(int64_t v, bool trigger) {
     const int64_t lo = trigger ? 0 : kNormMin;
     return static_cast<int32_t>(v < lo ? lo : v > kNormMax ? kNormMax : v);
 }
+
+// How far a value is from rest.
+inline int64_t travelOf(int32_t v) { return v < 0 ? -static_cast<int64_t>(v) : v; }
 
 // gammapad's code space crosses gamepad.rst's top and left buttons (NanoPadRemap.h): 307 is the left
 // button there and the top one in gamepad.rst; 308 the other way round. Every other code is the same.
@@ -350,10 +358,16 @@ class Pipeline {
             std::map<int, int32_t> axes;
             for (const auto& a : s.axes) {
                 auto r = c.remapAxes.find(a.first);
-                const int to = r == c.remapAxes.end() ? a.first : r->second;
-                const int32_t v = isTriggerAxis(to) && a.second < 0 ? 0 : a.second;
-                auto it = axes.find(to);
-                if (it == axes.end() || it->second == 0) axes[to] = v;
+                const int alias = triggerAlias(a.first);
+                if (r == c.remapAxes.end() && alias >= 0 && !caps.axes.count(alias)) r = c.remapAxes.find(alias);
+                driveAxis(&axes, r == c.remapAxes.end() ? a.first : deviceAxis(r->second, caps), a.second);
+            }
+            for (const auto& r : c.remapAxes) {
+                const int key = triggerKeyOf(r.first, caps);
+                if (key < 0 || !s.keys.count(key)) continue;
+                driveAxis(&axes, deviceAxis(r.second, caps), kNormMax);
+                s.keys.erase(key);
+                org.erase(key);
             }
             s.axes = std::move(axes);
         }
@@ -374,7 +388,7 @@ class Pipeline {
             std::set<int> drop;
             for (const padremap::ButtonAxis& r : c.buttonAxes) {
                 if (!s.keys.count(r.button)) continue;
-                s.axes[r.axis] = clampNorm(r.value, isTriggerAxis(r.axis));
+                s.axes[deviceAxis(r.axis, caps)] = clampNorm(r.value, isTriggerAxis(r.axis));
                 if (!r.keepButton) drop.insert(r.button);
             }
             for (int k : drop) {
@@ -386,10 +400,23 @@ class Pipeline {
         if (!c.axisButtons.empty()) {
             if (axisDown_.size() != c.axisButtons.size()) axisDown_.assign(c.axisButtons.size(), false);
             const std::map<int, int32_t> before = s.axes;
+            const bool l2 = s.keys.count(kBtnTL2) > 0, r2 = s.keys.count(kBtnTR2) > 0;
+            // What the rules hide goes first, so that no rule's button is taken back with it.
+            for (const padremap::AxisButton& r : c.axisButtons) {
+                if (r.keepAxis) continue;
+                auto it = s.axes.find(deviceAxis(r.axis, caps));
+                if (it != s.axes.end()) it->second = 0;
+                const int key = triggerKeyOf(r.axis, caps);
+                if (key < 0) continue;
+                s.keys.erase(key);
+                org.erase(key);
+            }
             for (size_t i = 0; i < c.axisButtons.size(); ++i) {
                 const padremap::AxisButton& r = c.axisButtons[i];
-                auto b = before.find(r.axis);
-                const int64_t v = b == before.end() ? 0 : b->second;
+                auto b = before.find(deviceAxis(r.axis, caps));
+                int64_t v = b == before.end() ? 0 : b->second;
+                const int key = triggerKeyOf(r.axis, caps);
+                if (key >= 0 && (key == kBtnTL2 ? l2 : r2)) v = kNormMax;
                 int64_t travel100 = 0;
                 int64_t full = kNormMax;
                 if (r.on > 0) {
@@ -405,10 +432,6 @@ class Pipeline {
                     axisDown_[i] = false;
                 }
                 if (axisDown_[i]) s.keys.insert(r.button);
-                if (!r.keepAxis) {
-                    auto it = s.axes.find(r.axis);
-                    if (it != s.axes.end()) it->second = 0;
-                }
             }
         } else {
             axisDown_.clear();
@@ -436,6 +459,23 @@ class Pipeline {
     struct DpadHold {
         bool left = false, right = false, up = false, down = false;
     };
+
+    // The axis a rule's code names on this device: a trigger under the name the device has it by.
+    static int deviceAxis(int code, const Caps& caps) {
+        const int alias = triggerAlias(code);
+        return alias >= 0 && !caps.axes.count(code) && caps.axes.count(alias) ? alias : code;
+    }
+    // The key that is this trigger on a device with neither of the trigger's axes; -1 for any other.
+    static int triggerKeyOf(int code, const Caps& caps) {
+        if (!isTriggerAxis(code) || caps.axes.count(code) || caps.axes.count(triggerAlias(code))) return -1;
+        return isLeftTrigger(code) ? kBtnTL2 : kBtnTR2;
+    }
+    // One input's value onto an axis: where several reach it, the one further from rest stays.
+    static void driveAxis(std::map<int, int32_t>* axes, int code, int32_t v) {
+        if (isTriggerAxis(code) && v < 0) v = 0;
+        auto it = axes->emplace(code, v).first;
+        if (travelOf(v) > travelOf(it->second)) it->second = v;
+    }
 
     // Step 3. The d-pad as it came is the hat and the BTN_DPAD keys together; the d-pad that goes on is
     // written as the hat (resolve makes it the BTN_DPAD keys on a device without one).
@@ -570,20 +610,16 @@ class Pipeline {
         for (int k : s.keys) {
             if (caps.keys.count(k)) out.keys.insert(k);
         }
-        auto put = [&out](int code, int32_t v) {
-            auto it = out.axes.find(code);
-            if (it == out.axes.end() || it->second == 0) out.axes[code] = v;
-        };
         for (const auto& a : s.axes) {
             const int code = a.first;
             const int32_t v = a.second;
             if (caps.axes.count(code)) {
-                put(code, isTriggerAxis(code) && v < 0 ? 0 : v);
+                driveAxis(&out.axes, code, v);
                 continue;
             }
             const int alias = triggerAlias(code);
             if (alias >= 0 && caps.axes.count(alias)) {
-                put(alias, v < 0 ? 0 : v);
+                driveAxis(&out.axes, alias, v);
                 continue;
             }
             if (isTriggerAxis(code)) {

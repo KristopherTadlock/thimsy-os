@@ -1863,8 +1863,12 @@ TEST(ButtonMapPadRules, AxisToButton) {
     EXPECT_EQ("L2", m.hotkeys["Pause menu"]);
     m = pspWith(false, specBehind(false), {{"axis_btn", "2:311:50:40:h"}});
     EXPECT_TRUE(m.phys["btn-r"] == withStick);
-    m = pspWith(true, specBehind(true), {{"axis_btn", "2:311:50:40:h"}});
-    EXPECT_TRUE(m.phys["btn-r"] == withTrigger);
+    // Behind padd the triggers are keys; a rule names one by either name of its axis.
+    for (const char* rule : {"2:311:50:40:h", "10:311:50:40:h"}) {
+        SCOPED_TRACE(rule);
+        m = pspWith(true, specBehind(true), {{"axis_btn", rule}});
+        EXPECT_TRUE(m.phys["btn-r"] == withTrigger);
+    }
 }
 
 // L1 pushes the left stick right; the fourth field keeps the button too.

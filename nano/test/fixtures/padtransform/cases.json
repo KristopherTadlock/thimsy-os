@@ -100,12 +100,41 @@
        {"t": 10, "keys": [304, 305], "want_keys": [304], "want_axes": []},
        {"t": 20, "keys": [311], "want_keys": [311], "want_axes": []}
      ]},
-    {"name": "Axis Remap: the left stick onto the right one; the first off rest wins",
+    {"name": "Axis Remap: the left stick onto the right one; the one further from rest wins",
      "settings": {"persist.gammaos.gamepad.remap_axis": "0:3,1:4"},
      "caps": {"keys": [], "axes": [0, 1, 3, 4]},
      "steps": [
        {"t": 0, "keys": [], "axes": [[0, 1000], [1, -2000], [3, 500]], "want_keys": [], "want_axes": [[3, 1000], [4, -2000]]},
        {"t": 10, "keys": [], "axes": [[3, 500]], "want_keys": [], "want_axes": [[3, 500]]}
+     ]},
+    {"name": "Axis Remap: the right stick moves the left one, which idles a little off its middle",
+     "settings": {"persist.gammaos.gamepad.remap_axis": "3:0,4:1"},
+     "caps": {"keys": [], "axes": [0, 1, 3, 4]},
+     "steps": [
+       {"t": 0, "keys": [], "axes": [[0, 150], [1, -200], [3, 20000], [4, -30000]], "want_keys": [], "want_axes": [[0, 20000], [1, -30000]]},
+       {"t": 10, "keys": [], "axes": [[0, -25000], [3, 90]], "want_keys": [], "want_axes": [[0, -25000]]}
+     ]},
+    {"name": "Axis Remap: the right stick is the right trigger too, by the trigger's other name",
+     "settings": {"persist.gammaos.gamepad.remap_axis": "3:9"},
+     "caps": {"keys": [], "axes": [3, 5]},
+     "steps": [
+       {"t": 0, "keys": [], "axes": [[3, 20000], [5, 90]], "want_keys": [], "want_axes": [[5, 20000]]},
+       {"t": 10, "keys": [], "axes": [[3, -20000], [5, 30000]], "want_keys": [], "want_axes": [[5, 30000]]}
+     ]},
+    {"name": "Axis Remap: the triggers changed over on a pad whose triggers are keys",
+     "settings": {"persist.gammaos.gamepad.remap_axis": "9:10,10:9"},
+     "caps": {"keys": [312, 313], "axes": [0, 1]},
+     "steps": [
+       {"t": 0, "keys": [312], "axes": [], "want_keys": [313], "want_axes": []},
+       {"t": 10, "keys": [312, 313], "axes": [], "want_keys": [312, 313], "want_axes": []},
+       {"t": 20, "keys": [313], "axes": [], "want_keys": [312], "want_axes": []}
+     ]},
+    {"name": "Axis Remap: a trigger that is a key pushes the left stick",
+     "settings": {"persist.gammaos.gamepad.remap_axis": "10:0"},
+     "caps": {"keys": [312], "axes": [0, 1]},
+     "steps": [
+       {"t": 0, "keys": [312], "axes": [[0, 150]], "want_keys": [], "want_axes": [[0, 32767]]},
+       {"t": 10, "keys": [], "axes": [[0, 150]], "want_keys": [], "want_axes": [[0, 150]]}
      ]},
     {"name": "Button to Trigger Axis onto a pad with trigger axes",
      "settings": {"persist.gammaos.gamepad.btn_axis": "312:10,313:9:16384:1"},
@@ -136,6 +165,29 @@
        {"t": 0, "keys": [], "axes": [[2, 20000]], "want_keys": [312], "want_axes": [[2, 20000]]},
        {"t": 10, "keys": [], "axes": [[1, -16384]], "want_keys": [544], "want_axes": []},
        {"t": 20, "keys": [], "axes": [[1, -13107]], "want_keys": [], "want_axes": []}
+     ]},
+    {"name": "Axis to Button names the trigger by its other name",
+     "settings": {"persist.gammaos.gamepad.axis_btn": "9:304:80:60:h"},
+     "caps": {"keys": [304], "axes": [2, 5]},
+     "steps": [
+       {"t": 0, "keys": [], "axes": [[2, 20000], [5, 30000]], "want_keys": [304], "want_axes": [[2, 20000]]},
+       {"t": 10, "keys": [], "axes": [[5, 10000]], "want_keys": [], "want_axes": []}
+     ]},
+    {"name": "Axis to Button on a pad whose triggers are keys: R2 is the bottom button, L2 is R2",
+     "settings": {"persist.gammaos.gamepad.axis_btn": "9:304:80:60:h,10:313:80:60:h"},
+     "caps": {"keys": [304, 312, 313], "axes": [0, 1]},
+     "steps": [
+       {"t": 0, "keys": [313], "axes": [], "want_keys": [304], "want_axes": []},
+       {"t": 10, "keys": [312], "axes": [], "want_keys": [313], "want_axes": []},
+       {"t": 20, "keys": [312, 313], "axes": [], "want_keys": [304, 313], "want_axes": []},
+       {"t": 30, "keys": [], "axes": [], "want_keys": [], "want_axes": []}
+     ]},
+    {"name": "Axis to Button keeping a trigger that is a key",
+     "settings": {"persist.gammaos.gamepad.axis_btn": "5:304:80:60:b"},
+     "caps": {"keys": [304, 313], "axes": [0, 1]},
+     "steps": [
+       {"t": 0, "keys": [313], "axes": [], "want_keys": [304, 313], "want_axes": []},
+       {"t": 10, "keys": [], "axes": [], "want_keys": [], "want_axes": []}
      ]},
     {"name": "Button Combo Map: within the window, and the button left held",
      "settings": {"persist.gammaos.gamepad.combo_map": "314+315=316"},
