@@ -15,10 +15,12 @@
 # The stubs generated at build time from a link's own undefined symbols (docs/linux/IMPLEMENTATION.md
 # C.1, decision I29), as nano/test/host/Makefile makes them: nothing generated is committed.
 #
-#   nano_dropped_stubs(<out var> <name> ARCHIVES <targets...> FROM <files...>)
+#   nano_dropped_stubs(<out var> <name> ARCHIVES <targets...> [EXPECTED <file>]
+#                      [SWITCHED_OFF <files...>] FROM <files...>)
 #       nano/test/host/stubgen/gen.py over `nm -C` of the targets' archives: inert stubs for what
 #       the files of FROM (sources.txt's [dropped-linux] and the files a feature switch leaves out)
-#       define and the link still lacks. <out var> gets the generated .cpp.
+#       define and the link still lacks. <out var> gets the generated .cpp. With EXPECTED, a stub
+#       that file does not name stops the build, unless a file of FROM that is also in SWITCHED_OFF defines it.
 #   nano_glstub_gen(<out var> <name> ARCHIVES <targets...> GLUE <target>)
 #       nano/test/host/glstub/gen.py: the GL stub's generic part, every gl*/egl* symbol the archives
 #       leave undefined that the glue does not define. <out var> gets the generated .c.
@@ -43,7 +45,7 @@ macro(_nano_need_python)
 endmacro()
 
 function(nano_dropped_stubs out name)
-    cmake_parse_arguments(S "" "" "ARCHIVES;FROM" ${ARGN})
+    cmake_parse_arguments(S "" "EXPECTED" "ARCHIVES;SWITCHED_OFF;FROM" ${ARGN})
     set(_dir "${CMAKE_CURRENT_BINARY_DIR}/stubgen/${name}")
     set(_cpp "${_dir}/dropped-stubs.cpp")
     file(MAKE_DIRECTORY "${_dir}")
@@ -64,6 +66,13 @@ function(nano_dropped_stubs out name)
         list(APPEND _from_args --from "${NANO_DIR}/${_f}")
         list(APPEND _from_paths "${NANO_DIR}/${_f}")
     endforeach()
+    foreach(_f IN LISTS S_SWITCHED_OFF)
+        list(APPEND _from_args --off "${NANO_DIR}/${_f}")
+    endforeach()
+    if(S_EXPECTED)
+        list(APPEND _from_args --expected "${S_EXPECTED}")
+        list(APPEND _from_paths "${S_EXPECTED}")
+    endif()
     add_custom_command(OUTPUT "${_cpp}"
         COMMAND "${CMAKE_COMMAND}" "-DNM=${CMAKE_NM}" "-DOUT=${_dir}/link.nm" "-DINPUTS=${_files}"
                 "-DDEMANGLE=ON" -P "${NANO_RUN_NM_SCRIPT}"

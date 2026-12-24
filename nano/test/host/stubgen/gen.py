@@ -18,6 +18,7 @@ I29). Nothing it writes is committed: hand-written NanoMenu:: stubs would drift 
 every nano-144 change, so they are made from the link's own undefined symbols each time.
 
   gen.py --nm OBJS.nm [--nm ...] [--from DROPPED.cpp ...] [--scope PREFIX ...]
+         [--off SWITCHED_OFF.cpp ...] [--expected FILE]
          --decls DIR_OR_FILE [--decls ...] [--include-root DIR] [--out FILE]
 
   --nm       the output of `nm -C` over the link's objects and archives (any mix of defined and
@@ -28,6 +29,10 @@ every nano-144 change, so they are made from the link's own undefined symbols ea
              `nanoRgbFollowSample`).
   --scope    also stub every missing symbol whose demangled name starts with PREFIX
              (e.g. "android::NanoMenu::").
+  --off      as --from, for a file that a feature switch leaves out of this build.
+  --expected the names that may be stubbed (nano/build/linux-stubs.txt: one qualified name a line,
+             # for comments). A stub of any other name is an error, unless an --off file defines it:
+             a function lost by mistake must stop the build, not become an empty one.
   --decls    headers (a directory: its *.h and *.hpp, recursively) and sources searched for each
              symbol's declaration, which gives the return type nm can't (a mangled name has none).
   --include-root  the generated file #includes, relative to this directory, every header a
@@ -377,6 +382,30 @@ def dropped_definitions(text: str) -> Set[str]:
     return out
 
 
+# --- the stubs a build expects ------------------------------------------------------------------------
+
+def read_expected(text: str) -> List[str]:
+    """The names of an --expected file, in its order."""
+    out: List[str] = []
+    for n, raw in enumerate(text.splitlines(), 1):
+        name = raw.split("#")[0].strip()
+        if not name:
+            continue
+        if not re.match(r"(?:[A-Za-z_]\w*::)*~?[A-Za-z_]\w*$", name):
+            raise GenError("--expected line %d: '%s' is not a qualified name" % (n, name))
+        if name in out:
+            raise GenError("--expected line %d: %s is listed twice" % (n, name))
+        out.append(name)
+    return out
+
+
+def unexpected_stubs(stubbed: Iterable[str], expected: Iterable[str], off: Set[str]) -> List[str]:
+    """The demangled names of STUBBED that neither EXPECTED nor a switched-off file (OFF, its
+    dropped_definitions) names. The whole qualified name counts here, not its end."""
+    allowed = set(expected) | off
+    return [d for d in stubbed if Symbol(d).qualified not in allowed]
+
+
 # --- generation -------------------------------------------------------------------------------------
 
 HEADER = """\
@@ -498,6 +527,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--nm", action="append", default=[], required=True)
     ap.add_argument("--from", dest="dropped", action="append", default=[])
+    ap.add_argument("--off", action="append", default=[])
+    ap.add_argument("--expected")
     ap.add_argument("--scope", action="append", default=[])
     ap.add_argument("--decls", action="append", default=[], required=True)
     ap.add_argument("--include-root")
@@ -512,9 +543,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         for p in args.dropped:
             with open(p, "rb") as f:
                 dropped |= dropped_definitions(f.read().decode("utf-8", "replace"))
+        off: Set[str] = set()
+        for p in args.off:
+            with open(p, "rb") as f:
+                off |= dropped_definitions(f.read().decode("utf-8", "replace"))
+        expected: Optional[List[str]] = None
+        if args.expected:
+            with open(args.expected, "r", encoding="utf-8") as f:
+                expected = read_expected(f.read())
         decl_files = load_decl_files(args.decls)
         root = args.include_root or next((d for d in args.decls if os.path.isdir(d)), None)
-        text, done, errors = generate(missing_symbols(texts), decl_files, dropped, args.scope, root)
+        text, done, errors = generate(missing_symbols(texts), decl_files, dropped | off, args.scope, root)
+        if expected is not None:
+            errors += ["%s: this build has no such function, and %s does not list it. Define it for this "
+                       "platform or keep the call from being reached; list it only if doing nothing is right"
+                       % (d, args.expected) for d in unexpected_stubs(done, expected, off)]
     except (GenError, OSError) as e:
         print("stubgen: %s" % e, file=sys.stderr)
         return 1
