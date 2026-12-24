@@ -477,13 +477,13 @@ static const Ps3DataItem kEqWideCh[] = {
 };
 static const Ps3DataItem kEqPeq1Ch[] = {
   {"Parametric EQ 1",22,"Enable the first parametric EQ band.","Off",1,nullptr,0},
-  {"PEQ1 Band 0",22,"First parametric EQ b0 coefficient.","1.0",1,nullptr,0},
+  {"PEQ1 Band 0",22,"First parametric EQ b0 coefficient. At 0 there may be no sound.","1.0",1,nullptr,0},
   {"PEQ1 Band 1",22,"First parametric EQ b1 coefficient.","0",1,nullptr,0},
   {"PEQ1 Band 2",22,"First parametric EQ b2 coefficient.","0",1,nullptr,0},
 };
 static const Ps3DataItem kEqPeq2Ch[] = {
   {"Parametric EQ 2",22,"Enable the second parametric EQ band.","Off",1,nullptr,0},
-  {"PEQ2 Band 0",22,"Second parametric EQ b0 coefficient.","1.0",1,nullptr,0},
+  {"PEQ2 Band 0",22,"Second parametric EQ b0 coefficient. At 0 there may be no sound.","1.0",1,nullptr,0},
   {"PEQ2 Band 1",22,"Second parametric EQ b1 coefficient.","0",1,nullptr,0},
   {"PEQ2 Band 2",22,"Second parametric EQ b2 coefficient.","0",1,nullptr,0},
 };

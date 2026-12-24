@@ -430,6 +430,24 @@ TEST(Chain, ClampsAtFullScale) {
     EXPECT_EQ(x[3], -200);
 }
 
+TEST(Chain, ParametricBand0AtZeroSilencesAndGivesTheSoundBack) {
+    // The menu's PEQ1 Band 0 goes down to 0 and its help text says there may be no sound. Moved back
+    // to 1 while the sound plays, nothing of the silence stays in the filter.
+    std::map<std::string, std::string> kv = {{"persist.sys.spk.peq", "1"}, {"persist.sys.spk.peq.b0", "0"}};
+    const std::vector<int16_t> in = {12000, -9000, -32768, 32767, 1, -1, 250, 31000};
+    const std::vector<int16_t> silence(in.size(), 0);
+    EqChain chain;
+    chain.load(snapOf(kv), 48000);
+    std::vector<int16_t> x = in;
+    chain.process(x.data(), x.size() / 2);
+    EXPECT_TRUE(x == silence);
+    kv["persist.sys.spk.peq.b0"] = "1";
+    chain.load(snapOf(kv), 48000);
+    x = in;
+    chain.process(x.data(), x.size() / 2);
+    EXPECT_TRUE(x == in);
+}
+
 // ---- The store watch ----------------------------------------------------------------------------
 
 namespace {
