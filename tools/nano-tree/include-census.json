@@ -6865,6 +6865,12 @@
     "nano:test/unit/nano_test_util.h"
    ]
   },
+  "test/unit/NanoScrapeQueue_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoScrapeQueue.h"
+   ]
+  },
   "test/unit/NanoScreenChoice_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10942,6 +10948,12 @@
    "needs": {}
   },
   "test/unit/NanoScrapePlan_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoScrapeQueue_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

@@ -82,6 +82,7 @@ NanoRumbleRoute_test	-	-
 NanoScrapeFetch_test	-	-
 NanoScrapeMatch_test	-	-
 NanoScrapePlan_test	-	-
+NanoScrapeQueue_test	-	-
 NanoScreenChoice_test	-	-
 NanoScreenRoles_test	-	-
 NanoScummvmList_test	NanoScummvmList.cpp	-

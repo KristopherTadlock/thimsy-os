@@ -110,7 +110,7 @@ struct Run {
     }
 
     // A game asked for the same way again (the same system queued twice) is scraped once; one
-    // that failed, or is asked for another way (another service or account), is scraped again.
+    // that failed, or is asked for another way (jobKeyText), is scraped again.
     size_t scrapeKey(const QueueJob& j, const Credentials& c) const { return jobKey(q, j, c); }
 
     // Takes the request's games (under m), without the ones the run already had, and works out

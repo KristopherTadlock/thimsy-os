@@ -142,12 +142,7 @@ Credentials jobCredentials(const QueueJob& j, const Credentials& base) {
 }
 
 size_t jobKey(const Queue& q, const QueueJob& j, const Credentials& c) {
-    const size_t account = std::hash<std::string>{}(c.ssUser + '\x1f' + c.ssPass + '\x1f' + c.tgdbKey);
-    std::string k = j.romPath + '\x1f' + j.queryName + '\x1f' + std::to_string(j.engine) + '\x1f' +
-                    std::to_string(account) + '\x1f' +
-                    char('0' + (q.wantBox && j.wantBox)) + char('0' + (q.wantFan && j.wantFan));
-    for (const auto& x : j.extras) k += ',' + std::to_string(x.type);
-    return std::hash<std::string>{}(k);   // a large library keeps 8 bytes a game
+    return std::hash<std::string>{}(jobKeyText(q, j, c));   // a large library keeps 8 bytes a game
 }
 
 bool validRunToken(const std::string& run) {
