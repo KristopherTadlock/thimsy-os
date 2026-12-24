@@ -742,10 +742,53 @@ TEST(Io, ASlowTapClientMissesPacketsAndKeepsItsConnection) {
     EXPECT_GT(kept, 0);
     EXPECT_LT(kept, sent);  // its socket was full
     t->sendSummon(1, 1, 7);
-    EXPECT_EQ(recv(slow, r, sizeof r, MSG_DONTWAIT), 24);  // read again, it is served again
+    EXPECT_EQ(recv(slow, r, sizeof r, MSG_DONTWAIT), 24);  // read again, it is served again:
+    EXPECT_EQ(r[1].type, EV_SYN);                          // first that it missed packets,
+    EXPECT_EQ(r[1].code, SYN_DROPPED);
+    EXPECT_EQ(recv(slow, r, sizeof r, MSG_DONTWAIT), 24);  // then the summon
+    EXPECT_EQ(r[1].type, kTapSummonRecord);
+    EXPECT_EQ(recv(menu, r, sizeof r, MSG_DONTWAIT), 24);  // the one that missed nothing is told nothing
     EXPECT_EQ(r[1].type, kTapSummonRecord);
     close(slow);
     close(menu);
+    t.reset();
+    removeTree(d);
+}
+
+TEST(Io, ATapClientThatMissedTheLastReleaseIsToldOnceThereIsRoom) {
+    // The menu stands still for a moment while a stick moves, and what its connection cannot hold is
+    // lost. With the stick's return to rest among that, and nothing after it, the menu went on scrolling.
+    std::string d = scratch();
+    std::string path = d + "/tap.sock";
+    std::string err;
+    std::unique_ptr<TapServer> t = TapServer::create(path, &err);
+    ASSERT_NE(t, nullptr) << err;
+    int c = connectSeqpacket(path);
+    ASSERT_GE(c, 0);
+    const std::vector<int> added = t->acceptClients();
+    ASSERT_EQ(added.size(), 1u);
+    EXPECT_TRUE(t->tellMissed(added[0]));  // missed nothing
+    TapRecord r[8];
+    EXPECT_LT(recv(c, r, sizeof r, MSG_DONTWAIT), 0);  // and hears nothing
+    for (int i = 1; i <= 4000; ++i) t->send({{Dev::Tap, EV_ABS, ABS_Y, i}, {Dev::Tap, EV_SYN, SYN_REPORT, 0}});
+    t->send({{Dev::Tap, EV_ABS, ABS_Y, 0}, {Dev::Tap, EV_SYN, SYN_REPORT, 0}});
+    EXPECT_EQ(t->takeBehind(), added);  // the daemon waits for room, once
+    EXPECT_TRUE(t->takeBehind().empty());
+    EXPECT_FALSE(t->tellMissed(added[0]));  // none yet
+    int32_t last = -1;
+    while (recv(c, r, sizeof r, MSG_DONTWAIT) == 24) last = r[1].value;
+    EXPECT_GT(last, 0);  // the stick's return is not among what came
+    EXPECT_TRUE(t->tellMissed(added[0]));
+    ASSERT_EQ(recv(c, r, sizeof r, MSG_DONTWAIT), 24);
+    EXPECT_EQ(r[0].type, kTapPadRecord);
+    EXPECT_EQ(r[0].code, kTapKeyboardPlayer);
+    EXPECT_EQ(r[1].type, EV_SYN);
+    EXPECT_EQ(r[1].code, SYN_DROPPED);
+    EXPECT_EQ(r[2].type, EV_SYN);
+    EXPECT_EQ(r[2].code, SYN_REPORT);
+    EXPECT_TRUE(t->tellMissed(added[0]));  // told once
+    EXPECT_LT(recv(c, r, sizeof r, MSG_DONTWAIT), 0);
+    close(c);
     t.reset();
     removeTree(d);
 }

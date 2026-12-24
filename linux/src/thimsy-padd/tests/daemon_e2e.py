@@ -32,6 +32,7 @@ PLAYERS = [os.path.join(REPO, "mods", "gammapad", "players.txt"),
            os.path.join(REPO, "linux", "package", "thimsy-padd", "players-linux.txt")]
 
 EV_SYN, EV_KEY, EV_ABS, EV_FF = 0, 1, 3, 0x15
+SYN_DROPPED = 3
 BTN_SOUTH, BTN_EAST, BTN_START, BTN_BACK = 0x130, 0x131, 0x13b, 0x116
 KEY_A, KEY_B, KEY_C = 30, 48, 46
 TAP_PAD_RECORD = 0xf6    # thimsy/padd_protocol.h's kTapPadRecord; player 0 is a keyboard
@@ -276,6 +277,21 @@ def keyboard(padd, made):
     board.hold(6)
     check("the next key is the game's again", reads(KEY_C, 1))
     board.hold()
+
+    # The menu stands still while keys come: its connection holds a few hundred packets, the rest is lost, and
+    # it is told so as it reads again, though no key follows.
+    menu.send(b"intercept on")
+    until(lambda: padd.get("sys.thimsy.padd.intercept") == "1")
+    for _ in range(600):
+        board.hold(5)
+        board.hold()
+        time.sleep(0.001)
+    last = []
+    while select.select([menu], [], [], 0.5)[0]:
+        last = [(kind, code) for kind, code, _ in struct.iter_unpack("<HHi", menu.recv(4096))]
+    check("a menu that missed keys is told so", (EV_SYN, SYN_DROPPED) in last, last)
+    menu.send(b"intercept off")
+    until(lambda: padd.get("sys.thimsy.padd.intercept") == "0")
 
 
 def run(padd, made):
