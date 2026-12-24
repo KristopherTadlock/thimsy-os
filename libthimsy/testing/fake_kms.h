@@ -6,7 +6,8 @@
 // thimsy-session's DualScreen test. It follows the kernel's documented behaviour (drm_mode_config.c,
 // drm_connector.c, drm_plane.c, drm_lease.c) as far as kms.h uses it:
 //   - without DRM_CLIENT_CAP_UNIVERSAL_PLANES only overlay planes are listed;
-//   - GETCONNECTOR with count_modes 0 probes the connector (counted in `probes`);
+//   - GETCONNECTOR with count_modes 0 probes the connector (counted in `probes`), which replaces its
+//     list with what `probeFinds` holds for it (nothing there: the list stays);
 //   - SET_MASTER is refused while another holder has it (`masterHeldElsewhere`), the ioctls that
 //     need master (CREATE_LEASE, REVOKE_LEASE) are refused without it;
 //   - a lease needs a connector, a CRTC and, with universal planes, a plane, takes no object another
@@ -69,6 +70,7 @@ class FakeKms {
     bool master = false;
     bool universal = false;
     int probes = 0;
+    std::map<uint32_t, std::vector<struct drm_mode_modeinfo>> probeFinds;   // connector id -> its modes
     std::map<uint32_t, std::vector<uint32_t>> leases;   // lessee id -> its objects
     std::vector<std::string> calls;                      // "set_master", "lease 31,41,51", "revoke 1" ...
     // The lighting calls: what each CRTC shows (0: off) and the flip it has queued (0: none).
@@ -169,7 +171,13 @@ class FakeKms {
                 auto* c = static_cast<struct drm_mode_get_connector*>(arg);
                 const Conn* conn = findConn(c->connector_id);
                 if (!conn) return err(ENOENT);
-                if (c->count_modes == 0) probes++;
+                if (c->count_modes == 0) {
+                    probes++;
+                    const auto found = probeFinds.find(c->connector_id);
+                    for (Conn& x : conns) {
+                        if (found != probeFinds.end() && x.id == found->first) x.modes = found->second;
+                    }
+                }
                 c->connector_type = conn->type;
                 c->connector_type_id = conn->typeId;
                 c->connection = conn->connected ? 1 : 2;

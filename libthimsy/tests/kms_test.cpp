@@ -172,7 +172,7 @@ TEST(Kms, ReadsModesWithoutProbing) {
                         FakeKms::mode(1280, 720, 60, false)};
     std::vector<thimsy::kms::Mode> modes;
     std::string err;
-    ASSERT_TRUE(thimsy::kms::readModes(3, k.fn(), 172, &modes, &err)) << err;
+    ASSERT_TRUE(thimsy::kms::readModes(3, k.fn(), 172, /*probe=*/false, &modes, &err)) << err;
     EXPECT_EQ(k.probes, 0);
     ASSERT_EQ(modes.size(), 3u);
     EXPECT_EQ(modes[1].width, 1920u);
@@ -181,9 +181,36 @@ TEST(Kms, ReadsModesWithoutProbing) {
     EXPECT_TRUE(modes[1].preferred);
     EXPECT_FALSE(modes[0].preferred);
     EXPECT_EQ(modes[1].info.size(), sizeof(struct drm_mode_modeinfo));
-    ASSERT_TRUE(thimsy::kms::readModes(3, k.fn(), 170, &modes, &err)) << err;
+    ASSERT_TRUE(thimsy::kms::readModes(3, k.fn(), 170, /*probe=*/false, &modes, &err)) << err;
     EXPECT_TRUE(modes.empty());
-    EXPECT_FALSE(thimsy::kms::readModes(3, k.fn(), 999, &modes, &err));
+    EXPECT_FALSE(thimsy::kms::readModes(3, k.fn(), 999, /*probe=*/false, &modes, &err));
+}
+
+// A monitor plugged in while a program is the card's master: the kernel has listed nothing for it yet,
+// or still the last monitor's modes, until it is asked to probe.
+TEST(Kms, AProbeListsWhatIsPluggedInNow) {
+    FakeKms k = FakeKms::handheld();
+    k.probeFinds[172] = {FakeKms::mode(1920, 1080, 60, true), FakeKms::mode(1280, 720, 60, false)};
+    std::vector<thimsy::kms::Mode> modes;
+    std::string err;
+    ASSERT_TRUE(thimsy::kms::readModes(3, k.fn(), 172, /*probe=*/false, &modes, &err)) << err;
+    EXPECT_TRUE(modes.empty());
+    EXPECT_EQ(k.probes, 0);
+    ASSERT_TRUE(thimsy::kms::readModes(3, k.fn(), 172, /*probe=*/true, &modes, &err)) << err;
+    EXPECT_EQ(k.probes, 1);
+    ASSERT_EQ(modes.size(), 2u);
+    EXPECT_EQ(modes[0].width, 1920u);
+    // Another one in its place, with a shorter list.
+    k.probeFinds[172] = {FakeKms::mode(1366, 768, 60, true)};
+    ASSERT_TRUE(thimsy::kms::readModes(3, k.fn(), 172, /*probe=*/true, &modes, &err)) << err;
+    ASSERT_EQ(modes.size(), 1u);
+    EXPECT_EQ(modes[0].width, 1366u);
+    // Unplugged meanwhile: none, and one that is not on the card is an error.
+    k.probeFinds[172].clear();
+    ASSERT_TRUE(thimsy::kms::readModes(3, k.fn(), 172, /*probe=*/true, &modes, &err)) << err;
+    EXPECT_TRUE(modes.empty());
+    EXPECT_FALSE(thimsy::kms::readModes(3, k.fn(), 999, /*probe=*/true, &modes, &err));
+    EXPECT_NE(err.find("GETCONNECTOR 999"), std::string::npos) << err;
 }
 
 TEST(Kms, FindsAFreeCrtc) {
@@ -204,7 +231,7 @@ TEST(Kms, LightsFlipsAndTurnsOff) {
     k.fbs = {7, 8};
     std::vector<thimsy::kms::Mode> modes;
     std::string err;
-    ASSERT_TRUE(thimsy::kms::readModes(3, k.fn(), 172, &modes, &err)) << err;
+    ASSERT_TRUE(thimsy::kms::readModes(3, k.fn(), 172, /*probe=*/false, &modes, &err)) << err;
     bool lit = true;
     ASSERT_TRUE(thimsy::kms::crtcLit(3, k.fn(), 85, &lit, &err)) << err;
     EXPECT_FALSE(lit);
