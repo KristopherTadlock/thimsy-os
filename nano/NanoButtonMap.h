@@ -710,6 +710,10 @@ constexpr const char* kContentHistoryPath =
 // "D-pad / Left stick" part by part. Text no key matches is returned as it is.
 using Translator = std::function<const char*(const char*)>;
 std::string translate(const std::string& english, const Translator& tr);
+// Only the direction of a control's English name, as the language says it in the whole name: "Up" for
+// "Right D-pad Up" (a chip that stands at the D-pad's arrow). From the English name, as a translation need
+// not have a space before the direction. "" for a name with none.
+std::string directionWord(const std::string& english, const Translator& tr);
 
 // Every English string this module and NanoButtonMapArt can show, for the translation pass.
 const std::vector<const char*>& uiStrings();

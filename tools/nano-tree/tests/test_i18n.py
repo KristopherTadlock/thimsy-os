@@ -164,15 +164,17 @@ class ButtonMapNames(unittest.TestCase):
         self.assertEqual(self.directed - sticks, set())
 
     def test_every_language_ends_a_stick_with_its_direction(self):
-        # bmap::translate takes a language's word for the direction from what follows "Left stick" there.
+        # bmap::translate takes a language's word for the direction from what follows "Left stick" there, and
+        # bmap::directionWord a chip's from what follows the D-pad's or the stick's own name.
         folder = os.path.join(NANO, "ps3xmb", "i18n")
         for name in sorted(os.listdir(folder)):
             with open(os.path.join(folder, name), encoding="utf-8") as f:
                 texts = json.load(f)
-            for direction in DIRECTIONS:
-                with self.subTest(language=name, direction=direction):
-                    stick, whole = texts["Left stick"], texts["Left stick " + direction]
-                    self.assertTrue(whole.startswith(stick) and whole != stick, (stick, whole))
+            for control in ("D-pad", "Left stick", "Right stick"):
+                for direction in DIRECTIONS:
+                    with self.subTest(language=name, control=control, direction=direction):
+                        stick, whole = texts[control], texts[control + " " + direction]
+                        self.assertTrue(whole.startswith(stick) and whole != stick, (stick, whole))
 
 
 if __name__ == "__main__":

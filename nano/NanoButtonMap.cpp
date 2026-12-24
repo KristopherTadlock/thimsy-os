@@ -2045,16 +2045,24 @@ bool trFormat(const std::string& english, const Translator& tr, std::string* out
 const char* const kDirected[] = {"Left D-pad", "Right D-pad", "Stick", "Circle Pad", "Analog nub", "Stick / disc",
                                  "C-Stick"};
 
-// "Analog nub Up" (a drawing's name, or makeRows'): the name, then what the language puts after "Left stick"
-// in "Left stick Up": its word for the direction there, after a space or, in Japanese and Chinese, none.
+bool isDirection(const std::string& word) { return isUiKey("Left stick " + word); }
+
+// What the language puts after a name in "<name> Up": its word for the direction there, after a space or, in
+// Japanese and Chinese, none.
+std::string directionEnding(const std::string& name, const std::string& dir, const Translator& tr) {
+    const std::string base = translate(name, tr), whole = translate(name + " " + dir, tr);
+    if (whole.size() > base.size() && whole.compare(0, base.size(), base) == 0) return whole.substr(base.size());
+    return " " + trKey(dir, tr);
+}
+
+// "Analog nub Up" (a drawing's name, or makeRows'): the name, then the ending of "Left stick Up".
 bool trDirection(const std::string& english, const Translator& tr, std::string* out) {
     const size_t sp = english.rfind(' ');
     if (sp == std::string::npos) return false;
-    const std::string name = english.substr(0, sp), dir = english.substr(sp + 1), whole = "Left stick " + dir;
+    const std::string name = english.substr(0, sp), dir = english.substr(sp + 1);
     if (std::find(std::begin(kDirected), std::end(kDirected), name) == std::end(kDirected)) return false;
-    if (!isUiKey(whole)) return false;
-    const std::string stick = trKey("Left stick", tr), up = trKey(whole, tr);
-    *out = trKey(name, tr) + (up.compare(0, stick.size(), stick) == 0 ? up.substr(stick.size()) : " " + trKey(dir, tr));
+    if (!isDirection(dir)) return false;
+    *out = trKey(name, tr) + directionEnding("Left stick", dir, tr);
     return true;
 }
 
@@ -2081,6 +2089,16 @@ std::string translate(const std::string& english, const Translator& tr) {
     }
     if (trFormat(english, tr, &out)) return out;
     return english;
+}
+
+std::string directionWord(const std::string& english, const Translator& tr) {
+    const size_t sp = english.rfind(' ');
+    const std::string dir = sp == std::string::npos ? english : english.substr(sp + 1);
+    if (!isDirection(dir)) return std::string();
+    if (sp == std::string::npos) return trKey(dir, tr);
+    const std::string end = directionEnding(english.substr(0, sp), dir, tr);
+    const size_t at = end.find_first_not_of(' ');
+    return at == std::string::npos ? trKey(dir, tr) : end.substr(at);
 }
 
 const std::vector<const char*>& uiStrings() {

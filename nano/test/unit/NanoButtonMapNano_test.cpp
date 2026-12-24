@@ -717,6 +717,39 @@ TEST(ButtonMapTranslate, DirectionsOfADrawingsStick) {
                     EXPECT_NE(a.name + dir, translate(a.name + dir, marker)) << kv.first;
 }
 
+// A chip at one of a D-pad's arrows shows the direction alone. It is not the translated name's last word:
+// Japanese and Chinese have no space there (the chip said the whole name), Polish has two words.
+TEST(ButtonMapTranslate, DirectionAlone) {
+    const Translator japanese = [](const char* s) -> const char* {
+        static const std::map<std::string, const char*> t = {
+            {"Left stick", "\xE5\xB7\xA6stick"}, {"Left stick Up", "\xE5\xB7\xA6stick\xE4\xB8\x8A"},
+            {"D-pad", "pad"}, {"D-pad Up", "pad\xE4\xB8\x8A"}, {"Right D-pad", "\xE5\x8F\xB3pad"}};
+        const auto it = t.find(s);
+        return it == t.end() ? s : it->second;
+    };
+    for (const char* name : {"Right D-pad Up", "D-pad Up", "Left stick Up", "C-Stick Up"})
+        EXPECT_EQ("\xE4\xB8\x8A", directionWord(name, japanese)) << name;
+
+    const Translator polish = [](const char* s) -> const char* {
+        static const std::map<std::string, const char*> t = {
+            {"Left stick", "Lewa"}, {"Left stick Up", "Lewa w g\xC3\xB3r\xC4\x99"}, {"Up", "W g\xC3\xB3r\xC4\x99"},
+            {"D-pad Up", "D-pad w g\xC3\xB3r\xC4\x99"}, {"Right D-pad", "Prawy D-pad"}};
+        const auto it = t.find(s);
+        return it == t.end() ? s : it->second;
+    };
+    for (const char* name : {"Right D-pad Up", "D-pad Up", "Left stick Up"})
+        EXPECT_EQ("w g\xC3\xB3r\xC4\x99", directionWord(name, polish)) << name;
+
+    // The Switch's left buttons are called only "Up": the whole name.
+    EXPECT_EQ("W g\xC3\xB3r\xC4\x99", directionWord("Up", polish));
+
+    // No common beginning: the direction's own word. English, and a name without a direction.
+    EXPECT_EQ("<Up>", directionWord("D-pad Up", marker));
+    EXPECT_EQ("Up", directionWord("Right D-pad Up", nullptr));
+    EXPECT_EQ("", directionWord("Touch screen", marker));
+    EXPECT_EQ("", directionWord("", marker));
+}
+
 TEST(ButtonMapTranslate, EveryChordRowIsTranslatable) {
     ReaderEnv env;
     const std::map<std::string, std::string> actions = {{"save_state", "retroarch"}, {"load_state", "retroarch"},
