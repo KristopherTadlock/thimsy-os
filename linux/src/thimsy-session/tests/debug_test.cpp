@@ -61,6 +61,16 @@ struct DebugRig {
     void finish(size_t n, int code) { ASSERT_TRUE(rig.svc.finish(n, code)); }
     // The id.seq of the question shown now.
     std::string shown() { return key(debug::kReqKey); }
+    // n looks at the joined network, one every kWifiPollMs.
+    void looks(int n) {
+        for (int i = 0; i < n; ++i) rig.advance(debug::kWifiPollMs);
+    }
+    // The module's step as the device goes to sleep.
+    void sleep() {
+        for (const ModuleStep& s : rig.host->sleepSteps()) {
+            if (s.phase == SleepPhase::PreSuspend) rig.host->runSleepStep(s.hook);
+        }
+    }
     // The module wrote a persist key itself: the session's watch on the persist file tells the
     // modules, as here.
     void sync() { rig.host->persistChanged(); }
@@ -173,6 +183,18 @@ TEST(DebugPure, NoncePasswordLineAndWpaStatus) {
     EXPECT_EQ(joined.second, "aa:bb:cc:dd:ee:ff");
     EXPECT_TRUE(debug::parseWpaStatus("bssid=aa:bb:cc:dd:ee:ff\nssid=Home\nwpa_state=ASSOCIATING\n").second.empty());
     EXPECT_TRUE(debug::parseWpaStatus("wpa_state=DISCONNECTED\n").second.empty());
+}
+
+// The question names the network as the user knows it: STATUS escapes every letter that is not ASCII.
+TEST(DebugPure, TheNetworksNameIsReadable) {
+    const auto name = [](const std::string& escaped) {
+        return debug::parseWpaStatus("bssid=aa:bb:cc:dd:ee:ff\nssid=" + escaped + "\nwpa_state=COMPLETED\n").first;
+    };
+    EXPECT_EQ(name("Caf\\xc3\\xa9 \\\"5G\\\""), "Caf\xc3\xa9 \"5G\"");
+    EXPECT_EQ(name("a\\\\xc3"), "a\\xc3");       // a backslash in the name itself
+    EXPECT_EQ(name("a\\x00\\n\\x1b"), "a\\x00\\n\\x1b");   // control characters stay escaped
+    EXPECT_EQ(name("a\\xc"), "a\\xc");           // cut short: as it was
+    EXPECT_EQ(name("a\\"), "a\\");
 }
 
 // ---- the module ----------------------------------------------------------------------------------
@@ -336,7 +358,7 @@ TEST(DebugModule, AlwaysTrustsTheNetworkAndLeavingTurnsItOff) {
     EXPECT_EQ(st.st_mode & 0777, 0600u);
     // Leaving the network turns Wireless Debugging off.
     r.wifi = {"", ""};
-    r.rig.advance(debug::kWifiPollMs);
+    r.looks(debug::kLeftLooks);
     EXPECT_EQ(r.key(debug::kSshEnabledKey), "0");
     EXPECT_EQ(r.key(debug::kTrustedNowKey), "0");
     r.sync();
@@ -363,6 +385,100 @@ TEST(DebugModule, AllowOnceIsForThisNetworkOnly) {
     EXPECT_EQ(r.shown().find("cancel"), std::string::npos);
 }
 
+// A roam, or a wpa_supplicant that starts again: a few looks without a network are no leaving, but
+// nobody is admitted meanwhile.
+TEST(DebugModule, AShortLossOfWifiKeepsWirelessDebuggingOn) {
+    DebugRig r;
+    r.wifi = {"Home", "aa:bb:cc:dd:ee:ff"};
+    r.rig.setKey(debug::kSshEnabledKey, "1");
+    const std::string id = r.shown();
+    r.rig.setKey(debug::kReplyKey, id + "|" + kNonce + "|answer|10|allow|20|always=0");
+    ASSERT_EQ(r.key(debug::kTrustedNowKey), "1");
+    for (int round = 0; round < 2; ++round) {   // the count starts again each time
+        r.wifi = {"", ""};
+        r.looks(1);
+        EXPECT_EQ(r.key(debug::kTrustedNowKey), "0");
+        r.rig.setKey(debug::kUsbDebugKey, round == 0 ? "1" : "0");   // another look at the switches opens nothing
+        EXPECT_EQ(r.key(debug::kTrustedNowKey), "0");
+        r.looks(debug::kLeftLooks - 2);
+        EXPECT_EQ(r.key(debug::kSshEnabledKey), "1");
+        r.wifi = {"Home", "aa:bb:cc:dd:ee:ff"};
+        r.looks(1);
+        EXPECT_EQ(r.key(debug::kTrustedNowKey), "1");
+        EXPECT_EQ(r.shown(), id + "|cancel");   // allowed before: not asked again
+    }
+    r.wifi = {"", ""};
+    r.looks(debug::kLeftLooks - 1);
+    EXPECT_EQ(r.key(debug::kSshEnabledKey), "1");
+    r.looks(1);
+    EXPECT_EQ(r.key(debug::kSshEnabledKey), "0");
+}
+
+// Allowed while Wi-Fi is away for a moment: admitted only once the network is there again.
+TEST(DebugModule, AnAllowWhileWifiIsAwayWaitsForTheNetwork) {
+    DebugRig r;
+    r.wifi = {"Home", "aa:bb:cc:dd:ee:ff"};
+    r.rig.setKey(debug::kSshEnabledKey, "1");
+    const std::string id = r.shown();
+    r.wifi = {"", ""};
+    r.looks(1);
+    EXPECT_EQ(r.shown(), id);   // still asked
+    r.rig.setKey(debug::kReplyKey, id + "|" + kNonce + "|answer|10|allow|20|always=0");
+    EXPECT_EQ(r.key(debug::kTrustedNowKey), "0");
+    r.wifi = {"Home", "aa:bb:cc:dd:ee:ff"};
+    r.looks(1);
+    EXPECT_EQ(r.key(debug::kTrustedNowKey), "1");
+}
+
+// Every sleep stops Wi-Fi: Wireless Debugging stays on, but a device that wakes on another network
+// admits nobody there.
+TEST(DebugModule, ASleepClosesWifiUntilTheAllowedNetworkIsSeenAgain) {
+    DebugRig r;
+    r.wifi = {"Home", "aa:bb:cc:dd:ee:ff"};
+    r.rig.setKey(debug::kSshEnabledKey, "1");
+    r.rig.setKey(debug::kReplyKey, r.shown() + "|" + kNonce + "|answer|10|allow|20|always=0");
+    ASSERT_EQ(r.key(debug::kTrustedNowKey), "1");
+    r.sleep();
+    EXPECT_EQ(r.key(debug::kTrustedNowKey), "0");
+    r.wifi = {"", ""};   // awake, not joined yet
+    r.looks(2);
+    r.wifi = {"Home", "aa:bb:cc:dd:ee:ff"};
+    r.looks(1);
+    EXPECT_EQ(r.key(debug::kSshEnabledKey), "1");
+    EXPECT_EQ(r.key(debug::kTrustedNowKey), "1");
+    r.sleep();
+    r.wifi = {"Cafe", "11:22:33:44:55:66"};
+    r.looks(1);
+    EXPECT_EQ(r.key(debug::kTrustedNowKey), "0");
+    EXPECT_EQ(r.shown().find("cancel"), std::string::npos);   // asked about this one
+}
+
+// Woken for a moment and put to sleep again, several times, before Wi-Fi is back: the looks that
+// missed it do not add up over the sleeps.
+TEST(DebugModule, ShortWakesWithoutWifiDoNotAddUp) {
+    DebugRig r;
+    r.wifi = {"Home", "aa:bb:cc:dd:ee:ff"};
+    r.rig.setKey(debug::kSshEnabledKey, "1");
+    r.rig.setKey(debug::kReplyKey, r.shown() + "|" + kNonce + "|answer|10|allow|20|always=0");
+    ASSERT_EQ(r.key(debug::kTrustedNowKey), "1");
+    r.wifi = {"", ""};
+    for (int wake = 0; wake < 3; ++wake) {
+        r.sleep();
+        r.looks(debug::kLeftLooks - 1);
+        EXPECT_EQ(r.key(debug::kSshEnabledKey), "1");
+        EXPECT_EQ(r.key(debug::kTrustedNowKey), "0");
+    }
+    r.looks(1);   // awake long enough without a network: left
+    EXPECT_EQ(r.key(debug::kSshEnabledKey), "0");
+}
+
+// A dev image's default admits any network: a sleep changes nothing there.
+TEST(DebugModule, ASleepLeavesADevImagesDefaultAlone) {
+    DebugRig r(false, true);
+    r.sleep();
+    EXPECT_EQ(r.key(debug::kTrustedNowKey), "1");
+}
+
 // The question on screen is taken down when it stops mattering (NanoPrompt's "<id>.<seq>|cancel").
 TEST(DebugModule, AQuestionThatNoLongerMattersIsCancelled) {
     {
@@ -379,7 +495,7 @@ TEST(DebugModule, AQuestionThatNoLongerMattersIsCancelled) {
         r.rig.setKey(debug::kSshEnabledKey, "1");
         const std::string id = r.shown();
         r.wifi = {"", ""};   // left while asked
-        r.rig.advance(debug::kWifiPollMs);
+        r.looks(debug::kLeftLooks);
         EXPECT_EQ(r.shown(), id + "|cancel");
         EXPECT_EQ(r.key(debug::kSshEnabledKey), "0");
         // A reply that comes late changes nothing.

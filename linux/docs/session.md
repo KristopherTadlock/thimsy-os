@@ -1747,7 +1747,11 @@ PA-255). Nano's rows keep Android's global `adb_enabled` and `adb_wifi_enabled` 
   `<data>/system/nano_prompt/current.json`, `sys.gammaos.prompt.req` = `<id>.1`, with a fresh
   16-digit nonce, `options` `["deny","allow"]` and `default` `"deny"`). Nano's seven-field reply
   decides: allow admits Wi-Fi peers on that network now, `always=1` also adds the BSSID to the
-  file, deny turns Wireless Debugging off. Leaving the network turns it off too, as Android does;
+  file, deny turns Wireless Debugging off. Leaving the network turns it off too, as Android does.
+  Wi-Fi is also away for a moment in a roam, and for several seconds after every sleep (D30net stops
+  it), so the network counts as left once six looks in a row (25 to 30 s) found none, counted anew
+  after each sleep; nobody is admitted over Wi-Fi from the first of them, nor from the moment the
+  device goes to sleep, until a look finds the allowed network again;
   a question that is answered, or still on screen when it stops mattering, is withdrawn with
   `<id>.1|cancel`, so no Nano started later asks it again. The module asks once: a Nano that
   answers `busy` looks at the request again itself (NanoPrompt's `kBusyAgainMs`). The
