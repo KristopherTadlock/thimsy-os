@@ -17060,7 +17060,8 @@ void NanoMenu::renderPs3Dialog() {
         // results - have no key and pass through unchanged). themeButtonText maps
         // any canonical Cross/Circle/Square/Triangle token to the active Button
         // Prompts theme (letters A/B/X/Y or the PlayStation glyph names).
-        std::string dlgBody = themeButtonText(trDyn(mPs3DlgBody.c_str()));
+        // The File Explorer's delete question (30) is a path: a folder named Cross stays Cross.
+        std::string dlgBody = mPs3DlgThemeKey == 30 ? mPs3DlgBody : themeButtonText(trDyn(mPs3DlgBody.c_str()));
         int n = (int)mPs3DlgOptions.size();
         if (mPs3DlgRomInfo) {                   // rich ROM Information (cover + metadata + synopsis)
             // FIT-AWARE: every horizontal position uses XC() (= S*XCF(vx)+offX) and
