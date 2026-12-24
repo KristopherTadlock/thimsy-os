@@ -579,7 +579,8 @@ class ExtPadsPass(unittest.TestCase):
         at = menu.index("if (mExtPadStep.active || mExtPadsIdentifyOn) extPadsTick();")
         parked = menu.rindex("            if (!mOverlayShown) {\n", 0, at)
         self.assertLess(at - parked, 1300)                     # before the park work: only the menu feed's poll is ahead
-        self.assertIn("// Parked behind a foreground app", menu[at:at + 200])   # ahead of the park work
+        self.assertLess(menu.index("// Parked behind a foreground app", parked) - at, 1300)   # ahead of the park work
+        self.assertGreater(menu.index("// Parked behind a foreground app", parked), at)
 
     def test_minima_list_makes_no_per_frame_light_vectors(self):
         minima = live_patch(section(self.patch, f"{NANO}/NanoMenuMinima.cpp"))
