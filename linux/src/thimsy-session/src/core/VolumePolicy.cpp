@@ -13,6 +13,8 @@ const char kTypeLinuxData[] = "0FC63DAF-8483-4772-8E79-3D69D8477DE4";
 const char kTypeLinuxReserved[] = "8DA63339-0007-60C0-C436-083AC8230908";
 const char kTypeLinuxHome[] = "933AC7E1-2EB4-4F13-B844-0E14E2AEF915";
 
+const char kStillHeldText[] = "still in use by an earlier mount or check; take it out and put it in again";
+
 namespace {
 
 // A drive's error while its ownership is FsError.
@@ -100,6 +102,10 @@ Classification classify(const BlockDev& dev, const BootDisk& boot, const PolicyC
     if (dev.partition && dev.partName == "info" && dev.sizeBytes <= kInfoStubMaxBytes) {
         return ignore("a Thimsy card's info stub (named info, 2 MiB or less)");
     }
+    if (dev.partition && dev.table.empty()) return ignore("on a disk whose partition table can't be read");
+    if (dev.partition && !dev.whereListed) {
+        return ignore("not where the card's partition table has it (left over from an older table)");
+    }
     if (dev.table == "gpt" && dev.partition) {
         if (dev.partType == kTypeLinuxReserved) return ignore("typed Linux reserved");
         if (dev.partType != kTypeBasicData && dev.partType != kTypeLinuxData) {
@@ -109,6 +115,15 @@ Classification classify(const BlockDev& dev, const BootDisk& boot, const PolicyC
     } else if (dev.table == "mbr" && dev.partition) {
         if (dev.partType == "05" || dev.partType == "0f" || dev.partType == "85") return ignore("an extended partition");
         if (dev.partType == "ee") return ignore("a protective MBR entry");
+        static const char* const kNotData[][2] = {{"ef", "an EFI system partition"},
+                                                  {"12", "a PC maker's recovery partition"},
+                                                  {"27", "a Windows recovery partition"},
+                                                  {"82", "a swap partition"},
+                                                  {"8e", "part of an LVM set"},
+                                                  {"fd", "part of a RAID set"}};
+        for (const auto& t : kNotData) {
+            if (dev.partType == t[0]) return ignore(t[1]);
+        }
     }
     if (!boot.disk.empty() && dev.disk == boot.disk) {
         if (dev.partition && dev.partName == cfg.gamesName && dev.table == "gpt" && dev.partType == kTypeBasicData) {
@@ -117,12 +132,6 @@ Classification classify(const BlockDev& dev, const BootDisk& boot, const PolicyC
             return c;
         }
         return ignore("on the boot disk (only its basic-data '" + cfg.gamesName + "' partition is a drive)");
-    }
-    if (dev.table.empty() && dev.partition) {
-        static const char* const kSystem[] = {"uboot", "boot", "root", "data"};
-        for (const char* n : kSystem) {
-            if (dev.partName == n) return ignore("named like a system partition, with an unread table");
-        }
     }
     Classification c;
     c.disposition = Disposition::Drive;
@@ -505,7 +514,9 @@ std::vector<VolAction> VolumeManager::onFsckDone(int job, int exitCode) {
         int okMax = v.fs == "ext4" ? 3 : 1;  // e2fsck 2: fixed, reboot advised (only matters for root)
         if (exitCode < 0 || exitCode > okMax) {
             v.state = VolState::CheckFailed;
-            v.error = exitCode < 0 ? "the check was killed" : "the check failed (exit " + std::to_string(exitCode) + ")";
+            v.error = exitCode == kDriveStillHeld ? std::string(kStillHeldText)
+                      : exitCode < 0              ? std::string("the check was killed")
+                                                  : "the check failed (exit " + std::to_string(exitCode) + ")";
             changed_ = true;
             return resolveDuplicates();  // a clone that waits is used instead
         }
@@ -674,6 +685,13 @@ json::Value VolumeManager::toJson() const {
     }
     root.set("volumes", list);
     return root;
+}
+
+std::string VolumeManager::toText() const {
+    json::WriteOptions wo;
+    wo.indent = 2;
+    wo.asciiOnly = true;   // bytes that are no UTF-8 become U+FFFD
+    return json::write(toJson(), wo) + "\n";
 }
 
 }  // namespace session

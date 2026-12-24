@@ -69,7 +69,7 @@ with no breadcrumbs folder it does not wait, and it stops waiting 300 s after `d
 | `media_rw` | The root-side alias, `/mnt/media_rw/<id>`, a symbolic link to `path` while mounted (B.5). |
 | `dev`, `disk`, `partition` | The block device, its disk, and its partition table entry (0 for a partitionless disk). |
 | `fs` | `vfat`, `exfat` or `ext4` (ext2 and ext3 show as `ext4`). |
-| `label` | The filesystem label (exFAT's volume label entry; FAT's root-directory label, else the boot sector's; ext's). |
+| `label` | The filesystem label (exFAT's volume label entry; FAT's root-directory label, else the boot sector's; ext's). Bytes that are no UTF-8 (an ext4 label cut at 16 bytes) are U+FFFD. |
 | `kind` | `sd`, `usb`, `virtio` or `other`. |
 | `boot_disk` | On the card Thimsy booted from. The boot card's `games` partition is the default library drive (decision I44). |
 | `read_only` | The device is read-only (a card's lock switch): mounted `ro`, never checked. Also set when a mounted drive's device turns read-only while it is in (worn-out flash). |
@@ -946,11 +946,20 @@ partition:
 - never virtual devices, an eMMC's hardware partitions, or anything on an eMMC (`device/type` MMC);
 - never a whole disk that has partitions, nor anything under 1 MiB;
 - on a GPT disk only the types Android's vold mounts, Microsoft basic data and Linux filesystem data,
-  read from the disk's own GPT (both CRCs checked). So the `games` entry `D60firstboot` is still
+  read from the disk's own GPT (both CRCs checked; the backup at its end when the primary is torn, as the
+  kernel does). So the `games` entry `D60firstboot` is still
   making (typed Linux reserved) and every card's `data` partition (Linux home) are never mounted;
 - on the boot disk only the partition named `games` typed basic data. `D60firstboot` retypes it and
   writes `change` to its uevent; the session reads the GPT again on that event and mounts it;
-- with a table it can't read, partitions named `uboot`, `boot`, `root` or `data` are not drives.
+- on an MBR disk not a PC's own partitions: EFI system (`ef`; a Ventoy stick has one), recovery (`12`,
+  `27`), swap (`82`) and members of an LVM or RAID set (`8e`, `fd`);
+- no partition of a disk whose table it can't read, and none that the table does not have at the place
+  where the kernel shows it (`start` in sysfs), on an MBR disk also with the length it shows
+  (`size`). The kernel runs with `gpt`, so a card that was a Thimsy card and then got another system's MBR
+  image still shows the partitions of the old GPT at its end; they lie across the new system's, and a mount
+  or a repair would destroy its files. One that starts where the new one starts can end inside its
+  filesystem: files past that can't be read or written. Such a card shows no drive until its old table is
+  erased on a computer.
 
 A drive is checked, then mounted at `/storage/<id>` with plan 7.3's options:
 
@@ -1013,7 +1022,11 @@ they are, with no `ownership`: root needs no mapping, and could not create files
 A check that exits above 1 (above 3 for `e2fsck`) leaves the drive `check_failed`; a clone that waits
 is then used in its place, as after a failed mount. A card pulled while
 being checked stops the check and is never mounted; one pulled while mounted is detached
-(`umount -l`). Filesystem serials and labels are read from the superblocks by the session itself
+(`umount -l`). A device that an earlier mount still holds (detached, with a file open: a USB card reader
+stays the same device when its card is changed), or that a check which would not end still runs on, is
+neither checked nor mounted: `check_failed` or `mount_failed` until it is taken out and put in again. A
+session that starts again detaches a `/storage/<id>` whose device no longer knows of the mount (the card
+was pulled while no session ran). Filesystem serials and labels are read from the superblocks by the session itself
 (`src/io/Blkid.cpp`): there is no libblkid.
 
 ## Modules

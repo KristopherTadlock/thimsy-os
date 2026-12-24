@@ -12,12 +12,19 @@
 //   - on a GPT disk, only the types Android's vold mounts: Microsoft basic data and Linux
 //     filesystem data. So Linux reserved (the games entry D60firstboot is still making), Linux
 //     home (a "data" partition, on any card), root and the rest are never mounted;
+//   - on an MBR disk, not the types of a PC's own partitions: EFI system (a Ventoy or Rufus stick has
+//     one beside its real partition), Windows recovery, swap, and members of an LVM or RAID set, whose
+//     other disks a write here would leave behind;
 //   - on the boot disk (from /run/thimsy/bootdisk, as S00base resolved it), only the partition
 //     named "games" typed basic data; when its type can't be read, not even that;
 //   - a partition named "info" of at most 2 MiB is never a drive, whether or not the table was
 //     read: a never-booted Thimsy card's README stub (OA-33, W8-SMALL-10), basic data until its
 //     first boot retypes it. A larger partition that happens to be named info is not a stub;
-//   - when the table can't be read, partitions named uboot, boot, root or data are not drives.
+//   - when the disk's table can't be read, or has the partition somewhere else, with another length or
+//     not at all, no partition of it. The kernel is started with `gpt`: on a card that was a GPT card
+//     once and then got another system's MBR image, it finds the old GPT at the card's end and shows
+//     the old partitions, which lie across the new ones. Mounting or repairing one would destroy what
+//     is there now.
 // A drive's id is its filesystem serial: FAT and exFAT "XXXX-XXXX" (upper case, as vold and blkid
 // print it), ext4 its UUID (lower case, dashed). An all-zero serial is no id (plan 7.3). Drives
 // with the same id are clones of one card and count as that card (OA-64 A54, replacing decision
@@ -73,6 +80,8 @@ struct BlockDev {
     std::string partName;        // GPT name (PARTNAME)
     std::string table;           // "gpt", "mbr" or "" when unread
     std::string partType;        // GPT: type GUID upper case; MBR: two hex digits
+    uint64_t startSector = 0;    // where the kernel has the partition, in 512-byte sectors; 0 when unknown
+    bool whereListed = true;     // the table read has this partition, there and as long (io/Blkid.h)
     bool emmc = false;           // the disk's device/type is MMC
     bool diskHasPartitions = false;
     uint64_t sizeBytes = 0;
@@ -123,6 +132,12 @@ bool mountsForNano(const std::string& fsType, bool readOnly);
 
 enum class VolState { Checking, Mounted, Ejected, CheckFailed, MountFailed, Unsupported, NoId, Duplicate };
 const char* toString(VolState s);
+
+// What onFsckDone takes when there is no exit status.
+constexpr int kCheckKilled = -1;     // ended by a signal, or not started
+constexpr int kDriveStillHeld = -2;  // not started: an earlier mount or check still has the device
+// A drive's error then, and when its mount is refused for the same reason.
+extern const char kStillHeldText[];
 
 // How Nano may use a mounted ext2/3/4 drive (OA-29). None: another filesystem, or not mounted.
 enum class Ownership {
@@ -200,7 +215,7 @@ class VolumeManager {
     // A device appeared or changed ("add", "change"), already probed.
     std::vector<VolAction> onDevice(const BlockDev& dev, const BootDisk& boot);
     std::vector<VolAction> onRemoved(const std::string& dev);
-    // exitCode: the check's exit status, or -1 when it was killed by a signal.
+    // exitCode: the check's exit status, kCheckKilled or kDriveStillHeld.
     std::vector<VolAction> onFsckDone(int job, int exitCode);
     // own: how the mount came out, for a Mount with forNano (else None).
     std::vector<VolAction> onMountDone(const std::string& dev, bool ok, const std::string& err,
@@ -229,6 +244,9 @@ class VolumeManager {
     // True once since the last call if what toJson() returns has changed.
     bool takeChanged();
     json::Value toJson() const;
+    // What volumes.json holds: toJson() as text any JSON reader takes, whatever bytes a label has (an
+    // ext4 label is cut at 16 bytes, which can be the middle of a letter).
+    std::string toText() const;
     const std::map<std::string, Volume>& volumes() const { return vols_; }
     // The drive with this id; of clones the one used, never one that waits or failed beside it.
     const Volume* byId(const std::string& id) const;

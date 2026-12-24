@@ -197,15 +197,17 @@ bool childEnded(pid_t pid) {
 }
 
 // Ends a drive's check (its process group) and sees it gone, 2 s at most: the next step may check or
-// mount the same device again, never under a check that still writes to it.
-void stopCheck(pid_t pid) {
+// mount the same device again, never under a check that still writes to it. False when it has not
+// ended (it waits for a card that does not answer).
+bool stopCheck(pid_t pid) {
     for (int sig : {SIGTERM, SIGKILL}) {
         kill(-pid, sig);
         for (int i = 0; i < 100; ++i) {
-            if (childEnded(pid)) return;
+            if (childEnded(pid)) return true;
             usleep(10000);
         }
     }
+    return false;
 }
 
 Ownership ownershipFor(NanoAccess a) {
@@ -309,6 +311,7 @@ class Session : public Services {
 
     void runSup(const std::vector<SupAction>& acts);
     void runVol(const std::vector<VolAction>& acts);
+    bool deviceHeld(const std::string& dev);
     void publishVolumes();
     void onKeyActions(const std::vector<KeyAction>& acts);
     void handleUevent(const Uevent& ev);
@@ -397,6 +400,7 @@ class Session : public Services {
     std::map<pid_t, Child> children_;
     std::map<int, pid_t> fsckPids_;
     std::map<int, std::string> fsckPidFiles_;   // job -> its file under kFsckDir
+    std::map<std::string, pid_t> stuckChecks_;  // by device: a check that did not end when stopped
     std::vector<std::string> nanoJail_;          // the eMMC nodes masked in the running Nano's namespace
     bool rootShared_ = false;                    // "/" was made shared: Nano's namespace sees later mounts
     bool jailRestartPending_ = false;            // checkNanoJail asked for a restart that has not spawned yet
@@ -1049,10 +1053,25 @@ void Session::registerEvdev() {
 void Session::adoptMounts() {
     std::string text;
     if (!readFile(P("/proc/self/mountinfo"), &text)) return;
-    for (const MountInfo& m : parseMountInfo(text)) {
+    const std::vector<MountInfo> mounts = parseMountInfo(text);
+    for (size_t i = 0; i < mounts.size(); ++i) {
+        const MountInfo& m = mounts[i];
         if (m.mountPoint.compare(0, 9, "/storage/") != 0 || m.source.compare(0, 5, "/dev/") != 0) continue;
         std::string id = m.mountPoint.substr(9);
         if (id.empty() || id.find('/') != std::string::npos) continue;
+        // A mount its device knows nothing of is of a card pulled while no session ran: the card, put
+        // in again, is another device. Taken for that card's, it would take saves and lose them.
+        if (!opts_.fakeHw && deviceHold(P(m.source)) == DeviceHold::Free) {
+            const bool top = std::none_of(mounts.begin() + static_cast<std::ptrdiff_t>(i) + 1, mounts.end(),
+                                          [&m](const MountInfo& o) { return o.mountPoint == m.mountPoint; });
+            std::string err;
+            if (top && mounter_->unmount(P(m.mountPoint), /*lazy=*/true, &err)) {
+                unlink(P(std::string(kMediaRwDir) + "/" + id).c_str());
+            }
+            log(m.source + " at " + m.mountPoint + " is of a card that was pulled" +
+                (err.empty() ? "" : "; detaching it failed: " + err));
+            continue;
+        }
         vols_.adoptMounted(baseName(m.source), id, ownershipOfMount(m.fsType, m.mountOptions, m.superOptions));
         log("found " + m.source + " mounted at " + m.mountPoint);
     }
@@ -1409,11 +1428,8 @@ void Session::runSup(const std::vector<SupAction>& acts) {
 }
 
 void Session::publishVolumes() {
-    json::WriteOptions wo;
-    wo.indent = 2;
-    std::string text = json::write(vols_.toJson(), wo) + "\n";
     std::string err;
-    if (!writeFileAtomic(P(kVolumesJson), text, {0644, false}, &err)) {
+    if (!writeFileAtomic(P(kVolumesJson), vols_.toText(), {0644, false}, &err)) {
         log("cannot write volumes.json: " + err);
         return;
     }
@@ -1421,10 +1437,32 @@ void Session::publishVolumes() {
     store_->set(kKeyVolumesSerial, std::to_string(volumesSerial_));
 }
 
+// Whether the device must be neither checked nor mounted now. A USB card reader stays the same device
+// when its card is changed, so a mount of the card before, detached with a game's file still open,
+// would be repaired under its feet, or be handed out again as the new card's. Asked again for half a
+// second when it is held: a mount just detached takes a moment to end.
+bool Session::deviceHeld(const std::string& dev) {
+    const auto stuck = stuckChecks_.find(dev);
+    if (stuck != stuckChecks_.end()) {
+        if (!childEnded(stuck->second)) return true;
+        stuckChecks_.erase(stuck);
+    }
+    for (int i = 0; i < 25; ++i) {
+        if (deviceHold(P("/dev/" + dev)) != DeviceHold::Held) return false;
+        usleep(20000);
+    }
+    return true;
+}
+
 void Session::runVol(const std::vector<VolAction>& acts) {
     for (const VolAction& a : acts) {
         switch (a.kind) {
             case VolActKind::Fsck: {
+                if (deviceHeld(a.dev)) {
+                    log("not checking " + a.dev + ": " + kStillHeldText);
+                    runVol(vols_.onFsckDone(a.job, kDriveStillHeld));
+                    break;
+                }
                 std::string node = P("/dev/" + a.dev);
                 SpawnSpec s;
                 if (a.fs == "exfat") {
@@ -1443,7 +1481,7 @@ void Session::runVol(const std::vector<VolAction>& acts) {
                     writeFileAtomic(pf, std::to_string(pid) + "\n", {0644, false});
                     fsckPidFiles_[a.job] = pf;
                 } else {
-                    runVol(vols_.onFsckDone(a.job, -1));
+                    runVol(vols_.onFsckDone(a.job, kCheckKilled));
                 }
                 break;
             }
@@ -1451,7 +1489,7 @@ void Session::runVol(const std::vector<VolAction>& acts) {
                 auto it = fsckPids_.find(a.job);
                 if (it != fsckPids_.end()) {
                     log("stopping the check of " + a.dev);
-                    stopCheck(it->second);
+                    if (!stopCheck(it->second)) stuckChecks_[a.dev] = it->second;
                     fsckPids_.erase(it);
                     auto pf = fsckPidFiles_.find(a.job);
                     if (pf != fsckPidFiles_.end()) {
@@ -1464,7 +1502,8 @@ void Session::runVol(const std::vector<VolAction>& acts) {
             case VolActKind::Mount: {
                 std::string mp = P(a.mountPoint);
                 std::string err;
-                bool ok = makeDirs(mp);
+                const bool held = deviceHeld(a.dev);
+                bool ok = !held && makeDirs(mp);
                 if (ok && !opts_.fakeHw && !setImmutable(mp, &err)) log("immutable flag on " + a.mountPoint + ": " + err);
                 err.clear();
                 Ownership own = Ownership::None;
@@ -1486,7 +1525,7 @@ void Session::runVol(const std::vector<VolAction>& acts) {
                     if (symlink(a.mountPoint.c_str(), link.c_str()) != 0) log("link " + link + ": " + strerror(errno));
                     log("mounted " + a.dev + " at " + a.mountPoint + " (" + a.options + ")");
                 } else {
-                    if (err.empty()) err = "cannot make " + a.mountPoint;
+                    if (err.empty()) err = held ? std::string(kStillHeldText) : "cannot make " + a.mountPoint;
                     log("mounting " + a.dev + " failed: " + err);
                 }
                 runVol(vols_.onMountDone(a.dev, ok, err, own));
@@ -1540,10 +1579,14 @@ void Session::handleBlock(const std::string& name, const Uevent* ev) {
         std::string err;
         if (readPartTableFile(P("/dev/" + d.disk), sysfs_.logicalBlockSize(d.disk), &t, &err)) {
             d.table = t.scheme;
+            d.whereListed = partitionIsWhereListed(t, d.partn, d.startSector, d.sizeBytes / 512,
+                                                   sysfs_.logicalBlockSize(d.disk));
             if (const PartEntry* e = t.entry(d.partn)) {
                 d.partType = e->type;
                 if (d.partName.empty()) d.partName = e->name;
             }
+        } else {
+            log("the partition table of " + d.disk + " can't be read: " + err);
         }
     }
     Classification c = classify(d, boot_, vols_.config());
