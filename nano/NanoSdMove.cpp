@@ -4189,8 +4189,11 @@ void NanoMenu::sdMoveFinish(int kind, bool cancelled, int failed) {
             sdListFiles(kEsdeCardOrig, std::string(), &files);
             bool restored = true;
             for (const auto& f : files) {
-                std::string text;
-                restored = sdReadFile(std::string(kEsdeCardOrig) + "/" + f, &text) && sdWriteFile(mSdMoveCard + "/" + f, text)
+                // Each one on the card for good before the only other copy goes. (Most were never replaced.)
+                std::string text, there;
+                const std::string to = mSdMoveCard + "/" + f;
+                restored = sdReadFile(std::string(kEsdeCardOrig) + "/" + f, &text)
+                           && ((sdReadFile(to, &there) && there == text) || sdWriteFile(to, text, atomicfile::Sync::Folder))
                            && restored;
             }
             if (restored) sdRemoveTree(kEsdeCardOrig);
