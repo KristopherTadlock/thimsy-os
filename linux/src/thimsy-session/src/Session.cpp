@@ -1537,10 +1537,13 @@ void Session::handleBlock(const std::string& name, const Uevent* ev) {
         std::string err;
         if (readPartTableFile(P("/dev/" + d.disk), sysfs_.logicalBlockSize(d.disk), &t, &err)) {
             d.table = t.scheme;
+            d.whereListed = partitionIsWhereListed(t, d.partn, d.startSector, sysfs_.logicalBlockSize(d.disk));
             if (const PartEntry* e = t.entry(d.partn)) {
                 d.partType = e->type;
                 if (d.partName.empty()) d.partName = e->name;
             }
+        } else {
+            log("the partition table of " + d.disk + " can't be read: " + err);
         }
     }
     Classification c = classify(d, boot_, vols_.config());

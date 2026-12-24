@@ -205,6 +205,47 @@ bool probeExt(const Reader& r, FsInfo* fs) {
     return true;
 }
 
+// The GPT whose header is at sector lba, both CRCs checked. False (with *why) when there is none.
+bool readGpt(const Reader& r, uint32_t sectorSize, uint64_t lba, PartTable* out, const char** why) {
+    auto fail = [why](const char* w) {
+        *why = w;
+        return false;
+    };
+    std::vector<uint8_t> hdr(sectorSize);
+    if (!r(lba * sectorSize, hdr.data(), sectorSize) || memcmp(hdr.data(), "EFI PART", 8) != 0) {
+        return fail("a protective MBR without a readable GPT");
+    }
+    uint32_t hsize = le32(&hdr[12]);
+    if (hsize < 92 || hsize > sectorSize) return fail("GPT header size");
+    uint32_t want = le32(&hdr[16]);
+    std::vector<uint8_t> h(hdr.begin(), hdr.begin() + hsize);
+    memset(&h[16], 0, 4);
+    if (crc32(h.data(), h.size()) != want) return fail("GPT header CRC");
+    uint64_t entLba = le64(&hdr[72]);
+    uint32_t count = le32(&hdr[80]);
+    uint32_t esize = le32(&hdr[84]);
+    uint32_t ecrc = le32(&hdr[88]);
+    if (count == 0 || count > 1024 || esize < 128 || esize > 4096 || esize % 8 != 0) return fail("GPT entry array");
+    std::vector<uint8_t> arr(static_cast<size_t>(count) * esize);
+    if (!r(entLba * sectorSize, arr.data(), arr.size())) return fail("GPT entry array unreadable");
+    if (crc32(arr.data(), arr.size()) != ecrc) return fail("GPT entry array CRC");
+    out->scheme = "gpt";
+    static const uint8_t kZero[16] = {0};
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint8_t* e = &arr[static_cast<size_t>(i) * esize];
+        if (memcmp(e, kZero, 16) == 0) continue;
+        PartEntry pe;
+        pe.index = static_cast<int>(i + 1);
+        pe.type = guidToString(e, true);
+        pe.partUuid = guidToString(e + 16, false);
+        pe.firstLba = le64(e + 32);
+        pe.lastLba = le64(e + 40);
+        pe.name = utf16le(e + 56, 36);
+        out->entries.push_back(pe);
+    }
+    return true;
+}
+
 Reader fileReader(int fd) {
     return [fd](uint64_t off, void* buf, size_t len) {
         size_t done = 0;
@@ -246,53 +287,34 @@ const PartEntry* PartTable::entry(int index) const {
     return nullptr;
 }
 
-bool readPartTable(const Reader& r, uint32_t sectorSize, PartTable* out, std::string* err) {
+bool readPartTable(const Reader& r, uint32_t sectorSize, PartTable* out, std::string* err, uint64_t diskBytes) {
     auto fail = [err](const char* why) {
         if (err) *err = why;
         return false;
     };
     *out = PartTable();
     if (sectorSize < 512 || sectorSize > 4096) return fail("bad sector size");
-    std::vector<uint8_t> hdr(sectorSize);
-    if (r(sectorSize, hdr.data(), sectorSize) && memcmp(hdr.data(), "EFI PART", 8) == 0) {
-        uint32_t hsize = le32(&hdr[12]);
-        if (hsize < 92 || hsize > sectorSize) return fail("GPT header size");
-        uint32_t want = le32(&hdr[16]);
-        std::vector<uint8_t> h(hdr.begin(), hdr.begin() + hsize);
-        memset(&h[16], 0, 4);
-        if (crc32(h.data(), h.size()) != want) return fail("GPT header CRC");
-        uint64_t entLba = le64(&hdr[72]);
-        uint32_t count = le32(&hdr[80]);
-        uint32_t esize = le32(&hdr[84]);
-        uint32_t ecrc = le32(&hdr[88]);
-        if (count == 0 || count > 1024 || esize < 128 || esize > 4096 || esize % 8 != 0) return fail("GPT entry array");
-        std::vector<uint8_t> arr(static_cast<size_t>(count) * esize);
-        if (!r(entLba * sectorSize, arr.data(), arr.size())) return fail("GPT entry array unreadable");
-        if (crc32(arr.data(), arr.size()) != ecrc) return fail("GPT entry array CRC");
-        out->scheme = "gpt";
-        static const uint8_t kZero[16] = {0};
-        for (uint32_t i = 0; i < count; ++i) {
-            const uint8_t* e = &arr[static_cast<size_t>(i) * esize];
-            if (memcmp(e, kZero, 16) == 0) continue;
-            PartEntry pe;
-            pe.index = static_cast<int>(i + 1);
-            pe.type = guidToString(e, true);
-            pe.partUuid = guidToString(e + 16, false);
-            pe.firstLba = le64(e + 32);
-            pe.lastLba = le64(e + 40);
-            pe.name = utf16le(e + 56, 36);
-            out->entries.push_back(pe);
-        }
-        return true;
-    }
+    const char* why = "no GPT";
     uint8_t mbr[512];
-    if (!r(0, mbr, sizeof mbr)) return fail("unreadable");
-    if (mbr[510] != 0x55 || mbr[511] != 0xAA) return fail("no partition table");
+    const bool sector0 = r(0, mbr, sizeof mbr);
+    if (!sector0 || mbr[510] != 0x55 || mbr[511] != 0xAA) {
+        if (readGpt(r, sectorSize, 1, out, &why)) return true;
+        return fail(sector0 ? "no partition table" : "unreadable");
+    }
+    bool ordinary = true, protective = false;
     for (int i = 0; i < 4; ++i) {
         const uint8_t* e = mbr + 446 + 16 * i;
-        if (e[0] != 0x00 && e[0] != 0x80) return fail("not an MBR");
-        if (e[4] == 0xEE) return fail("a protective MBR without a readable GPT");
+        if (e[0] != 0x00 && e[0] != 0x80) ordinary = false;
+        if (e[4] == 0xEE) protective = true;
     }
+    if (protective) {
+        if (readGpt(r, sectorSize, 1, out, &why)) return true;
+        const uint64_t sectors = diskBytes / sectorSize;
+        const char* backupWhy = why;   // not said: the primary's fault is the one to know
+        if (sectors > 2 && readGpt(r, sectorSize, sectors - 1, out, &backupWhy)) return true;
+        return fail(why);
+    }
+    if (!ordinary) return fail("not an MBR");
     out->scheme = "mbr";
     for (int i = 0; i < 4; ++i) {
         const uint8_t* e = mbr + 446 + 16 * i;
@@ -309,6 +331,17 @@ bool readPartTable(const Reader& r, uint32_t sectorSize, PartTable* out, std::st
     return true;
 }
 
+bool partitionIsWhereListed(const PartTable& table, int partn, uint64_t startSector, uint32_t sectorSize) {
+    const uint64_t perLba = sectorSize / 512;
+    if (const PartEntry* e = table.entry(partn)) return startSector == 0 || e->firstLba * perLba == startSector;
+    if (table.scheme != "mbr" || partn < 5) return false;
+    for (const PartEntry& e : table.entries) {
+        if (e.type != "05" && e.type != "0f" && e.type != "85") continue;
+        if (startSector == 0 || (startSector > e.firstLba * perLba && startSector <= e.lastLba * perLba)) return true;
+    }
+    return false;
+}
+
 bool readPartTableFile(const std::string& node, uint32_t sectorSize, PartTable* out, std::string* err) {
     int fd = open(node.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
@@ -316,7 +349,8 @@ bool readPartTableFile(const std::string& node, uint32_t sectorSize, PartTable* 
         *out = PartTable();
         return false;
     }
-    bool ok = readPartTable(fileReader(fd), sectorSize, out, err);
+    const off_t size = lseek(fd, 0, SEEK_END);   // a block device's too
+    bool ok = readPartTable(fileReader(fd), sectorSize, out, err, size > 0 ? static_cast<uint64_t>(size) : 0);
     close(fd);
     return ok;
 }

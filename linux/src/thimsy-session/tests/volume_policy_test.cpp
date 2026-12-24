@@ -151,20 +151,11 @@ TEST(Classify, ASecondNeverBootedCardsInfoStubIsNotADriveWhenItsTableIsUnread) {
     info.sizeBytes = 1024 * 1024;
     EXPECT_FALSE(isDrive(info));
     EXPECT_NE(classify(info, bootCard(), PolicyConfig()).reason.find("info stub"), std::string::npos);
-    // Another name on a disk with an unread table is still a drive.
-    BlockDev other = info;
-    other.partName = "infos";
-    EXPECT_TRUE(isDrive(other));
 }
 
 TEST(Classify, ALargeUserPartitionNamedInfoIsStillADrive) {
     // Someone's own 8 GiB partition that happens to be named info: not a Thimsy stub.
-    BlockDev read = withFs(part("mmcblk2", 1, "info", kTypeBasicData), "exfat", "5678-9ABC");
-    EXPECT_TRUE(isDrive(read));
-    BlockDev unread = read;
-    unread.table = "";
-    unread.partType = "";
-    EXPECT_TRUE(isDrive(unread));
+    EXPECT_TRUE(isDrive(withFs(part("mmcblk2", 1, "info", kTypeBasicData), "exfat", "5678-9ABC")));
 }
 
 TEST(Classify, TheEmmcIsNeverADrive) {
@@ -219,19 +210,56 @@ TEST(Classify, WholeDisksAndOddDevices) {
     EXPECT_TRUE(isDrive(ext));
 }
 
-TEST(Classify, VirtualDevicesAndUnreadSystemPartitionsAreNotDrives) {
+TEST(Classify, VirtualDevicesAndPartitionsOfAnUnreadTableAreNotDrives) {
     BlockDev dev;
     dev.sizeBytes = kGiB;
     for (const char* name : {"loop0", "ram0", "zram0", "dm-0", "md0", "nbd0", "mtdblock0", "sr0", "fd0"}) {
         dev.name = dev.disk = name;
         EXPECT_FALSE(isDrive(dev)) << name;
     }
-    // Another Thimsy card whose table can't be read: only the names tell its system partitions.
-    for (const char* name : {"uboot", "boot", "root", "data"}) {
+    // A card or a PC's disk whose table can't be read: nothing tells its system partitions from the rest.
+    for (const char* name : {"uboot", "data", "games", "EFI system partition", ""}) {
         BlockDev unread = part("mmcblk2", 1, name, "");
         unread.table = "";
         EXPECT_FALSE(isDrive(unread)) << name;
     }
+}
+
+TEST(Classify, APartitionLeftFromAnOlderTableIsNotADrive) {
+    // A Thimsy card written over with another system's MBR image: the kernel still finds the old GPT at
+    // the card's end and shows the old games partition, across the new system's storage.
+    BlockDev old = withFs(part("mmcblk2", 6, "games", kTypeBasicData), "exfat", "9602-C755");
+    old.table = "mbr";
+    old.partType = "";
+    old.whereListed = false;
+    EXPECT_FALSE(isDrive(old));
+    VolumeManager m;
+    EXPECT_TRUE(m.onDevice(old, bootCard()).empty());   // neither checked nor mounted
+    EXPECT_TRUE(m.volumes().empty());
+    // The old first partition can carry the new first one's type.
+    old.partn = 1;
+    old.partType = "0c";
+    EXPECT_FALSE(isDrive(old));
+    old.whereListed = true;
+    EXPECT_TRUE(isDrive(old));
+}
+
+TEST(Classify, APcsOwnPartitionsOnAnMbrDiskAreNotDrives) {
+    // A Ventoy stick: its games on the first partition (07), its boot files on the second (ef, FAT).
+    BlockDev usb = usbPart("sda1", "exfat", "4E21-0000");
+    usb.table = "mbr";
+    usb.partType = "07";
+    EXPECT_TRUE(isDrive(usb));
+    for (const char* type : {"ef", "12", "27", "82", "8e", "fd"}) {
+        usb.partType = type;
+        EXPECT_FALSE(isDrive(usb)) << type;
+    }
+    for (const char* type : {"01", "04", "06", "07", "0b", "0c", "0e", "83"}) {
+        usb.partType = type;
+        EXPECT_TRUE(isDrive(usb)) << type;
+    }
+    usb.partType = "";   // a logical partition: the table read has the four primary ones only
+    EXPECT_TRUE(isDrive(usb));
 }
 
 TEST(Classify, VolumeIds) {

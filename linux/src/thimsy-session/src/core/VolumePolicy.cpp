@@ -100,6 +100,10 @@ Classification classify(const BlockDev& dev, const BootDisk& boot, const PolicyC
     if (dev.partition && dev.partName == "info" && dev.sizeBytes <= kInfoStubMaxBytes) {
         return ignore("a Thimsy card's info stub (named info, 2 MiB or less)");
     }
+    if (dev.partition && dev.table.empty()) return ignore("on a disk whose partition table can't be read");
+    if (dev.partition && !dev.whereListed) {
+        return ignore("not where the card's partition table has it (left over from an older table)");
+    }
     if (dev.table == "gpt" && dev.partition) {
         if (dev.partType == kTypeLinuxReserved) return ignore("typed Linux reserved");
         if (dev.partType != kTypeBasicData && dev.partType != kTypeLinuxData) {
@@ -109,6 +113,15 @@ Classification classify(const BlockDev& dev, const BootDisk& boot, const PolicyC
     } else if (dev.table == "mbr" && dev.partition) {
         if (dev.partType == "05" || dev.partType == "0f" || dev.partType == "85") return ignore("an extended partition");
         if (dev.partType == "ee") return ignore("a protective MBR entry");
+        static const char* const kNotData[][2] = {{"ef", "an EFI system partition"},
+                                                  {"12", "a PC maker's recovery partition"},
+                                                  {"27", "a Windows recovery partition"},
+                                                  {"82", "a swap partition"},
+                                                  {"8e", "part of an LVM set"},
+                                                  {"fd", "part of a RAID set"}};
+        for (const auto& t : kNotData) {
+            if (dev.partType == t[0]) return ignore(t[1]);
+        }
     }
     if (!boot.disk.empty() && dev.disk == boot.disk) {
         if (dev.partition && dev.partName == cfg.gamesName && dev.table == "gpt" && dev.partType == kTypeBasicData) {
@@ -117,12 +130,6 @@ Classification classify(const BlockDev& dev, const BootDisk& boot, const PolicyC
             return c;
         }
         return ignore("on the boot disk (only its basic-data '" + cfg.gamesName + "' partition is a drive)");
-    }
-    if (dev.table.empty() && dev.partition) {
-        static const char* const kSystem[] = {"uboot", "boot", "root", "data"};
-        for (const char* n : kSystem) {
-            if (dev.partName == n) return ignore("named like a system partition, with an unread table");
-        }
     }
     Classification c;
     c.disposition = Disposition::Drive;

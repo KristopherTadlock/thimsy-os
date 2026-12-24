@@ -946,11 +946,18 @@ partition:
 - never virtual devices, an eMMC's hardware partitions, or anything on an eMMC (`device/type` MMC);
 - never a whole disk that has partitions, nor anything under 1 MiB;
 - on a GPT disk only the types Android's vold mounts, Microsoft basic data and Linux filesystem data,
-  read from the disk's own GPT (both CRCs checked). So the `games` entry `D60firstboot` is still
+  read from the disk's own GPT (both CRCs checked; the backup at its end when the primary is torn, as the
+  kernel does). So the `games` entry `D60firstboot` is still
   making (typed Linux reserved) and every card's `data` partition (Linux home) are never mounted;
 - on the boot disk only the partition named `games` typed basic data. `D60firstboot` retypes it and
   writes `change` to its uevent; the session reads the GPT again on that event and mounts it;
-- with a table it can't read, partitions named `uboot`, `boot`, `root` or `data` are not drives.
+- on an MBR disk not a PC's own partitions: EFI system (`ef`; a Ventoy stick has one), recovery (`12`,
+  `27`), swap (`82`) and members of an LVM or RAID set (`8e`, `fd`);
+- no partition of a disk whose table it can't read, and none that the table does not have at the place
+  where the kernel shows it (`start` in sysfs). The kernel runs with `gpt`, so a card that was a Thimsy
+  card and then got another system's MBR image still shows the partitions of the old GPT at its end;
+  they lie across the new system's, and a mount or a repair would destroy its files. Such a card shows
+  no drive until its old table is erased on a computer.
 
 A drive is checked, then mounted at `/storage/<id>` with plan 7.3's options:
 

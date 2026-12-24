@@ -296,6 +296,83 @@ TEST(Blkid, GptWithABadCrcIsRefused) {
     EXPECT_EQ(t.scheme, "");
 }
 
+// The image with a card's length: its GPT also in its last 33 sectors, as the backup.
+static Image withBackup(const Image& primary) {
+    const size_t sectors = 128, array = sectors - 33, header = sectors - 1;
+    Image img(sectors * 512);
+    memcpy(img.b.data(), primary.b.data(), primary.b.size());
+    memcpy(&img.b[array * 512], &primary.b[2 * 512], 32 * 512);
+    memcpy(&img.b[header * 512], &primary.b[512], 512);
+    const size_t h = header * 512;
+    img.u64(h + 24, header);
+    img.u64(h + 72, array);
+    img.u32(h + 16, 0);
+    img.u32(h + 16, crc32(&img.b[h], 92));
+    return img;
+}
+
+TEST(Blkid, ATornPrimaryGptIsReadFromItsBackup) {
+    // The kernel and U-Boot do the same: without it the boot card's games were not found, and every
+    // partition of another card counted as a drive.
+    Image img = withBackup(gpt(kTypeBasicData));
+    img.b[512 + 60] ^= 1;   // the primary header
+    PartTable t;
+    std::string err;
+    ASSERT_TRUE(readPartTable(img.reader(), 512, &t, &err, img.b.size())) << err;
+    EXPECT_EQ(t.scheme, "gpt");
+    ASSERT_NE(t.entry(5), nullptr);
+    EXPECT_EQ(t.entry(5)->type, kTypeBasicData);
+    EXPECT_EQ(t.entry(4)->type, kTypeLinuxHome);
+    // Both torn: what is wrong with the primary is said.
+    img.b[127 * 512 + 60] ^= 1;
+    EXPECT_FALSE(readPartTable(img.reader(), 512, &t, &err, img.b.size()));
+    EXPECT_NE(err.find("CRC"), std::string::npos);
+    EXPECT_EQ(t.scheme, "");
+}
+
+TEST(Blkid, AnOlderGptBesideAnMbrIsNotTheCardsTable) {
+    // A Thimsy card with another system's MBR image written over its start: the old GPT is still at the
+    // card's end, and with some tools at its start too.
+    Image img = withBackup(gpt(kTypeBasicData));
+    img.u8(446 + 4, 0x0C);
+    img.u32(446 + 8, 8192);
+    img.u32(446 + 12, 100000);
+    PartTable t;
+    ASSERT_TRUE(readPartTable(img.reader(), 512, &t, nullptr, img.b.size()));
+    EXPECT_EQ(t.scheme, "mbr");
+    ASSERT_EQ(t.entries.size(), 1u);
+    EXPECT_TRUE(partitionIsWhereListed(t, 1, 8192, 512));
+    EXPECT_FALSE(partitionIsWhereListed(t, 1, 16384, 512));     // the old uboot
+    EXPECT_FALSE(partitionIsWhereListed(t, 5, 4931584, 512));   // the old games
+    // A filesystem with no table at all, on a card that had one: its boot code is where an MBR's
+    // entries are.
+    img.u8(446, 0x20);
+    EXPECT_FALSE(readPartTable(img.reader(), 512, &t, nullptr, img.b.size()));
+}
+
+TEST(Blkid, WhereATablesPartitionsAre) {
+    PartTable t;
+    ASSERT_TRUE(readPartTable(gpt(kTypeBasicData).reader(), 512, &t));
+    EXPECT_TRUE(partitionIsWhereListed(t, 5, 4931584, 512));
+    EXPECT_TRUE(partitionIsWhereListed(t, 5, 0, 512));          // the kernel's start not known
+    EXPECT_FALSE(partitionIsWhereListed(t, 5, 4931585, 512));
+    EXPECT_FALSE(partitionIsWhereListed(t, 6, 4931584, 512));
+    EXPECT_TRUE(partitionIsWhereListed(t, 5, 4931584ull * 8, 4096));   // a drive with 4096-byte sectors
+    // Logical partitions, which the table read does not list, lie in the extended one.
+    Image img(4096);
+    img.u16(510, 0xAA55);
+    img.u8(446 + 4, 0x0C);
+    img.u32(446 + 8, 2048);
+    img.u32(446 + 12, 100000);
+    img.u8(446 + 16 + 4, 0x0F);
+    img.u32(446 + 16 + 8, 102048);
+    img.u32(446 + 16 + 12, 5000);
+    ASSERT_TRUE(readPartTable(img.reader(), 512, &t));
+    EXPECT_TRUE(partitionIsWhereListed(t, 5, 104096, 512));
+    EXPECT_FALSE(partitionIsWhereListed(t, 5, 4931584, 512));
+    EXPECT_FALSE(partitionIsWhereListed(t, 3, 104096, 512));
+}
+
 TEST(Blkid, MbrTypes) {
     Image img(4096);
     img.u16(510, 0xAA55);

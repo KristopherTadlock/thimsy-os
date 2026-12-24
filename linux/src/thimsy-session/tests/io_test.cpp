@@ -89,6 +89,7 @@ class Tree {
             std::string pd = dir + "/" + name;
             file(pd + "/dev", "179:" + std::to_string(p.first) + "\n");
             file(pd + "/partition", std::to_string(p.first) + "\n");
+            file(pd + "/start", std::to_string(2048 * p.first) + "\n");
             file(pd + "/size", "2048000\n");
             file(pd + "/ro", "0\n");
             file(pd + "/uevent", "DEVNAME=" + name + "\nDEVTYPE=partition\nPARTN=" + std::to_string(p.first) +
@@ -124,6 +125,7 @@ TEST(Sysfs, BlockDevicesAsTheKernelShowsThem) {
     EXPECT_EQ(d.partn, 5);
     EXPECT_EQ(d.partName, "games");
     EXPECT_EQ(d.sizeBytes, 2048000ull * 512);
+    EXPECT_EQ(d.startSector, 2048u * 5);
     EXPECT_FALSE(d.emmc);
     EXPECT_EQ(d.kind, "sd");
     ASSERT_TRUE(s.blockDev("mmcblk0p17", &d));
