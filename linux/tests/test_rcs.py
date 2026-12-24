@@ -40,7 +40,7 @@ import time
 import unittest
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 HERE = Path(__file__).resolve().parent
 LINUX = HERE.parent
@@ -1818,6 +1818,73 @@ class TestJsonReaders(unittest.TestCase):
 
     def test_missing_key(self) -> None:
         self.assertEqual(self.read('{"format":1}', "release", "manifest_version"), ["<none>", "<none>"])
+
+
+@needs_sh
+class TestDeviceId(unittest.TestCase):
+    """lib.sh's thimsy_device_id takes the first "id" in device.json, which 10-erofs.sh copies into
+    the root as it is. A wrong answer refuses the device's own firmware pack (S00base)."""
+
+    def test_every_device_file_gives_its_own_id(self) -> None:
+        assert SH is not None
+        files = sorted(LINUX.glob("board/*/devices/*.json")) + sorted(LINUX.glob("generated/*/devices/*.json"))
+        self.assertTrue(files)
+        script = ('. "$1"; shift; for f in "$@"; do cat "$f" > "$R/usr/share/thimsy/device.json"; '
+                  'thimsy_device_id; printf "%s\\n" "$DEVICE_ID"; done')
+        tmp = Path(tempfile.mkdtemp(prefix="rcs-id-"))
+        try:
+            (tmp / "usr/share/thimsy").mkdir(parents=True)
+            r = subprocess.run(SH + ["-c", script, "sh", posix(LINUX / check_rcs.LIB)] + [posix(f) for f in files],
+                               env=dict(os.environ, THIMSY_ROOT=posix(tmp)),
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr.decode(errors="replace"))
+            self.assertEqual(r.stdout.decode().splitlines(),
+                             [json.loads(f.read_text(encoding="utf-8"))["id"] for f in files])
+        finally:
+            shutil.rmtree(str(tmp), ignore_errors=True)
+
+
+@needs_sh
+class TestFindPart(unittest.TestCase):
+    """lib.sh's thimsy_find_part, which picks S00base's /storage and firmware pack by GPT name."""
+
+    def find(self, names: Dict[int, str], want: str) -> Tuple[str, str]:
+        """FOUND_PART and the kernel log for a card with these entries (number: GPT name)."""
+        assert SH is not None
+        tmp = Path(tempfile.mkdtemp(prefix="rcs-part-"))
+        try:
+            for n, name in names.items():
+                d = tmp / ("sys/class/block/mmcblk1/mmcblk1p%d" % n)
+                d.mkdir(parents=True)
+                write_lf(d / "uevent", "MAJOR=179\nMINOR=%d\nDEVNAME=mmcblk1p%d\nDEVTYPE=partition\n"
+                                       "DISKSEQ=1\nPARTN=%d\n" % (16 + n, n, n)
+                         + ("PARTNAME=%s\n" % name if name else ""))
+            (tmp / "dev").mkdir()
+            r = subprocess.run(SH + ["-c", '. "$1"; thimsy_find_part mmcblk1 "$2"; printf "%s" "$FOUND_PART"',
+                                     "sh", posix(LINUX / check_rcs.LIB), want],
+                               env=dict(os.environ, THIMSY_ROOT=posix(tmp)),
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+            self.assertEqual(r.stderr.decode(errors="replace"), "")
+            kmsg = tmp / "dev/kmsg"
+            return r.stdout.decode(), kmsg.read_text(encoding="utf-8") if kmsg.exists() else ""
+        finally:
+            shutil.rmtree(str(tmp), ignore_errors=True)
+
+    IMAGE = {1: "uboot", 2: "boot", 3: "root", 4: "data", 5: "info", 6: "games"}
+
+    def test_the_images_own_entry_wins_over_one_the_user_named_alike(self) -> None:
+        """A partition added on a PC may have an entry's name ("parted mkpart data ext4").
+        mmcblk1p10 comes before mmcblk1p4 in a glob, and S00base makes its tree, and a factory
+        reset erases, in what is mounted at /storage: the lowest number is the image's own."""
+        found, kmsg = self.find({**self.IMAGE, 10: "data", 12: "data"}, "data")
+        self.assertEqual(found, "mmcblk1p4")
+        self.assertIn("3 partitions named data on mmcblk1; using mmcblk1p4", kmsg)
+
+    def test_one_entry_of_the_name_and_none(self) -> None:
+        card = {**self.IMAGE, 7: "", 10: "database"}
+        self.assertEqual(self.find(card, "data"), ("mmcblk1p4", ""))
+        del card[4]
+        self.assertEqual(self.find(card, "data"), ("", ""))
 
 
 @needs_sh
