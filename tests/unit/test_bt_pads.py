@@ -140,6 +140,16 @@ class Connect(Patched):
         cancel = enter.index('if (id == WS_BT_SCANNING && mBtWizPairRunning) { mBtWizAskVariant = -1; btWizPairReply("cancel"); }')
         self.assertLess(cancel, enter.index("if (id == WS_BT_SCANNING)      btWizScanAsync();"))
 
+    def test_an_abandoned_connect_does_not_turn_bluetooth_back_on(self):
+        """Cancel during Connect, then Bluetooth off: the helper gives up to 32 s later, and `bt list-bonded`,
+        which its worker runs next, turns the radio on."""
+        cpp = self.side(f"{control.NANO}/NanoMenuSettings.cpp")
+        read = body(cpp, "bool NanoMenu::btWizReadBonded(const std::string& addr) {")
+        self.assertLess(read.index("if (!nanoplat::get().net->btRadioOn() || mBtWizToggling) return false;"),
+                        read.index("net->bondedBt()"))
+        # The operations read the list through it only; the two others look at the radio themselves.
+        self.assertEqual(cpp.count("net->bondedBt()"), 3)
+
     def test_a_failed_connect_says_so_in_every_language(self):
         cpp = self.side(f"{control.NANO}/NanoMenuPS3Menu.cpp")
         self.assertIn("if (mPs3WizId == WS_BT_CONNECTING && !mBtWizOpOk) nx = WS_BT_CONNECT_FAILED;", cpp)

@@ -1749,9 +1749,13 @@ void NanoMenu::btWizJobEnd(int job, bool ok) {
     mDisplayDirty = true;
 }
 
-// Reads the paired devices again (blocks), for the wizard's lists.
+// Reads the paired devices again (blocks), for the wizard's lists. Not while the radio is off or being
+// switched: bondedBt() turns it on (Android), and a Connect left with Cancel gets here up to 32 s
+// later, when the player may have turned Bluetooth off.
 bool NanoMenu::btWizReadBonded(const std::string& addr) {
+    if (!nanoplat::get().net->btRadioOn() || mBtWizToggling) return false;
     auto devs = toMenu(nanoplat::get().net->bondedBt());
+    if (mBtWizToggling) return false;   // switched meanwhile: that worker shows the state
     bool bonded = false;
     for (const auto& d : devs) if (d.address == addr) { bonded = true; break; }
     { std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizBonded.swap(devs); }
