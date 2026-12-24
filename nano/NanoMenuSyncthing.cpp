@@ -954,7 +954,7 @@ bool NanoMenu::stDialogResult(int key, int sel) {
                     return stMoveWebGui(c, change, err);
                 }, "Could not change the web interface: ");
             } else if (sel == 1) {
-                stOpenText("Username for the web interface", mStShown.gui.user.empty() ? "gammaos" : mStShown.gui.user, [this, port](const std::string& user) {
+                stOpenText("Username for the web interface", mStShown.gui.user.empty() ? "thimsy" : mStShown.gui.user, [this, port](const std::string& user) {
                     if (user.empty()) return;
                     stOpenText("Password for the web interface", "", [this, user, port](const std::string& pw) {
                         if (pw.size() < 8) { feInfoDialog(trDyn("Syncthing"), trDyn("The web interface needs a password of at least 8 characters when it is open to the network.")); return; }
