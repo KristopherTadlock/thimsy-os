@@ -2903,6 +2903,36 @@ TEST_F(LauncherTest, SwitchFromHandshakeTakesTheOverlaysCore) {
     EXPECT_EQ(v.getString("rom"), "");
 }
 
+// A game switched to by another of its emulator's packages: launch_app stays set over the game, and the
+// Quick Menu keeps its Screen Orientation under it, so it holds the name the next launch looks that up by.
+// A switch that is refused leaves the key to the overlay, which clears it.
+TEST_F(LauncherTest, SwitchFromHandshakeLeavesTheNameTheNextLaunchReads) {
+    options.start = nanolinux::launcher::Start::HandOff;
+    options.stageVerb = [](const std::string&) { return true; };
+    bool answer = true;
+    options.sessionRequestAndWait = [&answer](const std::string&, std::string* error) {
+        if (!answer && error) *error = "no launch in between";
+        return answer;
+    };
+    defs.push_back(parseDef(ppssppDef(dir_ / "ppsspp")));
+    ASSERT_TRUE(writeExecutable(dir_ / "ppsspp", "#!/bin/sh\nexit 0\n"));
+    std::unique_ptr<LinuxLauncher> l = make();
+    std::string err;
+    for (const bool parkOld : {false, true}) {
+        SCOPED_TRACE(parkOld);
+        l->commit(LaunchTuple().romPath("").game("psp", "/r/a.iso", "").core("").app("org.ppsspp.ppssppgold"));
+        ASSERT_TRUE(l->switchFromHandshake(&err, parkOld)) << err;
+        android::njson::Value v;
+        ASSERT_TRUE(android::njson::parse(compat_test::readFile(options.runDir + "/launch.json"), &v));
+        EXPECT_EQ(v.getString("package"), "org.ppsspp.ppsspp");
+        EXPECT_EQ(get("sys.gammaos.nano.launch_app"), "org.ppsspp.ppsspp");
+    }
+    answer = false;
+    l->commit(LaunchTuple().app("org.ppsspp.ppssppgold"));
+    EXPECT_FALSE(l->switchFromHandshake(&err));
+    EXPECT_EQ(get("sys.gammaos.nano.launch_app"), "org.ppsspp.ppssppgold");
+}
+
 // A switch that fails after the old game closed is named for what was being started: the kind is
 // written first, so a plan refused here (nothing is sent to the session) has it too.
 TEST_F(LauncherTest, SwitchFromHandshakeNamesTheKindBeforeItCanFail) {

@@ -96,6 +96,7 @@ const char* const kGameDefinitionKey = ::thimsy::padd::kGameDefinitionKey;
 namespace {
 
 constexpr const char kKeyPrefix[] = "sys.gammaos.nano.";
+constexpr const char kLaunchAppKey[] = "sys.gammaos.nano.launch_app";
 constexpr const char kLaunchedPkgKey[] = "sys.gammaos.nano.launched_pkg";   // an app's launch, not a game's
 constexpr const char kLocaleKey[] = "persist.sys.locale";
 constexpr const char kPanelRotationKey[] = "ro.thimsy.device.panel.rotation";
@@ -527,10 +528,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
         const std::string package = plan.package;
         queued_.reset(new Queued{request, std::move(plan)});
         lock.unlock();   // an observer of the key may run
-        // The Quick Menu keeps this app's Screen Orientation under launched_pkg: the plan's name, which the
-        // next launch reads.
-        if (!request.package.empty() && request.package != package && getProp(kLaunchedPkgKey) == request.package)
-            property_set(kLaunchedPkgKey, package.c_str());
+        takePlanName(kLaunchedPkgKey, request.package, package);
         return true;
     }
 
@@ -666,6 +664,8 @@ class LinuxLauncherImpl : public LinuxLauncher {
             if (!parkOld) stageClose();
             return fail(error, why);
         }
+        // Nothing clears launch_app after a switch, as the home's hand-off does.
+        takePlanName(kLaunchAppKey, q->request.package, q->plan.package);
         ALOGI("switch: %s (%s) %s", q->plan.definition.c_str(), q->plan.kind.c_str(),
               parkOld ? "starts once the kept app is parked" : "started as the next game");
         return true;
@@ -928,6 +928,13 @@ class LinuxLauncherImpl : public LinuxLauncher {
             case sysseams::Answer::Unanswered: break;
         }
         return fail(error, "no answer to " + verb);
+    }
+
+    // The Quick Menu keeps the running program's Screen Orientation under the package in launched_pkg, else
+    // launch_app: the plan's name there, which the next launch reads (orientTokenFor). A key that no longer
+    // holds what the launch asked for is another's. Outside mu_, as an observer may run.
+    static void takePlanName(const char* key, const std::string& asked, const std::string& name) {
+        if (!asked.empty() && asked != name && getProp(key) == asked) property_set(key, name.c_str());
     }
 
     void note(const char* name, const std::string& full) {
