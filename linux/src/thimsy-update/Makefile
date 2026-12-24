@@ -5,7 +5,8 @@
 # pattern of thimsy-session's Makefile, compiling libthimsy's sources alongside its own.
 #
 #   make            thimsy-update (-O2)
-#   make check      also the unit tests (AddressSanitizer and UBSan) and tools/mkupdate.py's tests
+#   make check      also the unit tests (AddressSanitizer and UBSan; one runs tools/mkupdate.py) and
+#                   tools/mkupdate.py's tests
 #   make clean
 #
 # Every tests/<name>_test.cpp is a test program. Builds out of tree (O, default
@@ -41,7 +42,7 @@ TEST_BINS := $(TESTS:%=$(O)/test/%)
 RUN = sh -c 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$$@"' run
 CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
 TEST_RUN = $(RUN) setarch $$(uname -m) -R timeout $(TEST_TIMEOUT)
-TEST_ENV = ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
+TEST_ENV = THIMSY_UPDATE_SRC=$(SRC) THIMSY_PYTHON='$(PYTHON)' ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
 .PHONY: all check unit pytest clean guard
 .SUFFIXES:
