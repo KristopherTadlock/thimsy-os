@@ -143,6 +143,8 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **The menu opened while a game saves and ends (R-259).** Linux. Save in a Dreamcast game, Close Game, and open the Quick Menu again at once; the same with an
+  N64 game (Joey64) after Back held for 3 s, and once with CPU Quick Menu on. The menu opens, Nano's home follows, and the save is there.
 - [ ] **The installer after a crash (R-258).** Windows, device page open, no handheld connected: end the app in Task Manager. `thimsy-installer.exe` is gone within
   about 2 s and the installer's folder can be deleted.
 - [ ] **A moving shader after the Quick Menu (R-257).** Linux, a custom preset that uses `OriginalFPS`: open the Quick Menu for ten seconds and close it. The
