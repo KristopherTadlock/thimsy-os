@@ -1040,13 +1040,28 @@ std::string anchorName(const std::string& id, const Drawing* dr, const SystemArt
     return fallback.empty() ? id : fallback;
 }
 
+// A row's own text for its keys (a combination: "D-pad Up / L3 (toggle) + Left stick Up") for the whole
+// d-pad or stick: direction dir's names read as their control's. The sticks first: a pad may call its
+// d-pad's directions just "Up".
+std::string wholeKeys(std::string keys, int dir, const PadModel& pad) {
+    static const Phys kUp[3] = {Phys::DUp, Phys::LUp, Phys::RUp};
+    for (int g : {1, 2, 0}) {
+        const std::string one = pad.labelOf((Phys)((int)kUp[g] + dir)), all = kGroupNames[g];
+        if (one.empty()) continue;
+        for (size_t at = keys.find(one); at != std::string::npos; at = keys.find(one, at + all.size()))
+            keys.replace(at, one.size(), all);
+    }
+    return keys;
+}
+
 // The four rows of one d-pad or stick, when each direction is pressed by the same group(s) of
 // physical directions and has the same label (wiibmap53: a direction with an action of its own, Twilight
 // Princess's Midna on D-pad Up, keeps its rows apart): one row on the whole control, whose label id is
-// the group's ("D-Pad", "Nunchuk/Stick", "dpad", "stick-l"). Directions that differ in their keys (a chord
-// of its own each), note or greying keep their rows too: one row has room for one of each.
+// the group's ("D-Pad", "Nunchuk/Stick", "dpad", "stick-l"). Directions that differ in their keys but for
+// the direction (a chord of its own each), note or greying keep their rows too: one row has room for one of
+// each.
 void collapseGroup(std::vector<Row>* rows, const std::string dirIds[4], const std::string& whole,
-                   const std::string& wholeName) {
+                   const std::string& wholeName, const PadModel& pad) {
     int at[4];
     for (int d = 0; d < 4; d++) {
         at[d] = -1;
@@ -1056,12 +1071,13 @@ void collapseGroup(std::vector<Row>* rows, const std::string dirIds[4], const st
     }
     int groups = -1;
     std::vector<Phys> all;
+    std::string keys;
     for (int d = 0; d < 4; d++) {
         const Row& r = (*rows)[at[d]];
         if (r.phys.empty() || !r.offPad.empty()) return;
         const Row& up = (*rows)[at[0]];
         if (r.labelDefault != up.labelDefault || r.labelUser != up.labelUser) return;
-        if (r.keys != up.keys || r.note != up.note || r.dim != up.dim) return;
+        if (r.note != up.note || r.dim != up.dim) return;
         int g = 0;
         for (Phys p : r.phys) {
             DirOf o;
@@ -1070,6 +1086,11 @@ void collapseGroup(std::vector<Row>* rows, const std::string dirIds[4], const st
         }
         if (groups >= 0 && g != groups) return;
         groups = g;
+        // Combinations (Thimsy Party's D-pad: the left stick too, while L3 has the remote sideways) fold
+        // only when all four are the same but for the direction.
+        const std::string k = wholeKeys(r.keys, d, pad);
+        if (d > 0 && k != keys) return;
+        keys = k;
         all.insert(all.end(), r.phys.begin(), r.phys.end());
     }
     Row merged = (*rows)[at[0]];
@@ -1078,6 +1099,7 @@ void collapseGroup(std::vector<Row>* rows, const std::string dirIds[4], const st
     merged.control = labels::groupOf(merged.control);
     for (auto& a : merged.aliases) a = labels::groupOf(a);
     merged.phys = all;
+    merged.keys = keys;
     std::sort(merged.phys.begin(), merged.phys.end());
     std::vector<int> drop(at, at + 4);
     std::sort(drop.begin(), drop.end());
@@ -1177,9 +1199,9 @@ std::vector<Row> makeRows(const std::vector<EmuBind>& binds, const Drawing* dr, 
     static const std::string kDpad[4] = {"dpad-up", "dpad-down", "dpad-left", "dpad-right"};
     static const std::string kLs[4] = {"stick-l:up", "stick-l:down", "stick-l:left", "stick-l:right"};
     static const std::string kRs[4] = {"stick-r:up", "stick-r:down", "stick-r:left", "stick-r:right"};
-    if (!dr || dr->find("dpad")) collapseGroup(&rows, kDpad, "dpad", anchorName("dpad", dr, sa, "D-pad"));
-    collapseGroup(&rows, kLs, "stick-l", anchorName("stick-l", dr, sa, "Left stick"));
-    collapseGroup(&rows, kRs, "stick-r", anchorName("stick-r", dr, sa, "Right stick"));
+    if (!dr || dr->find("dpad")) collapseGroup(&rows, kDpad, "dpad", anchorName("dpad", dr, sa, "D-pad"), pad);
+    collapseGroup(&rows, kLs, "stick-l", anchorName("stick-l", dr, sa, "Left stick"), pad);
+    collapseGroup(&rows, kRs, "stick-r", anchorName("stick-r", dr, sa, "Right stick"), pad);
 
     // The drawing's own order (its anchors run around the controller), text rows after.
     auto order = [&](const Row& row) {

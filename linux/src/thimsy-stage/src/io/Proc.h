@@ -8,6 +8,7 @@
 
 #include <sys/types.h>
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -30,6 +31,13 @@ pid_t spawnChild(const ChildSpec& spec, std::string* err);
 
 // A pidfd (Linux 5.3); -1 when the kernel has none.
 int pidfdOpen(pid_t pid);
+
+// /proc/<pid>/stat's text: utime + stime, in clock ticks; -1 when it cannot be read as one. The name in
+// brackets may hold spaces and brackets.
+int64_t parseStatTicks(const std::string& text);
+// The processor time a process has used, in microseconds; -1 when it cannot be read. For a launch with no
+// cgroup (Cgroup::cpuUsec has the whole launch's).
+int64_t processCpuUsec(pid_t pid);
 
 // "HDMI-A-1" -> the first <sysfsRoot>/class/drm/card<N>-HDMI-A-1/status; "" when none.
 std::string connectorStatusPath(const std::string& sysfsRoot, const std::string& connector);

@@ -455,6 +455,7 @@ void Agent::poweredDone(bool ok) {
         if (!d.input && d.mac == soundAtSleep_) sound = d.path;
     }
     if (!sound.empty()) reconnect_.push_back(sound);   // after the pads: it may be switched off
+    soundWaits_ = !sound.empty();
     nextConnect();
 }
 
@@ -464,6 +465,12 @@ void Agent::nextConnect() {
     if (reconnect_.empty()) {
         endResume("");
         return;
+    }
+    // The headphones, last in the queue, keep time for their own try: many pads may be switched off, and
+    // those not tried still come back when they are switched on.
+    if (soundWaits_ && reconnect_.size() > 1 && resumeDeadline_ - now_() < 2 * kConnectTimeoutMs) {
+        log("wake: no time for " + std::to_string(reconnect_.size() - 1) + " more, the headphones are next");
+        reconnect_.erase(reconnect_.begin(), reconnect_.end() - 1);
     }
     connecting_ = reconnect_.front();
     reconnect_.pop_front();

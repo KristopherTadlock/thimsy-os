@@ -3385,10 +3385,10 @@ index 00000000000..96575e26573
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp
 new file mode 100644
-index 00000000000..dfec9e7ffd2
+index 00000000000..76aef61905a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/GamePause.cpp
-@@ -0,0 +1,649 @@
+@@ -0,0 +1,661 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -3719,7 +3719,11 @@ index 00000000000..dfec9e7ffd2
 +        Request r = request(Kind::kClose);
 +        r.target = target(package);
 +        if (!r.target.valid()) return;
++        const int64_t madeNs = r.madeNs;
 +        postAndWait(std::move(r), kCloseWaitMs, "closeGame");
++        // An app that saves as it ends takes up to kCleanCloseMs: waited for here, on the caller's
++        // thread, so the pause of a game started meanwhile is not held up behind it on the worker.
++        if (nanoappctl::closesCleanly(package)) terminate(package, madeNs);
 +    }
 +    void recover() override { post(request(Kind::kRecover)); }
 +
@@ -3944,7 +3948,10 @@ index 00000000000..dfec9e7ffd2
 +        }
 +    }
 +
++    // Not for an app that closes cleanly: at Close Game nobody has told it to end yet (closeGame does,
++    // after this), and a force-stop of one has waited for its end already.
 +    void waitGone(const Target& t) override {
++        if (nanoappctl::closesCleanly(t.pkg)) return;
 +        const int64_t until = uptimeMillis() + kGoneWaitMs;
 +        while (!pidsOf(t.pkg).empty() && uptimeMillis() < until) usleep(50000);
 +    }
@@ -3953,18 +3960,23 @@ index 00000000000..dfec9e7ffd2
 +    // app dies the same. Only when the service gave no answer does `am force-stop` follow: an explicit
 +    // refusal is final.
 +    void close(const Target& t, int64_t madeNs) override {
-+        if (t.pkg.empty()) return;
++        if (t.pkg.empty() || nanoappctl::closesCleanly(t.pkg)) return;   // closeGame terminates it itself
++        terminate(t.pkg, madeNs);
++    }
++
++    static void terminate(const std::string& pkg, int64_t madeNs) {
 +        const int64_t t0 = uptimeMillis();
-+        const int st = nanoappctl::call(nanoappctl::kTerminate, t.pkg, kAppCtlCallMs, madeNs);
-+        ALOGI("appctl: terminate %s: %s (%lld ms)", t.pkg.c_str(), nanoappctl::statusName(st),
++        const int st = nanoappctl::call(nanoappctl::kTerminate, pkg, nanoappctl::closeTimeoutMs(pkg, kAppCtlCallMs),
++                                        madeNs);
++        ALOGI("appctl: terminate %s: %s (%lld ms)", pkg.c_str(), nanoappctl::statusName(st),
 +              (long long)(uptimeMillis() - t0));
 +        if (nanoappctl::closeFallbackAllowed(st)) {
-+            ALOGW("overlay: thimsy_app_control close of %s: %s, force-stopping", t.pkg.c_str(),
++            ALOGW("overlay: thimsy_app_control close of %s: %s, force-stopping", pkg.c_str(),
 +                  nanoappctl::statusName(st));
-+            const std::string cmd = "am force-stop " + nanolaunch::shellQuote(t.pkg) + " 2>/dev/null";
++            const std::string cmd = "am force-stop " + nanolaunch::shellQuote(pkg) + " 2>/dev/null";
 +            system(cmd.c_str());
 +        } else if (st != nanoappctl::kOk) {
-+            ALOGW("overlay: thimsy_app_control close of %s: %s: not closed", t.pkg.c_str(),
++            ALOGW("overlay: thimsy_app_control close of %s: %s: not closed", pkg.c_str(),
 +                  nanoappctl::statusName(st));
 +        }
 +    }
@@ -5079,10 +5091,10 @@ index 00000000000..48a12d675ea
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Network.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Network.cpp
 new file mode 100644
-index 00000000000..991da4d01f1
+index 00000000000..fc9c11dad82
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Network.cpp
-@@ -0,0 +1,636 @@
+@@ -0,0 +1,640 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -5696,13 +5708,17 @@ index 00000000000..991da4d01f1
 +
 +    // btWizConnectAsync()'s worker.
 +    bool btWizConnect(const std::string& a) override {
-+        std::string r = runCmd("gammaos-net bt connect " + shellQuote(a), 20);
++        // The helper waits until the device is really connected (about 32 s at most): without the
++        // shared lock, which render-path helper calls need.
++        std::string r = runCmdUnlocked("gammaos-net bt connect " + shellQuote(a), 50);
 +        return r.find("OK") != std::string::npos;
 +    }
 +
 +    // btWizDisconnectAsync()'s worker.
 +    bool btWizDisconnect(const std::string& a) override {
-+        std::string r = runCmd("gammaos-net bt disconnect " + shellQuote(a), 20);
++        // The helper waits for the link to end (about 5 s for a classic pad, 8 s at most), so the list
++        // read next no longer says connected: without the shared lock, as for connect.
++        std::string r = runCmdUnlocked("gammaos-net bt disconnect " + shellQuote(a), 25);
 +        return r.find("OK") != std::string::npos;
 +    }
 +
@@ -5756,10 +5772,10 @@ index 00000000000..8e83c66bb65
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLaunch.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLaunch.cpp
 new file mode 100644
-index 00000000000..0443bce94c4
+index 00000000000..f0ad50296c8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLaunch.cpp
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,62 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -5785,6 +5801,7 @@ index 00000000000..0443bce94c4
 +#include <string>
 +#include <thread>
 +
++#include "NanoAppSuspendClient.h"  // closesCleanly
 +#include "NanoLaunch.h"  // isValidPackageName
 +#include "platform/seams/Apps.h"
 +#include "platform/seams/LaunchWatch.h"
@@ -5806,6 +5823,10 @@ index 00000000000..0443bce94c4
 +}
 +
 +void quit(const std::string& pkg) { nanoseam::apps::forceStop(pkg); }
++
++int cleanCloseMs(const std::string& pkg) {
++    return android::nanoappctl::closesCleanly(pkg) ? android::nanoappctl::kCleanCloseMs : 0;
++}
 +
 +// The overlay poll's and the worker's comparisons, moved unchanged: system_server's win_drawn_pkg,
 +// and the resumed package.
@@ -6349,10 +6370,10 @@ index 00000000000..ab4b912037c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Power.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Power.cpp
 new file mode 100644
-index 00000000000..c97597db711
+index 00000000000..c81a1c88e79
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Power.cpp
-@@ -0,0 +1,353 @@
+@@ -0,0 +1,392 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6403,8 +6424,10 @@ index 00000000000..c97597db711
 +#include <android/hardware/health/2.0/IHealth.h>   // HIDL fallback (Brick ships @2.0)
 +
 +#include <cutils/properties.h>
++#include <dirent.h>
 +#include <utils/Log.h>
 +
++#include "NanoAppSuspendClient.h"   // closeBeforePowerAction: thimsy_app_control's terminate
 +#include "NanoIdlePolicy.h"   // lightsHalLevel
 +#include "NanoMenu.h"   // nanoThreadNormalPriority
 +#include "NanoPlatform.h"
@@ -6537,6 +6560,30 @@ index 00000000000..c97597db711
 +    return true;
 +}
 +
++// True if any process has `needle` in its /proc/<pid>/cmdline.
++bool procCmdlineContains(const char* needle) {
++    DIR* dir = opendir("/proc");
++    if (!dir) return false;
++    struct dirent* entry;
++    bool found = false;
++    while ((entry = readdir(dir)) != nullptr) {
++        if (entry->d_type != DT_DIR) continue;
++        char* end;
++        long pid = strtol(entry->d_name, &end, 10);
++        if (*end != '\0' || pid <= 0) continue;
++        char cmdPath[64];
++        snprintf(cmdPath, sizeof(cmdPath), "/proc/%ld/cmdline", pid);
++        int fd = open(cmdPath, O_RDONLY | O_CLOEXEC);
++        if (fd < 0) continue;
++        char cmdline[256] = {};
++        (void)!read(fd, cmdline, sizeof(cmdline) - 1);
++        close(fd);
++        if (strstr(cmdline, needle)) { found = true; break; }
++    }
++    closedir(dir);
++    return found;
++}
++
 +class FirmwarePower : public nanoplat::Power {
 + public:
 +    void readBattery(int& mBatteryPercent, bool& mBatteryCharging) override {
@@ -6647,6 +6694,19 @@ index 00000000000..c97597db711
 +            pclose(fp);
 +        }
 +        return -1;
++    }
++
++    // prepareShutdown: Flycast writes the end of a save only as it ends, and the power action kills it: it
++    // is closed and waited for first (ThimsyCleanClose). shutting_down and killing keep the launch state for
++    // Quick Resume and the home from starting over it; they stay, as the power action follows.
++    void closeBeforePowerAction() override {
++        for (const char* pkg : nanoappctl::kCleanClosePackages) {
++            if (!procCmdlineContains(pkg)) continue;
++            property_set("sys.gammaos.nano.shutting_down", "1");
++            property_set("sys.gammaos.nano.killing", "1");
++            const int st = nanoappctl::call(nanoappctl::kTerminate, pkg, nanoappctl::closeTimeoutMs(pkg, 1500));
++            ALOGI("NanoMenu: closed %s before the power action: %s", pkg, nanoappctl::statusName(st));
++        }
 +    }
 +
 +    void powerAction(const char* action) override {
@@ -9986,10 +10046,10 @@ index 00000000000..fa479754596
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLaunch.h b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLaunch.h
 new file mode 100644
-index 00000000000..cc777036dee
+index 00000000000..8d89f55517c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLaunch.h
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,91 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10030,6 +10090,9 @@ index 00000000000..cc777036dee
 +//     Android leaves it running: start with parkOld hands the next launch to the session first
 +//     (`next:park`), then has the stage park the old app; the session starts the next one instead
 +//     of the home. The stage ends this overlay with the park.
++//   cleanCloseMs: Android's is nanoappctl's list (Flycast, up to 6 s; ThimsyCleanClose.java is what
++//     lets it end itself). Linux: 0, the stage lets it end itself at `close now` (launch.json's
++//     close_clean) and a game under the overlay is gone before closeForSwitch answers.
 +//   The host (platform/host/OverlayLaunch.cpp): scripted by sys.thimsy.host.overlay_launch_close
 +//     (shared|gone|refused|ended, default gone) and sys.thimsy.host.overlay_launch_start (ok|fail),
 +//     and records each call; startedDrawn and startedInFront answer as the firmware's, from the
@@ -10064,6 +10127,11 @@ index 00000000000..cc777036dee
 +// does not wait, and the session brings the home back once the game has gone. The caller has let a held
 +// game through first (GamePause::stopping).
 +void quit(const std::string& pkg);
++
++// How long `pkg` may still be ending itself after it was told to close (it writes the end of a save
++// only then); 0: it is stopped at once. The launch worker waits for such an app before it starts it
++// again (overlayWaitCleanClose). Reads nothing.
++int cleanCloseMs(const std::string& pkg);
 +
 +// The start watch's facts about `pkg`, the app or game the overlay started (NanoLaunchGuard.h's
 +// launchReady and startFailed judge them; the rule stays shared): it has drawn its first frame, and

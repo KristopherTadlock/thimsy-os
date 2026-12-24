@@ -837,13 +837,24 @@ TEST(TriggerPinsRun, EachDolphinFolderHasItsOwnStep) {
     EXPECT_TRUE(r.dolphin == trigpins::Ran::kDone);
     EXPECT_NE(std::string::npos, slurp(t / "card/dolphin/Config/GCPadNew.ini").find("Triggers/L = `Axis 17+`\n"));
     EXPECT_TRUE(trigpins::run(p).dolphin == trigpins::Ran::kAlreadyDone);
-    // An install where an earlier build recorded its one step for all folders: left alone.
-    nanotest::TempDir u("trigpins");
-    trigpins::Places q = places(u);
-    put(u / "dolphin/Config/GCPadNew.ini", kGcPad);
-    ASSERT_TRUE(nanoowned::recordMigration(q.sidecar, trigpins::kDolphinId, {}));
-    EXPECT_TRUE(trigpins::run(q).dolphin == trigpins::Ran::kAlreadyDone);
-    EXPECT_EQ(kGcPad, slurp(u / "dolphin/Config/GCPadNew.ini"));
+}
+
+// The one step for all folders of test 57 and before, and of test 58: a folder it did not see (the card out)
+// or whose files still named the old pad is under the same record, so every folder is done once more.
+TEST(TriggerPinsRun, DolphinsStepForAllFoldersIsDoneOnceMoreForEach) {
+    for (const char* recorded : {"xbox_triggers_dolphin", "xbox_triggers_dolphin_v2"}) {
+        SCOPED_TRACE(recorded);
+        nanotest::TempDir t("trigpins");
+        const trigpins::Places p = places(t);
+        const std::string file = t / "dolphin/Config/GCPadNew.ini";
+        put(file, kGcPad);
+        ASSERT_TRUE(nanoowned::recordMigration(p.sidecar, recorded, {}));
+        EXPECT_TRUE(trigpins::run(p).dolphin == trigpins::Ran::kDone);
+        EXPECT_NE(std::string::npos, slurp(file).find("Triggers/L = `Axis 17+`\n"));
+        put(file, kGcPad);   // put back by the player since: theirs
+        EXPECT_TRUE(trigpins::run(p).dolphin == trigpins::Ran::kAlreadyDone);
+        EXPECT_EQ(kGcPad, slurp(file));
+    }
 }
 
 // The pad's new name could not be written into Dolphin's files yet (slots56, a full card): the pins would not
@@ -1011,31 +1022,29 @@ TEST(TriggerPinsRun, AStepWaitsForEveryPackageOfItsEmulator) {
 }
 
 // The ids are on players' devices: with one renamed the step would run again and move the binds the player has
-// put back since. Written out here as the builds have recorded them, Dolphin's in its two forms.
+// put back since. Written out here as the builds record them (Dolphin's older ids: the test above).
 TEST(TriggerPinsRun, WhatAnEarlierBuildRecordedIsNotRunAgain) {
-    for (const bool perFolder : {false, true}) {
-        nanotest::TempDir t("trigpins");
-        const trigpins::Places p = places(t);
-        const std::string dolphin = perFolder ? "xbox_triggers_dolphin:" + (t / "dolphin/Config") : "xbox_triggers_dolphin";
-        std::string recorded = "{\"version\":1,\"migrations\":{";
-        for (const std::string& id : {"xbox_triggers_retroarch:" + (t / "ra/files/retroarch.cfg"), dolphin,
-                                      std::string("xbox_triggers_ppsspp"), std::string("xbox_triggers_seedlessds")})
-            recorded += "\"" + id + "\":{\"files\":[]},";
-        recorded += "\"xbox_triggers_yabasanshiro2\":{\"files\":[]}}}";
-        const std::vector<std::pair<std::string, std::string>> files = {
-            {"ra/files/retroarch.cfg", kRaOwner},
-            {"dolphin/Config/GCPadNew.ini", kGcPad},
-            {"PSP/SYSTEM/controls.ini", "[ControlMapping]\nPause = 10-104\n"},
-            {"seedless/keymap.xml", "<map>\n    <int name=\"k_8\" value=\"104\" />\n</map>\n"},
-            {"yaba/keymap_v2.json", "{\"BUTTON_LEFT_TRIGGER\":104}"},
-            {"owned.json", recorded},
-        };
-        for (const auto& f : files) put(t / f.first, f.second);
-        bool usable = false;   // a sidecar that cannot be read counts as recording everything
-        EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, "xbox_triggers_other", &usable));
-        ASSERT_TRUE(usable);
-        const trigpins::Result r = trigpins::run(p);
-        EXPECT_TRUE(r.changed.empty());
-        for (const auto& f : files) EXPECT_EQ(f.second, slurp(t / f.first)) << f.first;
-    }
+    nanotest::TempDir t("trigpins");
+    const trigpins::Places p = places(t);
+    std::string recorded = "{\"version\":1,\"migrations\":{";
+    for (const std::string& id : {"xbox_triggers_retroarch:" + (t / "ra/files/retroarch.cfg"),
+                                  "xbox_triggers_dolphin_v2:" + (t / "dolphin/Config"),
+                                  std::string("xbox_triggers_ppsspp"), std::string("xbox_triggers_seedlessds")})
+        recorded += "\"" + id + "\":{\"files\":[]},";
+    recorded += "\"xbox_triggers_yabasanshiro2\":{\"files\":[]}}}";
+    const std::vector<std::pair<std::string, std::string>> files = {
+        {"ra/files/retroarch.cfg", kRaOwner},
+        {"dolphin/Config/GCPadNew.ini", kGcPad},
+        {"PSP/SYSTEM/controls.ini", "[ControlMapping]\nPause = 10-104\n"},
+        {"seedless/keymap.xml", "<map>\n    <int name=\"k_8\" value=\"104\" />\n</map>\n"},
+        {"yaba/keymap_v2.json", "{\"BUTTON_LEFT_TRIGGER\":104}"},
+        {"owned.json", recorded},
+    };
+    for (const auto& f : files) put(t / f.first, f.second);
+    bool usable = false;   // a sidecar that cannot be read counts as recording everything
+    EXPECT_FALSE(nanoowned::migrationDone(p.sidecar, "xbox_triggers_other", &usable));
+    ASSERT_TRUE(usable);
+    const trigpins::Result r = trigpins::run(p);
+    EXPECT_TRUE(r.changed.empty());
+    for (const auto& f : files) EXPECT_EQ(f.second, slurp(t / f.first)) << f.first;
 }

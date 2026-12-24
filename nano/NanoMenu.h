@@ -4004,7 +4004,7 @@ private:
     // signal bars; ps3DlgRowIcon gives that row its signal icon in every theme's chooser.
     int mPs3DlgWifiRow = -1, mPs3DlgWifiBars = 0;
     GLuint ps3DlgRowIcon(int row);
-    // Bluetooth chooser: Off / On, then the connected devices (mPs3DlgBtDevs, from mPs3DlgBtBase),
+    // Bluetooth chooser: Off / On, then the paired devices, connected first (mPs3DlgBtDevs, from mPs3DlgBtBase),
     // then "Pair Device" (both only while the radio is on). ps3DlgBtSync rebuilds the device rows
     // when the bonded list refreshes.
     bool mPs3DlgBtRows = false;

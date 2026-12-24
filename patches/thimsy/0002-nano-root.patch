@@ -22651,10 +22651,10 @@ index 00000000000..8dcd3c006ba
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoAppSuspendClient.h b/frameworks/base/cmds/gammaos-nano/NanoAppSuspendClient.h
 new file mode 100644
-index 00000000000..0a6450a4214
+index 00000000000..5336b5db422
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoAppSuspendClient.h
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,130 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -22745,6 +22745,24 @@ index 00000000000..0a6450a4214
 +// gave no answer (stuck, restarting, the call failed, or it failed inside). An explicit answer - it
 +// refused, the caller may not ask, nothing runs, or a later request won - is final.
 +bool closeFallbackAllowed(int status);
++
++// The packages system_server lets end themselves before it stops them (ThimsyCleanClose.java, the same
++// list and the same longest time): Flycast, which writes the end of a save only then.
++constexpr const char* kCleanClosePackages[] = {"com.flycast.emulator"};
++constexpr int kCleanCloseMs = 6000;
++
++inline bool closesCleanly(const std::string& pkg) {
++    for (const char* p : kCleanClosePackages) {
++        if (pkg == p) return true;
++    }
++    return false;
++}
++
++// How long to wait for a close of pkg, where baseMs is enough for a plain force-stop. Giving up sooner
++// would kill the app in the middle of its save.
++inline int closeTimeoutMs(const std::string& pkg, int baseMs) {
++    return closesCleanly(pkg) ? baseMs + kCleanCloseMs : baseMs;
++}
 +
 +// Undoes the binder freeze of pid (as system_server's thaw does first), for nano-rescue's thaw when
 +// system_server does not answer. false: the kernel refused or pid has no binder.
@@ -37731,6 +37749,67 @@ index 00000000000..29a4223b9ae
 +// Call it from main(), on the main thread, after nanoplat::install() and after the early DRM
 +// section: NanoMenu::readyToRun takes gEarlyDrmFd (defined by each main) once, on its own thread.
 +android::sp<android::NanoMenu> nanoBootSequence(void (*platformSteps)());
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoBtRows.h b/frameworks/base/cmds/gammaos-nano/NanoBtRows.h
+new file mode 100644
+index 00000000000..cec02035881
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoBtRows.h
+@@ -0,0 +1,55 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The Quick Menu Bluetooth chooser's device rows (pure; Android and Linux share it).
++#pragma once
++
++#include <cstddef>
++#include <string>
++#include <vector>
++
++namespace nanobt {
++
++// Every paired device, the connected ones first, each group in the order given. A device that was
++// disconnected keeps its row: its Connect is behind it.
++template <class Dev>
++std::vector<size_t> chooserOrder(const std::vector<Dev>& bonded) {
++    std::vector<size_t> out;
++    for (size_t i = 0; i < bonded.size(); i++) {
++        if (bonded[i].connected) out.push_back(i);
++    }
++    for (size_t i = 0; i < bonded.size(); i++) {
++        if (!bonded[i].connected) out.push_back(i);
++    }
++    return out;
++}
++
++// Row i's text: the name (the address without one), the end of the address when another row has the
++// same name (several pads of one model), and the tag while it is connected.
++template <class Dev>
++std::string chooserLabel(const std::vector<Dev>& rows, size_t i, const std::string& connectedTag) {
++    const Dev& d = rows[i];
++    std::string s = d.name.empty() ? d.address : d.name;
++    bool twin = false;
++    for (size_t k = 0; k < rows.size(); k++) {
++        if (k != i && !d.name.empty() && rows[k].name == d.name) twin = true;
++    }
++    if (twin && d.address.size() > 5) s += " " + d.address.substr(d.address.size() - 5);
++    if (d.connected) s += "   " + connectedTag;
++    return s;
++}
++
++}  // namespace nanobt
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBtStable.cpp b/frameworks/base/cmds/gammaos-nano/NanoBtStable.cpp
 index 410da3d52d9..b99ce1ded39 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoBtStable.cpp
@@ -38585,10 +38664,10 @@ index 00000000000..521e00e990b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..618a8271d04
+index 00000000000..bb9c47545c8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,2134 @@
+@@ -0,0 +1,2156 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -39631,13 +39710,28 @@ index 00000000000..618a8271d04
 +    return fallback.empty() ? id : fallback;
 +}
 +
++// A row's own text for its keys (a combination: "D-pad Up / L3 (toggle) + Left stick Up") for the whole
++// d-pad or stick: direction dir's names read as their control's. The sticks first: a pad may call its
++// d-pad's directions just "Up".
++std::string wholeKeys(std::string keys, int dir, const PadModel& pad) {
++    static const Phys kUp[3] = {Phys::DUp, Phys::LUp, Phys::RUp};
++    for (int g : {1, 2, 0}) {
++        const std::string one = pad.labelOf((Phys)((int)kUp[g] + dir)), all = kGroupNames[g];
++        if (one.empty()) continue;
++        for (size_t at = keys.find(one); at != std::string::npos; at = keys.find(one, at + all.size()))
++            keys.replace(at, one.size(), all);
++    }
++    return keys;
++}
++
 +// The four rows of one d-pad or stick, when each direction is pressed by the same group(s) of
 +// physical directions and has the same label (wiibmap53: a direction with an action of its own, Twilight
 +// Princess's Midna on D-pad Up, keeps its rows apart): one row on the whole control, whose label id is
-+// the group's ("D-Pad", "Nunchuk/Stick", "dpad", "stick-l"). Directions that differ in their keys (a chord
-+// of its own each), note or greying keep their rows too: one row has room for one of each.
++// the group's ("D-Pad", "Nunchuk/Stick", "dpad", "stick-l"). Directions that differ in their keys but for
++// the direction (a chord of its own each), note or greying keep their rows too: one row has room for one of
++// each.
 +void collapseGroup(std::vector<Row>* rows, const std::string dirIds[4], const std::string& whole,
-+                   const std::string& wholeName) {
++                   const std::string& wholeName, const PadModel& pad) {
 +    int at[4];
 +    for (int d = 0; d < 4; d++) {
 +        at[d] = -1;
@@ -39647,12 +39741,13 @@ index 00000000000..618a8271d04
 +    }
 +    int groups = -1;
 +    std::vector<Phys> all;
++    std::string keys;
 +    for (int d = 0; d < 4; d++) {
 +        const Row& r = (*rows)[at[d]];
 +        if (r.phys.empty() || !r.offPad.empty()) return;
 +        const Row& up = (*rows)[at[0]];
 +        if (r.labelDefault != up.labelDefault || r.labelUser != up.labelUser) return;
-+        if (r.keys != up.keys || r.note != up.note || r.dim != up.dim) return;
++        if (r.note != up.note || r.dim != up.dim) return;
 +        int g = 0;
 +        for (Phys p : r.phys) {
 +            DirOf o;
@@ -39661,6 +39756,11 @@ index 00000000000..618a8271d04
 +        }
 +        if (groups >= 0 && g != groups) return;
 +        groups = g;
++        // Combinations (Thimsy Party's D-pad: the left stick too, while L3 has the remote sideways) fold
++        // only when all four are the same but for the direction.
++        const std::string k = wholeKeys(r.keys, d, pad);
++        if (d > 0 && k != keys) return;
++        keys = k;
 +        all.insert(all.end(), r.phys.begin(), r.phys.end());
 +    }
 +    Row merged = (*rows)[at[0]];
@@ -39669,6 +39769,7 @@ index 00000000000..618a8271d04
 +    merged.control = labels::groupOf(merged.control);
 +    for (auto& a : merged.aliases) a = labels::groupOf(a);
 +    merged.phys = all;
++    merged.keys = keys;
 +    std::sort(merged.phys.begin(), merged.phys.end());
 +    std::vector<int> drop(at, at + 4);
 +    std::sort(drop.begin(), drop.end());
@@ -39768,9 +39869,9 @@ index 00000000000..618a8271d04
 +    static const std::string kDpad[4] = {"dpad-up", "dpad-down", "dpad-left", "dpad-right"};
 +    static const std::string kLs[4] = {"stick-l:up", "stick-l:down", "stick-l:left", "stick-l:right"};
 +    static const std::string kRs[4] = {"stick-r:up", "stick-r:down", "stick-r:left", "stick-r:right"};
-+    if (!dr || dr->find("dpad")) collapseGroup(&rows, kDpad, "dpad", anchorName("dpad", dr, sa, "D-pad"));
-+    collapseGroup(&rows, kLs, "stick-l", anchorName("stick-l", dr, sa, "Left stick"));
-+    collapseGroup(&rows, kRs, "stick-r", anchorName("stick-r", dr, sa, "Right stick"));
++    if (!dr || dr->find("dpad")) collapseGroup(&rows, kDpad, "dpad", anchorName("dpad", dr, sa, "D-pad"), pad);
++    collapseGroup(&rows, kLs, "stick-l", anchorName("stick-l", dr, sa, "Left stick"), pad);
++    collapseGroup(&rows, kRs, "stick-r", anchorName("stick-r", dr, sa, "Right stick"), pad);
 +
 +    // The drawing's own order (its anchors run around the controller), text rows after.
 +    auto order = [&](const Row& row) {
@@ -44776,10 +44877,10 @@ index 00000000000..419374c70ba
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..e3460ec8e73
+index 00000000000..51ebec2c677
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,4509 @@
+@@ -0,0 +1,4522 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -46714,6 +46815,11 @@ index 00000000000..e3460ec8e73
 +    for (const char* k : keys) {
 +        auto it = sec.find(k);
 +        if (it == sec.end() || trim(it->second).empty()) continue;
++        // Always on or off (a layout's IR/Hide = +1): nothing on the pad does it.
++        const std::string v = trim(it->second);
++        char* end = nullptr;
++        strtod(v.c_str(), &end);
++        if (end && *end == '\0') continue;
 +        const std::string l = wl ? wl->shownOf(k, control) : std::string();
 +        auto p = std::find_if(parts.begin(), parts.end(), [&](const Part& x) { return x.label == l; });
 +        if (p == parts.end()) parts.push_back({l, {}}), p = parts.end() - 1;
@@ -46761,6 +46867,15 @@ index 00000000000..e3460ec8e73
 +    }
 +}
 +
++bool iniTrue(const std::map<std::string, std::string>& s, const char* key);
++// "!toggle(`Button L3`)": on until the button is pressed (Thimsy ProStreet, held sideways at first).
++bool isNotToggle(const std::string& v) { return trim(v).rfind("!toggle(", 0) == 0; }
++// An option that is on when the game starts: True, or that form.
++bool startsTrue(const std::map<std::string, std::string>& sec, const char* key) {
++    auto it = sec.find(key);
++    return it != sec.end() && (iniTrue(sec, key) || isNotToggle(it->second));
++}
++
 +// An orientation switch: its hotkey, or the setting itself bound to an expression (Thimsy Mario
 +// Galaxy: Options/Upright Wiimote = toggle(`Button L3`)), where toggle(x) reads as x, like the hotkey.
 +// A plain True or False is no switch.
@@ -46778,7 +46893,7 @@ index 00000000000..e3460ec8e73
 +    strtod(v.c_str(), &end);
 +    if (v.empty() || l == "true" || l == "false" || (end && *end == '\0')) return;
 +    EmuBind one;
-+    dolphinExpression(v, &one);
++    dolphinExpression(isNotToggle(v) ? v.substr(1) : v, &one);   // the same button either way
 +    std::vector<std::vector<ChordPart>> combos;
 +    for (const auto& c : one.combos) {
 +        if (c.size() == 1 && c[0].toggle) {
@@ -46859,7 +46974,6 @@ index 00000000000..e3460ec8e73
 +    std::string ext = "None";
 +    bool sideways = false;
 +};
-+bool iniTrue(const std::map<std::string, std::string>& s, const char* key);
 +bool readRealFile(const std::string& path, std::string* out, size_t max) {
 +    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
 +    if (fd < 0) return false;
@@ -46903,7 +47017,7 @@ index 00000000000..e3460ec8e73
 +    if (sec == pi.end()) return false;
 +    auto e = sec->second.find("Extension");
 +    out->ext = e == sec->second.end() || trim(e->second).empty() ? "None" : trim(e->second);
-+    out->sideways = iniTrue(sec->second, "Options/Sideways Wiimote");
++    out->sideways = startsTrue(sec->second, "Options/Sideways Wiimote");
 +    if (const njson::Value* acts = game->find("actions"); acts && acts->isArray())
 +        for (const auto& a : acts->arr) {
 +            if (!a.isObject()) continue;
@@ -47148,7 +47262,7 @@ index 00000000000..e3460ec8e73
 +    const std::string source = section.count("Source") ? trim(section["Source"]) : "1";
 +    std::string ext = section.count("Extension") ? trim(section["Extension"]) : "None";
 +    if (ext.empty()) ext = "None";
-+    const bool sideways = iniTrue(section, "Options/Sideways Wiimote");
++    const bool sideways = startsTrue(section, "Options/Sideways Wiimote");
 +    // Thimsy's actions for the game (games.json "actions", wiibmap53): what each Wii control does in it.
 +    // They are for the kind of layout of Thimsy's profile for the game (its extension, the remote held
 +    // sideways or not); in another kind (the user's own Classic layout for a Nunchuk game, Wii Layouts
@@ -54457,10 +54571,10 @@ index 00000000000..5c205a67a92
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.cpp b/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.cpp
 new file mode 100644
-index 00000000000..8ebd31661f0
+index 00000000000..d595c031629
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.cpp
-@@ -0,0 +1,1242 @@
+@@ -0,0 +1,1333 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -54677,6 +54791,11 @@ index 00000000000..8ebd31661f0
 +    return nullptr;
 +}
 +
++std::string Game::playerProfile(int n) const {
++    if (n <= 1) return profile;
++    return (others.empty() ? profile : others) + " P" + std::to_string(n);
++}
++
 +bool parseGames(const std::string& json, Data* out) {
 +    njson::Value v;
 +    if (json.size() > (1u << 20) || !njson::parse(json, &v) || !v.isObject()) return false;
@@ -54689,6 +54808,7 @@ index 00000000000..8ebd31661f0
 +        Game x;
 +        x.id3 = g.getString("id3");
 +        x.profile = g.getString("profile");
++        x.others = g.getString("others");
 +        x.title = g.getString("title");
 +        if (const njson::Value* s = g.find("sidevice0"); s && s->isNumber()) x.sidevice0 = s->asInt(-1);
 +        // A 3-letter id names the file: letters and digits only.
@@ -54733,8 +54853,12 @@ index 00000000000..8ebd31661f0
 +            return fail(dir + "/" + file + ": not a Thimsy profile");
 +        d.profiles.push_back(p);
 +    }
-+    for (const auto& g : d.games)
++    for (const auto& g : d.games) {
 +        if (g.profile != "default" && !d.profile(g.profile)) return fail(g.id3 + ": no profile " + g.profile);
++        // Players 2-4's own layout needs a file, so a named profile for player 1 too.
++        if (!g.others.empty() && (g.profile == "default" || !d.profile(g.others)))
++            return fail(g.id3 + ": players 2-4: no profile " + g.others);
++    }
 +    *out = std::move(d);
 +    return true;
 +}
@@ -54771,8 +54895,7 @@ index 00000000000..8ebd31661f0
 +    // leave remotes 2-4 empty in Dolphin's IniFile::Load.
 +    std::string t = std::string(kGameMarker) + "\n[Controls]\n";
 +    for (int n = 1; n <= 4; n++)
-+        t += "WiimoteProfile" + std::to_string(n) + " = " +
-+             (n == 1 ? g.profile : g.profile + " P" + std::to_string(n)) + "\n";
++        t += "WiimoteProfile" + std::to_string(n) + " = " + g.playerProfile(n) + "\n";
 +    if (g.sidevice0 >= 0) {
 +        t += "[Core]\n";
 +        for (int n = 0; n < 4; n++)
@@ -54955,7 +55078,7 @@ index 00000000000..8ebd31661f0
 +    *text = fromLines(lines, eol);
 +}
 +
-+bool dropCopiedLines(std::string* text, const std::string& profile, int sidevice0) {
++bool dropCopiedLines(std::string* text, const std::string& profile, int sidevice0, const std::string& others) {
 +    if (profile.empty() || gameProfile1(*text) != profile) return false;
 +    std::string eol;
 +    std::vector<std::string> lines = toLines(*text, &eol);
@@ -54969,8 +55092,12 @@ index 00000000000..8ebd31661f0
 +        }
 +    };
 +    drop("Controls", "WiimoteProfile1", profile);
-+    for (int n = 2; n <= 4; n++)
++    for (int n = 2; n <= 4; n++) {
++        // Either layout: a copy Dolphin made before the game had one of its own for players 2-4 too.
 +        drop("Controls", "WiimoteProfile" + std::to_string(n), profile + " P" + std::to_string(n));
++        if (!others.empty())
++            drop("Controls", "WiimoteProfile" + std::to_string(n), others + " P" + std::to_string(n));
++    }
 +    if (sidevice0 >= 0) {
 +        for (int n = 0; n < 4; n++) {
 +            drop("Controls", "PadType" + std::to_string(n), std::to_string(sidevice0));
@@ -54981,7 +55108,7 @@ index 00000000000..8ebd31661f0
 +    return true;
 +}
 +
-+bool completeProfiles(std::string* text, const std::string& profile) {
++bool completeProfiles(std::string* text, const std::string& profile, const std::string& others) {
 +    if (profile.empty()) return false;
 +    std::string eol;
 +    std::vector<std::string> lines = toLines(*text, &eol);
@@ -55000,10 +55127,32 @@ index 00000000000..8ebd31661f0
 +    std::vector<std::string> add;
 +    for (int n = 2; n <= 4; n++)
 +        if (!has.count(n))
-+            add.push_back("WiimoteProfile" + std::to_string(n) + " = " + profile + " P" +
-+                          std::to_string(n));
++            add.push_back("WiimoteProfile" + std::to_string(n) + " = " +
++                          (others.empty() ? profile : others) + " P" + std::to_string(n));
 +    if (add.empty()) return false;
 +    lines.insert(lines.begin() + (long)s.end, add.begin(), add.end());
++    *text = fromLines(lines, eol);
++    return true;
++}
++
++bool moveToOthers(std::string* text, const std::string& profile, const std::string& others) {
++    if (profile.empty() || others.empty() || others == profile) return false;
++    std::string eol;
++    std::vector<std::string> lines = toLines(*text, &eol);
++    const Span s = findSection(&lines, "Controls");
++    if (s.head == std::string::npos) return false;
++    size_t at[5] = {};   // the lines WiimoteProfile1..4 (the last of each counts, as in Dolphin)
++    for (size_t i = s.head + 1; i < s.end; i++) {
++        std::string k, v;
++        if (!keyValue(lines[i], &k, &v)) continue;
++        for (int n = 1; n <= 4; n++)
++            if (k == "WiimoteProfile" + std::to_string(n))
++                at[n] = v == (n == 1 ? profile : profile + " P" + std::to_string(n)) ? i : 0;
++    }
++    for (int n = 1; n <= 4; n++)
++        if (!at[n]) return false;
++    for (int n = 2; n <= 4; n++)
++        lines[at[n]] = "WiimoteProfile" + std::to_string(n) + " = " + others + " P" + std::to_string(n);
 +    *text = fromLines(lines, eol);
 +    return true;
 +}
@@ -55104,6 +55253,12 @@ index 00000000000..8ebd31661f0
 +    std::string pad;                                     // player 1's pad in this root (padFor)
 +    std::map<std::string, std::string> shipped;          // profile name -> its hash now (with the token)
 +    std::map<std::string, nanoowned::FileRecord> recs;   // the sidecar's records of kOwner, read once a run
++    // Records not in the sidecar yet: written together (flush), not one synced rewrite of the sidecar
++    // for each of the hundred-odd files. A run cut short before it loses nothing it wrote: the next one
++    // knows Thimsy's files by their shipped hashes and records them again. Files about to be deleted
++    // have no such second look, so they are recorded first (removeTaken).
++    std::map<std::string, nanoowned::FileRecord> pending;
++    std::vector<GameFile> taken;                         // game files to delete once that is recorded
 +    // The sidecar is there and cannot be read: a file that is not there may be one the user deleted, so
 +    // it is not written (but in a Dolphin installed again).
 +    bool blind;
@@ -55121,19 +55276,26 @@ index 00000000000..8ebd31661f0
 +        *out = it->second;
 +        return true;
 +    }
-+    bool put(const nanoowned::FileRecord& f) {
-+        if (!nanoowned::recordFile(p.sidecar, f)) return false;
++    void put(const nanoowned::FileRecord& f) {
 +        recs[f.file] = f;
-+        return true;
++        pending[f.file] = f;
 +    }
-+    bool record(const std::string& path, const std::string& state, const std::string& sha) {
++    bool flush() {
++        std::vector<nanoowned::FileRecord> all;
++        for (const auto& kv : pending) all.push_back(kv.second);
++        pending.clear();
++        if (nanoowned::recordFiles(p.sidecar, all)) return true;
++        r.notes.push_back(p.sidecar + ": " + std::to_string(all.size()) + " file(s) not recorded");
++        return false;
++    }
++    void record(const std::string& path, const std::string& state, const std::string& sha) {
 +        nanoowned::FileRecord f;
 +        f.file = path;
 +        f.owner = kOwner;
 +        f.keys = {"state"};
 +        f.values["state"] = state;
 +        f.sha256 = sha;
-+        return put(f);
++        put(f);
 +    }
 +    const Game* gameFor(const std::string& id3) const {
 +        for (const auto& g : p.data.games)
@@ -55192,7 +55354,7 @@ index 00000000000..8ebd31661f0
 +            // The earlier version is still there for its games; a new one that failed is tried again.
 +            return kind == 1 ? Had::kThere : Had::kUnknown;
 +        }
-+        if (!record(path, "written", wantHash)) r.notes.push_back(path + ": written, not recorded");
++        record(path, "written", wantHash);
 +        r.written.push_back(path);
 +        return Had::kThere;
 +    }
@@ -55211,23 +55373,32 @@ index 00000000000..8ebd31661f0
 +        return true;
 +    }
 +
-+    // Thimsy's game file deleted, the user's left; state: "disabled" (written again when it is wanted again) or
-+    // "deleted". The record comes first: a file gone whose record still says "written" is one the user
-+    // deleted, for good.
++    // Thimsy's game file to be deleted (removeTaken), the user's left; state: "disabled" (written again when
++    // it is wanted again) or "deleted".
 +    void take(const GameFile& f, const std::string& state) {
 +        const bool there = f.kind == 1 && f.thimsys;
 +        if (!there && !f.written()) return;
-+        if (!record(f.path, f.kind == 0 ? "deleted" : state, there ? f.hash : f.rec.sha256) && f.written()) {
-+            r.notes.push_back(f.path + ": not recorded; left as it is until the next run");
-+            return;
++        record(f.path, f.kind == 0 ? "deleted" : state, there ? f.hash : f.rec.sha256);
++        if (there) taken.push_back(f);
++    }
++
++    // The records first, all in one write, then the deletions: a file gone whose record still says "written"
++    // is one the user deleted, for good, also after a run cut short in between.
++    void removeTaken() {
++        const bool recorded = flush();
++        for (const auto& f : taken) {
++            if (!recorded && f.written()) {
++                r.notes.push_back(f.path + ": not recorded; left as it is until the next run");
++                continue;
++            }
++            const int err = nanora::raRemoveFileIf(f.path, [&](const std::string& now) { return now == f.text; });
++            if (err && err != ENOENT) {
++                r.notes.push_back(f.path + ": could not be deleted (" + std::to_string(err) + ")");
++                continue;
++            }
++            r.removed.push_back(f.path);
 +        }
-+        if (!there) return;
-+        const int err = nanora::raRemoveFileIf(f.path, [&](const std::string& now) { return now == f.text; });
-+        if (err && err != ENOENT) {
-+            r.notes.push_back(f.path + ": could not be deleted (" + std::to_string(err) + ")");
-+            return;
-+        }
-+        r.removed.push_back(f.path);
++        taken.clear();
 +    }
 +
 +    // A game's 3-letter file, by what its profile is in this root.
@@ -55286,18 +55457,41 @@ index 00000000000..8ebd31661f0
 +    }
 +
 +    // Whether an earlier version of the table gave the game this profile (its file is in the history);
-+    // *sidevice0 gets what it said of the GameCube pad.
-+    bool shippedBefore(const std::string& id3, const std::string& profile, int* sidevice0) const {
++    // *sidevice0 gets what it said of the GameCube pad, *others the layout it had for players 2-4 ("" the
++    // same). One of their own first: dropCopiedLines takes the lines of a copy from before it too.
++    bool shippedBefore(const std::string& id3, const std::string& profile, int* sidevice0, std::string* others) const {
++        std::vector<std::string> rest;
++        for (const auto& pr : p.data.profiles)
++            if (pr.name != profile) rest.push_back(pr.name);
++        rest.push_back(std::string());
 +        Game g;
 +        g.id3 = id3;
 +        g.profile = profile;
-+        for (int device : {-1, 0}) {
-+            g.sidevice0 = device;
-+            if (!shippedHash(p.data, "GameSettings/" + id3 + ".ini", nanoowned::sha256Hex(gameText(g)))) continue;
-+            *sidevice0 = device;
-+            return true;
++        for (const auto& o : rest) {
++            g.others = o;
++            for (int device : {-1, 0}) {
++                g.sidevice0 = device;
++                if (!shippedHash(p.data, "GameSettings/" + id3 + ".ini", nanoowned::sha256Hex(gameText(g)))) continue;
++                *sidevice0 = device;
++                *others = o;
++                return true;
++            }
 +        }
 +        return false;
++    }
++
++    // What a game's profiles are in this root: the worse of player 1's and players 2-4's (a file may
++    // name them only while all are there).
++    static Had gameHad(const std::map<std::string, Had>& had, const std::string& profile, const std::string& others) {
++        Had worst = Had::kThere;
++        for (const std::string& name : {profile, others}) {
++            if (name.empty()) continue;
++            auto it = had.find(name);
++            const Had h = it == had.end() ? Had::kUnknown : it->second;
++            if (h == Had::kGone) return h;
++            if (h == Had::kUnknown) worst = h;
++        }
++        return worst;
 +    }
 +
 +    // Thimsy's lines Dolphin copied into a game's <ID6>.ini or <ID6>r<rev>.ini (its per-game settings
@@ -55323,6 +55517,7 @@ index 00000000000..8ebd31661f0
 +            const std::string id3 = n.substr(0, 3);
 +            const Game* g = gameFor(id3);
 +            std::string profile = g && g->profile != "default" ? g->profile : std::string();
++            std::string others = g ? g->others : std::string();
 +            int sidevice0 = g ? g->sidevice0 : -1;
 +            const std::string shippedAs = "GameSettings/" + id3 + ".ini";
 +            if (profile.empty() && (p.gameLayouts || std::none_of(p.data.history.begin(), p.data.history.end(),
@@ -55334,17 +55529,19 @@ index 00000000000..8ebd31661f0
 +            if (!p.gameLayouts) {
 +                // The switch takes back a copy of the layout an earlier version gave the game too.
 +                const std::string named = gameProfile1(cur);
-+                if (!named.empty() && named != profile && shippedBefore(id3, named, &sidevice0)) profile = named;
++                if (!named.empty() && named != profile && shippedBefore(id3, named, &sidevice0, &others)) profile = named;
 +            }
-+            auto h = had.find(profile);
-+            const bool gone = h != had.end() && h->second == Had::kGone;
++            const Had h = gameHad(had, profile, others);
++            const bool gone = h == Had::kGone;
 +            std::string t = cur;
 +            if (p.gameLayouts && !gone) {
 +                // The invariant in a user's own file too (section 15.3): a file naming only
 +                // WiimoteProfile1 gets its P2-P4 lines added, nothing else touched, and only
 +                // while those profile copies are there.
-+                if (h == had.end() || h->second != Had::kThere) continue;
-+                if (!completeProfiles(&t, profile)) continue;
++                if (h != Had::kThere) continue;
++                // Or all three name player 1's layout, as Thimsy wrote them before the game had one of
++                // its own for players 2-4: that one now.
++                if (!moveToOthers(&t, profile, others) && !completeProfiles(&t, profile, others)) continue;
 +                const int err = nanora::raReplaceFile(path, t, [&](bool exists, const std::string& now) {
 +                    return exists && now == cur;
 +                });
@@ -55353,11 +55550,11 @@ index 00000000000..8ebd31661f0
 +                    continue;
 +                }
 +                r.written.push_back(path);
-+                r.notes.push_back(path + ": WiimoteProfile2-4 added (" + profile +
++                r.notes.push_back(path + ": WiimoteProfile2-4 set (" + (others.empty() ? profile : others) +
 +                                  " P2-P4); remotes 2-4 are not left empty");
 +                continue;
 +            }
-+            if (!dropCopiedLines(&t, profile, sidevice0)) continue;
++            if (!dropCopiedLines(&t, profile, sidevice0, others)) continue;
 +            const int err = nanora::raReplaceFile(path, t, [&](bool exists, const std::string& now) {
 +                return exists && now == cur;
 +            });
@@ -55389,7 +55586,8 @@ index 00000000000..8ebd31661f0
 +        if (!launch.empty()) w.values["launch"] = launch;
 +        // The record's hash (the sidecar keeps only hashed records): of the lines.
 +        w.sha256 = nanoowned::sha256Hex(lines);
-+        if (put(w)) return true;
++        put(w);
++        if (flush()) return true;   // before the fill's migration id: a recorded fill always has its lines
 +        r.notes.push_back(key + ": not recorded");
 +        return false;
 +    }
@@ -55486,8 +55684,12 @@ index 00000000000..8ebd31661f0
 +                if (kindOf(path) != 1 || !readText(path, &cur)) continue;
 +                const std::string prof = gameProfile1(cur);
 +                if (prof.empty() || prof[0] == '.' || prof.find('/') != std::string::npos) continue;
++                // Players 2-4 on the game's own layout for them, as in the file Thimsy writes.
++                const std::string file = path.substr(root.gameSettings.size() + 1);
++                const Game* g = gameFor(file.substr(0, 3));
++                const std::string rest = g && g->profile == prof && !g->others.empty() ? g->others : prof;
 +                std::string t = cur;
-+                if (!completeProfiles(&t, prof)) continue;   // all four lines are there
++                if (!completeProfiles(&t, prof, rest)) continue;   // all four lines are there
 +                std::string base;
 +                const bool userOwn = p.data.profile(prof) == nullptr;
 +                if (userOwn && (kindOf(profDir + "/" + prof + ".ini") != 1 ||
@@ -55496,7 +55698,7 @@ index 00000000000..8ebd31661f0
 +                bool all = true;
 +                std::vector<std::string> made;
 +                for (int n = 2; n <= 4 && all; n++) {
-+                    const std::string copy = profDir + "/" + prof + " P" + std::to_string(n) + ".ini";
++                    const std::string copy = profDir + "/" + rest + " P" + std::to_string(n) + ".ini";
 +                    const int kind = kindOf(copy);
 +                    if (kind == 1) continue;
 +                    if (kind != 0 || !userOwn) { all = false; break; }
@@ -55525,7 +55727,7 @@ index 00000000000..8ebd31661f0
 +                }
 +                changed.push_back(path);
 +                r.written.push_back(path);
-+                r.notes.push_back(path + ": slots56 added WiimoteProfile2-4 (" + prof + " P2-P4)");
++                r.notes.push_back(path + ": slots56 added WiimoteProfile2-4 (" + rest + " P2-P4)");
 +            }
 +        }
 +        if (!failed && !nanoowned::recordMigration(p.sidecar, id, changed)) failed = true;
@@ -55644,7 +55846,7 @@ index 00000000000..8ebd31661f0
 +    // profiles and the 3-letter game files.
 +    const bool running = p.running.count(kPackage) + p.running.count(kPackageMmjr) > 0;
 +    if (running) r.ran = Ran::kRunning;
-+    Run run{p, r, p.padName, {}, {}, false};
++    Run run{p, r, p.padName, {}, {}, {}, {}, false};
 +    run.load();
 +    for (const auto& pr : p.data.profiles)
 +        for (int n = 1; n <= 4; n++)
@@ -55655,7 +55857,9 @@ index 00000000000..8ebd31661f0
 +        if (root.config.empty() || std::find(done.begin(), done.end(), root.config) != done.end()) continue;
 +        done.push_back(root.config);
 +        // A root whose Config is not there (Dolphin never ran, the card is out): nothing is made.
-+        if (kindOf(root.config) != 2) continue;
++        const int kind = kindOf(root.config);
++        if (kind == 3) r.notes.push_back(root.config + ": a link, not a folder; left alone");   // never silent
++        if (kind != 2) continue;
 +        run.pad = run.padFor(root);
 +        const std::string profiles = root.config + "/Profiles/Wiimote";
 +        const bool fresh = kindOf(profiles) == 0;
@@ -55676,6 +55880,7 @@ index 00000000000..8ebd31661f0
 +                }
 +                had[pr.name] = worst;
 +            }
++            run.flush();
 +        }
 +        if (!root.gameSettings.empty()) {
 +            const bool gsThere = kindOf(root.gameSettings) == 2;
@@ -55687,10 +55892,10 @@ index 00000000000..8ebd31661f0
 +            } else if (gsThere || p.gameLayouts) {
 +                for (const auto& g : p.data.games) {
 +                    if (g.profile == "default") continue;
-+                    auto h = had.find(g.profile);
-+                    run.game(root.gameSettings, g, h == had.end() ? Had::kUnknown : h->second, fresh);
++                    run.game(root.gameSettings, g, Run::gameHad(had, g.profile, g.others), fresh);
 +                }
 +                run.retired(root.gameSettings);
++                run.removeTaken();
 +                if (!running) run.copies(root.gameSettings, had);
 +            }
 +        }
@@ -55705,10 +55910,10 @@ index 00000000000..8ebd31661f0
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.h b/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.h
 new file mode 100644
-index 00000000000..a4190f8c7b0
+index 00000000000..0fdacbd50a5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDolphinWii.h
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,217 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -55793,8 +55998,12 @@ index 00000000000..a4190f8c7b0
 +};
 +struct Game {
 +    std::string id3, profile;   // profile "default": no file (Wii Remote 1)
++    std::string others;         // the layout of players 2-4 where theirs differs (Mario Galaxy's
++                                // Co-Star), "" for the same as player 1
 +    int sidevice0 = -1;         // >= 0: [Core] SIDevice0 for that game
 +    std::string title;
++    // The profile player n's Wii Remote takes: others for 2-4 when set, as "<name> P<n>".
++    std::string playerProfile(int n) const;
 +};
 +struct Shipped {                // games.json "history": every version Thimsy shipped
 +    std::string name;           // "Thimsy Nunchuk.ini", "GameSettings/RMC.ini"
@@ -55869,8 +56078,15 @@ index 00000000000..a4190f8c7b0
 +// WiimoteProfile2..4 too, or Dolphin's IniFile::Load leaves remotes 2-4 empty. completeProfiles
 +// adds the missing lines to a user's file (profile P2..P4, copies the run makes first); it never
 +// changes a line that is there. False when nothing was missing.
-+bool dropCopiedLines(std::string* text, const std::string& profile, int sidevice0);
-+bool completeProfiles(std::string* text, const std::string& profile);
++// others: the layout of players 2-4 when it is not profile (Game::others), "" for the same.
++bool dropCopiedLines(std::string* text, const std::string& profile, int sidevice0,
++                     const std::string& others = std::string());
++bool completeProfiles(std::string* text, const std::string& profile,
++                      const std::string& others = std::string());
++// A file whose four lines are the ones Thimsy wrote before the game had a layout of its own for players
++// 2-4 (profile, profile P2..P4): others P2..P4 now. False (text unchanged) when any of the four is
++// another: one the user chose stays.
++bool moveToOthers(std::string* text, const std::string& profile, const std::string& others);
 +// The profile a game file names for Wii Remote 1 ([Controls] WiimoteProfile1), "" for none.
 +std::string gameProfile1(const std::string& text);
 +// A user's own Wii Remote profile as player N's copy (slots56, section 15.3: "a user profile -> a PN

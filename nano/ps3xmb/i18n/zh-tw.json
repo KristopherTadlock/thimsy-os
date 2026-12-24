@@ -3864,5 +3864,7 @@
  "File transfer restarts: the copy in progress stops": "檔案傳輸將重新開始：進行中的複製會停止",
  "Log in over SSH with the password or key you set, through the USB cable.": "使用您設定的密碼或金鑰，透過 USB 傳輸線以 SSH 登入。",
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "使用您設定的密碼或金鑰，在您允許的網路上透過 Wi-Fi 以 SSH 登入。",
- "%s Menu": "%s 選單"
+ "%s Menu": "%s 選單",
+ "Connecting...\nIf the device is off, switch it on now.": "正在連線...\n如果裝置已關閉，請立即開啟。",
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "裝置未連線。\n請用裝置本身的按鈕將其開啟，然後再次選取「連線」。\n如果裝置之後進入過配對模式，請在此處將其刪除並重新配對。"
 }

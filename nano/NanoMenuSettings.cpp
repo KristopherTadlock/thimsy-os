@@ -1749,13 +1749,17 @@ void NanoMenu::btWizJobEnd(int job, bool ok) {
     mDisplayDirty = true;
 }
 
-// Reads the paired devices again (blocks), for the wizard's lists.
+// Reads the paired devices again (blocks), for the wizard's lists. Not while the radio is off or being
+// switched: bondedBt() turns it on (Android), and a Connect left with Cancel gets here up to 32 s
+// later, when the player may have turned Bluetooth off.
 bool NanoMenu::btWizReadBonded(const std::string& addr) {
+    if (!nanoplat::get().net->btRadioOn() || mBtWizToggling) return false;
     auto devs = toMenu(nanoplat::get().net->bondedBt());
+    if (mBtWizToggling) return false;   // switched meanwhile: that worker shows the state
     bool bonded = false;
     for (const auto& d : devs) if (d.address == addr) { bonded = true; break; }
-    std::lock_guard<std::mutex> lk(mBtWizMutex);
-    mBtWizBonded.swap(devs);
+    { std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizBonded.swap(devs); }
+    mBtWizBondedGen++;
     return bonded;
 }
 
@@ -1856,8 +1860,8 @@ void NanoMenu::btWizConnectAsync(const std::string& addr) {
     const int job = btWizJobBegin();
     std::string a = addr;
     std::thread([this, a, job]() {
+        // Back once the device is really connected, or has not been within the platform's wait.
         const bool ok = nanoplat::get().net->btWizConnect(a);
-        usleep(1200 * 1000);   // let the profiles attach before re-reading state
         btWizReadBonded(a);
         btWizJobEnd(job, ok);
     }).detach();
@@ -1867,8 +1871,8 @@ void NanoMenu::btWizDisconnectAsync(const std::string& addr) {
     const int job = btWizJobBegin();
     std::string a = addr;
     std::thread([this, a, job]() {
+        // Back once the link has ended, so the list read next no longer says connected.
         const bool ok = nanoplat::get().net->btWizDisconnect(a);
-        usleep(800 * 1000);
         btWizReadBonded(a);
         btWizJobEnd(job, ok);
     }).detach();

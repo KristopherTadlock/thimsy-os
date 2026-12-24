@@ -1,0 +1,4 @@
+# CU-SYNC58-3: padmerge56's host test of a shared header, the Quick Menu's Bluetooth rows (NanoBtRows.h).
+# gammaos_nano_unit_tests takes it by its glob.
+[test-unit]
+test/unit/NanoBtRows_test.cpp

@@ -3864,5 +3864,7 @@
  "File transfer restarts: the copy in progress stops": "Przesyłanie plików uruchamia się ponownie: trwające kopiowanie zostaje przerwane",
  "Log in over SSH with the password or key you set, through the USB cable.": "Zaloguj się przez SSH hasłem lub kluczem, które ustawiono, przez kabel USB.",
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Zaloguj się przez SSH hasłem lub kluczem, które ustawiono, przez Wi-Fi w dozwolonej sieci.",
- "%s Menu": "Menu %s"
+ "%s Menu": "Menu %s",
+ "Connecting...\nIf the device is off, switch it on now.": "Łączenie...\nJeśli urządzenie jest wyłączone, włącz je teraz.",
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Urządzenie nie połączyło się.\nWłącz je jego własnym przyciskiem i ponownie wybierz Połącz.\nJeśli od tego czasu było w trybie parowania, usuń je tutaj i sparuj ponownie."
 }

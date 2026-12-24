@@ -371,7 +371,7 @@ void triggerPinsLocked(const std::set<std::string>& skip, const std::string& raC
     // Dolphin's folders may be links to the card (Move Emulator Files): edited where they point.
     for (const char* dir : {"/storage/emulated/0/Android/data/org.dolphinemu.dolphinemu/files/Config",
                             "/storage/emulated/0/dolphin-emu/Config"}) {
-        const std::string real = throughMoveLinks(dir, isCardEmulatorFolder);
+        const std::string real = folderThroughMoveLinks(dir, isCardEmulatorFolder);
         if (!real.empty()) p.dolphinConfigDirs.push_back(nanora::raRawPath(real));
     }
     const std::string controls = relocatedFile("/storage/emulated/0/PSP/SYSTEM/controls.ini", moved);
@@ -420,8 +420,8 @@ void dolphinWiiLocked(const std::set<std::string>& skip, const std::string& laun
     }
     for (const char* base : {"/storage/emulated/0/Android/data/org.dolphinemu.dolphinemu/files",
                              "/storage/emulated/0/dolphin-emu"}) {
-        const std::string config = throughMoveLinks(std::string(base) + "/Config", isCardEmulatorFolder);
-        const std::string games = throughMoveLinks(std::string(base) + "/GameSettings", isCardEmulatorFolder);
+        const std::string config = folderThroughMoveLinks(std::string(base) + "/Config", isCardEmulatorFolder);
+        const std::string games = folderThroughMoveLinks(std::string(base) + "/GameSettings", isCardEmulatorFolder);
         if (config.empty()) continue;
         p.roots.push_back({nanora::raRawPath(config), games.empty() ? std::string() : nanora::raRawPath(games)});
     }
@@ -953,6 +953,14 @@ std::string throughMoveLinks(const std::string& path, const std::function<bool(c
         if (!linked) return p;
     }
     return std::string();
+}
+
+std::string folderThroughMoveLinks(const std::string& dir, const std::function<bool(const std::string&)>& allowed) {
+    std::string d = dir;
+    while (d.size() > 1 && d.back() == '/') d.pop_back();
+    std::string real = throughMoveLinks(d + "/", allowed);   // the slash: d is a folder on the way too
+    while (real.size() > 1 && real.back() == '/') real.pop_back();
+    return real;
 }
 
 std::vector<std::string> ruleFiles(const std::string& path, const std::string& raConfig) {

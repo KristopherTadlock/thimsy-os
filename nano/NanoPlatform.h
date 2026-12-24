@@ -318,6 +318,12 @@ class Power {
     // orderly shutdown runs the stage's close ladder, and nothing there delivers an Android key.
     virtual bool powerActionClosesGame() { return false; }
 
+    // prepareShutdown, before powerAction and only where powerActionClosesGame is false: closes an app that
+    // writes the end of a save only as it ends, and waits for it (a few seconds at most, on the caller's
+    // thread, as the wait for RetroArch's save does). The firmware: Flycast, through thimsy_app_control's
+    // terminate (ThimsyCleanClose). Elsewhere nothing.
+    virtual void closeBeforePowerAction() {}
+
     // The chargers, as NanoMenuMtp.cpp reads them (W37-storage). Small sysfs reads: any thread, no
     // wait; the USB-C and dock looks call them about once a second.
     struct Supplies {
@@ -554,6 +560,9 @@ class Network {
     // with `p` ("", a PIN, or "--ask": the user answers the device's question through
     // sys.gammaos.bt.pair_request/pair_reply); accepting the inbound request of `a` (variant `v`,
     // 0 a classic PIN); connecting, disconnecting and removing `a`. The bools are true when done.
+    // btWizConnect returns once `a` is really connected (true) or was not within the platform's wait
+    // (the firmware's helper: about 32 s, long enough to switch the device on), btWizDisconnect once
+    // the link has ended, so the bonded list read next is right; both block that long, on a worker.
     virtual bool btRadioOn() = 0;
     virtual std::vector<BtDevEntry> bondedBt() = 0;
     virtual void setBtRadio(bool on) = 0;

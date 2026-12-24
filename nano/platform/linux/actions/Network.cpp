@@ -70,8 +70,13 @@ constexpr int kWatchMs = 90000;         // how long a join's events are read (th
 constexpr int kBtQuickMs = 3000;        // show, devices, info
 constexpr int kBtRemoveMs = 4000;       // on the menu's input thread
 constexpr int kBtConnectMs = 20000;
+constexpr int kBtConnectWaitMs = 32000;       // btWizConnect's whole wait, as gammaos-net's: time to switch a pad on
+constexpr int kBtHoldLooks = 3;         // looks in a row that must show the link: a pad out of range drops at once
+constexpr int kBtHoldLooksUp = 12;      // the same when it was up before: a dying link takes seconds to be missed
+constexpr int kBtDisconnectWaitMs = 8000;     // btWizDisconnect's, until the link has ended
 constexpr int kBtPairMs = 60000;
 constexpr int kBtBackoffMs = 30000;
+constexpr int kBtSilentRuns = 2;        // runs in a row without a word: bluetoothd is not there
 constexpr int kBtScanMax = 32;          // devices looked up after an inquiry
 constexpr int kBtRescanS = 5;           // a pairing's scan for a device BlueZ no longer knows
 constexpr int kBtAskPairMs = 320000;    // a pairing whose questions the user answers (gammaos-net's)
@@ -216,6 +221,20 @@ bool btFailed(const RunResult& r) {
     const std::string t = plainText(r.out);
     return r.status != 0 || r.timedOut || t.find("Failed") != std::string::npos ||
            t.find("not available") != std::string::npos || t.find("Invalid") != std::string::npos;
+}
+
+// bluetoothctl with no bluetoothd to talk to: run with a command it waits for the daemon without a word (its
+// "Waiting to connect to bluetoothd..." is the interactive prompt alone), so it is ended with nothing said.
+bool btSilent(const RunResult& r) { return r.timedOut && trim(plainText(r.out)).empty(); }
+
+// Nothing was started and nothing will come of waiting: no bluetoothctl, no controller, a controller that is
+// off, or a device BlueZ does not know. Any other failure of a connect is that one attempt's (the pad was off
+// or asleep; a connect was already under way).
+bool btRefused(const RunResult& r) {
+    const std::string t = plainText(r.out);
+    auto says = [&t](const char* s) { return t.find(s) != std::string::npos; };
+    return r.status == 127 || says("No default controller") || says("Error.NotReady") ||
+           (says("Device ") && says(" not available"));
 }
 
 void defaultSleep(int ms) { usleep((useconds_t)ms * 1000); }
@@ -882,6 +901,7 @@ class LinuxNetwork : public nanoplat::Network {
         // The daemons just started or stopped: an earlier missing or silent bluetoothd says nothing now.
         std::lock_guard<std::mutex> l(mu_);
         btSkipUntil_ = 0;
+        btSilentRuns_ = 0;
     }
 
     std::vector<nanoplat::BtDevEntry> btWizScan() override { return inquiry(15); }
@@ -897,6 +917,13 @@ class LinuxNetwork : public nanoplat::Network {
             return false;
         }
         lookAgain(a);
+        // Back during that scan: the agent has no pairing to cancel yet, and would take the "cancel" for an
+        // earlier one's when the command came. btWizPairAsync clears the key before each pairing.
+        if (o_.prop(kPairReply) == "cancel") {
+            (void)o_.setProp(kPairReply, "");
+            ALOGI("Bluetooth pair %s: cancelled before it began", a.c_str());
+            return false;
+        }
         if (o_.prop(kAgentReady) == "1") {
             const int r = agentPair(a, p);
             if (r >= 0) return r == 1;
@@ -912,8 +939,56 @@ class LinuxNetwork : public nanoplat::Network {
     // btWizInboundAcceptAsync()'s accept, for the agent.
     void btConfirmInbound(const std::string& a, int v) override { (void)net::btConfirmInbound(a, v, true, o_); }
 
-    bool btWizConnect(const std::string& a) override { return btSimple("connect", a, kBtConnectMs); }
-    bool btWizDisconnect(const std::string& a) override { return btSimple("disconnect", a, kBtConnectMs); }
+    // As gammaos-net's connect: true once the link is up and has held, false when it was not within 32 s.
+    // BlueZ's own answer only starts the wait. A failed attempt does not end it: a pad that is off or asleep
+    // connects by itself when it is switched on, for BlueZ keeps listening for a paired one. An attempt the
+    // user has left goes on looking and stops nothing (the menu ignores its answer): the next one may be under way.
+    bool btWizConnect(const std::string& a) override {
+        if (!actions::validMac(a)) return false;
+        const long long start = o_.nowMs();
+        const int before = firstLook(a);
+        if (before < 0) {
+            ALOGW("Bluetooth connect %s: Bluetooth is off or does not answer", a.c_str());
+            return false;
+        }
+        const int need = before == 1 ? kBtHoldLooksUp : kBtHoldLooks;
+        const RunResult r = bt({"bluetoothctl", "connect", a}, kBtConnectMs);
+        if (btRefused(r)) {
+            ALOGW("Bluetooth connect %s: refused", a.c_str());
+            return false;
+        }
+        int held = 0, unanswered = 0;
+        for (int waited = 0; waited < kBtConnectWaitMs && o_.nowMs() - start < kBtConnectWaitMs;) {
+            o_.sleep(kPollStepMs);
+            waited += kPollStepMs;
+            const int link = connectedNow(a);
+            held = link == 1 ? held + 1 : 0;
+            if (held >= need) return true;
+            unanswered = link < 0 ? unanswered + 1 : 0;
+            if (unanswered >= kBtSilentRuns) {   // bluetoothd ended: no look will show the link
+                ALOGW("Bluetooth connect %s: Bluetooth no longer answers", a.c_str());
+                return false;
+            }
+        }
+        ALOGW("Bluetooth connect %s: no connection in %d s", a.c_str(), kBtConnectWaitMs / 1000);
+        return false;
+    }
+
+    // True once the link has ended (BlueZ ends it a moment after it answers), so the list read next is right.
+    bool btWizDisconnect(const std::string& a) override {
+        if (!actions::validMac(a)) return false;
+        if (firstLook(a) < 0 || btRefused(bt({"bluetoothctl", "disconnect", a}, kBtConnectMs))) {
+            ALOGW("Bluetooth disconnect %s: refused", a.c_str());
+            return false;
+        }
+        for (int waited = 0;; waited += kPollStepMs) {
+            if (connectedNow(a) == 0) return true;
+            if (waited >= kBtDisconnectWaitMs) break;
+            o_.sleep(kPollStepMs);
+        }
+        ALOGW("Bluetooth disconnect %s: still connected after %d s", a.c_str(), kBtDisconnectWaitMs / 1000);
+        return false;
+    }
     bool btWizUnpair(const std::string& a) override { return btSimple("remove", a, kBtQuickMs); }
 
  private:
@@ -1182,15 +1257,18 @@ class LinuxNetwork : public nanoplat::Network {
         return out;
     }
 
-    // bluetoothctl, unless it was missing or did not answer in the last 30 s.
+    // bluetoothctl, unless it was missing or bluetoothd did not answer in the last 30 s. One silent run may
+    // be a bluetoothd that is busy or just starting; a second one in a row is one that is not there.
     RunResult bt(const std::vector<std::string>& argv, int timeoutMs) {
         {
             std::lock_guard<std::mutex> l(mu_);
             if (o_.nowMs() < btSkipUntil_) return RunResult{127, false, ""};
         }
         RunResult r = o_.run(argv, timeoutMs);
-        if (r.status == 127 || (r.timedOut && plainText(r.out).find("Waiting to connect") != std::string::npos)) {
-            std::lock_guard<std::mutex> l(mu_);
+        std::lock_guard<std::mutex> l(mu_);
+        btSilentRuns_ = btSilent(r) ? btSilentRuns_ + 1 : 0;
+        if (r.status == 127 || btSilentRuns_ >= kBtSilentRuns) {
+            btSilentRuns_ = 0;
             btSkipUntil_ = o_.nowMs() + kBtBackoffMs;
             ALOGW("Bluetooth: %s; not asked again for %d s",
                   r.status == 127 ? "bluetoothctl is not on this image" : "bluetoothd does not answer",
@@ -1214,12 +1292,13 @@ class LinuxNetwork : public nanoplat::Network {
         return it->second == "yes" ? 1 : 0;
     }
 
-    // Fills name, cod, bonded and connected from info; false when info gave nothing.
-    bool info(nanoplat::BtDevEntry& d) {
+    // Fills name, cod, bonded and connected from info: 1 filled, 0 BlueZ does not know the device, -1 no
+    // answer.
+    int look(nanoplat::BtDevEntry& d) {
         const RunResult r = bt({"bluetoothctl", "info", d.address}, kBtQuickMs);
-        if (r.status == 127 || r.timedOut) return false;
+        if (r.status == 127 || r.timedOut) return -1;
         const std::map<std::string, std::string> f = fields(r.out);
-        if (f.empty()) return false;
+        if (f.empty()) return 0;
         auto field = [&](const char* k) {
             auto it = f.find(k);
             return it == f.end() ? std::string() : it->second;
@@ -1230,20 +1309,42 @@ class LinuxNetwork : public nanoplat::Network {
         if (!cls.empty()) d.cod = (int)strtol(cls.c_str(), nullptr, 0);
         d.bonded = field("Paired") == "yes" || field("Bonded") == "yes";
         d.connected = field("Connected") == "yes";
-        return true;
+        return 1;
+    }
+    bool info(nanoplat::BtDevEntry& d) { return look(d) == 1; }
+
+    // 1 connected, 0 not (a device BlueZ no longer knows is not), -1 no answer.
+    int connectedNow(const std::string& mac) {
+        nanoplat::BtDevEntry d;
+        d.address = mac;
+        const int r = look(d);
+        return r < 0 ? -1 : d.connected ? 1 : 0;
     }
 
-    // The paired devices, each checked by info (an older bluetoothctl lists every device).
+    // connectedNow before something is asked of the device: -1 when there is no use in asking, for
+    // Bluetooth is off (the daemons do not run) or bluetoothd left two looks in a row without an answer.
+    int firstLook(const std::string& mac) {
+        if (!btDaemonsUp()) return -1;
+        int link = -1;
+        for (int i = 0; i < kBtSilentRuns && link < 0; i++) link = connectedNow(mac);
+        return link;
+    }
+
+    // Every paired device, each checked by info (an older bluetoothctl lists every device).
     std::vector<nanoplat::BtDevEntry> paired() {
         RunResult r = bt({"bluetoothctl", "devices", "Paired"}, kBtQuickMs);
         if (r.status == 127 || r.timedOut) return {};
         const std::string t = plainText(r.out);
-        if (r.status != 0 || t.find("Too many arguments") != std::string::npos ||
-            t.find("Invalid") != std::string::npos)
+        const bool filtered = r.status == 0 && t.find("Too many arguments") == std::string::npos &&
+                              t.find("Invalid") == std::string::npos;
+        if (!filtered)
             r = bt({"bluetoothctl", "paired-devices"}, kBtQuickMs);   // BlueZ before 5.65
         std::vector<nanoplat::BtDevEntry> out;
         for (nanoplat::BtDevEntry& d : deviceLines(r.out)) {
-            if (!info(d) || !d.bonded) continue;
+            const int known = look(d);
+            // Paired by the filter, but info did not answer in time: its row stays, as not connected.
+            if (known < 0 && filtered) d.bonded = true;
+            else if (known != 1 || !d.bonded) continue;
             if (d.name.empty()) d.name = d.address;
             out.push_back(std::move(d));
         }
@@ -1377,6 +1478,7 @@ class LinuxNetwork : public nanoplat::Network {
     Options o_;
     std::mutex mu_;
     long long btSkipUntil_ = 0;   // guarded by mu_
+    int btSilentRuns_ = 0;        // guarded by mu_: the runs in a row that bluetoothd did not answer
     Probe probe_;
     std::mutex joinMu_;           // held by every join, and by forgetFailedJoin (review50)
     Connected connected_;

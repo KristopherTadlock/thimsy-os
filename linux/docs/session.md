@@ -770,7 +770,8 @@ file's. A `wayland` game (O7) gets none of 4.2's variables.
 
 **`/run/thimsy/launch.json`** (written by Nano's launcher, LAUNCH-NANO: `nano/platform/linux/Launcher.cpp` `launchJson`, from the
 emulator definition's `launch.linux` entry; written, uncompiled, DECISIONS.md CU-LAUNCH-NANO-1 to 7. It also
-writes the stage's `close` and `close_grace_ms`, the overlay's `first_frame_timeout_s`, and the strings `system`, `core`,
+writes the stage's `close`, `close_grace_ms` and `close_clean` (only when true, CU-CLOSE58-1), the overlay's
+`first_frame_timeout_s`, and the strings `system`, `core`,
 `package`, `entry`, `exit_key`, `close_key`, `rotation_mode`, `sdl_program` and `dual_stack` (`1` for a
 Dual-Stack Display game, CU-DUAL-PANEL-8; else left out), which the session keeps in
 `extra`; for a browser `browser` (`1`) and, when it is opened on a page, `url`, which the session compares with

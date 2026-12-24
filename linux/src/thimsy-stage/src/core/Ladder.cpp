@@ -12,6 +12,7 @@ const char* toString(Ladder::Step s) {
         case Ladder::Step::Idle: return "idle";
         case Ladder::Step::Graceful: return "graceful";
         case Ladder::Step::Term: return "term";
+        case Ladder::Step::Clean: return "clean";
         case Ladder::Step::Killed: return "killed";
         case Ladder::Step::GaveUp: return "gave-up";
         case Ladder::Step::Done: return "done";
@@ -26,6 +27,7 @@ Acts Ladder::close(Ms now) {
     if (step_ != Step::Idle) return {};
     Acts out;
     step_ = Step::Graceful;
+    askedAt_ = now;
     deadline_ = now + config_.graceMs;
     if (retroarchStdin_) {
         out.push_back(Act::log("close: QUIT on RetroArch's stdin"));
@@ -53,7 +55,56 @@ Acts Ladder::kill(Ms now, const char* why) {
 
 Acts Ladder::closeNow(Ms now) {
     if (step_ == Step::Killed || step_ == Step::GaveUp || step_ == Step::Done) return {};
-    return kill(now, "close now (Close Game: no QUIT, key or SIGTERM)");
+    if (!clean()) return kill(now, "close now (Close Game: no QUIT, key or SIGTERM)");
+    if (step_ == Step::Clean) return {};
+    const bool asked = step_ != Step::Idle;   // `close` sent its SIGTERM already
+    if (!asked) askedAt_ = now;
+    if (now - askedAt_ >= config_.cleanTotalMs) return kill(now, "close now: still running after its SIGTERM");
+    step_ = Step::Clean;
+    workedAt_ = now;
+    workMark_ = -1;
+    deadline_ = now + config_.cleanPollMs;
+    Acts out{Act::readWork()};   // the mark, before the program starts to end
+    if (asked) {
+        out.push_back(Act::log("close now: the game was asked to end already; waited for while it works"));
+        return out;
+    }
+    out.push_back(Act::log("close now: it writes the end of a save as it ends; SIGCONT and SIGTERM to the group, "
+                           "waited for while it works"));
+    out.push_back(Act::signalGame(SIGCONT));
+    out.push_back(Act::signalGame(SIGTERM));
+    return out;
+}
+
+Acts Ladder::work(Ms now, int64_t cpuUsec) {
+    if (step_ != Step::Clean || held_) return {};
+    if (cpuUsec < 0) {
+        workMark_ = -1;
+        workedAt_ = now;   // nothing says it is idle
+        return {};
+    }
+    if (workMark_ < 0) {
+        workMark_ = cpuUsec;
+    } else if (cpuUsec - workMark_ >= kWorkUsec) {
+        workMark_ = cpuUsec;
+        workedAt_ = now;
+    }
+    if (now - workedAt_ >= config_.cleanIdleMs) return kill(now, "close now: asked to end, and it does nothing");
+    return {};
+}
+
+void Ladder::hold(Ms now, bool frozen) {
+    if (frozen == held_) return;
+    held_ = frozen;
+    if (frozen) {
+        heldAt_ = now;
+        return;
+    }
+    if (!waiting()) return;
+    const Ms stood = now - heldAt_;
+    askedAt_ += stood;
+    workedAt_ += stood;
+    deadline_ += stood;
 }
 
 Acts Ladder::mainExited(Ms now) {
@@ -74,7 +125,7 @@ void Ladder::finished() {
 }
 
 Acts Ladder::onTick(Ms now) {
-    if (now < deadline_) return {};
+    if (now < nextDeadline()) return {};
     switch (step_) {
         case Step::Graceful: {
             step_ = Step::Term;
@@ -84,6 +135,10 @@ Acts Ladder::onTick(Ms now) {
         }
         case Step::Term:
             return kill(now, "close: still running after SIGTERM");
+        case Step::Clean:
+            if (now - askedAt_ >= config_.cleanTotalMs) return kill(now, "close now: still running after its SIGTERM");
+            deadline_ = now + config_.cleanPollMs;
+            return {Act::readWork()};
         case Step::Killed:
             step_ = Step::GaveUp;
             deadline_ = kNever;

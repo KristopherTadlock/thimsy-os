@@ -3864,5 +3864,7 @@
  "File transfer restarts: the copy in progress stops": "ファイル転送が再起動します: 実行中のコピーは停止します",
  "Log in over SSH with the password or key you set, through the USB cable.": "設定したパスワードまたは鍵で、USB ケーブル経由で SSH にログインします。",
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "設定したパスワードまたは鍵で、許可したネットワーク上の Wi-Fi 経由で SSH にログインします。",
- "%s Menu": "%sメニュー"
+ "%s Menu": "%sメニュー",
+ "Connecting...\nIf the device is off, switch it on now.": "接続中...\nデバイスの電源が切れている場合は、今すぐ電源を入れてください。",
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "デバイスは接続されませんでした。\nデバイス本体のボタンで電源を入れて、もう一度「接続」を選択してください。\nその後ペアリングモードにした場合は、ここで削除してからもう一度ペアリングしてください。"
 }

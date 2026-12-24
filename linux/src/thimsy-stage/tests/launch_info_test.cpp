@@ -17,13 +17,14 @@ TEST(LaunchInfo, ReadsTheFieldsItUses) {
     ASSERT_TRUE(parseLaunchInfo(R"({"definition":"retroarch","kind":"retroarch",
         "argv":["/usr/bin/retroarch","-L","/usr/lib/libretro/snes9x_libretro.so","/storage/roms/snes/a.sfc"],
         "rom":"/storage/roms/snes/a.sfc","display":"kms","first_frame_timeout_s":15,"output":"DSI-1",
-        "close":"retroarch","close_grace_ms":5000,
+        "close":"retroarch","close_grace_ms":5000,"close_clean":true,
         "something_new":[1,2]})", &l, &err)) << err;
     EXPECT_EQ(l.definition, "retroarch");
     EXPECT_EQ(l.kind, "retroarch");
     EXPECT_EQ(l.argv.size(), 4u);
     EXPECT_EQ(l.rom, "/storage/roms/snes/a.sfc");
     EXPECT_EQ(l.closeGraceMs, 5000);
+    EXPECT_TRUE(l.closeClean);
     EXPECT_EQ(l.output, "DSI-1");
     EXPECT_TRUE(l.retroarch());
 }
@@ -33,6 +34,7 @@ TEST(LaunchInfo, Defaults) {
     ASSERT_TRUE(parseLaunchInfo(R"({"definition":"ppsspp"})", &l));
     EXPECT_EQ(l.display, "kms");
     EXPECT_EQ(l.closeGraceMs, LadderConfig().graceMs);
+    EXPECT_FALSE(l.closeClean);
     EXPECT_FALSE(l.retroarch());
 }
 
@@ -57,6 +59,7 @@ TEST(LaunchInfo, Refusals) {
     EXPECT_FALSE(parseLaunchInfo(R"({"definition":"x","close_grace_ms":-1})", &l, &err));
     EXPECT_FALSE(parseLaunchInfo(R"({"definition":"x","close_grace_ms":60001})", &l, &err));
     EXPECT_FALSE(parseLaunchInfo(R"({"definition":"x","close_grace_ms":"15000"})", &l, &err));
+    EXPECT_FALSE(parseLaunchInfo(R"({"definition":"x","close_clean":"true"})", &l, &err));
     EXPECT_FALSE(parseLaunchInfo("{", &l, &err));
 }
 

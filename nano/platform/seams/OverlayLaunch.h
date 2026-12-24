@@ -38,6 +38,9 @@
 //     Android leaves it running: start with parkOld hands the next launch to the session first
 //     (`next:park`), then has the stage park the old app; the session starts the next one instead
 //     of the home. The stage ends this overlay with the park.
+//   cleanCloseMs: Android's is nanoappctl's list (Flycast, up to 6 s; ThimsyCleanClose.java is what
+//     lets it end itself). Linux: 0, the stage lets it end itself at `close now` (launch.json's
+//     close_clean) and a game under the overlay is gone before closeForSwitch answers.
 //   The host (platform/host/OverlayLaunch.cpp): scripted by sys.thimsy.host.overlay_launch_close
 //     (shared|gone|refused|ended, default gone) and sys.thimsy.host.overlay_launch_start (ok|fail),
 //     and records each call; startedDrawn and startedInFront answer as the firmware's, from the
@@ -72,6 +75,11 @@ void giveUp(const std::string& pkg);
 // does not wait, and the session brings the home back once the game has gone. The caller has let a held
 // game through first (GamePause::stopping).
 void quit(const std::string& pkg);
+
+// How long `pkg` may still be ending itself after it was told to close (it writes the end of a save
+// only then); 0: it is stopped at once. The launch worker waits for such an app before it starts it
+// again (overlayWaitCleanClose). Reads nothing.
+int cleanCloseMs(const std::string& pkg);
 
 // The start watch's facts about `pkg`, the app or game the overlay started (NanoLaunchGuard.h's
 // launchReady and startFailed judge them; the rule stays shared): it has drawn its first frame, and

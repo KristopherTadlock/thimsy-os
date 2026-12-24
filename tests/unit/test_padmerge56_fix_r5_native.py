@@ -64,10 +64,12 @@ struct VirtualGamepad {
     static constexpr int kSourceNintendo = 1, kSourceXbox = 2;
     std::set<int> down, buttons, axisCodes;
     std::map<int, int> axes;
+    int written = 0;
     void setSource(int) {}
     bool writeEvent(const struct input_event& ev) {
         if (ev.type == EV_KEY) { if (ev.value) down.insert(ev.code); else down.erase(ev.code); }
         if (ev.type == EV_ABS) axes[ev.code] = ev.value;
+        ++written;
         return true;
     }
     void writeSyn() {}
@@ -538,7 +540,28 @@ static void leavingPlayerOne() {   // R57N-4
     }
 }
 
+// Test 57 on the Cube: player 2's pad vibrated without end in Super Mario Galaxy. The kernel gives a command
+// written to a pad's node back as an event; passed on to the player's device, it comes round again.
+static void aVibrationNeverComesRoundAgain() {
+    for (bool merge : {true, false}) {   // player 1's merged pad, then player 2
+        GamepadManager m(merge);
+        m.plugged = {builtIn(), pad("x", "X", "usb-1/input0")};
+        m.boot();
+        const int player = m.player("x");
+        EXPECT(player == (merge ? 1 : 2));
+        auto* out = m.slotPad(player);
+        m.mSlotOut[player].setGated(false);   // a game is in front, no menu
+        const int before = out->written;
+        for (int value : {1, 0, 1}) m.send("x", EV_FF, 0, value);
+        m.send("x", EV_LED, 0, 1);
+        EXPECT(out->written == before);
+        m.press("x", BTN_A);   // its buttons still go out
+        EXPECT(out->written == before + 1 && out->down.count(BTN_A));
+    }
+}
+
 int main() {
+    aVibrationNeverComesRoundAgain();
     normalAndroid();
     reloadKeepsNumbers();
     receiverPads();

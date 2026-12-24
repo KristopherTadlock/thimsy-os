@@ -51,6 +51,16 @@ bool parseCgroupEvents(const std::string& text, bool* populated, bool* frozen) {
     return havePop && haveFrozen;
 }
 
+int64_t parseCpuStat(const std::string& text) {
+    std::istringstream in(text);
+    std::string key;
+    int64_t value = 0;
+    while (in >> key >> value) {
+        if (key == "usage_usec") return value < 0 ? -1 : value;
+    }
+    return -1;
+}
+
 Cgroup::~Cgroup() {
     if (inotifyFd_ >= 0) ::close(inotifyFd_);
 }
@@ -65,6 +75,12 @@ bool Cgroup::events(bool* populated, bool* frozen) const {
     std::string text;
     if (dir_.empty() || !readFile(dir_ + "/cgroup.events", &text)) return false;
     return parseCgroupEvents(text, populated, frozen);
+}
+
+int64_t Cgroup::cpuUsec() const {
+    std::string text;
+    if (dir_.empty() || !readFile(dir_ + "/cpu.stat", &text)) return -1;
+    return parseCpuStat(text);
 }
 
 bool Cgroup::writeFile(const char* name, const char* value, std::string* err) {

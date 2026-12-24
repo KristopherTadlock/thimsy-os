@@ -39,6 +39,406 @@ index bd714284560..79530be7d9d 100644
          // GammaOS Nano: when a pair is driven by the gammaos-net helper
          // (which sets sys.gammaos.bt_autopair=1 for the duration of a
          // createBond call), auto-confirm the common just-works/consent
+diff --git a/packages/modules/Bluetooth/system/bta/dm/bta_dm_int.h b/packages/modules/Bluetooth/system/bta/dm/bta_dm_int.h
+index 8fcb4ec..aaf2827 100644
+--- a/packages/modules/Bluetooth/system/bta/dm/bta_dm_int.h
++++ b/packages/modules/Bluetooth/system/bta/dm/bta_dm_int.h
+@@ -44,7 +44,7 @@
+ 
+ #define BTA_DM_MSG_LEN 50
+ 
+-#define BTA_DM_NUM_PEER_DEVICE 7
++#define BTA_DM_NUM_PEER_DEVICE 16 /* Thimsy: as MAX_L2CAP_LINKS */
+ 
+ typedef enum : uint8_t {
+   BTA_DM_NOT_CONNECTED = 0,
+@@ -197,7 +197,7 @@ typedef struct {
+ 
+ extern tBTA_DM_CONNECTED_SRVCS bta_dm_conn_srvcs;
+ 
+-#define BTA_DM_NUM_PM_TIMER 7
++#define BTA_DM_NUM_PM_TIMER 16 /* Thimsy: one per peer device */
+ 
+ typedef struct {
+   tBTA_DM_ACL_CBACK* p_acl_cback;
+diff --git a/packages/modules/Bluetooth/system/bta/hh/bta_hh_game_link.h b/packages/modules/Bluetooth/system/bta/hh/bta_hh_game_link.h
+new file mode 100644
+index 0000000..e517aa0
+--- /dev/null
++++ b/packages/modules/Bluetooth/system/bta/hh/bta_hh_game_link.h
+@@ -0,0 +1,69 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Thimsy: tells a game controller from other HID devices by its report descriptor, for the link timing
++// it gets (L2CA_SetGameLink). No Bluetooth code: host tested (tests/unit/test_bt_pads.py).
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++
++// True when a top-level application collection of the descriptor is a Joystick or a Game Pad.
++inline bool bta_hh_is_game_controller(const uint8_t* dsc, size_t len) {
++  if (dsc == nullptr) return false;
++  uint32_t page = 0, usage = 0;
++  bool have_usage = false;
++  int depth = 0;
++  for (size_t i = 0; i < len;) {
++    const uint8_t prefix = dsc[i];
++    if (prefix == 0xfe) {  // a long item: its size is in the next byte
++      if (i + 1 >= len) return false;
++      i += 3u + dsc[i + 1];
++      continue;
++    }
++    const size_t size = (prefix & 3) == 3 ? 4 : (prefix & 3);
++    if (i + 1 + size > len) return false;
++    uint32_t value = 0;
++    for (size_t k = 0; k < size; k++) value |= uint32_t(dsc[i + 1 + k]) << (8 * k);
++    i += 1 + size;
++    switch (prefix & 0xfc) {
++      case 0x04:  // Usage Page
++        page = value;
++        break;
++      case 0x08:  // Usage: the collection's is the first; four bytes carry their own page
++        if (!have_usage) usage = size == 4 ? value : (page << 16 | value);
++        have_usage = true;
++        break;
++      case 0xa0:  // Collection
++        if (depth++ == 0 && value == 1 && (usage == 0x00010004 || usage == 0x00010005)) return true;
++        usage = 0;
++        have_usage = false;
++        break;
++      case 0xc0:  // End Collection
++        depth--;
++        [[fallthrough]];
++      case 0x80:  // Input
++      case 0x90:  // Output
++      case 0xb0:  // Feature
++        usage = 0;
++        have_usage = false;
++        break;
++      default:
++        break;
++    }
++  }
++  return false;
++}
+diff --git a/packages/modules/Bluetooth/system/bta/hh/bta_hh_le.cc b/packages/modules/Bluetooth/system/bta/hh/bta_hh_le.cc
+index 88f6a2d..880b6bf 100644
+--- a/packages/modules/Bluetooth/system/bta/hh/bta_hh_le.cc
++++ b/packages/modules/Bluetooth/system/bta/hh/bta_hh_le.cc
+@@ -26,6 +26,7 @@
+ #include <cstdint>
+ #include <vector>
+ 
++#include "bta/hh/bta_hh_game_link.h"  // Thimsy
+ #include "bta/hh/bta_hh_int.h"
+ #include "bta/include/bta_gatt_queue.h"
+ #include "bta/include/bta_hh_co.h"
+@@ -633,8 +634,15 @@ static void bta_hh_le_deregister_input_notif(tBTA_HH_DEV_CB* p_dev_cb) {
+  * Description      HID over GATT connection sucessfully opened
+  *
+  ******************************************************************************/
++static bool bta_hh_le_is_game_controller(const tBTA_HH_DEV_CB* p_cb);
++
+ static void bta_hh_le_open_cmpl(tBTA_HH_DEV_CB* p_cb) {
+   if (p_cb->disc_active == BTA_HH_LE_DISC_NONE) {
++    /* Thimsy: on every connection, the first and each one after it */
++    if (bta_hh_le_is_game_controller(p_cb)) {
++      L2CA_SetGameLink(p_cb->link_spec.addrt.bda);
++    }
++
+     bta_hh_le_hid_report_dbg(p_cb);
+     bta_hh_le_register_input_notif(p_cb, p_cb->mode, true);
+     bta_hh_sm_execute(p_cb, BTA_HH_OPEN_CMPL_EVT, NULL);
+@@ -1171,6 +1179,12 @@ void bta_hh_gatt_open(tBTA_HH_DEV_CB* p_cb, const tBTA_HH_DATA* p_buf) {
+     tBTA_HH_DATA bta_hh_data;
+     bta_hh_data.status = BTA_HH_ERR;
+     bta_hh_sm_execute(p_cb, BTA_HH_SDP_CMPL_EVT, &bta_hh_data);
++    /* Thimsy: a known device the user asked to connect that was off (the 30 s direct attempt ended)
++     * goes back on the accept list, which a local disconnect took it off, so switching it on
++     * reconnects it. in_bg_conn keeps a failing background attempt from adding itself again. */
++    if (p_cb->is_le_device && p_cb->app_id != 0 && !p_cb->in_bg_conn) {
++      bta_hh_le_add_dev_bg_conn(p_cb);
++    }
+   }
+ }
+ 
+@@ -1348,6 +1362,14 @@ static void read_report_ref_desc_cb(uint16_t conn_id, tGATT_STATUS status,
+   if (p_rpt) bta_hh_le_save_report_ref(p_dev_cb, p_rpt, status, value, len);
+ }
+ 
++/* Thimsy: a game controller's link has its own timing (L2CA_SetGameLink). */
++static bool bta_hh_le_is_game_controller(const tBTA_HH_DEV_CB* p_cb) {
++  /* not rpt_map: only a service discovery sets it, so it is NULL for a pad
++   * loaded from its stored pairing (bta_hh_process_cache_rpt) */
++  return bta_hh_is_game_controller(p_cb->hid_srvc.descriptor.dsc_list,
++                                   p_cb->hid_srvc.descriptor.dl_len);
++}
++
+ static void read_pref_conn_params_cb(uint16_t conn_id, tGATT_STATUS status,
+                                      uint16_t handle, uint16_t len,
+                                      uint8_t* value, void* data) {
+@@ -1361,6 +1383,11 @@ static void read_pref_conn_params_cb(uint16_t conn_id, tGATT_STATUS status,
+     return;
+   }
+ 
++  /* Thimsy: not for a game controller. An 8BitDo Ultimate 2C asks for 11.25 ms
++   * itself, and this took it to 37.5 ms: its reports then waited in line inside
++   * the controller (input lag of a quarter of a second and more, test 57). */
++  if (bta_hh_le_is_game_controller((tBTA_HH_DEV_CB*)data)) return;
++
+   // TODO(jpawlowski): this should be done by GAP profile, remove when GAP is
+   // fixed.
+   uint8_t* pp = value;
+diff --git a/packages/modules/Bluetooth/system/btif/include/btif_hh.h b/packages/modules/Bluetooth/system/btif/include/btif_hh.h
+index 59d39cb..f69d99e 100644
+--- a/packages/modules/Bluetooth/system/btif/include/btif_hh.h
++++ b/packages/modules/Bluetooth/system/btif/include/btif_hh.h
+@@ -37,7 +37,8 @@
+  *  Constants & Macros
+  ******************************************************************************/
+ 
+-#define BTIF_HH_MAX_HID 8
++/* Thimsy: one for every classic and LE handle; an entry stays after a disconnect. */
++#define BTIF_HH_MAX_HID BTA_HH_MAX_DEVICE
+ #define BTIF_HH_MAX_ADDED_DEV 32
+ 
+ #define BTIF_HH_MAX_KEYSTATES 3
+diff --git a/packages/modules/Bluetooth/system/internal_include/bt_target.h b/packages/modules/Bluetooth/system/internal_include/bt_target.h
+index be8ddc3..cd5b6d1 100644
+--- a/packages/modules/Bluetooth/system/internal_include/bt_target.h
++++ b/packages/modules/Bluetooth/system/internal_include/bt_target.h
+@@ -429,7 +429,9 @@
+ #define CONN_MGR_ID_L2CAP (GATT_MAX_APPS + 10)
+ 
+ #ifndef GATT_MAX_PHY_CHANNEL
+-#define GATT_MAX_PHY_CHANNEL 7
++/* Thimsy: also the number of PAIRED LE controllers (BTA_HH_LE_MAX_KNOWN).
++ * 14 is the most BTA HH's handle has room for (bta_hh_api.h). */
++#define GATT_MAX_PHY_CHANNEL 14
+ #endif
+ 
+ /* Used for conformance testing ONLY */
+@@ -787,7 +789,9 @@
+ #endif
+ 
+ #ifndef HID_HOST_MAX_DEVICES
+-#define HID_HOST_MAX_DEVICES 7
++/* Thimsy: every PAIRED classic controller holds one of these, connected or not.
++ * 15 is the most BTA HH's handle has room for (bta_hh_api.h). */
++#define HID_HOST_MAX_DEVICES 15
+ #endif
+ 
+ #ifndef HID_HOST_MTU
+diff --git a/packages/modules/Bluetooth/system/stack/include/gatt_api.h b/packages/modules/Bluetooth/system/stack/include/gatt_api.h
+index 60a8c1a..201d129 100644
+--- a/packages/modules/Bluetooth/system/stack/include/gatt_api.h
++++ b/packages/modules/Bluetooth/system/stack/include/gatt_api.h
+@@ -314,7 +314,7 @@ inline std::string gatt_disconnection_reason_text(
+ #define GATT_INVALID_CONN_ID 0xFFFF
+ 
+ #ifndef GATT_CL_MAX_LCB
+-#define GATT_CL_MAX_LCB 22
++#define GATT_CL_MAX_LCB 32
+ #endif
+ 
+ /* GATT notification caching timer, default to be three seconds
+diff --git a/packages/modules/Bluetooth/system/stack/include/l2c_api.h b/packages/modules/Bluetooth/system/stack/include/l2c_api.h
+index bc1ad23..3619f48 100644
+--- a/packages/modules/Bluetooth/system/stack/include/l2c_api.h
++++ b/packages/modules/Bluetooth/system/stack/include/l2c_api.h
+@@ -827,6 +827,10 @@ bool L2CA_UpdateBleConnParams(const RawAddress& rem_bda, uint16_t min_int,
+                               uint16_t timeout, uint16_t min_ce_len,
+                               uint16_t max_ce_len);
+ 
++/* Thimsy: gives a game controller's LE link its timing, and keeps it there when
++ * the controller asks for another one. Holds until it disconnects. */
++void L2CA_SetGameLink(const RawAddress& rem_bda);
++
+ /* When called with lock=true, LE connection parameters will be locked on
+  * fastest value, and we won't accept request to change it from remote. When
+  * called with lock=false, parameters are relaxed.
+diff --git a/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble.cc b/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble.cc
+index 54789c8..3f41c04 100644
+--- a/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble.cc
++++ b/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble.cc
+@@ -177,6 +177,9 @@ bool l2cble_conn_comp(uint16_t handle, uint8_t role, const RawAddress& bda,
+   p_lcb->min_interval = p_lcb->max_interval = conn_interval;
+   p_lcb->timeout = conn_timeout;
+   p_lcb->latency = conn_latency;
++  p_lcb->min_ce_len = p_lcb->max_ce_len = 0;
++  p_lcb->game_link = false;
++  p_lcb->game_link_restores = 0;
+   p_lcb->conn_update_mask = L2C_BLE_NOT_DEFAULT_PARAM;
+   p_lcb->conn_update_blocked_by_profile_connection = false;
+   p_lcb->conn_update_blocked_by_service_discovery = false;
+@@ -323,6 +326,7 @@ void l2cble_process_sig_cmd(tL2C_LCB* p_lcb, uint8_t* p, uint16_t pkt_len) {
+           l2cu_send_peer_ble_par_rsp(p_lcb, L2CAP_CFG_UNACCEPTABLE_PARAMS, id);
+         } else {
+           l2cu_send_peer_ble_par_rsp(p_lcb, L2CAP_CFG_OK, id);
++          if (p_lcb->game_link) break; /* Thimsy: it keeps its timing */
+ 
+           p_lcb->min_interval = min_interval;
+           p_lcb->max_interval = max_interval;
+diff --git a/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble_conn_params.cc b/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble_conn_params.cc
+index 2db0deb..ed4f62a 100644
+--- a/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble_conn_params.cc
++++ b/packages/modules/Bluetooth/system/stack/l2cap/l2c_ble_conn_params.cc
+@@ -36,6 +36,7 @@
+ #include "stack/include/acl_api.h"
+ #include "stack/include/btm_ble_api_types.h"
+ #include "stack/include/l2c_api.h"
++#include "stack/l2cap/l2c_game_link.h"  // Thimsy
+ #include "stack/l2cap/l2c_int.h"
+ #include "types/raw_address.h"
+ 
+@@ -93,6 +94,30 @@ bool L2CA_UpdateBleConnParams(const RawAddress& rem_bda, uint16_t min_int,
+   return (true);
+ }
+ 
++/* Thimsy: see l2c_game_link.h */
++void L2CA_SetGameLink(const RawAddress& rem_bda) {
++  tL2C_LCB* p_lcb = l2cu_find_lcb_by_bd_addr(rem_bda, BT_TRANSPORT_LE);
++  /* Once per connection: the Cube's radio does not answer an update to the
++   * interval a link already has, and no other is sent while one is unanswered. */
++  if (p_lcb == nullptr || p_lcb->game_link) return;
++
++  uint16_t first = kGameLinkFirstInterval, unused = kGameLinkFirstInterval;
++  L2CA_AdjustConnectionIntervals(&first, &unused, BTM_BLE_CONN_INT_MIN);
++  const uint16_t interval =
++      l2c_free_game_interval(first, [p_lcb](uint16_t value) {
++        for (const tL2C_LCB& other : l2cb.lcb_pool) {
++          if (&other != p_lcb && other.in_use && other.game_link &&
++              other.min_interval == value) {
++            return true;
++          }
++        }
++        return false;
++      });
++  p_lcb->game_link =
++      L2CA_UpdateBleConnParams(rem_bda, interval, interval, 0, kGameLinkTimeout,
++                               kGameLinkEvent, kGameLinkEvent);
++}
++
+ static bool l2c_enable_update_ble_conn_params(tL2C_LCB* p_lcb, bool enable);
+ 
+ /* When called with lock=true, LE connection parameters will be locked on
+@@ -306,6 +331,16 @@ void l2cble_process_conn_update_evt(uint16_t handle, uint8_t status,
+ 
+   if (status != HCI_SUCCESS) {
+     log::warn("Error status: {}", status);
++  } else if (p_lcb->game_link && p_lcb->game_link_restores < 3 &&
++             !(p_lcb->conn_update_mask &
++               (L2C_BLE_NEW_CONN_PARAM | L2C_BLE_CONN_UPDATE_DISABLE)) &&
++             (interval < p_lcb->min_interval ||
++              interval > p_lcb->max_interval || latency != p_lcb->latency)) {
++    /* Thimsy: gd accepts the pad's own link layer request without asking here
++     * (le_impl.h, on_remote_connection_parameter_request): put the timing back,
++     * a few times only, so a pad that insists cannot keep this going */
++    p_lcb->game_link_restores++;
++    p_lcb->conn_update_mask |= L2C_BLE_NEW_CONN_PARAM;
+   }
+ 
+   l2cble_start_conn_update(p_lcb);
+@@ -331,6 +366,13 @@ void l2cble_process_rc_param_request_evt(uint16_t handle, uint16_t int_min,
+   tL2C_LCB* p_lcb = l2cu_find_lcb_by_handle(handle);
+ 
+   if (p_lcb != NULL) {
++    if (p_lcb->game_link) { /* Thimsy: it keeps its timing */
++      btsnd_hcic_ble_rc_param_req_reply(
++          handle, p_lcb->min_interval, p_lcb->max_interval, p_lcb->latency,
++          p_lcb->timeout, p_lcb->min_ce_len, p_lcb->max_ce_len);
++      return;
++    }
++
+     p_lcb->min_interval = int_min;
+     p_lcb->max_interval = int_max;
+     p_lcb->latency = latency;
+diff --git a/packages/modules/Bluetooth/system/stack/l2cap/l2c_game_link.h b/packages/modules/Bluetooth/system/stack/l2cap/l2c_game_link.h
+new file mode 100644
+index 0000000..9e07dc8
+--- /dev/null
++++ b/packages/modules/Bluetooth/system/stack/l2cap/l2c_game_link.h
+@@ -0,0 +1,38 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Thimsy: the timing of a game controller's LE link (L2CA_SetGameLink). No Bluetooth code: host tested
++// (tests/unit/test_bt_pads.py).
++//
++// Measured on the RG Cube (its Unisoc radio, 2026-12-23) with five 8BitDo Ultimate 2C and an Xbox pad on.
++// Each 8BitDo makes about 137 reports a second and keeps what it cannot send, so too few turns are input
++// lag. The radio puts links of one interval at the same moment and lets them take turns: at 12.5 ms for
++// all, one pad sent 127 a second and the others 39; at 25 ms or more each had every fourth or fifth turn
++// only. With an interval of its own for each (12.5, 13.75, 15, 16.25 and 17.5 ms) they sent 53 to 113.
++#pragma once
++
++#include <cstdint>
++
++constexpr uint16_t kGameLinkFirstInterval = 10;  // 12.5 ms, in 1.25 ms; the next pad gets 1.25 ms more
++constexpr uint16_t kGameLinkEvent = 2;           // a turn's length asked for: 1.25 ms, in 0.625 ms
++constexpr uint16_t kGameLinkTimeout = 500;       // 5 s, in 10 ms
++
++// The shortest interval from first on that no other game link has: taken(interval) says whether one does.
++template <class Taken>
++uint16_t l2c_free_game_interval(uint16_t first, Taken taken) {
++  while (taken(first)) first++;
++  return first;
++}
+diff --git a/packages/modules/Bluetooth/system/stack/l2cap/l2c_int.h b/packages/modules/Bluetooth/system/stack/l2cap/l2c_int.h
+index 6221ff1..d62513d 100644
+--- a/packages/modules/Bluetooth/system/stack/l2cap/l2c_int.h
++++ b/packages/modules/Bluetooth/system/stack/l2cap/l2c_int.h
+@@ -536,6 +536,8 @@ typedef struct t_l2c_linkcb {
+   uint16_t timeout;
+   uint16_t min_ce_len;
+   uint16_t max_ce_len;
++  bool game_link; /* Thimsy: L2CA_SetGameLink was called on this connection */
++  uint8_t game_link_restores; /* Thimsy: times its timing was put back */
+ 
+ #define L2C_BLE_SUBRATE_REQ_DISABLE 0x1  // disable subrate req
+ #define L2C_BLE_NEW_SUBRATE_PARAM 0x2    // new subrate req parameter to be set
+diff --git a/packages/modules/Bluetooth/system/test/mock/mock_stack_l2cap_ble.cc b/packages/modules/Bluetooth/system/test/mock/mock_stack_l2cap_ble.cc
+index de4a831..71c6e32 100644
+--- a/packages/modules/Bluetooth/system/test/mock/mock_stack_l2cap_ble.cc
++++ b/packages/modules/Bluetooth/system/test/mock/mock_stack_l2cap_ble.cc
+@@ -78,6 +78,9 @@ bool L2CA_UpdateBleConnParams(const RawAddress& rem_bda, uint16_t min_int,
+   return test::mock::stack_l2cap_ble::L2CA_UpdateBleConnParams(
+       rem_bda, min_int, max_int, latency, timeout, min_ce_len, max_ce_len);
+ }
++void L2CA_SetGameLink(const RawAddress& /* rem_bda */) {  // Thimsy
++  inc_func_call_count(__func__);
++}
+ void L2CA_LockBleConnParamsForServiceDiscovery(const RawAddress& rem_bda,
+                                                bool enable) {
+   inc_func_call_count(__func__);
 diff --git a/packages/providers/DownloadProvider/Android.bp b/packages/providers/DownloadProvider/Android.bp
 index 710f0388dfd..3a4789cf47a 100644
 --- a/packages/providers/DownloadProvider/Android.bp

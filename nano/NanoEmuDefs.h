@@ -85,6 +85,9 @@ struct Close {
     CloseStep step = CloseStep::Sigterm;
     std::string key;    // CloseStep::Key: the evdev key name (KEY_ESC)
     int graceMs = 3000; // this step's wait; then SIGTERM, 3 s more and the kill (thimsy-stage's ladder)
+    // The program writes the end of a finished save only as it ends: Close Game too asks it to end and
+    // waits while it works, up to 6 s (Android's nanoappctl::kCleanClosePackages; CU-CLOSE58-1).
+    bool clean = false;
 };
 
 // One launch.linux entry.

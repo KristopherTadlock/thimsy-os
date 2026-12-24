@@ -1223,6 +1223,83 @@ TEST(PlayerSlots, APadThatHasNotReportedYetHasItsSticksAtRest) {
     EXPECT_EQ(b.host.axes[4][ABS_X], -32768);
 }
 
+// The kernel gives a vibration or light command written to a pad back as that pad's own event (gammapad's
+// outputEcho: on the Cube one went round for ever and the pad never stopped shaking). None of them is input.
+const uint16_t kEchoes[] = {EV_FF, EV_FF_STATUS, EV_LED, EV_SND};
+
+TEST(PlayerSlots, AVibrationOrLightCommandNeverComesRoundAgain) {
+    static_assert(EV_FF == 0x15 && EV_FF_STATUS == 0x17 && EV_LED == 0x11 && EV_SND == 0x12, "outputEcho's numbers");
+    Bench b(kMergeOff, /*start=*/false);
+    b.host.table += "everyone 16\n";
+    b.run();
+    std::vector<Pad> pads;
+    for (int n = 2; n <= 16; ++n) pads.push_back(btPad("aa:bb:cc:dd:ee:" + std::to_string(10 + n)));
+    Pad keys = pads[0];  // player 2's key-only node: a companion that padd reads
+    keys.caps = SourceCaps{};
+    keys.caps.keys = {KEY_BACK};
+    for (Pad& p : pads) b.plug(&p);
+    b.plug(&keys);
+    ASSERT_EQ(b.router->playerOf(keys.id), 2);
+    ASSERT_EQ(b.router->playerOf(pads[14].id), 16);
+    b.app("everyone");
+    // Codes that would be a button's, an axis's or a function key's, were the type not looked at.
+    const auto silent = [&](const std::string& who) {
+        EXPECT_EQ(b.host.calls, Strings{}) << who;
+        EXPECT_EQ(b.host.tap, Strings{}) << who;
+        EXPECT_EQ(b.host.writes, Strings{}) << who;
+        b.host.clear();
+    };
+    b.host.clear();
+    for (uint16_t type : kEchoes) {
+        for (uint16_t code : {0, 1, FF_RUMBLE, FF_GAIN, KEY_BACK, BTN_SOUTH}) {
+            for (Pad& p : pads) b.event(&p, type, code, 1);
+            b.event(&keys, type, code, 1);
+            b.own(b.buttons, type, code, 1);
+            b.own(b.home, type, code, 1);
+            silent("type " + std::to_string(type) + " code " + std::to_string(code));
+        }
+    }
+    // The pads play on: each press reaches its own player once.
+    for (int n = 2; n <= 16; ++n) {
+        b.press(&pads[n - 2], BTN_SOUTH);
+        EXPECT_TRUE(b.holds(n, BTN_SOUTH)) << n;
+        b.release(&pads[n - 2], BTN_SOUTH);
+    }
+    // Merged into player 1: neither Thimsy Gamepad, nor the hotkeys, nor the menu's tap.
+    b.merge(true);
+    b.assign(&pads[0], 1);
+    ASSERT_EQ(b.router->playerOf(pads[0].id), 1);
+    for (const char* lease : {pp::kTapLeaseOff, pp::kTapLeaseOn}) {
+        b.router->tapRequest(1, lease, b.ms * kNsPerMs);
+        b.set(pp::kIdentifyKey, pp::identifyValue(1, true));  // the sub-section's press report hears every pad
+        b.host.clear();
+        for (uint16_t type : kEchoes) {
+            b.event(&pads[0], type, BTN_SOUTH, 1);
+            b.event(&pads[0], type, FF_RUMBLE, 1);
+            silent(std::string("merged, ") + lease);
+        }
+    }
+}
+
+// Vibrate on a pad that has not been touched yet: the command that comes back is not its first report, or
+// the stick the kernel still calls 0 (a HID pad's far left) would be believed as the pad changes player.
+TEST(PlayerSlots, AVibrationCommandIsNotAPadsFirstReport) {
+    for (uint16_t type : kEchoes) {
+        Bench b;
+        b.app("retro");
+        Pad x = xpad("1"), y = btPad("aa");
+        y.caps.abs[ABS_X] = axis(0, 255);
+        y.abs[ABS_X] = 0;
+        b.plug(&x);
+        b.plug(&y);
+        ASSERT_EQ(b.router->playerOf(y.id), 2);
+        b.event(&y, type, 1, 1);
+        b.assign(&y, 4);
+        ASSERT_EQ(b.router->playerOf(y.id), 4);
+        EXPECT_EQ(b.host.axes[4][ABS_X], 0) << type;
+    }
+}
+
 // ---- everything at once ----
 
 // A long random run of pads coming, going, moving and being pressed while apps start, end and open menus:

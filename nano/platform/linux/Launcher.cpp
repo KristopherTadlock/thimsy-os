@@ -1355,6 +1355,7 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
             break;
     }
     plan->closeGraceMs = entry->close.graceMs;
+    plan->closeClean = entry->close.clean;
     plan->firstFrameTimeoutS = entry->firstFrameTimeoutS;
     plan->exitKey = entry->exitKey;
     plan->rotationMode = rotationMode;
@@ -1619,6 +1620,7 @@ std::string launchJson(const LaunchPlan& plan, const GameFacts& facts, const std
     if (!plan.rom.empty()) v.set("rom") = njson::Value::makeString(plan.rom);
     v.set("close") = njson::Value::makeString(plan.close);
     v.set("close_grace_ms") = njson::Value::makeNumber(plan.closeGraceMs);
+    if (plan.closeClean) v.set("close_clean") = njson::Value::makeBool(true);
     v.set("first_frame_timeout_s") = njson::Value::makeNumber(plan.firstFrameTimeoutS);
     if (!plan.closeKey.empty()) v.set("close_key") = njson::Value::makeString(plan.closeKey);
     if (!plan.exitKey.empty()) v.set("exit_key") = njson::Value::makeString(plan.exitKey);

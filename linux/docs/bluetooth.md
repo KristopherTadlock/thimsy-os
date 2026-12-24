@@ -117,15 +117,58 @@ The wizard calls the seam for its discoverable window and its refusal (NanoMenuP
 handheld is discoverable on Linux for the window's 120 s and a No answers the agent at once. On
 Android the firmware runs gammaos-net's commands as the wizard did before.
 
+## The list, Connect and Disconnect
+
+The menu's list, its rows and its pages are shared with Android (`nano/NanoBtRows.h`, `NanoWizText.h`).
+Linux's part is `nano/platform/linux/actions/Network.cpp`:
+
+- **The list** is every device `bluetoothctl devices Paired` names, connected or not. One whose `info`
+  does not answer in time keeps its row, as not connected.
+- **Connect** runs `bluetoothctl connect`, then reads `info` every half second. It says yes when
+  `Connected` has held for three looks (twelve when the link was up before: one that is dying is still
+  shown for some seconds), and no after 32 s in all. BlueZ's own attempt gives up earlier, after about
+  5 s for a classic device and 20 s for a Bluetooth LE one, but it goes on listening for a paired
+  device, so a pad switched on during the wait still connects. With Bluetooth off, no controller, or a
+  device BlueZ does not know, the answer comes at once. When `bluetoothd` itself is gone it comes after
+  about 6 s: `bluetoothctl` then waits without a word, and two looks of 3 s in a row tell it. After
+  that nothing is asked for 30 s, or until the switch is used.
+- **Disconnect** answers when the link has ended, 8 s at most. BlueZ keeps listening for a trusted
+  Bluetooth LE pad after it, as Android does: a pad that stays on may come back by itself.
+- **Leaving with Back** ends nothing that a later attempt needs. A Connect that was left goes on
+  looking and its answer is ignored. A scan that was left runs out after its 15 s; each `bluetoothctl`
+  is a client of its own, and BlueZ scans while any client asks. Back while a pairing still looks for
+  the device cancels that pairing and no other. The wizard's Register needs the agent (above); a
+  pairing that asks nothing (the older Settings list's) can run without it, cannot be cancelled then,
+  and ends after 60 s at most.
+
+## How many controllers, and how fast
+
+Read in the sources of the kernels and the BlueZ this build uses (7.3.5, 6.12.117, BlueZ 5.86); not
+measured on a device.
+
+- **No fixed count** in the kernel's HIDP, uhid or connection code, nor in BlueZ's input plugins. A
+  classic Bluetooth controller chip carries 7 active devices, by the standard. For Bluetooth LE the
+  limit is the chip's firmware, which only a device can tell. padd has 16 players.
+- **The connection interval.** The kernel connects at 30 to 50 ms. A pad then asks for its own, and the
+  kernel takes any valid request and remembers it: the next connection starts with it. BlueZ also reads
+  the pad's list of preferred parameters at each connection (its GAP plugin) and, when they differ from
+  the ones the link was made with, has the kernel change the link to them. On the Cube that same step
+  took 8BitDo pads from the 11.25 ms they had asked for to 37.5 ms. On Linux the one that comes last
+  wins, and the source does not say which that is.
+- **To measure it:** copy `linux/tools/bt_pad_rate.sh` to the device and run it as root while turning a
+  stick on every controller. It prints the reports a second of each one and the interval BlueZ has
+  stored for it, and changes nothing. About 90 a second is 11.25 ms; about 27 is 37.5 ms.
+
 ## Across a sleep
 
 Android's stack turns the controller off for a suspend and back on after it, and registered pads
 come back. On Linux, thimsy-session's `BtSleep` module does the same: before the suspend (after Wi-Fi
 stops) `bluetoothctl power off`, bounded at 900 ms; after the wake (after Wi-Fi comes back) the agent
 powers every controller on and connects the paired, trusted input devices that are not connected, one
-at a time, at most 4, then the headphones or speaker that were connected when the device went to
-sleep (Android's stack brings back the last ones too), 8 s each, 40 s in all, and stops if the device
-sleeps again. A controller that is not back yet is asked again every 2 s, five times in all. The agent counts
+at a time, at most 16 (as many as players), then the headphones or speaker that were connected when the
+device went to sleep (Android's stack brings back the last ones too), 8 s each, 40 s in all. With many
+pads switched off, the headphones' 8 s are kept for them. It stops if the device sleeps again. A controller of the device's own that is not back yet is asked again every 2 s,
+five times in all. The agent counts
 when `sys.thimsy.btagent.ready` is 1 and `/run/thimsy-btagent.pid` names a live `thimsy-btagent` (a
 killed agent leaves its key at 1). Without it the session runs `bluetoothctl power on` alone. With Bluetooth off nothing runs. The doze (a sleep
 during a scrape) leaves Bluetooth on, as the screen-off wakelock does on Android.

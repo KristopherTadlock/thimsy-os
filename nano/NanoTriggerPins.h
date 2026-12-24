@@ -77,9 +77,12 @@ inline constexpr int kAxisR = 18;    // AXIS_RTRIGGER
 // path as root reaches it, Places::raConfigs), one for each config.
 inline constexpr const char* kRetroArchId = "xbox_triggers_retroarch";
 std::string retroarchStepId(const std::string& config);
-// Dolphin's is a prefix too, "xbox_triggers_dolphin:<Config folder>". Up to test 57 it was one step for all
-// the folders under the bare id: where that is recorded, none runs again.
-inline constexpr const char* kDolphinId = "xbox_triggers_dolphin";
+// Dolphin's is a prefix too, "xbox_triggers_dolphin_v2:<Config folder>". Earlier builds had one step for all
+// the folders, and their records do not say which folders were there: up to test 57 "xbox_triggers_dolphin",
+// also recorded on a Dolphin moved to the card whose files still named the old pad (slots56 had passed the
+// linked folder by); in test 58 the bare "xbox_triggers_dolphin_v2". So neither counts, and each folder is
+// done once more: that changes only pins on keys the pad does not have.
+inline constexpr const char* kDolphinId = "xbox_triggers_dolphin_v2";
 std::string dolphinStepId(const std::string& configDir);
 inline constexpr const char* kPpssppId = "xbox_triggers_ppsspp";
 inline constexpr const char* kSeedlessId = "xbox_triggers_seedlessds";

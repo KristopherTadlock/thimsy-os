@@ -59,7 +59,8 @@ What it does (the menus, the hotkeys, ABXY Swap, Mouse Mode and Thimsy Keys are 
   every lease, clears the summon keys and sends the stage `overlay-reset`. A tap client's `key <code>` is tapped on Thimsy
   Keys for the game, intercept on or off.
 - **Force feedback**: player 1's goes to the vibrator node, the pad pressed last or the Vibration
-  Device; another player's rumble to every pad of that player. Rumble is left playing when intercept goes on, as on nano-144 (DECISIONS.md CU-W40-D17-1).
+  Device; another player's rumble to every pad of that player. The kernel gives each such command back
+  on the pad's node; padd drops it as it comes in (`outputEcho`, gammapad's own rule). Rumble is left playing when intercept goes on, as on nano-144 (DECISIONS.md CU-W40-D17-1).
 - **Players** (`nano/NanoPadMerge.h`'s `PlayerPlan`, as Android's gammapad; `docs/linux/controls.md`
   4.2, 4.7, 4.11; OA-84, OA-85): the built-in controls are always player 1, and with Merge Controllers
   on (`persist.gammaos.gamepad.merge_external`, the default) the first external controller is too.

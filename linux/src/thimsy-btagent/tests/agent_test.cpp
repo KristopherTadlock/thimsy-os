@@ -399,6 +399,34 @@ TEST_F(AgentTest, WakeReconnectsTrustedInputDevices) {
     EXPECT_EQ(agent.nextDeadline(), -1);
 }
 
+// Sixteen players' pads: every one is tried, not the first four, for as long as the 40 s last.
+TEST_F(AgentTest, WakeReconnectsEveryPlayersPad) {
+    agent.start();
+    bus.devices.clear();
+    std::vector<std::string> pads;
+    for (int i = 10; i < 26; ++i) {
+        pads.push_back("/org/bluez/hci0/dev_02_00_00_00_00_" + std::to_string(i));
+        bus.devices[pads.back()] = dev("02:00:00:00:00:" + std::to_string(i), "Pad", true, true, true, false);
+    }
+    nano(keys::kResume, "1");
+    agent.poweredDone(true);
+    for (size_t i = 0; i < pads.size(); ++i) {
+        ASSERT_EQ(bus.calls.back(), "connect " + pads[i]);
+        agent.connectDone(pads[i], i % 2 == 0);   // one that is off does not hold up the next
+    }
+    EXPECT_EQ(bus.calls.size(), 17u);
+    EXPECT_EQ(agent.nextDeadline(), -1);
+    // The time still ends it: no connect after the 40 s, however many are left.
+    nano(keys::kResume, "2");
+    agent.poweredDone(true);
+    ASSERT_EQ(bus.calls.back(), "connect " + pads[0]);
+    now += Agent::kResumeMaxMs;
+    agent.tick();
+    agent.connectDone(pads[0], true);
+    EXPECT_EQ(bus.calls.back(), "connect " + pads[0]);
+    EXPECT_EQ(agent.nextDeadline(), -1);
+}
+
 TEST_F(AgentTest, WakeStopsOnSleepOrTimeout) {
     agent.start();
     bus.devices[kPad] = dev(kPadMac, "Pad", true, true, true, false);
@@ -536,4 +564,42 @@ TEST_F(AgentTest, WakeReconnectsTheHeadphonesConnectedAtTheSleep) {
     agent.connectDone(kPad, false);
     EXPECT_EQ(bus.calls.back(), "connect " + kPad);
     EXPECT_EQ(agent.nextDeadline(), -1);
+}
+
+// Sixteen registered pads that are all switched off take 8 s each: the headphones still get their try within
+// the 40 s. Without headphones to bring back, the pads have all of the time.
+TEST_F(AgentTest, WakeKeepsTimeForTheHeadphones) {
+    const std::string kBuds = "/org/bluez/hci0/dev_00_00_00_00_00_01";
+    agent.start();
+    bus.devices.clear();
+    for (int i = 10; i < 26; ++i)
+        bus.devices["/org/bluez/hci0/dev_02_00_00_00_00_" + std::to_string(i)] =
+            dev("02:00:00:00:00:" + std::to_string(i), "Pad", true, true, true, false);
+    bus.devices[kBuds] = dev("00:00:00:00:00:01", "Buds", true, true, false, true);
+    bus.devices[kBuds].audio = true;
+    // Every try takes its whole time; what was tried until the agent stops.
+    auto wake = [&](const std::string& value) {
+        bus.calls.clear();
+        nano(keys::kResume, value);
+        agent.poweredDone(true);
+        nano(keys::kPowerState, "awake");
+        std::vector<std::string> tried;
+        while (agent.nextDeadline() >= 0 && tried.size() < 20) {
+            tried.push_back(bus.calls.back().substr(std::string("connect ").size()));
+            now += Agent::kConnectTimeoutMs;
+            agent.connectDone(tried.back(), false);
+            agent.tick();
+        }
+        return tried;
+    };
+    nano(keys::kPowerState, "sleeping");
+    bus.devices[kBuds].connected = false;
+    std::vector<std::string> tried = wake("1");
+    ASSERT_EQ(tried.size(), 5u);
+    EXPECT_EQ(tried.back(), kBuds);
+
+    nano(keys::kPowerState, "sleeping");   // nothing connected now, so no headphones to bring back
+    tried = wake("2");
+    EXPECT_EQ(tried.size(), 5u);
+    for (const std::string& path : tried) EXPECT_NE(path, kBuds);
 }

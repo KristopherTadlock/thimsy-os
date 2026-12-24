@@ -324,6 +324,7 @@ struct LaunchPlan {
     std::string close = "sigterm";    // the stage's graceful step: sigterm or retroarch
     std::string closeKey;             // close step key: the key (the stage sends SIGTERM until STAGE-2)
     int closeGraceMs = 3000;
+    bool closeClean = false;          // the stage's `close now` asks first (the definition's close.clean)
     int firstFrameTimeoutS = 20;
     std::string exitKey;
     std::string rotationMode = "none";
@@ -466,9 +467,9 @@ std::string parkedCloseVerb(int n);
 
 // /run/thimsy/launch.json's text (linux/docs/session.md, "Launches": version 1, definition, kind, argv,
 // env, output and rotation, hook, display, cwd, rom; and the fields the stage reads: close,
-// first_frame_timeout_s; and, kept by the session as strings for the modules: system, core, package,
-// entry, exit_key, close_key, rotation_mode, sdl_program, dual_stack). env is the plan's, then
-// `variables`, whose values win. On a monitor (onMonitor: docked, or Dual Screen with the monitor as
+// close_grace_ms, close_clean; the overlay's first_frame_timeout_s; and, kept by the session as strings for
+// the modules: system, core, package, entry, exit_key, close_key, rotation_mode, sdl_program, dual_stack).
+// env is the plan's, then `variables`, whose values win. On a monitor (onMonitor: docked, or Dual Screen with the monitor as
 // the main screen): output is the connector and rotation 0; else no output (the stage's default
 // connector) and the panel's rotation. dual_stack is "1" when the plan's package is
 // in facts.dualStack and the game is not docked (the session leases it both panels; CU-DUAL-PANEL-8),

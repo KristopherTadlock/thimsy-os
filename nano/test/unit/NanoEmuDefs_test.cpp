@@ -127,6 +127,7 @@ TEST(NanoEmuDefs, ReadsAStandalone) {
     EXPECT_EQ(30, e.firstFrameTimeoutS);
     EXPECT_EQ(defs::CloseStep::Sigterm, e.close.step);
     EXPECT_EQ(4000, e.close.graceMs);
+    EXPECT_FALSE(e.close.clean);   // the default: Close Game stops it at once
     EXPECT_EQ("hotkey+start", e.exitKey);
     EXPECT_FALSE(e.frontendLibretro);
 }
@@ -171,6 +172,9 @@ TEST(NanoEmuDefs, RefusesWhatBreaksTheRules) {
     EXPECT_NE("(accepted)", refusal(withEntryKey("first_frame_timeout_s", "1.5")));
     EXPECT_NE("(accepted)", refusal(withEntryKey("close", R"({"step": "key"})")));   // which key?
     EXPECT_NE("(accepted)", refusal(withEntryKey("close", R"({"step": "kill"})")));
+    EXPECT_NE("(accepted)", refusal(withEntryKey("close", R"({"step": "sigterm", "clean": 1})")));
+    // RetroArch is never asked by Close Game (OA-80: no save).
+    EXPECT_NE("(accepted)", refusal(withEntryKey("close", R"({"step": "retroarch_quit", "clean": true})")));
     EXPECT_NE("(accepted)", refusal(withEntryKey("rotation", R"({"mode": "config"})")));   // which values?
     EXPECT_NE("(accepted)", refusal(withEntryKey("core_file", "\"libretro.so\"")));
     EXPECT_NE("(accepted)", refusal(withEntryKey("env", R"({"A": "{nope}"})")));
@@ -199,6 +203,18 @@ TEST(NanoEmuDefs, RefusesWhatBreaksTheRules) {
     // The good ones still pass.
     EXPECT_EQ("(accepted)", refusal(kPpsspp));
     EXPECT_EQ("(accepted)", refusal(withEntryKey("close", R"({"step": "key", "key": "KEY_ESC"})")));
+}
+
+// Flycast's (CU-CLOSE58-1): Close Game asks the program to end and waits for it.
+TEST(NanoEmuDefs, ACleanCloseIsRead) {
+    defs::Definition d;
+    std::string error;
+    ASSERT_TRUE(defs::parse(withEntryKey("close", R"({"step": "sigterm", "grace_ms": 5000, "clean": true})"),
+                            defs::Origin::Image, &d, &error))
+            << error;
+    ASSERT_EQ(1u, d.launch.size());
+    EXPECT_TRUE(d.launch[0].close.clean);
+    EXPECT_EQ(5000, d.launch[0].close.graceMs);
 }
 
 TEST(NanoEmuDefs, AUserDefinitionKeepsToItsOwn) {

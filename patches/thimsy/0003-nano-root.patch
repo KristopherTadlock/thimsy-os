@@ -2316,10 +2316,10 @@ index 31b0558b74b..43194ac06de 100644
  };
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
 new file mode 100644
-index 00000000000..56c96a67496
+index 00000000000..7a928af0300
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
-@@ -0,0 +1,992 @@
+@@ -0,0 +1,1004 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -2790,7 +2790,7 @@ index 00000000000..56c96a67496
 +        out->firstFrameTimeoutS = t;
 +    }
 +    if (const njson::Value* c = e.find("close")) {
-+        if (!c->isObject() || !onlyKeys(*c, {"step", "key", "grace_ms"}, "close", why)) {
++        if (!c->isObject() || !onlyKeys(*c, {"step", "key", "grace_ms", "clean"}, "close", why)) {
 +            if (why->empty()) *why = "close is not an object";
 +            *why = where + *why;
 +            return false;
@@ -2816,6 +2816,18 @@ index 00000000000..56c96a67496
 +                return false;
 +            }
 +            out->close.graceMs = ms;
++        }
++        if (const njson::Value* v = c->find("clean")) {
++            if (!v->isBool()) {
++                *why = where + "close clean is not true or false";
++                return false;
++            }
++            out->close.clean = v->b;
++        }
++        // RetroArch ends without its save on Close Game (OA-80), so it is never asked there.
++        if (out->close.clean && out->close.step == CloseStep::RetroarchQuit) {
++            *why = where + "close clean is for a program that ends on SIGTERM";
++            return false;
 +        }
 +    }
 +    if (!readString(e, "exit_key", &out->exitKey, why)) return false;
@@ -3314,10 +3326,10 @@ index 00000000000..56c96a67496
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
 new file mode 100644
-index 00000000000..f3a95c04e2a
+index 00000000000..2614d8f6d3d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,240 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -3405,6 +3417,9 @@ index 00000000000..f3a95c04e2a
 +    CloseStep step = CloseStep::Sigterm;
 +    std::string key;    // CloseStep::Key: the evdev key name (KEY_ESC)
 +    int graceMs = 3000; // this step's wait; then SIGTERM, 3 s more and the kill (thimsy-stage's ladder)
++    // The program writes the end of a finished save only as it ends: Close Game too asks it to end and
++    // waits while it works, up to 6 s (Android's nanoappctl::kCleanClosePackages; CU-CLOSE58-1).
++    bool clean = false;
 +};
 +
 +// One launch.linux entry.
@@ -14256,10 +14271,10 @@ index 00000000000..72dfc19aea6
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..883bda92dc3
+index 00000000000..6b29c145acb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,1034 @@
+@@ -0,0 +1,1042 @@
 +#include "NanoHotkeys.h"
 +#include "NanoAbxy.h"
 +#include "NanoArcadeRemap.h"
@@ -14633,7 +14648,7 @@ index 00000000000..883bda92dc3
 +    // Dolphin's folders may be links to the card (Move Emulator Files): edited where they point.
 +    for (const char* dir : {"/storage/emulated/0/Android/data/org.dolphinemu.dolphinemu/files/Config",
 +                            "/storage/emulated/0/dolphin-emu/Config"}) {
-+        const std::string real = throughMoveLinks(dir, isCardEmulatorFolder);
++        const std::string real = folderThroughMoveLinks(dir, isCardEmulatorFolder);
 +        if (!real.empty()) p.dolphinConfigDirs.push_back(nanora::raRawPath(real));
 +    }
 +    const std::string controls = relocatedFile("/storage/emulated/0/PSP/SYSTEM/controls.ini", moved);
@@ -14682,8 +14697,8 @@ index 00000000000..883bda92dc3
 +    }
 +    for (const char* base : {"/storage/emulated/0/Android/data/org.dolphinemu.dolphinemu/files",
 +                             "/storage/emulated/0/dolphin-emu"}) {
-+        const std::string config = throughMoveLinks(std::string(base) + "/Config", isCardEmulatorFolder);
-+        const std::string games = throughMoveLinks(std::string(base) + "/GameSettings", isCardEmulatorFolder);
++        const std::string config = folderThroughMoveLinks(std::string(base) + "/Config", isCardEmulatorFolder);
++        const std::string games = folderThroughMoveLinks(std::string(base) + "/GameSettings", isCardEmulatorFolder);
 +        if (config.empty()) continue;
 +        p.roots.push_back({nanora::raRawPath(config), games.empty() ? std::string() : nanora::raRawPath(games)});
 +    }
@@ -15217,6 +15232,14 @@ index 00000000000..883bda92dc3
 +    return std::string();
 +}
 +
++std::string folderThroughMoveLinks(const std::string& dir, const std::function<bool(const std::string&)>& allowed) {
++    std::string d = dir;
++    while (d.size() > 1 && d.back() == '/') d.pop_back();
++    std::string real = throughMoveLinks(d + "/", allowed);   // the slash: d is a folder on the way too
++    while (real.size() > 1 && real.back() == '/') real.pop_back();
++    return real;
++}
++
 +std::vector<std::string> ruleFiles(const std::string& path, const std::string& raConfig) {
 +    return ruleFiles(path, raConfig, std::string(nanora::kRaDefCfgDir) + "/retroarch.cfg");
 +}
@@ -15296,10 +15319,10 @@ index 00000000000..883bda92dc3
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 new file mode 100644
-index 00000000000..17b62b42a4a
+index 00000000000..4c16243ae96
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
-@@ -0,0 +1,265 @@
+@@ -0,0 +1,270 @@
 +// Universal hotkeys (HOTKEYS.md in the project): the emulator profiles PhoneWindowManager's
 +// ThimsyHotkeyController reads. Nano lists them in Settings and applies their "provision" rules, which
 +// bind the keys a profile sends in the emulator's own settings files.
@@ -15537,6 +15560,11 @@ index 00000000000..17b62b42a4a
 +// `allowed` accepts that place; never through any other link. "" when the path holds a link that is
 +// not allowed (or a chain longer than a few links).
 +std::string throughMoveLinks(const std::string& path, const std::function<bool(const std::string&)>& allowed);
++// throughMoveLinks for a folder that may itself be the link: the move links Dolphin's Config and
++// GameSettings, not a folder above them. throughMoveLinks looks only at the folders ABOVE a path's
++// last name (a settings file is never a link), so for these it gave the link back, and the steps
++// that want a real folder passed it by without a word (test 57: slots56 never ran on a moved Dolphin).
++std::string folderThroughMoveLinks(const std::string& dir, const std::function<bool(const std::string&)>& allowed);
 +// A folder Move Emulator Files made: <volume>/emulator_config/<emulator>/... on a card or drive, as
 +// /storage/<volume> or the card's own mount /mnt/media_rw/<volume>.
 +bool isCardEmulatorFolder(const std::string& path);
@@ -26245,7 +26273,7 @@ index dcd7bbaf475..8779cca8ab8 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..a901bbe7e77 100644
+index 88e7cae6699..396e36c8284 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,12 +20,14 @@
@@ -28862,7 +28890,7 @@ index 88e7cae6699..a901bbe7e77 100644
 +    // signal bars; ps3DlgRowIcon gives that row its signal icon in every theme's chooser.
 +    int mPs3DlgWifiRow = -1, mPs3DlgWifiBars = 0;
 +    GLuint ps3DlgRowIcon(int row);
-+    // Bluetooth chooser: Off / On, then the connected devices (mPs3DlgBtDevs, from mPs3DlgBtBase),
++    // Bluetooth chooser: Off / On, then the paired devices, connected first (mPs3DlgBtDevs, from mPs3DlgBtBase),
 +    // then "Pair Device" (both only while the radio is on). ps3DlgBtSync rebuilds the device rows
 +    // when the bonded list refreshes.
 +    bool mPs3DlgBtRows = false;

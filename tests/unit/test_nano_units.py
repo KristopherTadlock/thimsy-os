@@ -144,6 +144,8 @@ BMAP_DATA = READERS_DATA + ("test/fixtures/devkeys",)
 BROWSER_MODE = "frameworks/native/services/gammapad/BrowserMode.cpp"
 # Programs of several sources that need only the C++ library: their headers, helpers and test.
 PLAIN = {
+    # The Quick Menu Bluetooth list's rows (NanoBtRows, test 57: a disconnected controller's row was gone).
+    "btrows": (("NanoBtRows.h",), (), "test/unit/NanoBtRows_test.cpp"),
     # What Nano holds about the screens, from the displays there are now (NanoDockState, dockwake52): a
     # dock removed while the device sleeps in Dual Screen is a single screen at the first look after.
     "dockstate": (("NanoDisplayTarget.h", "NanoDockState.h"), ("NanoDisplayTarget.cpp",),
@@ -546,6 +548,9 @@ class HostTests(util.TestCase):
                      "ButtonMapDolphin.WiiUpright", "ButtonMapDolphin.WiiClassic", "ButtonMapDolphin.WiiSkywardSwordLayers",
                      "ButtonMapDolphin.WiiMarioGalaxyUprightToggle", "ButtonMapDolphin.WiiMetroidOtherMFirstPerson",
                      "ButtonMapDolphin.WiiMetroidPrime3Gestures", "ButtonMapDolphin.WiiGesturesGrip",
+                     "ButtonMapDolphin.WiiPartySidewaysToggle", "ButtonMapDolphin.WiiProStreetStartsSideways",
+                     "ButtonMapDolphin.WiiExciteTruckTurbo", "ButtonMapDolphin.WiiPointerAlwaysHiddenIsNoRow",
+                     "ButtonMapLabels.WiiPartyTurnsTheRemote", "ButtonMapLabels.WiiProStreetLabels",
                      "ButtonMapDolphin.WiiSluggersSwing", "ButtonMapDolphin.WiiNunchukPlusPulls",
                      "ButtonMapDolphin.WiiProfileThroughGameSettings", "ButtonMapDolphin.WiiSourceNoneAndReal",
                      "ButtonMapDolphin.WiiGameCubePortView", "ButtonMapDolphin.DiscMagic",
@@ -1030,7 +1035,7 @@ class HostTests(util.TestCase):
         6.2): SHA-256 on FIPS 180-4's examples and the padding's edges; a record read back, matched only by
         the text Nano wrote, listed by owner, forgotten; members it does not know kept; mode 0600."""
         proc = self.build_and_run_plain("ownedfiles")
-        for name in ("OwnedFiles.Sha256", "OwnedFiles.RecordReadForget", "OwnedFiles.KeepsWhatItDoesNotKnow",
+        for name in ("OwnedFiles.Sha256", "OwnedFiles.RecordReadForget", "OwnedFiles.ManyRecordsAtOnce", "OwnedFiles.KeepsWhatItDoesNotKnow",
                      # prov2: an unreadable sidecar fails closed (migrationFiles said "nothing" for it)
                      "OwnedFiles.BadOrFullSidecarIsNeverReplaced", "OwnedFiles.MigrationFilesReadsTheRecordedListsByPrefix",
                      "OwnedFiles.MigrationFilesFailsClosedOnASidecarItCannotRead",
@@ -1615,6 +1620,13 @@ class HostTests(util.TestCase):
                      "ColourGlyphsStayOnTheMasterStrike", "SnappingGoesToTheNearestPixelEdge",
                      "ShadowOffsetsAreWholePixelsOfAtLeastOne"):
             self.assertIn("[       OK ] GlyphPack." + name + "\n", proc.stdout)
+
+    def test_bluetooth_rows(self):
+        """The Quick Menu's Bluetooth list (test 57: a disconnected controller could only be paired again)."""
+        proc = self.build_and_run_plain("btrows")
+        for name in ("ADisconnectedPadKeepsItsRow", "ConnectedFirstInTheOrderGiven",
+                     "TwoPadsOfOneModelShowTheirAddressEnd", "AnUnnamedDeviceShowsItsAddressAndNoDeviceNoRow"):
+            self.assertIn("[       OK ] NanoBtRows." + name + "\n", proc.stdout)
 
     def test_gtest_stand_in_reports_failures(self):
         gxx = shutil.which("g++")
@@ -3305,6 +3317,24 @@ class TriggerKeysWiring(util.TestCase):
                             ("kTriggerKeyL", "0x290"), ("kTriggerKeyR", "0x291")):
             self.assertRegex(gate, rf"\b{name}\s*=\s*{value}\b")
         self.assertIn('"gammapad-triggers"', gate)
+
+
+class BtDeviceRowWiring(util.TestCase):
+    """The Bluetooth device list's three painters (Minima, DSi, XMB) lay out a row's name and type with NanoWizText
+    (test 57: they were drawn over each other; source pins on the new side of the patch, the arithmetic is
+    host-tested in NanoWizText_test)."""
+
+    def test_every_painter_fits_the_name_and_the_type(self):
+        src = section_new_side(util.thimsy_patch(text=True), f"{NANO}/NanoMenuPS3Menu.cpp")
+        self.assertIn('#include "NanoWizText.h"', src)
+        self.assertEqual(src.count("btDeviceRows(devs)"), 3)
+        # Minima and DSi: the type beside the name only when every row has room for both.
+        self.assertEqual(src.count("const bool beside = wiztext::allBeside(meas, texts, "), 2)
+        self.assertEqual(src.count("return wiztext::fitItems(meas, texts, beside, rowSpec);"), 2)
+        # XMB: in columns on the same condition.
+        self.assertEqual(src.count("return wiztext::fitItems(meas, texts, columns, "), 1)
+        # Nothing draws a detail at a place that ignores the text beside it.
+        self.assertNotIn("typeX + DS(190.0f)", src)
 
 
 class GlyphAtlasWiring(util.TestCase):

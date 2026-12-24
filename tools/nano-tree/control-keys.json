@@ -158,6 +158,8 @@
      "note": "Window manager focus hint; no window manager on Linux."},
     {"match": "sys.gammaos.nano.focus.notice", "disposition": "store-only",
      "note": "Window manager focus hint; no window manager on Linux."},
+    {"match": "sys.gammaos.nano.closing", "disposition": "store-only",
+     "note": "Which app PhoneWindowManager is closing cleanly (Flycast); Nano's launch of a game waits for it. Nothing on Linux writes it or waits (cleanCloseMs is 0, DECISIONS.md CU-SYNC58-6)."},
     {"match": "sys.gammaos.nano.killing", "disposition": "store-only",
      "note": "State Nano writes and reads back."},
     {"match": "sys.gammaos.nano.launch_app", "disposition": "store-only",
