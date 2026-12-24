@@ -66,6 +66,10 @@ constexpr int kConnectWaitMs = 25000;   // a saved network's SELECT_NETWORK to C
 constexpr int kJoinWaitMs = 12000;      // a join's first wait (the firmware's ~12 s), then its retry's
 constexpr int kJoinRetryWaitMs = 10000;
 constexpr int kPollStepMs = 500;
+// wpa_supplicant's replies end at 4096 bytes: a scan's list this long may lack the access points after it.
+constexpr size_t kScanReplyNearFull = 4096 - 512;
+constexpr const char* kBssMask = "0x21883";   // wpa_ctrl.h's WPA_BSS_MASK_: ID, BSSID, LEVEL, FLAGS, SSID, DELIM
+constexpr int kBssPartsMax = 64;        // wpa_supplicant keeps 200 access points, at least 10 in a reply
 constexpr int kWatchMs = 90000;         // how long a join's events are read (the watch's 70 s page limit, and more)
 constexpr int kBtQuickMs = 3000;        // show, devices, info
 constexpr int kBtRemoveMs = 4000;       // on the menu's input thread
@@ -591,16 +595,11 @@ class LinuxNetwork : public nanoplat::Network {
             for (const std::string& line : lines(reply)) {
                 if (header) { header = false; continue; }   // "bssid / frequency / signal level / flags / ssid"
                 const std::vector<std::string> f = splitTabs(line);
-                if (f.size() < 5) continue;
-                nanoplat::WifiNetEntry e;
-                e.bssid = f[0];
-                e.rssi = atoi(f[2].c_str());
-                if (e.rssi >= 0 || e.rssi < -120) e.rssi = -127;
-                e.security = securityOfFlags(f[3]);
-                e.ssid = decodeWpaText(f[4]);
-                // A hidden network's SSID is empty or NULs.
-                if (e.ssid.empty() || e.ssid.find_first_not_of('\0') == std::string::npos) continue;
-                l.scanned.push_back(std::move(e));
+                if (f.size() >= 5) addScanned(&l.scanned, f[0], f[2], f[3], f[4]);
+            }
+            if (reply.size() >= kScanReplyNearFull) {
+                std::vector<nanoplat::WifiNetEntry> all = scannedInParts(w);
+                if (all.size() > l.scanned.size()) l.scanned = std::move(all);
             }
         }
         return l;
@@ -620,20 +619,32 @@ class LinuxNetwork : public nanoplat::Network {
         const std::string id = std::to_string(savedNetId);
         for (const Wpa::Saved& s : w.listNetworks())
             if (s.id == savedNetId) { startWatch(s.ssid); break; }
-        if (!w.ok("SELECT_NETWORK " + id)) {
+        std::string reply;
+        const bool answered = w.request("SELECT_NETWORK " + id, &reply);
+        if (answered && !wpa::isOk(reply)) {
             ALOGW("Wi-Fi connect %d: SELECT_NETWORK failed", savedNetId);
             return false;
         }
+        // No answer in time: a busy wpa_supplicant still selects it later, so the rest is done all the same.
+        // One that does not answer STATUS either is not waited for.
+        bool pending = answered || w.status().answered;
         bool connected = false;
         const long long until = o_.nowMs() + kConnectWaitMs;   // as waitFor
-        for (int waited = 0; waited < kConnectWaitMs && !connected && o_.nowMs() < until; waited += kPollStepMs) {
+        for (int waited = 0; pending && !connected && waited < kConnectWaitMs && o_.nowMs() < until;
+             waited += kPollStepMs) {
             o_.sleep(kPollStepMs);
             const Wpa::Status st = w.status();
             connected = st.completed() && get(st.kv, "id") == id;
-            if (connected) markConnected(st.ssid());
+            if (connected) {
+                markConnected(st.ssid());
+            } else if (st.answered && w.request("GET_NETWORK " + id + " key_mgmt", &reply) && isFail(reply)) {
+                pending = false;   // forgotten meanwhile; the next connect waits for this one's lock
+            }
         }
-        // SELECT_NETWORK disabled every other network; they stay saved and enabled.
+        // SELECT_NETWORK disabled every other network; they stay saved and enabled. Saved too: another network
+        // forgotten during the wait saved them as disabled, and after a restart none would connect.
         (void)w.ok("ENABLE_NETWORK all");
+        if (!w.ok("SAVE_CONFIG")) ALOGW("Wi-Fi connect %d: SAVE_CONFIG failed", savedNetId);
         if (!connected) ALOGW("Wi-Fi connect %d: not connected", savedNetId);
         return connected;
     }
@@ -800,21 +811,16 @@ class LinuxNetwork : public nanoplat::Network {
         std::lock_guard<std::mutex> joining(joinMu_);
         if (!stillCurrent()) return false;
         Wpa w(o_);
-        const std::vector<Wpa::Saved> saved = w.listNetworks();
-        if (!w.ok("REMOVE_NETWORK " + std::to_string(savedNetId))) {
-            ALOGW("Wi-Fi: forget network %d after a failed join: refused", savedNetId);
-            return false;
-        }
-        if (!w.ok("SAVE_CONFIG")) {
+        // The wizard's settings for a network that never connected go with it, as Android drops a
+        // network's IP settings (W40-D15b, CU-W40-D15-2).
+        const wpa::Forgot forgot = wpa::forgetNetwork(
+                [&w](const std::string& command, std::string* reply) { return w.request(command, reply); }, savedNetId,
+                o_.root + o_.netConfDir);
+        if (forgot == wpa::Forgot::No)
+            ALOGW("Wi-Fi: forget network %d after a failed join: not removed", savedNetId);
+        else if (forgot == wpa::Forgot::NotSaved)
             ALOGW("Wi-Fi: forget network %d: removed, not saved", savedNetId);
-            return true;   // the saved configuration still has it: its settings stay too
-        }
-        // As Android drops a network's IP settings with it: the wizard's settings for a network that
-        // never connected go with it (W40-D15b, CU-W40-D15-2).
-        const std::string ssid = wpa::forgottenSsid(saved, savedNetId);
-        if (!ssid.empty() && wpa::removeNetworkSettings(o_.root + o_.netConfDir, ssid))
-            ALOGI("Wi-Fi: forget network %d: its settings removed", savedNetId);
-        return true;
+        return forgot != wpa::Forgot::No;
     }
 
     std::string wifiConnectedSsidNow() override {
@@ -992,6 +998,48 @@ class LinuxNetwork : public nanoplat::Network {
     bool btWizUnpair(const std::string& a) override { return btSimple("remove", a, kBtQuickMs); }
 
  private:
+    // One access point of a scan, its texts as wpa_supplicant wrote them.
+    static void addScanned(std::vector<nanoplat::WifiNetEntry>* out, const std::string& bssid,
+                           const std::string& level, const std::string& flags, const std::string& ssid) {
+        nanoplat::WifiNetEntry e;
+        e.bssid = bssid;
+        e.rssi = atoi(level.c_str());
+        if (e.rssi >= 0 || e.rssi < -120) e.rssi = -127;
+        e.security = securityOfFlags(flags);
+        e.ssid = decodeWpaText(ssid);
+        // A hidden network's SSID is empty or NULs.
+        if (e.ssid.empty() || e.ssid.find_first_not_of('\0') == std::string::npos) return;
+        out->push_back(std::move(e));
+    }
+
+    // The scan's access points where SCAN_RESULTS has no room for them all: BSS lists them from a given
+    // id on, as many as fit, each ended by "====" ("####" after the last one there is).
+    static std::vector<nanoplat::WifiNetEntry> scannedInParts(Wpa& w) {
+        std::vector<nanoplat::WifiNetEntry> out;
+        unsigned long from = 0;
+        for (int part = 0; part < kBssPartsMax; part++) {
+            std::string reply;
+            if (!w.request("BSS RANGE=" + std::to_string(from) + "- MASK=" + kBssMask, &reply) || isFail(reply)) break;
+            std::map<std::string, std::string> kv;
+            bool more = false;
+            for (const std::string& l : lines(reply)) {
+                const bool last = l.compare(0, 4, "####") == 0;
+                if (!last && l.compare(0, 4, "====") != 0) {
+                    const size_t eq = l.find('=');
+                    if (eq != std::string::npos) kv[l.substr(0, eq)] = l.substr(eq + 1);
+                    continue;
+                }
+                addScanned(&out, get(kv, "bssid"), get(kv, "level"), get(kv, "flags"), get(kv, "ssid"));
+                const unsigned long id = strtoul(get(kv, "id").c_str(), nullptr, 10);
+                more = !last && id >= from;
+                if (more) from = id + 1;
+                kv.clear();
+            }
+            if (!more) break;
+        }
+        return out;
+    }
+
     // --- "ever connected" (nano-144 wifiSavedNow): netConfDir/connected, one hex SSID a line ---------
 
     std::string connectedPath() const { return o_.root + o_.netConfDir + "/connected"; }

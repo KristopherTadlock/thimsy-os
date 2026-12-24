@@ -20,10 +20,11 @@
 // /run/wpa_supplicant. No socket means wpa_supplicant is not running: the radio is off.
 // - The state: STATUS (wpa_state, ssid, id, ip_address, address), SIGNAL_POLL's RSSI for the bars.
 // - The lists: LIST_NETWORKS (and GET_NETWORK <id> key_mgmt for each saved network's security),
-//   SCAN_RESULTS; their SSIDs are wpa_supplicant's printf-escaped text (decodeWpaText). SCAN asks
-//   for a fresh scan.
+//   SCAN_RESULTS, and BSS RANGE=<id>- when that reply is full (4096 bytes, about 60 access points);
+//   their SSIDs are wpa_supplicant's printf-escaped text (decodeWpaText). SCAN asks for a fresh scan.
 // - Connecting a saved network: SELECT_NETWORK <id>, waiting for STATUS to show it COMPLETED, then
-//   ENABLE_NETWORK all (SELECT_NETWORK disables the others).
+//   ENABLE_NETWORK all (SELECT_NETWORK disables the others) and SAVE_CONFIG. The wait ends early when
+//   the network is forgotten (GET_NETWORK <id> fails).
 // - Joining: the saved network with that SSID, else ADD_NETWORK; SET_NETWORK ssid (as hex), key_mgmt
 //   and the key (psk, sae_password or wep_key0, quoted); SELECT_NETWORK; the wait (and one retry
 //   when the key was not refused); ENABLE_NETWORK all and SAVE_CONFIG. A key is never logged.
