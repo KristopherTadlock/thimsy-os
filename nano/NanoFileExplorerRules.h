@@ -75,7 +75,9 @@ inline bool isDriveTop(const std::string& path) {
 }
 
 // A folder that only holds drives (/storage, /mnt/shares). On Android it is in memory: what is pasted there
-// is gone after a restart, and a Move would have deleted the original.
+// is gone after a restart, and a Move would have deleted the original. Nor is it copied: the drive the
+// copy goes to is in it, often by another mount (/storage/<share> for /mnt/shares/<share>), and the copy
+// would copy itself until that drive is full. Each drive can be copied by itself.
 inline bool holdsDrives(const std::string& dir) { return isDriveTop(join(dir, "x")); }
 
 // A folder whatever its spelling: a share is at /mnt/shares/<name> and, for apps, at /storage/<name>.
@@ -125,7 +127,7 @@ inline std::string freeName(const std::string& dst) {
 enum class Paste {
     Ok,
     Gone,         // the source is not there any more
-    NotHere,      // a folder that only holds drives
+    NotHere,      // to a folder that only holds drives, or such a folder itself
     SameFolder,   // a move to the folder it is in
     IntoItself,   // a folder into itself or below itself: the copy would copy itself until the drive is full
     NoName,
@@ -144,6 +146,7 @@ inline Paste planPaste(const std::string& src, const std::string& dir, bool move
         if (here == sdCanon(from) || (idOf(from, &a) && idOf(dir, &b) && a == b)) return Paste::SameFolder;
     }
     if (S_ISDIR(st.st_mode)) {   // a link is copied as a link, so it may go anywhere
+        if (holdsDrives(src)) return Paste::NotHere;
         if (sdUnder(here, sdCanon(src))) return Paste::IntoItself;
         char buf[PATH_MAX];
         const std::string real = realpath(dir.c_str(), buf) ? std::string(buf) : dir;

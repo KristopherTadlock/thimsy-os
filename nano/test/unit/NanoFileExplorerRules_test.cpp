@@ -134,6 +134,21 @@ TEST(FileExplorerRules, WhatIsGoneIsNotPasted) {
     EXPECT_EQ(Paste::Gone, fexp::planPaste(t / "gone", t.path(), false, &dst));
 }
 
+// /storage pasted into a share: the share is in /storage too, by a mount no folder above the target tells of.
+TEST(FileExplorerRules, AFolderThatHoldsTheDrivesIsNotCopied) {
+    TempDir t("fexp");
+    const fexp::IdOf unknown = [](const std::string&, fexp::FolderId*) { return false; };
+    std::string dst;
+    EXPECT_EQ(Paste::NotHere, fexp::planPaste("/", t.path(), false, &dst, unknown));
+    EXPECT_TRUE(dst.empty());
+}
+
+// A file beside the drives (/init) has no Move, Rename or Delete either.
+TEST(FileExplorerRules, AFileInTheRootIsLeftAlone) {
+    EXPECT_TRUE(fexp::isDriveTop("/init"));
+    EXPECT_FALSE(fexp::holdsDrives("/init"));   // but may be copied
+}
+
 // The share is read-only: every file is tried, and the delete is not called done.
 TEST(FileExplorerRules, ADeleteOnAShareThatFailsSaysSo) {
     fexp::ShareDelete job;

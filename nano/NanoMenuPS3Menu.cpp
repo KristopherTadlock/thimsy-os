@@ -14976,7 +14976,7 @@ void NanoMenu::openXmbOpt() {
                 add("Extract Here", "feextracthere", false);
                 add("Extract To...", "feextractto", false);
             }
-            add("Copy", "fecopy", false);
+            if (!fexp::holdsDrives(it.payloadStr)) add("Copy", "fecopy", false);
             if (!drive) add("Move", "femove", false);
             if (paste) add("Paste Here", "fepaste", false);
             if (!drive) add("Rename", "ferename", false);
@@ -14995,11 +14995,12 @@ void NanoMenu::openXmbOpt() {
                 add("Extract To...", "feextractto", false);
                 add("Information", "feinfo", false); break;
             }
+            const bool fixed = fexp::isDriveTop(it.payloadStr);   // beside the drives (/init): as they are
             add("Copy", "fecopy", true);
-            add("Move", "femove", false);
+            if (!fixed) add("Move", "femove", false);
             if (paste) add("Paste Here", "fepaste", false);
-            add("Rename", "ferename", false);
-            add("Delete", "fedelete", false);
+            if (!fixed) add("Rename", "ferename", false);
+            if (!fixed) add("Delete", "fedelete", false);
             if (feCanCompress(it.payloadStr)) add("Compress to Zip", "fecompress", false);
             add("Information", "feinfo", false); break;
         }

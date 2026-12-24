@@ -572,7 +572,7 @@ void NanoMenu::feStartOp(int kind, const std::string& src, const std::string& ds
                     ok = kind == 2 ? nanofilejob::treeMove(s, to) : nanofilejob::treeCopy(s, to);
                     break;
                 case fexp::Paste::Gone:       // "Copy failed."
-                case fexp::Paste::NotHere:    break;   // not offered there
+                case fexp::Paste::NotHere:    break;   // neither is offered
                 case fexp::Paste::SameFolder: op->result = trDyn("It is already in this folder."); break;
                 case fexp::Paste::IntoItself: op->result = "Cannot paste a folder into itself."; break;
                 case fexp::Paste::NoName:     op->result = "Could not find a free name in this folder."; break;
@@ -715,9 +715,10 @@ void NanoMenu::feAction(const std::string& act) {
         return;
     }
     // The side menu does not offer these there either: ".." is the way up, not an entry of this folder,
-    // and a drive is never moved, renamed or deleted.
+    // and a drive is never moved, renamed or deleted. A folder that holds the drives is not copied.
     if (mPs3OptCtxA == FE_ROW_UP && act != "fepaste" && act != "feinfo") return;
     if ((act == "femove" || act == "ferename" || act == "fedelete") && fexp::isDriveTop(path)) return;
+    if (act == "fecopy" && fexp::holdsDrives(path)) return;
     if (act == "feextracthere" || act == "feextractto") {
         if (mPs3OptCtxA != FE_ROW_ARCHIVE || path.empty()) return;
         if (act == "feextractto") openExtractTo(path, "");
