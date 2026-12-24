@@ -4377,7 +4377,7 @@ class TestD60Readopt(D60Case):
                 self.assertEqual(self.writes(), [])
 
     def test_a_fat32_library_under_the_installers_reserved_entry_is_kept(self) -> None:
-        """The installer finds no exFAT there and leaves entry 6 Linux reserved over the drive."""
+        """An older installer found no exFAT there and left entry 6 Linux reserved over the drive."""
         self.other_library(self.img, "vfat")
         d = self.w.disk("mmcblk1")
         d["last_lba"] = d["size_sectors"] - 34

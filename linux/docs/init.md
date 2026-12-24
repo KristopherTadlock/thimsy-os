@@ -821,11 +821,13 @@ A library on FAT or ext4, the other kinds the session mounts, is kept too:
 the player formatted the games drive on a PC, where Windows proposes FAT32
 up to 32 GB. D60 looks for one (`other_library`) just before `mkfs`, at the
 start of the Linux reserved entry 6 it made or found, and then only retypes
-the entry. So it also holds for a card the installer wrote, whose own check
-knows exFAT only and leaves such a drive under a reserved entry, and a
-power cut anywhere leads to the same look at the next boot. D60 makes
-nothing but exFAT, so what it finds there is never its own cut format. An
-ext4 superblock counts only as the first of its filesystem (block group 0).
+the entry. So a power cut anywhere leads to the same look at the next boot,
+and it also holds for a card from an older installer, which knew exFAT only
+and left such a drive under a reserved entry. The installer now makes the
+same tests (`sdcard.rs`, `other_library`: change both together) and writes
+the entry as basic data itself. D60 makes nothing but exFAT, so what it
+finds there is never its own cut format. An ext4 superblock counts only as
+the first of its filesystem (block group 0).
 Step 1 looks for one as well: over such a library it gives entry 6 a size up
 to the last usable sector, as the installer does. Without a size sfdisk ends
 the entry on a whole MiB, up to 1 MiB short of a filesystem that fills the

@@ -850,8 +850,10 @@ Real-card writing is Linux-host only for now; other hosts answer
 `unsupported_host` until their drive enumeration and elevation land
 (a target that is neither a regular file nor a block device -- a
 folder, say -- is `drive_protected` on every host).
-An old library's complete exFAT where the games drive goes is re-adopted
-(basic data, its own extent), never formatted, as D60firstboot does.
+An old library where the games drive goes is re-adopted as basic data and
+never formatted, by D60firstboot's own tests: a complete exFAT at its own
+extent, a FAT or ext2/3/4 (the player formatted the drive on a PC) up to
+the card's last usable sector. NTFS is not one: Thimsy cannot mount it.
 When the catalog sets `linux.image_sha256`, or the caller passes
 `--expect-sha256` (the two must agree), the image must hash to it before
 the card is touched: a mismatch is `hash_mismatch` and nothing is erased.
@@ -861,8 +863,8 @@ Result: `{"type":"result","ok":true,"image_bytes":N,"image_sha256":"…","games_
 of the image it checked, whether or not one was pinned) with
 `"dry_run":true`, plus `drive_serial`, `games_adopted`
 and `bl31_swap_required`, so the app can warn about all three before
-anything is erased; `games_bytes` is the adopted library's extent when
-one is kept). Stages: `check_image` (the dry run, and a write with an
+anything is erased; `games_bytes` is the size of the adopted library's
+entry when one is kept). Stages: `check_image` (the dry run, and a write with an
 expected hash),
 `write_card`, then `verify_card`. A device
 whose catalog sets `bl31_swap` also reports `"bl31_swap_required":true`:
