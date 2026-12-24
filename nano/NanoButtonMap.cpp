@@ -880,16 +880,27 @@ Context resolveContext(const ContextInputs& in, const Catalog& cat) {
         else if (cm && !cm->systems.empty())
             c.systemId = cm->systems[0];
         // The labels' key (wiibmap53): the game Nano launched keeps its list's folder, whether or not
-        // RetroArch's history (written at every load) is newer; content RetroArch loaded itself has its
-        // folder's name, which is the list's for a game in Nano's folders.
+        // RetroArch's history (written at every load) is newer; content RetroArch loaded itself, and a
+        // launch with no list recorded (a Quick Resume boot into a game in a subfolder), has its folder's
+        // name, which is the list's for a game in Nano's folders: the nearest one that names a system the
+        // core plays ("gbc/Hacks/x.gbc" is "gbc"), else the game's own.
         if (!in.launchSystem.empty() && sameRomPath(c.romPath, in.launchRom)) {
             c.keySystem = in.launchSystem;
-        } else if (hist) {
+        } else {
             const std::string p = c.romPath.substr(0, c.romPath.find('#'));
-            const size_t slash = p.find_last_of('/');
-            const size_t prev = slash == std::string::npos || slash == 0 ? std::string::npos : p.find_last_of('/', slash - 1);
-            if (prev != std::string::npos) c.keySystem = p.substr(prev + 1, slash - prev - 1);
-            for (char& ch : c.keySystem) ch = (char)tolower((unsigned char)ch);
+            size_t slash = p.find_last_of('/');
+            while (slash != std::string::npos && slash > 0) {
+                const size_t prev = p.find_last_of('/', slash - 1);
+                if (prev == std::string::npos) break;
+                std::string folder = p.substr(prev + 1, slash - prev - 1);
+                for (char& ch : folder) ch = (char)tolower((unsigned char)ch);
+                if (c.keySystem.empty()) c.keySystem = folder;
+                if (!(cm ? coreSystem(*cm, folder) : knownSystem(cat, folder)).empty()) {
+                    c.keySystem = folder;
+                    break;
+                }
+                slash = prev;
+            }
         }
         return c;
     }
