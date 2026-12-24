@@ -1117,9 +1117,15 @@ It also changes Nano:
   `persist.gammaos.shader.crop.debug=1` logs what it locks to in
   `sys.gammaos.shader.crop.state` (for example `x=320/2.250/bilinear
   y=240/2.250/bilinear`, or `x=off y=off` while the filter isn't applied).
+  In an emulator that runs Thimsy's own shader the grid isn't searched for but
+  read, exactly, from the near-black ring that shader draws round its picture
+  (`persist.gammaos.shader.crop.border`, on by default; `off` always
+  searches); the state then ends in `border=held`, `border=detail` or
+  `border=same-size` (a picture the emulator scaled itself first, as Dolphin
+  can: the ring doesn't tell its grid, so it is searched for).
   An on-screen notification drawn into the game's picture (a save-state
   message) may move the grid while it's up; it comes back within a few frames
-  once it closes. On userdebug builds, as root,
+  once it closes. A ring isn't moved by one at all. On userdebug builds, as root,
   `sys.gammaos.shader.crop.record=on` records what the detection sees, for
   replay on a PC (`tools/pixel_grid/grid_pull.sh`). Only the game is filtered, with no extra frame copy;
   menus, overlays and touch controls drawn as their own layers, and the

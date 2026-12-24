@@ -9,7 +9,9 @@ tracker's locking rules and its requests for the raw lines, the native pixel rec
 exact taps under 1.5 texels per pixel, through Pass B's packed F16 tables) and the layer draw's
 geometry. Builds ThimsyGridBorder (the reader of thimsy-border's ring, plain C that the Linux build
 carries too) as C11 and as C++17, runs its host tests on both, and checks its encoder against the
-shaders' own (tests/fixtures/pixel_grid/border_encoder.inc). Builds the geometry of ThimsySurfaceFilter.h (gammaCropScale) against the android-base
+shaders' own (tests/fixtures/pixel_grid/border_encoder.inc). Builds ThimsyBorderGrid, which joins that
+reader to the tracker, and runs its end-to-end tests: frames with a ring, through copies of the shader
+passes on the CPU, back to the emulator's native pixels. Builds the geometry of ThimsySurfaceFilter.h (gammaCropScale) against the android-base
 stand-in of tests/fixtures/gammapad. Reads the patch's sections for the wiring: the passes run before the frame's first draw, SurfaceFlinger marks the
 game layer whatever it shows, with its layer id and frame number, and the properties are the ones
 the READMEs name.
@@ -40,6 +42,9 @@ GRID = (FILTERS + "/ThimsyPixelGrid.h", FILTERS + "/ThimsyPixelGrid.cpp",
         FILTERS + "/ThimsyPixelGrid_test.cpp")
 BORDER = (FILTERS + "/ThimsyGridBorder.h", FILTERS + "/ThimsyGridBorder.c",
           FILTERS + "/ThimsyGridBorder_test.cpp")
+JOINED = (FILTERS + "/ThimsyBorderGrid.h", FILTERS + "/ThimsyBorderGrid.cpp",
+          FILTERS + "/ThimsyBorderGrid_test.cpp", FILTERS + "/ThimsyGridRecord.h")
+REPLAY = os.path.join(util.ROOT, "tools", "pixel_grid", "grid_replay.cpp")
 FILTER_H = RE + "/include/renderengine/ThimsySurfaceFilter.h"
 TARGET_H = RE + "/include/renderengine/ThimsyShaderTarget.h"
 SCALER = FILTERS + "/ThimsySurfaceScaler.cpp"
@@ -117,10 +122,52 @@ class HostTests(util.TestCase):
             self.assertOk(proc)
             m = re.search(r"\n(\d+) tests, 0 failed\n$", proc.stdout)
             self.assertIsNotNone(m, proc.stdout[-2000:])
-            self.assertGreaterEqual(int(m.group(1)), 48)
+            self.assertGreaterEqual(int(m.group(1)), 51)
             self.assertNotIn("FAILED", proc.stdout)
             self.assertRegex(proc.stdout, r"fuzz: 300 frames, 0 wrong; .*digest [0-9a-f]{8}\n")
         self.assertEqual(procs[0].stdout, procs[1].stdout)
+
+    def test_border_grid(self):
+        """From an emulator's frame with a ring to its native pixels, and who gives the grid when."""
+        work = tempfile.mkdtemp(prefix="thimsy-border-grid-", dir=self.tmp)
+        write_new_files(self, work, GRID[:2] + BORDER[:2] + JOINED)
+        flags = CXXFLAGS + ["-Wextra", "-I", GTEST, "-I", work, "-c"]
+        sources = ("ThimsyPixelGrid.cpp", "ThimsyBorderGrid.cpp", "ThimsyBorderGrid_test.cpp")
+        objects = [os.path.join(work, s[:-4] + ".o") for s in sources]
+        with concurrent.futures.ThreadPoolExecutor(3) as pool:
+            for proc in pool.map(lambda so: util.run([self.gxx] + flags + [
+                    os.path.join(work, so[0]), "-o", so[1]], timeout=600), zip(sources, objects)):
+                self.assertOk(proc)
+        exe = os.path.join(work, "border_grid")
+        self.assertOk(util.run([self.gxx] + objects + [self.border_objects(work)[0], "-o", exe],
+                               timeout=300))
+        proc = self.assertOk(util.run([exe], env={"TMPDIR": work}, timeout=900))
+        m = re.search(r"\n(\d+) tests, 0 failed\n$", proc.stdout)
+        self.assertIsNotNone(m, proc.stdout[-2000:])
+        self.assertGreaterEqual(int(m.group(1)), 33)
+        self.assertNotIn("FAILED", proc.stdout)
+
+    def test_grid_replay_builds(self):
+        """The recordings' replay tool builds against this tree's grid code, and replays what it
+        synthesises without a difference."""
+        work = tempfile.mkdtemp(prefix="thimsy-grid-replay-", dir=self.tmp)
+        write_new_files(self, work, GRID[:2] + BORDER[:2] + JOINED[:2] + JOINED[3:])
+        exe = os.path.join(work, "grid_replay")
+        self.assertOk(util.run([self.gxx, "-std=c++17", "-O2", "-ffp-contract=off", "-Wall", "-Werror",
+                                "-iquote", work, "-I", work, REPLAY,
+                                os.path.join(work, "ThimsyPixelGrid.cpp"),
+                                os.path.join(work, "ThimsyBorderGrid.cpp"),
+                                os.path.join(work, "ThimsyGridBorder.c"), "-o", exe], timeout=600))
+        frame, tgr = os.path.join(work, "frame.rgba"), os.path.join(work, "synth.tgr")
+        with open(frame, "wb") as f:  # stripes: something for the estimator to look at
+            f.write(b"".join(bytes([(x // 3 * 37 + y // 3 * 91) % 256] * 3 + [255])
+                             for y in range(720) for x in range(720)))
+        self.assertOk(util.run([exe, "synth", tgr, "12", frame], timeout=300))
+        proc = self.assertOk(util.run([exe, tgr], timeout=300))
+        self.assertIn("12 frames", proc.stdout)
+        self.assertIn("frames whose replayed locks differ: 0", proc.stdout)
+        proc = self.assertOk(util.run([exe, tgr, "--border"], timeout=300))
+        self.assertIn("0 line readbacks", proc.stdout)
 
     def test_grid_border_encoder_is_the_shaders(self):
         """tgb_encode_digit, which the reader predicts rings with, against the shaders' encoder."""
@@ -212,6 +259,37 @@ class Wiring(util.TestCase):
         # No state outside the reader: everything at file scope is a function, a type or const.
         self.assertNotRegex(source, r"(?m)^static (?!const\b|inline\b)[^(\n]*(=|;)")
 
+    def test_border_reader_is_wired(self):
+        """The scaler does what ThimsyBorderGrid plans: lines only when they are due, Pass A only when the
+        detector is wanted, no Pass B for the buffer's own pixels, and a line pass that fails or blocks
+        never takes the detector with it."""
+        bp = audio.added(self.sections[RE + "/Android.bp"])
+        self.assertIn('"skia/filters/ThimsyBorderGrid.cpp",\n        "skia/filters/ThimsyGridBorder.c",\n'
+                      '        "skia/filters/ThimsyPixelGrid.cpp",\n', bp)
+        self.assertIn('name: "thimsy_border_grid_test"', bp)
+        scaler = arrangement.new_file(self.patch, SCALER)
+        prepare = scaler[scaler.index("void ThimsySurfaceScaler::prepare("):
+                         scaler.index("ThimsySurfaceScaler::make(")]
+        self.assertIn("planFrame(view, s.buffer, custom, s.readBorder, newFrame, "
+                      "s.analysis->linesInFlight,", prepare)
+        self.assertIn("if (plan.lines && !runLines(context, image, s, plan.plan, custom)) {\n"
+                      "            tgb_not_issued(&s.pace);", prepare)
+        self.assertIn("if (plan.detector) runPassA(context, image, s, view.wantLines);", prepare)
+        self.assertEqual(scaler.count("runPassA("), 2)  # its definition and that call
+        self.assertLess(prepare.index("s.direct = true;"), prepare.index("runPassB("))
+        # The ring is exact bytes: read raw, into RGBA8, rounded in the shader.
+        lines = scaler[scaler.index("bool runLines("):scaler.index("void runPassA(")]
+        self.assertIn('builder.child("image") = image->makeRawShader(', lines)
+        self.assertIn("SkImageInfo::Make(len, TGB_MAX_LINES, kRGBA_8888_SkColorType,", lines)
+        self.assertIn("half3(floor(v * 255.0 + 0.5) / 255.0)", scaler)
+        self.assertIn('base::GetProperty("persist.gammaos.shader.crop.border", "on") != "off"', scaler)
+        on_lines = scaler[scaler.index("void onLines("):]
+        on_lines = on_lines[:on_lines.index("\n}\n")]
+        self.assertIn("gLinesBlock.exchange(true)", on_lines)
+        self.assertNotIn("gReadbackBlocks", on_lines)
+        # Every decision between the ring and the tracker is in ThimsyBorderGrid, which the host tests.
+        self.assertNotRegex(scaler, r"\btgb_(?!not_issued\b|plan\b|run\b|pace\b)\w+")
+
     def test_passes_run_before_the_first_draw(self):
         """Passes A and B are drawn before the frame's canvas is cleared, so their offscreen passes
         don't split its render pass; the layer draw then builds Pass C from the layer's own maps."""
@@ -275,7 +353,8 @@ class Wiring(util.TestCase):
         scaler = arrangement.new_file(self.patch, SCALER)
         readme = util.slurp(os.path.join(util.ROOT, "README.md"), text=True)
         filters = audio.added(self.sections[FILTERS + "/README.md"])
-        for prop in ("persist.gammaos.shader.crop.reconstruct", "persist.gammaos.shader.crop.debug",
+        for prop in ("persist.gammaos.shader.crop.reconstruct", "persist.gammaos.shader.crop.border",
+                     "persist.gammaos.shader.crop.debug",
                      "sys.gammaos.shader.crop.state", "sys.gammaos.shader.crop.record"):
             with self.subTest(prop=prop):
                 self.assertIn(f'"{prop}"', scaler)

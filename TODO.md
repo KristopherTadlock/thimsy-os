@@ -2080,3 +2080,23 @@ The lead does these before a build (nothing here is downloaded or uploaded by th
 - [ ] 4. Pair Device: long names and "(Paired)" side by side in the Thimsy, DSi and Minima menu styles.
 - [ ] 5. A keyboard, a mouse and headphones still connect, reconnect and sound as before.
 - [ ] 6. Linux: the same list, Connect and controller timing (BlueZ).
+
+## The border ring gives the pixel grid (owner 2026-12-23, branch `gridborder59`): host-tested only, not tried on the Cube
+
+SurfaceFlinger reads the ring Thimsy's shader draws in the emulators and takes the pixel grid from it (pixel_grid_plan.md section 19). Set up: 4:3 Cropped with Global Shaders > Sharpen Pixels on, the border shader on in the emulator, and as root `setprop persist.gammaos.shader.crop.debug 1`; then `getprop sys.gammaos.shader.crop.state` and `logcat -d | grep ThimsySurfaceScaler` say what it does.
+
+- [ ] 1. It compiles and starts: `logcat -d | grep "SkSL compile failed"` is empty after a game was open (the new effect is called `lines`; it could not be compiled on the PC), and neither `the line pass's readback was synchronous` nor `the border's lines can't be read` is logged.
+- [ ] 2. RetroArch with a SNES game: the state is `x=256/.../sharp(...) y=224/.../sharp(...) border=held` within half a second of the picture. The log line names the frame and the viewport; compare them with RetroArch's own. Then NES, Mega Drive, GBA, Game Boy and an arcade game in a vertical cabinet.
+- [ ] 3. The other emulators with the shader on, a game each: hakuX, PPSSPP, Azahar, ARMSX2, Dolphin, Flycast, melonDS or its like, Joey64. Note the state of each. Dolphin with Output Resampling on is expected to say `border=same-size`.
+- [ ] 4. An internal resolution of 2x or 3x of a 2D game (Flycast or ARMSX2): the grid is the game's own size, not the enlarged one, after a few seconds of a moving picture. With a 3D game over 720 wide: `x=720/1.000/plateau`.
+- [ ] 5. Nothing of the ring shows: `screencap -p` in 4:3 Cropped and 8:7 Cropped; no dark line at the picture's edges (compare with `crop.border` off). Look at the outermost pixel rows of a PSP and a PS2 game too: they are approximate there.
+- [ ] 6. Overlays: open and close RetroArch's menu, a save-state message, touch controls, the Quick Menu and a keyboard over a running game. The grid must not change while part of the ring shows, and must be back within about a quarter of a second after a full-screen menu closes.
+- [ ] 7. Change the aspect ratio and integer scaling while the game runs, switch games, rotate a WonderSwan game: the right grid within a few frames, never the old one on the new picture.
+- [ ] 8. A game without the ring (shader off): locks as in build 58, state without `border=`.
+- [ ] 9. Speed, against build 58 on the same scene (`dumpsys SurfaceFlinger --timestats -clear -enable`, a minute of play, `--timestats -dump`): with a ring held, without a ring, and a PS2 game (`border=detail`). No more missed frames in any. A trace (`atrace gfx`) shows `ThimsyLines`, and no `ThimsyPassA` while the state says `border=held`. The same on an H700 device when there is one.
+- [ ] 10. The switch: `setprop persist.gammaos.shader.crop.border off` in a game with a ring: the state loses `border=` and the detector finds the grid; `on` again brings it back. Both without a restart.
+- [ ] 11. A custom preset (a CRT one) with target Just Games on a SNES and a PSP game: `SourceSize` is the game's own size at once, and doesn't change in dark scenes.
+- [ ] 12. A monitor at 1080p and at 1440p, docked and in Dual Screen: steps 2 and 5 again.
+- [ ] 13. Record a session (`sys.gammaos.shader.crop.record`) with step 6 in it, pull it with `tools/pixel_grid/grid_pull.sh`: the `--border` replay reports `0 differ`.
+- [ ] 14. Owner: Dolphin's Output Resampling, the probe's cost without a ring, and fine grids (pixel_grid_plan.md section 19, the end).
+- [ ] 15. Linux: carry `ThimsyGridBorder.{h,c}` byte for byte and join it to its own detector.

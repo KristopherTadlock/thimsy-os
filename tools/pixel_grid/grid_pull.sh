@@ -7,7 +7,7 @@
 # On the device (adb root, userdebug): setprop sys.gammaos.shader.crop.record on, play, then
 # setprop sys.gammaos.shader.crop.record off. A layer's file is closed at its next analysed frame
 # after that, or when the layer goes away; a reboot also ends recording. Recordings need either a
-# custom preset or Sharpen Pixels (crop.reconstruct) on, as only then does Pass A run. All recordings
+# custom preset or Sharpen Pixels (crop.reconstruct) on, as only then is the grid looked for. All recordings
 # in the folder together stop at 2 GiB (switching it on again counts what is already there). The files
 # stay in /data/misc/wmtrace until removed (0777 on a userdebug build, init.rc; SELinux lets SurfaceFlinger,
 # dumpstate, Traceur and system_server in), and every bugreport zips that folder:
@@ -39,9 +39,17 @@ for name in $LIST; do
 done
 [ "$DELETE" = 1 ] || echo "the recordings stay on the device (bugreports include them); --delete removes them after pulling" >&2
 BIN="$OUT/grid_replay"
+SOURCES=("$FILTERS/ThimsyPixelGrid.cpp")
+BORDER=
+# Older grid code has no border reader.
+if [ -e "$FILTERS/ThimsyBorderGrid.cpp" ]; then
+  SOURCES+=("$FILTERS/ThimsyBorderGrid.cpp" "$FILTERS/ThimsyGridBorder.c")
+  BORDER=1
+fi
 g++ -std=c++17 -O2 -ffp-contract=off -iquote "$FILTERS" -I "$FILTERS" "$HERE/grid_replay.cpp" \
-    "$FILTERS/ThimsyPixelGrid.cpp" -o "$BIN"
+    "${SOURCES[@]}" -o "$BIN"
 for f in "$OUT"/thimsy_grid_*.tgr; do
   [ -e "$f" ] || { echo "no recordings on the device"; exit 0; }
   "$BIN" "$f" --quiet || true
+  [ -z "$BORDER" ] || "$BIN" "$f" --border --quiet || true
 done

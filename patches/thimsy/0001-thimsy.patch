@@ -297793,10 +297793,11 @@ diff --git a/frameworks/native/libs/renderengine/Android.bp b/frameworks/native/
 index d8cac0c21e4..b73f7a43732 100644
 --- a/frameworks/native/libs/renderengine/Android.bp
 +++ b/frameworks/native/libs/renderengine/Android.bp
-@@ -105,9 +105,36 @@ filegroup {
+@@ -105,9 +105,51 @@ filegroup {
          "skia/filters/GammaCustomShader.cpp",
          "skia/filters/GammaVulkanShaderChain.cpp",
          "skia/filters/GammaGLSLShaderChain.cpp",
++        "skia/filters/ThimsyBorderGrid.cpp",
 +        "skia/filters/ThimsyGridBorder.c",
 +        "skia/filters/ThimsyPixelGrid.cpp",
 +        "skia/filters/ThimsySurfaceScaler.cpp",
@@ -297811,6 +297812,20 @@ index d8cac0c21e4..b73f7a43732 100644
 +    srcs: [
 +        "skia/filters/ThimsyPixelGrid.cpp",
 +        "skia/filters/ThimsyPixelGrid_test.cpp",
++    ],
++    test_suites: ["general-tests"],
++}
++
++// What joins it to the border's reader, end to end: from an emulator's frame to its native pixels.
++cc_test {
++    name: "thimsy_border_grid_test",
++    defaults: ["renderengine_defaults"],
++    host_supported: true,
++    srcs: [
++        "skia/filters/ThimsyBorderGrid.cpp",
++        "skia/filters/ThimsyBorderGrid_test.cpp",
++        "skia/filters/ThimsyGridBorder.c",
++        "skia/filters/ThimsyPixelGrid.cpp",
 +    ],
 +    test_suites: ["general-tests"],
 +}
@@ -300577,13 +300592,14 @@ index 6707406864c..da356378d55 100644
  | `persist.gammaos.shader.custom.preset` | string | Path to .slangp file |
  | `persist.gammaos.shader.custom.res_scale` | string | Downscale factor: `1/2`, `1/3`, `1/4`, or decimal |
  | `persist.gammaos.shader.debug` | bool | Dump SkSL to `.shader_debug_sksl` |
-@@ -136,6 +136,180 @@ build dynamic UI sliders.
+@@ -136,6 +136,219 @@ build dynamic UI sliders.
  | `persist.gammaos.shader.lcd3x.*` | float | LCD3x parameters |
  | `persist.gammaos.shader.lcd-shader.*` | float | LCD-shader parameters |
  | `persist.gammaos.shader.blur-fill.*` | float | Blur-fill parameters |
 +| `persist.gammaos.shader.4x3.exclude` | string | Comma-separated packages 4:3 and 8:7 Cropped skip |
 +| `persist.gammaos.shader.4x3.window.<package>` | bool | The emulator draws its game into its window, not a SurfaceView (default on for RetroArch and Joey64) |
 +| `persist.gammaos.shader.crop.reconstruct` | string | `on` or `off` (the default): 4:3 and 8:7 Cropped's pixel-grid reconstruction; `auto` is on |
++| `persist.gammaos.shader.crop.border` | string | `on` (the default) or `off`: where Thimsy's emulator shader draws its border ring, the pixel grid is read from it instead of detected |
 +| `persist.gammaos.shader.custom.target` | string | Where a custom preset draws, Nano's Apply To: `surface` (Just Games), `composition` (Whole Screen), or empty for the preset's own |
 +| `persist.gammaos.shader.custom.crop` | string | A custom preset on the game: `none` (the default), `4x3` or `8x7`, the crop 4:3 and 8:7 Cropped make |
 +| `persist.gammaos.shader.custom.fold` | string | `on` (the default) or `off`: a custom preset on the game has its last output evaluated in the composition (SkSL and GL chains) instead of drawn into an output surface and copied; `off` for a GPU whose driver mishandles the combined program |
@@ -300617,6 +300633,11 @@ index 6707406864c..da356378d55 100644
 +down, where `m` is the display's shorter side and `A` its largest centred 4:3 area.
 +
 +### Pixel-grid reconstruction
++
++An emulator that runs Thimsy's own shader (`thimsy-border`) draws the size of its frame and of its
++viewport into the outermost pixels of its picture, a ring of near-black codes. Where that ring is
++there it is read instead of anything being detected, which is exact and costs less ("The border
++ring", below). The rest of this section is what happens without one.
 +
 +Emulators scale their native frame (for example 320 x 240) to the screen themselves, usually with
 +bilinear filtering, so resampling their picture again blurs twice. With
@@ -300713,11 +300734,43 @@ index 6707406864c..da356378d55 100644
 +1.4 build 47 spent failing to find it; a coarse 320 x 224 lock 0.11, as before. A fine lock's
 +acquisition takes about 4 ms per axis, once.
 +
++### The border ring
++
++`ThimsyGridBorder` (plain C, shared with the Linux build byte for byte) says which rows and columns
++of the buffer it wants (`tgb_plan`); the **line pass** copies them into a `max(w, h) x 32` RGBA8
++surface, one draw per run of lines, read back asynchronously like Pass A's; the worker gives them
++back to it (`tgb_push`). `ThimsyBorderGrid` turns its border into the two axes' locks and decides
++who gives the grid; `ThimsySurfaceScaler` only draws, reads and passes on.
++
++- **Searching**: one pass of 6 lines on the first 5 frames, then on every 8th until frame 64, then on
++  every 32nd. Everything else is as without the reader.
++- **Held** (`border=held`): the four ring lines are read each new frame (11,520 bytes on 720 x 720),
++  and Pass A, the estimator and the tracker stop. Overlays over part of the ring don't matter:
++  one readable tile is enough to stay. A ring that is gone for three frames gives way to the
++  tracker, which starts over; one that comes back is recalled within 8 frames.
++- **A smaller picture inside the frame** (an emulator's 2x internal resolution) is measured from the
++  buffer, up to 16 times per axis with its phase, and is the grid.
++- **A frame larger than its viewport**: the screen can't show its pixels, so the grid is the buffer's
++  own, at 1 texel per pixel. With both axes so, 4:3 and 8:7 Cropped draw no Pass B.
++- **A frame exactly the viewport's size** (`border=same-size`; Dolphin's own output resampling) says
++  nothing about the grid: the tracker decides, as without a ring.
++- **Fine grids** whose Pass B would read more than the detector does (`border=detail`; 512 x 448 or
++  640 x 480 on 720 x 540): the tracker decides when an axis locks, and it locks to the ring's grid,
++  after a check of the ring on that frame or later. A custom preset takes the ring's at once up to
++  a higher limit (`tgb_fits`).
++- **The ring's own pixels** are never sampled: Pass B's taps stop one texel inside it. From about 1.67
++  texels per native pixel the outermost native pixels are rebuilt exactly; under it the ring covers
++  too much of them, and they and up to three beside them are the nearest that the texels left say.
++
++If the line pass's readbacks are synchronous it is given up for good, and after three failures in a
++row for that buffer; the detector goes on alone.
++
 +| Property | Values | Description |
 +|---|---|---|
 +| `persist.gammaos.shader.crop.reconstruct` | `off` (default), `on` (`auto` too) | `off`: plain bilinear on both axes, a small buffer's texel sharpening included, and no detection |
-+| `persist.gammaos.shader.crop.debug` | bool | Logs every lock change and publishes it in `sys.gammaos.shader.crop.state`, for example `x=320/2.250/bilinear y=unlocked(bob)`, or `x=off y=off` while the layer is drawn without the filter's sharpening |
-+| `sys.gammaos.shader.crop.record` | `off` (default), `on` | Records the session for replay on the host: each analysed frame's Pass A readback exactly as the worker received it, its time, generation and orientation, and the locks the tracker published after it, one file per layer and session in `/data/misc/wmtrace` (userdebug builds only; SurfaceFlinger's trace directory, readable as root). Not persistent: a reboot ends it. Records only while Pass A runs (Sharpen Pixels or a custom preset). A frame is about 23 KB, or 115 KB when Pass A read the raw lines; a file stops at 1 GiB, and all recordings in the folder together at 2 GiB (switching it on again or a SurfaceFlinger restart counts what is already there; deleting the pulled files frees it). Every bugreport of a userdebug build zips the whole folder, recordings included: delete them after pulling (`grid_pull.sh` does when asked). Costs nothing while off. `adb pull` the files and run `grid_replay FILE.tgr --states` (see the tool's header) |
++| `persist.gammaos.shader.crop.border` | `on` (default), `off` | `off`: the border ring is never looked for, and only the detector runs |
++| `persist.gammaos.shader.crop.debug` | bool | Logs every lock change and publishes it in `sys.gammaos.shader.crop.state`, for example `x=320/2.250/bilinear y=unlocked(bob)`, or `x=off y=off` while the layer is drawn without the filter's sharpening. ` border=held`, `detail` or `same-size` follows while an emulator's ring is read, and the log line then adds its frame and viewport |
++| `sys.gammaos.shader.crop.record` | `off` (default), `on` | Records the session for replay on the host: each analysed frame's Pass A readback exactly as the worker received it, its time, generation and orientation, and the locks the tracker published after it; each line pass's readback, with its plan and the border read from it (`BRD1` records; `grid_replay --border`); one file per layer and session in `/data/misc/wmtrace` (userdebug builds only; SurfaceFlinger's trace directory, readable as root). Not persistent: a reboot ends it. Records only while the grid is looked for (Sharpen Pixels or a custom preset). A frame is about 12 KB while a border is held, 23 KB with the detector, or 115 KB when Pass A read the raw lines; a file stops at 1 GiB, and all recordings in the folder together at 2 GiB (switching it on again or a SurfaceFlinger restart counts what is already there; deleting the pulled files frees it). Every bugreport of a userdebug build zips the whole folder, recordings included: delete them after pulling (`grid_pull.sh` does when asked). Costs nothing while off. `adb pull` the files and run `grid_replay FILE.tgr --states` (see the tool's header) |
 +
 +Sharp bilinear steps a little softer than one texel (Sonic 2's rows through RetroArch ramp over
 +1.08 to 1.12 texels) still fit: the steps check also tries ramps up to 0.08 texel wider each side,
@@ -300735,7 +300788,8 @@ index 6707406864c..da356378d55 100644
 +game layer as 4:3 and 8:7 Cropped do (`GammaSurfaceKind::Custom`, with the crop of
 +`persist.gammaos.shader.custom.crop`), and the preset runs on the game's own pixels:
 +
-+1. Passes A and the tracker always run for it, whatever `crop.reconstruct` says.
++1. The grid is always looked for, from the border ring or with Pass A and the tracker, whatever
++   `crop.reconstruct` says.
 +2. **Pass B** rebuilds every axis: the native pixels where the grid is locked, the buffer's texels
 +   on an unlocked axis (the whole region, bars too). Its rows pass is turned to the layer's
 +   upright axes (a buffer turned a quarter or flipped is turned back), in 8-bit RGBA, which every
@@ -300758,22 +300812,1943 @@ index 6707406864c..da356378d55 100644
  
  ## SELinux Policy
  
-@@ -162,6 +336,9 @@ frameworks/native/libs/renderengine/
+@@ -162,6 +375,13 @@ frameworks/native/libs/renderengine/
          ├── GammaLcdShader.cpp/.h       # built-in LCD + response time
          ├── GammaBlurFill.cpp/.h        # built-in background blur
          ├── GammaCustomShader.cpp/.h    # .slangp transpiler + runner
 +        ├── ThimsySurfaceScaler.cpp/.h  # 4:3 and 8:7 Cropped: Passes A, B and C
 +        ├── ThimsyPixelGrid.cpp/.h      # 4:3 and 8:7 Cropped: grid estimator and tracker
 +        ├── ThimsyPixelGrid_test.cpp    # its host tests (thimsy_pixel_grid_test)
++        ├── ThimsyGridBorder.c/.h       # the border ring's reader, plain C shared with Linux
++        ├── ThimsyGridBorder_test.cpp   # its host tests (thimsy_grid_border_test)
++        ├── ThimsyBorderGrid.cpp/.h     # who gives the grid, the ring or the tracker
++        ├── ThimsyBorderGrid_test.cpp   # end-to-end host tests (thimsy_border_grid_test)
          └── README.md                   # this file
  
  frameworks/native/services/surfaceflinger/
+diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.cpp
+new file mode 100644
+index 00000000000..39dce742966
+--- /dev/null
++++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.cpp
+@@ -0,0 +1,280 @@
++/*
++ * Copyright 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "ThimsyBorderGrid.h"
++
++#include <cstdio>
++#include <vector>
++
++namespace android::renderengine::skia::pixelgrid {
++
++namespace {
++
++// Whether frame a comes after frame b, counters that wrap.
++bool after(uint32_t a, uint32_t b) {
++    return static_cast<int32_t>(a - b) > 0;
++}
++
++bool sameMultiple(const tgb_multiple& a, const tgb_multiple& b) {
++    return a.factor == b.factor && a.phase == b.phase;
++}
++
++// Whether two borders give the same grid.
++bool sameBorder(const tgb_border& a, const tgb_border& b) {
++    if (!a.valid || !b.valid) return !a.valid && !b.valid;
++    return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height &&
++            a.frame_width == b.frame_width && a.frame_height == b.frame_height &&
++            a.rotation == b.rotation && a.mirrored == b.mirrored && sameMultiple(a.mx, b.mx) &&
++            sameMultiple(a.my, b.my);
++}
++
++} // namespace
++
++AxisLock borderLock(const tgb_axis& a) {
++    AxisLock lock;
++    if (a.kind == TGB_NONE) return lock;
++    lock.locked = true;
++    lock.grid.s = a.s;
++    lock.grid.origin = a.origin;
++    lock.grid.n = a.n;
++    lock.grid.type = a.kind == TGB_BILINEAR ? GridType::Bilinear
++            : a.kind == TGB_SHARP           ? GridType::Sharp
++                                            : GridType::Plateau;
++    lock.grid.ramp = a.kind == TGB_SHARP ? a.ramp : 0.0;
++    lock.tapLo = a.tap_lo;
++    lock.tapHi = a.tap_hi;
++    return lock;
++}
++
++BorderGrids borderGrids(const tgb_border& border, const IRect& region, int imageW, int imageH) {
++    BorderGrids g;
++    if (!border.valid) return g;
++    tgb_axis ax, ay;
++    tgb_axis_of(&border, 1, region.left, region.right, imageW, &ax);
++    tgb_axis_of(&border, 0, region.top, region.bottom, imageH, &ay);
++    g.x = borderLock(ax);
++    g.y = borderLock(ay);
++    if (!g.x.locked || !g.y.locked) return {};
++    if (tgb_same_size(&border)) {
++        g.crop = g.custom = BorderCase::SameSize;
++        return g;
++    }
++    const ReconAxis rx = reconAxis(g.x, region.left, region.right);
++    const ReconAxis ry = reconAxis(g.y, region.top, region.bottom);
++    const bool tables = rx.mode == 3 || ry.mode == 3;
++    // Only a table's size depends on more than the mode, and it takes solving the axis.
++    auto taps = [](const ReconAxis& r) {
++        return r.mode == 3 ? tapCount(axisTaps(r)) : r.mode == 2 ? 2 : 1;
++    };
++    const int tapsX = taps(rx), tapsY = taps(ry);
++    auto fits = [&](bool customPreset) {
++        return tgb_fits(rx.size, ry.size, tapsX, tapsY, tables, region.width(), region.height(),
++                        customPreset)
++                ? BorderCase::Locked
++                : BorderCase::Detail;
++    };
++    // The buffer's own pixels on both axes: a crop draws no Pass B at all.
++    g.crop = screenPixels(g.x) && screenPixels(g.y) ? BorderCase::Locked : fits(false);
++    g.custom = fits(true);
++    return g;
++}
++
++FrameLocks locksOf(const GridView& view, bool customPreset) {
++    switch (view.use(customPreset)) {
++        case BorderCase::Locked:
++            return {view.grids.x, view.grids.y};
++        case BorderCase::Detail: {
++            // Until a check of the ring has confirmed the tracker's lock, the axis has none: the
++            // picture may have changed since the ring was read.
++            auto axis = [](const AxisLock& tracker, bool shown, const AxisLock& ring) {
++                if (!tracker.locked) return tracker;
++                return shown ? ring : AxisLock();
++            };
++            return {axis(view.x, view.shownX, view.grids.x), axis(view.y, view.shownY, view.grids.y)};
++        }
++        case BorderCase::None:
++        case BorderCase::SameSize:
++            break;
++    }
++    return {view.x, view.y};
++}
++
++LayerGrids::LayerGrids() {
++    tgb_init(&mReader, 0, 0);
++    mView.plan = *tgb_plan_of(&mReader);
++}
++
++// Takes a readback's generation: false when a newer one has begun.
++bool LayerGrids::begin(const LayerBuffer& b) {
++    if (mBuffer.generation == b.generation && b.generation != 0) return true;
++    if (mBuffer.generation != 0 && !after(b.generation, mBuffer.generation)) return false;
++    mBuffer = b;
++    tgb_init(&mReader, b.imageW, b.imageH);
++    mStale = true;
++    mSeen = mAsked = false;
++    mChangeX = mChangeY = Change();
++    const bool wantLines = mView.wantLines;  // as the tracker left it, until it has seen a frame
++    mView = GridView();
++    mView.generation = b.generation;
++    mView.wantLines = wantLines;
++    mView.plan = *tgb_plan_of(&mReader);
++    return true;
++}
++
++LayerGrids::Analysed LayerGrids::pushProfiles(const LayerBuffer& b, uint32_t frame,
++                                              const AxisProfile& horizontal,
++                                              const AxisProfile& vertical, int64_t timeNs) {
++    if (!begin(b) || !mView.plan.detector) return {};
++    Analysed result;
++    result.used = true;
++    if (mStale) {
++        mTracker.setTurned(b.turned);
++        mTracker.reset();
++        mStale = false;
++        result.reset = true;
++    }
++    const AxisLock x = mTracker.horizontal(), y = mTracker.vertical();
++    mTracker.push(horizontal, vertical, timeNs);
++    auto note = [&](const AxisLock& before, const AxisLock& now, Change* change) {
++        if (now.locked && !(before.locked && sameGrid(before.grid, now.grid, Tuning()))) {
++            *change = {true, frame};
++        }
++    };
++    note(x, mTracker.horizontal(), &mChangeX);
++    note(y, mTracker.vertical(), &mChangeY);
++    mView.wantLines = mTracker.wantsLines();
++    mView.x = mTracker.horizontal();
++    mView.y = mTracker.vertical();
++    update();
++    return result;
++}
++
++bool LayerGrids::pushLines(const LayerBuffer& b, uint32_t frame, bool customPreset,
++                           const tgb_plan& plan, const uint8_t* rgba, size_t rowBytes) {
++    if (!begin(b)) return false;
++    mCustom = customPreset;
++    tgb_push(&mReader, &plan, rgba, rowBytes);
++    const tgb_border& border = *tgb_border_of(&mReader);
++    if (tgb_seen(&mReader)) {
++        mSeen = true;
++        mSeenFrame = frame;
++    } else if (!border.valid) {
++        mSeen = false;
++    }
++    if (!sameBorder(border, mView.border)) {
++        mView.grids = borderGrids(border, b.region, b.imageW, b.imageH);
++    }
++    mView.border = border;
++    update();
++    return true;
++}
++
++// After either kind of readback: tells the reader what its border is used for, which decides what it
++// reads next and whether the detector runs, and publishes the result.
++void LayerGrids::update() {
++    if (mView.border.valid) {
++        const BorderCase use = mView.use(mCustom);
++        tgb_set_use(&mReader, use == BorderCase::Locked ? TGB_USE_LOCKED
++                            : use == BorderCase::Detail ? TGB_USE_DETAIL
++                                                        : TGB_USE_SAME_SIZE);
++        // The ring was read on the frame an axis locked on, or later: the lock is this picture's.
++        auto confirmed = [&](const AxisLock& lock, const Change& change) {
++            return lock.locked && mSeen && !(change.any && after(change.frame, mSeenFrame));
++        };
++        mView.shownX = confirmed(mView.x, mChangeX);
++        mView.shownY = confirmed(mView.y, mChangeY);
++        if (use == BorderCase::Detail) {
++            // Else the ring is read on the next frame, once for each change.
++            auto ask = [&](const AxisLock& lock, bool shown, const Change& change) {
++                if (!lock.locked || shown || !change.any ||
++                    (mAsked && !after(change.frame, mAskedFrame))) {
++                    return;
++                }
++                mAsked = true;
++                mAskedFrame = change.frame;
++                tgb_set_use(&mReader, TGB_USE_CHECK_NOW);
++            };
++            ask(mView.x, mView.shownX, mChangeX);
++            ask(mView.y, mView.shownY, mChangeY);
++        }
++    } else {
++        mView.shownX = mView.shownY = false;
++    }
++    mView.plan = *tgb_plan_of(&mReader);
++    if (!mView.plan.detector) {
++        // The border's grid is used: the tracker's is over, and it starts afresh if it is needed.
++        mStale = true;
++        mChangeX = mChangeY = Change();
++        mView.x = mView.y = AxisLock();
++        mView.shownX = mView.shownY = false;
++        mView.wantLines = true;
++    }
++}
++
++FramePlan planFrame(const GridView& view, const LayerBuffer& b, bool customPreset, bool readBorder,
++                    bool newFrame, int linesInFlight, bool linesLost, tgb_pace* pace) {
++    FramePlan f;
++    if (view.generation == b.generation) {
++        f.plan = view.plan;
++        const FrameLocks locks = locksOf(view, customPreset);
++        f.x = locks.x;
++        f.y = locks.y;
++    } else {
++        tgb_first_plan(b.imageW, b.imageH, &f.plan);
++    }
++    if (!readBorder) {
++        f.plan = tgb_plan{};
++        f.plan.detector = 1;
++    }
++    if (linesLost && f.plan.every == 0 && pace->serial == f.plan.serial && pace->issued > 0) {
++        tgb_not_issued(pace);
++    }
++    const int cap = f.plan.every > 0 ? kMaxLinesInFlight : 1;
++    const int due = tgb_due(pace, &f.plan, newFrame, linesInFlight < cap);
++    f.lines = (due & TGB_DUE_LINES) != 0;
++    f.detector = (due & TGB_DUE_DETECTOR) != 0;
++    return f;
++}
++
++std::string formatState(const GridView& view, bool customPreset, bool texelX, bool texelY) {
++    const FrameLocks locks = locksOf(view, customPreset);
++    std::string s = formatState(locks.x, locks.y, texelX, texelY);
++    switch (view.use(customPreset)) {
++        case BorderCase::None:
++            break;
++        case BorderCase::SameSize:
++            s += " border=same-size";
++            break;
++        case BorderCase::Detail:
++            s += " border=detail";
++            break;
++        case BorderCase::Locked:
++            s += " border=held";
++            break;
++    }
++    return s;
++}
++
++std::string formatBorder(const tgb_border& b) {
++    if (!b.valid) return std::string();
++    char buf[160];
++    std::snprintf(buf, sizeof(buf), "frame %dx%d in %dx%d at %d,%d turned %d%s, multiples %d/%d %d/%d",
++                  b.frame_width, b.frame_height, b.width, b.height, b.x, b.y, 90 * b.rotation,
++                  b.mirrored ? " mirrored" : "", b.mx.factor, b.mx.phase, b.my.factor, b.my.phase);
++    return std::string(buf);
++}
++
++} // namespace android::renderengine::skia::pixelgrid
+diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.h b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.h
+new file mode 100644
+index 00000000000..29c3eb2f4b3
+--- /dev/null
++++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid.h
+@@ -0,0 +1,153 @@
++/*
++ * Copyright 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++
++// Joins the two ways of finding a layer's native pixels: an emulator's border ring, read by
++// ThimsyGridBorder (exact, a few lines of the buffer), and the picture's own grid, found by
++// ThimsyPixelGrid's tracker from Pass A's profiles. A ring that is there wins, and the tracker and
++// Pass A stop; without one everything is as if there were no reader.
++//
++// Everything ThimsySurfaceScaler decides about the two is here, with no Android or Skia code, so the
++// host tests (ThimsyBorderGrid_test.cpp) run it. LayerGrids is the worker thread's side of one layer;
++// planFrame is the render thread's, from the last GridView the worker published.
++
++#include <cstddef>
++#include <cstdint>
++#include <string>
++
++#include "ThimsyGridBorder.h"
++#include "ThimsyPixelGrid.h"
++
++namespace android::renderengine::skia::pixelgrid {
++
++// What a known border is used for.
++enum class BorderCase : uint8_t {
++    None,      // no border, or too little of it on the screen: the detector decides
++    SameSize,  // it says nothing about the grid (tgb_same_size): the detector decides
++    // Rebuilding its grid would cost more than the detector's passes do (tgb_fits): the detector
++    // decides when an axis locks, and it then locks to the border's grid.
++    Detail,
++    Locked,    // both axes are the border's; the detector is off
++};
++
++// One axis of a border as a lock: never outside the ring, whose own pixels aren't the picture's.
++AxisLock borderLock(const tgb_axis& axis);
++
++// A border's grid on a layer's region, and what it is used for: by 4:3 and 8:7 Cropped, and by a
++// custom preset (which always draws Pass B, so the border may cost more there).
++struct BorderGrids {
++    AxisLock x, y;
++    BorderCase crop = BorderCase::None;
++    BorderCase custom = BorderCase::None;
++};
++BorderGrids borderGrids(const tgb_border& border, const IRect& region, int imageW, int imageH);
++
++// The buffer a readback was made of. A new size, region or orientation is a new generation.
++struct LayerBuffer {
++    uint32_t generation = 0;
++    int imageW = 0, imageH = 0;
++    IRect region;
++    bool turned = false;  // texel x is the game's vertical axis
++};
++
++// What the worker publishes for the render thread.
++struct GridView {
++    uint32_t generation = 0;
++    AxisLock x, y;          // the tracker's; unlocked while the detector is off
++    bool wantLines = true;  // the tracker wants Pass A's raw lines
++    tgb_plan plan{};        // the lines to read next, and whether the detector runs
++    tgb_border border{};    // valid while there is one
++    BorderGrids grids;      // its grid
++    // Detail: the tracker's lock was made on a picture that still had this border.
++    bool shownX = false, shownY = false;
++
++    BorderCase use(bool customPreset) const { return customPreset ? grids.custom : grids.crop; }
++};
++
++// The locks to draw with.
++struct FrameLocks {
++    AxisLock x, y;
++};
++FrameLocks locksOf(const GridView& view, bool customPreset);
++
++// The worker's side of one layer. Not thread-safe.
++class LayerGrids {
++public:
++    LayerGrids();
++
++    struct Analysed {
++        bool used = false;   // false: an old generation's, or late, after the detector stopped
++        bool reset = false;  // the tracker was started over before it
++    };
++    // Pass A's result. `frame` counts the generation's new game frames, for both kinds of readback.
++    Analysed pushProfiles(const LayerBuffer& buffer, uint32_t frame, const AxisProfile& horizontal,
++                          const AxisProfile& vertical, int64_t timeNs);
++    // The lines of `plan`, as tgb_push takes them. False for an old generation's.
++    bool pushLines(const LayerBuffer& buffer, uint32_t frame, bool customPreset, const tgb_plan& plan,
++                   const uint8_t* rgba, size_t rowBytes);
++
++    const GridView& view() const { return mView; }
++    const PixelGridTracker& tracker() const { return mTracker; }
++    tgb_state readerState() const { return tgb_state_of(&mReader); }
++
++private:
++    // The frame an axis's tracker lock was last made or changed on.
++    struct Change {
++        bool any = false;
++        uint32_t frame = 0;
++    };
++    bool begin(const LayerBuffer& buffer);
++    void update();
++
++    PixelGridTracker mTracker;
++    tgb_reader mReader{};
++    GridView mView;
++    LayerBuffer mBuffer;
++    bool mStale = true;    // the tracker starts over with the next profile
++    bool mCustom = false;  // the kind of shader the last lines were read for
++    bool mSeen = false;    // the border was on the lines of frame mSeenFrame
++    uint32_t mSeenFrame = 0;
++    Change mChangeX, mChangeY;
++    bool mAsked = false;   // a check of the ring was asked for, for a lock changed on mAskedFrame
++    uint32_t mAskedFrame = 0;
++};
++
++// What the render thread does for one composition of a layer that is analysed.
++struct FramePlan {
++    tgb_plan plan{};        // the lines to read, when `lines`
++    bool lines = false;
++    bool detector = false;  // run Pass A
++    AxisLock x, y;          // draw with these
++};
++
++// The line readbacks in flight at most: a repeating plan's, and one that is read once.
++constexpr int kMaxLinesInFlight = 3;
++
++// `view`: the last published. `pace`: the layer's own, zeroed when a generation starts. `readBorder`
++// false: the reader is off (a layer's switch between the two starts a new generation). `linesLost`: a
++// line readback has failed since the last call; a plan that is read once is then due again. Called
++// once per composition.
++FramePlan planFrame(const GridView& view, const LayerBuffer& buffer, bool customPreset, bool readBorder,
++                    bool newFrame, int linesInFlight, bool linesLost, tgb_pace* pace);
++
++// sys.gammaos.shader.crop.state: formatState's, then " border=held", "detail" or "same-size" while
++// there is a border.
++std::string formatState(const GridView& view, bool customPreset, bool texelX, bool texelY);
++// The border itself, for the log; empty without one.
++std::string formatBorder(const tgb_border& border);
++
++} // namespace android::renderengine::skia::pixelgrid
+diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid_test.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid_test.cpp
+new file mode 100644
+index 00000000000..b9c8108169b
+--- /dev/null
++++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyBorderGrid_test.cpp
+@@ -0,0 +1,1466 @@
++/*
++ * Copyright 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Host tests for ThimsyBorderGrid, end to end: frames as Thimsy's emulator shader draws them (the
++// ring around a picture scaled with its sharp bilinear), copied line by line as the line pass's SkSL
++// does it, read back some frames later, through the worker's side (LayerGrids) and the render thread's
++// (planFrame), planResample and Passes B and C on the CPU, against the picture the frame was made from.
++
++#include "ThimsyBorderGrid.h"
++
++#include <gtest/gtest.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <deque>
++#include <functional>
++#include <random>
++#include <set>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "ThimsyGridRecord.h"
++
++namespace android::renderengine::skia::pixelgrid {
++namespace {
++
++constexpr int64_t kFrameNs = 16'666'667;
++
++// --- Synthetic frames ----------------------------------------------------------------------------
++
++struct Image {
++    int w = 0, h = 0;
++    std::vector<uint8_t> px;  // RGBA
++    Image() = default;
++    Image(int w_, int h_) : w(w_), h(h_), px(static_cast<size_t>(w_) * h_ * 4, 0) {
++        for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
++    }
++    uint8_t* at(int x, int y) { return &px[4 * (static_cast<size_t>(y) * w + x)]; }
++    const uint8_t* at(int x, int y) const { return &px[4 * (static_cast<size_t>(y) * w + x)]; }
++};
++
++bool isRing(const uint8_t* p) {
++    return p[0] >= 1 && p[0] <= 4 && p[1] == 0 && p[2] == 1;
++}
++
++// Pixel art: rectangles and single pixels of a 16-colour palette, so edges fall on every boundary.
++// Never the ring's colours.
++Image art(int w, int h, uint32_t seed) {
++    std::mt19937 rng(seed);
++    std::uniform_int_distribution<int> level(8, 255), colour(0, 15), size(1, 12);
++    std::uniform_int_distribution<int> px(0, w - 1), py(0, h - 1);
++    uint8_t palette[16][3];
++    for (auto& c : palette) {
++        for (uint8_t& v : c) v = static_cast<uint8_t>(level(rng));
++    }
++    Image n(w, h);
++    auto put = [&](int x, int y, int c) { std::memcpy(n.at(x, y), palette[c], 3); };
++    for (int y = 0; y < h; y++) {
++        for (int x = 0; x < w; x++) put(x, y, 0);
++    }
++    for (int i = 0; i < w * h / 20; i++) {
++        const int x0 = px(rng), y0 = py(rng), x1 = x0 + size(rng), y1 = y0 + size(rng), c = colour(rng);
++        for (int y = y0; y < std::min(h, y1); y++) {
++            for (int x = x0; x < std::min(w, x1); x++) put(x, y, c);
++        }
++    }
++    for (int i = 0; i < w * h / 8; i++) put(px(rng), py(rng), colour(rng));
++    return n;
++}
++
++// Smooth 3D: no pixel of it says where the grid is.
++Image smooth(int w, int h, uint32_t seed) {
++    Image n(w, h);
++    const double a = 0.02 + 0.001 * (seed % 17), b = 0.017 + 0.001 * (seed % 13);
++    for (int y = 0; y < h; y++) {
++        for (int x = 0; x < w; x++) {
++            uint8_t* p = n.at(x, y);
++            for (int c = 0; c < 3; c++) {
++                p[c] = static_cast<uint8_t>(std::lround(130 + 60 * std::sin(a * x + c) +
++                                                        50 * std::cos(b * y + 0.5 * c + 0.01 * x)));
++            }
++        }
++    }
++    return n;
++}
++
++// The picture with every pixel drawn mx * my times, the first column and row cut to start at the
++// phase: an emulator's internal resolution.
++Image enlarged(const Image& n, int w, int h, int mx, int phx, int my, int phy) {
++    Image f(w, h);
++    for (int y = 0; y < h; y++) {
++        for (int x = 0; x < w; x++) {
++            std::memcpy(f.at(x, y), n.at(std::min(n.w - 1, (x + (mx - phx) % mx) / mx),
++                                         std::min(n.h - 1, (y + (my - phy) % my) / my)), 4);
++        }
++    }
++    return f;
++}
++
++// Where the emulator puts its picture: the shader's viewport of w * h pixels, turned clockwise by
++// quarter turns after the shader (and its rows drawn from the bottom, `mirrored`), at x, y.
++struct Placed {
++    int x = 0, y = 0, w = 0, h = 0;
++    int rotation = 0;
++    bool mirrored = false;
++    bool ring = true;
++    int width() const { return rotation & 1 ? h : w; }    // in the buffer
++    int height() const { return rotation & 1 ? w : h; }
++};
++
++// Buffer position (x, y) to the shader's own coordinates.
++void toShader(const Placed& p, double x, double y, double* u, double* v) {
++    const double a = x - p.x, b = y - p.y;
++    switch (p.rotation) {
++        case 0: *u = a; *v = b; break;
++        case 1: *u = b; *v = p.width() - a; break;
++        case 2: *u = p.width() - a; *v = p.height() - b; break;
++        default: *u = p.height() - b; *v = a; break;
++    }
++    if (p.mirrored) *v = p.h - *v;
++}
++
++struct Tap {
++    int a, b;
++    double t;
++};
++// The shader's sharp bilinear (tb_sharp, then the sampler's bilinear, clamped) at output pixel p of a
++// frame of f pixels in v.
++Tap shaderTap(int p, int f, int v) {
++    const double scale = std::max(1.0, std::floor(static_cast<double>(v) / f));
++    const double texel = (p + 0.5) / v * f, r = 0.5 - 0.5 / scale;
++    const double d = texel - std::floor(texel) - 0.5;
++    const double q = std::floor(texel) + (d - std::clamp(d, -r, r)) * scale + 0.5 - 0.5;
++    const int i = static_cast<int>(std::floor(q));
++    return {std::clamp(i, 0, f - 1), std::clamp(i + 1, 0, f - 1), q - i};
++}
++
++// Draws a frame's picture with its ring, as the shader does. The window is the image: where the
++// viewport runs past its first row or column, the ring is drawn there (unturned pictures only).
++void draw(Image& out, const Image& frame, const Placed& p) {
++    const int len = std::max(p.w, p.h);
++    std::vector<Tap> tx, ty;
++    for (int i = 0; i < p.w; i++) tx.push_back(shaderTap(i, frame.w, p.w));
++    for (int i = 0; i < p.h; i++) ty.push_back(shaderTap(i, frame.h, p.h));
++    // Digits of a line by edge and inset, encoded once.
++    struct Line {
++        int edge, inset;
++        std::vector<int> digit;
++    };
++    std::vector<Line> lines;
++    lines.reserve(8);
++    auto digit = [&](int edge, int i, int inset) {
++        for (const Line& l : lines) {
++            if (l.edge == edge && l.inset == inset) return l.digit[static_cast<size_t>(i)];
++        }
++        Line l{edge, inset, std::vector<int>(static_cast<size_t>(len), 0)};
++        const int n = edge < 2 ? p.w : p.h - 2;
++        for (int k = 0; k < n; k++) {
++            l.digit[static_cast<size_t>(k)] =
++                    tgb_encode_digit(frame.w, frame.h, p.w, p.h, edge, k, n, inset);
++        }
++        lines.push_back(l);
++        return lines.back().digit[static_cast<size_t>(i)];
++    };
++    for (int y = std::max(0, p.y); y < std::min(out.h, p.y + p.height()); y++) {
++        for (int x = std::max(0, p.x); x < std::min(out.w, p.x + p.width()); x++) {
++            double su, sv;
++            toShader(p, x + 0.5, y + 0.5, &su, &sv);
++            const int u = static_cast<int>(std::floor(su)), v = static_cast<int>(std::floor(sv));
++            uint8_t* o = out.at(x, y);
++            bool top = v == 0, bottom = v == p.h - 1, left = u == 0, right = u == p.w - 1;
++            int insetY = 0, insetX = 0;
++            if (p.rotation == 0 && !p.mirrored) {
++                if (!top && !bottom && y == 0) {
++                    top = 2 * v < p.h;
++                    bottom = !top;
++                    insetY = top ? v : p.h - 1 - v;
++                }
++                if (!left && !right && x == 0) {
++                    left = 2 * u < p.w;
++                    right = !left;
++                    insetX = left ? u : p.w - 1 - u;
++                }
++            }
++            if (p.ring && (top || bottom || left || right)) {
++                const int d = top || bottom ? digit(top ? 0 : 1, u, insetY)
++                                            : digit(left ? 2 : 3, v - 1, insetX);
++                o[0] = static_cast<uint8_t>(1 + d);
++                o[1] = 0;
++                o[2] = 1;
++                continue;
++            }
++            const Tap &a = tx[static_cast<size_t>(u)], &b = ty[static_cast<size_t>(v)];
++            for (int c = 0; c < 3; c++) {
++                const double up = frame.at(a.a, b.a)[c] * (1 - a.t) + frame.at(a.b, b.a)[c] * a.t;
++                const double low = frame.at(a.a, b.b)[c] * (1 - a.t) + frame.at(a.b, b.b)[c] * a.t;
++                o[c] = static_cast<uint8_t>(std::lround(up * (1 - b.t) + low * b.t));
++            }
++        }
++    }
++}
++
++Image shot(const Image& frame, const Placed& p, int w = 720, int h = 720) {
++    Image out(w, h);
++    draw(out, frame, p);
++    return out;
++}
++
++// --- The passes on the CPU -----------------------------------------------------------------------
++
++// The colour type of the game's buffer: how it stores a byte's value, and what a shader reads.
++enum class Stored { Rgba8, Rgba1010102, F16 };
++float readBack(uint8_t v, Stored s) {
++    const float x = static_cast<float>(v) / 255.0f;
++    switch (s) {
++        case Stored::Rgba1010102: return std::round(x * 1023.0f) / 1023.0f;
++        case Stored::F16: return halfToFloat(floatToHalf(x));
++        case Stored::Rgba8: break;
++    }
++    return x;
++}
++
++// kLinesSkSL into the line pass's RGBA8 surface: fragment (x, y) for a run whose first slot is `slot`.
++std::vector<uint8_t> copyLines(const Image& image, const tgb_plan& plan, size_t* rowBytes,
++                               Stored stored = Stored::Rgba8) {
++    const int len = std::max(image.w, image.h);
++    int rows = 0;
++    for (int r = 0; r < plan.run_count; r++) rows += plan.run[r].count;
++    *rowBytes = static_cast<size_t>(len) * 4;
++    std::vector<uint8_t> out(*rowBytes * rows, 0);
++    int slot = 0;
++    for (int r = 0; r < plan.run_count; r++) {
++        const float run[4] = {plan.run[r].columns ? 1.f : 0.f, static_cast<float>(plan.run[r].first),
++                              static_cast<float>(plan.run[r].step), static_cast<float>(slot)};
++        for (int y = slot; y < slot + plan.run[r].count; y++) {
++            for (int x = 0; x < len; x++) {
++                const float ix = std::floor(x + 0.5f), iy = std::floor(y + 0.5f);
++                const float q = run[1] + (iy - run[3]) * run[2];
++                const float ax = (run[0] > 0.5f ? q : ix) + 0.5f, ay = (run[0] > 0.5f ? ix : q) + 0.5f;
++                const uint8_t* p = image.at(std::clamp(static_cast<int>(std::floor(ax)), 0, image.w - 1),
++                                            std::clamp(static_cast<int>(std::floor(ay)), 0, image.h - 1));
++                uint8_t* o = &out[static_cast<size_t>(y) * *rowBytes + 4 * x];
++                for (int c = 0; c < 3; c++) {
++                    const float v = std::floor(readBack(p[c], stored) * 255.0f + 0.5f) / 255.0f;
++                    o[c] = static_cast<uint8_t>(std::lround(halfToFloat(floatToHalf(v)) * 255.0f));
++                }
++                o[3] = 255;
++            }
++        }
++        slot += plan.run[r].count;
++    }
++    return out;
++}
++
++struct Picture {
++    int w = 0, h = 0;
++    std::vector<double> px;  // RGB, 0 to 255
++    double* at(int x, int y) { return &px[3 * (static_cast<size_t>(y) * w + x)]; }
++    const double* at(int x, int y) const { return &px[3 * (static_cast<size_t>(y) * w + x)]; }
++};
++
++// Pass B: the native image along the texel axes. `ringTaps`: weighted reads of the ring's own pixels.
++Picture passB(const Image& image, const ReconAxis& rx, const ReconAxis& ry, long* ringTaps) {
++    const std::vector<TapRun> tx = axisTaps(rx), ty = axisTaps(ry);
++    Picture n;
++    n.w = rx.size;
++    n.h = ry.size;
++    n.px.assign(static_cast<size_t>(n.w) * n.h * 3, 0.0);
++    for (int l = 0; l < n.h; l++) {
++        for (int k = 0; k < n.w; k++) {
++            const TapRun &a = tx[static_cast<size_t>(k)], &b = ty[static_cast<size_t>(l)];
++            double v[3] = {0, 0, 0};
++            for (size_t j = 0; j < b.weight.size(); j++) {
++                for (size_t i = 0; i < a.weight.size(); i++) {
++                    const double w = a.weight[i] * b.weight[j];
++                    if (w == 0.0) continue;
++                    const uint8_t* p = image.at(a.first + static_cast<int>(i), b.first + static_cast<int>(j));
++                    *ringTaps += isRing(p);
++                    for (int c = 0; c < 3; c++) v[c] += w * p[c];
++                }
++            }
++            for (int c = 0; c < 3; c++) n.at(k, l)[c] = std::clamp(v[c], 0.0, 255.0);
++        }
++    }
++    return n;
++}
++
++template <class T>
++void bilinear(const T& image, double x, double y, double out[3]) {
++    const double cx = x - 0.5, cy = y - 0.5;
++    const int x0 = static_cast<int>(std::floor(cx)), y0 = static_cast<int>(std::floor(cy));
++    const double fx = cx - x0, fy = cy - y0;
++    auto px = [&](int i, int j) {
++        return image.at(std::clamp(i, 0, image.w - 1), std::clamp(j, 0, image.h - 1));
++    };
++    for (int c = 0; c < 3; c++) {
++        out[c] = (1 - fy) * ((1 - fx) * px(x0, y0)[c] + fx * px(x0 + 1, y0)[c]) +
++                fy * ((1 - fx) * px(x0, y0 + 1)[c] + fx * px(x0 + 1, y0 + 1)[c]);
++    }
++}
++
++// Pass C's SkSL at display position (px, py).
++void passC(const ResamplePlan& p, const Image& src, const Picture* recon, double px, double py,
++           double out[3]) {
++    double tx, ty;
++    p.displayToTexel.map(px, py, &tx, &ty);
++    if (tx < p.x.span0 || ty < p.y.span0 || tx > p.x.span1 || ty > p.y.span1) {
++        bilinear(src, std::clamp(tx, p.srcClamp.left, p.srcClamp.right),
++                 std::clamp(ty, p.srcClamp.top, p.srcClamp.bottom), out);
++        return;
++    }
++    auto coordinate = [](const ResampleAxis& a, double t) {
++        return std::clamp(sharpCoordinate((t - a.origin) / a.period, a.sharpK) + a.reconOffset,
++                          a.reconLo, a.reconHi);
++    };
++    const double u = coordinate(p.x, tx), v = coordinate(p.y, ty);
++    if (p.reconstruct) {
++        bilinear(*recon, u, v, out);
++    } else {
++        bilinear(src, u, v, out);
++    }
++}
++
++// --- The caller ----------------------------------------------------------------------------------
++
++// ThimsySurfaceScaler's two threads for one layer: a readback is answered before the composition
++// `latency` after the one that issued it.
++struct Sim {
++    LayerGrids worker;
++    GridView published;
++    LayerBuffer buffer;
++    tgb_pace pace{};
++    bool custom = false, readBorder = true;
++    Stored stored = Stored::Rgba8;
++    int latency = 2;
++    bool failLines = false;  // the line pass's readbacks fail
++    long composition = 0;
++    uint32_t frame = 0;
++    bool lost = false;
++    long passA = 0, lines = 0, bytesA = 0, bytesLines = 0, resets = 0, lateProfiles = 0;
++    struct Flight {
++        long due;
++        bool lines;
++        LayerBuffer buffer;
++        uint32_t frame;
++        bool custom;
++        tgb_plan plan;
++        std::vector<uint8_t> pixels;
++        size_t rowBytes;
++        AxisProfile x, y;
++        int64_t timeNs;
++    };
++    std::deque<Flight> flight;
++    int linesInFlight = 0;
++
++    explicit Sim(int w = 720, int h = 720) { begin(w, h, {0, 0, w, h}, false); }
++
++    void begin(int w, int h, const IRect& region, bool turned) {
++        buffer = {buffer.generation + 1, w, h, region, turned};
++        pace = tgb_pace{};
++        frame = 0;
++    }
++    void answer(const Flight& f) {
++        if (f.lines) {
++            linesInFlight--;
++            if (failLines) {
++                lost = true;
++                return;
++            }
++            worker.pushLines(f.buffer, f.frame, f.custom, f.plan, f.pixels.data(), f.rowBytes);
++        } else {
++            const LayerGrids::Analysed a = worker.pushProfiles(f.buffer, f.frame, f.x, f.y, f.timeNs);
++            resets += a.reset;
++            lateProfiles += !a.used;
++        }
++        published = worker.view();
++    }
++    FramePlan step(const Image& image, bool newFrame = true) {
++        while (!flight.empty() && flight.front().due <= composition) {
++            const Flight f = std::move(flight.front());
++            flight.pop_front();
++            answer(f);
++        }
++        if (newFrame) frame++;
++        const FramePlan plan =
++                planFrame(published, buffer, custom, readBorder, newFrame, linesInFlight, lost, &pace);
++        lost = false;
++        Flight f{composition + latency, true, buffer, frame, custom, plan.plan, {}, 0, {}, {},
++                 composition * kFrameNs};
++        if (plan.lines) {
++            f.pixels = copyLines(image, plan.plan, &f.rowBytes, stored);
++            lines++;
++            bytesLines += static_cast<long>(f.pixels.size());
++            linesInFlight++;
++            flight.push_back(f);
++        }
++        if (plan.detector) {
++            f.lines = false;
++            f.pixels.clear();
++            const IRect& r = buffer.region;
++            const int raw = published.wantLines ? kExactLines : 0;
++            computeProfiles(image.px.data(), static_cast<size_t>(image.w) * 4, r.left, r.top, r.width(),
++                            r.height(), Tuning(), &f.x, &f.y, raw);
++            passA++;
++            bytesA += 8L * std::max(r.width(), r.height()) * (4 + 2 * raw);
++            flight.push_back(f);
++        }
++        composition++;
++        return plan;
++    }
++    FramePlan steps(const std::function<Image(int)>& image, int n) {
++        FramePlan p;
++        for (int i = 0; i < n; i++) p = step(image(i));
++        return p;
++    }
++    std::string state() const { return formatState(published, custom, false, false); }
++    BorderCase use() const { return published.use(custom); }
++};
++
++const Rect kPanel{0, 0, 720, 720};
++Rect full(int w, int h) { return {0, 0, static_cast<double>(w), static_cast<double>(h)}; }
++
++// The plan of a layer drawn 1:1 over a display of the image's size, scaled by the crop's factors.
++bool planOf(const Image& image, const AxisLock& x, const AxisLock& y, double sx, double sy,
++            ResamplePlan* p) {
++    return planResample(Affine(), Affine(), full(image.w, image.h), full(image.w, image.h), sx, sy,
++                        image.w, image.h, x, y, true, true, p);
++}
++
++// The rebuilt picture against the one the frame was made from.
++struct Errors {
++    double inner = 0, edge = 0;  // the largest, over the channels; edge: the outermost native pixels
++    long ringTaps = 0;
++    int w = 0, h = 0;
++};
++Errors compare(const Image& image, const AxisLock& x, const AxisLock& y, const Image& frame,
++               const Placed& at, int margin = 1) {
++    Errors e;
++    ResamplePlan p;
++    if (!planOf(image, x, y, 10.0 / 9.0, 4.0 / 3.0, &p)) return {1e9, 1e9, 0, 0, 0};
++    const Picture n = passB(image, p.reconX, p.reconY, &e.ringTaps);
++    e.w = n.w;
++    e.h = n.h;
++    for (int l = 0; l < n.h; l++) {
++        for (int k = 0; k < n.w; k++) {
++            // The frame pixel under the rebuilt one's centre, and for a multiple any of its own.
++            double u, v;
++            toShader(at, p.reconX.origin + (k + 0.5) * p.reconX.s, p.reconY.origin + (l + 0.5) * p.reconY.s,
++                     &u, &v);
++            const int fx = static_cast<int>(std::floor(u * frame.w / at.w));
++            const int fy = static_cast<int>(std::floor(v * frame.h / at.h));
++            const uint8_t* want = frame.at(std::clamp(fx, 0, frame.w - 1), std::clamp(fy, 0, frame.h - 1));
++            const bool edge = std::min({k, l, n.w - 1 - k, n.h - 1 - l}) < margin;
++            for (int c = 0; c < 3; c++) {
++                double& worst = edge ? e.edge : e.inner;
++                worst = std::max(worst, std::abs(n.at(k, l)[c] - want[c]));
++            }
++        }
++    }
++    return e;
++}
++
++std::string text(const AxisLock& x, const AxisLock& y) {
++    return formatState(x, y, false, false);
++}
++
++bool isGrid(const AxisLock& l, int n, double s, double origin) {
++    return l.locked && l.grid.n == n && std::abs(l.grid.s - s) < 1e-9 &&
++            std::abs(l.grid.origin - origin) < 1e-9;
++}
++
++// --- The border's grid ---------------------------------------------------------------------------
++
++tgb_border border(int x, int y, int w, int h, int fw, int fh, int mx = 1, int phx = 0, int my = 1,
++                  int phy = 0) {
++    tgb_border b{};
++    b.valid = 1;
++    b.x = x;
++    b.y = y;
++    b.width = w;
++    b.height = h;
++    b.frame_width = fw;
++    b.frame_height = fh;
++    b.mx = {1, mx, phx};
++    b.my = {1, my, phy};
++    return b;
++}
++
++const IRect kRegion{0, 0, 720, 720};
++
++TEST(ThimsyBorderGrid, LocksOfABorder) {
++    // 256x240 at 720x540: sharp, the shader's prescale 2.
++    BorderGrids g = borderGrids(border(0, 90, 720, 540, 256, 240), kRegion, 720, 720);
++    EXPECT_TRUE(isGrid(g.x, 256, 2.8125, 0)) << text(g.x, g.y);
++    EXPECT_TRUE(isGrid(g.y, 240, 2.25, 90)) << text(g.x, g.y);
++    EXPECT_EQ(g.x.grid.type, GridType::Sharp);
++    EXPECT_NEAR(g.x.grid.ramp, 2.8125 / 2, 1e-12);
++    // One texel on each side is the ring's.
++    EXPECT_EQ(g.x.tapLo, 1);
++    EXPECT_EQ(g.x.tapHi, 719);
++    EXPECT_EQ(g.y.tapLo, 91);
++    EXPECT_EQ(g.y.tapHi, 629);
++    // Under 2 the shader is plain bilinear.
++    g = borderGrids(border(0, 156, 720, 408, 480, 272), kRegion, 720, 720);
++    EXPECT_EQ(g.x.grid.type, GridType::Bilinear);
++    EXPECT_TRUE(isGrid(g.x, 480, 1.5, 0));
++    // A frame larger than its viewport: the buffer's own pixels.
++    g = borderGrids(border(0, 90, 720, 540, 1280, 960), kRegion, 720, 720);
++    EXPECT_TRUE(screenPixels(g.x) && screenPixels(g.y));
++    EXPECT_TRUE(isGrid(g.y, 540, 1.0, 90));
++    // A region that doesn't start at the buffer's first texel: relative to it.
++    g = borderGrids(border(40, 90, 640, 480, 320, 240), {40, 80, 680, 600}, 720, 720);
++    EXPECT_TRUE(isGrid(g.x, 320, 2.0, 0));
++    EXPECT_TRUE(isGrid(g.y, 240, 2.0, 10));
++    EXPECT_EQ(g.y.tapLo, 11);
++    // Hardly any of it on the screen: not used.
++    g = borderGrids(border(717, 0, 720, 540, 256, 240), kRegion, 720, 720);
++    EXPECT_FALSE(g.x.locked || g.y.locked);
++    EXPECT_TRUE(g.crop == BorderCase::None && g.custom == BorderCase::None);
++    EXPECT_FALSE(borderGrids(tgb_border{}, kRegion, 720, 720).x.locked);
++}
++
++TEST(ThimsyBorderGrid, WhatABorderIsUsedFor) {
++    struct Case {
++        const char* what;
++        tgb_border b;
++        int side;
++        BorderCase crop, custom;
++    } cases[] = {
++            {"SNES", border(0, 90, 720, 540, 256, 240), 720, BorderCase::Locked, BorderCase::Locked},
++            {"GBA", border(0, 120, 720, 480, 240, 160), 720, BorderCase::Locked, BorderCase::Locked},
++            {"384x224", border(0, 90, 720, 540, 384, 224), 720, BorderCase::Locked, BorderCase::Locked},
++            {"PSP", border(0, 156, 720, 408, 480, 272), 720, BorderCase::Locked, BorderCase::Locked},
++            {"PSP, 640 wide", border(40, 178, 640, 363, 480, 272), 720, BorderCase::Detail,
++             BorderCase::Locked},
++            {"640x480 doubled", border(0, 90, 720, 540, 640, 480, 2, 0, 2, 0), 720, BorderCase::Locked,
++             BorderCase::Locked},
++            {"640x480", border(0, 90, 720, 540, 640, 480), 720, BorderCase::Detail, BorderCase::Detail},
++            {"512x448", border(0, 90, 720, 540, 512, 448), 720, BorderCase::Detail, BorderCase::Detail},
++            {"640x480 on a 1440x1080 monitor", border(0, 0, 1440, 1080, 640, 480), 1440,
++             BorderCase::Detail, BorderCase::Locked},
++            {"3D at 2x", border(0, 90, 720, 540, 1280, 960), 720, BorderCase::Locked, BorderCase::Locked},
++            {"Dolphin, scaled before the shader", border(0, 83, 720, 553, 720, 553), 720,
++             BorderCase::SameSize, BorderCase::SameSize},
++            {"the same, a multiple on one axis", border(0, 83, 720, 553, 720, 553, 2), 720,
++             BorderCase::SameSize, BorderCase::SameSize},
++            {"the same, a multiple on both", border(0, 90, 720, 540, 720, 540, 2, 0, 2, 0), 720,
++             BorderCase::Locked, BorderCase::Locked},
++    };
++    for (const Case& c : cases) {
++        const int h = c.side == 1440 ? 1080 : c.side;
++        const BorderGrids g = borderGrids(c.b, {0, 0, c.side, h}, c.side, h);
++        EXPECT_EQ(static_cast<int>(g.crop), static_cast<int>(c.crop)) << c.what;
++        EXPECT_EQ(static_cast<int>(g.custom), static_cast<int>(c.custom)) << c.what;
++    }
++}
++
++// --- From frame to native pixels -----------------------------------------------------------------
++
++struct Emulated {
++    const char* what;
++    int fw, fh;
++    Placed at;
++    double inner, edge;  // the most a rebuilt channel may be off, of 255
++    int margin = 1;      // the native pixels from the picture's edge that `edge` is for
++};
++
++void rebuilds(const Emulated& e, bool custom, Stored stored = Stored::Rgba8, int w = 720, int h = 720) {
++    std::vector<Image> frames, shots;
++    for (int i = 0; i < 4; i++) {
++        frames.push_back(art(e.fw, e.fh, 100 + static_cast<uint32_t>(i)));
++        shots.push_back(shot(frames.back(), e.at, w, h));
++    }
++    Sim s(w, h);
++    s.custom = custom;
++    s.stored = stored;
++    FramePlan p;
++    int lockedAt = -1;
++    for (int i = 0; i < 60; i++) {
++        p = s.step(shots[static_cast<size_t>(i % 4)]);
++        if (lockedAt < 0 && p.x.locked && p.y.locked && s.published.border.valid) lockedAt = i;
++    }
++    const tgb_border& b = s.published.border;
++    EXPECT_TRUE(b.valid && b.frame_width == e.fw && b.frame_height == e.fh && b.x == e.at.x &&
++                b.y == e.at.y && b.width == e.at.width() && b.height == e.at.height())
++            << e.what << ": " << formatBorder(b);
++    ASSERT_TRUE(p.x.locked && p.y.locked) << e.what << (custom ? " (custom) " : " ") << s.state();
++    EXPECT_LE(lockedAt, 20) << e.what;
++    const Errors err = compare(shots[59 % 4], p.x, p.y, frames[59 % 4], e.at, e.margin);
++    EXPECT_LE(err.inner, e.inner) << e.what << " off by " << err.inner << " " << s.state();
++    EXPECT_LE(err.edge, e.edge) << e.what << " off by " << err.edge << " " << s.state();
++    EXPECT_EQ(err.ringTaps, 0) << e.what;
++}
++
++TEST(ThimsyBorderGrid, RebuildsTheEmulatorsPicture) {
++    // Every edge pixel is exact from 1.67 texels per pixel; under it the ring hides part of the
++    // outermost ones.
++    const Emulated cases[] = {
++            {"RetroArch SNES 256x224 at 4:3", 256, 224, {0, 90, 720, 540}, 1, 1},
++            {"RetroArch PCE 256x240 at 720x593", 256, 240, {0, 64, 720, 593}, 1, 1},
++            {"Mega Drive 320x224", 320, 224, {0, 90, 720, 540}, 1, 1},
++            {"Mega Drive, integer scale", 320, 224, {40, 136, 640, 448}, 1, 1},
++            {"GBA 240x160 at 3x", 240, 160, {0, 120, 720, 480}, 1, 1},
++            {"Game Boy 160x144 at 4.5", 160, 144, {0, 36, 720, 648}, 1, 1},
++            {"NGPC 160x152", 160, 152, {0, 18, 720, 684}, 1, 1},
++            {"CPS 384x224", 384, 224, {0, 90, 720, 540}, 2, 2},
++            {"352x240", 352, 240, {0, 90, 720, 540}, 1, 1},
++            {"DS, one screen", 256, 192, {0, 90, 720, 540}, 1, 1},
++            {"small, in a corner", 96, 64, {600, 620, 96, 64}, 1, 1},
++    };
++    for (const Emulated& e : cases) {
++        if (e.fw == e.at.w) continue;  // 1:1 says nothing about the grid: SameSize
++        rebuilds(e, false);
++    }
++}
++
++TEST(ThimsyBorderGrid, RebuildsFineGridsThroughTheTables) {
++    // Under 1.5 texels per pixel the detector says when (Detail), the ring which grid. The ring covers
++    // most of the outermost native pixels there, and what is left of the texels rebuilds the next two
++    // only nearly: nothing can be exact on hard-edged art, and smooth pictures hide it.
++    const Emulated cases[] = {
++            {"PS2 512x448", 512, 448, {0, 90, 720, 540}, 3, 255, 4},
++            {"PSP 480x272 at 1.5", 480, 272, {0, 156, 720, 408}, 2, 128},
++            {"PSP, 640 wide", 480, 272, {40, 178, 640, 363}, 3, 255, 4},
++            {"640x480 at 1.125", 640, 480, {0, 90, 720, 540}, 4, 255, 5},
++    };
++    for (const Emulated& e : cases) {
++        rebuilds(e, false);
++        const Image frame = smooth(e.fw, e.fh, 7), image = shot(frame, e.at);
++        const BorderGrids g =
++                borderGrids(border(e.at.x, e.at.y, e.at.w, e.at.h, e.fw, e.fh), kRegion, 720, 720);
++        const Errors err = compare(image, g.x, g.y, frame, e.at, e.margin);
++        EXPECT_LE(err.inner, 3) << e.what;
++        EXPECT_LE(err.edge, 12) << e.what;
++        EXPECT_EQ(err.ringTaps, 0) << e.what;
++    }
++    rebuilds(cases[2], true);
++}
++
++TEST(ThimsyBorderGrid, RebuildsForACustomPresetAndFromEveryBuffer) {
++    const Emulated snes{"SNES", 256, 224, {0, 90, 720, 540}, 1, 1};
++    rebuilds(snes, true);
++    rebuilds(snes, false, Stored::Rgba1010102);
++    rebuilds(snes, false, Stored::F16);
++    rebuilds({"1080p", 320, 240, {240, 0, 1440, 1080}, 1, 1}, false, Stored::Rgba8, 1920, 1080);
++}
++
++TEST(ThimsyBorderGrid, RebuildsTurnedAndMirroredPictures) {
++    for (int r = 0; r < 4; r++) {
++        for (bool mirrored : {false, true}) {
++            Emulated e{"WonderSwan, vertical", 224, 144, {90, 20, 672, 432, r, mirrored}, 1, 1};
++            if ((r & 1) == 0) e.at.x = 24;
++            rebuilds(e, false);
++        }
++    }
++    // A tall picture turned upright: 224x320 shown 504x720.
++    rebuilds({"vertical arcade", 320, 224, {108, 0, 720, 504, 3, false}, 1, 1}, false);
++}
++
++TEST(ThimsyBorderGrid, RebuildsWhatIsOnTheScreenOfAnOverscannedPicture) {
++    // The buffer's edge cuts native pixels: one the ring leaves nothing of takes its neighbour's colour.
++    rebuilds({"past the left and right", 256, 224, {-40, 60, 800, 600}, 1, 255}, false);
++    rebuilds({"past the top and bottom", 256, 224, {0, -30, 720, 780}, 1, 255}, false);
++    rebuilds({"past every side", 320, 240, {-40, -90, 800, 900}, 1, 1}, false);
++    rebuilds({"past the right only", 320, 240, {60, 20, 800, 600}, 1, 1}, false);
++}
++
++TEST(ThimsyBorderGrid, RebuildsTheSmallerPictureInsideAFrame) {
++    // An emulator's 2x internal resolution, and one with a phase and other factors per axis.
++    struct Case {
++        int fw, fh, mx, phx, my, phy;
++        Placed at;
++    } cases[] = {{640, 480, 2, 0, 2, 0, {0, 90, 720, 540}},
++                 {640, 448, 2, 1, 1, 0, {0, 90, 720, 540}},
++                 {768, 672, 3, 0, 3, 2, {-24, 0, 768, 720}},
++                 {512, 448, 2, 0, 2, 1, {0, 90, 720, 540}}};
++    for (const Case& c : cases) {
++        std::vector<Image> frames, shots;
++        for (uint32_t i = 0; i < 5; i++) {
++            frames.push_back(enlarged(art(c.fw / c.mx + 1, c.fh / c.my + 1, 300 + i), c.fw, c.fh, c.mx,
++                                      c.phx, c.my, c.phy));
++            shots.push_back(shot(frames.back(), c.at));
++        }
++        Sim s;
++        const FramePlan p = s.steps([&](int i) { return shots[static_cast<size_t>(i % 5)]; }, 60);
++        const tgb_border& b = s.published.border;
++        const std::string what = formatBorder(b) + " " + s.state();
++        EXPECT_TRUE(b.mx.factor == c.mx && b.my.factor == c.my) << what;
++        ASSERT_TRUE(p.x.locked) << what;
++        if (c.my == 1) continue;  // 448 rows: the detector's call
++        ASSERT_TRUE(p.y.locked) << what;
++        EXPECT_LE(p.x.grid.n, (c.fw + c.mx - 1) / c.mx + 1) << what;
++        const Errors e = compare(shots[59 % 5], p.x, p.y, frames[59 % 5], c.at);
++        EXPECT_LE(e.inner, 1) << what;
++        EXPECT_EQ(e.ringTaps, 0) << what;
++    }
++}
++
++TEST(ThimsyBorderGrid, DrawsAnUpscaledPictureFromTheBufferItself) {
++    // 3D at 2x: the screen can't show the frame's pixels, so its own are the grid: no Pass B, and
++    // Pass C is the buffer with the ring's lines replaced by their neighbours'.
++    const Placed at{0, 90, 720, 540};
++    const Image frame = smooth(1280, 960, 3), image = shot(frame, at);
++    Sim s;
++    const FramePlan f = s.steps([&](int) { return image; }, 30);
++    EXPECT_STREQ(s.state().c_str(), "x=720/1.000/plateau y=540/1.000/plateau border=held");
++    ResamplePlan p;
++    ASSERT_TRUE(planOf(image, f.x, f.y, 1.0, 1.0, &p));
++    EXPECT_TRUE(p.direct);
++    EXPECT_FALSE(p.reconstruct);
++    double worst = 0;
++    for (int y = 0; y < 720; y++) {
++        for (int x = 0; x < 720; x++) {
++            double out[3];
++            passC(p, image, nullptr, x + 0.5, y + 0.5, out);
++            const bool bar = y < 90 || y >= 630;
++            const uint8_t* want = image.at(bar ? x : std::clamp(x, 1, 718), bar ? y : std::clamp(y, 91, 628));
++            for (int c = 0; c < 3; c++) worst = std::max(worst, std::abs(out[c] - want[c]));
++        }
++    }
++    EXPECT_LE(worst, 1e-6);
++    // Enlarged by the crop, it is sharp bilinear on the buffer's pixels, and still without the ring.
++    ASSERT_TRUE(planOf(image, f.x, f.y, 10.0 / 9.0, 4.0 / 3.0, &p));
++    EXPECT_NEAR(p.x.sharpK, 10.0 / 9.0, 1e-9);
++    for (int y = 0; y < 720; y++) {
++        double out[3];
++        passC(p, image, nullptr, 360.5, y + 0.5, out);
++        EXPECT_GT(out[0] + out[1] + out[2], 60) << y;
++    }
++    // A custom preset runs on the picture alone, through Pass B.
++    s.custom = true;
++    const FramePlan c = s.steps([&](int) { return image; }, 5);
++    ASSERT_TRUE(planOf(image, c.x, c.y, 1.0, 1.0, &p));
++    NativeView view;
++    ASSERT_TRUE(planNative(p, Affine(), &view));
++    EXPECT_TRUE(view.nativeW == 720 && view.nativeH == 540 && view.outW == 720 && view.outH == 540);
++    EXPECT_EQ(p.reconX.mode, 1);
++    EXPECT_LE(compare(image, c.x, c.y, image, {0, 0, 720, 720}).inner, 1e-9);
++}
++
++TEST(ThimsyBorderGrid, OneAxisOfTheScreensOwnPixels) {
++    // 256 wide and 960 tall in 540 rows: rebuilt across, copied down.
++    const Placed at{0, 90, 720, 540};
++    const Image image = shot(art(256, 960, 9), at);
++    const BorderGrids g = borderGrids(border(0, 90, 720, 540, 256, 960), kRegion, 720, 720);
++    ResamplePlan p;
++    ASSERT_TRUE(planOf(image, g.x, g.y, 1.0, 1.0, &p));
++    EXPECT_TRUE(p.reconstruct);
++    EXPECT_FALSE(p.direct);
++    EXPECT_EQ(p.reconY.mode, 1);
++    EXPECT_EQ(p.reconY.size, 540);
++    long ring = 0;
++    const Picture n = passB(image, p.reconX, p.reconY, &ring);
++    EXPECT_EQ(ring, 0);
++    for (int l = 1; l < 539; l++) EXPECT_EQ(n.at(100, l)[0], image.at(282, 90 + l)[0]) << l;
++}
++
++TEST(ThimsyBorderGrid, TheDrawnPictureIsTheNativeOneResampled) {
++    // Pass C's output for 8:7 Cropped against sharp bilinear straight from the emulator's frame.
++    const Placed at{0, 90, 720, 540};
++    const Image frame = art(256, 224, 5), image = shot(frame, at);
++    const BorderGrids g = borderGrids(border(0, 90, 720, 540, 256, 224), kRegion, 720, 720);
++    ResamplePlan p;
++    ASSERT_TRUE(planOf(image, g.x, g.y, 10.0 / 9.0, 4.0 / 3.0, &p));
++    long ring = 0;
++    const Picture n = passB(image, p.reconX, p.reconY, &ring);
++    double worst = 0;
++    for (int y = 0; y < 720; y++) {
++        for (int x = 0; x < 720; x++) {
++            double got[3], want[3];
++            passC(p, image, &n, x + 0.5, y + 0.5, got);
++            // The display shows buffer position 360 + (x - 360) / scale.
++            const double bx = 360 + (x + 0.5 - 360) * 0.9, by = 360 + (y + 0.5 - 360) * 0.75;
++            const double kx = 720.0 / 256 / 0.9, ky = 540.0 / 224 / 0.75;
++            bilinear(frame, sharpCoordinate(bx * 256 / 720, kx), sharpCoordinate((by - 90) * 224 / 540, ky),
++                     want);
++            for (int c = 0; c < 3; c++) worst = std::max(worst, std::abs(got[c] - want[c]));
++        }
++    }
++    EXPECT_LE(worst, 1.01);
++}
++
++TEST(ThimsyBorderGrid, ACustomPresetSeesATurnedPictureUpright) {
++    // The game's rows run down the buffer (turned a quarter clockwise by the emulator), and the layer
++    // turns the buffer back: the preset's source is the emulator's frame, pixel for pixel.
++    const Placed at{90, 0, 720, 540, 1, false};
++    const Image frame = art(320, 240, 21), image = shot(frame, at);
++    Sim s;
++    s.custom = true;
++    const FramePlan f = s.steps([&](int) { return image; }, 30);
++    Affine layerToTexel;  // layer (x, y) is texel (720 - y, x)
++    layerToTexel = {0, -1, 720, 1, 0, 0};
++    ResamplePlan p;
++    ASSERT_TRUE(planResample(layerToTexel, Affine(), kPanel, kPanel, 1.0, 1.0, 720, 720, f.x, f.y, true,
++                             true, &p));
++    NativeView v;
++    ASSERT_TRUE(planNative(p, layerToTexel, &v));
++    EXPECT_TRUE(v.uprightW == 320 && v.uprightH == 240) << v.uprightW << "x" << v.uprightH;
++    EXPECT_TRUE(v.outW == 720 && v.outH == 540) << v.outW << "x" << v.outH;
++    long ring = 0;
++    const Picture n = passB(image, p.reconX, p.reconY, &ring);
++    double worst = 0;
++    for (int y = 0; y < 240; y++) {
++        for (int x = 0; x < 320; x++) {
++            double nx, ny;
++            v.uprightToNative.map(x + 0.5, y + 0.5, &nx, &ny);
++            const double* got = n.at(static_cast<int>(nx), static_cast<int>(ny));
++            for (int c = 0; c < 3; c++) worst = std::max(worst, std::abs(got[c] - frame.at(x, y)[c]));
++        }
++    }
++    EXPECT_LE(worst, 1);
++    EXPECT_EQ(ring, 0);
++}
++
++// --- Over time -----------------------------------------------------------------------------------
++
++// Pictures that differ, taken in turn.
++std::vector<Image> shotsOf(int fw, int fh, const Placed& at, uint32_t seed, int n = 4) {
++    std::vector<Image> v;
++    for (int i = 0; i < n; i++) v.push_back(shot(art(fw, fh, seed + static_cast<uint32_t>(i)), at));
++    return v;
++}
++
++std::function<Image(int)> cycle(const std::vector<Image>& v) {
++    return [&v](int i) { return v[static_cast<size_t>(i) % v.size()]; };
++}
++
++// Whether locks are the grid of a frame of fw * fh at `at`; an unlocked axis isn't wrong.
++bool rightOrNone(const FramePlan& p, int fw, int fh, const Placed& at) {
++    const BorderGrids g = borderGrids(border(at.x, at.y, at.w, at.h, fw, fh), kRegion, 720, 720);
++    auto axis = [](const AxisLock& got, const AxisLock& want) {
++        return !got.locked || (got.grid.n == want.grid.n && std::abs(got.grid.s - want.grid.s) < 1e-3 &&
++                               std::abs(got.grid.origin - want.grid.origin) < 0.2);
++    };
++    return axis(p.x, g.x) && axis(p.y, g.y);
++}
++
++TEST(ThimsyBorderGrid, AHeldBorderStopsTheDetector) {
++    const std::vector<Image> v = shotsOf(256, 224, {0, 90, 720, 540}, 40);
++    Sim s;
++    s.steps(cycle(v), 60);
++    EXPECT_STREQ(s.state().c_str(), "x=256/2.812/sharp(1.406) y=224/2.411/sharp(1.205) border=held");
++    const long passA = s.passA, lines = s.lines, bytes = s.bytesLines;
++    s.steps(cycle(v), 290);
++    EXPECT_EQ(s.passA, passA);  // Pass A never ran
++    EXPECT_EQ(s.lines - lines, 290);
++    // Four lines a frame, and the multiple's 20 now and then; Pass A read 23,040 bytes or 115,200.
++    EXPECT_LE((s.bytesLines - bytes) / 290, 18000);
++    EXPECT_LE(s.lateProfiles, 3);
++}
++
++TEST(ThimsyBorderGrid, WithoutARingTheDetectorIsAsItWas) {
++    // The tracker's locks frame by frame against a tracker that never heard of borders: a game that
++    // locks, one that doesn't, a change of picture and a paused stretch.
++    Placed at{0, 90, 720, 540};
++    at.ring = false;
++    Placed other{40, 120, 640, 480};
++    other.ring = false;
++    const std::vector<Image> a = shotsOf(320, 240, at, 50), b = shotsOf(256, 224, other, 60);
++    std::vector<Image> c;
++    for (uint32_t i = 0; i < 4; i++) c.push_back(shot(smooth(640, 480, i), at));
++    PixelGridTracker plain;
++    bool wantLines = true;
++    Sim s;
++    s.latency = 0;
++    long frames = 0;
++    int locked = 0;
++    auto run = [&](const std::vector<Image>& v, int n) {
++        for (int i = 0; i < n; i++) {
++            const Image& image = v[static_cast<size_t>(i) % v.size()];
++            const int64_t now = s.composition * kFrameNs;
++            s.step(image);
++            AxisProfile x, y;
++            computeProfiles(image.px.data(), 720 * 4, 0, 0, 720, 720, Tuning(), &x, &y,
++                            wantLines ? kExactLines : 0);
++            plain.push(x, y, now);
++            wantLines = plain.wantsLines();
++            frames++;
++            // With no latency the answer is in at the next composition: deliver it now.
++            while (!s.flight.empty()) {
++                const Sim::Flight f = std::move(s.flight.front());
++                s.flight.pop_front();
++                s.answer(f);
++            }
++            const FrameLocks l = locksOf(s.published, false);
++            locked += l.x.locked;
++            EXPECT_TRUE(l.x == plain.horizontal() && l.y == plain.vertical())
++                    << "frame " << frames << ": " << s.state();
++            EXPECT_EQ(s.published.wantLines, wantLines) << "frame " << frames;
++        }
++    };
++    run(a, 40);
++    run(c, 40);
++    run(b, 40);
++    run(a, 160);
++    EXPECT_GT(locked, 200);
++    EXPECT_EQ(s.passA, frames);  // on every frame, as before
++    // The search: five probes at the start, every 8th frame until frame 64, then every 32nd, 6 lines.
++    EXPECT_LE(s.lines, 5 + 8 + (frames - 64) / 32 + 1);
++    EXPECT_LE(s.bytesLines, s.lines * 6 * 720 * 4);
++    EXPECT_EQ(s.resets, 1);
++}
++
++TEST(ThimsyBorderGrid, SwitchedOffNothingOfItRuns) {
++    const std::vector<Image> v = shotsOf(256, 224, {0, 90, 720, 540}, 70);
++    Sim s;
++    s.readBorder = false;
++    s.steps(cycle(v), 40);
++    EXPECT_EQ(s.lines, 0);
++    EXPECT_EQ(s.passA, 40);
++    EXPECT_FALSE(s.published.border.valid);
++    EXPECT_EQ(s.state().find("border"), std::string::npos);
++    // Switched on: a new generation, and the border.
++    s.readBorder = true;
++    s.begin(720, 720, kRegion, false);
++    const FramePlan p = s.steps(cycle(v), 30);
++    EXPECT_TRUE(isGrid(p.x, 256, 2.8125, 0)) << s.state();
++}
++
++TEST(ThimsyBorderGrid, OverlaysOverPartOfTheRingChangeNothing) {
++    const Placed at{0, 90, 720, 540};
++    std::vector<Image> v = shotsOf(256, 224, at, 80);
++    Sim s;
++    const FramePlan before = s.steps(cycle(v), 40);
++    ASSERT_TRUE(before.x.locked && before.y.locked);
++    // On-screen controls over both sides and the bottom, then a menu over all but one stretch of the
++    // top: neither the grid nor the detector moves.
++    for (int covered : {0, 1}) {
++        std::vector<Image> o = v;
++        for (Image& image : o) {
++            for (int y = 85; y < 640; y++) {
++                for (int x = 0; x < 720; x++) {
++                    const bool keep = covered == 0 ? x > 60 && x < 660 && y < 600
++                                                   : (x > 100 && x < 220 && y < 100) || (x > 60 && y > 200 && y < 600);
++                    if (!keep) std::memset(image.at(x, y), 180, 3);
++                }
++            }
++        }
++        const long passA = s.passA;
++        for (int i = 0; i < 40; i++) {
++            const FramePlan p = s.step(o[static_cast<size_t>(i % 4)]);
++            EXPECT_TRUE(p.x == before.x && p.y == before.y) << covered << " frame " << i << " " << s.state();
++        }
++        EXPECT_EQ(s.passA, passA) << covered;
++    }
++}
++
++TEST(ThimsyBorderGrid, AVanishedRingGivesTheDetectorBack) {
++    // The shader is switched off: the old grid is gone within the readback and three frames, the
++    // detector starts over and finds the picture's own.
++    const Placed at{0, 90, 720, 540};
++    Placed bare{40, 120, 640, 480};
++    bare.ring = false;
++    const std::vector<Image> v = shotsOf(256, 224, at, 90), w = shotsOf(320, 240, bare, 95);
++    Sim s;
++    s.steps(cycle(v), 40);
++    EXPECT_EQ(static_cast<int>(s.use()), static_cast<int>(BorderCase::Locked));
++    const long resets = s.resets;
++    int old = 0, found = -1;
++    for (int i = 0; i < 60; i++) {
++        const FramePlan p = s.step(w[static_cast<size_t>(i % 4)]);
++        const bool stale = p.x.locked && p.x.grid.n == 256;
++        if (stale) old = i + 1;
++        if (!stale && found < 0 && p.x.locked && p.y.locked) found = i;
++        if (!stale) {
++            EXPECT_TRUE(!p.x.locked || p.x.grid.n == 320) << i << " " << s.state();
++        }
++    }
++    EXPECT_LE(old, 6);
++    EXPECT_GE(found, 0) << s.state();
++    EXPECT_LE(found, 20);
++    EXPECT_EQ(s.resets, resets + 1);
++    EXPECT_EQ(s.state().find("border"), std::string::npos) << s.state();
++    // And back on: recalled within 8 frames and the readback.
++    int back = -1;
++    for (int i = 0; i < 30 && back < 0; i++) {
++        const FramePlan p = s.step(v[static_cast<size_t>(i % 4)]);
++        if (isGrid(p.x, 256, 2.8125, 0)) back = i;
++    }
++    EXPECT_GE(back, 0);
++    EXPECT_LE(back, 14);
++}
++
++TEST(ThimsyBorderGrid, AMenuOverTheWholeRingComesAndGoes) {
++    const std::vector<Image> v = shotsOf(256, 224, {0, 90, 720, 540}, 100);
++    Image menu(720, 720);
++    std::mt19937 rng(1);
++    for (int y = 0; y < 720; y++) {
++        for (int x = 0; x < 720; x++) {
++            const uint8_t c = y % 24 < 16 && rng() % 3 == 0 ? 255 : 40;
++            std::memset(menu.at(x, y), c, 3);
++        }
++    }
++    Sim s;
++    s.steps(cycle(v), 40);
++    s.steps([&](int) { return menu; }, 50);
++    EXPECT_FALSE(s.published.border.valid);
++    int back = -1;
++    for (int i = 0; i < 30 && back < 0; i++) {
++        const FramePlan p = s.step(v[static_cast<size_t>(i % 4)]);
++        if (isGrid(p.x, 256, 2.8125, 0) && isGrid(p.y, 224, 540.0 / 224, 90)) back = i;
++    }
++    EXPECT_GE(back, 0);
++    EXPECT_LE(back, 14);
++}
++
++TEST(ThimsyBorderGrid, NewFrameSizesAndAspectsAreFollowed) {
++    struct Change {
++        const char* what;
++        int fw, fh;
++        Placed at;
++        int most;  // frames the old grid may stay, the readback's two included
++    } changes[] = {
++            {"320x224 in the same viewport", 320, 224, {0, 90, 720, 540}, 4},
++            {"8:7 at the same height", 320, 224, {51, 90, 617, 540}, 8},
++            {"integer scale", 320, 224, {40, 136, 640, 448}, 8},
++            {"full screen", 320, 224, {0, 0, 720, 720}, 8},
++            {"another game", 240, 160, {0, 120, 720, 480}, 8},
++    };
++    Sim s;
++    int fw = 256, fh = 224;
++    Placed at{0, 90, 720, 540};
++    s.steps(cycle(shotsOf(fw, fh, at, 110)), 40);
++    uint32_t seed = 120;
++    for (const Change& c : changes) {
++        const std::vector<Image> v = shotsOf(c.fw, c.fh, c.at, seed += 10);
++        int settled = 0;
++        FramePlan p;
++        for (int i = 0; i < 60; i++) {
++            p = s.step(v[static_cast<size_t>(i % 4)]);
++            if (!rightOrNone(p, c.fw, c.fh, c.at)) settled = i + 1;
++        }
++        EXPECT_LE(settled, c.most) << c.what;
++        const BorderGrids g =
++                borderGrids(border(c.at.x, c.at.y, c.at.w, c.at.h, c.fw, c.fh), kRegion, 720, 720);
++        EXPECT_TRUE(p.x == g.x && p.y == g.y) << c.what << ": " << s.state();
++    }
++}
++
++TEST(ThimsyBorderGrid, APausedGameKeepsItsGrid) {
++    const std::vector<Image> v = shotsOf(256, 224, {0, 90, 720, 540}, 170);
++    Sim s;
++    const FramePlan before = s.steps(cycle(v), 40);
++    const long lines = s.lines, passA = s.passA;
++    for (int i = 0; i < 500; i++) {
++        const FramePlan p = s.step(v[3], false);
++        EXPECT_TRUE(p.x == before.x && p.y == before.y);
++    }
++    EXPECT_EQ(s.lines, lines);
++    EXPECT_EQ(s.passA, passA);
++}
++
++// --- The detail case -----------------------------------------------------------------------------
++
++TEST(ThimsyBorderGrid, SmoothPicturesAreDrawnAsBefore) {
++    // 640x480 at 1.125 with nothing sharp in it: the detector locks nothing, so nothing is rebuilt.
++    const Placed at{0, 90, 720, 540};
++    std::vector<Image> v;
++    for (uint32_t i = 0; i < 4; i++) v.push_back(shot(smooth(640, 480, i), at));
++    Sim s;
++    const FramePlan p = s.steps(cycle(v), 60);
++    EXPECT_EQ(static_cast<int>(s.use()), static_cast<int>(BorderCase::Detail)) << s.state();
++    EXPECT_FALSE(p.x.locked || p.y.locked) << s.state();
++    EXPECT_NE(s.state().find(" border=detail"), std::string::npos) << s.state();
++    const long lines = s.lines, passA = s.passA;
++    s.steps(cycle(v), 80);
++    EXPECT_EQ(s.passA - passA, 80);
++    EXPECT_LE(s.lines - lines, 14);  // every 8th frame, and a measurement now and then
++}
++
++TEST(ThimsyBorderGrid, TheDetectorsLockTakesTheRingsGrid) {
++    const Placed at{0, 90, 720, 540};
++    const std::vector<Image> v = shotsOf(512, 448, at, 180);
++    Sim s;
++    const FramePlan p = s.steps(cycle(v), 60);
++    ASSERT_TRUE(p.x.locked && p.y.locked) << s.state();
++    EXPECT_TRUE(isGrid(p.x, 512, 720.0 / 512, 0)) << s.state();
++    EXPECT_TRUE(isGrid(p.y, 448, 540.0 / 448, 90)) << s.state();
++    EXPECT_EQ(p.y.tapLo, 91);
++}
++
++TEST(ThimsyBorderGrid, ANewLockWaitsForTheRingToBeSeenAgain) {
++    // The ring is read every 8th frame here: a lock the detector makes on a new picture in between must
++    // never bring the old ring's grid. At every offset from the last check, and both ways round.
++    const Placed wide{0, 90, 720, 540}, tall{60, 90, 600, 540};
++    const std::vector<Image> a = shotsOf(512, 448, wide, 190), b = shotsOf(512, 448, tall, 195);
++    for (int offset = 0; offset < 9; offset++) {
++        Sim s;
++        s.steps(cycle(a), 50 + offset);
++        FramePlan p;
++        int settled = 0;
++        for (int i = 0; i < 50; i++) {
++            p = s.step(b[static_cast<size_t>(i % 4)]);
++            const bool lockedOld = p.x.locked && std::abs(p.x.grid.s - 720.0 / 512) < 1e-6;
++            if (lockedOld) settled = i + 1;
++        }
++        // Until the detector drops its lock (two frames that contradict it) and the readback.
++        EXPECT_LE(settled, 8) << offset;
++        EXPECT_TRUE(isGrid(p.x, 512, 600.0 / 512, 60)) << offset << ": " << s.state();
++    }
++}
++
++// Pass A's profile pair of an image.
++std::pair<AxisProfile, AxisProfile> profilesOf(const Image& image) {
++    AxisProfile x, y;
++    computeProfiles(image.px.data(), static_cast<size_t>(image.w) * 4, 0, 0, image.w, image.h, Tuning(), &x,
++                    &y);
++    return {x, y};
++}
++
++TEST(ThimsyBorderGrid, LocksAreConfirmedByARingReadOnTheirFrameOrLater) {
++    // The gate itself, readback by readback.
++    const Placed at{0, 90, 720, 540};
++    const Image image = shot(art(512, 448, 200), at);
++    const LayerBuffer buffer{1, 720, 720, kRegion, false};
++    LayerGrids g;
++    auto ring = [&](uint32_t frame) {
++        size_t bytes = 0;
++        const tgb_plan plan = g.view().plan;
++        const std::vector<uint8_t> px = copyLines(image, plan, &bytes);
++        EXPECT_TRUE(g.pushLines(buffer, frame, false, plan, px.data(), bytes));
++    };
++    uint32_t frame = 1;
++    while (!g.view().border.valid && frame < 40) ring(frame++);
++    // The multiple is measured on every frame at first; let it settle.
++    for (int i = 0; i < 10; i++) ring(frame++);
++    ASSERT_EQ(static_cast<int>(g.view().use(false)), static_cast<int>(BorderCase::Detail));
++    const uint32_t checked = frame - 1;
++    const auto [x, y] = profilesOf(image);
++    const uint32_t serial = g.view().plan.serial;
++    int i = 0;
++    // Another picture each time to the tracker: a colour's shift is enough.
++    while (!(g.view().x.locked && g.view().y.locked) && i < 12) {
++        const auto [px, py] = profilesOf(shot(art(512, 448, 201 + static_cast<uint32_t>(i)), at));
++        g.pushProfiles(buffer, checked + 1 + static_cast<uint32_t>(i), px, py, i * kFrameNs);
++        i++;
++    }
++    ASSERT_TRUE(g.view().x.locked && g.view().y.locked);
++    // Locked, but the ring was last read before: nothing is shown, and a check is asked for at once.
++    EXPECT_FALSE(locksOf(g.view(), false).x.locked);
++    EXPECT_NE(g.view().plan.serial, serial);
++    EXPECT_EQ(g.view().plan.wait, 0);
++    // An answer from before the lock proves nothing.
++    ring(checked);
++    EXPECT_FALSE(locksOf(g.view(), false).x.locked);
++    ring(checked + static_cast<uint32_t>(i) + 1);
++    EXPECT_TRUE(isGrid(locksOf(g.view(), false).x, 512, 720.0 / 512, 0));
++    EXPECT_TRUE(isGrid(locksOf(g.view(), false).y, 448, 540.0 / 448, 90));
++}
++
++TEST(ThimsyBorderGrid, SameSizeFramesAreTheDetectors) {
++    // Dolphin with its own resampling: the ring says 720x553 in 720x553, the picture is 320x240.
++    const Placed inner{0, 0, 720, 553}, at{0, 83, 720, 553};
++    Placed bare = inner;
++    bare.ring = false;
++    std::vector<Image> v;
++    for (uint32_t i = 0; i < 4; i++) v.push_back(shot(shot(art(320, 240, 210 + i), bare, 720, 553), at));
++    Sim s;
++    const FramePlan p = s.steps(cycle(v), 60);
++    EXPECT_TRUE(s.published.border.valid);
++    EXPECT_EQ(static_cast<int>(s.use()), static_cast<int>(BorderCase::SameSize));
++    EXPECT_NE(s.state().find(" border=same-size"), std::string::npos) << s.state();
++    EXPECT_TRUE(p.x.locked && p.x.grid.n == 320 && p.x.tapHi == 0) << s.state();
++    EXPECT_TRUE(p.y.locked && p.y.grid.n == 240) << s.state();
++    EXPECT_EQ(s.passA, 60);
++}
++
++TEST(ThimsyBorderGrid, TheOtherKindOfShaderHasItsOwnCase) {
++    // PSP 640 wide: a crop leaves it to the detector, a custom preset locks it. Switching between them
++    // brings the detector, or stops it, with the first lines read for the new kind.
++    const std::vector<Image> v = shotsOf(480, 272, {40, 178, 640, 363}, 220);
++    Sim s;
++    s.steps(cycle(v), 40);
++    EXPECT_EQ(static_cast<int>(s.use()), static_cast<int>(BorderCase::Detail)) << s.state();
++    s.custom = true;
++    FramePlan p = s.steps(cycle(v), 1);
++    EXPECT_TRUE(isGrid(p.x, 480, 640.0 / 480, 40));  // at once: the border is known
++    s.steps(cycle(v), 12);
++    const long passA = s.passA;
++    s.steps(cycle(v), 20);
++    EXPECT_EQ(s.passA, passA);
++    s.custom = false;
++    for (int i = 0; i < 40; i++) {
++        p = s.step(v[static_cast<size_t>(i % 4)]);
++        EXPECT_TRUE(!p.x.locked || isGrid(p.x, 480, 640.0 / 480, 40)) << i << " " << s.state();
++    }
++    EXPECT_GT(s.passA, passA + 30);
++}
++
++// --- Between the threads -------------------------------------------------------------------------
++
++TEST(ThimsyBorderGrid, LateAndOldReadbacksAreDropped) {
++    const Placed at{0, 90, 720, 540};
++    const Image image = shot(art(256, 224, 230), at);
++    const auto [x, y] = profilesOf(image);
++    const LayerBuffer first{1, 720, 720, kRegion, false}, second{2, 720, 720, {0, 0, 720, 700}, false};
++    LayerGrids g;
++    EXPECT_TRUE(g.view().plan.detector);
++    EXPECT_TRUE(g.pushProfiles(first, 1, x, y, 0).reset);
++    EXPECT_FALSE(g.pushProfiles(first, 2, x, y, kFrameNs).reset);
++    // The worker keeps the newest job of each kind, so a new buffer's lines can come before the old
++    // one's profiles: the old ones say nothing, and don't bring the old generation back.
++    size_t bytes = 0;
++    tgb_plan plan;
++    tgb_first_plan(720, 720, &plan);
++    std::vector<uint8_t> px = copyLines(image, plan, &bytes);
++    EXPECT_TRUE(g.pushLines(second, 1, false, plan, px.data(), bytes));
++    EXPECT_EQ(g.view().generation, 2u);
++    EXPECT_FALSE(g.pushProfiles(first, 3, x, y, 2 * kFrameNs).used);
++    EXPECT_FALSE(g.pushLines(first, 3, false, plan, px.data(), bytes));
++    EXPECT_EQ(g.view().generation, 2u);
++    EXPECT_FALSE(g.view().x.locked || g.view().y.locked);
++    EXPECT_TRUE(g.pushProfiles(second, 1, x, y, 3 * kFrameNs).reset);
++    // Pass A results that arrive once the border is used are late; the next one after it starts over.
++    for (uint32_t i = 2; i < 40 && g.view().plan.detector; i++) {
++        plan = g.view().plan;
++        px = copyLines(image, plan, &bytes);
++        g.pushLines(second, i, false, plan, px.data(), bytes);
++    }
++    ASSERT_TRUE(g.view().plan.detector == 0);
++    EXPECT_FALSE(g.pushProfiles(second, 40, x, y, 40 * kFrameNs).used);
++    const std::vector<uint8_t> none(px.size() * 8, 77);
++    for (uint32_t i = 41; i < 50 && !g.view().plan.detector; i++) {
++        plan = g.view().plan;
++        g.pushLines(second, i, false, plan, none.data(), bytes);
++    }
++    EXPECT_TRUE(g.view().border.valid);  // still in use
++    EXPECT_TRUE(g.view().wantLines);
++    const LayerGrids::Analysed a = g.pushProfiles(second, 50, x, y, 50 * kFrameNs);
++    EXPECT_TRUE(a.used && a.reset);
++}
++
++TEST(ThimsyBorderGrid, TheRenderThreadsPlan) {
++    const LayerBuffer buffer{7, 720, 720, kRegion, false};
++    GridView view;
++    view.generation = 6;  // an old buffer's: its locks and plan aren't this one's
++    view.x.locked = true;
++    view.x.grid = {2.25, 0.0, 320, GridType::Bilinear};
++    view.plan.detector = 0;
++    tgb_pace pace{};
++    FramePlan f = planFrame(view, buffer, false, true, true, 0, false, &pace);
++    EXPECT_FALSE(f.x.locked);
++    EXPECT_TRUE(f.detector && f.lines);
++    EXPECT_EQ(f.plan.serial, 1u);
++    // A composition without a new frame runs nothing.
++    f = planFrame(view, buffer, false, true, false, 0, false, &pace);
++    EXPECT_FALSE(f.detector || f.lines);
++    // The reader off: the detector on every new frame, never a line.
++    f = planFrame(view, buffer, false, false, true, 0, false, &pace);
++    EXPECT_TRUE(f.detector && !f.lines);
++    // This buffer's: the plan and the locks as published.
++    view.generation = 7;
++    view.plan = tgb_plan{};
++    view.plan.serial = 9;
++    view.plan.run_count = 1;
++    view.plan.run[0] = {0, 5, 1, 1, TGB_RING};
++    view.plan.every = 1;
++    pace = tgb_pace{};
++    f = planFrame(view, buffer, false, true, true, kMaxLinesInFlight - 1, false, &pace);
++    EXPECT_TRUE(f.lines && !f.detector && f.x.locked);
++    EXPECT_FALSE(planFrame(view, buffer, false, true, true, kMaxLinesInFlight, false, &pace).lines);
++    // A plan that is read once waits for what is in flight, is issued once, and again when it failed.
++    view.plan.serial = 10;
++    view.plan.every = 0;
++    EXPECT_FALSE(planFrame(view, buffer, false, true, true, 1, false, &pace).lines);
++    EXPECT_TRUE(planFrame(view, buffer, false, true, true, 0, false, &pace).lines);
++    for (int i = 0; i < 40; i++) {
++        EXPECT_FALSE(planFrame(view, buffer, false, true, true, 0, false, &pace).lines);
++    }
++    int again = 0;
++    bool lost = true;
++    while (!planFrame(view, buffer, false, true, true, 0, lost, &pace).lines && again < 100) {
++        again++;
++        lost = false;
++    }
++    EXPECT_EQ(again, 31);
++}
++
++TEST(ThimsyBorderGrid, FailedReadbacksLeaveTheDetectorAlone) {
++    Placed at{0, 90, 720, 540};
++    const std::vector<Image> v = shotsOf(320, 240, at, 240);
++    Sim s;
++    s.failLines = true;
++    s.steps(cycle(v), 50);
++    EXPECT_EQ(s.passA, 50);
++    EXPECT_LE(s.lines, 3);
++    EXPECT_FALSE(s.published.border.valid);
++    s.failLines = false;
++    const FramePlan p = s.steps(cycle(v), 80);
++    EXPECT_TRUE(isGrid(p.x, 320, 2.25, 0)) << s.state();
++}
++
++// --- The detector's locks ------------------------------------------------------------------------
++
++TEST(ThimsyBorderGrid, TheRingsTapsAreItsOwn) {
++    // A lock without tap limits samples the region, as the tracker's always did.
++    AxisLock l;
++    l.locked = true;
++    l.grid = {1.40625, 0.0, 512, GridType::Bilinear};
++    ReconAxis r = reconAxis(l, 10, 730);
++    EXPECT_TRUE(r.lo == 10 && r.hi == 730);
++    AxisLock ring = l;
++    ring.tapLo = 1;
++    ring.tapHi = 719;
++    EXPECT_TRUE(ring != l);
++    r = reconAxis(ring, 10, 730);
++    EXPECT_TRUE(r.lo == 11 && r.hi == 729 && r.origin == 10.0);
++    // An unlocked axis keeps the region, and two unlocked ones are the same whatever they hold.
++    ring.locked = l.locked = false;
++    EXPECT_TRUE(ring == l);
++    EXPECT_EQ(reconAxis(ring, 10, 730).lo, 10);
++    // A plateau of one texel per pixel without the ring's limits isn't the border's.
++    l.locked = true;
++    l.grid = {1.0, 0.0, 720, GridType::Plateau};
++    EXPECT_FALSE(screenPixels(l));
++}
++
++TEST(ThimsyBorderGrid, TapGains) {
++    auto gain = [](const TapRun& t) {
++        double g = 0;
++        for (double w : t.weight) g += std::abs(w);
++        return g;
++    };
++    // Grids the detector can lock start and end within 0.35 of a pixel of the region: no pixel's
++    // weights come near the limit, so their tables are what they were.
++    double most = 0;
++    for (int n = 481; n <= 654; n += 3) {
++        for (double shift : {-0.35, -0.2, 0.0, 0.2, 0.35}) {
++            const double s = 720.0 / n;
++            AxisLock l;
++            l.locked = true;
++            l.grid = {s, shift * s, n, GridType::Bilinear};
++            for (const TapRun& t : axisTaps(reconAxis(l, 0, 720))) most = std::max(most, gain(t));
++        }
++    }
++    EXPECT_LT(most, 4.2);
++    // A border's outermost pixel, all but hidden by the ring, takes the nearest texel over noise.
++    double ring = 0;
++    for (int n = 481; n <= 654; n++) {
++        const BorderGrids g = borderGrids(border(0, 90, 720, 540, n, 224), kRegion, 720, 720);
++        for (const TapRun& t : axisTaps(reconAxis(g.x, 0, 720))) {
++            ring = std::max(ring, gain(t));
++            EXPECT_GE(t.first, 1);
++            EXPECT_LE(t.first + static_cast<int>(t.weight.size()), 719);
++        }
++    }
++    EXPECT_LE(ring, 6.0);
++}
++
++// --- Reports -------------------------------------------------------------------------------------
++
++TEST(ThimsyBorderGrid, StateStrings) {
++    GridView view;
++    EXPECT_STREQ(formatState(view, false, true, false).c_str(), "x=texel y=unlocked");
++    view.border = border(0, 90, 720, 540, 256, 240);
++    view.grids = borderGrids(view.border, kRegion, 720, 720);
++    EXPECT_STREQ(formatState(view, false, false, false).c_str(),
++                 "x=256/2.812/sharp(1.406) y=240/2.250/sharp(1.125) border=held");
++    EXPECT_STREQ(formatBorder(view.border).c_str(),
++                 "frame 256x240 in 720x540 at 0,90 turned 0, multiples 1/0 1/0");
++    EXPECT_TRUE(formatBorder(tgb_border{}).empty());
++    view.grids.crop = BorderCase::Detail;
++    view.y.bob = true;
++    EXPECT_STREQ(formatState(view, false, false, false).c_str(), "x=unlocked y=unlocked(bob) border=detail");
++    // A property's value holds 91 characters: the longest the tracker's lock and the ring's can be.
++    view.grids.crop = BorderCase::SameSize;
++    view.x.locked = view.y.locked = true;
++    view.x.grid = {17.875, 0, 4096, GridType::Sharp, 17.875, true};
++    view.y.grid = view.x.grid;
++    EXPECT_LT(formatState(view, false, false, false).size(), 92u) << formatState(view, false, false, false);
++}
++
++TEST(ThimsyBorderGrid, RecordingsHoldBothReadbacks) {
++    // The host's temporary folder, or the device's.
++    const char* tmp = std::getenv("TMPDIR");
++    const std::string folder = tmp && *tmp ? tmp : access("/data/local/tmp", W_OK) == 0 ? "/data/local/tmp" : "/tmp";
++    const std::string path = folder + "/thimsy_border_" + std::to_string(getpid()) + ".tgr";
++    const Image image = shot(art(256, 224, 250), {0, 90, 720, 540});
++    const LayerBuffer buffer{3, 720, 720, {0, 10, 720, 700}, true};
++    LayerGrids g;
++    record::Writer w;
++    ASSERT_TRUE(w.open(path, 5));
++    std::vector<record::Lines> written;
++    for (uint32_t i = 1; i <= 12; i++) {
++        record::Lines l;
++        l.timeNs = i * kFrameNs;
++        l.buffer = buffer;
++        l.frame = i;
++        l.custom = true;
++        l.plan = g.view().plan;
++        size_t bytes = 0;
++        l.pixels = copyLines(image, l.plan, &bytes);
++        l.rowBytes = static_cast<uint32_t>(bytes);
++        g.pushLines(buffer, i, true, l.plan, l.pixels.data(), bytes);
++        l.state = g.readerState();
++        l.border = g.view().border;
++        written.push_back(l);
++        EXPECT_TRUE(w.write(l));
++        if (i % 4 == 0) {
++            record::Frame f;
++            f.timeNs = l.timeNs;
++            f.pixels.assign(100, static_cast<uint8_t>(i));
++            EXPECT_TRUE(w.write(f));
++        }
++    }
++    w.close();
++    EXPECT_TRUE(written.back().border.valid);
++    // Replayed, the lines give the same borders.
++    std::FILE* fp = std::fopen(path.c_str(), "rb");
++    ASSERT_TRUE(fp != nullptr);
++    record::Reader r(fp);
++    int32_t layer = 0;
++    uint32_t version = 0;
++    EXPECT_TRUE(r.readHeader(&layer, &version) && layer == 5 && version == 1);
++    LayerGrids again;
++    record::Frame f;
++    record::Lines l;
++    size_t n = 0;
++    int frames = 0;
++    for (;;) {
++        const record::Reader::Kind kind = r.next(&f, &l);
++        if (kind == record::Reader::Kind::End) break;
++        if (kind == record::Reader::Kind::Frame) {
++            frames++;
++            continue;
++        }
++        ASSERT_TRUE(n < written.size());
++        const record::Lines& want = written[n++];
++        EXPECT_TRUE(l.frame == want.frame && l.custom && l.buffer.turned && l.pixels == want.pixels &&
++                    l.buffer.region == buffer.region && l.plan.serial == want.plan.serial);
++        again.pushLines(l.buffer, l.frame, l.custom, l.plan, l.pixels.data(), l.rowBytes);
++        EXPECT_EQ(formatBorder(again.view().border), formatBorder(l.border));
++        EXPECT_EQ(static_cast<int>(again.readerState()), static_cast<int>(want.state));
++    }
++    EXPECT_EQ(n, written.size());
++    EXPECT_EQ(frames, 3);
++    // A reader that only wants Pass A's frames skips them.
++    std::fseek(fp, 16, SEEK_SET);
++    frames = 0;
++    while (r.readFrame(&f)) frames++;
++    EXPECT_EQ(frames, 3);
++    std::fclose(fp);
++    std::remove(path.c_str());
++}
++
++}  // namespace
++}  // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder.c b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder.c
 new file mode 100644
-index 00000000000..5bc08589919
+index 00000000000..43d6d04986f
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder.c
-@@ -0,0 +1,1327 @@
+@@ -0,0 +1,1343 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -301187,6 +303162,17 @@ index 00000000000..5bc08589919
 +    READ_SURE,
 +} read_result;
 +
++// Whether a viewport shows at least a quarter of itself each way. A picture hardly on the buffer is not
++// one being played, and it is what a single line of the ring gives when it is read the wrong way round:
++// the picture on the line's other side, off the buffer but for the pixels next to it. That reading wins
++// only if those pixels hold copies of the line (a picture stretched after the shader), which the shader
++// itself never draws; it is refused, not swapped for the other one.
++static int shows_enough(const line_set* in, const tgb_border* b) {
++    const int32_t across = min_i(b->x + b->width, in->width) - max_i(b->x, 0);
++    const int32_t down = min_i(b->y + b->height, in->height) - max_i(b->y, 0);
++    return 4 * across >= b->width && 4 * down >= b->height;
++}
++
 +// The placement most tiles allow. Between placements the votes can't tell apart (tiles on one line
 +// allow two), the one that explains a whole tile's worth more of the ring wins; closer than that,
 +// they're tied (marked in is_tied).
@@ -301216,6 +303202,7 @@ index 00000000000..5bc08589919
 +    for (int32_t k = 0; k < votes->places; k++) {
 +        if (k != *winner && votes->votes[k] - votes->pair[*winner][k] >= 2) return READ_NOTHING;
 +    }
++    if (!shows_enough(in, &votes->at[*winner].border)) return READ_NOTHING;
 +    return most >= 2 ? READ_SURE : READ_SINGLE;
 +}
 +
@@ -301808,6 +303795,7 @@ index 00000000000..5bc08589919
 +    const tgb_multiple mx = r->lost.mx, my = r->lost.my;
 +    r->border = *b;
 +    r->lost.valid = r->pending.valid = 0;
++    r->seen = 1;
 +    r->misses = r->reads = r->failed = 0;
 +    memset(r->tried, 0, sizeof(r->tried));
 +    r->state = TGB_HELD;
@@ -301857,6 +303845,7 @@ index 00000000000..5bc08589919
 +const tgb_border* tgb_border_of(const tgb_reader* r) { return &r->border; }
 +const tgb_plan* tgb_plan_of(const tgb_reader* r) { return &r->plan; }
 +tgb_state tgb_state_of(const tgb_reader* r) { return r->state; }
++int tgb_seen(const tgb_reader* r) { return r->border.valid && r->seen; }
 +
 +static read_result read_all(const line_set* in, ballot* votes, int32_t* winner,
 +                            int32_t is_tied[TGB_MAX_PLACES]) {
@@ -301896,6 +303885,7 @@ index 00000000000..5bc08589919
 +    }
 +    if (seen) {
 +        r->state = TGB_HELD;
++        r->seen = 1;
 +        r->misses = 0;
 +        r->pending.valid = 0;
 +        measure(r, in);
@@ -301986,6 +303976,7 @@ index 00000000000..5bc08589919
 +    line_set in;
 +    const uint32_t serial = r->plan.serial;
 +    const tgb_border before = r->border;
++    r->seen = 0;
 +    if (!serial || !plan || !rgba || !plan->serial || !plan_fits(plan, r->width, r->height)) return 0;
 +    in.plan = plan;
 +    in.rgba = rgba;
@@ -302103,10 +304094,10 @@ index 00000000000..5bc08589919
 +}
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder.h b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder.h
 new file mode 100644
-index 00000000000..03b2b26e47d
+index 00000000000..dc80f04a628
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder.h
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,216 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -302240,6 +304231,7 @@ index 00000000000..03b2b26e47d
 +    tgb_border border;
 +    tgb_border lost;                        // the last border dropped: its lines are looked at again
 +    tgb_border pending;                     // seen from a single tile, waiting for a second sighting
++    int32_t seen;                           // the last push showed the border held
 +    int32_t misses, reads, failed;
 +    int32_t probes, phase, frames;          // this search: plans made, the next phase, frames passed
 +    int32_t since, turn, scan;              // measuring: checks since the last one, the scan line held
@@ -302264,6 +304256,9 @@ index 00000000000..03b2b26e47d
 +const tgb_border* tgb_border_of(const tgb_reader* r); // valid in TGB_HELD, and in TGB_LOST
 +const tgb_plan* tgb_plan_of(const tgb_reader* r);
 +tgb_state tgb_state_of(const tgb_reader* r);
++// Whether the last push showed the ring of the border held (one read from it included). An answer to an
++// older plan, without that ring's lines, shows nothing and leaves the state as it was.
++int tgb_seen(const tgb_reader* r);
 +
 +// Sets the plan's detector flag and how often the ring is checked. A new border starts as
 +// TGB_USE_SAME_SIZE or TGB_USE_LOCKED. Returns 1 when the plan changed.
@@ -302321,10 +304316,10 @@ index 00000000000..03b2b26e47d
 +#endif
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder_test.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder_test.cpp
 new file mode 100644
-index 00000000000..e9df1fd9f49
+index 00000000000..2e0160a7d2c
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridBorder_test.cpp
-@@ -0,0 +1,1751 @@
+@@ -0,0 +1,1815 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -302482,10 +304477,9 @@ index 00000000000..e9df1fd9f49
 +                continue;
 +            }
 +            if (pic.coarse) {
-+                // Never a copy of the ring's own column: the shader draws each line once. A picture with
-+                // copies of a ring line beside it, and its other lines hidden or cut off, can be read as a
-+                // mirrored ring that ends there (seeds 30000635 and 30010273 without this check).
-+                if (x > 0 && px > 1 && (px & 7) && digitOf(p - 4) < 0) {
++                // Beside a ring line this copies it, which the shader never does: harder than what it
++                // draws (ALineBesideItsCopiesIsNotReadTheWrongWayRound).
++                if (x > 0 && px > 1 && (px & 7)) {
 +                    std::memcpy(p, p - 4, 4);
 +                } else {
 +                    float c[3];
@@ -303048,6 +305042,80 @@ index 00000000000..e9df1fd9f49
 +        s.steps(f, 60);
 +        EXPECT_FALSE(s.border().valid && !t.ok) << t.what << ": " << s.text();
 +    }
++}
++
++// What was drawn, against what is reported.
++struct Truth {
++    int x, y, w, h, fw, fh;
++    bool odd;
++};
++
++bool isTruth(const tgb_border& b, const Truth& t) {
++    return b.x == t.x && b.y == t.y && b.width == t.w && b.height == t.h && b.frame_width == t.fw &&
++            b.frame_height == t.fh && ((b.rotation & 1) == 1) == t.odd;
++}
++
++TEST(ThimsyGridBorder, ALineBesideItsCopiesIsNotReadTheWrongWayRound) {
++    // A picture running past the window has its ring in the window's first column, saying how far in it
++    // is. Turned and mirrored after the shader, with that line alone left and copies of it beside it (as
++    // a picture stretched after the shader has them), the copy that far in reads as the edge of a
++    // picture on the line's other side, off the buffer. Whichever side and however many copies: the
++    // picture that is there, or none.
++    Pic coarse;
++    coarse.coarse = true;
++    for (int inset = 0; inset <= 5; inset++) {
++        for (int copies = 0; copies <= 6; copies += 2) {
++            Frame f = bordered(-inset, 0, 720 + 2 * inset, 720, 256, 224, 3, 720, 720, coarse);
++            hide(f, [](int x, int) { return x == 0; });
++            for (int y = 0; y < 720; y++) {
++                for (int c = 1; c <= copies; c++) std::memcpy(f.at(c, y), f.at(0, y), 4);
++            }
++            for (int way = 0; way < 8; way++) {
++                if (way == 4) f = mirrored(f, false);
++                Truth t = {-inset, 0, 720 + 2 * inset, 720, 256, 224, false};
++                if (way & 1) t = {0, -inset, 720, 720 + 2 * inset, 256, 224, true};
++                Sim s(720, 720);
++                for (int k = 0; k < 40; k++) {
++                    s.step(f);
++                    EXPECT_TRUE(!s.border().valid || isTruth(s.border(), t))
++                            << "inset " << inset << " copies " << copies << " way " << way << ": " << s.text();
++                }
++                f = turnedBuffer(f);
++            }
++        }
++    }
++}
++
++TEST(ThimsyGridBorder, APictureHardlyOnTheScreenIsNone) {
++    // A quarter of the viewport each way is the least; under it no picture is being played there.
++    Pic coarse;
++    coarse.coarse = true;
++    EXPECT_TRUE(holding(bordered(540, 90, 720, 540, 256, 224, 1, 720, 720, coarse)).is(540, 90, 720, 540, 256, 224));
++    EXPECT_TRUE(holding(bordered(-540, 90, 720, 540, 256, 224, 1, 720, 720, coarse)).is(-540, 90, 720, 540, 256, 224));
++    for (int x : {541, 700, -541, -700}) {
++        Sim s(720, 720);
++        s.steps(bordered(x, 90, 720, 540, 256, 224, 1, 720, 720, coarse), 60);
++        EXPECT_FALSE(s.border().valid) << x << ": " << s.text();
++    }
++}
++
++TEST(ThimsyGridBorder, SeenTellsWhetherTheLastReadShowedTheRing) {
++    const Frame f = bordered(0, 90, 720, 540, 256, 224);
++    Frame bare = f;
++    hideAll(bare);
++    Sim s(720, 720);
++    s.step(f);
++    EXPECT_FALSE(tgb_seen(&s.r));
++    s = holding(f);
++    EXPECT_TRUE(tgb_seen(&s.r));
++    tgb_plan plan = *tgb_plan_of(&s.r);
++    const size_t bytes = 4 * 720;
++    // A miss keeps the border, but it wasn't seen.
++    tgb_push(&s.r, &plan, cut(bare, plan).data(), bytes);
++    EXPECT_TRUE(s.border().valid && !tgb_seen(&s.r));
++    plan = *tgb_plan_of(&s.r);
++    tgb_push(&s.r, &plan, cut(f, plan).data(), bytes);
++    EXPECT_TRUE(s.border().valid && tgb_seen(&s.r));
 +}
 +
 +TEST(ThimsyGridBorder, SingleTileNeedsASecondSighting) {
@@ -303714,7 +305782,7 @@ index 00000000000..e9df1fd9f49
 +    // A viewport zoomed far past the buffer can hold a frame of more pixels than a buffer has.
 +    Pic coarse;
 +    coarse.coarse = true;
-+    Sim s = holding(bordered(-4000, -4000, 9000, 9000, 8000, 4096, 1, 720, 720, coarse));
++    Sim s = holding(bordered(-4000, -4000, 9000, 9000, 8000, 4096, 1, 2400, 2400, coarse));
 +    EXPECT_TRUE(s.is(-4000, -4000, 9000, 9000, 8000, 4096)) << s.text();
 +    EXPECT_TRUE(!s.r.meter[0].eligible && s.r.meter[1].eligible) << s.text();
 +}
@@ -303928,11 +305996,6 @@ index 00000000000..e9df1fd9f49
 +
 +// --- Fuzz ----------------------------------------------------------------------------------------
 +
-+struct Truth {
-+    int x, y, w, h, fw, fh;
-+    bool odd;
-+};
-+
 +// A random ring, turned, mirrored and damaged at random.
 +Frame fuzzFrame(uint64_t seed, Truth* t, int* kind) {
 +    std::mt19937_64 rng(seed);
@@ -304029,10 +306092,6 @@ index 00000000000..e9df1fd9f49
 +    return f;
 +}
 +
-+bool isTruth(const tgb_border& b, const Truth& t) {
-+    return b.x == t.x && b.y == t.y && b.width == t.w && b.height == t.h && b.frame_width == t.fw &&
-+            b.frame_height == t.fh && ((b.rotation & 1) == 1) == t.odd;
-+}
 +
 +TEST(ThimsyGridBorder, Fuzz) {
 +    // A border reported is the one that was drawn, always; reporting none is allowed.
@@ -304078,10 +306137,10 @@ index 00000000000..e9df1fd9f49
 +}  // namespace
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyGridRecord.h b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridRecord.h
 new file mode 100644
-index 00000000000..79050369411
+index 00000000000..1949f6eb1d2
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyGridRecord.h
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,373 @@
 +#pragma once
 +
 +// A recording of what the pixel-grid worker sees, frame by frame, for replaying a device session on
@@ -304103,6 +306162,14 @@ index 00000000000..79050369411
 +//          this frame, as for a new buffer; the rest 0), u32 pixel bytes, the pixels,
 +//          then the horizontal and the vertical lock: u8 locked, u8 bob, u8 type, u8 smooth,
 +//          i32 n, f64 s, f64 origin, f64 ramp.
++//   lines: "BRD1", u32 bytes that follow: a readback of the line pass, for the border's reader
++//          (ThimsyGridBorder). i64 timeNs, u32 generation, i32 image width, i32 image height, the
++//          region (i32 left, top, right, bottom), u8 turned, u8 custom preset, u16 0, u32 the
++//          generation's new frame, the plan (u32 serial, i32 run_count, every, wait, still, detector,
++//          then run_count runs: i32 columns, first, step, count, role), u32 rowBytes, u32 pixel bytes,
++//          the pixels, i32 the reader's state after it, then its border (i32 valid, x, y, width,
++//          height, frame_width, frame_height, rotation, mirrored, mx and my as decided, factor, phase).
++//          Pass A doesn't run while a border's grid is used, so a recording has either kind alone or both.
 +// A reader skips a record with another tag by its byte count. A recording switched on while the
 +// layer was already analysed starts with a tracker that has history; its replay can only match from
 +// the first frame with the reset flag on.
@@ -304113,6 +306180,7 @@ index 00000000000..79050369411
 +#include <string>
 +#include <vector>
 +
++#include "ThimsyBorderGrid.h"
 +#include "ThimsyPixelGrid.h"
 +
 +namespace android::renderengine::skia::pixelgrid::record {
@@ -304138,6 +306206,19 @@ index 00000000000..79050369411
 +    AxisLock x, y;
 +};
 +
++// One readback of the line pass, and the border the reader had after it.
++struct Lines {
++    int64_t timeNs = 0;
++    LayerBuffer buffer;
++    uint32_t frame = 0;
++    bool custom = false;
++    tgb_plan plan{};
++    uint32_t rowBytes = 0;
++    std::vector<uint8_t> pixels;
++    tgb_state state = TGB_SEARCH;
++    tgb_border border{};  // tiles and conflicting aren't recorded
++};
++
 +namespace detail {
 +
 +class Out {
@@ -304158,6 +306239,13 @@ index 00000000000..79050369411
 +        f64(l.grid.s);
 +        f64(l.grid.origin);
 +        f64(l.grid.ramp);
++    }
++    void border(const tgb_border& b) {
++        for (int32_t v : {b.valid, b.x, b.y, b.width, b.height, b.frame_width, b.frame_height,
++                          b.rotation, b.mirrored, b.mx.decided, b.mx.factor, b.mx.phase,
++                          b.my.decided, b.my.factor, b.my.phase}) {
++            i32(v);
++        }
 +    }
 +    const std::vector<uint8_t>& data() const { return mData; }
 +
@@ -304196,6 +306284,15 @@ index 00000000000..79050369411
 +        l.grid.origin = f64();
 +        l.grid.ramp = f64();
 +        return l;
++    }
++    tgb_border border() {
++        tgb_border b{};
++        for (int32_t* v : {&b.valid, &b.x, &b.y, &b.width, &b.height, &b.frame_width,
++                           &b.frame_height, &b.rotation, &b.mirrored, &b.mx.decided, &b.mx.factor,
++                           &b.mx.phase, &b.my.decided, &b.my.factor, &b.my.phase}) {
++            *v = i32();
++        }
++        return b;
 +    }
 +
 +private:
@@ -304253,12 +306350,38 @@ index 00000000000..79050369411
 +        detail::Out after;
 +        after.lock(f.x);
 +        after.lock(f.y);
-+        detail::Out head;
-+        head.bytes("FRM1", 4);
-+        head.u32(static_cast<uint32_t>(before.data().size() + f.pixels.size() +
-+                                       after.data().size()));
-+        return put(head.data()) && put(before.data()) && put(f.pixels.data(), f.pixels.size()) &&
-+                put(after.data());
++        return record("FRM1", before, f.pixels, after);
++    }
++
++    bool write(const Lines& l) {
++        if (!mFile || full()) return false;
++        const LayerBuffer& b = l.buffer;
++        detail::Out before;
++        before.i64(l.timeNs);
++        before.u32(b.generation);
++        for (int32_t v : {b.imageW, b.imageH, b.region.left, b.region.top, b.region.right,
++                          b.region.bottom}) {
++            before.i32(v);
++        }
++        before.u8(b.turned ? 1 : 0);
++        before.u8(l.custom ? 1 : 0);
++        before.u16(0);
++        before.u32(l.frame);
++        before.u32(l.plan.serial);
++        for (int32_t v : {l.plan.run_count, l.plan.every, l.plan.wait, l.plan.still,
++                          l.plan.detector}) {
++            before.i32(v);
++        }
++        for (int r = 0; r < l.plan.run_count; r++) {
++            const tgb_run& run = l.plan.run[r];
++            for (int32_t v : {run.columns, run.first, run.step, run.count, run.role}) before.i32(v);
++        }
++        before.u32(l.rowBytes);
++        before.u32(static_cast<uint32_t>(l.pixels.size()));
++        detail::Out after;
++        after.i32(l.state);
++        after.border(l.border);
++        return record("BRD1", before, l.pixels, after);
 +    }
 +
 +    void close() {
@@ -304267,6 +306390,14 @@ index 00000000000..79050369411
 +    }
 +
 +private:
++    bool record(const char* tag, const detail::Out& before, const std::vector<uint8_t>& pixels,
++                const detail::Out& after) {
++        detail::Out head;
++        head.bytes(tag, 4);
++        head.u32(static_cast<uint32_t>(before.data().size() + pixels.size() + after.data().size()));
++        return put(head.data()) && put(before.data()) && put(pixels.data(), pixels.size()) &&
++                put(after.data());
++    }
 +    bool put(const std::vector<uint8_t>& d) { return put(d.data(), d.size()); }
 +    bool put(const void* p, size_t n) {
 +        if (n > 0 && std::fwrite(p, 1, n, mFile) != n) {
@@ -304281,7 +306412,7 @@ index 00000000000..79050369411
 +};
 +
 +// Reads a recording. readHeader first, then readFrame until it returns false (the end, or a
-+// truncated last record, which is dropped).
++// truncated last record, which is dropped), or next, for the line pass's readbacks too.
 +class Reader {
 +public:
 +    explicit Reader(std::FILE* f) : mFile(f) {}
@@ -304299,15 +306430,29 @@ index 00000000000..79050369411
 +
 +    bool readFrame(Frame* f) {
 +        for (;;) {
++            const Kind kind = next(f, nullptr);
++            if (kind != Kind::Lines) return kind == Kind::Frame;
++        }
++    }
++
++    enum class Kind { End, Frame, Lines };
++    // The next record, into f or l (either may be null: its fields are then not read).
++    Kind next(Frame* f, Lines* l) {
++        for (;;) {
 +            uint8_t h[8];
-+            if (std::fread(h, 1, sizeof(h), mFile) != sizeof(h)) return false;
++            if (std::fread(h, 1, sizeof(h), mFile) != sizeof(h)) return Kind::End;
 +            uint32_t n = 0;
 +            std::memcpy(&n, h + 4, 4);
-+            if (n > kMaxRecordBytes) return false;
++            if (n > kMaxRecordBytes) return Kind::End;
 +            std::vector<uint8_t> body(n);
-+            if (n > 0 && std::fread(body.data(), 1, n, mFile) != n) return false;
-+            if (std::memcmp(h, "FRM1", 4) != 0) continue;  // a record this reader doesn't know
++            if (n > 0 && std::fread(body.data(), 1, n, mFile) != n) return Kind::End;
 +            detail::In in(body.data(), body.size());
++            if (std::memcmp(h, "BRD1", 4) == 0) {
++                if (l && !readLines(in, l)) return Kind::End;
++                return Kind::Lines;
++            }
++            if (std::memcmp(h, "FRM1", 4) != 0) continue;  // a record this reader doesn't know
++            if (!f) return Kind::Frame;
 +            f->timeNs = in.i64();
 +            f->generation = in.u32();
 +            f->width = in.i32();
@@ -304318,24 +306463,63 @@ index 00000000000..79050369411
 +            f->unpacked = in.u8() != 0;
 +            f->reset = (in.u16() & 1) != 0;
 +            const uint32_t pixelBytes = in.u32();
-+            if (!in.ok() || !in.bytes(f->pixels, pixelBytes)) return false;
++            if (!in.ok() || !in.bytes(f->pixels, pixelBytes)) return Kind::End;
 +            f->x = in.lock();
 +            f->y = in.lock();
-+            return in.ok();
++            return in.ok() ? Kind::Frame : Kind::End;
 +        }
 +    }
 +
 +private:
++    static bool readLines(detail::In& in, Lines* l) {
++        LayerBuffer& b = l->buffer;
++        l->timeNs = in.i64();
++        b.generation = in.u32();
++        for (int* v : {&b.imageW, &b.imageH, &b.region.left, &b.region.top, &b.region.right,
++                       &b.region.bottom}) {
++            *v = in.i32();
++        }
++        b.turned = in.u8() != 0;
++        l->custom = in.u8() != 0;
++        in.u16();
++        l->frame = in.u32();
++        l->plan = tgb_plan{};
++        l->plan.serial = in.u32();
++        for (int32_t* v : {&l->plan.run_count, &l->plan.every, &l->plan.wait, &l->plan.still,
++                           &l->plan.detector}) {
++            *v = in.i32();
++        }
++        if (l->plan.run_count < 0 || l->plan.run_count > TGB_MAX_RUNS) return false;
++        int64_t lines = 0;
++        for (int r = 0; r < l->plan.run_count; r++) {
++            tgb_run& run = l->plan.run[r];
++            for (int32_t* v : {&run.columns, &run.first, &run.step, &run.count, &run.role}) {
++                *v = in.i32();
++            }
++            if (run.count < 0 || run.count > TGB_MAX_LINES) return false;
++            lines += run.count;
++        }
++        l->rowBytes = in.u32();
++        const uint32_t pixelBytes = in.u32();
++        if (!in.ok() || !in.bytes(l->pixels, pixelBytes)) return false;
++        // What the reader will read has to be there.
++        const int64_t row = 4 * static_cast<int64_t>(b.imageW > b.imageH ? b.imageW : b.imageH);
++        if (l->rowBytes < row || lines * l->rowBytes > static_cast<int64_t>(pixelBytes)) return false;
++        l->state = static_cast<tgb_state>(in.i32());
++        l->border = in.border();
++        return in.ok();
++    }
++
 +    std::FILE* mFile;
 +};
 +
 +}  // namespace android::renderengine::skia::pixelgrid::record
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
 new file mode 100644
-index 00000000000..c34d0ee0c59
+index 00000000000..1c58ed628b2
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.cpp
-@@ -0,0 +1,3060 @@
+@@ -0,0 +1,3088 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -306284,7 +308468,7 @@ index 00000000000..c34d0ee0c59
 +    if (!locked) return true;
 +    return grid.n == o.grid.n && grid.type == o.grid.type && grid.s == o.grid.s &&
 +            grid.origin == o.grid.origin && grid.ramp == o.grid.ramp &&
-+            grid.smooth == o.grid.smooth;
++            grid.smooth == o.grid.smooth && tapLo == o.tapLo && tapHi == o.tapHi;
 +}
 +
 +namespace {
@@ -306950,6 +309134,10 @@ index 00000000000..c34d0ee0c59
 +}
 +
 +constexpr double kExactTaps = 1e-6;
++// Weights whose sizes add up to more than this turn a rounding step into as many: a pixel at a
++// border's edge, which the ring left out of the texels all but hides, would become noise. The
++// tracker's locks stay under 4.1.
++constexpr double kMaxTapGain = 6.0;
 +
 +} // namespace
 +
@@ -306987,7 +309175,16 @@ index 00000000000..c34d0ee0c59
 +        run.weight = {1.0};
 +        return run;
 +    }
-+    for (double& v : run.weight) v /= sum;
++    double gain = 0.0;
++    for (double& v : run.weight) {
++        v /= sum;
++        gain += std::abs(v);
++    }
++    if (gain > kMaxTapGain) {
++        run.first = std::clamp(c, lo, hi - 1);
++        run.weight = {1.0};
++        return run;
++    }
 +    if (exactOut) *exactOut = bestOff <= kExactTaps;
 +    return run;
 +}
@@ -307137,10 +309334,19 @@ index 00000000000..c34d0ee0c59
 +        r.type = g.type;
 +        r.ramp = g.ramp;
 +        r.smooth = g.smooth;
++        if (lock.tapHi > lock.tapLo) {
++            r.lo = lo + lock.tapLo;
++            r.hi = lo + lock.tapHi;
++        }
 +    } else {
 +        r.size = hi - lo;
 +    }
 +    return r;
++}
++
++bool screenPixels(const AxisLock& lock) {
++    return lock.locked && lock.tapHi > lock.tapLo && lock.grid.type == GridType::Plateau &&
++            lock.grid.s == 1.0;
 +}
 +
 +std::vector<TapRun> axisTaps(const ReconAxis& r) {
@@ -307291,10 +309497,16 @@ index 00000000000..c34d0ee0c59
 +    };
 +    axis(lockX, perPxX, enlargeX, p.region.left, p.region.right, &p.x, &p.reconX);
 +    axis(lockY, perPxY, enlargeY, p.region.top, p.region.bottom, &p.y, &p.reconY);
-+    p.reconstruct = p.x.locked || p.y.locked;
++    p.direct = p.x.locked && p.y.locked && screenPixels(lockX) && screenPixels(lockY);
++    p.reconstruct = !p.direct && (p.x.locked || p.y.locked);
 +    for (auto [a, r, lo, hi] : {std::tuple{&p.x, &p.reconX, p.region.left, p.region.right},
 +                                std::tuple{&p.y, &p.reconY, p.region.top, p.region.bottom}}) {
-+        if (a->locked) {
++        if (p.direct) {
++            // From position within the grid back to the buffer's own texels.
++            a->reconOffset = a->origin;
++            a->reconLo = r->lo + 0.5;
++            a->reconHi = r->hi - 0.5;
++        } else if (a->locked) {
 +            a->reconLo = 0.5;
 +            a->reconHi = r->size - 0.5;
 +        } else if (p.reconstruct) {
@@ -307398,10 +309610,10 @@ index 00000000000..c34d0ee0c59
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h
 new file mode 100644
-index 00000000000..2a58281d6ee
+index 00000000000..0cc9259da29
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsyPixelGrid.h
-@@ -0,0 +1,585 @@
+@@ -0,0 +1,597 @@
 +/*
 + * Copyright 2026 The Thimsy OS Project
 + *
@@ -307665,6 +309877,10 @@ index 00000000000..2a58281d6ee
 +    bool locked = false;
 +    Grid grid;
 +    bool bob = false;  // vertical axis forced unlocked by bob deinterlacing
++    // The texels that may be sampled, relative to the region, when tapHi > tapLo: a grid read from an
++    // emulator's border ring leaves the ring's own lines out (ThimsyBorderGrid). Never set by the
++    // tracker, whose grids are sampled over the whole region.
++    int tapLo = 0, tapHi = 0;
 +
 +    bool operator==(const AxisLock& o) const;
 +    bool operator!=(const AxisLock& o) const { return !(*this == o); }
@@ -307914,7 +310130,8 @@ index 00000000000..2a58281d6ee
 +    bool smooth = false;
 +};
 +
-+// Pass B's uniforms for one axis of `lock` (origin relative to the region [lo, hi)).
++// Pass B's uniforms for one axis of `lock` (origin relative to the region [lo, hi)); the texels it may
++// read are the lock's own where it has them.
 +ReconAxis reconAxis(const AxisLock& lock, int lo, int hi);
 +
 +// Every pixel of one Pass B axis (`r.size` of them): texel lo + k (mode 0), the native centre's
@@ -307934,6 +310151,10 @@ index 00000000000..2a58281d6ee
 +// IEEE float to half, rounded to nearest (finite values; out of range saturates).
 +uint16_t floatToHalf(float f);
 +
++// A border's axis whose grid is the buffer's own pixels (the frame is larger than its viewport, or
++// nearly its size). With both axes so there is nothing to rebuild: Pass C samples the buffer itself.
++bool screenPixels(const AxisLock& lock);
++
 +struct ResamplePlan {
 +    Affine displayToTexel;
 +    Rect dst;        // the visible picture, in display coordinates
@@ -307942,6 +310163,9 @@ index 00000000000..2a58281d6ee
 +    ResampleAxis x, y;
 +    ReconAxis reconX, reconY;
 +    bool reconstruct = false;  // Pass C samples Pass B's image
++    // Both axes are the buffer's own pixels (screenPixels): Pass C samples the buffer with sharp
++    // bilinear, clamped inside the ring, and Pass B isn't drawn (a custom preset still needs it).
++    bool direct = false;
 +    double perPxX = 1, perPxY = 1;  // texels per display pixel along each texel axis
 +};
 +
@@ -310538,16 +312762,17 @@ index 00000000000..e1df796e0a6
 +} // namespace android::renderengine::skia::pixelgrid
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.cpp b/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.cpp
 new file mode 100644
-index 00000000000..550a7ecb32a
+index 00000000000..4957b3c3fe3
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.cpp
-@@ -0,0 +1,1224 @@
+@@ -0,0 +1,1416 @@
 +#define ATRACE_TAG ATRACE_TAG_GRAPHICS
 +
 +#include "ThimsySurfaceScaler.h"
 +
 +#include <SkBlendMode.h>
 +#include <SkCanvas.h>
++#include <SkColor.h>
 +#include <SkColorSpace.h>
 +#include <SkImage.h>
 +#include <SkImageInfo.h>
@@ -310589,6 +312814,7 @@ index 00000000000..550a7ecb32a
 +#include <unordered_map>
 +#include <vector>
 +
++#include "ThimsyBorderGrid.h"
 +#include "ThimsyGridRecord.h"
 +#include "ThimsyPixelGrid.h"
 +
@@ -310687,6 +312913,23 @@ index 00000000000..550a7ecb32a
 +                  t.sampleLines);
 +    return buf;
 +}
++
++// The line pass (ThimsyGridBorder's plans): whole rows and columns of the image, a slot (a row of a
++// max(w, h) x TGB_MAX_LINES RGBA8 surface) each, read back for the emulator's border ring. One draw
++// per run of evenly spaced lines. The image is read raw: the ring is exact bytes, (1 to 4, 0, 1), and
++// rounding here leaves nothing to how a GPU stores a value just under a byte (a 10-bit buffer's).
++static const char* kLinesSkSL = R"(
++    uniform shader image;
++    uniform float4 run;  // columns (0: rows, 1: columns), the first line, the step, its first slot
++
++    half4 main(float2 p) {
++        float2 i = floor(p);
++        float q = run.y + (i.y - run.w) * run.z;
++        float2 at = run.x > 0.5 ? float2(q, i.x) : float2(i.x, q);
++        float3 v = float3(image.eval(at + 0.5).rgb);
++        return half4(half3(floor(v * 255.0 + 0.5) / 255.0), 1);
++    }
++)";
 +
 +// Pass B (ThimsyPixelGrid's nativeTaps): pixel (k, l) of the native image, from at most two texel
 +// taps per axis. Mode 0 copies texel lo + k, 1 (plateau) reads the texel at the native centre, 2
@@ -310844,7 +313087,7 @@ index 00000000000..550a7ecb32a
 +}
 +
 +struct Effects {
-+    sk_sp<SkRuntimeEffect> sharp, profile, recon, resample, reconUpright, custom;
++    sk_sp<SkRuntimeEffect> sharp, profile, lines, recon, resample, reconUpright, custom;
 +    sk_sp<SkRuntimeEffect> reconTaps, reconTapsUpright;
 +};
 +
@@ -310853,6 +313096,7 @@ index 00000000000..550a7ecb32a
 +        auto* e = new Effects;
 +        e->sharp = compile("sharp", kSharpSkSL);
 +        e->profile = compile("profile", profileSkSL());
++        e->lines = compile("lines", kLinesSkSL);
 +        e->recon = compile("reconstruct", kReconSkSL);
 +        e->resample = compile("resample", kResampleSkSL);
 +        e->reconUpright = compile("reconstruct upright", reconUprightSkSL(kReconSkSL));
@@ -310871,8 +313115,11 @@ index 00000000000..550a7ecb32a
 +// preset's last output is evaluated in the composition where its chain can give it that way
 +// (NativeShader::fold); off, it's always drawn into an output surface and copied (a device profile
 +// sets it for a GPU whose driver mishandles the combined program).
++// persist.gammaos.shader.crop.border: on (the default), an emulator's border ring is read where one is
++// drawn, and its grid used instead of the detector's; off, only the detector runs.
 +struct Settings {
 +    bool reconstruct = false;
++    bool border = true;
 +    bool debug = false;
 +    bool fold = true;
 +};
@@ -310915,10 +313162,12 @@ index 00000000000..550a7ecb32a
 +// Skia's asynchronous readback fell back to a synchronous readPixels on the RenderEngine thread
 +// (it had no GPU transfer buffer): grid detection stops for good, so no frame waits on it again.
 +std::atomic<bool> gReadbackBlocks{false};
++// The same for the line pass: only the border is given up, the detector never needed it.
++std::atomic<bool> gLinesBlock{false};
 +
-+// The read Pass A's readback call is issuing, while that call is on the stack: its own callback
-+// delivered then means Skia read synchronously. The call can also deliver earlier reads, which
-+// were asynchronous: a flush inside it may submit, and a submit runs finished callbacks.
++// The read a readback call (Pass A's or the line pass's) is issuing, while that call is on the
++// stack: its own callback delivered then means Skia read synchronously. The call can also deliver
++// earlier reads, which were asynchronous: a flush inside it may submit, and a submit runs finished callbacks.
 +thread_local const void* tReading = nullptr;
 +
 +Settings settings() {
@@ -310932,6 +313181,7 @@ index 00000000000..550a7ecb32a
 +        const std::string reconstruct =
 +                base::GetProperty("persist.gammaos.shader.crop.reconstruct", "off");
 +        sSettings.reconstruct = reconstruct == "on" || reconstruct == "auto";
++        sSettings.border = base::GetProperty("persist.gammaos.shader.crop.border", "on") != "off";
 +        sSettings.debug = base::GetBoolProperty("persist.gammaos.shader.crop.debug", false);
 +        const bool record = base::GetProperty("sys.gammaos.shader.crop.record", "off") == "on";
 +        if (record && !gRecord) {
@@ -310974,12 +313224,15 @@ index 00000000000..550a7ecb32a
 +    // Pass C last drew the layer without the filter's sharpening: reconstruction off, a
 +    // transform that isn't axis-aligned, or nothing visible.
 +    std::atomic<bool> off{false};
-+    // The tracker wants the raw lines (PixelGridTracker::wantsLines): Pass A reads them only then.
-+    std::atomic<bool> wantLines{true};
++    std::atomic<bool> custom{false};  // last prepared for a custom preset
++    // The line pass's readbacks: how many are in flight, how many failed in a row, and whether one
++    // failed since the last composition.
++    std::atomic<int> linesInFlight{0};
++    std::atomic<int> linesFailed{0};
++    std::atomic<bool> linesLost{false};
 +
-+    // Worker thread only.
-+    PixelGridTracker tracker;
-+    uint32_t trackerGeneration = 0;
++    // Worker thread only: the border's reader and the detector's tracker.
++    LayerGrids grids;
 +    // The recording of this layer's frames while sys.gammaos.shader.crop.record is on, for the
 +    // session recordSession; closed at the layer's next analysed frame once recording is off or a
 +    // new session began, or when the layer is forgotten. recordDone: it failed to open, filled up
@@ -310990,8 +313243,7 @@ index 00000000000..550a7ecb32a
 +
 +    // Published by the worker.
 +    std::mutex mutex;
-+    uint32_t generation = 0;
-+    AxisLock x, y;
++    GridView view;
 +
 +    // The last state published in sys.gammaos.shader.crop.state.
 +    std::mutex stateMutex;
@@ -310999,12 +313251,13 @@ index 00000000000..550a7ecb32a
 +};
 +
 +// The layer's state for sys.gammaos.shader.crop.state, for example "x=320/2.250/bilinear
-+// y=texel", or "x=off y=off" while Pass C draws it without the filter.
++// y=texel", " border=held" after it while an emulator's border gives the grid, or "x=off y=off" while
++// Pass C draws it without the filter.
 +std::string stateOf(Analysis& a) {
 +    if (a.off) return "x=off y=off";
 +    if (gReadbackBlocks) return formatState(AxisLock(), AxisLock(), a.texelX, a.texelY);
 +    std::lock_guard lock(a.mutex);
-+    return formatState(a.x, a.y, a.texelX, a.texelY);
++    return formatState(a.view, a.custom, a.texelX, a.texelY);
 +}
 +
 +// With persist.gammaos.shader.crop.debug on: logs the layer's state and publishes it, when it
@@ -311016,24 +313269,36 @@ index 00000000000..550a7ecb32a
 +    const std::string state = stateOf(a);
 +    if (state == a.state) return;
 +    a.state = state;
-+    ALOGI("ThimsySurfaceScaler: layer %d %s", a.layerId.load(), state.c_str());
++    std::string border;
++    {
++        std::lock_guard view(a.mutex);
++        border = formatBorder(a.view.border);
++    }
++    ALOGI("ThimsySurfaceScaler: layer %d %s%s%s", a.layerId.load(), state.c_str(),
++          border.empty() ? "" : ": ", border.c_str());
 +    base::SetProperty("sys.gammaos.shader.crop.state", state);
 +}
 +
-+struct Job {
++// What a readback was made of: Pass A's surface, or the line pass's.
++struct ReadContext {
 +    std::shared_ptr<Analysis> analysis;
-+    std::vector<uint8_t> pixels;
-+    size_t rowBytes = 0;
-+    int width = 0;
-+    int height = 0;
-+    int rows = 4;  // Pass A's rows read: 4, or kPassARows with the raw lines
-+    uint32_t generation = 0;
++    LayerBuffer buffer;
++    uint32_t frame = 0;   // the generation's new game frames, counted
 +    int64_t timeNs = 0;
-+    bool turned = false;  // the buffer is turned a quarter: texel x is the game's vertical axis
++    int rows = 4;         // rows read: Pass A's 4, or kPassARows with the raw lines; the plan's lines
++    bool lines = false;   // the line pass's
++    bool custom = false;  // for a custom preset
++    tgb_plan plan{};      // the line pass's plan
 +};
 +
-+// Runs the estimator and tracker off the RenderEngine thread, at normal priority. Keeps at most
-+// one unprocessed readback per layer: a newer one replaces it.
++struct Job {
++    ReadContext read;
++    std::vector<uint8_t> pixels;
++    size_t rowBytes = 0;
++};
++
++// Runs the border's reader, the estimator and the tracker off the RenderEngine thread, at normal
++// priority. Keeps at most one unprocessed readback of each kind per layer: a newer one replaces it.
 +class Worker {
 +public:
 +    static Worker& get() {
@@ -311044,8 +313309,9 @@ index 00000000000..550a7ecb32a
 +    void post(Job&& job) {
 +        {
 +            std::lock_guard lock(mMutex);
-+            auto it = std::find_if(mJobs.begin(), mJobs.end(),
-+                                   [&](const Job& j) { return j.analysis == job.analysis; });
++            auto it = std::find_if(mJobs.begin(), mJobs.end(), [&](const Job& j) {
++                return j.read.analysis == job.read.analysis && j.read.lines == job.read.lines;
++            });
 +            if (it != mJobs.end()) {
 +                *it = std::move(job);
 +            } else {
@@ -311081,86 +313347,135 @@ index 00000000000..550a7ecb32a
 +    }
 +
 +    static void process(Job& job) {
++        if (job.read.lines) {
++            processLines(job);
++        } else {
++            processProfiles(job);
++        }
++    }
++
++    static void publish(Analysis& a) {
++        {
++            std::lock_guard lock(a.mutex);
++            a.view = a.grids.view();
++        }
++        publishState(a);
++    }
++
++    static void processLines(Job& job) {
++        ATRACE_NAME("ThimsyGridBorder");
++        const ReadContext& r = job.read;
++        Analysis& a = *r.analysis;
++        if (!a.grids.pushLines(r.buffer, r.frame, r.custom, r.plan, job.pixels.data(),
++                               job.rowBytes)) {
++            return;  // an old generation's
++        }
++        publish(a);
++        if (recording(a)) recordLines(a, job);
++    }
++
++    static void processProfiles(Job& job) {
 +        ATRACE_NAME("ThimsyPixelGrid");
-+        Analysis& a = *job.analysis;
++        const ReadContext& r = job.read;
++        Analysis& a = *r.analysis;
 +        AxisProfile horizontal, vertical;
 +        const bool unpacked =
 +                unpackProfiles(reinterpret_cast<const uint16_t*>(job.pixels.data()), job.rowBytes,
-+                               job.width, job.height, &horizontal, &vertical, (job.rows - 4) / 2);
-+        bool reset = false;
++                               r.buffer.region.width(), r.buffer.region.height(), &horizontal,
++                               &vertical, (r.rows - 4) / 2);
++        LayerGrids::Analysed analysed;
 +        if (unpacked) {
-+            if (job.generation != a.trackerGeneration) {
-+                a.tracker.setTurned(job.turned);
-+                a.tracker.reset();
-+                a.trackerGeneration = job.generation;
-+                reset = true;
-+            }
-+            a.tracker.push(horizontal, vertical, job.timeNs);
-+            a.wantLines = a.tracker.wantsLines();
-+            {
-+                std::lock_guard lock(a.mutex);
-+                a.generation = job.generation;
-+                a.x = a.tracker.horizontal();
-+                a.y = a.tracker.vertical();
-+            }
-+            publishState(a);
++            analysed = a.grids.pushProfiles(r.buffer, r.frame, horizontal, vertical, r.timeNs);
++            // Late: the border's grid is in use, or a newer buffer. Not recorded either, as a
++            // replay would push it.
++            if (!analysed.used) return;
++            publish(a);
 +        }
++        if (recording(a)) recordFrame(a, job, unpacked, analysed.reset);
++    }
++
++    // Whether this layer's readbacks are recorded, its recording kept to the current session.
++    static bool recording(Analysis& a) {
 +        const uint32_t session = gRecordSession;
 +        if (a.recordSession != session || !gRecord) {
 +            a.recorder.reset();
 +            a.recordDone = false;
 +            a.recordSession = session;
 +        }
-+        if (gRecord) recordFrame(a, job, unpacked, reset);
++        return gRecord && openRecorder(a);
 +    }
 +
-+    // Appends the job (the readback as received) and the locks it led to to the layer's
-+    // recording, /data/misc/wmtrace/thimsy_grid_<layer>_<date>_<time>_s<session>.tgr, opened with
-+    // the layer's first frame of the session.
-+    static void recordFrame(Analysis& a, Job& job, bool unpacked, bool reset) {
-+        if (a.recordDone) return;
++    // The layer's recording, /data/misc/wmtrace/thimsy_grid_<layer>_<date>_<time>_s<session>.tgr,
++    // opened with its first readback of the session. False when there is none, or no more of it.
++    static bool openRecorder(Analysis& a) {
++        if (a.recordDone) return false;
 +        if (gRecordBytes >= kRecordBudget) {
 +            ALOGI("ThimsySurfaceScaler: recording budget used up, layer %d not recorded further",
 +                  a.layerId.load());
 +            a.recorder.reset();
 +            a.recordDone = true;
-+            return;
++            return false;
 +        }
-+        if (!a.recorder) {
-+            char stamp[32] = "";
-+            const time_t now = time(nullptr);
-+            struct tm tmNow {};
-+            localtime_r(&now, &tmNow);
-+            strftime(stamp, sizeof(stamp), "%Y%m%d_%H%M%S", &tmNow);
-+            const std::string path = "/data/misc/wmtrace/thimsy_grid_" +
-+                    std::to_string(a.layerId.load()) + "_" + stamp + "_s" +
-+                    std::to_string(a.recordSession) + ".tgr";
-+            auto w = std::make_unique<record::Writer>();
-+            if (!w->open(path, a.layerId.load())) {
-+                ALOGW("ThimsySurfaceScaler: can't record to %s (%s)", path.c_str(),
-+                      strerror(errno));
-+                a.recordDone = true;
-+                return;
-+            }
-+            ALOGI("ThimsySurfaceScaler: recording layer %d to %s", a.layerId.load(), path.c_str());
-+            a.recorder = std::move(w);
++        if (a.recorder) return true;
++        char stamp[32] = "";
++        const time_t now = time(nullptr);
++        struct tm tmNow {};
++        localtime_r(&now, &tmNow);
++        strftime(stamp, sizeof(stamp), "%Y%m%d_%H%M%S", &tmNow);
++        const std::string path = "/data/misc/wmtrace/thimsy_grid_" +
++                std::to_string(a.layerId.load()) + "_" + stamp + "_s" +
++                std::to_string(a.recordSession) + ".tgr";
++        auto w = std::make_unique<record::Writer>();
++        if (!w->open(path, a.layerId.load())) {
++            ALOGW("ThimsySurfaceScaler: can't record to %s (%s)", path.c_str(), strerror(errno));
++            a.recordDone = true;
++            return false;
 +        }
++        ALOGI("ThimsySurfaceScaler: recording layer %d to %s", a.layerId.load(), path.c_str());
++        a.recorder = std::move(w);
++        return true;
++    }
++
++    // Appends the job (Pass A's readback as received) and the tracker's locks it led to.
++    static void recordFrame(Analysis& a, Job& job, bool unpacked, bool reset) {
++        const ReadContext& r = job.read;
 +        record::Frame f;
-+        f.timeNs = job.timeNs;
-+        f.generation = job.generation;
-+        f.width = job.width;
-+        f.height = job.height;
-+        f.rows = job.rows;
++        f.timeNs = r.timeNs;
++        f.generation = r.buffer.generation;
++        f.width = r.buffer.region.width();
++        f.height = r.buffer.region.height();
++        f.rows = r.rows;
 +        f.rowBytes = static_cast<uint32_t>(job.rowBytes);
-+        f.turned = job.turned;
++        f.turned = r.buffer.turned;
 +        f.unpacked = unpacked;
 +        f.reset = reset;
 +        f.pixels = std::move(job.pixels);  // the job ends here
-+        // The tracker's own locks (this thread's), exactly what a replay must reproduce.
-+        f.x = a.tracker.horizontal();
-+        f.y = a.tracker.vertical();
++        // The tracker's own locks, exactly what a replay must reproduce.
++        f.x = a.grids.tracker().horizontal();
++        f.y = a.grids.tracker().vertical();
++        append(a, f);
++    }
++
++    // The same for the line pass: the lines, and the border the reader had after them.
++    static void recordLines(Analysis& a, Job& job) {
++        const ReadContext& r = job.read;
++        record::Lines l;
++        l.timeNs = r.timeNs;
++        l.buffer = r.buffer;
++        l.frame = r.frame;
++        l.custom = r.custom;
++        l.plan = r.plan;
++        l.rowBytes = static_cast<uint32_t>(job.rowBytes);
++        l.pixels = std::move(job.pixels);
++        l.state = a.grids.readerState();
++        l.border = a.grids.view().border;
++        append(a, l);
++    }
++
++    template <class T>
++    static void append(Analysis& a, const T& entry) {
 +        const uint64_t before = a.recorder->bytes();
-+        const bool written = a.recorder->write(f);
++        const bool written = a.recorder->write(entry);
 +        gRecordBytes += a.recorder->bytes() - before;
 +        if (!written) {
 +            ALOGI("ThimsySurfaceScaler: recording of layer %d stopped at %llu bytes%s",
@@ -311176,15 +313491,15 @@ index 00000000000..550a7ecb32a
 +    std::deque<Job> mJobs;
 +};
 +
-+struct ReadContext {
-+    std::shared_ptr<Analysis> analysis;
-+    int width = 0;
-+    int height = 0;
-+    int rows = 4;
-+    uint32_t generation = 0;
-+    int64_t timeNs = 0;
-+    bool turned = false;
-+};
++// Hands a finished readback to the worker.
++void postReadback(ReadContext& c, const SkImage::AsyncReadResult& result) {
++    Job job;
++    job.rowBytes = result.rowBytes(0);
++    const auto* data = static_cast<const uint8_t*>(result.data(0));
++    job.pixels.assign(data, data + job.rowBytes * c.rows);
++    job.read = std::move(c);
++    Worker::get().post(std::move(job));
++}
 +
 +void onProfiles(void* context, std::unique_ptr<const SkImage::AsyncReadResult> result) {
 +    std::unique_ptr<ReadContext> c(static_cast<ReadContext*>(context));
@@ -311199,18 +313514,26 @@ index 00000000000..550a7ecb32a
 +        return;
 +    }
 +    if (!result || result->count() < 1) return;
-+    Job job;
-+    job.analysis = c->analysis;
-+    job.rowBytes = result->rowBytes(0);
-+    job.width = c->width;
-+    job.height = c->height;
-+    job.rows = c->rows;
-+    job.generation = c->generation;
-+    job.timeNs = c->timeNs;
-+    job.turned = c->turned;
-+    const auto* data = static_cast<const uint8_t*>(result->data(0));
-+    job.pixels.assign(data, data + job.rowBytes * job.rows);
-+    Worker::get().post(std::move(job));
++    postReadback(*c, *result);
++}
++
++void onLines(void* context, std::unique_ptr<const SkImage::AsyncReadResult> result) {
++    std::unique_ptr<ReadContext> c(static_cast<ReadContext*>(context));
++    c->analysis->linesInFlight--;
++    if (c.get() == tReading) {
++        if (!gLinesBlock.exchange(true)) {
++            ALOGW("ThimsySurfaceScaler: the line pass's readback was synchronous (%s): emulators' "
++                  "borders are not read", result ? "read" : "failed");
++        }
++        return;
++    }
++    if (!result || result->count() < 1) {
++        c->analysis->linesFailed++;
++        c->analysis->linesLost = true;
++        return;
++    }
++    c->analysis->linesFailed = 0;
++    postReadback(*c, *result);
 +}
 +
 +// The RenderEngine thread's state for one layer.
@@ -311218,16 +313541,20 @@ index 00000000000..550a7ecb32a
 +    std::shared_ptr<Analysis> analysis = std::make_shared<Analysis>();
 +    Clock::time_point used;
 +
-+    // What the analysis is reset by.
-+    IRect region;
-+    int imageW = 0;
-+    int imageH = 0;
-+    bool turned = false;
-+    uint32_t generation = 0;
++    // What the analysis is reset by, and its generation.
++    LayerBuffer buffer;
++    bool readBorder = false;
 +
 +    bool haveFrame = false;
 +    uint64_t frameNumber = 0;
++    uint32_t frame = 0;  // the generation's new frames, counted
 +    sk_sp<SkSurface> profiles;
++
++    // The line pass: its surface, when the reader's plan is due, and whether it is given up for this
++    // buffer (its readbacks fail).
++    sk_sp<SkSurface> lines;
++    tgb_pace pace{};
++    bool linesOff = false;
 +
 +    sk_sp<SkSurface> reconSurface;
 +    sk_sp<SkImage> recon;
@@ -311240,8 +313567,10 @@ index 00000000000..550a7ecb32a
 +    ReconAxis tapsAxisX, tapsAxisY;
 +    int tapCountX = 1, tapCountY = 1;
 +
-+    // This frame's locks, from prepare() to make().
++    // This frame's locks, from prepare() to make(), and whether they are the buffer's own pixels on
++    // both axes (screenPixels): Pass C then samples the buffer, and there is no Pass B.
 +    AxisLock frameX, frameY;
++    bool direct = false;
 +
 +    // The context the GPU objects above were made on: a protected composition uses another.
 +    GrDirectContext* context = nullptr;
@@ -311284,12 +313613,75 @@ index 00000000000..550a7ecb32a
 +uint64_t gComposition = 0;  // under gMutex
 +constexpr int kMaxInFlight = 3;
 +constexpr int kMinRegion = 16;
++constexpr int kMaxLinesFailed = 3;  // line passes that fail in a row before it is given up
 +
-+void runPassA(GrDirectContext* context, const sk_sp<SkImage>& image, LayerState& s) {
++int64_t nowNs() {
++    return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch())
++            .count();
++}
++
++// Draws the lines of the reader's plan and reads them back. False when they can't be drawn.
++bool runLines(GrDirectContext* context, const sk_sp<SkImage>& image, LayerState& s,
++              const tgb_plan& plan, bool custom) {
++    ATRACE_NAME("ThimsyLines");
++    const Effects& fx = effects();
++    if (!fx.lines) return false;
++    const int len = std::max(s.buffer.imageW, s.buffer.imageH);
++    if (!s.lines || s.lines->width() != len) {
++        const SkImageInfo info = SkImageInfo::Make(len, TGB_MAX_LINES, kRGBA_8888_SkColorType,
++                                                   kPremul_SkAlphaType, nullptr);
++        s.lines = SkSurfaces::RenderTarget(context, skgpu::Budgeted::kYes, info);
++        if (!s.lines) {
++            ALOGW("ThimsySurfaceScaler: no %dx%d surface for the border's lines", len,
++                  TGB_MAX_LINES);
++            return false;
++        }
++    }
++    SkCanvas* canvas = s.lines->getCanvas();
++    canvas->clear(SK_ColorTRANSPARENT);  // nothing of the last lines is loaded
++    int rows = 0;
++    for (int r = 0; r < plan.run_count; r++) {
++        const tgb_run& run = plan.run[r];
++        SkRuntimeShaderBuilder builder(fx.lines);
++        builder.child("image") = image->makeRawShader(SkTileMode::kClamp, SkTileMode::kClamp,
++                                                      SkSamplingOptions(SkFilterMode::kNearest));
++        builder.uniform("run") = SkV4{run.columns ? 1.f : 0.f, static_cast<float>(run.first),
++                                      static_cast<float>(run.step), static_cast<float>(rows)};
++        SkPaint paint;
++        paint.setShader(builder.makeShader());
++        paint.setBlendMode(SkBlendMode::kSrc);
++        canvas->drawRect(SkRect::MakeXYWH(0.f, static_cast<float>(rows), static_cast<float>(len),
++                                          static_cast<float>(run.count)),
++                         paint);
++        rows += run.count;
++    }
++
++    auto* read = new ReadContext;
++    read->analysis = s.analysis;
++    read->buffer = s.buffer;
++    read->frame = s.frame;
++    read->rows = rows;
++    read->lines = true;
++    read->custom = custom;
++    read->plan = plan;
++    read->timeNs = nowNs();
++    s.analysis->linesInFlight++;
++    tReading = read;
++    s.lines->asyncRescaleAndReadPixels(s.lines->imageInfo().makeWH(len, rows),
++                                       SkIRect::MakeWH(len, rows), SkImage::RescaleGamma::kSrc,
++                                       SkImage::RescaleMode::kNearest, onLines, read);
++    tReading = nullptr;
++    return true;
++}
++
++// wantLines: the tracker wants the raw lines (PixelGridTracker::wantsLines).
++void runPassA(GrDirectContext* context, const sk_sp<SkImage>& image, LayerState& s,
++              bool wantLines) {
 +    ATRACE_NAME("ThimsyPassA");
 +    const Effects& fx = effects();
 +    if (!fx.profile || s.analysis->inFlight >= kMaxInFlight) return;
-+    const int len = std::max(s.region.width(), s.region.height());
++    const IRect& region = s.buffer.region;
++    const int len = std::max(region.width(), region.height());
 +    if (!s.profiles || s.profiles->width() != len) {
 +        const SkImageInfo info = SkImageInfo::Make(len, kPassARows, kRGBA_F16_SkColorType,
 +                                                   kPremul_SkAlphaType, nullptr);
@@ -311303,10 +313695,10 @@ index 00000000000..550a7ecb32a
 +    builder.child("image") = image->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
 +                                               SkSamplingOptions(SkFilterMode::kNearest));
 +    builder.uniform("region") =
-+            SkV4{static_cast<float>(s.region.left), static_cast<float>(s.region.top),
-+                 static_cast<float>(s.region.width()), static_cast<float>(s.region.height())};
++            SkV4{static_cast<float>(region.left), static_cast<float>(region.top),
++                 static_cast<float>(region.width()), static_cast<float>(region.height())};
 +    // The raw lines' rows only when the tracker wants them: most frames draw and read 4 rows.
-+    const int rows = s.analysis->wantLines ? kPassARows : 4;
++    const int rows = wantLines ? kPassARows : 4;
 +    SkPaint paint;
 +    paint.setShader(builder.makeShader());
 +    paint.setBlendMode(SkBlendMode::kSrc);
@@ -311315,13 +313707,10 @@ index 00000000000..550a7ecb32a
 +
 +    auto* read = new ReadContext;
 +    read->analysis = s.analysis;
-+    read->width = s.region.width();
-+    read->height = s.region.height();
++    read->buffer = s.buffer;
++    read->frame = s.frame;
 +    read->rows = rows;
-+    read->generation = s.generation;
-+    read->turned = s.turned;
-+    read->timeNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
-+                           Clock::now().time_since_epoch()).count();
++    read->timeNs = nowNs();
 +    s.analysis->inFlight++;
 +    tReading = read;
 +    s.profiles->asyncRescaleAndReadPixels(s.profiles->imageInfo().makeWH(len, rows),
@@ -311394,8 +313783,8 @@ index 00000000000..550a7ecb32a
 +              uint64_t frameNumber) {
 +    ATRACE_NAME("ThimsyPassB");
 +    s.recon.reset();
-+    const ReconAxis rx = reconAxis(s.frameX, s.region.left, s.region.right);
-+    const ReconAxis ry = reconAxis(s.frameY, s.region.top, s.region.bottom);
++    const ReconAxis rx = reconAxis(s.frameX, s.buffer.region.left, s.buffer.region.right);
++    const ReconAxis ry = reconAxis(s.frameY, s.buffer.region.top, s.buffer.region.bottom);
 +    if (rx.size <= 0 || ry.size <= 0) return;
 +    if (!s.reconSurface || s.reconSurface->width() != rx.size ||
 +        s.reconSurface->height() != ry.size) {
@@ -311583,13 +313972,17 @@ index 00000000000..550a7ecb32a
 +    s.used = Clock::now();
 +    s.usedComposition = gComposition;
 +    s.analysis->layerId = filter.layerId;
++    s.analysis->custom = custom;
 +    s.frameX = s.frameY = AxisLock();
++    s.direct = false;
 +    if (s.context != context) {
 +        // Another context (a protected composition switches): its GPU objects aren't this one's.
 +        s.context = context;
-+        s.generation++;
-+        s.haveFrame = false;
++        const uint32_t generation = s.buffer.generation;
++        s.buffer = LayerBuffer();  // so that a new generation starts below
++        s.buffer.generation = generation;
 +        s.profiles.reset();
++        s.lines.reset();
 +        s.reconSurface.reset();
 +        s.recon.reset();
 +        s.nativeSurface.reset();
@@ -311610,14 +314003,22 @@ index 00000000000..550a7ecb32a
 +        return;
 +    }
 +    const bool turned = std::abs(l2t.sx) < std::abs(l2t.kx);
-+    if (!(region == s.region) || image->width() != s.imageW || image->height() != s.imageH ||
-+        turned != s.turned) {
-+        // A new buffer size or transform: start over at once.
-+        s.region = region;
-+        s.imageW = image->width();
-+        s.imageH = image->height();
-+        s.turned = turned;
-+        s.generation++;
++    const bool newBuffer = !(region == s.buffer.region) || image->width() != s.buffer.imageW ||
++            image->height() != s.buffer.imageH || turned != s.buffer.turned;
++    if (newBuffer) {
++        s.linesOff = false;
++        s.analysis->linesFailed = 0;
++    } else if (s.analysis->linesFailed >= kMaxLinesFailed && !s.linesOff) {
++        ALOGW("ThimsySurfaceScaler: the border's lines can't be read, layer %d", filter.layerId);
++        s.linesOff = true;
++    }
++    const bool readBorder = st.border && !gLinesBlock && !s.linesOff;
++    if (newBuffer || readBorder != s.readBorder) {
++        // A new buffer size or transform, or the border's reader on or off: start over at once.
++        s.buffer = {s.buffer.generation + 1, image->width(), image->height(), region, turned};
++        s.readBorder = readBorder;
++        s.pace = tgb_pace{};
++        s.frame = 0;
 +        s.haveFrame = false;
 +        s.profiles.reset();
 +        s.reconSurface.reset();
@@ -311627,15 +314028,23 @@ index 00000000000..550a7ecb32a
 +    const bool newFrame = !s.haveFrame || filter.frameNumber != s.frameNumber;
 +    s.haveFrame = true;
 +    s.frameNumber = filter.frameNumber;
++    if (newFrame) s.frame++;
 +    if (analyse) {
++        GridView view;
 +        {
 +            std::lock_guard published(s.analysis->mutex);
-+            if (s.analysis->generation == s.generation) {
-+                s.frameX = s.analysis->x;
-+                s.frameY = s.analysis->y;
-+            }
++            view = s.analysis->view;
 +        }
-+        if (newFrame) runPassA(context, image, s);
++        const FramePlan plan =
++                planFrame(view, s.buffer, custom, s.readBorder, newFrame, s.analysis->linesInFlight,
++                          s.analysis->linesLost.exchange(false), &s.pace);
++        s.frameX = plan.x;
++        s.frameY = plan.y;
++        if (plan.lines && !runLines(context, image, s, plan.plan, custom)) {
++            tgb_not_issued(&s.pace);
++            s.analysis->linesFailed++;
++        }
++        if (plan.detector) runPassA(context, image, s, view.wantLines);
 +    }
 +    if (custom) {
 +        s.recon.reset();
@@ -311645,6 +314054,11 @@ index 00000000000..550a7ecb32a
 +    }
 +    if (!s.frameX.locked && !s.frameY.locked) {
 +        s.recon.reset();
++        return;
++    }
++    if (screenPixels(s.frameX) && screenPixels(s.frameY)) {
++        s.recon.reset();
++        s.direct = true;
 +        return;
 +    }
 +    if (!s.recon || s.reconFrame != filter.frameNumber || s.reconX != s.frameX ||
@@ -311669,6 +314083,7 @@ index 00000000000..550a7ecb32a
 +    }
 +
 +    AxisLock lockX, lockY;
++    bool analysed = false;
 +    sk_sp<SkImage> recon;
 +    std::shared_ptr<Analysis> analysis;
 +    {
@@ -311677,7 +314092,8 @@ index 00000000000..550a7ecb32a
 +        if (it != layers().end()) {
 +            LayerState& s = it->second;
 +            analysis = s.analysis;
-+            if (s.recon) {
++            if (s.recon || s.direct) {
++                analysed = true;
 +                lockX = s.frameX;
 +                lockY = s.frameY;
 +                recon = s.recon;
@@ -311695,7 +314111,7 @@ index 00000000000..550a7ecb32a
 +    ResamplePlan plan;
 +    if (!planResample(toAffine(layerToTexel), toAffine(layerToDisplay), toRect(layerBounds),
 +                      toRect(displayClip), scale->sx, scale->sy, image->width(), image->height(),
-+                      lockX, lockY, recon != nullptr, sharpen, &plan)) {
++                      lockX, lockY, analysed, sharpen, &plan)) {
 +        return drawnNormally();
 +    }
 +    if (plan.reconstruct &&
@@ -311768,10 +314184,10 @@ index 00000000000..550a7ecb32a
 +} // namespace android
 diff --git a/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.h b/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.h
 new file mode 100644
-index 00000000000..1238799a3c6
+index 00000000000..4b460ffd447
 --- /dev/null
 +++ b/frameworks/native/libs/renderengine/skia/filters/ThimsySurfaceScaler.h
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,102 @@
 +#pragma once
 +
 +#include <GrDirectContext.h>
@@ -311797,9 +314213,11 @@ index 00000000000..1238799a3c6
 +// 4:3 and 8:7 Cropped (GammaSurfaceKind::Crop): with persist.gammaos.shader.crop.reconstruct on,
 +// the native pixel grid the emulator scaled from is found on each axis of its buffer
 +// (ThimsyPixelGrid) and the native pixels are rebuilt, then resampled to the display with sharp
-+// bilinear; an axis whose grid isn't known is resampled with plain bilinear, or with sharp bilinear
-+// on the buffer's own texels when SurfaceFlinger enlarges them. Off (the default): plain bilinear,
-+// and no detection runs.
++// bilinear. Where the emulator runs Thimsy's own shader, the grid is read from the border ring
++// that shader draws (ThimsyGridBorder, ThimsyBorderGrid; persist.gammaos.shader.crop.border off
++// never looks for one) and nothing is detected. An axis whose grid isn't known is resampled with
++// plain bilinear, or with sharp bilinear on the buffer's own texels when SurfaceFlinger enlarges
++// them. Off (the default): plain bilinear, and no detection runs.
 +//
 +// A custom preset (GammaSurfaceKind::Custom): the grid is always found. The native image (native
 +// pixels on a locked axis, the buffer's texels on an unlocked one), turned to the layer's upright
@@ -311807,9 +314225,10 @@ index 00000000000..1238799a3c6
 +// in the picture's place.
 +//
 +// Per new buffer, before the frame's first draw: Pass A measures per-column and per-row profiles
-+// into a small F16 surface, read back asynchronously and analysed on a worker thread; Pass B
++// into a small F16 surface, read back asynchronously and analysed on a worker thread, or, while a
++// border ring is used, the line pass copies the few rows and columns that hold it instead; Pass B
 +// rebuilds the native image when an axis is locked (always, for a custom preset, which then runs on
-+// it). Per draw, Pass C is the layer's shader: one bilinear fetch per display pixel.
++// it; never for a crop whose grid is the buffer's own pixels). Per draw, Pass C is the layer's shader: one bilinear fetch per display pixel.
 +struct ThimsySurfaceScaler {
 +    struct Result {
 +        // Expects logical display coordinates as its local coordinates.
