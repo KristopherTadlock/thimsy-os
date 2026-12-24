@@ -143,6 +143,14 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Arcade layouts (R-235).** FinalBurn Neo, `kof98/kof98.zip` started four times: A is on Y each time. MAME 2003-Plus: a core override with
+  Fightstick, then kof98: Fightstick's own layout and no Thimsy `kof98.rmp`. Two fighters in a folder named after one of them, the other set to Core
+  default, each started in turn: the first keeps the 6-Button layout, the second has the core's own. FinalBurn Neo ms5pcb, Neo Geo Layout Classic,
+  Arcade Layout Fight pad: A Y, B B, C X, D A.
+- [ ] **Network Shares editor (R-234).** Add Share, type only a name, Back: the share stays. Add Share, then Back at once: it goes. With a game from a
+  share kept running, rename the share or change its type: "Close the game first." Port 80800: refused, the old port kept.
+- [ ] **System update (R-233).** Linux, from a USB drive, twice, the second time with a changed U-Boot: both start, and games and saves are still there.
+  Kill thimsy-session while an update is written, then start the update again: the second is refused, the first finishes.
 - [ ] **Forget during a Wi-Fi connect (R-232).** Linux, two saved networks, one out of range: connect that one and Forget it within 25 s: the other
   connects by itself within seconds. Again, and right after the Forget turn Wi-Fi off and on, or restart: the other still connects by itself, and
   the forgotten one stays gone. Where there are over 60 access points: the list shows your own network, and no name is garbled.
