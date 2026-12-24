@@ -4334,8 +4334,9 @@ class TestD60Readopt(D60Case):
                 self.assert_others_untouched()
 
     def other_library(self, img: Path, kind: str) -> None:
-        """The games drive as a PC formats it, to the card's end, with a saved game in it."""
-        off, size = GAMES_START * 512, (16 * 1024 * MIB - GAMES_START) * 512
+        """The games drive as a PC formats it, with a saved game in it. It fills the installer's
+        entry 6, which ends at the card's last usable sector and not on a whole MiB."""
+        off, size = GAMES_START * 512, (self.w.disk("mmcblk1")["size_sectors"] - 33 - GAMES_START) * 512
         {"vfat": fake.write_fat32, "ext4": fake.write_ext4}[kind](img, off, size, "MYGAMES")
         fake.patch_bytes(img, off + 300 * MIB * 512, self.MARK)
 
@@ -4346,6 +4347,12 @@ class TestD60Readopt(D60Case):
         self.assertEqual(p["5"]["type"], RESERVED)
         self.assertEqual(fake.sniff_fs(img, GAMES_START * 512),
                          {"type": kind, "label": "MYGAMES", "complete": True})
+        # The kernel refuses an ext4 with more blocks than its partition has. ext4 counts 4 KiB
+        # blocks (s_blocks_count), FAT32 sectors (BPB_TotSec32).
+        at, unit = {"ext4": (1024 + 4, 8), "vfat": (32, 1)}[kind]
+        length = int.from_bytes(fake.read_bytes(img, GAMES_START * 512 + at, 4), "little") * unit
+        self.assertGreaterEqual(p["6"]["size"], length, "the entry is shorter than its filesystem")
+        self.assertLessEqual(p["6"]["start"] + p["6"]["size"] - 1, self.w.disk("mmcblk1")["last_lba"])
         self.assertEqual(fake.read_bytes(img, (GAMES_START + 300 * MIB) * 512, len(self.MARK)), self.MARK)
         self.assert_invariant()
         self.assert_others_untouched()
@@ -4389,16 +4396,16 @@ class TestD60Readopt(D60Case):
         self.assertEqual(self.steps(), ["retype", "retire"])
         self.assert_other_kept(self.img, "vfat")
 
-    def test_power_cut_while_keeping_a_fat32_library(self) -> None:
+    def test_power_cut_while_keeping_an_ext4_library(self) -> None:
         for cut in ("create:after", "retype:before", "retype:after"):
             with self.subTest(cut=cut):
                 img = self.world("test-rcs-keepcut-")
-                self.other_library(img, "vfat")
+                self.other_library(img, "ext4")
                 self.w.run(self.D60, "start", env={"THIMSY_FAKE_POWERCUT": cut}, check=False)
                 self.assertTrue((self.w.root / ".powercut").exists(), "the cut did not happen")
                 self.w.reboot()
                 self.w.run(self.D60, "start")
-                self.assert_other_kept(img, "vfat")
+                self.assert_other_kept(img, "ext4")
 
     def test_a_backup_superblock_of_an_older_ext4_is_no_library(self) -> None:
         """Another system's ext4 lay over the whole card, and a block group's copy of its

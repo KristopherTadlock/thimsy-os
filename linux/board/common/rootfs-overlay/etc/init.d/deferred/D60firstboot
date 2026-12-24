@@ -63,7 +63,10 @@
 # the format, whoever made the reserved entry 6, so it also holds for a card
 # the installer wrote, which leaves such a drive under a reserved entry: the
 # entry is only retyped. This script makes nothing but exFAT, so a FAT or
-# ext4 there is never its own unfinished work.
+# ext4 there is never its own unfinished work. Step 1 looks too: over such a
+# library entry 6 reaches the last usable sector, as the installer's does,
+# and not only the last whole MiB, where sfdisk ends an entry without a
+# size: the kernel does not mount an ext4 that is longer than its partition.
 # Anything else there (no filesystem thimsy-session mounts, or an exFAT whose
 # format was cut) is formatted as on a first boot.
 #
@@ -455,6 +458,17 @@ create_entry() {
 	# sfdisk refuses otherwise; it still tells the kernel about the new entry.
 	probe_library "$start"
 	probe=$?
+	_extent=
+	if [ "$probe" -eq 1 ]; then
+		# A FAT or ext4 (keep_other retypes the entry): give it every
+		# sector its filesystem can have.
+		other_library "$start"
+		case $? in
+		0) _extent=" size=$((LAST_LBA + 1 - start))," ;;
+		1) ;;
+		*) probe=2 ;;
+		esac
+	fi
 	if [ "$probe" -eq 2 ]; then
 		rm -f "$PROBE"
 		thimsy_warn $TAG "could not read $BOOT_DISK at sector $start: entry $GAMES_N not created, trying again at the next boot"
@@ -479,7 +493,7 @@ create_entry() {
 	else
 		rm -f "$PROBE"
 		thimsy_log $TAG "creating entry $GAMES_N at sector $start ($free_mib MiB), Linux reserved"
-		printf 'start=%s, type=%s, name="%s"\n' "$start" "$RESERVED" "$THIMSY_GAMES_NAME" |
+		printf 'start=%s,%s type=%s, name="%s"\n' "$start" "$_extent" "$RESERVED" "$THIMSY_GAMES_NAME" |
 			"$SFDISK" --force -N "$GAMES_N" "$DISK_DEV" >> "$LOG" 2>&1 || return 1
 	fi
 	"$SYNC"

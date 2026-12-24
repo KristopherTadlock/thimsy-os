@@ -826,6 +826,11 @@ knows exFAT only and leaves such a drive under a reserved entry, and a
 power cut anywhere leads to the same look at the next boot. D60 makes
 nothing but exFAT, so what it finds there is never its own cut format. An
 ext4 superblock counts only as the first of its filesystem (block group 0).
+Step 1 looks for one as well: over such a library it gives entry 6 a size up
+to the last usable sector, as the installer does. Without a size sfdisk ends
+the entry on a whole MiB, up to 1 MiB short of a filesystem that fills the
+installer's entry, and the kernel does not mount an ext4 that is longer than
+its partition.
 
 Anything else at the start (an exFAT boot sector without its root
 directory, NTFS, which the session cannot mount, zeros) is formatted as at
