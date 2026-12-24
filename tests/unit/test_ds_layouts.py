@@ -20,8 +20,6 @@ MELON_PREFS = "/data/data/me.magnum.melondualds/shared_prefs/me.magnum.melondual
 # SeedlessDS 1.0.1 (DsSettings.kt readFrom): each key's type.
 SEEDLESS_TYPES = {"_DsKeepRatio": "boolean", "_DsSameSize": "boolean", "_DefaultLayout": "int",
                   "_ScreenLayout2": "int", "_ExtDisplayDelay": "int"}
-# WatermelonDS 0.8.0.rc3's DualScreenPreset, which it stores as the name in lower case.
-MELON_PRESETS = ("OFF", "INTERNAL_TOP_EXTERNAL_BOTTOM", "INTERNAL_BOTTOM_EXTERNAL_TOP")
 
 
 def profile(name):
@@ -110,15 +108,16 @@ class Rules(util.TestCase):
         self.assertNotRegex(json.dumps(profile("seedlessds")), r'"s_[458]"')
 
     def test_l3_r3_follow_the_combo(self):
-        """The hotkey combo's own change runs provisioning (raComboSync first, then the rules), so the
-        L3/R3 binds come off the moment the combo becomes L3 + R3, and back when it changes again. The
-        launch-time run (hkfirst53, provisionForLaunch) gives the rules the same state."""
+        """The hotkey combo's own change runs provisioning (RetroArch's menu combo first, then the rules,
+        which read the combo themselves), so the L3/R3 binds come off the moment the combo becomes L3 + R3,
+        and back when it changes again. The launch-time run (hkfirst53, provisionForLaunch) gives the rules
+        the same state."""
         menu = shipped("NanoMenuPS3Menu.cpp")
         at = menu.index('if (!strcmp(b->key, hkcombo::kProp) || !strcmp(b->key, "persist.gammaos.hotkeys.enable"))')
         self.assertIn('std::thread([] { nanohotkeys::provision(""); }).detach();', menu[at:at + 200])
         src = shipped("NanoHotkeys.cpp")
         prov = re.search(r"\nvoid provisionWith\(const Host& host, const std::string& skipPkg\) \{\n(.*?)\n\}\n", src, re.S).group(1)
-        self.assertLess(prov.find("raComboSyncLocked(skip, ra, profiles);"), prov.find("provisionState();"))
+        self.assertLess(prov.index("raComboSyncLocked(skip, ra, profiles);"), prov.index("provisionState();"))
         self.assertIn("provisionProfileRules(p, hotkeysOn, moved, raConfig, state, {}, ra.defaultCfg);", prov)
         rules = re.search(r"\nvoid provisionProfileRules\(.*?\n\}\n", src, re.S).group(0)
         self.assertIn("provisionFile(real, rule, state);", rules)
@@ -134,9 +133,7 @@ class Rules(util.TestCase):
         """The files the DS rules write are in the apps' own folders, in a file or folder that is
         one of NanoEmuSync's items (emusync::items, as the patch ships it), so a default set here
         reaches the card's copy."""
-        text, = units.nano_sources(["NanoEmuSync.cpp"], util.thimsy_patch(text=True))
-        if text is None:
-            self.skipTest("neither the AOSP tree nor the patch has NanoEmuSync.cpp")
+        text, = units.sources_or_skip(self, ["NanoEmuSync.cpp"], util.thimsy_patch(text=True))
         kept = re.findall(r'\{"[a-z0-9_]+", "([a-z0-9_.]+)", false, "([^"]+)"', text)
         self.assertIn(("me.magnum.melondualds", "files/layouts.json"), kept)
         for path in glob.glob(os.path.join(HOTKEYS, "*.json")):
@@ -161,9 +158,7 @@ class Sync(util.TestCase):
         the app's copy counted as changed, so they go to the card next time. Each copy goes through
         sdKeepCopy, whose name (sdadopt::keepName, NanoSdAdopt's unit test) never writes over an
         earlier .bak that holds something else."""
-        text, = units.nano_sources(["NanoSdMove.cpp"], util.thimsy_patch(text=True))
-        if text is None:
-            self.skipTest("neither the AOSP tree nor the patch has NanoSdMove.cpp")
+        text, = units.sources_or_skip(self, ["NanoSdMove.cpp"], util.thimsy_patch(text=True))
         body = text[text.index("bool cardBroken = false;"):]
         to_app = body[body.index("case emusync::Act::ToApp: {"):body.index("case emusync::Act::ToCard:")]
         to_card = body[body.index("case emusync::Act::ToCard:"):body.index("case emusync::Act::DeleteApp:")]
@@ -201,9 +196,7 @@ class Engine(util.TestCase):
                 "NanoProvisionFile.h", "NanoProvisionFile.cpp", "NanoHotkeysRun.cpp")
         work = self.path("src")
         os.makedirs(work)
-        for rel, text in zip(rels, units.nano_sources(rels, patch)):
-            if text is None:
-                self.skipTest(f"neither the AOSP tree nor the patch has {rel}")
+        for rel, text in zip(rels, units.sources_or_skip(self, rels, patch)):
             with open(os.path.join(work, rel), "w", encoding="utf-8") as f:
                 f.write(text)
         exe = self.path("provision")
@@ -377,6 +370,24 @@ class ScreenProfiles(util.TestCase):
                      'kOwner = "ds-layouts"', "kMelonVersionCode = 41", "kSeedlessVersionCode = 111",
                      'kDataDir = "/system/etc/nano_ds_layouts"'):
             self.assertIn(want, header)
+
+    def test_the_shipped_apps_are_the_versions_written_for(self):
+        """Nano writes a DS app's layouts only for the one versionCode it knows: with another APK in the image
+        the menu's Screen Layout would do nothing, without a word. So a new APK fails here until its layout
+        files (and, for WatermelonDS, requires_native_ds_source below) were read again and the constant, and
+        the checksum here, follow."""
+        header = shipped("NanoDsLayout.h")
+        apps = util.slurp(os.path.join(util.MODS, "added-apps.txt"), text=True)
+        for const, pkg, code, sha in (
+                ("kMelonVersionCode", "me.magnum.melondualds", 41,   # 0.8.0.rc3
+                 "275b16222b9ea7bb7e36f660b7d3d80b535a3707910578fba19ec35259f08456"),
+                ("kSeedlessVersionCode", "com.seedlessds.app", 111,   # 1.0.1
+                 "33052ab120a4ad0af28c9f72c50d0c45841353268f614652da5d1df6eb5d0dd0")):
+            self.assertIn("%s = %d;" % (const, code), header)
+            # Also the line of an app somebody left out of their build (commented out).
+            line = re.search(r"^(?:#\s*)?apk\s.*\spackage=%s\s.*$" % re.escape(pkg), apps, re.M)
+            self.assertIsNotNone(line, pkg)
+            self.assertIn("sha256=" + sha, line.group(0).split(), "%s: is its versionCode still %d?" % (pkg, code))
 
     def test_waits_for_a_provisioning_pass(self):
         """beforeLaunch as shipped (apply_test.cpp, the model's launch step and SurfaceFlinger faked): the
@@ -594,6 +605,8 @@ class SharpBilinear(util.TestCase):
     def compile(self, stage, text, vulkan):
         tool = glslang()
         if not tool:
+            if os.environ.get("CI"):
+                self.fail("glslangValidator is missing: scripts/ci_host_libraries.sh installs glslang-tools")
             self.skipTest("glslangValidator isn't on PATH or in the AOSP prebuilts")
         path = self.write("shader." + stage, text)
         proc = util.run(tool + (["-V", "-o", self.path("out.spv")] if vulkan else []) + ["-S", stage, path])
