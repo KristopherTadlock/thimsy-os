@@ -23,7 +23,7 @@ A disk may also have bytes: ``$THIMSY_ROOT/dev/<disk>.img``, a sparse file
 as large as the disk. Then the sh fake ``dd`` reads it for ``if=<disk>``,
 the fake mkfs.exfat writes a small exFAT (boot regions and a root
 directory with the volume label) at the partition's start, and the fake
-sfdisk, when it creates an entry, records the exFAT it finds at the start
+sfdisk, when it creates an entry, records the filesystem it finds at the start
 in the entry's "fs" (what the kernel would see there). D60firstboot's
 re-adoption of an old library is tested this way (device-safety-2).
 
@@ -273,6 +273,48 @@ def sniff_exfat(path: Path, offset: int) -> Optional[Dict[str, Any]]:
     return {"type": "exfat", "label": label, "complete": {0x81, 0x82} <= seen}
 
 
+def write_fat32(path: Path, offset: int, volume_bytes: int, label: str) -> None:
+    """The boot sector Windows' format writes for a FAT32 with 16 KiB clusters, and its copy
+    in sector 6 (Microsoft's FAT specification, 3.1 and 3.3)."""
+    total, spc, reserved = volume_bytes // 512, 32, 32
+    fat = (total // spc * 4 + 511) // 512
+    b = bytearray(512)
+    b[0:3] = b"\xeb\x58\x90"
+    struct.pack_into("<8sHBHBHHBHHHIIIHHIHH", b, 3, b"MSDOS5.0", 512, spc, reserved, 2, 0, 0, 0xF8, 0,
+                     63, 255, offset // 512, total, fat, 0, 0, 2, 1, 6)
+    struct.pack_into("<BBBI11s8s", b, 64, 0x80, 0, 0x29, EXFAT_SERIAL,
+                     label.ljust(11).encode("ascii"), b"FAT32   ")
+    b[510:512] = b"\x55\xaa"
+    patch_bytes(path, offset, bytes(b))
+    patch_bytes(path, offset + 6 * 512, bytes(b))
+
+
+def write_ext4(path: Path, offset: int, volume_bytes: int, label: str, group: int = 0) -> None:
+    """An ext4 superblock (4 KiB blocks) 1024 bytes after OFFSET: the first one, or with GROUP
+    the copy that block group GROUP keeps."""
+    b = bytearray(1024)
+    blocks = volume_bytes // 4096
+    struct.pack_into("<IIIIIIIIII", b, 0, blocks // 4, blocks, 0, blocks, blocks // 4, 0, 2, 2, 32768, 32768)
+    struct.pack_into("<HHH", b, 56, 0xEF53, 1, 1)
+    struct.pack_into("<IHHIHH", b, 76, 1, 0, 0, 11, 256, group)
+    struct.pack_into("<16s16s", b, 104, uuid.uuid4().bytes, label.encode("utf-8"))
+    patch_bytes(path, offset + 1024, bytes(b))
+
+
+def sniff_fs(path: Path, offset: int) -> Optional[Dict[str, Any]]:
+    """The filesystem at byte OFFSET as the fake kernel's "fs" record, by the names blkid looks
+    for (not by the fields D60firstboot reads), or None."""
+    exfat = sniff_exfat(path, offset)
+    if exfat:
+        return exfat
+    b = read_bytes(path, offset, 2048)
+    if b[82:90] == b"FAT32   " and b[510:512] == b"\x55\xaa":
+        return {"type": "vfat", "label": b[71:82].decode("ascii").rstrip(), "complete": True}
+    if b[1080:1082] == b"\x53\xef" and b[1114:1116] == bytes(2):
+        return {"type": "ext4", "label": b[1144:1160].rstrip(b"\0").decode("utf-8"), "complete": True}
+    return None
+
+
 # --- tools ------------------------------------------------------------------------
 
 class PowerCut(SystemExit):
@@ -411,7 +453,7 @@ def sfdisk(args: List[str]) -> int:
         mode = cut_point("create")
         if mode != "before":
             img = image_path(root, disk)
-            fs = sniff_exfat(img, start * d["sector_size"]) if img.exists() else None
+            fs = sniff_fs(img, start * d["sector_size"]) if img.exists() else None
             d["parts"][n] = {"start": start, "size": size,
                              "type": fields.get("type", "").upper(),
                              "uuid": "c0ffee00-0000-4000-8000-%012d" % int(n),

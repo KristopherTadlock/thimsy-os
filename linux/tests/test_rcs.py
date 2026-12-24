@@ -4333,6 +4333,88 @@ class TestD60Readopt(D60Case):
                 self.assert_invariant()
                 self.assert_others_untouched()
 
+    def other_library(self, img: Path, kind: str) -> None:
+        """The games drive as a PC formats it, with a saved game in it. It fills the installer's
+        entry 6, which ends at the card's last usable sector and not on a whole MiB."""
+        off, size = GAMES_START * 512, (self.w.disk("mmcblk1")["size_sectors"] - 33 - GAMES_START) * 512
+        {"vfat": fake.write_fat32, "ext4": fake.write_ext4}[kind](img, off, size, "MYGAMES")
+        fake.patch_bytes(img, off + 300 * MIB * 512, self.MARK)
+
+    def assert_other_kept(self, img: Path, kind: str) -> None:
+        self.assertNotIn("mkfs", self.steps())
+        p = self.w.disk("mmcblk1")["parts"]
+        self.assertEqual((p["6"]["start"], p["6"]["type"], p["6"]["name"]), (GAMES_START, BASICDATA, "games"))
+        self.assertEqual(p["5"]["type"], RESERVED)
+        self.assertEqual(fake.sniff_fs(img, GAMES_START * 512),
+                         {"type": kind, "label": "MYGAMES", "complete": True})
+        # The kernel refuses an ext4 with more blocks than its partition has. ext4 counts 4 KiB
+        # blocks (s_blocks_count), FAT32 sectors (BPB_TotSec32).
+        at, unit = {"ext4": (1024 + 4, 8), "vfat": (32, 1)}[kind]
+        length = int.from_bytes(fake.read_bytes(img, GAMES_START * 512 + at, 4), "little") * unit
+        self.assertGreaterEqual(p["6"]["size"], length, "the entry is shorter than its filesystem")
+        self.assertLessEqual(p["6"]["start"] + p["6"]["size"] - 1, self.w.disk("mmcblk1")["last_lba"])
+        self.assertEqual(fake.read_bytes(img, (GAMES_START + 300 * MIB) * 512, len(self.MARK)), self.MARK)
+        self.assert_invariant()
+        self.assert_others_untouched()
+
+    def test_a_library_on_fat32_or_ext4_is_kept(self) -> None:
+        """The player formatted the games drive on a PC (Windows proposes FAT32 up to 32 GB), and
+        the image was written again: the library is kept as an exFAT one is."""
+        for kind, what in (("vfat", "a FAT"), ("ext4", "an ext4")):
+            with self.subTest(kind=kind):
+                img = self.world("test-rcs-kept-")
+                self.other_library(img, kind)
+                self.w.run(self.D60, "start")
+                self.assertEqual(self.steps(), ["relocate", "create", "retype", "retire"])
+                self.assert_other_kept(img, kind)
+                self.assertIn(what + " found at sector %d: keeping it" % GAMES_START, self.w.boot_log())
+                self.assertEqual(self.w.read("sys/class/block/mmcblk1p6/uevent"), "change\n")
+                self.assertIn("The games drive is ready.", self.w.read("run/thimsy/boot/setup.log"))
+                self.assertFalse((self.w.root / "run/thimsy/boot/firstboot.probe").exists())
+                self.w.clear_calls()
+                self.w.reboot()
+                self.w.run(self.D60, "start")
+                self.assertEqual(self.writes(), [])
+
+    def test_a_fat32_library_under_the_installers_reserved_entry_is_kept(self) -> None:
+        """The installer finds no exFAT there and leaves entry 6 Linux reserved over the drive."""
+        self.other_library(self.img, "vfat")
+        d = self.w.disk("mmcblk1")
+        d["last_lba"] = d["size_sectors"] - 34
+        d["parts"]["6"] = {"start": GAMES_START, "size": d["last_lba"] + 1 - GAMES_START, "type": RESERVED,
+                           "uuid": "66666666-0000-4000-8000-000000000006", "name": "games",
+                           "fs": fake.sniff_fs(self.img, GAMES_START * 512)}
+        fake.save_disk(self.w.root, d)
+        self.w.reboot()
+        # Unreadable first: neither formatted nor given out.
+        r = self.w.run(self.D60, "start", env={"THIMSY_FAKE_FAIL": "dd"}, check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.writes(), [])
+        self.assertIn("entry 6 not formatted, trying again", self.w.boot_log())
+        self.w.reboot()
+        self.w.run(self.D60, "start")
+        self.assertEqual(self.steps(), ["retype", "retire"])
+        self.assert_other_kept(self.img, "vfat")
+
+    def test_power_cut_while_keeping_an_ext4_library(self) -> None:
+        for cut in ("create:after", "retype:before", "retype:after"):
+            with self.subTest(cut=cut):
+                img = self.world("test-rcs-keepcut-")
+                self.other_library(img, "ext4")
+                self.w.run(self.D60, "start", env={"THIMSY_FAKE_POWERCUT": cut}, check=False)
+                self.assertTrue((self.w.root / ".powercut").exists(), "the cut did not happen")
+                self.w.reboot()
+                self.w.run(self.D60, "start")
+                self.assert_other_kept(img, "ext4")
+
+    def test_a_backup_superblock_of_an_older_ext4_is_no_library(self) -> None:
+        """Another system's ext4 lay over the whole card, and a block group's copy of its
+        superblock is where the first one of a filesystem would be."""
+        fake.write_ext4(self.img, GAMES_START * 512, 512 * MIB * 512, "STORAGE", group=3)
+        self.w.run(self.D60, "start")
+        self.assertIn("mkfs", self.steps())
+        self.assert_done()
+
     def test_a_read_error_formats_nothing(self) -> None:
         """REV4 (linux-host-impls-4): when the games start can't be read, no entry is made and
         nothing is formatted; the next boot reads it and adopts the library."""
