@@ -12,6 +12,7 @@ Future<AppState> start(
   WidgetTester tester, {
   String host = 'linux',
   Size size = const Size(1600, 1400),
+  double textScale = 1,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -20,7 +21,17 @@ Future<AppState> start(
     FakeEngine(step: Duration.zero, host: host),
     onAndroid: false,
   );
-  await tester.pumpWidget(ThimsyInstallerApp(state: state));
+  final app = ThimsyInstallerApp(state: state);
+  await tester.pumpWidget(
+    Builder(
+      builder: (context) => MediaQuery(
+        data: MediaQuery.of(
+          context,
+        ).copyWith(textScaler: TextScaler.linear(textScale)),
+        child: app,
+      ),
+    ),
+  );
   await tester.pumpAndSettle();
   return state;
 }
@@ -67,6 +78,10 @@ Set<String> shownDeviceIds(WidgetTester tester) => {
         when value.startsWith('device-'))
       value.substring('device-'.length),
 };
+
+/// The name at the bottom of the page: what Next goes on with.
+String chosenName(WidgetTester tester) =>
+    tester.widget<Text>(key('chosen-device')).data!;
 
 DeviceInfo dev(String name, String maker, String soc) => DeviceInfo(
   id: name,
@@ -362,5 +377,65 @@ void main() {
     await pickInDropdown(tester, 'Retroid Pocket 5', filter: 'pocket 5');
     expect(state.deviceId, 'retroid-pocket-5');
     expect(key('selected-retroid-pocket-5'), findsOneWidget);
+  });
+
+  testWidgets('a chosen device the filter hides is still named', (
+    tester,
+  ) async {
+    final state = await start(tester, host: 'macos');
+    expect(key('chosen-device'), findsNothing);
+    await tap(tester, key('device-anbernic-rg405m'));
+    await tap(tester, key('works-here'));
+    expect(key('device-anbernic-rg405m'), findsNothing);
+    expect(dropdownText(tester), isEmpty);
+    expect(state.deviceId, 'anbernic-rg405m');
+    expect(chosenName(tester), 'Anbernic RG405M');
+  });
+
+  testWidgets('a chosen device a search hides is still named', (tester) async {
+    await start(tester);
+    // One without notes or blocks.
+    await tap(tester, key('device-anbernic-rg406h'));
+    await search(tester, 'retroid');
+    expect(key('device-anbernic-rg406h'), findsNothing);
+    expect(chosenName(tester), 'Anbernic RG406H');
+  });
+
+  testWidgets('a name typed in the dropdown but not picked chooses nothing', (
+    tester,
+  ) async {
+    final state = await start(tester);
+    await tap(tester, key('device-anbernic-rg-cube'));
+    await tap(tester, dropdownField);
+    await tester.enterText(dropdownField, 'Retroid Pocket 5');
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(1500, 1300)); // close the menu
+    await tester.pumpAndSettle();
+    expect(state.deviceId, 'anbernic-rg-cube');
+    expect(chosenName(tester), 'Anbernic RG Cube');
+  });
+
+  testWidgets('small window: the chosen device is named without scrolling', (
+    tester,
+  ) async {
+    await start(tester, size: const Size(800, 600));
+    await pickInDropdown(tester, 'Retroid Pocket 5', filter: 'pocket 5');
+    expect(chosenName(tester), 'Retroid Pocket 5');
+    expect(key('chosen-device').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('large text: the search box scrolls away with the list', (
+    tester,
+  ) async {
+    final state = await start(
+      tester,
+      size: const Size(1280, 720),
+      textScale: 1.5,
+    );
+    // Not the page where only the list scrolls: it would have no room.
+    expect(key('device-list'), findsNothing);
+    await tap(tester, key('device-retroid-pocket-5'));
+    expect(state.deviceId, 'retroid-pocket-5');
+    expect(key('chosen-device').hitTestable(), findsOneWidget);
   });
 }
