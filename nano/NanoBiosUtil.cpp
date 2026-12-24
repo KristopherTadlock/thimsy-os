@@ -566,8 +566,10 @@ bool appFileRead(const std::string& path, std::string* out, const std::string& r
 // other file (scummvm.ini, config.yml, Joey64's DataStore) a .bak is a copy somebody made: not read, and kept.
 static bool restoresBackup(const std::string& path) { return baseName(dirName(path)) == "shared_prefs"; }
 
+bool prefsBackupThere(const std::string& path) { return restoresBackup(path) && pathExists(path + ".bak"); }
+
 bool appPrefsRead(const std::string& path, std::string* out, const std::string& root) {
-    return appFileRead(restoresBackup(path) && pathExists(path + ".bak") ? path + ".bak" : path, out, root);
+    return appFileRead(prefsBackupThere(path) ? path + ".bak" : path, out, root);
 }
 
 #ifndef RENAME_NOREPLACE
