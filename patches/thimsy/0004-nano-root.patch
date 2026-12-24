@@ -9157,10 +9157,10 @@ index d1b72700c49..982362b44aa 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
-index b3221c1d5d6..849013442ce 100644
+index b3221c1d5d6..291b7ad99c1 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
-@@ -14,22 +14,47 @@
+@@ -14,22 +14,48 @@
  
  #include "NanoMenu.h"
  #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
@@ -9195,6 +9195,7 @@ index b3221c1d5d6..849013442ce 100644
 +#include <thread>
  #include <utils/Log.h>
 -#include <cutils/properties.h>   // property_set for the DraStic data-folder override (#90)
++#include <utils/SystemClock.h>
 +#include <cutils/properties.h>   // property_get / property_set
  
  namespace android {
@@ -9209,7 +9210,7 @@ index b3221c1d5d6..849013442ce 100644
  // Slugify a display name into a stable lowercase id ([a-z0-9_]).
  static std::string slugify(const std::string& name) {
      std::string s;
-@@ -90,8 +115,8 @@ int nano_makeUniqueSystem(std::vector<NanoMenu::XmbSystem>& systems, const std::
+@@ -90,8 +116,8 @@ int nano_makeUniqueSystem(std::vector<NanoMenu::XmbSystem>& systems, const std::
      s.shortname = shortFromName(s.name);
      std::string id = preferredId.empty() ? slugify(s.name) : slugify(preferredId);
      std::string uid = id; int k = 2;
@@ -9220,7 +9221,7 @@ index b3221c1d5d6..849013442ce 100644
      };
      while (exists(uid)) { uid = id + "_" + std::to_string(k++); }
      s.id = uid; s.romDir = uid;
-@@ -103,10 +128,93 @@ int nano_makeUniqueSystem(std::vector<NanoMenu::XmbSystem>& systems, const std::
+@@ -103,10 +129,93 @@ int nano_makeUniqueSystem(std::vector<NanoMenu::XmbSystem>& systems, const std::
      return (int)systems.size() - 1;
  }
  
@@ -9314,7 +9315,7 @@ index b3221c1d5d6..849013442ce 100644
      mGsEditIdx = idx;
      mGsAddMode = false;
      saveSystemsConfig();
-@@ -119,16 +227,50 @@ void NanoMenu::gsRemoveSystem(int sysIdx) {
+@@ -119,16 +228,50 @@ void NanoMenu::gsRemoveSystem(int sysIdx) {
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
      XmbSystem& s = mXmbSystems[sysIdx];
      if (s.builtin) return;   // built-ins can only be disabled, never removed
@@ -9370,7 +9371,7 @@ index b3221c1d5d6..849013442ce 100644
      gsRefreshStackLevels();
      buildPs3Cats();
  }
-@@ -138,7 +280,8 @@ void NanoMenu::gsOpenRemoveConfirm(int sysIdx) {
+@@ -138,7 +281,8 @@ void NanoMenu::gsOpenRemoveConfirm(int sysIdx) {
      if (mXmbSystems[sysIdx].builtin) return;   // no remove for built-ins
      mGsEditIdx = sysIdx;   // case 23 reads mGsEditIdx
      mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
@@ -9380,7 +9381,7 @@ index b3221c1d5d6..849013442ce 100644
      mPs3DlgOptions.push_back("Cancel");          mPs3DlgSwatch.push_back(-1);
      mPs3DlgOptions.push_back("Remove System");   mPs3DlgSwatch.push_back(-1);
      mPs3DlgSel = 0;
-@@ -157,7 +300,7 @@ void NanoMenu::gsOpenRemoveScanSourceConfirm(int srcIdx) {
+@@ -157,7 +301,7 @@ void NanoMenu::gsOpenRemoveScanSourceConfirm(int srcIdx) {
      if (srcIdx < 0 || srcIdx >= (int)s.scanSources.size()) return;
      mGsRemoveSrcIdx = srcIdx;   // case 45 reads this
      mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
@@ -9389,7 +9390,7 @@ index b3221c1d5d6..849013442ce 100644
      mPs3DlgBody = s.scanSources[srcIdx].value;
      mPs3DlgOptions.push_back("Cancel");         mPs3DlgSwatch.push_back(-1);
      mPs3DlgOptions.push_back("Remove Folder");  mPs3DlgSwatch.push_back(-1);
-@@ -167,6 +310,73 @@ void NanoMenu::gsOpenRemoveScanSourceConfirm(int srcIdx) {
+@@ -167,6 +311,73 @@ void NanoMenu::gsOpenRemoveScanSourceConfirm(int srcIdx) {
      mPs3DlgActive = true; mPs3DlgAnim = 0.0f; mPs3DlgBlurValid = false;
  }
  
@@ -9463,7 +9464,7 @@ index b3221c1d5d6..849013442ce 100644
  // ---- Native folder picker ----
  
  void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
-@@ -176,11 +386,25 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
+@@ -176,11 +387,25 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
        it.iconR = it.iconG = it.iconB = 1.0f; out.items.push_back(it); }
      if (mGsEditIdx < 0 || mGsEditIdx >= (int)mXmbSystems.size()) return;
      const XmbSystem& sys = mXmbSystems[mGsEditIdx];
@@ -9489,7 +9490,7 @@ index b3221c1d5d6..849013442ce 100644
          it.kind = PS3_GS_SCANSRC; it.a = (int)i;
          it.iconTex = iconTexForIcon(62); it.nmapTex = nmapForIcon(62);   // folder glyph
          it.iconR = it.iconG = it.iconB = 1.0f; out.items.push_back(it);
-@@ -188,15 +412,16 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
+@@ -188,15 +413,16 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
  
      // Normalise a path to one stable identity for de-duping AND display. /storage/emulated/0,
      // /data/media/0 and /sdcard are three separate mount VIEWS of the same internal storage
@@ -9515,7 +9516,7 @@ index b3221c1d5d6..849013442ce 100644
      };
  
      // Read-only: the DEFAULT folders (built-in ROMs/<romDir> candidates across internal +
-@@ -217,11 +442,15 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
+@@ -217,11 +443,15 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
          }
          activeCount.push_back({norm(ap), cnt});
      }
@@ -9533,7 +9534,7 @@ index b3221c1d5d6..849013442ce 100644
          std::string c = norm(cp);
          bool dup = false;
          for (const auto& s : shownNorm) if (s == c) { dup = true; break; }
-@@ -229,13 +458,14 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
+@@ -229,13 +459,14 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
          shownNorm.push_back(c);
          int cnt = 0;
          for (const auto& ac : activeCount) if (ac.first == c) { cnt = ac.second; break; }
@@ -9551,7 +9552,7 @@ index b3221c1d5d6..849013442ce 100644
          else         snprintf(v, sizeof(v), "%s", trDyn("Default (empty)"));
          it.value = v;
          it.iconTex = iconTexForIcon(62); it.nmapTex = nmapForIcon(62);
-@@ -260,7 +490,8 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
+@@ -260,7 +491,8 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
      // Nothing at all to scan (no user folders, and not even a default dir exists yet):
      // point the user at the default location so they know where to create it.
      if (sys.scanSources.empty() && defaultShown == 0) {
@@ -9561,7 +9562,7 @@ index b3221c1d5d6..849013442ce 100644
          it.kind = PS3_GS_FIELD; it.a = -1;
          it.iconTex = 0; it.nmapTex = 0; it.iconR = it.iconG = it.iconB = 0.55f;
          out.items.push_back(it);
-@@ -285,10 +516,10 @@ void NanoMenu::gsRemoveScanSource(int srcIdx) {
+@@ -285,10 +517,10 @@ void NanoMenu::gsRemoveScanSource(int srcIdx) {
      if (mGsEditIdx < 0 || mGsEditIdx >= (int)mXmbSystems.size()) return;
      XmbSystem& s = mXmbSystems[mGsEditIdx];
      if (srcIdx < 0 || srcIdx >= (int)s.scanSources.size()) return;
@@ -9575,7 +9576,7 @@ index b3221c1d5d6..849013442ce 100644
      saveSystemsConfig();
      gsRefreshStackLevels();
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDER)
-@@ -299,9 +530,8 @@ void NanoMenu::gsRemoveScanSource(int srcIdx) {
+@@ -299,9 +531,8 @@ void NanoMenu::gsRemoveScanSource(int srcIdx) {
  // Re-derive + persist after a scan-folder change, then rebuild the open screen. Shared by the
  // default-folder remove/restore below (mirrors gsRemoveScanSource's refresh tail).
  void NanoMenu::gsAfterScanFolderChange(XmbSystem& s) {
@@ -9587,7 +9588,7 @@ index b3221c1d5d6..849013442ce 100644
      saveSystemsConfig();
      gsRefreshStackLevels();
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDER)
-@@ -315,6 +545,7 @@ void NanoMenu::gsDisableDefaultFolder(const std::string& alias) {
+@@ -315,6 +546,7 @@ void NanoMenu::gsDisableDefaultFolder(const std::string& alias) {
      XmbSystem& s = mXmbSystems[mGsEditIdx];
      std::string la; for (char c : alias) la += (char)((c >= 'A' && c <= 'Z') ? c + 32 : c);
      for (const auto& d : s.disabledDefaultFolders) if (d == la) return;   // already removed
@@ -9595,7 +9596,7 @@ index b3221c1d5d6..849013442ce 100644
      s.disabledDefaultFolders.push_back(la);
      gsAfterScanFolderChange(s);
  }
-@@ -322,6 +553,7 @@ void NanoMenu::gsDisableDefaultFolder(const std::string& alias) {
+@@ -322,6 +554,7 @@ void NanoMenu::gsDisableDefaultFolder(const std::string& alias) {
  // Restore a previously-removed default scan folder.
  void NanoMenu::gsEnableDefaultFolder(const std::string& alias) {
      if (mGsEditIdx < 0 || mGsEditIdx >= (int)mXmbSystems.size() || alias.empty()) return;
@@ -9603,7 +9604,7 @@ index b3221c1d5d6..849013442ce 100644
      XmbSystem& s = mXmbSystems[mGsEditIdx];
      std::string la; for (char c : alias) la += (char)((c >= 'A' && c <= 'Z') ? c + 32 : c);
      for (size_t i = 0; i < s.disabledDefaultFolders.size(); i++) {
-@@ -391,6 +623,32 @@ static bool isStorageRoot(const std::string& p) {
+@@ -391,6 +624,32 @@ static bool isStorageRoot(const std::string& p) {
      return false;
  }
  
@@ -9636,7 +9637,7 @@ index b3221c1d5d6..849013442ce 100644
  void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
      out.items.clear(); out.sel = 0; out.screenKind = GS_FOLDERBROWSE;
      mGsFolderPath = path;
-@@ -401,12 +659,13 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -401,12 +660,13 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
          out.items.push_back(it);
      };
      if (path.empty()) {
@@ -9654,7 +9655,7 @@ index b3221c1d5d6..849013442ce 100644
              Ps3Item it; it.label = "Use Default Folder"; it.kind = PS3_GS_SELFOLDER; it.payloadStr = "@default";
              it.iconTex = iconTexForIcon(22); it.nmapTex = nmapForIcon(22); it.iconR = it.iconG = it.iconB = 1.0f;
              out.items.push_back(it);
-@@ -420,29 +679,45 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -420,29 +680,45 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
          auto isShare = [&](const char* n) {
              return std::find(shareNames.begin(), shareNames.end(), std::string(n)) != shareNames.end();
          };
@@ -9706,7 +9707,7 @@ index b3221c1d5d6..849013442ce 100644
  
      // Subdirectories, from the worker rather than from a blocking opendir+stat here.
      //
-@@ -451,11 +726,6 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -451,11 +727,6 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
      // which is what let the watchdog abort nano when a folder on an FTP share was opened. The
      // listing is requested once and cached; until it arrives the screen shows "Loading..." and
      // stays fully responsive, so Back still works if the server never answers.
@@ -9718,7 +9719,7 @@ index b3221c1d5d6..849013442ce 100644
      auto isImageName = [](const std::string& n) {
          size_t dot = n.rfind('.');
          if (dot == std::string::npos) return false;
-@@ -482,124 +752,105 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -482,124 +753,105 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
          it.iconTex = 0; it.nmapTex = 0; it.iconR = it.iconG = it.iconB = 0.55f;
          out.items.push_back(it);
      }
@@ -9924,7 +9925,7 @@ index b3221c1d5d6..849013442ce 100644
      saveSystemsConfig();
      // Pop the browser, refresh the scan-folders screen + the Game category.
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDERBROWSE) mPs3Stack.pop_back();
-@@ -609,43 +860,510 @@ void NanoMenu::gsFolderSelect(const std::string& path) {
+@@ -609,43 +861,524 @@ void NanoMenu::gsFolderSelect(const std::string& path) {
      buildPs3Cats();
  }
  
@@ -10052,6 +10053,8 @@ index b3221c1d5d6..849013442ce 100644
 +    mFileJobKind = kind;
 +    mFileJobCommitted = false;
 +    mFileJobIncomplete = false;
++    mFileJobEarlierCut = false;
++    mFileJobKeptCut = 0;
 +    mScrapeJobTitle = title;
 +    mScrapeCopyMode = true;
 +    mScrapeMoveMode = false;
@@ -10093,7 +10096,9 @@ index b3221c1d5d6..849013442ce 100644
 +    nanofilejob::Hooks h;
 +    h.cancelled = [this]() { std::lock_guard<std::mutex> lk(mScrapeMutex); return (bool)mScrapeCancel; };
 +    h.progress = [this](const nanofilejob::Counters& c) {
++        const int64_t now = elapsedRealtime();
 +        std::lock_guard<std::mutex> lk(mScrapeMutex);
++        mFileJobBeatMs = now;
 +        mScrapeTotal = c.total; mScrapeDone = c.done; mScrapeHits = c.hits; mScrapeSkip = c.skip; mScrapeFail = c.fail;
 +        mScrapeBytesTotal = c.bytesTotal; mScrapeBytesDone = c.bytesDone;
 +        mScrapeError = c.error;
@@ -10144,12 +10149,20 @@ index b3221c1d5d6..849013442ce 100644
 +    };
 +    h.committed = [this]() { std::lock_guard<std::mutex> lk(mScrapeMutex); mFileJobCommitted = true; };
 +    h.relocate = [this](int group) { return fileJobRelocate(group); };
++    h.rewrites = [this](int group, const std::string& dst) { return fileJobRewrites(group, dst); };
 +    h.restorecon = [](const std::string& path) {
 +        system(("restorecon " + nanolaunch::shellQuote(path) + " >/dev/null 2>&1").c_str());
 +    };
 +    h.rawPath = [](const std::string& p) { return rawStoragePath(p); };
 +    h.groupsApart = mFileJobKind == 4;   // Move Emulator Files: one emulator that cannot move stops no other
++    if (mFileJobKind == 3 || mFileJobKind == 4) h.mark = sdMoveMark(mSdMoveRoot, mFileJobKind == 3);
 +    nanofilejob::Result r = nanofilejob::run(std::move(pairs), h);
++    if (mFileJobKind == 3 && !r.committed)
++        esdeCardOrigBack(mSdMoveCard, [this]() {
++            const int64_t now = elapsedRealtime();
++            std::lock_guard<std::mutex> lk(mScrapeMutex);
++            mFileJobBeatMs = now;
++        });
 +    std::lock_guard<std::mutex> lk(mScrapeMutex);
 +    const nanofilejob::Counters& c = r.counters;
 +    mScrapeTotal = c.total; mScrapeDone = c.done; mScrapeHits = c.hits; mScrapeSkip = c.skip; mScrapeFail = c.fail;
@@ -10160,6 +10173,8 @@ index b3221c1d5d6..849013442ce 100644
 +    mFileJobProblems = std::move(r.problems);
 +    mFileJobAllOut = r.allGroupsOut;
 +    mFileJobIncomplete = r.incomplete;
++    mFileJobEarlierCut = r.earlierCut;
++    mFileJobKeptCut = r.keptCut;
 +    mFileJobCommitted = r.committed;   // not when no emulator could be pointed at its files: nothing moved
 +    mScrapeRunning = false;
 +    mScrapeDoneFlag = true;

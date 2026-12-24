@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..fd4d5af1fcd 100644
+index fabc43cd0d8..ed8a56fff92 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -1,4 +1,8 @@
@@ -1055,7 +1055,7 @@ index fabc43cd0d8..fd4d5af1fcd 100644
   "This Device": "Questo dispositivo",
   "This build does not include the Syncthing service.": "Questa build non include il servizio Syncthing.",
   "Transferred": "Trasferito",
-@@ -1827,82 +1751,2115 @@
+@@ -1827,82 +1751,2117 @@
   "{1} devices": "{1} dispositivi",
   "{1}, {2} files": "{1}, {2} file",
   "Choose a folder on internal storage or on an SD card.": "Scegli una cartella nella memoria interna o su una scheda SD.",
@@ -2550,6 +2550,7 @@ index fabc43cd0d8..fd4d5af1fcd 100644
 + "Not enough space: %.1f MB needed, %.1f MB free. Nothing was moved.": "Spazio insufficiente: servono %.1f MB, liberi %.1f MB. Non è stato spostato nulla.",
 + "Some files did not reach the microSD card. Their internal copies are in %s.": "Alcuni file non sono arrivati sulla scheda microSD. Le loro copie interne sono in %s.",
 + "The microSD card was removed.": "La scheda microSD è stata rimossa.",
++ "The microSD card is not answering. You can turn the device off safely: your files are not lost.": "La scheda microSD non risponde. Puoi spegnere il dispositivo in sicurezza: i tuoi file non andranno persi.",
 + "Close the game first: installing BIOS files restarts emulators.": "Chiudi prima il gioco: l'installazione dei file BIOS riavvia gli emulatori.",
 + "Close the game first.": "Chiudi prima il gioco.",
 + "Finishing an earlier BIOS install...": "Completamento di un'installazione BIOS precedente...",
@@ -2558,6 +2559,7 @@ index fabc43cd0d8..fd4d5af1fcd 100644
 + "BIOS (256 KB flash)": "BIOS (flash da 256 KB)",
 + "BIOS (1 MB flash)": "BIOS (flash da 1 MB)",
 + "%zu files with the same name as another moved file were kept in %s.": "%zu file con lo stesso nome di un altro file spostato sono stati conservati in %s.",
++ "An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s.": "Uno spostamento precedente su questa scheda microSD è stato interrotto. %zu file diversi da quelli della scheda sono stati conservati in %s.",
 + "Install cancelled.": "Installazione annullata.",
 + "%zu files had the same name as another moved file. They are kept in %s, whatever you choose.": "%zu file avevano lo stesso nome di un altro file spostato. Restano in %s, qualunque cosa tu scelga.",
 + "Extract Here": "Estrai qui",
@@ -3234,7 +3236,7 @@ index fabc43cd0d8..fd4d5af1fcd 100644
 + "%s Menu": "Menu di %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..56addc38784 100644
+index 727476b8ab2..d8c3aa0e39a 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -1,4 +1,8 @@
@@ -4270,7 +4272,7 @@ index 727476b8ab2..56addc38784 100644
   "This Device": "このデバイス",
   "This build does not include the Syncthing service.": "このビルドには Syncthing サービスが含まれていません。",
   "Transferred": "転送量",
-@@ -1820,82 +1751,2115 @@
+@@ -1820,82 +1751,2117 @@
   "{1} devices": "{1} 台のデバイス",
   "{1}, {2} files": "{1}、{2} ファイル",
   "Choose a folder on internal storage or on an SD card.": "内部ストレージまたは SD カード上のフォルダーを選んでください。",
@@ -5765,6 +5767,7 @@ index 727476b8ab2..56addc38784 100644
 + "Not enough space: %.1f MB needed, %.1f MB free. Nothing was moved.": "空き容量が足りません: 必要 %.1f MB、空き %.1f MB。何も移動されていません。",
 + "Some files did not reach the microSD card. Their internal copies are in %s.": "一部のファイルが microSD カードに届きませんでした。内部のコピーは %s にあります。",
 + "The microSD card was removed.": "microSD カードが取り外されました。",
++ "The microSD card is not answering. You can turn the device off safely: your files are not lost.": "microSD カードが応答しません。デバイスの電源を切っても安全です。ファイルは失われません。",
 + "Close the game first: installing BIOS files restarts emulators.": "先にゲームを終了してください。BIOS ファイルをインストールするとエミュレーターが再起動します。",
 + "Close the game first.": "先にゲームを終了してください。",
 + "Finishing an earlier BIOS install...": "前回の BIOS インストールを完了しています...",
@@ -5773,6 +5776,7 @@ index 727476b8ab2..56addc38784 100644
 + "BIOS (256 KB flash)": "BIOS（256 KB フラッシュ）",
 + "BIOS (1 MB flash)": "BIOS（1 MB フラッシュ）",
 + "%zu files with the same name as another moved file were kept in %s.": "移動した別のファイルと同じ名前の %zu 個のファイルを %s に残しました。",
++ "An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s.": "この microSD カードへの以前の移動は途中で中断されました。カードのものと異なる %zu 個のファイルを %s に残しました。",
 + "Install cancelled.": "インストールをキャンセルしました。",
 + "%zu files had the same name as another moved file. They are kept in %s, whatever you choose.": "%zu 個のファイルが、移動した別のファイルと同じ名前でした。どれを選んでも %s に残ります。",
 + "Extract Here": "ここに展開",
@@ -6449,7 +6453,7 @@ index 727476b8ab2..56addc38784 100644
 + "%s Menu": "%sメニュー"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..83f61dfaf19 100644
+index 88e9a1716f1..b2a2af7f6ab 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -1,4 +1,8 @@
@@ -7485,7 +7489,7 @@ index 88e9a1716f1..83f61dfaf19 100644
   "This Device": "이 기기",
   "This build does not include the Syncthing service.": "이 빌드에는 Syncthing 서비스가 포함되어 있지 않습니다.",
   "Transferred": "전송량",
-@@ -1820,82 +1751,2115 @@
+@@ -1820,82 +1751,2117 @@
   "{1} devices": "기기 {1}대",
   "{1}, {2} files": "{1}, 파일 {2}개",
   "Choose a folder on internal storage or on an SD card.": "내부 저장소 또는 SD 카드의 폴더를 선택하세요.",
@@ -8980,6 +8984,7 @@ index 88e9a1716f1..83f61dfaf19 100644
 + "Not enough space: %.1f MB needed, %.1f MB free. Nothing was moved.": "공간이 부족합니다: 필요 %.1f MB, 여유 %.1f MB. 아무것도 이동되지 않았습니다.",
 + "Some files did not reach the microSD card. Their internal copies are in %s.": "일부 파일이 microSD 카드에 옮겨지지 않았습니다. 내부 사본은 %s에 있습니다.",
 + "The microSD card was removed.": "microSD 카드가 제거되었습니다.",
++ "The microSD card is not answering. You can turn the device off safely: your files are not lost.": "microSD 카드가 응답하지 않습니다. 기기를 안전하게 꺼도 됩니다. 파일은 손실되지 않습니다.",
 + "Close the game first: installing BIOS files restarts emulators.": "먼저 게임을 종료하세요. BIOS 파일을 설치하면 에뮬레이터가 다시 시작됩니다.",
 + "Close the game first.": "먼저 게임을 종료하세요.",
 + "Finishing an earlier BIOS install...": "이전 BIOS 설치를 마무리하는 중...",
@@ -8988,6 +8993,7 @@ index 88e9a1716f1..83f61dfaf19 100644
 + "BIOS (256 KB flash)": "BIOS (256 KB 플래시)",
 + "BIOS (1 MB flash)": "BIOS (1 MB 플래시)",
 + "%zu files with the same name as another moved file were kept in %s.": "이동한 다른 파일과 이름이 같은 파일 %zu개를 %s에 보관했습니다.",
++ "An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s.": "이 microSD 카드로의 이전 이동이 도중에 중단되었습니다. 카드의 파일과 다른 파일 %zu개를 %s에 보관했습니다.",
 + "Install cancelled.": "설치가 취소되었습니다.",
 + "%zu files had the same name as another moved file. They are kept in %s, whatever you choose.": "파일 %zu개가 이동한 다른 파일과 이름이 같았습니다. 무엇을 선택하든 %s에 보관됩니다.",
 + "Extract Here": "여기에 추출",
@@ -9665,10 +9671,10 @@ index 88e9a1716f1..83f61dfaf19 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..3ad2fd26bda
+index 00000000000..3000f7acbcb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3865 @@
+@@ -0,0 +1,3867 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne kontrolleren",
@@ -12851,6 +12857,7 @@ index 00000000000..3ad2fd26bda
 + "Not enough space: %.1f MB needed, %.1f MB free. Nothing was moved.": "Ikke nok plass: %.1f MB trengs, %.1f MB ledig. Ingenting ble flyttet.",
 + "Some files did not reach the microSD card. Their internal copies are in %s.": "Noen filer kom ikke frem til microSD-kortet. De interne kopiene ligger i %s.",
 + "The microSD card was removed.": "microSD-kortet ble fjernet.",
++ "The microSD card is not answering. You can turn the device off safely: your files are not lost.": "microSD-kortet svarer ikke. Du kan trygt slå av enheten: filene dine går ikke tapt.",
 + "Close the game first: installing BIOS files restarts emulators.": "Lukk spillet først: installering av BIOS-filer starter emulatorene på nytt.",
 + "Close the game first.": "Lukk spillet først.",
 + "Finishing an earlier BIOS install...": "Fullfører en tidligere BIOS-installasjon...",
@@ -12859,6 +12866,7 @@ index 00000000000..3ad2fd26bda
 + "BIOS (256 KB flash)": "BIOS (256 KB flash)",
 + "BIOS (1 MB flash)": "BIOS (1 MB flash)",
 + "%zu files with the same name as another moved file were kept in %s.": "%zu filer med samme navn som en annen flyttet fil ble beholdt i %s.",
++ "An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s.": "En tidligere flytting til dette microSD-kortet ble avbrutt. %zu filer som er forskjellige fra kortets, ble beholdt i %s.",
 + "Install cancelled.": "Installasjonen ble avbrutt.",
 + "%zu files had the same name as another moved file. They are kept in %s, whatever you choose.": "%zu filer hadde samme navn som en annen flyttet fil. De beholdes i %s, uansett hva du velger.",
 + "Extract Here": "Pakk ut her",
@@ -13535,7 +13543,7 @@ index 00000000000..3ad2fd26bda
 + "%s Menu": "%s-meny"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..a31fb86f342 100644
+index 4b29a41811b..844b8932fbc 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -1,4 +1,8 @@
@@ -14571,7 +14579,7 @@ index 4b29a41811b..a31fb86f342 100644
   "This Device": "Dit apparaat",
   "This build does not include the Syncthing service.": "Deze build bevat de Syncthing-service niet.",
   "Transferred": "Overgedragen",
-@@ -1820,82 +1751,2115 @@
+@@ -1820,82 +1751,2117 @@
   "{1} devices": "{1} apparaten",
   "{1}, {2} files": "{1}, {2} bestanden",
   "Choose a folder on internal storage or on an SD card.": "Kies een map op de interne opslag of op een SD-kaart.",
@@ -16066,6 +16074,7 @@ index 4b29a41811b..a31fb86f342 100644
 + "Not enough space: %.1f MB needed, %.1f MB free. Nothing was moved.": "Niet genoeg ruimte: %.1f MB nodig, %.1f MB vrij. Er is niets verplaatst.",
 + "Some files did not reach the microSD card. Their internal copies are in %s.": "Sommige bestanden zijn niet op de microSD-kaart aangekomen. De interne kopieën staan in %s.",
 + "The microSD card was removed.": "De microSD-kaart is verwijderd.",
++ "The microSD card is not answering. You can turn the device off safely: your files are not lost.": "De microSD-kaart reageert niet. Je kunt het apparaat veilig uitzetten: je bestanden gaan niet verloren.",
 + "Close the game first: installing BIOS files restarts emulators.": "Sluit eerst het spel: het installeren van BIOS-bestanden herstart emulators.",
 + "Close the game first.": "Sluit eerst het spel.",
 + "Finishing an earlier BIOS install...": "Een eerdere BIOS-installatie wordt afgerond...",
@@ -16074,6 +16083,7 @@ index 4b29a41811b..a31fb86f342 100644
 + "BIOS (256 KB flash)": "BIOS (256 KB flash)",
 + "BIOS (1 MB flash)": "BIOS (1 MB flash)",
 + "%zu files with the same name as another moved file were kept in %s.": "%zu bestanden met dezelfde naam als een ander verplaatst bestand zijn bewaard in %s.",
++ "An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s.": "Een eerdere verplaatsing naar deze microSD-kaart is afgebroken. %zu bestanden die verschillen van die op de kaart zijn bewaard in %s.",
 + "Install cancelled.": "Installatie geannuleerd.",
 + "%zu files had the same name as another moved file. They are kept in %s, whatever you choose.": "%zu bestanden hadden dezelfde naam als een ander verplaatst bestand. Ze blijven in %s, wat je ook kiest.",
 + "Extract Here": "Hier uitpakken",
@@ -16750,7 +16760,7 @@ index 4b29a41811b..a31fb86f342 100644
 + "%s Menu": "%s-menu"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..90683275cdb 100644
+index 15afaff1086..03d69d083aa 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -1,4 +1,8 @@
@@ -17787,7 +17797,7 @@ index 15afaff1086..90683275cdb 100644
   "This Device": "To urządzenie",
   "This build does not include the Syncthing service.": "Ta kompilacja nie zawiera usługi Syncthing.",
   "Transferred": "Przesłano",
-@@ -1820,82 +1751,2115 @@
+@@ -1820,82 +1751,2117 @@
   "{1} devices": "{1} urządzeń",
   "{1}, {2} files": "{1}, {2} plików",
   "Choose a folder on internal storage or on an SD card.": "Wybierz folder w pamięci wewnętrznej lub na karcie SD.",
@@ -19282,6 +19292,7 @@ index 15afaff1086..90683275cdb 100644
 + "Not enough space: %.1f MB needed, %.1f MB free. Nothing was moved.": "Za mało miejsca: potrzeba %.1f MB, wolne %.1f MB. Nic nie zostało przeniesione.",
 + "Some files did not reach the microSD card. Their internal copies are in %s.": "Niektóre pliki nie dotarły na kartę microSD. Ich kopie wewnętrzne są w %s.",
 + "The microSD card was removed.": "Karta microSD została wyjęta.",
++ "The microSD card is not answering. You can turn the device off safely: your files are not lost.": "Karta microSD nie odpowiada. Możesz bezpiecznie wyłączyć urządzenie: pliki nie zostaną utracone.",
 + "Close the game first: installing BIOS files restarts emulators.": "Najpierw zamknij grę: instalacja plików BIOS uruchamia emulatory ponownie.",
 + "Close the game first.": "Najpierw zamknij grę.",
 + "Finishing an earlier BIOS install...": "Kończenie wcześniejszej instalacji BIOS...",
@@ -19290,6 +19301,7 @@ index 15afaff1086..90683275cdb 100644
 + "BIOS (256 KB flash)": "BIOS (flash 256 KB)",
 + "BIOS (1 MB flash)": "BIOS (flash 1 MB)",
 + "%zu files with the same name as another moved file were kept in %s.": "%zu plików o tej samej nazwie co inny przeniesiony plik zachowano w %s.",
++ "An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s.": "Wcześniejsze przenoszenie na tę kartę microSD zostało przerwane. %zu plików różniących się od tych na karcie zachowano w %s.",
 + "Install cancelled.": "Instalacja anulowana.",
 + "%zu files had the same name as another moved file. They are kept in %s, whatever you choose.": "%zu plików miało tę samą nazwę co inny przeniesiony plik. Zostają w %s niezależnie od wyboru.",
 + "Extract Here": "Rozpakuj tutaj",
@@ -19966,7 +19978,7 @@ index 15afaff1086..90683275cdb 100644
 + "%s Menu": "Menu %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..7a13cacaefb 100644
+index 319c4a507b1..4e3aa94340a 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -1,4 +1,8 @@
@@ -21002,7 +21014,7 @@ index 319c4a507b1..7a13cacaefb 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilação não inclui o serviço Syncthing.",
   "Transferred": "Transferido",
-@@ -1820,82 +1751,2115 @@
+@@ -1820,82 +1751,2117 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} ficheiros",
   "Choose a folder on internal storage or on an SD card.": "Escolha uma pasta no armazenamento interno ou num cartão SD.",
@@ -22497,6 +22509,7 @@ index 319c4a507b1..7a13cacaefb 100644
 + "Not enough space: %.1f MB needed, %.1f MB free. Nothing was moved.": "Espaço insuficiente: são precisos %.1f MB, estão livres %.1f MB. Nada foi movido.",
 + "Some files did not reach the microSD card. Their internal copies are in %s.": "Alguns ficheiros não chegaram ao cartão microSD. As cópias internas estão em %s.",
 + "The microSD card was removed.": "O cartão microSD foi removido.",
++ "The microSD card is not answering. You can turn the device off safely: your files are not lost.": "O cartão microSD não responde. Pode desligar o dispositivo em segurança: os seus ficheiros não se perdem.",
 + "Close the game first: installing BIOS files restarts emulators.": "Feche primeiro o jogo: instalar ficheiros BIOS reinicia os emuladores.",
 + "Close the game first.": "Feche primeiro o jogo.",
 + "Finishing an earlier BIOS install...": "A concluir uma instalação de BIOS anterior...",
@@ -22505,6 +22518,7 @@ index 319c4a507b1..7a13cacaefb 100644
 + "BIOS (256 KB flash)": "BIOS (flash de 256 KB)",
 + "BIOS (1 MB flash)": "BIOS (flash de 1 MB)",
 + "%zu files with the same name as another moved file were kept in %s.": "%zu ficheiros com o mesmo nome de outro ficheiro movido foram mantidos em %s.",
++ "An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s.": "Uma transferência anterior para este cartão microSD foi interrompida. %zu ficheiros diferentes dos do cartão foram mantidos em %s.",
 + "Install cancelled.": "Instalação cancelada.",
 + "%zu files had the same name as another moved file. They are kept in %s, whatever you choose.": "%zu ficheiros tinham o mesmo nome de outro ficheiro movido. Ficam em %s, seja qual for a sua escolha.",
 + "Extract Here": "Extrair aqui",
@@ -23181,7 +23195,7 @@ index 319c4a507b1..7a13cacaefb 100644
 + "%s Menu": "Menu do %s"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..09cb47e595b 100644
+index 82805fed7da..cd136b213c3 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -1,4 +1,8 @@
@@ -24217,7 +24231,7 @@ index 82805fed7da..09cb47e595b 100644
   "This Device": "Это устройство",
   "This build does not include the Syncthing service.": "Эта сборка не содержит службу Syncthing.",
   "Transferred": "Передано",
-@@ -1820,82 +1751,2115 @@
+@@ -1820,82 +1751,2117 @@
   "{1} devices": "{1} устройств",
   "{1}, {2} files": "{1}, файлов: {2}",
   "Choose a folder on internal storage or on an SD card.": "Выберите папку во внутренней памяти или на SD-карте.",
@@ -25712,6 +25726,7 @@ index 82805fed7da..09cb47e595b 100644
 + "Not enough space: %.1f MB needed, %.1f MB free. Nothing was moved.": "Недостаточно места: нужно %.1f МБ, свободно %.1f МБ. Ничего не перемещено.",
 + "Some files did not reach the microSD card. Their internal copies are in %s.": "Некоторые файлы не попали на карту microSD. Их внутренние копии находятся в %s.",
 + "The microSD card was removed.": "Карта microSD извлечена.",
++ "The microSD card is not answering. You can turn the device off safely: your files are not lost.": "Карта microSD не отвечает. Устройство можно безопасно выключить: ваши файлы не будут потеряны.",
 + "Close the game first: installing BIOS files restarts emulators.": "Сначала закройте игру: установка файлов BIOS перезапускает эмуляторы.",
 + "Close the game first.": "Сначала закройте игру.",
 + "Finishing an earlier BIOS install...": "Завершается предыдущая установка BIOS...",
@@ -25720,6 +25735,7 @@ index 82805fed7da..09cb47e595b 100644
 + "BIOS (256 KB flash)": "BIOS (флеш 256 КБ)",
 + "BIOS (1 MB flash)": "BIOS (флеш 1 МБ)",
 + "%zu files with the same name as another moved file were kept in %s.": "%zu файлов с тем же именем, что и другой перемещённый файл, сохранены в %s.",
++ "An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s.": "Предыдущее перемещение на эту карту microSD было прервано. %zu файлов, отличающихся от файлов на карте, сохранены в %s.",
 + "Install cancelled.": "Установка отменена.",
 + "%zu files had the same name as another moved file. They are kept in %s, whatever you choose.": "%zu файлов имели то же имя, что и другой перемещённый файл. Они остаются в %s, что бы вы ни выбрали.",
 + "Extract Here": "Распаковать сюда",
@@ -26397,10 +26413,10 @@ index 82805fed7da..09cb47e595b 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..9b1d395ebd7
+index 00000000000..f965b2915f0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3865 @@
+@@ -0,0 +1,3867 @@
 +{
 + "Player %d": "Spelare %d",
 + "This controller": "Den här handkontrollen",
@@ -29583,6 +29599,7 @@ index 00000000000..9b1d395ebd7
 + "Not enough space: %.1f MB needed, %.1f MB free. Nothing was moved.": "Inte tillräckligt med utrymme: %.1f MB krävs, %.1f MB ledigt. Inget flyttades.",
 + "Some files did not reach the microSD card. Their internal copies are in %s.": "Vissa filer kom inte fram till microSD-kortet. Deras interna kopior finns i %s.",
 + "The microSD card was removed.": "microSD-kortet togs bort.",
++ "The microSD card is not answering. You can turn the device off safely: your files are not lost.": "microSD-kortet svarar inte. Du kan tryggt stänga av enheten: dina filer går inte förlorade.",
 + "Close the game first: installing BIOS files restarts emulators.": "Stäng spelet först: installation av BIOS-filer startar om emulatorerna.",
 + "Close the game first.": "Stäng spelet först.",
 + "Finishing an earlier BIOS install...": "Slutför en tidigare BIOS-installation...",
@@ -29591,6 +29608,7 @@ index 00000000000..9b1d395ebd7
 + "BIOS (256 KB flash)": "BIOS (256 KB flash)",
 + "BIOS (1 MB flash)": "BIOS (1 MB flash)",
 + "%zu files with the same name as another moved file were kept in %s.": "%zu filer med samma namn som en annan flyttad fil behölls i %s.",
++ "An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s.": "En tidigare flytt till det här microSD-kortet avbröts. %zu filer som skiljer sig från kortets behölls i %s.",
 + "Install cancelled.": "Installationen avbröts.",
 + "%zu files had the same name as another moved file. They are kept in %s, whatever you choose.": "%zu filer hade samma namn som en annan flyttad fil. De behålls i %s, oavsett vad du väljer.",
 + "Extract Here": "Extrahera här",
@@ -30268,10 +30286,10 @@ index 00000000000..9b1d395ebd7
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..5c1042e5253
+index 00000000000..185338e8fed
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3865 @@
+@@ -0,0 +1,3867 @@
 +{
 + "Player %d": "ผู้เล่น %d",
 + "This controller": "คอนโทรลเลอร์ตัวนี้",
@@ -33454,6 +33472,7 @@ index 00000000000..5c1042e5253
 + "Not enough space: %.1f MB needed, %.1f MB free. Nothing was moved.": "พื้นที่ไม่พอ: ต้องการ %.1f MB ว่าง %.1f MB ไม่ได้ย้ายสิ่งใด",
 + "Some files did not reach the microSD card. Their internal copies are in %s.": "บางไฟล์ไม่ได้ไปถึงการ์ด microSD สำเนาภายในอยู่ที่ %s",
 + "The microSD card was removed.": "การ์ด microSD ถูกถอดออก",
++ "The microSD card is not answering. You can turn the device off safely: your files are not lost.": "การ์ด microSD ไม่ตอบสนอง คุณปิดเครื่องได้อย่างปลอดภัย ไฟล์ของคุณจะไม่สูญหาย",
 + "Close the game first: installing BIOS files restarts emulators.": "ปิดเกมก่อน: การติดตั้งไฟล์ BIOS จะรีสตาร์ทอีมูเลเตอร์",
 + "Close the game first.": "ปิดเกมก่อน",
 + "Finishing an earlier BIOS install...": "กำลังเสร็จสิ้นการติดตั้ง BIOS ก่อนหน้า...",
@@ -33462,6 +33481,7 @@ index 00000000000..5c1042e5253
 + "BIOS (256 KB flash)": "BIOS (แฟลช 256 KB)",
 + "BIOS (1 MB flash)": "BIOS (แฟลช 1 MB)",
 + "%zu files with the same name as another moved file were kept in %s.": "เก็บไฟล์ %zu ไฟล์ที่ชื่อซ้ำกับไฟล์อื่นที่ย้ายไว้ที่ %s",
++ "An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s.": "การย้ายไปยังการ์ด microSD นี้ครั้งก่อนหยุดกลางคัน เก็บไฟล์ %zu ไฟล์ที่ต่างจากไฟล์ในการ์ดไว้ที่ %s",
 + "Install cancelled.": "ยกเลิกการติดตั้งแล้ว",
 + "%zu files had the same name as another moved file. They are kept in %s, whatever you choose.": "ไฟล์ %zu ไฟล์มีชื่อซ้ำกับไฟล์อื่นที่ย้าย ไฟล์เหล่านี้จะเก็บไว้ที่ %s ไม่ว่าคุณจะเลือกอะไร",
 + "Extract Here": "แยกไฟล์ที่นี่",
@@ -34138,7 +34158,7 @@ index 00000000000..5c1042e5253
 + "%s Menu": "เมนู %s"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..037c0e3d099 100644
+index 858e735ad3e..53d5519c086 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -1,4 +1,8 @@
@@ -35174,7 +35194,7 @@ index 858e735ad3e..037c0e3d099 100644
   "This Device": "Bu Cihaz",
   "This build does not include the Syncthing service.": "Bu derleme Syncthing hizmetini içermiyor.",
   "Transferred": "Aktarılan",
-@@ -1820,82 +1751,2115 @@
+@@ -1820,82 +1751,2117 @@
   "{1} devices": "{1} cihaz",
   "{1}, {2} files": "{1}, {2} dosya",
   "Choose a folder on internal storage or on an SD card.": "Dahili depolamada veya bir SD kartta bir klasör seçin.",
@@ -36669,6 +36689,7 @@ index 858e735ad3e..037c0e3d099 100644
 + "Not enough space: %.1f MB needed, %.1f MB free. Nothing was moved.": "Yeterli alan yok: %.1f MB gerekli, %.1f MB boş. Hiçbir şey taşınmadı.",
 + "Some files did not reach the microSD card. Their internal copies are in %s.": "Bazı dosyalar microSD karta ulaşmadı. Dahili kopyaları %s içinde.",
 + "The microSD card was removed.": "microSD kart çıkarıldı.",
++ "The microSD card is not answering. You can turn the device off safely: your files are not lost.": "microSD kart yanıt vermiyor. Cihazı güvenle kapatabilirsiniz: dosyalarınız kaybolmaz.",
 + "Close the game first: installing BIOS files restarts emulators.": "Önce oyunu kapatın: BIOS dosyalarını yüklemek emülatörleri yeniden başlatır.",
 + "Close the game first.": "Önce oyunu kapatın.",
 + "Finishing an earlier BIOS install...": "Önceki bir BIOS kurulumu tamamlanıyor...",
@@ -36677,6 +36698,7 @@ index 858e735ad3e..037c0e3d099 100644
 + "BIOS (256 KB flash)": "BIOS (256 KB flash)",
 + "BIOS (1 MB flash)": "BIOS (1 MB flash)",
 + "%zu files with the same name as another moved file were kept in %s.": "Taşınan başka bir dosyayla aynı ada sahip %zu dosya %s içinde tutuldu.",
++ "An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s.": "Bu microSD karta yapılan önceki taşıma yarıda kesildi. Karttakilerden farklı %zu dosya %s içinde tutuldu.",
 + "Install cancelled.": "Kurulum iptal edildi.",
 + "%zu files had the same name as another moved file. They are kept in %s, whatever you choose.": "%zu dosya taşınan başka bir dosyayla aynı ada sahipti. Ne seçerseniz seçin %s içinde tutulurlar.",
 + "Extract Here": "Buraya Ayıkla",

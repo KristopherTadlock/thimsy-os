@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..8ae6f4d36f8 100644
+index cfdda019e0b..c5f87474ecf 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -1,4 +1,8 @@
@@ -1068,7 +1068,7 @@ index cfdda019e0b..8ae6f4d36f8 100644
   "This Device": "本设备",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服务。",
   "Transferred": "已传输",
-@@ -1836,82 +1751,2115 @@
+@@ -1836,82 +1751,2117 @@
   "{1} devices": "{1} 台设备",
   "{1}, {2} files": "{1}，{2} 个文件",
   "Choose a folder on internal storage or on an SD card.": "请选择内部存储或 SD 卡上的文件夹。",
@@ -2563,6 +2563,7 @@ index cfdda019e0b..8ae6f4d36f8 100644
 + "Not enough space: %.1f MB needed, %.1f MB free. Nothing was moved.": "空间不足：需要 %.1f MB，可用 %.1f MB。未移动任何内容。",
 + "Some files did not reach the microSD card. Their internal copies are in %s.": "部分文件没有到达 microSD 卡。它们的内部副本位于 %s。",
 + "The microSD card was removed.": "microSD 卡已被移除。",
++ "The microSD card is not answering. You can turn the device off safely: your files are not lost.": "microSD 卡没有响应。您可以安全地关闭设备：文件不会丢失。",
 + "Close the game first: installing BIOS files restarts emulators.": "请先关闭游戏：安装 BIOS 文件会重启模拟器。",
 + "Close the game first.": "请先关闭游戏。",
 + "Finishing an earlier BIOS install...": "正在完成之前的 BIOS 安装...",
@@ -2571,6 +2572,7 @@ index cfdda019e0b..8ae6f4d36f8 100644
 + "BIOS (256 KB flash)": "BIOS（256 KB 闪存）",
 + "BIOS (1 MB flash)": "BIOS（1 MB 闪存）",
 + "%zu files with the same name as another moved file were kept in %s.": "已将 %zu 个与另一个已移动文件同名的文件保留在 %s。",
++ "An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s.": "之前向此 microSD 卡的移动中途中断。已将 %zu 个与卡上不同的文件保留在 %s。",
 + "Install cancelled.": "安装已取消。",
 + "%zu files had the same name as another moved file. They are kept in %s, whatever you choose.": "%zu 个文件与另一个已移动的文件同名。无论你怎么选择，它们都会保留在 %s。",
 + "Extract Here": "解压到此处",
@@ -3247,7 +3249,7 @@ index cfdda019e0b..8ae6f4d36f8 100644
 + "%s Menu": "%s 菜单"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..0cc38a671d3 100644
+index dfca5685285..e14954c61fa 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -1,4 +1,8 @@
@@ -4316,7 +4318,7 @@ index dfca5685285..0cc38a671d3 100644
   "This Device": "本裝置",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服務。",
   "Transferred": "已傳輸",
-@@ -1836,82 +1751,2115 @@
+@@ -1836,82 +1751,2117 @@
   "{1} devices": "{1} 台裝置",
   "{1}, {2} files": "{1}，{2} 個檔案",
   "Choose a folder on internal storage or on an SD card.": "請選擇內部儲存空間或 SD 卡上的資料夾。",
@@ -5811,6 +5813,7 @@ index dfca5685285..0cc38a671d3 100644
 + "Not enough space: %.1f MB needed, %.1f MB free. Nothing was moved.": "空間不足：需要 %.1f MB，可用 %.1f MB。未移動任何內容。",
 + "Some files did not reach the microSD card. Their internal copies are in %s.": "部分檔案沒有送到 microSD 卡。它們的內部副本位於 %s。",
 + "The microSD card was removed.": "microSD 卡已被移除。",
++ "The microSD card is not answering. You can turn the device off safely: your files are not lost.": "microSD 卡沒有回應。您可以安全地關閉裝置：檔案不會遺失。",
 + "Close the game first: installing BIOS files restarts emulators.": "請先關閉遊戲：安裝 BIOS 檔案會重新啟動模擬器。",
 + "Close the game first.": "請先關閉遊戲。",
 + "Finishing an earlier BIOS install...": "正在完成先前的 BIOS 安裝...",
@@ -5819,6 +5822,7 @@ index dfca5685285..0cc38a671d3 100644
 + "BIOS (256 KB flash)": "BIOS（256 KB 快閃記憶體）",
 + "BIOS (1 MB flash)": "BIOS（1 MB 快閃記憶體）",
 + "%zu files with the same name as another moved file were kept in %s.": "已將 %zu 個與另一個已移動檔案同名的檔案保留在 %s。",
++ "An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s.": "先前移動到此 microSD 卡的作業中途中斷。已將 %zu 個與卡上不同的檔案保留在 %s。",
 + "Install cancelled.": "安裝已取消。",
 + "%zu files had the same name as another moved file. They are kept in %s, whatever you choose.": "%zu 個檔案與另一個已移動的檔案同名。無論你怎麼選擇，它們都會保留在 %s。",
 + "Extract Here": "解壓縮到此處",

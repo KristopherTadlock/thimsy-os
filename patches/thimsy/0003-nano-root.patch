@@ -1,3 +1,412 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoDsLayout.h b/frameworks/base/cmds/gammaos-nano/NanoDsLayout.h
+new file mode 100644
+index 00000000000..8e7d6b162e7
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoDsLayout.h
+@@ -0,0 +1,403 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// DS and 3DS screen profiles (dslayout53, ds_layouts_plan.md "Build 53: screen profiles"). One shared
++// description of the layouts for WatermelonDS, SeedlessDS and Azahar:
++//  - five arrangements (Single, Stacked, Stacked Big + Little, Side by Side, Side by Side Big +
++//    Little), a separate Swap Top and Bottom, "Auto" (the big + little arrangement that suits the
++//    screen's shape) and "Emulator's own" (Nano writes nothing);
++//  - the geometry: pure maths on the window's width and height and the console's screen sizes (DS
++//    256x192 + 256x192, 3DS 400x240 + 320x240), done once per launch, never per frame;
++//  - the choice per system and per game (/data/system/nano_screen_layouts.json);
++//  - each app's settings text for a profile (WatermelonDS layouts.json entries, one exact-pixel
++//    variant per size Thimsy can run at; SeedlessDS's six screen nudges; Azahar's own presets with
++//    one proportion, or a Custom layout where its presets cannot fill the screen);
++//  - the launch step (run), which writes them only while the app holds what Nano last wrote, records
++//    every write in the ownership sidecar (NanoOwnedFiles.h, owner "ds-layouts") and stands down
++//    when the user changed the layout inside the app, until the user picks again in Nano.
++// No Android dependency: host-tested (test/unit/NanoDsLayout_test.cpp), and shared with the Linux
++// build through nanoplat (OA-4; TODO.md "dslayout53 Linux").
++#pragma once
++
++#include <cstdint>
++#include <functional>
++#include <map>
++#include <set>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "NanoJson.h"
++
++namespace android {
++namespace nanodsl {
++
++inline constexpr const char* kOwner = "ds-layouts";                      // the sidecar's owner name
++inline constexpr const char* kChoicesFile = "/data/system/nano_screen_layouts.json";
++// Of the geometry and the layout set. Recorded in the sidecar for diagnosis only: what Nano rewrites
++// follows the value and hash checks of run() (a key or Thimsy layout still Nano's, or one Nano's
++// formula gives), so a bump on its own rewrites nothing.
++inline constexpr int kVersion = 1;
++inline constexpr const char* kMelonPkg = "me.magnum.melondualds";
++inline constexpr long long kMelonVersionCode = 41;   // WatermelonDS 0.8.0.rc3, the only one written to
++inline constexpr const char* kSeedlessPkg = "com.seedlessds.app";
++// SeedlessDS 1.0.1 (the shipped APK, sha256 33052ab1...): the nudge maths is its DsGlView's; 1.0.4
++// (115) changed its layout system (Q11), so another version is left alone.
++inline constexpr long long kSeedlessVersionCode = 111;
++inline constexpr const char* kAzaharPkg = "org.azahar_emu.azahar";
++inline constexpr const char* kDataDir = "/system/etc/nano_ds_layouts";   // mods/ds-layouts
++// Thimsy's sharp-bilinear shader in WatermelonDS (video_filtering=retroarch): on unless this is "0"
++// (owner54-6).
++inline constexpr const char* kMelonShaderProp = "persist.gammaos.ds.melon_sharp";
++// "1": Azahar in OpenGL ES with Thimsy's sharp-bilinear post-processing shader (dslayout53-5, Q12).
++inline constexpr const char* kAzaharShaderProp = "persist.gammaos.ds.azahar_sharp";
++// "1": SeedlessDS's own Dual Screen preset in Dual Screen (one screen per display). Off until device
++// test T7 shows the monitor carries no FLAG_PRESENTATION (Q15): until then both screens on the monitor.
++inline constexpr const char* kSeedlessDualProp = "persist.gammaos.ds.seedless_dual";
++
++enum class Console : uint8_t { kDs, k3ds };
++enum class Profile : uint8_t { kAuto, kSingle, kStacked, kStackedBL, kSide, kSideBL, kOwn };
++// The display mode the app runs in. Mirror shows the panel's picture on the monitor: for the app it
++// is the panel alone (handheld).
++enum class Mode : uint8_t { kHandheld, kDocked, kDual };
++
++const char* profileId(Profile p);                      // "auto", "single", "stacked", "stacked_bl", ...
++bool profileFrom(const std::string& id, Profile* out);  // false: unknown id
++const char* profileLabel(Profile p);                   // "Auto", "Single Screen", ... (translated by the menu)
++Profile nextProfile(Profile p);                        // the menu's cycle, Auto ... Emulator's own, Auto
++
++struct Size {
++    int w = 0, h = 0;
++    bool operator==(const Size& o) const { return w == o.w && h == o.h; }
++    bool operator<(const Size& o) const { return w != o.w ? w < o.w : h < o.h; }
++};
++Size screenSize(Console c, bool top);   // DS 256x192 both; 3DS top 400x240, bottom 320x240
++
++struct RectF {
++    double x = 0, y = 0, w = 0, h = 0;
++};
++struct Rect {
++    int x = 0, y = 0, w = 0, h = 0;
++    bool operator==(const Rect& o) const { return x == o.x && y == o.y && w == o.w && h == o.h; }
++};
++
++// The smallest little screen of a big + little arrangement, as a fraction of the big screen's scale
++// (Q2): 1/3. Larger screens fill exactly at that ratio on square and 16:9 windows.
++inline constexpr double kMinK = 1.0 / 3.0;
++
++struct Geometry {
++    Profile profile = Profile::kSingle;   // resolved: never Auto or Emulator's own
++    bool swap = false;                    // the bottom screen is the first (big, upper or left) one
++    bool showTop = true, showBottom = true;
++    RectF top, bottom;                    // window pixels; a screen not shown is all 0
++    double scale = 0;                     // the first screen's pixels per console pixel
++    double k = 1;                         // the second screen's scale over the first's
++};
++// The big + little arrangement for the window's shape: stacked or side by side, whichever gives the
++// bigger first screen (a tie: stacked). Square, 4:3, 10:9 and 8:7 windows stack.
++Profile autoProfile(Console c, bool swap, int w, int h);
++// For the DS: 16:9, 3:2 and 5:3 side by side. For the 3DS (a wider top screen): 16:10 and wider side
++// by side, 3:2 stacked (the turn is at 1.58:1).
++// The layout of a profile (Auto resolved first; Emulator's own is treated as Single) in a w x h window:
++// everything centred in the space left over, no gap, no integer scaling, the screens' shape kept.
++Geometry layout(Console c, Profile p, bool swap, int w, int h);
++// Whole pixels: x, y, w and h rounded, then kept inside the window.
++Rect pixels(const RectF& r, int w, int h);
++
++// ---- the choice: per system, per game ----
++
++struct Choice {
++    bool hasProfile = false;   // a game: false is "System Default"
++    Profile profile = Profile::kAuto;
++    bool hasSwap = false;
++    bool swap = false;
++    long long picked = 0;      // the counter when the user last chose it in Nano (0 never)
++};
++struct Choices {
++    std::map<std::string, Choice> systems;   // "nds", "3ds"
++    std::map<std::string, Choice> games;     // romKey()
++    std::set<std::string> kept;              // packages that stood down: the user changed the layout in them
++    long long counter = 0;                   // the last "picked" given
++    // Games with their own layout in WatermelonDS (its game settings, or what R3 saved during the game),
++    // as seen at the game's last launch: romKey() -> that layout's id. It wins over Nano's choice there.
++    std::map<std::string, std::string> melonGames;
++};
++std::string systemKey(Console c);                  // "nds" / "3ds"
++std::string romKey(const std::string& romPath);    // as Game Options > Emulator keys a game
++bool parseChoices(const std::string& text, Choices* out);   // false: not this format (out left empty)
++std::string choicesText(const Choices& c);
++// Missing or unreadable: empty. unreadable, when given: whether a file is there that is not known (it
++// cannot be read, or is not this format), which a caller must not save over by itself.
++Choices loadChoices(const std::string& path, bool* unreadable = nullptr);
++bool saveChoices(const std::string& path, const Choices& c);   // atomic, mode 0600
++
++struct Resolved {
++    Profile profile = Profile::kAuto;   // may be Auto or Emulator's own
++    bool swap = false;
++    long long picked = 0;                // the later of the game's and the system's pick
++    bool fromGame = false;
++};
++// game > system > Auto (swap: game > system > off).
++Resolved resolve(const Choices& c, Console con, const std::string& romKey);
++
++// The menu (Game Options and the system's editor). Each change bumps the counter, records it as the
++// entry's pick and clears "kept" for the console's apps (a choice in Nano is explicit).
++enum class Item : uint8_t { kLayout, kSwap };
++void cycleSystem(Choices* c, Console con, Item item);
++void cycleGame(Choices* c, Console con, const std::string& romKey, Item item);
++std::string systemValue(const Choices& c, Console con, Item item);   // "Auto", "Off", ...
++std::string gameValue(const Choices& c, Console con, const std::string& romKey, Item item);   // "System Default", ...
++// A game with its own layout in WatermelonDS (Choices::melonGames): what it is, in the menu's words
++// ("Side by Side", "On", "Emulator's Own" for a layout of the user's). False when it has none.
++bool melonGameValue(const Choices& c, const std::string& romKey, Item item, std::string* value);
++// The packages of a console's apps (WatermelonDS and SeedlessDS for the DS, Azahar for the 3DS).
++std::vector<std::string> consolePackages(Console con);
++Console consoleOf(const std::string& pkg, bool* known);
++
++// ---- what the app sees ----
++
++struct Screens {
++    Mode mode = Mode::kHandheld;
++    Size main;     // the window on display 0 (the app's display)
++    Size second;   // Dual: the other display; else 0x0
++    Size panel;    // the device's own screen, as apps see it (landscape on a portrait-native panel)
++    // Dual with Main Screen = Built-in Screen: the panel is display 0 (main), the monitor the second.
++    bool panelMain = false;
++    // A device with two built-in screens (AYN Thor class): Dual-like, one console screen per screen,
++    // main = the first panel, second = the other panel.
++    bool secondBuiltIn = false;
++};
++// Every window size of the GammaOS devices in Thimsy's catalog and the monitor modes (design 1.3):
++// the sizes another device's Nano may have written for, when the card brings its files over.
++std::vector<Size> knownSizes();
++
++// ---- WatermelonDS: files/layouts.json and its preferences ----
++
++// The fixed id of the Thimsy layout of a profile (Single ... Side by Side Big + Little, and Auto: a
++// layout whose every variant holds the arrangement Auto picks for that variant's own size, so a dock
++// or undock during a game changes the arrangement too), and of its " (Swapped)" twin.
++std::string melonLayoutId(Profile p, bool swap);
++bool isMelonThimsyId(const std::string& id);
++// The profile and swap of a Thimsy layout id; false for any other id.
++bool melonIdProfile(const std::string& id, Profile* p, bool* swap);
++// WatermelonDS's files/rom_data.json (a list of RomDto: fileName, uri, config.layoutId): the game at
++// romPath's own layout id ("" none). The entry is the one whose uri is that file (a SAF document of the
++// tree, file://), else the only one with its file name whose uri cannot be read as a path. False when the
++// game is not listed.
++bool melonGameLayout(const std::string& romDataJson, const std::string& romPath, std::string* layoutId);
++inline constexpr const char* kMelonDefaultId = "00000000-0000-0000-0000-000000000000";
++// The monitor sizes Thimsy offers (README "Output Resolution"): 720p, 1080p, 1440p, 4K.
++std::vector<Size> monitorSizes();
++// The sizes a layout gets a variant for: every size Thimsy can run at (the panel, each monitor size,
++// and the size seen now), so a dock or undock during a game finds its variant without Nano.
++struct MelonSizes {
++    Size panel;                                  // written both as BUILT_IN and EXTERNAL (its name decides)
++    std::vector<Size> single;                    // one display
++    std::vector<std::pair<Size, Size>> dual;     // Dual Screen: main (display 0), second
++};
++MelonSizes melonSizes(const Screens& s);
++// One Thimsy layout (a LayoutConfigurationDto), every variant of `sizes`. Profile Auto: each
++// single-display variant has the arrangement autoProfile picks for its size.
++njson::Value melonLayout(Console c, Profile p, bool swap, const MelonSizes& sizes);
++// Whether a layouts.json entry with a Thimsy id is exactly what Nano's formula gives: the layout's
++// own fields, and every variant's screens as Nano lays them out for that variant's size and
++// displays, whatever sizes it has (a card from another device, or an older Nano's sizes).
++bool melonEntryIsNanos(Console c, const njson::Value& entry);
++// The SHA-256 of an entry's canonical form (members sorted, nulls dropped, numbers as Nano writes
++// them): the same for Nano's text and for Gson's rewrite of it, which orders members by the class
++// and leaves nulls out.
++std::string entryHash(const njson::Value& entry);
++// The top-level elements of a JSON array, each as its exact text. False when text is no array.
++bool arrayElements(const std::string& text, std::vector<std::string>* out);
++struct MelonMerge {
++    std::string text;
++    std::map<std::string, std::string> written;   // Thimsy id -> hash of what is there now
++    std::vector<std::string> kept;                // Thimsy ids the user edited: left as they are
++};
++// Puts Thimsy's entries into layouts.json text ("" = no file yet): every other entry's text exactly as
++// it was; a Thimsy entry replaced only while it still has the hash Nano recorded (owned), or when
++// `nanos` says it is still Nano's formula (melonEntryIsNanos), or when it is already exactly what
++// Nano would write. False (nothing to write) when the text is not a JSON array of objects.
++bool melonMerge(const std::string& existing, const std::vector<njson::Value>& entries,
++                const std::map<std::string, std::string>& owned, MelonMerge* out,
++                const std::function<bool(const njson::Value&)>& nanos = nullptr);
++// Whether an entry is one WatermelonDS can load (enum names in its casing, the DTOs it needs).
++bool melonEntryValid(const njson::Value& entry, std::string* why);
++
++// ---- SharedPreferences text ----
++
++struct Pref {
++    std::string name, type, value;   // type: string, boolean, int, long, float
++};
++// The value and type of `name` ("" type when not there).
++bool prefGet(const std::string& xml, const std::string& name, std::string* value, std::string* type = nullptr);
++// Sets each, keeping every other line; false when the text has no </map>. Type "set": a string set,
++// its members joined by ',' in value (one <string> line each, as Android writes it); prefGet gives a
++// set's members sorted and joined the same way (setValue).
++bool prefSet(std::string* xml, const std::vector<Pref>& prefs);
++// Takes a pref out (a set's whole block); false when it is not there.
++bool prefErase(std::string* xml, const std::string& name);
++std::string setValue(std::vector<std::string> items);   // sorted, duplicates dropped, joined by ','
++std::string emptyPrefs();   // what Android writes for an empty file
++
++// ---- SeedlessDS ----
++
++struct Nudge {
++    double scale = 1, offx = 0, offy = 0;
++};
++struct SeedlessNudges {
++    Nudge top, bot;
++};
++// SeedlessDS's own maths (DsGlView.kt fitAspect, xform, rawRects with _DefaultLayout 0).
++RectF seedlessBase(bool right, int w, int h);
++RectF seedlessXform(const RectF& r, int w, int h, const Nudge& n);
++// The nudges that move the two base rects of layout 0 onto the geometry's rects (the top screen in
++// the left one: _ScreenSwap stays false, swap is done by the targets). Single: identity.
++SeedlessNudges seedlessNudges(const Geometry& g, int w, int h);
++// seedless_config keys for a geometry and mode; ctrl_layout keys for nudges.
++// rotation: _RotationMode (Places::seedlessRotation).
++std::vector<Pref> seedlessConfig(const Geometry& g, Mode mode, bool swap, int rotation = 1);
++std::vector<Pref> seedlessCtrl(const SeedlessNudges& n);
++// Java's String.hashCode of a UTF-8 string (over its UTF-16 units).
++int32_t javaHash(const std::string& utf8);
++// The global settings file SeedlessDS reads: seedless_config.xml, or seedless_config__<hash>.xml
++// when profiles.xml's _current names another profile.
++std::string seedlessConfigName(const std::string& profilesXml);
++// The game's own settings file (pg[__<hash>]_<hash of the ROM's name without extension>.xml).
++std::string seedlessPerGameName(const std::string& profilesXml, const std::string& romPath);
++// Whether a per-game file (_HasPerGame) sets the layout itself: then it is the user's, kept.
++bool seedlessPerGameLayout(const std::string& pgXml);
++// Whether the global settings hold a layout the user set in SeedlessDS before Nano ever wrote
++// (Q13): Screen layout not 0 or build 43's 1, single screen, swap, or a Dual screen preset.
++bool seedlessOwnLayout(const std::string& configXml);
++
++// ---- Azahar (config/config.ini [Layout] [Renderer]; SwapScreens in its preferences) ----
++
++struct IniKey {
++    std::string section, key, value;
++};
++struct AzaharPlan {
++    std::vector<IniKey> ini;
++    bool swapScreens = false;    // EmulationMenuSettings_SwapScreens
++    bool custom = false;         // a Custom layout (its presets cannot fill this window)
++    double proportion = 0;       // large_screen_proportion written (0 none)
++    // A profile that is not big + little: Auto's big + little position and proportion here, for R3's
++    // Large Screen stop (azaharCycle). Not layout keys: a value the user set in Azahar stays theirs.
++    std::vector<IniKey> beside;
++};
++AzaharPlan azaharPlan(const Geometry& g, Mode mode, int w, int h);
++// Azahar's minimum window for a preset (GetMinimumSizeFromLayout): a window below it is cut off.
++Size azaharMinimum(int layoutOption, bool swap, double proportion);
++// [section] key: the value ("" when not there; *found says).
++std::string iniGet(const std::string& text, const std::string& section, const std::string& key, bool* found = nullptr);
++// Sets it (the line replaced, or added at the end of the section, or the section added).
++void iniSet(std::string* text, const std::string& section, const std::string& key, const std::string& value);
++// Azahar's post-processing shader keys ([Renderer]), for the sharp-bilinear option (OpenGL only).
++std::vector<IniKey> azaharShaderKeys(bool on);
++
++// ---- the live keys (owner 2026-12-16, OWNER_DECISIONS_45.md dslayout53-8) ----
++// L3 swaps the screens and R3 goes to the next profile, in each app's own settings: provisioning binds
++// them (mods/hotkeys, "stickClicks", never over the user's binds, not while the hotkey combo is L3 + R3);
++// the launch step sets what R3 goes through.
++// WatermelonDS: its Cycle Layout goes through input_cycle_layout_ids in layouts.json's order: the five
++// arrangements' Thimsy layouts with the swap in use (Single, Stacked, Stacked Big + Little, Side by
++// Side, Side by Side Big + Little; Auto is not a stop, it is one of the two big + little ones). In
++// Dual Screen every profile is one screen per display, so the list holds only kMelonNoCycleId, an id no
++// layout has: WatermelonDS then has no layout to go to, so R3 changes nothing and saves nothing, also in
++// a game with its own layout. As setValue gives a set.
++inline constexpr const char* kMelonNoCycleId = "7468696d-7379-4473-9000-000000000099";
++std::string melonCycleValue(bool swap, Mode mode);
++// Azahar: the stops of its Cycle Layout (layouts_to_cycle, in its order) for this window, in Thimsy's
++// order: Single (1), Stacked (0), the big + little one (2: the big + little profile chosen, else Auto's
++// arrangement here, whose position and proportion azaharPlan writes beside), Side by Side (3). A stop
++// whose preset would be cut off here is left out, unless it is the one in use (then Custom, 5). Dual
++// Screen: Single (1) alone. A portrait window or Emulator's Own: none.
++struct AzaharStop {
++    int option = 1;                       // layout_option
++    Profile profile = Profile::kSingle;   // what it is in Nano's choice (Auto for Auto's big + little)
++};
++std::vector<AzaharStop> azaharCycle(Profile chosen, bool swap, Mode mode, int w, int h);
++std::string azaharCycleText(const std::vector<AzaharStop>& stops);   // as Azahar writes it: "1, 0, 2, 3"
++std::string azaharCycleMap(const std::vector<AzaharStop>& stops);    // the sidecar's: "1=single,0=stacked,..."
++// Azahar saves what its Cycle Layout (R3) and Swap Screens (L3) did: layout_option in config.ini, the
++// swap in its preferences. At the next launch, a file where only those differ from what Nano wrote, the
++// layout on one of the stops Nano gave it, with no pick in Nano since of the game's or the 3DS system's
++// choice (a pick for another game or for the DS does not count), is the user's choice: it becomes
++// Nano's choice where the profile and the swap came from (the game's, else the 3DS system's), and the
++// launch writes it as Nano's. Anything else the user changed in Azahar stands Nano down as before.
++bool azaharAdopt(const std::string& sidecar, const std::string& ini, const std::string& prefs,
++                 const std::function<bool(const std::string&, std::string*)>& read, Choices* c, std::string* note);
++
++// ---- the launch step ----
++
++struct Io {
++    // Reads a file; false when it is not there or cannot be read.
++    std::function<bool(const std::string& path, std::string* out)> read;
++    // Rewrites a file that is there (owner and mode kept); errno, 0 when written.
++    std::function<int(const std::string& path, const std::string& text)> write;
++    // Writes a file that may be new (with its folder's owner); errno.
++    std::function<int(const std::string& path, const std::string& text)> create;
++    // Whether a folder is there.
++    std::function<bool(const std::string& path)> isDir;
++    // Makes a folder and the missing ones above it (with their parent's owner); errno.
++    std::function<int(const std::string& path)> mkdirs;
++    // After the run: what was written gets the app's own file labels (the firmware's restorecon;
++    // unset on Linux and the host, whose files have no labels to fix).
++    std::function<void(const std::vector<std::string>& written)> relabel;
++};
++struct Places {
++    std::string pkg;          // the app being launched
++    std::string romPath;      // the game ("" none)
++    Screens screens;
++    std::string choicesFile = kChoicesFile;
++    std::string sidecar;      // nanoowned::kOwnedFile
++    std::set<std::string> running;
++    long long melonVersion = -1;   // its versionCode (-1 not known)
++    long long seedlessVersion = -1;
++    std::string melonData = "/data/data/me.magnum.melondualds";
++    std::string seedlessData = "/data/data/com.seedlessds.app";
++    std::string azaharData = "/data/data/org.azahar_emu.azahar";
++    std::string azaharUser;   // its user folder as root reaches it ("" not set up)
++    std::string dataDir = kDataDir;   // the shaders
++    bool melonShader = false;   // kMelonShaderProp
++    bool azaharShader = false;  // kAzaharShaderProp
++    bool seedlessDual = false;  // kSeedlessDualProp
++    // SeedlessDS's _RotationMode: 1 (landscape) for the Android app, whose request the system's own
++    // Screen Orientation overrides; 0 (none) where the program turns its picture inside the window the
++    // system has already turned (Linux, CU-SEEDLESS-LINUX-9).
++    int seedlessRotation = 1;
++    Io io;
++};
++enum class Ran : uint8_t {
++    kWritten,      // the profile is in the app's settings
++    kUnchanged,    // they already were
++    kOwn,          // Emulator's own: nothing written
++    kKept,         // the user changed the layout in the app: Nano stood down
++    kRunning,      // the app has a process: nothing written
++    kNotSetUp,     // the app's settings are not there yet (never opened), or another version
++    kFailed,
++    kNotDs,        // not one of the three apps
++};
++struct Result {
++    Ran ran = Ran::kNotDs;
++    Geometry geometry;
++    std::vector<std::string> written, notes;
++};
++Result run(const Places& p);
++const char* ranName(Ran r);
++
++}  // namespace nanodsl
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDsLayoutApply.cpp b/frameworks/base/cmds/gammaos-nano/NanoDsLayoutApply.cpp
 new file mode 100644
 index 00000000000..fa25299fa96
@@ -9659,10 +10068,10 @@ index 00000000000..4d042010eaf
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp b/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp
 new file mode 100644
-index 00000000000..f6e38376ecd
+index 00000000000..f587738285e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFileJob.cpp
-@@ -0,0 +1,1402 @@
+@@ -0,0 +1,1755 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9697,6 +10106,7 @@ index 00000000000..f6e38376ecd
 +#include <strings.h>
 +#include <sys/stat.h>
 +#include <sys/syscall.h>
++#include <time.h>
 +#include <unistd.h>
 +
 +#include <algorithm>
@@ -9705,6 +10115,7 @@ index 00000000000..f6e38376ecd
 +#include <condition_variable>
 +#include <functional>
 +#include <map>
++#include <memory>
 +#include <mutex>
 +#include <set>
 +#include <thread>
@@ -9755,8 +10166,8 @@ index 00000000000..f6e38376ecd
 +    return p;
 +}
 +
-+// The same bytes (a move tried before copied it already).
-+bool sameContent(int in, const std::string& b) {
++// The same bytes (a move tried before copied it already). false too once *stop is set.
++bool sameContent(int in, const std::string& b, const std::atomic<bool>* stop) {
 +    struct stat sa, sb;
 +    if (fstat(in, &sa) != 0 || stat(b.c_str(), &sb) != 0 || sa.st_size != sb.st_size) return false;
 +    const int fb = open(b.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
@@ -9764,6 +10175,7 @@ index 00000000000..f6e38376ecd
 +    static thread_local char ba[64 * 1024], bb[64 * 1024];
 +    bool same = true;
 +    for (off_t off = 0; same;) {
++        if (stop && stop->load(std::memory_order_relaxed)) { same = false; break; }
 +        const ssize_t ra = pread(in, ba, sizeof(ba), off), rb = pread(fb, bb, sizeof(bb), off);
 +        if (ra != rb || ra < 0) { same = false; break; }
 +        if (ra == 0) break;
@@ -9848,8 +10260,11 @@ index 00000000000..f6e38376ecd
 +    return true;
 +}
 +
++// What treeCopyRec copied: its relative path, and a file's modification time when its copy began.
++struct TreeCopied { std::string rel; bool folder = false; int64_t mtime = 0; };
++
 +bool treeCopyRec(const std::string& src, const std::string& dst, const std::string& rel, const CopyIo* io,
-+                 std::vector<std::pair<std::string, bool>>* copied) {
++                 std::vector<TreeCopied>* copied) {
 +    const std::string from = join(src, rel), to = join(dst, rel);
 +    struct stat st;
 +    if (lstat(from.c_str(), &st) != 0) return false;
@@ -9858,7 +10273,7 @@ index 00000000000..f6e38376ecd
 +            struct stat tst;   // a folder there already is used, never a link to one (or a file)
 +            if (errno != EEXIST || lstat(to.c_str(), &tst) != 0 || !S_ISDIR(tst.st_mode)) return false;
 +        }
-+        if (copied) copied->emplace_back(rel, true);
++        if (copied) copied->push_back({rel, true, 0});
 +        const int fd = open(from.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 +        DIR* d = fd >= 0 ? fdopendir(fd) : nullptr;
 +        if (!d) { if (fd >= 0) close(fd); return false; }
@@ -9882,18 +10297,216 @@ index 00000000000..f6e38376ecd
 +        if (n < 0) return false;
 +        buf[n] = '\0';
 +        if (symlink(buf, to.c_str()) != 0) return false;
-+        if (copied) copied->emplace_back(rel, false);
++        if (copied) copied->push_back({rel, false, (int64_t)st.st_mtime});
 +        return true;
 +    }
 +    if (S_ISREG(st.st_mode)) {
 +        if (!copyFile(from, to, COPY_EXCL_DIRECT, io)) return false;
-+        if (copied) copied->emplace_back(rel, false);
++        if (copied) copied->push_back({rel, false, (int64_t)st.st_mtime});
 +        return true;
 +    }
 +    return true;   // a socket, FIFO or device: left out (and so never deleted by a Move)
 +}
 +
++// The oldest time a move gives its copies (2020): that of a move whose clock was never set.
++constexpr int64_t kOldestStamp = 1577836800;
++
++// A move's marker on its card (Mark).
++class CardMark {
++public:
++    // The markers on the card: this device's, of a move that was cut short, and other devices'.
++    void read(const Mark& m) {
++        if (m.root.empty() || m.name.empty() || m.id.empty()) return;
++        struct stat st;
++        mCard = sdCanon(m.root);
++        mDir = stat(mCard.c_str(), &st) == 0 && S_ISDIR(st.st_mode) ? mCard : m.root;
++        const std::string prefix = m.name + "-", own = prefix + m.id;
++        mPath = join(mDir, own);
++        DIR* d = opendir(mDir.c_str());
++        if (!d) return;
++        while (dirent* e = readdir(d)) {
++            if (strncmp(e->d_name, prefix.c_str(), prefix.size()) != 0
++                || fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode))
++                continue;
++            mTaken.insert((int64_t)st.st_mtime);
++            mEarlier = true;
++            if (own == e->d_name) load((int64_t)st.st_mtime);
++            else ALOGI("ps3menu: move: a move from another device to this card was cut short (%s)", e->d_name);
++        }
++        closedir(d);
++    }
++    bool earlier() const { return mEarlier; }
++    bool earlierHere() const { return !mWas.empty(); }   // this device's, and it names folders
++    bool on() const { return mStamp != 0; }              // the job's own is on the card
++    bool onCard(const std::string& dst) const { return !mPath.empty() && under(dst, mCard); }
++    // A copy of this device's move that was cut short, which nothing has written since. *began: when that
++    // move began (about), by this device's clock. *pointing: it was cut while the program was pointed there
++    // (settle): a whole copy, and the program may use it.
++    bool cut(const std::string& dst, const struct stat& st, int64_t* began, bool* pointing) const {
++        if (!S_ISREG(st.st_mode)) return false;
++        for (const auto& e : mWas) {
++            if (e.time != (int64_t)st.st_mtime || !covers(e.rel, dst)) continue;
++            *began = e.began;
++            *pointing = e.pointing;
++            return true;
++        }
++        return false;
++    }
++    void taken(int64_t mtime) { if (!mPath.empty()) mTaken.insert(mtime); }   // the time of a file on the card
++    // On the card, flushed, before anything is copied to these places (in sdCanon's spelling); those
++    // that are not on it are left out. 0, or the errno when it could not be written.
++    int begin(const std::vector<std::string>& dsts, const CopyIo* io) {
++        if (mPath.empty()) return 0;
++        std::set<std::string> rels;
++        for (const auto& d : dsts)
++            if (under(d, mCard) && d.find('\n') == std::string::npos) rels.insert(d.substr(mCard.size() + 1));
++        if (rels.empty()) return 0;   // everything goes back to internal storage
++        auto inside = [&](const std::string& r) {   // one of the others holds it (a cover's own place, in ES-DE's folder)
++            for (size_t sl = r.rfind('/'); sl != std::string::npos && sl > 0; sl = r.rfind('/', sl - 1))
++                if (rels.count(r.substr(0, sl))) return true;
++            return false;
++        };
++        // A minute ago, so nothing written from now on gets it, and even: a FAT card counts in twos.
++        int64_t t = std::max<int64_t>((int64_t)time(nullptr) - 60, kOldestStamp) & ~(int64_t)1;
++        for (const auto& e : mWas) mTaken.insert(e.time);
++        while (mTaken.count(t)) t -= 2;
++        for (const auto& r : rels) if (!inside(r)) mNew.push_back({t, r, t});
++        std::vector<Entry> all = mWas;
++        all.insert(all.end(), mNew.begin(), mNew.end());
++        errno = 0;
++        int err = write(all, t) ? 0 : errno ? errno : EIO;
++        if (err == 0 && (err = syncDir(mDir, io)) != 0 && mWas.empty()) unlink(mPath.c_str());
++        if (err != 0) mNew.clear();
++        else mStamp = t;
++        return err;
++    }
++    // The time of the copies that go here; 0: not on the card, or no marker.
++    int64_t stampFor(const std::string& dst) const { return mStamp && under(dst, mCard) ? mStamp : 0; }
++    // Before a program is pointed at its copies, which are flushed: the marker says so of these places, so
++    // that only an original written since wins there if this is where the move ends (the program may or may
++    // not use the card then). It leaves out the places whose program is pointed there for good (pointed()):
++    // a program's new files (after it was installed again, say) must not one day take the place of saves
++    // nobody has written since. The marker itself stays until end(), so what clashes after a power cut
++    // before that is still kept (Result::earlierCut). false: the card did not take it, and the program must
++    // not be pointed there.
++    bool settle(const std::function<bool(const std::string& dst)>& which, const CopyIo* io) {
++        bool any = false;
++        std::vector<Entry> rest;
++        for (auto* list : {&mWas, &mNew})
++            for (auto& e : *list) {
++                if (!e.settled && which(join(mCard, e.rel))) e.settled = any = true;
++                if (!e.done) rest.push_back(e);
++            }
++        if (!any) return true;
++        if (!mStamp) return false;   // begin() could not change an earlier marker, which names one of them
++        if (write(rest, mStamp) && syncDir(mDir, io) == 0) return true;
++        ALOGW("ps3menu: move: the marker %s could not be changed: %s", mPath.c_str(), strerror(errno));
++        return false;
++    }
++    // The program of these places uses them, and its settings that say so are on their drive: the next write
++    // of the marker leaves them out.
++    void pointed(const std::function<bool(const std::string& dst)>& which) {
++        for (auto* list : {&mWas, &mNew})
++            for (auto& e : *list) e.done = e.done || (e.settled && which(join(mCard, e.rel)));
++    }
++    // The marker goes, or keeps only the places that may still hold a copy that is not to win: those
++    // gone() does not name. fresh: named by this job, else by the one before it. settled: settle() took it.
++    void end(const std::function<bool(const std::string& dst, bool fresh, bool settled)>& gone, const CopyIo* io) {
++        if (!mStamp) return;
++        std::vector<Entry> rest;
++        for (const auto& e : mWas)
++            if (!gone(join(mCard, e.rel), false, e.settled)) rest.push_back(e);
++        for (const auto& e : mNew)
++            if (!gone(join(mCard, e.rel), true, e.settled)) rest.push_back(e);
++        for (auto& e : rest) e.settled = false;   // one that stays: its program was not pointed there
++        const bool ok = rest.empty() ? unlink(mPath.c_str()) == 0 || errno == ENOENT : write(rest, mStamp);
++        if (!ok) ALOGW("ps3menu: move: the marker %s could not be changed: %s", mPath.c_str(), strerror(errno));
++        syncDir(mDir, io);
++        mStamp = 0;
++    }
++    // This job took its copies back: the marker is again what it was before. A card that does not take
++    // the deletions keeps it, as its files may come back.
++    void undo(const CopyIo* io) {
++        if (mStamp && syncDir(mDir, io) == 0) end([](const std::string&, bool fresh, bool) { return fresh; }, io);
++    }
++
++private:
++    // time: its copies' as the card shows it now. began: the same by this device's clock (load()).
++    // pointing: as the marker had it. settled and done: this job's settle() and pointed().
++    struct Entry { int64_t time; std::string rel; int64_t began; bool pointing = false, settled = false, done = false; };
++
++    bool covers(const std::string& rel, const std::string& dst) const {
++        const std::string dir = join(mCard, rel);
++        return dst == dir || under(dst, dir);
++    }
++    // "time <seconds>": the marker's own modification time, then "to <seconds> <folder>" lines, or
++    // "pointing <seconds> <folder>" (settle). A FAT card keeps local time, so after a change of time zone
++    // all its files' times read shifted alike: the marker's own says by how much. Any other difference,
++    // and its times say nothing.
++    void load(int64_t mtime) {
++        std::string text;
++        const int fd = nanoshared::openRead(mPath);   // (Linux: the card's own mount is reached through a link)
++        if (fd < 0) return;
++        char buf[4096];
++        for (ssize_t n; text.size() < (1u << 20) && (n = ::read(fd, buf, sizeof(buf))) > 0;) text.append(buf, (size_t)n);
++        close(fd);
++        int64_t shift = 0;
++        bool known = false;
++        for (size_t pos = 0; pos < text.size();) {
++            const size_t eol = text.find('\n', pos);
++            if (eol == std::string::npos) break;   // a line without its end is not whole
++            const std::string line = text.substr(pos, eol - pos);
++            pos = eol + 1;
++            char* end = nullptr;
++            if (line.compare(0, 5, "time ") == 0) {
++                shift = mtime - (int64_t)strtoll(line.c_str() + 5, &end, 10);
++                known = shift % 900 == 0 && shift >= -26 * 3600 && shift <= 26 * 3600;
++            } else if (const bool pointing = line.compare(0, 9, "pointing ") == 0; known && (pointing || line.compare(0, 3, "to ") == 0)) {
++                const int64_t t = (int64_t)strtoll(line.c_str() + (pointing ? 9 : 3), &end, 10);
++                if (end && *end == ' ' && end[1]) mWas.push_back({t + shift, end + 1, t, pointing});
++            }
++        }
++        ALOGI("ps3menu: move: an earlier move to this card was cut short (%zu folders)", mWas.size());
++    }
++    bool write(const std::vector<Entry>& entries, int64_t t) const {
++        std::string text = "Thimsy OS is moving files here. It removes this file when all of them are copied.\ntime "
++                           + std::to_string(t) + "\n";
++        for (const auto& e : entries)
++            text += (e.pointing || e.settled ? "pointing " : "to ") + std::to_string(e.time) + " " + e.rel + "\n";
++        nanoshared::NewFile f(mPath, 0664);
++        if (!f.ok() || !f.write(text)) return false;
++        struct timespec ts[2] = {};
++        ts[0].tv_nsec = UTIME_OMIT;
++        ts[1].tv_sec = (time_t)t;
++        if (futimens(f.fd(), ts) != 0) ALOGW("ps3menu: move: %s keeps its own time: %s", mPath.c_str(), strerror(errno));
++        return f.commit(true, true);
++    }
++
++    std::string mCard, mDir, mPath;   // the card in sdCanon's spelling, the folder the marker is in, the marker
++    bool mEarlier = false;
++    std::vector<Entry> mWas, mNew;    // what this device's leftover marker names, and this job's places
++    std::set<int64_t> mTaken;         // times of files on the card, which the job's own must not be
++    int64_t mStamp = 0;               // not 0: the marker is on the card
++};
++
 +}  // namespace
++
++std::function<bool(const std::string&)> cutCopies(const Mark& m) {
++    auto mark = std::make_shared<CardMark>();
++    mark->read(m);
++    return [mark](const std::string& path) {
++        struct stat st;
++        int64_t began = 0;
++        bool pointing = false;
++        return lstat(path.c_str(), &st) == 0 && mark->cut(sdCanon(path), st, &began, &pointing) && !pointing;
++    };
++}
++
++bool cutShort(const Mark& m) {
++    CardMark mark;
++    mark.read(m);
++    return mark.earlierHere();
++}
 +
 +bool isTempName(const char* name) {   // copyFd's
 +    const size_t n = strlen(name), k = sizeof(".nanocopy") - 1;
@@ -10011,6 +10624,7 @@ index 00000000000..f6e38376ecd
 +    int err = 0;
 +    uint64_t total = 0;
 +    for (off_t off = 0; ok;) {
++        if (io && io->stop && io->stop->load(std::memory_order_relaxed)) { ok = false; err = ECANCELED; break; }
 +        const ssize_t rd = pread(in, buf, sizeof(buf), off);
 +        if (rd < 0 && errno == EINTR) continue;
 +        if (rd < 0) { ok = false; err = errno; break; }
@@ -10024,6 +10638,12 @@ index 00000000000..f6e38376ecd
 +        off += rd;
 +        total += (uint64_t)rd;
 +        if (io && io->copied) io->copied->fetch_add((uint64_t)rd, std::memory_order_relaxed);
++    }
++    if (ok && io && io->stamp) {   // before the flush below, which takes it along
++        struct timespec ts[2] = {};
++        ts[0].tv_nsec = UTIME_OMIT;
++        ts[1].tv_sec = (time_t)io->stamp;
++        if (futimens(out, ts) != 0) ALOGW("ps3menu: copy: %s keeps its own time: %s", dst.c_str(), strerror(errno));
 +    }
 +    // A full card or a write error often shows only when the data is flushed. Each file flushed alone
 +    // would flush a card's cache once per file: the caller flushes the whole filesystem once instead
@@ -10075,7 +10695,7 @@ index 00000000000..f6e38376ecd
 +
 +bool treeMove(const std::string& src, const std::string& dst, const CopyIo* io) {
 +    const std::string real = realParent(src);
-+    std::vector<std::pair<std::string, bool>> copied;   // relative path, a folder (in the order made)
++    std::vector<TreeCopied> copied;   // in the order made
 +    if (!treeCopyRec(real, dst, std::string(), io, &copied)) return false;
 +    // The copies on the drive before any source goes.
 +    if (const int err = syncDir(dst, io)) {
@@ -10084,19 +10704,22 @@ index 00000000000..f6e38376ecd
 +    }
 +    bool ok = true;
 +    for (auto it = copied.rbegin(); it != copied.rend(); ++it) {
-+        // A file goes only while its copy is there, whole (the card pulled out meanwhile?).
++        // A file goes only while its copy is there, whole (the card pulled out meanwhile?), and it is still
++        // what was copied: one a program wrote again since has its newest contents only here (2 seconds
++        // are a FAT card's own rounding, as in run()).
 +        struct stat from, to;
-+        if (!it->second
-+            && (lstat(join(real, it->first).c_str(), &from) != 0 || lstat(join(dst, it->first).c_str(), &to) != 0
-+                || (from.st_mode & S_IFMT) != (to.st_mode & S_IFMT) || (S_ISREG(from.st_mode) && from.st_size != to.st_size))) {
-+            ALOGW("fe: move: the copy of %s is not there; it is kept", join(real, it->first).c_str());
++        if (!it->folder
++            && (lstat(join(real, it->rel).c_str(), &from) != 0 || lstat(join(dst, it->rel).c_str(), &to) != 0
++                || (from.st_mode & S_IFMT) != (to.st_mode & S_IFMT) || (S_ISREG(from.st_mode) && from.st_size != to.st_size)
++                || (int64_t)from.st_mtime > it->mtime + 2 || (int64_t)from.st_mtime < it->mtime - 2)) {
++            ALOGW("fe: move: the copy of %s is not there, or it changed since; it is kept", join(real, it->rel).c_str());
 +            ok = false;
 +            continue;
 +        }
-+        if (unlinkNoFollow(join(real, it->first), it->second ? AT_REMOVEDIR : 0)) continue;
++        if (unlinkNoFollow(join(real, it->rel), it->folder ? AT_REMOVEDIR : 0)) continue;
 +        // A folder still holding what was left out (a FIFO, say) stays with it.
-+        if (it->second && (errno == ENOTEMPTY || errno == EEXIST)) continue;
-+        ALOGW("fe: move: %s could not be removed: %s", join(real, it->first).c_str(), strerror(errno));
++        if (it->folder && (errno == ENOTEMPTY || errno == EEXIST)) continue;
++        ALOGW("fe: move: %s could not be removed: %s", join(real, it->rel).c_str(), strerror(errno));
 +        ok = false;
 +    }
 +    return ok;
@@ -10151,7 +10774,9 @@ index 00000000000..f6e38376ecd
 +    // simply skipped. Each source is walked by descriptor from its real folder, links never followed.
 +    // result: 0 copied, 1 already there (a different file), 2 failed, 3 merged, 4 already there (the same)
 +    // -1: not started. mtime: the original's when it was copied.
-+    struct Item { size_t pair; std::string rel; int result = -1; int err = 0; bool created = false; uint64_t size = 0; int64_t mtime = 0; };
++    // rewritten: relocate changed the copy (Hooks::rewrites), which was whole before.
++    // keptCut: it replaced a copy of a move that was cut short, which is in the backup (Result::keptCut).
++    struct Item { size_t pair; std::string rel; int result = -1; int err = 0; bool created = false; uint64_t size = 0; int64_t mtime = 0; bool rewritten = false, keptCut = false; };
 +    std::vector<Item> items;
 +    std::vector<std::pair<size_t, std::string>> emptyDirs;   // recreated at the destination
 +    std::vector<std::pair<size_t, std::string>> junk;        // a move's leftover temporary files
@@ -10297,6 +10922,36 @@ index 00000000000..f6e38376ecd
 +        return gone;
 +    };
 +    if (h.groupsApart) dropGroups(unreadableGroups());
++    CardMark mark;
++    mark.read(h.mark);
++    res.earlierCut = mark.earlier();
++
++    // Whether what is at dst is a copy of a move that was cut short, which the original goes over. *keep: the
++    // original was written since: a save played on, or a new file of a program that was installed again
++    // meanwhile. It wins, but only this copy may have what was there before, so it goes to the backup first.
++    // (Emulators only: ES-DE's folder stays when it is installed again, and what is staged for its move is
++    // always new.) By the time its inode changed too: a file put back from somewhere keeps an old date. With
++    // a clock that was not right then or is not now, no time tells, and the copy is kept.
++    // Cut while the program was pointed at the card, the copy is whole: only an original written since wins.
++    auto cutCopy = [&](const Pair& pr, const std::string& dst, const struct stat& there, const struct stat& original, bool* keep) {
++        int64_t began = 0;
++        bool pointing = false;
++        if (!mark.cut(dst, there, &began, &pointing)) return false;
++        const bool since = (int64_t)std::max(original.st_mtime, original.st_ctime) > began
++                           || began <= kOldestStamp || (int64_t)time(nullptr) < began;
++        *keep = since && h.groupsApart && !pr.backup.empty();
++        return !pointing || *keep;
++    };
++    // What becomes of a file that is at the destination, before anything is copied (copyOne decides the same).
++    struct Existing { bool newer = false, hollow = false, cut = false, keepCut = false, stays = false; };
++    auto existing = [&](const Pair& pr, const std::string& dst, const struct stat& there, const struct stat& original) {
++        Existing e;
++        e.newer = !pr.move && pr.replaceOlder && original.st_mtime > there.st_mtime;
++        e.hollow = S_ISREG(there.st_mode) && there.st_size == 0 && original.st_size > 0;
++        e.cut = cutCopy(pr, dst, there, original, &e.keepCut);
++        e.stays = !pr.overwrite && !e.newer && !e.hollow && !e.cut;
++        return e;
++    };
 +
 +    // Room for what will be copied, on each destination drive, before anything is closed or copied:
 +    // every file the job writes (not the ones it leaves because one is there or it is left out),
@@ -10402,9 +11057,9 @@ index 00000000000..f6e38376ecd
 +                struct stat sst, dstSt;
 +                if (lstat(src.c_str(), &sst) != 0) continue;
 +                const bool exists = lstat(dst.c_str(), &dstSt) == 0;
-+                const bool newer = exists && !pr.move && pr.replaceOlder && sst.st_mtime > dstSt.st_mtime;
-+                const bool hollow = exists && S_ISREG(dstSt.st_mode) && dstSt.st_size == 0 && sst.st_size > 0;   // as copyOne's
-+                if (exists && !pr.overwrite && !newer && !hollow) {
++                if (exists) mark.taken((int64_t)dstSt.st_mtime);
++                const Existing old = exists ? existing(pr, dst, dstSt, sst) : Existing();
++                if (old.stays) {
 +                    // It stays. A move's original that is not the same file goes to the backup.
 +                    struct stat raw;
 +                    if (pr.move && !pr.backup.empty() && sst.st_size != dstSt.st_size && stat(dirOf(rawPath(src)).c_str(), &raw) == 0)
@@ -10412,7 +11067,7 @@ index 00000000000..f6e38376ecd
 +                    continue;
 +                }
 +                files.insert(dst);
-+                if (newer && pr.saveReplaced && !pr.backup.empty() && S_ISREG(dstSt.st_mode))
++                if (old.cut ? old.keepCut : old.newer && pr.saveReplaced && !pr.backup.empty() && S_ISREG(dstSt.st_mode))
 +                    toBackup(pr, it.rel, dstSt.st_size, nullptr);
 +                const Place& pl = place(dirOf(dst), true);
 +                if (pl.parent.size() <= 1) continue;
@@ -10422,9 +11077,9 @@ index 00000000000..f6e38376ecd
 +                n.spare = std::max(n.spare, pr.spare);
 +                const uint64_t size = ((uint64_t)sst.st_size + d.cluster - 1) / d.cluster * d.cluster;
 +                if (exists && S_ISREG(dstSt.st_mode)) {
-+                    const uint64_t old = ((uint64_t)dstSt.st_size + d.cluster - 1) / d.cluster * d.cluster;
-+                    if (size > old) n.want += size - old;
-+                    addBeside(&n, std::min(size, old));
++                    const uint64_t had = ((uint64_t)dstSt.st_size + d.cluster - 1) / d.cluster * d.cluster;
++                    if (size > had) n.want += size - had;
++                    addBeside(&n, std::min(size, had));
 +                } else {
 +                    n.want += size;
 +                }
@@ -10514,13 +11169,41 @@ index 00000000000..f6e38376ecd
 +        c.error = trDyn("Some folders could not be read.");
 +    }
 +    report();
-+    const std::string errorBefore = c.error;   // groupsApart: a group's failed copies are its problem below
-+    std::vector<std::string> madeDirs;   // folders this job made, for a move given back
-+    bool stopped = false;
 +    auto isMerged = [&](const Item& it) {
 +        const Pair& pr = pairs[it.pair];
 +        return !pr.merged.empty() && std::find(pr.merged.begin(), pr.merged.end(), it.rel) != pr.merged.end();
 +    };
++    // Whether a file will be written to the marker's card.
++    auto writesToCard = [&]() {
++        return std::any_of(items.begin(), items.end(), [&](const Item& it) {
++            const std::string dst = join(canonDst[it.pair], it.rel);
++            struct stat sst, dstSt;
++            if (isMerged(it) || !mark.onCard(dst) || lstat(join(srcReal[it.pair], it.rel).c_str(), &sst) != 0) return false;
++            return lstat(dst.c_str(), &dstSt) != 0 || !existing(pairs[it.pair], dst, dstSt, sst).stays;
++        });
++    };
++    // The marker, before the first copy (Mark). Without it a power cut could leave torn files that the
++    // next try would keep, so nothing is copied then.
++    // (Also without a file to copy, when an earlier marker is there: settle() has to be able to change it.)
++    // A card without room for even that, whose own files all stay: no copy needs the marker, and the
++    // programs are pointed at the card as they are.
++    int noMark = 0;
++    if ((!items.empty() || mark.earlierHere()) && !cancelled()) noMark = mark.begin(canonDst, io);
++    if (noMark == ENOSPC && !writesToCard()) {
++        ALOGI("ps3menu: move: no room for the marker on the card, and nothing to copy there");
++        noMark = 0;
++    }
++    if (noMark != 0) {
++        ALOGW("ps3menu: move: no marker could be written to the card (%s); nothing was copied", strerror(noMark));
++        c.fail++;
++        c.error = trDyn("Some files could not be copied.");
++        res.failedGroups = failedGroups;
++        report();
++        return res;
++    }
++    const std::string errorBefore = c.error;   // groupsApart: a group's failed copies are its problem below
++    std::vector<std::string> madeDirs;   // folders this job made, for a move given back
++    bool stopped = false;
 +    // Each folder made once, under a lock, so madeDirs keeps every folder after its parent.
 +    std::mutex dirMu;
 +    std::set<std::string> dirsReady;
@@ -10531,9 +11214,10 @@ index 00000000000..f6e38376ecd
 +        struct stat st;
 +        if (stat(dir.c_str(), &st) == 0) dirsReady.insert(dir);
 +    };
-+    // One file, on a copy thread: sets its result, err, created and mtime. alone: no other file of the job
-+    // goes where it goes. taken: another file the user chose to put there (overwrite) already did.
-+    auto copyOne = [&](Item& it, const CopyIo* wio, bool alone, bool taken) {
++    // One file, on a copy thread: sets its result, err, created and mtime. mine: the file that is there
++    // is this job's (another of its files went there, or the user's choice will). taken: another file the
++    // user chose to put there (overwrite) already did.
++    auto copyOne = [&](Item& it, const CopyIo* wio, const std::function<bool()>& mine, bool taken) {
 +        if (isMerged(it)) { it.result = 3; return; }   // its data is in another file of the job
 +        const Pair& pr = pairs[it.pair];
 +        const std::string src = join(srcReal[it.pair], it.rel);
@@ -10549,7 +11233,34 @@ index 00000000000..f6e38376ecd
 +        if (readable) it.mtime = (int64_t)sst.st_mtime;
 +        // An empty file in the place of one that is not: what a power cut can leave of an earlier copy.
 +        // Kept as the card's own, it would win over the only whole one.
-+        const bool hollow = readable && alone && exists && S_ISREG(st.st_mode) && st.st_size == 0 && sst.st_size > 0;
++        bool hollow = readable && exists && S_ISREG(st.st_mode) && st.st_size == 0 && sst.st_size > 0;
++        // A copy of a move that was cut short, untouched since: it may be torn, so the original goes over it.
++        bool keepCut = false;
++        bool cut = readable && exists && cutCopy(pr, join(canonDst[it.pair], it.rel), st, sst, &keepCut);
++        if ((hollow || cut) && mine()) hollow = cut = false;
++        const int fsyncEach = pr.flush ? COPY_FSYNC : 0;
++        // What this file replaces, kept in the backup first; false (and err): it could not be. An earlier
++        // backup is never overwritten: the file goes beside it under the next free name (a.sav,
++        // a.sav.nanosave1, ...), so a second merge cannot lose what the first kept.
++        auto keepReplaced = [&]() {
++            const std::string bak0 = join(pr.backup, it.rel);
++            ensureDirs(dirOf(bak0));
++            std::string bak;
++            for (int k = 0; k < 100 && bak.empty(); k++) {
++                const std::string cand = k == 0 ? bak0 : bak0 + ".nanosave" + std::to_string(k);
++                struct stat bst;
++                if (lstat(cand.c_str(), &bst) != 0) bak = cand;
++            }
++            if (bak.empty()) {
++                err = EEXIST;   // no free name: the card file stays as it is
++                return false;
++            }
++            const int old = open(dst.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
++            const bool kept = old >= 0 && copyFd(old, bak, COPY_NEW | COPY_FSYNC, wio);
++            if (!kept) err = errno == ENOSPC ? EIO : errno;   // (the backup's drive is full, not the destination)
++            if (old >= 0) close(old);
++            return kept;
++        };
 +        if (!readable) {
 +            result = 2;
 +        } else if (exists && pr.move && !hollow) {
@@ -10557,45 +11268,36 @@ index 00000000000..f6e38376ecd
 +            struct stat b;
 +            const bool one = stat(rawPath(dst).c_str(), &b) == 0 && sst.st_dev == b.st_dev && sst.st_ino == b.st_ino;
 +            if (one) result = 2;
-+            else if (pr.overwrite && !taken) { result = copyFd(in, dst, COPY_REPLACE, wio) ? 0 : 2; err = errno; }
-+            else result = S_ISREG(st.st_mode) && sameContent(in, dst) ? 4 : 1;
-+        } else if (exists && !hollow && !pr.overwrite && !(checkAge && sst.st_mtime > st.st_mtime)) {
++            else if (pr.overwrite && !taken) { result = copyFd(in, dst, COPY_REPLACE | fsyncEach, wio) ? 0 : 2; err = errno; }
++            else if (S_ISREG(st.st_mode) && sameContent(in, dst, wio->stop)) result = 4;
++            else if (wio->stop && wio->stop->load()) { result = 2; err = ECANCELED; }
++            else if (cut && keepCut && !keepReplaced()) result = 2;
++            else if (cut) {
++                result = copyFd(in, dst, COPY_REPLACE | fsyncEach, wio) ? 0 : 2;
++                err = errno;
++                it.created = result == 0;
++                it.keptCut = it.created && keepCut;
++            }
++            else result = 1;
++        } else if (exists && !hollow && !cut && !pr.overwrite && !(checkAge && sst.st_mtime > st.st_mtime)) {
 +            result = 1;
 +        } else {
 +            ensureDirs(dirOf(dst));
-+            bool kept = true;   // a file this replaces is kept first (saveReplaced); else it stays as it is
-+            if (checkAge && pr.saveReplaced && !pr.backup.empty()) {
-+                const std::string bak0 = join(pr.backup, it.rel);
-+                ensureDirs(dirOf(bak0));
-+                // An earlier backup is never overwritten: the file goes beside it under the next free
-+                // name (a.sav, a.sav.nanosave1, ...), so a second merge cannot lose what the first kept.
-+                std::string bak;
-+                for (int k = 0; k < 100 && bak.empty(); k++) {
-+                    const std::string cand = k == 0 ? bak0 : bak0 + ".nanosave" + std::to_string(k);
-+                    struct stat bst;
-+                    if (lstat(cand.c_str(), &bst) != 0) bak = cand;
-+                }
-+                kept = false;
-+                if (bak.empty()) {
-+                    err = EEXIST;   // no free name: the card file stays as it is
-+                } else {
-+                    const int old = open(dst.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-+                    kept = old >= 0 && copyFd(old, bak, COPY_NEW | COPY_FSYNC, wio);
-+                    if (!kept) err = errno == ENOSPC ? EIO : errno;   // (the backup's drive is full, not the destination)
-+                    if (old >= 0) close(old);
-+                }
-+            }
-+            if (!kept) {
++            // A file this replaces is kept first (saveReplaced, keepCut); else it stays as it is.
++            const bool keep = cut ? !hollow && keepCut : checkAge && pr.saveReplaced && !pr.backup.empty();
++            if (keep && !keepReplaced()) {
 +                result = 2;
-+            } else if (copyFd(in, dst, exists ? COPY_REPLACE : COPY_NEW, wio)) {
++            } else if (copyFd(in, dst, (exists ? COPY_REPLACE : COPY_NEW) | fsyncEach, wio)) {
 +                result = 0;
-+                it.created = !exists || hollow;
++                it.created = !exists || hollow || cut;
++                it.keptCut = cut && keep;
 +            } else {
 +                err = errno;
 +                result = !exists && err == EEXIST ? 1 : 2;   // one appeared meanwhile: kept
 +            }
 +        }
 +        if (in >= 0) close(in);
++        if (result == 2 && err == ECANCELED) result = -1;   // stopped part way by the cancel: no failure
 +        it.result = result;
 +        it.err = err;
 +    };
@@ -10624,16 +11326,15 @@ index 00000000000..f6e38376ecd
 +    // Copies with one file's destination (by two pairs, or two names a card sees as one) run one
 +    // after the other: never two writers on one .nanocopy.
 +    const size_t n = items.size();
-+    std::vector<size_t> after(n, SIZE_MAX);
-+    std::vector<char> shared(n, 0);   // another item may have the same destination
++    std::vector<size_t> after(n, SIZE_MAX), before(n, SIZE_MAX);   // the ones it may share its destination with
 +    {
 +        std::unordered_map<std::string, size_t> last;
 +        for (size_t i = 0; i < n; i++) {
 +            if (isMerged(items[i])) continue;
 +            auto ins = last.emplace(sameFileKey(join(canonDst[items[i].pair], items[i].rel)), i);
 +            if (!ins.second) {
-+                shared[i] = shared[ins.first->second] = 1;
 +                after[i] = ins.first->second;
++                before[ins.first->second] = i;
 +                ins.first->second = i;
 +            }
 +        }
@@ -10648,11 +11349,13 @@ index 00000000000..f6e38376ecd
 +    const int threads = (int)std::max<size_t>(1, std::min<size_t>(n, h.copyThreads > 0 ? h.copyThreads : kCopyThreads));
 +    // Each thread's io: the same functions, its own noReplaceUnsupported.
 +    std::vector<CopyIo> ios(threads);
++    std::atomic<bool> giveUp{false};   // cancelled: the files being copied stop part way
 +    for (auto& w : ios) {
 +        if (h.io.write) w.write = [&h](int fd, const void* b, size_t len) { return h.io.write(fd, b, len); };
 +        if (h.io.fsync) w.fsync = [&h](int fd) { return h.io.fsync(fd); };
 +        if (h.io.syncfs) w.syncfs = [&h](int fd) { return h.io.syncfs(fd); };
 +        w.copied = &copiedBytes;
++        w.stop = &giveUp;
 +    }
 +    std::atomic<size_t> next{0};
 +    std::atomic<bool> halt{false};   // cancelled or a full destination: no new file is started
@@ -10687,7 +11390,20 @@ index 00000000000..f6e38376ecd
 +            if (pairs[items[i].pair].overwrite)
 +                for (size_t j = after[i]; j != SIZE_MAX && !taken; j = after[j])
 +                    taken = items[j].result == 0 && pairs[items[j].pair].overwrite && oneFile(itemDst(items[j]), itemDst(items[i]));
-+            if (!driveFull(items[i])) copyOne(items[i], wio, !shared[i], taken);
++            // Whole as soon as it has its name, one with flush is none of those that may be torn.
++            wio->stamp = pairs[items[i].pair].flush ? 0 : mark.stampFor(itemDst(items[i]));
++            // Looked at only when it matters: sameFileKey also puts files together that are not one (all
++            // Japanese names of one length).
++            auto mine = [&]() {
++                for (size_t j = after[i]; j != SIZE_MAX; j = after[j])
++                    if ((items[j].result == 0 || items[j].result == 4 || pairs[items[j].pair].overwrite)
++                        && oneFile(itemDst(items[j]), itemDst(items[i])))
++                        return true;
++                for (size_t j = before[i]; j != SIZE_MAX; j = before[j])
++                    if (pairs[items[j].pair].overwrite && oneFile(itemDst(items[j]), itemDst(items[i]))) return true;
++                return false;
++            };
++            if (!driveFull(items[i])) copyOne(items[i], wio, mine, taken);
 +            if (items[i].result == 2 && items[i].err == ENOSPC) {
 +                if (h.groupsApart) {
 +                    const dev_t dev = driveOf(items[i]);
@@ -10721,7 +11437,7 @@ index 00000000000..f6e38376ecd
 +            }
 +            for (; counted < ready && !stopped; counted++) stopped = count(items[counted]) && !h.groupsApart;
 +            if (stopped || counted == n) break;
-+            if (cancelled()) { stopped = true; break; }
++            if (cancelled()) { stopped = true; giveUp = true; break; }
 +            // A big file's bytes as it copies (looked at about every 100 ms).
 +            if (const uint64_t b = bytesNow(); b != c.bytesDone) { c.bytesDone = b; report(); }
 +            const Item& cur = items[counted];   // the file being copied that the count waits on
@@ -10732,11 +11448,11 @@ index 00000000000..f6e38376ecd
 +        }
 +        halt = true;
 +        for (auto& t : pool) t.join();
-+        // Cancelled: the files that were being copied finished, and count. Past a full destination
-+        // nothing does, as when one file was copied at a time (their copies still go back with a move).
++        // Cancelled: the files that were being copied stopped part way, or finished and count. Past a full
++        // destination nothing does, as when one file was copied at a time (their copies still go back with a move).
 +        const bool full = !h.groupsApart && counted > 0 && items[counted - 1].result == 2 && items[counted - 1].err == ENOSPC;
 +        for (; !full && counted < n && finished[counted]; counted++)
-+            if (count(items[counted]) && !h.groupsApart) break;
++            if (items[counted].err != ECANCELED && count(items[counted]) && !h.groupsApart) break;
 +        for (const auto& w : ios)
 +            if (w.noReplaceUnsupported) io->noReplaceUnsupported = true;
 +    }
@@ -10808,7 +11524,10 @@ index 00000000000..f6e38376ecd
 +                err = errno ? errno : ENOENT;   // gone since the copy: the card was pulled out
 +            } else {
 +                const auto drive = flushed.emplace(st.st_dev, 0);
-+                if (drive.second) drive.first->second = syncDir(d, io);
++                // By the drive's own mount: Android's shared storage (/storage) is a FUSE mount, whose
++                // syncfs reaches no card.
++                const std::string raw = rawPath(d);
++                if (drive.second) drive.first->second = syncDir(access(raw.c_str(), F_OK) == 0 ? raw : d, io);
 +                err = drive.first->second;
 +            }
 +            if (err == 0) continue;
@@ -10830,6 +11549,22 @@ index 00000000000..f6e38376ecd
 +        }
 +        if (cancelled()) clean = false;   // asked for during the flush, which can take long
 +    }
++    // The marker's places a group's files went to (or every group's: they are pointed at the card at once).
++    auto placesOf = [&](int g) {
++        return [&, g](const std::string& dst) {
++            for (size_t i = 0; i < pairs.size(); i++)
++                if ((!h.groupsApart || pairs[i].group == g)
++                    && (canonDst[i] == dst || under(dst, canonDst[i]) || under(canonDst[i], dst)))
++                    return true;
++            return false;
++        };
++    };
++    if (clean && anyMove && !h.groupsApart && !mark.settle(placesOf(0), io)) {
++        c.fail++;
++        if (c.error.empty()) c.error = trDyn("Some files could not be copied.");
++        report();
++        clean = false;
++    }
 +    // A move: point each group's program at the copy, then take the originals away (the ones of a
 +    // group whose program could not be pointed at it stay where they were). Once that starts the
 +    // job can no longer be cancelled.
@@ -10849,12 +11584,18 @@ index 00000000000..f6e38376ecd
 +    };
 +    if (anyMove && !clean) {
 +        // Cancelled or failed: the card gets back what it had (the files and folders this job made there).
-+        for (const auto& it : items) takeBack(it);
++        // (Reported as it goes: the cancelled page tells a card that is slow from one that is gone.)
++        for (const auto& it : items) {
++            takeBack(it);
++            if (it.created) report();
++        }
 +        for (auto d = madeDirs.rbegin(); d != madeDirs.rend(); ++d) rmdir(d->c_str());
++        if (leftOver.empty()) mark.undo(io);   // else a copy is still there, and the originals are the whole ones
 +    }
 +    if (clean && anyMove) {
 +        res.committed = true;
 +        if (h.committed) h.committed();
++        auto flushAll = [&]() { if (h.syncAll) h.syncAll(); else sync(); };   // settings and links that just changed
 +        std::set<int> groups;
 +        for (const auto& p : pairs) if (p.group >= 0) groups.insert(p.group);
 +        auto relink = [&](size_t i) {   // a source renamed: its real path again
@@ -10873,11 +11614,14 @@ index 00000000000..f6e38376ecd
 +                makeDirs(p.linkTo, nullptr);
 +                ok = ok && stat(p.linkTo.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
 +            }
++            ok = ok && (!h.groupsApart || mark.settle(placesOf(g), io));
 +            if (!ok || (h.relocate && !h.relocate(g))) {
 +                failedGroups.push_back(g);
 +                res.problems.push_back({g, kGroupNotSet});
 +                continue;
 +            }
++            for (auto& it : items)
++                if (h.rewrites && pairs[it.pair].group == g) it.rewritten = h.rewrites(g, join(pairs[it.pair].dst, it.rel));
 +            // A folder its program has no setting for: set aside (emptied below like any original) and
 +            // replaced by a link to its copy. Any of the group's links failing puts them all back.
 +            std::vector<std::pair<size_t, std::string>> linked;   // pair, its original's own path
@@ -10898,6 +11642,9 @@ index 00000000000..f6e38376ecd
 +                }
 +                failedGroups.push_back(g);
 +                res.problems.push_back({g, kGroupNotSet});
++            } else if (h.groupsApart && mark.on()) {
++                flushAll();   // it uses the card for good before the marker stops naming its folder
++                mark.pointed(placesOf(g));
 +            }
 +        }
 +        auto failed = [&](int group) { return std::find(failedGroups.begin(), failedGroups.end(), group) != failedGroups.end(); };
@@ -10921,7 +11668,20 @@ index 00000000000..f6e38376ecd
 +        }
 +        c.status = trDyn("Removing moved files...");
 +        report();
-+        if (h.syncAll) h.syncAll(); else sync();   // the settings and links just changed (the copies were flushed above)
++        flushAll();   // (the copies were flushed above)
++        // The programs' settings are on their drives too, so the marker goes. What it names of a group left
++        // as it was stays while a copy may still be there. (Still there because the card failed just now:
++        // the marker cannot be changed either then, and says what settle() wrote.)
++        mark.end([&](const std::string& dst, bool fresh, bool settled) {
++            bool covered = settled;
++            for (size_t i = 0; i < pairs.size(); i++) {
++                const std::string& d = canonDst[i];
++                const bool here = d == dst || under(dst, d);
++                if (failed(pairs[i].group) && (here || under(d, dst))) return fresh && leftOver.empty();
++                covered = covered || here;
++            }
++            return covered;
++        }, io);
 +        auto skipped = [&](const Pair& pr) { return !pr.move || failed(pr.group); };
 +        std::unordered_map<std::string, std::vector<std::string>> written;   // what this job put on the card, by sameFileKey
 +        for (const auto& it : items)
@@ -11000,7 +11760,8 @@ index 00000000000..f6e38376ecd
 +                // since (Syncthing, a computer): 2 seconds are a FAT card's own rounding.
 +                struct stat st, sst;
 +                if (lstat(join(pr.dst, it.rel).c_str(), &st) != 0 || lstat(src.c_str(), &sst) != 0
-+                    || !S_ISREG(st.st_mode) || (S_ISREG(sst.st_mode) && st.st_size != sst.st_size)
++                    || !S_ISREG(st.st_mode)
++                    || (S_ISREG(sst.st_mode) && (it.rewritten ? st.st_size == 0 && sst.st_size > 0 : st.st_size != sst.st_size))
 +                    || (int64_t)sst.st_mtime > it.mtime + 2 || (int64_t)sst.st_mtime < it.mtime - 2) {
 +                    dstMissing = true;
 +                    continue;
@@ -11060,6 +11821,7 @@ index 00000000000..f6e38376ecd
 +    res.conflicts = std::move(conflicts);
 +    res.failedGroups = std::move(failedGroups);
 +    res.incomplete = backupFailed || dstMissing || notTaken;
++    res.keptCut = (size_t)std::count_if(items.begin(), items.end(), [](const Item& it) { return it.keptCut; });
 +    return res;
 +}
 +
@@ -11067,10 +11829,10 @@ index 00000000000..f6e38376ecd
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFileJob.h b/frameworks/base/cmds/gammaos-nano/NanoFileJob.h
 new file mode 100644
-index 00000000000..d669cf28ce5
+index 00000000000..8cc4d41c1cf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFileJob.h
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,223 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11139,6 +11901,7 @@ index 00000000000..d669cf28ce5
 +    // planning runs on the render thread, which must not wait for that. One that cannot be removed
 +    // fails the pair as a source that cannot be read: its old files would pass for new copies.
 +    std::vector<std::string> removeFirst;
++    bool flush = false;                  // each file is flushed before it takes its name: a few small ones, over the only copy of what they replace
 +};
 +
 +// sameJob: the card's copy came from this move. dstSize: the card's copy's size when it was kept,
@@ -11163,6 +11926,28 @@ index 00000000000..d669cf28ce5
 +    mutable bool noReplaceUnsupported = false;
 +    // Set: copyFd adds the bytes it writes, as it writes them (run() sets it for its copy threads).
 +    std::atomic<uint64_t>* copied = nullptr;
++    // Set: copyFd stops part way once it is true (ECANCELED, nothing left behind).
++    const std::atomic<bool>* stop = nullptr;
++    // Not 0: the modification time copyFd gives the copy (a move with a marker, Mark).
++    int64_t stamp = 0;
++};
++
++// A move's marker: a file on its card from before the first copy until the programs use them, so the
++// next try knows that a power cut (or a card pulled out) ended this one, and which of the card's files
++// are its copies, perhaps torn. Every copy it writes to the card gets one modification time, which no
++// file it could meet there has; the marker holds that time and the folders. The next try lets an
++// original win only over a file in such a folder that still has exactly that time: whatever a program
++// saved since, on this device or another, has another one and is kept as ever. Before a program is
++// pointed at its folder, once the copies are flushed, the marker says so of that folder: cut short from then
++// on, only an emulator's original written since wins there, and the card's copy is kept. Once the program's
++// settings are flushed too, the next change of the marker takes the folder out: the card's files are the
++// program's own. A copy flushed by itself (Pair::flush) is whole and keeps its own
++// time. id: this device's; a marker with another id (the card was in another device) changes nothing but
++// Result::earlierCut.
++struct Mark {
++    std::string root;   // the card; "" (or no id): no marker
++    std::string name;   // the file's, without the id; one per kind of move
++    std::string id;
 +};
 +
 +// Files run() copies at once. Small files cost mostly their opens, creates and closes, which overlap;
@@ -11178,6 +11963,9 @@ index 00000000000..d669cf28ce5
 +    std::function<bool()> stopPrograms;                                  // before copying; true: they were, look again
 +    std::function<void()> committed;                                     // past the copy: no cancelling it now
 +    std::function<bool(int group)> relocate;                             // point a group's program at the copy
++    // A copy relocate changes (a settings file that now names the new folders): another size than its
++    // original's does not mean it is not whole.
++    std::function<bool(int group, const std::string& dst)> rewrites;
 +    std::function<void(const std::string& path)> restorecon;             // a link just made
 +    std::function<std::string(const std::string&)> rawPath;              // a path by its backing mount
 +    // A move past its relocations flushes every drive (the programs' settings and links just changed):
@@ -11191,6 +11979,7 @@ index 00000000000..d669cf28ce5
 +    // move; so do the ones on another drive than one that filled up. Else one such problem stops the
 +    // whole job.
 +    bool groupsApart = false;
++    Mark mark;
 +};
 +
 +// Why a group was left as it was. need and avail: the room it needed on its drive, and what was free.
@@ -11210,9 +11999,21 @@ index 00000000000..d669cf28ce5
 +    // A move that left originals which are not safely at the destination or in the backup. (One that is,
 +    // but could not be deleted, only counts in counters.fail, named in counters.error.)
 +    bool incomplete = false;
++    // The card had a marker (Hooks::mark) when the job began: a move to it was cut short, by this device
++    // or another, so a file of its own that an original clashed with may be torn. The backup is kept.
++    bool earlierCut = false;
++    // Copies of such a move that an original written since replaced: they are in the backup (Pair::backup).
++    size_t keptCut = 0;
 +};
 +
 +Result run(std::vector<Pair> pairs, const Hooks& hooks);
++
++// For a move's planning, which looks at the card's files itself: whether one is a copy that a move of this
++// device left when it was cut short, not written since. It may be torn, and an original wins over it.
++std::function<bool(const std::string& path)> cutCopies(const Mark& mark);
++// Whether a move of this device to the card was cut short and is not made good yet: what is in its folders
++// there may be half of it, or torn.
++bool cutShort(const Mark& mark);
 +
 +std::string sizeText(uint64_t bytes);   // "133.69 GB", "5.0 MB", "12 KB"
 +
@@ -11246,7 +12047,7 @@ index 00000000000..d669cf28ce5
 +// to its drive before it counts as done.
 +bool treeCopy(const std::string& src, const std::string& dst, const CopyIo* io = nullptr);
 +// The same, then what was copied is deleted from src (never through a link; what was left out, or
-+// has no whole copy there any more, stays).
++// has no whole copy there any more or was written again meanwhile, stays).
 +bool treeMove(const std::string& src, const std::string& dst, const CopyIo* io = nullptr);
 +bool treeRemove(const std::string& p);   // never through a link
 +// name in the folder dfd and everything under it, removed by descriptor (never through a link): for
@@ -25427,7 +26228,7 @@ index dcd7bbaf475..8779cca8ab8 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..da908a0083f 100644
+index 88e7cae6699..a901bbe7e77 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,12 +20,14 @@
@@ -28563,7 +29364,7 @@ index 88e7cae6699..da908a0083f 100644
      void gsRemoveSystem(int sysIdx);           // remove a custom system + its caches
      void gsOpenRemoveConfirm(int sysIdx);      // Cancel / Remove confirm chooser
  
-@@ -3066,23 +4648,117 @@ private:
+@@ -3066,23 +4648,121 @@ private:
      void buildScanFoldersScreen(Ps3Level& out);// the system's scan-source list (+ Add Folder)
      void gsOpenScanFolders();                  // open the scan-folders screen for mGsEditIdx
      void buildFolderBrowser(const std::string& path, Ps3Level& out);  // raw-path browser
@@ -28607,7 +29408,11 @@ index 88e7cae6699..da908a0083f 100644
 +    std::vector<std::string> mFileJobStopPkgs;             // closed before the job's files are copied
 +    bool mFileJobCommitted = false;                        // a move past its copy: no cancelling it now (under mScrapeMutex)
 +    bool mFileJobIncomplete = false;   // a move whose backup or deletion stopped part way (under mScrapeMutex)
++    bool mFileJobEarlierCut = false;   // the card had the marker of a move that was cut short (under mScrapeMutex)
++    size_t mFileJobKeptCut = 0;        // copies of such a move that went to the backup (under mScrapeMutex)
++    int64_t mFileJobBeatMs = 0;        // when the job last got on (elapsed ms, under mScrapeMutex)
 +    bool fileJobRelocate(int group);                       // worker: point a group's program at the copy
++    bool fileJobRewrites(int group, const std::string& dst) const;   // worker: a settings file that changes with it
 +    // Move ES-DE / Emulator Settings to microSD (NanoSdMove.cpp).
 +    static std::string sdCardRoot();
 +    void esdeMoveOffer();
@@ -28685,7 +29490,7 @@ index 88e7cae6699..da908a0083f 100644
  
      // ======================= File Explorer (Settings > File Explorer) =======================
      // A controller-first file manager that reuses the folder-picker navigation (opendir/readdir,
-@@ -3106,8 +4782,43 @@ private:
+@@ -3106,8 +4786,43 @@ private:
      // Async copy/move/delete: the worker holds its OWN shared_ptr to this result block and touches
      // ONLY the block + value-captured paths (never `this`), so a teardown mid-op cannot use-after-free.
      // feTick polls done and reaps. One op at a time (mFeOp non-null = busy).
@@ -28730,7 +29535,7 @@ index 88e7cae6699..da908a0083f 100644
      void feOpen();                              // open the explorer at storage roots (from the Settings leaf)
      void buildFileBrowser(const std::string& path, Ps3Level& out);  // list dirs + files at path
      void feRefresh();                           // rebuild the current top level in place after an op
-@@ -3115,11 +4826,12 @@ private:
+@@ -3115,11 +4830,12 @@ private:
      bool feBack();                              // Circle: up one dir if not at root; true = handled, false = pop
      void feAction(const std::string& act);      // dispatch a side-menu action (fecopy/femove/...)
      void feStartOp(int kind, const std::string& src, const std::string& dst);  // spawn the async worker
@@ -28745,7 +29550,7 @@ index 88e7cae6699..da908a0083f 100644
      void feInfoDialog(const std::string& title, const std::string& body);  // generic XMB info dialog (kind 0)
  
      // ======================= Network Shares (Settings > Network Shares) =======================
-@@ -3147,6 +4859,7 @@ private:
+@@ -3147,6 +4863,7 @@ private:
      void nsOpenEditor(int slot, bool isNew);    // drill into one share
      void buildShareEditor(Ps3Level& out);       // the field rows for mNsEditSlot
      void nsEditField(int field);                // OSK / chooser / toggle for one field
@@ -28753,7 +29558,7 @@ index 88e7cae6699..da908a0083f 100644
      void nsSetType(int typeIdx);                // apply the type chooser result
      void nsToggleEnabled();                     // enable/disable the mount (validates first)
      void nsAddShare();                          // create a share in the first free slot
-@@ -3173,25 +4886,32 @@ private:
+@@ -3173,25 +4890,32 @@ private:
          STR_OPT_LANLIMIT, STR_OPT_CONCURRENCY, STR_OPT_MINFREE, STR_OPT_UR,
          STR_IGNORE_ROW, STR_IGNORE_ADD,
      };
@@ -28796,7 +29601,7 @@ index 88e7cae6699..da908a0083f 100644
      void stRefreshSoon();
      void stRefreshStackLevels();
      void stPush(Ps3Level& lvl);
-@@ -3213,16 +4933,17 @@ private:
+@@ -3213,16 +4937,17 @@ private:
      void buildStIgnores(Ps3Level& out);
      void stOpenFolder(const std::string& id);
      void stAddFolder(const std::string& presetId, const std::string& presetLabel, const std::string& sharedWith);
@@ -28820,7 +29625,7 @@ index 88e7cae6699..da908a0083f 100644
      void stOpenChooser(int key, const std::string& title, const std::vector<std::string>& opts, int sel);
      void stOpenConfirm(int key, const std::string& title, const std::string& body, const char* action);
      void stOpenText(const std::string& prompt, const std::string& prefill, std::function<void(const std::string&)> onSubmit);
-@@ -3242,7 +4963,7 @@ private:
+@@ -3242,7 +4967,7 @@ private:
          double durationSec = 0.0;
          int trackNo = 0;
          int64_t mtime = 0;       // for incremental rescan
@@ -28829,7 +29634,7 @@ index 88e7cae6699..da908a0083f 100644
                                    // not as a duplicate folder-fallback album
      };
      struct MusicPlaylist {
-@@ -3250,8 +4971,19 @@ private:
+@@ -3250,8 +4975,19 @@ private:
          std::vector<std::string> files;   // references MusicTrack.file
          std::string m3uPath;              // non-empty: derived from this .m3u (regenerated on scan);
                                            // empty: user-created (preserved across scans)
@@ -28850,7 +29655,7 @@ index 88e7cae6699..da908a0083f 100644
      std::vector<std::string> mMusicFolders;
      std::vector<MusicTrack>  mMusicTracks;
      std::vector<MusicPlaylist> mMusicPlaylists;
-@@ -3268,9 +5000,37 @@ private:
+@@ -3268,9 +5004,37 @@ private:
      std::mutex mMusicScanMutex;
      std::vector<MusicTrack> mMusicScanResults;
      std::vector<MusicPlaylist> mMusicScanPlaylists;   // m3u-derived playlists from the last scan
@@ -28891,7 +29696,7 @@ index 88e7cae6699..da908a0083f 100644
      bool musicStorageReady() const;        // true when the imported folders are reachable
      void musicRefresh();                   // user-triggered rescan of the imported folders
      // Default media directories: nano always scans the standard media folders that
-@@ -3303,14 +5063,30 @@ private:
+@@ -3303,14 +5067,30 @@ private:
          // altemulator string enables the altemulator badge when non-empty.
          bool favorite = false, completed = false, kidgame = false, broken = false;
          std::string controller, altemulator;
@@ -28924,7 +29729,7 @@ index 88e7cae6699..da908a0083f 100644
      const ScrapeEntry* scrapeEntryFor(const std::string& romPath);
      const ScrapeEntry* scrapeIndexLookup(const std::string& romPath);   // the manifest entry alone (no cart art)
      // PICO-8 carts (*.p8.png) are their own cover: the cartridge image is the artwork. scrapeEntryFor
-@@ -3332,9 +5108,217 @@ private:
+@@ -3332,9 +5112,217 @@ private:
      // scrape store which can differ (e.g. a timezone-shifted release date). Loaded lazily per system
      // and merged with the scrape store's cover paths; absent gamelist.xml -> falls back to the store.
      std::unordered_map<std::string, ScrapeEntry> mEsdeGamelistMeta;  // full romPath -> gamelist metadata
@@ -29144,7 +29949,7 @@ index 88e7cae6699..da908a0083f 100644
      // Per-game title override (Rename / Edit Title). A user-typed name that overrides
      // the basename-minus-extension display name everywhere (columns / recents / search /
      // Info) AND becomes the scraper search query so a corrected title can match. Stored
-@@ -3392,38 +5376,132 @@ private:
+@@ -3392,38 +5380,132 @@ private:
      void openHelpPage();                    // Settings > User Guide: scrollable, themed help page
      void scrapeOneSystem(int sysIdx);      // Game Systems editor action
      // One ROM of work, fully snapshotted so the worker never touches mXmbSystems.
@@ -29305,7 +30110,7 @@ index 88e7cae6699..da908a0083f 100644
      // scrape worker state
      std::mutex mScrapeMutex;
      bool mScrapeRunning = false;           // worker alive
-@@ -3431,10 +5509,29 @@ private:
+@@ -3431,10 +5513,29 @@ private:
      bool mScrapeProgActive = false;        // modal shown
      bool mScrapeDoneFlag = false;          // worker finished -> show summary
      int  mScrapeDone = 0, mScrapeTotal = 0, mScrapeHits = 0, mScrapeFail = 0;
@@ -29336,7 +30141,7 @@ index 88e7cae6699..da908a0083f 100644
      // Where scraped covers/fanart + index.json live. Default is internal storage; the Boxart
      // Folder setting (persist.gammaos.scraper.dir) moves it to any browsable folder, typically the
      // SD card. names.json (title overrides) always stays in the default internal dir.
-@@ -3444,21 +5541,31 @@ private:
+@@ -3444,21 +5545,31 @@ private:
      bool mScrapeDirAvail = true;           // the configured folder is reachable (external storage mounted)
      int64_t mScrapeDirPollMs = 0;          // availability probe throttle (once a second, uptime)
      std::string mScrapeMoveSrc, mScrapeMoveDst;   // relocation in flight: old/new folder ("" = none)
@@ -29369,7 +30174,7 @@ index 88e7cae6699..da908a0083f 100644
      bool mScrapeBoxartOn = false;        // per-frame cache of scraperBoxartEnabled()
      bool mNdsTileIcon = false;           // per-frame cache of persist.gammaos.nano.nds.tileicon (DS Icons On Tiles)
      // Data-loss guards: a loader sets its flag true when the on-disk file EXISTS but could not be
-@@ -3492,6 +5599,7 @@ private:
+@@ -3492,6 +5603,7 @@ private:
      std::deque<SaDecReq> mSaDecQueue;
      std::vector<SaDecRes> mSaDecDone;
      std::set<std::string> mSaDecInFlight;        // dedup key = target-tagged path
@@ -29377,7 +30182,7 @@ index 88e7cae6699..da908a0083f 100644
      std::atomic<bool> mSaDecStop{false};
      std::atomic<bool> mSaDecStarted{false};
      std::atomic<uint64_t> mSaDecGen{0};          // bumped on teardown to drop stale results
-@@ -3505,13 +5613,17 @@ private:
+@@ -3505,13 +5617,17 @@ private:
      // persistence + lazy load
      int64_t musicConfigStamp() const;
      bool loadMusicConfig();
@@ -29398,7 +30203,7 @@ index 88e7cae6699..da908a0083f 100644
      void musicDrainScanResults();          // render-thread: swap in finished results + rebuild
      // folder import (Search for Media Servers)
      void musicOpenFolders();               // push the music folders screen
-@@ -3530,7 +5642,7 @@ private:
+@@ -3530,7 +5646,7 @@ private:
      // stays on-disk by file path, deliberately - user 2026-06-15).
      int  mMusicSortField = 0;               // 0 = name, 1 = date (newest album track mtime), 2 = track count
      int  mMusicSortDir   = 1;               // 0 = desc, 1 = asc (name forced asc)
@@ -29407,7 +30212,7 @@ index 88e7cae6699..da908a0083f 100644
      std::string musicSortLabelCur() const;
      void musicSortCycleY();                 // Y on the Music column: cycle sort + banner
      // playlists
-@@ -3538,41 +5650,29 @@ private:
+@@ -3538,41 +5654,29 @@ private:
      void musicAddTrackToPlaylist(int plIdx, const std::string& file);
      void musicRemoveTrackFromPlaylist(int plIdx, const std::string& file);   // drop a track from a playlist + save
      void musicMoveInPlaylist(int plIdx, const std::string& file, int dir);   // reorder a track within a playlist (dir -1/+1) + save
@@ -29460,7 +30265,7 @@ index 88e7cae6699..da908a0083f 100644
      NanoAudioPlayer mAmbiancePlayer;
      std::atomic<bool> mAmbiancePlaying{false};
      void ndsAmbianceTick(bool wantOnHome);   // per-frame: start/loop/stop the carousel ambiance
-@@ -3586,7 +5686,6 @@ private:
+@@ -3586,7 +5690,6 @@ private:
      // PS3 XMB cursor/enter sound (SE02_Cursor.wav): a dedicated low-latency SFX player, decoded once
      // and retriggered by a non-blocking atomic on each D-pad/touch move and on item enter. The audio
      // is mixed on the AAudio callback thread so it never touches nano's render performance.
@@ -29468,7 +30273,7 @@ index 88e7cae6699..da908a0083f 100644
      std::atomic<bool> mNavSfxLoaded{false};
      std::atomic<bool> mNavSfxOpening{false};
      void ps3NavSound();                      // cursor move (SE02_Cursor); thin wrapper over ps3Sfx
-@@ -3624,6 +5723,7 @@ private:
+@@ -3624,6 +5727,7 @@ private:
      };
      std::vector<std::string> mVideoFolders;
      std::vector<VideoItem>   mVideos;
@@ -29476,7 +30281,7 @@ index 88e7cae6699..da908a0083f 100644
      std::vector<VideoPlaylist> mVideoPlaylists;
      int64_t mVideoCfgStamp = -1;
      static const int kVideoMetaVersion = 5;   // 2 = per-file resume position ("pos"); 3-5 = re-probe TS so the descramble path replaces stale "SCRAMBLED" codec labels
-@@ -3634,9 +5734,10 @@ private:
+@@ -3634,9 +5738,10 @@ private:
      int  mVideoSortDir = 1;                 // 0 = desc, 1 = asc (name forced asc)
      std::mutex mVideoScanMutex;
      std::vector<VideoItem> mVideoScanResults;
@@ -29490,7 +30295,7 @@ index 88e7cae6699..da908a0083f 100644
      bool videoStorageReady() const;
      int64_t videoConfigStamp() const;
      bool loadVideoConfig();
-@@ -3644,7 +5745,8 @@ private:
+@@ -3644,7 +5749,8 @@ private:
      void videoEnsureLoaded();               // parse JSON + kick a stale scan (guarded)
      void videoOnCatFocus();                 // lazy-load when the Video category is focused
      void videoScanAsync();
@@ -29500,7 +30305,7 @@ index 88e7cae6699..da908a0083f 100644
      void videoDrainScanResults();           // render-thread: swap in finished results + rebuild
      void videoRefresh();                    // user-triggered rescan
      void videoOpenFolders();                // push the video folders screen (import)
-@@ -3669,6 +5771,7 @@ private:
+@@ -3669,6 +5775,7 @@ private:
      // machine driving a dedicated headless decoder (never mVideoTest) one video at a time across
      // frames. Gated hard on "no live decoder" - the SoC has ONE HW video decoder (see wpVideoTick).
      void videoThumbTick();                                     // render thread, GL current: advance the auto-thumb machine one step
@@ -29508,7 +30313,7 @@ index 88e7cae6699..da908a0083f 100644
      void videoThumbEnqueueMissing();                           // after a drain: queue every fresh video with no 'v' poster on disk
      void videoThumbAbandon();                                  // cancel + async-free the headless decoder + reset to IDLE (decoder contended)
      enum VidThumbState { VT_IDLE = 0, VT_OPENING, VT_WAIT_FRAME, VT_CLOSE };
-@@ -3730,7 +5833,6 @@ private:
+@@ -3730,7 +5837,6 @@ private:
      int mIptvEnabledCache = -1;                       // last-seen persist.gammaos.nano.iptv (live toggle-hide)
      void iptvOpen();                                  // disclaimer-passed entry: load + push the categories screen
      void iptvEnsureLoaded();                          // lazy: kick the (24h) refresh worker (async publish)
@@ -29516,7 +30321,7 @@ index 88e7cae6699..da908a0083f 100644
      void iptvFetchAsync();                            // spawn the download/parse worker (guarded)
      void iptvFetchThreadFunc();                       // worker: 24h-gated download -> parse -> publish (keep cache on fail)
      bool iptvDownloadIndex(const std::string& dst);   // curl the index.m3u to a temp file (true on non-empty success)
-@@ -3767,7 +5869,6 @@ private:
+@@ -3767,7 +5873,6 @@ private:
      int mRadioEnabledCache = -1;                       // last-seen persist.gammaos.nano.radio (live toggle-hide)
      void radioOpen();                                  // disclaimer-passed entry: load + push the stations screen
      void radioEnsureLoaded();                          // lazy: kick the (24h) refresh worker (async publish)
@@ -29524,7 +30329,7 @@ index 88e7cae6699..da908a0083f 100644
      void radioFetchAsync();                            // spawn the download/parse worker (guarded)
      void radioFetchThreadFunc();                       // worker: 24h-gated download -> parse -> publish (keep cache on fail)
      bool radioDownloadIndex(const std::string& dst);   // curl the m3u to a temp file (true on non-empty success)
-@@ -3847,8 +5948,8 @@ private:
+@@ -3847,8 +5952,8 @@ private:
      NanoAviDemux mVidAviDemux;              // RIFF/AVI demuxer (NDK extractor has no AVI support)
      bool   mVidAviMode = false;            // current title's PICTURE is fed by mVidAviDemux (audio TODO)
      // The .ts video track's real AMediaFormat (captured by vidBuildTracks from the system
@@ -29535,7 +30340,7 @@ index 88e7cae6699..da908a0083f 100644
      AMediaFormat* mVidTsVideoFmt = nullptr;
      // ---- multiple audio tracks + subtitles (built per opened title; web audioTracks/subList) ----
      // One ASS/SSA [V4+ Styles] entry (parsed from the Matroska CodecPrivate header). Colours are
-@@ -3881,7 +5982,8 @@ private:
+@@ -3881,7 +5986,8 @@ private:
      };
      struct VidAudTrk { int idx = 0; std::string name; };           // idx = extractor track index
      struct VidSubTrk { std::string name; bool external = false; std::string file; int embIdx = -1;
@@ -29545,7 +30350,7 @@ index 88e7cae6699..da908a0083f 100644
                         bool cea608 = false; int ccChannel = 0;
                         // Matroska embedded text sub: the track is listed cheaply at open, but its cues
                         // (a full-file cluster walk) are loaded LAZILY on first selection so the open never
-@@ -3908,18 +6010,23 @@ private:
+@@ -3908,18 +6014,23 @@ private:
      void drawAssCue(const VidCue& c, float W, float H, int prX, int prY,
                      float sx, float sy, bool scaledBorder, float et);   // positioned/coloured ASS cue
      std::vector<std::string> wrapTextToWidth(const std::string& s, float fs, float maxW);   // greedy word-wrap (keeps \n)
@@ -29575,7 +30380,7 @@ index 88e7cae6699..da908a0083f 100644
      void vidSetAudioTrack(int ordinal);             // switch the active audio track (re-opens mVidAudio)
      void vidOpenTitleAudio(const std::string& file);   // open audio for a NON-.ts title (mVidAudio)
      // (vidOpenTitle is now vidOpenTitleRun above - runs on the open worker thread)
-@@ -3981,7 +6088,6 @@ private:
+@@ -3981,7 +6092,6 @@ private:
      std::vector<std::string> mVidSubOpts;
      int   mVidSubSel = 0;
      bool  mVidPanelTouch = false;           // panel opened by a screen tap -> enlarge icons
@@ -29583,7 +30388,7 @@ index 88e7cae6699..da908a0083f 100644
      // Debounced touch scrub: NanoAudioPlayer::seek() joins+restarts the decode thread
      // (heavy, blocking on the render thread), so a live drag that seeks every move
      // freezes the render heartbeat and trips the 8s watchdog. Instead the drag only
-@@ -4002,11 +6108,13 @@ private:
+@@ -4002,11 +6112,13 @@ private:
      void drawVideoPanel(float closeT);      // render the panel (closeT>=0 drives close anim)
      // Shared XMB-style media option dialog (video + photo option lists): a solid dark
      // rounded panel centred on screen with a title + touch-capable rows. One look/behaviour
@@ -29600,7 +30405,7 @@ index 88e7cae6699..da908a0083f 100644
      GLuint vidIcon(int n);                  // load+cache a videoplayer icon (NanoMenuPS3Icons.cpp)
      float  vidIconAR(int n);                // cached aspect ratio (w/h)
      std::map<int, GLuint> mVidIconCache;
-@@ -4043,6 +6151,7 @@ private:
+@@ -4043,6 +6155,7 @@ private:
      // opportunistically during playback). Gated by persist.gammaos.nano.video.chapter_precache (default on).
      void   vidChapterPrecacheBegin(double resumeAt);
      void   vidChapterPrecacheTick();               // render thread: drives the open-time seek sweep
@@ -29608,7 +30413,7 @@ index 88e7cae6699..da908a0083f 100644
      int    mVidChapPreState = 0;                    // 0 off, 1 seek, 2 settle-then-grab
      int    mVidChapPreIdx = 0;
      double mVidChapPreDeadline = 0.0;               // overall budget (mEffectTime)
-@@ -4053,6 +6162,7 @@ private:
+@@ -4053,6 +6166,7 @@ private:
      bool  mVidSceneClosing = false;
      int   mVidSceneSel = 0;
      int   mVidSceneSelPrev = 0;
@@ -29616,7 +30421,7 @@ index 88e7cae6699..da908a0083f 100644
      float mVidSceneAnimStart = -1.0f;       // open fade start
      float mVidSceneCloseStart = -1.0f;
      float mVidSceneFocusStart = -1.0f;      // selection-change ease start
-@@ -4065,7 +6175,7 @@ private:
+@@ -4065,7 +6179,7 @@ private:
      // ---- DVB / bitmap subtitles (NanoDvbSub) -----------------------------------
      // Decoded off the render thread (a large .ts can take seconds to stream + the
      // render watchdog would abort on a synchronous decode). Lazy: created only when
@@ -29625,7 +30430,7 @@ index 88e7cae6699..da908a0083f 100644
      NanoDvbSub*       mVidDvb = nullptr;        // decoded subtitle timeline (or null)
      std::thread       mVidDvbThread;            // background decode worker
      std::atomic<bool> mVidDvbReady{false};      // timeline decoded + safe to read
-@@ -4073,9 +6183,8 @@ private:
+@@ -4073,9 +6187,8 @@ private:
      std::atomic<bool> mVidDvbAbort{false};      // cancel a long decode on deselect/teardown
      std::string       mVidDvbPath;              // .ts being decoded
      int               mVidDvbPid = -1;          // subtitle PID (from probe)
@@ -29637,7 +30442,7 @@ index 88e7cae6699..da908a0083f 100644
      void vidDvbFree();                                     // join the worker + free all
  
      // ---- Now-Playing screen state (control panel + visualizers in Phase 3-5) ----
-@@ -4111,13 +6220,19 @@ private:
+@@ -4111,13 +6224,19 @@ private:
      void mpNext();
      void mpPrev();
      void musicTick();                  // per-frame: auto-advance on EOS + fades
@@ -29660,7 +30465,7 @@ index 88e7cae6699..da908a0083f 100644
      // Shared rotating loading/buffering spinner (icon 114); used by music + video overlays.
      void drawLoadingSpinner(float ccx, float ccy, float sz, float alpha);
  
-@@ -4140,6 +6255,7 @@ private:
+@@ -4140,6 +6259,7 @@ private:
      // thread snapshots the metadata and hands it to this detached writer, which does
      // the file write THEN the gen-prop bump (that order, so the bridge watching the
      // prop always reads a current file). Single coalesced slot: only the latest matters.
@@ -29668,7 +30473,7 @@ index 88e7cae6699..da908a0083f 100644
      struct MediaMetaReq { std::string title, artist, album, kind; double dur; unsigned gen; };
      std::mutex mMediaWriteMutex;
      std::condition_variable mMediaWriteCv;
-@@ -4159,25 +6275,20 @@ private:
+@@ -4159,25 +6279,20 @@ private:
      bool   mMpSeekPending = false;
      double mMpSeekTarget = 0.0;        // desired position (seconds) while scrubbing
      float  mMpSeekInputT = 0.0f;       // mEffectTime of the last scrub press
@@ -29697,7 +30502,7 @@ index 88e7cae6699..da908a0083f 100644
      bool mMpAdvancing = false;
      int  mMpVolLevel = 0;              // -4..+4 (web volLevel); maps to (lvl+4)/8 gain
      float mMpEnterT = 0.0f;            // player-presence fade 0..1 (bar fades in), smoothstep of mMpEnterRaw
-@@ -4235,20 +6346,26 @@ private:
+@@ -4235,20 +6350,26 @@ private:
      // Thin wrappers so the art worker (a different translation unit) can decode and upload a photo
      // cover: the real helpers are file-static in NanoMenuPhotos.cpp.
      static bool photoDecodeCoverPixels(const std::string& path, int s, std::vector<uint8_t>* out);
@@ -29726,7 +30531,7 @@ index 88e7cae6699..da908a0083f 100644
      void mpRequestAlbumArt(const std::string& albumName);  // queue one album (idempotent)
      void mpDrainAlbumArt();                                // render thread: upload finished work
      void mpClearAlbumArt();                                // free the cached covers (on rescan)
-@@ -4261,24 +6378,16 @@ private:
+@@ -4261,24 +6382,16 @@ private:
      // the watchdog kills nano at 8s. The listing now happens on a worker and the screen shows a
      // "Loading..." row until it lands. Only the roots screen stays synchronous: it reads /storage,
      // /mnt/media_rw and the mount table, none of which touch a server.
@@ -29756,7 +30561,7 @@ index 88e7cae6699..da908a0083f 100644
      bool                     mFbCacheValid = false;
      void mpStartArtWorker();
      void mpStopArtWorker();
-@@ -4286,7 +6395,7 @@ private:
+@@ -4286,7 +6399,7 @@ private:
      // how a per-track cover overrides the album one.
      static bool mpResolveArtPixels(const std::string& firstTrackPath, int maxDim,
                                     int* w, int* h, std::vector<uint8_t>* px,
@@ -29765,7 +30570,7 @@ index 88e7cae6699..da908a0083f 100644
  
      std::mutex               mMpArtLock;
      std::condition_variable  mMpArtCv;
-@@ -4296,6 +6405,8 @@ private:
+@@ -4296,6 +6409,8 @@ private:
      std::thread              mMpArtThread;
      std::atomic<bool>        mMpArtQuit{false};
      bool                     mMpArtStarted = false;
@@ -29774,7 +30579,7 @@ index 88e7cae6699..da908a0083f 100644
      void renderMusicPlayer();         // the Now-Playing fullscreen draw
      void openMpOpt(bool byTouch = false);  // open the control panel
      float mpPanelUi();                // mpUiScale, enlarged when opened by touch
-@@ -4330,11 +6441,12 @@ private:
+@@ -4330,11 +6445,12 @@ private:
      int   mMpDelConfirmSel = 0;                  // 0 = Cancel (default), 1 = Delete
      float mMpDelConfirmAnim = 0.0f;              // open fade
      std::string mMpDelConfirmName;               // track title shown in the prompt
@@ -29788,7 +30593,7 @@ index 88e7cae6699..da908a0083f 100644
      void drawMpDelConfirm();          // render the confirm modal
  
      // ======================= Photo viewer (PS3 XMB port) =======================
-@@ -4418,12 +6530,13 @@ private:
+@@ -4418,12 +6534,13 @@ private:
      // is freed on close so an idle launcher holds no search state. Reuses the OSK for
      // the query and each section's existing open/launch path to activate a result.
      struct GSearchResult {
@@ -29805,7 +30610,7 @@ index 88e7cae6699..da908a0083f 100644
      };
      bool mGSearchActive = false;
      std::string mGSearchQuery;
-@@ -4431,8 +6544,46 @@ private:
+@@ -4431,8 +6548,46 @@ private:
      int mGSearchSel = 0;          // selected result index (into mGSearchResults)
      int mGSearchScrollRow = 0;    // first visible visual row (results + section headers)
      float mGSearchAnim = 0.0f;    // open ease
@@ -29853,7 +30658,7 @@ index 88e7cae6699..da908a0083f 100644
      void gsearchClose();
      void gsearchMove(int dir);    // up/down through results
      void gsearchActivate();       // launch / open the selected result
-@@ -4441,6 +6592,7 @@ private:
+@@ -4441,6 +6596,7 @@ private:
      int  gsearchResultAtVisRow(int visRow) const;  // result index at a visual row, -1 for a header/oob
      void renderGlobalSearch();    // draw the overlay (returns nothing; caller gates on mGSearchActive)
      void gsearchTouch();          // DSi theme: tap a result row to select+activate, tap Back to cancel
@@ -29861,7 +30666,7 @@ index 88e7cae6699..da908a0083f 100644
  
      // VIDEO (R4) - the HW decoder instance for the player. Lazily created in
      // openVideoPlayer, fully torn down in closeVideoPlayer/videoTick so an idle launcher
-@@ -4467,26 +6619,28 @@ private:
+@@ -4467,26 +6623,28 @@ private:
      // scan worker
      std::mutex mPhotoScanMutex;
      std::vector<PhotoItem> mPhotoScanResults;
@@ -29897,7 +30702,7 @@ index 88e7cae6699..da908a0083f 100644
      static bool musicEmbeddedArtPixels(const std::string& mp3path, int maxDim,
                                         int* outW, int* outH, std::vector<uint8_t>* out);
      // folder import (Search for Media Servers; mFolderPickTarget = 2)
-@@ -4507,21 +6661,20 @@ private:
+@@ -4507,21 +6665,20 @@ private:
      int  mPhotoGridCursor = 0;
      int  mPhotoGridTop = 0;               // top visible row (scroll, kept in sync with the pixel scroll)
      float mPhotoGridScrollY = 0.0f;       // smooth pixel scroll (finger-driven; source of truth for the render)
@@ -29922,7 +30727,7 @@ index 88e7cae6699..da908a0083f 100644
      void photoFreeThumbs();               // drop the whole thumb cache (on grid close)
      // Group-folder cover: a centre-square thumbnail of the group's first photo,
      // drawn as the column icon (like the Music album art / the web photo folders).
-@@ -4565,14 +6718,16 @@ private:
+@@ -4565,14 +6722,16 @@ private:
      // thread (worker produces CPU RGBA); pvDrainDecodes uploads to GL on the render
      // thread each frame. Keeps slideshow/navigation at a locked 60fps and pre-decodes
      // direction-ahead neighbours so each advance is instant. (issue: viewer 60fps)
@@ -29941,7 +30746,7 @@ index 88e7cae6699..da908a0083f 100644
      std::atomic<bool> mPvDecStop{false};
      std::atomic<bool> mPvDecStarted{false};
      std::atomic<int>  mPvFocusIdx{0};        // photo idx the worker decodes first
-@@ -4582,6 +6737,7 @@ private:
+@@ -4582,6 +6741,7 @@ private:
      void pvDecodeThreadFunc();
      void pvRequestDecode(int photoIdx);
      void pvDrainDecodes();
@@ -29949,7 +30754,7 @@ index 88e7cae6699..da908a0083f 100644
      void pvStartDecodeWorker();
      void pvStopDecodeWorker();               // stop + join (called from ~NanoMenu)
      void openPhotoViewer(const std::vector<int>& list, int idx);
-@@ -4634,7 +6790,7 @@ private:
+@@ -4634,7 +6794,7 @@ private:
      void buildPhotoPlaylistsScreen(Ps3Level& out);
      void buildPhotoPlaylistGridList(int plIdx, std::vector<int>& out, std::string& title);
      void photoCreatePlaylist(const std::string& name);
@@ -29958,7 +30763,7 @@ index 88e7cae6699..da908a0083f 100644
      void photoRemoveFromPlaylist(int plIdx, const std::string& file);   // drop a photo from a playlist + save
      void photoMoveInPlaylist(int plIdx, const std::string& file, int dir); // reorder a photo within a playlist (dir -1/+1) + save
      void photoDeletePlaylist(int plIdx);   // erase a photo playlist (JSON-only) + save + rebuild
-@@ -4691,7 +6847,7 @@ private:
+@@ -4691,7 +6851,7 @@ private:
  
      // --- bottom-screen Control Center (NanoControlCenter.cpp) -----------------
      // Live dashboard on the bottom panel while a single-screen (non-dual-stack) app runs on top.
@@ -29967,7 +30772,7 @@ index 88e7cae6699..da908a0083f 100644
      void  renderControlCenterFrame();      // EGL: set up + present the CC on the secondary panel
      void  ccHideForIme();                  // hide the CC secondary layer so the pinned bottom-panel IME shows
      void  hideControlCenterLayer();        // hide the CC secondary layer on teardown
-@@ -4737,6 +6893,7 @@ private:
+@@ -4737,6 +6897,7 @@ private:
      float mCcPassXoff = 0.0f;
      int   mCcAppScroll = 0;                // first app row shown in the grid (vertical scroll)
      void   renderCcApps(bool st, bool dy); // the app-launcher grid page (icons + labels)
@@ -29975,7 +30780,7 @@ index 88e7cae6699..da908a0083f 100644
      void   renderCcSettings();             // the screen-options page (double-tap wake, idle timeout)
      void   ccOnSettingsTap(float px, float py);  // options-page hit-test (design space) -> toggle the prop
      void   renderCcPageDots();             // pagination dots (dashboard <-> apps <-> options) at the CC bottom edge
-@@ -4746,7 +6903,10 @@ private:
+@@ -4746,7 +6907,10 @@ private:
      void   ccLaunchBottomApp(const std::string& pkg);  // launch on the bottom panel (or dual-stack branch)
      void   ccPollBottomAppExit();          // watch the launched bottom app; clear + return to CC on exit
      void   ccEndBottomApp(bool stopApp);   // tear down bottom-app state (force-stop optional), restore drop_input
@@ -29986,7 +30791,7 @@ index 88e7cae6699..da908a0083f 100644
      bool   ccPollTopTapDown();             // drain the TOP digitizer (gt9xx-1); true if a touch-DOWN occurred
      // Controller-focus pin: point sys.gammaos.nano.focus.display at the panel that should own the gamepad.
      // The Control Center itself never takes focus (it is touch-only); the pin is the top panel whenever the
-@@ -4790,8 +6950,9 @@ private:
+@@ -4790,8 +6954,9 @@ private:
          int   w = -1, h = -1;         // panel size -> layout scale (resize forces a rebuild)
          uint8_t tile[8] = {0};        // per-tile ccActState() 0/1/2 (bg + icon colour + shape + perf label)
          int   wday = -1, mday = -1;   // clock date "MON 20"
@@ -29997,7 +30802,7 @@ index 88e7cae6699..da908a0083f 100644
              for (int i = 0; i < 8; i++) if (tile[i] != o.tile[i]) return false;
              return true;
          }
-@@ -4804,16 +6965,19 @@ private:
+@@ -4804,16 +6969,19 @@ private:
      void   ccEnsureStaticCache();          // (re)bake the static layers when the signature changes
      void   ccFreeStaticCache();            // delete the FBO + texture (teardown / GPU failure)
      void  pspClockPollInput();
@@ -30020,7 +30825,7 @@ index 88e7cae6699..da908a0083f 100644
      void  pspClockDateText();                  // clock date readout (TEXT; kept full-res under Half Resolution: Clock)
      // Soft Gaussian glow for the clock chrome (numerals/ticks/hands/hub): render the
      // shapes white into mPspChromeGlowFbo, blur with blurGlassChain, composite additively
-@@ -4834,7 +6998,7 @@ private:
+@@ -4834,7 +7002,7 @@ private:
      bool  pspClockLiveAppEnabled() const;      // master gate (persist prop, default OFF)
      bool  pspClockLiveBackdropOn() const;      // Clock Live Backdrop toggle: ON=live app, OFF=dark
      bool  pspClockUseAppSource() const;        // lens should sample the captured app, not the wave
@@ -30029,7 +30834,7 @@ index 88e7cae6699..da908a0083f 100644
      void  pspClockAppCaptureTick();            // render-thread: start/stop worker + upload latest frame
      static void pspClockCaptureWorker();       // detached bg worker; touches ONLY file-static state
      // Continuous virtual-display mirror (live 60fps, zero-copy) - the preferred live-app
-@@ -4915,6 +7079,9 @@ private:
+@@ -4915,6 +7083,9 @@ private:
      // it red) and beveled into a normal map for the XMB glass relight. Lazily built + cached.
      GLuint mHeartIconTex = 0, mHeartNmapTex = 0;
      void   ensureHeartIcon();               // build mHeartIconTex + mHeartNmapTex once
@@ -30039,7 +30844,7 @@ index 88e7cae6699..da908a0083f 100644
      GLuint gpGlassNmap(bool round, float wpx, float hpx);    // cached bevel nmap for a gamepad-tester button shape
      // Resolve a system iconRef (builtin:/retroarch:/core:/file:) to a (colour
      // tex, glass bevel nmap) pair, cached by ref string. See NanoMenuPS3Icons.cpp.
-@@ -4922,6 +7089,9 @@ private:
+@@ -4922,6 +7093,9 @@ private:
      // Decode a RetroArch icon (by name, no .png) to a mono-white RGBA buffer.
      // Resolves the dev override then the bundled set. Used by the grid picker.
      bool decodeRetroIconRGBA(const std::string& name, std::vector<uint8_t>* outPx, int* w, int* h);
@@ -30049,7 +30854,7 @@ index 88e7cae6699..da908a0083f 100644
      GLuint loadPs3NmapTex(const char* file);             // RGBA normal-map loader
      // Draw an icon with the glass shader (device px coords, like drawIconTex).
      // Refraction samples the live wave (ps3bg work texture) behind the icon.
-@@ -4935,12 +7105,16 @@ private:
+@@ -4935,12 +7109,16 @@ private:
          std::vector<std::string> activePaths;
          std::string activePath;
          bool valid;              // true if scan found at least one path
@@ -30069,7 +30874,7 @@ index 88e7cae6699..da908a0083f 100644
  
      // Settings column. Pinned as the leftmost XMB column at sentinel index -2.
      // Order: -2 Settings | -1 Recently Played | 0..N-1 Systems.
-@@ -4951,13 +7125,13 @@ private:
+@@ -4951,13 +7129,13 @@ private:
  
      // Wi-Fi sub-screen state
      std::vector<WifiNetEntry> mWifiEntries;
@@ -30086,7 +30891,7 @@ index 88e7cae6699..da908a0083f 100644
      std::string mWifiStatusMsg;
      int64_t mWifiStatusMsgUntilMs;
      // Pending new-network add: when the user picks an unsaved SSID we pop
-@@ -4976,29 +7150,42 @@ private:
+@@ -4976,29 +7154,42 @@ private:
      int  mWifiManageSecurity = 0;        // 0=open,1=wep,2=wpa2,3=wpa3,4=owe
      bool mWifiManageConnected = false;
      std::vector<int> mWifiManageActions; // WifiManageAction values, in display order
@@ -30134,7 +30939,7 @@ index 88e7cae6699..da908a0083f 100644
      int    mPs3WizId = 0;                 // current screen (WizScreen enum, file-local)
      std::vector<int> mPs3WizStack;        // back stack of screen ids
      int    mPs3WizSel = 0;                // chooser/list selection
-@@ -5008,37 +7195,48 @@ private:
+@@ -5008,37 +7199,48 @@ private:
      int    mPs3WizSlideDir = 1;           // +1 forward (enter from right), -1 back
      float  mPs3WizSlideStart = 0.0f;      // mEffectTime at the start of the slide
      float  mPs3WizScreenStart = 0.0f;     // mEffectTime when the current screen opened
@@ -30188,7 +30993,7 @@ index 88e7cae6699..da908a0083f 100644
      void wizBack();                       // O / Back
      void wizNav(int dir, bool horizontal);// Up/Down/Left/Right
      void wizOpenTextField(int field);     // open the OSK for a value field
-@@ -5046,6 +7244,11 @@ private:
+@@ -5046,6 +7248,11 @@ private:
      void wizRescan();                     // X: re-scan APs on the scan-list screen
      int  wizNextScreen(int id, int sel);  // forward-nav table (commits the choice)
      void renderNetWizard();
@@ -30200,7 +31005,7 @@ index 88e7cae6699..da908a0083f 100644
      // DSi-theme painter for the WiFi/Bluetooth setup wizard: renderNetWizard() runs the
      // shared state machine then delegates the DRAW to this when mNdsTheme, so the wizard
      // matches the DSi System Menu (scanline field, banner header, glossy list buttons,
-@@ -5053,19 +7256,16 @@ private:
+@@ -5053,19 +7260,16 @@ private:
      void renderNdsNetWizardBody(float rx, float ry, float rw, float rh);
      void ndsWizTouch();                   // DSi wizard bottom-panel touch: tap rows / Yes-No / Back-OK-Search bar
      void renderMinimaNetWizardBody(float rx, float ry, float rw, float rh);   // Minima-styled Wi-Fi/BT wizard
@@ -30224,7 +31029,7 @@ index 88e7cae6699..da908a0083f 100644
      std::string mBtStatusMsg;
  
      // Accessory Settings Bluetooth wizard (PS3 UI). Reuses the net-wizard
-@@ -5085,7 +7285,13 @@ private:
+@@ -5085,7 +7289,13 @@ private:
      int  mBtWizInVariant = -1;                // inbound pairing variant (0 = classic PIN)
      std::string mBtWizInPasskey;              // inbound passkey to display for confirmation
      std::atomic<bool> mBtWizRadioOn{true};    // cached real radio state (dumpsys enabled:)
@@ -30239,7 +31044,7 @@ index 88e7cae6699..da908a0083f 100644
      float mBtWizManageRefreshT = -999.0f;     // last live-refresh time while sitting on Manage
      void btWizToggleRadioAsync(bool on);      // enable/disable the radio + settle + refresh
  
-@@ -5106,7 +7312,7 @@ private:
+@@ -5106,7 +7316,7 @@ private:
      // with the raw string and the overlay closes. Reusing mOskActive so the
      // existing render path still handles dismissal + keyboard grid.
      bool mOskPasswordMode;
@@ -30248,7 +31053,7 @@ index 88e7cae6699..da908a0083f 100644
      std::string mOskPasswordPrompt;
      std::function<void(const std::string&)> mOskPasswordCallback;
      // Numeric field auto-formatting: 0 = free text, 1 = date (YYYY/MM/DD),
-@@ -5121,9 +7327,17 @@ private:
+@@ -5121,9 +7331,17 @@ private:
      int mSettingsTreeSelected;
      int mSettingsTreeScrollTop;
      int mSettingsEditNodeIdx;
@@ -30267,7 +31072,7 @@ index 88e7cae6699..da908a0083f 100644
  
      // Icon rendering
      void initIconTextures();
-@@ -5144,7 +7358,7 @@ private:
+@@ -5144,7 +7362,7 @@ private:
                         float saturation, float brightness, float cornerRadius = 0.0f,
                         const float* gradEnd = nullptr, bool gradHoriz = true,
                         bool flipH = false, bool flipV = false);
@@ -30276,7 +31081,7 @@ index 88e7cae6699..da908a0083f 100644
  
      // On-screen keyboard. mOskActive + mOskQuery are the keep-stable members
      // external code reads/writes directly; all new runtime state is in mOsk.
-@@ -5168,6 +7382,7 @@ private:
+@@ -5168,6 +7386,7 @@ private:
      int   mTouchMinX = 0, mTouchMaxX = 0;   // digitizer X range (max<=min = unread)
      int   mTouchMinY = 0, mTouchMaxY = 0;   // digitizer Y range
      int   mTouchRawX = -1, mTouchRawY = -1; // last raw ABS_MT position (slot 0)
@@ -30284,7 +31089,7 @@ index 88e7cae6699..da908a0083f 100644
      bool  mTouchDown = false, mTouchWasDown = false;
      // Mouse/keyboard support for the nano UI. The cursor is accumulated from EV_REL in
      // logical-pixel space and drawn on top each frame; a left click is routed through the
-@@ -5176,35 +7391,93 @@ private:
+@@ -5176,35 +7395,93 @@ private:
      bool    mCursorVisible = false;             // shown while recently moved/clicked
      int64_t mLastPointerMs = 0;                 // last pointer activity (auto-hide timer)
      bool    mTouchFromPointer = false;          // current touch frame is a mouse click, not a finger
@@ -30394,7 +31199,7 @@ index 88e7cae6699..da908a0083f 100644
      std::vector<SearchResult> mSearchResults;
      int mSearchSelectedIndex;
      bool mSearchActive;        // Search results being displayed
-@@ -5229,7 +7502,11 @@ private:
+@@ -5229,7 +7506,11 @@ private:
      // font off EROFS every frame (a sustained decompress storm -> kernel OOM).
      // render() clears this at the top of each frame.
      bool mGlyphAtlasReset = false;
@@ -30406,7 +31211,7 @@ index 88e7cae6699..da908a0083f 100644
      // Currently-set atlas MIN_FILTER (texture-object state). setGlyphAtlasAA()
      // flips this to GL_LINEAR_MIPMAP_NEAREST only around the home-XMB menu
      // content and back to GL_LINEAR everywhere else, skipping redundant GL sets.
-@@ -5239,7 +7516,9 @@ private:
+@@ -5239,7 +7520,9 @@ private:
      std::unordered_map<uint64_t, GlyphInfo> mGlyphCache;
      // Scale-independent text widths keyed by string (see measureText). Never
      // invalidated: the font size is fixed at init and glyphs only get added.
@@ -30417,7 +31222,7 @@ index 88e7cae6699..da908a0083f 100644
      // Logical UTF-8 -> visual (Arabic-shaped / bidi-reordered) strings for
      // textForDisplay. Only strings whose bytes can carry RTL or zero-width
      // codepoints land here. Cleared wholesale past a size backstop because
-@@ -5252,7 +7531,7 @@ private:
+@@ -5252,7 +7535,7 @@ private:
      GLint  mTextLocTexCoord;
      GLint  mTextLocColor;
      GLint  mTextLocTexture;
@@ -30426,7 +31231,7 @@ index 88e7cae6699..da908a0083f 100644
      GLint  mTextLocSharp = -1;   // uSharp uniform: crisp analytic edge AA amount
      GLint  mTextLocSharpUp = -1;   // uSharpUp: sharp-bilinear upscale source size (texels), 0=off
      // ES-DE cover FX program (brightness/saturation); 0 if it failed to link (drawIconTexFx then
-@@ -5273,29 +7552,29 @@ private:
+@@ -5273,29 +7556,29 @@ private:
      float  mTextSharp = 0.0f;    // current uSharp value (set by setGlyphAtlasAA), uploaded by drawText
  
      // Rounded-rect shader (OSK keys)
@@ -30477,7 +31282,7 @@ index 88e7cae6699..da908a0083f 100644
      // Dual-Kawase downsample blur for the frosted panel: render the full-res
      // capture down through box-filter passes into progressively smaller FBO
      // textures, then upsample with a tent filter in the panel pass. Every source
-@@ -5400,22 +7679,53 @@ private:
+@@ -5400,22 +7683,53 @@ private:
                                    // globe on black until ready so the one-time texture
                                    // load spike isn't charged against the 360ms fade
      int mTzSelOnOpen = 0;         // mTzSelected when the globe opened (restore on cancel)
@@ -30535,7 +31340,7 @@ index 88e7cae6699..da908a0083f 100644
      // Defer startSetupScript() until the enter-transition into the installing step
      // has fully faded in AND a short grace period has passed, so setup.sh's CPU
      // spike does not stutter the animation or its final presented frame.
-@@ -5424,7 +7734,170 @@ private:
+@@ -5424,7 +7738,171 @@ private:
      int64_t mSetupScriptDoneMs = 0;    // when setup.sh finished (uptime ms); the installing step auto-advances 10 s later
      std::thread mSetupLogThread;
      std::mutex mSetupLogMutex;
@@ -30606,6 +31411,7 @@ index 88e7cae6699..da908a0083f 100644
 +    int  mSetupMovePhase = 0;               // 0 ES-DE, 1 its job, 2 emulators, 3 their job, 4 done
 +    int64_t mSetupMoveDoneMs = 0;
 +    bool mSetupMoveCancel = false;          // B: what is left of the moves is not done (setupSdMoveCancel)
++    int64_t mSetupMoveCancelMs = 0;         // when (elapsed ms)
 +    void renderSetupSdCard();
 +    void renderSetupSdMove();
 +    // The setup pages' footer (NanoBiosUi.cpp): one or two button hints on the footer line, in
