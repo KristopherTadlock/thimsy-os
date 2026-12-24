@@ -152,5 +152,16 @@ void main() {
       expect(space(4).deletableDownloads, 6);
       expect(space(10).deletableDownloads, 0);
     });
+
+    // The job's name keeps the current image out of "Free up space": a
+    // workspace may itself be in a folder called "jobs".
+    test('clean: an image\'s job is the folder after the last "jobs"', () {
+      String? job(String path) => CleanItem('image', path, 1).jobName;
+      const cube = 'anbernic-rg-cube-heavy';
+      expect(job('/home/me/Thimsy/jobs/$cube/out'), cube);
+      expect(job('/home/me/jobs/thimsy/jobs/$cube/out'), cube);
+      expect(job('D:\\jobs\\Thimsy\\jobs\\$cube\\out'), cube);
+      expect(job('D:/Thimsy\\jobs\\$cube\\out'), cube);
+    });
   });
 }
