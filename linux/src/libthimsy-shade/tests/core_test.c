@@ -1122,7 +1122,13 @@ static void test_chain_plan(void) {
         CHECK(ts_manifest_parse(text, strlen(text), &mi, err, sizeof(err)), "int manifest: %s", err);
         CHECK(!scp_plan_load(&mi.sb, &c, &load) && load.status == GS_STATUS_COMPILE_FAIL, "an integer target on GLES 2");
         c = caps_of(3, 0, 1, 1, 0, 0);
-        CHECK(scp_plan_load(&mi.sb, &c, &load) && !load.passes[0].filter_linear, "integer targets are never linear");
+        /* What a pass draws into says nothing about how it reads the game's picture. */
+        CHECK(scp_plan_load(&mi.sb, &c, &load) && scp_input_linear(&load.passes[0], SB_FMT_RGBA8, &c),
+              "a pass with an integer target reads the picture linearly when it asks to");
+        CHECK(!scp_input_linear(&load.passes[0], SB_FMT_R8UI, &c), "an integer input is nearest all the same");
+        mi.sb.passes[0].filter = SB_FILTER_NEAREST;
+        CHECK(scp_plan_load(&mi.sb, &c, &load) && !scp_input_linear(&load.passes[0], SB_FMT_RGBA8, &c),
+              "and nearest when it asks for nearest");
     }
     {
         /* A texture the GPU cannot take would read black and say nothing: the preset is refused. */
@@ -1215,6 +1221,22 @@ static void test_chain_plan(void) {
               (unsigned)t.delta_us);
         scp_timing_present(&t, 2033333323LL + 60 * 16666667LL);
         CHECK(near(t.fps, 60.0f), "the second window counts its own frames only (%g)", (double)t.fps);
+    }
+    {
+        /* The Quick Menu held a game at 60 for ten seconds, in the middle of a window. */
+        const int64_t frame = 16666667LL, start = 1000000000LL;
+        const int64_t back = start + 90 * frame + 10000000000LL;
+        scp_timing t;
+        int i;
+        scp_timing_init(&t);
+        for (i = 0; i <= 90; i++) scp_timing_present(&t, start + i * frame);
+        CHECK(near(t.fps, 60.0f), "60 before the pause (%g)", (double)t.fps);
+        scp_timing_present(&t, back);
+        CHECK(near(t.fps, 60.0f) && t.delta_us == 10000000, "the pause is a long frame, not a slow game (%g, %u)",
+              (double)t.fps, (unsigned)t.delta_us);
+        for (i = 1; i <= 60; i++) scp_timing_present(&t, back + i * frame);
+        CHECK(near(t.fps, 60.0f) && t.delta_us == 16666, "and the window after it has only its own frames (%g, %u)",
+              (double)t.fps, (unsigned)t.delta_us);
     }
     {
         float mvp[16];
