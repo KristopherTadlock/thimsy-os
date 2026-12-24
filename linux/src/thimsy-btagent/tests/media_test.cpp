@@ -8,7 +8,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <cstdint>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <string>
 #include <vector>
@@ -235,12 +237,18 @@ TEST(Media, UnloadingClearsThePlayer) {
     EXPECT_TRUE(r.keys.writes.empty());
     // Loaded again under the generation read before: the file is read again. (This expected no read,
     // on the ground that Nano bumps the number on every title or kind change. It does, but only
-    // within one Nano process: see TheFirstTrackAfterAGameShowsItsTitle.)
+    // within one Nano process: see TheFirstTrackAfterAGameShowsItsTitle.) Not at once: the number
+    // has not moved yet, so the title may still be on its way.
     r.keys.values[mediakeys::kKind] = "radio";
     r.keys.values[mediakeys::kState] = "playing";
     r.bridge.keysChanged();
-    EXPECT_EQ(r.reads.size(), 2u);
     EXPECT_EQ(r.bus.states.back().status, "Playing");
+    EXPECT_EQ(r.reads.size(), 1u);
+    r.now += MediaBridge::kTitleWaitMs;
+    r.bridge.tick();
+    EXPECT_EQ(r.reads.size(), 2u);
+    EXPECT_EQ(r.bus.states.back().title, "Song");
+    EXPECT_EQ(r.bridge.nextDeadline(), -1);
 }
 
 // Review round 2 (B1): Nano's generation counts from 1 again in every Nano process, and Nano exits
@@ -379,16 +387,6 @@ TEST(Media, TheMetaFileReaderFollowsNoLinkAnotherUserCanMake) {
     ASSERT_EQ(chmod(sticky.c_str(), 01777), 0);
     ASSERT_EQ(symlink((dir + "/real/system").c_str(), (sticky + "/system").c_str()), 0);
     EXPECT_EQ(readMetaFile(sticky + "/system/meta.json"), text);
-    if (geteuid() == 0) {
-        // Another user's link, even in a sticky folder: not followed.
-        ASSERT_EQ(lchown((sticky + "/system").c_str(), 1000, 1000), 0);
-        EXPECT_EQ(readMetaFile(sticky + "/system/meta.json"), "");
-        // A link in a folder another user owns: not followed, though the link is root's.
-        ASSERT_EQ(lchown((sticky + "/system").c_str(), 0, 0), 0);
-        ASSERT_EQ(chmod(sticky.c_str(), 0755), 0);
-        ASSERT_EQ(chown(sticky.c_str(), 1000, 1000), 0);
-        EXPECT_EQ(readMetaFile(sticky + "/system/meta.json"), "");
-    }
     // A file where a folder should be, a loop of links, "..": nothing is read.
     EXPECT_EQ(readMetaFile(dir + "/real/system/meta.json/x"), "");
     ASSERT_EQ(symlink("loop", (dir + "/loop").c_str()), 0);
@@ -401,6 +399,38 @@ TEST(Media, TheMetaFileReaderFollowsNoLinkAnotherUserCanMake) {
     }
     for (const char* p : {"/real/system", "/real", "/secret", "/open", "/sticky"}) rmdir((dir + p).c_str());
     rmdir(dir.c_str());
+}
+
+// The case the walk is there for: the agent is root, and user nano owns the folder or the link. Only
+// root can set that up, so GitHub runs this program a second time as root (host-tests.yml).
+TEST(Media, RootFollowsNoLinkOfAnotherUser) {
+    if (geteuid() != 0) GTEST_SKIP() << "needs root";
+    char tmpl[] = "/tmp/btagent-root-XXXXXX";
+    ASSERT_NE(mkdtemp(tmpl), nullptr);
+    const std::string dir = tmpl, real = dir + "/real", folder = dir + "/data", link = folder + "/system";
+    const std::string text = "{\"title\":\"Song\"}";
+    ASSERT_EQ(mkdir(real.c_str(), 0755), 0);
+    { std::ofstream(real + "/meta.json", std::ios::binary) << text; }
+    ASSERT_EQ(mkdir(folder.c_str(), 0755), 0);
+    ASSERT_EQ(symlink(real.c_str(), link.c_str()), 0);
+    EXPECT_EQ(readMetaFile(link + "/meta.json"), text);   // all root's
+    // Another user's link, even in a sticky folder of root's.
+    ASSERT_EQ(chmod(folder.c_str(), 01777), 0);
+    ASSERT_EQ(lchown(link.c_str(), 1000, 1000), 0);
+    EXPECT_EQ(readMetaFile(link + "/meta.json"), "");
+    // Root's link in a folder another user owns.
+    ASSERT_EQ(lchown(link.c_str(), 0, 0), 0);
+    ASSERT_EQ(chmod(folder.c_str(), 0755), 0);
+    ASSERT_EQ(chown(folder.c_str(), 1000, 1000), 0);
+    EXPECT_EQ(readMetaFile(link + "/meta.json"), "");
+    // The other user's own folder and file, with no link on the way: read.
+    unlink(link.c_str());
+    { std::ofstream(folder + "/meta.json", std::ios::binary) << text; }
+    ASSERT_EQ(chown((folder + "/meta.json").c_str(), 1000, 1000), 0);
+    EXPECT_EQ(readMetaFile(folder + "/meta.json"), text);
+    unlink((folder + "/meta.json").c_str());
+    unlink((real + "/meta.json").c_str());
+    for (const std::string& p : {folder, real, dir}) rmdir(p.c_str());
 }
 
 // Review of #72: a new generation whose file cannot be read kept the last track's title, artist and
@@ -456,4 +486,84 @@ TEST(Media, AMissingFileKeepsTheStatus) {
     EXPECT_EQ(r.bus.states[0].title, "");
     ASSERT_EQ(r.logs.size(), 1u);
     EXPECT_NE(r.logs[0].find("nano_media_meta.json"), std::string::npos);
+}
+
+// Nano writes a new track's .pos and .dur in one frame and its title from another thread, a moment
+// later. The old title went out with the new length and then the new title: two "track changed", and
+// a remote still busy with the first is not told of the second (it kept the old title all song long).
+TEST(Media, ANewTracksLengthWaitsForItsTitle) {
+    Rig r;
+    r.play("1", "Song");
+    r.now += 5000;
+    r.keys.values[mediakeys::kPos] = "0";
+    r.keys.values[mediakeys::kDur] = "90";
+    r.bridge.keysChanged();
+    ASSERT_EQ(r.bus.changes.size(), 2u);
+    EXPECT_TRUE(r.bus.changes[1].position);   // back at the start
+    EXPECT_FALSE(r.bus.changes[1].metadata);
+    EXPECT_EQ(r.bus.states[1].lengthUs, 200000000);
+    EXPECT_EQ(r.bridge.nextDeadline(), r.now + MediaBridge::kTitleWaitMs);
+    r.now += 40;
+    r.play("2", "Other", "90");
+    ASSERT_EQ(r.bus.changes.size(), 3u);
+    EXPECT_TRUE(r.bus.changes[2].metadata);
+    EXPECT_EQ(r.bus.states[2].title, "Other");
+    EXPECT_EQ(r.bus.states[2].lengthUs, 90000000);
+    EXPECT_EQ(r.bridge.nextDeadline(), -1);
+}
+
+// The first track: Nano says "playing, music" before its title is written. The number still is the one
+// of "nothing loaded", whose file has no title.
+TEST(Media, TheFirstTrackIsToldOnceWithItsTitle) {
+    Rig r;
+    r.keys.values[mediakeys::kKind] = "none";
+    r.keys.values[mediakeys::kState] = "stopped";
+    r.keys.values[mediakeys::kMeta] = "1";
+    r.bridge.keysChanged();
+    r.keys.values[mediakeys::kKind] = "music";
+    r.keys.values[mediakeys::kState] = "playing";
+    r.keys.values[mediakeys::kDur] = "200";
+    r.bridge.keysChanged();
+    ASSERT_EQ(r.bus.changes.size(), 1u);
+    EXPECT_TRUE(r.bus.changes[0].status);
+    EXPECT_FALSE(r.bus.changes[0].metadata);
+    EXPECT_TRUE(r.reads.empty());
+    r.now += 40;
+    r.play("2", "Song");
+    ASSERT_EQ(r.bus.changes.size(), 2u);
+    EXPECT_FALSE(r.bus.changes[1].status);
+    EXPECT_TRUE(r.bus.changes[1].metadata);
+    EXPECT_EQ(r.bus.states[1].title, "Song");
+    EXPECT_EQ(r.bus.states[1].lengthUs, 200000000);
+}
+
+// A length found late, or the next track with the same tags: no new number comes, and the length is
+// told after the wait.
+TEST(Media, ALengthThatComesAloneIsStillTold) {
+    Rig r;
+    r.play("1", "Film", "0", "stream");
+    r.now += 500;
+    r.keys.values[mediakeys::kDur] = "5400";
+    r.bridge.keysChanged();
+    EXPECT_EQ(r.bus.changes.size(), 1u);
+    r.now += MediaBridge::kTitleWaitMs - 1;
+    r.bridge.tick();
+    EXPECT_EQ(r.bus.changes.size(), 1u);
+    r.now += 1;
+    r.bridge.tick();
+    ASSERT_EQ(r.bus.changes.size(), 2u);
+    EXPECT_TRUE(r.bus.changes[1].metadata);
+    EXPECT_EQ(r.bus.states[1].title, "Film");
+    EXPECT_EQ(r.bus.states[1].lengthUs, INT64_C(5400000000));
+    EXPECT_EQ(r.reads.size(), 1u);
+    EXPECT_EQ(r.bridge.nextDeadline(), -1);
+}
+
+// The names as nano/NanoMenuMedia.cpp writes them: the agent has its own copy (nothing of Nano is
+// linked), and one that differs, or that is not watched, leaves the remote empty.
+TEST(Media, TheKeysNanoWritesAreWatched) {
+    std::vector<std::string> watched(std::begin(mediakeys::kWatched), std::end(mediakeys::kWatched));
+    EXPECT_EQ(watched, (std::vector<std::string>{"sys.gammaos.nano.media.state", "sys.gammaos.nano.media.kind",
+                                                 "sys.gammaos.nano.media.pos", "sys.gammaos.nano.media.dur",
+                                                 "sys.gammaos.nano.media.meta"}));
 }

@@ -202,18 +202,29 @@ void MediaBridge::keysChanged() {
     const std::string kind = keys_.get(mediakeys::kKind);
     next.active = !kind.empty() && kind != "none";
     next.status = next.active ? mprisStatus(keys_.get(mediakeys::kState)) : "Stopped";
-    next.lengthUs = next.active ? secondsUs(keys_.get(mediakeys::kDur)) : 0;
+    const int64_t length = next.active ? secondsUs(keys_.get(mediakeys::kDur)) : 0;
 
     const std::string gen = keys_.get(mediakeys::kMeta);
+    const bool newGen = gen != metaGen_;
+    // Something of a new track is here and its generation is not: the title is still being written.
+    bool wait = next.active && !newGen && (!metaRead_ || length != state_.lengthUs);
+    if (wait && titleDue_ < 0) titleDue_ = now + kTitleWaitMs;
+    if (wait && now >= titleDue_) wait = false;
+    if (!wait) {
+        titleDue_ = -1;
+        next.lengthUs = length;
+    }
     if (!next.active) {
         next.title.clear();
         next.artist.clear();
         next.album.clear();
         // Nano's generation counts from 1 again in its next process (it exits at each game launch):
-        // the next track's number may be one read before, so none is remembered across this.
-        metaGen_.clear();
-    } else if (gen != metaGen_) {
+        // the next track's number may be one read before, so its file is read whatever the number.
         metaGen_ = gen;
+        metaRead_ = false;
+    } else if (!wait && (newGen || !metaRead_)) {
+        metaGen_ = gen;
+        metaRead_ = true;
         PlayerState meta;
         const std::string text = readFile_ ? readFile_(mediakeys::kMetaPath) : std::string();
         if (parseMeta(text, &meta)) {
@@ -245,6 +256,10 @@ void MediaBridge::keysChanged() {
     }
     state_ = next;
     if (what.any()) bus_.playerChanged(state_, what);
+}
+
+void MediaBridge::tick() {
+    if (titleDue_ >= 0 && now_() >= titleDue_) keysChanged();
 }
 
 }  // namespace btagent

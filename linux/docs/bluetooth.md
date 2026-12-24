@@ -253,9 +253,15 @@ same keys, and Nano's side (`NanoMenuMedia.cpp`) is the same code on both.
   registration's properties, `Get`, `GetAll`) gets the position as it is at that moment, counted on
   the same way from the last one sent (`MediaBridge::stateNow`), so a player registered late does
   not leave the remote behind.
+- A track's title and length are told together. Nano writes the keys in one frame and the title from
+  another thread, so the length comes first; told at once, it went out with the old title, and a remote
+  still asking about that first change missed the second and kept the old title. A length that comes
+  alone waits for the title, 1 s at most (`MediaBridge::kTitleWaitMs`).
+- The title is what Now Playing shows: a song without tags has its file's name, a radio station its
+  own (`nano/NanoMediaKeys.h`, Android too).
 - The generation in `.meta` counts from 1 again in every Nano process, and Nano exits at each game
-  launch. The agent forgets the number it read whenever nothing is loaded (`kind` `none`), so the
-  first track after a game is read even under a number seen before.
+  launch. The file of the first track after "nothing loaded" (`kind` `none`) is read whatever its
+  number: at once when the number has moved, after the same 1 s when it has not.
 - The agent is root and `/data/system` is user `nano`'s, so it does not trust the name: the file
   is opened without waiting and not through a link at the name, only a regular file is read, and at
   most 64 KiB of it (`readMetaFile`). A FIFO left there once stopped the agent's only thread, and

@@ -128,8 +128,8 @@ int main(int argc, char** argv) {
         fds.push_back({keyfd, POLLIN, 0});
         const size_t first = bus->addPollFds(fds);
         int timeout = bus->pollTimeoutMs();
-        const Ms deadline = agent.nextDeadline();
-        if (deadline >= 0) {
+        for (const Ms deadline : {agent.nextDeadline(), media.nextDeadline()}) {
+            if (deadline < 0) continue;
             const Ms now = monotonicMs();
             const int d = deadline > now ? (int)(deadline - now) : 0;
             if (timeout < 0 || d < timeout) timeout = d;
@@ -156,6 +156,7 @@ int main(int argc, char** argv) {
         }
         bus->afterPoll(fds, first);
         agent.tick();
+        media.tick();
         if (!bus->connected()) {
             logLine("lost the system bus");
             status = 1;
