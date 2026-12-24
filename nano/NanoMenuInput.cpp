@@ -1054,7 +1054,8 @@ void NanoMenu::idleSleepTick() {
     st.otaInProgress = otaInProgress();  // an update being checked, downloaded or prepared
     st.otaCopying = otaCopying();        // or its package being copied
     st.mtpActive = nanoplat::get().power->fileTransferActive();   // a computer copying (MTP)
-    st.videoPlaying = mVidActive && mVidPlaying && !mVidStopped;               // in-process video
+    // In-process video, also while a long .avi is read before it starts: a sleep would cancel that.
+    st.videoPlaying = mVidActive && ((mVidPlaying && !mVidStopped) || mVidOpenReading);
     // A direction held to scroll, once tickNavRepeat has started stepping it (each step stamps
     // mLastInputMs). The dispatcher reported only its first press: no repeat or new event follows
     // a held key, hat or stick while drop_input hides the pad. A tap is no hold: its press was

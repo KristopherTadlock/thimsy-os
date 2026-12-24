@@ -50,7 +50,7 @@ struct MenuState {
     bool otaInProgress = false;    // a system update checked, downloaded or prepared
     bool otaCopying = false;       // or its package being copied
     bool mtpActive = false;        // a computer copying files over MTP (OWNER_DECISIONS fix-mtp-2)
-    bool videoPlaying = false;     // Nano's video player playing in the menu
+    bool videoPlaying = false;     // Nano's video player playing in the menu, or reading a long .avi first
     // The user scrolling by holding a direction (Nano makes the repeats itself): the screen stays
     // on until the release, as it does where Nano runs the timer (each repeat counts as input).
     bool navHeld = false;
