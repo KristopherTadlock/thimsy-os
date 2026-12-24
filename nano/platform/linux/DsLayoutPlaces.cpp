@@ -32,8 +32,11 @@
 #include <string>
 #include <utility>
 
+#include <cutils/properties.h>
+
 #include "Emulators.h"
 #include "Launcher.h"
+#include "MonitorModes.h"   // kMonitorModeProp
 #include "NanoDsLayout.h"
 #include "display/DisplayOverlayPlane.h"
 #include "platform/seams/EmulatorPaths.h"
@@ -65,7 +68,10 @@ android::nanodsl::Screens screensNow(const std::string& pkg, bool appLaunch) {
     const nanolinux::overlayplane::Size panel = nanolinux::overlayplane::predictSize("/sys/class/drm", std::string());
     s.panel = {panel.w, panel.h};
     if (monitor) {
-        const nanolinux::overlayplane::Size out = nanolinux::overlayplane::predictSize("/sys/class/drm", facts.output);
+        char held[PROPERTY_VALUE_MAX] = {};
+        property_get(nanolinux::monitormodes::kMonitorModeProp, held, "");
+        const nanolinux::overlayplane::Size out =
+                nanolinux::overlayplane::predictSize("/sys/class/drm", facts.output, held);
         s.mode = android::nanodsl::Mode::kDocked;
         s.main = {out.w, out.h};
     } else {

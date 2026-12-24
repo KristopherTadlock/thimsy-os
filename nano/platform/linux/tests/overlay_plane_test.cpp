@@ -670,6 +670,24 @@ TEST(OverlayPlaneSize, ThePanelOrTheDockedOutput) {
     EXPECT_EQ(s.h, 480);
 }
 
+// The home runs a 1440p monitor at 1440p (Auto) or at the player's Output Resolution, and the game keeps
+// that mode. Laid out at another size, the overlay would start again after the first menu of every game.
+TEST(OverlayPlaneSize, TheMonitorsHeldMode) {
+    compat_test::ScratchDir d;
+    connector(d, "card0-DSI-1", "connected", "480x640\n");
+    connector(d, "card0-HDMI-A-1", "connected", "2560x1440\n2560x1440\n1920x1080\n1280x720\n720x480i\n");
+    const auto docked = [&](const char* held) { return sizeText(predictSize(d.path(), "HDMI-A-1", held)); };
+    EXPECT_EQ(docked("2560x1440@59.95;auto"), "2560x1440");
+    EXPECT_EQ(docked("1280x720@60;user"), "1280x720");
+    // None held, or not this monitor's (a size it does not list, no size at all): the home's own fallback.
+    for (const char* other : {"", "3840x2160@30;user", "2560x1440", "@60;auto", "none"})
+        EXPECT_EQ(docked(other), "1920x1080") << other;
+    // The panel's size is never the monitor's, nor is it once the monitor is unplugged.
+    EXPECT_EQ(sizeText(predictSize(d.path(), "panel", "2560x1440@59.95;auto")), "480x640");
+    connector(d, "card0-DP-2", "disconnected", "");
+    EXPECT_EQ(sizeText(predictSize(d.path(), "DP-2", "2560x1440@59.95;auto")), "480x640");
+}
+
 TEST(OverlayPlaneSize, TheCarriedSizesText) {
     EXPECT_EQ(sizeText(Size{1280, 720}), "1280x720");
     const Size s = parseSize("1280x720");

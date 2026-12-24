@@ -54,6 +54,7 @@
 #include <log/log.h>
 
 #include "GamePause.h"
+#include "MonitorModes.h"       // kMonitorModeProp: the mode the home holds the monitor at
 #include "NanoCanvasTurn.h"
 #include "NanoOrientToken.h"  // orienttoken::turnFor: Nano's own Screen Orientation, Auto too
 #include "NanoPlatform.h"
@@ -166,7 +167,8 @@ bool create(const Spec& spec, Created* out) {
     plane::Size size = p->bufferSize();
     if (size.w <= 0 || size.h <= 0) size = p->carriedSize();
     if (size.w <= 0 || size.h <= 0)
-        size = plane::predictSize(kDrmSysfs, storeValue(nanolinux::display::kOutputKey));
+        size = plane::predictSize(kDrmSysfs, storeValue(nanolinux::display::kOutputKey),
+                                  storeValue(nanolinux::monitormodes::kMonitorModeProp));
     plane::GpuFactory factory = plane::processGpuFactory();
     std::unique_ptr<plane::Gpu> gpu = factory ? factory(spec.eglDisplay, spec.eglContext) : nullptr;
     if (!gpu || !p->attach(std::move(gpu), size.w, size.h)) {

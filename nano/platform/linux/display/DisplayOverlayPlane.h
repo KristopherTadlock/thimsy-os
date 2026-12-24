@@ -20,7 +20,8 @@
 //
 // What it does:
 //   - serves /run/thimsy/overlay.sock ($THIMSY_OVERLAY_SOCK), SOCK_SEQPACKET, for the hook inside the
-//     game (linux/src/libthimsy-plane, PLANE-MENU), peers checked against this process's uid or root;
+//     game (linux/src/libthimsy-plane, PLANE-MENU), peers checked by uid (thimsy_is_hook_peer: the
+//     game's or the app's own user, this process's, or root);
 //   - takes the hook's menu buffers (`buffers`, its dumb buffers) or allocates them itself (`alloc`,
 //     VOP2's Cluster0: AFBC on the render node) and imports them as render targets (the Gpu below);
 //   - Nano draws every overlay frame into a canvas of its own (an RGBA texture at the layout size).
@@ -227,13 +228,16 @@ std::string sizeText(const Size& s);
 // The size Nano lays out at before the hook's first `buffers` (CU-OVERLAY-NANO-3; Q-1-docked): the
 // mode of the output the game will run on, read from sysfs without opening the card
 // (<drmSysfs>/card*-<connector>/modes, one "WxH" or "WxHi" per line, the preferred first). `output`
-// is the session's sys.thimsy.display.output: a connector name (docked: display::pickOutputMode's
-// choice, the mode the home set and SDL and RetroArch keep), or "" / "panel" for the built-in panel
-// (the first connected DSI, eDP, LVDS, DPI or SPI connector, else the first connected one). A named
-// output that is not connected (just unplugged) is the panel too, as for the home. 640x480 when nothing
-// is found. The hook's buffers, at the game's CRTC mode, are the truth: a different size
-// relayouts the overlay (CU-OVERLAY-NANO-4).
-Size predictSize(const std::string& drmSysfs, const std::string& output);
+// is the session's sys.thimsy.display.output: a connector name (docked), or "" / "panel" for the
+// built-in panel (the first connected DSI, eDP, LVDS, DPI or SPI connector, else the first connected
+// one). A named output that is not connected (just unplugged) is the panel too, as for the home.
+// `monitorMode` is what the home holds that monitor at (sys.gammaos.display.monitor_mode,
+// "WxH@HZ;why"): the player's Output Resolution, or Auto, which runs a 1440p monitor at 1440p.
+// Without one, or with one the connector does not list, it is display::pickOutputMode's choice, as the
+// home falls back too. 640x480 when nothing is found. The hook's buffers, at the game's CRTC mode, are
+// the truth: a different size relayouts the overlay (CU-OVERLAY-NANO-4).
+Size predictSize(const std::string& drmSysfs, const std::string& output,
+                 const std::string& monitorMode = std::string());
 
 // launch.json's first_frame_timeout_s in ms, by the definitions' rule (NanoEmuDefs.h: 20 s without the
 // file or field, 300 s at most). Only this process waits for it.
@@ -251,7 +255,7 @@ struct Layout {
 };
 
 // What the plane needs of EGL and GLES (OverlayPlaneEgl.cpp; a fake in overlay_plane_test). Every
-// call but waitFence is made on the render thread with Nano's context current.
+// call but waitFence and dropFence is made on the render thread with Nano's context current.
 class Gpu {
  public:
     virtual ~Gpu() = default;
@@ -278,6 +282,7 @@ class Gpu {
     virtual void* fence() = 0;
     // Any thread: 1 signalled, 0 not yet (after timeoutMs), -1 failed (taken as signalled).
     virtual int waitFence(void* f, int timeoutMs) = 0;
+    // Any thread: the link thread drops the fences it has waited for.
     virtual void dropFence(void* f) = 0;
     // Everything dropped (the layer is going).
     virtual void end() = 0;
