@@ -1640,9 +1640,15 @@ void NanoMenu::dockTick() {
         // that counts): system_server adds a monitor it removed back only for one (review 52), not for
         // the dock alone. Read at every look, so a disconnected reading while the dock is away is seen.
         const bool connected = dpConnected();
+        if (!mDockSeen) {   // this process's first look: what the Nano before it knew
+            char before[PROPERTY_VALUE_MAX] = {};
+            property_get(usbguard::kDpAltProp, before, "");
+            mDpAlt.carryOn(before);
+        }
         const std::string alt = mDpAlt.look(dpAltMode, (int64_t)bt.tv_sec * 1000 + bt.tv_nsec / 1000000, connected);
-        if (!alt.empty()) {
-            property_set(usbguard::kDpAltProp, alt.c_str());
+        if (!alt.empty() && property_set(usbguard::kDpAltProp, alt.c_str()) != 0) {
+            mDpAlt.notSet();   // said again at the next look
+        } else if (!alt.empty()) {
             ALOGI("dock: DisplayPort alternate mode %s%s (%s=%s)", dpAltMode ? "present" : "gone",
                   alt[0] == '2' ? ", a monitor on it" : "", usbguard::kDpAltProp, alt.c_str());
         }
