@@ -1938,7 +1938,8 @@ then the hotkeys (the universal chords and the emulator's own).
   button puts Thimsy's back, Select resets every label of the game (it asks
   first, on No), and B leaves. Labels are kept per game (every disc of a game,
   every region of a Wii or GameCube game, and every arcade core share them;
-  renaming a ROM file starts it afresh) in `/data/system/nano_button_labels.json`,
+  renaming a ROM file starts it afresh; a file named `EBOOT.PBP` or `disc.gdi`
+  goes by its folder's name) in `/data/system/nano_button_labels.json`,
   or with the library moved to the card in its `ES-DE/nano/button_labels.json`
   (while the card is out they can't be changed).
 - **Layout:** a centred panel on 16:9 and wider screens (an HDMI TV), the full

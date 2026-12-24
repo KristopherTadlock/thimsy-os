@@ -162,6 +162,72 @@ TEST(ButtonLabels, GameKeys) {
     EXPECT_EQ("app:com.example.game", L::gameKey(e, app, nullptr));
 }
 
+// A file name that every game's own folder has names no game: the folder does, so one game's labels never show
+// on another. Straight in the system's folder the name is all there is.
+TEST(ButtonLabels, GenericFileNamesGoByTheirFolder) {
+    nanotest::TempDir t("bmaplabels");
+    ReaderEnv e;
+    e.root = realDir(t);
+    auto dc = [&](const std::string& rest) {
+        return L::gameKey(e, game("flycast", "dreamcast", "", "/storage/ABCD-1234/ROMs/dreamcast/" + rest), nullptr);
+    };
+    EXPECT_EQ("dreamcast:crazy taxi", dc("Crazy Taxi/disc.gdi"));
+    EXPECT_EQ("dreamcast:dr. mario v1.2", dc("Dr. Mario v1.2/disc.gdi"));   // a folder has no extension
+    // Every disc of a game shares its labels, whichever way the discs are kept.
+    for (const char* f : {"Shenmue/Disc 1.chd", "Shenmue/disc2.gdi", "Shenmue/CD 3.cue", "Shenmue (Disc 1)/disc.gdi",
+                          "Shenmue/Disc 2/disc.gdi", "Shenmue.m3u"})
+        EXPECT_EQ("dreamcast:shenmue", dc(f)) << f;
+    EXPECT_EQ("dreamcast:disc", dc("disc.gdi"));
+    EXPECT_EQ("dreamcast:discworld", dc("Games/Discworld.gdi"));
+    // PSP homebrew is always EBOOT.PBP, with the PSP SDK's stock disc id or none.
+    auto psp = [&](const std::string& folder, const std::string& id) {
+        writeFile(e.root + "/data/media/0/ROMs/psp/" + folder + "/EBOOT.PBP", id.empty() ? std::string("x") : pbp(id));
+        return L::gameKey(e, game("ppsspp", "psp", "", "/storage/emulated/0/ROMs/psp/" + folder + "/EBOOT.PBP"), nullptr);
+    };
+    EXPECT_EQ("psp:kleleatoms", psp("KleleAtoms", "UCJS10041"));
+    EXPECT_EQ("psp:other game", psp("Other Game", "UCJS10041"));
+    EXPECT_EQ("psp:third", psp("Third", ""));
+    EXPECT_EQ("psp:NPUG80001", psp("A Store Game", "NPUG80001"));
+}
+
+// RetroArch's history names the file inside an archive; the game list names the archive.
+TEST(ButtonLabels, AnArchivesMemberIsTheArchive) {
+    ReaderEnv e;
+    for (const char* f : {"Game (USA).zip", "Game (USA).zip#Game (USA).sfc", "Game (USA).7z#folder/other.sfc"})
+        EXPECT_EQ("snes:game (usa)",
+                  L::gameKey(e, game("retroarch", "snes", "snes9x", std::string("/sdcard/ROMs/snes/") + f), nullptr)) << f;
+    EXPECT_EQ("bowling #2", L::romStem("/sdcard/ROMs/snes/Bowling #2.zip"));
+}
+
+// Labels saved while "dreamcast:disc" was every disc.gdi's key: the game they were typed for keeps them, the
+// others don't show them, and its next edit puts them under its own key.
+TEST(ButtonLabels, LabelsSavedUnderAGenericNameStayTheirGames) {
+    const std::string old = "{\"version\":1,\"items\":["
+        "{\"game\":\"dreamcast:disc\",\"rom\":\"/storage/ABCD-1234/ROMs/dreamcast/Crazy Taxi/disc.gdi\",\"labels\":{\"btn-a\":\"Drive\"}},"
+        "{\"game\":\"psp:UCJS10041\",\"rom\":\"/sdcard/ROMs/psp/KleleAtoms/EBOOT.PBP\",\"labels\":{\"btn-x\":\"Move\"}}]}";
+    L::LabelMap m;
+    ASSERT_EQ(L::Status::kOk, L::parseLabels(old, "dreamcast:crazy taxi", &m));
+    EXPECT_EQ("Drive", m["btn-a"]);
+    L::parseLabels(old, "psp:kleleatoms", &m);
+    EXPECT_EQ("Move", m["btn-x"]);
+    L::parseLabels(old, "dreamcast:shenmue", &m);
+    EXPECT_TRUE(m.empty());
+    L::Edit e;
+    e.game = "dreamcast:crazy taxi";
+    e.control = "btn-b";
+    e.text = "Brake";
+    std::string out;
+    ASSERT_EQ(L::Status::kOk, L::applyEdit(old, true, e, &out));
+    L::parseLabels(out, "dreamcast:crazy taxi", &m);
+    EXPECT_EQ(L::LabelMap({{"btn-a", "Drive"}, {"btn-b", "Brake"}}), m);
+    EXPECT_EQ(std::string::npos, out.find("\"dreamcast:disc\""));
+    // Another game's edit leaves them alone.
+    e.game = "dreamcast:shenmue";
+    ASSERT_EQ(L::Status::kOk, L::applyEdit(old, true, e, &out));
+    L::parseLabels(out, "dreamcast:crazy taxi", &m);
+    EXPECT_EQ(L::LabelMap({{"btn-a", "Drive"}}), m);
+}
+
 // A label as stored (case 2).
 TEST(ButtonLabels, CleanLabel) {
     EXPECT_EQ("Spin attack", L::cleanLabel("  Spin   attack "));
@@ -351,6 +417,32 @@ TEST(ButtonLabels, ApplyEditOnText) {
     L::parseLabels(out, "g", &m);
     EXPECT_EQ(3u, m.size());
     EXPECT_EQ(out.find("\"game\": \"g\""), out.rfind("\"game\": \"g\""));
+}
+
+// A control or a game written twice (the file edited by hand): the editor changes the label the map shows, the
+// last one, and nothing older comes back.
+TEST(ButtonLabels, DoubledControlsAndGamesEditWhatIsShown) {
+    const std::string twice = "{\"items\":[{\"game\":\"g\",\"labels\":{\"a\":\"1\",\"b\":\"x\",\"a\":\"2\"}},"
+                              "{\"game\":\"g\",\"labels\":{\"b\":\"y\",\"a\":\"\"}}]}";
+    L::LabelMap m;
+    L::parseLabels(twice, "g", &m);
+    EXPECT_EQ(L::LabelMap({{"a", "2"}, {"b", "y"}}), m);
+    auto edit = [&](const std::string& control, const std::string& text, const std::vector<std::string>& also) {
+        L::Edit e;
+        e.game = "g";
+        e.control = control;
+        e.text = text;
+        e.alsoRemove = also;
+        std::string out;
+        EXPECT_EQ(L::Status::kOk, L::applyEdit(twice, true, e, &out));
+        L::LabelMap now;
+        L::parseLabels(out, "g", &now);
+        return now;
+    };
+    EXPECT_EQ(L::LabelMap({{"a", "new"}, {"b", "y"}}), edit("a", "new", {}));
+    EXPECT_EQ(L::LabelMap({{"b", "y"}}), edit("a", "", {}));
+    EXPECT_EQ(L::LabelMap({{"c", "z"}, {"b", "y"}}), edit("c", "z", {"a"}));
+    EXPECT_EQ(L::LabelMap({{"a", "2"}, {"b", "y"}, {"c", "z"}}), edit("c", "z", {}));
 }
 
 // An empty or blank file is no file (wiibmap53 review): a write the card lost holds nothing, and it must

@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -31,6 +32,7 @@
 #include "NanoButtonMapArcade.h"
 #include "NanoButtonMapReaders.h"
 #include "NanoJson.h"
+#include "NanoSystemsHeal.h"
 
 namespace android {
 namespace bmap {
@@ -214,7 +216,76 @@ const std::string* lookup(const LabelMap& m, const std::string& control, const s
     return nullptr;
 }
 
-std::string romStem(const std::string& romPath) {
+namespace {
+
+// A ROM path without the archive member RetroArch's history writes after it ("x.zip#x.sfc" is "x.zip").
+// Only after an archive's extension: a '#' is also part of file names ("Game #2.sfc").
+std::string withoutMember(const std::string& path) {
+    const std::string low = lowerAscii(path);
+    for (const char* ext : {".zip#", ".7z#"}) {
+        const size_t at = low.find(ext);
+        if (at != std::string::npos) return path.substr(0, at + strlen(ext) - 1);
+    }
+    return path;
+}
+
+// A file name (as romStem gives it) that is the same in every game's own folder: a PSP homebrew's EBOOT.PBP,
+// a Dreamcast disc.gdi, "Disc 1.chd".
+bool genericName(const std::string& n) {
+    if (n == "eboot") return true;
+    for (const char* w : {"disc", "disk", "cd"}) {
+        size_t p = strlen(w);
+        if (n.compare(0, p, w) != 0) continue;
+        if (p < n.size() && n[p] == ' ') p++;
+        size_t digits = 0;
+        while (p + digits < n.size() && isdigit((unsigned char)n[p + digits])) digits++;
+        if (digits <= 2 && p + digits == n.size()) return true;
+    }
+    return false;
+}
+
+// The name a game's key has: its file's, or for a generic one the nearest folder's that says more, up to the
+// system's own folder (a file straight in there keeps its name).
+std::string gameStem(const std::string& path, const std::string& system) {
+    const std::string romPath = withoutMember(path);
+    const std::string stem = romStem(romPath);
+    if (!genericName(stem)) return stem;
+    const std::vector<std::string> own = nanosys::romFolderAliases(system);
+    size_t end = romPath.find_last_of('/');
+    while (end != std::string::npos && end > 0) {
+        const size_t slash = romPath.find_last_of('/', end - 1);
+        const size_t from = slash == std::string::npos ? 0 : slash + 1;
+        const std::string name = lowerAscii(romPath.substr(from, end - from));
+        if (std::find(own.begin(), own.end(), name) != own.end()) break;
+        const std::string folder = collapseSpaces(withoutDiscTokens(name));
+        if (!folder.empty() && !genericName(folder)) return folder;
+        end = slash;
+    }
+    return stem;
+}
+
+// The PSP SDK's stock DISC_ID: homebrew that sets none of its own has it, so it names no game.
+constexpr const char* kPspStockId = "UCJS10041";
+bool isPbp(const std::string& romPath) { return endsWith(lowerAscii(romPath), ".pbp"); }
+
+// The key of a file's item: its "game". An item saved while a generic file name was the whole key
+// ("dreamcast:disc", every game's) is of the game its "rom" names, so that game keeps its labels and no
+// other shows them.
+std::string itemKey(const njson::Value& it) {
+    const std::string game = it.getString("game");
+    const size_t colon = game.find(':');
+    if (colon == std::string::npos) return game;
+    const std::string sys = game.substr(0, colon), id = game.substr(colon + 1);
+    const std::string rom = it.getString("rom");
+    if (rom.empty()) return game;
+    if (!genericName(id) && !(sys == "psp" && id == kPspStockId && isPbp(rom))) return game;
+    return sys + ":" + gameStem(rom, sys);
+}
+
+}  // namespace
+
+std::string romStem(const std::string& romPathIn) {
+    const std::string romPath = withoutMember(romPathIn);
     std::string b = romPath.substr(romPath.find_last_of('/') == std::string::npos ? 0 : romPath.find_last_of('/') + 1);
     const size_t dot = b.find_last_of('.');
     if (dot != std::string::npos && dot > 0) b.resize(dot);
@@ -230,19 +301,18 @@ std::string gameKey(const ReaderEnv& env, const Context& ctx, const Catalog* cat
     }
     if ((ctx.emulator == "ppsspp" || ctx.core == "ppsspp") && !ctx.romPath.empty()) {
         const std::string id = pspDiscId(env, ctx.romPath);
-        if (!id.empty()) return "psp:" + id;
+        if (!id.empty() && !(id == kPspStockId && isPbp(ctx.romPath))) return "psp:" + id;
     }
     if (ctx.emulator == "retroarch" && !arcade::tableFor(ctx.core).empty() && !ctx.romPath.empty()) {
         const std::string set = arcade::arcadeKey(ctx.romPath);
         if (!set.empty()) return "arcade:" + set;
     }
     if (!ctx.romPath.empty()) {
-        const std::string stem = romStem(ctx.romPath);
-        if (stem.empty()) return std::string();
         const std::string& own = ctx.keySystem.empty() ? ctx.systemId : ctx.keySystem;
         std::string sys = cat ? knownSystem(*cat, own) : std::string();
         if (sys.empty()) sys = lowerAscii(own);
-        if (sys.empty()) return std::string();
+        const std::string stem = gameStem(ctx.romPath, sys);
+        if (sys.empty() || stem.empty()) return std::string();
         return sys + ":" + stem;
     }
     if (ctx.emulator.empty() && !ctx.package.empty()) return "app:" + ctx.package;
@@ -289,7 +359,7 @@ Status parseLabels(const std::string& text, const std::string& game, LabelMap* o
     if (!parseRoot(text, &root, &version)) return Status::kDamaged;
     if (const njson::Value* items = root.find("items"))
         for (const auto& it : items->arr) {
-            if (!it.isObject() || it.getString("game") != game) continue;
+            if (!it.isObject() || itemKey(it) != game) continue;
             if (const njson::Value* l = it.find("labels"); l && l->isObject())
                 for (const auto& kv : l->obj) {
                     const std::string v = cleanLabel(kv.second.asString());
@@ -312,29 +382,31 @@ Status applyEdit(const std::string& text, bool exists, const Edit& e, std::strin
     if (!items.isArray()) items = njson::Value::makeArray();
     const std::string label = e.resetGame ? std::string() : cleanLabel(e.text);
     // The game's item (the first; a second copy of the same game, from a hand edit, is merged into it).
+    // Its labels are folded as parseLabels reads them, the last one that is not empty for each control: a
+    // control written twice in the file would keep the label the player just replaced or reset.
     // One pass (review54: erasing and starting over for each copy was quadratic, a crafted file on the
     // card froze the menu for minutes); the copies are dropped together afterwards.
     njson::Value* item = nullptr;
     size_t first = 0;
     std::vector<bool> drop;
-    njson::Value* keepLabels = nullptr;
-    std::set<std::string> have;
+    std::vector<std::pair<std::string, njson::Value>> folded;
+    std::map<std::string, size_t> at;
+    auto fold = [&](const njson::Value& it) {
+        const njson::Value* l = it.find("labels");
+        if (!l || !l->isObject()) return;
+        for (const auto& kv : l->obj) {
+            const auto placed = at.emplace(kv.first, folded.size());
+            if (placed.second) folded.push_back(kv);
+            else if (!cleanLabel(kv.second.asString()).empty()) folded[placed.first->second] = kv;
+        }
+    };
     for (size_t i = 0; i < items.arr.size(); i++) {
         njson::Value& it = items.arr[i];
-        if (!it.isObject() || it.getString("game") != e.game) continue;
+        if (!it.isObject() || itemKey(it) != e.game) continue;
+        fold(it);
         if (!item) { item = &it; first = i; continue; }
         if (drop.empty()) drop.assign(items.arr.size(), false);
         drop[i] = true;
-        const njson::Value* l = it.find("labels");
-        if (!l || !l->isObject()) continue;
-        for (const auto& kv : l->obj) {
-            if (!keepLabels) {
-                keepLabels = &item->set("labels");
-                if (!keepLabels->isObject()) *keepLabels = njson::Value::makeObject();
-                for (const auto& h : keepLabels->obj) have.insert(h.first);
-            }
-            if (have.insert(kv.first).second) keepLabels->obj.emplace_back(kv.first, kv.second);
-        }
     }
     if (!drop.empty()) {
         std::vector<njson::Value> kept;
@@ -357,11 +429,13 @@ Status applyEdit(const std::string& text, bool exists, const Edit& e, std::strin
         items.arr.push_back(std::move(o));
         item = &items.arr.back();
     }
+    item->set("game") = njson::Value::makeString(e.game);   // (itemKey: it may have been saved under another)
     if (!e.title.empty()) item->set("title") = njson::Value::makeString(e.title);
     if (!e.rom.empty()) item->set("rom") = njson::Value::makeString(e.rom);
     item->set("updated") = njson::Value::makeNumber((double)e.now);
     njson::Value& labels = item->set("labels");
     if (!labels.isObject()) labels = njson::Value::makeObject();
+    labels.obj.swap(folded);
     if (e.resetGame) {
         labels.obj.clear();
     } else if (!e.control.empty()) {
