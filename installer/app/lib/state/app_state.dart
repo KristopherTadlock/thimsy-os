@@ -1558,10 +1558,11 @@ class AppState extends ChangeNotifier {
   }
 
   /// Lists what can be removed (`clean --dry-run`). Clears the last
-  /// clean's result unless [keepResult].
-  Future<void> loadCleanItems({bool keepResult = false}) async {
+  /// clean's result unless [keepResult]. True when [cleanItems] is what the
+  /// workspace holds now.
+  Future<bool> loadCleanItems({bool keepResult = false}) async {
     final w = workspace.trim();
-    if (w.isEmpty) return;
+    if (w.isEmpty) return false;
     if (!keepResult) {
       freedBytes = null;
       cleanError = null;
@@ -1576,10 +1577,11 @@ class AppState extends ChangeNotifier {
       error = e.event;
     }
     // Another folder was chosen meanwhile: this isn't its list.
-    if (workspace.trim() != w) return;
+    if (workspace.trim() != w) return false;
     cleanItems = items;
     cleanError ??= error;
     notifyListeners();
+    return error == null;
   }
 
   void setCleanChoice(String kind, bool v) {
@@ -1604,25 +1606,29 @@ class AppState extends ChangeNotifier {
     // Cleaning needs the workspace: a preparation still running stops (the
     // install does any preparation still needed itself).
     if (prepareRun.running) await _cancelPrepare();
-    final built = buildRun.result?.str('job');
-    final dropsBuild =
-        built != null &&
-        (cleanItems ?? const <CleanItem>[]).any(
-          (i) =>
-              i.kind == 'image' &&
+    final build = buildRun.result;
+    final built = build?.str('job');
+    // The finished build's image, when it is among them.
+    final images = [
+      if (built != null)
+        for (final i in cleanItems ?? const <CleanItem>[])
+          if (i.kind == 'image' &&
               i.path.startsWith(built) &&
-              paths.contains(i.path),
-        );
+              paths.contains(i.path))
+            i.path,
+    ];
+    void dropBuild() {
+      buildRun.reset();
+      _builtDevice = _builtProfile = null;
+    }
+
     var ok = false;
     try {
       final r = await engine.clean(workspace: workspace.trim(), paths: paths);
       final freed = r.data['freed'];
       freedBytes = freed is num ? freed.toInt() : 0;
       ok = true;
-      if (dropsBuild) {
-        buildRun.reset();
-        _builtDevice = _builtProfile = null;
-      }
+      if (images.isNotEmpty) dropBuild();
     } on EngineException catch (e) {
       cleanError = e.event;
       cleanRun
@@ -1632,7 +1638,17 @@ class AppState extends ChangeNotifier {
       cleanBusy = false;
       notifyListeners();
     }
-    await loadCleanItems(keepResult: true);
+    final listed = await loadCleanItems(keepResult: true);
+    // An item that couldn't be removed doesn't stop the others, so after an
+    // error the image can be gone all the same.
+    if (!ok &&
+        listed &&
+        images.isNotEmpty &&
+        identical(buildRun.result, build) &&
+        !cleanItems!.any((i) => images.contains(i.path))) {
+      dropBuild();
+      notifyListeners();
+    }
     return ok;
   }
 

@@ -52,6 +52,10 @@ class FakeEngine extends Engine {
   /// When set, `clean` (not a dry run) fails with this error.
   ErrorEvent? cleanFailure;
 
+  /// When set, `clean` can't remove this item (a path in [cleanable]): the
+  /// others still go, and the run ends in an error, as the engine's does.
+  String? cleanStuck;
+
   /// When set, `drivers --install` fails with this error.
   ErrorEvent? driversFailure;
 
@@ -736,14 +740,30 @@ class FakeEngine extends Engine {
       );
     }
     var freed = 0;
+    var stuck = false;
     cleanable.removeWhere((i) {
       final chosen = paths.isNotEmpty
           ? paths.contains(full(i))
           : kinds.contains(i['kind']);
+      if (chosen && i['path'] == cleanStuck) {
+        stuck = true;
+        return false;
+      }
       if (chosen) freed += i['bytes']! as int;
       return chosen;
     });
     freeBytes += freed;
+    if (stuck) {
+      throw EngineException(
+        ErrorEvent(
+          code: 'internal',
+          message:
+              'couldn\'t remove $workspace/$cleanStuck; $freed B of the '
+              'rest was removed',
+        ),
+        logPath: _logPath('clean', '', workspace: workspace),
+      );
+    }
     return result(freed);
   }
 

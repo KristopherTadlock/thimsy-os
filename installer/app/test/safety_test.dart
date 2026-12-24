@@ -1478,6 +1478,21 @@ void main() {
     expect(s.job, '/ws/jobs/$cube-medium');
   });
 
+  test('a clean that fails after the image went drops the build', () async {
+    final engine = ControlledEngine();
+    final s = await readyToInstall(engine);
+    await s.loadCleanItems();
+    const image = '/ws/jobs/$cube-medium/out';
+    const work = 'jobs/$cube-medium/work';
+    engine.cleanStuck = work;
+    expect(await s.cleanPaths(['/ws/$work', image]), isFalse);
+    expect(s.cleanError, isNotNull);
+    expect(s.cleanItems!.map((i) => i.path), contains('/ws/$work'));
+    expect(s.cleanItems!.map((i) => i.path), isNot(contains(image)));
+    expect(s.job, isNull);
+    expect(s.canProceed(WizardStep.build), isFalse);
+  });
+
   testWidgets('closing does not wait for ever for a stuck preseed', (
     tester,
   ) async {
