@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -299,10 +300,8 @@ def sh() -> str:
 class SampleTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)  # last: the runs a test started are killed before
         self.root = Path(self.tmp.name)
-
-    def tearDown(self):
-        self.tmp.cleanup()
 
     def put(self, rel, text):
         p = self.root / rel
@@ -359,7 +358,7 @@ class SampleTest(unittest.TestCase):
         self.put("proc/201/comm", "seedlessds\n")
         self.put("proc/201/maps", "7f00 r-xp 0 b3:02 1 /usr/lib/libSDL2-2.0.so.0\n")
         out = self.run_sample("maps", "--comm", "seedlessds")
-        self.assertIn("one SDL at most: ok", out)
+        self.assertIn("one SDL: ok", out)
         self.assertIn("the hook is not attached", out)
 
     def test_maps_sdl2_beside_sdl3(self):
@@ -369,7 +368,41 @@ class SampleTest(unittest.TestCase):
         self.assertIn("FAIL: more than one SDL", self.run_sample("maps", "--pid", "202", rc=1))
         # sdl2-compat is SDL3 answering SDL2's names.
         self.put("proc/202/maps", "7f00 r-xp 0 b3:02 1 /usr/lib/libSDL2-2.0.so.0.3200.74\n" + sdl3)
-        self.assertIn("one SDL at most: ok", self.run_sample("maps", "--pid", "202"))
+        self.assertIn("one SDL: ok", self.run_sample("maps", "--pid", "202"))
+        # A new build of it was installed while the program runs.
+        self.put("proc/202/maps", "7f00 r-xp 0 b3:02 1 /usr/lib/libSDL2-2.0.so.0.3200.74 (deleted)\n" + sdl3)
+        self.assertIn("one SDL: ok", self.run_sample("maps", "--pid", "202"))
+
+    def test_maps_satellites_are_not_sdl(self):
+        self.put("proc/203/maps",
+                 "7f00 r-xp 0 b3:02 1 /usr/lib/libSDL2-2.0.so.0.3200.74\n"
+                 "7f10 r-xp 0 b3:02 2 /usr/lib/libSDL2_image-2.0.so.0.800.2\n"
+                 "7f20 r-xp 0 b3:02 3 /usr/lib/libSDL2_mixer-2.0.so.0\n")
+        self.assertIn("one SDL: ok", self.run_sample("maps", "--pid", "203"))
+
+    def test_maps_a_path_with_spaces(self):
+        self.put("proc/204/maps",
+                 "7f00 r-xp 0 b3:02 1    /usr/lib/libSDL2-2.0.so.0.2800.5\n"
+                 "7f10 r-xp 0 b3:02 2    /storage/games/My Port/libs/libSDL2-2.0.so.0\n")
+        out = self.run_sample("maps", "--pid", "204", rc=1)
+        self.assertIn("  /storage/games/My Port/libs/libSDL2-2.0.so.0\n", out)
+        self.assertIn("FAIL: more than one SDL", out)
+
+    def test_maps_nothing_to_count_is_no_ok(self):
+        self.put("proc/205/maps", "7f00 r-xp 0 b3:02 1 /usr/lib/libc.so.6\n")
+        out = self.run_sample("maps", "--pid", "205")
+        self.assertIn("no SDL mapped", out)
+        self.assertNotIn(": ok", out)
+        self.put("proc/206/comm", "game\n")  # its maps cannot be read
+        out = self.run_sample("maps", "--pid", "206", rc=1)
+        self.assertIn("NOT MEASURED", out)
+        self.assertNotIn(": ok", out)
+
+    def test_a_pid_that_does_not_exist(self):
+        self.put("proc/uptime", "1.00 1.00\n")
+        self.kmsg()
+        for mode in (["maps"], ["mem", "--once"], ["engine", "--once"], ["launch"]):
+            self.assertNotIn(": ok", self.run_sample(*mode, "--pid", "999", rc=2))
 
     def kmsg(self):
         self.put("dev/kmsg",
@@ -391,9 +424,176 @@ class SampleTest(unittest.TestCase):
 
     def test_launch_timing(self):
         self.kmsg()
-        out = self.run_sample("launch")
+        self.put("proc/400/limits", "Max realtime priority     2                    2\n")
+        self.put("proc/400/stat", "400 (nano) S " + " ".join(str(n) for n in range(4, 53)) + "\n")
+        out = self.run_sample("launch", "--pid", "400", rc=1)
+        self.assertIn("cgroup.kill: NOT MEASURED, no launch", out)
+        for f in ("thimsy/cgroup.kill", "thimsy/launch-3/game/cgroup.freeze", "thimsy/launch-3/game/cgroup.kill"):
+            self.put("sys/fs/cgroup/" + f, "")
+        out = self.run_sample("launch", "--pid", "400")
         self.assertIn("check S5:", out)
+        self.assertIn("RLIMIT_RTPRIO soft 2 hard 2", out)
+        self.assertIn("policy 41 rt_priority 40", out)
+        self.assertRegex(out, r"cgroup\.kill: \S+/thimsy/launch-3/game/cgroup\.kill, owner \S+")
         self.assertIn("Nano exit to first frame: 150.0 ms (under 200 ms)", out)
+
+    def test_launch_without_markers_or_pid(self):
+        self.put("dev/kmsg", "6,1,1000000,-;thimsy-session: nano exited\n")
+        self.put("sys/fs/cgroup/thimsy/launch-1/game/cgroup.freeze", "0\n")
+        self.put("sys/fs/cgroup/thimsy/launch-1/game/cgroup.kill", "")
+        out = self.run_sample("launch", rc=1)
+        self.assertIn("realtime limit: NOT MEASURED", out)
+        self.assertIn('no "first frame" marker', out)
+
+    def test_kmsg_pattern_in_capitals(self):
+        self.kmsg()
+        self.assertIn("matches: 1", self.run_sample("kmsg", "POST_BUF_EMPTY", "--once"))
+
+    def test_kmsg_unreadable_is_not_zero_matches(self):
+        self.assertNotIn("matches", self.run_sample("kmsg", "display", "--once", rc=2))
+
+    def test_engine_without_engine_time(self):
+        self.put("proc/uptime", "1.00 1.00\n")
+        self.put("proc/100/comm", "game\n")
+        # Panfrost with its profiling off
+        self.put("proc/100/fdinfo/3", "drm-driver:\tpanfrost\ndrm-client-id:\t7\ndrm-maxfreq-fragment:\t800000000 Hz\n")
+        for once in (["--once"], []):
+            out = self.run_sample("engine", "--comm", "game", *once, rc=1)
+            self.assertIn("result: NOT MEASURED", out)
+
+    def test_audio_without_streams(self):
+        self.put("proc/uptime", "5.00 1.00\n")
+        self.put("proc/asound/card0/id", "rk817\n")
+        self.assertIn("result: NOT MEASURED", self.run_sample("audio", "--once", rc=1))
+
+    def start(self, *args, interval="0.2"):
+        """A timed run; its output goes to a file, its shell's pid to another (Git's sh on Windows has its own)."""
+        return self.spawn('exec sh "$@"', (OVZ / "scripts" / "ovz-sample").as_posix(), *args,
+                          *(["--interval", interval] if interval else []), out="out")
+
+    def spawn(self, script, *args, out):
+        env = dict(os.environ, OVZ_ROOT=self.root.as_posix(), TMPDIR=self.root.as_posix())
+        pid = self.root / ("pid%d" % len(list(self.root.glob("pid*"))))
+        with open(self.root / out, "wb") as f:
+            run = subprocess.Popen([sh(), "-c", 'echo $$ >"$1"; shift; ' + script, "sh", pid.as_posix(), *args],
+                                   env=env, stdout=f, stderr=subprocess.STDOUT)
+        run.pid_file = pid
+        self.addCleanup(self.kill, run)
+        return run
+
+    def signal(self, run, name):
+        subprocess.run([sh(), "-c", 'kill -%s "$(cat "$1")"' % name, "sh", run.pid_file.as_posix()],
+                       capture_output=True, timeout=30)
+
+    def kill(self, run):
+        if run.poll() is None:
+            self.signal(run, "KILL")
+            run.wait(timeout=30)
+
+    def output(self, run=None, until=None):
+        """The output once `until` is in it, or once the run has ended."""
+        if run:
+            run.wait(timeout=30)
+        end = time.monotonic() + 30
+        while True:
+            text = (self.root / "out").read_text(encoding="utf-8")
+            if until is None or until in text:
+                return text
+            self.assertLess(time.monotonic(), end, text)
+            time.sleep(0.05)
+
+    def game(self, ns=1000000000):
+        self.put("proc/100/comm", "game\n")
+        self.put("proc/100/status", "VmRSS:\t   4096 kB\n")
+        self.put("proc/100/fdinfo/3", "drm-client-id:\t7\ndrm-engine-fragment:\t%d ns\n" % ns)
+        self.put("proc/meminfo", "MemAvailable:   500000 kB\n")
+        self.put("proc/asound/card0/pcm0p/sub0/status", "state: RUNNING\ndelay       : 1024\n")
+
+    TIMED = ((("engine", "--pid", "100"), "gpu_mhz -"), (("mem", "--pid", "100"), "mem_available_kb"),
+             (("audio",), "state RUNNING"))
+
+    def test_a_signal_ends_a_timed_run(self):
+        self.put("proc/uptime", "100.00 50.00\n")  # time stands still: only the signal ends it
+        self.game()
+        for args, sample in self.TIMED:
+            with self.subTest(mode=args[0]):
+                run = self.start(*args)
+                self.output(until=sample)
+                self.signal(run, "TERM")  # INT has the same trap, but a runner may ignore it for its children
+                out = self.output(run)
+                self.assertIn("result: NOT FINISHED (stopped by hand)", out)
+                self.assertEqual(run.returncode, 1)
+                self.assertEqual(list(self.root.glob("ovz-*")), [], "the temporary file is gone")
+
+    def kmsg_device(self):
+        """A kernel log that stays open after its records, as the device's does (a FIFO), until this process ends."""
+        self.kmsg()
+        (self.root / "dev/kmsg").rename(self.root / "records")
+        dev = self.spawn('mkfifo "$1"; exec 5<>"$1"; cat "$2" >&5; : >"$3"; exec sleep 60',
+                         *((self.root / p).as_posix() for p in ("dev/kmsg", "records", "ready")), out="dev.out")
+        end = time.monotonic() + 30
+        while not (self.root / "ready").exists():
+            self.assertLess(time.monotonic(), end, "no FIFO")
+            time.sleep(0.05)
+        return dev
+
+    def test_a_signal_ends_a_kmsg_run(self):
+        self.kmsg_device()
+        run = self.start("kmsg", "display", "--secs", "50", interval=None)
+        self.output(until="irq err at vp1")  # the record, not the pass rule
+        self.signal(run, "TERM")
+        out = self.output(run)
+        self.assertIn("matches: 1\nresult: NOT FINISHED (stopped by hand)", out)
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(list(self.root.glob("ovz-*")), [], "the FIFO is gone")
+
+    def test_a_kmsg_run_over_its_whole_time(self):
+        self.kmsg_device()
+        out = self.run_sample("kmsg", "display", "--secs", "1")
+        self.assertIn("matches: 1", out)
+        self.assertNotIn("NOT FINISHED", out)
+
+    def test_a_kmsg_reader_that_ends_early(self):
+        dev = self.kmsg_device()
+        run = self.start("kmsg", "display", "--secs", "4", interval=None)
+        self.output(until="irq err at vp1")  # the record, not the pass rule
+        self.kill(dev)
+        out = self.output(run)
+        self.assertIn("matches: 1\nresult: NOT FINISHED (the kernel log could not be read to the end)", out)
+        self.assertEqual(run.returncode, 1)
+
+    def test_a_process_that_ends_ends_the_run(self):
+        self.put("proc/uptime", "100.00 50.00\n")
+        for args, sample in self.TIMED[:2]:
+            with self.subTest(mode=args[0]):
+                self.game()
+                run = self.start(*args)
+                self.output(until=sample)
+                shutil.rmtree(self.root / "proc" / "100")
+                self.assertIn("result: NOT FINISHED (pid 100 has ended)", self.output(run))
+                self.assertEqual(run.returncode, 1)
+
+    def test_engine_busy_over_a_whole_run(self):
+        self.put("proc/uptime", "100.00 50.00\n")
+        self.game()
+        run = self.start("engine", "--pid", "100", "--secs", "10", interval="3")
+        self.output(until="t_s pid engine")  # the first reading is taken, the second is 3 s away
+        self.game(ns=6000000000)  # 5 s of work in 10 s
+        self.put("proc/uptime", "110.00 50.00\n")
+        out = self.output(run)
+        self.assertEqual(run.returncode, 0, out)
+        self.assertIn("result: recorded", out)
+        self.assertRegex(out, r"110\.0 100 fragment 50\.0 ")
+
+    def test_engine_leaves_out_a_closed_client(self):
+        self.put("proc/uptime", "100.00 50.00\n")
+        self.game()
+        run = self.start("engine", "--pid", "100", "--secs", "10", interval="3")
+        self.output(until="t_s pid engine")  # the first reading is taken, the second is 3 s away
+        self.game(ns=5)
+        self.put("proc/uptime", "110.00 50.00\n")
+        out = self.output(run)
+        self.assertNotRegex(out, r"fragment -")
 
     def test_audio_once(self):
         self.put("proc/uptime", "5.00 1.00\n")
@@ -416,6 +616,18 @@ class SampleTest(unittest.TestCase):
         self.assertIn("max rss thimsy-stage: 4096 kB (within its budget)", out)
         self.assertIn("cma_free_kb 30000", out)
         self.assertIn("OOM kills during the run: 0", out)
+
+    def test_mem_the_home_is_not_the_overlay(self):
+        # a game kept in the background: its overlay beside the home, both named nano
+        self.put("proc/uptime", "5.00 1.00\n")
+        self.put("proc/meminfo", "MemAvailable:   500000 kB\n")
+        for pid, cmdline, kb in ((300, "nano\0", 150000), (301, "nano\0--overlay\0", 50000)):
+            self.put("proc/%d/comm" % pid, "nano\n")
+            self.put("proc/%d/cmdline" % pid, cmdline)
+            self.put("proc/%d/status" % pid, "VmRSS:\t   %d kB\n" % kb)
+        out = self.run_sample("mem", "--comm", "nano", "--once")
+        self.assertIn("max rss nano--overlay: 50000 kB (within its budget)", out)
+        self.assertIn("max rss nano: 150000 kB\n", out)
 
 
 if __name__ == "__main__":

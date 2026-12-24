@@ -20,7 +20,10 @@
 #   ovz-sample kmsg (display | gpu | summon | REGEX) [--secs S] [--once]
 #       Z5, Z9, Z12: kernel log records that match, with their time and the time since the first.
 #
-# Every mode prints the check it serves and its pass rule first. Nothing is written anywhere.
+# Every mode prints the check it serves and its pass rule first. A mode with nothing to
+# measure says NOT MEASURED, a run that is stopped, or whose process or log reader ends, NOT
+# FINISHED; neither exits 0.
+# Only a temporary file (kmsg: a FIFO) is written ($TMPDIR or /tmp), and removed at the end.
 # OVZ_ROOT (tests only) is put before every path read.
 set -u
 
@@ -33,7 +36,7 @@ die() {
 }
 
 usage() {
-	sed -n '5,25p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '5,27p' "$0" | sed 's/^# \{0,1\}//'
 	exit 2
 }
 
@@ -49,6 +52,7 @@ find_pids() {
 	_pid="$1"
 	_comm="$2"
 	if [ -n "$_pid" ]; then
+		[ -d "$R/proc/$_pid" ] || die "no process $_pid"
 		PIDS="$_pid"
 		return
 	fi
@@ -68,6 +72,22 @@ find_pids() {
 	done
 	PIDS="${PIDS# }"
 	[ -n "$PIDS" ] || die "no process named $_comm"
+}
+
+# Why a timed run ends before its time: a signal, or a sampled process or a reader that is gone.
+STOPPED=""
+stop_on_signals() {
+	trap 'STOPPED="stopped by hand"' HUP INT TERM
+}
+check_alive() {
+	for p in $PIDS; do
+		[ -d "$R/proc/$p" ] || STOPPED="pid $p has ended"
+	done
+}
+finished() {
+	[ -n "$STOPPED" ] || return 0
+	echo "result: NOT FINISHED ($STOPPED): the numbers above do not cover the run"
+	return 1
 }
 
 uptime_s() {
@@ -90,6 +110,19 @@ engine_ns() {
 		}
 		END { for (n in total) printf "%s %.0f\n", n, total[n] }
 	' | sort
+}
+
+# Names each process that has no GPU engine time to sample; fails when none has any.
+engines_there() {
+	_none=1
+	for p in $PIDS; do
+		if [ -n "$(engine_ns "$p")" ]; then
+			_none=0
+		else
+			echo "pid $p: NOT MEASURED, no drm-engine line in its fdinfo"
+		fi
+	done
+	return $_none
 }
 
 DEVFREQ=""
@@ -158,7 +191,13 @@ mode_engine() {
 	find_pids "$pid" "$comm"
 	find_devfreq
 	find_battery
-	echo "pids: $PIDS; devfreq: ${DEVFREQ:-none}; battery: ${BATTERY:-none}"
+	echo "pids: $PIDS; devfreq: ${DEVFREQ:-none}; battery: ${BATTERY:-none}${BATTERY:+ ($(read1 "$BATTERY/status"))}"
+	if ! engines_there; then
+		echo "result: NOT MEASURED: no process has GPU engine time. It has not opened the GPU yet, this"
+		echo "  shell is not root, or the driver does not count: Panfrost does only after"
+		echo "  echo 1 >/sys/devices/platform/<address>.gpu/profiling"
+		return 1
+	fi
 	if [ "$once" = 1 ]; then
 		for p in $PIDS; do
 			engine_ns "$p" | while read -r name ns; do
@@ -180,7 +219,8 @@ mode_engine() {
 	echo "t_s pid engine busy_pct ... gpu_mhz gpu_avg_mhz gpu_load current_ma power_mw"
 	tmp="${TMPDIR:-/tmp}/ovz-sample.$$"
 	: >"$tmp"
-	trap 'rm -f "$tmp"' EXIT INT TERM
+	trap 'rm -f "$tmp"' EXIT
+	stop_on_signals
 	while :; do
 		sleep "$interval"
 		now=$(uptime_s)
@@ -201,7 +241,8 @@ mode_engine() {
 				dt = (t1 - t0) * 1e9
 				out = sprintf("%.1f", t1)
 				for (k in b) {
-					if (!(k in a) || dt <= 0) continue
+					# less than before: the process closed one of its clients
+					if (!(k in a) || dt <= 0 || b[k] < a[k]) continue
 					out = out sprintf(" %s %.1f", k, (b[k] - a[k]) * 100 / dt)
 				}
 				num = 0; den = 0
@@ -214,6 +255,8 @@ mode_engine() {
 					freq != "" ? sprintf("%.0f", freq / 1e6) : "-", avg, gload != "" ? gload : "-", ma, mw)
 				print out
 			}')
+		check_alive
+		[ -z "$STOPPED" ] || break
 		echo "$line"
 		echo "$line" >>"$tmp"
 		prev="$cur"
@@ -239,6 +282,7 @@ mode_engine() {
 		}
 		END { for (k in s) printf "  %s: %.2f\n", k, s[k] / c[k] }
 	' "$tmp" | sort
+	finished || return 1
 	echo "result: recorded; compare the same game bare, with the menu hidden and with it shown"
 }
 
@@ -265,16 +309,24 @@ mode_mem() {
 	t0=$(uptime_s)
 	maxfile="${TMPDIR:-/tmp}/ovz-mem.$$"
 	: >"$maxfile"
-	trap 'rm -f "$maxfile"' EXIT INT TERM
+	trap 'rm -f "$maxfile"' EXIT
+	stop_on_signals
 	while :; do
 		for p in $PIDS; do
 			[ -r "$R/proc/$p/status" ] || continue
-			awk -v p="$p" -v c="$(read1 "$R/proc/$p/comm")" '
+			c=$(read1 "$R/proc/$p/comm")
+			# the budget is the overlay's: the home is a nano too
+			if [ "$c" = nano ] && tr '\000' '\n' <"$R/proc/$p/cmdline" 2>/dev/null | grep -qx -e --overlay; then
+				c=nano--overlay
+			fi
+			awk -v p="$p" -v c="$c" '
 				$1 == "VmRSS:" { rss = $2 } $1 == "VmSwap:" { swap = $2 }
 				END { printf "pid %s comm %s rss_kb %d swap_kb %d\n", p, c, rss, swap }' "$R/proc/$p/status" | tee -a "$maxfile"
 		done
 		awk '$1 == "MemAvailable:" { a = $2 } $1 == "CmaFree:" { f = $2 } $1 == "CmaTotal:" { t = $2 }
 			END { printf "mem_available_kb %d cma_free_kb %d cma_total_kb %d\n", a, f, t }' "$R/proc/meminfo"
+		check_alive
+		[ -z "$STOPPED" ] || break
 		[ "$once" = 1 ] && break
 		sleep "$interval"
 		awk -v t0="$t0" -v t="$(uptime_s)" -v s="$secs" 'BEGIN { exit !(t - t0 >= s) }' && break
@@ -282,11 +334,12 @@ mode_mem() {
 	oom1=$(awk '$1 == "oom_kill" { print $2 }' "$R/proc/vmstat" 2>/dev/null)
 	echo
 	awk '{ if ($6 > m[$4]) m[$4] = $6 } END { for (c in m) {
-		b = (c == "thimsy-stage") ? 5120 : (c == "nano") ? 61440 : 0
+		b = (c == "thimsy-stage") ? 5120 : (c == "nano--overlay") ? 61440 : 0
 		printf "max rss %s: %d kB%s\n", c, m[c], b ? (m[c] <= b ? " (within its budget)" : " (OVER its budget)") : ""
 	} }' "$maxfile"
 	echo "OOM kills during the run: $(( ${oom1:-0} - ${oom0:-0} ))"
 	echo "CMA failures: check dmesg for 'cma: cma_alloc: ... failed'"
+	finished
 }
 
 mode_maps() {
@@ -305,26 +358,37 @@ mode_maps() {
 	rc=0
 	for p in $PIDS; do
 		echo "pid $p ($(read1 "$R/proc/$p/comm")):"
-		libs=$(awk '{ print $6 }' "$R/proc/$p/maps" 2>/dev/null | grep -E 'libSDL[23]|libEGL|libGLES|libGL\.|libgl4es|libmali|libthimsy-plane|libdrm\.' | sort -u)
+		maps=$(cat "$R/proc/$p/maps" 2>/dev/null)
+		if [ -z "$maps" ]; then
+			echo "  NOT MEASURED: its maps cannot be read (it has ended, or this shell is not root)"
+			rc=1
+			continue
+		fi
+		# the path starts at the line's first slash and may hold spaces
+		libs=$(echo "$maps" | sed -n 's,^[^/]*/,/,p' | grep -E 'libSDL[23]|libEGL|libGLES|libGL\.|libgl4es|libmali|libthimsy-plane|libdrm\.' | sort -u)
 		if [ -z "$libs" ]; then
 			echo "  no SDL, GL or DRM library mapped (static, or not started yet)"
 		else
 			echo "$libs" | sed 's/^/  /'
 		fi
-		sdl2=$(echo "$libs" | grep -c 'libSDL2')
-		sdl3=$(echo "$libs" | grep -c 'libSDL3')
+		# SDL itself, not SDL2_image, SDL2_mixer and the like
+		sdl2=$(echo "$libs" | grep -cE '/libSDL2(-2\.0)?\.so[^/]*$')
+		sdl3=$(echo "$libs" | grep -cE '/libSDL3\.so[^/]*$')
 		# SDL2 and SDL3 together are one SDL only when the SDL2 is sdl2-compat, which
-		# answers for SDL3: its versions end in .50 and up (libSDL2-2.0.so.0.3200.74).
+		# answers for SDL3: its versions end in .50 and up (libSDL2-2.0.so.0.3200.74). The kernel
+		# adds " (deleted)" to a library replaced while the program runs.
 		both=
 		if [ "$sdl2" -eq 1 ] && [ "$sdl3" -eq 1 ] &&
-			! echo "$libs" | grep -qE 'libSDL2-2\.0\.so\.0\.[0-9]+\.[5-9][0-9]$'; then
+			! echo "$libs" | grep -qE 'libSDL2-2\.0\.so\.0\.[0-9]+\.[5-9][0-9]( \(deleted\))?$'; then
 			both=1
 		fi
 		if [ "$sdl2" -gt 1 ] || [ "$sdl3" -gt 1 ] || [ -n "$both" ]; then
 			echo "  FAIL: more than one SDL in the process"
 			rc=1
+		elif [ "$sdl2" -eq 0 ] && [ "$sdl3" -eq 0 ]; then
+			echo "  no SDL mapped: record the reason (static, another library, or not started yet)"
 		else
-			echo "  one SDL at most: ok"
+			echo "  one SDL: ok"
 		fi
 		if echo "$libs" | grep -q 'libthimsy-plane'; then
 			echo "  the hook is attached"
@@ -345,20 +409,38 @@ mode_launch() {
 		shift
 	done
 	banner S5 "the launch path" "cgroup v2 with cgroup.freeze and cgroup.kill, delegated to nano; RLIMIT_RTPRIO 2 for the overlay; Nano's exit to the game's first frame under 200 ms"
+	[ -z "$pid" ] || find_pids "$pid" ""
+	kmsg_there
+	rc=0
 	cg="$R/sys/fs/cgroup"
 	if [ -r "$cg/cgroup.controllers" ]; then
 		echo "cgroup v2: yes ($(read1 "$cg/cgroup.controllers"))"
 	else
 		echo "cgroup v2: NO (no $cg/cgroup.controllers)"
 	fi
-	freeze=$(find "$cg" -mindepth 2 -maxdepth 4 -name cgroup.freeze 2>/dev/null | head -n 1)
-	kill_f=$(find "$cg" -mindepth 2 -maxdepth 4 -name cgroup.kill 2>/dev/null | head -n 1)
-	echo "cgroup.freeze: ${freeze:-not seen in a child cgroup (make one to check)}"
-	echo "cgroup.kill: ${kill_f:-not seen in a child cgroup (needs 5.14 or later)}"
+	# the running launch's own cgroup, which the session gives to nano (io/Cgroup.h)
+	game=""
+	for d in "$cg"/thimsy/launch-*/game; do
+		[ -d "$d" ] && game="$d"
+	done
+	for f in cgroup.freeze cgroup.kill; do
+		if [ -z "$game" ]; then
+			echo "$f: NOT MEASURED, no launch under $cg/thimsy (run this while a game runs)"
+			rc=1
+		elif [ -e "$game/$f" ]; then
+			echo "$f: $game/$f, owner $(ls -l "$game/$f" | awk '{ print $3 }')"
+		else
+			echo "$f: MISSING in $game"
+			rc=1
+		fi
+	done
 	echo "kernel: $(uname -r 2>/dev/null)"
 	if [ -n "$pid" ]; then
 		awk '/realtime priority/ { print "pid '"$pid"' RLIMIT_RTPRIO soft " $(NF-1) " hard " $NF }' "$R/proc/$pid/limits" 2>/dev/null
 		awk '{ print "pid '"$pid"' policy " $41 " rt_priority " $40 }' "$R/proc/$pid/stat" 2>/dev/null
+	else
+		echo "realtime limit: NOT MEASURED, give the overlay's --pid"
+		rc=1
 	fi
 	# The session marks "nano exited"; ovz-game marks its first frame (both through /dev/kmsg).
 	read_kmsg 1 | awk -F';' '
@@ -368,14 +450,20 @@ mode_launch() {
 			else if ($2 ~ /first frame/ && exited != "" && first < 0) { first = t }
 		}
 		END {
-			if (exited == "") { print "Nano exit to first frame: no \"nano exited\" marker in the kernel log"; exit }
-			if (first < 0) { print "Nano exit to first frame: no \"first frame\" marker after the last exit"; exit }
+			if (exited == "") { print "Nano exit to first frame: no \"nano exited\" marker in the kernel log"; exit 1 }
+			if (first < 0) { print "Nano exit to first frame: no \"first frame\" marker after the last exit"; exit 1 }
 			d = first - exited
 			printf "Nano exit to first frame: %.1f ms (%s)\n", d, d < 200 ? "under 200 ms" : "OVER 200 ms"
-		}'
+		}' || rc=1
+	return $rc
 }
 
-# Prints the kernel log's records: a file whole (tests), the device for SECS seconds.
+# No record found must not mean no record read.
+kmsg_there() {
+	(: <"$KMSG") 2>/dev/null || die "cannot read $KMSG"
+}
+
+# Prints the kernel log's records for launch: a file whole (tests), the device for SECS seconds.
 read_kmsg() {
 	_secs="$1"
 	if [ -c "$KMSG" ]; then
@@ -423,17 +511,43 @@ mode_kmsg() {
 		;;
 	esac
 	[ "$once" = 1 ] && secs=1
-	# On the device the existing records are read first, then new ones for SECS seconds.
-	read_kmsg "$secs" | awk -F';' -v re="$re" '
+	kmsg_there
+	# The reader, the timer and awk run in the background, where Ctrl-C does not reach them:
+	# this shell stops the first two, and awk prints its count when the FIFO closes.
+	stop_on_signals
+	fifo="${TMPDIR:-/tmp}/ovz-kmsg.$$"
+	trap 'rm -f "$fifo"' EXIT
+	mkfifo "$fifo" || die "cannot make $fifo"
+	awk -F';' -v re="$re" '
 		{
 			msg = $0; sub(/^[^;]*;/, "", msg)
-			if (tolower(msg) !~ re) next
+			if (tolower(msg) !~ tolower(re)) next
 			split($1, h, ","); t = h[3] / 1e6
 			if (n == 0) t0 = t
 			n++
 			printf "%12.6f s  +%9.3f ms  %s\n", t, (t - t0) * 1000, msg
+			fflush()
 		}
-		END { printf "matches: %d\n", n }'
+		END { printf "matches: %d\n", n }' <"$fifo" &
+	awk=$!
+	exec 3>"$fifo"
+	cat "$KMSG" >&3 &
+	cat=$!
+	exec 3>&-
+	# On the device the existing records are read first, then new ones for SECS seconds.
+	if [ -f "$KMSG" ]; then
+		wait "$cat" # a file (tests) is read whole
+	else
+		sleep "$secs" &
+		sleep=$!
+		[ -n "$STOPPED" ] || wait "$sleep" || STOPPED="${STOPPED:-sleep failed}"
+		kill "$sleep" "$cat" 2>/dev/null
+		wait "$cat" 2>/dev/null
+		# 143: it was still reading. The kernel ends a reader that its log has overtaken.
+		[ $? -eq 143 ] || STOPPED="${STOPPED:-the kernel log could not be read to the end}"
+	fi
+	wait "$awk" || STOPPED="${STOPPED:-awk failed}"
+	finished
 }
 
 mode_audio() {
@@ -450,8 +564,17 @@ mode_audio() {
 		shift
 	done
 	banner Z11 "audio after a long gate hold (also S8)" "sound back within 1 s of the resume at every length; no lasting silence, crackle loop or growing delay"
+	set -- "$R"/proc/asound/card*/pcm*p/sub*/status
+	if [ ! -r "$1" ]; then
+		echo "result: NOT MEASURED: no playback stream's status under /proc/asound (the kernel has it only with"
+		echo "  CONFIG_SND_VERBOSE_PROCFS)"
+		return 1
+	fi
 	t0=$(uptime_s)
-	last=""
+	tmp="${TMPDIR:-/tmp}/ovz-audio.$$"
+	: >"$tmp"
+	trap 'rm -f "$tmp"' EXIT
+	stop_on_signals
 	while :; do
 		t=$(uptime_s)
 		for f in "$R"/proc/asound/card*/pcm*p/sub*/status; do
@@ -460,17 +583,20 @@ mode_audio() {
 				$1 == "state:" { st = $2 } $1 == "owner_pid" { pid = $3 } $1 == "delay" { d = $3 } $1 == "avail" { a = $3 }
 				END { if (st == "") st = "closed"; printf "state %s pid %s delay %s avail %s", st, pid, d, a }' "$f")
 			key="${f#"$R"/proc/asound/}"
-			echo "$t $key $s"
+			echo "$t $key $s" | tee -a "$tmp"
 		done
+		[ -z "$STOPPED" ] || break
 		[ "$once" = 1 ] && break
 		sleep "$interval"
 		awk -v t0="$t0" -v t="$(uptime_s)" -v s="$secs" 'BEGIN { exit !(t - t0 >= s) }' && break
-	done | awk '
-		{ print; k = $2; if ($4 == "XRUN" && last[k] != "XRUN") xr[k]++; last[k] = $4; if ($8 + 0 > md[k]) md[k] = $8 + 0 }
+	done
+	awk '
+		{ k = $2; if ($4 == "XRUN" && last[k] != "XRUN") xr[k]++; last[k] = $4; if ($8 + 0 > md[k]) md[k] = $8 + 0 }
 		END {
 			print ""
 			for (k in last) printf "%s: xruns %d, largest delay %d frames, last state %s\n", k, xr[k], md[k], last[k]
-		}'
+		}' "$tmp"
+	finished
 }
 
 [ $# -ge 1 ] || usage
