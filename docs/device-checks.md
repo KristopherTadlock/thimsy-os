@@ -143,6 +143,10 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **The next game of the same app (R-188).** Android: close a RetroArch game and pick another at once: it starts and stays. The same
+  right after closing a heavy PS2 game, and with Flycast after a save (the save is whole). Close one, pick another and hold Back for
+  3 s: Nano's menu returns. With the overlay as the home, hold Home 3 s over a PPSSPP game and pick another one at once; then the
+  same with two RetroArch games: the second starts and stays, and the first one's state is saved.
 - [ ] **The installer's log of a stopped run (R-187).** Windows PC: start an install, press Stop while it waits for the device and open the
   log: its last line says "stopped from the app".
 - [ ] **A stick let go while the menu hangs (R-186).** Linux, Quick Menu over a game: scroll a long list with the stick and let go while
