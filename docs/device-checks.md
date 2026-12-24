@@ -143,6 +143,8 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Full battery on the charger (R-319).** Linux, RG ARC-D or ARC-S: leave it at 100 % on the charger for 10 minutes. The charging mark stays. Note `status` and `current_avg` in `/sys/class/power_supply/battery`. On an RG DS, once it has an image: the Control Center's watts are not 0.0.
+- [ ] **First Quick Menu on a monitor (R-320).** Linux: on a 1440p monitor on Auto, and on a 1080p TV with Output Resolution 1280x720, open and close the Quick Menu in a RetroArch game, then in PPSSPP. It is sharp the first time and opens again at once; the log does not say "laying out again". SeedlessDS on the 1440p monitor fills the screen.
 - [ ] **Cropped shaders in RetroArch (R-317).** Linux, RG ARC-D or ARC-S, Aspect Ratio Full, `thimsy_4_3_cropped.glslp`: upright, round circles, edges slightly cropped. Repeat docked. Then a
   vertical arcade game docked, on both builds: is it squashed? (Suspected from reading, not shown.) Connect a pad during a RetroArch game: it works within a second.
 - [ ] **The DSi look's status bar icons (R-316).** Light theme, no music playing, Bluetooth off: the note and the Bluetooth icon are an even light grey, with no darker outline.
