@@ -329,3 +329,73 @@ fn a_device_watch_ends_when_its_app_is_gone() {
     let ended = rx.recv_timeout(std::time::Duration::from_secs(30));
     assert_eq!(ended, Ok(true), "the watch is still running");
 }
+
+/// `flash` erases and writes, `prepare` touches no device: the help must not
+/// give one the other's description.
+#[test]
+fn help_describes_prepare_and_flash_as_what_they_are() {
+    let help = |cmd: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_thimsy-installer"))
+            .args([cmd, "--help"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let install = "Install a finished build on the device";
+    assert!(help("flash").starts_with(install), "{}", help("flash"));
+    let prepare = help("prepare");
+    assert!(prepare.starts_with("Get a finished build"), "{prepare}");
+    assert!(!prepare.contains(install), "{prepare}");
+}
+
+/// `dev pack` with other firmware than the catalog's: refused before the
+/// output folder is even made, so nothing is left that could be published.
+#[test]
+fn dev_pack_refuses_other_firmware_before_writing_anything() {
+    let d = tempfile::tempdir().unwrap();
+    let source = d.path().join("other.pac");
+    std::fs::write(&source, b"not the official firmware").unwrap();
+    let out = d.path().join("pack");
+    let (ok, l) = run(&[
+        "--json",
+        "dev",
+        "pack",
+        "--source",
+        source.to_str().unwrap(),
+        "--reference",
+        source.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+        "--device",
+        "anbernic-rg-cube",
+        "--profile",
+        "heavy",
+        "--system-name",
+        "thimsy-system",
+    ]);
+    assert!(!ok);
+    let err = l.iter().find(|e| e["type"] == "error").unwrap();
+    let msg = err["message"].as_str().unwrap();
+    assert!(msg.contains("isn't the official firmware"), "{msg}");
+    assert!(!out.exists());
+}
+
+/// A part size of 0 would write empty parts until the drive is full, and a
+/// package of no files is none. (Without `--max-asset`, so that a build that
+/// took the 0 would still end.)
+#[test]
+fn dev_bundle_refuses_a_part_size_of_0_and_no_files() {
+    let d = tempfile::tempdir().unwrap();
+    let file = d.path().join("pack.json");
+    std::fs::write(&file, b"{}").unwrap();
+    let out = d.path().join("x.tar");
+    let (file, tar) = (file.to_str().unwrap(), out.to_str().unwrap());
+    for args in [
+        vec!["dev", "bundle", "--out", tar, "--part-size", "0", file],
+        vec!["dev", "bundle", "--out", tar],
+    ] {
+        let (ok, _) = run(&args);
+        assert!(!ok, "{args:?}");
+        assert!(!out.exists(), "{args:?}");
+    }
+}

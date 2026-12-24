@@ -122,7 +122,7 @@ byte-identity check for published firmware releases.
 
 ```sh
 thimsy-installer dev pack --source official.pac --reference thimsy.pac \
-  --out pack/ --device anbernic-rg-cube --profile heavy --system-name thimsy-system-1.0a-heavy
+  --out pack/ --device anbernic-rg-cube --profile heavy --system-name thimsy-system-1.0a-heavy &&
 (cd pack && thimsy-installer dev bundle --out ../Thimsy-1.0a-anbernic-rg-cube-heavy.tar \
   pack.json thimsy-system-1.0a-heavy.img.zst rgcube-*.bsdiff)
 ```
@@ -130,7 +130,8 @@ thimsy-installer dev pack --source official.pac --reference thimsy.pac \
 The package is the shared system image (zstd) plus bsdiff deltas for each
 other changed partition, each checked by input and output sha256, and the
 typed build steps that rebuild the reference exactly. `dev pack` refuses
-official firmware other than the catalog's for the device.
+official firmware other than the catalog's for the device, before it writes
+anything.
 
 ## Translations
 

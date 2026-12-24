@@ -200,6 +200,14 @@ pub fn write(out: &Path, files: &[&Path], progress: &mut dyn FnMut(u64, u64)) ->
         .iter()
         .map(|f| std::fs::metadata(f).map(|m| m.len()))
         .sum::<io::Result<u64>>()?;
+    // Creating `out` empties it, so it can't be one of the files to pack.
+    if let Ok(o) = std::fs::canonicalize(out) {
+        for f in files {
+            if std::fs::canonicalize(f).is_ok_and(|f| f == o) {
+                bail!("{} is one of the files to pack", out.display());
+            }
+        }
+    }
     let mut o = io::BufWriter::with_capacity(1 << 20, File::create(out)?);
     let mut done = 0u64;
     for f in files {
@@ -352,6 +360,20 @@ mod tests {
             .collect();
         let bun = Bundle::index(&spans).unwrap();
         assert_eq!(read_member(bun.get("a.bin").unwrap()), vec![7u8; 5000]);
+    }
+
+    #[test]
+    fn an_output_that_is_one_of_the_files_is_refused_and_left_alone() {
+        let d = tempfile::tempdir().unwrap();
+        let a = d.path().join("pack.json");
+        let b = d.path().join("system.img.zst");
+        std::fs::write(&a, b"{}").unwrap();
+        std::fs::write(&b, b"system").unwrap();
+        // The same file by another spelling.
+        let out = d.path().join(".").join("system.img.zst");
+        let e = make(&out, &[&a, &b], MAX_ASSET, PART, &mut |_, _| {}).unwrap_err();
+        assert!(e.to_string().contains("one of the files to pack"), "{e}");
+        assert_eq!(std::fs::read(&b).unwrap(), b"system");
     }
 
     #[test]
