@@ -183,6 +183,8 @@ std::string sTarget;
 struct Screen {
     EGLDisplay dpy = EGL_NO_DISPLAY;
     int fd = -1;                           // the card: the home's (sDrmFd) or the overlay's lease
+    bool overlay = false;                  // the overlay's: its main frames need their framebuffer back
+    ss::MainTarget mainTarget;             // that framebuffer, from bind to present
     EGLSurface pbuffer = EGL_NO_SURFACE;   // Nano's surface for it (it destroys it)
     bool gpu = false;                      // the buffers below are made (false after drmStop's hook)
     ss::Plan plan;
@@ -346,6 +348,15 @@ void stopHook() {
     freeGpu(&sScreen);
 }
 
+// Whether fbo is one a pass on the second screen draws into.
+bool ownFbo(const Screen& s, GLuint fbo) {
+    if (fbo == 0) return false;
+    for (const android::AhbRenderTarget& t : s.slots) {
+        if (fbo == t.glFbo) return true;
+    }
+    return fbo == s.canvasFbo;
+}
+
 // Where the pass draws this frame, from the matrix it draws with now.
 bool layout(Screen* s) {
     ss::Mat draw;
@@ -440,6 +451,7 @@ bool create(void* eglDisplay, void* eglConfig, void* eglContext, Created* out) {
     s = Screen();
     s.dpy = static_cast<EGLDisplay>(eglDisplay);
     s.fd = fd;
+    s.overlay = overlay;
     std::string why;
     if (!eglImageFunctions()) {
         ALOGW("second screen: no EGL image functions");
@@ -510,6 +522,11 @@ bool owns(void* eglSurface) {
 void bind(void* eglSurface) {
     Screen& s = sScreen;
     if (!owns(eglSurface) || !s.gpu || !s.chain) return;
+    if (s.overlay) {   // before layout(), which may delete the canvas that is bound
+        GLint bound = 0;
+        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &bound);
+        s.mainTarget.left(static_cast<GLuint>(bound), ownFbo(s, static_cast<GLuint>(bound)));
+    }
     if (!layout(&s)) return;
     glBindFramebuffer(GL_FRAMEBUFFER, s.direct ? s.slots[s.chain->target()].glFbo : s.canvasFbo);
     glViewport(0, 0, s.canvasW, s.canvasH);
@@ -564,7 +581,8 @@ bool present(void* eglDisplay, void* eglSurface) {
         if (depth) glEnable(GL_DEPTH_TEST);
         if (cull) glEnable(GL_CULL_FACE);
     }
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    // The overlay's plane canvas again; 0 at the home, which binds its next buffer itself each frame.
+    glBindFramebuffer(GL_FRAMEBUFFER, s.mainTarget.back());
     // The flip waits on the buffer's implicit fence (the dma-buf's reservation): the GPU's work is
     // only sent here.
     glFlush();
