@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Thimsy OS contributors
  *
  * The pixel grid's GPU passes on Linux (shade_grid.h; slang-global-shaders.md 7.3.2): GLSL ES 3.00
- * ports of Android's SkSL in ThimsySurfaceScaler.cpp (patches/thimsy/0001-thimsy.patch, nano-144
+ * ports of Android's SkSL in ThimsySurfaceScaler.cpp (patches/thimsy's frameworks-native part, nano-144
  * 3ba12d96), Pass A's readback without waiting (a pixel pack buffer and a fence, at most three in
  * flight, as Android), Pass B (two taps per axis, or the tap tables for a bilinear grid under 1.5
  * texels per pixel) and the two Pass C draws. Pass A follows PixelGrid.c's pg_compute_profiles, the
