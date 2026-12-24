@@ -168,8 +168,8 @@ struct SaveDirInputs {
 std::string mameCfgFolder(const SaveDirInputs& in);
 
 // One P1 button's setting in a MAME cfg: the joystick buttons j (JOYCODE_1_BUTTONj) that press game
-// button k, one per "OR" alternative (its first); none when its sequence has none (NONE, a key, another
-// pad: not on the pad in hand).
+// button k on their own, one per "OR" alternative; none when its sequence has none (NONE, a key, another
+// pad: not on the pad in hand; two buttons held together: neither presses it alone).
 using MameCfgButtons = std::map<int, std::vector<int>>;   // k -> its j's
 // The <port type="P1_BUTTONk"> entries of a cfg's <system name="..."> (the game's set, or "default")
 // with a <newseq type="standard">: a bounded scan of the text without its comments, not an XML parser

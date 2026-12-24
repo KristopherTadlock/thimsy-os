@@ -1021,7 +1021,8 @@ class HostTests(util.TestCase):
                      "ArcadeDrawing.EachClassItsPanel", "ArcadeDrawing.HeaderNotes", "MameCfg.Folder",
                      "MameCfg.ParsesTheGamesButtons", "MameCfg.MalformedAndLargeChangeNothing",
                      "MameCfg.InvertedThroughTheActiveLayout", "MameCfg.TheButtonAlreadyThereStays",
-                     "MameCfg.EveryAlternativeOfASequence", "MameCfg.CommentsAndASecondPort"):
+                     "MameCfg.EveryAlternativeOfASequence", "MameCfg.HeldTogetherAndNot",
+                     "MameCfg.CommentsAndASecondPort"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_owned_files(self):
