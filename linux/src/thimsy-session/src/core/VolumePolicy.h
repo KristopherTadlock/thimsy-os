@@ -229,6 +229,9 @@ class VolumeManager {
     // True once since the last call if what toJson() returns has changed.
     bool takeChanged();
     json::Value toJson() const;
+    // What volumes.json holds: toJson() as text any JSON reader takes, whatever bytes a label has (an
+    // ext4 label is cut at 16 bytes, which can be the middle of a letter).
+    std::string toText() const;
     const std::map<std::string, Volume>& volumes() const { return vols_; }
     // The drive with this id; of clones the one used, never one that waits or failed beside it.
     const Volume* byId(const std::string& id) const;

@@ -1409,11 +1409,8 @@ void Session::runSup(const std::vector<SupAction>& acts) {
 }
 
 void Session::publishVolumes() {
-    json::WriteOptions wo;
-    wo.indent = 2;
-    std::string text = json::write(vols_.toJson(), wo) + "\n";
     std::string err;
-    if (!writeFileAtomic(P(kVolumesJson), text, {0644, false}, &err)) {
+    if (!writeFileAtomic(P(kVolumesJson), vols_.toText(), {0644, false}, &err)) {
         log("cannot write volumes.json: " + err);
         return;
     }

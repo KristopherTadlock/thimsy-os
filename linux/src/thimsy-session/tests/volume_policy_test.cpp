@@ -1052,3 +1052,20 @@ TEST(VolumeManager, AFilesystemGoneReadOnlyIsAnErrorNotADecision) {
     EXPECT_EQ(t.byId(kExtId)->ownership, Ownership::FsError);
     EXPECT_NE(t.byId(kExtId)->error.find("read-only after an error"), std::string::npos);
 }
+
+TEST(VolumeManager, ALabelCutInTheMiddleOfALetterHidesNoDrive) {
+    // An ext4 label has 16 bytes: five of these letters and the first byte of a sixth. A reader refuses
+    // a JSON file with that byte in it, and Nano would then have no drive at all.
+    VolumeManager m;
+    m.onDevice(withFs(part("mmcblk1", 5, "games", kTypeBasicData), "vfat", "1234-ABCD"), bootCard());
+    BlockDev ext = usbPart("sda1", "ext4", "0b1c2d3e-0000-4000-8000-00000000abcd");
+    const std::string letters = "\xE3\x82\xB2\xE3\x83\xBC\xE3\x83\xA0\xE3\x83\xBC\xE3\x83\xA0";
+    ext.fs.label = letters + "\xE3";
+    m.onDevice(ext, bootCard());
+    json::Value root;
+    std::string err;
+    ASSERT_TRUE(json::parse(m.toText(), &root, &err)) << err;
+    ASSERT_EQ(root["volumes"].size(), 2u);
+    EXPECT_EQ(root["volumes"][size_t{0}]["id"].asString(), "1234-ABCD");
+    EXPECT_EQ(root["volumes"][size_t{1}]["label"].asString(), letters + "\xEF\xBF\xBD");
+}

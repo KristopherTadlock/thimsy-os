@@ -69,7 +69,7 @@ with no breadcrumbs folder it does not wait, and it stops waiting 300 s after `d
 | `media_rw` | The root-side alias, `/mnt/media_rw/<id>`, a symbolic link to `path` while mounted (B.5). |
 | `dev`, `disk`, `partition` | The block device, its disk, and its partition table entry (0 for a partitionless disk). |
 | `fs` | `vfat`, `exfat` or `ext4` (ext2 and ext3 show as `ext4`). |
-| `label` | The filesystem label (exFAT's volume label entry; FAT's root-directory label, else the boot sector's; ext's). |
+| `label` | The filesystem label (exFAT's volume label entry; FAT's root-directory label, else the boot sector's; ext's). Bytes that are no UTF-8 (an ext4 label cut at 16 bytes) are U+FFFD. |
 | `kind` | `sd`, `usb`, `virtio` or `other`. |
 | `boot_disk` | On the card Thimsy booted from. The boot card's `games` partition is the default library drive (decision I44). |
 | `read_only` | The device is read-only (a card's lock switch): mounted `ro`, never checked. Also set when a mounted drive's device turns read-only while it is in (worn-out flash). |

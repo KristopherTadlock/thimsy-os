@@ -676,5 +676,12 @@ json::Value VolumeManager::toJson() const {
     return root;
 }
 
+std::string VolumeManager::toText() const {
+    json::WriteOptions wo;
+    wo.indent = 2;
+    wo.asciiOnly = true;   // bytes that are no UTF-8 become U+FFFD
+    return json::write(toJson(), wo) + "\n";
+}
+
 }  // namespace session
 }  // namespace thimsy
