@@ -106,6 +106,26 @@ inline bool flasherHasPackage(const std::string& service, const std::string& pre
 // written. A flasher that ended has the screen no longer, whatever staged still says.
 inline bool flasherHasScreen(const std::string& service, bool staged) { return service == "running" && staged; }
 
+// nano-rescue's side of it. A flasher that ends without a restart of the device leaves show_overlay up and
+// the overlay away until init's next start of it, up to 5 s later: it is on its way back, not dead, so the
+// CPU Quick Menu waits a little longer. One that does not come back is dead after all.
+class FlasherScreen {
+ public:
+    static constexpr int64_t kOverlayBackMs = 10000;
+    // At each look, with flasherHasScreen's answer: whether the overlay is away because of the flasher.
+    bool overlayAway(bool hasScreen, int64_t nowMs) {
+        if (hasScreen) {
+            mSeen = true;
+            mLastMs = nowMs;
+        }
+        return mSeen && nowMs - mLastMs <= kOverlayBackMs;
+    }
+
+ private:
+    bool mSeen = false;
+    int64_t mLastMs = 0;
+};
+
 // A zip member's name that stays inside the package folder.
 inline bool safeMemberName(const std::string& n) {
     if (n.empty() || n[0] == '/' || n.find('\\') != std::string::npos || n.find('\0') != std::string::npos)

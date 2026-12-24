@@ -435,10 +435,10 @@ public:
                                              GetProperty("sys.gammaos.nano.launch_app", ""));
         in.screenOn = !propBool("sys.gammaos.nano.screenoff");
         // Neither over the first-boot setup nor over the system update's own screens: the overlay is
-        // not running then on purpose (main.cpp), and would count as dead.
-        in.setupActive = propBool("sys.gammaos.nano.setup_active") ||
-                         nanoota::flasherHasScreen(GetProperty("init.svc.gammaos-ota", ""),
-                                                   propBool("sys.gammaos.ota.staged"));
+        // not running then on purpose (main.cpp), nor just after them, and would count as dead.
+        const bool flasher = nanoota::flasherHasScreen(GetProperty("init.svc.gammaos-ota", ""),
+                                                       propBool("sys.gammaos.ota.staged"));
+        in.setupActive = mFlasherScreen.overlayAway(flasher, monoMs()) || propBool("sys.gammaos.nano.setup_active");
         in.forced = propBool("persist.gammaos.nano.rescue.always");
         in.overlayAlive = overlayAlive();
         // RootWindowContainer.nanoOverlayHomeActive, once the overlay has run.
@@ -529,6 +529,7 @@ private:
 
     InputState& mInput;
     Packages& mPackages;
+    nanoota::FlasherScreen mFlasherScreen;
     nanorescue::OverlayHeartbeat* mHb = nullptr;
     int64_t mLastMapMs = -1000000;
     int64_t mAliveCheckMs = -1000000;

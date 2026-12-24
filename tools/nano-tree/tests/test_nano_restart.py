@@ -43,11 +43,13 @@ class NanoRestart(unittest.TestCase):
         self.assertNotIn("oneshot", service)   # why the guard is needed
 
     def test_the_cpu_quick_menu_does_not_open_over_the_flasher(self):
-        """With show_overlay still 1 and the overlay staying away, nano-rescue would take it for dead."""
+        """With show_overlay still 1 and the overlay staying away, nano-rescue would take it for dead; so it
+        would in the seconds between the flasher's end and init's next start of the overlay."""
         self.assertRegex(nano("rescue/nano_rescue.cpp"),
-                         r'in\.setupActive = propBool\("sys\.gammaos\.nano\.setup_active"\) \|\|\s+'
-                         r'nanoota::flasherHasScreen\(GetProperty\("init\.svc\.gammaos-ota", ""\),\s+'
-                         r'propBool\("sys\.gammaos\.ota\.staged"\)\);')
+                         r'const bool flasher = nanoota::flasherHasScreen\(GetProperty\("init\.svc\.gammaos-ota", ""\),\s+'
+                         r'propBool\("sys\.gammaos\.ota\.staged"\)\);\s+'
+                         r'in\.setupActive = mFlasherScreen\.overlayAway\(flasher, monoMs\(\)\) \|\| '
+                         r'propBool\("sys\.gammaos\.nano\.setup_active"\);')
 
     def test_the_flashers_two_keys_are_the_ones_nano_starts_it_with(self):
         self.assertIn("on property:sys.gammaos.ota.prestage=1\n    start gammaos-ota\n", nano("gammaos-nano.rc"))
