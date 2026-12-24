@@ -218,6 +218,9 @@ typedef struct {
     /* No grid from exact_below up, but grids under it to try (on a frame given to them, with the raw
      * lines). */
     int fine_candidates;
+    /* The grid is one of 2 whose pairs were too dark to tell it from one of 4/3 (a PSP picture on 640
+     * columns): a lock made on it is checked on the first frames that can tell. */
+    int pairs_dark;
 } pg_axis_frame;
 
 /* Coherence of one grid hypothesis. */
@@ -361,6 +364,7 @@ typedef struct {
     int candidate_frames;
     int candidate_doubtful;
     int candidate_decisive;
+    int candidate_dark; /* one of its frames was pairs_dark */
     int duplicate_used;
 
     /* Holding: the last 3 distinct frames */
@@ -390,9 +394,12 @@ typedef struct {
     int verify;        /* distinct frames left to check the lock on */
     int verify_frames; /* frames a coarser decisive grid was found on, in a row */
     pg_grid verify_grid;
-    /* A bilinear lock from exact_below to 2 texels per pixel: the coherence it was last checked at (its
-     * first frame's, then that of each check), or -1. */
+    /* A bilinear lock from exact_below to 2 texels per pixel: the coherence it was last checked at (on
+     * the frame it was made on, then that of each check), or -1. */
     double lock_rho;
+    /* A lock at 2 made on frames too dark to tell it from 4/3: the frames that can tell it is still
+     * checked on (verify_frames of them). */
+    int pair_checks;
 
     /* Grids under exact_below: after PG_FINE_TRIES_BEFORE_SPACING tries that found none, a try waits
      * PG_FINE_EVERY - 1 distinct frames with candidates, and after PG_FINE_TRIES_BEFORE_BACKOFF,

@@ -772,8 +772,8 @@ What GitHub Actions showed is in DECISIONS.md CU-TURN-10. vkms has no AFBC, no V
 
 With 4:3 Cropped and Sharpen Pixels on, or a surface preset on Just Games, and `persist.gammaos.shader.crop.debug` on (`sys.gammaos.shader.crop.state` shows the grid).
 
-- [ ] 1. A PSP game at 1x on a 640x480 device: `x=480/1.333/... y=272/1.333/...` in PPSSPP's nearest, linear and sharp bilinear, never `x=320/2.000`; the picture shows whole PSP pixels.
-- [ ] 2. A 320x240 game at bilinear on a 720-wide screen, its emulator's own menu open from the start until the picture has locked: a wrong grid (`400/1.800`) may show under the menu; after the menu closes it is `320/2.250` within a few frames. A game of 640 columns at 2 on a device with 1280 columns still locks at 2.
+- [ ] 1. A PSP game at 1x on a 640x480 device: `x=480/1.333/... y=272/1.333/...` in PPSSPP's nearest, linear and sharp bilinear, and the picture shows whole PSP pixels. `x=320/2.000` or `y=181/2.000` may show on an opening scene with little detail (sky, fog, flat polygons), and is gone within a few frames of the first detailed one, for good (CU-REVIEW58-5).
+- [ ] 2. A 320x240 game at bilinear on a 720-wide screen, its emulator's own menu open from the start until the picture has locked: a wrong grid (`400/1.800`) may show under the menu; after the menu closes it is `320/2.250` within a few frames. The same with the game paused under the menu: move once or twice in the menu, then close it. A game of 640 columns at 2 on a device with 1280 columns still locks at 2.
 
 ### Bluetooth list from padmerge56 (CU-SYNC58): host-tested, device checks owed
 
