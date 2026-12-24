@@ -51759,10 +51759,10 @@ index 00000000000..91a1dfe785d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.h b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.h
 new file mode 100644
-index 00000000000..782280cd2da
+index 00000000000..7338e121595
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.h
-@@ -0,0 +1,526 @@
+@@ -0,0 +1,544 @@
 +// The USB link to a computer kept steady under a file transfer, and a dock (NanoUsbGuard.cpp has why).
 +#pragma once
 +
@@ -52247,7 +52247,8 @@ index 00000000000..782280cd2da
 +// reading connected, a monitor on it; 1: the alternate mode alone, a dock with no monitor; system_server
 +// adds a gone monitor back only on 2, review 52): ms is when it took the value, on the boot clock (which runs
 +// while the SoC sleeps; the steady clock does not). A Nano's first look always publishes it, so a stale
-+// value from a Nano that ended is replaced. Not published as "unknown" ever: no value, no action.
++// value from a Nano that ended is replaced; what that Nano knew of a lost monitor is taken over from the
++// value (carryOn). Not published as "unknown" ever: no value, no action.
 +constexpr const char* kDpAltProp = "sys.gammaos.dock.dpalt";
 +
 +inline std::string dpAltValue(bool altMode, int64_t sinceBootMs, bool monitor = false) {
@@ -52256,6 +52257,14 @@ index 00000000000..782280cd2da
 +
 +class DpAltFlag {
 +public:
++    // Before the first look: what kDpAltProp says, from the Nano before this one ("" when none was: a
++    // boot). After "0" or "1" that Nano counted no monitor, so a connector that reads connected may be the
++    // cached status of the one that went (look), and is not believed until it has read disconnected.
++    // Without it, a game's start or a restart of Nano after the dock came back alone said "2", and the
++    // gone monitor was added again.
++    void carryOn(const char* before) {
++        if (before && (before[0] == '0' || before[0] == '1') && before[1] == '@') lost_ = true;
++    }
 +    // The value to publish at this look (BOOT_MS: now, on the boot clock), or "" when it is already
 +    // what was published.
 +    // CONNECTED: a DisplayPort connector reads connected. It counts as a monitor (2) only with the
@@ -52264,7 +52273,7 @@ index 00000000000..782280cd2da
 +    // minutes (dockghost52-1), so a dock plugged back in alone would look like one with a monitor and bring
 +    // the gone monitor back (review 52).
 +    std::string look(bool altMode, int64_t bootMs, bool connected = false) {
-+        if (!altMode && state_ > 0) {   // the alternate mode lost
++        if (!altMode && state_ != 0) {   // the alternate mode lost, or not there at the first look
 +            lost_ = true;
 +            offSeen_ = false;
 +        }
@@ -52272,13 +52281,22 @@ index 00000000000..782280cd2da
 +        const bool monitor = altMode && connected && (!lost_ || offSeen_);
 +        if (monitor) lost_ = false;
 +        const int s = !altMode ? 0 : monitor ? 2 : 1;
-+        if (state_ == s) return std::string();
-+        state_ = s;
-+        return dpAltValue(altMode, bootMs, monitor);
++        if (state_ != s) {
++            state_ = s;
++            sinceMs_ = bootMs;
++            said_ = false;
++        }
++        if (said_) return std::string();
++        said_ = true;
++        return dpAltValue(altMode, sinceMs_, monitor);
 +    }
++    // The value look() gave could not be set: the next look gives it again, with the time it had.
++    void notSet() { said_ = false; }
 +
 +private:
 +    int state_ = -1;
++    int64_t sinceMs_ = 0;    // when it took that state (the boot clock)
++    bool said_ = false;      // look() gave it to be published
 +    bool lost_ = false;      // the alternate mode went away and no monitor was counted since
 +    bool offSeen_ = false;   // the connector read disconnected since then
 +};
