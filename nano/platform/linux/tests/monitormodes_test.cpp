@@ -52,6 +52,7 @@ class FakeEnv : public Env {
     std::mutex mu;
     std::map<std::string, std::string> files;
     std::map<std::string, std::string> props;
+    std::string refused;   // a path that cannot be written (a full card)
 
     int64_t nowMs() override { return now.load(); }
     bool readFile(const std::string& path, std::string* out) override {
@@ -63,6 +64,7 @@ class FakeEnv : public Env {
     }
     bool writeFile(const std::string& path, const std::string& text) override {
         std::lock_guard<std::mutex> lk(mu);
+        if (path == refused) return false;
         files[path] = text;
         return true;
     }
@@ -116,14 +118,15 @@ std::vector<DrmMode> modes() {
 }
 
 // The base block of an EDID: maker SKG, product 0x1234, model year 2024, name "THIMSY TEST", its
-// preferred mode the 2560x1440 above.
-std::string edid() {
+// preferred mode the 2560x1440 above. Another productLow is another model; not valid: a wrong checksum,
+// which gives no key.
+std::string edid(uint8_t productLow = 0x34, bool valid = true) {
     uint8_t e[128] = {0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00};
     const char* pnp = "SKG";
     const uint16_t id = (uint16_t)(((pnp[0] - '@') << 10) | ((pnp[1] - '@') << 5) | (pnp[2] - '@'));
     e[8] = (uint8_t)(id >> 8);
     e[9] = (uint8_t)(id & 0xff);
-    e[10] = 0x34;
+    e[10] = productLow;
     e[11] = 0x12;
     e[16] = 0xff;          // model year
     e[17] = 2024 - 1990;
@@ -136,6 +139,7 @@ std::string edid() {
     uint8_t sum = 0;
     for (int i = 0; i < 127; i++) sum = (uint8_t)(sum + e[i]);
     e[127] = (uint8_t)(0x100 - sum);
+    if (!valid) e[127] ^= 1;
     return std::string((const char*)e, sizeof(e));
 }
 
@@ -318,6 +322,64 @@ TEST(MonitorModes, AGameStartedAtOnceKeepsTheStoredMode) {
     EXPECT_EQ(5, after.pick("HDMI-A-1", modes()));
     EXPECT_EQ("1280x720@60;user", env.prop(mm::kMonitorModeProp));
     EXPECT_EQ(std::string::npos, env.file(mm::kStoreFile).find("nonative "));
+}
+
+// A full card: Nano reads the store again after every game, so a mode that is not on it is not kept. The
+// trial ends at once, and the player is told.
+TEST(MonitorModes, AModeThatCannotBeStoredGoesBack) {
+    FakeEnv env;
+    env.files[mm::edidPath("HDMI-A-1")] = edid();
+    Output o(&env);
+    o.pick("HDMI-A-1", modes());
+    o.lit(true);
+    env.refused = mm::kStoreFile;
+    int picked = -1;
+    tryWithResplash(o, "1280 720 60", &picked);
+    EXPECT_EQ(5, picked);
+    bool ok = true;
+    EXPECT_EQ("Error: 1280x720@60 could not be saved; back at 2560x1440@59.95;auto\n", cmd(o, "keep", &ok));
+    EXPECT_FALSE(ok);
+    EXPECT_TRUE(o.tick());
+    EXPECT_EQ(0, o.pick("HDMI-A-1", modes()));
+    EXPECT_EQ("2560x1440@59.95;auto", env.prop(mm::kMonitorModeProp));
+}
+
+// Another monitor on the same connector, with a list of its own: its own mode, not the first one's. The
+// first one back finds its stored mode by size and rate, wherever the list has it now.
+TEST(MonitorModes, ASwappedMonitorGetsItsOwnMode) {
+    const std::vector<DrmMode> tv = {drm(1920, 1080, 60, 148500, 2200, 1125, true),
+                                     drm(1280, 720, 60, 74250, 1650, 750)};
+    FakeEnv env;
+    env.files[mm::edidPath("HDMI-A-1")] = edid();
+    Output o(&env);
+    o.pick("HDMI-A-1", modes());
+    o.lit(true);
+    int picked = -1;
+    tryWithResplash(o, "1280 720 60", &picked);
+    EXPECT_EQ("kept 1280x720@60\n", cmd(o, "keep"));
+    env.files[mm::edidPath("HDMI-A-1")] = edid(0x35);
+    EXPECT_EQ(0, o.pick("HDMI-A-1", tv));
+    o.lit(true);
+    EXPECT_EQ("1920x1080@60;auto", env.prop(mm::kMonitorModeProp));
+    env.files[mm::edidPath("HDMI-A-1")] = edid();
+    EXPECT_EQ(1, o.pick("HDMI-A-1", tv));
+    EXPECT_EQ("1280x720@60;user", env.prop(mm::kMonitorModeProp));
+}
+
+// A monitor whose EDID is damaged has no key: its mode is kept until it is unplugged, and is not given to
+// the next such monitor on the connector.
+TEST(MonitorModes, ADamagedEdidIsStillThatMonitorsOwn) {
+    FakeEnv env;
+    env.files[mm::edidPath("HDMI-A-1")] = edid(0x34, false);
+    Output o(&env);
+    EXPECT_EQ(1, o.pick("HDMI-A-1", modes()));   // Auto, with no native size to go by
+    o.lit(true);
+    int picked = -1;
+    tryWithResplash(o, "1280 720 60", &picked);
+    EXPECT_EQ("kept 1280x720@60 until unplugged\n", cmd(o, "keep"));
+    EXPECT_EQ(5, o.pick("HDMI-A-1", modes()));
+    env.files[mm::edidPath("HDMI-A-1")] = edid(0x35, false);
+    EXPECT_EQ(1, o.pick("HDMI-A-1", modes()));
 }
 
 TEST(MonitorModes, KeylessMonitorKeepsItsModeUntilNanoStartsOnThePanels) {

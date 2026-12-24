@@ -45,15 +45,18 @@ class FakePlatform : public monhold::Platform {
     std::vector<std::string> published;
     std::atomic<int> applies{0};
     bool uhdOn = false;
+    std::atomic<bool> full{false};   // the store cannot be written
 
     int64_t nowMs() override { return now.load(); }
     std::string readStore() override {
         std::lock_guard<std::mutex> lk(mu);
         return store;
     }
-    void writeStore(const std::string& text) override {
+    bool writeStore(const std::string& text) override {
+        if (full) return false;
         std::lock_guard<std::mutex> lk(mu);
         store = text;
+        return true;
     }
     void publish(const std::string& value) override {
         std::lock_guard<std::mutex> lk(mu);
@@ -319,4 +322,34 @@ TEST(NanoMonitorHolder, NativeStep) {
     EXPECT_EQ(2, next.heldIndex());
     int status = -1;
     EXPECT_NE(std::string::npos, run(next, "list", &status).find("\nnativeauto off\n"));
+}
+
+// The store cannot be written (a full card): the verbs that change a stored mode say so and change nothing,
+// as the next Nano reads the old store.
+TEST(NanoMonitorHolder, AStoreThatCannotBeWritten) {
+    FakePlatform p;
+    p.store = "mode " + kKey + " 1280x720@60\n";
+    Holder h(&p);
+    h.start(true);
+    h.connected(monitor(kKey));
+    h.activeChanged(h.heldIndex());
+    p.now += monpolicy::kApplyingMs;
+    h.tick();
+    p.full = true;
+    int status = -1;
+    EXPECT_EQ("trial 1920x1080@120 15 1280x720@60\n", tryOn(h, p, "1920 1080 120", true, &status));
+    EXPECT_EQ("Error: 1920x1080@120 could not be saved; back at 1280x720@60;user\n", run(h, "keep", &status));
+    EXPECT_EQ(1, status);
+    EXPECT_EQ(4, h.heldIndex());
+    EXPECT_EQ("Error: the change could not be saved; still at 1280x720@60;user\n", run(h, "auto", &status));
+    EXPECT_EQ(1, status);
+    EXPECT_EQ(4, h.heldIndex());
+    EXPECT_EQ("Error: the change could not be saved\n", run(h, "forget", &status));
+    EXPECT_EQ(1, status);
+    EXPECT_EQ("1280x720@60;user", h.propValue());
+    EXPECT_EQ("mode " + kKey + " 1280x720@60\n", p.stored());
+    // Room again: Auto goes through.
+    p.full = false;
+    EXPECT_EQ("auto 1920x1080@60;auto\n", run(h, "auto", &status));
+    EXPECT_EQ("", p.stored());
 }

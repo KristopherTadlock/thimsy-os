@@ -182,12 +182,11 @@ class Output::HolderPlatform : public android::monhold::Platform {
         std::string text;
         return env_->readFile(kStoreFile, &text) ? text : std::string();
     }
-    void writeStore(const std::string& text) override {
-        if (text.empty()) {
-            env_->removeFile(kStoreFile);
-        } else {
-            env_->writeFile(kStoreFile, text);
-        }
+    bool writeStore(const std::string& text) override {
+        if (!text.empty()) return env_->writeFile(kStoreFile, text);
+        env_->removeFile(kStoreFile);
+        std::string left;
+        return !env_->readFile(kStoreFile, &left);
     }
     void publish(const std::string& value) override { env_->setProp(kMonitorModeProp, value); }
     void apply() override { applyAsked = true; }
