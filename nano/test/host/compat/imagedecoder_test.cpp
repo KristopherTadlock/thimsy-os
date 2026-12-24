@@ -96,14 +96,24 @@ std::vector<uint8_t> pngHeader(int w, int h, int colourType, bool trns) {
     return v;
 }
 
+// EXIF data of one entry: a TIFF header (42, the directory at 8), one entry (0x0112, SHORT, 1, the
+// orientation), and no next directory.
+std::vector<uint8_t> tiffWithOrientation(int orientation, bool little) {
+    if (little) {
+        return bytes({'I', 'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, orientation, 0, 0, 0,
+                      0, 0, 0, 0});
+    }
+    return bytes({'M', 'M', 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0,
+                  0, 0, 0, 0});
+}
+
 // SOI, an APP1 EXIF block with the orientation, then SOF0 of w x h.
-std::vector<uint8_t> jpegHeader(int w, int h, int orientation) {
+std::vector<uint8_t> jpegHeader(int w, int h, int orientation, bool little = false) {
     std::vector<uint8_t> v = bytes({0xFF, 0xD8});
     if (orientation > 0) {
-        // "Exif\0\0" + "MM" 42 offset 8 + one IFD entry (0x0112, SHORT, 1, value) + next IFD 0.
-        std::vector<uint8_t> exif = bytes({'E', 'x', 'i', 'f', 0, 0, 'M', 'M', 0, 42, 0, 0, 0, 8, 0, 1,
-                                           0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, uint8_t(orientation), 0, 0,
-                                           0, 0, 0, 0});
+        std::vector<uint8_t> exif = bytes({'E', 'x', 'i', 'f', 0, 0});
+        const std::vector<uint8_t> tiff = tiffWithOrientation(orientation, little);
+        exif.insert(exif.end(), tiff.begin(), tiff.end());
         const size_t len = exif.size() + 2;
         for (int b : {0xFF, 0xE1, int(len >> 8), int(len & 0xFF)}) v.push_back(uint8_t(b));
         v.insert(v.end(), exif.begin(), exif.end());
@@ -808,3 +818,192 @@ TEST(ImageDecoderJpeg, SampledDown) {
     EXPECT_NE(rc, ANDROID_IMAGE_DECODER_SUCCESS);
 }
 #endif
+
+// ---- pictures as cameras and picture programs write them ----
+
+namespace {
+
+// 2x1, 16 bits a channel, with no gamma in the file: (128,64,32) and white.
+const uint8_t kPngRgb16[] = {
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x10, 0x02, 0x00, 0x00, 0x00, 0x2b, 0xd0, 0x34,
+    0x9e, 0x00, 0x00, 0x00, 0x11, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x68, 0x68, 0x70, 0x70,
+    0x50, 0x50, 0xf8, 0x0f, 0x06, 0x00, 0x27, 0x18, 0x07, 0xbb, 0x77, 0x4c, 0xf9, 0x94, 0x00, 0x00,
+    0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+};
+// 2x1 grey with alpha, the same way: 128 opaque, and 64 half clear.
+const uint8_t kPngGreyAlpha16[] = {
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x10, 0x04, 0x00, 0x00, 0x00, 0x0e, 0xbb, 0x6b,
+    0x42, 0x00, 0x00, 0x00, 0x11, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x68, 0x68, 0xf8, 0xff,
+    0xdf, 0xc1, 0xa1, 0xa1, 0x01, 0x00, 0x15, 0xbe, 0x04, 0x7f, 0x4f, 0x75, 0x11, 0xd6, 0x00, 0x00,
+    0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+};
+
+#if __has_include(<webp/encode.h>)
+void appendChunk(std::vector<uint8_t>* v, const char* fourcc, const std::vector<uint8_t>& payload) {
+    append(v, fourcc);
+    appendLe(v, uint32_t(payload.size()), 4);
+    v->insert(v->end(), payload.begin(), payload.end());
+    if (payload.size() % 2 != 0) v->push_back(0);
+}
+
+// An extended WebP of w x h: the flags, then the chunks.
+std::vector<uint8_t> webpExtended(int flags, int w, int h, const std::vector<uint8_t>& chunks) {
+    std::vector<uint8_t> x = bytes({flags, 0, 0, 0});
+    appendLe(&x, uint32_t(w - 1), 3);
+    appendLe(&x, uint32_t(h - 1), 3);
+    std::vector<uint8_t> body;
+    append(&body, "WEBP");
+    appendChunk(&body, "VP8X", x);
+    body.insert(body.end(), chunks.begin(), chunks.end());
+    std::vector<uint8_t> v;
+    append(&v, "RIFF");
+    appendLe(&v, uint32_t(body.size()), 4);
+    v.insert(v.end(), body.begin(), body.end());
+    return v;
+}
+
+// The lossless picture chunk of w x h, its left half one colour and its right half another.
+std::vector<uint8_t> webpHalves(int w, int h, const uint8_t (&left)[4], const uint8_t (&right)[4]) {
+    std::vector<uint8_t> rgba;
+    for (int i = 0; i < w * h; i++) {
+        const uint8_t* c = i % w < w / 2 ? left : right;
+        rgba.insert(rgba.end(), c, c + 4);
+    }
+    uint8_t* out = nullptr;
+    const size_t size = WebPEncodeLosslessRGBA(rgba.data(), w, h, w * 4, &out);
+    std::vector<uint8_t> v;
+    if (size > 12) v.assign(out + 12, out + size);  // without the file's own header
+    WebPFree(out);
+    return v;
+}
+
+const uint8_t kRed[4] = {255, 0, 0, 255};
+const uint8_t kBlue[4] = {0, 0, 255, 255};
+#endif
+
+}  // namespace
+
+// 16-bit PNGs mostly say nothing about their gamma: they are sRGB like the others, not linear light,
+// which would come out far too bright.
+TEST(ImageDecoderPng, SixteenBitsKeepTheirBrightness) {
+    if (!nanocompat::img::libraryAvailable(Format::Png)) GTEST_SKIP();
+    int rc = 0;
+    const std::vector<uint8_t> rgb =
+        decoded(std::vector<uint8_t>(kPngRgb16, kPngRgb16 + sizeof kPngRgb16), &rc);
+    ASSERT_EQ(rc, ANDROID_IMAGE_DECODER_SUCCESS);
+    EXPECT_TRUE(rgb == bytes({128, 64, 32, 255, 255, 255, 255, 255}));
+    const std::vector<uint8_t> grey =
+        decoded(std::vector<uint8_t>(kPngGreyAlpha16, kPngGreyAlpha16 + sizeof kPngGreyAlpha16), &rc);
+    ASSERT_EQ(rc, ANDROID_IMAGE_DECODER_SUCCESS);
+    EXPECT_TRUE(grey == bytes({128, 128, 128, 255, 64, 64, 64, 128}));
+}
+
+// Phones write their EXIF data in either byte order, and photos held upright are orientation 6 or 8.
+TEST(ImageHeader, JpegOrientationInBothByteOrders) {
+    for (const bool little : {false, true}) {
+        for (int o = 1; o <= 8; o++) {
+            SCOPED_TRACE(o + (little ? 100 : 0));
+            Header h;
+            ASSERT_TRUE(header(jpegHeader(300, 200, o, little), &h) == HeaderResult::Ok);
+            EXPECT_EQ(h.orientation, o);
+            EXPECT_EQ(h.width, o >= 5 ? 200 : 300);
+            EXPECT_EQ(h.height, o >= 5 ? 300 : 200);
+        }
+    }
+}
+
+#if __has_include(<webp/encode.h>)
+// A phone's photo made into a WebP keeps its orientation in an EXIF chunk after the picture.
+TEST(ImageDecoderWebp, TurnsByItsExif) {
+    if (!nanocompat::img::libraryAvailable(Format::Webp)) GTEST_SKIP();
+    const std::vector<uint8_t> picture = webpHalves(32, 16, kRed, kBlue);
+    ASSERT_FALSE(picture.empty());
+    for (const bool jpegsPrefix : {false, true}) {   // some writers keep it
+        SCOPED_TRACE(jpegsPrefix);
+        std::vector<uint8_t> exif;
+        if (jpegsPrefix) exif = bytes({'E', 'x', 'i', 'f', 0, 0});
+        const std::vector<uint8_t> tiff = tiffWithOrientation(6, true);
+        exif.insert(exif.end(), tiff.begin(), tiff.end());
+        std::vector<uint8_t> chunks = picture;
+        appendChunk(&chunks, "EXIF", exif);
+        const std::vector<uint8_t> file = webpExtended(0x08, 32, 16, chunks);
+        AImageDecoder* dec = nullptr;
+        ASSERT_EQ(AImageDecoder_createFromBuffer(file.data(), file.size(), &dec), ANDROID_IMAGE_DECODER_SUCCESS);
+        EXPECT_EQ(AImageDecoderHeaderInfo_getWidth(AImageDecoder_getHeaderInfo(dec)), 16);
+        EXPECT_EQ(AImageDecoderHeaderInfo_getHeight(AImageDecoder_getHeaderInfo(dec)), 32);
+        for (const int shrink : {1, 4}) {   // as it is, and as a thumbnail
+            const int w = 16 / shrink, h = 32 / shrink;
+            ASSERT_EQ(AImageDecoder_setTargetSize(dec, w, h), ANDROID_IMAGE_DECODER_SUCCESS);
+            std::vector<uint8_t> px(size_t(w) * size_t(h) * 4);
+            ASSERT_EQ(AImageDecoder_decodeImage(dec, px.data(), size_t(w) * 4, px.size()),
+                      ANDROID_IMAGE_DECODER_SUCCESS);
+            const uint8_t* topRight = px.data() + (w - 1) * 4;   // red above, blue below
+            const uint8_t* bottomLeft = px.data() + (h - 1) * w * 4;
+            EXPECT_NEAR(int(topRight[0]), 255, 2);
+            EXPECT_NEAR(int(topRight[2]), 0, 2);
+            EXPECT_NEAR(int(bottomLeft[0]), 0, 2);
+            EXPECT_NEAR(int(bottomLeft[2]), 255, 2);
+        }
+        AImageDecoder_delete(dec);
+    }
+}
+
+#if __has_include(<webp/demux.h>)
+TEST(ImageDecoderWebp, Animates) {
+    if (!nanocompat::img::libraryAvailable(Format::Webp)) GTEST_SKIP();
+    std::vector<uint8_t> chunks;
+    appendChunk(&chunks, "ANIM", bytes({0, 0, 0, 0, 0, 0}));   // background, endless
+    for (const int ms : {100, 250}) {   // red, then blue
+        const uint8_t (&colour)[4] = ms == 100 ? kRed : kBlue;
+        const std::vector<uint8_t> picture = webpHalves(2, 2, colour, colour);
+        ASSERT_FALSE(picture.empty());
+        std::vector<uint8_t> frame = bytes({0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0});   // at 0,0; 2x2
+        appendLe(&frame, uint32_t(ms), 3);
+        frame.push_back(0);
+        frame.insert(frame.end(), picture.begin(), picture.end());
+        appendChunk(&chunks, "ANMF", frame);
+    }
+    const std::vector<uint8_t> file = webpExtended(0x02, 2, 2, chunks);
+    AImageDecoder* dec = nullptr;
+    ASSERT_EQ(AImageDecoder_createFromBuffer(file.data(), file.size(), &dec), ANDROID_IMAGE_DECODER_SUCCESS);
+    EXPECT_TRUE(AImageDecoder_isAnimated(dec));
+    AImageDecoder_setUnpremultipliedRequired(dec, true);
+    AImageDecoderFrameInfo* fi = AImageDecoderFrameInfo_create();
+    uint8_t px[16];
+    ASSERT_EQ(AImageDecoder_decodeImage(dec, px, 8, sizeof px), ANDROID_IMAGE_DECODER_SUCCESS);
+    EXPECT_EQ(memcmp(px + 12, kRed, 4), 0);
+    ASSERT_EQ(AImageDecoder_getFrameInfo(dec, fi), ANDROID_IMAGE_DECODER_SUCCESS);
+    EXPECT_EQ(AImageDecoderFrameInfo_getDuration(fi), 100000000);
+    ASSERT_EQ(AImageDecoder_advanceFrame(dec), ANDROID_IMAGE_DECODER_SUCCESS);
+    ASSERT_EQ(AImageDecoder_decodeImage(dec, px, 8, sizeof px), ANDROID_IMAGE_DECODER_SUCCESS);
+    EXPECT_EQ(memcmp(px + 12, kBlue, 4), 0);
+    ASSERT_EQ(AImageDecoder_getFrameInfo(dec, fi), ANDROID_IMAGE_DECODER_SUCCESS);
+    EXPECT_EQ(AImageDecoderFrameInfo_getDuration(fi), 250000000);
+    EXPECT_EQ(AImageDecoder_advanceFrame(dec), ANDROID_IMAGE_DECODER_FINISHED);
+    AImageDecoderFrameInfo_delete(fi);
+    AImageDecoder_delete(dec);
+}
+#endif
+#endif
+
+// A frame may ask to be taken away before the next one: moving parts would leave a trail otherwise.
+TEST(ImageDecoderGif, FramesAreTakenAway) {
+    if (!nanocompat::img::libraryAvailable(Format::Gif)) GTEST_SKIP();
+    std::vector<uint8_t> gif(kGif2Frames, kGif2Frames + sizeof kGif2Frames);
+    ASSERT_EQ(int(gif[45]), 0xF9);   // the first frame's graphic control; its disposal is in byte 47
+    for (const int disposal : {2, 3}) {   // clear its place; put back what was there (nothing)
+        SCOPED_TRACE(disposal);
+        gif[47] = uint8_t(disposal << 2);
+        AImageDecoder* dec = nullptr;
+        ASSERT_EQ(AImageDecoder_createFromBuffer(gif.data(), gif.size(), &dec), ANDROID_IMAGE_DECODER_SUCCESS);
+        AImageDecoder_setUnpremultipliedRequired(dec, true);
+        ASSERT_EQ(AImageDecoder_advanceFrame(dec), ANDROID_IMAGE_DECODER_SUCCESS);
+        uint8_t px[16];
+        ASSERT_EQ(AImageDecoder_decodeImage(dec, px, 8, sizeof px), ANDROID_IMAGE_DECODER_SUCCESS);
+        const uint8_t want[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 255};
+        EXPECT_EQ(memcmp(px, want, sizeof want), 0);
+        AImageDecoder_delete(dec);
+    }
+}

@@ -37,12 +37,12 @@ bool libraryAvailable(Format f);
 
 struct Header {
     Format format = Format::Unknown;
-    int width = 0;   // as displayed: after a JPEG's EXIF orientation, a HEIF or AVIF clap and irot
+    int width = 0;   // as displayed: after a JPEG's or WebP's EXIF orientation, a HEIF or AVIF clap and irot
     int height = 0;
     bool hasAlpha = false;
     bool animated = false;
-    // The EXIF orientation (1 to 8): a JPEG's own, or the one a HEIF or AVIF image's irot and imir
-    // properties make (heifOrientation); 1 for the other formats.
+    // The EXIF orientation (1 to 8): a JPEG's or a still WebP's own, or the one a HEIF or AVIF image's
+    // irot and imir properties make (heifOrientation); 1 for the other formats.
     int orientation = 1;
     // HEIF and AVIF only: the primary image's stored size (its ispe) and the clean aperture (clap)
     // in it; cropWidth is 0 without one. The decoded picture is cropped, then oriented.

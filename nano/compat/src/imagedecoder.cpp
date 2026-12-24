@@ -171,11 +171,9 @@ HeaderResult readPng(const uint8_t* d, size_t n, Header* h) {
     return HeaderResult::Ok;
 }
 
-// The EXIF orientation in an APP1 segment's payload, or 0.
-int exifOrientation(const uint8_t* p, size_t n) {
-    if (n < 6 + 8 || memcmp(p, "Exif\0\0", 6) != 0) return 0;
-    const uint8_t* t = p + 6;
-    const size_t tn = n - 6;
+// The orientation in EXIF data (a TIFF header and its first directory), or 0.
+int tiffOrientation(const uint8_t* t, size_t tn) {
+    if (tn < 8) return 0;
     bool le;
     if (t[0] == 'I' && t[1] == 'I') {
         le = true;
@@ -199,6 +197,12 @@ int exifOrientation(const uint8_t* p, size_t n) {
         }
     }
     return 0;
+}
+
+// The EXIF orientation in an APP1 segment's payload, or 0.
+int exifOrientation(const uint8_t* p, size_t n) {
+    if (n < 6 || memcmp(p, "Exif\0\0", 6) != 0) return 0;
+    return tiffOrientation(p + 6, n - 6);
 }
 
 HeaderResult readJpeg(const uint8_t* d, size_t n, Header* h) {
@@ -308,6 +312,23 @@ HeaderResult readGif(const uint8_t* d, size_t n, Header* h) {
     return HeaderResult::Ok;
 }
 
+// The orientation in an extended WebP's EXIF chunk, which comes after the picture, or 1.
+int webpOrientation(const uint8_t* d, size_t n) {
+    size_t pos = 12;
+    while (pos + 8 <= n) {
+        const size_t len = le32(d + pos + 4);
+        const uint8_t* p = d + pos + 8;
+        if (len > n - pos - 8) break;
+        if (memcmp(d + pos, "EXIF", 4) == 0) {
+            int o = tiffOrientation(p, len);
+            if (o == 0) o = exifOrientation(p, len);  // some writers keep a JPEG's "Exif" before it
+            return o == 0 ? 1 : o;
+        }
+        pos += 8 + len + (len & 1);
+    }
+    return 1;
+}
+
 HeaderResult readWebp(const uint8_t* d, size_t n, Header* h) {
     if (n < 12 + 8) return HeaderResult::Incomplete;
     const uint8_t* chunk = d + 12;
@@ -332,6 +353,9 @@ HeaderResult readWebp(const uint8_t* d, size_t n, Header* h) {
         h->animated = (p[0] & 0x02) != 0;
         h->width = int(le24(p + 4)) + 1;
         h->height = int(le24(p + 7)) + 1;
+        // A photo made from a phone's JPEG keeps its orientation. An animation is shown as stored.
+        if ((p[0] & 0x08) != 0 && !h->animated) h->orientation = webpOrientation(d, n);
+        if (h->orientation >= 5) std::swap(h->width, h->height);
     } else {
         return HeaderResult::Invalid;
     }
@@ -1471,10 +1495,10 @@ class WebpAnimation : public Animation {
 };
 #endif  // NANOCOMPAT_HAVE_WEBP_DEMUX
 
-#if defined(NANOCOMPAT_HAVE_AVIF) || defined(NANOCOMPAT_HAVE_HEIF)
+#if defined(NANOCOMPAT_HAVE_AVIF) || defined(NANOCOMPAT_HAVE_HEIF) || defined(NANOCOMPAT_HAVE_WEBP)
 // HEIF and AVIF stills come out of their decoders as stored: the clean aperture (when the decoder
 // did not apply it already: then the picture is still the stored size) and the orientation the
-// header read from the meta box are applied here, in MIAF's order.
+// header read from the meta box are applied here, in MIAF's order. A WebP has only an orientation.
 void cropAndOrient(const Header& hd, std::vector<uint8_t>* px, int* w, int* h) {
     if (hd.cropWidth > 0 && *w == hd.storedWidth && *h == hd.storedHeight) {
         std::vector<uint8_t> cut(size_t(hd.cropWidth) * size_t(hd.cropHeight) * 4);
@@ -2007,6 +2031,9 @@ int decodePng(const uint8_t* data, size_t size, std::vector<uint8_t>* out, int* 
     image.version = PNG_IMAGE_VERSION;
     if (!png_image_begin_read_from_memory(&image, data, size)) return ANDROID_IMAGE_DECODER_INVALID_INPUT;
     image.format = PNG_FORMAT_RGBA;
+    // Else libpng takes 16 bits a channel with no gamma in the file for linear light, and the picture
+    // comes out far too bright. Android takes it for sRGB, as every 8-bit one.
+    image.flags |= PNG_IMAGE_FLAG_16BIT_sRGB;
     if (int64_t(image.width) * int64_t(image.height) > kMaxPixels || !makeRoom(out, PNG_IMAGE_SIZE(image))) {
         png_image_free(&image);
         return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
@@ -2188,13 +2215,16 @@ int decodeStill(const AImageDecoder* d, std::vector<uint8_t>* out, int* w, int* 
             if (WebPGetFeatures(d->data, d->size, &config.input) != VP8_STATUS_OK) {
                 return ANDROID_IMAGE_DECODER_INVALID_INPUT;
             }
+            // The target is the picture as shown; libwebp makes it as stored.
+            const bool swap = d->header.orientation >= 5;
+            const int wantW = swap ? d->targetH : d->targetW, wantH = swap ? d->targetW : d->targetH;
             int ow = config.input.width, oh = config.input.height;
-            if (d->targetW != ow || d->targetH != oh) {
+            if (wantW != ow || wantH != oh) {
                 config.options.use_scaling = 1;
-                config.options.scaled_width = d->targetW;
-                config.options.scaled_height = d->targetH;
-                ow = d->targetW;
-                oh = d->targetH;
+                config.options.scaled_width = wantW;
+                config.options.scaled_height = wantH;
+                ow = wantW;
+                oh = wantH;
             }
             if (int64_t(ow) * int64_t(oh) > kMaxPixels) return ANDROID_IMAGE_DECODER_INTERNAL_ERROR;
             out->resize(size_t(ow) * size_t(oh) * 4);
@@ -2211,6 +2241,7 @@ int decodeStill(const AImageDecoder* d, std::vector<uint8_t>* out, int* w, int* 
             }
             *w = ow;
             *h = oh;
+            cropAndOrient(d->header, out, w, h);
             return ANDROID_IMAGE_DECODER_SUCCESS;
         }
 #endif
