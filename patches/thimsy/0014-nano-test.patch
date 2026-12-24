@@ -254,10 +254,10 @@ index b7a812e4485..266e9b81c98 100644
 +liblog; `tools/esde-parsecheck` loads every theme in a folder across its full capability matrix.
 diff --git a/frameworks/base/cmds/gammaos-nano/test/archive/NanoArchive_test.cpp b/frameworks/base/cmds/gammaos-nano/test/archive/NanoArchive_test.cpp
 new file mode 100644
-index 00000000000..626b9b063da
+index 00000000000..28495c87c9c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/archive/NanoArchive_test.cpp
-@@ -0,0 +1,1331 @@
+@@ -0,0 +1,1349 @@
 +// Host tests for NanoArchive (zip via libziparchive, 7z via the LZMA SDK), and comic book manual pages
 +// read through it (NanoManual).
 +//
@@ -284,6 +284,7 @@ index 00000000000..626b9b063da
 +#include <linux/magic.h>
 +
 +#include <algorithm>
++#include <atomic>
 +#include <fstream>
 +#include <functional>
 +#include <sstream>
@@ -1048,6 +1049,23 @@ index 00000000000..626b9b063da
 +        EXPECT_EQ(d.err, Err::None);
 +        EXPECT_TRUE(d.data.empty());
 +    }
++}
++
++// A manual closed while its solid block is decoded: the work ends, and what it held is given back.
++TEST_F(ArchiveTest, OpenSevenZipStops) {
++    const std::string a = nanotest::fixture("archive/good.7z");
++    std::atomic<bool> stop{true};
++    Index idx;
++    EXPECT_EQ(nanoarc::openArchive(a, Format::SevenZip, &idx, &stop), nullptr);
++    EXPECT_EQ(idx.err, Err::Cancelled);
++    stop = false;
++    const nanoarc::ArchivePtr arc(nanoarc::openArchive(a, Format::SevenZip, &idx, &stop));
++    ASSERT_TRUE(arc);
++    stop = true;
++    const EntryData d = nanoarc::readEntry(arc.get(), "readme.txt", kMiB, kMiB);
++    EXPECT_EQ(d.err, Err::Cancelled);
++    EXPECT_TRUE(d.data.empty());
++    EXPECT_FALSE(d.lowMemory);
 +}
 +
 +// A comic book manual's format as the viewer picks it: the content first, then the extension.

@@ -10731,7 +10731,7 @@ index 00000000000..b395db8ae23
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Pdf.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Pdf.h
 new file mode 100644
-index 00000000000..d650411341f
+index 00000000000..383df911f6b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Pdf.h
 @@ -0,0 +1,85 @@
@@ -10812,7 +10812,7 @@ index 00000000000..d650411341f
 +
 +// Draws page (0-based) of doc at the size pdfPageFit gives for zoom and the box: opaque RGBA rows
 +// of *w x 4 bytes, no padding, the page on white. False, with *out empty, when the page can't be
-+// drawn (the viewer shows it as a page that can't be shown and does not ask again).
++// drawn (the viewer shows it as a page that can't be shown, and asks again when the player turns to it).
 +bool pdfDocRender(PdfDoc* doc, int page, int zoom, int boxW, int boxH, int* w, int* h,
 +                  std::vector<uint8_t>* out);
 +
