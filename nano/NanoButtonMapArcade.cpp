@@ -543,10 +543,18 @@ std::string withoutComments(const std::string& text) {
     }
 }
 
-// The joystick buttons in a sequence, the first of each "OR" alternative, each once.
+// The joystick buttons in a sequence that press it on their own, each once: of each "OR" alternative its
+// one input. An alternative of two inputs is pressed by both held together, so by neither alone; one
+// after "NOT" must be up and is no part of the press.
 std::vector<int> sequenceButtons(const std::string& seq) {
     std::vector<int> out;
-    bool taken = false;   // this alternative has its button
+    int inputs = 0, button = 0;   // this alternative's inputs so far, and the last one's button (0: another input)
+    bool isNot = false;           // the next input is a "NOT" one
+    auto endAlternative = [&]() {
+        if (inputs == 1 && button && std::find(out.begin(), out.end(), button) == out.end()) out.push_back(button);
+        inputs = button = 0;
+        isNot = false;
+    };
     size_t i = 0;
     while (i < seq.size()) {
         while (i < seq.size() && isspace((unsigned char)seq[i])) i++;
@@ -554,15 +562,19 @@ std::vector<int> sequenceButtons(const std::string& seq) {
         while (e < seq.size() && !isspace((unsigned char)seq[e])) e++;
         const std::string token = seq.substr(i, e - i);
         i = e;
+        if (token.empty()) break;   // the spaces after the last one
         if (token == "OR") {
-            taken = false;
-            continue;
+            endAlternative();
+        } else if (token == "NOT") {
+            isNot = true;
+        } else if (isNot) {
+            isNot = false;
+        } else {
+            inputs++;
+            button = numberAfter(token, "JOYCODE_1_BUTTON");
         }
-        const int j = taken ? 0 : numberAfter(token, "JOYCODE_1_BUTTON");
-        if (!j) continue;
-        taken = true;
-        if (std::find(out.begin(), out.end(), j) == out.end()) out.push_back(j);
     }
+    endAlternative();
     return out;
 }
 

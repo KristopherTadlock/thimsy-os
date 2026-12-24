@@ -774,7 +774,7 @@ TEST(MameCfg, ParsesTheGamesButtons) {
     EXPECT_EQ(std::vector<int>{2}, b[1]);
 }
 
-// "OR" gives a button a second pad button; buttons held together are one alternative, by its first.
+// "OR" gives a button a second pad button.
 TEST(MameCfg, EveryAlternativeOfASequence) {
     MameCfgButtons b;
     ASSERT_TRUE(parseMameCfg(cfgFor("sf2", port(1, "JOYCODE_1_BUTTON3 OR KEYCODE_LCONTROL OR JOYCODE_1_BUTTON1") +
@@ -787,6 +787,34 @@ TEST(MameCfg, EveryAlternativeOfASequence) {
     EXPECT_EQ(1, l.button["b"]);
     EXPECT_EQ(1, l.button["y"]);
     EXPECT_EQ((std::vector<std::pair<std::string, int>>{{"y", 3}}), l.more);
+}
+
+// Two buttons pressed one after the other in MAME's menu are saved as both held together, and one pressed
+// twice as "NOT" it: neither may be shown as a button that presses it.
+TEST(MameCfg, HeldTogetherAndNot) {
+    const std::pair<const char*, std::vector<int>> cases[] = {
+        {"JOYCODE_1_BUTTON5 JOYCODE_1_BUTTON6", {}},
+        {"KEYCODE_LSHIFT JOYCODE_1_BUTTON5", {}},
+        {"JOYCODE_1_BUTTON5 JOYCODE_1_BUTTON6 OR JOYCODE_1_BUTTON2", {2}},
+        {"JOYCODE_1_BUTTON1 NOT JOYCODE_1_BUTTON2", {1}},
+        {"NOT JOYCODE_1_BUTTON2 JOYCODE_1_BUTTON1", {1}},
+        {"KEYCODE_LCONTROL NOT JOYCODE_1_BUTTON2 OR JOYCODE_1_BUTTON3", {3}},
+        {"NOT JOYCODE_1_BUTTON2", {}},
+        {"\n                JOYCODE_1_BUTTON4\n            ", {4}},   // as MAME lays the file out
+    };
+    for (const auto& c : cases) {
+        MameCfgButtons b;
+        ASSERT_TRUE(parseMameCfg(cfgFor("sf2", port(1, c.first)), "sf2", &b)) << c.first;
+        ASSERT_EQ(1u, b.count(1)) << c.first;
+        EXPECT_EQ(c.second, b[1]) << c.first;
+    }
+    // On the map: L alone keeps its own Medium Kick and does not get Weak Punch, which no button has.
+    ArcadeLayout l = mameLayout("sf2", false);   // B A Y X L R
+    const std::map<std::string, int> before = l.button;
+    ASSERT_TRUE(applyMameCfg({{1, std::vector<int>()}}, &l, 6));
+    EXPECT_EQ(before.at("l"), l.button["l"]);
+    EXPECT_TRUE(l.more.empty());
+    for (const auto& kv : l.button) EXPECT_NE(1, kv.second) << kv.first;
 }
 
 // A setting put in a comment is not MAME's, wherever the comment stands; of two for one button the last counts.
