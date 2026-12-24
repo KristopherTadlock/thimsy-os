@@ -26,9 +26,17 @@ fn files(extra: &[(&str, &str)]) -> Vec<(String, String)> {
 #[test]
 fn bundled_catalog_is_consistent() {
     let c = Catalog::bundled().unwrap();
+    let mut names = std::collections::HashSet::new();
     let mut models = std::collections::HashSet::new();
     let mut usb = std::collections::HashMap::new();
     for d in &c.devices {
+        // The app's device list tells them apart by name only. Two revisions
+        // of a model (Linux's list has an XU10 A and B) must say which.
+        assert!(
+            names.insert(d.name.to_lowercase()),
+            "{} has another's name",
+            d.id
+        );
         // Every device names every host explicitly or defaults to none.
         for h in [Host::Windows, Host::Macos, Host::Linux, Host::Android] {
             let _ = d.install_on(h);
