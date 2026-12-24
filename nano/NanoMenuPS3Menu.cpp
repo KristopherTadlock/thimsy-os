@@ -3728,8 +3728,7 @@ void NanoMenu::buildGamepadSubmenu(Ps3Level& out) {
 
 void NanoMenu::buildGpControllers(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Controllers"; out.screenKind = 0;
-    gpLeaf(out, "Controller Enable", nullptr, 5);
-    out.items.back().desc = kControllerEnableDesc;
+    if (gpLeaf(out, "Controller Enable", nullptr, 5)) out.items.back().desc = kControllerEnableDesc;
     gpLeaf(out, "Merge Controllers", nullptr, 5);
     // The same screen as Quick Menu > Controller > External Controllers (section 10.1): the list
     // with each controller's player. The virtual controller's identity is fixed, so there is no
@@ -3867,7 +3866,8 @@ void NanoMenu::hotkeyTakeButton(const Ps3SettingBinding* b, const std::string& v
     std::vector<bmap::ButtonRow> rows;
     for (const char* r : kRows) {
         const Ps3SettingBinding* o = ps3BindingFor(r);
-        rows.push_back({o ? readSettingValue(o->source, o->key, o->def) : std::string("NONE"),
+        // A row this platform lacks (Linux: Switch Screen Button) holds no button.
+        rows.push_back({o && ps3BindingSupported(o) ? readSettingValue(o->source, o->key, o->def) : std::string("NONE"),
                         !strcmp(r, "Button Map Button") || !strcmp(r, "Switch Screen Button")
                             || !strcmp(r, "Disc Swap Button")});
     }
@@ -4942,7 +4942,8 @@ void NanoMenu::buildDevicesSubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.screenKind = 0; out.title = "Devices to Capture";
     std::vector<std::string> sel = gpSplit(
         readSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.devices", ""), ';');
-    std::vector<std::string> devs = gpEnumInputDevices();
+    // The ones captured now are listed too: their nodes are hidden, and unticking one is the only way back.
+    const std::vector<extpads::CaptureRow> devs = extpads::captureRows(gpEnumInputDevices(), sel);
     {   // help row (non-selectable info; QA_NOOP does nothing on activate)
         Ps3Item it; it.kind = PS3_QUICK; it.a = QA_NOOP;
         it.label = devs.empty() ? "(no input devices detected)"
@@ -4950,12 +4951,11 @@ void NanoMenu::buildDevicesSubmenu(Ps3Level& out) {
         it.iconTex = iconTexForIcon(16); it.nmapTex = nmapForIcon(16); it.iconR = it.iconG = it.iconB = 0.6f;
         out.items.push_back(it);
     }
-    for (auto& name : devs) {
-        bool on = std::find(sel.begin(), sel.end(), name) != sel.end();
-        Ps3Item it; it.kind = PS3_QUICK; it.a = QA_DEV_CAPTURE_TOGGLE; it.value = name;
+    for (const auto& dev : devs) {
+        Ps3Item it; it.kind = PS3_QUICK; it.a = QA_DEV_CAPTURE_TOGGLE; it.value = dev.name;
         // Real checkbox instead of a "    [Captured]" text suffix (checked = captured).
-        it.label = name;
-        it.checkState = on ? 1 : 0;
+        it.label = dev.name;
+        it.checkState = dev.on ? 1 : 0;
         it.iconTex = iconTexForIcon(16); it.nmapTex = nmapForIcon(16); it.iconR = it.iconG = it.iconB = 1.0f;
         out.items.push_back(it);
     }
@@ -4963,7 +4963,8 @@ void NanoMenu::buildDevicesSubmenu(Ps3Level& out) {
 }
 
 // "Vibration Device": single-select of detected device names (+ Auto). Writes the name
-// (the daemon resolves it by EVIOCGNAME) or empty for auto-detect.
+// (the daemon resolves it by EVIOCGNAME) or empty for auto-detect. The daemon hides the nodes of the
+// controllers it has, so those that can vibrate come from its own list.
 void NanoMenu::buildFfDeviceSubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.screenKind = 0; out.title = "Vibration Device";
     std::string cur = readSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.ff_vibrate_device", "");
@@ -4974,7 +4975,7 @@ void NanoMenu::buildFfDeviceSubmenu(Ps3Level& out) {
     };
     row("Auto-detect", "");
     if (cur.empty()) out.sel = 0;
-    for (auto& name : gpEnumInputDevices()) {
+    for (auto& name : extpads::vibrationNames(gpEnumInputDevices(), nanoplat::get().pads->list(), cur)) {
         row(name, name);
         if (name == cur) out.sel = (int)out.items.size() - 1;
     }

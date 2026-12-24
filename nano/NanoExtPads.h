@@ -516,5 +516,47 @@ inline Vibrated parseVibrated(const std::string& value, int expectSeq) {
     return Vibrated::Ignore;
 }
 
+// Gamepad Settings' two device pickers. The controller service hides the /dev/input node of every device
+// it captures (padd always, gammapad with Hide Source Device on, its default), so the nodes found there
+// (`devices`, their names) are not all there is to list. Both lists are sorted, each name once.
+struct CaptureRow {
+    std::string name;
+    bool on = false;
+};
+// Devices to Capture: the devices found and those the setting names (`captured`), ticked. A captured one
+// has no node any more; without its row it could never be let go. Blanks around a name are dropped, as
+// they are in the setting ("usb gamepad   " is one device, not two).
+inline std::vector<CaptureRow> captureRows(const std::vector<std::string>& devices,
+                                           const std::vector<std::string>& captured) {
+    std::map<std::string, bool> names;
+    auto add = [&](const std::string& name, bool on) {
+        const size_t b = name.find_first_not_of(" \t");
+        if (b == std::string::npos) return;
+        bool& ticked = names[name.substr(b, name.find_last_not_of(" \t") - b + 1)];
+        ticked = ticked || on;
+    };
+    for (const std::string& d : devices) add(d, false);
+    for (const std::string& c : captured) add(c, true);
+    std::vector<CaptureRow> out;
+    for (const auto& n : names) {
+        CaptureRow row;
+        row.name = n.first;
+        row.on = n.second;
+        out.push_back(row);
+    }
+    return out;
+}
+// Vibration Device: the devices found, the service's external controllers with a motor, and the one
+// chosen now (`current`, "" for Auto) even while it is not connected.
+inline std::vector<std::string> vibrationNames(const std::vector<std::string>& devices,
+                                               const std::vector<Pad>& pads, const std::string& current) {
+    std::set<std::string> names(devices.begin(), devices.end());
+    for (const Pad& p : pads)
+        if (!p.builtIn && p.canVibrate) names.insert(p.name);
+    names.insert(current);
+    names.erase(std::string());
+    return std::vector<std::string>(names.begin(), names.end());
+}
+
 }  // namespace extpads
 }  // namespace android

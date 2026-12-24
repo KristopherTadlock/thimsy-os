@@ -335,6 +335,18 @@ class MergeControllers(unittest.TestCase):
         self.assertRegex(menu, r"case QA_EXT_PADS_MENU:.*buildExtPadsSubmenu")
         self.assertRegex(menu, r"case QA_EXT_PAD_SET:\s*extPadAssign\(it\.b\)")
 
+    def test_a_row_linux_lacks_is_never_used(self):
+        # gpLeaf adds nothing for a setting the platform lacks (Controller Enable, on Linux). Setting the
+        # last row's description after it, unasked, ended Nano when Gamepad Settings opened: the list was
+        # still empty.
+        menu = read(PS3_MENU)
+        self.assertNotRegex(menu, r"(?m)^\s*gpLeaf\([^\n]*\);\n(?:\s*//[^\n]*\n)*\s*out\.items\.back\(\)")
+        # Switch Screen Button, which Linux lacks too, holds no button there: at Nano's start its default
+        # (the top one) moved a Disc Swap Button the player had put there.
+        self.assertRegex(menu, r"o && ps3BindingSupported\(o\) \? readSettingValue\(o->source, o->key, o->def\)")
+        self.assertRegex(read(os.path.join(NANO, "NanoMenuButtonMap.cpp")),
+                         r'screen = settingSupported\(SettingSource::kProp, kScreenProp\)\s*\? [^;]*: std::string\("NONE"\);')
+
     def test_the_settings_tree_has_the_external_controllers_page(self):
         # The owner, 2026-12-06 ("Should the old Settings tree get the External Controllers sub-menu
         # too?"): "Yes, add it". Gamepad > External Controllers: the one Merge Controllers toggle on the
