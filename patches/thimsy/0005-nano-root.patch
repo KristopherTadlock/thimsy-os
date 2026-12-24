@@ -12487,10 +12487,10 @@ index 00000000000..b5dbd7728e1
 +}  // namespace nanopreview
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPrompt.cpp b/frameworks/base/cmds/gammaos-nano/NanoPrompt.cpp
 new file mode 100644
-index 00000000000..f6546056999
+index 00000000000..44886e05f25
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPrompt.cpp
-@@ -0,0 +1,633 @@
+@@ -0,0 +1,665 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -12544,6 +12544,29 @@ index 00000000000..f6546056999
 +    return cp < 0x20 || (cp >= 0x7f && cp <= 0x9f) || cp == 0x2028 || cp == 0x2029 ||
 +           (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069) || cp == 0x200e ||
 +           cp == 0x200f || cp == 0x061c || cp == 0xfeff;
++}
++
++// Characters that show nothing: spaces, joiners, fillers, variation selectors, tags. cleanText keeps
++// them, as some scripts need them inside a text.
++bool unseen(uint32_t cp) {
++    return cp == ' ' || cp == 0xa0 || cp == 0xad || cp == 0x34f || cp == 0x115f || cp == 0x1160 ||
++           (cp >= 0x2000 && cp <= 0x200d) || cp == 0x202f || (cp >= 0x205f && cp <= 0x2064) || cp == 0x2800 ||
++           cp == 0x3000 || cp == 0x3164 || (cp >= 0xfe00 && cp <= 0xfe0f) || cp == 0xffa0 ||
++           (cp >= 0xe0000 && cp <= 0xe0fff);
++}
++
++// Whether a cleaned text (cleanText: valid UTF-8) is empty or shows nothing.
++bool blank(const std::string& s) {
++    for (size_t i = 0; i < s.size();) {
++        const unsigned char b = (unsigned char)s[i];
++        const size_t len = b < 0x80 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4;
++        uint32_t cp = b;
++        if (len > 1) cp &= 0x7Fu >> len;
++        for (size_t k = 1; k < len && i + k < s.size(); k++) cp = (cp << 6) | ((unsigned char)s[i + k] & 0x3Fu);
++        if (!unseen(cp)) return false;
++        i += len;
++    }
++    return true;
 +}
 +
 +void appendUtf8(std::string& out, uint32_t cp) {
@@ -12703,7 +12726,7 @@ index 00000000000..f6546056999
 +        if (kind->str != "device" && kind->str != "accessory") return ParseResult::BadFields;
 +        r.appPkg = pkg->str;
 +        r.appLabel = cleanText(label->str, kMaxText);
-+        if (r.appLabel.empty()) r.appLabel = r.appPkg;
++        if (blank(r.appLabel)) r.appLabel = r.appPkg;   // an app may name itself with spaces
 +        r.device = cleanText(dev->str, kMaxText);
 +        r.accessory = kind->str == "accessory";
 +        r.audioWarning = args->getString("audio_warning") == "1";
@@ -12770,7 +12793,7 @@ index 00000000000..f6546056999
 +        const njson::Value* text = v.find("text");
 +        if (!text || !text->isString()) return ParseResult::BadFields;
 +        b.text = cleanText(text->str, kMaxToast);
-+        if (b.text.empty()) return ParseResult::BadFields;
++        if (blank(b.text)) return ParseResult::BadFields;
 +        b.pkg = cleanText(v.getString("pkg"), kMaxText);
 +    } else if (kind == "notice") {
 +        b.notice = true;
@@ -12788,9 +12811,16 @@ index 00000000000..f6546056999
 +
 +bool BannerSlot::offer(const Banner& b, int64_t now) {
 +    if (b.text.empty()) return false;
-+    // The same text again while it shows (an app toasting in a loop): dropped.
-+    if (up && b.text == cur.text) return false;
-+    if (hasPending && b.text == pending.text) return false;
++    if (up && b.text == cur.text) {
++        // The same text again while it shows: the banner on screen is the newer one from now on. Its time
++        // starts again, its own hide ends it, and a toast that waits is older than it (Cursor mode switched
++        // on, off and on again must not end with "off"). A notice that waits is said once only (Battery low):
++        // it still comes.
++        cur = b;
++        untilMs = std::max(untilMs, now + b.durationMs);
++        if (!pending.notice) hasPending = false;
++        return false;
++    }
 +    pending = b;
 +    hasPending = true;
 +    return tick(now);
@@ -12929,17 +12959,17 @@ index 00000000000..f6546056999
 +        if (value == 1) {
 +            allowCode = -1;
 +            if (focus == Focus::Checkbox) {
-+                if (hasCheckbox()) checked = !checked;
++                if (hasCheckbox() && armed(now)) checked = !checked;   // as a touch: not before arming
 +            } else if (focus == Focus::Deny) {
 +                answer(false, now);
-+            } else if (armed(now)) {
++            } else if (mayAllow(now)) {
 +                allowCode = code;   // Allow on its release
 +            }
 +            return answered;
 +        }
 +        if (value == 0 && code == allowCode) {
 +            allowCode = -1;
-+            if (focus == Focus::Allow && armed(now)) answer(true, now);
++            if (focus == Focus::Allow && mayAllow(now)) answer(true, now);
 +            return answered;
 +        }
 +        return false;
@@ -12963,6 +12993,7 @@ index 00000000000..f6546056999
 +    const Target was = touchTarget;
 +    touchTarget = Target::None;
 +    if (answered || was == Target::None || t != was || !armed(now)) return false;
++    if (t == Target::Allow && !mayAllow(now)) return false;
 +    allowCode = -1;
 +    if (t == Target::Checkbox) {
 +        if (hasCheckbox()) {
@@ -13073,6 +13104,7 @@ index 00000000000..f6546056999
 +        y += bh + gap * 0.6f;
 +        if (!t.footer.empty()) {
 +            add(t.footer, footEm, kFooter, true);
++            if (lines.back().w > innerW + 0.5f) fits = false;   // one line: a long one makes the dialog smaller
 +            y += footEm * 1.3f;
 +        }
 +        const float panelH = y + 2.0f * pad;
@@ -13126,10 +13158,10 @@ index 00000000000..f6546056999
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPrompt.h b/frameworks/base/cmds/gammaos-nano/NanoPrompt.h
 new file mode 100644
-index 00000000000..04a6a32003b
+index 00000000000..2005c2f2cd4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPrompt.h
-@@ -0,0 +1,253 @@
+@@ -0,0 +1,258 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -13152,7 +13184,8 @@ index 00000000000..04a6a32003b
 +//
 +// Nothing is allowed without a fresh press: the dialog arms kArmMs after its first fully visible
 +// frame, focus starts on Deny and the box unticked, and Allow needs a key press and its release
-+// (or a touch and its lift) both after arming, with Allow focused. B, Back or a timeout deny.
++// (or a touch and its lift) both after arming and before its time is up, with Allow focused. The box
++// takes no press before arming either. B, Back or a timeout deny.
 +#pragma once
 +
 +#include <cstdint>
@@ -13232,8 +13265,9 @@ index 00000000000..04a6a32003b
 +// sys.gammaos.prompt.toast: "<gen>" (show) or "<gen>|hide" (gone before its time). False if bad.
 +bool parseToastProp(const std::string& v, int64_t* gen, bool* hide);
 +
-+// One banner on screen at a time: the same text again while it shows is dropped, and a new one
-+// starts at least kBannerGapMs after the one before (the newest waiting one wins).
++// One banner on screen at a time: the same text again while it shows keeps that banner up, under the
++// newer generation (a toast that waited goes, a notice still comes), and a new one starts at least
++// kBannerGapMs after the one before (the newest waiting one wins).
 +constexpr int64_t kBannerGapMs = 2000;
 +struct BannerSlot {
 +    Banner cur;            // text: what is drawn (a notice's resolved text)
@@ -13310,6 +13344,9 @@ index 00000000000..04a6a32003b
 +
 +    void open(const Request& r, int64_t s);
 +    bool armed(int64_t now) const { return shownMs > 0 && now - shownMs >= kArmMs; }
++    // Allow counts from arming until its time is up ("0 s left"): what asked may have given up by then,
++    // and Nano's own expiry comes kOwnExpiryGraceMs later.
++    bool mayAllow(int64_t now) const { return armed(now) && now - shownMs < req.timeoutMs; }
 +    float armFraction(int64_t now) const;
 +    // Its time counts from its first frame, or from its opening while it has none: a pop-up that never
 +    // reaches the screen must not hold the controller for good.
