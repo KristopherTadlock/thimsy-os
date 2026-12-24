@@ -1272,18 +1272,23 @@ class TestS00Base(WorldCase):
                 # The link's file says SSH is on: it was not read, so /root is not bound.
                 self.assertEqual(self.home_chowns(), [])
 
-    # A regular persist.props is left as it is, and nothing is chowned for it at a later boot.
+    # A regular persist.props is left as it is, and one that is nano's is not chowned at a later boot
+    # (only root can make one here that is not its own; test_a_persist_file_of_roots... has the other).
     def test_a_regular_persist_file_is_kept(self) -> None:
         self.w.mounted_root("179:19")
         self.w.run(INITD + "/S00base", "start")
         cfg = "/storage/.config/thimsy"
         self.w.write(cfg.lstrip("/") + "/persist.props", "persist.thimsy.wifi.enabled=1\n")
+        nanos = hasattr(os, "geteuid") and os.geteuid() == 0
+        if nanos:
+            os.chown(str(self.w.root / cfg.lstrip("/") / "persist.props"), 1000, 1000)
         self.w.clear_calls()
         self.w.reboot()
         self.w.run(INITD + "/S00base", "start")
         self.assertEqual(self.w.read(cfg.lstrip("/") + "/persist.props"), "persist.thimsy.wifi.enabled=1\n")
         chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
-        self.assertNotIn(["-h", "1000:1000", cfg + "/persist.props"], chown)
+        if nanos:
+            self.assertNotIn(["-h", "1000:1000", cfg + "/persist.props"], chown)
         self.assertNotIn("is not a regular file", self.w.read("dev/kmsg"))
 
     def test_the_android_folder_is_made_again_at_every_boot(self) -> None:
@@ -1489,6 +1494,51 @@ class TestS00Base(WorldCase):
         self.assertIn(["-p", "/dev/mmcblk1p4"],
                       [c["args"] for c in self.w.calls() if c["tool"] == "e2fsck"])
         self.assertIn("tmpfs", self.w.read("dev/kmsg") + self.w.boot_log())
+
+    # Review 8017031206. The config folder is nano's to write in (sticky), and a read of a FIFO
+    # waits for a writer: S00base would never have come back, at this boot and every later one.
+    def test_a_stamp_that_is_a_fifo_does_not_hold_the_boot(self) -> None:
+        if not hasattr(os, "mkfifo"):
+            self.skipTest("no FIFOs here")
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = self.w.root / "storage/.config/thimsy"
+        for name, text in ((".owner", "4\n"), (".tree-v3", "")):
+            with self.subTest(name=name):
+                (cfg / name).unlink()
+                os.mkfifo(str(cfg / name), 0o644)
+                self.w.reboot()
+                self.w.run(INITD + "/S00base", "start")        # a blocked open would time out
+                self.assertTrue((cfg / name).is_file())
+                self.assertEqual((cfg / name).read_text(encoding="utf-8"), text)
+
+    def test_a_link_as_the_tree_stamp_does_not_count(self) -> None:
+        """A link to a file that is there is no stamp of root's: the tree is made, not skipped."""
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = self.w.root / "storage/.config/thimsy"
+        shutil.rmtree(str(self.w.root / "storage/ports"))
+        (cfg / ".tree-v3").unlink()
+        os.symlink(str(cfg / ".owner"), str(cfg / ".tree-v3"))
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        self.assertTrue((self.w.root / "storage/ports").is_dir())
+        self.assertFalse((cfg / ".tree-v3").is_symlink())
+
+    # Review 8017031206. A persist.props root made new (a backup copied back over SSH, a file
+    # edited on a PC) is unreadable to Nano, so every setting read its default and none was kept.
+    # The test's own user stands for root here: `-O` is true for its files, as for root's.
+    def test_a_persist_file_of_roots_is_given_back_to_nano(self) -> None:
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        cfg = "/storage/.config/thimsy"
+        self.w.write(cfg.lstrip("/") + "/persist.props", "persist.thimsy.wifi.enabled=1\n")
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.run(INITD + "/S00base", "start")
+        chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
+        self.assertIn(["-h", "1000:1000", cfg + "/persist.props"], chown)
+        self.assertEqual(self.w.read(cfg.lstrip("/") + "/persist.props"), "persist.thimsy.wifi.enabled=1\n")
 
     def test_first_boot_tree(self) -> None:
         self.w.mounted_root("179:19")

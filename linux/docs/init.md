@@ -373,8 +373,9 @@ version 4, `/storage/.local`, `/storage/.cache`, `/storage/ports`),
 with `chown -Rh`; a path that is a link is skipped and
 logged. The boot that finishes the first-boot tree removes `.owner` before its
 own stamp, so a folder made late (after a boot that left the tree incomplete)
-is given too. The `localtime` link itself is given with `chown -h`, since Nano
-replaces it by a rename in the sticky folder. `ssh/` and `home/root` stay root's. At every
+is given too. Either stamp counts only while it is root's own regular file: a read of a
+FIFO would hold the boot, and any other name is made again. The `localtime`
+link itself is given with `chown -h`, since Nano replaces it by a rename in the sticky folder. `ssh/` and `home/root` stay root's. At every
 boot `/storage/.config/thimsy` itself is root:nano 1770: the persist file is
 replaced by a rename in it, and the sticky bit keeps nano from renaming
 root's `ssh/` and `home/`. libthimsy writes the persist file keeping its owner
@@ -395,7 +396,9 @@ root's `ssh/` and `home/`. libthimsy writes the persist file keeping its owner
   link.
 - `persist.props` that is a link, a FIFO or anything but a regular file is
   removed (logged; the settings start from their defaults), and a missing one
-  is made empty, nano's, 0600. Root reads this file at every boot, never
+  is made empty, nano's, 0600. One that is root's (a backup put back over SSH,
+  or a file edited on a PC) is given to nano with what is in it. Root reads
+  this file at every boot, never
   through a test and then an open (CU-REVIEW-47): the deferred scripts and
   `wpa-action` with `thimsy_persist`, which runs `thimsy-readfile`
   (libthimsy's tool: `O_NOFOLLOW`, `O_NONBLOCK`, regular files of at most
