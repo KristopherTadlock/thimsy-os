@@ -4,8 +4,8 @@ The routing PCM and, since AUDIO-BT, the Bluetooth output's forwarder `thimsy-bt
 The routing PCM: an alsa-lib ioplug plugin, `type thimsy_route`, that plays into the sound card
 thimsy-session chose and moves an open stream to another card when that choice changes. It is the
 live switch of External Display > Audio Output on Linux (AUDIO-ROUTE; `docs/linux/DECISIONS.md`
-CU-AUDIO-ROUTE; FEATURE-GAPS D-8). C11, no libstdc++, MIT, no code from Nano (I5). Written,
-uncompiled (OA-36).
+CU-AUDIO-ROUTE; FEATURE-GAPS D-8). C11, no libstdc++, MIT, no code from Nano (I5). GitHub's host
+tests build it and run its tests; it has not played on a device yet.
 
 ## Where it sits
 
@@ -37,9 +37,13 @@ plugin is not loaded.
   normally finds nothing, or the file itself every second without inotify. A new card: the next
   write opens its slave, sets it up like the stream, and drops and closes the old one. What the old
   card still held (at most one buffer, about 43 ms with the conf's 2048 frames) is not played. A
-  card that cannot be opened leaves the stream where it is.
-- The slave's underruns are recovered in the plugin; a slave that fails (an HDMI card gone before
-  the key moved) is replaced by the key's card, else the conf's.
+  card that cannot be opened leaves the stream where it is and is tried again after 1, 2, 4, 8 and
+  16 s (`TR_RETRY_MS`, `TR_RETRY_MAX`), then at the next change of the key or prepare.
+- The slave's underruns are recovered in the plugin; a slave that fails (a card gone before the key
+  moved) is replaced by the key's card, else the conf's.
+- A slave suspended by a sleep is recovered by the next write. A program that was waiting to write
+  is told to write (`tr_poll_events`): the slave's `POLLERR` would reach it as `-EIO`, after which
+  RetroArch and SDL play no more sound.
 
 ## thimsy-btaudio: the Bluetooth output (AUDIO-BT)
 
@@ -118,7 +122,8 @@ of every chain and keeps next-launch routing.
 `nice -n 19 make -C linux/src/libthimsy-audioroute -j1 check`: `tests/core_test.c` (no alsa-lib),
 and, when alsa-lib's headers are there, `tests/ioplug_test.c`, the plugin against alsa-lib's null
 PCM: each "card" is a file PCM over `null`, and the test checks which card each written chunk
-reached as the key moves (a card that is missing, `follow false`, the key unset).
+reached as the key moves (a card that is missing, one that opens late, `follow false`, the key
+unset). `tests/sleeper_pcm.c` is a card that a sleep suspends while the program waits to write.
 `tests/btaudio_test.c` checks thimsy-btaudio's core (no alsa-lib: the controls, silence, the clock
 keeping, the key written into a temporary directory).
 `tests/run.sh cxx` runs the same suite (guard target `libthimsy-audioroute`, a small target in

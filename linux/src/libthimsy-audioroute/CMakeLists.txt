@@ -61,10 +61,15 @@ if(THIMSY_BUILD_TESTS)
     target_link_options(btaudio_test PRIVATE ${_sanitize})
     add_test(NAME btaudio_test COMMAND btaudio_test)
 
+    add_library(asound_module_pcm_thimsy_test_sleeper MODULE tests/sleeper_pcm.c)
+    target_compile_definitions(asound_module_pcm_thimsy_test_sleeper PRIVATE PIC)
+    target_compile_options(asound_module_pcm_thimsy_test_sleeper PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(asound_module_pcm_thimsy_test_sleeper PRIVATE PkgConfig::ALSA)
+
     add_executable(ioplug_test tests/ioplug_test.c)
     target_compile_options(ioplug_test PRIVATE -Wall -Wextra -Werror)
     target_link_libraries(ioplug_test PRIVATE PkgConfig::ALSA)
     add_test(NAME ioplug_test COMMAND ioplug_test)
     set_tests_properties(ioplug_test PROPERTIES
-        ENVIRONMENT "THIMSY_ROUTE_PLUGIN=$<TARGET_FILE:asound_module_pcm_thimsy_route>")
+        ENVIRONMENT "THIMSY_ROUTE_PLUGIN=$<TARGET_FILE:asound_module_pcm_thimsy_route>;THIMSY_SLEEPER_PLUGIN=$<TARGET_FILE:asound_module_pcm_thimsy_test_sleeper>")
 endif()

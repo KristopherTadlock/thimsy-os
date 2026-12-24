@@ -36,6 +36,7 @@ HAVE_ALSA := $(shell $(PKG_CONFIG) --exists alsa 2>/dev/null && echo yes)
 ALSA_CFLAGS = $(shell $(PKG_CONFIG) --cflags alsa)
 ALSA_LIBS = $(shell $(PKG_CONFIG) --libs alsa)
 PLUGIN := libasound_module_pcm_thimsy_route.so
+SLEEPER := libasound_module_pcm_thimsy_test_sleeper.so
 BTAUDIO := thimsy-btaudio
 
 RUN = sh -c 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$$@"' run
@@ -83,15 +84,21 @@ $(O)/test/core_test: $(SRC)/tests/core_test.c $(O)/asan/route_core.o | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $^ -o $@
 
+# The card that sleeps, for ioplug_test: an alsa-lib plugin of the tests' own.
+$(O)/test/$(SLEEPER): $(SRC)/tests/sleeper_pcm.c | guard
+	@mkdir -p $(@D)
+	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(ALSA_CFLAGS) -shared $< $(ALSA_LIBS) -o $@
+
 $(O)/test/ioplug_test: $(SRC)/tests/ioplug_test.c | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CC) $(STD) $(WARN) $(ASAN_FLAGS) $(ALSA_CFLAGS) $< $(ALSA_LIBS) -o $@
 
 ifeq ($(HAVE_ALSA),yes)
-check: guard $(O)/test/core_test $(O)/test/btaudio_test $(O)/test/ioplug_test $(O)/asan/$(PLUGIN) $(O)/rel/$(BTAUDIO)
+check: guard $(O)/test/core_test $(O)/test/btaudio_test $(O)/test/ioplug_test $(O)/test/$(SLEEPER) $(O)/asan/$(PLUGIN) $(O)/rel/$(BTAUDIO)
 	$(TEST_ENV) $(TEST_RUN) $(O)/test/core_test
 	$(TEST_ENV) $(TEST_RUN) $(O)/test/btaudio_test
-	$(TEST_ENV) THIMSY_ROUTE_PLUGIN=$(O)/asan/$(PLUGIN) $(TEST_RUN) $(O)/test/ioplug_test
+	$(TEST_ENV) THIMSY_ROUTE_PLUGIN=$(O)/asan/$(PLUGIN) THIMSY_SLEEPER_PLUGIN=$(O)/test/$(SLEEPER) \
+		$(TEST_RUN) $(O)/test/ioplug_test
 else
 check: guard $(O)/test/core_test $(O)/test/btaudio_test
 	$(TEST_ENV) $(TEST_RUN) $(O)/test/core_test
