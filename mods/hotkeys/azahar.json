@@ -1,0 +1,39 @@
+{
+  "id": "azahar",
+  "name": "Azahar",
+  "packages": ["org.azahar_emu.azahar"],
+  "note": "Save and load use the quick save slot. Fast forward runs at Azahar's turbo speed. Hotkeys need Azahar's own hotkey Enable button to be left unset. L3 swaps the screens and R3 goes to the next screen profile (not with the L3 + R3 hotkey combo).",
+  "actions": {
+    "save_state": {"driver": "key", "key": "F2"},
+    "load_state": {"driver": "key", "key": "F4"},
+    "fast_forward": {"driver": "key_toggle", "key": "F6"},
+    "rewind": {"driver": "none"},
+    "quit": {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 3000},
+    "disc_next": {"driver": "none"}
+  },
+  "provision": [
+    {
+      "file": "${azahar}/config/config.ini",
+      "format": "ini",
+      "section": "Controls",
+      "values": {
+        "hotkey_quicksave": "engine:gamepad,code:132",
+        "hotkey_quickload": "engine:gamepad,code:134",
+        "hotkey_turbo_toggle": "engine:gamepad,code:136",
+        "hotkey_close": "engine:gamepad,code:138"
+      }
+    },
+    {
+      "file": "${azahar}/config/config.ini",
+      "format": "ini",
+      "section": "Controls",
+      "always": true,
+      "stickClicks": true,
+      "freeKey": true,
+      "values": {
+        "hotkey_swap": "engine:gamepad,code:106",
+        "hotkey_cycle_layout": "engine:gamepad,code:107"
+      }
+    }
+  ]
+}

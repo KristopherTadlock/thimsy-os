@@ -1,0 +1,91 @@
+# Builds Thimsy OS and its installer in Docker, on any OS (README "Building
+# with Docker"):
+#
+#   docker compose run --rm build                              # scripts/build.sh
+#   docker compose run --rm build tests/run.sh all             # any other command
+#   docker compose run --rm build installer/tests/run-all.sh   # the installer's tests
+#   docker compose run --rm build bash                         # a shell
+#
+# The image is .devcontainer/Dockerfile, the same one VS Code's Dev Containers
+# use, and work/ is the same Docker volume, so downloads are shared.
+name: thimsy-os-nano
+services:
+  build:
+    build: .devcontainer
+    image: thimsy-os-nano-build
+    # The build loop-mounts the system image.
+    privileged: true
+    # On docker stop, time to unmount and detach its images before SIGKILL.
+    stop_grace_period: 3m
+    working_dir: /workspaces/thimsy-os
+    # Gives the files the command creates in the checkout to its owner.
+    entrypoint: ["bash", ".devcontainer/as-owner.sh"]
+    volumes:
+      - .:/workspaces/thimsy-os
+      # work/ holds tens of GB of downloads and disk images: on a Docker volume
+      # they stay on a Linux filesystem (fast, and loop mounts work) and out of
+      # the checkout. out/ stays in the checkout, so the .pac shows up there.
+      - work:/workspaces/thimsy-os/work
+      # Rust crates and Dart packages, kept between runs.
+      - cargo:/opt/cargo/registry
+      - pub:/root/.pub-cache
+    command: ["scripts/build.sh"]
+  # hakuX from source (tools/hakux/build.sh): docker compose run --rm hakux
+  hakux:
+    build: tools/hakux
+    image: thimsy-os-nano-hakux
+    # On SELinux hosts a confined container can't read the checkout; the
+    # build service, privileged, isn't confined either.
+    security_opt: ["label=disable"]
+    stop_grace_period: 1m
+    working_dir: /workspaces/thimsy-os
+    entrypoint: ["bash", ".devcontainer/as-owner.sh"]
+    volumes:
+      - .:/workspaces/thimsy-os
+      # Its sources and Gradle's cache go in work/hakux.
+      - work:/workspaces/thimsy-os/work
+    command: ["tools/hakux/build.sh"]
+  # Thimsy's MAME names wrapper core (tools/arcade-core-wrap/build.sh; a documented option the image
+  # does not ship, built by hand only): run
+  # tools/arcade-core-wrap/docker-build.sh from the host, which checks that no AOSP build runs (the
+  # container can't see one) and then runs this service. The hakuX image has the NDK; nothing is downloaded.
+  arcadewrap:
+    image: thimsy-os-nano-hakux
+    build: tools/hakux
+    security_opt: ["label=disable"]
+    working_dir: /workspaces/thimsy-os
+    entrypoint: ["bash", ".devcontainer/as-owner.sh"]
+    volumes:
+      - .:/workspaces/thimsy-os
+    command: ["tools/arcade-core-wrap/build.sh", "android"]
+  # Dolphin from source (tools/dolphin/build.sh): docker compose run --rm dolphin
+  dolphin:
+    build: tools/dolphin
+    image: thimsy-os-nano-dolphin
+    security_opt: ["label=disable"]
+    stop_grace_period: 1m
+    working_dir: /workspaces/thimsy-os
+    entrypoint: ["bash", ".devcontainer/as-owner.sh"]
+    volumes:
+      - .:/workspaces/thimsy-os
+      # Its sources, Gradle's cache and the native build go in work/dolphin.
+      - work:/workspaces/thimsy-os/work
+    command: ["tools/dolphin/build.sh"]
+  # YabaSanshiro 2 from source (tools/yabasanshiro2/build.sh): docker compose run --rm yabasanshiro2
+  yabasanshiro2:
+    build: tools/yabasanshiro2
+    image: thimsy-os-nano-yabasanshiro2
+    security_opt: ["label=disable"]
+    stop_grace_period: 1m
+    working_dir: /workspaces/thimsy-os
+    entrypoint: ["bash", ".devcontainer/as-owner.sh"]
+    volumes:
+      - .:/workspaces/thimsy-os
+      # Its sources, native build and Gradle's cache go in work/yabasanshiro2.
+      - work:/workspaces/thimsy-os/work
+    command: ["tools/yabasanshiro2/build.sh"]
+volumes:
+  work:
+    name: thimsy-os-nano-work
+  cargo:
+  pub:

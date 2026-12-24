@@ -1,0 +1,60 @@
+{
+  "id": "hakux",
+  "name": "hakuX",
+  "packages": [
+    "com.rfandango.haku_x"
+  ],
+  "note": "hakuX: save and load state are not available on a stock hakuX (its menu, Back, has all 10 slots). No fast forward, rewind or disc swap.",
+  "actions": {
+    "save_state": {
+      "driver": "none"
+    },
+    "load_state": {
+      "driver": "none"
+    },
+    "fast_forward": {
+      "driver": "none"
+    },
+    "rewind": {
+      "driver": "none"
+    },
+    "quit": {
+      "driver": "exit"
+    },
+    "disc_next": {
+      "driver": "none"
+    }
+  },
+  "provision": [
+    {
+      "file": "/data/data/com.rfandango.haku_x/files/controllers.json",
+      "format": "json_slots",
+      "mode": "onceIfDefault",
+      "always": true,
+      "mkdir": true,
+      "template": "{\"slots\": [{\"mode\": \"device\", \"key\": \"u:13295b2d080291d8e751f037f844c0226cd17f35\", \"name\": \"Thimsy Player 1\"}, {\"mode\": \"device\", \"key\": \"u:63a73400230e9f5a500c46059b938258c80a3140\", \"name\": \"Thimsy Player 2\"}, {\"mode\": \"device\", \"key\": \"u:ebaf89b91a42c95a85e2ae083dfe15080a16ed49\", \"name\": \"Thimsy Player 3\"}, {\"mode\": \"device\", \"key\": \"u:70f9eb3877ee4ad33378289473a93ebe27780933\", \"name\": \"Thimsy Player 4\"}]}\n",
+      "slots": [
+        {
+          "mode": "device",
+          "key": "u:13295b2d080291d8e751f037f844c0226cd17f35",
+          "name": "Thimsy Player 1"
+        },
+        {
+          "mode": "device",
+          "key": "u:63a73400230e9f5a500c46059b938258c80a3140",
+          "name": "Thimsy Player 2"
+        },
+        {
+          "mode": "device",
+          "key": "u:ebaf89b91a42c95a85e2ae083dfe15080a16ed49",
+          "name": "Thimsy Player 3"
+        },
+        {
+          "mode": "device",
+          "key": "u:70f9eb3877ee4ad33378289473a93ebe27780933",
+          "name": "Thimsy Player 4"
+        }
+      ]
+    }
+  ]
+}

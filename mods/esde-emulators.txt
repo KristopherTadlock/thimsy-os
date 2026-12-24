@@ -1,6 +1,6 @@
 # The emulator ES-DE launches each system's games with, where it isn't
 # ES-DE's own default: the "D - " core from retroarch-cores.txt, or the
-# standalone app Daijisho used. Labels are ES-DE's (es_systems.xml). The build
+# system's standalone app. Labels are ES-DE's (es_systems.xml). The build
 # fails if a label doesn't exist, needs a core that isn't shipped, or a
 # system's ES-DE default needs an unshipped core while a shipped one exists.
 #
@@ -9,18 +9,21 @@
 gb            SameBoy
 gbc           SameBoy
 sgb           SameBoy
-psx           PCSX ReARMed
+psx           Beetle PSX HW
 pcengine      Beetle PCE FAST
 pcenginecd    Beetle PCE FAST
 tg16          Beetle PCE FAST
 tg-cd         Beetle PCE FAST
-saturn        YabaSanshiro
-saturnjp      YabaSanshiro
+saturn        Beetle Saturn
+saturnjp      Beetle Saturn
 atarilynx     Beetle Lynx
 colecovision  Gearcoleco
 pico8         Fake-08
 
 # Standalone apps
+# n64 and n64dd keep M64Plus FZ here: ES-DE has no Joey64 entry (this file only names ES-DE's own labels).
+# Only the 1.2 base runs the ES-DE app; on the 1.4.4 build Nano's own systems list decides the N64
+# default, and that is Joey64. OWNER_DECISIONS_45.md joey64def-3.
 dreamcast     Flycast (Standalone)
 n64           M64Plus FZ (Standalone)
 n64dd         M64Plus FZ (Standalone)

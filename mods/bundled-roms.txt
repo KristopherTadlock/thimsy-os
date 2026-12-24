@@ -14,6 +14,8 @@
 #   folder  <system>
 #       Create an empty ROMs folder (for platforms without a pack-in game).
 #
+# base=nano or base=1.2 at the end of a line keeps it to that base.
+#
 # Every game ships with its license notice; GPL games also get a source link.
 # Only Anarch (3DS) has been confirmed to run on the device so far.
 
@@ -43,9 +45,12 @@ add  n3ds/Anarch.3dsx  url=https://github.com/blitzdoughnuts/AnarchDEVKIT/raw/0e
 folder  xbox
 
 # --- ScummVM: Beneath a Steel Sky (CD version 1.2), Revolution Software. Freeware; may be included in larger distributions with its readme.
-# 46-scummvm-game.sh installs the game into ScummVM's own storage, since ScummVM can't read /sdcard/ROMs without
-# the user granting access. This file is Daijisho's launcher for it (scummvm_id "sky").
-local  scummvm/Beneath a Steel Sky.dpt  license=https://www.scummvm.org/games/#games-sky
+# The .scummvm file holds the game's ScummVM ID ("sky"): ES-DE and Nano start ScummVM with it, and RetroArch's
+# ScummVM core opens it. On the 1.4.4 base the game's files ship in the folder beside it, which ScummVM and the core
+# both read (46-scummvm-game.sh adds it to ScummVM's game list by that path); on 1.2, 46-scummvm-game.sh installs
+# them in ScummVM's own storage instead.
+local  scummvm/Beneath a Steel Sky.scummvm  license=https://www.scummvm.org/games/#games-sky
+tree  scummvm/Beneath a Steel Sky/  url=https://downloads.scummvm.org/frs/extras/Beneath%20a%20Steel%20Sky/bass-cd-1.2.zip  sha256=53209b9400eab6fd7fa71518b2f357c8de75cfeaa5ba57024575ab79cc974593  member=bass-cd-1.2  license=https://www.scummvm.org/games/#games-sky  base=nano
 
 # --- NES (mesen): Lala the Magical, The Mojon Twins. CC BY-NC-SA 3.0.
 add  nes/Lala the Magical.nes  url=https://www.mojontwins.com/juegos/mojon-twins--lala-the-magical-(gnrom).nes  sha256=c76222d50efee0ac625a43d0c39ed91870342c02b2a64bd3923698de9551e0eb  license=https://www.mojontwins.com/licencia-mt/

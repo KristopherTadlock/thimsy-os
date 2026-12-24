@@ -1,0 +1,189 @@
+// RetroArch's menu combo following the hotkey combo (NanoHotkeys.cpp raComboSync, hotkey_combo_plan.md
+// D6), run on the host over real files, for tests/unit/test_ra_menu_combo.py. THIMSY_WORK names a
+// folder for RetroArch's configs and the lock.
+
+#include <gtest/gtest.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+
+#include <fstream>
+#include <sstream>
+#include <string>
+
+#include <cutils/properties.h>
+
+#include "NanoDeviceKeys.h"
+#include "NanoHotkeys.h"
+#include "NanoRaConfig.h"
+
+using namespace android;
+
+namespace {
+
+const char kCombo[] = "persist.gammaos.hotkeys.combo";
+const char kMarker[] = "persist.gammaos.hotkeys.ra_combo_moved";
+const char kL3R3[] = "BUTTON_THUMBL+BUTTON_THUMBR";
+const char kStartSelect[] = "BUTTON_START+BUTTON_SELECT";
+
+std::string slurp(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    std::ostringstream s;
+    s << f.rdbuf();
+    return s.str();
+}
+
+void spit(const std::string& path, const std::string& text) {
+    std::ofstream f(path, std::ios::binary);
+    f << text;
+}
+
+// A config as RetroArch writes it, with its menu combo v.
+std::string config(const std::string& v) {
+    return "audio_latency = \"64\"\ninput_menu_toggle_gamepad_combo = \"" + v + "\"\nvideo_smooth = \"false\"\n";
+}
+
+std::string marker() {
+    const auto it = testProperties().find(kMarker);
+    return it == testProperties().end() ? "" : it->second;
+}
+
+// A fresh start, with no setting set: RetroArch's default config (in def, with the shipped 2) and
+// the path of a card copy (in card, not there yet, nor what the launches pass).
+void setUp(std::string* def, std::string* card) {
+    testProperties().clear();
+    devkeys::testMap().stickClicks = true;
+    const char* work = getenv("THIMSY_WORK");
+    std::string tmpl = std::string(work && *work ? work : "/tmp") + "/ra-XXXXXX";
+    const char* d = mkdtemp(&tmpl[0]);
+    ASSERT_TRUE(d != nullptr);
+    const std::string root = d;
+    ASSERT_EQ(mkdir((root + "/def").c_str(), 0771), 0);
+    ASSERT_EQ(mkdir((root + "/card").c_str(), 0771), 0);
+    snprintf(nanora::kRaDefCfgDir, sizeof(nanora::kRaDefCfgDir), "%s/def", root.c_str());
+    snprintf(nanora::kRaConfigLock, sizeof(nanora::kRaConfigLock), "%s/lock", root.c_str());
+    *def = root + "/def/retroarch.cfg";
+    *card = root + "/card/retroarch.cfg";
+    spit(*def, config("2"));
+}
+
+}  // namespace
+
+TEST(RaMenuCombo, MovesToHoldStartAndBack) {
+    std::string def, card;
+    setUp(&def, &card);
+    nanohotkeys::raComboSync();   // Start + Select, the default: nothing to do
+    EXPECT_EQ(slurp(def), config("2"));
+    EXPECT_EQ(marker(), "");
+    testProperties()[kCombo] = kL3R3;
+    nanohotkeys::raComboSync();
+    EXPECT_EQ(slurp(def), config("7"));   // only that line changes
+    EXPECT_EQ(marker(), "1");
+    nanohotkeys::raComboSync();
+    EXPECT_EQ(slurp(def), config("7"));
+    testProperties()[kCombo] = kStartSelect;
+    nanohotkeys::raComboSync();
+    EXPECT_EQ(slurp(def), config("2"));
+    EXPECT_EQ(marker(), "0");
+}
+
+TEST(RaMenuCombo, UniversalHotkeysOffPutsItBack) {
+    std::string def, card;
+    setUp(&def, &card);
+    testProperties()[kCombo] = kL3R3;
+    nanohotkeys::raComboSync();
+    EXPECT_EQ(slurp(def), config("7"));
+    testProperties()["persist.gammaos.hotkeys.enable"] = "0";
+    nanohotkeys::provision("");   // before its Universal Hotkeys check
+    EXPECT_EQ(slurp(def), config("2"));
+    EXPECT_EQ(marker(), "0");
+    testProperties()["persist.gammaos.hotkeys.enable"] = "1";
+    nanohotkeys::provision("");
+    EXPECT_EQ(slurp(def), config("7"));
+}
+
+// Moving RetroArch's folder to the card copies its config, with Nano's 7 in it: that 7 is put back
+// too, and the same when it is moved back.
+TEST(RaMenuCombo, ACopyOfAMovedConfigIsPutBack) {
+    std::string def, card;
+    setUp(&def, &card);
+    testProperties()[kCombo] = kL3R3;
+    nanohotkeys::raComboSync();
+    ASSERT_EQ(slurp(def), config("7"));
+    spit(card, slurp(def));
+    testProperties()["test.ra_launch_config"] = card;
+    nanohotkeys::raComboSync();
+    EXPECT_EQ(slurp(def), config("7"));
+    EXPECT_EQ(slurp(card), config("7"));
+    EXPECT_EQ(marker(), "1");
+    testProperties()[kCombo] = kStartSelect;
+    nanohotkeys::raComboSync();
+    EXPECT_EQ(slurp(def), config("2"));
+    EXPECT_EQ(slurp(card), config("2"));
+    EXPECT_EQ(marker(), "0");
+    // Moved back: the card's config, with Nano's 7, becomes the default one again.
+    testProperties()[kCombo] = kL3R3;
+    nanohotkeys::raComboSync();
+    ASSERT_EQ(slurp(card), config("7"));
+    spit(def, slurp(card));
+    testProperties().erase("test.ra_launch_config");
+    testProperties()[kCombo] = kStartSelect;
+    nanohotkeys::raComboSync();
+    EXPECT_EQ(slurp(def), config("2"));
+    EXPECT_EQ(marker(), "0");
+}
+
+TEST(RaMenuCombo, TheUsersValuesStay) {
+    std::string def, card;
+    setUp(&def, &card);
+    spit(def, config("4"));
+    spit(card, config("2"));
+    testProperties()["test.ra_launch_config"] = card;
+    testProperties()[kCombo] = kL3R3;
+    nanohotkeys::raComboSync();
+    EXPECT_EQ(slurp(def), config("4"));
+    EXPECT_EQ(slurp(card), config("7"));
+    testProperties()[kCombo] = "NONE";
+    nanohotkeys::raComboSync();
+    EXPECT_EQ(slurp(def), config("4"));
+    EXPECT_EQ(slurp(card), config("2"));
+    // A 7 the user set while the marker is clear is theirs, with any combo.
+    spit(card, config("7"));
+    nanohotkeys::raComboSync();
+    EXPECT_EQ(slurp(card), config("7"));
+    spit(def, config("7"));
+    testProperties()[kCombo] = kL3R3;
+    nanohotkeys::raComboSync();
+    testProperties()[kCombo] = kStartSelect;
+    nanohotkeys::raComboSync();
+    EXPECT_EQ(slurp(def), config("7"));
+    EXPECT_EQ(slurp(card), config("7"));
+    EXPECT_EQ(marker(), "0");
+}
+
+TEST(RaMenuCombo, NotWhileRetroArchRuns) {
+    std::string def, card;
+    setUp(&def, &card);
+    testProperties()[kCombo] = kL3R3;
+    nanohotkeys::provision("com.retroarch.aarch64");   // the app running now
+    EXPECT_EQ(slurp(def), config("2"));
+    EXPECT_EQ(marker(), "");
+    nanohotkeys::provision("");
+    EXPECT_EQ(slurp(def), config("7"));
+}
+
+// A device without stick clicks ("stick_clicks": false): a stored L3 + R3 is Start + Select there, as
+// devkeys::hotkeyCombo() and PhoneWindowManager resolve it, so RetroArch's menu stays on L3 + R3.
+TEST(RaMenuCombo, NoStickClicksKeepsItWhereRetroArchShipsIt) {
+    std::string def, card;
+    setUp(&def, &card);
+    devkeys::testMap().stickClicks = false;
+    testProperties()[kCombo] = kL3R3;
+    nanohotkeys::raComboSync();
+    EXPECT_EQ(slurp(def), config("2"));
+    EXPECT_EQ(marker(), "");
+    devkeys::testMap().stickClicks = true;
+    nanohotkeys::raComboSync();
+    EXPECT_EQ(slurp(def), config("7"));
+}

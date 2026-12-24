@@ -1,0 +1,78 @@
+<?xml version="1.0"?>
+<mame build="0.289 (mame0289)" debug="no" mameconfig="10">
+	<machine name="sf2" sourcefile="capcom/cps1.cpp">
+		<description>Street Fighter II</description>
+		<input players="2" coins="2" service="yes">
+			<control type="joy" player="1" buttons="6" ways="8"/>
+			<control type="joy" player="2" buttons="6" ways="8"/>
+		</input>
+	</machine>
+	<machine name="sf2ua" sourcefile="capcom/cps1.cpp" cloneof="sf2" romof="sf2">
+		<description>Street Fighter II (clone)</description>
+		<input players="2" coins="2">
+			<control type="joy" player="1" buttons="6" ways="8"/>
+			<control type="joy" player="2" buttons="6" ways="8"/>
+		</input>
+	</machine>
+	<machine name="sf2odd" sourcefile="capcom/cps1.cpp" cloneof="sf2" romof="sf2">
+		<description>A clone with three buttons</description>
+		<input players="2" coins="2">
+			<control type="joy" player="1" buttons="3" ways="8"/>
+		</input>
+	</machine>
+	<machine name="neogeo" sourcefile="snk/neogeo.cpp" isbios="yes">
+		<description>Neo Geo BIOS</description>
+		<input players="2" coins="4"><control type="joy" player="1" buttons="4" ways="8"/></input>
+	</machine>
+	<machine name="kof98" sourcefile="snk/neogeo.cpp" romof="neogeo">
+		<description>King of Fighters 98</description>
+		<input players="2" coins="2"><control type="joy" player="1" buttons="4" ways="8"/></input>
+	</machine>
+	<machine name="samsho2" sourcefile="snk/neogeo.cpp" romof="neogeo">
+		<description>Samurai Shodown II</description>
+		<input players="2" coins="2"><control type="joy" player="1" buttons="4" ways="8"/></input>
+	</machine>
+	<machine name="arkanoid" sourcefile="taito/arkanoid.cpp">
+		<description>Arkanoid</description>
+		<input players="2" coins="2"><control type="dial" player="1" buttons="1"/></input>
+	</machine>
+	<machine name="outrun" sourcefile="sega/segaorun.cpp">
+		<description>Out Run</description>
+		<input players="1" coins="2"><control type="paddle" buttons="1"/><control type="pedal"/></input>
+	</machine>
+	<machine name="robotron" sourcefile="williams/williams.cpp">
+		<description>Robotron</description>
+		<input players="1" coins="3"><control type="doublejoy" ways="8" ways2="8"/></input>
+	</machine>
+	<machine name="puckman" sourcefile="pacman/pacman.cpp">
+		<description>Puck Man</description>
+		<input players="2" coins="2"><control type="joy" player="1" ways="4"/></input>
+	</machine>
+	<machine name="pacman" sourcefile="pacman/pacman.cpp" cloneof="puckman" romof="puckman">
+		<description>Pac-Man</description>
+		<input players="2" coins="2"><control type="joy" player="1" ways="4"/></input>
+	</machine>
+	<machine name="mjgame" sourcefile="misc/mjgame.cpp">
+		<description>A mahjong game</description>
+		<input players="1" coins="1"><control type="mahjong" buttons="26"/></input>
+	</machine>
+	<machine name="filtered" sourcefile="misc/notarcade.cpp">
+		<description>Not in arcade.flt</description>
+		<input players="1" coins="1"><control type="joy" buttons="2" ways="8"/></input>
+	</machine>
+	<machine name="dropped" sourcefile="misc/mjgame.cpp">
+		<description>Dropped by a -set line</description>
+		<input players="1" coins="1"><control type="joy" buttons="2" ways="8"/></input>
+	</machine>
+	<machine name="nocoin" sourcefile="misc/mjgame.cpp">
+		<description>No coin slot</description>
+		<input players="1"><control type="joy" buttons="2" ways="8"/></input>
+	</machine>
+	<machine name="fruit" sourcefile="misc/mjgame.cpp" ismechanical="yes">
+		<description>Mechanical</description>
+		<input players="1" coins="1"><control type="gambling" buttons="5"/></input>
+	</machine>
+	<machine name="z80" sourcefile="devices/cpu/z80.cpp" isdevice="yes" runnable="no">
+		<description>A device</description>
+	</machine>
+</mame>

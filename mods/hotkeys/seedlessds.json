@@ -1,0 +1,61 @@
+{
+  "id": "seedlessds",
+  "name": "SeedlessDS",
+  "packages": ["com.seedlessds.app"],
+  "note": "Save and load use SeedlessDS's quick save slot. It has no rewind.",
+  "actions": {
+    "save_state": {"driver": "key", "key": "F2"},
+    "load_state": {"driver": "key", "key": "F4"},
+    "fast_forward": {"driver": "key_toggle", "key": "F6"},
+    "rewind": {"driver": "none"},
+    "quit": {"driver": "exit"},
+    "disc_next": {"driver": "none"}
+  },
+  "provision": [
+    {
+      "file": "/data/data/com.seedlessds.app/shared_prefs/keymap.xml",
+      "format": "xml_prefs",
+      "type": "int",
+      "mode": "add",
+      "mkdir": true,
+      "template": "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    <int name=\"_KeyMapVer\" value=\"2\" />\n</map>\n",
+      "unique": ["s_", "k_"],
+      "values": {
+        "s_1": "136",
+        "s_2": "132",
+        "s_3": "134"
+      }
+    },
+    {
+      "file": "/data/data/com.seedlessds.app/shared_prefs/seedless_config.xml",
+      "format": "xml_prefs",
+      "type": "boolean",
+      "mode": "ifUnset",
+      "mkdir": true,
+      "template": "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n</map>\n",
+      "values": {
+        "_DsKeepRatio": "true",
+        "_DsSameSize": "false"
+      }
+    },
+    {
+      "file": "/data/data/com.seedlessds.app/shared_prefs/seedless_config.xml",
+      "format": "xml_prefs",
+      "type": "int",
+      "mode": "ifUnset",
+      "values": {
+        "_ExtDisplayDelay": "0"
+      }
+    },
+    {
+      "file": "/data/data/com.seedlessds.app/shared_prefs/seedless_config.xml",
+      "format": "xml_prefs",
+      "type": "boolean",
+      "mode": "ifUnset",
+      "always": true,
+      "values": {
+        "_AnalogTriggers": "true"
+      }
+    }
+  ]
+}

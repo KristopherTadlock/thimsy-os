@@ -1,0 +1,20 @@
+// Gradle init script for tools/dolphin/build.sh. It changes Dolphin's build
+// settings from outside, so Dolphin's own build files stay as upstream has them:
+// - arm64-v8a only (Dolphin builds arm64-v8a and x86_64);
+// - at most THIMSY_JOBS compile jobs and THIMSY_LINK_JOBS link jobs in the
+//   native build (ninja runs one per CPU otherwise, which can run Docker out
+//   of memory).
+allprojects {
+    pluginManager.withPlugin("com.android.application") {
+        androidComponents.finalizeDsl { android ->
+            android.defaultConfig.ndk.abiFilters.retainAll(["arm64-v8a"])
+            def jobs = System.getenv("THIMSY_JOBS") ?: "12"
+            def link = System.getenv("THIMSY_LINK_JOBS") ?: "2"
+            android.defaultConfig.externalNativeBuild.cmake.arguments.addAll([
+                "-DCMAKE_JOB_POOLS=thimsy_compile=${jobs};thimsy_link=${link}".toString(),
+                "-DCMAKE_JOB_POOL_COMPILE=thimsy_compile",
+                "-DCMAKE_JOB_POOL_LINK=thimsy_link",
+            ])
+        }
+    }
+}

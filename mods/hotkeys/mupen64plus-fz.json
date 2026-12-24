@@ -1,0 +1,120 @@
+{
+  "id": "mupen64plus-fz",
+  "name": "M64Plus FZ",
+  "packages": [
+    "org.mupen64plusae.v3.fzurita"
+  ],
+  "note": "Uses the \"Thimsy\" controller profile: the default profile plus the hotkeys. A profile you picked yourself has none. Not while its in-game menu is open.",
+  "actions": {
+    "save_state": {
+      "driver": "key",
+      "key": "F2"
+    },
+    "load_state": {
+      "driver": "key",
+      "key": "F4",
+      "repeat": 10
+    },
+    "fast_forward": {
+      "driver": "key_hold",
+      "key": "F6"
+    },
+    "rewind": {
+      "driver": "none"
+    },
+    "quit": {
+      "driver": "exit"
+    },
+    "disc_next": {
+      "driver": "none"
+    }
+  },
+  "provision": [
+    {
+      "file": "/data/data/org.mupen64plusae.v3.fzurita/files/Profiles/controller.cfg",
+      "format": "ini",
+      "assign": "=",
+      "section": "Thimsy",
+      "mode": "add",
+      "template": "[Thimsy]\n",
+      "mkdir": 2,
+      "values": {
+        "map": "0:22,0:-31,1:21,1:-32,2:20,2:-33,3:19,3:-34,4:107,4:108,4:66,5:104,5:106,5:-35,5:-47,5:-37,5:40,6:99,6:42,7:96,7:41,8:-23,8:43,9:-24,9:38,10:-29,10:39,11:-30,11:37,12:103,12:44,13:102,13:55,16:-1,16:32,17:-2,17:29,18:-3,18:47,19:-4,19:51,32:97,32:100,32:111,21:132,22:134,26:136,",
+        "deadzone": 0,
+        "sensitivity_x": 100,
+        "sensitivity_y": 100
+      }
+    },
+    {
+      "file": "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/org.mupen64plusae.v3.fzurita_preferences.xml",
+      "format": "xml_prefs",
+      "type": "string",
+      "mode": "ifUnset",
+      "requires": {
+        "file": "/data/data/org.mupen64plusae.v3.fzurita/files/Profiles/controller.cfg",
+        "line": "[Thimsy]"
+      },
+      "mkdir": true,
+      "template": "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n</map>\n",
+      "values": {
+        "controllerProfile1": "Thimsy"
+      }
+    },
+    {
+      "file": "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/org.mupen64plusae.v3.fzurita_preferences.xml",
+      "format": "xml_prefs",
+      "type": "string",
+      "mode": "onceIfDefault",
+      "always": true,
+      "mkdir": true,
+      "template": "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n</map>\n",
+      "defaults": {
+        "playerMap": [
+          ""
+        ],
+        "controllerProfile2": [
+          ""
+        ],
+        "controllerProfile3": [
+          ""
+        ],
+        "controllerProfile4": [
+          ""
+        ]
+      },
+      "values": {
+        "playerMap": "1$13295b2d080291d8e751f037f844c0226cd17f35,1$a718a782d34bc767f4689c232d64d527998ea7fd,2$63a73400230e9f5a500c46059b938258c80a3140,3$ebaf89b91a42c95a85e2ae083dfe15080a16ed49,4$70f9eb3877ee4ad33378289473a93ebe27780933,",
+        "controllerProfile2": "Thimsy",
+        "controllerProfile3": "Thimsy",
+        "controllerProfile4": "Thimsy"
+      }
+    },
+    {
+      "file": "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/org.mupen64plusae.v3.fzurita_preferences.xml",
+      "format": "xml_prefs",
+      "type": "string",
+      "mode": "once",
+      "always": true,
+      "requires": {
+        "file": "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/org.mupen64plusae.v3.fzurita_preferences.xml",
+        "line": "<string name=\"playerMap\">1$13295b2d080291d8e751f037f844c0226cd17f35,2$63a73400230e9f5a500c46059b938258c80a3140,3$ebaf89b91a42c95a85e2ae083dfe15080a16ed49,4$70f9eb3877ee4ad33378289473a93ebe27780933,</string>"
+      },
+      "values": {
+        "playerMap": "1$13295b2d080291d8e751f037f844c0226cd17f35,1$a718a782d34bc767f4689c232d64d527998ea7fd,2$63a73400230e9f5a500c46059b938258c80a3140,3$ebaf89b91a42c95a85e2ae083dfe15080a16ed49,4$70f9eb3877ee4ad33378289473a93ebe27780933,"
+      }
+    },
+    {
+      "file": "/data/data/org.mupen64plusae.v3.fzurita/shared_prefs/org.mupen64plusae.v3.fzurita_preferences.xml",
+      "format": "xml_prefs",
+      "type": "boolean",
+      "mode": "onceIfDefault",
+      "always": true,
+      "defaults": {
+        "inputShareController": []
+      },
+      "values": {
+        "inputShareController": "false"
+      }
+    }
+  ]
+}

@@ -1,0 +1,91 @@
+# Brave's first launch, answered before it happens (mods/16-brave-first-run.sh puts this in setup.sh).
+# Only a Brave that has never run gets it: once Brave has written its settings or its Local State,
+# nothing here runs, so a used profile, its bookmarks and a permission the user allowed later stay.
+# Brave 1.99 is Chromium based; the key names come from a used 1.99.55 profile and brave-core's
+# OnboardingPrefManager. Not tried on a device yet (TODO.md, "Brave's first launch").
+#
+# Analytics: Brave's own P3A and stats pings are set in Local State, which this hook does not write
+# (a partial Local State could not be checked for merging). They stay at Brave's defaults; the user
+# can switch them off in Brave Settings > Privacy and security. Only Chromium's usage and crash
+# reports are answered off here.
+#
+# What is turned off:
+#   first_run_flow, onboarding, onboarding_v2, p3a_onboarding   the welcome pages and the analytics (P3A) notice, marked seen (P3A itself unchanged)
+#   p3a_crash_reporting_message_shown                           the crash-report notice
+#   Chrome.Privacy.UsageAndCrashReportingPermittedByUser=false  no usage or crash reports (no consent file made either)
+#   one_time_notification, dormant_users_notification           Brave's own reminder notifications
+#   brave_stats_notification=false, should_show_search_widget_promo=false
+#   rate=true and the far-off dates                             the "rate Brave" and Rewards promos (year 2100)
+#   displayed_data_reduction_infobar_promo                      the data-saving promo
+# The notification permission is revoked and fixed, so Android's dialog never shows; the user can
+# still allow it in Android Settings > Apps > Brave > Notifications. Default browser: setup already
+# makes Brave the browser role holder (mods/15-update-apps.sh). Safe Browsing, HTTPS upgrades and
+# Shields are not touched.
+brave_site_defaults() {
+    # Sites asking for notifications, location, microphone or camera are blocked without a dialog;
+    # the user can allow a site later in Brave's site settings (2 is block, 1 allow, 3 ask).
+    # Kept apart from the rest so it can be dropped alone.
+    local dir=/data/data/com.brave.browser/app_chrome/Default
+    [ -e "$dir/Preferences" ] && return 0
+    # Remember which folders are ours, so only those are re-owned below.
+    [ -d "$dir" ] || made_chrome_dir=1
+    mkdir -p "$dir" || return 1
+    made_prefs=1
+    cat >"$dir/Preferences" <<'PREFS'
+{"profile":{"default_content_setting_values":{"geolocation":2,"media_stream_camera":2,"media_stream_mic":2,"notifications":2}}}
+PREFS
+}
+
+brave_first_run() {
+    local app=/data/data/com.brave.browser u g
+    made_prefs=0 made_chrome_dir=0
+    [ -d "$app" ] || return 0
+    [ -e "$app/shared_prefs/com.brave.browser_preferences.xml" ] && return 0
+    [ -e "$app/app_chrome/Local State" ] && return 0
+    u=$(stat -c %u "$app") && g=$(stat -c %g "$app") || return 1
+    echo "Answering Brave's first-run questions."
+    mkdir -p "$app/shared_prefs" || return 1
+    cat >"$app/shared_prefs/com.brave.browser_preferences.xml" <<'PREFS'
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <boolean name="first_run_flow" value="true" />
+    <boolean name="onboarding" value="true" />
+    <boolean name="onboarding_v2" value="true" />
+    <boolean name="p3a_onboarding" value="true" />
+    <boolean name="p3a_crash_reporting_message_shown" value="true" />
+    <boolean name="one_time_notification" value="true" />
+    <boolean name="dormant_users_notification" value="true" />
+    <boolean name="brave_stats_notification" value="false" />
+    <boolean name="should_show_search_widget_promo" value="false" />
+    <boolean name="displayed_data_reduction_infobar_promo" value="true" />
+    <boolean name="rate" value="true" />
+    <boolean name="Chrome.Privacy.UsageAndCrashReportingPermittedByUser" value="false" />
+    <long name="next_rate_date" value="4102444800000" />
+    <long name="next_rewards_onboarding_modal_date" value="4102444800000" />
+    <long name="rewards_onboarding_icon_timing" value="4102444800000" />
+</map>
+PREFS
+    brave_site_defaults
+    # Brave's own owner, as an app's files need. Only what this hook made is touched: a half-made
+    # profile folder that already existed keeps its owner and modes.
+    chown "$u:$g" "$app/shared_prefs" "$app/shared_prefs/com.brave.browser_preferences.xml" 2>/dev/null
+    chmod 771 "$app/shared_prefs"
+    chmod 660 "$app/shared_prefs/com.brave.browser_preferences.xml"
+    if [ "$made_prefs" = 1 ]; then
+        chown "$u:$g" "$app/app_chrome/Default/Preferences" 2>/dev/null
+        chmod 600 "$app/app_chrome/Default/Preferences"
+        if [ "$made_chrome_dir" = 1 ]; then
+            chown "$u:$g" "$app/app_chrome" "$app/app_chrome/Default" 2>/dev/null
+            chmod 700 "$app/app_chrome" "$app/app_chrome/Default"
+        fi
+    fi
+    restorecon -R "$app/shared_prefs" "$app/app_chrome" 2>/dev/null
+    # No system notification dialog. A failure (an Android without the permission) is not fatal.
+    pm revoke com.brave.browser android.permission.POST_NOTIFICATIONS 2>/dev/null
+    pm set-permission-flags com.brave.browser android.permission.POST_NOTIFICATIONS user-fixed 2>/dev/null
+    return 0
+}
+
+post_brave() {
+    brave_first_run
+}

@@ -1,0 +1,14 @@
+{
+  "id": "drastic",
+  "name": "DraStic",
+  "packages": ["com.dsemu.drastic"],
+  "note": "DraStic is not included. If you install it, set Quick Save, Quick Load and Fast Forward in DraStic's controls.",
+  "actions": {
+    "save_state": {"driver": "none"},
+    "load_state": {"driver": "none"},
+    "fast_forward": {"driver": "none"},
+    "rewind": {"driver": "none"},
+    "quit": {"driver": "exit"},
+    "disc_next": {"driver": "none"}
+  }
+}

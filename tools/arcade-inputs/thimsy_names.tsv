@@ -1,0 +1,126 @@
+# Thimsy's own button names for popular arcade games that no source Thimsy may ship names
+# (arcade_controls_plan.md §15.6; the owner's answer A, 2026-12-02). Written by the Thimsy project
+# from general knowledge of how each game plays, under the project's licence (Apache-2.0). Never
+# copied from controls.ini, controls.xml, controls.dat, colors.ini, ArcadeDB, LaunchBox, Batocera or
+# any other list without a licence to ship (decision D6). Each name is a term of the translated
+# vocabulary (merge.py terms takes every name here; uiStrings() and the 21 translation files hold it).
+#
+# One line per parent set: set, buttons, names, check (tab-separated). names are game buttons 1..N
+# in libretro MAME's (MAME 0.289's) numbering, "|"-separated, "" for a button the game leaves unused.
+# merge.py writes them, with "names=thimsy" in the line's extras, into a core's table for the set and
+# its clones only where that core names none of the set's buttons and its table has the same N with
+# known positions; and in the core's own numbering:
+#   mamearcade      as written (MAME's numbering)
+#   fbneo           neogeo (A-D) or one button as written; otherwise reordered by where FinalBurn Neo
+#                   reads each button, tied to MAME's ports (button_order.py), or not at all
+#   mame2003_plus   the same, from MAME 2003-Plus's own drivers' ports (mame078_ports.py)
+# check says how the order in MAME was settled:
+#   neogeo    the Neo Geo's A B C D, buttons 1-4 in every core
+#   one       a single button
+#   comment   MAME's driver says what the button does in a comment beside it, in the set's own
+#             INPUT_PORTS block (not a neighbouring game's in the same file)
+#   game      how the game plays: a two-button action game's attack / shot is MAME's button 1 and
+#             its jump / bomb button 2, as the cores number such games; to be checked by playing
+#             (TODO.md, test 44). Where a MAME driver of the same maker and board names the
+#             buttons (Technos's renegade.cpp: Left Attack / Jump / Right Attack), a game of that
+#             lineage follows it (ddragon2). Double Dragon 1 is left out: which of its buttons
+#             punches and which kicks is not certain
+#columns	set	buttons	names	check
+1942	2	Shoot|Loop	game
+1943	2	Shoot|Special	game
+aof	4	Punch|Kick|Strong Attack|Taunt	neogeo
+aof2	4	Punch|Kick|Strong Attack|Taunt	neogeo
+arkanoid	1	Shoot	one
+batsugun	3	Shoot|Bomb|	game
+blktiger	2	Attack|Jump	game
+bombjack	1	Jump	one
+btime	1	Pepper	one
+bublbobl	2	Shoot|Jump	game
+captaven	2	Attack|Jump	game
+centiped	1	Shoot	one
+cninja	2	Attack|Jump	game
+commando	2	Shoot|Grenade	game
+contra	2	Shoot|Jump	game
+ddonpach	3	Shoot|Bomb|	game
+ddragon2	3	Attack Left|Jump|Attack Right	game
+ddragon3	3	Punch|Jump|Kick	comment
+digdug	1	Attack	one
+dkong	1	Jump	one
+dkongjr	1	Jump	one
+dogyuun	3	Shoot|Bomb|	game
+donpachi	3	Shoot|Bomb|	game
+elevator	2	Shoot|Jump	game
+fatfursp	4	Light Punch|Light Kick|Heavy Punch|Heavy Kick	neogeo
+fatfury2	4	Light Punch|Light Kick|Heavy Punch|Heavy Kick	neogeo
+galaga	1	Shoot	one
+galaxian	1	Shoot	one
+garou	4	Light Punch|Light Kick|Heavy Punch|Heavy Kick	neogeo
+gaunt2	2	Shoot|Magic	game
+gauntlet	2	Shoot|Magic	game
+gng	2	Attack|Jump	game
+goldnaxe	3	Attack|Jump|Magic	game
+gunbird	3	Shoot|Bomb|	game
+gyruss	1	Shoot	one
+invaders	1	Shoot	one
+joust	1	Flap	one
+kof2000	4	Light Punch|Light Kick|Heavy Punch|Heavy Kick	neogeo
+kof2001	4	Light Punch|Light Kick|Heavy Punch|Heavy Kick	neogeo
+kof2002	4	Light Punch|Light Kick|Heavy Punch|Heavy Kick	neogeo
+kof2003	4	Light Punch|Light Kick|Heavy Punch|Heavy Kick	neogeo
+kof94	4	Light Punch|Light Kick|Heavy Punch|Heavy Kick	neogeo
+kof95	4	Light Punch|Light Kick|Heavy Punch|Heavy Kick	neogeo
+kof96	4	Light Punch|Light Kick|Heavy Punch|Heavy Kick	neogeo
+kof97	4	Light Punch|Light Kick|Heavy Punch|Heavy Kick	neogeo
+kof98	4	Light Punch|Light Kick|Heavy Punch|Heavy Kick	neogeo
+kof99	4	Light Punch|Light Kick|Heavy Punch|Heavy Kick	neogeo
+lastblad	4	Light Slash|Heavy Slash|Kick|Deflect	neogeo
+lastbld2	4	Light Slash|Heavy Slash|Kick|Deflect	neogeo
+lwings	2	Shoot|Bomb	game
+mario	1	Jump	one
+milliped	1	Shoot	one
+mrdo	1	Throw	one
+mslug	4	Shoot|Jump|Grenade|	neogeo
+mslug2	4	Shoot|Jump|Grenade|	neogeo
+mslug3	4	Shoot|Jump|Grenade|	neogeo
+mslug4	4	Shoot|Jump|Grenade|	neogeo
+mslug5	4	Shoot|Jump|Grenade|	neogeo
+mslugx	4	Shoot|Jump|Grenade|	neogeo
+nemesis	3	Power-Up|Missile|Shoot	comment
+pooyan	1	Shoot	one
+popeye	1	Punch	one
+raiden	2	Shoot|Bomb	game
+raiden2	2	Shoot|Bomb	game
+rallyx	1	Smoke	one
+rampage	2	Punch|Jump	game
+rastan	2	Attack|Jump	game
+rbisland	2	Shoot|Jump	game
+rtype	4	Shoot|Force||	game
+rtype2	4	Shoot|Force||	game
+s1945	3	Shoot|Bomb|	game
+s1945ii	2	Shoot|Bomb	game
+samsh5sp	4	Light Slash|Medium Slash|Heavy Slash|Kick	neogeo
+samsho	4	Light Slash|Medium Slash|Light Kick|Medium Kick	neogeo
+samsho2	4	Light Slash|Medium Slash|Light Kick|Medium Kick	neogeo
+samsho3	4	Light Slash|Medium Slash|Heavy Slash|Kick	neogeo
+samsho4	4	Light Slash|Medium Slash|Heavy Slash|Kick	neogeo
+samsho5	4	Light Slash|Medium Slash|Heavy Slash|Kick	neogeo
+scobra	2	Shoot|Bomb	game
+scramble	2	Shoot|Bomb	game
+shinobi	3	Attack|Jump|Magic	game
+simpsons	2	Attack|Jump	game
+snowbros	3	Shoot|Jump|	game
+sonicwi	2	Shoot|Bomb	game
+ssriders	2	Shoot|Jump	game
+svc	4	Light Punch|Light Kick|Heavy Punch|Heavy Kick	neogeo
+tigerh	2	Shoot|Bomb	game
+tigeroad	2	Attack|Jump	game
+timeplt	1	Shoot	one
+tmnt	2	Attack|Jump	game
+tmnt2	2	Attack|Jump	game
+tnzs	2	Shoot|Jump	game
+truxton	2	Shoot|Bomb	game
+twincobr	2	Shoot|Bomb	game
+vendetta	2	Attack|Jump	game
+wboy	2	Attack|Jump	game
+xmen	3	Attack|Jump|Special	game
+zaxxon	1	Shoot	one

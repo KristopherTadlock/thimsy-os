@@ -1,0 +1,13 @@
+# The scripts run in Linux (see .devcontainer and compose.yaml), so keep LF
+# line endings even in Windows checkouts.
+* text=auto eol=lf
+*.png binary
+*.webp binary
+*.ico binary
+*.zip binary
+# Third-party license texts stay byte for byte as published.
+mods/rom-licenses/** -text
+mods/buttonmap-arcade/LICENSE.fbneo.txt -text
+# The Thimsy patch is applied to AOSP files, some with CRLF lines
+# (LineageParts GamepadTestFragment.java): keep its bytes as they are.
+patches/thimsy/0001-thimsy.patch -text

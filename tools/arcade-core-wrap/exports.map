@@ -1,0 +1,7 @@
+# Only libretro's functions leave the wrapper (build.sh checks the list).
+{
+  global:
+    retro_*;
+  local:
+    *;
+};

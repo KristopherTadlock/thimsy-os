@@ -5,8 +5,8 @@
 
 OUT_DIR gets ES-DE/settings/es_settings.xml, ES-DE/gamelists/<system>/
 gamelist.xml for every system with a pack-in game or an emulator from
-EMULATORS_TXT, and ROMs/scummvm/<game>.scummvm for each Daijisho ScummVM
-template (.dpt) in the ROM pack. Fails if an emulator label isn't one of the
+EMULATORS_TXT (keeping the details of the games in the ROM pack's own game
+lists). Fails if an emulator label isn't one of the
 system's ES-DE commands or names a RetroArch core CORES_TXT doesn't ship, and
 if a system's ES-DE default needs a core that isn't shipped while another
 command's core is.
@@ -20,6 +20,7 @@ import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
 ROMS = "sdcard/ROMs/"
+GAMELISTS = "sdcard/ES-DE/gamelists/"
 SETTINGS = [
     ("string", "ROMDirectory", "/storage/emulated/0/ROMs"),
     ("bool", "InputTouchOverlay", "false"),
@@ -79,8 +80,8 @@ def game_name(filename):
 
 
 def scan_roms(roms_tar, systems):
-    """Returns {system: [(path, name, folderlink)]} and the ScummVM templates."""
-    games, templates = {}, {}
+    """Returns {system: [(path, name, folderlink)]}."""
+    games = {}
     with tarfile.open(roms_tar) as tar:
         for m in tar:
             if not m.name.startswith(ROMS):
@@ -90,27 +91,40 @@ def scan_roms(roms_tar, systems):
                 continue
             system, rel = parts[0], "/".join(parts[1:])
             extensions = systems[parts[0]].findtext("extension").split()
-            if m.isfile() and rel.endswith(".dpt"):
-                ids = re.findall(r"^\[scummvm_id\]\s*(\S+)", tar.extractfile(m).read().decode(), re.M)
-                templates[game_name(rel)] = ids[0]
-            elif m.isfile() and len(parts) == 2 and os.path.splitext(rel)[1] in extensions:
+            if m.isfile() and len(parts) == 2 and os.path.splitext(rel)[1] in extensions:
                 games.setdefault(system, []).append((f"./{rel}", game_name(rel), None))
             elif m.isfile() and len(parts) == 3 and parts[2] == "EBOOT.PBP":
                 # A PSP game folder: launch its EBOOT.PBP straight from the list.
                 games.setdefault(system, []).append((f"./{parts[1]}", parts[1], parts[2]))
-    return games, templates
+    return games
 
 
-def write_gamelist(path, label, entries):
+def pack_details(roms_tar):
+    """Returns {(system, path): {tag: text}} from the game lists in the ROM pack."""
+    details = {}
+    with tarfile.open(roms_tar) as tar:
+        for m in tar:
+            if not (m.isfile() and m.name.startswith(GAMELISTS) and m.name.endswith("/gamelist.xml")):
+                continue
+            system = m.name[len(GAMELISTS):].split("/")[0]
+            for game in ET.fromstring(tar.extractfile(m).read()).iter("game"):
+                details[(system, game.findtext("path"))] = {c.tag: c.text for c in game if c.tag != "path"}
+    return details
+
+
+def write_gamelist(path, label, entries, details):
     lines = ['<?xml version="1.0"?>']
     if label:
         lines += ["<alternativeEmulator>", f"\t<label>{escape(label)}</label>", "</alternativeEmulator>"]
     lines.append("<gameList>")
     for rel, name, link in sorted(entries):
         tag = "folder" if link else "game"
+        extra = dict(details.get(f"{rel}/{link}" if link else rel, {}))
+        name = extra.pop("name", None) or name
         lines += [f"\t<{tag}>", f"\t\t<path>{escape(rel)}</path>", f"\t\t<name>{escape(name)}</name>"]
         if link:
             lines.append(f"\t\t<folderlink>{escape(link)}</folderlink>")
+        lines += [f"\t\t<{key}>{escape(text)}</{key}>" for key, text in extra.items() if text]
         lines.append(f"\t</{tag}>")
     lines.append("</gameList>")
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -127,23 +141,18 @@ def main():
         folders = {m.name[len(ROMS):].split("/")[0] for m in tar if m.name.startswith(ROMS) and m.isdir()}
     check_emulators(systems, emulators, cores, folders)
 
-    games, templates = scan_roms(roms_tar, systems)
-    for name in templates:
-        games.setdefault("scummvm", []).append((f"./{name}.scummvm", name, None))
+    games = scan_roms(roms_tar, systems)
+    details = pack_details(roms_tar)
     for system in sorted(set(games) | set(emulators)):
-        write_gamelist(f"{out}/ES-DE/gamelists/{system}/gamelist.xml", emulators.get(system), games.get(system, []))
-    for name, scummvm_id in templates.items():
-        os.makedirs(f"{out}/ROMs/scummvm", exist_ok=True)
-        with open(f"{out}/ROMs/scummvm/{name}.scummvm", "w") as f:
-            f.write(scummvm_id + "\n")
+        write_gamelist(f"{out}/ES-DE/gamelists/{system}/gamelist.xml", emulators.get(system), games.get(system, []),
+                       {path: d for (sys_name, path), d in details.items() if sys_name == system})
 
     os.makedirs(f"{out}/ES-DE/settings", exist_ok=True)
     with open(f"{out}/ES-DE/settings/es_settings.xml", "w") as f:
         f.write('<?xml version="1.0"?>\n')
         for kind, name, value in SETTINGS:
             f.write(f'<{kind} name="{name}" value="{value}" />\n')
-    print(f"ES-DE: {sum(map(len, games.values()))} games, {len(emulators)} default emulators, "
-          f"{len(templates)} ScummVM games")
+    print(f"ES-DE: {sum(map(len, games.values()))} games, {len(emulators)} default emulators")
 
 
 if __name__ == "__main__":

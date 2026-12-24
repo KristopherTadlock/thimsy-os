@@ -1,0 +1,81 @@
+{
+  "id": "armsx2",
+  "name": "ARMSX2",
+  "packages": [
+    "com.armsx2"
+  ],
+  "note": "Quit saves the game's state, then closes ARMSX2.",
+  "actions": {
+    "save_state": {
+      "driver": "key",
+      "key": "F2"
+    },
+    "load_state": {
+      "driver": "key",
+      "key": "F4"
+    },
+    "fast_forward": {
+      "driver": "key_toggle",
+      "key": "F6"
+    },
+    "rewind": {
+      "driver": "none"
+    },
+    "quit": {
+      "driver": "key",
+      "key": "F8",
+      "then": "exit",
+      "timeout_ms": 5000
+    },
+    "disc_next": {
+      "driver": "none"
+    }
+  },
+  "provision": [
+    {
+      "file": "/data/data/com.armsx2/shared_prefs/ARMSX2.xml",
+      "format": "xml_prefs",
+      "type": "int",
+      "mode": "add",
+      "mkdir": true,
+      "template": "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n</map>\n",
+      "values": {
+        "pad.savestate.keycode": "132",
+        "pad.loadstate.keycode": "134",
+        "pad.fastforwardtoggle.keycode": "136",
+        "pad.saveandexit.keycode": "138"
+      }
+    },
+    {
+      "file": "/data/data/com.armsx2/shared_prefs/ARMSX2.xml",
+      "format": "xml_prefs",
+      "type": "string",
+      "mode": "onceIfDefault",
+      "always": true,
+      "mkdir": true,
+      "template": "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n</map>\n",
+      "defaults": {
+        "pad_router_pinned": [
+          "",
+          "{}"
+        ]
+      },
+      "values": {
+        "pad_router_pinned": "{\"13295b2d080291d8e751f037f844c0226cd17f35\":0,\"63a73400230e9f5a500c46059b938258c80a3140\":1,\"ebaf89b91a42c95a85e2ae083dfe15080a16ed49\":2,\"70f9eb3877ee4ad33378289473a93ebe27780933\":3,\"88882a4173241e5d01a4c24d05e68d94a8ed0d76\":4,\"f3eb4ca48921c091cbd8a982f766884e4050b445\":5,\"8476319db368efedb66818de40440dd68ded1d15\":6,\"8bde232fb1da0b8b9c087033d36f4f1ec246196a\":7}"
+      }
+    },
+    {
+      "file": "/data/data/com.armsx2/shared_prefs/ARMSX2.xml",
+      "format": "xml_prefs",
+      "type": "boolean",
+      "mode": "onceIfDefault",
+      "always": true,
+      "defaults": {
+        "pad_router_all_p1": []
+      },
+      "values": {
+        "pad_router_all_p1": "false"
+      }
+    }
+  ]
+}

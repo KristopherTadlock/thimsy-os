@@ -1,0 +1,14 @@
+# Applied in this order to dolphin-emu/dolphin a33da0457293a4eafff6f7f2aabd86c739f4b58c
+# by tools/dolphin/build.sh, with git apply (no commit, so the versionName
+# Gradle takes from git stays upstream's; the emulator's own version, from
+# git describe --dirty, gets "-dirty"). Each is one upstream commit, unchanged, or
+# (source "thimsy:") Thimsy's own, made on the tree the ones before it give.
+#
+# file                              source
+0001-build-under-a-w-path.patch     thimsy: CMake keeps a compile option that is a path starting with /w (the build runs in /workspaces); build only, the code is upstream's
+0002-android-no-state-save-before-the-game-starts.patch    thimsy: EmulationActivity saves its temporary state (temp.sav) only for a game that has started; the JNI SaveState/SaveStateAs do nothing before that (Dolphin crashed with a null pointer when the screen turned off while a game was booting)
+0003-vsync-stays-on-while-the-speed-limit-is-off.patch     thimsy: fast forward no longer turns VSync off (which recreated the Vulkan swap chain and crashed); with VSync on and the speed limit off, frames that would wait for the display are drawn but not shown
+# No padmerge56 patch: the owner decided (2026-12-20) not to patch Dolphin
+# for player slots; Wii Remotes 2-4 stay connected while their slot device
+# is absent (player_slots_plan.md section 15.3 documents the limit and the
+# config mitigations). Build 3 stands.

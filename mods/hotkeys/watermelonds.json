@@ -1,0 +1,54 @@
+{
+  "id": "watermelonds",
+  "name": "WatermelonDS",
+  "packages": ["me.magnum.melondualds"],
+  "note": "Rewind opens WatermelonDS's rewind screen, once Rewind is turned on in its settings. L3 swaps the screens and R3 goes to the next screen profile (not with the L3 + R3 hotkey combo).",
+  "actions": {
+    "save_state": {"driver": "key", "key": "F2"},
+    "load_state": {"driver": "key", "key": "F4"},
+    "fast_forward": {"driver": "key_toggle", "key": "F6"},
+    "rewind": {"driver": "key", "key": "F7"},
+    "quit": {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 3000},
+    "disc_next": {"driver": "none"}
+  },
+  "provision": [
+    {
+      "file": "/data/data/me.magnum.melondualds/shared_prefs/me.magnum.melondualds_preferences.xml",
+      "format": "xml_prefs",
+      "type": "long",
+      "mode": "ifUnset",
+      "mkdir": true,
+      "template": "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n</map>\n",
+      "values": {
+        "last_version": "34"
+      }
+    },
+    {
+      "file": "/data/data/me.magnum.melondualds/files/controller_config.json",
+      "format": "melonds_mapper",
+      "mkdir": true,
+      "requires": {
+        "file": "/data/data/me.magnum.melondualds/shared_prefs/me.magnum.melondualds_preferences.xml",
+        "contains": "name=\"last_version\""
+      },
+      "template": "{\"inputMapper\":[{\"input\":\"A\",\"assignment\":{\"type\":\"key\",\"deviceId\":null,\"keyCode\":97}},{\"input\":\"B\",\"assignment\":{\"type\":\"key\",\"deviceId\":null,\"keyCode\":96}},{\"input\":\"X\",\"assignment\":{\"type\":\"key\",\"deviceId\":null,\"keyCode\":100}},{\"input\":\"Y\",\"assignment\":{\"type\":\"key\",\"deviceId\":null,\"keyCode\":99}},{\"input\":\"LEFT\",\"assignment\":{\"type\":\"axis\",\"deviceId\":null,\"axisCode\":15,\"direction\":\"NEGATIVE\"},\"altAssignment\":{\"type\":\"axis\",\"deviceId\":null,\"axisCode\":0,\"direction\":\"NEGATIVE\"}},{\"input\":\"RIGHT\",\"assignment\":{\"type\":\"axis\",\"deviceId\":null,\"axisCode\":15,\"direction\":\"POSITIVE\"},\"altAssignment\":{\"type\":\"axis\",\"deviceId\":null,\"axisCode\":0,\"direction\":\"POSITIVE\"}},{\"input\":\"UP\",\"assignment\":{\"type\":\"axis\",\"deviceId\":null,\"axisCode\":16,\"direction\":\"NEGATIVE\"},\"altAssignment\":{\"type\":\"axis\",\"deviceId\":null,\"axisCode\":1,\"direction\":\"NEGATIVE\"}},{\"input\":\"DOWN\",\"assignment\":{\"type\":\"axis\",\"deviceId\":null,\"axisCode\":16,\"direction\":\"POSITIVE\"},\"altAssignment\":{\"type\":\"axis\",\"deviceId\":null,\"axisCode\":1,\"direction\":\"POSITIVE\"}},{\"input\":\"L\",\"assignment\":{\"type\":\"key\",\"deviceId\":null,\"keyCode\":102}},{\"input\":\"R\",\"assignment\":{\"type\":\"key\",\"deviceId\":null,\"keyCode\":103}},{\"input\":\"START\",\"assignment\":{\"type\":\"key\",\"deviceId\":null,\"keyCode\":108}},{\"input\":\"SELECT\",\"assignment\":{\"type\":\"key\",\"deviceId\":null,\"keyCode\":109}},{\"input\":\"HINGE\",\"assignment\":{\"type\":\"none\"}},{\"input\":\"PAUSE\",\"assignment\":{\"type\":\"key\",\"deviceId\":null,\"keyCode\":110}},{\"input\":\"FAST_FORWARD\",\"assignment\":{\"type\":\"none\"}},{\"input\":\"HOLD_FAST_FORWARD\",\"assignment\":{\"type\":\"none\"}},{\"input\":\"MICROPHONE\",\"assignment\":{\"type\":\"none\"}},{\"input\":\"RESET\",\"assignment\":{\"type\":\"none\"}},{\"input\":\"SWAP_SCREENS\",\"assignment\":{\"type\":\"none\"}},{\"input\":\"QUICK_SAVE\",\"assignment\":{\"type\":\"none\"}},{\"input\":\"QUICK_LOAD\",\"assignment\":{\"type\":\"none\"}},{\"input\":\"REWIND\",\"assignment\":{\"type\":\"none\"}},{\"input\":\"CYCLE_LAYOUT\",\"assignment\":{\"type\":\"none\"}},{\"input\":\"EXIT_GAME\",\"assignment\":{\"type\":\"none\"}},{\"input\":\"SCREENSHOT\",\"assignment\":{\"type\":\"none\"}}],\"slot2AnalogMapping\":{\"useDeviceFilter\":false}}",
+      "binds": {
+        "QUICK_SAVE": "132",
+        "QUICK_LOAD": "134",
+        "FAST_FORWARD": "136",
+        "REWIND": "137",
+        "EXIT_GAME": "138"
+      }
+    },
+    {
+      "file": "/data/data/me.magnum.melondualds/files/controller_config.json",
+      "format": "melonds_mapper",
+      "always": true,
+      "stickClicks": true,
+      "binds": {
+        "SWAP_SCREENS": "106",
+        "CYCLE_LAYOUT": "107"
+      }
+    }
+  ]
+}

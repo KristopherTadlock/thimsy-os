@@ -1,0 +1,49 @@
+{"path":"<workspace>/logs/<time>-flash-testdev-heavy.log","type":"log_file"}
+{"stage":"check","title":"Checking the build","type":"stage"}
+{"level":"info","message":"4 partitions to write (12.72 MB), 1 to back up, 2 to erase, 0 to compare","type":"log"}
+{"level":"info","message":"The image is unchanged since it was checked","type":"log"}
+{"stage":"driver","title":"Checking the USB driver","type":"stage"}
+{"level":"warn","message":"No udev rule gives this user access to 1782:4d00; if the device isn't found, set up USB access and try again","type":"log"}
+{"stage":"prepare","title":"Preparing the partitions","type":"stage"}
+{"done":12728320,"label":"Checking the partitions","stage":"prepare","total":12728320,"type":"progress"}
+{"stage":"wait_device","title":"Connect the device in download mode","type":"stage"}
+{"body":"Turn the Test Device off, hold Back and plug in the cable.","id":"enter_download_mode","image":null,"title":"Hold Back","type":"prompt"}
+{"level":"info","message":"Running spd_dump --wait 300 keep_charge 1 fdl fdl.img 0x5500 fdl fdl2.img 0x9efffe00 partition_list ../backup/run-<time>/device-partitions.xml read_part prodnv 0 0x100000 ../backup/run-<time>/prodnv.img write_part vendor_boot_a vendor_boot_a.img write_part vendor_boot_b vendor_boot_b.img write_part boot_a boot_a.img write_part super super.img erase_part userdata erase_part metadata reset","type":"log"}
+{"level":"info","message":"Waiting for connection (300s)","type":"log"}
+{"level":"info","message":"BSL_REP_VER: \"Spreadtrum Boot Block version 1.1\"","type":"log"}
+{"stage":"flash","title":"Installing Thimsy","type":"stage"}
+{"level":"info","message":"FDL loaded from fdl.img at 0x5500","type":"log"}
+{"level":"info","message":"FDL loaded from fdl2.img at 0x9efffe00","type":"log"}
+{"level":"info","message":"[0] prodnv, 1","type":"log"}
+{"level":"info","message":"[1] vendor_boot_a, 1","type":"log"}
+{"level":"info","message":"[2] vendor_boot_b, 1","type":"log"}
+{"level":"info","message":"[3] boot_a, 1","type":"log"}
+{"level":"info","message":"[4] super, 12","type":"log"}
+{"level":"info","message":"[5] persist, 1","type":"log"}
+{"level":"info","message":"[6] metadata, 1","type":"log"}
+{"level":"info","message":"[7] userdata, 0xffffffff","type":"log"}
+{"level":"info","message":"reading: prodnv, 0x80000 of 0x100000","type":"log"}
+{"level":"info","message":"dump_partition: prodnv+0x0, target: 0x100000, read: 0x100000","type":"log"}
+{"level":"info","message":"Answer \"yes\" to confirm the \"write partition\" command: ","type":"log"}
+{"level":"info","message":"The device's partition table matches this firmware","type":"log"}
+{"level":"info","message":"file size : 0x10000","type":"log"}
+{"level":"info","message":"writing: vendor_boot_a, 0x8000 of 0x10000","type":"log"}
+{"level":"info","message":"load_partition: vendor_boot_a, target: 0x10000, written: 0x10000","type":"log"}
+{"level":"info","message":"Answer \"yes\" to confirm the \"write partition\" command: ","type":"log"}
+{"level":"info","message":"file size : 0x10000","type":"log"}
+{"level":"info","message":"writing: vendor_boot_b, 0x8000 of 0x10000","type":"log"}
+{"level":"info","message":"load_partition: vendor_boot_b, target: 0x10000, written: 0x10000","type":"log"}
+{"level":"info","message":"Answer \"yes\" to confirm the \"write partition\" command: ","type":"log"}
+{"level":"info","message":"file size : 0x2000","type":"log"}
+{"level":"info","message":"writing: boot_a, 0x1000 of 0x2000","type":"log"}
+{"level":"info","message":"load_partition: boot_a, target: 0x2000, written: 0x2000","type":"log"}
+{"level":"info","message":"Answer \"yes\" to confirm the \"write partition\" command: ","type":"log"}
+{"level":"info","message":"file size : 0xc00000","type":"log"}
+{"level":"info","message":"writing: super, 0x600000 of 0xc00000","type":"log"}
+{"level":"info","message":"load_partition: super, target: 0xc00000, written: 0xc00000","type":"log"}
+{"done":13770752,"label":"Wrote super","stage":"flash","total":13770752,"type":"progress"}
+{"level":"info","message":"Answer \"yes\" to confirm the \"erase partition\" command: ","type":"log"}
+{"level":"info","message":"Answer \"yes\" to confirm the \"erase partition\" command: ","type":"log"}
+{"stage":"reboot","title":"Restarting the device","type":"stage"}
+{"level":"info","message":"The device restarts into Thimsy. The first boot takes a few minutes.","type":"log"}
+{"backup":"<workspace>/jobs/testdev-heavy/backup/run-<time>","commands":["spd_dump --wait 300 keep_charge 1 fdl fdl.img 0x5500 fdl fdl2.img 0x9efffe00 partition_list ../backup/run-<time>/device-partitions.xml read_part prodnv 0 0x100000 ../backup/run-<time>/prodnv.img write_part vendor_boot_a vendor_boot_a.img write_part vendor_boot_b vendor_boot_b.img write_part boot_a boot_a.img write_part super super.img erase_part userdata erase_part metadata reset"],"ok":true,"type":"result"}

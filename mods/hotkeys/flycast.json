@@ -1,0 +1,91 @@
+{
+  "id": "flycast",
+  "name": "Flycast",
+  "packages": [
+    "com.flycast.emulator"
+  ],
+  "actions": {
+    "save_state": {
+      "driver": "key",
+      "key": "F2"
+    },
+    "load_state": {
+      "driver": "key",
+      "key": "F4"
+    },
+    "fast_forward": {
+      "driver": "key_toggle",
+      "key": "F6"
+    },
+    "rewind": {
+      "driver": "none"
+    },
+    "quit": {
+      "driver": "exit"
+    },
+    "disc_next": {
+      "driver": "none"
+    }
+  },
+  "provision": [
+    {
+      "file": "${sdcard}/Android/data/com.flycast.emulator/files/mappings/Android_Virtual.cfg",
+      "format": "flycast_mapping",
+      "template": "[emulator]\nmapping_name = Default\ndead_zone = 10\nsaturation = 100\nrumble_power = 100\nversion = 4\n\n[digital]\n",
+      "binds": [
+        "132:btn_quick_save",
+        "134:btn_jump_state",
+        "136:btn_fforward"
+      ]
+    },
+    {
+      "file": "${flycast}/emu.cfg",
+      "format": "ini",
+      "section": "input",
+      "mode": "onceIfDefault",
+      "always": true,
+      "defaults": {
+        "maple_13295b2d080291d8e751f037f844c0226cd17f35": [],
+        "maple_63a73400230e9f5a500c46059b938258c80a3140": [],
+        "maple_ebaf89b91a42c95a85e2ae083dfe15080a16ed49": [],
+        "maple_70f9eb3877ee4ad33378289473a93ebe27780933": [],
+        "maple_88882a4173241e5d01a4c24d05e68d94a8ed0d76": [],
+        "maple_f3eb4ca48921c091cbd8a982f766884e4050b445": [],
+        "maple_8476319db368efedb66818de40440dd68ded1d15": [],
+        "maple_8bde232fb1da0b8b9c087033d36f4f1ec246196a": [],
+        "maple_5d7de25a1edacc66d9dce7def04aa2d2791e7954": [],
+        "maple_451ac7d44f2341a9760d7beec231d86f3ab38374": [],
+        "maple_912b995a688c1aff7a6a168c0b27438b639d52ec": [],
+        "maple_c95066383fc7d40b21dd318dcab1ac587d680fec": [],
+        "maple_a97885464dc99a4c1ed6aa1ddfdfedc82ad3eaff": [],
+        "maple_e96e086b49d297a9c3f55ea04f1daccfe6fde3a0": [],
+        "maple_69df08d33687b3b5ae8bc14548641f6390f9d6ce": [],
+        "maple_5ce6775943e63058ab871d3e36db917ec0aad75c": [],
+        "device2": ["10"],
+        "device3": ["10"],
+        "device4": ["10"]
+      },
+      "values": {
+        "maple_13295b2d080291d8e751f037f844c0226cd17f35": "0",
+        "maple_63a73400230e9f5a500c46059b938258c80a3140": "1",
+        "maple_ebaf89b91a42c95a85e2ae083dfe15080a16ed49": "2",
+        "maple_70f9eb3877ee4ad33378289473a93ebe27780933": "3",
+        "maple_88882a4173241e5d01a4c24d05e68d94a8ed0d76": "-1",
+        "maple_f3eb4ca48921c091cbd8a982f766884e4050b445": "-1",
+        "maple_8476319db368efedb66818de40440dd68ded1d15": "-1",
+        "maple_8bde232fb1da0b8b9c087033d36f4f1ec246196a": "-1",
+        "maple_5d7de25a1edacc66d9dce7def04aa2d2791e7954": "-1",
+        "maple_451ac7d44f2341a9760d7beec231d86f3ab38374": "-1",
+        "maple_912b995a688c1aff7a6a168c0b27438b639d52ec": "-1",
+        "maple_c95066383fc7d40b21dd318dcab1ac587d680fec": "-1",
+        "maple_a97885464dc99a4c1ed6aa1ddfdfedc82ad3eaff": "-1",
+        "maple_e96e086b49d297a9c3f55ea04f1daccfe6fde3a0": "-1",
+        "maple_69df08d33687b3b5ae8bc14548641f6390f9d6ce": "-1",
+        "maple_5ce6775943e63058ab871d3e36db917ec0aad75c": "-1",
+        "device2": "0",
+        "device3": "0",
+        "device4": "0"
+      }
+    }
+  ]
+}

@@ -1,0 +1,155 @@
+{
+  "id": "joey64",
+  "name": "Joey64",
+  "packages": [
+    "com.joeysretro.joey64"
+  ],
+  "note": "Setup gives a new Joey64 its hotkeys on F2 (save), F4 (load), F6 (fast-forward) and F8 (quit), pressed on their own. A Joey64 you have already used keeps its own hotkeys, so these do nothing there until you set them in Joey64's Controls > Hotkeys. Quit saves the game, then closes Joey64.",
+  "actions": {
+    "save_state": {
+      "driver": "key",
+      "key": "F2"
+    },
+    "load_state": {
+      "driver": "key",
+      "key": "F4"
+    },
+    "fast_forward": {
+      "driver": "key_toggle",
+      "key": "F6"
+    },
+    "rewind": {
+      "driver": "none"
+    },
+    "quit": {
+      "driver": "key",
+      "key": "F8",
+      "then": "exit",
+      "timeout_ms": 5000
+    },
+    "disc_next": {
+      "driver": "none"
+    }
+  },
+  "provision": [
+    {
+      "file": "/data/data/com.joeysretro.joey64/files/video/all.json",
+      "format": "json_keys",
+      "mode": "once",
+      "always": true,
+      "mkdir": true,
+      "template": "{}\n",
+      "values": {
+        "shader": "sharp"
+      }
+    },
+    {
+      "file": "/data/data/com.joeysretro.joey64/files/controls/all.json",
+      "format": "json_players",
+      "mode": "onceIfDefault",
+      "always": true,
+      "players": [
+        {
+          "descriptor": "13295b2d080291d8e751f037f844c0226cd17f35",
+          "name": "Thimsy Player 1",
+          "buttons": {
+            "A": "k96",
+            "B": "k99",
+            "Z": "k104",
+            "Start": "k108",
+            "L": "k102",
+            "R": "k103",
+            "DUp": "k19",
+            "DDown": "k20",
+            "DLeft": "k21",
+            "DRight": "k22",
+            "CUp": "a14-",
+            "CDown": "a14+",
+            "CLeft": "a11-",
+            "CRight": "a11+"
+          },
+          "stick": "LeftStick"
+        },
+        {
+          "descriptor": "63a73400230e9f5a500c46059b938258c80a3140",
+          "name": "Thimsy Player 2",
+          "buttons": {
+            "A": "k96",
+            "B": "k99",
+            "Z": "k104",
+            "Start": "k108",
+            "L": "k102",
+            "R": "k103",
+            "DUp": "k19",
+            "DDown": "k20",
+            "DLeft": "k21",
+            "DRight": "k22",
+            "CUp": "a14-",
+            "CDown": "a14+",
+            "CLeft": "a11-",
+            "CRight": "a11+"
+          },
+          "stick": "LeftStick"
+        },
+        {
+          "descriptor": "ebaf89b91a42c95a85e2ae083dfe15080a16ed49",
+          "name": "Thimsy Player 3",
+          "buttons": {
+            "A": "k96",
+            "B": "k99",
+            "Z": "k104",
+            "Start": "k108",
+            "L": "k102",
+            "R": "k103",
+            "DUp": "k19",
+            "DDown": "k20",
+            "DLeft": "k21",
+            "DRight": "k22",
+            "CUp": "a14-",
+            "CDown": "a14+",
+            "CLeft": "a11-",
+            "CRight": "a11+"
+          },
+          "stick": "LeftStick"
+        },
+        {
+          "descriptor": "70f9eb3877ee4ad33378289473a93ebe27780933",
+          "name": "Thimsy Player 4",
+          "buttons": {
+            "A": "k96",
+            "B": "k99",
+            "Z": "k104",
+            "Start": "k108",
+            "L": "k102",
+            "R": "k103",
+            "DUp": "k19",
+            "DDown": "k20",
+            "DLeft": "k21",
+            "DRight": "k22",
+            "CUp": "a14-",
+            "CDown": "a14+",
+            "CLeft": "a11-",
+            "CRight": "a11+"
+          },
+          "stick": "LeftStick"
+        }
+      ]
+    },
+    {
+      "file": "/data/data/com.joeysretro.joey64/files/controls/connecting.json",
+      "format": "json_keys",
+      "mode": "onceIfDefault",
+      "always": true,
+      "mkdir": 2,
+      "template": "{}\n",
+      "defaults": {
+        "ask": [
+          "Every"
+        ]
+      },
+      "values": {
+        "ask": "Never"
+      }
+    }
+  ]
+}

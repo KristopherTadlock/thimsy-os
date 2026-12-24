@@ -1,0 +1,33 @@
+id: anbernic-rg557
+name: Anbernic RG557
+maker: Anbernic
+soc: MediaTek Dimensity 8300
+display: "1920×1080"
+status: candidate
+hardware: { android_api: 34, armv82: true, vulkan: true, ram_gb: 12, gpu: "Mali-G615" }
+support:
+  build: candidate
+  boot: candidate
+  install: { windows: untested, linux: untested, macos: none, android: none }
+host_message: "{device} is installed with MediaTek's SP Flash Tool, which doesn't run on {host}. Run Thimsy Installer on a Windows PC to install it."
+notes:
+  - "Planned: SP Flash Tool on Windows and Linux. Not buildable yet."
+blocks:
+  - "Don't install on units whose stock firmware is v1.26."
+guides:
+  backup:
+    - title: "Copy your games and saves"
+      body: "A fresh install erases the internal storage. Copy ROMs, saves, screenshots and anything else you want to keep to your computer or the microSD card. Games on the microSD card are not touched."
+    - title: "Check the storage size"
+      body: "In Android Settings, Storage, check whether the {device} has 128 GB or 256 GB. Each size needs its own layout, and installing the wrong one can brick the {device}."
+  unlock:
+    route: none
+    steps: []
+  download_mode:
+    - title: "Plug in the cable with the device off"
+      body: "Turn the {device} off completely. When the installer asks, connect the USB cable to this computer, and leave it connected until installation finishes."
+    - title: "If it isn't found"
+      body: "Unplug the cable. Hold Power and Volume Down for at least 60 seconds, then, still holding them, connect the USB cable. Keep holding until installation starts; finding the {device} can take 30 seconds or more."
+  first_boot:
+    - title: "Wait for the first boot"
+      body: "The first boot takes 1 to 3 minutes, and the screen may seem stuck on the boot logo. This is normal."

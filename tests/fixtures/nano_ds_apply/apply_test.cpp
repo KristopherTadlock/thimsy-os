@@ -1,0 +1,112 @@
+// nanodsl::beforeLaunch (NanoDsLayoutApply.cpp as shipped) and the config lock provisioning holds. The
+// model's launch step (run, host-tested in NanoDsLayout_test.cpp) is faked: what counts here is whether it
+// is reached, and with the lock held.
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/file.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "NanoDsLayout.h"
+#include "NanoDsLayoutApply.h"
+#include "NanoRaConfig.h"
+
+namespace {
+int gRuns = 0;
+bool gLocked = false;   // the config lock was held at the last run
+
+bool lockHeld() {
+    const int fd = open(android::nanora::kRaConfigLock, O_RDWR | O_CLOEXEC);
+    if (fd < 0) return false;
+    const bool held = flock(fd, LOCK_EX | LOCK_NB) != 0;
+    close(fd);
+    return held;
+}
+
+int openLock() {
+    const char* work = getenv("THIMSY_WORK");
+    snprintf(android::nanora::kRaConfigLock, sizeof android::nanora::kRaConfigLock, "%s/config.lock", work ? work : ".");
+    gRuns = 0;
+    gLocked = false;
+    return open(android::nanora::kRaConfigLock, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+}
+
+long launchMs(const std::string& pkg) {
+    struct timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    android::nanodsl::beforeLaunch(pkg);
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    return (long)((b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000);
+}
+}  // namespace
+
+namespace android {
+int runArgv(const std::vector<std::string>&, std::string*, int) { return 0; }
+namespace nanodsl {
+Console consoleOf(const std::string& pkg, bool* known) {
+    *known = pkg == kMelonPkg || pkg == kSeedlessPkg || pkg == kAzaharPkg;
+    return pkg == kAzaharPkg ? Console::k3ds : Console::kDs;
+}
+Result run(const Places&) {
+    ++gRuns;
+    gLocked = lockHeld();
+    Result r;
+    r.ran = Ran::kWritten;
+    return r;
+}
+const char* ranName(Ran) { return "written"; }
+const char* profileId(Profile) { return "single"; }
+}  // namespace nanodsl
+}  // namespace android
+
+// A pass of the multitap table with its flush, longer than the 200 ms the step used to wait.
+TEST(DsApply, WaitsForAMultitapPass) {
+    for (const char* pkg : {android::nanodsl::kMelonPkg, android::nanodsl::kAzaharPkg}) {
+        const int fd = openLock();
+        ASSERT_GE(fd, 0);
+        ASSERT_EQ(0, flock(fd, LOCK_EX));
+        std::atomic<bool> passDone{false};
+        std::thread pass([&] {
+            usleep(450000);
+            passDone = true;
+            flock(fd, LOCK_UN);
+        });
+        launchMs(pkg);
+        EXPECT_TRUE(passDone.load());   // it waited for the pass
+        EXPECT_EQ(1, gRuns);
+        EXPECT_TRUE(gLocked);
+        pass.join();
+        EXPECT_FALSE(lockHeld());   // and let go
+        close(fd);
+    }
+}
+
+// A run that never lets go: the launch goes on, without the layout.
+TEST(DsApply, DoesNotWaitWithoutEnd) {
+    const int fd = openLock();
+    ASSERT_GE(fd, 0);
+    ASSERT_EQ(0, flock(fd, LOCK_EX));
+    alarm(60);   // an endless wait ends here, as a failure
+    EXPECT_LT(launchMs(android::nanodsl::kSeedlessPkg), 5000);
+    alarm(0);
+    EXPECT_EQ(0, gRuns);
+    close(fd);
+}
+
+// An app without screen profiles does not wait for the lock at all.
+TEST(DsApply, OtherAppsDoNotWait) {
+    const int fd = openLock();
+    ASSERT_GE(fd, 0);
+    ASSERT_EQ(0, flock(fd, LOCK_EX));
+    EXPECT_LT(launchMs("com.retroarch.aarch64"), 500);
+    EXPECT_EQ(0, gRuns);
+    close(fd);
+}

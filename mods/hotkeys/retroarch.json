@@ -1,0 +1,209 @@
+{
+  "id": "retroarch",
+  "name": "RetroArch",
+  "packages": [
+    "com.retroarch.aarch64",
+    "com.retroarch",
+    "com.retroarch.ra32"
+  ],
+  "note": "Rewind works where the core supports it and Rewind is turned on in RetroArch's settings. Next disc opens the core's virtual disc tray, picks the next disc of the game's .m3u playlist and closes the tray.",
+  "actions": {
+    "save_state": {
+      "driver": "key",
+      "key": "F2"
+    },
+    "load_state": {
+      "driver": "key",
+      "key": "F4"
+    },
+    "fast_forward": {
+      "driver": "key_toggle",
+      "key": "SPACE"
+    },
+    "rewind": {
+      "driver": "key_hold",
+      "key": "R"
+    },
+    "quit": {
+      "driver": "exit"
+    },
+    "disc_next": {
+      "driver": "key_sequence",
+      "keys": [
+        "PAGE_UP",
+        "PAGE_DOWN",
+        "PAGE_UP"
+      ],
+      "gap_ms": 150
+    }
+  },
+  "provision": [
+    {
+      "file": "${sdcard}/Android/data/com.retroarch.aarch64/files/retroarch.cfg",
+      "format": "retroarch_cfg",
+      "mode": "add",
+      "values": {
+        "input_save_state": "f2",
+        "input_load_state": "f4",
+        "input_toggle_fast_forward": "space",
+        "input_rewind": "r",
+        "input_disk_eject_toggle": "pageup",
+        "input_disk_next": "pagedown"
+      }
+    },
+    {
+      "file": "${sdcard}/Android/data/com.retroarch.aarch64/files/retroarch.cfg",
+      "format": "retroarch_cfg",
+      "mode": "once",
+      "always": true,
+      "requires": {
+        "file": "${sdcard}/GammaShader/thimsy/sharp-bilinear-simple.slangp",
+        "contains": "shader0"
+      },
+      "values": {
+        "video_shader_enable": "true"
+      }
+    },
+    {
+      "file": "${sdcard}/RetroArch/config/global.slangp",
+      "format": "ini",
+      "onceFile": true,
+      "always": true,
+      "requires": {
+        "file": "${sdcard}/GammaShader/thimsy/sharp-bilinear-simple.slangp",
+        "contains": "shader0"
+      },
+      "template": "#reference \"/storage/emulated/0/GammaShader/thimsy/sharp-bilinear-simple.slangp\"\n"
+    },
+    {
+      "file": "${sdcard}/RetroArch/config/global.glslp",
+      "format": "ini",
+      "onceFile": true,
+      "always": true,
+      "requires": {
+        "file": "${sdcard}/GammaShader/thimsy/sharp-bilinear-simple.glslp",
+        "contains": "shader0"
+      },
+      "template": "#reference \"/storage/emulated/0/GammaShader/thimsy/sharp-bilinear-simple.glslp\"\n"
+    },
+    {
+      "file": "${sdcard}/Android/data/com.retroarch.aarch64/files/retroarch.cfg",
+      "format": "retroarch_cfg",
+      "mode": "onceIfDefault",
+      "always": true,
+      "defaults": {
+        "input_player1_reserved_device": [
+          ""
+        ],
+        "input_player1_device_reservation_type": [
+          "0"
+        ],
+        "input_player2_reserved_device": [
+          ""
+        ],
+        "input_player2_device_reservation_type": [
+          "0"
+        ],
+        "input_player3_reserved_device": [
+          ""
+        ],
+        "input_player3_device_reservation_type": [
+          "0"
+        ],
+        "input_player4_reserved_device": [
+          ""
+        ],
+        "input_player4_device_reservation_type": [
+          "0"
+        ],
+        "input_player5_reserved_device": [
+          ""
+        ],
+        "input_player5_device_reservation_type": [
+          "0"
+        ],
+        "input_player6_reserved_device": [
+          ""
+        ],
+        "input_player6_device_reservation_type": [
+          "0"
+        ],
+        "input_player7_reserved_device": [
+          ""
+        ],
+        "input_player7_device_reservation_type": [
+          "0"
+        ],
+        "input_player8_reserved_device": [
+          ""
+        ],
+        "input_player8_device_reservation_type": [
+          "0"
+        ],
+        "input_player2_analog_dpad_mode": [
+          "0"
+        ],
+        "input_player3_analog_dpad_mode": [
+          "0"
+        ],
+        "input_player4_analog_dpad_mode": [
+          "0"
+        ],
+        "input_player5_analog_dpad_mode": [
+          "0"
+        ],
+        "input_player6_analog_dpad_mode": [
+          "0"
+        ],
+        "input_player7_analog_dpad_mode": [
+          "0"
+        ],
+        "input_player8_analog_dpad_mode": [
+          "0"
+        ],
+        "input_max_users": [
+          "8",
+          "5"
+        ],
+        "android_input_disconnect_workaround": [
+          "false"
+        ]
+      },
+      "values": {
+        "input_player1_reserved_device": "Thimsy Player 1",
+        "input_player1_device_reservation_type": "1",
+        "input_player2_reserved_device": "Thimsy Player 2",
+        "input_player2_device_reservation_type": "1",
+        "input_player3_reserved_device": "Thimsy Player 3",
+        "input_player3_device_reservation_type": "1",
+        "input_player4_reserved_device": "Thimsy Player 4",
+        "input_player4_device_reservation_type": "1",
+        "input_player5_reserved_device": "Thimsy Player 5",
+        "input_player5_device_reservation_type": "1",
+        "input_player6_reserved_device": "Thimsy Player 6",
+        "input_player6_device_reservation_type": "1",
+        "input_player7_reserved_device": "Thimsy Player 7",
+        "input_player7_device_reservation_type": "1",
+        "input_player8_reserved_device": "Thimsy Player 8",
+        "input_player8_device_reservation_type": "1",
+        "input_player2_analog_dpad_mode": "1",
+        "input_player3_analog_dpad_mode": "1",
+        "input_player4_analog_dpad_mode": "1",
+        "input_player5_analog_dpad_mode": "1",
+        "input_player6_analog_dpad_mode": "1",
+        "input_player7_analog_dpad_mode": "1",
+        "input_player8_analog_dpad_mode": "1",
+        "input_max_users": "8",
+        "android_input_disconnect_workaround": "true"
+      }
+    },
+    {
+      "file": "${ra_autoconfig}/android/Thimsy Player.cfg",
+      "format": "ini",
+      "onceFile": true,
+      "always": true,
+      "mkdir": 2,
+      "template": "# Thimsy Player 1-8 (player_slots_plan.md section 15.1.2). Every slot device\n# is \"Thimsy Player N\", 045e:0b13. The main entry is player 1, _alt1.._alt7\n# are players 2-8, each with the same VID/PID (1118/2835; the name differs) so its entry out-scores the\n# stock Xbox profile (50+N against 30). RetroArch reads no _alt10 or higher,\n# and on Android it reads at most 8 pads, so players 9-16 need no entry.\n# Button binds are the stock Xbox Wireless Controller 2020 profile's, with\n# Select fixed to 109 (the stock 4 is KEYCODE_BACK; the pad sends 109).\n# Menu and hotkey binds are exactly the stock profile's: it has none, so\n# this file has none either (req 10).\ninput_driver = \"android\"\ninput_device = \"Thimsy Player 1\"\ninput_device_display_name = \"Thimsy Player\"\ninput_vendor_id = \"1118\"\ninput_product_id = \"2835\"\ninput_device_alt1 = \"Thimsy Player 2\"\ninput_vendor_id_alt1 = \"1118\"\ninput_product_id_alt1 = \"2835\"\ninput_device_alt2 = \"Thimsy Player 3\"\ninput_vendor_id_alt2 = \"1118\"\ninput_product_id_alt2 = \"2835\"\ninput_device_alt3 = \"Thimsy Player 4\"\ninput_vendor_id_alt3 = \"1118\"\ninput_product_id_alt3 = \"2835\"\ninput_device_alt4 = \"Thimsy Player 5\"\ninput_vendor_id_alt4 = \"1118\"\ninput_product_id_alt4 = \"2835\"\ninput_device_alt5 = \"Thimsy Player 6\"\ninput_vendor_id_alt5 = \"1118\"\ninput_product_id_alt5 = \"2835\"\ninput_device_alt6 = \"Thimsy Player 7\"\ninput_vendor_id_alt6 = \"1118\"\ninput_product_id_alt6 = \"2835\"\ninput_device_alt7 = \"Thimsy Player 8\"\ninput_vendor_id_alt7 = \"1118\"\ninput_product_id_alt7 = \"2835\"\n\ninput_a_btn = \"97\"\ninput_b_btn = \"96\"\ninput_x_btn = \"100\"\ninput_y_btn = \"99\"\ninput_select_btn = \"109\"\ninput_start_btn = \"108\"\ninput_up_btn = \"h0up\"\ninput_down_btn = \"h0down\"\ninput_left_btn = \"h0left\"\ninput_right_btn = \"h0right\"\ninput_l_btn = \"102\"\ninput_r_btn = \"103\"\ninput_l2_axis = \"+6\"\ninput_r2_axis = \"+7\"\ninput_l3_btn = \"106\"\ninput_r3_btn = \"107\"\ninput_l_x_plus_axis = \"+0\"\ninput_l_x_minus_axis = \"-0\"\ninput_l_y_plus_axis = \"+1\"\ninput_l_y_minus_axis = \"-1\"\ninput_r_x_plus_axis = \"+2\"\ninput_r_x_minus_axis = \"-2\"\ninput_r_y_plus_axis = \"+3\"\ninput_r_y_minus_axis = \"-3\"\n\ninput_b_btn_label = \"A\"\ninput_y_btn_label = \"X\"\ninput_select_btn_label = \"View\"\ninput_start_btn_label = \"Menu\"\ninput_up_btn_label = \"D-Pad Up\"\ninput_down_btn_label = \"D-Pad Down\"\ninput_left_btn_label = \"D-Pad Left\"\ninput_right_btn_label = \"D-Pad Right\"\ninput_a_btn_label = \"B\"\ninput_x_btn_label = \"Y\"\ninput_l_btn_label = \"Left Bumper\"\ninput_r_btn_label = \"Right Bumper\"\ninput_l2_axis_label = \"Left Trigger\"\ninput_r2_axis_label = \"Right Trigger\"\ninput_l3_btn_label = \"Left Thumb\"\ninput_r3_btn_label = \"Right Thumb\"\ninput_l_x_plus_axis_label = \"Left Analog X+\"\ninput_l_x_minus_axis_label = \"Left Analog X-\"\ninput_l_y_plus_axis_label = \"Left Analog Y+\"\ninput_l_y_minus_axis_label = \"Left Analog Y-\"\ninput_r_x_plus_axis_label = \"Right Analog X+\"\ninput_r_x_minus_axis_label = \"Right Analog X-\"\ninput_r_y_plus_axis_label = \"Right Analog Y+\"\ninput_r_y_minus_axis_label = \"Right Analog Y-\"\n"
+    }
+  ]
+}

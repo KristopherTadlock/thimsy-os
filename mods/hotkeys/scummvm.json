@@ -1,0 +1,14 @@
+{
+  "id": "scummvm",
+  "name": "ScummVM",
+  "packages": ["org.scummvm.scummvm"],
+  "note": "Save and load use the game's quick save slot 9 in LucasArts, Simon the Sorcerer and Kyrandia games; a save there replaces slot 9. Other games save from their own menu or ScummVM's menu (Start); there the key may act as a plain 9 (a menu or dialogue choice). Fast forward works in LucasArts games.",
+  "actions": {
+    "save_state": {"driver": "key", "key": "9", "mods": ["ALT"]},
+    "load_state": {"driver": "key", "key": "9", "mods": ["CTRL"]},
+    "fast_forward": {"driver": "key_toggle", "key": "F", "mods": ["CTRL"]},
+    "rewind": {"driver": "none"},
+    "quit": {"driver": "key", "key": "Q", "mods": ["CTRL"], "then": "exit", "timeout_ms": 3000},
+    "disc_next": {"driver": "none"}
+  }
+}
