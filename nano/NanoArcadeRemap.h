@@ -20,7 +20,7 @@
 //   - FinalBurn Neo's Neo Geo games with the NEOGEO mini layout (D2): input_libretro_device_p1 "517"
 //     (Modern: A = Y, B = B, C = X, D = A); for the Neo Geo PCB sets (ms5pcb, svcpcb, kf2k3pcb),
 //     whose Modern layout is their Classic one (FinalBurn Neo's HW_NEOGEO leaves them out), button
-//     keys to the same layout instead;
+//     keys to the same layout instead (beside the device for Fight pad);
 //   - libretro MAME's Neo Geo games whose button profile is layout B or C (Samurai Shodown, Last
 //     Blade ...): button keys to the NEOGEO mini layout (or, with the Classic setting, every MAME Neo
 //     Geo game's to Classic);
@@ -31,13 +31,19 @@
 // file goes) or Fight pad (FinalBurn Neo Modern 517, MAME 2003-Plus Fightstick 257; libretro MAME
 // has no device types, so its games are offered Auto and Core default only).
 //
+// RetroArch gives a game without a remap of its own its content folder's, which for a game beside sf2.zip
+// in a folder sf2 is Thimsy's file for sf2. Before such a game that file goes too; sf2's next start
+// writes it again.
+//
 // Rules (§6.2): nothing while RetroArch runs (it writes its remaps when it closes); a game file only
 // while no remap of the player's exists at game, content-folder or core level (they don't stack: a
 // game file would hide them); Thimsy's game file is deleted at the next launch once the player has
 // saved a folder or core remap; an Auto device type (517, 769) only while the player's settings set
 // none of their own (input_libretro_device_p1 other than 1 in retroarch.cfg or a core, folder or game
 // override: RetroArch applies the game remap after the overrides, so Thimsy's would replace it; Fight
-// pad is the player's own choice in Nano and is written); every write is recorded in the ownership sidecar (NanoOwnedFiles.h)
+// pad is the player's own choice in Nano and is written), and button keys only while that device type
+// leaves the game's buttons where the keys expect them; nothing when one of those settings files is there
+// but cannot be read; every write is recorded in the ownership sidecar (NanoOwnedFiles.h)
 // with its keys, their values and the SHA-256 (keyed by remapRecordKey, so the record follows the
 // remap folder when Move Emulator Files takes it to the card), and a file is changed or deleted only while it is
 // still Thimsy's (ownsRemap): its text still has that hash, or it still sets those values and
@@ -152,7 +158,8 @@ Act planRemap(const Existing& ex, const Wanted& w);
 // nothing (the setting in force, else RetroArch's default). False for any other key.
 bool raSaveValue(const std::string& key, const Settings& inForce, std::string* value);
 // Whether a remap's text sets exactly `values`, and every other key in it is one RetroArch's save adds
-// with its value in force (raSaveValue). False for empty values.
+// with its value in force (raSaveValue), with no second line of a key that says otherwise and no remark
+// after a value. False for empty values.
 bool setsOnly(const Settings& values, const std::string& text, const Settings& inForce);
 // The sidecar's key for Thimsy's remap file at `file` (RetroArch's remap folder/<library>/<name>.rmp):
 // "retroarch-remaps/<library>/<name>.rmp", the same wherever the remap folder is. Move Emulator Files
@@ -189,10 +196,11 @@ enum class Ran : uint8_t {
     kRetroArchRuns,   // not now: RetroArch writes its remaps when it closes
     kRemapsOff,       // auto_remaps_enable is off: RetroArch reads no remap
     kNothing,         // nothing wanted and nothing of Thimsy's there, the player's game file, or the
-                      // player's own device type (an Auto device write stands down)
+                      // player's own device type (an Auto write stands down)
     kKept,            // Thimsy's file is there and still the one wanted
     kWrote,
-    kDeleted,         // Thimsy's game file went (a player's folder or core remap appeared, or not wanted)
+    kDeleted,         // Thimsy's game file went (a player's folder or core remap appeared, or not wanted),
+                      // or the one RetroArch would have taken for this game as its folder's
     kFailed,
 };
 // The writer, just before a launch (NanoMenu's RetroArch launches, beside setLaunchGame). *why gets

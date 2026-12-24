@@ -1061,7 +1061,18 @@ class HostTests(util.TestCase):
                      # review44 round 3: the record follows the remap folder to the card, the player's
                      # device type wins over an Auto one, written once RetroArch has closed
                      "ArcadeRemap.RecordFollowsTheRemapFolder", "ArcadeRemap.PlayersDeviceTypeWins",
-                     "ArcadeRemap.WrittenOnceRetroArchHasClosed"):
+                     "ArcadeRemap.WrittenOnceRetroArchHasClosed",
+                     # RetroArch's own save of the file, and a write that could not be recorded
+                     "ArcadeRemap.RetroArchSaveValues", "ArcadeRemap.StillThimsysAfterRetroArchSavesItAgain",
+                     "ArcadeRemap.RetroArchSaveWithTheSettingsInForce", "ArcadeRemap.UnrecordedWriteIsTakenBack",
+                     "ArcadeRemap.MortalKombatUnderMame2003PlusIsLeftAsItIs", "ArcadeRemap.GlobalCoreOptionsFile",
+                     # review 8023016630
+                     "ArcadeRemap.GameInAFolderOfItsOwnName", "ArcadeRemap.ThimsysFileOfTheFoldersGameIsNotThePlayers",
+                     "ArcadeRemap.ThimsysFileOfTheFoldersGameInAnotherLetterCase",
+                     "ArcadeRemap.TheFoldersGamesFileIsNotUsedForAnother",
+                     "ArcadeRemap.PlayersDeviceTypeAndButtonKeys", "ArcadeRemap.HandEditedRetroArchConfig",
+                     "ArcadeRemap.AHandEditedRemapIsThePlayers", "ArcadeRemap.UnreadSettingsWriteNothing",
+                     "ArcadeRemap.DefaultFolders"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_mame_profiles_once(self):
