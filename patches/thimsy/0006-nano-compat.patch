@@ -9867,7 +9867,7 @@ index 6cf1e0b845d..2b15e9d26fd 100644
  ## Documentation map
  
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
-index 040ddf286f1..2161fd4e0a0 100644
+index 040ddf286f1..e8a6fbff4c4 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
 @@ -1,6 +1,6 @@
@@ -9911,7 +9911,7 @@ index 040ddf286f1..2161fd4e0a0 100644
  - `NanoMenuAudioBands.cpp` / `.h` — FFT band tap for visualizers.
  - `NanoMenuPhotos.cpp` — photo library + full-screen viewer.
  - `NanoMenuVideo.cpp` — video library UI + playback screen.
-@@ -61,11 +69,12 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+@@ -61,12 +69,13 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
  ## Audio + video engines
  
  - `NanoAudio.cpp` / `.h` — standalone audio decode (AMediaCodec worker + AAudio, FFT).
@@ -9921,10 +9921,12 @@ index 040ddf286f1..2161fd4e0a0 100644
  ## Demuxers + codecs
  
 -- `NanoTsDemux.cpp` / `.h`, `NanoTsDescramble.cpp` / `.h` — MPEG-TS demux + CA masking.
+-- `NanoAviDemux.cpp` / `.h` — RIFF/AVI container parser.
 +- `NanoTsRead.h`, `NanoTsDemux.cpp` / `.h`, `NanoTsDescramble.cpp` / `.h` — MPEG-TS demux + CA masking.
- - `NanoAviDemux.cpp` / `.h` — RIFF/AVI container parser.
++- `NanoAviFile.cpp` / `.h` — RIFF/AVI container parser (host-tested); `NanoAviDemux.cpp` / `.h` — plays from it.
  - `NanoHls.cpp` / `.h`, `NanoIcyDemux.cpp` / `.h` — HLS fetch + raw stream demux.
  - `NanoDvbSub.cpp` / `.h`, `NanoCea608.cpp` / `.h` — subtitle/caption decoders.
+ - `NanoAc3.cpp` / `.h` (over vendored `liba52`), `NanoAacDec.cpp` / `.h` — audio codecs.
 @@ -81,8 +90,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
  ## Game runners
  
