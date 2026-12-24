@@ -457,6 +457,7 @@ class Session : public Services {
     bool dozing_ = false;
     Ms dozeAt_ = 0;                 // when the doze began
     std::vector<Step> dozeWake_;    // the doze's wake, for the power key
+    bool dozeCheck_ = false;        // what held the doze has changed: tick() looks who still holds it
 
     // Session modules (core/Module.h; src/modules/). Declared last: built after evdev_, destroyed
     // first.
@@ -595,7 +596,13 @@ std::vector<std::string> Session::nanoEnvironment() {
     return env.entries();
 }
 
-void Session::dozeReasonsChanged() { finishDozeIfFree(); }
+// Only noted here: the rest of the sleep suspends, and the module that calls this is one of several that
+// hear the same event. Suspended inside the call, the modules after it would hear of it only after the
+// wake: an unplug that lets the docked doze go (Doze) must reach PlugWake first, which holds the doze
+// for its 10 s look. tick() finishes the doze.
+void Session::dozeReasonsChanged() {
+    if (dozing_) dozeCheck_ = true;
+}
 
 // SESSION-LAUNCH's Launch module (core/Supervisor.h, "launch"): Nano is held while the session's own
 // launch runs, and started again when it ends.
@@ -2138,7 +2145,8 @@ void Session::finishDoze() {
     runSleep(planSleepAfterDoze(sleepContext()));
 }
 
-// The scraper exited, or a module's doze reason changed: finish the doze when nothing else holds it.
+// The scraper exited, or a module's doze reason changed (dozeReasonsChanged): finish the doze when
+// nothing else holds it. From the loop only, once every module has heard what changed.
 void Session::finishDozeIfFree() {
     if (!dozing_ || sup_.shuttingDown()) return;
     const std::string held = dozeHeldBy();
@@ -2388,7 +2396,7 @@ void Session::reap() {
                 log("scraper exited (" + how + ")");
                 store_->set(kKeyScrapeSvc, "stopped");
                 sup_.scrapeExited();
-                finishDozeIfFree();   // a sleep was waiting for it (SleepPlan.h's doze)
+                dozeReasonsChanged();   // a sleep was waiting for it (SleepPlan.h's doze)
                 break;
             case Role::Fsck: {
                 auto f = fsckPids_.find(c.job);
@@ -2481,6 +2489,10 @@ void Session::tick() {
             shutdownPollAt_ = now + 100;
         }
     }
+    if (dozeCheck_) {
+        dozeCheck_ = false;
+        finishDozeIfFree();
+    }
     if (sleepAgain_ && !sleeping_) {
         sleepAgain_ = false;
         log("sleeping again after a wake kept dark");
@@ -2510,7 +2522,7 @@ int Session::loop() {
         deadline = earliest(deadline, inputNodes_.nextDeadline());
         deadline = earliest(deadline, modules_.nextDeadline());
         deadline = earliest(deadline, earliest(powerWatch_.nextDeadline(), shutdownPollAt_));
-        if (sleepAgain_) deadline = now;
+        if (sleepAgain_ || dozeCheck_) deadline = now;
         int timeout = deadline == kNever ? 60000 : static_cast<int>(std::max<Ms>(0, std::min<Ms>(deadline - now, 60000)));
         struct epoll_event evs[16];
         int n = epoll_wait(epfd_, evs, 16, timeout);

@@ -614,7 +614,9 @@ a Nano that dies asleep does not leave the pads without a wake): that loop reads
 (the Power key) has no such loop, so padd's wake is the one a button gets there. `wake` ends the doze with the screen on, as Power does; a Power press under
 way when it comes is that wake's press, as after a resume, so its release does not doze again (Nano's
 home wakes on Power's press and asks for `wake` before the release). Pulling the TV or
-the power while dozing lets the doze go and the sleep completes (the suspend). On battery or undocked
+the power while dozing lets the doze go and the sleep completes (the suspend). When the power went,
+`PlugWake` may hold the doze for its 10 s first (Modules, below), and light the screen if the power is
+still out. On battery or undocked
 nothing changes. nano-144 also wakes a sleeping Cube when a monitor is plugged in; here an undocked
 device suspends, and a TV's hot-plug is no wakeup source (Phase 0, TODO.md). `device.json`
 `power.dock_wake` false turns it off.
@@ -1091,7 +1093,8 @@ module holds Nano at a time; the Launch module is the one that does.
   value replaces an earlier one's;
 - hold a doze: while its doze reason is not empty, a sleep turns the screen off and waits (Sleep,
   above). It tells the session when the reason ends, so a doze nobody holds any more becomes the
-  sleep.
+  sleep. The session looks who holds it from its loop, once every module has heard the event, never
+  inside the module's call.
 - hold back an eject (`releaseDrive(id)`, W40-D8d): the session asks every module before it
   unmounts a mounted drive, and a module that still uses the drive lets go of it first or answers
   why it can't, which becomes the eject's `error:` answer. The `Usb` module is the one that does.
