@@ -133,14 +133,22 @@
   },
   "NanoAviDemux.cpp": {
    "includes": [
-    "nano:NanoAviDemux.h"
-   ],
-   "conditional": [
     "nano:NanoAc3.h",
     "nano:NanoAudio.h",
+    "nano:NanoAviDemux.h",
     "nano:NanoVideo.h",
     "stub:compat/stubs/include/media/NdkMediaCodec.h",
     "stub:compat/stubs/include/media/NdkMediaFormat.h"
+   ]
+  },
+  "NanoAviDemux.h": {
+   "includes": [
+    "nano:NanoAviFile.h"
+   ]
+  },
+  "NanoAviFile.cpp": {
+   "includes": [
+    "nano:NanoAviFile.h"
    ]
   },
   "NanoBaseparam.h": {
@@ -6100,6 +6108,13 @@
     "nano:NanoAudioCore.h"
    ]
   },
+  "test/unit/NanoAviFile_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoAviFile.h",
+    "nano:test/unit/nano_test_fs.h"
+   ]
+  },
   "test/unit/NanoBaseparam_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -7433,6 +7448,27 @@
   "NanoAviDemux.cpp": {
    "modules": [
     "gammaos-nano"
+   ],
+   "needs": {
+    "lib:gles": [
+     "GLES2/gl2.h"
+    ],
+    "stub": [
+     "gui/GLConsumer.h",
+     "gui/Surface.h",
+     "media/NdkImage.h",
+     "media/NdkImageReader.h",
+     "media/NdkMediaCodec.h",
+     "media/NdkMediaDataSource.h",
+     "media/NdkMediaExtractor.h",
+     "media/NdkMediaFormat.h"
+    ]
+   }
+  },
+  "NanoAviFile.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
    ],
    "needs": {}
   },
@@ -10255,6 +10291,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoAviFile_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoBaseparam_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -11315,6 +11357,7 @@
    "NanoTsDescramble.cpp": "",
    "NanoTsDemux.cpp": "",
    "NanoAviDemux.cpp": "",
+   "NanoAviFile.cpp": "",
    "NanoMenuVideo.cpp": "",
    "NanoMenuIptv.cpp": "",
    "NanoMenuRadio.cpp": "",

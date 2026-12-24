@@ -2522,15 +2522,20 @@ bool NanoMenu::vidOpenTitleRun() {
             // Audio: open the fed ring (always stereo, like the .ts path) at the stream rate and
             // let the demux worker decode the audio chunks (PCM / MP3 / AC-3) into it.
             bool audioOn = false;
-            if (mVidAviDemux.audioDecodable() && mVidAudio.openFed(mVidAviDemux.audioFedRate(), 2)) {
+            const int tracks = mVidAviDemux.audioTrackCount();
+            mVidAudTracks.clear();   // only what the demuxer plays can be chosen
+            if (tracks > 0 && mVidAudio.openFed(mVidAviDemux.audioFedRate(), 2)) {
                 mVidAudio.setVolume(mVidVolume);
                 mVidAudio.setPrerollMute(true);   // start-together: silent until the first frame
                 mVidHasAudio = true; audioOn = true;
-                int tag = mVidAviDemux.audioFormatTag();
-                const char* ac = tag == 0x0055 ? "MP3" : tag == 0x2000 ? "AC-3" : "PCM";
-                mVidAudTracks.clear();
-                VidAudTrk t; t.idx = 0; t.name = std::string(trDyn("Audio")) + "  " + ac;
-                mVidAudTracks.push_back(t);
+                for (int k = 0; k < tracks; k++) {
+                    const int tag = mVidAviDemux.audioTrack(k).formatTag;
+                    const char* ac = tag == 0x0055 ? "MP3" : tag == 0x2000 ? "AC-3" : "PCM";
+                    VidAudTrk t; t.idx = k; t.name = trDyn("Audio");
+                    if (tracks > 1) t.name += " " + std::to_string(k + 1);
+                    t.name += std::string("  ") + ac;
+                    mVidAudTracks.push_back(t);
+                }
             }
             // One worker feeds the picture + (when present) the decoded audio from one read pointer.
             mVidAviDemux.start(mVideoTest, audioOn ? &mVidAudio : nullptr, 0.0);
@@ -2618,7 +2623,8 @@ double NanoMenu::vidDuration() const {
 }
 
 // Switch the active audio track. For .ts this is an O(1) PID re-route on the demuxer's
-// shared PCR clock; otherwise re-open mVidAudio on that extractor track (web vidSetAudioTrack).
+// shared PCR clock, and for .avi the demuxer takes the other track's chunks; otherwise re-open
+// mVidAudio on that extractor track (web vidSetAudioTrack).
 void NanoMenu::vidSetAudioTrack(int ordinal) {
     if (ordinal < 0 || ordinal >= (int)mVidAudTracks.size()) return;
     if (mVidTsAudio) {
@@ -2628,6 +2634,10 @@ void NanoMenu::vidSetAudioTrack(int ordinal) {
         mVidAudCur = ordinal;
         mVidTsDemux.selectAudio(ordinal);
         mVidAudio.setVolume(mVidVolume);
+    } else if (mVidAviMode) {
+        // The same for .avi: its demuxer feeds mVidAudio, which must stay open.
+        mVidAudCur = ordinal;
+        mVidAviDemux.selectAudio(mVidAudTracks[ordinal].idx);
     } else {
         if (mVidList.empty() || mVidIdx < 0 || mVidIdx >= (int)mVidList.size()) return;
         int vi = mVidList[mVidIdx];
@@ -3871,7 +3881,10 @@ void NanoMenu::videoTick() {
             bool audioArmable = !mVidTsAudio || (mVidTsDemux.liveAudioReady() && tsOriginReady);
             if (!mVidAudioStarted && audioArmable && mVideoTest && mVideoTest->firstFrameReady()) {
                 double org = (mVidTsAudio && tsOriginReady) ? tsAudioOrigin : mVideoTest->firstFramePts();
-                mVidAudio.armOrigin(org);   // un-mute + share the one PTS origin
+                // .avi: the audio's clock is the time in the film already, also after a Resume, where the
+                // first frame can still be the one from the start.
+                if (mVidAviMode) { org = 0.0; mVidAudio.setPrerollMute(false); }
+                else mVidAudio.armOrigin(org);   // un-mute + share the one PTS origin
                 mVidAudioStarted = true;
                 VLOGI("vidStartTogether: armed audio origin=%.3f (tsAudio=%d) at t=%.3f",
                       org, (int)(mVidTsAudio && tsOriginReady), (double)mEffectTime);

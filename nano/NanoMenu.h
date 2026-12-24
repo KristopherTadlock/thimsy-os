@@ -5953,7 +5953,7 @@ private:
     bool   mVidTsMode = false;              // current title's PICTURE is fed by mVidTsDemux
     bool   mVidTsAudio = false;             // current title's audio is fed by mVidTsDemux
     NanoAviDemux mVidAviDemux;              // RIFF/AVI demuxer (NDK extractor has no AVI support)
-    bool   mVidAviMode = false;            // current title's PICTURE is fed by mVidAviDemux (audio TODO)
+    bool   mVidAviMode = false;            // current title's picture and audio are fed by mVidAviDemux
     // The .ts video track's real AMediaFormat (captured by vidBuildTracks from the system
     // extractor): handed to NanoVideo's openAsyncRunFed so the HW decoder gets the full format (csd,
     // colour aspects) and cold-starts reliably. Owned here until then.
