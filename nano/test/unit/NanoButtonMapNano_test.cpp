@@ -645,6 +645,29 @@ TEST(ButtonMapTranslate, EveryRetropadLabelIsTranslatable) {
     EXPECT_EQ("<C-Up (hold R2)>", translate("C-Up (hold R2)", marker));
 }
 
+// The drawings' names for a D-pad and the two sticks are the words the pad's side of the panel uses
+// ("D-pad", not "D-Pad"): keys, so both columns are in the user's language.
+TEST(ButtonMapTranslate, DrawingsNameTheDpadAndSticksAsThePadDoes) {
+    auto lower = [](std::string v) {
+        for (char& c : v) if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        return v;
+    };
+    std::set<std::string> found;
+    for (const auto& kv : cat().drawings) {
+        for (const auto& a : kv.second.anchors) {
+            for (const char* word : {"D-pad", "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Left stick",
+                                     "Right stick"}) {
+                const std::string k = word;
+                if (lower(a.name) != lower(k)) continue;
+                EXPECT_EQ(k, a.name) << kv.first;
+                EXPECT_EQ("<" + k + ">", translate(a.name, marker)) << kv.first;
+                found.insert(k);
+            }
+        }
+    }
+    EXPECT_EQ(7u, found.size());
+}
+
 TEST(ButtonMapTranslate, EveryChordRowIsTranslatable) {
     ReaderEnv env;
     const std::map<std::string, std::string> actions = {{"save_state", "retroarch"}, {"load_state", "retroarch"},

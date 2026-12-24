@@ -2158,6 +2158,8 @@ const std::vector<const char*>& uiStrings() {
         "Macro", "Analog control", "Extra button",
         // a browser row that does nothing here (CU-BROWSER)
         "Not on this device", "Not in this browser",
+        // the first Xbox's two buttons known by their colour (controllers.json)
+        "Black", "White",
         "Swing up", "Swing down", "Swing left", "Swing right", "Swing forward", "Swing back",
         "Tilt forward", "Tilt back", "Tilt left", "Tilt right",
         "Nunchuk swing up", "Nunchuk swing down", "Nunchuk swing left", "Nunchuk swing right",
