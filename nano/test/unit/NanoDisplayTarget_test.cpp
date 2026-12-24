@@ -584,3 +584,21 @@ TEST(DisplayTarget, TheMonitorSystemServerRemovedIsNamedByItsId) {
     EXPECT_FALSE(ghostNamed("-12", static_cast<uint64_t>(-12)));
     EXPECT_FALSE(ghostNamed("99999999999999999999999", 0));
 }
+
+// The RG DS: Nano on port 1 (the top panel), the bottom panel display 0. Around sleep the panels go off and come
+// on one after the other.
+TEST(DisplayTarget, NanosLayerIsNeverMovedToABlankedStack) {
+    EXPECT_EQ(4294967295u, kBlankLayerStack);   // what SurfaceFlinger reports for a blanked display (test 47's log)
+    // The bottom panel shows, Nano's is blanked: still Nano's panel, and its layer stays on the stack it had.
+    const std::vector<Display> ds = {panel(10, 0, 0), switchedOff(panel(11, 1, 2))};
+    const Choice c = choose(ds, 1);
+    EXPECT_EQ(1, c.target);
+    EXPECT_TRUE(c.shown);
+    EXPECT_FALSE(followStack(2, ds[c.target].layerStack));
+    // Back on the same stack: nothing to move, it shows at once. On another one: moved there.
+    EXPECT_FALSE(followStack(2, 2));
+    EXPECT_TRUE(followStack(1, 2));
+    // Nano started while its panel was blanked: its layer was made on no screen and moves as the panel shows.
+    EXPECT_TRUE(followStack(kBlankLayerStack, 2));
+    EXPECT_TRUE(followStack(kBlankLayerStack, 0));
+}
