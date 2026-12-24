@@ -1,3 +1,246 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoListMove_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoListMove_test.cpp
+new file mode 100644
+index 00000000000..81cdaa0cfe8
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoListMove_test.cpp
+@@ -0,0 +1,86 @@
++// Whatever points at a game by its place in a list follows the game when the list changes (NanoListMove.h):
++// the lists open in the home, those kept behind the Quick Menu, the option menu. What NanoMenu does with it
++// is played by the host scenarios games_moved_*.jsonl.
++
++#include <gtest/gtest.h>
++
++#include <string>
++#include <vector>
++
++#include "NanoListMove.h"
++
++using android::listmove::gained;
++using android::listmove::highlightedRow;
++using android::listmove::Moved;
++
++namespace {
++
++using List = std::vector<std::string>;
++
++TEST(ListMove, AGameFoundLaterMovesTheOnesAfterIt) {
++    const List before = {"b", "c"}, now = {"a", "b", "c"};
++    const Moved m(before, now);
++    EXPECT_EQ(1, m.of(0));
++    EXPECT_EQ(2, m.of(1));
++    EXPECT_EQ(2, m.highlight(1));
++}
++
++TEST(ListMove, AGameThatLeftIsNoOther) {
++    const List before = {"a", "b", "c"}, now = {"a", "c"};
++    const Moved m(before, now);
++    EXPECT_EQ(0, m.of(0));
++    EXPECT_EQ(-1, m.of(1));   // not "c", which has its place now
++    EXPECT_EQ(1, m.of(2));
++    EXPECT_EQ(1, m.highlight(1));
++}
++
++TEST(ListMove, TheHighlightStaysInAListThatGotShorter) {
++    const List before = {"a", "b", "c"}, one = {"a"}, none;
++    EXPECT_EQ(0, Moved(before, one).highlight(2));
++    EXPECT_EQ(0, Moved(before, none).highlight(2));
++    EXPECT_EQ(-1, Moved(before, none).of(2));
++}
++
++TEST(ListMove, APlaceOutsideTheListIsNoGame) {
++    const List same = {"a", "b"};
++    const Moved m(same, same);
++    EXPECT_EQ(1, m.of(1));
++    EXPECT_EQ(-1, m.of(-1));
++    EXPECT_EQ(-1, m.of(2));
++    EXPECT_EQ(1, m.highlight(7));
++}
++
++TEST(ListMove, ANewOrderMovesEveryGame) {
++    const List before = {"a", "b", "c"}, now = {"c", "a", "b"};   // "c" was starred
++    const Moved m(before, now);
++    EXPECT_EQ(1, m.of(0));
++    EXPECT_EQ(2, m.of(1));
++    EXPECT_EQ(0, m.of(2));
++}
++
++TEST(ListMove, TheRowOfARebuiltList) {
++    const auto self = [](const std::string& row) { return row; };
++    bool found = false;
++    EXPECT_EQ(2, highlightedRow(List{"a", "b", "c"}, self, "c", 1, &found));
++    EXPECT_TRUE(found);
++    EXPECT_EQ(1, highlightedRow(List{"a", "b"}, self, "c", 1, &found));   // gone: as near as it was
++    EXPECT_FALSE(found);
++    EXPECT_EQ(0, highlightedRow(List{"a"}, self, "c", 1));
++    EXPECT_EQ(0, highlightedRow(List{}, self, "c", 1));
++    EXPECT_EQ(1, highlightedRow(List{"", "b"}, self, "", 1, &found));     // a row that names no game
++    EXPECT_FALSE(found);
++}
++
++// A system's folders with games after a scan: one more is news, the same or fewer (a card taken out) are not.
++TEST(ListMove, OneMoreFolder) {
++    const std::string in = "/storage/emulated/0/ROMs/ps2", card = "/storage/1A2B-3C4D/ROMs/ps2";
++    EXPECT_TRUE(gained({}, {in}));
++    EXPECT_TRUE(gained({in}, {in, card}));
++    EXPECT_TRUE(gained({in}, {card}));
++    EXPECT_FALSE(gained({in, card}, {card, in}));
++    EXPECT_FALSE(gained({in, card}, {in}));
++    EXPECT_FALSE(gained({in}, {}));
++    EXPECT_FALSE(gained({}, {}));
++}
++
++}  // namespace
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLocaleCode_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLocaleCode_test.cpp
+new file mode 100644
+index 00000000000..94897a75831
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLocaleCode_test.cpp
+@@ -0,0 +1,145 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// nano/NanoLocaleCode.h: persist.sys.locale to the code of Nano's translation file, for the menu, the
++// CPU Quick Menu and a game's LANG on Linux.
++
++#include "NanoLocaleCode.h"
++
++#include <gtest/gtest.h>
++
++using android::nanolocale::i18nCodeForLocale;
++using android::nanolocale::localeListFor;
++using android::nanolocale::namesChoice;
++using android::nanolocale::subtags;
++using android::nanolocale::themeLocale;
++
++TEST(LocaleCode, TheLanguageIsTheFilesName) {
++    EXPECT_EQ(i18nCodeForLocale("en-US"), "en");
++    EXPECT_EQ(i18nCodeForLocale(""), "en");
++    EXPECT_EQ(i18nCodeForLocale("es-ES"), "es");
++    EXPECT_EQ(i18nCodeForLocale("es"), "es");
++    EXPECT_EQ(i18nCodeForLocale("pt-BR"), "pt");
++    EXPECT_EQ(i18nCodeForLocale("JA-JP"), "ja");
++    EXPECT_EQ(i18nCodeForLocale("es_ES"), "es");        // the POSIX spelling too
++    EXPECT_EQ(i18nCodeForLocale("id-ID"), "id");        // no translation: the caller shows English
++    EXPECT_EQ(i18nCodeForLocale("sr-Latn-RS"), "sr");
++}
++
++TEST(LocaleCode, AndroidsOlderSpellings) {
++    EXPECT_EQ(i18nCodeForLocale("iw-IL"), "he");
++    EXPECT_EQ(i18nCodeForLocale("he-IL"), "he");
++    EXPECT_EQ(i18nCodeForLocale("no-NO"), "nb");
++    EXPECT_EQ(i18nCodeForLocale("nb-NO"), "nb");
++}
++
++// Chinese: the script where one is written, else the region.
++TEST(LocaleCode, ChineseIsSplitByScriptThenRegion) {
++    EXPECT_EQ(i18nCodeForLocale("zh"), "zh-cn");
++    EXPECT_EQ(i18nCodeForLocale("zh-CN"), "zh-cn");
++    EXPECT_EQ(i18nCodeForLocale("zh-SG"), "zh-cn");
++    EXPECT_EQ(i18nCodeForLocale("zh-TW"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-HK"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-MO"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hant"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hant-TW"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hant-HK"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hant-CN"), "zh-tw");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hans-CN"), "zh-cn");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hans-HK"), "zh-cn");
++    EXPECT_EQ(i18nCodeForLocale("zh-Hans-MO"), "zh-cn");
++}
++
++// The code names a translation file: no path, no empty language.
++TEST(LocaleCode, OnlyAPlainLanguageComesThrough) {
++    EXPECT_EQ(i18nCodeForLocale("../../etc/passwd"), "en");
++    EXPECT_EQ(i18nCodeForLocale("-ES"), "en");
++    EXPECT_EQ(i18nCodeForLocale("_ES"), "en");
++    EXPECT_EQ(i18nCodeForLocale("e-ES"), "en");
++    EXPECT_EQ(i18nCodeForLocale("english-US"), "en");
++}
++
++TEST(LocaleCode, Subtags) {
++    EXPECT_EQ(subtags("zh-Hant-TW"), (std::vector<std::string>{"zh", "hant", "tw"}));
++    EXPECT_EQ(subtags("es_ES"), (std::vector<std::string>{"es", "es"}));
++    EXPECT_EQ(subtags("de--DE-"), (std::vector<std::string>{"de", "de"}));
++    EXPECT_TRUE(subtags("").empty());
++}
++
++// System Language picked again: the region the player has stays.
++TEST(LocaleCode, TheSameLanguageKeepsItsRegion) {
++    EXPECT_TRUE(namesChoice("en-GB", "en"));
++    EXPECT_TRUE(namesChoice("es-MX", "es"));
++    EXPECT_TRUE(namesChoice("pt-PT", "pt"));
++    EXPECT_TRUE(namesChoice("zh-HK", "zh-tw"));
++    EXPECT_TRUE(namesChoice("zh-Hans-SG", "zh-cn"));
++    EXPECT_TRUE(namesChoice("iw-IL", "he"));
++    EXPECT_FALSE(namesChoice("en-GB", "es"));      // another language is stored with its own region
++    EXPECT_FALSE(namesChoice("zh-HK", "zh-cn"));   // and so is the other Chinese
++}
++
++// What only falls back to English is not English chosen: it is stored as en-US.
++TEST(LocaleCode, EnglishByFallbackIsNoChoice) {
++    EXPECT_FALSE(namesChoice("", "en"));
++    EXPECT_FALSE(namesChoice("-", "en"));
++    EXPECT_FALSE(namesChoice("e-ES", "en"));
++    EXPECT_FALSE(namesChoice("id-ID", "en"));      // a language Nano has no translation for
++}
++
++// An ES-DE theme knows Chinese as zh_TW and zh_CN only; every other language keeps its region.
++TEST(LocaleCode, TheThemesChineseIsTheMenus) {
++    for (const char* l : {"zh-TW", "zh-HK", "zh-MO", "zh-Hant-TW", "zh-Hant-HK"}) EXPECT_EQ(themeLocale(l), "zh_TW") << l;
++    for (const char* l : {"zh", "zh-CN", "zh-SG", "zh-Hans-CN", "zh-Hans-HK"}) EXPECT_EQ(themeLocale(l), "zh_CN") << l;
++    EXPECT_EQ(themeLocale("en-GB"), "en_GB");
++    EXPECT_EQ(themeLocale("pt_PT"), "pt_PT");
++    EXPECT_EQ(themeLocale("id-ID"), "id_ID");   // a language only the theme has
++    EXPECT_EQ(themeLocale(""), "en_US");
++}
++
++// Android's list after a pick of System Language: the picked language first, the player's others after it.
++TEST(LocaleList, ThePickedLanguageComesFirst) {
++    EXPECT_EQ(localeListFor("en-US", "de-DE"), "de-DE,en-US");
++    EXPECT_EQ(localeListFor("en-GB,fr-FR", "de-DE"), "de-DE,en-GB,fr-FR");
++}
++
++TEST(LocaleList, AListThatStartsWithItStays) {
++    EXPECT_EQ(localeListFor("de-DE,en-US", "de-DE"), "de-DE,en-US");
++    EXPECT_EQ(localeListFor("en-GB,de-DE", "en-US"), "en-GB,de-DE");   // the player's region
++    EXPECT_EQ(localeListFor("iw-IL,en-US", "he-IL"), "iw-IL,en-US");   // the older spelling
++}
++
++TEST(LocaleList, ALanguageFurtherDownMovesUpAndIsNotDoubled) {
++    EXPECT_EQ(localeListFor("en-GB,fr-FR,de-DE", "de-DE"), "de-DE,en-GB,fr-FR");
++    EXPECT_EQ(localeListFor("en-GB,de-AT,fr-FR", "de-DE"), "de-AT,en-GB,fr-FR");   // with the player's region
++    EXPECT_EQ(localeListFor("fr-FR,de-AT,de-CH", "de-DE"), "de-AT,fr-FR,de-CH");   // both are the player's
++}
++
++TEST(LocaleList, TheTwoChineseAreTwoLanguages) {
++    EXPECT_EQ(localeListFor("zh-Hans-CN,en-US", "zh-TW"), "zh-TW,zh-Hans-CN,en-US");
++    EXPECT_EQ(localeListFor("zh-Hans-CN,zh-Hant-HK", "zh-TW"), "zh-Hant-HK,zh-Hans-CN");
++    EXPECT_EQ(localeListFor("zh-Hant-TW,en-US", "zh-TW"), "zh-Hant-TW,en-US");
++}
++
++// Never set: Android takes persist.sys.locale, and writes the list itself when it needs one.
++TEST(LocaleList, AnEmptyListStaysEmpty) {
++    EXPECT_EQ(localeListFor("", "de-DE"), "");
++    EXPECT_EQ(localeListFor("en-US", ""), "en-US");   // nothing picked
++}
++
++// A language Nano has no translation for shows English in Nano, but is not English.
++TEST(LocaleList, AnotherLanguageIsNotTakenForEnglish) {
++    EXPECT_EQ(localeListFor("id-ID", "en-US"), "en-US,id-ID");
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLogUrl_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLogUrl_test.cpp
 new file mode 100644
 index 00000000000..eeb7fe9bafd

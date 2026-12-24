@@ -24894,12 +24894,68 @@ index f9b7c6bf95b..02d19136854 100644
   */
  #pragma once
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScreenCal.cpp b/frameworks/base/cmds/gammaos-nano/NanoScreenCal.cpp
-index b2963e52066..8a42a2951a2 100644
+index b2963e52066..ad99e862fe6 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoScreenCal.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScreenCal.cpp
-@@ -229,10 +229,12 @@ uint32_t makeLevelsBlob(int fd, const Port& p, const Cal& c) {
+@@ -17,6 +17,7 @@
+ #define LOG_TAG "GammaOSNano"
+ 
+ #include "NanoScreenCal.h"
++#include "NanoBaseparam.h"
+ 
+ #include <dirent.h>
+ #include <errno.h>
+@@ -25,8 +26,10 @@
+ #include <stdint.h>
+ #include <string.h>
+ #include <sys/ioctl.h>
++#include <sys/system_properties.h>   // __system_property_find
+ #include <unistd.h>
+ 
++#include <atomic>
+ #include <chrono>
+ #include <condition_variable>
+ #include <mutex>
+@@ -35,7 +38,6 @@
+ 
+ #include <cutils/properties.h>
+ #include <utils/Log.h>
+-#include <zlib.h>
+ 
+ #include <drm.h>
+ #include <drm_mode.h>
+@@ -94,6 +96,14 @@ void store(int screen, const Cal& c) {
+     }
+ }
+ 
++// True once a calibration was stored since the device was set up: a reset leaves the properties there, empty.
++bool everStored() {
++    for (int screen : { kTop, kBottom })
++        for (const Field& f : kFields)
++            if (__system_property_find(propName(screen, f.name).c_str())) return true;
++    return false;
++}
++
+ // ---- DRM ---------------------------------------------------------------------------------
+ 
+ struct Prop { uint32_t id = 0; uint64_t value = 0; };
+@@ -137,6 +147,7 @@ Prop find(const std::vector<std::pair<std::string, Prop>>& props, const char* na
+ 
+ // Both DSI ports, indexed by VOP video port (0, 1).
+ bool discover(int fd, Port ports[2]) {
++    ports[0] = ports[1] = Port();
+     // CRTC_ID, MODE_ID and the other atomic properties are only listed to atomic clients.
+     drm_set_client_cap cap = { DRM_CLIENT_CAP_ATOMIC, 1 };
+     drmIo(fd, DRM_IOCTL_SET_CLIENT_CAP, &cap);
+@@ -227,13 +238,19 @@ uint32_t makeLevelsBlob(int fd, const Port& p, const Cal& c) {
+ // Every change (a slider step included) is handed to one worker thread that commits only the
+ // newest values, so the menu and touch input never wait on DRM: a commit made while a page flip is
  // in flight can block for a frame, and a finger drag produces dozens of steps. The worker keeps its
- // DRM handle and the discovered ports, and rebuilds a colour table only when the levels change.
+-// DRM handle and the discovered ports, and rebuilds a colour table only when the levels change.
++// DRM handle and the discovered ports, and rebuilds a colour table only when the levels change. That
++// holds for a preview's steps: others set these tables too (the composer on every screen-on, from
++// baseparameter, and the home's or the overlay's Nano), so stored settings are applied from a fresh
++// look at the ports, tables included.
  // This kernel accepts property commits from a client that is not the DRM master (the composer
 -// is), so the home and drastic-nano keep presenting meanwhile; the values stay in the kernel state
 +// is), so the home keeps presenting meanwhile; the values stay in the kernel state
@@ -24910,9 +24966,205 @@ index b2963e52066..8a42a2951a2 100644
 +// glibc's destructor would wait for that thread at exit.
 +std::condition_variable& gWCv = *new std::condition_variable;
  bool gWPending = false, gWStarted = false;
++bool gWFresh = false;
  Cal gWCal[2];
  
-@@ -476,7 +478,7 @@ void mirrorComposerProps(const Cal cal[2]);
+ struct LiveState {
+@@ -241,6 +258,7 @@ struct LiveState {
+     Port ports[2];
+     bool haveLast = false;
+     Cal last[2];
++    void forget() { if (fd >= 0) close(fd); fd = -1; }   // the next commit looks everything up again
+ };
+ 
+ bool commitLive(LiveState& st, const Cal cal[2]) {
+@@ -297,15 +315,16 @@ bool commitLive(LiveState& st, const Cal cal[2]) {
+         }
+         st.last[0] = cal[0]; st.last[1] = cal[1]; st.haveLast = true;
+     } else {
+-        close(st.fd); st.fd = -1;   // re-discover on the next change (connector or CRTC changed)
++        st.forget();   // connector or CRTC changed
+     }
+     return ok;
+ }
+ 
+-void submitLive(const Cal cal[2]) {
++void submitLive(const Cal cal[2], bool fresh) {
+     std::lock_guard<std::mutex> lk(gWMu);
+     gWCal[0] = cal[0]; gWCal[1] = cal[1];
+     gWPending = true;
++    gWFresh = gWFresh || fresh;
+     gWCv.notify_all();
+     if (gWStarted) return;
+     gWStarted = true;
+@@ -315,8 +334,10 @@ void submitLive(const Cal cal[2]) {
+         for (;;) {
+             gWCv.wait(lk, [] { return gWPending; });
+             Cal cal[2] = { gWCal[0], gWCal[1] };
+-            gWPending = false;
++            const bool fresh = gWFresh;
++            gWPending = gWFresh = false;
+             lk.unlock();
++            if (fresh) st.forget();
+             if (!commitLive(st, cal)) commitLive(st, cal);   // one retry with a fresh discovery
+             lk.lock();
+         }
+@@ -325,23 +346,9 @@ void submitLive(const Cal cal[2]) {
+ 
+ // ---- baseparameter -------------------------------------------------------------------------
+ //
+-// Rockchip baseparameter (u-boot include/edid.h): "BASP", u16 major, u16 minor, 8 connector
+-// headers {u32 type, u32 id, u32 offset}, then per-connector base2_disp_info records. u-boot
+-// only uses a record whose screen_info[0] names the same connector type and id, and checks its
+-// CRC32 (crc over the first 36932 bytes for 2.x, crc2 over the first 49840 bytes for 3.0).
+-// The stock RG DS image only has Rockchip's template records (HDMI plus an empty DSI 0), so
+-// nothing applied; these helpers write real records for both DSI connectors.
++// The records and what may be changed in them: NanoBaseparam.h.
+ 
+ constexpr const char* kBaseparameter = "/dev/block/by-name/baseparameter";
+-constexpr uint32_t kConnectorDsi = 16;   // DRM_MODE_CONNECTOR_DSI
+-constexpr size_t kOffScreen = 8, kScreenSize = 72, kOffBcsh = 296, kOffOverscan = 304;
+-constexpr size_t kOffGamma = 316, kOffCubic = 6462, kCubicCap = 4913;
+-constexpr size_t kV2Crc = 36932, kV3Size = 49844, kV3Crc2 = 49840;
+-
+-void put16(uint8_t* p, uint16_t v) { memcpy(p, &v, 2); }
+-void put32(uint8_t* p, uint32_t v) { memcpy(p, &v, 4); }
+-uint32_t get32(const uint8_t* p) { uint32_t v; memcpy(&v, p, 4); return v; }
+-uint16_t get16(const uint8_t* p) { uint16_t v; memcpy(&v, p, 2); return v; }
+ 
+ uint32_t readBe32(const std::string& path) {
+     int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+@@ -373,102 +380,50 @@ int dsiIndexForPort(int port) {
+     return port;   // the routing on both devices: dsi0 -> port 0, dsi1 -> port 1
+ }
+ 
++// Brings the partition up to date; true when that changed it. A write that fails or is cut short is made
++// good at the next boot or wake, which compares again; until then u-boot skips a record whose CRC is wrong.
+ bool writeBaseparameter(const Cal cal[2], const Port ports[2]) {
+     int fd = open(kBaseparameter, O_RDWR | O_CLOEXEC);
+     if (fd < 0) { ALOGW("screencal: %s: %s", kBaseparameter, strerror(errno)); return false; }
+     const off_t size = lseek(fd, 0, SEEK_END);
+-    if (size < 4096 || size > (8 << 20)) { close(fd); return false; }
+-    std::vector<uint8_t> buf((size_t)size), orig;
+-    if (pread(fd, buf.data(), buf.size(), 0) != (ssize_t)buf.size() || memcmp(buf.data(), "BASP", 4)) {
+-        ALOGW("screencal: baseparameter unreadable or not BASP, left alone");
++    std::vector<uint8_t> buf(size < 4096 || size > (8 << 20) ? 0 : (size_t)size);
++    if (buf.empty() || pread(fd, buf.data(), buf.size(), 0) != (ssize_t)buf.size()) {
++        ALOGW("screencal: baseparameter unreadable (%lld bytes), left alone", (long long)size);
+         close(fd);
+         return false;
+     }
+-    orig = buf;
+-    const uint16_t major = get16(&buf[4]), minor = get16(&buf[6]);
+-    if (major != 2 && major != 3) { ALOGW("screencal: baseparameter v%u.%u not supported", major, minor); close(fd); return false; }
+-    const bool v3 = major == 3 && minor == 0;
+-    const size_t rec = v3 ? kV3Size : kV2Crc + 4;
+-    // An untouched calibration leaves a stock partition alone: records are only written once the
+-    // user has changed something, and then kept up to date (including back to neutral).
+-    if (cal[0].bcshNeutral() && cal[0].levelsNeutral() && cal[1].bcshNeutral() && cal[1].levelsNeutral()) {
+-        bool ours = false;
+-        for (int i = 0; i < 8 && !ours; i++) {
+-            const uint32_t off = get32(&buf[16 + 12 * i]);
+-            ours = get32(&buf[8 + 12 * i]) == kConnectorDsi && off && off + rec <= buf.size() &&
+-                   get32(&buf[off + kOffScreen]) == kConnectorDsi;
+-        }
+-        if (!ours) { close(fd); return true; }
+-    }
++    const std::vector<uint8_t> was = buf;
++    baseparam::Screen screens[2];
+     for (int s = 0; s < 2; s++) {
+         const Port& p = ports[portOf(s)];
+-        if (!p.valid || !p.haveMode) {
+-            ALOGW("screencal: %s screen not written to baseparameter (port %d valid %d mode %d)",
+-                  kScreenName[s], portOf(s), p.valid ? 1 : 0, p.haveMode ? 1 : 0);
+-            continue;
+-        }
+-        const uint32_t id = (uint32_t)dsiIndexForPort(p.port);
+-        int slot = -1;
+-        for (int i = 0; i < 8 && slot < 0; i++)
+-            if (get32(&buf[8 + 12 * i]) == kConnectorDsi && get32(&buf[12 + 12 * i]) == id) slot = i;
+-        for (int i = 0; i < 8 && slot < 0; i++) {
+-            const uint32_t off = get32(&buf[16 + 12 * i]);
+-            if (get32(&buf[8 + 12 * i]) == 0 && off && off + rec <= buf.size()) slot = i;
+-        }
+-        if (slot < 0) { ALOGW("screencal: no baseparameter slot for DSI %u", id); continue; }
+-        const uint32_t off = get32(&buf[16 + 12 * slot]);
+-        if (!off || off + rec > buf.size()) continue;
+-        put32(&buf[8 + 12 * slot], kConnectorDsi); put32(&buf[12 + 12 * slot], id);
+-        uint8_t* r = &buf[off];
+-        char flag[7]; snprintf(flag, sizeof flag, "DISP_%d", slot);
+-        memcpy(r, flag, 6);
+-        memset(r + kOffScreen, 0, 4 * kScreenSize);
+-        put32(r + kOffScreen, kConnectorDsi); put32(r + kOffScreen + 4, id);
++        const Cal& c = cal[s];
++        baseparam::Screen& o = screens[s];
++        o.known = p.valid && p.haveMode;
++        if (o.known) o.id = (uint32_t)dsiIndexForPort(p.port);
+         const drm_mode_modeinfo& m = p.mode;
+         const int32_t mode[13] = { (int32_t)m.clock, m.hdisplay, m.hsync_start, m.hsync_end, m.htotal,
+                                    m.vdisplay, m.vsync_start, m.vsync_end, m.vtotal, (int32_t)m.vrefresh,
+                                    m.vscan, (int32_t)m.flags, 0 };
+-        memcpy(r + kOffScreen + 8, mode, sizeof mode);
+-        const Cal& c = cal[s];
+-        put16(r + kOffBcsh, (uint16_t)c.bri); put16(r + kOffBcsh + 2, (uint16_t)c.con);
+-        put16(r + kOffBcsh + 4, (uint16_t)c.sat); put16(r + kOffBcsh + 6, (uint16_t)c.hue);
+-        if (get32(r + kOffOverscan) == 0) {
+-            put32(r + kOffOverscan, 100);
+-            for (int k = 0; k < 4; k++) put16(r + kOffOverscan + 4 + 2 * k, 100);
+-        }
+-        // Levels, in the table this port uses (see usesCubic); the other table stays empty so the
+-        // composer never loads the shared gamma LUT onto port 0 and locks port 1 out of it.
+-        memset(r + kOffGamma, 0, kOffCubic - kOffGamma);
+-        memset(r + kOffCubic, 0, 2 + 3 * 2 * kCubicCap);
+-        if (!c.levelsNeutral()) {
+-            const double gain[3] = { c.r / 100.0, c.g / 100.0, c.b / 100.0 };
+-            if (usesCubic(p)) {
+-                put16(r + kOffCubic, 729);
+-                for (int i = 0; i < 729; i++) {
+-                    const int idx[3] = { i % 9, (i / 9) % 9, i / 81 };   // red fastest
+-                    for (int ch = 0; ch < 3; ch++)
+-                        put16(r + kOffCubic + 2 + (size_t)ch * 2 * kCubicCap + 2 * i,
+-                              (uint16_t)lround(idx[ch] * 4095.0 / 8.0 * gain[ch]));
+-                }
+-            } else {
+-                put16(r + kOffGamma, 1024);
+-                for (int i = 0; i < 1024; i++)
+-                    for (int ch = 0; ch < 3; ch++)
+-                        put16(r + kOffGamma + 2 + (size_t)ch * 2048 + 2 * i,
+-                              (uint16_t)lround(i / 1023.0 * gain[ch] * 0xffff));
+-            }
+-        }
+-        put32(r + kV2Crc, (uint32_t)crc32(0, r, kV2Crc));
+-        if (v3) put32(r + kV3Crc2, (uint32_t)crc32(0, r, kV3Crc2));
++        memcpy(o.mode, mode, sizeof o.mode);
++        const int bcsh[4] = { c.bri, c.con, c.sat, c.hue }, levels[3] = { c.r, c.g, c.b };
++        memcpy(o.bcsh, bcsh, sizeof o.bcsh);
++        memcpy(o.levels, levels, sizeof o.levels);
++        o.cubic = usesCubic(p);
+     }
++    std::string note;
++    baseparam::update(&buf, screens, &note);
++    if (!note.empty()) ALOGW("screencal: baseparameter: %s", note.c_str());
++    // Only the blocks that changed are written: the rest of the partition is the factory's.
++    const std::vector<baseparam::Range> changed = baseparam::changedBlocks(was, buf);
+     bool ok = true;
+-    if (buf == orig) ALOGI("screencal: baseparameter already up to date");
+-    if (buf != orig) {
+-        ok = pwrite(fd, buf.data(), buf.size(), 0) == (ssize_t)buf.size() && fsync(fd) == 0;
+-        ALOGI("screencal: baseparameter %s", ok ? "updated" : "write failed");
++    for (const baseparam::Range& r : changed)
++        ok = ok && pwrite(fd, &buf[r.at], r.size, (off_t)r.at) == (ssize_t)r.size;
++    if (!changed.empty()) {
++        ok = fsync(fd) == 0 && ok;
++        ALOGI("screencal: baseparameter %s (%zu blocks)", ok ? "updated" : "write failed", changed.size());
+     }
+     close(fd);
+-    return ok;
++    return !changed.empty();
+ }
+ 
+ void mirrorComposerProps(const Cal cal[2]);
+@@ -476,7 +431,7 @@ void mirrorComposerProps(const Cal cal[2]);
  // Debounced baseparameter mirror: a slider drag commits many values, the partition is written
  // once the settings have been quiet for a moment.
  std::mutex gBpMu;
@@ -24921,6 +25173,65 @@ index b2963e52066..8a42a2951a2 100644
  uint64_t gBpGen = 0;
  bool gBpThread = false;
  
+@@ -499,8 +454,15 @@ void scheduleBaseparameter() {
+                 int fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+                 if (fd >= 0) { discover(fd, ports); close(fd); }
+             }
+-            writeBaseparameter(cal, ports);
+-            mirrorComposerProps(cal);
++            const bool changed = writeBaseparameter(cal, ports);
++            if (everStored()) mirrorComposerProps(cal);
++            else if (changed) {
++                // One from before a factory reset is on the panels still, and the composer may set it again on
++                // screen-on from what it read at boot. Stored as reset, so that every wake puts neutral back.
++                store(kTop, Cal());
++                store(kBottom, Cal());
++                submitLive(cal, true);
++            }
+             lk.lock();
+             if (gen == gBpGen) { gBpThread = false; return; }
+         }
+@@ -512,7 +474,7 @@ void scheduleBaseparameter() {
+ // top screen got the bottom screen's values), but it prefers its per-display properties
+ // persist.vendor.<brightness|contrast|saturation|hue>.<main|aux> when they are set: display 0
+ // (main) is the panel on port 0, the bottom screen, display 1 (aux) the top screen. Mirror each
+-// screen's BCSH there, once the calibration has been touched (untouched devices get no props).
++// screen's BCSH there, once a calibration has been stored (untouched devices get no props).
+ void mirrorComposerProps(const Cal cal[2]) {
+     static const char* const kField[4] = { "brightness", "contrast", "saturation", "hue" };
+     const bool neutral = cal[0].bcshNeutral() && cal[1].bcshNeutral();
+@@ -530,6 +492,8 @@ void mirrorComposerProps(const Cal cal[2]) {
+     }
+ }
+ 
++std::atomic<bool> gPreviewed{false};
++
+ }  // namespace
+ 
+ bool supported() {
+@@ -548,15 +512,19 @@ bool isCalibrationKey(const std::string& key) {
+ 
+ void applyFromProps() {
+     if (!supported()) return;
+-    Cal cal[2] = { load(kTop), load(kBottom) };
+-    submitLive(cal);
++    // Nothing was ever set here: the panels are left as the device's maker has them.
++    if (everStored() || gPreviewed) {
++        Cal cal[2] = { load(kTop), load(kBottom) };
++        submitLive(cal, true);
++    }
+     scheduleBaseparameter();
+ }
+ 
+ void preview(const std::string& key, const std::string& value) {
+     if (!supported() || !isCalibrationKey(key)) return;
++    gPreviewed = true;
+     Cal cal[2] = { load(kTop, key, value), load(kBottom, key, value) };
+-    submitLive(cal);
++    submitLive(cal, false);
+ }
+ 
+ void copyTopToBottom() {
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScreenCal.h b/frameworks/base/cmds/gammaos-nano/NanoScreenCal.h
 index 89eb0dee48b..3e470984812 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoScreenCal.h

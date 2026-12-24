@@ -36568,6 +36568,270 @@ index 00000000000..e353f53e0e2
 +        EXPECT_EQ(clip.pcm.size(), frames * 2);
 +    }
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoBaseparam_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBaseparam_test.cpp
+new file mode 100644
+index 00000000000..e8fe74002c3
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBaseparam_test.cpp
+@@ -0,0 +1,258 @@
++#include <gtest/gtest.h>
++
++#include <stdint.h>
++#include <string.h>
++
++#include <string>
++#include <vector>
++
++#include <zlib.h>
++
++#include "NanoBaseparam.h"
++
++using namespace baseparam;
++
++namespace {
++
++constexpr uint32_t kHdmi = 11;
++constexpr size_t kPartition = 1 << 20;
++
++size_t recordSize(int major) { return major == 3 ? kV3Size : kV2Crc + 4; }
++size_t recordAt(int slot, int major) { return kHeaders + (size_t)slot * recordSize(major); }
++
++void setHeader(Image* m, int slot, uint32_t type, uint32_t id, size_t at) {
++    put32(&(*m)[8 + 12 * (size_t)slot], type);
++    put32(&(*m)[12 + 12 * (size_t)slot], id);
++    put32(&(*m)[16 + 12 * (size_t)slot], (uint32_t)at);
++}
++
++// As the RG DS comes: HDMI, an empty DSI 0, and six slots nobody uses. The HDMI record and what follows the
++// records hold bytes of their own, so that a write there shows.
++Image stock(int major = 3, int minor = 0) {
++    Image m(kPartition, 0);
++    memcpy(m.data(), "BASP", 4);
++    put16(&m[4], (uint16_t)major);
++    put16(&m[6], (uint16_t)minor);
++    for (int i = 0; i < kSlots; i++) setHeader(&m, i, 0, 0, recordAt(i, major));
++    setHeader(&m, 0, kHdmi, 0, recordAt(0, major));
++    setHeader(&m, 1, kDsi, 0, recordAt(1, major));
++    memset(&m[recordAt(0, major)], 0x5a, recordSize(major));
++    memset(&m[recordAt(kSlots, major)], 0xa5, m.size() - recordAt(kSlots, major));
++    return m;
++}
++
++struct Both {
++    Screen s[2];   // top (DSI 1, gamma LUT), bottom (DSI 0, 3D LUT)
++    Both() {
++        s[0].known = s[1].known = true;
++        s[0].id = 1;
++        s[1].cubic = true;
++        s[0].mode[0] = s[1].mode[0] = 25000;
++    }
++};
++
++// Not `apply`: with an Image* argument, std::apply is found too and is the better match.
++std::string applyCal(Image* m, const Both& b) {
++    std::string note;
++    update(m, b.s, &note);
++    return note;
++}
++
++int bcsh(const Image& m, size_t at, size_t field) { return get16(&m[at + kOffBcsh + 2 * field]); }
++
++bool crcGood(const Image& m, size_t at, bool v3) {
++    const uint8_t* r = &m[at];
++    return get32(r + kV2Crc) == (uint32_t)crc32(0, r, (uInt)kV2Crc) &&
++           (!v3 || get32(r + kV3Crc2) == (uint32_t)crc32(0, r, (uInt)kV3Crc2));
++}
++
++// True when the images are the same outside slot `a`'s and `b`'s headers and records.
++bool sameOutside(const Image& was, const Image& now, int a, int b, int major) {
++    if (was.size() != now.size()) return false;
++    for (size_t i = 0; i < was.size(); i++) {
++        bool inside = false;
++        for (int s : { a, b }) {
++            const size_t head = 8 + 12 * (size_t)s, at = recordAt(s, major);
++            inside = inside || (i >= head && i < head + 12) || (i >= at && i < at + recordSize(major));
++        }
++        if (!inside && was[i] != now[i]) return false;
++    }
++    return true;
++}
++
++}  // namespace
++
++TEST(NanoBaseparam, AStockImageStaysAsItIsUntilSomethingIsSet) {
++    const Image was = stock();
++    Image m = was;
++    EXPECT_EQ("", applyCal(&m, Both()));
++    EXPECT_TRUE(m == was);
++
++    // A maker's DSI record with a mode and untouched colours is no calibration either.
++    Image filled = stock();
++    uint8_t* r = &filled[recordAt(1, 3)];
++    put32(r + kOffScreen, kDsi);
++    for (size_t f = 0; f < 4; f++) put16(r + kOffBcsh + 2 * f, 50);
++    const Image filledWas = filled;
++    EXPECT_EQ("", applyCal(&filled, Both()));
++    EXPECT_TRUE(filled == filledWas);
++}
++
++TEST(NanoBaseparam, OnlyTheTwoScreensRecordsChange) {
++    const Image was = stock();
++    Image m = was;
++    Both b;
++    b.s[0].bcsh[0] = 60;
++    b.s[1].bcsh[3] = 40;
++    EXPECT_EQ("", applyCal(&m, b));
++    EXPECT_TRUE(sameOutside(was, m, 1, 2, 3));   // the bottom in DSI 0's slot, the top in the first free one
++
++    const size_t bottom = recordAt(1, 3), top = recordAt(2, 3);
++    EXPECT_EQ(kDsi, slotType(m, 2));
++    EXPECT_EQ(1u, slotId(m, 2));
++    EXPECT_EQ(top, slotOffset(m, 2));
++    EXPECT_EQ(0, memcmp(&m[top], "DISP_2", 6));
++    EXPECT_EQ(kDsi, get32(&m[top + kOffScreen]));
++    EXPECT_EQ(1u, get32(&m[top + kOffScreen + 4]));
++    EXPECT_EQ(25000u, get32(&m[top + kOffScreen + 8]));
++    EXPECT_EQ(60, bcsh(m, top, 0));
++    EXPECT_EQ(50, bcsh(m, top, 3));
++    EXPECT_EQ(50, bcsh(m, bottom, 0));
++    EXPECT_EQ(40, bcsh(m, bottom, 3));
++    EXPECT_TRUE(crcGood(m, top, true));
++    EXPECT_TRUE(crcGood(m, bottom, true));
++
++    // The same settings again change nothing, so nothing is written.
++    const Image once = m;
++    applyCal(&m, b);
++    EXPECT_TRUE(m == once);
++}
++
++TEST(NanoBaseparam, LevelsGoInTheTableTheScreenUses) {
++    Image m = stock();
++    Both b;
++    b.s[0].levels[0] = 80;
++    b.s[1].levels[2] = 80;
++    applyCal(&m, b);
++    const uint8_t* top = &m[recordAt(2, 3)];
++    EXPECT_EQ(1024, get16(top + kOffGamma));
++    EXPECT_EQ(0, get16(top + kOffCubic));
++    EXPECT_EQ(52428, get16(top + kOffGamma + 2 + 2 * 1023));          // the last red: 80 % of 65535
++    EXPECT_EQ(65535, get16(top + kOffGamma + 2 + 2048 + 2 * 1023));   // green
++    const uint8_t* bottom = &m[recordAt(1, 3)];
++    EXPECT_EQ(0, get16(bottom + kOffGamma));
++    EXPECT_EQ(729, get16(bottom + kOffCubic));
++    EXPECT_EQ(4095, get16(bottom + kOffCubic + 2 + 2 * 8));                       // red is the fastest index
++    EXPECT_EQ(3276, get16(bottom + kOffCubic + 2 + 4 * kCubicCap + 2 * 728));     // the last blue: 80 % of 4095
++}
++
++// A reset, and a factory reset, which clears the settings but keeps the partition.
++TEST(NanoBaseparam, UntouchedSettingsClearAnEarlierCalibration) {
++    Image m = stock();
++    Both set;
++    set.s[0].levels[0] = 80;
++    applyCal(&m, set);
++    const Image was = m;
++    EXPECT_EQ("", applyCal(&m, Both()));
++    EXPECT_TRUE(sameOutside(was, m, 1, 2, 3));
++    EXPECT_EQ(0, get16(&m[recordAt(2, 3) + kOffGamma]));
++    EXPECT_TRUE(crcGood(m, recordAt(2, 3), true));
++    const Image cleared = m;
++    applyCal(&m, Both());
++    EXPECT_TRUE(m == cleared);
++}
++
++TEST(NanoBaseparam, AnUnknownImageIsLeftAlone) {
++    Both b;
++    b.s[0].bcsh[0] = 60;
++    for (int minor : { 1, 2 }) {
++        const Image was = stock(3, minor);
++        Image m = was;
++        EXPECT_NE("", applyCal(&m, b)) << minor;
++        EXPECT_TRUE(m == was) << minor;
++    }
++    Image noMagic = stock();
++    noMagic[0] = 0;
++    const Image noMagicWas = noMagic;
++    EXPECT_NE("", applyCal(&noMagic, b));
++    EXPECT_TRUE(noMagic == noMagicWas);
++
++    // Every 2.x has the shorter record with one CRC.
++    const Image was = stock(2, 1);
++    Image m = was;
++    EXPECT_EQ("", applyCal(&m, b));
++    EXPECT_TRUE(sameOutside(was, m, 1, 2, 2));
++    EXPECT_EQ(60, bcsh(m, recordAt(2, 2), 0));
++    EXPECT_TRUE(crcGood(m, recordAt(2, 2), false));
++}
++
++TEST(NanoBaseparam, ARecordInAnothersPlaceIsNotWritten) {
++    Both b;
++    b.s[0].bcsh[0] = 60;
++    b.s[1].bcsh[0] = 60;
++    // DSI 0's record would lie in the headers, in the HDMI record, or past the end.
++    for (size_t at : { (size_t)16, recordAt(0, 3) + 100, kPartition - 100 }) {
++        Image was = stock();
++        setHeader(&was, 1, kDsi, 0, at);
++        Image m = was;
++        EXPECT_NE("", applyCal(&m, b)) << at;
++        EXPECT_TRUE(sameOutside(was, m, 2, 2, 3)) << at;   // the top screen's only
++        EXPECT_EQ(60, bcsh(m, recordAt(2, 3), 0)) << at;
++    }
++    // A free slot whose place is taken is passed over for the next one.
++    Image shared = stock();
++    setHeader(&shared, 2, 0, 0, recordAt(1, 3));
++    const Image was = shared;
++    EXPECT_EQ("", applyCal(&shared, b));
++    EXPECT_TRUE(sameOutside(was, shared, 1, 3, 3));
++    EXPECT_EQ(1u, slotId(shared, 3));
++}
++
++TEST(NanoBaseparam, AScreenThatWasNotFoundKeepsItsRecord) {
++    Image m = stock();
++    Both b;
++    b.s[0].bcsh[0] = 60;
++    b.s[1].bcsh[0] = 60;
++    applyCal(&m, b);
++    const Image was = m;
++    b.s[0].known = false;
++    b.s[0].bcsh[0] = b.s[1].bcsh[0] = 70;
++    EXPECT_NE("", applyCal(&m, b));
++    EXPECT_TRUE(sameOutside(was, m, 1, 1, 3));
++    EXPECT_EQ(70, bcsh(m, recordAt(1, 3), 0));
++
++    // Both on one controller cannot be: neither is written.
++    Image same = was;
++    b.s[0].known = true;
++    b.s[0].id = 0;
++    EXPECT_NE("", applyCal(&same, b));
++    EXPECT_TRUE(same == was);
++}
++
++TEST(NanoBaseparam, OnlyChangedBlocksAreWrittenTheHeadersLast) {
++    const Image was = stock();
++    Image m = was;
++    Both b;
++    b.s[0].levels[0] = 80;
++    applyCal(&m, b);
++    const std::vector<Range> blocks = changedBlocks(was, m);
++    ASSERT_FALSE(blocks.empty());
++    EXPECT_EQ((size_t)0, blocks.back().at);
++    Image written = was;
++    size_t bytes = 0;
++    for (const Range& r : blocks) {
++        memcpy(&written[r.at], &m[r.at], r.size);
++        bytes += r.size;
++    }
++    EXPECT_TRUE(written == m);
++    EXPECT_TRUE(bytes <= 2 * (kV3Size + 2 * kBlock) + kBlock);
++    EXPECT_TRUE(changedBlocks(m, m).empty());
++
++    // A partition that does not end on a block.
++    Image odd(kBlock + 10, 0), now = odd;
++    now[kBlock + 9] = 1;
++    const std::vector<Range> tail = changedBlocks(odd, now);
++    ASSERT_EQ((size_t)1, tail.size());
++    EXPECT_EQ(kBlock, tail[0].at);
++    EXPECT_EQ((size_t)10, tail[0].size);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoBidi_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBidi_test.cpp
 new file mode 100644
 index 00000000000..bcf0a74f34f
@@ -64094,247 +64358,4 @@ index 00000000000..eb3ed5b7b6d
 +    std::vector<std::string> toks;
 +    ASSERT_TRUE(buildLaunchIntent("", "-n a.b/.C -d {file.path}", v, toks));
 +    EXPECT_EQ(toks, (std::vector<std::string>{"-n", "a.b/.C", "-d", "/sdcard/ROMs/psx/Game.chd"}));
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoListMove_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoListMove_test.cpp
-new file mode 100644
-index 00000000000..81cdaa0cfe8
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoListMove_test.cpp
-@@ -0,0 +1,86 @@
-+// Whatever points at a game by its place in a list follows the game when the list changes (NanoListMove.h):
-+// the lists open in the home, those kept behind the Quick Menu, the option menu. What NanoMenu does with it
-+// is played by the host scenarios games_moved_*.jsonl.
-+
-+#include <gtest/gtest.h>
-+
-+#include <string>
-+#include <vector>
-+
-+#include "NanoListMove.h"
-+
-+using android::listmove::gained;
-+using android::listmove::highlightedRow;
-+using android::listmove::Moved;
-+
-+namespace {
-+
-+using List = std::vector<std::string>;
-+
-+TEST(ListMove, AGameFoundLaterMovesTheOnesAfterIt) {
-+    const List before = {"b", "c"}, now = {"a", "b", "c"};
-+    const Moved m(before, now);
-+    EXPECT_EQ(1, m.of(0));
-+    EXPECT_EQ(2, m.of(1));
-+    EXPECT_EQ(2, m.highlight(1));
-+}
-+
-+TEST(ListMove, AGameThatLeftIsNoOther) {
-+    const List before = {"a", "b", "c"}, now = {"a", "c"};
-+    const Moved m(before, now);
-+    EXPECT_EQ(0, m.of(0));
-+    EXPECT_EQ(-1, m.of(1));   // not "c", which has its place now
-+    EXPECT_EQ(1, m.of(2));
-+    EXPECT_EQ(1, m.highlight(1));
-+}
-+
-+TEST(ListMove, TheHighlightStaysInAListThatGotShorter) {
-+    const List before = {"a", "b", "c"}, one = {"a"}, none;
-+    EXPECT_EQ(0, Moved(before, one).highlight(2));
-+    EXPECT_EQ(0, Moved(before, none).highlight(2));
-+    EXPECT_EQ(-1, Moved(before, none).of(2));
-+}
-+
-+TEST(ListMove, APlaceOutsideTheListIsNoGame) {
-+    const List same = {"a", "b"};
-+    const Moved m(same, same);
-+    EXPECT_EQ(1, m.of(1));
-+    EXPECT_EQ(-1, m.of(-1));
-+    EXPECT_EQ(-1, m.of(2));
-+    EXPECT_EQ(1, m.highlight(7));
-+}
-+
-+TEST(ListMove, ANewOrderMovesEveryGame) {
-+    const List before = {"a", "b", "c"}, now = {"c", "a", "b"};   // "c" was starred
-+    const Moved m(before, now);
-+    EXPECT_EQ(1, m.of(0));
-+    EXPECT_EQ(2, m.of(1));
-+    EXPECT_EQ(0, m.of(2));
-+}
-+
-+TEST(ListMove, TheRowOfARebuiltList) {
-+    const auto self = [](const std::string& row) { return row; };
-+    bool found = false;
-+    EXPECT_EQ(2, highlightedRow(List{"a", "b", "c"}, self, "c", 1, &found));
-+    EXPECT_TRUE(found);
-+    EXPECT_EQ(1, highlightedRow(List{"a", "b"}, self, "c", 1, &found));   // gone: as near as it was
-+    EXPECT_FALSE(found);
-+    EXPECT_EQ(0, highlightedRow(List{"a"}, self, "c", 1));
-+    EXPECT_EQ(0, highlightedRow(List{}, self, "c", 1));
-+    EXPECT_EQ(1, highlightedRow(List{"", "b"}, self, "", 1, &found));     // a row that names no game
-+    EXPECT_FALSE(found);
-+}
-+
-+// A system's folders with games after a scan: one more is news, the same or fewer (a card taken out) are not.
-+TEST(ListMove, OneMoreFolder) {
-+    const std::string in = "/storage/emulated/0/ROMs/ps2", card = "/storage/1A2B-3C4D/ROMs/ps2";
-+    EXPECT_TRUE(gained({}, {in}));
-+    EXPECT_TRUE(gained({in}, {in, card}));
-+    EXPECT_TRUE(gained({in}, {card}));
-+    EXPECT_FALSE(gained({in, card}, {card, in}));
-+    EXPECT_FALSE(gained({in, card}, {in}));
-+    EXPECT_FALSE(gained({in}, {}));
-+    EXPECT_FALSE(gained({}, {}));
-+}
-+
-+}  // namespace
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLocaleCode_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLocaleCode_test.cpp
-new file mode 100644
-index 00000000000..94897a75831
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLocaleCode_test.cpp
-@@ -0,0 +1,145 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// nano/NanoLocaleCode.h: persist.sys.locale to the code of Nano's translation file, for the menu, the
-+// CPU Quick Menu and a game's LANG on Linux.
-+
-+#include "NanoLocaleCode.h"
-+
-+#include <gtest/gtest.h>
-+
-+using android::nanolocale::i18nCodeForLocale;
-+using android::nanolocale::localeListFor;
-+using android::nanolocale::namesChoice;
-+using android::nanolocale::subtags;
-+using android::nanolocale::themeLocale;
-+
-+TEST(LocaleCode, TheLanguageIsTheFilesName) {
-+    EXPECT_EQ(i18nCodeForLocale("en-US"), "en");
-+    EXPECT_EQ(i18nCodeForLocale(""), "en");
-+    EXPECT_EQ(i18nCodeForLocale("es-ES"), "es");
-+    EXPECT_EQ(i18nCodeForLocale("es"), "es");
-+    EXPECT_EQ(i18nCodeForLocale("pt-BR"), "pt");
-+    EXPECT_EQ(i18nCodeForLocale("JA-JP"), "ja");
-+    EXPECT_EQ(i18nCodeForLocale("es_ES"), "es");        // the POSIX spelling too
-+    EXPECT_EQ(i18nCodeForLocale("id-ID"), "id");        // no translation: the caller shows English
-+    EXPECT_EQ(i18nCodeForLocale("sr-Latn-RS"), "sr");
-+}
-+
-+TEST(LocaleCode, AndroidsOlderSpellings) {
-+    EXPECT_EQ(i18nCodeForLocale("iw-IL"), "he");
-+    EXPECT_EQ(i18nCodeForLocale("he-IL"), "he");
-+    EXPECT_EQ(i18nCodeForLocale("no-NO"), "nb");
-+    EXPECT_EQ(i18nCodeForLocale("nb-NO"), "nb");
-+}
-+
-+// Chinese: the script where one is written, else the region.
-+TEST(LocaleCode, ChineseIsSplitByScriptThenRegion) {
-+    EXPECT_EQ(i18nCodeForLocale("zh"), "zh-cn");
-+    EXPECT_EQ(i18nCodeForLocale("zh-CN"), "zh-cn");
-+    EXPECT_EQ(i18nCodeForLocale("zh-SG"), "zh-cn");
-+    EXPECT_EQ(i18nCodeForLocale("zh-TW"), "zh-tw");
-+    EXPECT_EQ(i18nCodeForLocale("zh-HK"), "zh-tw");
-+    EXPECT_EQ(i18nCodeForLocale("zh-MO"), "zh-tw");
-+    EXPECT_EQ(i18nCodeForLocale("zh-Hant"), "zh-tw");
-+    EXPECT_EQ(i18nCodeForLocale("zh-Hant-TW"), "zh-tw");
-+    EXPECT_EQ(i18nCodeForLocale("zh-Hant-HK"), "zh-tw");
-+    EXPECT_EQ(i18nCodeForLocale("zh-Hant-CN"), "zh-tw");
-+    EXPECT_EQ(i18nCodeForLocale("zh-Hans-CN"), "zh-cn");
-+    EXPECT_EQ(i18nCodeForLocale("zh-Hans-HK"), "zh-cn");
-+    EXPECT_EQ(i18nCodeForLocale("zh-Hans-MO"), "zh-cn");
-+}
-+
-+// The code names a translation file: no path, no empty language.
-+TEST(LocaleCode, OnlyAPlainLanguageComesThrough) {
-+    EXPECT_EQ(i18nCodeForLocale("../../etc/passwd"), "en");
-+    EXPECT_EQ(i18nCodeForLocale("-ES"), "en");
-+    EXPECT_EQ(i18nCodeForLocale("_ES"), "en");
-+    EXPECT_EQ(i18nCodeForLocale("e-ES"), "en");
-+    EXPECT_EQ(i18nCodeForLocale("english-US"), "en");
-+}
-+
-+TEST(LocaleCode, Subtags) {
-+    EXPECT_EQ(subtags("zh-Hant-TW"), (std::vector<std::string>{"zh", "hant", "tw"}));
-+    EXPECT_EQ(subtags("es_ES"), (std::vector<std::string>{"es", "es"}));
-+    EXPECT_EQ(subtags("de--DE-"), (std::vector<std::string>{"de", "de"}));
-+    EXPECT_TRUE(subtags("").empty());
-+}
-+
-+// System Language picked again: the region the player has stays.
-+TEST(LocaleCode, TheSameLanguageKeepsItsRegion) {
-+    EXPECT_TRUE(namesChoice("en-GB", "en"));
-+    EXPECT_TRUE(namesChoice("es-MX", "es"));
-+    EXPECT_TRUE(namesChoice("pt-PT", "pt"));
-+    EXPECT_TRUE(namesChoice("zh-HK", "zh-tw"));
-+    EXPECT_TRUE(namesChoice("zh-Hans-SG", "zh-cn"));
-+    EXPECT_TRUE(namesChoice("iw-IL", "he"));
-+    EXPECT_FALSE(namesChoice("en-GB", "es"));      // another language is stored with its own region
-+    EXPECT_FALSE(namesChoice("zh-HK", "zh-cn"));   // and so is the other Chinese
-+}
-+
-+// What only falls back to English is not English chosen: it is stored as en-US.
-+TEST(LocaleCode, EnglishByFallbackIsNoChoice) {
-+    EXPECT_FALSE(namesChoice("", "en"));
-+    EXPECT_FALSE(namesChoice("-", "en"));
-+    EXPECT_FALSE(namesChoice("e-ES", "en"));
-+    EXPECT_FALSE(namesChoice("id-ID", "en"));      // a language Nano has no translation for
-+}
-+
-+// An ES-DE theme knows Chinese as zh_TW and zh_CN only; every other language keeps its region.
-+TEST(LocaleCode, TheThemesChineseIsTheMenus) {
-+    for (const char* l : {"zh-TW", "zh-HK", "zh-MO", "zh-Hant-TW", "zh-Hant-HK"}) EXPECT_EQ(themeLocale(l), "zh_TW") << l;
-+    for (const char* l : {"zh", "zh-CN", "zh-SG", "zh-Hans-CN", "zh-Hans-HK"}) EXPECT_EQ(themeLocale(l), "zh_CN") << l;
-+    EXPECT_EQ(themeLocale("en-GB"), "en_GB");
-+    EXPECT_EQ(themeLocale("pt_PT"), "pt_PT");
-+    EXPECT_EQ(themeLocale("id-ID"), "id_ID");   // a language only the theme has
-+    EXPECT_EQ(themeLocale(""), "en_US");
-+}
-+
-+// Android's list after a pick of System Language: the picked language first, the player's others after it.
-+TEST(LocaleList, ThePickedLanguageComesFirst) {
-+    EXPECT_EQ(localeListFor("en-US", "de-DE"), "de-DE,en-US");
-+    EXPECT_EQ(localeListFor("en-GB,fr-FR", "de-DE"), "de-DE,en-GB,fr-FR");
-+}
-+
-+TEST(LocaleList, AListThatStartsWithItStays) {
-+    EXPECT_EQ(localeListFor("de-DE,en-US", "de-DE"), "de-DE,en-US");
-+    EXPECT_EQ(localeListFor("en-GB,de-DE", "en-US"), "en-GB,de-DE");   // the player's region
-+    EXPECT_EQ(localeListFor("iw-IL,en-US", "he-IL"), "iw-IL,en-US");   // the older spelling
-+}
-+
-+TEST(LocaleList, ALanguageFurtherDownMovesUpAndIsNotDoubled) {
-+    EXPECT_EQ(localeListFor("en-GB,fr-FR,de-DE", "de-DE"), "de-DE,en-GB,fr-FR");
-+    EXPECT_EQ(localeListFor("en-GB,de-AT,fr-FR", "de-DE"), "de-AT,en-GB,fr-FR");   // with the player's region
-+    EXPECT_EQ(localeListFor("fr-FR,de-AT,de-CH", "de-DE"), "de-AT,fr-FR,de-CH");   // both are the player's
-+}
-+
-+TEST(LocaleList, TheTwoChineseAreTwoLanguages) {
-+    EXPECT_EQ(localeListFor("zh-Hans-CN,en-US", "zh-TW"), "zh-TW,zh-Hans-CN,en-US");
-+    EXPECT_EQ(localeListFor("zh-Hans-CN,zh-Hant-HK", "zh-TW"), "zh-Hant-HK,zh-Hans-CN");
-+    EXPECT_EQ(localeListFor("zh-Hant-TW,en-US", "zh-TW"), "zh-Hant-TW,en-US");
-+}
-+
-+// Never set: Android takes persist.sys.locale, and writes the list itself when it needs one.
-+TEST(LocaleList, AnEmptyListStaysEmpty) {
-+    EXPECT_EQ(localeListFor("", "de-DE"), "");
-+    EXPECT_EQ(localeListFor("en-US", ""), "en-US");   // nothing picked
-+}
-+
-+// A language Nano has no translation for shows English in Nano, but is not English.
-+TEST(LocaleList, AnotherLanguageIsNotTakenForEnglish) {
-+    EXPECT_EQ(localeListFor("id-ID", "en-US"), "en-US,id-ID");
 +}
