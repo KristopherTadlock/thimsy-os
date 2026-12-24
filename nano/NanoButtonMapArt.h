@@ -63,6 +63,9 @@ constexpr float kChipLabelKeepScale = 0.75f;
 std::string chipLabel(const std::string& label, size_t chars = kChipLabelChars);
 // A leader runs over a control when it passes within the control's radius plus this (the line's width).
 constexpr float kLeaderOverPx = 1.0f;
+// How far a chip may move on the whole pixels it is drawn on, to keep its leader off a control the rounding
+// put it on.
+constexpr int kSettlePx = 2;
 
 struct SceneRow {
     std::string anchor;    // the drawing's anchor ("btn-a", "stick-l:up"), "" for a text row

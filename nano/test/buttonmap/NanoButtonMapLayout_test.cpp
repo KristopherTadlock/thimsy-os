@@ -1130,7 +1130,6 @@ const Exception kCalloutExceptions[] = {
     {"n3ds", 720, 720, Variant::kLabels, "%sbtn-x runs over btn-r"},
     {"jaguar", 720, 720, Variant::kLabels, "%skey-2 runs over btn-pause"},
     {"jaguar", 2560, 1440, Variant::kLabels, "%skey-2 runs over btn-pause"},
-    {"gamecube", 640, 480, Variant::kLabels, "%sbtn-start runs over btn-l"},
     {"gamecube", 1024, 768, Variant::kLabels, "%sbtn-start runs over btn-l"},
     // Not mapped on the Cube (the owner's Azahar map): the top row is full of "Name: —" chips, so L
     // goes to the row under the drawing, where it reads "L —"; the Jaguar's two widest keys likewise.
@@ -1146,8 +1145,6 @@ const Exception kCalloutExceptions[] = {
     {"n3ds", 0, 0, Variant::kNotMapped, "%sbtn-x runs over btn-r"},
     {"n3ds", 0, 0, Variant::kHotkeys, "%sbtn-b runs over btn-a"},
     {"n3ds", 0, 0, Variant::kHotkeys, "%stouch runs over stick-l"},
-    {"n3ds", 0, 0, Variant::kHotkeys, "%stouch runs over btn-zl"},
-    {"n64", 0, 0, Variant::kNotMapped, "%sbtn-start runs over dpad"},
     {"xbox", 0, 0, Variant::kNotMapped, "%sbtn-x runs over btn-a"},
     {"jaguar", 0, 0, Variant::kNotMapped, "%sbtn-c runs over btn-b"},
     // Number keypads (ColecoVision / Atari 5200 style): a key's line passes the side buttons beside the keys.
@@ -1266,6 +1263,34 @@ TEST(ButtonMapLayout, ClassicControllerPlusKeepsOffL) {
     for (const auto& it : L.items) shown.insert(it.anchors.begin(), it.anchors.end());
     EXPECT_EQ(1u, shown.count("btn-l")) << dump(L);
     EXPECT_EQ(1u, shown.count("btn-plus")) << dump(L);
+}
+
+// Chips on whole pixels: up to a pixel from where the layout weighed their lines, which put these on another
+// control. The chip moves one or two pixels, those in its way along with it (the Xbox's Y, B and White), and
+// none goes to the strip for it.
+TEST(ButtonMapLayout, ChipsSettleOffAControl) {
+    struct Case { const char* drawing; Size sz; int strip; };
+    const Case cases[] = {
+        {"jaguar", {960, 544}, 7},    // 7 over 0
+        {"modern", {720, 720}, 0},    // Back over the left stick
+        {"wiiu", {720, 720}, 0},      // Touch screen over -
+        {"xbox", {640, 480}, 0},      // A over Black
+        {"xbox", {1280, 720}, 1},     // A over Black
+        {"n64", {960, 544}, 0},       // Start over the D-pad
+    };
+    for (const Case& c : cases) {
+        const Drawing* dr = assets().catalog->drawing(c.drawing);
+        ASSERT_TRUE(dr != nullptr) << c.drawing;
+        const std::string where = std::string(c.drawing) + " " + std::to_string(c.sz.w) + "x" + std::to_string(c.sz.h);
+        Layout L;
+        ASSERT_TRUE(layout(calloutScene(*dr, Variant::kNotMapped), assets(), c.sz.w, c.sz.h, &L)) << where;
+        EXPECT_EQ(std::vector<std::string>(), calloutProblems(L, *dr, false, -1)) << where << "\n" << dump(L);
+        EXPECT_EQ(c.strip, L.stripRows) << where;
+        for (const auto& it : L.items) {
+            const Rect band{L.body.x, it.y, L.body.w, it.h};
+            for (const auto& chip : it.chips) EXPECT_TRUE(chip.inside(band)) << where << "\n" << dump(L);
+        }
+    }
 }
 
 // Case 31: the 3DS (the owner's report): nothing under the drawing, each side's chips in the order of
