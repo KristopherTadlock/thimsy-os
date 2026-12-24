@@ -528,6 +528,7 @@ void Stage::serveSock(bool on) {
         listenFd_ = -1;
         struct stat st;
         if (lstat(sockPath_.c_str(), &st) == 0 && st.st_ino == sockIno_) unlink(sockPath_.c_str());
+        sockIno_ = 0;   // the number may come back with the next stage's socket, which is not ours to unlink
         log("parked: stage.sock is left to the next launch's stage");
         return;
     }
