@@ -201,6 +201,40 @@ struct ConfigStore::Impl {
     mutable std::map<std::string, uint32_t, std::less<>> serials;
     mutable Stamp persistStamp;
 
+    // One set() under way, from before it writes until its own look at the key. The watcher often sees
+    // the new file first (a persist.* set still has a folder fsync to wait for): the cache takes the
+    // value then, but the change is left to the set, which tells the observers of it once, on its own
+    // thread. Told by the watcher as well, one set would act twice, or an older value of the key could
+    // reach an observer after a newer one.
+    struct OwnSet {
+        OwnSet(Impl* i, std::string_view k, std::string_view v) : impl(i), key(k), value(v) {
+            std::unique_lock<std::shared_mutex> lock(impl->mu);
+            impl->ownSets.push_back(this);
+        }
+        ~OwnSet() { finish(nullptr); }
+        OwnSet(const OwnSet&) = delete;
+        OwnSet& operator=(const OwnSet&) = delete;
+
+        // The set is over; its change, if it made one, goes in front of what was found after it. Call
+        // without mu held.
+        void finish(std::vector<Change>* changes) {
+            if (impl == nullptr) return;
+            {
+                std::unique_lock<std::shared_mutex> lock(impl->mu);
+                auto& v = impl->ownSets;
+                v.erase(std::remove(v.begin(), v.end(), this), v.end());
+            }
+            impl = nullptr;
+            if (seen && changes) changes->insert(changes->begin(), Change(std::string(key), std::string(value)));
+        }
+
+        Impl* impl;
+        const std::string_view key;
+        const std::string_view value;
+        bool seen = false;  // the cache took the value; under mu until finish()
+    };
+    mutable std::vector<OwnSet*> ownSets;  // under mu
+
     mutable std::mutex waitMu;
     mutable std::condition_variable waitCv;
 
@@ -238,6 +272,12 @@ struct ConfigStore::Impl {
             cache[key] = value;
         }
         ++serials[key];
+        for (OwnSet* own : ownSets) {
+            if (own->key == key && own->value == value) {
+                own->seen = true;
+                return;
+            }
+        }
         if (changes) changes->emplace_back(key, value);
     }
 
@@ -530,6 +570,7 @@ ConfigStore::SetResult ConfigStore::trySet(std::string_view key, std::string_vie
     const bool ro = isRo(key);
     if (!ro && value.size() > kMaxValueLength) return SetResult::ValueTooLong;
     std::vector<Change> changes;
+    Impl::OwnSet own(impl_.get(), key, value);
     if (ro) {
         if (impl_->sealed()) return SetResult::ReadOnly;
         const std::string path = impl_->runPath(key);
@@ -560,6 +601,7 @@ ConfigStore::SetResult ConfigStore::trySet(std::string_view key, std::string_vie
         std::unique_lock<std::shared_mutex> lock(impl_->mu);
         impl_->refreshKeyLocked(key, &changes);
     }
+    own.finish(&changes);
     impl_->publish(changes);
     return SetResult::Ok;
 }
