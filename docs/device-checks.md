@@ -143,6 +143,9 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Scraping a system again during a scrape (R-250).** During a long scrape turn Overwrite on and scrape a system already done in that run: the notice
+  says "Added N games to the scrape queue" and its art is fetched again. Then set Scrape Region to Japan, queue another system and set it back to USA
+  while that one waits: it gets Japanese art.
 - [ ] **The installer's Stop (R-249).** Windows. Start an install with no device connected and press Stop while it waits: `spd_dump.exe` is gone from Task
   Manager within a few seconds, and a new install starts normally.
 - [ ] **RG DS, sleep and wake (R-247).** Android. Quick Menu open over a game, sleep and wake ten times: the menu is on the top screen as soon as it
