@@ -170,8 +170,14 @@ jobs:
               LIBS="$PWD/../usb/libusb-1.0.0.dylib"
             codesign --force -s - spd_dump
             cp ../usb/libusb-1.0.0.dylib ../out/
+            cp ../libusb-arm64/COPYING ../out/libusb-LICENSE
           else
-            make
+            # Its libusb comes along too, found next to the tool. On a PC without one, spd_dump could
+            # not start, which the user learned only after the whole download and build, as "the device
+            # never answered in download mode".
+            make LIBS='-lusb-1.0 -Wl,-rpath,\$$ORIGIN'
+            cp -L "$(ldd spd_dump | awk '$1 == "libusb-1.0.so.0" {print $3}')" ../out/libusb-1.0.so.0
+            cp /usr/share/doc/libusb-1.0-0/copyright ../out/libusb-LICENSE
           fi
           cp spd_dump ../out/ && cp LICENSE ../out/spd_dump-LICENSE
       - name: Check spd_dump starts
@@ -198,6 +204,10 @@ jobs:
             done
             if arch -x86_64 /usr/bin/true 2>/dev/null; then check arch -x86_64 out/spd_dump
             else echo "Rosetta not available: the Intel half isn't run here"; fi
+          else
+            libs=$(ldd out/spd_dump); echo "$libs"
+            # The bundled libusb, not the runner's own.
+            case "$libs" in *"/out/libusb-1.0.so.0 "*) ;; *) echo "::error::spd_dump doesn't load the bundled libusb"; exit 1 ;; esac
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -256,7 +266,9 @@ jobs:
           tr -d '\r' < ../thimsy/installer/tools/spd_dump.patch | git apply
           make CFLAGS="-O2 -Wall -Wextra -std=c99 -pedantic -DUSE_LIBUSB=1 -I$USB/include" \
             LIBS="-static-libgcc -L$USB/lib -Wl,-Bstatic -lusb-1.0 -Wl,-Bdynamic -lsetupapi -lcfgmgr32"
-          mkdir -p ../out && cp spd_dump.exe ../out/ && cp LICENSE ../out/spd_dump-LICENSE
+          mkdir -p ../out
+          cp ../libusb32/COPYING ../out/libusb-LICENSE   # linked into spd_dump.exe
+          cp spd_dump.exe ../out/ && cp LICENSE ../out/spd_dump-LICENSE
       - name: Unisoc's driver and Channel9.dll
         run: |
           curl -fL "$UNISOC_TOOLS_URL" -o UnisocTools.7z
@@ -427,9 +439,10 @@ jobs:
           need=("$ENG/thimsy-installer$X" "$ENG/tools/spd_dump$X")
           [ "$RUNNER_OS" = Windows ] && need+=("$ENG/tools/Channel9.dll" "$ENG/tools/unisoc-driver/sprdvcom.inf")
           [ "$RUNNER_OS" = macOS ] && need+=("$ENG/tools/libusb-1.0.0.dylib")
+          [ "$RUNNER_OS" = Linux ] && need+=("$ENG/tools/libusb-1.0.so.0")
           for f in "${need[@]}"; do
             # (Libraries and driver files needn't be executable.)
-            [ -f "$f" ] && { [ -x "$f" ] || case "${f##*.}" in dylib|dll|inf) true ;; *) false ;; esac; } || { echo "::error::missing or not executable: $f"; exit 1; }
+            [ -f "$f" ] && { [ -x "$f" ] || case "$f" in *.dylib|*.dll|*.inf|*.so.0) true ;; *) false ;; esac; } || { echo "::error::missing or not executable: $f"; exit 1; }
           done
           if [ "$RUNNER_OS" = macOS ]; then
             # Everything that runs is universal, like the app itself.
