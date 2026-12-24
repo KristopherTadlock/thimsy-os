@@ -3183,6 +3183,7 @@
  "BIOS (256 KB flash)": "BIOS (פלאש 256 KB)",
  "BIOS (1 MB flash)": "BIOS (פלאש 1 MB)",
  "%zu files with the same name as another moved file were kept in %s.": "%zu קבצים בשם זהה לקובץ אחר שהועבר נשמרו ב-%s.",
+ "An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s.": "העברה קודמת לכרטיס microSD זה נקטעה. %zu קבצים ששונים מאלה שבכרטיס נשמרו ב-%s.",
  "Install cancelled.": "ההתקנה בוטלה.",
  "%zu files had the same name as another moved file. They are kept in %s, whatever you choose.": "ל-%zu קבצים היה שם זהה לקובץ אחר שהועבר. הם נשמרים ב-%s, מה שלא תבחר.",
  "Extract Here": "חלץ לכאן",

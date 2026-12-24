@@ -3183,6 +3183,7 @@
  "BIOS (256 KB flash)": "BIOS (flash 256 KB)",
  "BIOS (1 MB flash)": "BIOS (flash 1 MB)",
  "%zu files with the same name as another moved file were kept in %s.": "%zu αρχεία με το ίδιο όνομα με άλλο αρχείο που μετακινήθηκε κρατήθηκαν στο %s.",
+ "An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s.": "Μια προηγούμενη μετακίνηση σε αυτήν την κάρτα microSD διακόπηκε. %zu αρχεία που διαφέρουν από εκείνα της κάρτας κρατήθηκαν στο %s.",
  "Install cancelled.": "Η εγκατάσταση ακυρώθηκε.",
  "%zu files had the same name as another moved file. They are kept in %s, whatever you choose.": "%zu αρχεία είχαν το ίδιο όνομα με άλλο αρχείο που μετακινήθηκε. Κρατιούνται στο %s, ό,τι κι αν επιλέξετε.",
  "Extract Here": "Εξαγωγή εδώ",

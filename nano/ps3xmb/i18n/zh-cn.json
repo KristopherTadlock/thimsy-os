@@ -3183,6 +3183,7 @@
  "BIOS (256 KB flash)": "BIOS（256 KB 闪存）",
  "BIOS (1 MB flash)": "BIOS（1 MB 闪存）",
  "%zu files with the same name as another moved file were kept in %s.": "已将 %zu 个与另一个已移动文件同名的文件保留在 %s。",
+ "An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s.": "之前向此 microSD 卡的移动中途中断。已将 %zu 个与卡上不同的文件保留在 %s。",
  "Install cancelled.": "安装已取消。",
  "%zu files had the same name as another moved file. They are kept in %s, whatever you choose.": "%zu 个文件与另一个已移动的文件同名。无论你怎么选择，它们都会保留在 %s。",
  "Extract Here": "解压到此处",

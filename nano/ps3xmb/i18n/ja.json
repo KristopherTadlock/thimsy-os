@@ -3183,6 +3183,7 @@
  "BIOS (256 KB flash)": "BIOS（256 KB フラッシュ）",
  "BIOS (1 MB flash)": "BIOS（1 MB フラッシュ）",
  "%zu files with the same name as another moved file were kept in %s.": "移動した別のファイルと同じ名前の %zu 個のファイルを %s に残しました。",
+ "An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s.": "この microSD カードへの以前の移動は途中で中断されました。カードのものと異なる %zu 個のファイルを %s に残しました。",
  "Install cancelled.": "インストールをキャンセルしました。",
  "%zu files had the same name as another moved file. They are kept in %s, whatever you choose.": "%zu 個のファイルが、移動した別のファイルと同じ名前でした。どれを選んでも %s に残ります。",
  "Extract Here": "ここに展開",

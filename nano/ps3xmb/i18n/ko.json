@@ -3183,6 +3183,7 @@
  "BIOS (256 KB flash)": "BIOS (256 KB 플래시)",
  "BIOS (1 MB flash)": "BIOS (1 MB 플래시)",
  "%zu files with the same name as another moved file were kept in %s.": "이동한 다른 파일과 이름이 같은 파일 %zu개를 %s에 보관했습니다.",
+ "An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s.": "이 microSD 카드로의 이전 이동이 도중에 중단되었습니다. 카드의 파일과 다른 파일 %zu개를 %s에 보관했습니다.",
  "Install cancelled.": "설치가 취소되었습니다.",
  "%zu files had the same name as another moved file. They are kept in %s, whatever you choose.": "파일 %zu개가 이동한 다른 파일과 이름이 같았습니다. 무엇을 선택하든 %s에 보관됩니다.",
  "Extract Here": "여기에 추출",

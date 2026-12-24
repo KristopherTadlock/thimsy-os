@@ -170,6 +170,21 @@ TEST(NanoSetupRules, NothingSaysTheDeviceCanBeTurnedOffWhileOriginalsAreDeleted)
     EXPECT_FALSE(setuprules::cardNotAnswering(setuprules::kMoveDone, false, true, setuprules::kCardQuietMs));
 }
 
+// One long flush reports nothing, but the card's count of written sectors goes on.
+TEST(NanoSetupRules, ACardThatStillWritesIsAnswering) {
+    setuprules::CardWatch w;
+    w.look(5000, 100000);   // at the cancel
+    w.look(9000, 150000);
+    EXPECT_EQ(150000, w.movedMs);
+    EXPECT_FALSE(w.due(151999));
+    EXPECT_TRUE(w.due(152000));
+    w.look(9000, 170000);   // nothing written since
+    w.look(-1, 200000);     // not read
+    EXPECT_EQ(150000, w.movedMs);
+    EXPECT_FALSE(setuprules::cardNotAnswering(setuprules::kMoveEsde, false, true, 209999 - w.movedMs));
+    EXPECT_TRUE(setuprules::cardNotAnswering(setuprules::kMoveEsde, false, true, 210000 - w.movedMs));
+}
+
 // The setup's pages as NanoMenu::SetupWizardStep orders them: language, Wi-Fi, date and time, zone.
 TEST(NanoSetupRules, WithoutWifiGoingOnSkipsItsPageToTheZone) {
     constexpr int kLanguage = 1, kWifi = 2, kDateTime = 3, kZone = 4;

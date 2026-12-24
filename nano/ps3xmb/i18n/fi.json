@@ -3183,6 +3183,7 @@
  "BIOS (256 KB flash)": "BIOS (256 Kt flash)",
  "BIOS (1 MB flash)": "BIOS (1 Mt flash)",
  "%zu files with the same name as another moved file were kept in %s.": "%zu tiedostoa, joilla on sama nimi kuin toisella siirretyllä tiedostolla, säilytettiin kansiossa %s.",
+ "An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s.": "Aiempi siirto tälle microSD-kortille keskeytyi. %zu tiedostoa, jotka eroavat kortilla olevista, säilytettiin kansiossa %s.",
  "Install cancelled.": "Asennus peruutettiin.",
  "%zu files had the same name as another moved file. They are kept in %s, whatever you choose.": "%zu tiedostolla oli sama nimi kuin toisella siirretyllä tiedostolla. Ne säilytetään kansiossa %s valinnastasi riippumatta.",
  "Extract Here": "Pura tähän",

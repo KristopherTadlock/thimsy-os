@@ -4330,9 +4330,20 @@ void NanoMenu::sdMoveFinish(int kind, bool cancelled, int failed) {
         std::vector<FileConflict> conflicts;
         conflicts.swap(mFileJobConflicts);
         std::vector<FileConflict> drop;
-        size_t kept = 0;
-        for (auto& c : conflicts) { if (c.sameJob || earlierCut) kept++; else drop.push_back(std::move(c)); }
-        ALOGI("sdmove: setup: %zu clashes with the card deleted, %zu within the move kept", drop.size(), kept);
+        size_t kept = 0, keptForCut = 0;
+        for (auto& c : conflicts) {
+            if (c.sameJob) kept++;
+            else if (earlierCut) keptForCut++;
+            else drop.push_back(std::move(c));
+        }
+        ALOGI("sdmove: setup: %zu clashes with the card deleted; kept: %zu within the move, %zu as an earlier move was cut short",
+              drop.size(), kept, keptForCut);
+        if (keptForCut > 0) {
+            char msg[600];
+            snprintf(msg, sizeof(msg), trDyn("An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s."),
+                     keptForCut, sdShown(mFileJobBackupRoot).c_str());
+            sdMoveNotice(msg);
+        }
         if (kept > 0) {
             char msg[600];
             snprintf(msg, sizeof(msg), trDyn("%zu files with the same name as another moved file were kept in %s."),

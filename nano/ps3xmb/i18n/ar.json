@@ -3185,6 +3185,7 @@
  "BIOS (256 KB flash)": "BIOS (ذاكرة فلاش 256 KB)",
  "BIOS (1 MB flash)": "BIOS (ذاكرة فلاش 1 MB)",
  "%zu files with the same name as another moved file were kept in %s.": "تم الاحتفاظ بـ %zu ملفات تحمل اسم ملف منقول آخر في %s.",
+ "An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s.": "توقفت عملية نقل سابقة إلى بطاقة microSD هذه قبل اكتمالها. تم الاحتفاظ بـ %zu ملفات تختلف عن ملفات البطاقة في %s.",
  "Install cancelled.": "تم إلغاء التثبيت.",
  "%zu files had the same name as another moved file. They are kept in %s, whatever you choose.": "%zu ملفات تحمل اسم ملف منقول آخر. ستبقى في %s أياً كان اختيارك.",
  "Extract Here": "استخراج هنا",

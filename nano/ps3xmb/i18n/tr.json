@@ -3183,6 +3183,7 @@
  "BIOS (256 KB flash)": "BIOS (256 KB flash)",
  "BIOS (1 MB flash)": "BIOS (1 MB flash)",
  "%zu files with the same name as another moved file were kept in %s.": "Taşınan başka bir dosyayla aynı ada sahip %zu dosya %s içinde tutuldu.",
+ "An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s.": "Bu microSD karta yapılan önceki taşıma yarıda kesildi. Karttakilerden farklı %zu dosya %s içinde tutuldu.",
  "Install cancelled.": "Kurulum iptal edildi.",
  "%zu files had the same name as another moved file. They are kept in %s, whatever you choose.": "%zu dosya taşınan başka bir dosyayla aynı ada sahipti. Ne seçerseniz seçin %s içinde tutulurlar.",
  "Extract Here": "Buraya Ayıkla",

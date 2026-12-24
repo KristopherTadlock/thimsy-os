@@ -3183,6 +3183,7 @@
  "BIOS (256 KB flash)": "BIOS (256 KB flash)",
  "BIOS (1 MB flash)": "BIOS (1 MB flash)",
  "%zu files with the same name as another moved file were kept in %s.": "%zu bestanden met dezelfde naam als een ander verplaatst bestand zijn bewaard in %s.",
+ "An earlier move to this microSD card was cut short. %zu files that differ from the card's were kept in %s.": "Een eerdere verplaatsing naar deze microSD-kaart is afgebroken. %zu bestanden die verschillen van die op de kaart zijn bewaard in %s.",
  "Install cancelled.": "Installatie geannuleerd.",
  "%zu files had the same name as another moved file. They are kept in %s, whatever you choose.": "%zu bestanden hadden dezelfde naam als een ander verplaatst bestand. Ze blijven in %s, wat je ook kiest.",
  "Extract Here": "Hier uitpakken",
