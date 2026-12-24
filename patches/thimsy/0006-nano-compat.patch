@@ -10477,10 +10477,10 @@ index 41e93d385af..b84ab2c768d 100644
 +    setprop sys.usb.adb.disabled 0
 diff --git a/frameworks/base/cmds/gammaos-nano/liba52/README.md b/frameworks/base/cmds/gammaos-nano/liba52/README.md
 new file mode 100644
-index 00000000000..346e5a2b69a
+index 00000000000..58f19147ac1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/liba52/README.md
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,27 @@
 +# liba52 (vendored)
 +
 +The AC-3 decoder of a52dec 0.7.4 (2002, http://liba52.sourceforge.net/), under the GNU General Public
@@ -10495,7 +10495,10 @@ index 00000000000..346e5a2b69a
 +- `include/config.h` is ours: float samples, plain C, no `memalign`.
 +- `liba52/parse.c`: `a52_init` clears the state, and `a52_frame` clears it for each frame but for the
 +  overlap samples and the dither. A frame whose first block reused what it had not sent used unset
-+  memory, or what an earlier frame, perhaps a damaged one, had left.
++  memory, or what an earlier frame, perhaps a damaged one, had left. Before that, `a52_frame` mixes the
++  overlap samples down to the output's channels. Upstream took them for the new frame's channels: where a
++  stream changed its channels (stereo to 5.1, mono to stereo), the first block had the last sound on the
++  wrong side, or old sound in it.
 +- `liba52/bit_allocate.c`: `baptab` has more padding at both ends. Upstream's limits (-156 to 147) leave
 +  out the `lowcomp` of the first bands and `dbknee`; made-up frames read from -158 to 163.
 +
@@ -10604,7 +10607,7 @@ index 0567b228528..72476c9799e 100644
      } while (j < end);
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/liba52/liba52/parse.c b/frameworks/base/cmds/gammaos-nano/liba52/liba52/parse.c
-index bcfa6dce8ab..1d282568545 100644
+index bcfa6dce8ab..b76c08da9af 100644
 --- a/frameworks/base/cmds/gammaos-nano/liba52/liba52/parse.c
 +++ b/frameworks/base/cmds/gammaos-nano/liba52/liba52/parse.c
 @@ -56,7 +56,7 @@ a52_state_t * a52_init (uint32_t mm_accel)
@@ -10616,10 +10619,22 @@ index bcfa6dce8ab..1d282568545 100644
      if (state == NULL)
  	return NULL;
  
-@@ -136,6 +136,21 @@ int a52_frame (a52_state_t * state, uint8_t * buf, int * flags,
+@@ -136,6 +136,33 @@ int a52_frame (a52_state_t * state, uint8_t * buf, int * flags,
      int chaninfo;
      int acmod;
  
++    /*
++     * Thimsy: the last block may have left the overlap samples in the channels of its own frame. Mix
++     * them down to the output's as a52_block does, while that frame's channels and levels are still
++     * known: this frame may have others.
++     */
++    if (!state->downmixed) {
++	state->downmixed = 1;
++	a52_downmix (state->samples + 1536 + ((state->output & A52_LFE) ? 256 : 0),
++		     state->acmod, state->output, 0,
++		     state->clev, state->slev);
++    }
++
 +    /*
 +     * Thimsy: a frame's first block sends everything the later ones may reuse, so nothing of an
 +     * earlier frame, whole or damaged, is kept but the overlap samples and the dither.
