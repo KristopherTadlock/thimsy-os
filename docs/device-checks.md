@@ -39,6 +39,9 @@ device tests we need and we can do them later"). New ones are added here as the 
 - [ ] **System Update from the card (R-125, Android).** It installs; a damaged package is refused before Install.
 - [ ] **BIOS install (R-57).** Linux: MT32_CONTROL.ROM twice, and an install with a full card. A clear message, and no
   half file.
+- [ ] **An Xbox dashboard zip (R-163).** One with a lone `xboxdash.xbe` at the top and a whole copy of C: in a folder: the
+  report says installed, and hakuX opens the dashboard.
+- [ ] **MAME4droid 2024 (Android).** Start a Microvision and a Casio PV-1000 game: neither reports missing ROM files.
 - [ ] **The CPU Quick Menu over a hung game (R-51, R-82).** Close the game with it. The menu does not open again by itself.
   Also with the screen off.
 - [ ] **Back held 3 s (R-53).** From an app Nano did not start, right after the overlay was killed: Nano comes to the front.
