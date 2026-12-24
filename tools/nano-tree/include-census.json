@@ -278,7 +278,8 @@
     "nano:NanoButtonLabels.h",
     "nano:NanoButtonMapArcade.h",
     "nano:NanoButtonMapReaders.h",
-    "nano:NanoJson.h"
+    "nano:NanoJson.h",
+    "nano:NanoSystemsHeal.h"
    ]
   },
   "NanoButtonLabels.h": {
