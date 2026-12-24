@@ -619,20 +619,30 @@ class LinuxNetwork : public nanoplat::Network {
         const std::string id = std::to_string(savedNetId);
         for (const Wpa::Saved& s : w.listNetworks())
             if (s.id == savedNetId) { startWatch(s.ssid); break; }
-        if (!w.ok("SELECT_NETWORK " + id)) {
+        std::string reply;
+        const bool answered = w.request("SELECT_NETWORK " + id, &reply);
+        if (answered && !wpa::isOk(reply)) {
             ALOGW("Wi-Fi connect %d: SELECT_NETWORK failed", savedNetId);
             return false;
         }
+        // No answer in time: a busy wpa_supplicant still selects it later, so the rest is done all the same.
+        // One that does not answer STATUS either is not waited for.
+        bool pending = answered || w.status().answered;
         bool connected = false;
         const long long until = o_.nowMs() + kConnectWaitMs;   // as waitFor
-        for (int waited = 0; waited < kConnectWaitMs && !connected && o_.nowMs() < until; waited += kPollStepMs) {
+        for (int waited = 0; pending && !connected && waited < kConnectWaitMs && o_.nowMs() < until;
+             waited += kPollStepMs) {
             o_.sleep(kPollStepMs);
             const Wpa::Status st = w.status();
             connected = st.completed() && get(st.kv, "id") == id;
-            if (connected) markConnected(st.ssid());
+            if (connected) {
+                markConnected(st.ssid());
+            } else if (st.answered && w.request("GET_NETWORK " + id + " key_mgmt", &reply) && isFail(reply)) {
+                pending = false;   // forgotten meanwhile; the next connect waits for this one's lock
+            }
         }
-        // SELECT_NETWORK disabled every other network; they stay saved and enabled. Saved too: a network
-        // forgotten during the wait saved the others as disabled, and after a restart none would connect.
+        // SELECT_NETWORK disabled every other network; they stay saved and enabled. Saved too: another network
+        // forgotten during the wait saved them as disabled, and after a restart none would connect.
         (void)w.ok("ENABLE_NETWORK all");
         if (!w.ok("SAVE_CONFIG")) ALOGW("Wi-Fi connect %d: SAVE_CONFIG failed", savedNetId);
         if (!connected) ALOGW("Wi-Fi connect %d: not connected", savedNetId);

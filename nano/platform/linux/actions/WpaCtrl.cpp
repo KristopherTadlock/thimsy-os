@@ -330,6 +330,16 @@ Forgot forgetNetwork(const std::function<bool(const std::string& command, std::s
     std::string reply;
     const bool answered = request("REMOVE_NETWORK " + std::to_string(id), &reply);
     if (answered && !isOk(reply)) return Forgot::No;
+    // Every other network disabled: this one was being connected (SELECT_NETWORK). Enabled before the save,
+    // or none would connect by itself after a restart. While another is being connected it stays the only
+    // one enabled: that connect enables and saves the rest when it ends.
+    bool others = false, otherEnabled = false;
+    for (const Saved& n : before) {
+        if (n.id == id) continue;
+        others = true;
+        if (n.flags.find("[DISABLED]") == std::string::npos) otherEnabled = true;
+    }
+    if (others && !otherEnabled) (void)request("ENABLE_NETWORK all", &reply);
     reply.clear();
     if (!request("SAVE_CONFIG", &reply) || !isOk(reply)) return answered ? Forgot::NotSaved : Forgot::No;
     if (!answered) {

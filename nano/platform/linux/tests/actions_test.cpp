@@ -774,3 +774,36 @@ TEST(WpaText, ARemovalAnsweredTooLateIsStillSaved) {
         EXPECT_EQ(access(settings.c_str(), F_OK) != 0, t.want == Forgot::Yes) << t.name;
     }
 }
+
+// SELECT_NETWORK disables every network but the one being connected. Forgetting that one enables the others
+// before the save; forgetting another one leaves the choice of the connect under way alone.
+TEST(WpaText, ForgettingTheNetworkBeingConnectedEnablesTheOthers) {
+    using Commands = std::vector<std::string>;
+    const Commands plain = {"LIST_NETWORKS", "REMOVE_NETWORK 4", "SAVE_CONFIG"};
+    struct {
+        const char* name;
+        const char* others;
+        Commands want;
+    } cases[] = {
+        {"being connected", "1\tHome\tany\t[DISABLED]\n2\tWork\tany\t[DISABLED]\n",
+         {"LIST_NETWORKS", "REMOVE_NETWORK 4", "ENABLE_NETWORK all", "SAVE_CONFIG"}},
+        {"another is being connected", "1\tHome\tany\t[DISABLED]\n2\tWork\tany\t\n", plain},
+        {"a refused key is not disabled", "1\tHome\tany\t[TEMP-DISABLED]\n", plain},
+        {"the only one", "", plain},
+    };
+    for (const auto& t : cases) {
+        compat_test::ScratchDir dir;
+        Commands sent;
+        const auto got = nanolinux::wpa::forgetNetwork(
+            [&](const std::string& c, std::string* reply) {
+                sent.push_back(c);
+                *reply = c == "LIST_NETWORKS"
+                             ? std::string("network id / ssid / bssid / flags\n4\tCafe\tany\t\n") + t.others
+                             : std::string("OK\n");
+                return true;
+            },
+            4, dir.path());
+        EXPECT_EQ((int)got, (int)nanolinux::wpa::Forgot::Yes) << t.name;
+        EXPECT_EQ(sent, t.want) << t.name;
+    }
+}

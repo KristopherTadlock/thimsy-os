@@ -69,6 +69,9 @@ void put(const std::string& path, const std::string& text) {
     fclose(f);
 }
 
+// What a FakeWpaD's `answer` returns to send nothing back.
+const char kNoReply[] = "no reply";
+
 // wpa_supplicant's side of the control socket: each command is answered by `answer` ("OK\n" when it
 // returns ""), and recorded.
 class FakeWpaD {
@@ -134,6 +137,7 @@ class FakeWpaD {
                 if (cmd == "DETACH") attached_ = false;
             }
             std::string reply = answer_(cmd);
+            if (reply == kNoReply) continue;
             if (reply.empty()) reply = "OK\n";
             sendto(fd_, reply.data(), reply.size(), 0, (struct sockaddr*)&from, len);
         }
@@ -2081,34 +2085,71 @@ TEST_F(NetworkTest, MoreAccessPointsThanOneReplyHolds) {
     EXPECT_EQ(n->wifiLists().scanned.size(), inScan);
 }
 
-// PR 160: Forget while a saved network is being connected saves the others as SELECT_NETWORK left them,
-// disabled. The connect's end puts that right in the saved configuration too, or no saved network would
-// connect after a restart.
+// PR 160: Forget while a saved network is being connected must not leave the others saved as SELECT_NETWORK
+// left them, disabled: none would connect after a restart. Forgetting the network itself saves them enabled at
+// once (Wi-Fi may be turned off before the connect ends) and ends the wait; forgetting another one leaves the
+// connect alone, whose end puts the saved list right.
 TEST_F(NetworkTest, ForgetDuringAConnectLeavesTheOthersEnabled) {
-    std::atomic<bool> disabled{false}, savedDisabled{false};
+    for (int forget : {2, 3}) {
+        std::atomic<bool> disabled{false}, savedDisabled{false}, removed{false};
+        FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
+            if (c == "LIST_NETWORKS") {
+                std::string l = kListHeader;
+                l += std::string("1\tHome\tany\t") + (disabled ? "[DISABLED]" : "") + "\n";
+                if (forget != 2 || !removed) l += "2\tCafe\tany\t\n";
+                if (forget != 3 || !removed) l += std::string("3\tWork\tany\t") + (disabled ? "[DISABLED]" : "") + "\n";
+                return l;
+            }
+            if (c == "STATUS") return "wpa_state=SCANNING\n";
+            if (c == "GET_NETWORK 2 key_mgmt") return forget == 2 && removed ? "FAIL\n" : "WPA-PSK";
+            if (c == "REMOVE_NETWORK " + std::to_string(forget)) removed = true;
+            if (c == "SELECT_NETWORK 2") disabled = true;
+            if (c == "ENABLE_NETWORK all") disabled = false;
+            if (c == "SAVE_CONFIG") savedDisabled = disabled.load();
+            return "";
+        });
+        ASSERT_TRUE(wpa.ok());
+        nanolinux::actions::Options a;
+        a.root = root_;
+        a.background = false;
+        auto actions = nanolinux::actions::create(a);
+        bool forgot = false, savedInBetween = false;
+        slept = 0;
+        o.sleep = [&](int ms) {
+            slept += ms;
+            if (forgot) return;
+            forgot = true;
+            actions->forgetWifiNetwork(forget);
+            savedInBetween = savedDisabled;
+        };
+        EXPECT_FALSE(make()->connectSavedWifi(2)) << forget;
+        EXPECT_TRUE(removed) << forget;
+        EXPECT_EQ(savedInBetween, forget == 3);
+        EXPECT_FALSE(savedDisabled) << forget;
+        EXPECT_EQ(slept, forget == 2 ? 500 : 25000);
+    }
+}
+
+// PR 160: a SELECT_NETWORK not answered in time is still carried out and disables the others, so the connect
+// goes on and enables them at its end. A daemon that answers nothing at all is not waited for.
+TEST_F(NetworkTest, ASelectWithoutAnAnswerStillEnablesTheOthers) {
+    std::atomic<bool> selected{false}, silent{false};
     FakeWpaD wpa(sock(), [&](const std::string& c) -> std::string {
-        if (c == "LIST_NETWORKS") return std::string(kListHeader) + "1\tHome\tany\t\n2\tCafe\tany\t\n";
-        if (c == "STATUS") return "wpa_state=SCANNING\n";
-        if (c == "SELECT_NETWORK 2") disabled = true;
-        if (c == "ENABLE_NETWORK all") disabled = false;
-        if (c == "SAVE_CONFIG") savedDisabled = disabled.load();
+        if (silent) return kNoReply;
+        if (c == "SELECT_NETWORK 2") {
+            selected = true;
+            return kNoReply;
+        }
+        if (c == "STATUS") return selected ? "wpa_state=COMPLETED\nssid=Cafe\nid=2\n" : "wpa_state=SCANNING\n";
         return "";
     });
     ASSERT_TRUE(wpa.ok());
-    nanolinux::actions::Options a;
-    a.root = root_;
-    a.background = false;
-    auto actions = nanolinux::actions::create(a);
-    bool forgot = false, savedInBetween = false;
-    o.sleep = [&](int ms) {
-        slept += ms;
-        if (forgot) return;
-        forgot = true;
-        actions->forgetWifiNetwork(2);   // the player gives up on it
-        savedInBetween = savedDisabled;
-    };
+    EXPECT_TRUE(make()->connectSavedWifi(2));
+    EXPECT_EQ(wpa.count("ENABLE_NETWORK all"), 1);
+    EXPECT_EQ(wpa.count("SAVE_CONFIG"), 1);
+    silent = true;
+    slept = 0;
+    o.wpaReplyMs = 50;
     EXPECT_FALSE(make()->connectSavedWifi(2));
-    EXPECT_TRUE(forgot);
-    EXPECT_TRUE(savedInBetween);
-    EXPECT_FALSE(savedDisabled);
+    EXPECT_EQ(slept, 0);
 }

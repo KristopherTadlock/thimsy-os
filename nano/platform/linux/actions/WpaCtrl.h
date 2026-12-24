@@ -87,6 +87,7 @@ std::string forgottenSsid(const std::vector<Saved>& before, int id);
 // reply), then its settings in `settingsDir`, unless another saved network has its SSID. A removal not
 // answered in time is still saved: wpa_supplicant takes its requests in order, and without the save the
 // network would be back after a restart. It then counts as forgotten once the network is listed no more.
+// Forgetting the network that is being connected first enables the others, which SELECT_NETWORK disabled.
 enum class Forgot {
     No,         // refused, or no answer: nothing is known to have been removed
     NotSaved,   // removed, but the saved configuration still has it: its settings stay too
