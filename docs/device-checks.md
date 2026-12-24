@@ -143,6 +143,12 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Internal storage that does not mount (R-182).** A card (a spare one) with a damaged data partition: "Internal storage failed"
+  appears once as the home or first setup appears, for 10 s, fits on the screen, and not again after a game; the partition
+  is unchanged afterwards.
+- [ ] **Settings put back by root (R-182).** Copy a saved `persist.props` back as root over SSH and restart: the settings are read, and
+  a change made then is kept.
+- [ ] **Factory reset, first setup, then cut the power (R-182).** The new settings stay, and no second reset starts.
 - [ ] **The Quick Menu over a running game (R-179).** S922X: open and close it over a paused game; the picture returns and the game
   goes on. RG ARC-D: with the menu open, unplug HDMI; the game is not left stopped and Home opens the menu. CPU Quick Menu
   on: open and close it ten times over a game.
