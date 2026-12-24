@@ -106,6 +106,7 @@
     "nano:NanoArchiveMem.h",
     "nano:NanoLowMem.h",
     "nano:NanoSharedFiles.h",
+    "nano:NanoZipCheck.h",
     "shim:compat/include/android-base/unique_fd.h",
     "shim:compat/include/log/log.h"
    ]
@@ -1918,6 +1919,7 @@
     "nano:NanoLogUrl.h",
     "nano:NanoOtaCheck.h",
     "nano:NanoOtaRules.h",
+    "nano:NanoZipCheck.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/android/log.h"
    ]
@@ -7018,6 +7020,13 @@
     "nano:NanoWriteBuffer.h"
    ]
   },
+  "test/unit/NanoZipCheck_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoZipCheck.h",
+    "nano:test/unit/nano_test_util.h"
+   ]
+  },
   "test/unit/OverlayLayer_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -11035,6 +11044,12 @@
    "needs": {}
   },
   "test/unit/NanoWriteBuffer_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoZipCheck_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

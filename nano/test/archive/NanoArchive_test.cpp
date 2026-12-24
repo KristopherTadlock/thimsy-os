@@ -1274,4 +1274,58 @@ TEST_F(ArchiveTest, CompressStoppedLeavesNoZip) {
     EXPECT_FALSE(exists(src + ".zip"));
 }
 
+// A zip of one file whose list of files is said to have listBytes bytes at listAt (-1: as it is), in a
+// zip64 end record if asked.
+std::string oneFileZip(int64_t listBytes, int64_t listAt, bool zip64) {
+    std::string z = buildZip({{"a.txt", "hello"}});
+    std::string end = z.substr(z.size() - 22);
+    z.resize(z.size() - 22);
+    uint32_t bytes, at;
+    memcpy(&bytes, &end[12], 4);
+    memcpy(&at, &end[16], 4);
+    if (listBytes >= 0) bytes = (uint32_t)listBytes;
+    if (listAt >= 0) at = (uint32_t)listAt;
+    if (zip64) {
+        const uint32_t end64At = (uint32_t)z.size();
+        put32(z, 0x06064b50); put32(z, 44); put32(z, 0); put16(z, 45); put16(z, 45); put32(z, 0); put32(z, 0);
+        put32(z, 1); put32(z, 0); put32(z, 1); put32(z, 0);   // files on this disk, files
+        put32(z, bytes); put32(z, 0); put32(z, at); put32(z, 0);
+        put32(z, 0x07064b50); put32(z, 0); put32(z, end64At); put32(z, 0); put32(z, 1);
+        bytes = at = 0xFFFFFFFF;
+    }
+    end.resize(12);
+    put32(end, bytes); put32(end, at); put16(end, 0);
+    return z + end;
+}
+
+// A list of no bytes ended Nano inside libziparchive (NanoZipCheck.h).
+TEST_F(ArchiveTest, AZipWithFilesAndNoListIsDamaged) {
+    const std::string p = tmp + "/a.zip";
+    for (const bool zip64 : {false, true}) {
+        SCOPED_TRACE(zip64);
+        writeFile(p, oneFileZip(0, 0, zip64));
+        EXPECT_EQ(nanoarc::readIndex(p).err, Err::Corrupt);
+        EXPECT_EQ(extractAll(p, tmp + "/out").err, Err::Corrupt);
+        EXPECT_FALSE(exists(tmp + "/out"));
+        writeFile(p, oneFileZip(45, -1, zip64));   // a byte less than one file needs
+        EXPECT_EQ(nanoarc::readIndex(p).err, Err::Corrupt);
+
+        writeFile(p, oneFileZip(-1, -1, zip64));   // the same zip undamaged opens
+        const Index idx = nanoarc::readIndex(p);
+        EXPECT_EQ(idx.err, Err::None);
+        EXPECT_TRUE(hasEntry(idx, "a.txt"));
+    }
+}
+
+TEST_F(ArchiveTest, AZipWithACommentOpens) {
+    std::string z = buildZip({{"a.txt", "hello"}});
+    const std::string comment = "Dumped by hand";
+    z.resize(z.size() - 2);
+    put16(z, (uint16_t)comment.size());
+    writeFile(tmp + "/a.zip", z + comment);
+    const Index idx = nanoarc::readIndex(tmp + "/a.zip");
+    EXPECT_EQ(idx.err, Err::None);
+    EXPECT_TRUE(hasEntry(idx, "a.txt"));
+}
+
 }  // namespace

@@ -4,6 +4,7 @@
 #include "NanoArchiveMem.h"
 #include "NanoLowMem.h"
 #include "NanoSharedFiles.h"
+#include "NanoZipCheck.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -305,6 +306,10 @@ class ZipSource final : public Source {
 
     Err open(const std::string& path, Progress*) override {
         needCrcTable();
+        if (zipFileListMissing(path)) {   // libziparchive would end Nano
+            ALOGW("zip: %s has files but no list of them", path.c_str());
+            return Err::Corrupt;
+        }
         // The handle exists even when opening fails, and must still be closed.
         const int32_t r0 = OpenArchive(path.c_str(), &mHandle);
         if (r0 == -10) return Err::NameEncoding;   // kInvalidEntryName (zip_error.h, not exported)

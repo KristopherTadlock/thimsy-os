@@ -169,13 +169,49 @@ Bytes storedZip(const std::vector<ZipFile>& files) {
     return out;
 }
 
+// `zip` (storedZip's) with its files' list said to have no bytes, in the old end record or in a zip64 one:
+// opening it ended Nano in libziparchive (NanoZipCheck.h; found by this program's mutations).
+Bytes withoutList(Bytes zip, bool zip64) {
+    Bytes end(zip.end() - 22, zip.end());
+    std::fill(end.begin() + 12, end.begin() + 20, uint8_t{0});   // the list's size and place
+    if (zip64) {
+        zip.resize(zip.size() - end.size());
+        const uint32_t at = static_cast<uint32_t>(zip.size());
+        put32(zip, 0x06064b50);
+        put32(zip, 44);       // this record's size after this field, 64 bits
+        put32(zip, 0);
+        put16(zip, 45);       // made by, version needed
+        put16(zip, 45);
+        put32(zip, 0);        // disks
+        put32(zip, 0);
+        for (int i = 0; i < 2; ++i) {   // files on this disk, files
+            put32(zip, 1);
+            put32(zip, 0);
+        }
+        for (int i = 0; i < 4; ++i) put32(zip, 0);   // the list's size and place
+        put32(zip, 0x07064b50);
+        put32(zip, 0);
+        put32(zip, at);
+        put32(zip, 0);
+        put32(zip, 1);        // disks
+        std::fill(end.begin() + 8, end.begin() + 12, uint8_t{0xFF});   // both counts: look in the zip64 record
+        zip.insert(zip.end(), end.begin(), end.end());
+        return zip;
+    }
+    std::copy(end.begin(), end.end(), zip.end() - 22);
+    return zip;
+}
+
 // Zips the checked-in corpus lacks (it is all 7z): files and a folder, an empty one, a hostile name
-// and a link, so the mutations start from the zip reader's paths too.
+// and a link, so the mutations start from the zip reader's paths too; and the two that ended Nano.
 std::vector<Bytes> builtInZips() {
     std::vector<Bytes> out;
     out.push_back(storedZip({{"a.txt", "hello", 0100644}, {"dir/", "", 040755}, {"dir/b.bin", std::string(300, 'x'), 0100644}}));
     out.push_back(storedZip({}));
     out.push_back(storedZip({{"../up.txt", "no", 0100644}, {"link", "a.txt", 0120777}, {"ok", "", 0100644}}));
+    const Bytes one = storedZip({{"a.txt", "hello", 0100644}});
+    out.push_back(withoutList(one, false));
+    out.push_back(withoutList(one, true));
     return out;
 }
 

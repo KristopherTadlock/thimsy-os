@@ -36,6 +36,7 @@
 #include "NanoOtaCheck.h"
 #include "NanoLogUrl.h"
 #include "NanoOtaRules.h"
+#include "NanoZipCheck.h"
 
 #include <android-base/properties.h>
 #include <android/log.h>
@@ -511,6 +512,11 @@ static bool unpackWrite(const uint8_t* buf, size_t len, void* cookie) {
 OtaUnpackStatus otaUnpackPackage(const std::string& zip, const std::function<bool()>& cancelled,
                                  const std::function<void(int)>& progress) {
     OtaUnpackStatus st;
+    if (nanoarc::zipFileListMissing(zip)) {   // libziparchive would end Nano
+        NOC_W("ota: %s has files but no list of them", zip.c_str());
+        st.result = OtaUnpackResult::Invalid;
+        return st;
+    }
     ZipArchiveHandle za = nullptr;
     // The archive stays open on one descriptor for the whole copy, so a file renamed over the
     // chosen path meanwhile is not read.
