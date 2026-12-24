@@ -50,6 +50,27 @@ class StoreTest : public ::testing::Test {
 
 void killSelf(const char*) { raise(SIGKILL); }
 
+// Lets the watcher see a set's new file before the set goes on, as it does on a device while the set
+// waits for the folder's fsync: the value is put in place, and the hook waits until the cache has it.
+struct WatcherFirst {
+    ConfigStore* store;
+    thimsy::FakeWatcher* watcher;
+    std::string dir, key, value;
+    bool cached;
+};
+WatcherFirst* gWatcherFirst = nullptr;
+
+void watcherSeesItFirst(const char*) {
+    thimsy::setAtomicWriteTestHook(nullptr);  // spit() writes the same way
+    WatcherFirst& f = *gWatcherFirst;
+    thimsy_test::spit(f.dir + "/" + f.key, f.value);
+    f.watcher->push({f.dir, f.key, thimsy::Watcher::kWritten});
+    for (int i = 0; i < 5000 && !f.cached; ++i) {
+        f.cached = f.store->get(f.key) == f.value;
+        if (!f.cached) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+
 }  // namespace
 
 TEST_F(StoreTest, GetAndSet) {
@@ -553,6 +574,36 @@ TEST_F(StoreTest, WatcherSeamDeliversOtherWritersChanges) {
     std::lock_guard<std::mutex> lock(mu);
     const std::vector<std::string> want = {"sys.w=x", "sys.w=", "persist.w=p", "sys.z=z"};
     EXPECT_EQ(seen, want);
+}
+
+// A set is told of by the thread that made it, once, also when the watcher saw the file first.
+TEST_F(StoreTest, ASetTheWatcherSawFirstIsToldOnceByItsOwnThread) {
+    auto fake = std::make_unique<thimsy::FakeWatcher>();
+    WatcherFirst first{store.get(), fake.get(), roots.runDir, "sys.own", "1", false};
+    gWatcherFirst = &first;
+    std::mutex mu;
+    std::vector<std::string> seen;
+    std::vector<std::thread::id> by;
+    store->addObserver("", [&](std::string_view k, std::string_view v) {
+        std::lock_guard<std::mutex> lock(mu);
+        seen.push_back(std::string(k) + "=" + std::string(v));
+        by.push_back(std::this_thread::get_id());
+    });
+    ASSERT_TRUE(store->startWatching(std::move(fake)));
+    const uint32_t before = store->serial("sys.own");
+    thimsy::setAtomicWriteTestHook(watcherSeesItFirst);
+    EXPECT_TRUE(store->set("sys.own", "1"));
+    EXPECT_TRUE(first.cached);
+    EXPECT_EQ(store->serial("sys.own"), before + 1);
+    // The next set is an ordinary one again.
+    EXPECT_TRUE(store->set("sys.own", "2"));
+    store->stopWatching();  // whatever the watcher's thread had to tell, it has told
+    gWatcherFirst = nullptr;
+
+    std::lock_guard<std::mutex> lock(mu);
+    const std::vector<std::string> want = {"sys.own=1", "sys.own=2"};
+    EXPECT_EQ(seen, want);
+    for (const std::thread::id& id : by) EXPECT_TRUE(id == std::this_thread::get_id());
 }
 
 TEST_F(StoreTest, InotifySeesAnotherProcess) {
