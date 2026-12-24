@@ -43,6 +43,7 @@ extern "C" {
 #include <libavutil/channel_layout.h>
 #include <libavutil/dict.h>
 #include <libavutil/frame.h>
+#include <libavutil/opt.h>
 #include <libavutil/samplefmt.h>
 }
 
@@ -214,6 +215,8 @@ bool encodeVideo(Muxer& m, const std::string& path, int frames) {
     m.enc->framerate = AVRational{25, 1};
     m.enc->gop_size = 5;
     m.enc->max_b_frames = 0;
+    // libx264: key frames at every fifth only, none at a scene change (libopenh264 has no such option).
+    av_opt_set(m.enc->priv_data, "x264-params", "scenecut=0", 0);
     if (!m.start()) return false;
     AVFrame* f = av_frame_alloc();
     f->format = AV_PIX_FMT_YUV420P;
@@ -237,7 +240,7 @@ bool encodeVideo(Muxer& m, const std::string& path, int frames) {
     return ok && m.finish();
 }
 
-// frames frames of a moving 64x48 gradient in H.264 (MP4), key frames at least every 5; false when
+// frames frames of a moving 64x48 gradient in H.264 (MP4), a key frame at every fifth; false when
 // there is no encoder.
 bool writeVideo(const std::string& path, int frames) {
     Muxer m;
@@ -606,11 +609,9 @@ TEST_F(MediaTest, H264SamplesAreAnnexB) {
     EXPECT_EQ(buf[1], 0);
     EXPECT_TRUE(buf[2] == 1 || (buf[2] == 0 && buf[3] == 1));   // a start code, as Android's extractor gives
     EXPECT_EQ(AMediaExtractor_getSampleTime(ex), 0);
-    // A seek lands on a key frame at or before the target: the one at 200 ms, or one the encoder added after it.
+    // A seek lands on the last key frame at or before the target: picture 5, at 200 ms.
     EXPECT_EQ(AMediaExtractor_seekTo(ex, 300000, AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC), AMEDIA_OK);
-    const int64_t landed = AMediaExtractor_getSampleTime(ex);
-    EXPECT_GE(landed, 199000);
-    EXPECT_LE(landed, 300000);
+    EXPECT_NEAR((double)AMediaExtractor_getSampleTime(ex), 200000, 1000);
     AMediaExtractor_delete(ex);
 }
 

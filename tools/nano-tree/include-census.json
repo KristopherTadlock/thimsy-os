@@ -4901,6 +4901,7 @@
     "unknown:libavutil/channel_layout.h",
     "unknown:libavutil/dict.h",
     "unknown:libavutil/frame.h",
+    "unknown:libavutil/opt.h",
     "unknown:libavutil/samplefmt.h"
    ]
   },
