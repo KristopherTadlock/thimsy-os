@@ -89,6 +89,24 @@ bool ping(int timeoutMs);
 // refused, the caller may not ask, nothing runs, or a later request won - is final.
 bool closeFallbackAllowed(int status);
 
+// The packages system_server lets end themselves before it stops them (ThimsyCleanClose.java, the same
+// list and the same longest time): Flycast, which writes the end of a save only then.
+constexpr const char* kCleanClosePackages[] = {"com.flycast.emulator"};
+constexpr int kCleanCloseMs = 6000;
+
+inline bool closesCleanly(const std::string& pkg) {
+    for (const char* p : kCleanClosePackages) {
+        if (pkg == p) return true;
+    }
+    return false;
+}
+
+// How long to wait for a close of pkg, where baseMs is enough for a plain force-stop. Giving up sooner
+// would kill the app in the middle of its save.
+inline int closeTimeoutMs(const std::string& pkg, int baseMs) {
+    return closesCleanly(pkg) ? baseMs + kCleanCloseMs : baseMs;
+}
+
 // Undoes the binder freeze of pid (as system_server's thaw does first), for nano-rescue's thaw when
 // system_server does not answer. false: the kernel refused or pid has no binder.
 bool unfreezeBinder(int pid);

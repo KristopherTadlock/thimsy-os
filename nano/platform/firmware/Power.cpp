@@ -48,8 +48,10 @@
 #include <android/hardware/health/2.0/IHealth.h>   // HIDL fallback (Brick ships @2.0)
 
 #include <cutils/properties.h>
+#include <dirent.h>
 #include <utils/Log.h>
 
+#include "NanoAppSuspendClient.h"   // closeBeforePowerAction: thimsy_app_control's terminate
 #include "NanoIdlePolicy.h"   // lightsHalLevel
 #include "NanoMenu.h"   // nanoThreadNormalPriority
 #include "NanoPlatform.h"
@@ -182,6 +184,30 @@ bool readSmallFile(const char* path, std::string& out) {
     return true;
 }
 
+// True if any process has `needle` in its /proc/<pid>/cmdline.
+bool procCmdlineContains(const char* needle) {
+    DIR* dir = opendir("/proc");
+    if (!dir) return false;
+    struct dirent* entry;
+    bool found = false;
+    while ((entry = readdir(dir)) != nullptr) {
+        if (entry->d_type != DT_DIR) continue;
+        char* end;
+        long pid = strtol(entry->d_name, &end, 10);
+        if (*end != '\0' || pid <= 0) continue;
+        char cmdPath[64];
+        snprintf(cmdPath, sizeof(cmdPath), "/proc/%ld/cmdline", pid);
+        int fd = open(cmdPath, O_RDONLY | O_CLOEXEC);
+        if (fd < 0) continue;
+        char cmdline[256] = {};
+        (void)!read(fd, cmdline, sizeof(cmdline) - 1);
+        close(fd);
+        if (strstr(cmdline, needle)) { found = true; break; }
+    }
+    closedir(dir);
+    return found;
+}
+
 class FirmwarePower : public nanoplat::Power {
  public:
     void readBattery(int& mBatteryPercent, bool& mBatteryCharging) override {
@@ -292,6 +318,19 @@ class FirmwarePower : public nanoplat::Power {
             pclose(fp);
         }
         return -1;
+    }
+
+    // prepareShutdown: Flycast writes the end of a save only as it ends, and the power action kills it: it
+    // is closed and waited for first (ThimsyCleanClose). shutting_down and killing keep the launch state for
+    // Quick Resume and the home from starting over it; they stay, as the power action follows.
+    void closeBeforePowerAction() override {
+        for (const char* pkg : nanoappctl::kCleanClosePackages) {
+            if (!procCmdlineContains(pkg)) continue;
+            property_set("sys.gammaos.nano.shutting_down", "1");
+            property_set("sys.gammaos.nano.killing", "1");
+            const int st = nanoappctl::call(nanoappctl::kTerminate, pkg, nanoappctl::closeTimeoutMs(pkg, 1500));
+            ALOGI("NanoMenu: closed %s before the power action: %s", pkg, nanoappctl::statusName(st));
+        }
     }
 
     void powerAction(const char* action) override {

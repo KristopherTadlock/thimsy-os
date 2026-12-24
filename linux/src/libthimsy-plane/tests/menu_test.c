@@ -1644,6 +1644,34 @@ static void test_rescue_alone_and_lost(void) {
     CHECK(!tp_menu_gate(&m), "the overlay's pause off lifts it");
 }
 
+/* The stage ends both menus before it asks the game to end (CU-CLOSE58-6). Whichever socket closes first,
+ * the game is let go once both have: its swap returns, and it can read the request. */
+static void test_both_menus_end_and_the_game_runs(void) {
+    int overlay_first;
+    for (overlay_first = 0; overlay_first < 2; overlay_first++) {
+        tp_menu m;
+        tp_menu_facts f = facts_plane();
+        int64_t t = 100 * MS;
+        start(&m, &f, t);
+        tp_menu_pause(&m, 1, t); /* the overlay's raise got this far, then it stopped */
+        tp_menu_rescue_connected(&m);
+        tp_menu_rescue_made(&m);
+        tp_menu_rescue_frame(&m, 0);
+        tp_menu_rescue_show(&m, t + 900 * MS);
+        CHECK(tp_menu_gate(&m), "held under both menus");
+        if (overlay_first) {
+            tp_menu_lost(&m);
+            CHECK(tp_menu_gate(&m), "the CPU menu still holds it");
+            tp_menu_rescue_lost(&m, t + 1000 * MS);
+        } else {
+            tp_menu_rescue_lost(&m, t + 1000 * MS);
+            CHECK(tp_menu_gate(&m), "the stuck overlay still holds it");
+            tp_menu_lost(&m);
+        }
+        CHECK(!tp_menu_gate(&m) && !m.pause_on, "both gone (overlay first: %d): the game runs", overlay_first);
+    }
+}
+
 /* S922X: no spare plane, so the CPU menu replaces the game's frame on the primary, and the game's
  * frame goes back before the gate lifts. No `frozen` line: the overlay does not draw. */
 static void test_rescue_path_d(void) {
@@ -1759,6 +1787,7 @@ int main(void) {
     test_rescue_over_overlay();
     test_rescue_gives_back();
     test_rescue_alone_and_lost();
+    test_both_menus_end_and_the_game_runs();
     test_rescue_path_d();
     test_rescue_painted_in_place();
     printf("%d tests, %d failed\n", s_tests, s_failed);

@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-net/src/com/gammaos/net/BtSubcommand.java b/frameworks/base/cmds/gammaos-net/src/com/gammaos/net/BtSubcommand.java
-index c46516e1ccb..3d7fe338d4c 100644
+index c46516e..05603c8 100644
 --- a/frameworks/base/cmds/gammaos-net/src/com/gammaos/net/BtSubcommand.java
 +++ b/frameworks/base/cmds/gammaos-net/src/com/gammaos/net/BtSubcommand.java
 @@ -27,7 +27,12 @@ import android.os.Handler;
@@ -279,7 +279,62 @@ index c46516e1ccb..3d7fe338d4c 100644
              if (state == BluetoothDevice.BOND_BONDED
                      || state == BluetoothDevice.BOND_NONE) {
                  // Give the framework a beat to finish writing the bond
-@@ -993,10 +1171,7 @@ public final class BtSubcommand {
+@@ -822,8 +1000,8 @@ public final class BtSubcommand {
+     // AOSP 14 (the same connect() the pair flow reflects into post-bond).
+     // They bring up / tear down every enabled profile on the device (A2DP,
+     // HID, HEADSET, ...). The actual link transition is asynchronous, so
+-    // we just kick it and return; the caller refreshes the bonded list to
+-    // observe the new connected state.
++    // both wait for it here: OK from connect means connected, and after
++    // disconnect the bonded list no longer says connected.
+     private static int connect(BluetoothAdapter adapter, String[] args) {
+         if (args.length < 3) {
+             System.err.println("usage: gammaos-net bt connect <address>");
+@@ -841,9 +1019,28 @@ public final class BtSubcommand {
+             return 5;
+         }
+         try {
+-            BluetoothDevice.class.getMethod("connect").invoke(dev);
+-            System.out.println("OK");
+-            return 0;
++            Method isConnected = BluetoothDevice.class.getMethod("isConnected");
++            // The link must hold 1.5 s (a device that lost its key drops it at once), or 6 s if it is up
++            // already: a classic link outlives a disconnect by about 5 s and means nothing yet.
++            final int need = Boolean.TRUE.equals(isConnected.invoke(dev)) ? 12 : 3;
++            Object r = BluetoothDevice.class.getMethod("connect").invoke(dev);
++            if (r instanceof Integer && (Integer) r != 0) {   // BluetoothStatusCodes.SUCCESS
++                System.err.println("gammaos-net bt: connect() refused: " + r);
++                return 5;
++            }
++            // An LE attempt lasts 30 s, and a controller that is switched on meanwhile connects by
++            // itself, so wait that long.
++            int up = 0;
++            for (int i = 0; i < 64; i++) {
++                Thread.sleep(500);
++                up = Boolean.TRUE.equals(isConnected.invoke(dev)) ? up + 1 : 0;
++                if (up >= need) {
++                    System.out.println("OK");
++                    return 0;
++                }
++            }
++            System.err.println("gammaos-net bt: no connection");
++            return 6;
+         } catch (Throwable t) {
+             System.err.println("gammaos-net bt: connect() failed: " + t);
+             return 5;
+@@ -863,6 +1060,11 @@ public final class BtSubcommand {
+         BluetoothDevice dev = adapter.getRemoteDevice(addr);
+         try {
+             BluetoothDevice.class.getMethod("disconnect").invoke(dev);
++            // The profiles close at once, the link up to 5 s later (classic).
++            Method isConnected = BluetoothDevice.class.getMethod("isConnected");
++            for (int i = 0; i < 16 && Boolean.TRUE.equals(isConnected.invoke(dev)); i++) {
++                Thread.sleep(500);
++            }
+             System.out.println("OK");
+             return 0;
+         } catch (Throwable t) {
+@@ -993,10 +1195,7 @@ public final class BtSubcommand {
                      dev.setPairingConfirmation(true);
                  }
              } else {
@@ -3532,7 +3587,15 @@ diff --git a/frameworks/base/services/core/java/com/android/server/am/ActivityMa
 index dae7c7e0c77..755c2cf834f 100644
 --- a/frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java
 +++ b/frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java
-@@ -3482,7 +3482,7 @@ public class ActivityManagerService extends IActivityManager.Stub
+@@ -461,6 +461,7 @@ import com.android.server.compat.PlatformCompat;
+ import com.android.server.contentcapture.ContentCaptureManagerInternal;
+ import com.android.server.criticalevents.CriticalEventLog;
+ import com.android.server.firewall.IntentFirewall;
++import com.android.server.gammaos.ThimsyCleanClose;
+ import com.android.server.graphics.fonts.FontManagerInternal;
+ import com.android.server.job.JobSchedulerInternal;
+ import com.android.server.net.NetworkManagementInternal;
+@@ -3482,7 +3483,7 @@ public class ActivityManagerService extends IActivityManager.Stub
      final void handleAppDiedLocked(ProcessRecord app, int pid,
              boolean restarting, boolean allowRestart, boolean fromBinderDied) {
          // GammaOS Nano (overlay-home): when the foreground nano-launched app's
@@ -3541,7 +3604,7 @@ index dae7c7e0c77..755c2cf834f 100644
          // crash, or a kill - raise the resident overlay as the launcher DIRECTLY.
          // Event-driven (fires on the real death), so it catches the delayed/slow
          // deaths the one-shot startHomeOnTaskDisplayArea exit check misses (the
-@@ -3511,17 +3511,9 @@ public class ActivityManagerService extends IActivityManager.Stub
+@@ -3511,17 +3512,9 @@ public class ActivityManagerService extends IActivityManager.Stub
                      // app so it exits. Clearing qr_prepared here (below) on that
                      // exit would defeat the resume on the next boot, and raising
                      // the overlay is pointless when we are rebooting. RetroArch is
@@ -3561,7 +3624,146 @@ index dae7c7e0c77..755c2cf834f 100644
                  final String nanoApp = android.os.SystemProperties.get(
                          "sys.gammaos.nano.launch_app", "");
                  if (!nanoApp.isEmpty() && nanoApp.equals(app.info.packageName)
-@@ -15295,6 +15287,20 @@ public class ActivityManagerService extends IActivityManager.Stub
+@@ -4099,6 +4092,10 @@ public class ActivityManagerService extends IActivityManager.Stub
+                 userId, true, ALLOW_FULL_ONLY, "forceStopPackage", null);
+         final long callingId = Binder.clearCallingIdentity();
+         try {
++            // Thimsy: Flycast ends itself first, or it loses the end of a save (ThimsyCleanClose).
++            if (ThimsyCleanClose.applies(packageName) && !thimsyCloseCleanly(packageName, userId)) {
++                return;
++            }
+             IPackageManager pm = AppGlobals.getPackageManager();
+             synchronized (this) {
+                 int[] users = userId == UserHandle.USER_ALL
+@@ -4143,6 +4140,117 @@ public class ActivityManagerService extends IActivityManager.Stub
+         }
+     }
+ 
++    private final ThimsyCleanClose.InProgress mThimsyClosing = new ThimsyCleanClose.InProgress();
++
++    /** Whether pkg is ending its activities before a force-stop: it must not be frozen now. */
++    boolean thimsyIsClosing(String pkg) {
++        return mThimsyClosing.closing(pkg);
++    }
++
++    /**
++     * Has pkg end its activities, and waits for it (ThimsyCleanClose). False: this thread holds a lock
++     * the app's own closing needs, so another thread closes the app, waits for it and stops it.
++     */
++    private boolean thimsyCloseCleanly(String pkg, int userId) {
++        final boolean mayWait = !Thread.holdsLock(this) && !Thread.holdsLock(mProcLock)
++                && !mActivityTaskManager.thimsyHoldsGlobalLock();
++        switch (mThimsyClosing.begin(pkg, mayWait)) {
++            case ThimsyCleanClose.InProgress.MINE:
++                break;
++            case ThimsyCleanClose.InProgress.LEAVE_IT:
++                Slog.i(TAG, "Thimsy: " + pkg + " is closing, not stopping it half way");
++                return false;
++            case ThimsyCleanClose.InProgress.STOP_NOW:
++                // The home's own clean-up, after the app ended its activity or was left by one: it
++                // may still be writing. Asked now, before the caller removes its tasks.
++                if (Thread.holdsLock(mProcLock)
++                        || mActivityTaskManager.thimsyDestroyActivities(pkg, userId) == 0) {
++                    return true;
++                }
++                Slog.i(TAG, "Thimsy: " + pkg + " is still ending, stopped once it has");
++                new Thread(() -> forceStopPackage(pkg, userId), "ThimsyCleanClose").start();
++                return false;
++            default:
++                return true;
++        }
++        try {
++            final long startMs = SystemClock.uptimeMillis();
++            final ArrayList<Integer> pids = new ArrayList<>();
++            final int result = ThimsyCleanClose.close(new ThimsyCleanClose.Host() {
++                @Override
++                public int destroyActivities() {
++                    return mActivityTaskManager.thimsyDestroyActivities(pkg, userId);
++                }
++
++                @Override
++                public long work() {
++                    long ms = 0;
++                    for (int i = 0; i < pids.size(); i++) ms += mAppProfiler.getCpuTimeForPid(pids.get(i));
++                    return ms;
++                }
++
++                @Override
++                public void thaw() {
++                    ThimsyAppControlService.resumeToClose(pkg);
++                    synchronized (ActivityManagerService.this) {
++                        synchronized (mProcLock) {
++                            final ArrayList<ProcessRecord> lru = mProcessList.getLruProcessesLOSP();
++                            for (int i = lru.size() - 1; i >= 0; i--) {
++                                final ProcessRecord app = lru.get(i);
++                                if (app.info != null && pkg.equals(app.info.packageName)) {
++                                    pids.add(app.getPid());
++                                    // Frozen by Android as a cached app, not by Nano.
++                                    mOomAdjuster.mCachedAppOptimizer.unfreezeTemporarily(app,
++                                            CachedAppOptimizer.UNFREEZE_REASON_NONE);
++                                }
++                            }
++                        }
++                    }
++                }
++
++                @Override
++                public long nowMs() {
++                    return SystemClock.uptimeMillis();
++                }
++
++                @Override
++                public void sleepMs(long ms) {
++                    SystemClock.sleep(ms);
++                }
++            });
++            if (result != ThimsyCleanClose.NOTHING) {
++                Slog.i(TAG, "Thimsy: " + pkg + (result == ThimsyCleanClose.CLOSED
++                        ? " closed itself in " : " did not close itself in ")
++                        + (SystemClock.uptimeMillis() - startMs) + " ms");
++            }
++        } catch (RuntimeException e) {
++            Slog.e(TAG, "Thimsy: closing " + pkg + " cleanly failed, stopping it", e);
++        } finally {
++            mActivityTaskManager.thimsyCloseEnded(pkg);
++            mThimsyClosing.end(pkg);
++        }
++        return true;
++    }
++
++    /**
++     * Before a shutdown or restart kills everything. The home is not started over the app that ends
++     * (killing, as for a stop by Nano): that would forget the launch state for Quick Resume. Returns
++     * what killing was, for the caller to put back once the home knows of the shutdown itself
++     * (RootWindowContainer), or null when there was nothing to close.
++     */
++    private String thimsyCloseBeforeShutdown() {
++        String killing = null;
++        for (String pkg : ThimsyCleanClose.packages()) {
++            if (!mActivityTaskManager.thimsyHasActivity(pkg)) continue;
++            if (killing == null) {
++                killing = SystemProperties.get("sys.gammaos.nano.killing", "0");
++                SystemProperties.set("sys.gammaos.nano.killing", "1");
++            }
++            thimsyCloseCleanly(pkg, UserHandle.USER_ALL);
++        }
++        return killing;
++    }
++
+     @Override
+     public void addPackageDependency(String packageName) {
+         int callingPid = Binder.getCallingPid();
+@@ -7620,7 +7728,9 @@ public class ActivityManagerService extends IActivityManager.Stub
+                     + android.Manifest.permission.SHUTDOWN);
+         }
+ 
++        final String killing = thimsyCloseBeforeShutdown();
+         final boolean timedout = mAtmInternal.shuttingDown(mBooted, timeout);
++        if (killing != null) SystemProperties.set("sys.gammaos.nano.killing", killing);
+ 
+         mAppOpsService.shutdown();
+         if (mUsageStatsService != null) {
+@@ -15295,6 +15405,20 @@ public class ActivityManagerService extends IActivityManager.Stub
  
          intent = new Intent(intent);
  
@@ -3922,10 +4124,10 @@ index 9d8431149cf..922a9083e4f 100644
          ProcessRecord app;
 diff --git a/frameworks/base/services/core/java/com/android/server/am/ThimsyAppControlService.java b/frameworks/base/services/core/java/com/android/server/am/ThimsyAppControlService.java
 new file mode 100644
-index 00000000000..6e6e9880407
+index 0000000..0cee92e
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/am/ThimsyAppControlService.java
-@@ -0,0 +1,587 @@
+@@ -0,0 +1,610 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -3959,6 +4161,7 @@ index 00000000000..6e6e9880407
 +import com.android.internal.os.BackgroundThread;
 +import com.android.server.LocalServices;
 +import com.android.server.gammaos.NanoAppSuspendPolicy;
++import com.android.server.gammaos.ThimsyCleanClose;
 +
 +import java.util.ArrayList;
 +import java.util.HashMap;
@@ -4038,6 +4241,20 @@ index 00000000000..6e6e9880407
 +    private static final java.util.concurrent.ConcurrentHashMap<String, Long> sSuspendedAtMs =
 +            new java.util.concurrent.ConcurrentHashMap<>();
 +    private static volatile Boolean sSupported;
++    private static volatile ThimsyAppControlService sInstance;
++
++    /** An app about to end itself before a force-stop has to run for that, its sound too. */
++    static void resumeToClose(String pkg) {
++        final ThimsyAppControlService service = sInstance;
++        if (service == null) return;
++        final boolean suspended;
++        // With the lock a suspend holds from its check to its record: one under way is seen here, a
++        // later one is refused (thimsyIsClosing).
++        synchronized (service.mAm) {
++            suspended = sRegistry.isSuspended(pkg);
++        }
++        if (suspended) service.resumeInternal(pkg);
++    }
 +
 +    /**
 +     * The callers' tokens, held strongly with the key their suspensions are registered under. A
@@ -4055,6 +4272,7 @@ index 00000000000..6e6e9880407
 +    public ThimsyAppControlService(ActivityManagerService am, Context context) {
 +        mAm = am;
 +        mContext = context;
++        sInstance = this;
 +        // A restarted system_server has frozen nothing: no uid an earlier one froze stays held in
 +        // AudioFlinger. Off this thread, as audioserver may still be starting.
 +        BackgroundThread.getHandler().post(ThimsyAppControlService::thawAllOnce);
@@ -4262,6 +4480,11 @@ index 00000000000..6e6e9880407
 +                            return NanoAppSuspendPolicy.REFUSED;
 +                        }
 +                    }
++                    // Ending itself before a force-stop (ThimsyCleanClose): frozen, it could not.
++                    if (mAm.thimsyIsClosing(pkg)) {
++                        Slog.i(TAG, "not suspending " + pkg + ": it is closing");
++                        return NanoAppSuspendPolicy.SUPERSEDED;
++                    }
 +                    // Under mAm, as resume's check: a resume made later and already carried out wins
 +                    // (it thawed what an earlier round froze).
 +                    if (!sOrdering.admitSuspend(pkg, requestNs, SystemClock.elapsedRealtimeNanos())) {
@@ -4463,6 +4686,8 @@ index 00000000000..6e6e9880407
 +        if (NanoAppSuspendPolicy.refusalReason(pkg, uid, false, false) != null) {
 +            return NanoAppSuspendPolicy.REFUSED;
 +        }
++        // Resumed whole, not only made killable, when it closes itself first (ThimsyCleanClose).
++        if (ThimsyCleanClose.applies(pkg)) resumeToClose(pkg);
 +        synchronized (mAm) {
 +            sOrdering.closed(pkg, requestNs, SystemClock.elapsedRealtimeNanos());
 +            synchronized (mAm.mProcLock) {
@@ -11457,6 +11682,161 @@ index 00000000000..fbfab105277
 +        return true;
 +    }
 +}
+diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/ThimsyCleanClose.java b/frameworks/base/services/core/java/com/android/server/gammaos/ThimsyCleanClose.java
+new file mode 100644
+index 0000000..b9fd873
+--- /dev/null
++++ b/frameworks/base/services/core/java/com/android/server/gammaos/ThimsyCleanClose.java
+@@ -0,0 +1,149 @@
++/*
++ * Thimsy: apps that must end their activities themselves before Nano stops them.
++ *
++ * Flycast writes a Dreamcast save through a buffered file and flushes the last part of it (the
++ * memory card's index) only when its activity is destroyed. A force-stop kills the process with
++ * that part still in its memory, and the game then finds no memory card (owner's Cube, build 57).
++ * So a force-stop of these packages first destroys their activities, waits for the app to say it is
++ * done, and only then stops it. No Android types: the host tests compile this file alone.
++ */
++package com.android.server.gammaos;
++
++import java.util.HashMap;
++import java.util.HashSet;
++import java.util.Map;
++import java.util.Set;
++import java.util.function.Predicate;
++
++public final class ThimsyCleanClose {
++    /** The packages closed this way. NanoAppSuspendClient.h closesCleanly() names the same ones. */
++    private static final String[] PACKAGES = {"com.flycast.emulator"};
++
++    /** An app that does nothing for this long hangs, and is stopped as before. */
++    public static final long IDLE_MS = 1500;
++    /**
++     * At most this long in all, for one that works: Flycast with its own Auto Save State on writes two
++     * save states before the memory card. kCleanCloseMs in Nano.
++     */
++    public static final long MAX_WAIT_MS = 6000;
++    static final long POLL_MS = 20;
++
++    /** close(): nothing of the app was on, its activities ended, or it did not answer in time. */
++    public static final int NOTHING = 0;
++    public static final int CLOSED = 1;
++    public static final int TIMED_OUT = 2;
++
++    private ThimsyCleanClose() {}
++
++    public static String[] packages() {
++        return PACKAGES.clone();
++    }
++
++    public static boolean applies(String pkg) {
++        for (String p : PACKAGES) {
++            if (p.equals(pkg)) return true;
++        }
++        return false;
++    }
++
++    /** What close() needs of the system. */
++    public interface Host {
++        /** Destroys the app's activities that are not being destroyed yet; how many are not gone. */
++        int destroyActivities();
++        /** The processor time the app has used, in any unit: it rises while the app works. */
++        long work();
++        /** Lets a frozen app run. */
++        void thaw();
++        long nowMs();
++        void sleepMs(long ms);
++    }
++
++    /** Destroys the app's activities and waits until the app has ended them, or the time is up. */
++    public static int close(Host host) {
++        final long start = host.nowMs();
++        // Thawed first: a frozen app would get the request only after the time was up.
++        host.thaw();
++        if (host.destroyActivities() == 0) return NOTHING;
++        long work = host.work();
++        long workedAt = host.nowMs();
++        while (true) {
++            host.sleepMs(POLL_MS);
++            // Asked again each time: an activity the app started meanwhile ends too.
++            if (host.destroyActivities() == 0) return CLOSED;
++            final long now = host.nowMs();
++            final long w = host.work();
++            if (w > work) {
++                work = w;
++                workedAt = now;
++            }
++            if (now - workedAt >= IDLE_MS || now - start >= MAX_WAIT_MS) return TIMED_OUT;
++        }
++    }
++
++    /**
++     * The activities of one app that were asked to end, each with the process it runs in. One counts
++     * until the app itself says it has ended, or its process is gone. The system's own record is no
++     * proof: removing the task (the home does, when it cleans up after an app) marks it destroyed
++     * while the app is still writing. Not thread safe: the window manager's lock guards it.
++     */
++    public static final class Asked {
++        private final Map<Object, Object> mProcessOf = new HashMap<>();
++
++        public void add(Object activity, Object process) {
++            mProcessOf.putIfAbsent(activity, process);
++        }
++
++        /** The app reported it: it has run the activity's onDestroy. */
++        public void ended(Object activity) {
++            mProcessOf.remove(activity);
++        }
++
++        /** How many are still to end. */
++        public int left(Predicate<Object> processAlive) {
++            mProcessOf.values().removeIf(p -> !processAlive.test(p));
++            return mProcessOf.size();
++        }
++    }
++
++    /** Which packages are being closed now, so that nothing kills or freezes one half way. */
++    public static final class InProgress {
++        /** begin(): the caller closes it, another thread already has, or the caller must not wait. */
++        public static final int MINE = 0;
++        public static final int DONE_BY_OTHER = 1;
++        public static final int LEAVE_IT = 2;
++        public static final int STOP_NOW = 3;
++
++        private final Set<String> mClosing = new HashSet<>();
++
++        /**
++         * mayWait false: the caller holds a system lock the app's own closing needs. It leaves an
++         * app being closed to the thread that closes it (which stops it after), and stops any other
++         * at once, as before.
++         */
++        public synchronized int begin(String pkg, boolean mayWait) {
++            if (!mayWait) return mClosing.contains(pkg) ? LEAVE_IT : STOP_NOW;
++            if (mClosing.add(pkg)) return MINE;
++            final long until = System.nanoTime() + (MAX_WAIT_MS + 500) * 1_000_000L;
++            while (mClosing.contains(pkg)) {
++                final long leftMs = (until - System.nanoTime()) / 1_000_000L;
++                if (leftMs <= 0) break;
++                try {
++                    wait(leftMs);
++                } catch (InterruptedException e) {
++                    Thread.currentThread().interrupt();
++                    break;
++                }
++            }
++            return DONE_BY_OTHER;
++        }
++
++        public synchronized void end(String pkg) {
++            mClosing.remove(pkg);
++            notifyAll();
++        }
++
++        public synchronized boolean closing(String pkg) {
++            return mClosing.contains(pkg);
++        }
++    }
++}
 diff --git a/frameworks/base/services/core/java/com/android/server/gammaos/ThimsyPromptCodec.java b/frameworks/base/services/core/java/com/android/server/gammaos/ThimsyPromptCodec.java
 new file mode 100644
 index 00000000000..b0cb827ec49
@@ -13609,7 +13989,31 @@ index 0d7e69d0a6b..081294be8ae 100644
          // Cancel any pending emergency exit timer
          mHandler.removeCallbacks(mNanoBackEmergencyRunnable);
          mNanoBackEmergencyPending = false;
-@@ -2608,6 +2599,742 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2560,6 +2551,23 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+         final String nanoAppPkg = android.os.SystemProperties.get(
+                 "sys.gammaos.nano.launch_app", "com.retroarch.aarch64");
+         final boolean keepAlive = !hardKill && nanoKeepAppAlive(nanoAppPkg);
++        if (!keepAlive && com.android.server.gammaos.ThimsyCleanClose.applies(nanoAppPkg)) {
++            // Thimsy: it saves as it ends, which takes a moment: Nano comes up now, and the app is
++            // closed behind it on another thread. The launch state goes first, so nothing starts it.
++            Slog.i(TAG, "GammaOS Nano: closing " + nanoAppPkg + " and returning to nano menu");
++            android.os.SystemProperties.set("sys.gammaos.nano.pending_exit", "0");
++            android.os.SystemProperties.set("sys.gammaos.nano.app_launched", "0");
++            android.os.SystemProperties.set("sys.gammaos.nano.drop_input", "0");
++            if (!nanoRaiseOverlayHome()) {
++                android.os.SystemProperties.set("sys.gammaos.nano.restart", "1");
++            }
++            for (String p : new String[] {"launch_app", "launch_intent", "launch_core", "launch_rom"}) {
++                android.os.SystemProperties.set("sys.gammaos.nano." + p, "");
++            }
++            android.os.SystemProperties.set("service.bootanim.nano_retroarch", "0");
++            nanoStopPackage(nanoAppPkg);
++            return;
++        }
+         Slog.i(TAG, "GammaOS Nano: " + (keepAlive ? "leaving " + nanoAppPkg + " running"
+                 : "killing " + nanoAppPkg) + " and returning to nano menu");
+         // Set guard to prevent RootWindowContainer from launching anything
+@@ -2608,6 +2616,742 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                          "init.svc.gammaos-nano-overlay", ""));
      }
  
@@ -14352,7 +14756,7 @@ index 0d7e69d0a6b..081294be8ae 100644
      // GammaOS Nano: schedule (on key-down) or cancel (on key-up) the 10s emergency-recovery
      // hold. Shared by BACK and BTN_MODE so either can trigger it - the retro gamepad emits
      // BTN_MODE (Generic.kl -> BUTTON_MODE), not a BACK keycode, so MODE is the reachable key
-@@ -2636,6 +3363,316 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2636,6 +3380,359 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
      }
  
@@ -14441,9 +14845,52 @@ index 0d7e69d0a6b..081294be8ae 100644
 +        }
 +    }
 +
++    private final java.util.concurrent.atomic.AtomicInteger mNanoClosing =
++            new java.util.concurrent.atomic.AtomicInteger();   // closes queued or running
++    private android.os.Handler mNanoCloseHandler;
++
++    private synchronized android.os.Handler nanoCloseHandler() {
++        if (mNanoCloseHandler == null) {
++            final android.os.HandlerThread t = new android.os.HandlerThread("NanoCleanClose");
++            t.start();
++            mNanoCloseHandler = new android.os.Handler(t.getLooper());
++        }
++        return mNanoCloseHandler;
++    }
++
 +    // Removes a package's tasks from the recents and force-stops it; the tasks first, so the
 +    // framework does not restart the process.
 +    private void nanoStopPackage(String pkg) {
++        // Flycast ends itself first (ThimsyCleanClose), which can take a moment: not on the policy's
++        // thread. Its tasks after, as removing one kills the app before it has saved.
++        if (com.android.server.gammaos.ThimsyCleanClose.applies(pkg)) {
++            // Nano is up and usable meanwhile: it starts no game in this app until this is done
++            // (overlayWaitCleanClose), as the stops below would end that one too.
++            // Not on the Back hold's thread: its 3 s guarantee and checks must run during the wait.
++            synchronized (mNanoClosing) {
++                mNanoClosing.incrementAndGet();
++                android.os.SystemProperties.set("sys.gammaos.nano.closing", pkg);
++            }
++            nanoCloseHandler().post(() -> {
++                try {
++                    mContext.getSystemService(android.app.ActivityManager.class).forceStopPackage(pkg);
++                    nanoRemoveTasksAndStop(pkg);
++                } catch (Exception e) {
++                    Slog.e(TAG, "GammaOS Nano: closing " + pkg + " failed", e);
++                } finally {
++                    synchronized (mNanoClosing) {   // the last stop queued clears it
++                        if (mNanoClosing.decrementAndGet() == 0) {
++                            android.os.SystemProperties.set("sys.gammaos.nano.closing", "");
++                        }
++                    }
++                }
++            });
++            return;
++        }
++        nanoRemoveTasksAndStop(pkg);
++    }
++
++    private void nanoRemoveTasksAndStop(String pkg) {
 +        try {
 +            android.app.IActivityTaskManager atm = android.app.ActivityTaskManager.getService();
 +            java.util.List<android.app.ActivityManager.RecentTaskInfo> tasks =
@@ -14669,7 +15116,7 @@ index 0d7e69d0a6b..081294be8ae 100644
      /**
       * Creates an accessor to HDMI control service that performs the operation of
       * turning on TV (optional) and switching input to us. If HDMI control service
-@@ -2758,26 +3795,24 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2758,26 +3855,24 @@ public class PhoneWindowManager implements WindowManagerPolicy {
       * When entering RetroArch, clear any synthetic state unless BACK is physically down.
       * When leaving RetroArch or disabling override, force a BTN_SELECT up if we previously sent one.
       */
@@ -14694,24 +15141,22 @@ index 0d7e69d0a6b..081294be8ae 100644
 -        if (mInputManagerInternal == null) return mSelectPressed;
 -        return mInputManagerInternal.getKeyCodeState(-1, android.view.InputDevice.SOURCE_ANY,
 -                KeyEvent.KEYCODE_BUTTON_SELECT) == 1 /* AKEY_STATE_DOWN */;
--    }
--
--    // GammaOS Nano: nano (the home, its overlay, or a drastic-nano DS session presenting as the
--    // overlay) is in front rather than an Android app. nano reads the keys itself there.
 +    // GammaOS Nano: whether the Anbernic button is physically held right now, on any device, for
 +    // Anbernic + Volume (brightness). Read from the devices (EVIOCGKEY through InputReader), so it
 +    // is right whatever happened to the key events: the button is consumed over an app, and an
 +    // emulator that grabs the pad and eats the key-up cannot leave it "held".
 +    private boolean gammaAnbernicPhysicallyHeld() {
 +        return mInputManagerInternal != null && nanoAnbernicPhysicallyHeld();
-+    }
-+
+     }
+ 
+-    // GammaOS Nano: nano (the home, its overlay, or a drastic-nano DS session presenting as the
+-    // overlay) is in front rather than an Android app. nano reads the keys itself there.
 +    // GammaOS Nano: nano (the home or its overlay) is in front rather than an Android app. nano
 +    // reads the keys itself there.
      private boolean gammaNanoForeground() {
          if (!SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)) return false;
          final boolean overlayUp = "1".equals(SystemProperties.get("sys.gammaos.nano.show_overlay", "0"));
-@@ -2818,6 +3853,22 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2818,6 +3913,22 @@ public class PhoneWindowManager implements WindowManagerPolicy {
       * (Uses getRunningTasks, which is allowed for system components.)
       */
      private String getForegroundAppPackageName() {
@@ -14734,7 +15179,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          ActivityManager am = (ActivityManager) mContext.getSystemService(Context.ACTIVITY_SERVICE);
          java.util.List<ActivityManager.RunningTaskInfo> tasks = am.getRunningTasks(1);
          if (tasks != null && !tasks.isEmpty() && tasks.get(0).topActivity != null) {
-@@ -3322,8 +4373,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -3322,8 +4433,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          mWakeGestureListener = new MyWakeGestureListener(mContext, mHandler);
          mSettingsObserver = new SettingsObserver(mHandler);
  
@@ -14745,7 +15190,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          // ESCAPE). A shell-injected key carries FLAG_VIRTUAL_HARD_KEY and is routed
          // as an Android hard key, not the keyboard ESC RetroArch's exit hotkey wants,
          // so the overlay cannot inject it itself. PWM's triggerVirtualKeypress from
-@@ -4646,21 +5697,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -4646,21 +5757,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                      mBackLongPressActivated = true;
                  }
              } else {
@@ -14768,7 +15213,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              }
          }
  
-@@ -4702,10 +5739,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -4702,10 +5799,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
  
          // RetroArch: treat BACK as SELECT when another physical key is pressed simultaneously.
@@ -14782,7 +15227,7 @@ index 0d7e69d0a6b..081294be8ae 100644
                      // With BACK physically down, synthesize a single SELECT-down once per combo
                      if (!mRetroarchSelectDown) {
                      if (event.getDeviceId() != mBackDeviceId) {
-@@ -5401,27 +6440,18 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5401,27 +6500,18 @@ public class PhoneWindowManager implements WindowManagerPolicy {
       * the top-focused display instead of always using the default display.
       */
      private int getKeyEventDisplayId(KeyEvent event) {
@@ -14816,7 +15261,7 @@ index 0d7e69d0a6b..081294be8ae 100644
      }
  
      private static boolean isNavigationKey(int keyCode) {
-@@ -5567,13 +6597,26 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5567,13 +6657,26 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                      && event.getRepeatCount() == 0;
  
              // Check for fallback actions specified by the key character map.
@@ -14844,7 +15289,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              if (fallbackAction != null) {
                  if (DEBUG_INPUT) {
                      Slog.d(TAG, "Fallback: keyCode=" + fallbackAction.keyCode
-@@ -5720,6 +6763,91 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5720,6 +6823,91 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          mTopFocusedDisplayId = displayId;
      }
  
@@ -14936,7 +15381,7 @@ index 0d7e69d0a6b..081294be8ae 100644
      @Override
      public void registerDisplayFoldListener(IDisplayFoldListener listener) {
          if (mDisplayFoldController != null) {
-@@ -6273,7 +7401,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6273,7 +7461,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          final int action = event.getAction();
          if (action == KeyEvent.ACTION_DOWN) {
              // Ignore ONLY genuine auto-repeat (repeatCount>0). Do NOT also gate on
@@ -14945,7 +15390,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              // release and re-grab its input devices, and that re-grab can swallow the F12 key-UP
              // of the swivel-back, leaving mGammaRotateDown stuck true. The next genuine
              // swivel-to-open then arrives as a fresh ACTION_DOWN (repeatCount==0) but was rejected
-@@ -6413,15 +7541,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6413,15 +7601,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      // Release any held-modifier combo state that may have been left stuck by a lost key-up.
      // Called on rotate-key events (see interceptGammaRotateKey) and safe to call any time.
      private void gammaResetStuckModifiers() {
@@ -14961,7 +15406,18 @@ index 0d7e69d0a6b..081294be8ae 100644
          // Release any BTN_SELECT that the RetroArch back-override synthesized, at the evdev level,
          // so the app does not see SELECT stuck down either (mirrors the BACK-up release path).
          if (mRetroarchSelectDown) {
-@@ -6740,6 +7859,35 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6727,6 +7906,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+         int slash = target.indexOf('/');
+         if (slash >= 0) pkg = target.substring(0, slash);
+         if (pkg.isEmpty()) return;
++        if (com.android.server.gammaos.ThimsyCleanClose.applies(pkg)) {
++            nanoStopPackage(pkg);   // it saves first, on a thread that may wait
++            return;
++        }
+         try {
+             android.app.ActivityManager am = (android.app.ActivityManager)
+                     mContext.getSystemService(Context.ACTIVITY_SERVICE);
+@@ -6740,6 +7923,35 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      /** {@inheritDoc} */
      @Override
      public int interceptKeyBeforeQueueing(KeyEvent event, int policyFlags) {
@@ -14997,7 +15453,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          ensureRetroarchEntryState();
          final int keyCode = event.getKeyCode();
          final boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
-@@ -6753,9 +7901,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6753,9 +7965,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              return 0; // consumed
          }
  
@@ -15009,7 +15465,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          gammaClearStaleCombosIfNanoForeground();
  
          // GammaOS Nano: the overlay / SurfaceFlinger home reads input directly and may
-@@ -6766,6 +7913,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6766,6 +7977,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // the display is awake, so the home stays lit while navigated yet still idles off
          // when left untouched. Power is excluded (it drives sleep/wake itself); a launched
          // app / playing media are pinned by PowerManagerService.isNanoDisplayForcedOn.
@@ -15020,7 +15476,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          if (down && keyCode != KeyEvent.KEYCODE_POWER
                  && android.os.SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)
                  && !"1".equals(android.os.SystemProperties.get(
-@@ -6774,36 +7925,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6774,36 +7989,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              mPowerManager.userActivity(SystemClock.uptimeMillis(), false);
          }
  
@@ -15057,7 +15513,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          // GammaOS Nano: swallow the power key only while the DRM cold-boot home
          // actually owns it, i.e. when nano grabs input exclusively
          // (persist.gammaos.nano.grab_input). There the home nano grabs the power
-@@ -6825,6 +7946,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6825,6 +8010,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                          "sys.gammaos.nano.app_launched", "0"))
                  && !"1".equals(android.os.SystemProperties.get(
                          "sys.gammaos.nano.show_overlay", "0"))) {
@@ -15065,7 +15521,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              return 0; // consume: don't queue, don't wake, don't sleep
          }
          // Keep an accurate "physical BACK" signal for combo logic
-@@ -6843,21 +7965,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6843,21 +8029,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  // toggle, not an exit signal. Without this check, QR pause
                  // leaves pending_exit=1 and the handoff that follows takes the
                  // "immediate cleanup" branch instead of the normal launch path.
@@ -15088,7 +15544,7 @@ index 0d7e69d0a6b..081294be8ae 100644
                      android.os.SystemProperties.set(
                              "sys.gammaos.nano.pending_exit", "1");
                  }
-@@ -6868,9 +7981,373 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6868,9 +8045,373 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // process (nanoHomeDead). MODE is included because the retro gamepad emits BTN_MODE
          // (Generic.kl -> BUTTON_MODE), not a BACK keycode, so MODE is the reachable key there
          // while BACK still works for keyboards / devices that map it.
@@ -15464,7 +15920,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          }
          boolean isWakeKey = (policyFlags & WindowManagerPolicy.FLAG_WAKE) != 0
                  || event.isWakeKey();
-@@ -7056,14 +8533,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7056,14 +8597,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  break;
              }
  
@@ -15479,7 +15935,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              case KeyEvent.KEYCODE_VOLUME_DOWN:
              case KeyEvent.KEYCODE_VOLUME_UP:
              case KeyEvent.KEYCODE_VOLUME_MUTE: {
-@@ -7072,31 +8541,27 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7072,31 +8605,27 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  if (android.os.SystemProperties.getBoolean(
                          "sys.gammaos.minimal_boot", false)) {
                      // While a DRM-direct renderer owns the panels (the nano home
@@ -15521,7 +15977,7 @@ index 0d7e69d0a6b..081294be8ae 100644
                              int direction = (keyCode == KeyEvent.KEYCODE_VOLUME_UP) ? 1 : -1;
                              adjustScreenBrightness(direction);
                              if (!drmOwnsPanel) {
-@@ -7301,6 +8766,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7301,6 +8830,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              }
  
              case KeyEvent.KEYCODE_POWER: {
@@ -15529,7 +15985,7 @@ index 0d7e69d0a6b..081294be8ae 100644
                  // GammaOS Nano: in the DRM-home XMB the home nano owns the power
                  // button over evdev (short press = sleep, hold = shutdown), but only
                  // when it grabs input exclusively (persist.gammaos.nano.grab_input),
-@@ -7541,8 +9007,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7541,8 +9071,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // If the key event is targeted to a specific display, then the user is interacting with
          // that display. Therefore, try to give focus to the display that the user is interacting
          // with.
@@ -15543,7 +15999,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              // An event is targeting a non-focused display. Move the display to top so that
              // it can become the focused display to interact with the user.
              // This should be done asynchronously, once the focus logic is fully moved to input
-@@ -7907,6 +9377,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7907,6 +9441,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
      }
  
@@ -15558,7 +16014,7 @@ index 0d7e69d0a6b..081294be8ae 100644
      // GammaOS Nano: minimal volume indicator overlay (no SystemUI volume panel)
      private void showNanoVolumeIndicator() {
          try {
-@@ -8250,15 +9728,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8250,15 +9792,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              return;
          }
  
@@ -15574,7 +16030,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          mRequestedOrSleepingDefaultDisplay = true;
  
          if (mKeyguardDelegate != null) {
-@@ -8316,9 +9785,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8316,9 +9849,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          if (displayGroupId != Display.DEFAULT_DISPLAY_GROUP) {
              return;
          }
@@ -15584,7 +16040,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          EventLogTags.writeScreenToggled(1);
  
          // Slide-trigger post-wake resync window (see applyGammaRotate). Open it on any wake the
-@@ -8797,6 +10263,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8797,6 +10327,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // In normal flow, systemReady is called before other system services are ready.
          // So it is better not to bind keyguard here.
          mKeyguardDelegate.onSystemReady();
@@ -15593,7 +16049,7 @@ index 0d7e69d0a6b..081294be8ae 100644
  
          mVrManagerInternal = LocalServices.getService(VrManagerInternal.class);
          if (mVrManagerInternal != null) {
-@@ -8836,8 +10304,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8836,8 +10368,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // output device in use. They were only rewritten by a volume key press here, so every
          // other change left them stale: AudioService keeps a separate STREAM_MUSIC index per
          // device (speaker / headset / headphone / Bluetooth), so plugging headphones in or out
@@ -15604,7 +16060,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          // Seen as "100 percent but still quiet, and volume up keeps raising it": the prop said
          // 15/15 while the speaker index was 9/15. Republish on every volume change and on every
          // stream-device change, from AudioService's own broadcasts.
-@@ -9913,6 +11381,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -9913,6 +11445,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      }
  
      private int getTargetDisplayIdForKeyEvent(KeyEvent event) {
@@ -18811,6 +19267,19 @@ index 227879041f9..e726f63fd61 100644
          @Override
          public void removeUriPermissionIfNeeded(UriPermission perm) {
              synchronized (mLock) {
+diff --git a/frameworks/base/services/core/java/com/android/server/wm/ActivityClientController.java b/frameworks/base/services/core/java/com/android/server/wm/ActivityClientController.java
+index 8655b3e..c1b9d4b 100644
+--- a/frameworks/base/services/core/java/com/android/server/wm/ActivityClientController.java
++++ b/frameworks/base/services/core/java/com/android/server/wm/ActivityClientController.java
+@@ -292,6 +292,8 @@ class ActivityClientController extends IActivityClientController.Stub {
+         synchronized (mGlobalLock) {
+             Trace.traceBegin(TRACE_TAG_WINDOW_MANAGER, "activityDestroyed");
+             try {
++                // Thimsy: first, as an activity whose task was removed has no record any more.
++                mService.thimsyActivityEnded(token);
+                 final ActivityRecord r = ActivityRecord.forTokenLocked(token);
+                 if (r != null) {
+                     r.destroyed("activityDestroyed");
 diff --git a/frameworks/base/services/core/java/com/android/server/wm/ActivityMetricsLogger.java b/frameworks/base/services/core/java/com/android/server/wm/ActivityMetricsLogger.java
 index 45aed14be70..03ff79b1aad 100644
 --- a/frameworks/base/services/core/java/com/android/server/wm/ActivityMetricsLogger.java
@@ -18978,10 +19447,91 @@ index 6f0554801ad..e6d27125d2d 100644
          // Merge the two options bundles, while realCallerOptions takes precedence.
          ActivityOptions checkedOptions = options != null
 diff --git a/frameworks/base/services/core/java/com/android/server/wm/ActivityTaskManagerService.java b/frameworks/base/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
-index c1847d1d65e..122880afa99 100644
+index c1847d1..1cf4c54 100644
 --- a/frameworks/base/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
 +++ b/frameworks/base/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
-@@ -5742,13 +5742,6 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+@@ -284,6 +284,7 @@ import com.android.server.am.PendingIntentController;
+ import com.android.server.am.PendingIntentRecord;
+ import com.android.server.am.UserState;
+ import com.android.server.firewall.IntentFirewall;
++import com.android.server.gammaos.ThimsyCleanClose;
+ import com.android.server.grammaticalinflection.GrammaticalInflectionManagerInternal;
+ import com.android.server.pm.UserManagerService;
+ import com.android.server.policy.PermissionPolicyInternal;
+@@ -2419,6 +2420,72 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+         }
+     }
+ 
++    /** Thimsy: whether this thread holds the window manager's lock (ThimsyCleanClose). */
++    public boolean thimsyHoldsGlobalLock() {
++        return Thread.holdsLock(mGlobalLock);
++    }
++
++    // Thimsy: the activities each package was asked to end (ThimsyCleanClose), under mGlobalLock.
++    private final ArrayMap<String, ThimsyCleanClose.Asked> mThimsyAsked = new ArrayMap<>();
++
++    /** Thimsy: whether a process of pkg still has an activity, or is still ending one. */
++    public boolean thimsyHasActivity(String pkg) {
++        synchronized (mGlobalLock) {
++            return thimsyLeft(pkg) > 0 || mRootWindowContainer.getActivity(r ->
++                    pkg.equals(r.packageName) && r.attachedToProcess() && !r.isState(DESTROYED)) != null;
++        }
++    }
++
++    /**
++     * Thimsy: destroys pkg's activities, and returns how many the app has not finished destroying
++     * (ThimsyCleanClose.Asked). At once, not through finishIfPossible: with Nano as the home no other
++     * activity comes to the front, and a finish would wait for one (ActivityRecord.destroyIfPossible)
++     * until after the app was killed. thimsyCloseEnded ends the count.
++     */
++    public int thimsyDestroyActivities(String pkg, int userId) {
++        synchronized (mGlobalLock) {
++            final ArrayList<ActivityRecord> live = new ArrayList<>();
++            mRootWindowContainer.forAllActivities(r -> {
++                if (pkg.equals(r.packageName) && r.attachedToProcess() && !r.isState(DESTROYED)
++                        && (userId == UserHandle.USER_ALL || r.mUserId == userId)) {
++                    live.add(r);
++                }
++            });
++            ThimsyCleanClose.Asked asked = mThimsyAsked.get(pkg);
++            if (asked == null) {
++                if (live.isEmpty()) return 0;
++                mThimsyAsked.put(pkg, asked = new ThimsyCleanClose.Asked());
++            }
++            for (int i = 0; i < live.size(); i++) {
++                final ActivityRecord r = live.get(i);
++                // Before the request: a record removed later no longer knows its process.
++                asked.add(r.token, r.app);
++                if (r.isState(DESTROYING)) continue;
++                mTaskSupervisor.mStoppingActivities.remove(r);
++                r.makeFinishingLocked();
++                if (r.destroyImmediately("thimsy-clean-close")) asked.ended(r.token);   // no app to ask
++            }
++            return thimsyLeft(pkg);
++        }
++    }
++
++    private int thimsyLeft(String pkg) {
++        final ThimsyCleanClose.Asked asked = mThimsyAsked.get(pkg);
++        return asked == null ? 0 : asked.left(p -> ((WindowProcessController) p).hasThread());
++    }
++
++    /** Thimsy: the close of pkg is over, whatever it left. */
++    public void thimsyCloseEnded(String pkg) {
++        synchronized (mGlobalLock) {
++            mThimsyAsked.remove(pkg);
++        }
++    }
++
++    /** Thimsy: an app says it has destroyed this activity (ActivityClientController), under the lock. */
++    void thimsyActivityEnded(IBinder token) {
++        for (int i = mThimsyAsked.size() - 1; i >= 0; i--) mThimsyAsked.valueAt(i).ended(token);
++    }
++
+     @Override
+     public void removeAllVisibleRecentTasks() {
+         mAmInternal.enforceCallingPermission(REMOVE_TASKS, "removeAllVisibleRecentTasks()");
+@@ -5742,13 +5809,6 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
       * - If the property is NOT set, keep stock behavior (SECONDARY_HOME flow).
       */
      Intent getSecondaryHomeIntent(String preferredPackage) {
@@ -18995,7 +19545,7 @@ index c1847d1d65e..122880afa99 100644
          final Intent intent = new Intent(
                  mTopAction, mTopData != null ? Uri.parse(mTopData) : null);
  
-@@ -5822,23 +5815,6 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
+@@ -5822,23 +5882,6 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
          }
          return intent;
      }
@@ -20402,7 +20952,7 @@ index 2d1141f2ad2..7bef62bfb39 100644
                  Slog.i(TAG, "GammaOS Nano: redirecting startHomeOnDisplay from "
                          + displayId + " to nano target " + nanoTarget);
                  displayId = nanoTarget;
-@@ -1666,6 +1773,38 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -1666,6 +1773,64 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                  false /* initValue */);
      }
  
@@ -20438,10 +20988,48 @@ index 2d1141f2ad2..7bef62bfb39 100644
 +                && task.getActivity(r -> !r.finishing && launchApp.equals(r.packageName)) != null;
 +    }
 +
++    // Thimsy: nanoCloseThenLaunch's own call: killing is set by it, not by another stop. Under the lock.
++    private static boolean sNanoRelaunchClosed;
++
++    /** Thimsy: closes the running game's app and goes on with the launch that waits (killing is 1). */
++    private void nanoCloseThenLaunch(String pkg, int userId, String reason, TaskDisplayArea tda,
++            boolean allowInstrumenting, boolean fromHomeKey) {
++        try {
++            android.app.ActivityManager.getService().forceStopPackage(pkg, userId);
++        } catch (Exception e) {
++            Slog.w(TAG, "GammaOS Nano: closing " + pkg + " before its launch failed", e);
++        }
++        synchronized (mService.mGlobalLock) {
++            sNanoRelaunchClosed = true;
++            try {
++                startHomeOnTaskDisplayArea(userId, reason, tda, allowInstrumenting, fromHomeKey);
++            } catch (RuntimeException e) {
++                Slog.e(TAG, "GammaOS Nano: the launch of " + pkg + " failed", e);
++            } finally {
++                sNanoRelaunchClosed = false;
++                // The launch sets it to 0 itself after 3 s; this is for one that did not get there.
++                mService.mH.postDelayed(() -> android.os.SystemProperties.set(
++                        "sys.gammaos.nano.killing", "0"), 3000);
++            }
++        }
++    }
++
      /**
       * This starts home activity on display areas that can have system decorations based on
       * displayId - default display area always uses primary home component.
-@@ -1808,16 +1947,26 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -1740,8 +1905,9 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+                 && (umInternal.isUserUnlockingOrUnlocked(userId) || cacheReady)) {
+             // If a kill-and-restart is in progress, skip all launches — the nano
+             // menu will be restarted by the killing side via sys.gammaos.nano.restart.
+-            if ("1".equals(android.os.SystemProperties.get(
+-                    "sys.gammaos.nano.killing", "0"))) {
++            // Thimsy: nor during a shutdown, over an app that closed for it (its launch state stays).
++            if (mService.mShuttingDown || (!sNanoRelaunchClosed && "1".equals(
++                    android.os.SystemProperties.get("sys.gammaos.nano.killing", "0")))) {
+                 Slog.i(TAG, "GammaOS Nano: kill in progress, skipping home launch");
+                 return true;
+             }
+@@ -1808,16 +1974,26 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                  // the launch path below can read and use launch_intent.
                  String pendingIntent = android.os.SystemProperties.get(
                          "sys.gammaos.nano.launch_intent", "");
@@ -20469,7 +21057,7 @@ index 2d1141f2ad2..7bef62bfb39 100644
                      // thread) that survives a long-press-back exit. Without
                      // this the orphan keeps running at realtime priority
                      // and starves the XMB. The sNanoLaunchInProgress flag
-@@ -1854,7 +2003,7 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -1854,7 +2030,7 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                      // we just exited and the launch path's LAUNCHER fallback
                      // re-launches the same app with no game args, then it
                      // immediately exits and bounces back to nano. Repro: open
@@ -20478,7 +21066,7 @@ index 2d1141f2ad2..7bef62bfb39 100644
                      // game again — first attempt bounces, second works.
                      android.os.SystemProperties.set("sys.gammaos.nano.launch_app", "");
                      android.os.SystemProperties.set("sys.gammaos.nano.app_launched", "0");
-@@ -1872,9 +2021,9 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -1872,9 +2048,9 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
              // any running instance and skip the appWasLaunched cleanup so the code
              // falls through to the launch path with the new game state.
              // Detect "new launch pending" via either rom (libretro/RetroArch path)
@@ -20491,7 +21079,24 @@ index 2d1141f2ad2..7bef62bfb39 100644
              // user's launch request would silently die in the deferred cleanup.
              final String pendingRom = getNanoLaunchRom();
              final String pendingIntentFlag = android.os.SystemProperties.get(
-@@ -2049,7 +2198,7 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -1910,6 +2086,16 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+                 // handler is gated on this flag; clear it on a short delay that
+                 // covers the async process-death callback and the relaunch.
+                 android.os.SystemProperties.set("sys.gammaos.nano.killing", "1");
++                // Thimsy: an app that saves as it ends is closed first, on a thread that may wait
++                // (ThimsyCleanClose): started now, the game would land in the process that ends.
++                if (!sNanoRelaunchClosed
++                        && com.android.server.gammaos.ThimsyCleanClose.applies(nanoAppPkg)
++                        && mService.thimsyHasActivity(nanoAppPkg)) {
++                    final TaskDisplayArea tda = taskDisplayArea;
++                    new Thread(() -> nanoCloseThenLaunch(nanoAppPkg, userId, reason, tda,
++                            allowInstrumenting, fromHomeKey), "ThimsyCleanClose").start();
++                    return true;
++                }
+                 mService.mH.postDelayed(() ->
+                         android.os.SystemProperties.set(
+                                 "sys.gammaos.nano.killing", "0"), 3000);
+@@ -2049,7 +2235,7 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                                              + "app died during grace period, restarting");
                                      // GammaOS: also force-stop the package to
                                      // kill any orphan non-activity-bound
@@ -20500,7 +21105,7 @@ index 2d1141f2ad2..7bef62bfb39 100644
                                      // thread) that's still alive after the
                                      // activity exited. sNanoLaunchInProgress
                                      // breaks the resumeTopActivities →
-@@ -2110,7 +2259,7 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2110,7 +2296,7 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                  Slog.i(TAG, "GammaOS Nano: app exited, cleaning up and restarting nano menu"
                          + (pendingExit ? " (pending_exit bypass)" : ""));
                  // GammaOS: force-stop the package even though no live activity
@@ -20509,7 +21114,7 @@ index 2d1141f2ad2..7bef62bfb39 100644
                  // non-activity-bound emulator thread running after the activity
                  // is force-finished — the process keeps running at realtime
                  // priority eating a whole CPU core, which makes the XMB feel
-@@ -2187,20 +2336,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2187,20 +2373,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                  }
                  return true;
              }
@@ -20530,7 +21135,7 @@ index 2d1141f2ad2..7bef62bfb39 100644
              // GammaOS: read launch_app WITHOUT a default. SystemProperties.get
              // with a default returns the default when the value is empty —
              // that swallows our intentional clear-to-empty in the exit
-@@ -2211,6 +2346,19 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2211,6 +2383,19 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
              String nanoAppRaw = android.os.SystemProperties.get(
                      "sys.gammaos.nano.launch_app");
              if (nanoAppRaw.isEmpty()) {
@@ -20550,7 +21155,7 @@ index 2d1141f2ad2..7bef62bfb39 100644
                  Slog.i(TAG, "GammaOS Nano: launch_app empty after exit, "
                          + "falling through to standard home selection");
                  return false;
-@@ -2282,7 +2430,21 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2282,7 +2467,21 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                      String dataDir = appInfo.dataDir; // /data/user/0/com.retroarch.aarch64
                      String sdcard = "/storage/emulated/0";
                      String extDir = sdcard + "/Android/data/" + nanoApp + "/files";
@@ -20573,7 +21178,7 @@ index 2d1141f2ad2..7bef62bfb39 100644
                      // Check if nano menu requested a specific game launch
                      String launchRom = getNanoLaunchRom();
                      String launchCore = android.os.SystemProperties.get(
-@@ -2354,7 +2516,7 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2354,7 +2553,7 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                      // newLaunchPending=true with appWasLaunched=true, which
                      // tries to force-stop the just-launched package and
                      // deadlocks on the AMS lock while holding the WMS lock.
@@ -20582,7 +21187,7 @@ index 2d1141f2ad2..7bef62bfb39 100644
                      // launch_intent="file" but the intent file was already
                      // consumed (deleted) by an earlier launch cycle.
                      final boolean hadFileIntent = "file".equals(launchIntentStr);
-@@ -2381,7 +2543,7 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2381,7 +2580,7 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                      }
                      if (!launchIntentStr.isEmpty()) {
                          // Parse am-start-style intent args for standalone emulators
@@ -20591,7 +21196,7 @@ index 2d1141f2ad2..7bef62bfb39 100644
                          try {
                              homeIntent = parseAmIntent(launchIntentStr, nanoApp);
                              if (homeIntent != null) {
-@@ -2474,8 +2636,7 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2474,8 +2673,7 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                          }
                          // GammaOS Nano: final fallback for a hidden-but-launchable target -
                          // an activity declared MAIN+DEFAULT with NO LAUNCHER category, kept off
@@ -20601,7 +21206,7 @@ index 2d1141f2ad2..7bef62bfb39 100644
                          // LAUNCHER/LEANBACK queries above cannot see it, and on the cold-boot
                          // Quick Resume handoff launch_intent is empty, so without this the QR
                          // resume falls back to the default launcher instead of the game.
-@@ -2557,31 +2718,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2557,31 +2755,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
                          return true;
                      }
  
@@ -20633,7 +21238,7 @@ index 2d1141f2ad2..7bef62bfb39 100644
                      homeIntent.putExtra(
                              com.android.server.policy.WindowManagerPolicy.EXTRA_START_REASON,
                              reason);
-@@ -2618,6 +2754,20 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2618,6 +2791,20 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
              // Remove overlay if launch failed
              hideNanoBlankOverlay();
              Slog.w(TAG, "GammaOS Nano: could not resolve " + nanoApp + ", falling back to home");
@@ -20654,7 +21259,7 @@ index 2d1141f2ad2..7bef62bfb39 100644
              // When the nano target isn't the default TDA (user moved nano to a
              // non-primary display), falling through would try SecondaryDisplayLauncher
              // which crash-loops in minimal boot. Just return false — the system will
-@@ -2633,6 +2783,18 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2633,6 +2820,18 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
              return false;
          }
  
@@ -20673,7 +21278,7 @@ index 2d1141f2ad2..7bef62bfb39 100644
          if (taskDisplayArea == getDefaultTaskDisplayArea()
                  || mWmService.shouldPlacePrimaryHomeOnDisplay(
                          taskDisplayArea.getDisplayId(), userId)) {
-@@ -2706,22 +2868,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -2706,22 +2905,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
          if (!nanoOverlayHomeActive()) {
              return false;
          }
@@ -20696,7 +21301,7 @@ index 2d1141f2ad2..7bef62bfb39 100644
          Slog.i(TAG, "GammaOS Nano: overlay-home, raising resident overlay as launcher");
          // Hint the overlay to render the opaque full-wallpaper XMB (not the
          // scrim-over-app in-game view); the overlay consumes this hint on show.
-@@ -3015,13 +3161,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -3015,13 +3198,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
          }
          return INVALID_DISPLAY;
      }
@@ -20710,7 +21315,7 @@ index 2d1141f2ad2..7bef62bfb39 100644
  
      /**
       * Check if the display area is valid for secondary home activity.
-@@ -3038,16 +3177,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -3038,16 +3214,6 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
          }
  
          final int displayId = taskDisplayArea.getDisplayId();
@@ -20727,7 +21332,7 @@ index 2d1141f2ad2..7bef62bfb39 100644
          if (!taskDisplayArea.canHostHomeTask()) {
              // Can't launch home on a TaskDisplayArea that does not support root home task
              return false;
-@@ -4092,6 +4221,8 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -4092,6 +4258,8 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
              // Drop any cached DisplayInfos associated with this display id - the values are now
              // out of date given this display added event.
              mWmService.mPossibleDisplayInfoMapper.removePossibleDisplayInfos(displayId);
@@ -20736,7 +21341,7 @@ index 2d1141f2ad2..7bef62bfb39 100644
          }
      }
  
-@@ -4114,6 +4245,8 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+@@ -4114,6 +4282,8 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
              }
              displayContent.remove();
              mWmService.mPossibleDisplayInfoMapper.removePossibleDisplayInfos(displayId);

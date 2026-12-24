@@ -27,9 +27,10 @@
 // After a wake, thimsy-session's BtSleep module writes sys.thimsy.bt.resume: the agent powers the
 // controllers on and connects the paired, trusted input devices that are not connected, one at a
 // time, at most kMaxReconnect, then the headphones or speaker that were connected when the device
-// went to sleep; each bounded by kConnectTimeoutMs and all by kResumeMaxMs. A controller that is not
-// back yet (one that starts again after a suspend is gone for a moment) is asked again every
-// kPowerRetryMs, kPowerTries times in all.
+// went to sleep; each bounded by kConnectTimeoutMs and all by kResumeMaxMs. One that is not reached in
+// that time still comes back when it is switched on: BlueZ lets a paired pad connect. A Bluetooth
+// controller of the device's own that is not back yet (one that starts again after a suspend is gone
+// for a moment) is asked again every kPowerRetryMs, kPowerTries times in all.
 #pragma once
 
 #include <cstdint>
@@ -113,7 +114,7 @@ class Agent {
     static constexpr Ms kLeaveGraceMs = 3000;          // an answer after the wizard left Receive
     static constexpr int kPairAskTimeoutMs = 310000;   // Device1.Pair in mode ask (Nano waits 320 s)
     static constexpr int kPairTimeoutMs = 55000;       // Device1.Pair otherwise (Nano waits 60 s)
-    static constexpr int kMaxReconnect = 4;            // input devices connected after a wake
+    static constexpr int kMaxReconnect = 16;           // input devices tried after a wake: one per player
     static constexpr int kConnectTimeoutMs = 8000;     // each
     static constexpr int kPowerTimeoutMs = 5000;
     static constexpr int kPowerTries = 5;              // after a wake, while no controller powers on

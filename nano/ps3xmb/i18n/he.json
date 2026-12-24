@@ -3863,5 +3863,7 @@
  "File transfer restarts: the copy in progress stops": "העברת הקבצים מופעלת מחדש: ההעתקה הנוכחית נעצרת",
  "Log in over SSH with the password or key you set, through the USB cable.": "התחבר דרך SSH עם הסיסמה או המפתח שהגדרת, דרך כבל ה-USB.",
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "התחבר דרך SSH עם הסיסמה או המפתח שהגדרת, דרך Wi-Fi ברשת שאתה מאשר.",
- "%s Menu": "תפריט %s"
+ "%s Menu": "תפריט %s",
+ "Connecting...\nIf the device is off, switch it on now.": "מתחבר...\nאם ההתקן כבוי, הפעל אותו עכשיו.",
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "ההתקן לא התחבר.\nהפעל אותו בלחצן שלו ובחר שוב התחבר.\nאם הוא הועבר מאז למצב צימוד, מחק אותו כאן וצמד אותו מחדש."
 }

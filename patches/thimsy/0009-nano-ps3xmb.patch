@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..ed8a56fff92 100644
+index fabc43cd0d8..d68c53998ae 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -1,4 +1,8 @@
@@ -1055,7 +1055,7 @@ index fabc43cd0d8..ed8a56fff92 100644
   "This Device": "Questo dispositivo",
   "This build does not include the Syncthing service.": "Questa build non include il servizio Syncthing.",
   "Transferred": "Trasferito",
-@@ -1827,82 +1751,2117 @@
+@@ -1827,82 +1751,2119 @@
   "{1} devices": "{1} dispositivi",
   "{1}, {2} files": "{1}, {2} file",
   "Choose a folder on internal storage or on an SD card.": "Scegli una cartella nella memoria interna o su una scheda SD.",
@@ -3233,10 +3233,12 @@ index fabc43cd0d8..ed8a56fff92 100644
 + "File transfer restarts: the copy in progress stops": "Il trasferimento file si riavvia: la copia in corso si interrompe",
 + "Log in over SSH with the password or key you set, through the USB cable.": "Accedi tramite SSH con la password o la chiave che hai impostato, tramite il cavo USB.",
 + "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Accedi tramite SSH con la password o la chiave che hai impostato, via Wi-Fi su una rete che consenti.",
-+ "%s Menu": "Menu di %s"
++ "%s Menu": "Menu di %s",
++ "Connecting...\nIf the device is off, switch it on now.": "Connessione in corso...\nSe il dispositivo è spento, accendilo ora.",
++ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Il dispositivo non si è connesso.\nAccendilo con il suo pulsante e seleziona di nuovo Connetti.\nSe nel frattempo è stato messo in modalità di associazione, eliminalo qui e associalo di nuovo."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..d8c3aa0e39a 100644
+index 727476b8ab2..a56e53d07df 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -1,4 +1,8 @@
@@ -4272,7 +4274,7 @@ index 727476b8ab2..d8c3aa0e39a 100644
   "This Device": "このデバイス",
   "This build does not include the Syncthing service.": "このビルドには Syncthing サービスが含まれていません。",
   "Transferred": "転送量",
-@@ -1820,82 +1751,2117 @@
+@@ -1820,82 +1751,2119 @@
   "{1} devices": "{1} 台のデバイス",
   "{1}, {2} files": "{1}、{2} ファイル",
   "Choose a folder on internal storage or on an SD card.": "内部ストレージまたは SD カード上のフォルダーを選んでください。",
@@ -6450,10 +6452,12 @@ index 727476b8ab2..d8c3aa0e39a 100644
 + "File transfer restarts: the copy in progress stops": "ファイル転送が再起動します: 実行中のコピーは停止します",
 + "Log in over SSH with the password or key you set, through the USB cable.": "設定したパスワードまたは鍵で、USB ケーブル経由で SSH にログインします。",
 + "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "設定したパスワードまたは鍵で、許可したネットワーク上の Wi-Fi 経由で SSH にログインします。",
-+ "%s Menu": "%sメニュー"
++ "%s Menu": "%sメニュー",
++ "Connecting...\nIf the device is off, switch it on now.": "接続中...\nデバイスの電源が切れている場合は、今すぐ電源を入れてください。",
++ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "デバイスは接続されませんでした。\nデバイス本体のボタンで電源を入れて、もう一度「接続」を選択してください。\nその後ペアリングモードにした場合は、ここで削除してからもう一度ペアリングしてください。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..b2a2af7f6ab 100644
+index 88e9a1716f1..8d66b74d7f6 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -1,4 +1,8 @@
@@ -7489,7 +7493,7 @@ index 88e9a1716f1..b2a2af7f6ab 100644
   "This Device": "이 기기",
   "This build does not include the Syncthing service.": "이 빌드에는 Syncthing 서비스가 포함되어 있지 않습니다.",
   "Transferred": "전송량",
-@@ -1820,82 +1751,2117 @@
+@@ -1820,82 +1751,2119 @@
   "{1} devices": "기기 {1}대",
   "{1}, {2} files": "{1}, 파일 {2}개",
   "Choose a folder on internal storage or on an SD card.": "내부 저장소 또는 SD 카드의 폴더를 선택하세요.",
@@ -9667,14 +9671,16 @@ index 88e9a1716f1..b2a2af7f6ab 100644
 + "File transfer restarts: the copy in progress stops": "파일 전송이 다시 시작됩니다: 진행 중인 복사가 중단됩니다",
 + "Log in over SSH with the password or key you set, through the USB cable.": "설정한 비밀번호나 키로 USB 케이블을 통해 SSH에 로그인합니다.",
 + "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "설정한 비밀번호나 키로 허용한 네트워크의 Wi-Fi를 통해 SSH에 로그인합니다.",
-+ "%s Menu": "%s 메뉴"
++ "%s Menu": "%s 메뉴",
++ "Connecting...\nIf the device is off, switch it on now.": "연결 중...\n장치가 꺼져 있으면 지금 켜십시오.",
++ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "장치가 연결되지 않았습니다.\n장치의 버튼으로 전원을 켜고 연결을(를) 다시 선택하십시오.\n그 후 페어링 모드로 전환했다면 여기에서 삭제하고 다시 페어링하십시오."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..3000f7acbcb
+index 00000000000..4166a83106c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3867 @@
+@@ -0,0 +1,3869 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne kontrolleren",
@@ -13540,10 +13546,12 @@ index 00000000000..3000f7acbcb
 + "File transfer restarts: the copy in progress stops": "Filoverføringen starter på nytt: kopieringen som pågår, stopper",
 + "Log in over SSH with the password or key you set, through the USB cable.": "Logg inn via SSH med passordet eller nøkkelen du har angitt, gjennom USB-kabelen.",
 + "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Logg inn via SSH med passordet eller nøkkelen du har angitt, over Wi-Fi på et nettverk du tillater.",
-+ "%s Menu": "%s-meny"
++ "%s Menu": "%s-meny",
++ "Connecting...\nIf the device is off, switch it on now.": "Kobler til...\nHvis enheten er av, slår du den på nå.",
++ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheten koblet seg ikke til.\nSlå den på med dens egen knapp, og velg Koble til på nytt.\nHvis den har vært i paringsmodus siden, sletter du den her og parer den på nytt."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..844b8932fbc 100644
+index 4b29a41811b..7a9e13da4a6 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -1,4 +1,8 @@
@@ -14579,7 +14587,7 @@ index 4b29a41811b..844b8932fbc 100644
   "This Device": "Dit apparaat",
   "This build does not include the Syncthing service.": "Deze build bevat de Syncthing-service niet.",
   "Transferred": "Overgedragen",
-@@ -1820,82 +1751,2117 @@
+@@ -1820,82 +1751,2119 @@
   "{1} devices": "{1} apparaten",
   "{1}, {2} files": "{1}, {2} bestanden",
   "Choose a folder on internal storage or on an SD card.": "Kies een map op de interne opslag of op een SD-kaart.",
@@ -16757,10 +16765,12 @@ index 4b29a41811b..844b8932fbc 100644
 + "File transfer restarts: the copy in progress stops": "Bestandsoverdracht start opnieuw: de lopende kopie stopt",
 + "Log in over SSH with the password or key you set, through the USB cable.": "Log in via SSH met het wachtwoord of de sleutel die je hebt ingesteld, via de USB-kabel.",
 + "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Log in via SSH met het wachtwoord of de sleutel die je hebt ingesteld, via wifi op een netwerk dat je toestaat.",
-+ "%s Menu": "%s-menu"
++ "%s Menu": "%s-menu",
++ "Connecting...\nIf the device is off, switch it on now.": "Verbinding maken...\nAls het apparaat uit staat, zet het dan nu aan.",
++ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Het apparaat heeft geen verbinding gemaakt.\nZet het aan met de eigen knop en selecteer opnieuw Verbinden.\nAls het intussen in de koppelingsmodus is gezet, verwijder het dan hier en koppel het opnieuw."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..03d69d083aa 100644
+index 15afaff1086..12069e6affa 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -1,4 +1,8 @@
@@ -17797,7 +17807,7 @@ index 15afaff1086..03d69d083aa 100644
   "This Device": "To urządzenie",
   "This build does not include the Syncthing service.": "Ta kompilacja nie zawiera usługi Syncthing.",
   "Transferred": "Przesłano",
-@@ -1820,82 +1751,2117 @@
+@@ -1820,82 +1751,2119 @@
   "{1} devices": "{1} urządzeń",
   "{1}, {2} files": "{1}, {2} plików",
   "Choose a folder on internal storage or on an SD card.": "Wybierz folder w pamięci wewnętrznej lub na karcie SD.",
@@ -19975,10 +19985,12 @@ index 15afaff1086..03d69d083aa 100644
 + "File transfer restarts: the copy in progress stops": "Przesyłanie plików uruchamia się ponownie: trwające kopiowanie zostaje przerwane",
 + "Log in over SSH with the password or key you set, through the USB cable.": "Zaloguj się przez SSH hasłem lub kluczem, które ustawiono, przez kabel USB.",
 + "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Zaloguj się przez SSH hasłem lub kluczem, które ustawiono, przez Wi-Fi w dozwolonej sieci.",
-+ "%s Menu": "Menu %s"
++ "%s Menu": "Menu %s",
++ "Connecting...\nIf the device is off, switch it on now.": "Łączenie...\nJeśli urządzenie jest wyłączone, włącz je teraz.",
++ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Urządzenie nie połączyło się.\nWłącz je jego własnym przyciskiem i ponownie wybierz Połącz.\nJeśli od tego czasu było w trybie parowania, usuń je tutaj i sparuj ponownie."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..4e3aa94340a 100644
+index 319c4a507b1..e0b9ff8d15f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -1,4 +1,8 @@
@@ -21014,7 +21026,7 @@ index 319c4a507b1..4e3aa94340a 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilação não inclui o serviço Syncthing.",
   "Transferred": "Transferido",
-@@ -1820,82 +1751,2117 @@
+@@ -1820,82 +1751,2119 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} ficheiros",
   "Choose a folder on internal storage or on an SD card.": "Escolha uma pasta no armazenamento interno ou num cartão SD.",
@@ -23192,10 +23204,12 @@ index 319c4a507b1..4e3aa94340a 100644
 + "File transfer restarts: the copy in progress stops": "A transferência de arquivos reinicia: a cópia em andamento é interrompida",
 + "Log in over SSH with the password or key you set, through the USB cable.": "Entre por SSH com a senha ou chave que você definiu, pelo cabo USB.",
 + "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Entre por SSH com a senha ou chave que você definiu, por Wi-Fi em uma rede que você permite.",
-+ "%s Menu": "Menu do %s"
++ "%s Menu": "Menu do %s",
++ "Connecting...\nIf the device is off, switch it on now.": "Conectando...\nSe o dispositivo estiver desligado, ligue-o agora.",
++ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "O dispositivo não se conectou.\nLigue-o com o próprio botão e selecione Conectar novamente.\nSe ele foi colocado em modo de pareamento desde então, exclua-o aqui e pareie-o novamente."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..cd136b213c3 100644
+index 82805fed7da..b775c4429ff 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -1,4 +1,8 @@
@@ -24231,7 +24245,7 @@ index 82805fed7da..cd136b213c3 100644
   "This Device": "Это устройство",
   "This build does not include the Syncthing service.": "Эта сборка не содержит службу Syncthing.",
   "Transferred": "Передано",
-@@ -1820,82 +1751,2117 @@
+@@ -1820,82 +1751,2119 @@
   "{1} devices": "{1} устройств",
   "{1}, {2} files": "{1}, файлов: {2}",
   "Choose a folder on internal storage or on an SD card.": "Выберите папку во внутренней памяти или на SD-карте.",
@@ -26409,14 +26423,16 @@ index 82805fed7da..cd136b213c3 100644
 + "File transfer restarts: the copy in progress stops": "Передача файлов перезапускается: текущее копирование прервётся",
 + "Log in over SSH with the password or key you set, through the USB cable.": "Входите по SSH с заданным паролем или ключом через USB-кабель.",
 + "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Входите по SSH с заданным паролем или ключом по Wi-Fi в разрешённой сети.",
-+ "%s Menu": "Меню %s"
++ "%s Menu": "Меню %s",
++ "Connecting...\nIf the device is off, switch it on now.": "Подключение...\nЕсли устройство выключено, включите его сейчас.",
++ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Устройство не подключилось.\nВключите его собственной кнопкой и снова выберите Подключить.\nЕсли с тех пор оно переводилось в режим сопряжения, удалите его здесь и выполните сопряжение заново."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..f965b2915f0
+index 00000000000..b44f2fdad9b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3867 @@
+@@ -0,0 +1,3869 @@
 +{
 + "Player %d": "Spelare %d",
 + "This controller": "Den här handkontrollen",
@@ -30282,14 +30298,16 @@ index 00000000000..f965b2915f0
 + "File transfer restarts: the copy in progress stops": "Filöverföringen startar om: den pågående kopieringen avbryts",
 + "Log in over SSH with the password or key you set, through the USB cable.": "Logga in via SSH med lösenordet eller nyckeln du angav, genom USB-kabeln.",
 + "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Logga in via SSH med lösenordet eller nyckeln du angav, via Wi-Fi på ett nätverk du tillåter.",
-+ "%s Menu": "%s-meny"
++ "%s Menu": "%s-meny",
++ "Connecting...\nIf the device is off, switch it on now.": "Ansluter...\nOm enheten är avstängd slår du på den nu.",
++ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheten anslöt inte.\nSlå på den med dess egen knapp och välj Anslut igen.\nOm den har satts i parkopplingsläge sedan dess tar du bort den här och parkopplar den på nytt."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..185338e8fed
+index 00000000000..dd4800948b5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3867 @@
+@@ -0,0 +1,3869 @@
 +{
 + "Player %d": "ผู้เล่น %d",
 + "This controller": "คอนโทรลเลอร์ตัวนี้",
@@ -34155,10 +34173,12 @@ index 00000000000..185338e8fed
 + "File transfer restarts: the copy in progress stops": "การถ่ายโอนไฟล์เริ่มใหม่: การคัดลอกที่กำลังทำอยู่จะหยุด",
 + "Log in over SSH with the password or key you set, through the USB cable.": "เข้าสู่ระบบผ่าน SSH ด้วยรหัสผ่านหรือคีย์ที่คุณตั้งไว้ ผ่านสาย USB",
 + "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "เข้าสู่ระบบผ่าน SSH ด้วยรหัสผ่านหรือคีย์ที่คุณตั้งไว้ ผ่าน Wi-Fi บนเครือข่ายที่คุณอนุญาต",
-+ "%s Menu": "เมนู %s"
++ "%s Menu": "เมนู %s",
++ "Connecting...\nIf the device is off, switch it on now.": "กำลังเชื่อมต่อ...\nหากอุปกรณ์ปิดอยู่ ให้เปิดตอนนี้",
++ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "อุปกรณ์ไม่ได้เชื่อมต่อ\nเปิดอุปกรณ์ด้วยปุ่มของอุปกรณ์เอง แล้วเลือก เชื่อมต่อ อีกครั้ง\nหากอุปกรณ์ถูกตั้งเป็นโหมดจับคู่หลังจากนั้น ให้ลบที่นี่แล้วจับคู่ใหม่"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..53d5519c086 100644
+index 858e735ad3e..9236eec11f0 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -1,4 +1,8 @@
@@ -35194,7 +35214,7 @@ index 858e735ad3e..53d5519c086 100644
   "This Device": "Bu Cihaz",
   "This build does not include the Syncthing service.": "Bu derleme Syncthing hizmetini içermiyor.",
   "Transferred": "Aktarılan",
-@@ -1820,82 +1751,2117 @@
+@@ -1820,82 +1751,2119 @@
   "{1} devices": "{1} cihaz",
   "{1}, {2} files": "{1}, {2} dosya",
   "Choose a folder on internal storage or on an SD card.": "Dahili depolamada veya bir SD kartta bir klasör seçin.",
@@ -37372,5 +37392,7 @@ index 858e735ad3e..53d5519c086 100644
 + "File transfer restarts: the copy in progress stops": "Dosya aktarımı yeniden başlıyor: devam eden kopyalama duruyor",
 + "Log in over SSH with the password or key you set, through the USB cable.": "Belirlediğiniz parola veya anahtarla USB kablosu üzerinden SSH ile oturum açın.",
 + "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Belirlediğiniz parola veya anahtarla izin verdiğiniz bir ağda Wi-Fi üzerinden SSH ile oturum açın.",
-+ "%s Menu": "%s Menüsü"
++ "%s Menu": "%s Menüsü",
++ "Connecting...\nIf the device is off, switch it on now.": "Bağlanıyor...\nCihaz kapalıysa şimdi açın.",
++ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Cihaz bağlanmadı.\nCihazı kendi düğmesiyle açın ve yeniden Bağlan öğesini seçin.\nO zamandan beri eşleştirme moduna alındıysa buradan silip yeniden eşleştirin."
  }

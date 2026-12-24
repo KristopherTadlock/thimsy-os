@@ -507,6 +507,12 @@ void Stage::act(const Act& a, std::deque<Act>* more) {
         case ActKind::CheckCgroup:
             checkCgroup();
             break;
+        case ActKind::ReadWork: {
+            int64_t used = cgroup_->cpuUsec();
+            if (used < 0) used = processCpuUsec(gamePid_);
+            follow(core_->gameWork(monotonicMs(), used));
+            break;
+        }
         case ActKind::ServeSock:
             serveSock(a.num != 0);
             break;

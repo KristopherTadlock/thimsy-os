@@ -7039,10 +7039,10 @@ index 00000000000..99b09ceca42
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.cpp b/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.cpp
 new file mode 100644
-index 00000000000..dbb0884a998
+index 00000000000..f2c8cc0c090
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.cpp
-@@ -0,0 +1,322 @@
+@@ -0,0 +1,328 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -7261,26 +7261,32 @@ index 00000000000..dbb0884a998
 +    return out;
 +}
 +
-+bool recordFile(const std::string& sidecar, const FileRecord& r) {
-+    if (r.file.empty() || r.sha256.size() != 64) return false;
++bool recordFile(const std::string& sidecar, const FileRecord& r) { return recordFiles(sidecar, {r}); }
++
++bool recordFiles(const std::string& sidecar, const std::vector<FileRecord>& rs) {
++    for (const auto& r : rs)
++        if (r.file.empty() || r.sha256.size() != 64) return false;
++    if (rs.empty()) return true;
 +    njson::Value v;
 +    if (!load(sidecar, &v)) return false;
 +    v.set("version") = njson::Value::makeNumber(1);
 +    njson::Value& files = v.set("files");
 +    if (!files.isObject()) files = njson::Value::makeObject();
-+    if (!files.find(r.file) && files.obj.size() >= kMaxFiles) return false;
-+    njson::Value rec = njson::Value::makeObject();
-+    rec.set("owner") = njson::Value::makeString(r.owner);
-+    njson::Value keys = njson::Value::makeArray();
-+    for (const auto& k : r.keys) keys.arr.push_back(njson::Value::makeString(k));
-+    rec.set("keys") = keys;
-+    if (!r.values.empty()) {
-+        njson::Value values = njson::Value::makeObject();
-+        for (const auto& kv : r.values) values.set(kv.first) = njson::Value::makeString(kv.second);
-+        rec.set("values") = values;
++    for (const auto& r : rs) {
++        if (!files.find(r.file) && files.obj.size() >= kMaxFiles) return false;
++        njson::Value rec = njson::Value::makeObject();
++        rec.set("owner") = njson::Value::makeString(r.owner);
++        njson::Value keys = njson::Value::makeArray();
++        for (const auto& k : r.keys) keys.arr.push_back(njson::Value::makeString(k));
++        rec.set("keys") = keys;
++        if (!r.values.empty()) {
++            njson::Value values = njson::Value::makeObject();
++            for (const auto& kv : r.values) values.set(kv.first) = njson::Value::makeString(kv.second);
++            rec.set("values") = values;
++        }
++        rec.set("sha256") = njson::Value::makeString(r.sha256);
++        files.set(r.file) = rec;
 +    }
-+    rec.set("sha256") = njson::Value::makeString(r.sha256);
-+    files.set(r.file) = rec;
 +    return writeSidecar(sidecar, njson::serialize(v, true) + "\n");
 +}
 +
@@ -7367,10 +7373,10 @@ index 00000000000..dbb0884a998
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.h b/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.h
 new file mode 100644
-index 00000000000..448fad759d4
+index 00000000000..a289c4bf451
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOwnedFiles.h
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,103 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -7460,6 +7466,8 @@ index 00000000000..448fad759d4
 +// Adds or replaces the record for r.file. False when the sidecar could not be written (or would grow
 +// past kMaxSidecar), cannot be read, or holds kMaxFiles records already.
 +bool recordFile(const std::string& sidecar, const FileRecord& r);
++// The same for many files in one write of the sidecar: all of them, or none when it answers false.
++bool recordFiles(const std::string& sidecar, const std::vector<FileRecord>& rs);
 +// Drops the record for `file` (nothing to do: true; a sidecar that cannot be read: false).
 +bool forgetFile(const std::string& sidecar, const std::string& file);
 +// Whether text is what Nano wrote to `file`: its record's hash. The test every change or deletion
@@ -10390,10 +10398,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..6ce4a381035
+index 00000000000..27a232d1bd5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1178 @@
+@@ -0,0 +1,1187 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10714,6 +10722,12 @@ index 00000000000..6ce4a381035
 +    // orderly shutdown runs the stage's close ladder, and nothing there delivers an Android key.
 +    virtual bool powerActionClosesGame() { return false; }
 +
++    // prepareShutdown, before powerAction and only where powerActionClosesGame is false: closes an app that
++    // writes the end of a save only as it ends, and waits for it (a few seconds at most, on the caller's
++    // thread, as the wait for RetroArch's save does). The firmware: Flycast, through thimsy_app_control's
++    // terminate (ThimsyCleanClose). Elsewhere nothing.
++    virtual void closeBeforePowerAction() {}
++
 +    // The chargers, as NanoMenuMtp.cpp reads them (W37-storage). Small sysfs reads: any thread, no
 +    // wait; the USB-C and dock looks call them about once a second.
 +    struct Supplies {
@@ -10950,6 +10964,9 @@ index 00000000000..6ce4a381035
 +    // with `p` ("", a PIN, or "--ask": the user answers the device's question through
 +    // sys.gammaos.bt.pair_request/pair_reply); accepting the inbound request of `a` (variant `v`,
 +    // 0 a classic PIN); connecting, disconnecting and removing `a`. The bools are true when done.
++    // btWizConnect returns once `a` is really connected (true) or was not within the platform's wait
++    // (the firmware's helper: about 32 s, long enough to switch the device on), btWizDisconnect once
++    // the link has ended, so the bonded list read next is right; both block that long, on a worker.
 +    virtual bool btRadioOn() = 0;
 +    virtual std::vector<BtDevEntry> bondedBt() = 0;
 +    virtual void setBtRadio(bool on) = 0;
@@ -20672,6 +20689,57 @@ index 00000000000..e7fd6febb50
 +std::set<std::string> awaitingSettings(const std::vector<Report>& reports, const std::set<std::string>& players);
 +
 +}  // namespace nanoromseed
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoRowFit.h b/frameworks/base/cmds/gammaos-nano/NanoRowFit.h
+new file mode 100644
+index 00000000000..0062fdb3a90
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoRowFit.h
+@@ -0,0 +1,45 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// How a list row shares its width between a name at its left and a detail at its right edge, so one
++// is never drawn over the other. No Android code: host tested.
++#pragma once
++
++#include <cmath>
++
++namespace android {
++namespace rowfit {
++
++// What to multiply a text's size by so its width fits in room (1 when it already fits).
++inline float shrink(float room, float width) {
++    return room > 0.0f && width > room ? room / width : 1.0f;
++}
++
++struct Scales { float name = 1.0f, detail = 1.0f; };
++
++// room: from the name's left edge to the detail's right edge. Both keep their size when they fit with
++// gap between them. Else the detail gets what the name leaves, at least two fifths, and the name the rest.
++inline Scales fit(float room, float gap, float nameW, float detailW) {
++    Scales s;
++    const float usable = room - gap;
++    if (usable <= 0.0f || nameW + detailW <= usable) return s;
++    s.detail = shrink(std::fmax(usable * 0.4f, usable - nameW), detailW);
++    s.name = shrink(usable - detailW * s.detail, nameW);
++    return s;
++}
++
++}  // namespace rowfit
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoRumbleRoute.h b/frameworks/base/cmds/gammaos-nano/NanoRumbleRoute.h
 new file mode 100644
@@ -41476,10 +41544,10 @@ index 00000000000..c472f02c2c4
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.h b/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.h
 new file mode 100644
-index 00000000000..642c25aa88b
+index 00000000000..f24b10579e0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoTriggerPins.h
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,174 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -41559,9 +41627,12 @@ index 00000000000..642c25aa88b
 +// path as root reaches it, Places::raConfigs), one for each config.
 +inline constexpr const char* kRetroArchId = "xbox_triggers_retroarch";
 +std::string retroarchStepId(const std::string& config);
-+// Dolphin's is a prefix too, "xbox_triggers_dolphin:<Config folder>". Up to test 57 it was one step for all
-+// the folders under the bare id: where that is recorded, none runs again.
-+inline constexpr const char* kDolphinId = "xbox_triggers_dolphin";
++// Dolphin's is a prefix too, "xbox_triggers_dolphin_v2:<Config folder>". Test 58 had one step for all the
++// folders under the bare id: where that is recorded, none runs again. v2: up to test 57 the bare
++// "xbox_triggers_dolphin" was recorded done on a Dolphin moved to the card whose files still named the old pad
++// (slots56 had passed the linked folder by), so its L2/R2 pins never moved. Done once more there: it changes
++// only pins on keys the pad does not have.
++inline constexpr const char* kDolphinId = "xbox_triggers_dolphin_v2";
 +std::string dolphinStepId(const std::string& configDir);
 +inline constexpr const char* kPpssppId = "xbox_triggers_ppsspp";
 +inline constexpr const char* kSeedlessId = "xbox_triggers_seedlessds";

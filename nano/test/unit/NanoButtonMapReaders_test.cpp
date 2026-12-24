@@ -970,6 +970,78 @@ TEST(ButtonMapDolphin, WiiMarioGalaxyUprightToggle) {
     EXPECT_EQ(0u, m.count("Nunchuk shake"));
 }
 
+// Thimsy Party: L3 turns the remote; the controls that turn with it show both ways.
+TEST(ButtonMapDolphin, WiiPartySidewaysToggle) {
+    nanotest::TempDir t("bmapwii");
+    const PadModel pad = cube(true);
+    auto m = rows(build(wiiEnv(t, asWiimote1(wiiProfile("party"))), game("dolphin", "wii"), pad, cat()), pad);
+    EXPECT_EQ("L3", m["Sideways on/off"]);
+    EXPECT_EQ("R1", m["Shake"]);
+    EXPECT_EQ("Left stick", m["Tilt"]);
+    EXPECT_EQ(label(pad, {Phys::South, Phys::L1}), m["btn-a"]);
+    EXPECT_EQ(label(pad, {Phys::North}) + " / L3 (toggle) + " + label(pad, {Phys::East}), m["btn-2"]);
+    EXPECT_EQ("R2 + R3 / Right stick", m["Swing"]);
+    EXPECT_EQ("Right stick", m["Pointer"]);
+    // The D-pad's four rows fold to one that names the whole controls, not Up's (it did before).
+    EXPECT_EQ("D-pad / L3 (toggle) + Left stick", m["dpad"]);
+    EXPECT_EQ(0u, m.count("dpad-up"));
+    // One direction on a combination of its own: the rows stay apart.
+    nanotest::TempDir u("bmapwii");
+    std::string s = asWiimote1(wiiProfile("party"));
+    const std::string down = "D-Pad/Down = `Axis 16+` | (`Axis 1+` & toggle(`Button L3`))";
+    ASSERT_NE(std::string::npos, s.find(down));
+    s.replace(s.find(down), down.size(), "D-Pad/Down = `Axis 16+` | (`Axis 1+` & `Button R1`)");
+    m = rows(build(wiiEnv(u, s), game("dolphin", "wii"), pad, cat()), pad);
+    EXPECT_EQ(0u, m.count("dpad"));
+    EXPECT_EQ("D-pad Up / L3 (toggle) + Left stick Up", m["dpad-up"]);
+    EXPECT_EQ("D-pad Down / R1 + Left stick Down", m["dpad-down"]);
+}
+
+// Thimsy ProStreet: held sideways until L3 is pressed, so drawn sideways, with L3 as the switch.
+TEST(ButtonMapDolphin, WiiProStreetStartsSideways) {
+    nanotest::TempDir t("bmapwii");
+    const PadModel pad = cube(true);
+    const MapResult r = build(wiiEnv(t, asWiimote1(wiiProfile("prostreet"))), game("dolphin", "wii"), pad, cat());
+    EXPECT_EQ("wii_sideways", r.drawing);
+    auto m = rows(r, pad);
+    EXPECT_EQ("L3", m["Sideways on/off"]);
+    for (const auto& row : r.rows) EXPECT_NE("advanced", row.note) << row.consoleName;
+    // Party's plain toggle starts upright.
+    nanotest::TempDir u("bmapwii");
+    EXPECT_EQ("wii_remote",
+              build(wiiEnv(u, asWiimote1(wiiProfile("party"))), game("dolphin", "wii"), pad, cat()).drawing);
+}
+
+// Thimsy Excite Truck: L1 beside the D-pad's Up; the D-pad's rows stay apart.
+TEST(ButtonMapDolphin, WiiExciteTruckTurbo) {
+    nanotest::TempDir t("bmapwii");
+    const PadModel pad = cube(true);
+    auto m = rows(build(wiiEnv(t, asWiimote1(wiiProfile("excite_truck"))), game("dolphin", "wii"), pad, cat()), pad);
+    EXPECT_EQ(label(pad, {Phys::L1, Phys::DUp}), m["dpad-up"]);
+    EXPECT_EQ(label(pad, {Phys::DDown}), m["dpad-down"]);
+    EXPECT_EQ("Left stick", m["Tilt"]);
+}
+
+// Thimsy Classic No Pointer: IR/Hide = +1 is a setting, not a control, and never a row.
+TEST(ButtonMapDolphin, WiiPointerAlwaysHiddenIsNoRow) {
+    nanotest::TempDir t("bmapwii");
+    const PadModel pad = cube(true);
+    auto m = rows(build(wiiEnv(t, asWiimote1(wiiProfile("classic_no_pointer"))), game("dolphin", "wii"), pad, cat()), pad);
+    EXPECT_EQ(0u, m.count("Hide pointer"));
+    nanotest::TempDir u("bmapwii");
+    auto c = rows(build(wiiEnv(u, asWiimote1(wiiProfile("classic"))), game("dolphin", "wii"), pad, cat()), pad);
+    EXPECT_EQ(c, m);   // else as Thimsy Classic
+    // On a layout whose pointer rows are shown: still no row, and nothing "advanced".
+    nanotest::TempDir v("bmapwii");
+    std::string s = asWiimote1(wiiProfile("nunchuk"));
+    s.insert(s.find("Extension = "), "IR/Hide = +1\n");
+    const MapResult r = build(wiiEnv(v, s), game("dolphin", "wii"), pad, cat());
+    m = rows(r, pad);
+    EXPECT_EQ("Right stick", m["Pointer"]);
+    EXPECT_EQ(0u, m.count("Hide pointer"));
+    for (const auto& row : r.rows) EXPECT_NE("advanced", row.note) << row.consoleName;
+}
+
 TEST(ButtonMapDolphin, WiiMetroidOtherMFirstPerson) {
     nanotest::TempDir t("bmapwii");
     const PadModel pad = cube(true);
@@ -1235,7 +1307,8 @@ TEST(ButtonMapDolphin, EveryShippedProfileParses) {
     int n = 0;
     for (const char* stem : {"nunchuk", "sideways", "classic", "nsmb_wii", "mario_galaxy", "twilight_princess",
                              "skyward_sword", "metroid_prime_3", "metroid_other_m", "gestures", "nunchuk_plus",
-                             "sluggers", "super_paper_mario"}) {
+                             "sluggers", "super_paper_mario", "party", "racer", "nunchuk_tilt", "classic_no_pointer",
+                             "prime_trilogy", "excite_truck", "prostreet", "co_star"}) {
         const std::string text = wiiProfile(stem);
         ASSERT_FALSE(text.empty()) << stem;
         std::istringstream in(text);
@@ -1245,8 +1318,14 @@ TEST(ButtonMapDolphin, EveryShippedProfileParses) {
             if (eq == std::string::npos || line[0] == '#') continue;
             const std::string key = line.substr(0, eq), v = line.substr(eq + 3);
             if (key == "Device" || key == "Extension" || key.find("Options/") == 0 || v == "True" || v == "False" ||
-                isdigit((unsigned char)v[0]))
+                isdigit((unsigned char)v[0]) || v == "+1")
                 continue;
+            // The Co-Star's hiding expression has a variable, and is players 2-4's: shown as written, never
+            // on player 1's map.
+            if (v.find("$joined") != std::string::npos) {
+                EXPECT_STREQ("co_star", stem);
+                continue;
+            }
             EmuBind b;
             dolphinExpression(v, &b);
             EXPECT_NE("advanced", b.note) << stem << ": " << line;
@@ -1254,7 +1333,7 @@ TEST(ButtonMapDolphin, EveryShippedProfileParses) {
             n++;
         }
     }
-    EXPECT_GT(n, 250);
+    EXPECT_GT(n, 440);
 }
 
 // Wii Remote motion bound to the handheld's own sensors (Dolphin's Android default): one row, greyed
@@ -4389,11 +4468,35 @@ TEST(ButtonMapLabels, WiiSluggersSwingSplit) {
     ASSERT_NE(nullptr, fwd);
     ASSERT_NE(nullptr, back);
     EXPECT_EQ("R2", rowKeys(*fwd, pad));
-    EXPECT_EQ("Swing", fwd->label());
+    EXPECT_EQ("Swing, pitch, throw", fwd->label());
     EXPECT_EQ("Swing/Forward", fwd->control);
     EXPECT_EQ("R1", rowKeys(*back, pad));
     EXPECT_EQ("Charge", back->label());
-    EXPECT_EQ("Curve", labelOf(r, "Tilt"));
+    EXPECT_EQ("", labelOf(r, "Tilt"));   // the manual curves pitches with the Nunchuk stick
+    EXPECT_EQ("Move, curve pitch", labelOf(r, "stick-l"));
+}
+
+// Need for Speed: ProStreet: sideways at first in the table's eyes too, so its labels show.
+TEST(ButtonMapLabels, WiiProStreetLabels) {
+    nanotest::TempDir t("bmapwiil");
+    const PadModel pad = cube(true);
+    const WiiGame g = wiiGame(t, "RNPE69", "prostreet", "Thimsy ProStreet");
+    const MapResult r = build(g.env, g.ctx, pad, cat());
+    EXPECT_EQ("wii_sideways", r.drawing);
+    EXPECT_EQ("Drag race grip", labelOf(r, "Sideways on/off"));
+    EXPECT_EQ("Shift gear", labelOf(r, "Swing"));
+    EXPECT_EQ("Nitrous, drag gas", labelOf(r, "btn-b"));
+    EXPECT_FALSE(hasNote(r.headerNotes, "In-game actions are for Thimsy's layout for this game"));
+}
+
+// Mario Party 8: what L3 does is labelled as Mario Galaxy's toggle is.
+TEST(ButtonMapLabels, WiiPartyTurnsTheRemote) {
+    nanotest::TempDir t("bmapwiil");
+    const PadModel pad = cube(true);
+    const WiiGame g = wiiGame(t, "RM8E01", "party", "Thimsy Party");
+    const MapResult r = build(g.env, g.ctx, pad, cat());
+    EXPECT_EQ("dolphin:RM8", r.gameKey);
+    EXPECT_EQ("Turn remote", labelOf(r, "Sideways on/off"));
 }
 
 // Case 10: Skyward Sword: the stick's swing is the sword, R3's thrust its own row; the D-pad's Down

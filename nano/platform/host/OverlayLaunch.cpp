@@ -56,6 +56,9 @@ void giveUp(const std::string& pkg) { nanohost::recordSys("overlayLaunch giveUp 
 
 void quit(const std::string& pkg) { nanohost::recordSys("overlayLaunch quit " + pkg); }
 
+// As Linux's: no app is waited for before it starts again.
+int cleanCloseMs(const std::string& /*pkg*/) { return 0; }
+
 // As the firmware's (the host's LaunchWatch reads Android's win_drawn_pkg from the property store).
 // The host's dumpsys names no resumed package, so a scenario says which one is in front with
 // sys.thimsy.host.overlay_launch_front.

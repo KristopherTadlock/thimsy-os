@@ -11,9 +11,12 @@
 //                 ending kills what is left of its cgroup (Ladder.h); the cgroup emptying ends the
 //                 launch: the overlay gets SIGTERM, then SIGKILL after overlayStopMs, and the stage
 //                 exits 0 (1 when the spawn failed, 3 when the game would not die).
-//   closing       `close` runs the ladder, `close now` kills at once (Ladder.h). A close that comes
-//                 before `spawned` waits for it. Both drop the overlay's reasons first, with no
-//                 PAUSE_TOGGLE back, and `close` also thaws a frozen game so it can read QUIT.
+//   closing       `close` runs the ladder, `close now` kills at once (Ladder.h), or asks first and waits
+//                 while the program works where launch.json says close_clean (CU-CLOSE58-1). A close
+//                 that comes before `spawned` waits for it. Both drop the overlay's reasons first,
+//                 with no PAUSE_TOGGLE back, and one that asks also thaws a frozen game so it can read
+//                 QUIT or SIGTERM. A `close keep` during that asking joins it: a launch asked for
+//                 meanwhile waits for the end and then starts.
 //   run state     `pause` and `resume` (menu, clock), and the session's `freeze sleep` and
 //                 `thaw sleep` (RunState.h). The answer to freeze and thaw goes back on the channel.
 //   the overlay   restarted by Respawn.h's rule; when it gives up, sys.thimsy.overlay.path=none, so
@@ -47,6 +50,12 @@
 //                 `lease shown` once the game's picture is there. `lease refused`, no word within
 //                 kMoveSteps seconds of the game running, or the game ending meanwhile: the launch
 //                 closes by its ladder (the game saves) and ends with status 4, the home's notice.
+//   the gate      a program that is asked to end must run to do it, and the plane hook holds it
+//                 under a menu. The overlay lets it go itself before its Close Game and at a
+//                 shutdown. The CPU Quick Menu stays up at a power action, and the stuck overlay
+//                 under it keeps its own hold; at the stage's own closes (an unplugged output,
+//                 SIGTERM) nobody told the overlay. There the stage ends the menu, and the hook
+//                 lets the game go with the menu's socket (endMenus, CU-CLOSE58-6).
 //   SIGTERM       the stage's own: `close`; a second one: `close now`.
 #pragma once
 
@@ -144,6 +153,8 @@ class StageCore {
     const LaunchInfo& launch() const { return setup_.launch; }
     // cgroup.events' frozen value, each time the shell reads it (a park waits for 1).
     Acts cgroupFrozen(Ms now, bool frozen);
+    // The answer to Act ReadWork: the processor time the launch has used (Ladder::work).
+    Acts gameWork(Ms now, int64_t cpuUsec);
     // The overlay's fork: pid > 0, or a failure (pid <= 0).
     Acts overlayStarted(Ms now, int pid);
     Acts overlayExited(Ms now);
@@ -201,8 +212,13 @@ class StageCore {
     bool childrenGone() const;
     // finish(): SIGTERM to every child that runs; true when one does.
     bool stopChildren(Ms now, Acts* out);
-    Acts close(Ms now);
-    Acts closeNow(Ms now);
+    // own: the stage closes the game by itself, so the overlay does not know (an unplugged output, SIGTERM).
+    Acts close(Ms now, bool own = false);
+    Acts closeNow(Ms now, bool own = false);
+    // Before the program is asked to end: kills the menus that hold it in the hook's gate (the CPU Quick
+    // Menu, and the overlay when it holds the game under that or at a close of the stage's own). They are
+    // not started again for this game. Call it before the holds are dropped.
+    void endMenus(bool own, Acts* out);
     Acts closeKeep(Ms now);
     Acts enterBetween(Ms now);
     // The launch is over (or given up): stop the overlay and the rescue, then exit with status.

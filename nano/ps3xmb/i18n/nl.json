@@ -3863,5 +3863,7 @@
  "File transfer restarts: the copy in progress stops": "Bestandsoverdracht start opnieuw: de lopende kopie stopt",
  "Log in over SSH with the password or key you set, through the USB cable.": "Log in via SSH met het wachtwoord of de sleutel die je hebt ingesteld, via de USB-kabel.",
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Log in via SSH met het wachtwoord of de sleutel die je hebt ingesteld, via wifi op een netwerk dat je toestaat.",
- "%s Menu": "%s-menu"
+ "%s Menu": "%s-menu",
+ "Connecting...\nIf the device is off, switch it on now.": "Verbinding maken...\nAls het apparaat uit staat, zet het dan nu aan.",
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Het apparaat heeft geen verbinding gemaakt.\nZet het aan met de eigen knop en selecteer opnieuw Verbinden.\nAls het intussen in de koppelingsmodus is gezet, verwijder het dan hier en koppel het opnieuw."
 }

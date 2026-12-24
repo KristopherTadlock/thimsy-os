@@ -3863,5 +3863,7 @@
  "File transfer restarts: the copy in progress stops": "Η μεταφορά αρχείων επανεκκινείται: η αντιγραφή σε εξέλιξη διακόπτεται",
  "Log in over SSH with the password or key you set, through the USB cable.": "Συνδεθείτε μέσω SSH με τον κωδικό ή το κλειδί που ορίσατε, μέσω του καλωδίου USB.",
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Συνδεθείτε μέσω SSH με τον κωδικό ή το κλειδί που ορίσατε, μέσω Wi-Fi σε δίκτυο που επιτρέπετε.",
- "%s Menu": "Μενού %s"
+ "%s Menu": "Μενού %s",
+ "Connecting...\nIf the device is off, switch it on now.": "Σύνδεση...\nΑν η συσκευή είναι απενεργοποιημένη, ενεργοποιήστε την τώρα.",
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Η συσκευή δεν συνδέθηκε.\nΕνεργοποιήστε την με το δικό της κουμπί και επιλέξτε ξανά Σύνδεση.\nΑν στο μεταξύ μπήκε σε λειτουργία σύζευξης, διαγράψτε την εδώ και κάντε ξανά σύζευξη."
 }

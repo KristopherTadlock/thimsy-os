@@ -23,6 +23,7 @@
 #include <string>
 #include <thread>
 
+#include "NanoAppSuspendClient.h"  // closesCleanly
 #include "NanoLaunch.h"  // isValidPackageName
 #include "platform/seams/Apps.h"
 #include "platform/seams/LaunchWatch.h"
@@ -44,6 +45,10 @@ void giveUp(const std::string& pkg) {
 }
 
 void quit(const std::string& pkg) { nanoseam::apps::forceStop(pkg); }
+
+int cleanCloseMs(const std::string& pkg) {
+    return android::nanoappctl::closesCleanly(pkg) ? android::nanoappctl::kCleanCloseMs : 0;
+}
 
 // The overlay poll's and the worker's comparisons, moved unchanged: system_server's win_drawn_pkg,
 // and the resumed package.

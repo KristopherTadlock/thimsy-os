@@ -82,8 +82,12 @@ struct Profile {
 };
 struct Game {
     std::string id3, profile;   // profile "default": no file (Wii Remote 1)
+    std::string others;         // the layout of players 2-4 where theirs differs (Mario Galaxy's
+                                // Co-Star), "" for the same as player 1
     int sidevice0 = -1;         // >= 0: [Core] SIDevice0 for that game
     std::string title;
+    // The profile player n's Wii Remote takes: others for 2-4 when set, as "<name> P<n>".
+    std::string playerProfile(int n) const;
 };
 struct Shipped {                // games.json "history": every version Thimsy shipped
     std::string name;           // "Thimsy Nunchuk.ini", "GameSettings/RMC.ini"
@@ -158,8 +162,15 @@ void restoreWiimote1(std::string* text, const Profile& nunchuk, const std::strin
 // WiimoteProfile2..4 too, or Dolphin's IniFile::Load leaves remotes 2-4 empty. completeProfiles
 // adds the missing lines to a user's file (profile P2..P4, copies the run makes first); it never
 // changes a line that is there. False when nothing was missing.
-bool dropCopiedLines(std::string* text, const std::string& profile, int sidevice0);
-bool completeProfiles(std::string* text, const std::string& profile);
+// others: the layout of players 2-4 when it is not profile (Game::others), "" for the same.
+bool dropCopiedLines(std::string* text, const std::string& profile, int sidevice0,
+                     const std::string& others = std::string());
+bool completeProfiles(std::string* text, const std::string& profile,
+                      const std::string& others = std::string());
+// A file whose four lines are the ones Thimsy wrote before the game had a layout of its own for players
+// 2-4 (profile, profile P2..P4): others P2..P4 now. False (text unchanged) when any of the four is
+// another: one the user chose stays.
+bool moveToOthers(std::string* text, const std::string& profile, const std::string& others);
 // The profile a game file names for Wii Remote 1 ([Controls] WiimoteProfile1), "" for none.
 std::string gameProfile1(const std::string& text);
 // A user's own Wii Remote profile as player N's copy (slots56, section 15.3: "a user profile -> a PN

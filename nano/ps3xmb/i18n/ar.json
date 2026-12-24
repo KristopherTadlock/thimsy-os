@@ -3863,5 +3863,7 @@
  "File transfer restarts: the copy in progress stops": "يُعاد تشغيل نقل الملفات: يتوقف النسخ الجاري",
  "Log in over SSH with the password or key you set, through the USB cable.": "سجّل الدخول عبر SSH بكلمة المرور أو المفتاح الذي عيّنته، عبر كابل USB.",
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "سجّل الدخول عبر SSH بكلمة المرور أو المفتاح الذي عيّنته، عبر Wi-Fi على شبكة تسمح بها.",
- "%s Menu": "قائمة %s"
+ "%s Menu": "قائمة %s",
+ "Connecting...\nIf the device is off, switch it on now.": "جارٍ الاتصال...\nإذا كان الجهاز مطفأً، فشغّله الآن.",
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "لم يتصل الجهاز.\nشغّله باستخدام زره الخاص ثم حدد اتصل مرة أخرى.\nإذا وُضع في وضع الاقتران منذ ذلك الحين، فاحذفه هنا وأقرنه من جديد."
 }

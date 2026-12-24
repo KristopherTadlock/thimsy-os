@@ -611,13 +611,17 @@ class FirmwareNetwork : public nanoplat::Network {
 
     // btWizConnectAsync()'s worker.
     bool btWizConnect(const std::string& a) override {
-        std::string r = runCmd("gammaos-net bt connect " + shellQuote(a), 20);
+        // The helper waits until the device is really connected (about 32 s at most): without the
+        // shared lock, which render-path helper calls need.
+        std::string r = runCmdUnlocked("gammaos-net bt connect " + shellQuote(a), 50);
         return r.find("OK") != std::string::npos;
     }
 
     // btWizDisconnectAsync()'s worker.
     bool btWizDisconnect(const std::string& a) override {
-        std::string r = runCmd("gammaos-net bt disconnect " + shellQuote(a), 20);
+        // The helper waits for the link to end (about 5 s for a classic pad, 8 s at most), so the list
+        // read next no longer says connected: without the shared lock, as for connect.
+        std::string r = runCmdUnlocked("gammaos-net bt disconnect " + shellQuote(a), 25);
         return r.find("OK") != std::string::npos;
     }
 

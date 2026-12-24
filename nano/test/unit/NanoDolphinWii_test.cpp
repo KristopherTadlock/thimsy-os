@@ -146,6 +146,15 @@ std::vector<std::string> inputsOf(const std::string& expr) {
             if (e == std::string::npos) { out.push_back(expr.substr(i)); break; }
             out.push_back(expr.substr(i + 1, e - i - 1));
             i = e;
+        } else if (c == '$' || (word.empty() && isdigit((unsigned char)c))) {
+            // A variable ($joined), or a number with a point (0.5): no input. A bare whole number stays in
+            // the list: Dolphin would look for an input of that name first.
+            size_t e = i + 1;
+            while (e < expr.size() && (isalnum((unsigned char)expr[e]) || expr[e] == '.')) e++;
+            const std::string n = expr.substr(i, e - i);
+            if (c != '$' && n.find('.') == std::string::npos) out.push_back(n);
+            i = e - 1;
+            continue;
         } else if (isalnum((unsigned char)c)) {
             word += c;
             continue;
@@ -203,12 +212,15 @@ void lint(const std::string& name) {
 // ---- the shipped data ----
 
 TEST(DolphinWiiData, TheTableAndItsProfilesLoad) {
-    EXPECT_EQ(13u, data().profiles.size());
-    EXPECT_EQ(33u, data().games.size());
+    EXPECT_EQ(21u, data().profiles.size());
+    EXPECT_EQ(150u, data().games.size());   // the owner's 33 and 117 multiplayer games (2026-12-23)
     for (const char* n : {"Thimsy Nunchuk", "Thimsy Sideways", "Thimsy Classic", "Thimsy NSMB Wii", "Thimsy Mario Galaxy",
                           "Thimsy Twilight Princess", "Thimsy Skyward Sword", "Thimsy Metroid Prime 3",
                           "Thimsy Metroid Other M", "Thimsy Super Paper Mario", "Thimsy Gestures", "Thimsy Nunchuk Plus",
-                          "Thimsy Sluggers"})
+                          "Thimsy Sluggers",
+                          "Thimsy Co-Star", "Thimsy Party", "Thimsy Racer", "Thimsy Nunchuk Tilt",
+                          "Thimsy Classic No Pointer", "Thimsy Prime Trilogy", "Thimsy Excite Truck",
+                          "Thimsy ProStreet"})
         EXPECT_NE(nullptr, data().profile(n)) << n;
 }
 
@@ -220,9 +232,62 @@ TEST(DolphinWiiData, EveryGameNamesAShippedProfile) {
         EXPECT_EQ(3u, g.id3.size());
         EXPECT_TRUE(ids.insert(g.id3).second);
         EXPECT_TRUE(g.profile == "default" || data().profile(g.profile) != nullptr);
-        // The GameCube pad is unplugged exactly for the Classic Controller games.
-        EXPECT_EQ(g.profile == "Thimsy Classic" ? 0 : -1, g.sidevice0);
+        // The GameCube pads are unplugged exactly for the Classic Controller games and the two
+        // Bombermans, where each would be one more player.
+        const bool noPads = g.profile == "Thimsy Classic" || g.profile == "Thimsy Classic No Pointer" ||
+                            g.id3 == "WM8" || g.id3 == "RB6";
+        EXPECT_EQ(noPads ? 0 : -1, g.sidevice0);
+        // Only the Mario Galaxy games give players 2-4 a layout of their own (the Co-Star's).
+        EXPECT_EQ(g.profile == "Thimsy Mario Galaxy" ? "Thimsy Co-Star" : "", g.others);
     }
+}
+
+// One of each kind of the multiplayer games.
+TEST(DolphinWiiData, MultiplayerGamesTakeTheirLayout) {
+    const std::pair<const char*, const char*> kSome[] = {
+        {"RSB", "Thimsy Classic"}, {"SVM", "Thimsy Classic"}, {"RMK", "Thimsy Sideways"}, {"RK5", "Thimsy Sideways"},
+        {"RM8", "Thimsy Party"}, {"SSQ", "Thimsy Party"}, {"SUP", "Thimsy Party"}, {"REX", "Thimsy Excite Truck"},
+        {"RX3", "Thimsy Racer"}, {"RNP", "Thimsy ProStreet"}, {"RTH", "Thimsy Racer"}, {"R3M", "Thimsy Prime Trilogy"},
+        {"RZJ", "Thimsy Nunchuk Tilt"}, {"RDB", "Thimsy Classic No Pointer"}, {"RDS", "Thimsy Classic No Pointer"},
+        {"RMU", "Thimsy Gestures"}, {"RSN", "Thimsy Nunchuk Plus"}, {"SCJ", "default"}};
+    for (const auto& s : kSome) {
+        ASSERT_NE(nullptr, game(s.first)) << s.first;
+        EXPECT_EQ(s.second, game(s.first)->profile) << s.first;
+    }
+}
+
+// Players 2-4 on a layout of their own: its P2-P4 copies, player 1's the game's profile.
+TEST(DolphinWiiData, OthersNameTheirOwnCopies) {
+    const dolwii::Game& g = *game("RMG");
+    EXPECT_EQ("Thimsy Mario Galaxy", g.playerProfile(1));
+    EXPECT_EQ("Thimsy Co-Star P2", g.playerProfile(2));
+    EXPECT_EQ("Thimsy Co-Star P4", g.playerProfile(4));
+    EXPECT_EQ("Thimsy Classic P3", game("RMC")->playerProfile(3));
+    EXPECT_EQ("# Thimsy game settings v1\n[Controls]\nWiimoteProfile1 = Thimsy Mario Galaxy\n"
+              "WiimoteProfile2 = Thimsy Co-Star P2\nWiimoteProfile3 = Thimsy Co-Star P3\n"
+              "WiimoteProfile4 = Thimsy Co-Star P4\n",
+              dolwii::gameText(g));
+    // The text shipped before (everyone on Mario Galaxy's) is still in the history: it is updated.
+    dolwii::Game before = g;
+    before.others.clear();
+    EXPECT_TRUE(dolwii::shippedHash(data(), "GameSettings/RMG.ini", nanoowned::sha256Hex(dolwii::gameText(before))));
+}
+
+// A table whose players 2-4 name no shipped profile, or have one where player 1 has none, is refused.
+TEST(DolphinWiiData, OthersMustBeAShippedProfile) {
+    nanotest::TempDir t("dolwii");
+    put(t / "profiles/nunchuk.ini", data().profile("Thimsy Nunchuk")->text);
+    auto load = [&](const std::string& profile, const std::string& others) {
+        put(t / "games.json", "{\"profiles\": [{\"name\": \"Thimsy Nunchuk\", \"file\": \"profiles/nunchuk.ini\"}], "
+                              "\"games\": [{\"id3\": \"RMG\", \"profile\": \"" + profile + "\", \"others\": \"" + others + "\"}]}");
+        dolwii::Data d;
+        std::string why;
+        return dolwii::loadData(t / "", &d, &why);
+    };
+    EXPECT_TRUE(load("Thimsy Nunchuk", "Thimsy Nunchuk"));
+    EXPECT_TRUE(load("Thimsy Nunchuk", ""));
+    EXPECT_FALSE(load("Thimsy Nunchuk", "Thimsy Nope"));
+    EXPECT_FALSE(load("default", "Thimsy Nunchuk"));
 }
 
 // The owner's 34 Wii discs (33 games, Monster Hunter Tri twice), by the id in each disc's header
@@ -234,11 +299,12 @@ TEST(DolphinWiiData, TheTableCoversEveryOwnerGame) {
                                   "SPDE52", "RSTE64", "SFUE64", "RMGE01", "SB4E01", "R8PE01", "STKE08", "RH8E4F",
                                   "S3XE78", "SX4E01"};
     int files = 0;
+    std::set<std::string> ids;
     for (const char* id6 : kOwner) {
         const dolwii::Game* g = game(std::string(id6).substr(0, 3));
-        EXPECT_NE(nullptr, g) << id6;
+        ASSERT_NE(nullptr, g) << id6;
+        if (ids.insert(g->id3).second) files += g->profile != "default";
     }
-    for (const auto& g : data().games) files += g.profile != "default";
     // The four Nunchuk games use Wii Remote 1 (no file): 29 files for 33 games.
     EXPECT_EQ(29, files);
     for (const char* id3 : {"RUU", "RHM", "RHO", "R4Q"}) EXPECT_EQ("default", game(id3)->profile) << id3;
@@ -280,6 +346,63 @@ TEST(DolphinWiiLint, SuperPaperMario) { lint("Thimsy Super Paper Mario"); }
 TEST(DolphinWiiLint, Gestures) { lint("Thimsy Gestures"); }
 TEST(DolphinWiiLint, NunchukPlus) { lint("Thimsy Nunchuk Plus"); }
 TEST(DolphinWiiLint, Sluggers) { lint("Thimsy Sluggers"); }
+TEST(DolphinWiiLint, CoStar) { lint("Thimsy Co-Star"); }
+TEST(DolphinWiiLint, Party) { lint("Thimsy Party"); }
+TEST(DolphinWiiLint, Racer) { lint("Thimsy Racer"); }
+TEST(DolphinWiiLint, ExciteTruck) { lint("Thimsy Excite Truck"); }
+TEST(DolphinWiiLint, ProStreet) { lint("Thimsy ProStreet"); }
+TEST(DolphinWiiLint, NunchukTilt) { lint("Thimsy Nunchuk Tilt"); }
+TEST(DolphinWiiLint, ClassicNoPointer) { lint("Thimsy Classic No Pointer"); }
+TEST(DolphinWiiLint, PrimeTrilogy) { lint("Thimsy Prime Trilogy"); }
+
+// What each multiplayer layout is for (what its expressions do was run in Dolphin's own parser, 2026-12-23).
+TEST(DolphinWiiLint, TheMultiplayerLayouts) {
+    // The Co-Star: a remote alone, its star on either stick, hidden until that player joins, then never
+    // hidden again (Auto-Hide would drop it while it holds an enemy).
+    const auto c = dolwii::profileLines(*data().profile("Thimsy Co-Star"), kPad);
+    EXPECT_EQ("None", value(c, "Extension"));
+    for (const auto& kv : c) EXPECT_EQ(std::string::npos, kv.first.find("Nunchuk")) << kv.first;
+    EXPECT_EQ("`Axis 11-` | `Axis 0-`", value(c, "IR/Left"));
+    EXPECT_EQ("False", value(c, "IR/Auto-Hide"));
+    EXPECT_EQ(0u, value(c, "IR/Hide").find("!($joined = $joined | ("));
+    // Party: L3 turns the remote, and the face buttons and the left stick turn with it.
+    const auto p = dolwii::profileLines(*data().profile("Thimsy Party"), kPad);
+    EXPECT_EQ("toggle(`Button L3`)", value(p, "Options/Sideways Wiimote"));
+    EXPECT_EQ("`Button Y` | (`Button B` & toggle(`Button L3`))", value(p, "Buttons/2"));
+    EXPECT_EQ("`Button L1` | (`Button A` & !toggle(`Button L3`))", value(p, "Buttons/A"));
+    // Racer: gas on R2 (the remote's 2), steered by tilting only.
+    const auto r = dolwii::profileLines(*data().profile("Thimsy Racer"), kPad);
+    EXPECT_EQ("True", value(r, "Options/Sideways Wiimote"));
+    EXPECT_EQ("`Button B` | `Axis 18+`", value(r, "Buttons/2"));
+    EXPECT_EQ("`Axis 0-`", value(r, "Tilt/Left"));
+    EXPECT_EQ("`Axis 15-`", value(r, "D-Pad/Left"));
+    // Excite Truck: the turbo is the remote's D-pad, and the left thumb steers, so L1 presses it (and is
+    // no other button).
+    const auto e = dolwii::profileLines(*data().profile("Thimsy Excite Truck"), kPad);
+    EXPECT_EQ("`Axis 16-` | `Button L1`", value(e, "D-Pad/Up"));
+    EXPECT_EQ("`Button X`", value(e, "Buttons/A"));
+    // ProStreet: sideways until L3, which points the remote for a drag race: gas (B) on R2, the right
+    // stick flicks up and down to shift instead of moving the pointer.
+    const auto d = dolwii::profileLines(*data().profile("Thimsy ProStreet"), kPad);
+    EXPECT_EQ("!toggle(`Button L3`)", value(d, "Options/Sideways Wiimote"));
+    EXPECT_EQ("`Button Y` | (`Axis 18+` & toggle(`Button L3`))", value(d, "Buttons/B"));
+    EXPECT_EQ("`Axis 14-` & toggle(`Button L3`)", value(d, "Swing/Up"));
+    EXPECT_EQ("`Axis 14-` & !toggle(`Button L3`)", value(d, "IR/Up"));
+    // Nunchuk Tilt: L1 is the twist, a roll only (a pitch would move the aim), so the right thumb still aims.
+    const auto n = dolwii::profileLines(*data().profile("Thimsy Nunchuk Tilt"), kPad);
+    EXPECT_EQ("`Axis 11-`", value(n, "IR/Left"));
+    EXPECT_EQ("`Button L1`", value(n, "Tilt/Right"));
+    EXPECT_EQ("90", value(n, "Tilt/Angle"));
+    for (const char* k : {"Tilt/Left", "Tilt/Forward", "Tilt/Backward"}) EXPECT_EQ("", value(n, k)) << k;
+    EXPECT_EQ("`Button B`", value(n, "Nunchuk/Buttons/C"));
+    EXPECT_EQ("`Axis 18+`", value(n, "Buttons/B"));
+    // "+1", never "1": Dolphin would take a bare 1 for an input of that name.
+    EXPECT_EQ("+1", value(dolwii::profileLines(*data().profile("Thimsy Classic No Pointer"), kPad), "IR/Hide"));
+    // Prime Trilogy: Prime 3's, with missiles (the D-pad's Down) on R1 and off the jump button.
+    const auto t = dolwii::profileLines(*data().profile("Thimsy Prime Trilogy"), kPad);
+    EXPECT_EQ("`Button R1`", value(t, "D-Pad/Down"));
+    EXPECT_EQ("`Button B`", value(t, "Buttons/B"));
+}
 
 // The position rule (controller_layout_plan.md: Wii A on the bottom button; sideways 2 = right,
 // 1 = bottom; the Classic Controller by the SNES rule), for ABXY Swap off: gammapad's swap moves
@@ -421,7 +544,7 @@ bool lockDir(const std::string& dir, bool on) {
 
 TEST(DolphinWiiRun, AFailedUpdateKeepsTheGameFiles) {
     // A folder that cannot be written needs a disk file system (root's chattr +i is refused on tmpfs). The host
-    // runner points TMPDIR at tmpfs for speed (a run writes 70-odd files, each fsynced: minutes on a slow disk),
+    // runner points TMPDIR at tmpfs for speed (a run writes near 200 files, each fsynced: minutes on a slow disk),
     // so this one test keeps its folder on /var/tmp.
     const char* const oldTmp = getenv("TMPDIR");
     const std::string keepTmp = oldTmp ? oldTmp : "";
@@ -760,6 +883,119 @@ TEST(DolphinWiiRun, ADeletedProfileTakesItsGameFiles) {
     EXPECT_FALSE(exists(prof(t, "Thimsy Gestures")));
 }
 
+// The Co-Star's layout deleted: Mario Galaxy's files name it, so they go too; the other games stay.
+TEST(DolphinWiiRun, ADeletedCoStarTakesTheGalaxyFiles) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    dolwii::run(places(t));
+    ASSERT_TRUE(exists(gs(t, "RMG")));
+    ASSERT_EQ(0, unlink(prof(t, "Thimsy Co-Star P2").c_str()));
+    dolwii::run(places(t));
+    EXPECT_FALSE(exists(gs(t, "RMG")));
+    EXPECT_FALSE(exists(gs(t, "SB4")));
+    EXPECT_TRUE(exists(prof(t, "Thimsy Mario Galaxy")));
+    EXPECT_TRUE(exists(gs(t, "RMC")));
+}
+
+// The Galaxy file shipped before the Co-Star (all four on Mario Galaxy's layout) is updated.
+TEST(DolphinWiiRun, AnEarlierGalaxyFileGetsTheCoStar) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    dolwii::Game before = *game("RMG");
+    before.others.clear();
+    put(gs(t, "RMG"), dolwii::gameText(before));
+    dolwii::run(places(t));
+    EXPECT_EQ(dolwii::gameText(*game("RMG")), slurp(gs(t, "RMG")));
+}
+
+// Dolphin's own copy of the Galaxy lines (its per-game settings saved on the earlier build) wins over the
+// 3-letter file: it gets the Co-Star too, once; the user's other settings in it stay.
+TEST(DolphinWiiRun, AnEarlierGalaxyCopyGetsTheCoStar) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    put(gs(t, "RMGE01"), "[Core]\nCPUThread = True\n[Controls]\nWiimoteProfile1 = Thimsy Mario Galaxy\n"
+                         "WiimoteProfile2 = Thimsy Mario Galaxy P2\nWiimoteProfile3 = Thimsy Mario Galaxy P3\n"
+                         "WiimoteProfile4 = Thimsy Mario Galaxy P4\n");
+    dolwii::run(places(t));
+    EXPECT_EQ("[Core]\nCPUThread = True\n[Controls]\nWiimoteProfile1 = Thimsy Mario Galaxy\n"
+              "WiimoteProfile2 = Thimsy Co-Star P2\nWiimoteProfile3 = Thimsy Co-Star P3\n"
+              "WiimoteProfile4 = Thimsy Co-Star P4\n", slurp(gs(t, "RMGE01")));
+    EXPECT_TRUE(dolwii::run(places(t)).written.empty());
+}
+
+// The slots56 step completes a user's own 3-letter Galaxy file with the Co-Star, as Thimsy's names it.
+TEST(DolphinWiiRun, Slots56GivesAUsersGalaxyFileTheCoStar) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    put(gs(t, "RMG"), "[Controls]\nWiimoteProfile1 = Thimsy Mario Galaxy\n[Core]\nCPUThread = True\n");
+    dolwii::Places p = places(t);
+    p.padName = "Thimsy Player 1";
+    p.oldPadName = kPad;
+    dolwii::run(p);
+    EXPECT_EQ("[Controls]\nWiimoteProfile1 = Thimsy Mario Galaxy\nWiimoteProfile2 = Thimsy Co-Star P2\n"
+              "WiimoteProfile3 = Thimsy Co-Star P3\nWiimoteProfile4 = Thimsy Co-Star P4\n[Core]\nCPUThread = True\n",
+              slurp(gs(t, "RMG")));
+}
+
+// The switch off, cut short (the power gone) after its deletions: what is about to be deleted is recorded
+// first, so on again brings the files back and never takes them for the user's deletions. The cut: the
+// folder refuses the deletions, then the files go by hand.
+TEST(DolphinWiiRun, ASwitchOffCutShortLosesNoGame) {
+    const char* const oldTmp = getenv("TMPDIR");
+    const std::string keepTmp = oldTmp ? oldTmp : "";
+    struct stat vt;   // a disk folder, as AFailedUpdateKeepsTheGameFiles
+    if (stat("/var/tmp", &vt) == 0 && S_ISDIR(vt.st_mode)) setenv("TMPDIR", "/var/tmp", 1);
+    nanotest::TempDir t("dolwii");
+    if (oldTmp) setenv("TMPDIR", keepTmp.c_str(), 1);
+    else unsetenv("TMPDIR");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    dolwii::Places p = places(t);
+    dolwii::run(p);
+    p.gameLayouts = false;
+    const std::string dir = t / "files/GameSettings";
+    if (!lockDir(dir, true)) GTEST_SKIP() << "this file system cannot make a folder unwritable";
+    const dolwii::Result r = dolwii::run(p);
+    ASSERT_TRUE(lockDir(dir, false));
+    EXPECT_TRUE(r.removed.empty());
+    ASSERT_TRUE(exists(gs(t, "RSB")));
+    ASSERT_EQ(0, unlink(gs(t, "RSB").c_str()));   // gone, and the rest still there
+    p.gameLayouts = true;
+    dolwii::run(p);
+    EXPECT_TRUE(exists(gs(t, "RSB")));
+    EXPECT_TRUE(exists(gs(t, "RMC")));
+    nanoowned::FileRecord rec;
+    ASSERT_TRUE(nanoowned::fileRecord(p.sidecar, gs(t, "RMC"), &rec));
+    EXPECT_EQ("written", rec.values["state"]);   // the ones left in place are Thimsy's again
+}
+
+// Every file's record is in the sidecar after a run, though they are written together.
+TEST(DolphinWiiRun, EveryFileIsRecorded) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    const dolwii::Result r = dolwii::run(places(t));
+    size_t files = 0;
+    for (const auto& g : data().games) files += g.profile != "default";
+    // Four copies of each profile, the game files, and Wii Remote 1.
+    EXPECT_EQ(4 * data().profiles.size() + files + 1, r.written.size());
+    nanoowned::FileRecord rec;
+    for (const auto& f : r.written)
+        EXPECT_TRUE(nanoowned::fileRecord(t / "owned.json", f.find("WiimoteNew.ini") == std::string::npos ? f : f + "#Wiimote1", &rec)) << f;
+}
+
+// A run cut short before its records were written (the sidecar as it was): the next one knows the
+// files as Thimsy's, writes none again and records them.
+TEST(DolphinWiiRun, ARunCutShortIsRecordedByTheNext) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    dolwii::run(places(t));
+    ASSERT_EQ(0, unlink((t / "owned.json").c_str()));
+    const dolwii::Result r = dolwii::run(places(t));
+    EXPECT_TRUE(r.written.empty());
+    nanoowned::FileRecord rec;
+    EXPECT_TRUE(nanoowned::fileRecord(t / "owned.json", prof(t, "Thimsy Party P3"), &rec));
+    EXPECT_TRUE(nanoowned::fileRecord(t / "owned.json", gs(t, "RSB"), &rec));
+}
+
 // Case 17: the switch off removes only Thimsy's game files; on again writes them again.
 TEST(DolphinWiiRun, TheSwitchRemovesAndRestoresOnlyThimsysGameFiles) {
     nanotest::TempDir t("dolwii");
@@ -915,6 +1151,37 @@ TEST(DolphinWiiData, DropCopiedLines) {
     EXPECT_FALSE(dolwii::dropCopiedLines(&t, "Thimsy Sideways", -1));
     t = "[Core]\nWiimoteProfile1 = Thimsy Classic\n";   // not in [Controls]
     EXPECT_FALSE(dolwii::dropCopiedLines(&t, "Thimsy Classic", 0));
+    // Players 2-4 on the Co-Star's layout, or still on the earlier one: both go with player 1's line.
+    t = "[Controls]\nWiimoteProfile1 = Thimsy Mario Galaxy\nWiimoteProfile2 = Thimsy Co-Star P2\n"
+        "WiimoteProfile3 = Thimsy Mario Galaxy P3\nWiimoteProfile4 = Mine\n";
+    EXPECT_TRUE(dolwii::dropCopiedLines(&t, "Thimsy Mario Galaxy", -1, "Thimsy Co-Star"));
+    EXPECT_EQ("[Controls]\nWiimoteProfile4 = Mine\n", t);
+}
+
+// All four lines as Thimsy wrote them before the Co-Star: players 2-4 move to it. Any line of the user's
+// own keeps the file as it is.
+TEST(DolphinWiiData, MoveToOthers) {
+    const std::string before = "[Controls]\r\nWiimoteProfile1 = Thimsy Mario Galaxy\r\nWiimoteProfile2 = Thimsy Mario Galaxy P2\r\n"
+                               "PadType0 = 0\r\nWiimoteProfile3 = Thimsy Mario Galaxy P3\r\nWiimoteProfile4 = Thimsy Mario Galaxy P4\r\n";
+    std::string t = before;
+    EXPECT_TRUE(dolwii::moveToOthers(&t, "Thimsy Mario Galaxy", "Thimsy Co-Star"));
+    EXPECT_EQ("[Controls]\r\nWiimoteProfile1 = Thimsy Mario Galaxy\r\nWiimoteProfile2 = Thimsy Co-Star P2\r\n"
+              "PadType0 = 0\r\nWiimoteProfile3 = Thimsy Co-Star P3\r\nWiimoteProfile4 = Thimsy Co-Star P4\r\n", t);
+    EXPECT_FALSE(dolwii::moveToOthers(&t, "Thimsy Mario Galaxy", "Thimsy Co-Star"));   // once
+    t = before;
+    EXPECT_FALSE(dolwii::moveToOthers(&t, "Thimsy Mario Galaxy", ""));   // the game has no other layout
+    t.replace(t.find("Thimsy Mario Galaxy P3"), 22, "Mine");
+    const std::string mine = t;
+    EXPECT_FALSE(dolwii::moveToOthers(&t, "Thimsy Mario Galaxy", "Thimsy Co-Star"));
+    EXPECT_EQ(mine, t);
+}
+
+// A user's Galaxy file naming player 1's layout only: players 2-4 get the Co-Star's.
+TEST(DolphinWiiData, CompleteProfilesWithOthers) {
+    std::string t = "[Controls]\nWiimoteProfile1 = Thimsy Mario Galaxy\n";
+    EXPECT_TRUE(dolwii::completeProfiles(&t, "Thimsy Mario Galaxy", "Thimsy Co-Star"));
+    EXPECT_EQ("[Controls]\nWiimoteProfile1 = Thimsy Mario Galaxy\nWiimoteProfile2 = Thimsy Co-Star P2\n"
+              "WiimoteProfile3 = Thimsy Co-Star P3\nWiimoteProfile4 = Thimsy Co-Star P4\n", t);
 }
 
 // The pad's name changed (persist.gammaos.gamepad.device_name): Thimsy's profiles written for the old
@@ -993,6 +1260,27 @@ TEST(DolphinWiiRun, Slots56RenamesTheOldPadOnce) {
     dolwii::run(p);
     EXPECT_EQ("[GCPad1]\nDevice = Android/1/Xbox Wireless Controller\n",
               slurp(t / "files/Config/GCPadNew.ini"));
+}
+
+// A Config that is a link (the caller resolves Move Emulator Files' links first): nothing is written through
+// it, nothing is recorded as done, and it says so (test 57 passed such a folder by without a word).
+TEST(DolphinWiiRun, ALinkedConfigIsNotedNotDone) {
+    nanotest::TempDir t("dolwii");
+    const std::string gc = "[GCPad1]\nDevice = Android/1/Xbox Wireless Controller\n";
+    put(t / "card/Config/GCPadNew.ini", gc);
+    put(t / "files/x", "");
+    ASSERT_EQ(0, symlink((t / "card/Config").c_str(), (t / "files/Config").c_str()));
+    dolwii::Places p = places(t);
+    p.padName = "Thimsy Player 1";
+    p.oldPadName = kPad;
+    const dolwii::Result r = dolwii::run(p);
+    ASSERT_EQ(1u, r.notes.size());
+    EXPECT_NE(std::string::npos, r.notes[0].find("/Config: a link"));
+    EXPECT_EQ(gc, slurp(t / "card/Config/GCPadNew.ini"));
+    // The folder it points at, as the caller now gives it: renamed.
+    p.roots[0].config = t / "card/Config";
+    dolwii::run(p);
+    EXPECT_EQ("[GCPad1]\nDevice = Android/1/Thimsy Player 1\n", slurp(t / "card/Config/GCPadNew.ini"));
 }
 
 // PROV-2: with Controller Enable off there is no slot device and Android/1/<old name> is a real pad (a
@@ -1464,4 +1752,32 @@ TEST(DolphinWiiRun, TheSwitchTakesACopyOfAnEarlierLayoutBack) {
     dolwii::run(p);
     EXPECT_EQ("[Controls]\n[Core]\nCPUThread = True\n", slurp(gs(t, "R8PE01")));
     EXPECT_EQ(chosen, slurp(gs(t, "R8PP01")));
+}
+
+// The same for a layout with one of its own for players 2-4: all four lines of the copy go.
+TEST(DolphinWiiRun, TheSwitchTakesAnEarlierCoStarCopyBack) {
+    nanotest::TempDir t("dolwii");
+    put(t / "files/Config/WiimoteNew.ini", owner());
+    put(gs(t, "RMGE01"), "[Core]\nCPUThread = True\n[Controls]\nWiimoteProfile1 = Thimsy Mario Galaxy\n"
+                         "WiimoteProfile2 = Thimsy Co-Star P2\nWiimoteProfile3 = Thimsy Co-Star P3\n"
+                         "WiimoteProfile4 = Thimsy Co-Star P4\n");
+    dolwii::Places p = places(t);
+    for (auto& g : p.data.games)   // a later table with another layout for the game
+        if (g.id3 == "RMG") {
+            g.profile = "Thimsy Gestures";
+            g.others.clear();
+        }
+    p.gameLayouts = false;
+    dolwii::run(p);
+    EXPECT_EQ("[Core]\nCPUThread = True\n[Controls]\n", slurp(gs(t, "RMGE01")));
+}
+
+// The last line of a key counts, as Dolphin reads it: a user's choice after Thimsy's line stays.
+TEST(DolphinWiiData, MoveToOthersReadsTheFileAsDolphinDoes) {
+    const std::string mine = "[Controls]\nWiimoteProfile1 = Thimsy Mario Galaxy\nWiimoteProfile2 = Thimsy Mario Galaxy P2\n"
+                             "WiimoteProfile3 = Thimsy Mario Galaxy P3\nWiimoteProfile4 = Thimsy Mario Galaxy P4\n"
+                             "[Core]\nCPUThread = True\n[Controls]\nWiimoteProfile2 = Mine\n";
+    std::string t = mine;
+    EXPECT_FALSE(dolwii::moveToOthers(&t, "Thimsy Mario Galaxy", "Thimsy Co-Star"));
+    EXPECT_EQ(mine, t);
 }

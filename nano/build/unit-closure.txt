@@ -153,6 +153,8 @@ NanoAppRefresh_test	NanoAppRefresh.cpp	-
 NanoExtPads_test	-	-
 NanoRaMultitap_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp	-
 NanoSlots_test	-	-
+NanoBtRows_test	-	-
+NanoRowFit_test	-	-
 NanoSyncthingRules_test	NanoJson.cpp	-
 NanoSyncthingWorker_test	-	-
 NanoTriggerGate_test	NanoJson.cpp	-

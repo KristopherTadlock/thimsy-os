@@ -2316,10 +2316,10 @@ index 31b0558b74b..43194ac06de 100644
  };
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
 new file mode 100644
-index 00000000000..56c96a67496
+index 00000000000..7a928af0300
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.cpp
-@@ -0,0 +1,992 @@
+@@ -0,0 +1,1004 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -2790,7 +2790,7 @@ index 00000000000..56c96a67496
 +        out->firstFrameTimeoutS = t;
 +    }
 +    if (const njson::Value* c = e.find("close")) {
-+        if (!c->isObject() || !onlyKeys(*c, {"step", "key", "grace_ms"}, "close", why)) {
++        if (!c->isObject() || !onlyKeys(*c, {"step", "key", "grace_ms", "clean"}, "close", why)) {
 +            if (why->empty()) *why = "close is not an object";
 +            *why = where + *why;
 +            return false;
@@ -2816,6 +2816,18 @@ index 00000000000..56c96a67496
 +                return false;
 +            }
 +            out->close.graceMs = ms;
++        }
++        if (const njson::Value* v = c->find("clean")) {
++            if (!v->isBool()) {
++                *why = where + "close clean is not true or false";
++                return false;
++            }
++            out->close.clean = v->b;
++        }
++        // RetroArch ends without its save on Close Game (OA-80), so it is never asked there.
++        if (out->close.clean && out->close.step == CloseStep::RetroarchQuit) {
++            *why = where + "close clean is for a program that ends on SIGTERM";
++            return false;
 +        }
 +    }
 +    if (!readString(e, "exit_key", &out->exitKey, why)) return false;
@@ -3314,10 +3326,10 @@ index 00000000000..56c96a67496
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
 new file mode 100644
-index 00000000000..f3a95c04e2a
+index 00000000000..2614d8f6d3d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuDefs.h
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,240 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -3405,6 +3417,9 @@ index 00000000000..f3a95c04e2a
 +    CloseStep step = CloseStep::Sigterm;
 +    std::string key;    // CloseStep::Key: the evdev key name (KEY_ESC)
 +    int graceMs = 3000; // this step's wait; then SIGTERM, 3 s more and the kill (thimsy-stage's ladder)
++    // The program writes the end of a finished save only as it ends: Close Game too asks it to end and
++    // waits while it works, up to 6 s (Android's nanoappctl::kCleanClosePackages; CU-CLOSE58-1).
++    bool clean = false;
 +};
 +
 +// One launch.linux entry.
@@ -14256,10 +14271,10 @@ index 00000000000..72dfc19aea6
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..883bda92dc3
+index 00000000000..6b29c145acb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,1034 @@
+@@ -0,0 +1,1042 @@
 +#include "NanoHotkeys.h"
 +#include "NanoAbxy.h"
 +#include "NanoArcadeRemap.h"
@@ -14633,7 +14648,7 @@ index 00000000000..883bda92dc3
 +    // Dolphin's folders may be links to the card (Move Emulator Files): edited where they point.
 +    for (const char* dir : {"/storage/emulated/0/Android/data/org.dolphinemu.dolphinemu/files/Config",
 +                            "/storage/emulated/0/dolphin-emu/Config"}) {
-+        const std::string real = throughMoveLinks(dir, isCardEmulatorFolder);
++        const std::string real = folderThroughMoveLinks(dir, isCardEmulatorFolder);
 +        if (!real.empty()) p.dolphinConfigDirs.push_back(nanora::raRawPath(real));
 +    }
 +    const std::string controls = relocatedFile("/storage/emulated/0/PSP/SYSTEM/controls.ini", moved);
@@ -14682,8 +14697,8 @@ index 00000000000..883bda92dc3
 +    }
 +    for (const char* base : {"/storage/emulated/0/Android/data/org.dolphinemu.dolphinemu/files",
 +                             "/storage/emulated/0/dolphin-emu"}) {
-+        const std::string config = throughMoveLinks(std::string(base) + "/Config", isCardEmulatorFolder);
-+        const std::string games = throughMoveLinks(std::string(base) + "/GameSettings", isCardEmulatorFolder);
++        const std::string config = folderThroughMoveLinks(std::string(base) + "/Config", isCardEmulatorFolder);
++        const std::string games = folderThroughMoveLinks(std::string(base) + "/GameSettings", isCardEmulatorFolder);
 +        if (config.empty()) continue;
 +        p.roots.push_back({nanora::raRawPath(config), games.empty() ? std::string() : nanora::raRawPath(games)});
 +    }
@@ -15217,6 +15232,14 @@ index 00000000000..883bda92dc3
 +    return std::string();
 +}
 +
++std::string folderThroughMoveLinks(const std::string& dir, const std::function<bool(const std::string&)>& allowed) {
++    std::string d = dir;
++    while (d.size() > 1 && d.back() == '/') d.pop_back();
++    std::string real = throughMoveLinks(d + "/", allowed);   // the slash: d is a folder on the way too
++    while (real.size() > 1 && real.back() == '/') real.pop_back();
++    return real;
++}
++
 +std::vector<std::string> ruleFiles(const std::string& path, const std::string& raConfig) {
 +    return ruleFiles(path, raConfig, std::string(nanora::kRaDefCfgDir) + "/retroarch.cfg");
 +}
@@ -15296,10 +15319,10 @@ index 00000000000..883bda92dc3
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 new file mode 100644
-index 00000000000..17b62b42a4a
+index 00000000000..4c16243ae96
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
-@@ -0,0 +1,265 @@
+@@ -0,0 +1,270 @@
 +// Universal hotkeys (HOTKEYS.md in the project): the emulator profiles PhoneWindowManager's
 +// ThimsyHotkeyController reads. Nano lists them in Settings and applies their "provision" rules, which
 +// bind the keys a profile sends in the emulator's own settings files.
@@ -15537,6 +15560,11 @@ index 00000000000..17b62b42a4a
 +// `allowed` accepts that place; never through any other link. "" when the path holds a link that is
 +// not allowed (or a chain longer than a few links).
 +std::string throughMoveLinks(const std::string& path, const std::function<bool(const std::string&)>& allowed);
++// throughMoveLinks for a folder that may itself be the link: the move links Dolphin's Config and
++// GameSettings, not a folder above them. throughMoveLinks looks only at the folders ABOVE a path's
++// last name (a settings file is never a link), so for these it gave the link back, and the steps
++// that want a real folder passed it by without a word (test 57: slots56 never ran on a moved Dolphin).
++std::string folderThroughMoveLinks(const std::string& dir, const std::function<bool(const std::string&)>& allowed);
 +// A folder Move Emulator Files made: <volume>/emulator_config/<emulator>/... on a card or drive, as
 +// /storage/<volume> or the card's own mount /mnt/media_rw/<volume>.
 +bool isCardEmulatorFolder(const std::string& path);
@@ -26245,7 +26273,7 @@ index dcd7bbaf475..8779cca8ab8 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..a901bbe7e77 100644
+index 88e7cae6699..d4712034f84 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,12 +20,14 @@
@@ -28862,7 +28890,7 @@ index 88e7cae6699..a901bbe7e77 100644
 +    // signal bars; ps3DlgRowIcon gives that row its signal icon in every theme's chooser.
 +    int mPs3DlgWifiRow = -1, mPs3DlgWifiBars = 0;
 +    GLuint ps3DlgRowIcon(int row);
-+    // Bluetooth chooser: Off / On, then the connected devices (mPs3DlgBtDevs, from mPs3DlgBtBase),
++    // Bluetooth chooser: Off / On, then the paired devices, connected first (mPs3DlgBtDevs, from mPs3DlgBtBase),
 +    // then "Pair Device" (both only while the radio is on). ps3DlgBtSync rebuilds the device rows
 +    // when the bonded list refreshes.
 +    bool mPs3DlgBtRows = false;
@@ -31046,7 +31074,7 @@ index 88e7cae6699..a901bbe7e77 100644
      std::string mBtStatusMsg;
  
      // Accessory Settings Bluetooth wizard (PS3 UI). Reuses the net-wizard
-@@ -5085,7 +7289,13 @@ private:
+@@ -5085,7 +7289,14 @@ private:
      int  mBtWizInVariant = -1;                // inbound pairing variant (0 = classic PIN)
      std::string mBtWizInPasskey;              // inbound passkey to display for confirmation
      std::atomic<bool> mBtWizRadioOn{true};    // cached real radio state (dumpsys enabled:)
@@ -31058,10 +31086,11 @@ index 88e7cae6699..a901bbe7e77 100644
 +    void btWizJobEnd(int job, bool ok);
 +    bool btWizReadBonded(const std::string& addr);   // blocks; whether addr is paired
 +    std::atomic<int>  mBtWizBondedGen{0};     // bumped each time mBtWizBonded is replaced
++    std::atomic<int>  mBtWizOpSeq{0};         // bumped as each busy screen opens: one backed out of must not end a later one
      float mBtWizManageRefreshT = -999.0f;     // last live-refresh time while sitting on Manage
      void btWizToggleRadioAsync(bool on);      // enable/disable the radio + settle + refresh
  
-@@ -5106,7 +7316,7 @@ private:
+@@ -5106,7 +7317,7 @@ private:
      // with the raw string and the overlay closes. Reusing mOskActive so the
      // existing render path still handles dismissal + keyboard grid.
      bool mOskPasswordMode;
@@ -31070,7 +31099,7 @@ index 88e7cae6699..a901bbe7e77 100644
      std::string mOskPasswordPrompt;
      std::function<void(const std::string&)> mOskPasswordCallback;
      // Numeric field auto-formatting: 0 = free text, 1 = date (YYYY/MM/DD),
-@@ -5121,9 +7331,17 @@ private:
+@@ -5121,9 +7332,17 @@ private:
      int mSettingsTreeSelected;
      int mSettingsTreeScrollTop;
      int mSettingsEditNodeIdx;
@@ -31089,7 +31118,7 @@ index 88e7cae6699..a901bbe7e77 100644
  
      // Icon rendering
      void initIconTextures();
-@@ -5144,7 +7362,7 @@ private:
+@@ -5144,7 +7363,7 @@ private:
                         float saturation, float brightness, float cornerRadius = 0.0f,
                         const float* gradEnd = nullptr, bool gradHoriz = true,
                         bool flipH = false, bool flipV = false);
@@ -31098,7 +31127,7 @@ index 88e7cae6699..a901bbe7e77 100644
  
      // On-screen keyboard. mOskActive + mOskQuery are the keep-stable members
      // external code reads/writes directly; all new runtime state is in mOsk.
-@@ -5168,6 +7386,7 @@ private:
+@@ -5168,6 +7387,7 @@ private:
      int   mTouchMinX = 0, mTouchMaxX = 0;   // digitizer X range (max<=min = unread)
      int   mTouchMinY = 0, mTouchMaxY = 0;   // digitizer Y range
      int   mTouchRawX = -1, mTouchRawY = -1; // last raw ABS_MT position (slot 0)
@@ -31106,7 +31135,7 @@ index 88e7cae6699..a901bbe7e77 100644
      bool  mTouchDown = false, mTouchWasDown = false;
      // Mouse/keyboard support for the nano UI. The cursor is accumulated from EV_REL in
      // logical-pixel space and drawn on top each frame; a left click is routed through the
-@@ -5176,35 +7395,93 @@ private:
+@@ -5176,35 +7396,93 @@ private:
      bool    mCursorVisible = false;             // shown while recently moved/clicked
      int64_t mLastPointerMs = 0;                 // last pointer activity (auto-hide timer)
      bool    mTouchFromPointer = false;          // current touch frame is a mouse click, not a finger
@@ -31216,7 +31245,7 @@ index 88e7cae6699..a901bbe7e77 100644
      std::vector<SearchResult> mSearchResults;
      int mSearchSelectedIndex;
      bool mSearchActive;        // Search results being displayed
-@@ -5229,7 +7506,11 @@ private:
+@@ -5229,7 +7507,11 @@ private:
      // font off EROFS every frame (a sustained decompress storm -> kernel OOM).
      // render() clears this at the top of each frame.
      bool mGlyphAtlasReset = false;
@@ -31228,7 +31257,7 @@ index 88e7cae6699..a901bbe7e77 100644
      // Currently-set atlas MIN_FILTER (texture-object state). setGlyphAtlasAA()
      // flips this to GL_LINEAR_MIPMAP_NEAREST only around the home-XMB menu
      // content and back to GL_LINEAR everywhere else, skipping redundant GL sets.
-@@ -5239,7 +7520,9 @@ private:
+@@ -5239,7 +7521,9 @@ private:
      std::unordered_map<uint64_t, GlyphInfo> mGlyphCache;
      // Scale-independent text widths keyed by string (see measureText). Never
      // invalidated: the font size is fixed at init and glyphs only get added.
@@ -31239,7 +31268,7 @@ index 88e7cae6699..a901bbe7e77 100644
      // Logical UTF-8 -> visual (Arabic-shaped / bidi-reordered) strings for
      // textForDisplay. Only strings whose bytes can carry RTL or zero-width
      // codepoints land here. Cleared wholesale past a size backstop because
-@@ -5252,7 +7535,7 @@ private:
+@@ -5252,7 +7536,7 @@ private:
      GLint  mTextLocTexCoord;
      GLint  mTextLocColor;
      GLint  mTextLocTexture;
@@ -31248,7 +31277,7 @@ index 88e7cae6699..a901bbe7e77 100644
      GLint  mTextLocSharp = -1;   // uSharp uniform: crisp analytic edge AA amount
      GLint  mTextLocSharpUp = -1;   // uSharpUp: sharp-bilinear upscale source size (texels), 0=off
      // ES-DE cover FX program (brightness/saturation); 0 if it failed to link (drawIconTexFx then
-@@ -5273,29 +7556,29 @@ private:
+@@ -5273,29 +7557,29 @@ private:
      float  mTextSharp = 0.0f;    // current uSharp value (set by setGlyphAtlasAA), uploaded by drawText
  
      // Rounded-rect shader (OSK keys)
@@ -31299,7 +31328,7 @@ index 88e7cae6699..a901bbe7e77 100644
      // Dual-Kawase downsample blur for the frosted panel: render the full-res
      // capture down through box-filter passes into progressively smaller FBO
      // textures, then upsample with a tent filter in the panel pass. Every source
-@@ -5400,22 +7683,53 @@ private:
+@@ -5400,22 +7684,53 @@ private:
                                    // globe on black until ready so the one-time texture
                                    // load spike isn't charged against the 360ms fade
      int mTzSelOnOpen = 0;         // mTzSelected when the globe opened (restore on cancel)
@@ -31357,7 +31386,7 @@ index 88e7cae6699..a901bbe7e77 100644
      // Defer startSetupScript() until the enter-transition into the installing step
      // has fully faded in AND a short grace period has passed, so setup.sh's CPU
      // spike does not stutter the animation or its final presented frame.
-@@ -5424,7 +7738,171 @@ private:
+@@ -5424,7 +7739,171 @@ private:
      int64_t mSetupScriptDoneMs = 0;    // when setup.sh finished (uptime ms); the installing step auto-advances 10 s later
      std::thread mSetupLogThread;
      std::mutex mSetupLogMutex;

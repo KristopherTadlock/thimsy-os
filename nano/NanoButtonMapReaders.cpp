@@ -1932,6 +1932,11 @@ void dolphinMotionRow(ReadResult* res, const std::map<std::string, std::string>&
     for (const char* k : keys) {
         auto it = sec.find(k);
         if (it == sec.end() || trim(it->second).empty()) continue;
+        // Always on or off (a layout's IR/Hide = +1): nothing on the pad does it.
+        const std::string v = trim(it->second);
+        char* end = nullptr;
+        strtod(v.c_str(), &end);
+        if (end && *end == '\0') continue;
         const std::string l = wl ? wl->shownOf(k, control) : std::string();
         auto p = std::find_if(parts.begin(), parts.end(), [&](const Part& x) { return x.label == l; });
         if (p == parts.end()) parts.push_back({l, {}}), p = parts.end() - 1;
@@ -1979,6 +1984,15 @@ void dolphinMotionRow(ReadResult* res, const std::map<std::string, std::string>&
     }
 }
 
+bool iniTrue(const std::map<std::string, std::string>& s, const char* key);
+// "!toggle(`Button L3`)": on until the button is pressed (Thimsy ProStreet, held sideways at first).
+bool isNotToggle(const std::string& v) { return trim(v).rfind("!toggle(", 0) == 0; }
+// An option that is on when the game starts: True, or that form.
+bool startsTrue(const std::map<std::string, std::string>& sec, const char* key) {
+    auto it = sec.find(key);
+    return it != sec.end() && (iniTrue(sec, key) || isNotToggle(it->second));
+}
+
 // An orientation switch: its hotkey, or the setting itself bound to an expression (Thimsy Mario
 // Galaxy: Options/Upright Wiimote = toggle(`Button L3`)), where toggle(x) reads as x, like the hotkey.
 // A plain True or False is no switch.
@@ -1996,7 +2010,7 @@ void dolphinOptionRow(ReadResult* res, const std::map<std::string, std::string>&
     strtod(v.c_str(), &end);
     if (v.empty() || l == "true" || l == "false" || (end && *end == '\0')) return;
     EmuBind one;
-    dolphinExpression(v, &one);
+    dolphinExpression(isNotToggle(v) ? v.substr(1) : v, &one);   // the same button either way
     std::vector<std::vector<ChordPart>> combos;
     for (const auto& c : one.combos) {
         if (c.size() == 1 && c[0].toggle) {
@@ -2077,7 +2091,6 @@ struct WiiTableGame {
     std::string ext = "None";
     bool sideways = false;
 };
-bool iniTrue(const std::map<std::string, std::string>& s, const char* key);
 bool readRealFile(const std::string& path, std::string* out, size_t max) {
     const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) return false;
@@ -2121,7 +2134,7 @@ bool wiiTableGame(const std::string& dataDir, const std::string& id3, WiiTableGa
     if (sec == pi.end()) return false;
     auto e = sec->second.find("Extension");
     out->ext = e == sec->second.end() || trim(e->second).empty() ? "None" : trim(e->second);
-    out->sideways = iniTrue(sec->second, "Options/Sideways Wiimote");
+    out->sideways = startsTrue(sec->second, "Options/Sideways Wiimote");
     if (const njson::Value* acts = game->find("actions"); acts && acts->isArray())
         for (const auto& a : acts->arr) {
             if (!a.isObject()) continue;
@@ -2366,7 +2379,7 @@ ReadResult readDolphin(const ReaderEnv& env, const Context& ctx) {
     const std::string source = section.count("Source") ? trim(section["Source"]) : "1";
     std::string ext = section.count("Extension") ? trim(section["Extension"]) : "None";
     if (ext.empty()) ext = "None";
-    const bool sideways = iniTrue(section, "Options/Sideways Wiimote");
+    const bool sideways = startsTrue(section, "Options/Sideways Wiimote");
     // Thimsy's actions for the game (games.json "actions", wiibmap53): what each Wii control does in it.
     // They are for the kind of layout of Thimsy's profile for the game (its extension, the remote held
     // sideways or not); in another kind (the user's own Classic layout for a Nunchuk game, Wii Layouts

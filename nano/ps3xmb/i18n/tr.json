@@ -3863,5 +3863,7 @@
  "File transfer restarts: the copy in progress stops": "Dosya aktarımı yeniden başlıyor: devam eden kopyalama duruyor",
  "Log in over SSH with the password or key you set, through the USB cable.": "Belirlediğiniz parola veya anahtarla USB kablosu üzerinden SSH ile oturum açın.",
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Belirlediğiniz parola veya anahtarla izin verdiğiniz bir ağda Wi-Fi üzerinden SSH ile oturum açın.",
- "%s Menu": "%s Menüsü"
+ "%s Menu": "%s Menüsü",
+ "Connecting...\nIf the device is off, switch it on now.": "Bağlanıyor...\nCihaz kapalıysa şimdi açın.",
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Cihaz bağlanmadı.\nCihazı kendi düğmesiyle açın ve yeniden Bağlan öğesini seçin.\nO zamandan beri eşleştirme moduna alındıysa buradan silip yeniden eşleştirin."
 }

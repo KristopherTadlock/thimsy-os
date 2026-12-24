@@ -28,6 +28,7 @@
 #include "NanoCloseLabel.h"   // Close Game / Close App (PLAN.md section 2)
 #include "NanoQuickEmuMenu.h"   // the Quick Menu's "<Emulator> Menu" row (parity item 21)
 #include "NanoPadMerge.h"   // Merge Controllers key (External Controllers, player_slots_plan.md 10/14)
+#include "NanoBtRows.h"   // the Bluetooth chooser's device rows
 #include "NanoHotkeys.h"   // universal hotkey profiles for Gamepad Settings > Hotkeys
 #include "NanoDeviceKeys.h"   // devkeys: the function button, and Kiosk Mode's guard
 #include "NanoPadAxes.h"   // the right stick's codes on gammapad's virtual pad (calibration)
@@ -16955,7 +16956,8 @@ void NanoMenu::renderPs3Dialog() {
             // A choice wider than the panel's room to the screen edge is drawn smaller to fit.
             const float roomW = (float)mWidth - ps3::devS(12.0f) - tx;
             const float optW = measureText(optTxt, fs);
-            if (optW > roomW && roomW > 0.0f) fs *= fmaxf(0.6f, roomW / optW);
+            // The floor is low because a Bluetooth row ends in (Connected), which must stay on the screen.
+            if (optW > roomW && roomW > 0.0f) fs *= fmaxf(0.35f, roomW / optW);
             float ty = cyDev - 0.45f * ps3::emPx(fs);   // web textBaseline='middle'
             drawText(optTxt, tx + so[0], ty + so[1], fs, 0.0f, 0.0f, 0.0f, 0.35f * ap);
             drawText(optTxt, tx, ty, fs, 1.0f, 1.0f, 1.0f, ta);
@@ -17356,7 +17358,8 @@ enum WizScr {
     WS_BT_DELETE_CONFIRM, WS_BT_DELETING, WS_BT_INFO,
     WS_BT_BD_REMOTE,
     WS_BT_INBOUND_WAIT, WS_BT_INBOUND_CONFIRM, WS_BT_INBOUND_PAIRING,
-    WS_BT_AD_MENU, WS_BT_AD_INPUT, WS_BT_AD_OUTPUT, WS_BT_AD_MIC
+    WS_BT_AD_MENU, WS_BT_AD_INPUT, WS_BT_AD_OUTPUT, WS_BT_AD_MIC,
+    WS_BT_CONNECT_FAILED
 };
 
 // Wi-Fi manage step (WS_MANAGE): shown when the AP the user picked in the scan list
@@ -17565,7 +17568,9 @@ static void wizDesc(int id, WizDesc& d) {
     case WS_BT_DEVICE_OPTS: d.kind = WK_CHOOSER; d.title = "Manage Bluetooth® Devices";
         d.opts[0] = "Connect"; d.opts[1] = "Disconnect"; d.opts[2] = "Delete"; d.opts[3] = "Information"; break;
     case WS_BT_CONNECTING: d.kind = WK_PROGRESS; d.title = "Manage Bluetooth® Devices";
-        d.body = "Connecting...\nPlease wait."; d.autoNext = WS_BT_MANAGE; break;
+        d.body = "Connecting...\nIf the device is off, switch it on now."; d.autoNext = WS_BT_MANAGE; break;
+    case WS_BT_CONNECT_FAILED: d.kind = WK_INFO; d.title = "Manage Bluetooth® Devices";
+        d.body = "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again."; break;
     case WS_BT_DISCONNECTING: d.kind = WK_PROGRESS; d.title = "Manage Bluetooth® Devices";
         d.body = "Disconnecting...\nPlease wait."; d.autoNext = WS_BT_MANAGE; break;
     case WS_BT_DELETE_CONFIRM: d.kind = WK_CONFIRM; d.title = "Manage Bluetooth® Devices";
@@ -17633,9 +17638,10 @@ void NanoMenu::ps3DlgBtAppendRows() {
     bool radioOff; { std::lock_guard<std::mutex> lk(mNetStateMutex); radioOff = (mBtLevel == kBtLevel_Off); }
     if (radioOff) return;
     { std::lock_guard<std::mutex> lk(mBtWizMutex);
-      for (const auto& d : mBtWizBonded) if (d.connected) mPs3DlgBtDevs.push_back(d); }
-    for (const auto& d : mPs3DlgBtDevs) {
-        mPs3DlgOptions.push_back(d.name.empty() ? d.address : d.name); mPs3DlgSwatch.push_back(-1);
+      for (size_t i : nanobt::chooserOrder(mBtWizBonded)) mPs3DlgBtDevs.push_back(mBtWizBonded[i]); }
+    for (size_t i = 0; i < mPs3DlgBtDevs.size(); i++) {
+        mPs3DlgOptions.push_back(nanobt::chooserLabel(mPs3DlgBtDevs, i, trDyn("(Connected)")));
+        mPs3DlgSwatch.push_back(-1);
     }
     mPs3DlgOptions.push_back(trDyn("Pair Device")); mPs3DlgSwatch.push_back(-1);
 }
@@ -17902,6 +17908,9 @@ void NanoMenu::wizEnter(int id, int dir) {
     if (id == WS_BT_REGISTER_INFO || id == WS_BT_BD_REMOTE) {           // start a fresh discovery session
         std::lock_guard<std::mutex> lk(mBtWizMutex); mBtWizScan.clear(); mBtWizPin.clear();
     }
+    // A pairing left running when its wizard was closed (Home held) ends before a new registration:
+    // while it runs, Registering starts no other.
+    if (id == WS_BT_SCANNING && mBtWizPairRunning) { mBtWizAskVariant = -1; btWizPairReply("cancel"); }
     if (id == WS_BT_SCANNING)      btWizScanAsync();                    // real inquiry -> device list (accumulates)
     // Real createBond + connect. Leaving a pairing prompt re-enters this screen (mBtWizResuming):
     // it carries on, or shows the result if the pairing has just ended, rather than starting again.
@@ -18175,7 +18184,7 @@ void NanoMenu::wizConfirm() {
         else wizBack();
         return;
     }
-    if (mPs3WizId == WS_BT_INFO) { wizBack(); return; }   // "OK" dismisses
+    if (mPs3WizId == WS_BT_INFO || mPs3WizId == WS_BT_CONNECT_FAILED) { wizBack(); return; }   // "OK" dismisses
     if (mPs3WizId == WS_BT_AD_INPUT)  { mBtWizAdInput = mPs3WizSel;
         property_set("persist.gammaos.nano.bt.ad_in", std::to_string(mPs3WizSel).c_str()); wizBack(); return; }
     if (mPs3WizId == WS_BT_AD_OUTPUT) { mBtWizAdOutput = mPs3WizSel;
@@ -18643,6 +18652,7 @@ void NanoMenu::renderNetWizard() {
         float dwell = mEffectTime - mPs3WizScreenStart; if (dwell < 0.0f) dwell += 500.0f;
         if (dwell >= 0.5f) {
             int nx = d.autoNext;
+            if (mPs3WizId == WS_BT_CONNECTING && !mBtWizOpOk) nx = WS_BT_CONNECT_FAILED;
             if (nx == WS_BT_MANAGE) { mPs3WizStack.clear(); wizEnter(WS_BT_MANAGE, -1); }
             else { mPs3WizStack.push_back(mPs3WizId); wizEnter(nx, 1); }
             wizDesc(mPs3WizId, d);
@@ -19186,13 +19196,13 @@ void NanoMenu::renderNetWizard() {
     const float enterAt = 0.401f, cancelAt = 0.629f;
     if (d.kind == WK_TEXT) {
         // OSK draws its own hints.
-    } else if (mPs3WizId == WS_BT_INBOUND_WAIT || (mPs3WizId == WS_SAVE && wizSavePending())) {
+    } else if (mPs3WizId == WS_BT_INBOUND_WAIT || mPs3WizId == WS_BT_CONNECTING || (mPs3WizId == WS_SAVE && wizSavePending())) {
         // Out of receive mode; still connecting: Back only.
         const TouchRect cancel = ps3DlgHint(S * hints({{cancelAt, "Cancel"}}).c[0] + offX, false, "Cancel", hintY, S, ap);
         if (wizTouch) touchButtonZone(BTN_EAST, cancel);
     } else if (d.kind == WK_PROGRESS) {
         // no input
-    } else if (d.kind == WK_RESULT || mPs3WizId == WS_BT_INFO || (d.kind == WK_TEST && !mPs3NetTestActive)) {
+    } else if (d.kind == WK_RESULT || mPs3WizId == WS_BT_INFO || mPs3WizId == WS_BT_CONNECT_FAILED || (d.kind == WK_TEST && !mPs3NetTestActive)) {
         // OK is Confirm (wizConfirm moves on); Cancel would go back a screen.
         const TouchRect ok = ps3DlgHint(S * hints({{enterAt, "OK"}}).c[0] + offX, true, "OK", hintY, S, ap);
         if (wizTouch) touchButtonZone(BTN_SOUTH, ok);

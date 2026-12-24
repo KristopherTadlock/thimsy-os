@@ -285,6 +285,22 @@ TEST(MergerPassThrough, KeysFromTheNodeAndTheHat) {
     EXPECT_EQ(feed(m, 0, {{EV_KEY, BTN_NORTH, 1}}), Strings{});  // not a capability of the node
 }
 
+// The raw path takes every key and axis of the node as it is; a vibration or light command the kernel gives
+// back on that node is neither, whatever its code.
+TEST(MergerPassThrough, AVibrationOrLightCommandIsNotPassedThrough) {
+    PadSpec s;
+    std::string err;
+    ASSERT_TRUE(padd_test::parseSpec(kJoypad, &s, &err)) << err;
+    SourceCaps c;
+    c.keys = {BTN_SOUTH};
+    c.ff = {FF_RUMBLE};
+    Merger m(s, {c});
+    for (uint16_t type : {EV_FF, EV_FF_STATUS, EV_LED, EV_SND}) {
+        EXPECT_EQ(feed(m, 0, {{type, BTN_SOUTH, 1}, {type, ABS_HAT0X, 1}, {type, FF_RUMBLE, 1}}), Strings{}) << type;
+    }
+    EXPECT_EQ(feed(m, 0, {{EV_FF, 0, 1}, {EV_KEY, BTN_SOUTH, 1}}), (Strings{"pad BTN_SOUTH 1", "pad SYN_REPORT 0"}));
+}
+
 TEST(MergerPassThrough, UnknownNodeGetsTheStandardSet) {
     PadSpec s;
     std::string err;

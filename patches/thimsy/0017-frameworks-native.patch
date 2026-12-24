@@ -13492,10 +13492,6 @@ index 77d0b8b9aa0..a314076687d 100644
 -    // may have different axis layouts even with the same axis codes).
 -    if (!devIt->second.absMap.empty() || !devIt->second.keyMap.empty()) {
 -        mTransformer->setDeviceMaps(devIt->second.absMap, devIt->second.keyMap);
--    }
--
--    bool mouseActive = mMouseMode && mMouseMode->isActive();
--    bool screenMapActive = mScreenMapMode && mScreenMapMode->isActive();
 +    // may have different axis layouts even with the same axis codes). A member's transformer keeps
 +    // the maps of the node it read last, so a batch of the same node sets them again only after the
 +    // maps were rebuilt.
@@ -13505,7 +13501,10 @@ index 77d0b8b9aa0..a314076687d 100644
 +        }
 +        member.mapsFd = fd;
 +        member.mapsGen = mMapsGen;
-+    }
+     }
+-
+-    bool mouseActive = mMouseMode && mMouseMode->isActive();
+-    bool screenMapActive = mScreenMapMode && mScreenMapMode->isActive();
 +    // The handheld's own pad (retrogame_joypad, 484b:1101 on every supported handheld) has the
 +    // Nintendo layout and reports its face buttons by their print; the transformer gives them to apps
 +    // by position, as other pads already report them.
@@ -13903,9 +13902,7 @@ index 77d0b8b9aa0..a314076687d 100644
 -    for (const auto& [from, to] : mTransformer->getAxisRemaps()) {
 -        axes.insert(to);
 -    }
-+    return {slot1ButtonSet(), identityAxes(kIdentityPid)};
-+}
- 
+-
 -    // Add combo emit target buttons
 -    for (int btn : mTransformer->getComboEmitCodes()) {
 -        buttons.insert(btn);
@@ -13920,7 +13917,9 @@ index 77d0b8b9aa0..a314076687d 100644
 -        if (isGamepadButton(c)) buttons.insert(c);
 -    }
 -    buttons.insert(mPerAppActionKeyCodes.begin(), mPerAppActionKeyCodes.end());
--
++    return {slot1ButtonSet(), identityAxes(kIdentityPid)};
++}
+ 
 -    // Add discovered axis final codes
 -    for (const auto& [sc, finalCode] : mAbsMap) {
 -        if (finalCode >= 0 && finalCode <= ABS_MAX) {
@@ -13965,7 +13964,7 @@ index 77d0b8b9aa0..a314076687d 100644
      return true;
  }
  
-@@ -1715,4 +2173,1289 @@ void GamepadManager::recoverHiddenNodes() {
+@@ -1715,4 +2173,1290 @@ void GamepadManager::recoverHiddenNodes() {
      unlink(HIDDEN_NODES_FILE);
  }
  
@@ -14695,6 +14694,7 @@ index 77d0b8b9aa0..a314076687d 100644
 +bool GamepadManager::slotWrite(int slot, int memberId, const struct input_event& ev,
 +                               bool sourceNintendo) {
 +    if (slot < 1) return false;  // waiting: grabbed and silent
++    if (android::padslots::outputEcho(ev.type)) return false;
 +    VirtualGamepad* pad = slotPad(slot);
 +    if (!pad) return false;
 +    android::padslots::SlotOutput& out = mSlotOut[slot];
@@ -16692,10 +16692,10 @@ index 00000000000..d1c6c8efb48
 +}  // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/PadSlots.h b/frameworks/native/services/gammapad/PadSlots.h
 new file mode 100644
-index 00000000000..93f7c46635f
+index 00000000000..53e1c43438d
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/PadSlots.h
-@@ -0,0 +1,1499 @@
+@@ -0,0 +1,1507 @@
 +// Player slots core logic (padmerge56, player_slots_plan.md §6, §7.4, §7.5, §7.8).
 +// Header-only, no Android dependency: gammapad includes it, host tests run it.
 +#pragma once
@@ -17899,6 +17899,14 @@ index 00000000000..93f7c46635f
 +    std::vector<std::pair<int, int64_t>> mRecent;  // newest first
 +    int64_t mSeq = 0;
 +};
++
++// What the pad is told, not what it says: a vibration or light command written to a node comes back on
++// it as an event (seen on the Cube's kernel 5.4). Passed on to the slot's device, a vibration went
++// uinput -> gammapad -> the pad and round again: the pad vibrated without end (test 57, player 2).
++inline bool outputEcho(int type) {
++    return type == 0x15 || type == 0x17 ||   // EV_FF, EV_FF_STATUS
++           type == 0x11 || type == 0x12;     // EV_LED, EV_SND
++}
 +
 +// ---- §7.7 Vibrate decision (T-G22..T-G25) ----
 +inline constexpr int kVibrateEffectKey = -2;
@@ -20779,10 +20787,10 @@ index 00000000000..39e80a5430f
 +}  // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/test/PadSlots_test.cpp b/frameworks/native/services/gammapad/test/PadSlots_test.cpp
 new file mode 100644
-index 00000000000..c364eb5a68c
+index 00000000000..a7911e04ff9
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/test/PadSlots_test.cpp
-@@ -0,0 +1,926 @@
+@@ -0,0 +1,931 @@
 +// PadSlots core (PadSlots.h): identity, gate, merger and the players.txt
 +// grammar, in gammapad_unit_tests (test/*_test.cpp glob; GoogleTest main).
 +#include <gtest/gtest.h>
@@ -21708,6 +21716,11 @@ index 00000000000..c364eb5a68c
 +    EXPECT_EQ(8, placeNode({{8, "s", true, false}}, "s", 3, true, true).id);
 +    // A key-only node joins the pad on its own USB device.
 +    EXPECT_EQ(9, placeNode({{8, "s", true, true, false}, {9, "s#2", true, true, true}}, "s", 0, false, true).id);
++}
++
++TEST(PadSlots, AVibrationCommandIsNotInput) {
++    for (int type : {0x15, 0x17, 0x11, 0x12}) EXPECT_TRUE(outputEcho(type)) << type;   // FF, FF_STATUS, LED, SND
++    for (int type : {0, 1, 2, 3, 4, 5}) EXPECT_FALSE(outputEcho(type)) << type;   // SYN, KEY, REL, ABS, MSC, SW
 +}
 diff --git a/frameworks/native/services/gammapad/test/PlannerLink_test.cpp b/frameworks/native/services/gammapad/test/PlannerLink_test.cpp
 new file mode 100644

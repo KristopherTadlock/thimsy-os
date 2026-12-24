@@ -95,6 +95,10 @@ its settings and saves under its own config home. BIOS files an emulator
 needs are yours to put in its folder: Install Your Own BIOS Files knows the
 shipped emulators' folders only.
 
+`close.clean: true` is for a program that writes the end of a finished save
+only as it ends (Flycast's memory card). Close Game stops every other program
+at once; this one is asked to end and waited for while it works, 6 s at most.
+
 If it does not show up, or a shipped emulator stays where yours should be, look
 for `emulator definition` in `/run/thimsy/log/nano/nano.log` after Nano has
 started: each file that was refused is there with the reason, and so is

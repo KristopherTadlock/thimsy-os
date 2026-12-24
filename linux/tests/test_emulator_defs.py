@@ -466,10 +466,28 @@ class StandalonesTest(unittest.TestCase):
         self.assertEqual(e["argv"][0], "/usr/bin/flycast")
         self.assertTrue(e["sdl"])
         self.assertEqual(e["exit_key"], "hotkey+start")
-        self.assertEqual(e["close"]["step"], "sigterm")
+        for entry in d["launch"]["linux"]:   # the game's and Flycast's own menu
+            self.assertEqual(entry["close"], {"step": "sigterm", "grace_ms": 5000, "clean": True})
         self.assertEqual([b["slot"] for b in d["bios"]], ["flycast"])
         self.assertEqual(d["config"]["main"], d["config"]["home"] + "/emu.cfg")
         self.assertNotIn("devices", d)   # Dreamcast is in the light package (OA-67)
+
+    def test_the_clean_close_is_androids_list(self):
+        """PA-323 (CU-CLOSE58-1): the programs Close Game asks to end itself are the ones Android's
+        does (nanoappctl::kCleanClosePackages, ThimsyCleanClose.PACKAGES): one list on both builds."""
+        header = (REPO / "nano" / "NanoAppSuspendClient.h").read_text(encoding="utf-8")
+        found = re.search(r"kCleanClosePackages\[\] = \{([^}]*)\}", header)
+        self.assertIsNotNone(found)
+        android = set(re.findall(r'"([^"]+)"', found.group(1)))
+        self.assertTrue(android)
+        clean = set()
+        for name, d in self.defs.items():
+            entries = d.get("launch", {}).get("linux", [])
+            marks = {e.get("close", {}).get("clean", False) for e in entries}
+            self.assertLessEqual(len(marks), 1, name)   # every entry of a program alike
+            if marks == {True}:
+                clean.update(d["packages"])
+        self.assertEqual(clean, android)
 
     def test_seedlessds(self):
         """parity-17 (DECISIONS.md CU-SEEDLESS-LINUX): SeedlessDS's Linux frontend is the only nds
