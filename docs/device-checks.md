@@ -143,6 +143,8 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Equalizer values at 0 (R-292).** Either build, sound playing at a low volume, EQ and Parametric EQ 1 on: PEQ1 Band 0 at 0 is silent, back at 1.0 the sound returns at once.
+  The help texts of Band 0, Bass Threshold and Mid Threshold wrap cleanly at 640x480.
 - [ ] **A monitor beside the running home (R-291).** ARC-D, Linux: Dual Screen on, Main Screen on the built-in screen. Plug a monitor in at the home, then swap it for one with another
   resolution. Each lights within about 2 s at a mode it has.
 - [ ] **YabaSanshiro 2's states (R-290).** Linux. Set the clock back a day, press F2 twice, then F4: the last state loads and the folder has no `saving.part`. Fill the data partition and
