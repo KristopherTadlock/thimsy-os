@@ -40076,10 +40076,10 @@ index 00000000000..3ceee483af3
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.cpp
 new file mode 100644
-index 00000000000..feabb19d7ae
+index 00000000000..574ed143c6d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.cpp
-@@ -0,0 +1,582 @@
+@@ -0,0 +1,606 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -40298,10 +40298,6 @@ index 00000000000..feabb19d7ae
 +    return nullptr;
 +}
 +
-+namespace {
-+
-+// A ROM path without the archive member RetroArch's history writes after it ("x.zip#x.sfc" is "x.zip").
-+// Only after an archive's extension: a '#' is also part of file names ("Game #2.sfc").
 +std::string withoutMember(const std::string& path) {
 +    const std::string low = lowerAscii(path);
 +    for (const char* ext : {".zip#", ".7z#"}) {
@@ -40310,6 +40306,8 @@ index 00000000000..feabb19d7ae
 +    }
 +    return path;
 +}
++
++namespace {
 +
 +// The file name without folder, extension and disc number, in lowercase (romStem of a path that names no
 +// archive member; of one that does, the member's name, as labels were keyed once).
@@ -40378,8 +40376,10 @@ index 00000000000..feabb19d7ae
 +// Whether an item of the file is of the game with this key: by its own key, or, when it is keyed by its
 +// file's name, by the system its ROM lies under. Over a running game the system was once the ROM's own
 +// folder ("hacks:x" for gbc/Hacks/x.gbc) or the core's first one ("gb:x"). The key's own system counts
-+// too: a list may be of any folder, and an app started without one has its default system.
-+bool itemIsOf(const njson::Value& it, const std::string& game) {
++// too: a list may be of any folder, and an app started without one has its default system. romNow: the
++// game's file ("" not known); an item of that very file is its own whatever list each was typed from: the
++// player's own list ("gbc_hacks:x") is not known over a Quick Resume boot, which names the folder.
++bool itemIsOf(const njson::Value& it, const std::string& game, const std::string& romNow) {
 +    if (itemKey(it) == game) return true;
 +    const std::string own = it.getString("game"), rom = it.getString("rom");
 +    const size_t colon = game.find(':'), ownColon = own.find(':');
@@ -40387,13 +40387,35 @@ index 00000000000..feabb19d7ae
 +    const std::string sys = game.substr(0, colon), id = game.substr(colon + 1);
 +    // The arcade cores' sets have a map of their own, not the one of an app playing the same file.
 +    if (sys == "arcade" || own.compare(0, ownColon, "arcade") == 0) return false;
-+    if (own.substr(ownColon + 1) != fileStem(rom)) return false;
++    const std::string ownId = own.substr(ownColon + 1);
++    if (ownId != fileStem(rom) && ownId != gameStem(rom, own.substr(0, ownColon))) return false;
 +    const std::string stem = romStem(rom);
 +    if (stem != id && !genericName(stem)) return false;   // most items: no look at the folders
++    if (sameRomPath(rom, romNow)) return true;
 +    const std::string under = nearestFolder(withoutMember(rom), nanosys::isSystemFolder);
 +    if (under.empty() || gameStem(rom, under) != id) return false;
 +    const std::vector<std::string> names = nanosys::romFolderAliases(under);
 +    return std::find(names.begin(), names.end(), sys) != names.end();
++}
++
++// Whether a key's system is only what the file's folders say, as over a Quick Resume boot (resolveContext):
++// the nearest system's folder, or the file's own.
++bool isFoldersKey(const std::string& key, const std::string& rom) {
++    const std::string path = withoutMember(rom);
++    const std::vector<std::string> names = nanosys::romFolderAliases(key.substr(0, key.find(':')));
++    const std::string system = nearestFolder(path, nanosys::isSystemFolder);
++    const std::string own = nearestFolder(path, [](const std::string& f) { return !f.empty(); });
++    return std::any_of(names.begin(), names.end(),
++                       [&](const std::string& n) { return !n.empty() && (n == system || n == own); });
++}
++
++// Whether an edited item keeps its own key: the edit's is only the folders', the item's is its list's, which
++// also finds the game after a move and its other discs. A system an older build named wrongly ("gb:x" for
++// gbc/Hacks/x.gbc) goes.
++bool keepsKey(const njson::Value& it, const Edit& e) {
++    const std::string own = itemKey(it);
++    if (own == e.game || !isFoldersKey(e.game, e.rom) || isFoldersKey(own, it.getString("rom"))) return false;
++    return !nanosys::isSystemFolder(own.substr(0, own.find(':'))) || !itemIsOf(it, e.game, std::string());
 +}
 +
 +}  // namespace
@@ -40457,7 +40479,7 @@ index 00000000000..feabb19d7ae
 +
 +}  // namespace
 +
-+Status parseLabels(const std::string& text, const std::string& game, LabelMap* out) {
++Status parseLabels(const std::string& text, const std::string& game, LabelMap* out, const std::string& rom) {
 +    out->clear();
 +    if (game.empty()) return Status::kNoGame;
 +    njson::Value root;
@@ -40465,7 +40487,7 @@ index 00000000000..feabb19d7ae
 +    if (!parseRoot(text, &root, &version)) return Status::kDamaged;
 +    if (const njson::Value* items = root.find("items"))
 +        for (const auto& it : items->arr) {
-+            if (!it.isObject() || !itemIsOf(it, game)) continue;
++            if (!it.isObject() || !itemIsOf(it, game, rom)) continue;
 +            if (const njson::Value* l = it.find("labels"); l && l->isObject())
 +                for (const auto& kv : l->obj) {
 +                    const std::string v = cleanLabel(kv.second.asString());
@@ -40494,6 +40516,7 @@ index 00000000000..feabb19d7ae
 +    // card froze the menu for minutes); the copies are dropped together afterwards.
 +    njson::Value* item = nullptr;
 +    size_t first = 0;
++    std::string key = e.game;
 +    std::vector<bool> drop;
 +    std::vector<std::pair<std::string, njson::Value>> folded;
 +    std::map<std::string, size_t> at;
@@ -40508,7 +40531,8 @@ index 00000000000..feabb19d7ae
 +    };
 +    for (size_t i = 0; i < items.arr.size(); i++) {
 +        njson::Value& it = items.arr[i];
-+        if (!it.isObject() || !itemIsOf(it, e.game)) continue;
++        if (!it.isObject() || !itemIsOf(it, e.game, e.rom)) continue;
++        if (key == e.game && keepsKey(it, e)) key = itemKey(it);
 +        fold(it);
 +        if (!item) { item = &it; first = i; continue; }
 +        if (drop.empty()) drop.assign(items.arr.size(), false);
@@ -40535,7 +40559,7 @@ index 00000000000..feabb19d7ae
 +        items.arr.push_back(std::move(o));
 +        item = &items.arr.back();
 +    }
-+    item->set("game") = njson::Value::makeString(e.game);   // (itemIsOf: it may have been saved under another)
++    item->set("game") = njson::Value::makeString(key);   // (itemIsOf: it may have been saved under another)
 +    if (!e.title.empty()) item->set("title") = njson::Value::makeString(e.title);
 +    if (!e.rom.empty()) item->set("rom") = njson::Value::makeString(e.rom);
 +    item->set("updated") = njson::Value::makeNumber((double)e.now);
@@ -40571,14 +40595,14 @@ index 00000000000..feabb19d7ae
 +    return Status::kOk;
 +}
 +
-+Status readLabels(const std::string& path, const std::string& game, LabelMap* out) {
++Status readLabels(const std::string& path, const std::string& game, LabelMap* out, const std::string& rom) {
 +    out->clear();
 +    if (game.empty()) return Status::kNoGame;
 +    std::string text;
 +    bool exists = false;
 +    if (!readBounded(path, &text, &exists)) return exists ? Status::kDamaged : Status::kMissing;
 +    if (blank(text)) return Status::kMissing;   // an empty file: a write the card lost, nothing in it
-+    return parseLabels(text, game, out);
++    return parseLabels(text, game, out, rom);
 +}
 +
 +Status writeEdit(const std::string& path, const Edit& e) {
@@ -40664,10 +40688,10 @@ index 00000000000..feabb19d7ae
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.h b/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.h
 new file mode 100644
-index 00000000000..459d5e7dde4
+index 00000000000..0c91f801df4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonLabels.h
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,162 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -40755,6 +40779,9 @@ index 00000000000..459d5e7dde4
 +//   "app:<package>"  an app with no ROM
 +// cat may be nullptr (the system id is then the context's, lower-cased).
 +std::string gameKey(const ReaderEnv& env, const Context& ctx, const Catalog* cat);
++// A ROM path without the archive member RetroArch's history writes after it ("x.zip#x.sfc" is "x.zip").
++// Only after an archive's extension: a '#' is also part of file names ("Game #2.sfc").
++std::string withoutMember(const std::string& path);
 +// The file part of rule 5 ("Final Fantasy VII (Disc 2).chd" -> "final fantasy vii"); an archive's member
 +// ("Game.zip#Game.sfc", RetroArch's history) is the archive.
 +std::string romStem(const std::string& romPath);
@@ -40779,12 +40806,15 @@ index 00000000000..459d5e7dde4
 +// English text for a failed write, for the editor's hint line ("" for kOk / kMissing).
 +const char* statusText(Status s);
 +
-+// The labels of one game from the file's text. kOk with an empty map when it has none.
-+Status parseLabels(const std::string& text, const std::string& game, LabelMap* out);
++// The labels of one game from the file's text. kOk with an empty map when it has none. rom: the game's file
++// when it is known: labels typed for that file from another list are its labels too (Edit.rom likewise).
++Status parseLabels(const std::string& text, const std::string& game, LabelMap* out,
++                   const std::string& rom = std::string());
 +// The file's text with one game's labels changed: set (or, with an empty cleaned text, removed) the
-+// label of control; an item with no label left is removed. title and rom are written for people (never
-+// keys); unknown fields of the file and its items are kept. exists: whether there was a file (text
-+// is then its content). kOk with *out the new text.
++// label of control; an item with no label left is removed. title is written for people (never a key), rom
++// also finds the game's item (parseLabels), which keeps its list's key when game is only the folders' (a
++// Quick Resume boot); unknown fields of the file and its items are kept. exists: whether there was a file
++// (text is then its content). kOk with *out the new text.
 +struct Edit {
 +    std::string game, control, text, title, rom;
 +    int64_t now = 0;               // seconds since the epoch ("updated")
@@ -40799,7 +40829,8 @@ index 00000000000..459d5e7dde4
 +// folder's fsync), mode 0600. A missing folder is made for the card's nano/ folder only (the caller's
 +// ES-DE folder exists). An empty (or blank) file is no file: a write the card lost holds nothing, and
 +// the first save starts it again (the names.json rule). An edit that changes nothing writes nothing.
-+Status readLabels(const std::string& path, const std::string& game, LabelMap* out);
++Status readLabels(const std::string& path, const std::string& game, LabelMap* out,
++                  const std::string& rom = std::string());
 +Status writeEdit(const std::string& path, const Edit& e);
 +
 +// Whether a labels file's text may be moved to the card (Move ES-DE to microSD): it parses and is not
@@ -40825,10 +40856,10 @@ index 00000000000..459d5e7dde4
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..96c7447b50e
+index 00000000000..1558cc4b6c4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,2244 @@
+@@ -0,0 +1,2240 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -41755,13 +41786,9 @@ index 00000000000..96c7447b50e
 +}
 +
 +bool sameRomPath(const std::string& a, const std::string& b) {
-+    auto norm = [](std::string p) {
-+        p = p.substr(0, p.find('#'));
-+        for (const char* alias : {"/sdcard/", "/storage/self/primary/"}) {
-+            const size_t n = strlen(alias);
-+            if (p.compare(0, n, alias) == 0) { p = "/storage/emulated/0/" + p.substr(n); break; }
-+        }
-+        return p;
++    auto norm = [](const std::string& path) {
++        const std::string p = labels::withoutMember(path), raw = rawPath(p);
++        return raw.empty() ? p : raw;   // a /storage folder that is no card's: as it is written
 +    };
 +    return !a.empty() && !b.empty() && norm(a) == norm(b);
 +}
@@ -43075,10 +43102,10 @@ index 00000000000..96c7447b50e
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..1f3a2d3cdc7
+index 00000000000..5d8264c62c3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,724 @@
+@@ -0,0 +1,725 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -43469,8 +43496,9 @@ index 00000000000..1f3a2d3cdc7
 +    bool browserNoBookmarks = false;
 +};
 +Context resolveContext(const ContextInputs& in, const Catalog& cat);
-+// Whether two ROM paths name the same file as RetroArch and Nano write them: /sdcard and
-+// /storage/self/primary are /storage/emulated/0, and an archive member ("x.zip#a.bin") is its archive.
++// Whether two ROM paths name the same file as RetroArch and Nano write them: /sdcard, /storage/self/primary
++// and the lists' /data/media/0 are /storage/emulated/0, a card's /mnt/media_rw/X is /storage/X, and an
++// archive member ("x.zip#a.bin") is its archive.
 +bool sameRomPath(const std::string& a, const std::string& b);
 +// Whether the Quick Menu over what has focus gets its "Button Map" row (wiibmap53): a game (Nano's
 +// launch with its package in front), an emulator's app (a profile names its package),
@@ -47240,10 +47268,10 @@ index 00000000000..419374c70ba
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..cab83896cdf
+index 00000000000..0fd0c16a876
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,4522 @@
+@@ -0,0 +1,4524 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -47335,8 +47363,8 @@ index 00000000000..cab83896cdf
 +    return true;
 +}
 +
-+// Device paths as root reads them: shared storage and a card at their raw folders (NanoMenu's
-+// rawStoragePath), /data/user/0 as /data/data. Any other /storage path gives "" (nothing read).
++}  // namespace
++
 +std::string rawPath(const std::string& p) {
 +    static const std::pair<const char*, const char*> kMap[] = {
 +        {"/storage/emulated/0", "/data/media/0"}, {"/sdcard", "/data/media/0"},
@@ -47357,6 +47385,8 @@ index 00000000000..cab83896cdf
 +                         });
 +    return card ? "/mnt/media_rw/" + p.substr(kStorage.size()) : std::string();
 +}
++
++namespace {
 +
 +// rawPath under the test root; "" (which no read accepts) for a path rawPath refuses. With plain
 +// paths (Linux) the path itself, absolute only.
@@ -51768,10 +51798,10 @@ index 00000000000..cab83896cdf
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.h
 new file mode 100644
-index 00000000000..80d3cdb7dc1
+index 00000000000..dad9fb9f4ec
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.h
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,158 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -51898,6 +51928,9 @@ index 00000000000..80d3cdb7dc1
 +std::string iniValue(const std::string& text, const std::string& section, const std::string& key,
 +                     bool* found = nullptr);
 +bool iniHasSection(const std::string& text, const std::string& section);
++// Device paths as root reads them: shared storage and a card at their raw folders (NanoMenu's
++// rawStoragePath), /data/user/0 as /data/data. Any other /storage path gives "" (nothing read).
++std::string rawPath(const std::string& p);
 +// A PSP disc's id ("ULUS10041") from an ISO's UMD_DATA.BIN or a PBP's PARAM.SFO; "" otherwise.
 +std::string pspDiscId(const ReaderEnv& env, const std::string& devicePath);
 +// A Dolphin game: its id and revision from the disc header (ISO, GCM, RVZ/WIA's copy of it, WBFS,

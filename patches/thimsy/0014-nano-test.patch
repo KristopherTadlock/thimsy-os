@@ -39303,10 +39303,10 @@ index 00000000000..5c129eb8c1e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonLabels_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonLabels_test.cpp
 new file mode 100644
-index 00000000000..7bea075db85
+index 00000000000..bfd9d453790
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonLabels_test.cpp
-@@ -0,0 +1,631 @@
+@@ -0,0 +1,759 @@
 +// Per-game Button Map labels (wiibmap53, NanoButtonLabels.h): each game's key, a label's cleaning, the
 +// labels file (read, edit, the damaged and newer files left alone, atomic 0600 writes), the order of
 +// the user's and Thimsy's labels, and where the file is.
@@ -39937,6 +39937,134 @@ index 00000000000..7bea075db85
 +    EXPECT_EQ("/data/system/nano_button_labels.json", L::labelsPath(""));
 +    EXPECT_EQ("/data/system/nano_button_labels.json", L::labelsPath("relative"));
 +    EXPECT_EQ("/storage/ABCD-1234/ES-DE/nano/button_labels.json", L::labelsPath("/storage/ABCD-1234/ES-DE/"));
++}
++
++// A game in a list the player made, or in a list's folder whose name is no system: Game Options has the list's
++// key, a Quick Resume boot the folder's. The labels typed on one side show, change and reset on the other.
++TEST(ButtonLabels, OneFileFromItsListAndFromAQuickResumeBoot) {
++    struct Case { const char* list; const char* listRom; const char* boot; const char* bootRom; };
++    const Case cases[] = {
++        {"gbc_hacks:x", "/data/media/0/ROMs/gbc/Hacks/X.gbc", "gbc:x", "/storage/emulated/0/ROMs/gbc/Hacks/X.gbc"},
++        {"gba:foo", "/mnt/media_rw/ABCD-1234/Homebrew/Foo.gba", "homebrew:foo", "/storage/ABCD-1234/Homebrew/Foo.gba"},
++        {"snes_2:game", "/sdcard/Mine/Game.zip", "mine:game", "/storage/emulated/0/Mine/Game.zip#Game.sfc"},
++    };
++    for (const Case& c : cases) {
++        for (const bool bootFirst : {false, true}) {
++            const std::string from = bootFirst ? c.boot : c.list, fromRom = bootFirst ? c.bootRom : c.listRom;
++            const std::string to = bootFirst ? c.list : c.boot, toRom = bootFirst ? c.listRom : c.bootRom;
++            L::Edit e;
++            e.game = from;
++            e.rom = fromRom;
++            e.control = "btn-a";
++            e.text = "Jump";
++            std::string one, two;
++            ASSERT_EQ(L::Status::kOk, L::applyEdit("", false, e, &one)) << from;
++            L::LabelMap m;
++            L::parseLabels(one, to, &m, toRom);
++            EXPECT_EQ(L::LabelMap({{"btn-a", "Jump"}}), m) << to;
++            // Changed there, both sides show both labels.
++            e.game = to;
++            e.rom = toRom;
++            e.control = "btn-b";
++            e.text = "Run";
++            ASSERT_EQ(L::Status::kOk, L::applyEdit(one, true, e, &two)) << to;
++            const L::LabelMap both = {{"btn-a", "Jump"}, {"btn-b", "Run"}};
++            L::parseLabels(two, to, &m, toRom);
++            EXPECT_EQ(both, m) << to;
++            L::parseLabels(two, from, &m, fromRom);
++            EXPECT_EQ(both, m) << from;
++            // Reset where they were typed first.
++            e.game = from;
++            e.rom = fromRom;
++            e.resetGame = true;
++            ASSERT_EQ(L::Status::kOk, L::applyEdit(two, true, e, &one)) << from;
++            EXPECT_EQ(std::string::npos, one.find("Jump")) << from;
++        }
++    }
++    // Not another file of that name, nor an arcade set's map for an app playing the same file.
++    L::LabelMap m;
++    const std::string items = "{\"items\":["
++        "{\"game\":\"gba:foo\",\"rom\":\"/sdcard/Homebrew/Foo.gba\",\"labels\":{\"btn-a\":\"Jump\"}},"
++        "{\"game\":\"arcade:sf2\",\"rom\":\"/sdcard/Sets/sf2.zip\",\"labels\":{\"button1\":\"Jab\"}}]}";
++    L::parseLabels(items, "homebrew:foo", &m, "/storage/ABCD-1234/Homebrew/Foo.gba");
++    EXPECT_TRUE(m.empty());
++    L::parseLabels(items, "sets:sf2", &m, "/sdcard/Sets/sf2.zip");
++    EXPECT_TRUE(m.empty());
++}
++
++// An edit over a Quick Resume boot leaves the item its list's key, and one from the list gives it that key: the
++// labels are still the game's after a move, and those of its other disc.
++TEST(ButtonLabels, AnItemHasItsListsKeyWhereverItIsEdited) {
++    struct Case { const char* list; const char* boot; const char* rom; const char* later; };
++    const Case cases[] = {
++        {"gba:foo", "homebrew:foo", "/data/media/0/Homebrew/Foo.gba", "/mnt/media_rw/ABCD-1234/ROMs/gba/Foo.gba"},
++        {"psx:foo", "homebrew:foo", "/data/media/0/Homebrew/Foo (Disc 1).chd", "/data/media/0/Homebrew/Foo (Disc 2).chd"},
++        {"gbc_hacks:x", "gbc:x", "/data/media/0/ROMs/gbc/Hacks/X.gbc", "/mnt/media_rw/ABCD-1234/Hacks/X.gbc"},
++        {"gbc_hacks:x", "best:x", "/data/media/0/gbc_hacks/Best/X.gbc", "/mnt/media_rw/ABCD-1234/gbc_hacks/X.gbc"},
++    };
++    const L::LabelMap both = {{"btn-a", "Jump"}, {"btn-b", "Run"}};
++    for (const Case& c : cases) {
++        for (const bool bootFirst : {false, true}) {
++            L::Edit e;
++            e.rom = c.rom;
++            e.game = bootFirst ? c.boot : c.list;
++            e.control = "btn-a";
++            e.text = "Jump";
++            std::string one, two;
++            ASSERT_EQ(L::Status::kOk, L::applyEdit("", false, e, &one)) << c.rom;
++            e.game = bootFirst ? c.list : c.boot;
++            e.control = "btn-b";
++            e.text = "Run";
++            ASSERT_EQ(L::Status::kOk, L::applyEdit(one, true, e, &two)) << c.rom;
++            L::LabelMap m;
++            L::parseLabels(two, c.list, &m, c.later);
++            EXPECT_EQ(both, m) << c.rom << " boot first: " << bootFirst;
++            L::parseLabels(two, c.boot, &m, c.rom);
++            EXPECT_EQ(both, m) << c.rom << " boot first: " << bootFirst;
++        }
++    }
++    // Saved on both sides by an older build: one item, the list's.
++    L::Edit e;
++    e.game = "homebrew:foo";
++    e.rom = "/storage/emulated/0/Homebrew/Foo.gba";
++    e.control = "btn-x";
++    e.text = "Map";
++    std::string out;
++    ASSERT_EQ(L::Status::kOk, L::applyEdit("{\"items\":["
++        "{\"game\":\"homebrew:foo\",\"rom\":\"/storage/emulated/0/Homebrew/Foo.gba\",\"labels\":{\"btn-a\":\"Jump\"}},"
++        "{\"game\":\"gba:foo\",\"rom\":\"/data/media/0/Homebrew/Foo.gba\",\"labels\":{\"btn-b\":\"Run\"}}]}", true, e, &out));
++    L::LabelMap m;
++    L::parseLabels(out, "gba:foo", &m);
++    EXPECT_EQ(L::LabelMap({{"btn-a", "Jump"}, {"btn-b", "Run"}, {"btn-x", "Map"}}), m);
++    // A system an older build named wrongly still goes: the labels would show on a Game Boy game of that name.
++    e.game = "gbc:x";
++    e.rom = "/storage/emulated/0/ROMs/gbc/Hacks/X.gbc";
++    ASSERT_EQ(L::Status::kOk, L::applyEdit("{\"items\":[{\"game\":\"gb:x\","
++        "\"rom\":\"/storage/emulated/0/ROMs/gbc/Hacks/X.gbc\",\"labels\":{\"btn-a\":\"Jump\"}}]}", true, e, &out));
++    L::parseLabels(out, "gb:x", &m);
++    EXPECT_TRUE(m.empty());
++    L::parseLabels(out, "gbc:x", &m);
++    EXPECT_EQ(L::LabelMap({{"btn-a", "Jump"}, {"btn-x", "Map"}}), m);
++}
++
++// A save the card refuses says so and leaves the file as it was. (A folder in the new file's place stands for a
++// full or read-only card: it stops root too.)
++TEST(ButtonLabels, ASaveThatFailsKeepsTheFile) {
++    nanotest::TempDir t("bmaplabels");
++    const std::string dir = realDir(t), path = dir + "/labels.json";
++    const std::string old = "{\"version\":1,\"items\":[{\"game\":\"snes:game\",\"labels\":{\"btn-a\":\"Jump\"}}]}";
++    writeFile(path, old);
++    ASSERT_EQ(0, mkdir((path + ".tmp").c_str(), 0755));
++    L::Edit e;
++    e.game = "snes:game";
++    e.control = "btn-a";
++    e.text = "Run";
++    EXPECT_EQ(L::Status::kIoError, L::writeEdit(path, e));
++    EXPECT_EQ(old, slurp(path));
++    EXPECT_EQ(std::string("The labels could not be saved"), L::statusText(L::Status::kIoError));
++    // The card is out: its ES-DE folder is not made in its place.
++    EXPECT_EQ(L::Status::kIoError, L::writeEdit(dir + "/out/ES-DE/nano/button_labels.json", e));
++    EXPECT_NE(0, access((dir + "/out").c_str(), F_OK));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapArcade_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMapArcade_test.cpp
 new file mode 100644
@@ -47188,10 +47316,10 @@ index 00000000000..b72ebec40a5
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..3a06b758f27
+index 00000000000..a19e8ab5495
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
-@@ -0,0 +1,1962 @@
+@@ -0,0 +1,1965 @@
 +// The button map's core (button_map_overlay_plan.md §9.2): the pad model and ABXY Swap (T3), the
 +// context (T4), the trigger rules, the art catalogue and retropad.json, the browser list's drift
 +// guard against gammapad's BrowserMode (T7) and the Button Map Button setting (T8).
@@ -48138,6 +48266,9 @@ index 00000000000..3a06b758f27
 +    // The same path in its other spellings; an archive member is its archive.
 +    EXPECT_TRUE(sameRomPath("/sdcard/a/b.zip#c.bin", "/storage/emulated/0/a/b.zip"));
 +    EXPECT_TRUE(sameRomPath("/storage/self/primary/a.gb", "/storage/emulated/0/a.gb"));
++    EXPECT_TRUE(sameRomPath("/data/media/0/ROMs/a.gb", "/sdcard/ROMs/a.gb"));   // as the lists have it
++    EXPECT_TRUE(sameRomPath("/mnt/media_rw/ABCD-1234/a.gb", "/storage/ABCD-1234/a.gb"));
++    EXPECT_FALSE(sameRomPath("/sdcard/Game #2.gb", "/sdcard/Game #3.gb"));   // no archive member
 +    EXPECT_FALSE(sameRomPath("/storage/ABCD-1234/a.gb", "/storage/emulated/0/a.gb"));
 +    EXPECT_FALSE(sameRomPath("", ""));
 +}
@@ -64215,182 +64346,4 @@ index 00000000000..9db41da7cd2
 +    EXPECT_FALSE(sizeOk(16384, 16384));
 +    EXPECT_FALSE(sizeOk(65535, 65535));             // the largest a JPEG header can state
 +    EXPECT_FALSE(sizeOk(2147483647, 2147483647));   // the product stays in 64 bits
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoJson_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoJson_test.cpp
-new file mode 100644
-index 00000000000..6f176009f57
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoJson_test.cpp
-@@ -0,0 +1,172 @@
-+#include "NanoJson.h"
-+
-+#include <climits>
-+#include <cmath>
-+#include <string>
-+
-+#include <gtest/gtest.h>
-+
-+using android::njson::Value;
-+using android::njson::parse;
-+using android::njson::serialize;
-+
-+namespace {
-+bool parses(const std::string& s) {
-+    Value v;
-+    return parse(s, &v);
-+}
-+}  // namespace
-+
-+TEST(NanoJson, Grammar) {
-+    Value v;
-+    ASSERT_TRUE(parse(" {\"a\":[1,2.5,-3e2,true,false,null,\"x\"],\"b\":{}} ", &v));
-+    ASSERT_TRUE(v.isObject());
-+    const Value* a = v.find("a");
-+    ASSERT_NE(a, nullptr);
-+    ASSERT_EQ(a->arr.size(), 7u);
-+    EXPECT_EQ(a->arr[2].num, -300.0);
-+    EXPECT_TRUE(a->arr[3].b);
-+    EXPECT_TRUE(a->arr[5].isNull());
-+    EXPECT_TRUE(v.find("b")->isObject());
-+    EXPECT_EQ(v.getString("missing", "d"), "d");
-+
-+    for (const char* bad : {"", "{", "[1,]", "{\"a\":1,}", "{\"a\" 1}", "\"abc", "\"\\u12\"", "\"\\q\"",
-+                            "[1] x", "tru", "nul", "{1:2}", "[1 2]"})
-+        EXPECT_FALSE(parses(bad)) << bad;
-+}
-+
-+TEST(NanoJson, Strings) {
-+    Value v;
-+    ASSERT_TRUE(parse("\"\\\"\\\\\\/\\b\\f\\n\\r\\t\"", &v));
-+    EXPECT_EQ(v.str, "\"\\/\b\f\n\r\t");
-+    ASSERT_TRUE(parse("\"\\u00e9\\ud83d\\ude00\"", &v));
-+    EXPECT_EQ(v.str, "\xC3\xA9\xF0\x9F\x98\x80");
-+    ASSERT_TRUE(parse("{\"a\\u0000b\":1}", &v));
-+    EXPECT_EQ(v.obj[0].first.size(), 3u);
-+}
-+
-+TEST(NanoJson, LoneSurrogatesBecomeReplacementCharacters) {
-+    Value v;
-+    ASSERT_TRUE(parse("\"\\ud800x\"", &v));
-+    EXPECT_EQ(v.str, "\xEF\xBF\xBDx");
-+    ASSERT_TRUE(parse("\"\\udc00\"", &v));
-+    EXPECT_EQ(v.str, "\xEF\xBF\xBD");
-+    // A high surrogate followed by an escape that is not a low one: both kept, the first replaced.
-+    ASSERT_TRUE(parse("\"\\ud800\\u0041\"", &v));
-+    EXPECT_EQ(v.str, "\xEF\xBF\xBD" "A");
-+}
-+
-+TEST(NanoJson, Numbers) {
-+    Value v;
-+    for (const char* ok : {"0", "-0", "7", "-12", "1.5", "1e3", "1E-3", "-0.25e+2", "123456789012"})
-+        EXPECT_TRUE(parses(ok)) << ok;
-+    for (const char* bad : {"+1", "01", "-01", "1.", ".5", "-", "1e", "1e+", "0x10", "inf", "nan", "1-2", "--1"})
-+        EXPECT_FALSE(parses(bad)) << bad;
-+    ASSERT_TRUE(parse("-0.25e+2", &v));
-+    EXPECT_EQ(v.num, -25.0);
-+}
-+
-+TEST(NanoJson, AsIntClamps) {
-+    Value v;
-+    ASSERT_TRUE(parse("[1e300,-1e300,42.9,-7.9,2147483647,1e999]", &v));
-+    EXPECT_EQ(v.arr[0].asInt(), INT_MAX);
-+    EXPECT_EQ(v.arr[1].asInt(), INT_MIN);
-+    EXPECT_EQ(v.arr[2].asInt(), 42);
-+    EXPECT_EQ(v.arr[3].asInt(), -7);
-+    EXPECT_EQ(v.arr[4].asInt(), INT_MAX);
-+    EXPECT_EQ(v.arr[5].asInt(), INT_MAX);   // strtod overflow gives inf
-+    EXPECT_EQ(Value::makeNumber(std::nan("")).asInt(5), 5);
-+    EXPECT_EQ(Value::makeString("3").asInt(9), 9);
-+}
-+
-+TEST(NanoJson, DepthLimit) {
-+    const int max = android::njson::kMaxDepth;
-+    EXPECT_TRUE(parses(std::string(max, '[') + std::string(max, ']')));
-+    EXPECT_FALSE(parses(std::string(max + 1, '[') + std::string(max + 1, ']')));
-+    std::string objs;
-+    for (int i = 0; i < max + 1; i++) objs += "{\"a\":";
-+    objs += "1" + std::string(max + 1, '}');
-+    EXPECT_FALSE(parses(objs));
-+    // Far beyond the limit: refused without exhausting the stack.
-+    EXPECT_FALSE(parses(std::string(200000, '[')));
-+}
-+
-+TEST(NanoJson, NonFiniteNumbersSerializeAsNull) {
-+    Value a = Value::makeArray();
-+    a.arr.push_back(Value::makeNumber(INFINITY));
-+    a.arr.push_back(Value::makeNumber(-INFINITY));
-+    a.arr.push_back(Value::makeNumber(std::nan("")));
-+    a.arr.push_back(Value::makeNumber(1e300));
-+    a.arr.push_back(Value::makeNumber(-3));
-+    const std::string out = serialize(a, false);
-+    EXPECT_EQ(out, "[null,null,null,1e+300,-3]");
-+    EXPECT_TRUE(parses(out));
-+}
-+
-+TEST(NanoJson, RoundTrip) {
-+    const std::string text =
-+        "{\"name\":\"Caf\xC3\xA9 \\\"x\\\"\",\"list\":[1,-2,0.5,true,false,null,[]],"
-+        "\"obj\":{\"k\":\"\\n\\t\\u0001\"},\"empty\":{}}";
-+    Value v;
-+    ASSERT_TRUE(parse(text, &v));
-+    for (bool pretty : {false, true}) {
-+        const std::string out = serialize(v, pretty);
-+        Value w;
-+        ASSERT_TRUE(parse(out, &w)) << out;
-+        EXPECT_EQ(serialize(w, pretty), out);
-+    }
-+    EXPECT_EQ(serialize(v, false), text);
-+    // Insertion order is kept and set() replaces in place.
-+    Value o;
-+    o.set("b") = Value::makeNumber(1);
-+    o.set("a") = Value::makeNumber(2);
-+    o.set("b") = Value::makeString("x");
-+    EXPECT_EQ(serialize(o, false), "{\"b\":\"x\",\"a\":2}");
-+}
-+
-+// Another app's file can be 16 MB of "[0,0,...": the reader says how many values it takes.
-+TEST(NanoJson, ValueLimit) {
-+    Value v;
-+    const std::string text = "{\"a\":[1,2],\"b\":null}";   // the object, the list, 1, 2, null
-+    EXPECT_TRUE(parse(text, &v, 5));
-+    EXPECT_FALSE(parse(text, &v, 4));
-+    EXPECT_FALSE(parse("1", &v, 0));
-+    std::string many = "[0";
-+    for (int i = 0; i < 200000; i++) many += ",0";
-+    many += "]";
-+    EXPECT_FALSE(parse(many, &v, 100000));
-+    EXPECT_TRUE(parse(many, &v));   // no limit unless asked for
-+}
-+
-+// An emulator definition or hotkey profile saved by a Windows editor.
-+TEST(NanoJson, AByteOrderMarkIsSkipped) {
-+    Value v;
-+    ASSERT_TRUE(parse("\xEF\xBB\xBF{\"id\":\"x\"}\r\n", &v));
-+    EXPECT_EQ(v.getString("id"), "x");
-+    EXPECT_FALSE(parses("\xEF\xBB\xBF"));
-+    EXPECT_FALSE(parses("\xEF\xBB\xBF\xEF\xBB\xBF{}"));
-+}
-+
-+// launch.json and Nano's own lists: a ROM's Latin-1 name must stay the name of its file.
-+TEST(NanoJson, AFileNameKeepsItsBytes) {
-+    const std::string rom = "/r/Pok\xe9mon.gb";
-+    EXPECT_EQ(serialize(Value::makeString(rom), false), "\"" + rom + "\"");
-+    Value v;
-+    ASSERT_TRUE(parse("\"" + rom + "\"", &v));
-+    EXPECT_EQ(v.str, rom);
-+}
-+
-+// A song's tag on its way to the headphone's or car's display.
-+TEST(NanoJson, Utf8TextReplacesOnlyWhatIsNoUtf8) {
-+    using android::njson::utf8Text;
-+    const std::string bad = "\xEF\xBF\xBD";
-+    const std::string good = "caf\xC3\xA9 \xE3\x83\x86 \xF0\x9F\x98\x80 \xF4\x8F\xBF\xBF \xED\x9F\xBF";
-+    EXPECT_EQ(utf8Text(good), good);
-+    EXPECT_EQ(utf8Text(""), "");
-+    EXPECT_EQ(utf8Text("Beyonc\xe9"), "Beyonc" + bad);
-+    EXPECT_EQ(utf8Text("\xe9t\xe9"), bad + "t" + bad);
-+    EXPECT_EQ(utf8Text("a\xe3\x83"), "a" + bad + bad);            // cut in the middle of a letter
-+    EXPECT_EQ(utf8Text("\xC0\x80"), bad + bad);                  // longer than needed
-+    EXPECT_EQ(utf8Text("\xED\xA0\x80"), bad + bad + bad);        // half a surrogate pair
-+    EXPECT_EQ(utf8Text("\xF4\x90\x80\x80"), bad + bad + bad + bad);   // above U+10FFFF
 +}
