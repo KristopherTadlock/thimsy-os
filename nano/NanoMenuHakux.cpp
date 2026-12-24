@@ -100,6 +100,8 @@ void NanoMenu::hakuxFoldersFollow() {
     // An app installed or removed since: hakuX installed again starts with no settings and no grants, and
     // nothing else here changes.
     req.key += "\n" + std::to_string(property_get_int32("sys.gammaos.nano.apps_generation", 0));
+    // Its settings gone since (its data cleared in Android's settings takes the grants too): given again.
+    req.key += lstat(nanohakux::kPrefs, &st) == 0 ? "\nsettings" : "\nno settings";
     {
         std::lock_guard<std::mutex> lk(sLock);
         if (req.key == sDoneKey) return;

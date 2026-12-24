@@ -119,6 +119,13 @@ class RomSeedTriggers(util.TestCase):
                 body.index('req.key += "\\n" + std::to_string(property_get_int32("sys.gammaos.nano.apps_generation", 0));'),
                 body.index("if (req.key == sDoneKey"), name)
 
+    def test_hakux_with_its_data_cleared_is_not_taken_for_done(self):
+        """hakuX's data cleared in Android's settings: its settings and grants are gone with nothing else changed, so it
+        asked for a games folder until a restart. Whether its settings are there is in the key."""
+        (text,) = shipped(self, "NanoMenuHakux.cpp")
+        body = function_body(text, "void NanoMenu::hakuxFoldersFollow() {")
+        self.assertLess(body.index("req.key += lstat(nanohakux::kPrefs, &st) == 0 ?"), body.index("if (req.key == sDoneKey"))
+
 
 class RomSeedGlue(util.TestCase):
     def test_what_the_device_does(self):

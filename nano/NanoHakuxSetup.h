@@ -37,10 +37,11 @@ inline constexpr const char* kPrefs = "/data/data/com.rfandango.haku_x/shared_pr
 // The folders Thimsy last wrote, one URI a line: the ones it may take out again.
 inline constexpr const char* kThimsyKey = "thimsy_folders";
 
-// A folder hakuX can be given: ROMs/<folder> on "primary" or on a card (its volume uuid).
+// A folder hakuX can be given: ROMs/<folder> on "primary" or on a card (its volume uuid; not an NTFS
+// drive's, whose folders Android's side of the bridge refuses).
 struct Folder {
     std::string volume;
-    std::string rel;   // "ROMs/<[A-Za-z0-9_-]+>"
+    std::string rel;   // "ROMs/<folder>", by any name folderOf takes
     bool operator==(const Folder& o) const { return volume == o.volume && rel == o.rel; }
 };
 
@@ -84,7 +85,8 @@ struct Plan {
 };
 // gamesFolders = Thimsy's folders, then the user's (every other one hakuX lists); gamesFolderUri the
 // first; kThimsyKey Thimsy's, less any the user had picked in hakuX before Thimsy named it (those are
-// never revoked); setup_complete true while Thimsy has one. No write when all is so already.
+// never revoked, and are kept in the user's spelling, in another case too); setup_complete true while
+// Thimsy has one. No write when all is so already.
 Plan planSync(const std::string& prefs, const std::vector<std::string>& thimsy);
 
 // pkg has a process ("<pkg>" or "<pkg>:<name>"), read from procRoot's <pid>/cmdline.
@@ -106,7 +108,7 @@ struct Env {
 enum class Outcome {
     kDone,          // hakuX's settings name these folders (now, or already)
     kNotInstalled,
-    kWait,          // hakuX is running, or its settings are being written: later
+    kWait,          // hakuX is running or started meanwhile, or its settings are being written: later
     kFailed,        // a folder, a grant or the write failed: later
 };
 Outcome sync(const Env& env, const Settings& settings);

@@ -106,6 +106,7 @@ TEST(HakuxSetup, FolderOf) {
   }
   for (const char* p : {"/storage/1A2B-3C4D/xbox", "/data/media/0/ROMs", "/data/media/0/ROMs/xbox/saves",
                         "/data/media/0/Games/xbox", "/storage/myshare/ROMs/xbox", "/storage/emulated/ROMs/xbox",
+                        "/storage/0123456789ABCDEF/ROMs/xbox", "/mnt/media_rw/----/ROMs/xbox",
                         "/mnt/shares/nas/ROMs/xbox", "/data/media/0/ROMs/..", "/data/media/0/ROMs/.",
                         "/data/media/0/ROMs/a|b", "/data/media/0/ROMs/a:b", "/data/media/0/ROMs/a\\b",
                         "/data/media/0/ROMs/a\tb", "/data/media/0/ROMs/xbox ", "/data/media/0/ROMs/ xbox",
@@ -317,6 +318,8 @@ TEST(HakuxSetup, PackageRunning) {
   EXPECT_FALSE(packageRunning(kPkg, proc.path()));
   process("400", std::string("com.rfandango.haku_x:core\0", 26));
   EXPECT_TRUE(packageRunning(kPkg, proc.path()));
+  put(proc / "400" + "/cmdline", std::string("com.rfandango.haku_x\0", 21));   // its library, the main process
+  EXPECT_TRUE(packageRunning(kPkg, proc.path()));
   EXPECT_FALSE(packageRunning(kPkg, proc.path() + "/missing"));
 }
 
@@ -485,4 +488,69 @@ TEST_F(HakuxSync, NeverThroughALinkedSettingsFile) {
   EXPECT_EQ(Outcome::kWait, sync(env, defaults(false)));
   EXPECT_TRUE(granted.empty());
   EXPECT_EQ("psk=hunter2\n", get(root + "/data/system/secret.conf"));
+}
+
+// Android gives no folder of an NTFS drive (its name is sixteen hex digits): one more refusal at every try,
+// and with it no folder at all, internal storage's included.
+TEST_F(HakuxSync, AnNtfsDriveDoesNotHoldBackTheOthers) {
+  Settings s = defaults(false);
+  s.candidates.push_back("/mnt/media_rw/0123456789ABCDEF/ROMs/xbox");
+  mkdirs(root + "/mnt/media_rw/0123456789ABCDEF/ROMs/xbox");
+  env.mounted = [](const std::string&) { return true; };
+  env.grant = [this](const Folder& f) {
+    granted.push_back(folderUri(f));
+    return f.volume != "0123456789ABCDEF";
+  };
+  EXPECT_EQ(Outcome::kDone, sync(env, s));
+  EXPECT_EQ(std::vector<std::string>{kInternal}, granted);
+  EXPECT_EQ(std::vector<std::string>{kInternal}, prefsLines(get(prefs()), "gamesFolders"));
+}
+
+// The RG Cube's card has "Roms/Microsoft Xbox": picked in hakuX's folder picker it is listed so, while
+// folderOf spells the parent ROMs/. Listed in both spellings, hakuX shows every game in it twice.
+TEST(HakuxSetup, AFolderTheUserPickedInAnotherSpellingIsListedOnce) {
+  const std::string mine = std::string(kTree) + "1A2B-3C4D%3ARoms%2FXbox";
+  const std::string body = "    <string name=\"gamesFolders\">" + mine + "</string>\n"
+                           "    <string name=\"gamesFolderUri\">" + mine + "</string>\n"
+                           "    <boolean name=\"setup_complete\" value=\"true\" />\n";
+  EXPECT_FALSE(planSync(prefsWith(body), {kCard}).write);   // the user's, and all is so already
+  Plan p = planSync(prefsWith(body), {kInternal, kCard});
+  ASSERT_TRUE(p.write);
+  EXPECT_EQ((std::vector<std::string>{kInternal, mine}), prefsLines(p.prefs, "gamesFolders"));
+  EXPECT_EQ(std::vector<std::string>{kInternal}, p.grant);
+  EXPECT_EQ(std::vector<std::string>{kInternal}, prefsLines(p.prefs, kThimsyKey));
+  // An earlier build listed both: Thimsy's spelling goes, the user's stays and is never taken back.
+  p = planSync(prefsWith("    <string name=\"gamesFolders\">" + kCard + "&#10;" + mine + "</string>\n"
+                         "    <string name=\"gamesFolderUri\">" + kCard + "</string>\n"
+                         "    <boolean name=\"setup_complete\" value=\"true\" />\n"
+                         "    <string name=\"thimsy_folders\">" + kCard + "</string>\n"), {kCard});
+  ASSERT_TRUE(p.write);
+  EXPECT_EQ(std::vector<std::string>{mine}, prefsLines(p.prefs, "gamesFolders"));
+  EXPECT_TRUE(p.grant.empty());
+  EXPECT_EQ(std::vector<std::string>{kCard}, p.revoke);
+  EXPECT_FALSE(planSync(p.prefs, {kCard}).write);
+}
+
+TEST_F(HakuxSync, AFailedWriteTakesTheFoldersBack) {   // storage full
+  env.write = [](const std::string&, const std::string&) { return false; };
+  EXPECT_EQ(Outcome::kFailed, sync(env, defaults(false)));
+  EXPECT_EQ(std::vector<std::string>{kInternal}, granted);
+  EXPECT_EQ(std::vector<std::string>{kInternal}, revoked);
+}
+
+// hakuX, started while its settings were written, writes the old ones back at its first change: not done,
+// so the next look gives the folder again.
+TEST_F(HakuxSync, StartedDuringTheWriteIsLookedAtAgain) {
+  const auto write = env.write;
+  env.write = [this, write](const std::string& p, const std::string& text) {
+    running = true;
+    return write(p, text);
+  };
+  EXPECT_EQ(Outcome::kWait, sync(env, defaults(false)));
+  EXPECT_TRUE(revoked.empty());
+  put(prefs(), prefsWith("    <string name=\"app_theme\">dark</string>\n"));   // hakuX's own, without the folder
+  running = false;
+  env.write = write;
+  EXPECT_EQ(Outcome::kDone, sync(env, defaults(false)));
+  EXPECT_EQ(std::vector<std::string>{kInternal}, prefsLines(get(prefs()), "gamesFolders"));
 }
