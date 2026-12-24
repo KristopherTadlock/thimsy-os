@@ -339,6 +339,26 @@ std::shared_ptr<PreparedViews> prepareLaunchViews(const ViewContext& ctx, const 
         out->views.push_back(t);
     }
 
+    if (!plan.emulatorHome.empty()) {
+        const std::string& dir = plan.emulatorHome;
+        PreparedViews::Tree t;
+        t.path = dir;
+        int e = viewOf(ctx.sys, dir, ns, viewFlags, &t.fd);
+        if (e == ENOENT) {
+            e = ctx.sys.makeFolder(dir, kNanoUid, kNanoGid, 0755);
+            if (e == 0) e = viewOf(ctx.sys, dir, ns, viewFlags, &t.fd);
+        }
+        if (e == ELOOP || e == ENOTDIR) {
+            // A link of the user's, to a drive say. makeFolder would remove it, and the saves behind it
+            // would seem gone: it stays, and the program follows it as it is.
+            ctx.log(dir + " is a link or a file: the launch has no view of its own there");
+        } else if (e != 0) {
+            return refuse(dir + ": " + strerror(e));
+        } else {
+            out->views.push_back(t);
+        }
+    }
+
     // The config folder's cover. It must have a place to go.
     int cover = -1;
     int e = ctx.sys.openFolder(kConfigFolder, &cover);

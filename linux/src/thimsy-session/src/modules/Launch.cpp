@@ -739,7 +739,7 @@ class LaunchModule : public Module {
     };
 
     bool stageInstalled(Context& ctx) const;
-    // The spec's definition file: its kind and browser, and spec->userDefinition; false with *err.
+    // The spec's definition file: its kind and browser, and spec's userDefinition and userHome; false with *err.
     bool lookUpDefinition(Context& ctx, Spec* spec, bool safeMode, std::string* kind, bool* browser,
                           std::string* err) const;
     void answer(Context& ctx, const std::string& result);
@@ -1034,6 +1034,7 @@ bool LaunchModule::lookUpDefinition(Context& ctx, Spec* spec, bool safeMode, std
         *kind = definitionKind(def);
         *browser = definitionBrowser(def);
         spec->userDefinition = dir == kUserDefinitions;
+        spec->userHome = spec->userDefinition ? userEmulatorHome(def["config"]["home"].asString()) : std::string();
         return true;
     }
     return fail(err, "no definition " + spec->definition + (safeMode ? " (safe mode: shipped ones only)" : ""));
@@ -1668,6 +1669,7 @@ std::shared_ptr<PreparedViews> LaunchModule::prepareViews(Context& ctx, std::str
         fail(err, "no files for a launch of kind \"" + a_.spec.kind + "\"");
         return nullptr;
     }
+    plan.emulatorHome = a_.spec.userHome;
     std::string mounts;
     if (!readFile("/proc/self/mountinfo", &mounts)) {
         fail(err, "/proc/self/mountinfo cannot be read");

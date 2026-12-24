@@ -121,7 +121,9 @@ class FakeViews : public ViewSys {
     int makeFolder(const std::string& path, unsigned uid, unsigned gid, mode_t mode) override {
         char m[8];
         snprintf(m, sizeof m, "%o", static_cast<unsigned>(mode));
-        return t.record("folder " + path + " " + std::to_string(uid) + ":" + std::to_string(gid) + " " + m);
+        const int e = t.record("folder " + path + " " + std::to_string(uid) + ":" + std::to_string(gid) + " " + m);
+        if (e == 0) missing.erase(path);
+        return e;
     }
     int cloneTree(int folder, int* tree) override {
         if (int e = t.record("clone " + names[folder])) return e;
@@ -259,6 +261,18 @@ TEST(LaunchViewPlan, AParentComesBeforeItsChildrenAndTheConfigFolderIsNoView) {
 TEST(LaunchViewPlan, OnlyTheUsersOwnDefinitionOpensItsFolder) {
     EXPECT_EQ(Bench::plan("standalone", "mine", true).emulatorId, "mine");
     EXPECT_EQ(Bench::plan("standalone", "mine", false).emulatorId, "");
+}
+
+TEST(LaunchViewPlan, TheSettingsFolderAUsersDefinitionNames) {
+    EXPECT_EQ(userEmulatorHome("/storage/.config/exampleds"), "/storage/.config/exampleds");   // the README's
+    EXPECT_EQ(userEmulatorHome("/storage/.config/Example DS/"), "/storage/.config/Example DS");
+    for (const char* other : {"", "/storage/.config", "/storage/.config/", "/storage/.config/thimsy",
+                              "/storage/.config/thimsy/", "/storage/.config/thimsy/ssh", "/storage/.config/a/b",
+                              "/storage/.config/.a", "/storage/.config/..", "/storage/.configs",
+                              "/storage/.config/ppsspp",   // every launch has it
+                              "/storage/.local/share/exampleds", "/storage/exampleds", "/etc"}) {
+        EXPECT_EQ(userEmulatorHome(other), "") << other;
+    }
 }
 
 TEST(LaunchViewPlan, SyncthingHasItsHomeAndRunsNothing) {
@@ -406,6 +420,50 @@ TEST(LaunchViewPrepare, TheUsersDefinitionGetsItsFolderAndNoOther) {
     Bench link;
     link.t.failures = {{"open /storage/.config/thimsy/emulators/mine", ENOTDIR}};
     EXPECT_EQ(link.prepare(Bench::plan("standalone", "mine", true)), nullptr);
+}
+
+// mods/emulators/README.md's sample keeps its settings and saves in /storage/.config/exampleds, which only
+// root can make.
+TEST(LaunchViewPrepare, AUsersEmulatorCanWriteItsSettingsFolder) {
+    const std::string home = "/storage/.config/exampleds";
+    LaunchViewPlan plan = Bench::plan("standalone", "exampleds", true);
+    plan.emulatorHome = home;
+
+    Bench first;   // before its first game there is none
+    first.views.missing.insert(home);
+    auto v = first.prepare(plan);
+    ASSERT_NE(v, nullptr) << first.err;
+    EXPECT_EQ(first.t.count("folder " + home + " 1000:1000 755"), 1);
+    EXPECT_GE(first.t.at("set " + home + " ns=10 nosuid nodev"), 0);
+    ASSERT_TRUE(first.apply(*v)) << first.err;
+    EXPECT_GE(first.t.at("attach " + home + " " + home), 0);
+
+    Bench later;
+    ASSERT_NE(later.prepare(plan), nullptr) << later.err;
+    EXPECT_EQ(later.t.count("folder " + home), 0);
+    EXPECT_EQ(later.t.count("set " + home + " ns=10"), 1);
+
+    Bench full;   // nowhere to save: said before the game, not after it
+    full.views.missing.insert(home);
+    full.t.failures = {{"folder " + home, ENOSPC}};
+    EXPECT_EQ(full.prepare(plan), nullptr);
+    EXPECT_NE(full.err.find(home), std::string::npos) << full.err;
+}
+
+TEST(LaunchViewPrepare, AUsersLinkForItsSettingsFolderStays) {
+    const std::string home = "/storage/.config/exampleds";
+    LaunchViewPlan plan = Bench::plan("standalone", "exampleds", true);
+    plan.emulatorHome = home;
+    for (int e : {ENOTDIR, ELOOP}) {
+        Bench b;
+        b.t.failures = {{"open " + home, e}};
+        auto v = b.prepare(plan);
+        ASSERT_NE(v, nullptr) << b.err;
+        EXPECT_EQ(b.t.count("folder " + home), 0);   // which would remove the link
+        EXPECT_EQ(b.log.size(), 1u);
+        ASSERT_TRUE(b.apply(*v)) << b.err;
+        EXPECT_EQ(b.t.count("attach " + home), 0);
+    }
 }
 
 TEST(LaunchViewPrepare, NoTimeZoneLinkIsUtc) {

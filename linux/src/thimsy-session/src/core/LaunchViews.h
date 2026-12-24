@@ -59,6 +59,7 @@ struct LaunchViewPlan {
     gid_t gid = 0;
     std::vector<LaunchView> views;   // in the order they are mounted: a parent before its children
     std::string emulatorId;          // the launch's own user definition, whose folder it may use; "" for none
+    std::string emulatorHome;        // that definition's own settings folder (userEmulatorHome); "" for none
     std::string home;                // a folder directly in kConfigFolder that the cover shows; "" for none
     bool noexec = false;             // no program runs from any view
 };
@@ -71,6 +72,12 @@ const std::vector<std::string>& emulatorConfigFolders();
 // kUserEmulatorFolder), so its program folder there is opened to it. False for an unknown kind.
 bool planLaunchViews(const std::string& kind, const std::string& definition, bool userDefinition,
                      LaunchViewPlan* plan);
+
+// The settings folder a launch of the user's own definition may write, from the definition's config.home:
+// a folder directly in /storage/.config that is not Nano's, not hidden and not in emulatorConfigFolders().
+// /storage/.config is root's, so without it such a program could keep neither settings nor saves there.
+// "" for any other path: those in .local, in ports or on a drive are a launch's already.
+std::string userEmulatorHome(const std::string& configHome);
 
 // The Syncthing daemon's (ROOT-ORDERS-9): what it syncs (internal storage, the ports, the emulators'
 // saves in .local, the drives) and its own home, as its own user. No program runs from any of it.

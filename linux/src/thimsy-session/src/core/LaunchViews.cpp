@@ -67,6 +67,17 @@ bool planLaunchViews(const std::string& kind, const std::string& definition, boo
     return true;
 }
 
+std::string userEmulatorHome(const std::string& configHome) {
+    const std::string parent = std::string(kStorageDir) + "/.config/";
+    std::string dir = configHome;
+    if (!dir.empty() && dir.back() == '/') dir.pop_back();
+    if (!startsWith(dir, parent) || dir == kConfigFolder) return "";
+    const std::string name = dir.substr(parent.size());
+    if (name.empty() || name[0] == '.' || name.find('/') != std::string::npos) return "";
+    const std::vector<std::string>& have = emulatorConfigFolders();
+    return std::find(have.begin(), have.end(), dir) == have.end() ? dir : "";
+}
+
 LaunchViewPlan planSyncthingViews() {
     LaunchViewPlan p;
     p.uid = kSyncthingUid;
