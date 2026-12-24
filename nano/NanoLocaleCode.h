@@ -76,5 +76,17 @@ inline bool namesChoice(const std::string& stored, const std::string& code) {
     return code != "en" || (!tags.empty() && tags[0] == "en");
 }
 
+// The locale as an ES-DE theme names its languages ("en_GB", "zh_TW"). ES-DE has two Chinese ones, told
+// apart by region alone, so every Chinese tag becomes the one Nano's own texts are in: "zh-Hant-TW" and
+// "zh-HK" match neither, and the theme would take the first Chinese it declares. Nothing stored is en_US.
+inline std::string themeLocale(const std::string& locale) {
+    const std::string code = i18nCodeForLocale(locale);
+    if (code == "zh-tw") return "zh_TW";
+    if (code == "zh-cn") return "zh_CN";
+    std::string out = locale.empty() ? std::string("en_US") : locale;
+    std::replace(out.begin(), out.end(), '-', '_');
+    return out;
+}
+
 }  // namespace nanolocale
 }  // namespace android

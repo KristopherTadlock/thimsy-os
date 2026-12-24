@@ -17,6 +17,7 @@
 #include "NanoEsdeSystemName.h"
 #include "NanoI18n.h"
 #include "NanoImageCap.h"      // the size limit of every decoded picture
+#include "NanoLocaleCode.h"    // themeLocale
 #include "NanoUtf8Case.h"
 #include "NanoMenuShaders.h"   // FONT_CHAR_H
 #include "NanoScraper.h"       // cacheKey (the ES-DE return position)
@@ -279,13 +280,6 @@ std::string NanoMenu::esdeEffectiveVariant(const std::string& selectedVariant, i
 // \x1f between fields. Read at startup so those builds can start before EGL is up.
 static const char* kEsdePrebuildFile = "/data/system/nano_esde_prebuild";
 
-// nanoesde::Theme::setLocale's form, so equal locales give equal keys.
-static std::string esdeNormLocale(const std::string& in) {
-    std::string l = in;
-    for (auto& c : l) if (c == '-') c = '_';
-    return l.empty() ? std::string("en_US") : l;
-}
-
 // Parses themes on worker threads. Each build parses into its own nanoesde::Theme, and a finished
 // one is handed over whole by obtain(), so no Theme is ever shared or written by two threads. Every
 // job carries a generation; invalidate() raises the floor, cancels the running jobs (the parse stops
@@ -521,7 +515,7 @@ void NanoMenu::esdePrebuildStart() {
     if (!loc[0]) property_get("ro.product.locale", loc, "en-US");
     const std::string want = ts[0] ? ts : kEsdeDefaultSet;
     const std::string dir = esdeSetDir(want);
-    const std::string locale = esdeNormLocale(loc);
+    const std::string locale = nanolocale::themeLocale(loc);
     std::vector<EsdeBuildKey> keys;
     for (const auto& r : mEsdePredict) {
         const EsdeBuildKey& k = r.second;
@@ -735,7 +729,7 @@ void NanoMenu::ensureEsdeTheme() {
     mEsdeEverLoaded = true;
     EsdeBuildKey key;
     key.set = load; key.dir = dir; key.selVariant = va; key.variant = va;
-    key.colorScheme = cs; key.aspectRatio = ar; key.fontSize = fs; key.locale = esdeNormLocale(loc);
+    key.colorScheme = cs; key.aspectRatio = ar; key.fontSize = fs; key.locale = nanolocale::themeLocale(loc);
     key.sysTheme = sysTheme; key.sysName = sysName; key.aspect = aspect;
     bool ok = esdeBuildTheme(key, load == want ? "set" : "default (chosen set missing)");
     if (load == want) esdePredictRecord("rep", &key);   // a stand-in leaves the chosen set's records for its return
@@ -790,7 +784,7 @@ void NanoMenu::esdeLanguageChanged() {
     char loc[PROPERTY_VALUE_MAX] = {0};
     property_get("persist.sys.locale", loc, "");
     if (!loc[0]) property_get("ro.product.locale", loc, "en-US");
-    if (esdeNormLocale(loc) == mEsdeDoc.locale()) return;
+    if (nanolocale::themeLocale(loc) == mEsdeDoc.locale()) return;
     mEsdeLoaded = false;
     mDisplayDirty = true;
 }

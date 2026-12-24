@@ -2277,6 +2277,7 @@
     "nano:NanoEsdeThemeFallback.h",
     "nano:NanoI18n.h",
     "nano:NanoImageCap.h",
+    "nano:NanoLocaleCode.h",
     "nano:NanoManual.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",
@@ -6320,6 +6321,7 @@
     "gtest:gtest/gtest.h",
     "lib:libziparchive:ziparchive/zip_archive.h",
     "nano:NanoEsdeTheme.h",
+    "nano:NanoLocaleCode.h",
     "nano:test/unit/nano_test_util.h"
    ]
   },

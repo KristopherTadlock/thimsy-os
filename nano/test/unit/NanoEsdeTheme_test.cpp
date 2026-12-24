@@ -14,6 +14,7 @@
 #include <gtest/gtest.h>
 #include <ziparchive/zip_archive.h>
 
+#include "NanoLocaleCode.h"
 #include "nano_test_util.h"
 
 using nanoesde::Element;
@@ -467,6 +468,31 @@ TEST(EsdeThemeRules, AVariantPicksItsTransitions) {
     EXPECT_EQ(calm.xsGamelistToSystem(), nanoesde::XsAnim::INSTANT);
     ASSERT_TRUE(loadTheme(odd, dir, "odd")) << odd.error();
     EXPECT_EQ(odd.xsGamelistToSystem(), nanoesde::XsAnim::SLIDE);
+    removeTree(dir);
+}
+
+// A theme that names Simplified Chinese first (Slate does) is still in Traditional for every tag that
+// means it, as Nano's own texts are.
+TEST(EsdeThemeRules, ChineseIsInTheScriptOfTheSystemLanguage) {
+    const std::string dir = tempTheme("chinese");
+    writeFile(dir + "/capabilities.xml",
+              "<themeCapabilities><language>en_US</language><language>zh_CN</language>"
+              "<language>zh_TW</language></themeCapabilities>");
+    std::string theme = "<theme>";
+    for (const char* l : {"en_US", "zh_CN", "zh_TW"})
+        theme += std::string("<language name=\"") + l + "\"><variables><word>" + l + "</word></variables></language>";
+    writeFile(dir + "/theme.xml",
+              theme + "<view name=\"system\"><text name=\"t\"><text>${word}</text></text></view></theme>");
+    auto shown = [&dir](const char* systemLocale) {
+        Theme t;
+        t.setLocale(android::nanolocale::themeLocale(systemLocale));
+        EXPECT_TRUE(loadTheme(t, dir)) << t.error();
+        const Element* e = t.element("system", "text", "t");
+        return e ? e->getS("text", "") : std::string();
+    };
+    for (const char* l : {"zh-TW", "zh-Hant-TW", "zh-Hant-HK", "zh-HK"}) EXPECT_EQ(shown(l), "zh_TW") << l;
+    for (const char* l : {"zh-CN", "zh-Hans-CN", "zh-SG"}) EXPECT_EQ(shown(l), "zh_CN") << l;
+    EXPECT_EQ(shown("en-GB"), "en_US");
     removeTree(dir);
 }
 
