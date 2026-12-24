@@ -27673,10 +27673,10 @@ index 00000000000..2309fcedb20
 +#endif // GAMMAOS_NANO_BIDI_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
 new file mode 100644
-index 00000000000..767535d9eee
+index 00000000000..eebf91a5e1a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
-@@ -0,0 +1,1322 @@
+@@ -0,0 +1,1323 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -28972,28 +28972,29 @@ index 00000000000..767535d9eee
 +
 +bool zipDashboard(const std::vector<ZipEntry>& dir, std::string* prefix, bool* xbeOnly) {
 +    if (xbeOnly) *xbeOnly = false;
-+    bool found = false;
-+    std::string best;
++    std::vector<std::string> names, folders;   // every member; the folders with an xboxdash.xbe
++    names.reserve(dir.size());
 +    for (const auto& e : dir) {
-+        const std::string n = zipSlashes(e.name);
++        names.push_back(zipSlashes(e.name));
++        const std::string& n = names.back();
 +        const size_t sl = n.find_last_of('/');
-+        const std::string base = sl == std::string::npos ? n : n.substr(sl + 1);
-+        if (strcasecmp(base.c_str(), "xboxdash.xbe") != 0) continue;
-+        const std::string p = n.substr(0, n.size() - base.size());
-+        if (!found || p.size() < best.size()) { best = p; found = true; }
++        const size_t base = sl == std::string::npos ? 0 : sl + 1;
++        if (strcasecmp(n.c_str() + base, "xboxdash.xbe") == 0) folders.push_back(n.substr(0, base));
 +    }
-+    if (!found) return false;
-+    for (const auto& e : dir) {   // its data folder beside it
-+        const std::string n = zipSlashes(e.name);
-+        if (n.size() <= best.size() || strncasecmp(n.c_str(), best.c_str(), best.size()) != 0) continue;
-+        const std::string rest = n.substr(best.size());
-+        const size_t sl = rest.find('/');
-+        if (sl != std::string::npos && isDashDataName(rest.substr(0, sl))) {
-+            if (prefix) *prefix = best;
++    // The fewest folders down first; of those equally deep the shortest path ("C/" before "C - Copy/").
++    std::stable_sort(folders.begin(), folders.end(), [](const std::string& a, const std::string& b) {
++        const auto da = std::count(a.begin(), a.end(), '/'), db = std::count(b.begin(), b.end(), '/');
++        return da != db ? da < db : a.size() < b.size();
++    });
++    for (const auto& f : folders)
++        for (const auto& n : names) {   // its data folder beside it
++            if (n.size() <= f.size() || strncasecmp(n.c_str(), f.c_str(), f.size()) != 0) continue;
++            const size_t sl = n.find('/', f.size());
++            if (sl == std::string::npos || !isDashDataName(n.substr(f.size(), sl - f.size()))) continue;
++            if (prefix) *prefix = f;
 +            return true;
 +        }
-+    }
-+    if (xbeOnly) *xbeOnly = true;
++    if (xbeOnly) *xbeOnly = !folders.empty();
 +    return false;
 +}
 +
@@ -29001,10 +29002,10 @@ index 00000000000..767535d9eee
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h
 new file mode 100644
-index 00000000000..43ca346b8cf
+index 00000000000..3000f80d050
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h
-@@ -0,0 +1,222 @@
+@@ -0,0 +1,223 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -29215,10 +29216,11 @@ index 00000000000..43ca346b8cf
 +bool gcIplCheck(const std::string& path, bool* pal);
 +bool gcIplHeaderOk(const unsigned char* head, size_t n, bool* pal);   // the header part, for tests
 +
-+// An Xbox dashboard in a zip: the folder of its shallowest xboxdash.xbe (any case; "" = the zip's
-+// top, else ending in '/'), when that folder also holds an xboxdashdata.* folder (hakuX's own install,
-+// Dashboard.kt, needs only the xboxdash.xbe; Nano asks for the data as it does of a folder). False for
-+// anything else; *xbeOnly: there is an xboxdash.xbe, with no data folder beside it.
++// An Xbox dashboard in a zip: the shallowest folder (any case; "" = the zip's top, else ending in '/')
++// that holds both an xboxdash.xbe and an xboxdashdata.* folder (hakuX's own install, Dashboard.kt, needs
++// only the xboxdash.xbe; Nano asks for the data as it does of a folder). An xboxdash.xbe alone, a
++// replacement kept beside a copy of the C: drive, does not hide a whole dashboard deeper in the zip.
++// False for anything else; *xbeOnly: there is an xboxdash.xbe, and none has its data folder beside it.
 +bool zipDashboard(const std::vector<ZipEntry>& dir, std::string* prefix, bool* xbeOnly = nullptr);
 +// A name of a dashboard's data folder ("xboxdashdata.185ead00", any case).
 +bool isDashDataName(const std::string& name);
