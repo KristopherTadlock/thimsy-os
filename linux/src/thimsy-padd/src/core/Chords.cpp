@@ -421,21 +421,21 @@ bool Chords::press(int controller, uint16_t code, int64_t now, std::vector<Chord
             armed_ = true;
             chordUsed_ = false;
             fnSystem_ = cfg_.fnToSystem;
-            // A key already held makes it a chord's hold, not the clean hold thimsy-rescue times
-            // (the hold to quit is armed the same way, below).
+            // A key already held: not the clean hold thimsy-rescue times.
             fnHoldClean_ = !others;
             fnDownAt_ = now;
             fnController_ = controller;
             // Held on its own: devkeys::functionHold (never Android's HOME here), with the menu
-            // hidden; otherwise only the recovery hold gives the pad back.
+            // hidden; otherwise only the recovery hold gives the pad back. A key already held does not
+            // stop it (R2 on the gas), as on Android: only one pressed during the hold does.
             const bool canHold = !shown_ &&
                                  devkeys::functionHold(false, cfg_.hotkeysEnabled) == devkeys::FunctionHold::Quit;
-            holdAt_ = canHold && !others ? now + devkeys::kFunctionHoldMs * kMs : -1;
+            holdAt_ = canHold ? now + devkeys::kFunctionHoldMs * kMs : -1;
             emergencyAt_ = canHold ? -1 : now + devkeys::kRecoveryHoldMs * kMs;
             comboHoldAt_ = -1;
-            // A Back that doubles as the function button, alone over a game: its 3 s guarantee runs
-            // after the function button's own hold (backhold::guaranteeDelayMs).
-            if (!shown_ && !others && isBack(controller, code)) armGoHome(now, true);
+            // A Back that doubles as the function button, over a game: its 3 s guarantee runs after
+            // the function button's own hold (backhold::guaranteeDelayMs).
+            if (!shown_ && isBack(controller, code)) armGoHome(now, true);
         } else {
             chordUsed_ = true;  // a second function button: a chord of nothing
             holdAt_ = -1;

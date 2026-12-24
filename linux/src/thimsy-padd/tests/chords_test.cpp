@@ -263,12 +263,29 @@ TEST_F(ChordsTest, HoldToQuit) {
     EXPECT_EQ(actions, Strings{"quit -1"});
 }
 
-TEST_F(ChordsTest, AHoldToQuitNeedsTheButtonOnItsOwn) {
-    key(kPad, BTN_TL, true, 0);  // already held
+// A key held since before the function button (R2 on the gas) does not stop the hold to quit, as on
+// Android, whose press posts mNanoHoldQuit whatever else is down.
+TEST_F(ChordsTest, AKeyAlreadyHeldLeavesTheHoldToQuit) {
+    EXPECT_FALSE(key(kPad, BTN_TR2, true, 0));
     EXPECT_TRUE(key(kPad, BTN_MODE, true, 100));
-    EXPECT_EQ(chords.nextDeadlineNs(), -1);
-    tick(3200);
+    EXPECT_EQ(chords.nextDeadlineNs(), 3100 * kMs);
+    tick(3099);
     EXPECT_TRUE(actions.empty());
+    tick(3100);
+    EXPECT_EQ(actions, Strings{"quit -1"});
+}
+
+// The function button pressed under the held hotkey combo ends the combo's hold to quit and starts its own.
+TEST_F(ChordsTest, TheFunctionButtonUnderTheComboHasItsOwnHoldToQuit) {
+    key(kPad, BTN_START, true, 0);
+    key(kPad, BTN_SELECT, true, 10);
+    EXPECT_EQ(chords.nextDeadlineNs(), 3010 * kMs);
+    key(kPad, BTN_MODE, true, 1000);
+    EXPECT_EQ(chords.nextDeadlineNs(), 4000 * kMs);
+    tick(3999);
+    EXPECT_TRUE(actions.empty());
+    tick(4000);
+    EXPECT_EQ(actions, Strings{"quit -1"});
 }
 
 // Hold to Quit is the Quit Game Button's setting: off, its press quits at once, with the function button
@@ -1315,6 +1332,15 @@ TEST_F(SharedBackTest, HeldItGoesHomeAfterTheFunctionButtonsHoldToQuit) {
     EXPECT_EQ(actions, (Strings{"quit -1", "go-home quit-sent"}));
     key(kPad, KEY_BACK, false, 5000);
     EXPECT_EQ(actions.size(), 2u);
+}
+
+TEST_F(SharedBackTest, AKeyAlreadyHeldLeavesTheQuitAndGoHome) {
+    key(kPad, BTN_TR2, true, 0);
+    key(kPad, KEY_BACK, true, 100);
+    tick(3100);
+    EXPECT_EQ(chords.nextDeadlineNs(), 4600 * kMs);
+    tick(4600);
+    EXPECT_EQ(actions, (Strings{"quit -1", "go-home quit-sent"}));
 }
 
 TEST_F(SharedBackTest, ALateTickQuitsOnceAndGoesHome) {

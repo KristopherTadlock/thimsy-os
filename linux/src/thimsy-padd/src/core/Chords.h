@@ -56,8 +56,8 @@
 //     fast_forward, rewind), matched by the position games see (after ABXY Swap, as Android matches
 //     the keycode gammapad gives); the Quit Game Button held 1 s: quit, or at once with Hold to
 //     Quit off, which is that button's setting alone.
-//   function held 3 s on its own (devkeys::functionHold): quit. Any other key during the hold
-//     cancels it until the function button is let go.
+//   function held 3 s on its own (devkeys::functionHold): quit. Any other key pressed during the hold
+//     cancels it until the function button is let go; one already held when it went down does not.
 //   function held 10 s with no hold to quit (Universal Hotkeys off): the emergency.
 //   Every key pressed while the function button is held, and the function button itself, is kept
 //   from the game (press and release): the game never sees half a chord. With Universal Hotkeys off
@@ -302,8 +302,7 @@ class Chords {
     // (cfg_.backFallback: 4.5 s wherever Back doubles as the function button, whatever the menu's
     // state or Toolbox's switch), as Android's NanoKeys.sharedBack is.
     void armGoHome(int64_t now, bool sharedBack);
-    // Any key held on any pad, other than code on controller (a key pressed during the function
-    // button's hold cancels it).
+    // Any key held on any pad, other than code on controller (fnHoldClean_).
     bool otherHeld(int controller, uint16_t code) const;
     // A key on controller that, held, keeps the hotkey combo from chording: Android's
     // ThimsyDeviceKeys.comboOtherButtons (cases.json combo_other_buttons) by the code padd hears.
