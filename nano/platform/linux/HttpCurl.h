@@ -22,7 +22,8 @@
 // One easy handle per fetch (no shared connection cache: fetches are rare and on worker threads).
 // The options follow the curl program's defaults where the two differ, so a fetch behaves as the
 // same words did on Android: a "curl/<version>" User-Agent when none is given, up to 50 redirects
-// with followRedirects, no compressed encodings asked for, an error page delivered as body.
+// with followRedirects, no compressed encodings asked for, an error page delivered as body, and TCP
+// keepalive (libcurl's own default is off; the times are kKeepIdleSec and kKeepIntervalSec below).
 #pragma once
 
 #include <arpa/inet.h>
@@ -68,6 +69,15 @@ struct Transport {
 // full "http://host:port". Blank: no proxy. The rules are NanoProxyKey.h's, which thimsy-session
 // uses for the scraper's and the games' environment (CU-W40-D15-1).
 inline std::string proxyFromKey(const std::string& value) { return android::netproxy::urlFromKey(value); }
+
+// A connection whose other end is gone without a word (the router restarted, the address changed)
+// looks like a quiet one. The kernel asks after this much silence, then at this interval, and ends
+// the connection after its nine unanswered tries (tcp_keepalive_probes): about two minutes. Without
+// it an Internet Radio station stayed silent until the fetch's own limit, 6 h (NanoHls.cpp), instead
+// of being connected again. The curl program asks every 60 s; Android also ends the connections of a
+// network that goes away, which nothing does here, so these are shorter.
+constexpr long kKeepIdleSec = 30;
+constexpr long kKeepIntervalSec = 10;
 
 namespace detail {
 
@@ -185,6 +195,9 @@ inline Response perform(const Request& req, const Transport& t, const ChunkFn& s
     curl_easy_setopt(h, CURLOPT_PROTOCOLS_STR, "http,https");
     curl_easy_setopt(h, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
     curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(h, CURLOPT_TCP_KEEPALIVE, 1L);
+    curl_easy_setopt(h, CURLOPT_TCP_KEEPIDLE, kKeepIdleSec);
+    curl_easy_setopt(h, CURLOPT_TCP_KEEPINTVL, kKeepIntervalSec);
     curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, req.followRedirects ? 1L : 0L);
     curl_easy_setopt(h, CURLOPT_MAXREDIRS, 50L);
     curl_easy_setopt(h, CURLOPT_USERAGENT,
