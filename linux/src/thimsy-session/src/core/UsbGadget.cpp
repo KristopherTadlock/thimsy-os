@@ -162,6 +162,8 @@ std::vector<Drive> mountedDrives(const json::Value& volumes) {
         // not from the mount it binds, so a drive left out here would be writable through MTP.
         const std::string own = v["ownership"].asString();
         d.readOnly = v["read_only"].asBool() || own == "needs_decision" || own == "declined" || own == "fs_error";
+        d.dev = v["dev"].asString();
+        if (d.dev.compare(0, 5, "/dev/") != 0 || d.dev.find("..") != std::string::npos) d.dev.clear();
         out.push_back(d);
     }
     return out;

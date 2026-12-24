@@ -6,7 +6,9 @@
 #include <fcntl.h>
 #include <mqueue.h>
 #include <signal.h>
+#include <stdio.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -352,6 +354,24 @@ class SystemUsbIo : public UsbIo {
         }
     }
 
+    pid_t writeOut(const std::string& dev, Services::ExitFn onExit) override {
+        if (fake_) fakeLog("writeout " + dev, nullptr);
+        SpawnSpec s;
+        // Never executed: preExec does the work and ends the child.
+        s.argv = {"thimsy-write-out", dev};
+        s.ioprioIdle = true;
+        const std::string path = ctx_.path(dev);
+        const bool fake = fake_;
+        s.preExec = [path, fake](std::string*) -> bool {
+            closeInherited();
+            std::string why;
+            if (fake || writeOutDrive(path, &why)) _exit(0);
+            dprintf(1, "write-out: %s\n", why.c_str());
+            _exit(1);
+        };
+        return ctx_.spawn(std::move(s), std::move(onExit));
+    }
+
     pid_t liveConnection(const std::string& udc) override {
         std::string bound;
         if (!ctx_.sysfs().readLine(std::string(kGadgetDir) + "/UDC", &bound) || bound != udc) return 0;
@@ -549,6 +569,28 @@ bool bindIsOf(const std::string& bind, const std::string& source) {
     struct stat b, s;
     if (stat(source.c_str(), &s) != 0) return true;
     return stat(bind.c_str(), &b) == 0 && b.st_dev == s.st_dev;
+}
+
+bool writeOutDrive(const std::string& dev, std::string* err) {
+    // O_NONBLOCK: a name that is no drive is never waited on.
+    const int fd = open(dev.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        *err = dev + ": " + strerror(errno);
+        return false;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISBLK(st.st_mode)) {
+        *err = dev + " is not a block device";
+        close(fd);
+        return false;
+    }
+    // BLKFLSBUF writes out the filesystem mounted from the device, as syncfs(2) does, but syncfs needs
+    // a file of the drive open, and that makes an eject's umount fail. fsync then has the drive empty
+    // its own cache.
+    const bool ok = ioctl(fd, BLKFLSBUF, 0) == 0 && fsync(fd) == 0;
+    if (!ok) *err = dev + ": " + strerror(errno);
+    close(fd);
+    return ok;
 }
 
 std::unique_ptr<UsbIo> makeUsbIo(Context& ctx) { return std::unique_ptr<UsbIo>(new SystemUsbIo(ctx)); }

@@ -1738,6 +1738,13 @@ class UsbTransfer(SessionCase):
         log = self.usb_log()
         self.assertLess(log.rindex("mq unmount:SD card"), log.rindex("release " + slot))
         self.assertGreater(log.rindex("mq unmount:SD card"), log.rindex("mq mount:SD card"))
+        # Pulled and put in again: offered again.
+        self.uevent("remove", "mmcblk2p1", "partition")
+        wait_for(lambda: self.volume("1234-ABCD") is None, what="the card gone")
+        self.uevent("add", "mmcblk2p1", "partition")
+        wait_for(lambda: self.usb_log().count("mq mount:SD card") > log.count("mq mount:SD card"),
+                 what="the card offered again")
+        self.assertNotIn("writeout", self.usb_log())
         # Unplugged: unbound, the responder stopped, and the next connection gets a new serial.
         self.r.write("/sys/class/udc/fcc00000.usb/state", "not attached\n")
         self.cable("USB=0\nSDP=0\n")
@@ -1746,6 +1753,8 @@ class UsbTransfer(SessionCase):
         self.assertEqual(self.gadget("UDC"), "")
         self.assertEqual(self.prop("sys.thimsy.usb.serial"), "1")
         wait_for(lambda: not os.path.exists(self.r.p("/run/thimsy/usb/umtprd.pid")), what="the pid file gone")
+        # What the computer copied is written out by a child.
+        wait_for(lambda: "writeout /dev/mmcblk2p1" in self.usb_log(), what="the card written out")
         self.set_prop("sys.thimsy.session.request", "2:usb:transfer:off")
         wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("2:error:"), what="a bad usb verb")
         self.assertIsNone(self.proc.poll())

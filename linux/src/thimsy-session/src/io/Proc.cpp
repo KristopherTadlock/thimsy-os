@@ -144,6 +144,10 @@ pid_t spawn(const SpawnSpec& spec, std::string* err) {
     _exit(127);
 }
 
+void closeInherited() {
+    for (int fd = 3; fd < 1024; ++fd) close(fd);
+}
+
 int exitCodeOf(int st) {
     if (WIFEXITED(st)) return WEXITSTATUS(st);
     return -1;

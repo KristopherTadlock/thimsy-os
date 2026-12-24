@@ -131,12 +131,6 @@ int openDirsNoFollow(const std::string& path, std::string* err) {
     return fd;
 }
 
-// For a child that never execs: the session's descriptors, which O_CLOEXEC does not close here. A client's
-// /dev/fuse kept open by another share's child would keep a dead client's mount hanging instead of failing.
-void closeInherited() {
-    for (int fd = 3; fd < 1024; ++fd) close(fd);
-}
-
 // The server's numeric addresses: a literal as it is; else getaddrinfo's answers, IPv4 first, at most
 // kMaxAddresses. *gaiError: getaddrinfo's code when it failed.
 bool resolveHost(const std::string& host, std::vector<std::string>* addresses, int* gaiError) {
@@ -278,6 +272,8 @@ int fakeMount(const Attempt& a, const MountCall& m) {
 
 // The child's work (ShareIo.h): never returns.
 [[noreturn]] void runAttempt(const Attempt& a) {
+    // A client's /dev/fuse kept open by another share's child would keep a dead client's mount hanging
+    // instead of failing.
     closeInherited();
     const Config& c = a.config;
     std::string info;

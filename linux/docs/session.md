@@ -1739,11 +1739,23 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
   the slot binds detached and `sys.thimsy.usb.serial` bumped. A `umtprd` that ends on its own while
   the computer is there is `failed:responder`, and a fresh connection starts after 1, 2, 5, 10 and
   then 30 s; one that stayed up for a minute resets that count.
+- **What was copied is written out.** The computer says a copy is done when `umtprd` has the files,
+  while the last of them are still in memory. So once the UDC no longer reads `configured` after a
+  computer had the drives (cable out, the gadget unbound, `umtprd` ended, USB Debugging toggled, the
+  computer off or, where the controller says `suspended`, asleep), each writable drive in a slot is
+  written out by a child of its own (`UsbIo::writeOut`). The session does not wait for it. There is
+  one child a drive at a time; a computer that goes again meanwhile gets the drive written once more
+  after it. The child opens the drive's block device (`BLKFLSBUF`, then `fsync`) and no file or folder
+  of the drive, so an eject never finds the drive busy because of it: the eject's `umount` waits only
+  for what it would write itself, and is done when all is written. A pulled drive ends its child with
+  an error in the log. The sleep step and the session's stop start none: the sleep's sync and `rcK`
+  write everything. While a computer stays connected nothing is forced: no sign says for certain that
+  a copy is over, and the kernel writes what is older than about 30 s by itself.
 - **Sleep.** A step before the suspend (rank 450) ends the connection; one after the wake (rank
   460) reads the cable again, and a computer still there gets a fresh connection.
 - **Fake hardware.** The gadget's files are written under the root, nothing is mounted, the UDC
-  bind is a write of the `UDC` file, and slot binds, releases and queue messages are lines in
-  `/run/fake-hw/usb.log`. The responder is the tool directory's `umtprd`. While
+  bind is a write of the `UDC` file, and slot binds, releases, write-outs and queue messages are lines
+  in `/run/fake-hw/usb.log`. The responder is the tool directory's `umtprd`. While
   `/run/fake-hw/usb-busy` exists, a slot's release is busy.
 
 - **USB Debugging (parity-14).** While `persist.thimsy.usb.debug=1` the gadget also links
