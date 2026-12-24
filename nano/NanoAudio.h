@@ -99,6 +99,7 @@ public:
     size_t feedPcm(const int16_t* s, size_t nSamples);
     void seekFed(double sec);
     void endFed() { mEos.store(true); }          // the producer has no more: ended() once the ring is empty
+    void moreFed() { mEos.store(false); }        // it has some after all (another track goes on)
 
     void play();
     void pause();

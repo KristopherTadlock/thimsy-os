@@ -88,6 +88,11 @@ static bool vidFileIsAvi(const std::string& path) {
     size_t dot = l.rfind('.');
     return dot != std::string::npos && l.substr(dot) == ".avi";
 }
+// The time the picture follows: the sound's while it plays, else below zero. Sound that is over is no clock:
+// it can end minutes before the picture, which then goes by itself.
+static double vidSoundClock(NanoAudioPlayer& a) {
+    return a.isPlaying() && a.clockArmed() && !a.ended() ? a.position() : -1.0;
+}
 // Friendly audio-track label from an ISO-639 language code (the .ts carries no track name).
 static std::string vidLangName(const std::string& code, size_t idx) {
     static const struct { const char* c; const char* n; } M[] = {
@@ -2513,7 +2518,7 @@ bool NanoMenu::vidOpenTitleRun() {
         std::vector<uint8_t> csd;
         if (mVidAviDemux.videoCsd(csd) && !csd.empty())
             AMediaFormat_setBuffer(fmt, "csd-0", csd.data(), csd.size());
-        bool fedOk = mVideoTest->openAsyncRunFed(mime, vw, vh, fmt, /*filmTime=*/true);   // takes fmt over
+        bool fedOk = mVideoTest->openAsyncRunFed(mime, vw, vh, fmt, mVidAviDemux.durationSec());   // takes fmt over
         if (mVidOpenCancelReq) { mVidAviDemux.close(); return false; }
         if (!fedOk) {
             mVidAviDemux.close();
@@ -2548,7 +2553,7 @@ bool NanoMenu::vidOpenTitleRun() {
             // re-sync after a seek). Gated on isPlaying so scan/seek/pause fall back to wall-clock.
             if (audioOn) {
                 NanoAudioPlayer* a = &mVidAudio;
-                mVideoTest->setClockFn([a]{ return (a->isPlaying() && a->clockArmed()) ? a->position() : -1.0; });
+                mVideoTest->setClockFn([a]{ return vidSoundClock(*a); });
             }
         }
     }
@@ -2559,7 +2564,7 @@ bool NanoMenu::vidOpenTitleRun() {
         // the audio clock). Gated on isPlaying so scan/seek/pause fall back to wall-clock pacing.
         if (mVidHasAudio && mVideoTest) {
             NanoAudioPlayer* a = &mVidAudio;
-            mVideoTest->setClockFn([a]{ return (a->isPlaying() && a->clockArmed()) ? a->position() : -1.0; });
+            mVideoTest->setClockFn([a]{ return vidSoundClock(*a); });
         }
     }
     if (mVidOpenCancelReq) return false;   // cancel after audio open
@@ -3919,15 +3924,16 @@ void NanoMenu::videoTick() {
     // and the picture "rushes" to reconcile. Instead, once the audio is genuinely playing but has fallen
     // >3s behind the picture, pull the AUDIO forward to the picture (a forward read from its just-landed
     // position is far cheaper than the original cold scan) so they realign without the picture speeding up.
-    // Cooldown so it never tight-loops; only for the separate-extractor (mp4/mkv) path.
+    // Cooldown so it never tight-loops; only for sound with an extractor of its own (mp4/mkv, and an .avi whose
+    // sound the demuxer does not decode), and not once it has ended.
     if (mVidPlaying && mVidRate == 1.0 && !mVidStopped && mVidHasAudio && mVidAudioStarted
-        && !mVidTsMode && !mVidAviMode && mVidChapPreState == 0
+        && !mVidTsMode && (!mVidAviMode || mVidAviDemux.audioTrackCount() == 0) && mVidChapPreState == 0
         && mVidAudSwitchDone.load(std::memory_order_acquire)) {
         double vp = mVideoTest->position();
         double ap = mVidAudio.position();
-        if (mVidAudio.isPlaying() && ap > 0.5 && (vp - ap) > 3.0 && (mEffectTime - mVidAudioResyncT) > 6.0f) {
+        if (mVidAudio.isPlaying() && !mVidAudio.ended() && ap > 0.5 && (vp - ap) > 3.0 && (mEffectTime - mVidAudioResyncT) > 6.0f) {
             mVidAudioResyncT = mEffectTime;
-            vidAudioSeek(vp);   // realign audio up to the picture (async; the seek grace holds the picture)
+            mVidAudio.seek(vp);   // realign audio up to the picture, which stays (async; the seek grace holds the picture)
         }
     }
 

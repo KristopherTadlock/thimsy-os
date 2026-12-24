@@ -210,13 +210,52 @@ TEST(NanoVideoPace, PicturesThatStartAfterTheSound) {
     EXPECT_EQ(p.next(2.12, 2 * kSecNs, PicturePace::kRuns, false), PicturePace::kWildAhead);
 }
 
-// A paused seek into a still scene shows the picture after it; playing on waits for its time.
+// A paused seek into a still scene shows its own picture; playing on waits for the one after it.
 TEST(NanoVideoPace, APausedSeekIntoAStillScene) {
     PicturePace p(true);
     p.seek(10.0);
-    p.passed(9.97);
-    p.passed(13.0);
-    EXPECT_EQ(p.next(13.04, 3040 * kMs, PicturePace::kRuns, false), PicturePace::kWait);
+    p.passed(9.978);
+    p.passed(10.0);
+    EXPECT_EQ(p.next(13.0, 3 * kSecNs, PicturePace::kRuns, false), PicturePace::kWait);
+    EXPECT_TRUE(p.still(3 * kSecNs));
+}
+
+// Ten seconds of a still scene from 0:10 on: the picture after it is read when the sound is at 0:17.
+TEST(NanoVideoPace, TheFilmGoesOnWhileAStillScenesNextPictureIsNotThere) {
+    PicturePace p(true);
+    p.next(10.0, 0, PicturePace::kRuns, false);
+    EXPECT_EQ(p.between(10.0, 10.2, 60.0), 10.0);            // the next picture may only be a little late
+    EXPECT_EQ(p.between(10.0, 10.3, 60.0), 10.3);
+    EXPECT_EQ(p.between(16.0, 17.0, 60.0), 17.0);
+    EXPECT_EQ(p.between(17.0, 16.9, 60.0), 17.0);            // never back
+    EXPECT_EQ(p.between(17.0, -1.0, 60.0), 17.0);            // no clock
+    EXPECT_EQ(p.between(59.0, 61.0, 60.0), 60.0);            // the sound is longer than the film
+    EXPECT_EQ(p.next(20.0, 3 * kSecNs, PicturePace::kRuns, false), PicturePace::kWait);
+}
+
+TEST(NanoVideoPace, AfterASeekTheOldClockDoesNotMoveTheFilm) {
+    PicturePace p(true);
+    p.next(100.0, 0, PicturePace::kRuns, false);
+    p.seek(12.0);
+    EXPECT_EQ(p.between(12.0, 100.5, 200.0), 12.0);          // the sound is not at the new place yet
+    p.next(12.0, 0, PicturePace::kNoClock, true);
+    EXPECT_EQ(p.between(12.0, 15.0, 200.0), 15.0);
+    PicturePace broadcast(false);
+    broadcast.next(100.0, 0, PicturePace::kRuns, false);
+    EXPECT_EQ(broadcast.between(100.0, 103.0, 200.0), 100.0);
+}
+
+// The sound ended a minute before the picture. Its clock stands: followed, it would count as stalled and the
+// rest would be shown as fast as it decodes. No clock at all is what lets each picture have its time.
+TEST(NanoVideoPace, AfterTheSoundsEndThePicturesKeepTheirTime) {
+    SoundClock c;
+    c.stalled(60.0, 0);
+    EXPECT_TRUE(c.stalled(60.0, 1100 * kMs));
+    PicturePace p(true);
+    p.seek(60.0);
+    for (int n = 1; n <= 50; n++)
+        EXPECT_EQ(p.next(60.0 + n * 0.04, 40 * kMs, PicturePace::kNoClock, false), PicturePace::kWait);
+    EXPECT_EQ(p.next(70.0, 8 * kSecNs, PicturePace::kNoClock, false), PicturePace::kWait);   // a still scene
 }
 
 // The sound ran dry in the gap: the picture must go on, or the thread that feeds both never does.

@@ -431,10 +431,75 @@ TEST_F(NanoAviFileTest, ASeekHasAPlaceForTheSoundToo) {
     at = avi.seekPlace(100.0, 0);                                 // past the end: the last picture
     EXPECT_EQ(at.video, 45);
     EXPECT_EQ(at.lead, 39);
+    EXPECT_TRUE(at.held);
     EXPECT_EQ(at.audio, 77);
 
     EXPECT_EQ(avi.audioPlace(0, 3.2, 70), 77);                    // another track, from where the reading is
     EXPECT_EQ(avi.audioPlace(1, 3.2, 0), -1);
+    EXPECT_EQ(avi.audioLast(0), 77);                              // after it the sound is over
+    EXPECT_EQ(avi.audioLast(1), -1);
+}
+
+// Pictures 0 to 3, sixteen that were dropped, and a cut: a key picture at 0.80 s.
+TEST_F(NanoAviFileTest, ASeekIntoAStillSceneShowsItsPicture) {
+    Movi m;
+    for (int n = 0; n < 4; n++) m.add("00dc", n == 0 ? key() : delta(), n == 0);
+    for (int n = 0; n < 16; n++) m.add("00dc", {});
+    m.add("00dc", key(), true);
+    m.add("00dc", delta());
+    for (int n = 0; n < 5; n++) m.add("00dc", {});
+    ASSERT_TRUE(open(film({picture25()}, m)));
+    ASSERT_EQ(tracks(), "vvvvvv");
+    EXPECT_NEAR(avi.sample(4).ptsSec, 0.80, 1e-9);
+    NanoAviFile::Place at = avi.seekPlace(0.24, -1);              // the one at 0.12 s is on screen
+    EXPECT_EQ(at.video, 0);
+    EXPECT_EQ(at.lead, 3);
+    EXPECT_TRUE(at.held);
+    at = avi.seekPlace(0.80, -1);                                 // the cut itself
+    EXPECT_EQ(at.video, 4);
+    EXPECT_EQ(at.lead, 0);
+    EXPECT_FALSE(at.held);
+    at = avi.seekPlace(0.76, -1);                                 // so near that it may as well be the next one
+    EXPECT_EQ(at.video, 4);
+    EXPECT_FALSE(at.held);
+    at = avi.seekPlace(1.0, -1);                                  // in what was dropped at the end
+    EXPECT_EQ(at.video, 4);
+    EXPECT_EQ(at.lead, 1);
+    EXPECT_TRUE(at.held);
+}
+
+TEST_F(NanoAviFileTest, BeforeAFilmThatStartsLateThereIsNoPictureToHold) {
+    Movi m;
+    for (int n = 0; n < 50; n++) m.add("00dc", {});
+    m.add("00dc", key(), true);
+    m.add("00dc", delta());
+    ASSERT_TRUE(open(film({picture25()}, m)));
+    const NanoAviFile::Place at = avi.seekPlace(0.5, -1);
+    EXPECT_EQ(at.video, 0);
+    EXPECT_EQ(at.lead, 0);
+    EXPECT_FALSE(at.held);
+}
+
+// Two tracks in chunks of half a second. The first one's decoder still held the chunk from 1.0 s when the other
+// was chosen, so the sink has the sound up to 1.0 s only, and the reading is past the chunks from there.
+TEST_F(NanoAviFileTest, AnotherSoundTrackGoesOnWhereTheSinkIs) {
+    Movi m;
+    for (int n = 0; n < 4; n++) {
+        m.add("01wb", Bytes(8000, 1), true);
+        m.add("02wb", Bytes(8000, 2), true);
+        m.add("00dc", key(), true);
+    }
+    ASSERT_TRUE(open(film({picture({1, 2, 0, 0}), mp3(), mp3()}, m)));
+    ASSERT_EQ(tracks(), "01v01v01v01v");
+    NanoAviFile::SoundStart s = avi.soundStart(1, 1.0, 9);        // its next chunk is the one from 1.5 s
+    EXPECT_EQ(s.first, 10);
+    EXPECT_EQ(s.skipFrames, 0);
+    EXPECT_NEAR(s.silenceSec, 0.5, 1e-9);                         // left out, it would be 0.5 s early for good
+    s = avi.soundStart(1, 1.2, 7);                                // the chunk with the place in it is still to come
+    EXPECT_EQ(s.first, 7);
+    EXPECT_EQ(s.skipFrames, 8820);
+    EXPECT_NEAR(s.silenceSec, 0.0, 1e-9);
+    EXPECT_EQ(avi.soundStart(1, 1.9, 11).first, -1);              // nothing left of it
 }
 
 // ---- time ----

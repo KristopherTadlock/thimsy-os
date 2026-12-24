@@ -138,6 +138,7 @@ private:
 class PicturePace {
 public:
     static constexpr double kJumpSec = 0.5;                  // from one picture to the next
+    static constexpr double kQuietSec = 0.25;                // shorter than the player's wait for its buffering sign
     static constexpr int64_t kLateNs = kSecNs / 2;
     static constexpr int64_t kLongestWaitNs = 3 * kSecNs / 2;   // the decoder's few pictures are far less
 
@@ -148,7 +149,7 @@ public:
 
     // The next picture is the one for SEC.
     void seek(double sec) {
-        if (filmTime_) { last_ = sec; gapSec_ = 0.0; }
+        if (filmTime_) { last_ = sec; gapSec_ = 0.0; shown_ = false; }
     }
     // A picture on the way of a paused seek, or its last one.
     void passed(double pts) { step(pts); }
@@ -168,18 +169,27 @@ public:
     }
     // A wait this long is a still scene: the film goes on in it, and it can be paused.
     bool still(int64_t waitNs) const { return filmTime_ && waitNs > (int64_t)(kJumpSec * 1e9); }
+    // The film's place while the next picture is not even there: one thread reads sound and pictures in turn,
+    // and in a still scene it stops with its seconds of sound full. POS: the place so far. CLOCK: the sound's,
+    // below zero without one; until a picture came after a seek it can still be at the old place.
+    double between(double pos, double clock, double endSec) const {
+        if (!filmTime_ || !shown_ || clock < last_ + kQuietSec) return pos;
+        return std::max(pos, std::min(clock, endSec));
+    }
     double last() const { return last_; }   // the last picture's time; below zero: none yet
 
 private:
     double step(double pts) {
         const double by = last_ < 0.0 ? 0.0 : pts - last_;
         last_ = pts;
+        shown_ = true;
         if (filmTime_ && by > kJumpSec) gapSec_ = by;
         return by;
     }
 
     bool filmTime_;
     double last_;
+    bool shown_ = false;    // a picture came since the start or the last seek
     double gapSec_ = 0.0;   // left out before a picture, and not waited out yet
 };
 

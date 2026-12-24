@@ -375,11 +375,11 @@ bool NanoVideo::openAsyncRunUrl(const std::string& url) {
 // BEFORE returning so a fed->normal fallback (resetForReopen + openAsyncRun on the same
 // object) starts from a clean state. Spawns the decode worker only on full success.
 bool NanoVideo::openAsyncRunFed(const std::string& mime, int width, int height, AMediaFormat* srcFmt,
-                                bool filmTime) {
+                                double filmSec) {
     if (mCodec || mEx || mFed) resetForReopen();
     if (mFedFmt) AMediaFormat_delete(mFedFmt);
     mFedFmt = srcFmt;
-    mFed = true; mFedMime = mime; mFilmTime = filmTime;
+    mFed = true; mFedMime = mime; mFilmSec = filmSec;
     // MPEG-2 .ts presents video behind audio: the HW MPEG-2 decode pipeline + GLConsumer latch + DRM
     // scanout land the picture later than the AAudio HAL renders the (already-consumed) audio the master
     // clock counts, a constant offset that 480i29.97 on a 60Hz panel makes visible. Pull the picture
@@ -562,7 +562,7 @@ void NanoVideo::decodeLoop() {
     nanovideo::RebuildBudget budget;         // how often it may be built again
     int inFail = 0;                  // consecutive loops with NO progress at EITHER stage (never-primed wedge)
     int64_t firstFeedNs = monoNs();  // (re)start wall time; bounds the never-primed recovery
-    nanovideo::PicturePace pace(mFed && mFilmTime);   // tells genuine stream PTS jumps from ahead-of-audio
+    nanovideo::PicturePace pace(mFed && mFilmSec > 0.0);   // tells genuine stream PTS jumps from ahead-of-audio
     nanovideo::SoundClock soundClock;    // audio clock frozen OR crawling = the inline-audio worker is starved
     int64_t seekGraceUntilNs = 0;    // after a seek the audio ring drains + re-buffers (legitimately >250ms);
                                      // suppress the stall guard until then so it does not misread the re-buffer
@@ -663,12 +663,14 @@ void NanoVideo::decodeLoop() {
             seekGraceUntilNs = monoNs() + 6000000000LL;       // audio re-buffers after the seek (cue-less MKV audio seek is slow); hold the picture, do not race it
         }
 
+        bool dry = false;                // the film's demuxer had nothing for the decoder this round
         // Feed one input access unit (fed: from the demuxer queue; else: from the extractor).
         if (!sawInputEos && mCodec) {
             if (mFed) {
                 nanovideo::FedUnit au; bool have = mFedQ.pop(au, 3);
                 const bool eos = !have && mFedQ.eos();
                 stall.input(have || eos, monoNs());
+                dry = mFilmSec > 0.0 && !have && !eos;
                 if (have || eos) {
                     ssize_t inIdx = AMediaCodec_dequeueInputBuffer(mCodec, 2000);
                     if (inIdx >= 0) {
@@ -875,6 +877,11 @@ void NanoVideo::decodeLoop() {
         } else if (outIdx == AMEDIACODEC_INFO_TRY_AGAIN_LATER
                    || outIdx == AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED) {
             hardErr = 0; inFail = 0;   // benign: the dequeue timeout already paced us
+            if (dry && mPlaying.load() && !mFedQ.flushPending()) {
+                // A still scene, whose next picture is not read yet: the film goes on with the sound.
+                std::lock_guard<std::mutex> lk(mClockMx);
+                mPosSec = pace.between(mPosSec.load(), mClockFn ? mClockFn() : -1.0, mFilmSec);
+            }
         } else {
             // Hard codec error (e.g. the component went to a released/error state). Back off
             // so we never burn CPU hot-looping a dead codec, and park after ~1s of failures.

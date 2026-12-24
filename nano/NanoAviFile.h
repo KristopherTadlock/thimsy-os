@@ -26,6 +26,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -94,11 +95,21 @@ public:
     struct Place {
         int video = -1;              // the key picture to decode from; -1: no pictures
         int lead = 0;                // so many pictures from there on are only decoded for the one at `sec`
+        bool held = false;           // that one is from before `sec` and still on screen then: it gets the time `sec`
         int audio = -1;              // the piece of `track` with `sec` in it, else its first; -1: it has none
     };
-    Place seekPlace(double sec, int track);
+    // `cancel`: ends the look for a key picture early.
+    Place seekPlace(double sec, int track, const std::atomic<bool>* cancel = nullptr);
     // The last piece of `track` from sample `from` on that begins by `sec`, else the first one from there; -1.
     int audioPlace(int track, double sec, int from) const;
+    int audioLast(int track) const;  // the last piece of `track`; -1: it has none
+    // How the sound of `track` starts at `sec` when the reading is at sample `from`.
+    struct SoundStart {
+        int first = -1;              // the first piece to decode; -1: none is left
+        int64_t skipFrames = 0;      // of what it decodes to, from before `sec`
+        double silenceSec = 0.0;     // it begins so much later
+    };
+    SoundStart soundStart(int track, double sec, int from) const;
     // The time a lead-in picture is given, `left` of them to come, this one included: just before `sec`, a
     // millisecond apart, so that they pass as fast as they decode and a paused seek does not stop at one.
     static double leadPts(double sec, int left);

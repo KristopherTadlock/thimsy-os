@@ -63,7 +63,7 @@ private:
     void audioDecodeSample(const uint8_t* data, size_t len);   // one movi audio chunk -> PCM -> sink
     void audioFeedStereo(const int16_t* pcm, size_t nSamples, int chIn);  // up-mix mono, then feed
     void feedPcmBlocking(const int16_t* pcm, size_t nSamples); // feed with back-pressure
-    void audioBegin(double sec, int first);                    // the audio starts at sec, with sample `first`
+    void audioBegin(double sec, int from);                     // the audio starts at sec; `from`: see soundStart
     void audioSilence(double until);                           // up to its first chunk, when that is later
     void audioSwitch(int track, int next);                     // `next`: the sample the worker is at
     android::NanoAudioPlayer* mAudioSink = nullptr;
@@ -73,6 +73,10 @@ private:
     int mMp3Ch = 0;                      // MP3 output channels (from OUTPUT_FORMAT_CHANGED, else strf)
     int mTrack = 0;
     int mAudioFirst = -1;                // its first sample to feed; -1: none
+    int mAudioLast = -1;                 // its last one; after it the sink is told that the sound ended
+    bool mAudioEnded = false;            // it was told
+    double mFedAt = 0.0;                 // where the audio started,
+    int64_t mFedSamples = 0;             // and what the sink got since then (both channels, silence too)
     int64_t mSkipFrames = 0;             // decoded frames before the place the audio starts at
     double mSilenceAt = 0.0, mSilenceTo = 0.0;   // still to be filled with silence
 };

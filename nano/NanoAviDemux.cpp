@@ -79,6 +79,7 @@ void NanoAviDemux::feedPcmBlocking(const int16_t* pcm, size_t nSamples) {
     while (off < nSamples && !mStop.load() && mPendSeek.load() < 0.0) {
         size_t w = mAudioSink->feedPcm(pcm + off, nSamples - off);
         off += w;
+        mFedSamples += (int64_t) w;
         if (w != 0) { full = 0; continue; }
         usleep(2000);                      // ring full: let the AAudio callback drain
         // The ring is held until the first picture. A file with seconds of audio before the pictures
@@ -154,13 +155,14 @@ void NanoAviDemux::audioDecodeSample(const uint8_t* data, size_t len) {
     }
 }
 
-void NanoAviDemux::audioBegin(double sec, int first) {
-    mAudioFirst = first;
-    mSkipFrames = 0; mSilenceAt = mSilenceTo = 0.0;
-    if (first < 0) return;
-    const double at = sample(first).ptsSec;
-    if (at < sec) mSkipFrames = (int64_t) std::llround((sec - at) * audioFedRate());
-    else { mSilenceAt = sec; mSilenceTo = at; }
+void NanoAviDemux::audioBegin(double sec, int from) {
+    const SoundStart s = soundStart(mTrack, sec, from);
+    mAudioFirst = s.first;
+    mAudioLast = s.first < 0 ? -1 : audioLast(mTrack);
+    mAudioEnded = false;
+    mSkipFrames = s.skipFrames;
+    mSilenceAt = sec; mSilenceTo = sec + s.silenceSec;
+    mFedAt = sec; mFedSamples = 0;
 }
 
 void NanoAviDemux::audioSilence(double until) {
@@ -178,31 +180,34 @@ void NanoAviDemux::audioSilence(double until) {
 }
 
 // The new track goes on where the last one was fed to, so the picture is not touched; what the ring still
-// holds of the last one plays first.
+// holds of the last one plays first. Counted in what the sink got: the last track's decoder can still hold
+// its newest chunk, which goes with it, and the sound's clock counts the same way.
 void NanoAviDemux::audioSwitch(int track, int next) {
     if (!mAudioSink || track == mTrack) return;
-    const int from = std::max(next, mAudioFirst);
-    const int last = audioPlace(mTrack, 0.0, from);           // the last track's next chunk
-    int first = audioPlace(track, 0.0, next);
-    double sec = last >= 0 ? sample(last).ptsSec : first >= 0 ? sample(first).ptsSec : 0.0;
-    if (mSilenceAt < mSilenceTo) sec = mSilenceAt;
-    sec += (double) mSkipFrames / audioFedRate();
-    first = audioPlace(track, sec, next);
+    double sec = mFedAt + (double) (mFedSamples / 2) / audioFedRate();
+    if (mAudioSink->ended()) {                                // silent since then: from the picture on
+        if (mVideoSink) sec = std::max(sec, mVideoSink->position());
+        mAudioSink->seekFed(sec);
+    } else {
+        mAudioSink->moreFed();
+    }
     audioCloseDecoder();
     mTrack = track;
     audioOpenDecoder();
-    audioBegin(sec, first);
+    audioBegin(sec, next);
 }
 
 void NanoAviDemux::workerFunc(double startSec) {
     Place at;
     int i = 0, lead = 0;
+    bool held = false;
     double from = 0.0;
     // The picture starts at the key picture before `sec`, the audio at `sec` itself.
     auto go = [&](double sec) {
         from = sec;
-        at = seekPlace(sec, mAudioSink ? mTrack : -1);
+        at = seekPlace(sec, mAudioSink ? mTrack : -1, &mStop);
         lead = at.lead;
+        held = at.held;
         audioBegin(sec, at.audio);
         i = at.video < 0 ? 0 : at.audio < 0 ? at.video : std::min(at.video, at.audio);
     };
@@ -217,6 +222,8 @@ void NanoAviDemux::workerFunc(double startSec) {
             if (mVideoSink) mVideoSink->flushFed(sk);
             if (mAudioSink) { mAudioSink->seekFed(sk); mAc3Buf.clear(); if (mAc3) mAc3->reset(); if (mMp3Codec) AMediaCodec_flush(mMp3Codec); }
         }
+        // The sound can end long before the picture, which then goes by itself.
+        if (mAudioSink && !mAudioEnded && i > mAudioLast) { mAudioSink->endFed(); mAudioEnded = true; }
         if (i >= sampleCount()) {
             // The end: stay for a repeat or a seek back, as the .ts demuxer does.
             if (mVideoSink) mVideoSink->feedVideoEos();
@@ -226,9 +233,9 @@ void NanoAviDemux::workerFunc(double startSec) {
         const Sample& s = sample(i);
         if (s.track == kVideo) {
             if (i >= at.video) {
-                const double pts = lead > 0 ? leadPts(from, lead) : s.ptsSec;
-                if (lead > 0) lead--;
-                else audioSilence(pts);
+                const double pts = lead > 0 ? leadPts(from, lead) : held ? from : s.ptsSec;
+                if (lead > 0) { lead--; }
+                else { held = false; audioSilence(pts); }
                 if (readSample(i, buf) && !buf.empty()) {
                     // Blocks while the sink's bounded queue is full (back-pressure); false = teardown.
                     if (!mVideoSink->feedVideo(buf.data(), buf.size(), (int64_t)(pts * 1e6))) break;

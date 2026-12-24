@@ -34,6 +34,7 @@ constexpr int64_t kIndexPiece = 4096;          // index entries read at once
 constexpr double kMaxStartSec = 3600.0;        // a stream that starts later has a damaged header
 constexpr int kMaxKeyReads = 3000;             // pictures looked at for a key picture: two minutes of film
 constexpr double kShownEarly = 0.02;           // NanoVideo's paused seek shows a picture this much before the place
+constexpr double kStillSec = 0.5;              // a longer gap between two pictures is a still scene (PicturePace)
 
 inline uint16_t rd16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
 inline uint32_t rd32(const uint8_t* p) {
@@ -489,19 +490,41 @@ int NanoAviFile::audioPlace(int track, double sec, int from) const {
     return best;
 }
 
-NanoAviFile::Place NanoAviFile::seekPlace(double sec, int track) {
+int NanoAviFile::audioLast(int track) const {
+    int i = (int)mSamples.size() - 1;
+    while (i >= 0 && mSamples[i].track != track) i--;
+    return i;
+}
+
+NanoAviFile::SoundStart NanoAviFile::soundStart(int track, double sec, int from) const {
+    SoundStart s;
+    s.first = audioPlace(track, sec, from);
+    if (s.first < 0) return s;
+    const double at = mSamples[s.first].ptsSec;
+    if (at < sec) s.skipFrames = (int64_t)llround((sec - at) * audioFedRate());
+    else s.silenceSec = at - sec;
+    return s;
+}
+
+NanoAviFile::Place NanoAviFile::seekPlace(double sec, int track, const std::atomic<bool>* cancel) {
     Place at;
-    for (int i = 0; i < (int)mSamples.size(); i++) {
+    int before = -1;                                                   // the last picture that comes too early
+    for (int i = 0; i < (int)mSamples.size() && at.video < 0; i++) {
         if (mSamples[i].track != kVideo) continue;
-        at.video = i;                                                  // past the end: the last picture
-        if (mSamples[i].ptsSec >= sec - kShownEarly) break;
+        if (mSamples[i].ptsSec >= sec - kShownEarly) at.video = i;
+        else before = i;
+    }
+    // In a still scene, and past the last picture, the one on screen is the one before.
+    if (before >= 0 && (at.video < 0 || mSamples[at.video].ptsSec > sec + kStillSec)) {
+        at.video = before;
+        at.held = true;
     }
     int lead = 0, reads = 0;
     for (int i = at.video; i >= 0; i--) {
         Sample& s = mSamples[i];
         if (s.track != kVideo) continue;
         if (s.key == kKeyUnknown) {
-            if (++reads > kMaxKeyReads) break;                         // then from the picture itself
+            if (++reads > kMaxKeyReads || (cancel && cancel->load())) break;   // from the picture itself
             s.key = startsWithKey(s) ? kKeyYes : kKeyNo;
         }
         if (s.key == kKeyYes) {
