@@ -143,6 +143,13 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Media Folders (R-221).** Hide "Search for Media Servers" in Photo on an older build, then update: the row stays hidden, and Home
+  Categories lists "Media Folders" as Hidden. Open Media Folders in Photo, Music and Video: each shows its own list; add and remove a folder,
+  one on a share. PS3, DSi and Minima looks in German and Greek: title and description are not cut.
+- [ ] **A card with a wrong partition table (R-220).** Linux, a card with an old GPT under an MBR image: put in at the home: one banner says why
+  nothing shows. In at boot: once, on the home. Restart thimsy-session: no repeat; out and in: again. During a game: note what shows. Put in
+  just as a game starts and pulled before it ends: no banner at the home. A normal card, a Ventoy stick, a Linux installer stick written with
+  dd, and an empty reader: no banner. German and Japanese at 640x480: two lines, not cut.
 - [ ] **PortMaster (R-218).** Linux: delete `/roms/ports/PortMaster/PortMaster.sh` and open PortMaster: it opens, and installed ports still
   start. Fill the storage that holds `/storage/ports` and start an installed port: it starts. Accept PortMaster's own update, close it and
   open it again: it is still the updated version.
