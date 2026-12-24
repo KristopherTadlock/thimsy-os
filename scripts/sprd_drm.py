@@ -162,7 +162,8 @@ variant takes explicit arguments.
 EDID1440 (on since the build 44 test; THIMSY_DP_EDID1440=0, build.sh
 EDID_1440=0, turns it off) keeps the EDID's own 2560x1440 instead of the
 table's; off, the module is TABLE1440_SHA256's (2afb8274..., build 43's timing).
-It has not run on a Cube.
+The EDID's timing was not stable on the owner's Cube with the KTC H27S17
+(2026-12-16; TODO.md, "1440p timing").
 REFRESH (off by default; THIMSY_DP_REFRESH=1, build.sh REFRESH_MODES=1) adds CEA
 1080p50 and 1080p100 for a monitor whose EDID lists them: a test module
 (REFRESH_SHA256) that has not run on a Cube (refresh_matching_plan.md phase 2).
@@ -1311,7 +1312,9 @@ REFRESH_WORDS = [
 # drops it when the trained link can't carry it, as it drops the table's 297 MHz timing. The first
 # such mode on the connector's list wins: the EDID's detailed timings come first, its preferred one
 # before the rest. A clock that doesn't divide 297 MHz (241.5 MHz: p = 120.75 MHz, pixel PLL
-# 2173.5 MHz) has never run in bypass. Outside bypass 2173.5 MHz gave no signal in test 41, but
+# 2173.5 MHz) was not stable in bypass on the owner's Cube with the KTC H27S17 (2026-12-16: no vsync
+# 10 s after the switch; OWNER_DECISIONS_45.md dock53-2; TODO.md, "1440p timing"), where the table's
+# 297 MHz timing had been (test 42). Outside bypass 2173.5 MHz gave no signal in test 41, but
 # only at 2560 wide in normal mode, which failed at 297 MHz too (finding 4); 2493 MHz was never set
 # (dp_dock_findings.md R-01). No rate but 2673 MHz has given a picture. 3440x1440 is not added: it
 # needs about 320 MHz, and 3440 is a width bypass has never run.
@@ -1339,7 +1342,7 @@ REFRESH_WORDS = [
 # rate (EDID1440_MARK checks the bit, the size and the clock, not the rate or the flags).
 # That is tolerable: it is a 2560x1440 the Cube may drive, and the pick marks only the first mode
 # it finds. A field the core does not check (private_flags) would be cleaner, but its struct
-# offset is not verified, so USERDEF it is. Not run on a device yet.
+# offset is not verified, so USERDEF it is.
 #
 # Caves: dpu_flip.1514 (0x20c60-0x20d1b, around its relocation at 0x20cb4, which stays and is
 # jumped over) and dpu_dpi_init.1513 (0x20b74-0x20bb3, between its readl alternative at 0x20b70 and

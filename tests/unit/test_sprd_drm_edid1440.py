@@ -1,8 +1,9 @@
 """sprd_drm.py's EDID1440 switch (owner, 2026-12-01; display_modes_plan.md section 10): one 2560x1440
 mode, the EDID's own 2560x1440 at 59 to 61 Hz when it lists one the 1440p bypass path can drive (at most
 297 MHz, sync polarity flags only, even horizontal timings), else the table's 2560x1440 at 59.93 Hz as
-before. On by default for the build 44 test; EDID1440 = False or build.sh EDID_1440=0 gives build 43's
-module (TABLE1440_SHA256). Not run on a Cube yet.
+before. On by default since build 44; EDID1440 = False or build.sh EDID_1440=0 gives the table's timing
+(TABLE1440_SHA256). These tests cover which mode the monitor gets, not whether the Cube can show it: the
+H27S17's 241.5 MHz mode was not stable on the owner's Cube (2026-12-16; TODO.md, "1440p timing").
 
 The code runs here on test_sprd_drm_refresh.py's model of the connector, fed with every mode DRM lists for
 the Dell AW3423DW's and the KTC H27S17's EDIDs (detailed timings with their real porches and sync flags).
@@ -101,15 +102,16 @@ def listed(edid):
 
 def get_modes(out, modes, y420=True, bit=MARK_BIT):
     """GET_MODES of OUT from its hook on a connector whose EDID gave MODES (full timings; None: no EDID).
-    Gives the records it added (hdisplay, vdisplay, vrefresh), the EDID's modes it marked (their timing
-    and vrefresh), and the machine."""
+    The first mode is the EDID's preferred one, as DRM marks the first detailed timing of all three
+    monitors here (the H27S17's is its 2560x1440). Gives the records it added (hdisplay, vdisplay,
+    vrefresh), the EDID's modes it marked (their timing and vrefresh), and the machine."""
     m = rt.Machine(out, y420)
     before = []
     for timing in modes or []:
         a = m.new_mode()
         for off, value in zip(range(56, 104, 4), timing):
             m.store(a + off, 4, value)
-        m.store(a + 52, 4, 0x40)                       # DRM_MODE_TYPE_DRIVER
+        m.store(a + 52, 4, 0x40 if before else 0x48)   # DRM_MODE_TYPE_DRIVER, the first PREFERRED too
         m.add_tail(a)
         before.append(a)
     hook = 0x8c7c if modes is not None else 0x8ca0
@@ -121,7 +123,7 @@ def get_modes(out, modes, y420=True, bit=MARK_BIT):
     added = m.listed()[len(before):]
     assert regs["x19"] & 0xffffffff == len(before) + len(added)
     for a in before:                                   # only the mark bit of the type and vrefresh change
-        assert m.load(a + 52, 4) & ~bit == 0x40
+        assert m.load(a + 52, 4) & ~bit == (0x48 if a == before[0] else 0x40)
     marked = [(m.timing(a), m.load(a + 180, 4)) for a in before if m.load(a + 52, 4) & bit]
     return [(m.load(a + 60, 4), m.load(a + 80, 4), m.load(a + 180, 4)) for a in added], marked, m
 
@@ -240,10 +242,13 @@ class Edid1440(util.TestCase):
         added, marked, _ = get_modes(on, dell)
         self.assertEqual(added, [(1280, 720, 60), (1920, 1080, 60), (1920, 1080, 120)])
         self.assertEqual(marked, [(CVT_RB_1440, 60)])
-        added, marked, _ = get_modes(on, h27)
+        added, marked, m = get_modes(on, h27)
         self.assertEqual(added, [(1280, 720, 60), (1920, 1080, 60), (1920, 1080, 120), (3840, 2160, 30),
                                  (3840, 2160, 60)])
         self.assertEqual(marked, [(CVT_RB_1440, 60)])
+        # The H27S17's is its preferred mode: marked as well, and only 1080p60 is preferred in the end
+        # (kept, below: type 0x60).
+        self.assertEqual((h27[0], m.load(m.listed()[0] + 52, 4)), (CVT_RB_1440, 0x68))
         for edid in (dell, h27, tv, None):
             base, _, _ = get_modes(off, edid)
             got, marked, _ = get_modes(on, edid)
