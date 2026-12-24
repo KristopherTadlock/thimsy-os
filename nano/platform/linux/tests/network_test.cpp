@@ -723,6 +723,16 @@ class BtLinkTest : public NetworkTest {
             return r;
         };
     }
+    // From fromMs on nothing answers bluetoothctl: every run takes its whole time and says nothing.
+    void silentFrom(int fromMs) {
+        const auto answered = o.run;
+        o.run = [this, answered, fromMs](const std::vector<std::string>& argv, int timeoutMs) {
+            const RunResult r = answered(argv, timeoutMs);
+            if (ms() < fromMs) return r;
+            now += timeoutMs;
+            return RunResult{128 + 9, true, ""};
+        };
+    }
     int ms() const { return (int)(now - 1000); }
     const std::string mac = "11:22:33:44:55:66";
     std::function<bool()> up = [] { return false; };
@@ -804,14 +814,68 @@ TEST_F(BtLinkTest, ARefusedConnectIsToldAtOnce) {
     connectTakes = 0;
     for (const RunResult& r :
          {out("Device 11:22:33:44:55:66 not available\n", 1), out("No default controller available\n", 1),
-          out("Failed to connect: org.bluez.Error.NotReady br-connection-adapter-not-powered\n", 1), out("", 127),
-          RunResult{128 + 9, true, "Waiting to connect to bluetoothd...\n"}}) {
+          out("Failed to connect: org.bluez.Error.NotReady br-connection-adapter-not-powered\n", 1), out("", 127)}) {
         SCOPED_TRACE(r.out);
         now = 1000;
         bt["connect " + mac] = r;
         EXPECT_FALSE(make()->btWizConnect(mac));
         EXPECT_EQ(ms(), 0);
     }
+}
+
+// Bluetooth switched off: its daemons do not run, and nothing is asked.
+TEST_F(BtLinkTest, WithBluetoothOffBothAreToldAtOnce) {
+    props["persist.thimsy.bluetooth.enabled"] = "0";
+    auto n = make();
+    EXPECT_FALSE(n->btWizConnect(mac));
+    EXPECT_FALSE(n->btWizDisconnect(mac));
+    EXPECT_EQ(ms(), 0);
+    EXPECT_TRUE(runs.empty());
+}
+
+// The switch is on and bluetoothd is not there (it crashed): bluetoothctl waits for it without a word until
+// it is ended. Two looks of 3 s tell, not the whole wait; and the next press is answered at once.
+TEST_F(BtLinkTest, ABluetoothdThatIsGoneIsToldAfterTwoLooks) {
+    silentFrom(0);
+    for (const bool connect : {true, false}) {
+        SCOPED_TRACE(connect ? "connect" : "disconnect");
+        now = 1000;
+        runs.clear();
+        auto n = make();
+        const auto press = [&] { return connect ? n->btWizConnect(mac) : n->btWizDisconnect(mac); };
+        EXPECT_FALSE(press());
+        EXPECT_EQ(ms(), 6000);
+        EXPECT_EQ(runs, (std::vector<std::string>{"info " + mac, "info " + mac}));
+        EXPECT_FALSE(press());
+        EXPECT_EQ(ms(), 6000);
+        EXPECT_EQ(runs.size(), 2u);
+    }
+}
+
+TEST_F(BtLinkTest, ABluetoothdThatEndsDuringTheWaitEndsIt) {
+    bt["connect " + mac] = out(kFailed, 1);
+    silentFrom(5000);
+    EXPECT_FALSE(make()->btWizConnect(mac));
+    EXPECT_GE(ms(), 5000 + 2 * 3000);
+    EXPECT_LE(ms(), 5000 + 2 * 3000 + 3 * 500);
+}
+
+// One look that is late while BlueZ is busy ends nothing, before the attempt or during it.
+TEST_F(BtLinkTest, OneLateLookEndsNothing) {
+    bt["connect " + mac] = out(kConnected);
+    up = [this] { return connectAt >= 0; };
+    int looks = 0;
+    const auto answered = o.run;
+    o.run = [&](const std::vector<std::string>& argv, int timeoutMs) {
+        const RunResult r = answered(argv, timeoutMs);
+        if (argv.size() < 2 || argv[1] != "info") return r;
+        looks++;
+        if (looks != 1 && looks != 4) return r;   // the first look, and one between two that show the link
+        now += timeoutMs;
+        return RunResult{128 + 9, true, ""};
+    };
+    EXPECT_TRUE(make()->btWizConnect(mac));
+    EXPECT_EQ(looks, 7);   // late, answered; then up, late, up, up, up
 }
 
 // The list is read right after: it must not still say connected.
@@ -929,12 +993,28 @@ TEST_F(NetworkTest, AnAbandonedScanEndsNoOther) {
 }
 
 TEST_F(NetworkTest, BluetoothdNotAnsweringBacksOff) {
-    btDefault = RunResult{128 + 9, true, "Waiting to connect to bluetoothd...\n"};
+    btDefault = RunResult{128 + 9, true, ""};   // what BlueZ 5.86's bluetoothctl says then: nothing
     auto n = make();
     EXPECT_FALSE(n->btRadioOn());
     EXPECT_FALSE(n->btRadioOn());
     EXPECT_TRUE(n->btListState().devices.empty());
-    EXPECT_EQ(runs.size(), 1u);
+    EXPECT_FALSE(n->btRadioOn());
+    EXPECT_EQ(runs.size(), 2u);   // two silent runs, then none for 30 s
+    now += 30000;
+    EXPECT_FALSE(n->btRadioOn());
+    EXPECT_EQ(runs.size(), 3u);
+}
+
+// A run that was late once, between runs that were answered, stops nothing.
+TEST_F(NetworkTest, OneSilentRunDoesNotBackOff) {
+    auto n = make();
+    for (int i = 0; i < 3; i++) {
+        bt["show"] = RunResult{128 + 9, true, ""};
+        EXPECT_FALSE(n->btRadioOn());
+        bt["show"] = out("Controller 00:1A:7D:DA:71:13 (public)\n\tPowered: yes\n");
+        EXPECT_TRUE(n->btRadioOn());
+    }
+    EXPECT_EQ(ran("show"), 6);
 }
 
 // w5-linux-3: with Bluetooth off (the default, and a device without it) D35bluetooth runs neither the
@@ -1013,17 +1093,18 @@ TEST_F(NetworkTest, SetBtRadioIsTheWholeSwitch) {
 
 // The switch ends the back-off of a bluetoothd that did not answer: it was just started.
 TEST_F(NetworkTest, SetBtRadioEndsTheBackOff) {
-    btDefault = RunResult{128 + 9, true, "Waiting to connect to bluetoothd...\n"};
+    btDefault = RunResult{128 + 9, true, ""};
     auto n = make();
     EXPECT_FALSE(n->btRadioOn());
-    EXPECT_EQ(ran("show"), 1);
     EXPECT_FALSE(n->btRadioOn());
-    EXPECT_EQ(ran("show"), 1);   // backing off
+    EXPECT_EQ(ran("show"), 2);
+    EXPECT_FALSE(n->btRadioOn());
+    EXPECT_EQ(ran("show"), 2);   // backing off
     btDefault = RunResult{0, false, ""};
     bt["show"] = out("Controller 00:1A:7D:DA:71:13 (public)\n\tPowered: yes\n");
     n->setBtRadio(true);
     EXPECT_TRUE(n->btRadioOn());
-    EXPECT_EQ(ran("show"), 2);
+    EXPECT_EQ(ran("show"), 3);
 }
 
 // w5-linux-9: BlueZ drops an unpaired device it found TemporaryTimeout (30 s) after it last saw it; a

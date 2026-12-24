@@ -68,9 +68,10 @@
 // setBluetoothEnabled is, so the PS3 wizard starts and stops the daemons too. Bluetooth reads as off
 // without running bluetoothctl unless the daemons are meant to run: ro.thimsy.device.bluetooth is
 // true, persist.thimsy.bluetooth.enabled is 1 and the system bus's socket is there (D35bluetooth
-// starts neither otherwise, and the net poll asks every few seconds). When bluetoothctl is missing
-// or does not answer (no bluetoothd), Bluetooth reads as unknown and bluetoothctl is not run again
-// for 30 s, or until the switch is used.
+// starts neither otherwise, and the net poll asks every few seconds). When bluetoothctl is missing,
+// or two runs in a row are ended without a word (no bluetoothd: run with a command it says nothing
+// while it waits for one), Bluetooth reads as unknown and bluetoothctl is not run again for 30 s, or
+// until the switch is used.
 //
 // Every call runs on the caller's thread and is bounded: each control request by wpaReplyMs, each
 // bluetoothctl by its own deadline (a few seconds; a scan its length plus 5 s; a pairing 60 s), and
