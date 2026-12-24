@@ -1,8 +1,9 @@
 """linux/tools/fit.py: the golden .its per device, the header, the read-back (D.4).
 
-When mkimage and dtc are on PATH, a FIT is also built and read back; here
-(Windows, and WSL without u-boot-tools) that test skips. The read-back is
-still covered by FITs this file assembles itself with a small FDT writer.
+When mkimage, dtc and zstd are on PATH (GitHub's host tests), a FIT is also
+built and read back; elsewhere those tests skip. The read-back is still covered
+by FITs this file assembles itself with a small FDT writer, and by a stand-in
+for zstd (fake_unpack).
 """
 from __future__ import annotations
 
@@ -12,9 +13,11 @@ import json
 import os
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from contextlib import redirect_stderr, redirect_stdout
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -75,15 +78,48 @@ def fdt(root):
 
 
 DTB = fdt(("", [("compatible", s("anbernic,rg-arc-d"))], []))
-KERNEL = ZSTD + bytes((0xA0,)) + struct.pack("<I", 40 * 1024 * 1024) + b"kernel" * 50
+FAM = fit.FAMILIES["rk3566"]
+MIB = 1024 * 1024
 
 
-def fake_fit(*, compression="zstd", hash_node=False, bootargs="init=/init ro",
-             kernel=KERNEL, dtb=DTB, external=False, board=None):
+def arm64_image(image_size=30 * MIB, length=4096):
+    """An arm64 Image: image_size (with BSS) at 16, the magic at 56."""
+    head = bytearray(64)
+    head[16:24] = struct.pack("<Q", image_size)
+    head[56:60] = b"ARMd"
+    return bytes(head) + (b"kernel" * (length // 6 + 1))[:length - 64]
+
+
+KERNEL = ZSTD + arm64_image()
+
+
+def fake_unpack(data, _zstd):
+    """Stands in for fit.unpack_zstd: here a "zstd frame" is the magic and the data as it is."""
+    if not data.startswith(ZSTD):
+        raise fit.FitError("zstd cannot unpack it: unsupported format")
+    return data[4:]
+
+
+class FakeZstd(unittest.TestCase):
+    """No zstd needed: the FITs carry fake_unpack's frames."""
+
+    def setUp(self):
+        for name, new in (("unpack_zstd", fake_unpack), ("need_zstd", lambda override=None: "zstd")):
+            p = mock.patch.object(fit, name, new)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def problems(self, **kw):
+        return fit.verify_fit(fake_fit(**kw), FAM, "zstd")["problems"]
+
+
+def fake_fit(*, compression="zstd", hash_node=False, bootargs=FAM["bootargs"],
+             kernel=KERNEL, dtb=DTB, external=False, board=None, load=0x02000000,
+             entry=0x02000000, arch="arm64", fdt_compression="none"):
     kprops = [("description", s("Linux kernel")), ("type", s("kernel")),
-              ("arch", s("arm64")), ("os", s("linux")), ("compression", s(compression)),
-              ("load", u32(0x02000000)), ("entry", u32(0x02000000))]
-    fprops = [("type", s("flat_dt")), ("arch", s("arm64")), ("compression", s("none"))]
+              ("arch", s(arch)), ("os", s("linux")), ("compression", s(compression)),
+              ("load", u32(load)), ("entry", u32(entry))]
+    fprops = [("type", s("flat_dt")), ("arch", s("arm64")), ("compression", s(fdt_compression))]
     if external:
         kprops.append(("data-offset", u32(0)))
         kprops.append(("data-size", u32(len(kernel))))
@@ -151,6 +187,9 @@ class GoldenTest(unittest.TestCase):
     def test_bootargs_rules(self):
         with self.assertRaisesRegex(fit.FitError, "root="):
             fit.resolve("rk3566", "x", "x.dtb", None, "root=/dev/mmcblk1p3")
+        # The kernel takes the last init=.
+        with self.assertRaisesRegex(fit.FitError, "no other init="):
+            fit.resolve("rk3566", "x", "x.dtb", None, "init=/bin/sh")
         old = fit.FAMILIES["rk3566"]["bootargs"]
         try:
             fit.FAMILIES["rk3566"]["bootargs"] = "ro rootwait"
@@ -241,37 +280,89 @@ class HeaderTest(unittest.TestCase):
         self.assertEqual(blob[512:1212], b"x" * 700)
 
 
-class ReadBackTest(unittest.TestCase):
+class ReadBackTest(FakeZstd):
     def test_good_fit(self):
-        res = fit.verify_fit(fake_fit(), expect_kernel=KERNEL, expect_dtb=DTB)
+        res = fit.verify_fit(fake_fit(), FAM, "zstd", expect_kernel=KERNEL, expect_dtb=DTB)
         self.assertEqual(res["problems"], [])
         self.assertEqual(res["kernel"]["compression"], "zstd")
         self.assertEqual(res["kernel"]["load"], 0x02000000)
-        self.assertEqual(res["bootargs"], "init=/init ro")
+        self.assertEqual(res["kernel"]["image_size"], 30 * MIB)
+        self.assertEqual(res["bootargs"], FAM["bootargs"])
 
     def test_external_data(self):
-        res = fit.verify_fit(fake_fit(external=True), expect_kernel=KERNEL, expect_dtb=DTB)
+        res = fit.verify_fit(fake_fit(external=True), FAM, "zstd", expect_kernel=KERNEL, expect_dtb=DTB)
         self.assertEqual(res["problems"], [])
 
     def test_hash_node_refused(self):
-        res = fit.verify_fit(fake_fit(hash_node=True))
-        self.assertTrue(any("hash" in p for p in res["problems"]))
+        self.assertTrue(any("hash" in p for p in self.problems(hash_node=True)))
 
     def test_gzip_refused(self):
-        res = fit.verify_fit(fake_fit(compression="gzip"))
-        self.assertTrue(any("not zstd" in p for p in res["problems"]))
+        self.assertTrue(any("not zstd" in p for p in self.problems(compression="gzip")))
 
     def test_missing_bootargs(self):
-        res = fit.verify_fit(fake_fit(bootargs=None))
-        self.assertTrue(any("bootargs" in p for p in res["problems"]))
+        self.assertTrue(any("bootargs" in p for p in self.problems(bootargs=None)))
+
+    def test_what_is_not_the_familys(self):
+        """Each of these starts nothing, or something else, on the family's devices."""
+        for kw, text in (({"load": 0}, "load address is 0x00000000"),
+                         ({"entry": 0x02080000}, "entry address is 0x02080000"),
+                         ({"arch": "arm"}, "arch is 'arm'"),
+                         ({"fdt_compression": "gzip"}, "fdt compression"),
+                         ({"bootargs": "init=/init ro"}, "do not start with the family's"),
+                         ({"bootargs": FAM["bootargs"] + " init=/bin/sh"}, "no other init="),
+                         ({"bootargs": FAM["bootargs"] + " root=/dev/mmcblk0p1"}, "root=")):
+            with self.subTest(kw):
+                got = self.problems(**kw)
+                self.assertEqual(len(got), 1, got)
+                self.assertIn(text, got[0])
+        self.assertEqual(self.problems(bootargs=FAM["bootargs"] + " console=ttyS2,1500000"), [])
+
+    def test_dtb_cut_short(self):
+        got = self.problems(dtb=DTB[:-8])
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("not a whole device tree blob", got[0])
+
+    def test_kernel_that_is_no_kernel(self):
+        for kernel, text in ((b"\x1f\x8b" + bytes(80), "cannot unpack"),
+                             (ZSTD, "not an arm64 Image"),              # an empty file, compressed
+                             (ZSTD + bytes(4096), "not an arm64 Image")):
+            with self.subTest(text=text, size=len(kernel)):
+                got = self.problems(kernel=kernel)
+                self.assertEqual(len(got), 1, got)
+                self.assertIn(text, got[0])
+
+    def test_kernel_larger_than_bootm_takes(self):
+        fam = dict(FAM, bootm_len=4095)
+        got = fit.verify_fit(fake_fit(), fam, "zstd")["problems"]
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("CONFIG_SYS_BOOTM_LEN", got[0])
+        self.assertEqual(fit.verify_fit(fake_fit(), dict(FAM, bootm_len=4096), "zstd")["problems"], [])
+
+    def test_kernel_whose_memory_reaches_the_fit(self):
+        """The size in the Image's header, BSS included, counts, not the file's."""
+        img = fit.wrap(fake_fit(kernel=ZSTD + arm64_image(image_size=129 * MIB)), FAM["magic"])
+        got = fit.check_boot_img(img, "rk3566", "zstd")["problems"]
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("over the FIT", got[0])
+
+    def test_wrap_refuses_what_is_no_boot_fit(self):
+        d = tempfile.mkdtemp(prefix="fit")
+        self.addCleanup(shutil.rmtree, d)
+        raw, img = os.path.join(d, "boot.itb"), os.path.join(d, "boot.img")
+        for blob in (DTB, fake_fit(load=0)):
+            with open(raw, "wb") as f:
+                f.write(blob)
+            rc, _, _ = run(["wrap", "--family", "rk3566", raw, img])
+            self.assertEqual(rc, 1)
+            self.assertFalse(os.path.exists(img))
 
     def test_wrong_kernel(self):
-        res = fit.verify_fit(fake_fit(), expect_kernel=KERNEL + b"!")
+        res = fit.verify_fit(fake_fit(), FAM, "zstd", expect_kernel=KERNEL + b"!")
         self.assertTrue(any("kernel data differs" in p for p in res["problems"]))
 
     def test_not_fdt(self):
         with self.assertRaises(fit.FitError):
-            fit.verify_fit(b"\0" * 64)
+            fit.verify_fit(b"\0" * 64, FAM, "zstd")
 
     def test_check_boot_img(self):
         d = tempfile.mkdtemp(prefix="fit")
@@ -325,15 +416,13 @@ class MapTest(unittest.TestCase):
         self.assertTrue(any("decompresses" in x for x in p), p)
 
     def test_sizes_from_headers(self):
-        self.assertEqual(fit.zstd_content_size(KERNEL), 40 * 1024 * 1024)
-        two = ZSTD + bytes((0x60,)) + struct.pack("<H", 100)   # 2-byte FCS: +256
-        self.assertEqual(fit.zstd_content_size(two), 356)
-        self.assertIsNone(fit.zstd_content_size(ZSTD + bytes((0x00, 0x58))))
-        image = bytearray(64)
-        image[16:24] = struct.pack("<Q", 30 * 1024 * 1024)
-        image[56:60] = b"ARMd"
-        self.assertEqual(fit.arm64_image_size(bytes(image)), 30 * 1024 * 1024)
+        self.assertEqual(fit.arm64_image_size(arm64_image()), 30 * MIB)
         self.assertIsNone(fit.arm64_image_size(bytes(64)))
+
+    def test_uboot_takes_what_the_tool_lets_through(self):
+        frag = os.path.join(os.path.dirname(HERE), "board", "rk3566", "uboot", "uboot.fragment")
+        with open(frag, encoding="utf-8") as f:
+            self.assertIn("CONFIG_SYS_BOOTM_LEN=0x%x\n" % self.cfg["bootm_len"], f.read())
 
 
 BOARD_ID = os.path.join(os.path.dirname(HERE), "board", "rk3566", "devices", "anbernic-rg-arc-d.board-id")
@@ -341,10 +430,11 @@ BOARD = {"device": "anbernic-rg-arc-d", "model": "Anbernic RG ARC-D",
          "fdtfile": "rockchip/rk3566-anbernic-rg-arc-d.dtb", "enforced": "0"}
 
 
-class BoardNodeTest(unittest.TestCase):
+class BoardNodeTest(FakeZstd):
     """The FIT's /thimsy node, which boot.cmd's board check reads (CU-W40-D16-3)."""
 
     def setUp(self):
+        super().setUp()
         self.tmp = tempfile.mkdtemp(prefix="fitboard")
 
     def tearDown(self):
@@ -379,11 +469,12 @@ class BoardNodeTest(unittest.TestCase):
         self.assertEqual(out.rstrip("\n"), its.rstrip("\n"))
 
     def test_read_back(self):
-        self.assertIsNone(fit.verify_fit(fake_fit())["board"])
-        res = fit.verify_fit(fake_fit(board=BOARD))
+        self.assertIsNone(fit.verify_fit(fake_fit(), FAM, "zstd")["board"])
+        res = fit.verify_fit(fake_fit(board=BOARD), FAM, "zstd")
         self.assertEqual(res["problems"], [])
         self.assertEqual(res["board"], BOARD)
-        img = fit.check_boot_img(fit.wrap(fake_fit(board=BOARD), fit.FAMILIES["rk3566"]["magic"]), "rk3566")
+        img = fit.check_boot_img(fit.wrap(fake_fit(board=BOARD), fit.FAMILIES["rk3566"]["magic"]), "rk3566",
+                                 "zstd")
         self.assertEqual(img["board"], BOARD)
 
     def test_enforced_and_model_default(self):
@@ -459,16 +550,42 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(rc, 3)
         self.assertIn("zstd", err)
 
-    @unittest.skipUnless(shutil.which("mkimage") and shutil.which("dtc"),
-                         "mkimage and dtc are not on PATH")
+    @unittest.skipUnless(all(map(shutil.which, ("mkimage", "dtc", "zstd"))),
+                         "mkimage, dtc and zstd are not all on PATH")
     def test_mkimage_build_reads_back(self):
-        rc, out, err = self.build("--zstd", "none")
+        raw = os.path.join(self.tmp, "Image")
+        with open(raw, "wb") as f:
+            f.write(arm64_image())
+        rc, out, err = self.build(kernel=raw)
         self.assertEqual(rc, 0, out + err)
-        with open(os.path.join(self.out, "boot.img"), "rb") as f:
-            res = fit.check_boot_img(f.read(), "rk3566")
-        self.assertEqual(res["problems"], [])
+        img = os.path.join(self.out, "boot.img")
+        rc, out, err = run(["check", "--family", "rk3566", "--json", img])
+        self.assertEqual(rc, 0, out + err)
+        res = json.loads(out)
         self.assertEqual(res["fdt"]["size"], len(DTB))
-        self.assertEqual(res["kernel"]["size"], len(KERNEL))
+        self.assertEqual(res["kernel"]["image_size"], 30 * MIB)
+        # A DTB cut short by a bad copy: no boot.img.
+        os.remove(img)
+        with open(self.dtb, "wb") as f:
+            f.write(DTB[:-8])
+        rc, out, _ = self.build(kernel=raw)
+        self.assertEqual(rc, 1)
+        self.assertIn("not a whole device tree blob", out)
+        self.assertFalse(os.path.exists(img))
+
+    @unittest.skipUnless(shutil.which("zstd"), "zstd is not on PATH")
+    def test_real_zstd_frames(self):
+        """kbuild makes Image.zst through a pipe, so its frame records no size."""
+        zstd = shutil.which("zstd")
+        image = arm64_image(image_size=30 * MIB, length=300000)
+        frame = subprocess.run([zstd, "-q", "-c"], input=image, stdout=subprocess.PIPE, check=True).stdout
+        self.assertEqual(fit.kernel_problems(frame, FAM, zstd), ([], 30 * MIB))
+        for cut in (4, len(frame) // 2, len(frame) - 1):
+            with self.subTest(cut=cut):
+                problems, size = fit.kernel_problems(frame[:cut], FAM, zstd)
+                self.assertIsNone(size)
+                self.assertEqual(len(problems), 1)
+                self.assertIn("cannot unpack", problems[0])
 
 
 if __name__ == "__main__":
