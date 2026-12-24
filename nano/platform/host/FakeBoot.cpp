@@ -30,6 +30,7 @@
 #include <log/log.h>
 
 #include "HostControl.h"
+#include "NanoAutoState.h"  // resumeAllowed
 
 namespace nanohost {
 
@@ -101,7 +102,7 @@ class FakeBoot : public nanoplat::Boot {
         if (!linuxQr_) return true;
         char v[PROPERTY_VALUE_MAX] = {};
         property_get("persist.thimsy.qr.closed", v, "");
-        return std::string(v) == "graceful";
+        return android::nanoautostate::resumeAllowed(v);
     }
     bool quickResumeReady(const std::string&) override {
         std::lock_guard<std::mutex> lock(gRecordMu);

@@ -98,7 +98,7 @@ BOOT_FIELDS = ("props", "devices", "display", "shell", "barrier", "files", "reco
 IMAGE_ROOTS = ("/system/", "/usr/", "/etc/", "/opt/nano/", "/proc/", "/dev/")
 # boot.quick_resume: whose answers the fake boot gives for Quick Resume at boot (FakeBoot.h, parity-07):
 # "firmware" (the default: a preview, always allowed, always ready) or "linux" (no preview, allowed
-# only with persist.thimsy.qr.closed=graceful, ready at once), so a scenario runs the Linux branch of
+# only with persist.thimsy.qr.closed=saved, ready at once), so a scenario runs the Linux branch of
 # the shared boot resume.
 QUICK_RESUME_BOOTS = ("firmware", "linux")
 # boot.settings: the host's settings tables (FakeSettings.h), {"values": {"<store>:<key>": text},

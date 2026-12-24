@@ -42,4 +42,21 @@ inline bool raToggleAtPause(RaStatus now) { return now == RaStatus::kPlaying; }
 // PAUSE_TOGGLE back at the close only when Thimsy toggled it and RetroArch is still paused.
 inline bool raToggleAtResume(bool toggledByUs, RaStatus now) { return toggledByUs && now == RaStatus::kPaused; }
 
+// Quick Resume with RetroArch's Auto Save State off (docs/linux/DECISIONS.md CU-AUTOSAVE-OFF-2, patch
+// 0009 of linux/gpl/patches/retroarch): this command, sent before the quit, makes that one quit write
+// the auto state. No setting changes. The quit then prints what came of it on a line of its own:
+// "THIMSY_STATE saved", or "THIMSY_STATE none" (a core without states, a failed write).
+constexpr const char* kRaSaveOnQuit = "THIMSY_SAVE_ON_QUIT";
+
+enum class RaState { kNotOne, kNone, kSaved };
+
+inline RaState parseRaState(const std::string& line) {
+    std::size_t end = line.size();
+    while (end > 0 && (line[end - 1] == '\n' || line[end - 1] == '\r')) end--;
+    const std::string s = line.substr(0, end);
+    if (s == "THIMSY_STATE saved") return RaState::kSaved;
+    if (s == "THIMSY_STATE none") return RaState::kNone;
+    return RaState::kNotOne;
+}
+
 }  // namespace thimsyra

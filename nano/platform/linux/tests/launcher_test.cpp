@@ -228,6 +228,7 @@ class LauncherTest : public compat_test::StoreTest {
         options.cardRoot = [] { return std::string(); };
         options.sessionRequest = [this](const std::string& verb) { requests.push_back(verb); };
         options.quickResumeCap = [this] { return quickResumeCap; };
+        options.autoStatesFile = dir_ / "autostates.txt";
         append = options.runDir + "/ra-append.cfg";
     }
     // What a RetroArch launch of `rom` on snes9x passes, after the program.
@@ -1718,7 +1719,8 @@ TEST(LauncherPads, TheAppendConfigTurnsThePictureWithThePanel) {
 
 // P-56: one autoconfig folder with the shipped set and padd's Thimsy Gamepad profile.
 
-// parity-07: auto save with Quick Resume, auto load only for the resume launch.
+// CU-AUTOSAVE-OFF-1: the user's own Auto Save and Auto Load; Quick Resume adds only the resume launch's load
+// (NanoAutoState_test.cpp has the rules).
 TEST(LauncherPads, TheAppendConfigQuickResume) {
     nanolinux::launcher::LaunchPlan plan;
     plan.retroarch = true;
@@ -1728,93 +1730,29 @@ TEST(LauncherPads, TheAppendConfigQuickResume) {
     };
     // Both keys at every launch, "false" too: config_save_on_exit may have kept a "true" in
     // retroarch.cfg (LIBRARY-FORMAT.md 4.17), and a kept auto load would load an older state.
-    EXPECT_TRUE(has("savestate_auto_save = \"false\""));
-    EXPECT_TRUE(has("savestate_auto_load = \"false\""));
-    plan.quickResume = true;
-    EXPECT_TRUE(has("savestate_auto_save = \"true\""));
-    EXPECT_TRUE(has("savestate_auto_load = \"false\""));
+    for (const bool quickResume : {false, true}) {
+        plan.quickResume = quickResume;
+        plan.resumeLoad = false;
+        facts.userAutoState = {};
+        EXPECT_TRUE(has("savestate_auto_save = \"false\""));
+        EXPECT_TRUE(has("savestate_auto_load = \"false\""));
+        facts.userAutoState = {true, false};
+        EXPECT_TRUE(has("savestate_auto_save = \"true\""));
+        EXPECT_TRUE(has("savestate_auto_load = \"false\""));
+        facts.userAutoState = {false, true};
+        EXPECT_TRUE(has("savestate_auto_save = \"false\""));
+        EXPECT_TRUE(has("savestate_auto_load = \"true\""));
+    }
+    facts.userAutoState = {};
     plan.resumeLoad = true;
-    EXPECT_TRUE(has("savestate_auto_load = \"true\""));
-    // RetroArch's own Auto Save and Auto Load stay on where the user has them on (Quick Resume off).
-    plan.quickResume = plan.resumeLoad = false;
-    facts.userAutoState = {true, false};
-    EXPECT_TRUE(has("savestate_auto_save = \"true\""));
-    EXPECT_TRUE(has("savestate_auto_load = \"false\""));
-    facts.userAutoState = {false, true};
     EXPECT_TRUE(has("savestate_auto_save = \"false\""));
     EXPECT_TRUE(has("savestate_auto_load = \"true\""));
-}
-
-// CU-GROUP-PARITY-A-2: the user's savestate_auto_save and _load, told apart from the values the last
-// launch appended, which RetroArch may have saved over them.
-TEST(LauncherPads, TheUsersAutoStateIsTheirs) {
-    using nanolinux::launcher::AutoState;
-    using nanolinux::launcher::AutoStateRecord;
-    using nanolinux::launcher::autoStateIn;
-    using nanolinux::launcher::autoStateRecordText;
-    using nanolinux::launcher::parseAutoStateRecord;
-    using nanolinux::launcher::userAutoState;
-
-    // retroarch.cfg's two keys: quoted or not, a comment and another key ignored, off by default.
-    AutoState s = autoStateIn("# savestate_auto_save = \"true\"\nsavestate_auto_load = \"true\"\r\nsavestate_auto_index = \"true\"\n");
-    EXPECT_FALSE(s.save);
-    EXPECT_TRUE(s.load);
-    s = autoStateIn("savestate_auto_save = true\nsavestate_auto_load = \"false\"\n");
-    EXPECT_TRUE(s.save);
-    EXPECT_FALSE(s.load);
-    s = autoStateIn("");
-    EXPECT_FALSE(s.save || s.load);
-
-    const AutoState off, both{true, true};
-    // No launch before: the file is the user's.
-    EXPECT_TRUE(userAutoState(both, "2 10", AutoStateRecord()).save);
-    AutoStateRecord last;
-    last.present = true;
-    last.stamp = "1 10";
-    // Quick Resume turned both on over the user's off, and RetroArch saved them: still off.
-    last.appended = both;
-    s = userAutoState(both, "2 10", last);
-    EXPECT_FALSE(s.save || s.load);
-    // It saved nothing (a crash, or config_save_on_exit off): off too, and a user's on stays on.
-    s = userAutoState(off, "1 10", last);
-    EXPECT_FALSE(s.save || s.load);
-    last.user = {false, true};
-    s = userAutoState(off, "1 10", last);
-    EXPECT_FALSE(s.save);
-    EXPECT_TRUE(s.load);
-    // The user turned Auto Save on in RetroArch while "off" was appended: theirs from now on.
-    last.user = last.appended = off;
-    s = userAutoState({true, false}, "2 10", last);
-    EXPECT_TRUE(s.save);
-    EXPECT_FALSE(s.load);
-    // And off while "on" was appended.
-    last.user = last.appended = both;
-    s = userAutoState({true, false}, "2 10", last);
-    EXPECT_TRUE(s.save);
-    EXPECT_FALSE(s.load);
-    // The launch after a resume launch that RetroArch did not survive: the file still holds the resume's
-    // saved "on", unchanged since the record, so it is not taken as the user's.
-    last.user = last.appended = off;
-    EXPECT_FALSE(userAutoState({false, true}, "1 10", last).load);
-
-    // The record's text, both ways; anything else is no record.
-    last.user = {true, false};
-    last.appended = {true, true};
-    last.stamp = "1734890000.5 99";
-    EXPECT_EQ(autoStateRecordText(last), "1011 1734890000.5 99");
-    const AutoStateRecord back = parseAutoStateRecord("1011 1734890000.5 99");
-    EXPECT_TRUE(back.present && back.user.save && !back.user.load && back.appended.save && back.appended.load);
-    EXPECT_EQ(back.stamp, last.stamp);
-    EXPECT_TRUE(parseAutoStateRecord("0000 ").present);   // no retroarch.cfg yet
-    for (const char* bad : {"", "1011", "10112", "10x1 5", "1", "1011x5"})
-        EXPECT_FALSE(parseAutoStateRecord(bad).present) << bad;
-    EXPECT_EQ(autoStateRecordText(AutoStateRecord()), "");
 }
 
 // parity-07: what a launch reads and writes of Quick Resume. The boot resume's one-shot flag gives
 // that launch alone the auto load and is cleared; the session's record of a saved close is cleared
-// at every launch, a refused one too; the auto save follows Game Settings > Quick Resume and the
-// Cap, and the launch tells the session whether it auto-saves.
+// at every launch, a refused one too; no launch turns RetroArch's auto save on, and each tells the session
+// whether a power off saves it: Game Settings > Quick Resume and the Cap.
 TEST_F(LauncherTest, QuickResumeAtEachLaunch) {
     using nanolinux::launcher::kLaunchAutosaveKey;
     using nanolinux::launcher::kLaunchResumeKey;
@@ -1831,23 +1769,24 @@ TEST_F(LauncherTest, QuickResumeAtEachLaunch) {
     };
 
     // The resume launch.
-    property_set(kQrClosedKey, "graceful");
+    property_set(kQrClosedKey, "saved");
     property_set(kLaunchResumeKey, "1");
     launchOnce();
     EXPECT_TRUE(appendHas("savestate_auto_load = \"true\""));
-    EXPECT_TRUE(appendHas("savestate_auto_save = \"true\""));
+    EXPECT_TRUE(appendHas("savestate_auto_save = \"false\""));
     EXPECT_EQ(get(kLaunchResumeKey), "");
     EXPECT_EQ(get(kQrClosedKey), "");
     EXPECT_EQ(get(kLaunchAutosaveKey), "1");
 
     // The next launch: no auto load.
-    property_set(kQrClosedKey, "graceful");
+    property_set(kQrClosedKey, "graceful");   // an older image's record goes the same way
     launchOnce();
     EXPECT_TRUE(appendHas("savestate_auto_load = \"false\""));
-    EXPECT_TRUE(appendHas("savestate_auto_save = \"true\""));
+    EXPECT_TRUE(appendHas("savestate_auto_save = \"false\""));
+    EXPECT_EQ(get(kLaunchAutosaveKey), "1");
     EXPECT_EQ(get(kQrClosedKey), "");
 
-    // Quick Resume off: no auto save, and the session is told.
+    // Quick Resume off: the session is told.
     property_set("persist.gammaos.nano.quick_resume", "0");
     launchOnce();
     EXPECT_TRUE(appendHas("savestate_auto_save = \"false\""));
@@ -1862,7 +1801,7 @@ TEST_F(LauncherTest, QuickResumeAtEachLaunch) {
     quickResumeCap = true;
 
     // A refused launch still clears the record.
-    property_set(kQrClosedKey, "graceful");
+    property_set(kQrClosedKey, "saved");
     EXPECT_FALSE(l->launch(packageRequest("org.ppsspp.ppsspp", "/r/a.iso"), &err));
     EXPECT_EQ(get(kQrClosedKey), "");
 }
@@ -1887,26 +1826,120 @@ TEST_F(LauncherTest, TheUsersAutoSaveAndLoadHoldAcrossLaunches) {
         EXPECT_NE(text.find(std::string("savestate_auto_save = \"") + save + "\""), std::string::npos) << text;
         EXPECT_NE(text.find(std::string("savestate_auto_load = \"") + load + "\""), std::string::npos) << text;
     };
-    // The boot's resume launch turns both on over the user's off, and RetroArch saves that.
+    // The boot's resume launch turns auto load on over the user's off, and RetroArch saves that.
     property_set(kLaunchResumeKey, "1");
-    launchOnce("true", "true");
-    cfg("true", "true");
-    // Neither is the user's: the next launch loads nothing by itself, and with Quick Resume off it
-    // saves nothing either.
-    launchOnce("true", "false");
-    cfg("true", "false");
+    launchOnce("false", "true");
+    cfg("false", "true");
+    // It is not the user's: the next launch loads nothing by itself, with Quick Resume on or off.
+    launchOnce("false", "false");
+    cfg("false", "false");
     property_set("persist.gammaos.nano.quick_resume", "0");
     launchOnce("false", "false");
-    // The user turns both on in RetroArch: they hold with Quick Resume off, and the session's record
-    // stays Quick Resume's.
+    // The user turns both on in RetroArch: they hold, and the session's record stays Quick Resume's.
     cfg("true", "true");
     launchOnce("true", "true");
     EXPECT_EQ(get(kLaunchAutosaveKey), "0");
     cfg("true", "true");
     launchOnce("true", "true");
+    property_set("persist.gammaos.nano.quick_resume", "1");
+    cfg("true", "true");
+    launchOnce("true", "true");
+    EXPECT_EQ(get(kLaunchAutosaveKey), "1");
     // And off again.
     cfg("false", "false");
     launchOnce("false", "false");
+}
+
+// CU-AUTOSAVE-OFF-1: an older image turned auto save on at every launch for Quick Resume, and RetroArch wrote
+// it into retroarch.cfg. After the update it is off; one the user had turned on stays on.
+TEST_F(LauncherTest, AnOlderImagesAutoSaveIsNotTakenForTheUsers) {
+    using nanolinux::launcher::kRetroarchAutoStateKey;
+    script("exit 0\n");
+    std::unique_ptr<LinuxLauncher> l = make();
+    std::string err;
+    for (const bool users : {false, true}) {
+        SCOPED_TRACE(users);
+        property_set(kRetroarchAutoStateKey, users ? "1010 1.0 5" : "0010 1.0 5");
+        ASSERT_TRUE(writeExecutable(options.retroarchConfig, "savestate_auto_save = \"true\"\n", 0644));
+        for (int launch = 0; launch < 2; ++launch) {   // the second reads the new image's own record
+            ASSERT_TRUE(launchNow(*l, core(), &err)) << err;
+            ASSERT_TRUE(nanolinux::launcher::waitForChild(*l, 5).has_value());
+            EXPECT_NE(compat_test::readFile(append).find(std::string("savestate_auto_save = \"") +
+                                                         (users ? "true" : "false") + "\""),
+                      std::string::npos);
+        }
+    }
+}
+
+// CU-AUTOSAVE-OFF-4: with Auto Load on and Auto Save off, the state a power off made loads at the resume and
+// not at every launch after it. It is renamed beside the game with its picture, never deleted, and a state of
+// the user's own is never touched.
+TEST_F(LauncherTest, QuickResumesStateLoadsOnceForAutoLoadAlone) {
+    using nanolinux::launcher::kLaunchResumeKey;
+    using nanolinux::launcher::kQrClosedKey;
+    script("exit 0\n");
+    std::unique_ptr<LinuxLauncher> l = make();
+    std::string err;
+    const std::string rom = dir_ / "a.sfc", state = dir_ / "a.state.auto", aside = dir_ / "a.nano-resume.state.auto";
+    auto there = [](const std::string& path) { return access(path.c_str(), F_OK) == 0; };
+    auto write = [&](const std::string& path, const std::string& text) {
+        ASSERT_TRUE(writeExecutable(path, text, 0644));
+    };
+    auto launchOnce = [&]() {
+        ASSERT_TRUE(launchNow(*l, core(rom), &err)) << err;
+        ASSERT_TRUE(nanolinux::launcher::waitForChild(*l, 5).has_value());
+    };
+    write(options.retroarchConfig, "savestate_auto_load = \"true\"\nsavestates_in_content_dir = \"true\"\n");
+    write(rom, "rom");
+
+    // The game runs, and the power off writes its state; the next boot resumes it.
+    launchOnce();
+    write(state, "made by Quick Resume");
+    write(state + ".png", "its picture");
+    property_set(kQrClosedKey, "saved");
+    property_set(kLaunchResumeKey, "1");
+    launchOnce();
+    EXPECT_TRUE(there(state));
+    // Launched again: from its start.
+    launchOnce();
+    EXPECT_FALSE(there(state));
+    EXPECT_EQ(compat_test::readFile(aside), "made by Quick Resume");
+    EXPECT_EQ(compat_test::readFile(aside + ".png"), "its picture");
+
+    // A state of the user's (made while Auto Save was on, or copied there): it loads as they asked.
+    write(state, "the user's");
+    launchOnce();
+    launchOnce();
+    EXPECT_EQ(compat_test::readFile(state), "the user's");
+    EXPECT_EQ(compat_test::readFile(aside), "made by Quick Resume");
+
+    // A power off that saved nothing leaves no trace: the file there is still the user's.
+    property_set(kQrClosedKey, "");
+    launchOnce();
+    EXPECT_TRUE(there(state));
+}
+
+// Another game is started after the boot, or the resume is turned off: the state is noted all the same.
+TEST_F(LauncherTest, QuickResumesStateIsNotedByWhateverLaunchComesNext) {
+    using nanolinux::launcher::kQrClosedKey;
+    script("exit 0\n");
+    std::unique_ptr<LinuxLauncher> l = make();
+    std::string err;
+    const std::string state = dir_ / "a.state.auto";
+    auto launchOnce = [&](const char* rom) {
+        ASSERT_TRUE(launchNow(*l, core(dir_ / rom), &err)) << err;
+        ASSERT_TRUE(nanolinux::launcher::waitForChild(*l, 5).has_value());
+    };
+    ASSERT_TRUE(writeExecutable(options.retroarchConfig,
+                                "savestate_auto_load = \"true\"\nsavestates_in_content_dir = \"true\"\n", 0644));
+    launchOnce("a.sfc");
+    ASSERT_TRUE(writeExecutable(state, "made by Quick Resume", 0644));
+    property_set(kQrClosedKey, "saved");
+    launchOnce("b.sfc");
+    EXPECT_EQ(access(state.c_str(), F_OK), 0);
+    launchOnce("a.sfc");
+    EXPECT_NE(access(state.c_str(), F_OK), 0);
+    EXPECT_EQ(access((dir_ / "a.nano-resume.state.auto").c_str(), F_OK), 0);
 }
 
 TEST(LauncherPads, TheAutoconfigFolder) {

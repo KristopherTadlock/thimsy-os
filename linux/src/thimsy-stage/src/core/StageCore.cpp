@@ -265,7 +265,8 @@ Acts StageCore::gameSpawned(Ms now, int pid) {
     Acts out{Act::log("game running, pid " + std::to_string(pid))};
     const Pending p = pending_;
     pending_ = Pending::None;
-    if (p == Pending::Close) append(&out, close(now));
+    if (p == Pending::Close || p == Pending::CloseSave)
+        append(&out, close(now, false, p == Pending::CloseSave));
     if (p == Pending::CloseNow) append(&out, closeNow(now));
     return out;
 }
@@ -320,6 +321,7 @@ Acts StageCore::enterBetween(Ms now) {
     betweenUntil_ = now + config_.betweenMs;
     gamePid_ = 0;
     mainExited_ = false;
+    stateSaved_ = false;
     drawn_ = false;
     path_ = "unknown";
     pathWhy_.clear();
@@ -346,6 +348,7 @@ Acts StageCore::nextGame(Ms now, const LaunchInfo& info, long long bootMs) {
     state_ = GameState::Starting;
     gamePid_ = 0;
     mainExited_ = false;
+    stateSaved_ = false;
     drawn_ = false;
     path_ = "unknown";
     pathWhy_.clear();
@@ -384,12 +387,13 @@ void StageCore::endMenus(bool own, Acts* out) {
     }
 }
 
-Acts StageCore::close(Ms now, bool own) {
+Acts StageCore::close(Ms now, bool own, bool save) {
     if (state_ == GameState::Between) return finish(now, kExitSwitchFailed);
     keepOverlay_ = false;
     switch (state_) {
         case GameState::Starting:
-            if (pending_ == Pending::None) pending_ = Pending::Close;
+            if (pending_ == Pending::None || (save && pending_ == Pending::Close))
+                pending_ = save ? Pending::CloseSave : Pending::Close;
             return {Act::log("close before the game started: done once it has")};
         case GameState::Running: {
             Acts out;
@@ -399,7 +403,7 @@ Acts StageCore::close(Ms now, bool own) {
             parked_ = false;   // dropHolds thaws it: QUIT or SIGTERM must reach it
             append(&out, runState_.dropHolds(true));
             ladder_.hold(now, false);
-            append(&out, ladder_.close(now));
+            append(&out, save ? ladder_.closeSave(now) : ladder_.close(now));
             return out;
         }
         default:
@@ -475,7 +479,7 @@ Acts StageCore::finish(Ms now, int status) {
             case Ladder::Step::GaveUp: how = "killed"; break;
             default: break;
         }
-        if (how) out.push_back(Act::channel(closedMessage(how)));
+        if (how) out.push_back(Act::channel(closedMessage(how, stateSaved_)));
         sessionClose_ = false;
     }
     if (stopChildren(now, &out)) return out;
@@ -529,9 +533,10 @@ StageCore::Answer StageCore::verb(Ms now, const Verb& v, bool fromChannel) {
             a.acts = runState_.remove(now, v.reason);
             break;
         case VerbKind::Close:
+        case VerbKind::CloseSave:
             // parity-07: report how it ended. Not one Close Game asked for (Clean): it is no save to go on with.
             if (fromChannel && ladder_.step() != Ladder::Step::Clean) sessionClose_ = true;
-            a.acts = close(now);
+            a.acts = close(now, false, v.kind == VerbKind::CloseSave);
             break;
         case VerbKind::CloseNow:
             sessionClose_ = false;   // `close now` sends no `closed` (it does not save)

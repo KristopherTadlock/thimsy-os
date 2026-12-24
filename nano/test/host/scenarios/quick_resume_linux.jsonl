@@ -1,10 +1,10 @@
 # parity-07 (docs/linux/design/parity-07-quick-resume.md, Testing): the Linux branch of the shared boot
 # resume. Armed (qr_prepared=1, the ROM and core primed at its launch) with the session's record that the
-# close saved the game (persist.thimsy.qr.closed=graceful), and boot complete: the fake boot answers as
+# close saved the game (persist.thimsy.qr.closed=saved), and boot complete: the fake boot answers as
 # Linux's (no in-process preview), so the home shows the "Quick Resuming..." splash and commits the launch
 # of that ROM and core, with the one-shot flag the Linux Launcher reads for savestate_auto_load. The home
 # that comes back after the game does not resume again (handoff_fired holds for the whole boot).
-{"boot": {"quick_resume": "linux", "props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1", "persist.gammaos.nano.qr_prepared": "1", "persist.gammaos.nano.qr_rom": "/storage/1234-ABCD/ROMs/snes/Test Game.sfc", "persist.gammaos.nano.qr_core": "/data/data/com.retroarch.aarch64/cores/snes9x_libretro_android.so", "persist.thimsy.qr.closed": "graceful", "sys.boot_completed": "1"}, "files": {"/storage/1234-ABCD/ROMs/snes/Test Game.sfc": "not a real ROM\n", "/data/system/nano_qr_rom.txt": "/storage/1234-ABCD/ROMs/snes/Test Game.sfc"}, "shell": {"rules": [{"match": "am start", "status": 0}]}, "emulators": {"cores": ["snes9x_libretro_android.so"]}}}
+{"boot": {"quick_resume": "linux", "props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1", "persist.gammaos.nano.qr_prepared": "1", "persist.gammaos.nano.qr_rom": "/storage/1234-ABCD/ROMs/snes/Test Game.sfc", "persist.gammaos.nano.qr_core": "/data/data/com.retroarch.aarch64/cores/snes9x_libretro_android.so", "persist.thimsy.qr.closed": "saved", "sys.boot_completed": "1"}, "files": {"/storage/1234-ABCD/ROMs/snes/Test Game.sfc": "not a real ROM\n", "/data/system/nano_qr_rom.txt": "/storage/1234-ABCD/ROMs/snes/Test Game.sfc"}, "shell": {"rules": [{"match": "am start", "status": 0}]}, "emulators": {"cores": ["snes9x_libretro_android.so"]}}}
 {"expect_launch": {"kind": "Core", "core": "snes9x", "rom_endswith": "/ROMs/snes/Test Game.sfc"}, "within_ms": 30000}
 {"expect_prop": {"key": "sys.thimsy.launch.resume", "equals": "1"}, "note": "the one-shot flag: this launch alone auto-loads"}
 {"expect_prop": {"key": "sys.gammaos.nano.handoff_fired", "equals": "1"}}

@@ -88,6 +88,7 @@
 #include <vector>
 
 #include "ControlKeys.h"
+#include "NanoAutoState.h"
 #include "NanoEmuDefs.h"
 #include "NanoJson.h"
 #include "NanoPlatform.h"
@@ -120,15 +121,16 @@ extern const char kSdlRotateVar[];
 extern const char kAutoconfigDir[];
 // Quick Resume (parity-07; docs/linux/DECISIONS.md CU-QUICK-RESUME): Game Settings > Quick Resume;
 // the one-shot flag the boot resume writes before its hand-off (read and cleared by the launch it
-// starts, which alone gets savestate_auto_load); the session's record that the last close saved the
-// game (cleared at every launch, refused ones included); and whether this launch auto-saves ("1" or
-// "0", written as it starts, read by the session's record; linux/docs/session.md).
+// starts, which alone gets savestate_auto_load); the session's record that the last power off saved the
+// game (nanoautostate::kSavedRecord; cleared at every launch, refused ones included); and whether this
+// launch has Quick Resume ("1" or "0", written as it starts: with "1" the session has RetroArch write its
+// state at a power off; linux/docs/session.md).
 extern const char kQuickResumeKey[];
 inline constexpr char kLaunchResumeKey[] = "sys.thimsy.launch.resume";  // here, as Boot.cpp writes it
 extern const char kQrClosedKey[];
 extern const char kLaunchAutosaveKey[];
 // The user's own savestate_auto_save and _load, and what the last RetroArch launch appended over them
-// (AutoStateRecord; CU-GROUP-PARITY-A-2). Kept: RetroArch may have saved the appended values.
+// (nanoautostate::AutoStateRecord; CU-GROUP-PARITY-A-2). Kept: RetroArch may have saved the appended values.
 extern const char kRetroarchAutoStateKey[];
 // "game" or "app": what a switch (switchFromHandshake) is starting, by Nano's rule
 // (nanolaunchguard::launchIsGame). thimsy-session passes it on in the launch_failed notice and clears it.
@@ -187,6 +189,8 @@ struct Options {
     // The lock every provisioning run takes before it writes an emulator's settings ("": the
     // hotkeys' and RetroArch's, nanora::kRaConfigLock), held while a config rotation is written.
     std::string provisionLock;
+    // The auto states Quick Resume made (nanoautostate::QuickResumeStates).
+    std::string autoStatesFile = "/data/system/nano_autostates.txt";
     // Whether the platform can Quick Resume (parity-07); empty: the installed platform's
     // Cap::QuickResume.
     std::function<bool()> quickResumeCap;
@@ -219,11 +223,8 @@ std::string coreName(const std::string& corePath);
 
 // ---- The game's environment (controls.md P-7, P-13, P-57; S-17; D-2c) ----
 
-// RetroArch's Auto Save State and Auto Load State (savestate_auto_save, savestate_auto_load).
-struct AutoState {
-    bool save = false;
-    bool load = false;
-};
+// RetroArch's Auto Save State and Auto Load State; the rules are NanoAutoState.h's.
+using android::nanoautostate::AutoState;
 
 // What the game's environment and launch.json read at the start, once per launch (never per frame).
 struct GameFacts {
@@ -247,7 +248,7 @@ struct GameFacts {
     // what a token of "auto" turns by (orienttoken::turnFor). Anything but 90, 180 or 270 (no
     // sensor, nothing published) is Landscape, as the home's Auto reads then.
     int accelTurn = 0;
-    // RetroArch's own Auto Save State and Auto Load State as the user set them (userAutoState); set by
+    // RetroArch's own Auto Save State and Auto Load State as the user set them (nanoautostate); set by
     // prepareRun for a RetroArch launch.
     AutoState userAutoState;
 };
@@ -333,7 +334,7 @@ struct LaunchPlan {
     bool browser = false;             // a browser definition (CU-BROWSER): launch.json says so
     std::string url;                  // the page a browser opens; "" for its own start
     bool retroarch = false;           // RetroArch: the append config is written
-    bool quickResume = false;         // parity-07: append savestate_auto_save (the close saves)
+    bool quickResume = false;         // parity-07: a RetroArch launch with Quick Resume on (a power off saves it)
     bool resumeLoad = false;          // parity-07: append savestate_auto_load (this resume launch only)
     std::string configMain;           // the definition's main settings file ({config}), "" for none
     std::string rom;                  // the content ("" for none)
@@ -406,31 +407,9 @@ bool acceptsContent(const android::nanoemudefs::Definition& def, const android::
 // / 90, as the hook reads THIMSY_PANEL_ROTATION). RetroArch's widgets, messages and input overlays are the
 // user's own settings: RetroArch leaves them out itself while it, not a display plane, turns the picture
 // (gpl/patches/retroarch 0007; CU-TURN-5). savestate_auto_save and savestate_auto_load are in every
-// append config: on for Quick Resume or where the user has them on (appendedAutoState).
+// append config: the user's own values, and auto load at the boot's resume launch
+// (nanoautostate::appendedAutoState).
 std::string retroarchAppend(const LaunchPlan& plan, const GameFacts& facts, const std::string& autoconfigDir);
-
-// Quick Resume turns RetroArch's Auto Save State (and, for the boot's resume launch, Auto Load State)
-// on over whatever the user chose, and RetroArch's config_save_on_exit may write that into
-// retroarch.cfg. So each launch records the user's values, the appended ones and the config's last
-// change (kRetroarchAutoStateKey), and the next one tells the two apart (CU-GROUP-PARITY-A-2).
-struct AutoStateRecord {
-    bool present = false;
-    AutoState user;
-    AutoState appended;
-    std::string stamp;   // retroarch.cfg's last change and size before that launch
-};
-// The two keys in retroarch.cfg's text; RetroArch's default for either is off.
-AutoState autoStateIn(const std::string& cfgText);
-// What the user has set, from the file's values now, its stamp and the last launch's record: the file's
-// without a record; the record's where the file is unchanged or a value is still the appended one; else
-// the user changed it in RetroArch, and the file's counts.
-AutoState userAutoState(const AutoState& file, const std::string& stamp, const AutoStateRecord& last);
-// What a launch appends: Quick Resume's or the user's.
-AutoState appendedAutoState(const LaunchPlan& plan, const AutoState& user);
-// The record as kRetroarchAutoStateKey holds it ("<4 digits> <stamp>"), and back (present false for
-// anything else).
-std::string autoStateRecordText(const AutoStateRecord& record);
-AutoStateRecord parseAutoStateRecord(const std::string& text);
 
 // Fills <dir>/udev with links to every *.cfg of shippedDir (once per boot: a marker file
 // .thimsy-linked records it) and to each player's profile in paddDir ("<playerDeviceName(N)>.cfg", made

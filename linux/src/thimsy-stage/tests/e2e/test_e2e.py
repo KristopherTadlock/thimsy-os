@@ -13,7 +13,9 @@ kills the fake game itself and writes "populated 0" into cgroup.events, as the k
 
 The fake game (this file, run with --game) records every signal and RetroArch command it gets in a
 log, answers GET_STATUS like RetroArch 1.22.2 on stdout, and pauses and quits on PAUSE_TOGGLE and
-QUIT. In "ra-contentless" mode its first answer is RetroArch's "GET_STATUS CONTENTLESS", which has
+QUIT. As RetroArch does with its own defaults, one QUIT only shows "press again" and a second within
+3 s quits; THIMSY_SAVE_ON_QUIT makes that quit print "THIMSY_STATE saved" (Thimsy's patch 0009), or
+"THIMSY_STATE none" in "nostate" mode (a core without states). In "contentless" mode its first answer is RetroArch's "GET_STATUS CONTENTLESS", which has
 no newline (command_get_status in command.c), and later answers are PLAYING or PAUSED. What it does on
 SIGTERM is its last argument: "obey" (ends), "ignore", "save" (works for 3 s, then writes the end of its
 save and ends, as Flycast's memory card) or "spin" (never ends, and looks busy). No root is
@@ -43,7 +45,10 @@ BIN = os.environ.get("THIMSY_STAGE_BIN", "")
 SAVE_WHOLE = "head\nend\n"
 
 
-def fake_game(log_path: str, retroarch: bool, on_term: str, contentless_first: bool = False) -> None:
+QUIT_DELAY_S = 3.0   # RetroArch's QUIT_DELAY_USEC
+
+
+def fake_game(log_path: str, retroarch: bool, on_term: str, modes=()) -> None:
     def note(line: str) -> None:
         with open(log_path, "a") as f:
             f.write(line + "\n")
@@ -73,6 +78,9 @@ def fake_game(log_path: str, retroarch: bool, on_term: str, contentless_first: b
         while True:
             time.sleep(1)
     paused = False
+    contentless_first = "contentless" in modes
+    save_on_quit = False
+    quit_at = None
     for line in sys.stdin:
         cmd = line.strip()
         note("cmd " + cmd)
@@ -85,7 +93,18 @@ def fake_game(log_path: str, retroarch: bool, on_term: str, contentless_first: b
             sys.stdout.flush()
         elif cmd == "PAUSE_TOGGLE":
             paused = not paused
+        elif cmd == "THIMSY_SAVE_ON_QUIT":
+            save_on_quit = True
         elif cmd == "QUIT":
+            now = time.monotonic()
+            if quit_at is None or now - quit_at >= QUIT_DELAY_S:
+                quit_at = now
+                note("press again")
+                continue
+            if save_on_quit:
+                sys.stdout.write("half a line of the core's\nTHIMSY_STATE %s\n"
+                                 % ("none" if "nostate" in modes else "saved"))
+                sys.stdout.flush()
             sys.exit(0)
     while True:
         time.sleep(1)
@@ -121,11 +140,11 @@ def write_in_place(path: str, text: str) -> None:
 
 class Stage:
     def __init__(self, test: unittest.TestCase, retroarch=False, ignore_term=False, overlay=True,
-                 contentless_first=False, rescue=True, lease=False, close_grace_ms=None, clean=False,
+                 ra_modes=(), rescue=True, lease=False, close_grace_ms=None, clean=False,
                  on_term="obey"):
         self.test = test
         self.retroarch = retroarch
-        self.contentless_first = contentless_first
+        self.ra_modes = ra_modes
         self.on_term = "ignore" if ignore_term else on_term
         self.tmp = tempfile.TemporaryDirectory(prefix="thimsy-stage-e2e-")
         d = self.tmp.name
@@ -217,7 +236,7 @@ class Stage:
             self.test.assertEqual(names, ["stderr"])
         stdin = got.get("stdin", subprocess.DEVNULL)
         stdout = got.get("stdout", got["stderr"])
-        mode = ("ra-contentless" if self.contentless_first else "ra") if self.retroarch else "sdl"
+        mode = "+".join(("ra",) + tuple(self.ra_modes)) if self.retroarch else "sdl"
         self.game = subprocess.Popen(
             [sys.executable, "-B", os.path.abspath(__file__), "--game", self.game_log,
              mode, self.on_term],
@@ -639,7 +658,7 @@ class StageE2E(unittest.TestCase):
         self.assertEqual(s.game_events().count("cmd GET_STATUS"), 2)
 
     def test_retroarch_contentless_with_no_newline_still_counts_as_an_answer(self):
-        s = self.start(retroarch=True, contentless_first=True)
+        s = self.start(retroarch=True, ra_modes=("contentless",))
         s.spawn()
         self.assertEqual(s.verb("pause"), "ok")   # answered CONTENTLESS with no newline: no toggle
         wait_for(lambda: "RetroArch CONTENTLESS: not toggled" in read_text(s.stderr.name),
@@ -669,7 +688,16 @@ class StageE2E(unittest.TestCase):
         on the channel before it exits."""
         s = self.start(retroarch=True)
         s.spawn()
-        s.send("close")
+        self.assertEqual(self.closed_after(s, "close"), ["closed graceful"])
+        # RetroArch's own default asks for a second press: the stage sent one, well before its SIGTERM.
+        self.assertIn("press again", s.game_events())
+        self.assertNotIn("signal %d" % signal.SIGTERM, s.game_events())
+        self.assertNotIn("cmd THIMSY_SAVE_ON_QUIT", s.game_events())   # an ordinary close writes no state
+
+    def closed_after(self, s, packet=None):
+        """The session sends `packet`; the game ends and the kernel sweeps up: the stage's `closed ...`."""
+        if packet:
+            s.send(packet)
         wait_for(lambda: "cmd QUIT" in s.game_events(), what="QUIT")
         s.game.wait(timeout=5)
         wait_for(lambda: read_text(os.path.join(s.cg, "cgroup.kill")).strip() == "1", what="the sweep-up kill")
@@ -686,7 +714,34 @@ class StageE2E(unittest.TestCase):
                 break
             got.append(msg)
         self.assertEqual(s.wait_exit(), 0)
-        self.assertEqual([m for m in got if m.startswith("closed")], ["closed graceful"])
+        return [m for m in got if m.startswith("closed")]
+
+    def test_a_close_save_reports_the_state_retroarch_wrote(self):
+        """CU-AUTOSAVE-OFF-2: the line is RetroArch's last, printed as it ends, so its end and the line can
+        reach the stage together."""
+        for modes, wanted in (((), "closed graceful saved"), (("nostate",), "closed graceful")):
+            with self.subTest(modes=modes):
+                s = self.start(retroarch=True, ra_modes=modes)
+                s.spawn()
+                self.assertEqual(self.closed_after(s, "close save"), [wanted])
+                events = s.game_events()
+                self.assertLess(events.index("cmd THIMSY_SAVE_ON_QUIT"), events.index("cmd QUIT"))
+
+    def test_the_state_line_is_read_before_the_end_is_acted_on(self):
+        """The stage stands still while RetroArch prints its line and ends: both wait for it at once."""
+        s = self.start(retroarch=True)
+        s.spawn()
+        s.send("close save")
+        wait_for(lambda: "press again" in s.game_events(), what="the first QUIT")
+        os.kill(s.proc.pid, signal.SIGSTOP)
+        try:
+            pipe = os.open("/proc/%d/fd/0" % s.game.pid, os.O_WRONLY)
+            os.write(pipe, b"QUIT\n")   # the second press, with the stage stopped
+            os.close(pipe)
+            s.game.wait(timeout=5)
+        finally:
+            os.kill(s.proc.pid, signal.SIGCONT)
+        self.assertEqual(self.closed_after(s), ["closed graceful saved"])
 
     def test_a_session_close_now_reports_nothing(self):
         s = self.start(retroarch=True)
@@ -817,7 +872,7 @@ class StageE2E(unittest.TestCase):
 
 if __name__ == "__main__":
     if len(sys.argv) >= 5 and sys.argv[1] == "--game":
-        fake_game(sys.argv[2], sys.argv[3] in ("ra", "ra-contentless"), sys.argv[4],
-                  sys.argv[3] == "ra-contentless")
+        kind, *modes = sys.argv[3].split("+")
+        fake_game(sys.argv[2], kind == "ra", sys.argv[4], modes)
         sys.exit(0)
     unittest.main()

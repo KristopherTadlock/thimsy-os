@@ -98,6 +98,7 @@ NanoUtf8Case_test	NanoUtf8Case.cpp	-
 NanoWifiResult_test	-	-
 NanoWriteBuffer_test	NanoWriteBuffer.cpp	-
 ShadeCompile_test	-	-
+NanoAutoState_test	-	-
 NanoLowMem_test	-	-
 NanoSearchEngines_test	-	-
 NanoDockWake_test	-	-

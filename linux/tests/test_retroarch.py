@@ -60,6 +60,8 @@ EXPECTED_PATCHES = {
          "gfx/drivers_context/drm_ctx.c", "gfx/video_driver.c", "input/input_driver.c", "retroarch.c"), "CU-TURN-5"),
     "0008-udev_joypad-open-a-pad-that-may-only-be-read.patch": ("input/drivers_joypad/udev_joypad.c",
                                                                 "ROOT-ORDERS-5"),
+    "0009-command-THIMSY_SAVE_ON_QUIT.patch": (("command.c", "command.h", "retroarch.c", "tasks/task_save.c"),
+                                               "CU-AUTOSAVE-OFF-2"),
 }
 
 HUNK = re.compile(r"^@@ -(\d+),(\d+) \+(\d+),(\d+) @@")
@@ -200,6 +202,82 @@ int main(void)
 }
 """
 
+# 0009's own lines with stand-ins for RetroArch: when a quit writes the auto state, and what it says. One word
+# of arguments a quit: s the user's setting, c THIMSY_SAVE_ON_QUIT came in, g a game is loaded, w the write works.
+QUIT_STATE_PROGRAM = r"""
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+static bool works, loading;
+static int content_wait_for_load_state_task(void) { return 0; }
+static void task_queue_check(void) { loading = false; }
+static size_t command_event_save_auto_state(void) { printf("write%s ", loading ? " over a load" : ""); return works ? 9 : 0; }
+@QUIT@
+int main(int argc, char **argv)
+{
+   int i;
+   for (i = 1; i < argc; i++)
+   {
+      works = strchr(argv[i], 'w') != NULL;
+      loading = true;
+      if (strchr(argv[i], 'c'))
+         command_thimsy_save_on_quit();
+      command_thimsy_quit_state(strchr(argv[i], 's') != NULL, strchr(argv[i], 'g') != NULL);
+   }
+   return 0;
+}
+"""
+
+# And how it reads the state file back: a memory "file", cut short or changed.
+READ_BACK_PROGRAM = r"""
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#define RETRO_VFS_FILE_ACCESS_READ 1
+#define RETRO_VFS_FILE_ACCESS_HINT_NONE 0
+typedef struct { size_t at; } intfstream_t;
+static uint8_t disk[40000], want[40000];
+static size_t disk_len;
+static bool there = true;
+static intfstream_t *intfstream_open_file(const char *path, unsigned mode, unsigned hint)
+{
+   (void)path; (void)mode; (void)hint;
+   return there ? (intfstream_t*)calloc(1, sizeof(intfstream_t)) : NULL;
+}
+static int64_t intfstream_read(intfstream_t *f, void *s, uint64_t len)
+{
+   size_t n = MIN((size_t)len, disk_len - f->at);
+   if (n > 10000)
+      n = 10000; /* a short read */
+   memcpy(s, disk + f->at, n);
+   f->at += n;
+   return (int64_t)n;
+}
+static int intfstream_close(intfstream_t *f) { (void)f; return 0; }
+@HOLDS@
+int main(void)
+{
+   size_t i;
+   for (i = 0; i < sizeof(want); i++)
+      disk[i] = want[i] = (uint8_t)(i * 7);
+   disk_len = sizeof(want);
+   if (!content_state_file_holds("x", want, sizeof(want))) return 1;
+   disk_len = sizeof(want) - 1; /* a full card */
+   if (content_state_file_holds("x", want, sizeof(want))) return 2;
+   disk_len = 0;
+   if (content_state_file_holds("x", want, sizeof(want))) return 3;
+   disk_len = sizeof(want);
+   disk[39999] ^= 1;
+   if (content_state_file_holds("x", want, sizeof(want))) return 4;
+   there = false;
+   if (content_state_file_holds("x", want, sizeof(want))) return 5;
+   return 0;
+}
+"""
+
 
 class Patches(unittest.TestCase):
     def test_the_series(self):
@@ -310,6 +388,55 @@ class Patches(unittest.TestCase):
         self.assertLess(added.index("O_RDWR"), added.index("O_RDONLY"))   # rumble where it may
         self.assertIn("errno != EACCES", added)   # any other failure ends the wait at once
         self.assertIn("#include <errno.h>", added)
+
+    def test_save_on_quit(self):
+        # CU-AUTOSAVE-OFF-2: the command only sets a flag (it is read inside the core's own run), the user's
+        # settings are read and never written, and the names are the ones thimsy-stage sends and reads.
+        name = "0009-command-THIMSY_SAVE_ON_QUIT.patch"
+        added = self.added(name)
+        self.assertNotRegex(added, r"savestate_auto_(save|load)\s*=")
+        self.assertNotIn("configuration_set", added)
+        self.assertIn("command_thimsy_quit_state(settings->bools.savestate_auto_save,", added)
+        command = dict(parse_patch(read(PATCHES / name)))["command.c"][0][4]
+        self.assertEqual([ln[1:].strip() for ln in command if ln[0] == "+"][2:],
+                         ['if (string_is_equal(tok, "THIMSY_SAVE_ON_QUIT"))', "{", "command_thimsy_save_on_quit();",
+                          "return;", "}"])
+        shared = read(REPO / "nano" / "NanoRetroArchCmd.h")
+        self.assertIn('kRaSaveOnQuit = "THIMSY_SAVE_ON_QUIT"', shared)
+        for word in ("saved", "none"):
+            self.assertIn('"THIMSY_STATE %s"' % word, shared)
+        self.assertIn('printf("\\nTHIMSY_STATE %s\\n", saved ? "saved" : "none");', added)
+
+    def run_c(self, program: str, *args: str) -> subprocess.CompletedProcess:
+        with tempfile.TemporaryDirectory() as tmp:
+            src, exe = Path(tmp) / "t.c", Path(tmp) / "t"
+            src.write_text(program, encoding="utf-8")
+            subprocess.run(["cc", "-std=gnu99", "-Wall", "-Werror", "-o", str(exe), str(src)], check=True)
+            return subprocess.run([str(exe), *args], capture_output=True, text=True)
+
+    @unittest.skipUnless(shutil.which("cc"), "no C compiler here")
+    def test_what_a_quit_says_of_its_state(self):
+        hunks = dict(parse_patch(read(PATCHES / "0009-command-THIMSY_SAVE_ON_QUIT.patch")))["command.c"]
+        block = "\n".join(ln[1:] for ln in hunks[1][4] if ln[0] == "+")
+        program = QUIT_STATE_PROGRAM.replace("@QUIT@", block[block.index("static bool thimsy_save_on_quit"):])
+        for quits, said in (
+                ("gw", ""),                                       # an ordinary quit, Auto Save off: nothing written
+                ("cgw", "write \nTHIMSY_STATE saved\n"),          # a power off
+                ("cg", "write \nTHIMSY_STATE none\n"),            # no states in this core, or the write failed
+                ("cw", "\nTHIMSY_STATE none\n"),                  # no game
+                ("sgw", "write \nTHIMSY_STATE saved\n"),          # the user's own Auto Save
+                ("scgw", "write \nTHIMSY_STATE saved\n"),         # both: written once
+                ("cgw gw", "write \nTHIMSY_STATE saved\n"),       # the command is for one quit
+        ):
+            with self.subTest(quits=quits):
+                done = self.run_c(program, *quits.split())
+                self.assertEqual((0, said), (done.returncode, done.stdout))
+
+    @unittest.skipUnless(shutil.which("cc"), "no C compiler here")
+    def test_a_state_counts_only_when_it_reads_back(self):
+        hunks = dict(parse_patch(read(PATCHES / "0009-command-THIMSY_SAVE_ON_QUIT.patch")))["tasks/task_save.c"]
+        block = "\n".join(ln[1:] for ln in hunks[0][4] if ln[0] == "+")
+        self.assertEqual(0, self.run_c(READ_BACK_PROGRAM.replace("@HOLDS@", block)).returncode)
 
     def test_link_line_puts_the_hook_first(self):
         added = self.added("0001-Makefile-link-the-plane-hook-first.patch")

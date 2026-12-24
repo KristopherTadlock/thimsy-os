@@ -14,10 +14,11 @@ TEST(Ladder, RetroArchGetsQuitThenSigtermAfter3sThenTheKillAfter3sMore) {
     Acts a = l.close(1000);
     EXPECT_EQ(count(a, ActKind::WriteRa, "QUIT"), 1);
     EXPECT_EQ(count(a, ActKind::SignalGame), 0);
+    EXPECT_EQ(count(l.onTick(3999), ActKind::SignalGame), 0);
     EXPECT_EQ(l.nextDeadline(), 4000);
-    EXPECT_TRUE(l.onTick(3999).empty());
     a = l.onTick(4000);
     EXPECT_EQ(l.step(), Ladder::Step::Term);
+    EXPECT_EQ(count(a, ActKind::WriteRa), 0);
     EXPECT_EQ(count(a, ActKind::SignalGame, SIGCONT), 1);
     EXPECT_EQ(count(a, ActKind::SignalGame, SIGTERM), 1);
     EXPECT_EQ(count(a, ActKind::CgroupKill), 0);
@@ -25,6 +26,97 @@ TEST(Ladder, RetroArchGetsQuitThenSigtermAfter3sThenTheKillAfter3sMore) {
     EXPECT_EQ(l.step(), Ladder::Step::Killed);
     EXPECT_EQ(count(a, ActKind::CgroupKill), 1);
     EXPECT_EQ(l.nextDeadline(), 17000);
+}
+
+// CU-AUTOSAVE-OFF-3: with quit_press_twice on, the first QUIT only shows "press again"; a second one
+// within RetroArch's 3 s quits.
+TEST(Ladder, RetroArchGetsQuitAgainOneAndTwoSecondsLater) {
+    Ladder l(LadderConfig(), true, true);
+    l.close(1000);
+    EXPECT_EQ(l.nextDeadline(), 2000);
+    EXPECT_TRUE(l.onTick(1999).empty());
+    EXPECT_EQ(count(l.onTick(2000), ActKind::WriteRa, "QUIT"), 1);
+    EXPECT_EQ(l.nextDeadline(), 3000);
+    EXPECT_EQ(count(l.onTick(3000), ActKind::WriteRa, "QUIT"), 1);
+    EXPECT_EQ(l.nextDeadline(), 4000);   // no fourth
+    EXPECT_TRUE(l.onTick(3500).empty());
+}
+
+TEST(Ladder, NoQuitAgainOnceRetroArchHasEnded) {
+    Ladder l(LadderConfig(), true, true);
+    l.close(0);
+    l.mainExited(500);
+    EXPECT_TRUE(l.onTick(1000).empty());
+}
+
+TEST(Ladder, OtherGamesAreAskedOnce) {
+    Ladder l(LadderConfig(), false, true);
+    l.close(0);
+    EXPECT_EQ(l.nextDeadline(), 3000);
+    EXPECT_TRUE(l.onTick(2500).empty());
+}
+
+TEST(Ladder, QuitAgainWaitsWhileTheGameIsFrozen) {
+    Ladder l(LadderConfig(), true, true);
+    l.close(0);
+    l.hold(500, true);
+    EXPECT_TRUE(l.onTick(5000).empty());
+    l.hold(10500, false);
+    EXPECT_EQ(l.nextDeadline(), 11000);
+    EXPECT_EQ(count(l.onTick(11000), ActKind::WriteRa, "QUIT"), 1);
+}
+
+// CU-AUTOSAVE-OFF-2: the state is asked for before the quit, or the quit would not know of it.
+TEST(Ladder, CloseSaveAsksForTheStateBeforeQuit) {
+    Ladder l(LadderConfig(), true, true);
+    Acts a = l.closeSave(0);
+    const int save = stagetest::indexOf(a, ActKind::WriteRa, "THIMSY_SAVE_ON_QUIT");
+    const int quit = stagetest::indexOf(a, ActKind::WriteRa, "QUIT");
+    ASSERT_GE(save, 0);
+    EXPECT_LT(save, quit);
+    EXPECT_EQ(l.step(), Ladder::Step::Graceful);
+    EXPECT_EQ(count(l.onTick(1000), ActKind::WriteRa, "THIMSY_SAVE_ON_QUIT"), 0);
+    EXPECT_TRUE(l.closeSave(1100).empty());   // asked already
+}
+
+TEST(Ladder, AnOrdinaryCloseAsksForNoState) {
+    Ladder l(LadderConfig(), true, true);
+    Acts a = l.close(0);
+    for (const Act& x : l.onTick(1000)) a.push_back(x);
+    for (const Act& x : l.onTick(3000)) a.push_back(x);
+    EXPECT_EQ(count(a, ActKind::WriteRa, "THIMSY_SAVE_ON_QUIT"), 0);
+}
+
+// Close Game or a switch, and power is held before RetroArch has quit.
+TEST(Ladder, CloseSaveDuringACloseStillAsksForTheState) {
+    Ladder l(LadderConfig(), true, true);
+    l.close(0);
+    Acts a = l.closeSave(500);
+    EXPECT_EQ(count(a, ActKind::WriteRa, "THIMSY_SAVE_ON_QUIT"), 1);
+    EXPECT_EQ(count(a, ActKind::WriteRa, "QUIT"), 0);   // its next one comes at 1 s
+    EXPECT_EQ(l.nextDeadline(), 1000);
+    Ladder late(LadderConfig(), true, true);
+    late.close(0);
+    late.onTick(3000);
+    EXPECT_EQ(count(late.closeSave(3100), ActKind::WriteRa, "THIMSY_SAVE_ON_QUIT"), 1);
+    Ladder gone(LadderConfig(), true, true);
+    gone.closeNow(0);
+    EXPECT_TRUE(gone.closeSave(100).empty());
+}
+
+TEST(Ladder, CloseSaveOfAnotherGameIsAPlainClose) {
+    Ladder l(LadderConfig(), false, true);
+    Acts a = l.closeSave(0);
+    EXPECT_EQ(count(a, ActKind::WriteRa), 0);
+    EXPECT_EQ(count(a, ActKind::SignalGame, SIGTERM), 1);
+}
+
+TEST(Ladder, ASwitchsNextGameIsAskedForItsOwnState) {
+    Ladder l(LadderConfig(), true, true);
+    l.closeSave(0);
+    l.reset(true, 3000, false);
+    EXPECT_EQ(l.nextDeadline(), kNever);
+    EXPECT_EQ(count(l.closeSave(100), ActKind::WriteRa, "THIMSY_SAVE_ON_QUIT"), 1);
 }
 
 // Joey64 writes its recovery state and copies its saves for up to 12 s after SIGTERM: its definition asks

@@ -820,6 +820,11 @@ TEST(LaunchChannel, Messages) {
     EXPECT_EQ(launch::parseChannel("frozen").kind, launch::ChanKind::Invalid);
     m = launch::parseChannel("closed graceful");
     EXPECT_EQ(m.kind, launch::ChanKind::Closed);
+    EXPECT_FALSE(m.saved);
+    EXPECT_TRUE(launch::parseChannel("closed graceful saved").saved);
+    EXPECT_TRUE(launch::parseChannel("closed killed saved").saved);
+    EXPECT_EQ(launch::parseChannel("closed graceful save").kind, launch::ChanKind::Invalid);
+    EXPECT_EQ(launch::parseChannel("closed now saved").kind, launch::ChanKind::Invalid);
     EXPECT_EQ(m.why, "graceful");
     EXPECT_EQ(launch::parseChannel("closed term").why, "term");
     EXPECT_EQ(launch::parseChannel("closed killed").why, "killed");
@@ -1093,6 +1098,9 @@ TEST_F(LaunchTest, APowerOffClosesTheGameThroughTheStagesLadder) {
     EXPECT_TRUE(services.logged("asked the stage to close launch 1"));
     EXPECT_EQ(host->closeGame(true), launch::kStageCloseNowWaitMs);
     EXPECT_EQ(stageRecv(), "close now");
+    services.store().set("sys.thimsy.launch.autosave", "1");
+    EXPECT_EQ(host->closeGame(true), launch::kStageCloseNowWaitMs);
+    EXPECT_EQ(stageRecv(), "close now");   // a kill writes nothing, whatever the launch has
     EXPECT_EQ(launch::kStageCloseWaitMs, 7000);   // the stage's 3 s + 3 s ladder and a second
 
     // The stage gone: nothing to ask, the session closes the game itself.
@@ -1606,7 +1614,8 @@ namespace {
 struct QrCase {
     bool shutdown = false;          // sys.thimsy.shutdown_started=1 before the launch ends
     std::string autosave = "1";     // sys.thimsy.launch.autosave, as Nano's Launcher wrote it
-    std::string closed;             // the stage's `closed <how>` ("" for none)
+    std::string quickResume;        // persist.gammaos.nano.quick_resume at the end ("": on)
+    std::string closed;             // the stage's `closed <how>[ saved]` ("" for none)
     bool readBeforeExit = true;     // the session reads it before the stage's exit is handled
 };
 
@@ -1634,8 +1643,10 @@ class QuickResumeTest : public LaunchTest {
         EXPECT_EQ(stageRecv(), "spawned " + std::to_string(game));
         if (c.shutdown) {
             services.store().set("sys.thimsy.shutdown_started", "1");
+            if (!c.quickResume.empty()) services.store().set("persist.gammaos.nano.quick_resume", c.quickResume);
             EXPECT_EQ(host->closeGame(false), launch::kStageCloseWaitMs);
-            EXPECT_EQ(stageRecv(), "close");
+            const bool saves = c.autosave == "1" && c.quickResume != "0";
+            EXPECT_EQ(stageRecv(), saves ? "close save" : "close");
         }
         services.endChild(game, SIGTERM);
         EXPECT_EQ(stageRecv(), "exited " + std::to_string(game) + " signal 15");
@@ -1659,16 +1670,37 @@ TEST_F(QuickResumeTest, ANormalEndDisarms) {
     EXPECT_EQ(key("sys.thimsy.launch.autosave"), "");
 }
 
-TEST_F(QuickResumeTest, AGracefulShutdownCloseKeepsThePrimeAndRecordsIt) {
+TEST_F(QuickResumeTest, ASavedShutdownCloseKeepsThePrimeAndRecordsIt) {
+    QrCase c;
+    c.shutdown = true;
+    c.closed = "graceful saved";
+    run(c);
+    EXPECT_EQ(qrPrepared(), "1");
+    EXPECT_EQ(qrClosed(), "saved");
+    EXPECT_EQ(services.qrPreparedAtEnd, "1");
+    EXPECT_EQ(services.qrClosedAtEnd, "saved");
+    EXPECT_TRUE(services.logged("the stage closed the game: graceful, its state saved"));
+}
+
+// The state was written, and RetroArch then took too long to end: it is there all the same.
+TEST_F(QuickResumeTest, AStateSavedBeforeTheSigtermOrTheKillIsKept) {
+    QrCase c;
+    c.shutdown = true;
+    c.closed = "killed saved";
+    run(c);
+    EXPECT_EQ(qrPrepared(), "1");
+    EXPECT_EQ(qrClosed(), "saved");
+}
+
+// RetroArch quit cleanly and wrote no state: a core without states, a full card, no game loaded.
+TEST_F(QuickResumeTest, AGracefulCloseWithNoStateDisarms) {
     QrCase c;
     c.shutdown = true;
     c.closed = "graceful";
     run(c);
-    EXPECT_EQ(qrPrepared(), "1");
-    EXPECT_EQ(qrClosed(), "graceful");
-    EXPECT_EQ(services.qrPreparedAtEnd, "1");
-    EXPECT_EQ(services.qrClosedAtEnd, "graceful");
-    EXPECT_TRUE(services.logged("the stage closed the game: graceful"));
+    EXPECT_EQ(qrPrepared(), "0");
+    EXPECT_EQ(qrClosed(), "");
+    EXPECT_EQ(services.qrPreparedAtEnd, "0");
 }
 
 TEST_F(QuickResumeTest, AShutdownCloseEndedBySigtermDisarms) {
@@ -1698,13 +1730,33 @@ TEST_F(QuickResumeTest, AShutdownWithNoReportDisarms) {
     EXPECT_EQ(qrClosed(), "");
 }
 
-// A graceful close of a launch Nano gave no auto save (Quick Resume off when it started, or not
-// RetroArch): its state was not saved, so a prime re-armed later (prepareShutdown) is disarmed.
-TEST_F(QuickResumeTest, AGracefulCloseWithoutAutoSaveDisarms) {
+// Quick Resume off when the game started, or not RetroArch: no state is asked for, and one the user's own
+// Auto Save State wrote is no resume. A prime re-armed later (prepareShutdown) is disarmed.
+TEST_F(QuickResumeTest, ALaunchWithoutQuickResumeIsAskedForNoStateAndDisarms) {
     QrCase c;
     c.shutdown = true;
-    c.closed = "graceful";
+    c.closed = "graceful saved";
     c.autosave = "0";
+    run(c);
+    EXPECT_EQ(qrPrepared(), "0");
+    EXPECT_EQ(qrClosed(), "");
+}
+
+// Turned off in the Quick Menu while the game ran.
+TEST_F(QuickResumeTest, QuickResumeTurnedOffInTheGameAsksForNoState) {
+    QrCase c;
+    c.shutdown = true;
+    c.closed = "graceful saved";
+    c.quickResume = "0";
+    run(c);
+    EXPECT_EQ(qrPrepared(), "0");
+    EXPECT_EQ(qrClosed(), "");
+}
+
+// With the user's own Auto Save State on, a normal end writes a state too: that is the user's, no resume.
+TEST_F(QuickResumeTest, ASavedStateWithoutAPowerOffDisarms) {
+    QrCase c;
+    c.closed = "graceful saved";
     run(c);
     EXPECT_EQ(qrPrepared(), "0");
     EXPECT_EQ(qrClosed(), "");
@@ -1715,11 +1767,11 @@ TEST_F(QuickResumeTest, AGracefulCloseWithoutAutoSaveDisarms) {
 TEST_F(QuickResumeTest, TheReportIsReadWhenTheStagesExitIsHandledFirst) {
     QrCase c;
     c.shutdown = true;
-    c.closed = "graceful";
+    c.closed = "graceful saved";
     c.readBeforeExit = false;
     run(c);
     EXPECT_EQ(qrPrepared(), "1");
-    EXPECT_EQ(qrClosed(), "graceful");
+    EXPECT_EQ(qrClosed(), "saved");
 }
 
 // ---- Keep Running in Background (parity item 19) ---------------------------------------------------
@@ -2190,10 +2242,12 @@ TEST_F(KeepRunningTest, ASecondLaunchBesideAParkedOneAndThePowerOff) {
     host->runSleepStep(step(SleepPhase::PostWake, "thaw"));
     EXPECT_EQ(stageRecvOn(b.end), "thaw sleep");
 
-    // Power: both ladders at once; the wait is one ladder's.
+    // Power: both ladders at once; the wait is one ladder's. Quick Resume's state is asked of the game in
+    // front alone: the parked copy writes none (CU-AUTOSAVE-OFF-2).
+    services.store().set("sys.thimsy.launch.autosave", "1");
     EXPECT_EQ(host->closeGame(false), launch::kStageCloseWaitMs);
     EXPECT_EQ(stageRecvOn(a.end), "close");   // no unpark first: close thaws it
-    EXPECT_EQ(stageRecvOn(b.end), "close");
+    EXPECT_EQ(stageRecvOn(b.end), "close save");
     EXPECT_EQ(key("sys.thimsy.launch.parked"), "");   // closing: never resumed again
     // The parked launch's game and stage end: reaped, removed, and Nano is not started for it.
     const int endedBefore = services.ended;

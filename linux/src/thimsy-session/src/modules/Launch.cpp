@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <sstream>
 
+#include "NanoAutoState.h"
 #include "NanoKeepRule.h"
 #include "NanoLowMem.h"
 #include "core/LaunchViews.h"
@@ -349,10 +350,11 @@ ChanIn parseChannel(std::string_view packet) {
             return m;
         }
     }
-    if (w.size() == 2 && w[0] == "closed" &&
+    if ((w.size() == 2 || (w.size() == 3 && w[2] == "saved")) && w[0] == "closed" &&
         (w[1] == "graceful" || w[1] == "term" || w[1] == "killed")) {
         m.kind = ChanKind::Closed;
         m.why = w[1];
+        m.saved = w.size() == 3;
         return m;
     }
     // Keep Running (parity item 19): the stage froze the game for the home, or thawed it again.
@@ -676,7 +678,7 @@ class LaunchModule : public Module {
         int channel = -1;
         Ms endingSince = 0;
         bool warnedSlow = false;
-        std::string closedHow;   // the stage's `closed <how>` for this launch (parity-07), "" if none
+        bool stateSaved = false;   // the stage's `closed <how> saved` for this launch (parity-07)
         bool frozenBySession = false;
         bool stageSilentAtFreeze = false;
         // What the modules gave this launch's children (Module::launchFds); theirs to close.
@@ -780,6 +782,7 @@ class LaunchModule : public Module {
     void finishLaunch(Context& ctx);
     void clearKeys(Context& ctx);
     void recordQuickResume(Context& ctx);
+    bool savesAtPowerOff(Context& ctx) const;
     void setGameKeys(Context& ctx);
     void cleanLeftovers(Context& ctx);
 
@@ -1654,8 +1657,8 @@ void LaunchModule::handlePacket(Context& ctx, const std::string& text, std::vect
             return;
         case ChanKind::Signal: signalGame(ctx, a_, m.signal); return;
         case ChanKind::Closed:
-            a_.closedHow = m.why;
-            ctx.log("the stage closed the game: " + m.why);
+            a_.stateSaved = m.saved;
+            ctx.log("the stage closed the game: " + m.why + (m.saved ? ", its state saved" : ""));
             return;
         case ChanKind::Frozen:
         case ChanKind::FreezeFailed:
@@ -1965,7 +1968,7 @@ Ms LaunchModule::closeGame(Context& ctx, bool now) {
         phase_ != Phase::StartingNext)
         return wait;
     if (!a_.withStage || a_.stagePid <= 0 || a_.channel < 0) return wait;
-    const char* verb = now ? kCloseNowVerb : kCloseVerb;
+    const char* verb = now ? kCloseNowVerb : savesAtPowerOff(ctx) ? kCloseSaveVerb : kCloseVerb;
     if (!sendPacket(a_.channel, verb)) {
         ctx.log(std::string("the launch channel took no \"") + verb + "\": the session closes the game itself");
         return wait;
@@ -2070,17 +2073,22 @@ void LaunchModule::finishLaunch(Context& ctx) {
     ctx.launchEnded();   // Nano comes back
 }
 
+// Quick Resume (parity-07; CU-AUTOSAVE-OFF-2): whether this launch's game is saved at a power off.
+// RetroArch's own Auto Save State is off by default, so closeGame asks for the state, and only then.
+bool LaunchModule::savesAtPowerOff(Context& ctx) const {
+    const ConfigStore& s = ctx.store();
+    return android::nanoautostate::saveAtPowerOff(s.get(kKeyLaunchAutosave) == "1", s.get(kKeyQuickResume) != "0");
+}
+
 // Quick Resume (parity-07): Android's RootWindowContainer rule. A normal exit disarms the prime; a
-// shutdown close that did not save disarms it too, so no older state is resumed. A shutdown close
-// saved only when the game ended in the ladder's graceful step (the stage's `closed graceful`) and
-// Nano's Launcher gave this launch RetroArch's auto save (kKeyLaunchAutosave "1"): then the prime
-// stays armed and the record says its state was saved. Before launchEnded(), so the home that
+// shutdown close that did not save disarms it too, so no older state is resumed. It saved only when
+// RetroArch said so (the stage's `closed <how> saved`): then the prime stays armed and the record says
+// its state was saved. Before launchEnded(), so the home that
 // starts next never sees a stale prime.
 void LaunchModule::recordQuickResume(Context& ctx) {
     ConfigStore& s = ctx.store();
-    const bool saved = a_.closedHow == "graceful" && s.get(kKeyLaunchAutosave) == "1";
-    if (s.get(kKeyShutdownStarted) == "1" && saved) {
-        s.set(kKeyQrClosed, "graceful");
+    if (s.get(kKeyShutdownStarted) == "1" && a_.stateSaved && savesAtPowerOff(ctx)) {
+        s.set(kKeyQrClosed, android::nanoautostate::kSavedRecord);
         ctx.log("Quick Resume: the close saved the game; the prime stays armed");
     } else {
         s.set(kKeyQrPrepared, "0");

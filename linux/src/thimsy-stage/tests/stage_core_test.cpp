@@ -220,6 +220,132 @@ TEST(StageCore, SessionCloseReportsTheStepTheMainProcessEndedIn) {
     }
 }
 
+// ---- Quick Resume with Auto Save State off (CU-AUTOSAVE-OFF-2) ----
+
+namespace {
+constexpr const char* kSaveOnQuit = "THIMSY_SAVE_ON_QUIT";
+}
+
+TEST(StageCore, CloseSaveReportsSavedOnlyWhenRetroArchSaidSo) {
+    for (const bool saved : {true, false}) {
+        SCOPED_TRACE(saved);
+        Running r(true);
+        Acts a = r.channel(0, "close save");
+        ASSERT_EQ(count(a, ActKind::WriteRa, kSaveOnQuit), 1);
+        EXPECT_LT(indexOf(a, ActKind::WriteRa, kSaveOnQuit), indexOf(a, ActKind::WriteRa, "QUIT"));
+        r.core.raState(saved);
+        r.core.gameExited(400);
+        a = r.core.cgroupEmptied(450);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, saved ? "closed graceful saved" : "closed graceful"), 1);
+    }
+    {   // an older RetroArch, or one that crashed at its quit: it says nothing
+        Running r(true);
+        r.channel(0, "close save");
+        r.core.gameExited(400);
+        EXPECT_EQ(count(r.core.cgroupEmptied(450), ActKind::ChannelSend, "closed graceful"), 1);
+    }
+    {   // the state was written, and RetroArch then hung as it ended
+        Running r(true);
+        r.channel(0, "close save");
+        r.core.raState(true);
+        r.core.onTick(3000);
+        r.core.onTick(6000);
+        r.core.gameExited(6050);
+        EXPECT_EQ(count(r.core.cgroupEmptied(6100), ActKind::ChannelSend, "closed killed saved"), 1);
+    }
+}
+
+// Quick Menu, CPU Quick Menu, sleep: RetroArch is held, and the request still goes out, with no toggle back.
+TEST(StageCore, CloseSaveReachesAHeldGame) {
+    for (const char* hold : {"pause", "pause clock", "pause rescue"}) {
+        SCOPED_TRACE(hold);
+        Running r(true);
+        r.verb(0, hold);
+        r.core.raStatus(30, RaStatus::kPlaying);
+        Acts a = r.channel(1000, "close save");
+        EXPECT_EQ(count(a, ActKind::WriteRa, kSaveOnQuit), 1);
+        EXPECT_EQ(count(a, ActKind::WriteRa, "PAUSE_TOGGLE"), 0);
+    }
+    Running r(true);
+    r.channel(0, "freeze sleep");
+    Acts a = r.channel(1000, "close save");
+    EXPECT_LT(indexOf(a, ActKind::CgroupFreeze), indexOf(a, ActKind::WriteRa, kSaveOnQuit));
+}
+
+TEST(StageCore, NoOtherCloseAsksForAState) {
+    for (const char* verb : {"close", "close now", "close keep"}) {
+        SCOPED_TRACE(verb);
+        Running r(true);
+        EXPECT_EQ(count(r.verb(0, verb), ActKind::WriteRa, kSaveOnQuit), 0);
+    }
+    Running session(true);
+    EXPECT_EQ(count(session.channel(0, "close"), ActKind::WriteRa, kSaveOnQuit), 0);
+    Running term(true);
+    EXPECT_EQ(count(term.core.terminate(0), ActKind::WriteRa, kSaveOnQuit), 0);
+    StageSetup s = setupFor(true);
+    s.watchOutput = true;
+    Running unplugged(true, s, true);
+    unplugged.core.outputChanged(0, true);
+    unplugged.core.outputChanged(1000, false);
+    Acts a = unplugged.core.onTick(3000);
+    ASSERT_EQ(count(a, ActKind::WriteRa, "QUIT"), 1);
+    EXPECT_EQ(count(a, ActKind::WriteRa, kSaveOnQuit), 0);
+}
+
+// Power held while the game closes already: a switch, an unplugged screen, the session's own close.
+TEST(StageCore, CloseSaveDuringAnotherCloseStillGetsTheState) {
+    for (const char* first : {"close", "close keep"}) {
+        SCOPED_TRACE(first);
+        Running r(true);
+        r.verb(0, first);
+        Acts a = r.channel(100, "close save");
+        EXPECT_EQ(count(a, ActKind::WriteRa, kSaveOnQuit), 1);
+        r.core.raState(true);
+        r.core.gameExited(1200);
+        a = r.core.cgroupEmptied(1250);
+        EXPECT_EQ(count(a, ActKind::ChannelSend, "closed graceful saved"), 1);
+        EXPECT_EQ(r.core.state(), StageCore::GameState::Gone);
+    }
+}
+
+TEST(StageCore, CloseSaveBeforeTheSpawnWaitsForIt) {
+    for (const bool closeFirst : {false, true}) {
+        SCOPED_TRACE(closeFirst);
+        StageCore c(StageConfig(), setupFor(true));
+        c.start(0);
+        if (closeFirst) c.verb(5, parseVerb("close"), false);
+        EXPECT_EQ(count(c.verb(10, parseChannel("close save").verb, true).acts, ActKind::WriteRa), 0);
+        Acts a = c.gameSpawned(20, 100);
+        EXPECT_EQ(count(a, ActKind::WriteRa, kSaveOnQuit), 1);
+        EXPECT_EQ(count(a, ActKind::WriteRa, "QUIT"), 1);
+    }
+}
+
+// The user's own Auto Save State writes one at the switch: the next game must not count it as its own.
+TEST(StageCore, ASavedLineIsTheOldGamesAlone) {
+    Running r(true);
+    r.verb(0, "close keep");
+    r.core.raState(true);
+    r.core.gameExited(200);
+    r.core.cgroupEmptied(300);
+    ASSERT_EQ(r.core.state(), StageCore::GameState::Between);
+    LaunchInfo next;
+    next.definition = "retroarch";
+    next.kind = "retroarch";
+    r.core.nextGame(1000, next, 0);
+    r.core.gameSpawned(1100, 200);
+    r.channel(2000, "close save");
+    r.core.gameExited(2500);
+    EXPECT_EQ(count(r.core.cgroupEmptied(2600), ActKind::ChannelSend, "closed graceful"), 1);
+}
+
+TEST(StageCore, CloseSaveOfAnotherProgramIsAPlainClose) {
+    Running r(false);
+    Acts a = r.channel(0, "close save");
+    EXPECT_EQ(count(a, ActKind::SignalGame, SIGTERM), 1);
+    EXPECT_EQ(count(a, ActKind::WriteRa), 0);
+}
+
 TEST(StageCore, ACloseBeforeTheSpawnWaitsForIt) {
     StageCore c(StageConfig(), setupFor(false));
     c.start(0);
