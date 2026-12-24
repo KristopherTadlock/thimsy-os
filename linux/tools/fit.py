@@ -62,7 +62,12 @@ FAMILIES: Dict[str, Dict[str, Any]] = {
         # gpt: a primary GPT torn by a cut-off write (D60firstboot's repartition) makes the
         # kernel read the backup at the card's end, as U-Boot does, instead of finding no
         # partitions and waiting for root forever (device-safety-1).
-        "bootargs": "init=/init rootfstype=erofs ro rootwait gpt quiet loglevel=3",
+        # snd_usb_audio.index: a negative index is a mask of the card numbers allowed; -4 is all but
+        # 0 and 1. The driver is built in, so a USB headset or dock that is there at power-on could
+        # register before the HDMI card or the codec and take the number device.json gives them
+        # (audio.hdmi_card_index 0, audio.card_index 1): no sound from the handheld until a restart.
+        "bootargs": "init=/init rootfstype=erofs ro rootwait gpt quiet loglevel=3 "
+                    "snd_usb_audio.index=-4,-4,-4,-4",
         "magic": b"THIMSFIT",
     },
 }

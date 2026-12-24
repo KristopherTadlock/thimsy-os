@@ -162,6 +162,23 @@ class GoldenTest(unittest.TestCase):
         self.assertTrue(cfg["bootargs"].endswith(" console=ttyS2,1500000"))
         self.assertIn('bootargs = "init=/init', fit.write_its(cfg))
 
+    def test_usb_sound_cards_leave_the_devices_numbers(self):
+        """A USB sound card that is there at power-on never takes the built-in or the HDMI card's
+        number: the kernel's index mask refuses every number the board's device.json files give."""
+        words = fit.FAMILIES["rk3566"]["bootargs"].split()
+        masks = [int(n) for w in words if w.startswith("snd_usb_audio.index=")
+                 for n in w.split("=", 1)[1].split(",")]
+        self.assertTrue(masks)
+        cards = set()
+        for path in glob.glob(os.path.join(HERE, os.pardir, "board", "rk3566", "devices", "*.json")):
+            with open(path, encoding="utf-8") as f:
+                audio = json.load(f)["audio"]
+            cards.update(audio[k] for k in ("card_index", "hdmi_card_index") if k in audio)
+        self.assertTrue(cards)
+        for mask in masks:
+            self.assertLess(mask, 0)
+            self.assertEqual([c for c in cards if mask >> c & 1], [])
+
     def test_board_device_jsons(self):
         """Every board device.json with a DTB resolves; the FIT names the DTB without its
         directory, and the command line still overrides the JSON."""
