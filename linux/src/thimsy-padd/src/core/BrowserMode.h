@@ -23,12 +23,13 @@
 // dropped when the other is pressed meanwhile (a stick-click pair chords only within
 // hkcombo::kWindowMs, as on Android). Both of the combo's buttons down: the chord. What either was
 // waiting to do is dropped, every output held is let go, and nothing pressed until both are up
-// does anything; a trigger pulled then, or held into it, clicks nothing until it has been let go.
+// does anything; a trigger pulled then, or held into it, clicks nothing until it has been let go, and
+// a Select held into it is nothing until it is pressed again.
 //
 // Pure, like MouseMode: Thimsy Gamepad's output events in (Router::emitPad), keys on Thimsy Keys
 // and pointer/wheel on Thimsy Virtual Mouse out. A switch either way is clean: turning on lets
-// the pad go of what it takes, turning off releases every output it holds, and an input held
-// across a switch is dropped until let go.
+// the pad go of what it takes, turning off releases every output it holds, and a button, trigger or
+// d-pad held across a switch is dropped until let go. A stick held across it moves on at once.
 #pragma once
 
 #include <linux/input.h>   // BTN_SELECT in selectHeld
@@ -47,6 +48,8 @@ class BrowserMode {
  public:
     static constexpr int64_t kTickNs = 16000000;   // the pointer's step, as Mouse Mode's
 
+    // rightStick: the right stick is the cursor and the left one scrolls, as on Android. False on a
+    // device whose own pad has only a left stick: that one is the cursor as well.
     void configure(const Layout& layout, bool rightStick, bool lowMemory);
     void setLowMemory(bool low) { lowMemory_ = low; }
     // The hotkey combo in effect (Chords' config().combo); a change drops a chord in progress.
@@ -76,8 +79,10 @@ class BrowserMode {
     bool triggerPulled(const Axis& a) const;
     void setHat(int x, int y, int64_t nowNs);
     bool held(uint16_t code) const { return held_.count(code) && !suppressed_.count(code); }
-    // Select as Browser Mode's (tab bar, scroll, its chords): held, and not the chord's.
-    bool selectHeld() const { return held(BTN_SELECT) && !chordDown_.count(BTN_SELECT); }
+    // Held, and not the chord's.
+    bool ours(uint16_t code) const { return held(code) && !chordDown_.count(code); }
+    // Select as Browser Mode's (tab bar, scroll, its chords).
+    bool selectHeld() const { return ours(BTN_SELECT); }
     void startChord(std::vector<OutEvent>* out);
     void releaseOutputs(std::vector<OutEvent>* out);
     void thumbShortcut(uint16_t code, std::vector<OutEvent>* out);

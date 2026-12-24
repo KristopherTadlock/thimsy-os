@@ -156,7 +156,10 @@ const Layout& Router::attachPad(const std::vector<std::optional<SourceCaps>>& ca
     // Mouse Mode reads Thimsy Gamepad's axes; the left stick is the pointer where the device's own pad
     // has no right stick.
     mouse_.configure(merger_->layout(), own.padAbs.count(ABS_RX) > 0);
-    browser_.configure(merger_->layout(), own.padAbs.count(ABS_RX) > 0, browserLowMemory_);
+    // Browser Mode's sticks are Android's, right the cursor and left the wheel, but where the device's one
+    // stick is the left. A device with none (the ARC) has a controller's, which has both.
+    browser_.configure(merger_->layout(), own.padAbs.count(ABS_RX) > 0 || own.padAbs.count(ABS_X) == 0,
+                       browserLowMemory_);
     return merger_->layout();
 }
 
