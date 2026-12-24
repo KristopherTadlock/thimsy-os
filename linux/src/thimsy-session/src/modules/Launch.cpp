@@ -1469,6 +1469,7 @@ void LaunchModule::startLaunch(Context& ctx) {
     }
     setGameKeys(ctx);
     a_.withStage = stageInstalled(ctx);
+    ctx.launchScreen(a_.spec.output);
     // Nano has let go of the card: a module may take it for this launch's children now (DUAL-1's
     // display leases, the main screen's for the game, the second's for the overlay).
     for (const LaunchFd& f : ctx.launchFds(gameInfoOf(a_.spec))) {
@@ -1524,6 +1525,7 @@ void LaunchModule::resumeLaunch(Context& ctx) {
         return;
     }
     phase_ = Phase::Running;
+    ctx.launchScreen(a_.toOutput);
     setGameKeys(ctx);
     restoreOom(ctx, &a_);
     const bool moved = a_.toOutput != a_.spec.output;
@@ -1801,6 +1803,7 @@ void LaunchModule::handleSpawn(Context& ctx, const ChanIn& m, std::vector<int>& 
         a_.spec = a_.nextSpec;
         a_.closedHow.clear();   // how the game before it was closed says nothing of this one's save
         setGameKeys(ctx);   // its package too: Keep Running is asked per app, not per launch
+        ctx.launchScreen(a_.spec.output);
     }
     std::string why;
     const pid_t pid = spawnGame(ctx, in, out, err, &why);

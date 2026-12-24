@@ -293,6 +293,9 @@ class Context {
     // The launch has ended (or parked) and this module starts another at once: what the modules gave it
     // goes back (Module::onLaunchEnded), but Nano stays held. Then launchFds for the next one.
     void launchFollows();
+    // For the module that holds Nano: the screen the game about to start or come back is for, told to
+    // every module (Module::onLaunchScreen) before launchFds and before the game has a pid.
+    void launchScreen(const std::string& output);
     // For the module that holds Nano, once onLaunchReady came: what the modules give this launch's
     // children (Module::launchFds), in module order.
     LaunchFds launchFds(const GameInfo& game);
@@ -349,6 +352,10 @@ class Module {
     virtual void onFdReady(Context&, int /*fd*/, int /*id*/) {}
     // Nano, which it held for a launch (Context::holdNanoForLaunch), has gone: the card is free.
     virtual void onLaunchReady(Context&) {}
+    // A game is about to start, or a kept one to come back, on this screen: launch.json's "output", a
+    // connector's name, or "" for the built-in one. Nano wrote it before it exited, so the screens may
+    // have changed since. The game's pid follows, or onLaunchEnded when it does not start.
+    virtual void onLaunchScreen(Context&, const std::string& /*output*/) {}
     // Descriptors for the launch's children (LaunchFd), asked for by the module that holds Nano once
     // the card is free and before it starts any child. The module keeps them open until
     // onLaunchEnded. At most one per child kind across the modules: a second is not passed on.
@@ -437,6 +444,8 @@ class ModuleHost {
     void fdReady(int fd);
     // Supervisor's BeginLaunch: the holding module's onLaunchReady.
     void launchReady();
+    // Module::onLaunchScreen on each running module, in order.
+    void launchScreen(const std::string& output);
     // Module::launchFds on each running module, in order.
     LaunchFds launchFds(const GameInfo& game);
     // Module::closeGame on each running module in turn, until one takes it: its wait, or 0.
