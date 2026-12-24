@@ -183,9 +183,10 @@ class LinuxEmulators : public nanoplat::Emulators {
         return runnableDefinition(defs(), package, facts_, root_) != nullptr;
     }
 
-    // No package list here: a runnable definition is what makes a standalone ready to pick.
-    bool catalogAppReady(const std::string& package, bool inPackageList) override {
-        return inPackageList || appInstalled(package);
+    // No package list here: a runnable definition is what makes a standalone ready to pick. A list
+    // that is there all the same is not ours (/data is on the storage partition), and says nothing.
+    bool catalogAppReady(const std::string& package, bool /*inPackageList*/) override {
+        return appInstalled(package);
     }
 
     bool choicesReady() override { return !defs().empty(); }   // read once, at the first question
@@ -549,8 +550,13 @@ bool publishBrowserList(const std::vector<nanoplat::BrowserApp>& browsers, const
     for (size_t slash = path.find('/', 1); slash != std::string::npos; slash = path.find('/', slash + 1))
         mkdir(path.substr(0, slash).c_str(), 0755);
     std::string text;
-    for (const nanoplat::BrowserApp& b : browsers)
-        text += b.package + "|" + b.label + "|" + b.component + "\n";
+    for (const nanoplat::BrowserApp& b : browsers) {
+        // The label is a definition's name, a user's too: a '|' in it would end the field, and the
+        // browser would start nothing. (NanoEmuDefs refuses a name with a line break.)
+        std::string label = b.label;
+        std::replace(label.begin(), label.end(), '|', ' ');
+        text += b.package + "|" + label + "|" + b.component + "\n";
+    }
     const std::string tmp = path + ".tmp";
     FILE* f = fopen(tmp.c_str(), "wb");
     if (!f) { ALOGW("browsers: cannot write %s", tmp.c_str()); return false; }

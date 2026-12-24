@@ -411,6 +411,19 @@ TEST_F(DefinitionsTest, BrowsersListTheRunnableBrowserDefinitions) {
     EXPECT_EQ(st.st_size, 0);   // the browser listed before is gone
 }
 
+// A user's browser whose name has a '|', the file's separator: the row keeps its three fields.
+TEST_F(DefinitionsTest, ABrowsersNameKeepsTheListsFields) {
+    ASSERT_TRUE(nanocompat::init(compat_test::storeOptions(dir)));
+    define(nanolinux::kUserDefinitionsDir, "mine", R"({"schema": 1, "id": "mine", "name": "Web|Mine", "kind": "app",
+      "browser": true, "launch": {"linux": [{"id": "browser", "argv": ["/usr/bin/mine", "{url}"]}]}})");
+    install("/usr/bin/mine");
+    const std::optional<std::vector<nanoplat::BrowserApp>> browsers = make({"rk3566", 2048})->browsers();
+    ASSERT_TRUE(browsers.has_value());
+    const std::string file = root + "/browsers.txt";
+    ASSERT_TRUE(nanolinux::publishBrowserList(*browsers, file));
+    EXPECT_EQ(compat_test::readFile(file), "emu:mine|Web Mine|emu:mine/browser\n");
+}
+
 // main_linux's publish at start: the key that shows Nano's Applications row, and the browser list.
 TEST_F(DefinitionsTest, PublishAppsListedShowsApplicationsOnlyWithSomethingToList) {
     ASSERT_TRUE(nanocompat::init(compat_test::storeOptions(dir)));
@@ -759,6 +772,7 @@ TEST_F(DefinitionsTest, CatalogReadyFollowsTheDefinitions) {
     emus = make({"rk3566", 1024});
     EXPECT_TRUE(emus->catalogAppReady("org.ppsspp.ppsspp", false));
     EXPECT_FALSE(emus->catalogAppReady("org.scummvm.scummvm", false));   // no definition
+    EXPECT_FALSE(emus->catalogAppReady("org.scummvm.scummvm", true));   // nor by a stray packages.list
 }
 
 TEST_F(EmulatorsTest, NoDefinitionsNoDefaults) {
