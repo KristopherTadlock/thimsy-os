@@ -27,6 +27,13 @@ Display monitor(uint64_t id, int port, int stack) {
     return d;
 }
 
+// Its state reported, its layer stack blanked: panel() and monitor() take a negative stack for no state at all.
+Display switchedOff(Display d) {
+    d.hasLayerStack = true;
+    d.layerStack = kBlankLayerStack;
+    return d;
+}
+
 }  // namespace
 
 TEST(DisplayTarget, NoDisplays) {
@@ -227,6 +234,8 @@ TEST(DisplayTarget, PanelForADockNotice) {
     EXPECT_TRUE(panelForNotice(true, true, true, true, false));
     // Asked: the panel is the target now (panelsOff false). Nano keeps asking while the notice is up.
     EXPECT_TRUE(panelForNotice(true, true, true, false, true));
+    // Asked and not arranged yet (system_server takes up to a second): the panel is still off. Still asked.
+    EXPECT_TRUE(panelForNotice(true, true, true, true, true));
     // The notice closed or no longer true, a game or an app in front: no more.
     EXPECT_FALSE(panelForNotice(false, true, true, false, true));
     EXPECT_FALSE(panelForNotice(true, false, true, false, true));
@@ -421,7 +430,8 @@ TEST(DisplayTarget, TheCpuQuickMenuGoesToTheMonitorWhileNanosUiIsThereAsTheSecon
     std::vector<Display> blanked = ds;
     blanked[1].layerStack = kBlankLayerStack;
     p = rescuePlace(blanked, choose(blanked, 0, true), true, 0, true);
-    EXPECT_NE(1, p.display);
+    EXPECT_EQ(0, p.display);
+    EXPECT_EQ(0u, p.layerStack);
 }
 
 TEST(DisplayTarget, TheBuiltInTouchscreenIsTheGamesWhileTheUiIsOnTheMonitorAsTheSecondScreen) {
@@ -521,7 +531,7 @@ TEST(DisplayTarget, TheMonitorUnpluggedAsleepWithThePanelAsTheMainScreen) {
 
 TEST(DisplayTarget, ADisplayThatIsGoneIsNeverTheTargetEvenWhileTheScreensAreOff) {
     // Everything blanked: nothing shows, as asleep; the target is the panel all the same.
-    std::vector<Display> ds = {panel(1, 0, kBlankLayerStack), ghostMonitor(2, 1, kBlankLayerStack)};
+    std::vector<Display> ds = {switchedOff(panel(1, 0, 0)), switchedOff(ghostMonitor(2, 1, 0))};
     Choice c = choose(ds, 0, true);
     EXPECT_FALSE(c.shown);
     EXPECT_EQ(0, c.target);
@@ -539,7 +549,7 @@ TEST(DisplayTarget, ADisplayThatIsGoneIsNeverTheTargetEvenWhileTheScreensAreOff)
 
 TEST(DisplayTarget, ThePanelThatIsBlankedWhileTheMonitorIsGoneIsNotChosenAsDisplay0) {
     // Docked: the panel was switched off; nothing to show Nano on until DisplayManager hears of the unplug.
-    const std::vector<Display> ds = {panel(1, 0, kBlankLayerStack), ghostMonitor(2, 1, 0)};
+    const std::vector<Display> ds = {switchedOff(panel(1, 0, 0)), ghostMonitor(2, 1, 0)};
     const Choice c = choose(ds, 0, false);
     EXPECT_FALSE(c.shown);
     EXPECT_EQ(0, c.target);
