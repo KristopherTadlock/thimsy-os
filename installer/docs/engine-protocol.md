@@ -132,7 +132,10 @@ The first event of a logged run is `log_file` with its path (without
   (`catalog`, `plan`, `space`, `devices`) on success; on failure only an
   `error` line, and exit 1. No `result`.
 - `detect --watch` prints a `devices` line whenever the list changes and
-  runs until killed; an `error` line ends the watch (exit 1).
+  runs until killed or until the app is gone; an `error` line ends the
+  watch (exit 1). While nothing changes it writes an empty line at each look
+  (about every 0.8 s, not to a terminal), which fails once the app is gone:
+  skip empty lines.
 - A usage error (unknown flag, missing `--mode`) prints no JSON (exit 2).
 
 ## Commands
@@ -408,7 +411,8 @@ Final:
 ```
 `device` is set only when exactly one catalog device uses the ID (the RG Cube
 and RG556 share Unisoc's). With `--watch`, a new line is printed whenever the
-list changes; runs until killed, or until an `error` line ends it.
+list changes, with empty lines in between to skip; runs until killed, until
+the app is gone, or until an `error` line ends it.
 
 ### `prepare --job DIR --mode full|update --json`
 Gets a finished build ready to install, with no device and no flash tool:

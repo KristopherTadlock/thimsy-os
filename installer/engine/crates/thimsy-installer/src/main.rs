@@ -106,7 +106,6 @@ enum Cmd {
         #[arg(long)]
         watch: bool,
     },
-    /// Install a finished build on the device.
     /// Get a finished build ready to install (no device needed): checks the
     /// image and unpacks the partitions, so installing starts sooner.
     Prepare {
@@ -116,6 +115,7 @@ enum Cmd {
         #[arg(long, value_parser = ["full", "update"])]
         mode: String,
     },
+    /// Install a finished build on the device.
     Flash {
         #[arg(long)]
         job: PathBuf,
@@ -265,8 +265,9 @@ enum Dev {
         /// Split above this many bytes (default: just under 2 GiB).
         #[arg(long)]
         max_asset: Option<u64>,
-        #[arg(long)]
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
         part_size: Option<u64>,
+        #[arg(required = true)]
         files: Vec<PathBuf>,
     },
     /// List the files in a Thimsy package (or its parts, in order).
@@ -280,7 +281,7 @@ enum Dev {
         #[arg(long = "import")]
         import: Vec<PathBuf>,
     },
-    /// Validate a catalog directory.
+    /// Validate the catalog given with --catalog (default: the built-in one).
     CheckCatalog,
     /// Write the English source strings (catalog/i18n/en.yaml).
     I18nStrings {
@@ -512,6 +513,18 @@ fn dev_command(g: &cli::Global, dev: Dev, rep: &Reporter) -> Result<()> {
                 .as_ref()
                 .context("the device has no official firmware in the catalog")?;
             cat.profile(&profile)?;
+            // Before anything is written: a refused package must not be left
+            // looking like a good one.
+            rep.info("Checking the official firmware");
+            let source_sha = thimsy_engine::util::sha256_file(&source, |_, _| {})?;
+            if source_sha != src.container.sha256 {
+                anyhow::bail!(
+                    "{} (sha256 {source_sha}) isn't the official firmware the catalog has for {device} ({}, sha256 {}): the installer would refuse this package",
+                    source.display(),
+                    src.contains,
+                    src.container.sha256
+                );
+            }
             let short = short.unwrap_or_else(|| {
                 let rest = device.split_once('-').map_or(device.as_str(), |(_, r)| r);
                 rest.replace('-', "")
@@ -522,15 +535,6 @@ fn dev_command(g: &cli::Global, dev: Dev, rep: &Reporter) -> Result<()> {
                 release: release.unwrap_or_else(|| cat.root.release.clone()),
             };
             let r = pack::make(&source, &reference, &o, &short, &system_name, &target, rep)?;
-            if r.source_sha256 != src.container.sha256 {
-                anyhow::bail!(
-                    "{} (sha256 {}) isn't the official firmware the catalog has for {device} ({}, sha256 {}): the installer would refuse this package",
-                    source.display(),
-                    r.source_sha256,
-                    src.contains,
-                    src.container.sha256
-                );
-            }
             println!("{}", serde_json::to_string_pretty(&r)?);
         }
         Dev::Bundle {
