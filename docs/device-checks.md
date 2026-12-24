@@ -143,6 +143,11 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Syncthing on another port (R-195).** Set port 9000 in Syncthing's web interface: Nano's menu keeps working, and Web Interface off and
+  on keeps 9000. Turn on "Use HTTPS for GUI": Status says Unavailable; turn it off and the menu returns.
+- [ ] **Syncthing with the card out (seen with R-195).** Pull a card that holds a synced folder (a copy of it kept elsewhere), then start
+  Syncthing: the folder shows an error, and nothing is deleted on the other device.
+- [ ] **AC-3 that changes its channels (R-196).** On the Cube, a .ts recording that goes between stereo and 5.1: no click at the change.
 - [ ] **The next Linux build (R-194; on the build computer).** The first one needs `--clean`. A later run at a newer commit prints
   "cleaning: ..." and finishes. Ctrl-C leaves no container named `thimsy-linux-build`.
 - [ ] **A broken settings file on the card (R-190).** Android, card in, emulator closed. Remove a comma from
