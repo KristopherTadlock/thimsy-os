@@ -252,5 +252,6 @@
 "{device} is installed with Allwinner's PhoenixSuit, which only runs on Windows. Run Thimsy Installer on a Windows PC to install it.": "{device} 需使用 Allwinner 的 PhoenixSuit 安装，该工具仅能在 Windows 上运行。请在 Windows 电脑上运行 Thimsy Installer 进行安装。"
 "{device} is installed with MediaTek's SP Flash Tool, which doesn't run on {host}. Run Thimsy Installer on a Windows PC to install it.": "{device} 需使用 MediaTek 的 SP Flash Tool 安装，该工具无法在 {host} 上运行。请在 Windows 电脑上运行 Thimsy Installer 进行安装。"
 "{device} isn't supported by this version of the installer yet.": "此版本的安装程序尚不支持 {device}。"
+"{device} runs Thimsy from a card. Writing the boot card needs a Linux computer.": "{device} 从存储卡运行 Thimsy。写入启动卡需要一台 Linux 电脑。"
 "{host} needs no driver": "{host} 无需驱动"
 "{partition} didn't read back as it was written. Keep the device connected, and don't unplug or restart it yet: it may not start. When you're ready to install again, repeat the download-mode steps, with another cable or USB port if you can, and run the installation again.": "{partition} 的读回内容与写入内容不一致。请保持设备连接，暂时不要拔下或重启设备：它可能无法启动。准备好重新安装时，请重复进入下载模式的步骤（如有可能，换一根数据线或换一个 USB 端口），然后再次运行安装。"

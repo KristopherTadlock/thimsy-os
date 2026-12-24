@@ -252,5 +252,6 @@
 "{device} is installed with Allwinner's PhoenixSuit, which only runs on Windows. Run Thimsy Installer on a Windows PC to install it.": "{device} מותקן באמצעות PhoenixSuit של Allwinner, שפועל רק ב-Windows. כדי להתקין, יש להפעיל את Thimsy Installer במחשב Windows."
 "{device} is installed with MediaTek's SP Flash Tool, which doesn't run on {host}. Run Thimsy Installer on a Windows PC to install it.": "{device} מותקן באמצעות SP Flash Tool של MediaTek, שלא פועל ב-{host}. כדי להתקין, יש להפעיל את Thimsy Installer במחשב Windows."
 "{device} isn't supported by this version of the installer yet.": "גרסה זו של המתקין עדיין לא תומכת ב-{device}."
+"{device} runs Thimsy from a card. Writing the boot card needs a Linux computer.": "{device} מריץ את Thimsy מכרטיס. כתיבת כרטיס האתחול דורשת מחשב Linux."
 "{host} needs no driver": "אין צורך במנהל התקן ב-{host}"
 "{partition} didn't read back as it was written. Keep the device connected, and don't unplug or restart it yet: it may not start. When you're ready to install again, repeat the download-mode steps, with another cable or USB port if you can, and run the installation again.": "הקריאה של {partition} לא תואמת למה שנכתב. יש להשאיר את המכשיר מחובר, ועדיין לא לנתק אותו או להפעיל אותו מחדש: ייתכן שהוא לא יעלה. כשרוצים להתקין שוב, יש לחזור על שלבי מצב ההורדה, אם אפשר עם כבל אחר או יציאת USB אחרת, ולהריץ שוב את ההתקנה."

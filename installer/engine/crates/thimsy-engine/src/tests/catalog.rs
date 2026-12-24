@@ -90,8 +90,12 @@ fn bundled_catalog_is_consistent() {
         }
         // Devices this version can't flash somewhere must explain why on that host.
         if d.install_on(Host::Macos) == InstallSupport::None {
+            let on = match d.install_on(Host::Windows) {
+                InstallSupport::None => "Linux",
+                _ => "Windows",
+            };
             assert!(
-                crate::resolve::host_text(d, Host::Macos).contains("Windows"),
+                crate::resolve::host_text(d, Host::Macos).contains(on),
                 "{}",
                 d.id
             );
