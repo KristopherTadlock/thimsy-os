@@ -15,18 +15,21 @@
  */
 
 // nano/NanoVideoGuard.h: how often a video's decoder is built again, when it counts as stalled, whether a
-// picture waits for the sound, when a film is over, and what of a picture its memory holds.
+// picture waits for the sound, when a film is over, when its sound is fetched again, and what of a picture
+// its memory holds.
 #include <gtest/gtest.h>
 
 #include "NanoVideoGuard.h"
 
 using nanovideo::FilmEnd;
+using nanovideo::kBrokenSoundTries;
 using nanovideo::kSecNs;
 using nanovideo::PicturePace;
 using nanovideo::PlaneFit;
 using nanovideo::planeFit;
 using nanovideo::RebuildBudget;
 using nanovideo::SoundClock;
+using nanovideo::soundRejoins;
 using nanovideo::StallClock;
 
 namespace {
@@ -270,6 +273,27 @@ TEST(NanoVideoFilmEnd, ShorterSoundDoesNotEndTheFilm) {
     EXPECT_FALSE(e.over(-1.0, 5.0));
     EXPECT_NEAR(e.place(), 55.0, 1e-9);
     EXPECT_TRUE(e.over(-1.0, 5.0));
+}
+
+TEST(NanoVideoSoundRejoins, SoundThatFellBehind) {
+    EXPECT_FALSE(soundRejoins(102.0, 100.0, false, 0.0, 0));
+    EXPECT_TRUE(soundRejoins(104.0, 100.0, false, 0.0, 0));
+    EXPECT_TRUE(soundRejoins(104.0, 100.0, false, 0.0, kBrokenSoundTries));
+    EXPECT_FALSE(soundRejoins(104.0, 0.0, false, 0.0, 0));   // it has not started yet
+}
+
+// A film of 90 minutes whose sound cannot be decoded for a while from 0:40:00 on.
+TEST(NanoVideoSoundRejoins, SoundThatBrokeOff) {
+    EXPECT_FALSE(soundRejoins(2402.0, 2400.0, true, 5400.0, 0));
+    EXPECT_TRUE(soundRejoins(2404.0, 2400.0, true, 5400.0, 0));
+    EXPECT_TRUE(soundRejoins(2424.0, 2400.0, true, 5400.0, kBrokenSoundTries - 1));
+    EXPECT_FALSE(soundRejoins(2434.0, 2400.0, true, 5400.0, kBrokenSoundTries));   // there is no more
+}
+
+TEST(NanoVideoSoundRejoins, SoundThatIsOver) {
+    EXPECT_FALSE(soundRejoins(2404.0, 2399.0, true, 2400.0, 0));   // its track is shorter than the picture
+    EXPECT_FALSE(soundRejoins(2404.0, 2380.0, true, 2400.0, 0));   // broken near the end, which has passed
+    EXPECT_FALSE(soundRejoins(2404.0, 2400.0, true, 0.0, 0));      // a length nobody knows
 }
 
 // The sound ended a minute before the picture. Its clock stands: followed, it would count as stalled and the

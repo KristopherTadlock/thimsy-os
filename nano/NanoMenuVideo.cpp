@@ -12,6 +12,7 @@
 #include "NanoMenuPS3.h"
 #include "NanoMenuDrm.h"    // sDrmRotMat for the video quad's panel rotation
 #include "NanoVideo.h"
+#include "NanoVideoGuard.h"   // when broken-off or late sound is fetched to the picture
 #include "NanoDvbSub.h"
 #include "NanoTsDescramble.h"
 #include "NanoHls.h"
@@ -2800,6 +2801,7 @@ void NanoMenu::vidBeginOpen(const VidPending& p) {
     mVidResumeDirty = false; mVidResumeSaveT = mEffectTime;
     mVidDlgActive = false; mVidDlgBusyUntil = 0.0f;
     mVidAudioStarted = false;
+    mVidAudioBrokeOff = 0;
 
     mVidOpenStartT = mVidOpenLimitT = mEffectTime;
     mVidOpenReading = false;
@@ -3932,14 +3934,18 @@ void NanoMenu::videoTick() {
     // >3s behind the picture, pull the AUDIO forward to the picture (a forward read from its just-landed
     // position is far cheaper than the original cold scan) so they realign without the picture speeding up.
     // Cooldown so it never tight-loops; only for sound with an extractor of its own (mp4/mkv, and an .avi whose
-    // sound the demuxer does not decode), and not once it has ended.
+    // sound the demuxer does not decode). Sound that broke off, at a damaged part, is fetched in the same way a
+    // few times; sound that is over is not.
     if (mVidPlaying && mVidRate == 1.0 && !mVidStopped && mVidHasAudio && mVidAudioStarted
         && !mVidTsMode && (!mVidAviMode || mVidAviDemux.audioTrackCount() == 0) && mVidChapPreState == 0
         && mVidAudSwitchDone.load(std::memory_order_acquire)) {
         double vp = mVideoTest->position();
         double ap = mVidAudio.position();
-        if (mVidAudio.isPlaying() && !mVidAudio.ended() && ap > 0.5 && (vp - ap) > 3.0 && (mEffectTime - mVidAudioResyncT) > 6.0f) {
+        const bool over = mVidAudio.ended();
+        if (mVidAudio.isPlaying() && (mEffectTime - mVidAudioResyncT) > 6.0f
+            && nanovideo::soundRejoins(vp, ap, over, over ? mVidAudio.duration() : 0.0, mVidAudioBrokeOff)) {
             mVidAudioResyncT = mEffectTime;
+            if (over) mVidAudioBrokeOff++;
             mVidAudio.seek(vp);   // realign audio up to the picture, which stays (async; the seek grace holds the picture)
         }
     }

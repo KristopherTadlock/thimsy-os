@@ -16,8 +16,8 @@
 
 // NanoVideoGuard: what NanoVideo decides about a decoder without touching it: how often a clip's
 // decoder may be built again, when a silent decoder counts as stalled, whether the sound's clock can be
-// followed, whether a picture waits for its time, when a film is over, and how much of a
-// decoded picture its memory really holds. Header only, host-tested
+// followed, whether a picture waits for its time, when a film is over, whether broken sound is fetched
+// again, and how much of a decoded picture its memory really holds. Header only, host-tested
 // (test/unit/NanoVideoGuard_test.cpp).
 #pragma once
 
@@ -213,6 +213,17 @@ private:
     double place_;
     double endSec_;
 };
+
+// Whether sound with a reader of its own (.mp4, .mkv) is fetched to the picture's place: it fell seconds
+// behind after a slow seek, or it broke off in the middle, at a damaged part. PICTURE, SOUND: their places.
+// LENGTH: the sound's own length, needed only once it ENDED. BROKEOFF: how often that was tried for this
+// title; the file may have no more sound after all.
+constexpr int kBrokenSoundTries = 3;
+inline bool soundRejoins(double picture, double sound, bool ended, double length, int brokeOff) {
+    constexpr double kApartSec = 3.0;
+    if (sound <= 0.5 || picture - sound <= kApartSec) return false;
+    return !ended || (brokeOff < kBrokenSoundTries && picture < length && sound + kApartSec < length);
+}
 
 // The part of a picture's plane that its memory holds: of COLS x ROWS samples from (OX, OY), in a plane
 // of LEN bytes. 0 x 0 when it holds none, or when a value makes no sense. A healthy frame gets all it

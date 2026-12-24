@@ -5950,6 +5950,7 @@ private:
     std::atomic<bool> mVidAudSwitchDone{true};   // false while a switch worker is in flight
     void vidAudioSwitchJoin();                    // wait out an in-flight async audio-track switch (watchdog-exempt)
     float  mVidAudioResyncT = 0.0f;         // last A/V resync time (cooldown so resync never tight-loops)
+    int    mVidAudioBrokeOff = 0;           // how often this title's sound was fetched again after it broke off
     // .ts runs through the in-process single-pass demuxer: ONE read pointer feeds both the
     // HW video codec (NanoVideo fed mode) and the audio (liba52 -> mVidAudio fed ring), so
     // A/V stay in lockstep with no system extractor. Everything else uses the normal path.

@@ -1821,6 +1821,7 @@
     "nano:NanoTsDescramble.h",
     "nano:NanoVidContainer.h",
     "nano:NanoVideo.h",
+    "nano:NanoVideoGuard.h",
     "nano:shade/GlobalShaderModel.h",
     "shim:compat/include/android/log.h",
     "shim:compat/include/cutils/properties.h",
