@@ -1068,6 +1068,8 @@ class HostTests(util.TestCase):
                      "ArcadeRemap.MortalKombatUnderMame2003PlusIsLeftAsItIs", "ArcadeRemap.GlobalCoreOptionsFile",
                      # review 8023016630
                      "ArcadeRemap.GameInAFolderOfItsOwnName", "ArcadeRemap.ThimsysFileOfTheFoldersGameIsNotThePlayers",
+                     "ArcadeRemap.ThimsysFileOfTheFoldersGameInAnotherLetterCase",
+                     "ArcadeRemap.TheFoldersGamesFileIsNotUsedForAnother",
                      "ArcadeRemap.PlayersDeviceTypeAndButtonKeys", "ArcadeRemap.HandEditedRetroArchConfig",
                      "ArcadeRemap.AHandEditedRemapIsThePlayers", "ArcadeRemap.UnreadSettingsWriteNothing",
                      "ArcadeRemap.DefaultFolders"):

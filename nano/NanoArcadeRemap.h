@@ -31,6 +31,10 @@
 // file goes) or Fight pad (FinalBurn Neo Modern 517, MAME 2003-Plus Fightstick 257; libretro MAME
 // has no device types, so its games are offered Auto and Core default only).
 //
+// RetroArch gives a game without a remap of its own its content folder's, which for a game beside sf2.zip
+// in a folder sf2 is Thimsy's file for sf2. Before such a game that file goes too; sf2's next start
+// writes it again.
+//
 // Rules (§6.2): nothing while RetroArch runs (it writes its remaps when it closes); a game file only
 // while no remap of the player's exists at game, content-folder or core level (they don't stack: a
 // game file would hide them); Thimsy's game file is deleted at the next launch once the player has
@@ -195,7 +199,8 @@ enum class Ran : uint8_t {
                       // player's own device type (an Auto write stands down)
     kKept,            // Thimsy's file is there and still the one wanted
     kWrote,
-    kDeleted,         // Thimsy's game file went (a player's folder or core remap appeared, or not wanted)
+    kDeleted,         // Thimsy's game file went (a player's folder or core remap appeared, or not wanted),
+                      // or the one RetroArch would have taken for this game as its folder's
     kFailed,
 };
 // The writer, just before a launch (NanoMenu's RetroArch launches, beside setLaunchGame). *why gets

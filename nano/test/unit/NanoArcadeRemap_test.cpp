@@ -688,6 +688,61 @@ TEST(ArcadeRemap, ThimsysFileOfTheFoldersGameIsNotThePlayers) {
     EXPECT_EQ(theirs, slurp(parent));
 }
 
+// The same on a card, which finds sf2.rmp for a folder SF2 too (here a second link to it): Fight pad for the
+// clone is written. A file of another spelling that is not the same file is the player's.
+TEST(ArcadeRemap, ThimsysFileOfTheFoldersGameInAnotherLetterCase) {
+    Folder f;
+    const std::string dir = "/storage/1234-ABCD/ROMs/SF2/", rmp = f.remaps("MAME 2003-Plus");
+    std::string why;
+    ASSERT_EQ(Ran::kWrote, beforeLaunch(f.launch("mame2003_plus", dir + "sf2.zip"), &why)) << why;
+    ASSERT_EQ(0, link((rmp + "/sf2.rmp").c_str(), (rmp + "/SF2.rmp").c_str()));
+    Launch clone = f.launch("mame2003_plus", dir + "sf2ua.zip");
+    clone.choice = Choice::kFightPad;
+    EXPECT_EQ(Ran::kWrote, beforeLaunch(clone, &why)) << why;
+    EXPECT_NE(std::string::npos, slurp(rmp + "/sf2ua.rmp").find("input_libretro_device_p1 = \"257\""));
+    // Linux's own file systems tell the two names apart.
+    unlink((rmp + "/SF2.rmp").c_str());
+    const std::string theirs = slurp(rmp + "/sf2.rmp");
+    put(rmp + "/SF2.rmp", theirs);
+    EXPECT_EQ(Ran::kDeleted, beforeLaunch(clone, &why)) << why;
+    EXPECT_EQ(theirs, slurp(rmp + "/SF2.rmp"));
+    EXPECT_TRUE(exists(rmp + "/sf2.rmp"));
+}
+
+// A game that is to have no file of Thimsy's would get the one of the game its folder is named after, as
+// RetroArch's folder remap: that file goes, and comes back at its own game's next start. The player's stays.
+TEST(ArcadeRemap, TheFoldersGamesFileIsNotUsedForAnother) {
+    const std::string dir = "/storage/emulated/0/ROMs/sf2/";
+    enum Why { kCoreDefault, kTheirDevice, kTheirCoreRemap };
+    for (const Why c : {kCoreDefault, kTheirDevice, kTheirCoreRemap}) {
+        Folder f;
+        const std::string rmp = f.remaps("MAME 2003-Plus");
+        const Launch parent = f.launch("mame2003_plus", dir + "sf2.zip");
+        Launch clone = f.launch("mame2003_plus", dir + "sf2ua.zip");
+        std::string why;
+        ASSERT_EQ(Ran::kWrote, beforeLaunch(parent, &why)) << c << ": " << why;
+        ASSERT_EQ(Ran::kWrote, beforeLaunch(clone, &why)) << c << ": " << why;
+        if (c == kCoreDefault) clone.choice = Choice::kCoreDefault;
+        if (c == kTheirDevice) put(f.cfgDir() + "/MAME 2003-Plus/sf2ua.cfg", "input_libretro_device_p1 = \"513\"\n");
+        if (c == kTheirCoreRemap) put(rmp + "/MAME 2003-Plus.rmp", "input_libretro_device_p1 = \"513\"\n");
+        EXPECT_EQ(Ran::kDeleted, beforeLaunch(clone, &why)) << c << ": " << why;
+        EXPECT_FALSE(exists(rmp + "/sf2ua.rmp")) << c;
+        EXPECT_FALSE(exists(rmp + "/sf2.rmp")) << c;
+        EXPECT_EQ(Ran::kNothing, beforeLaunch(clone, &why)) << c << ": " << why;
+        EXPECT_EQ(c == kTheirCoreRemap, exists(rmp + "/MAME 2003-Plus.rmp")) << c;
+        if (c == kTheirCoreRemap) continue;
+        // The folder's game has its layout again; the other one, with no file of its own now, takes it away.
+        EXPECT_EQ(Ran::kWrote, beforeLaunch(parent, &why)) << c << ": " << why;
+        EXPECT_EQ(Ran::kDeleted, beforeLaunch(clone, &why)) << c << ": " << why;
+        EXPECT_FALSE(exists(rmp + "/sf2.rmp")) << c;
+        // Changed by the player, it is theirs.
+        const std::string theirs = "input_libretro_device_p1 = \"257\"\n";
+        put(rmp + "/sf2.rmp", theirs);
+        EXPECT_EQ(Ran::kNothing, beforeLaunch(clone, &why)) << c << ": " << why;
+        EXPECT_EQ(theirs, slurp(rmp + "/sf2.rmp")) << c;
+    }
+}
+
 // Button keys are made for the plain RetroPad. With a device type of the player's that has the game's
 // buttons elsewhere they would mix them up: Thimsy's file goes. Where that type leaves them (Modern for a
 // Neo Geo PCB set) they are right.

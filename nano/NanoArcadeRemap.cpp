@@ -18,6 +18,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -560,31 +561,64 @@ Ran beforeLaunch(const Launch& l, std::string* why) {
     // not the name), and the file Thimsy wrote for the game the folder is named after.
     const dev_t gameDev = ex.game ? st.st_dev : 0;
     const ino_t gameIno = ex.game ? st.st_ino : 0;
+    // The path Thimsy's file at `path` is recorded by; "" when the file is the player's. A card finds
+    // sf2.rmp for a folder SF2 too: then the record's own spelling, if that names the same file.
+    auto recordedAs = [&](const std::string& path, const struct stat& s) {
+        std::string text;
+        if (!readSmall(raw(path), &text, 256u << 10)) return std::string();
+        if (ownsRemap(l.sidecar, path, text, inForce)) return path;
+        for (const auto& r : nanoowned::fileRecords(l.sidecar, kOwner)) {
+            if (strcasecmp(r.file.c_str(), remapRecordKey(path).c_str()) != 0) continue;
+            const std::string as = folder + "/" + baseOf(r.file);
+            struct stat o;
+            if (lstat(raw(as).c_str(), &o) == 0 && o.st_dev == s.st_dev && o.st_ino == s.st_ino &&
+                ownsRemap(l.sidecar, as, text, inForce))
+                return as;
+        }
+        return std::string();
+    };
+    std::string foldersGame;   // Thimsy's file for the game the folder is named after, when it is another game
     auto players = [&](const std::string& path) {
         struct stat s;
         if (lstat(raw(path).c_str(), &s) != 0) return false;
         if (ex.game && s.st_dev == gameDev && s.st_ino == gameIno) return false;
-        std::string text;
-        return !readSmall(raw(path), &text, 256u << 10) || !ownsRemap(l.sidecar, path, text, inForce);
+        foldersGame = recordedAs(path, s);
+        return foldersGame.empty();
     };
-    ex.folder = safeName(contentDir) && players(folder + "/" + contentDir + ".rmp");
     ex.core = players(folder + "/" + lib + ".rmp");
-    switch (planRemap(ex, w)) {
+    foldersGame.clear();
+    ex.folder = safeName(contentDir) && players(folder + "/" + contentDir + ".rmp");
+    // Deletes Thimsy's file and its record.
+    auto drop = [&](const std::string& file) {
+        const int err = nanora::raRemoveFileIf(
+            raw(file), [&](const std::string& cur) { return ownsRemap(l.sidecar, file, cur, inForce); });
+        if (err && err != ENOENT) {
+            say("could not delete " + file + ": " + strerror(err));
+            return false;
+        }
+        nanoowned::forgetFile(l.sidecar, remapRecordKey(file));
+        if (remapRecordKey(file) != file) nanoowned::forgetFile(l.sidecar, file);   // a record under the full path
+        return true;
+    };
+    const Act act = planRemap(ex, w);
+    // Without a file of its own the game would get that other game's from RetroArch, as its folder's remap,
+    // over Core default and over the player's device type or core remap. It goes: that game's next start
+    // writes it again.
+    const bool noneOfItsOwn = act == Act::kDelete || (act == Act::kNone && !ex.game);
+    if (noneOfItsOwn && !foldersGame.empty() && !drop(foldersGame)) return Ran::kFailed;
+    switch (act) {
         case Act::kNone:
             if (ex.game && !ex.gameOwned) say("the player's game remap " + game);
             else if (ex.folder || ex.core) say("the player's folder or core remap");
             else if (!theirDevice.empty()) say("the player's device type " + theirDevice + " (retroarch.cfg or an override)");
             if (ex.game && ex.gameOwned && w.write) return Ran::kKept;
+            if (noneOfItsOwn && !foldersGame.empty()) {
+                say("deleted " + foldersGame + ": it is another game's, and RetroArch would use it for this one");
+                return Ran::kDeleted;
+            }
             return Ran::kNothing;
         case Act::kDelete: {
-            const int err = nanora::raRemoveFileIf(
-                raw(game), [&](const std::string& cur) { return ownsRemap(l.sidecar, game, cur, inForce); });
-            if (err && err != ENOENT) {
-                say("could not delete " + game + ": " + strerror(err));
-                return Ran::kFailed;
-            }
-            nanoowned::forgetFile(l.sidecar, key);
-            if (key != game) nanoowned::forgetFile(l.sidecar, game);   // a record under the full path
+            if (!drop(game)) return Ran::kFailed;
             say(ex.folder || ex.core       ? "deleted " + game + ": the player's folder or core remap wins"
                 : !theirDevice.empty() ? "deleted " + game + ": the player's device type " + theirDevice + " wins"
                                        : "deleted " + game);
