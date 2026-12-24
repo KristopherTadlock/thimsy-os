@@ -698,6 +698,47 @@ fn a_package_is_replaced_only_by_one_that_can_be_used() {
     assert_eq!(cache.compare_with_server(&pkg, &rep()), OnServer::Same);
 }
 
+/// A newer package that needs a newer installer isn't downloaded a second
+/// time by that installer, unless the server has another one by then.
+#[test]
+fn a_package_for_a_newer_installer_is_downloaded_once() {
+    let july = "Wed, 01 Jul 2026 00:00:00 GMT";
+    let old = pattern(200_000, 31);
+    let new = pattern(200_000, 32);
+    let later = pattern(200_000, 33);
+    let whole = |date: &str| format!("200 OK\r\nContent-Length: 200000\r\nLast-Modified: {date}");
+    let missing = reply("404 Not Found\r\nContent-Length: 0", b"");
+    for (what, asked, want, requests) in [
+        ("the same", first_byte("200000", "b", JUNE), &new, 2),
+        ("no answer", missing, &new, 2),
+        ("another", first_byte("200000", "c", july), &later, 3),
+    ] {
+        let first = reply(&whole(JUNE), &new);
+        let last = reply(&whole(july), &later);
+        let (url, hits, _) = serve_versions(vec![first, asked, last], Mode::Raw);
+        let ws = tempfile::tempdir().unwrap();
+        let cache = quick_cache(ws.path());
+        let pkg = package(&url);
+        leave_downloaded(ws.path(), "p.tar", &old, &january_marker(&pkg.urls[0]));
+        let here = || std::fs::read(&cached_package(ws.path(), &pkg).unwrap()[0]).unwrap();
+
+        let too_old = |_: &std::path::Path| -> anyhow::Result<()> {
+            let mut e = crate::EngineError::new(Code::BadPackage, "too new");
+            e.newer_installer = true;
+            Err(e.into())
+        };
+        let err = cache.replace_package(&pkg, &rep(), &too_old).unwrap_err();
+        assert_eq!(crate::error::code_of(&err).0, Code::BadPackage, "{what}");
+        assert!(here() == old, "{what}");
+
+        let accept = |_: &std::path::Path| Ok(());
+        cache.replace_package(&pkg, &rep(), &accept).unwrap();
+        assert!(here() == *want, "{what}");
+        assert_eq!(hits.load(Ordering::SeqCst), requests, "{what}");
+        assert!(!ws.path().join("p.tar.partial").exists(), "{what}");
+    }
+}
+
 fn package_in_two(url: &str) -> Package {
     let part = |n: u32| crate::catalog::PackagePart {
         file: format!("p.tar.00{n}"),

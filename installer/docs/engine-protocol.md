@@ -350,7 +350,10 @@ Final:
   and run it again with the answer, which is for that build only.
   - `--package newest` downloads the newer one. The one in the cache stays
     until the newer one is complete and this installer can use it, so there
-    must be room for both (`not_enough_space`).
+    must be room for both (`not_enough_space`). One that needs a newer
+    installer is refused with `bad_package` and stays beside it as
+    `<file>.partial`: the next `--package newest` uses it, without
+    downloading it again, unless the server has another one by then.
   - `--package cached` uses the one in the cache, without asking the server.
 
   Without a clear answer within 8 seconds (no connection, an HTTP error, a
