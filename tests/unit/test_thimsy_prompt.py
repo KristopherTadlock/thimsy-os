@@ -393,6 +393,8 @@ class Patch(util.TestCase):
         self.assertIn('cancelNanoAsks(null, uid, "app gone");', usb)
         self.assertIn('if (cancelNow) prompt.cancel(id, "gone while asking");', usb)
         self.assertIn('args.put("app_pkg", appPkg);', usb)
+        # Nano shows the audio row for exactly this "1" (NanoPrompt.cpp): another spelling would lose it.
+        self.assertIn('args.put("audio_warning", audioWarning ? "1" : "0");', usb)
         # D13: a device plugged in opens no app and grants no default in Nano mode.
         # The first thing resolveActivity does: before the default app's grant and launch and the dialogs.
         group = self.post(USBGROUP)

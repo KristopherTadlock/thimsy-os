@@ -689,6 +689,24 @@ TEST(Prompt, AllowDoesNothingOnceItsTimeIsUp) {
     EXPECT_TRUE(e.allowed);
 }
 
+// An app may name itself with spaces or characters that show nothing: its package stands in, as for no name.
+TEST(Prompt, AnAppWithABlankNameIsNamedByItsPackage) {
+    auto labelled = [](const std::string& label) {
+        std::string j = usbPermJson(57, "a.b");
+        const std::string old = "Dolphin\\u000a\\u202eEmu";
+        j.replace(j.find(old), old.size(), label);
+        Request r;
+        EXPECT_EQ(parseRequest(j, 57, &r), ParseResult::Ok);
+        return r.appLabel;
+    };
+    EXPECT_EQ(labelled(""), "a.b");
+    EXPECT_EQ(labelled("   "), "a.b");
+    EXPECT_EQ(labelled("\\u3164"), "a.b");          // the Hangul filler, the usual "invisible name"
+    EXPECT_EQ(labelled(" \\u200b\\u00a0"), "a.b");
+    EXPECT_EQ(labelled("\\u200bX"), "\xe2\x80\x8bX");
+    EXPECT_EQ(labelled("\\u00e9"), "\xc3\xa9");
+}
+
 // Cursor mode switched on, off and on again within two seconds: "on" is what is true, so "off", which still
 // waited, must not come up after it.
 TEST(Prompt, AWaitingBannerGoesWhenTheOneOnScreenIsSaidAgain) {
@@ -735,4 +753,18 @@ TEST(Prompt, TheSameTextAgainIsHiddenByItsNewerNumber) {
     s.hide(4, 1700);
     EXPECT_FALSE(s.tick(3000));
     EXPECT_FALSE(s.up);
+}
+
+// The line under the buttons is never cut or wrapped: a long translation of it makes the dialog smaller, and
+// one that is too long even so is reported (tests/unit/test_thimsy_prompt.py measures every language).
+TEST(Prompt, ALongFooterCountsInTheFit) {
+    Texts t;
+    t.title = "Brightness";
+    t.deny = "Done";
+    t.footer = std::string(80, 'f');
+    const Layout L = layout(t, 640, 480, measure);
+    EXPECT_TRUE(L.fits);
+    EXPECT_NEAR(L.scale, 0.85f, 0.001f);
+    t.footer = std::string(200, 'f');
+    EXPECT_FALSE(layout(t, 640, 480, measure).fits);
 }

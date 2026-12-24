@@ -53,6 +53,29 @@ bool dropped(uint32_t cp) {
            cp == 0x200f || cp == 0x061c || cp == 0xfeff;
 }
 
+// Characters that show nothing: spaces, joiners, fillers, variation selectors, tags. cleanText keeps
+// them, as some scripts need them inside a text.
+bool unseen(uint32_t cp) {
+    return cp == ' ' || cp == 0xa0 || cp == 0xad || cp == 0x34f || cp == 0x115f || cp == 0x1160 ||
+           (cp >= 0x2000 && cp <= 0x200d) || cp == 0x202f || (cp >= 0x205f && cp <= 0x2064) || cp == 0x2800 ||
+           cp == 0x3000 || cp == 0x3164 || (cp >= 0xfe00 && cp <= 0xfe0f) || cp == 0xffa0 ||
+           (cp >= 0xe0000 && cp <= 0xe0fff);
+}
+
+// Whether a cleaned text (cleanText: valid UTF-8) is empty or shows nothing.
+bool blank(const std::string& s) {
+    for (size_t i = 0; i < s.size();) {
+        const unsigned char b = (unsigned char)s[i];
+        const size_t len = b < 0x80 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4;
+        uint32_t cp = b;
+        if (len > 1) cp &= 0x7Fu >> len;
+        for (size_t k = 1; k < len && i + k < s.size(); k++) cp = (cp << 6) | ((unsigned char)s[i + k] & 0x3Fu);
+        if (!unseen(cp)) return false;
+        i += len;
+    }
+    return true;
+}
+
 void appendUtf8(std::string& out, uint32_t cp) {
     if (cp < 0x80) {
         out += (char)cp;
@@ -210,7 +233,7 @@ ParseResult parseRequest(const std::string& json, int64_t expectId, Request* out
         if (kind->str != "device" && kind->str != "accessory") return ParseResult::BadFields;
         r.appPkg = pkg->str;
         r.appLabel = cleanText(label->str, kMaxText);
-        if (r.appLabel.empty()) r.appLabel = r.appPkg;
+        if (blank(r.appLabel)) r.appLabel = r.appPkg;   // an app may name itself with spaces
         r.device = cleanText(dev->str, kMaxText);
         r.accessory = kind->str == "accessory";
         r.audioWarning = args->getString("audio_warning") == "1";
@@ -277,7 +300,7 @@ ParseResult parseToast(const std::string& json, int64_t expectGen, Banner* out) 
         const njson::Value* text = v.find("text");
         if (!text || !text->isString()) return ParseResult::BadFields;
         b.text = cleanText(text->str, kMaxToast);
-        if (b.text.empty()) return ParseResult::BadFields;
+        if (blank(b.text)) return ParseResult::BadFields;
         b.pkg = cleanText(v.getString("pkg"), kMaxText);
     } else if (kind == "notice") {
         b.notice = true;
@@ -587,6 +610,7 @@ Layout layout(const Texts& t, float screenW, float screenH, const MeasureAt& mea
         y += bh + gap * 0.6f;
         if (!t.footer.empty()) {
             add(t.footer, footEm, kFooter, true);
+            if (lines.back().w > innerW + 0.5f) fits = false;   // one line: a long one makes the dialog smaller
             y += footEm * 1.3f;
         }
         const float panelH = y + 2.0f * pad;
