@@ -97,16 +97,25 @@ order (`nano/NanoShareConfig.h` `ShareError`, the names the session writes into
 - **Writing**: a file opened for writing is kept in an unlinked file in the spool folder (the data
   partition), filled from the server first unless truncated, and sent whole on close or fsync. A
   failed send is close's error. The last one, after which the content is gone, is tried again for
-  about 10 s when the server does not answer (files up to 64 MiB; not again until a send has worked).
-  Past 16 MiB a spool file leaves 128 MiB of the partition free: what does not fit is refused
-  (ENOSPC), before it is fetched. A new file is visible in the mount from its creation; opening a
-  file that another handle is still writing first sends what that handle has. A temporary file
-  renamed over the old one (how ES-DE and Nano save) replaces it; what was still open under that name
-  no longer reaches the server.
-- **An existing file on FTP** is not stored over, as a broken connection would leave a part of the
-  new content in place of the old: it goes to `.<name>.thimsy-part` beside it, which is then renamed.
-  A link is written through instead, and a server that refuses the other name or the rename is
-  written to in place. A PUT carries its length, so WebDAV needs none of this.
+  about 10 s when the server does not answer or is busy with the file (files up to 64 MiB; not again
+  until a send has worked). No try begins later than that, but each has its own limits (10 s to
+  connect, 30 s without a byte), and nothing else on the share is answered meanwhile: about half a
+  minute from the close on when the server is off, about a minute and a half when it stops in the
+  middle of each try. Past 16 MiB a spool file leaves 128 MiB of the partition free: what does not
+  fit is refused (ENOSPC), before it is fetched. A new file is visible in the mount from its
+  creation; opening a file that another handle is still writing first sends what that handle has. A
+  temporary file renamed over the old one (how ES-DE and Nano save) replaces it; what was still open
+  under that name no longer reaches the server.
+- **An existing file** is not stored over, as a broken connection would leave a part of the new
+  content in place of the old (every FTP server; the WebDAV servers that empty a file before they
+  write to it): it goes to `.<name>.thimsy-part` beside it, which is then renamed. A server that
+  refuses the other name for good, or the rename, is written to in place; one that refuses for now is
+  tried again. An FTP link is written through instead. On Nextcloud and ownCloud (a folder below
+  `/remote.php/`) the file is PUT in place: they do this themselves and keep its older versions.
+- **What the rename costs**: the file on the server is a new one after each save, as with a program
+  that saves beside and renames. It has the permissions the server gives new files (vsftpd: readable
+  by its owner alone, unless `local_umask` says otherwise), and a link that the server does not show
+  as one (ProFTPD with `ShowSymlinks off`, any WebDAV server) is replaced by it.
 - **Renaming onto a name the server does not list** never takes a file away: where the server does
   not tell capitals apart, the file in the way is the one being renamed.
 - **Removing a folder** that is not empty is refused (ENOTEMPTY): WebDAV's DELETE would take its

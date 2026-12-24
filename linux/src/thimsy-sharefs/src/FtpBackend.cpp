@@ -57,6 +57,7 @@ int errnoForReply(long reply) {
         case 450: return EBUSY;     // file unavailable (busy)
         case 530:
         case 550: return EACCES;    // not signed in; not allowed (or no such file: checked before)
+        case 452:
         case 552: return ENOSPC;    // storage exceeded
         case 553: return EINVAL;    // name not allowed
         default: return EIO;
@@ -142,7 +143,7 @@ class FtpBackend : public Backend {
         if (badPath(path)) return -EINVAL;
         bool refused = false;
         if (!keepOld) return store(path, fd, size, &refused);
-        const std::string part = childPath(parentPath(path), "." + baseName(path) + ".thimsy-part");
+        const std::string part = partPath(path);
         int r = store(part, fd, size, &refused);
         // Some servers refuse to store onto a file that exists, as one left from a broken store.
         if (refused && commands({"DELE " + ftpCommandPath(ep_, part)}) == 0) r = store(part, fd, size, &refused);
@@ -152,7 +153,8 @@ class FtpBackend : public Backend {
             r = move(part, path, true, &last);
             if (r == 0 || last.code != CURLE_QUOTE_ERROR) return r;
         }
-        // A server that takes no other name, or renames nothing: in place, as it allows.
+        // A server that takes no other name, or renames nothing: in place, as it allows. In the second
+        // case the whole of it stays beside until that has worked.
         const bool stored = !refused;
         r = store(path, fd, size, &refused);
         if (r == 0 && stored) commands({"DELE " + ftpCommandPath(ep_, part)});
@@ -187,14 +189,14 @@ class FtpBackend : public Backend {
  private:
     enum class Mlsd { Unknown, Yes, No };
 
-    // STOR. *refused: the server said no to the name, so nothing was written (a full disk is no such no).
+    // STOR. *refused: the server said no to the name, for good, so nothing was written.
     int store(const std::string& path, int fd, uint64_t size, bool* refused) {
         Curl::Request q;
         q.url = urlOf(ep_, path, false);
         q.uploadFd = fd;
         q.uploadSize = size;
         const Curl::Response r = curl_.perform(q);
-        *refused = r.code == CURLE_UPLOAD_FAILED && r.status != 452 && r.status != 552;
+        *refused = r.code == CURLE_UPLOAD_FAILED && ftpRefusesName(r.status);
         if (r.code == CURLE_OK) return 0;
         if (r.code == CURLE_UPLOAD_FAILED) return -errnoForReply(r.status);
         return -errnoForCurl(r.code);

@@ -42,6 +42,8 @@ std::vector<std::string> splitPath(const std::string& path);
 std::string parentPath(const std::string& path);     // "/a/b" -> "/a"; "/a" and "/" -> "/"
 std::string baseName(const std::string& path);       // "/a/b" -> "b"; "/" -> ""
 std::string childPath(const std::string& dir, const std::string& name);   // ("/", "x") -> "/x"
+// Where new content for a file goes until it is whole: "/a/b" -> "/a/.b.thimsy-part".
+std::string partPath(const std::string& path);
 
 std::string percentEncodeSegment(const std::string& segment);
 // %XX to its byte (either case); a '%' not followed by two hex digits stays as it is.

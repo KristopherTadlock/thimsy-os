@@ -223,6 +223,11 @@ class Share {
     }
 
  private:
+    // Apache: the user may do anything but this.
+    static std::string allBut(const std::string& method) {
+        return "<RequireAll>\nRequire valid-user\nRequire not method " + method + "\n</RequireAll>\n";
+    }
+
     void configure() {
         if (dav()) {
             put(dir_ + "/users", std::string(kUser) + ":" + kApacheHash + "\n");
@@ -235,7 +240,14 @@ class Share {
             c += "DefaultRuntimeDir \"" + dir_ + "\"\nPidFile \"" + dir_ + "/pid\"\nErrorLog \"" + dir_ +
                  "/server.log\"\nDocumentRoot \"" + dir_ + "/served\"\nDavLockDB \"" + dir_ + "/locks\"\n" +
                  "<Directory \"" + dir_ + "/served\">\n  Dav On\n  AuthType Basic\n  AuthName test\n" +
-                 "  AuthUserFile \"" + dir_ + "/users\"\n  Require valid-user\n</Directory>\n";
+                 "  AuthUserFile \"" + dir_ + "/users\"\n  Require valid-user\n</Directory>\n" +
+                 // Servers that rename nothing, that take no name of the client's own, and that let no
+                 // file be written over (there only a store beside can work).
+                 "<Directory \"" + root() + "/no moves\">\n" + allBut("MOVE") + "</Directory>\n" +
+                 "<Directory \"" + root() + "/no parts\">\n<FilesMatch \"\\.thimsy-part$\">\n" + allBut("PUT") +
+                 "</FilesMatch>\n</Directory>\n" +
+                 "<Directory \"" + root() + "/no puts\">\n<Files \"x.sav\">\n" + allBut("PUT") +
+                 "</Files>\n</Directory>\n";
             put(dir_ + "/config", c);
             return;
         }
@@ -544,11 +556,48 @@ void changes(Share& s) {
     put(s.root() + "/strict/.y.sav.thimsy-part", "ha");
     EXPECT_EQ(c.upload("/strict/y.sav", "newer", true), 0);
     EXPECT_EQ(get(s.root() + "/strict/y.sav"), "newer");
-    EXPECT_EQ(there(s.root() + "/strict/.y.sav.thimsy-part"), s.dav());   // WebDAV needs none
+    EXPECT_FALSE(there(s.root() + "/strict/.y.sav.thimsy-part"));
     uint64_t total = 0;
     uint64_t available = 0;
     const int r = c->space(&total, &available);
     EXPECT_TRUE(r == 0 || r == -ENOSYS) << r;
+}
+
+// How an old save is kept until the new one is whole, on WebDAV servers that allow less than all.
+void oldSaves(Share& s) {
+    for (const char* dir : {"no moves", "no parts", "no puts", "remote.php/dav"}) {
+        fs::create_directories(s.root() + "/" + dir);
+        put(s.root() + "/" + dir + "/x.sav", "old");
+    }
+    Client c(s);
+    ASSERT_EQ(c.probe(), "");
+    // Written beside and renamed: nothing else can replace a file that must not be stored over.
+    EXPECT_NE(c.upload("/no puts/x.sav", "new"), 0);
+    EXPECT_EQ(get(s.root() + "/no puts/x.sav"), "old");
+    EXPECT_EQ(c.upload("/no puts/x.sav", "new", true), 0);
+    EXPECT_EQ(get(s.root() + "/no puts/x.sav"), "new");
+    EXPECT_FALSE(there(s.root() + "/no puts/.x.sav.thimsy-part"));
+    // Not renamed: stored in place, and nothing stays beside.
+    EXPECT_EQ(c.upload("/no moves/x.sav", "new", true), 0);
+    EXPECT_EQ(get(s.root() + "/no moves/x.sav"), "new");
+    EXPECT_FALSE(there(s.root() + "/no moves/.x.sav.thimsy-part"));
+    // The store beside fails and leaves something there, as on a full disk: the old one is not
+    // touched. With nothing there the name was refused: in place.
+    put(s.root() + "/no parts/.x.sav.thimsy-part", "ha");
+    EXPECT_NE(c.upload("/no parts/x.sav", "new", true), 0);
+    EXPECT_EQ(get(s.root() + "/no parts/x.sav"), "old");
+    EXPECT_FALSE(there(s.root() + "/no parts/.x.sav.thimsy-part"));
+    EXPECT_EQ(c.upload("/no parts/x.sav", "new", true), 0);
+    EXPECT_EQ(get(s.root() + "/no parts/x.sav"), "new");
+    // Nextcloud's address: stored in place, so what lies beside is not touched.
+    Options o = s.options();
+    o.path = "My share/remote.php/dav";
+    Client cloud(o);
+    ASSERT_EQ(cloud.probe(), "");
+    put(s.root() + "/remote.php/dav/.x.sav.thimsy-part", "ha");
+    EXPECT_EQ(cloud.upload("/x.sav", "new", true), 0);
+    EXPECT_EQ(get(s.root() + "/remote.php/dav/x.sav"), "new");
+    EXPECT_TRUE(there(s.root() + "/remote.php/dav/.x.sav.thimsy-part"));
 }
 
 void bigFolder(Share& s) {
@@ -697,6 +746,8 @@ ON_EVERY_SERVER(Reads, reads)
 ON_EVERY_SERVER(Writes, writes)
 ON_EVERY_SERVER(ChangesInAListedFolder, changes)
 ON_EVERY_SERVER(ABigFolder, bigFolder)
+
+TEST(ShareServersDav, AnOldSaveIsKeptUntilTheNewOneIsWhole) { on(Kind::Dav, oldSaves); }
 
 #define ON_EVERY_FTP_SERVER(name, check)                  \
     TEST(ShareServersFtp, name) { on(Kind::Ftp, check); } \

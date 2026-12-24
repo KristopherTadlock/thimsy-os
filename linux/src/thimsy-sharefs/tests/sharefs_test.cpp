@@ -142,6 +142,15 @@ TEST(SharefsErrors, HttpStatuses) {
     EXPECT_EQ(errnoForHttpStatus(502), EIO);
 }
 
+// Where a wrong yes stores over the old save, and a wrong no never saves at all.
+TEST(SharefsErrors, WhatARefusedNameLooksLike) {
+    for (long reply : {500L, 501L, 550L, 553L}) EXPECT_TRUE(ftpRefusesName(reply)) << reply;
+    // Not now, or no room.
+    for (long reply : {0L, 226L, 421L, 425L, 450L, 451L, 452L, 552L}) EXPECT_FALSE(ftpRefusesName(reply)) << reply;
+    for (long status : {403L, 404L, 405L, 409L, 500L, 501L}) EXPECT_TRUE(httpMayRefuseName(status)) << status;
+    for (long status : {0L, 201L, 413L, 502L, 503L, 504L, 507L}) EXPECT_FALSE(httpMayRefuseName(status)) << status;
+}
+
 // ---- URLs ------------------------------------------------------------------------------------------
 
 TEST(SharefsUrl, PathsAndEncoding) {
@@ -153,6 +162,8 @@ TEST(SharefsUrl, PathsAndEncoding) {
     EXPECT_EQ(baseName("/"), "");
     EXPECT_EQ(childPath("/", "x"), "/x");
     EXPECT_EQ(childPath("/a", "x"), "/a/x");
+    EXPECT_EQ(partPath("/a/b c.srm"), "/a/.b c.srm.thimsy-part");
+    EXPECT_EQ(partPath("/x"), "/.x.thimsy-part");
     EXPECT_EQ(percentEncodeSegment("a b#?%&+~._-Z9"), "a%20b%23%3F%25%26%2B~._-Z9");
     EXPECT_EQ(percentEncodeSegment("\xc3\xa9"), "%C3%A9");
     EXPECT_EQ(percentDecode("a%20b%c3%A9%2"), "a b\xc3\xa9%2");
@@ -546,9 +557,10 @@ class FakeBackend : public Backend {
     int upload(const std::string& path, int fd, uint64_t size, bool keepOld) override {
         ++uploads;
         keptOld = keepOld;
+        if (onUpload) onUpload();
         if (failUploads) {
             if (leavesPart) nodes[path] = Node{false, "ha"};
-            return -EIO;
+            return uploadError;
         }
         std::string d(static_cast<size_t>(size), '\0');
         if (size > 0 && pread(fd, &d[0], d.size(), 0) != static_cast<ssize_t>(size)) return -EIO;
@@ -609,6 +621,7 @@ class FakeBackend : public Backend {
     int uploads = 0;
     int dirRemovals = 0;
     bool failUploads = false;
+    int uploadError = -EIO;          // of a failed upload
     bool leavesPart = false;         // of a failed upload, as FTP
     bool keptOld = false;            // what the last upload asked for
     bool endless = false;            // sends as much as it is asked for, wherever
@@ -619,6 +632,7 @@ class FakeBackend : public Backend {
     size_t mostPerRead = SIZE_MAX;   // sends no more than this for one request
     size_t stopsAt = SIZE_MAX;       // sends nothing from here on, whatever the file's size
     std::function<void()> onList;    // as a listing is answered
+    std::function<void()> onUpload;  // as an upload begins
 };
 
 class SharefsFs : public testing::Test {
@@ -1025,6 +1039,36 @@ TEST_F(SharefsFs, ALastSendWaitsForTheServer) {
     }
 }
 
+// A server that is off takes 10 s to say so, each time, and the share answers nothing meanwhile.
+TEST_F(SharefsFs, ALastSendBeginsNoTryAfterTenSeconds) {
+    FsCore fs = make();
+    uint64_t fh = 0;
+    server.failUploads = true;
+    server.uploadError = -EHOSTUNREACH;
+    server.onUpload = [this] { clock += 10000; };
+    ASSERT_EQ(fs.open("/es_settings.xml", O_WRONLY | O_TRUNC, &fh), 0);
+    EXPECT_EQ(fs.release(fh), -EHOSTUNREACH);
+    EXPECT_EQ(server.uploads, 2);
+    EXPECT_EQ(pauses, 1);
+}
+
+TEST_F(SharefsFs, ALastSendIsTriedAgainWhenBusyAndNotWhenRefused) {
+    FsCore fs = make();
+    uint64_t fh = 0;
+    server.failUploads = true;
+    server.uploadError = -EACCES;
+    ASSERT_EQ(fs.open("/es_settings.xml", O_WRONLY | O_TRUNC, &fh), 0);
+    EXPECT_EQ(fs.release(fh), -EACCES);
+    EXPECT_EQ(pauses, 0);
+    server.uploadError = -EBUSY;
+    onPause = [this] { server.failUploads = false; };
+    ASSERT_EQ(fs.open("/es_settings.xml", O_WRONLY | O_TRUNC, &fh), 0);
+    ASSERT_EQ(fs.write(fh, "saved", 5, 0), 5);
+    EXPECT_EQ(fs.release(fh), 0);
+    EXPECT_EQ(pauses, 1);
+    EXPECT_EQ(server.nodes["/es_settings.xml"].data, "saved");
+}
+
 TEST_F(SharefsFs, AfterAFailedSendTheServerIsAsked) {
     FsCore fs = make();
     server.failUploads = true;
@@ -1137,8 +1181,8 @@ TEST_F(SharefsFs, AFileThatCameSinceTheListingIsReplaced) {
     ASSERT_EQ(fs.getattr("/es_settings.xml", 0, &st), 0);
     server.nodes["/x.sav"] = FakeBackend::Node{false, "from another device"};
     EXPECT_EQ(fs.rename("/es_settings.xml", "/x.sav", kRenameNoReplace), -EEXIST);
-    ASSERT_EQ(fs.getattr("/es_settings.xml", 0, &st), 0);
     server.unlisted = "/x.sav";
+    ASSERT_EQ(fs.getattr("/es_settings.xml", 0, &st), 0);
     EXPECT_EQ(fs.rename("/es_settings.xml", "/x.sav", 0), -EEXIST);   // not known to be another file
     server.unlisted.clear();
     clock += 10000;

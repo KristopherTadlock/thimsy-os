@@ -44,9 +44,11 @@ constexpr size_t kDownloadChunk = 1024 * 1024;
 constexpr uint64_t kSpoolKeepFree = 128ull << 20;
 constexpr uint64_t kSpoolStep = 16ull << 20;
 // The pauses between the tries of a last send that finds no server: Wi-Fi that comes back. Short,
-// as every other request of the share waits meanwhile. Only for a file the size of a save or a
-// state: a game being copied is copied again.
+// as every other request of the share waits meanwhile; a server that is off takes its own time to
+// fail each try, so none begins later than kLastTryMs after the first failed. Only for a file the
+// size of a save or a state: a game being copied is copied again.
 constexpr int64_t kLastPausesMs[] = {2000, 3000, 5000};
+constexpr int64_t kLastTryMs = 10000;
 constexpr uint64_t kWaitForSize = 64ull << 20;
 
 bool within(const std::string& path, const std::string& dir) {
@@ -472,8 +474,12 @@ int FsCore::sendAtLast(Handle& h) {
     struct stat sp;
     if (r == 0 || waitedInVain_ || fstat(h.spool, &sp) != 0) return r;
     if (static_cast<uint64_t>(sp.st_size) > kWaitForSize) return r;
+    const int64_t until = clock_() + kLastTryMs;
     for (const int64_t ms : kLastPausesMs) {
-        if (r != -EHOSTUNREACH && r != -ETIMEDOUT && r != -EIO) return r;   // refused, or sent by now
+        // Refused, or sent by now. Busy (450, 423) passes: a server can hold a file for a while after
+        // the connection that was writing it broke.
+        if (r != -EHOSTUNREACH && r != -ETIMEDOUT && r != -EIO && r != -EBUSY) return r;
+        if (clock_() >= until) break;
         if (o_.pause) {
             o_.pause(ms);
         } else {

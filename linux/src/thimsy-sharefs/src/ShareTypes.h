@@ -60,6 +60,14 @@ Error classifyHttpStatus(long status);
 // anything else EIO.
 int errnoForHttpStatus(long status);
 
+// Whether a server that refused to store a file under a name of the mount's own (partPath) may take
+// the one the program chose, so that storing over the old file is worth its risk. FTP: a refusal for
+// good; a 4xx is for now ("cannot open the data connection", "busy") and is tried again with the old
+// file still whole. HTTP: servers use the same statuses for the name and for content they could not
+// write, so the caller still has to look whether something was stored. Never for a full disk.
+bool ftpRefusesName(long reply);
+bool httpMayRefuseName(long status);
+
 // Dates in listings: a month's three-letter English name (any case) as 0..11, -1 for none; and a UTC
 // time from its parts (month 0..11), 0 when a part is out of range or before 1970.
 int monthIndex(const char* name);

@@ -76,6 +76,14 @@ int errnoForHttpStatus(long status) {
     }
 }
 
+bool ftpRefusesName(long reply) {
+    return reply >= 500 && reply < 600 && reply != 552;
+}
+
+bool httpMayRefuseName(long status) {
+    return (status >= 400 && status < 500 && status != 413) || status == 500 || status == 501;
+}
+
 int monthIndex(const char* name) {
     static const char* const kMonths[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                           "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};

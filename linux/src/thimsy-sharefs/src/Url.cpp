@@ -94,6 +94,10 @@ std::string childPath(const std::string& dir, const std::string& name) {
     return dir + "/" + name;
 }
 
+std::string partPath(const std::string& path) {
+    return childPath(parentPath(path), "." + baseName(path) + ".thimsy-part");
+}
+
 std::string percentEncodeSegment(const std::string& segment) {
     static const char kHex[] = "0123456789ABCDEF";
     std::string out;
