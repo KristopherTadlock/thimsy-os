@@ -11974,10 +11974,10 @@ index 00000000000..66d1995e8fe
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Updater.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Updater.h
 new file mode 100644
-index 00000000000..324d4820034
+index 00000000000..26e40119d98
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Updater.h
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,113 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -12046,7 +12046,8 @@ index 00000000000..324d4820034
 +
 +// Makes the chosen file safe to confirm and install (worker thread; blocks for as long as it
 +// takes, polling cancelled). Android unpacks it into updatePackageDir(); Linux reads its manifest
-+// and writes updatePackageDir()'s manifest.json. On anything but Ok the folder is left empty.
++// and writes updatePackageDir()'s manifest.json. On anything but Ok the folder is left empty; Invalid
++// may come with the sentence to show (OtaUnpackStatus::error).
 +nano::OtaUnpackStatus updatePrepare(const std::string& file, const std::function<bool()>& cancelled,
 +                                    const std::function<void(int)>& progress);
 +// Empties updatePackageDir() (a worker thread; NanoMenuOta.cpp serialises it with updatePrepare).

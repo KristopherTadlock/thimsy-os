@@ -54577,7 +54577,7 @@ index 621d1c1c9e8..8a1a784ea9b 100644
          // status + dumpsys bluetooth_manager); forking this large process and the
          // children loading the binder stack off the compressed image is the bulk of
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp
-index 3f568ae08a5..a3f72b69c5c 100644
+index 3f568ae08a5..867085988bf 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuOta.cpp
 @@ -36,14 +36,25 @@
@@ -55012,7 +55012,7 @@ index 3f568ae08a5..a3f72b69c5c 100644
      std::string zip = mOtaSelectedZip;
      uint32_t myGen;
      {
-@@ -325,18 +503,49 @@ void NanoMenu::otaBrowseSelect() {
+@@ -325,18 +503,51 @@ void NanoMenu::otaBrowseSelect() {
          mOtaWorkerDone = false;
          mOtaPeekVersion.clear();
          mOtaPeekParts.clear();
@@ -55053,6 +55053,8 @@ index 3f568ae08a5..a3f72b69c5c 100644
 +            snprintf(b, sizeof(b), trDyn("Not enough space to verify the update: %s needed, %s free."),
 +                     humanSize(st.needBytes).c_str(), humanSize(st.freeBytes).c_str());
 +            err = b;
++        } else if (st.result == nano::OtaUnpackResult::Invalid && !st.error.empty()) {
++            err = trDyn(st.error.c_str());   // Linux: a whole file, but for another device
 +        }
 +        const bool ok = st.result == nano::OtaUnpackResult::Ok &&
 +                        peekOtaManifest(nanoseam::updatePackageDir(), ver, parts);
@@ -55073,7 +55075,7 @@ index 3f568ae08a5..a3f72b69c5c 100644
      }).detach();
  }
  
-@@ -352,20 +561,22 @@ void NanoMenu::otaBrowseConfirm() {
+@@ -352,20 +563,22 @@ void NanoMenu::otaBrowseConfirm() {
      // Keep the confirm body short: the DSi message box only fits ~4 lines before it marquee-scrolls
      // (which crowds the title). The "do not turn off the power" warning lives on the flasher's own
      // FLASHING screen, so it is not repeated here.
@@ -55102,7 +55104,7 @@ index 3f568ae08a5..a3f72b69c5c 100644
          otaBrowseInit();
          return;
      }
-@@ -384,9 +595,10 @@ void NanoMenu::startOtaFlow(bool internet) {
+@@ -384,9 +597,10 @@ void NanoMenu::startOtaFlow(bool internet) {
      otaSetDialog("System Update", "Checking for the latest system software...",
                   std::vector<std::string>(), /*info*/0, 0);
  
@@ -55115,7 +55117,7 @@ index 3f568ae08a5..a3f72b69c5c 100644
          std::lock_guard<std::mutex> lk(mOtaMutex);
          if (myGen != mOtaGen) return;   // superseded or cancelled: publish nothing
          mOtaAvail = info.available;
-@@ -395,9 +607,10 @@ void NanoMenu::startOtaFlow(bool internet) {
+@@ -395,9 +609,10 @@ void NanoMenu::startOtaFlow(bool internet) {
          mOtaFilename = info.filename;
          mOtaSize = info.size;
          mOtaCurrentVer = info.currentVersion;
@@ -55127,7 +55129,7 @@ index 3f568ae08a5..a3f72b69c5c 100644
      }).detach();
  }
  
-@@ -411,6 +624,24 @@ void NanoMenu::otaFlowTick() {
+@@ -411,6 +626,24 @@ void NanoMenu::otaFlowTick() {
          return;
      }
  
@@ -55152,7 +55154,7 @@ index 3f568ae08a5..a3f72b69c5c 100644
      if (mOtaStage == OTA_CHECKING) {
          bool done = false, ok = false, avail = false;
          std::string ver, cur, err;
-@@ -431,20 +662,23 @@ void NanoMenu::otaFlowTick() {
+@@ -431,20 +664,23 @@ void NanoMenu::otaFlowTick() {
          if (!done) return;
          if (!ok) {
              mOtaStage = OTA_ERROR;
@@ -55183,7 +55185,7 @@ index 3f568ae08a5..a3f72b69c5c 100644
              otaSetDialog("System Update", b,
                           std::vector<std::string>{"Cancel", "Install"}, /*confirm*/3, 0);
          }
-@@ -453,10 +687,7 @@ void NanoMenu::otaFlowTick() {
+@@ -453,10 +689,7 @@ void NanoMenu::otaFlowTick() {
  
      if (mOtaStage == OTA_DOWNLOADING) {
          const int pct = mOtaProgress.load();
@@ -55195,7 +55197,7 @@ index 3f568ae08a5..a3f72b69c5c 100644
          mDisplayDirty = true;
          bool done = false, ok = false;
          std::string err;
-@@ -471,10 +702,10 @@ void NanoMenu::otaFlowTick() {
+@@ -471,10 +704,10 @@ void NanoMenu::otaFlowTick() {
          }
          if (!done) return;
          if (ok) {
@@ -55208,7 +55210,7 @@ index 3f568ae08a5..a3f72b69c5c 100644
              if (!err.empty()) b += "\n" + err;
              otaSetDialog("System Update", b, std::vector<std::string>{"OK"}, 0, 0);
          }
-@@ -491,9 +722,7 @@ void NanoMenu::otaFlowTick() {
+@@ -491,9 +724,7 @@ void NanoMenu::otaFlowTick() {
          if (!done) return;
          if (!ok || mOtaBrowseFiles.empty()) {
              mOtaStage = OTA_ERROR;
@@ -55219,7 +55221,7 @@ index 3f568ae08a5..a3f72b69c5c 100644
                           std::vector<std::string>{"OK"}, 0, 0);
          } else {
              otaBrowseShowList();   // publish the discovered *.zip list as the chooser dialog
-@@ -503,21 +732,26 @@ void NanoMenu::otaFlowTick() {
+@@ -503,21 +734,26 @@ void NanoMenu::otaFlowTick() {
  
      if (mOtaStage == OTA_BROWSE_PEEK) {
          bool done = false, ok = false;
@@ -55250,7 +55252,7 @@ index 3f568ae08a5..a3f72b69c5c 100644
                           std::vector<std::string>{"OK"}, 0, 0);
          }
          return;
-@@ -526,25 +760,40 @@ void NanoMenu::otaFlowTick() {
+@@ -526,25 +762,40 @@ void NanoMenu::otaFlowTick() {
      if (mOtaStage == OTA_PREPARING) {
          // The flasher is staging in the background; keep the panel on "Preparing... X%" (real
          // progress) until it signals it is ready to take the panel, then release DRM + exit.
@@ -55301,7 +55303,7 @@ index 3f568ae08a5..a3f72b69c5c 100644
          mDisplayDirty = true;
          return;
      }
-@@ -568,45 +817,51 @@ bool NanoMenu::otaDialogAccept() {
+@@ -568,45 +819,51 @@ bool NanoMenu::otaDialogAccept() {
                      std::lock_guard<std::mutex> lk(mOtaMutex);
                      myGen = ++mOtaGen;
                      mOtaWorkerDone = false;
@@ -55363,7 +55365,7 @@ index 3f568ae08a5..a3f72b69c5c 100644
          default:
              // A worker is running; swallow the accept (there is nothing to confirm).
              return true;
-@@ -618,22 +873,15 @@ bool NanoMenu::otaDialogAccept() {
+@@ -618,22 +875,15 @@ bool NanoMenu::otaDialogAccept() {
  // progress (sys.gammaos.ota.stageprog) so the panel is NEVER black. When the flasher signals it is
  // staged + ready to take the panel (sys.gammaos.ota.staged=1), the OTA_PREPARING tick releases DRM
  // (drmStop, mirroring the app-launch handoff) and exits, and the flasher takes over with its own

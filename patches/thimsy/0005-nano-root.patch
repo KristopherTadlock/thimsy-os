@@ -11181,7 +11181,7 @@ index 58a8a1d6c20..aebfe6cb955 100644
 +
  }  // namespace nano
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.h b/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.h
-index 6c78937b8e5..65f99f70271 100644
+index 6c78937b8e5..e1a7eb70981 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOtaCheck.h
 @@ -24,18 +24,24 @@
@@ -11212,7 +11212,7 @@ index 6c78937b8e5..65f99f70271 100644
  struct OtaUpdateInfo {
      bool        available = false;      // a build newer than current exists for this device/variant
      std::string version;                // e.g. "1.3.2"
-@@ -57,4 +63,54 @@ bool otaCheckForUpdate(OtaUpdateInfo& info);
+@@ -57,4 +63,56 @@ bool otaCheckForUpdate(OtaUpdateInfo& info);
  bool otaDownloadAndStage(const OtaUpdateInfo& info,
                           const std::function<void(int, const char*)>& progress);
  
@@ -11252,6 +11252,8 @@ index 6c78937b8e5..65f99f70271 100644
 +    OtaUnpackResult result = OtaUnpackResult::Failed;
 +    uint64_t needBytes = 0;   // NoSpace: what the unpacked package needs
 +    uint64_t freeBytes = 0;   // NoSpace: what /data has
++    std::string error;        // Invalid: the sentence to show (in English), when the platform knows more
++                              // than that the package could not be read
 +};
 +
 +// Unpack zip into kOtaPackageDir, replacing what is there. progress gets 0..100; cancelled is
