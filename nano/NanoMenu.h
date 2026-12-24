@@ -4685,6 +4685,7 @@ private:
     bool mFileJobCommitted = false;                        // a move past its copy: no cancelling it now (under mScrapeMutex)
     bool mFileJobIncomplete = false;   // a move whose backup or deletion stopped part way (under mScrapeMutex)
     bool mFileJobEarlierCut = false;   // the card had the marker of a move that was cut short (under mScrapeMutex)
+    size_t mFileJobKeptCut = 0;        // copies of such a move that went to the backup (under mScrapeMutex)
     int64_t mFileJobBeatMs = 0;        // when the job last got on (elapsed ms, under mScrapeMutex)
     bool fileJobRelocate(int group);                       // worker: point a group's program at the copy
     bool fileJobRewrites(int group, const std::string& dst) const;   // worker: a settings file that changes with it

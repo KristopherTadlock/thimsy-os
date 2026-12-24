@@ -214,9 +214,9 @@ TEST(SdAdopt, IndexVerdict) {
 }
 
 TEST(SdAdopt, SetupUsesTheCardsFolderWhenItsMoveFails) {
-    EXPECT_EQ(sdadopt::afterSetupMove(false, true), Act::UseAsIs);
-    EXPECT_EQ(sdadopt::afterSetupMove(true, true), Act::None);    // moved (or used) already
-    EXPECT_EQ(sdadopt::afterSetupMove(false, false), Act::None);  // nothing on the card: tried at the home
+    EXPECT_EQ(sdadopt::afterSetupMove(false, true, false), Act::UseAsIs);
+    EXPECT_EQ(sdadopt::afterSetupMove(true, true, false), Act::None);    // moved (or used) already
+    EXPECT_EQ(sdadopt::afterSetupMove(false, false, false), Act::None);  // nothing on the card: tried at the home
 }
 
 TEST(SdAdopt, TheChoiceWaitsForItsCard) {
@@ -269,13 +269,13 @@ TEST(SdAdopt, ADeviceSetUpBeforeTakesOnlyACardOfNanosStore) {
 
 TEST(SdAdopt, AHomeMoveThatDoesNotGoThroughUsesTheCardsFolder) {
     // Did not start or failed (a gamelist it could not read, no room, a card file not readable).
-    EXPECT_EQ(sdadopt::afterHomeMove(false, true, true), Act::UseAsIs);
-    EXPECT_EQ(sdadopt::afterHomeMove(false, true, false), Act::None);   // no folder there: tried again
-    EXPECT_EQ(sdadopt::afterHomeMove(false, false, true), Act::None);   // the card went: tried again
+    EXPECT_EQ(sdadopt::afterHomeMove(false, true, true, false), Act::UseAsIs);
+    EXPECT_EQ(sdadopt::afterHomeMove(false, true, false, false), Act::None);   // no folder there: tried again
+    EXPECT_EQ(sdadopt::afterHomeMove(false, false, true, false), Act::None);   // the card went: tried again
     // Cancelled: the user said no. Nothing changes, and it is never tried again.
-    EXPECT_EQ(sdadopt::afterHomeMove(true, true, true), Act::Forget);
-    EXPECT_EQ(sdadopt::afterHomeMove(true, true, false), Act::Forget);
-    EXPECT_EQ(sdadopt::afterHomeMove(true, false, false), Act::Forget);
+    EXPECT_EQ(sdadopt::afterHomeMove(true, true, true, false), Act::Forget);
+    EXPECT_EQ(sdadopt::afterHomeMove(true, true, false, false), Act::Forget);
+    EXPECT_EQ(sdadopt::afterHomeMove(true, false, false, false), Act::Forget);
     // Setup chose this card, which had no ES-DE folder then: the move fails (the folders it made
     // are removed again), so the next insertion tries again.
     sdadopt::EsdeCard s;
@@ -284,7 +284,7 @@ TEST(SdAdopt, AHomeMoveThatDoesNotGoThroughUsesTheCardsFolder) {
     s.slotCard = true;
     s.internalHasFiles = true;
     ASSERT_EQ(sdadopt::esdeDecide(s), Act::Move);
-    EXPECT_EQ(sdadopt::afterHomeMove(false, true, false), Act::None);
+    EXPECT_EQ(sdadopt::afterHomeMove(false, true, false, false), Act::None);
     s.triedThisMount = true;
     EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);
 }
@@ -410,4 +410,25 @@ TEST(SdAdopt, ButtonLabelsMergeByGame) {
     EXPECT_EQ(out.find("\"Other\""), std::string::npos);
     EXPECT_NE(out.find("\"arcade:sf2\""), std::string::npos);
     EXPECT_TRUE(sdadopt::itemsReadable(out));
+}
+
+// The card's ES-DE folder is what a move from this device left there when the power went: half of it, or
+// torn. The whole one on internal storage stays in use, and the move is tried again.
+TEST(SdAdopt, HalfOfAMoveThatWasCutShortIsNotUsedAsItIs) {
+    EXPECT_EQ(sdadopt::afterSetupMove(false, true, true), Act::None);
+    EXPECT_EQ(sdadopt::afterHomeMove(false, true, true, true), Act::None);
+    EXPECT_EQ(sdadopt::afterHomeMove(true, true, true, true), Act::Forget);
+    // A device set up before build 43, whose move from the menu was cut short.
+    sdadopt::EsdeCard s;
+    s.cardId = "1234-ABCD";
+    s.slotCard = s.emuSd = s.cardHasEsde = s.cardHasNanoSystems = true;
+    s.internalHasFiles = true;
+    s.cardCut = true;
+    EXPECT_EQ(sdadopt::esdeDecide(s), Act::None);
+    s.internalHasFiles = false;   // nothing better is left
+    EXPECT_EQ(sdadopt::esdeDecide(s), Act::UseAsIs);
+    // Chosen in setup: tried again.
+    s.want = s.cardId;
+    s.internalHasFiles = true;
+    EXPECT_EQ(sdadopt::esdeDecide(s), Act::Move);
 }

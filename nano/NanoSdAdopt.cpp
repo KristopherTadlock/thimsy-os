@@ -136,20 +136,21 @@ Act esdeDecide(const EsdeCard& s) {
     if (s.storeMode) return s.want.empty() ? Act::None : Act::Forget;   // done
     if (s.cardId.empty()) return Act::None;                              // waits for the card
     if (s.want.empty())   // set up before build 43: a card of Nano's store, with emulator files kept on it,
-        // used as it is (nothing moved or asked: what is on internal storage stays there)
-        return s.emuSd && s.slotCard && s.cardHasNanoSystems ? Act::UseAsIs : Act::None;
+        // used as it is (nothing moved or asked: what is on internal storage stays there), unless a move from
+        // this device was cut short there
+        return s.emuSd && s.slotCard && s.cardHasNanoSystems && !(s.cardCut && s.internalHasFiles) ? Act::UseAsIs : Act::None;
     if (s.cardId != s.want) return Act::None;   // another card: the one chosen is waited for
     if (!s.internalHasFiles) return s.cardHasEsde ? Act::UseAsIs : Act::None;
     return s.triedThisMount ? Act::None : Act::Move;
 }
 
-Act afterSetupMove(bool storeMode, bool cardHasEsde) {
-    return !storeMode && cardHasEsde ? Act::UseAsIs : Act::None;
+Act afterSetupMove(bool storeMode, bool cardHasEsde, bool cardCut) {
+    return !storeMode && cardHasEsde && !cardCut ? Act::UseAsIs : Act::None;
 }
 
-Act afterHomeMove(bool cancelled, bool cardIn, bool cardHasEsde) {
+Act afterHomeMove(bool cancelled, bool cardIn, bool cardHasEsde, bool cardCut) {
     if (cancelled) return Act::Forget;
-    return cardIn && cardHasEsde ? Act::UseAsIs : Act::None;
+    return cardIn && cardHasEsde && !cardCut ? Act::UseAsIs : Act::None;
 }
 
 }  // namespace sdadopt

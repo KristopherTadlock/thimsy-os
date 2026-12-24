@@ -64,6 +64,7 @@ struct EsdeCard {
     bool slotCard = false;            // ... the microSD slot's
     bool cardHasEsde = false;         // <card>/ES-DE is a folder
     bool cardHasNanoSystems = false;  // <card>/ES-DE/nano/systems.json: a folder Nano kept its store in
+    bool cardCut = false;             // ... or half of a move from this device that was cut short (nanofilejob::cutShort)
     bool internalHasFiles = false;    // the internal ES-DE folder has files
     bool triedThisMount = false;      // a move to this card was tried since it came in
 };
@@ -75,13 +76,14 @@ enum class Act {
     Move,      // Move ES-DE to microSD, the card's copies winning
 };
 Act esdeDecide(const EsdeCard& s);
-// Setup, after its ES-DE move (or none): the card's ES-DE folder as it is when Nano is not using it.
-Act afterSetupMove(bool storeMode, bool cardHasEsde);
+// Setup, after its ES-DE move (or none): the card's ES-DE folder as it is when Nano is not using it. Not
+// one that is half of an earlier move from this device (cardCut): the whole one is still on internal storage.
+Act afterSetupMove(bool storeMode, bool cardHasEsde, bool cardCut);
 // The home, after its move (Act::Move) did not start, failed or was cancelled. A cancel is the user
 // saying no: nothing changed, never tried again (Forget; Move ES-DE to microSD in the menu still
 // does it). Else the card's ES-DE folder as it is while that card is in (UseAsIs), or tried again
-// when the card comes back (None).
-Act afterHomeMove(bool cancelled, bool cardIn, bool cardHasEsde);
+// when the card comes back (None; also with cardCut, as in setup).
+Act afterHomeMove(bool cancelled, bool cardIn, bool cardHasEsde, bool cardCut);
 
 }  // namespace sdadopt
 }  // namespace android

@@ -973,6 +973,7 @@ bool NanoMenu::fileCopyStart(int kind, const char* title, std::vector<FileCopyPa
     mFileJobCommitted = false;
     mFileJobIncomplete = false;
     mFileJobEarlierCut = false;
+    mFileJobKeptCut = 0;
     mScrapeJobTitle = title;
     mScrapeCopyMode = true;
     mScrapeMoveMode = false;
@@ -1058,6 +1059,12 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
     h.groupsApart = mFileJobKind == 4;   // Move Emulator Files: one emulator that cannot move stops no other
     if (mFileJobKind == 3 || mFileJobKind == 4) h.mark = sdMoveMark(mSdMoveRoot, mFileJobKind == 3);
     nanofilejob::Result r = nanofilejob::run(std::move(pairs), h);
+    if (mFileJobKind == 3 && !r.committed)
+        esdeCardOrigBack(mSdMoveCard, [this]() {
+            const int64_t now = elapsedRealtime();
+            std::lock_guard<std::mutex> lk(mScrapeMutex);
+            mFileJobBeatMs = now;
+        });
     std::lock_guard<std::mutex> lk(mScrapeMutex);
     const nanofilejob::Counters& c = r.counters;
     mScrapeTotal = c.total; mScrapeDone = c.done; mScrapeHits = c.hits; mScrapeSkip = c.skip; mScrapeFail = c.fail;
@@ -1069,6 +1076,7 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
     mFileJobAllOut = r.allGroupsOut;
     mFileJobIncomplete = r.incomplete;
     mFileJobEarlierCut = r.earlierCut;
+    mFileJobKeptCut = r.keptCut;
     mFileJobCommitted = r.committed;   // not when no emulator could be pointed at its files: nothing moved
     mScrapeRunning = false;
     mScrapeDoneFlag = true;
