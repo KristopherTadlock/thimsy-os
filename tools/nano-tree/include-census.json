@@ -1062,6 +1062,7 @@
    "includes": [
     "nano:NanoAtomicFile.h",
     "nano:NanoAudio.h",
+    "nano:NanoJson.h",
     "nano:NanoMenu.h",
     "nano:NanoVideo.h",
     "shim:compat/include/cutils/properties.h",

@@ -121,11 +121,17 @@ public:
 // error (out may be left partially populated; callers should discard on false)
 // or when the text holds more than maxValues values: a Value is about 100
 // bytes, so "[0,0,..." of a few MB from another app's file would take hundreds.
+// A UTF-8 byte order mark in front is skipped (Windows editors write one).
 bool parse(const std::string& text, Value* out, size_t maxValues = SIZE_MAX);
 
 // Serialize a Value to JSON text. pretty => 2-space indented, one member/element
-// per line; otherwise compact. A non-finite number (no JSON form) is written as null.
+// per line; otherwise compact. A non-finite number (no JSON form) is written as null. A string's bytes
+// are written as they are, so a file name that is not UTF-8 stays the name of its file.
 std::string serialize(const Value& v, bool pretty = true);
+
+// s with each byte that is no part of a UTF-8 character replaced by U+FFFD: for text another program
+// shows and reads strictly (a song's old Latin-1 tag), never for a file's path.
+std::string utf8Text(const std::string& s);
 
 } // namespace njson
 } // namespace android

@@ -41,6 +41,7 @@
 #include "NanoMenu.h"
 #include "NanoAtomicFile.h"
 #include "NanoAudio.h"
+#include "NanoJson.h"
 #include "NanoVideo.h"
 
 namespace android {
@@ -98,23 +99,20 @@ void NanoMenu::nanoMediaDispatch(const char* cmd) {
 // pattern as nano_music.json.
 void NanoMenu::writeMediaMetaJson(const std::string& title, const std::string& artist,
                                   const std::string& album, const char* kind, double dur) {
-    auto esc = [](const std::string& s) {
-        std::string o;
-        o.reserve(s.size() + 8);
-        for (char c : s) {
-            if (c == '"' || c == '\\') { o += '\\'; o += c; }
-            else if (c == '\n' || c == '\r' || c == '\t') o += ' ';
-            else o += c;
-        }
-        return o;
+    // Valid JSON whatever the tag or file name holds: Linux's reader (thimsy-btagent) refuses the whole
+    // file for one Latin-1 letter or control character, and the headphone or car then shows no title.
+    auto line = [](std::string s) {
+        for (char& c : s)
+            if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+        return njson::Value::makeString(njson::utf8Text(s));
     };
-    char durbuf[24];
-    snprintf(durbuf, sizeof durbuf, "%d", (int)(dur + 0.5));
-    std::string text = "{\"title\":\"" + esc(title) +
-                       "\",\"artist\":\"" + esc(artist) +
-                       "\",\"album\":\"" + esc(album) +
-                       "\",\"kind\":\"" + esc(kind) +
-                       "\",\"dur\":" + durbuf + "}";
+    njson::Value meta = njson::Value::makeObject();
+    meta.set("title") = line(title);
+    meta.set("artist") = line(artist);
+    meta.set("album") = line(album);
+    meta.set("kind") = line(kind);
+    meta.set("dur") = njson::Value::makeNumber((int)(dur + 0.5));
+    const std::string text = njson::serialize(meta, false);
 
     const char* path = "/data/system/nano_media_meta.json";
     if (!atomicfile::writeFile(path, text)) {
