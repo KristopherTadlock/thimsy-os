@@ -289,24 +289,63 @@ struct YabaStateFile {
   long long mtime = 0;
 };
 
-/* The states to remove after `saved` was written: the oldest .yss files past
- * the limit (the name decides equal times). `saved` counts but is never
- * removed, so a clock that went back does not lose the state just made. */
-inline std::vector<std::string> yabaStatesToDrop(const std::vector<YabaStateFile>& files,
-                                                 const std::string& saved) {
+inline bool yabaIsState(const std::string& name) {
+  return name.size() >= 4 && name.compare(name.size() - 4, 4, ".yss") == 0;
+}
+
+/* The file's name in states/<code>/, as the app names it. */
+inline std::string yabaStateName(const std::string& code, long long stamp) {
+  return code + "_" + std::to_string(stamp) + ".yss";
+}
+
+/* The time a new state is given, its file's as well: now, or just past the
+ * newest state's when the clock is behind it (a handheld whose battery ran
+ * empty starts in the past until it is online; a clock once set ahead). With
+ * the clock's own time F4 would go on loading the older state, and each save
+ * would drop the one before it as the oldest. The name is one no file has. */
+inline long long yabaStateStamp(const std::vector<YabaStateFile>& files, const std::string& code,
+                                long long now) {
+  long long stamp = now;
+  for (const YabaStateFile& f : files)
+    if (yabaIsState(f.name) && f.mtime >= stamp) stamp = f.mtime + 1;
+  for (size_t i = 0; i < files.size(); i++)
+    if (files[i].name == yabaStateName(code, stamp)) {
+      stamp++;
+      i = (size_t)-1; /* from the start again */
+    }
+  return stamp;
+}
+
+/* The states, oldest first (the name decides equal times). */
+inline std::vector<YabaStateFile> yabaStatesByAge(const std::vector<YabaStateFile>& files) {
   std::vector<YabaStateFile> states;
-  size_t count = 0;
-  for (const YabaStateFile& f : files) {
-    if (f.name.size() < 4 || f.name.compare(f.name.size() - 4, 4, ".yss") != 0) continue;
-    count++;
-    if (f.name != saved) states.push_back(f);
-  }
+  for (const YabaStateFile& f : files)
+    if (yabaIsState(f.name)) states.push_back(f);
   std::sort(states.begin(), states.end(), [](const YabaStateFile& a, const YabaStateFile& b) {
     return a.mtime != b.mtime ? a.mtime < b.mtime : a.name < b.name;
   });
+  return states;
+}
+
+/* The states in the order F4 tries them. */
+inline std::vector<std::string> yabaStatesNewestFirst(const std::vector<YabaStateFile>& files) {
+  std::vector<std::string> names;
+  for (const YabaStateFile& f : yabaStatesByAge(files)) names.insert(names.begin(), f.name);
+  return names;
+}
+
+/* The states to remove after `saved` was written: the oldest .yss files past
+ * the limit. `saved` counts but is never removed. */
+inline std::vector<std::string> yabaStatesToDrop(const std::vector<YabaStateFile>& files,
+                                                 const std::string& saved) {
+  const std::vector<YabaStateFile> states = yabaStatesByAge(files);
+  size_t count = states.size();
   std::vector<std::string> drop;
-  for (size_t i = 0; i < states.size() && count > kYabaMaxStates; i++, count--)
+  for (size_t i = 0; i < states.size() && count > kYabaMaxStates; i++) {
+    if (states[i].name == saved) continue;
     drop.push_back(states[i].name);
+    count--;
+  }
   return drop;
 }
 
