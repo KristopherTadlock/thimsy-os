@@ -997,7 +997,8 @@ later, and detaches it when it exits. If it cannot be made private, ext2/3/4 dri
 `mount_failed`. Then:
 
 - a superblock that is read-only although the mount asked for writable (ext4 found errors while
-  mounting): the mount is moved to `/storage/<id>` as it is (`ownership` `fs_error`);
+  mounting; from Linux 6.15 on only the option `emergency_ro` says so): the mount is moved to
+  `/storage/<id>` as it is (`ownership` `fs_error`);
 - owned by uid 1000 already: the mount is moved to `/storage/<id>` as it is (`ownership` `nano`);
 - else an idmapped mount (kernel 5.12 and later, `CONFIG_USER_NS`, OA-34): a user namespace whose
   only mapping is the owner's uid and gid to 1000 (a child unshares its user namespace and waits
@@ -1013,13 +1014,14 @@ later, and detaches it when it exits. If it cannot be made private, ext2/3/4 dri
   chowns its top folder to 1000:1000, detaches the read-only mount and moves the new one in (a
   per-mount flag does not propagate, so Nano's namespace needs the new mount). When that writable
   mount is refused because the superblock went read-only meanwhile (`/proc/self/mountinfo`'s
-  superblock options say `ro`), the drive shows `fs_error`. A `keep-read-only` request records the
-  user's "no" (`/storage/.config/thimsy/keep-read-only`): that drive then shows `declined` instead of
-  `needs_decision` at every mount, until a `take-ownership` succeeds.
+  superblock options say `ro` or `emergency_ro`), the drive shows `fs_error`. A `keep-read-only`
+  request records the user's "no" (`/storage/.config/thimsy/keep-read-only`): that drive then shows
+  `declined` instead of `needs_decision` at every mount, until a `take-ownership` succeeds.
 
 The staging mount is detached in every case. A respawned session reads an adopted mount's ownership
-from `/proc/self/mountinfo`: a read-only superblock means `fs_error`; else `idmapped` in the mount's
-own options means `idmapped`, and `ro` there means `needs_decision` (or `declined`, as above).
+from `/proc/self/mountinfo`: a superblock that is `ro` or `emergency_ro` means `fs_error`; else
+`idmapped` in the mount's own options means `idmapped`, and `ro` there means `needs_decision` (or
+`declined`, as above).
 
 Nano runs as `nano` since OA-27's switch (W40-D14c; `kNanoRunsAsNano` in `Session.cpp`), so ext2/3/4
 drives get the `ownership` above. With the switch off, Nano would be root and the drives mounted as

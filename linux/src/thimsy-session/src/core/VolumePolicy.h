@@ -154,6 +154,10 @@ enum class Ownership {
     FsError,        // the superblock is read-only by itself (ext4 found errors): read-only for Nano
 };
 const char* toString(Ownership o);
+// Whether these superblock options (mountinfo's last field) are of a filesystem that takes no writes:
+// "ro", or "emergency_ro", which is all that ext4 shows from Linux 6.15 on when it stops writing after an
+// error (errors=remount-ro): the superblock then still says "rw", in statvfs too.
+bool superblockTakesNoWrites(const std::string& superOptions);
 // The ownership of an ext4 mount a respawned session finds in /proc/self/mountinfo, from its type,
 // its own options and its superblock's: a read-only superblock -> FsError (a drive mounted for Nano
 // never has one on purpose); "idmapped" -> Idmapped; "ro" (that mount only) -> NeedsDecision; else
@@ -173,7 +177,8 @@ struct MountInfo {
 };
 // The lines of /proc/self/mountinfo, in order; a malformed line is skipped.
 std::vector<MountInfo> parseMountInfo(const std::string& text);
-// Whether the topmost mount at mountPoint has a read-only superblock (false if nothing is there).
+// Whether the topmost mount at mountPoint has a superblock that takes no writes (superblockTakesNoWrites;
+// false if nothing is there).
 bool superblockReadOnlyAt(const std::vector<MountInfo>& mounts, const std::string& mountPoint);
 
 // The drives the user chose to keep read-only, as the session saves them (W8-IDMAP-15): one id per

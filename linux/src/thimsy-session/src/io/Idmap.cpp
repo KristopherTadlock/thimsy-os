@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <map>
 
+#include "core/VolumePolicy.h"
 #include "io/Mounter.h"
 #include "thimsy/atomic_file.h"
 
@@ -136,6 +137,11 @@ class RealMountSys : public MountSys {
         struct statvfs sv;
         if (statvfs(path.c_str(), &sv) != 0) return errno;
         *readOnly = (sv.f_flag & ST_RDONLY) != 0;
+        // Newer kernels' ext4 says it only in the superblock's options.
+        std::string mountinfo;
+        if (!*readOnly && readFile("/proc/self/mountinfo", &mountinfo)) {
+            *readOnly = superblockReadOnlyAt(parseMountInfo(mountinfo), path);
+        }
         return 0;
     }
 

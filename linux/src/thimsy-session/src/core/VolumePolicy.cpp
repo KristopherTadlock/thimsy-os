@@ -217,10 +217,14 @@ bool hasMountOption(const std::string& options, const std::string& opt) {
     return false;
 }
 
+bool superblockTakesNoWrites(const std::string& superOptions) {
+    return hasMountOption(superOptions, "ro") || hasMountOption(superOptions, "emergency_ro");
+}
+
 Ownership ownershipOfMount(const std::string& fsType, const std::string& mountOptions,
                            const std::string& superOptions) {
     if (fsType != "ext4") return Ownership::None;
-    if (hasMountOption(superOptions, "ro")) return Ownership::FsError;
+    if (superblockTakesNoWrites(superOptions)) return Ownership::FsError;
     if (hasMountOption(mountOptions, "idmapped")) return Ownership::Idmapped;
     return hasMountOption(mountOptions, "ro") ? Ownership::NeedsDecision : Ownership::Nano;
 }
@@ -253,7 +257,7 @@ bool superblockReadOnlyAt(const std::vector<MountInfo>& mounts, const std::strin
     for (const MountInfo& m : mounts) {
         if (m.mountPoint == mountPoint) top = &m;
     }
-    return top && hasMountOption(top->superOptions, "ro");
+    return top && superblockTakesNoWrites(top->superOptions);
 }
 
 std::set<std::string> parseKeptReadOnly(const std::string& text) {

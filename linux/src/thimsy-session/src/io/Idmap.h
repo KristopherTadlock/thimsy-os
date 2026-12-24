@@ -70,7 +70,8 @@ class MountSys {
     // mkdir -p.
     virtual int makeDir(const std::string& dir) = 0;
     virtual int ownerOf(const std::string& path, unsigned* uid, unsigned* gid) = 0;
-    // statvfs(path): *readOnly is ST_RDONLY (the mount's own read-only flag or its superblock's).
+    // The mount at path: *readOnly is statvfs's ST_RDONLY (the mount's own read-only flag or its
+    // superblock's), or that ext4 stopped writing after an error (superblockTakesNoWrites).
     virtual int isReadOnly(const std::string& path, bool* readOnly) = 0;
     virtual int chown(const std::string& path, unsigned uid, unsigned gid) = 0;
     // A child process that has unshared its user namespace (CLONE_NEWUSER) and waits for
