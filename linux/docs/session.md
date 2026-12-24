@@ -1456,7 +1456,8 @@ it out).
   key change. In Follow Screen with Fade on, each sample fades over one sample period, so the timer
   runs for as long as the samples keep changing (CU-RGB-LED-6).
 - **Sleep steps:** `leds-off` before the suspend (at the backlight's rank) and `leds-on` after the
-  wake (every LED written again, the controller's power node on).
+  wake (every LED written again, the controller's power node on). A wake kept dark (PlugWake, above)
+  leaves the LEDs dark too.
 - **Verb:** `leds:flash` plays the flash now; `leds:refresh` reads the settings again and writes every
   LED. Both answer `ok`.
 - **Hardware:** a `multicolor` LED gets its colour in `multi_intensity` (in its `multi_index` order)

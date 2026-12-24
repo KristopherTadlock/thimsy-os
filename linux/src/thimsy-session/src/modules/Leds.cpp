@@ -162,7 +162,8 @@ class LedsModule : public Module {
             return;
         }
         if (key == leds::kKeyPowerState) {
-            screenOn_ = value != "sleeping";
+            // A wake kept dark also ends in "awake", with the screen still off.
+            screenOn_ = value != "sleeping" && !ctx.screenKeptOff();
             apply(ctx, false);
             return;
         }
@@ -195,8 +196,10 @@ class LedsModule : public Module {
         }
         // The wake: the screen is coming back (sys.thimsy.power.state turns "awake" after this
         // step, and the module would not hear of it as a change: the value it last saw is "awake").
+        // Not when PlugWake keeps this wake dark (a charger pulled or put back): the device sleeps
+        // again, and the next wake step or "awake" with the screen lit turns the LEDs on.
         asleep_ = false;
-        screenOn_ = true;
+        screenOn_ = !ctx.screenKeptOff();
         written_ = false;
         apply(ctx, false);
     }
