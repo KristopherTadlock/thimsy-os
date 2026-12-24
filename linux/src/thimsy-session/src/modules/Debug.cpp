@@ -203,6 +203,7 @@ class DebugModule : public Module {
 
     void declare(Declarations& d) override {
         d.verb("debug:").watch(kUsbDebugKey).watch(kSshEnabledKey).watch(kReplyKey);
+        d.sleepStep(SleepPhase::PreSuspend, sleeprank::kWifi, "wifi");
     }
 
     bool start(Context& ctx) override {
@@ -260,12 +261,8 @@ class DebugModule : public Module {
         for (;;) {
             const ssize_t n = recv(wpaFd_, buf, sizeof buf - 1, MSG_DONTWAIT);
             if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
-            if (n <= 0) {   // wpa_supplicant went away: no network
+            if (n <= 0) {   // wpa_supplicant went away: the next look says whether for long
                 closeWpa(ctx);
-                if (wpaPending_) {
-                    wpaPending_ = false;
-                    onWifi(ctx, {});
-                }
                 return;
             }
             buf[n] = 0;
@@ -275,6 +272,15 @@ class DebugModule : public Module {
             onWifi(ctx, parseWpaStatus(std::string(buf, static_cast<size_t>(n))));
             if (wpaFd_ < 0) return;        // onWifi turned Wireless Debugging off
         }
+    }
+
+    // Wi-Fi stops for a sleep, and the device may wake on another network: nobody comes in over
+    // Wi-Fi until a look has found the allowed one again. That it is away now is no leaving.
+    void onSleepStep(Context& ctx, SleepPhase, const std::string&) override {
+        if (!wifiOn_) return;
+        closeWpa(ctx);
+        joined_ = false;
+        admit(ctx);
     }
 
  private:
@@ -434,9 +440,10 @@ class DebugModule : public Module {
             closeWpa(ctx);
             ctx.cancelTimer(kTimerWifi);
             wifiOn_ = false;
+            joined_ = false;
             ctx.store().set(kTrustedNowKey, "1");
         } else {
-            ctx.store().set(kTrustedNowKey, allowedBssid_.empty() ? "0" : "1");
+            admit(ctx);
             if (!wifiOn_) {
                 wifiOn_ = true;
                 wifiTick(ctx);   // read the network now, then every kWifiPollMs
@@ -451,8 +458,15 @@ class DebugModule : public Module {
         closeWpa(ctx);
         ctx.cancelTimer(kTimerWifi);
         wifiOn_ = false;
+        joined_ = false;
+        awayLooks_ = 0;
         allowedBssid_.clear();
         ctx.store().set(kTrustedNowKey, "0");
+    }
+
+    // Wi-Fi peers come in only while the last look found the network that is allowed.
+    void admit(Context& ctx) {
+        ctx.store().set(kTrustedNowKey, joined_ && !allowedBssid_.empty() ? "1" : "0");
     }
 
     // ---- D50ssh, one action at a time ----
@@ -506,13 +520,10 @@ class DebugModule : public Module {
             onWifi(ctx, hooks().wifiNow());
             return;
         }
-        if (wpaPending_) {   // no answer in a whole period: wpa_supplicant is gone or stuck
-            wpaPending_ = false;
-            closeWpa(ctx);
-            onWifi(ctx, {});
-            if (!wifiOn_) return;
-        }
-        if (!sendStatus(ctx)) onWifi(ctx, {});
+        const bool unanswered = wpaPending_;   // in a whole period: wpa_supplicant is gone or stuck
+        if (unanswered) closeWpa(ctx);
+        const bool sent = sendStatus(ctx);
+        if (unanswered || !sent) onWifi(ctx, {});
     }
 
     // STATUS to D30net's wpa_supplicant (/run/wpa_supplicant/<iface>) on a non-blocking datagram
@@ -562,19 +573,30 @@ class DebugModule : public Module {
         wpaFd_ = -1;
     }
 
-    // The joined network (empty bssid: none). Leaving the network turns Wireless Debugging off,
-    // as Android does; a network not trusted is asked about once.
+    // The joined network (empty bssid: none, or wpa_supplicant did not say). Leaving the network
+    // turns Wireless Debugging off, as Android does; a network not trusted is asked about once.
+    // Wi-Fi is also away for a moment in a roam and for several seconds after every sleep (D30net
+    // stops it), so only kLeftLooks looks in a row without a network are a leaving. Nobody is
+    // admitted from the first of them on.
     void onWifi(Context& ctx, const std::pair<std::string, std::string>& now) {
         if (!wifiOn_) return;
         if (now.second.empty()) {
-            if (!askedBssid_.empty() || !allowedBssid_.empty()) {
-                ctx.log("left the Wi-Fi network: Wireless Debugging off");
-                wifiOff(ctx);
-                ctx.store().set(kSshEnabledKey, "0");
-            }
+            if (askedBssid_.empty() && allowedBssid_.empty()) return;
+            joined_ = false;
+            admit(ctx);
+            if (++awayLooks_ < kLeftLooks) return;
+            ctx.log("left the Wi-Fi network: Wireless Debugging off");
+            wifiOff(ctx);
+            ctx.store().set(kSshEnabledKey, "0");
             return;
         }
-        if (allowedBssid_ == now.second) return;
+        const bool back = !joined_;
+        joined_ = true;
+        awayLooks_ = 0;
+        if (allowedBssid_ == now.second) {
+            if (back) admit(ctx);
+            return;
+        }
         if (!allowedBssid_.empty()) {   // another network: what was allowed there is not here
             allowedBssid_.clear();
             ctx.store().set(kTrustedNowKey, "0");
@@ -582,7 +604,7 @@ class DebugModule : public Module {
         if (trustedContains(readNoFollow(ctx.path(kTrustedFile), 1 << 20), now.second)) {
             cancelAsk(ctx);
             allowedBssid_ = now.second;
-            ctx.store().set(kTrustedNowKey, "1");
+            admit(ctx);
             return;
         }
         if (askedBssid_ != now.second) ask(ctx, now.first, now.second);
@@ -660,7 +682,7 @@ class DebugModule : public Module {
         if (r.allow) {
             if (r.always) trust(ctx, bssid);
             allowedBssid_ = bssid;
-            ctx.store().set(kTrustedNowKey, "1");
+            admit(ctx);   // not yet when the network is away just now
             ctx.log(std::string("Wireless Debugging allowed on ") + bssid + (r.always ? " (always)" : ""));
         } else {
             ctx.log("Wireless Debugging denied on " + bssid + ": turning it off");
@@ -680,6 +702,8 @@ class DebugModule : public Module {
     bool wifiOn_ = false;     // on and polled (not the dev default)
     int wpaFd_ = -1;
     bool wpaPending_ = false;
+    bool joined_ = false;     // the last look found a network
+    int awayLooks_ = 0;       // looks in a row that found none, while one is asked about or allowed
     std::string askedBssid_, allowedBssid_, nonce_;
     long long promptId_ = 0;
     // A password being set.

@@ -647,7 +647,7 @@ A system of the image's list cannot be deleted in Game Systems, so the checks ne
 - [ ] 3. Plugged into a computer: MTP and the NCM link both appear (composite product id); `ssh root@10.73.0.1` works with the set password/key; the computer gets 10.73.0.2 by DHCP.
 - [ ] 4. Toggling USB Debugging while connected restarts the gadget (a copy in flight is interrupted); unplug takes usb0 and udhcpd down.
 - [ ] 5. Wireless Debugging on an untrusted network: the adb_wifi question shows SSID/BSSID; Allow admits SSH, Always trusts across reboots, Deny turns the switch off.
-- [ ] 6. Leaving the Wi-Fi network turns Wireless Debugging off; ssh-gate refuses LAN peers while it is off or untrusted, and the cable peer while USB Debugging is off.
+- [ ] 6. Leaving the Wi-Fi network turns Wireless Debugging off after about half a minute (SSH over Wi-Fi is refused at once); a sleep and wake on the allowed network leaves it on, and SSH works again without a question; ssh-gate refuses LAN peers while it is off or untrusted, and the cable peer while USB Debugging is off.
 - [ ] 7. Both switches off: D50ssh stopped; reboot keeps both switches' states.
 - [ ] 8. No USB Controller Switch / Type-C rows on the ARC.
 - [ ] 9. Cube (Android): the adb rows behave as before and never ask for a password; toggling USB Debugging during an MTP copy shows "File transfer restarts: the copy in progress stops" first.
