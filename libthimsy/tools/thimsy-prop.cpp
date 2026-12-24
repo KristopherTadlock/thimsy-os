@@ -23,6 +23,7 @@
 // unit's serial from THIMSY_SERIAL_DT (default /proc/device-tree/serial-number) and
 // THIMSY_NVMEM_DIR (default /sys/bus/nvmem/devices) when set.
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <sys/utsname.h>
 #include <unistd.h>
@@ -190,12 +191,10 @@ void addUnique(Source* src, const std::string& key, const std::string& value) {
     src->props.emplace_back(key, value);
 }
 
-bool loadJson(const std::string& path, json::Value* out, bool* missing, int* warnings) {
-    std::string text;
-    if (!thimsy::readFile(path, &text)) {
-        *missing = true;
-        return false;
-    }
+// The most boot reads of install.json; the installer writes three short keys.
+constexpr size_t kMaxInstallFileBytes = 64u << 10;
+
+bool parseJsonObject(const std::string& path, const std::string& text, json::Value* out, int* warnings) {
     std::string err;
     if (!json::parse(text, out, &err)) {
         fprintf(stderr, "thimsy-prop boot: %s: %s\n", path.c_str(), err.c_str());
@@ -208,6 +207,32 @@ bool loadJson(const std::string& path, json::Value* out, bool* missing, int* war
         return false;
     }
     return true;
+}
+
+// The image's own file.
+bool loadJson(const std::string& path, json::Value* out, bool* missing, int* warnings) {
+    std::string text;
+    if (!thimsy::readFile(path, &text)) {
+        *missing = true;
+        return false;
+    }
+    return parseJsonObject(path, text, out, warnings);
+}
+
+// install.json is in nano's folder on the data partition, and Nano starts only after this program
+// ends: a FIFO under its name would hold the boot for good, and a file too big for the memory would
+// end this program before it wrote any ro.* key. Either is left out with a warning; no file is normal.
+bool loadInstallJson(const std::string& path, json::Value* out, int* warnings) {
+    std::string text;
+    if (!thimsy::readRegularFile(path, &text, kMaxInstallFileBytes)) {
+        if (errno != ENOENT) {
+            const int e = errno;
+            fprintf(stderr, "thimsy-prop boot: %s: ignored: %s\n", path.c_str(), strerror(e));
+            ++*warnings;
+        }
+        return false;
+    }
+    return parseJsonObject(path, text, out, warnings);
 }
 
 // device.json: explicit "props" (ro.* only), then the Android match keys from "product" (I24),
@@ -590,9 +615,8 @@ int cmdBoot(int argc, char** argv) {
         fprintf(stderr, "thimsy-prop boot: %s: missing\n", devicePath.c_str());
         ++warnings;
     }
-    missing = false;
     doc = json::Value();
-    if (loadJson(installPath, &doc, &missing, &warnings)) {
+    if (loadInstallJson(installPath, &doc, &warnings)) {
         sources.push_back(installSource(doc, installPath));
     }  // a missing install.json is normal: an image written by another tool has none
 

@@ -476,7 +476,9 @@ refuses keys that others can write, and the card can be edited on a PC.
 
 `S01props` runs `thimsy-prop boot`, which writes `/run/thimsy/props/ro/<key>`
 from `/usr/share/thimsy/device.json`, `/storage/thimsy/install.json` and
-`/usr/share/thimsy/build.props` (B.3; the CLI is libthimsy's, G1a). The
+`/usr/share/thimsy/build.props` (B.3; the CLI is libthimsy's, G1a). An
+`install.json` that is not a regular file, is over 64 KiB or does not parse is
+left out with a warning, and the boot goes on without it. The
 device family is `ro.thimsy.family`, else the only directory under
 `/usr/share/thimsy/family/`; it is written to `/run/thimsy/family`.
 With `--defaults /usr/share/thimsy/persist-defaults.props` (thimsy-data's
