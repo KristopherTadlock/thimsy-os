@@ -1609,6 +1609,48 @@ static void test_rescue_gives_back(void) {
     CHECK(tp_menu_gate(&m) && m.want_shown, "still held, the overlay's menu is next");
 }
 
+/* The CPU menu's `show` before any frame of its own (its buffers came later than it waits for them), over
+ * the overlay's menu: that picture stays, not a gap, until the first frame replaces it. When the rescue
+ * goes away without one, and the stuck overlay was killed, the picture comes down and the game goes on. */
+static void test_rescue_shown_without_a_frame(void) {
+    tp_menu m;
+    tp_menu_plan p;
+    tp_menu_facts f = facts_plane();
+    int d, dies;
+    for (d = 0; d < 2; d++) { /* on the menu's plane, on the primary */
+        f.menu_plane = !d;
+        for (dies = 0; dies < 2; dies++) {
+            start(&m, &f, 0);
+            tp_menu_pause(&m, 1, 0);
+            tp_menu_frame(&m, 0, 0);
+            tp_menu_show(&m, 0);
+            tp_menu_plan_solo(&m, 0, &p);
+            tp_menu_committed(&m, &p, 1, 1, 0, 0);
+            tp_menu_rescue_connected(&m);
+            tp_menu_rescue_made(&m);
+            tp_menu_rescue_show(&m, 1 * MS);
+            events(&m);
+            tp_menu_plan_solo(&m, 1 * MS, &p);
+            CHECK(!p.touch && m.plane == 0 && tp_menu_gate(&m), "the overlay's picture stays, the game held");
+            if (!dies) {
+                tp_menu_rescue_frame(&m, 0);
+                tp_menu_plan_solo(&m, 2 * MS, &p);
+                CHECK(p.touch && p.idx == rescue_slot(0), "the late frame takes its place");
+                tp_menu_committed(&m, &p, 1, 1, 0, 2 * MS);
+                CHECK(strcmp(events(&m), "presented:0 release:0") == 0, "presented");
+                continue;
+            }
+            tp_menu_lost(&m);
+            tp_menu_rescue_lost(&m, 2 * MS);
+            tp_menu_plan_solo(&m, 2 * MS, &p);
+            CHECK(p.touch && p.idx == -1 && p.put_back == d, "the overlay's picture comes down");
+            tp_menu_committed(&m, &p, 1, 1, 0, 2 * MS);
+            CHECK(strcmp(events(&m), d ? "release:0 path gate:0" : "gate:0 release:0") == 0, "it goes on (%d)", d);
+            CHECK(!tp_menu_gate(&m) && !tp_menu_busy(&m), "and a new overlay can connect");
+        }
+    }
+}
+
 /* With the overlay healthy (System Settings > CPU Quick Menu): the CPU menu alone, then its link
  * closes while it is up. The overlay's pause asked meanwhile holds after. */
 static void test_rescue_alone_and_lost(void) {
@@ -1758,6 +1800,7 @@ int main(void) {
     test_raised_before_put_back();
     test_rescue_over_overlay();
     test_rescue_gives_back();
+    test_rescue_shown_without_a_frame();
     test_rescue_alone_and_lost();
     test_rescue_path_d();
     test_rescue_painted_in_place();
