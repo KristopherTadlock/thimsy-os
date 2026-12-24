@@ -9900,7 +9900,7 @@ index 6cf1e0b845d..2b15e9d26fd 100644
  ## Documentation map
  
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
-index 040ddf286f1..3171ccac4c9 100644
+index 040ddf286f1..16d016b4cb6 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
 @@ -1,6 +1,6 @@
@@ -9933,10 +9933,11 @@ index 040ddf286f1..3171ccac4c9 100644
  - `NanoMenuPS3EmuCatalog.cpp` — Daijishou platform catalog parser (emulator resolution).
  - `NanoMenuPS3Folder.cpp` — folder picker (mounts, SMB, USB) for ROM/media import.
  
-@@ -50,8 +56,10 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+@@ -50,8 +56,11 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
  ## Media library + playback
  
  - `NanoMenuMusic.cpp`, `NanoMenuMedia.cpp` — music library + generic async media scanner.
++- `NanoMediaKeys.h` — what a Bluetooth remote is told of the player, and how its buttons are taken (used by `NanoMenuMedia.cpp` and `NanoMenuInput.cpp`).
 +- `NanoM3u.h`, `NanoM3uFile.h` — a music playlist that is the player's `.m3u` file, read and changed.
  - `NanoMenuMusicCanyon.cpp` / `.h`, `NanoMenuMusicGlobe.cpp` / `.h`,
    `NanoMenuMusicGlobeScenes.h` — music visualizers.
@@ -9944,7 +9945,7 @@ index 040ddf286f1..3171ccac4c9 100644
  - `NanoMenuAudioBands.cpp` / `.h` — FFT band tap for visualizers.
  - `NanoMenuPhotos.cpp` — photo library + full-screen viewer.
  - `NanoMenuVideo.cpp` — video library UI + playback screen.
-@@ -61,12 +69,13 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+@@ -61,12 +70,13 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
  ## Audio + video engines
  
  - `NanoAudio.cpp` / `.h` — standalone audio decode (AMediaCodec worker + AAudio, FFT).
@@ -9960,7 +9961,7 @@ index 040ddf286f1..3171ccac4c9 100644
  - `NanoHls.cpp` / `.h`, `NanoIcyDemux.cpp` / `.h` — HLS fetch + raw stream demux.
  - `NanoDvbSub.cpp` / `.h`, `NanoCea608.cpp` / `.h` — subtitle/caption decoders.
  - `NanoAc3.cpp` / `.h` (over vendored `liba52`), `NanoAacDec.cpp` / `.h` — audio codecs.
-@@ -81,8 +90,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+@@ -81,8 +91,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
  ## Game runners
  
  - `LibretroRunner.cpp` / `.h`, `libretro.h` — libretro core driver.
@@ -9970,7 +9971,7 @@ index 040ddf286f1..3171ccac4c9 100644
  
  ## Content scraper
  
-@@ -93,8 +101,9 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+@@ -93,8 +102,9 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
  ## Network, shares, OTA
  
  - `NanoMenuNet.cpp` — Wi-Fi/BT status + icons.
@@ -9981,7 +9982,7 @@ index 040ddf286f1..3171ccac4c9 100644
  
  ## Settings
  
-@@ -104,7 +113,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+@@ -104,7 +114,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
  
  ## File management + setup
  
@@ -9990,7 +9991,7 @@ index 040ddf286f1..3171ccac4c9 100644
  - `NanoMenuSetupWizard.cpp` — first-boot wizard.
  
  ## Strings + i18n
-@@ -112,10 +121,10 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+@@ -112,10 +122,10 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
  - `NanoMenuStrings.cpp` / `.h` — UI string table.
  - `NanoI18n.cpp` / `.h` — runtime translation loader (per-language JSON).
  
@@ -10004,7 +10005,7 @@ index 040ddf286f1..3171ccac4c9 100644
  - `NanoBtStable.cpp` / `.h` — A2DP stability monitor.
  - `NanoBacklight.h`, `NanoSliderHud.h` — backlight + slider HUD helpers.
  
-@@ -129,8 +138,8 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+@@ -129,8 +139,8 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
  ## Build
  
  `Android.bp` defines the `gammaos-nano` binary (ThinLTO, Cortex-A55 tuning, `-O3`
