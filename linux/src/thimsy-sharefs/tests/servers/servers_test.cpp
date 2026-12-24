@@ -246,6 +246,8 @@ class Share {
                  "<Directory \"" + root() + "/no moves\">\n" + allBut("MOVE") + "</Directory>\n" +
                  "<Directory \"" + root() + "/no parts\">\n<FilesMatch \"\\.thimsy-part$\">\n" + allBut("PUT") +
                  "</FilesMatch>\n</Directory>\n" +
+                 "<Directory \"" + root() + "/stuck\">\n<FilesMatch \"\\.thimsy-part$\">\n" + allBut("PUT DELETE") +
+                 "</FilesMatch>\n</Directory>\n" +
                  "<Directory \"" + root() + "/no puts\">\n<Files \"x.sav\">\n" + allBut("PUT") +
                  "</Files>\n</Directory>\n";
             put(dir_ + "/config", c);
@@ -271,7 +273,10 @@ class Share {
                         "<IfModule mod_ctrls.c>\n  ControlsEngine off\n</IfModule>\n"
                         "<IfModule mod_lang.c>\n  UseEncoding off\n</IfModule>\n"
                         // A server that does not rename onto a file that is there.
-                        "<Directory \"" + root() + "/strict\">\n  AllowOverwrite off\n</Directory>\n";
+                        "<Directory \"" + root() + "/strict\">\n  AllowOverwrite off\n</Directory>\n"
+                        // One that lets files be written, but neither renamed nor deleted.
+                        "<Directory \"" + root() + "/keep\">\n  <Limit DELE RNFR RNTO>\n    DenyAll\n"
+                        "  </Limit>\n</Directory>\n";
         if (kind_ == Kind::OldFtp) c += "<Limit MLSD>\n  DenyAll\n</Limit>\n";
         put(dir_ + "/config", c);
     }
@@ -350,7 +355,11 @@ struct Client {
         FILE* f = tmpfile();
         if (f == nullptr) return -errno;
         const bool ok = fwrite(data.data(), 1, data.size(), f) == data.size() && fflush(f) == 0;
-        const int r = ok ? b->upload(path, fileno(f), data.size(), keepOld) : -EIO;
+        Upload u;
+        u.fd = fileno(f);
+        u.size = data.size();
+        u.keepOld = keepOld;
+        const int r = ok ? b->upload(path, u) : -EIO;
         fclose(f);
         return r;
     }
@@ -565,7 +574,7 @@ void changes(Share& s) {
 
 // How an old save is kept until the new one is whole, on WebDAV servers that allow less than all.
 void oldSaves(Share& s) {
-    for (const char* dir : {"no moves", "no parts", "no puts", "remote.php/dav"}) {
+    for (const char* dir : {"no moves", "no parts", "no puts", "stuck", "remote.php/dav"}) {
         fs::create_directories(s.root() + "/" + dir);
         put(s.root() + "/" + dir + "/x.sav", "old");
     }
@@ -581,14 +590,15 @@ void oldSaves(Share& s) {
     EXPECT_EQ(c.upload("/no moves/x.sav", "new", true), 0);
     EXPECT_EQ(get(s.root() + "/no moves/x.sav"), "new");
     EXPECT_FALSE(there(s.root() + "/no moves/.x.sav.thimsy-part"));
-    // The store beside fails and leaves something there, as on a full disk: the old one is not
-    // touched. With nothing there the name was refused: in place.
+    // The name beside is refused: in place, once nothing is there under it.
     put(s.root() + "/no parts/.x.sav.thimsy-part", "ha");
-    EXPECT_NE(c.upload("/no parts/x.sav", "new", true), 0);
-    EXPECT_EQ(get(s.root() + "/no parts/x.sav"), "old");
-    EXPECT_FALSE(there(s.root() + "/no parts/.x.sav.thimsy-part"));
     EXPECT_EQ(c.upload("/no parts/x.sav", "new", true), 0);
     EXPECT_EQ(get(s.root() + "/no parts/x.sav"), "new");
+    EXPECT_FALSE(there(s.root() + "/no parts/.x.sav.thimsy-part"));
+    // What is there cannot be taken away, as while the server has it open: the old file stays.
+    put(s.root() + "/stuck/.x.sav.thimsy-part", "ha");
+    EXPECT_EQ(c.upload("/stuck/x.sav", "new", true), -EBUSY);
+    EXPECT_EQ(get(s.root() + "/stuck/x.sav"), "old");
     // Nextcloud's address: stored in place, so what lies beside is not touched.
     Options o = s.options();
     o.path = "My share/remote.php/dav";
@@ -598,6 +608,20 @@ void oldSaves(Share& s) {
     EXPECT_EQ(cloud.upload("/x.sav", "new", true), 0);
     EXPECT_EQ(get(s.root() + "/remote.php/dav/x.sav"), "new");
     EXPECT_TRUE(there(s.root() + "/remote.php/dav/.x.sav.thimsy-part"));
+}
+
+// An FTP server on which nothing is renamed or deleted: in place, and one part at most stays.
+void nothingDeleted(Share& s) {
+    fs::create_directories(s.root() + "/keep");
+    put(s.root() + "/keep/x.sav", "old");
+    Client c(s);
+    ASSERT_EQ(c.probe(), "");
+    EXPECT_EQ(c.upload("/keep/x.sav", "new", true), 0);
+    EXPECT_EQ(get(s.root() + "/keep/x.sav"), "new");
+    fs::remove(s.root() + "/keep/.x.sav.thimsy-part");
+    EXPECT_EQ(c.upload("/keep/x.sav", "newer", true), 0);
+    EXPECT_EQ(get(s.root() + "/keep/x.sav"), "newer");
+    EXPECT_FALSE(there(s.root() + "/keep/.x.sav.thimsy-part"));
 }
 
 void bigFolder(Share& s) {
@@ -756,6 +780,7 @@ TEST(ShareServersDav, AnOldSaveIsKeptUntilTheNewOneIsWhole) { on(Kind::Dav, oldS
 ON_EVERY_FTP_SERVER(LinksShowWhatTheyPointTo, linksShow)
 ON_EVERY_FTP_SERVER(ChangesToALinkLeaveItsTarget, linksChange)
 ON_EVERY_FTP_SERVER(NoLinksNoQuestions, noLinksNoQuestions)
+ON_EVERY_FTP_SERVER(WhereNothingIsDeletedOnePartStays, nothingDeleted)
 
 TEST(ShareServersOldFtp, ListsWithList) {
     on(Kind::OldFtp, [](Share& s) {

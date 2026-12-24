@@ -66,6 +66,9 @@ int errnoForHttpStatus(long status);
 // file still whole. HTTP: servers use the same statuses for the name and for content they could not
 // write, so the caller still has to look whether something was stored. Never for a full disk.
 bool ftpRefusesName(long reply);
+// Whether the last of an FTP server's reply lines says that the disk or the quota is full: some say so
+// with the reply of a refused name (550). Known by whole phrases, as a reply names the file too.
+bool ftpSaysFull(const std::string& replies);
 bool httpMayRefuseName(long status);
 
 // Dates in listings: a month's three-letter English name (any case) as 0..11, -1 for none; and a UTC

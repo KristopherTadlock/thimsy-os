@@ -21,9 +21,9 @@
 //
 // A file that is there is not PUT over: many servers empty it first and write what comes, so when the
 // connection breaks they keep a part of the new content and nothing of the old. As on FTP the content
-// goes to partPath() and a MOVE gives it its name. Not on Nextcloud and ownCloud, which put a whole
-// file in place themselves and keep a file's older versions: a MOVE would throw the old one in their
-// trash at every save.
+// goes beside it and a MOVE gives it its name (StoreBeside.h). Not on Nextcloud, ownCloud and
+// OpenCloud, which put a whole file in place themselves and keep a file's older versions: a MOVE would
+// throw the old one in their trash at every save.
 
 #include <errno.h>
 
@@ -34,6 +34,7 @@
 #include "Backend.h"
 #include "Curl.h"
 #include "DavXml.h"
+#include "StoreBeside.h"
 #include "Url.h"
 
 namespace thimsysharefs {
@@ -58,9 +59,10 @@ bool success(const Curl::Response& r) {
     return r.code == CURLE_OK && r.status >= 200 && r.status < 300;
 }
 
-class DavBackend : public Backend {
+class DavBackend : public Backend, private StoreSteps {
  public:
-    explicit DavBackend(const Options& o) : ep_(endpointFor(o)), curl_(o) {}
+    explicit DavBackend(const Options& o)
+        : ep_(endpointFor(o)), curl_(o), keepsOldItself_(keepsVersions(serverPathOf(ep_, "/"), o.user)) {}
 
     Error probe(std::string* detail) override {
         if (!curl_.ok()) {
@@ -128,30 +130,8 @@ class DavBackend : public Backend {
         return 0;
     }
 
-    int upload(const std::string& path, int fd, uint64_t size, bool keepOld) override {
-        const std::string part = partPath(path);
-        bool stored = false;
-        if (keepOld && !keepsOldItself_) {
-            const Curl::Response p = put(part, fd, size);
-            stored = success(p);
-            if (stored) {
-                const Curl::Response m = move(part, path, false, true);
-                if (success(m) && m.status != kMultiStatus) return 0;   // 207 lists what failed
-                if (m.code != CURLE_OK) return failure(m);
-                // It renames nothing (one behind a proxy often answers 502): in place. The whole of it
-                // stays beside until that has worked.
-            } else {
-                if (p.code != CURLE_OK || !httpMayRefuseName(p.status)) return failure(p);
-                // Something there to remove: the server took the name and could not write the content
-                // (a full disk is a 405 on some), so the old file is not to be tried.
-                const Curl::Response d = simple("DELETE", urlOf(ep_, part, false), {});
-                if (d.code != CURLE_OK || success(d)) return failure(p);
-            }
-        }
-        const Curl::Response r = put(path, fd, size);
-        if (!success(r)) return failure(r);
-        if (stored) simple("DELETE", urlOf(ep_, part, false), {});
-        return 0;
+    int upload(const std::string& path, const Upload& u) override {
+        return u.keepOld && !keepsOldItself_ ? beside_.store(path, u) : put(path, u).error;
     }
 
     int makeDir(const std::string& path) override {
@@ -200,12 +180,54 @@ class DavBackend : public Backend {
         return curl_.perform(q);
     }
 
-    Curl::Response put(const std::string& path, int fd, uint64_t size) {
+    Answer put(const std::string& path, const Upload& u) override {
         Curl::Request q;
         q.url = urlOf(ep_, path, false);
-        q.uploadFd = fd;
-        q.uploadSize = size;
-        return curl_.perform(q);
+        q.uploadFd = u.fd;
+        q.uploadSize = u.size;
+        const Curl::Response r = curl_.perform(q);
+        if (success(r)) return {Step::Done, 0};
+        if (r.code != CURLE_OK) return {r.code == CURLE_SEND_ERROR ? Step::CutShort : Step::Failed, failure(r)};
+        if (r.status == 507) return {Step::NoRoom, -ENOSPC};
+        return {httpMayRefuseName(r.status) ? Step::Refused : Step::Failed, failure(r)};
+    }
+
+    // One behind a proxy often answers 502 to every MOVE.
+    Answer moveOver(const std::string& from, const std::string& to) override {
+        const Curl::Response r = move(from, to, false, true);
+        if (success(r) && r.status != kMultiStatus) return {Step::Done, 0};   // 207 lists what failed
+        return {r.code == CURLE_OK ? Step::Refused : Step::Failed, failure(r)};
+    }
+
+    Answer drop(const std::string& path) override {
+        const Curl::Response r = simple("DELETE", urlOf(ep_, path, false), {});
+        if (r.code != CURLE_OK) return {Step::Failed, failure(r)};
+        if ((success(r) && r.status != kMultiStatus) || r.status == 404 || r.status == 410) return {Step::Done, 0};
+        return {Step::Refused, failure(r)};
+    }
+
+    // By its folder's listing where the server says neither yes nor no: some refuse every request for a
+    // name that begins with a dot, there or not.
+    int look(const std::string& path, uint64_t* size) override {
+        const Curl::Response r = propfind(path, 0, false);
+        if (r.code != CURLE_OK) return failure(r);
+        if (r.status == 404 || r.status == 410) return -ENOENT;
+        std::vector<DavEntry> entries;
+        if (r.status == kMultiStatus && parseMultistatus(r.body, &entries, nullptr) && !entries.empty() &&
+            entries[0].ok) {
+            *size = entries[0].hasLength ? entries[0].length : 0;
+            return 0;
+        }
+        std::vector<Entry> all;
+        const int l = list(parentPath(path), &all);
+        if (l != 0) return l;
+        const std::string name = baseName(path);
+        for (const Entry& e : all) {
+            if (e.name != name) continue;
+            *size = e.size;
+            return 0;
+        }
+        return -ENOENT;
     }
 
     Curl::Response move(const std::string& from, const std::string& to, bool dir, bool replace) {
@@ -223,8 +245,8 @@ class DavBackend : public Backend {
 
     Endpoint ep_;
     Curl curl_;
-    // Both serve their files below /remote.php/ (dav or webdav).
-    const bool keepsOldItself_ = (serverPathOf(ep_, "/") + "/").find("/remote.php/") != std::string::npos;
+    const bool keepsOldItself_;
+    StoreBeside beside_{*this};
 };
 
 }  // namespace

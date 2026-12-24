@@ -32,6 +32,7 @@ set(_core_sources
     src/FtpList.cpp
     src/FtpLinks.cpp
     src/AttrCache.cpp
+    src/StoreBeside.cpp
     src/FsCore.cpp
 )
 add_library(thimsy_sharefs_core STATIC ${_core_sources})

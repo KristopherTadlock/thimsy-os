@@ -16,6 +16,7 @@
 
 #include "ShareTypes.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <string.h>
 #include <strings.h>
@@ -78,6 +79,20 @@ int errnoForHttpStatus(long status) {
 
 bool ftpRefusesName(long reply) {
     return reply >= 500 && reply < 600 && reply != 552;
+}
+
+bool ftpSaysFull(const std::string& replies) {
+    const size_t end = replies.find_last_not_of("\r\n");
+    if (end == std::string::npos) return false;
+    const size_t before = replies.find_last_of("\r\n", end);
+    const size_t start = before == std::string::npos ? 0 : before + 1;
+    std::string line = replies.substr(start, end + 1 - start);
+    for (char& c : line) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    for (const char* phrase : {"no space left", "not enough space", "insufficient disk space", "disk full",
+                               "disk is full", "quota exceeded", "exceeded quota", "over quota"}) {
+        if (line.find(phrase) != std::string::npos) return true;
+    }
+    return false;
 }
 
 bool httpMayRefuseName(long status) {

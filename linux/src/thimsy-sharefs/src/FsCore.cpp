@@ -16,6 +16,7 @@
 
 #include "FsCore.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -53,6 +54,20 @@ constexpr uint64_t kWaitForSize = 64ull << 20;
 
 bool within(const std::string& path, const std::string& dir) {
     return path.size() > dir.size() && path.compare(0, dir.size(), dir) == 0 && path[dir.size()] == '/';
+}
+
+// Whether a server that does not tell capitals apart could take both for one file. It may know the
+// capitals of other alphabets too, so only the ASCII of a name decides.
+bool mayBeOneFile(const std::string& a, const std::string& b) {
+    const auto plain = [](const std::string& s) {
+        std::string out;
+        for (const char ch : s) {
+            const unsigned char c = static_cast<unsigned char>(ch);
+            if (c < 0x80) out.push_back(static_cast<char>(tolower(c)));
+        }
+        return out;
+    };
+    return plain(a) == plain(b);
 }
 
 int writeAll(int fd, const char* data, size_t size, uint64_t off) {
@@ -328,6 +343,7 @@ int FsCore::open(const std::string& path, int flags, uint64_t* fh) {
         if (r != 0) return r;
         if ((flags & O_TRUNC) != 0) {
             h.dirty = true;
+            h.content = ++contents_;
         } else {
             r = download(path, e.size, UINT64_MAX, h.spool, &h.roomTo);
             if (r != 0) {
@@ -349,6 +365,7 @@ int FsCore::create(const std::string& path, uint64_t* fh) {
     if (r != 0) return r;
     h.dirty = true;   // an empty file is still sent
     h.unsent = true;
+    h.content = ++contents_;
     *fh = nextFh_++;
     handles_[*fh] = std::move(h);
     cache_.forget(path);
@@ -393,8 +410,13 @@ int FsCore::write(uint64_t fh, const char* buf, size_t size, uint64_t off) {
     Handle* h = handle(fh);
     if (h == nullptr || h->spool < 0) return -EBADF;
     const int r = spoolWrite(h->spool, buf, size, off, &h->roomTo);
-    if (r != 0) return r;
+    if (r != 0) {
+        h->lostFrom = h->broken != 0 ? std::min(h->lostFrom, off) : off;
+        h->broken = r;
+        return r;
+    }
     h->dirty = true;
+    h->content = ++contents_;
     return static_cast<int>(size);
 }
 
@@ -404,7 +426,9 @@ int FsCore::truncate(const std::string& path, uint64_t size, uint64_t fh) {
     if (h == nullptr || h->spool < 0) h = writer(path);
     if (h != nullptr && h->spool >= 0) {
         if (ftruncate(h->spool, static_cast<off_t>(size)) != 0) return -errno;
+        if (size <= h->lostFrom) h->broken = 0;   // what is missing is cut off
         h->dirty = true;
+        h->content = ++contents_;
         return 0;
     }
     Entry e;
@@ -418,7 +442,13 @@ int FsCore::truncate(const std::string& path, uint64_t size, uint64_t fh) {
     r = download(path, e.size, size, fd, &roomTo);   // no more of it than stays
     if (r == 0 && ftruncate(fd, static_cast<off_t>(size)) != 0) r = -errno;
     if (r == 0) {
-        r = backend_.upload(path, fd, size, !e.link);
+        Upload u;
+        u.fd = fd;
+        u.size = size;
+        u.keepOld = !e.link;
+        u.oldSize = e.size;
+        u.content = ++contents_;
+        r = backend_.upload(path, u);
         if (r == 0) {
             noteWritten(path, size, e.link);
         } else {
@@ -451,11 +481,20 @@ int FsCore::send(Handle& h) {
         h.dirty = false;
         return 0;
     }
+    if (h.broken != 0) {
+        cache_.forget(h.path);   // a new file: the server has none
+        return h.broken;
+    }
     struct stat sp;
     if (fstat(h.spool, &sp) != 0) return -errno;
     const uint64_t size = static_cast<uint64_t>(sp.st_size);
-    // The save there now stays whole until this one is.
-    const int r = backend_.upload(h.path, h.spool, size, !h.unsent && !h.link);
+    Upload u;
+    u.fd = h.spool;
+    u.size = size;
+    u.keepOld = !h.unsent && !h.link;   // the save there now stays whole until this one is
+    u.oldSize = h.size;
+    u.content = h.content;
+    const int r = backend_.upload(h.path, u);
     if (r != 0) {
         h.tried = true;
         cache_.forget(h.path);   // the server may have a part of it, or all
@@ -464,6 +503,7 @@ int FsCore::send(Handle& h) {
     }
     h.dirty = false;
     h.unsent = false;
+    h.size = size;
     waitedInVain_ = false;
     noteWritten(h.path, size, h.link);
     return 0;
@@ -472,7 +512,7 @@ int FsCore::send(Handle& h) {
 int FsCore::sendAtLast(Handle& h) {
     int r = send(h);
     struct stat sp;
-    if (r == 0 || waitedInVain_ || fstat(h.spool, &sp) != 0) return r;
+    if (r == 0 || h.broken != 0 || waitedInVain_ || fstat(h.spool, &sp) != 0) return r;
     if (static_cast<uint64_t>(sp.st_size) > kWaitForSize) return r;
     const int64_t until = clock_() + kLastTryMs;
     for (const int64_t ms : kLastPausesMs) {
@@ -608,11 +648,13 @@ int FsCore::rename(const std::string& from, const std::string& to, unsigned flag
     } else if (d != -ENOENT) {
         return d;
     }
-    // Only a file the server lists under that name is replaced. "Zelda.sfc" renamed to "zelda.sfc"
-    // on a server that does not tell them apart is refused as taken, by the file itself: taking away
-    // what is there would take the only one.
-    r = backend_.rename(from, to, src.dir, d == 0);
-    if (d != 0 && !noReplace && !src.dir && (r == -EEXIST || r == -EACCES || r == -EINVAL)) {
+    // A file at the new name is replaced, listed or not: the server may have it under other capitals
+    // ("ZELDA.srm" where "Zelda.srm.tmp" becomes "Zelda.srm"). But "Zelda.sfc" renamed to "zelda.sfc"
+    // on such a server is refused as taken, by the file itself, and taking away what is there would
+    // take the only one: there only what the server lists under that very name is replaced.
+    const bool itself = mayBeOneFile(from, to);
+    r = backend_.rename(from, to, src.dir, d == 0 || (!noReplace && !src.dir && !itself));
+    if (d != 0 && !noReplace && !src.dir && itself && (r == -EEXIST || r == -EACCES || r == -EINVAL)) {
         cache_.forget(to);   // one that came since the folder was listed is replaced like any other
         if (lookup(to, &dst) == 0 && !dst.dir) r = backend_.rename(from, to, false, true);
     }

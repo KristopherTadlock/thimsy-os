@@ -37,7 +37,7 @@ HAVE_LIBS := $(shell $(PKG_CONFIG) --exists libcurl fuse3 2>/dev/null && echo ye
 LIB_CFLAGS = $(shell $(PKG_CONFIG) --cflags libcurl fuse3)
 LIB_LIBS = $(shell $(PKG_CONFIG) --libs libcurl fuse3)
 
-CORE_NAMES := ShareTypes Options Url DavXml FtpList FtpLinks AttrCache FsCore
+CORE_NAMES := ShareTypes Options Url DavXml FtpList FtpLinks AttrCache StoreBeside FsCore
 NET_NAMES := Curl DavBackend FtpBackend
 APP_NAMES := main FuseGlue $(NET_NAMES)
 TESTS := $(sort $(basename $(notdir $(wildcard $(SRC)/tests/*_test.cpp))))
