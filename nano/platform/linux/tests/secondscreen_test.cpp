@@ -405,3 +405,30 @@ TEST(SecondScreen, AnUnreadableListRemovesNothing) {
     EXPECT_NE(err.find("GETRESOURCES"), std::string::npos) << err;
     EXPECT_EQ(k.fbs.size(), 4u);
 }
+
+// The Quick Menu on the second screen over a game, then the cable pulled: the menu's next frame is the
+// main screen's, and is drawn into the overlay's canvas only if the last pass left that bound.
+TEST(SecondScreen, TheOverlaysCanvasIsBoundAgainAfterAPass) {
+    ss::MainTarget t;
+    t.left(7, false);
+    EXPECT_EQ(t.back(), 7u);
+    // Every pass notes its own: the canvas made again at another size has another name.
+    t.left(12, false);
+    EXPECT_EQ(t.back(), 12u);
+}
+
+TEST(SecondScreen, APassBoundTwiceStillGivesTheMainCanvasBack) {
+    ss::MainTarget t;
+    t.left(7, false);
+    t.left(31, true);   // the second screen's own buffer, bound by the first call
+    EXPECT_EQ(t.back(), 7u);
+}
+
+// The home notes none: 0 as before, and never one from an earlier pass.
+TEST(SecondScreen, WithNoMainTargetNotedNoneIsBound) {
+    ss::MainTarget t;
+    EXPECT_EQ(t.back(), 0u);
+    t.left(7, false);
+    EXPECT_EQ(t.back(), 7u);
+    EXPECT_EQ(t.back(), 0u);
+}

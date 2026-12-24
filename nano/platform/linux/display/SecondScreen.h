@@ -156,6 +156,27 @@ int parseLeaseFd(const char* text);
 // when the list cannot be read, and with *err the first RMFB refused (the rest are still tried).
 int removeFileFbs(int fd, const thimsy::kms::IoctlFn& io, std::string* err);
 
+// The framebuffer Nano's main frames were drawing into when a pass on the second screen began, bound
+// again once that pass is out. The overlay's main frames go into its plane layer's canvas, which stays
+// bound from one frame to the next: with 0 left in its place, the first menu frame back on the main
+// screen after the second screen went away was drawn nowhere, and an older one shown.
+class MainTarget {
+ public:
+    // A pass begins with `bound` bound; `own`: one of the second screen's own (bound twice for one pass).
+    void left(uint32_t bound, bool own) {
+        if (!own) fbo_ = bound;
+    }
+    // The pass is out: what to bind again, 0 when none was noted.
+    uint32_t back() {
+        const uint32_t fbo = fbo_;
+        fbo_ = 0;
+        return fbo;
+    }
+
+ private:
+    uint32_t fbo_ = 0;
+};
+
 // The three buffers of a lit second screen (above).
 class FlipChain {
  public:
