@@ -930,6 +930,9 @@ TEST(VolumeManager, ARespawnedSessionKeepsAnAdoptedMountsOwnership) {
     // The superblock went read-only by itself: a filesystem error, whatever the mount says.
     EXPECT_EQ(ownershipOfMount("ext4", "ro,nosuid,nodev", "ro,errors=remount-ro"), Ownership::FsError);
     EXPECT_EQ(ownershipOfMount("ext4", "rw,nosuid,nodev,idmapped", "ro"), Ownership::FsError);
+    // From Linux 6.15 on ext4 leaves the superblock "rw" then and adds a word of its own.
+    EXPECT_EQ(ownershipOfMount("ext4", "rw,nosuid,nodev,idmapped", "rw,errors=remount-ro,emergency_ro"),
+              Ownership::FsError);
 
     VolumeManager m;
     m.adoptMounted("mmcblk2p1", kExtId, Ownership::NeedsDecision);
@@ -981,6 +984,8 @@ TEST(MountInfo, LinesAndSuperblockOptions) {
     // The topmost mount at a point decides.
     m.push_back(m[1]);
     m.back().superOptions = "ro";
+    EXPECT_TRUE(superblockReadOnlyAt(m, "/storage/0b1c2d3e-0000-4000-8000-00000000abcd"));
+    m.back().superOptions = "rw,errors=remount-ro,emergency_ro";
     EXPECT_TRUE(superblockReadOnlyAt(m, "/storage/0b1c2d3e-0000-4000-8000-00000000abcd"));
     EXPECT_TRUE(parseMountInfo("").empty());
 
