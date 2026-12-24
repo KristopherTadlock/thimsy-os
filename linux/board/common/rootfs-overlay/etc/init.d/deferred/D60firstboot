@@ -39,7 +39,8 @@
 # vold would offer to format the card, and Windows would offer to format the
 # partition. Each step is safe to repeat after a power cut: the state is
 # read from the GPT on every run, and an entry 6 that is still Linux reserved
-# and named games is ours and still empty, so it is formatted (again).
+# and named games is ours and not finished, so it is formatted (again),
+# unless a library on FAT or ext4 lies there (below).
 #
 # The new GUIDs reach the kernel's partition list (PARTUUID= in uevents) at
 # the next boot. Nothing needs them before: U-Boot reads entry 3's GUID for
@@ -56,8 +57,15 @@
 # formatted. That is one sfdisk write, so a power cut leaves either no entry 6
 # (adopted at the next boot) or the adopted one. When the region can't be
 # read, nothing is done until the next boot: a read error never formats.
-# Anything else there (no exFAT, or one whose format was cut) is formatted as
-# on a first boot.
+#
+# A library on FAT or ext4 is kept too: the player formatted the games drive
+# on a PC (Windows proposes FAT32 up to 32 GB). That is looked at just before
+# the format, whoever made the reserved entry 6, so it also holds for a card
+# the installer wrote, which leaves such a drive under a reserved entry: the
+# entry is only retyped. This script makes nothing but exFAT, so a FAT or
+# ext4 there is never its own unfinished work.
+# Anything else there (no filesystem thimsy-session mounts, or an exFAT whose
+# format was cut) is formatted as on a first boot.
 #
 # An entry 6 of any other type or name is the user's and is left alone, and
 # info then stays as it is.
@@ -381,6 +389,46 @@ probe_library() {
 	return 0
 }
 
+# other_library START: whether the region at sector START holds a FAT or an
+# ext2/3/4, the kinds thimsy-session mounts beside exFAT, by the fields its
+# Blkid.cpp looks at.
+#   0  yes; OTHER_FS names it.
+#   1  no.
+#   2  unknown: the region could not be read.
+other_library() {
+	OTHER_FS=
+	read_disk $(($1 * SSZ)) 4 || return 2
+	# ext: the superblock at 1024, its magic (EF53) at 56. The block group
+	# number at 90 is 0 in the first superblock only: a copy that an older,
+	# larger ext4 left in the middle of the card is no filesystem's start.
+	le 1080 2 || return 2
+	if [ "$LE_OUT" -eq 61267 ]; then
+		le 1114 2 || return 2
+		if [ "$LE_OUT" -eq 0 ]; then
+			OTHER_FS="an ext4"
+			return 0
+		fi
+	fi
+	# FAT: 55 AA, a jump, the sector size, sectors per cluster (a power of
+	# two), reserved sectors and one or two FATs. exFAT has zeros there.
+	le 510 2 || return 2
+	[ "$LE_OUT" -eq 43605 ] || return 1
+	le 0 1 || return 2
+	[ "$LE_OUT" -eq 235 ] || [ "$LE_OUT" -eq 233 ] || return 1
+	le 11 2 || return 2
+	case $LE_OUT in
+	512 | 1024 | 2048 | 4096) ;;
+	*) return 1 ;;
+	esac
+	le 13 1 || return 2
+	[ "$LE_OUT" -gt 0 ] && [ $((LE_OUT & (LE_OUT - 1))) -eq 0 ] || return 1
+	le 14 2 || return 2
+	[ "$LE_OUT" -gt 0 ] || return 1
+	le 16 1 || return 2
+	[ "$LE_OUT" -eq 1 ] || [ "$LE_OUT" -eq 2 ] || return 1
+	OTHER_FS="a FAT"
+}
+
 # Steps 0 and 1. Returns 0 when entry 6 exists afterwards, 1 on an error,
 # 2 when there is no room for it, 3 when the games start could not be read
 # (nothing created). ADOPTED=1 when an old library was taken.
@@ -695,6 +743,22 @@ format_and_retype() {
 	thimsy_warn $TAG "games partition $part ready"
 }
 
+# keep_other: entry 6 is over a FAT or ext4 (other_library): the player's
+# library. It becomes the games drive as it is, by its type alone: one sfdisk
+# write, so a power cut leaves it to be looked at again.
+keep_other() {
+	thimsy_partname "$BOOT_DISK" "$GAMES_N"
+	thimsy_warn $TAG "$OTHER_FS found at sector $GE_START: keeping it as entry $GAMES_N (basic data), not formatting"
+	"$SFDISK" --part-type "$DISK_DEV" "$GAMES_N" "$BASICDATA" >> "$LOG" 2>&1 || {
+		thimsy_warn $TAG "retyping entry $GAMES_N failed"
+		return 1
+	}
+	"$SYNC" || return 1
+	announce "$PARTNAME_OUT"
+	setup_step "The games drive is ready."
+	thimsy_warn $TAG "games partition $PARTNAME_OUT ready: the library is kept"
+}
+
 # Step 4: once games (entry 6) is Thimsy's and basic data, info (entry 5,
 # basic data and named info) is retyped Linux reserved. Anything else at
 # entry 5 is left alone.
@@ -756,7 +820,17 @@ firstboot() {
 		thimsy_log $TAG "entry $GAMES_N is not Thimsy's ($GE_TYPE, \"$GE_NAME\"): left alone"
 		return 0
 	fi
-	format_and_retype || return 1
+	other_library "$GE_START"
+	rc=$?
+	rm -f "$PROBE"
+	case $rc in
+	0) keep_other || return 1 ;;
+	1) format_and_retype || return 1 ;;
+	*)
+		thimsy_warn $TAG "could not read $BOOT_DISK at sector $GE_START: entry $GAMES_N not formatted, trying again at the next boot"
+		return 1
+		;;
+	esac
 	read_table || return 1
 	retire_info
 }

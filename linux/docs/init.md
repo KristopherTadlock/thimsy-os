@@ -741,6 +741,7 @@ The state is read from the GPT (`sfdisk --dump`) on every run:
 |---|---|
 | missing, a THIMSY exFAT at the start | step 0, then re-adoption (below), then step 4 |
 | missing | steps 0 to 4 |
+| Linux reserved, named `games`, a FAT or ext4 at the start | the player's library (below): retyped basic data, not formatted, then step 4 |
 | Linux reserved, named `games` | ours, not finished: steps 2 to 4 (formatting again is safe: nothing but a cut pack-in copy can be on it) |
 | basic data, named `games` | the owed pack-in index, if its marker is there (step 3); step 4 if entry 5 is still `info` and basic data, else done |
 | anything else | the user's: left alone, and `info` too |
@@ -814,8 +815,20 @@ leaves either no entry 6 (adopted at the next boot) or the adopted entry,
 and the filesystem was complete before the entry existed, so a basic-data
 entry still never lacks one. When `dd` or `od` fails, D60 creates nothing,
 warns (`could not read ...: trying again at the next boot`) and exits with
-an error: a read error never formats a library. Anything else at the start
-(a boot sector without its root directory, NTFS, zeros) is formatted as at
+an error: a read error never formats a library.
+
+A library on FAT or ext4, the other kinds the session mounts, is kept too:
+the player formatted the games drive on a PC, where Windows proposes FAT32
+up to 32 GB. D60 looks for one (`other_library`) just before `mkfs`, at the
+start of the Linux reserved entry 6 it made or found, and then only retypes
+the entry. So it also holds for a card the installer wrote, whose own check
+knows exFAT only and leaves such a drive under a reserved entry, and a
+power cut anywhere leads to the same look at the next boot. D60 makes
+nothing but exFAT, so what it finds there is never its own cut format. An
+ext4 superblock counts only as the first of its filesystem (block group 0).
+
+Anything else at the start (an exFAT boot sector without its root
+directory, NTFS, which the session cannot mount, zeros) is formatted as at
 a first boot, so a second-hand card still gets a fresh library. Not
 covered: a format that was cut after the root directory's entries were
 written and then re-written over (its half-made exFAT is adopted; the
