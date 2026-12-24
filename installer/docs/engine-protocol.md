@@ -80,16 +80,17 @@ the real catalog.
 ### Run logs
 
 `build`, `clean` (not `--dry-run`), `prepare`, `flash` (`--dry-run` too),
-`unlock`, `drivers --install`, `sdcard-write` (not `--dry-run`),
+`unlock`, `drivers --install` or `--replace`, `sdcard-write` (not `--dry-run`),
 `storage` (not `--dry-run`) and `preseed` write a log file of the run;
-`catalog`, `resolve`, `space`, `detect`, `drivers` without
-`--install`, `bl31` and `dev` don't.
+`catalog`, `resolve`, `space`, `detect`, `drivers` without either,
+`bl31` and `dev` don't.
 The first event of a logged run is `log_file` with its path (without
 `--json`, a `Log: <path>` line on stderr).
 
 - Folder: `--workspace DIR` → `DIR/logs`. `--job J` → the workspace's
   `logs` folder when J's parent folder is `jobs` (`J/../../logs`), otherwise
-  `J/logs`. `unlock` and `drivers --install` → the user's log folder:
+  `J/logs`. `unlock`, `drivers`, `sdcard-write`, `storage` and `preseed` →
+  the user's log folder:
   `%LOCALAPPDATA%\Thimsy Installer\logs` (Windows), `~/Library/Logs/Thimsy
   Installer` (macOS), `$XDG_STATE_HOME/thimsy-installer/logs` or
   `~/.local/state/thimsy-installer/logs` (Linux). Made if missing. `clean`,

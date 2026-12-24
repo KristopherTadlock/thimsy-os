@@ -1,8 +1,9 @@
 //! A log file for every run that builds or changes something (`build`,
-//! `clean`, `prepare`, `flash`, `unlock`, `drivers --install`, `sdcard-write`,
-//! `storage`, `preseed`): the events the app was sent, every line of the
-//! tools' output and the result, written line by line, so a run that failed or
-//! was killed can still be looked into after the app window is closed.
+//! `clean`, `prepare`, `flash`, `unlock`, `drivers --install` or `--replace`,
+//! `sdcard-write`, `storage`, `preseed`): the events the app was sent, every
+//! line of the tools' output and the result, written line by line, so a run
+//! that failed or was killed can still be looked into after the app window is
+//! closed.
 
 use crate::cli::{Command, Global};
 use crate::events::{Event, Reporter, Sink};

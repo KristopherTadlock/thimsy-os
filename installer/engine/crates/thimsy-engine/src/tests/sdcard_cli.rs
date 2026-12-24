@@ -11,10 +11,15 @@ const GIB: u64 = 1 << 30;
 const ARC_D: &str = "anbernic-rg-arc-d";
 
 fn run(g: &Global, cmd: Command) -> (i32, Vec<Value>) {
+    // A real write keeps a log and prunes old ones: not among those of
+    // whoever runs the tests.
+    let logs = tempfile::tempdir().unwrap();
+    crate::runlog::test::USER_DIR.with(|d| *d.borrow_mut() = Some(logs.path().to_path_buf()));
     let cap = Arc::new(MemorySink::default());
     let rep = Reporter::new(cap.clone());
     let mut outputs = Vec::new();
     let code = cli::run(g, cmd, &rep, &mut |v| outputs.push(v));
+    crate::runlog::test::USER_DIR.with(|d| *d.borrow_mut() = None);
     let mut lines: Vec<Value> = cap
         .0
         .lock()
