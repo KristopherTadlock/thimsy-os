@@ -925,10 +925,11 @@ class HostTests(util.TestCase):
         proc = self.build_and_run_plain("applaunch")
         for name in ("NanoPlainApp.FlycastIsOpenedByTheComponentItsGamesUse", "NanoPlainApp.OtherAppsKeepTheLauncherLookup",
                      "NanoPlainApp.TheShellCommandNamesTheComponentWithoutALookup",
+                     "NanoPlainApp.TheStartCommandStartsWhatTheLookupNames",
                      # review52: a YabaSanshiro 2 choice saved before build 52 takes FileNameEx where it is read.
                      "NanoYaba2Intent.AnOldFreeAppChoiceTakesFileNameEx", "NanoYaba2Intent.TheProAppAndOtherEmulatorsStay"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
-        self.assertRegex(proc.stdout, r"\n5 tests, 0 failed\n$")
+        self.assertRegex(proc.stdout, r"\n6 tests, 0 failed\n$")
 
     def test_launch_disk_spelling(self):
         """Item dolfix (all of test/unit/NanoLaunchDisk_test.cpp, with NanoLaunch.cpp as the patch

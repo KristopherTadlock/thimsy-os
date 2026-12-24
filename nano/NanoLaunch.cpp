@@ -355,7 +355,6 @@ bool buildLaunchIntent(const std::string& tmpl, const std::string& extraArgs,
     if (vars.fileContent.empty() && usesFileContent(tmpl, extraArgs)) return refuse(LaunchRefusal::Template);
     std::vector<TemplateToken> parts;
     if (!splitTemplate(tmpl, parts) || !splitTemplate(extraArgs, parts)) return refuse(LaunchRefusal::Template);
-    if (parts.empty() && !vars.noTemplateOk) return refuse(LaunchRefusal::Template);
     const std::string sPath = storagePath(vars.filePath), sDir = parentDir(sPath);
     const struct { const char* name; const std::string* value; } kVars[] = {
         {"{file.uri}", &vars.fileUri}, {"{file.path}", &vars.filePath}, {"{file.mime}", &vars.fileMime},
@@ -504,6 +503,10 @@ std::string plainAppActCommand(const std::string& pkg) {
     if (!comp.empty()) return "ACT=" + shellQuote(comp) + "; ";
     return "ACT=$(cmd package resolve-activity --brief -a android.intent.action.MAIN "
            "-c android.intent.category.LAUNCHER " + shellQuote(pkg) + " 2>/dev/null | tail -1); ";
+}
+
+std::string plainAppStartCommand(const std::string& pkg) {
+    return plainAppActCommand(pkg) + "case \"$ACT\" in */*) am start -n \"$ACT\" 2>/dev/null;; esac";
 }
 
 bool migrateYaba2Intent(std::string* t) {

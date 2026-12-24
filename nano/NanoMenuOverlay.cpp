@@ -3338,8 +3338,7 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
     // (otherwise a relaunch from the overlay home lands on the bottom display and the top
     // stays blank). Mirrors the Control Center's resolve-then-am-start idiom.
     // An app with an entry in nanolaunch::plainAppComponent (Flycast) is started by that component.
-    std::string cmd = nanolaunch::plainAppActCommand(pkg) +
-        "case \"$ACT\" in */*) am start -n \"$ACT\" 2>/dev/null;; esac";
+    const std::string cmd = nanolaunch::plainAppStartCommand(pkg);
     overlayLaunchCommand(pkg, cmd, false, std::string(), std::string(), DiscIndexWrite(), keys);
     return true;
 }
@@ -4017,7 +4016,6 @@ void NanoMenu::overlayLaunchGame() {
         nanolaunch::LaunchVars lv;
         lv.fileUri = nanolaunch::safContentUri(nanolaunch::diskSpelling(gameFile));
         lv.filePath = nanolaunch::appVisiblePath(gameFile);
-        lv.noTemplateOk = !nanoplat::get().emulators->startsByTemplate();
         if (!launchFileIdFor(launchIntent, launchArgs, gameFile, romName, lv.fileContent)) { mReturnPlaceRom.clear(); mReturnPlaceSys.clear(); return; }   // refused (item searchret)
         std::string direct;
         std::vector<std::string> toks;
@@ -4025,7 +4023,10 @@ void NanoMenu::overlayLaunchGame() {
         if (mupenDirectIntent(pkg, gameFile, lv.fileUri, false, direct)) {
             cmd = "am start " + direct + " 2>/dev/null";
         } else if (nanolaunch::buildLaunchIntent(launchIntent, launchArgs, lv, toks, &why)) {
-            cmd = "am start " + nanolaunch::joinShell(toks) + " --grant-read-uri-permission 2>/dev/null";
+            // Neither a template nor launch args: the app's own screen, as from the home (plainAppStartCommand).
+            // am start without a target starts nothing, after the running game was closed for it.
+            cmd = toks.empty() ? nanolaunch::plainAppStartCommand(pkg)
+                               : "am start " + nanolaunch::joinShell(toks) + " --grant-read-uri-permission 2>/dev/null";
         } else {
             showUnlaunchableMsg(romName, why);
             mReturnPlaceRom.clear(); mReturnPlaceSys.clear();   // refused: no pending place (item searchret)

@@ -6430,12 +6430,8 @@ void NanoMenu::buildGameSystemEditor(int sysIdx, Ps3Level& out) {
         add("Core (.so)", GSF_CORE, sys.coreSo.empty() ? "(none)" : sys.coreSo);
     if (sys.launchType == XLT_CUSTOM_PACKAGE)
         add("Package", GSF_PACKAGE, sys.packageName.empty() ? "(none)" : sys.packageName);
-    if (sys.launchType == XLT_CUSTOM_PACKAGE || sys.launchType == XLT_RETROARCH_INTENT) {
-        // A Custom Package has no default template where apps start by one: without it no game starts.
-        const bool needed = sys.launchType == XLT_CUSTOM_PACKAGE && nanoplat::get().emulators->startsByTemplate();
-        const char* unset = needed ? "(none)" : "(default)";
-        add("Intent Template", GSF_INTENT, sys.launchIntent.empty() ? unset : "(custom)");
-    }
+    if (sys.launchType == XLT_CUSTOM_PACKAGE || sys.launchType == XLT_RETROARCH_INTENT)
+        add("Intent Template", GSF_INTENT, sys.launchIntent.empty() ? "(default)" : "(custom)");
     add("Launch Args", GSF_ARGS, sys.launchArgs.empty() ? "(none)" : sys.launchArgs);
     add("Extensions", GSF_EXTS, sys.acceptExts.empty() ? "(none)" : sys.acceptExts);
     // Scan Folders: opens the native folder picker (raw-path browser).

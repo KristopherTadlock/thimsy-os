@@ -974,10 +974,6 @@ class Emulators {
     // The systems the platform adds (PlatformSystem): none on the firmware, whose build lists Android
     // Games itself; on Linux the PortMaster playlist while a port definition can run here.
     virtual std::vector<PlatformSystem> platformSystems() = 0;
-    // A standalone app starts by its am start template (a system's Intent Template), so one without a
-    // template cannot start. False on Linux: the emulator definitions start it, and a system may have none
-    // (PortMaster's).
-    virtual bool startsByTemplate() { return true; }
     // The platform lists the browsers itself (CU-BROWSER): Linux writes nano_browsers.txt from the
     // runnable browser definitions, so launchUrl never asks Android for the default browser and
     // takes the first listed when none is picked. False on the firmware (Android resolves it).

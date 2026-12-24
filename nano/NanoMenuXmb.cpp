@@ -3571,8 +3571,7 @@ void NanoMenu::recentRemoveAt(int idx) {
 // Tell the user why nothing launched. Kept in one place so every launch path says the same thing.
 // A tab or line break in a file name cannot be carried in the launch intent file, which
 // separates its tokens with tabs; an apostrophe not in MAME4droid's argument string, which knows no
-// escape for it; and Launch Args or an Intent Template typed in Game Systems can be malformed, or the
-// template of a Custom Package missing.
+// escape for it; and Launch Args or an Intent Template typed in Game Systems can be malformed.
 void NanoMenu::showUnlaunchableMsg(const std::string& displayName, nanolaunch::LaunchRefusal why) {
     ALOGW("NanoMenu: refusing to launch, no intent can be made (%s, reason %d)", displayName.c_str(), (int)why);
     std::string text;
@@ -4503,7 +4502,6 @@ void NanoMenu::launchXmbGame() {
             nanolaunch::LaunchVars lv;
             lv.fileUri = nanolaunch::safContentUri(nanolaunch::diskSpelling(gameFile));
             lv.filePath = nanolaunch::appVisiblePath(gameFile);
-            lv.noTemplateOk = !nanoplat::get().emulators->startsByTemplate();
             if (!launchFileIdFor(re.launchIntent, extraArgs, gameFile, re.displayName, lv.fileContent))
                 return;
             if (!mupenDirectIntent(re.launchPkg, gameFile, lv.fileUri, true, tabIntent)) {
@@ -4674,7 +4672,6 @@ void NanoMenu::launchXmbGame() {
         // provider can refuse a game whose URI spells them otherwise.
         lv.fileUri = nanolaunch::safContentUri(nanolaunch::diskSpelling(fullRomPath));
         lv.filePath = discFile.empty() ? romPath : discFile;
-        lv.noTemplateOk = !nanoplat::get().emulators->startsByTemplate();
         if (!launchFileIdFor(sys.launchIntent, sys.launchArgs, fullRomPath,
                              gameIdx < (int)sys.displayNames.size() ? sys.displayNames[gameIdx] : filename,
                              lv.fileContent))
