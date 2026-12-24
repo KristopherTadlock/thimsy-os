@@ -21,6 +21,8 @@
 // open through nanoarc, reads each page's image from it and decodes it with AImageDecoder instead
 // (NanoManual.h).
 
+#define LOG_TAG "GammaOSNano"
+
 #include "NanoMenu.h"
 #include "NanoI18n.h"          // trDyn
 #include "NanoMenuShaders.h"   // FONT_CHAR_H
@@ -32,9 +34,11 @@
 #include <android/bitmap.h>         // ANDROID_BITMAP_FORMAT_RGBA_8888
 #include <android/imagedecoder.h>   // a comic book page's image
 #include <linux/input.h>
+#include <log/log.h>
 #include <utils/SystemClock.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <thread>
 
@@ -50,7 +54,7 @@ static_assert(nanoseam::kPdfMaxDim == nanomanual::kMaxPageDim, "a PDF page and a
 // like a PDF page, at the size the view's zoom asks for (nanomanual::pageSize). False when the page
 // can't be read or decoded; the viewer then shows it as a page that can't be shown, or with *lowMemory
 // as one that more free memory would show.
-bool comicPage(nanoarc::Archive* arc, const std::string& entry, int zoom, int boxW, int boxH, int* outW,
+bool comicPage(nanoarc::Archive* arc, const std::string& entry, const nanomanual::PageView& v, int* outW,
                int* outH, std::vector<uint8_t>* out, bool* lowMemory) {
     const nanoarc::EntryData bytes =
         nanoarc::readEntry(arc, entry, nanomanual::kMaxPageBytes, nanomanual::kMaxBlockBytes);
@@ -65,9 +69,10 @@ bool comicPage(nanoarc::Archive* arc, const std::string& entry, int zoom, int bo
     const int iw = AImageDecoderHeaderInfo_getWidth(hi), ih = AImageDecoderHeaderInfo_getHeight(hi);
     if (nanomanual::pageDecodable(iw, ih)) {
         int w = 0, h = 0;
-        nanomanual::pageSize(iw, ih, zoom, boxW, boxH, &w, &h);
+        nanomanual::pageSize(iw, ih, v.zoom, v.boxW, v.boxH, &w, &h);
         AImageDecoder_setAndroidBitmapFormat(dec, ANDROID_BITMAP_FORMAT_RGBA_8888);
-        // An animated image may refuse another size: it is shown at its own, when that is not too large.
+        // An animated image may refuse another size (on Linux every GIF does): it is decoded at its own,
+        // when that is not too large, and drawn at the zoom's.
         if ((w != iw || h != ih) && AImageDecoder_setTargetSize(dec, w, h) != ANDROID_IMAGE_DECODER_SUCCESS) {
             w = iw;
             h = ih;
@@ -104,17 +109,36 @@ bool comicPage(nanoarc::Archive* arc, const std::string& entry, int zoom, int bo
 }  // namespace
 
 struct NanoMenu::PdfShared {
-    struct Req { int page, zoom, w, h; };
-    struct Res { int page, zoom, w, h; std::vector<uint8_t> px; bool lowMemory; };
+    struct Res { nanomanual::PageView view; int w = 0, h = 0; std::vector<uint8_t> px; bool lowMemory = false; };
+    std::atomic<bool> stop{false};    // the reader is closed: a long read of a comic's archive ends early
     std::mutex mu;
     std::condition_variable cv;
     bool quit = false;
     bool opened = false;
     std::string error;
     int pageCount = 0;
-    std::vector<Req> reqs;            // wanted pages, best first
-    int busyPage = -1, busyZoom = -1;  // the page being rendered
+    std::vector<nanomanual::PageView> reqs;       // wanted pages, best first
+    nanomanual::PageView busy{-1, 0, 0, 0};       // the page being rendered
     std::vector<Res> results;
+
+    // The worker's loop: draws the wanted pages of an open manual one at a time until it is closed.
+    template <class Draw>
+    void serve(int count, const Draw& draw) {
+        while (count > 0) {
+            Res out;
+            {
+                std::unique_lock<std::mutex> lk(mu);
+                cv.wait(lk, [&] { return quit || !reqs.empty(); });
+                if (quit) break;
+                out.view = busy = reqs.front();
+                reqs.erase(reqs.begin());
+            }
+            if (out.view.page >= 0 && out.view.page < count) draw(&out);
+            std::lock_guard<std::mutex> lk(mu);
+            busy.page = -1;
+            if (!quit) results.push_back(std::move(out));
+        }
+    }
 };
 
 void NanoMenu::pdfOpen(const std::string& path) {
@@ -144,7 +168,7 @@ void NanoMenu::pdfOpen(const std::string& path) {
             nanoarc::ArchivePtr arc;
             {
                 nanoarc::Index idx;
-                arc.reset(nanoarc::openArchive(path, fmt, &idx));
+                arc.reset(nanoarc::openArchive(path, fmt, &idx, &s->stop));
                 err = idx.err;
                 if (arc) pages = nanomanual::comicPages(idx.entries);
             }
@@ -157,24 +181,9 @@ void NanoMenu::pdfOpen(const std::string& path) {
                 else if (err != nanoarc::Err::None) s->error = trDyn("THIS MANUAL CAN'T BE OPENED");
                 else if (count <= 0) s->error = trDyn("THIS MANUAL HAS NO PAGES");
             }
-            while (count > 0) {
-                PdfShared::Req r;
-                {
-                    std::unique_lock<std::mutex> lk(s->mu);
-                    s->cv.wait(lk, [&] { return s->quit || !s->reqs.empty(); });
-                    if (s->quit) break;
-                    r = s->reqs.front();
-                    s->reqs.erase(s->reqs.begin());
-                    s->busyPage = r.page; s->busyZoom = r.zoom;
-                }
-                PdfShared::Res out{r.page, r.zoom, 0, 0, {}, false};
-                if (r.page >= 0 && r.page < count)
-                    comicPage(arc.get(), pages[(size_t)r.page], r.zoom, r.w, r.h, &out.w, &out.h, &out.px,
-                              &out.lowMemory);
-                std::lock_guard<std::mutex> lk(s->mu);
-                s->busyPage = s->busyZoom = -1;
-                if (!s->quit) s->results.push_back(std::move(out));
-            }
+            s->serve(count, [&](PdfShared::Res* r) {
+                comicPage(arc.get(), pages[(size_t)r->view.page], r->view, &r->w, &r->h, &r->px, &r->lowMemory);
+            });
         }).detach();
         return;
     }
@@ -194,29 +203,17 @@ void NanoMenu::pdfOpen(const std::string& path) {
                 s->error = trDyn("THIS MANUAL HAS NO PAGES");
             }
         }
-        while (doc && count > 0) {
-            PdfShared::Req r;
-            {
-                std::unique_lock<std::mutex> lk(s->mu);
-                s->cv.wait(lk, [&] { return s->quit || !s->reqs.empty(); });
-                if (s->quit) break;
-                r = s->reqs.front();
-                s->reqs.erase(s->reqs.begin());
-                s->busyPage = r.page; s->busyZoom = r.zoom;
-            }
-            PdfShared::Res out{r.page, r.zoom, 0, 0, {}, false};
-            if (r.page >= 0 && r.page < count)
-                nanoseam::pdfDocRender(doc, r.page, r.zoom, r.w, r.h, &out.w, &out.h, &out.px);
-            std::lock_guard<std::mutex> lk(s->mu);
-            s->busyPage = s->busyZoom = -1;
-            if (!s->quit) s->results.push_back(std::move(out));
-        }
+        s->serve(doc ? count : 0, [&](PdfShared::Res* r) {
+            const nanomanual::PageView& v = r->view;
+            nanoseam::pdfDocRender(doc, v.page, v.zoom, v.boxW, v.boxH, &r->w, &r->h, &r->px);
+        });
         nanoseam::pdfDocClose(doc);
     }).detach();
 }
 
 void NanoMenu::pdfClose() {
     if (mPdf) {
+        mPdf->stop.store(true, std::memory_order_relaxed);
         {
             std::lock_guard<std::mutex> lk(mPdf->mu);
             mPdf->quit = true;
@@ -238,14 +235,10 @@ void NanoMenu::pdfViewBox(float* w, float* h) const {
     *h = (float)mHeight - std::min((float)mWidth, (float)mHeight) * 0.07f;
 }
 
-const NanoMenu::PdfTex* NanoMenu::pdfCurrentTex() const {
-    const PdfTex* best = nullptr;
-    for (const auto& t : mPdfTex) {
-        if (t.page != mPdfPage) continue;
-        if (t.zoom == mPdfZoom) return &t;
-        if (t.tex && (!best || t.used > best->used)) best = &t;   // another zoom of this page until the new one is ready
-    }
-    return best;
+nanomanual::PageView NanoMenu::pdfView() const {
+    float w, h;
+    pdfViewBox(&w, &h);
+    return {mPdfPage, mPdfZoom, (int)w, (int)h};
 }
 
 void NanoMenu::renderPdf() {
@@ -267,46 +260,57 @@ void NanoMenu::renderPdf() {
         opened = mPdf->opened;
         error = mPdf->error;
     }
+    if (count > 0) mPdfPage = std::max(0, std::min(mPdfPage, count - 1));
+    const nanomanual::PageView view = pdfView();
+    int shown = nanomanual::pageToShow(mPdfTex, view);
+    if (shown >= 0) mPdfTex[(size_t)shown].used = mPdfClock;
     for (auto& r : done) {
-        PdfTex t;
-        t.page = r.page; t.zoom = r.zoom; t.w = r.w; t.h = r.h; t.used = mPdfClock; t.lowMemory = r.lowMemory;
-        if (r.px.empty()) { mPdfTex.push_back(t); continue; }   // a page that can't be drawn (tex 0): not asked again
-        glGenTextures(1, &t.tex);
-        glBindTexture(GL_TEXTURE_2D, t.tex);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, r.w, r.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, r.px.data());
+        // Room first, so that the textures are never more than kPdfMaxTextures.
+        while (mPdfTex.size() >= kPdfMaxTextures) {
+            const int victim = nanomanual::pageToDrop(mPdfTex, view);
+            if (victim < 0) break;
+            if (mPdfTex[(size_t)victim].tex) glDeleteTextures(1, &mPdfTex[(size_t)victim].tex);
+            mPdfTex.erase(mPdfTex.begin() + victim);
+        }
+        PdfTex t;   // stays at tex 0 for a page that can't be drawn: not asked again until the player turns to it
+        t.view = r.view; t.w = r.w; t.h = r.h; t.used = mPdfClock; t.lowMemory = r.lowMemory;
+        if (!r.px.empty()) {
+            glGenTextures(1, &t.tex);
+            glBindTexture(GL_TEXTURE_2D, t.tex);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            // Without the memory for it the page would be drawn black.
+            for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) {}
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, r.w, r.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, r.px.data());
+            const GLenum err = glGetError();
+            if (err != GL_NO_ERROR) {
+                ALOGE("manual: a page of %dx%d was not uploaded (0x%x)", r.w, r.h, err);
+                glDeleteTextures(1, &t.tex);
+                t.tex = 0;
+                t.lowMemory = err == GL_OUT_OF_MEMORY;
+            }
+            std::vector<uint8_t>().swap(r.px);
+        }
         mPdfTex.push_back(t);
     }
-    if (count > 0) mPdfPage = std::max(0, std::min(mPdfPage, count - 1));
-    if (const PdfTex* cur = pdfCurrentTex()) const_cast<PdfTex*>(cur)->used = mPdfClock;
-    // Keep the newest few, never the page on screen.
-    while (mPdfTex.size() > kPdfMaxTextures) {
-        auto victim = mPdfTex.end();
-        for (auto it = mPdfTex.begin(); it != mPdfTex.end(); ++it) {
-            if (it->page == mPdfPage && it->zoom == mPdfZoom) continue;
-            if (victim == mPdfTex.end() || it->used < victim->used) victim = it;
-        }
-        if (victim == mPdfTex.end()) break;
-        if (victim->tex) glDeleteTextures(1, &victim->tex);
-        mPdfTex.erase(victim);
-    }
+    shown = nanomanual::pageToShow(mPdfTex, view);
     bool waiting = !opened;
     if (count > 0) {
-        std::vector<PdfShared::Req> want;
+        std::vector<nanomanual::PageView> want;
         for (int p : {mPdfPage, mPdfPage + 1, mPdfPage - 1}) {
             if (p < 0 || p >= count) continue;
-            bool have = false;
-            for (const auto& t : mPdfTex) if (t.page == p && t.zoom == mPdfZoom) have = true;
-            if (!have) want.push_back({p, mPdfZoom, (int)boxW, (int)boxH});
+            nanomanual::PageView v = view;
+            v.page = p;
+            if (nanomanual::findPage(mPdfTex, v) < 0) want.push_back(v);
         }
         std::lock_guard<std::mutex> lk(mPdf->mu);
         mPdf->reqs.clear();
-        for (const auto& r : want)
-            if (r.page != mPdf->busyPage || r.zoom != mPdf->busyZoom) mPdf->reqs.push_back(r);
+        for (const auto& v : want)   // but the one being drawn, and those that came since `done` was taken
+            if (!nanomanual::sameView(v, mPdf->busy) && nanomanual::findPage(mPdf->results, v) < 0)
+                mPdf->reqs.push_back(v);
         if (!want.empty()) waiting = true;
         if (!mPdf->reqs.empty()) mPdf->cv.notify_one();
     }
@@ -321,26 +325,25 @@ void NanoMenu::renderPdf() {
         mTouch.tap({boxW / 3.0f, 0.0f, boxW / 3.0f, boxH}, [this]() { if (mPdfActive) pdfKey(BTN_SOUTH); });
         mTouch.tap({boxW * 2.0f / 3.0f, 0.0f, boxW / 3.0f, boxH}, [this]() { if (mPdfActive) pdfTurn(1, false); });
     }
-    const PdfTex* t = pdfCurrentTex();
-    if (t && !t->tex) {
-        error = t->lowMemory
-                ? trDyn("THIS PAGE NEEDS MORE FREE MEMORY. CLOSE GAMES AND APPS, THEN OPEN THE MANUAL AGAIN.")
-                : trDyn("THIS PAGE CAN'T BE SHOWN");
-        t = nullptr;
+    if (shown < 0) {
+        const int failed = nanomanual::findPage(mPdfTex, view);
+        if (failed >= 0)
+            error = mPdfTex[(size_t)failed].lowMemory
+                    ? trDyn("THIS PAGE NEEDS MORE FREE MEMORY. CLOSE GAMES AND APPS, THEN OPEN THE MANUAL AGAIN.")
+                    : trDyn("THIS PAGE CAN'T BE SHOWN");
     }
-    if (t) {
-        // Shown at the size it was rendered for this zoom (an older zoom is scaled to match).
-        float dw = (float)t->w, dh = (float)t->h;
-        if (t->zoom != mPdfZoom) {
-            const float ar = dw / dh;
-            if (mPdfZoom == 0) { dw = boxW; dh = dw / ar; if (dh > boxH) { dh = boxH; dw = dh * ar; } }
-            else { dw = boxW * (mPdfZoom == 1 ? 1.0f : 2.0f); dh = dw / ar; }
-        }
+    if (shown >= 0) {
+        // At the zoom's size: the picture made for it as it is, another (an older zoom's, another
+        // screen's, an animated image) scaled.
+        const PdfTex& t = mPdfTex[(size_t)shown];
+        int pw = 0, ph = 0;
+        nanomanual::pageSize(t.w, t.h, view.zoom, view.boxW, view.boxH, &pw, &ph);
+        const float dw = (float)pw, dh = (float)ph;
         mPdfPanX = std::max(0.0f, std::min(mPdfPanX, dw - boxW));
         mPdfPanY = std::max(0.0f, std::min(mPdfPanY, dh - boxH));
         const float x = dw <= boxW ? (boxW - dw) * 0.5f : -mPdfPanX;
         const float y = dh <= boxH ? (boxH - dh) * 0.5f : -mPdfPanY;
-        drawIconTex(t->tex, x, y, dw, dh, 1.0f, 1.0f, 1.0f, 1.0f);
+        drawIconTex(t.tex, x, y, dw, dh, 1.0f, 1.0f, 1.0f, 1.0f);
         mPdfShownW = dw; mPdfShownH = dh;
     } else {
         mPdfShownW = mPdfShownH = 0.0f;
@@ -384,6 +387,7 @@ void NanoMenu::pdfTurn(int dir, bool toBottom) {
     const int p = std::max(0, std::min(mPdfPage + dir, count - 1));
     if (p == mPdfPage) return;
     mPdfPage = p;
+    nanomanual::forgetFailed(&mPdfTex, p);
     mPdfPanY = toBottom ? 1e9f : 0.0f;   // clamped to the page on the next frame
     esdeSfx(4);
     mDisplayDirty = true;
@@ -435,6 +439,7 @@ bool NanoMenu::pdfKey(int code) {
             const float cx = mPdfShownW > 0.0f ? (mPdfPanX + boxW * 0.5f) / mPdfShownW : 0.5f;
             const float k = mPdfZoom == 0 ? 0.0f : (mPdfZoom == 1 ? 2.0f : 0.5f);
             mPdfZoom = (mPdfZoom + 1) % 3;
+            nanomanual::forgetFailed(&mPdfTex, mPdfPage);
             // Keep the middle of the view where it was (fit page starts at the top).
             mPdfPanX = std::max(0.0f, cx * mPdfShownW * k - boxW * 0.5f);
             mPdfPanY = std::max(0.0f, cy * mPdfShownH * k - boxH * 0.5f);

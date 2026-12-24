@@ -35,7 +35,8 @@ namespace pdf = nanolinux::pdf;
 namespace {
 
 // The stand-in. Page 2's size is refused (that page only); page 1 is drawn at the wrong size (the
-// helper is then ended). Every page is 2 x 1 points, so a 2 x 1 box draws it at 2 x 1 pixels.
+// helper is then ended). With "once" a helper ends after a page it drew. Every page is 2 x 1 points,
+// so a 2 x 1 box draws it at 2 x 1 pixels.
 const char kHelper[] = R"(#!/bin/sh
 case "$1" in
   *password*) echo "error password"; exit 0 ;;
@@ -53,7 +54,8 @@ while IFS= read -r line; do
         short) echo "ok $3 $4"; printf '\001\002\003'; exit 0 ;;
       esac
       if [ "$2" = 1 ]; then echo "ok 9 9"; continue; fi
-      echo "ok $3 $4"; printf '\001\002\003\000\004\005\006\000' ;;
+      echo "ok $3 $4"; printf '\001\002\003\000\004\005\006\000'
+      if [ "$PDF_TEST_MODE" = once ]; then exit 0; fi ;;
     quit) exit 0 ;;
     *) echo "error request" ;;
   esac
@@ -173,7 +175,7 @@ TEST_F(PdfLinuxTest, OpensRendersAndCloses) {
     nanoseam::pdfDocClose(nullptr);
 }
 
-TEST_F(PdfLinuxTest, WrongSizeEndsTheHelper) {
+TEST_F(PdfLinuxTest, WrongSizeFailsThatPageOnly) {
     int pages = 0;
     PdfErr err = PdfErr::Open;
     PdfDoc* d = open("Game.pdf", &pages, &err);
@@ -181,7 +183,29 @@ TEST_F(PdfLinuxTest, WrongSizeEndsTheHelper) {
     std::vector<uint8_t> px;
     int w = 0, h = 0;
     EXPECT_FALSE(nanoseam::pdfDocRender(d, 1, 0, 2, 1, &w, &h, &px));
-    // The document is dead: no page draws any more, and closing does not wait.
+    EXPECT_TRUE(px.empty());
+    // That helper was ended; the next page is drawn by another.
+    ASSERT_TRUE(nanoseam::pdfDocRender(d, 0, 0, 2, 1, &w, &h, &px));
+    EXPECT_EQ(px.size(), 8u);
+    nanoseam::pdfDocClose(d);
+}
+
+// The system ends the helper first when memory runs out: the manual goes on with another.
+TEST_F(PdfLinuxTest, AHelperThatEndedIsStartedAgain) {
+    setenv("PDF_TEST_MODE", "once", 1);
+    int pages = 0;
+    PdfErr err = PdfErr::Open;
+    PdfDoc* d = open("Game.pdf", &pages, &err);
+    ASSERT_TRUE(d != nullptr);
+    std::vector<uint8_t> px;
+    int w = 0, h = 0;
+    for (int i = 0; i < 3; i++) {
+        ASSERT_TRUE(nanoseam::pdfDocRender(d, 0, 0, 2, 1, &w, &h, &px)) << i;
+        EXPECT_EQ(px.size(), 8u);
+    }
+    // None to start any more: the page fails, and so does the next.
+    pdf::setHelperForTests(dir_ / "missing-helper");
+    EXPECT_FALSE(nanoseam::pdfDocRender(d, 0, 0, 2, 1, &w, &h, &px));
     EXPECT_FALSE(nanoseam::pdfDocRender(d, 0, 0, 2, 1, &w, &h, &px));
     EXPECT_TRUE(px.empty());
     nanoseam::pdfDocClose(d);

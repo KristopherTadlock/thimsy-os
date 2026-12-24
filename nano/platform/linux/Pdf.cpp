@@ -108,7 +108,8 @@ namespace pdf = nanolinux::pdf;
 struct PdfDoc {
     pid_t pid = -1;
     int fd = -1;
-    bool dead = false;      // the helper failed once: every later page fails at once
+    bool dead = false;      // the helper has ended: the next page starts another
+    bool gone = false;      // it ended by itself: its socket closed
     std::string pending;    // bytes read past the last line
     std::string path;       // for the log
 };
@@ -153,7 +154,10 @@ bool readMore(PdfDoc* d, long long deadline) {
     for (;;) {
         const ssize_t n = recv(d->fd, buf, sizeof(buf), 0);
         if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) return false;
+        if (n <= 0) {
+            d->gone = true;
+            return false;
+        }
         d->pending.append(buf, (size_t)n);
         return true;
     }
@@ -213,10 +217,10 @@ void endHelper(PdfDoc* d) {
     d->pid = -1;
 }
 
-// A reply that broke the protocol: the helper's state is unknown, so it is ended and the document
-// is dead.
+// A reply that broke the protocol: the helper's state is unknown, so it is ended. The next page
+// starts another (startHelper).
 void fail(PdfDoc* d, const char* what) {
-    ALOGW("%s: thimsy-pdf-render %s; the manual's other pages won't be drawn", d->path.c_str(), what);
+    ALOGW("%s: thimsy-pdf-render %s", d->path.c_str(), what);
     d->dead = true;
     endHelper(d);
 }
@@ -271,50 +275,69 @@ bool spawnHelper(PdfDoc* d, const std::string& path) {
     return true;
 }
 
+// Starts d's helper and waits until it has the manual open. False, with *err set and no helper left,
+// when it can't.
+bool startHelper(PdfDoc* d, int* pages, PdfErr* err) {
+    *pages = 0;
+    d->pending.clear();
+    d->dead = true;   // until it answers
+    d->gone = false;
+    if (!spawnHelper(d, d->path)) {
+        *err = PdfErr::Unsupported;
+        return false;
+    }
+    std::string line;
+    if (!readLine(d, nowMs() + pdf::kOpenTimeoutMs, &line)) {
+        ALOGW("%s: thimsy-pdf-render gave no answer", d->path.c_str());
+        endHelper(d);
+        *err = PdfErr::Open;
+        return false;
+    }
+    if (!pdf::parseOpenReply(line, pages, err)) {
+        ALOGI("%s: %s", d->path.c_str(), line.c_str());
+        endHelper(d);
+        return false;
+    }
+    d->dead = false;
+    return true;
+}
+
+// Asks for a page's size into *line, starting the helper again when the last one has ended: the system
+// ends it first when memory runs out, and a page that broke it must not take the others with it. A
+// helper found ended here had not begun on this page, so the page gets a second one; no more than that.
+bool askSize(PdfDoc* d, int page, std::string* line) {
+    for (int tries = 0; tries < 2; tries++) {
+        int pages = 0;
+        PdfErr err = PdfErr::None;
+        if (d->dead && !startHelper(d, &pages, &err)) return false;
+        if (!sendAll(d->fd, "size " + std::to_string(page) + "\n")) {
+            d->gone = true;
+        } else if (readLine(d, nowMs() + pdf::kSizeTimeoutMs, line)) {
+            return true;
+        }
+        const bool gone = d->gone;
+        fail(d, gone ? "is gone" : "gave no page size");
+        if (!gone) return false;
+    }
+    return false;
+}
+
 }  // namespace
 
 PdfDoc* pdfDocOpen(const std::string& path, int* pageCount, PdfErr* err) {
-    *pageCount = 0;
     PdfDoc* d = new PdfDoc();
     d->path = path;
-    if (!spawnHelper(d, path)) {
-        delete d;
-        *err = PdfErr::Unsupported;
-        return nullptr;
-    }
-    std::string line;
-    int pages = 0;
-    if (!readLine(d, nowMs() + pdf::kOpenTimeoutMs, &line)) {
-        ALOGW("%s: thimsy-pdf-render gave no answer", path.c_str());
-        d->dead = true;
-        endHelper(d);
-        delete d;
-        *err = PdfErr::Open;
-        return nullptr;
-    }
-    if (!pdf::parseOpenReply(line, &pages, err)) {
-        ALOGI("%s: %s", path.c_str(), line.c_str());
-        endHelper(d);
-        delete d;
-        return nullptr;
-    }
-    *pageCount = pages;
-    return d;
+    if (startHelper(d, pageCount, err)) return d;
+    delete d;
+    return nullptr;
 }
 
 bool pdfDocRender(PdfDoc* d, int page, int zoom, int boxW, int boxH, int* w, int* h, std::vector<uint8_t>* out) {
     out->clear();
     *w = *h = 0;
-    if (!d || d->dead || d->fd < 0) return false;
+    if (!d) return false;
     std::string line;
-    if (!sendAll(d->fd, "size " + std::to_string(page) + "\n")) {
-        fail(d, "is gone");
-        return false;
-    }
-    if (!readLine(d, nowMs() + pdf::kSizeTimeoutMs, &line)) {
-        fail(d, "gave no page size");
-        return false;
-    }
+    if (!askSize(d, page, &line)) return false;
     float pw = 1.0f, ph = 1.0f;
     if (!pdf::parseSizeReply(line, &pw, &ph)) {
         if (line.compare(0, 6, "error ") == 0) return false;   // this page only

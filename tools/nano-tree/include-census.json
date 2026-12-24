@@ -825,6 +825,7 @@
     "nano:NanoJson.h",
     "nano:NanoLaunchGuard.h",
     "nano:NanoM3u.h",
+    "nano:NanoManual.h",
     "nano:NanoMenuRowRules.h",
     "nano:NanoMenuSettingsTree.h",
     "nano:NanoMonitorMode.h",
@@ -1499,6 +1500,7 @@
     "nano:platform/seams/Pdf.h",
     "shim:compat/include/android/bitmap.h",
     "shim:compat/include/android/imagedecoder.h",
+    "shim:compat/include/log/log.h",
     "shim:compat/include/utils/SystemClock.h"
    ]
   },

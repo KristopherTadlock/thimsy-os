@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -130,4 +131,23 @@ TEST(ArchiveRar, OpenRefusals) {
     EXPECT_TRUE(rar::open(cut, &items, &err) == nullptr);
     EXPECT_EQ(err, Err::Corrupt);
     EXPECT_TRUE(items.empty());
+}
+
+// The manual was closed: a solid RAR is not decoded to its end for nobody.
+TEST(ArchiveRar, Stops) {
+    std::vector<rar::Item> items;
+    Err err = Err::None;
+    std::atomic<bool> stop{true};
+    EXPECT_TRUE(rar::open(fixture("comic.cbr"), &items, &err, &stop) == nullptr);
+    EXPECT_EQ(err, Err::Cancelled);
+    EXPECT_TRUE(items.empty());
+    stop = false;
+    rar::Reader* r = rar::open(fixture("comic.cbr"), &items, &err, &stop);
+    ASSERT_TRUE(r != nullptr);
+    stop = true;
+    std::vector<uint8_t> d;
+    EXPECT_EQ(rar::load(r, 2, 73, &d), Err::Cancelled);   // two pages to pass first
+    stop = false;
+    EXPECT_EQ(rar::load(r, 2, 73, &d), Err::None);
+    rar::close(r);
 }

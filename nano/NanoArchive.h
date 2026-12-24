@@ -96,8 +96,10 @@ EntryData readEntry(const std::string& archive, Format fmt, const std::string& i
 // by one thread at a time.
 struct Archive;
 // Opens the archive as fmt and lists its entries in *idx as readIndex does; nullptr, with idx->err
-// set, when it can't be opened.
-Archive* openArchive(const std::string& archive, Format fmt, Index* idx);
+// set, when it can't be opened. stop (may be null) outlives the archive: once it is true, opening it and
+// reading from it end early with Cancelled where they would take long (a 7z's solid block, a RAR).
+Archive* openArchive(const std::string& archive, Format fmt, Index* idx,
+                     const std::atomic<bool>* stop = nullptr);
 // One file entry of an open archive into memory, by the rules of readEntry above; Open for a null one.
 EntryData readEntry(Archive* a, const std::string& inner, uint64_t maxBytes, uint64_t maxBlock);
 // Closes the archive and frees what it holds (a 7z's decoded block). A null one is fine.
@@ -162,8 +164,9 @@ struct Reader;
 
 // Opens path as a RAR (4 or 5) and lists its entries, in archive order, into *items. nullptr, with
 // *err set (Open, Corrupt, Encrypted for a RAR whose headers are encrypted, TooBig for a list past
-// the reader's caps), when it can't be read.
-Reader* open(const std::string& path, std::vector<Item>* items, Err* err);
+// the reader's caps), when it can't be read. stop as openArchive's.
+Reader* open(const std::string& path, std::vector<Item>* items, Err* err,
+             const std::atomic<bool>* stop = nullptr);
 // Entry `index` of open's list into *out: never more than `size` bytes (its listed size), Corrupt
 // when it is not exactly that size, Encrypted or Method when the decoder can't read it.
 Err load(Reader* r, size_t index, uint64_t size, std::vector<uint8_t>* out);

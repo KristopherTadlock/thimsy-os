@@ -24,6 +24,7 @@
 #include <linux/magic.h>
 
 #include <algorithm>
+#include <atomic>
 #include <fstream>
 #include <functional>
 #include <sstream>
@@ -788,6 +789,23 @@ TEST_F(ArchiveTest, OpenSevenZipKeepsItsBlockBetweenReads) {
         EXPECT_EQ(d.err, Err::None);
         EXPECT_TRUE(d.data.empty());
     }
+}
+
+// A manual closed while its solid block is decoded: the work ends, and what it held is given back.
+TEST_F(ArchiveTest, OpenSevenZipStops) {
+    const std::string a = nanotest::fixture("archive/good.7z");
+    std::atomic<bool> stop{true};
+    Index idx;
+    EXPECT_EQ(nanoarc::openArchive(a, Format::SevenZip, &idx, &stop), nullptr);
+    EXPECT_EQ(idx.err, Err::Cancelled);
+    stop = false;
+    const nanoarc::ArchivePtr arc(nanoarc::openArchive(a, Format::SevenZip, &idx, &stop));
+    ASSERT_TRUE(arc);
+    stop = true;
+    const EntryData d = nanoarc::readEntry(arc.get(), "readme.txt", kMiB, kMiB);
+    EXPECT_EQ(d.err, Err::Cancelled);
+    EXPECT_TRUE(d.data.empty());
+    EXPECT_FALSE(d.lowMemory);
 }
 
 // A comic book manual's format as the viewer picks it: the content first, then the extension.
