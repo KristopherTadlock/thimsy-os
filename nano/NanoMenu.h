@@ -7296,7 +7296,6 @@ private:
     void btWizJobEnd(int job, bool ok);
     bool btWizReadBonded(const std::string& addr);   // blocks; whether addr is paired
     std::atomic<int>  mBtWizBondedGen{0};     // bumped each time mBtWizBonded is replaced
-    std::atomic<int>  mBtWizOpSeq{0};         // bumped as each busy screen opens: one backed out of must not end a later one
     float mBtWizManageRefreshT = -999.0f;     // last live-refresh time while sitting on Manage
     void btWizToggleRadioAsync(bool on);      // enable/disable the radio + settle + refresh
 

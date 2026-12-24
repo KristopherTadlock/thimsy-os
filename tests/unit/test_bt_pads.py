@@ -121,17 +121,21 @@ class Connect(Patched):
     def test_the_waits_never_hold_the_helper_lock(self):
         # The firmware's side of the net seam (CU-SYNC58-2); the wizard itself is shared.
         net = self.side(f"{control.NANO}/platform/firmware/Network.cpp")
-        self.assertIn('runCmdUnlocked("gammaos-net bt connect " + a, 50)', net)
-        self.assertIn('runCmdUnlocked("gammaos-net bt disconnect " + a, 25)', net)
+        self.assertIn('runCmdUnlocked("gammaos-net bt connect " + shellQuote(a), 50)', net)
+        self.assertIn('runCmdUnlocked("gammaos-net bt disconnect " + shellQuote(a), 25)', net)
         cpp = self.side(f"{control.NANO}/NanoMenuSettings.cpp")
-        self.assertEqual(cpp.count("if (op != mBtWizOpSeq.load())"), 6)   # scan, pair, inbound, connect, disconnect, unpair
+        # Each operation ends only its own job: scan, pair, inbound, connect, disconnect, unpair.
+        self.assertEqual(cpp.count("const int job = btWizJobBegin();"), 6)
+        self.assertEqual(cpp.count("btWizJobEnd(job, "), 6)
+        self.assertIn("if (mBtWizJob != job) return;", body(cpp, "void NanoMenu::btWizJobEnd(int job, bool ok) {"))
 
     def test_an_abandoned_scan_or_pairing_does_not_spoil_the_next(self):
         """Back during a scan, then a new one: the first must not end the second's discovery. A pairing whose
         wizard was closed ends before a new registration, which would otherwise fail without being tried."""
         scan = body(self.side(f"{control.NANO}/NanoMenuSettings.cpp"), "void NanoMenu::btWizScanAsync() {")
-        self.assertIn("mBtWizBusy && op == mBtWizOpSeq.load(); pass++", scan)
-        self.assertIn('if (op == mBtWizOpSeq.load()) (void)nanoNetBridgeCmd("bt_scan_stop", "");', scan)
+        self.assertIn("auto going = [this, job]() { return mBtWizJob == job && mBtWizBusy; };", scan)
+        self.assertIn("pass < 16 && going(); pass++", scan)
+        self.assertIn('if (scan == job) (void)nanoNetBridgeCmd("bt_scan_stop", "");', scan)
         enter = self.side(f"{control.NANO}/NanoMenuPS3Menu.cpp")
         cancel = enter.index('if (id == WS_BT_SCANNING && mBtWizPairRunning) { mBtWizAskVariant = -1; btWizPairReply("cancel"); }')
         self.assertLess(cancel, enter.index("if (id == WS_BT_SCANNING)      btWizScanAsync();"))

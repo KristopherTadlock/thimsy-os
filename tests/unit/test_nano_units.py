@@ -77,7 +77,6 @@ PROGRAMS = {
     "searchhome": ("NanoSearchHome.h", None, "test/unit/NanoSearchHome_test.cpp"),
     "wifiresult": ("NanoWifiResult.h", None, "test/unit/NanoWifiResult_test.cpp"),
     "glyphpack": ("NanoGlyphPack.h", None, "test/unit/NanoGlyphPack_test.cpp"),
-    "rowfit": ("NanoRowFit.h", None, "test/unit/NanoRowFit_test.cpp"),
     "triggerkeys": ("NanoTriggerKeys.h", None, "test/unit/NanoTriggerKeys_test.cpp"),
     "padaxes": ("NanoPadAxes.h", None, "test/unit/NanoPadAxes_test.cpp"),
     "overlaygate": ("NanoOverlayGate.h", None, "test/unit/NanoOverlayGate_test.cpp"),
@@ -1628,15 +1627,6 @@ class HostTests(util.TestCase):
         for name in ("ADisconnectedPadKeepsItsRow", "ConnectedFirstInTheOrderGiven",
                      "TwoPadsOfOneModelShowTheirAddressEnd", "AnUnnamedDeviceShowsItsAddressAndNoDeviceNoRow"):
             self.assertIn("[       OK ] NanoBtRows." + name + "\n", proc.stdout)
-
-    def test_row_fit(self):
-        """The Bluetooth device list (test 57: a device's name and type were drawn over each other): how a row
-        shares its width between the two (NanoRowFit, a header only), with the Cube's real text widths."""
-        proc = self.build_and_run("rowfit")
-        for name in ("XboxControllerAndItsTypeNoLongerOverlap", "PairedControllerKeepsItsSize",
-                     "LongNameAndLongTranslationStayApart", "ShortNameLeavesItsRoomToTheDetail",
-                     "NoRoomOrNoTextChangesNothing"):
-            self.assertIn("[       OK ] NanoRowFit." + name + "\n", proc.stdout)
 
     def test_gtest_stand_in_reports_failures(self):
         gxx = shutil.which("g++")
@@ -3330,19 +3320,21 @@ class TriggerKeysWiring(util.TestCase):
 
 
 class BtDeviceRowWiring(util.TestCase):
-    """The Bluetooth device list's three painters (Minima, DSi, XMB) fit a row's name and detail with NanoRowFit
-    (source pins on the new side of the patch; the arithmetic is host-tested in test_row_fit)."""
+    """The Bluetooth device list's three painters (Minima, DSi, XMB) lay out a row's name and type with NanoWizText
+    (test 57: they were drawn over each other; source pins on the new side of the patch, the arithmetic is
+    host-tested in NanoWizText_test)."""
 
-    def test_every_painter_fits_the_name_and_the_detail(self):
+    def test_every_painter_fits_the_name_and_the_type(self):
         src = section_new_side(util.thimsy_patch(text=True), f"{NANO}/NanoMenuPS3Menu.cpp")
-        self.assertIn('#include "NanoRowFit.h"', src)
-        self.assertIn("drawWizList(labels, listTop, true, &details);", src)
-        self.assertIn("drawGlossyList(labels, nullptr, &details);", src)
-        self.assertEqual(src.count("rowfit::fit("), 2)   # Minima and DSi
-        self.assertIn("rowfit::shrink(typeX - rowX - DS(16.0f)", src)
+        self.assertIn('#include "NanoWizText.h"', src)
+        self.assertEqual(src.count("btDeviceRows(devs)"), 3)
+        # Minima and DSi: the type beside the name only when every row has room for both.
+        self.assertEqual(src.count("const bool beside = wiztext::allBeside(meas, texts, "), 2)
+        self.assertEqual(src.count("return wiztext::fitItems(meas, texts, beside, rowSpec);"), 2)
+        # XMB: in columns on the same condition.
+        self.assertEqual(src.count("return wiztext::fitItems(meas, texts, columns, "), 1)
         # Nothing draws a detail at a place that ignores the text beside it.
         self.assertNotIn("typeX + DS(190.0f)", src)
-        self.assertNotIn('+= std::string("  ") + trDyn("(Paired)")', src)
 
 
 class GlyphAtlasWiring(util.TestCase):

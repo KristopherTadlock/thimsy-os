@@ -119,7 +119,7 @@ Android the firmware runs gammaos-net's commands as the wizard did before.
 
 ## The list, Connect and Disconnect
 
-The menu's list, its rows and its pages are shared with Android (`nano/NanoBtRows.h`, `NanoRowFit.h`).
+The menu's list, its rows and its pages are shared with Android (`nano/NanoBtRows.h`, `NanoWizText.h`).
 Linux's part is `nano/platform/linux/actions/Network.cpp`:
 
 - **The list** is every device `bluetoothctl devices Paired` names, connected or not. One whose `info`
@@ -166,8 +166,8 @@ come back. On Linux, thimsy-session's `BtSleep` module does the same: before the
 stops) `bluetoothctl power off`, bounded at 900 ms; after the wake (after Wi-Fi comes back) the agent
 powers every controller on and connects the paired, trusted input devices that are not connected, one
 at a time, at most 16 (as many as players), then the headphones or speaker that were connected when the
-device went to sleep (Android's stack brings back the last ones too), 8 s each, 40 s in all, and stops if
-the device sleeps again. A controller of the device's own that is not back yet is asked again every 2 s,
+device went to sleep (Android's stack brings back the last ones too), 8 s each, 40 s in all. With many
+pads switched off, the headphones' 8 s are kept for them. It stops if the device sleeps again. A controller of the device's own that is not back yet is asked again every 2 s,
 five times in all. The agent counts
 when `sys.thimsy.btagent.ready` is 1 and `/run/thimsy-btagent.pid` names a live `thimsy-btagent` (a
 killed agent leaves its key at 1). Without it the session runs `bluetoothctl power on` alone. With Bluetooth off nothing runs. The doze (a sleep

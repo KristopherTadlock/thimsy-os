@@ -6781,12 +6781,6 @@
     "nano:NanoRomSeed.h"
    ]
   },
-  "test/unit/NanoRowFit_test.cpp": {
-   "includes": [
-    "gtest:gtest/gtest.h",
-    "nano:NanoRowFit.h"
-   ]
-  },
   "test/unit/NanoRumbleRoute_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10846,12 +10840,6 @@
    "needs": {}
   },
   "test/unit/NanoRomSeed_test.cpp": {
-   "modules": [
-    "gammaos_nano_unit_tests"
-   ],
-   "needs": {}
-  },
-  "test/unit/NanoRowFit_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
