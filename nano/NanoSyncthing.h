@@ -109,7 +109,7 @@ struct Options {
     int  maxSendKbps = 0, maxRecvKbps = 0;
     bool limitBandwidthInLan = false;
     int  maxFolderConcurrency = 0;
-    int  minHomeDiskFreePct = 1;
+    std::string minHomeDiskFree = "1%";   // freeSpaceText
     bool urAccepted = false;           // anonymous usage reporting
 };
 

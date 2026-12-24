@@ -241,3 +241,33 @@ TEST(NanoSyncthingRules, NewFolderIdsAreNotRepeated) {
     ASSERT_EQ(11u, one.size());
     EXPECT_EQ('-', one[5]);
 }
+
+// Set in the web interface: 5 GB was shown as 5%, 0.5% as 0%, and confirming the field sent that.
+TEST(NanoSyncthingRules, FreeSpaceIsShownInTheUnitItHas) {
+    const auto shown = [](const std::string& stored) {
+        const njson::Value v = parsed(stored);
+        return freeSpaceText(&v);
+    };
+    EXPECT_EQ("1%", shown(R"({"value":1,"unit":"%"})"));
+    EXPECT_EQ("0.5%", shown(R"({"value":0.5,"unit":"%"})"));
+    EXPECT_EQ("5 GB", shown(R"({"value":5,"unit":"GB"})"));
+    EXPECT_EQ("1000000 B", shown(R"({"value":1000000,"unit":""})"));
+    EXPECT_EQ("1%", freeSpaceText(nullptr));
+}
+
+TEST(NanoSyncthingRules, FreeSpaceLeftAsItWasIsNotSent) {
+    EXPECT_EQ("", freeSpacePercent("5 GB"));
+    EXPECT_EQ("{}", sent(freeSpaceChange("5 GB", "")));
+    EXPECT_EQ("0.5", freeSpacePercent("0.5%"));
+    EXPECT_EQ("{}", sent(freeSpaceChange("0.5%", "0.5")));
+    EXPECT_EQ("{}", sent(freeSpaceChange("1%", "")));   // emptied: not 0, which would let the drive fill up
+    EXPECT_EQ("{}", sent(freeSpaceChange("1%", "x")));
+}
+
+TEST(NanoSyncthingRules, TypedFreeSpaceIsAPercentage) {
+    EXPECT_EQ(R"({"value":2,"unit":"%"})", sent(freeSpaceChange("1%", "2")));
+    EXPECT_EQ(R"({"value":0.5,"unit":"%"})", sent(freeSpaceChange("1%", "0.5")));
+    EXPECT_EQ(R"({"value":3,"unit":"%"})", sent(freeSpaceChange("5 GB", "3")));
+    EXPECT_EQ(R"({"value":100,"unit":"%"})", sent(freeSpaceChange("1%", "250")));
+    EXPECT_EQ(R"({"value":0,"unit":"%"})", sent(freeSpaceChange("1%", "0")));   // the player's own word
+}

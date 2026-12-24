@@ -293,7 +293,7 @@ bool Client::fetchSnapshot(Snapshot& out, const std::function<bool()>& wanted) {
         op.limitBandwidthInLan   = o->getBool("limitBandwidthInLan");
         op.maxFolderConcurrency  = o->getInt("maxFolderConcurrency");
         op.urAccepted            = o->getInt("urAccepted") > 0;
-        if (const njson::Value* m = o->find("minHomeDiskFree"); m && m->isObject()) op.minHomeDiskFreePct = m->getInt("value", 1);
+        op.minHomeDiskFree       = freeSpaceText(o->find("minHomeDiskFree"));
     }
     if (const njson::Value* g = cfg.find("gui"); g && g->isObject()) {
         s.gui.address = g->getString("address"); s.gui.user = g->getString("user");

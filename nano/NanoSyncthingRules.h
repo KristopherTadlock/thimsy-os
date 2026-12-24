@@ -7,6 +7,8 @@
 // Header only and plain C++, for the unit tests.
 #pragma once
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 
 #include <algorithm>
@@ -229,6 +231,32 @@ inline njson::Value withVersioning(const njson::Value* stored, const std::string
     out.set("type") = njson::Value::makeString(type);
     out.set("params") = params;
     return out;
+}
+
+// The free space the daemon leaves on its own drive ("minHomeDiskFree"), as text: "1%", "0.5%", or an
+// amount, which only the web interface sets: "5 GB". "1%", the daemon's default, when there is none.
+inline std::string freeSpaceText(const njson::Value* stored) {
+    if (stored == nullptr || !stored->isObject()) return "1%";
+    const njson::Value* value = stored->find("value");
+    const std::string unit = stored->getString("unit");
+    char number[32];
+    snprintf(number, sizeof(number), "%.10g", value != nullptr ? value->asNumber() : 0.0);
+    return number + (unit == "%" ? unit : " " + (unit.empty() ? "B" : unit));
+}
+
+// The number of a percentage, to type over; "" for an amount.
+inline std::string freeSpacePercent(const std::string& text) {
+    return !text.empty() && text.back() == '%' ? text.substr(0, text.size() - 1) : std::string();
+}
+
+// What to send when `typed` was entered over the free space shown as `was`: an empty object when it was
+// left as it was or is no number, so confirming the field never turns 5 GB into 5%.
+inline njson::Value freeSpaceChange(const std::string& was, const std::string& typed) {
+    njson::Value change = njson::Value::makeObject();
+    if (typed.empty() || typed[0] < '0' || typed[0] > '9' || typed == freeSpacePercent(was)) return change;
+    change.set("value") = njson::Value::makeNumber(std::min(strtod(typed.c_str(), nullptr), 100.0));
+    change.set("unit") = njson::Value::makeString("%");
+    return change;
 }
 
 // One edit of an ignore list that may have changed since it was shown: `was` at row `at` becomes `now`
