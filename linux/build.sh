@@ -327,10 +327,14 @@ if [ -n "$DEVICES" ]; then
     check "card: $TARGET's last finished build is from ${csha:-no commit}, HEAD is $SHA: run linux/build.sh $TARGET first"
 fi
 # Nothing says which packages of such a tree are out of date, and going on would
-# record it as made from this commit.
-if [ -z "$DEVICES" ] && [ "$fetch" = 0 ] && [ "$clean" = 0 ] && [ -d "$BUILD_DIR/$OUT_NAME/per-package" ] &&
-  [ ! -f "$BUILD_DIR/$OUT_NAME/thimsy-tree.json" ]; then
-  check "$OUT_NAME has no record of what its packages were built from (thimsy-tree.json): start over with --clean"
+# record it as made from this commit. Nor does anything say what another Buildroot
+# changed: a package it did not touch keeps its copy of an older library.
+if [ -z "$DEVICES" ] && [ "$fetch" = 0 ] && [ "$clean" = 0 ] && [ -d "$BUILD_DIR/$OUT_NAME/per-package" ]; then
+  if [ ! -f "$BUILD_DIR/$OUT_NAME/thimsy-tree.json" ]; then
+    check "$OUT_NAME has no record of what its packages were built from (thimsy-tree.json): start over with --clean"
+  elif ! grep -qF "\"buildroot\": \"$BR_VERSION\"" "$BUILD_DIR/$OUT_NAME/thimsy-tree.json"; then
+    check "$OUT_NAME was built with another Buildroot than $BR_VERSION: start over with --clean"
+  fi
 fi
 [ "$publish" = 0 ] || MAKE_TARGETS="$MAKE_TARGETS legal-info"
 
@@ -609,7 +613,7 @@ REBUILD=""
 if [ -z "$DEVICES" ] && [ "$fetch" = 0 ]; then
   step changes "tools/tree_changes.py: the packages whose patches, recipe or files of ours changed since the last build in $OUT_NAME, cleaned with what depends on them"
   if [ "$dry" = 0 ]; then
-    REBUILD="$("$PY" "$TREE/tools/tree_changes.py" --repo "$REPO" --commit "$SHA" --archives "$ARCHIVES" \
+    REBUILD="$("$PY" "$TREE/tools/tree_changes.py" --repo "$REPO" --commit "$SHA" --archives "$ARCHIVES" --buildroot "$BR_VERSION" \
       --old "$BUILD_DIR/$OUT_NAME/thimsy-tree.json" --out "$BUILD_DIR/$STATE_NAME")" ||
       die 1 "what changed since the last build could not be worked out (tools/tree_changes.py)"
     REBUILD="$(printf '%s' "$REBUILD" | tr '\n' ' ')"
@@ -755,6 +759,34 @@ docker run --rm --init --name "$CONTAINER" --platform "$PLATFORM" \
       if [ -d "$O/per-package/$q" ] || [ -n "$(built "$q")" ]; then echo "$q" >>"$again"; fi
     done
   done
+  # Those of ours the .config does not select (any more). Buildroot names no package that
+  # is off as a dependent: switched on again later, it would bring the old files it was
+  # built with, or count as built with its file in images/ gone (syncthing.erofs, below).
+  if [ -z "${THIMSY_DEVICES:-}" ]; then
+    for mk in /thimsy/package/*/*.mk /thimsy/gpl/package/*/*.mk; do
+      p="$(basename "$mk" .mk)"
+      if [ -d "$O/per-package/$p" ] &&
+        ! grep -qx "BR2_PACKAGE_$(echo "$p" | tr a-z- A-Z_)=y" "$O/.config"; then echo "$p" >>"$again"; fi
+    done
+  fi
+  # forget P: package P leaves the tree, every version of it.
+  forget() {
+    built "$1" | while read -r d; do rm -rf "$d"; done
+    rm -rf "$O/per-package/$1"
+  }
+  if [ -s "$again" ]; then
+    # A package whose recipe is gone has no make rules to ask or to clean with.
+    find "$B" /thimsy/package /thimsy/gpl/package -name "*.mk" >/tmp/recipes
+    for p in $(sort -u "$again"); do
+      if grep -qF "/${p#host-}/${p#host-}.mk" /tmp/recipes; then
+        echo "$p"
+      else
+        echo "build.sh: removing $p, which has no recipe any more" >&2
+        forget "$p"
+      fi
+    done >"$again.new"
+    mv "$again.new" "$again"
+  fi
   if [ -s "$again" ]; then
     # Each package has its own copy of the files of those it depends on
     # (BR2_PER_PACKAGE_DIRECTORIES), and the image is put together from all the
@@ -768,18 +800,15 @@ docker run --rm --init --name "$CONTAINER" --platform "$PLATFORM" \
     done
     if [ $# -gt 0 ]; then
       printf "%s\n" "$@" >>"$again"
-      echo "build.sh: building again: $*" >&2
+      echo "build.sh: cleaning: $*" >&2
       make -s -C "$B" O="$O" THIMSY_GIT_SHA="$THIMSY_GIT_SHA" THIMSY_SRC_DIR=/dl/thimsy-src \
         $(printf "%s-dirclean " "$@") >/dev/null
       # A finished folder of another version left here would count as built when the
       # tree goes back to that version, with nothing of it left in per-package/.
-      for p in "$@"; do
-        built "$p" | while read -r d; do rm -rf "$d"; done
-        rm -rf "$O/per-package/$p"
-      done
+      for p in "$@"; do forget "$p"; done
     fi
-    rm -f "$again"
   fi
+  rm -f "$again"
   if [ -z "${THIMSY_DEVICES:-}" ]; then
     cp "/build/$STATE_NAME" "$O/thimsy-tree.json.new"
     mv "$O/thimsy-tree.json.new" "$O/thimsy-tree.json"
@@ -790,6 +819,12 @@ docker run --rm --init --name "$CONTAINER" --platform "$PLATFORM" \
   # target/ is put together from the package directories at the end of "all" and never
   # emptied: a file no overlay or package has any more would stay in the image.
   if [ "$full" = 1 ] && [ -d "$O/per-package" ]; then rm -rf "$O/target"; fi
+  # images/ is not emptied either (what a package puts there comes only when it is built),
+  # and a card takes a pack that lies there. "all" makes the GPU packs every time.
+  if [ "$full" = 1 ]; then
+    rm -f "$O"/images/gpu-*.erofs
+    grep -qx "BR2_PACKAGE_SYNCTHING=y" "$O/.config" || rm -f "$O/images/syncthing.erofs"
+  fi
   # Nano configured with other credentials than this run has (OA-59): its
   # configure hook runs only once per build tree, so its stamps go, as
   # thimsy-nano-reconfigure would remove them, and it is configured and built
@@ -820,7 +855,7 @@ docker run --rm --init --name "$CONTAINER" --platform "$PLATFORM" \
       rm -rf "/images/cards/$d" /images/thimsy-linux-*"-$d.update.tar"
     done
   elif [ "$PUBLISH" = 0 ]; then
-    rm -rf /images/cards /images/legal-info /images/thimsy-linux-*.update.tar /images/thimsy-*.img*
+    rm -rf /images/cards /images/legal-info /images/thimsy-linux-*.update.tar /images/thimsy-*.img* /images/*.erofs
   fi
   cp -r --sparse=never "$O"/images/. /images/
   [ ! -d "$O/legal-info" ] || cp -r "$O/legal-info" /images/

@@ -106,13 +106,15 @@ recipes build from so that `make legal-info` saves them, and runs Buildroot
 
 A second run without `--clean` continues in the same output tree. Buildroot does
 not build a package again when only its patches, its recipe or our files in it
-changed, so `tools/tree_changes.py` names those, and `build.sh` cleans them and
-everything that depends on them first. A changed Buildroot option is only named
-in a warning, in every run until `--clean`: `<package>-dirclean` as a make target
-is not enough, as the packages that depend on it keep their copy of its files. An
-output tree without a record of what it was built from (`thimsy-tree.json`; every
-tree built before `build.sh` wrote one) is refused without `--clean`. Only a
-finished `all` leaves `thimsy-build.stamp`; without the tier's, no card is made.
+changed, so `tools/tree_changes.py` names those, and `build.sh` first cleans them
+and everything that depends on them, and any package of ours that is switched off.
+A changed Buildroot option is only named in a warning, in every run until
+`--clean`: `<package>-dirclean` as a make target is not enough, as the packages
+that depend on it keep their copy of its files. An output tree is refused without
+`--clean` when it has no record of what it was built from (`thimsy-tree.json`;
+every tree built before `build.sh` wrote one) or was built with another Buildroot
+version. Only a finished `all` leaves `thimsy-build.stamp`; without the tier's, no
+card is made.
 The container is called `thimsy-linux-build`: `docker stop thimsy-linux-build`
 ends a build whose terminal is gone.
 

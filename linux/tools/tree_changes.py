@@ -13,11 +13,14 @@ those and what depends on them; Buildroot then builds them again.
 A package's inputs: its folder in package/ or gpl/package/, its patches in
 gpl/patches/, every path of this tree its recipe names, and the build.sh
 tarballs it unpacks. A folder in package/ without a recipe (mesa3d), or one in
-gpl/patches/ alone, holds our patches for Buildroot's own package. The kernel and U-Boot are Buildroot's too, with
-our patches and device trees (their configuration files Buildroot follows itself).
+gpl/patches/ alone, holds our patches for Buildroot's own package. The kernel, U-Boot and
+BusyBox are Buildroot's too, with our patches, device trees and configuration files.
+Buildroot follows the last by file time only: one changed while a build runs is older
+than what that build makes from its copy of the tree, and would never be taken up.
 
 --archives FILE has a line NAME=DIR for each git archive tarball (its content
-is DIR at --commit) or NAME=sha256:HEX for one made another way.
+is DIR at --commit) or NAME=sha256:HEX for one made another way. --buildroot is kept
+in the record for build.sh, which does not go on in the tree of another version.
 
 Exit codes: 0 ok; 2 usage or input error. Python 3.8+, standard library only.
 """
@@ -36,11 +39,13 @@ LINUX = Path(__file__).resolve().parents[1]
 OUR_PATH = re.compile(r"\$\(BR2_EXTERNAL_THIMSY_PATH\)/([\w./+-]+)")
 # Marks the digest of a package whose recipe is Buildroot's: it is still there when our folder goes.
 BUILDROOTS = "buildroot:"
-# Where the kernel's and U-Boot's come from (configs/fragments/hw-*.fragment).
+# Where theirs come from (configs/fragments/hw-*.fragment, userland.fragment).
 UPSTREAM = {
-    "linux": ["gpl/generated/*/linux/patches", "gpl/generated/*/dts", "gpl/board/*/linux",
-              "gpl/patches/linux", "linux", "linux-extra-firmware.mk"],
-    "uboot": ["gpl/board/*/uboot", "gpl/patches/uboot"],
+    "linux": ["gpl/generated/*/linux/patches", "gpl/generated/*/linux/config", "gpl/generated/*/dts",
+              "gpl/board/*/linux", "gpl/patches/linux", "linux", "linux-extra-firmware.mk",
+              "board/*/linux.d", "generated/*/linux-firmware.fragment"],
+    "uboot": ["gpl/board/*/uboot", "gpl/patches/uboot", "board/*/uboot"],
+    "busybox": ["gpl/patches/busybox", "board/common/busybox.fragment"],
 }
 
 
@@ -116,6 +121,7 @@ def main(argv=None) -> int:
     ap.add_argument("--repo", type=Path, default=LINUX.parent, help="the repository the tarballs come from")
     ap.add_argument("--commit", default="HEAD")
     ap.add_argument("--archives", type=Path, required=True)
+    ap.add_argument("--buildroot", default="", help="the Buildroot version")
     ap.add_argument("--old", type=Path, help="what the output tree was last built from; no such file: nothing known")
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args(argv)
@@ -129,8 +135,9 @@ def main(argv=None) -> int:
         archives = dict(line.split("=", 1) for line in args.archives.read_text(encoding="utf-8").split())
         new = state(args.linux, archives, tree_id)
         old = json.loads(args.old.read_text(encoding="utf-8")) if args.old and args.old.is_file() else {}
+        old = old.get("packages", {})
         with open(str(args.out), "w", encoding="utf-8", newline="\n") as f:
-            f.write(json.dumps(new, indent=1, sort_keys=True) + "\n")
+            f.write(json.dumps({"buildroot": args.buildroot, "packages": new}, indent=1, sort_keys=True) + "\n")
     except (OSError, ValueError, subprocess.CalledProcessError) as e:
         print("tree_changes.py: %s" % e, file=sys.stderr)
         return 2

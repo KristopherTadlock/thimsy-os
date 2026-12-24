@@ -10,6 +10,7 @@ build.sh is run only with --help, --dry-run and refusals, never a build.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -601,8 +602,21 @@ class BuildSh(unittest.TestCase):
         for args in (("--clean", "thimsy_v8_0"), ("--fetch", "thimsy_v8_0")):
             with self.subTest(args=args):
                 self.assertNotIn(refused, self.build("--dry-run", *args)[1])
-        (out / "thimsy-tree.json").write_text("{}")
-        self.assertNotIn(refused, self.build("--dry-run", "thimsy_v8_0")[1])
+        # Buildroot's version moved: what it changed in its own packages is followed by nothing.
+        (out / "thimsy-tree.json").write_text('{\n "buildroot": "2026.08.1",\n "packages": {}\n}\n')
+        other = "check: would refuse: output-thimsy_v8_0 was built with another Buildroot"
+        now = self.build("--dry-run", "thimsy_v8_0")[1]
+        self.assertNotIn(refused, now)
+        self.assertIn(other, now)
+        self.assertNotIn(other, self.build("--dry-run", "--clean", "thimsy_v8_0")[1])
+        version = re.search(r'(?m)^BR_VERSION="(.*)"$', BUILD.read_text(encoding="utf-8")).group(1)
+        archives = self.dir / "archives"
+        archives.write_text("")
+        subprocess.run([sys.executable, str(LINUX / "tools/tree_changes.py"), "--linux", str(self.dir), "--archives",
+                        str(archives), "--buildroot", version, "--out", str(out / "thimsy-tree.json")], check=True)
+        now = self.build("--dry-run", "thimsy_v8_0")[1]
+        self.assertNotIn(refused, now)
+        self.assertNotIn(other, now)
 
     def test_words_that_only_set_variables_keep_the_default_targets(self):
         self.assertIn("then make BR2_JLEVEL=4 all sdk (log:", self.build("--dry-run", "thimsy_v8_0", "BR2_JLEVEL=4")[1])
