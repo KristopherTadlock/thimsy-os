@@ -1147,6 +1147,7 @@
  "Internal copies deleted": "ลบสำเนาภายในแล้ว",
  "Internal copies kept in Nano Backup": "เก็บสำเนาภายในไว้ใน Nano Backup",
  "Internal storage": "ที่เก็บข้อมูลภายใน",
+ "Internal storage failed. Changes made now are lost at restart.": "ที่เก็บข้อมูลภายในขัดข้อง การเปลี่ยนแปลงจะหายไปเมื่อรีสตาร์ท",
  "Internet Browser": "เบราว์เซอร์อินเทอร์เน็ต",
  "Internet Connection": "การเชื่อมต่ออินเทอร์เน็ต",
  "Internet Connection Settings": "การตั้งค่าการเชื่อมต่ออินเทอร์เน็ต",

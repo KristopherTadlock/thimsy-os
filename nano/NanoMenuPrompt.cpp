@@ -834,6 +834,7 @@ std::string NanoMenu::bannerText(const nanoprompt::Banner& b) {
     if (b.key == "sensor_blocked") return trDyn("The microphone or camera is blocked. Unblock it in Android mode.");
     if (b.key == "log_access") return trDyn("An app can't read the system log in Nano mode");
     if (b.key == "launch_failed") return trDyn(b.arg == "app" ? "The app did not start" : "The game did not start");
+    if (b.key == "storage_volatile") return trDyn("Internal storage failed. Changes made now are lost at restart.");
     if (b.key == "battery_low") {
         char buf[160];
         snprintf(buf, sizeof(buf), trDyn("Battery low: %d%% left"), atoi(b.arg.c_str()));
