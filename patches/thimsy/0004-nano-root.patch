@@ -43772,7 +43772,7 @@ index 108a3087460..a76ee51f8a0 100644
  
  // Read the on-demand app Information file the framework wrote for our request. The
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuStrings.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuStrings.cpp
-index dc5f79af068..e63032c767a 100644
+index dc5f79af068..795edcafa95 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuStrings.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuStrings.cpp
 @@ -8,9 +8,9 @@
@@ -43786,11 +43786,12 @@ index dc5f79af068..e63032c767a 100644
  #include <unistd.h>
  
  #include <cutils/properties.h>
-@@ -18,10 +18,13 @@
+@@ -18,10 +18,14 @@
  
  #include "NanoMenuStrings.h"
  #include "NanoI18n.h"
 +#include "NanoLocaleCode.h"
++#include "platform/seams/SystemLocale.h"
  
  namespace android {
  
@@ -43800,7 +43801,7 @@ index dc5f79af068..e63032c767a 100644
  
  // Locale metadata for the language picker.
  static const LocaleInfo kLocaleInfo[LOCALE_COUNT] = {
-@@ -41,6 +44,13 @@ static const LocaleInfo kLocaleInfo[LOCALE_COUNT] = {
+@@ -41,6 +45,13 @@ static const LocaleInfo kLocaleInfo[LOCALE_COUNT] = {
      {"ar",   "SA",   "\xD8\xA7\xD9\x84\xD8\xB9\xD8\xB1\xD8\xA8\xD9\x8A\xD8\xA9", "Arabic"},
      {"tr",   "TR",   "T\xC3\xBCrk\xC3\xA7""e", "Turkish"},
      {"pl",   "PL",   "Polski",               "Polish"},
@@ -43814,7 +43815,7 @@ index dc5f79af068..e63032c767a 100644
  };
  
  // Translation table: kStrings[StringId][NanoLocale]
-@@ -48,9 +58,9 @@ static const LocaleInfo kLocaleInfo[LOCALE_COUNT] = {
+@@ -48,9 +59,9 @@ static const LocaleInfo kLocaleInfo[LOCALE_COUNT] = {
  static const char* const kStrings[STR_COUNT][LOCALE_COUNT] = {
  
  // STR_APP_TITLE
@@ -43827,7 +43828,7 @@ index dc5f79af068..e63032c767a 100644
  
  // STR_APP_VERSION
  {"v0.1 - Proof of Concept", "v0.1 - Prueba de concepto", "v0.1 - Preuve de concept",
-@@ -358,7 +368,7 @@ static const char* const kStrings[STR_COUNT][LOCALE_COUNT] = {
+@@ -358,7 +369,7 @@ static const char* const kStrings[STR_COUNT][LOCALE_COUNT] = {
  // use English as the primary and provide translations for the major
  // languages. The fallback mechanism in tr() handles missing entries.
  
@@ -43836,7 +43837,7 @@ index dc5f79af068..e63032c767a 100644
  
  // STR_WIFI_TITLE
  {"Wi-Fi", "Wi-Fi", "Wi-Fi", "WLAN", "Wi-Fi", "Wi-Fi", "Wi-Fi", "Wi-Fi",
-@@ -440,15 +450,15 @@ EN_ONLY("A: Select | B: Back | L/R: Adjust"),
+@@ -440,15 +451,15 @@ EN_ONLY("A: Select | B: Back | L/R: Adjust"),
  
  // Setup wizard strings
  // STR_SETUP_WELCOME_TITLE
@@ -43861,7 +43862,7 @@ index dc5f79af068..e63032c767a 100644
  
  // STR_SETUP_WELCOME_SUB
  {"Let's get your device set up", "Configuremos tu dispositivo",
-@@ -521,7 +531,7 @@ EN_ONLY("Scanning for Bluetooth devices..."),
+@@ -521,7 +532,7 @@ EN_ONLY("Scanning for Bluetooth devices..."),
  // STR_SETUP_TZ_FOOTER
  EN_ONLY("A: Select timezone | Start: Next | B: Back"),
  // STR_SETUP_INSTALL_TITLE
@@ -43870,7 +43871,7 @@ index dc5f79af068..e63032c767a 100644
  // STR_SETUP_INSTALL_DONE
  EN_ONLY("Configuration Complete"),
  // STR_SETUP_INSTALL_WAIT
-@@ -573,7 +583,8 @@ EN_ONLY("A: Select | D-Pad: Navigate"),
+@@ -573,7 +584,8 @@ EN_ONLY("A: Select | D-Pad: Navigate"),
  const char* tr(StringId id) {
      if (id < 0 || id >= STR_COUNT) return "";
      const char* s = kStrings[id][sCurrentLocale];
@@ -43880,7 +43881,7 @@ index dc5f79af068..e63032c767a 100644
      return s ? s : "";
  }
  
-@@ -601,57 +612,51 @@ const LocaleInfo& nanoGetLocaleInfo(NanoLocale locale) {
+@@ -601,57 +613,53 @@ const LocaleInfo& nanoGetLocaleInfo(NanoLocale locale) {
  void nanoInitLocaleFromSystem() {
      char locale[PROPERTY_VALUE_MAX] = {};
      property_get("persist.sys.locale", locale, "en-US");
@@ -43951,6 +43952,7 @@ index dc5f79af068..e63032c767a 100644
 +    if (nanolocale::namesChoice(stored, i18nResCode(sCurrentLocale))) {
 +        sLocaleSeen = stored;
 +        ALOGI("NanoMenu: system locale stays %s", stored);
++        nanoseam::syslocale::languagePicked(stored);
 +        return true;
 +    }
      const LocaleInfo& info = kLocaleInfo[sCurrentLocale];
@@ -43965,12 +43967,13 @@ index dc5f79af068..e63032c767a 100644
 +    }
 +    sLocaleSeen = locale;
      ALOGI("NanoMenu: applied system locale %s", locale);
++    nanoseam::syslocale::languagePicked(locale);
 +    return true;
  }
  
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuStrings.h b/frameworks/base/cmds/gammaos-nano/NanoMenuStrings.h
-index 4bc5ce51a52..b357643b20e 100644
+index 4bc5ce51a52..675730acd6a 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuStrings.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuStrings.h
 @@ -13,7 +13,7 @@ namespace android {
@@ -44014,7 +44017,7 @@ index 4bc5ce51a52..b357643b20e 100644
      LOCALE_COUNT
  };
  
-@@ -154,8 +161,13 @@ const LocaleInfo& nanoGetLocaleInfo(NanoLocale locale);
+@@ -154,8 +161,14 @@ const LocaleInfo& nanoGetLocaleInfo(NanoLocale locale);
  // Initialize locale from system property (persist.sys.locale)
  void nanoInitLocaleFromSystem();
  
@@ -44025,7 +44028,8 @@ index 4bc5ce51a52..b357643b20e 100644
 +bool nanoFollowSystemLocale();
 +
 +// Store the current locale as the system's (persist.sys.locale). One that already names this language
-+// stays as it is, its region included. False when it could not be stored.
++// stays as it is, its region included. Android's own list of languages follows in the background
++// (platform/seams/SystemLocale.h). False when the locale could not be stored.
 +bool nanoApplyLocaleToSystem();
  
  } // namespace android

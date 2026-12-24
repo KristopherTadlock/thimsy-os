@@ -6381,10 +6381,10 @@ index 00000000000..ab4b912037c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Power.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Power.cpp
 new file mode 100644
-index 00000000000..c81a1c88e79
+index 00000000000..1bade9600ef
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Power.cpp
-@@ -0,0 +1,392 @@
+@@ -0,0 +1,395 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6443,6 +6443,7 @@ index 00000000000..c81a1c88e79
 +#include "NanoMenu.h"   // nanoThreadNormalPriority
 +#include "NanoPlatform.h"
 +#include "Power.h"
++#include "platform/firmware/SystemLocale.h"
 +
 +namespace android {
 +
@@ -6718,6 +6719,8 @@ index 00000000000..c81a1c88e79
 +            const int st = nanoappctl::call(nanoappctl::kTerminate, pkg, nanoappctl::closeTimeoutMs(pkg, 1500));
 +            ALOGI("NanoMenu: closed %s before the power action: %s", pkg, nanoappctl::statusName(st));
 +        }
++        // A language picked a moment ago: the apps take it from the list at the next start.
++        if (!nanofirmware::finishLanguageList(3000)) ALOGW("NanoMenu: Android's languages were not brought in line");
 +    }
 +
 +    void powerAction(const char* action) override {
@@ -7737,6 +7740,170 @@ index 00000000000..0904111ffe9
 +namespace nanofirmware {
 +
 +std::unique_ptr<nanoplat::SystemActions> createSystemActions();
++
++}  // namespace nanofirmware
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/SystemLocale.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/SystemLocale.cpp
+new file mode 100644
+index 00000000000..c328b5abf98
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/SystemLocale.cpp
+@@ -0,0 +1,126 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware's SystemLocale (platform/seams/SystemLocale.h): Settings.System system_locales through the
++// `settings` tool, on one worker thread.
++
++#define LOG_TAG "GammaOSNano"
++
++#include "platform/seams/SystemLocale.h"
++
++#include <chrono>
++#include <condition_variable>
++#include <cstdio>
++#include <cstdlib>
++#include <mutex>
++#include <string>
++#include <thread>
++
++#include <cutils/properties.h>
++#include <log/log.h>
++
++#include "NanoLaunch.h"   // shellQuote
++#include "NanoLocaleCode.h"
++#include "NanoThreadPriority.h"
++#include "platform/firmware/SystemLocale.h"
++
++namespace {
++
++struct Work {
++    std::mutex lock;
++    std::condition_variable ended;
++    std::string wanted;     // the latest pick, until the worker takes it
++    bool running = false;
++};
++
++// Never destroyed: the worker may still run while the process ends.
++Work& work() {
++    static Work* w = new Work;
++    return *w;
++}
++
++bool androidUp() {
++    return property_get_bool("sys.boot_completed", false);
++}
++
++// Android's list; empty when it was never set. False when it could not be read.
++bool readList(std::string* list) {
++    FILE* f = popen("settings get system system_locales 2>/dev/null", "r");
++    if (!f) return false;
++    std::string out;
++    char buf[256];
++    while (fgets(buf, sizeof(buf), f)) out += buf;
++    if (pclose(f) != 0) return false;
++    out.erase(out.find_last_not_of(" \r\n") + 1);
++    *list = out == "null" ? std::string() : out;
++    return true;
++}
++
++void bringInLine(const std::string& locale) {
++    std::string list;
++    if (!readList(&list)) {
++        ALOGW("NanoMenu: Android's languages could not be read; its apps may not follow %s", locale.c_str());
++        return;
++    }
++    const std::string want = android::nanolocale::localeListFor(list, locale);
++    if (want == list) {
++        ALOGI("NanoMenu: Android's languages stay [%s]", list.c_str());
++        return;
++    }
++    const std::string cmd = "settings put system system_locales " + nanolaunch::shellQuote(want) + " 2>/dev/null";
++    if (system(cmd.c_str()) != 0) {
++        ALOGW("NanoMenu: Android's languages were not stored; its apps stay with [%s]", list.c_str());
++        return;
++    }
++    ALOGI("NanoMenu: Android's languages are [%s], were [%s]", want.c_str(), list.c_str());
++}
++
++void run() {
++    android::nanoThreadNormalPriority();
++    // The setup wizard and the home are there before Android's settings are (3 minutes at most, then a try).
++    for (int i = 0; i < 360 && !androidUp(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(500));
++    Work& w = work();
++    std::unique_lock<std::mutex> l(w.lock);
++    while (!w.wanted.empty()) {
++        std::string locale;
++        locale.swap(w.wanted);
++        l.unlock();
++        bringInLine(locale);
++        l.lock();
++    }
++    w.running = false;
++    w.ended.notify_all();
++}
++
++}  // namespace
++
++void nanoseam::syslocale::languagePicked(const std::string& locale) {
++    if (locale.empty()) return;
++    Work& w = work();
++    std::lock_guard<std::mutex> l(w.lock);
++    w.wanted = locale;
++    if (w.running) return;   // the worker takes it before it ends
++    w.running = true;
++    std::thread(run).detach();
++}
++
++bool nanofirmware::finishLanguageList(int maxMs) {
++    Work& w = work();
++    std::unique_lock<std::mutex> l(w.lock);
++    if (!w.running) return true;
++    if (!androidUp()) return false;
++    return w.ended.wait_for(l, std::chrono::milliseconds(maxMs), [&w] { return !w.running; });
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/SystemLocale.h b/frameworks/base/cmds/gammaos-nano/platform/firmware/SystemLocale.h
+new file mode 100644
+index 00000000000..d022da4f66e
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/SystemLocale.h
+@@ -0,0 +1,26 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware's SystemLocale (platform/seams/SystemLocale.h): what the power action waits for.
++#pragma once
++
++namespace nanofirmware {
++
++// Waits until the last picked language is in Android's list, at most `maxMs`. False when it is not there
++// yet; at once when Android is not up, as nothing can be written then.
++bool finishLanguageList(int maxMs);
 +
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/TouchViz.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/TouchViz.cpp
@@ -11713,6 +11880,54 @@ index 00000000000..bbc2e72e636
 +std::string serviceProblem();
 +
 +}  // namespace syncthingpaths
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/SystemLocale.h b/frameworks/base/cmds/gammaos-nano/platform/seams/SystemLocale.h
+new file mode 100644
+index 00000000000..791cccac431
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/SystemLocale.h
+@@ -0,0 +1,42 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// SystemLocale: the platform's own list of languages after a pick of System Language
++// (nanoApplyLocaleToSystem: the settings row and the setup wizard). persist.sys.locale, which Nano has
++// stored by then, is what Nano reads; the platform's programs may read something else.
++//
++//   firmware  Android's apps get Settings.System system_locales at the start, and persist.sys.locale only
++//             while that is empty. It is empty on a new device; Android writes it with the first change of the
++//             language in its own Settings, or of the font size anywhere (Nano's row too). From then on
++//             persist.sys.locale alone does not reach the apps, so the picked language is put first in the
++//             list (nanolocale::localeListFor). An empty list stays empty. The apps follow after a restart,
++//             as they do with persist.sys.locale.
++//   linux     nothing: a game's language comes from persist.sys.locale (platform/linux/Launcher.cpp).
++//   host      recorded (platform/host/FakeSys.h).
++//
++// The render thread; does not block (the firmware's `settings` runs on a worker; the latest pick counts).
++#pragma once
++
++#include <string>
++
++namespace nanoseam {
++namespace syslocale {
++
++// `locale` is the system's locale now ("de-DE", "en-GB"). A failure is logged and changes nothing else.
++void languagePicked(const std::string& locale);
++
++}  // namespace syslocale
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/TouchViz.h b/frameworks/base/cmds/gammaos-nano/platform/seams/TouchViz.h
 new file mode 100644

@@ -18179,10 +18179,10 @@ index 00000000000..fa57938f948
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoLocaleCode.h b/frameworks/base/cmds/gammaos-nano/NanoLocaleCode.h
 new file mode 100644
-index 00000000000..045c5c9965e
+index 00000000000..b9b023bf0e3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoLocaleCode.h
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,115 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -18259,6 +18259,29 @@ index 00000000000..045c5c9965e
 +    if (i18nCodeForLocale(stored) != code) return false;
 +    const std::vector<std::string> tags = subtags(stored);
 +    return code != "en" || (!tags.empty() && tags[0] == "en");
++}
++
++// Android's list of languages (Settings.System system_locales: "en-GB,fr-FR"; the first one Android has is
++// the apps') once `picked` was chosen as System Language. A list that starts with that language stays, its
++// region included. Else the player's own entry for it moves to the front, or `picked` is put there when
++// there is none; the others keep their order. An empty list stays empty: Android then takes persist.sys.locale.
++inline std::string localeListFor(const std::string& list, const std::string& picked) {
++    std::vector<std::string> tags(1);
++    for (char c : list) {
++        if (c == ',') tags.emplace_back();
++        else tags.back() += c;
++    }
++    tags.erase(std::remove(tags.begin(), tags.end(), std::string()), tags.end());
++    if (tags.empty() || picked.empty()) return list;
++    const std::string code = i18nCodeForLocale(picked);
++    const auto own = std::find_if(tags.begin(), tags.end(),
++                                  [&code](const std::string& tag) { return namesChoice(tag, code); });
++    if (own == tags.begin()) return list;
++    if (own == tags.end()) tags.insert(tags.begin(), picked);
++    else std::rotate(tags.begin(), own, own + 1);
++    std::string out;
++    for (const std::string& tag : tags) out += (out.empty() ? "" : ",") + tag;
++    return out;
 +}
 +
 +// The locale as an ES-DE theme names its languages ("en_GB", "zh_TW"). ES-DE has two Chinese ones, told

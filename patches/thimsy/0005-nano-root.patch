@@ -10602,10 +10602,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..4f55b3f4cf3
+index 00000000000..c8a34961a74
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1196 @@
+@@ -0,0 +1,1197 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10929,7 +10929,8 @@ index 00000000000..4f55b3f4cf3
 +    // prepareShutdown, before powerAction and only where powerActionClosesGame is false: closes an app that
 +    // writes the end of a save only as it ends, and waits for it (a few seconds at most, on the caller's
 +    // thread, as the wait for RetroArch's save does). The firmware: Flycast, through thimsy_app_control's
-+    // terminate (ThimsyCleanClose). Elsewhere nothing.
++    // terminate (ThimsyCleanClose), and a language list still being written (platform/firmware/SystemLocale.h).
++    // Elsewhere nothing.
 +    virtual void closeBeforePowerAction() {}
 +
 +    // The chargers, as NanoMenuMtp.cpp reads them (W37-storage). Small sysfs reads: any thread, no
