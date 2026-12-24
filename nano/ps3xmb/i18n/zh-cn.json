@@ -1136,7 +1136,7 @@
  "Restore Default Settings": "恢复默认设置",
  "Restore Thimsy System": "恢复Thimsy系统",
  "Restore PS3\" System": "恢复PS3系统",
- "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "清除此系统上存储的设置和数据，然后重新启动。\n\n这包括 Wi-Fi 网络、已配对的蓝牙设备、密码、模拟器设置、PortMaster 移植游戏及其存档，以及内部存储中的存档和文件。游戏分区或存储卡上的游戏及其旁边的存档会保留。\n您要继续吗？",
+ "Erases the settings and data stored on this system, then restarts it.\n\nThis includes Wi-Fi networks, paired Bluetooth devices, passwords, emulator settings, the saves of PPSSPP, Flycast, YabaSanshiro 2, ScummVM and Mupen64Plus, PortMaster ports with their saves, and the saves and files in internal storage. Games on the games drive or a card, and the saves beside them, are kept.\nDo you want to continue?": "清除此系统上存储的设置和数据，然后重新启动。\n\n这包括 Wi-Fi 网络、已配对的蓝牙设备、密码、模拟器设置、PPSSPP、Flycast、YabaSanshiro 2、ScummVM 和 Mupen64Plus 的存档、PortMaster 移植游戏及其存档，以及内部存储中的存档和文件。游戏分区或存储卡上的游戏及其旁边的存档会保留。\n您要继续吗？",
  "Restores the system software to its default settings.\n\nAll system settings will be restored to their default values.\nDo you want to continue?": "将系统软件恢复为默认设置。\n\n所有系统设置将恢复为默认值。\n您要继续吗？",
  "Resume": "继续",
  "Resume Audio Player": "恢复音频播放器",

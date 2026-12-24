@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -290,6 +291,31 @@ class TestFactoryReset(WorldCase):
         self.assertIn("wifi", self.w.read("storage/.config/thimsy/persist.props"))
 
 
+class TestRestoreDefaultsNamesTheSavesItErases(unittest.TestCase):
+    """The confirm says that saves beside games are kept. A standalone emulator that keeps its saves in its own
+    folder on the data partition loses them with it, so the confirm names it."""
+
+    # Saves on the games drive: beside the game (_SaveLocation 0), and in emulator_config/joey64.
+    ON_THE_GAMES_DRIVE = {"seedlessds", "joey64"}
+
+    def test_each_is_named(self) -> None:
+        header = (LINUX.parent / "nano/NanoMenuSysRules.h").read_text(encoding="utf-8")
+        body = header[header.index("inline const char* restoreDefaultsText("):]
+        said = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', body[:body.index("\n}\n")]))
+        emulators = {}
+        for f in sorted((LINUX.parent / "mods/emulators").glob("*.json")):
+            d = json.loads(f.read_text(encoding="utf-8"))
+            if d.get("kind") == "standalone" and str(d.get("config", {}).get("home", "")).startswith("/storage/."):
+                emulators[d["id"]] = d["name"]
+        self.assertIn("flycast", emulators)
+        for i, name in emulators.items():
+            with self.subTest(emulator=i):
+                if i in self.ON_THE_GAMES_DRIVE:
+                    self.assertNotIn(name, said)
+                else:
+                    self.assertIn(name, said)
+
+
 # --- D15swap ----------------------------------------------------------------------------------------
 
 @needs_sh
@@ -356,6 +382,49 @@ class TestD15Swap(WorldCase):
         self.assertEqual(calls_of(self.w, "swapoff"), [["/storage/.config/thimsy/root/swapfile"]])
         self.assertEqual(calls_of(self.w, "fallocate"), [["-l", str(512 * 1048576), "/storage/.config/thimsy/root/swapfile"]])
         self.assertEqual(self.keys(), ("on", "512"))
+
+    def test_a_quarter_of_a_large_partition_stays_free(self) -> None:
+        # 8 GiB with 3 free, and 16 GiB with 4.5 and 12 free (8 digits in df's KiB).
+        for total, avail, state in ((8388608, 3145728, "1024"), (16777216, 4718592, "512"),
+                                    (16777216, 12582912, "4096")):
+            with self.subTest(total=total, avail=avail):
+                self.size_kb(total, avail)
+                self.want("4096")
+                self.run_start()
+                self.assertEqual(self.keys(), ("on", state))
+        self.want("10000000")   # no size
+        self.run_start()
+        self.assertEqual(self.keys(), ("off", "0"))
+
+    def test_the_file_gives_its_room_back_at_the_next_start(self) -> None:
+        # The partition filled up since: a smaller file, then none.
+        self.size_kb(1048576, 1000000)
+        self.want("512")
+        self.run_start()
+        self.assertEqual(self.keys(), ("on", "512"))
+        self.size_kb(1048576, 600000)     # free without the swap file
+        self.run_start()
+        self.assertEqual(self.keys(), ("on", "320"))
+        self.size_kb(1048576, 327680)     # nothing free beside it
+        self.run_start()
+        self.assertEqual(self.keys(), ("on", "64"))
+        self.size_kb(1048576, 100000)
+        self.run_start()
+        self.assertEqual(self.keys(), ("error:not enough space", "0"))
+        self.assertFalse((self.w.root / "storage/.config/thimsy/root/swapfile").exists())
+        self.assertNotIn("swapfile", self.w.read("proc/swaps"))
+
+    def test_a_step_that_fails_leaves_no_file(self) -> None:
+        self.want("512")
+        for tool in ("fallocate", "mkswap", "swapon"):
+            with self.subTest(tool=tool):
+                kept = (self.w.bin / tool).read_text(encoding="utf-8")
+                fake_tool(self.w, tool, "exit 1\n")
+                self.run_start()
+                write_lf(self.w.bin / tool, kept)
+                self.assertEqual(self.keys(), ("error:%s failed" % tool, "0"))
+                self.assertFalse((self.w.root / "storage/.config/thimsy/root/swapfile").exists())
+                self.assertFalse((self.w.root / "storage/.config/thimsy/root/swapfile.mb").exists())
 
     def test_off_removes_the_file(self) -> None:
         self.size_kb(4194304, 3000000)
@@ -538,6 +607,9 @@ class TestD40Time(WorldCase):
         fake_tool(self.w, "ntpd", 'case ${THIMSY_FAKE_NTPD:-ok} in\n'
                                   'fail) exit 1 ;;\n'
                                   'hang) exec sleep 30 ;;\n'
+                                  'deaf) trap "" TERM; exec sleep 30 ;;\n'   # as in a name lookup
+                                  'run) trap "echo ended > \\"$R/run/ended\\"; exit 0" TERM; echo > "$R/run/ready"\n'
+                                  '     i=0; while [ $i -lt 200 ]; do sleep 0.1; i=$((i + 1)); done ;;\n'
                                   'esac\nexit 0\n')
 
     def test_sync_exit_codes(self) -> None:
@@ -551,12 +623,14 @@ class TestD40Time(WorldCase):
         self.assertEqual(r.returncode, 1)
 
     def test_sync_is_bounded(self) -> None:
-        t0 = time.monotonic()
-        r = self.w.run(INITD + "/deferred/D40time", "sync",
-                       env={"THIMSY_FAKE_NTPD": "hang", "THIMSY_NTP_SYNC_S": "1"}, check=False)
-        self.assertEqual(r.returncode, 1)
-        self.assertLess(time.monotonic() - t0, 15)
-        self.assertIn("sync: no answer in 1 s", self.w.boot_log())
+        for ntpd in ("hang", "deaf"):
+            with self.subTest(ntpd=ntpd):
+                t0 = time.monotonic()
+                r = self.w.run(INITD + "/deferred/D40time", "sync",
+                               env={"THIMSY_FAKE_NTPD": ntpd, "THIMSY_NTP_SYNC_S": "1"}, check=False)
+                self.assertEqual(r.returncode, 1)
+                self.assertLess(time.monotonic() - t0, 15)
+                self.assertIn("sync: no answer in 1 s", self.w.boot_log())
 
     def test_start_makes_no_second_ntpd(self) -> None:
         self.w.write("run/ntpd.pid", "%d\n" % os.getpid())
@@ -572,6 +646,20 @@ class TestD40Time(WorldCase):
             time.sleep(0.05)
         self.assertEqual(len(calls_of(self.w, "ntpd")), 1)
         self.assertIn("ntpd started", self.w.boot_log())
+
+    def wait_for(self, name: str) -> bool:
+        end = time.monotonic() + 10
+        while not (self.w.root / name).exists() and time.monotonic() < end:
+            time.sleep(0.05)
+        return (self.w.root / name).exists()
+
+    def test_stop_ends_the_ntpd_start_made(self) -> None:
+        # Set Manually turns network time off first: an ntpd left running would undo the player's time.
+        self.w.run(INITD + "/deferred/D40time", "start", env={"THIMSY_FAKE_NTPD": "run"})
+        self.assertTrue(self.wait_for("run/ready"))
+        self.w.run(INITD + "/deferred/D40time", "stop")
+        self.assertTrue(self.wait_for("run/ended"))
+        self.assertFalse((self.w.root / "run/ntpd.pid").exists())
 
     def test_off_starts_nothing(self) -> None:
         self.w.write("storage/.config/thimsy/persist.props", "persist.thimsy.time.ntp=0\n")
