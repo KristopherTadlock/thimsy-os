@@ -87,6 +87,8 @@ std::vector<FileRecord> fileRecords(const std::string& sidecar, const std::strin
 // Adds or replaces the record for r.file. False when the sidecar could not be written (or would grow
 // past kMaxSidecar), cannot be read, or holds kMaxFiles records already.
 bool recordFile(const std::string& sidecar, const FileRecord& r);
+// The same for many files in one write of the sidecar: all of them, or none when it answers false.
+bool recordFiles(const std::string& sidecar, const std::vector<FileRecord>& rs);
 // Drops the record for `file` (nothing to do: true; a sidecar that cannot be read: false).
 bool forgetFile(const std::string& sidecar, const std::string& file);
 // Whether text is what Nano wrote to `file`: its record's hash. The test every change or deletion

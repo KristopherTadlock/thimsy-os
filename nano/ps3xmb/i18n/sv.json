@@ -3823,5 +3823,7 @@
  "File transfer restarts: the copy in progress stops": "Filöverföringen startar om: den pågående kopieringen avbryts",
  "Log in over SSH with the password or key you set, through the USB cable.": "Logga in via SSH med lösenordet eller nyckeln du angav, genom USB-kabeln.",
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Logga in via SSH med lösenordet eller nyckeln du angav, via Wi-Fi på ett nätverk du tillåter.",
- "%s Menu": "%s-meny"
+ "%s Menu": "%s-meny",
+ "Connecting...\nIf the device is off, switch it on now.": "Ansluter...\nOm enheten är avstängd slår du på den nu.",
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheten anslöt inte.\nSlå på den med dess egen knapp och välj Anslut igen.\nOm den har satts i parkopplingsläge sedan dess tar du bort den här och parkopplar den på nytt."
 }

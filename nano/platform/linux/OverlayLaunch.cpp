@@ -130,6 +130,11 @@ void giveUp(const std::string& /*pkg*/) {
     nanolinux::gamepause::sendStageVerb(nanolinux::gamepause::stagePath(""), "close now");
 }
 
+// The stage waits, not Nano (CU-CLOSE58-1): a program that must end itself is asked by `close now`, and the
+// launch goes on until it has. closeForSwitch's `close keep` joins that close and answers once the game is
+// gone, and at the home there is no home before the launch ends.
+int cleanCloseMs(const std::string& /*pkg*/) { return 0; }
+
 // The package names Nano launches by are Android's; on Linux the stage writes the launch's
 // definition at the game's first frame (sys.thimsy.game.drawn, cleared between games) and the
 // session the game's pid at its spawn (cleared between games). `pkg` is never what either holds.

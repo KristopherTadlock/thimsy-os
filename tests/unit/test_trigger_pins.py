@@ -95,7 +95,7 @@ class NanoStep(util.TestCase):
         self.assertLess(call, prov.find("provisionProfileRules(p, hotkeysOn, moved, raConfig, state"))
         self.assertLess(prov.find("std::set<std::string> skip = runningOf(host);"), call)
         fn = re.search(r"\nvoid triggerPinsLocked\(.*?\n\}\n", src, re.S).group(0)
-        for want in ("throughMoveLinks(dir, isCardEmulatorFolder)", "relocatedFile(\"/storage/emulated/0/PSP/SYSTEM/controls.ini\", moved)",
+        for want in ("folderThroughMoveLinks(dir, isCardEmulatorFolder)", "relocatedFile(\"/storage/emulated/0/PSP/SYSTEM/controls.ini\", moved)",
                      # player 1's slot device, fixed (padmerge56): the old device_name is the Dolphin step's
                      # (dolphinWiiLocked) to migrate, which runs before this one
                      'p.padName = "Thimsy Player 1";', "nanoowned::kOwnedFile", "p.running = skip;",

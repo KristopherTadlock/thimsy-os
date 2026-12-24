@@ -78,6 +78,10 @@ own. Put its aarch64 program in a folder of its own under
 A user definition runs a program under its own folder; it may not set
 `LD_PRELOAD` (the session preloads the hook itself, `hook: preload`). `cwd` is
 the folder the program starts in, for one that reads and writes beside itself.
+
+`close.clean: true` is for a program that writes the end of a finished save
+only as it ends (Flycast's memory card). Close Game stops every other program
+at once; this one is asked to end and waited for while it works, 6 s at most.
 Its `defaults` are never read, so pick the emulator in Game Systems once.
 `packages` is the Android name it stands for in the library's files, and the
 program keeps its settings and saves under its own config home. BIOS files an

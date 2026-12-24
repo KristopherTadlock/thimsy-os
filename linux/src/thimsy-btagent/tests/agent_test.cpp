@@ -403,6 +403,34 @@ TEST_F(AgentTest, WakeReconnectsTrustedInputDevices) {
     EXPECT_EQ(agent.nextDeadline(), -1);
 }
 
+// Sixteen players' pads: every one is tried, not the first four, for as long as the 40 s last.
+TEST_F(AgentTest, WakeReconnectsEveryPlayersPad) {
+    agent.start();
+    bus.devices.clear();
+    std::vector<std::string> pads;
+    for (int i = 10; i < 26; ++i) {
+        pads.push_back("/org/bluez/hci0/dev_02_00_00_00_00_" + std::to_string(i));
+        bus.devices[pads.back()] = dev("02:00:00:00:00:" + std::to_string(i), "Pad", true, true, true, false);
+    }
+    nano(keys::kResume, "1");
+    agent.poweredDone(true);
+    for (size_t i = 0; i < pads.size(); ++i) {
+        ASSERT_EQ(bus.calls.back(), "connect " + pads[i]);
+        agent.connectDone(pads[i], i % 2 == 0);   // one that is off does not hold up the next
+    }
+    EXPECT_EQ(bus.calls.size(), 17u);
+    EXPECT_EQ(agent.nextDeadline(), -1);
+    // The time still ends it: no connect after the 40 s, however many are left.
+    nano(keys::kResume, "2");
+    agent.poweredDone(true);
+    ASSERT_EQ(bus.calls.back(), "connect " + pads[0]);
+    now += Agent::kResumeMaxMs;
+    agent.tick();
+    agent.connectDone(pads[0], true);
+    EXPECT_EQ(bus.calls.back(), "connect " + pads[0]);
+    EXPECT_EQ(agent.nextDeadline(), -1);
+}
+
 TEST_F(AgentTest, WakeStopsOnSleepOrTimeout) {
     agent.start();
     bus.devices[kPad] = dev(kPadMac, "Pad", true, true, true, false);

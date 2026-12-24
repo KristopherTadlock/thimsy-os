@@ -1669,7 +1669,9 @@ It also changes Nano:
   install from another folder. The BIOS list itself keeps its Select Folder
   and Skip buttons.
 - **Quick Menu Bluetooth:** choosing On keeps the chooser open on Pair Device,
-  and the connected devices appear as the radio comes up; Off closes it.
+  and the paired devices appear as the radio comes up, the connected ones
+  first and marked; Off closes it. A device you disconnect keeps its row:
+  select it and choose Connect.
 - **Kiosk Mode:** Start opens and closes Applications instead of the ES-DE
   menu. The Quick Menu stays the way out: turning Toolbox → *Anbernic Button
   Opens Quick Menu* off turns Kiosk Mode off, turning Kiosk Mode on turns that
@@ -1781,7 +1783,7 @@ sets the Wii Remote up for you (host-tested only, not yet tried on the Cube):
   the middle; it stays on screen while the stick rests), R1 shakes the remote
   and L3 shakes the Nunchuk. **Home is Select held, then R3** (the game sees −
   first). A Wii Remote 1 you mapped yourself is never touched.
-- **33 games have a layout of their own** (`mods/dolphin-wii/games.json`): the
+- **The 33 games of the first table have a layout chosen for each** (`mods/dolphin-wii/games.json`): the
   Classic Controller (by position as on a SNES pad: A right, B bottom, X top,
   Y left; ZL/ZR on L2/R2) for the games that support it, such as Mario Kart Wii,
   Xenoblade and Monster Hunter Tri; the remote held sideways (1 bottom, 2 right)
@@ -1791,6 +1793,20 @@ sets the Wii Remote up for you (host-tested only, not yet tried on the Cube):
   games, Tomb Raider, Silent Hill and Mario Super Sluggers. A Classic Controller
   game also has the GameCube pad unplugged for that game only, so no press
   counts twice. Skyward Sword's layout is experimental (the sword can misfire).
+- **117 more games with multiplayer** are in the same table (2026-12-23), chosen
+  from their manuals and guides, none tried in the game yet. 87 get a layout:
+  the Classic Controller for Super Smash Bros. Brawl, the wrestling, football
+  and fighting games and others; the remote held sideways for Kirby's Epic Yarn,
+  Mario Sports Mix, Punch-Out!! and others. The other 30 (the LEGO games, light
+  gun games and others) play on the Nunchuk layout above. Every player gets the
+  same layout on their own controller, except in **both Super Mario Galaxy
+  games**: players 2 to 4 are the Co-Star there, with the star on either stick,
+  hidden until they first press something. In **Mario Party 8, Mario Party 9 and
+  Wii Party** L3 turns the remote sideways and back, each player for themself;
+  R2 with the right stick swings it. Some of their minigames need gestures a pad
+  cannot make, and Wii Party's House Party games, which hide, pass or lay out the
+  real remotes, do not work as intended. L3 also turns the remote for the drag
+  races of Need for Speed: ProStreet.
 - **ABXY Swap** moves player 1's face buttons for Wii games as for every other emulator (players 2 and up are always by position).
   Thimsy's hotkeys (the Anbernic button's chords) are not used by any layout, so
   the Quick Menu is always reachable.
@@ -1809,13 +1825,14 @@ sets the Wii Remote up for you (host-tested only, not yet tried on the Cube):
   default). Off removes Thimsy's per-game files (Dolphin's own settings then
   apply to every game); on writes them again. Wii Remote 1's layout and the
   profiles stay either way.
-- **Known limits:** while a game's layout is loaded Dolphin reads Wii Remotes
-  2 to 4 and the Balance Board as empty for that session (fine for one
-  player). Opening Dolphin's controller settings during such a game saves that
-  game's layout as Wii Remote 1 **and clears Wii Remotes 2 to 4 and the Balance
-  Board for good** (map them again if you use them). Thimsy puts the Nunchuk
-  layout back on Wii Remote 1 the next time it runs, but only after a game Nano
-  launched and only that game's layout; any other change of Wii Remote 1, a
+- **Known limits:** all four Wii Remotes always look connected to a game, with
+  or without a controller behind them. While a game's layout is loaded Dolphin
+  reads the Balance Board as empty for that session. Opening Dolphin's
+  controller settings during such a game saves that game's layouts as Wii
+  Remotes 1 to 4 **and clears the Balance Board for good** (map it again if you
+  use it). Thimsy puts the Nunchuk layout back on Wii Remote 1 (not 2 to 4) the
+  next time it runs, but only after a game Nano launched and only that game's
+  layout; any other change of Wii Remote 1, a
   Thimsy layout you chose there included, is yours from then on. Saving a
   per-game setting in Dolphin copies Thimsy's line for that game into the
   game's 6-letter file; Thimsy takes that copy out again when Wii Layouts is

@@ -14,7 +14,9 @@ kills the fake game itself and writes "populated 0" into cgroup.events, as the k
 The fake game (this file, run with --game) records every signal and RetroArch command it gets in a
 log, answers GET_STATUS like RetroArch 1.22.2 on stdout, and pauses and quits on PAUSE_TOGGLE and
 QUIT. In "ra-contentless" mode its first answer is RetroArch's "GET_STATUS CONTENTLESS", which has
-no newline (command_get_status in command.c), and later answers are PLAYING or PAUSED. No root is
+no newline (command_get_status in command.c), and later answers are PLAYING or PAUSED. What it does on
+SIGTERM is its last argument: "obey" (ends), "ignore", "save" (works for 3 s, then writes the end of its
+save and ends, as Flycast's memory card) or "spin" (never ends, and looks busy). No root is
 needed (the cgroup.freeze failure test skips as root, where a read-only file can still be written).
 
 Run by `make e2e` (THIMSY_STAGE_BIN names the binary). Python 3.9+ (os.pidfd_open,
@@ -38,15 +40,31 @@ BIN = os.environ.get("THIMSY_STAGE_BIN", "")
 
 # --- the fake game -------------------------------------------------------------------------------
 
-def fake_game(log_path: str, retroarch: bool, ignore_term: bool, contentless_first: bool = False) -> None:
+SAVE_WHOLE = "head\nend\n"
+
+
+def fake_game(log_path: str, retroarch: bool, on_term: str, contentless_first: bool = False) -> None:
     def note(line: str) -> None:
         with open(log_path, "a") as f:
             f.write(line + "\n")
 
     def on_signal(sig, _frame):
         note("signal %d" % sig)
-        if sig == signal.SIGTERM and not ignore_term:
+        if sig != signal.SIGTERM or on_term == "ignore":
+            return
+        if on_term == "obey":
             sys.exit(0)
+        with open(log_path + ".save", "w") as f:
+            f.write("head\n")
+            f.flush()
+            end = time.monotonic() + 3
+            while on_term == "spin" or time.monotonic() < end:
+                busy = time.monotonic() + 0.05
+                while time.monotonic() < busy:
+                    pass
+                time.sleep(0.05)
+            f.write("end\n")
+        sys.exit(0)
 
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGCONT, on_signal)
@@ -103,11 +121,12 @@ def write_in_place(path: str, text: str) -> None:
 
 class Stage:
     def __init__(self, test: unittest.TestCase, retroarch=False, ignore_term=False, overlay=True,
-                 contentless_first=False, rescue=True, lease=False, close_grace_ms=None):
+                 contentless_first=False, rescue=True, lease=False, close_grace_ms=None, clean=False,
+                 on_term="obey"):
         self.test = test
         self.retroarch = retroarch
         self.contentless_first = contentless_first
-        self.ignore_term = ignore_term
+        self.on_term = "ignore" if ignore_term else on_term
         self.tmp = tempfile.TemporaryDirectory(prefix="thimsy-stage-e2e-")
         d = self.tmp.name
         self.cg = os.path.join(d, "cgroup", "game")
@@ -129,6 +148,8 @@ class Stage:
                   "rom": "/storage/roms/x/a.bin", "output": "DSI-1"}
         if close_grace_ms is not None:
             launch["close_grace_ms"] = close_grace_ms
+        if clean:
+            launch["close_clean"] = True
         self.launch = os.path.join(d, "launch.json")
         with open(self.launch, "w") as f:
             json.dump(launch, f)
@@ -199,7 +220,7 @@ class Stage:
         mode = ("ra-contentless" if self.contentless_first else "ra") if self.retroarch else "sdl"
         self.game = subprocess.Popen(
             [sys.executable, "-B", os.path.abspath(__file__), "--game", self.game_log,
-             mode, "ignore" if self.ignore_term else "obey"],
+             mode, self.on_term],
             stdin=stdin, stdout=stdout, stderr=got["stderr"], start_new_session=True)
         for fd in fds:
             os.close(fd)
@@ -313,6 +334,94 @@ class StageE2E(unittest.TestCase):
         s.kill_game_as_the_kernel()
         self.assertEqual(s.wait_exit(), 0)
         self.assertEqual(read_text(os.path.join(s.run_dir, "sys.thimsy.stage.display")), "")
+
+    # ---- the clean close (CU-CLOSE58-1): Flycast's `close now` ----
+    # The fake cgroup has no cpu.stat, so the stage reads the fake game's own processor time.
+
+    def killed(self, s) -> bool:
+        return read_text(os.path.join(s.cg, "cgroup.kill")).strip() == "1"
+
+    def test_a_clean_close_now_waits_for_the_end_of_the_save(self):
+        s = self.start(clean=True, on_term="save")
+        s.spawn()
+        t0 = time.monotonic()
+        self.assertEqual(s.verb("close now"), "ok")
+        wait_for(lambda: read_text(s.game_log + ".save") == "head\n", what="the save's head")
+        s.send("close")   # a power-off meanwhile waits for the same close
+        self.assertEqual(s.verb("close now"), "ok")
+        self.assertIn("ladder=clean", s.verb("status"))
+        self.assertEqual(s.game.wait(timeout=8), 0)
+        self.assertGreaterEqual(time.monotonic() - t0, 2.9)
+        self.assertEqual(read_text(s.game_log + ".save"), SAVE_WHOLE)
+        self.assertEqual(s.game_events().count("signal %d" % signal.SIGTERM), 1)
+        wait_for(lambda: self.killed(s), what="the sweep-up kill")   # what it forked goes with it
+        s.kill_game_as_the_kernel()
+        self.assertEqual(s.wait_exit(), 0)
+
+    def test_a_clean_close_now_kills_one_that_does_nothing(self):
+        s = self.start(clean=True, ignore_term=True)
+        s.spawn()
+        t0 = time.monotonic()
+        self.assertEqual(s.verb("close now"), "ok")
+        wait_for(lambda: self.killed(s), what="cgroup.kill")
+        self.assertGreaterEqual(time.monotonic() - t0, 1.4)
+        self.assertLess(time.monotonic() - t0, 4.5)   # not the total limit's 6 s
+        self.assertEqual(s.game_events().count("signal %d" % signal.SIGTERM), 1)
+        s.kill_game_as_the_kernel()
+        self.assertEqual(s.wait_exit(), 0)
+
+    def test_a_clean_close_now_kills_one_that_spins_after_six_seconds(self):
+        s = self.start(clean=True, on_term="spin")
+        s.spawn()
+        t0 = time.monotonic()
+        self.assertEqual(s.verb("close now"), "ok")
+        wait_for(lambda: self.killed(s), timeout=12, what="cgroup.kill")
+        self.assertGreaterEqual(time.monotonic() - t0, 5.9)
+        s.kill_game_as_the_kernel()
+        self.assertEqual(s.wait_exit(), 0)
+
+    def test_a_clean_close_now_reads_the_whole_launchs_time_from_its_cgroup(self):
+        # The main process idles while a child of it works: cpu.stat has both.
+        s = self.start(clean=True, ignore_term=True)
+        s.spawn()
+        stat = os.path.join(s.cg, "cpu.stat")
+        t0 = time.monotonic()
+        used = 0
+
+        def work(text_us):
+            with open(stat + ".tmp", "w") as f:
+                f.write("usage_usec %d\nuser_usec %d\nsystem_usec 0\n" % (text_us, text_us))
+            os.rename(stat + ".tmp", stat)
+
+        work(used)
+        self.assertEqual(s.verb("close now"), "ok")
+        while time.monotonic() - t0 < 2.5:
+            used += 50000
+            work(used)
+            self.assertFalse(self.killed(s))
+            time.sleep(0.1)
+        wait_for(lambda: self.killed(s), what="cgroup.kill")
+        self.assertGreaterEqual(time.monotonic() - t0, 3.8)   # 1.5 s after its last work
+        s.kill_game_as_the_kernel()
+        self.assertEqual(s.wait_exit(), 0)
+
+    def test_a_clean_close_now_thaws_first_and_the_next_launch_waits(self):
+        s = self.start(clean=True, on_term="save")
+        s.spawn()
+        s.send("freeze sleep")
+        s.recv_until("frozen sleep")
+        self.assertEqual(read_text(os.path.join(s.cg, "cgroup.freeze")).strip(), "1")
+        self.assertEqual(s.verb("close now"), "ok")
+        wait_for(lambda: read_text(os.path.join(s.cg, "cgroup.freeze")).strip() == "0", what="the thaw")
+        self.assertEqual(s.verb("close keep"), "ok")   # a game started over it
+        self.assertIn("state=running", s.verb("status"))
+        self.assertEqual(s.game.wait(timeout=8), 0)
+        self.assertEqual(read_text(s.game_log + ".save"), SAVE_WHOLE)
+        wait_for(lambda: self.killed(s), what="the sweep-up kill")
+        s.kill_game_as_the_kernel()
+        s.recv_until("between")
+        self.assertEqual(s.verb("close"), "ok")
+        self.assertEqual(s.wait_exit(timeout=10), 4)
 
     def test_close_runs_the_ladder(self):
         s = self.start(ignore_term=True)
@@ -459,6 +568,43 @@ class StageE2E(unittest.TestCase):
         self.assertEqual(s.overlay_pid_list(), [first])
         self.assertEqual(s.verb("rescue-active 0"), "ok")
         wait_for(lambda: len(s.overlay_pid_list()) >= 2, timeout=2, what="the overlay's restart")
+
+    def cpu_menu_over_a_stuck_overlay(self, **kw):
+        """Both menus up as they are when the overlay hangs: the pids of the overlay and thimsy-rescue."""
+        s = self.start(**kw)
+        s.spawn()
+        overlay = wait_for(lambda: s.overlay_pid_list(), what="the overlay")[0]
+        (rescue, _sock), = wait_for(lambda: s.rescue_list(), what="thimsy-rescue")
+        self.assertEqual(s.verb("pause"), "ok")
+        self.assertEqual(s.verb("rescue-active 1"), "ok")
+        self.assertEqual(s.verb("pause rescue"), "ok")
+        return s, overlay, rescue
+
+    def gone(self, pid: int) -> bool:
+        return not os.path.exists("/proc/%d" % pid)
+
+    # CU-CLOSE58-6: the hook holds the game until both menus' sockets are closed, so they end first.
+    def test_a_power_action_in_the_cpu_menu_ends_both_menus_and_the_save_is_whole(self):
+        s, overlay, rescue = self.cpu_menu_over_a_stuck_overlay(clean=True, on_term="save", close_grace_ms=5000)
+        s.send("close")   # Session::power()
+        wait_for(lambda: self.gone(overlay) and self.gone(rescue), timeout=2, what="both menus' ends")
+        self.assertEqual(s.key("sys.gammaos.nano.show_overlay"), "0")
+        self.assertIsNone(s.game.poll())   # the game still writes
+        s.game.wait(timeout=6)
+        self.assertEqual(read_text(s.game_log + ".save"), SAVE_WHOLE)
+        s.kill_game_as_the_kernel()
+        self.assertEqual(s.wait_exit(), 0)
+        self.assertEqual(len(s.overlay_pid_list()), 1)   # neither was started again
+        self.assertEqual(len(s.rescue_list()), 1)
+
+    def test_close_game_in_the_cpu_menu_ends_both_menus_and_the_save_is_whole(self):
+        s, overlay, rescue = self.cpu_menu_over_a_stuck_overlay(clean=True, on_term="save")
+        self.assertEqual(s.verb("close now"), "ok")
+        wait_for(lambda: self.gone(overlay) and self.gone(rescue), timeout=2, what="both menus' ends")
+        s.game.wait(timeout=6)
+        self.assertEqual(read_text(s.game_log + ".save"), SAVE_WHOLE)
+        s.kill_game_as_the_kernel()
+        self.assertEqual(s.wait_exit(), 0)
 
     def test_a_rescue_that_dies_with_its_menu_up_clears_the_key_and_is_restarted(self):
         s = self.start()
@@ -671,7 +817,7 @@ class StageE2E(unittest.TestCase):
 
 if __name__ == "__main__":
     if len(sys.argv) >= 5 and sys.argv[1] == "--game":
-        fake_game(sys.argv[2], sys.argv[3] in ("ra", "ra-contentless"), sys.argv[4] == "ignore",
+        fake_game(sys.argv[2], sys.argv[3] in ("ra", "ra-contentless"), sys.argv[4],
                   sys.argv[3] == "ra-contentless")
         sys.exit(0)
     unittest.main()

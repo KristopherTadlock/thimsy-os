@@ -1068,6 +1068,26 @@ std::string seedlessDef() {
     "close": {"step": "sigterm", "grace_ms": 5000}, "exit_key": "hotkey+start"}]}})";
 }
 
+// A program Close Game asks to end itself (Flycast's close.clean, CU-CLOSE58-1): the stage reads it.
+TEST(LauncherPlan, ACleanCloseReachesLaunchJson) {
+    std::string def = seedlessDef();
+    const std::string plain = R"("grace_ms": 5000})";
+    ASSERT_NE(def.find(plain), std::string::npos);
+    def.replace(def.find(plain), plain.size(), R"("grace_ms": 5000, "clean": true})");
+    const std::vector<emudefs::Definition> defs = {parseDef(retroarchDef("")), parseDef(def)};
+    LaunchPlan plan;
+    std::string err;
+    ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("com.seedlessds.app", "/r/nds/a.nds", "nds"), defs,
+                                             context(), &plan, &err))
+            << err;
+    EXPECT_TRUE(plan.closeClean);
+    android::njson::Value v;
+    ASSERT_TRUE(android::njson::parse(nanolinux::launcher::launchJson(plan, GameFacts(), {}), &v));
+    ASSERT_NE(v.find("close_clean"), nullptr);
+    EXPECT_TRUE(v.find("close_clean")->asBool());
+    EXPECT_EQ(v.getString("close"), "sigterm");
+}
+
 TEST(LauncherPlan, SeedlessDsFromItsDefinition) {
     const std::vector<emudefs::Definition> defs = {parseDef(retroarchDef("")), parseDef(seedlessDef())};
     LaunchPlan plan;
@@ -1978,6 +1998,7 @@ TEST(LauncherHandOff, LaunchJsonFields) {
     EXPECT_EQ(v.getString("display"), "kms");
     EXPECT_EQ(v.getString("rom"), rom);
     EXPECT_EQ(v.getString("close"), "sigterm");
+    EXPECT_EQ(v.find("close_clean"), nullptr);   // Close Game stops it at once
     EXPECT_EQ(v.getInt("first_frame_timeout_s"), 30);
     EXPECT_EQ(v.getString("system"), "psp");
     EXPECT_EQ(v.getString("package"), "org.ppsspp.ppsspp");

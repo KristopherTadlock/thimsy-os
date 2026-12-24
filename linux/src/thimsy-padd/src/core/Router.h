@@ -396,7 +396,7 @@ class Router {
         int player = -1;   // the player it feeds; 0 while it waits, -1 before it was placed
         int source = -1;   // its place in that player's Merger; -1 when it is in none (the device is not there)
         PressWatch press;
-        bool heard = false;  // it has sent something (attachPadTo)
+        bool heard = false;  // it has reported a key or an axis (attachPadTo)
         int lit = 0;         // the player its LEDs were last asked to show (0: none yet)
     };
     // One controller: a member of the plan, with its nodes.

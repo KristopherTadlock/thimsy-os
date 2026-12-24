@@ -43,6 +43,7 @@
 #include <cutils/properties.h>
 #include <gtest/gtest.h>
 
+#include "NanoBtRows.h"
 #include "actions/Network.h"
 #include "actions/Run.h"
 #include "compat_test_util.h"
@@ -681,31 +682,339 @@ TEST_F(NetworkTest, PairTrustsAndConnects) {
     EXPECT_TRUE(runs.empty());
 }
 
-TEST_F(NetworkTest, RemoveConnectDisconnectAndPower) {
+TEST_F(NetworkTest, RemoveAndAnInboundAnswerWithoutAnAgent) {
     const std::string mac = "11:22:33:44:55:66";
     bt["remove " + mac] = out("[DEL] Device 11:22:33:44:55:66 Pad\nDevice has been removed\n");
-    bt["connect " + mac] = out("Attempting to connect to 11:22:33:44:55:66\nFailed to connect: org.bluez.Error.Failed\n");
-    bt["disconnect " + mac] = out("Attempting to disconnect from 11:22:33:44:55:66\nSuccessful disconnected\n");
     auto n = make();
     EXPECT_TRUE(n->unpairBt(mac));
     EXPECT_LE(timeouts["remove " + mac], 4000);   // the menu's input thread waits on it
     EXPECT_TRUE(n->btWizUnpair(mac));
-    EXPECT_FALSE(n->btWizConnect(mac));
-    EXPECT_TRUE(n->btWizDisconnect(mac));
     const size_t before = runs.size();
     n->btConfirmInbound(mac, 0);   // no pairing agent runs: logged
     EXPECT_EQ(runs.size(), before);
     EXPECT_FALSE(n->unpairBt("not-a-mac"));
+    EXPECT_FALSE(n->btWizConnect("not-a-mac"));
+    EXPECT_FALSE(n->btWizDisconnect("11:22:33:44:55:66; reboot"));
     EXPECT_EQ(runs.size(), before);
 }
 
+// --- the wizard's Connect, Disconnect and list (padmerge56, BTPADS58) ---------------------------------
+
+namespace {
+
+// A pad as BlueZ shows it while time passes: `up` says whether its link is there at a moment of the clock
+// that the waits (and a slow bluetoothctl) move.
+class BtLinkTest : public NetworkTest {
+ protected:
+    void SetUp() override {
+        NetworkTest::SetUp();
+        o.sleep = [this](int ms) { now += ms; };
+        const auto canned = o.run;
+        o.run = [this, canned](const std::vector<std::string>& argv, int timeoutMs) {
+            const std::string verb = argv.size() > 1 ? argv[1] : "";
+            RunResult r = canned(argv, timeoutMs);
+            if (verb == "connect") {
+                connectAt = ms();
+                now += connectTakes;
+            }
+            if (verb == "disconnect") disconnectAt = ms();
+            if (argv.size() == 3 && verb == "info" && argv[2] == mac && !bt.count("info " + mac))
+                return out(std::string("\tName: Pad\n\tPaired: yes\n\tConnected: ") + (up() ? "yes\n" : "no\n"));
+            return r;
+        };
+    }
+    // From fromMs on nothing answers bluetoothctl: every run takes its whole time and says nothing.
+    void silentFrom(int fromMs) {
+        const auto answered = o.run;
+        o.run = [this, answered, fromMs](const std::vector<std::string>& argv, int timeoutMs) {
+            const RunResult r = answered(argv, timeoutMs);
+            if (ms() < fromMs) return r;
+            now += timeoutMs;
+            return RunResult{128 + 9, true, ""};
+        };
+    }
+    int ms() const { return (int)(now - 1000); }
+    const std::string mac = "11:22:33:44:55:66";
+    std::function<bool()> up = [] { return false; };
+    int connectTakes = 200;
+    int connectAt = -1, disconnectAt = -1;
+};
+
+const char kFailed[] = "Attempting to connect to 11:22:33:44:55:66\nFailed to connect: org.bluez.Error.Failed br-connection-page-timeout\n";
+const char kConnected[] = "Attempting to connect to 11:22:33:44:55:66\nConnection successful\n";
+
+}  // namespace
+
+TEST_F(BtLinkTest, ConnectAnswersOnceTheLinkHasHeld) {
+    bt["connect " + mac] = out(kConnected);
+    up = [this] { return connectAt >= 0; };
+    EXPECT_TRUE(make()->btWizConnect(mac));
+    EXPECT_EQ(ms(), 200 + 3 * 500);
+    EXPECT_EQ(ran("connect " + mac), 1);
+}
+
+// BlueZ said "successful", and the pad is gone again: that is no connection.
+TEST_F(BtLinkTest, ALinkThatDropsIsNotAConnection) {
+    bt["connect " + mac] = out(kConnected);
+    up = [this] { return connectAt >= 0 && ms() < 1500; };
+    EXPECT_FALSE(make()->btWizConnect(mac));
+    EXPECT_GE(ms(), 32000);
+    EXPECT_LE(ms(), 32500);
+    // It drops and comes back: the looks are counted from the start again.
+    now = 1000;
+    connectAt = -1;
+    up = [this] { return connectAt >= 0 && (ms() < 1500 || ms() >= 4000); };
+    EXPECT_TRUE(make()->btWizConnect(mac));
+    EXPECT_GE(ms(), 4000 + 2 * 500);
+    EXPECT_LE(ms(), 4000 + 3 * 500 + 200);
+}
+
+// Nothing there: the wizard's "could not connect", and nothing of it is left running or undone.
+TEST_F(BtLinkTest, NoPadIsAFailureAfter32Seconds) {
+    bt["connect " + mac] = out(kFailed, 1);
+    EXPECT_FALSE(make()->btWizConnect(mac));
+    EXPECT_GE(ms(), 32000);
+    EXPECT_LE(ms(), 32500);
+    EXPECT_EQ(ran("connect " + mac), 1);
+    for (const std::string& r : runs) EXPECT_TRUE(r == "connect " + mac || r == "info " + mac) << r;
+    // BlueZ's attempt itself may take most of that time: the whole wait stays 32 s.
+    now = 1000;
+    connectTakes = 20000;
+    bt["connect " + mac] = RunResult{128 + 9, true, "Attempting to connect to 11:22:33:44:55:66\n"};
+    EXPECT_FALSE(make()->btWizConnect(mac));
+    EXPECT_GE(ms(), 32000);
+    EXPECT_LE(ms(), 32500);
+}
+
+// Connect pressed, then the pad switched on: BlueZ's attempt has failed by then, and the pad connects itself.
+TEST_F(BtLinkTest, APadSwitchedOnDuringTheWaitConnects) {
+    up = [this] { return ms() >= 25000; };
+    for (const RunResult& attempt : {out(kFailed, 1), out("Failed to connect: org.bluez.Error.InProgress br-connection-busy\n", 1)}) {
+        now = 1000;
+        bt["connect " + mac] = attempt;
+        EXPECT_TRUE(make()->btWizConnect(mac));
+        EXPECT_GE(ms(), 25000 + 2 * 500);
+        EXPECT_LE(ms(), 25000 + 3 * 500 + 200);
+    }
+}
+
+// Out of range, a link is still shown for some seconds: one that was up before has to hold for longer.
+TEST_F(BtLinkTest, ALinkThatWasUpBeforeHasToHoldLonger) {
+    bt["connect " + mac] = out(kConnected);
+    up = [] { return true; };
+    EXPECT_TRUE(make()->btWizConnect(mac));
+    EXPECT_EQ(ms(), 200 + 12 * 500);
+    now = 1000;
+    up = [this] { return ms() < 4000; };
+    EXPECT_FALSE(make()->btWizConnect(mac));
+}
+
+// Nothing to wait for: told at once.
+TEST_F(BtLinkTest, ARefusedConnectIsToldAtOnce) {
+    connectTakes = 0;
+    for (const RunResult& r :
+         {out("Device 11:22:33:44:55:66 not available\n", 1), out("No default controller available\n", 1),
+          out("Failed to connect: org.bluez.Error.NotReady br-connection-adapter-not-powered\n", 1), out("", 127)}) {
+        SCOPED_TRACE(r.out);
+        now = 1000;
+        bt["connect " + mac] = r;
+        EXPECT_FALSE(make()->btWizConnect(mac));
+        EXPECT_EQ(ms(), 0);
+    }
+}
+
+// Bluetooth switched off: its daemons do not run, and nothing is asked.
+TEST_F(BtLinkTest, WithBluetoothOffBothAreToldAtOnce) {
+    props["persist.thimsy.bluetooth.enabled"] = "0";
+    auto n = make();
+    EXPECT_FALSE(n->btWizConnect(mac));
+    EXPECT_FALSE(n->btWizDisconnect(mac));
+    EXPECT_EQ(ms(), 0);
+    EXPECT_TRUE(runs.empty());
+}
+
+// The switch is on and bluetoothd is not there (it crashed): bluetoothctl waits for it without a word until
+// it is ended. Two looks of 3 s tell, not the whole wait; and the next press is answered at once.
+TEST_F(BtLinkTest, ABluetoothdThatIsGoneIsToldAfterTwoLooks) {
+    silentFrom(0);
+    for (const bool connect : {true, false}) {
+        SCOPED_TRACE(connect ? "connect" : "disconnect");
+        now = 1000;
+        runs.clear();
+        auto n = make();
+        const auto press = [&] { return connect ? n->btWizConnect(mac) : n->btWizDisconnect(mac); };
+        EXPECT_FALSE(press());
+        EXPECT_EQ(ms(), 6000);
+        EXPECT_EQ(runs, (std::vector<std::string>{"info " + mac, "info " + mac}));
+        EXPECT_FALSE(press());
+        EXPECT_EQ(ms(), 6000);
+        EXPECT_EQ(runs.size(), 2u);
+    }
+}
+
+TEST_F(BtLinkTest, ABluetoothdThatEndsDuringTheWaitEndsIt) {
+    bt["connect " + mac] = out(kFailed, 1);
+    silentFrom(5000);
+    EXPECT_FALSE(make()->btWizConnect(mac));
+    EXPECT_GE(ms(), 5000 + 2 * 3000);
+    EXPECT_LE(ms(), 5000 + 2 * 3000 + 3 * 500);
+}
+
+// One look that is late while BlueZ is busy ends nothing, before the attempt or during it.
+TEST_F(BtLinkTest, OneLateLookEndsNothing) {
+    bt["connect " + mac] = out(kConnected);
+    up = [this] { return connectAt >= 0; };
+    int looks = 0;
+    const auto answered = o.run;
+    o.run = [&](const std::vector<std::string>& argv, int timeoutMs) {
+        const RunResult r = answered(argv, timeoutMs);
+        if (argv.size() < 2 || argv[1] != "info") return r;
+        looks++;
+        if (looks != 1 && looks != 4) return r;   // the first look, and one between two that show the link
+        now += timeoutMs;
+        return RunResult{128 + 9, true, ""};
+    };
+    EXPECT_TRUE(make()->btWizConnect(mac));
+    EXPECT_EQ(looks, 7);   // late, answered; then up, late, up, up, up
+}
+
+// The list is read right after: it must not still say connected.
+TEST_F(BtLinkTest, DisconnectAnswersOnceTheLinkHasEnded) {
+    bt["disconnect " + mac] = out("Attempting to disconnect from 11:22:33:44:55:66\nSuccessful disconnected\n");
+    bt["devices Paired"] = out("Device 11:22:33:44:55:66 Pad\n");
+    up = [this] { return disconnectAt < 0 || ms() < disconnectAt + 2000; };
+    auto n = make();
+    EXPECT_TRUE(n->btWizDisconnect(mac));
+    EXPECT_EQ(ms(), 2000);
+    const std::vector<nanoplat::BtDevEntry> d = n->bondedBt();
+    ASSERT_EQ(d.size(), 1u);   // its row stays, for the next Connect
+    EXPECT_FALSE(d[0].connected);
+    // Gone already (BlueZ: not connected): done.
+    now = 1000;
+    bt["disconnect " + mac] = out("Failed to disconnect: org.bluez.Error.NotConnected\n", 1);
+    up = [] { return false; };
+    EXPECT_TRUE(n->btWizDisconnect(mac));
+    EXPECT_EQ(ms(), 0);
+    // A link that will not end is said so after 8 s; a refusal at once.
+    up = [] { return true; };
+    EXPECT_FALSE(n->btWizDisconnect(mac));
+    EXPECT_EQ(ms(), 8000);
+    now = 1000;
+    bt["disconnect " + mac] = out("No default controller available\n", 1);
+    EXPECT_FALSE(n->btWizDisconnect(mac));
+    EXPECT_EQ(ms(), 0);
+}
+
+// Backed out of one Connect, another one started: each ends by itself, and the first one's end stops nothing.
+TEST_F(BtLinkTest, TwoConnectsAtOnceDoNotEndEachOther) {
+    const std::string other = "11:22:33:44:55:77";
+    bt["connect " + mac] = out(kFailed, 1);
+    bt["connect " + other] = out(kConnected);
+    bt["info " + other] = out("\tName: Pad\n\tPaired: yes\n\tConnected: yes\n");
+    auto n = make();
+    const auto wait = o.sleep;
+    bool second = false;
+    o.sleep = [&](int ms) {
+        wait(ms);
+        if (!second) {
+            second = true;
+            EXPECT_TRUE(n->btWizConnect(other));   // while the first one waits
+        }
+    };
+    EXPECT_FALSE(make()->btWizConnect(mac));
+    EXPECT_TRUE(second);
+    for (const std::string& r : runs) {
+        EXPECT_EQ(r.find("disconnect"), std::string::npos) << r;
+        EXPECT_EQ(r.find("cancel"), std::string::npos) << r;
+    }
+}
+
+// Every paired device has its row, as many as there are: the connected ones first and marked, the end of the
+// address where two have one name. The rows are the menu's own (NanoBtRows.h), over this list.
+TEST_F(NetworkTest, TheListShowsEveryPairedDevice) {
+    std::string listed;
+    for (int i = 10; i < 26; ++i) {
+        const std::string a = "02:00:00:00:00:" + std::to_string(i);
+        listed += "Device " + a + " x\n";
+        bt["info " + a] = out(std::string("\tName: ") + (i < 25 ? "8BitDo Ultimate 2" : "Headphones") +
+                              "\n\tPaired: yes\n\tConnected: " + (i == 12 || i == 25 ? "yes\n" : "no\n"));
+    }
+    bt["devices Paired"] = out(listed);
+    const std::vector<nanoplat::BtDevEntry> d = make()->bondedBt();
+    ASSERT_EQ(d.size(), 16u);
+    std::vector<nanoplat::BtDevEntry> rows;
+    for (size_t i : nanobt::chooserOrder(d)) rows.push_back(d[i]);
+    ASSERT_EQ(rows.size(), 16u);
+    EXPECT_EQ(nanobt::chooserLabel(rows, 0, "(Connected)"), "8BitDo Ultimate 2 00:12   (Connected)");
+    EXPECT_EQ(nanobt::chooserLabel(rows, 1, "(Connected)"), "Headphones   (Connected)");
+    EXPECT_EQ(nanobt::chooserLabel(rows, 2, "(Connected)"), "8BitDo Ultimate 2 00:10");
+    EXPECT_EQ(nanobt::chooserLabel(rows, 15, "(Connected)"), "8BitDo Ultimate 2 00:24");
+}
+
+// BlueZ is busy with a connect and one info is late: the pad keeps its row.
+TEST_F(NetworkTest, ALateInfoDoesNotTakeAPairedDevicesRow) {
+    const std::string a = "11:22:33:44:55:66", b = "11:22:33:44:55:77";
+    bt["devices Paired"] = out("Device " + a + " Pad\nDevice " + b + " Speaker\n");
+    bt["info " + a] = RunResult{128 + 9, true, ""};
+    bt["info " + b] = out("\tName: Speaker\n\tPaired: yes\n\tConnected: yes\n");
+    std::vector<nanoplat::BtDevEntry> d = make()->bondedBt();
+    ASSERT_EQ(d.size(), 2u);
+    EXPECT_EQ(d[0].name, "Pad");
+    EXPECT_TRUE(d[0].bonded);
+    EXPECT_FALSE(d[0].connected);
+    EXPECT_TRUE(d[1].connected);
+    // Unpaired in between: no row. And an older bluetoothctl's list is of every device: info alone says
+    // which are paired.
+    bt["info " + a] = out("Device " + a + " not available\n", 1);
+    EXPECT_EQ(make()->bondedBt().size(), 1u);
+    bt["info " + a] = RunResult{128 + 9, true, ""};
+    bt["devices Paired"] = out("Too many arguments: 1 > 0\n", 1);
+    bt["paired-devices"] = out("Device " + a + " Pad\nDevice " + b + " Speaker\n");
+    EXPECT_EQ(make()->bondedBt().size(), 1u);
+}
+
+// A scan left behind (Back, then Pair Device again) runs out by itself: neither it nor its end stops the next
+// one. BlueZ scans while any client asks, and each bluetoothctl is one.
+TEST_F(NetworkTest, AnAbandonedScanEndsNoOther) {
+    auto n = make();
+    const auto canned = o.run;
+    bool inside = false;
+    o.run = [&](const std::vector<std::string>& argv, int timeoutMs) {
+        if (!inside && argv.size() > 2 && argv[1] == "--timeout") {
+            inside = true;
+            EXPECT_EQ(n->btWizScan().size(), 1u);   // the second, whole, while the first one runs
+        }
+        return canned(argv, timeoutMs);
+    };
+    bt["devices"] = out("Device 11:22:33:44:55:66 Pad\n");
+    EXPECT_EQ(make()->btWizScan().size(), 1u);
+    EXPECT_EQ(ran("--timeout 15 scan on"), 2);
+    for (const std::string& r : runs) EXPECT_EQ(r.find("scan off"), std::string::npos) << r;
+}
+
 TEST_F(NetworkTest, BluetoothdNotAnsweringBacksOff) {
-    btDefault = RunResult{128 + 9, true, "Waiting to connect to bluetoothd...\n"};
+    btDefault = RunResult{128 + 9, true, ""};   // what BlueZ 5.86's bluetoothctl says then: nothing
     auto n = make();
     EXPECT_FALSE(n->btRadioOn());
     EXPECT_FALSE(n->btRadioOn());
     EXPECT_TRUE(n->btListState().devices.empty());
-    EXPECT_EQ(runs.size(), 1u);
+    EXPECT_FALSE(n->btRadioOn());
+    EXPECT_EQ(runs.size(), 2u);   // two silent runs, then none for 30 s
+    now += 30000;
+    EXPECT_FALSE(n->btRadioOn());
+    EXPECT_EQ(runs.size(), 3u);
+}
+
+// A run that was late once, between runs that were answered, stops nothing.
+TEST_F(NetworkTest, OneSilentRunDoesNotBackOff) {
+    auto n = make();
+    for (int i = 0; i < 3; i++) {
+        bt["show"] = RunResult{128 + 9, true, ""};
+        EXPECT_FALSE(n->btRadioOn());
+        bt["show"] = out("Controller 00:1A:7D:DA:71:13 (public)\n\tPowered: yes\n");
+        EXPECT_TRUE(n->btRadioOn());
+    }
+    EXPECT_EQ(ran("show"), 6);
 }
 
 // w5-linux-3: with Bluetooth off (the default, and a device without it) D35bluetooth runs neither the
@@ -784,17 +1093,18 @@ TEST_F(NetworkTest, SetBtRadioIsTheWholeSwitch) {
 
 // The switch ends the back-off of a bluetoothd that did not answer: it was just started.
 TEST_F(NetworkTest, SetBtRadioEndsTheBackOff) {
-    btDefault = RunResult{128 + 9, true, "Waiting to connect to bluetoothd...\n"};
+    btDefault = RunResult{128 + 9, true, ""};
     auto n = make();
     EXPECT_FALSE(n->btRadioOn());
-    EXPECT_EQ(ran("show"), 1);
     EXPECT_FALSE(n->btRadioOn());
-    EXPECT_EQ(ran("show"), 1);   // backing off
+    EXPECT_EQ(ran("show"), 2);
+    EXPECT_FALSE(n->btRadioOn());
+    EXPECT_EQ(ran("show"), 2);   // backing off
     btDefault = RunResult{0, false, ""};
     bt["show"] = out("Controller 00:1A:7D:DA:71:13 (public)\n\tPowered: yes\n");
     n->setBtRadio(true);
     EXPECT_TRUE(n->btRadioOn());
-    EXPECT_EQ(ran("show"), 2);
+    EXPECT_EQ(ran("show"), 3);
 }
 
 // w5-linux-9: BlueZ drops an unpaired device it found TemporaryTimeout (30 s) after it last saw it; a
@@ -903,8 +1213,34 @@ TEST_F(AgentNetworkTest, AnUnansweredPairingIsCancelled) {
     EXPECT_EQ(props["sys.gammaos.bt.pair_reply"], "cancel");
     // Without questions it waits 60 s.
     slept = 0;
+    props["sys.gammaos.bt.pair_reply"] = "";   // btWizPairAsync clears it before each pairing
     EXPECT_FALSE(n->btWizPair(mac, ""));
     EXPECT_EQ(slept, 60000);
+}
+
+// Back while the device is looked for again, before the agent has the command: nothing is paired, and the
+// "cancel" is used up, so it does not end the next pairing.
+TEST_F(AgentNetworkTest, BackBeforeThePairingBeganCancelsItAndNotTheNext) {
+    bt["info " + mac] = out("Device " + mac + " not available\n", 1);
+    const auto canned = o.run;
+    bool back = true;
+    o.run = [&, canned](const std::vector<std::string>& argv, int timeoutMs) {
+        if (back && argv.size() > 2 && argv[1] == "--timeout") props["sys.gammaos.bt.pair_reply"] = "cancel";
+        return canned(argv, timeoutMs);
+    };
+    for (const char* ready : {"1", ""}) {   // with the agent, and without one
+        SCOPED_TRACE(ready);
+        props["sys.thimsy.btagent.ready"] = ready;
+        runs.clear();
+        EXPECT_FALSE(make()->btWizPair(mac, "--ask"));
+        EXPECT_EQ(props["sys.thimsy.bt.pair_cmd"], "");
+        EXPECT_EQ(props["sys.gammaos.bt.pair_reply"], "");
+        EXPECT_EQ(runs, (std::vector<std::string>{"info " + mac, "--timeout 5 scan on"}));
+    }
+    back = false;
+    props["sys.thimsy.btagent.ready"] = "1";
+    bt["info " + mac] = out("\tName: Pad\n\tPaired: yes\n");
+    EXPECT_TRUE(make()->btWizPair(mac, "--ask"));
 }
 
 TEST_F(AgentNetworkTest, DiscoverableWindow) {

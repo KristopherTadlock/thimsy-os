@@ -758,3 +758,29 @@ What GitHub Actions showed is in DECISIONS.md CU-TURN-10. vkms has no AFBC, no V
 - [ ] 7. FBNeo (`sf2`, `kof98`), a GBA game on mGBA and a SNES game on bsnes each start; each core's name and version is in RetroArch's log.
 - [ ] 8. Start a theme download in the Theme Downloader, leave it, and start a game at once: the game starts and no `nano` crash is in the log (CU-FIRST-IMAGE-7). Again with a game of the same app parked by Keep Running: it closes, then the new game starts. On Android too, once nano-144 has it.
 - [ ] 9. The browser opens an https page (example.org) and plays a video (libsoup's TLS and GStreamer's GL library, CU-FIRST-IMAGE-9). Also open three tabs and switch between them: each fills the panel, on a turned panel too.
+
+### Controllers and Bluetooth from padmerge56, Linux's part (CU-SYNC58-BT): host-tested, device checks owed
+
+- [ ] 1. Two pads that rumble, players 1 and 2, in a two-player game, and again with both merged into player 1: each vibration ends when the game ends it. Vibrate in External Controllers on a pad that has not been touched yet: its left stick does not jump.
+- [ ] 2. Quick Menu > Bluetooth > Connect: with the controller on; with it off and switched on within 30 s; left off (the "did not connect" page after about 32 s). A classic pad (DualShock 4) and a Bluetooth LE one (8BitDo, Xbox). Disconnect: the row stays and does not say connected. Then end `bluetoothd` as root (`killall bluetoothd`) and Connect: the failure page after about 6 s; the Bluetooth switch off and on brings it back.
+- [ ] 3. Pair Device on a device seen more than 30 s ago, Back at once, then pair another one: the second pairs.
+- [ ] 4. **Lag.** Copy `linux/tools/bt_pad_rate.sh` to the device (`scp`) and run `sh bt_pad_rate.sh 20` as root while turning a stick on every controller: with one 8BitDo, with six, with an Xbox pad as well, and with Bluetooth sound playing. Note the reports a second and the stored interval of each. Do it right after pairing, after switching the pad off and on, and after a reboot: the order in which BlueZ reads the pad's list may differ. About 90 a second is right for these pads. If some show about 27, that is the Cube's fault here too: do the change in CU-SYNC58-BT-4 and measure again.
+- [ ] 5. **How many.** Connect Bluetooth LE pads one after another, past seven, on each Bluetooth chip (the ARC's RTL8821CS first). Note at which number `bluetoothctl connect` fails and what `dmesg` says. The same with classic pads: seven is the standard's limit.
+- [ ] 6. Sleep and wake with five or more pads switched on: all come back.
+
+### Bluetooth list from padmerge56 (CU-SYNC58): host-tested, device checks owed
+
+- [ ] 1. Quick Menu > Bluetooth with two paired controllers, one of them off: both have a row, the connected one first and marked. Disconnect it: its row stays. Two pads of one model show the end of their address.
+- [ ] 2. Connect with the controller off: the "did not connect" page comes. Go Back during it and connect the other one: the first does not end the second's page.
+- [ ] 3. Pair Device in the Thimsy, DSi and Minima menu styles: a long name and its type side by side, not over each other.
+- [ ] 4. Connect's wait and controller timing: "Controllers and Bluetooth from padmerge56, Linux's part" above, items 2 and 4.
+
+### The clean close (CU-CLOSE58): tested in CI, device checks owed
+
+- [ ] 1. A Dreamcast game: save on the memory card, and as soon as the game says it is done Quick Menu > Close Game. Start it again: the save is there and loads. Ten times. The stage's log says "it writes the end of a save as it ends" and no "asked to end, and it does nothing".
+- [ ] 2. The same with the force-stop chord, with the CPU Quick Menu (System Settings > CPU Quick Menu), with another game started from the Quick Menu, and with Power Off and Restart from the Quick Menu.
+- [ ] 2b. (CU-CLOSE58-6) With System Settings > CPU Quick Menu on: save, then Power Off in the CPU Quick Menu; the same with Restart, and with power held for 7 s while that menu is up. Each with a Dreamcast game and with a RetroArch game that has the auto save state on: the save and the state are there after the start, and the shutdown is not some 8 s longer than from the Quick Menu. Then docked: pull the cable with the Quick Menu open over a RetroArch game: it saves.
+- [ ] 3. How long the screen stays dark from Close Game to Nano's home with Flycast, and with PPSSPP for comparison (CU-CLOSE58-5).
+- [ ] 4. Save, Close Game, and press the power button at once: after the wake the home comes and the save is whole.
+- [ ] 5. Flycast parked by Keep Running (where the image has it): start another Dreamcast game, and once power off: the parked game's save is whole.
+- [ ] 6. `cat /sys/fs/cgroup/thimsy/launch-*/game/cpu.stat` during a game, as `nano`: it has a `usage_usec` line.

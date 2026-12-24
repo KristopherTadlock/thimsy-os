@@ -74,7 +74,10 @@ inline constexpr int kAxisR = 18;    // AXIS_RTRIGGER
 // path as root reaches it, Places::raConfigs), one for each config.
 inline constexpr const char* kRetroArchId = "xbox_triggers_retroarch";
 std::string retroarchStepId(const std::string& config);
-inline constexpr const char* kDolphinId = "xbox_triggers_dolphin";
+// v2: test 57 recorded the first id done on a Dolphin moved to the card whose files still named the old
+// pad (slots56 had passed the linked folder by), so its L2/R2 pins never moved. Done again: it changes
+// only pins on keys the pad does not have.
+inline constexpr const char* kDolphinId = "xbox_triggers_dolphin_v2";
 inline constexpr const char* kPpssppId = "xbox_triggers_ppsspp";
 inline constexpr const char* kSeedlessId = "xbox_triggers_seedlessds";
 inline constexpr const char* kYabaId = "xbox_triggers_yabasanshiro2";

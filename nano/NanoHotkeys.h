@@ -234,6 +234,11 @@ std::string relocatedFile(const std::string& path, const MovedFolders& moved);
 // `allowed` accepts that place; never through any other link. "" when the path holds a link that is
 // not allowed (or a chain longer than a few links).
 std::string throughMoveLinks(const std::string& path, const std::function<bool(const std::string&)>& allowed);
+// throughMoveLinks for a folder that may itself be the link: the move links Dolphin's Config and
+// GameSettings, not a folder above them. throughMoveLinks looks only at the folders ABOVE a path's
+// last name (a settings file is never a link), so for these it gave the link back, and the steps
+// that want a real folder passed it by without a word (test 57: slots56 never ran on a moved Dolphin).
+std::string folderThroughMoveLinks(const std::string& dir, const std::function<bool(const std::string&)>& allowed);
 // A folder Move Emulator Files made: <volume>/emulator_config/<emulator>/... on a card or drive, as
 // /storage/<volume> or the card's own mount /mnt/media_rw/<volume>.
 bool isCardEmulatorFolder(const std::string& path);

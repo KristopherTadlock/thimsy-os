@@ -121,6 +121,24 @@ TEST(OwnedFiles, RecordKeepsValues) {
     EXPECT_TRUE(back.values.empty());
 }
 
+// Many records in one write: all of them, beside what was there, or none.
+TEST(OwnedFiles, ManyRecordsAtOnce) {
+    nanotest::TempDir t("owned");
+    const std::string side = t / "owned.json";
+    ASSERT_TRUE(nanoowned::recordFile(side, rec("/old.rmp", "o")));
+    ASSERT_TRUE(nanoowned::recordFiles(side, {rec("/a.rmp", "a"), rec("/b.rmp", "b"), rec("/old.rmp", "new")}));
+    EXPECT_EQ(3u, nanoowned::fileRecords(side).size());
+    EXPECT_TRUE(nanoowned::ownsText(side, "/b.rmp", "b"));
+    EXPECT_TRUE(nanoowned::ownsText(side, "/old.rmp", "new"));
+    const std::string before = slurp(side);
+    EXPECT_FALSE(nanoowned::recordFiles(side, {rec("/c.rmp", "c"), nanoowned::FileRecord()}));   // one is no record
+    EXPECT_EQ(before, slurp(side));
+    // None: true, and no sidecar is made.
+    EXPECT_TRUE(nanoowned::recordFiles(t / "none.json", {}));
+    struct stat st;
+    EXPECT_NE(0, stat((t / "none.json").c_str(), &st));
+}
+
 // A sidecar that is there but cannot be used (does not parse, too large, not a file) is never
 // replaced: no record or migration is lost to a bad read, and none is added. Nor does a write make
 // it larger than a read takes.

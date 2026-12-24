@@ -3181,3 +3181,21 @@ nano-144 1db06f9f merged (owner54, owner54-7, bmapsize56; DECISIONS.md CU-SYNC56
 - [ ] Android-surface changes of these follow-ups (CU-FOLLOWUPS-1), to cherry-pick to nano-144 after the AOSP job: `NanoWorkerExit.h` and its users, `NanoMenuDrm.cpp`'s and `NanoScreenCal.cpp`'s condition variables, `NanoEsdeStore.cpp`'s stamp, `overlayHide`'s order (CU-FOLLOWUPS-4); and the first commit's canvas predicate and storage names.
 - [ ] Device check (first image): a game started from the home starts, and the home is gone within a second of it (CU-FOLLOWUPS-1); `/storage/emulated/0/Android` is there after a first boot and again after File Explorer deleted it and the device restarted (CU-FOLLOWUPS-2).
 - [ ] Android-surface changes of PR #109 whose commits carry no `android-surface:` line (commit messages cannot be changed now): review them, and cherry-pick to nano-144 after the AOSP job with the rest of the flagged ones: the CPU rescue's shared text, FreeType and translations (e9ef6d8d); the shader custom presets' per-preset override file and its two review rounds (4d492458, 054c7159, 15fd5068, 739a44eb); the panel's flips on the overlay canvas (f766535d: 0 effect on Android, where the DRM-direct home alone reads the keys); wallpaper effects and `osk_touch` after the home's turn (2551db16, cddf3be4); and SYNC54's review commits (5b8c7dda, d3b13e48, bc3fc04d, eea1cc19, 0e5dd05f, 50d2aa62, 80a49ffb, 89c628d8). `test_android_surface.py`'s local marking test lists every such commit.
+
+## Flycast saves whole (owner finding, build 57, OWNER_DECISIONS_45.md): host-tested only, not tried on the Cube
+
+- [ ] 1. In a Dreamcast game, save to the memory card and close the game within a few seconds with the Quick Menu's Close Game. `adb logcat -d | grep "Thimsy: com.flycast.emulator"` says `closed itself in N ms` (expect well under 1500, up to 6000 with Flycast's Auto Save State on; `did not close itself` is a failure). Start the game again: the save loads.
+- [ ] 2. The same with a long press of Back, with the force-stop hotkey, by starting another game over it, and with a power off from the Quick Menu right after a save.
+- [ ] 3. The menu comes up as fast as before when Flycast closes, and no home or game is started over it.
+- [ ] 4. With Auto Save State on in Flycast: close the game, start it again; the state loads. Restart from the Quick Menu's power menu and from nano-rescue in the same way.
+- [ ] 5. Linux: close Flycast the same way there.
+
+## Bluetooth controllers (owner findings, build 57, OWNER_DECISIONS_45.md): host-tested, the timing measured on the Cube through a test helper
+
+- [ ] 1. Seven or more controllers at once: each shows up in External Controllers and plays. Note how many the radio carries before they stutter.
+- [ ] 2. Input lag with one 8BitDo, with six, and with the Xbox pad as well, also with Bluetooth sound playing. The reports a second of each are in `/data/misc/bluetooth/logs/btsnoop_hci.log.filtered`.
+- [ ] 3. Quick Menu > Bluetooth: Disconnect a controller, its row stays; Connect with it switched on; Connect with it off, then switch it on within 30 s; leave it off (the "did not connect" page after about 32 s).
+- [ ] 4. Pair Device: long names and "(Paired)" side by side in the Thimsy, DSi and Minima menu styles.
+- [ ] 5. A keyboard, a mouse and headphones still connect, reconnect and sound as before.
+- [ ] 6. Linux: the same list, Connect and controller timing (BlueZ): `docs/linux/TEST-PLAN.md`, "Controllers and Bluetooth from padmerge56, Linux's part".
+- [ ] 7. Linux, only if that measuring shows pads at about 27 reports a second: a BlueZ patch that leaves a game controller's list of preferred connection parameters alone (`profiles/gap/gas.c`, `read_ppcp_cb`), as the Android build does (DECISIONS.md CU-SYNC58-BT-4).

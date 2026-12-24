@@ -175,7 +175,7 @@ bool Router::dockWakeTakes(int pad, const SourceEvent& e) {
 }
 
 void Router::padEvent(const SourceEvent& e, int64_t nowNs) {
-    if (!merger_) return;
+    if (!merger_ || ps::outputEcho(e.type)) return;
     now_ = nowNs;
     if (dockWakeTakes(dockPadBuiltIn(e.source), e)) return;
     if (identifyActive_ && e.source >= 0 && e.source < static_cast<int>(builtInPress_.size())) {
@@ -334,8 +334,11 @@ void Router::planPending() {
 void Router::externalEvent(int id, const SourceEvent& e, int64_t nowNs) {
     auto it = pads_.find(id);
     if (it == pads_.end()) return;
+    // A vibration or light command padd or a game wrote to the pad comes back here as its event (evdev gives
+    // it to every reader): it is no report, so nothing below hears it, and the pad stays unheard.
+    if (ps::outputEcho(e.type)) return;
     PadRec& p = it->second;
-    p.heard = true;
+    if (e.type != EV_SYN) p.heard = true;
     now_ = nowNs;
     if (dockWakeTakes(id, e)) return;
     if (identifyActive_) reportPress(p.member, &p.press, e);

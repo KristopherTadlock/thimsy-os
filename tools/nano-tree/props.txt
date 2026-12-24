@@ -624,6 +624,7 @@ sys.gammaos.nano.cc.bottomapp
 sys.gammaos.nano.clear_forced_size
 sys.gammaos.nano.clip_ready
 sys.gammaos.nano.clip_req
+sys.gammaos.nano.closing
 sys.gammaos.nano.direct_test
 sys.gammaos.nano.do_launch
 sys.gammaos.nano.docknotice

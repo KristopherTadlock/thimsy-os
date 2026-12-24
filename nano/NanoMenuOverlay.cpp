@@ -2091,6 +2091,9 @@ void NanoMenu::overlayGoToLauncher() {
     navRelease(NavDir::None);
     mOverlayLaunchPending = false;     // a launch from the menu is over: Back held ends it
     mOverlayLaunchTarget.clear();
+    // Its worker may still be closing the old app with killing=1 (Flycast: up to 6 s): overlayPoll must
+    // not take the launcher down for that. Reset there once killing is 0.
+    mOverlayCloseKilling = true;
     property_set("sys.gammaos.nano.drop_input", "1");   // Nano owns the input
     mDisplayDirty = true;
 }
@@ -2599,11 +2602,13 @@ void NanoMenu::overlayCloseFocusedApp() {
             property_set("sys.gammaos.nano.killing", "1");
             mOverlayCloseKilling = true;   // overlayPoll keeps the launcher up meanwhile
         }
-        std::thread([pkg, killing, release]() {
+        const uint32_t launchGen = mLaunchGen.load();
+        std::thread([this, pkg, killing, release, launchGen]() {
             overlayPauseStopping(release);
             nanoplat::get().pause->closeGame(pkg);
             overlayPauseRelease(release);   // cleared once it has gone, never resumed first
-            if (killing) property_set("sys.gammaos.nano.killing", "0");
+            // A launch begun meanwhile owns killing now.
+            if (killing && mLaunchGen.load() == launchGen) property_set("sys.gammaos.nano.killing", "0");
         }).detach();
     }
     if (overlayHome) {
@@ -2837,6 +2842,25 @@ void NanoMenu::overlayCloseRunningApp(const std::string& old, const std::string&
     }
 }
 
+// PKG saves as it ends (nanoseam::overlaylaunch::cleanCloseMs) and may still be at it after Close Game, Back
+// or Home, with Nano usable meanwhile. A game started now would land in the app that ends and be stopped with
+// it, so the launch waits: for PhoneWindowManager's stop (sys.gammaos.nano.closing), then for a stop of its
+// own, which system_server holds until a close under way is done. Runs on the launch worker.
+static void overlayWaitCleanClose(const std::string& pkg, int closeMs) {
+    for (int i = 0; android::base::GetProperty("sys.gammaos.nano.closing", "") == pkg; i++) {
+        if (i * 100 >= closeMs + 2000) {   // its writer died: not waited for again
+            property_set("sys.gammaos.nano.closing", "");
+            break;
+        }
+        usleep(100000);
+    }
+    const std::set<int> pids = overlayGetPids(pkg.c_str());
+    if (pids.empty()) return;
+    ALOGI("overlay: %s still runs, closed before its launch", pkg.c_str());
+    nanoseam::apps::forceStop(pkg);
+    for (int i = 0; i < 30 && overlayAnyAlive(pids); i++) usleep(100000);
+}
+
 // The signals of a launch that is over with nothing of it running (failed, given up, or ended with the old
 // game): the retroarch trigger first, so nothing can start it again, then the app, its game (with their
 // files) and the start watch's keys. `killing` and the Quick Resume prime are the caller's.
@@ -3047,6 +3071,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
                     return;
             }
         }
+        const int cleanCloseMs = startsApp ? nanoseam::overlaylaunch::cleanCloseMs(pkg) : 0;
+        if (cleanCloseMs > 0 && !backgroundHas(pkg)) overlayWaitCleanClose(pkg, cleanCloseMs);
         // review50: Back held 3 s while the old app was closing (an ESC save waits up to 10 s) ended this
         // launch (go_home cleared the pending launch and its watch): the new app is not started behind
         // Nano's menu, unwatched and never shown. Checked before the disc settle, so a launch given up moves

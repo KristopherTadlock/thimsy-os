@@ -710,6 +710,7 @@ TEST(RaConfig, HotkeyRulesFollowTheMovedFolders) {
 
 TEST(RaConfig, HotkeysWriteThroughOnlyTheMovesLinks) {
   using android::nanohotkeys::isCardEmulatorFolder;
+  using android::nanohotkeys::folderThroughMoveLinks;
   using android::nanohotkeys::throughMoveLinks;
   EXPECT_TRUE(isCardEmulatorFolder("/storage/1234-ABCD/emulator_config/dolphin/Config"));
   EXPECT_FALSE(isCardEmulatorFolder("/storage/emulated/0/emulator_config/dolphin/Config"));
@@ -741,6 +742,12 @@ TEST(RaConfig, HotkeysWriteThroughOnlyTheMovesLinks) {
   // A link somewhere the move never points: nothing is written.
   ASSERT_EQ(0, symlink(t.path().c_str(), (files + "/Elsewhere").c_str()));
   EXPECT_EQ("", throughMoveLinks(files + "/Elsewhere/Hotkeys.ini", onCard));
+  // The linked folder itself (test 57: Dolphin's Config was given back as the link and passed by).
+  EXPECT_EQ(card + "/Config", folderThroughMoveLinks(files + "/Config", onCard));
+  EXPECT_EQ(card + "/Config", folderThroughMoveLinks(files + "/Config/", onCard));
+  EXPECT_EQ(files, folderThroughMoveLinks(files, onCard));                          // a real folder
+  EXPECT_EQ(files + "/Other", folderThroughMoveLinks(files + "/Other", onCard));   // not there
+  EXPECT_EQ("", folderThroughMoveLinks(files + "/Elsewhere", onCard));
 }
 
 // W37-arcade: provision and the arcade remap with a platform's Host (NanoHotkeys.h), here Linux's

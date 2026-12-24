@@ -50,6 +50,10 @@
 // Paired, Connected), --timeout N scan on then devices for an inquiry, --agent NoInputNoOutput pair,
 // trust and connect for a pairing (after a 5 s scan when info no longer knows the device: BlueZ drops
 // an unpaired device TemporaryTimeout, 30 s, after it last saw it), remove, connect, disconnect.
+// The wizard's Connect and Disconnect answer when the link is really there or gone, as gammaos-net's do:
+// after BlueZ's own answer info <mac> is read every half second, for 32 s at most until Connected has held
+// for three looks (twelve when it was up before), and for 8 s until it is gone. Nothing here ends another
+// caller's scan: each bluetoothctl is its own D-Bus client, and BlueZ scans while any client asks for it.
 // The wizard's pairing (btWizPair) goes through the pairing agent, thimsy-btagent (BT-AGENT,
 // linux/docs/bluetooth.md), while it runs (sys.thimsy.btagent.ready=1): Nano writes the device and
 // the mode (sys.thimsy.bt.pair_cmd: "ask" for "--ask", "pin" with the PIN, "auto" for none), the
@@ -64,13 +68,15 @@
 // setBluetoothEnabled is, so the PS3 wizard starts and stops the daemons too. Bluetooth reads as off
 // without running bluetoothctl unless the daemons are meant to run: ro.thimsy.device.bluetooth is
 // true, persist.thimsy.bluetooth.enabled is 1 and the system bus's socket is there (D35bluetooth
-// starts neither otherwise, and the net poll asks every few seconds). When bluetoothctl is missing
-// or does not answer (no bluetoothd), Bluetooth reads as unknown and bluetoothctl is not run again
-// for 30 s, or until the switch is used.
+// starts neither otherwise, and the net poll asks every few seconds). When bluetoothctl is missing,
+// or two runs in a row are ended without a word (no bluetoothd: run with a command it says nothing
+// while it waits for one), Bluetooth reads as unknown and bluetoothctl is not run again for 30 s, or
+// until the switch is used.
 //
 // Every call runs on the caller's thread and is bounded: each control request by wpaReplyMs, each
 // bluetoothctl by its own deadline (a few seconds; a scan its length plus 5 s; a pairing 60 s), and
-// the waits for a connection by about 25 s. The calls the menu makes on its render or input thread
+// the waits for a connection by about 25 s (the Bluetooth wizard's by 32 s, on its worker thread).
+// The calls the menu makes on its render or input thread
 // (wifiRadioEnabled, wifiAddresses, wifiMacAndIp: one or two requests; unpairBt: bluetoothctl remove
 // with a 4 s deadline) stay well under its 8 s watchdog. joinWithConfig (the WifiConfig seam) blocks
 // for the join's waits (about 25 s at most), then the action script (a few seconds; 30 s at most), and
