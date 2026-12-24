@@ -569,6 +569,43 @@ class StageE2E(unittest.TestCase):
         self.assertEqual(s.verb("rescue-active 0"), "ok")
         wait_for(lambda: len(s.overlay_pid_list()) >= 2, timeout=2, what="the overlay's restart")
 
+    def cpu_menu_over_a_stuck_overlay(self, **kw):
+        """Both menus up as they are when the overlay hangs: the pids of the overlay and thimsy-rescue."""
+        s = self.start(**kw)
+        s.spawn()
+        overlay = wait_for(lambda: s.overlay_pid_list(), what="the overlay")[0]
+        (rescue, _sock), = wait_for(lambda: s.rescue_list(), what="thimsy-rescue")
+        self.assertEqual(s.verb("pause"), "ok")
+        self.assertEqual(s.verb("rescue-active 1"), "ok")
+        self.assertEqual(s.verb("pause rescue"), "ok")
+        return s, overlay, rescue
+
+    def gone(self, pid: int) -> bool:
+        return not os.path.exists("/proc/%d" % pid)
+
+    # CU-CLOSE58-6: the hook holds the game until both menus' sockets are closed, so they end first.
+    def test_a_power_action_in_the_cpu_menu_ends_both_menus_and_the_save_is_whole(self):
+        s, overlay, rescue = self.cpu_menu_over_a_stuck_overlay(clean=True, on_term="save", close_grace_ms=5000)
+        s.send("close")   # Session::power()
+        wait_for(lambda: self.gone(overlay) and self.gone(rescue), timeout=2, what="both menus' ends")
+        self.assertEqual(s.key("sys.gammaos.nano.show_overlay"), "0")
+        self.assertIsNone(s.game.poll())   # the game still writes
+        s.game.wait(timeout=6)
+        self.assertEqual(read_text(s.game_log + ".save"), SAVE_WHOLE)
+        s.kill_game_as_the_kernel()
+        self.assertEqual(s.wait_exit(), 0)
+        self.assertEqual(len(s.overlay_pid_list()), 1)   # neither was started again
+        self.assertEqual(len(s.rescue_list()), 1)
+
+    def test_close_game_in_the_cpu_menu_ends_both_menus_and_the_save_is_whole(self):
+        s, overlay, rescue = self.cpu_menu_over_a_stuck_overlay(clean=True, on_term="save")
+        self.assertEqual(s.verb("close now"), "ok")
+        wait_for(lambda: self.gone(overlay) and self.gone(rescue), timeout=2, what="both menus' ends")
+        s.game.wait(timeout=6)
+        self.assertEqual(read_text(s.game_log + ".save"), SAVE_WHOLE)
+        s.kill_game_as_the_kernel()
+        self.assertEqual(s.wait_exit(), 0)
+
     def test_a_rescue_that_dies_with_its_menu_up_clears_the_key_and_is_restarted(self):
         s = self.start()
         s.spawn()

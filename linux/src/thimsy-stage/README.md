@@ -35,7 +35,11 @@ What it does:
   the game does not save. Where launch.json says `close_clean` (Flycast, which writes the end of a
   save only as it ends) it sends SIGCONT and SIGTERM instead and waits while the launch uses
   processor time: the kill comes after 1.5 s without any, 6 s in all (CU-CLOSE58-1). The time a
-  game spends frozen counts in none of these waits. A game that will not die is given up 10 s after the kill (exit 3), and
+  game spends frozen counts in none of these waits. A program that is asked to end must run, and the
+  plane hook holds it under a menu: so with the CPU Quick Menu up the stage first clears the summon
+  keys and kills `thimsy-rescue`, and the overlay when that holds the game too; at its own closes (an
+  unplugged output, SIGTERM) it kills an overlay that holds the game. Neither is started again for
+  that game (CU-CLOSE58-6). A game that will not die is given up 10 s after the kill (exit 3), and
   the session's guard 4 takes over.
 - **Owns the game's run state.** Reasons `menu` and `clock` (from `pause` and `resume`) hold the
   game: the hook's gate does it (the overlay drives the gate), and RetroArch also gets

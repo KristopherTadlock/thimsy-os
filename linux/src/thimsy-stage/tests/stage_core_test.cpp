@@ -1310,3 +1310,165 @@ TEST(StageCoreClean, ACloseNowBeforeTheSpawnIsTheCleanOne) {
     EXPECT_EQ(count(a, ActKind::SignalGame, SIGTERM), 1);
     EXPECT_EQ(count(a, ActKind::CgroupKill), 0);
 }
+
+// ---- A menu over a game that is asked to end (CU-CLOSE58-6): the plane hook holds the game in its swap
+// until the menu's socket closes, so the menus end before the request is sent. ----
+
+namespace {
+
+struct Menus : Running {
+    explicit Menus(bool retroarch, bool clean) : Running(retroarch, setup(retroarch, clean), true) {
+        core.rescueStarted(0, 70);
+    }
+    static StageSetup setup(bool retroarch, bool clean) {
+        StageSetup s = clean ? flycast() : setupFor(retroarch);
+        s.rescue = true;
+        return s;
+    }
+    // The CPU Quick Menu opens as thimsy-rescue's core opens it; stuck: over an overlay that holds the game.
+    void open(bool stuck) {
+        if (stuck) verb(0, "pause");
+        verb(10, "rescue-active 1");
+        verb(10, "pause rescue");
+    }
+};
+
+// Both menus' ends and the summon's come before the request; what is `ask` is the request.
+void expectMenusEndFirst(const Acts& a, bool overlayToo, ActKind ask, const std::string& askText = "") {
+    const int rescue = indexOf(a, ActKind::SignalRescue);
+    const int asked = indexOf(a, ask, askText);
+    const int show = indexOf(a, ActKind::SetKey, "sys.gammaos.nano.show_overlay");
+    const int summon = indexOf(a, ActKind::SetKey, "sys.gammaos.nano.qs_summon");
+    ASSERT_GE(rescue, 0);
+    ASSERT_GE(asked, 0);
+    ASSERT_GE(show, 0);
+    ASSERT_GE(summon, 0);
+    EXPECT_EQ(count(a, ActKind::SignalRescue, SIGKILL), 1);
+    EXPECT_EQ(count(a, ActKind::SignalOverlay, SIGKILL), overlayToo ? 1 : 0);
+    EXPECT_EQ(count(a, ActKind::SignalOverlay), overlayToo ? 1 : 0);
+    EXPECT_EQ(a[show].value, "0");
+    EXPECT_EQ(a[summon].value, "0");
+    EXPECT_LT(show, rescue);
+    EXPECT_LT(rescue, asked);
+    if (overlayToo) {
+        EXPECT_LT(show, indexOf(a, ActKind::SignalOverlay));
+        EXPECT_LT(indexOf(a, ActKind::SignalOverlay), asked);
+    }
+    EXPECT_EQ(count(a, ActKind::CgroupKill), 0);
+}
+
+}  // namespace
+
+// Power Off and Restart in the CPU Quick Menu, power held for 7 s and an empty battery: Session::power()'s
+// `close`. The menu stays up by itself, and RetroArch and Flycast behind it could not read the request.
+TEST(StageCoreMenus, APowerActionEndsTheCpuMenuBeforeTheGameIsAsked) {
+    for (const bool stuck : {false, true}) {
+        SCOPED_TRACE(stuck ? "over a stuck overlay" : "the setting");
+        Menus fly(false, true);
+        fly.open(stuck);
+        expectMenusEndFirst(fly.channel(1000, "close"), stuck, ActKind::SignalGame);
+        Menus ra(true, false);
+        ra.open(stuck);
+        expectMenusEndFirst(ra.channel(1000, "close"), stuck, ActKind::WriteRa, "QUIT");
+    }
+}
+
+TEST(StageCoreMenus, CloseGameInTheCpuMenuAsksFlycastWithNoMenuLeft) {
+    for (const bool stuck : {false, true}) {
+        SCOPED_TRACE(stuck ? "over a stuck overlay" : "the setting");
+        Menus r(false, true);
+        r.open(stuck);
+        expectMenusEndFirst(r.verb(1000, "close now"), stuck, ActKind::SignalGame);
+        EXPECT_EQ(r.core.ladder().step(), Ladder::Step::Clean);
+    }
+}
+
+// OA-80: every other program is stopped at once, whatever holds it; the menus go with the launch.
+TEST(StageCoreMenus, AKillAtOnceLeavesTheMenusToTheLaunchsEnd) {
+    for (const bool retroarch : {false, true}) {
+        Menus r(retroarch, false);
+        r.open(true);
+        Acts a = r.verb(1000, "close now");
+        EXPECT_EQ(count(a, ActKind::CgroupKill), 1);
+        EXPECT_EQ(count(a, ActKind::SignalOverlay), 0);
+        EXPECT_EQ(count(a, ActKind::SignalRescue), 0);
+        EXPECT_EQ(count(a, ActKind::SetKey), 0);
+    }
+}
+
+// The overlay lets the game go itself before its Close Game and at a shutdown, where it still saves.
+TEST(StageCoreMenus, TheOverlaysOwnMenuIsLeftToTheOverlay) {
+    for (const char* verb : {"close", "close now", "close keep"}) {
+        SCOPED_TRACE(verb);
+        Menus r(false, true);
+        r.verb(0, "pause");
+        Acts a = r.verb(1000, verb);
+        EXPECT_EQ(count(a, ActKind::SignalGame, SIGTERM), 1);
+        EXPECT_EQ(count(a, ActKind::SignalOverlay), 0);
+        EXPECT_EQ(count(a, ActKind::SignalRescue), 0);
+        EXPECT_EQ(count(a, ActKind::SetKey), 0);
+    }
+}
+
+// The cable pulled, or SIGTERM to the stage, with the Quick Menu open: nobody told the overlay.
+TEST(StageCoreMenus, AnOutputUnpluggedUnderTheQuickMenuEndsIt) {
+    StageSetup s = setupFor(true);
+    s.watchOutput = true;
+    for (const bool menu : {false, true}) {
+        Running r(true, s, true);
+        r.core.outputChanged(0, true);
+        if (menu) r.verb(500, "pause");
+        r.core.outputChanged(1000, false);
+        Acts a = r.core.onTick(3000);
+        ASSERT_EQ(count(a, ActKind::WriteRa, "QUIT"), 1);
+        EXPECT_EQ(count(a, ActKind::SignalOverlay, SIGKILL), menu ? 1 : 0);
+        if (menu) {
+            EXPECT_LT(indexOf(a, ActKind::SignalOverlay), indexOf(a, ActKind::WriteRa, "QUIT"));
+        }
+    }
+}
+
+TEST(StageCoreMenus, ASigtermToTheStageUnderTheQuickMenuEndsIt) {
+    Flycast r;
+    r.verb(0, "pause");
+    Acts a = r.core.terminate(100);
+    EXPECT_EQ(count(a, ActKind::SignalOverlay, SIGKILL), 1);
+    EXPECT_LT(indexOf(a, ActKind::SignalOverlay), indexOf(a, ActKind::SignalGame));
+}
+
+// Neither comes back over the game that is ending, and the launch ends as ever.
+TEST(StageCoreMenus, TheEndedMenusStayAwayUntilTheLaunchEnds) {
+    Menus r(false, true);
+    r.open(true);
+    r.verb(1000, "close now");
+    r.core.gameWork(1000, 0);
+    Acts all = r.core.overlayExited(1010);
+    for (const Act& x : r.core.rescueExited(1010)) all.push_back(x);
+    EXPECT_EQ(count(all, ActKind::SetKey, kKeyRescueActive), 1);
+    EXPECT_FALSE(r.core.rescueActive());
+    for (Ms t = 1100; t <= 6900; t += 100) {
+        for (const Act& x : r.core.onTick(t)) all.push_back(x);
+        r.core.gameWork(t, t * 1000);   // it is writing
+    }
+    EXPECT_EQ(count(all, ActKind::StartOverlay), 0);
+    EXPECT_EQ(count(all, ActKind::StartRescue), 0);
+    EXPECT_EQ(count(all, ActKind::CgroupKill), 0);
+    r.core.gameExited(6950);
+    EXPECT_EQ(count(r.core.cgroupEmptied(6960), ActKind::Exit, kExitDone), 1);
+}
+
+// A game started from the overlay while Flycast ends: the next game has a CPU Quick Menu again.
+TEST(StageCoreMenus, TheNextGameOfASwitchGetsTheCpuMenuBack) {
+    Menus r(false, true);
+    r.open(false);
+    r.verb(1000, "close now");
+    r.core.rescueExited(1010);
+    EXPECT_EQ(r.reply(1100, "close keep"), "ok");
+    r.core.gameExited(1200);
+    r.core.cgroupEmptied(1210);
+    ASSERT_EQ(r.core.state(), StageCore::GameState::Between);
+    LaunchInfo next;
+    next.definition = "ppsspp";
+    next.kind = "standalone";
+    EXPECT_EQ(count(r.core.nextGame(1300, next, 0), ActKind::StartRescue), 1);
+}

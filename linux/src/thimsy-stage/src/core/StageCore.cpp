@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "core/MissRecord.h"
+#include "thimsy/padd_protocol.h"
 
 namespace thimsy {
 namespace stage {
@@ -332,7 +333,7 @@ Acts StageCore::enterBetween(Ms now) {
     return out;
 }
 
-Acts StageCore::nextGame(Ms, const LaunchInfo& info, long long bootMs) {
+Acts StageCore::nextGame(Ms now, const LaunchInfo& info, long long bootMs) {
     if (done_ || state_ != GameState::Between) return {Act::channel("next-failed not-between")};
     if (info.display != setup_.display) {
         return {Act::log("next refused: display " + info.display + ", the launch is " + setup_.display),
@@ -356,11 +357,34 @@ Acts StageCore::nextGame(Ms, const LaunchInfo& info, long long bootMs) {
     if (setup_.bootMs > 0) out.push_back(Act::setKey(kKeyGameStartMs, std::to_string(setup_.bootMs)));
     out.push_back(Act::setKey(kKeyOverlayPath, ""));
     out.push_back(Act::setKey(kKeyOverlayLayout, ""));
+    if (rescue_.parked()) {   // ended with the old game (endMenus): the new one has its CPU Quick Menu too
+        rescue_.park(false);
+        if (rescueOn() && !rescue_.running() && !rescue_.isStarting() && !rescue_.gaveUp())
+            append(&out, startRescue(now));
+    }
     out.push_back(Act::spawnGame());
     return out;
 }
 
-Acts StageCore::close(Ms now) {
+void StageCore::endMenus(bool own, Acts* out) {
+    const bool holds = runState_.has(kOverlayReasons);
+    if (!rescueActive_ && !(own && holds)) return;
+    out->push_back(Act::log("the game is asked to end: the menu that holds it goes first"));
+    // The summon first: with the CPU Quick Menu gone the overlay would answer it, and hold the game again.
+    out->push_back(Act::setKey(padd::kSummonKey, "0"));
+    out->push_back(Act::setKey(padd::kShowOverlayKey, "0"));
+    if (holds) {
+        watchdog_.disarm();
+        overlay_.park(true);   // no crash, and not started again
+        if (overlay_.running()) out->push_back(Act::signalOverlay(SIGKILL));
+    }
+    if (rescueActive_) {
+        rescue_.park(true);
+        if (rescue_.running()) out->push_back(Act::signalRescue(SIGKILL));
+    }
+}
+
+Acts StageCore::close(Ms now, bool own) {
     if (state_ == GameState::Between) return finish(now, kExitSwitchFailed);
     keepOverlay_ = false;
     switch (state_) {
@@ -370,6 +394,7 @@ Acts StageCore::close(Ms now) {
         case GameState::Running: {
             Acts out;
             if (parkPending_) append(&out, parkFailed(now, "error the game is closing"));
+            endMenus(own, &out);
             if (parked_) out.push_back(Act::log("a parked launch closes: thawed for its ladder"));
             parked_ = false;   // dropHolds thaws it: QUIT or SIGTERM must reach it
             append(&out, runState_.dropHolds(true));
@@ -382,7 +407,7 @@ Acts StageCore::close(Ms now) {
     }
 }
 
-Acts StageCore::closeNow(Ms now) {
+Acts StageCore::closeNow(Ms now, bool own) {
     if (state_ == GameState::Between) return finish(now, kExitSwitchFailed);
     // giveUp after a switch start that never drew: home with the launch_failed notice (status 4).
     if (switched_ && !drawn_) exitStatus_ = kExitSwitchFailed;
@@ -395,6 +420,7 @@ Acts StageCore::closeNow(Ms now) {
         case GameState::Ending: {
             Acts out;
             if (parkPending_) append(&out, parkFailed(now, "error the game is closing"));
+            if (ladder_.clean()) endMenus(own, &out);   // a kill needs nobody's leave
             parked_ = false;
             // cgroup.kill kills a frozen cgroup too; a program that is asked first must run to end itself.
             append(&out, runState_.dropHolds(ladder_.clean()));
@@ -724,11 +750,11 @@ Acts StageCore::terminate(Ms now) {
     }
     if (terminations_ == 1) {
         Acts out{Act::log("SIGTERM: closing the game")};
-        append(&out, close(now));
+        append(&out, close(now, true));
         return out;
     }
     Acts out{Act::log("SIGTERM again: closing the game now")};
-    append(&out, closeNow(now));
+    append(&out, closeNow(now, true));
     return out;
 }
 
@@ -790,7 +816,7 @@ Acts StageCore::onTick(Ms now) {
     if (rescue_.due(now)) append(&out, startRescue(now));
     if (state_ != GameState::Between && unplug_.fire(now)) {
         out.push_back(Act::log("the game's output has been disconnected for 2 s: closing the game"));
-        append(&out, close(now));
+        append(&out, close(now, true));
     }
     return out;
 }

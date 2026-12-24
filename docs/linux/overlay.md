@@ -767,7 +767,7 @@ Android has `nano-rescue` (nano-144, `PLAN.md` sections 4 to 6): a small process
 
 **Closing and the guards.**
 
-- Close Game or Close App, after Yes, is the stage's `close now` (OA-80), the same as the GPU menu's. Restart and Power Off are the session's requests; for the game they run their own exits (section 8's ladder). Resume hides the CPU menu, drops the lease and resumes the game.
+- Close Game or Close App, after Yes, is the stage's `close now` (OA-80), the same as the GPU menu's. Restart and Power Off are the session's requests; for the game they run their own exits (section 8's ladder). The game is held under this menu, so where it is asked to end (those two, and Flycast's Close Game) the stage ends `thimsy-rescue`, and a stuck overlay that holds the game too, before it asks (CU-CLOSE58-6). Resume hides the CPU menu, drops the lease and resumes the game.
 - Section 8's guard 2 still runs: a stuck overlay stops its heartbeat, the hook lifts the gate and disables the overlay's buffer, and the stage kills the overlay. While `rescue_active` is `1` the stage does not respawn it; `NanoRescueCore` asks for that after a close (`kRecoverMs`).
 - If `rescue.sock` closes or `thimsy-rescue` dies, the hook takes the CPU menu down (as for the overlay), padd drops its lease, and the stage drops the `rescue` hold (the overlay's own reasons stay), writes `init.svc.nano-rescue=stopped` and respawns it.
 - The 10 s hotkey hold (5.3) drops every lease, the CPU menu's too, and sends `overlay-reset`. It never closes the game.

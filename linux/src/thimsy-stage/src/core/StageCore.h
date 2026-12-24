@@ -43,6 +43,12 @@
 //                 it for its ladder. The session's `unpark` (with the game's new lease) serves
 //                 stage.sock again, thaws the game, restarts both children and answers `unparked`;
 //                 the game's plane hook asks `lease` for the lease and moves the game onto it.
+//   the gate      a program that is asked to end must run to do it, and the plane hook holds it
+//                 under a menu. The overlay lets it go itself before its Close Game and at a
+//                 shutdown. The CPU Quick Menu stays up at a power action, and the stuck overlay
+//                 under it keeps its own hold; at the stage's own closes (an unplugged output,
+//                 SIGTERM) nobody told the overlay. There the stage ends the menu, and the hook
+//                 lets the game go with the menu's socket (endMenus, CU-CLOSE58-6).
 //   SIGTERM       the stage's own: `close`; a second one: `close now`.
 #pragma once
 
@@ -191,8 +197,13 @@ class StageCore {
     bool childrenGone() const;
     // finish(): SIGTERM to every child that runs; true when one does.
     bool stopChildren(Ms now, Acts* out);
-    Acts close(Ms now);
-    Acts closeNow(Ms now);
+    // own: the stage closes the game by itself, so the overlay does not know (an unplugged output, SIGTERM).
+    Acts close(Ms now, bool own = false);
+    Acts closeNow(Ms now, bool own = false);
+    // Before the program is asked to end: kills the menus that hold it in the hook's gate (the CPU Quick
+    // Menu, and the overlay when it holds the game under that or at a close of the stage's own). They are
+    // not started again for this game. Call it before the holds are dropped.
+    void endMenus(bool own, Acts* out);
     Acts closeKeep(Ms now);
     Acts enterBetween(Ms now);
     // The launch is over (or given up): stop the overlay and the rescue, then exit with status.
