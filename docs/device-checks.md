@@ -143,6 +143,10 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **An emulator started by a button (R-272).** Linux: assign Launch App > Flycast to a button and start it with two pads: both play, in order. Set PPSSPP's Screen
+  Orientation in Applications and start it by the button: it turns. Change it in the Quick Menu and start it again: the change is kept.
+- [ ] **One request for one change (R-271).** Linux: change Performance Mode once in the Quick Menu: the session's log shows one `perf:` request, not two. Let the device
+  go to sleep by its screen timeout and wake it, ten times: it stays awake each time.
 - [ ] **Restore Default Settings (R-269).** Linux at 640x480, in English and in Greek: the whole question and both answers can be seen. Before it, save in PPSSPP and in
   Flycast: the saves are under `/storage/.config/ppsspp` and `/storage/.local/share/flycast`, as the question says. Use a card whose data may be lost.
 - [ ] **Sync Now without the Internet (R-269).** Linux: Wi-Fi on, the router without an Internet connection, Sync Now; restore the connection and Sync Now again after
