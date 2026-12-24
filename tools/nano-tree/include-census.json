@@ -1283,6 +1283,7 @@
    "includes": [
     "lib:gles:GLES2/gl2.h",
     "nano:NanoBootChime.h",
+    "nano:NanoEarlyAudio.h",
     "nano:NanoMenu.h",
     "nano:NanoPlatform.h",
     "shim:compat/include/cutils/properties.h",
@@ -6335,6 +6336,12 @@
     "nano:test/unit/nano_test_fs.h"
    ]
   },
+  "test/unit/NanoEarlyAudio_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoEarlyAudio.h"
+   ]
+  },
   "test/unit/NanoEmuDefs_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -10486,6 +10493,12 @@
    "needs": {}
   },
   "test/unit/NanoDvbSub_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoEarlyAudio_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

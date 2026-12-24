@@ -11,7 +11,7 @@
 
 #include <string>
 
-// True if the direct-PCM path should be attempted on THIS device: a card 0 playback node exists and
+// True if the direct-PCM path should be attempted on THIS device: a playback node of its card exists and
 // the direct path has not already failed this session. Works on any ALSA device, not just the rk817
 // (the speaker-route mixer step is best-effort). The engine marks itself unusable on the first
 // pcm_open/pcm_write failure so callers cleanly fall back to the normal AAudio path.
@@ -20,9 +20,10 @@ bool nanoDirectAudioUsable();
 // ---- Sequential direct-to-ALSA engine (RG DS pre-boot-complete window) --------------------------
 // A single persistent detached worker owns the one rk817 PCM substream ONLY while a voice is
 // active: a small one-shot queue plus one optional looping voice, mixed. `gain` is the FINAL linear
-// scalar (per-voice master * dB-mapped system volume), already computed by the caller. All calls are non-blocking and render-thread safe. The
-// worker self-paces on pcm_write, yields on EBUSY / write error with no retry, and enforces a hard
-// wall-time cap on the loop so it can never hold the card indefinitely.
+// scalar (per-voice master * dB-mapped system volume), already computed by the caller. All calls are
+// render-thread safe; the two that start a sound read its file first, and nanoDirectShutdown waits for the
+// card (1 s at most). The worker self-paces on pcm_write, yields on EBUSY / write error with no retry, and
+// lets the card go after a minute of the loop or of silence; the next sound takes it again.
 void nanoDirectPlayOneShot(const std::string& wavPath, float gain);  // queue a one-shot
 void nanoDirectStartLoop  (const std::string& wavPath, float gain);  // set/replace the looping voice
 void nanoDirectSetGain    (float gain);   // live-update the active loop gain (volume changed before boot completes)

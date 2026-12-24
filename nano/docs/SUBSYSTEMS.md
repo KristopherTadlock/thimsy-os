@@ -124,6 +124,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 ## Hardware audio
 
 - `NanoBootChime.cpp` / `.h` — direct-ALSA early menu audio (before boot completes).
+- `NanoEarlyAudio.h` — when that audio may have the sound card (on the ES-DE home only until the audio service is up, never in the overlay) and how loud it is.
 - `NanoBtStable.cpp` / `.h` — A2DP stability monitor.
 - `NanoBacklight.h`, `NanoSliderHud.h` — backlight + slider HUD helpers.
 

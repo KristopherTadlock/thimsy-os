@@ -1,0 +1,3 @@
+# When and how loud the menu sounds play before Android's audio service is up, header-only (NanoEarlyAudio.h).
+[test-unit]
+test/unit/NanoEarlyAudio_test.cpp
