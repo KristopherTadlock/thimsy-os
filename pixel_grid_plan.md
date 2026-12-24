@@ -880,3 +880,116 @@ worker analyses (Pass A's readback as received, time, generation, orientation) a
 to `/data/misc/wmtrace/thimsy_grid_*.tgr`; `tools/pixel_grid/grid_pull.sh` pulls them and
 `tools/pixel_grid/grid_replay.cpp` replays them through any copy of the grid code, so a fix can be judged on
 the frames the Cube really saw. Not compiled for Android yet.
+
+## 19. The border ring (2026-12-24)
+
+Thimsy's shader for the emulators (`thimsy-border`, format 5) draws its frame's size, its viewport's size
+and the position in it into the outermost pixels of its picture: near-black codes (1 to 4, 0, 1), in tiles
+of 53 pixels, each with a checksum. SurfaceFlinger now reads that ring and takes the grid from it. The frame
+and the viewport are read, not guessed, so nothing drifts, a dark scene or a toast can't move them, and Pass A,
+the estimator and the tracker stop. One thing the ring doesn't say is measured: whether the frame only repeats
+a smaller picture ("Multiples", below). Without a ring everything is as in build 58. The emulators and the ring's format are not
+changed. `persist.gammaos.shader.crop.border` turns it `off` (default on; it matters only with Sharpen
+Pixels on or a custom preset on the game).
+
+**Parts**
+
+| File | What |
+|---|---|
+| `ThimsyGridBorder.{h,c}` | The reader. Plain C11 that also builds as C++17, no heap, threads, GPU or clock: the Linux build is to carry the same two files. It says which lines it wants, decodes them, and holds the border |
+| `ThimsyBorderGrid.{h,cpp}` | From the border to the two axes' locks, who gives the grid (ring or tracker), and what a composition does (`planFrame`). Plain C++, all of it run by the host tests |
+| `ThimsySurfaceScaler` | Only draws the line pass, reads it back and passes it on |
+| `ThimsyGridRecord.h` | Recordings hold the line readbacks too (`BRD1`); `grid_replay --border` replays them |
+
+**The line pass** copies whole rows and columns of the buffer into a `max(w, h) x 32` RGBA8 surface, one
+draw per run of lines, read back asynchronously like Pass A's. The buffer is read raw and rounded to bytes in
+the shader: the ring is exact values.
+
+**States** (`sys.gammaos.shader.crop.state` ends in the word in brackets)
+
+| Ring | Grid | Runs on a new frame |
+|---|---|---|
+| none | the tracker's | Pass A as before; a probe of 6 lines on the first 5 frames, every 8th until frame 64, then every 32nd |
+| held (`border=held`) | the ring's, or that of the smaller picture inside the frame (an emulator's 2x), measured from the buffer | 4 lines, 6 with a multiple, 24 on the frames that measure one: the first ones, then about 3 in 29, all of them for up to a second while one is being confirmed. No Pass A |
+| held, the frame larger than its viewport (`border=held`, `720/1.000/plateau`) | the screen's own pixels | 4 lines. No Pass A, and for 4:3 and 8:7 Cropped no Pass B |
+| held, a fine grid (`border=detail`: 512x448, 640x480 on 720x540) | the tracker says when an axis locks, the ring to what, once the ring has been read on that frame or later | Pass A, and 4 lines every 8th frame |
+| held, frame and viewport the same size (`border=same-size`) | the tracker's: the ring says nothing about it | Pass A, and 4 lines every 8th frame |
+
+A readable tile anywhere keeps the border: on-screen controls, toasts and menus over the rest of the ring
+change nothing. When none was seen for three frames in a row the tracker starts over; a ring that comes back
+is recalled within 8 frames and the readback, or within 32 when it was gone for more than 512 frames: the search
+then costs what it does without a ring. A game that draws a menu once and stands still is looked at again on
+compositions without a new frame, so the old grid doesn't stay on it. Every 8th check reads all four sides, so
+an old ring left in bars that weren't cleared doesn't keep the old grid.
+
+**Multiples.** An emulator's 2x or 3x internal resolution of a 2D game is drawn on the game's own pixels. A
+wrong answer here loses detail, so the smaller picture has to give every buffer pixel of every scan line
+under the shader's own sharp bilinear, within 16 of 765. Ten lines a direction are read each time, on other rows and
+columns each time, until together they lie 6 frame pixels apart (8 measurements for 480 rows, 11 for 640 columns);
+only then is it taken. While it is held one row and one column are checked on every frame, on a sequence that
+covers the picture, and 12 frame pixels that don't fit end it, on one line or several. So pictures that are mostly but not
+wholly made of larger pixels (C64 and Atari 2600 sprites, a Sierra text window, SNES high-resolution text) keep
+the frame's own grid. What an emulator draws over the picture on the *screen's* pixels, a message or an FPS counter,
+is told from the frame's own detail, as the frame couldn't have drawn it either, and changes nothing. That needs
+at least 1.1 screen pixels per frame pixel. Under it (640x480 on a 640x480 screen) a message ends the multiple
+and it is back 15 to 40 frames after the message closes. A multiple that keeps ending takes twice as long to come back
+each time, up to 64 measurements.
+
+**The ring's own pixels are not the picture's.** Pass B's taps stop one texel inside it. From about 1.67
+texels per native pixel (most consoles on the Cube) the picture's outermost native pixels still come out
+exact. Under it the ring covers too much of them: at 1.5 (PSP) the outermost pixel is the nearest texel's
+colour, at 1.1 to 1.4 it and up to three beside it are approximate. On hard-edged test art that is visible in
+the numbers (a channel off by up to 255 in the outermost pixel, 60 in the next); on smooth pictures it is
+under 12. A tap set whose weights would add up to more than 6 takes the nearest texel instead of noise.
+
+**One reading was closed off while wiring it up.** The first long fuzz run of the reader had held 7 wrong
+borders: pictures with copies of a ring line beside the ring and the rest of it hidden were read as a mirrored
+picture on the line's other side, almost wholly off the buffer. A border that shows less than a quarter of its
+viewport either way is now refused (`shows_enough`). The generator that made those 7 frames is back in the
+fuzz test, all 7 now give no border, and 240,000 more frames give no wrong one. A picture zoomed
+so far that under a quarter of its width or height shows gets the tracker.
+
+**Cost** (720x720, the PC; test 58's worker on the same frames, Pass A's unpacking included)
+
+| Picture | Worker, build 58 | Now | Read back, build 58 | Now |
+|---|---|---|---|---|
+| SNES 256x224, ring | 530 to 600 us a frame | 11 to 12 | 115,200 bytes a frame | 17,440 |
+| 640x480 holding 320x240, ring | 540 to 740 | 36 to 45 | 115,200 | 17,280 |
+| 3D 1280x960, ring | 8,400 to 9,800 | 6 to 8 | 30,123 | 11,520 |
+| PS2 512x448, ring (`detail`) | 500 to 530 | the same, and about 6 | 115,200 | 118,453 |
+| no ring | 460 to 540 | the same, and under 1 | 115,200 | 115,707 |
+
+Measuring a multiple takes 0.1 to 0.8 ms on the PC's worker on the frame that does it (0.8 when there is one, on
+some 10 frames at the start and one in 29 at most without one held).
+
+The test pictures are a cycle of five, which keeps the tracker asking for the raw lines; a game it holds
+steadily reads 23,040 bytes a frame, still more than a held ring. **What is added over build 58**: without a
+ring one pass of 6 lines (4,320 texel reads, 0.8 % of a Pass A) on one frame in 32, and 10 lines on one in 32
+after a ring was lost; with a ring the tracker has
+to work beside (`detail`, `same-size`), 4 lines on one frame in 8 and 24 on about one in 29. Zero without a
+ring isn't possible, as something has to look for it. Not measured on a Cube or an H700.
+
+**One held picture may cost more than in build 58**: a soft PSP 3D scene (480x272 on 720x408). Build 58's tracker mostly
+doesn't lock it, and then draws no Pass B; the ring always gives its grid. The limit on fine grids counts Pass B's
+texel reads, which are no more than Pass A's were, but not its drawn pixels and written bytes. It wasn't changed:
+a limit that did would leave every PSP game to the tracker. TODO.md, step 9, measures it.
+
+**Tested on the host**: `ThimsyBorderGrid_test.cpp` draws frames as the shader does (11 systems' sizes, turned,
+mirrored, past the screen's edges, internal multiples, 1080p, 10-bit and half-float buffers), copies the lines
+as the SkSL does, and compares the rebuilt picture with the one it started from: within one step of 255 in every
+pixel, the outermost included, down to 1.67 texels a pixel (2 at 384 wide; a native pixel the screen's edge
+cuts can be its neighbour's colour). Also overlays, a ring that goes and comes back, new frame
+sizes and aspects, late and lost readbacks, and that without a ring the tracker's locks are build 58's frame by
+frame. The five recordings from the Cube (22,437 frames) replay to the same locks as build 58's code.
+
+**Not tested**: the SkSL was not compiled (no Skia here), `ThimsySurfaceScaler.cpp` was only checked against
+stand-in declarations of Skia's API, and nothing ran on a device. TODO.md has the steps.
+
+**For the owner to decide**
+
+1. **Dolphin gives no grid from the ring while its own Output Resampling is on** (`OutputResampling = 5`, as set
+   on the Cubes): it scales before the shader, so the ring says 720x553 in 720x553. The default resampling
+   together with the border shader would give it. Not changed.
+2. **The probe** for games without a ring, above, is a small added cost.
+3. **Fine grids** wait for the tracker to lock. Always locking to the ring would be steadier, and would cost up
+   to 8.9 million texel reads a frame in Pass B.

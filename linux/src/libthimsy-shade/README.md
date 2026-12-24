@@ -20,7 +20,9 @@ the home (phase SH4).
 
 Tests: `make check` builds `tests/core_test.c`, which reads `tests/fixtures/`; the same fixtures are
 checked against a Python reference by `linux/tests/test_global_shaders.py`, which runs today. `make
-check` also runs `pixel_grid_parity` (the shared detector against Android's C++) and
+check` also runs `pixel_grid_parity` (the shared detector against Android's C++), Android's tests of the
+border ring's reader on the copy in `nano/shade/ThimsyGridBorder.c` and of `ThimsyBorderGrid` over it
+(`DECISIONS.md` CU-BORDER59-2, -4; the hook does not use the reader yet) and
 `android_crop_test` (Android's `gammaCropScale` against `tests/fixtures/crop_scale_cases.txt`);
 `make check-gl` runs the runner's GL tests and `grid_gl_test` (the pixel grid's passes on llvmpipe
 against `dump_reference.cpp`); `make bench-grid` times build 47's detector against today's, and

@@ -5188,6 +5188,11 @@
     "shim:compat/include/cutils/properties.h"
    ]
   },
+  "shade/ThimsyGridBorder.c": {
+   "includes": [
+    "nano:shade/ThimsyGridBorder.h"
+   ]
+  },
   "shade/gl/ShadeGlRunner.c": {
    "includes": [
     "lib:gles:GLES2/gl2ext.h",

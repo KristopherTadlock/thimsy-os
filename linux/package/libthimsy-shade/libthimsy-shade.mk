@@ -18,12 +18,13 @@ LIBTHIMSY_SHADE_VERSION = $(or $(THIMSY_GIT_SHA),dev)
 LIBTHIMSY_SHADE_SITE = $(BR2_EXTERNAL_THIMSY_PATH)/src/libthimsy-shade
 LIBTHIMSY_SHADE_SITE_METHOD = local
 # nano/shade's files (the shared model GlobalShaderModel.h with
-# GlobalShaderParams.inc, the pixel-grid detector PixelGrid.h and .c, the bundle
+# GlobalShaderParams.inc, the pixel-grid detector PixelGrid.h and .c, the border
+# ring's reader ThimsyGridBorder.h and .c, the bundle
 # reader ShadeBundle.h, the chain planner ShadeChainPlan.h and the GL runner
 # gl/ShadeGlRunner.c) are dual-licensed Apache-2.0 OR MIT, so the MIT runner may
 # compile them (I5);
 # nano/LICENSE (the Apache-2.0 text) comes with them for legal-info.
-LIBTHIMSY_SHADE_LICENSE = MIT, Apache-2.0 or MIT (nano/shade: the shared model, the pixel-grid detector, the bundle reader, the chain planner and the GL runner)
+LIBTHIMSY_SHADE_LICENSE = MIT, Apache-2.0 or MIT (nano/shade: the shared model, the pixel-grid detector, the border ring reader, the bundle reader, the chain planner and the GL runner)
 LIBTHIMSY_SHADE_LICENSE_FILES = LICENSE nano-shared/LICENSE
 LIBTHIMSY_SHADE_INSTALL_STAGING = YES
 LIBTHIMSY_SHADE_INSTALL_TARGET = NO
