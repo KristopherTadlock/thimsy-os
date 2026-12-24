@@ -1919,27 +1919,94 @@ TEST_F(LauncherTest, QuickResumesStateLoadsOnceForAutoLoadAlone) {
     EXPECT_TRUE(there(state));
 }
 
-// Another game is started after the boot, or the resume is turned off: the state is noted all the same.
-TEST_F(LauncherTest, QuickResumesStateIsNotedByWhateverLaunchComesNext) {
-    using nanolinux::launcher::kQrClosedKey;
-    script("exit 0\n");
-    std::unique_ptr<LinuxLauncher> l = make();
-    std::string err;
+namespace {
+
+// The user has retroarch.cfg as `cfg`; the games' states lie beside them.
+class QuickResumesState : public LauncherTest {
+ protected:
+    void start(const std::string& cfg) {
+        script("exit 0\n");
+        l_ = make();
+        ASSERT_TRUE(writeExecutable(options.retroarchConfig, cfg + "savestates_in_content_dir = \"true\"\n", 0644));
+    }
+    void launchOnce(const char* rom, bool resume = false) {
+        std::string err;
+        if (resume) property_set(nanolinux::launcher::kLaunchResumeKey, "1");
+        ASSERT_TRUE(launchNow(*l_, core(dir_ / rom), &err)) << err;
+        ASSERT_TRUE(nanolinux::launcher::waitForChild(*l_, 5).has_value());
+    }
+    // A power off after the last launch: the session recorded it as saved, and `rom`'s state is this one
+    // ("" for a state that went elsewhere).
+    void powerOff(const std::string& state, const std::string& text) {
+        if (!state.empty()) {
+            ASSERT_TRUE(writeExecutable(state, text, 0644));
+        }
+        property_set(nanolinux::launcher::kQrClosedKey, "saved");
+    }
+    static bool there(const std::string& path) { return access(path.c_str(), F_OK) == 0; }
+    std::unique_ptr<LinuxLauncher> l_;
+};
+
+}  // namespace
+
+// Another game is started after the boot, or the resume is turned off: the state is noted all the same. The
+// player's place then loads once by their own Auto Load, and is put aside only after that.
+TEST_F(QuickResumesState, IsNotedByWhateverLaunchComesNextAndLoadsOnce) {
+    start("savestate_auto_load = \"true\"\n");
     const std::string state = dir_ / "a.state.auto";
-    auto launchOnce = [&](const char* rom) {
-        ASSERT_TRUE(launchNow(*l, core(dir_ / rom), &err)) << err;
-        ASSERT_TRUE(nanolinux::launcher::waitForChild(*l, 5).has_value());
-    };
-    ASSERT_TRUE(writeExecutable(options.retroarchConfig,
-                                "savestate_auto_load = \"true\"\nsavestates_in_content_dir = \"true\"\n", 0644));
     launchOnce("a.sfc");
-    ASSERT_TRUE(writeExecutable(state, "made by Quick Resume", 0644));
-    property_set(kQrClosedKey, "saved");
+    powerOff(state, "made by Quick Resume");
     launchOnce("b.sfc");
-    EXPECT_EQ(access(state.c_str(), F_OK), 0);
     launchOnce("a.sfc");
-    EXPECT_NE(access(state.c_str(), F_OK), 0);
-    EXPECT_EQ(access((dir_ / "a.nano-resume.state.auto").c_str(), F_OK), 0);
+    EXPECT_EQ(compat_test::readFile(state), "made by Quick Resume");
+    launchOnce("a.sfc");
+    EXPECT_FALSE(there(state));
+    EXPECT_TRUE(there(dir_ / "a.nano-resume.state.auto"));
+}
+
+// The power off's state went elsewhere (an override of the state folder): the user's own file at the usual
+// place is not taken for Quick Resume's.
+TEST_F(QuickResumesState, AFileThePowerOffDidNotWriteStaysTheUsers) {
+    start("savestate_auto_load = \"true\"\n");
+    const std::string state = dir_ / "a.state.auto";
+    ASSERT_TRUE(writeExecutable(state, "the user's", 0644));
+    launchOnce("a.sfc");
+    powerOff("", "");
+    launchOnce("a.sfc", true);
+    launchOnce("a.sfc");
+    launchOnce("a.sfc");
+    EXPECT_EQ(compat_test::readFile(state), "the user's");
+    EXPECT_FALSE(there(dir_ / "a.nano-resume.state.auto"));
+}
+
+// Auto Load on for this game alone, by its override file in a core's folder.
+TEST_F(QuickResumesState, AnOverrideThatLoadsItCountsAsAutoLoad) {
+    start("rgui_config_directory = \"" + (dir_ / "ra-config") + "\"\n");
+    const std::string state = dir_ / "a.state.auto", other = dir_ / "b.state.auto";
+    ASSERT_EQ(mkdir((dir_ / "ra-config").c_str(), 0755), 0);
+    ASSERT_EQ(mkdir((dir_ / "ra-config/Snes9x").c_str(), 0755), 0);
+    ASSERT_TRUE(writeExecutable(dir_ / "ra-config/Snes9x/a.cfg", "savestate_auto_load = \"true\"\n", 0644));
+    launchOnce("a.sfc");
+    powerOff(state, "a's");
+    launchOnce("a.sfc", true);
+    EXPECT_TRUE(there(state));
+    launchOnce("a.sfc");
+    EXPECT_FALSE(there(state));
+    EXPECT_EQ(compat_test::readFile(dir_ / "a.nano-resume.state.auto"), "a's");
+    // Another game has no such override: nothing loads its state, and it stays.
+    launchOnce("b.sfc");
+    powerOff(other, "b's");
+    launchOnce("b.sfc", true);
+    launchOnce("b.sfc");
+    EXPECT_EQ(compat_test::readFile(other), "b's");
+    // Overrides turned off in RetroArch: the file is not read.
+    ASSERT_TRUE(writeExecutable(dir_ / "ra-config/Snes9x/b.cfg", "savestate_auto_load = \"true\"\n", 0644));
+    ASSERT_TRUE(writeExecutable(options.retroarchConfig,
+                                "rgui_config_directory = \"" + (dir_ / "ra-config") +
+                                        "\"\nauto_overrides_enable = \"false\"\nsavestates_in_content_dir = \"true\"\n",
+                                0644));
+    launchOnce("b.sfc");
+    EXPECT_TRUE(there(other));
 }
 
 TEST(LauncherPads, TheAutoconfigFolder) {

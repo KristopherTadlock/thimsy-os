@@ -834,10 +834,38 @@ class LinuxLauncherImpl : public LinuxLauncher {
         writeQuickResumeStates(states);
     }
 
-    // Before a RetroArch launch: puts a state Quick Resume made aside where the user's Auto Load State alone
-    // would load it, and notes where this game's state would be. cfgText: retroarch.cfg. A core's or a
-    // game's own override of the state folder is not read, nor a folder sorted by core (its library name is
-    // not known here): such a state is not found, and stays where it is.
+    // Whether an override of the user's turns Auto Load State on for this game: a core's, the content folder's
+    // or the game's own file (config/<core>/<name>.cfg), which RetroArch reads over the append config. The
+    // core's library name is not known here, so every core's folder counts: at worst a state that a launch has
+    // loaded already is put aside. Read only where Quick Resume's state lies at the game (stateUseFor).
+    bool overrideLoadsState(const LaunchPlan& plan, const std::string& cfgText) const {
+        namespace autostate = android::nanoautostate;
+        if (autostate::valueIn(cfgText, "auto_overrides_enable") == "false") return false;
+        const nanoplat::RetroArchFiles files = retroarchFilesFor(options_);
+        std::string dir = autostate::valueIn(cfgText, "rgui_config_directory");
+        dir = dir.empty() || dir == "default" ? files.defaultConfigDir : files.raw(dir);
+        DIR* d = opendir(dir.c_str());
+        if (d == nullptr) return false;
+        bool loads = false;
+        while (dirent* e = loads ? nullptr : readdir(d)) {
+            const std::string core = e->d_name;
+            if (core[0] == '.') continue;
+            for (const std::string& name : {core, baseName(dirName(plan.rom)), stemOf(baseName(plan.rom))}) {
+                std::string text;
+                if (!name.empty() && readSmallFile(dir + "/" + core + "/" + name + ".cfg", &text, kMaxRetroarchConfig) &&
+                    autostate::autoStateIn(text).load)
+                    loads = true;
+            }
+        }
+        closedir(d);
+        return loads;
+    }
+
+    // Before a RetroArch launch: a state Quick Resume made loads once, at the resume or by the user's Auto Load
+    // State, and is put aside at the next launch that would load it again (stateUseFor); and where this game's
+    // state would be is noted, with the file there now. cfgText: retroarch.cfg. A core's or a game's own
+    // override of the state folder is not read, nor a folder sorted by core (its library name is not known
+    // here): such a state is not found, and stays where it is.
     void settleQuickResumeState(const LaunchPlan& plan, const AutoState& user, const std::string& cfgText) const {
         namespace autostate = android::nanoautostate;
         std::string path;
@@ -850,16 +878,22 @@ class LinuxLauncherImpl : public LinuxLauncher {
         }
         autostate::QuickResumeStates states = readQuickResumeStates();
         const std::string before = autostate::quickResumeStatesText(states);
-        if (autostate::putsAside(states, user, plan.resumeLoad, path, fileStamp(path))) {
+        const autostate::StateUse use =
+            autostate::stateUseFor(states, user, plan.resumeLoad, path, fileStamp(path),
+                                   [&] { return overrideLoadsState(plan, cfgText); });
+        if (use == autostate::StateUse::Use) autostate::noteUsed(&states, path);
+        if (use == autostate::StateUse::PutAside) {
             const std::string aside = autostate::asidePath(path);
             if (!aside.empty() && rename(path.c_str(), aside.c_str()) == 0) {
                 rename((path + ".png").c_str(), (aside + ".png").c_str());   // its picture, when there is one
+                autostate::forget(&states, path);
                 ALOGI("Quick Resume's state is put aside: %s", aside.c_str());
             } else {
                 ALOGW("%s could not be put aside (%s); Auto Load State loads it", path.c_str(), strerror(errno));
             }
         }
         states.pending = autostate::pendingFor(plan.quickResume, user, path);
+        states.pendingStamp = states.pending.empty() ? std::string() : fileStamp(path);
         if (autostate::quickResumeStatesText(states) != before) writeQuickResumeStates(states);
     }
 

@@ -34477,10 +34477,10 @@ index 00000000000..99dd9c474cb
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoAutoState_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAutoState_test.cpp
 new file mode 100644
-index 00000000000..9ae309cf36f
+index 00000000000..74bfe28c4e8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoAutoState_test.cpp
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,284 @@
 +// NanoAutoState: RetroArch's Auto Save State and Auto Load State as the user has them, what a launch gives
 +// RetroArch, and the auto states Quick Resume made (CU-AUTOSAVE-OFF-1).
 +#include <gtest/gtest.h>
@@ -34508,6 +34508,11 @@ index 00000000000..9ae309cf36f
 +    s.pending = kPath;
 +    noteSaved(&s, stamp);
 +    return s;
++}
++
++// What a launch of the game does, with no override of the user's.
++StateUse use(const QuickResumeStates& s, const AutoState& user, bool resume, const char* stamp, const char* path = kPath) {
++    return stateUseFor(s, user, resume, path, stamp, [] { return false; });
 +}
 +
 +}  // namespace
@@ -34541,6 +34546,14 @@ index 00000000000..9ae309cf36f
 +    s = autoStateIn("savestate_auto_load = \"false\"\n  savestate_auto_save = true");
 +    EXPECT_TRUE(s.save);
 +    EXPECT_FALSE(s.load);
++}
++
++TEST(NanoAutoState, ReadsAnyKeyOfRetroArchsFile) {
++    const std::string cfg = "rgui_config_directory = \"~/.config/retroarch/config\"\r\n#a = \"1\"\nb = 2";
++    EXPECT_EQ(valueIn(cfg, "rgui_config_directory"), "~/.config/retroarch/config");
++    EXPECT_EQ(valueIn(cfg, "b"), "2");
++    EXPECT_EQ(valueIn(cfg, "a"), "");
++    EXPECT_EQ(valueIn(cfg, "config_directory"), "");
 +}
 +
 +// An older image gave every launch auto save for Quick Resume, and RetroArch wrote it into its file.
@@ -34600,31 +34613,92 @@ index 00000000000..9ae309cf36f
 +// ---- The states Quick Resume made ----
 +
 +TEST(NanoAutoState, AutoLoadAloneDoesNotGetQuickResumesStateAgain) {
-+    const QuickResumeStates s = madeOne("5.1 100");
-+    EXPECT_FALSE(putsAside(s, kLoad, true, kPath, "5.1 100"));    // the resume itself loads it
-+    EXPECT_TRUE(putsAside(s, kLoad, false, kPath, "5.1 100"));    // every launch after it
-+    EXPECT_FALSE(putsAside(s, kOff, false, kPath, "5.1 100"));    // nothing loads it: it stays where it is
-+    EXPECT_FALSE(putsAside(s, kBoth, false, kPath, "5.1 100"));   // the user's Auto Save goes on from it
++    QuickResumeStates s = madeOne("5.1 100");
++    EXPECT_EQ(use(s, kOff, true, "5.1 100"), StateUse::Use);        // the resume itself loads it
++    noteUsed(&s, kPath);
++    EXPECT_EQ(use(s, kLoad, false, "5.1 100"), StateUse::PutAside);   // every launch after it
++    EXPECT_EQ(use(s, kOff, true, "5.1 100"), StateUse::Use);          // a resume always loads
++    EXPECT_EQ(use(s, kOff, false, "5.1 100"), StateUse::Nothing);     // nothing loads it: it stays where it is
++    EXPECT_EQ(use(s, kBoth, false, "5.1 100"), StateUse::Nothing);    // the user's Auto Save goes on from it
++}
++
++// No resume ran (another game was started first, or Quick Resume was turned off): the player's place still
++// loads once by their Auto Load.
++TEST(NanoAutoState, AStateNoLaunchHasLoadedYetIsNotPutAside) {
++    QuickResumeStates s = madeOne("5.1 100");
++    EXPECT_EQ(use(s, kLoad, false, "5.1 100"), StateUse::Use);
++    noteUsed(&s, "/storage/roms/snes/b.state.auto");   // another game's launch
++    EXPECT_EQ(use(s, kLoad, false, "5.1 100"), StateUse::Use);
++    noteUsed(&s, kPath);
++    EXPECT_EQ(use(s, kLoad, false, "5.1 100"), StateUse::PutAside);
++}
++
++// Auto Load off in retroarch.cfg and on in the game's own override file: the same as Auto Load alone.
++TEST(NanoAutoState, AnOverridesAutoLoadCounts) {
++    QuickResumeStates s = madeOne("5.1 100");
++    noteUsed(&s, kPath);
++    int asked = 0;
++    auto on = [&] { ++asked; return true; };
++    EXPECT_EQ(stateUseFor(s, kOff, false, kPath, "5.1 100", on), StateUse::PutAside);
++    EXPECT_EQ(asked, 1);
++    // Not asked where the answer changes nothing: no state of Quick Resume's here, or it loads anyway.
++    EXPECT_EQ(stateUseFor(s, kOff, false, kPath, "6.0 100", on), StateUse::Nothing);
++    EXPECT_EQ(stateUseFor(s, kLoad, false, kPath, "5.1 100", on), StateUse::PutAside);
++    EXPECT_EQ(asked, 1);
 +}
 +
 +TEST(NanoAutoState, AStateThatIsNotQuickResumesIsLeftAlone) {
-+    const QuickResumeStates s = madeOne("5.1 100");
-+    EXPECT_FALSE(putsAside(s, kLoad, false, kPath, "6.0 100"));   // written again since: the user's
-+    EXPECT_FALSE(putsAside(s, kLoad, false, kPath, ""));          // none there
-+    EXPECT_FALSE(putsAside(s, kLoad, false, "/storage/roms/snes/b.state.auto", "5.1 100"));
-+    EXPECT_FALSE(putsAside(QuickResumeStates(), kLoad, false, kPath, "5.1 100"));
-+    EXPECT_FALSE(putsAside(s, kLoad, false, "", "5.1 100"));
++    QuickResumeStates s = madeOne("5.1 100");
++    noteUsed(&s, kPath);
++    EXPECT_EQ(use(s, kLoad, false, "6.0 100"), StateUse::Nothing);   // written again since: the user's
++    EXPECT_EQ(use(s, kLoad, false, ""), StateUse::Nothing);          // none there
++    EXPECT_EQ(use(s, kLoad, false, "5.1 100", "/storage/roms/snes/b.state.auto"), StateUse::Nothing);
++    EXPECT_EQ(use(QuickResumeStates(), kLoad, false, "5.1 100"), StateUse::Nothing);
++    EXPECT_EQ(use(s, kLoad, false, "5.1 100", ""), StateUse::Nothing);
++}
++
++// Put aside, and the user gives it its old name back (same date and size): theirs from then on.
++TEST(NanoAutoState, AStatePutBackByTheUserIsTheirs) {
++    QuickResumeStates s = madeOne("5.1 100");
++    noteUsed(&s, kPath);
++    forget(&s, kPath);
++    EXPECT_TRUE(s.made.empty());
++    EXPECT_EQ(use(s, kLoad, false, "5.1 100"), StateUse::Nothing);
 +}
 +
 +TEST(NanoAutoState, OnlyASavedPowerOffMakesOne) {
 +    QuickResumeStates s;
 +    s.pending = kPath;
-+    EXPECT_FALSE(putsAside(s, kLoad, false, kPath, "5.1 100"));   // noted at the launch, no power off yet
++    EXPECT_EQ(use(s, kLoad, false, "5.1 100"), StateUse::Nothing);   // noted at the launch, no power off yet
 +    noteSaved(&s, "");                                             // recorded, and the file is not there
 +    EXPECT_TRUE(s.pending.empty());
 +    EXPECT_TRUE(s.made.empty());
 +    noteSaved(&s, "5.1 100");                                      // nothing pending: nothing noted
 +    EXPECT_TRUE(s.made.empty());
++}
++
++// The state went elsewhere (an override of the state folder): the file at the noted path is what it was at
++// the launch, the user's own, and stays theirs.
++TEST(NanoAutoState, AFileThePowerOffDidNotWriteIsNotQuickResumes) {
++    QuickResumeStates s;
++    s.pending = kPath;
++    s.pendingStamp = "3.0 80";
++    noteSaved(&s, "3.0 80");
++    EXPECT_TRUE(s.pending.empty());
++    EXPECT_TRUE(s.pendingStamp.empty());
++    EXPECT_TRUE(s.made.empty());
++    // An older one of Quick Resume's that is still there stays known, and stays used.
++    s = madeOne("5.1 100");
++    noteUsed(&s, kPath);
++    s.pending = kPath;
++    s.pendingStamp = "5.1 100";
++    noteSaved(&s, "5.1 100");
++    EXPECT_EQ(use(s, kLoad, false, "5.1 100"), StateUse::PutAside);
++    // Written over: Quick Resume's.
++    s.pending = kPath;
++    s.pendingStamp = "5.1 100";
++    noteSaved(&s, "7.0 100");
++    EXPECT_EQ(use(s, kLoad, false, "7.0 100"), StateUse::Use);
 +}
 +
 +TEST(NanoAutoState, WhatALaunchNotes) {
@@ -34637,24 +34711,41 @@ index 00000000000..9ae309cf36f
 +
 +TEST(NanoAutoState, ASecondPowerOffReplacesTheEntry) {
 +    QuickResumeStates s = madeOne("5.1 100");
++    noteUsed(&s, kPath);
 +    s.pending = kPath;
++    s.pendingStamp = "5.1 100";
 +    noteSaved(&s, "7.0 100");
 +    ASSERT_EQ(s.made.size(), 1u);
-+    EXPECT_TRUE(putsAside(s, kLoad, false, kPath, "7.0 100"));
++    EXPECT_EQ(use(s, kLoad, false, "7.0 100"), StateUse::Use);   // a new place, not loaded yet
 +}
 +
 +TEST(NanoAutoState, TheListsTextBothWays) {
 +    QuickResumeStates s = madeOne("5.1 100");
++    s.pending = "/storage/roms/c.state.auto";
++    noteSaved(&s, "6.1 100");
++    noteUsed(&s, kPath);
 +    s.pending = "/storage/roms/b.state.auto";
++    s.pendingStamp = "4.2 70";
 +    const std::string text = quickResumeStatesText(s);
-+    EXPECT_EQ(text, std::string("pending\t/storage/roms/b.state.auto\n5.1 100\t") + kPath + "\n");
-+    const QuickResumeStates back = quickResumeStatesIn(text);
++    EXPECT_EQ(text, std::string("pending 4.2 70\t/storage/roms/b.state.auto\nused 5.1 100\t") + kPath +
++                            "\n6.1 100\t/storage/roms/c.state.auto\n");
++    QuickResumeStates back = quickResumeStatesIn(text);
 +    EXPECT_EQ(back.pending, s.pending);
-+    ASSERT_EQ(back.made.size(), 1u);
-+    EXPECT_EQ(back.made[0].first, kPath);
-+    EXPECT_EQ(back.made[0].second, "5.1 100");
++    EXPECT_EQ(back.pendingStamp, "4.2 70");
++    ASSERT_EQ(back.made.size(), 2u);
++    EXPECT_EQ(back.made[0].path, kPath);
++    EXPECT_EQ(back.made[0].stamp, "5.1 100");
++    EXPECT_TRUE(back.made[0].used);
++    EXPECT_FALSE(back.made[1].used);
 +    EXPECT_TRUE(quickResumeStatesIn("no tab\n\t\nx\t\n").made.empty());
 +    EXPECT_EQ(quickResumeStatesText(QuickResumeStates()), "");
++    // No file there at the launch.
++    s = QuickResumeStates();
++    s.pending = kPath;
++    back = quickResumeStatesIn(quickResumeStatesText(s));
++    EXPECT_EQ(back.pending, kPath);
++    EXPECT_EQ(back.pendingStamp, "");
++    EXPECT_TRUE(back.made.empty());
 +}
 +
 +TEST(NanoAutoState, TheListKeepsTheNewest) {
@@ -34665,7 +34756,7 @@ index 00000000000..9ae309cf36f
 +    }
 +    const QuickResumeStates back = quickResumeStatesIn(quickResumeStatesText(s));
 +    ASSERT_EQ(back.made.size(), kMaxStates);
-+    EXPECT_EQ(back.made.front().first, "/r/2.state.auto");
++    EXPECT_EQ(back.made.front().path, "/r/2.state.auto");
 +}
 +
 +TEST(NanoAutoState, TheAsidePlaceIsItsOwnName) {

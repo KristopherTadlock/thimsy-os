@@ -56,20 +56,28 @@ inline std::vector<std::string> lines(const std::string& text) {
 
 // ---- The user's own settings ----
 
-// The two keys in retroarch.cfg's text; RetroArch's default for either is off.
-inline AutoState autoStateIn(const std::string& cfgText) {
-    AutoState s;
+// A key's value in a RetroArch settings file's text, without its quotes; "" when it is not there. The last
+// one counts.
+inline std::string valueIn(const std::string& cfgText, const std::string& key) {
+    std::string value;
     for (const std::string& raw : detail::lines(cfgText)) {
         const std::string line = detail::trimmed(raw);
         const std::size_t eq = line.find('=');
         if (line.empty() || line[0] == '#' || eq == std::string::npos) continue;
-        const std::string key = detail::trimmed(line.substr(0, eq));
-        if (key != "savestate_auto_save" && key != "savestate_auto_load") continue;
-        std::string value = detail::trimmed(line.substr(eq + 1));
+        if (detail::trimmed(line.substr(0, eq)) != key) continue;
+        value = detail::trimmed(line.substr(eq + 1));
         if (value.size() >= 2 && value.front() == '"' && value.back() == '"') value = value.substr(1, value.size() - 2);
-        (key == "savestate_auto_save" ? s.save : s.load) = value == "true" || value == "1";
     }
-    return s;
+    return value;
+}
+
+// The two keys in retroarch.cfg's text; RetroArch's default for either is off.
+inline AutoState autoStateIn(const std::string& cfgText) {
+    auto on = [&cfgText](const char* key) {
+        const std::string value = valueIn(cfgText, key);
+        return value == "true" || value == "1";
+    };
+    return AutoState{on("savestate_auto_save"), on("savestate_auto_load")};
 }
 
 // What the last RetroArch launch was given, kept so that the next one can tell the user's values from it.
@@ -137,37 +145,53 @@ inline bool resumeAllowed(const std::string& record) { return record == kSavedRe
 //
 // RetroArch has one auto state per game. With Auto Save off and Auto Load on, one that Quick Resume made
 // would load at every later launch and put the player back to that evening each time. So a launch notes
-// where the game's auto state is (`pending`); once a power off is recorded as saved, the file there now is
-// Quick Resume's, kept by its last change and size (`made`); and a later launch that would load it by the
-// user's Auto Load alone puts it aside: renamed, never deleted. A file that changed since is the user's.
+// where the game's auto state is and which file is there (`pending`). Once a power off is recorded as saved,
+// a file there that is no longer that one is Quick Resume's, kept by its last change and size (`made`). The
+// first launch that loads it, the resume or one with the user's Auto Load, marks it `used`; the next one that
+// would load it again puts it aside: renamed, never deleted. A file that changed since is the user's.
+
+struct MadeState {
+    std::string path;
+    std::string stamp;
+    bool used = false;   // a launch has loaded it
+};
 
 struct QuickResumeStates {
-    std::string pending;                                      // the last launch's auto state path, "" for none
-    std::vector<std::pair<std::string, std::string>> made;    // path, stamp; the newest last
+    std::string pending;           // the last launch's auto state path, "" for none
+    std::string pendingStamp;      // the file that was there at that launch, "" for none
+    std::vector<MadeState> made;   // the newest last
 };
 
 constexpr std::size_t kMaxStates = 500;
 
-// The list as its file has it: "pending\t<path>", then "<stamp>\t<path>" lines.
+// The list as its file has it: "pending <stamp>\t<path>", then "<stamp>\t<path>" lines, "used <stamp>\t<path>"
+// for one that was loaded.
 inline QuickResumeStates quickResumeStatesIn(const std::string& text) {
     QuickResumeStates s;
+    const std::string pending = "pending ", used = "used ";
     for (const std::string& line : detail::lines(text)) {
         const std::size_t tab = line.find('\t');
         if (tab == std::string::npos || tab == 0 || tab + 1 == line.size()) continue;
-        if (line.compare(0, tab, "pending") == 0) {
-            s.pending = line.substr(tab + 1);
-        } else {
-            s.made.emplace_back(line.substr(tab + 1), line.substr(0, tab));
+        const std::string path = line.substr(tab + 1);
+        std::string stamp = line.substr(0, tab);
+        if (stamp.compare(0, pending.size(), pending) == 0) {
+            s.pending = path;
+            s.pendingStamp = stamp.substr(pending.size());
+            continue;
         }
+        const bool isUsed = stamp.compare(0, used.size(), used) == 0;
+        if (isUsed) stamp.erase(0, used.size());
+        s.made.push_back(MadeState{path, stamp, isUsed});
     }
     return s;
 }
 
 inline std::string quickResumeStatesText(const QuickResumeStates& s) {
     std::string out;
-    if (!s.pending.empty()) out += "pending\t" + s.pending + "\n";
+    if (!s.pending.empty()) out += "pending " + s.pendingStamp + "\t" + s.pending + "\n";
     const std::size_t from = s.made.size() > kMaxStates ? s.made.size() - kMaxStates : 0;
-    for (std::size_t i = from; i < s.made.size(); ++i) out += s.made[i].second + "\t" + s.made[i].first + "\n";
+    for (std::size_t i = from; i < s.made.size(); ++i)
+        out += (s.made[i].used ? "used " : "") + s.made[i].stamp + "\t" + s.made[i].path + "\n";
     return out;
 }
 
@@ -179,28 +203,59 @@ inline std::string pendingFor(bool quickResume, const AutoState& user, const std
 }
 
 // A power off was recorded as saved: the pending path's file, with `stamp` now ("" when it is not there), is
+// Quick Resume's. Not one that is still as it was at the launch: that power off wrote its state elsewhere (a
+// core's or a game's own state folder), and this file is what it was before, the user's or an older one of
 // Quick Resume's.
 inline void noteSaved(QuickResumeStates* s, const std::string& stamp) {
-    const std::string path = std::move(s->pending);
+    const std::string path = std::move(s->pending), before = std::move(s->pendingStamp);
     s->pending.clear();
-    if (path.empty() || stamp.empty()) return;
-    std::vector<std::pair<std::string, std::string>> made;
-    for (auto& m : s->made) {
-        if (m.first != path) made.push_back(std::move(m));
+    s->pendingStamp.clear();
+    if (path.empty() || stamp.empty() || stamp == before) return;
+    std::vector<MadeState> made;
+    for (MadeState& m : s->made) {
+        if (m.path != path) made.push_back(std::move(m));
     }
-    made.emplace_back(path, stamp);
+    made.push_back(MadeState{path, stamp, false});
     s->made = std::move(made);
 }
 
-// Whether this launch puts the game's auto state aside: it would load by the user's Auto Load alone, and it
-// is still the file Quick Resume made.
-inline bool putsAside(const QuickResumeStates& s, const AutoState& user, bool resumeLaunch, const std::string& path,
-                      const std::string& stamp) {
-    if (resumeLaunch || !user.load || user.save || path.empty() || stamp.empty()) return false;
-    for (const auto& m : s.made) {
-        if (m.first == path) return m.second == stamp;
+// The entry for the file now at `path`, when it is still the one Quick Resume made; else null.
+inline const MadeState* madeAt(const QuickResumeStates& s, const std::string& path, const std::string& stamp) {
+    if (path.empty() || stamp.empty()) return nullptr;
+    for (const MadeState& m : s.made) {
+        if (m.path == path) return m.stamp == stamp ? &m : nullptr;
     }
-    return false;
+    return nullptr;
+}
+
+// What a launch does with the game's auto state. gameLoads: an override of the user's turns Auto Load on for
+// this game alone (a core's, a folder's or the game's own file, which RetroArch reads over what a launch
+// gives it); asked only when the answer matters.
+//   Nothing: not Quick Resume's, or no launch loads it, or the user's Auto Save goes on from it.
+//   Use: this launch loads it, the first to do so (the resume, always): noteUsed().
+//   PutAside: a launch had it already: renamed to asidePath(), then forget().
+enum class StateUse { Nothing, Use, PutAside };
+template <typename GameLoads>
+StateUse stateUseFor(const QuickResumeStates& s, const AutoState& user, bool resumeLaunch, const std::string& path,
+                     const std::string& stamp, GameLoads&& gameLoads) {
+    const MadeState* m = user.save ? nullptr : madeAt(s, path, stamp);
+    if (m == nullptr || !(resumeLaunch || user.load || gameLoads())) return StateUse::Nothing;
+    return m->used && !resumeLaunch ? StateUse::PutAside : StateUse::Use;
+}
+
+inline void noteUsed(QuickResumeStates* s, const std::string& path) {
+    for (MadeState& m : s->made) {
+        if (m.path == path) m.used = true;
+    }
+}
+
+// Put aside: a user who gives it its old name back has made it theirs.
+inline void forget(QuickResumeStates* s, const std::string& path) {
+    std::vector<MadeState> made;
+    for (MadeState& m : s->made) {
+        if (m.path != path) made.push_back(std::move(m));
+    }
+    s->made = std::move(made);
 }
 
 // Where it goes: "<name>.nano-resume.state.auto" beside it (".auto" last, which the game list skips). Only

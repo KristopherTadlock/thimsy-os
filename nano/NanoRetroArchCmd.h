@@ -45,7 +45,8 @@ inline bool raToggleAtResume(bool toggledByUs, RaStatus now) { return toggledByU
 // Quick Resume with RetroArch's Auto Save State off (docs/linux/DECISIONS.md CU-AUTOSAVE-OFF-2, patch
 // 0009 of linux/gpl/patches/retroarch): this command, sent before the quit, makes that one quit write
 // the auto state. No setting changes. The quit then prints what came of it on a line of its own:
-// "THIMSY_STATE saved", or "THIMSY_STATE none" (a core without states, a failed write).
+// "THIMSY_STATE saved", or "THIMSY_STATE none" (a core without states, a failed write, another game
+// than the one RetroArch was started with).
 constexpr const char* kRaSaveOnQuit = "THIMSY_SAVE_ON_QUIT";
 
 enum class RaState { kNotOne, kNone, kSaved };
