@@ -15289,10 +15289,10 @@ index 00000000000..13111e00175
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHakuxSetup.cpp b/frameworks/base/cmds/gammaos-nano/NanoHakuxSetup.cpp
 new file mode 100644
-index 00000000000..e7fa88b1460
+index 00000000000..a4ea3144ef5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHakuxSetup.cpp
-@@ -0,0 +1,374 @@
+@@ -0,0 +1,435 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -15332,8 +15332,13 @@ index 00000000000..e7fa88b1460
 +
 +namespace {
 +
++// A volume whose folders system_server gives (NanoUriGrant.parse, as NanoRomSeed's grantVolume): 1234-ABCD,
++// 32 hex digits or a UUID. An NTFS drive's sixteen are refused every time, which held back every other folder.
 +bool isVolumeUuid(const std::string& v) {
-+    return !v.empty() && v.find_first_not_of("0123456789ABCDEFabcdef-") == std::string::npos;
++    std::string form;
++    for (char c : v) form += c == '-' ? '-' : 'x';
++    return v.find_first_not_of("0123456789ABCDEFabcdef-") == std::string::npos
++           && (form == "xxxx-xxxx" || form == std::string(32, 'x') || form == "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx");
 +}
 +
 +// One folder name, as the ROM-folder seeding takes them (NanoRomSeed allowedRel, NanoUriGrant): any
@@ -15366,6 +15371,17 @@ index 00000000000..e7fa88b1460
 +}
 +
 +std::string folderKey(const Folder& f) { return f.volume + ":" + nanobios::lowerStr(f.rel); }
++
++// The same for a folder as hakuX lists it, a user's pick included.
++std::string uriKey(const std::string& uri) { return nanobios::lowerStr(sdUriDecode(uri)); }
++
++// child is a folder somewhere in parent. A whole volume's URI ends with its ':'.
++bool isInside(const std::string& child, const std::string& parent) {
++    std::string p = uriKey(parent);
++    if (p.empty()) return false;
++    if (p.back() != ':') p += '/';
++    return uriKey(child).compare(0, p.size(), p) == 0;
++}
 +
 +bool contains(const std::vector<std::string>& v, const std::string& s) {
 +    return std::find(v.begin(), v.end(), s) != v.end();
@@ -15534,12 +15550,26 @@ index 00000000000..e7fa88b1460
 +}
 +
 +Plan planSync(const std::string& prefs, const std::vector<std::string>& thimsyIn) {
-+    std::vector<std::string> thimsy;
-+    for (const auto& t : thimsyIn)
-+        if (!contains(thimsy, t)) thimsy.push_back(t);
 +    const std::vector<std::string> before = prefsLines(prefs, kThimsyKey);
 +    std::vector<std::string> listed = prefsLines(prefs, "gamesFolders");
 +    if (listed.empty()) listed = prefsLines(prefs, "gamesFolderUri");   // as hakuX reads them
++    // A folder the user picked in hakuX is named in the picker's spelling, the card's own ("Roms/Xbox", where
++    // folderOf says "ROMs/Xbox"). hakuX compares spellings: listed in both, every game in it shows twice.
++    // So it does with a folder above it picked (the card's "Roms"): hakuX lists what is in that one too, in
++    // the card's spelling of every name below it, which can't be told from the URIs. Thimsy's is left out.
++    std::vector<std::string> thimsy;
++    for (std::string t : thimsyIn) {
++        bool inside = false;
++        for (const auto& g : listed) {
++            if (contains(before, g)) continue;
++            if (uriKey(g) == uriKey(t)) {
++                t = g;
++                break;
++            }
++            inside = inside || isInside(t, g);
++        }
++        if (!inside && !contains(thimsy, t)) thimsy.push_back(t);
++    }
 +    std::vector<std::string> next = thimsy;
 +    for (const auto& g : listed)
 +        if (!contains(before, g) && !contains(next, g)) next.push_back(g);
@@ -15552,7 +15582,7 @@ index 00000000000..e7fa88b1460
 +    Plan plan;
 +    const std::string first = next.empty() ? std::string() : next[0];
 +    plan.write = prefsText(prefs, "gamesFolders") != joinLines(next) || prefsText(prefs, "gamesFolderUri") != first
-+                 || before != owned || (!thimsy.empty() && nanobios::prefsGetBool(prefs, "setup_complete") != 1);
++                 || before != owned || (!thimsyIn.empty() && nanobios::prefsGetBool(prefs, "setup_complete") != 1);
 +    if (!plan.write) return plan;
 +    for (const auto& t : owned)
 +        if (!contains(before, t) || !contains(listed, t)) plan.grant.push_back(t);
@@ -15573,6 +15603,31 @@ index 00000000000..e7fa88b1460
 +        plan.revoke.clear();
 +    }
 +    return plan;
++}
++
++namespace {
++
++// What of a run's work hakuX's settings show: Thimsy's list (an empty one too), the setup done and a folder
++// listed (with none, hakuX asks for one). Not which folders: one of several that the user removed in hakuX
++// stays away until something else changes.
++std::string runMark(const std::string& prefs) {
++    return std::string(prefs.find(std::string("<string name=\"") + kThimsyKey + "\"") != std::string::npos ? "folders" : "")
++           + (nanobios::prefsGetBool(prefs, "setup_complete") == 1 ? "+setup" : "")
++           + (prefsLines(prefs, "gamesFolders").empty() ? "" : "+listed");
++}
++
++}  // namespace
++
++bool LastRun::covers(const std::string& key, const std::string& prefs) {
++    if (mDone && key == mKey && runMark(prefs) == mMark) return true;
++    mDone = false;
++    return false;
++}
++
++void LastRun::finished(const std::string& key, const std::string& prefs) {
++    mDone = true;
++    mKey = key;
++    mMark = runMark(prefs);
 +}
 +
 +bool packageRunning(const std::string& pkg, const std::string& procRoot) {
@@ -15632,15 +15687,19 @@ index 00000000000..e7fa88b1460
 +    if (!plan.write) return Outcome::kDone;
 +    if (env.running(kPkg)) return Outcome::kWait;   // it writes its settings back from memory
 +
++    // Without the settings written, the folders given so far are taken back: the settings don't list them as
++    // Thimsy's, so nothing would take them back later. Those hakuX had before stay.
 +    std::vector<Folder> given;
++    auto takeBack = [&] {
++        const std::vector<std::string> before = prefsLines(prefs, kThimsyKey);
++        for (const auto& g : given)
++            if (!contains(before, folderUri(g))) env.revoke(g);
++    };
 +    for (const auto& u : plan.grant) {
 +        Folder f;
 +        if (!uriFolder(u, &f) || !env.grant(f)) {
 +            ALOGW("hakux: %s was not given to hakuX", u.c_str());
-+            // The ones given so far are taken back: the settings, not written, don't list them as
-+            // Thimsy's, so nothing would take them back later. Those hakuX had before stay.
-+            for (const auto& g : given)
-+                if (!contains(prefsLines(prefs, kThimsyKey), folderUri(g))) env.revoke(g);
++            takeBack();
 +            return Outcome::kFailed;
 +        }
 +        given.push_back(f);
@@ -15648,31 +15707,33 @@ index 00000000000..e7fa88b1460
 +    // Started while the folders were being given: its settings are its own again, and the ones just
 +    // given are taken back, as after a failure.
 +    if (env.running(kPkg)) {
-+        for (const auto& g : given)
-+            if (!contains(prefsLines(prefs, kThimsyKey), folderUri(g))) env.revoke(g);
++        takeBack();
 +        return Outcome::kWait;
 +    }
 +    if (!env.write(prefsPath, plan.prefs)) {
 +        ALOGW("hakux: %s could not be written", kPrefs);
++        takeBack();
 +        return Outcome::kFailed;
 +    }
++    // Started during the write, it may hold the old settings and write them back: looked at again later.
++    const bool started = env.running(kPkg);
 +    for (const auto& u : plan.revoke) {
 +        Folder f;
 +        if (!uriFolder(u, &f) || !env.revoke(f)) ALOGW("hakux: %s could not be taken back", u.c_str());
 +    }
 +    ALOGI("hakux: %zu games folder(s) of Game Settings, %zu given, %zu taken back", uris.size(), plan.grant.size(),
 +          plan.revoke.size());
-+    return Outcome::kDone;
++    return started ? Outcome::kWait : Outcome::kDone;
 +}
 +
 +}  // namespace nanohakux
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHakuxSetup.h b/frameworks/base/cmds/gammaos-nano/NanoHakuxSetup.h
 new file mode 100644
-index 00000000000..2c7d41137b4
+index 00000000000..d42514e10f0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHakuxSetup.h
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,133 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -15712,10 +15773,11 @@ index 00000000000..2c7d41137b4
 +// The folders Thimsy last wrote, one URI a line: the ones it may take out again.
 +inline constexpr const char* kThimsyKey = "thimsy_folders";
 +
-+// A folder hakuX can be given: ROMs/<folder> on "primary" or on a card (its volume uuid).
++// A folder hakuX can be given: ROMs/<folder> on "primary" or on a card (its volume uuid; not an NTFS
++// drive's, whose folders Android's side of the bridge refuses).
 +struct Folder {
 +    std::string volume;
-+    std::string rel;   // "ROMs/<[A-Za-z0-9_-]+>"
++    std::string rel;   // "ROMs/<folder>", by any name folderOf takes
 +    bool operator==(const Folder& o) const { return volume == o.volume && rel == o.rel; }
 +};
 +
@@ -15759,8 +15821,25 @@ index 00000000000..2c7d41137b4
 +};
 +// gamesFolders = Thimsy's folders, then the user's (every other one hakuX lists); gamesFolderUri the
 +// first; kThimsyKey Thimsy's, less any the user had picked in hakuX before Thimsy named it (those are
-+// never revoked); setup_complete true while Thimsy has one. No write when all is so already.
++// never revoked, and are kept in the user's spelling, in another case too) and any inside a folder the
++// user picked (hakuX lists its games from there); setup_complete true while Thimsy has one to give. No
++// write when all is so already.
 +Plan planSync(const std::string& prefs, const std::vector<std::string>& thimsy);
++
++// The last finished run, so a repeat of it is not made: key is all the folders follow, prefs hakuX's
++// settings. hakuX's data cleared in Android's settings takes what the run wrote and the grants, and hakuX,
++// once started, makes its settings anew without them: that is what is looked at, not whether they are there.
++class LastRun {
++public:
++    // Nothing to do for key. When false the last run is forgotten: the one that follows may not finish, and
++    // then the next look must not find an older one that fits.
++    bool covers(const std::string& key, const std::string& prefs);
++    void finished(const std::string& key, const std::string& prefs);   // the settings as the run left them
++
++private:
++    bool mDone = false;
++    std::string mKey, mMark;
++};
 +
 +// pkg has a process ("<pkg>" or "<pkg>:<name>"), read from procRoot's <pid>/cmdline.
 +bool packageRunning(const std::string& pkg, const std::string& procRoot = "/proc");
@@ -15781,7 +15860,7 @@ index 00000000000..2c7d41137b4
 +enum class Outcome {
 +    kDone,          // hakuX's settings name these folders (now, or already)
 +    kNotInstalled,
-+    kWait,          // hakuX is running, or its settings are being written: later
++    kWait,          // hakuX is running or started meanwhile, or its settings are being written: later
 +    kFailed,        // a folder, a grant or the write failed: later
 +};
 +Outcome sync(const Env& env, const Settings& settings);
@@ -42333,10 +42412,10 @@ index f8ae7fb55ee..eee09c5997f 100644
      mPs3DlgBody  = body;
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuHakux.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuHakux.cpp
 new file mode 100644
-index 00000000000..6166e785891
+index 00000000000..4c17a984ca9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuHakux.cpp
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,163 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -42393,7 +42472,7 @@ index 00000000000..6166e785891
 +bool sBusy = false;            // guarded by sLock
 +bool sPending = false;         // a request came while one ran: sNext runs after it
 +Request sNext;
-+std::string sDoneKey;          // the settings last followed in this process
++nanohakux::LastRun sLast;      // only the one worker uses it (sBusy)
 +
 +// What the folders follow of a system: an edit to any of it changes the key.
 +std::string systemKey(const NanoMenu::XmbSystem& s) {
@@ -42424,6 +42503,13 @@ index 00000000000..6166e785891
 +    return false;
 +}
 +
++// hakuX's settings as they are now; "" when there are none, or they cannot be read.
++std::string settingsNow() {
++    std::string prefs;
++    if (!sdReadPrefs(nanohakux::kPrefs, &prefs)) prefs.clear();
++    return prefs;
++}
++
 +}  // namespace
 +
 +void NanoMenu::hakuxFoldersFollow() {
@@ -42441,7 +42527,6 @@ index 00000000000..6166e785891
 +    req.key += "\n" + std::to_string(property_get_int32("sys.gammaos.nano.apps_generation", 0));
 +    {
 +        std::lock_guard<std::mutex> lk(sLock);
-+        if (req.key == sDoneKey) return;
 +        if (sBusy) {
 +            sNext = std::move(req);
 +            sPending = true;
@@ -42452,7 +42537,8 @@ index 00000000000..6166e785891
 +    std::thread([this, req]() mutable {
 +        nanoThreadNormalPriority();
 +        for (;;) {
-+            if (readyForFolders()) {
++            // hakuX's settings are read here, on the worker: a run made already ends at once.
++            if (!sLast.covers(req.key, settingsNow()) && readyForFolders()) {
 +                nanohakux::Settings settings;
 +                for (const auto& s : req.systems) {
 +                    for (const auto& c : buildScanCandidates(s)) settings.candidates.push_back(c);
@@ -42478,10 +42564,8 @@ index 00000000000..6166e785891
 +                const nanohakux::Outcome r = nanohakux::sync(env, settings);
 +                // Done or not installed: nothing more until the settings or the drives change. hakuX
 +                // open, or a failure: the next save or home start tries again.
-+                if (r == nanohakux::Outcome::kDone || r == nanohakux::Outcome::kNotInstalled) {
-+                    std::lock_guard<std::mutex> lk(sLock);
-+                    sDoneKey = req.key;
-+                }
++                if (r == nanohakux::Outcome::kDone || r == nanohakux::Outcome::kNotInstalled)
++                    sLast.finished(req.key, settingsNow());
 +            }
 +            std::lock_guard<std::mutex> lk(sLock);
 +            if (!sPending) {

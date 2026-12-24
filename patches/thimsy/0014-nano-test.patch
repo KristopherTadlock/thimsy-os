@@ -62634,10 +62634,10 @@ index 00000000000..6b857c3dd45
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoHakuxSetup_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHakuxSetup_test.cpp
 new file mode 100644
-index 00000000000..71fbfa838a5
+index 00000000000..27bd560582f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHakuxSetup_test.cpp
-@@ -0,0 +1,488 @@
+@@ -0,0 +1,625 @@
 +// hakuX's games folders kept to Game Settings (NanoHakuxSetup): which folders the Xbox system's scan
 +// candidates make, what hakuX's settings become, and the whole sync on a scratch root.
 +
@@ -62746,6 +62746,7 @@ index 00000000000..71fbfa838a5
 +  }
 +  for (const char* p : {"/storage/1A2B-3C4D/xbox", "/data/media/0/ROMs", "/data/media/0/ROMs/xbox/saves",
 +                        "/data/media/0/Games/xbox", "/storage/myshare/ROMs/xbox", "/storage/emulated/ROMs/xbox",
++                        "/storage/0123456789ABCDEF/ROMs/xbox", "/mnt/media_rw/----/ROMs/xbox",
 +                        "/mnt/shares/nas/ROMs/xbox", "/data/media/0/ROMs/..", "/data/media/0/ROMs/.",
 +                        "/data/media/0/ROMs/a|b", "/data/media/0/ROMs/a:b", "/data/media/0/ROMs/a\\b",
 +                        "/data/media/0/ROMs/a\tb", "/data/media/0/ROMs/xbox ", "/data/media/0/ROMs/ xbox",
@@ -62957,6 +62958,8 @@ index 00000000000..71fbfa838a5
 +  EXPECT_FALSE(packageRunning(kPkg, proc.path()));
 +  process("400", std::string("com.rfandango.haku_x:core\0", 26));
 +  EXPECT_TRUE(packageRunning(kPkg, proc.path()));
++  put(proc / "400" + "/cmdline", std::string("com.rfandango.haku_x\0", 21));   // its library, the main process
++  EXPECT_TRUE(packageRunning(kPkg, proc.path()));
 +  EXPECT_FALSE(packageRunning(kPkg, proc.path() + "/missing"));
 +}
 +
@@ -63125,6 +63128,140 @@ index 00000000000..71fbfa838a5
 +  EXPECT_EQ(Outcome::kWait, sync(env, defaults(false)));
 +  EXPECT_TRUE(granted.empty());
 +  EXPECT_EQ("psk=hunter2\n", get(root + "/data/system/secret.conf"));
++}
++
++// Android gives no folder of an NTFS drive (its name is sixteen hex digits): one more refusal at every try,
++// and with it no folder at all, internal storage's included.
++TEST_F(HakuxSync, AnNtfsDriveDoesNotHoldBackTheOthers) {
++  Settings s = defaults(false);
++  s.candidates.push_back("/mnt/media_rw/0123456789ABCDEF/ROMs/xbox");
++  mkdirs(root + "/mnt/media_rw/0123456789ABCDEF/ROMs/xbox");
++  env.mounted = [](const std::string&) { return true; };
++  env.grant = [this](const Folder& f) {
++    granted.push_back(folderUri(f));
++    return f.volume != "0123456789ABCDEF";
++  };
++  EXPECT_EQ(Outcome::kDone, sync(env, s));
++  EXPECT_EQ(std::vector<std::string>{kInternal}, granted);
++  EXPECT_EQ(std::vector<std::string>{kInternal}, prefsLines(get(prefs()), "gamesFolders"));
++}
++
++// The RG Cube's card has "Roms/Microsoft Xbox": picked in hakuX's folder picker it is listed so, while
++// folderOf spells the parent ROMs/. Listed in both spellings, hakuX shows every game in it twice.
++TEST(HakuxSetup, AFolderTheUserPickedInAnotherSpellingIsListedOnce) {
++  const std::string mine = std::string(kTree) + "1A2B-3C4D%3ARoms%2FXbox";
++  const std::string body = "    <string name=\"gamesFolders\">" + mine + "</string>\n"
++                           "    <string name=\"gamesFolderUri\">" + mine + "</string>\n"
++                           "    <boolean name=\"setup_complete\" value=\"true\" />\n";
++  EXPECT_FALSE(planSync(prefsWith(body), {kCard}).write);   // the user's, and all is so already
++  Plan p = planSync(prefsWith(body), {kInternal, kCard});
++  ASSERT_TRUE(p.write);
++  EXPECT_EQ((std::vector<std::string>{kInternal, mine}), prefsLines(p.prefs, "gamesFolders"));
++  EXPECT_EQ(std::vector<std::string>{kInternal}, p.grant);
++  EXPECT_EQ(std::vector<std::string>{kInternal}, prefsLines(p.prefs, kThimsyKey));
++  // An earlier build listed both: Thimsy's spelling goes, the user's stays and is never taken back.
++  p = planSync(prefsWith("    <string name=\"gamesFolders\">" + kCard + "&#10;" + mine + "</string>\n"
++                         "    <string name=\"gamesFolderUri\">" + kCard + "</string>\n"
++                         "    <boolean name=\"setup_complete\" value=\"true\" />\n"
++                         "    <string name=\"thimsy_folders\">" + kCard + "</string>\n"), {kCard});
++  ASSERT_TRUE(p.write);
++  EXPECT_EQ(std::vector<std::string>{mine}, prefsLines(p.prefs, "gamesFolders"));
++  EXPECT_TRUE(p.grant.empty());
++  EXPECT_EQ(std::vector<std::string>{kCard}, p.revoke);
++  EXPECT_FALSE(planSync(p.prefs, {kCard}).write);
++}
++
++TEST_F(HakuxSync, AFailedWriteTakesTheFoldersBack) {   // storage full
++  env.write = [](const std::string&, const std::string&) { return false; };
++  EXPECT_EQ(Outcome::kFailed, sync(env, defaults(false)));
++  EXPECT_EQ(std::vector<std::string>{kInternal}, granted);
++  EXPECT_EQ(std::vector<std::string>{kInternal}, revoked);
++}
++
++// hakuX, started while its settings were written, writes the old ones back at its first change: not done,
++// so the next look gives the folder again.
++TEST_F(HakuxSync, StartedDuringTheWriteIsLookedAtAgain) {
++  const auto write = env.write;
++  env.write = [this, write](const std::string& p, const std::string& text) {
++    running = true;
++    return write(p, text);
++  };
++  EXPECT_EQ(Outcome::kWait, sync(env, defaults(false)));
++  EXPECT_TRUE(revoked.empty());
++  put(prefs(), prefsWith("    <string name=\"app_theme\">dark</string>\n"));   // hakuX's own, without the folder
++  running = false;
++  env.write = write;
++  EXPECT_EQ(Outcome::kDone, sync(env, defaults(false)));
++  EXPECT_EQ(std::vector<std::string>{kInternal}, prefsLines(get(prefs()), "gamesFolders"));
++}
++
++// The folder above picked in hakuX (the card's own "Roms"): hakuX lists the games in it from there, in the
++// card's spelling, so Thimsy's folder beside it showed each of them twice.
++TEST(HakuxSetup, AFolderInsideOneTheUserPickedIsNotListedToo) {
++  const std::string roms = std::string(kTree) + "1A2B-3C4D%3ARoms";
++  auto picked = [](const std::string& folder) {
++    return prefsWith("    <string name=\"gamesFolders\">" + folder + "</string>\n"
++                     "    <string name=\"gamesFolderUri\">" + folder + "</string>\n"
++                     "    <boolean name=\"setup_complete\" value=\"true\" />\n");
++  };
++  EXPECT_FALSE(planSync(picked(roms), {kCard}).write);
++  EXPECT_FALSE(planSync(picked(std::string(kTree) + "1A2B-3C4D%3A"), {kCard}).write);   // the whole card
++  // Not inside it: another volume's, and a folder whose name only starts the same.
++  EXPECT_EQ(std::vector<std::string>{kInternal}, planSync(picked(roms), {kInternal, kCard}).grant);
++  EXPECT_EQ(std::vector<std::string>{kCard}, planSync(picked(std::string(kTree) + "1A2B-3C4D%3ARoms%2Fxb"), {kCard}).grant);
++  // Listed beside it by an earlier build: Thimsy's goes and is taken back, the user's stays.
++  const Plan p = planSync(prefsWith("    <string name=\"gamesFolders\">" + kCard + "&#10;" + roms + "</string>\n"
++                                    "    <string name=\"gamesFolderUri\">" + kCard + "</string>\n"
++                                    "    <boolean name=\"setup_complete\" value=\"true\" />\n"
++                                    "    <string name=\"thimsy_folders\">" + kCard + "</string>\n"), {kCard});
++  ASSERT_TRUE(p.write);
++  EXPECT_EQ(std::vector<std::string>{roms}, prefsLines(p.prefs, "gamesFolders"));
++  EXPECT_EQ(roms, prefsText(p.prefs, "gamesFolderUri"));
++  EXPECT_TRUE(p.grant.empty());
++  EXPECT_EQ(std::vector<std::string>{kCard}, p.revoke);
++  EXPECT_FALSE(planSync(p.prefs, {kCard}).write);
++}
++
++// hakuX's data cleared in Android's settings, then opened there before Nano looked: its settings are there
++// again, without the folders (LauncherActivity's dropStale commits at every start).
++TEST_F(HakuxSync, ClearedAndStartedBeforeTheNextLookIsGivenAgain) {
++  LastRun last;
++  auto now = [this] { return get(prefs()); };
++  EXPECT_FALSE(last.covers("k", ""));   // none made yet
++  ASSERT_EQ(Outcome::kDone, sync(env, defaults(false)));
++  last.finished("k", now());
++  EXPECT_TRUE(last.covers("k", now()));
++  put(prefs(), std::string(kHeader) + "<map />\n");
++  EXPECT_FALSE(last.covers("k", now()));
++  granted.clear();
++  ASSERT_EQ(Outcome::kDone, sync(env, defaults(false)));
++  EXPECT_EQ(std::vector<std::string>{kInternal}, granted);
++  // Cleared again right after that run, which had started without the folders.
++  last.finished("k", now());
++  EXPECT_FALSE(last.covers("k", ""));
++}
++
++// A run that does not finish leaves no older one to match: the folders changed and changed back meanwhile.
++TEST(HakuxSetup, AnUnfinishedRunForgetsTheOneBefore) {
++  const std::string prefs = planSync("", {kInternal}).prefs;
++  LastRun last;
++  last.finished("a", prefs);
++  EXPECT_FALSE(last.covers("b", prefs));   // this run ends in kWait or kFailed
++  EXPECT_FALSE(last.covers("a", prefs));
++}
++
++// The user's own changes in hakuX make no new run (one of its folders removed stays away until something else
++// changes), but the last folder removed does: hakuX would ask for one at its next start.
++TEST(HakuxSetup, TheUsersChangesInHakuxMakeNoRun) {
++  LastRun last;
++  last.finished("k", planSync("", {kInternal}).prefs);
++  EXPECT_TRUE(last.covers("k", prefsWith("    <string name=\"gamesFolders\">" + kMine + "</string>\n"
++                                         "    <string name=\"app_theme\">dark</string>\n"
++                                         "    <boolean name=\"setup_complete\" value=\"true\" />\n"
++                                         "    <string name=\"thimsy_folders\">" + kInternal + "</string>\n")));
++  EXPECT_FALSE(last.covers("k", prefsWith("    <string name=\"gamesFolders\"></string>\n"
++                                          "    <boolean name=\"setup_complete\" value=\"true\" />\n"
++                                          "    <string name=\"thimsy_folders\">" + kInternal + "</string>\n")));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoHotkeyCombo_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHotkeyCombo_test.cpp
 new file mode 100644
@@ -64265,155 +64402,4 @@ index 00000000000..24d1e4060bf
 +    EXPECT_EQ(diskSpelling(root + "ROMs/gc/G.rvz", root.size()), root + "ROMs/gc/G.rvz");
 +    EXPECT_EQ(diskSpelling(root + "roms/GC/G.rvz", root.size()), root + "roms/GC/G.rvz");
 +    EXPECT_EQ(diskSpelling(root + "Roms/G.rvz", root.size()), root + "Roms/G.rvz");
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchGuard_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchGuard_test.cpp
-new file mode 100644
-index 00000000000..ccb13b2d661
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchGuard_test.cpp
-@@ -0,0 +1,145 @@
-+#include <gtest/gtest.h>
-+
-+#include "NanoLaunchGuard.h"
-+
-+using namespace nanolaunchguard;
-+
-+namespace {
-+const char* kRa = "com.retroarch.aarch64";
-+const char* kPpsspp = "org.ppsspp.ppsspp";
-+const char* kBrave = "com.brave.browser";
-+
-+Input make(const std::string& target, const std::string& oldPkg, Drew drew = Drew::Unknown) {
-+    Input in;
-+    in.target = target;
-+    in.old.pkg = oldPkg;
-+    in.old.escApp = isEscApp(oldPkg);
-+    in.old.drew = drew;
-+    return in;
-+}
-+}  // namespace
-+
-+TEST(LaunchGuard, NothingRunningNothingToDo) {
-+    EXPECT_EQ(decide(make(kRa, "")).step, Step::Nothing);
-+    Input in = make(kRa, kRa);
-+    in.old.running = false;   // a stale record: no process
-+    EXPECT_EQ(decide(in).step, Step::Nothing);
-+}
-+
-+TEST(LaunchGuard, TheSameLiveSessionIsResumedNotKilled) {
-+    Input in = make(kRa, kRa, Drew::Yes);
-+    in.sameSession = true;
-+    EXPECT_EQ(decide(in).step, Step::Resume);
-+    in.old.drew = Drew::Unknown;   // started outside Nano: still resumed
-+    EXPECT_EQ(decide(in).step, Step::Resume);
-+}
-+
-+TEST(LaunchGuard, ADifferentGameOfTheRunningEmulatorSavesFirst) {
-+    // Another ROM with RetroArch: the same package, not the same session.
-+    Decision d = decide(make(kRa, kRa, Drew::Yes));
-+    EXPECT_EQ(d.step, Step::EscThenForceStop);
-+    EXPECT_EQ(d.escWaitMs, kEscWaitMs);
-+    // Another emulator replaces it: it saves too.
-+    EXPECT_EQ(decide(make(kPpsspp, kRa, Drew::Yes)).step, Step::EscThenForceStop);
-+    // Any other app has no ESC save to wait for, a DS player the user installed included.
-+    EXPECT_FALSE(isEscApp("org.example.ds"));
-+    EXPECT_EQ(decide(make(kRa, "org.example.ds", Drew::Unknown)).step, Step::ForceStopNow);
-+}
-+
-+TEST(LaunchGuard, AnInstanceThatNeverDrewAWindowIsStoppedAtOnce) {
-+    // The owner's hang: RetroArch's record with no window, the next game queued behind it.
-+    Decision d = decide(make(kRa, kRa, Drew::No));
-+    EXPECT_EQ(d.step, Step::ForceStopNow);
-+    EXPECT_EQ(d.escWaitMs, 0);
-+    EXPECT_EQ(decide(make(kPpsspp, kRa, Drew::No)).step, Step::ForceStopNow);
-+    EXPECT_EQ(decide(make(kBrave, kPpsspp, Drew::No)).step, Step::ForceStopNow);
-+    // It is not resumed even when it is the same session.
-+    Input in = make(kRa, kRa, Drew::No);
-+    in.sameSession = true;
-+    EXPECT_EQ(decide(in).step, Step::ForceStopNow);
-+}
-+
-+TEST(LaunchGuard, KeepRunningAppsDoNotBlockAnotherLaunch) {
-+    Input in = make(kPpsspp, kBrave);
-+    in.old.keepAlive = true;
-+    EXPECT_EQ(decide(in).step, Step::LeaveRunning);
-+    // Even one that hangs: left alone for another package ...
-+    in.old.drew = Drew::No;
-+    EXPECT_EQ(decide(in).step, Step::LeaveRunning);
-+    // ... but it cannot be started over its own dead instance.
-+    Input same = make(kBrave, kBrave, Drew::No);
-+    same.old.keepAlive = true;
-+    EXPECT_EQ(decide(same).step, Step::ForceStopNow);
-+    // Its warm start (the same package, responsive) is not a kill.
-+    Input warm = make(kBrave, kBrave);
-+    warm.old.keepAlive = true;
-+    EXPECT_EQ(decide(warm).step, Step::Nothing);
-+}
-+
-+TEST(LaunchGuard, AStandaloneAppIsStoppedUnlessKept) {
-+    EXPECT_EQ(decide(make(kRa, kPpsspp)).step, Step::ForceStopNow);
-+    EXPECT_EQ(decide(make(kRa, kPpsspp, Drew::Yes)).step, Step::ForceStopNow);
-+    EXPECT_EQ(decide(make(kBrave, kPpsspp, Drew::Unknown)).escWaitMs, 0);
-+}
-+
-+TEST(LaunchGuard, TheDualScreenPanelAppIsNeverEscClosedAndKeepsItsRule) {
-+    Input in = make(kRa, kBrave);
-+    in.old.onPanel = true;
-+    EXPECT_EQ(decide(in).step, Step::ForceStopNow);
-+    in.old.keepAlive = true;
-+    EXPECT_EQ(decide(in).step, Step::LeaveRunning);
-+    // Only a RetroArch-like package on the panel is still not asked to save with ESC.
-+    Input odd = make(kPpsspp, kRa, Drew::Yes);
-+    odd.old.onPanel = true;
-+    EXPECT_EQ(decide(odd).step, Step::ForceStopNow);
-+}
-+
-+TEST(LaunchGuard, WhatTheOldAppDrew) {
-+    // Nano launched RetroArch at 1000 ms.
-+    EXPECT_EQ(drewFrom(kRa, kRa, kRa, 1000, 3000), Drew::Yes);
-+    EXPECT_EQ(drewFrom(kRa, kRa, "", 1000, 5000), Drew::Unknown);            // 4 s: still starting
-+    EXPECT_EQ(drewFrom(kRa, kRa, "", 1000, 1000 + kNeverDrewMs), Drew::No);   // 20 s: stuck
-+    EXPECT_EQ(drewFrom(kRa, kRa, kBrave, 1000, 40000), Drew::No);             // another app's window is not its
-+    EXPECT_EQ(drewFrom(kRa, kBrave, "", 1000, 40000), Drew::Unknown);         // not the app Nano launched
-+    EXPECT_EQ(drewFrom(kRa, kRa, "", 0, 40000), Drew::Unknown);               // no start time: unknown
-+    EXPECT_EQ(drewFrom("", kRa, "", 1000, 40000), Drew::Unknown);
-+}
-+
-+TEST(LaunchGuard, TheLaunchedAppIsUsedOnlyWhereTheOverlayHasNoRecord) {
-+    // Another package that Nano launched and lost track of (the Back hold clears the overlay's record).
-+    EXPECT_TRUE(useLaunchedApp(kPpsspp, true, kRa, "", true, Drew::Unknown));
-+    // Not when nothing was launched, or no app is started (a move between screens).
-+    EXPECT_FALSE(useLaunchedApp(kPpsspp, false, kRa, "", true, Drew::Unknown));
-+    EXPECT_FALSE(useLaunchedApp(kPpsspp, true, kRa, "", false, Drew::Unknown));
-+    EXPECT_FALSE(useLaunchedApp("", true, kRa, "", true, Drew::Unknown));
-+    // Never the second screen's app.
-+    EXPECT_FALSE(useLaunchedApp(kBrave, true, kRa, kBrave, true, Drew::Unknown));
-+    // The same package: a game that was left saving or never drew, not a kept app's warm start.
-+    EXPECT_TRUE(useLaunchedApp(kRa, true, kRa, "", true, Drew::Unknown));
-+    EXPECT_TRUE(useLaunchedApp(kBrave, true, kBrave, "", true, Drew::No));
-+    EXPECT_FALSE(useLaunchedApp(kBrave, true, kBrave, "", true, Drew::Unknown));
-+    EXPECT_FALSE(useLaunchedApp(kBrave, true, kBrave, "", true, Drew::Yes));
-+}
-+
-+TEST(LaunchGuard, AStuckLaunchIsGivenUpAfterTwelveSeconds) {
-+    EXPECT_FALSE(startFailed(true, false, false, kStartWatchMs));        // not past it yet
-+    EXPECT_TRUE(startFailed(true, false, false, kStartWatchMs + 1));
-+    EXPECT_FALSE(startFailed(true, true, false, 60000));                 // it drew
-+    EXPECT_FALSE(startFailed(false, false, false, 60000));               // a warm start is not watched
-+    EXPECT_FALSE(startFailed(true, false, true, 60000));                 // the old app is still closing
-+}
-+
-+TEST(LaunchGuard, TheOverlayDropsOnlyOnAnAppThatDrew) {
-+    EXPECT_TRUE(launchReady(true, true, true));
-+    EXPECT_FALSE(launchReady(true, false, true));    // the hung record is the resumed activity too
-+    EXPECT_TRUE(launchReady(false, false, true));    // a warm start: the foreground app is enough
-+    EXPECT_FALSE(launchReady(false, true, false));
-+}
-+
-+TEST(LaunchGuard, AFailedLaunchIsCalledAGameOrAnApp) {
-+    EXPECT_TRUE(launchIsGame(kRa, "/roms/snes/a.sfc"));
-+    EXPECT_TRUE(launchIsGame(kRa, ""));                 // RetroArch with no record of the ROM
-+    EXPECT_TRUE(launchIsGame(kPpsspp, "/roms/psp/a.iso"));
-+    EXPECT_FALSE(launchIsGame(kPpsspp, ""));            // PPSSPP on its own menu
-+    EXPECT_FALSE(launchIsGame(kBrave, ""));
 +}
