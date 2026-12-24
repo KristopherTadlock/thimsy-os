@@ -2184,6 +2184,7 @@
  "The scrape could not be started.": "Hakua ei voitu aloittaa.",
  "The scrape is being cancelled. Try again when it stops.": "Hakua peruutetaan. Yritä uudelleen, kun se on pysähtynyt.",
  "The scrape stopped before it finished.": "Haku pysähtyi ennen valmistumista.",
+ "There is not enough free space for more box art.": "Vapaata tilaa ei ole tarpeeksi uusille kansikuville.",
  "The screen will never sleep while charging.": "Näyttö ei koskaan siirry lepotilaan latauksen aikana.",
  "The secure connection could not be set up. Check that the server offers FTP over TLS on this port.": "Suojattua yhteyttä ei voitu muodostaa. Tarkista, että palvelin tarjoaa FTP:tä TLS:n yli tässä portissa.",
  "The secure connection could not be set up. Check that the server offers HTTPS on this port.": "Suojattua yhteyttä ei voitu muodostaa. Tarkista, että palvelin tarjoaa HTTPS:ää tässä portissa.",

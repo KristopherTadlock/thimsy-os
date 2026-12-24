@@ -2184,6 +2184,7 @@
  "The scrape could not be started.": "เริ่มการสแครปไม่ได้",
  "The scrape is being cancelled. Try again when it stops.": "กำลังยกเลิกการสแครป ลองอีกครั้งเมื่อหยุดแล้ว",
  "The scrape stopped before it finished.": "การสแครปหยุดก่อนเสร็จ",
+ "There is not enough free space for more box art.": "พื้นที่ว่างไม่พอสำหรับภาพปกเพิ่มเติม",
  "The screen will never sleep while charging.": "หน้าจอจะไม่สลีปขณะชาร์จ",
  "The secure connection could not be set up. Check that the server offers FTP over TLS on this port.": "ตั้งค่าการเชื่อมต่อที่ปลอดภัยไม่ได้ ตรวจสอบว่าเซิร์ฟเวอร์มี FTP ผ่าน TLS บนพอร์ตนี้",
  "The secure connection could not be set up. Check that the server offers HTTPS on this port.": "ตั้งค่าการเชื่อมต่อที่ปลอดภัยไม่ได้ ตรวจสอบว่าเซิร์ฟเวอร์มี HTTPS บนพอร์ตนี้",

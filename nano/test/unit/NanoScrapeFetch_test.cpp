@@ -103,3 +103,38 @@ TEST(ScrapeFetch, ThePicturesNanoCanDraw) {
     EXPECT_FALSE(head("RIFF....WEB"));
     EXPECT_FALSE(head("BM"));
 }
+
+TEST(ScrapeFetch, WhereNothingCanBeSavedNoGameIsLookedUp) {
+    const std::string dir = nanotest::makeTempDir("scrapeplace");
+    ASSERT_FALSE(dir.empty());
+    const auto noRoot = [](const std::string&) { return false; };
+    const auto everyRoot = [](const std::string&) { return true; };
+    const std::string cover = dir + "/covers/game.png";   // its folder is made with the first cover
+    EXPECT_EQ(Place::Ok, placeFor(cover, 1, noRoot));
+    EXPECT_EQ(Place::Full, placeFor(cover, UINT64_MAX, noRoot));
+    EXPECT_EQ(Place::Away, placeFor(cover, 1, everyRoot));             // the card's own folder is gone
+    EXPECT_EQ(Place::Ok, placeFor(dir + "/game.png", 1, everyRoot));   // it is there
+    rmdir(dir.c_str());
+}
+
+TEST(ScrapeFetch, AShareThatTellsNoSizeIsNotFull) {
+    struct statvfs v;
+    memset(&v, 0, sizeof(v));
+    EXPECT_FALSE(tooFull(v, kPictureRoom));
+    v.f_blocks = 1000;
+    v.f_frsize = 4096;
+    EXPECT_TRUE(tooFull(v, kPictureRoom));
+    v.f_bavail = kPictureRoom / 4096;
+    EXPECT_FALSE(tooFull(v, kPictureRoom));
+}
+
+TEST(ScrapeFetch, WhichAnswersRefuseTheAccount) {
+    for (const char* a : {"Votre quota de scrape est d\xC3\xA9pass\xC3\xA9 pour aujourd'hui !",
+                          "Faite du tri dans vos fichiers roms et repassez demain !",
+                          "Erreur de login : V\xC3\xA9rifier vos identifiants d\xC3\xA9veloppeur !"})
+        EXPECT_TRUE(accountRefused(a)) << a;
+    // One game's request, or something that passes by itself: the next game is asked for.
+    for (const char* a : {"", "Erreur : Rom/Iso/Dossier non trouv\xC3\xA9""e !", "API ferm\xC3\xA9",
+                          "Le nombre de threads autoris\xC3\xA9 est atteint", "<html>502 Bad Gateway</html>"})
+        EXPECT_FALSE(accountRefused(a)) << a;
+}

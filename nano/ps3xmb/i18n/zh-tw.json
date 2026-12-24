@@ -2820,6 +2820,7 @@
  "The scrape could not be started.": "無法開始擷取。",
  "The scrape is being cancelled. Try again when it stops.": "擷取正在取消。請在其停止後再試。",
  "The scrape stopped before it finished.": "擷取在完成前已停止。",
+ "There is not enough free space for more box art.": "可用空間不足，無法儲存更多封面。",
  "The secure connection could not be set up. Check that the server offers FTP over TLS on this port.": "無法建立安全連線。請檢查伺服器是否在此連接埠提供 FTP over TLS。",
  "The secure connection could not be set up. Check that the server offers HTTPS on this port.": "無法建立安全連線。請檢查伺服器是否在此連接埠提供 HTTPS。",
  "The server did not accept the user name or password.": "伺服器不接受該使用者名稱或密碼。",

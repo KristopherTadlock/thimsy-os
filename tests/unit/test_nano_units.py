@@ -1585,7 +1585,7 @@ class HostTests(util.TestCase):
                      "ScrapePlan.OverwriteIgnoresMissingMetadata", "ScrapePlan.WhatCountsAsMetadata",
                      "ScrapePlan.MetadataCountsWhereverItIs", "ScrapePlan.KeptArtJoinsAfterAFailedMetadataLookup",
                      "ScrapePlan.AHandPickedCoverStaysManual", "ScrapePlan.MissingExtraMediaWaits24Hours",
-                     "ScrapePlan.TheScrapeServiceStaysAwake"):
+                     "ScrapePlan.TheScrapeServiceStaysAwake", "ScrapePlan.ACoverThatDidNotArriveIsAskedForAgain"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertNotIn("FAILED", proc.stdout)
 
@@ -2139,7 +2139,8 @@ class ScrapeSkipWiring(util.TestCase):
                       "                                           !j.extras.empty(), w.extras.size(), j.needMeta);\n",
                       worker)
         self.assertIn("        if (!plan.lookup) {   // it has its art, extra media and metadata: no request\n", worker)
-        nothing = worker[worker.index("if (!plan.lookup) {"):worker.index("w.r = scrapeRom(")]
+        nothing = worker[worker.index("if (!plan.lookup) {"):worker.index("        // Not asked for when the answer is known")]
+        self.assertNotIn("scrapeRom(", nothing)
         self.assertTrue(nothing.rstrip().endswith("return;\n        }"), nothing[-200:])   # and no lookup after it
         # A game without metadata (scrape44-9): looked up for it, its art kept, a full result.
         self.assertIn("        w.extrasOnly = !box && !fan && !j.extras.empty() && !j.needMeta;\n", worker)
@@ -2169,10 +2170,9 @@ class ScrapeSkipWiring(util.TestCase):
                       "                                                      se && nanoscraper::lookedUp(se->scraper), se && hasMeta(*se),\n"
                       "                                                      gl != mEsdeGamelistMeta.end() && hasMeta(gl->second));\n",
                       home)
-        self.assertIn("                    if (j.extras.empty() && !j.needMeta) continue;   // already have art and metadata\n",
-                      home)
+        self.assertIn("                    if (!j.wantBox && !j.wantFan && j.extras.empty() && !j.needMeta) continue;\n", home)
         self.assertLess(home.index("esdeEnsureGamelistLoaded(sysIdx, kGlWait);"), home.index("j.needMeta = "))
-        self.assertLess(home.index("j.needMeta = "), home.index("if (j.extras.empty() && !j.needMeta) continue;"))
+        self.assertLess(home.index("j.needMeta = "), home.index("j.extras.empty() && !j.needMeta) continue;"))
         # Only the full scrape sets it: Scrape This Game always looks the game up.
         self.assertEqual(home.count("j.needMeta = "), 1)
         self.assertIn("            p.done++; p.skip++;\n", worker)

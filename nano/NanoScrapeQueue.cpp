@@ -443,6 +443,7 @@ std::string resultLine(const Result& r) {
     if (r.extrasOnly) o.set("xonly") = njson::Value::makeBool(true);
     if (r.extrasTried) o.set("xtried") = njson::Value::makeNumber(r.extrasTried);
     if (r.kept) o.set("kept") = njson::Value::makeNumber(r.kept);
+    if (r.later) o.set("later") = njson::Value::makeNumber(r.later);
     if (r.force) o.set("force") = njson::Value::makeBool(true);
     if (r.extrasMissing) o.set("xmiss") = njson::Value::makeNumber(r.extrasMissing);
     if (!r.extrasWritten.empty()) o.set("xwritten") = stringArray(r.extrasWritten);
@@ -477,6 +478,7 @@ bool parseResultLine(const std::string& line, Result* r) {
     r->extrasOnly = o.getBool("xonly");
     r->extrasTried = o.getInt("xtried");
     r->kept = o.getInt("kept");
+    r->later = o.getInt("later");
     r->force = o.getBool("force");
     r->extrasMissing = o.getInt("xmiss");
     r->extrasWritten = readStringArray(o, "xwritten");

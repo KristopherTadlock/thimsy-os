@@ -2820,6 +2820,7 @@
  "The scrape could not be started.": "스크랩을 시작할 수 없습니다.",
  "The scrape is being cancelled. Try again when it stops.": "스크랩을 취소하는 중입니다. 멈춘 후 다시 시도하세요.",
  "The scrape stopped before it finished.": "스크랩이 끝나기 전에 중지되었습니다.",
+ "There is not enough free space for more box art.": "여유 공간이 부족하여 박스 아트를 더 저장할 수 없습니다.",
  "The secure connection could not be set up. Check that the server offers FTP over TLS on this port.": "보안 연결을 설정할 수 없습니다. 서버가 이 포트에서 FTP over TLS를 제공하는지 확인하세요.",
  "The secure connection could not be set up. Check that the server offers HTTPS on this port.": "보안 연결을 설정할 수 없습니다. 서버가 이 포트에서 HTTPS를 제공하는지 확인하세요.",
  "The server did not accept the user name or password.": "서버가 사용자 이름 또는 비밀번호를 받아들이지 않았습니다.",

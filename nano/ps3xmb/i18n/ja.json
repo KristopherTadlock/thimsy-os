@@ -2820,6 +2820,7 @@
  "The scrape could not be started.": "スクレイプを開始できませんでした。",
  "The scrape is being cancelled. Try again when it stops.": "スクレイプをキャンセルしています。停止したらもう一度お試しください。",
  "The scrape stopped before it finished.": "スクレイプは完了する前に停止しました。",
+ "There is not enough free space for more box art.": "空き容量が足りないため、ボックスアートをこれ以上保存できません。",
  "The secure connection could not be set up. Check that the server offers FTP over TLS on this port.": "セキュア接続を確立できませんでした。サーバーがこのポートで FTP over TLS を提供しているか確認してください。",
  "The secure connection could not be set up. Check that the server offers HTTPS on this port.": "セキュア接続を確立できませんでした。サーバーがこのポートで HTTPS を提供しているか確認してください。",
  "The server did not accept the user name or password.": "サーバーがユーザー名またはパスワードを受け付けませんでした。",

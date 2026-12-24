@@ -5078,6 +5078,7 @@ private:
         nanoscraper::NotFoundNote notFound;
         // Scrape results only, not saved: the job fetched only extra media, and the extras it asked for.
         int artKept = 0;     // 1 cover, 2 fan art: a picture the ES-DE folder had, used and never deleted by Nano
+        int artLater = 0;    // 1 cover, 2 fan art: the service has it, but it did not arrive (artStillToGet)
         bool extrasOnly = false;
         bool artOnly = false;     // no lookup, or "not found": only the kept art, or notFound (Result::artOnly)
         bool matched = false;     // the service knew the game (Result::matched)

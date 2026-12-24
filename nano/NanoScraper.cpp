@@ -189,9 +189,7 @@ struct Transfer {
 static constexpr curl_off_t kMaxImageBytes = 32ll << 20;
 static constexpr curl_off_t kMaxManualBytes = 512ll << 20;
 static constexpr curl_off_t kMaxVideoBytes = 1024ll << 20;
-// Manuals and videos stop while this much is still free, so that a scrape never leaves a game no room to
-// save or Nano none for its lists. Looked at every kRoomStep bytes.
-static constexpr uint64_t kKeepFreeBytes = 128ull << 20;
+// Manuals and videos stop at nanoscrapefetch::kKeepFreeBytes, looked at every kRoomStep bytes.
 static constexpr curl_off_t kRoomStep = 16ll << 20;
 
 static size_t writeToFile(char* data, size_t size, size_t count, void* user) {
@@ -200,9 +198,8 @@ static size_t writeToFile(char* data, size_t size, size_t count, void* user) {
     if (t.written + (curl_off_t)n > t.maxBytes) return 0;   // aborts the transfer
     if (t.roomCheckAt >= 0 && t.written >= t.roomCheckAt) {
         t.roomCheckAt = t.written + kRoomStep;
-        struct statvfs vfs;   // a share may tell no size at all: not limited
-        if (fstatvfs(t.fd, &vfs) == 0 && vfs.f_blocks > 0 &&
-            (uint64_t)vfs.f_bavail * (uint64_t)vfs.f_frsize < kKeepFreeBytes) return 0;
+        struct statvfs vfs;
+        if (fstatvfs(t.fd, &vfs) == 0 && nanoscrapefetch::tooFull(vfs, nanoscrapefetch::kKeepFreeBytes)) return 0;
     }
     t.written += (curl_off_t)n;
     return write(t.fd, data, n) == (ssize_t)n ? n : 0;
@@ -283,7 +280,15 @@ static Got curlToFile(const std::string& url,
     // Made new, never through a link another app put there. An API answer can hold the logins.
     const int fd = nanoshared::createNew(outPath, api ? 0600 : 0666);
     if (fd < 0) return Got::Unsaved;
-    Transfer t{fd, &cancelled, tReporter && !tDownloading.empty(), uptimeMillis(), 0, maxBytes, 0, largeMedia ? 0 : -1};
+    // No room for it: the service is not asked, so the request is not spent.
+    struct statvfs vfs;
+    if (!api && fstatvfs(fd, &vfs) == 0 &&
+        nanoscrapefetch::tooFull(vfs, largeMedia ? nanoscrapefetch::kKeepFreeBytes : nanoscrapefetch::kPictureRoom)) {
+        close(fd);
+        unlink(outPath.c_str());
+        return Got::Unsaved;
+    }
+    Transfer t{fd, &cancelled, tReporter && !tDownloading.empty(), uptimeMillis(), 0, maxBytes, 0, largeMedia ? kRoomStep : -1};
     curl_easy_reset(h);   // options only: the open connections stay
     curl_easy_setopt(h, CURLOPT_URL, full.c_str());
     // A request that carries the logins is never sent on unencrypted, by a redirect either.
@@ -363,6 +368,7 @@ static bool takeArt(const std::vector<std::string>& urls, const std::string& des
     if (!dest.empty()) mkdirsFor(to);
     const Got got = fetchPicture(urls, to, tmpTag, bit == 1 ? "Cover" : "Fan Art", cancelled);
     if (got == Got::Yes) { file = to; dropOtherArt(dest); }
+    else if (got != Got::Gone) r->later |= bit;
     return got == Got::No;
 }
 
@@ -710,6 +716,7 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
             bool gameOnly = false;
             r.error = ssErrorText(body, cred, &gameOnly);
             r.networkFail = !gameOnly;   // a request this game alone could not make is no outage
+            r.refused = !gameOnly && nanoscrapefetch::accountRefused(body);
         }
         return r;
     }
@@ -979,7 +986,7 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
     njson::Value root;
     if (!njson::parse(body, &root)) { r.networkFail = true; r.error = trDyn("TheGamesDB: bad response"); return r; }
     int code = root.getInt("code", 0);
-    if (code == 403 || code == 401) { r.networkFail = true; r.error = trDyn("TheGamesDB: invalid API key"); return r; }
+    if (code == 403 || code == 401) { r.networkFail = true; r.refused = true; r.error = trDyn("TheGamesDB: invalid API key"); return r; }
 
     const njson::Value* data = root.find("data");
     const njson::Value* games = data ? data->find("games") : nullptr;

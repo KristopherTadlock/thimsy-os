@@ -2119,6 +2119,7 @@
   },
   "NanoScrapeWorker.cpp": {
    "includes": [
+    "nano:NanoScrapeFetch.h",
     "nano:NanoScrapePlan.h",
     "nano:NanoScrapeQueue.h",
     "nano:NanoScraper.h",

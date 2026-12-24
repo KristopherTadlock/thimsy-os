@@ -2820,6 +2820,7 @@
  "The scrape could not be started.": "Не удалось запустить скрапинг.",
  "The scrape is being cancelled. Try again when it stops.": "Скрапинг отменяется. Повторите, когда он остановится.",
  "The scrape stopped before it finished.": "Скрапинг остановился, не завершившись.",
+ "There is not enough free space for more box art.": "Недостаточно свободного места для новых обложек.",
  "The secure connection could not be set up. Check that the server offers FTP over TLS on this port.": "Не удалось установить защищённое соединение. Проверьте, что сервер предлагает FTP через TLS на этом порту.",
  "The secure connection could not be set up. Check that the server offers HTTPS on this port.": "Не удалось установить защищённое соединение. Проверьте, что сервер предлагает HTTPS на этом порту.",
  "The server did not accept the user name or password.": "Сервер не принял имя пользователя или пароль.",

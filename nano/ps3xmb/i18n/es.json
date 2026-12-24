@@ -2820,6 +2820,7 @@
  "The scrape could not be started.": "No se pudo iniciar el rastreo.",
  "The scrape is being cancelled. Try again when it stops.": "Se está cancelando el rastreo. Inténtalo de nuevo cuando se detenga.",
  "The scrape stopped before it finished.": "El rastreo se detuvo antes de terminar.",
+ "There is not enough free space for more box art.": "No hay suficiente espacio libre para más carátulas.",
  "The secure connection could not be set up. Check that the server offers FTP over TLS on this port.": "No se pudo establecer la conexión segura. Comprueba que el servidor ofrezca FTP sobre TLS en este puerto.",
  "The secure connection could not be set up. Check that the server offers HTTPS on this port.": "No se pudo establecer la conexión segura. Comprueba que el servidor ofrezca HTTPS en este puerto.",
  "The server did not accept the user name or password.": "El servidor no aceptó el nombre de usuario o la contraseña.",

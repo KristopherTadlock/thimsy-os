@@ -91,6 +91,13 @@ inline bool isPictureName(const std::string& path) {
     return ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "bmp" || ext == "gif";
 }
 
+// The pictures (1 cover, 2 fan art) a scrape still fetches for a game that has art: those the service had
+// when last asked but that did not arrive (later: the network, a full card, a cancel) and that no one has
+// put there since. A picture the service did not have is not among them.
+inline int artStillToGet(int later, bool hasBox, bool hasFan) {
+    return (hasBox ? 0 : later & 1) | (hasFan ? 0 : later & 2);
+}
+
 struct ScrapePlan {
     bool box = false;      // fetch the cover
     bool fan = false;      // fetch the fan art

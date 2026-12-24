@@ -2820,6 +2820,7 @@
  "The scrape could not be started.": "无法开始刮削。",
  "The scrape is being cancelled. Try again when it stops.": "刮削正在取消。请在其停止后重试。",
  "The scrape stopped before it finished.": "刮削在完成前已停止。",
+ "There is not enough free space for more box art.": "可用空间不足，无法保存更多封面。",
  "The secure connection could not be set up. Check that the server offers FTP over TLS on this port.": "无法建立安全连接。请检查服务器是否在此端口提供FTP over TLS。",
  "The secure connection could not be set up. Check that the server offers HTTPS on this port.": "无法建立安全连接。请检查服务器是否在此端口提供HTTPS。",
  "The server did not accept the user name or password.": "服务器不接受该用户名或密码。",

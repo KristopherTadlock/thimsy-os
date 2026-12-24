@@ -174,6 +174,7 @@ struct Result {
     int extrasTried = 0, extrasMissing = 0;
     std::vector<std::string> extrasWritten;
     int kept = 0;          // ScrapeOutcome::kept
+    int later = 0;         // ScrapeOutcome::later
     bool force = false;    // the job replaced what was there (Overwrite, or one game on request)
     bool artOnly = false;
     bool matched = false;    // the service knew the game (ScrapeOutcome::matched), title or not

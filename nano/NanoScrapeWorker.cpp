@@ -19,6 +19,7 @@
 
 #define LOG_TAG "GammaOSNanoScrape"
 
+#include "NanoScrapeFetch.h"
 #include "NanoScrapePlan.h"
 #include "NanoScrapeQueue.h"
 #include "NanoScraper.h"
@@ -76,6 +77,25 @@ void sleepAllowed() {
     ALOGI("scrape over: sleep allowed again");
 }
 
+// How many games a device with about 1 GB of RAM looks up before it fetches their extra media: what is kept of
+// each until then (its media's addresses, about 10 KB with every kind on) would otherwise grow with the library
+// until the system ends the service, and every lookup would be made again at the next scrape.
+constexpr size_t kLowRamBatch = 1000;
+
+// The service refusing the account this often in a row is no hiccup: the rest is not asked for.
+constexpr int kRefusals = 3;
+
+// Why FILE could not be saved now (English, as Progress::error), or nullptr.
+const char* notSavable(const std::string& file, uint64_t need) {
+    switch (nanoscrapefetch::placeFor(file, need, isVolumeRoot)) {
+        case nanoscrapefetch::Place::Ok: return nullptr;
+        case nanoscrapefetch::Place::Full: return "There is not enough free space for more box art.";
+        case nanoscrapefetch::Place::ReadOnly: return "Boxart folder: not writable";
+        case nanoscrapefetch::Place::Away: break;
+    }
+    return "Boxart folder is not available. Insert the SD card or pick another folder.";
+}
+
 struct Run {
     std::string token;                // the run: the first request's
     Queue q;                          // the request scraping now
@@ -89,6 +109,9 @@ struct Run {
     bool changed = true;              // p changed since it was last written
     std::vector<std::pair<std::string, double>> slots;   // each thread's download and speed
     int resultsFd = -1;
+    bool resultsLost = false;         // under m: a result could not be written, so no home learns of it
+    int refusals = 0;                 // under m: how often in a row the service refused the account asked now
+    std::string refusedBy;            // under m: what it said, once that is certain (kRefusals)
     std::atomic<bool> cancel{false};
     std::condition_variable wake;
     bool finished = false;
@@ -100,6 +123,7 @@ struct Run {
         if (n != (ssize_t)line.size()) {
             ALOGW("results: write failed: %s", strerror(errno));
             if (n > 0) (void)!write(resultsFd, "\n", 1);   // end the torn line so the next one parses
+            resultsLost = true;
         }
     }
 
@@ -219,6 +243,7 @@ void Run::go() {
         e.when = (long long)time(nullptr);
         e.extrasOnly = w.extrasOnly; e.extrasTried = w.tried; e.extrasMissing = w.missing;
         e.kept = w.r.kept;
+        e.later = w.r.later;
         e.force = !jobs[i].art.keep;
         e.matched = w.r.matched;
         // A game the service did not know waits before it is asked about again, until it would be
@@ -236,7 +261,7 @@ void Run::go() {
     auto finish = [&](size_t i) {
         Work& w = work[i];
         const ScrapeOutcome& r = w.r;
-        bool extraFailed = false;   // the service had it, but the download or save failed (retried next time)
+        bool extraFailed = r.later != 0;   // the service had it, but the download or save failed (retried next time)
         int unusable = 0;           // what the service had was not a usable file: as good as missing
         std::vector<std::string> written;
         for (const auto& x : w.extras) {
@@ -279,6 +304,11 @@ void Run::go() {
             Result e = resultFor(i, w);
             e.extrasWritten = std::move(written);
             append(e);
+        } else if (r.matched) {
+            // The service knew the game, but no picture came: its title and text are kept. The game stays
+            // without art in the index, so the next scrape asks for that again.
+            if (!stopped) p.fail++;
+            append(resultFor(i, w));
         } else {
             if (!stopped) p.fail++;
             // A service that did not know the game is remembered: every home notes it in the game's
@@ -309,6 +339,25 @@ void Run::go() {
         // Only the counts are needed from here on: a large library keeps nothing per game.
         w.r = ScrapeOutcome();
         std::vector<ExtraMediaJob>().swap(w.extras);
+    };
+
+    // Why nothing a lookup of this game would bring could be saved now, or nullptr.
+    auto noPlace = [&](const QueueJob& j, const Work& w, bool meta) -> const char* {
+        using nanoscrapefetch::kPictureRoom;
+        if (const char* why = notSavable(kResultsPath, kPictureRoom)) return why;
+        const std::string cached = q.cacheDir + "/";
+        if (w.box)
+            if (const char* why = notSavable(j.art.box.empty() ? cached : j.art.box, kPictureRoom)) return why;
+        if (w.fan)
+            if (const char* why = notSavable(j.art.fan.empty() ? cached : j.art.fan, kPictureRoom)) return why;
+        if (w.box || w.fan || meta) return nullptr;
+        const char* none = nullptr;
+        for (const auto& x : w.extras) {   // one of them is enough to ask
+            none = notSavable(x.stem, kExtraMedia[x.type].kind == EXTRA_IMAGE ? kPictureRoom
+                                                                              : nanoscrapefetch::kKeepFreeBytes);
+            if (!none) return nullptr;
+        }
+        return none;
     };
 
     // Pass 1: identify the game and fetch its cover and fan art.
@@ -344,8 +393,31 @@ void Run::go() {
             }
             return;
         }
-        w.r = scrapeRom((Engine)j.engine, creds[i], j.romPath, j.displayName, j.plat, w.box, w.fan,
-                        q.cacheDir, std::to_string(i), j.queryName, &w.extras, cancelled, j.art, plan.meta);
+        // Not asked for when the answer is known to be no, or nothing of it could be kept: each lookup is one
+        // of the account's requests for the day. The game counts as failed and the scrape says why.
+        std::string stop;
+        {
+            std::lock_guard<std::mutex> lk(m);
+            stop = !refusedBy.empty() ? refusedBy : resultsLost ? std::string("Save failed") : std::string();
+        }
+        if (stop.empty())
+            if (const char* why = noPlace(j, w, plan.meta)) stop = why;
+        if (stop.empty()) {
+            w.r = scrapeRom((Engine)j.engine, creds[i], j.romPath, j.displayName, j.plat, w.box, w.fan,
+                            q.cacheDir, std::to_string(i), j.queryName, &w.extras, cancelled, j.art, plan.meta);
+        } else {
+            w.r.networkFail = true;
+            w.r.error = stop;
+        }
+        {
+            std::lock_guard<std::mutex> lk(m);
+            if (w.r.refused && ++refusals >= kRefusals) stop = refusedBy = w.r.error;
+            else if (w.r.matched || w.r.notFound) refusals = 0;
+            if (!stop.empty()) {   // over an earlier reason: this one is why the rest is missing
+                p.error = stop;
+                changed = true;
+            }
+        }
         // The pictures found above count as scrapeRom counts one it finds there (ScrapeOutcome::kept).
         if (!haveBox.empty()) { w.r.boxFile = haveBox; w.r.kept |= 1; }
         if (!haveFan.empty()) { w.r.fanFile = haveFan; w.r.kept |= 2; }
@@ -364,6 +436,7 @@ void Run::go() {
             std::lock_guard<std::mutex> lk(m);
             append(resultFor(i, w));
             w.published = true;
+            std::string().swap(w.r.synopsis);   // the longest text, not needed again
         }
     };
 
@@ -390,30 +463,47 @@ void Run::go() {
         const int threads = cap > 1 && jobs[first].engine == (int)ENGINE_SCREENSCRAPER
                 ? std::min(screenScraperMaxThreads(creds[first], q.cacheDir, cancelled), cap) : 1;
         ALOGI("%zu games on %d thread(s)", group.size(), threads);
-        pool(threads, group.size(), [&](size_t k) { identify(group[k]); });
+        {
+            std::lock_guard<std::mutex> lk(m);
+            refusals = 0;   // another account
+            refusedBy.clear();
+        }
+        const size_t batch = cap > 1 ? group.size() : kLowRamBatch;
+        for (size_t from = 0; from < group.size() && !cancelled(); from += batch) {
+            const size_t n = std::min(batch, group.size() - from);
+            pool(threads, n, [&](size_t k) { identify(group[from + k]); });
 
-        // Pass 2: each extra medium separately, the lighter kinds first.
-        std::vector<std::pair<size_t, size_t>> items;   // (job, extra)
-        for (size_t i : group)
-            if (work[i].downloads > 0)
-                for (size_t x = 0; x < work[i].extras.size(); x++)
-                    if (work[i].extras[x].offered) items.emplace_back(i, x);
-        std::stable_sort(items.begin(), items.end(), [&](const auto& a, const auto& b) {
-            return kExtraMedia[work[a.first].extras[a.second].type].kind <
-                   kExtraMedia[work[b.first].extras[b.second].type].kind;
-        });
-        pool(threads, items.size(), [&](size_t k) {
-            const size_t i = items[k].first;
-            ExtraMediaJob& x = work[i].extras[items[k].second];
-            setStatus(jobs[i]);
-            fetchExtraMedia(x, std::to_string(i) + "-" + std::to_string(x.type), cancelled);
-            bool last;
-            {
-                std::lock_guard<std::mutex> lk(m);
-                last = --work[i].downloads == 0;
+            // Pass 2: each extra medium separately, the lighter kinds first.
+            std::vector<std::pair<size_t, size_t>> items;   // (job, extra)
+            for (size_t g = from; g < from + n; g++) {
+                const size_t i = group[g];
+                if (work[i].downloads > 0)
+                    for (size_t x = 0; x < work[i].extras.size(); x++)
+                        if (work[i].extras[x].offered) items.emplace_back(i, x);
             }
-            if (last) finish(i);
-        });
+            std::stable_sort(items.begin(), items.end(), [&](const auto& a, const auto& b) {
+                return kExtraMedia[work[a.first].extras[a.second].type].kind <
+                       kExtraMedia[work[b.first].extras[b.second].type].kind;
+            });
+            pool(threads, items.size(), [&](size_t k) {
+                const size_t i = items[k].first;
+                ExtraMediaJob& x = work[i].extras[items[k].second];
+                setStatus(jobs[i]);
+                fetchExtraMedia(x, std::to_string(i) + "-" + std::to_string(x.type), cancelled);
+                bool last;
+                {
+                    std::lock_guard<std::mutex> lk(m);
+                    last = --work[i].downloads == 0;
+                }
+                if (last) finish(i);
+            });
+        }
+    }
+    if (cancelled()) {   // games whose cover is in, but not all of their extra media: they have art
+        std::lock_guard<std::mutex> lk(m);
+        for (const Work& w : work)
+            if (w.published && w.downloads > 0) p.hits++;
+        changed = true;
     }
     freeTgdbResources();
 }
@@ -450,7 +540,10 @@ int main() {
             return 1;
         }
         run.resultsFd = open(kResultsPath, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0600);
-        if (run.resultsFd < 0) ALOGE("cannot write %s: %s", kResultsPath, strerror(errno));
+        if (run.resultsFd < 0) {
+            ALOGE("cannot write %s: %s", kResultsPath, strerror(errno));
+            run.resultsLost = true;
+        }
         run.p.run = run.token;
         run.p.running = true;
         run.p.total = queuedJobCount(run.token);   // from the names: the parse takes a while

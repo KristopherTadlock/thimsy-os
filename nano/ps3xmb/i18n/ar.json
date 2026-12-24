@@ -2822,6 +2822,7 @@
  "The scrape could not be started.": "تعذّر بدء الاستخراج.",
  "The scrape is being cancelled. Try again when it stops.": "جاري إلغاء الاستخراج. حاول مرة أخرى بعد أن يتوقف.",
  "The scrape stopped before it finished.": "توقف الاستخراج قبل اكتماله.",
+ "There is not enough free space for more box art.": "لا توجد مساحة خالية كافية لمزيد من صور الأغلفة.",
  "The secure connection could not be set up. Check that the server offers FTP over TLS on this port.": "تعذّر إعداد الاتصال الآمن. تحقق من أن الخادم يوفر FTP عبر TLS على هذا المنفذ.",
  "The secure connection could not be set up. Check that the server offers HTTPS on this port.": "تعذّر إعداد الاتصال الآمن. تحقق من أن الخادم يوفر HTTPS على هذا المنفذ.",
  "The server did not accept the user name or password.": "لم يقبل الخادم اسم المستخدم أو كلمة المرور.",

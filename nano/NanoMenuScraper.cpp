@@ -285,6 +285,7 @@ void NanoMenu::loadScrapeIndex(bool again) {
         e.notFound.ask.plat = it.getInt("nfplat", 0);
         e.notFound.ask.file = it.getString("nffile");
         e.artKept = it.getInt("kept", 0);
+        e.artLater = it.getInt("later", 0);
         mScrapeIndex[rom] = std::move(e);
     }
     ALOGD("scraper: loaded %zu manifest entries", mScrapeIndex.size());
@@ -346,6 +347,7 @@ std::string NanoMenu::scrapeIndexText(const std::unordered_map<std::string, Scra
         if (!kv.second.publisher.empty())   o.set("pub")     = njson::Value::makeString(kv.second.publisher);
         o.set("when")    = njson::Value::makeNumber((double)kv.second.when);
         if (kv.second.artKept) o.set("kept") = njson::Value::makeNumber((double)kv.second.artKept);
+        if (kv.second.artLater) o.set("later") = njson::Value::makeNumber((double)kv.second.artLater);
         if (kv.second.extrasMissing) {
             o.set("xmiss") = njson::Value::makeNumber((double)kv.second.extrasMissing);
             o.set("xwhen") = njson::Value::makeNumber((double)kv.second.extrasCheckedAt);
@@ -1497,8 +1499,10 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
                                                       gl != mEsdeGamelistMeta.end() && hasMeta(gl->second));
             if (!overwrite) {
                 if (se && (!se->box.empty() || !se->fan.empty())) {
-                    if (j.extras.empty() && !j.needMeta) continue;   // already have art and metadata
-                    j.wantBox = j.wantFan = false;     // the worker fetches only the missing extra media and metadata
+                    const int toGet = nanoscraper::artStillToGet(se->artLater, !se->box.empty(), !se->fan.empty());
+                    j.wantBox = wantBox && (toGet & 1);   // the worker fetches only what is missing: a picture
+                    j.wantFan = wantFan && (toGet & 2);   // that did not arrive, extra media and metadata
+                    if (!j.wantBox && !j.wantFan && j.extras.empty() && !j.needMeta) continue;
                 }
             }
             esdeArtDest(rom, sysIdx, &j.art);
@@ -2281,6 +2285,7 @@ void NanoMenu::scraperApplyResults() {
             e.extrasOnly = r.extrasOnly; e.extrasTried = r.extrasTried; e.extrasMissing = r.extrasMissing;
             e.extrasWritten = std::move(r.extrasWritten);
             e.artKept = r.kept;
+            e.artLater = r.later;
             e.metaForce = r.force;
             e.artOnly = r.artOnly;
             e.matched = r.matched;

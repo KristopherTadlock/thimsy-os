@@ -2184,6 +2184,7 @@
  "The scrape could not be started.": "לא ניתן היה להתחיל את הסקרייפ.",
  "The scrape is being cancelled. Try again when it stops.": "הסקרייפ מבוטל. נסה שוב כשייעצר.",
  "The scrape stopped before it finished.": "הסקרייפ נעצר לפני שהסתיים.",
+ "There is not enough free space for more box art.": "אין מספיק מקום פנוי לעטיפות נוספות.",
  "The screen will never sleep while charging.": "המסך לעולם לא יעבור למצב שינה בזמן טעינה.",
  "The secure connection could not be set up. Check that the server offers FTP over TLS on this port.": "לא ניתן היה ליצור את החיבור המאובטח. ודא שהשרת מציע FTP דרך TLS ביציאה הזו.",
  "The secure connection could not be set up. Check that the server offers HTTPS on this port.": "לא ניתן היה ליצור את החיבור המאובטח. ודא שהשרת מציע HTTPS ביציאה הזו.",

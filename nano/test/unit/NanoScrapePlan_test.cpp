@@ -330,6 +330,13 @@ TEST(ScrapePlan, AHandPickedCoverStaysManual) {
     EXPECT_EQ(resultScraper("thegamesdb", true, false, "screenscraper"), std::string("screenscraper"));
 }
 
+TEST(ScrapePlan, ACoverThatDidNotArriveIsAskedForAgain) {
+    EXPECT_EQ(1, artStillToGet(1, false, true));   // the network failed for the cover, the fan art was saved
+    EXPECT_EQ(0, artStillToGet(1, true, true));    // a cover picked by hand since
+    EXPECT_EQ(2, artStillToGet(2, true, false));
+    EXPECT_EQ(0, artStillToGet(0, true, false));   // the service has no fan art: not asked for each time
+}
+
 // Titles the user typed are dropped only for a game that is surely gone, never for a card that is out.
 TEST(ScrapePlan, AGameIsGoneOnlyWhileItsFolderIsThere) {
     const std::string dir = nanotest::makeTempDir("scrapeplan");
