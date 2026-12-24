@@ -143,6 +143,8 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **The next Linux build (R-194; on the build computer).** The first one needs `--clean`. A later run at a newer commit prints
+  "cleaning: ..." and finishes. Ctrl-C leaves no container named `thimsy-linux-build`.
 - [ ] **A broken settings file on the card (R-190).** Android, card in, emulator closed. Remove a comma from
   `emulator_config/joey64/app/files/controls/all.json` on a PC: Joey64 keeps its controls, and the log says "left there, not copied". Delete the
   file: Joey64's copy comes back on the card. Remove a quote in a PPSSPP `shared_prefs` file, change a setting in PPSSPP, then put the original
