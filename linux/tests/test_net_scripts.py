@@ -160,6 +160,26 @@ class TestD30Net(NetCase):
         self.assertEqual((self.w.root / WPA_CONF).stat().st_mode & 0o777, 0o600)
         self.assertFalse((self.w.root / (WPA_CONF + ".tmp")).exists())
 
+    # The power went, or the storage was full, as the list was seeded: an empty file. wpa_supplicant
+    # starts with it but opens no control socket, so Nano would never see a network again.
+    def test_a_list_without_the_socket_line_gets_it_back(self) -> None:
+        self.props(**{"persist.thimsy.wifi.enabled": "1"})
+        seeded = "ctrl_interface=DIR=/run/wpa_supplicant GROUP=nano\nupdate_config=1\n"
+        networks = "network={\n\tssid=\"home\"\n}\n"
+        for had, now in (("", seeded), ("update_config=1\n" + networks, seeded + networks)):
+            with self.subTest(had=had):
+                self.w.write(WPA_CONF, had)
+                self.w.run(D30, "start")
+                self.assertEqual(self.w.read(WPA_CONF), now)
+
+    def test_a_list_that_cannot_be_written_starts_nothing(self) -> None:
+        self.props(**{"persist.thimsy.wifi.enabled": "1"})
+        r = self.w.run(D30, "start", env={"THIMSY_FAKE_FAIL": "fsync"}, check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.args_of("wpa_supplicant"), [])
+        self.assertEqual(os.listdir((self.w.root / WPA_CONF).parent), [])
+        self.assertIn("wpa_supplicant.conf could not be written", self.w.boot_log())
+
     # CU-REVIEW-48 (PR #107 review): the list the config folder itself held (before the review
     # fix for #58 to #60) is not moved into wifi/, however root's it looks: a hard link nano
     # planted there to persist.lock (root:nano 0660, the same folder) passes the owner test,
@@ -353,6 +373,18 @@ class TestD30NetInterfaces(NetCase):
         self.pull("wlan1")
         self.w.run(D30, "follow")
         self.assertEqual(self.ran_on(), ["wlan1", "wlan0"])
+
+    def test_a_pid_that_is_another_programs_now_is_left_alone(self) -> None:
+        # wpa_supplicant crashed and its number went to a game: stop runs as root and must not end it.
+        self.plug("wlan0", 5)
+        self.w.run(D30, "follow")
+        pid = self.pids()[0]
+        self.w.write("proc/%s/comm" % pid, "retroarch\n")
+        self.w.run(D30, "stop")
+        r = subprocess.run(SH + ["-c", "kill -0 " + pid], stderr=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 0)
+        subprocess.run(SH + ["-c", "kill " + pid], stderr=subprocess.DEVNULL)
+        self.assertFalse((self.w.root / "run/wpa_supplicant.pid").exists())
 
     def test_follow_with_the_switch_off_ends_what_runs(self) -> None:
         self.plug("wlan0", 5)

@@ -108,15 +108,23 @@ conf_dir() {
 # The control socket's group is nano (OA-27; nonroot_nano_plan.md 4.2), so
 # Nano's Wi-Fi screen reaches wpa_supplicant once it runs as user nano. A file
 # seeded before that names GROUP=0: that one line is rewritten, the rest kept.
+# A list without a control socket line (empty: the power went, or the storage
+# was full, as it was seeded) would start a wpa_supplicant that Nano cannot
+# reach, at every start from then on: the two lines go in front of what it
+# has. False when no usable list could be written.
 CTRL_OLD='ctrl_interface=DIR=/run/wpa_supplicant GROUP=0'
 CTRL_NEW='ctrl_interface=DIR=/run/wpa_supplicant GROUP=nano'
 seed_conf() {
-	if [ ! -e "$CONF" ]; then
+	if ! grep -q '^ctrl_interface=' "$CONF" 2>/dev/null; then
 		(
 			umask 077
-			printf '%s\n' "$CTRL_NEW" 'update_config=1' > "$CONF"
-		)
-		return
+			{
+				printf '%s\n' "$CTRL_NEW" 'update_config=1' &&
+					if [ -e "$CONF" ]; then sed '/^update_config=/d' "$CONF"; fi
+			} > "$CONF.tmp" && "$FSYNC" "$CONF.tmp" && mv -f "$CONF.tmp" "$CONF"
+		) 2>/dev/null && return 0
+		rm -f "$CONF.tmp"
+		return 1
 	fi
 	grep -qx "$CTRL_OLD" "$CONF" 2>/dev/null || return 0
 	(
@@ -124,6 +132,7 @@ seed_conf() {
 		sed "s|^$CTRL_OLD\$|$CTRL_NEW|" "$CONF" > "$CONF.tmp" &&
 			mv -f "$CONF.tmp" "$CONF"
 	) || thimsy_warn $TAG "wpa_supplicant.conf keeps GROUP=0"
+	return 0
 }
 
 # True when airplane mode is applied at this boot (see the header): every
@@ -278,7 +287,10 @@ wifi_up() {
 		thimsy_warn $TAG "${CONF_DIR#"$R"} is not root's own folder: Wi-Fi not started"
 		return 1
 	fi
-	seed_conf
+	if ! seed_conf; then
+		thimsy_warn $TAG "${CONF#"$R"} could not be written: Wi-Fi not started"
+		return 1
+	fi
 	mkdir -p "$NET_RUN" 2>/dev/null
 	if ! own_dir "$NET_RUN"; then
 		thimsy_warn $TAG "${NET_RUN#"$R"} is not root's own folder: Wi-Fi not started"
