@@ -1032,11 +1032,12 @@ TEST(LauncherPlan, StandaloneFromItsDefinition) {
     EXPECT_TRUE(plan.corePath.empty());
     EXPECT_EQ(plan.package, "org.ppsspp.ppsspp");
     for (const std::string& a : plan.argv) EXPECT_EQ(a.find("content://"), std::string::npos) << a;
-    // The other package, the id and emu:<id> name the same definition.
+    // The other package, the id (Launch App's) and emu:<id> name the same definition, and the launch goes
+    // by the one name its settings are kept under (Applications').
     for (const char* p : {"org.ppsspp.ppssppgold", "ppsspp", "emu:ppsspp"}) {
         ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest(p, rom), defs, context(), &plan, &err)) << p << err;
         EXPECT_EQ(plan.definition, "ppsspp") << p;
-        EXPECT_EQ(plan.package, p);   // as asked: the screen turn and Dual-Stack go by it
+        EXPECT_EQ(plan.package, "org.ppsspp.ppsspp") << p;
     }
     // The app alone (the Apps list): no {file.path}.
     ASSERT_TRUE(nanolinux::launcher::planFor(packageRequest("org.ppsspp.ppsspp", ""), defs, context(), &plan, &err));
@@ -2425,6 +2426,36 @@ TEST_F(LauncherParkedTest, AnotherPackagesParkedLaunchIsLeftAlone) {
     handOff(R"([{"n": 6, "definition": "ppsspp", "package": "org.ppsspp.ppsspp", "rom": ""}])");
     EXPECT_EQ(requests, (std::vector<std::string>{"launch"}));
     EXPECT_TRUE(provisioned.empty());   // written before the menu ended, as at any launch
+}
+
+// The same emulator by another of its packages is no other app: its parked copy makes way as for any game,
+// where a second PPSSPP would have run beside it over the same settings.
+TEST_F(LauncherParkedTest, TheSameEmulatorByAnotherPackageClosesItsParkedCopy) {
+    const std::string entry = R"([{"n": 6, "definition": "ppsspp", "package": "org.ppsspp.ppsspp", "rom": "/a.iso")";
+    options.sessionRequest = [this, entry](const std::string& verb) {
+        requests.push_back(verb);
+        if (verb != "launch:close:6") return;
+        putFile(list(), entry + R"(, "closing": true}])");
+        endSoon();
+    };
+    handOffFrom(ppssppDef(), "/usr/bin/ppsspp", packageRequest("org.ppsspp.ppssppgold", "/b.iso", "psp"), entry + "}]");
+    EXPECT_EQ(requests, (std::vector<std::string>{"launch:close:6", "provision", "launch"}));
+    EXPECT_EQ(provisioned, (std::vector<std::string>{"org.ppsspp.ppsspp"}));
+}
+
+// A button action's Launch App names the definition: the launch, and the key the Quick Menu's Screen
+// Orientation is kept by, name it as Applications does. A game's launch leaves that key alone.
+TEST_F(LauncherParkedTest, LaunchAppGoesByTheNameApplicationsHas) {
+    property_set("sys.gammaos.nano.launched_pkg", "ppsspp");
+    handOffFrom(ppssppDef(), "/usr/bin/ppsspp", packageRequest("ppsspp", ""), "[]");
+    android::njson::Value v;
+    ASSERT_TRUE(android::njson::parse(compat_test::readFile(options.runDir + "/launch.json"), &v));
+    EXPECT_EQ(v.getString("package"), "org.ppsspp.ppsspp");
+    EXPECT_EQ(get("sys.gammaos.nano.launched_pkg"), "org.ppsspp.ppsspp");
+
+    property_set("sys.gammaos.nano.launched_pkg", "");
+    handOffFrom(ppssppDef(), "/usr/bin/ppsspp", packageRequest("org.ppsspp.ppssppgold", "/b.iso", "psp"), "[]");
+    EXPECT_EQ(get("sys.gammaos.nano.launched_pkg"), "");
 }
 
 // Nor is it waited for while it closes.

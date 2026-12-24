@@ -96,6 +96,7 @@ const char* const kGameDefinitionKey = ::thimsy::padd::kGameDefinitionKey;
 namespace {
 
 constexpr const char kKeyPrefix[] = "sys.gammaos.nano.";
+constexpr const char kLaunchedPkgKey[] = "sys.gammaos.nano.launched_pkg";   // an app's launch, not a game's
 constexpr const char kLocaleKey[] = "persist.sys.locale";
 constexpr const char kPanelRotationKey[] = "ro.thimsy.device.panel.rotation";
 // The marker prepareAutoconfig leaves once the shipped set is linked (the folder is on tmpfs).
@@ -500,7 +501,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
     // startQueued()) starts it once Nano's menu has ended.
     bool launch(const nanoplat::LaunchRequest& request, std::string* error) override {
         const PlanContext context = contextNow();   // may read the card's state: outside mu_
-        std::lock_guard<std::mutex> lock(mu_);
+        std::unique_lock<std::mutex> lock(mu_);
         requested_ = true;
         if (pid_ > 0) return fail(error, "a game is already running (pid " + std::to_string(pid_) + ")");
         if (queued_) return fail(error, "a launch is already queued: " + joined(queued_->plan.argv));
@@ -523,7 +524,13 @@ class LinuxLauncherImpl : public LinuxLauncher {
         }
         ALOGI("launch (%s %s, by %s) queued until Nano's menu has ended: %s", plan.definition.c_str(),
               plan.kind.c_str(), request.trigger.c_str(), joined(plan.argv).c_str());
+        const std::string package = plan.package;
         queued_.reset(new Queued{request, std::move(plan)});
+        lock.unlock();   // an observer of the key may run
+        // The Quick Menu keeps this app's Screen Orientation under launched_pkg: the plan's name, which the
+        // next launch reads.
+        if (!request.package.empty() && request.package != package && getProp(kLaunchedPkgKey) == request.package)
+            property_set(kLaunchedPkgKey, package.c_str());
         return true;
     }
 
@@ -1347,7 +1354,10 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
     plan->definition = def->id;
     plan->userDefinition = def->origin == emudefs::Origin::User;
     plan->kind = emudefs::kindName(def->kind);
-    plan->package = request.package.empty() ? definitionId(def) : request.package;
+    // One name for one emulator, whatever the launch called it (another of its packages, or the id a button
+    // action's Launch App has): padd's player limits, the app's settings from Applications and a parked copy
+    // are all found by it.
+    plan->package = request.package == kRetroarchPackage ? request.package : definitionId(def);
     plan->entry = entry->id;
     // An entry that names no hook gets the session's default for its kind (W40-D15c, CU-W40-D15-3).
     plan->hook = entry->hookStated ? hookName(entry->hook) : std::string();
