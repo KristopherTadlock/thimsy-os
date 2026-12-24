@@ -79,6 +79,7 @@ struct BlockDev {
     int partn = 0;               // the partition table entry, 1-based
     std::string partName;        // GPT name (PARTNAME)
     std::string table;           // "gpt", "mbr" or "" when unread
+    bool tableUnread = false;    // "" because the card could not be read, not because of what is on it
     std::string partType;        // GPT: type GUID upper case; MBR: two hex digits
     uint64_t startSector = 0;    // where the kernel has the partition, in 512-byte sectors; 0 when unknown
     bool whereListed = true;     // the table read has this partition, there and as long (io/Blkid.h)
@@ -110,6 +111,9 @@ enum class Disposition { Ignore, Drive };
 struct Classification {
     Disposition disposition = Disposition::Ignore;
     std::string reason;  // why it is ignored
+    // Ignored because the card's own table does not have it, or is none: what the kernel shows is left
+    // from an earlier use of the card. Never on the boot disk, nor while that is not known.
+    bool wrongTable = false;
 };
 
 Classification classify(const BlockDev& dev, const BootDisk& boot, const PolicyConfig& cfg);
@@ -241,6 +245,11 @@ class VolumeManager {
     // says (read from its mount options).
     void adoptMounted(const std::string& dev, const std::string& id, Ownership own = Ownership::None);
 
+    // The disks that show nothing because of their partition table: at least one partition is ignored for
+    // it (Classification::wrongTable) and no partition is listed. One that is listed, in any state, has a
+    // reason of its own (a failed check, an unknown filesystem), which this would hide. By name.
+    std::vector<std::string> wrongTableDisks() const;
+
     // True once since the last call if what toJson() returns has changed.
     bool takeChanged();
     json::Value toJson() const;
@@ -279,6 +288,8 @@ class VolumeManager {
         Ownership ownership = Ownership::None;
     };
     std::map<std::string, Adopted> adopted_;  // by dev
+    std::map<std::string, std::string> wrongTable_;   // partitions ignored for the table: dev -> disk
+    std::vector<std::string> shownWrongTable_;        // wrongTableDisks() at the last takeChanged()
     std::set<std::string> keptReadOnly_;      // ids the user declined to let Thimsy take
     int nextJob_ = 1;
     uint64_t nextSeq_ = 1;

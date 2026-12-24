@@ -1586,6 +1586,7 @@ void Session::handleBlock(const std::string& name, const Uevent* ev) {
                 if (d.partName.empty()) d.partName = e->name;
             }
         } else {
+            d.tableUnread = t.unread;
             log("the partition table of " + d.disk + " can't be read: " + err);
         }
     }

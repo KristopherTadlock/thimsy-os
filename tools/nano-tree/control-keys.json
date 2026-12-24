@@ -233,7 +233,7 @@
     {"match": "sys.gammaos.prompt.req", "disposition": "not-reached",
      "note": "ThimsyPromptService's pop-up request; read by Nano. Nothing writes it on Linux (nano-144, W34)."},
     {"match": "sys.gammaos.prompt.toast", "disposition": "store-only",
-     "note": "ThimsyPromptService's banner generation (an app's toast or a notice, with toast.json); read by Nano. On Linux thimsy-session's Battery module writes it with toast.json for the battery_low notice (SESSION-POWER, CU-SESSION-POWER), and its VolatileStorage module for storage_volatile; app toasts have no Linux sender; banners over a game are OVERLAY-QM's (nano-144, SYNC144)."},
+     "note": "ThimsyPromptService's banner generation (an app's toast or a notice, with toast.json); read by Nano. On Linux thimsy-session's Battery module writes it with toast.json for the battery_low notice (SESSION-POWER, CU-SESSION-POWER), its VolatileStorage module for storage_volatile, and its CardNotice module for wrong_table; app toasts have no Linux sender; banners over a game are OVERLAY-QM's (nano-144, SYNC144)."},
     {"match": "sys.gammaos.retroarch.cfg_dir", "disposition": "not-reached",
      "note": "Written by the framework's NanoRetroArchConfig; read by Nano."},
     {"match": "sys.gammaos.shader.custom.target_now", "disposition": "not-reached",

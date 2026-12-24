@@ -102,9 +102,12 @@ Classification classify(const BlockDev& dev, const BootDisk& boot, const PolicyC
     if (dev.partition && dev.partName == "info" && dev.sizeBytes <= kInfoStubMaxBytes) {
         return ignore("a Thimsy card's info stub (named info, 2 MiB or less)");
     }
-    if (dev.partition && dev.table.empty()) return ignore("on a disk whose partition table can't be read");
-    if (dev.partition && !dev.whereListed) {
-        return ignore("not where the card's partition table has it (left over from an older table)");
+    if (dev.partition && (dev.table.empty() || !dev.whereListed)) {
+        Classification c = ignore(dev.table.empty()
+                                      ? "on a disk whose partition table can't be read"
+                                      : "not where the card's partition table has it (left over from an older table)");
+        c.wrongTable = !dev.tableUnread && !boot.disk.empty() && dev.disk != boot.disk;
+        return c;
     }
     if (dev.table == "gpt" && dev.partition) {
         if (dev.partType == kTypeLinuxReserved) return ignore("typed Linux reserved");
@@ -315,7 +318,19 @@ std::vector<std::string> VolumeManager::coldplugOrder(std::vector<std::string> n
     return names;
 }
 
+std::vector<std::string> VolumeManager::wrongTableDisks() const {
+    std::set<std::string> disks;
+    for (const auto& kv : wrongTable_) disks.insert(kv.second);
+    for (const auto& kv : vols_) disks.erase(kv.second.disk);
+    return std::vector<std::string>(disks.begin(), disks.end());
+}
+
 bool VolumeManager::takeChanged() {
+    std::vector<std::string> wrong = wrongTableDisks();
+    if (wrong != shownWrongTable_) {
+        shownWrongTable_ = std::move(wrong);
+        changed_ = true;
+    }
     bool c = changed_;
     changed_ = false;
     return c;
@@ -417,6 +432,11 @@ std::vector<VolAction> VolumeManager::resolveDuplicates() {
 std::vector<VolAction> VolumeManager::onDevice(const BlockDev& dev, const BootDisk& boot) {
     std::vector<VolAction> out;
     Classification c = classify(dev, boot, cfg_);
+    if (c.wrongTable) {
+        wrongTable_[dev.name] = dev.disk;
+    } else {
+        wrongTable_.erase(dev.name);
+    }
     auto it = vols_.find(dev.name);
     if (c.disposition == Disposition::Ignore) {
         if (it != vols_.end()) {
@@ -492,6 +512,7 @@ std::vector<VolAction> VolumeManager::onDevice(const BlockDev& dev, const BootDi
 std::vector<VolAction> VolumeManager::onRemoved(const std::string& dev) {
     std::vector<VolAction> out;
     adopted_.erase(dev);
+    wrongTable_.erase(dev);
     auto it = vols_.find(dev);
     if (it == vols_.end()) return out;
     out = release(&it->second, true);
@@ -684,6 +705,12 @@ json::Value VolumeManager::toJson() const {
         list.push(o);
     }
     root.set("volumes", list);
+    const std::vector<std::string> wrong = wrongTableDisks();
+    if (!wrong.empty()) {
+        json::Value disks = json::Value::array();
+        for (const std::string& d : wrong) disks.push(d);
+        root.set("wrong_table", disks);
+    }
     return root;
 }
 

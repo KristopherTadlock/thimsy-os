@@ -356,6 +356,32 @@ TEST(Blkid, AnOlderGptBesideAnMbrIsNotTheCardsTable) {
     EXPECT_FALSE(readPartTable(img.reader(), 512, &t, nullptr, img.b.size()));
 }
 
+TEST(Blkid, ACardThatCannotBeReadIsNotAWrongTable) {
+    PartTable t;
+    EXPECT_FALSE(readPartTableFile("/dev/thimsy-no-such-device", 512, &t));
+    EXPECT_TRUE(t.unread);
+    char path[] = "/tmp/thimsy-table-XXXXXX";
+    const int fd = mkstemp(path);
+    ASSERT_GE(fd, 0);
+    // No length: a reader whose card was just pulled.
+    EXPECT_FALSE(readPartTableFile(path, 512, &t));
+    EXPECT_TRUE(t.unread);
+    // Read, and no table there.
+    ASSERT_EQ(ftruncate(fd, 128 * 512), 0);
+    EXPECT_FALSE(readPartTableFile(path, 512, &t));
+    EXPECT_FALSE(t.unread);
+    // A GPT whose entries would lie past the card's end: read, and wrong.
+    Image img = gpt(kTypeBasicData);
+    img.u64(512 + 72, 1000000);
+    img.u32(512 + 16, 0);
+    img.u32(512 + 16, crc32(&img.b[512], 92));
+    ASSERT_EQ(pwrite(fd, img.b.data(), img.b.size(), 0), static_cast<ssize_t>(img.b.size()));
+    EXPECT_FALSE(readPartTableFile(path, 512, &t));
+    EXPECT_FALSE(t.unread);
+    close(fd);
+    unlink(path);
+}
+
 TEST(Blkid, WhereATablesPartitionsAre) {
     PartTable t;
     ASSERT_TRUE(readPartTable(gpt(kTypeBasicData).reader(), 512, &t));
