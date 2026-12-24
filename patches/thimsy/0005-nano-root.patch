@@ -1,9 +1,9 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMonitorHolder.cpp b/frameworks/base/cmds/gammaos-nano/NanoMonitorHolder.cpp
 new file mode 100644
-index 00000000000..8d75253e177
+index 00000000000..3ac74c480ac
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMonitorHolder.cpp
-@@ -0,0 +1,466 @@
+@@ -0,0 +1,480 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -118,8 +118,9 @@ index 00000000000..8d75253e177
 +    platform_->publish(value);
 +}
 +
-+// gammaosSaveMonitorModesLocked
-+void Holder::saveLocked() { platform_->writeStore(store_.format()); }
++// gammaosSaveMonitorModesLocked. False: not written. Nano reads the store again after every game, so a
++// verb that changes a stored mode must not say it did then.
++bool Holder::saveLocked() { return platform_->writeStore(store_.format()); }
 +
 +// gammaosMonitorConnectedLocked, after the listener's removal of the monitor before.
 +void Holder::connected(const Monitor& monitor) {
@@ -356,9 +357,14 @@ index 00000000000..8d75253e177
 +    const Mode kept = trial_.mode;
 +    const std::string key = monitor_.key;
 +    if (!key.empty()) {
++        const monpolicy::Store before = store_;
 +        store_.modes[key] = kept;
 +        store_.applying.erase(key);
-+        saveLocked();
++        if (!saveLocked()) {
++            store_ = before;
++            endTrialLocked("it could not be saved");
++            return "error: " + monpolicy::text(kept) + " could not be saved; back at " + prop_;
++        }
 +    } else {
 +        sessionModes_[monitor_.uniqueId] = kept;
 +    }
@@ -382,9 +388,13 @@ index 00000000000..8d75253e177
 +    endTrialLocked("auto");
 +    if (!connected_) return "error: no monitor";
 +    if (!monitor_.key.empty()) {
++        const monpolicy::Store before = store_;
 +        const bool hadMode = store_.modes.erase(monitor_.key) > 0;
 +        const bool hadMarker = store_.applying.erase(monitor_.key) > 0;
-+        if (hadMode || hadMarker) saveLocked();
++        if ((hadMode || hadMarker) && !saveLocked() && hadMode) {
++            store_ = before;
++            return "error: the change could not be saved; still at " + prop_;
++        }
 +    }
 +    sessionModes_.erase(monitor_.uniqueId);
 +    applyChoiceLocked();
@@ -395,10 +405,14 @@ index 00000000000..8d75253e177
 +// gammaosForgetMonitorModes
 +std::string Holder::forgetLocked() {
 +    endTrialLocked("forget");
++    const monpolicy::Store before = store_;
 +    const size_t n = store_.modes.size();
 +    store_.modes.clear();
 +    store_.applying.clear();
-+    saveLocked();
++    if (!saveLocked() && n > 0) {
++        store_ = before;
++        return "error: the change could not be saved";
++    }
 +    sessionModes_.clear();
 +    if (connected_) {
 +        applyChoiceLocked();
@@ -472,10 +486,10 @@ index 00000000000..8d75253e177
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMonitorHolder.h b/frameworks/base/cmds/gammaos-nano/NanoMonitorHolder.h
 new file mode 100644
-index 00000000000..28af4ac798a
+index 00000000000..835f68d4cd4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMonitorHolder.h
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,166 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -501,6 +515,8 @@ index 00000000000..28af4ac798a
 +// gammaosSettleApplyingLocked) and sys.gammaos.display.monitor_mode (gammaosPublishMonitorModeLocked),
 +// on the rules of NanoMonitorPolicy.h. Its answers are the command's, line for line, so Nano's
 +// Output Resolution (NanoMenuMonitorMode.cpp, NanoMonitorMode.h) reads them as it reads Android's.
++// One answer is this file's own: keep, auto and forget say "error" when the store cannot be written
++// (a full card), where system_server, which outlives a game, goes on with what it has in memory.
 +//
 +// The firmware's framework keeps doing all of this itself; the firmware compiles this file and never
 +// makes a Holder. Linux makes one in the home Nano (platform/linux/MonitorModes.cpp), which sets the
@@ -546,7 +562,8 @@ index 00000000000..28af4ac798a
 +    virtual ~Platform() = default;
 +    virtual int64_t nowMs() = 0;                       // a monotonic clock
 +    virtual std::string readStore() = 0;               // the stored modes' text, "" for none
-+    virtual void writeStore(const std::string& text) = 0;   // on disk once it returns (atomic)
++    // On disk once it returns true (atomic); false: not written, the text before still stands.
++    virtual bool writeStore(const std::string& text) = 0;
 +    // sys.gammaos.display.monitor_mode's new value ("WxH@HZ;why", "" with no monitor).
 +    virtual void publish(const std::string& value) = 0;
 +    // The mode the monitor is held at changed (heldIndex): set it. Asynchronous; the platform says
@@ -607,7 +624,7 @@ index 00000000000..28af4ac798a
 +    void markApplyingLocked();
 +    void updateApplyingLocked();
 +    void heldChangedLocked();
-+    void saveLocked();
++    bool saveLocked();
 +    void removedLocked();
 +    void endTrialLocked(const std::string& why);
 +    std::string listLocked();
