@@ -627,6 +627,9 @@ fn a_finished_build_moves_with_its_workspace() {
     assert!(r.files > 0);
 }
 
+/// What to do about a finished image that isn't the one that was built.
+const BUILD_AGAIN: &str = "Build again; report it if it persists.";
+
 /// A finished image cut short (its workspace copied to a drive that was full)
 /// or gone is told as that, not as a fault inside the firmware.
 #[test]
@@ -643,7 +646,9 @@ fn an_image_cut_short_after_the_build_is_told_as_changed() {
         let err = flash::prepare(&fx.catalog, &dir, flash::Mode::Full, &rep).unwrap_err();
         let (code, hint) = crate::error::code_of(&err);
         assert_eq!(code, Code::HashMismatch, "{left}: {err:#}");
-        assert!(hint.unwrap().contains("build again"), "{left}: {err:#}");
+        // Nothing to delete first: the jobs folder holds the backups of the
+        // device's calibration data.
+        assert_eq!(hint.as_deref(), Some(BUILD_AGAIN), "{left}: {err:#}");
         let want = format!("changed since it was built ({left} bytes; expected");
         assert!(err.to_string().contains(&want), "{err:#}");
     }
@@ -653,6 +658,41 @@ fn an_image_cut_short_after_the_build_is_told_as_changed() {
     // The whole file again: ready to install.
     std::fs::write(&rec.image, &bytes).unwrap();
     flash::prepare(&fx.catalog, &dir, flash::Mode::Full, &rep).unwrap();
+
+    // Partition checksums that aren't this image's: the same advice.
+    let job_json = dir.join("job.json");
+    let mut other: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&job_json).unwrap()).unwrap();
+    other["entries"][0]["sha256"] = "00".into();
+    std::fs::write(&job_json, serde_json::to_vec(&other).unwrap()).unwrap();
+    let err = flash::prepare(&fx.catalog, &dir, flash::Mode::Full, &rep).unwrap_err();
+    let (code, hint) = crate::error::code_of(&err);
+    assert_eq!(code, Code::HashMismatch, "{err:#}");
+    assert_eq!(hint.as_deref(), Some(BUILD_AGAIN), "{err:#}");
+}
+
+/// Building again is all a changed image needs, and the backups of the
+/// device's calibration data beside it stay.
+#[test]
+fn building_again_replaces_a_short_image_and_keeps_the_backups() {
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let (rep, _) = quiet();
+    let rec = job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    let dir = job::job_dir(&ws, "testdev", "heavy");
+    let backup = dir.join("backup").join("run-1").join("prodnv.img");
+    std::fs::create_dir_all(backup.parent().unwrap()).unwrap();
+    std::fs::write(&backup, b"calibration").unwrap();
+    std::fs::write(&rec.image, b"short").unwrap();
+    flash::prepare(&fx.catalog, &dir, flash::Mode::Full, &rep).unwrap_err();
+
+    let rec = job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    assert_eq!(
+        crate::util::sha256_file(&rec.image, |_, _| {}).unwrap(),
+        fx.expected_sha
+    );
+    flash::prepare(&fx.catalog, &dir, flash::Mode::Full, &rep).unwrap();
+    assert_eq!(std::fs::read(&backup).unwrap(), b"calibration");
 }
 
 /// `dev source` needs no download when the firmware is there already.
@@ -707,7 +747,9 @@ fn a_failed_build_keeps_the_downloads_it_was_told_to_delete() {
     let ws = fx.dir.path().join("ws");
     let (rep, _) = quiet();
     let err = job::build(&fx.catalog, &opts(&ws, true), &rep).unwrap_err();
-    assert_eq!(crate::error::code_of(&err).0, Code::HashMismatch, "{err:#}");
+    let (code, hint) = crate::error::code_of(&err);
+    assert_eq!(code, Code::HashMismatch, "{err:#}");
+    assert_eq!(hint.as_deref(), Some(BUILD_AGAIN), "{err:#}");
     for f in ["fw.7z.001", "fw.7z.002", "fw.7z.003", PACKAGE] {
         for f in [f.to_string(), format!("{f}.ok")] {
             assert!(ws.join("cache").join(&f).exists(), "{f} was deleted");

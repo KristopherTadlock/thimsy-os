@@ -1029,7 +1029,7 @@ fn image_changed(rec: &JobRecord, found: &str, recorded: &str) -> anyhow::Error 
             rec.image.display()
         ),
     )
-    .hint("Delete the workspace's jobs folder and build again; report it if it persists.")
+    .hint("Build again; report it if it persists.")
     .into()
 }
 
@@ -1072,7 +1072,7 @@ fn verify_image(rec: &JobRecord, rep: &Reporter) -> Result<Vec<job::EntryHash>> 
                 rec.image.display()
             ),
         )
-        .hint("Delete the workspace's jobs folder and build again; report it if it persists.")
+        .hint("Build again; report it if it persists.")
         .into());
     }
     Ok(entries)

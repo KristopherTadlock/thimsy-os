@@ -924,7 +924,7 @@ pub fn build(cat: &Catalog, opts: &BuildOptions, rep: &Reporter) -> Result<JobRe
                 m.reference_sha256
             ),
         )
-        .hint("Delete the workspace's jobs folder and build again; report it if it persists.")
+        .hint("Build again; report it if it persists.")
         .into());
     }
     rep.info("The image matches the reference build exactly");
