@@ -275,6 +275,9 @@ class _DeleteBackupsDialogState extends State<_DeleteBackupsDialog> {
           onPressed: s.cleanBusy || _chosen.isEmpty
               ? null
               : () async {
+                  // Pressed twice before the button goes off: only the first
+                  // press may close the dialog, or the page below closes too.
+                  if (s.cleanBusy) return;
                   final nav = Navigator.of(context);
                   await s.deleteBackups(_chosen);
                   nav.pop();

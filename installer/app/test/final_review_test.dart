@@ -690,6 +690,47 @@ void main() {
       expect(find.textContaining('2026-10-01 19:30:00 UTC'), findsNothing);
     });
 
+    testWidgets('both chosen and one stuck: says so, and lists what is left', (
+      tester,
+    ) async {
+      final engine = await toDone(tester);
+      const stuck = 'jobs/anbernic-rg-cube-medium/backup/run-20261110-081500';
+      // Another program has it open.
+      engine.cleanStuck = stuck;
+      await tap(tester, key('delete-backups'));
+      await tap(tester, key('backup-0'));
+      await tap(tester, key('backup-1'));
+      await tap(tester, key('delete-backups-confirm'));
+      expect(key('delete-backups-dialog'), findsNothing);
+      expect(key('clean-error'), findsOneWidget);
+      expect(key('freed'), findsNothing);
+      await tap(tester, key('delete-backups'));
+      expect(find.text('/ws/$stuck'), findsOneWidget);
+      expect(key('backup-1'), findsNothing);
+      // Not chosen any more: deleting it takes a new choice.
+      expect(
+        tester.widget<FilledButton>(key('delete-backups-confirm')).onPressed,
+        isNull,
+      );
+    });
+
+    testWidgets('Delete pressed twice at once deletes once and stays on the '
+        'page', (tester) async {
+      final engine = await toDone(tester);
+      await tap(tester, key('delete-backups'));
+      await tap(tester, key('backup-1'));
+      // Both presses arrive before the window is drawn again.
+      await tester.tap(key('delete-backups-confirm'));
+      await tester.tap(key('delete-backups-confirm'));
+      await tester.pumpAndSettle();
+      expect(
+        engine.calls.where((c) => c.startsWith('clean --path')),
+        hasLength(1),
+      );
+      expect(key('delete-backups-dialog'), findsNothing);
+      expect(key('free-up-space'), findsOneWidget);
+    });
+
     testWidgets('Cancel deletes nothing', (tester) async {
       final engine = await toDone(tester);
       await tap(tester, key('delete-backups'));
@@ -777,6 +818,9 @@ void main() {
         tester,
         find.descendant(of: key('run-error'), matching: key('copy-details')),
       );
+      // What a report is no use without.
+      expect(copied, contains('device: $cube  profile: medium'));
+      expect(copied, contains('host: linux  language: en'));
       expect(copied, contains('panicked at job.rs:42'));
       expect(copied, contains('— Downloading'));
       expect(find.text(en.detailsCopied), findsOneWidget);
