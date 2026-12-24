@@ -2394,7 +2394,8 @@ const std::vector<NanoMenu::VidCue>* NanoMenu::vidActiveSubCues() const {
 }
 
 // Open audio for a NON-.ts title via mVidAudio's own extractor (called by vidOpenTitle for
-// the normal path). The .ts path opens audio through the demuxer in vidOpenTitle instead.
+// the normal path, and for an .avi whose sound the demuxer does not decode). The .ts path opens
+// audio through the demuxer in vidOpenTitle instead.
 void NanoMenu::vidOpenTitleAudio(const std::string& file) {
     mVidHasAudio = false;
     if (!mVidAudTracks.empty()) {
@@ -2523,7 +2524,7 @@ bool NanoMenu::vidOpenTitleRun() {
             // let the demux worker decode the audio chunks (PCM / MP3 / AC-3) into it.
             bool audioOn = false;
             const int tracks = mVidAviDemux.audioTrackCount();
-            mVidAudTracks.clear();   // only what the demuxer plays can be chosen
+            if (tracks > 0) mVidAudTracks.clear();   // then only what the demuxer plays can be chosen
             if (tracks > 0 && mVidAudio.openFed(mVidAviDemux.audioFedRate(), 2)) {
                 mVidAudio.setVolume(mVidVolume);
                 mVidAudio.setPrerollMute(true, /*drain=*/false);   // start-together: held until the first frame
@@ -2540,6 +2541,9 @@ bool NanoMenu::vidOpenTitleRun() {
             // One worker feeds the picture + (when present) the decoded audio from one read pointer.
             mVidAviDemux.start(mVideoTest, audioOn ? &mVidAudio : nullptr, 0.0);
             if (mVidOpenCancelReq) return false;   // demuxer started; vidAbortOpen closes it
+            // Sound the demuxer does not decode (AAC, MP2, E-AC-3): on Linux the extractor reads .avi and
+            // plays it beside the picture. Android's does not, so there are no tracks and there is no sound.
+            if (tracks == 0) { vidOpenTitleAudio(file); audioOn = mVidHasAudio; }
             // Audio-master pacing: the picture slews to the audio clock so A/V stay locked (and
             // re-sync after a seek). Gated on isPlaying so scan/seek/pause fall back to wall-clock.
             if (audioOn) {
@@ -2610,7 +2614,10 @@ void NanoMenu::vidAudioSeek(double sec) {
         // re-arms it to the new origin once the post-seek audio is flowing.
         if (mVidTsAudio) { mVidAudio.setPrerollMute(true, /*drain=*/true); mVidAudioStarted = false; }
     }
-    else if (mVidAviMode) mVidAviDemux.seekWorker(sec);
+    else if (mVidAviMode) {
+        mVidAviDemux.seekWorker(sec);
+        if (mVidHasAudio && mVidAviDemux.audioTrackCount() == 0) mVidAudio.seek(sec);   // its own extractor's
+    }
     else if (mVidHasAudio) mVidAudio.seek(sec);
 }
 
@@ -2623,8 +2630,8 @@ double NanoMenu::vidDuration() const {
 }
 
 // Switch the active audio track. For .ts this is an O(1) PID re-route on the demuxer's
-// shared PCR clock, and for .avi the demuxer takes the other track's chunks; otherwise re-open
-// mVidAudio on that extractor track (web vidSetAudioTrack).
+// shared PCR clock, and for .avi the demuxer takes the other track's chunks, when the sound is its own;
+// otherwise re-open mVidAudio on that extractor track (web vidSetAudioTrack).
 void NanoMenu::vidSetAudioTrack(int ordinal) {
     if (ordinal < 0 || ordinal >= (int)mVidAudTracks.size()) return;
     if (mVidTsAudio) {
@@ -2634,7 +2641,7 @@ void NanoMenu::vidSetAudioTrack(int ordinal) {
         mVidAudCur = ordinal;
         mVidTsDemux.selectAudio(ordinal);
         mVidAudio.setVolume(mVidVolume);
-    } else if (mVidAviMode) {
+    } else if (mVidAviMode && mVidAviDemux.audioTrackCount() > 0) {
         // The same for .avi: its demuxer feeds mVidAudio, which must stay open.
         mVidAudCur = ordinal;
         mVidAviDemux.selectAudio(mVidAudTracks[ordinal].idx);
