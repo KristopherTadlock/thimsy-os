@@ -422,7 +422,7 @@ android_folder() {
 # which are root's.
 first_boot_tree() {
 	stamp=$THIMSY_CONFIG/.tree-v3
-	[ -e "$stamp" ] && return 0
+	thimsy_own_file "$stamp" && return 0
 	thimsy_log $TAG "first boot: making the /storage tree"
 	d=$THIMSY_CONFIG/data
 	set --
@@ -491,6 +491,9 @@ first_boot_tree() {
 # owning it is right. A name there that is a link or not a regular file (nano
 # can put a FIFO there, which held a reader) holds no settings: it is removed,
 # and the file is made again as nano's, so the store works from this boot on.
+# One that is root's is given back to nano with what is in it: root made it new
+# (a backup put back over SSH, or an editor on a PC), and Nano could then read
+# no setting and store none, at any boot.
 persist_files() {
 	_p=$THIMSY_CONFIG/persist.lock
 	rm -rf "$_p" && (umask 117 && : > "$_p") || return 1
@@ -499,7 +502,10 @@ persist_files() {
 		thimsy_warn $TAG "${_p#"$R"} is not a regular file: removed, the settings start from their defaults"
 		rm -rf "$_p" || return 1
 	fi
-	[ -e "$_p" ] && return 0
+	if [ -e "$_p" ]; then
+		[ ! -O "$_p" ] || "$CHOWN" -h "$NANO_ID:$NANO_ID" "$_p"
+		return
+	fi
 	(umask 077 && : > "$_p") && "$CHOWN" -h "$NANO_ID:$NANO_ID" "$_p"
 }
 
@@ -635,7 +641,8 @@ nano_owner() {
 		chmod 1770 "$THIMSY_CONFIG" || return 1
 	_stamp=$THIMSY_CONFIG/.owner
 	_v=
-	[ -r "$_stamp" ] && { read -r _v < "$_stamp" || :; }
+	# Nano may write in this folder: a FIFO under the name would hold the boot for good.
+	thimsy_own_file "$_stamp" && { read -r _v < "$_stamp" || :; }
 	[ "$_v" = "$OWNER_VERSION" ] && return 0
 	thimsy_log $TAG "giving Nano's trees on /storage to nano (version $OWNER_VERSION)"
 	set --

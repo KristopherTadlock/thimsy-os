@@ -56,7 +56,8 @@ SCHEDULE = ("Turn on the Battery Saver schedule?", "It turns on by itself when t
 BRIGHT = ("Brightness", "Done", "Left and Right change it")
 NOTICES = ("Screen capture isn't available in Nano mode", "Not available in Nano mode",
            "The microphone or camera is blocked. Unblock it in Android mode.",
-           "An app can't read the system log in Nano mode", "Battery low: %d%% left")
+           "An app can't read the system log in Nano mode", "Battery low: %d%% left",
+           "Internal storage failed. Changes made now are lost at restart.")
 NEW_KEYS = USBPERM + SAVER + SCHEDULE + BRIGHT + NOTICES
 # Keys Nano had before (their translations are checked where they were added).
 OLD_KEYS = ("App", "Cancel", "Done", "Brightness")

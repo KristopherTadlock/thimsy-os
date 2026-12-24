@@ -172,7 +172,7 @@ listed under System modules.
 | `sys.thimsy.launch.next_kind` | Nano (Launcher) | `game` or `app`: what a switch from the Quick Menu is about to start, written before its `next`, or what the home could not hand over, before its `launch:failed`. The Launch module reads it for the `launch_failed` notice's words and clears it at the launch's end. |
 | `sys.thimsy.launch.autosave` | Nano (Launcher) | `1` when the launch starting now has RetroArch's auto save (a RetroArch launch with Quick Resume on and `Cap::QuickResume`), else `0`; read and cleared by the Launch module at the launch's end for `persist.thimsy.qr.closed` (parity-07). |
 | `sys.thimsy.launch.resume` | Nano (the boot resume) | `1` just before the boot resume's hand-off; the Launcher reads and clears it, and that launch alone gets `savestate_auto_load` (parity-07, CU-QUICK-RESUME-6). |
-| `sys.gammaos.prompt.toast` | session (Battery module) | The banner generation Nano's shared banner code reads, with `toast.json` in `/storage/.config/thimsy/data/system/nano_prompt/` (Android's `/data/system/nano_prompt`): `{"v":1,"gen":N,"kind":"notice","key":"battery_low","arg":"<percent>","duration_ms":4000}`. |
+| `sys.gammaos.prompt.toast` | session (Battery and VolatileStorage modules) | The banner generation Nano's shared banner code reads, with `toast.json` in `/storage/.config/thimsy/data/system/nano_prompt/` (Android's `/data/system/nano_prompt`): `{"v":1,"gen":N,"kind":"notice","key":"battery_low","arg":"<percent>","duration_ms":4000}`. VolatileStorage's key is `storage_volatile`, with no `arg` and 10000 ms. |
 | `persist.thimsy.sound.charging`, `persist.thimsy.sound.lock` | Nano (Settings > Sound Settings, `settings.d/sounds.inc`) | Charging Sounds and Screen Lock Sounds; `0` is off, anything else (unset included) on. Read by the Sounds module when it would play (Modules). The lock key is read only behind the `lock-sounds` marker, which is not installed: Android's Nano mode plays no lock sounds (CU-PARITY-12-2). |
 | `persist.gammaos.display.audio` | Nano (External Display > Audio Output) | `monitor` (the default) or `speakers`: read at each Nano start to choose Nano's sound card, and by the `AudioCard` module on each change (Sound card, below). |
 | `persist.gammaos.display.mode` | Nano (External Display's Docked, Dual Screen, Mirror rows) | `docked` (unset, or any value but `dual` and `mirror`), `dual` or `mirror`: the session docks Nano on a monitor only for docked (Docked output, below). |
@@ -1293,6 +1293,14 @@ flag's text is the order's version (`erase-2`); S00base drops another version's,
 drive is mounted under `/storage`, and erases nothing then (CU-FIRST-IMAGE-4).
 The row shows with the marker `/usr/share/thimsy/features/factory-reset` (`Cap::FactoryReset`).
 
+**Internal storage that is not kept (VolatileStorage).** When the data partition is missing or does not
+mount, `S00base` puts a tmpfs on `/storage`: Nano starts as on a new device, and every setting, and
+every save an emulator keeps there, is gone at the restart. The module reads `/proc/mounts` at its
+start, before the first Nano's; on such a boot it writes the `storage_volatile` notice once, for 10 s.
+The home shows that notice though it finds it at its first look (as `launch_failed`:
+`nanoprompt::shownAtStart`), so a slow start, or a Nano that ends before the look, does not lose it. A
+session that starts again after Nano's first frame does not repeat it. Written, uncompiled.
+
 ### Shader preload (`ShaderPreload`, SHADER-PKG)
 
 Written, uncompiled (OA-36; DECISIONS.md CU-SHADER-PKG). The plane hook, `libthimsy-plane`, runs the
@@ -1813,7 +1821,7 @@ Nothing per frame: a timer runs only while a command runs. Fake hardware runs th
 | `/storage/.cache/thimsy-sharefs/<n>` | a WebDAV or FTP share's spool (CU-WEBDAV-6): nano's, 0700, made before its client starts; the files being written to the share, unlinked as soon as they are made |
 | `/run/thimsy/session/deferred-started` | written when it starts `rcD`: a respawned session does not start it again (the Perf module applies the profile at its start when it is there) |
 | `/run/thimsy/session/emergency` | fake hardware only: written where a device would power off from the kernel 60 s into a stalled shutdown (Keys) |
-| `/storage/.config/thimsy/data/system/nano_prompt/toast.json` | the Battery module's notice for Nano's banner (`sys.gammaos.prompt.toast`) |
+| `/storage/.config/thimsy/data/system/nano_prompt/toast.json` | the Battery and VolatileStorage modules' notices for Nano's banner (`sys.gammaos.prompt.toast`) |
 | `/usr/share/thimsy/sounds/charging.wav` | read: the Sounds module's charging sound (AOSP `android-15.0.0_r1`, `ATTRIBUTION.md` there; parity-12), not while the charge screen shows (CU-PARITY-12-4). No `lock.wav` or `unlock.wav` ships (CU-PARITY-12-2) |
 | `/storage/.factory-reset` | written by the FactoryReset module before its reboot; `S00base` erases the settings and removes it (System modules) |
 | `/storage/.config/thimsy/root/swapfile`, `root/swapfile.mb` | Virtual Memory's swap file and the size `D15swap` made it |

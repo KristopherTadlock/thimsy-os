@@ -82,16 +82,20 @@ struct Banner {
     std::string key, arg;  // the notice
     int64_t durationMs = 0;
 };
-// The one notice that is about the start of the Nano that reads it: thimsy-session writes launch_failed
-// as it starts the home again after a switch whose next game never started, so the home finds it already
-// there. kToastStartProp holds the generation of the last one shown, so a later start does not say it
-// again.
+// The notices that are about the start of the Nano that reads them, so the home finds them already there.
+// thimsy-session writes launch_failed as it starts the home again after a switch whose next game never
+// started, and storage_volatile before the boot's first Nano, when internal storage did not mount.
+// kToastStartProp holds the generation of the last one shown, so a later start does not say it again.
 constexpr const char* kLaunchFailedKey = "launch_failed";
+constexpr const char* kStorageVolatileKey = "storage_volatile";
 constexpr const char* kToastStartProp = "sys.gammaos.prompt.toast_start";
-// Whether a banner found at the first look is shown: only that notice, by the home, once. Anything else
+inline bool startNotice(const Banner& b) {
+    return b.notice && (b.key == kLaunchFailedKey || b.key == kStorageVolatileKey);
+}
+// Whether a banner found at the first look is shown: only those notices, by the home, once. Anything else
 // there is from before.
 inline bool shownAtStart(const Banner& b, bool overlay, const std::string& lastShown) {
-    return !overlay && b.notice && b.key == kLaunchFailedKey && std::to_string((long long)b.gen) != lastShown;
+    return !overlay && startNotice(b) && std::to_string((long long)b.gen) != lastShown;
 }
 // sys.gammaos.prompt.toast: "<gen>" (show) or "<gen>|hide" (gone before its time). False if bad.
 bool parseToastProp(const std::string& v, int64_t* gen, bool* hide);

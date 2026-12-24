@@ -789,6 +789,7 @@
  "Internal Memory Card": "Scheda di Memoria Interna",
  "Internal memory card for PS/PS2 saved data.": "Scheda di memoria interna per i dati salvati PS/PS2.",
  "Internal storage": "Memoria interna",
+ "Internal storage failed. Changes made now are lost at restart.": "Errore della memoria interna. Le modifiche andranno perse al riavvio.",
  "Internet Browser": "Browser Internet",
  "Internet Browser Start Control": "Controllo Avvio Browser Internet",
  "Internet Connection": "Connessione Internet",

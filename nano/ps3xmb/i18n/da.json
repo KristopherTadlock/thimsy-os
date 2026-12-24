@@ -1147,6 +1147,7 @@
  "Internal copies deleted": "Interne kopier slettet",
  "Internal copies kept in Nano Backup": "Interne kopier gemt i Nano Backup",
  "Internal storage": "Internt lager",
+ "Internal storage failed. Changes made now are lost at restart.": "Fejl i internt lager. Ændringer går tabt ved genstart.",
  "Internet Browser": "Internetbrowser",
  "Internet Connection": "Internetforbindelse",
  "Internet Connection Settings": "Indstillinger for internetforbindelse",

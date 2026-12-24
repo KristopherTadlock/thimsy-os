@@ -789,6 +789,7 @@
  "Internal Memory Card": "Interne geheugenkaart",
  "Internal memory card for PS/PS2 saved data.": "Interne geheugenkaart voor PS/PS2-opgeslagen gegevens.",
  "Internal storage": "Interne opslag",
+ "Internal storage failed. Changes made now are lost at restart.": "Interne opslag defect. Wijzigingen gaan verloren bij opnieuw starten.",
  "Internet Browser": "Internetbrowser",
  "Internet Browser Start Control": "Controle voor starten internetbrowser",
  "Internet Connection": "Internetverbinding",

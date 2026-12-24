@@ -789,6 +789,7 @@
  "Internal Memory Card": "İç Hafıza Kartı",
  "Internal memory card for PS/PS2 saved data.": "PS/PS2 kaydedilmiş verileri için iç hafıza kartı.",
  "Internal storage": "Dahili depolama",
+ "Internal storage failed. Changes made now are lost at restart.": "Dahili depolama arızalı. Değişiklikler yeniden başlatınca kaybolur.",
  "Internet Browser": "İnternet Tarayıcı",
  "Internet Browser Start Control": "İnternet Tarayıcı Başlat Denetimi",
  "Internet Connection": "İnternet Bağlantısı",

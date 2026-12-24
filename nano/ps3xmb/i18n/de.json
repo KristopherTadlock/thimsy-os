@@ -789,6 +789,7 @@
  "Internal Memory Card": "Interne Speicherkarte",
  "Internal memory card for PS/PS2 saved data.": "Interne Speicherkarte für PS/PS2-Speicherdaten.",
  "Internal storage": "Interner Speicher",
+ "Internal storage failed. Changes made now are lost at restart.": "Interner Speicher ausgefallen. Änderungen gehen beim Neustart verloren.",
  "Internet Browser": "Internetbrowser",
  "Internet Browser Start Control": "Internetbrowser-Startsteuerung",
  "Internet Connection": "Internetverbindung",

@@ -623,6 +623,17 @@ TEST(Prompt, TheLaunchFailedNoticeIsShownAtTheHomesStartOnce) {
     EXPECT_FALSE(shownAtStart(b, false, ""));      // an app's toast
 }
 
+// Internal storage did not mount: said before the boot's first Nano starts, so that however long the home
+// takes to its first look, and if it ends before it, the home that looks first says it, once.
+TEST(Prompt, TheStorageNoticeWaitsForTheHomesFirstLook) {
+    Banner b;
+    ASSERT_EQ(parseToast("{\"v\":1,\"gen\":1,\"kind\":\"notice\",\"key\":\"storage_volatile\",\"arg\":\"\","
+                         "\"duration_ms\":10000}", 1, &b), ParseResult::Ok);
+    EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, ""));
+    EXPECT_FALSE(shownAtStart(b, false, "1"));     // shown by the last start
+    EXPECT_FALSE(shownAtStart(b, true, ""));       // the overlay is not the home
+}
+
 // A pop-up whose first frame never comes (the presentation stalled) still ends, as a deny: its time
 // counts from its opening. Its first frame starts the time anew.
 TEST(Prompt, OneThatIsNeverShownExpiresToo) {

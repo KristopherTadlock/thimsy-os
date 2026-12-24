@@ -1147,6 +1147,7 @@
  "Internal copies deleted": "העותקים הפנימיים נמחקו",
  "Internal copies kept in Nano Backup": "העותקים הפנימיים נשמרו ב-Nano Backup",
  "Internal storage": "אחסון פנימי",
+ "Internal storage failed. Changes made now are lost at restart.": "האחסון הפנימי נכשל. שינויים יאבדו בהפעלה מחדש.",
  "Internet Browser": "דפדפן אינטרנט",
  "Internet Connection": "חיבור לאינטרנט",
  "Internet Connection Settings": "הגדרות חיבור לאינטרנט",
