@@ -528,6 +528,10 @@ class TestWpaAction(NetCase):
         active = self.w.read("run/thimsy/net/active")
         self.assertIn("ip=dhcp\n", active)
         self.assertIn("dns1=8.8.8.8\n", active)
+        # and the script, as udhcpc runs it, takes it from there
+        self.w.run(DHCP_SCRIPT, "bound", env=TestUdhcpcScript.LEASE)
+        self.assertEqual([l for l in self.w.read("etc/resolv.conf").splitlines() if l.startswith("nameserver")],
+                         ["nameserver 8.8.8.8"])
 
     def test_apply_does_nothing_when_already_applied(self) -> None:
         self.conf(HOME_HEX, ip="static", address="10.0.0.9", prefix="8")
@@ -545,6 +549,27 @@ class TestWpaAction(NetCase):
         n = len(self.ip_calls())
         self.action("wlan0", "CONNECTED", env={"WPA_ID_STR": HOME_HEX})
         self.assertGreater(len(self.ip_calls()), n)
+
+    def test_apply_after_a_failed_run_applies_again(self) -> None:
+        # The wizard's second try on a network that is connected sees no new connection, only APPLY.
+        self.conf(HOME_HEX, ip="static", address="10.0.0.9", prefix="8")
+        r = self.w.run(ACTION, "wlan0", "CONNECTED", check=False,
+                       env={"WPA_ID_STR": HOME_HEX, "THIMSY_FAKE_FAIL": "ip"})
+        self.assertEqual(r.returncode, 1)
+        self.w.clear_calls()
+        self.action("wlan0", "APPLY", HOME_HEX)
+        self.assertIn(["addr", "add", "10.0.0.9/8", "broadcast", "+", "dev", "wlan0"], self.ip_calls())
+        self.assertNotIn("already applied", self.w.boot_log())
+        self.w.clear_calls()
+        self.action("wlan0", "APPLY", HOME_HEX)
+        self.assertEqual(self.ip_calls(), [])
+        self.assertIn("already applied", self.w.boot_log())
+
+    def test_a_network_without_a_proxy_clears_the_last_ones(self) -> None:
+        # The proxy of the last place would leave every download without a connection.
+        self.props(**{"persist.thimsy.net.proxy": "proxy.lan:3128"})
+        self.action("wlan0", "CONNECTED")
+        self.assertIn(["set", "persist.thimsy.net.proxy", ""], self.args_of("thimsy-prop"))
 
     def test_hand_edited_values_are_left_out(self) -> None:
         self.conf(HOME_HEX, ip="static", address="10.0.0.9; reboot", mtu="70000", proxy="a b")
@@ -672,6 +697,14 @@ class TestUdhcpcScript(NetCase):
         self.assertNotIn(["link", "set", "dev", "wlan0", "mtu", "1492"], ip)
         self.assertEqual([l for l in self.w.read("etc/resolv.conf").splitlines() if l.startswith("nameserver")],
                          ["nameserver 8.8.8.8"])
+
+    def test_an_mtu_android_would_not_take_is_left_out(self) -> None:
+        # 576 (some routers offer it) makes every transfer slow; Android takes 1280 to 1500.
+        for mtu in ("576", "1279", "1501", "9000", ""):
+            with self.subTest(mtu=mtu):
+                self.w.clear_calls()
+                self.script("bound", mtu=mtu)
+                self.assertEqual([a for a in self.args_of("ip") if "mtu" in a], [])
 
     def test_deconfig_flushes(self) -> None:
         self.script("deconfig")

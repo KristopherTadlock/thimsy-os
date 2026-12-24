@@ -9,7 +9,8 @@
 # route through the first router and resolv.conf. Unlike it, a network's
 # manual DNS servers (dns1, dns2 in wpa-action's /run/thimsy/net/active) are
 # written instead of the lease's, and the lease's MTU is set when the network
-# names none, as Android takes it (docs/linux/DECISIONS.md CU-NET-WIFI-3).
+# names none, as Android takes it (docs/linux/DECISIONS.md CU-NET-WIFI-3):
+# only 1280 to 1500. Some routers offer 576, which makes every transfer slow.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 TAG=udhcpc
@@ -40,7 +41,10 @@ bound | renew)
 	fi
 	"$IP" addr replace "$ip/${mask:-24}" broadcast + dev "$interface" 2>/dev/null ||
 		thimsy_log $TAG "address $ip not set on $interface"
-	if [ -z "$A_MTU" ] && [ -n "${mtu:-}" ]; then
+	case ${mtu:-} in
+	'' | *[!0-9]*) mtu=0 ;;
+	esac
+	if [ -z "$A_MTU" ] && [ "$mtu" -ge 1280 ] && [ "$mtu" -le 1500 ]; then
 		"$IP" link set dev "$interface" mtu "$mtu" 2>/dev/null || :
 	fi
 	for _r in ${router:-}; do

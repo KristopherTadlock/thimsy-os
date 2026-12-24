@@ -20,8 +20,10 @@
 #     which keeps dns1 and dns2 instead of the lease's when they are given;
 #   - persist.thimsy.net.proxy set to the network's proxy ("" for none),
 #     only when it differs (Nano's Http seam reads it at each fetch).
-# The settings applied are kept in /run/thimsy/net/active. APPLY does the
-# same unless they are already what is applied. DISCONNECTED keeps the
+# The settings applied are kept in /run/thimsy/net/active, with a last line
+# pending=1 until the address, the route, the name servers and the proxy are
+# set: a run that failed or was cut off does not count as applied. APPLY does
+# the same unless they are already what is applied. DISCONNECTED keeps the
 # address until the next connection. One run at a time (a lock). Nothing
 # here runs unless a connection or the wizard asks.
 #
@@ -168,25 +170,31 @@ apply_mtu() {
 apply_static() {
 	stop_dhcp
 	"$IP" -4 addr flush dev "$IFACE" 2>/dev/null || :
-	"$IP" addr add "$C_ADDRESS/$C_PREFIX" broadcast + dev "$IFACE" 2>/dev/null ||
+	"$IP" addr add "$C_ADDRESS/$C_PREFIX" broadcast + dev "$IFACE" 2>/dev/null || {
+		FAILED=1
 		thimsy_warn $TAG "address $C_ADDRESS/$C_PREFIX not set on $IFACE"
+	}
 	if [ -n "$C_GATEWAY" ]; then
-		"$IP" route replace default via "$C_GATEWAY" dev "$IFACE" 2>/dev/null ||
+		"$IP" route replace default via "$C_GATEWAY" dev "$IFACE" 2>/dev/null || {
+			FAILED=1
 			thimsy_log $TAG "no default route through $C_GATEWAY"
+		}
 	fi
 	{
 		printf '# %s: static on %s\n' "$TAG" "$IFACE"
 		for _n in $C_DNS1 $C_DNS2; do
 			printf 'nameserver %s\n' "$_n"
 		done
-	} > "$RESOLV"
+	} > "$RESOLV" || FAILED=1
 }
 
 apply_proxy() {
 	thimsy_persist persist.thimsy.net.proxy ''
 	[ "$PERSIST_OUT" = "$C_PROXY" ] && return 0
-	"$PROP" set persist.thimsy.net.proxy "$C_PROXY" > /dev/null 2>&1 ||
+	"$PROP" set persist.thimsy.net.proxy "$C_PROXY" > /dev/null 2>&1 || {
+		FAILED=1
 		thimsy_log $TAG "could not set the proxy"
+	}
 }
 
 IFACE=${1:-}
@@ -218,7 +226,10 @@ CONNECTED | APPLY)
 		thimsy_log $TAG "APPLY $IFACE: already applied"
 		exit 0
 	fi
+	# Before udhcpc starts: its script reads dns1, dns2 and mtu here.
+	printf 'pending=1\n' >> "$NET_RUN/active.new"
 	mv -f "$NET_RUN/active.new" "$NET_RUN/active"
+	FAILED=
 	apply_mtu
 	if [ "$C_IP" = static ]; then
 		apply_static
@@ -227,6 +238,12 @@ CONNECTED | APPLY)
 		start_dhcp
 	fi
 	apply_proxy
+	if [ -n "$FAILED" ]; then
+		thimsy_log $TAG "$EVENT $IFACE: not all applied"
+		exit 1
+	fi
+	conf_lines > "$NET_RUN/active.new"
+	mv -f "$NET_RUN/active.new" "$NET_RUN/active"
 	thimsy_log $TAG "$EVENT $IFACE: $C_IP${C_MTU:+, MTU $C_MTU}${C_PROXY:+, a proxy}"
 	;;
 DISCONNECTED)
