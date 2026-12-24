@@ -304,11 +304,13 @@ class DebugModule : public Module {
     }
 
     // Wi-Fi stops for a sleep, and the device may wake on another network: nobody comes in over
-    // Wi-Fi until a look has found the allowed one again. That it is away now is no leaving.
+    // Wi-Fi until a look has found the allowed one again. That it is away now is no leaving, so the
+    // looks that missed it are counted anew after each sleep.
     void onSleepStep(Context& ctx, SleepPhase, const std::string&) override {
         if (!wifiOn_) return;
         closeWpa(ctx);
         joined_ = false;
+        awayLooks_ = 0;
         admit(ctx);
     }
 

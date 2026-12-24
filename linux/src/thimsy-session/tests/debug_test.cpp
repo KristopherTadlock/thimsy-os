@@ -453,6 +453,25 @@ TEST(DebugModule, ASleepClosesWifiUntilTheAllowedNetworkIsSeenAgain) {
     EXPECT_EQ(r.shown().find("cancel"), std::string::npos);   // asked about this one
 }
 
+// Woken for a moment and put to sleep again, several times, before Wi-Fi is back: the looks that
+// missed it do not add up over the sleeps.
+TEST(DebugModule, ShortWakesWithoutWifiDoNotAddUp) {
+    DebugRig r;
+    r.wifi = {"Home", "aa:bb:cc:dd:ee:ff"};
+    r.rig.setKey(debug::kSshEnabledKey, "1");
+    r.rig.setKey(debug::kReplyKey, r.shown() + "|" + kNonce + "|answer|10|allow|20|always=0");
+    ASSERT_EQ(r.key(debug::kTrustedNowKey), "1");
+    r.wifi = {"", ""};
+    for (int wake = 0; wake < 3; ++wake) {
+        r.sleep();
+        r.looks(debug::kLeftLooks - 1);
+        EXPECT_EQ(r.key(debug::kSshEnabledKey), "1");
+        EXPECT_EQ(r.key(debug::kTrustedNowKey), "0");
+    }
+    r.looks(1);   // awake long enough without a network: left
+    EXPECT_EQ(r.key(debug::kSshEnabledKey), "0");
+}
+
 // A dev image's default admits any network: a sleep changes nothing there.
 TEST(DebugModule, ASleepLeavesADevImagesDefaultAlone) {
     DebugRig r(false, true);
