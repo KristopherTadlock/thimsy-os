@@ -347,6 +347,14 @@ class MergeControllers(unittest.TestCase):
         self.assertRegex(read(os.path.join(NANO, "NanoMenuButtonMap.cpp")),
                          r'screen = settingSupported\(SettingSource::kProp, kScreenProp\)\s*\? [^;]*: std::string\("NONE"\);')
 
+    def test_a_device_let_go_stays_under_the_cursor(self):
+        # Devices to Capture: at the press that unticks a device its node is still hidden and the setting no
+        # longer names it. Its row went, the next one moved under the cursor, and a second press took that.
+        menu = read(PS3_MENU)
+        self.assertRegex(menu, r"captureRows\(gpEnumInputDevices\(\), sel, shown\)")
+        toggle = menu[menu.index("case QA_DEV_CAPTURE_TOGGLE: {"):menu.index("case QA_BLACKLIST_TOGGLE: {")]
+        self.assertRegex(toggle, r"lvl\.items\[i\]\.value == it\.value\) lvl\.sel = \(int\)i;")
+
     def test_the_settings_tree_has_the_external_controllers_page(self):
         # The owner, 2026-12-06 ("Should the old Settings tree get the External Controllers sub-menu
         # too?"): "Yes, add it". Gamepad > External Controllers: the one Merge Controllers toggle on the

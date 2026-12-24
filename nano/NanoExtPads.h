@@ -525,9 +525,12 @@ struct CaptureRow {
 };
 // Devices to Capture: the devices found and those the setting names (`captured`), ticked. A captured one
 // has no node any more; without its row it could never be let go. Blanks around a name are dropped, as
-// they are in the setting ("usb gamepad   " is one device, not two).
+// they are in the setting ("usb gamepad   " is one device, not two). `shown`: the rows of the list being
+// refreshed at a press. They all stay: one just let go is in neither list until the service has put its
+// node back, and the row below would move under the cursor.
 inline std::vector<CaptureRow> captureRows(const std::vector<std::string>& devices,
-                                           const std::vector<std::string>& captured) {
+                                           const std::vector<std::string>& captured,
+                                           const std::vector<std::string>& shown = {}) {
     std::map<std::string, bool> names;
     auto add = [&](const std::string& name, bool on) {
         const size_t b = name.find_first_not_of(" \t");
@@ -536,6 +539,7 @@ inline std::vector<CaptureRow> captureRows(const std::vector<std::string>& devic
         ticked = ticked || on;
     };
     for (const std::string& d : devices) add(d, false);
+    for (const std::string& s : shown) add(s, false);
     for (const std::string& c : captured) add(c, true);
     std::vector<CaptureRow> out;
     for (const auto& n : names) {
@@ -546,13 +550,15 @@ inline std::vector<CaptureRow> captureRows(const std::vector<std::string>& devic
     }
     return out;
 }
-// Vibration Device: the devices found, the service's external controllers with a motor, and the one
-// chosen now (`current`, "" for Auto) even while it is not connected.
+// Vibration Device: the devices found, player 1's external controllers with a motor, and the one chosen
+// now (`current`, "" for Auto) even while it is not connected. The setting is player 1's rumble: gammapad
+// looks for the name among player 1's controllers only and cannot open another one's hidden node, so
+// choosing player 2's would take the rumble from player 1's (the handheld's own motor would run instead).
 inline std::vector<std::string> vibrationNames(const std::vector<std::string>& devices,
                                                const std::vector<Pad>& pads, const std::string& current) {
     std::set<std::string> names(devices.begin(), devices.end());
     for (const Pad& p : pads)
-        if (!p.builtIn && p.canVibrate) names.insert(p.name);
+        if (!p.builtIn && p.canVibrate && p.player == 1) names.insert(p.name);
     names.insert(current);
     names.erase(std::string());
     return std::vector<std::string>(names.begin(), names.end());

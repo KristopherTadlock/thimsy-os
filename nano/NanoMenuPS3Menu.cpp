@@ -4939,11 +4939,14 @@ void NanoMenu::appInfoTick() {
 // daemon matches names as substrings, so the exact name is a valid pattern. Changing
 // the set needs a full device re-grab, so we also raise full_reload.
 void NanoMenu::buildDevicesSubmenu(Ps3Level& out) {
+    std::vector<std::string> shown;   // this list's own rows, when a press refreshes it
+    for (const Ps3Item& row : out.items)
+        if (row.kind == PS3_QUICK && row.a == QA_DEV_CAPTURE_TOGGLE) shown.push_back(row.value);
     out.items.clear(); out.sel = 0; out.screenKind = 0; out.title = "Devices to Capture";
     std::vector<std::string> sel = gpSplit(
         readSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.devices", ""), ';');
     // The ones captured now are listed too: their nodes are hidden, and unticking one is the only way back.
-    const std::vector<extpads::CaptureRow> devs = extpads::captureRows(gpEnumInputDevices(), sel);
+    const std::vector<extpads::CaptureRow> devs = extpads::captureRows(gpEnumInputDevices(), sel, shown);
     {   // help row (non-selectable info; QA_NOOP does nothing on activate)
         Ps3Item it; it.kind = PS3_QUICK; it.a = QA_NOOP;
         it.label = devs.empty() ? "(no input devices detected)"
@@ -4964,7 +4967,7 @@ void NanoMenu::buildDevicesSubmenu(Ps3Level& out) {
 
 // "Vibration Device": single-select of detected device names (+ Auto). Writes the name
 // (the daemon resolves it by EVIOCGNAME) or empty for auto-detect. The daemon hides the nodes of the
-// controllers it has, so those that can vibrate come from its own list.
+// controllers it has, so player 1's that can vibrate come from its own list.
 void NanoMenu::buildFfDeviceSubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.screenKind = 0; out.title = "Vibration Device";
     std::string cur = readSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.ff_vibrate_device", "");
@@ -8027,8 +8030,14 @@ void NanoMenu::ps3XmbSelect() {
                     if (f != sel.end()) sel.erase(f); else sel.push_back(it.value);
                     saveSetting(SettingSource::kProp, "persist.gammaos.gamepad.devices", gpJoin(sel, ';'));
                     property_set("persist.gammaos.gamepad.full_reload", "1");
-                    if (!mPs3Stack.empty()) { int s = mPs3Stack.back().sel; buildDevicesSubmenu(mPs3Stack.back());
-                        if (s >= 0 && s < (int)mPs3Stack.back().items.size()) mPs3Stack.back().sel = s; }
+                    // The cursor stays on this device, by name: the service puts nodes back meanwhile, and a
+                    // row more above would leave another device under it.
+                    if (!mPs3Stack.empty()) {
+                        Ps3Level& lvl = mPs3Stack.back();
+                        buildDevicesSubmenu(lvl);
+                        for (size_t i = 0; i < lvl.items.size(); i++)
+                            if (lvl.items[i].a == QA_DEV_CAPTURE_TOGGLE && lvl.items[i].value == it.value) lvl.sel = (int)i;
+                    }
                     mDisplayDirty = true; return;
                 }
                 case QA_BLACKLIST_TOGGLE: {

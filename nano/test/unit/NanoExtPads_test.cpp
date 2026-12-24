@@ -252,16 +252,40 @@ TEST(ExtPads, ACapturedNameWithBlanksIsOneTickedRow) {
     EXPECT_TRUE(rows[0].on);
 }
 
+// At the press that lets a device go, neither its node (the service puts it back a moment later) nor the
+// setting names it: its row stays, unticked, so the next press is not on the device below.
+TEST(ExtPads, ADeviceJustLetGoKeepsItsRow) {
+    const std::vector<CaptureRow> rows =
+            captureRows({"Thimsy Gamepad", "Touch Screen"}, {}, {"Thimsy Gamepad", "Touch Screen", "USB Keyboard"});
+    ASSERT_EQ(rows.size(), 3u);
+    EXPECT_EQ(rows[2].name, "USB Keyboard");
+    EXPECT_FALSE(rows[2].on);
+    // Ticked again, it is one ticked row.
+    const std::vector<CaptureRow> again = captureRows({}, {"USB Keyboard"}, {"USB Keyboard"});
+    ASSERT_EQ(again.size(), 1u);
+    EXPECT_TRUE(again[0].on);
+}
+
 // Vibration Device: a connected controller has no node to find (it is hidden), so the service's list
-// gives its name; one without a motor and the built-in controls are not offered.
-TEST(ExtPads, TheVibrationDeviceListHasTheConnectedControllers) {
-    Pad builtIn = pad(0, "Built-in", 1);
-    builtIn.builtIn = true;
-    const std::vector<Pad> pads = {builtIn, pad(1, "Xbox Wireless Controller", 1), pad(2, "Old Pad", 2, false, false),
-                                   pad(3, "Xbox Wireless Controller", 3)};
+// gives the name of player 1's; one without a motor and the built-in controls are not offered.
+TEST(ExtPads, TheVibrationDeviceListHasPlayerOnesControllers) {
+    const std::vector<Pad> pads = {builtIn(), pad(2, "Xbox Wireless Controller", 1), pad(3, "Old Pad", 1, false, false),
+                                   pad(4, "Xbox Wireless Controller", 3)};
     const std::vector<std::string> want = {"Thimsy Gamepad", "Xbox Wireless Controller"};
     EXPECT_EQ(vibrationNames({"Thimsy Gamepad"}, pads, ""), want);
     // The one chosen stays listed while it is not connected.
     const std::vector<std::string> gone = {"DualSense", "Thimsy Gamepad"};
     EXPECT_EQ(vibrationNames({"Thimsy Gamepad"}, {}, "DualSense"), gone);
+}
+
+// The setting is player 1's rumble, and gammapad finds the name among player 1's controllers only: another
+// player's, or a waiting one, would get nothing and player 1's would fall silent.
+TEST(ExtPads, TheVibrationDeviceListLeavesOutOtherPlayersControllers) {
+    const std::vector<Pad> pads = {builtIn(), pad(2, "Xbox Wireless Controller", 1), pad(3, "DualSense Wireless Controller", 2),
+                                   pad(4, "Pro Controller", 0)};
+    const std::vector<std::string> want = {"Xbox Wireless Controller"};
+    EXPECT_EQ(vibrationNames({}, pads, ""), want);
+    // One chosen while it was player 1's stays listed, so the row shows what is set.
+    const std::vector<std::string> chosen = {"DualSense Wireless Controller", "Xbox Wireless Controller"};
+    EXPECT_EQ(vibrationNames({}, pads, "DualSense Wireless Controller"), chosen);
 }
