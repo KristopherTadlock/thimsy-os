@@ -316,10 +316,13 @@ def run(padd, made):
     first.key(BTN_SOUTH, 1)
     check("its press is player 1's", (EV_KEY, BTN_SOUTH, 1) in one.read(), "")
     handheld.key(BTN_EAST, 1)  # the ARC's B: the bottom button, held by both now
+    time.sleep(0.1)  # two devices' events of one moment have no order: padd may read the release first
     first.key(BTN_SOUTH, 0)
-    check("a button held by both is let go by the last", one.read(0.3) == [], "")
+    got = one.read(0.3)
+    check("a button held by both is let go by the last", got == [], got)
     handheld.key(BTN_EAST, 0)
-    check("and then once", one.read(0.3, 9) == [(EV_KEY, BTN_SOUTH, 0)], "")
+    got = one.read(0.3, 9)
+    check("and then once", got == [(EV_KEY, BTN_SOUTH, 0)], got)
 
     # Sixteen more: players 2 to 16, and one that waits.
     pads = [first]
