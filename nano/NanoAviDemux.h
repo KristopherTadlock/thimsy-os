@@ -33,7 +33,10 @@ public:
     NanoAviDemux() = default;
     ~NanoAviDemux() { close(); }
 
-    bool open(const std::string& path) { close(); return NanoAviFile::open(path); }
+    bool open(const std::string& path, const std::atomic<bool>* cancel = nullptr) {
+        close();
+        return NanoAviFile::open(path, cancel);
+    }
     void close() { stop(); NanoAviFile::close(); }
 
     // ---- playback worker (feeds NanoVideo fed mode + NanoAudio fed mode) ----

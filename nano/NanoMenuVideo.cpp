@@ -399,8 +399,8 @@ void NanoMenu::videoScanAsync() {
     mVideoScanRunning = true;
     // On copies: the library is the render thread's. User folders + default media dirs.
     std::thread([this, running = mWorkerExit.enter(), folders = nanoMediaScanDirs(1, mVideoFolders),
-                 known = mVideos, reprobe = mVideoCfgVersion < kVideoMetaVersion] {
-        videoScanThreadFunc(folders, known, reprobe);
+                 known = mVideos, version = mVideoCfgVersion] {
+        videoScanThreadFunc(folders, known, version);
     }).detach();
 }
 
@@ -413,15 +413,17 @@ void NanoMenu::videoRefresh() {
 }
 
 void NanoMenu::videoScanThreadFunc(const std::vector<std::string>& folders, const std::vector<VideoItem>& cacheVec,
-                                   bool forceReprobe) {
+                                   int cfgVersion) {
+    // What an older version found is read again: every file before 5, then only .avi (see kVideoMetaVersion).
     std::map<std::string, const VideoItem*> cache;
-    if (!forceReprobe) for (const auto& v : cacheVec) cache[v.file] = &v;
-    // Resume positions must survive a re-probe / metaVersion bump (cache is empty
-    // when forceReprobe), so carry them by path unconditionally.
+    for (const auto& v : cacheVec)
+        if (cfgVersion >= 6 || (cfgVersion == 5 && !vidFileIsAvi(v.file))) cache[v.file] = &v;
+    // Resume positions must survive a re-probe / metaVersion bump (the file is not in
+    // the cache then), so carry them by path unconditionally.
     std::map<std::string, double> resumeCarry;
     for (const auto& v : cacheVec) if (v.resumeSec > 0.0) resumeCarry[v.file] = v.resumeSec;
-    // A custom Change-Icon poster must likewise survive a re-probe (the cache is empty on a
-    // metaVersion bump), so carry the flag by path. The icon blob itself is keyed by path in
+    // A custom Change-Icon poster must likewise survive a re-probe (the file is not in the
+    // cache then), so carry the flag by path. The icon blob itself is keyed by path in
     // the thumb cache, so it stays valid.
     std::set<std::string> iconCarry;
     for (const auto& v : cacheVec) if (v.hasIcon) iconCarry.insert(v.file);
@@ -471,7 +473,7 @@ void NanoMenu::videoScanThreadFunc(const std::vector<std::string>& folders, cons
         } else if (vidFileIsAvi(path)) {
             // The NDK extractor cannot probe AVI; use our own demuxer for the metadata.
             NanoAviDemux ad;
-            if (ad.open(path)) {
+            if (ad.open(path, &mWorkerExit.quitFlag())) {
                 v.durationSec = ad.durationSec();
                 v.w = ad.video().width; v.h = ad.video().height;
                 if (ad.video().present) v.vcodec = ad.video().fourcc;
@@ -2454,7 +2456,10 @@ bool NanoMenu::vidOpenTitleRun() {
     // fall through to the normal open() (which will simply fail for AVI, as today).
     bool isAvi = false;
     if (!isTs && !noFed && vidFileIsAvi(file)) {
-        if (mVidAviDemux.open(file) && mVidAviDemux.video().present && mVidAviDemux.videoMime() != nullptr)
+        mVidOpenReading = true;   // minutes, for a long one without an index on a slow card
+        const bool read = mVidAviDemux.open(file, &mVidOpenCancelReq);
+        mVidOpenReading = false;
+        if (read && mVidAviDemux.video().present && mVidAviDemux.videoMime() != nullptr)
             isAvi = true;
         else
             mVidAviDemux.close();
@@ -2796,7 +2801,8 @@ void NanoMenu::vidBeginOpen(const VidPending& p) {
     mVidDlgActive = false; mVidDlgBusyUntil = 0.0f;
     mVidAudioStarted = false;
 
-    mVidOpenStartT = mEffectTime;
+    mVidOpenStartT = mVidOpenLimitT = mEffectTime;
+    mVidOpenReading = false;
     mVidOpenCancelReq = false;
     mVidOpenOk.store(false, std::memory_order_relaxed);
     mVidOpenDone.store(false, std::memory_order_relaxed);
@@ -3453,9 +3459,9 @@ void NanoMenu::vidClockTick() {
     const float prev = mVidClockPrev;
     mVidClockPrev = mEffectTime;
     if (mEffectTime >= prev) return;
-    for (float* t : {&mVidHintUntil, &mVidTransientUntil, &mVidDispModeUntil, &mVidOpenStartT, &mVidLastPosT,
-                     &mVidDlgBusyUntil, &mVidAudioResyncT, &mVidScrubInputT, &mVidCpAnimStart, &mVidCpFocusStart,
-                     &mVidCpCloseStart, &mVidCpPressStart, &mVidSceneAnimStart, &mVidSceneCloseStart,
+    for (float* t : {&mVidHintUntil, &mVidTransientUntil, &mVidDispModeUntil, &mVidOpenStartT, &mVidOpenLimitT,
+                     &mVidLastPosT, &mVidDlgBusyUntil, &mVidAudioResyncT, &mVidScrubInputT, &mVidCpAnimStart,
+                     &mVidCpFocusStart, &mVidCpCloseStart, &mVidCpPressStart, &mVidSceneAnimStart, &mVidSceneCloseStart,
                      &mVidSceneFocusStart})
         if (*t > 0.0f) *t -= 500.0f;
     for (double* t : {&mVidThumbDeadline, &mVidPreviewSettleT, &mVidResumeSaveT, &mVidScanLastTick,
@@ -3769,7 +3775,8 @@ void NanoMenu::videoTick() {
     // is translated to requestOpenCancel here; the 30s deadline forces an abort on the eventual
     // done. We NEVER join before done on this path - a wedged binder just keeps the spinner up.
     if (mVidOpenInProgress.load(std::memory_order_relaxed)) {
-        bool overDeadline = (mEffectTime - mVidOpenStartT) > 30.0f;
+        if (mVidOpenReading) mVidOpenLimitT = mEffectTime;   // it goes on for as long as the user waits
+        bool overDeadline = (mEffectTime - mVidOpenLimitT) > 30.0f;
         if ((mVidOpenCancelReq || overDeadline) && mVideoTest) {
             mVideoTest->requestOpenCancel();
             mVidTsDemux.cancelOpen();

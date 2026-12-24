@@ -33,6 +33,8 @@ constexpr size_t kMaxStreams = 64;
 constexpr int64_t kIndexPiece = 4096;          // index entries read at once
 constexpr double kMaxStartSec = 3600.0;        // a stream that starts later has a damaged header
 constexpr int kMaxKeyReads = 3000;             // pictures looked at for a key picture: two minutes of film
+constexpr double kSlowestFps = 1.0 / 3600;     // a slide show can have a picture every 15 s; less is damage
+constexpr double kFastestFps = 1000.0;
 constexpr double kShownEarly = 0.02;           // NanoVideo's paused seek shows a picture this much before the place
 constexpr double kStillSec = 0.5;              // a longer gap between two pictures is a still scene (PicturePace)
 
@@ -88,10 +90,11 @@ bool NanoAviFile::chunkAt(int64_t pos, int64_t end, Chunk& out) const {
     return true;
 }
 
-bool NanoAviFile::open(const std::string& path) {
+bool NanoAviFile::open(const std::string& path, const std::atomic<bool>* cancel) {
     close();
     mFd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (mFd < 0) return false;
+    mCancel = cancel;
     mFileSize = (int64_t)lseek(mFd, 0, SEEK_END);
 
     uint8_t hdr[12];
@@ -124,6 +127,7 @@ bool NanoAviFile::open(const std::string& path) {
 
     choosePlayable();
     for (const Segment& seg : mSegments) indexSegment(seg);
+    if (cancelled()) { close(); return false; }
     bool any = false;
     if (mVideo.present) {
         for (const Sample& s : mSamples) any = any || s.track == kVideo;
@@ -142,12 +146,14 @@ bool NanoAviFile::open(const std::string& path) {
                    mSamples.end());
     forgetUselessKeys();
     setTimes();
+    mCancel = nullptr;
     return true;
 }
 
 void NanoAviFile::close() {
     if (mFd >= 0) ::close(mFd);
     mFd = -1;
+    mCancel = nullptr;
     mFileSize = 0;
     mHeaderFps = 0.0;
     mStreams.clear();
@@ -261,12 +267,12 @@ const NanoAviFile::AudioInfo& NanoAviFile::audio() const {
 
 // ---- where the pictures and the sound are ----
 
-// The stream a chunk belongs to, or nullptr for what is not one ('rec ', 'ix00', a palette).
+// The stream a chunk belongs to, or nullptr for what is not one ('rec ', a palette, an index: 'ix00',
+// or '00ix' from some writers).
 NanoAviFile::Stream* NanoAviFile::streamOf(const uint8_t* id) {
     const int n = streamNumOf(id);
-    if (n < 0) return nullptr;
-    if ((size_t)n < mStreams.size() && mStreams[n].kind != STREAM_NONE)
-        return id[2] == 'p' && id[3] == 'c' ? nullptr : &mStreams[n];
+    if (n < 0 || (id[2] == 'p' && id[3] == 'c') || (id[2] == 'i' && id[3] == 'x')) return nullptr;
+    if ((size_t)n < mStreams.size() && mStreams[n].kind != STREAM_NONE) return &mStreams[n];
     // A number the headers do not know: by its letters.
     if (id[2] == 'd' && (id[3] == 'c' || id[3] == 'b') && mVideo.present) return &mStreams[mVideo.streamIndex];
     if (id[2] == 'w' && id[3] == 'b' && !mPlayable.empty()) return &mStreams[audio().streamIndex];
@@ -308,7 +314,7 @@ bool NanoAviFile::indexFromIdx1(const Segment& seg, int64_t& done) {
     const int64_t n = seg.idx1Size / 16;
     std::vector<uint8_t> buf;
     int64_t base = -1;
-    for (int64_t at = 0; at < n; at += kIndexPiece) {
+    for (int64_t at = 0; at < n && !cancelled(); at += kIndexPiece) {
         buf.resize((size_t)std::min(kIndexPiece, n - at) * 16);
         if (!readAt(seg.idx1 + at * 16, buf.data(), buf.size())) break;
         for (size_t i = 0; i < buf.size(); i += 16) {
@@ -362,7 +368,7 @@ bool NanoAviFile::indexFromIx(const Segment& seg, int64_t& done) {
     }
     std::vector<uint8_t> buf;
     for (const ChunkIndex& x : use) {
-        for (int64_t at = 0; at < x.count; at += kIndexPiece) {
+        for (int64_t at = 0; at < x.count && !cancelled(); at += kIndexPiece) {
             buf.resize((size_t)std::min(kIndexPiece, x.count - at) * x.entrySize);
             if (!readAt(x.entries + at * (int64_t)x.entrySize, buf.data(), buf.size())) break;
             for (size_t i = 0; i < buf.size(); i += x.entrySize) {
@@ -379,7 +385,7 @@ bool NanoAviFile::indexFromIx(const Segment& seg, int64_t& done) {
 void NanoAviFile::scan(int64_t pos, int64_t end) {
     Chunk c;
     int64_t done = 0;
-    while (mSamples.size() < kMaxSamples && chunkAt(pos, end, c)) {
+    while (mSamples.size() < kMaxSamples && !cancelled() && chunkAt(pos, end, c)) {
         if (tag4(c.id, "LIST") || tag4(c.id, "RIFF")) { pos += 12; continue; }    // 'rec ' groups
         addChunk(c.id, c.data, c.size, kKeyUnknown, done);
         pos = c.next;
@@ -406,8 +412,8 @@ void NanoAviFile::setTimes() {
     if (mVideo.present) {
         const Stream& st = mStreams[mVideo.streamIndex];
         double fps = st.scale > 0 ? (double)st.rate / st.scale : 0.0;
-        if (fps < 0.1 || fps > 1000.0) fps = mHeaderFps;
-        if (fps < 0.1 || fps > 1000.0) fps = 25.0;
+        if (fps < kSlowestFps || fps > kFastestFps) fps = mHeaderFps;
+        if (fps < kSlowestFps || fps > kFastestFps) fps = 25.0;
         mVideo.fps = fps;
         videoStart = st.start / fps;
         if (videoStart > kMaxStartSec) videoStart = 0.0;
@@ -415,7 +421,8 @@ void NanoAviFile::setTimes() {
     }
 
     // Sound: as its stream header counts, which holds for a changing bit rate too. A header that is far from
-    // the pictures' length while the average bit rate is nearer to it is wrong.
+    // the pictures' length is wrong when the average bit rate fits it clearly better. Only a little better says
+    // nothing: a sound track may end early, and the rate is an average, minutes off in the middle of some films.
     struct Timing { double unit = 0.0, start = 0.0, perByte = 0.0, bytes = 0.0; };
     std::vector<Timing> timing(mPlayable.size());
     double audioLen = 0.0;
@@ -439,7 +446,7 @@ void NanoAviFile::setTimes() {
         }
         const double byRate = (double)st.bytes * perByte;
         if (perByte > 0.0 && (t.unit <= 0.0 ||
-                              (videoLen > 0.0 && off > videoLen * 0.05 && fabs(byRate - videoLen) < off)))
+                              (videoLen > 0.0 && off > videoLen * 0.05 && fabs(byRate - videoLen) < off / 4)))
             t.perByte = perByte;
         if (audioLen <= 0.0) audioLen = t.start + (t.perByte > 0.0 ? byRate : byHeader);
         if (st.track >= 0) timing[st.track] = t;

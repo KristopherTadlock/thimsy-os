@@ -3375,8 +3375,10 @@ private:
     std::atomic<bool> mVidOpenOk{false};          // worker result (stored before mVidOpenDone)
     std::atomic<bool> mVidTeardownExempt{false};  // scoped watchdog exemption around a blocking teardown join
     std::thread mVidOpenThread;                    // per-open worker (never move-assigned while joinable)
-    float  mVidOpenStartT = 0.0f;                  // mEffectTime at open begin (spinner delay + 30s deadline)
-    bool   mVidOpenCancelReq = false;             // Back/sleep/occlusion/deadline asked to cancel
+    float  mVidOpenStartT = 0.0f;                  // mEffectTime at open begin (spinner delay)
+    float  mVidOpenLimitT = 0.0f;                 // the 30s deadline counts from here
+    std::atomic<bool> mVidOpenReading{false};     // the worker reads an .avi's chunks: no deadline meanwhile
+    std::atomic<bool> mVidOpenCancelReq{false};   // Back/sleep/occlusion/deadline asked to cancel
     bool   mVidStepActive = false;                // a next/prev/auto-advance step-retry chain is running
     int    mVidStepDir = 0;                        // its direction
     int    mVidStepTries = 0;                      // candidates left to try
@@ -5733,7 +5735,9 @@ private:
     std::map<std::string, double> mVideoResumeAway;   // Resume positions of files no scan finds now (a card that is out)
     std::vector<VideoPlaylist> mVideoPlaylists;
     int64_t mVideoCfgStamp = -1;
-    static const int kVideoMetaVersion = 5;   // 2 = per-file resume position ("pos"); 3-5 = re-probe TS so the descramble path replaces stale "SCRAMBLED" codec labels
+    // 2 = per-file resume position ("pos"); 3-5 = re-probe TS so the descramble path replaces stale "SCRAMBLED"
+    // codec labels; 6 = re-probe .avi only (the length of films over 1 GB, and of recordings that were cut off)
+    static const int kVideoMetaVersion = 6;
     int  mVideoCfgVersion = 0;
     bool mVideoLoaded = false;              // library parsed once (lazy, first Video entry)
     bool mVideoCatsStale = false;           // a scan finished -> rebuild the Video column
@@ -5753,7 +5757,7 @@ private:
     void videoOnCatFocus();                 // lazy-load when the Video category is focused
     void videoScanAsync();
     void videoScanThreadFunc(const std::vector<std::string>& folders, const std::vector<VideoItem>& cacheVec,
-                             bool forceReprobe);
+                             int cfgVersion);
     void videoDrainScanResults();           // render-thread: swap in finished results + rebuild
     void videoRefresh();                    // user-triggered rescan
     void videoOpenFolders();                // push the video folders screen (import)

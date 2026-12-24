@@ -25,6 +25,8 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+
 #include "nano_test_fs.h"
 
 namespace {
@@ -384,6 +386,23 @@ TEST_F(NanoAviFileTest, AFilmOverOneGigabyteGoesOn) {
     }
 }
 
+// An idx1 and OpenDML indexes called '00ix' and '01ix' after the last chunk it names: no picture, no sound.
+TEST_F(NanoAviFileTest, IndexChunksWithTheNumberFirstAreNoFilm) {
+    Movi m;
+    for (uint8_t n = 0; n < 2; n++) {
+        m.add("00dc", n == 0 ? key(n) : delta(n), n == 0);
+        m.add("01wb", Bytes(640, n), true);
+    }
+    append(m.data, chunk("00ix", Bytes(1600, 1)));
+    append(m.data, chunk("01ix", Bytes(1600, 1)));
+    for (bool indexed : {true, false}) {
+        SCOPED_TRACE(indexed);
+        ASSERT_TRUE(open(film({picture25(), mp3()}, m, indexed)));
+        EXPECT_EQ(tracks(), "v0v0");
+        EXPECT_NEAR(avi.durationSec(), 0.08, 1e-9);
+    }
+}
+
 // ---- seeking ----
 
 TEST_F(NanoAviFileTest, WithoutKeysInTheIndexThePicturesAreLookedAt) {
@@ -529,6 +548,18 @@ TEST_F(NanoAviFileTest, AWrongSoundHeaderGivesWayToTheBitRate) {
     EXPECT_NEAR(avi.sample(5).ptsSec, 0.08, 1e-9);
 }
 
+// 100 pictures (4 s) and a correct track of 3.6 s: a commentary, or a film whose end has no sound. Its bit rate
+// is given a little low, so that the average ends nearer to the picture; the pieces' own times are the right ones.
+TEST_F(NanoAviFileTest, ACorrectSoundHeaderIsNotGivenUpForALittle) {
+    const Bytes vbr = sound({kMp3, 48000, 15800, 1152, 0}, {1152, 48000, 0, 0});    // 0.024 s a piece
+    Movi m;
+    for (int n = 0; n < 100; n++) m.add("00dc", key(), true);
+    for (int n = 0; n < 150; n++) m.add("01wb", Bytes(n < 75 ? 200 : 568, 1), true);   // 57600 bytes: 3.65 s
+    ASSERT_TRUE(open(film({picture25(), vbr}, m)));
+    ASSERT_EQ(avi.sampleCount(), 250);
+    EXPECT_NEAR(avi.sample(100 + 75).ptsSec, 1.8, 1e-9);          // by the average it would be 0.95 s
+}
+
 // Neither a rate nor bytes a second: one time for all of it would put the start at the last piece.
 TEST_F(NanoAviFileTest, SoundWithoutAnyRateStillHasPlaces) {
     Movi m;
@@ -569,6 +600,19 @@ TEST_F(NanoAviFileTest, ThePictureRateOfTheFileWhenTheStreamHasNone) {
     ASSERT_TRUE(open(b));
     ASSERT_EQ(tracks(), "vv");
     EXPECT_NEAR(avi.sample(1).ptsSec, 0.05, 1e-9);
+}
+
+// A slide show of ffmpeg's: a picture every 15 s, and both headers say so.
+TEST_F(NanoAviFileTest, APictureEveryFifteenSeconds) {
+    Movi m;
+    for (int n = 0; n < 3; n++) m.add("00dc", key(), true);
+    Bytes b = headers({picture({15, 1, 0, 0})}, 15000000);
+    append(b, list("movi", m.data));
+    ASSERT_TRUE(open(b));
+    EXPECT_NEAR(avi.durationSec(), 45.0, 1e-6);
+    EXPECT_NEAR(avi.sample(2).ptsSec, 30.0, 1e-6);
+    EXPECT_TRUE(avi.seekPlace(20.0, -1).held);                    // the second slide is on screen
+    EXPECT_EQ(avi.seekPlace(20.0, -1).video, 1);
 }
 
 // ---- the formats ----
@@ -646,6 +690,27 @@ TEST_F(NanoAviFileTest, ACutOffFilePlaysAsFarAsItGoes) {
     EXPECT_EQ(tracks(), "vv");
     ASSERT_TRUE(open(b, 1 << 20));                                // zeros where the rest would be
     EXPECT_EQ(tracks(), "vv");
+}
+
+// Back while a long recording without an index is read.
+TEST_F(NanoAviFileTest, ReadingCanBeCancelled) {
+    Movi m;
+    m.add("00dc", key(), true);
+    for (int n = 0; n < 9; n++) m.add("00dc", delta());
+    for (bool indexed : {true, false}) {
+        SCOPED_TRACE(indexed);
+        ASSERT_TRUE(open(film({picture25()}, m, indexed)));       // writes the file
+        const std::string path = mDir / "film.avi";
+        std::atomic<bool> cancel{true};
+        EXPECT_FALSE(avi.open(path, &cancel));
+        EXPECT_FALSE(avi.isOpen());
+        cancel = false;
+        EXPECT_TRUE(avi.open(path, &cancel));
+        EXPECT_EQ(avi.sampleCount(), 10);
+    }
+    std::atomic<bool> stop{true};                                 // the title is closed during a seek
+    EXPECT_EQ(avi.seekPlace(0.36, -1, &stop).video, 9);
+    EXPECT_EQ(avi.seekPlace(0.36, -1).video, 0);
 }
 
 TEST_F(NanoAviFileTest, WhatIsNoFilmIsRefused) {

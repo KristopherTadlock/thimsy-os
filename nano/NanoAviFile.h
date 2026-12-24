@@ -72,8 +72,9 @@ public:
     NanoAviFile& operator=(const NanoAviFile&) = delete;
 
     // Reads the headers and the index (without one, every chunk's header). False when it is no AVI with
-    // anything in it.
-    bool open(const std::string& path);
+    // anything in it. A long film without an index takes minutes on a slow card: once `cancel` is set the
+    // reading stops and the answer is false.
+    bool open(const std::string& path, const std::atomic<bool>* cancel = nullptr);
     void close();
     bool isOpen() const { return mFd >= 0; }
 
@@ -166,10 +167,12 @@ private:
     void forgetUselessKeys();
     void setTimes();
     bool startsWithKey(const Sample& s) const;
+    bool cancelled() const { return mCancel && mCancel->load(std::memory_order_relaxed); }
     static bool playable(const AudioInfo& a);
     static int fedRate(const AudioInfo& a);
 
     int mFd = -1;
+    const std::atomic<bool>* mCancel = nullptr;                    // open()'s, while it runs
     int64_t mFileSize = 0;
     double mHeaderFps = 0.0;                                       // avih
     std::vector<Stream> mStreams;
