@@ -109,7 +109,7 @@ struct Options {
     int  maxSendKbps = 0, maxRecvKbps = 0;
     bool limitBandwidthInLan = false;
     int  maxFolderConcurrency = 0;
-    int  minHomeDiskFreePct = 1;
+    std::string minHomeDiskFree = "1%";   // freeSpaceText
     bool urAccepted = false;           // anonymous usage reporting
 };
 
@@ -191,11 +191,6 @@ public:
 
     // Tail of the daemon log (most recent last), for the Logs screen.
     bool fetchLog(std::vector<std::string>& lines, int maxLines, std::string& err);
-
-    // The folder ID Syncthing would generate for a new folder (matches the web GUI's style).
-    static std::string newFolderId();
-    // Validates the 56-character device ID format the user typed (with or without dashes).
-    static bool normaliseDeviceId(const std::string& in, std::string& out);
 
 private:
     // Reads the API key and the port from the daemon's config.xml (SyncthingPaths.h's configXml). False

@@ -458,7 +458,7 @@ void NanoMenu::stOpenFolder(const std::string& id) {
 
 void NanoMenu::stAddFolder(const std::string& presetId, const std::string& presetLabel, const std::string& sharedWith) {
     mStFolderDraft = FolderCfg();
-    mStFolderDraft.id = presetId.empty() ? nanost::Client::newFolderId() : presetId;
+    mStFolderDraft.id = presetId.empty() ? nanost::newFolderId() : presetId;
     mStFolderDraft.label = presetLabel;
     mStFolderDraft.type = "sendreceive";
     std::vector<std::string> used;
@@ -603,14 +603,16 @@ void NanoMenu::stAddDevice(const std::string& presetId, const std::string& prese
         Ps3Level lvl; buildStDevice(lvl); stPush(lvl);
     };
     if (!presetId.empty()) { open(presetId, presetName, presetAddress); return; }
-    openOskForPassword("Device ID of the other device (shown in its Syncthing)", [this, open](const std::string& val) {
+    // A refused ID is there again the next time, once, to be corrected: it is long to type.
+    const std::string refused = mStRefusedId;
+    mStRefusedId.clear();
+    stOpenText("Device ID of the other device (shown in its Syncthing)", refused, [this, open](const std::string& val) {
         std::string id;
-        if (!nanost::Client::normaliseDeviceId(val, id)) { feInfoDialog(trDyn("Syncthing"), trDyn("That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.")); return; }
+        if (!nanost::normaliseDeviceId(val, id)) { mStRefusedId = val; feInfoDialog(trDyn("Syncthing"), trDyn("That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.")); return; }
         for (const DeviceCfg& d : mStShown.devices) if (d.id == id) { feInfoDialog(trDyn("Syncthing"), trDyn("That device is already added.")); return; }
         if (id == mStShown.myID) { feInfoDialog(trDyn("Syncthing"), trDyn("That is this device's own ID.")); return; }
         open(id, "", "");
     });
-    mOskPasswordMode = false; mOskPlaintext = true; mOskQuery.clear(); mOsk.caret = 0;
 }
 
 void NanoMenu::buildStDevice(Ps3Level& out) {
@@ -756,7 +758,7 @@ void NanoMenu::buildStOptions(Ps3Level& out) {
     out.items.push_back(stRow("Upload Limit", STR_OPT_SEND, o.maxSendKbps > 0 ? std::to_string(o.maxSendKbps) + " KiB/s" : trDyn("Unlimited")));
     out.items.push_back(stToggleRow("Apply Limits on LAN", STR_OPT_LANLIMIT, o.limitBandwidthInLan));
     out.items.push_back(stRow("Concurrent Scans", STR_OPT_CONCURRENCY, o.maxFolderConcurrency > 0 ? std::to_string(o.maxFolderConcurrency) : "Automatic", "Folders scanned or synced at the same time. Lower saves memory."));
-    out.items.push_back(stRow("Minimum Free Space", STR_OPT_MINFREE, std::to_string(o.minHomeDiskFreePct) + "%", "Pause syncing when the storage falls below this."));
+    out.items.push_back(stRow("Minimum Free Space", STR_OPT_MINFREE, o.minHomeDiskFree, "Pause syncing when the storage falls below this."));
     out.items.push_back(stToggleRow("Anonymous Usage Reporting", STR_OPT_UR, o.urAccepted, "Send anonymous usage statistics to the Syncthing project."));
 }
 
@@ -1179,26 +1181,28 @@ void NanoMenu::stSelectRow(const Ps3Item& it) {
         case STR_OPT_LANLIMIT: { nanost::Options o = s.options; bool& v = o.limitBandwidthInLan; v = !v; stCommitOption(o, "limitBandwidthInLan", stBool(v)); break; }
         // Usage reporting: -1 declines, a positive value is the accepted report version (3 = current).
         case STR_OPT_UR:       { nanost::Options o = s.options; bool& v = o.urAccepted; v = !v; stCommitOption(o, "urAccepted", njson::Value::makeNumber(v ? 3 : -1)); break; }
-        case STR_OPT_RECV: case STR_OPT_SEND: case STR_OPT_CONCURRENCY: case STR_OPT_MINFREE: {
+        case STR_OPT_MINFREE:
+            stOpenText("Minimum free space in percent", nanost::freeSpacePercent(s.options.minHomeDiskFree), [this, was = s.options.minHomeDiskFree](const std::string& v) {
+                const njson::Value space = nanost::freeSpaceChange(was, v);
+                if (space.obj.empty()) return;
+                nanost::Options o = mStShown.options;
+                o.minHomeDiskFree = nanost::freeSpaceText(&space);
+                stCommitOption(o, "minHomeDiskFree", space); stRefreshStackLevels();
+            });
+            return;
+        case STR_OPT_RECV: case STR_OPT_SEND: case STR_OPT_CONCURRENCY: {
             const int which = it.a;
             const char* prompt = which == STR_OPT_RECV ? "Download limit in KiB/s (0 = unlimited)" : which == STR_OPT_SEND ? "Upload limit in KiB/s (0 = unlimited)"
-                               : which == STR_OPT_CONCURRENCY ? "Concurrent scans (0 = automatic)" : "Minimum free space in percent";
+                               : "Concurrent scans (0 = automatic)";
             int cur = which == STR_OPT_RECV ? s.options.maxRecvKbps : which == STR_OPT_SEND ? s.options.maxSendKbps
-                    : which == STR_OPT_CONCURRENCY ? s.options.maxFolderConcurrency : s.options.minHomeDiskFreePct;
+                    : s.options.maxFolderConcurrency;
             stOpenText(prompt, std::to_string(cur), [this, which](const std::string& v) {
                 // strtol stops at its own limit, the daemon's numbers at 2^31.
                 const long typed = strtol(v.c_str(), nullptr, 10);
-                const int n = (int)std::min(std::max(typed, 0L), which == STR_OPT_MINFREE ? 100L : 1000000000L);
+                const int n = (int)std::min(std::max(typed, 0L), 1000000000L);
                 nanost::Options o = mStShown.options;
-                if (which == STR_OPT_MINFREE) {
-                    o.minHomeDiskFreePct = n;
-                    njson::Value space = stChange("value", njson::Value::makeNumber(n));
-                    space.set("unit") = stText("%");
-                    stCommitOption(o, "minHomeDiskFree", space);
-                } else {
-                    (which == STR_OPT_RECV ? o.maxRecvKbps : which == STR_OPT_SEND ? o.maxSendKbps : o.maxFolderConcurrency) = n;
-                    stCommitOption(o, which == STR_OPT_RECV ? "maxRecvKbps" : which == STR_OPT_SEND ? "maxSendKbps" : "maxFolderConcurrency", njson::Value::makeNumber(n));
-                }
+                (which == STR_OPT_RECV ? o.maxRecvKbps : which == STR_OPT_SEND ? o.maxSendKbps : o.maxFolderConcurrency) = n;
+                stCommitOption(o, which == STR_OPT_RECV ? "maxRecvKbps" : which == STR_OPT_SEND ? "maxSendKbps" : "maxFolderConcurrency", njson::Value::makeNumber(n));
                 stRefreshStackLevels();
             });
             return;

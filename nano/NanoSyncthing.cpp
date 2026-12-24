@@ -293,7 +293,7 @@ bool Client::fetchSnapshot(Snapshot& out, const std::function<bool()>& wanted) {
         op.limitBandwidthInLan   = o->getBool("limitBandwidthInLan");
         op.maxFolderConcurrency  = o->getInt("maxFolderConcurrency");
         op.urAccepted            = o->getInt("urAccepted") > 0;
-        if (const njson::Value* m = o->find("minHomeDiskFree"); m && m->isObject()) op.minHomeDiskFreePct = m->getInt("value", 1);
+        op.minHomeDiskFree       = freeSpaceText(o->find("minHomeDiskFree"));
     }
     if (const njson::Value* g = cfg.find("gui"); g && g->isObject()) {
         s.gui.address = g->getString("address"); s.gui.user = g->getString("user");
@@ -508,32 +508,6 @@ bool Client::fetchLog(std::vector<std::string>& lines, int maxLines, std::string
             lines.push_back(when + "  " + msg);
         }
     }
-    return true;
-}
-
-std::string Client::newFolderId() {
-    // Same shape as the web GUI's generated IDs: xxxxx-xxxxx from a lower-case alphanumeric alphabet.
-    static const char* alphabet = "abcdefghijkmnpqrstuvwxyz23456789";
-    unsigned seed = (unsigned)time(nullptr) ^ (unsigned)getpid();
-    std::string id;
-    for (int i = 0; i < 11; i++) {
-        if (i == 5) { id += '-'; continue; }
-        seed = seed * 1103515245u + 12345u;
-        id += alphabet[(seed >> 16) % 32];
-    }
-    return id;
-}
-
-bool Client::normaliseDeviceId(const std::string& in, std::string& out) {
-    std::string s;
-    for (char c : in) {
-        if (c == '-' || c == ' ' || c == '\n' || c == '\r') continue;
-        s += (char)toupper((unsigned char)c);
-    }
-    if (s.size() != 56) return false;
-    for (char c : s) if (!((c >= 'A' && c <= 'Z') || (c >= '2' && c <= '7'))) return false;
-    out.clear();
-    for (size_t i = 0; i < 56; i += 7) { if (i) out += '-'; out += s.substr(i, 7); }
     return true;
 }
 

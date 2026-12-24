@@ -2,14 +2,18 @@
 // Copyright (C) 2026 The Thimsy OS Project
 //
 // What the Syncthing screens and their client decide without the daemon or the menu: a new folder's
-// path, what is sent when one thing changed, which row stays highlighted when a list is built again.
+// path and ID, whether a typed device ID can be one, what is sent when one thing changed, which row
+// stays highlighted when a list is built again.
 // Header only and plain C++, for the unit tests.
 #pragma once
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 
 #include <algorithm>
 #include <cstddef>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -121,6 +125,48 @@ inline std::string freePath(const std::string& base, const std::vector<std::stri
     return path;
 }
 
+// A new folder's ID, in the web interface's form: xxxxx-xxxxx. Two devices join their folders by it, so
+// two folders with the same one would mix their files.
+inline std::string newFolderId() {
+    static const char alphabet[] = "abcdefghijkmnpqrstuvwxyz23456789";
+    std::random_device rnd;
+    std::string id;
+    for (int i = 0; i < 11; i++) id += i == 5 ? '-' : alphabet[rnd() % 32];
+    return id;
+}
+
+// The device ID the user typed, with or without dashes, in its usual form (8 groups of 7). False when it
+// is none. The last of every 14 characters checks the 13 before it (Luhn's rule, in base 32), so one
+// wrong character is told here: the daemon would refuse it only after the whole screen was filled in.
+inline bool normaliseDeviceId(const std::string& in, std::string& out) {
+    std::string s;
+    for (char c : in) {
+        if (c == '-' || c == ' ' || c == '\n' || c == '\r') continue;
+        s += c >= 'a' && c <= 'z' ? (char)(c - 'a' + 'A') : c;
+    }
+    if (s.size() != 56) return false;
+    int sum = 0;
+    for (size_t i = 0; i < s.size(); i++) {
+        const char c = s[i];
+        const int v = c >= 'A' && c <= 'Z' ? c - 'A' : c >= '2' && c <= '7' ? c - '2' + 26 : -1;
+        if (v < 0) return false;
+        const size_t at = i % 14;
+        if (at == 13) {
+            if ((sum + v) % 32 != 0) return false;
+            sum = 0;
+        } else {
+            const int add = at % 2 == 0 ? v : 2 * v;
+            sum += add / 32 + add % 32;
+        }
+    }
+    out.clear();
+    for (size_t i = 0; i < s.size(); i += 7) {
+        if (i > 0) out += '-';
+        out += s.substr(i, 7);
+    }
+    return true;
+}
+
 // What to change in the daemon's defaults for a new folder, so that the folders it accepts by itself
 // (Auto Accept Folders) go into root, Nano's own Syncthing folder. Its factory path is "~", its home,
 // which the player cannot reach. now: the path it has; usable: whether that is a place for folders at
@@ -185,6 +231,42 @@ inline njson::Value withVersioning(const njson::Value* stored, const std::string
     out.set("type") = njson::Value::makeString(type);
     out.set("params") = params;
     return out;
+}
+
+// The free space the daemon leaves on its own drive ("minHomeDiskFree"), as text: "1%", "0.5%", or an
+// amount, which only the web interface sets: "5 GB". "1%", the daemon's default, when there is none.
+inline std::string freeSpaceText(const njson::Value* stored) {
+    if (stored == nullptr || !stored->isObject()) return "1%";
+    const njson::Value* value = stored->find("value");
+    const std::string unit = stored->getString("unit");
+    char number[32];
+    snprintf(number, sizeof(number), "%.10g", value != nullptr ? value->asNumber() : 0.0);
+    return number + (unit == "%" ? unit : " " + (unit.empty() ? "B" : unit));
+}
+
+// The number of a percentage, to type over; "" for an amount.
+inline std::string freeSpacePercent(const std::string& text) {
+    return !text.empty() && text.back() == '%' ? text.substr(0, text.size() - 1) : std::string();
+}
+
+// What to send when `typed` was entered over the free space shown as `was`: an empty object when it was
+// left as it was or is no percentage, so 5 GB never becomes 5%, typed or only confirmed. The decimals may
+// follow a comma, and the % may be typed too.
+inline njson::Value freeSpaceChange(const std::string& was, const std::string& typed) {
+    njson::Value change = njson::Value::makeObject();
+    std::string number = typed;
+    std::replace(number.begin(), number.end(), ',', '.');
+    while (!number.empty() && number.back() == ' ') number.pop_back();
+    if (!number.empty() && number.back() == '%') number.pop_back();
+    while (!number.empty() && number.back() == ' ') number.pop_back();
+    if (number.empty() || number == freeSpacePercent(was)) return change;
+    if (number.find_first_not_of("0123456789.") != std::string::npos) return change;
+    char* end = nullptr;
+    const double percent = strtod(number.c_str(), &end);
+    if (*end != '\0') return change;   // "." or "1.2.3"
+    change.set("value") = njson::Value::makeNumber(std::min(percent, 100.0));
+    change.set("unit") = njson::Value::makeString("%");
+    return change;
 }
 
 // One edit of an ignore list that may have changed since it was shown: `was` at row `at` becomes `now`

@@ -4897,6 +4897,7 @@ private:
     nanost::Snapshot  mStShown;                 // what the open screens were built from
     nanost::FolderCfg mStFolderDraft;           // folder editor subject
     nanost::DeviceCfg mStDeviceDraft;           // device editor subject
+    std::string mStRefusedId;                   // a mistyped device ID, for Add Device to open with once
     bool mStFolderIsNew = false, mStDeviceIsNew = false;
     bool mStSaving = false;                     // a new folder or device is being saved
     bool mStShareFolderMode = true;             // ST_SHARE: devices for a folder (true) / folders for a device
