@@ -22,7 +22,7 @@
 # nano/build/unit-closure.txt; the flags from nano/Android.bp (cmake/androidbp_flags.cmake). No file
 # list is written here.
 #
-# Targets (C.2's table; a target whose sources are not in the tree yet is not defined, and says so):
+# Targets (C.2's table; a platform whose files are not in the tree is refused at configure):
 #   nano_compat          static   compat/src/*.cpp (B.2's shims) but the media back end's NDK files;
 #                                 links libthimsy and the image libraries whose headers exist (the
 #                                 probe imagedecoder.cpp makes), and FFmpeg's for HEIF with
@@ -233,6 +233,12 @@ function(nano_wrap target)
     foreach(_s IN LISTS ARGN)
         target_link_options(${target} PRIVATE "LINKER:--wrap=${_s}")
     endforeach()
+endfunction()
+# For the small programs: the archives they take a few files from name every library Nano uses (Mesa,
+# FFmpeg, libcurl). Buildroot's linker makes a program load each library on its link line, used or not
+# (Ubuntu's does not, so GitHub's build never showed it); with this only those its own code calls.
+function(nano_link_only_used target)
+    target_link_options(${target} PRIVATE "LINKER:--as-needed")
 endfunction()
 
 # --- libthimsy -------------------------------------------------------------------------------------
@@ -479,8 +485,9 @@ if(NANO_BUILD_LINUX)
     install(TARGETS thimsy-nano RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
     # thimsy-rescue (RESCUE, CU-W40-D13-1): the CPU Quick Menu, [rescue] (nano-rescue's shared core)
-    # over the platform's rescue/ files. Its code calls no EGL, GLES or GBM, so a GPU the game
-    # wedged cannot stop it; the archives give it only the objects it reaches.
+    # over the platform's rescue/ files. It loads no EGL, GLES or GBM, so a GPU the game wedged
+    # cannot stop it, and its mlockall does not hold Mesa and FFmpeg in memory beside every game:
+    # nano_link_only_used, and no_gpu_libs.cmake stops the build when the program needs one again.
     if(NOT NANO_LINUX_RESCUE_MAIN IN_LIST NANO_SRC_linux)
         message(FATAL_ERROR "nano: sources.txt's [linux] lacks ${NANO_LINUX_RESCUE_MAIN} (W40-D13a)")
     endif()
@@ -491,6 +498,15 @@ if(NANO_BUILD_LINUX)
     add_executable(thimsy-rescue "${NANO_DIR}/${NANO_LINUX_RESCUE_MAIN}")
     target_link_libraries(thimsy-rescue PRIVATE nano_rescue nano_flags)
     nano_link_group(thimsy-rescue nano_platform_linux nano_core)
+    nano_wrap(thimsy-rescue ${NANO_SHELL_WRAPS})
+    nano_link_only_used(thimsy-rescue)
+    if(NOT CMAKE_OBJDUMP)
+        message(FATAL_ERROR "nano: thimsy-rescue's check needs objdump (CMAKE_OBJDUMP is not set)")
+    endif()
+    add_custom_command(TARGET thimsy-rescue POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" "-DOBJDUMP=${CMAKE_OBJDUMP}" "-DPROGRAM=$<TARGET_FILE:thimsy-rescue>"
+                -P "${NANO_DIR}/cmake/no_gpu_libs.cmake"
+        VERBATIM)
     install(TARGETS thimsy-rescue RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
     # thimsy-pad-shell (PADD-ACTIONS, CU-W40-D5-10): Run Shell Command's program, which thimsy-session
@@ -505,6 +521,7 @@ if(NANO_BUILD_LINUX)
     target_include_directories(thimsy-pad-shell PRIVATE "${NANO_DIR}/platform/linux")
     target_link_libraries(thimsy-pad-shell PRIVATE nano_compat nano_shellgate nano_flags)
     nano_wrap(thimsy-pad-shell ${NANO_SHELL_WRAPS})
+    nano_link_only_used(thimsy-pad-shell)
     install(TARGETS thimsy-pad-shell RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
@@ -563,6 +580,7 @@ if(NANO_BUILD_SCRAPE)
     target_link_libraries(thimsy-nano-scrape PRIVATE nano_compat nano_shellgate nano::curl nano::ssl
                                                      nano::crypto nano::zlib nano_scrape_flags)
     nano_wrap(thimsy-nano-scrape ${NANO_SHELL_WRAPS})
+    nano_link_only_used(thimsy-nano-scrape)
     install(TARGETS thimsy-nano-scrape RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
@@ -740,7 +758,7 @@ endif()
 # --- summary ---------------------------------------------------------------------------------------
 set(_built "nano_compat nano_stubs")
 foreach(_t nano_core nano_platform_linux nano_shellgate nano_platform_host nano_glstub thimsy-nano
-           thimsy-rescue thimsy-nano-scrape nano-headless nano_unit_tests)
+           thimsy-rescue thimsy-pad-shell thimsy-nano-scrape nano-headless nano_unit_tests)
     if(TARGET ${_t})
         string(APPEND _built " ${_t}")
     endif()

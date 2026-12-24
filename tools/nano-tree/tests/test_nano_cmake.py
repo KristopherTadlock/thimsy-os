@@ -810,6 +810,36 @@ class LinuxPlatform(Base):
                                     "nano_stubs", "nano_compat"])
         self.assertIn('add_executable(thimsy-nano "${_linux_stubs}")', self.text)
 
+    def test_the_small_programs_load_only_what_they_use(self):
+        # Their link lines name Mesa, FFmpeg and the rest through the archives. Buildroot's linker keeps
+        # every library named unless it is told not to, which only an image build would show.
+        self.assertIn('target_link_options(${target} PRIVATE "LINKER:--as-needed")', self.text)
+        self.assertEqual(sorted(c.args[0] for c in self.cmds if c.name == "nano_link_only_used"),
+                         ["thimsy-nano-scrape", "thimsy-pad-shell", "thimsy-rescue"])
+
+    def test_the_build_stops_when_the_cpu_quick_menu_loads_a_gpu_library(self):
+        check = [c.args for c in self.cmds if c.name == "add_custom_command" and c.args[:2] == ["TARGET", "thimsy-rescue"]]
+        self.assertEqual(len(check), 1)
+        self.assertEqual(check[0][2], "POST_BUILD")
+        self.assertIn("-DPROGRAM=$<TARGET_FILE:thimsy-rescue>", check[0])
+        self.assertIn("${NANO_DIR}/cmake/no_gpu_libs.cmake", check[0])
+        ifs = [c.args for c in cmake_commands(_read(os.path.join(CMAKE_DIR, "no_gpu_libs.cmake"))) if c.name == "if"]
+        refused = [a for a in ifs if a[:2] == ["_out", "MATCHES"]]
+        self.assertEqual(len(refused), 1)
+        rx = cmake_regex(refused[0][2])
+
+        def listing(*libs):   # as objdump -p prints them
+            return "\nDynamic Section:\n" + "".join("  NEEDED               %s\n" % n for n in libs) + \
+                   "  INIT                 0x0000000000004000\n"
+        own = ("libfreetype.so.6", "libstdc++.so.6", "libm.so.6", "libgcc_s.so.1", "libc.so.6",
+               "ld-linux-aarch64.so.1")
+        self.assertIsNone(rx.search(listing(*own)))
+        for bad in ("libEGL.so.1", "libGLESv2.so.2", "libgbm.so.1", "libdrm.so.2", "libavcodec.so.63",
+                    "libswscale.so.10"):
+            m = rx.search(listing(*own, bad))
+            self.assertIsNotNone(m, bad)
+            self.assertEqual(m.group(1), bad)
+
 
 class Flags(Base):
     def test_bp_reader_matches_androidbp_py_for_every_list_read(self):
@@ -877,6 +907,7 @@ class Flags(Base):
         self.assertEqual(wraps, {"thimsy-nano": ["${NANO_LINUX_WRAPS}"],
                                  "nano-headless": ["${NANO_HEADLESS_WRAPS}"],
                                  "thimsy-nano-scrape": ["${NANO_SHELL_WRAPS}"],
+                                 "thimsy-rescue": ["${NANO_SHELL_WRAPS}"],
                                  "thimsy-pad-shell": ["${NANO_SHELL_WRAPS}"]})
         self.assertIn('"LINKER:--wrap=${_s}"', self.text)
 
