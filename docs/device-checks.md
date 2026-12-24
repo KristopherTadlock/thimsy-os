@@ -143,6 +143,9 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **File Transfer and links on an ext4 card (R-177).** A card with a link to a folder on another drive, opened from a PC: the
+  link leads nowhere, a folder that holds such a link can be deleted without touching the other drive, and normal folders
+  still copy both ways. The PC sleeps and wakes with the cable in: a card put in afterwards still appears on it.
 - [ ] **Wireless Debugging over a sleep (R-175).** Allowed at home: sleep and wake; the switch stays on and SSH works again
   without a question. Wake it and sleep it again within about 10 s, four times: still on. Wi-Fi off: SSH over Wi-Fi is
   refused within 5 s, and the switch is off after about 30 s.
