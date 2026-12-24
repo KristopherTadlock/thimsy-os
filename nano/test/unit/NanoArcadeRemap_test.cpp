@@ -173,6 +173,12 @@ TEST(ArcadeRemap, Wanted) {
     // Arcade Layout: Fight pad is Modern for any game; Core default writes nothing.
     w = wantedRemap(facts("fbneo", "sf2"), NeoLayout::kMini, Choice::kFightPad, false);
     EXPECT_NE(std::string::npos, w.text.find("\"517\""));
+    // For a Neo Geo PCB set too, where that device moves nothing: the same buttons by keys beside it.
+    w = wantedRemap(facts("fbneo", "ms5pcb"), NeoLayout::kClassic, Choice::kFightPad, false);
+    EXPECT_EQ((Settings{{"input_libretro_device_p1", "517"}, {"input_player1_btn_b", "8"}, {"input_player1_btn_y", "0"},
+                        {"input_player1_btn_a", "9"}, {"input_player1_btn_x", "1"}}),
+              w.values);
+    EXPECT_TRUE(setsOnly(w.values, w.text, {}));
     EXPECT_FALSE(wantedRemap(facts("fbneo", "kof98"), NeoLayout::kMini, Choice::kCoreDefault, false).write);
     // libretro MAME, profiles on: layout B evened out to mini, the Neo Geo profile left as it is; with
     // Classic every Neo Geo game remapped; with profiles off (the player's choice) nothing.
@@ -192,6 +198,11 @@ TEST(ArcadeRemap, Wanted) {
     w = wantedRemap(facts("mame2003_plus", "sf2"), NeoLayout::kMini, Choice::kAuto, false);
     EXPECT_NE(std::string::npos, w.text.find("input_libretro_device_p1 = \"769\""));
     EXPECT_EQ((Settings{{"input_libretro_device_p1", "769"}}), w.values);
+    GameFacts six;   // six buttons named punches and kicks, and no profile in MAME's table
+    six.found = six.punchKick = true;
+    six.core = "mame2003_plus";
+    six.buttons = 6;
+    EXPECT_EQ((Settings{{"input_libretro_device_p1", "769"}}), wantedRemap(six, NeoLayout::kMini, Choice::kAuto, false).values);
     w = wantedRemap(facts("mame2003_plus", "kof98"), NeoLayout::kMini, Choice::kAuto, false);
     EXPECT_EQ(4u, w.keys.size());
     EXPECT_EQ(4u, w.values.size());
@@ -594,10 +605,11 @@ TEST(ArcadeRemap, PlayersDeviceTypeWins) {
     Folder f;
     put(f.t / "retroarch.cfg", slurp(f.t / "retroarch.cfg") + "input_libretro_device_p1 = \"1\"\n");
     EXPECT_EQ(Ran::kWrote, beforeLaunch(f.launch("fbneo", kKof)));
-    // Button keys are not a device type: the Neo Geo PCB-style button remap of MAME 2003-Plus is
-    // written whatever device the player set.
-    put(f.t / "retroarch.cfg", slurp(f.t / "retroarch.cfg") + "input_libretro_device_p1 = \"5\"\n");
-    EXPECT_EQ(Ran::kWrote, beforeLaunch(f.launch("mame2003_plus", "/storage/emulated/0/ROMs/arcade/kof98.zip")));
+    // A device type the core does not have (5, from another core's settings): RetroArch gives it the
+    // RetroPad, which the button keys are made for.
+    Folder g;
+    put(g.t / "retroarch.cfg", slurp(g.t / "retroarch.cfg") + "input_libretro_device_p1 = \"5\"\n");
+    EXPECT_EQ(Ran::kWrote, beforeLaunch(g.launch("mame2003_plus", "/storage/emulated/0/ROMs/arcade/kof98.zip")));
 }
 
 // From the in-game overlay over a RetroArch game the writer runs once that game is closed
@@ -631,5 +643,136 @@ TEST(ArcadeRemap, GlobalCoreOptionsFile) {
         put(f.t / "retroarch.cfg", cfg);
         put(f.t / c.file, on);
         EXPECT_EQ(c.want, beforeLaunch(f.launch("mamearcade", samRom))) << c.file;
+    }
+}
+
+// A game in a folder of its own name (kof98/kof98.zip): its game remap and its folder's are one file, so
+// Thimsy's own is not the player's folder remap. It stays at every launch, and a file the player saved
+// there stays theirs.
+TEST(ArcadeRemap, GameInAFolderOfItsOwnName) {
+    const std::string rom = "/storage/emulated/0/ROMs/neogeo/kof98/kof98.zip";
+    Folder f;
+    const std::string game = f.remaps("FinalBurn Neo") + "/kof98.rmp";
+    std::string why;
+    EXPECT_EQ(Ran::kWrote, beforeLaunch(f.launch("fbneo", rom), &why)) << why;
+    const std::string resaved = raResave({{"input_libretro_device_p1", "517"}});
+    put(game, resaved);   // RetroArch closed
+    for (int start = 2; start <= 4; start++) {
+        EXPECT_EQ(Ran::kKept, beforeLaunch(f.launch("fbneo", rom), &why)) << start << ": " << why;
+        EXPECT_EQ(resaved, slurp(game)) << start;
+    }
+    // A card takes KOF98 and kof98 for one name: one file under both (here a second link to it).
+    ASSERT_EQ(0, link(game.c_str(), (f.remaps("FinalBurn Neo") + "/KOF98.rmp").c_str()));
+    EXPECT_EQ(Ran::kKept, beforeLaunch(f.launch("fbneo", "/storage/1234-ABCD/ROMs/KOF98/kof98.zip"), &why)) << why;
+    // The player's own.
+    const std::string theirs = "input_libretro_device_p1 = \"261\"\n";
+    put(game, theirs);
+    EXPECT_EQ(Ran::kNothing, beforeLaunch(f.launch("fbneo", rom), &why)) << why;
+    EXPECT_EQ(theirs, slurp(game));
+}
+
+// Another game in that folder (a clone beside its parent): Thimsy's file for the game the folder is named
+// after is not the player's folder remap either. Once the player changed it, it is.
+TEST(ArcadeRemap, ThimsysFileOfTheFoldersGameIsNotThePlayers) {
+    Folder f;
+    const std::string dir = "/storage/emulated/0/ROMs/kof98/";
+    const std::string parent = f.remaps("FinalBurn Neo") + "/kof98.rmp", other = f.remaps("FinalBurn Neo") + "/mslug.rmp";
+    std::string why;
+    ASSERT_EQ(Ran::kWrote, beforeLaunch(f.launch("fbneo", dir + "kof98.zip"), &why)) << why;
+    EXPECT_EQ(Ran::kWrote, beforeLaunch(f.launch("fbneo", dir + "mslug.zip"), &why)) << why;
+    EXPECT_EQ(Ran::kKept, beforeLaunch(f.launch("fbneo", dir + "mslug.zip"), &why)) << why;
+    const std::string theirs = "input_libretro_device_p1 = \"261\"\n";
+    put(parent, theirs);
+    EXPECT_EQ(Ran::kDeleted, beforeLaunch(f.launch("fbneo", dir + "mslug.zip"), &why)) << why;
+    EXPECT_FALSE(exists(other));
+    EXPECT_EQ(theirs, slurp(parent));
+}
+
+// Button keys are made for the plain RetroPad. With a device type of the player's that has the game's
+// buttons elsewhere they would mix them up: Thimsy's file goes. Where that type leaves them (Modern for a
+// Neo Geo PCB set) they are right.
+TEST(ArcadeRemap, PlayersDeviceTypeAndButtonKeys) {
+    const std::string kof = "/storage/emulated/0/ROMs/arcade/kof98.zip";
+    for (const char* type : {"257", "513", "769"}) {
+        Folder f;
+        const std::string game = f.remaps("MAME 2003-Plus") + "/kof98.rmp";
+        ASSERT_EQ(Ran::kWrote, beforeLaunch(f.launch("mame2003_plus", kof))) << type;
+        put(f.cfgDir() + "/MAME 2003-Plus/MAME 2003-Plus.cfg", std::string("input_libretro_device_p1 = \"") + type + "\"\n");
+        std::string why;
+        EXPECT_EQ(Ran::kDeleted, beforeLaunch(f.launch("mame2003_plus", kof), &why)) << why;
+        EXPECT_NE(std::string::npos, why.find(std::string("the player's device type ") + type)) << why;
+        EXPECT_FALSE(exists(game)) << type;
+    }
+    const struct { const char* type; Ran want; } kPcb[] = {{"517", Ran::kWrote}, {"261", Ran::kNothing}};
+    for (const auto& c : kPcb) {
+        Folder f;
+        put(f.cfgDir() + "/FinalBurn Neo/FinalBurn Neo.cfg", std::string("input_libretro_device_p1 = \"") + c.type + "\"\n");
+        EXPECT_EQ(c.want, beforeLaunch(f.launch("fbneo", "/storage/emulated/0/ROMs/neogeo/ms5pcb.zip"))) << c.type;
+    }
+}
+
+// retroarch.cfg edited by hand, read as RetroArch reads it: a remark after a value, no quotes, blanks
+// before the key, 0 for false, and the first of two lines with one key.
+TEST(ArcadeRemap, HandEditedRetroArchConfig) {
+    const struct { const char* lines; Ran want; } kCases[] = {
+        {"auto_remaps_enable = \"false\"   # mine\n", Ran::kRemapsOff},
+        {"  auto_remaps_enable=false\r\n", Ran::kRemapsOff},
+        {"auto_remaps_enable = \"0\"\n", Ran::kRemapsOff},
+        {"auto_remaps_enable = \"false\"\nauto_remaps_enable = \"true\"\n", Ran::kRemapsOff},
+        {"auto_remaps_enable = \"true\"\nauto_remaps_enable = \"false\"\n", Ran::kWrote},
+        {"# auto_remaps_enable = \"false\"\n", Ran::kWrote}};
+    for (const auto& c : kCases) {
+        Folder f;
+        put(f.t / "retroarch.cfg", std::string(c.lines) + "rgui_config_directory = \"" + f.cfgDir() + "\"\n");
+        EXPECT_EQ(c.want, beforeLaunch(f.launch("fbneo", kKof))) << c.lines;
+    }
+}
+
+// A remap file with a line neither Thimsy nor RetroArch writes is the player's, also where RetroArch would
+// take the same settings from it.
+TEST(ArcadeRemap, AHandEditedRemapIsThePlayers) {
+    const Settings values = {{"input_libretro_device_p1", "517"}};
+    const std::string ours = "input_libretro_device_p1 = \"517\"\n";
+    EXPECT_TRUE(setsOnly(values, ours, {}));
+    EXPECT_FALSE(setsOnly(values, "input_libretro_device_p1 = \"261\"\n" + ours, {}));
+    EXPECT_FALSE(setsOnly(values, ours + "input_libretro_device_p1 = \"261\"\n", {}));
+    EXPECT_FALSE(setsOnly(values, "input_libretro_device_p1 = \"517\" # Modern, I like it\n", {}));
+    EXPECT_FALSE(setsOnly(values, ours + "#include \"mine.rmp\"\n", {}));
+}
+
+// A settings file that is there but cannot be read (here a link, which no reader of Nano's follows) may
+// turn remaps off or set the player's device type: nothing is written on a guess.
+TEST(ArcadeRemap, UnreadSettingsWriteNothing) {
+    for (const char* file : {"retroarch.cfg", "config/FinalBurn Neo/FinalBurn Neo.cfg"}) {
+        Folder f;
+        mkdir((f.t / "config/FinalBurn Neo").c_str(), 0755);
+        put(f.t / "real.cfg", std::string(file) == "retroarch.cfg" ? slurp(f.t / "retroarch.cfg") : std::string());
+        unlink((f.t / file).c_str());
+        ASSERT_EQ(0, symlink((f.t / "real.cfg").c_str(), (f.t / file).c_str())) << file;
+        std::string why;
+        EXPECT_EQ(Ran::kFailed, beforeLaunch(f.launch("fbneo", kKof), &why)) << file;
+        EXPECT_NE(std::string::npos, why.find("could not read ")) << why;
+        EXPECT_FALSE(exists(f.remaps("FinalBurn Neo"))) << file;
+    }
+}
+
+// Folders RetroArch's config leaves at "default", or no config yet (RetroArch never ran): the platform's
+// config folder and the remaps folder in it. Neo Geo Layout as the setting stores it.
+TEST(ArcadeRemap, DefaultFolders) {
+    for (const bool there : {true, false}) {
+        Folder f;
+        if (there)
+            put(f.t / "retroarch.cfg", "rgui_config_directory = \"default\"\ninput_remapping_directory = \"default\"\n");
+        else
+            unlink((f.t / "retroarch.cfg").c_str());
+        Launch l = f.launch("fbneo", kKof);
+        l.raConfig.clear();
+        l.defaultCfg = f.t / "retroarch.cfg";
+        l.neo = neoLayoutFrom("mini");
+        std::string why;
+        EXPECT_EQ(Ran::kWrote, beforeLaunch(l, &why)) << there << ": " << why;
+        EXPECT_TRUE(exists(f.remaps("FinalBurn Neo") + "/kof98.rmp")) << there;
+        l.neo = neoLayoutFrom("classic");
+        EXPECT_EQ(Ran::kDeleted, beforeLaunch(l, &why)) << there << ": " << why;
     }
 }

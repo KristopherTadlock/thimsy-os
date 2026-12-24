@@ -1998,7 +1998,8 @@ then the hotkeys (the universal chords and the emulator's own).
   or core remap, never touches a file you changed, and writes nothing while
   RetroArch runs. A device type you set yourself (in RetroArch's settings or
   a core, folder or game override) wins over Thimsy's FinalBurn Neo and MAME
-  2003-Plus device types; Fight pad, which you pick in Nano, is still written.
+  2003-Plus device types, and over its button remaps where that type has the
+  buttons in other places; Fight pad, which you pick in Nano, is still written.
   RetroArch saves the remap in use again whenever a game closes; that copy,
   with nothing of yours changed, is still Thimsy's, also after Move Emulator
   Files takes RetroArch's folder to the microSD card and back. The map says "Thimsy's

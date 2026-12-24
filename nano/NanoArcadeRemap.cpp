@@ -121,31 +121,43 @@ bool readSmall(const std::string& path, std::string* out, size_t max = kMaxSmall
 
 using Cfg = std::map<std::string, std::string>;
 
-// RetroArch's key = "value" lines (the last of a key wins).
-Cfg parseCfg(const std::string& text) {
-    Cfg c;
-    size_t pos = 0;
-    while (pos < text.size()) {
+// Each line of a RetroArch file that sets something, as RetroArch reads it (nanora::cfgLine): its key, its
+// value, and what follows the value, which RetroArch ignores.
+void eachSetting(const std::string& text,
+                 const std::function<void(const std::string& key, const std::string& value, const std::string& rest)>& fn) {
+    for (size_t pos = 0; pos < text.size();) {
         size_t eol = text.find('\n', pos);
         if (eol == std::string::npos) eol = text.size();
         std::string l = text.substr(pos, eol - pos);
         pos = eol + 1;
         while (!l.empty() && (l.back() == '\r' || l.back() == ' ' || l.back() == '\t')) l.pop_back();
-        const size_t eq = l.find('=');
-        if (eq == std::string::npos || l.empty() || l[0] == '#') continue;
-        std::string k = l.substr(0, eq), v = l.substr(eq + 1);
-        while (!k.empty() && isspace((unsigned char)k.back())) k.pop_back();
-        while (!k.empty() && isspace((unsigned char)k.front())) k.erase(0, 1);
-        while (!v.empty() && isspace((unsigned char)v.front())) v.erase(0, 1);
-        if (v.size() >= 2 && v.front() == '"' && v.back() == '"') v = v.substr(1, v.size() - 2);
-        if (!k.empty()) c[k] = v;
+        nanora::CfgLine c;
+        if (!nanora::cfgLine(l, &c)) continue;
+        const size_t rest = c.quoted && c.end < l.size() ? c.end + 1 : c.end;
+        fn(c.key, l.substr(c.begin, c.end - c.begin), l.substr(rest));
     }
+}
+
+// A RetroArch file's settings: of two lines with one key RetroArch keeps the first.
+Cfg parseCfg(const std::string& text) {
+    Cfg c;
+    eachSetting(text, [&c](const std::string& key, const std::string& v, const std::string&) {
+        if (!key.empty()) c.emplace(key, v);
+    });
     return c;
 }
 
 std::string value(const Cfg& c, const std::string& k, const std::string& def = std::string()) {
     auto it = c.find(k);
     return it == c.end() ? def : it->second;
+}
+
+// A setting that is on or off, as RetroArch reads it: "true" or "1", "false" or "0", else its default.
+bool isOn(const Cfg& c, const std::string& k, bool def) {
+    const std::string v = value(c, k);
+    if (v == "true" || v == "1") return true;
+    if (v == "false" || v == "0") return false;
+    return def;
 }
 
 std::string dirOf(const std::string& p) {
@@ -304,9 +316,9 @@ Wanted wantedRemap(const GameFacts& g, NeoLayout neo, Choice choice, bool mamePr
     auto buttons = [&](const std::map<int, std::string>& target, const char* why) {
         const std::map<int, int> m = buttonRemap(g.coreIds, target);
         if (m.empty()) return;
+        if (!w.write) w.text = head;   // else beside the device type
         w.write = true;
         w.why = why;
-        w.text = head;
         for (const auto& kv : m) {
             const std::string key = std::string("input_player1_btn_") + kPadNames[kv.first];
             w.keys.push_back(key);
@@ -318,7 +330,11 @@ Wanted wantedRemap(const GameFacts& g, NeoLayout neo, Choice choice, bool mamePr
     static const std::map<int, std::string> kClassic = {{1, "b"}, {2, "a"}, {3, "y"}, {4, "x"}};   // A S, B E, C W, D N
     const bool neoGame = g.cls == "neogeo";
     if (g.core == "fbneo") {
-        if (choice == Choice::kFightPad) device("517", "Fight pad: FinalBurn Neo's Modern device");
+        if (choice == Choice::kFightPad) {
+            device("517", "Fight pad: FinalBurn Neo's Modern device");
+            // The Neo Geo PCB sets, where that device moves nothing: its layout by button keys.
+            if (neoGame && g.modernIsClassic) buttons(kMini, "Fight pad: FinalBurn Neo's Modern layout for a Neo Geo PCB");
+        }
         // The Neo Geo PCB sets: Modern is Classic for them, so the mini layout takes button keys.
         else if (neoGame && neo == NeoLayout::kMini && g.modernIsClassic) buttons(kMini, "Neo Geo PCB: the NEOGEO mini layout");
         else if (neoGame && neo == NeoLayout::kMini) device("517", "Neo Geo: the NEOGEO mini layout (Modern device)");
@@ -399,17 +415,22 @@ bool raSaveValue(const std::string& key, const Settings& inForce, std::string* v
 
 bool setsOnly(const Settings& values, const std::string& text, const Settings& inForce) {
     if (values.empty()) return false;
-    const Cfg c = parseCfg(text);
-    for (const auto& kv : values) {
-        auto it = c.find(kv.first);
-        if (it == c.end() || it->second != kv.second) return false;
-    }
-    for (const auto& kv : c) {
-        if (values.count(kv.first)) continue;
-        std::string v;
-        if (!raSaveValue(kv.first, inForce, &v) || kv.second != v) return false;
-    }
-    return true;
+    // Every line counts, also one RetroArch passes over (a second line of a key, a remark after a value):
+    // neither Thimsy nor RetroArch writes such a line, so the player did.
+    std::set<std::string> seen;
+    bool only = true;
+    eachSetting(text, [&](const std::string& key, const std::string& v, const std::string& rest) {
+        std::string want;
+        auto it = values.find(key);
+        if (it != values.end()) {
+            want = it->second;
+            seen.insert(key);
+        } else if (!raSaveValue(key, inForce, &want)) {
+            only = false;
+        }
+        if (v != want || !rest.empty()) only = false;
+    });
+    return only && seen.size() == values.size();
 }
 
 std::string remapRecordKey(const std::string& file) {
@@ -437,16 +458,28 @@ bool mameProfilesOn(const Cfg& cfg, const std::string& cfgPath, const std::strin
                     const std::function<std::string(const std::string&)>& raw) {
     std::string text;
     const std::string base = cfgDir + "/MAME/";
-    const bool perGame = value(cfg, "game_specific_options", "true") == "true";
+    const bool perGame = isOn(cfg, "game_specific_options", true);
     bool got = (perGame && safeName(stem) && readSmall(raw(base + stem + ".opt"), &text, kMaxRaSettings)) ||
                (perGame && safeName(contentDir) && readSmall(raw(base + contentDir + ".opt"), &text, kMaxRaSettings));
-    if (!got && value(cfg, "global_core_options", "false") != "true")
+    if (!got && !isOn(cfg, "global_core_options", false))
         got = readSmall(raw(base + "MAME.opt"), &text, kMaxRaSettings);
     if (!got) {
         const std::string global = value(cfg, "core_options_path");
         got = readSmall(raw(global.empty() ? dirOf(cfgPath) + "/retroarch-core-options.cfg" : global), &text, kMaxRaSettings);
     }
     return got && value(parseCfg(text), "mame_buttons_profiles") == "enabled";
+}
+
+// Whether the core reads the game's buttons elsewhere with the device type `device` than with RetroArch's
+// plain RetroPad, which Thimsy's button keys are made for. A type the core does not have is the RetroPad.
+bool deviceMovesButtons(const Launch& l, const std::string& device) {
+    arc::ArcadeHeader h;
+    arc::ArcadeGame game;
+    if (arc::lookupArcadeGame(l.arcadeDir + "/" + arc::tableFor(l.core), arc::arcadeKey(l.romPath), &game, &h) !=
+        arc::Lookup::kFound)
+        return false;
+    const arc::ArcadeLayout theirs = arc::layoutFor(game, h, l.core, atoi(device.c_str()), false);
+    return theirs.ok && theirs.joy != arc::layoutFor(game, h, l.core, 1, false).joy;
 }
 
 }  // namespace
@@ -460,11 +493,22 @@ Ran beforeLaunch(const Launch& l, std::string* why) {
         return Ran::kRetroArchRuns;
     }
     auto raw = [&](const std::string& p) { return l.raw ? l.raw(p) : p; };
-    std::string cfgText;
+    struct stat st;
+    // A settings file that is there but cannot be read (a failing card, a link) may turn remaps off or set
+    // a device type: nothing is written on a guess.
+    std::string unread;
+    auto settingsIn = [&](const std::string& path) {
+        std::string text;
+        if (!readSmall(raw(path), &text, kMaxRaSettings) && lstat(raw(path).c_str(), &st) == 0) unread = path;
+        return parseCfg(text);
+    };
     const std::string cfgPath = l.raConfig.empty() ? l.defaultCfg : l.raConfig;
-    readSmall(raw(cfgPath), &cfgText, kMaxRaSettings);
-    const Cfg cfg = parseCfg(cfgText);
-    if (value(cfg, "auto_remaps_enable", "true") == "false") {
+    const Cfg cfg = settingsIn(cfgPath);
+    if (!unread.empty()) {
+        say("could not read " + unread);
+        return Ran::kFailed;
+    }
+    if (!isOn(cfg, "auto_remaps_enable", true)) {
         say("RetroArch's remap files are off");
         return Ran::kRemapsOff;
     }
@@ -481,36 +525,50 @@ Ran beforeLaunch(const Launch& l, std::string* why) {
     // The settings in force for the game as RetroArch layers them (its core, content folder and game
     // overrides over retroarch.cfg): what its save on exit puts in the remap file (raSaveValue).
     Settings inForce = cfg;
-    if (value(cfg, "auto_overrides_enable", "true") == "true") {
-        for (const std::string& n : {lib, contentDir, stem}) {
-            std::string text;
-            if (safeName(n) && readSmall(raw(cfgDir + "/" + lib + "/" + n + ".cfg"), &text, kMaxRaSettings))
-                for (const auto& kv : parseCfg(text)) inForce[kv.first] = kv.second;
-        }
+    if (isOn(cfg, "auto_overrides_enable", true)) {
+        for (const std::string& n : {lib, contentDir, stem})
+            if (safeName(n))
+                for (const auto& kv : settingsIn(cfgDir + "/" + lib + "/" + n + ".cfg")) inForce[kv.first] = kv.second;
+    }
+    if (!unread.empty()) {
+        say("could not read " + unread);
+        return Ran::kFailed;
     }
     const bool profiles = l.core == "mamearcade" && mameProfilesOn(cfg, cfgPath, cfgDir, stem, contentDir, raw);
     Wanted w = wantedRemap(gameFacts(l.arcadeDir, l.core, l.romPath), l.neo, l.choice, profiles);
     // An Auto device type gives way to one the player set (retroarch.cfg, a core, folder or game
     // override): RetroArch applies the game remap after the overrides, so Thimsy's would replace it.
+    // So do button keys when that device type has the buttons elsewhere: the keys would mix them up.
     // Fight pad is the player's choice in Nano: written.
     std::string theirDevice;
-    if (w.write && l.choice != Choice::kFightPad && w.values.count("input_libretro_device_p1")) {
-        auto it = inForce.find("input_libretro_device_p1");
-        if (it != inForce.end() && !it->second.empty() && it->second != "1") {
-            theirDevice = it->second;
+    if (w.write && l.choice != Choice::kFightPad) {
+        const std::string set = value(inForce, "input_libretro_device_p1");
+        if (!set.empty() && set != "1" && (w.values.count("input_libretro_device_p1") || deviceMovesButtons(l, set))) {
+            theirDevice = set;
             w = Wanted();
         }
     }
     const std::string key = remapRecordKey(game);
     Existing ex;
-    struct stat st;
     ex.game = lstat(raw(game).c_str(), &st) == 0;
     if (ex.game && S_ISREG(st.st_mode) && readSmall(raw(game), &ex.gameText, 256u << 10)) {
         ex.gameOwned = ownsRemap(l.sidecar, game, ex.gameText, inForce);
         ex.gameAsWanted = ex.gameOwned && w.write && setsOnly(w.values, ex.gameText, inForce);
     }
-    ex.folder = safeName(contentDir) && lstat(raw(folder + "/" + contentDir + ".rmp").c_str(), &st) == 0;
-    ex.core = lstat(raw(folder + "/" + lib + ".rmp").c_str(), &st) == 0;
+    // The player's folder and core remap. Not theirs: the game file itself, which a game in a folder of its
+    // own name has for its folder's too (kof98/kof98.zip; in any letter case on a card, so by the file and
+    // not the name), and the file Thimsy wrote for the game the folder is named after.
+    const dev_t gameDev = ex.game ? st.st_dev : 0;
+    const ino_t gameIno = ex.game ? st.st_ino : 0;
+    auto players = [&](const std::string& path) {
+        struct stat s;
+        if (lstat(raw(path).c_str(), &s) != 0) return false;
+        if (ex.game && s.st_dev == gameDev && s.st_ino == gameIno) return false;
+        std::string text;
+        return !readSmall(raw(path), &text, 256u << 10) || !ownsRemap(l.sidecar, path, text, inForce);
+    };
+    ex.folder = safeName(contentDir) && players(folder + "/" + contentDir + ".rmp");
+    ex.core = players(folder + "/" + lib + ".rmp");
     switch (planRemap(ex, w)) {
         case Act::kNone:
             if (ex.game && !ex.gameOwned) say("the player's game remap " + game);
