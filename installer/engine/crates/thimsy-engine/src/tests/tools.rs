@@ -235,7 +235,11 @@ fn flashing_tools_never_come_from_path() {
             "{tool} must only be the bundled one"
         );
     }
-    assert!(tools::search_dirs("fastboot", Some(path)).contains(&on_path));
+    // The installer's own folders come first.
+    assert_eq!(
+        tools::search_dirs("fastboot", Some(path)).last(),
+        Some(&on_path)
+    );
 }
 
 #[test]
@@ -669,6 +673,12 @@ fn ticks_wait_until_the_tools_lines_are_handled() {
 /// Set to have [`pretend_tool`] play the tool.
 const PRETEND: &str = "THIMSY_PRETEND_TOOL";
 
+/// The local port the "waits" tool connects to, so that a test sees it end.
+const PRETEND_PORT: &str = "THIMSY_PRETEND_PORT";
+
+/// Has this test program run only [`pretend_tool`].
+const PRETEND_ARGS: [&str; 3] = ["--exact", "tests::tools::pretend_tool", "--nocapture"];
+
 /// Not a test itself: the tool of the tests below, which run this test
 /// program again. The scripts above only run on Unix; this runs on Windows
 /// too, where most people install from and a tool is started suspended, in
@@ -680,6 +690,17 @@ fn pretend_tool() {
     let Ok(what) = std::env::var(PRETEND) else {
         return;
     };
+    if what == "engine" {
+        // Not a tool but an engine running one, for the test that stops it.
+        let _ = run_pretend("waits", &["yes"], |_| Ok(()), |_| Ok(()));
+        return;
+    }
+    if what == "waits" {
+        let port: u16 = std::env::var(PRETEND_PORT).unwrap().parse().unwrap();
+        let _open = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        return;
+    }
     if what == "breaks" {
         eprintln!("unexpected response (0x00fe)");
         std::thread::sleep(std::time::Duration::from_secs(30));
@@ -713,7 +734,7 @@ fn run_pretend(
     let (rep, _) = quiet();
     let i = inv(
         "pretend",
-        &["--exact", "tests::tools::pretend_tool", "--nocapture"],
+        &PRETEND_ARGS,
         answers,
         Some(crate::flash::SPD_PROMPT),
     );
@@ -802,4 +823,58 @@ fn every_system_kills_the_tool_at_a_fatal_line() {
         "killed, not waited for"
     );
     assert_eq!(written(&lines), 0, "{lines:?}");
+}
+
+/// Stop in the app ends the engine: with SIGTERM, and on Windows outright,
+/// where only the job the tool was put in ends the tool too. One left behind
+/// would keep the device's port, with nobody to check what it does.
+#[test]
+fn every_system_ends_the_tool_when_the_engine_is_stopped() {
+    use std::io::{ErrorKind, Read};
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    // The stopped engine can't remove its temporary folder: keep it in ours.
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = Command::new(std::env::current_exe().unwrap())
+        .args(PRETEND_ARGS)
+        .env(PRETEND, "engine")
+        .env(PRETEND_PORT, port.to_string())
+        .env("TMPDIR", dir.path())
+        .env("TMP", dir.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    let tool = loop {
+        match listener.accept() {
+            Ok((tool, _)) => break Some(tool),
+            Err(_) if started.elapsed() < Duration::from_secs(30) => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(_) => break None,
+        }
+    };
+    #[cfg(unix)]
+    // SAFETY: the engine isn't waited for yet, so the ID is still its own.
+    unsafe {
+        libc::kill(engine.id() as libc::pid_t, libc::SIGTERM);
+    }
+    #[cfg(not(unix))]
+    engine.kill().unwrap();
+    engine.wait().unwrap();
+    let mut tool = tool.expect("the tool was started");
+    tool.set_nonblocking(false).unwrap();
+    let limit = Duration::from_secs(20);
+    tool.set_read_timeout(Some(limit)).unwrap();
+    // It sends nothing: this returns when the tool is gone, or in 20 s.
+    let end = tool.read(&mut [0u8; 1]).map_err(|e| e.kind());
+    assert!(
+        matches!(end, Ok(0) | Err(ErrorKind::ConnectionReset)),
+        "the tool outlived the engine: {end:?}"
+    );
 }
