@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -615,6 +616,36 @@ TEST(AzaharMove, GameExtensions) {
   EXPECT_FALSE(has("azahar", "zip"));    // Azahar's gpu_drivers holds drivers as .zip
   EXPECT_FALSE(has("ppsspp", "pbp"));    // PSP/GAME's homebrew moves
   EXPECT_TRUE(sdGameExts("vita3k").empty());
+}
+
+// ARMSX2's data folder may be the PS2 games' own (ROMs/ps2). Every kind of file Nano lists there as a game stays;
+// a kind the image's list gains and the move does not know would go to the card and out of the game list.
+TEST(Armsx2Move, EveryKindOfPs2GameStays) {
+  const auto anywhere = sdGameExts("armsx2"), top = sdTopGameExts("armsx2");
+  const auto in = [](const std::vector<std::string>& v, const std::string& x) { return std::find(v.begin(), v.end(), x) != v.end(); };
+  // A PS2 memory card may be named .bin, and one kept as a folder holds files of any name: only at the top.
+  for (const char* x : {"bin", "img"}) EXPECT_TRUE(in(top, x) && !in(anywhere, x)) << x;
+  EXPECT_TRUE(in(top, "cue"));   // goes with its .bin
+  EXPECT_FALSE(in(anywhere, "ps2") || in(top, "ps2"));   // memory cards
+  EXPECT_TRUE(sdTopGameExts("ppsspp").empty());
+  const char* const kList = "mods/nano-systems.txt";
+  const std::string repo = nanotest::buildRepo(kList);
+  if (repo.empty()) GTEST_SKIP() << "the build repo's mods/nano-systems.txt is not reachable (THIMSY_DIR)";
+  std::ifstream list(repo + "/" + kList);
+  std::string line, exts;
+  while (std::getline(list, line)) {
+    const size_t at = line.find(" exts=");
+    if (line.compare(0, 4, "ps2 ") == 0 && at != std::string::npos) exts = line.substr(at + 6);
+  }
+  while (!exts.empty() && (exts.back() == '\r' || exts.back() == ' ')) exts.pop_back();
+  ASSERT_FALSE(exts.empty());
+  for (size_t a = 0; a < exts.size();) {   // ".iso,.chd,..."
+    const size_t b = std::min(exts.find(',', a), exts.size());
+    ASSERT_LT(a + 1, b);
+    const std::string x = exts.substr(a + 1, b - a - 1);
+    EXPECT_TRUE(in(anywhere, x) || in(top, x)) << x;
+    a = b + 1;
+  }
 }
 
 TEST(ShareFolder, IsToldByItsSpelling) {

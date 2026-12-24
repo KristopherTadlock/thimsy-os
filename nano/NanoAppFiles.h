@@ -107,6 +107,10 @@ std::vector<std::pair<std::string, std::string>> azaharMoveParts(const std::stri
 // The game files a move leaves out of an emulator's folders, by extension: "azahar", "ppsspp"
 // and "armsx2". None for another. Not Azahar's homebrew (.3dsx): it is kept in sdmc/3ds, which moves.
 std::vector<std::string> sdGameExts(const std::string& emulator);
+// More of them, left out only at the top of the emulator's folder, where the games of a user who gave it the
+// games' folder are. "armsx2": the rest of what Nano lists as PS2 games, with the files that go with a disc
+// image (.cue, .mds). Deeper down a .bin or .img may be a save (a PS2 memory card, a file in one kept as a folder).
+std::vector<std::string> sdTopGameExts(const std::string& emulator);
 
 // ---- settings text ----
 std::string sdPrefsGet(const std::string& prefs, const std::string& name);   // a <string>, "" = not set

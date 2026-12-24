@@ -186,6 +186,11 @@ std::vector<std::string> sdGameExts(const std::string& emulator) {
     return {};
 }
 
+std::vector<std::string> sdTopGameExts(const std::string& emulator) {
+    if (emulator == "armsx2") return {"bin", "cue", "img", "gz", "ciso", "mdf", "mds"};
+    return {};
+}
+
 std::string sdPrefsGet(const std::string& prefs, const std::string& name) {
     const std::string key = "<string name=\"" + name + "\">";
     const size_t a = prefs.find(key);

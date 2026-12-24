@@ -52,6 +52,7 @@ struct Pair {
     std::vector<std::string> mergedInto; // where merged's data waits (same relative paths): an original goes once that has
     std::vector<std::string> skipDirs;   // folders under src left out (another pair moves them)
     std::vector<std::string> skipExts;   // files under src left out by extension, any case, no dot (games)
+    std::vector<std::string> skipTopExts;   // more of them, for the files of src itself, not of its folders
     int group = -1;
     std::string linkTo;                  // a move: a link to here replaces src (its program has no setting for it)
     // (relocate, above, also serves a program's own twin of a folder merged in with replaceOlder: the

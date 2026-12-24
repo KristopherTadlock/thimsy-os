@@ -711,13 +711,16 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
     std::vector<int> pairBad(pairs.size());   // each pair's part of unreadable and missingRequired
     std::vector<int> pairMissing(pairs.size());   // and of missingRequired alone
     auto bad = [&](size_t pi) { unreadable++; pairBad[pi]++; };
-    // A file left out by its extension (an emulator's games).
-    auto skipExt = [&](size_t pi, const char* name) {
+    // A file left out by its extension (an emulator's games). top: it is in the pair's folder itself.
+    auto skipExt = [&](size_t pi, const char* name, bool top) {
         const char* dot = strrchr(name, '.');
         if (!dot || dot == name) return false;
-        for (const auto& x : pairs[pi].skipExts)
-            if (strcasecmp(dot + 1, x.c_str()) == 0) return true;
-        return false;
+        auto in = [dot](const std::vector<std::string>& exts) {
+            for (const auto& x : exts)
+                if (strcasecmp(dot + 1, x.c_str()) == 0) return true;
+            return false;
+        };
+        return in(pairs[pi].skipExts) || (top && in(pairs[pi].skipTopExts));
     };
     std::function<void(size_t, int, const std::string&)> walk = [&](size_t pi, int fd, const std::string& rel) {
         const int dfd = dup(fd);
@@ -748,7 +751,7 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
                 walk(pi, child, r);
                 close(child);
             } else if (S_ISREG(st.st_mode)) {
-                if (!skipExt(pi, e->d_name)) items.push_back({pi, r, -1, 0, false, (uint64_t)st.st_size});
+                if (!skipExt(pi, e->d_name, rel.empty())) items.push_back({pi, r, -1, 0, false, (uint64_t)st.st_size});
             } else if (S_ISLNK(st.st_mode) && pairs[pi].move) {
                 bad(pi);   // would be lost: nothing moves
             }
@@ -801,7 +804,7 @@ Result run(std::vector<Pair> pairs, const Hooks& h) {
                 walk(i, fd, std::string());
                 close(fd);
             } else if (S_ISREG(st.st_mode)) {
-                if (!skipExt(i, nameOf(real).c_str()))   // a single file
+                if (!skipExt(i, nameOf(real).c_str(), false))   // a single file
                     items.push_back({i, std::string(), -1, 0, false, (uint64_t)st.st_size});
             }
         }
