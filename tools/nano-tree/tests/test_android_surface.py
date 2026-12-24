@@ -32,7 +32,7 @@ from nanotree.androidbp import Blueprint  # noqa: E402
 from nanotree.config import Upstream  # noqa: E402
 from nanotree.surface import (Commit, Repo, blueprint_surface, compute_surface, coverage,  # noqa: E402
                               includes_of, module_sources, outside_sections, resolve_include,
-                              surface_diffs, surface_joins)
+                              section_hashes, surface_diffs, surface_joins, surface_lines)
 
 NANO = os.path.join(ROOT, "nano")
 HAVE = os.path.isdir(NANO) and os.path.isfile(os.path.join(TOOL_DIR, "upstream.json"))
@@ -105,6 +105,22 @@ class SurfaceUnit(unittest.TestCase):
         self.assertIn("only_outside.h", s)
         self.assertIn("named_outside.cfg", s)
         self.assertNotIn("unused.h", s, "a removed line is not part of the post-image")
+
+    def test_the_kept_lines_give_the_same_surface(self):
+        """Of each commit's patch only section hashes and the lines that can name a file of Nano's are kept
+        (30 MB for each of hundreds of commits otherwise)."""
+        head = b"diff --git a/%s b/%s\n+++ b/%s\n"
+        other, own = b"frameworks/base/cmds/other/m.cpp", PREFIX.encode() + b"main.cpp"
+        patch = (head % (other, other, other) + b'+#include "only_outside.h"\n-#include "unused.h"\n+int x;\n'
+                 b" PRODUCT_COPY_FILES += " + PREFIX.encode() + b"named_outside.cfg:system/etc/x\n" +
+                 head % (own, own, own) + b'+#include "unused.h"\n')
+        kept = surface_lines(patch, PREFIX)
+        self.assertNotIn(b"int x;", kept)
+        self.assertNotIn("unused.h", self.surface([kept]))
+        self.assertEqual(self.surface([kept]), self.surface(outside_sections(patch, PREFIX)))
+        self.assertIn("only_outside.h", self.surface([kept]))
+        before, after = section_hashes(patch), section_hashes(patch + b"+more\n")
+        self.assertEqual({p for p in after if after[p] != before[p]}, {own.decode()})
 
     def test_include_dirs_mapped(self):
         bp = Blueprint(FIXTURE_BP)

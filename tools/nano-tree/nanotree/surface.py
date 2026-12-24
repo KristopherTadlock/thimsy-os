@@ -24,8 +24,8 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tupl
 
 from .androidbp import Blueprint, expand_globs
 from .config import PATCH_DIR_REL, NanoTreeError
-from .patchfile import Patch, sha256
-from .series import patch_at_rev
+from .patchfile import DIFF, Patch, sha256
+from .series import SERIES_NAME, SINGLE_NAME, parse_manifest, patch_at_rev
 
 C_FAMILY = (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".S", ".def")
 INCLUDE = re.compile(rb'^[ \t]*#[ \t]*include[ \t]*([<"])([^>"\r\n]+)[>"]', re.M)
@@ -191,9 +191,16 @@ def module_sources(bp: Blueprint, files: Sequence[str]) -> Dict[str, Set[str]]:
     return out
 
 
-def block_map(patch: bytes, prefix: str) -> Dict[str, bytes]:
-    """The Nano block of PATCH as {path under nano/: section bytes}, whatever its sections' order."""
-    return {s.path[len(prefix):]: s.data for s in Patch.parse(patch).in_path_order().block_sections(prefix)}
+def section_hashes(patch: bytes) -> Dict[str, str]:
+    """{path: hash of its section} of PATCH, whatever its sections' order; two sections for one path are refused."""
+    return {s.path: sha256(s.data) for s in Patch.parse(patch).in_path_order().sections}
+
+
+def surface_lines(patch: bytes, prefix: str) -> bytes:
+    """The lines of PATCH's sections outside PREFIX in which compute_surface can find something."""
+    pre = prefix.encode("utf-8")
+    return b"\n".join(line for sec in outside_sections(patch, prefix) if b"include" in sec or pre in sec
+                      for line in sec.split(b"\n") if b"include" in line or pre in line)
 
 
 def outside_sections(patch: bytes, prefix: str) -> List[bytes]:
@@ -293,7 +300,12 @@ class Repo:
 
     def __init__(self, root: str):
         self.root = root
-        self._blobs: Dict[str, Dict[str, bytes]] = {}
+        # Of each patch file (by blob id) and each logical patch (by its files' ids), only the sections'
+        # hashes and the few lines compute_surface reads: a branch has hundreds of commits that change
+        # the patch, 30 MB each.
+        self._parts: Dict[str, Tuple[Dict[str, str], bytes, bool]] = {}
+        self._patches: Dict[Tuple[str, ...], Tuple[Dict[str, str], bytes]] = {}
+        self._includes: Dict[str, bytes] = {}
         self._cat: Optional[subprocess.Popen] = None
 
     def git(self, *args: str, check: bool = True) -> Tuple[int, bytes]:
@@ -360,16 +372,50 @@ class Repo:
         """The logical patch at REV, in either form (series or single file)."""
         return patch_at_rev(self, rev)
 
-    def block_at(self, rev: str, prefix: str) -> Dict[str, bytes]:
-        """The patch's Nano block at REV, cached by the logical patch's hash;
-        {} when REV has no patch."""
-        data = self.patch_at(rev)
-        if data is None:
-            return {}
-        key = sha256(data)
-        if key not in self._blobs:
-            self._blobs[key] = block_map(data, prefix)
-        return self._blobs[key]
+    def _patch_files(self, rev: str) -> List[str]:
+        """The blob ids of the files that make the logical patch at REV, in order ([] without one)."""
+        data = self.show(rev, PATCH_DIR_REL) or b""
+        ids: Dict[str, str] = {}
+        pos = 0
+        while pos < len(data):    # a tree object: "<mode> <name>\0" and the id's 20 bytes, per entry
+            end = data.index(b"\0", pos)
+            ids[data[pos:end].split(b" ", 1)[1].decode("utf-8", "surrogateescape")] = data[end + 1:end + 21].hex()
+            pos = end + 21
+        if SERIES_NAME not in ids:
+            return [ids[SINGLE_NAME]] if SINGLE_NAME in ids else []
+        names = parse_manifest(self.cat(ids[SERIES_NAME]) or b"")
+        for name in names:
+            if name not in ids:
+                raise NanoTreeError("%s lists %s in patches/thimsy/series but has no such file" % (rev, name))
+        return [ids[name] for name in names]
+
+    def patch_info(self, rev: str, prefix: str) -> Tuple[Dict[str, str], bytes]:
+        """Of the logical patch at REV: {path: hash of its section}, and what compute_surface can use of
+        the sections outside PREFIX (surface_lines). ({}, b"") when REV has no patch."""
+        files = self._patch_files(rev)
+        key = tuple(files)
+        if key not in self._patches:
+            hashes: Dict[str, str] = {}
+            lines = []
+            whole = False
+            for i, blob in enumerate(files):
+                if blob not in self._parts:
+                    data = self.cat(blob) or b""
+                    self._parts[blob] = (section_hashes(data), surface_lines(data, prefix), data.startswith(DIFF))
+                part, outside, starts = self._parts[blob]
+                # A file that begins inside a section, or a path in two files: read as one patch.
+                whole = whole or (i > 0 and not starts) or not hashes.keys().isdisjoint(part)
+                hashes.update(part)
+                lines.append(outside)
+            if whole:
+                data = self.patch_at(rev) or b""
+                hashes, lines = section_hashes(data), [surface_lines(data, prefix)]
+            self._patches[key] = (hashes, b"\n".join(lines))
+        return self._patches[key]
+
+    def block_at(self, rev: str, prefix: str) -> Dict[str, str]:
+        """The patch's Nano block at REV as {path under nano/: hash of its section}; {} when REV has no patch."""
+        return {p[len(prefix):]: h for p, h in self.patch_info(rev, prefix)[0].items() if p.startswith(prefix)}
 
     def surface_commits(self, base: str, head: str, prefix: str, paths: Set[str]) -> List[Commit]:
         """The non-merge commits in BASE..HEAD that changed the patch, oldest first, each with the
@@ -397,8 +443,11 @@ class Repo:
             return None
 
         def read(rel: str) -> bytes:
-            data = self.cat(tree[rel])
-            return data if data is not None else b""
+            blob = tree[rel]
+            if not rel.endswith(C_FAMILY):
+                return self.cat(blob) or b""
+            if blob not in self._includes:    # all compute_surface reads of these
+                self._includes[blob] = b"\n".join(m.group(0) for m in INCLUDE.finditer(self.cat(blob) or b""))
+            return self._includes[blob]
 
-        patch = self.patch_at(rev)
-        return compute_surface(sorted(tree), read, prefix, outside_sections(patch, prefix) if patch else ())
+        return compute_surface(sorted(tree), read, prefix, [self.patch_info(rev, prefix)[1]])
