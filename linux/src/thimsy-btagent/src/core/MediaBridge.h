@@ -19,7 +19,13 @@
 //     shows no title, artist or album (never the last track's). The number counts from 1 again in
 //     every Nano process, and Nano exits at each game launch, so the bridge forgets the one it read
 //     whenever the player has nothing loaded: the first track after a game may carry a number seen
-//     before, and its file is read all the same.
+//     before, and its file is read all the same (after kTitleWaitMs, if the number never moves).
+//   - the file is written by a thread of Nano's own, so .state, .kind, .pos and .dur of a new track
+//     come first and its .meta some milliseconds later, longer on a busy card. The remote is told a
+//     track's title and length together: BlueZ tells it "track changed" for each Metadata, and a
+//     remote that is still asking about the first one is not told of the second, so the old title with
+//     the new length could stay for the whole song. A length that comes alone waits for the title, at
+//     most kTitleWaitMs (it may be a length found late, or the next track may have the same tags).
 //
 // BlueZ's AVRCP target talks to a registered MPRIS player (org.bluez.Media1.RegisterPlayer): it
 // calls the player's Play, Pause, Stop, Next and Previous for the remote's buttons and shows the
@@ -117,6 +123,7 @@ bool offersPlayer(const std::vector<std::string>& interfaces);
 class MediaBridge {
  public:
     static constexpr int64_t kSeekToleranceMs = 2000;
+    static constexpr Ms kTitleWaitMs = 1000;
 
     MediaBridge(Keys& keys, MediaBus& bus, std::function<std::string(const std::string&)> readFile,
                 std::function<Ms()> now, std::function<void(const std::string&)> log);
@@ -127,6 +134,9 @@ class MediaBridge {
     bool method(const std::string& name);
     // Nano's keys may have changed: reads them, and tells the bus what changed.
     void keysChanged();
+    // When tick() has something to do (a length whose title has not come); -1 for never.
+    Ms nextDeadline() const { return titleDue_; }
+    void tick();
     // The player as last told to the bus (its position as last sent).
     const PlayerState& state() const { return state_; }
     // The same with the position as it is now: counted on from the last one sent while playing, as
@@ -140,7 +150,9 @@ class MediaBridge {
     std::function<Ms()> now_;
     std::function<void(const std::string&)> log_;
     PlayerState state_;
-    std::string metaGen_;         // the .meta generation last read; none while nothing is loaded
+    std::string metaGen_;         // .meta as last read, or as it stands while nothing is loaded
+    bool metaRead_ = false;       // metaGen_'s file was read for what is loaded now
+    Ms titleDue_ = -1;            // when the wait for a new track's generation ends; -1: none
     Ms positionAt_ = 0;           // when state_.positionUs was sent
 };
 

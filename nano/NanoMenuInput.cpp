@@ -67,6 +67,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoMenuShaders.h"
 #include "NanoMenuUtils.h"
 #include "NanoLaunchCommit.h"   // commitLaunch: the launch handshake's writes
+#include "NanoMediaKeys.h"   // takeCommand: a Bluetooth remote's buttons
 #include "NanoOverlayRaise.h"   // menuSummon: the summons (kSummon*)
 #include "NanoPowerHold.h"     // homePowerMenu: the power hold at the home (parity plan item 5)
 #include "NanoOskText.h"   // wipe: the typed text may be a password
@@ -3691,14 +3692,19 @@ void NanoMenu::pollInput() {
         static const prop_info* sMedPi = nullptr;
         static uint32_t sMedSerial = 0;
         if (!sMedPi) sMedPi = __system_property_find("sys.gammaos.nano.media");
-        if (sMedPi && __system_property_serial(sMedPi) != sMedSerial) {
-            char mbuf[PROPERTY_VALUE_MAX];
-            if (property_get("sys.gammaos.nano.media", mbuf, "") > 0 && mbuf[0]) {
+        if (sMedPi) {
+            const std::string cmd = mediakeys::takeCommand(sMedSerial,
+                [] { return __system_property_serial(sMedPi); },
+                [] {
+                    char mbuf[PROPERTY_VALUE_MAX];
+                    property_get("sys.gammaos.nano.media", mbuf, "");
+                    return std::string(mbuf);
+                },
+                [] { property_set("sys.gammaos.nano.media", ""); });
+            if (!cmd.empty()) {
                 mLastInputMs = android::uptimeMillis();   // AVRCP press counts as activity
-                nanoMediaDispatch(mbuf);
-                property_set("sys.gammaos.nano.media", "");
+                nanoMediaDispatch(cmd.c_str());
             }
-            sMedSerial = __system_property_serial(sMedPi);
         }
     }
     // Publish now-playing state + metadata for the bridge (change-gated, zero writes when idle).

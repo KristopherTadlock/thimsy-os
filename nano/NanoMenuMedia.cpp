@@ -41,7 +41,7 @@
 #include "NanoMenu.h"
 #include "NanoAtomicFile.h"
 #include "NanoAudio.h"
-#include "NanoJson.h"
+#include "NanoMediaKeys.h"
 #include "NanoVideo.h"
 
 namespace android {
@@ -99,20 +99,7 @@ void NanoMenu::nanoMediaDispatch(const char* cmd) {
 // pattern as nano_music.json.
 void NanoMenu::writeMediaMetaJson(const std::string& title, const std::string& artist,
                                   const std::string& album, const char* kind, double dur) {
-    // Valid JSON whatever the tag or file name holds: Linux's reader (thimsy-btagent) refuses the whole
-    // file for one Latin-1 letter or control character, and the headphone or car then shows no title.
-    auto line = [](std::string s) {
-        for (char& c : s)
-            if (c == '\n' || c == '\r' || c == '\t') c = ' ';
-        return njson::Value::makeString(njson::utf8Text(s));
-    };
-    njson::Value meta = njson::Value::makeObject();
-    meta.set("title") = line(title);
-    meta.set("artist") = line(artist);
-    meta.set("album") = line(album);
-    meta.set("kind") = line(kind);
-    meta.set("dur") = njson::Value::makeNumber((int)(dur + 0.5));
-    const std::string text = njson::serialize(meta, false);
+    const std::string text = mediakeys::metaJson(title, artist, album, kind, dur);
 
     const char* path = "/data/system/nano_media_meta.json";
     if (!atomicfile::writeFile(path, text)) {
@@ -169,6 +156,7 @@ void NanoMenu::nanoPublishMediaState() {
     const char* kind  = "none";
     double pos = 0.0, dur = 0.0;
     std::string title, artist, album;
+    bool trackKnown = true;   // false: a song is opening; its length and title come together after that
 
     if (mVidActive && mVideoTest) {
         state = mVidStopped ? "stopped" : (mVidPlaying ? "playing" : "paused");
@@ -189,9 +177,25 @@ void NanoMenu::nanoPublishMediaState() {
                   : (mMusicPlayer.isStopped() ? "stopped" : "paused");
             kind  = mMpIsRadio ? "radio" : "music";
             pos = mMusicPlayer.position();
-            dur = mMusicPlayer.duration();
-            auto m = mMusicPlayer.meta();
-            title = m.title; artist = m.artist; album = m.album;
+            // As Now Playing shows it: a station by its name, a song without tags by its file's.
+            mediakeys::Track t;
+            if (mMpIsRadio) {
+                if (mMpIdx >= 0 && mMpIdx < (int)mMpRadioQueue.size())
+                    t = mediakeys::stationTrack(mMpRadioQueue[mMpIdx].name, mMpRadioQueue[mMpIdx].group);
+            } else {
+                const bool opened = mpOpened();   // before meta(), which the audio worker fills first
+                NanoAudioPlayer::Meta m = mMusicPlayer.meta();
+                t.title = std::move(m.title); t.artist = std::move(m.artist); t.album = std::move(m.album);
+                t.dur = m.durationSec;
+                static const std::string kNone;
+                const bool inQueue = mMpIdx >= 0 && mMpIdx < (int)mMpQueueFiles.size();
+                const int ti = mMpIdx >= 0 && mMpIdx < (int)mMpQueue.size() ? mMpQueue[mMpIdx] : -1;
+                trackKnown = mediakeys::songTrack(t, opened, mMusicPlayer.openFailed(),
+                        ti >= 0 && ti < (int)mMusicTracks.size() ? mMusicTracks[ti].title : kNone,
+                        inQueue ? mMpQueueFiles[mMpIdx] : kNone);
+            }
+            title = std::move(t.title); artist = std::move(t.artist); album = std::move(t.album);
+            dur = t.dur;
         }
     }
 
@@ -208,6 +212,7 @@ void NanoMenu::nanoPublishMediaState() {
     char buf[24];
     snprintf(buf, sizeof buf, "%d", (int)(pos + 0.5));
     setPropIfChanged(mMediaLastPos, "sys.gammaos.nano.media.pos", buf);
+    if (!trackKnown) return;
     snprintf(buf, sizeof buf, "%d", (int)(dur + 0.5));
     setPropIfChanged(mMediaLastDur, "sys.gammaos.nano.media.dur", buf);
 

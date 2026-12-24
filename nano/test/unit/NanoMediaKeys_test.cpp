@@ -1,0 +1,152 @@
+// The Bluetooth remote's side of Nano's player (NanoMediaKeys.h): a button's command is taken once and
+// none is lost, a song without tags has a title, and the metadata file is valid JSON whatever a tag holds.
+
+#include <gtest/gtest.h>
+
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "NanoJson.h"
+#include "NanoMediaKeys.h"
+
+using namespace android;
+
+namespace {
+
+// The command key as Linux's store has it: writing the value it already holds is no change.
+struct Key {
+    std::string value;
+    uint32_t serial = 1;
+    std::function<void()> onClear;   // what happens while Nano clears the key
+    void set(const std::string& v) {
+        if (v == value) return;
+        value = v;
+        serial++;
+    }
+    std::string take(uint32_t& seen) {
+        return mediakeys::takeCommand(seen, [this] { return serial; }, [this] { return value; }, [this] {
+            set("");
+            const std::function<void()> then = onClear;
+            onClear = nullptr;   // once
+            if (then) then();
+        });
+    }
+};
+
+}  // namespace
+
+TEST(MediaKeys, ACommandIsTakenOnce) {
+    Key k;
+    uint32_t seen = 0;
+    EXPECT_EQ(k.take(seen), "");
+    k.set("next");
+    EXPECT_EQ(k.take(seen), "next");
+    EXPECT_EQ(k.value, "");
+    EXPECT_EQ(k.take(seen), "");
+    k.set("next");
+    EXPECT_EQ(k.take(seen), "next");
+}
+
+// The press was left in the key, counted as seen, and Next did nothing until another button was pressed.
+TEST(MediaKeys, APressWhileTheKeyIsClearedIsTheNextCommand) {
+    Key k;
+    uint32_t seen = 0;
+    k.set("next");
+    k.onClear = [&k] { k.set("next"); };
+    EXPECT_EQ(k.take(seen), "next");
+    EXPECT_EQ(k.take(seen), "next");
+    EXPECT_EQ(k.take(seen), "");
+    k.set("next");
+    EXPECT_EQ(k.take(seen), "next");
+}
+
+TEST(MediaKeys, ASongWithoutTagsHasATitle) {
+    EXPECT_EQ(mediakeys::songTitle("Tag", "Library", "/sdcard/Music/a.mp3"), "Tag");
+    EXPECT_EQ(mediakeys::songTitle("", "Library", "/sdcard/Music/a.mp3"), "Library");
+    EXPECT_EQ(mediakeys::songTitle("", "", "/sdcard/Music/01. Intro.mp3"), "01. Intro");
+    EXPECT_EQ(mediakeys::songTitle("", "", "noext"), "noext");
+    EXPECT_EQ(mediakeys::songTitle("", "", ""), "");
+}
+
+// Nano's player going from song to song: the queue's place moves at once, the tags and the length when
+// the audio worker has opened the file. `told` is each change of what the remote is told.
+namespace {
+struct Player {
+    mediakeys::Track meta;
+    std::string file;
+    bool opened = true, failed = false;
+    std::vector<std::string> told;
+    void look() {
+        mediakeys::Track t = meta;
+        if (!mediakeys::songTrack(t, opened, failed, "", file)) return;
+        const std::string now = t.title + "|" + t.artist + "|" + std::to_string((int)t.dur);
+        if (told.empty() || told.back() != now) told.push_back(now);
+    }
+    void step(const std::string& f) { file = f; opened = false; failed = false; look(); }
+    void done(const std::string& title, const std::string& artist, double dur) {
+        meta.title = title;
+        meta.artist = artist;
+        meta.dur = dur;
+        look();   // open() has the tags a moment before the worker says it is through
+        opened = true;
+        look();
+    }
+    void fail() { opened = true; failed = true; look(); }   // the last song's tags stay
+};
+}  // namespace
+
+TEST(MediaKeys, ASongWithoutTagsIsToldWithItsOwnLength) {
+    Player p;
+    p.step("/sdcard/Music/a.mp3");
+    p.done("", "", 200);
+    p.step("/sdcard/Music/b.mp3");
+    p.done("", "", 90);
+    p.step("/sdcard/Music/c.mp3");
+    p.done("C", "Al", 60);
+    p.step("/sdcard/Music/d.mp3");
+    p.done("", "", 30);
+    EXPECT_EQ(p.told, (std::vector<std::string>{"a||200", "b||90", "C|Al|60", "d||30"}));
+}
+
+// The player's tags are those of the last session's song until the first one of this session is open.
+TEST(MediaKeys, TheFirstSongIsNotToldAsTheLastSessions) {
+    Player p;
+    p.meta.title = "Old";
+    p.meta.dur = 200;
+    p.step("/sdcard/Music/a.mp3");
+    EXPECT_TRUE(p.told.empty());
+    p.done("", "", 90);
+    EXPECT_EQ(p.told, (std::vector<std::string>{"a||90"}));
+}
+
+TEST(MediaKeys, ASongThatDoesNotOpenIsNotToldWithTheLastOnesLength) {
+    Player p;
+    p.step("/sdcard/Music/a.mp3");
+    p.done("", "", 200);
+    p.step("/sdcard/Music/broken.mp3");
+    p.fail();
+    p.step("/sdcard/Music/c.mp3");
+    p.done("", "", 90);
+    EXPECT_EQ(p.told, (std::vector<std::string>{"a||200", "c||90"}));
+}
+
+TEST(MediaKeys, AStationHasItsNameAndNoLength) {
+    const mediakeys::Track t = mediakeys::stationTrack("Radio One", "Jazz");
+    EXPECT_EQ(t.title, "Radio One");
+    EXPECT_EQ(t.artist, "Jazz");
+    EXPECT_EQ(t.album, "");
+    EXPECT_EQ(t.dur, 0.0);
+}
+
+TEST(MediaKeys, TheMetadataFileIsValidWhateverATagHolds) {
+    const std::string text = mediakeys::metaJson("A \"B\" \\ C\x01", "Beyonc\xe9", "Line\none", "music", 61.4);
+    njson::Value v;
+    ASSERT_TRUE(njson::parse(text, &v)) << text;
+    EXPECT_EQ(v.getString("title"), "A \"B\" \\ C\x01");
+    EXPECT_NE(text.find("C\\u0001"), std::string::npos) << text;   // never raw: Linux's reader refuses it
+    EXPECT_EQ(v.getString("artist"), "Beyonc\xEF\xBF\xBD");
+    EXPECT_EQ(v.getString("album"), "Line one");
+    EXPECT_EQ(v.getString("kind"), "music");
+    EXPECT_NE(text.find("\"dur\":61"), std::string::npos) << text;
+}

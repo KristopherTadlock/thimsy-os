@@ -56,6 +56,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 ## Media library + playback
 
 - `NanoMenuMusic.cpp`, `NanoMenuMedia.cpp` — music library + generic async media scanner.
+- `NanoMediaKeys.h` — what a Bluetooth remote is told of the player, and how its buttons are taken (used by `NanoMenuMedia.cpp` and `NanoMenuInput.cpp`).
 - `NanoM3u.h`, `NanoM3uFile.h` — a music playlist that is the player's `.m3u` file, read and changed.
 - `NanoMenuMusicCanyon.cpp` / `.h`, `NanoMenuMusicGlobe.cpp` / `.h`,
   `NanoMenuMusicGlobeScenes.h` — music visualizers.
