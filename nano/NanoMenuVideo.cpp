@@ -2512,7 +2512,7 @@ bool NanoMenu::vidOpenTitleRun() {
         std::vector<uint8_t> csd;
         if (mVidAviDemux.videoCsd(csd) && !csd.empty())
             AMediaFormat_setBuffer(fmt, "csd-0", csd.data(), csd.size());
-        bool fedOk = mVideoTest->openAsyncRunFed(mime, vw, vh, fmt);   // takes fmt over
+        bool fedOk = mVideoTest->openAsyncRunFed(mime, vw, vh, fmt, /*filmTime=*/true);   // takes fmt over
         if (mVidOpenCancelReq) { mVidAviDemux.close(); return false; }
         if (!fedOk) {
             mVidAviDemux.close();
