@@ -859,7 +859,6 @@ cc_test_host {
     ],
     static_libs: [
         "libtinyxml2",
-        "libziparchive",
         "libft2.nodep",   // NanoRescueText.cpp
     ],
     shared_libs: [

@@ -834,7 +834,7 @@ For g++ 9.4 and make, with no CMake: a plain Makefile that reads `sources.txt` (
 |---|---|---|---|
 | `check-compat` | `libthimsy` and `compat/` tests | g++ only | under a minute *(guess)* |
 | `check-unit-0` | the `*_test.cpp` programs whose closure needs no outside library, through the shims, with the stand-in | g++ only | 2 to 5 min first, seconds after *(guess)* |
-| `check-unit` | every `*_test.cpp` program | zlib, OpenSSL, tinyxml2, FreeType, a zip reader for the two tests that include `ziparchive/zip_archive.h` | 3 to 8 min *(guess)*; runs in CI through `tests/run.sh cxx`, with `NanoEsdeSystemArt_test` and `NanoEsdeTheme_test` skipped for that header |
+| `check-unit` | every `*_test.cpp` program | zlib, OpenSSL, tinyxml2, FreeType | 3 to 8 min *(guess)*; runs in CI through `tests/run.sh cxx`, none skipped (the two tests that read a theme's zip do it with zlib: `nano/test/unit/nano_test_unzip.h`) |
 | `syntax-core` | `g++ -fsyntax-only` of every `[core]` file, **no sanitizers** | as `check-unit`, plus EGL, GLES, libdrm and the image libraries' headers | 10 to 20 min *(guess)*; **deferred (G10)** |
 | `headless` | `nano-headless` | as `syntax-core` | 20 to 40 min first *(guess: `NanoMenuPS3Menu.cpp` is 1.1 MB)*; built in CI by `tests/run.sh scenarios` (about 10 min with the scenarios), without the feature switches' files |
 

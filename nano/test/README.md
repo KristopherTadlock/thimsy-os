@@ -194,8 +194,8 @@ aspect x system (the same loop as `EsdeRealThemes` in `test/unit/NanoEsdeTheme_t
 | Colorful (simplified) | 6 | 63 KB | 39 | 1051 | 5.0 KB | 1.2 ms |
 
 Every limit is at least 60x the largest value measured. `EsdeRealThemes` also checks that both
-themes resolve exactly as they did before the limits existed (element count and a hash of every
-property); Colorful is read from the thimsy build cache, or `NANO_TEST_COLORFUL_ZIP`.
+themes resolve as recorded (element count and a hash of every property); Colorful, whose hash is
+from before the parser kept more properties and collections, is read from the thimsy build cache, or `NANO_TEST_COLORFUL_ZIP`.
 
 ## esde_parser_check
 

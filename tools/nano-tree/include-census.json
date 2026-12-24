@@ -6367,9 +6367,9 @@
   "test/unit/NanoEsdeSystemArt_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
-    "lib:libziparchive:ziparchive/zip_archive.h",
     "nano:NanoEsdeSystemName.h",
-    "nano:test/unit/nano_test_catalog.h"
+    "nano:test/unit/nano_test_catalog.h",
+    "nano:test/unit/nano_test_unzip.h"
    ]
   },
   "test/unit/NanoEsdeSystemName_test.cpp": {
@@ -6388,9 +6388,9 @@
   "test/unit/NanoEsdeTheme_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
-    "lib:libziparchive:ziparchive/zip_archive.h",
     "nano:NanoEsdeTheme.h",
     "nano:NanoLocaleCode.h",
+    "nano:test/unit/nano_test_unzip.h",
     "nano:test/unit/nano_test_util.h"
    ]
   },
@@ -7245,6 +7245,11 @@
    "includes": [
     "nano:nanosvg/nanosvg.h",
     "nano:nanosvg/nanosvgrast.h"
+   ]
+  },
+  "test/unit/nano_test_unzip.h": {
+   "includes": [
+    "lib:zlib:zlib.h"
    ]
   },
   "test/unit/nano_test_zip.h": {
@@ -10527,8 +10532,8 @@
     "gammaos_nano_unit_tests"
    ],
    "needs": {
-    "lib:libziparchive": [
-     "ziparchive/zip_archive.h"
+    "lib:zlib": [
+     "zlib.h"
     ]
    }
   },
@@ -10549,8 +10554,8 @@
     "gammaos_nano_unit_tests"
    ],
    "needs": {
-    "lib:libziparchive": [
-     "ziparchive/zip_archive.h"
+    "lib:zlib": [
+     "zlib.h"
     ]
    }
   },

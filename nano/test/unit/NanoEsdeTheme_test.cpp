@@ -2,19 +2,22 @@
 // confinement. Every bomb has to be refused or defused in well under a second.
 #include "NanoEsdeTheme.h"
 
-#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <map>
 #include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
-#include <ziparchive/zip_archive.h>
 
 #include "NanoLocaleCode.h"
+#include "nano_test_unzip.h"
 #include "nano_test_util.h"
 
 using nanoesde::Element;
@@ -52,7 +55,7 @@ std::string tempTheme(const char* tag) {
 }
 
 void removeTree(const std::string& dir) {
-    if (!dir.empty()) system(("rm -rf '" + dir + "'").c_str());
+    if (!dir.empty() && system(("rm -rf '" + dir + "'").c_str()) != 0) fprintf(stderr, "left behind: %s\n", dir.c_str());
 }
 
 }  // namespace
@@ -236,7 +239,8 @@ struct ParseHash {
 };
 
 // Every variant x colour scheme x aspect x system, as test/README.md describes; the expected
-// values were recorded with the parser before the H6 limits were added.
+// values were recorded with the parser before the H6 limits were added. Slate's hash is newer: its
+// game video's <delay> (1.7 s) is kept since the parser's table has it, and nothing else changed.
 ParseHash hashThemeSet(const std::string& dir) {
     ParseHash h;
     const nanoesde::Capabilities caps = Theme::parseCapabilities(dir);
@@ -282,31 +286,24 @@ ParseHash hashThemeSet(const std::string& dir) {
 
 // Unzip into dest; returns the folder holding capabilities.xml ("" on failure).
 std::string unzipTheme(const std::string& zip, const std::string& dest) {
-    ZipArchiveHandle za = nullptr;
-    if (OpenArchive(zip.c_str(), &za) != 0) { CloseArchive(za); return ""; }
-    void* cookie = nullptr;
+    const std::vector<uint8_t> bytes = nanotest::readZipFile(zip);
     std::string root;
-    if (StartIteration(za, &cookie) == 0) {
-        ZipEntry64 e;
-        std::string name;
-        while (Next(cookie, &e, &name) == 0) {
-            if (name.find("..") != std::string::npos) continue;
-            const std::string out = dest + "/" + name;
-            for (size_t sl = out.find('/', dest.size() + 1); sl != std::string::npos; sl = out.find('/', sl + 1))
-                mkdir(out.substr(0, sl).c_str(), 0755);
-            if (!name.empty() && name.back() == '/') continue;
-            const int fd = open(out.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-            if (fd < 0) continue;
-            ExtractEntryToFile(za, &e, fd);
-            close(fd);
-            const size_t cap = name.rfind("capabilities.xml");
-            if (cap != std::string::npos && cap + 16 == name.size() &&
-                (root.empty() || name.size() < root.size() + 17))
-                root = dest + (cap ? "/" + name.substr(0, cap - 1) : "");
-        }
-        EndIteration(cookie);
+    std::vector<uint8_t> data;
+    for (const nanotest::ZipEntry& e : nanotest::zipEntries(bytes)) {
+        if (e.name.empty() || e.name.find("..") != std::string::npos) continue;
+        const std::string out = dest + "/" + e.name;
+        for (size_t sl = out.find('/', dest.size() + 1); sl != std::string::npos; sl = out.find('/', sl + 1))
+            mkdir(out.substr(0, sl).c_str(), 0755);
+        if (e.name.back() == '/') continue;
+        if (!nanotest::zipMember(bytes, e, &data)) return "";
+        std::ofstream f(out, std::ios::binary);
+        f.write(reinterpret_cast<const char*>(data.data()), (std::streamsize)data.size());
+        if (!f.flush()) return "";
+        const size_t cap = e.name.rfind("capabilities.xml");
+        if (cap != std::string::npos && cap + 16 == e.name.size() &&
+            (root.empty() || out.size() < root.size() + 17))
+            root = out.substr(0, out.size() - 17);
     }
-    CloseArchive(za);
     return root;
 }
 
@@ -318,7 +315,6 @@ struct RealTheme {
 };
 
 void checkRealTheme(const RealTheme& rt) {
-    if (access(rt.zip.c_str(), R_OK) != 0) GTEST_SKIP() << rt.zip << " is not on this host";
     const std::string tmp = nanotest::makeTempDir("realtheme");
     const std::string dir = unzipTheme(rt.zip, tmp);
     ASSERT_FALSE(dir.empty()) << rt.zip;
@@ -334,7 +330,7 @@ void checkRealTheme(const RealTheme& rt) {
 
 TEST(EsdeRealThemes, BundledSlateParsesUnchanged) {
     checkRealTheme({"slate", nanotest::fixtureDir() + "/../../nano_esde_themes/slate-es-de.zip", 72, 5184,
-                    0xc585d7820e29e9d7ull});
+                    0xde7094b348eeade7ull});
 }
 
 // Colorful ships in the thimsy build repo, not this tree: checked when the build cache is present
@@ -345,6 +341,7 @@ TEST(EsdeRealThemes, ColorfulParsesUnchanged) {
     else if (const char* home = getenv("HOME"))
         zip = std::string(home) +
               "/thimsy/work/cache/nano/colorful-simplified-es-de-669e7f6a2de57c5ab69fd865e70d1cd357dbabbb.zip";
+    if (access(zip.c_str(), R_OK) != 0) GTEST_SKIP() << zip << " is not on this host";
     checkRealTheme({"colorful", zip, 864, 43968, 0x7dc094d5f6c78b3full});
 }
 

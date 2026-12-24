@@ -28,10 +28,10 @@ NanoDiscs_test	NanoJson.cpp NanoDiscs.cpp	zlib.h
 NanoDisplayColour_test	-	-
 NanoDisplayTarget_test	NanoDisplayTarget.cpp	-
 NanoEmuSync_test	NanoEmuSync.cpp	-
-NanoEsdeSystemArt_test	NanoJson.cpp NanoEsdeSystemName.cpp	@nano_esde_themes @ps3xmb ziparchive/zip_archive.h
+NanoEsdeSystemArt_test	NanoJson.cpp NanoEsdeSystemName.cpp	@nano_esde_themes @ps3xmb zlib.h
 NanoEsdeSystemName_test	NanoJson.cpp NanoEsdeSystemName.cpp	@ps3xmb
 NanoEsdeThemeFallback_test	-	-
-NanoEsdeTheme_test	NanoJson.cpp NanoEsdeTheme.cpp	@nano_esde_themes tinyxml2.h ziparchive/zip_archive.h
+NanoEsdeTheme_test	NanoJson.cpp NanoEsdeTheme.cpp	@nano_esde_themes tinyxml2.h zlib.h
 NanoFocus_test	-	-
 NanoFrameFlag_test	-	-
 NanoGlyphPack_test	-	-

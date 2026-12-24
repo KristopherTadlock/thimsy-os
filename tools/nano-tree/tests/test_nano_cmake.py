@@ -1417,8 +1417,19 @@ class UnitTests(Base):
                                 "%s needs <%s>, which nano_unit_header_dep has no rule for" % (prog, h))
         # The same libraries as the host Makefile's unit_ldlibs.
         mk = _read(HOST_MAKEFILE)
-        for lib in ("-lz", "-lcrypto", "-ltinyxml2", "-lziparchive"):
+        for lib in ("-lz", "-lcrypto", "-ltinyxml2"):
             self.assertIn(lib, mk)
+
+    def test_github_has_every_header_the_unit_programs_need(self):
+        """Both builds leave out a program whose header is missing and still pass: NanoEsdeTheme_test was
+        never compiled on GitHub, for one header Ubuntu has no package of."""
+        packages = {"zlib.h": "zlib1g-dev", "openssl/": "libssl-dev", "tinyxml2.h": "libtinyxml2-dev",
+                    "ft2build.h": "libfreetype-dev"}
+        installed = _read(os.path.join(ROOT, "scripts", "ci_host_libraries.sh")).split()
+        for prog, (_s, headers, _a) in self.mirror.read_closure(_read(CLOSURE)).items():
+            for h in headers:
+                package = next((p for start, p in packages.items() if h.startswith(start)), None)
+                self.assertIn(package, installed, "%s needs <%s>: GitHub would skip it" % (prog, h))
 
     def test_asset_dirs_match_the_makefile(self):
         dirs = cmake_set(self.cmds, "NANO_UNIT_ASSET_DIRS")
