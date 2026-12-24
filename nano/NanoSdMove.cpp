@@ -2851,7 +2851,17 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
     std::string text;
     sdReadFile(kEmuSyncBase, &text);
     emusync::Base base = emusync::baseLoad(text);
-    const emusync::Base before = base;
+    emusync::Base before = base;   // as the file has it
+    auto saveBase = [&]() {
+        if (base == before) return;
+        const std::string tmp = std::string(kEmuSyncBase) + ".tmp";
+        if (!sdWriteFileSync(tmp, emusync::baseSave(base))) return;
+        chmod(tmp.c_str(), 0600);
+        if (rename(tmp.c_str(), kEmuSyncBase) != 0) return;
+        before = base;
+        const int dfd = open("/data/system", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (dfd >= 0) { fsync(dfd); close(dfd); }
+    };
     auto run = [](const std::vector<std::string>& a, std::string* o, int t) { return runArgv(a, o, t); };
     std::set<std::string> stopped;
     std::map<std::string, bool> remade;   // app folder -> made again since this card's last sync
@@ -2925,16 +2935,21 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
                 ALOGI("emusync: %s %s named what %s has not unpacked: dropped, it unpacks it at its next start",
                       it.emu, rel.c_str(), it.pkg);
         }
-        struct File { std::string rel, a, c, key; int64_t sa, sc; };
+        struct File { std::string rel, a, c, key; int64_t sa, sc; bool noCardDir; };
+        auto missing = [](const std::string& p) {   // not there for sure, rather than unreadable
+            struct stat ms;
+            return lstat(p.c_str(), &ms) != 0 && errno == ENOENT;
+        };
         std::vector<File> files;
         size_t baseApp = 0, baseCard = 0, nowApp = 0, nowCard = 0;
         std::string dirChecked;   // the folder on the card looked at last (rels are in order)
-        bool dirOk = true;
+        bool dirOk = true, dirGone = false;
         for (const auto& r : rels) {
             File f{r, r.empty() ? app : app + "/" + r, r.empty() ? cardDir : cardDir + "/" + r,
-                   emusync::baseKey(cardId, it.emu, r.empty() ? it.rel : std::string(it.rel) + "/" + r), 0, 0};
+                   emusync::baseKey(cardId, it.emu, r.empty() ? it.rel : std::string(it.rel) + "/" + r), 0, 0, false};
             const std::string cdir = f.c.substr(0, f.c.find_last_of('/'));
-            if (cdir != dirChecked) { dirChecked = cdir; dirOk = sdNoLinkUnder(card, f.c); }
+            if (cdir != dirChecked) { dirChecked = cdir; dirOk = sdNoLinkUnder(card, f.c); dirGone = missing(cdir); }
+            f.noCardDir = dirGone;
             if (!dirOk) { skipped = true; held.insert(appRoot); continue; }   // a synced folder is a link now
             f.sa = sdSyncStamp(f.a);
             f.sc = sdSyncStamp(f.c);
@@ -2949,7 +2964,25 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
         // All of one side's files gone at once is not the user deleting them: an app installed
         // again or cleared, a folder deleted on the card or a card that can't be read. The other
         // side's are what is left, taken as on a card never synced.
-        const bool reset = remade[appRoot] || (baseApp > 0 && nowApp == 0) || (baseCard > 0 && nowCard == 0);
+        const bool emptied = (baseApp > 0 && nowApp == 0) || (baseCard > 0 && nowCard == 0);
+        const bool reset = remade[appRoot] || emptied;
+        // Their records are blanked first, and at once: a sync that ends half way (a game started, no power, the card
+        // full) would leave a side with some files back, and by the old records the others would be ones
+        // deleted there. So too a folder inside it that is gone from the card: a file kept and sent back makes
+        // the folder again. Only for what is gone for sure: a card pulled out or unreadable is as recorded.
+        // Blank, not erased (recordCounts): of the profiles RetroArch got from the card in one go, only their
+        // key still says they are the player's (unpackedTogether leaves them out above).
+        std::vector<std::string> forget;
+        for (const auto& f : files) {
+            const auto b = base.find(f.key);
+            if ((emptied || f.noCardDir) && b != base.end() && b->second != emusync::State{} &&
+                (f.sa >= 0 || missing(f.a)) && (f.sc >= 0 || missing(f.c)))
+                forget.push_back(f.key);
+        }
+        if (!forget.empty() && cardThere()) {
+            for (const auto& k : forget) base[k] = emusync::State{};
+            saveBase();
+        }
         for (const auto& f : files) {
             if (!launching && emuSyncStopAsked()) {   // every sync running stops (the request expires)
                 stopEarly = true;
@@ -2957,14 +2990,17 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
             }
             auto b = base.find(f.key);
             bool haveBase = b != base.end() && !reset && emusync::recordCounts(b->second, f.sc);
+            const std::string rel = f.rel.empty() ? it.rel : std::string(it.rel) + "/" + f.rel;
             std::string cardText;
             bool cardRead = false;
             // A card copy whose time alone moved (its contents as synced: a FAT card's times are local) is unchanged.
             if (haveBase && f.sc >= 0 && f.sc != b->second.card && b->second.hash != 0) {
                 cardRead = sdReadFile(f.c, &cardText);
-                if (cardRead) emusync::cardContents(&b->second, f.sc, cardText);
+                if (cardRead) {
+                    emusync::cardContents(&b->second, f.sc, cardText);   // a record of an earlier build
+                    emusync::cardContents(&b->second, f.sc, emusync::dropLocalKeys(it.pkg, rel, cardText));
+                }
             }
-            const std::string rel = f.rel.empty() ? it.rel : std::string(it.rel) + "/" + f.rel;
             const std::string ownerKey = emusync::baseKey(std::string(), it.emu, rel);
             auto owner = base.find(ownerKey);
             // The app's copy came from another card's sync, unchanged since: not this device's change,
@@ -2972,6 +3008,16 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
             const bool fromOtherCard =
                 owner != base.end() && owner->second.hash != cardTag && f.sa >= 0 && owner->second.app == f.sa;
             if (fromOtherCard) haveBase = false;
+            // Deleted on the card: an app's copy whose time alone moved, or a local key in it, is unchanged,
+            // and is deleted too. One with other contents is kept (decide).
+            const bool goneThere = haveBase && f.sc < 0 && b->second.card >= 0;
+            if (goneThere && f.sa >= 0 && f.sa != b->second.app && b->second.hash != 0) {
+                std::string ta;
+                if (nanobios::appFileRead(f.a, &ta)) {
+                    emusync::appContents(&b->second, f.sa, ta);   // a record of an earlier build
+                    emusync::appContents(&b->second, f.sa, emusync::dropLocalKeys(it.pkg, rel, ta));
+                }
+            }
             emusync::Act act = emusync::decide(haveBase, haveBase ? b->second.app : -1, haveBase ? b->second.card : -1,
                                                f.sa, f.sc, appWins);
             if (!haveBase && f.sa >= 0 && f.sc >= 0 && (act == emusync::Act::ToApp || act == emusync::Act::ToCard)) {
@@ -3029,10 +3075,10 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
             // A game started meanwhile, or the card went (the file itself gone, not unreadable):
             // nothing goes into the apps.
             if (intoApp && !launching && property_get_bool("sys.gammaos.nano.app_launched", false)) { held.insert(appRoot); continue; }
-            if (act == emusync::Act::DeleteApp) {
+            // Taken as deleted there (deleted here too, or sent back) only when it is gone for sure.
+            if (act == emusync::Act::DeleteApp || (act == emusync::Act::ToCard && goneThere)) {
                 struct stat cs;
-                const bool gone = lstat(f.c.c_str(), &cs) != 0 && errno == ENOENT;
-                if (!gone || !cardThere() || lstat(f.c.substr(0, f.c.find_last_of('/')).c_str(), &cs) != 0) { held.insert(appRoot); continue; }
+                if (!missing(f.c) || !cardThere() || lstat(f.c.substr(0, f.c.find_last_of('/')).c_str(), &cs) != 0) { held.insert(appRoot); continue; }
             }
             // The card pulled out meanwhile: nothing is written where it was, or taken as deleted there.
             if ((act == emusync::Act::ToCard || act == emusync::Act::DeleteCard) && !cardThere()) {
@@ -3152,14 +3198,17 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
                 if (nc >= 0) {
                     b = base.find(f.key);
                     if (!cardRead && b != base.end() && b->second.card == nc && b->second.hash) st.hash = b->second.hash;
-                    else if (cardRead || sdReadFile(f.c, &cardText)) st.hash = emusync::hash(cardText);
+                    else if (cardRead || sdReadFile(f.c, &cardText)) st.hash = emusync::hash(emusync::dropLocalKeys(it.pkg, rel, cardText));
                 }
                 base[f.key] = st;
             }
             if (act == emusync::Act::ToApp) base[ownerKey] = {na, -1, cardTag};
             if (act != emusync::Act::None)
                 ALOGI("emusync: %s %s %s", it.emu, rel.c_str(),
-                      act == emusync::Act::ToApp ? "from the card" : act == emusync::Act::ToCard ? "to the card" : "deleted");
+                      act == emusync::Act::ToApp ? "from the card"
+                      : act != emusync::Act::ToCard ? "deleted"
+                      : goneThere ? "deleted on the card, but changed in the emulator since: kept, back to the card"
+                                  : "to the card");
         }
     }
     // An app folder made again counts as this card's once all came into it; until then its files
@@ -3193,16 +3242,7 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
         if (notGiven.empty()) unlink(kEmuSyncGrants);
         else if (sdWriteFileSync(kEmuSyncGrants, notGiven)) chmod(kEmuSyncGrants, 0600);
     }
-    if (base != before) {
-        const std::string tmp = std::string(kEmuSyncBase) + ".tmp";
-        if (sdWriteFileSync(tmp, emusync::baseSave(base))) {
-            chmod(tmp.c_str(), 0600);
-            if (rename(tmp.c_str(), kEmuSyncBase) == 0) {
-                const int dfd = open("/data/system", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-                if (dfd >= 0) { fsync(dfd); close(dfd); }
-            }
-        }
-    }
+    saveBase();
     return restoredFiles;
 }
 
