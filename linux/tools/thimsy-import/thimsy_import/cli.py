@@ -244,9 +244,18 @@ def build(args) -> Result:
         n = dts.facts(oot.files[name][0]).get("joypad", {}).get("name")
         if n:
             family_joy.add(n)
-    ksrc = None
+    # The kernel's own device trees, the patches' over them, ROCKNIX's folder over both, as the
+    # build lays them: a board file in one may include a file of another.
+    trees = dts.DtsSource()
+    for src in (oot, from_patches):
+        for name, (text, origin) in src.files.items():
+            trees.add(name, text, origin)
     if args.kernel_src:
         ksrc = Path(args.kernel_src) / "arch" / "arm64" / "boot" / "dts" / prefix
+        if not ksrc.is_dir():
+            raise ImportError_("--kernel-src: %s is not a directory" % ksrc)
+        for q in sorted(ksrc.glob("*.dts*")):
+            trees.add(q.name, q.read_text(encoding="utf-8", errors="replace"), None)
     res.add("%s/PROVENANCE" % gpl, "\n".join(prov) + "\n")
 
     # -- model resolution ----------------------------------------------------------------------
@@ -263,24 +272,15 @@ def build(args) -> Result:
     for c in sorted(candidates):
         by_norm.setdefault(_norm_name(c), []).append(c)
 
-    # The model, where it came from, the device tree's facts, the tree's origin, and the expanded
-    # device tree text the model was read from (for a name match, a tree the importer has, or ""),
-    # which the LED scan reads too.
+    # The model, where its device tree came from, the tree's facts, its origin, and its expanded
+    # text (for a name match, a tree the importer has, or ""), which the LED scan reads too.
     def resolve_model(dtb: str):
-        for src, kind in ((oot, "dts"), (from_patches, "patch")):
-            text = src.expanded(dtb + ".dts")
-            if text:
-                f = dts.facts(text)
-                if f.get("model"):
-                    return f["model"], kind, f, src.files[dtb + ".dts"][1], text
-        if ksrc is not None and (ksrc / (dtb + ".dts")).is_file():
-            ks = dts.DtsSource()
-            for q in sorted(ksrc.glob("*.dts*")):
-                ks.add(q.name, q.read_text(encoding="utf-8", errors="replace"), "kernel-src")
-            text = ks.expanded(dtb + ".dts") or ""
-            f = dts.facts(text)
-            if f.get("model"):
-                return f["model"], "kernel-src", f, None, text
+        name = dtb + ".dts"
+        text = trees.expanded(name) or ""
+        f = dts.facts(text)
+        if f.get("model"):
+            kind = "dts" if name in oot.files else "patch" if name in from_patches.files else "kernel-src"
+            return f["model"], kind, f, trees.files[name][1], text
         hits = by_norm.get(_norm_name(product_id(dtb)), [])
         if len(hits) == 1:
             # No model line in any tree: the LED scan still reads a tree the importer has.
@@ -426,7 +426,9 @@ def build(args) -> Result:
         entry["device_json"] = "devices/%s.json" % pid
         res.add("%s/devices/%s.json" % (gen, pid), devicejson.dumps(doc))
     for d in unresolved:
-        res.say("catalog: no model for %s (no device tree source; pass --kernel-src)" % d)
+        res.say("catalog: no model for %s, so no device.json (%s)" % (
+            d, "its device tree is not in --kernel-src either" if args.kernel_src
+            else "its device tree, or one it includes, is the kernel's: pass --kernel-src"))
     cat = OrderedDict([("family", fam), ("rocknix_tag", tree.tag), ("rocknix_commit", tree.commit),
                        ("dtb_prefix", prefix), ("images", [i.to_json() for i in cfam.images]),
                        ("products", products)])
