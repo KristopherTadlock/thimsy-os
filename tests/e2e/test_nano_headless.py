@@ -1171,11 +1171,11 @@ class RunnerChecks(util.TestCase):
             self.assertIn(said, str(cm.exception))
 
     def test_play_checks_between_the_steps_and_after_the_quit(self):
-        def play(leaves, at_quit):
+        def play(leaves, at_quit, last='{"expect": {"present_count_at_least": 1}}'):
             """A Nano over recorded events that ends at the first step when LEAVES, and writes AT_QUIT's
             events at the end."""
             run = self.run_over([{"ev": "start"}, {"ev": "present", "n": 1}])
-            run.steps = nano_scenario.parse('{"boot": {}}\n{"wait_ms": 1}\n{"expect": {"present_count_at_least": 1}}', "p")
+            run.steps = nano_scenario.parse('{"boot": {}}\n{"wait_ms": 1}\n' + last, "p")
             run.prepare = lambda: None
             run.context = lambda: ""
 
@@ -1196,6 +1196,7 @@ class RunnerChecks(util.TestCase):
         with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
             play(True, [])
         self.assertIn("ended by itself (status 0) before p:3", str(cm.exception))
+        play(True, [], '{"expect": {"exited": true}}')   # gone before the step that waits for its end
         with self.assertRaises(nano_scenario.ScenarioFailure) as cm:
             play(False, [{"ev": "shell", "cmd": "stop some-service", "rule": -1}])
         self.assertIn("stop some-service", str(cm.exception))

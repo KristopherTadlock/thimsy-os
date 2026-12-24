@@ -993,15 +993,16 @@ class HeadlessRun:
         return not self.boot.get("overlay", False) and \
             any(e.get("ev") == "launch" for e in self.events.since_start())
 
-    def check_alive(self, kind: str, before: str) -> None:
+    def check_alive(self, kind: str, before: str, ends: bool = False) -> None:
         """Fails when Nano has ended though nothing had it end (a quit, expect's exited, a launch): a
-        clean end too, since what the process did before it would go on meeting the steps that follow."""
+        clean end too, since what the process did before it would go on meeting the steps that follow.
+        ENDS: the step to come is expect's exited, and a process that ends by itself may be faster."""
         if self.proc is None or self.running():
             return
         self.check_exits()   # a signal or another status says more
         self.events.poll()   # all it wrote: it has ended
-        if not self.end_expected and not self.launched_out():
-            raise ScenarioFailure("nano-headless ended by itself (status 0) before %s" % before)
+        if not ends and not self.end_expected and not self.launched_out():
+            raise ScenarioFailure("nano-headless ended by itself (status %d) before %s" % (self.exits[-1][1], before))
         if kind in STEPS_NANO_TAKES:
             raise ScenarioFailure("nano-headless has ended: nothing takes %s" % before)
 
@@ -1060,7 +1061,8 @@ class HeadlessRun:
         try:
             self.start()
             for step in self.steps[1:]:
-                self.check_alive(step["_kind"], step["_where"])
+                self.check_alive(step["_kind"], step["_where"],
+                                 step["_kind"] == "expect" and step["expect"].get("exited") is True)
                 self.do(step)
             self.check_alive("", "the scenario's end")
             self.stop()   # a quit; a process that does not end on it is killed, and that fails below
