@@ -142,7 +142,8 @@ class Output {
     // dock notice, Docked turned off), it stays known, showing nothing of Nano's. At Nano's start,
     // the modes kept until unplugged go for every connector that no longer reads connected.
     void panels();
-    // The process ends by its exit path: the running marker goes.
+    // The process ends by its exit path (main_linux.cpp, once the menu thread has ended): the running
+    // marker goes.
     void cleanExit();
 
  private:
@@ -162,7 +163,8 @@ class Output {
     bool connected_ = false;
 };
 
-// The home Nano's Output (Env::real()); its exit path removes the running marker.
+// The home Nano's Output (Env::real()). Its exit path calls cleanExit() itself: the process ends with
+// _exit (nanocompat::endProcess), which runs no atexit handler.
 Output& output();
 
 }  // namespace monitormodes

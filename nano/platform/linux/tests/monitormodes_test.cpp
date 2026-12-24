@@ -291,6 +291,35 @@ TEST(MonitorModes, ACrashDropsTheModeItWasApplying) {
     EXPECT_NE(std::string::npos, env.file(mm::kStoreFile).find("nonative "));
 }
 
+// A game started within the 20 s its mode is watched for: Nano ends by its exit path, so the kept mode
+// stays the player's. (ACrashDropsTheModeItWasApplying is the same without the exit path.)
+TEST(MonitorModes, AGameStartedAtOnceKeepsTheStoredMode) {
+    FakeEnv env;
+    env.files[mm::edidPath("HDMI-A-1")] = edid();
+    {
+        Output o(&env);
+        o.pick("HDMI-A-1", modes());
+        o.lit(true);
+        int picked = -1;
+        tryWithResplash(o, "1280 720 60", &picked);
+        cmd(o, "keep");
+        o.cleanExit();
+    }
+    {
+        Output o(&env);   // Nano back from the game; the next one starts 5 s later
+        EXPECT_EQ(5, o.pick("HDMI-A-1", modes()));
+        o.lit(true);
+        env.now += 5000;
+        o.tick();
+        EXPECT_NE(std::string::npos, env.file(mm::kStoreFile).find("applying "));
+        o.cleanExit();
+    }
+    Output after(&env);
+    EXPECT_EQ(5, after.pick("HDMI-A-1", modes()));
+    EXPECT_EQ("1280x720@60;user", env.prop(mm::kMonitorModeProp));
+    EXPECT_EQ(std::string::npos, env.file(mm::kStoreFile).find("nonative "));
+}
+
 TEST(MonitorModes, KeylessMonitorKeepsItsModeUntilNanoStartsOnThePanels) {
     FakeEnv env;   // no EDID
     {

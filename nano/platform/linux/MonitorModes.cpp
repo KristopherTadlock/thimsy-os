@@ -403,11 +403,7 @@ void Output::saveSessionLocked() {
 }
 
 Output& output() {
-    static Output* o = [] {
-        Output* made = new Output(Env::real());   // never deleted: the exit path and threads use it
-        std::atexit([] { output().cleanExit(); });
-        return made;
-    }();
+    static Output* o = new Output(Env::real());   // never deleted: the exit path and threads use it
     return *o;
 }
 
