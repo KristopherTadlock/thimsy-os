@@ -126,6 +126,7 @@ NanoHudPark_test	-	-
 NanoImageCap_test	-	-
 NanoKeepRule_test	-	-
 NanoM3u_test	platform/firmware/StorageNames.cpp	-
+NanoMediaKeys_test	NanoJson.cpp	-
 menu_a_clock_test	-	-
 menu_a_remap_test	-	-
 menu_a_sys_test	-	-
