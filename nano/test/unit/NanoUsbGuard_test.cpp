@@ -1314,3 +1314,51 @@ TEST(UsbGuard, AJamAfterTheWatchedFileClosedIsStillWatched) {
         EXPECT_FALSE(look(s, t, bytes, {file(21, 16372, t - quiet + 500)})) << t;
     EXPECT_TRUE(look(s, t, bytes, {file(21, 16372, t - quiet + 500)}));
 }
+
+// PR 160's review: what a Nano knew of a lost monitor went with its process, and the first game of a boot
+// starts another one. With the dock back alone and its connector still reading connected, the new one said a
+// monitor was there, and system_server added the gone monitor again.
+TEST(UsbGuard, ANewNanoTakesOverWhatIsKnownOfALostMonitor) {
+    // The dock unplugged asleep and put back alone, then a game starts.
+    usbguard::DpAltFlag home;
+    EXPECT_EQ("2@1000", home.look(true, 1000, true));
+    EXPECT_EQ("0@2000", home.look(false, 2000, true));
+    EXPECT_EQ("1@3000", home.look(true, 3000, true));
+    usbguard::DpAltFlag overlay;
+    overlay.carryOn("1@3000");
+    EXPECT_EQ("1@4000", overlay.look(true, 4000, true));
+    EXPECT_EQ("", overlay.look(true, 5000, false));          // the connector catches up
+    EXPECT_EQ("2@6000", overlay.look(true, 6000, true));     // a monitor plugged into the dock
+    // The dock put back while no Nano ran: the one before said it was gone.
+    usbguard::DpAltFlag back;
+    back.carryOn("0@2000");
+    EXPECT_EQ("1@4000", back.look(true, 4000, true));
+    // The new Nano's first look finds the dock gone, whatever the one before said; then it comes back alone.
+    usbguard::DpAltFlag gone;
+    gone.carryOn("2@1000");
+    EXPECT_EQ("0@2000", gone.look(false, 2000, true));
+    EXPECT_EQ("1@3000", gone.look(true, 3000, true));
+    // A monitor that stayed on through the change, and one that is there at the boot, count at once.
+    usbguard::DpAltFlag stayed;
+    stayed.carryOn("2@1000");
+    EXPECT_EQ("2@2000", stayed.look(true, 2000, true));
+    usbguard::DpAltFlag boot;
+    boot.carryOn("");
+    EXPECT_EQ("2@2000", boot.look(true, 2000, true));
+    // Undocked at the start, the connector reading disconnected: a monitor plugged in later counts at once.
+    usbguard::DpAltFlag undocked;
+    undocked.carryOn("0@1000");
+    EXPECT_EQ("0@2000", undocked.look(false, 2000, false));
+    EXPECT_EQ("2@3000", undocked.look(true, 3000, true));
+}
+
+TEST(UsbGuard, AnAlternateModeFlagThatCouldNotBeSetIsSaidAgain) {
+    usbguard::DpAltFlag f;
+    EXPECT_EQ("2@1000", f.look(true, 1000, true));
+    EXPECT_EQ("0@2000", f.look(false, 2000, true));
+    f.notSet();
+    EXPECT_EQ("0@2000", f.look(false, 3000, true));   // with the time of the unplug
+    EXPECT_EQ("", f.look(false, 4000, true));
+    f.notSet();
+    EXPECT_EQ("1@5000", f.look(true, 5000, true));    // changed meanwhile: the new value, still no monitor
+}
