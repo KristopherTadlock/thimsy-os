@@ -33,6 +33,8 @@ OLD_EXT = {
     "files/Wii/title/00000001/data.bin": "nand",
 }
 SAVE = "files/StateSaves/GALE01.s01"
+# What comes back of the app folder: all but its caches.
+KEPT_DATA = {k: v for k, v in OLD_DATA.items() if not k.startswith(("cache/", "code_cache/"))}
 CARD_GC = "storage/1234-ABCD/emulator_config/dolphin/GC"
 
 PM = r'''
@@ -53,7 +55,10 @@ pm() {
     st=@ROOT@/state; echo "pm $*" >>@ROOT@/calls.log
     case "$1" in
     path)
-        [ "$2" = @PKG@ ] && [ -f $st/base.apk ] && echo "package:$st/base.apk" ;;
+        # state/reinstalled: the same APK was installed over itself, so its folder has another name.
+        [ "$2" = @PKG@ ] && [ -f $st/base.apk ] || return 1
+        if [ -e $st/reinstalled ]; then command cp $st/base.apk $st/again.apk; echo "package:$st/again.apk"
+        else echo "package:$st/base.apk"; fi ;;
     install)
         if [ "$2" = -r ]; then
             case "$(cat $st/mode 2>/dev/null)" in
@@ -71,8 +76,14 @@ pm() {
         fi ;;
     uninstall)
         if [ -e $st/uninstall_fails ]; then echo "Failure [DELETE_FAILED_INTERNAL_ERROR]"; return 0; fi
+        # state/cut_uninstall: power lost with only these paths deleted yet.
+        if [ -e $st/cut_uninstall ]; then
+            for d in $(cat $st/cut_uninstall); do command rm -rf "@ROOT@/$d"; done
+            kill -9 $$; exit 1
+        fi
         # Android deletes the data first: power can go between the folders and before the package is forgotten.
         command rm -rf @ROOT@/data/data/@PKG@; cut
+        command rm -rf @ROOT@/data/media/0/Android/data/@PKG@/files/Config; cut
         command rm -rf @ROOT@/data/media/0/Android/data/@PKG@/files/StateSaves; cut
         command rm -rf @ROOT@/data/media/0/Android/data/@PKG@; cut
         command rm -rf $st/base.apk $st/uid
@@ -187,9 +198,17 @@ class Box:
         self.unflag("cut_at")
         return os.path.exists(f"{self.state}/cut")
 
+    def cut_uninstall(self, *gone):
+        """A run that loses power in pm uninstall, with only the paths GONE (under the root) deleted yet."""
+        self.flag("cut_uninstall", " ".join(gone))
+        subprocess.run(["sh", "-c", self.script()], capture_output=True, text=True)
+        self.unflag("cut_uninstall")
+        self.case.assertTrue(os.path.exists(f"{self.stash}/uninstalling"))
+
     def play(self, body):
-        """Dolphin saves over the old state and makes a state of another game."""
-        self.put(self.ext, {SAVE: body, "files/StateSaves/GZLE01.s01": body})
+        """Dolphin writes every save it had under its old name (new files where they are gone), and a state of
+        another game."""
+        self.put(self.ext, {SAVE: body, "files/Wii/title/00000001/data.bin": body, "files/StateSaves/GZLE01.s01": body})
 
     def aside(self, kind):
         """The folders kept aside under KIND (kept: the data from before; new: what was saved since)."""
@@ -221,9 +240,7 @@ class DolphinReplace(util.TestCase):
         """The image's Dolphin installed, with every file of the old one back but its caches, the link to
         the card still a link, owned by the new user id, labels restored, and the copy gone."""
         self.assertEqual(box.installed(), "thimsy-apk")
-        want = {k: v for k, v in OLD_DATA.items() if not k.startswith(("cache/", "code_cache/"))}
-        want["cache/new-cache.bin"] = "new\n"
-        self.assertEqual(tree(box.data), want)
+        self.assertEqual(tree(box.data), dict(KEPT_DATA, **{"cache/new-cache.bin": "new\n"}))
         ext = dict(OLD_EXT)
         ext["files/GC"] = ("link", "/mnt/media_rw/1234-ABCD/emulator_config/dolphin/GC")
         self.assertEqual(tree(box.ext), ext)
@@ -415,7 +432,8 @@ class DolphinReplace(util.TestCase):
         # a copy put back as the whole after a cut.
         before = calls.index(f"pm uninstall {PKG}")
         self.assertEqual(calls[before - 2:before], ["sync", "sync"])
-        self.assertIn('{ sync && { [ -n "$resume" ] || echo "$cur" >"$r/uninstalling"; } && sync; }', text(HOOK))
+        self.assertIn('dolphin_replace_marks set; } && sync \\\n'
+                      '                && { [ -n "$resume" ] || echo "$cur" >"$r/uninstalling"; } && sync; }', text(HOOK))
         self.assertGreater(len(calls) - calls[::-1].index("sync"),
                            calls.index(f"restorecon -R /data/media/0/Android/data/{PKG}"))
 
@@ -567,8 +585,9 @@ class DolphinReplace(util.TestCase):
 
     def test_cut_off_anywhere_then_played_loses_no_save(self):
         """Power lost at each step, then Dolphin (whichever is installed) is played until setup runs again, as at
-        a Nano/Android switch weeks later. What was saved since and what was there before are both still there,
-        and a Dolphin that had all its saves goes on with the newer ones."""
+        a Nano/Android switch weeks later. A Dolphin that still had everything goes on with the newer saves; else
+        everything from before comes back, however many of the old names were made again, and the newer saves are
+        kept aside."""
         at = 1
         while True:
             with self.subTest(at=at):
@@ -578,27 +597,106 @@ class DolphinReplace(util.TestCase):
                 at += 1
                 if box.installed() is None:
                     continue
-                whole = all(os.path.exists(f"{box.ext}/{f}") for f in OLD_EXT if "StateSaves" in f or "Wii" in f)
+                whole = (all(os.path.exists(f"{box.ext}/{f}") for f in OLD_EXT)
+                         and all(os.path.exists(f"{box.data}/{f}") for f in KEPT_DATA))
                 os.makedirs(box.data, exist_ok=True)    # Android makes a missing app folder again at boot
                 box.play("newer")
                 box.run()
                 self.assertEqual(box.installed(), "thimsy-apk")
-                live = tree(box.ext)
-                kept = [tree(f"{d}/ext") for d in box.aside("kept")]
-                new = [tree(d) for d in box.aside("new")]
-                self.assertIn("newer", [t.get(SAVE) for t in [live] + new])
-                self.assertIn("newer", [t.get("files/StateSaves/GZLE01.s01") for t in [live] + new])
-                self.assertEqual(live["files/Wii/title/00000001/data.bin"], "nand")
-                self.assertEqual(live["files/Config/Hotkeys.ini"], OLD_EXT["files/Config/Hotkeys.ini"])
+                live, new = tree(box.ext), [tree(d) for d in box.aside("new")]
+                saves = {SAVE: "newer", "files/Wii/title/00000001/data.bin": "newer", "files/StateSaves/GZLE01.s01": "newer"}
+                gc = {"files/GC": ("link", "/mnt/media_rw/1234-ABCD/emulator_config/dolphin/GC")}
                 if whole:
-                    self.assertEqual(live[SAVE], "newer")
+                    self.assertEqual(live, {**OLD_EXT, **gc, **saves})
+                    self.assertEqual(new, [])
                 else:
-                    self.assertIn("state", [t.get(SAVE) for t in [live] + kept])
-                before = tree(box.ext)
+                    self.assertEqual(live, {**OLD_EXT, **gc})
+                    self.assertEqual(len(new), 1)
+                    self.assertEqual({k: new[0].get(k) for k in saves}, saves)
+                self.assertEqual({k: v for k, v in tree(box.data).items() if "cache/" not in k}, KEPT_DATA)
                 box.play("newest")
                 box.run()                               # and nothing comes back over it at the run after
-                self.assertEqual(tree(box.ext), dict(before, **{SAVE: "newest", "files/StateSaves/GZLE01.s01": "newest"}))
+                self.assertEqual(tree(box.ext), dict(live, **dict.fromkeys(saves, "newest")))
         self.assertGreater(at, 20)
+
+    def test_old_names_made_again_do_not_pass_for_the_old_files(self):
+        """Power lost in the uninstall with a part deleted, whichever part went first; Dolphin then makes every
+        missing file again under its old name. All of the old data comes back, the new files are kept aside."""
+        app, ext = f"data/data/{PKG}", f"data/media/0/Android/data/{PKG}"
+        for name, gone in (("all", (app, ext)), ("app", (app,)), ("card", (app, f"{ext}/files/GC")),
+                           ("saves", (f"{ext}/files/StateSaves",)), ("settings", (app, f"{ext}/files/Config"))):
+            with self.subTest(name):
+                box = Box(self, name).old_dolphin()
+                os.remove(f"{box.ext}/files/GC")        # memory cards in the internal storage
+                old = dict(OLD_EXT, **{"files/GC/USA/Card A/MemoryCardA.USA.raw": "card"})
+                box.put(box.ext, old)
+                box.cut_uninstall(*gone)
+                for top, files in ((box.data, OLD_DATA), (box.ext, old)):
+                    box.put(top, {k: "fresh" for k in files if not os.path.exists(f"{top}/{k}")})
+                fresh = [k for k in old if text(f"{box.ext}/{k}") == "fresh"]
+                box.run()
+                self.assertEqual(tree(box.ext), old)
+                self.assertEqual(tree(box.data), dict(KEPT_DATA, **{"cache/new-cache.bin": "new\n"}))
+                self.assertEqual([[t[k] for k in fresh] for t in map(tree, box.aside("new"))],
+                                 [["fresh"] * len(fresh)] if fresh else [])
+
+    def test_changed_settings_are_not_lost_either(self):
+        """The run was cut off and only settings changed since, no save."""
+        newer = {"files/Config/Dolphin.ini": "[Core]\nGFXBackend = OGL\n", "files/GameSettings/GZLE01.ini": "[Core]\n"}
+        prefs = {"shared_prefs/org.dolphinemu.dolphinemu_preferences.xml": "<map>newer</map>"}
+        with self.subTest("nothing was deleted yet: Dolphin goes on with them"):
+            box = Box(self, "whole").old_dolphin()
+            box.put(box.ext, {"files/Cache/old.bin": "x"})
+            box.cut_uninstall()
+            os.remove(f"{box.ext}/files/Cache/old.bin")  # a cache Dolphin emptied: no sign of an uninstall
+            box.put(box.ext, newer)
+            box.put(box.data, prefs)
+            box.run()
+            live = tree(box.ext)
+            del live["files/GC"]
+            self.assertEqual(live, {**OLD_EXT, **newer})
+            self.assertEqual({k: v for k, v in tree(box.data).items() if "cache/" not in k}, {**KEPT_DATA, **prefs})
+            self.assertEqual([tree(f"{d}/data") for d in box.aside("kept")], [OLD_DATA])
+        with self.subTest("the app folder was deleted: the data from before comes back, theirs is kept aside"):
+            box = Box(self, "part").old_dolphin()
+            box.cut_uninstall(f"data/data/{PKG}")
+            os.makedirs(box.data)
+            box.put(box.ext, newer)
+            box.run()
+            self.assertOldDataLive(box)
+            self.assertEqual([{k: tree(d).get(k) for k in newer} for d in box.aside("new")], [newer])
+
+    def assertOldDataLive(self, box):
+        live = tree(box.ext)
+        del live["files/GC"]
+        self.assertEqual(live, OLD_EXT)
+        self.assertEqual({k: v for k, v in tree(box.data).items() if "cache/" not in k}, KEPT_DATA)
+
+    def test_what_is_back_is_known_by_the_install_not_by_its_apk_path(self):
+        """Cut off with everything back but the copy not yet deleted. Setup on the 1.2 base installs the same APK
+        again before the hook, which gives it another path: what was saved since stays. A Dolphin that was
+        uninstalled and installed anew has none of the data, so all of it comes back."""
+        def cut_when_back(name):
+            box = Box(self, name).old_dolphin()
+            script = box.script().replace("restorecon() { cut;", 'restorecon() { [ "$1" != -R ] || kill -9 $$; cut;')
+            subprocess.run(["sh", "-c", script], capture_output=True, text=True)
+            self.assertEqual((box.installed(), text(f"{box.ext}/{SAVE}")), ("thimsy-apk", "state"))
+            self.assertTrue(os.path.exists(f"{box.stash}/stashed"))
+            return box
+        box = cut_when_back("same")
+        box.flag("reinstalled")
+        box.play("newer")
+        box.run()
+        self.assertEqual(text(f"{box.ext}/{SAVE}"), "newer")
+        self.assertEqual((box.aside("new"), box.aside("kept")), ([], []))
+        self.assertNotIn(".thimsy_replace", tree(box.data))
+        box = cut_when_back("anew")
+        subprocess.run(["rm", "-rf", box.data, box.ext], check=True)
+        os.makedirs(box.data)
+        box.play("newer")
+        box.run()
+        self.assertOldDataLive(box)
+        self.assertEqual([tree(d)[SAVE] for d in box.aside("new")], ["newer"])
 
     def test_saves_moved_to_the_card_come_back_as_the_link(self):
         """Move Emulator Files put the saves on the card. A Dolphin that starts before its links are back makes
