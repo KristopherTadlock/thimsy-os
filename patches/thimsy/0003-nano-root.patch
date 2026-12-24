@@ -3557,10 +3557,10 @@ index 00000000000..f3a95c04e2a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
 new file mode 100644
-index 00000000000..cb9ae8df89f
+index 00000000000..839fb4dab0e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
-@@ -0,0 +1,719 @@
+@@ -0,0 +1,732 @@
 +// GammaOS Nano: emulator settings in app-private folders, kept in step with the microSD card.
 +//
 +// Move Emulator Files to microSD points each emulator at its folder on the card where it has a
@@ -3880,6 +3880,19 @@ index 00000000000..cb9ae8df89f
 +        if (path.size() > n && path.compare(path.size() - n, n, ext) == 0) return true;
 +    }
 +    return false;
++}
++
++bool prefsCutShort(const std::string& rel, const std::string& text) {
++    static const std::string dir = "shared_prefs/", ext = ".xml";
++    if (rel.compare(0, dir.size(), dir) != 0 || rel.size() < ext.size() ||
++        rel.compare(rel.size() - ext.size(), ext.size(), ext) != 0)
++        return false;
++    const size_t end = text.find_last_not_of(" \t\r\n") + 1;   // 0 when there is nothing else
++    for (const char* last : {"</map>", "<map />", "<map/>"}) {
++        const size_t n = strlen(last);
++        if (end >= n && text.compare(end - n, n, last) == 0) return false;
++    }
++    return true;
 +}
 +
 +// A line that is not whole (cut short, or damaged) is left out: its file counts as never synced and is
@@ -4282,10 +4295,10 @@ index 00000000000..cb9ae8df89f
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h
 new file mode 100644
-index 00000000000..c57b59cd89d
+index 00000000000..a8cd8b8820b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,261 @@
 +// The emulator settings that live in an app's private folder (Android preferences, button maps,
 +// ScummVM's scummvm.ini, Vita3K's config.yml, WatermelonDS's layouts, RetroArch's controller
 +// profiles), kept in step with a copy on the microSD card (NanoEmuSync.cpp has why and how). No
@@ -4387,6 +4400,9 @@ index 00000000000..c57b59cd89d
 +// A settings file no emulator leaves empty (XML, JSON, INI, YAML): an empty copy is one a write or a card
 +// lost, and never goes into an app.
 +bool neverEmpty(const std::string& path);
++// An Android preferences file (shared_prefs/*.xml) without its end, cut short by a write or a card: Android
++// reads it as no settings at all, so it never goes into an app either. rel: below the app's data folder.
++bool prefsCutShort(const std::string& rel, const std::string& text);
 +Act decide(bool haveBase, int64_t baseApp, int64_t baseCard, int64_t app, int64_t card, bool preferApp = false);
 +
 +// What the last sync left, per card, emulator and file ("<card>\x1f<emu>\x1f<rel>"): the app side's
@@ -4454,7 +4470,8 @@ index 00000000000..c57b59cd89d
 +
 +// For a file merged by id, a card copy (card) that is not a JSON list (empty, cut short, broken on
 +// a PC) never goes into the app over a copy that is one (app): the app's goes to the card instead,
-+// and the card's is kept beside it as <file>.bak. Else WatermelonDS would lose every layout.
++// and the card's is kept beside it as <file>.bak. Else WatermelonDS would lose every layout. While the
++// app has no list either, neither copy is touched and the file counts as never synced.
 +bool cardListBroken(const Item& it, const std::string& card, const std::string& app);
 +
 +// The files of a folder an app filled from its own package in one go (RetroArch's controller
