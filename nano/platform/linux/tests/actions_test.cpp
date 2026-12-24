@@ -736,3 +736,41 @@ TEST(WpaCtrl, AFullQueueEndsAtTheDeadline) {
     for (int fd : senders) close(fd);
     close(daemon);
 }
+
+// A wpa_supplicant too busy to answer REMOVE_NETWORK in time still removes the network when it comes to
+// it: without the SAVE_CONFIG after it the network would be back after a restart.
+TEST(WpaText, ARemovalAnsweredTooLateIsStillSaved) {
+    using nanolinux::wpa::Forgot;
+    const std::string header = "network id / ssid / bssid / flags\n", cafe = "4\tCafe\tany\t\n";
+    struct {
+        const char* name;
+        bool saveAnswered, removed;
+        Forgot want;
+    } cases[] = {
+        {"late", true, true, Forgot::Yes},
+        {"never taken", true, false, Forgot::No},
+        {"silent", false, false, Forgot::No},
+    };
+    for (const auto& t : cases) {
+        compat_test::ScratchDir dir;
+        const std::string settings = dir / (nanolinux::wpa::hexOf("Cafe") + ".conf");
+        put(settings, "ip=static\n");
+        std::vector<std::string> sent;
+        const Forgot got = nanolinux::wpa::forgetNetwork(
+            [&](const std::string& c, std::string* reply) {
+                sent.push_back(c);
+                if (c == "REMOVE_NETWORK 4") return false;   // no reply in time
+                if (c == "SAVE_CONFIG") {
+                    if (t.saveAnswered) *reply = "OK\n";
+                    return t.saveAnswered;
+                }
+                *reply = header + (sent.size() > 1 && t.removed ? std::string() : cafe);
+                return true;
+            },
+            4, dir.path());
+        EXPECT_EQ((int)got, (int)t.want) << t.name;
+        ASSERT_GE(sent.size(), 3u) << t.name;
+        EXPECT_EQ(sent[2], "SAVE_CONFIG") << t.name;
+        EXPECT_EQ(access(settings.c_str(), F_OK) != 0, t.want == Forgot::Yes) << t.name;
+    }
+}

@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -313,6 +314,33 @@ std::string forgottenSsid(const std::vector<Saved>& before, int id) {
 bool removeNetworkSettings(const std::string& dir, const std::string& ssid) {
     if (ssid.empty()) return false;
     return unlink((dir + "/" + hexOf(ssid) + ".conf").c_str()) == 0;
+}
+
+Forgot forgetNetwork(const std::function<bool(const std::string& command, std::string* reply)>& request, int id,
+                     const std::string& settingsDir) {
+    const auto list = [&request](std::vector<Saved>* out) {
+        std::string reply;
+        if (!request("LIST_NETWORKS", &reply) || reply.compare(0, 4, "FAIL") == 0) return false;
+        *out = parseNetworks(reply);
+        return true;
+    };
+    // The SSID first: its settings file is named by it (W40-D15b).
+    std::vector<Saved> before;
+    (void)list(&before);
+    std::string reply;
+    const bool answered = request("REMOVE_NETWORK " + std::to_string(id), &reply);
+    if (answered && !isOk(reply)) return Forgot::No;
+    reply.clear();
+    if (!request("SAVE_CONFIG", &reply) || !isOk(reply)) return answered ? Forgot::NotSaved : Forgot::No;
+    if (!answered) {
+        std::vector<Saved> now;
+        if (!list(&now)) return Forgot::No;
+        for (const Saved& n : now) {
+            if (n.id == id) return Forgot::No;
+        }
+    }
+    (void)removeNetworkSettings(settingsDir, forgottenSsid(before, id));
+    return Forgot::Yes;
 }
 
 }  // namespace wpa

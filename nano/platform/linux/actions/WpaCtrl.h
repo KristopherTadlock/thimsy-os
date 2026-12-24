@@ -11,6 +11,7 @@
 // skipped. Not thread-safe: one Ctrl per thread.
 #pragma once
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -81,6 +82,18 @@ bool removeNetworkSettings(const std::string& dir, const std::string& ssid);
 // "" when `id` was not listed, or when another saved network keeps the same SSID (its settings are
 // by name, so they stay for it).
 std::string forgottenSsid(const std::vector<Saved>& before, int id);
+
+// Forgets network `id`: REMOVE_NETWORK and SAVE_CONFIG through `request` (Ctrl::request's result and
+// reply), then its settings in `settingsDir`, unless another saved network has its SSID. A removal not
+// answered in time is still saved: wpa_supplicant takes its requests in order, and without the save the
+// network would be back after a restart. It then counts as forgotten once the network is listed no more.
+enum class Forgot {
+    No,         // refused, or no answer: nothing is known to have been removed
+    NotSaved,   // removed, but the saved configuration still has it: its settings stay too
+    Yes,
+};
+Forgot forgetNetwork(const std::function<bool(const std::string& command, std::string* reply)>& request, int id,
+                     const std::string& settingsDir);
 
 }  // namespace wpa
 }  // namespace nanolinux
