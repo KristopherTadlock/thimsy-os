@@ -164,3 +164,4 @@ NanoWaveRules_test	-	-
 NanoWizText_test	NanoTextWrap.cpp	-
 NanoWorkerExit_test	-	-
 NanoWriteBufferCap_test	NanoWriteBuffer.cpp	-
+NanoZipCheck_test	-	-
