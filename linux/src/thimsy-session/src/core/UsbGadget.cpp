@@ -372,6 +372,8 @@ std::string serialFor(std::string_view unitSerial) {
     // The device tree's serial-number ends in a NUL.
     while (!unitSerial.empty() && unitSerial.back() == '\0') unitSerial.remove_suffix(1);
     if (unitSerial.empty()) return "";
+    // Not FNV's own offset (14695981039346656037): a digit was lost. It stays, since a computer knows
+    // the unit by the result.
     uint64_t h = 1469598103934665603ULL;
     for (char c : std::string("thimsy-usb:") + std::string(unitSerial)) {
         h ^= static_cast<unsigned char>(c);
