@@ -11,7 +11,8 @@
 #   copied, so it is there before the copy ends: .thimsy-copying, made before
 #   the first file and removed after the last is on the card, marks a copy that
 #   was cut (a power cut, the port closed), and the next start copies again.
-#   So does a folder whose PortMaster.sh or control.txt is gone or empty;
+#   When the release is the image's and a file the caller cannot do without
+#   (prepare's arguments) is gone or empty, mend puts back what is missing;
 # - gptokeyb, gptokeyb2, libinterpose and 7-Zip there are links to the image's
 #   own builds (packages thimsy-gptokeyb, thimsy-gptokeyb2, 7zip), made again
 #   at every start: the copies in PortMaster.zip are not in the image, and a
@@ -37,6 +38,30 @@ PM_CONTROL="$PM_PORTS/PortMaster"
 
 pm_log() { echo "portmaster: $*" >&2; }
 
+# mend FILE...: the files of the image's release that are gone or empty in the
+# control folder are put back, the FILEs first: deleted by hand, or PortMaster's
+# own update cut (a power cut, no room left). Not the whole release again: a
+# copy that ends for want of room would cut files that were good, and its mark
+# would keep every port from starting. Each file goes in by a rename, and what
+# has no room stays as it was. Fails only when one of the FILEs is still missing.
+mend() {
+	local src="$PM_SHARE/PortMaster" tmp="$PM_CONTROL/.thimsy-mend.$$" f
+	{ printf './%s\n' "$@"; (cd "$src" && find . -type f); } | while IFS= read -r f; do
+		[ -s "$src/$f" ] && [ ! -s "$PM_CONTROL/$f" ] || continue
+		pm_log "$PM_CONTROL/${f#./} is missing or empty: putting the image's back"
+		mkdir -p "$PM_CONTROL/${f%/*}" && cp "$src/$f" "$tmp" && mv -f "$tmp" "$PM_CONTROL/$f" ||
+			rm -f "$tmp"
+	done
+	for f in "$@"; do
+		if [ -s "$src/$f" ] && [ ! -s "$PM_CONTROL/$f" ]; then
+			pm_log "cannot put $PM_CONTROL/$f back"
+			return 1
+		fi
+	done
+}
+
+# prepare FILE...: the FILEs are those of the control folder that the caller
+# cannot do without.
 prepare() {
 	local src="$PM_SHARE/PortMaster" want have need
 	if [ ! -f "$src/.thimsy-pin" ]; then
@@ -52,15 +77,6 @@ prepare() {
 		pm_log "the last copy to $PM_CONTROL did not end"
 		have=
 	fi
-	# The files nothing starts without, gone or empty under a pin that is right:
-	# deleted by hand, or PortMaster's own update cut by a power cut. Without
-	# this the folder stays broken until the image brings another release.
-	for need in PortMaster.sh control.txt; do
-		if [ -n "$have" ] && [ -s "$src/$need" ] && [ ! -s "$PM_CONTROL/$need" ]; then
-			pm_log "$PM_CONTROL/$need is missing or empty"
-			have=
-		fi
-	done
 	if [ "$have" != "$want" ]; then
 		pm_log "copying PortMaster $want to $PM_CONTROL (was: ${have:-none})"
 		# Made before anything is copied and removed last: the pin is copied
@@ -86,6 +102,12 @@ prepare() {
 		else
 			pm_log "sync failed: the copy is not known to be on the card yet"
 		fi
+	else
+		for need in "$@"; do
+			[ -s "$PM_CONTROL/$need" ] && continue
+			mend "$@" || return 1
+			break
+		done
 	fi
 	local pair link target
 	for pair in \

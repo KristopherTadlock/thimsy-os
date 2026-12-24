@@ -7,6 +7,8 @@ folder in place of /usr/share/thimsy/portmaster, /usr/lib/thimsy/portmaster and 
     the image's release (.thimsy-pin) changes; what the ports added there stays;
   * a copy that was cut is made again at the next start, though the pin (one of the files copied)
     is already there: .thimsy-copying marks it, and goes only after the sync;
+  * a file that PortMaster (start) or a port (run-port) cannot do without, gone or empty, is put
+    back alone, so that a card with no room never costs a port that is whole;
   * gptokeyb, gptokeyb2, libinterpose and 7-Zip are links to the image's own builds, made at every
     start, and left out when the image lacks one;
   * mod_Thimsy.txt, Thimsy's platform file (CFW_NAME is Thimsy from /etc/os-release, research
@@ -188,7 +190,7 @@ class PortMasterScripts(unittest.TestCase):
         self.assertTrue((self.control / "gptokeyb").is_symlink())
         self.assertEqual(self.syncs(), ["marked"])
 
-    def test_a_missing_or_empty_program_is_copied_again(self) -> None:
+    def test_a_missing_or_empty_program_is_put_back(self) -> None:
         # The release is right and a file nothing starts without is not: deleted by hand, or
         # PortMaster's own update cut by a power cut.
         self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
@@ -204,6 +206,69 @@ class PortMasterScripts(unittest.TestCase):
                                  (self.share / "PortMaster" / name).read_text())
                 self.assertFalse((self.control / ".thimsy-copying").exists())
         self.assertEqual((self.control / "libs" / "a-port.squashfs").read_text(), "runtime")
+
+    def test_mending_puts_back_only_what_is_missing(self) -> None:
+        # An update cut by a power cut empties more than one file; what is there, updated from
+        # PortMaster's own menu, stays.
+        (self.share / "PortMaster" / "utils").mkdir()
+        (self.share / "PortMaster" / "utils" / "pm_launch.txt").write_text("launch\n")
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        (self.control / "control.txt").write_text("updated\n")
+        (self.control / "PortMaster.sh").write_text("")
+        shutil.rmtree(self.control / "utils")
+        r = self.run_script("start", "--prepare")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.control / "PortMaster.sh").read_text(),
+                         (self.share / "PortMaster" / "PortMaster.sh").read_text())
+        self.assertEqual((self.control / "utils" / "pm_launch.txt").read_text(), "launch\n")
+        self.assertEqual((self.control / "control.txt").read_text(), "updated\n")
+        self.assertEqual(list(self.control.glob(".thimsy-mend*")), [])
+
+    def no_room(self) -> str:
+        """A folder for PATH whose cp and extracting tar find no room, each leaving a cut file."""
+        fake = self.root / "noroom"
+        fake.mkdir()
+        (fake / "cp").write_text("#!/bin/sh\nfor to; do :; done\n: > \"$to\"\n"
+                                 "echo 'cp: No space left on device' >&2\nexit 1\n")
+        (fake / "tar").write_text("#!/bin/sh\n[ \"$1\" = xf ] || exec \"%s\" \"$@\"\n"
+                                  ": > control.txt\ncat > /dev/null\n"
+                                  "echo 'tar: No space left on device' >&2\nexit 1\n" % shutil.which("tar"))
+        for n in ("cp", "tar"):
+            os.chmod(fake / n, 0o755)
+        return str(fake)
+
+    def test_a_port_starts_without_portmasters_program(self) -> None:
+        # PortMaster's own update ran out of room: PortMaster.sh is empty, control.txt is good. A
+        # port never runs PortMaster.sh, so it starts, also after PortMaster itself could not.
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        port = self.storage / "ports" / "Game.sh"
+        port.write_text("echo the port runs\n")
+        (self.control / "PortMaster.sh").write_text("")
+        full = self.no_room()
+        r = self.run_script("run-port", str(port), path=full)
+        self.assertEqual((r.returncode, r.stdout), (0, "the port runs\n"), r.stderr)
+        r = self.run_script("start", path=full)
+        self.assertEqual((r.returncode, r.stdout), (1, ""), r.stderr)
+        self.assertIn("cannot put", r.stderr)
+        self.assertEqual((self.control / "control.txt").read_text(), "echo control 1\n")
+        self.assertEqual(list(self.control.glob(".thimsy-mend*")), [])
+        r = self.run_script("run-port", str(port), path=full)
+        self.assertEqual((r.returncode, r.stdout), (0, "the port runs\n"), r.stderr)
+        # Room again: PortMaster mends itself.
+        r = self.run_script("start", "--prepare")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertGreater((self.control / "PortMaster.sh").stat().st_size, 0)
+
+    def test_a_port_needs_control_txt(self) -> None:
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        port = self.storage / "ports" / "Game.sh"
+        port.write_text("echo the port runs\n")
+        (self.control / "control.txt").unlink()
+        r = self.run_script("run-port", str(port), path=self.no_room())
+        self.assertEqual((r.returncode, r.stdout), (1, ""), r.stderr)
+        r = self.run_script("run-port", str(port))
+        self.assertEqual((r.returncode, r.stdout), (0, "the port runs\n"), r.stderr)
+        self.assertEqual((self.control / "control.txt").read_text(), "echo control 1\n")
 
     def test_a_full_card_still_starts_what_is_ready(self) -> None:
         # Nothing has to be written when the folder is ready, so a cp that finds no room is not
