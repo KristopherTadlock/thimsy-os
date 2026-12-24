@@ -304,8 +304,9 @@ BatteryReading readBattery(const std::string& root) {
     b.charging = r.charging;
     const std::string base = root + kSupplyDir + "/" + r.supply;
     long long v = 0;
-    if (readLongLong(base + "/voltage_now", &v)) b.microvolts = v;
-    if (readLongLong(base + "/current_now", &v)) b.microamps = v;
+    // RK817's driver (the RK3566 handhelds) has only the averages, no voltage_now or current_now.
+    if (readLongLong(base + "/voltage_now", &v) || readLongLong(base + "/voltage_avg", &v)) b.microvolts = v;
+    if (readLongLong(base + "/current_now", &v) || readLongLong(base + "/current_avg", &v)) b.microamps = v;
     return b;
 }
 

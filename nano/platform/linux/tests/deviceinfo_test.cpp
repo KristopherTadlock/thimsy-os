@@ -226,6 +226,35 @@ TEST_F(DeviceInfoTest, TheBatteryIsPowersSupplyWithItsVoltageAndCurrent) {
     EXPECT_FALSE(nanolinux::deviceinfo::readBattery(root()).charging);
 }
 
+// The RK3566 handhelds' battery as Linux 7.3.5's rk817_charger shows it: averages only, so the Control
+// Center's watts stood at 0.0.
+TEST_F(DeviceInfoTest, ABatteryWithOnlyAveragesGivesThem) {
+    put(supply("battery/type"), "Battery\n");
+    put(supply("battery/present"), "1\n");
+    put(supply("battery/capacity"), "76\n");
+    put(supply("battery/status"), "Discharging\n");
+    put(supply("battery/voltage_avg"), "3801000\n");
+    put(supply("battery/current_avg"), "-640000\n");
+    BatteryReading b = nanolinux::deviceinfo::readBattery(root());
+    EXPECT_EQ(b.microvolts, 3801000LL);
+    EXPECT_EQ(b.microamps, -640000LL);
+    // A driver with both: the present values.
+    put(supply("battery/voltage_now"), "3790000\n");
+    put(supply("battery/current_now"), "-655000\n");
+    b = nanolinux::deviceinfo::readBattery(root());
+    EXPECT_EQ(b.microvolts, 3790000LL);
+    EXPECT_EQ(b.microamps, -655000LL);
+}
+
+// The zones of the RK3566's own device tree (Linux 7.3.5, rk356x-base.dtsi): there is no soc-thermal.
+TEST_F(DeviceInfoTest, TheRk3566sZonesAreFoundWithoutABlock) {
+    addZone(0, "cpu-thermal", "47222");
+    addZone(1, "gpu-thermal", "46111");
+    const Nodes n = nodesFor(R"({"id": "anbernic-rg-arc-d"})");
+    EXPECT_EQ(nanolinux::deviceinfo::readTempC(n.socTemp), 47);
+    EXPECT_EQ(nanolinux::deviceinfo::readTempC(n.gpuTemp), 46);
+}
+
 TEST_F(DeviceInfoTest, ABatteryWithoutStatusChargesWhenAChargerIsOnline) {
     put(supply("usb/type"), "USB\n");
     put(supply("usb/online"), "1\n");

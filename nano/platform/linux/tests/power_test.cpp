@@ -145,6 +145,27 @@ TEST_F(PowerTest, NoStatusUsesTheExternalSupply) {
     EXPECT_TRUE(nanolinux::power::readBattery(root()).charging);
 }
 
+// An RG ARC left on its charger. RK817's driver says "Discharging" whenever the battery's current reads
+// under 0, which it can do by turns once the charge has ended: the bolt would come and go at 100 %.
+TEST_F(PowerTest, AFullBatteryOnAChargerIsChargingWhateverItsStatus) {
+    put(supply("battery/type"), "Battery\n");
+    put(supply("battery/capacity"), "100\n");
+    put(supply("charger/type"), "USB\n");
+    put(supply("charger/online"), "1\n");
+    for (const char* status : {"Full\n", "Discharging\n", "Not charging\n"}) {
+        put(supply("battery/status"), status);
+        EXPECT_TRUE(nanolinux::power::readBattery(root()).charging) << status;
+    }
+    // Unplugged at 100 %: not charging.
+    put(supply("battery/status"), "Discharging\n");
+    put(supply("charger/online"), "0\n");
+    EXPECT_FALSE(nanolinux::power::readBattery(root()).charging);
+    // A charger too weak for the game: the battery goes down, and the status says so.
+    put(supply("charger/online"), "1\n");
+    put(supply("battery/capacity"), "99\n");
+    EXPECT_FALSE(nanolinux::power::readBattery(root()).charging);
+}
+
 // NanoMenuMtp.cpp's charger reads (W37-storage): the supplies by type, not by name.
 TEST_F(PowerTest, ChargerKinds) {
     using nanolinux::power::ChargerKind;

@@ -245,6 +245,11 @@ BatteryReading readBattery(const std::string& root) {
         if (hasStatus) r.charging = status == "Charging" || status == "Full";
     }
     if (r.found && !hasStatus) r.charging = externalOnline;
+    // At 100 % on a charger the battery is full, whatever the status says: RK817's driver (the RK3566
+    // handhelds) says "Discharging" whenever the battery's current reads under 0, and once the charge has
+    // ended that current is near 0, either side of it. Under 100 % its word stands: on a weak
+    // charger the battery does go down.
+    if (r.found && externalOnline && r.percent >= 100) r.charging = true;
     return r;
 }
 
