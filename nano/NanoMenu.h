@@ -55,6 +55,7 @@
 #include "NanoTouchMount.h"   // the touchscreen's mounting for the DRM-direct home (W40-C10)
 #include "NanoDisplayTarget.h"   // touchRoute, where the touchscreen's touches go
 #include "NanoAudio.h"
+#include "NanoMenuSounds.h"   // the DSi home's music: when its stream opens and closes
 #include "NanoTsDemux.h"
 #include "NanoAviDemux.h"
 #include "NanoScraper.h"
@@ -5676,9 +5677,8 @@ private:
     // AAudioStreamBuilder_openStream() BLOCKS until the audio service + HAL are up, which on a
     // cold boot can exceed the render watchdog (8s) and SIGABRT the whole process into a crash
     // loop. So the DSi ambiance stream is opened on a DETACHED thread, never on the render
-    // thread. This atomic gates a single in-flight open so the render loop never touches the
-    // player while its stream is being (asynchronously) opened.
-    std::atomic<bool> mAmbianceOpening{false};
+    // thread. mAmbiance (NanoMenuSounds.h) says who has the player: the render loop never touches
+    // it while its stream is being (asynchronously) opened.
     bool mDirectAmbiancePlaying = false;   // the direct-PCM carousel BGM loop is the active bed (pre-boot)
     bool mDirectWarmHold = false;          // DSi: card held open (silence) from the first frame so the amp is up before the first sound
     bool mPs3DirectHolding = false;        // PS3 theme is holding card0 open through early boot (ps3EarlyAudioTick)
@@ -5687,8 +5687,9 @@ private:
     // Looping DSi home background ambiance (menu_ambiance.wav), looped by restart-on-ended,
     // stopped off-home.
     NanoAudioPlayer mAmbiancePlayer;
-    std::atomic<bool> mAmbiancePlaying{false};
+    menusounds::Music mAmbiance;
     void ndsAmbianceTick(bool wantOnHome);   // per-frame: start/loop/stop the carousel ambiance
+    void ambianceRest();                     // close it where those frames end: screen off, an app in front, the exit
     void ps3EarlyAudioTick();                // per-frame: PS3 theme holds card0 open through early boot (SFX audibility)
     // Pre-boot-complete menu-effect hook shared by the DSi + PS3 themes: while the RK3568 audio server
     // is still initialising, play the effect on the direct-ALSA one-shot path (mixed over any early
@@ -5700,8 +5701,6 @@ private:
     // PS3 XMB cursor/enter sound (SE02_Cursor.wav): a dedicated low-latency SFX player, decoded once
     // and retriggered by a non-blocking atomic on each D-pad/touch move and on item enter. The audio
     // is mixed on the AAudio callback thread so it never touches nano's render performance.
-    std::atomic<bool> mNavSfxLoaded{false};
-    std::atomic<bool> mNavSfxOpening{false};
     void ps3NavSound();                      // cursor move (SE02_Cursor); thin wrapper over ps3Sfx
     // Authentic PS3 XMB nav effects (firmware system_plugin: SE02 cursor / SE03 OK / SE04 back /
     // SE05 category / SE08 option / SE09 error). ps3Sfx(PS3_SFX_* id, the namespace-scope Ps3SfxId

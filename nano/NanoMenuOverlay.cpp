@@ -2237,6 +2237,7 @@ void NanoMenu::overlayHide() {
     // The PSP clock goes with the layer: hidden, it is not drawn, so nothing else would stop its
     // capture of the app and its sensor. The hold above has let the game go.
     pspClockDrop();
+    ambianceRest();   // the DSi home's music, for the same reason
     // Hand orientation back to the foreground app (its per-app override or its own
     // request) the instant the overlay is dismissed.
     orientationTick();

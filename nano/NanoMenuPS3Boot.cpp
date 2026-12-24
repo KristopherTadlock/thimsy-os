@@ -270,20 +270,19 @@ void NanoMenu::bootSoundPlay() {
 void NanoMenu::bootSoundDrop() {
     if (gBootSfxState.exchange(2) == 1) gBootSfx.release();
 }
-static std::string       gEsdeSfxPath[7];
-static std::atomic<bool> gEsdeSfxOpening[7];
+static menusounds::ThemeClip gEsdeClip[7];
 
 void NanoMenu::esdeSfx(int which) {
     if (!mEsdeTheme || !navSoundsOn()) return;
     if (which < 0 || which >= 7) return;
     const std::string path = mEsdeSoundPath[which];   // cached at load; no live-doc race
-    if (path.empty()) return;
-    if (gEsdeSfxOpening[which].load()) return;    // one decode in flight per clip; it writes gEsdeSfxPath
-    if (gEsdeSfx[which].loaded() && gEsdeSfxPath[which] == path) { gEsdeSfx[which].trigger(); return; }
-    gEsdeSfxOpening[which].store(true);           // only the render thread comes here
+    const menusounds::ThemeClip::Do what = gEsdeClip[which].press(path);
+    if (what == menusounds::ThemeClip::Do::Play) gEsdeSfx[which].trigger();
+    if (what != menusounds::ThemeClip::Do::Load) return;
     std::thread([which, path]() {
-        if (gEsdeSfx[which].load(path, 0.8f)) { gEsdeSfxPath[which] = path; gEsdeSfx[which].trigger(); }
-        gEsdeSfxOpening[which].store(false);
+        const bool ok = gEsdeSfx[which].load(path, 0.8f);
+        if (ok) gEsdeSfx[which].trigger();
+        gEsdeClip[which].loaded(path, ok);
     }).detach();
 }
 
@@ -294,7 +293,7 @@ void NanoMenu::esdeSfx(int which) {
 void NanoMenu::esdeCacheSounds() {
     static const char* kNames[7] = {
         "systembrowse", "quicksysselect", "select", "back", "scroll", "favorite", "launch" };
-    for (int i = 0; i < 7; i++) mEsdeSoundPath[i].clear();
+    for (int i = 0; i < 7; i++) { mEsdeSoundPath[i].clear(); gEsdeClip[i].forget(); }
     if (!mEsdeDoc.valid()) return;
     const nanoesde::View* v = mEsdeDoc.view("system");
     if (!v) return;
@@ -380,30 +379,44 @@ void NanoMenu::ndsAmbianceTick(bool wantOnHome) {
         nanoDirectShutdown();                 // bounded wait: the PCM is closed before AAudio opens (no EBUSY)
         mDirectAmbiancePlaying = false;
         mDirectHandedOff = true;              // card0 handed to the HAL; the safety-net tick need not repeat it
-        // fall through: mAmbiancePlaying is still false, so the AAudio block opens fresh.
+        // fall through: the AAudio player is still closed, so the block below opens it.
     }
 
     // ---- Phase B: AAudio path (all devices post-boot, or where direct is unavailable) ----
-    if (mAmbianceOpening) return;   // a bg open is in flight: never touch the player concurrently
-    if (!wantOnHome) {
-        if (mAmbiancePlaying) { mAmbiancePlayer.stop(); mAmbiancePlaying = false; }
-        return;
-    }
-    if (!mAmbiancePlaying) {
-        mAmbianceOpening.store(true);
+    switch (mAmbiance.tick(wantOnHome, uptimeMillis())) {
+    case menusounds::Music::Do::Nothing:
+        break;
+    case menusounds::Music::Do::Stop:
+        mAmbiancePlayer.stop();
+        break;
+    case menusounds::Music::Do::Loop:
+        if (mAmbiancePlayer.ended()) { mAmbiancePlayer.seek(0.0); mAmbiancePlayer.play(); }
+        break;
+    case menusounds::Music::Do::Open: {
         std::string path = dsiAudioPath("menu_ambiance.wav");
-        std::thread([this, path]() {
+        std::thread([this, running = mWorkerExit.enter(), path]() {
             mAmbiancePlayer.init();
-            if (mAmbiancePlayer.open(path)) {
+            const bool ok = mAmbiancePlayer.open(path);
+            if (ok) {
                 mAmbiancePlayer.setVolume(0.56f);   // web master 0.8 * voice 0.7 (was 0.7, a 1:1 miss)
                 mAmbiancePlayer.play();
-                mAmbiancePlaying = true;
             }
-            mAmbianceOpening.store(false);
+            if (!mAmbiance.opened(ok, uptimeMillis())) {   // not wanted any more, or it did not open
+                mAmbiancePlayer.release();
+                mAmbiance.closed();
+            }
         }).detach();
-        return;
+        break;
     }
-    if (mAmbiancePlayer.ended()) { mAmbiancePlayer.seek(0.0); mAmbiancePlayer.play(); }  // loop
+    }
+}
+
+// The home's music ends and its stream is closed, where the ticks above stop coming: the screen goes dark, a
+// game or app takes the screen, Nano ends. Closed, not only stopped: an open stream can keep the device from
+// sleeping. Nothing to do when it is not open. The next tick on the home starts it again.
+void NanoMenu::ambianceRest() {
+    if (mDirectAmbiancePlaying) { nanoDirectStopLoop(); mDirectAmbiancePlaying = false; }
+    if (mAmbiance.rest()) mAmbiancePlayer.release();
 }
 
 // PS3 XMB early-boot audio hold. The DSi keeps card0 (the direct-ALSA PCM) held open through the
@@ -421,8 +434,9 @@ void NanoMenu::ps3EarlyAudioTick() {
     if (mNdsTheme) {
         // A LIVE PS3->DSi theme switch (the Home Theme row flips mNdsTheme in-memory without a
         // restart) during the hold window would leak our hold; release it so ndsAmbianceTick
-        // cleanly owns the direct engine from here.
-        if (mPs3DirectHolding) { nanoDirectHoldOpen(false); mPs3DirectHolding = false; }
+        // cleanly owns the direct engine from here. Its own hold is already on (it takes one in every
+        // theme, before this runs), and both are the engine's one switch: off only without that one.
+        if (mPs3DirectHolding) { if (!mDirectWarmHold) nanoDirectHoldOpen(false); mPs3DirectHolding = false; }
         return;                                              // DSi uses ndsAmbianceTick's own hold
     }
     const bool direct = earlyAudioDirect();
