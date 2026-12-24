@@ -16,6 +16,7 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 namespace nanoscrapefetch {
@@ -98,6 +99,47 @@ inline bool pictureThere(const std::string& path) {
 inline bool fileThere(const std::string& path) {
     struct stat st;
     return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
+}
+
+// The room a scrape needs to go on: for a picture (or its own notes), and for manuals and videos, which stop
+// while this much is still free, so that a scrape never leaves a game no room to save or Nano none for its lists.
+constexpr uint64_t kPictureRoom = 8ull << 20;
+constexpr uint64_t kKeepFreeBytes = 128ull << 20;
+
+// Less than NEED is free. A share may tell no size at all: not limited.
+inline bool tooFull(const struct statvfs& v, uint64_t need) {
+    return v.f_blocks > 0 && (uint64_t)v.f_bavail * (uint64_t)v.f_frsize < need;
+}
+
+// Whether FILE could be saved now, by the nearest folder of it that is there. Asked before a game is looked
+// up: a lookup costs the account one of its requests for the day, for art that could not be kept.
+enum class Place { Ok, Full, ReadOnly, Away };
+inline Place placeFor(const std::string& file, uint64_t need, bool (*volumeRoot)(const std::string&)) {
+    std::string dir = file;
+    struct stat st;
+    do {
+        const size_t slash = dir.find_last_of('/');
+        dir = slash == std::string::npos || slash == 0 ? std::string("/") : dir.substr(0, slash);
+        if (stat(dir.c_str(), &st) == 0) break;
+        if (volumeRoot(dir)) return Place::Away;   // the card is out, or the share away
+    } while (dir != "/");
+    struct statvfs v;
+    if (statvfs(dir.c_str(), &v) != 0) return Place::Away;
+    if (v.f_flag & ST_RDONLY) return Place::ReadOnly;
+    return tooFull(v, need) ? Place::Full : Place::Ok;
+}
+
+// ScreenScraper's answer (plain text, in French) refuses the account or the app, not this one game: the day's
+// requests or unknown games are used up, the login is wrong, the app is blocked. Every other game would get
+// the same answer, so it is not asked for them. "Too many at once" and "closed right now" pass by themselves.
+inline bool accountRefused(const std::string& body) {
+    std::string low = body;
+    for (char& c : low)
+        if (c >= 'A' && c <= 'Z') c = (char)(c + ('a' - 'A'));
+    for (const char* m : {"quota de scrape", "faite du tri", "erreur de login", "identifiants d\xc3\xa9veloppeur",
+                          "identifiants developpeur", "blacklist"})
+        if (low.find(m) != std::string::npos) return true;
+    return false;
 }
 
 }  // namespace nanoscrapefetch

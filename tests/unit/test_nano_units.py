@@ -1585,7 +1585,11 @@ class HostTests(util.TestCase):
                      "ScrapePlan.OverwriteIgnoresMissingMetadata", "ScrapePlan.WhatCountsAsMetadata",
                      "ScrapePlan.MetadataCountsWhereverItIs", "ScrapePlan.KeptArtJoinsAfterAFailedMetadataLookup",
                      "ScrapePlan.AHandPickedCoverStaysManual", "ScrapePlan.MissingExtraMediaWaits24Hours",
-                     "ScrapePlan.TheScrapeServiceStaysAwake"):
+                     "ScrapePlan.TheScrapeServiceStaysAwake", "ScrapePlan.ACoverThatDidNotArriveIsAskedForAgain",
+                     "ScrapePlan.WhatAGameLacksIsAskedForUnderTheNameItWasFoundBy",
+                     "ScrapePlan.ACoverFetchedLaterKeepsTheWaitForExtraMedia",
+                     "ScrapePlan.ATitleTypedOrACoverResetTakesTheSearchNameBack",
+                     "ScrapePlan.MissingExtraMediaWaitsOnlyForTheSameGame"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
         self.assertNotIn("FAILED", proc.stdout)
 
@@ -2139,7 +2143,8 @@ class ScrapeSkipWiring(util.TestCase):
                       "                                           !j.extras.empty(), w.extras.size(), j.needMeta);\n",
                       worker)
         self.assertIn("        if (!plan.lookup) {   // it has its art, extra media and metadata: no request\n", worker)
-        nothing = worker[worker.index("if (!plan.lookup) {"):worker.index("w.r = scrapeRom(")]
+        nothing = worker[worker.index("if (!plan.lookup) {"):worker.index("        // Not asked for when the answer is known")]
+        self.assertNotIn("scrapeRom(", nothing)
         self.assertTrue(nothing.rstrip().endswith("return;\n        }"), nothing[-200:])   # and no lookup after it
         # A game without metadata (scrape44-9): looked up for it, its art kept, a full result.
         self.assertIn("        w.extrasOnly = !box && !fan && !j.extras.empty() && !j.needMeta;\n", worker)
@@ -2169,10 +2174,9 @@ class ScrapeSkipWiring(util.TestCase):
                       "                                                      se && nanoscraper::lookedUp(se->scraper), se && hasMeta(*se),\n"
                       "                                                      gl != mEsdeGamelistMeta.end() && hasMeta(gl->second));\n",
                       home)
-        self.assertIn("                    if (j.extras.empty() && !j.needMeta) continue;   // already have art and metadata\n",
-                      home)
+        self.assertIn("                    if (!j.wantBox && !j.wantFan && j.extras.empty() && !j.needMeta) continue;\n", home)
         self.assertLess(home.index("esdeEnsureGamelistLoaded(sysIdx, kGlWait);"), home.index("j.needMeta = "))
-        self.assertLess(home.index("j.needMeta = "), home.index("if (j.extras.empty() && !j.needMeta) continue;"))
+        self.assertLess(home.index("j.needMeta = "), home.index("j.extras.empty() && !j.needMeta) continue;"))
         # Only the full scrape sets it: Scrape This Game always looks the game up.
         self.assertEqual(home.count("j.needMeta = "), 1)
         self.assertIn("            p.done++; p.skip++;\n", worker)
@@ -2213,6 +2217,28 @@ class ScrapeSkipWiring(util.TestCase):
         self.assertIn("                nanoscraper::noteLookup(&o.notFound, e.notFound, e.matched);\n", home)
         self.assertIn("            e.artOnly = r.artOnly;\n", home)
         self.assertIn("            e.matched = r.matched;\n", home)
+        # The name a game was found under goes from the job to its entry, and into the next job for it.
+        self.assertIn("        e.query = jobs[i].queryName;\n", worker)
+        self.assertIn('    put("query", r.query);\n    if (r.notFound) {\n', queue)
+        self.assertIn('    r->query = o.getString("query");\n', queue)
+        self.assertIn("            e.search = r.query;\n", home)
+        self.assertIn('        e.search = it.getString("search");\n', home)
+        self.assertIn('        if (!kv.second.search.empty()) o.set("search") = njson::Value::makeString(kv.second.search);\n',
+                      home)
+        self.assertIn("                query = nanoscraper::searchName(", home)
+        self.assertIn("            j.queryName = query;\n", home)
+        # Edit Title and Reset Boxart take that name back; the wait for extra media is the same game's only.
+        menu = nano_side(patch, "NanoMenuPS3Menu.cpp")
+        title = menu[menu.index('openOskForPassword("Edit Title"'):]
+        title = title[:title.index("mPs3CatsStale = true;")]
+        self.assertIn("nanoscraper::forgetSearch(!e.box.empty() || !e.fan.empty(), &e.search, &e.artLater);\n"
+                      "                saveScrapeIndex();\n", title)
+        reset = home[home.index("void NanoMenu::resetBoxart("):home.index("bool NanoMenu::scraperBoxartEnabled()")]
+        self.assertLess(reset.index("e.box.clear();"), reset.index("nanoscraper::forgetSearch(!e.fan.empty(), "))
+        self.assertIn("nanoscraper::sameGameAsked(it->second.search, it->second.notFound, e.search)) {\n"
+                      "                missing = it->second.extrasMissing;\n", home)
+        self.assertIn("            scrapeJobAddExtras(sysIdx, j, extraTypes, overwrite,\n"
+                      "                               it != mScrapeIndex.end() && it->second.notFound.at > 0);\n", home)
         # Only the full scrape checks it: Scrape This Game builds its job without it.
         self.assertEqual(home.count("notFoundWaits("), 1)
         # Only a real answer is "not found".
@@ -2226,7 +2252,7 @@ class ScrapeSkipWiring(util.TestCase):
 
     def test_the_scrape_service_stays_awake(self):
         """Item scrapewait (build 44): the scrape service holds the timed nano_scrape wakelock from its
-        start, armed again by the progress reporter and let go at both exits; init gives it
+        start, armed again by the progress reporter and let go at every exit; init gives it
         BLOCK_SUSPEND. Every wait is kScrapeRecheckSecs (24 hours), the missing extra media's too."""
         patch = util.thimsy_patch(text=True)
         worker, home, plan = (nano_side(patch, rel) for rel in (
@@ -2243,9 +2269,14 @@ class ScrapeSkipWiring(util.TestCase):
         self.assertIn('    writeWakeNode("/sys/power/wake_unlock", kScrapeWakeLock);\n', worker)
         main = worker[worker.index("int main() {"):]
         self.assertTrue(main.startswith("int main() {\n    Run run;\n    stayAwake(&run.awakeMs);"))
-        self.assertEqual(main.count("sleepAllowed();"), 2)
-        self.assertLess(main.index("writeProgress(run.p);\n                sleepAllowed();\n                return 1;"),
-                        main.index("return 1;"))
+        self.assertEqual(main.count("sleepAllowed();"), 3)
+        # Nothing to scrape: the last run's results and progress, which a home may still have to read, stay.
+        early = main[:main.index("return 1;")]
+        self.assertIn("claimed = claimRequest(run.token);", early)
+        self.assertTrue(early.rstrip().endswith("sleepAllowed();"))
+        for writes in ("O_TRUNC", "writeProgress("):
+            self.assertNotIn(writes, early)
+        self.assertIn("            writeProgress(run.p);\n            sleepAllowed();\n            return 1;\n", main)
         self.assertLess(main.rindex("writeProgress(run.p);"), main.rindex("sleepAllowed();"))
         self.assertLess(main.rindex("sleepAllowed();"), main.rindex("return 0;"))
         reporter = worker[worker.index("    void reporter() {"):worker.index("    void go();")]

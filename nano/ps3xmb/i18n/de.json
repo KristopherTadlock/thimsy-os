@@ -2820,6 +2820,7 @@
  "The scrape could not be started.": "Der Scrape konnte nicht gestartet werden.",
  "The scrape is being cancelled. Try again when it stops.": "Der Scrape wird abgebrochen. Versuchen Sie es erneut, wenn er beendet ist.",
  "The scrape stopped before it finished.": "Der Scrape wurde vor dem Abschluss beendet.",
+ "There is not enough free space for more box art.": "Es ist nicht genug freier Speicher für weitere Cover vorhanden.",
  "The secure connection could not be set up. Check that the server offers FTP over TLS on this port.": "Die sichere Verbindung konnte nicht hergestellt werden. Prüfen Sie, ob der Server FTP über TLS an diesem Port anbietet.",
  "The secure connection could not be set up. Check that the server offers HTTPS on this port.": "Die sichere Verbindung konnte nicht hergestellt werden. Prüfen Sie, ob der Server HTTPS an diesem Port anbietet.",
  "The server did not accept the user name or password.": "Der Server hat Benutzername oder Passwort nicht akzeptiert.",

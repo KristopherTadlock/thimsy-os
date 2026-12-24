@@ -330,6 +330,43 @@ TEST(ScrapePlan, AHandPickedCoverStaysManual) {
     EXPECT_EQ(resultScraper("thegamesdb", true, false, "screenscraper"), std::string("screenscraper"));
 }
 
+TEST(ScrapePlan, ACoverThatDidNotArriveIsAskedForAgain) {
+    EXPECT_EQ(1, artStillToGet(1, false, true));   // the network failed for the cover, the fan art was saved
+    EXPECT_EQ(0, artStillToGet(1, true, true));    // a cover picked by hand since
+    EXPECT_EQ(2, artStillToGet(2, true, false));
+    EXPECT_EQ(0, artStillToGet(0, true, false));   // the service has no fan art: not asked for each time
+}
+
+// "Scrape with Custom Name" found the game, and its cover did not arrive.
+TEST(ScrapePlan, WhatAGameLacksIsAskedForUnderTheNameItWasFoundBy) {
+    EXPECT_EQ("Right Name", searchName(true, 1, "Right Name", ""));
+    EXPECT_EQ("Right Name", searchName(true, 0, "Right Name", "My Title"));   // extra media turned on since
+    EXPECT_EQ("Right Name", searchName(false, 3, "Right Name", ""));          // no picture arrived
+    EXPECT_EQ("Right Name", searchName(false, 3, "Right Name", "My Title"));  // nor for a game renamed before
+    EXPECT_EQ("", searchName(true, 1, "", "My Title"));                       // found by its file, renamed since
+    // The title the user typed: for a game not found yet, and an older build's entry.
+    EXPECT_EQ("My Title", searchName(false, 0, "", "My Title"));
+    EXPECT_EQ("My Title", searchName(true, 0, "", "My Title"));
+    EXPECT_EQ("", searchName(true, 0, "", ""));
+}
+
+// The name found the wrong game and no picture of it is there: Edit Title or Reset Boxart takes it back.
+TEST(ScrapePlan, ATitleTypedOrACoverResetTakesTheSearchNameBack) {
+    std::string search = "Wrong Name";
+    int later = 3;
+    forgetSearch(false, &search, &later);
+    EXPECT_EQ("", search);
+    EXPECT_EQ(0, later);
+    EXPECT_EQ("My Title", searchName(false, later, search, "My Title"));   // typed
+    EXPECT_EQ("", searchName(false, later, search, ""));                   // emptied: the file name
+    // A game with art renamed: its missing cover is still asked for under the name that found it.
+    search = "Right Name";
+    later = 1;
+    forgetSearch(true, &search, &later);
+    EXPECT_EQ("Right Name", searchName(true, later, search, "My Title"));
+    EXPECT_EQ(1, later);
+}
+
 // Titles the user typed are dropped only for a game that is surely gone, never for a card that is out.
 TEST(ScrapePlan, AGameIsGoneOnlyWhileItsFolderIsThere) {
     const std::string dir = nanotest::makeTempDir("scrapeplan");
@@ -349,6 +386,30 @@ TEST(ScrapePlan, AGameIsGoneOnlyWhileItsFolderIsThere) {
     EXPECT_FALSE(romGone("game.zip.gone", noRoot));
     unlink(rom.c_str());
     rmdir(dir.c_str());
+}
+
+// The service had no video (bit 2); ten minutes later only the cover is asked for, or another medium.
+TEST(ScrapePlan, ACoverFetchedLaterKeepsTheWaitForExtraMedia) {
+    int missing = 2;
+    long long at = kNow;
+    noteExtras(&missing, &at, 0, 0, kNow + 600);
+    EXPECT_EQ(2, missing);
+    EXPECT_EQ(kNow, at);
+    noteExtras(&missing, &at, 4, 4, kNow + 900);
+    EXPECT_EQ(6, missing);
+    EXPECT_EQ(kNow + 900, at);
+    noteExtras(&missing, &at, 6, 4, kNow + kDay);   // the video is there now
+    EXPECT_EQ(4, missing);
+}
+
+// What another game lacked, or a game the service did not know, says nothing about the one found now.
+TEST(ScrapePlan, MissingExtraMediaWaitsOnlyForTheSameGame) {
+    EXPECT_TRUE(sameGameAsked("", NotFoundNote(), ""));                      // its cover came later
+    EXPECT_TRUE(sameGameAsked("Right Name", NotFoundNote(), "Right Name"));
+    EXPECT_FALSE(sameGameAsked("", NotFoundNote(), "My Title"));             // the file name found another game
+    EXPECT_FALSE(sameGameAsked("Wrong Name", NotFoundNote(), ""));
+    EXPECT_FALSE(sameGameAsked("", note(kNow), "My Title"));                 // not found, renamed, found
+    EXPECT_FALSE(sameGameAsked("", note(kNow), ""));                         // not found, platform set, found
 }
 
 TEST(ScrapePlan, OnlyPicturesAreDeletedAsArt) {

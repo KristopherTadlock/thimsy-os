@@ -2184,6 +2184,7 @@
  "The scrape could not be started.": "Skrapningen kunde inte startas.",
  "The scrape is being cancelled. Try again when it stops.": "Skrapningen avbryts. Försök igen när den har stoppats.",
  "The scrape stopped before it finished.": "Skrapningen stoppades innan den var klar.",
+ "There is not enough free space for more box art.": "Det finns inte tillräckligt med ledigt utrymme för fler omslag.",
  "The screen will never sleep while charging.": "Skärmen går aldrig i vila under laddning.",
  "The secure connection could not be set up. Check that the server offers FTP over TLS on this port.": "Den säkra anslutningen kunde inte upprättas. Kontrollera att servern erbjuder FTP över TLS på den här porten.",
  "The secure connection could not be set up. Check that the server offers HTTPS on this port.": "Den säkra anslutningen kunde inte upprättas. Kontrollera att servern erbjuder HTTPS på den här porten.",

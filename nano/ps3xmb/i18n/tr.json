@@ -2820,6 +2820,7 @@
  "The scrape could not be started.": "Tarama başlatılamadı.",
  "The scrape is being cancelled. Try again when it stops.": "Tarama iptal ediliyor. Durduğunda tekrar deneyin.",
  "The scrape stopped before it finished.": "Tarama bitmeden durdu.",
+ "There is not enough free space for more box art.": "Daha fazla kapak resmi için yeterli boş alan yok.",
  "The secure connection could not be set up. Check that the server offers FTP over TLS on this port.": "Güvenli bağlantı kurulamadı. Sunucunun bu bağlantı noktasında TLS üzerinden FTP sunduğunu kontrol edin.",
  "The secure connection could not be set up. Check that the server offers HTTPS on this port.": "Güvenli bağlantı kurulamadı. Sunucunun bu bağlantı noktasında HTTPS sunduğunu kontrol edin.",
  "The server did not accept the user name or password.": "Sunucu kullanıcı adını veya şifreyi kabul etmedi.",

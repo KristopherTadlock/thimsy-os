@@ -2184,6 +2184,7 @@
  "The scrape could not be started.": "Δεν ήταν δυνατή η έναρξη της λήψης.",
  "The scrape is being cancelled. Try again when it stops.": "Η λήψη ακυρώνεται. Δοκιμάστε ξανά όταν σταματήσει.",
  "The scrape stopped before it finished.": "Η λήψη σταμάτησε πριν ολοκληρωθεί.",
+ "There is not enough free space for more box art.": "Δεν υπάρχει αρκετός ελεύθερος χώρος για περισσότερα εξώφυλλα.",
  "The screen will never sleep while charging.": "Η οθόνη δεν θα κοιμάται ποτέ κατά τη φόρτιση.",
  "The secure connection could not be set up. Check that the server offers FTP over TLS on this port.": "Δεν ήταν δυνατή η ρύθμιση της ασφαλούς σύνδεσης. Ελέγξτε ότι ο διακομιστής προσφέρει FTP μέσω TLS σε αυτή τη θύρα.",
  "The secure connection could not be set up. Check that the server offers HTTPS on this port.": "Δεν ήταν δυνατή η ρύθμιση της ασφαλούς σύνδεσης. Ελέγξτε ότι ο διακομιστής προσφέρει HTTPS σε αυτή τη θύρα.",

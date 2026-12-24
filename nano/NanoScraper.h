@@ -104,6 +104,8 @@ struct ScrapeOutcome {
     bool notFound = false;      // the service answered that it does not know the game
     bool networkFail = false;   // could not reach / authenticate the API
     bool credMissing = false;   // required credentials are not configured
+    bool refused = false;       // the service takes no request from this account now (error says why)
+    int later = 0;              // 1 cover, 2 fan art: the service has it, but it could not be fetched or saved now
     std::string title;          // matched game title (best effort)
     std::string boxFile;        // written cover path, or empty
     std::string fanFile;        // written fanart path, or empty

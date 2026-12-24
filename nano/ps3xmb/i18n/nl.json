@@ -2820,6 +2820,7 @@
  "The scrape could not be started.": "De scrape kon niet worden gestart.",
  "The scrape is being cancelled. Try again when it stops.": "De scrape wordt geannuleerd. Probeer het opnieuw als hij is gestopt.",
  "The scrape stopped before it finished.": "De scrape is gestopt voordat hij klaar was.",
+ "There is not enough free space for more box art.": "Er is niet genoeg vrije ruimte voor meer covers.",
  "The secure connection could not be set up. Check that the server offers FTP over TLS on this port.": "De beveiligde verbinding kon niet worden opgezet. Controleer of de server FTP over TLS op deze poort aanbiedt.",
  "The secure connection could not be set up. Check that the server offers HTTPS on this port.": "De beveiligde verbinding kon niet worden opgezet. Controleer of de server HTTPS op deze poort aanbiedt.",
  "The server did not accept the user name or password.": "De server heeft de gebruikersnaam of het wachtwoord niet geaccepteerd.",

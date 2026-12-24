@@ -16016,12 +16016,16 @@ void NanoMenu::xmbOptAction(const std::string& act) {
             applyRomNameOverridesToRecents();
             saveXmbRecent();   // persist the patched recents name so it survives a reboot
             // Keep the scrape manifest title in sync if a scrape entry already exists, so
-            // the Information page reflects the override too.
-            auto mi = mScrapeIndex.find(romPath);
-            if (mi != mScrapeIndex.end()) {
-                if (nn.empty()) { /* leave the scraped title as-is on revert */ }
-                else mi->second.title = nn;
+            // the Information page reflects the override too (a Recently Played path may be another
+            // name of the entry's). Without art, the next scrape searches by the title as it is now.
+            const ScrapeEntry* listed = scrapeIndexLookup(romPath);
+            for (auto& kv : mScrapeIndex) {
+                if (&kv.second != listed) continue;
+                ScrapeEntry& e = kv.second;
+                if (!nn.empty()) e.title = nn;   // the scraped title stays as it is on revert
+                nanoscraper::forgetSearch(!e.box.empty() || !e.fan.empty(), &e.search, &e.artLater);
                 saveScrapeIndex();
+                break;
             }
             // An open Game Options shows the new title.
             for (auto& lvl : mPs3Stack)

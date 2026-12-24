@@ -91,6 +91,37 @@ inline bool isPictureName(const std::string& path) {
     return ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "bmp" || ext == "gif";
 }
 
+// The pictures (1 cover, 2 fan art) a scrape still fetches for a game that has art: those the service had
+// when last asked but that did not arrive (later: the network, a full card, a cancel) and that no one has
+// put there since. A picture the service did not have is not among them.
+inline int artStillToGet(int later, bool hasBox, bool hasFan) {
+    return (hasBox ? 0 : later & 1) | (hasFan ? 0 : later & 2);
+}
+
+// The search name a scrape with Overwrite off asks for a game under ("" = its file name). title: the one the
+// user typed (Rename / Edit Title). search: what the lookup that wrote the game's entry was asked under, which
+// may be a name typed for that scrape only (Scrape with Custom Name). What the game still lacks is asked for
+// under it, as another name may be another game; a title typed after it has cleared it (forgetSearch). later
+// with no search: the file name found the game. An entry of an older build has neither, so the title counts.
+inline std::string searchName(bool hasArt, int later, const std::string& search, const std::string& title) {
+    return !search.empty() || (hasArt && later) ? search : title;
+}
+
+// The user typed or cleared the game's title, or reset its cover: the next scrape goes by the title or the
+// file name again. Not while the game has art, which is only added to under the name that found it.
+inline void forgetSearch(bool hasArt, std::string* search, int* later) {
+    if (hasArt) return;
+    search->clear();
+    *later = 0;
+}
+
+// Joins what a lookup said about extra media (tried: those it asked for, gotMissing: those the service did not
+// have) to the entry's note: media it did not ask for keep waiting.
+inline void noteExtras(int* missing, long long* checkedAt, int tried, int gotMissing, long long when) {
+    *missing = (*missing & ~tried) | gotMissing;
+    if (tried) *checkedAt = when;
+}
+
 struct ScrapePlan {
     bool box = false;      // fetch the cover
     bool fan = false;      // fetch the fan art
@@ -192,6 +223,12 @@ struct NotFoundNote {
 inline void noteLookup(NotFoundNote* note, const NotFoundNote& result, bool matched) {
     if (result.at > 0) *note = result;
     else if (matched) *note = NotFoundNote();
+}
+
+// The entry's note of missing extra media (noteExtras) is about the game a lookup under the name asked found:
+// not when the entry was found under another name, or its last lookup found no game.
+inline bool sameGameAsked(const std::string& search, const NotFoundNote& notFound, const std::string& asked) {
+    return notFound.at <= 0 && search == asked;
 }
 
 // A home leaves a game out of a scrape while the service, asked the same way (sameAsk), said it

@@ -443,14 +443,15 @@ std::string resultLine(const Result& r) {
     if (r.extrasOnly) o.set("xonly") = njson::Value::makeBool(true);
     if (r.extrasTried) o.set("xtried") = njson::Value::makeNumber(r.extrasTried);
     if (r.kept) o.set("kept") = njson::Value::makeNumber(r.kept);
+    if (r.later) o.set("later") = njson::Value::makeNumber(r.later);
     if (r.force) o.set("force") = njson::Value::makeBool(true);
     if (r.extrasMissing) o.set("xmiss") = njson::Value::makeNumber(r.extrasMissing);
     if (!r.extrasWritten.empty()) o.set("xwritten") = stringArray(r.extrasWritten);
     if (r.artOnly) o.set("artonly") = njson::Value::makeBool(true);
     if (r.matched) o.set("matched") = njson::Value::makeBool(true);
+    put("query", r.query);
     if (r.notFound) {
         o.set("nf") = njson::Value::makeBool(true);
-        put("nfq", r.query);
         if (r.plat) o.set("nfplat") = njson::Value::makeNumber(r.plat);
         put("nffile", r.file);
     }
@@ -477,13 +478,14 @@ bool parseResultLine(const std::string& line, Result* r) {
     r->extrasOnly = o.getBool("xonly");
     r->extrasTried = o.getInt("xtried");
     r->kept = o.getInt("kept");
+    r->later = o.getInt("later");
     r->force = o.getBool("force");
     r->extrasMissing = o.getInt("xmiss");
     r->extrasWritten = readStringArray(o, "xwritten");
     r->artOnly = o.getBool("artonly");
     r->matched = o.getBool("matched");
     r->notFound = o.getBool("nf");
-    r->query = o.getString("nfq");
+    r->query = o.getString("query");
     r->plat = o.getInt("nfplat");
     r->file = o.getString("nffile");
     return !r->rom.empty();
