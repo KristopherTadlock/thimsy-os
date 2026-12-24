@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/Android.bp b/frameworks/base/cmds/gammaos-nano/Android.bp
-index 0f747c9a45c..3b0b4614431 100644
+index 0f747c9a45c..c6c55c61270 100644
 --- a/frameworks/base/cmds/gammaos-nano/Android.bp
 +++ b/frameworks/base/cmds/gammaos-nano/Android.bp
 @@ -45,8 +45,18 @@ cc_binary {
@@ -336,7 +336,7 @@ index 0f747c9a45c..3b0b4614431 100644
  sh_binary {
      name: "nano-ce-unlock.sh",
      src: "nano-ce-unlock.sh",
-@@ -323,35 +410,91 @@ sh_binary {
+@@ -323,35 +410,92 @@ sh_binary {
      src: "nano-pmdown.sh",
  }
  
@@ -366,6 +366,7 @@ index 0f747c9a45c..3b0b4614431 100644
 +        "NanoRescueCore.cpp",
 +        "NanoRescueText.cpp",
 +        "NanoCpuRaster.cpp",
++        "NanoTextWrap.cpp",
 +        "NanoAppSuspendClient.cpp",
 +        "NanoDeviceKeys.cpp",
 +        "NanoDisplayTarget.cpp",
@@ -442,7 +443,7 @@ index 0f747c9a45c..3b0b4614431 100644
  // ES-DE built-in asset SVGs the theme engine falls back to when a theme does not
  // ship its own: the helpsystem button glyphs (the legend icons at the bottom of
  // every view), the per-controller badge icons, and the metadata badge icons.
-@@ -376,9 +519,13 @@ prebuilt_etc {
+@@ -376,9 +520,13 @@ prebuilt_etc {
      sub_dir: "nano_esde_assets/badges",
  }
  
@@ -457,7 +458,7 @@ index 0f747c9a45c..3b0b4614431 100644
      sub_dir: "nano_xmb/wave",
  }
  
-@@ -388,12 +535,6 @@ prebuilt_etc {
+@@ -388,12 +536,6 @@ prebuilt_etc {
      sub_dir: "nano_xmb/gradients",
  }
  
@@ -470,7 +471,7 @@ index 0f747c9a45c..3b0b4614431 100644
  prebuilt_etc {
      name: "nano_xmb_icons",
      srcs: ["ps3xmb/icons/*.png"],
-@@ -423,7 +564,27 @@ prebuilt_etc {
+@@ -423,7 +565,27 @@ prebuilt_etc {
  // /data/system/nano_xmb/audio/ first (dev override), else this install path.
  prebuilt_etc {
      name: "nano_xmb_audio",
@@ -499,7 +500,7 @@ index 0f747c9a45c..3b0b4614431 100644
      sub_dir: "nano_xmb/audio",
  }
  
-@@ -510,6 +671,13 @@ prebuilt_etc {
+@@ -510,6 +672,13 @@ prebuilt_etc {
          "ps3xmb/i18n/ar.json",
          "ps3xmb/i18n/tr.json",
          "ps3xmb/i18n/pl.json",
@@ -513,7 +514,7 @@ index 0f747c9a45c..3b0b4614431 100644
      ],
      sub_dir: "gammaos-nano/i18n",
  }
-@@ -543,7 +711,12 @@ prebuilt_etc {
+@@ -543,7 +712,12 @@ prebuilt_etc {
  // first, this is the bundled fallback).
  prebuilt_etc {
      name: "nano_xmb_nds",
@@ -527,7 +528,7 @@ index 0f747c9a45c..3b0b4614431 100644
      sub_dir: "nano_xmb/nds",
  }
  
-@@ -558,20 +731,438 @@ prebuilt_etc {
+@@ -558,20 +732,439 @@ prebuilt_etc {
      sub_dir: "nano_xmb/daijishou",
  }
  
@@ -749,6 +750,7 @@ index 0f747c9a45c..3b0b4614431 100644
 +        "test/e2e/NanoRescue_e2e_test.cpp",
 +        "NanoRescueCore.cpp",
 +        "NanoCpuRaster.cpp",
++        "NanoTextWrap.cpp",
 +    ],
 +}
 +
@@ -52118,10 +52120,10 @@ index 00000000000..32aba31805b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoCpuRaster.cpp b/frameworks/base/cmds/gammaos-nano/NanoCpuRaster.cpp
 new file mode 100644
-index 00000000000..8a7bceb0ace
+index 00000000000..f7737237cee
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoCpuRaster.cpp
-@@ -0,0 +1,345 @@
+@@ -0,0 +1,300 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -52145,6 +52147,7 @@ index 00000000000..8a7bceb0ace
 +#include <algorithm>
 +
 +#include "NanoBitmapFont.h"
++#include "NanoTextWrap.h"
 +
 +namespace android {
 +namespace nanoraster {
@@ -52295,60 +52298,14 @@ index 00000000000..8a7bceb0ace
 +}
 +
 +std::vector<std::string> wrap(TextRasterizer& tr, const std::string& text, int maxW, int pxHeight, int maxLines) {
-+    std::vector<std::string> words;
-+    {
-+        std::string cur;
-+        // A message is a few lines; the rest of a text of megabytes would be measured word by word.
-+        size_t end = std::min<size_t>(text.size(), 8192);
-+        while (end < text.size() && end > 0 && ((unsigned char)text[end] & 0xC0) == 0x80) end--;
-+        for (size_t c = 0; c < end; c++) {
-+            const char ch = text[c];
-+            if (ch == ' ' || ch == '\n') {
-+                if (!cur.empty()) words.push_back(cur);
-+                cur.clear();
-+            } else {
-+                cur.push_back(ch);
-+            }
-+        }
-+        if (!cur.empty()) words.push_back(cur);
-+    }
-+    std::vector<std::string> lines;
-+    std::string line;
-+    size_t used = 0;
-+    for (size_t i = 0; i < words.size(); i++) {
-+        const std::string cand = line.empty() ? words[i] : line + " " + words[i];
-+        if (line.empty() || tr.measure(cand, pxHeight) <= maxW) {
-+            line = cand;
-+            used = i + 1;
-+            continue;
-+        }
-+        lines.push_back(line);
-+        if (maxLines > 0 && (int)lines.size() >= maxLines) break;
-+        line = words[i];
-+        used = i + 1;
-+    }
-+    if (!line.empty() && (maxLines <= 0 || (int)lines.size() < maxLines)) {
-+        lines.push_back(line);
-+    }
-+    if (used < words.size() && !lines.empty()) {
-+        // Something was left out: end the last line with "..." and make it fit.
-+        std::string& last = lines.back();
-+        std::string trial = last + "...";
-+        while (tr.measure(trial, pxHeight) > maxW && !last.empty()) {
-+            const size_t sp = last.find_last_of(' ');
-+            if (sp == std::string::npos) {
-+                // One long word: drop whole code points from its end.
-+                size_t cut = last.size() - 1;
-+                while (cut > 0 && ((unsigned char)last[cut] & 0xC0) == 0x80) cut--;
-+                last.erase(cut);
-+            } else {
-+                last.erase(sp);
-+            }
-+            trial = last + "...";
-+        }
-+        last = trial;
-+    }
-+    return lines;
++    // A message is a few lines; the rest of a text of megabytes would be measured word by word.
++    size_t end = std::min<size_t>(text.size(), 8192);
++    while (end < text.size() && end > 0 && ((unsigned char)text[end] & 0xC0) == 0x80) end--;
++    std::string flat = text.substr(0, end);
++    std::replace(flat.begin(), flat.end(), '\n', ' ');
++    const textwrap::Measure meas = [&tr, pxHeight](const std::string& s) { return (float)tr.measure(s, pxHeight); };
++    const std::vector<std::string> lines = textwrap::wrap(flat, (float)maxW, meas);
++    return maxLines > 0 ? textwrap::clip(lines, (size_t)maxLines, (float)maxW, meas) : lines;
 +}
 +
 +int scaleFor(int lw, int lh) {
@@ -52469,10 +52426,10 @@ index 00000000000..8a7bceb0ace
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoCpuRaster.h b/frameworks/base/cmds/gammaos-nano/NanoCpuRaster.h
 new file mode 100644
-index 00000000000..bd395514d53
+index 00000000000..562a77045f6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoCpuRaster.h
-@@ -0,0 +1,191 @@
+@@ -0,0 +1,192 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -52593,9 +52550,10 @@ index 00000000000..bd395514d53
 +    static int scaleFor(int pxHeight) { return pxHeight < 16 ? 1 : pxHeight < 512 ? pxHeight / 16 : 32; }
 +};
 +
-+// Breaks text into lines no wider than maxW at pxHeight, at spaces; a word wider than maxW gets a line
-+// of its own (it is clipped when drawn). At most maxLines lines; the last one ends with "..." when
-+// text was left out.
++// Breaks text into lines no wider than maxW at pxHeight, by the rules of Nano's other wrapped text
++// (NanoTextWrap.h): at spaces, between Chinese and Japanese characters, and inside a word or a Thai
++// phrase wider than a line on its own. A '\n' counts as a space. At most maxLines lines (0: all); the
++// last one ends with "..." when text was left out.
 +std::vector<std::string> wrap(TextRasterizer& tr, const std::string& text, int maxW, int pxHeight, int maxLines);
 +
 +// ---- Layout -------------------------------------------------------------------------------------

@@ -10732,10 +10732,10 @@ index 00000000000..8cfcc2a30b8
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/e2e/NanoRescue_e2e_test.cpp b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoRescue_e2e_test.cpp
 new file mode 100644
-index 00000000000..6f423442e87
+index 00000000000..abf23cb21bd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/e2e/NanoRescue_e2e_test.cpp
-@@ -0,0 +1,1588 @@
+@@ -0,0 +1,1627 @@
 +// The GPU-lock case end to end (PLAN.md section 7.1): a game wedges the GPU, the overlay's render
 +// thread blocks inside a GL call, the Quick Menu is summoned, and the real nano-rescue logic
 +// (NanoRescueCore, NanoGpuStall, NanoRescueMenu, NanoConfirm, NanoCpuRaster) must notice, draw the
@@ -11122,20 +11122,19 @@ index 00000000000..6f423442e87
 +}
 +
 +// Whether label is drawn in rect the way the menu draws text (left inset by margin/2, centred
-+// vertically, white), on background bg: every fully covered pixel of the glyphs is white and every
-+// empty one is bg.
++// vertically, white unless color says otherwise), on background bg: every fully covered pixel of the
++// glyphs has that color and every empty one is bg.
 +bool showsText(nanoraster::Canvas c, const nanoraster::Rect& r, int inset, const std::string& label, int textH,
-+               nanoraster::Pixel bg) {
++               nanoraster::Pixel bg, nanoraster::Pixel color = nanoraster::Theme().text) {
 +    nanoraster::BitmapText bt;
 +    const nanoraster::AlphaImage img = bt.render(label, textH);
 +    const int x0 = r.x + inset, y0 = r.y + (r.h - img.h) / 2;
-+    const nanoraster::Theme th;
 +    int checked = 0;
 +    for (int y = 0; y < img.h; y++)
 +        for (int x = 0; x < img.w && x0 + x < r.right() - inset; x++) {
 +            const uint8_t a = img.at(x, y);
 +            const nanoraster::Pixel p = *c.at(x0 + x, y0 + y);
-+            if (a == 255 && p != th.text) return false;
++            if (a == 255 && p != color) return false;
 +            if (a == 0 && p != bg) return false;
 +            checked++;
 +        }
@@ -11945,6 +11944,46 @@ index 00000000000..6f423442e87
 +    EXPECT_TRUE(l.screen.contains(l.panel));
 +    rig.core.key(Key::A);
 +    EXPECT_TRUE(l.screen.contains(rig.core.dialogLayout().box));
++}
++
++TEST(RescueE2E, ALongNameNeverPushesOutThatProgressIsLost) {
++    // 640x480: 34 characters a line, three lines.
++    const struct { const char* rom; std::vector<std::string> body; } cases[] = {
++        {"Super Mario World (USA)",
++         {"Super Mario World (USA) will be", "closed. Anything you haven't saved", "will be lost."}},
++        {"The Legend of Zelda - A Link to the Past & Four Swords (USA, Australia)",
++         {"The Legend of Zelda - A Link to...", "will be closed. Anything you", "haven't saved will be lost."}},
++        {"Shin_Megami_Tensei_Digital_Devil_Saga_2_USA_Undub_v1.1",
++         {"Shin_Megami_Tensei_Digital_Devi...", "will be closed. Anything you", "haven't saved will be lost."}},
++    };
++    for (const auto& k : cases) {
++        SCOPED_TRACE(k.rom);
++        Rig rig(640, 480, 0);
++        rig.env.in.romPath = std::string("/sdcard/ROMs/snes/") + k.rom + ".sfc";
++        rig.overlay.raiseAndWedge();
++        rig.summon();
++        rig.run(850);
++        ASSERT_TRUE(rig.core.shown());
++        rig.core.key(Key::A);
++        const nanoraster::DialogLayout& d = rig.core.dialogLayout();
++        ASSERT_EQ(d.body.size(), k.body.size());
++        const nanoraster::Theme th;
++        for (size_t i = 0; i < k.body.size(); i++)
++            EXPECT_TRUE(showsText(rig.surface.canvas(), d.body[i], rig.core.layout().s * 4, k.body[i],
++                                  rig.core.layout().textH, th.dialog, th.dimText)) << k.body[i];
++    }
++}
++
++TEST(RescueE2E, AJapaneseDialogKeepsItsWarning) {
++    nanoraster::BitmapText bt;   // 8 pixels a character at 16
++    const std::string fmt = "%sを閉じます。保存していない内容は失われます。";
++    EXPECT_EQ(nanorescuecore::dialogBody(bt, fmt, "大乱闘スマッシュブラザーズDX", 21 * 8, 16),
++              (std::vector<std::string>{"大乱闘スマッシュブラザーズDXを閉じます。", "保存していない内容は失われます。"}));
++    // A name of several lines is cut, not the warning after it.
++    std::string name;
++    for (int i = 0; i < 8; i++) name += "ぼくのなつやすみ";
++    EXPECT_EQ(nanorescuecore::dialogBody(bt, fmt, name, 21 * 8, 16),
++              (std::vector<std::string>{"ぼくのなつやすみぼくのなつやすみぼく...", "を閉じます。保存していない内容は失われま", "す。"}));
 +}
 +
 +TEST(RescueE2E, ADisplayStuckInABufferCallStillTakesTheClose) {
@@ -49431,10 +49470,10 @@ index 00000000000..246e227fc88
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoCpuRaster_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCpuRaster_test.cpp
 new file mode 100644
-index 00000000000..023bb0cee3b
+index 00000000000..9769646263e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoCpuRaster_test.cpp
-@@ -0,0 +1,418 @@
+@@ -0,0 +1,437 @@
 +// The CPU Quick Menu's drawing (NanoCpuRaster.h, PLAN.md section 4.4): it must fit and read on every
 +// panel Nano supports, 640x480 to 1080p, portrait panels and rotations, and repaint only what changed.
 +
@@ -49629,12 +49668,28 @@ index 00000000000..023bb0cee3b
 +    ASSERT_EQ(lines.size(), 2u);
 +    EXPECT_EQ(lines[1].substr(lines[1].size() - 3), "...");
 +    EXPECT_LE(bt.measure(lines[1], px), 10 * 8);
-+    // A single word wider than the line gets a line of its own.
-+    lines = wrap(bt, "a Supercalifragilistic b", 8 * 8, px, 0);
-+    ASSERT_EQ(lines.size(), 3u);
-+    EXPECT_EQ(lines[1], "Supercalifragilistic");
++    // A single word wider than the line goes on over the next lines: nothing is cut off at the edge.
++    EXPECT_EQ(wrap(bt, "a Supercalifragilistic b", 8 * 8, px, 0),
++              (std::vector<std::string>{"a", "Supercal", "ifragili", "stic b"}));
++    // A line break in the text is a space.
++    EXPECT_EQ(wrap(bt, "a\nb", 8 * 8, px, 0), std::vector<std::string>{"a b"});
 +    // Empty text: no lines.
 +    EXPECT_TRUE(wrap(bt, "", 100, px, 2).empty());
++}
++
++// Japanese, Chinese and Thai have no spaces between words: broken only at spaces, the Power Off
++// dialog's one long line ran past its box, and "will be lost" with it.
++TEST(CpuRaster, TextWithoutSpacesWraps) {
++    BitmapText bt;
++    const int px = 16;   // 8 pixels a character
++    EXPECT_EQ(wrap(bt, "システムの電源をオフにします。保存していない内容は失われます。", 21 * 8, px, 3),
++              (std::vector<std::string>{"システムの電源をオフにします。保存していな", "い内容は失われます。"}));
++    // No line starts with the closing full stop.
++    EXPECT_EQ(wrap(bt, "系统将关闭电源。所有未保存的内容都将丢失。", 20 * 8, px, 3),
++              (std::vector<std::string>{"系统将关闭电源。所有未保存的内容都将丢", "失。"}));
++    // Thai breaks at its spaces first, and never between a letter and its mark.
++    EXPECT_EQ(wrap(bt, "ระบบจะปิดเครื่อง สิ่งที่คุณยังไม่ได้บันทึกจะหายไป", 16 * 8, px, 3),
++              (std::vector<std::string>{"ระบบจะปิดเครื่อง", "สิ่งที่คุณยังไม่", "ได้บันทึกจะหายไป"}));
 +}
 +
 +TEST(CpuRaster, FillsAndFramesStayInsideTheirRectangle) {
@@ -49851,7 +49906,10 @@ index 00000000000..023bb0cee3b
 +    EXPECT_EQ(img.h, 64);
 +    EXPECT_EQ(bt.measure(name, 64), 100000 * 8 * 4);
 +    EXPECT_EQ(bt.render("A", 1 << 20).h, 512);
-+    EXPECT_EQ(wrap(bt, name, 40 * 8, 16, 3).size(), 1u);
++    const std::vector<std::string> lines = wrap(bt, name, 40 * 8, 16, 3);
++    ASSERT_EQ(lines.size(), 3u);
++    EXPECT_EQ(lines[0], std::string(40, 'a'));
++    EXPECT_EQ(lines[2], std::string(37, 'a') + "...");
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDebugGate_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDebugGate_test.cpp
 new file mode 100644
