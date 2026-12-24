@@ -1,8 +1,8 @@
 //! A log file for every run that builds or changes something (`build`,
-//! `clean`, `prepare`, `flash`, `unlock`, `drivers --install`): the events the
-//! app was sent, every line of the tools' output and the result, written line
-//! by line, so a run that failed or was killed can still be looked into after
-//! the app window is closed.
+//! `clean`, `prepare`, `flash`, `unlock`, `drivers --install`, `sdcard-write`,
+//! `storage`, `preseed`): the events the app was sent, every line of the
+//! tools' output and the result, written line by line, so a run that failed or
+//! was killed can still be looked into after the app window is closed.
 
 use crate::cli::{Command, Global};
 use crate::events::{Event, Reporter, Sink};
@@ -258,8 +258,12 @@ impl Thinner {
     }
 }
 
-/// One run's log file. Each line is written through and flushed; once a
-/// write fails, one warning goes to the app and the log stops.
+/// One run's log file. Each line is written through and flushed. When a
+/// write fails (the drive is full, say), one warning goes to the app and the
+/// log pauses: only the next step and the lines that end a run (its error,
+/// result and footer) are tried again, as a failed run often gives back the
+/// room it filled, and a folder that answers slowly shouldn't be asked for
+/// every line.
 pub struct RunLog {
     path: PathBuf,
     start: Instant,
@@ -269,7 +273,11 @@ pub struct RunLog {
 }
 
 struct State {
-    file: Option<File>,
+    file: File,
+    /// The last write failed: only important lines are tried.
+    paused: bool,
+    /// The app was told about a failed write.
+    warned: bool,
     thin: Thinner,
 }
 
@@ -308,7 +316,9 @@ impl RunLog {
             path,
             start: Instant::now(),
             state: Mutex::new(State {
-                file: Some(file),
+                file,
+                paused: false,
+                warned: false,
                 thin: Thinner::default(),
             }),
             warn,
@@ -325,22 +335,30 @@ impl RunLog {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn write(&self, text: &str) {
+    /// Writes `text` and a newline; while the log is paused, only when it's
+    /// `important`.
+    fn write(&self, text: &str, important: bool) {
         let failed = {
             let mut st = self.state();
-            let Some(f) = st.file.as_mut() else {
+            if st.paused && !important {
                 return;
-            };
-            let mut line = text.to_string();
+            }
+            let mut line = String::new();
+            if st.paused {
+                // The last line may have been cut short.
+                line.push_str("\n(lines are missing here: the log couldn't be written)\n");
+            }
+            line.push_str(text);
             line.push('\n');
-            match f.write_all(line.as_bytes()).and_then(|_| f.flush()) {
-                Ok(()) => return,
-                Err(e) => {
-                    if let Some(f) = st.file.take() {
-                        stop_signal::forget(&f);
-                    }
+            let f = &mut st.file;
+            let written = f.write_all(line.as_bytes()).and_then(|_| f.flush());
+            st.paused = written.is_err();
+            match written {
+                Err(e) if !st.warned => {
+                    st.warned = true;
                     e
                 }
+                _ => return,
             }
         };
         self.warn.emit(&Event::Log {
@@ -353,8 +371,8 @@ impl RunLog {
     }
 
     /// A line with the time since the start; later lines of `text` are
-    /// indented under the first.
-    pub fn line(&self, text: &str) {
+    /// indented under the first. `important`: see [`RunLog`].
+    fn line(&self, text: &str, important: bool) {
         let prefix = elapsed(self.start.elapsed());
         let indent = " ".repeat(prefix.len());
         let mut out = String::new();
@@ -369,7 +387,7 @@ impl RunLog {
         if out.is_empty() {
             out = prefix;
         }
-        self.write(&out);
+        self.write(&out, important);
     }
 
     pub fn header(&self, g: &Global, catalog: Option<&str>) {
@@ -386,7 +404,7 @@ impl RunLog {
             .collect::<Vec<_>>()
             .join(" ");
         let lang = if g.lang.is_empty() { "en" } else { &g.lang };
-        self.write(&format!(
+        let text = format!(
             "Thimsy Installer run log\n\
              Started:   {iso}\n\
              Engine:    {}\n\
@@ -398,7 +416,8 @@ impl RunLog {
             crate::VERSION,
             crate::INSTALLER_VERSION,
             catalog.unwrap_or("not loaded"),
-        ));
+        );
+        self.write(&text, true);
     }
 
     /// An event, as one line (progress thinned out).
@@ -435,37 +454,33 @@ impl RunLog {
             },
             Event::LogFile { path } => format!("Log: {path}"),
         };
-        self.line(&text);
+        let important = matches!(e, Event::Stage { .. } | Event::Error { .. });
+        self.line(&text, important);
     }
 
     /// One of the command's output lines (its result).
     pub fn output(&self, v: &Value) {
-        self.line(&format!("Output: {v}"));
+        self.line(&format!("Output: {v}"), true);
     }
 
     pub fn finish(&self, code: i32) {
-        let d = self.start.elapsed();
-        self.line(&format!(
-            "Finished: exit code {code} after {:.1} s",
-            d.as_secs_f64()
-        ));
+        let secs = self.start.elapsed().as_secs_f64();
+        let text = format!("Finished: exit code {code} after {secs:.1} s");
+        self.line(&text, true);
     }
 
     /// The end of a run that panicked: what and where, then the footer.
     pub fn panicked(&self, what: &str) {
-        self.line(&format!("panic: {what}"));
-        self.line(&format!(
-            "Finished: panicked after {:.1} s",
-            self.start.elapsed().as_secs_f64()
-        ));
+        self.line(&format!("panic: {what}"), true);
+        let secs = self.start.elapsed().as_secs_f64();
+        let text = format!("Finished: panicked after {secs:.1} s");
+        self.line(&text, true);
     }
 }
 
 impl Drop for RunLog {
     fn drop(&mut self) {
-        if let Some(f) = &self.state().file {
-            stop_signal::forget(f);
-        }
+        stop_signal::forget(&self.state().file);
     }
 }
 
@@ -515,8 +530,8 @@ pub fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
 /// Unix: the open log's file descriptor, so the handler for SIGTERM,
 /// SIGINT and SIGHUP (the app cancelling, see `tools::on_stop_signal`) can
 /// end the log with a line before the engine exits. On Windows the app
-/// stops the engine with TerminateProcess, which runs nothing: a cancelled
-/// run's log just ends.
+/// stops the engine with TerminateProcess, which runs nothing: there the app
+/// adds the line itself (process_engine.dart).
 pub(crate) mod stop_signal {
     use std::fs::File;
 

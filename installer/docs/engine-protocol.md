@@ -111,11 +111,15 @@ The first event of a logged run is `log_file` with its path (without
   `panic: <message> at <place>` and `Finished: panicked after N s`. On
   Linux and macOS, stopping the engine with SIGTERM, SIGINT or SIGHUP (the
   app cancelling) ends it with `Finished: stopped by signal N …`; on
-  Windows the app's cancel ends the engine at once, so a cancelled run's
-  log just stops.
+  Windows the app's cancel ends the engine at once, so the app then adds
+  `Finished: stopped from the app after N s` itself. A log without a
+  `Finished:` line is of an engine that was killed or a computer that went
+  off.
 - A log that can't be made or written never fails the command: one `warn`
   `log` line, and the run goes on (with no `log_file` when it couldn't be
-  made). `clean` never removes logs.
+  made). After a failed write (a full drive) the log is tried again at the
+  next step and for the error, result and `Finished:` lines, with a note
+  that lines are missing. `clean` never removes logs.
 
 ### When the last line is a `result`
 
