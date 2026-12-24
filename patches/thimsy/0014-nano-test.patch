@@ -5796,10 +5796,10 @@ index 00000000000..cd2818a2d29
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp
 new file mode 100644
-index 00000000000..7d08556395d
+index 00000000000..5c57022542b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp
-@@ -0,0 +1,643 @@
+@@ -0,0 +1,654 @@
 +// Nano mode's pop-ups (NanoPrompt): the request and its checks, the replies, the press rule and the
 +// 640x480 layout (nano_systemui_plan.md 5.2.4, 5.2.5).
 +#include <gtest/gtest.h>
@@ -6423,6 +6423,17 @@ index 00000000000..7d08556395d
 +    b.key = kLaunchFailedKey;
 +    b.notice = false;
 +    EXPECT_FALSE(shownAtStart(b, false, ""));      // an app's toast
++}
++
++// Internal storage did not mount: said before the boot's first Nano starts, so that however long the home
++// takes to its first look, and if it ends before it, the home that looks first says it, once.
++TEST(Prompt, TheStorageNoticeWaitsForTheHomesFirstLook) {
++    Banner b;
++    ASSERT_EQ(parseToast("{\"v\":1,\"gen\":1,\"kind\":\"notice\",\"key\":\"storage_volatile\",\"arg\":\"\","
++                         "\"duration_ms\":10000}", 1, &b), ParseResult::Ok);
++    EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, ""));
++    EXPECT_FALSE(shownAtStart(b, false, "1"));     // shown by the last start
++    EXPECT_FALSE(shownAtStart(b, true, ""));       // the overlay is not the home
 +}
 +
 +// A pop-up whose first frame never comes (the presentation stalled) still ends, as a deny: its time

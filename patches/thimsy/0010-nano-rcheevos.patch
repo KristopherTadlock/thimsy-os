@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..c5f87474ecf 100644
+index cfdda019e0b..8cef816b7df 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -1,4 +1,8 @@
@@ -574,7 +574,15 @@ index cfdda019e0b..c5f87474ecf 100644
   "IP Address": "IP地址",
   "IP Address Setting": "IP地址设置",
   "IPTV": "IPTV",
-@@ -826,7 +798,6 @@
+@@ -817,6 +789,7 @@
+  "Internal Memory Card": "内存卡",
+  "Internal memory card for PS/PS2 saved data.": "用于PS/PS2保存数据的内存卡。",
+  "Internal storage": "内部存储",
++ "Internal storage failed. Changes made now are lost at restart.": "内部存储出现故障。现在的更改将在重启后丢失。",
+  "Internet Browser": "互联网浏览器",
+  "Internet Browser Start Control": "互联网浏览器启动控制",
+  "Internet Connection": "互联网连接",
+@@ -826,7 +799,6 @@
   "Internet Radio Playlist URL": "网络电台播放列表URL",
   "Internet Search": "互联网搜索",
   "Internet connection settings have been completed.\n\nSave completed.": "互联网连接设置已完成。\n\n保存完成。",
@@ -582,7 +590,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Invert Left Stick": "反转左摇杆",
   "Invert Right Stick": "反转右摇杆",
   "Invert the left analog stick axes.": "反转左模拟摇杆轴。",
-@@ -843,10 +814,8 @@
+@@ -843,10 +815,8 @@
   "Kill All Apps": "杀死所有应用",
   "Kill Background Apps": "杀死后台应用",
   "Kill Packages": "终止应用包",
@@ -593,7 +601,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "LED Brightness": "LED亮度",
   "LED Colour": "LED颜色",
   "Language": "语言",
-@@ -858,8 +827,6 @@
+@@ -858,8 +828,6 @@
   "Launch Type": "启动类型",
   "Launch args (am tokens)": "启动参数(am token)",
   "Layer": "图层",
@@ -602,7 +610,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Left Colour": "左侧颜色",
   "Length": "时长",
   "Level at which the bass limiter engages.": "低音限制器启动的电平。",
-@@ -875,23 +842,14 @@
+@@ -875,23 +843,14 @@
   "Linear PCM": "Linear PCM",
   "List of Registered PS Vita Systems": "已注册PS Vita系统列表",
   "Live": "直播",
@@ -626,7 +634,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "London": "伦敦",
   "Low-pass corner for the midrange protector (Hz).": "中频保护器的低通拐点频率(Hz)。",
   "Luma Threshold": "亮度阈值",
-@@ -902,7 +860,7 @@
+@@ -902,7 +861,7 @@
   "Manage Bluetooth® Devices": "管理Bluetooth®设备",
   "Manage Bluetooth® devices.": "管理Bluetooth®设备。",
   "Manage apps from full Android Settings": "在完整的Android设置中管理应用",
@@ -635,7 +643,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "管理用于PlayStation®和PlayStation®2格式软件的内存卡。",
   "Manual": "手动",
   "Map the D-Pad to the analog stick.": "将D-Pad映射到模拟摇杆。",
-@@ -915,7 +873,6 @@
+@@ -915,7 +874,6 @@
   "Memory Card Utility (PS/PS2)": "内存卡实用程序(PS/PS2)",
   "Menu": "菜单",
   "Merge Controllers": "合并控制器",
@@ -643,7 +651,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Microphone": "麦克风",
   "Microphone Level": "麦克风音量",
   "Mid Attack": "中频起音",
-@@ -948,7 +905,6 @@
+@@ -948,7 +906,6 @@
   "Never": "从不",
   "New Playlist...": "新建播放列表...",
   "New System": "新建系统",
@@ -651,7 +659,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Night": "夜晚",
   "Nintendo DS": "Nintendo DS",
   "No": "否",
-@@ -959,15 +915,11 @@
+@@ -959,15 +916,11 @@
   "No Wi-Fi networks. Press X to rescan.": "未找到Wi-Fi网络。按X重新扫描。",
   "No channels": "无频道",
   "No chapters": "无章节",
@@ -667,7 +675,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "No matches for \"": "未找到\"",
   "No music folders added yet": "尚未添加音乐文件夹",
   "No networks found. Press Triangle to rescan.": "未找到网络。按Triangle重新扫描。",
-@@ -993,7 +945,6 @@
+@@ -993,7 +946,6 @@
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.": "通过互联网自动获取正确的日期和时间，并将其设置在您的系统上。",
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.\n\nA network connection is required for this feature.": "通过互联网自动获取正确的日期和时间，并将其设置在您的系统上。\n\n此功能需要网络连接。",
   "Off": "关闭",
@@ -675,7 +683,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "On": "开启",
   "Online Instruction Manuals": "在线说明书",
   "Open": "开放",
-@@ -1005,7 +956,6 @@
+@@ -1005,7 +957,6 @@
   "Screen Calibration": "屏幕校准",
   "Screen Orientation": "屏幕方向",
   "Original": "原始",
@@ -683,7 +691,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Out Frames": "淡出帧数",
   "Output Device": "输出设备",
   "Output gain applied after the equalizer.": "均衡器之后应用的输出增益。",
-@@ -1052,7 +1002,6 @@
+@@ -1052,7 +1003,6 @@
   "Paste Here": "粘贴到此处",
   "Path": "路径",
   "Pattern": "图案",
@@ -691,7 +699,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Performance": "性能",
   "Performance Mode": "性能模式",
   "Permissions": "权限",
-@@ -1061,8 +1010,6 @@
+@@ -1061,8 +1011,6 @@
   "Photo": "照片",
   "Photo Folders": "照片文件夹",
   "Photo Gallery": "照片库",
@@ -700,7 +708,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Pick a trigger sensitivity": "选择扳机灵敏度",
   "Pick the AXIS (e.g. a trigger)": "选择轴(例如扳机)",
   "Pin IME to Display": "将IME固定到显示器",
-@@ -1087,8 +1034,7 @@
+@@ -1087,8 +1035,7 @@
   "Pop": "流行",
   "Port Number": "端口号",
   "Port must be 1-65535": "端口必须为1-65535",
@@ -710,7 +718,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Postgain (dB)": "后增益(dB)",
   "Power": "电源",
   "Power & Performance": "电源和性能",
-@@ -1096,7 +1042,6 @@
+@@ -1096,7 +1043,6 @@
   "Power Off": "关闭电源",
   "Power Save Settings": "省电设置",
   "Power Saver": "省电模式",
@@ -718,7 +726,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Powersave": "省电",
   "Pre-FX Sampling": "特效前采样",
   "Preamp (dB)": "前置放大(dB)",
-@@ -1110,14 +1055,11 @@
+@@ -1110,14 +1056,11 @@
   "Press X or O to close": "按X或O关闭",
   "Press and hold the \"AOSS Button\" of the access point until the AOSS indicator starts blinking.\nIf you don't press the button within 2 minutes, the operation will be canceled.": "按住接入点的\"AOSS按钮\"直到AOSS指示灯开始闪烁。\n如果您在2分钟内未按下该按钮，操作将被取消。",
   "Press and hold the \"Rakuraku Start Button\" of the access point until the \"POWER\" LED blinks in [Green].\nIf you don't press the button within 1 minute, the operation will be canceled.": "按住接入点的\"Rakuraku启动按钮\"直到\"POWER\" LED以[绿色]闪烁。\n如果您在1分钟内未按下该按钮，操作将被取消。",
@@ -733,7 +741,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Protect the midrange from distortion.": "保护中频免受失真。",
   "Proxy Server": "代理服务器",
   "QS Blacklist": "QS黑名单",
-@@ -1126,7 +1068,6 @@
+@@ -1126,7 +1069,6 @@
   "Quick Resume": "快速恢复",
   "Quick Resuming...": "正在快速恢复...",
   "Quick Settings": "快速设置",
@@ -741,7 +749,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "RGB Blue": "RGB蓝色",
   "RGB Full Range (HDMI)": "RGB完整范围(HDMI)",
   "RGB Green": "RGB绿色",
-@@ -1136,7 +1077,6 @@
+@@ -1136,7 +1078,6 @@
   "Re-download art for games that have already been scraped.": "为已刮削的游戏重新下载图片。",
   "Reassign Controllers": "重新分配控制器",
   "Reboot": "重启",
@@ -749,7 +757,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Receive Registration Request": "接收注册请求",
   "Recently Played": "最近玩过",
   "Reconnecting...": "正在重新连接...",
-@@ -1153,7 +1093,7 @@
+@@ -1153,7 +1094,7 @@
   "Register Device": "注册设备",
   "Register New Device": "注册新设备",
   "Register PlayStation®Vita": "注册PlayStation®Vita",
@@ -758,7 +766,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "注册BD遥控器以与PS3系统配合使用。\n\n同时按下要注册的BD遥控器的START按钮和ENTER按钮，并按住直到屏幕改变。",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "注册要与此系统进行远程游戏的设备(如PS Vita或PSP系统)。如果首次使用，请选择此选项以注册用于远程游戏的设备。\n\n在远程设备上输入以下号码:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "注册设备(如PS Vita或PSP™系统)以与该系统一起用于远程游玩。如果第一次使用,请选择此选项来注册远程游玩设备。\n\n在远程设备上输入以下号码:\n\n12345678",
-@@ -1190,23 +1130,15 @@
+@@ -1190,23 +1131,15 @@
   "Resolution Scale": "分辨率缩放",
   "Response Time": "响应时间",
   "Restart": "重启",
@@ -784,7 +792,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "RetroArch & Emulation": "RetroArch和模拟",
   "RetroArch Back Button Override": "RetroArch返回按钮覆盖",
   "RetroArch Intent": "RetroArch Intent",
-@@ -1219,7 +1151,6 @@
+@@ -1219,7 +1152,6 @@
   "Rounded": "圆形",
   "Run desktop applications in fullscreen.": "以全屏方式运行桌面应用。",
   "SD: ": "SD卡: ",
@@ -792,7 +800,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "SSID": "SSID",
   "START": "START",
   "Safe Mode": "安全模式",
-@@ -1228,15 +1159,12 @@
+@@ -1228,15 +1160,12 @@
   "Sampling FPS": "采样FPS",
   "Saturation": "饱和度",
   "Saturation Boost": "饱和度增强",
@@ -809,7 +817,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Saves your game when you power off or restart, and resumes it automatically on the next boot.": "在关机或重启时保存您的游戏，并在下次启动时自动恢复。",
   "Scale the LED brightness together with the display brightness.": "使LED亮度随显示亮度一同缩放。",
   "Scale with Brightness": "随亮度缩放",
-@@ -1251,7 +1179,7 @@
+@@ -1251,7 +1180,7 @@
   "Scanning for devices...": "正在扫描设备...",
   "Scanning...": "正在扫描...",
   "Scanning...\nPlease wait.": "正在扫描...\n请稍候。",
@@ -818,7 +826,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Scene Search": "场景搜索",
   "Scrape All Systems": "刮削所有系统",
   "Scrape Region": "刮削地区",
-@@ -1265,8 +1193,6 @@
+@@ -1265,8 +1194,6 @@
   "Screen Lock Sounds": "屏幕锁定声音",
   "Screen Map": "屏幕映射",
   "Screen Saver": "屏幕保护程序",
@@ -827,7 +835,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Screen Timeout": "屏幕超时",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "ScreenScraper密码",
-@@ -1278,7 +1204,6 @@
+@@ -1278,7 +1205,6 @@
   "Seam Follow Brightness": "接缝跟随亮度",
   "Search": "搜索",
   "Search Results": "搜索结果",
@@ -835,7 +843,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Search for Media Servers": "搜索媒体服务器",
   "Search the Internet": "搜索互联网",
   "Search the Internet.": "搜索互联网。",
-@@ -1297,6 +1222,7 @@
+@@ -1297,6 +1223,7 @@
   "Secondary Home Package": "副屏主页应用包",
   "Security": "安全",
   "Security Settings": "安全设置",
@@ -843,7 +851,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Select": "选择",
   "Select All": "全选",
   "Select This Folder": "选择此文件夹",
-@@ -1314,8 +1240,6 @@
+@@ -1314,8 +1241,6 @@
   "Select the operation mode of the network device.": "选择网络设备的操作模式。",
   "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "选择网络设备的操作模式。\n在大多数情况下，选择自动检测。",
   "Select...": "选择...",
@@ -852,7 +860,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Set": "设置",
   "Set Manually": "手动设置",
   "Set how far the stick must move to register as a D-Pad press.": "设置摇杆必须移动多远才能被识别为D-Pad按下。",
-@@ -1373,17 +1297,14 @@
+@@ -1373,17 +1298,14 @@
   "Sets whether or not to turn on this system automatically when a registered device is connected for remote play.": "设置当连接已注册设备进行远程游玩时是否自动启动该系统。",
   "Sets whether or not to use key tones in the menu.": "设置是否在菜单上使用按键音。",
   "Sets whether or not to use the vibration function. This setting will be applied to all controllers that support the vibration function.": "设置是否使用振动功能。此设置将应用于所有支持振动功能的控制器。",
@@ -870,7 +878,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Show Touches": "显示触点",
   "Show scraped cover art in place of the generic game icon in the Game menu.": "在游戏菜单中用刮削的封面图替代通用游戏图标。",
   "Show the IPTV live channel browser in the Video menu.": "在视频菜单中显示IPTV直播频道浏览器。",
-@@ -1395,18 +1316,15 @@
+@@ -1395,18 +1317,15 @@
   "Show visual feedback for taps on the screen.": "为屏幕上的轻击显示视觉反馈。",
   "Sidecar": "外挂字幕",
   "Sigma": "Sigma",
@@ -889,7 +897,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Software Instruction Manuals": "软件说明书",
   "Solid colour for the left LED zone when Split Colours is on.": "启用分色时左侧LED区域的纯色。",
   "Solid colour for the right LED zone when Split Colours is on.": "启用分色时右侧LED区域的纯色。",
-@@ -1440,7 +1358,6 @@
+@@ -1440,7 +1359,6 @@
   "Strength": "强度",
   "Strength of the crystalizer enhancement.": "晶化增强的强度。",
   "Strength of the stereo widening.": "立体声展宽的强度。",
@@ -897,7 +905,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Subframe Cadence Min": "子帧最小节奏",
   "Subframe Enable": "子帧启用",
   "Subframe Phase Step": "子帧相位步长",
-@@ -1451,7 +1368,6 @@
+@@ -1451,7 +1369,6 @@
   "SurfaceView Only": "仅SurfaceView",
   "Swap Displays": "交换显示器",
   "Swap IME": "切换IME",
@@ -905,7 +913,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Swap the A/B and X/Y face buttons.": "交换A/B和X/Y面按钮。",
   "Switch the USB port between host and device mode for controllers.": "在控制器的主机和设备模式之间切换USB端口。",
   "System": "系统",
-@@ -1462,28 +1378,25 @@
+@@ -1462,28 +1379,25 @@
   "System Language": "系统语言",
   "System Name": "系统名称",
   "System Settings": "系统设置",
@@ -937,7 +945,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "The solid LED colour used by the Solid effect.": "纯色效果使用的LED纯色。",
   "The system and devices connected via HDMI can operate each other.": "该系统和通过HDMI连接的设备可以彼此操作。",
   "The wallpaper has been set.": "壁纸已设置。",
-@@ -1499,30 +1412,27 @@
+@@ -1499,30 +1413,27 @@
   "There are no titles": "没有标题",
   "This application requests no adjustable permissions.": "此应用未请求可调整的权限。",
   "This feature is not yet implemented.": "此功能尚未实现。",
@@ -972,7 +980,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Turn on the power of the connected device.": "打开连接设备的电源。",
   "Type": "类型",
   "UPnP": "UPnP",
-@@ -1530,6 +1440,8 @@
+@@ -1530,6 +1441,8 @@
   "USB Controller Switch": "USB控制器切换",
   "USB Debugging": "USB调试",
   "USB Headset": "USB耳机",
@@ -981,7 +989,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "超低功耗省电",
   "Unavailable": "不可用",
-@@ -1539,11 +1451,10 @@
+@@ -1539,11 +1452,10 @@
   "Unknown Album": "未知专辑",
   "Unknown Artist": "未知艺术家",
   "Unlocked": "已解锁",
@@ -994,7 +1002,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Update via Internet": "通过互联网更新",
   "Update via Storage Media": "通过存储媒体更新",
   "Updated": "更新日期",
-@@ -1567,13 +1478,11 @@
+@@ -1567,13 +1479,11 @@
   "Video Output Settings": "视频输出设置",
   "Video Settings": "视频设置",
   "View": "查看",
@@ -1008,7 +1016,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Virtual Device Name": "虚拟设备名称",
   "Voice Changer": "变声器",
   "Volume": "音量",
-@@ -1599,7 +1508,9 @@
+@@ -1599,7 +1509,9 @@
   "Watch": "观看",
   "Wearable": "可穿戴",
   "White": "白色",
@@ -1018,7 +1026,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Widen the stereo image.": "展宽立体声声像。",
   "Widener Amount": "展宽量",
   "Widener Centre": "展宽中心",
-@@ -1611,7 +1522,10 @@
+@@ -1611,7 +1523,10 @@
   "Wired Connection": "有线连接",
   "Wireless": "无线",
   "Wireless (Wi-Fi)": "无线(Wi-Fi)",
@@ -1029,7 +1037,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr 超白(HDMI)",
   "Yellow": "黄色",
   "Yes": "是",
-@@ -1625,17 +1539,15 @@
+@@ -1625,17 +1540,15 @@
   "filter": "筛选",
   "icons": "图标",
   "of": "/",
@@ -1049,7 +1057,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "1 day": "1 天",
   "1 hour": "1 小时",
   "Accept folders this device offers without asking.": "不经询问直接接受此设备提供的文件夹。",
-@@ -1653,6 +1565,7 @@
+@@ -1653,6 +1566,7 @@
   "Apply Limits on LAN": "局域网内也应用限速",
   "Auto Accept Folders": "自动接受文件夹",
   "Choose a path for the folder first.": "请先为文件夹选择路径。",
@@ -1057,7 +1065,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "Cleaning": "清理中",
   "Completion": "完成度",
   "Compression": "压缩",
-@@ -1772,7 +1685,9 @@
+@@ -1772,7 +1686,9 @@
   "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "这不是有效的设备 ID。它由 56 个字母和数字组成，通常每 7 个一组显示。",
   "That is this device's own ID.": "这是本设备自己的 ID。",
   "The folder on this device. Cannot be changed once created.": "此设备上的文件夹。创建后无法更改。",
@@ -1068,7 +1076,7 @@ index cfdda019e0b..c5f87474ecf 100644
   "This Device": "本设备",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服务。",
   "Transferred": "已传输",
-@@ -1836,82 +1751,2117 @@
+@@ -1836,82 +1752,2117 @@
   "{1} devices": "{1} 台设备",
   "{1}, {2} files": "{1}，{2} 个文件",
   "Choose a folder on internal storage or on an SD card.": "请选择内部存储或 SD 卡上的文件夹。",
@@ -3249,7 +3257,7 @@ index cfdda019e0b..c5f87474ecf 100644
 + "%s Menu": "%s 菜单"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..e14954c61fa 100644
+index dfca5685285..4be3f4d5b37 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -1,4 +1,8 @@
@@ -3824,7 +3832,15 @@ index dfca5685285..e14954c61fa 100644
   "IP Address": "IP 位址",
   "IP Address Setting": "IP 位址設定",
   "IPTV": "IPTV",
-@@ -826,7 +798,6 @@
+@@ -817,6 +789,7 @@
+  "Internal Memory Card": "內部記憶卡",
+  "Internal memory card for PS/PS2 saved data.": "PS/PS2 儲存資料的內部記憶卡。",
+  "Internal storage": "內部儲存空間",
++ "Internal storage failed. Changes made now are lost at restart.": "內部儲存空間發生故障。現在的變更會在重新啟動後遺失。",
+  "Internet Browser": "網際網路瀏覽器",
+  "Internet Browser Start Control": "網際網路瀏覽器啟動控制",
+  "Internet Connection": "網際網路連線",
+@@ -826,7 +799,6 @@
   "Internet Radio Playlist URL": "網路電台播放清單網址",
   "Internet Search": "網際網路搜尋",
   "Internet connection settings have been completed.\n\nSave completed.": "網際網路連線設定已完成。\n\n儲存完成。",
@@ -3832,7 +3848,7 @@ index dfca5685285..e14954c61fa 100644
   "Invert Left Stick": "反轉左搖桿",
   "Invert Right Stick": "反轉右搖桿",
   "Invert the left analog stick axes.": "反轉左類比搖桿軸。",
-@@ -843,10 +814,8 @@
+@@ -843,10 +815,8 @@
   "Kill All Apps": "關閉所有應用程式",
   "Kill Background Apps": "關閉背景應用程式",
   "Kill Packages": "關閉套件",
@@ -3843,7 +3859,7 @@ index dfca5685285..e14954c61fa 100644
   "LED Brightness": "LED 亮度",
   "LED Colour": "LED 顏色",
   "Language": "語言",
-@@ -858,8 +827,6 @@
+@@ -858,8 +828,6 @@
   "Launch Type": "啟動類型",
   "Launch args (am tokens)": "啟動引數（am 代碼）",
   "Layer": "圖層",
@@ -3852,7 +3868,7 @@ index dfca5685285..e14954c61fa 100644
   "Left Colour": "左側顏色",
   "Length": "長度",
   "Level at which the bass limiter engages.": "低音限幅器啟動的電平。",
-@@ -875,23 +842,14 @@
+@@ -875,23 +843,14 @@
   "Linear PCM": "Linear PCM",
   "List of Registered PS Vita Systems": "已註冊 PS Vita 系統的清單",
   "Live": "直播",
@@ -3876,7 +3892,7 @@ index dfca5685285..e14954c61fa 100644
   "London": "倫敦",
   "Low-pass corner for the midrange protector (Hz).": "中頻保護器的低通轉角頻率（Hz）。",
   "Luma Threshold": "亮度閾值",
-@@ -902,7 +860,7 @@
+@@ -902,7 +861,7 @@
   "Manage Bluetooth® Devices": "管理 Bluetooth® 裝置",
   "Manage Bluetooth® devices.": "管理 Bluetooth® 裝置。",
   "Manage apps from full Android Settings": "從完整的 Android 設定管理應用程式",
@@ -3885,7 +3901,7 @@ index dfca5685285..e14954c61fa 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "管理供 PlayStation® 和 PlayStation®2 格式軟體使用的內部記憶卡。",
   "Manual": "手動",
   "Map the D-Pad to the analog stick.": "將方向鍵對應至類比搖桿。",
-@@ -915,7 +873,6 @@
+@@ -915,7 +874,6 @@
   "Memory Card Utility (PS/PS2)": "記憶卡工具（PS/PS2）",
   "Menu": "選單",
   "Merge Controllers": "合併控制器",
@@ -3893,7 +3909,7 @@ index dfca5685285..e14954c61fa 100644
   "Microphone": "麥克風",
   "Microphone Level": "麥克風電平",
   "Mid Attack": "中頻起音",
-@@ -948,7 +905,6 @@
+@@ -948,7 +906,6 @@
   "Never": "永不",
   "New Playlist...": "新增播放清單...",
   "New System": "新增系統",
@@ -3901,7 +3917,7 @@ index dfca5685285..e14954c61fa 100644
   "Night": "晚間",
   "Nintendo DS": "Nintendo DS",
   "No": "否",
-@@ -959,15 +915,11 @@
+@@ -959,15 +916,11 @@
   "No Wi-Fi networks. Press X to rescan.": "找不到 Wi-Fi 網路。按 X 以重新掃描。",
   "No channels": "沒有頻道",
   "No chapters": "沒有章節",
@@ -3917,7 +3933,7 @@ index dfca5685285..e14954c61fa 100644
   "No matches for \"": "無符合「",
   "No music folders added yet": "尚未新增音樂資料夾",
   "No networks found. Press Triangle to rescan.": "找不到網路。按 Triangle 以重新掃描。",
-@@ -993,7 +945,6 @@
+@@ -993,7 +946,6 @@
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.": "透過網際網路自動取得正確的日期和時間，並將其設定在您的系統上。",
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.\n\nA network connection is required for this feature.": "透過網際網路自動取得正確的日期和時間，並將其設定在您的系統上。\n\n此功能需要網路連線。",
   "Off": "關閉",
@@ -3925,7 +3941,7 @@ index dfca5685285..e14954c61fa 100644
   "On": "啟用",
   "Online Instruction Manuals": "線上使用手冊",
   "Open": "開放",
-@@ -1005,7 +956,6 @@
+@@ -1005,7 +957,6 @@
   "Screen Calibration": "螢幕校準",
   "Screen Orientation": "螢幕方向",
   "Original": "原始",
@@ -3933,7 +3949,7 @@ index dfca5685285..e14954c61fa 100644
   "Out Frames": "輸出幀數",
   "Output Device": "輸出裝置",
   "Output gain applied after the equalizer.": "在等化器之後套用的輸出增益。",
-@@ -1052,7 +1002,6 @@
+@@ -1052,7 +1003,6 @@
   "Paste Here": "貼上到此處",
   "Path": "路徑",
   "Pattern": "圖案",
@@ -3941,7 +3957,7 @@ index dfca5685285..e14954c61fa 100644
   "Performance": "效能",
   "Performance Mode": "效能模式",
   "Permissions": "權限",
-@@ -1061,8 +1010,6 @@
+@@ -1061,8 +1011,6 @@
   "Photo": "相片",
   "Photo Folders": "相片資料夾",
   "Photo Gallery": "相片庫",
@@ -3950,7 +3966,7 @@ index dfca5685285..e14954c61fa 100644
   "Pick a trigger sensitivity": "選擇板機靈敏度",
   "Pick the AXIS (e.g. a trigger)": "選擇軸（例如板機）",
   "Pin IME to Display": "將 IME 固定至顯示器",
-@@ -1087,8 +1034,7 @@
+@@ -1087,8 +1035,7 @@
   "Pop": "流行音樂",
   "Port Number": "連接埠編號",
   "Port must be 1-65535": "連接埠必須為 1-65535",
@@ -3960,7 +3976,7 @@ index dfca5685285..e14954c61fa 100644
   "Postgain (dB)": "後級增益（dB）",
   "Power": "電源",
   "Power & Performance": "電源和效能",
-@@ -1096,7 +1042,6 @@
+@@ -1096,7 +1043,6 @@
   "Power Off": "關機",
   "Power Save Settings": "省電設定",
   "Power Saver": "省電模式",
@@ -3968,7 +3984,7 @@ index dfca5685285..e14954c61fa 100644
   "Powersave": "省電",
   "Pre-FX Sampling": "特效前取樣",
   "Preamp (dB)": "前級放大（dB）",
-@@ -1110,14 +1055,11 @@
+@@ -1110,14 +1056,11 @@
   "Press X or O to close": "按 X 或 O 以關閉",
   "Press and hold the \"AOSS Button\" of the access point until the AOSS indicator starts blinking.\nIf you don't press the button within 2 minutes, the operation will be canceled.": "按住存取點的「AOSS 按鈕」，直到 AOSS 指示燈開始閃爍。\n如果您在 2 分鐘內未按下按鈕，操作將被取消。",
   "Press and hold the \"Rakuraku Start Button\" of the access point until the \"POWER\" LED blinks in [Green].\nIf you don't press the button within 1 minute, the operation will be canceled.": "按住存取點的「Rakuraku 啟動按鈕」，直到「POWER」LED 以【綠色】閃爍。\n如果您在 1 分鐘內未按下按鈕，操作將被取消。",
@@ -3983,7 +3999,7 @@ index dfca5685285..e14954c61fa 100644
   "Protect the midrange from distortion.": "保護中頻不受失真影響。",
   "Proxy Server": "Proxy 伺服器",
   "QS Blacklist": "QS 黑名單",
-@@ -1126,7 +1068,6 @@
+@@ -1126,7 +1069,6 @@
   "Quick Resume": "快速恢復",
   "Quick Resuming...": "快速恢復...",
   "Quick Settings": "快速設定",
@@ -3991,7 +4007,7 @@ index dfca5685285..e14954c61fa 100644
   "RGB Blue": "RGB 藍色",
   "RGB Full Range (HDMI)": "RGB 完整範圍（HDMI）",
   "RGB Green": "RGB 綠色",
-@@ -1136,7 +1077,6 @@
+@@ -1136,7 +1078,6 @@
   "Re-download art for games that have already been scraped.": "重新下載已擷取過的遊戲美術圖。",
   "Reassign Controllers": "重新指定控制器",
   "Reboot": "重新啟動",
@@ -3999,7 +4015,7 @@ index dfca5685285..e14954c61fa 100644
   "Receive Registration Request": "接收註冊請求",
   "Recently Played": "最近播放",
   "Reconnecting...": "重新連線中...",
-@@ -1153,7 +1093,7 @@
+@@ -1153,7 +1094,7 @@
   "Register Device": "註冊裝置",
   "Register New Device": "註冊新裝置",
   "Register PlayStation®Vita": "登錄 PlayStation®Vita",
@@ -4008,7 +4024,7 @@ index dfca5685285..e14954c61fa 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "為了與 PS3\" 系統搭配使用而註冊 BD 遠端控制器。\n\n同時按要註冊的 BD 遠端控制器的 START 按鈕和 ENTER 按鈕，並按住直到螢幕變化。",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "註冊要與此系統搭配使用進行遠端遊玩的裝置（例如 PS Vita 或 PSP\" 系統）。如果第一次使用，選擇此選項以為遠端遊玩註冊裝置。\n\n在遠端裝置上輸入下列編號：\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "登錄要與此系統搭配用於遠端操作的裝置（例如 PS Vita 或 PSP™ 系統）。若第一次使用，請選取此選項以為遠端操作登錄裝置。\n\n在遠端裝置上輸入下列號碼：\n\n12345678",
-@@ -1190,23 +1130,15 @@
+@@ -1190,23 +1131,15 @@
   "Resolution Scale": "解析度縮放",
   "Response Time": "反應時間",
   "Restart": "重新啟動",
@@ -4034,7 +4050,7 @@ index dfca5685285..e14954c61fa 100644
   "RetroArch & Emulation": "RetroArch 和模擬",
   "RetroArch Back Button Override": "RetroArch 返回按鈕覆寫",
   "RetroArch Intent": "RetroArch 意圖",
-@@ -1219,7 +1151,6 @@
+@@ -1219,7 +1152,6 @@
   "Rounded": "圓形",
   "Run desktop applications in fullscreen.": "以全螢幕執行桌面應用程式。",
   "SD: ": "SD： ",
@@ -4042,7 +4058,7 @@ index dfca5685285..e14954c61fa 100644
   "SSID": "SSID",
   "START": "開始",
   "Safe Mode": "安全模式",
-@@ -1228,15 +1159,12 @@
+@@ -1228,15 +1160,12 @@
   "Sampling FPS": "取樣 FPS",
   "Saturation": "飽和度",
   "Saturation Boost": "飽和度提升",
@@ -4059,7 +4075,7 @@ index dfca5685285..e14954c61fa 100644
   "Saves your game when you power off or restart, and resumes it automatically on the next boot.": "在關機或重新啟動時儲存您的遊戲，並在下次啟動時自動繼續。",
   "Scale the LED brightness together with the display brightness.": "讓 LED 亮度隨顯示亮度一同調整。",
   "Scale with Brightness": "隨亮度調整",
-@@ -1251,7 +1179,7 @@
+@@ -1251,7 +1180,7 @@
   "Scanning for devices...": "掃描裝置中...",
   "Scanning...": "掃描中...",
   "Scanning...\nPlease wait.": "掃描中...\n請稍候。",
@@ -4068,7 +4084,7 @@ index dfca5685285..e14954c61fa 100644
   "Scene Search": "場景搜尋",
   "Scrape All Systems": "擷取所有系統",
   "Scrape Region": "擷取地區",
-@@ -1265,8 +1193,6 @@
+@@ -1265,8 +1194,6 @@
   "Screen Lock Sounds": "螢幕鎖定音效",
   "Screen Map": "螢幕對應",
   "Screen Saver": "螢幕保護裝置",
@@ -4077,7 +4093,7 @@ index dfca5685285..e14954c61fa 100644
   "Screen Timeout": "螢幕逾時",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "ScreenScraper 密碼",
-@@ -1278,7 +1204,6 @@
+@@ -1278,7 +1205,6 @@
   "Seam Follow Brightness": "接縫跟隨亮度",
   "Search": "搜尋",
   "Search Results": "搜尋結果",
@@ -4085,7 +4101,7 @@ index dfca5685285..e14954c61fa 100644
   "Search for Media Servers": "搜尋媒體伺服器",
   "Search the Internet": "搜尋網際網路",
   "Search the Internet.": "搜尋網際網路。",
-@@ -1297,6 +1222,7 @@
+@@ -1297,6 +1223,7 @@
   "Secondary Home Package": "次要顯示器主畫面套件",
   "Security": "安全性",
   "Security Settings": "安全設定",
@@ -4093,7 +4109,7 @@ index dfca5685285..e14954c61fa 100644
   "Select": "選擇",
   "Select All": "全選",
   "Select This Folder": "選擇此資料夾",
-@@ -1314,8 +1240,6 @@
+@@ -1314,8 +1241,6 @@
   "Select the operation mode of the network device.": "選擇網路裝置的操作模式。",
   "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "選擇網路裝置的操作模式。\n在大多數情況下，選擇「自動偵測」。",
   "Select...": "選擇...",
@@ -4102,7 +4118,7 @@ index dfca5685285..e14954c61fa 100644
   "Set": "設定",
   "Set Manually": "手動設定",
   "Set how far the stick must move to register as a D-Pad press.": "設定搖桿必須移動多遠才能登錄為方向鍵按下。",
-@@ -1373,17 +1297,14 @@
+@@ -1373,17 +1298,14 @@
   "Sets whether or not to turn on this system automatically when a registered device is connected for remote play.": "設定當已登錄裝置連線以進行遠端操作時，是否自動開啟此系統。",
   "Sets whether or not to use key tones in the menu.": "設定是否在功能表上使用按鍵音。",
   "Sets whether or not to use the vibration function. This setting will be applied to all controllers that support the vibration function.": "設定是否使用振動功能。此設定將套用至支援振動功能的所有控制器。",
@@ -4120,7 +4136,7 @@ index dfca5685285..e14954c61fa 100644
   "Show Touches": "顯示觸控",
   "Show scraped cover art in place of the generic game icon in the Game menu.": "在遊戲選單中，以擷取的封面圖取代通用的遊戲圖示。",
   "Show the IPTV live channel browser in the Video menu.": "在影片選單中顯示 IPTV 直播頻道瀏覽器。",
-@@ -1395,18 +1316,15 @@
+@@ -1395,18 +1317,15 @@
   "Show visual feedback for taps on the screen.": "為螢幕上的點擊顯示視覺回饋。",
   "Sidecar": "附屬檔案",
   "Sigma": "Sigma",
@@ -4139,7 +4155,7 @@ index dfca5685285..e14954c61fa 100644
   "Software Instruction Manuals": "軟體使用手冊",
   "Solid colour for the left LED zone when Split Colours is on.": "當「分割顏色」開啟時，左側 LED 區域的單色。",
   "Solid colour for the right LED zone when Split Colours is on.": "當「分割顏色」開啟時，右側 LED 區域的單色。",
-@@ -1440,7 +1358,6 @@
+@@ -1440,7 +1359,6 @@
   "Strength": "強度",
   "Strength of the crystalizer enhancement.": "晶化強化的強度。",
   "Strength of the stereo widening.": "立體聲加寬的強度。",
@@ -4147,7 +4163,7 @@ index dfca5685285..e14954c61fa 100644
   "Subframe Cadence Min": "子幀最小節奏",
   "Subframe Enable": "啟用子幀",
   "Subframe Phase Step": "子幀相位步階",
-@@ -1451,7 +1368,6 @@
+@@ -1451,7 +1369,6 @@
   "SurfaceView Only": "僅 SurfaceView",
   "Swap Displays": "交換顯示器",
   "Swap IME": "交換 IME",
@@ -4155,7 +4171,7 @@ index dfca5685285..e14954c61fa 100644
   "Swap the A/B and X/Y face buttons.": "互換 A/B 和 X/Y 按鈕。",
   "Switch the USB port between host and device mode for controllers.": "在控制器的主機和裝置模式之間切換 USB 連接埠。",
   "System": "系統",
-@@ -1462,28 +1378,25 @@
+@@ -1462,28 +1379,25 @@
   "System Language": "系統語言",
   "System Name": "系統名稱",
   "System Settings": "系統設定",
@@ -4187,7 +4203,7 @@ index dfca5685285..e14954c61fa 100644
   "The solid LED colour used by the Solid effect.": "「單色」效果所使用的 LED 單色。",
   "The system and devices connected via HDMI can operate each other.": "系統和透過 HDMI 連線的裝置可以互相操作。",
   "The wallpaper has been set.": "已設定壁紙。",
-@@ -1499,30 +1412,27 @@
+@@ -1499,30 +1413,27 @@
   "There are no titles": "沒有標題",
   "This application requests no adjustable permissions.": "此應用程式未要求任何可調整的權限。",
   "This feature is not yet implemented.": "此功能尚未實作。",
@@ -4222,7 +4238,7 @@ index dfca5685285..e14954c61fa 100644
   "Turn on the power of the connected device.": "開啟已連線裝置的電源。",
   "Type": "類型",
   "UPnP": "UPnP",
-@@ -1530,6 +1440,8 @@
+@@ -1530,6 +1441,8 @@
   "USB Controller Switch": "USB 控制器切換",
   "USB Debugging": "USB 偵錯",
   "USB Headset": "USB 耳機",
@@ -4231,7 +4247,7 @@ index dfca5685285..e14954c61fa 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "超省電",
   "Unavailable": "無法使用",
-@@ -1539,11 +1451,10 @@
+@@ -1539,11 +1452,10 @@
   "Unknown Album": "未知專輯",
   "Unknown Artist": "未知演出者",
   "Unlocked": "已解鎖",
@@ -4244,7 +4260,7 @@ index dfca5685285..e14954c61fa 100644
   "Update via Internet": "透過網際網路更新",
   "Update via Storage Media": "透過儲存媒體更新",
   "Updated": "更新日期",
-@@ -1567,13 +1478,11 @@
+@@ -1567,13 +1479,11 @@
   "Video Output Settings": "視訊輸出設定",
   "Video Settings": "視訊設定",
   "View": "檢視",
@@ -4258,7 +4274,7 @@ index dfca5685285..e14954c61fa 100644
   "Virtual Device Name": "虛擬裝置名稱",
   "Voice Changer": "變聲器",
   "Volume": "音量",
-@@ -1599,7 +1508,9 @@
+@@ -1599,7 +1509,9 @@
   "Watch": "觀看",
   "Wearable": "穿戴式裝置",
   "White": "白色",
@@ -4268,7 +4284,7 @@ index dfca5685285..e14954c61fa 100644
   "Widen the stereo image.": "加寬立體聲聲場。",
   "Widener Amount": "加寬量",
   "Widener Centre": "加寬中心",
-@@ -1611,7 +1522,10 @@
+@@ -1611,7 +1523,10 @@
   "Wired Connection": "有線連線",
   "Wireless": "無線",
   "Wireless (Wi-Fi)": "無線（Wi-Fi）",
@@ -4279,7 +4295,7 @@ index dfca5685285..e14954c61fa 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "黃色",
   "Yes": "是",
-@@ -1625,17 +1539,15 @@
+@@ -1625,17 +1540,15 @@
   "filter": "篩選",
   "icons": "圖示",
   "of": "/",
@@ -4299,7 +4315,7 @@ index dfca5685285..e14954c61fa 100644
   "1 day": "1 天",
   "1 hour": "1 小時",
   "Accept folders this device offers without asking.": "不經詢問直接接受此裝置提供的資料夾。",
-@@ -1653,6 +1565,7 @@
+@@ -1653,6 +1566,7 @@
   "Apply Limits on LAN": "區域網路內也套用限速",
   "Auto Accept Folders": "自動接受資料夾",
   "Choose a path for the folder first.": "請先為資料夾選擇路徑。",
@@ -4307,7 +4323,7 @@ index dfca5685285..e14954c61fa 100644
   "Cleaning": "清理中",
   "Completion": "完成度",
   "Compression": "壓縮",
-@@ -1772,7 +1685,9 @@
+@@ -1772,7 +1686,9 @@
   "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "這不是有效的裝置 ID。它由 56 個字母和數字組成，通常每 7 個一組顯示。",
   "That is this device's own ID.": "這是本裝置自己的 ID。",
   "The folder on this device. Cannot be changed once created.": "此裝置上的資料夾。建立後無法變更。",
@@ -4318,7 +4334,7 @@ index dfca5685285..e14954c61fa 100644
   "This Device": "本裝置",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服務。",
   "Transferred": "已傳輸",
-@@ -1836,82 +1751,2117 @@
+@@ -1836,82 +1752,2117 @@
   "{1} devices": "{1} 台裝置",
   "{1}, {2} files": "{1}，{2} 個檔案",
   "Choose a folder on internal storage or on an SD card.": "請選擇內部儲存空間或 SD 卡上的資料夾。",
