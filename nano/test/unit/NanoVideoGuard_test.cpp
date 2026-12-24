@@ -172,6 +172,14 @@ TEST(NanoVideoSoundClock, OneThatStandsOrCrawlsIsStalled) {
     EXPECT_FALSE(c.stalled(6.6, 13 * kSecNs + 500 * kMs));    // it runs again
 }
 
+TEST(NanoVideoSoundClock, APauseIsNoStall) {
+    SoundClock c;
+    EXPECT_FALSE(c.stalled(5.0, 10 * kSecNs));
+    c.restart();                                              // paused for 20 s
+    EXPECT_FALSE(c.stalled(5.5, 30 * kSecNs));
+    EXPECT_FALSE(c.stalled(6.7, 31 * kSecNs + 200 * kMs));
+}
+
 // An .avi with two seconds of a still scene stored as pictures that were left out.
 TEST(NanoVideoPace, AStillSceneIsWaitedOut) {
     PicturePace p(true);

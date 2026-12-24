@@ -621,6 +621,7 @@ void NanoVideo::decodeLoop() {
             stillUntilNs = 0;
             { std::lock_guard<std::mutex> lk(mClockMx); mClockBaseNs = 0; }   // re-anchor on resume
             firstFeedNs = monoNs(); stall.paused(firstFeedNs);                // a pause is no stall
+            soundClock.restart();                                             // nor a clock that stands
             usleep(8000);
             continue;
         }
