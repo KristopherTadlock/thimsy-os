@@ -1494,11 +1494,12 @@ void NanoMenu::writeBufferLoop() {
     // a slow card's buffer stay too big under a copy. A look is a few small reads; it sleeps between.
     setpriority(PRIO_PROCESS, gettid(), 0);
     writebuf::Controller ctl;
-    std::vector<WbufDisk> disks = wbufFindDisks();
     // A card inserted, ejected or pulled, a USB drive: /proc/self/mountinfo polls with POLLPRI when
     // the mount table changes, and the devices are looked for again then (and when one's stat file
-    // cannot be read, at most every 5 s).
+    // cannot be read, at most every 5 s). Opened before the first search: it tells of changes since
+    // it was opened, so a card mounted during the search is found at the first look.
     const int mounts = open("/proc/self/mountinfo", O_RDONLY | O_CLOEXEC);
+    std::vector<WbufDisk> disks = wbufFindDisks();
     ALOGI("write buffer: %lld MB while nothing is written; scaled for %s", (long long)(writebuf::kIdleCap / writebuf::kMiB),
           wbufNames(disks).c_str());
     bool failTold = false;
