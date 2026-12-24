@@ -395,13 +395,14 @@ One table, `/system/etc/gammaos/device_keys.json` (from `mods/device-keys.json`,
 |---|---|---|
 | PhoneWindowManager | `ThimsyDeviceKeys.java`, read once at `systemReady` | Android keycodes: the chord detector, the Anbernic + Volume / Select / Start checks, the 10 s recovery hold |
 | Nano | `NanoDeviceKeys.cpp`, read on first use | evdev codes: its menus' Anbernic handling, Anbernic + Volume / Select / Start |
+| gammapad | `selectBuiltInProfile` in `PadSlots.h`, read at its start | `built_in_pad`: which pad is the built-in one, always player 1 |
 
 `ThimsyHotkeyController` doesn't change. It only injects keyboard keys, and never reads the pad.
 
-The two resolvers are held to the same test cases (`gammaos-nano/test/fixtures/devkeys/cases.json`), so they always pick the same keys and the same prompt name.
+PhoneWindowManager's and Nano's resolvers are held to the same test cases (`gammaos-nano/test/fixtures/devkeys/cases.json`), so they always pick the same keys and the same prompt name. All three pick the same device from the shipped table (`tests/fixtures/device_keys/cases.json`).
 
 - **No table, or a broken one:** the RG Cube's keys, the ones Thimsy always used. Those are F10 from a gamepad, `BUTTON_MODE` and Back.
-- **`match`:** a list of alternatives. All the properties an alternative names must match, and any one alternative is enough. A value matches case-insensitively, or as a prefix when it ends in `*`.
+- **`match`:** a list of alternatives. All the properties an alternative names must match, and any one alternative is enough. A value matches case-insensitively, or as a prefix when it ends in `*`. gammapad compares it exactly, so write `match` as a list, with each value as `getprop` prints it and no `*`; otherwise the built-in pad is not player 1.
 - **The properties used:**
   - `ro.gammaos.device`: only newer GammaOS vendor images set it (`anbernicrgds`, `anbernicrgrotate`, `trimuibrick`, `magicxxu20v32`, `pocketairmini`, `retroidpocketduolite`, ...). The T820, T618 RG405M/V/RG505, MediaTek, Retroid 4 Pro/Classic, KT-R1, ZPG, Pocket Micro and E6 Max images don't, so those match by model or platform.
   - `ro.product.vendor.model`, `ro.product.odm.model`, `ro.product.odm_dlkm.model`: the real strings, spaces included (`RGCUBE`, `RG 406H`, `RG 477V`, `RG VITA`, `Retroid Pocket Classic`). Anbernic shares vendor images, so the RG406V reports `RG 406H` and the RG Slide reports `RG 476H`; their keys are the same.

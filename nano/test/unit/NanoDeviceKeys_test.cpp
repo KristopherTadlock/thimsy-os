@@ -220,3 +220,38 @@ TEST(DeviceKeys, BackRelease) {
                 << "shared " << c.getBool("shared") << " used " << c.getBool("used") << " held " << c.getInt("held");
     }
 }
+
+// The table the image ships, on the cases PhoneWindowManager's resolver is held to
+// (tests/unit/test_device_keys.py): each device gets its own buttons and prompt name.
+TEST(DeviceKeys, TheShippedTable) {
+    const std::string cases = "tests/fixtures/device_keys/cases.json";
+    const std::string repo = nanotest::buildRepo(cases);
+    if (repo.empty()) GTEST_SKIP() << "the build repo's " << cases << " is not reachable (THIMSY_DIR)";
+    const std::string table = slurp(repo + "/mods/device-keys.json");
+    njson::Value doc;
+    ASSERT_TRUE(njson::parse(slurp(repo + "/" + cases), &doc));
+    const njson::Value* list = doc.find("cases");
+    ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
+    for (const auto& c : list->arr) {
+        const std::string name = c.getString("name");
+        for (const char* key : {"props", "function_linux", "function_android", "back_linux", "function_prompt"})
+            ASSERT_TRUE(c.find(key)) << name << ": " << key;
+        std::map<std::string, std::string> p;
+        for (const auto& [k, v] : c.find("props")->obj) p[k] = v.str;
+        const devkeys::Map m = devkeys::resolve(table, props(p));
+        EXPECT_EQ(m.id, c.getString("id")) << name;
+        std::vector<int> fn, wantFn, back, wantBack;
+        std::vector<std::string> fnNames, wantNames;
+        for (const auto& k : m.function) { fn.push_back(k.linuxCode); fnNames.push_back(k.android); }
+        for (const auto& k : m.back) back.push_back(k.linuxCode);
+        for (const auto& e : c.find("function_linux")->arr) wantFn.push_back(e.asInt());
+        for (const auto& e : c.find("function_android")->arr) wantNames.push_back(e.str);
+        for (const auto& e : c.find("back_linux")->arr) wantBack.push_back(e.asInt());
+        EXPECT_EQ(fn, wantFn) << name;
+        EXPECT_EQ(fnNames, wantNames) << name;
+        EXPECT_EQ(back, wantBack) << name;
+        EXPECT_EQ(m.sharedBack, c.getBool("shared_back")) << name;
+        EXPECT_EQ(m.hasHomeFunction(), c.getBool("home_function")) << name;
+        EXPECT_EQ(m.functionPrompt(), c.getString("function_prompt")) << name;
+    }
+}
