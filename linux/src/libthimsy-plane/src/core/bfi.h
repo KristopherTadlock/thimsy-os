@@ -30,8 +30,8 @@ typedef struct {
 
 /* Parse the three ported keys' values (NULL = unset). Enable defaults off; mode defaults ctm as
  * Nano's row does (the shell falls back to layer, logged, where the CRTC or the game lacks it);
- * black floor defaults 0 and is clamped to 0..1. An unknown mode reads as ctm, the row's
- * default. */
+ * black floor defaults 0, is clamped to 0..1 and is read with a decimal point whatever locale the
+ * game set. An unknown mode reads as ctm, the row's default. */
 tp_bfi_settings tp_bfi_parse(const char* enable, const char* mode, const char* black_floor);
 const char* tp_bfi_mode_name(tp_bfi_mode mode);
 
