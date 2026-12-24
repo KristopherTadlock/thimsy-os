@@ -1296,9 +1296,10 @@ The row shows with the marker `/usr/share/thimsy/features/factory-reset` (`Cap::
 **Internal storage that is not kept (VolatileStorage).** When the data partition is missing or does not
 mount, `S00base` puts a tmpfs on `/storage`: Nano starts as on a new device, and every setting, and
 every save an emulator keeps there, is gone at the restart. The module reads `/proc/mounts` at its
-start; on such a boot it writes the `storage_volatile` notice once, 3 s after Nano's first frame (Nano
-takes a banner it finds at its first look for an old one), for 10 s. A session that starts again after
-that frame does not repeat it. Written, uncompiled.
+start, before the first Nano's; on such a boot it writes the `storage_volatile` notice once, for 10 s.
+The home shows that notice though it finds it at its first look (as `launch_failed`:
+`nanoprompt::shownAtStart`), so a slow start, or a Nano that ends before the look, does not lose it. A
+session that starts again after Nano's first frame does not repeat it. Written, uncompiled.
 
 ### Shader preload (`ShaderPreload`, SHADER-PKG)
 

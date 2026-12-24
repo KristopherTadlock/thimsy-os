@@ -766,7 +766,7 @@ void NanoMenu::bannerPoll(int64_t now) {
         if (pi) {
             const uint32_t serial = __system_property_serial(pi);
             if (serial != mBannerSerial) {
-                // What was there when this Nano started is from before: not shown, but for the notice
+                // What was there when this Nano started is from before: not shown, but for a notice
                 // that this home's start is about (shownAtStart).
                 const bool first = mBannerSerial == 0xffffffffu;
                 mBannerSerial = serial;
@@ -787,7 +787,7 @@ void NanoMenu::bannerPoll(int64_t now) {
                         } else if (!first || nanoprompt::shownAtStart(
                                                  b, mOverlayMode,
                                                  android::base::GetProperty(nanoprompt::kToastStartProp, ""))) {
-                            if (b.notice && b.key == nanoprompt::kLaunchFailedKey)
+                            if (nanoprompt::startNotice(b))
                                 property_set(nanoprompt::kToastStartProp, std::to_string((long long)gen).c_str());
                             b.text = bannerText(b);
                             if (b.text.empty()) ALOGW("banner: unknown notice %s", b.key.c_str());
@@ -834,7 +834,7 @@ std::string NanoMenu::bannerText(const nanoprompt::Banner& b) {
     if (b.key == "sensor_blocked") return trDyn("The microphone or camera is blocked. Unblock it in Android mode.");
     if (b.key == "log_access") return trDyn("An app can't read the system log in Nano mode");
     if (b.key == "launch_failed") return trDyn(b.arg == "app" ? "The app did not start" : "The game did not start");
-    if (b.key == "storage_volatile") return trDyn("Internal storage failed. Changes made now are lost at restart.");
+    if (b.key == nanoprompt::kStorageVolatileKey) return trDyn("Internal storage failed. Changes made now are lost at restart.");
     if (b.key == "battery_low") {
         char buf[160];
         snprintf(buf, sizeof(buf), trDyn("Battery low: %d%% left"), atoi(b.arg.c_str()));

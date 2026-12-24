@@ -193,7 +193,7 @@ never looked at. If the boot disk is an eMMC (`device/type` is `MMC`), none
 of its partitions is used. If there is no data partition, or it won't mount
 even after `e2fsck -p`, `/storage` is a tmpfs for this boot and a warning
 goes to the kernel log. The partition is left as it is. Nano's home says it
-once, a moment after its first frame (the session's `VolatileStorage` module,
+once, as it starts (the session's `VolatileStorage` module,
 `linux/docs/session.md`): the settings are then a new device's, and what is
 stored in internal storage during that boot is gone at the restart.
 

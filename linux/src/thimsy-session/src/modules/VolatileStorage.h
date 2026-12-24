@@ -6,8 +6,10 @@
 // new device, and every setting, and every save an emulator keeps in internal storage, is gone at the
 // next restart. Only the kernel log said so.
 //
-// Once per boot, a moment after Nano's first frame, the shared banner says it (the storage_volatile
-// notice; Battery.h has the format). With the data partition mounted the module does nothing.
+// Once per boot the shared banner says it (the storage_volatile notice; Battery.h has the format). The
+// notice is written here, before the boot's first Nano starts, and waits: it is one of the two the home
+// shows though it finds them at its first look (nanoprompt::shownAtStart), so a slow start, or a Nano that
+// ends before that look, does not lose it. With the data partition mounted the module does nothing.
 #pragma once
 
 #include <memory>
@@ -19,9 +21,7 @@ namespace session {
 namespace volatilestorage {
 
 constexpr const char* kFirstFrameKey = "sys.thimsy.nano.first_frame";
-constexpr const char* kNotice = "storage_volatile";   // NanoMenuPrompt.cpp's bannerText has its text
-// Nano takes a banner it finds at its first look for an old one, so the notice comes after that look.
-constexpr Ms kDelayMs = 3000;
+constexpr const char* kNotice = "storage_volatile";   // Nano's kStorageVolatileKey (nano/NanoPrompt.h)
 constexpr Ms kShownMs = 10000;   // the longest Nano shows a banner
 
 }  // namespace volatilestorage

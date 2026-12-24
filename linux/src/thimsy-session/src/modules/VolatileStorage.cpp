@@ -15,30 +15,17 @@ class VolatileStorageModule : public Module {
  public:
     const char* name() const override { return "VolatileStorage"; }
 
-    void declare(Declarations& d) override { d.watch(volatilestorage::kFirstFrameKey); }
-
     bool start(Context& ctx) override {
         std::string mounts;
         if (!ctx.sysfs().readAll("/proc/mounts", &mounts)) return true;
         if (factoryreset::mountType(mounts, "/storage") != "tmpfs") return true;
         ctx.log("/storage is a tmpfs: nothing is kept this boot");
-        // A session that starts again after Nano's first frame has said it already.
-        due_ = ctx.store().get(volatilestorage::kFirstFrameKey) != "1";
+        // With Nano's first frame there, an earlier session of this boot has written it already.
+        if (ctx.store().get(volatilestorage::kFirstFrameKey) != "1") {
+            writeNanoNotice(ctx, volatilestorage::kNotice, "", volatilestorage::kShownMs);
+        }
         return true;
     }
-
-    void onKeyChanged(Context& ctx, const std::string& key, const std::string& value) override {
-        if (!due_ || key != volatilestorage::kFirstFrameKey || value != "1") return;
-        due_ = false;
-        ctx.setTimerIn(0, volatilestorage::kDelayMs);
-    }
-
-    void onTimer(Context& ctx, int /*id*/) override {
-        writeNanoNotice(ctx, volatilestorage::kNotice, "", volatilestorage::kShownMs);
-    }
-
- private:
-    bool due_ = false;
 };
 
 }  // namespace
