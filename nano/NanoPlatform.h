@@ -561,7 +561,7 @@ class Network {
     // sys.gammaos.bt.pair_request/pair_reply); accepting the inbound request of `a` (variant `v`,
     // 0 a classic PIN); connecting, disconnecting and removing `a`. The bools are true when done.
     // btWizConnect returns once `a` is really connected (true) or was not within the platform's wait
-    // (the firmware's helper: about 32 s, long enough to switch the device on), btWizDisconnect once
+    // (both builds: about 36 s, long enough to switch the device on), btWizDisconnect once
     // the link has ended, so the bonded list read next is right; both block that long, on a worker.
     virtual bool btRadioOn() = 0;
     virtual std::vector<BtDevEntry> bondedBt() = 0;

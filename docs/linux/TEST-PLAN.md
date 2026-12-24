@@ -803,11 +803,18 @@ Note each stick's USB id (`/sys/bus/usb/devices/*/idVendor`, `idProduct`) and it
 ### Controllers and Bluetooth from padmerge56, Linux's part (CU-SYNC58-BT): host-tested, device checks owed
 
 - [ ] 1. Two pads that rumble, players 1 and 2, in a two-player game, and again with both merged into player 1: each vibration ends when the game ends it. Vibrate in External Controllers on a pad that has not been touched yet: its left stick does not jump.
-- [ ] 2. Quick Menu > Bluetooth > Connect: with the controller on; with it off and switched on within 30 s; left off (the "did not connect" page after about 32 s). A classic pad (DualShock 4) and a Bluetooth LE one (8BitDo, Xbox). Disconnect: the row stays and does not say connected. Then end `bluetoothd` as root (`killall bluetoothd`) and Connect: the failure page after about 6 s; the Bluetooth switch off and on brings it back.
+- [ ] 2. Quick Menu > Bluetooth > Connect: with the controller on; with it off and switched on within 30 s; left off (the "did not connect" page after about 36 s). A classic pad (DualShock 4) and a Bluetooth LE one (8BitDo, Xbox). Disconnect: the row stays and does not say connected. Then end `bluetoothd` as root (`killall bluetoothd`) and Connect: the failure page after about 6 s; the Bluetooth switch off and on brings it back.
 - [ ] 3. Pair Device on a device seen more than 30 s ago, Back at once, then pair another one: the second pairs.
 - [ ] 4. **Lag.** Copy `linux/tools/bt_pad_rate.sh` to the device (`scp`) and run `sh bt_pad_rate.sh 20` as root while turning a stick on every controller: with one 8BitDo, with six, with an Xbox pad as well, and with Bluetooth sound playing. Note the reports a second and the stored interval of each. Do it right after pairing, after switching the pad off and on, and after a reboot: the order in which BlueZ reads the pad's list may differ. About 90 a second is right for these pads. If some show about 27, that is the Cube's fault here too: do the change in CU-SYNC58-BT-4 and measure again.
 - [ ] 5. **How many.** Connect Bluetooth LE pads one after another, past seven, on each Bluetooth chip (the ARC's RTL8821CS first). Note at which number `bluetoothctl connect` fails and what `dmesg` says. The same with classic pads: seven is the standard's limit.
 - [ ] 6. Sleep and wake with five or more pads switched on: all come back.
+
+### Pixel grid from test 58 (CU-REVIEW58-2): host-tested, device checks owed
+
+With 4:3 Cropped and Sharpen Pixels on, or a surface preset on Just Games, and `persist.gammaos.shader.crop.debug` on (`sys.gammaos.shader.crop.state` shows the grid).
+
+- [ ] 1. A PSP game at 1x on a 640x480 device: `x=480/1.333/... y=272/1.333/...` in PPSSPP's nearest, linear and sharp bilinear, and the picture shows whole PSP pixels. `x=320/2.000` or `y=181/2.000` may show on an opening scene with little detail (sky, fog, flat polygons), and is gone within a few frames of the first detailed one, for good (CU-REVIEW58-5).
+- [ ] 2. A 320x240 game at bilinear on a 720-wide screen, its emulator's own menu open from the start until the picture has locked: a wrong grid (`400/1.800`) may show under the menu; after the menu closes it is `320/2.250` within a few frames. The same with the game paused under the menu: move once or twice in the menu, then close it. A game of 640 columns at 2 on a device with 1280 columns still locks at 2.
 
 ### Bluetooth list from padmerge56 (CU-SYNC58): host-tested, device checks owed
 

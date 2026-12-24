@@ -51101,10 +51101,10 @@ index 00000000000..da1f7646664
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDolphinWii_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDolphinWii_test.cpp
 new file mode 100644
-index 00000000000..ca1a0658579
+index 00000000000..fffccd91971
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDolphinWii_test.cpp
-@@ -0,0 +1,1783 @@
+@@ -0,0 +1,1860 @@
 +// Thimsy's Wii Remote layouts for Dolphin (NanoDolphinWii.h, wiictl53): the shipped profiles and the
 +// per-game table (test/fixtures/dolphinwii, the copy tools/dolphin-wii/wii_layouts.py writes of
 +// mods/dolphin-wii), each checked against the pad's input names and the position rule; then the run
@@ -52073,6 +52073,83 @@ index 00000000000..ca1a0658579
 +    nanoowned::FileRecord rec;
 +    ASSERT_TRUE(nanoowned::fileRecord(p.sidecar, gs(t, "RMC"), &rec));
 +    EXPECT_EQ("written", rec.values["state"]);   // the ones left in place are Thimsy's again
++}
++
++// Move Emulator Files (review58-5): the folders on the card, the records still of the internal ones. A
++// profile and a game file the user deleted before the move are not written again on the card.
++TEST(DolphinWiiRun, AMoveKeepsTheUsersDeletions) {
++    nanotest::TempDir t("dolwii");
++    put(t / "files/Config/WiimoteNew.ini", owner());
++    dolwii::run(places(t));
++    ASSERT_EQ(0, unlink(gs(t, "SOU").c_str()));
++    ASSERT_EQ(0, unlink(prof(t, "Thimsy Classic").c_str()));
++    dolwii::run(places(t));   // recorded as the user's deletions
++    ASSERT_EQ(0, mkdir((t / "card").c_str(), 0755));
++    ASSERT_EQ(0, rename((t / "files").c_str(), (t / "card/files").c_str()));   // what the move copied
++    dolwii::Places p = places(t);
++    p.roots[0] = {t / "card/files/Config", t / "card/files/GameSettings", t / "files/Config", t / "files/GameSettings"};
++    const dolwii::Result r = dolwii::run(p);
++    EXPECT_FALSE(exists(t / "card/files/GameSettings/SOU.ini"));
++    EXPECT_FALSE(exists(t / "card/files/Config/Profiles/Wiimote/Thimsy Classic.ini"));
++    EXPECT_TRUE(exists(t / "card/files/GameSettings/RZD.ini"));
++    EXPECT_TRUE(r.written.empty());
++    // Without the records before the move, both would come back (the test is of the fallback).
++    dolwii::Places unmoved = places(t);
++    unmoved.roots[0] = {t / "card/files/Config", t / "card/files/GameSettings"};
++    unmoved.sidecar = t / "other.json";
++    dolwii::run(unmoved);
++    EXPECT_TRUE(exists(t / "card/files/Config/Profiles/Wiimote/Thimsy Classic.ini"));
++}
++
++// The switch off while the records cannot be saved (a full /data, review58-6): nothing is deleted, so no
++// file is lost to a record that still says written.
++TEST(DolphinWiiRun, ASwitchOffNotRecordedDeletesNothing) {
++    nanotest::TempDir t("dolwii");
++    put(t / "files/Config/WiimoteNew.ini", owner());
++    dolwii::Places p = places(t);
++    dolwii::run(p);
++    p.gameLayouts = false;
++    if (!lockDir(t.path(), true)) GTEST_SKIP() << "this file system cannot make a folder unwritable";
++    const dolwii::Result r = dolwii::run(p);
++    ASSERT_TRUE(lockDir(t.path(), false));
++    EXPECT_TRUE(r.removed.empty());
++    EXPECT_TRUE(exists(gs(t, "RSB")));
++    EXPECT_TRUE(exists(gs(t, "RMC")));
++    p.gameLayouts = true;
++    dolwii::run(p);
++    EXPECT_TRUE(exists(gs(t, "RSB")));
++}
++
++// The same move, and a table without one of the games: its file goes from the card too.
++TEST(DolphinWiiRun, AGameOutOfTheTableAfterAMoveLosesItsFile) {
++    nanotest::TempDir t("dolwii");
++    put(t / "files/Config/WiimoteNew.ini", owner());
++    dolwii::run(places(t));
++    ASSERT_EQ(0, mkdir((t / "card").c_str(), 0755));
++    ASSERT_EQ(0, rename((t / "files").c_str(), (t / "card/files").c_str()));
++    dolwii::Places p = places(t);
++    p.roots[0] = {t / "card/files/Config", t / "card/files/GameSettings", t / "files/Config", t / "files/GameSettings"};
++    auto& games = p.data.games;
++    games.erase(std::remove_if(games.begin(), games.end(), [](const dolwii::Game& g) { return g.id3 == "RMC"; }),
++                games.end());
++    dolwii::run(p);
++    EXPECT_FALSE(exists(t / "card/files/GameSettings/RMC.ini"));
++    EXPECT_TRUE(exists(t / "card/files/GameSettings/RZD.ini"));
++}
++
++// Co-Star's player 1 copy names no game (Mario Galaxy's player 1 has its own layout): deleted, it takes
++// no game file with it (review58-7).
++TEST(DolphinWiiRun, AnUnusedCoStarCopyTakesNothing) {
++    nanotest::TempDir t("dolwii");
++    put(t / "files/Config/WiimoteNew.ini", owner());
++    dolwii::run(places(t));
++    ASSERT_TRUE(exists(prof(t, "Thimsy Co-Star")));
++    ASSERT_EQ(0, unlink(prof(t, "Thimsy Co-Star").c_str()));
++    dolwii::run(places(t));
++    dolwii::run(places(t));
++    EXPECT_TRUE(exists(gs(t, "RMG")));
++    EXPECT_TRUE(exists(gs(t, "SB4")));
++    EXPECT_FALSE(exists(prof(t, "Thimsy Co-Star")));
 +}
 +
 +// Every file's record is in the sidecar after a run, though they are written together.

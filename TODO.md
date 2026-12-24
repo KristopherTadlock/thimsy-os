@@ -3195,7 +3195,7 @@ nano-144 1db06f9f merged (owner54, owner54-7, bmapsize56; DECISIONS.md CU-SYNC56
 
 - [ ] 1. Seven or more controllers at once: each shows up in External Controllers and plays. Note how many the radio carries before they stutter.
 - [ ] 2. Input lag with one 8BitDo, with six, and with the Xbox pad as well, also with Bluetooth sound playing. The reports a second of each are in `/data/misc/bluetooth/logs/btsnoop_hci.log.filtered`.
-- [ ] 3. Quick Menu > Bluetooth: Disconnect a controller, its row stays; Connect with it switched on; Connect with it off, then switch it on within 30 s; leave it off (the "did not connect" page after about 32 s).
+- [ ] 3. Quick Menu > Bluetooth: Disconnect a controller, its row stays; Connect with it switched on; Connect with it off, then switch it on within 30 s; leave it off (the "did not connect" page after about 36 s).
 - [ ] 4. Pair Device: long names and "(Paired)" side by side in the Thimsy, DSi and Minima menu styles.
 - [ ] 5. A keyboard, a mouse and headphones still connect, reconnect and sound as before.
 - [ ] 6. Linux: the same list, Connect and controller timing (BlueZ): `docs/linux/TEST-PLAN.md`, "Controllers and Bluetooth from padmerge56, Linux's part".

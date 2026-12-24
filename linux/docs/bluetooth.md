@@ -126,7 +126,7 @@ Linux's part is `nano/platform/linux/actions/Network.cpp`:
   does not answer in time keeps its row, as not connected.
 - **Connect** runs `bluetoothctl connect`, then reads `info` every half second. It says yes when
   `Connected` has held for three looks (twelve when the link was up before: one that is dying is still
-  shown for some seconds), and no after 32 s in all. BlueZ's own attempt gives up earlier, after about
+  shown for some seconds), and no after 36 s in all. BlueZ's own attempt gives up earlier, after about
   5 s for a classic device and 20 s for a Bluetooth LE one, but it goes on listening for a paired
   device, so a pad switched on during the wait still connects. With Bluetooth off, no controller, or a
   device BlueZ does not know, the answer comes at once. When `bluetoothd` itself is gone it comes after

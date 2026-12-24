@@ -5102,7 +5102,7 @@ index 00000000000..48a12d675ea
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Network.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Network.cpp
 new file mode 100644
-index 00000000000..fc9c11dad82
+index 00000000000..39a459ad78b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Network.cpp
 @@ -0,0 +1,640 @@
@@ -5719,7 +5719,7 @@ index 00000000000..fc9c11dad82
 +
 +    // btWizConnectAsync()'s worker.
 +    bool btWizConnect(const std::string& a) override {
-+        // The helper waits until the device is really connected (about 32 s at most): without the
++        // The helper waits until the device is really connected (about 36 s at most): without the
 +        // shared lock, which render-path helper calls need.
 +        std::string r = runCmdUnlocked("gammaos-net bt connect " + shellQuote(a), 50);
 +        return r.find("OK") != std::string::npos;

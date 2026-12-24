@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-net/src/com/gammaos/net/BtSubcommand.java b/frameworks/base/cmds/gammaos-net/src/com/gammaos/net/BtSubcommand.java
-index c46516e..05603c8 100644
+index c46516e1ccb..a49ead85000 100644
 --- a/frameworks/base/cmds/gammaos-net/src/com/gammaos/net/BtSubcommand.java
 +++ b/frameworks/base/cmds/gammaos-net/src/com/gammaos/net/BtSubcommand.java
 @@ -27,7 +27,12 @@ import android.os.Handler;
@@ -290,7 +290,7 @@ index c46516e..05603c8 100644
      private static int connect(BluetoothAdapter adapter, String[] args) {
          if (args.length < 3) {
              System.err.println("usage: gammaos-net bt connect <address>");
-@@ -841,9 +1019,28 @@ public final class BtSubcommand {
+@@ -841,9 +1019,29 @@ public final class BtSubcommand {
              return 5;
          }
          try {
@@ -307,9 +307,10 @@ index c46516e..05603c8 100644
 +                return 5;
 +            }
 +            // An LE attempt lasts 30 s, and a controller that is switched on meanwhile connects by
-+            // itself, so wait that long.
++            // itself, so wait that long, and for the link to hold after it (36 s in all; Nano's
++            // command limit is 50 s).
 +            int up = 0;
-+            for (int i = 0; i < 64; i++) {
++            for (int i = 0; i < 72; i++) {
 +                Thread.sleep(500);
 +                up = Boolean.TRUE.equals(isConnected.invoke(dev)) ? up + 1 : 0;
 +                if (up >= need) {
@@ -322,7 +323,7 @@ index c46516e..05603c8 100644
          } catch (Throwable t) {
              System.err.println("gammaos-net bt: connect() failed: " + t);
              return 5;
-@@ -863,6 +1060,11 @@ public final class BtSubcommand {
+@@ -863,6 +1061,11 @@ public final class BtSubcommand {
          BluetoothDevice dev = adapter.getRemoteDevice(addr);
          try {
              BluetoothDevice.class.getMethod("disconnect").invoke(dev);
@@ -334,7 +335,7 @@ index c46516e..05603c8 100644
              System.out.println("OK");
              return 0;
          } catch (Throwable t) {
-@@ -993,10 +1195,7 @@ public final class BtSubcommand {
+@@ -993,10 +1196,7 @@ public final class BtSubcommand {
                      dev.setPairingConfirmation(true);
                  }
              } else {

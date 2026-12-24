@@ -16,6 +16,7 @@ inline constexpr const char* kSwitchProp = "persist.gammaos.dolphin.wii_layouts"
 struct Data {};
 struct Root {
     std::string config, gameSettings;
+    std::string configBefore, gameSettingsBefore;   // review58-5
 };
 struct Places {
     std::vector<Root> roots;

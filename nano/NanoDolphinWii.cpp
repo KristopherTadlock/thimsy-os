@@ -684,7 +684,14 @@ struct Run {
     std::vector<GameFile> taken;                         // game files to delete once that is recorded
     // The sidecar is there and cannot be read: a file that is not there may be one the user deleted, so
     // it is not written (but in a Dolphin installed again).
-    bool blind;
+    bool blind = false;
+    // This root's folders moved by Move Emulator Files: (folder now, folder before), Root::configBefore.
+    std::vector<std::pair<std::string, std::string>> moved;
+    // What the profiles are in this root, by name: player 1's copy, and the worst of players 2-4's
+    // (a game names its profile's first and its others' (or its profile's) P2-P4, Game::playerProfile).
+    struct Hads {
+        std::map<std::string, Had> first, rest;
+    };
 
     void load() {
         for (auto& f : nanoowned::fileRecords(p.sidecar, kOwner)) recs[f.file] = f;
@@ -695,6 +702,11 @@ struct Run {
     }
     bool own(const std::string& path, nanoowned::FileRecord* out) const {
         auto it = recs.find(path);
+        for (size_t i = 0; it == recs.end() && i < moved.size(); i++) {   // recorded before a move
+            const std::string& now = moved[i].first;
+            if (path.size() > now.size() && path.compare(0, now.size(), now) == 0 && path[now.size()] == '/')
+                it = recs.find(moved[i].second + path.substr(now.size()));
+        }
         if (it == recs.end()) return false;
         *out = it->second;
         return true;
@@ -865,7 +877,10 @@ struct Run {
     void retired(const std::string& dir) {
         std::vector<std::string> ids;
         for (const auto& kv : recs) {
-            const std::string& path = kv.first;   // <dir>/<ID3>.ini
+            std::string path = kv.first;   // <dir>/<ID3>.ini, or the same in the folder before a move
+            for (const auto& m : moved)
+                if (m.first == dir && path.compare(0, m.second.size() + 1, m.second + "/") == 0)
+                    path = dir + path.substr(m.second.size());
             if (path.size() != dir.size() + 8 || path.compare(0, dir.size() + 1, dir + "/") != 0 ||
                 path.compare(path.size() - 4, 4, ".ini") != 0 || stateOf(kv.second) != "written")
                 continue;
@@ -903,14 +918,17 @@ struct Run {
         return false;
     }
 
-    // What a game's profiles are in this root: the worse of player 1's and players 2-4's (a file may
-    // name them only while all are there).
-    static Had gameHad(const std::map<std::string, Had>& had, const std::string& profile, const std::string& others) {
+    // What a game's profiles are in this root: the worse of the copies it names, its profile's player 1
+    // and its others' (or its profile's) players 2-4 (a file may name them only while all are there). A
+    // copy no game names (Co-Star's player 1) counts for none (review58-7).
+    static Had gameHad(const Hads& had, const std::string& profile, const std::string& others) {
         Had worst = Had::kThere;
-        for (const std::string& name : {profile, others}) {
+        const std::pair<const std::map<std::string, Had>*, std::string> named[] = {
+            {&had.first, profile}, {&had.rest, others.empty() ? profile : others}};
+        for (const auto& [map, name] : named) {
             if (name.empty()) continue;
-            auto it = had.find(name);
-            const Had h = it == had.end() ? Had::kUnknown : it->second;
+            auto it = map->find(name);
+            const Had h = it == map->end() ? Had::kUnknown : it->second;
             if (h == Had::kGone) return h;
             if (h == Had::kUnknown) worst = h;
         }
@@ -920,7 +938,7 @@ struct Run {
     // Thimsy's lines Dolphin copied into a game's <ID6>.ini or <ID6>r<rev>.ini (its per-game settings
     // saved), taken out when the switch is off or the profile they name is gone. Dolphin writes these
     // files: never while it has a process.
-    void copies(const std::string& dir, const std::map<std::string, Had>& had) {
+    void copies(const std::string& dir, const Hads& had) {
         DIR* d = opendir(dir.c_str());
         if (!d) return;
         std::vector<std::string> names;
@@ -1269,7 +1287,7 @@ Result run(const Places& p) {
     // profiles and the 3-letter game files.
     const bool running = p.running.count(kPackage) + p.running.count(kPackageMmjr) > 0;
     if (running) r.ran = Ran::kRunning;
-    Run run{p, r, p.padName, {}, {}, {}, {}, false};
+    Run run{p, r, p.padName, {}, {}, {}, {}, false, {}};
     run.load();
     for (const auto& pr : p.data.profiles)
         for (int n = 1; n <= 4; n++)
@@ -1283,25 +1301,31 @@ Result run(const Places& p) {
         const int kind = kindOf(root.config);
         if (kind == 3) r.notes.push_back(root.config + ": a link, not a folder; left alone");   // never silent
         if (kind != 2) continue;
+        run.moved.clear();
+        if (!root.configBefore.empty() && root.configBefore != root.config)
+            run.moved.push_back({root.config, root.configBefore});
+        if (!root.gameSettings.empty() && !root.gameSettingsBefore.empty() && root.gameSettingsBefore != root.gameSettings)
+            run.moved.push_back({root.gameSettings, root.gameSettingsBefore});
         run.pad = run.padFor(root);
         const std::string profiles = root.config + "/Profiles/Wiimote";
         const bool fresh = kindOf(profiles) == 0;
         int err = makeDirLike(root.config + "/Profiles");
         if (!err) err = makeDirLike(profiles);
-        std::map<std::string, Had> had;   // none when the folder could not be made: every game file stays
+        Run::Hads had;   // none when the folder could not be made: every game file stays
         if (err) {
             r.notes.push_back(profiles + ": could not be made (" + std::to_string(err) + ")");
         } else {
             for (const auto& pr : p.data.profiles) {
-                // Profiles before game files, all four players: a game file may name the profile
-                // only while every copy is there (worst of the four).
+                // Profiles before game files, all four players: a game file may name a copy only
+                // while it is there (player 1's, and the worst of players 2-4's).
+                had.first[pr.name] = run.profile(profiles, pr, fresh, 1);
                 Had worst = Had::kThere;
-                for (int n = 1; n <= 4; n++) {
+                for (int n = 2; n <= 4; n++) {
                     const Had h = run.profile(profiles, pr, fresh, n);
                     if (h == Had::kGone) worst = Had::kGone;
                     else if (h == Had::kUnknown && worst == Had::kThere) worst = Had::kUnknown;
                 }
-                had[pr.name] = worst;
+                had.rest[pr.name] = worst;
             }
             run.flush();
         }

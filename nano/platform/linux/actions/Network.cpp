@@ -70,7 +70,7 @@ constexpr int kWatchMs = 90000;         // how long a join's events are read (th
 constexpr int kBtQuickMs = 3000;        // show, devices, info
 constexpr int kBtRemoveMs = 4000;       // on the menu's input thread
 constexpr int kBtConnectMs = 20000;
-constexpr int kBtConnectWaitMs = 32000;       // btWizConnect's whole wait, as gammaos-net's: time to switch a pad on
+constexpr int kBtConnectWaitMs = 36000;       // btWizConnect's whole wait, as gammaos-net's: 30 s to switch a pad on, and the link to hold after it
 constexpr int kBtHoldLooks = 3;         // looks in a row that must show the link: a pad out of range drops at once
 constexpr int kBtHoldLooksUp = 12;      // the same when it was up before: a dying link takes seconds to be missed
 constexpr int kBtDisconnectWaitMs = 8000;     // btWizDisconnect's, until the link has ended
@@ -939,7 +939,7 @@ class LinuxNetwork : public nanoplat::Network {
     // btWizInboundAcceptAsync()'s accept, for the agent.
     void btConfirmInbound(const std::string& a, int v) override { (void)net::btConfirmInbound(a, v, true, o_); }
 
-    // As gammaos-net's connect: true once the link is up and has held, false when it was not within 32 s.
+    // As gammaos-net's connect: true once the link is up and has held, false when it was not within 36 s.
     // BlueZ's own answer only starts the wait. A failed attempt does not end it: a pad that is off or asleep
     // connects by itself when it is switched on, for BlueZ keeps listening for a paired one. An attempt the
     // user has left goes on looking and stops nothing (the menu ignores its answer): the next one may be under way.

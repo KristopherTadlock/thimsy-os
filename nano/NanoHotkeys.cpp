@@ -423,7 +423,10 @@ void dolphinWiiLocked(const std::set<std::string>& skip, const std::string& laun
         const std::string config = folderThroughMoveLinks(std::string(base) + "/Config", isCardEmulatorFolder);
         const std::string games = folderThroughMoveLinks(std::string(base) + "/GameSettings", isCardEmulatorFolder);
         if (config.empty()) continue;
-        p.roots.push_back({nanora::raRawPath(config), games.empty() ? std::string() : nanora::raRawPath(games)});
+        // With the folders before Move Emulator Files' links: the records of the files written there (review58-5).
+        p.roots.push_back({nanora::raRawPath(config), games.empty() ? std::string() : nanora::raRawPath(games),
+                           nanora::raRawPath(std::string(base) + "/Config"),
+                           nanora::raRawPath(std::string(base) + "/GameSettings")});
     }
     char pad[PROPERTY_VALUE_MAX] = {};
     property_get("persist.gammaos.gamepad.device_name", pad, "Xbox Wireless Controller");   // gammapad's pad
