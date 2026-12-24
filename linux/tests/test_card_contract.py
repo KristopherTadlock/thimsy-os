@@ -444,7 +444,8 @@ class Vectors(unittest.TestCase):
         for rel in ("ES-DE/nano/systems.json", "ES-DE/nano/names.json", "ES-DE/nano/index.json",
                     "ES-DE/nano/index.json.damaged-20261223-101500", "ES-DE/settings/es_settings.xml",
                     "ES-DE/custom_systems/es_systems.xml", "ROMs/psx/Game.ldci",
-                    "ROMs/psx/Game.nano-disc2.state.auto", "ROMs/psx/Game.nano-prev.state.auto.png"):
+                    "ROMs/psx/Game.nano-disc2.state.auto", "ROMs/psx/Game.nano-prev.state.auto.png",
+                    "ROMs/psx/Game.nano-prev2.state.auto"):
             with self.subTest(file=rel):
                 self.assertRegex(rel, LINUX_MAY_ADD)
         folders = set()
