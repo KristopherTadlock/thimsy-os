@@ -18,6 +18,7 @@
 #pragma once
 
 #include <dirent.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -58,7 +59,11 @@ class ScratchDir {
         std::string tmpl = std::string(t && *t ? t : "/tmp") + "/nanocompat-test-XXXXXX";
         std::vector<char> buf(tmpl.begin(), tmpl.end());
         buf.push_back('\0');
-        if (mkdtemp(buf.data())) path_ = buf.data();
+        if (!mkdtemp(buf.data())) {  // an empty path would put the test's files at the root
+            perror(tmpl.c_str());
+            abort();
+        }
+        path_ = buf.data();
     }
     ~ScratchDir() {
         if (!path_.empty()) removeTree(path_);
