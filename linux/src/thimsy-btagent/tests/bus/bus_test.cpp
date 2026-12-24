@@ -158,13 +158,17 @@ class FakeBluez {
             if (!up_) usleep(10000);
         }
         worker_ = std::thread([this] {
-            while (!stop_) dbus_connection_read_write_dispatch(conn_, 20);
+            while (!stop_) {
+                sendSignals();
+                dbus_connection_read_write_dispatch(conn_, 20);
+            }
         });
     }
     ~FakeBluez() {
         stop_ = true;
         if (worker_.joinable()) worker_.join();
         if (pair_) dbus_message_unref(pair_);
+        for (DBusMessage* s : signals_) dbus_message_unref(s);
         if (conn_) disconnect(conn_);
     }
     bool up() const { return up_; }
@@ -185,10 +189,21 @@ class FakeBluez {
         const char* path = o.path.c_str();
         dbus_message_iter_append_basic(&it, DBUS_TYPE_OBJECT_PATH, &path);
         putInterfaces(&it, o.interfaces);
-        send(s);
+        std::lock_guard<std::mutex> l(mu_);
+        signals_.push_back(s);
     }
 
  private:
+    // The worker's, as everything on conn_ is once it runs: a flush in the test's thread that finds the
+    // worker has written the message already waits for the next one to come, with no limit.
+    void sendSignals() {
+        std::vector<DBusMessage*> out;
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            out.swap(signals_);
+        }
+        for (DBusMessage* s : out) send(s);
+    }
     static DBusHandlerResult handle(DBusConnection*, DBusMessage* m, void* self) {
         return static_cast<FakeBluez*>(self)->on(m);
     }
@@ -266,6 +281,7 @@ class FakeBluez {
     std::mutex mu_;
     std::vector<std::string> calls_;   // guarded by mu_
     std::string agent_;                // guarded by mu_
+    std::vector<DBusMessage*> signals_;   // to send; guarded by mu_
     std::atomic<bool> stop_{false};
     std::thread worker_;
 };
