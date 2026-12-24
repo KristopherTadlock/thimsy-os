@@ -177,7 +177,8 @@ PLAIN = {
                    ("NanoButtonMapArcade.cpp",), "test/unit/NanoButtonMapArcade_test.cpp"),
     # D1's one-time MAME.opt migration (NanoRaConfig) and the ownership sidecar (NanoOwnedFiles).
     "mameprofiles": (("NanoJson.h", "NanoRaConfig.h", "NanoOwnedFiles.h", "test/unit/nano_test_fs.h",
-                      "test/unit/nano_test_util.h"), ("NanoJson.cpp", "NanoRaConfig.cpp", "NanoOwnedFiles.cpp"),
+                      "test/unit/nano_test_util.h") + SHARED_FILES,
+                     ("NanoJson.cpp", "NanoRaConfig.cpp", "NanoOwnedFiles.cpp"),
                      "test/unit/NanoMameProfiles_test.cpp"),
     # padmerge56 (player_slots_plan.md 7.8, 12, 15.2): the slots file, the Controller Enable / Merge defaults, the
     # Quick Resume runner's ports and input state, the remap chain's device types (NanoSlots, header only).
@@ -185,7 +186,8 @@ PLAIN = {
                   "test/unit/NanoSlots_test.cpp"),
     # padmerge56 (15.1.3, Q12): the per-game multitap files written once (NanoRaConfig writeMultitapOnce).
     "ramultitap": (("NanoJson.h", "NanoRaConfig.h", "NanoOwnedFiles.h", "test/unit/nano_test_fs.h",
-                    "test/unit/nano_test_util.h"), ("NanoJson.cpp", "NanoRaConfig.cpp", "NanoOwnedFiles.cpp"),
+                    "test/unit/nano_test_util.h") + SHARED_FILES,
+                   ("NanoJson.cpp", "NanoRaConfig.cpp", "NanoOwnedFiles.cpp"),
                    "test/unit/NanoRaMultitap_test.cpp"),
     # The ownership sidecar's file records and its SHA-256 (NanoOwnedFiles, arcade phase 5).
     "ownedfiles": (("NanoJson.h", "NanoOwnedFiles.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
@@ -208,7 +210,7 @@ PLAIN = {
                      "NanoAtomicFile.h", "NanoRaConfig.h",
                      "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h",
                      "test/fixtures/buttonmap/arcade/mame.tsv", "test/fixtures/buttonmap/arcade/mame2003_plus.tsv",
-                     "test/fixtures/buttonmap/arcade/fbneo.tsv"),
+                     "test/fixtures/buttonmap/arcade/fbneo.tsv") + SHARED_FILES,
                     ("NanoJson.cpp", "NanoArcadeRemap.cpp", "NanoButtonMapArcade.cpp", "NanoOwnedFiles.cpp",
                      "NanoRaConfig.cpp"), "test/unit/NanoArcadeRemap_test.cpp"),
 }
@@ -1063,7 +1065,8 @@ class HostTests(util.TestCase):
         for name in ("MameProfiles.TextOnlyDisabledBecomesEnabled", "MameProfiles.OptFileFromTheConfigFolder",
                      "MameProfiles.NoFileWritesNothing", "MameProfiles.DisabledBecomesEnabledOnceAndIsRecorded",
                      "MameProfiles.AlreadyEnabledIsRecordedWithNothingWritten", "MameProfiles.SkippedWhileRetroArchRuns",
-                     "MameProfiles.LaunchConfigOnTheCardToo", "OwnedFiles.SidecarKeepsWhatItDoesNotKnow"):
+                     "MameProfiles.LaunchConfigOnTheCardToo", "MameProfiles.WaitsForAConfigThatCannotBeRead",
+                     "OwnedFiles.SidecarKeepsWhatItDoesNotKnow"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_nano_slots(self):

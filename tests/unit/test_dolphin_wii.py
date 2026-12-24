@@ -68,6 +68,7 @@ TESTS = ("DolphinWiiData.TheTableAndItsProfilesLoad", "DolphinWiiData.EveryGameN
          "DolphinWiiRun.AGameOutOfTheTableLosesItsFile",
          "DolphinWiiRun.TheSwitchTakesACopyOfAnEarlierLayoutBack")
 HEADERS = ("NanoJson.h", "NanoOwnedFiles.h", "NanoRaConfig.h", "NanoTriggerPins.h", "NanoDolphinWii.h",
+           "NanoSharedFiles.h", "platform/seams/PrivatePlaces.h",
            "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h")
 HELPERS = ("NanoJson.cpp", "NanoOwnedFiles.cpp", "NanoRaConfig.cpp", "NanoTriggerPins.cpp", "NanoDolphinWii.cpp")
 # The owner's Wii discs (their header ids, read on the Cube on 2026-12-16).

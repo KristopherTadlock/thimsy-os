@@ -89,7 +89,7 @@ class Provisioning(util.TestCase):
         waits = re.search(r"^.*kDiscLockWaitMs = \d+, kDiscLockWaitWorkerMs = \d+;", header, re.M).group(0)
         decl = re.search(r"^.*int discWriteIndex\(.*;", header, re.M).group(0)
         rels = ("NanoJson.h", "NanoJson.cpp", "NanoOwnedFiles.h", "NanoOwnedFiles.cpp", "NanoRaConfig.h",
-                "NanoRaConfig.cpp")
+                "NanoRaConfig.cpp") + units.SHARED_FILES
         texts = units.sources_or_skip(self, rels, patch)
         with tempfile.TemporaryDirectory(prefix="thimsy-r5disc-") as work:
             lock = os.path.join(work, "lock")
@@ -97,6 +97,7 @@ class Provisioning(util.TestCase):
                 if rel == "NanoRaConfig.h":
                     self.assertEqual(text.count('"/data/system/gammaos-hotkeys.lock"'), 1)
                     text = text.replace('"/data/system/gammaos-hotkeys.lock"', json.dumps(lock))
+                os.makedirs(os.path.dirname(os.path.join(work, rel)), exist_ok=True)
                 with open(os.path.join(work, rel), "w", encoding="utf-8") as f:
                     f.write(text)
             with open(os.path.join(work, "disc.cpp"), "w", encoding="utf-8") as f:

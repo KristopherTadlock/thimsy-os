@@ -52,11 +52,27 @@ PathMap raPrefixMap(const std::string& from, const std::string& to);
 // any letter case (storage is case-insensitive), and is written in the /storage form apps use.
 // The file keeps its owner, group and mode. 0 (also when nothing changed), or the errno: ENOENT for
 // a missing file (created from forceKeys alone when `create`), ELOOP for a link in the file's place
-// or its folder's, EINVAL for anything but a file, EFBIG for one over 16 MiB.
+// or its folder's, EINVAL for anything but a file, EFBIG for one over 16 MiB, ECANCELED when the file
+// changed while the new one was written (RetroArch saved it) or went: it stays as saved. ELOOP too for a path
+// that leads into Nano's own places (NanoSharedFiles.h), here and for all that write, make or remove below.
 int raRewriteFileEx(const std::string& path, const PathMap& map, const PathMap* forceKeys, bool create = false);
 bool raRewriteFile(const std::string& path, const PathMap& map, const PathMap* forceKeys);
-// Every config, preset, core options file and playlist (its content paths) under dir.
-void raRewriteTree(const std::string& dir, const PathMap& map);
+// For tests: asked before each step of raRewriteTree on a file or folder; the errno it returns makes the
+// step fail (0: it goes on).
+enum class RaTreeStep : uint8_t {
+    kListed,   // the end of a folder's listing
+    kRead,     // a file is read
+    kWrite,    // its new text is put in its place
+};
+using RaTreeFail = std::function<int(RaTreeStep step, const std::string& path)>;
+// Every config, preset, core options file and playlist (its content paths) under dir. 0, or the errno when
+// the drive is full or fails, or a file was saved again each time it was rewritten (ECANCELED): it may still
+// name the old folder, so the caller must not go on as if all had moved. *left (when given) gets every file
+// or folder that stays as it was, with the reason. These are no error: a file that could never be rewritten
+// (over 16 MiB), and one that cannot be read and did not come from `from`, the folder dir was copied from
+// (not there, or a file of another size there). Without `from` every one that cannot be read is an error.
+int raRewriteTree(const std::string& dir, const PathMap& map, std::vector<std::string>* left = nullptr,
+                  const std::string& from = std::string(), const RaTreeFail& fail = nullptr);
 // The keys of a config that still name a folder the map moves, and (forceKeys) the folder settings
 // that are missing, empty or "default". Empty once raRewriteFileEx has run with the same arguments.
 std::vector<std::string> raStaleKeys(const std::string& text, const PathMap& map, const PathMap* forceKeys);
@@ -66,6 +82,19 @@ int raStaleKeysIn(const std::string& path, const PathMap& map, const PathMap* fo
 // not read it saved RetroArch's defaults there, say) pointed at `dir` again. 0 or the errno; *fixed
 // gets the keys that were stale.
 int raHealConfig(const std::string& path, const std::string& dir, std::vector<std::string>* fixed);
+// The first few, for a log line.
+std::string raJoin(const std::vector<std::string>& v);
+// RetroArch's folder copied from one place to another ("": its defaults), before the originals go.
+struct RaFolderMove {
+    std::string from, to;
+    std::string def;      // RetroArch's default config
+    bool inUse = false;   // RetroArch uses `to` already (Overwrite on SD Card, files that join it later)
+};
+// Points everything of RetroArch's at `to`: the trees of overrides, presets and playlists, the config there and
+// the default one. false: not all could be, and the move must not go on. The trees come first, so that then
+// nothing else has changed; with inUse the configs do, as RetroArch goes on with them whatever this returns.
+// *notes gets lines for the log.
+bool raRewriteMoved(const RaFolderMove& m, std::vector<std::string>* notes, const RaTreeFail& fail = nullptr);
 // A setting's line, as RetroArch's own reader takes it (libretro-common's config_file.c): blanks before the
 // key, the value in quotes up to the next quote or without them up to the next blank or #, what follows it
 // ignored. A line that starts with # is a comment, but for #reference and #include, which name a file: their
@@ -186,7 +215,8 @@ enum class MameMigrated : uint8_t {
 };
 // The migration on MAME/MAME.opt in the config folder of the default config and of the launch
 // config (on the card when RetroArch's folder is there), through raEditFile; recorded in the
-// sidecar once at least one file was there and none failed. A per-game or folder .opt is never
+// sidecar once at least one file was there and none failed. With a config that is there but cannot be
+// read (it may name another folder) nothing is written (kFailed). A per-game or folder .opt is never
 // touched. The caller holds kRaConfigLock.
 MameMigrated migrateMameProfiles(const MameMigration& m, std::vector<std::string>* changed);
 

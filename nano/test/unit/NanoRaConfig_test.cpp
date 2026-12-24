@@ -6,7 +6,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -23,6 +25,7 @@
 #include "NanoHotkeys.h"
 #include "NanoJson.h"
 #include "NanoRaConfig.h"
+#include "NanoSharedFiles.h"
 #include "nano_test_fs.h"
 #include "nano_test_util.h"
 
@@ -958,4 +961,246 @@ TEST(RaConfig, ReplaceFileKeepsWhatWasSavedMeanwhile) {
   // Left alone, it is replaced.
   EXPECT_EQ(0, raReplaceFile(f, "nano's\n", [](bool, const std::string&) { return true; }));
   EXPECT_EQ("nano's\n", slurp(f));
+}
+
+// The same for a file edited in place: RetroArch saves its settings while Nano writes the new text.
+TEST(RaConfig, EditFileKeepsWhatWasSavedMeanwhile) {
+  TempDir t("racfg");
+  const std::string f = t / "retroarch.cfg";
+  writeFile(f, "a = \"1\"\n");
+  const std::string saved = "a = \"1\"\nb = \"the player's\"\n";
+  EXPECT_EQ(ECANCELED, raEditFile(f, [&](std::string* text) {
+    writeFile(f, saved);
+    *text = "a = \"nano's\"\n";
+    return true;
+  }));
+  EXPECT_EQ(saved, slurp(f));
+  EXPECT_NE(0, access((f + ".nanotmp").c_str(), F_OK));
+  EXPECT_EQ(0, raEditFile(f, [](std::string* text) { *text += "c = \"3\"\n"; return true; }));
+  EXPECT_EQ(saved + "c = \"3\"\n", slurp(f));
+}
+
+// A game whose name starts with a dot has its own override; what a Mac or Syncthing leaves is not RetroArch's.
+TEST(RaConfig, TreeRewritesAGameThatStartsWithADot) {
+  TempDir t("racfg");
+  const std::string core = t / "Play!";
+  ASSERT_EQ(0, mkdir(core.c_str(), 0755));
+  ASSERT_EQ(0, mkdir((t / ".stversions").c_str(), 0755));
+  const std::string old = "savefile_directory = \"/storage/emulated/0/RetroArch/saves\"\n";
+  const std::string game = core + "/.hack - Infection Part 1 (USA).cfg";
+  for (const std::string& f : {game, core + "/._Play!.cfg", t / ".stversions/Play!.cfg"}) writeFile(f, old);
+  std::vector<std::string> left = {"stale"};
+  EXPECT_EQ(0, raRewriteTree(t.path(), raPrefixMap("", kCard), &left));
+  EXPECT_TRUE(left.empty());
+  EXPECT_EQ("savefile_directory = \"" + kCard + "/saves\"\n", slurp(game));
+  EXPECT_EQ(old, slurp(core + "/._Play!.cfg"));
+  EXPECT_EQ(old, slurp(t / ".stversions/Play!.cfg"));
+}
+
+// A file that can never be rewritten is named and does not stop the rest, nor the move; no folder is no error.
+TEST(RaConfig, TreeNamesWhatItLeaves) {
+  TempDir t("racfg");
+  const std::string old = "savefile_directory = \"/storage/emulated/0/RetroArch/saves\"\n";
+  writeFile(t / "huge.cfg", old);
+  ASSERT_EQ(0, truncate((t / "huge.cfg").c_str(), 64 << 20));   // sparse
+  writeFile(t / "game.cfg", old);
+  std::vector<std::string> left;
+  EXPECT_EQ(0, raRewriteTree(t.path(), raPrefixMap("", kCard), &left));
+  ASSERT_EQ(1u, left.size());
+  EXPECT_EQ(0u, left[0].find(t / "huge.cfg (")) << left[0];
+  EXPECT_EQ("savefile_directory = \"" + kCard + "/saves\"\n", slurp(t / "game.cfg"));
+  EXPECT_EQ(0, raRewriteTree(t / "none", raPrefixMap("", kCard), &left));
+  EXPECT_TRUE(left.empty());
+}
+
+// The file is a link by the time its new text is ready: the reason is told, and nothing is written.
+TEST(RaConfig, EditFileTellsWhyItCouldNotLookAgain) {
+  TempDir t("racfg");
+  const std::string f = t / "retroarch.cfg", other = t / "other.cfg";
+  writeFile(f, "a = \"1\"\n");
+  writeFile(other, "b = \"2\"\n");
+  EXPECT_EQ(ELOOP, raEditFile(f, [&](std::string* text) {
+    *text = "a = \"nano's\"\n";
+    return unlink(f.c_str()) == 0 && symlink(other.c_str(), f.c_str()) == 0;
+  }));
+  EXPECT_EQ("b = \"2\"\n", slurp(other));
+  EXPECT_NE(0, access((f + ".nanotmp").c_str(), F_OK));
+}
+
+namespace {
+
+const std::string kOldSaves = "savefile_directory = \"/storage/emulated/0/RetroArch/saves\"\n";
+const std::string kCardSaves = "savefile_directory = \"" + kCard + "/saves\"\n";
+
+}  // namespace
+
+// Syncthing or a computer saves an override while its new text is written: what it saved is kept and gets the
+// new folder too.
+TEST(RaConfig, TreeRewritesWhatWasSavedMeanwhile) {
+  TempDir t("racfg");
+  const std::string f = t / "game.cfg";
+  writeFile(f, kOldSaves);
+  int writes = 0;
+  std::vector<std::string> left;
+  EXPECT_EQ(0, raRewriteTree(t.path(), raPrefixMap("", kCard), &left, "", [&](RaTreeStep step, const std::string& path) {
+    if (step == RaTreeStep::kWrite && writes++ == 0) writeFile(path, kOldSaves + "video_smooth = \"true\"\n");
+    return 0;
+  }));
+  EXPECT_EQ(2, writes);
+  EXPECT_TRUE(left.empty());
+  EXPECT_EQ(kCardSaves + "video_smooth = \"true\"\n", slurp(f));
+}
+
+// One saved again each time still names the old folder: the move must not go on.
+TEST(RaConfig, TreeFailsForAFileThatKeepsChanging) {
+  TempDir t("racfg");
+  const std::string f = t / "game.cfg";
+  writeFile(f, kOldSaves);
+  int writes = 0;
+  std::vector<std::string> left;
+  EXPECT_EQ(ECANCELED,
+            raRewriteTree(t.path(), raPrefixMap("", kCard), &left, "", [&](RaTreeStep step, const std::string& path) {
+              if (step == RaTreeStep::kWrite) writeFile(path, kOldSaves + "n = \"" + std::to_string(++writes) + "\"\n");
+              return 0;
+            }));
+  ASSERT_EQ(1u, left.size());
+  EXPECT_EQ(0u, left[0].find(f + " (")) << left[0];
+  EXPECT_EQ(kOldSaves + "n = \"" + std::to_string(writes) + "\"\n", slurp(f));   // as last saved
+  EXPECT_NE(0, access((f + ".nanotmp").c_str(), F_OK));
+}
+
+// An old playlist on a bad sector of the card stops no move; one the move brought does, and so does a card
+// that is full, whoever's file it is.
+TEST(RaConfig, TreeFailsOnlyForUnreadableFilesThatMoved) {
+  TempDir t("racfg"), from("racfg");
+  const std::string f = t / "old.lpl";
+  writeFile(f, "{}\n");
+  writeFile(t / "game.cfg", kOldSaves);
+  const RaTreeFail badSector = [&](RaTreeStep step, const std::string& path) {
+    return step == RaTreeStep::kRead && path == f ? EIO : 0;
+  };
+  const PathMap map = raPrefixMap("", kCard);
+  std::vector<std::string> left;
+  EXPECT_EQ(0, raRewriteTree(t.path(), map, &left, from.path(), badSector));
+  ASSERT_EQ(1u, left.size());
+  EXPECT_EQ(0u, left[0].find(f + " (")) << left[0];
+  EXPECT_EQ(kCardSaves, slurp(t / "game.cfg"));   // the rest goes on
+  writeFile(from / "old.lpl", "{ \"another\": 1 }\n");   // a clash: the card's own file stayed
+  EXPECT_EQ(0, raRewriteTree(t.path(), map, &left, from.path(), badSector));
+  writeFile(from / "old.lpl", "{}\n");
+  EXPECT_EQ(EIO, raRewriteTree(t.path(), map, &left, from.path(), badSector));
+  writeFile(t / "game.cfg", kOldSaves);
+  EXPECT_EQ(ENOSPC, raRewriteTree(t.path(), map, &left, from.path(), [](RaTreeStep step, const std::string&) {
+    return step == RaTreeStep::kWrite ? ENOSPC : 0;
+  }));
+  EXPECT_EQ(kOldSaves, slurp(t / "game.cfg"));
+}
+
+// A folder whose listing breaks off may hold more overrides: an error when the folder came with the move.
+TEST(RaConfig, TreeFailsForAListingThatBreaksOff) {
+  TempDir t("racfg"), from("racfg");
+  const std::string core = t / "Snes9x";
+  ASSERT_EQ(0, mkdir(core.c_str(), 0755));
+  const RaTreeFail broken = [&](RaTreeStep step, const std::string& path) {
+    return step == RaTreeStep::kListed && path == core ? EIO : 0;
+  };
+  const PathMap map = raPrefixMap("", kCard);
+  std::vector<std::string> left;
+  EXPECT_EQ(0, raRewriteTree(t.path(), map, &left, from.path(), broken));   // the card's own from before
+  ASSERT_EQ(1u, left.size());
+  EXPECT_EQ(0u, left[0].find(core + " (")) << left[0];
+  ASSERT_EQ(0, mkdir((from / "Snes9x").c_str(), 0755));
+  EXPECT_EQ(EIO, raRewriteTree(t.path(), map, &left, from.path(), broken));
+}
+
+// A move whose card is full at an override changes no config. Overwrite on SD Card, where RetroArch uses the
+// card's folder already and its config was just put back with the old folders in it, points the config at the
+// card all the same, and tells that not all was done.
+TEST(RaConfig, AMoveThatStopsLeavesAConfigThatWorks) {
+  TempDir t("racfg");
+  RaFolderMove m;
+  m.from = t / "usb";
+  m.to = t / "card";
+  m.def = t / "default.cfg";
+  for (const std::string& d : {m.from, m.to, m.to + "/config"}) ASSERT_EQ(0, mkdir(d.c_str(), 0755));
+  const std::string cfg = m.to + "/retroarch.cfg", game = m.to + "/config/game.cfg";
+  const std::string old = "savefile_directory = \"" + m.from + "/saves\"\n";
+  for (const std::string& f : {cfg, game, m.def}) writeFile(f, old);
+  const RaTreeFail full = [](RaTreeStep step, const std::string&) { return step == RaTreeStep::kWrite ? ENOSPC : 0; };
+  std::vector<std::string> notes;
+  EXPECT_FALSE(raRewriteMoved(m, &notes, full));
+  EXPECT_FALSE(notes.empty());
+  for (const std::string& f : {cfg, game, m.def}) EXPECT_EQ(old, slurp(f));
+
+  m.inUse = true;
+  EXPECT_FALSE(raRewriteMoved(m, &notes, full));
+  EXPECT_EQ(m.to + "/saves", parse(slurp(cfg))["savefile_directory"]);
+  EXPECT_EQ(m.to + "/saves", parse(slurp(m.def))["savefile_directory"]);
+  EXPECT_EQ(old, slurp(game));
+
+  m.inUse = false;
+  notes.clear();
+  EXPECT_TRUE(raRewriteMoved(m, &notes));
+  EXPECT_TRUE(notes.empty());
+  EXPECT_EQ("savefile_directory = \"" + m.to + "/saves\"\n", slurp(game));
+}
+
+namespace {
+
+// Nano's own place for one test: Linux's settings store.
+class PrivatePlace {
+ public:
+  explicit PrivatePlace(const std::string& dir) { nanoshared::privateRoots().push_back(dir); }
+  ~PrivatePlace() { nanoshared::privateRoots().pop_back(); }
+};
+
+}  // namespace
+
+// A game on Linux can write RetroArch's config and its folders: neither a link there nor a folder the
+// config names leads Nano's writes into the settings store.
+TEST(RaConfig, NothingIsWrittenInNanosOwnPlaces) {
+  TempDir t("racfg");
+  char real[PATH_MAX];
+  ASSERT_NE(nullptr, realpath(t.path().c_str(), real));
+  const std::string root = real, store = root + "/store";
+  for (const char* d : {"/store", "/store/MAME", "/ra"}) ASSERT_EQ(0, mkdir((root + d).c_str(), 0755));
+  writeFile(store + "/MAME/MAME.opt", "old\n");
+  ASSERT_EQ(0, symlink(store.c_str(), (root + "/ra/config").c_str()));
+  PrivatePlace own(store);
+  for (const std::string& dir : {root + "/ra/config", store}) {
+    EXPECT_EQ(ELOOP, raEditFile(dir + "/MAME/MAME.opt", [](std::string* s) { *s = "new\n"; return true; }));
+    EXPECT_EQ(ELOOP, raReplaceFile(dir + "/MAME/game.opt", "new\n", [](bool, const std::string&) { return true; }));
+    EXPECT_EQ(ELOOP, raRemoveFileIf(dir + "/MAME/MAME.opt", [](const std::string&) { return true; }));
+    EXPECT_EQ(ELOOP, raMakeDirLike(dir + "/MAME/Core"));
+  }
+  EXPECT_EQ(ELOOP, raMakeDirLike(store));   // itself, though it is there
+  EXPECT_EQ("old\n", slurp(store + "/MAME/MAME.opt"));
+  EXPECT_NE(0, access((store + "/MAME/game.opt").c_str(), F_OK));
+  EXPECT_NE(0, access((store + "/MAME/Core").c_str(), F_OK));
+  EXPECT_EQ(0, raMakeDirLike(root + "/ra/Core"));
+}
+
+// The same through a provisioning run, with the store's file as RetroArch's one core options file.
+TEST(RaConfig, CoreOptionsNeverGoIntoNanosOwnPlaces) {
+  LinuxHost l;
+  char real[PATH_MAX];
+  ASSERT_NE(nullptr, realpath(l.t.path().c_str(), real));
+  const std::string store = std::string(real) + "/store", settings = store + "/settings";
+  ASSERT_EQ(0, mkdir(store.c_str(), 0755));
+  writeFile(settings, "volume=5\n");
+  const std::string elsewhere = std::string(real) + "/all.cfg";
+  android::nanohotkeys::Host h = l.host();
+  h.coreOptions = [] {
+    CoreOptions o;
+    o.library = "Core";
+    o.options.emplace_back("core_renderer", "gl");
+    return std::vector<CoreOptions>{o};
+  };
+  PrivatePlace own(store);
+  for (const std::string& file : {settings, elsewhere}) {
+    writeFile(l.ra() + "/retroarch.cfg", "global_core_options = \"true\"\ncore_options_path = \"" + file + "\"\n");
+    android::nanohotkeys::provisionWith(h, "");
+  }
+  EXPECT_EQ("volume=5\n", slurp(settings));
+  EXPECT_NE(std::string::npos, slurp(elsewhere).find("core_renderer = \"gl\""));
 }
