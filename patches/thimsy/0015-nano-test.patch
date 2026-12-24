@@ -29590,10 +29590,10 @@ index 00000000000..7e306c68b7f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoUsbGuard_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoUsbGuard_test.cpp
 new file mode 100644
-index 00000000000..7fd5ee10a51
+index 00000000000..4106714232b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoUsbGuard_test.cpp
-@@ -0,0 +1,1364 @@
+@@ -0,0 +1,1428 @@
 +#include <gtest/gtest.h>
 +
 +#include "NanoUsbGuard.h"
@@ -30153,7 +30153,7 @@ index 00000000000..7fd5ee10a51
 +    while (!look(s, t, bytes, {file(7, 40 * kMiB, 1000)}) && t < 60000) t += 1000;
 +    const int64_t resetAt = t;
 +    EXPECT_LT(resetAt, 60000);
-+    // The copy goes on, and stops again: within kStallRetryMs it is not reset again, after it is.
++    // The copy goes on, and stops again: not reset within kStallRetryMs, reset after it.
 +    auto again = [&](bool expectReset) {
 +        for (int i = 0; i < 3; i++) look(s, t += 1000, bytes += 8 * kMiB, {});
 +        look(s, t += 1000, bytes, {file(8, 1 * kMiB, 500)});
@@ -30957,6 +30957,70 @@ index 00000000000..7fd5ee10a51
 +    EXPECT_EQ("", f.look(false, 4000, true));
 +    f.notSet();
 +    EXPECT_EQ("1@5000", f.look(true, 5000, true));    // changed meanwhile: the new value, still no monitor
++}
++
++// PR 160's review: a reset that was due and not done was forgotten. The stuck copy never moves files
++// again, so the watchdog was not armed again either, and only a replug helped.
++
++TEST(UsbGuard, ACopyStuckAgainIsResetWhenTheWaitIsOver) {
++    // Reset once; the computer goes on copying and the next file sticks at once.
++    auto stuckAgain = [](usbguard::Stall& s, int64_t& bytes, int64_t& t) {
++        bytes = copyThenStop(s);
++        for (t = 7000; t < 60000 && !look(s, t, bytes, {file(7, 40 * kMiB, t - 5000)});) t += 1000;
++        const int64_t resetAt = t;
++        EXPECT_LT(resetAt, 60000);
++        EXPECT_FALSE(look(s, t += 1000, bytes += 8 * kMiB, {}));
++        EXPECT_FALSE(look(s, t += 1000, bytes, {file(8, kMiB, 500)}));
++        EXPECT_TRUE(s.watching());
++        t += 1000;
++        return resetAt + usbguard::kStallRetryMs;   // no reset before this
++    };
++    int64_t bytes = 0, t = 0;
++    usbguard::Stall s;
++    const int64_t due = stuckAgain(s, bytes, t);
++    for (; t < due; t += 1000) {
++        EXPECT_FALSE(look(s, t, bytes, {file(8, kMiB, 20000)})) << t;
++        EXPECT_TRUE(s.watching()) << t;
++    }
++    EXPECT_TRUE(look(s, t, bytes, {file(8, kMiB, 20000)}));
++    EXPECT_FALSE(s.armed());
++    // It goes on by itself shortly before: the wait's end is no reason to reset it.
++    usbguard::Stall g;
++    const int64_t gdue = stuckAgain(g, bytes, t);
++    for (; t < gdue - 5000; t += 1000) EXPECT_FALSE(look(g, t, bytes, {file(8, kMiB, 20000)})) << t;
++    const int64_t grew = t;
++    for (; t < grew + usbguard::kStallMs; t += 1000)
++        EXPECT_FALSE(look(g, t, bytes, {file(8, kMiB + 1, 20000)})) << t;
++    EXPECT_TRUE(look(g, t, bytes, {file(8, kMiB + 1, 20000)}));
++    // The file closes while the reset waits (the computer canceled): nothing is left to reset.
++    usbguard::Stall c;
++    const int64_t cdue = stuckAgain(c, bytes, t);
++    for (; t < cdue - 5000; t += 1000) EXPECT_FALSE(look(c, t, bytes, {file(8, kMiB, 20000)})) << t;
++    for (; t < cdue + 2 * usbguard::kStallMs; t += 1000) EXPECT_FALSE(look(c, t, bytes, {})) << t;
++    EXPECT_FALSE(c.armed());
++}
++
++TEST(UsbGuard, AResetWaitsUntilItCanBeDone) {
++    // A Nano started again in the middle of a copy watches it at once, but knows the cable and the port
++    // only when its render loop runs, after its first reads of the card.
++    usbguard::Stall s;
++    const int64_t bytes = copyThenStop(s);
++    auto lookNow = [&](int64_t t, bool canReset) {
++        usbguard::StallLook l;
++        l.up = true;
++        l.bytes = bytes;
++        l.detail = s.needsDetail(bytes);
++        l.files = {file(7, 40 * kMiB, t - 5000)};
++        l.canReset = canReset;
++        return s.update(l, t);
++    };
++    int64_t t = 7000;
++    for (; t <= 90000; t += 1000) {
++        EXPECT_FALSE(lookNow(t, false)) << t;
++        EXPECT_TRUE(s.watching()) << t;
++    }
++    EXPECT_TRUE(lookNow(t, true));
++    EXPECT_FALSE(s.armed());
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoUtf8Case_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoUtf8Case_test.cpp
 new file mode 100644

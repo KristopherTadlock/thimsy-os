@@ -49552,7 +49552,7 @@ index 00000000000..2de9c198403
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
-index 8c9eff8851b..652ed5461e3 100644
+index 8c9eff8851b..6b5d4989983 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMtp.cpp
 @@ -1,30 +1,85 @@
@@ -50054,7 +50054,7 @@ index 8c9eff8851b..652ed5461e3 100644
      if (pid <= 0) return;
      char p[64], v[16];
      snprintf(p, sizeof p, "/proc/%d/oom_score_adj", pid);
-@@ -108,183 +485,1239 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
+@@ -108,183 +485,1238 @@ void mtpSetMediaModuleAdj(int pid, int adj) {
      writeSmallFile(p, v);
  }
  
@@ -50999,10 +50999,7 @@ index 8c9eff8851b..652ed5461e3 100644
 +        break;
 +    }
 +}
- 
--    std::string status; bool failed;
--    { std::lock_guard<std::mutex> lk(mMtpMutex); status = mMtpStatus; failed = mMtpFailed; }
--    const bool busy = mMtpRejigging.load();
++
 +// MTP in use (usbguard::Activity): a computer moving files counts as activity. The screen stays on
 +// (idleSleepTick reads mtp_active into screen_hold), the clocks stay up with the screen off
 +// (nanoScreenOffClock) and the nano_mtp wakelock holds off suspend, re-armed every look so it lapses
@@ -51061,6 +51058,9 @@ index 8c9eff8851b..652ed5461e3 100644
 +    usbguard::StallLook look;
 +    look.up = up && pid > 0;
 +    look.bytes = moved;
++    // Known from usbModeTick, which does not run yet while a Nano restarted mid-copy still reads its lists
++    // from the card (NanoMenu::readyToRun): a reset due before that waits for it.
++    look.canReset = mUsbOnline && mUsbRoleOk && !mUsbApplying;
 +    if (look.up && mMtpStall.needsDetail(moved)) {
 +        look.detail = true;
 +        look.files = mtpHostWriteFiles(pid, &look.filesUnread);
@@ -51070,13 +51070,9 @@ index 8c9eff8851b..652ed5461e3 100644
 +    if (mMtpStall.update(look, now)) {
 +        // Whether Android's app freezer froze the host says why it stopped (only for the log).
 +        const char* frozen = mtpHostFrozen(pid) ? "frozen by Android" : "not frozen";
-+        if (mUsbOnline && mUsbRoleOk) {
-+            ALOGW("usb: mtp transfer stuck (no progress for %lld s, the computer quiet, host pid %d %s); setting File Transfer up again",
-+                  (long long)(usbguard::kStallMs / 1000), pid, frozen);
-+            usbApplyAsync(usbModeProp());
-+        } else {
-+            ALOGW("usb: mtp transfer stuck (host pid %d %s), but no computer is seen here; not set up again", pid, frozen);
-+        }
++        ALOGW("usb: mtp transfer stuck (no progress for %lld s, the computer quiet, host pid %d %s); setting File Transfer up again",
++              (long long)(usbguard::kStallMs / 1000), pid, frozen);
++        usbApplyAsync(usbModeProp());
 +    } else if (mMtpStall.takeStopNotice()) {
 +        // Not on every watch: a copy the card throttles starts one at each pause (Stall::takeStopNotice).
 +        ALOGI("usb: mtp transfer stopped with a file half received (no progress for %lld s, the card idle, host pid %d); watching it",
@@ -51094,13 +51090,7 @@ index 8c9eff8851b..652ed5461e3 100644
 +    const bool writing = mMtpWriting.update(up, pid, mMtpCount.written(), mMtpStall.watching(), now);
 +    mtpShowUse(inUse, writing);
 +}
- 
--    if (mMtpUsbConnected) {
--        centered(trDyn("MTP Active"), py + ph * 0.18f, 1.7f * sf, accR, accG, accB, 1.0f);
--        std::string line = status.empty() ? std::string(trDyn("Starting MTP...")) : status;
--        if (busy) {   // animate the trailing dots (the status text carries its own "...": replace them)
--            while (!line.empty() && line.back() == '.') line.pop_back();
--            line += std::string(1 + (mMtpPollFrames / 2) % 3, '.');
++
 +// The transfer watch where the platform runs the MTP responder itself (Linux's umtprd, which
 +// thimsy-session starts; nanoseam::usbtransfer::responderPid; OA-81, mtp_plan.md 4.6): the same
 +// rule and keys as Android's, on the responder's data thread (usbguard::isResponderThread). Up is
@@ -51250,11 +51240,7 @@ index 8c9eff8851b..652ed5461e3 100644
 +            for (size_t i = 0; same && i < found.size(); i++) same = found[i].dev == disks[i].dev;
 +            if (!same) ALOGI("write buffer: storage now %s", wbufNames(found).c_str());
 +            disks.swap(found);   // looked at from the next look on
-         }
--        centered(line.c_str(), py + ph * 0.46f, 1.2f * sf, t1R, t1G, t1B, 1.0f);
--        centered(failed ? trDyn("Reconnect the cable to try again")
--                        : trDyn("Transfer files from your computer"),
--                 py + ph * 0.62f, 0.95f * sf, t2R, t2G, t2B, 1.0f);
++        }
 +        char mem[4096];
 +        const int64_t kb = readProcFile("/proc/meminfo", mem, sizeof mem) ? usbguard::meminfoPendingKb(mem) : -1;
 +        const writebuf::Step step = ctl.look(looks, kb >= 0 ? kb * 1024 : -1, now);
@@ -51330,13 +51316,22 @@ index 8c9eff8851b..652ed5461e3 100644
 +    if (dpAltMode) *dpAltMode = altMode;
 +    return usbguard::docked(link, altMode, typecHostPartner());
 +}
-+
+ 
+-    std::string status; bool failed;
+-    { std::lock_guard<std::mutex> lk(mMtpMutex); status = mMtpStatus; failed = mMtpFailed; }
+-    const bool busy = mMtpRejigging.load();
 +// Outside power: a charger or a dock's (the battery charging, full, or held at a charge limit). The
 +// supplies are the platform's (nanoplat::Power::externalPower; W37-storage).
 +bool NanoMenu::externalPowerNow() const {
 +    return nanoplat::get().power->externalPower();
 +}
-+
+ 
+-    if (mMtpUsbConnected) {
+-        centered(trDyn("MTP Active"), py + ph * 0.18f, 1.7f * sf, accR, accG, accB, 1.0f);
+-        std::string line = status.empty() ? std::string(trDyn("Starting MTP...")) : status;
+-        if (busy) {   // animate the trailing dots (the status text carries its own "...": replace them)
+-            while (!line.empty() && line.back() == '.') line.pop_back();
+-            line += std::string(1 + (mMtpPollFrames / 2) % 3, '.');
 +// Docked and asleep (usbguard::holdDockAwake): the nano_dock wakelock keeps the SoC up on the dock's
 +// power, so a controller on the dock or the built-in pad wakes the Cube. Re-armed every look, so it
 +// lapses 60 s after a crash. In the home's own sleep loop (enterDrmSleep) Nano reads the buttons
@@ -51366,7 +51361,11 @@ index 8c9eff8851b..652ed5461e3 100644
 +            char before[PROPERTY_VALUE_MAX] = {};
 +            property_get(usbguard::kDpAltProp, before, "");
 +            mDpAlt.carryOn(before);
-+        }
+         }
+-        centered(line.c_str(), py + ph * 0.46f, 1.2f * sf, t1R, t1G, t1B, 1.0f);
+-        centered(failed ? trDyn("Reconnect the cable to try again")
+-                        : trDyn("Transfer files from your computer"),
+-                 py + ph * 0.62f, 0.95f * sf, t2R, t2G, t2B, 1.0f);
 +        const std::string alt = mDpAlt.look(dpAltMode, (int64_t)bt.tv_sec * 1000 + bt.tv_nsec / 1000000, connected);
 +        if (!alt.empty() && property_set(usbguard::kDpAltProp, alt.c_str()) != 0) {
 +            mDpAlt.notSet();   // said again at the next look

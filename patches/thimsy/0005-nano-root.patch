@@ -51277,10 +51277,10 @@ index 00000000000..0a3259bff70
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.cpp b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.cpp
 new file mode 100644
-index 00000000000..91a1dfe785d
+index 00000000000..91293c87e0b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.cpp
-@@ -0,0 +1,518 @@
+@@ -0,0 +1,522 @@
 +// GammaOS Nano: the USB link to a computer, kept steady under a file transfer.
 +//
 +// Copies to the Cube over File Transfer (MTP) failed partway through. Three things in Nano could
@@ -51299,7 +51299,8 @@ index 00000000000..91a1dfe785d
 +//   does it for a missing link while files are moving.
 +// - The USB-C monitor fix (NanoTypec.cpp) is guarded on its own side.
 +//
-+// Reads, ADB, PTP and Android mode do not use these.
++// Only a copy to the Cube is watched for a stall. Linux's session owns its gadget: there Nano uses
++// only MtpCount, Activity and Writing, on the session's responder (NanoMenu::mtpResponderLook).
 +//
 +// Build 43 found more on the Cube (new_bugs_2026-11-29.md, device evidence 2 and 4):
 +//
@@ -51638,9 +51639,12 @@ index 00000000000..91a1dfe785d
 +    // again, but is no new stop.
 +    if (!told_ && nowMs - quietMs_ >= kStallNoticeMs) told_ = notice_ = true;
 +    if (nowMs - quietMs_ < kStallMs) return false;
++    // Stuck. Reset not long ago, or the caller cannot do it at this look: the watch goes on and the reset
++    // waits, as nothing else ends this stop (files do not move again by themselves, so it would never be
++    // armed again). Any progress meanwhile starts the count again, and a copy that ends ends the watch.
 +    const bool again = resetMs_ != 0 && nowMs >= resetMs_ && nowMs - resetMs_ < kStallRetryMs;
++    if (again || !look.canReset) return false;
 +    disarm();
-+    if (again) return false;   // reset not long ago: not again so soon
 +    resetMs_ = nowMs;
 +    return true;
 +}
@@ -51801,10 +51805,10 @@ index 00000000000..91a1dfe785d
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.h b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.h
 new file mode 100644
-index 00000000000..7338e121595
+index 00000000000..cbb2d14704e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoUsbGuard.h
-@@ -0,0 +1,544 @@
+@@ -0,0 +1,546 @@
 +// The USB link to a computer kept steady under a file transfer, and a dock (NanoUsbGuard.cpp has why).
 +#pragma once
 +
@@ -52024,6 +52028,7 @@ index 00000000000..7338e121595
 +                                   // in its process too: only the ones written lately are watched)
 +    bool filesUnread = false;      // some of them could not be looked at (lookFailed): one that is not
 +                                   // in files may still be open
++    bool canReset = true;          // the caller can set the USB functions up again at this look
 +};
 +
 +// A transfer to the Cube that stopped and never ends. On the RG Cube the MTP host sometimes stops
@@ -52037,7 +52042,8 @@ index 00000000000..7338e121595
 +// progress). A quiet host with no file open while the card is busy (a create waiting behind its
 +// writeback) is no ended transfer: the watchdog stays armed for the next file. Any byte of progress
 +// starts the count again. Then one reset, and none until files move
-+// again (and at most one per kStallRetryMs).
++// again. A copy stuck again within kStallRetryMs of a reset, or while the functions cannot be set up
++// (StallLook::canReset), stays watched and is reset once that is over, if it is still stuck then.
 +//
 +// Several files may be watched, as the host's process does other work too and nothing says which file
 +// is MTP's. One that closes is no longer watched, and the others still are; one opened meanwhile is
