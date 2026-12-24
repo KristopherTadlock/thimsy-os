@@ -14,12 +14,12 @@
  * limitations under the License.
  */
 
-// 1:1 transcription of the web app DATA[] tree (/work/ps3/xmb-app/index.html
-// lines 1133+). Every category, item, submenu, icon index, description and
-// value is copied verbatim. The Users / PlayStation Network / Friends
-// categories are intentionally excluded (per the port spec). The Game category
-// keeps these firmware items; the nano emulator consoles + Recently Played +
-// Applications are appended at runtime in buildPs3Cats (the only nano addition).
+// The home menu's own rows, on Android and Linux: every category, row and submenu that does not come
+// from a scan. It began as a copy of the PS3's menu; the PS3 rows this system has no use for are
+// compiled out (NANO_XMB_HIDE_LEGACY). buildPs3Cats adds the consoles, Recently Played, the
+// applications and the media libraries. What a row shows and does is in NanoMenuPS3Menu.cpp: the
+// setting bound to it (kPs3Bindings, whose value replaces the one written here), its own branch in
+// ps3XmbSelect, or its page in openPs3Dialog. tests/unit/test_menu_rows.py checks that each has one.
 //
 // icon = xmb_icon index NNN; -1 = special (PlayStation Store, no nano asset).
 // action: 0 none, 1 dialog, 2 landing.
@@ -31,7 +31,6 @@
 
 namespace android {
 
-#define PS3D  Ps3DataItem
 #define PS3CH(arr)  (arr), (int)(sizeof(arr)/sizeof((arr)[0]))
 
 // Set to 1 to hide PS3-firmware / legacy XMB items that are not relevant on this
@@ -624,7 +623,6 @@ static const Ps3DataCat kPs3DataCats[] = {
 static const int kPs3DataCatCount = (int)(sizeof(kPs3DataCats)/sizeof(kPs3DataCats[0]));
 
 #undef PS3CH
-#undef PS3D
 
 } // namespace android
 
