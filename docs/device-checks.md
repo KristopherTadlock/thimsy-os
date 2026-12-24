@@ -27,6 +27,9 @@ device tests we need and we can do them later"). New ones are added here as the 
   storage, move again: the newer save is used, and the message names the folder in Nano Backup. (c) Cut while the emulators
   are being pointed at the card, move again: the card's saves stay. (d) As (a), but play from the card in another device before
   the second move: the newer save stays. (e) The same cut with Move ES-DE: the game lists and settings are whole afterwards.
+- [ ] **Flycast in a folder with `&` in its name (R-174).** Set its home folder to "Games & Saves", then Move Emulator Files:
+  the saves are on the card, and Flycast finds them.
+- [ ] **ES-DE's media folder typed as `/storage/emulated/0/android/data` (R-174).** Move ES-DE refuses, and nothing is moved.
 - [ ] **A move in first setup, cancelled (R-166).** During a big file: it ends within seconds. During the last flush of a slow
   card: no "not answering". With a card that stops answering: the message comes after a minute, and the device can be turned off.
 - [ ] **BIOS files on a full card (R-166).** Install them, make room, restart: they are installed.
@@ -134,6 +137,12 @@ device tests we need and we can do them later"). New ones are added here as the 
   unplugged the speaker has it again.
 - [ ] **A Cube's card on Linux (R-169).** Edit a game's title on Linux, then on the Cube: ES-DE's emulator labels and the other
   games in that system's list are still there.
+- [ ] **The first card from an image with R-171.** U-Boot prints "thimsy: FIT read" and Linux starts, with no "Image too large".
+- [ ] **What the CPU Quick Menu keeps in memory (R-172).** During a game, `grep VmLck /proc/$(pidof thimsy-rescue)/status`: a few
+  MB, and `grep -E 'EGL|gallium|avcodec' /proc/$(pidof thimsy-rescue)/maps` prints nothing. The menu opens and closes over a
+  game; one scrape and one Run Shell Command work.
+- [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
+  the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
 - [ ] **Sound in Dual Screen (R-167, RG ARC-D with a TV).** Audio Output on Monitor, start a RetroArch game. Main Screen on the
   monitor: the TV has the sound, Built-in Speakers moves it to the handheld, and so does unplugging. Main Screen on the
   built-in screen: the handheld has it.
