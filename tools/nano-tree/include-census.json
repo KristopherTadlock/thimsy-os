@@ -5696,6 +5696,7 @@
     "gtest:gtest/gtest.h",
     "nano:NanoMenuDrm.h",
     "nano:platform/host/FakeDisplay.h",
+    "nano:platform/host/HostControl.h",
     "nano:test/host/headless/tests/headless_test_util.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/nanocompat/nanocompat.h"

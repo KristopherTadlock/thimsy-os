@@ -14,12 +14,17 @@
  * limitations under the License.
  */
 
-// The host's whole NanoMenuDrm.h API (docs/linux/IMPLEMENTATION.md B.5, D.3): nano-headless links
-// this instead of NanoMenuDrm.cpp. There is no DRM device. The host "has" the displays the host
-// config describes (HostControl.h's DisplayConfig); the render targets are offscreen GL textures
-// with framebuffers on whatever GL is linked (the GL stub today, Mesa's llvmpipe later), and every
-// flip is a present: it is counted, may be captured to a file, is paced to the refresh rate and
-// passes the frame barrier (HostControl::present).
+// The host's NanoMenuDrm.h (docs/linux/IMPLEMENTATION.md B.5, D.3): nano-headless links this instead
+// of NanoMenuDrm.cpp. There is no DRM device. The host "has" the displays the host config describes
+// (HostControl.h's DisplayConfig); the render targets are offscreen GL textures with framebuffers on
+// whatever GL is linked (the GL stub today, Mesa's llvmpipe later), and every flip is a present: it
+// is counted, may be captured to a file, is paced to the refresh rate and passes the frame barrier
+// (HostControl::present).
+//
+// It defines what the shared code uses of that header. Left out are the platform's output and hooks
+// (sDrmPlatform*, sDrmOutput*, sDrmPanel*Pick, sDrmPanel*Hook, sDrmDisplaysChangedHook), which only
+// Linux's display sets and only NanoMenuDrm.cpp reads, and blitAhbToDrmBuffer, which only
+// NanoMenuDrm.cpp calls. Shared code that starts to use one fails nano-headless' link, by name.
 //
 // What the shared code sees, kept as on a device with the PRIME path (B.8):
 //   - drmEarlySplash sets sDrmActive and one DrmDisplay per configured display, so readyToRun takes
@@ -36,7 +41,7 @@
 // AHardwareBuffer functions are firmware files the host does not link.
 //
 // NanoMenuDrm.h also declares nanoRgbFollowSample(), defined on Android by NanoMenuRgbFollow.cpp
-// ([firmware]); the host defines it as a no-op here so the header's whole API is in one place.
+// ([firmware]); the host defines it as a no-op here.
 
 #define LOG_TAG "NanoDrmHost"
 
@@ -378,36 +383,6 @@ void drmBindNextFbo() {
     glViewport(0, 0, (GLsizei)sAhbTarget.w, (GLsizei)sAhbTarget.h);
 }
 
-void blitAhbToDrmBuffer(const void* ahbPtr, uint32_t ahbStride, uint32_t srcW, uint32_t srcH, void* dstMapped,
-                        uint32_t dstPitch, uint32_t dstW, uint32_t dstH, int blitRotation) {
-    // RGBA (memory R,G,B,A) to XRGB8888 (memory B,G,R,X), source rows bottom-up as GL reads them,
-    // turned by blitRotation (0..3, quarter turns clockwise). Plain loops: nothing on the host
-    // calls it in a hot path.
-    if (!ahbPtr || !dstMapped) return;
-    const uint8_t* src = static_cast<const uint8_t*>(ahbPtr);
-    uint8_t* dst = static_cast<uint8_t*>(dstMapped);
-    const int rot = blitRotation & 3;
-    const uint32_t outW = (rot & 1) ? srcH : srcW;
-    const uint32_t outH = (rot & 1) ? srcW : srcH;
-    for (uint32_t dy = 0; dy < outH && dy < dstH; dy++) {
-        uint8_t* row = dst + (size_t)dy * dstPitch;
-        for (uint32_t dx = 0; dx < outW && dx < dstW; dx++) {
-            uint32_t sx, sy;
-            switch (rot) {
-                case 1: sx = dy; sy = srcH - 1 - dx; break;
-                case 2: sx = srcW - 1 - dx; sy = dy; break;
-                case 3: sx = srcW - 1 - dy; sy = dx; break;
-                default: sx = dx; sy = srcH - 1 - dy; break;
-            }
-            const uint8_t* p = src + (size_t)sy * ahbStride * 4 + (size_t)sx * 4;
-            row[dx * 4 + 0] = p[2];
-            row[dx * 4 + 1] = p[1];
-            row[dx * 4 + 2] = p[0];
-            row[dx * 4 + 3] = 0xff;
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Presents
 // ---------------------------------------------------------------------------
@@ -415,6 +390,8 @@ void blitAhbToDrmBuffer(const void* ahbPtr, uint32_t ahbStride, uint32_t srcW, u
 void drmFlipRingSlot(int idx, bool) {
     if (!sDrmActive || idx < 0 || idx >= AHB_RING_DEPTH) return;
     const AhbRenderTarget& t = sAhbRingPrimary[idx];
+    // As NanoMenuDrm.cpp: without a ring nothing reaches the panel, so it is no present either.
+    if (!sDrmZeroCopy || !t.ahb) return;
     presentTarget(idx, t.glFbo, t.w, t.h);
 }
 

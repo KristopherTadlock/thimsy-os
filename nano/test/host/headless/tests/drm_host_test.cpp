@@ -29,6 +29,7 @@
 #include "NanoMenuDrm.h"
 #include "headless_test_util.h"
 #include "platform/host/FakeDisplay.h"
+#include "platform/host/HostControl.h"
 
 using headless_test::TmpDir;
 
@@ -164,4 +165,21 @@ TEST_F(DrmHost, ThePanelsFlipKeysAreReadAndAMonitorClearsThem) {
     drm->readPanelFlips(true);
     EXPECT_FALSE(android::sDrmFlipH);
     EXPECT_TRUE(android::sDrmFlipV);
+}
+
+TEST_F(DrmHost, AFlipWithoutARingIsNoPresent) {
+    // The device shows nothing then, so a scenario must not count a frame.
+    android::drmEarlySplash();
+    ASSERT_TRUE(android::sDrmActive);
+    const uint64_t before = nanohost::presentCount();
+    android::drmFlipAll();
+    android::drmFlipRingSlot(1);
+    EXPECT_EQ(nanohost::presentCount(), before);
+    android::drmSetupZeroCopy(EGL_NO_DISPLAY);
+    ASSERT_TRUE(android::sDrmZeroCopy);
+    android::drmFlipAll();
+    EXPECT_EQ(nanohost::presentCount(), before + 1);
+    android::drmStop();
+    android::drmFlipAll();
+    EXPECT_EQ(nanohost::presentCount(), before + 1);
 }
