@@ -143,6 +143,14 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Wireless Debugging over a sleep (R-175).** Allowed at home: sleep and wake; the switch stays on and SSH works again
+  without a question. Wake it and sleep it again within about 10 s, four times: still on. Wi-Fi off: SSH over Wi-Fi is
+  refused within 5 s, and the switch is off after about 30 s.
+- [ ] **The SSH password set during a large copy to a card (R-175).** No failure message.
+- [ ] **A network share whose server goes away (R-176).** SMB, no file open: pull the server's plug and press power: the device
+  sleeps within a few seconds and wakes normally. Router off: the Quick Menu, the power button and a game start keep working,
+  and the share reads "Server not reachable". The same for a PC whose firewall drops port 445. NFS to a server that is off:
+  note the error in `/run/thimsy/log/shares.log`.
 - [ ] **Sound in Dual Screen (R-167, RG ARC-D with a TV).** Audio Output on Monitor, start a RetroArch game. Main Screen on the
   monitor: the TV has the sound, Built-in Speakers moves it to the handheld, and so does unplugging. Main Screen on the
   built-in screen: the handheld has it.
