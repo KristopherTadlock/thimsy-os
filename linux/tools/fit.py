@@ -13,8 +13,12 @@ Subcommands:
   its    write the .its for one device of a family (golden-tested)
   build  compress the kernel if needed, write the .its, run mkimage when it
          is on PATH, read the FIT back, and write boot.img (header + FIT)
-  wrap   put the header in front of a FIT made elsewhere
-  check  read a boot.img (or a bare FIT) back and check its nodes
+  wrap   check a FIT made elsewhere and put the header in front of it
+  check  read a boot.img (or a bare FIT) back and check it
+
+build, wrap and check make the same checks (verify_fit): the nodes, addresses
+and bootargs are the family's, the DTB parses, and the kernel unpacks whole
+into an arm64 Image that U-Boot can load. They need zstd for the last one.
 
 Bootargs: the FIT's configuration node carries a `bootargs` property, the
 family's static command line (init=/init and the EROFS root options; no
@@ -59,6 +63,8 @@ FAMILIES: Dict[str, Dict[str, Any]] = {
         "fit_load": 0x0A000000,
         "header_load": 0x0C000000,
         "boot_slot": 40 * MIB,
+        # U-Boot's CONFIG_SYS_BOOTM_LEN (uboot.fragment): bootm refuses a kernel that unpacks to more.
+        "bootm_len": 64 * MIB,
         # gpt: a primary GPT torn by a cut-off write (D60firstboot's repartition) makes the
         # kernel read the backup at the card's end, as U-Boot does, instead of finding no
         # partitions and waiting for root forever (device-safety-1).
@@ -230,9 +236,52 @@ def image_data(blob: bytes, fit_size: int, node: Node) -> bytes:
     return data
 
 
-def verify_fit(blob: bytes, *, expect_kernel: Optional[bytes] = None,
+def unpack_zstd(data: bytes, zstd: str) -> bytes:
+    """The unpacked data; FitError when it is cut short or damaged."""
+    p = subprocess.run([zstd, "-q", "-d", "-c"], input=data, stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE)
+    if p.returncode != 0:
+        raise FitError("zstd cannot unpack it: %s" % p.stderr.decode("utf-8", "replace").strip())
+    return p.stdout
+
+
+def kernel_problems(kdata: bytes, fam: Dict[str, Any], zstd: str) -> Tuple[List[str], Optional[int]]:
+    """What stops U-Boot from starting this zstd kernel, and the memory it takes unpacked (with
+    BSS). Unpacked rather than read from the frame's header: kbuild's own Image.zst is made
+    through a pipe and records no size."""
+    try:
+        image = unpack_zstd(kdata, zstd)
+    except FitError as exc:
+        return ["kernel data: %s" % exc], None
+    if len(image) < 64 or struct.unpack_from("<I", image, 56)[0] != ARM64_IMAGE_MAGIC:
+        return ["the kernel unpacks to %d bytes that are not an arm64 Image" % len(image)], None
+    problems = []
+    if len(image) > fam["bootm_len"]:
+        problems.append("the kernel unpacks to %d bytes; U-Boot's bootm takes %d "
+                        "(CONFIG_SYS_BOOTM_LEN)" % (len(image), fam["bootm_len"]))
+    return problems, max(len(image), arm64_image_size(image) or 0)
+
+
+def bootargs_problems(bootargs: str, fam: Dict[str, Any]) -> List[str]:
+    """The rules for the FIT's command line: the family's, then at most a device's own words."""
+    problems = []
+    words, family = bootargs.split(), fam["bootargs"].split()
+    if words[:len(family)] != family:
+        problems.append("bootargs %r do not start with the family's %r" % (bootargs, fam["bootargs"]))
+    if any(w.startswith("root=") for w in words):
+        problems.append("bootargs must not carry root=: the boot script appends "
+                        "root=PARTUUID= of the boot disk")
+    if [w for w in words if w.startswith("init=")][-1:] != ["init=/init"]:   # the kernel takes the last
+        problems.append("bootargs must carry init=/init, and no other init= after it "
+                        "(a disk root never tries /init)")
+    return problems
+
+
+def verify_fit(blob: bytes, fam: Dict[str, Any], zstd: str, *,
+               expect_kernel: Optional[bytes] = None,
                expect_dtb: Optional[bytes] = None) -> Dict[str, Any]:
-    """Check a FIT's nodes: zstd kernel, one DTB, bootargs, no hash nodes."""
+    """Check that a FIT is one the family's boot script and bootm can start: the family's
+    addresses, architecture and bootargs, a whole zstd kernel, a whole DTB, no hash nodes."""
     root, total = read_fdt(blob)
     problems: List[str] = []
     for path, node in root.walk():
@@ -257,19 +306,31 @@ def verify_fit(blob: bytes, *, expect_kernel: Optional[bytes] = None,
         problems.append("kernel image type is %r" % kernel.str("type"))
     if kernel.str("compression") != "zstd":
         problems.append("kernel compression is %r, not zstd" % kernel.str("compression"))
-    if not kdata.startswith(ZSTD_MAGIC):
-        problems.append("kernel data is not a zstd frame")
+    kproblems, image_size = kernel_problems(kdata, fam, zstd)
+    problems += kproblems
     if kernel.str("os") != "linux":
         problems.append("kernel os is %r" % kernel.str("os"))
-    if kernel.u32("load") is None or kernel.u32("entry") is None:
-        problems.append("kernel has no load or entry address")
+    for prop in ("load", "entry"):
+        if kernel.u32(prop) != fam["kernel_load"]:
+            problems.append("kernel %s address is %s, not the family's 0x%08x"
+                            % (prop, "missing" if kernel.u32(prop) is None else "0x%08x" % kernel.u32(prop),
+                               fam["kernel_load"]))
+    for node in (kernel, fdt):
+        if node.str("arch") != fam["arch"]:
+            problems.append("%s arch is %r, not %s" % (node.name, node.str("arch"), fam["arch"]))
     if fdt.str("type") != "flat_dt":
         problems.append("fdt image type is %r" % fdt.str("type"))
-    if len(fdata) < 4 or struct.unpack(">I", fdata[:4])[0] != FDT_MAGIC:
-        problems.append("fdt data is not a device tree blob")
+    if fdt.str("compression") not in (None, "none"):
+        problems.append("fdt compression is %r, not none" % fdt.str("compression"))
+    try:
+        read_fdt(fdata)
+    except (FitError, ValueError, struct.error) as exc:
+        problems.append("fdt data is not a whole device tree blob: %s" % exc)
     bootargs = conf.str("bootargs")
     if not bootargs:
         problems.append("configuration %r has no bootargs" % default)
+    else:
+        problems += bootargs_problems(bootargs, fam)
     if expect_kernel is not None and kdata != expect_kernel:
         problems.append("kernel data differs from the input kernel")
     if expect_dtb is not None and fdata != expect_dtb:
@@ -277,6 +338,7 @@ def verify_fit(blob: bytes, *, expect_kernel: Optional[bytes] = None,
     return {
         "ok": not problems, "problems": problems, "fdt_size": total,
         "default": default, "kernel": {"name": kname, "size": len(kdata),
+                                       "image_size": image_size,
                                        "load": kernel.u32("load"),
                                        "compression": kernel.str("compression")},
         "fdt": {"name": fname, "size": len(fdata), "description": fdt.str("description")},
@@ -346,12 +408,9 @@ def resolve(family: str, device: Optional[str], dtb: Optional[str],
     if os.path.basename(dtb) != dtb or not dtb.endswith(".dtb"):
         raise FitError("dtb must be a file name ending .dtb, got %r" % dtb)
     bootargs = " ".join(x for x in (fam["bootargs"], append) if x)
-    for word in bootargs.split():
-        if word.startswith("root="):
-            raise FitError("bootargs must not carry root=: the boot script appends "
-                           "root=PARTUUID= of the boot disk")
-    if "init=/init" not in bootargs.split():
-        raise FitError("bootargs must carry init=/init (a disk root never tries /init)")
+    problems = bootargs_problems(bootargs, fam)
+    if problems:
+        raise FitError(problems[0])
     cfg = dict(fam)
     cfg.update({"family": family, "device": device, "dtb": dtb, "bootargs": bootargs})
     return cfg
@@ -461,20 +520,6 @@ def arm64_image_size(data: bytes) -> Optional[int]:
     return None
 
 
-def zstd_content_size(data: bytes) -> Optional[int]:
-    """Frame_Content_Size from a zstd frame header, if the frame records it."""
-    if len(data) < 6 or not data.startswith(ZSTD_MAGIC):
-        return None
-    fhd = data[4]
-    fcs_flag, single, did_flag = fhd >> 6, (fhd >> 5) & 1, fhd & 3
-    pos = 5 + (0 if single else 1) + (0, 1, 2, 4)[did_flag]
-    n = (1 if single else 0, 2, 4, 8)[fcs_flag]
-    if n == 0 or len(data) < pos + n:
-        return None
-    val = int.from_bytes(data[pos:pos + n], "little")
-    return val + 256 if n == 2 else val
-
-
 def check_map(cfg: Dict[str, Any], *, fit_len: int,
               kernel_size: Optional[int]) -> List[str]:
     problems = []
@@ -505,18 +550,23 @@ def find_tool(name: str, override: Optional[str]) -> Optional[str]:
     return shutil.which(name)
 
 
-def prepare_kernel(kernel: str, out: str, zstd: Optional[str]) -> Optional[int]:
-    """Write out/Image.zst; returns the decompressed size when known."""
+def need_zstd(override: Optional[str] = None) -> str:
+    zstd = find_tool("zstd", override)
+    if zstd is None:
+        raise ToolMissing("zstd is not on PATH; without it the kernel cannot be checked")
+    return zstd
+
+
+def prepare_kernel(kernel: str, out: str, zstd: Optional[str]) -> None:
+    """Write out/Image.zst; what is in it is checked when the FIT is read back."""
     with open(kernel, "rb") as f:
-        data = f.read()
-    if data.startswith(ZSTD_MAGIC):
+        magic = f.read(len(ZSTD_MAGIC))
+    if magic == ZSTD_MAGIC:
         shutil.copyfile(kernel, out)
-        return zstd_content_size(data)
-    size = arm64_image_size(data) or len(data)
+        return
     if not zstd:
         raise ToolMissing("zstd is not on PATH and %s is not zstd-compressed" % kernel)
     subprocess.run([zstd] + ZSTD_ARGS + ["-q", "-f", "-o", out, kernel], check=True)
-    return size
 
 
 def wrap(fit: bytes, magic: bytes) -> bytes:
@@ -548,7 +598,7 @@ def cmd_build(args: argparse.Namespace) -> int:
     out = args.out_dir
     os.makedirs(out, exist_ok=True)
     kz = os.path.join(out, KERNEL_NAME)
-    ksize = prepare_kernel(args.kernel, kz, find_tool("zstd", args.zstd))
+    prepare_kernel(args.kernel, kz, find_tool("zstd", args.zstd))
     dtb_out = os.path.join(out, cfg["dtb"])
     if os.path.abspath(args.dtb_file) != os.path.abspath(dtb_out):
         shutil.copyfile(args.dtb_file, dtb_out)
@@ -561,6 +611,7 @@ def cmd_build(args: argparse.Namespace) -> int:
             print("wrote %s (mkimage not used)" % its)
             return 0
         raise ToolMissing("mkimage is not on PATH; wrote %s only" % its)
+    zstd = need_zstd(args.zstd)
     itb = os.path.join(out, "boot.itb")
     env = dict(os.environ, SOURCE_DATE_EPOCH="0")   # reproducible: FIT timestamp 0
     subprocess.run([mkimage, "-f", "boot.its", "boot.itb"], cwd=out, env=env, check=True,
@@ -571,8 +622,9 @@ def cmd_build(args: argparse.Namespace) -> int:
         kdata = f.read()
     with open(dtb_out, "rb") as f:
         ddata = f.read()
-    res = verify_fit(fit, expect_kernel=kdata, expect_dtb=ddata)
-    problems = res["problems"] + check_map(cfg, fit_len=len(fit), kernel_size=ksize)
+    res = verify_fit(fit, cfg, zstd, expect_kernel=kdata, expect_dtb=ddata)
+    problems = res["problems"] + check_map(cfg, fit_len=len(fit),
+                                           kernel_size=res["kernel"]["image_size"])
     if res.get("bootargs") != cfg["bootargs"]:
         problems.append("bootargs read back differ from those written")
     if res.get("board") != cfg.get("board"):
@@ -591,8 +643,9 @@ def cmd_wrap(args: argparse.Namespace) -> int:
     fam = FAMILIES[args.family]
     with open(args.fit, "rb") as f:
         fit = f.read()
-    read_fdt(fit)
-    problems = check_map(fam, fit_len=len(fit), kernel_size=None)
+    res = verify_fit(fit, fam, need_zstd())
+    problems = res["problems"] + check_map(fam, fit_len=len(fit),
+                                           kernel_size=res["kernel"]["image_size"])
     if problems:
         for p in problems:
             print("FAIL: %s" % p)
@@ -602,7 +655,7 @@ def cmd_wrap(args: argparse.Namespace) -> int:
     return 0
 
 
-def check_boot_img(blob: bytes, family: str) -> Dict[str, Any]:
+def check_boot_img(blob: bytes, family: str, zstd: str) -> Dict[str, Any]:
     fam = FAMILIES[family]
     res: Dict[str, Any] = {"family": family}
     problems: List[str] = []
@@ -618,13 +671,13 @@ def check_boot_img(blob: bytes, family: str) -> Dict[str, Any]:
         fit = blob[SECTOR:SECTOR + sectors * SECTOR]
         if len(fit) < sectors * SECTOR:
             problems.append("header says %d sectors; the file has fewer" % sectors)
-    v = verify_fit(fit)
+    v = verify_fit(fit, fam, zstd)
     res.update({k: v[k] for k in ("default", "kernel", "fdt", "bootargs", "fdt_size", "board")})
     problems += v["problems"]
     if res["header"] is not None and \
             (v["fdt_size"] + SECTOR - 1) // SECTOR > res["header"]["sectors"]:
         problems.append("the FIT is longer than the header's sector count")
-    problems += check_map(fam, fit_len=len(fit), kernel_size=None)
+    problems += check_map(fam, fit_len=len(fit), kernel_size=v["kernel"]["image_size"])
     res["problems"] = problems
     res["ok"] = not problems
     return res
@@ -633,7 +686,7 @@ def check_boot_img(blob: bytes, family: str) -> Dict[str, Any]:
 def cmd_check(args: argparse.Namespace) -> int:
     with open(args.image, "rb") as f:
         blob = f.read()
-    res = check_boot_img(blob, args.family)
+    res = check_boot_img(blob, args.family, need_zstd())
     if args.json:
         print(json.dumps(res, indent=2, sort_keys=True))
     else:
@@ -670,10 +723,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--its-only", action="store_true",
                    help="succeed after writing the .its when mkimage is missing")
     p.add_argument("--mkimage", help="mkimage to use ('none': do not run it)")
-    p.add_argument("--zstd", help="zstd to use ('none': only accept Image.zst)")
+    p.add_argument("--zstd", help="zstd to use ('none': as if it were missing)")
     p.set_defaults(func=cmd_build)
 
-    p = sub.add_parser("wrap", help="put the 512-byte header in front of a FIT")
+    p = sub.add_parser("wrap", help="check a FIT and put the 512-byte header in front of it")
     p.add_argument("--family", required=True, choices=sorted(FAMILIES))
     p.add_argument("fit")
     p.add_argument("output")
