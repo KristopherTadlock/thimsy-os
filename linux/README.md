@@ -104,6 +104,15 @@ lock for the rest of the run. Then it writes `git archive` tarballs of
 recipes build from so that `make legal-info` saves them, and runs Buildroot
 2026.08.2 in a `debian:trixie-slim` container. Output: `work/linux/images/<target>/`.
 
+A second run without `--clean` continues in the same output tree. Buildroot does
+not build a package again when only its patches, its recipe or our files in it
+changed, so `tools/tree_changes.py` names those, and `build.sh` cleans them and
+everything that depends on them first. A changed Buildroot option is only named
+in a warning: use `--clean`, or `<package>-dirclean` as a make target. Only a
+finished `all` leaves `thimsy-build.stamp`; without the tier's, no card is made.
+The container is called `thimsy-linux-build`: `docker stop thimsy-linux-build`
+ends a build whose terminal is gone.
+
 `make defconfig`'s warnings are shown, and `tools/defconfig.py --verify-config`
 stops the build when Buildroot dropped a value the defconfig sets (a symbol it
 does not have, or one whose dependencies are not met; BUILD-7). Every download

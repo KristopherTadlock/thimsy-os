@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Which packages an output tree must build again.
+
+Buildroot builds a package once per version. A changed patch, recipe or file of
+ours under the same version (RetroArch's presets, YabaSanshiro's fork patches,
+the kernel's patches, an edit of linux/src at the same commit) is never taken
+up by an output tree that already built it. linux/build.sh runs this before a
+build: it writes what every package of ours is made from (--out) and prints
+the packages whose inputs differ from what the tree was last built with
+(--old, the copy build.sh keeps in the tree), one per line. build.sh cleans
+those and what depends on them; Buildroot then builds them again.
+
+A package's inputs: its folder in package/ or gpl/package/, its patches in
+gpl/patches/, every path of this tree its recipe names, and the build.sh
+tarballs it unpacks. A folder in package/ without a recipe (mesa3d) holds our
+patches for Buildroot's own one. The kernel and U-Boot are Buildroot's too, with
+our patches and device trees (their configuration files Buildroot follows itself).
+
+--archives FILE has a line NAME=DIR for each git archive tarball (its content
+is DIR at --commit) or NAME=sha256:HEX for one made another way.
+
+Exit codes: 0 ok; 2 usage or input error. Python 3.8+, standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+LINUX = Path(__file__).resolve().parents[1]
+OUR_PATH = re.compile(r"\$\(BR2_EXTERNAL_THIMSY_PATH\)/([\w./+-]+)")
+# Where the kernel's and U-Boot's come from (configs/fragments/hw-*.fragment).
+UPSTREAM = {
+    "linux": ["gpl/generated/*/linux/patches", "gpl/generated/*/dts", "gpl/board/*/linux",
+              "gpl/patches/linux", "linux", "linux-extra-firmware.mk"],
+    "uboot": ["gpl/board/*/uboot", "gpl/patches/uboot"],
+}
+
+
+def files_of(path: Path) -> list:
+    if path.is_file():
+        return [path]
+    return sorted(p for p in path.rglob("*") if p.is_file() and "__pycache__" not in p.parts)
+
+
+def digest(linux: Path, paths, extra=()) -> str:
+    h = hashlib.sha256()
+    for f in sorted({f for p in paths for f in files_of(p)}):
+        h.update(("%s %s\n" % (f.relative_to(linux).as_posix(), hashlib.sha256(f.read_bytes()).hexdigest())).encode())
+    for line in sorted(extra):
+        h.update((line + "\n").encode())
+    return h.hexdigest()
+
+
+def tarballs(text: str, archives: dict) -> list:
+    """(tarball, path in it) for each build.sh tarball the recipe unpacks; "" is all of it."""
+    found = []
+    versioned = re.search(r"(?m)^\w+_VERSION = .*\$\(THIMSY_GIT_SHA\)", text)
+    for name in archives:
+        sha = re.escape(name) + r"-\$\(THIMSY_GIT_SHA\)"
+        subs = re.findall(r"(?<![\w-])" + sha + r"/([^\s,)]*)(,?)", text)
+        if subs:
+            found += [(name, "" if comma else sub) for sub, comma in subs]
+        elif re.search(r"(?<![\w-])" + sha, text) or (
+                versioned and re.search(r"(?<![\w-])" + re.escape(name) + r"-\$\(\w+_VERSION\)\.tar\.gz", text)):
+            found.append((name, ""))
+    return sorted(set(found))
+
+
+def state(linux: Path, archives: dict, tree_id) -> dict:
+    """Package name -> digest of its inputs. tree_id(path) names a repository path's content."""
+    out = {}
+    for folder in sorted(linux.glob("package/*/")) + sorted(linux.glob("gpl/package/*/")):
+        name = folder.name
+        if name == "libretro" or not folder.is_dir():   # the cores' shared recipe is no package
+            continue
+        mk = folder / (name + ".mk")
+        text = mk.read_text(encoding="utf-8") if mk.is_file() else ""
+        paths = [folder, linux / "gpl/patches" / name] + [linux / p.rstrip("/") for p in OUR_PATH.findall(text)]
+        if name.startswith("libretro-"):
+            paths.append(linux / "package/libretro")
+        extra = []
+        for tar, sub in tarballs(text, archives):
+            src = archives[tar]
+            extra.append("%s/%s %s" % (tar, sub, src if src.startswith("sha256:")
+                                       else tree_id(src + ("/" + sub if sub else ""))))
+        out[name] = digest(linux, paths, extra)
+    for name, globs in UPSTREAM.items():
+        out[name] = digest(linux, [p for g in globs for p in linux.glob(g)])
+    return out
+
+
+def changed(old: dict, new: dict) -> list:
+    """A package only one side knows needs nothing: a new one was never built, a removed one is not built."""
+    return sorted(p for p in new if p in old and old[p] != new[p])
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="tree_changes.py", description=__doc__.split("\n\n")[0])
+    ap.add_argument("--linux", type=Path, default=LINUX, help="the linux/ tree (default: this tool's)")
+    ap.add_argument("--repo", type=Path, default=LINUX.parent, help="the repository the tarballs come from")
+    ap.add_argument("--commit", default="HEAD")
+    ap.add_argument("--archives", type=Path, required=True)
+    ap.add_argument("--old", type=Path, help="what the output tree was last built from; no such file: nothing known")
+    ap.add_argument("--out", type=Path, required=True)
+    args = ap.parse_args(argv)
+
+    def tree_id(path: str) -> str:
+        return subprocess.run(["git", "-C", str(args.repo), "rev-parse", "--verify", "-q",
+                               "%s:%s" % (args.commit, path)],
+                              stdout=subprocess.PIPE, check=True, universal_newlines=True).stdout.strip()
+
+    try:
+        archives = dict(line.split("=", 1) for line in args.archives.read_text(encoding="utf-8").split())
+        new = state(args.linux, archives, tree_id)
+        old = json.loads(args.old.read_text(encoding="utf-8")) if args.old and args.old.is_file() else {}
+        with open(str(args.out), "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(new, indent=1, sort_keys=True) + "\n")
+    except (OSError, ValueError, subprocess.CalledProcessError) as e:
+        print("tree_changes.py: %s" % e, file=sys.stderr)
+        return 2
+    for p in changed(old, new):
+        print(p)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

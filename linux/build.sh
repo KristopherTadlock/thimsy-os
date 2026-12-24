@@ -18,8 +18,11 @@
 #              Implies --clean (and empties images/<target>/). A hardware
 #              pack also needs its tier's images/thimsy-build.stamp to say
 #              the tier was built with --publish at this commit
-#   (every build writes output-<target>/images/thimsy-build.stamp: sha, version,
-#   target, publish, dirty; a hardware pack warns when its tier's differs)
+#   (a finished build of "all" writes output-<target>/images/thimsy-build.stamp:
+#   sha, version, target, publish, dirty; any other run removes it, as the tree
+#   no longer matches the images. A hardware pack warns when its tier's differs
+#   and is refused when there is none; card also needs the hardware pack's own,
+#   at this commit)
 #   --fetch    a first download, no build (BUILD-4): make source, and the extract
 #              step of each package with a licence file whose hash waits, in its
 #              own output tree output-<target>-fetch, with
@@ -46,7 +49,13 @@
 # saves them and nothing untracked reaches an image); then Buildroot
 # in a debian:trixie-slim container, as an amd64 cross build.
 # Make targets default to "all sdk" for a tier (the hardware packs build with
-# its SDK) and "all" for a hardware pack.
+# its SDK) and "all" for a hardware pack; so do words that only set variables
+# (BR2_JLEVEL=4).
+#
+# A second run without --clean continues in the same output tree. Buildroot
+# itself never builds a package again because its patches, recipe or our files
+# in it changed, so tools/tree_changes.py names those, and they and what depends
+# on them are cleaned first; a changed option is only named in a warning.
 #
 # THIMSY_WORK (default <repo>/work/linux): dl/ (downloads; dl/thimsy-src/ the
 #   tarballs, dl/colorful-theme/ the theme's), images/<target>/ and build logs.
@@ -93,6 +102,9 @@ REPO="$(cd "$HERE/.." && pwd)"
 BR_VERSION="2026.08.2"
 BR_SHA256="bc9497c8e3a734c277e541e2f7fcf9a6275dc92f75bd2f753b05981c54be8705"
 DOCKER_IMAGE="debian:trixie-slim"
+# The container's name: build_guard.sh refuses while one named thimsy-*build* runs,
+# so a container that outlives this script still keeps other builds away.
+CONTAINER="thimsy-linux-build"
 PLATFORM="linux/amd64"
 PY="${THIMSY_PYTHON:-python3}"
 WORK="${THIMSY_WORK:-$REPO/work/linux}"
@@ -290,8 +302,28 @@ OUT_NAME="output-$TARGET"
 if [ "$fetch" = 1 ]; then
   OUT_NAME="output-$TARGET-fetch"
   MAKE_TARGETS="source"
-elif [ -z "$MAKE_TARGETS" ]; then
-  if [ "$KIND" = tier ]; then MAKE_TARGETS="all sdk"; else MAKE_TARGETS="all"; fi
+else
+  goals=""
+  for w in $MAKE_TARGETS; do
+    case "$w" in -* | *=*) ;; *) goals="$goals $w" ;; esac
+  done
+  if [ -z "$goals" ]; then
+    if [ "$KIND" = tier ]; then goals="all sdk"; else goals="all"; fi
+    MAKE_TARGETS="${MAKE_TARGETS:+$MAKE_TARGETS }$goals"
+  fi
+fi
+# Cards are put together from the tier's images, and by "card" from the hardware
+# pack's: a build that failed or stopped leaves older or half-made ones there,
+# and no stamp.
+case "$KIND  $MAKE_TARGETS " in
+  "hw "*" all "* | "hw "*" target-post-image "*)
+    [ "$publish" = 1 ] || [ -n "$tsha" ] ||
+      check "$SDK_FROM has no finished build ($stamp): the cards would carry an older root; run linux/build.sh $SDK_FROM first" ;;
+esac
+if [ -n "$DEVICES" ]; then
+  csha="$(sed -n "s/^sha=//p" "$BUILD_DIR/$OUT_NAME/images/$STAMP_NAME" 2>/dev/null | head -n 1)"
+  [ "$csha" = "$SHA" ] ||
+    check "card: $TARGET's last finished build is from ${csha:-no commit}, HEAD is $SHA: run linux/build.sh $TARGET first"
 fi
 [ "$publish" = 0 ] || MAKE_TARGETS="$MAKE_TARGETS legal-info"
 
@@ -328,6 +360,14 @@ IMAGES="$WORK/images/$TARGET"
 [ "$publish" = 0 ] || step clean "rm -rf images/$TARGET and /build/output-$TARGET (--publish implies --clean)"
 [ "$publish" = 0 ] || run rm -rf "$IMAGES"
 run mkdir -p "$SRC" "$IMAGES" "$BUILD_DIR"
+# The container builds from a copy of linux/ (file times kept: Buildroot compares
+# them), so a checkout or an edit during the hours it runs reaches no image.
+TREE="$BUILD_DIR/thimsy-tree"
+run rm -rf "$TREE"
+run cp -a "$HERE" "$TREE"
+# What the tarballs below are made of, for tools/tree_changes.py.
+ARCHIVES="$BUILD_DIR/thimsy-archives-$TARGET"
+[ "$dry" = 1 ] || : >"$ARCHIVES"
 
 # -- Buildroot itself, checked against its pinned hash. -----------------------
 BR_TAR="$DL/buildroot-$BR_VERSION.tar.xz"
@@ -357,6 +397,7 @@ archive() {
   git -C "$REPO" cat-file -e "HEAD:$3" 2>/dev/null || die 1 "$3/ is not in HEAD"
   git -C "$REPO" archive --format=tar.gz --prefix="$2-$SHA/" \
     -o "$SRC/$2-$SHA.tar.gz" "HEAD:$3"
+  printf '%s=%s\n' "$2" "$3" >>"$ARCHIVES"
   [ "$1" = - ] || hashfile "$1" "$2-$SHA.tar.gz"
 }
 if [ -n "$DEVICES" ]; then
@@ -490,6 +531,7 @@ if [ "$dry" = 0 ]; then
   tar -C "$assets" --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner \
     -cf - "nano-assets-$SHA" | gzip -9n >"$SRC/nano-assets-$SHA.tar.gz"
   rm -rf "$assets"
+  printf 'nano-assets=sha256:%s\n' "$(sha256 "$SRC/nano-assets-$SHA.tar.gz")" >>"$ARCHIVES"
   hashfile thimsy-data "nano-assets-$SHA.tar.gz"
 fi
 # The pack-in games (FEATURE-GAPS E-25, CU-W40-D9b-1), package thimsy-packins:
@@ -518,6 +560,7 @@ if [ "$dry" = 0 ]; then
   tar -C "$packins" --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner \
     -cf - "pack-ins-$SHA" | gzip -9n >"$SRC/pack-ins-$SHA.tar.gz"
   rm -rf "$packins"
+  printf 'pack-ins=sha256:%s\n' "$(sha256 "$SRC/pack-ins-$SHA.tar.gz")" >>"$ARCHIVES"
   hashfile thimsy-packins "pack-ins-$SHA.tar.gz"
 fi
 if [ "$publish" = 1 ]; then
@@ -553,6 +596,27 @@ if [ "$dry" = 0 ]; then
     die 1 "the build-time defconfig of $TARGET could not be written (tools/defconfig.py --build)"
 fi
 
+# -- What this output tree must build again (tools/tree_changes.py). ----------
+STATE_NAME="thimsy-tree-$TARGET.json"
+REBUILD=""
+if [ -z "$DEVICES" ] && [ "$fetch" = 0 ]; then
+  step changes "tools/tree_changes.py: the packages whose patches, recipe or files of ours changed since the last build in $OUT_NAME, cleaned with what depends on them"
+  if [ "$dry" = 0 ]; then
+    if [ "$clean" = 0 ] && [ -f "$BUILD_DIR/$OUT_NAME/.config" ] && [ ! -f "$BUILD_DIR/$OUT_NAME/thimsy-tree.json" ]; then
+      say "warning: $OUT_NAME has no thimsy-tree.json: whatever changed since it was built is not built again; --clean starts over"
+    fi
+    REBUILD="$("$PY" "$TREE/tools/tree_changes.py" --repo "$REPO" --commit "$SHA" --archives "$ARCHIVES" \
+      --old "$BUILD_DIR/$OUT_NAME/thimsy-tree.json" --out "$BUILD_DIR/$STATE_NAME")" ||
+      die 1 "what changed since the last build could not be worked out (tools/tree_changes.py)"
+    REBUILD="$(printf '%s' "$REBUILD" | tr '\n' ' ')"
+    [ "$clean" = 0 ] || REBUILD=""
+    [ -z "$REBUILD" ] || say "changed since the last build in $OUT_NAME: $REBUILD"
+  fi
+fi
+# The tarballs hold HEAD, but are named by the commit read at the start.
+[ "$dry" = 1 ] || [ "$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)" = "$SHA" ] ||
+  die 1 "HEAD moved away from $SHA while the sources were packed: run it again"
+
 # -- Buildroot in Docker. -----------------------------------------------------
 envtxt=""
 [ -z "$DEVICES" ] || envtxt=" THIMSY_DEVICES=\"$DEVICES\""
@@ -565,15 +629,18 @@ else
   step docker "$DOCKER_IMAGE ($PLATFORM): make O=/build/$OUT_NAME ${TARGET}_defconfig, tools/defconfig.py --verify-config, then make $MAKE_TARGETS (log: images/$TARGET/$LOG_NAME; environment THIMSY_BUILD_TARGET=$TARGET$envtxt)"
 fi
 [ "$dry" = 0 ] || exit 0
-docker run --rm --platform "$PLATFORM" \
-  -v "$BUILD_DIR":/build -v "$DL":/dl -v "$IMAGES":/images -v "$HERE":/thimsy:ro \
+# --init: a stop signal (Ctrl-C, docker stop) ends the build. Without it the shell is
+# process 1, which ignores them, and the build goes on alone after the lock is gone.
+docker rm "$CONTAINER" >/dev/null 2>&1 || true # a stopped one left behind; never a running one
+docker run --rm --init --name "$CONTAINER" --platform "$PLATFORM" \
+  -v "$BUILD_DIR":/build -v "$DL":/dl -v "$IMAGES":/images -v "$TREE":/thimsy:ro \
   -e BR_VERSION="$BR_VERSION" -e TARGET="$TARGET" -e KIND="$KIND" -e SDK_FROM="$SDK_FROM" \
   -e SDK_NAME="$SDK_NAME" -e MAKE_TARGETS="$MAKE_TARGETS" -e CLEAN="$clean" \
   -e THIMSY_GIT_SHA="$SHA" -e THIMSY_BUILD_TARGET="$TARGET" -e THIMSY_DEVICES="$DEVICES" \
   -e THIMSY_VERSION="$VERSION" -e THIMSY_DIRTY="$DIRTY" -e PUBLISH="$publish" -e STAMP_NAME="$STAMP_NAME" \
   -e THIMSY_COMMIT="$COMMIT" -e THIMSY_RELEASE="$RELEASE" -e THIMSY_OS_VERSION="$OS_VERSION" \
   -e DEFCONFIG_NAME="$DEFCONFIG_NAME" -e FETCH="$fetch" -e OUT_NAME="$OUT_NAME" -e LOG_NAME="$LOG_NAME" \
-  -e SS_CREDS_H="$SS_CREDS_H" -e SS_HEADER="$SS_HEADER" \
+  -e SS_CREDS_H="$SS_CREDS_H" -e SS_HEADER="$SS_HEADER" -e REBUILD="$REBUILD" -e STATE_NAME="$STATE_NAME" \
   "$DOCKER_IMAGE" sh -euc '
   export DEBIAN_FRONTEND=noninteractive FORCE_UNSAFE_CONFIGURE=1
   apt-get -qq update >/dev/null
@@ -585,6 +652,8 @@ docker run --rm --platform "$PLATFORM" \
   B="/build/buildroot-$BR_VERSION"
   # hexdump, which makes C of the prebuilt boot ROMs (libretro-sameboy.mk).
   apt-get -qq install -y --no-install-recommends bsdextrautils >/dev/null
+  # A public build never runs a Buildroot tree that somebody may have edited.
+  [ "$PUBLISH" = 0 ] || rm -rf "$B"
   if [ ! -d "$B" ]; then
     # Unpacked beside its name first: a cut extraction is never taken for the tree.
     rm -rf /build/.unpack && mkdir /build/.unpack
@@ -620,6 +689,8 @@ docker run --rm --platform "$PLATFORM" \
     sed -i "/^BR2_DOWNLOAD_FORCE_CHECK_HASHES=/d; /^# BR2_DOWNLOAD_FORCE_CHECK_HASHES is not set/d" /tmp/defconfig
     echo "# BR2_DOWNLOAD_FORCE_CHECK_HASHES is not set" >>/tmp/defconfig
   fi
+  rm -f /tmp/old.config
+  [ ! -f "$O/.config" ] || cp "$O/.config" /tmp/old.config
   # make defconfig drops what it cannot use with at most a warning: the warnings
   # are shown, and every value the defconfig sets must be in the .config (BUILD-7).
   make -C "$B" O="$O" BR2_EXTERNAL=/thimsy BR2_DEFCONFIG=/tmp/defconfig defconfig >/tmp/defconfig.log 2>&1 ||
@@ -652,6 +723,41 @@ docker run --rm --platform "$PLATFORM" \
   # The stamp says which commit the images are from; it goes first, so a failed
   # build leaves none (build.sh reads a tier stamp before a hardware pack).
   [ -n "${THIMSY_DEVICES:-}" ] || rm -f "$O/images/$STAMP_NAME"
+  if [ -z "${THIMSY_DEVICES:-}" ] && [ -f /tmp/old.config ]; then
+    opts="$(diff /tmp/old.config "$O/.config" | sed -n "s/^[<>] \(# \)\{0,1\}\(BR2_[A-Za-z0-9_]*\).*/\2/p" | sort -u | tr "\n" " ")"
+    [ -z "$opts" ] || echo "build.sh: warning: options changed since the last run in $O; a package built with the old ones is kept (--clean, or make target <package>-dirclean): $opts" >&2
+  fi
+  if [ -n "$REBUILD" ]; then
+    # Each package has its own copy of the files of those it depends on
+    # (BR2_PER_PACKAGE_DIRECTORIES), and the image is put together from all the
+    # copies: one left in a dependent would bring the old file back.
+    : >/tmp/again
+    for p in $REBUILD; do
+      for q in "$p" "host-$p"; do
+        [ ! -d "$O/per-package/$q" ] || echo "$q" >>/tmp/again
+      done
+    done
+    if [ -s /tmp/again ]; then
+      make -s -C "$B" O="$O" THIMSY_GIT_SHA="$THIMSY_GIT_SHA" THIMSY_SRC_DIR=/dl/thimsy-src \
+        $(sed "s/\$/-show-recursive-rdepends/" /tmp/again) >/tmp/rdepends
+      set --
+      for p in $(cat /tmp/again /tmp/rdepends | tr -s " " "\n" | sort -u); do
+        case "$p" in rootfs-*) continue ;; esac
+        [ ! -d "$O/per-package/$p" ] || set -- "$@" "$p"
+      done
+      echo "build.sh: building again: $*" >&2
+      make -s -C "$B" O="$O" THIMSY_GIT_SHA="$THIMSY_GIT_SHA" THIMSY_SRC_DIR=/dl/thimsy-src \
+        $(printf "%s-dirclean " "$@") >/dev/null
+      for p in "$@"; do rm -rf "$O/per-package/$p"; done
+    fi
+  fi
+  [ -n "${THIMSY_DEVICES:-}" ] || cp "/build/$STATE_NAME" "$O/thimsy-tree.json"
+  # "all" builds the images; only then do they match the tree, and get a stamp.
+  full=0
+  case " $MAKE_TARGETS " in *" all "*) full=1 ;; esac
+  # target/ is put together from the package directories at the end of "all" and never
+  # emptied: a file no overlay or package has any more would stay in the image.
+  if [ "$full" = 1 ] && [ -d "$O/per-package" ]; then rm -rf "$O/target"; fi
   # Nano configured with other credentials than this run has (OA-59): its
   # configure hook runs only once per build tree, so its stamps go, as
   # thimsy-nano-reconfigure would remove them, and it is configured and built
@@ -670,7 +776,7 @@ docker run --rm --platform "$PLATFORM" \
   make -C "$B" O="$O" THIMSY_GIT_SHA="$THIMSY_GIT_SHA" THIMSY_SRC_DIR=/dl/thimsy-src \
     ${SS_CREDS_H:+THIMSY_NANO_SS_CREDS_H="$SS_CREDS_H"} \
     $MAKE_TARGETS >"/images/$LOG_NAME" 2>&1 || { tail -40 "/images/$LOG_NAME" >&2; exit 1; }
-  if [ -z "${THIMSY_DEVICES:-}" ]; then
+  if [ "$full" = 1 ]; then
     mkdir -p "$O/images"
     printf "sha=%s\nversion=%s\ntarget=%s\npublish=%s\ndirty=%s\n" "$THIMSY_GIT_SHA" \
       "$THIMSY_VERSION" "$TARGET" "$PUBLISH" "$THIMSY_DIRTY" >"$O/images/$STAMP_NAME"
