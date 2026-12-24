@@ -143,6 +143,15 @@ device tests we need and we can do them later"). New ones are added here as the 
   game; one scrape and one Run Shell Command work.
 - [ ] **A handheld with stick LEDs, once one is set up (R-173).** Solid Colour, asleep, charger pulled and put back within 20 s:
   the LEDs stay dark. LEDs Off then On, and sleep then wake: the colour comes at once.
+- [ ] **Two rows on one button (R-204).** Set Save State to B, switch ABXY Swap on, then set Load State to B: Save State shows L1 and Button
+  Map shows Right (A). In Japanese, open the Button Map over a SNES game: the D-pad has its Japanese name in both columns.
+- [ ] **A share at the wrong kind of server (R-205).** In a language other than English, point an FTP share at a web server's port: the
+  Status hint is in that language. Linux: the Button Map over an N64 game with a pad Mupen64Plus has no profile for says "Not mapped in
+  Mupen64Plus" and names no place to map it in.
+- [ ] **A broken install.json (R-203).** Linux: put a folder named `install.json` in `/storage/thimsy` and restart: the menu comes up as
+  usual, and `boot.log` says "sealed with warnings".
+- [ ] **A copy cancelled near its end (nano-144 260fb5ae0, build after test 58).** Android: copy a file of 1 to 3 MB from the device to a PC
+  and cancel: the PC says it was cancelled, and the next copy works.
 - [ ] **Cards and drives on Linux (R-197).** Use spare cards with nothing on them that matters.
   - A card that held Thimsy, with another system's image written over it: no old partition shows up, and the card's files are intact.
   - A Ventoy stick: one drive.
