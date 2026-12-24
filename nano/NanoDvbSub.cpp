@@ -276,8 +276,8 @@ private:
         BitReader seg(bs.here(), size);
         bs.skipBytes(size);
         if (mPageIds[0] >= 0 && page != mPageIds[0]) {
-            // Another language, unless it is the page this one shares: objects and colours. The page itself is
-            // never there; one that comes belongs to a language whose own page it is.
+            // Another language, unless it is the page they share: objects and colours. parsePmt sees to it that
+            // this is no language's own. Which regions show, and where, is never said there.
             if (page != mPageIds[1] || type == ST_PAGE_COMPOSITION) return true;
         }
 
@@ -858,6 +858,13 @@ bool parsePmt(const std::vector<uint8_t>& s, Program& prog) {
                 if (found.size() == 1) {      // all there is in the stream, whatever number its pages have
                     found[0].pages[0] = found[0].pages[1] = -1;
                     if (found[0].lang.empty()) found[0].lang = lang;
+                }
+                // A page that is another language's own is not a shared one: its regions and objects have the
+                // same numbers, and would be drawn over this language's.
+                for (NanoDvbSub::Track& t : found) {
+                    if (std::any_of(found.begin(), found.end(),
+                                    [&](const NanoDvbSub::Track& f) { return f.pages[0] == t.pages[1]; }))
+                        t.pages[1] = t.pages[0];
                 }
                 const bool listed = std::any_of(prog.subs.begin(), prog.subs.end(),
                                                 [&](const NanoDvbSub::Track& t) { return t.pid == pid; });

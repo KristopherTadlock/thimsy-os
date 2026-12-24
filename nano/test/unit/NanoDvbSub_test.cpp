@@ -523,25 +523,64 @@ TEST(NanoDvbSub, EachStreamIsATrackAndShowsItsOwn) {
     EXPECT_EQ(sub.regions()[0].x, 2);
 }
 
-// German says it shares English's page. Objects and colours there are its own too, English's page is not.
-TEST(NanoDvbSub, ASharedPageDoesNotBringTheOtherLanguage) {
+// German says it shares English's own page, where the same numbers are used for other pictures. Whether English's
+// region has the version of German's or another, German shows its own size, pixels and colours.
+TEST(NanoDvbSub, AnotherLanguagesOwnPageIsNotShared) {
+    for (const int version : {1, 2}) {
+        Ts ts;
+        ts.program({{0x02, kVideoPid, {}}, {0x06, kSubPid, subtitling({{"eng", 1, 1}, {"deu", 2, 1}})}});
+        ts.video(kBroadcast);
+        Bytes s = pageOf(1, {{0, 2, 0}}, 60, true, 2);
+        append(s, regionOf(0, 1, 8, 4, {{0, 0, 0}}, 2));
+        append(s, coloursOf(1, {{1, 16, 128, 128, 0}, {2, 235, 128, 128, 0}}, 2));
+        append(s, objectOf(0, {0x11, 0x20, 0x00, 0xf0}, 2));              // colour 2
+        append(s, pageOf(1, {{0, 1, 0}}, 60, true, 1));
+        append(s, regionOf(0, version, 16, 4, {{0, 0, 0}}, 1));
+        append(s, coloursOf(2, {{1, 126, 128, 128, 0}, {2, 126, 128, 128, 0}}, 1));
+        append(s, objectOf(0, {0x11, 0x12, 0x00, 0xf0}, 1));              // colours 1, 2
+        ts.subtitle(kBroadcast + kSecond, s);
+        EXPECT_EQ(tracksOf(ts), "259 eng 1/1, 259 deu 2/2");
+        const Recording rec(ts.out);
+        const std::vector<NanoDvbSub::Track> tracks = NanoDvbSub::probe(rec.path());
+        ASSERT_EQ(tracks.size(), 2u);
+        NanoDvbSub sub;
+        ASSERT_TRUE(sub.open(rec.path(), tracks[1]));
+        ASSERT_EQ(sub.regions().size(), 1u);
+        const NanoDvbSub::Region& r = sub.regions()[0];
+        EXPECT_EQ(r.x, 2);
+        EXPECT_EQ(r.w, 8);
+        EXPECT_EQ(pixel(r, 0, 0), (Pixel{255, 255, 255, 255}));
+        EXPECT_EQ(pixel(r, 1, 0), (Pixel{0, 0, 0, 255}));
+    }
+}
+
+// Colours and objects on a page that is no language's own are there for each of them.
+TEST(NanoDvbSub, ASharedPageBringsColoursAndObjects) {
     Ts ts;
-    ts.program({{0x02, kVideoPid, {}}, {0x06, kSubPid, subtitling({{"eng", 1, 1}, {"deu", 2, 1}})}});
+    ts.program({{0x02, kVideoPid, {}}, {0x06, kSubPid, subtitling({{"eng", 1, 3}, {"deu", 2, 3}})}});
     ts.video(kBroadcast);
-    Bytes s = pageOf(1, {{5, 2, 0}}, 60, true, 2);
-    append(s, regionOf(5, 1, 8, 4, {}, 2));
-    append(s, coloursOf(1, {{1, 235, 128, 128, 0}}, 1));
-    append(s, pageOf(1, {{0, 1, 0}}, 60, true, 1));
-    append(s, regionOf(0, 1, 8, 4, {}, 1));
+    Bytes s;
+    for (const int page : {1, 2}) {
+        append(s, pageOf(1, {{0, page, 0}}, 60, true, page));
+        append(s, regionOf(0, 1, 8, 4, {{7, 0, 0}}, page));
+    }
+    append(s, coloursOf(1, {{1, 16, 128, 128, 0}, {2, 235, 128, 128, 0}}, 3));
+    append(s, objectOf(7, {0x11, 0x20, 0x00, 0xf0}, 3));                  // colour 2
+    append(s, pageOf(2, {{0, 9, 0}}, 60, true, 3));                       // does not belong there
     ts.subtitle(kBroadcast + kSecond, s);
+    EXPECT_EQ(tracksOf(ts), "259 eng 1/3, 259 deu 2/3");
     const Recording rec(ts.out);
     const std::vector<NanoDvbSub::Track> tracks = NanoDvbSub::probe(rec.path());
     ASSERT_EQ(tracks.size(), 2u);
-    NanoDvbSub sub;
-    ASSERT_TRUE(sub.open(rec.path(), tracks[1]));
-    ASSERT_EQ(sub.regions().size(), 1u);
-    EXPECT_EQ(sub.regions()[0].x, 2);
-    EXPECT_EQ(pixel(sub.regions()[0], 0, 0), (Pixel{255, 255, 255, 255}));   // red without the shared colours
+    for (const int page : {1, 2}) {
+        NanoDvbSub sub;
+        ASSERT_TRUE(sub.open(rec.path(), tracks[(size_t)page - 1]));
+        ASSERT_EQ(sub.regions().size(), 1u);
+        const NanoDvbSub::Region& r = sub.regions()[0];
+        EXPECT_EQ(r.x, page);
+        EXPECT_EQ(pixel(r, 0, 0), (Pixel{255, 255, 255, 255}));
+        EXPECT_EQ(pixel(r, 1, 0), (Pixel{0, 0, 0, 255}));
+    }
 }
 
 TEST(NanoDvbSub, ADescriptorMayBeOdd) {
