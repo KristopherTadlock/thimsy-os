@@ -1055,3 +1055,22 @@ TEST(EmuSync, DeletedOnTheCardAndPointedAtThisCardIsKept) {
     ASSERT_NE(synced, now);
     EXPECT_EQ(Act::ToCard, Deleted(synced).look(150, now));
 }
+
+// RetroArch's profiles deleted on the card and their refill cut off: a file not sent back yet has a blank
+// record. It is kept in the saved base (its key says it is the player's) and counts as never synced.
+TEST(EmuSync, AFileStillToBeFilledAgainIsKnownButNeverSynced) {
+    const std::string key = emusync::baseKey("1234-ABCD", "retroarch", "autoconfig/android/My Pad.cfg");
+    emusync::Base base;
+    base[key] = emusync::State{};
+    base = emusync::baseLoad(emusync::baseSave(base));
+    ASSERT_EQ(1u, base.count(key));
+    const emusync::State s = base[key];
+    auto look = [&s](int64_t app, int64_t card, bool preferApp) {
+        return emusync::decide(emusync::recordCounts(s, card), s.app, s.card, app, card, preferApp);
+    };
+    EXPECT_EQ(Act::ToCard, look(100, -1, false));   // sent back by the next sync
+    EXPECT_EQ(Act::ToApp, look(100, 200, false));   // put back on the card meanwhile: the card's wins
+    EXPECT_EQ(Act::ToCard, look(100, 200, true));   // but not with Keep This Device's
+    EXPECT_EQ(Act::None, look(-1, -1, false));      // gone from both
+    EXPECT_TRUE(emusync::recordCounts({100, 200, 0}, -1));   // an earlier build's record without a hash does count
+}

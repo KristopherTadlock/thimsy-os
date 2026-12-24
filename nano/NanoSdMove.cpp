@@ -2966,16 +2966,21 @@ int NanoMenu::emuSettingsSync(const std::string& card, const std::string& onlyPk
         // side's are what is left, taken as on a card never synced.
         const bool emptied = (baseApp > 0 && nowApp == 0) || (baseCard > 0 && nowCard == 0);
         const bool reset = remade[appRoot] || emptied;
-        // Their records go first, and at once: a sync that ends half way (a game started, no power, the card
+        // Their records are blanked first, and at once: a sync that ends half way (a game started, no power, the card
         // full) would leave a side with some files back, and by the old records the others would be ones
         // deleted there. So too a folder inside it that is gone from the card: a file kept and sent back makes
         // the folder again. Only for what is gone for sure: a card pulled out or unreadable is as recorded.
+        // Blank, not erased (recordCounts): of the profiles RetroArch got from the card in one go, only their
+        // key still says they are the player's (unpackedTogether leaves them out above).
         std::vector<std::string> forget;
-        for (const auto& f : files)
-            if ((emptied || f.noCardDir) && base.count(f.key) && (f.sa >= 0 || missing(f.a)) && (f.sc >= 0 || missing(f.c)))
+        for (const auto& f : files) {
+            const auto b = base.find(f.key);
+            if ((emptied || f.noCardDir) && b != base.end() && b->second != emusync::State{} &&
+                (f.sa >= 0 || missing(f.a)) && (f.sc >= 0 || missing(f.c)))
                 forget.push_back(f.key);
+        }
         if (!forget.empty() && cardThere()) {
-            for (const auto& k : forget) base.erase(k);
+            for (const auto& k : forget) base[k] = emusync::State{};
             saveBase();
         }
         for (const auto& f : files) {

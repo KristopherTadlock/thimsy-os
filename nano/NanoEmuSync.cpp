@@ -386,6 +386,7 @@ void cardRefused(Base* b, const std::string& key, bool haveBase) {
 }
 
 bool recordCounts(const State& s, int64_t card) {
+    if (s == State{}) return false;
     return card >= 0 || s.card >= 0 || s.hash == 0;
 }
 

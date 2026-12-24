@@ -1796,7 +1796,8 @@ class EmuSyncLocalKeys(util.TestCase):
         """Deleted on the card: the emulator's copy is read before decide, so one only written again is deleted
         and one with other contents goes back (NanoEmuSync_test), and either only when the card's is gone for
         sure. A side emptied whole, or a folder gone from the card, loses its records before the first file is
-        filled again: a sync cut off there would else have the rest deleted by the next one."""
+        filled again: a sync cut off there would else have the rest deleted by the next one. They are blanked, not
+        erased: for RetroArch's profiles the key alone says which are the player's."""
         move, = nano_sources(["NanoSdMove.cpp"], util.thimsy_patch(text=True))
         loop = move[move.index("struct File {"):move.index("// An app folder made again counts as this card's")]
         look = loop.index("emusync::appContents(&b->second, f.sa, emusync::dropLocalKeys(it.pkg, rel, ta));")
@@ -1808,7 +1809,8 @@ class EmuSyncLocalKeys(util.TestCase):
         self.assertLess(gate, loop.index("switch (act) {"))
         self.assertIn("st.hash = emusync::hash(emusync::dropLocalKeys(it.pkg, rel, cardText));", loop)
         forget = loop.index("if (!forget.empty() && cardThere()) {")
-        self.assertLess(forget, loop.index("saveBase();", forget))
+        blank = loop.index("base[k] = emusync::State{};", forget)
+        self.assertLess(blank, loop.index("saveBase();", forget))
         self.assertLess(loop.index("saveBase();", forget), loop.index("bool haveBase = "))
 
 

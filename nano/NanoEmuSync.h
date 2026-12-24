@@ -142,7 +142,8 @@ void appContents(State* s, int64_t app, const std::string& text);
 // a mended file is an edit on the card. Without a record that counts (haveBase) none is left.
 void cardRefused(Base* b, const std::string& key, bool haveBase);
 // Whether a file's record counts with the card's copy as it is now (card: its state). Not when the refused
-// copy was deleted: the app's then goes to the card, rather than being deleted too.
+// copy was deleted: the app's then goes to the card, rather than being deleted too. Nor a blank one (State{}):
+// a file still to be filled again on a side that was found empty, as never synced, but known to be the user's.
 bool recordCounts(const State& s, int64_t card);
 
 // A card volume id as Android names it (XXXX-XXXX, 32 hex digits, or a UUID's 8-4-4-4-12 as the
