@@ -1267,6 +1267,16 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<emudefs::
         if (url.empty()) return fail(error, def->id + ": " + why);
         vars["url"] = url;
         plan->url = url;
+        // A page goes to an entry that takes one: a user's browser may have an "app" entry for its own
+        // start, or another first, and would open without the page.
+        if (!usesPlaceholder(*entry, "{url}")) {
+            for (const emudefs::LinuxLaunch& e : def->launch) {
+                if (usesPlaceholder(e, "{url}")) {
+                    entry = &e;
+                    break;
+                }
+            }
+        }
     }
     const std::string& rom = request.rom;
     if (!rom.empty()) {
