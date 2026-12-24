@@ -112,8 +112,9 @@ void Holder::publishLocked() {
     platform_->publish(value);
 }
 
-// gammaosSaveMonitorModesLocked
-void Holder::saveLocked() { platform_->writeStore(store_.format()); }
+// gammaosSaveMonitorModesLocked. False: not written. Nano reads the store again after every game, so a
+// verb that changes a stored mode must not say it did then.
+bool Holder::saveLocked() { return platform_->writeStore(store_.format()); }
 
 // gammaosMonitorConnectedLocked, after the listener's removal of the monitor before.
 void Holder::connected(const Monitor& monitor) {
@@ -350,9 +351,14 @@ std::string Holder::keepLocked() {
     const Mode kept = trial_.mode;
     const std::string key = monitor_.key;
     if (!key.empty()) {
+        const monpolicy::Store before = store_;
         store_.modes[key] = kept;
         store_.applying.erase(key);
-        saveLocked();
+        if (!saveLocked()) {
+            store_ = before;
+            endTrialLocked("it could not be saved");
+            return "error: " + monpolicy::text(kept) + " could not be saved; back at " + prop_;
+        }
     } else {
         sessionModes_[monitor_.uniqueId] = kept;
     }
@@ -376,9 +382,13 @@ std::string Holder::autoLocked() {
     endTrialLocked("auto");
     if (!connected_) return "error: no monitor";
     if (!monitor_.key.empty()) {
+        const monpolicy::Store before = store_;
         const bool hadMode = store_.modes.erase(monitor_.key) > 0;
         const bool hadMarker = store_.applying.erase(monitor_.key) > 0;
-        if (hadMode || hadMarker) saveLocked();
+        if ((hadMode || hadMarker) && !saveLocked() && hadMode) {
+            store_ = before;
+            return "error: the change could not be saved; still at " + prop_;
+        }
     }
     sessionModes_.erase(monitor_.uniqueId);
     applyChoiceLocked();
@@ -389,10 +399,14 @@ std::string Holder::autoLocked() {
 // gammaosForgetMonitorModes
 std::string Holder::forgetLocked() {
     endTrialLocked("forget");
+    const monpolicy::Store before = store_;
     const size_t n = store_.modes.size();
     store_.modes.clear();
     store_.applying.clear();
-    saveLocked();
+    if (!saveLocked() && n > 0) {
+        store_ = before;
+        return "error: the change could not be saved";
+    }
     sessionModes_.clear();
     if (connected_) {
         applyChoiceLocked();

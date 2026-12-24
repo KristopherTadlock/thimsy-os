@@ -182,12 +182,11 @@ class Output::HolderPlatform : public android::monhold::Platform {
         std::string text;
         return env_->readFile(kStoreFile, &text) ? text : std::string();
     }
-    void writeStore(const std::string& text) override {
-        if (text.empty()) {
-            env_->removeFile(kStoreFile);
-        } else {
-            env_->writeFile(kStoreFile, text);
-        }
+    bool writeStore(const std::string& text) override {
+        if (!text.empty()) return env_->writeFile(kStoreFile, text);
+        env_->removeFile(kStoreFile);
+        std::string left;
+        return !env_->readFile(kStoreFile, &left);
     }
     void publish(const std::string& value) override { env_->setProp(kMonitorModeProp, value); }
     void apply() override { applyAsked = true; }
@@ -403,11 +402,7 @@ void Output::saveSessionLocked() {
 }
 
 Output& output() {
-    static Output* o = [] {
-        Output* made = new Output(Env::real());   // never deleted: the exit path and threads use it
-        std::atexit([] { output().cleanExit(); });
-        return made;
-    }();
+    static Output* o = new Output(Env::real());   // never deleted: the exit path and threads use it
     return *o;
 }
 

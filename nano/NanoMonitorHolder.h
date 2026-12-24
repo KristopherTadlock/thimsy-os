@@ -23,6 +23,8 @@
 // gammaosSettleApplyingLocked) and sys.gammaos.display.monitor_mode (gammaosPublishMonitorModeLocked),
 // on the rules of NanoMonitorPolicy.h. Its answers are the command's, line for line, so Nano's
 // Output Resolution (NanoMenuMonitorMode.cpp, NanoMonitorMode.h) reads them as it reads Android's.
+// One answer is this file's own: keep, auto and forget say "error" when the store cannot be written
+// (a full card), where system_server, which outlives a game, goes on with what it has in memory.
 //
 // The firmware's framework keeps doing all of this itself; the firmware compiles this file and never
 // makes a Holder. Linux makes one in the home Nano (platform/linux/MonitorModes.cpp), which sets the
@@ -68,7 +70,8 @@ class Platform {
     virtual ~Platform() = default;
     virtual int64_t nowMs() = 0;                       // a monotonic clock
     virtual std::string readStore() = 0;               // the stored modes' text, "" for none
-    virtual void writeStore(const std::string& text) = 0;   // on disk once it returns (atomic)
+    // On disk once it returns true (atomic); false: not written, the text before still stands.
+    virtual bool writeStore(const std::string& text) = 0;
     // sys.gammaos.display.monitor_mode's new value ("WxH@HZ;why", "" with no monitor).
     virtual void publish(const std::string& value) = 0;
     // The mode the monitor is held at changed (heldIndex): set it. Asynchronous; the platform says
@@ -129,7 +132,7 @@ class Holder {
     void markApplyingLocked();
     void updateApplyingLocked();
     void heldChangedLocked();
-    void saveLocked();
+    bool saveLocked();
     void removedLocked();
     void endTrialLocked(const std::string& why);
     std::string listLocked();

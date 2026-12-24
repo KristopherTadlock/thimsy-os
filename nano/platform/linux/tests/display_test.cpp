@@ -831,6 +831,31 @@ TEST_F(DisplayTest, AMoveWaitsForTheWake) {
     EXPECT_EQ(propOr("sys.thimsy.display.shown"), "HDMI-A-1");
 }
 
+// Asleep, the handheld goes from the desk's dock to the TV's: the same connector's name is back before a
+// frame runs. The monitor is lit again, so its own mode is picked, and only this once.
+TEST_F(DisplayTest, AMonitorSwappedWhileAsleepIsLitAgain) {
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    std::unique_ptr<nanoplat::Display> d = make();
+    d->startScanout(-1, false, nullptr);
+    rec.calls.clear();
+    property_set("sys.thimsy.power.state", "sleeping");
+    property_set("sys.thimsy.display.output", "panel");
+    property_set("sys.thimsy.display.output", "HDMI-A-1");
+    EXPECT_FALSE(followRoute());
+    EXPECT_EQ(rec.joined(), "");
+    property_set("sys.thimsy.power.state", "awake");
+    EXPECT_TRUE(routePending());
+    EXPECT_TRUE(followRoute());
+    EXPECT_EQ(rec.joined(), "finish flips matrix stop takeBack onOutput rot=0");
+    EXPECT_EQ(propOr("sys.thimsy.display.shown"), "HDMI-A-1");
+    // A sleep with the monitor left alone blanks nothing.
+    rec.calls.clear();
+    property_set("sys.thimsy.power.state", "sleeping");
+    property_set("sys.thimsy.power.state", "awake");
+    EXPECT_FALSE(followRoute());
+    EXPECT_EQ(rec.joined(), "");
+}
+
 TEST_F(DisplayTest, ADockDuringAGameIsLitAtTheTakeBack) {
     std::unique_ptr<nanoplat::Display> d = make();
     d->startScanout(-1, false, nullptr);

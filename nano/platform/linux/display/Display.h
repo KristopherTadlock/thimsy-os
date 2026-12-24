@@ -185,7 +185,8 @@ std::unique_ptr<nanoplat::Display> create(std::unique_ptr<Kms> kms, const Option
 // (sys.thimsy.display.output) since this display last lit one, or the one it names came or went
 // (sys.thimsy.display.connected; a named monitor that is not connected is a ghost: the panel), or a
 // named monitor that did not light is due its second try (Options::outputRetryMs), and the home's
-// display is up: gives the display up and takes it back on the output named now, then true, for the
+// display is up (or the same output went and came back while the device slept: perhaps another
+// monitor): gives the display up and takes it back on the output named now, then true, for the
 // caller to take the new size. Nothing while the device sleeps (sys.thimsy.power.state "sleeping": the move waits for
 // the wake), in the overlay process, while a child holds the card (the take-back reads the output
 // itself) or when the display is not up. A key's change only raises a flag and wakes the render loop;
