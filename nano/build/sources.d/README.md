@@ -1,7 +1,7 @@
 # sources.d: sources.txt's fragments
 
-Paths added to `../sources.txt`'s hand sections (`[linux]`, `[host]`, `[scrape]`, `[test-unit]`),
-one file per work package, `<package>.txt`, in `sources.txt`'s format (CU-REG-NANO;
+Paths added to `../sources.txt`'s hand sections (`[linux]`, `[host]`, `[scrape]`, `[rescue]`,
+`[test-unit]`), one file per work package, `<package>.txt`, in `sources.txt`'s format (CU-REG-NANO;
 `docs/linux/IMPLEMENTATION.md`, "Catch-up registries"):
 
     # what these files are
