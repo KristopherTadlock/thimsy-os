@@ -36,13 +36,17 @@
  */
 #include <SDL.h>
 
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <string>
 #include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <unistd.h>
 #include <vector>
 
 #include "yaba_linux_config.h"
@@ -94,8 +98,6 @@ OSD_struct* OSDCoreList[] = {&OSDNnovg, NULL};
 namespace {
 
 std::string g_home;    /* the settings folder */
-std::string g_states;  /* states/<code>, once the game code is known */
-std::string g_code;    /* the disc's item number, sanitised for paths */
 YabaLinuxConfig g_cfg;
 SDL_Window* g_window = nullptr;
 SDL_GLContext g_ctx = nullptr;
@@ -120,6 +122,7 @@ void makeDirs(const std::string& path) {
   }
 }
 
+/* The whole file, or false with errno (ENOENT: there is none). */
 bool readFile(const std::string& path, std::string* out) {
   FILE* f = fopen(path.c_str(), "rb");
   if (!f) return false;
@@ -127,16 +130,21 @@ bool readFile(const std::string& path, std::string* out) {
   size_t n;
   out->clear();
   while ((n = fread(buf, 1, sizeof buf, f)) > 0) out->append(buf, n);
+  const int failed = ferror(f) ? (errno ? errno : EIO) : 0;
   fclose(f);
-  return true;
+  errno = failed;
+  return failed == 0;
 }
 
 bool writeFile(const std::string& path, const std::string& text) {
-  /* Beside, then renamed over: a cut write never leaves half a file. */
+  /* Beside, then renamed over: a cut write never leaves half a file. On the
+   * drive before the rename, or a power cut could leave an empty one, which
+   * would stay (the settings and the keymap are written once). */
   const std::string tmp = path + ".tmp";
   FILE* f = fopen(tmp.c_str(), "wb");
   if (!f) return false;
   bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+  ok = fflush(f) == 0 && fsync(fileno(f)) == 0 && ok;
   ok = fclose(f) == 0 && ok;
   if (ok) ok = rename(tmp.c_str(), path.c_str()) == 0;
   if (!ok) remove(tmp.c_str());
@@ -309,37 +317,86 @@ void setupPads(int players) {
   }
 }
 
-/* The oldest states past the app's limit go, after `saved` was written. */
-void dropOldStates(const std::string& saved) {
-  DIR* d = opendir(g_states.c_str());
-  if (!d) return;
+/* The game's code as a folder name, asked at each save and load as the app
+ * does: a code the core has not read yet must not put every game's states in
+ * one folder. */
+std::string gameCode() {
+  const char* code = Cs2GetCurrentGmaecode();
+  return yabaStateDirName(code ? code : "");
+}
+
+std::string statesDir(const std::string& code) {
+  return joinPath(joinPath(g_home, "states"), code);
+}
+
+std::vector<YabaStateFile> listFiles(const std::string& dir) {
   std::vector<YabaStateFile> files;
+  DIR* d = opendir(dir.c_str());
+  if (!d) return files;
   while (dirent* e = readdir(d)) {
     struct stat st;
-    if (lstat(joinPath(g_states, e->d_name).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
+    if (lstat(joinPath(dir, e->d_name).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
     YabaStateFile f;
     f.name = e->d_name;
     f.mtime = (long long)st.st_mtime;
     files.push_back(f);
   }
   closedir(d);
-  for (const std::string& name : yabaStatesToDrop(files, saved))
-    if (remove(joinPath(g_states, name).c_str()) != 0)
-      fprintf(stderr, "yabasanshiro2: old save state %s not removed\n", name.c_str());
+  return files;
 }
 
+/* The core does not look at what its writes return, so a state cut short by a
+ * full drive counts as saved there. */
+bool driveFull(const std::string& dir) {
+  struct statvfs fs;
+  return statvfs(dir.c_str(), &fs) == 0 &&
+         (unsigned long long)fs.f_bavail * fs.f_frsize < 64 * 1024;
+}
+
+/* A new state, written beside and renamed when it is whole: one that was cut
+ * (a full drive, a close that ran out of time) is never the newest, and the
+ * older ones stay. */
 void saveState() {
-  if (g_states.empty()) return;
-  makeDirs(g_states);
-  char name[512];
-  snprintf(name, sizeof name, "%s/%s_%ld.yss", g_states.c_str(), g_code.c_str(),
-           (long)time(nullptr));
-  int r = YabSaveState(name);
-  fprintf(stderr, "yabasanshiro2: save state %s: %s\n", name, r == 0 ? "ok" : "failed");
-  if (r == 0) dropOldStates(std::string(name).substr(g_states.size() + 1));
+  const std::string code = gameCode();
+  const std::string dir = statesDir(code);
+  makeDirs(dir);
+  const std::string part = joinPath(dir, "saving.part");
+  int r = YabSaveState(part.c_str());
+  const long long stamp = yabaStateStamp(listFiles(dir), code, (long long)time(nullptr));
+  const std::string name = yabaStateName(code, stamp);
+  if (r != 0) {
+    fprintf(stderr, "yabasanshiro2: save state %s: failed\n", name.c_str());
+  } else if (driveFull(dir)) {
+    fprintf(stderr, "yabasanshiro2: save state %s: failed, the drive is full\n", name.c_str());
+    r = -1;
+  } else {
+    /* The order of the states is their files' times (yabaStateStamp). */
+    struct timespec times[2] = {};
+    times[0].tv_sec = times[1].tv_sec = (time_t)stamp;
+    if (utimensat(AT_FDCWD, part.c_str(), times, 0) != 0)
+      fprintf(stderr, "yabasanshiro2: save state %s: its time: %s\n", name.c_str(), strerror(errno));
+    r = rename(part.c_str(), joinPath(dir, name).c_str());
+    fprintf(stderr, "yabasanshiro2: save state %s: %s\n", name.c_str(), r == 0 ? "ok" : strerror(errno));
+  }
+  if (r != 0) {
+    remove(part.c_str());
+    return;
+  }
+  for (const std::string& old : yabaStatesToDrop(listFiles(dir), name))
+    if (remove(joinPath(dir, old).c_str()) != 0)
+      fprintf(stderr, "yabasanshiro2: old save state %s not removed\n", old.c_str());
 }
 
-void loadNewestState();
+/* The newest state, or the newest the core takes: one it refuses (cut by a
+ * power cut) must not keep the player from the one before. */
+void loadNewestState() {
+  const std::string dir = statesDir(gameCode());
+  for (const std::string& name : yabaStatesNewestFirst(listFiles(dir))) {
+    const int r = YabLoadState(joinPath(dir, name).c_str());
+    fprintf(stderr, "yabasanshiro2: load state %s: %s\n", name.c_str(), r == 0 ? "ok" : "failed");
+    if (r == 0) return;
+  }
+}
 
 void exitGame() {
   VDP2ThimsySetFastForward(0, "exit");
@@ -347,8 +404,7 @@ void exitGame() {
   g_quit = true;
 }
 
-void onKey(SDL_Keycode key, bool down) {
-  if (!down) return;
+void onKey(SDL_Keycode key) {
   switch (key) {
     case SDLK_F2: saveState(); break;
     case SDLK_F4: loadNewestState(); break;
@@ -358,35 +414,6 @@ void onKey(SDL_Keycode key, bool down) {
   }
 }
 
-}  // namespace
-
-namespace {
-void loadNewestStateImpl() {
-  if (g_states.empty()) return;
-  DIR* d = opendir(g_states.c_str());
-  if (!d) return;
-  std::string best;
-  time_t best_time = 0;
-  while (dirent* e = readdir(d)) {
-    std::string name = e->d_name;
-    if (name.size() < 4 || name.compare(name.size() - 4, 4, ".yss") != 0) continue;
-    std::string path = joinPath(g_states, name);
-    struct stat st;
-    if (stat(path.c_str(), &st) != 0) continue;
-    if (best.empty() || st.st_mtime > best_time) {
-      best = path;
-      best_time = st.st_mtime;
-    }
-  }
-  closedir(d);
-  if (best.empty()) return;
-  int r = YabLoadState(best.c_str());
-  fprintf(stderr, "yabasanshiro2: load state %s: %s\n", best.c_str(), r == 0 ? "ok" : "failed");
-}
-}  // namespace
-
-namespace {
-void loadNewestState() { loadNewestStateImpl(); }
 }  // namespace
 
 extern "C" void YuiErrorMsg(const char* string) {
@@ -475,14 +502,34 @@ int main(int argc, char** argv) {
   makeDirs(joinPath(g_home, "states"));
   std::string ini = joinPath(g_home, "yabasanshiro2.ini");
   std::string text;
-  if (!readFile(ini, &text)) text.clear();
+  bool replace = true;
+  if (!readFile(ini, &text)) {
+    /* A file that is there keeps the player's settings: the defaults run
+     * this game and are not written over it. */
+    replace = errno == ENOENT;
+    if (!replace) fprintf(stderr, "yabasanshiro2: %s could not be read: %s\n", ini.c_str(), strerror(errno));
+    text.clear();
+  }
   /* Every key in the file at its default, so the owner can edit it in
    * place: a file the BIOS installer made holds bios= alone. */
   const std::string complete = yabaCompleteConfig(text);
-  if (complete != text && !writeFile(ini, complete))
+  if (replace && complete != text && !writeFile(ini, complete))
     fprintf(stderr, "yabasanshiro2: %s could not be written\n", ini.c_str());
   yabaParseConfig(complete, &g_cfg);
   loadKeymap();
+
+  /* The built-in BIOS keeps its saves in a file of its own, so a BIOS file
+   * that is gone ends the start: the built-in one in its place would show the
+   * player none of their saves. */
+  std::string bios_path;
+  if (!g_cfg.bios.empty() && g_cfg.bios != "builtin") {
+    bios_path = joinPath(joinPath(g_home, "bios"), g_cfg.bios);
+    if (access(bios_path.c_str(), R_OK) != 0) {
+      fprintf(stderr, "yabasanshiro2: the BIOS %s, which bios= in %s names: %s\n", bios_path.c_str(),
+              ini.c_str(), strerror(errno));
+      return 1;
+    }
+  }
 
   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
     fprintf(stderr, "yabasanshiro2: SDL_Init: %s\n", SDL_GetError());
@@ -515,9 +562,6 @@ int main(int argc, char** argv) {
   SDL_GL_SetSwapInterval(1);
 
   /* The app's defaults (readPreferences), folded into the init struct. */
-  std::string bios_path;
-  if (!g_cfg.bios.empty() && g_cfg.bios != "builtin")
-    bios_path = joinPath(joinPath(g_home, "bios"), g_cfg.bios);
   std::string bup = joinPath(g_home, bios_path.empty() ? "memory.ram" : "memory_filebios.ram");
   std::string cart = joinPath(g_home, yabaCartFile(g_cfg.cart));
 
@@ -568,22 +612,24 @@ int main(int argc, char** argv) {
   updatePads();
   resizeCore(true);
 
-  const char* code = Cs2GetCurrentGmaecode();
-  g_code = yabaStateDirName(code ? code : "");
-  g_states = joinPath(joinPath(g_home, "states"), g_code);
-
   while (!g_quit) {
     SDL_Event ev;
     bool pads_changed = false;
-    while (SDL_PollEvent(&ev)) {
+    /* Nothing after the exit: a second one (F8, then the stage's SIGTERM)
+     * would save the state again while the time to close runs out. */
+    while (!g_quit && SDL_PollEvent(&ev)) {
       if (ev.type == SDL_QUIT) exitGame();
-      else if (ev.type == SDL_KEYDOWN) onKey(ev.key.keysym.sym, true);
+      else if (ev.type == SDL_KEYDOWN) {
+        /* A held key's repeats are not presses: ten F2s drop every older state. */
+        if (!ev.key.repeat) onKey(ev.key.keysym.sym);
+      }
       else if (ev.type == SDL_JOYDEVICEADDED || ev.type == SDL_JOYDEVICEREMOVED) pads_changed = true;
       else if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_RESIZED) {
         VDP2ThimsySetFastForward(0, "window");
         resizeCore(false);
       }
     }
+    if (g_quit) break;
     if (pads_changed) updatePads();
     for (int p = 0; p < kYabaPlayers; p++) {
       Port& port = g_ports[p];
