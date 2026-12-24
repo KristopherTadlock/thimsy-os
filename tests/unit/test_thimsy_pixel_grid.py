@@ -122,7 +122,7 @@ class HostTests(util.TestCase):
             self.assertOk(proc)
             m = re.search(r"\n(\d+) tests, 0 failed\n$", proc.stdout)
             self.assertIsNotNone(m, proc.stdout[-2000:])
-            self.assertGreaterEqual(int(m.group(1)), 51)
+            self.assertGreaterEqual(int(m.group(1)), 61)
             self.assertNotIn("FAILED", proc.stdout)
             self.assertRegex(proc.stdout, r"fuzz: 300 frames, 0 wrong; .*digest [0-9a-f]{8}\n")
         self.assertEqual(procs[0].stdout, procs[1].stdout)
@@ -144,7 +144,7 @@ class HostTests(util.TestCase):
         proc = self.assertOk(util.run([exe], env={"TMPDIR": work}, timeout=900))
         m = re.search(r"\n(\d+) tests, 0 failed\n$", proc.stdout)
         self.assertIsNotNone(m, proc.stdout[-2000:])
-        self.assertGreaterEqual(int(m.group(1)), 33)
+        self.assertGreaterEqual(int(m.group(1)), 37)
         self.assertNotIn("FAILED", proc.stdout)
 
     def test_grid_replay_builds(self):
@@ -243,7 +243,8 @@ class Wiring(util.TestCase):
 
     def test_border_reader_is_shared_plain_c(self):
         """ThimsyGridBorder is built and tested, and stays what the Linux build can carry byte for byte:
-        C with only the standard headers it needs, no heap, threads, clock or I/O."""
+        C with only the standard headers it needs, no heap, threads, clock or I/O, under the licence of
+        Nano's shared sources there (nano/shade/PixelGrid.h)."""
         bp = audio.added(self.sections[RE + "/Android.bp"])
         self.assertIn('"skia/filters/ThimsyGridBorder.c",\n        "skia/filters/ThimsyPixelGrid.cpp",\n'
                       '        "skia/filters/ThimsySurfaceScaler.cpp",', bp)
@@ -252,6 +253,8 @@ class Wiring(util.TestCase):
                       '        "skia/filters/ThimsyGridBorder_test.cpp"', bp)
         header = arrangement.new_file(self.patch, BORDER[0])
         source = arrangement.new_file(self.patch, BORDER[1])
+        for text in (header, source):
+            self.assertTrue(text.startswith("/* SPDX-License-Identifier: Apache-2.0 OR MIT\n"), text[:100])
         self.assertEqual(re.findall(r"#include (\S+)", header), ["<stddef.h>", "<stdint.h>"])
         self.assertEqual(re.findall(r"#include (\S+)", source), ['"ThimsyGridBorder.h"', "<string.h>"])
         self.assertIn('extern "C" {', header)

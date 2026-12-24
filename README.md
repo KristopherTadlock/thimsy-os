@@ -1125,7 +1125,10 @@ It also changes Nano:
   can: the ring doesn't tell its grid, so it is searched for).
   An on-screen notification drawn into the game's picture (a save-state
   message) may move the grid while it's up; it comes back within a few frames
-  once it closes. A ring isn't moved by one at all. On userdebug builds, as root,
+  once it closes. With a ring it changes nothing, but for one case: an internal
+  resolution above the game's own, drawn at about the screen's size (640 × 480
+  on a 640 × 480 screen), shows its enlarged pixels while the message is up and
+  the game's own again about half a second later. On userdebug builds, as root,
   `sys.gammaos.shader.crop.record=on` records what the detection sees, for
   replay on a PC (`tools/pixel_grid/grid_pull.sh`). Only the game is filtered, with no extra frame copy;
   menus, overlays and touch controls drawn as their own layers, and the
