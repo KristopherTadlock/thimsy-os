@@ -232,22 +232,36 @@ void autoSize(int* width, int* height) {
     }
 }
 
+// The native step's pick at w x h: the offered mode nearest 60 Hz of 49 Hz or more, -1 for none.
+static int nativeStep(const std::vector<Mode>& modes, int w, int h, bool dual, bool uhd) {
+    int best = -1;
+    for (size_t i = 0; i < modes.size(); i++) {
+        const Mode& m = modes[i];
+        if (m.width != w || m.height != h) continue;
+        if (m.hz < 50.0f - kNominalHz) continue;
+        if (!offered(m.width, m.height, m.hz, dual, uhd)) continue;
+        if (best < 0 || nearest(m.hz, 60.0f) < nearest(modes[(size_t)best].hz, 60.0f)) best = (int)i;
+    }
+    return best;
+}
+
 int autoMode(const std::vector<Mode>& modes, int atConnect, bool dual, bool uhd, int nativeWidth,
              int nativeHeight) {
     int w = 0, h = 0;
     if (nativeSize(nativeWidth, nativeHeight, &w, &h)) {
         autoSize(&w, &h);
-        int best = -1;
-        for (size_t i = 0; i < modes.size(); i++) {
-            const Mode& m = modes[i];
-            if (m.width != w || m.height != h) continue;
-            if (m.hz < 50.0f - kNominalHz) continue;
-            if (!offered(m.width, m.height, m.hz, dual, uhd)) continue;
-            if (best < 0 || nearest(m.hz, 60.0f) < nearest(modes[(size_t)best].hz, 60.0f)) best = (int)i;
-        }
+        const int best = nativeStep(modes, w, h, dual, uhd);
         if (best >= 0) return best;
     }
     return autoMode(modes, atConnect, dual, uhd);
+}
+
+int roundedNativeMode(const std::vector<Mode>& modes, bool dual, bool uhd, int nativeWidth, int nativeHeight) {
+    constexpr int kRounding = 8;   // a timing's width is often a multiple of 8 (1368 x 768)
+    int w = 0, h = 0;
+    if (!nativeSize(nativeWidth, nativeHeight, &w, &h)) return -1;
+    if (nativeWidth == w || nativeWidth - w >= kRounding) return -1;
+    return nativeStep(modes, nativeWidth, nativeHeight, dual, uhd);
 }
 
 Choice monitorMode(const std::vector<Mode>& modes, int atConnect, const Mode* trial, const Mode* stored,

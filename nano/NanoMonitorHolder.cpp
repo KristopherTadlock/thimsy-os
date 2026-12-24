@@ -62,12 +62,18 @@ const Mode* Holder::storedLocked() {
     return it == sessionModes_.end() ? nullptr : &it->second;
 }
 
-// gammaosChoiceLocked (LocalDisplayAdapter.gammaosChoice with gammaosMonitorAutoNativeLocked)
+// gammaosChoiceLocked (LocalDisplayAdapter.gammaosChoice with gammaosMonitorAutoNativeLocked), and Auto
+// takes a 1366 x 768 panel's own mode (roundedNativeMode).
 Choice Holder::choiceLocked(const Mode* trial, const Mode* stored) {
     const bool noNative = !monitor_.key.empty() && store_.noNative.count(monitor_.key) > 0;
-    return monpolicy::monitorMode(monitor_.modes, monitor_.atConnect, trial, stored, platform_->dual(),
-                                  platform_->uhd(), noNative ? 0 : monitor_.nativeWidth,
-                                  noNative ? 0 : monitor_.nativeHeight);
+    const int width = noNative ? 0 : monitor_.nativeWidth, height = noNative ? 0 : monitor_.nativeHeight;
+    const bool dual = platform_->dual(), uhd = platform_->uhd();
+    Choice c = monpolicy::monitorMode(monitor_.modes, monitor_.atConnect, trial, stored, dual, uhd, width, height);
+    if (c.why == monpolicy::kWhyAuto) {
+        const int own = monpolicy::roundedNativeMode(monitor_.modes, dual, uhd, width, height);
+        if (own >= 0) c.index = own;
+    }
+    return c;
 }
 
 // gammaosHeldMode
