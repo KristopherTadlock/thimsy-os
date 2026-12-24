@@ -223,7 +223,8 @@ std::string claimRequest(const std::string& run) {
 
 bool readClaimed(const std::string& path, Queue* q) {
     std::string text;
-    if (readFile(path.c_str(), &text, 64 * 1024 * 1024) && parseQueue(text, q)) return true;
+    // About 2 KB a game with every kind of extra media on: 100,000 games fit.
+    if (readFile(path.c_str(), &text, 256 * 1024 * 1024) && parseQueue(text, q)) return true;
     ALOGW("queue: dropped unreadable request %s", path.c_str());
     return false;
 }
