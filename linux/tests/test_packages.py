@@ -1255,6 +1255,32 @@ class ScratchLint(unittest.TestCase):
         self.assertIn("is not the source lock's", errors)
         self.assertIn("but the source lock says", errors)
 
+    def test_a_github_site_asks_for_the_recipes_version(self):
+        # The download is named after _VERSION, so nothing later sees that it holds another commit.
+        full = "a" * 40
+        self.write("mods/retroarch-cores.src.lock", "snes9x  https://github.com/libretro/snes9x  %s  s@0\n" % full)
+        line = "sha256  %s  libretro-snes9x-%s.tar.gz\n" % ("1" * 64, full)
+        for ref, wrong in (("$(LIBRETRO_SNES9X_VERSION)", False), ("v$(LIBRETRO_SNES9X_VERSION)", False),
+                           ("b" * 40, True), ("$(LIBRETRO_MGBA_VERSION)", True)):
+            with self.subTest(ref):
+                self.add("libretro-snes9x", mk=self.core_mk(full, "$(call github,libretro,snes9x,%s)" % ref),
+                         hash_text=line)
+                self.assertEqual(self.lint().errors, [
+                    "package/libretro-snes9x/libretro-snes9x.mk: _SITE's $(call github,...) must ask for "
+                    "$(LIBRETRO_SNES9X_VERSION), the version the download is named after"] if wrong else [])
+
+    def test_a_check_package_that_fails_is_an_error(self):
+        for body, want in (
+                ("", []),
+                ("print('package/x/x.mk:3: bad'); sys.exit(1)", ["check-package: package/x/x.mk:3: bad"]),
+                ("sys.exit(3)", ["check-package: exit status 3: it said nothing"]),
+                ("print('it broke'); sys.exit(1)", ["check-package: exit status 1: it broke"])):
+            with self.subTest(body):
+                self.write("br/utils/check-package", "import sys\n%s\n" % body)
+                rep = lp.Report()
+                lp.check_package_tool(rep, self.linux, self.dir / "br")
+                self.assertEqual(rep.errors, want)
+
     def test_short_commit_in_lock_is_pending(self):
         self.write("mods/retroarch-cores.src.lock",
                    "snes9x  https://github.com/libretro/snes9x  short:abc1234  s@0\n")
