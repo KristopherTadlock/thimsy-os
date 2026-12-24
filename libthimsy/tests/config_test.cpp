@@ -665,14 +665,16 @@ TEST(Secrets, KeysThatLookSecretAreRedacted) {
                           "persist.gammaos.scraper.sspassword", "persist.thimsy.share.smb_pw",
                           "persist.thimsy.wifi.psk", "persist.x.api_TOKEN", "sys.x.Secret",
                           "persist.x.apikey", "persist.x.credentials", "persist.gammaos.scraper.sspass",
-                          "persist.gammaos.scraper.tgdbkey", "persist.gammaos.share.0.pass"}) {
+                          "persist.gammaos.scraper.tgdbkey", "persist.gammaos.share.0.pass",
+                          "persist.gammaos.nano.iptv.url", "persist.gammaos.nano.radio.url"}) {
         SCOPED_TRACE(k);
         EXPECT_TRUE(thimsy::isSecretKey(k));
         EXPECT_EQ(thimsy::redactValue(k, "hunter2"), "<redacted>");
         EXPECT_EQ(thimsy::redactValue(k, ""), "");
     }
     for (const char* k : {"persist.gammaos.volume", "sys.thimsy.nano.first_frame", "ro.product.model",
-                          "persist.gammaos.scraper.user_lang"}) {
+                          "persist.gammaos.scraper.user_lang", "persist.gammaos.nano.iptv",
+                          "persist.gammaos.nano.radio"}) {
         SCOPED_TRACE(k);
         EXPECT_FALSE(thimsy::isSecretKey(k));
         EXPECT_EQ(thimsy::redactValue(k, "v"), "v");

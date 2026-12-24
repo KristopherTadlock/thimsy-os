@@ -253,13 +253,36 @@ class Prefs(unittest.TestCase):
             if r["match"].startswith("persist.gammaos.scraper.") and r["class"] == "E" and not r["match"].endswith("."):
                 self.assertTrue(r.get("es_de"), r["match"])
 
+    def store_words(self):
+        """The parts of a key's name for which Linux's settings store hides the value (isSecretKey)."""
+        with open(os.path.join(ROOT, "libthimsy", "src", "config.cpp"), encoding="utf-8") as f:
+            words = re.findall(r'"([^"]+)"', f.read().split("kWords[] = {", 1)[1].split("};", 1)[0])
+        self.assertIn("pass", words)
+        return words
+
     def test_no_secret_key_is_portable(self):
         # Belt and braces for plan §7.2's safety tests: a key that looks like a credential is S.
+        # Any part of the name counts (password_hash), at its start or end (doubletapwake is no "pw").
+        words = tuple(self.store_words())
         for key in self.found:
-            last = re.split(r"[._:]", key.lower())[-1]
-            if key.startswith("persist.") and re.search(r"(pass|password|pw|user|token|key|devid)\Z", last):
+            parts = re.split(r"[._:]", key.lower())
+            if any(p.startswith(words) or p.endswith(words) for p in parts) \
+                    or re.search(r"(user|key|devid)\Z", parts[-1]):
                 c = self.cls_of(key)
                 self.assertIn(c, ("S", "D", "R"), "%s looks like a credential but is class %s" % (key, c))
+
+    def test_a_stored_sign_in_is_secret_and_hidden(self):
+        """A masked settings row, and a playlist address (an IPTV provider's is
+        get.php?username=...&password=...), is class S, and `thimsy-prop list` does not print it."""
+        urls = {"persist.gammaos.nano.iptv.url", "persist.gammaos.nano.radio.url"}
+        masked = {k for k, u in self.found.items() if "@password" in u.options}
+        self.assertIn("persist.gammaos.scraper.sspass", masked)
+        words = self.store_words()
+        for key in sorted(masked | urls):
+            self.assertIn(key, self.found)
+            self.assertEqual(self.cls_of(key), "S", key)
+            self.assertTrue(any(w in key.lower() for w in words), "%s: add it to isSecretKey "
+                            "(libthimsy/src/config.cpp)" % key)
 
 
 class Unit(unittest.TestCase):
