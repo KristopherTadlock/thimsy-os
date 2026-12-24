@@ -56,7 +56,13 @@ class FlycastAppLaunch(util.TestCase):
         seam (nanoseam::apps::launchOnDisplay, platform/seams/Apps.h), whose firmware side takes the
         lookup from plainAppActCommand (CU-SYNC54)."""
         overlay = shipped(f"{NANO}/NanoMenuOverlay.cpp")
-        self.assertEqual(overlay.count("nanolaunch::plainAppActCommand(pkg)"), 2)
+        self.assertEqual(overlay.count("nanolaunch::plainAppActCommand(pkg)"), 1)   # the second screen's list
+        self.assertEqual(overlay.count("nanolaunch::plainAppStartCommand(pkg)"), 2)
+        # The Applications list, and a game whose system has neither template nor args (am start without a
+        # target started nothing, after the running game was closed for it).
+        game = overlay[overlay.index("void NanoMenu::overlayLaunchGame("):]
+        game = game[:game.index("\n}\n")]
+        self.assertIn("cmd = toks.empty() ? nanolaunch::plainAppStartCommand(pkg)", game)
         cc = shipped(f"{NANO}/NanoControlCenter.cpp")
         self.assertEqual(cc.count("nanoseam::apps::launchOnDisplay("), 2)
         apps = shipped(f"{NANO}/platform/firmware/Apps.cpp")

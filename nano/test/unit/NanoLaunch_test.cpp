@@ -1038,3 +1038,22 @@ TEST(NanoLaunchQuoted, RefusalSaysWhy) {
         EXPECT_TRUE(why == c.why) << (int)why;
     }
 }
+
+// A Custom Package with only its Package filled in (Intent Template "(default)", Launch Args "(none)") is no
+// mistake: there are no tokens, and the app opens on its own screen (from the home by the framework, from
+// the Quick Menu by plainAppStartCommand). Launch Args alone can hold the whole line.
+TEST(NanoLaunchIntent, WithoutATemplateThereAreNoTokensAndNoRefusal) {
+    LaunchVars v;
+    v.filePath = "/sdcard/ROMs/psx/Game.chd";
+    for (const char* blank : {"", "  \t "}) {
+        std::vector<std::string> toks = {"stale"};
+        LaunchRefusal why = LaunchRefusal::Template;
+        EXPECT_TRUE(buildLaunchIntent(blank, "", v, toks, &why));
+        EXPECT_TRUE(toks.empty());
+        EXPECT_TRUE(why == LaunchRefusal::None) << (int)why;
+        EXPECT_EQ(joinTabbed(toks), "");
+    }
+    std::vector<std::string> toks;
+    ASSERT_TRUE(buildLaunchIntent("", "-n a.b/.C -d {file.path}", v, toks));
+    EXPECT_EQ(toks, (std::vector<std::string>{"-n", "a.b/.C", "-d", "/sdcard/ROMs/psx/Game.chd"}));
+}

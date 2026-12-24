@@ -169,6 +169,12 @@ std::string plainAppIntentTabbed(const std::string& pkg);
 // Every `am start` that opens an app itself follows it with `case "$ACT" in */*) am start ... -n "$ACT"`.
 std::string plainAppActCommand(const std::string& pkg);
 
+// The whole command that opens pkg itself, for the overlay's launches (which add their --display): the
+// Applications list, and a game whose system has neither an Intent Template nor Launch Args (a Custom
+// Package with only its Package filled in). The framework does the same for that game started from the
+// home, where the intent file is empty: the app opens on its own screen and the player picks the game.
+std::string plainAppStartCommand(const std::string& pkg);
+
 // YabaSanshiro 2's free app (org.devmiyax.yabasanshioro2) takes a game as a path, FileNameEx; before
 // build 52 Nano's catalog entry for it passed FileNameUri, which the free app refuses from another app
 // (its Pro-only notice, then it closes). A launch template stored from that entry (a system's, a

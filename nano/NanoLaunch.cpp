@@ -505,6 +505,10 @@ std::string plainAppActCommand(const std::string& pkg) {
            "-c android.intent.category.LAUNCHER " + shellQuote(pkg) + " 2>/dev/null | tail -1); ";
 }
 
+std::string plainAppStartCommand(const std::string& pkg) {
+    return plainAppActCommand(pkg) + "case \"$ACT\" in */*) am start -n \"$ACT\" 2>/dev/null;; esac";
+}
+
 bool migrateYaba2Intent(std::string* t) {
     static const std::string kComp = "org.devmiyax.yabasanshioro2/org.uoyabause.android.Yabause";
     static const std::string kOld = "-e org.uoyabause.android.FileNameUri {file.path}";
