@@ -212,7 +212,8 @@ class StageCore {
     bool childrenGone() const;
     // finish(): SIGTERM to every child that runs; true when one does.
     bool stopChildren(Ms now, Acts* out);
-    // own: the stage closes the game by itself, so the overlay does not know (an unplugged output, SIGTERM).
+    // own: the stage closes the game by itself, so the overlay does not know (an unplugged output,
+    // a move to another screen that failed, SIGTERM).
     Acts close(Ms now, bool own = false);
     Acts closeNow(Ms now, bool own = false);
     // Before the program is asked to end: kills the menus that hold it in the hook's gate (the CPU Quick

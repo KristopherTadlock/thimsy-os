@@ -2117,3 +2117,14 @@ TEST(StageCoreMenus, TheNextGameOfASwitchGetsTheCpuMenuBack) {
     next.kind = "standalone";
     EXPECT_EQ(count(r.core.nextGame(1300, next, 0), ActKind::StartRescue), 1);
 }
+
+// The Quick Menu opened just as the hook refuses the move: the game must still read the request to end.
+TEST(StageCoreMenus, AMoveThatFailsUnderTheQuickMenuEndsIt) {
+    Moved m("HDMI-A-1");
+    m.unpark(1000, "unpark - 0");
+    m.r.verb(1050, "pause menu");
+    Acts a = m.r.verb(1100, "lease refused");
+    ASSERT_EQ(count(a, ActKind::SignalGame, SIGTERM), 1);
+    ASSERT_EQ(count(a, ActKind::SignalOverlay, SIGKILL), 1);
+    EXPECT_LT(indexOf(a, ActKind::SignalOverlay), indexOf(a, ActKind::SignalGame));
+}

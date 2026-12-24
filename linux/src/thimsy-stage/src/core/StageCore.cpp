@@ -797,12 +797,13 @@ bool StageCore::moving() const {
     return moveLeft_ > 0 && state_ == GameState::Running && !parked_ && ladder_.step() == Ladder::Step::Idle;
 }
 
-// The game saves as at any close; status 4 has the session bring the home up with its notice.
+// The game saves as at any close; status 4 has the session bring the home up with its notice. The stage's
+// own close: the overlay does not know of it, and a menu it just opened would hold the game in the gate.
 Acts StageCore::moveFailed(Ms now, const std::string& why) {
     moveLeft_ = 0;
     exitStatus_ = kExitSwitchFailed;
     Acts out{Act::log("the game cannot move to the other screen (" + why + "): closing it")};
-    append(&out, close(now));
+    append(&out, close(now, true));
     return out;
 }
 
