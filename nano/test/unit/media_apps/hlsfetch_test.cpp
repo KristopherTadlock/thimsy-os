@@ -356,3 +356,24 @@ TEST_F(HlsFetchTest, ListDownloads) {
     EXPECT_FALSE(mf::fetchList("http://127.0.0.1:1/refused", dst, mf::kRadioUserAgent, 16, true));
     EXPECT_FALSE(mf::fetchList("http://127.0.0.1/it's", dst, mf::kRadioUserAgent, 16, true));
 }
+
+// What the player is told of a list that did not come: to connect only when nothing answered.
+TEST_F(HlsFetchTest, AListThatFailedSaysWhetherSomethingAnswered) {
+    RouteServer s([](const std::string&, const std::string&) {
+        Reply r;
+        r.code = 404;
+        r.reason = "Not Found";
+        r.body = "<html><body>Not Found</body></html>";
+        return r;
+    });
+    ASSERT_TRUE(s.ok());
+    const std::string dst = dir_ / "list.tmp";
+    const nanoseam::http::CancelFn stay = [] { return false; };
+    bool answered = false;
+    EXPECT_FALSE(mf::fetchList(s.url("/missing"), dst, mf::kRadioUserAgent, 16, true, stay, &answered));
+    EXPECT_TRUE(answered);
+    EXPECT_FALSE(mf::fetchList("http://127.0.0.1:1/refused", dst, mf::kRadioUserAgent, 16, true, stay, &answered));
+    EXPECT_FALSE(answered);
+    EXPECT_FALSE(mf::fetchList("ftp://a.example/list", dst, mf::kRadioUserAgent, 16, true, stay, &answered));
+    EXPECT_TRUE(answered);
+}

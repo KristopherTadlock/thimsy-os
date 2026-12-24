@@ -22,6 +22,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -120,4 +121,15 @@ TEST(NanoWorkerExit, ABusyWorkerIsLeftAfterTheTimeAndMayOutliveTheMenu) {
         EXPECT_GE(std::chrono::steady_clock::now() - t0, std::chrono::milliseconds(50));
     }
     job.reset();   // it ends after the menu has gone
+}
+
+TEST(NanoWorkerExit, ADownloadThatOutlivesTheMenuCanStillAskWhetherItWent) {
+    std::function<bool()> quit;
+    {
+        NanoWorkerExit exit;
+        quit = exit.quitAsker();
+        EXPECT_FALSE(quit());
+        exit.quit();
+    }
+    EXPECT_TRUE(quit());
 }
