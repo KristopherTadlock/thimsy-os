@@ -539,7 +539,7 @@ retroarch_config() {
 	rm -rf "$_d/.retroarch.cfg.new"
 	cp "$_s" "$_d/.retroarch.cfg.new" && chmod 0644 "$_d/.retroarch.cfg.new" &&
 		"$CHOWN" -h "$NANO_ID:$NANO_ID" "$_d/.retroarch.cfg.new" &&
-		"$FSYNC" "$_d/.retroarch.cfg.new" &&
+		"$FSYNC" "$_d/.retroarch.cfg.new" && # rcs-allow: FSYNC (only when the file is made)
 		mv "$_d/.retroarch.cfg.new" "$_d/retroarch.cfg" || return 1
 	thimsy_log $TAG "RetroArch's first settings file made"
 }

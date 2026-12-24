@@ -6,7 +6,7 @@
 
 Checks, for every script under linux/board/*/rootfs-overlay (the rc, S and
 D scripts, the library, the family hooks, the SSH and network helpers) and the
-post-build runners:
+post-build and post-image runners, their parts and what the parts source:
 
   * it parses: ``sh -n`` with every POSIX shell found (BusyBox sh, dash,
     /bin/sh; Git for Windows' sh.exe on Windows); none found is a note,
@@ -18,6 +18,8 @@ post-build runners:
   * scripts that are run, not sourced, are executable in the git index;
   * the S and D scripts are exactly those of E.5, in that order, and
     inittab holds its four entries and nothing else;
+  * no overlay holds a script this file does not know (a new helper goes into
+    HELPERS), or a second init library, init.conf or inittab;
   * the synchronous part (rcS, S*, the library, the family hooks) starts no
     service, waits, scans or disk tool from FORBIDDEN_SYNC: plan 9.3 keeps
     rcS near 0.1 s. A line may allow one name with "# rcs-allow: NAME";
@@ -67,7 +69,7 @@ FORBIDDEN_SYNC = [
     "bluetoothd", "bluetoothctl",
     "alsactl", "sleep", "usleep", "mdev", "udevadm", "udevd", "fsck",
     "e2fsck", "mkfs", "sfdisk", "sgdisk", "gdisk", "parted", "partx",
-    "resize2fs", "find", "ldconfig", "depmod", "sync", "wait", "sha256sum",
+    "resize2fs", "find", "ldconfig", "depmod", "sync", "fsync", "flock", "wait", "sha256sum",
     # lib.sh's reader of nano's persist.props, which runs thimsy-readfile (CU-REVIEW-47); the rcS
     # path has thimsy_persist_rcs, which reads before nano's session can run.
     "thimsy_persist",
@@ -75,12 +77,13 @@ FORBIDDEN_SYNC = [
 # The init library's tool variables for those programs.
 FORBIDDEN_SYNC_VARS = [
     "WPA", "UDHCPC", "NTPD", "DROPBEAR", "DROPBEARKEY", "TCPSVD", "ALSACTL",
-    "FSCK_EXT4", "SFDISK", "MKFS_EXFAT", "SYNC", "DBUS_DAEMON", "DBUS_UUIDGEN",
-    "BLUETOOTHD", "SHA256SUM", "READFILE",
+    "FSCK_EXT4", "SFDISK", "MKFS_EXFAT", "SYNC", "FSYNC", "FLOCK", "DBUS_DAEMON",
+    "DBUS_UUIDGEN", "BLUETOOTHD", "SHA256SUM", "READFILE",
 ]
 
+ARITHMETIC_COMMAND = "(( )) command"  # looked for outside $((...)), which may hold "(("
 BASHISMS: List[Tuple[str, str]] = [
-    (r"\[\[", "[[ ]] test"),
+    (r"\[\[(?!:)", "[[ ]] test"),  # not [[:space:]], a pattern's
     (r"(?:^|[\s;&|(])function\s+\w+", "'function' keyword"),
     (r"\$\{[\w@*]+:[^-=?+}]", "${var:offset} substring"),
     (r"\$\{[\w@*]+//?", "${var/pattern/repl} substitution"),
@@ -93,7 +96,7 @@ BASHISMS: List[Tuple[str, str]] = [
     (r"(?:^|[\s;&|(])(?:declare|typeset|let|shopt|pushd|popd|mapfile|"
      r"readarray|source|select|disown|enable)(?=\s|$)", "bash builtin"),
     (r"(?:^|[\s;&|(])\w+=\(", "array assignment"),
-    (r"(?<![$(])\(\(", "(( )) command"),
+    (r"(?<![$(])\(\(", ARITHMETIC_COMMAND),
     (r"(?:^|[\s;&|(])echo\s+-[neE]+\b", "echo with flags (use printf)"),
     (r"(?<![$\w\\])\{\w+\.\.\w+\}", "{a..b} brace range"),
     (r"(?<![$\w\\])\{[^{}\s$\\]*,[^{}\s\\]*\}", "{a,b} brace expansion"),
@@ -107,7 +110,7 @@ BASHISMS: List[Tuple[str, str]] = [
 ]
 _BASHISMS = [(re.compile(p), m) for p, m in BASHISMS]
 
-_HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+_HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 _ALLOW = re.compile(r"#\s*rcs-allow:\s*([\w.\-, ]+)")
 
 
@@ -161,6 +164,9 @@ def scripts(linux: Path) -> Dict[str, List[Path]]:
                              and p.parent.parent.name != "common")
     roles["build"] += sorted(p for p in linux.glob("board/*/post-image.d/*") if p.is_file()
                              and p.parent.parent.name != "common")
+    # What the parts source: card.sh, and each family's card.conf.
+    roles["sourced"] += sorted(linux.glob("board/*/post-*.d/lib/*.sh"))
+    roles["sourced"] += sorted(linux.glob("board/*/card.conf"))
     return roles
 
 
@@ -219,22 +225,40 @@ def find_shells(override: Optional[str] = None) -> List[List[str]]:
 
 # --- text ----------------------------------------------------------------------
 
+class UnendedHereDoc(ValueError):
+    """The lines after its start were not looked at."""
+
+
+def without_arithmetic(code: str) -> str:
+    """code without its $((...)): a << there is a shift, not a here-document, and a (( no command."""
+    out = ""
+    while "$((" in code:
+        head, _, code = code.partition("$((")
+        out += head
+        depth = 2
+        while code and depth:
+            depth += {"(": 1, ")": -1}.get(code[0], 0)
+            code = code[1:]
+    return out + code
+
+
 def code_lines(text: str) -> Iterable[Tuple[int, str, str]]:
-    """(line number, code without comment, comment) for lines outside here-docs."""
-    lines = text.split("\n")
-    i = 0
-    pending: List[str] = []
-    while i < len(lines):
-        raw = lines[i]
-        i += 1
+    """(line number, code without comment, comment) for lines outside here-docs.
+    Raises UnendedHereDoc at the end of the text when one is still open."""
+    pending: List[Tuple[str, bool, int]] = []  # delimiter, "<<-", line number
+    for i, raw in enumerate(text.split("\n"), 1):
         if pending:
-            if raw.strip() == pending[0] or raw.lstrip("\t") == pending[0]:
+            end, dash, _ = pending[0]
+            if (raw.lstrip("\t") if dash else raw) == end:
                 pending.pop(0)
             continue
         code, comment = split_comment(raw)
         yield i, code, comment
-        for m in _HEREDOC.finditer(code):
-            pending.append(m.group(2))
+        for m in _HEREDOC.finditer(without_arithmetic(code)):
+            pending.append((m.group(3), bool(m.group(1)), i))
+    if pending:
+        raise UnendedHereDoc(f"{pending[0][2]}: the here-document {pending[0][0]} never ends: "
+                             "the lines after it were not checked")
 
 
 def split_comment(line: str) -> Tuple[str, str]:
@@ -294,26 +318,30 @@ def check_text(linux: Path, path: Path, rep: Report, *, sync: bool, executable: 
     text = data.decode("utf-8", errors="replace")
     if executable and not text.startswith("#!/bin/sh\n"):
         rep.problem(f"{name}: first line must be #!/bin/sh")
-    for lineno, code, comment in code_lines(text):
-        if not sync and _PERSIST_RCS.search(code):
-            rep.problem(f"{name}:{lineno}: thimsy_persist_rcs off the rcS path (use thimsy_persist): "
-                        f"{code.strip()}")
-        for rx, msg in _BASHISMS:
-            if rx.search(code):
-                rep.problem(f"{name}:{lineno}: bashism: {msg}: {code.strip()}")
-        if "/dev/block/by-name" in code and "rootfs-overlay" in name:
-            rep.problem(f"{name}:{lineno}: names /dev/block/by-name (IMPLEMENTATION B.5)")
-        if sync and not re.match(r"\s*thimsy_tool\s", code):
-            allowed = set()
-            m = _ALLOW.search(comment)
-            if m:
-                allowed = {a.strip() for a in re.split(r"[ ,]+", m.group(1)) if a.strip()}
-            for label, rx in _FORBIDDEN:
-                if label in allowed:
-                    continue
-                if rx.search(code):
-                    rep.problem(f"{name}:{lineno}: '{label}' on the synchronous rcS path: "
-                                f"{code.strip()}")
+    try:
+        for lineno, code, comment in code_lines(text):
+            if not sync and _PERSIST_RCS.search(code):
+                rep.problem(f"{name}:{lineno}: thimsy_persist_rcs off the rcS path (use thimsy_persist): "
+                            f"{code.strip()}")
+            for rx, msg in _BASHISMS:
+                if rx.search(without_arithmetic(code) if msg == ARITHMETIC_COMMAND else code):
+                    rep.problem(f"{name}:{lineno}: bashism: {msg}: {code.strip()}")
+            if "/dev/block/by-name" in code and "rootfs-overlay" in name:
+                rep.problem(f"{name}:{lineno}: names /dev/block/by-name (IMPLEMENTATION B.5)")
+            # lib.sh names every tool; a sync script that names one is about to run it.
+            if sync and not (path == linux / LIB and re.match(r"thimsy_tool\s", code)):
+                allowed = set()
+                m = _ALLOW.search(comment)
+                if m:
+                    allowed = {a.strip() for a in re.split(r"[ ,]+", m.group(1)) if a.strip()}
+                for label, rx in _FORBIDDEN:
+                    if label in allowed:
+                        continue
+                    if rx.search(code):
+                        rep.problem(f"{name}:{lineno}: '{label}' on the synchronous rcS path: "
+                                    f"{code.strip()}")
+    except UnendedHereDoc as e:
+        rep.problem(f"{name}:{e}")
 
 
 def check_sources_lib(linux: Path, rep: Report, roles: Dict[str, List[Path]]) -> None:
@@ -345,12 +373,29 @@ def check_order(linux: Path, rep: Report) -> None:
     if not tab.is_file():
         rep.problem(f"{INITTAB}: missing")
         return
-    entries = [l for l in tab.read_text(encoding="utf-8").splitlines()
+    # Read as bytes: a CR would be part of the program's name, and the device would not start.
+    entries = [l for l in tab.read_bytes().decode("utf-8", errors="replace").split("\n")
                if l.strip() and not l.lstrip().startswith("#")]
     # Nothing else: a console line here would be a root login in every release (the dev images' getty
     # is 30-permissions.sh's), and only "respawn" brings the session back after a crash.
     if entries != INITTAB_ENTRIES:
         rep.problem(f"{INITTAB}: entries {entries}, expected {INITTAB_ENTRIES}")
+
+
+def check_strays(linux: Path, rep: Report, known: Sequence[Path]) -> None:
+    """Every overlay is laid over the common one, and rcS runs whatever S script is then there."""
+    for p in sorted(linux.glob("board/**/rootfs-overlay*/**/*")):
+        if p.is_symlink() or not p.is_file() or p in known:
+            continue
+        with open(p, "rb") as f:
+            script = f.read(2) == b"#!"
+        if script or (p.parent.name == "init.d" and p.parent.parent.name == "etc"):
+            rep.problem(f"{rel(linux, p)}: a script check_rcs.py does not know (a helper goes into HELPERS)")
+            continue
+        # The library and init.conf have no "#!": they are sourced.
+        common = OVERLAY + re.sub(r"^.*?/rootfs-overlay[^/]*", "", rel(linux, p))
+        if common in (LIB, CONF, INITTAB) and p != linux / common:
+            rep.problem(f"{rel(linux, p)}: replaces {common}")
 
 
 def git_modes(linux: Path) -> Optional[Dict[str, str]]:
@@ -423,6 +468,7 @@ def check(linux: Path = LINUX, *, shells: Optional[Sequence[Sequence[str]]] = No
         check_text(linux, p, rep, sync=p in sync_set, executable=p in exe_set)
     check_sources_lib(linux, rep, roles)
     check_order(linux, rep)
+    check_strays(linux, rep, files)
     if use_git:
         check_modes(linux, rep, exes)
     else:
