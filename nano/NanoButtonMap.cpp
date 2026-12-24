@@ -1718,7 +1718,8 @@ GamepadState gamepadStateFrom(const std::function<std::string(const std::string&
 PadModel padModelFor(const DeviceId& dev, const std::vector<PadSpec>& specs, const GamepadState& gp) {
     GamepadState off = gp;
     off.running = false;
-    const bool known = dev.vendor || dev.product;
+    // A Bluetooth pad that tells no id is 0000:0000 with a name: a pad of its own, not the built-in one.
+    const bool known = dev.vendor || dev.product || !dev.name.empty();
     // A slot device (or, for a caller with no name, the fixed identity while
     // gammapad runs): the built-in controls' model until padModelForSlot
     // resolves the slot's members. A raw pad that happens to share the

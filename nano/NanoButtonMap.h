@@ -601,8 +601,8 @@ std::vector<PadSpec> loadPadSpecsFrom(const std::string& dataDir);   // <dataDir
 GamepadState gamepadStateFrom(const std::function<std::string(const std::string&)>& prop);
 // The pad that sent an event: the built-in pad by its own codes (gammapad grabs it while running),
 // gammapad's virtual device as the built-in pad through gammapad (swap, remap_btn, Generic.kl), any
-// other pad by the Linux convention and its own labels. An unknown device (no bmap_dev) is the
-// built-in pad as apps see it now.
+// other pad by the Linux convention and its own labels, one with a name and no id (0000:0000) too. An
+// unknown device (no bmap_dev: no id and no name) is the built-in pad as apps see it now.
 // The chords (Button Map, Switch Screen) take their wanted code from this model, not
 // from padModelForSlot: nanoabxy::modelCode names every pad's face buttons by position in the built-in
 // pad's codes, whichever of the slot's members pressed.
