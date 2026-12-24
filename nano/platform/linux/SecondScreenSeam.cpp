@@ -222,6 +222,8 @@ GLuint compile(GLenum type, const char* src) {
 }
 
 // The copy: each scanout pixel at clip q samples the canvas at (A q + 1) / 2.
+// The position is highp: mediump promises 10 bits, not enough to name one column of a 1920-wide canvas
+// (linux/tests/test_second_screen_copy.py).
 bool makeCopy(Screen* s) {
     static const char kVs[] =
             "attribute vec2 aPos;\n"
@@ -234,7 +236,7 @@ bool makeCopy(Screen* s) {
     static const char kFs[] =
             "precision mediump float;\n"
             "uniform sampler2D uTex;\n"
-            "varying vec2 vUv;\n"
+            "varying highp vec2 vUv;\n"
             "void main() { gl_FragColor = texture2D(uTex, vUv); }\n";
     const GLuint vs = compile(GL_VERTEX_SHADER, kVs);
     const GLuint fs = compile(GL_FRAGMENT_SHADER, kFs);
