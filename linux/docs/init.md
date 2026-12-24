@@ -614,7 +614,8 @@ thimsy-ssh-passwd --default  removes root.hash: back to thimsy in dev images, no
 ```
 
 It hashes with BusyBox `cryptpw -m sha512` (the password on a pipe), writes
-`root.hash.new` 0600, syncs, renames it over `root.hash` and syncs, then runs
+`root.hash.new` 0600, syncs that file, renames it over `root.hash` and syncs
+the folder (not every drive, which a copy to a slow card would hold up), then runs
 `D50ssh password`, which rewrites the bound shadow in place if SSH runs. A
 release image left with neither a password nor a key keeps listening with the
 password locked, so nobody can log in until another is set, which works at

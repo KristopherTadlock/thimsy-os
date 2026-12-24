@@ -12,8 +12,11 @@
 # it on a pipe, never on a command line), written 0600 to
 # /storage/.config/thimsy/ssh/root.hash on the data partition, through a
 # temporary file and a rename, so updates keep it and a power cut leaves the
-# old hash or the new one. If SSH is running, "D50ssh password" puts it into
-# /etc/shadow at once; otherwise D50ssh reads it when SSH next starts.
+# old hash or the new one. Only that file and its folder are synced: a plain
+# "sync" also waits for a copy to a slow card and for a drive that no longer
+# answers, and Nano waits 30 s for this. If SSH is running, "D50ssh password"
+# puts it into /etc/shadow at once; otherwise D50ssh reads it when SSH next
+# starts.
 # Decision OA-3; docs/init.md has the details.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
@@ -61,7 +64,7 @@ esac
 # forget: no password of the user's own.
 forget() {
 	rm -f "$HASH_FILE" || die "could not remove $HASH_FILE"
-	"$SYNC"
+	[ ! -d "$SSH_DIR" ] || "$FSYNC" "$SSH_DIR" || :
 	apply
 	if [ "$BUILD_PROP_OUT" = dev ]; then
 		echo "SSH password: back to the default"
@@ -134,8 +137,8 @@ rm -f "$HASH_FILE.new"
 	umask 077
 	printf '%s\n' "$h" > "$HASH_FILE.new"
 ) || die "could not write $HASH_FILE.new"
-"$SYNC"
+"$FSYNC" "$HASH_FILE.new" || die "could not write $HASH_FILE.new; nothing changed"
 mv -f "$HASH_FILE.new" "$HASH_FILE" || die "could not replace $HASH_FILE"
-"$SYNC"
+"$FSYNC" "$SSH_DIR" || :
 apply
 echo "SSH password changed"

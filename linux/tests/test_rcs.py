@@ -3105,6 +3105,23 @@ class TestSshPasswd(WorldCase):
             self.assertEqual((self.w.root / HASH_REL).stat().st_mode & 0o777, 0o600)
             self.assertEqual((self.w.root / HASH_REL).parent.stat().st_mode & 0o777, 0o700)
 
+    def test_syncs_its_own_file_and_folder_only(self) -> None:
+        """A plain sync waits for every drive: a copy to a slow card held the password up past the
+        30 s Nano waits for it."""
+        ssh = "/" + HASH_REL.rsplit("/", 1)[0]
+
+        def synced() -> List[Any]:
+            return [(c["tool"], c["args"]) for c in self.w.calls() if c["tool"] in ("sync", "fsync")]
+
+        self.passwd("--stdin", stdin=b"first\n")
+        self.assertEqual(synced(), [("fsync", ["/" + HASH_REL + ".new"]), ("fsync", [ssh])])
+        old = self.stored()
+        r = self.passwd("--stdin", stdin=b"second\n", env={"THIMSY_FAKE_FAIL": "fsync"}, check=False)
+        self.assertNotEqual(r.returncode, 0)   # not on the disk: the old one stays
+        self.assertEqual(self.stored(), old)
+        self.passwd("--default")
+        self.assertEqual(synced(), [("fsync", [ssh])])
+
     def test_last_line_without_newline(self) -> None:
         self.passwd("--stdin", stdin=b"no newline")
         self.assertEqual(self.stored(), sha512_crypt("no newline", "$6$FakeSalt") + "\n")
